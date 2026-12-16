@@ -48,6 +48,10 @@ type Entry struct {
 	Key  string `json:"-"` // stable across updates, for list keys
 	Kind Kind   `json:"kind"`
 	Text string `json:"text,omitempty"`
+	// WorkRound labels a desktop task's automatic messages in history.
+	// It never arms a timer when a saved conversation is reopened.
+	WorkRound int    `json:"workRound,omitempty"`
+	WorkMode  string `json:"workMode,omitempty"`
 	// Streaming is set while an entry is still built from live chunks: an
 	// assistant reply or reasoning (the final assistant/message replaces
 	// it), a tool call whose arguments the model is still writing, or a
@@ -78,6 +82,10 @@ type Entry struct {
 	AgentTool   string `json:"-"`
 	AgentArgs   string `json:"-"`
 	AgentResult string `json:"agentResult,omitempty"`
+	// AgentEntries keeps the child's conversation separate from the parent's
+	// timeline. Older transcripts only have AgentResult.
+	AgentEntries []*Entry `json:"agentEntries,omitempty"`
+	AgentSeq     int      `json:"agentSeq,omitempty"`
 	// Images are the pictures a user message carried, as their files'
 	// bytes (a terminal session's transcript holds them), for thumbnails;
 	// not saved nor exported.
@@ -112,10 +120,12 @@ type Session struct {
 	// when this grows. Not restored from a snapshot.
 	Finished int
 
-	tools map[string]*Entry // by call id
-	live  map[string]*Entry // assistant text being streamed, by turn/step/index
-	think map[string]*Entry // reasoning being streamed
-	calls map[string]*Entry // tool calls whose arguments are being streamed
+	// Codex reports live deltas on the preceding step until item/completed.
+	CodexStepOffset bool
+	tools           map[string]*Entry // by call id
+	live            map[string]*Entry // assistant text being streamed, by turn/step/index
+	think           map[string]*Entry // reasoning being streamed
+	calls           map[string]*Entry // tool calls whose arguments are being streamed
 	// attempts is the reply attempt each turn/step streams from: a retry
 	// starts over. settled holds the turn/steps whose final message came:
 	// a chunk still on its way after it is late.
@@ -129,14 +139,18 @@ type Session struct {
 	compactions map[string]*Entry
 	closed      map[string]bool
 	compactCall map[string]int
-	seq         int // last durable seq applied; -1 before any
+	seq         int    // last durable seq applied; -1 before any
+	seqSource   string // process id for adapters whose sequence numbers restart
+	turnEnded   bool   // turn/end may precede runtime exit without a final idle
 	next        int
 
 	// agents maps the sessions of subagents (and of their own subagents)
 	// to the call that started them. Until the call's result names a
 	// subagent, it maps to a stand-in that is not shown.
-	agents     map[string]*Entry
-	agentCalls map[string]bool // subagent tool calls counted, by session/call id
+	agents       map[string]*Entry
+	agentCalls   map[string]bool // subagent tool calls counted, by session/call id
+	children     map[string]*Session
+	pendingAgent *Entry // Index sends tool/call immediately before subagent.started
 
 	// growing holds the buffers streamed text fields grow in, by field:
 	// a reply arrives in thousands of small deltas, and appending each to
@@ -211,17 +225,36 @@ func NewSession(id string) *Session {
 }
 
 func (s *Session) reset() {
-	s.Entries, s.next, s.seq = nil, 0, -1
+	s.Entries, s.next = nil, 0
 	s.UsageLog = nil
+	s.resetStream("")
+}
+
+// BindProcess scopes event deduplication to one process for adapters that
+// start seq, turn, step and call ids over on resume. The transcript, its
+// entry keys and usage history belong to the session and stay in place.
+// Runtimes that replay a persistent log keep their session-wide cursor.
+func (s *Session) BindProcess(id string) {
+	if id != "" && id != s.seqSource {
+		s.resetStream(id)
+	}
+}
+
+func (s *Session) resetStream(id string) {
+	s.seqSource, s.seq, s.turnEnded = id, -1, false
 	s.tools, s.live, s.think, s.calls = map[string]*Entry{}, map[string]*Entry{}, map[string]*Entry{}, map[string]*Entry{}
 	s.attempts, s.settled = map[string]string{}, map[string]bool{}
 	s.compactions, s.closed, s.compactCall = map[string]*Entry{}, map[string]bool{}, map[string]int{}
 	s.agents, s.agentCalls = map[string]*Entry{}, map[string]bool{}
+	s.children, s.pendingAgent = nil, nil
 	s.growing = map[*string]*growBuf{}
 }
 
 // Running reports whether a turn is in progress.
 func (s *Session) Running() bool { return s.Status == "running" }
+
+// TurnEnded reports whether the runtime explicitly ended the current turn.
+func (s *Session) TurnEnded() bool { return s.turnEnded }
 
 // Call is the entry of tool call id, or nil when the session has none: an
 // approval names the call it is about.
@@ -242,6 +275,31 @@ func (s *Session) Exited() bool {
 		}
 	}
 	return any
+}
+
+// Interrupt closes a running turn when the process disappeared. Keep the
+// partial reply in snapshots and do not turn a real turn/end into a failure
+// just because the process exited before sending idle.
+func (s *Session) Interrupt(why string) {
+	if !s.Running() {
+		return
+	}
+	s.Status = "idle"
+	s.finishStreams()
+	for _, e := range s.Entries {
+		if e.Kind == Tool && !e.Done {
+			e.Done, e.IsError = true, true
+			e.Result = "没有结果（运行时已退出）"
+			s.settle(e)
+		}
+	}
+	if !s.turnEnded {
+		text := "运行时提前退出，这一轮未完成"
+		if why != "" {
+			text += "（" + why + "）"
+		}
+		s.add(&Entry{Kind: Notice, Text: text, IsError: true})
+	}
 }
 
 // AgentsRunning counts the subagents of s that have not finished; the
@@ -306,10 +364,30 @@ func (s *Session) Apply(method string, params json.RawMessage) bool {
 		return false
 	}
 	if env.SessionID != s.ID {
-		if a := s.agents[env.SessionID]; a != nil && method == "session.event" {
-			return s.applyAgentEvent(a, env.SessionID, env.Event)
+		a := s.agents[env.SessionID]
+		if a == nil || a.AgentStatus != "running" || (method != "session.event" && method != "session.live") {
+			return false
 		}
-		return false
+		// A grandchild contributes to the step count, but its messages must
+		// not be attributed to the child that started it.
+		changed := false
+		if a.Agent == env.SessionID {
+			child := s.childSession(a)
+			if method == "session.live" {
+				changed = child.applyLive(params)
+			} else {
+				var ev event
+				if json.Unmarshal(env.Event, &ev) != nil {
+					return false
+				}
+				changed = child.applyEvent(ev)
+			}
+			a.AgentEntries, a.AgentSeq = child.Entries, child.seq
+		}
+		if method == "session.event" && s.applyAgentEvent(a, env.SessionID, env.Event) {
+			changed = true
+		}
+		return changed && a.Key != ""
 	}
 	switch method {
 	case "session.live":
@@ -319,6 +397,9 @@ func (s *Session) Apply(method string, params json.RawMessage) bool {
 			return false
 		}
 		s.Status = env.Status
+		if s.Running() {
+			s.turnEnded = false
+		}
 		return true
 	case "session.event":
 		var e event
@@ -348,6 +429,7 @@ func (s *Session) applyEvent(e event) bool {
 		if json.Unmarshal(e.Data, &m) != nil || (m.Source.Kind != "user" && m.Source.Kind != "plugin") {
 			return false // runtime context and other injected messages
 		}
+		s.turnEnded = false
 		s.add(&Entry{Kind: User, Text: textOf(m.Content)})
 		return true
 	case "assistant/live-chunk":
@@ -382,6 +464,14 @@ func (s *Session) applyEvent(e event) bool {
 		delete(s.attempts, prefix)
 		thinks := s.dropStreamed(s.think, prefix)
 		live := s.dropStreamed(s.live, prefix)
+		if s.CodexStepOffset && len(live) == 0 && d.Step > 0 && len(d.Message.Content) == 1 {
+			prevPrefix := stepPrefix(d.Turn, d.Step-1)
+			b := d.Message.Content[0]
+			if prior := s.live[prevPrefix+"0"]; prior != nil && b.Type == "text" && prior.Streaming && prior.Text != "" && strings.HasPrefix(b.Text, prior.Text) {
+				live = s.dropStreamed(s.live, prevPrefix)
+				s.settled[prevPrefix] = true
+			}
+		}
 		calls := s.dropStreamed(s.calls, prefix)
 		// Entries follow the final message's block order: streamed text
 		// keeps its place, and every other block goes right after the
@@ -456,7 +546,11 @@ func (s *Session) applyEvent(e event) bool {
 		if json.Unmarshal(e.Data, &d) != nil || d.CallID == "" {
 			return false
 		}
-		s.tool(d.CallID, d.Name, d.Arguments)
+		t := s.tool(d.CallID, d.Name, d.Arguments)
+		s.pendingAgent = nil
+		if t.ToolName == "subagent" && t.Agent == "" && !t.Done {
+			s.pendingAgent = t
+		}
 		return true
 	case "tool/result":
 		var d struct {
@@ -466,6 +560,9 @@ func (s *Session) applyEvent(e event) bool {
 			return false
 		}
 		t := s.tool(d.Message.ToolCallID, "", "")
+		if t == s.pendingAgent {
+			s.pendingAgent = nil
+		}
 		if !t.Done {
 			s.Finished++
 		}
@@ -476,31 +573,13 @@ func (s *Session) applyEvent(e event) bool {
 		}
 		return true
 	case "turn/end":
+		s.pendingAgent = nil
 		var d struct {
 			Reason turnEnd `json:"reason"`
 		}
 		json.Unmarshal(e.Data, &d)
-		// Anything still streaming is as final as it gets.
-		for k, en := range s.live {
-			en.Streaming = false
-			s.settle(en)
-			delete(s.live, k)
-		}
-		for k, en := range s.think {
-			en.Streaming = false
-			s.settle(en)
-			delete(s.think, k)
-		}
-		for k, en := range s.calls {
-			delete(s.calls, k)
-			s.dropCall(en) // never made: the turn ended while it was written
-		}
-		for id, en := range s.compactions {
-			if !s.closed[id] {
-				en.Streaming, s.closed[id] = false, true
-				s.settle(en)
-			}
-		}
+		s.turnEnded = true
+		s.finishStreams()
 		if d.Reason.Kind == "" || d.Reason.Kind == "completed" {
 			return true
 		}
@@ -569,6 +648,27 @@ func (s *Session) applyEvent(e event) bool {
 		return true
 	}
 	return false
+}
+
+// Anything still streaming at the end of a turn is as final as it gets.
+func (s *Session) finishStreams() {
+	for _, m := range []map[string]*Entry{s.live, s.think} {
+		for k, en := range m {
+			en.Streaming = false
+			s.settle(en)
+			delete(m, k)
+		}
+	}
+	for k, en := range s.calls {
+		delete(s.calls, k)
+		s.dropCall(en) // never made: the turn ended while it was written
+	}
+	for id, en := range s.compactions {
+		if !s.closed[id] {
+			en.Streaming, s.closed[id] = false, true
+			s.settle(en)
+		}
+	}
 }
 
 func (s *Session) add(en *Entry) {
@@ -893,6 +993,7 @@ func (s *Session) link(t *Entry, id string) {
 	t.Agent, t.AgentStatus = id, "running"
 	if p := s.agents[id]; p != nil && p != t {
 		t.AgentStatus, t.AgentSteps, t.AgentTool, t.AgentArgs, t.AgentResult = p.AgentStatus, p.AgentSteps, p.AgentTool, p.AgentArgs, p.AgentResult
+		t.AgentEntries, t.AgentSeq = p.AgentEntries, p.AgentSeq
 		for k, v := range s.agents {
 			if v == p {
 				s.agents[k] = t
@@ -904,10 +1005,13 @@ func (s *Session) link(t *Entry, id string) {
 
 func (s *Session) applySubagent(method string, params json.RawMessage) bool {
 	var d struct {
-		Parent string  `json:"parentSessionId"`
-		Child  string  `json:"childSessionId"`
-		Status string  `json:"status"`
-		Last   []block `json:"lastAssistantMessage"`
+		Parent     string  `json:"parentSessionId"`
+		Child      string  `json:"childSessionId"`
+		Status     string  `json:"status"`
+		Last       []block `json:"lastAssistantMessage"`
+		CallID     string  `json:"callId"`
+		Error      string  `json:"error"`
+		StopReason string  `json:"stopReason"`
 	}
 	if json.Unmarshal(params, &d) != nil || d.Child == "" {
 		return false
@@ -917,6 +1021,17 @@ func (s *Session) applySubagent(method string, params json.RawMessage) bool {
 		switch {
 		case a != nil:
 		case d.Parent == s.ID:
+			// Index waits for completion before returning the tool result.
+			// Bind the executing call now, never a merely proposed call.
+			call := s.pendingAgent
+			if d.CallID != "" {
+				call = s.Call(d.CallID)
+			}
+			if call != nil && call.ToolName == "subagent" && call.Agent == "" && !call.Done {
+				s.pendingAgent = nil
+				s.link(call, d.Child)
+				return true
+			}
 			s.agents[d.Child] = &Entry{Kind: Tool, Agent: d.Child, AgentStatus: "running"}
 		case s.agents[d.Parent] != nil:
 			// A subagent's own subagents count toward it.
@@ -932,8 +1047,39 @@ func (s *Session) applySubagent(method string, params json.RawMessage) bool {
 	if a.AgentStatus == "" {
 		a.AgentStatus = "ok"
 	}
+	if d.StopReason == "aborted" || d.StopReason == "cancelled" {
+		a.AgentStatus = "stopped"
+	}
 	a.AgentResult = textOf(d.Last)
+	if a.AgentResult == "" {
+		a.AgentResult = d.Error
+	}
+	delete(s.children, a.Agent)
 	return a.Key != ""
+}
+
+// childSession uses the same stream folding and tool-result matching as
+// a top-level session, with its own sequence and call ID namespace.
+func (s *Session) childSession(a *Entry) *Session {
+	if child := s.children[a.Agent]; child != nil {
+		return child
+	}
+	if s.children == nil {
+		s.children = map[string]*Session{}
+	}
+	child := NewSession(a.Agent)
+	if len(a.AgentEntries) > 0 {
+		child.seq = a.AgentSeq
+		for _, entry := range a.AgentEntries {
+			child.add(entry)
+			child.restoreCall(entry)
+			if entry.CallID != "" {
+				s.agentCalls[a.Agent+"/"+entry.CallID] = true
+			}
+		}
+	}
+	s.children[a.Agent] = child
+	return child
 }
 
 // applyAgentEvent counts the tool calls of a subagent's session toward the
@@ -997,18 +1143,19 @@ func textOf(blocks []block) string {
 // does not replay a resumed session's history, so the UI saves the folded
 // entries itself.
 type Snapshot struct {
-	Title    string       `json:"title,omitempty"`
-	Seq      int          `json:"seq"`
-	Context  int          `json:"context,omitempty"`
-	Usage    *Usage       `json:"usage,omitempty"`
-	UsageLog []UsageEntry `json:"usageLog,omitempty"`
-	Entries  []Entry      `json:"entries"`
+	Title     string       `json:"title,omitempty"`
+	Seq       int          `json:"seq"`
+	SeqSource string       `json:"seqSource,omitempty"`
+	Context   int          `json:"context,omitempty"`
+	Usage     *Usage       `json:"usage,omitempty"`
+	UsageLog  []UsageEntry `json:"usageLog,omitempty"`
+	Entries   []Entry      `json:"entries"`
 }
 
 // Snapshot returns the finished part of s: entries still streaming are
 // left out.
 func (s *Session) Snapshot() Snapshot {
-	out := Snapshot{Title: s.Title, Seq: s.seq, Context: s.Context, UsageLog: append([]UsageEntry(nil), s.UsageLog...)}
+	out := Snapshot{Title: s.Title, Seq: s.seq, SeqSource: s.seqSource, Context: s.Context, UsageLog: append([]UsageEntry(nil), s.UsageLog...)}
 	if s.Usage != (Usage{}) {
 		u := s.Usage
 		out.Usage = &u
@@ -1017,11 +1164,22 @@ func (s *Session) Snapshot() Snapshot {
 		if e.Streaming {
 			continue
 		}
-		c := *e
-		c.Key = ""
-		out.Entries = append(out.Entries, c)
+		out.Entries = append(out.Entries, e.SnapshotEntry())
 	}
 	return out
+}
+
+// SnapshotEntry detaches mutable child calls before a background save.
+func (e *Entry) SnapshotEntry() Entry {
+	c := *e
+	c.Key, c.AgentEntries = "", nil
+	for _, item := range e.AgentEntries {
+		if !item.Streaming {
+			copy := item.SnapshotEntry()
+			c.AgentEntries = append(c.AgentEntries, &copy)
+		}
+	}
+	return c
 }
 
 // RestoreLive replaces s's entries with the snapshot of a conversation
@@ -1029,6 +1187,7 @@ func (s *Session) Snapshot() Snapshot {
 // subagents under way stay so.
 func (s *Session) RestoreLive(snap Snapshot) {
 	s.reset()
+	s.seqSource = snap.SeqSource
 	s.Title, s.seq, s.Context = snap.Title, snap.Seq, snap.Context
 	if snap.Usage != nil {
 		s.Usage = *snap.Usage
@@ -1044,6 +1203,20 @@ func (s *Session) RestoreLive(snap Snapshot) {
 // restoreCall finds a restored tool call by its id again, as Call does for
 // one that came live.
 func (s *Session) restoreCall(e *Entry) {
+	if e.Agent != "" {
+		if e.AgentStatus == "running" {
+			s.agents[e.Agent] = e
+		}
+		if len(e.AgentEntries) > 0 {
+			items := make([]*Entry, len(e.AgentEntries))
+			for i, en := range e.AgentEntries {
+				copy := *en
+				copy.Key = e.Agent + "#" + strconv.Itoa(i+1)
+				items[i] = &copy
+			}
+			e.AgentEntries = items
+		}
+	}
 	if e.Kind == Tool && e.CallID != "" && s.tools[e.CallID] == nil {
 		s.tools[e.CallID] = e
 	}
@@ -1053,6 +1226,7 @@ func (s *Session) restoreCall(e *Entry) {
 // finished are shown as such.
 func (s *Session) Restore(snap Snapshot) {
 	s.reset()
+	s.seqSource = snap.SeqSource
 	s.Title, s.seq, s.Context = snap.Title, snap.Seq, snap.Context
 	if snap.Usage != nil {
 		s.Usage = *snap.Usage

@@ -1,0 +1,8 @@
+{"deepseek": {
+	"deepseek-v4-flash": {"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash", "type": "chat", "reasoning": true, "contextWindow": 1000000, "thinkingLevelMap": {"off": null, "low": "low", "high": "high", "max": "max"}},
+	"deepseek-v4-pro": {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "type": "chat", "reasoning": true, "contextWindow": 1048576, "thinkingLevelMap": {"off": null, "low": "low", "high": "high", "max": "max"}},
+	"deepseek-v4-pro-thinking": {"id": "deepseek-v4-pro-thinking", "name": "DeepSeek V4 Pro Thinking", "type": "chat", "reasoning": true, "contextWindow": 1048576, "thinkingLevelMap": {"off": null, "low": "low", "high": "high", "max": "max"}},
+	"deepseek-v3.2": {"id": "deepseek-v3.2", "name": "DeepSeek V3.2", "type": "chat", "reasoning": false, "contextWindow": 128000},
+	"deepseek-coder-v4": {"id": "deepseek-coder-v4", "name": "DeepSeek Coder V4", "type": "chat", "reasoning": false, "contextWindow": 256000},
+	"qwen3-coder": {"id": "qwen3-coder", "name": "Qwen3 Coder", "type": "chat", "reasoning": false, "contextWindow": 262144}
+}}

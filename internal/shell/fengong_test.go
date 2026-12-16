@@ -1,22 +1,9 @@
 package shell
 
-// The task page's 分工 rail: the subagents a task started, one card each,
-// under the executor that started them, with the count of how they are doing
-// and the task's pull request at their foot.
-// Failure modes, written before the code:
-//   - a task that started subagents shows no rail, so which one waits and
-//     which one runs is only in the conversation, scrolled away;
-//   - the rail counts a subagent that finished as still at work, or loses one
-//     that was stopped;
-//   - a card says nothing about where its subagent runs;
-//   - clicking the conversation's subagent line opens nothing on the rail, or
-//     opens it without bringing the card into view;
-//   - a card's task and answer open nowhere, the rail only saying what it is
-//     doing now.
-
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -51,12 +38,10 @@ func taskWithSubagents(t *testing.T, s *Shell, v *wsView, sid string, calls []st
 	}
 }
 
-// TestTaskShowsItsDivisionOfWork: a task whose subagents run, finish and run
-// shows the 分工 rail, its counts and its cards; a click on a card opens the
-// task it was given in full.
+// A parent can finish its own work while two children still run.
 func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1280, 900)
+	tt.SetSize(1120, 900)
 	// The window knows a model, as the composer's picker would name it.
 	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
 	v := taskPage(t, s, t.TempDir())
@@ -69,12 +54,14 @@ func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 		tk := v.tasks["chat-fg"]
 		return tk != nil && len(subagents(tk)) == 3
 	})
-	// v2 has no 分工 tab: the turn's line says what it split the work into,
-	// and opening it lists the subagents with what each was given.
+	// Their progress stays visible without opening a completed step fold.
 	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(`{"sessionId":"chat-fg","status":"idle"}`)})
 	tt.Frame()
-	clickLine(t, tt, "派了 3 个子代理")
-	tt.Frame()
+	for _, want := range []string{"派了 3 个子代理", "进行中 2 · 已完成 1", "1 步 · 读取文件 data.csv", "1 步 · 做好了一份。", "共 3 步"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q after parent stopped: %v", want, tt.Texts())
+		}
+	}
 	// A click on one opens its card, with the task it was given in full.
 	if err := tt.Click("子代理 sub-a"); err != nil {
 		t.Fatalf("no 子代理 sub-a line: %v; texts: %v", err, tt.Texts())
@@ -85,12 +72,9 @@ func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 	}
 }
 
-// TestConversationLineOpensItsCard: clicking a subagent's line in the
-// conversation opens its card on the rail, and the card comes into view, so
-// the full task is readable where the rail is.
 func TestConversationLineOpensItsCard(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1280, 900)
+	tt.SetSize(1120, 900)
 	v := taskPage(t, s, t.TempDir())
 	taskWithSubagents(t, s, v, "chat-line", []struct{ child, task string }{
 		{"sub-a", "改 build.sh 的路径解析"},
@@ -101,10 +85,12 @@ func TestConversationLineOpensItsCard(t *testing.T) {
 		return tk != nil && len(subagents(tk)) == 2
 	})
 	tt.Frame()
-	// The turn is over: its calls are one line, which opens into the
-	// subagents' own lines; a click on one opens its card in full.
+	finishChild(s, "chat-line", "sub-a", "ok", "构建路径已修复。")
 	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(`{"sessionId":"chat-line","status":"idle"}`)})
 	tt.Frame()
+	if !tt.HasText("已完成 2") || tt.HasText("子代理 sub-a") {
+		t.Fatalf("finished group did not fold: %v", tt.Texts())
+	}
 	clickLine(t, tt, "派了 2 个子代理")
 	tt.Frame()
 
@@ -114,7 +100,7 @@ func TestConversationLineOpensItsCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("这是交给它的完整任务。") {
+	if !tt.HasText("这是交给它的完整任务。") || !hasExact(tt, "构建路径已修复。") {
 		t.Fatalf("the line did not open its card; texts: %v", tt.Texts())
 	}
 }
@@ -123,7 +109,7 @@ func TestConversationLineOpensItsCard(t *testing.T) {
 // no 分工 rail, and the conversation takes the page.
 func TestTaskWithoutSubagentsKeepsItsLayout(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1280, 900)
+	tt.SetSize(1120, 900)
 	v := taskPage(t, s, t.TempDir())
 	r := &ev{sid: "chat-plain"}
 	r.status(s, "running")
@@ -131,7 +117,7 @@ func TestTaskWithoutSubagentsKeepsItsLayout(t *testing.T) {
 	openPage(s, v, "chat-plain")
 	r.tool(s, "c1", "bash", `{"command":"ls"}`, "README.md", true)
 	tt.Frame()
-	if tt.HasText("分工") {
+	if tt.HasText("分工") || tt.HasText("子代理") {
 		t.Fatalf("a rail for a task that started no subagent; texts: %v", tt.Texts())
 	}
 }
@@ -158,17 +144,111 @@ func TestNarrowWindowCoversThePageWithTheColumn(t *testing.T) {
 	if err := tt.Click("显示右栏"); err != nil {
 		t.Fatalf("no way to show the column: %v; texts: %v", err, tt.Texts())
 	}
-	tt.Frame()
-	if !tt.HasText("关闭文件树") {
-		t.Fatalf("the column did not open over the page; texts: %v", tt.Texts())
-	}
+	until(t, tt, s, func() bool { return tt.HasText("文件夹是空的。") })
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tt.HasText("关闭文件树") {
+	if tt.HasText("文件夹是空的。") {
 		t.Fatalf("Escape did not fold the column away; texts: %v", tt.Texts())
 	}
 	// And the switch brings it back.
 	if err := tt.Click("显示右栏"); err != nil {
 		t.Fatalf("the column does not come back: %v; texts: %v", err, tt.Texts())
+	}
+}
+
+func finishChild(s *Shell, sid, child, status, text string) {
+	s.OnEvent("rt1", alrt.Event{Method: "subagent.finished", Params: json.RawMessage(
+		fmt.Sprintf(`{"parentSessionId":%q,"childSessionId":%q,"status":%q,"lastAssistantMessage":[{"type":"text","text":%q}]}`, sid, child, status, text))})
+}
+
+func TestSubagentsAcrossStepGroups(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1120, 810)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-team"}
+	r.status(s, "running")
+	r.user(s, "帮我核对季度报表，检查一下有没有漏记的退款。")
+	openPage(s, v, r.sid)
+	r.say(s, 1, 1, "我会分月核对原始流水，同时检查汇总公式。")
+	for i, title := range []string{"核对七月退款", "核对八月退款", "核对九月退款", "复查汇总公式"} {
+		if i == 2 {
+			r.say(s, 1, 2, "七月和八月的流水已经找到，接下来检查九月和汇总表。")
+		}
+		id := fmt.Sprintf("child-%d", i)
+		r.tool(s, id, "subagent", fmt.Sprintf(`{"prompt":%q}`, title+"\n逐笔对照银行流水和订单号，列出差额。"), "started subagent "+id, true)
+		(&ev{sid: id}).tool(s, "read", "read", fmt.Sprintf(`{"file_path":"data/%02d.csv"}`, i+7), "ok", true)
+	}
+	finishChild(s, r.sid, "child-1", "ok", "发现 3 笔退款，合计 4,820 元，均已入账。")
+	finishChild(s, r.sid, "child-2", "error", "缺少九月的银行流水。")
+	finishChild(s, r.sid, "child-3", "stopped", "")
+	for i := 0; i < 5; i++ {
+		r.tool(s, fmt.Sprintf("read-%d", i), "read", fmt.Sprintf(`{"path":"report-%d.csv"}`, i), "ok", true)
+	}
+	tt.Frame()
+	for _, want := range []string{"派了 4 个子代理", "出错 1 · 进行中 1 · 已停止 1 · 已完成 1", "核对七月退款", "核对八月退款", "核对九月退款", "复查汇总公式", "report-4.csv"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q: %v", want, tt.Texts())
+		}
+	}
+	if tt.HasText(`{"prompt"`) || hasExact(tt, "report-0.csv") {
+		t.Fatalf("raw prompt or ordinary calls escaped the fold: %v", tt.Texts())
+	}
+	timelineShot(t, tt, "agents")
+	tt.SetSize(760, 860)
+	tt.Frame()
+	timelineShot(t, tt, "agents-narrow")
+	if err := tt.Click("核对七月退款"); err != nil {
+		t.Fatal(err)
+	}
+	answer := strings.Repeat("核对无误。", 350) + "最后一笔已核实。"
+	finishChild(s, r.sid, "child-0", "ok", answer)
+	r.say(s, 1, 3, "汇总表已更新。")
+	r.status(s, "idle")
+	tt.Frame()
+	if !tt.HasText("共 9 步") || !tt.HasText("交给子代理的任务") || !tt.HasText("展开全文") || tt.HasText("最后一笔已核实。") {
+		t.Fatalf("lost open detail, wrong total or unclipped preview: %v", tt.Texts())
+	}
+	timelineShot(t, tt, "agents-preview")
+
+	if err := tt.Click("展开全文"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("最后一笔已核实。") {
+		t.Fatal("cannot read the end of the answer")
+	}
+	if rect, ok := tt.Find("收起全文"); !ok || rect.H <= 0 {
+		t.Fatal("expanding a long answer scrolled its control out of view")
+	}
+}
+
+func TestSingleSubagentHistory(t *testing.T) {
+	s, tt := newShell(t)
+	v := taskPage(t, s, t.TempDir())
+	r := &ev{sid: "chat-agent-history"}
+	r.status(s, "running")
+	r.user(s, "检查测试")
+	openPage(s, v, r.sid)
+	r.tool(s, "a", "Agent", `{"description":"检查测试覆盖率","prompt":"检查遗漏的测试用例。"}`, "started subagent first", true)
+	finishChild(s, r.sid, "first", "ok", "没有遗漏。")
+	r.say(s, 1, 1, "检查结束。")
+	r.status(s, "idle")
+	tt.Frame()
+	if !tt.HasText("子代理 · 检查测试覆盖率") || tt.HasText("没有遗漏。") {
+		t.Fatalf("folded history lost the assignment or leaked its reply: %v", tt.Texts())
+	}
+	clickLine(t, tt, "子代理 · 检查测试覆盖率")
+	tt.Frame()
+	if !hasExact(tt, "检查测试覆盖率") || timelineY(t, tt, "检查测试覆盖率") >= timelineY(t, tt, "检查结束。") {
+		t.Fatalf("expand all did not restore the agent above the reply: %v", tt.Texts())
+	}
+	r.status(s, "running")
+	r.user(s, "再跑一次")
+	r.tool(s, "b", "subagent", `{"prompt":"重跑测试"}`, "started subagent second", true)
+	finishChild(s, r.sid, "second", "error", "构建失败。")
+	r.status(s, "idle")
+	tt.Frame()
+	if !hasExact(tt, "检查测试覆盖率") || !hasExact(tt, "重跑测试") || !tt.HasText("构建失败。") || tt.HasText("派了 2 个子代理") {
+		t.Fatalf("turns merged or failure folded: %v", tt.Texts())
 	}
 }

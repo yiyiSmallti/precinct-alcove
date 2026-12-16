@@ -7,18 +7,19 @@ import {
   INSTALL_MAC,
   INSTALL_WIN,
   RELEASES_URL,
+  android,
 } from '../lib/release';
 
 const release = await latestRelease();
 const ext = (file: string) => file.slice(file.lastIndexOf('.'));
 ---
-<Base title="下载" current="download" description={`下载 Alcove ${release.version}：macOS（Apple 芯片、Intel）与 Windows x64 安装包，以及一行命令安装。`}>
+<Base title="下载" current="download" description={`下载 Alcove ${release.version}：macOS（Apple 芯片、Intel）与 Windows x64 安装包，以及 AlcoveGO Android 安装包与 iPhone 公测版。`}>
   <section class="room" aria-labelledby="dl-title">
     <div class="dl-head">
       <span class="app-tile md"><svg class="mark" aria-hidden="true"><use href="#m-alcove" /></svg></span>
       <div>
         <h1 id="dl-title">下载 Alcove</h1>
-        <p class="lead">版本 {release.version}，{formatDate(release.publishedAt)}发布。需要 macOS 13 或更新，或 Windows 10 或更新（x64）。<a href={RELEASES_URL} rel="noopener">所有版本</a></p>
+        <p class="lead">电脑版 {release.version}，{formatDate(release.publishedAt)}发布。需要 macOS 13 或更新，或 Windows 10 或更新（x64）。<a href={RELEASES_URL} rel="noopener">所有版本</a></p>
       </div>
     </div>
 
@@ -26,20 +27,57 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
     <div class="dl">
       {release.downloads.map((d) => (
         <div class="dl-card" data-platform={d.platform}>
-          <p class="dl-yours">你的电脑</p>
-          <h2 class="dl-os">{d.label}</h2>
-          <p class="dl-detail">{d.detail}</p>
-          <a class="btn dl-btn" href={d.url}><svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>下载 {ext(d.file)}<span class="dl-size">{formatSize(d.size)}</span></a>
-          <p class="dl-file"><span class="mono">{d.file}</span><br />SHA-256 <span class="mono" title={d.sha256}>{d.sha256.slice(0, 16)}…</span></p>
+          <div class="platform">
+            <h2>{d.label}</h2>
+            <span>{d.detail}</span>
+            <span class="dl-yours chip">适合此设备</span>
+          </div>
+          <details>
+            <summary>文件与 SHA-256</summary>
+            <code>{d.file}</code><code>{d.sha256}</code>
+          </details>
+          <a class="btn dl-btn" href={d.url} aria-label={`下载 ${d.label} ${d.detail} ${ext(d.file)}`}>
+            <svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>
+            下载 {ext(d.file)} <small>{formatSize(d.size)}</small>
+          </a>
         </div>
       ))}
+      <div class="dl-card mobile" id="android" data-platform="android">
+        <div class="platform">
+          <h2>AlcoveGO</h2>
+          <span>Android 8.0+ · v{android.version}</span>
+          <span class="dl-yours chip">适合此设备</span>
+          <p>在手机上打开 APK 安装。在电脑端 Alcove 的「设置 › 设备」生成配对码，用手机扫码连接。</p>
+          <details>
+            <summary>文件、SHA-256 与签名</summary>
+            <code>{android.file}</code><code>{android.sha256}</code>
+            <p>签名证书 SHA-256</p><code>{android.certificate}</code>
+            <p>如果装过本地预览版，需先卸载预览版，再安装并重新配对。</p>
+          </details>
+        </div>
+        <img src="/alcovego-android.png" width="116" height="116" alt="用 Android 手机扫码打开官网下载页" />
+        <a class="btn dl-btn" href={android.url} aria-label="下载 AlcoveGO Android APK">
+          <svg class="ic" aria-hidden="true"><use href="#i-down" /></svg>
+          下载 APK <small>{formatSize(android.size)}</small>
+        </a>
+      </div>
+      <div class="dl-card mobile" id="iphone" data-platform="iphone">
+        <div class="platform">
+          <h2>AlcoveGO</h2>
+          <span>iPhone · iOS 17+</span>
+          <span class="dl-yours chip">适合此设备</span>
+          <p>用手机查看进度、回复消息和处理审批。安装后，在电脑端 Alcove 的「设置 › 设备」生成配对码，用手机扫码连接。</p>
+        </div>
+        <img src="/alcovego.png" width="116" height="116" alt="用 iPhone 相机扫码加入 AlcoveGO 公测" />
+        <a class="btn dl-btn" href="https://testflight.apple.com/join/mZ3FGq6J">通过 TestFlight 安装</a>
+      </div>
     </div>
   </section>
 
   <section class="room split" aria-labelledby="cmd-title">
     <div class="room-head">
-      <h2 id="cmd-title">或者用一行命令安装</h2>
-      <p class="lead">装到当前用户，不需要管理员权限。macOS 的脚本校验签名后装进「应用程序」；Windows 的脚本按 SHA256SUMS 校验安装程序后静默安装。用命令安装，第一次打开时不会被系统拦下。</p>
+      <h2 id="cmd-title">命令行安装</h2>
+      <p class="lead">装到当前用户，不需要管理员权限。macOS 的脚本校验签名后装进「应用程序」。Windows 的脚本按 SHA256SUMS 校验安装程序后静默安装。</p>
     </div>
     <div class="term">
       <div class="term-tabs" role="tablist" aria-label="选择系统">
@@ -60,11 +98,12 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
   <section class="room split" aria-labelledby="first-title">
     <div class="room-head">
       <h2 id="first-title">第一次打开</h2>
-      <p class="lead">装好以后 Alcove 会自己检查更新，校验签名后替换。每个文件的 SHA-256 都在 <a href={release.checksumsUrl} rel="noopener">SHA256SUMS</a> 里。</p>
+      <p class="lead">电脑版 Alcove 会自动检查更新，校验签名后替换。电脑版的文件校验值都在 <a href={release.checksumsUrl} rel="noopener">SHA256SUMS</a> 里。</p>
     </div>
     <dl class="traits">
+      <div><dt>Android</dt><dd>从本页下载签名 APK。后续版本可覆盖安装，保留已配对的电脑。<a href={android.notes}>版本说明</a></dd></div>
       <div><dt>macOS</dt><dd>安装包经过 Apple 公证，打开 .dmg 把 Alcove 拖进「应用程序」即可。</dd></div>
-      <div><dt>Windows</dt><dd>安装程序还没有代码签名，SmartScreen 可能会拦下它：点「更多信息」，再点「仍要运行」。</dd></div>
+      <div><dt>Windows</dt><dd>安装程序尚未签名。安装前请核对下载来源和 SHA-256。<a href="/code-signing-policy/">了解签名政策</a></dd></div>
     </dl>
   </section>
 
@@ -89,11 +128,14 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
 
   async function pickPlatform(): Promise<{ os: 'mac' | 'win' | null; card: string | null }> {
     const ua = navigator.userAgent;
-    if (/Windows/.test(ua)) return { os: 'win', card: 'win-x64' };
+    if (/iPhone/.test(ua)) return { os: null, card: 'iphone' };
+    if (/Android/i.test(ua)) return { os: null, card: 'android' };
+    if (/iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { os: null, card: null };
+    if (/Windows/.test(ua)) return { os: 'win', card: /Win64|x64/.test(ua) ? 'win-x64' : null };
     if (!/Macintosh|Mac OS X/.test(ua)) return { os: null, card: null };
     const uad = (navigator as Navigator & { userAgentData?: UAData }).userAgentData;
     if (!uad?.getHighEntropyValues) return { os: 'mac', card: null };
-    const { architecture } = await uad.getHighEntropyValues(['architecture']);
+    const { architecture } = await uad.getHighEntropyValues(['architecture']).catch(() => ({ architecture: undefined }));
     if (architecture === 'arm') return { os: 'mac', card: 'mac-arm64' };
     if (architecture === 'x86') return { os: 'mac', card: 'mac-x64' };
     return { os: 'mac', card: null };
@@ -145,3 +187,39 @@ const ext = (file: string) => file.slice(file.lastIndexOf('.'));
     });
   }
 </script>
+
+<style>
+  .dl-head,.platform { display:flex; align-items:center; gap:20px; }
+  .dl-head .lead { max-width:none; margin-top:10px; }
+  .dl { display:flex; flex-direction:column; }
+  .dl-card { display:grid; grid-template-columns:1.4fr 1fr auto; padding:24px; align-items:center; gap:18px; border-bottom:1px solid var(--pc-line); }
+  .dl-card.is-yours { order:-1; background:var(--pc-well); border-radius:14px; border-bottom-color:transparent; }
+  .mobile { scroll-margin-top:96px; }
+  .mobile .platform { min-width:0; }
+  .mobile details { max-width:100%; }
+  .mobile code { overflow-wrap:anywhere; white-space:normal; }
+  .mobile p { width:100%; line-height:1.7; font-size:15px; color:var(--pc-ink-2); }
+  .mobile img { justify-self:center; border-radius:8px; }
+  .mobile.is-yours img { display:none; }
+  .mobile .btn { grid-column:-2 / -1; }
+  .dl-card:not(.is-yours) .dl-yours { display:none; }
+  .dl-yours { font:inherit; height:auto; color:var(--pc-accent); background:var(--pc-paper); }
+  .platform { flex-wrap:wrap; gap:6px 16px; }
+  .platform h2 { font:600 24px var(--pc-font-latin); min-width:110px; }
+  .dl-btn { height:44px; min-width:210px; }
+  small { font-weight:400; opacity:.85; }
+  details { color:var(--pc-ink-2); font-size:14px; min-width:0; }
+  summary { cursor:pointer; }
+  code { display:block; margin-top:8px; }
+  @media(max-width:920px) {
+    .dl-card { grid-template-columns:1fr auto; padding:20px 14px; gap:8px; }
+    .dl-btn { grid-area:1/2/3; }
+    .platform h2 { min-width:0; }
+    .mobile img { display:none; }
+  }
+  @media(max-width:620px) {
+    .dl-head .app-tile { display:none; }
+    .dl-card { grid-template-columns:1fr; gap:14px; }
+    .dl-btn { grid-area:auto; }
+  }
+</style>

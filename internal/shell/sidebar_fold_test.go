@@ -71,3 +71,30 @@ func TestNarrowWindowKeepsTheConversationWide(t *testing.T) {
 		t.Fatalf("the column is beside the page in a narrow window; texts: %v", tt.Texts())
 	}
 }
+
+// TestNarrowWindowKeepsTheWayBack: a window too narrow for the list still
+// has the rail's switch, so a sidebar folded by the width can be asked for
+// and put back. (queue-r8-layout 3)
+func TestNarrowWindowKeepsTheWayBack(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1000, 760)
+	taskPage(t, s, t.TempDir())
+	tt.Frame()
+	if tt.HasText("看板") {
+		t.Fatalf("a 1000-wide window shows the sidebar; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("展开侧栏"); err != nil {
+		t.Fatalf("the rail has no way back to the sidebar in a narrow window: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("看板") {
+		t.Fatalf("the sidebar was asked for and did not show; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("收起侧栏"); err != nil {
+		t.Fatalf("the sidebar it asked for has no way to fold again: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("看板") {
+		t.Fatalf("the sidebar did not fold away again; texts: %v", tt.Texts())
+	}
+}

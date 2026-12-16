@@ -1,7 +1,7 @@
 package shell
 
 // The task page, structure v2 (multi-bot): the list grouped by how each task
-// is going (进行中, 等你, 卡住, 完成), each row naming the bot that does it,
+// is going (进行中, 等你, 出错, 完成), each row naming the bot that does it,
 // the tokens it took and when it last moved; clicking anywhere on a row
 // previews its latest progress beside it; 打开 in the preview opens the task. The
 // head filters by state and the list says so. Failure modes, written before
@@ -90,8 +90,12 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
+	// The board's own texts: the sidebar's marks say the same state words.
 	texts := tt.Texts()
-	heads := []string{"进行中", "等你", "卡住", "完成"}
+	if i := headerIndex(texts, "看板 · 任务"); i >= 0 {
+		texts = texts[i:]
+	}
+	heads := []string{"进行中", "等你", "出错", "已完成"}
 	for _, h := range heads {
 		if headerIndex(texts, h) < 0 {
 			t.Fatalf("no %q group head; texts: %v", h, texts)
@@ -100,8 +104,8 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	cases := []struct{ head, title string }{
 		{"进行中", "跑着的活"},
 		{"等你", "改问候"},
-		{"卡住", "出错的活"},
-		{"完成", "做完的活"},
+		{"出错", "出错的活"},
+		{"已完成", "做完的活"},
 	}
 	for _, c := range cases {
 		if !inGroup(texts, c.head, c.title, heads) {
@@ -187,12 +191,16 @@ func TestTasksV2StateFilter(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if err := tt.Click("筛选 进行中"); err != nil {
+	if err := tt.Click("按状态筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("进行中 1"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	texts := tt.Texts()
-	if headerIndex(texts, "完成") >= 0 {
+	if headerIndex(texts, "已完成") >= 0 {
 		t.Fatalf("the 完成 group is still there under the 进行中 filter; texts: %v", texts)
 	}
 	if !tt.HasText("跑着的活") {
@@ -215,14 +223,14 @@ func TestTasksV2NewTaskMenu(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if err := tt.Click("交给 bot"); err != nil {
+	if err := tt.Click("新建"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if !tt.HasText("交给 Index") {
 		t.Fatalf("新任务 does not offer Index to hand it out; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("交给 Index，由她分派"); err != nil {
+	if err := tt.Click("交给 Index"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -307,7 +315,7 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 	if before < 2 {
 		t.Fatalf("expected the finished task in both sidebar and task list, got %d", before)
 	}
-	if err := tt.Click("完成"); err != nil {
+	if err := tt.Click("已完成"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

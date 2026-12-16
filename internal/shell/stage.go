@@ -72,17 +72,22 @@ func nowLine(v *wsView, tk *taskView, m mood) string {
 	case moodAsking:
 		as, _ := v.pending(tk)
 		if len(as) > 0 {
-			return toolVerb(as[0].req.ToolName) + "要你点头才能继续"
+			// The step group says how many steps ran already; this says
+			// what it waits for, in the words a person uses.
+			return "等你批准" + toolVerb(as[0].req.ToolName)
 		}
 		return "有个问题要你回答"
 	case moodWorking:
+		// Waiting on the user is not work: it says what it waits for, not
+		// that it is still on it.
+		if as, qs := v.pending(tk); len(as)+len(qs) > 0 {
+			return nowLine(v, tk, moodAsking)
+		}
 		for i := len(tk.session.Entries) - 1; i >= 0; i-- {
 			e := tk.session.Entries[i]
 			switch {
-			case e.Busy() && e.Agent != "":
-				return "子代理在" + strings.TrimPrefix(agentProgress(*e), "正在")
-			case e.Busy():
-				return strings.TrimSpace("正在" + toolVerb(e.ToolName) + " " + clip(entrySummary(*e), 60))
+			case e.Busy() && e.Agent == "":
+				return "正在" + stepDoing(e)
 			case e.Kind == events.Reasoning && e.Streaming:
 				return "正在想下一步"
 			case e.Kind == events.Assistant && e.Streaming:

@@ -6,9 +6,12 @@ import (
 
 // The marks of state, after the Precinct design system: each state has a
 // shape of its own as well as a color, so that it reads without color
-// too. Running turns, waiting on the user is a 藤黄 diamond, done and
-// failed are solid rounds with a tick or a cross cut out of them, and
-// what rests (stopped, queued, proposed) is a ring in 枯墨.
+// too. Running turns. Waiting on the user is a 藤黄 diamond. Done and
+// failed are rounds with a tick or a cross in them. A stopped task is a solid
+// round of a plain grey with a bar cut out of it; one queued or not yet started is an
+// empty ring of 枯墨: two rests, told apart by shape and by color, in a list
+// and in a chart alike. No mark is a square, which would read as a box to
+// tick or as the stop button.
 
 // mark is a state's mark.
 type mark int
@@ -18,7 +21,8 @@ const (
 	markWait             // waiting on the user
 	markDone             // done
 	markFail             // failed
-	markRest             // stopped, queued or not started: at rest
+	markRest             // queued, proposed or not started: at rest, to come
+	markStop             // stopped by the user or by the program: at rest, over
 )
 
 // The done and failed marks: single centered SVGs (circle with check or cross)
@@ -44,6 +48,8 @@ func markColorOf(th *ui.Theme, pal *palette, m mark) ui.Color {
 		return pal.done
 	case markFail:
 		return th.Danger
+	case markStop:
+		return pal.stopped
 	}
 	return pal.subtle
 }
@@ -58,6 +64,13 @@ func stateMark(c *ui.Context, pal *palette, m mark) {
 	case markWait:
 		// design-value: 印记的菱形: 圆角跟着尺寸走
 		box.Children(func() { ui.Box(c).Size(7.6, 7.6).Radius(1.4).Rotate(45).Background(col) })
+	case markStop:
+		box.Children(func() {
+			// design-value: 印记的圆: 半径是边长的一半
+			ui.Row(c).Size(11, 11).Radius(5.5).Background(col).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 1.8).Radius(0.9).Background(pal.content) // design-value: 圆里镂空的横条, 纸色
+			})
+		})
 	case markDone, markFail:
 		ic := icCutTick
 		if m == markFail {
@@ -72,18 +85,21 @@ func stateMark(c *ui.Context, pal *palette, m mark) {
 	}
 }
 
+// stateMarkTip is a state's mark alone, with its word on hover: where a
+// list shows the mark without the word, the pointer can still ask.
+func stateMarkTip(c *ui.Context, pal *palette, m mark, word string) {
+	if word == "" {
+		word = markWord(m)
+	}
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Label(word).Tooltip(word).Children(func() {
+		stateMark(c, pal, m)
+	})
+}
+
 // status is a state's mark and a word: 运行中, 等你确认, 已完成.
 func status(c *ui.Context, pal *palette, m mark, text string) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 		stateMark(c, pal, m)
 		ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
-	})
-}
-
-// wsTile is a workspace's initial on a rounded square of 笺: workspaces
-// are squares, people are round.
-func wsTile(c *ui.Context, pal *palette, text string, size float32) {
-	ui.Column(c).Size(size, size).Radius(size * 0.3).Background(pal.avatar).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(size * 0.52).FontWeight(600).Font(pal.display).TextColor(c.Theme().TextMuted)
 	})
 }

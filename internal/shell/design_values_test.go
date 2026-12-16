@@ -157,6 +157,133 @@ func TestDesignLintOnScaleNumbersPass(t *testing.T) {
 	}
 }
 
+// TestDesignLintColumnWidth: a page's column takes its width from the
+// column token. A block that brings its own width is off the line the words,
+// the work's blocks, the cards and the composer share.
+func TestDesignLintColumnWidth(t *testing.T) {
+	src := "package x\n\nimport \"github.com/egoist/mygo/ui\"\n\nfunc f(c *ui.Context) {\n" +
+		"\tui.Column(c).Width(720)\n" +
+		"\tui.Column(c).Padding(8, 8).Gap(4).MaxWidth(760)\n" +
+		"\tui.Column(c).Width(colW)\n" +
+		"\tui.Text(c, \"x\").MaxWidth(680)\n" +
+		"\tui.Column(c).Width(280)\n" +
+		"}\n"
+	dir := writeTempGo(t, "col.go", src)
+	findings, err := designlint.Check(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []int
+	for _, f := range findings {
+		if f.Rule != designlint.RuleColumn {
+			continue
+		}
+		lines = append(lines, f.Line)
+	}
+	if len(lines) != 2 || lines[0] != 6 || lines[1] != 7 {
+		t.Fatalf("a page column's literal width should be a layout-column finding on lines 6 and 7, got %v", findings)
+	}
+}
+
+func TestDesignLintRejectsSymbolsDrawnAsText(t *testing.T) {
+	cases := map[string]string{
+		"emoji":   "package x\n\nvar s = \"⏰ 提醒\"\n",
+		"check":   "package x\n\nvar s = \"✓ 买牛奶\"\n",
+		"cross":   "package x\n\nvar s = \"✗ 失败\"\n",
+		"warning": "package x\n\nvar s = \"⚠️ 已逾期\"\n",
+		"chevron": "package x\n\nvar s = \"详情 ▸\"\n",
+		"arrow":   "package x\n\nvar s = \"在 GitHub 打开 ↗\"\n",
+	}
+	for name, src := range cases {
+		dir := writeTempGo(t, "bad.go", src)
+		findings, err := designlint.Check(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findRule(findings, designlint.RuleSymbol); !ok {
+			t.Fatalf("%s: a symbol in a UI string should be a ui-symbol finding, got %v", name, findings)
+		}
+	}
+}
+
+func TestDesignLintAllowsArrowsAndShortcutKeysInStrings(t *testing.T) {
+	// An arrow between two names and the keys of a shortcut are text, not
+	// icons: they read as text at any size and color.
+	dir := writeTempGo(t, "ok.go", "package x\n\nvar s = \"feature/greet → main\"\nvar k = \"↑↓ 选择 · Tab 或 ↵ 填入 · ⌘S 保存\"\n")
+	findings, err := designlint.Check(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("arrows in prose and shortcut keys are text, got %v", findings)
+	}
+}
+
+func TestDesignLintRejectsInternalWords(t *testing.T) {
+	cases := map[string]string{
+		"worktree":    "package x\n\nvar s = \"这个任务的 worktree 有未合并的改动\"\n",
+		"工作树":         "package x\n\nvar s = \"工作树 feat/x\"\n",
+		"poteto-mode": "package x\n\nvar s = \"poteto-mode 已开\"\n",
+		"pstack":      "package x\n\nvar s = \"@precinct/pstack 在跑\"\n",
+		"调参":          "package x\n\nvar s = \"调参\"\n",
+		"签名索引":        "package x\n\nvar s = \"从签名索引浏览\"\n",
+		"星核":          "package x\n\nvar s = \"思考强度：星核\"\n",
+		"gitea":       "package x\n\nvar s = \"Gitea 上读不到这个 PR\"\n",
+		"基线版本":        "package x\n\nvar s = \"基线版本 abc1234\"\n",
+		"写回版本":        "package x\n\nvar s = \"写回版本已经改好\"\n",
+		"ticket":      "package x\n\nvar s = \"这个 Ticket 还没关\"\n",
+		"最近会话":        "package x\n\nvar s = \"最近会话里有三个任务\"\n",
+		"version":     "package x\n\nvar s = \"最新 0.1.0-alpha.0\"\n",
+	}
+	for name, src := range cases {
+		dir := writeTempGo(t, "words.go", src)
+		findings, err := designlint.Check(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findRule(findings, designlint.RuleWord); !ok {
+			t.Fatalf("%s: an internal word in a UI string should be a ui-word finding, got %v", name, findings)
+		}
+	}
+}
+
+func TestDesignLintAllowsReasonedInternalWord(t *testing.T) {
+	// A word a line must keep says why, on the line or above it.
+	dir := writeTempGo(t, "kept.go",
+		"package x\n\nvar a = \"worktree.commit\" // ui-word: a protocol op the plugin calls\n\n// ui-word: the plugin's own package name\nvar b = \"@precinct/pstack\"\n")
+	findings, err := designlint.Check(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("a reasoned internal word should pass, got %v", findings)
+	}
+}
+
+func TestDesignLintRejectsReasonlessInternalWord(t *testing.T) {
+	dir := writeTempGo(t, "reasons.go", "package x\n\nvar s = \"worktree\" // ui-word:\n")
+	findings, err := designlint.Check(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findRule(findings, designlint.RuleReason); !ok {
+		t.Fatalf("`ui-word:` with no reason should be a design-value-reason finding, got %v", findings)
+	}
+}
+
+func TestDesignLintIgnoresWordsInCode(t *testing.T) {
+	// Import paths and struct tags name code: a user never reads them.
+	dir := writeTempGo(t, "code.go",
+		"package x\n\nimport \"github.com/example/worktree\"\n\ntype T struct {\n\tWorktree string `json:\"worktree\"`\n}\n\nvar _ = worktree.X\n")
+	findings, err := designlint.Check(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findRule(findings, designlint.RuleWord); ok {
+		t.Fatalf("a word in an import path or a struct tag is code, got %v", findings)
+	}
+}
+
 func TestDesignLintAllowlistedOldCodePasses(t *testing.T) {
 	dir := writeTempGo(t, "old.go", "package x\n\nimport \"github.com/egoist/mygo/ui\"\n\nvar c = ui.Hex(\"#112233\")\n")
 	first, err := designlint.Check(dir, nil)

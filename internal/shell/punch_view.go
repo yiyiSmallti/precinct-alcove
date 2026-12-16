@@ -229,7 +229,7 @@ func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
 								s.remote.groupErr = describe(err)
 								return
 							}
-							s.remote.groupMsg = "已连接：" + rc.DeviceName + "（" + transportLabel(rc.Transport) + "）"
+							s.remote.groupMsg = "已连接：" + deviceTitle(rc.DeviceName) + "（" + transportLabel(rc.Transport) + "）"
 						})
 						s.refreshPeers()
 						refresh()

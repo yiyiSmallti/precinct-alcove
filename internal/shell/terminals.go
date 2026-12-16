@@ -124,17 +124,20 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
-	term *vterm.Terminal // the running program; nil once it ended
-	hist *vterm.Terminal // the scrollback of a session that ended
+	options termsess.Options
+	term    *vterm.Terminal // the running program; nil once it ended
+	hist    *vterm.Terminal // the scrollback of a session that ended
 	// exitHistory is the scrollback taken when the program last ended, the
 	// same history.vt gets: remote controllers read it while the save is
 	// still under way.
 	exitHistory []byte
 	hooks       *termsess.Server
-	conv        *termsess.Conversation
-	tail        *termsess.Tail
-	rec         *termsess.Records
-	dir         string // where the program runs
+	// Read-only preview when hooks have not provided a durable identity.
+	screenEntries []*events.Entry
+	conv          *termsess.Conversation
+	tail          *termsess.Tail
+	rec           *termsess.Records
+	dir           string // where the program runs
 	// exited is closed once the running program's process exited (wait
 	// off the UI thread); set with term.
 	exited     func() <-chan struct{}
@@ -389,6 +392,9 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 // window shows, sends it the first message once the program runs, and
 // shows it when the host's state comes back.
 func (s *Shell) startHostTerminal(v *wsView, program, first string) {
+	s.startHostWithOptions(v, program, first, termsess.Options{})
+}
+func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options) {
 	wsID, hostID := v.ws.ID, s.hostID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -398,7 +404,7 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 			SessionID string `json:"sessionId"`
 		}
 		if err == nil {
-			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{WorkspaceID: wsID, Program: program}, &started)
+			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{Options: options, WorkspaceID: wsID, Program: program}, &started)
 		}
 		// The host holds the message until the program is up.
 		if err == nil && strings.TrimSpace(first) != "" {
@@ -425,7 +431,7 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 	if s.isRemote() && s.showsHost() && !worktree {
 		// This computer's resident host runs it (ADR 0017 第 2 期): it lives
 		// on when the window closes.
-		s.startHostTerminal(v, program, first)
+		s.startHostWithOptions(v, program, first, v.cliOptions(program, first))
 		return nil
 	}
 	if s.isRemote() {
@@ -462,6 +468,9 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 	}
 	tk := s.addTask(v, meta)
 	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}}
+	if from == "" {
+		tk.term.options = v.cliOptions(program, first)
+	}
 	tk.term.conv = termsess.NewConversation(program)
 	v.current = id
 	s.focus(v.ws.ID)
@@ -550,6 +559,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	ts.launching = false
+	// The login-shell lookup can finish after HangUpTerminals has already
+	// visited this task. Do not start a new process during shutdown.
+	if s.quitting.Load() {
+		return
+	}
 	prevExited := tk.meta.Terminal.Exited
 	// The last run's follower still reading (launchTerminal gave up waiting
 	// for it): this start ends that run in the ledger with what was read of
@@ -606,7 +620,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if err != nil {
 		node, hookFile = "", ""
 	}
-	l := termsess.Launch{Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
 	if meta.Program == termsess.Agy {
@@ -648,7 +662,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		}
 	}
 	var term *vterm.Terminal
-	opts := vterm.Options{
+	opts := vterm.Options{Theme: terminalLightTheme(), DarkTheme: vterm.DarkTheme(),
 		Command: l.Command(), Dir: ts.dir, Env: l.Env(), Font: font,
 		OnNotify: func(title, body string) {
 			s.post(func() {
@@ -705,6 +719,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.exited = term.Done
 	}
 	ts.starts++
+	ts.screenEntries = nil
 	ts.codexHooks = meta.Program == termsess.Codex && hookFile != ""
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
@@ -916,6 +931,9 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	var tail *termsess.Tail
+	var screenTail *termsess.Tail
+	var screenConv *termsess.Conversation
+	var nextMatch time.Time
 	final := false // the program ended: a last line without a newline counts
 	// read takes the transcript's next chunk (at most termsess's maxRead)
 	// and reports whether it got anything. What it read goes into the
@@ -927,18 +945,56 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 		var path, agentID string
 		var until int64
 		var active, waitForHook bool
+		var screen string
 		ready := true
 		s.now(func() {
 			active = ts.run == gen
 			if active {
 				path, agentID = transcriptPath(tk, dir), tk.meta.Terminal.AgentSession
 				waitForHook = ts.codexHooks && agentID == ""
+				if waitForHook && path == "" && screenTail == nil && ts.term != nil && !ts.needsTerminal && time.Now().After(nextMatch) && !final {
+					nextMatch = time.Now().Add(3 * time.Second)
+					for _, line := range terminalProgress(ts.term.Text()) {
+						screen += "• " + line + "\n"
+					}
+				}
 				if ts.tail != nil && ts.tail.Path == path {
 					tail = ts.tail
 				}
 				until, ready = ts.ledgerUntil, ts.ledgerReady
 			}
 		})
+		// A match from the screen is display-only. Never bind resume, ledger,
+		// remote export or permissions to a guessed agent session.
+		if active && waitForHook && path == "" && program == termsess.Codex {
+			if screen != "" {
+				if p, _ := termsess.MatchCodexScreen(dir, since, screen); p != "" {
+					screenTail = &termsess.Tail{Path: p}
+					screenConv = termsess.NewConversation(program)
+				}
+			}
+			if screenTail == nil {
+				return false
+			}
+			before := screenTail.Consumed()
+			lines, reset, err := screenTail.Read()
+			if err != nil || len(lines) == 0 && !reset {
+				return false
+			}
+			s.now(func() {
+				if ts.run != gen || tk.meta.Terminal.AgentSession != "" || transcriptPath(tk, dir) != "" {
+					return
+				}
+				if reset {
+					screenConv = termsess.NewConversation(program)
+				}
+				for _, line := range lines {
+					screenConv.Feed(line)
+				}
+				ts.screenEntries = screenConv.Entries
+			})
+			return screenTail.Consumed() > before
+		}
 		if active && program == termsess.Agy {
 			if id := termsess.FindAgyConversation(filepath.Join(s.App.TerminalDir(tk.meta.ID), termsess.AgyLogName)); id != "" && (id != agentID || path == "") {
 				p := termsess.AgyTranscript(id)
@@ -1232,7 +1288,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 		return // the program ended first: endTerminal left it to the transcript
 	}
 	if device == "" {
-		device = s.localDeviceName()
+		device = s.localDevice()
 	}
 	d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: ta.session, RequestID: a.req.RequestID, Tool: ta.tool, Input: ta.input, Device: device}
 	switch out {
@@ -1294,7 +1350,7 @@ func (s *Shell) resolvePending(v *wsView, tk *taskView) {
 			continue
 		}
 		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: p.session, RequestID: p.reqID, Tool: p.tool,
-			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDeviceName()}
+			Input: p.input, Outcome: outcome, AnsweredIn: "terminal", Device: s.localDevice()}
 		s.termDecide(v, tk, d)
 	}
 	ts.pending = kept
@@ -1402,7 +1458,7 @@ func (s *Shell) flushPending(v *wsView, tk *taskView) {
 	ts := tk.term
 	for _, p := range ts.pending {
 		d := termsess.Decision{WorkspaceID: v.ws.ID, SessionID: p.session, RequestID: p.reqID, Tool: p.tool,
-			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()}
+			Input: p.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDevice()}
 		s.termDecide(v, tk, d)
 	}
 	ts.pending = nil
@@ -1475,7 +1531,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 				ts.pending = append(ts.pending, termPending{reqID: a.req.RequestID, tool: ta.tool, input: ta.input, callID: ta.callID, session: ta.session})
 			} else {
 				s.termDecide(v, tk, termsess.Decision{WorkspaceID: v.ws.ID, SessionID: ta.session, RequestID: a.req.RequestID, Tool: ta.tool,
-					Input: ta.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDeviceName()})
+					Input: ta.input, Outcome: "unknown", AnsweredIn: "terminal", Device: s.localDevice()})
 			}
 			continue
 		}
@@ -1576,7 +1632,10 @@ func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
 	}
 	// Each image's path first, a paste of its own as a drop is: both
 	// programs take a pasted path alone as the image; then the text.
-	pastes := append(images, text)
+	pastes := images
+	if text != "" {
+		pastes = append(pastes, text)
+	}
 	ts.err = ""
 	s.terminalPaste(v, tk, pastes, len(images) == 0)
 }
@@ -1702,9 +1761,11 @@ func (s *Shell) HangUpTerminals() {
 	s.quitting.Store(true)
 	s.stopAllTerminalWatchers()
 	s.mu.Lock()
+	s.dropForm()
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
+				tk.endWork("")
 				if tk.term != nil && tk.term.term != nil {
 					s.endTerminalByAlcove(v, tk)
 				}
@@ -1757,7 +1818,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 func (s *Shell) saveTerminalManifest(v *wsView, tk *taskView) {
 	t := *tk.meta.Terminal
 	m := termsess.Manifest{ID: t.RepoSession, Workspace: v.ws.ID, Tasks: []string{tk.meta.ID}, Runtime: t.Program, Title: tk.meta.Title,
-		Device: s.localDeviceName(), Transcript: t.Transcript, StartedAt: tk.meta.CreatedAt, EndedAt: t.EndedAt, Status: "running"}
+		Device: s.localDevice(), Transcript: t.Transcript, StartedAt: tk.meta.CreatedAt, EndedAt: t.EndedAt, Status: "running"}
 	if t.Exited {
 		m.Status = "ended"
 	}
@@ -1847,24 +1908,7 @@ func (s *Shell) refreshChanges(tk *taskView) {
 	ts.changesBusy = true
 	dir := ts.dir
 	go func() {
-		// -z: paths as they are, not quoted and escaped.
-		out, err := exec.Command("git", "-C", dir, "status", "--porcelain=v1", "-z", "-uall", "--", ".").Output()
-		var list []termChange
-		if err == nil {
-			list = parseStatusZ(string(out))
-			// Porcelain paths are relative to the repository root; the
-			// panel and loadPatch work from the session's folder, which
-			// may be a subdirectory.
-			if pre, perr := exec.Command("git", "-C", dir, "rev-parse", "--show-prefix").Output(); perr == nil {
-				if p := strings.TrimSpace(string(pre)); p != "" {
-					for i := range list {
-						list[i].path = strings.TrimPrefix(list[i].path, p)
-					}
-				}
-			} else {
-				list = nil
-			}
-		}
+		list := readTaskGit(dir).files
 		s.post(func() {
 			ts.changes, ts.changesAt, ts.changesBusy = list, time.Now(), false
 			ts.patches = map[string]string{}

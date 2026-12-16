@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // failAction is the one way out an error offers.
@@ -16,6 +19,7 @@ const (
 	actRetry   failAction = iota // send the turn on again
 	actModel                     // switch the model from the chip
 	actInstall                   // where executors are installed
+	actKey                       // the service's key, in 模型服务
 	actNone                      // nothing to do about it here
 )
 
@@ -41,7 +45,7 @@ func failureOf(raw string) failure {
 	case containsAny(low, "429", "rate limit", "rate_limit", "too many requests"):
 		return known("请求太频繁，被模型服务限流了", actRetry)
 	case containsAny(low, "401", "403", "invalid api key", "invalid_api_key", "unauthorized", "authentication"):
-		return known("模型服务不认这个 key", actModel)
+		return known("模型服务的 API 密钥无效", actKey)
 	case containsAny(low, "context length", "context_length", "context window", "too long", "maximum context"):
 		return known("对话超出了这个模型的上下文上限", actNone)
 	case containsAny(low, "econnrefused", "enotfound", "etimedout", "timeout", "timed out", "fetch failed", "socket hang up", "connection refused"):
@@ -66,56 +70,102 @@ func containsAny(s string, subs ...string) bool {
 // one sentence, the way out beside it, and the raw error behind 详情.
 func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, retry func()) {
 	t := c.Theme()
+	if f.Action == actKey {
+		if name := s.serviceName(); name != "" {
+			f.Reason = name + " 的 API 密钥无效"
+		}
+	}
+	sp := statusCardSpec{Icon: icAlert, Ink: t.Danger, Tint: t.Danger, Title: f.Reason}
+	if f.Raw != "" && strings.TrimSpace(f.Raw) != f.Reason {
+		sp.Raw = f.Raw
+	}
+	switch f.Action {
+	case actRetry:
+		if retry != nil {
+			sp.Main, sp.MainOn, sp.MainUsable = "重试", retry, true
+		}
+	case actModel:
+		sp.Main, sp.MainUsable = "换模型", true
+		sp.MainOn = func() { s.runMenu = true }
+	case actInstall:
+		sp.Main, sp.MainUsable = "重新安装", true
+		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabRuntimes }
+	case actKey:
+		// The key is what to fix; another model, or trying again once
+		// it is fixed, are the ways round it.
+		sp.Main, sp.MainUsable = "检查 API 密钥", true
+		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabModel }
+		sp.Second, sp.SecondOn = "换模型", func() { s.runMenu = true }
+		if retry != nil {
+			sp.Third, sp.ThirdOn = "重试", retry
+		}
+	}
+	s.statusCard(c, pal, key, sp)
+}
+
+// serviceName names the model service tasks run with, as its provider is
+// known ("" when there is none): DeepSeek, not the label the user gave it.
+func (s *Shell) serviceName() string {
+	cr := s.defaultCred()
+	if cr == nil {
+		return ""
+	}
+	if p, ok := credentials.ProviderOf(cr.Provider); ok && p.ID != credentials.Custom {
+		return p.Name
+	}
+	return cr.Label
+}
+
+// Keep the original reason (including a process exit status) available in
+// details when the notice supplies a more useful title.
+func noticeFailure(head, why string) failure {
+	f := failureOf(why)
+	if head != "" && f.Raw == "" {
+		f.Reason, f.Raw = head, why
+	}
+	return f
+}
+
+// lastFailure is the turn the task stopped on: the last entry of its
+// transcript, when that entry is a failure. A task with no executor says it
+// in the one card at its foot, beside what happened.
+func lastFailure(sess *events.Session) *failure {
+	if sess == nil || len(sess.Entries) == 0 {
+		return nil
+	}
+	e := sess.Entries[len(sess.Entries)-1]
+	if e == nil || !e.IsError {
+		return nil
+	}
+	f := noticeFailure(noticeParts(e.Text))
+	return &f
+}
+
+// quietFailure is a failure inside a task something else already speaks for:
+// what happened, muted, with no mark and no way out of its own. The one card
+// at the task's foot carries the alarm and the way on.
+func (s *Shell) quietFailure(c *ui.Context, pal *palette, key string, f failure) {
+	t := c.Theme()
 	if s.errFolds == nil {
 		s.errFolds = map[string]bool{}
 	}
 	fold := s.errFolds[key]
-	cardBox(c, pal, cardPlain).Key(key).Gap(4).Padding(8, 12).
-		Border(1, t.Danger.Alpha(0.28)).Background(t.Danger.Alpha(0.06)).Children(func() {
+	ui.Column(c).Key(key).Gap(2).Padding(0, 4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Icon(c, icAlert).Size(13, 13).TextColor(t.Danger).Shrink(0)
-			ui.Text(c, f.Reason).FontSize(12.5).TextColor(t.Text).Selectable().Grow(1).MinWidth(0)
-			switch f.Action {
-			case actRetry:
-				if retry != nil && smallButton(c, btnSecondary, "重试").Key(key+":retry").Clicked() {
-					retry()
+			ui.Text(c, f.Reason).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if f.Raw != "" {
+				label := "详情"
+				if fold {
+					label = "收起详情"
 				}
-			case actModel:
-				if smallButton(c, btnSecondary, "换模型").Key(key + ":model").Clicked() {
-					s.runMenu = true
-				}
-			case actInstall:
-				if smallButton(c, btnSecondary, "重新安装").Key(key + ":install").Clicked() {
-					s.page, s.prefs.tab = PageSettings, tabRuntimes
+				if disclosureButton(c, label, fold).Key(key + ":fold").Clicked() {
+					s.errFolds[key] = !fold
 				}
 			}
 		})
-		if f.Raw != "" && strings.TrimSpace(f.Raw) != f.Reason {
-			label := "详情"
-			if fold {
-				label = "收起详情"
-			}
-			row := ui.Row(c).Key(key+":fold").Height(22).Gap(4).Padding(0, 2).Radius(6).AlignItems(ui.Center).
-				Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
-			if row.Hovered() {
-				row.Background(pal.hover)
-			}
-			row.Children(func() {
-				ic := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
-				target := float32(-90)
-				if fold {
-					target = 0
-				}
-				ic.Rotate(ic.AnimateTo("err", target, ui.Snappy))
-				ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).SingleLine()
-			})
-			if row.Clicked() {
-				s.errFolds[key] = !fold
-			}
-			if fold {
-				ui.Text(c, f.Raw).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().
-					Padding(4, 8).Background(pal.code)
-			}
+		if fold && f.Raw != "" {
+			ui.Text(c, f.Raw).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().
+				Padding(4, 8).Background(pal.code)
 		}
 	})
 }

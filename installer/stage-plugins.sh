@@ -44,6 +44,15 @@ for plugin in dovetail daily cloister; do
   "$tmp/dovetail" pack "$dovetail/plugins/alcove/$plugin" -o "$tmp/out" >/dev/null
 done
 "$runtimes/build.sh" "$tmp/out" pi codex dsh
+# Earlier Pi plugins mistake the macOS archive's pi/ directory for the executable.
+node -e '
+  const {name, version} = require(process.argv[1])
+  const [major, minor, patch] = version.split(/[.+-]/, 3).map(Number)
+  const fixed = major > 0 || minor > 2 || (minor === 2 && patch >= 2 && !version.startsWith("0.2.2-"))
+  if (name !== "@precinct/pi" || !fixed) {
+    throw new Error("stage-plugins: expected @precinct/pi >= 0.2.2, got " + name + "@" + version)
+  }
+' "$tmp/out/pi/package.json"
 # runtimes' build packs each provider and leaves its directory next to the
 # tarball: sign the managed runtime there and pack it again.
 if [ -n "$devid" ]; then

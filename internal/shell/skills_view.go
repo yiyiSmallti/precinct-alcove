@@ -245,6 +245,19 @@ func (s *Shell) createSkill() {
 // files and text at the right.
 func (s *Shell) skillsView(c *ui.Context, pal *palette) {
 	s.ensureSkills()
+	st := &s.skills
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icSparkle) }, title: "技能", actions: func() {
+		scope := app.SkillWorkspace
+		if st.newScope == 1 {
+			scope = app.SkillPersonal
+		}
+		if s.PickFolder != nil || s.PickFiles != nil {
+			s.importButton(c, pal, scope)
+		}
+		if button(c, btnPrimary, "新建").Clicked() && !st.newBusy {
+			st.creating, st.newErr = true, ""
+		}
+	}})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.skillsList(c, pal)
 		s.skillsDetail(c, pal)
@@ -279,20 +292,6 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 		shown = append(shown, sk)
 	}
 	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Height(52).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Icon(c, icSparkle).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, "技能").Bold().FontSize(14).Grow(1)
-			scope := app.SkillWorkspace
-			if st.newScope == 1 {
-				scope = app.SkillPersonal
-			}
-			if s.PickFolder != nil || s.PickFiles != nil {
-				s.importButton(c, pal, scope)
-			}
-			if smallButton(c, btnPrimary, "新建").Clicked() && !st.newBusy {
-				st.creating, st.newErr = true, ""
-			}
-		})
 		ui.Row(c).Padding(8, 12, 4).Children(func() {
 			ui.SearchField(c, &st.query).Label("搜索技能").Placeholder("搜索技能").Grow(1)
 		})
@@ -340,7 +339,7 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 					case sk.Scope != lastScope || (sk.Scope == app.SkillPlugin && sk.Plugin != lastPlugin):
 						title := scopeTitleOf(sk.Scope)
 						if sk.Scope == app.SkillPlugin {
-							title = "插件 · " + displayName(sk.Plugin)
+							title = "插件 · " + s.packageTitle(sk.Plugin)
 						}
 						sectionLabel(c, title)
 						lastScope, lastPlugin = sk.Scope, sk.Plugin
@@ -441,10 +440,10 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					display(c, pal, sk.Name, 22)
+					heading(c, sk.Name, headingDetail)
 					scope := scopeTitleOf(sk.Scope)
 					if sk.Scope == app.SkillPlugin {
-						scope = "插件 · " + displayName(sk.Plugin)
+						scope = "插件 · " + s.packageTitle(sk.Plugin)
 					}
 					tag(c, pal, scope)
 					if !sk.Enabled {
@@ -586,7 +585,7 @@ func (s *Shell) skillReader(c *ui.Context, pal *palette, sk app.Skill) {
 			}
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(20, 24, 40).MaxWidth(760).Gap(12).Children(func() {
+			ui.Column(c).Padding(20, 24, 40).MaxWidth(colW).Gap(12).Children(func() {
 				switch {
 				case st.fileErr != "":
 					errorNote(c, st.fileErr)
@@ -671,7 +670,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 			Background(pal.content).Border(1, pal.hairline).
 			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("新建技能")
 		ui.Column(c).Padding(16, 20, 16).Gap(12).Children(func() {
-			ui.Text(c, "新建技能").Font(pal.display).FontSize(17).FontWeight(600)
+			heading(c, "新建技能", headingCard)
 			ui.Text(c, "技能是一个放着 SKILL.md 的文件夹，在对话里用 /名字 调用它。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "名字").FontSize(12).TextColor(t.TextMuted)
@@ -710,7 +709,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 func (s *Shell) importButton(c *ui.Context, pal *palette, scope string) {
 	t := c.Theme()
 	btn := ui.Row(c).Key("skill-import").Height(btnS.h).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
-		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("导入技能").Transition(fade)
+		Border(1, pal.edge).Cursor(ui.CursorPointer).Focusable().Label("导入技能").Transition(fade)
 	if btn.Hovered() {
 		btn.Background(pal.hover)
 	}

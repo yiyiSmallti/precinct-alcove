@@ -39,6 +39,9 @@ func (s *Shell) sourceOf(w workspace.Workspace, id string) string {
 // sourceLabel names who started a task: the cloud bot for a workspace a
 // plugin owns, else the plugin the user let run it.
 func (s *Shell) sourceLabel(w workspace.Workspace, source string) string {
+	if source == dailySource {
+		return s.agentName()
+	}
 	if source == w.OwnerName() {
 		return "云端 bot"
 	}
@@ -117,15 +120,28 @@ func (t *taskView) prependQueued(text string) {
 	t.queued = append([]queuedMsg{{id: newID()[:8], text: text}}, t.queued...)
 }
 
-// recoverOnExit clears in-flight stop/steer flags after a runtime process exits
-// and moves any waiting immediate message back into the actionable queue.
-func (t *taskView) recoverOnExit() {
+// runtimeExited settles partial output without dispatching queued messages.
+// It reports whether the transcript changed.
+func (t *taskView) runtimeExited(why string) bool {
+	// Clean idle eviction between rounds can resume on the next prompt.
+	if t.run != nil && (why != "" || t.run.timer == nil) {
+		t.endWork("运行中断，已停止自动执行")
+	}
+	t.runtimeID = ""
+	changed := t.session.Exited()
+	if t.session.Running() {
+		t.session.Interrupt(why)
+		changed = true
+	}
+	t.stepAt = nil
+	t.turnAt, t.lastProgress = time.Time{}, time.Time{}
 	t.stopping = false
 	t.steering = nil
 	if t.pendingImmediate != "" {
 		t.prependQueued(t.pendingImmediate)
 		t.pendingImmediate = ""
 	}
+	return changed
 }
 
 func (t *taskView) dropSteering(text string) {
@@ -170,13 +186,37 @@ func (t *taskView) nextQueuedOnIdle() string {
 	return ""
 }
 
+// These adapters allocate seq and turn numbers in memory. After an idle
+// restart or a change of route they resume the agent thread, but number
+// new events from 1. Index and dsh keep their durable log's cursor.
+func (t *taskView) applyRuntimeEvent(runtimeID string, e alrt.Event) bool {
+	if runtimeID != "" {
+		// Tool output arrives on a separate connection. A late delta
+		// must not move the cursor back to a retired process.
+		if e.Method == "session.live" && t.runtimeID != "" && t.runtimeID != runtimeID {
+			return false
+		}
+		t.runtimeID = runtimeID
+		switch t.meta.RuntimeKind() {
+		case "codex", "codex-native", "claude-code", "claude-code-native", "pi":
+			t.session.BindProcess(runtimeID)
+		}
+	}
+	kind := t.meta.RuntimeKind()
+	t.session.CodexStepOffset = kind == "codex" || kind == "codex-native"
+	return t.session.Apply(e.Method, e.Params)
+}
+
 // apply folds a runtime event into a task, keeping the index's title and
 // order and the transcript in step.
-func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
+func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 	wasRunning, finished := t.session.Running(), t.session.Finished
 	prevEntries := len(t.session.Entries)
-	applied := t.session.Apply(e.Method, e.Params)
+	applied := t.applyRuntimeEvent(runtimeID, e)
 	t.clearSteeredEntries(prevEntries)
+	if len(t.session.Entries) > prevEntries {
+		t.observeWork(t.session.Entries[prevEntries:])
+	}
 	if t.session.Finished != finished {
 		// A tool call ended and may have written files: the file tree
 		// reads the workspace again. It may also have pushed a branch or
@@ -187,22 +227,14 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	if !applied {
 		return
 	}
-	// Running tool calls: when each started, for the rail's 后台.
-	busy := map[string]time.Time{}
-	for _, en := range t.session.Entries {
-		if en.Busy() {
-			if at, ok := t.stepAt[en.Key]; ok {
-				busy[en.Key] = at
-			} else {
-				busy[en.Key] = time.Now()
-			}
-		}
+	now := s.nowT()
+	if t.session.Running() {
+		t.lastProgress = now
 	}
-	t.stepAt = busy
-	// A command still running past bgMinAge is a background task: redraw once
-	// it is, so its tab and count appear without waiting for another event.
-	if len(busy) > 0 {
-		time.AfterFunc(bgMinAge+100*time.Millisecond, func() { s.post(func() {}) })
+	// Appending more text to an existing entry does not change which tools
+	// are running. Avoid a full history scan and a timer per output delta.
+	if len(t.session.Entries) != prevEntries || t.session.Finished != finished || wasRunning != t.session.Running() {
+		s.trackSteps(t, now)
 	}
 	changed := t.retitle()
 	var dispatchNext string
@@ -210,18 +242,28 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 		t.meta.UpdatedAt = time.Now().UTC()
 		changed = true
 		if running {
-			t.turnAt = time.Now()
+			// A turn started elsewhere while waiting for our next round.
+			if t.run == nil || t.run.timer != nil {
+				t.endWork("")
+			}
+			t.turnAt = now
 		} else if !t.turnAt.IsZero() {
 			// The turn that just ended: how long it took, for its line.
 			if key := lastTurnKey(t.session.Entries); key != "" {
 				if t.turnTook == nil {
 					t.turnTook = map[string]time.Duration{}
 				}
-				t.turnTook[key] = time.Since(t.turnAt)
+				t.turnTook[key] = now.Sub(t.turnAt)
 			}
-			t.turnAt = time.Time{}
+			t.turnAt, t.lastProgress = time.Time{}, time.Time{}
+			// A turn that ended out of the user's sight is news: its row in
+			// the sidebar says how it ended until the task is opened.
+			if s.page != pageWS+v.ws.ID || v.current != t.meta.ID {
+				t.meta.Unread = true
+			}
 			s.staleFiles(v.ws.Dir)
 			s.saveTranscript(v, t)
+			s.workIdle(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
 		}
 	}
@@ -231,7 +273,32 @@ func (s *Shell) apply(v *wsView, t *taskView, e alrt.Event) {
 	if dispatchNext != "" {
 		// s.apply always handles a local runtime event (even under withLocalState
 		// while mirroring a remote device), so dispatch must stay local.
-		s.sendLocalWithMode(v, t, dispatchNext, "", true)
+		s.sendLocalWithMode(v, t, dispatchNext, "", true, nil)
+	}
+}
+
+// trackSteps keeps the start time of running tools for the background tab.
+func (s *Shell) trackSteps(t *taskView, now time.Time) {
+	busy := map[string]time.Time{}
+	started := false
+	for _, en := range t.session.Entries {
+		at, ok := t.stepAt[en.Key]
+		if en.Busy() {
+			if !ok {
+				at, started = now, true
+			}
+			busy[en.Key] = at
+		} else if ok {
+			// A call that ended since: how long it took, for its row.
+			if t.stepTook == nil {
+				t.stepTook = map[string]time.Duration{}
+			}
+			t.stepTook[en.Key] = now.Sub(at)
+		}
+	}
+	t.stepAt = busy
+	if started {
+		time.AfterFunc(bgMinAge+100*time.Millisecond, func() { s.post(func() {}) })
 	}
 }
 
@@ -343,20 +410,32 @@ func lastTurnKey(es []*events.Entry) string {
 }
 
 // titleFrom makes a task title from what the user first asked: its first
-// sentence, cut to about 16 characters, so that the list of tasks says what
-// each one is about.
+// clause, short enough for the bar over the task and a sidebar row to say
+// whole. The message itself keeps every word in its bubble.
 func titleFrom(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	line = namedPart(strings.TrimSpace(line))
 	if i := strings.IndexAny(line, "。！？!?;；"); i >= 0 {
 		line = strings.TrimSpace(line[:i])
 	}
-	if utf8.RuneCountInString(line) > 16 {
+	// The first clause names the work when it says enough on its own; the
+	// rest (where to put it, what to do next) is in the message.
+	if i := strings.IndexAny(line, "，,"); i >= 0 && utf8.RuneCountInString(line[:i]) >= titleClause {
+		line = strings.TrimSpace(line[:i])
+	}
+	if utf8.RuneCountInString(line) > titleRunes {
 		r := []rune(line)
-		line = strings.TrimSpace(string(r[:16])) + "…"
+		line = strings.TrimSpace(string(r[:titleRunes])) + "…"
 	}
 	return line
 }
+
+// titleClause is how many characters a first clause needs to stand as the
+// title; titleRunes is the longest a title gets before it is cut.
+const (
+	titleClause = 6
+	titleRunes  = 24
+)
 
 // refersTo are the words that only say how something is to be used, as 按
 // does in 按 queue-grid-snap.md 做: with the thing they point at gone, they
@@ -607,6 +686,9 @@ func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 // waiting reports whether a task waits on the user: its own approval or
 // question, one of its subagents', or a step it needs a terminal for.
 func (v *wsView) waiting(t *taskView) bool {
+	if t.vaultAsk != nil {
+		return true
+	}
 	if t.term != nil && t.term.needsTerminal {
 		return true
 	}
@@ -626,6 +708,9 @@ func (v *wsView) waiting(t *taskView) bool {
 // waitWord is what a task waiting on the user waits for: 确认, an approval,
 // or 回答, questions alone.
 func (v *wsView) waitWord(t *taskView) string {
+	if t.vaultAsk != nil {
+		return "确认"
+	}
 	if as, _ := v.pending(t); len(as) > 0 {
 		return "确认"
 	}
@@ -640,6 +725,7 @@ func (s *Shell) newTask(id string) {
 	if v := s.view(id); v != nil {
 		v.current = ""
 		s.focus(id)
+		refocusInput = &v.draft
 	}
 }
 
@@ -675,7 +761,7 @@ func (s *Shell) renameTask(v *wsView, tk *taskView, title string) {
 	s.syncIndexMeta(v.ws.ID, tk.meta)
 	if s.App != nil {
 		wsID, id := v.ws.ID, tk.meta.ID
-		go func() { _ = s.App.Tasks.Rename(wsID, id, title) }()
+		s.saves.background(wsID+"\x00"+id+"\x00title", s.saves.next(), func() { _ = s.App.Tasks.Rename(wsID, id, title) })
 	}
 }
 
@@ -708,6 +794,7 @@ func (s *Shell) syncIndexMeta(wsID string, meta tasks.Task) {
 	for i := range list {
 		if list[i].ID == meta.ID {
 			list[i].Title = meta.Title
+			list[i].GTD = meta.GTD
 			list[i].Pinned = meta.Pinned
 			list[i].Unread = meta.Unread
 			return
@@ -835,10 +922,13 @@ func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, rest
 		s.remoteSend(v, t, text, mode, restoreOnErr)
 		return
 	}
-	s.sendLocalWithMode(v, t, text, mode, restoreOnErr)
+	s.sendLocalWithMode(v, t, text, mode, restoreOnErr, nil)
 }
 
-func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
+func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool, run *workRun) {
+	if t != nil {
+		t.endWork("")
+	}
 	restore := func() {
 		if restoreOnErr && t != nil {
 			t.prependQueued(text)
@@ -903,7 +993,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			perm = ""
 		}
 		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm})
+		t.work.beforePlan = v.work.beforePlan
 		v.draftPermission = ""
+		v.work = workOptions{}
 		v.current = t.meta.ID
 		// Every new task gets its own worktree where the folder can grow
 		// one; follow-ups on the task keep running in it.
@@ -917,9 +1009,19 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		restore()
 		return
 	}
+	if run != nil {
+		t.work = workOptions{}
+		t.run = run
+		text = run.prompt()
+	}
 	steerWhileRunning := mode == "steer" && t.session.Running()
 	if !steerWhileRunning {
 		t.starting = true
+		if run == nil {
+			// What the user wrote is theirs on the page at once, before the
+			// runtime has it back.
+			t.sending, t.sentUsers = text, userMessages(t.session.Entries)
+		}
 	}
 	t.err = ""
 	t.meta.UpdatedAt = time.Now().UTC()
@@ -941,10 +1043,15 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					if !steerWhileRunning {
 						t.starting = false
 					}
+					s.startEnded(v, t, false)
 					if mode == "steer" {
 						t.dropSteering(text)
 					}
+					if t.run == run {
+						t.endWork("")
+					}
 					t.err = "创建独立副本失败：" + describe(werr)
+					t.sending = ""
 					t.wantWorktree = true // a resend retries the worktree
 					restore()
 				})
@@ -979,10 +1086,30 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			})
 			// A restored session continues; a new one is created by prompt.
 			p.Resume(ctx, sid)
+			// A scheduled round may have been stopped while the process
+			// was restarting. Do not submit it after the user took over.
+			if run != nil && run.round > 1 {
+				s.mu.Lock()
+				cancelled := t.run != run || s.quitting.Load()
+				s.mu.Unlock()
+				if cancelled {
+					s.post(func() {
+						t.starting = false
+						s.startEnded(v, t, false)
+					})
+					return
+				}
+			}
 			prompt := text
-			prefix, n, commitPins, abortPins := s.App.StageWorkspacePins(id)
-			if n > 0 && prefix != "" {
-				prompt = prefix + "\n\n" + text
+			commitPins, abortPins := func() {}, func() {}
+			// Automatic follow-ups must not take pins from a new draft.
+			if run == nil || run.round == 1 {
+				var prefix string
+				var n int
+				prefix, n, commitPins, abortPins = s.App.StageWorkspacePins(id)
+				if n > 0 && prefix != "" {
+					prompt = prefix + "\n\n" + text
+				}
 			}
 			// An Index session takes the task's mode with every prompt:
 			// the one it has now, for the user may have changed it while
@@ -1004,7 +1131,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				abortPins()
 			}
 		}
-		if br := busyRestart(err); br != nil &&
+		if br := busyRestart(err); run == nil && br != nil &&
 			s.App.WaitForRuntime(id, sid, text, rtKind, 0, br.Proc) {
 			// The runtime has to restart on the new spec and is busy with
 			// other tasks: the message waits for it in the app and goes in
@@ -1014,6 +1141,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				if !steerWhileRunning {
 					t.starting = false
 				}
+				s.startEnded(v, t, false)
 				if mode == "steer" {
 					t.dropSteering(text)
 				}
@@ -1025,11 +1153,16 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			if !steerWhileRunning {
 				t.starting = false
 			}
+			s.startEnded(v, t, err == nil)
 			if err != nil {
 				if mode == "steer" {
 					t.dropSteering(text)
 				}
+				if t.run == run {
+					t.endWork("")
+				}
 				t.err = describe(err)
+				t.sending = ""
 				restore()
 			}
 		})
@@ -1046,9 +1179,28 @@ func busyRestart(err error) *alrt.BusyRestart {
 	return nil
 }
 
-// stop cancels a task's running turn.
+// startEnded ends a turn's start: a stop pressed while it started (stop)
+// goes through now that the prompt is in (sent), and has nothing to stop
+// when it did not go.
+func (s *Shell) startEnded(v *wsView, t *taskView, sent bool) {
+	if !t.stopOnStart {
+		return
+	}
+	t.stopOnStart, t.stopping = false, false
+	if sent {
+		s.stop(v, t)
+	}
+}
+
+// stop cancels a task's running turn. A turn still starting here has no
+// session to cancel yet: it is stopped as soon as its prompt is in (send).
 func (s *Shell) stop(v *wsView, t *taskView) {
+	t.endWork("")
 	t.pendingImmediate = ""
+	if t.starting && !t.session.Running() && !s.isRemote() {
+		t.stopping, t.stopOnStart, t.err = true, true, ""
+		return
+	}
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -1097,6 +1249,7 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 // seconds before it is deleted (as forget). A worktree task with unmerged
 // changes that cannot go comes back, with why and the way to discard them.
 func (s *Shell) removeTask(v *wsView, t *taskView) {
+	t.endWork("")
 	// A queued task goes at once: its queued prompt must be cancelled
 	// before it can start, not after the undo window.
 	if s.isRemote() || t.session.Running() || s.App.TaskQueued(v.ws.ID, t.meta.ID) {
@@ -1216,9 +1369,10 @@ func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 // mergeTask merges the task's worktree branch into the workspace.
 func (s *Shell) mergeTask(v *wsView, t *taskView) {
 	if s.isRemote() {
-		s.notice = "暂不支持在远程镜像视图中合并远程工作树分支，请在该设备本机操作。"
+		s.notice = "远程设备的视图里还不能合并分支，请在那台设备上操作。"
 		return
 	}
+	t.endWork("")
 	t.merging, t.err = true, ""
 	w := v.ws
 	meta := t.meta

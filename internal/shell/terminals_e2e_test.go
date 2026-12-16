@@ -31,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -237,31 +238,40 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 		}
 	}
 
-	// ── 1. Claude Code from 任务's 「+」 ────────────────────────────────
+	// ── 1. Claude Code from 看板's 新建 ───────────────────────────────
 	// The sidebar lists no workspaces (IA v2): a new session starts from
-	// 任务, on the workspace new tasks go to.
+	// 看板's 新建, on the workspace new tasks go to. The entry is the one
+	// in the page's bar; the board's empty state has its own 新任务.
+	//
+	// The menu is a popover in the list column: 交给 first, then the
+	// 新终端 rows naming the program and 会话, so a bot of the same name
+	// in 交给 is a different row.
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	must(tt.Click("新建"))
-	tt.Frame()
-	must(tt.Click("新会话"))
-	tt.Frame()
-	menu := shot("sidebar-plus-menu")
-	// The sidebar's local-agent strip can also contain a tile labeled
-	// "Claude Code" ahead of the popover in tree order; click the first item
-	// inside the open 新会话 submenu directly.
-	if sr, ok := tt.Find("新会话"); ok {
-		tt.ClickAt(sr.X-80, sr.Y+sr.H/2)
-	} else if err := tt.Click("Claude Code"); err != nil {
-		t.Fatalf("%v; texts %v", err, tt.Texts())
+	menu := shot("new-entry-menu")
+	sub := shot("new-session-submenu")
+	var sessions []string
+	for _, x := range tt.Texts() {
+		// The rows' items show in order, each twice: its row, its text.
+		if strings.HasSuffix(x, " 会话") && !slices.Contains(sessions, x) {
+			sessions = append(sessions, x)
+		}
 	}
+	if !slices.Contains(sessions, sessionItem(termsess.Claude)) {
+		t.Fatalf("no Claude Code in 新终端: %v, on screen %v", sessions, tt.Texts())
+	}
+	must(tt.Click(sessionItem(termsess.Claude)))
 	var ctk *taskView
 	err = wait("claude to start", func() bool {
 		ctk = current()
 		return ctk != nil && ctk.term != nil && ctk.term.sessionStarted
 	})
-	r.step("1", "侧栏「+ › 新会话 › Claude Code」开会话，SessionStart hook 到达，默认对话视图", err, menu, shot("claude-opened"))
+	if err == nil && ctk.meta.Terminal.Program != termsess.Claude {
+		err = fmt.Errorf("started %q, want a Claude Code session", ctk.meta.Terminal.Program)
+	}
+	r.step("1", "看板「新建 › 新终端 › Claude Code 会话」开会话，SessionStart hook 到达，默认对话视图", err, menu, sub, shot("claude-opened"))
 	stop(err)
 
 	send("慢一点：跑命令再改文件")
@@ -319,11 +329,13 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	panel := shot("task-panel")
 	err = nil
-	if !tt.HasText("终端会话 · Claude Code") || !tt.HasText("空闲") {
+	if !tt.HasText("慢一点：跑命令再改文件") || !tt.HasText("Claude Code") || !tt.HasText("空闲") {
 		err = fmt.Errorf("task panel lacks the terminal row: %v", tt.Texts())
 	}
-	r.step("9", "任务面板：这一行标「终端会话 · Claude Code」和状态「空闲」", err, panel)
-	must(tt.Click("筛选 终端会话"))
+	r.step("9", "任务面板：这一行在执行者列标「Claude Code」，状态「空闲」", err, panel)
+	must(tt.Click("按状态筛选"))
+	tt.Frame()
+	must(tt.Click("终端会话 1"))
 	filtered := shot("task-panel-filter")
 	must(tt.Click(ctk.meta.Title))
 	err = wait("the session page", func() bool {

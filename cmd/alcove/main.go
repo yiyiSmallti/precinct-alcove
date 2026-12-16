@@ -29,6 +29,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -45,6 +46,11 @@ func main() {
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
+	}
+	if runtime.GOOS == "darwin" {
+		if err := agents.RestoreDesktopPATH(); err != nil {
+			log.Printf("setting the login PATH: %v", err)
+		}
 	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {
@@ -138,6 +144,7 @@ func main() {
 	cfg.TaskChanged = s.TaskChanged
 	cfg.SoulChanged = s.SoulChanged
 	cfg.ConfirmTask = s.ConfirmTask
+	cfg.ConfirmVault = s.ConfirmVault
 	// The plugin market ships with Alcove (installer/stage-market.sh).
 	// A window of a resident host runs no plugins of its own: the host's show.
 	if hostData == "" {
@@ -240,6 +247,7 @@ func main() {
 		}
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
+		s.EnableOpenUI(win)
 		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
@@ -249,7 +257,6 @@ func main() {
 			return win.NewWebView(mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
 				Page: mygo.PageOptions{Session: browsing, SwipeNavigation: true, PinchZoom: true}})
 		}
-		s.GrowWindow = func(dx int) int { return growWindow(win, dx, opts.MinWidth) }
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
 		s.CopyText = mygo.Clipboard.WriteText
@@ -355,37 +362,4 @@ func env(k, def string) string {
 		return v
 	}
 	return def
-}
-
-// growWindow widens win by dx (narrows it when dx < 0, down to minW), within
-// the work area of the display it is on: it moves left when its right edge
-// would leave the screen. A full-screen or maximized window keeps its size.
-// It returns the change in width.
-func growWindow(win *mygo.Window, dx, minW int) int {
-	if dx == 0 || win.IsFullScreen() || win.IsMaximized() {
-		return 0
-	}
-	b := win.Bounds()
-	area := mygo.Rectangle{}
-	cx, cy := b.X+b.Width/2, b.Y+b.Height/2
-	for _, d := range mygo.Screen.Displays() {
-		wa := d.WorkArea
-		if area.Width == 0 || cx >= wa.X && cx < wa.X+wa.Width && cy >= wa.Y && cy < wa.Y+wa.Height {
-			area = wa
-		}
-	}
-	w := max(minW, b.Width+dx)
-	if area.Width > 0 {
-		w = min(w, max(b.Width, area.Width))
-		if right := area.X + area.Width; b.X+w > right {
-			b.X = max(area.X, right-w)
-		}
-	}
-	got := w - b.Width
-	if got == 0 {
-		return 0
-	}
-	b.Width = w
-	win.SetBounds(b)
-	return got
 }

@@ -386,8 +386,13 @@ rl.on('close', () => child.stdin.end())
 
 	sendInRuntime := func(newTask bool, rtMenuLabel, message, roundTag string) (string, error) {
 		if newTask {
-			// 新任务 lives on 任务 now (the sidebar lists no sessions).
+			// New work starts from the one 新建 entry on 任务 (the sidebar
+			// lists no sessions).
 			tt.Key(ui.Cmd, ui.Key2)
+			tt.Frame()
+			if err := tt.Click("新建"); err != nil {
+				return "", fmt.Errorf("click 新建: %w", err)
+			}
 			tt.Frame()
 			if err := tt.Click("新任务"); err != nil {
 				return "", fmt.Errorf("click 新任务: %w", err)
@@ -577,7 +582,9 @@ rl.on('close', () => child.stdin.end())
 		// First attempt in Codex fails at session/prompt -> pins MUST survive in both Alcove and Quire!
 		tt.Key(ui.Cmd, ui.Key2)
 		tt.Frame()
-		if cerr := tt.Click("新任务"); cerr != nil {
+		if cerr := tt.Click("新建"); cerr != nil {
+			err = cerr
+		} else if cerr := tt.Click("新任务"); cerr != nil {
 			err = cerr
 		} else {
 			tt.Frame()

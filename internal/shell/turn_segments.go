@@ -60,6 +60,7 @@ func turnSegments(run []*events.Entry) []turnSegment {
 type turnBlock struct {
 	Texts  []*events.Entry // the words that open this block (may be none)
 	Steps  []*events.Entry // the work under those words, up to the next notice (may be none)
+	Agents []*events.Entry // all linked subagents of the turn, once, at the end of its work
 	Notice *events.Entry   // a notice on its own (nil otherwise)
 }
 
@@ -68,6 +69,8 @@ type turnBlock struct {
 // steps between notices is a block of its own.
 func turnBlocks(segs []turnSegment) []turnBlock {
 	out := make([]turnBlock, 0, len(segs))
+	var agents []*events.Entry
+	lastWork := -1
 	for _, s := range segs {
 		open := -1 // the block at the end still collecting work
 		if len(s.Texts) > 0 {
@@ -75,7 +78,7 @@ func turnBlocks(segs []turnSegment) []turnBlock {
 			open = len(out) - 1
 		}
 		for _, e := range s.Items {
-			if e.Kind == events.Notice {
+			if e.Kind == events.Notice || e.Kind == events.ModeSwitch {
 				out = append(out, turnBlock{Notice: e})
 				open = -1
 				continue
@@ -84,8 +87,18 @@ func turnBlocks(segs []turnSegment) []turnBlock {
 				out = append(out, turnBlock{})
 				open = len(out) - 1
 			}
-			out[open].Steps = append(out[open].Steps, e)
+			lastWork = open
+			if e.Agent != "" {
+				agents = append(agents, e)
+			} else {
+				out[open].Steps = append(out[open].Steps, e)
+			}
 		}
+	}
+	// Delegations can outlive the calls around them. Keep them together
+	// above the final reply, outside ordinary step folds and their live limit.
+	if len(agents) > 0 {
+		out[lastWork].Agents = agents
 	}
 	return out
 }

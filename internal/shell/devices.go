@@ -54,6 +54,7 @@ type remoteState struct {
 	switchGen    uint64
 	local        *localSnapshot
 
+	alerts          []mesh.TaskAlert
 	activeID        string
 	activeName      string
 	activeTransport string
@@ -68,10 +69,11 @@ type remoteState struct {
 	savedQueues map[string]map[string][]queuedMsg
 
 	// Inline form to create a workspace on the remote machine.
-	newWSOpen bool
-	newWSName string
-	newWSDir  string
-	newWSErr  string
+	newWSOpen  bool
+	newWSFocus bool
+	newWSName  string
+	newWSDir   string
+	newWSErr   string
 
 	// Pending focus after creating a workspace and starting a host terminal.
 	pendingFocusWS      string
@@ -146,10 +148,12 @@ func (s *Shell) withLocalState(fn func()) {
 	}
 	loc := s.remote.local
 	s.views, loc.views = loc.views, s.views
+	s.workspaces, loc.workspaces = loc.workspaces, s.workspaces
 	s.byRuntime, loc.byRuntime = loc.byRuntime, s.byRuntime
 	s.index, loc.index = loc.index, s.index
 	defer func() {
 		s.views, loc.views = loc.views, s.views
+		s.workspaces, loc.workspaces = loc.workspaces, s.workspaces
 		s.byRuntime, loc.byRuntime = loc.byRuntime, s.byRuntime
 		s.index, loc.index = loc.index, s.index
 	}()
@@ -164,13 +168,20 @@ func (s *Shell) ActiveDeviceID() string {
 	return s.remote.activeID
 }
 
-// LocalDeviceName returns the local installation's display name.
-func (s *Shell) localDeviceName() string {
+// localDevice is the local installation's name as devices and records
+// carry it; localDeviceName is how the window writes it.
+func (s *Shell) localDevice() string {
 	if s.App != nil && s.App.Identity != nil && s.App.Identity.Device != "" {
 		return s.App.Identity.Device
 	}
 	return "本机"
 }
+
+// localDeviceName returns the local installation's display name.
+func (s *Shell) localDeviceName() string { return deviceTitle(s.localDevice()) }
+
+// deviceTitle is a computer's name as the window writes it.
+var deviceTitle = app.DeviceTitle
 
 // refreshPeers reloads the trusted peers list from App.Mesh asynchronously
 // so callers holding s.mu (like View) never deadlock when s.Post is nil.
@@ -435,6 +446,9 @@ func (s *Shell) restoreLocalLocked() {
 }
 
 func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snapshot) {
+	if s.form.chatGPT != nil {
+		s.dropForm()
+	}
 	wasRemote := s.remote.local != nil // s.views are mirrored views, not local ones
 	s.saveLocalLocked()
 
@@ -477,10 +491,11 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 				func(rid string) bool { return keep && pendingQ[rid] })
 		}
 	}
+	s.remote.alerts = snap.TaskAlerts
 	s.remote.activeID = rc.DeviceID
-	s.remote.activeName = snap.Device.DeviceName
+	s.remote.activeName = deviceTitle(snap.Device.DeviceName)
 	if s.remote.activeName == "" {
-		s.remote.activeName = rc.DeviceName
+		s.remote.activeName = deviceTitle(rc.DeviceName)
 	}
 	s.remote.activeTransport = rc.Transport
 	s.remote.activeRole = snap.Role
@@ -776,7 +791,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			wasRunning := tk.session.Running()
 			prevEntries := len(tk.session.Entries)
 			tk.starting = false
-			tk.session.Apply(p.Event.Method, p.Event.Params)
+			tk.applyRuntimeEvent(p.RuntimeID, p.Event)
 			tk.clearSteeredEntries(prevEntries)
 			var dispatchNext string
 			if wasRunning && !tk.session.Running() {
@@ -846,17 +861,26 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 						if tk.runtimeID != p.RuntimeID && !(tk.runtimeID == "" && tk.meta.RuntimeKind() == exitedKind) {
 							continue
 						}
-						tk.runtimeID = ""
-						tk.session.Exited()
-						if tk.session.Running() {
-							tk.session.Status = "idle"
-						}
-						tk.recoverOnExit()
+						tk.runtimeExited(p.Error)
 					}
 				}
 			}
 			s.refreshActiveRemote()
 
+		case mesh.NotifyTaskAlert:
+			var alert mesh.TaskAlert
+			if json.Unmarshal(n.Params, &alert) == nil {
+				for _, old := range s.remote.alerts {
+					if old.ID == alert.ID {
+						return
+					}
+				}
+				s.remote.alerts = append([]mesh.TaskAlert{alert}, s.remote.alerts...)
+				if len(s.remote.alerts) > 50 {
+					s.remote.alerts = s.remote.alerts[:50]
+				}
+				s.showTaskAlert(alert)
+			}
 		case mesh.NotifyStateChanged:
 			s.refreshActiveRemote()
 		}
@@ -1015,7 +1039,9 @@ func (s *Shell) reattachHost() {
 	}
 }
 
-func (s *Shell) refreshActiveRemote() {
+func (s *Shell) refreshActiveRemote() { s.refreshRemoteAndFocus("") }
+
+func (s *Shell) refreshRemoteAndFocus(id string) {
 	rc := s.remote.activeClient
 	if rc == nil {
 		return
@@ -1033,6 +1059,9 @@ func (s *Shell) refreshActiveRemote() {
 			// must not be undone with the dead client.
 			if s.remote.activeID == rc.DeviceID && s.remote.activeClient == rc && clientAlive(rc) {
 				s.applyRemoteSnapshotLocked(rc, &snap)
+				if id != "" {
+					s.openPersonalWorkspace(id)
+				}
 			}
 		})
 	}()
@@ -1194,7 +1223,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 	}()
 }
 
-func (s *Shell) remoteCreateWorkspace(name, dir string) {
+func (s *Shell) remoteCreateWorkspace(name, dir string, focus bool) {
 	rc := s.remote.activeClient
 	if rc == nil {
 		return
@@ -1205,6 +1234,14 @@ func (s *Shell) remoteCreateWorkspace(name, dir string) {
 		var w workspace.Workspace
 		err := rc.Call(ctx, mesh.MethodWorkspaceCreate, mesh.WorkspaceCreateRequest{Name: name, Dir: dir}, &w)
 		s.post(func() {
+			if s.remote.activeClient != rc {
+				return
+			}
+			if err != nil && !s.remote.newWSOpen {
+				s.notice = "无法添加工作区：" + describe(err)
+				return
+			}
+
 			if err != nil {
 				s.remote.newWSErr = describe(err)
 				return
@@ -1213,9 +1250,20 @@ func (s *Shell) remoteCreateWorkspace(name, dir string) {
 			s.remote.newWSName = ""
 			s.remote.newWSDir = ""
 			s.remote.newWSErr = ""
-			s.refreshActiveRemote()
+			if focus {
+				s.refreshRemoteAndFocus(w.ID)
+			} else {
+				s.refreshActiveRemote()
+			}
 		})
 	}()
+}
+
+func (s *Shell) activeDeviceLabel() string {
+	if s.isRemote() && s.remote.activeName != "" {
+		return s.remote.activeName
+	}
+	return s.localDeviceName()
 }
 
 // deviceSwitcher renders the compact device selector at the foot of the
@@ -1223,21 +1271,14 @@ func (s *Shell) remoteCreateWorkspace(name, dir string) {
 // remote Alcove; deviceMenu, drawn above it, lists them.
 func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	currentName := s.localDeviceName()
+	currentName := s.activeDeviceLabel()
 	statusColor := pal.running
 	subtitle := "本机"
-	if s.isRemote() {
-		currentName = s.remote.activeName
-		statusColor = t.Accent
+	if s.isRemote() && !s.showsHost() {
 		subtitle = "远程 · E2EE · " + transportLabel(s.remote.activeTransport)
 	}
 
-	b := ui.Row(c).Key("device-switcher").Height(38).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
-	if s.isRemote() {
-		b.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
-	} else {
-		b.Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
-	}
+	b := ui.Row(c).Key("device-switcher").Grow(1).MinWidth(0).Height(36).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
 	if b.Hovered() {
 		b.Background(pal.hover)
 	}
@@ -1250,11 +1291,11 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 		if s.remote.switching {
 			ui.Spinner(c)
 		} else {
-			chev := "▴"
+			rot := float32(180)
 			if s.remote.switcherOpen {
-				chev = "▾"
+				rot = 0
 			}
-			ui.Text(c, chev).FontSize(11).TextColor(t.TextMuted)
+			ui.Icon(c, icChevron).Size(12, 12).Rotate(rot).TextColor(t.TextMuted).Shrink(0)
 		}
 	})
 	if b.Clicked() {
@@ -1273,32 +1314,41 @@ func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
 		return
 	}
 	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(4).Gap(2)).Children(func() {
-		if listRow(c, pal, "dev:local", "本机", !s.isRemote(), func() {
-			ui.Box(c).Size(7, 7).Radius(4).Background(pal.running).Shrink(0)
-			ui.Text(c, s.localDeviceName()+"（本机）").FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-		}) {
-			s.switchToDeviceLocked("")
-		}
-		for _, ps := range s.remote.peers {
-			p := ps.Peer
-			if p.ControllerOnly {
-				continue // a phone controls this device; there is nothing to switch to
-			}
-			sel := s.remote.activeID == p.DeviceID
-			dot := pal.subtle
-			tag := "离线/按需连"
-			if ps.Connected {
-				dot = pal.running
-				tag = transportLabel(ps.Transport)
-			}
-			if listRow(c, pal, "dev:"+p.DeviceID, p.DeviceName, sel, func() {
-				ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
-				ui.Text(c, p.DeviceName).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-				tagLabel(c, pal, tag)
-			}) {
-				s.switchToDeviceLocked(p.DeviceID)
-			}
-		}
+		ui.Scroll(c).MaxHeight(196).Shrink(1).MinHeight(0).Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				if listRow(c, pal, "dev:local", "本机", !s.isRemote() || s.showsHost(), func() {
+					ui.Box(c).Size(7, 7).Radius(4).Background(pal.running).Shrink(0)
+					ui.Text(c, s.localDeviceName()).FontSize(12.5).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").Tooltip(s.localDeviceName())
+					tagLabel(c, pal, "本机")
+				}) {
+					s.switchToDeviceLocked("")
+				}
+				for _, ps := range s.remote.peers {
+					p := ps.Peer
+					if p.ControllerOnly || p.DeviceID == s.hostID {
+						continue // a phone controls this device; there is nothing to switch to
+					}
+					sel := s.remote.activeID == p.DeviceID
+					dot := pal.subtle
+					tag := "未连接"
+					if ps.Connected {
+						dot = pal.running
+						tag = transportLabel(ps.Transport)
+						if ps.Transport == mesh.TransportAlcoveRelay {
+							tag = "加密中继"
+						}
+					}
+					name := deviceTitle(p.DeviceName)
+					if listRow(c, pal, "dev:"+p.DeviceID, name, sel, func() {
+						ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
+						ui.Text(c, name).FontSize(12.5).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").Tooltip(name)
+						tagLabel(c, pal, tag)
+					}) {
+						s.switchToDeviceLocked(p.DeviceID)
+					}
+				}
+			})
+		})
 		ui.Box(c).Height(1).Background(pal.hairline)
 		if listRow(c, pal, "dev:manage", "配对与管理设备…", false, func() {
 			ui.Icon(c, icPlus).Size(13, 13).TextColor(t.Accent)
@@ -1348,7 +1398,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 				textField(c, pal, &s.remote.newWSDir, btnS, true).Placeholder("远程设备目录路径（如 /Users/me/project）").Grow(1)
 				textField(c, pal, &s.remote.newWSName, btnS, true).Placeholder("名称（可选）").Width(140)
 				if smallButton(c, btnSecondary, "创建").Clicked() {
-					s.remoteCreateWorkspace(s.remote.newWSName, s.remote.newWSDir)
+					s.remoteCreateWorkspace(s.remote.newWSName, s.remote.newWSDir, s.remote.newWSFocus)
 				}
 				if button(c, btnSecondary, "取消").Clicked() {
 					s.remote.newWSOpen = false
@@ -1426,7 +1476,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			} else if ps.Inbound {
 				stateText = "正在控制本机"
 			}
-			name := p.DeviceName
+			name := deviceTitle(p.DeviceName)
 			if p.ControllerOnly {
 				name += "（手机）"
 			}
@@ -1461,7 +1511,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						_ = m.SetPeerRole(p.DeviceID, nextRole)
 						s.refreshPeers()
 					}
-					if removalButton(c, "撤销信任").Key("rev:" + p.DeviceID).Clicked() {
+					label := "撤销信任"
+					if s.danger.waiting("peer:" + p.DeviceID) {
+						label = "确认撤销信任"
+					}
+					if removalButton(c, label).Key("rev:"+p.DeviceID).Clicked() && s.danger.press("peer:"+p.DeviceID) {
 						if s.remote.activeID == p.DeviceID {
 							s.switchToDeviceLocked("")
 						}
@@ -1523,7 +1577,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 									return
 								}
 								s.remote.pairInput = ""
-								s.remote.pairMsg = fmt.Sprintf("已配对「%s」", rc.DeviceName)
+								s.remote.pairMsg = fmt.Sprintf("已配对「%s」", deviceTitle(rc.DeviceName))
 							})
 							s.refreshPeers()
 						}()
@@ -1605,7 +1659,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						})
 					}
 					ui.Row(c).Gap(8).Wrap().Children(func() {
-						if removalButton(c, "解除绑定").Clicked() {
+						label := "解除绑定"
+						if s.danger.waiting("unbind") {
+							label = "确认解除绑定"
+						}
+						if removalButton(c, label).Clicked() && s.danger.press("unbind") {
 							_ = m.UnbindAccount()
 							s.remote.discovered = nil
 							s.remote.groupDevices, s.remote.groupLoaded = nil, false
@@ -1621,7 +1679,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 					for _, dp := range s.remote.discovered {
 						dp := dp
 						ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Background(pal.code).Radius(8).Children(func() {
-							ui.Text(c, dp.DeviceName).FontSize(12.5).Grow(1)
+							ui.Text(c, deviceTitle(dp.DeviceName)).FontSize(12.5).Grow(1)
 							if smallButton(c, btnSecondary, "信任并连接").Clicked() {
 								go func() {
 									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1632,7 +1690,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 											s.remote.discoverErr = describe(err)
 											return
 										}
-										s.remote.authMsg = "已连接：" + rc.DeviceName
+										s.remote.authMsg = "已连接：" + deviceTitle(rc.DeviceName)
 									})
 									s.refreshPeers()
 								}()
@@ -1663,11 +1721,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 								s.remote.authDeviceURI = ""
 							}
 						}
-						advLabel := "更多 / 企业自建 ▸"
+						advLabel := "更多 / 企业自建"
 						if s.remote.authAdvancedOpen {
-							advLabel = "收起高级选项 ▾"
+							advLabel = "收起高级选项"
 						}
-						if smallButton(c, btnSecondary, advLabel).Clicked() {
+						if disclosureButton(c, advLabel, s.remote.authAdvancedOpen).Clicked() {
 							s.remote.authAdvancedOpen = !s.remote.authAdvancedOpen
 						}
 					})

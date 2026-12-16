@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 // View builds the window: the sidebar on the window's ground (the system's
@@ -13,10 +14,20 @@ import (
 func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.releaseOpenUI()
 	pal := useTheme(c, s.settings.Appearance)
+	s.faces.indexMoodOK = false
+	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
+		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
+	}
+	pal.reply = s.sharedReply
 	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
-	s.shortcuts(c)
+	if s.vault == nil {
+		s.shortcuts(c)
+	} else {
+		s.vault.visible = false
+	}
 	s.slipTarget = s.firstSlip()
 	root := ui.Box(c).Fill()
 	if !pal.vibrant {
@@ -25,8 +36,15 @@ func (s *Shell) View(c *ui.Context) {
 	root.Children(func() {
 		s.window(c, pal, ui.Row(c).Fill())
 		s.undoToast(c, pal)
+		s.taskAlertToast(c, pal)
 		s.planDialog(c, pal)
 		s.paletteView(c, pal)
+		s.workspaceFoldersDialog(c, pal)
+		s.teamFolderDialog(c, pal)
+		// A different conversation must never inherit an unfinished password field.
+		if f := s.vault; f != nil && !f.visible {
+			s.closeVault(false)
+		}
 	})
 }
 
@@ -35,7 +53,7 @@ func (s *Shell) View(c *ui.Context) {
 func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })
-		if !s.sidebarOff {
+		if s.sidebarShown(c) {
 			ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
 		}
 		if d := s.diff; d != nil {
@@ -173,14 +191,14 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		if def := s.App.DefaultScratchDir(); def != "" {
-			prefRow(c, pal, "默认会话文件夹", "", func() {
+			prefRow(c, pal, "默认文件夹", "", func() {
 				dir := s.settings.ScratchDir
 				if dir == "" {
 					dir = def
 				}
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icFolder).Size(14, 14).TextColor(t.TextMuted)
+						ui.Icon(c, icHome).Size(14, 14).TextColor(t.TextMuted)
 						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
 					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

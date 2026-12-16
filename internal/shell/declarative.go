@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,22 @@ type settingsPage struct {
 	Layout string `json:"layout"`
 }
 
+// hasSave reports whether the page draws its own 保存 at the foot: that is
+// the page's one main action, so its sections keep to 次要.
+func (p settingsPage) hasSave() bool {
+	if p.Submit != nil && !*p.Submit {
+		return false
+	}
+	for _, sec := range p.Sections {
+		for _, fd := range sec.Fields {
+			if fd.Type != "button" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type settingsSection struct {
 	Title       string          `json:"title"`
 	Caption     string          `json:"caption"` // card: short facts under the title
@@ -40,6 +57,9 @@ type settingsSection struct {
 	Icon        string          `json:"icon"`        // card: a sidebar_item icon name
 	Collapsible bool            `json:"collapsible"` // starts collapsed behind a disclosure row
 	Fields      []settingsField `json:"fields"`
+	// Status is the item's state in a list (overdue, done), drawn by the host
+	// as a line icon: the data says what it is, not how it looks.
+	Status string `json:"status"`
 
 	// Flow pages (SPEC 3.2, settings_page v1.1). Display also takes
 	// "hero", "lanes", "timeline", "list" and "diff"; place "main" or
@@ -104,7 +124,8 @@ type settingsField struct {
 	Placeholder string          `json:"placeholder"`
 	Value       json.RawMessage `json:"value"`
 	Options     []fieldOption   `json:"options"`
-	Style       string          `json:"style"` // button: primary | danger
+	Style       string          `json:"style"`   // button: primary | danger
+	Display     string          `json:"display"` // button: check draws it as the row's leading tick
 	// Action, on a select, is sent as a button's id when the choice
 	// changes, so a switcher needs no button of its own.
 	Action string `json:"action"`
@@ -140,6 +161,16 @@ type settingsForm struct {
 	busy   bool
 	status string
 	err    string
+	// mainUsed is set once this frame has drawn the page's one 主要 button:
+	// the first button that asks for it, and no other.
+	mainUsed bool
+	// confirm is the dangerous button whose second press does it. The first
+	// press only asks, in its own words.
+	confirm string
+	// gone holds the rows a 删除 has taken off the page and can still put
+	// back: they are hidden here, and the removal is sent when the undo
+	// notice ends.
+	gone map[string]bool
 }
 
 type fieldValue struct {
@@ -153,8 +184,15 @@ type fieldValue struct {
 func (s *Shell) pluginForm(plugin string, c sidecar.Contribution) *settingsForm {
 	key := plugin + "#" + c.ID
 	f := s.forms[key]
-	if f != nil && (f.raw == string(c.Raw) || f.dirty || f.busy) {
+	// A market refresh replaces the cards even when the user is editing the
+	// source address. Keep that draft local until they submit it themselves.
+	market := plugin == marketPlugin && c.ID == "market"
+	if f != nil && (f.raw == string(c.Raw) || (f.dirty && !market) || f.busy) {
 		return f
+	}
+	var draft *fieldValue
+	if market && f != nil && f.dirty {
+		draft = f.values["index"]
 	}
 	var prevOpen map[string]bool
 	if f != nil {
@@ -191,6 +229,9 @@ func (s *Shell) pluginForm(plugin string, c sidecar.Contribution) *settingsForm 
 			}
 			f.values[fd.ID] = v
 		}
+	}
+	if draft != nil && f.values["index"] != nil {
+		f.values["index"], f.dirty = draft, true
 	}
 	s.forms[key] = f
 	return f
@@ -246,6 +287,7 @@ func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action str
 			}
 		}
 	}
+	plan := s.cloudSettings(plugin, id, action, values)
 	f.busy, f.status, f.err = true, "", ""
 	calls := s.calls()
 	go func() {
@@ -257,16 +299,29 @@ func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action str
 			}
 			values[sc.field] = map[string]string{"ref": ref}
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var stop context.CancelFunc
+		if err == nil && plan != nil {
+			if plan.remote {
+				err = errors.New("请在选择个人模型的设备上发起云会话")
+			} else {
+				values["device_channel"], stop, err = s.App.StartCloudDevice(ctx, plan.id, plan.choice)
+			}
+		}
 		if err == nil {
 			payload, _ := json.Marshal(map[string]any{"values": values})
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			err = calls.UIAction(ctx, plugin, id, action, payload)
-			cancel()
+			if err != nil && stop != nil {
+				stop()
+			}
 		}
 		s.post(func() {
 			f.busy = false
 			if err != nil {
 				f.err = describe(err)
+				// What the action hid goes back on the page: it did not happen.
+				f.gone = nil
 				return
 			}
 			f.dirty = false

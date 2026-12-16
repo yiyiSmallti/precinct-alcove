@@ -167,14 +167,12 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.maybeLoadAutomations()
 	enabled, _ := s.automationCounts()
-	topBar(c, pal, func() {
-		ui.Icon(c, icClock).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "自动化").FontSize(14).Bold().Grow(1)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icClock) }, title: "自动化", actions: func() {
 		ui.Text(c, fmt.Sprintf("%d 个启用", enabled)).FontSize(12).TextColor(t.TextMuted)
 		if button(c, btnPrimary, "新建").Clicked() {
 			s.newAutomation("")
 		}
-	})
+	}})
 	shown := s.shownAutomations()
 	pageColumn(c, pal, "", "", func() {
 		if s.autos.err != "" {
@@ -345,7 +343,7 @@ func (s *Shell) automationFilters(c *ui.Context, pal *palette) {
 			b := chipButton(c, pal, "af:"+w.id, "筛选 "+w.name, on)
 			b.Children(func() {
 				if ct, ok := s.automationContact(w.id); ok {
-					avatar(c, s.botAvatar(ct), 14)
+					s.botPicture(c, ct, 14)
 				}
 				ui.Text(c, w.name).FontSize(12).TextColor(inkOr(t, !on))
 			})
@@ -395,7 +393,7 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 			})
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				if ct, ok := s.automationContact(at.Bot); ok {
-					avatar(c, s.botAvatar(ct), 12)
+					s.botPicture(c, ct, 12)
 				}
 				ui.Text(c, at.BotName).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				if at.WorkspaceName != "" {
@@ -419,7 +417,7 @@ func (s *Shell) automationFailedRow(c *ui.Context, pal *palette, at app.Automati
 	ui.Row(c).Key("auto-fail:"+at.ID).Padding(8, 12).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, boolInt(last), 0).BorderColor(pal.hairline).Children(func() {
 		if ct, ok := s.automationContact(at.Bot); ok {
-			avatar(c, s.botAvatar(ct), 22)
+			s.botPicture(c, ct, 22)
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -455,7 +453,7 @@ func (s *Shell) openBotPage(home, id string) {
 		}
 	}
 	if home == "" {
-		s.notice = "这个 bot 的住处不知道在哪，打不开它的页面"
+		s.notice = "不知道这个 bot 在哪台设备上，打不开它的页面"
 		return
 	}
 	s.page = botPage(home, id)
@@ -503,7 +501,7 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 						on := f.bot == ct.ID
 						b := chipButton(c, pal, "ab:"+ct.ID, "交给 "+ct.Name, on)
 						b.Children(func() {
-							avatar(c, s.botAvatar(ct), 14)
+							s.botPicture(c, ct, 14)
 							ui.Text(c, ct.Name).FontSize(12).TextColor(inkOr(t, !on))
 						})
 						if b.Clicked() {
@@ -568,8 +566,8 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 					for _, w := range s.workspaces {
 						w := w
 						on := f.ws == w.ID
-						b := chipButton(c, pal, "aw:"+w.ID, "在哪 "+w.Name, on)
-						b.Children(func() { ui.Text(c, w.Name).FontSize(12).TextColor(inkOr(t, !on)) })
+						b := chipButton(c, pal, "aw:"+w.ID, "在哪 "+s.wsName(w), on)
+						b.Children(func() { ui.Text(c, s.wsName(w)).FontSize(12).TextColor(inkOr(t, !on)) })
 						if b.Clicked() {
 							f.ws = w.ID
 						}
@@ -667,7 +665,7 @@ func (s *Shell) tryAutomation(f *autoForm) {
 				return
 			}
 			f.err = ""
-			s.autos.err = "已经交给 " + s.automationBotName(card.Assignee) + " 试跑一次，任务在「任务」页。"
+			s.autos.err = "已经交给 " + s.automationBotName(card.Assignee) + " 试跑一次，任务在「看板」里。"
 			s.autos.read = time.Time{}
 			s.loadAutomations()
 		})

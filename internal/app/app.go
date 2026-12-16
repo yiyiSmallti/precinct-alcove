@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
@@ -29,6 +30,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/vault"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -73,7 +75,8 @@ type Config struct {
 	// ConfirmTask asks the user whether a plugin may run a task in one of
 	// their own workspaces (task.start) and returns the workspace they
 	// picked; false when they declined or ctx ended. nil declines all.
-	ConfirmTask func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool)
+	ConfirmTask  func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool)
+	ConfirmVault vault.Confirm // local desktop only, nil disables the tool
 	// PluginsChanged is called after plugins were installed or updated
 	// without the plugin page's own buttons (a market, a preinstall).
 	PluginsChanged func()
@@ -154,8 +157,10 @@ type Config struct {
 
 // Settings are Alcove's own preferences (settings.json).
 type Settings struct {
-	NetworkProxy      netproxy.Settings `json:"networkProxy"`
-	DefaultCredential string            `json:"defaultCredential,omitempty"`
+	SidebarGTD         bool                         `json:"sidebarGTD,omitempty"`
+	OrganizationModels map[string]OrganizationModel `json:"organizationModels,omitempty"`
+	NetworkProxy       netproxy.Settings            `json:"networkProxy"`
+	DefaultCredential  string                       `json:"defaultCredential,omitempty"`
 	// ReasoningEffort is the legacy/global effort tasks run at (catalog.Efforts);
 	// "" and one the model does not take leave the provider's default.
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
@@ -212,6 +217,7 @@ type Settings struct {
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
 // labels the owner gave it.
 type BotsSettings struct {
+	ManualReview bool `json:"manualReview,omitempty"`
 	// Allow is "on", "off" or "" (default: on for this device and
 	// same-account desktops, off for devices only paired).
 	Allow  string   `json:"allow,omitempty"`
@@ -279,7 +285,8 @@ type Appearance struct {
 	// Zoom scales the whole window; 0 is 1.
 	Zoom float32 `json:"zoom,omitempty"`
 	// EffortStyle is how the run panel draws the thinking effort: ""
-	// (星核, a knob of particles circling a core), "stream" (流光,
+	// (简洁, a plain slider with a solid knob), "orbit" (环绕, a knob of
+	// particles circling a core), "stream" (流光,
 	// particles flowing along the track into the knob) or "embers" (火星,
 	// the efforts as labeled segments, embers rising from the chosen one).
 	EffortStyle string `json:"effortStyle,omitempty"`
@@ -292,11 +299,14 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
-	Layout     paths.Layout
-	Identity   *identity.Identity
-	Creds      *credentials.Store
-	Workspaces *workspace.Store
-	Tasks      *tasks.Store
+	Vault        *vault.Store
+	alerts       taskAlerts
+	deviceRelays sync.Map // channel -> context.CancelFunc
+	Layout       paths.Layout
+	Identity     *identity.Identity
+	Creds        *credentials.Store
+	Workspaces   *workspace.Store
+	Tasks        *tasks.Store
 	// Personal is the personal context (paths.Layout.PersonalHome).
 	Personal *personal.Store
 	Plugins  *host.Host
@@ -405,12 +415,16 @@ func New(cfg Config) (*App, error) {
 	}
 	if cfg.Secrets == nil {
 		cfg.Secrets = credentials.MygoSecrets{}
+		if testing.Testing() {
+			cfg.Secrets = &credentials.MemorySecrets{}
+		}
 	}
 	devKey, err := id.EnsureKey(l.Identity(), l.DeviceKey(), cfg.Secrets)
 	if err != nil {
 		return nil, err
 	}
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
+	a.Vault = vault.New(filepath.Join(l.Root, "vault.bin"))
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
 	a.Sandboxes = a.newSandboxes()
 	if err := a.migrateModel(); err != nil {
@@ -425,7 +439,7 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.reviewRequest, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
@@ -442,12 +456,16 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
+		if a.tapReviewEvent(id, e) {
+			return
+		}
 		a.tapEvent(id, e)
 		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)
 		a.exportEvent(id, e)
 		a.botLiveEvent(id, e)
 		a.broadcastEvent(id, e)
+		a.alertEvent(id, e)
 		if a.OnEvent != nil {
 			a.OnEvent(id, e)
 		}
@@ -483,6 +501,7 @@ func New(cfg Config) (*App, error) {
 	a.Screen = screen.New(m)
 	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
+	a.Bridge.ChatGPTAccess = a.chatGPTAccess
 	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
 		OnState:         a.sidecarState,
@@ -610,6 +629,10 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	if a.Vault != nil {
+		a.Vault.Lock()
+	}
+	a.deviceRelays.Range(func(_, v any) bool { v.(context.CancelFunc)(); return true })
 	ctx := context.Background()
 	terms, _ := a.Terminals.(*HostTerminals)
 	if terms != nil {
@@ -931,7 +954,7 @@ func (a *App) taskWorktree(wsID string, task *tasks.Task) (*worktree.Info, error
 	if root, err := worktree.Available(w.Dir); err == nil {
 		worktree.Prune(root)
 	}
-	return nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", wt.Path)
+	return nil, fmt.Errorf("任务的分支文件夹已不存在：%s", wt.Path)
 }
 
 func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Info) (*alrt.Process, error) {
@@ -986,6 +1009,9 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
+	orgWorkspace    string
+	orgSelection    *OrganizationModel
+	orgEnv          []string
 	routeGeneration string
 	kind            string
 	command         string
@@ -1066,6 +1092,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 			return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook did not answer", w.Name, owner)
 		}
 		ownerEnv := hooks.EnvBy[owner]
+		if owner == CloisterOwner && native {
+			return nil, fmt.Errorf("请使用支持组织模型路由的 Index、Codex 或 DSH 运行时")
+		}
 		if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
 			return nil, fmt.Errorf("workspace %s belongs to %s, and it is blocked: %s", w.Name, owner, why)
 		}
@@ -1086,6 +1115,17 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 				// the gateway base, the renewing credentials file and
 				// the gatehouse header. A plain provider_endpoint route
 				// without a gateway passes through as is.
+				if owner == CloisterOwner {
+					st, e := a.Settings()
+					if e != nil {
+						return nil, e
+					}
+					choice := st.OrganizationModel(w.ID)
+					pr.Model = choice.Model
+					rc.orgWorkspace = w.ID
+					rc.orgSelection = &choice
+					rc.orgEnv = ownerEnv
+				}
 				customEnv = orgCustomEnv(ownerEnv, pr.Model)
 				route = &sidecar.Provider{Route: "custom", Model: pr.Model}
 			}
@@ -1172,9 +1212,11 @@ func (a *App) pluginInstalled(name string) bool {
 }
 
 type lifecycle struct {
-	key    alrt.Key
-	ws     sidecar.Workspace
-	closed bool
+	started  time.Time
+	alertSeq map[string]int64
+	key      alrt.Key
+	ws       sidecar.Workspace
+	closed   bool
 }
 
 // opened sends opened the first time a runtime is seen. A runtime that
@@ -1189,7 +1231,7 @@ func (a *App) opened(p *alrt.Process, k alrt.Key, ws sidecar.Workspace) {
 	if a.life[p.ID] != nil {
 		return
 	}
-	l := &lifecycle{key: k, ws: ws}
+	l := &lifecycle{started: p.Started, key: k, ws: ws}
 	a.life[p.ID] = l
 	a.Sidecars.WorkspaceEvent(context.Background(), "opened", ws)
 	select {
@@ -1205,6 +1247,7 @@ func (a *App) closeLocked(l *lifecycle) {
 		return
 	}
 	l.closed = true
+	l.alertSeq = nil
 	a.Sidecars.WorkspaceEvent(context.Background(), "closed", l.ws)
 }
 
@@ -1294,7 +1337,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if dir != "" {
 		mcpDir = dir
 	}
-	mcpConfig, err := a.pluginMCPConfig(prof, mcpDir, rc.readOnly)
+	mcpConfig, err := a.runtimeMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool)
 	if err != nil {
 		return nil, err
 	}
@@ -1329,10 +1372,25 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	}
 	if route != nil {
 		effort, tuning := a.tuning(s, credentials.Credential{Provider: route.Route}, route.Model, nil)
+		if choice := rc.orgSelection; choice != nil {
+			effort = choice.Effort
+			tuning = append(tuning, "ALCOVE_ORG_SOURCE="+choice.Source())
+			if choice.Credential != "" {
+				channel, cancel, e := a.startDevice(ctx, rc.orgWorkspace, rc.orgEnv, *choice)
+				if e != nil {
+					soulCleanup()
+					return nil, e
+				}
+				cleanup := soulCleanup
+				soulCleanup = func() { cancel(); cleanup() }
+				extra = withoutEnv(extra, "ALCOVE_CUSTOM_HEADERS")
+				extra = append(extra, "ALCOVE_CUSTOM_HEADERS="+`{"X-Gatehouse-Source":"alcove","X-Alcove-Device-Channel":"`+channel+`"}`)
+			}
+		}
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
-			Tuning:        effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
+			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
 			Permission:    rc.permission,
@@ -1379,6 +1437,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			env = append(env, toolEnv...)
 		}
 	}
+	var chatGPTCredential string
+	if cr.Provider == credentials.ChatGPT {
+		chatGPTCredential = cr.ID
+	} else if tr != nil && tr.cred.Provider == credentials.ChatGPT {
+		chatGPTCredential = tr.cred.ID
+	}
+	if chatGPTCredential != "" && alrt.NormalizeKind(rc.kind) != alrt.KindIndex {
+		soulCleanup()
+		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
+	}
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
@@ -1387,10 +1455,11 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
-		Tuning:        effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
-		Credential:    credID,
-		Permission:    rc.permission,
-		PermissionMax: rc.permissionMax,
+		Tuning:            effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
+		Credential:        credID,
+		ChatGPTCredential: chatGPTCredential,
+		Permission:        rc.permission,
+		PermissionMax:     rc.permissionMax,
 		// Plugin variables first: the credentials always win.
 		Env:           append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
 		HostEnv:       hostEnv,
@@ -1844,7 +1913,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	case "dsh":
 		provider, ok := a.Runtimes.Provider(kind)
 		if !ok {
-			return handle, &jsonrpc.Error{Code: -32021, Message: "内置执行者未安装或尚未就绪"}
+			return handle, &jsonrpc.Error{Code: -32021, Message: "Index 未安装或尚未就绪"}
 		}
 		rc.command, rc.args = provider.Command, slices.Clone(provider.Args)
 		env = append(slices.Clone(provider.Env), env...)
@@ -2097,6 +2166,11 @@ func (a *App) SaveSettings(s Settings) error {
 	a.mu.Lock()
 	err := fsutil.WriteJSON(a.Layout.Settings(), s, 0o600)
 	a.mu.Unlock()
+	if err == nil && s.Bots.ManualReview {
+		a.grantsMu.Lock()
+		a.choices = nil
+		a.grantsMu.Unlock()
+	}
 	if err == nil && a.Mesh != nil {
 		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
 		a.Mesh.ConfigurePunch(s.Remote.Punch, s.Remote.SignalURL)

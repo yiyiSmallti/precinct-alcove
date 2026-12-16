@@ -103,6 +103,10 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 	r.user(s, "把问候加上名字，推上去开个 PR")
 	openPage(s, v, "chat-pr")
 	tt.Frame()
+	if err := tt.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if tt.HasText("拉取请求") {
 		t.Fatalf("a panel without a pull request; texts: %v", tt.Texts())
 	}
@@ -116,14 +120,10 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
 	tt.Frame()
-	// The 摘要 panel of the column names the request by its title, how its
+	// The overview names the request by its title, how its
 	// checks stand, where it goes, and the way out; the number is the
 	// forge's, not the page's.
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
-	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在 Gitea 打开"} {
+	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在浏览器里打开"} {
 		if !tt.HasText(want) {
 			t.Errorf("%q is not on the page; panel error %q; texts: %v", want, v.tasks["chat-pr"].pr.err, tt.Texts())
 		}
@@ -200,7 +200,7 @@ func TestTaskShowsNoPullRequestItDidNotMake(t *testing.T) {
 	t.Cleanup(func() { app.LookupPR = old })
 
 	s, tt := newShell(t)
-	tt.SetSize(1280, 860)
+	tt.SetSize(1560, 860)
 	v := taskPage(t, s, dir)
 	r := &ev{sid: "chat-mine"}
 	r.status(s, "running")
@@ -227,10 +227,6 @@ func TestTaskShowsNoPullRequestItDidNotMake(t *testing.T) {
 		tk := v.tasks["chat-mine"]
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
-	tt.Frame()
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
-	}
 	tt.Frame()
 	if !tt.HasText("拉取请求") || !tt.HasText("给问候加上名字") {
 		t.Fatalf("the panel did not show the pull request it pushed; texts: %v", tt.Texts())

@@ -64,7 +64,7 @@ func TestTaskEnvSpeaksOnce(t *testing.T) {
 	if !tt.HasText("继续") {
 		t.Fatalf("the stop has no way on; texts: %v", tt.Texts())
 	}
-	if tt.HasText("执行环境已经不在了") {
+	if tt.HasText("这个任务需要重新安装才能继续") {
 		t.Fatalf("the stop and the missing executor are said at once; texts: %v", tt.Texts())
 	}
 	if s.envBlocks(stopTk) {
@@ -77,7 +77,7 @@ func TestTaskEnvSpeaksOnce(t *testing.T) {
 	s.openTask(v, "chat-quiet")
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("这个任务用的执行环境已经不在了") {
+	if !tt.HasText("这个任务需要重新安装才能继续") {
 		t.Fatalf("the missing executor is not said; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("重新安装") {

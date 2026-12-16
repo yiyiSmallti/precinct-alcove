@@ -65,7 +65,7 @@ const (
 // that takes the pointer answers with its edge and nothing else, so a page of
 // them stays still; one that floats over the page stands off it.
 func cardBox(c *ui.Context, pal *palette, kind cardKind) ui.Element {
-	e := ui.Column(c).Radius(radXL).Border(1, pal.hairline).Background(pal.content)
+	e := ui.Column(c).Radius(radXL).Border(1, pal.edge).Background(pal.card)
 	switch kind {
 	case cardClick:
 		e.Cursor(ui.CursorPointer).Focusable().Transition(fade)
@@ -102,12 +102,14 @@ const (
 // words, on the state it is in.
 func fieldLook(c *ui.Context, pal *palette, in ui.Element, sz btnSize, st fieldState) ui.Element {
 	t := c.Theme()
-	bg, edge, fg := pal.content, pal.hairline, t.Text
+	// The card's face and the card's edge: in the dark a field of the
+	// page's paper sank into the card and its hairline was lost.
+	bg, edge, fg := pal.card, pal.edge, t.Text
 	switch st {
 	case fieldError:
 		edge, fg = t.Danger, t.Text
 	case fieldDisabled:
-		bg, edge, fg = pal.code, pal.hairline, pal.subtle
+		bg, edge, fg = pal.code, pal.edge, t.TextMuted
 	}
 	in.Height(sz.h).Radius(radL).Padding(0, 8).FontSize(sz.font)
 	return in.Background(bg).Border(1, edge).TextColor(fg)
@@ -263,10 +265,21 @@ const footChipH float32 = 26
 // chipButton is a tag that takes the pointer: a filter, a pick. It keeps the
 // tag's corner and the small button's height, and answers with its ground and
 // its edge alone.
+// panelHeading is a section's name inside a popover: 模型, 思考强度, 上下文.
+// One style wherever a panel has parts, so the parts read as parts.
+func panelHeading(c *ui.Context, pal *palette, text string) {
+	ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(4, 8, 2)
+}
+
+// crumbs is a title bar's path to the thing the page is about: each parent
+// in the faint ink, the thing itself in bold, one separator between them,
+// and the mark for the page standing before them all. Every page that sits
+// under something says it the same way.
+
 func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.Element {
 	t := c.Theme()
 	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
-		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+		Border(1, pal.edge).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case on:
 		e.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45))
@@ -274,6 +287,39 @@ func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.
 		e.Background(pal.hover)
 	}
 	return e
+}
+
+// segmentTrack is the groove a segmented control's choices sit in: one
+// ground, its corners the field's, so the choices read as one control
+// rather than as a row of tags.
+func segmentTrack(c *ui.Context, pal *palette, key any, body func()) {
+	ui.Row(c).Key(key).Height(btnS.h + 4).Padding(2).Gap(2).AlignItems(ui.Center).Radius(radL).
+		Background(pal.btn).Shrink(0).Children(body)
+}
+
+// segment is one choice on a segmentTrack: the chosen one is raised on the
+// track in the page's own paper. label is what the choice is called and
+// text what it shows, which for a filter carries its count. It reports a
+// click.
+func segment(c *ui.Context, pal *palette, key any, label, text string, sel bool) bool {
+	t := c.Theme()
+	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	switch {
+	case sel:
+		e.Background(pal.content).Shadow(0, 1, 3, 0, pal.shadow.Alpha(2.5))
+	case e.Hovered():
+		e.Background(pal.hover)
+	}
+	e.Children(func() {
+		txt := ui.Text(c, text).FontSize(12).FontFeatures("tnum").SingleLine()
+		if sel {
+			txt.FontWeight(600)
+		} else {
+			txt.TextColor(t.TextMuted)
+		}
+	})
+	return e.Clicked()
 }
 
 // bareField is a field with no box of its own: a search in the head of a

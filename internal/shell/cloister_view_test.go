@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,7 +63,7 @@ func TestCloisterNativeBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	state("approved")
-	for _, w := range []int{1358, 960} {
+	for _, w := range []int{1358, 1280, 960} {
 		tt = ui.NewTester(s.View, w, 800)
 		tt.Frame()
 		texts := tt.Texts()
@@ -73,6 +74,34 @@ func TestCloisterNativeBoard(t *testing.T) {
 		}
 		if slices.Contains(texts, "在浏览器中打开") {
 			t.Fatal("unexpected browser controls")
+		}
+	}
+	var page settingsPage
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	lanes := page.Sections[1].Lanes
+	for i := 1; i <= 3; i++ {
+		lanes[i].Items = nil
+		lanes[i].Count = nil
+	}
+	raw, err = json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(cloisterPluginName, cloisterProjectsID, raw); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	texts := tt.Texts()
+	for _, ln := range lanes {
+		if !slices.Contains(texts, ln.Title) || slices.Contains(texts, ln.Empty) {
+			t.Fatalf("unexpected compact lane %q: %v", ln.Title, texts)
+		}
+		for _, it := range ln.Items {
+			if !slices.Contains(texts, it.Title) {
+				t.Errorf("missing card %q", it.Title)
+			}
 		}
 	}
 	state("")

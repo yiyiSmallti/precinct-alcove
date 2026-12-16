@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +33,12 @@ func botPage(home, id string) string { return pageBot + home + "/" + id }
 
 // botsState is the window's copy of the contacts and the open conversation.
 type botsState struct {
-	contacts []app.Contact
+	strip ui.ScrollState
+	// stripShown is the bot page the strip last scrolled into view.
+	stripShown string
+	contacts   []app.Contact
+	// Local daily session ID to the contact that received its receipt.
+	dispatchers map[string]string
 	// board is the bots' cards, for the 任务 page.
 	board []app.BoardItem
 	// convs are the conversations read, by page; chats the composers.
@@ -62,6 +69,8 @@ type botsState struct {
 	profiles map[string]app.BotProfile
 	// auto is the 给它加自动化 form of a bot's page.
 	auto botAutomation
+	// paneW is the width the bot's side pane was dragged to.
+	paneW float32
 	// localLaunching / localErr track directory-picker CLI launches on a
 	// local-agent page.
 	localLaunching bool
@@ -82,13 +91,20 @@ type botAutomation struct {
 
 // botChat is one bot's composer and what is being sent or clicked.
 type botChat struct {
+	rail        string // automatic, progress, settings or closed
+	proposal    string
+	narrowPanel bool
+	review      any // the exact *approval or *question explicitly opened here
+
 	input   string
+	md      *markdown.Options
 	sending bool
 	err     string
 	// busy marks the card whose button was clicked, by message id.
 	busy map[string]bool
 	// picking is set while a model pick is being saved.
-	picking bool
+	picking      bool
+	savingAccess bool
 	// modelChip and modelRail are the model panel open on the chip under the
 	// box, or on the 模型 row of the bot's settings (one at a time).
 	modelChip bool
@@ -113,7 +129,9 @@ func (s *Shell) botChatState(page string) *botChat {
 	return ch
 }
 
-// otherContacts are the contacts besides Index, as the sidebar lists them.
+// otherContacts are the contacts besides Index, as the sidebar lists them:
+// in the order of their names, so that the row of pictures holds still as
+// messages come and go and a bot keeps its place from one page to the next.
 func (s *Shell) otherContacts() []app.Contact {
 	var out []app.Contact
 	for _, c := range s.bots.contacts {
@@ -121,6 +139,12 @@ func (s *Shell) otherContacts() []app.Contact {
 			out = append(out, c)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Home+out[i].ID < out[j].Home+out[j].ID
+	})
 	return out
 }
 
@@ -179,6 +203,7 @@ func (s *Shell) loadContacts() {
 		s.post(func() {
 			s.bots.contacts, s.bots.board, s.bots.drafts, s.bots.faces = list, board, drafts, faces
 			s.bots.profiles = profiles
+			s.bots.dispatchers = dispatchers(list)
 			if conv != nil {
 				if s.bots.convs == nil {
 					s.bots.convs = map[string]bots.Conversation{}
@@ -202,26 +227,43 @@ func (s *Shell) openBot(ct app.Contact) {
 	s.loadContacts() // botView marks it read
 }
 
-// botFace is a contact's picture, cropped to a circle size across (or its
-// agent logo tile when it is a local-agent bot without an uploaded picture).
+// botFace is a contact's picture, cropped to a circle size across: every
+// bot is a stone (or the picture its owner uploaded). A bot that is a coding
+// CLI on this computer (Claude Code, Codex) wears that program's mark as a
+// small badge on its corner, so the row of bots reads as one family and the
+// brand still says what does the work.
 func (s *Shell) botFace(c *ui.Context, ct app.Contact, size float32) {
-	if s.bots.faces[ct.Home+"/"+ct.ID] == nil {
-		if id, ok := localAgentAvatarID(ct); ok {
-			agentMark(c, id, size)
-			return
-		}
+	id, isAgent := localAgentID(ct)
+	if !isAgent || size < agentBadgeMin {
+		s.botPicture(c, ct, size)
+		return
 	}
-	avatar(c, s.botAvatar(ct), size)
+	ui.Box(c).Size(size, size).Shrink(0).Children(func() {
+		s.botPicture(c, ct, size)
+		// design-value: 角标: 头像边长的四成五, 认得出程序的标又不盖住石头的脸
+		badge := size * 0.45
+		ui.Box(c).Absolute().Right(-2).Bottom(-2).Children(func() {
+			agentMark(c, id, badge)
+		})
+	})
 }
+
+// agentBadgeMin is the smallest picture that carries a program's badge: on
+// a smaller one the badge is a speck.
+const agentBadgeMin float32 = 20
 
 // contactPresence is a contact's state: its mark and the words for it.
 func contactPresence(ct app.Contact) (mark, string) {
 	switch ct.Status {
 	case "busy":
 		if len(ct.BusyOn) > 0 {
-			return markRun, fmt.Sprintf("在「%s」上做 %d 件事", strings.Join(ct.BusyOn, "、"), ct.Busy)
+			on := make([]string, len(ct.BusyOn))
+			for i, d := range ct.BusyOn {
+				on[i] = deviceTitle(d)
+			}
+			return markRun, fmt.Sprintf("%d 个任务进行中 · %s", ct.Busy, strings.Join(on, "、"))
 		}
-		return markRun, fmt.Sprintf("在做 %d 件事", ct.Busy)
+		return markRun, fmt.Sprintf("%d 个任务进行中", ct.Busy)
 	case "offline":
 		return markRest, "离线 · 消息等它上线后送达"
 	case "disabled":
@@ -311,7 +353,7 @@ func (s *Shell) botDoing(c *ui.Context, pal *palette, ct app.Contact) {
 	}
 	t := c.Theme()
 	ui.Column(c).Key("doing").Shrink(0).Padding(0, 32).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Padding(16, 0, 0).Children(func() {
+		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Padding(16, 0, 0).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 				ui.Text(c, "正在做").FontSize(13).FontWeight(600)
 				ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
@@ -372,125 +414,200 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		s.loadContacts()
 	}
 	m, presence := contactPresence(ct)
-	topBar(c, pal, func() {
-		s.avatarMenu(c, pal, ct)
-		ui.Text(c, ct.Name).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
-		ui.Spacer(c)
-		status(c, pal, m, presence)
-	})
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			s.botMessageList(c, pal, ct, ch, conv)
-			ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(cardMaxW).MaxWidthPercent(100).Gap(8).Children(func() {
-					if ch.err != "" {
-						ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
-					}
-					if ct.ID == bots.IndexID {
-						// Index's messages go through her own conversation
-						// view; nothing is sent from here.
-						ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
-						return
-					}
-					disabled := ct.Status == "disabled"
-					// A bot decides who and how it runs; the box carries the
-					// files, and offers the one thing that is the owner's to
-					// pick, the model it thinks with.
-					picks := s.picksModel(ct)
-					messageBoxState(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "给"+ct.Name+"发消息…", 1, ch.sending, func(text string) {
-						s.sendBot(ct, ch, text)
-					}, nil, func(fit composerFit) {
-						if s.canAttach() {
-							b := composerSquare(c, pal, icPlus, "加到这条消息")
-							b.PopoverMenuButton(func(mn *ui.Menu) {
-								if mn.Item("添加附件…").Chosen() {
-									s.pickAttachments(&ch.input)
-								}
-							})
-							s.pendingAttachments(c, pal, &ch.input)
-						}
-					}, func(fit composerFit) {
-						if picks {
-							s.botModelChip(c, pal, ct, ch, fit)
-						}
-					}, disabled)
-				})
-			})
-		})
-		s.botRail(c, pal, ct, ch)
+	s.botLayout(c, pal, ct, ch, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }}, func() { s.botMessageList(c, pal, ct, ch, conv) }, func() {
+		if ch.err != "" {
+			ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
+		}
+		if ct.ID == bots.IndexID {
+			// Index's messages go through her own conversation
+			// view; nothing is sent from here.
+			ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
+			return
+		}
+		s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
 	})
 }
 
-// botRailW is the room a bot's own page takes beside its conversation.
-const botRailW float32 = 280
-
-// botRail is a bot's page beside its conversation: what it is set to do and
-// with what, the work it has in hand, and the way to give it a schedule.
-func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
-	t := c.Theme()
-	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
-	waiting, running := s.botWork(ct)
-	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
-				ui.Text(c, ct.Name+" 的设定").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
-				railRow(c, pal, "负责", ct.Signature)
-				railRow(c, pal, "住处", ct.HomeName)
-				if s.picksModel(ct) {
-					s.railModelRow(c, pal, ct, ch)
+// Keep the Bot conversation and Index's plugin inbox on the same review
+// and panel layout. Each keeps its own message list, input and actions.
+func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, h head, messages, composer func()) {
+	work := s.collaboration(ct)
+	wide := s.sheetW(c) >= sidePanelW+460
+	if wide {
+		ch.narrowPanel = false
+	}
+	rail := ch.rail
+	if !wide && !ch.narrowPanel {
+		rail = ""
+	}
+	if rail == "" && wide {
+		if ct.ID != bots.IndexID {
+			rail = "settings"
+		}
+		if work.active() {
+			rail = "progress"
+			ch.rail = rail
+		}
+	}
+	actions := h.actions
+	h.actions = func() {
+		for _, item := range []struct{ id, label string }{{"progress", "协作进度"}, {"settings", "设定"}} {
+			if item.id == "settings" && ct.ID == bots.IndexID {
+				continue
+			}
+			style := btnGhost
+			if rail == item.id {
+				style = btnSecondary
+			}
+			if smallButton(c, style, item.label).Clicked() {
+				ch.narrowPanel = !wide
+				ch.rail = item.id
+				if rail == item.id {
+					ch.rail = "closed"
 				}
-				if prof.Runtime != "" {
-					railRow(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime))
-				}
-				if prof.CanAutomate {
-					s.railExecutors(c, pal, ct, prof)
-				} else if len(prof.Executors) > 0 {
-					var names []string
-					for _, e := range prof.Executors {
-						names = append(names, s.panelExecutorLabel(e))
-					}
-					railRow(c, pal, "能用的", strings.Join(names, "、"))
-				}
-				if len(prof.Skills) == 1 {
-					railRow(c, pal, "技能", prof.Skills[0])
-				} else if len(prof.Skills) > 1 {
-					railRow(c, pal, "技能", fmt.Sprintf("%s 等 %d 个", prof.Skills[0], len(prof.Skills)))
-				}
-				if len(prof.Plugins) > 0 {
-					railRow(c, pal, "插件", strings.Join(prof.Plugins, "、"))
-				}
-				if m, presence := contactPresence(ct); presence != "" {
-					railRow(c, pal, "状态", presence)
-					_ = m
-				}
-				cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
-				if len(cards) > 0 {
-					ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-					ui.Text(c, "手上的任务").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
-					for _, it := range cards {
-						s.railCardRow(c, pal, ct, it)
-					}
-				}
-				ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-				ui.Text(c, "自动化").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
-				var sched []bots.Trigger
-				for _, tr := range prof.Triggers {
-					if tr.Kind == "schedule" {
-						sched = append(sched, tr)
-					}
-				}
-				for _, tr := range sched {
-					railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
-				}
-				if prof.CanAutomate {
-					if s.bots.auto.open {
-						s.botAutomationForm(c, pal, ct)
-					} else if smallButton(c, btnSecondary, "给它加自动化").Clicked() {
-						s.bots.auto = botAutomation{open: true, at: "09:00"}
-					}
-				}
+			}
+		}
+		if actions != nil {
+			actions()
+		}
+	}
+	pageHeader(c, pal, h)
+	if !wide && (rail == "settings" || rail == "progress") {
+		ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+			if smallButton(c, btnGhost, "返回对话").AlignSelf(ui.Start).Clicked() {
+				ch.rail = "closed"
+			}
+			s.botPanel(c, pal, ct, ch, work, rail)
+		})
+		return
+	}
+	body := func() {
+		if !s.botReview(c, pal, ch, work) {
+			messages()
+		}
+		ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
+				s.botAttention(c, pal, ch, work)
+				composer()
 			})
 		})
+	}
+	if rail != "progress" && rail != "settings" {
+		ui.Column(c).Grow(1).MinHeight(0).Children(body)
+		return
+	}
+	// The bot's panel is the window's one docked pane, as files and the
+	// task overview are.
+	s.paneDock(c, pal, "bot-rail:"+rail, &s.bots.paneW, paneOwn(s.bots.paneW), body, func() {
+		s.botPanel(c, pal, ct, ch, work, rail)
+	})
+}
+
+// botComposer is a bot's box: its own page's, and the board's detail of a
+// card it holds (compact). A bot decides who and how it runs; the box carries
+// the files, names the bot where a task's executor chip stands, and offers the
+// one thing that is the owner's to pick, the model it thinks with.
+func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, input *string, draft, placeholder string, compact bool) {
+	picks := s.picksModel(ct)
+	composerCard(c, pal, composerSpec{
+		input: input, draft: draft, placeholder: placeholder, lines: 1,
+		busy: ch.sending, disabled: ct.Status == "disabled", compact: compact,
+		files: s.draftFiles(input),
+		send: func(text string) {
+			full, err := s.withAttachments(input, text)
+			if err != nil {
+				setDraft(input, text)
+				ch.err = err.Error()
+				return
+			}
+			s.sendBot(ct, ch, full)
+		},
+		lead: func(fit composerFit) {
+			b := composerSquare(c, pal, icPlus, "加到这条消息")
+			b.PopoverMenuButton(func(mn *ui.Menu) {
+				if s.canAttach() && mn.Item("添加附件…").Chosen() {
+					s.pickAttachments(input)
+				}
+				visualMenu(mn, input)
+			})
+			s.pendingAttachments(c, pal, input)
+			lockedRun(c, pal, fit, ct.Name,
+				"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
+				func() { s.botFace(c, ct, 16) })
+		},
+		trail: func(fit composerFit) {
+			if picks {
+				s.botModelChip(c, pal, ct, ch, fit)
+			}
+		},
+	})
+}
+
+// botRail is a bot's settings in its page's pane: what it is set to do and
+// with what, the work it has in hand, and the way to give it a schedule.
+func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
+	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
+	waiting, running := s.botWork(ct)
+	paneHead(c, pal, paneSpec{title: ct.Name + " 的设定", closeLabel: "收起设定", close: func() {
+		ch.rail = "closed"
+	}})
+	paneBody(c, "bot-settings-body", 4, func() {
+		railRow(c, pal, "负责", ct.Signature)
+		railRow(c, pal, "设备", deviceTitle(ct.HomeName))
+		if s.picksModel(ct) {
+			s.railModelRow(c, pal, ct, ch)
+		}
+		if prof.Runtime != "" {
+			railRowTip(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime), tipExecutor)
+		}
+		if prof.CanAutomate {
+			s.railExecutors(c, pal, ct, prof, ch)
+		} else if len(prof.Executors) > 0 {
+			var names []string
+			for _, e := range prof.Executors {
+				names = append(names, s.panelExecutorLabel(e))
+			}
+			railRowTip(c, pal, "可派给", strings.Join(names, "、"), tipDelegates)
+		}
+		if len(prof.Skills) > 0 {
+			// The skills it brought are counted, not named: their
+			// names are the folders they live in, which say nothing
+			// to the person reading the panel.
+			railRow(c, pal, "技能", fmt.Sprintf("%d 个", len(prof.Skills)))
+		}
+		if len(prof.Plugins) > 0 {
+			var names []string
+			for _, p := range prof.Plugins {
+				names = append(names, s.packageTitle(p))
+			}
+			railRow(c, pal, "插件", strings.Join(names, "、"))
+		}
+		cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
+		if len(cards) > 0 {
+			ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
+			railGroup(c, pal, "手上的任务")
+			for _, it := range cards {
+				s.railCardRow(c, pal, ct, it)
+			}
+		}
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
+		railGroup(c, pal, "自动化")
+		var sched []bots.Trigger
+		for _, tr := range prof.Triggers {
+			if tr.Kind == "schedule" {
+				sched = append(sched, tr)
+			}
+		}
+		for _, tr := range sched {
+			railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
+		}
+		if prof.CanAutomate {
+			if s.bots.auto.open {
+				s.botAutomationForm(c, pal, ct)
+			} else if usableButton(c, btnSecondary, "给它加自动化", true).Clicked() {
+				s.bots.auto = botAutomation{open: true, at: "09:00"}
+			}
+		}
 	})
 }
 
@@ -500,14 +617,14 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 	t := c.Theme()
 	_, picked, cur, curModel := s.botModel(ct, ch)
 	row := ui.Row(c).Key("rail:model").Padding(2, 0).Gap(8).AlignItems(ui.Start).Cursor(ui.CursorPointer).
-		Focusable().Label("模型：" + curModel).Radius(radM)
+		Focusable().Label("模型：" + s.modelTitle(curModel)).Radius(radM)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
 		ui.Text(c, "模型").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, curModel).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			ui.Text(c, s.modelTitle(curModel)).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if !picked {
 				ui.Text(c, "默认").FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
 			}
@@ -524,89 +641,226 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 	})
 }
 
-// railExecutors is the 能用的 line of a bot whose bot.json is here: the
-// executors ready on this device, each ticked on or off for its hands, and
-// those it names that are not ready here, to untick.
-func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof app.BotProfile) {
-	choices := s.botExecutorChoices(prof.Executors)
-	if len(choices) == 0 {
-		return
-	}
+// railExecutors shows only what the owner has granted. Bot IDs and runtime
+// kinds have separate namespaces (a Codex contact can coexist with Codex).
+func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof app.BotProfile, ch *botChat) {
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, "能用的").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0)
+		ui.Text(c, "可派给").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0).Tooltip(tipDelegates)
 		ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
-			for _, k := range choices {
-				on := slices.Contains(prof.Executors, k)
-				ready := s.runtimeKindReady(k)
-				label := s.panelExecutorLabel(k)
-				if !ready {
-					label += s.runtimeUnavailableSuffix(k)
-				}
-				// A tick means it can be given work here: one that is not
-				// installed is dimmed, never ticked, even when bot.json
-				// still names it.
-				if pickChip(c, pal, label, on && ready) {
-					next := slices.DeleteFunc(slices.Clone(prof.Executors), func(e string) bool { return e == k })
-					if !on {
-						next = append(next, k)
+			// A bot is told from a runtime of the same name by its picture,
+			// not by a word in front of its name.
+			remove := func(key, name string, face func(), ready bool) bool {
+				label := "移除 " + name
+				chip := chipButton(c, pal, key, label, ready).MaxWidth(sidePanelW - 80).Tooltip(label)
+				chip.Children(func() {
+					if face != nil {
+						face()
 					}
-					s.setBotExecutors(ct, next)
+					ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Icon(c, icX).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+				})
+				return chip.Clicked() && !ch.savingAccess
+			}
+			for _, id := range ct.Assign {
+				target, ok := s.contact(botPage(ct.Home, id))
+				name, ready := target.Name, ok && target.Status != "disabled"
+				if id == "*" {
+					name, ready = "全部", true
+				} else if !ok {
+					name = id + "（不可用）"
+				}
+				var face func()
+				if ok {
+					face = func() { s.botFace(c, target, 16) }
+				}
+				if remove("bot:"+id, name, face, ready) {
+					s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotAssignee(ct.ID, id, false) })
 				}
 			}
+			// Every executor the bot is given sits in this one row, ready or
+			// not, so the card that names one and this list never disagree.
+			for _, k := range prof.Executors {
+				if s.isRuntimeReady(k) {
+					if remove("runtime:"+k, s.panelExecutorLabel(k), nil, true) {
+						s.removeBotExecutor(ct, prof, ch, k)
+					}
+				} else if s.railMissingExecutor(c, pal, k) && !ch.savingAccess {
+					s.removeBotExecutor(ct, prof, ch, k)
+				}
+			}
+			if ch.savingAccess {
+				ui.Spinner(c).Size(14, 14).TextColor(pal.subtle)
+				return
+			}
+			add := chipButton(c, pal, "add-access", "添加 Bot 或运行时", false)
+			add.Children(func() {
+				ui.Icon(c, icPlus).Size(12, 12).TextColor(pal.subtle)
+				ui.Text(c, "添加").FontSize(12)
+			})
+			add.PopoverMenuButton(func(m *ui.Menu) { s.botAccessMenu(m, ct, prof, ch) })
 		})
 	})
 }
 
-// botExecutorChoices are the executors a bot's hands can be given here: the
-// runtimes ready on this device (a mode such as codex-native counts as its
-// kind), then those already named that are not.
-func (s *Shell) botExecutorChoices(named []string) []string {
-	var out []string
-	for _, r := range s.readyRuntimes() {
-		if r.Builtin {
-			continue
-		}
-		k := r.Kind
-		if r.Mode != "" {
-			k = strings.TrimSuffix(k, "-"+r.Mode)
-		}
-		if !slices.Contains(out, k) {
-			out = append(out, k)
-		}
-	}
-	for _, k := range named {
-		if !slices.Contains(out, k) {
-			out = append(out, k)
-		}
-	}
-	return out
+func (s *Shell) removeBotExecutor(ct app.Contact, prof app.BotProfile, ch *botChat, k string) {
+	next := slices.DeleteFunc(slices.Clone(prof.Executors), func(e string) bool { return e == k })
+	s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotExecutors(ct.ID, next) })
 }
 
-// setBotExecutors writes a bot's executors, showing them at once.
-func (s *Shell) setBotExecutors(ct app.Contact, kinds []string) {
-	key := ct.Home + "/" + ct.ID
-	if p, ok := s.bots.profiles[key]; ok {
-		p.Executors = kinds
-		s.bots.profiles[key] = p
+// The brain only receives the other personal bots on this device. Each
+// runtime is keyed by its exact registered kind, including native modes.
+func (s *Shell) botAccessMenu(m *ui.Menu, ct app.Contact, prof app.BotProfile, ch *botChat) {
+	m.Item("可派卡的 Bot").Disabled(true)
+	hasBot := false
+	for _, other := range s.otherContacts() {
+		if other.Home != ct.Home || other.ID == ct.ID || other.Source == bots.SourceOrg ||
+			other.Status == "disabled" || slices.Contains(ct.Assign, "*") || slices.Contains(ct.Assign, other.ID) {
+			continue
+		}
+		hasBot = true
+		if m.Item(other.Name).Chosen() {
+			s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotAssignee(ct.ID, other.ID, true) })
+		}
 	}
+	if !hasBot {
+		m.Item("暂无其他 Bot").Disabled(true)
+	}
+	m.Separator()
+	m.Item("运行时").Disabled(true)
+	for _, rt := range s.readyRuntimes() {
+		if slices.Contains(prof.Executors, rt.Kind) {
+			continue
+		}
+		if m.Item(s.runtimeTitle(rt.Kind)).Chosen() {
+			next := append(slices.Clone(prof.Executors), rt.Kind)
+			s.changeBotAccess(ch, func() (bots.Bot, error) { return s.App.SetBotExecutors(ct.ID, next) })
+		}
+	}
+	if m.Item("运行时设置…").Chosen() {
+		s.page, s.prefs.tab = PageSettings, tabAgents
+		s.setSectionOpen("agents:runtimes", true)
+	}
+}
+
+// Both edits write the same bot.json. Keep them in order and refresh the
+// contact and profile together, including after a failed save.
+func (s *Shell) changeBotAccess(ch *botChat, save func() (bots.Bot, error)) {
+	ch.savingAccess = true
 	go func() {
-		_, err := s.App.SetBotExecutors(ct.ID, kinds)
+		b, err := save()
 		s.post(func() {
+			ch.savingAccess = false
 			if err != nil {
 				s.notice = "没改成：" + describe(err)
+			} else {
+				// A second edit may precede the asynchronous contact refresh.
+				key := b.Home + "/" + b.ID
+				if p, ok := s.bots.profiles[key]; ok {
+					p.Executors = b.Hands.Executors
+					s.bots.profiles[key] = p
+				}
+				for i, ct := range s.bots.contacts {
+					if ct.Home == b.Home && ct.ID == b.ID {
+						s.bots.contacts[i].Assign = b.Permissions.Assign
+						break
+					}
+				}
 			}
 			s.loadContacts()
 		})
 	}()
 }
 
+// railMissingExecutor is an executor the bot is given that this device has
+// not got: a chip in the waiting tone beside the ready ones, saying what is
+// missing and the way to drop it. A plugin that is there but not ready
+// links to its settings; one not installed leaves the install to the card
+// in the conversation that asks for it, the one place that offers it.
+func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bool {
+	t := c.Theme()
+	base := strings.TrimSuffix(kind, "-native")
+	state, word := "未安装", ""
+	if _, ok := s.runtimePlugin(base); ok {
+		state, word = "未就绪", "设置"
+	}
+	name := s.panelExecutorLabel(kind)
+	if base != kind {
+		name = strings.TrimSuffix(s.panelExecutorLabel(base), runtimeModeSuffix("managed")) + runtimeModeSuffix("native")
+	}
+	remove := false
+	ink := inkOn(t, pal.waiting, pal.content)
+	ui.Row(c).Key("missing:"+kind).Height(btnS.h).Padding(0, 4, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
+		Border(1, pal.waitEdge).Background(pal.waitFill).MaxWidth(sidePanelW - 48).Children(func() {
+		ui.Icon(c, icAlert).Size(11, 11).TextColor(ink).Shrink(0)
+		ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
+		ui.Text(c, state).FontSize(12).TextColor(ink).Shrink(0)
+		if word != "" {
+			railInlineLink(c, pal, "install:"+kind, word, func() { s.railInstallExecutor(base) })
+		}
+		remove = smallIconButton(c, pal, icX, "移除 "+name).Clicked()
+	})
+	return remove
+}
+
+// railInlineLink is a word in a bot's rail that does something, said as a
+// link: no frame, no fill, the accent ink and a hand cursor, so it never
+// reads as one more button between the rows.
+func railInlineLink(c *ui.Context, pal *palette, key any, label string, on func()) {
+	t := c.Theme()
+	e := ui.Row(c).Key(key).Height(20).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
+	e.Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(550).TextColor(t.Accent)
+	})
+	if e.Clicked() {
+		on()
+	}
+}
+
+// railInstallExecutor installs an executor the bot's settings name, from the
+// one button the runtime's own settings page offers; a runtime whose page has
+// nothing to press takes the user to the place that sets it up instead.
+func (s *Shell) railInstallExecutor(kind string) {
+	r, ok := s.runtimePlugin(kind)
+	if !ok {
+		s.page, s.prefs.tab = PageSettings, tabAgents
+		return
+	}
+	pages := s.contributions(r.Name, "settings_page")
+	if pageID, btnID, form, has := s.runtimeInstallAction(r.Name, pages); has {
+		s.submitWithTimeout(r.Name, pageID, form, btnID, runtimeInstallTimeout)
+		return
+	}
+	s.openPluginFrom(r.Name, PageSettings, tabAgents, "Agent")
+}
+
+// railGroup is a heading inside a bot's rail: the work it has, its
+// schedules. One step under the rail's own title and above its rows.
+func railGroup(c *ui.Context, pal *palette, label string) {
+	ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(pal.subtle).Padding(2, 0, 2)
+}
+
 // railRow is one line of a bot's settings: what it is, and what it says.
 func railRow(c *ui.Context, pal *palette, label, value string) {
+	railRowTip(c, pal, label, value, "")
+}
+
+// The panel's two words are the app's own (设置 › 执行者); what they mean
+// waits on the word, not in a paragraph under the rows.
+const (
+	tipExecutor  = "替它干活的程序"
+	tipDelegates = "它能把活转交出去的 Bot 和程序"
+)
+
+// railRowTip is railRow with the label's meaning on the label.
+func railRowTip(c *ui.Context, pal *palette, label, value, tip string) {
 	if strings.TrimSpace(value) == "" {
 		return
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
+		l := ui.Text(c, label).FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
+		if tip != "" {
+			l.Tooltip(tip)
+		}
 		ui.Text(c, value).FontSize(12).TextColor(c.Theme().Text).Grow(1).MinWidth(0).LineHeight(1.5)
 	})
 }
@@ -796,7 +1050,7 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 			rc := r.Context
 			i := r.Index
 			ui.Column(rc).AlignItems(ui.Center).Children(func() {
-				ui.Column(rc).Width(700).MaxWidthPercent(100).Children(func() {
+				ui.Column(rc).Width(colW).MaxWidthPercent(100).Children(func() {
 					switch {
 					case i < msgStart:
 						s.botIntro(rc, pal, ct)
@@ -858,20 +1112,20 @@ func botAsks(m bots.Message) bool {
 
 // botIntro is shown in an empty bot conversation before any messages exist.
 func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
-	t := c.Theme()
-	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(12).Children(func() {
+	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8).Children(func() {
 		s.botFace(c, ct, 44)
-		ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+		openingTitle(c, ct.Name)
 		if ct.Signature != "" {
-			ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+			openingBody(c, ct.Signature)
 		}
-		where := "住在「" + ct.HomeName + "」"
+		where := "运行在「" + deviceTitle(ct.HomeName) + "」"
 		if ct.Source == bots.SourceFirstParty {
 			where = "Alcove 自带 · " + where
 		} else if ct.Source == bots.SourceLocalAgent {
 			where = "本机 Agent · " + where
 		}
-		ui.Text(c, where+"。在下面输入，消息会交给它；它接的活会出现在「任务」页。").FontSize(12.5).TextColor(pal.subtle)
+		ui.Text(c, where).FontSize(12.5).TextColor(pal.subtle)
+		ui.Text(c, "在下面给它发消息，它接的活会出现在「看板」里。").FontSize(12.5).TextColor(pal.subtle)
 	})
 }
 
@@ -891,16 +1145,27 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		})
 		return
 	}
+	if ch.md == nil || ch.md.Theme != pal.md.Theme {
+		ch.md = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, func() *string { return &ch.input }, false)}
+	}
+	md := ch.md
 	if len(msg.Card) == 0 {
-		ui.Column(c).Key(key).Children(func() { markdown.View(c, msg.Text, pal.md) })
+		ui.Column(c).Key(key).Children(func() {
+			if s.localReceipt(ct, msg) && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {
+				return
+			}
+			markdown.View(c, openUIMessage(msg.Text, false), md)
+		})
 		return
 	}
 	var choice struct {
 		Kind    string   `json:"kind"`
 		Options []string `json:"options"`
+		Round   int      `json:"round"`
+		Of      int      `json:"of"`
 	}
 	if json.Unmarshal(msg.Card, &choice) == nil && choice.Kind == "choice" {
-		s.choiceCard(c, pal, ct, ch, msg, choice.Options, key, answered)
+		s.choiceCard(c, pal, ct, ch, msg, choice.Options, choice.Round, choice.Of, key, answered)
 		return
 	}
 	var cd card
@@ -910,20 +1175,38 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			ui.Text(c, cd.Title).FontSize(13.5).Bold()
 		}
 		if cd.Body != "" {
-			markdown.View(c, cd.Body, pal.md)
+			markdown.View(c, openUIMessage(cd.Body, false), md)
 		}
 		if cd.Title == "" && cd.Body == "" && msg.Text != "" {
 			// A card that carries no text of its own (Loom's add-contact,
 			// whose trial evidence is the message): the message is it.
-			markdown.View(c, msg.Text, pal.md)
+			markdown.View(c, openUIMessage(msg.Text, false), md)
 		}
 		if len(cd.Actions) == 0 {
 			return
 		}
+		// A card that names an executor this device has not got says so
+		// where its buttons are, and cannot start until it is installed:
+		// installing takes the start's place, which comes back once it is.
+		missing := s.cardMissingExecutors(ct, cd.Title+"\n"+cd.Body)
+		for _, k := range missing {
+			ui.Text(c, "这台设备还没装 "+s.panelExecutorLabel(k)+"，装好才能开始").FontSize(12).TextColor(t.TextMuted)
+		}
 		busy := ch.busy[msg.ID]
 		ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
+			for _, k := range missing {
+				if pushButton(c, btnPrimary, btnM, "安装 "+s.panelExecutorLabel(k), true, tintNone).Key("card-install:" + k).Clicked() {
+					s.railInstallExecutor(k)
+				}
+			}
 			for _, a := range cd.Actions {
-				if cardButton(c, a.Style, a.Label, !busy).Key(a.ID).Clicked() && !busy {
+				// The start stands where the install is until there is
+				// something to start with: not a grey button between them.
+				if len(missing) > 0 && a.Style == "primary" {
+					continue
+				}
+				usable := !busy
+				if chatCardButton(c, a.Style, a.Label, usable).Key(a.ID).Clicked() && usable {
 					s.botCardAction(ct, ch, msg.ID, a.ID)
 				}
 			}
@@ -932,6 +1215,26 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			}
 		})
 	})
+}
+
+// cardMissingExecutors are the executors a card's own words name that this
+// device has not got: the card says it runs on Claude Code, so the card is
+// where the installing has to be said.
+func (s *Shell) cardMissingExecutors(ct app.Contact, words string) []string {
+	prof, ok := s.bots.profiles[ct.Home+"/"+ct.ID]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, k := range prof.Executors {
+		if s.runtimeKindReady(k) {
+			continue
+		}
+		if name := s.panelExecutorLabel(k); name != "" && strings.Contains(words, name) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // sendBot sends text to a contact; the message shows once the app has it.
@@ -977,8 +1280,8 @@ func (s *Shell) botCardAction(ct app.Contact, ch *botChat, msgID, action string)
 // choiceCard is a bot's question with options to pick (Loom's interview,
 // its spec's 按这个做): the question, and a button per option that sends
 // it as the owner's answer. Answered, the buttons rest.
-func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, key any, answered bool) {
-	text := msg.Text
+func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, options []string, round, of int, key any, answered bool) {
+	text := stripStepPrefix(msg.Text)
 	// The text lists the options numbered, for where no buttons are drawn.
 	lines := strings.Split(text, "\n")
 	for len(lines) > 0 && len(options) > 0 {
@@ -991,6 +1294,11 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	}
 	text = strings.Join(lines, "\n")
 	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
+		// Where the bot asks in several rounds, the bar says which one this
+		// is: a question does not carry （1/5） in its words.
+		if of > 1 && round > 0 {
+			stepBar(c, pal, round, of)
+		}
 		markdown.View(c, text, pal.md)
 		if len(options) == 0 {
 			return
@@ -1009,6 +1317,36 @@ func (s *Shell) choiceCard(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		if !answered {
 			ui.Text(c, "点一个，或者在下面直接说。").FontSize(12).TextColor(pal.subtle)
 		}
+	})
+}
+
+// stepPrefix is a round the bot numbers in its own words, as bots that ask
+// in several rounds do: （1/5）, (2/5).
+var stepPrefix = regexp.MustCompile(`^\s*[（(]\s*\d+\s*/\s*\d+\s*[)）]\s*`)
+
+// stripStepPrefix takes that number off the text: the step bar says it.
+func stripStepPrefix(text string) string {
+	return stepPrefix.ReplaceAllString(text, "")
+}
+
+// stepBar is how many questions a bot's interview has, and which one this
+// is: one tick per step, the one being asked in the accent.
+func stepBar(c *ui.Context, pal *palette, round, of int) {
+	t := c.Theme()
+	ui.Row(c).Key("steps").Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, fmt.Sprintf("第 %d 步，共 %d 步", round, of)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			for i := 1; i <= of; i++ {
+				dot := ui.Box(c).Size(8, 8).Radius(radS).Shrink(0)
+				if i == round {
+					dot.Background(t.Accent)
+				} else if i < round {
+					dot.Background(pal.subtle)
+				} else {
+					dot.Background(pal.hairline)
+				}
+			}
+		})
 	})
 }
 
@@ -1140,7 +1478,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 				if pg.Base > 0 {
 					title += fmt.Sprintf(" · 第 %d 版", pg.Version)
 				}
-				ui.Text(c, title).FontSize(16).FontWeight(650)
+				heading(c, title, headingCard)
 				if pg.Signature != "" {
 					ui.Text(c, pg.Signature).FontSize(12.5).TextColor(t.TextMuted)
 				}

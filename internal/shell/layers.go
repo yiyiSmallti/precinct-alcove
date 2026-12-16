@@ -222,7 +222,7 @@ func (s *Shell) activeLayerViews() []*wsView {
 func (s *Shell) renderLayerRows(c *ui.Context, pal *palette, active []*wsView) {
 	t := c.Theme()
 	for _, v := range active {
-		prefRow(c, pal, "会话层 · "+v.ws.Name, "", func() {
+		prefRow(c, pal, "会话层 · "+s.wsName(v.ws), "", func() {
 			ui.Column(c).Key("settings-layer:" + v.ws.ID).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				label := "会话层占用 计算中…"
 				if v.layer.spaceLoaded {
@@ -414,7 +414,7 @@ func (s *Shell) conflictCard(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	t := c.Theme()
 	slip(c, pal, "layer-conflict:"+tk.meta.ID).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			slipMark(c, markColor(c, pal, markFail).Alpha(0.16), func() { ui.Text(c, "!").FontSize(14).Bold().Font(pal.display) })
+			slipMark(c, markColor(c, pal, markFail).Alpha(0.16), func() { ui.Text(c, "!").FontSize(14).Bold() })
 			ui.Text(c, fmt.Sprintf("合回工作区时有 %d 个文件冲突", len(l.Conflicts))).FontSize(13.5).Bold().Grow(1)
 			if smallButton(c, btnGhost, "查看 diff").Clicked() {
 				s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))

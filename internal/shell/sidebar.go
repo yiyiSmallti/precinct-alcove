@@ -2,6 +2,8 @@ package shell
 
 import (
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -9,6 +11,8 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Alcove's mark in the Precinct series: a niche in the wall, an arch
@@ -47,21 +51,33 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 	}
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Gap(4).Padding(4, 0, 8).Children(func() {
 		// The sidebar folds away to give the page its width, the rail staying
-		// where it is so the way back is always here.
+		// where it is so the way back is always here. A window too narrow for
+		// the list beside the page folds it by itself, but the switch stays:
+		// folded by hand or by the window's width, the way back is this same
+		// button, or the rail would be a door with no handle.
+		shown := s.sidebarShown(c)
 		label := "收起侧栏"
-		if s.sidebarOff {
+		if !shown {
 			label = "展开侧栏"
 		}
-		if iconButton(c, pal, icSidebar, label, !s.sidebarOff).Clicked() {
-			s.sidebarOff = !s.sidebarOff
+		if iconButton(c, pal, icSidebar, label, shown).Clicked() {
+			s.sidebarOff = shown
+			s.sidebarOn = !shown
 		}
 		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
-		if iconButton(c, pal, icPuzzle, "插件", s.underPlugins()).Clicked() {
-			s.openPlugins()
-		}
+		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
+			b := iconButton(c, pal, icPuzzle, "插件", s.underPlugins())
+			if s.pluginUpdatesAvailable() {
+				b.Tooltip("插件有更新")
+				ui.Box(c).Size(8, 8).Radius(radS).Background(c.Theme().Danger).Absolute().Right(2).Top(2).Label("插件有更新")
+			}
+			if b.Clicked() {
+				s.openPlugins()
+			}
+		})
 		for _, m := range s.morePages() {
 			ic := m.ic
 			if ic == nil {
@@ -81,8 +97,8 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 }
 
 // sidebar is the left pane: Index, 看板 (with what waits on the user),
-// 自动化 and a row of the bots, then the tasks under the project each
-// belongs to, the ones outside a project under 无文件夹; the device it runs on at
+// 自动化 and the bots under their heading, then the tasks under the project each
+// belongs to, the ones outside a project under 默认文件夹; the device it runs on at
 // the foot. The pages one goes to now and then are on the rail.
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	t := c.Theme()
@@ -93,20 +109,33 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		ui.Box(c).Height(6)
 	}
 	ui.Column(c).Padding(0, 8, 8).Gap(1).Children(func() {
-		// Index first: tell her what to do, and she makes the project, the
-		// task and hands it to a bot.
+		s.sidebarNewTask(c, pal)
+		ui.Box(c).Height(4)
 		s.indexRow(c, pal)
 		ui.Box(c).Height(4)
-		// 看板 holds what waits on the user too: its count is 待处理's.
-		n := s.waitingTotal()
-		if hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
-			ic := ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-			if n > 0 {
-				ic.TextColor(t.Danger)
-			}
+		// 看板 holds what waits on the user too: its count is 待处理's, in
+		// the waiting tone, and the danger one only when all it holds is
+		// runs that failed.
+		entries := s.inboxEntries()
+		n, tone := len(entries), pal.waiting
+		if failedOnly(entries) {
+			tone = t.Danger
+		}
+		waiting := false
+		board := hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
+			// The badge says there is something; the icon stays the page's.
+			ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "看板").FontSize(13).Grow(1)
-			countTag(c, t.Danger, n)
-		}) {
+			if n > 0 {
+				b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
+					Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("查看 %d 件待处理事项", n)).Tooltip(withKey("待处理", "1"))
+				b.Children(func() { countTag(c, tone, n) })
+				waiting = b.Clicked()
+			}
+		})
+		if waiting {
+			s.showWaiting()
+		} else if board {
 			s.page = PageTasks
 		}
 		if navRow(c, pal, "automations", icClock, "自动化", s.page == PageAutomations) {
@@ -119,37 +148,409 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}
 		s.botSection(c, pal)
 	})
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
-			s.projectSection(c, pal)
+	// Keep the view menu reachable even at the end of a long list.
+	ui.Column(c).Padding(4, 8, 0).Shrink(0).Children(func() { s.sidebarListHeader(c, pal) })
+	// The list's foot leaves sideFadeH under its last row (显示更多), so that
+	// row scrolls clear of the device bar; sideListFoot ends what shows of
+	// the list on a whole row.
+	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+		sc := ui.Scroll(c).Key(struct {
+			scope sidebarScope
+			gtd   bool
+		}{s.scope, s.settings.SidebarGTD}).Grow(1)
+		var list ui.Element
+		s.sideRows, s.sideRowNew = s.sideRows[:0], false
+		sc.Children(func() {
+			list = ui.Column(c).Padding(0, 8, sideFadeH).Gap(1)
+			list.Children(func() { s.projectSection(c, pal) })
 		})
+		if !pal.vibrant {
+			s.sideListFoot(c, pal, sc.LayoutBounds(), list.LayoutBounds())
+		}
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
-		s.deviceSwitcher(c, pal)
+		bar := ui.Row(c).Height(38).AlignItems(ui.Center).Radius(radL).Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
+		if s.isRemote() {
+			bar.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
+		}
+		bar.Children(func() {
+			s.deviceSwitcher(c, pal)
+			ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
+			folders := ui.Row(c).Height(36).Padding(0, 12).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("工作区管理").Tooltip("查看工作区目录或添加文件夹")
+			if folders.Hovered() {
+				folders.Background(pal.hover)
+			}
+			folders.Children(func() {
+				ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted)
+				if s.addedFolder != "" {
+					ui.Text(c, "已添加").FontSize(12).TextColor(pal.done).Tooltip(s.addedFolder)
+				} else {
+					ui.Text(c, fmt.Sprint(len(s.workspaces))).FontSize(12).FontWeight(500)
+				}
+			})
+			if folders.Clicked() {
+				s.remote.switcherOpen = false
+				s.foldersOpen = true
+			}
+		})
 	})
 }
 
-// sideTasksShown is how many tasks a project lists before 显示更多.
-const sideTasksShown = 6
+// sideFadeH is the sidebar list's fade over the device bar: taller than a
+// row, so a row the bar cuts through fades out whole instead of showing
+// its upper half.
+const sideFadeH float32 = 48
 
-// projectSection is the tasks, under the project each belongs to; those
-// outside a project under 无文件夹. A project's head folds it and starts a
-// task in it.
-func (s *Shell) projectSection(c *ui.Context, pal *palette) {
+// sideRowSeen notes a row of the sidebar's list where the frame before laid
+// it out, for sideListFoot.
+func (s *Shell) sideRowSeen(r ui.Element) {
+	b := r.LayoutBounds()
+	if b.H == 0 {
+		s.sideRowNew = true // new this frame: laid out for the first time
+		return
+	}
+	s.sideRows = append(s.sideRows, b)
+}
+
+// sideListFoot is the foot of the sidebar's list over the device bar, the
+// list's box view and its content list as the frame before laid them out.
+// A list that fits ends on its last row, whole, with nothing over it. A
+// longer one, at rest, ends on the last row it shows whole, what is under
+// that row covered down to the bar: no row shows cut in half, nor as a pale
+// half-line. While it scrolls the foot fades, and the frame after it
+// settles ends it on a row again.
+func (s *Shell) sideListFoot(c *ui.Context, pal *palette, view, list ui.Rect) {
+	foot := view.Y + view.H
+	// At rest the list is laid out as it was the frame before, every row in
+	// it: the rows' boxes are then where they are drawn now.
+	shape := [3]float32{list.Y, list.H, float32(len(s.sideRows))}
+	rest := shape == s.sideListShape && !s.sideRowNew
+	s.sideListShape = shape
+	if list.Y+list.H-sideFadeH <= foot {
+		return
+	}
+	if !rest {
+		c.Invalidate()
+		footFadeOver(c, pal.sidebar, view, list, sideFadeH, sideFadeH)
+		return
+	}
+	end := float32(-1)
+	for _, r := range s.sideRows {
+		if r.Y >= view.Y && r.Y+r.H <= foot {
+			end = max(end, r.Y+r.H)
+		}
+	}
+	if end < 0 {
+		footFadeOver(c, pal.sidebar, view, list, sideFadeH, sideFadeH)
+		return
+	}
+	if h := foot - end; h >= 1 {
+		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(h).IgnoreInput(true).Background(pal.sidebar)
+	}
+}
+
+// sideTasksShown is how many tasks a project lists before 显示更多.
+const sideTasksShown = 5
+
+type sidebarScope int
+
+const (
+	scopeAll sidebarScope = iota
+	scopePersonal
+	scopeOrg
+)
+
+func (scope sidebarScope) includes(w workspace.Workspace) bool {
+	switch scope {
+	case scopePersonal:
+		return w.OwnerName() == workspace.Personal
+	case scopeOrg:
+		return w.OwnerName() != workspace.Personal
+	default:
+		return true
+	}
+}
+
+// Changing the list never replaces an open conversation or draft.
+func (s *Shell) sidebarTarget() *workspace.Workspace {
+	if w := s.find(s.curWS); w != nil && s.scope.includes(*w) {
+		return w
+	}
+	if w := s.find(s.scratchID); w != nil && s.scope.includes(*w) {
+		return w
+	}
+	for i, w := range s.workspaces {
+		if s.scope.includes(w) {
+			return &s.workspaces[i]
+		}
+	}
+	return nil
+}
+
+func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
-		if smallIconButton(c, pal, icFolder, "创建项目：选一个文件夹，或新建一个").Clicked() {
-			s.createWorkspace()
+	w := s.sidebarTarget()
+	tip := "请先添加可用文件夹"
+	if w != nil {
+		tip = withKey("在「"+s.wsName(*w)+"」里新建任务", "N")
+	} else if s.scope == scopeOrg {
+		tip = "暂无可用的组织工作区"
+	}
+	ui.Row(c).Height(32).Radius(radM).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).Children(func() {
+		b := ui.Row(c).Key("sidebar-new").Grow(1).Height(32).Padding(0, 8).Gap(8).Radius(radM).AlignItems(ui.Center).Label("侧栏新任务").Tooltip(tip)
+		color := t.Accent
+		if w == nil {
+			color = t.TextMuted
+		} else {
+			b.Cursor(ui.CursorPointer).Focusable()
+			if b.Hovered() {
+				b.Background(pal.hover)
+			}
+		}
+		b.Children(func() {
+			ui.Icon(c, icCompose).Size(15, 15).TextColor(color)
+			ui.Text(c, "新任务").FontSize(13).FontWeight(600).TextColor(color)
+		})
+		if w == nil {
+			return
+		}
+		if b.Clicked() {
+			s.newTaskHere()
 		}
 	})
-	for _, w := range s.projects() {
-		s.wsGroup(c, pal, w.ID, w.Name, icFolder)
+}
+
+// sidebarListHeader heads the task list: its name, and one menu for what
+// the list shows (全部, 个人 or 组织) and how (按时间 or 按状态), the choice
+// in words on the button.
+func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
+	scopes := []string{"全部", "个人", "组织"}
+	order := "按时间"
+	if s.settings.SidebarGTD {
+		order = "按状态"
 	}
-	if s.scratchID != "" {
-		s.wsGroup(c, pal, s.scratchID, "无文件夹", icChat)
+	ui.Row(c).Height(26).Padding(0, 0, 0, 8).AlignItems(ui.Center).Children(func() {
+		sideHeading(c, "任务")
+		b := ui.Row(c).Key("sidebar-view").Height(22).Padding(0, 8).Gap(4).Radius(radS).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Focusable().Label("任务视图").Tooltip("只看哪些任务，按什么排列").Transition(fade)
+		if b.Hovered() {
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			ui.Text(c, scopes[s.scope]+" · "+order).FontSize(11.5).TextColor(c.Theme().TextMuted).SingleLine()
+			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		})
+		b.PopoverMenuButton(func(m *ui.Menu) {
+			for i, name := range scopes {
+				if m.Item(name + "任务").Radio(s.scope == sidebarScope(i)).Chosen() {
+					s.scope = sidebarScope(i)
+				}
+			}
+			m.Separator()
+			for _, opt := range []struct {
+				name string
+				gtd  bool
+			}{{"按时间", false}, {"按状态", true}} {
+				if m.Item(opt.name).Radio(s.settings.SidebarGTD == opt.gtd).Chosen() && s.settings.SidebarGTD != opt.gtd {
+					s.settings.SidebarGTD = opt.gtd
+					s.saveSettings(s.settings)
+				}
+			}
+		})
+	})
+}
+
+// sideHeading is the small name over a group of the sidebar (Bot, 任务),
+// taking the row's room up to what follows it.
+func sideHeading(c *ui.Context, name string) {
+	ui.Text(c, name).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).SingleLine().Grow(1)
+}
+
+// Time mode preserves each project's fold state. 按状态 groups the tasks of
+// every workspace visible on the selected device in 看板's groups.
+func (s *Shell) projectSection(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	if s.scope == scopeOrg && s.sidebarTarget() == nil {
+		ui.Text(c, "暂无可用的组织工作区").FontSize(12).TextColor(t.TextMuted).Padding(8)
+		if s.PickFolder != nil && (!s.isRemote() || s.showsHost()) && smallButton(c, btnSecondary, "选择团队本地目录…").Clicked() {
+			s.pickTeamFolder()
+		}
+		return
+	}
+	if s.settings.SidebarGTD {
+		list := s.statusSessions()
+		if len(list) == 0 {
+			ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8)
+		}
+		counts := s.statusCounts(list)
+		for len(list) > 0 {
+			group := list[0].group()
+			n := 1
+			for n < len(list) && list[n].group() == group {
+				n++
+			}
+			s.statusSection(c, pal, group, counts.group[group], list[:n])
+			list = list[n:]
+		}
+		return
+	}
+	// The user's own projects first, then the organization's in a group of
+	// their own: opening a project of the organization does not take the
+	// local ones off the sidebar.
+	var org []workspace.Workspace
+	for _, w := range s.projects() {
+		if !s.scope.includes(w) {
+			continue
+		}
+		if w.OwnerName() != workspace.Personal {
+			org = append(org, w)
+			continue
+		}
+		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
+	}
+	if s.scratchID != "" && s.scope != scopeOrg {
+		s.wsGroup(c, pal, s.scratchID, scratchName, icHome)
+	}
+	if len(org) > 0 && s.scope == scopeAll {
+		ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "组织项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
+		})
+	}
+	for _, w := range org {
+		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
+	}
+}
+
+// Session IDs are scoped to their workspace. Keep the owner with the row
+// for opening, renaming, context menus and keyboard navigation.
+type sidebarSession struct {
+	series *dispatchGroup
+	v      *wsView
+	tk     *taskView
+	status taskStatus
+}
+
+func (s *Shell) sidebarSession(v *wsView, tk *taskView) sidebarSession {
+	row := sidebarSession{v: v, tk: tk}
+	if tk.term != nil {
+		row.status.mark, row.status.word = s.termStatus(v, tk)
+	} else if st, ok := s.statusOf(v, tk); ok {
+		row.status = st
+	} else {
+		row.status.mark = markRest
+	}
+	return row
+}
+
+// group is the board's group of a sidebar row (taskGroups): the sidebar
+// 按状态 lists a task where 看板 does, by the same reading (sessionMark).
+func (row sidebarSession) group() int {
+	return groupOf(row.status.mark, row.status.word)
+}
+
+// Group before sorting by status or truncating the project's visible list.
+func (s *Shell) projectSessions(v *wsView) []sidebarSession {
+	tasks := ordered(v)
+	rows := make([]sidebarSession, 0, len(tasks))
+	groups := dispatchGroups{}
+	for _, tk := range tasks {
+		row := s.sidebarSession(v, tk)
+		rows = append(rows, row)
+		groups.add(v.ws.ID, tk, row.status.mark, row.status.word)
+	}
+	if len(groups) == 0 {
+		return rows
+	}
+	series := groups.resolve()
+	out := rows[:0]
+	for _, row := range rows {
+		row.series = series[row.tk]
+		if row.series.visible(row.tk) {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func (row sidebarSession) current() bool {
+	return row.series.contains(row.tk, row.v.tasks[row.v.current])
+}
+
+// statusSessions are the tasks of every workspace in the sidebar's scope in
+// 看板's groups and order, the pinned first in each group, then the newest.
+func (s *Shell) statusSessions() []sidebarSession {
+	var rows []sidebarSession
+	for _, w := range s.workspaces {
+		if !s.scope.includes(w) {
+			continue
+		}
+		v := s.view(w.ID)
+		rows = append(rows, s.projectSessions(v)...)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if x, y := a.group(), b.group(); x != y {
+			return x < y
+		}
+		if a.tk.meta.Pinned != b.tk.meta.Pinned {
+			return a.tk.meta.Pinned
+		}
+		if !a.tk.meta.CreatedAt.Equal(b.tk.meta.CreatedAt) {
+			return a.tk.meta.CreatedAt.After(b.tk.meta.CreatedAt)
+		}
+		if a.tk.meta.ID != b.tk.meta.ID {
+			return a.tk.meta.ID < b.tk.meta.ID
+		}
+		return a.v.ws.ID < b.v.ws.ID
+	})
+	return rows
+}
+
+// statusCounts counts the sidebar's groups as 看板 counts its own
+// (countRows): 等你 in the things pending, the rest in tasks.
+func (s *Shell) statusCounts(list []sidebarSession) rowCounts {
+	rows := make([]taskRow, len(list))
+	for i, row := range list {
+		rows[i] = taskRow{tk: row.tk, series: row.series, group: row.group(), term: row.tk.term != nil}
+	}
+	markBoardPending(rows, s.inboxEntries())
+	return countRows(rows)
+}
+
+// statusCollapsed reports whether a group of 按状态 is folded: 已完成 is
+// until the user opens it, the rest are open until the user folds them.
+func (s *Shell) statusCollapsed(group int) bool {
+	return (group == groupDone) != s.statusToggled[group]
+}
+
+// statusSection is a group of 按状态: its head (the state's word and its
+// count, as 看板's head says them) and its tasks. The rows carry the marks,
+// so the head is one quiet line.
+func (s *Shell) statusSection(c *ui.Context, pal *palette, group, n int, rows []sidebarSession) {
+	title := taskGroups[group].title
+	folded := s.statusCollapsed(group)
+	head := ui.Row(c).Key("status:"+title).Height(26).Margin(4, 0, 0, 0).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("状态分组：" + title).Tooltip("这里只数任务，看板还包含派单和待处理事项")
+	if head.Hovered() {
+		head.Background(pal.hover)
+	}
+	head.Children(func() {
+		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
+		if folded {
+			arrow.Rotate(-90)
+		}
+		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted)
+		ui.Text(c, strconv.Itoa(n)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle)
+	})
+	if head.Clicked() {
+		s.statusToggled[group] = !s.statusToggled[group]
+		folded = !folded
+	}
+	if !folded {
+		for _, row := range rows {
+			s.taskRow(c, pal, row)
+		}
 	}
 }
 
@@ -158,7 +559,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 const sideTaskIndent = 30
 
 // wsGroup is one workspace in the sidebar: its icon and name, which fold
-// it, and its tasks indented under it, most recent first.
+// it, and its tasks indented under it in the selected order.
 func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG) {
 	t := c.Theme()
 	v := s.view(id)
@@ -166,20 +567,25 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		return
 	}
 	folded := s.wsFolded[id]
+	// A project with no task is its head alone, the plus beside its name
+	// the way to start one: no fold arrow over nothing, no line saying so.
 	head := ui.Row(c).Key("ws:"+id).Height(30).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
+	s.sideRowSeen(head)
 	if head.Hovered() {
 		head.Background(pal.hover)
 	}
 	head.Children(func() {
 		ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
-		target := float32(0)
-		if folded {
-			target = -90
+		if len(v.tasks) > 0 {
+			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
+			target := float32(0)
+			if folded {
+				target = -90
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 		}
-		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 		ui.Spacer(c)
 		if smallIconButton(c, pal, icPlus, "在「"+name+"」里新建任务").Clicked() {
 			s.newTask(id)
@@ -191,20 +597,16 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		}
 		s.wsFolded[id] = !folded
 	}
-	if folded {
+	if folded || len(v.tasks) == 0 {
 		return
 	}
-	tasks := ordered(v)
-	if len(tasks) == 0 {
-		ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8, 8, sideTaskIndent)
-		return
-	}
+	tasks := s.projectSessions(v)
 	all := s.wsShowAll[id]
-	for i, tk := range tasks {
-		if !all && i >= sideTasksShown && tk.meta.ID != v.current {
+	for i, row := range tasks {
+		if !all && i >= sideTasksShown && !row.current() {
 			continue
 		}
-		s.taskRow(c, pal, v, tk)
+		s.taskRow(c, pal, row)
 	}
 	if len(tasks) > sideTasksShown {
 		label := "显示更多"
@@ -212,6 +614,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 			label = "收起"
 		}
 		r := ui.Row(c).Key("ws-more:"+id).Height(26).Padding(0, 8, 0, sideTaskIndent).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label)
+		s.sideRowSeen(r)
 		if r.Hovered() {
 			r.Background(pal.hover)
 		}
@@ -227,16 +630,31 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 
 // taskRow is one task in the sidebar: its title, and at its end what it is
 // doing (running, waiting on the user) or that it has news.
-func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
+	v, tk := row.v, row.tk
+	indent := float32(sideTaskIndent)
+	if s.settings.SidebarGTD {
+		indent = 24
+	}
 	id := tk.meta.ID
-	if s.renamingWS == v.ws.ID && s.renamingID == id {
-		ui.Row(c).Key("task-rename:"+v.ws.ID+id).Padding(2, 4, 2, sideTaskIndent-4).Children(func() { s.taskRenameField(c, v, tk) })
+	sel := s.page == pageWS+v.ws.ID && row.current()
+	// A selected historical transcript has its own context actions. In
+	// particular, do not rename or delete the newest attempt in its place.
+	target := tk
+	if sel {
+		target = v.tasks[v.current]
+	}
+	if !s.renameOnBoard && s.renamingWS == v.ws.ID && s.renamingID == target.meta.ID {
+		ui.Row(c).Key("task-rename:"+v.ws.ID+target.meta.ID).Padding(2, 4, 2, indent-4).Children(func() { s.taskRenameField(c, v, target) })
 		return
 	}
-	sel := s.page == pageWS+v.ws.ID && v.current == id
 	title := taskTitle(tk)
-	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, sideTaskIndent).Gap(8).AlignItems(ui.Center).Radius(8).
+	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
+	s.sideRowSeen(r)
+	if s.settings.SidebarGTD {
+		r.Tooltip(s.wsName(v.ws) + " · " + title)
+	}
 	switch {
 	case sel:
 		r.Background(pal.selected)
@@ -244,25 +662,29 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		if tk.meta.Pinned {
-			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-		}
 		txt := ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
-		switch st, ok := s.statusOf(v, tk); {
-		case tk.term != nil:
-			if m, _ := s.termStatus(v, tk); m == markRun || m == markWait {
-				stateMark(c, pal, m)
-			}
-		case ok && (st.mark == markRun || st.mark == markWait || st.mark == markFail):
-			stateMark(c, pal, st.mark)
-		case tk.meta.Unread:
-			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0)
+		s.executionMenu(c, pal, v, tk, row.series)
+		// Signs at the row's end in one column: the pin, then the mark of
+		// how it is going when that needs a look (running, 等你, 出错,
+		// 已停止), with its word on hover, else that it has news.
+		if tk.meta.Pinned {
+			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		}
+		switch m := row.status.mark; {
+		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
+			stateMarkTip(c, pal, m, row.status.word)
+		case tk.term == nil && tk.meta.Unread && m == markDone:
+			// A turn that finished while the user was elsewhere: done, in
+			// the mark every surface gives it, until the task is opened.
+			stateMarkTip(c, pal, m, row.status.word)
+		case tk.term == nil && tk.meta.Unread:
+			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0).Label("有新消息").Tooltip("有新消息")
 		}
 	})
-	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, sel) })
+	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, target, false) })
 	if r.Clicked() {
 		s.openTask(v, id)
 	}
@@ -291,10 +713,12 @@ func (s *Shell) underPlugins() bool {
 // indexRow is Index herself, first of the bots: her picture, what she is
 // doing, and when she last answered; a click opens her conversation.
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
-	// How many things wait on the user is waitingTotal's number, the same
-	// one 看板's badge and 待处理's title show.
-	running, _ := s.indexWork()
-	waiting := s.waitingTotal()
+	// How many things wait on the user is said once, on 看板's badge below:
+	// her line says what she is doing, not the count again. It is her own
+	// state, read from her runtime and her tasks: a bot's card or another
+	// executor's task waiting is not Index waiting.
+	work := s.indexWork()
+	rt := s.indexRuntime()
 	page := s.indexPage()
 	r := ui.Row(c).Key("index-card").Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
 	switch {
@@ -304,17 +728,16 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		avatar(c, s.indexFace(), 24)
+		s.indexPicture(c, 24)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.agentName()).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
-				countTag(c, pal.waiting, waiting)
 				ui.Spacer(c)
 				if at, ok := s.indexLastReply(); ok && at.After(startOfDay(time.Now())) {
 					ui.Text(c, at.Local().Format("15:04")).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 				}
 			})
-			ui.Text(c, indexState(running, waiting)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			ui.Text(c, indexState(rt, work)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
 	})
 	if r.Clicked() {
@@ -322,15 +745,85 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	}
 }
 
-// indexState is what Index is doing, in a few words under her name.
-func indexState(running, waiting int) string {
+// indexRT is how Index's own runtime is, by the runtimes the app lists.
+type indexRT uint8
+
+const (
+	indexReady   indexRT = iota
+	indexComing          // listed, not ready yet
+	indexMissing         // not listed: not installed, or failed to start
+)
+
+// indexRuntime is Index's runtime as the app has it now.
+func (s *Shell) indexRuntime() indexRT {
+	for _, r := range s.runtimeList() {
+		if r.Kind == alrt.KindIndex {
+			if r.Ready {
+				return indexReady
+			}
+			return indexComing
+		}
+	}
+	return indexMissing
+}
+
+// indexState is what Index is doing, in a few words under her name: one
+// shape for every state, the state's word and then what it means for you.
+// Her runtime comes first: one not there cannot be waiting or at work. What
+// waits on the user comes next, then her work, then a failed run: a run
+// that failed while another one goes on does not make her line say she
+// waits. The count of what waits is 看板's badge, not said a second time.
+func indexState(rt indexRT, w indexLoad) string {
 	switch {
-	case waiting > 0:
-		return fmt.Sprintf("有 %d 件事等你", waiting)
-	case running > 0:
-		return fmt.Sprintf("在忙 · %d 个任务", running)
+	case rt == indexMissing:
+		return "没装好 · 在设置里重新安装"
+	case rt == indexComing:
+		return "正在准备 · 好了就能说话"
+	case w.waiting > 0:
+		return toBoard(w.wait, w.waitAway)
+	case w.running > 0:
+		return fmt.Sprintf("在忙 · %d 个任务", w.running)
+	case w.failed > 0:
+		return failLine(w.fail, w.failAway)
 	}
 	return "在线 · 说一句就开始"
+}
+
+// toBoard is a state of Index's line with the way to it: 看板, unless what
+// it counts is the task open in front of the user, whose card is right there.
+func toBoard(state string, away bool) string {
+	if away {
+		return state + " · 在看板里处理"
+	}
+	return state
+}
+
+// failLine names a failure plainly, as the error card does (failureOf): a
+// key that is no good is fixed in settings; a known failure says what it
+// was; one the service said in its own words is 出错.
+func failLine(f *failure, away bool) string {
+	switch {
+	case f == nil:
+		return toBoard(wordFailed, away)
+	case f.Action == actKey:
+		return "API 密钥无效 · 去设置"
+	case f.Action == actInstall:
+		return f.Reason + " · 去设置"
+	case f.Raw == "":
+		return toBoard(wordFailed, away)
+	}
+	reason, _, _ := strings.Cut(f.Reason, "，")
+	return toBoard(reason, away)
+}
+
+// taskFailure is why a task failed: the send that did not go, else the turn
+// it stopped on; nil when neither says.
+func taskFailure(tk *taskView) *failure {
+	if tk.err != "" {
+		f := failureOf(tk.err)
+		return &f
+	}
+	return lastFailure(tk.session)
 }
 
 // indexPage is her conversation's page: her own view when her assistant
@@ -426,86 +919,177 @@ func (s *Shell) marketNav() *navItem {
 	return nil
 }
 
-// botSection is the bots, as a row of their pictures under 自动化: each
-// with its own waiting work on its corner, its name on hover; 新 bot ends
-// the row.
+// botSection is the bots under a small heading of their own, 新 Bot at its
+// end, then a row of their pictures under it: each with its own waiting
+// work on its corner, its name on hover.
 func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	list := s.otherContacts()
 	_, canMake := s.maker()
 	if len(list) == 0 && !canMake {
 		return
 	}
-	ui.Row(c).Key("bots").Wrap().Gap(4).Padding(8, 4, 4).AlignItems(ui.Center).Children(func() {
-		for _, ct := range list {
-			s.botRow(c, pal, ct)
+	ui.Row(c).Height(26).Padding(4, 0, 0, 8).AlignItems(ui.Center).Children(func() {
+		sideHeading(c, "Bot")
+		if !canMake {
+			return
 		}
-		if canMake {
-			b := ui.Row(c).Key("bots:new").Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Label("新 bot").Tooltip("新 bot").BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)
-			if b.Hovered() {
-				b.Background(pal.hover)
+		b := ui.Row(c).Key("bots:new").Size(22, 22).Radius(radS).AlignItems(ui.Center).Justify(ui.Center).
+			Cursor(ui.CursorPointer).Focusable().Label("新 Bot").Tooltip("新 Bot").Transition(fade)
+		if b.Hovered() {
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
+		})
+		if b.Clicked() {
+			s.newBot()
+		}
+	})
+	if len(list) == 0 {
+		return
+	}
+	// The row shows whole tiles only, as many as fit: a picture or its
+	// name is never cut at the edge.
+	row := ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 4).AlignItems(ui.Center)
+	room := row.LayoutBounds().W - 8
+	fit := max(1, int((room+4)/(botTileW+4)))
+	row.Children(func() {
+		strip := &s.bots.strip
+		sc := ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).TrackScroll(strip)
+		if room > 0 {
+			sc.Width(float32(min(fit, max(1, len(list))))*(botTileW+4) - 4)
+		} else {
+			sc.Grow(1)
+		}
+		sc.HandleInput(func(ev ui.InputEvent) bool {
+			// Native horizontal gestures and Shift+wheel stay with the toolkit.
+			if ev.Kind != ui.InputScroll || ev.DX != 0 || ev.Mods != 0 {
+				return false
 			}
-			b.Children(func() {
-				ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
+			x := min(strip.MaxX, max(float32(0), strip.X+ev.DY))
+			if x == strip.X {
+				return false
+			}
+			strip.X = x
+			return true
+		}).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				for _, ct := range list {
+					s.botRow(c, pal, ct)
+				}
 			})
-			if b.Clicked() {
-				s.newBot()
-			}
-		}
+		})
 	})
 }
 
-// botTileW is the side of a bot's square in the sidebar's row.
-const botTileW float32 = 36
+// botTileW is the width of a bot in the sidebar's row: its picture with
+// its name under it.
+const botTileW float32 = 52
 
-// indexWork counts Index's own work: the tasks she runs that are at work,
-// and those waiting on the user.
-func (s *Shell) indexWork() (running, waiting int) {
+// indexLoad is Index's own work as statusOf reads her tasks: how many are
+// at work, how many wait on the user and the word for what they wait for
+// (等你确认 when that is all one thing, else 等你), and how many failed runs
+// wait in 待处理.
+type indexLoad struct {
+	running, waiting, failed int
+	wait                     string
+	// fail is why the first failed task failed, nil when it says nothing
+	// of its own; waitAway and failAway are that a task counted is not the
+	// one open in front of the user, so the line may point to 看板.
+	fail               *failure
+	waitAway, failAway bool
+}
+
+// indexWork counts Index's own work: a bot's card or another executor's
+// task waiting is not Index waiting.
+func (s *Shell) indexWork() indexLoad {
+	var w indexLoad
 	for _, v := range s.views {
 		for _, tk := range v.tasks {
 			if !onIndex(tk) {
 				continue
 			}
-			switch {
-			case v.waiting(tk):
-				waiting++
-			case tk.session.Running() || tk.starting:
-				running++
+			st, ok := s.statusOf(v, tk)
+			if !ok {
+				continue
+			}
+			away := s.page != pageWS+v.ws.ID || v.current != tk.meta.ID
+			switch st.mark {
+			case markWait:
+				w.waiting++
+				w.waitAway = w.waitAway || away
+				if w.wait == "" {
+					w.wait = st.word
+				} else if w.wait != st.word {
+					w.wait = wordWaits
+				}
+			case markRun:
+				w.running++
+			case markFail:
+				if _, listed := s.failEntry(v, tk); listed {
+					w.failed++
+					w.failAway = w.failAway || away
+					if w.fail == nil {
+						w.fail = taskFailure(tk)
+					}
+				}
 			}
 		}
 	}
-	return running, waiting
+	return w
 }
 
-// botRow is one bot in the sidebar's row: its picture, how many of its
-// cards wait on the user on its corner, and on hover its name and latest
-// news.
+// botRow is a bot in the sidebar's row: its picture, its name under it in
+// small words, cut where it is long, and its latest news in the tooltip.
+// The bot whose page is in front is lit as a row of the sidebar is, the
+// tile keeping its footprint, so nothing in the row moves as the page
+// changes.
 func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
+	t := c.Theme()
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
 	tip := ct.Name
-	if line := botLine(ct, waiting, running); line != "" {
+	requests := len(s.requestsFor(ct))
+	if requests > 0 {
+		tip += "\n有审批或提问等你处理"
+	} else if line := botLine(ct, waiting, running); line != "" {
 		tip += "\n" + line
 	}
-	r := ui.Row(c).Key(page).Width(botTileW).Height(botTileW).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
-		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Transition(fade)
+	sel := s.page == page
+	r := ui.Column(c).Key(page).Width(botTileW).Padding(4, 4).Gap(2).Radius(radL).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Shrink(0).Transition(fade)
+	ink := t.TextMuted
 	switch {
-	case s.page == page:
+	case sel:
 		r.Background(pal.selected)
+		ink = t.Text
 	case r.Hovered():
 		r.Background(pal.hover)
+		ink = t.Text
 	}
 	if ct.Status == "offline" || ct.Status == "disabled" {
 		r.Opacity(0.5)
 	}
 	r.Children(func() {
-		s.botFace(c, ct, 26)
-		if n := len(waiting); n > 0 {
-			ui.Row(c).Absolute().Top(-2).Right(-2).Children(func() {
-				countTag(c, pal.waiting, n)
-			})
+		ui.Box(c).Size(26, 26).Shrink(0).Children(func() {
+			s.botFace(c, ct, 26)
+			if n := len(waiting) + requests; n > 0 {
+				ui.Row(c).Absolute().Top(-4).Right(-8).Children(func() {
+					countTag(c, pal.waiting, n)
+				})
+			}
+		})
+		name := ui.Text(c, ct.Name).FontSize(11).TextColor(ink).SingleLine().Ellipsis("…").MaxWidth(botTileW - 8)
+		if sel {
+			name.FontWeight(600)
 		}
 	})
+	if sel && s.bots.stripShown != page {
+		// The bot opened elsewhere (a card, a search) is brought into the
+		// strip once; the strip stays where the user scrolls it after.
+		s.bots.stripShown = page
+		r.ScrollIntoView()
+	}
 	if r.Clicked() {
 		s.openBot(ct)
 	}
@@ -601,7 +1185,7 @@ func when(t time.Time) string {
 	case t.After(startOfDay(now)):
 		return t.Format("15:04")
 	case t.Year() == now.Year():
-		return fmt.Sprintf("%d月%d日", t.Month(), t.Day())
+		return fmt.Sprintf("%d/%d", t.Month(), t.Day())
 	}
 	return t.Format("2006-01-02")
 }
@@ -609,11 +1193,21 @@ func when(t time.Time) string {
 // sidebarState is the sidebar's own state kept on Shell, and the inline
 // rename a task row of 任务 carries.
 type sidebarState struct {
-	sidebarOff  bool            // the sidebar is folded away, the rail staying
-	wsFolded    map[string]bool // workspaces whose tasks the sidebar folds away
-	wsShowAll   map[string]bool // workspaces listing all their tasks, past sideTasksShown
-	renamingWS  string          // workspace of the task being renamed inline
-	renamingID  string          // task id being renamed inline; "" when none
-	renameDraft string          // editable title while renaming inline
-	renameFocus bool            // focus the inline rename input on its first frame
+	statusToggled [groupDone + 1]bool // toggled from each 按状态 group’s default visibility
+	foldersOpen   bool
+	teamFolder    *teamFolderChoice
+	addedFolder   string
+	scope         sidebarScope
+	sideRows      []ui.Rect       // the list's rows as the frame before laid them out (sideListFoot)
+	sideRowNew    bool            // a row of the list is laid out for the first time
+	sideListShape [3]float32      // the list's top, height and rows the frame before
+	sidebarOff    bool            // the sidebar is folded away, the rail staying
+	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
+	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away
+	wsShowAll     map[string]bool // workspaces listing all their tasks, past sideTasksShown
+	renamingWS    string          // workspace of the task being renamed inline
+	renamingID    string          // task id being renamed inline; "" when none
+	renameDraft   string          // editable title while renaming inline
+	renameFocus   bool            // focus the inline rename input on its first frame
+	renameOnBoard bool            // edit the board row rather than its sidebar twin
 }

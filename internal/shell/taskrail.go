@@ -54,13 +54,20 @@ func railLine(c *ui.Context, pal *palette, value, name string, mono bool) {
 }
 
 // railLink is a section's way out, in the accent.
-func railLink(c *ui.Context, pal *palette, label string, fn func()) {
+// railLink is a line of the rail that goes somewhere else; open marks it
+// with the icon of a thing opened outside the window.
+func railLink(c *ui.Context, pal *palette, label string, open bool, fn func()) {
 	col := c.Theme().Accent
-	r := ui.Row(c).Key("link:"+label).Height(24).Padding(0, 2, 0, 0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key("link:"+label).Height(24).Padding(0, 2, 0, 0).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	if r.Hovered() {
 		col = c.Theme().AccentHover
 	}
-	r.Children(func() { ui.Text(c, label).FontSize(12).TextColor(col).SingleLine() })
+	r.Children(func() {
+		ui.Text(c, label).FontSize(12).TextColor(col).SingleLine()
+		if open {
+			ui.Icon(c, icOpen).Size(11, 11).TextColor(col).Shrink(0)
+		}
+	})
 	if r.Clicked() {
 		fn()
 	}
@@ -89,12 +96,17 @@ func (s *Shell) railEnv(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 // stands, with its checks under it once they are asked for, and a way to
 // read it again.
 func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
-	t := c.Theme()
 	railHead(c, pal, "拉取请求", func() {
 		if iconButton(c, pal, icReload, "刷新拉取请求", false).Size(24, 24).Clicked() {
 			tk.pr.at = time.Time{}
 		}
 	})
+	s.prDetails(c, pal, tk)
+}
+
+// Both the overview and the Changes tab use the same checks and links.
+func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
+	t := c.Theme()
 	pr := tk.pr.pr
 	if tk.pr.err != "" {
 		ui.Text(c, "读取失败："+tk.pr.err).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()
@@ -105,7 +117,7 @@ func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 	ui.Text(c, pr.Title).FontSize(13).FontWeight(600).LineHeight(1.4).MaxLines(2).Ellipsis("…").Selectable()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
 		m, word := prPill(pr)
-		pill := chipButton(c, pal, "pr-state", "拉取请求的检查", tk.prOpen).Gap(4)
+		pill := chipButton(c, pal, "pr-state", "拉取请求的检查", tk.prOpen).Gap(4).Shrink(0)
 		pill.Children(func() {
 			stateMark(c, pal, m)
 			ui.Text(c, word).FontSize(12).SingleLine()
@@ -117,7 +129,7 @@ func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 		if pr.Base != "" {
 			where += " → " + pr.Base
 		}
-		ui.Text(c, where).FontSize(11.5).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Text(c, where).Tooltip(where).FontSize(11.5).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 	})
 	if tk.prOpen {
 		ui.Column(c).Key("checks").Gap(2).Padding(4, 0, 0).Children(func() {
@@ -140,11 +152,9 @@ func (s *Shell) railPR(c *ui.Context, pal *palette, tk *taskView) {
 		})
 	}
 	if pr.URL != "" {
-		name := "GitHub"
-		if strings.EqualFold(pr.Forge, "gitea") {
-			name = "Gitea"
-		}
-		railLink(c, pal, "在 "+name+" 打开 ↗", func() { go openURL(pr.URL) })
+		// The forge is the user's business, not the window's: a link reads
+		// the same whichever service holds the request.
+		railLink(c, pal, "在浏览器里打开", true, func() { go openURL(pr.URL) })
 	}
 }
 
@@ -218,7 +228,7 @@ func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if s.canShowChanges(v, tk) {
 		s.allChangesRow(c, pal, v, tk, ch)
 	}
-	railLink(c, pal, "浏览全部文件", func() { s.sideAsk(v) })
+	railLink(c, pal, "浏览全部文件", false, func() { s.sideAsk(v) })
 }
 
 // changeRows is the 改动 area's list of rows, as the desktop client's
@@ -228,16 +238,15 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	t := c.Theme()
 	// The worktree: what the changes are in, and how many lines.
 	tree := ui.Row(c).Key("chg-tree").Height(32).Gap(8).Padding(0, 4).AlignItems(ui.Center).Radius(6).
-		Cursor(ui.CursorPointer).Focusable().Label("工作树 " + worktreeName(tk)).Transition(fade)
+		Cursor(ui.CursorPointer).Focusable().Label("改动 " + worktreeName(tk)).Transition(fade)
 	if tree.Hovered() {
 		tree.Background(pal.hover)
 	}
 	tree.Children(func() {
-		ui.Text(c, "±").FontSize(14).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
+		ui.Icon(c, tabIcon(tabChanges)).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+		// The title bar above already says how many files and lines: this row
+		// names where the changes are, once.
 		ui.Text(c, worktreeName(tk)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if len(ch.files) > 0 {
-			changeStat(c, pal, pal.content, ch.added, ch.removed)
-		}
 	})
 	if tree.Clicked() {
 		s.openKind(v, tk, tabChanges)
@@ -401,7 +410,7 @@ func (s *Shell) railBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 				txt.Font(pal.mono)
 			}
 			if at, ok := tk.stepAt[e.Key]; ok {
-				ui.Text(c, tookWords(time.Since(at))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+				ui.Text(c, clockWords(max(0, s.nowT().Sub(at)))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 			}
 		})
 	}

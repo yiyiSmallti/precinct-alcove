@@ -3,8 +3,8 @@ package shell
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -19,24 +19,14 @@ import (
 
 // approvalCard asks the user to allow a step past the workspace's bounds,
 // or to refuse it: what it is about to do, why, and the command itself, two
-// lines of it until the user asks for all of it. It stands at the top of
-// the composer's place, over the queue, and does not move with the
-// conversation; once answered it leaves, and the conversation keeps a line
-// of what was chosen.
-func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a, false)
-}
-
-// approvalCardPlain is the same card without the slip's metal edge: on
-// 待处理 the preview frames it inside the page's own card, and a lit edge
-// under nothing reads as a second sheet behind the card.
-func (s *Shell) approvalCardPlain(c *ui.Context, pal *palette, v *wsView, a *approval) {
-	s.approvalCardIn(c, pal, v, a, true)
-}
-
-func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approval, plain bool) {
+// rows of it, its end among them, until the user asks for all of it. It is one card wherever it
+// stands (in the task over the composer, on 待处理, in 看板's preview): the
+// same frame, head, buttons and spacing; foot is what a place adds under the
+// buttons (待处理's line for an answer of the user's own). Once answered it
+// leaves, and the conversation keeps a line of what was chosen.
+func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
 	if a.term != nil {
-		s.terminalApprovalCard(c, pal, v, a)
+		s.terminalApprovalCard(c, pal, v, a, foot)
 		return
 	}
 	t := c.Theme()
@@ -49,7 +39,6 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 	if tk != nil {
 		call = tk.session.Call(a.req.CallID)
 	}
-	ink := pal.waiting
 	var cmd, what string
 	if call != nil {
 		cmd = firstString(call.Args, "command", "cmd")
@@ -57,28 +46,36 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 			what = toolSummary(call.Args)
 		}
 	}
-	title := approvalTitle(a.req.ToolName, reason)
-	card := func(body func()) {
-		if plain {
-			cardBox(c, pal, cardPlain).Key("ask:"+a.req.RequestID).Gap(8).Padding(12, 16).Children(body)
-			return
-		}
-		slip(c, pal, "ask:"+a.req.RequestID).Children(body)
+	why := approvalWhy(reason, call, cmd+what)
+	// Paths read from the task's folder, or ~, or by their last parts; the
+	// command as it is only once the card is opened.
+	dir := ""
+	if tk != nil {
+		dir = taskDir(v, tk)
 	}
-	card(func() {
+	short := workPaths(cmd, dir)
+	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
 			s.agentSource(c, pal, v, a.req.SessionID)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(a.req.ToolName)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-				ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			})
-			if reason != "" {
-				ui.Text(c, reason).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)
+			approvalHead(c, pal, a.req.ToolName, approvalTitle(a.req.ToolName, reason), nil)
+			// Why it asks comes first, in the words of the one asking; what
+			// it would run is under it, once.
+			if why != "" {
+				ui.Text(c, why).FontSize(13).LineHeight(1.5).TextColor(t.Text).MaxLines(3).Ellipsis("…").Tooltip(why)
 			}
 			long := false
 			switch {
 			case cmd != "":
-				long = approvalLong(c, pal, cmd, approvalCommand(c, pal, cmd, a.expanded))
+				// Where it writes is what the user is asked about: that path
+				// gets a line of its own, over the command.
+				if to := writeTarget(cmd); to != "" {
+					targetLine(c, pal, workPath(to, dir), to)
+				}
+				shown := short
+				if a.expanded {
+					shown = cmd
+				}
+				long = approvalLong(c, pal, shown, approvalCommand(c, pal, shown, a.expanded)) || short != cmd
 			case what != "":
 				codeBoxPreview(c, pal, what, true)
 			}
@@ -87,7 +84,7 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 				if a.expanded {
 					label = "收起命令"
 				}
-				if smallButton(c, btnGhost, label).Key("cmd-toggle").Clicked() {
+				if disclosureButton(c, label, a.expanded).Key("cmd-toggle").AlignSelf(ui.Start).Clicked() {
 					a.expanded = !a.expanded
 				}
 			}
@@ -99,28 +96,275 @@ func (s *Shell) approvalCardIn(c *ui.Context, pal *palette, v *wsView, a *approv
 		} else {
 			details()
 		}
-		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
-				s.decide(v, tk, a, "允许", cmd, what)
-				answer(a, alrt.AllowedOnce)
-			}
-			if button(c, btnSecondary, "拒绝").Clicked() {
-				s.decide(v, tk, a, "拒绝", cmd, what)
-				answer(a, alrt.Rejected)
-			}
-			s.slipKeyHint(c, pal, a, "允许")
-		})
+		s.approvalButtons(c, pal, a, func(choice string) { s.decide(v, tk, a, choice, cmd, what) }, nil)
+		if foot != nil {
+			foot(c, pal)
+		}
 	})
+}
+
+// waitCard is the frame of everything that waits on the user's answer (an
+// approval, a question): paper on the sheet, edged in the 等你 tone so it is
+// told from the conversation's own cards at a glance.
+func waitCard(c *ui.Context, pal *palette, key any) ui.Element {
+	return cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Border(1, pal.waitEdge)
+}
+
+// approvalHead is an approval's first line: the step's mark and what the
+// step is about, and, at the end, what the place adds (who asks).
+func approvalHead(c *ui.Context, pal *palette, tool, title string, end func()) {
+	t := c.Theme()
+	ink := pal.waiting
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
+		ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		if end != nil {
+			ui.Spacer(c)
+			end()
+		}
+	})
+}
+
+// approvalButtons are an approval's answers: 允许 first and filled, with
+// ⌘↵'s keycap in it on the card the key answers, and 拒绝 quiet beside it.
+// decided records the choice before the answer goes; more is what a place
+// adds at the end of the row. The row is keyed: its buttons stay the same
+// ones whatever the card shows above them, so a press is released on the
+// button it began on.
+func (s *Shell) approvalButtons(c *ui.Context, pal *palette, a *approval, decided func(string), more func()) {
+	ui.Row(c).Key("answers").Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
+		if s.slipButton(c, pal, a, "允许").Clicked() {
+			decided("允许")
+			answer(a, alrt.AllowedOnce)
+		}
+		// 拒绝 is the quiet one: one main action on a card, and going
+		// back is not the end of anything.
+		if button(c, btnSecondary, "拒绝").Clicked() {
+			decided("拒绝")
+			answer(a, alrt.Rejected)
+		}
+		if more != nil {
+			ui.Spacer(c)
+			more()
+		}
+	})
+}
+
+// slipButton is a slip's main button. On the slip ⌘↵ answers it carries
+// the keycap, so the key reads as this button's and no other's.
+func (s *Shell) slipButton(c *ui.Context, pal *palette, slip any, label string) ui.Element {
+	keyed := slip == s.slipTarget
+	ink := accentFill(c.Theme()).fg
+	b := pushButtonBody(c, btnPrimary, btnM, label, true, tintNone, func() {
+		ui.Text(c, label).FontSize(btnM.font).SingleLine()
+		if keyed {
+			ui.Text(c, keyHint("↵", false)).FontSize(11).Font(pal.mono).TextColor(ink.Alpha(0.8)).Padding(0, 4).
+				Radius(radS).Border(1, ink.Alpha(0.35)).SingleLine().Shrink(0)
+		}
+	}).Tooltip(s.keyTip(slip, label))
+	if keyed {
+		b.Gap(8)
+	}
+	return b
 }
 
 // approvalTitle is what an approval is about in one sentence: the kind of
 // step it is, and that it goes past the workspace when its reason says so.
 func approvalTitle(tool, reason string) string {
 	verb := toolVerb(tool)
-	if strings.Contains(reason, "工作区外") {
+	if strings.Contains(reason, "工作区外") || strings.Contains(reason, "沙盒外") {
 		return "要在工作区外" + verb
 	}
 	return "要" + verb
+}
+
+// approvalWhy is why a step asks, in a person's words: the model's own
+// reason for going past the workspace, else the runtime's reason without
+// the command or path it ends on (shown, which the card draws whole under
+// it) — only the part in brackets when that carries the model's reason —
+// else what the step says it does.
+func approvalWhy(reason string, call *events.Entry, shown string) string {
+	desc := ""
+	if call != nil {
+		if j := firstString(call.Args, "justification"); j != "" {
+			return oneLine(j)
+		}
+		desc = firstString(call.Args, "description")
+	}
+	head := strings.TrimSpace(reason)
+	for _, sep := range []string{"：", ": "} {
+		if i := strings.Index(head, sep); i >= 0 && namesShown(strings.TrimSpace(head[i+len(sep):]), strings.TrimSpace(shown)) {
+			head = strings.TrimSpace(head[:i])
+			break
+		}
+	}
+	for _, br := range [][2]string{{"（", "）"}, {"(", ")"}} {
+		if i := strings.Index(head, br[0]); i >= 0 && strings.HasSuffix(head, br[1]) {
+			if inner := strings.TrimSpace(head[i+len(br[0]) : len(head)-len(br[1])]); inner != "" {
+				return inner
+			}
+		}
+	}
+	if head != "" {
+		return head
+	}
+	return oneLine(desc)
+}
+
+// namesShown reports whether the end of a reason names what the card shows
+// under it: the command itself, or the same file.
+func namesShown(tail, shown string) bool {
+	if tail == "" || shown == "" {
+		return false
+	}
+	return strings.Contains(shown, tail) || strings.Contains(tail, shown) || filepath.Base(tail) == filepath.Base(shown)
+}
+
+// targetLine says where a command writes, short (workPath), wrapping rather
+// than cut; the whole path is its tooltip.
+func targetLine(c *ui.Context, pal *palette, shown, full string) {
+	t := c.Theme()
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Tooltip(full).Children(func() {
+		ui.Text(c, "写到").FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, shown).FontSize(12).LineHeight(1.45).Font(pal.mono).Selectable().Grow(1).MinWidth(0)
+	})
+}
+
+// workPath is a path as the window says it: inside the task's folder (dir)
+// from there, inside the home folder from ~, and a long one elsewhere by its
+// last two parts after …, which is enough to tell where it goes; the whole
+// path stays one click or a tooltip away wherever it is shortened.
+func workPath(p, dir string) string {
+	if !filepath.IsAbs(p) {
+		return p
+	}
+	if dir != "" {
+		if r, err := filepath.Rel(dir, p); err == nil && r != "." && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return r
+		}
+	}
+	if h := shortDir(p); h != p {
+		return h
+	}
+	if parts := strings.Split(strings.Trim(p, "/"), "/"); len(p) > longPath && len(parts) > 3 {
+		return "…/" + strings.Join(parts[len(parts)-2:], "/")
+	}
+	return p
+}
+
+// longPath is how long a path outside the task's folder and the home folder
+// gets before it is said by its last parts.
+const longPath = 40
+
+// workPaths is text with each absolute path in it said as workPath says it.
+func workPaths(text, dir string) string {
+	if !strings.Contains(text, "/") {
+		return text
+	}
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if text[i] == '/' && (i == 0 || strings.IndexByte(" \t\n\"'=(:", text[i-1]) >= 0) {
+			j := i
+			for j < len(text) && strings.IndexByte(" \t\n\"'`;|&)<>", text[j]) < 0 {
+				j++
+			}
+			b.WriteString(workPath(text[i:j], dir))
+			i = j
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+// writeTarget is the file a command writes by a redirect or tee, the last it
+// names; "" when it names none (a redirect to /dev/null is no file).
+func writeTarget(cmd string) string {
+	toks := shellTokens(cmd)
+	target := ""
+	for i, tk := range toks {
+		switch {
+		case tk.op && (tk.s == ">" || tk.s == ">>"):
+			if i+1 < len(toks) && !toks[i+1].op {
+				target = toks[i+1].s
+			}
+		case !tk.op && tk.s == "tee":
+			for _, arg := range toks[i+1:] {
+				if arg.op {
+					break
+				}
+				if !strings.HasPrefix(arg.s, "-") {
+					target = arg.s
+					break
+				}
+			}
+		}
+	}
+	if target == "/dev/null" {
+		return ""
+	}
+	return target
+}
+
+// shellTok is one word of a command line, its quotes taken off, or one of
+// the shell's operators (op): a pipe, a redirect, a separator.
+type shellTok struct {
+	s  string
+	op bool
+}
+
+// shellTokens splits a command line into words and operators, for reading
+// it only: nothing is expanded. A redirect of another descriptor (2>) is
+// marked so it is not taken for the file the command writes.
+func shellTokens(cmd string) []shellTok {
+	var out []shellTok
+	var cur strings.Builder
+	word := false
+	flush := func() {
+		if word {
+			out = append(out, shellTok{s: cur.String()})
+			cur.Reset()
+			word = false
+		}
+	}
+	for i := 0; i < len(cmd); i++ {
+		switch ch := cmd[i]; ch {
+		case '\'', '"':
+			j := strings.IndexByte(cmd[i+1:], ch)
+			if j < 0 {
+				j = len(cmd) - i - 1
+			}
+			cur.WriteString(cmd[i+1 : i+1+j])
+			word = true
+			i += j + 1
+		case ' ', '\t', '\n':
+			flush()
+		case '>', '<', '|', ';', '&':
+			fd := word && strings.Trim(cur.String(), "0123456789") == ""
+			if fd {
+				cur.Reset()
+				word = false
+			} else {
+				flush()
+			}
+			j := i + 1
+			for j < len(cmd) && strings.IndexByte(">|&", cmd[j]) >= 0 {
+				j++
+			}
+			op := cmd[i:j]
+			if fd {
+				op = "fd" + op
+			}
+			out = append(out, shellTok{s: op, op: true})
+			i = j - 1
+		default:
+			cur.WriteByte(ch)
+			word = true
+		}
+	}
+	flush()
+	return out
 }
 
 const approvalExpandedMaxH = 260
@@ -135,49 +379,197 @@ func approvalScrollBody(c *ui.Context, body func()) {
 	})
 }
 
-// approvalLong reports whether a command needs the whole-command toggle: more
-// than the box's two lines, measured in the room the box itself gives the
-// text, in the font it draws it: a Chinese character counts its width, and a
-// line of the command that wraps by itself counts the lines it takes.
+// commandParts splits line at spaces, each part keeping the spaces after
+// its word: a wrap between parts is a wrap at a space, so a path or a flag
+// is never cut inside.
+func commandParts(line string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(line); i++ {
+		if line[i] == ' ' {
+			out = append(out, line[start:i+1])
+			start = i + 1
+		}
+	}
+	out = append(out, line[start:])
+	return out
+}
+
+// pathParts splits a word after each '/', so a path wraps between its
+// folders, never inside a name (交付 stays one word).
+func pathParts(word string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(word); i++ {
+		if word[i] == '/' {
+			out = append(out, word[start:i+1])
+			start = i + 1
+		}
+	}
+	if start < len(word) {
+		out = append(out, word[start:])
+	}
+	return out
+}
+
+// commandUsable is the room a command's box gives the text: its width from
+// the last frame, else the conversation's column on a window this wide
+// less what the card and the box take.
+func commandUsable(c *ui.Context, txt ui.Element) float32 {
+	if w := txt.LayoutBounds().W; w > 0 {
+		return w
+	}
+	w, _ := c.Size()
+	return max(160, min(660, w-2*gutter-sideW-sidePanelW-2*32-2*16-2*12-24))
+}
+
+// spaceWidth is a space's width in the command's font: MeasureText drops
+// whitespace at a text's edges, so it comes from two mid-text measures.
+func spaceWidth(c *ui.Context, pal *palette) float32 {
+	wide, _ := c.MeasureText(0, ui.Span{Text: "e e", Font: pal.mono, Size: 12})
+	thin, _ := c.MeasureText(0, ui.Span{Text: "ee", Font: pal.mono, Size: 12})
+	return max(wide-thin, 1)
+}
+
+// middleCut is word shortened in its middle to what fits: a path keeps its
+// first folder and as many of its last as fit, joined by 「…/」, so where
+// it ends (the file a command writes) is always seen; a word with no
+// folders keeps its two ends.
+func middleCut(word string, fits func(string) bool) string {
+	if parts := pathParts(word); len(parts) >= 3 {
+		head, tail := parts[0], ""
+		i := len(parts) - 1
+		for ; i > 0 && fits(head+"…/"+parts[i]+tail); i-- {
+			tail = parts[i] + tail
+		}
+		if tail != "" {
+			for j := 1; j <= i && fits(head+parts[j]+"…/"+tail); j++ {
+				head += parts[j]
+			}
+			return head + "…/" + tail
+		}
+	}
+	r := []rune(word)
+	lo, hi := 1, len(r)/2
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if fits(string(r[:mid]) + "…" + string(r[len(r)-mid:])) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return string(r[:lo]) + "…" + string(r[len(r)-lo:])
+}
+
+// commandLayout lays a command out in rows of usable width, as its box
+// draws them. A row breaks at a space or, inside a path wider than the
+// row, after a '/'; a part wider than a whole row is cut by glyphs, never
+// through one. Folded, a word wider than a row is shortened in its middle
+// (middleCut) and a command of more than approvalRows rows keeps its first
+// rows and its last, an ellipsis between: its tail, where it writes, is
+// never what goes. cut is whether the folded rows leave anything out.
+func commandLayout(c *ui.Context, pal *palette, cmd string, usable float32, folded bool) (rows []string, cut bool) {
+	measure := func(s string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: s, Font: pal.mono, Size: 12})
+		return w
+	}
+	fits := func(s string) bool { return measure(s) <= usable }
+	spW := spaceWidth(c, pal)
+	for _, line := range strings.Split(strings.TrimRight(cmd, "\n"), "\n") {
+		var row strings.Builder
+		cur := float32(0)
+		put := func(piece string, spaces int) {
+			pw := measure(piece)
+			if cur > 0 && cur+pw > usable {
+				rows = append(rows, strings.TrimRight(row.String(), " "))
+				row.Reset()
+				cur = 0
+			}
+			row.WriteString(piece)
+			row.WriteString(strings.Repeat(" ", spaces))
+			cur += pw + float32(spaces)*spW
+		}
+		for _, part := range commandParts(line) {
+			word := strings.TrimRight(part, " ")
+			spaces := len(part) - len(word)
+			switch {
+			case fits(word):
+				put(word, spaces)
+			case folded:
+				cut = true
+				put(middleCut(word, fits), spaces)
+			default:
+				pieces := pathParts(word)
+				for i, piece := range pieces {
+					sp := 0
+					if i == len(pieces)-1 {
+						sp = spaces
+					}
+					for !fits(piece) {
+						r := []rune(piece)
+						n := 1
+						for n < len(r) && fits(string(r[:n+1])) {
+							n++
+						}
+						put(string(r[:n]), 0)
+						piece = string(r[n:])
+					}
+					put(piece, sp)
+				}
+			}
+		}
+		rows = append(rows, strings.TrimRight(row.String(), " "))
+	}
+	if folded && len(rows) > approvalRows {
+		rows = append(append(rows[:approvalRows-2:approvalRows-2], "…"), rows[len(rows)-1])
+		cut = true
+	}
+	return rows, cut
+}
+
+// approvalRows is how many rows of a command an approval shows before the
+// user asks for all of it: enough for most commands whole.
+const approvalRows = 4
+
+// approvalLong reports whether a command needs the whole-command toggle:
+// folded in the room its box gives it, in the font it draws it, it leaves
+// something out (commandLayout).
 func approvalLong(c *ui.Context, pal *palette, cmd string, txt ui.Element) bool {
 	if strings.TrimSpace(cmd) == "" {
 		return false
 	}
-	lines := strings.Split(strings.TrimRight(cmd, "\n"), "\n")
-	if len(lines) > 2 {
-		return true
-	}
-	usable := txt.LayoutBounds().W
-	if usable <= 0 {
-		// The first frame, before the box is laid out: the conversation's
-		// column on a window this wide, less the sidebar, the side panel and
-		// the padding the card and the box take.
-		w, _ := c.Size()
-		usable = max(160, min(660, w-2*gutter-sideW-sidePanelW-2*32-2*16-2*12-24))
-	}
-	n := 0
-	for _, line := range lines {
-		fw, _ := c.MeasureText(0, ui.Span{Text: line, Font: pal.mono, Size: 12})
-		n += max(1, int(math.Ceil(float64(fw/usable))))
-		if n > 2 {
-			return true
-		}
-	}
-	return n > 2
+	_, cut := commandLayout(c, pal, cmd, commandUsable(c, txt), true)
+	return cut
 }
 
-// approvalCommand is the command an approval runs: two lines of it, until
-// the user asks for all of it. It returns the text, whose width from the last
-// frame is the room the command had.
+// approvalCommand is the command an approval runs: its folded rows until
+// the user asks for all of it (commandLayout). It returns the element
+// holding the command, whose width from the last frame is the room the
+// command had.
 func approvalCommand(c *ui.Context, pal *palette, cmd string, expanded bool) ui.Element {
 	var txt ui.Element
-	ui.Column(c).Padding(8, 12, 8).Radius(radL).Background(pal.term).Children(func() {
+	box := ui.Column(c).Padding(8, 12, 8).Radius(radL).Background(pal.term)
+	if pal.termEdge.A > 0 {
+		box.Border(1, pal.termEdge)
+	}
+	box.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
-			txt = ui.Text(c, cmd).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
-			if !expanded {
-				txt.MaxLines(2).Ellipsis("…")
-			}
+			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45)).Shrink(0)
+			// The column is named the whole command: the rows it splits
+			// into are for the eyes, the name for a screen reader (and a
+			// test looking the command up).
+			txt = ui.Column(c).Grow(1).MinWidth(0).Label(cmd)
+			rows, _ := commandLayout(c, pal, cmd, commandUsable(c, txt), !expanded)
+			txt.Children(func() {
+				for i, row := range rows {
+					if row == "" {
+						row = " "
+					}
+					ui.Text(c, row).Key(fmt.Sprintf("cmd:%d", i)).FontSize(12).Font(pal.mono).LineHeight(1.45).
+						TextColor(pal.termText).SingleLine().Selectable()
+				}
+			})
 		})
 	})
 	return txt
@@ -190,6 +582,15 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	if tk == nil {
 		return
 	}
+	reason := a.req.DisplayReason.Text(s.Lang)
+	if reason == "" {
+		reason = a.req.Reason
+	}
+	var call *events.Entry
+	if a.term == nil {
+		call = tk.session.Call(a.req.CallID)
+	}
+	why := approvalWhy(reason, call, cmd+what)
 	doing := strings.TrimSpace(cmd)
 	if doing == "" {
 		doing = strings.TrimSpace(what)
@@ -197,16 +598,26 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	if doing == "" {
 		doing = toolVerb(a.req.ToolName)
 	}
+	// The line says what was let through in the card's own words (why it
+	// asked); the command itself is its tooltip.
+	about := oneLine(why)
+	if about == "" {
+		about = workPaths(oneLine(doing), taskDir(v, tk))
+	}
 	tk.decidedN++
-	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), text: "你选了" + choice + "：" + clip(oneLine(doing), 80), n: tk.decidedN})
+	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), call: a.req.CallID,
+		choice: choice, doing: doing, text: "已" + choice + " · " + clip(about, 80), n: tk.decidedN})
 }
 
 // decision is one answer the user gave on an approval, the turn it belongs
-// to (the message that started it) and its place among the task's answers:
-// two answers of one turn may read the same.
+// to (the message that started it), the call it answered, and its place
+// among the task's answers: two answers of one turn may read the same.
+// choice is the answer (允许, 拒绝) and doing what it answered, the command
+// whole; text is the line the conversation keeps of it.
 type decision struct {
-	turn, text string
-	n          int
+	turn, call, text string
+	choice, doing    string
+	n                int
 }
 
 // decisionTurn is the turn an approval's call was made in: the key of the
@@ -233,7 +644,7 @@ func decisionTurn(tk *taskView, callID string) string {
 
 // codeBoxPreview shows the first few lines of code or text in compact mode.
 func codeBoxPreview(c *ui.Context, pal *palette, text string, mono bool) {
-	ui.Column(c).Padding(8, 12).Radius(8).Background(pal.code).Border(1, pal.hairline).Children(func() {
+	ui.Column(c).Padding(8, 12).Radius(8).Background(pal.code).Border(1, pal.edge).Children(func() {
 		txt := ui.Text(c, text).FontSize(12).LineHeight(1.45).MaxLines(3).Ellipsis("…").Selectable()
 		if mono {
 			txt.Font(pal.mono)
@@ -262,38 +673,23 @@ func answer(a *approval, outcome string) {
 	}
 }
 
-// questionCard is the agent's questions on a slip: each with its options
-// (one to pick, or several to tick) and a line for an answer of the user's
-// own, which stands in for a single pick; 提交 sends them all.
-func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question) {
-	s.questionCardIn(c, pal, v, q, false)
-}
-
-// questionCardPlain is questionCard without the slip's metal edge, for the
-// preview on 待处理.
-func (s *Shell) questionCardPlain(c *ui.Context, pal *palette, v *wsView, q *question) {
-	s.questionCardIn(c, pal, v, q, true)
-}
-
-func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *question, plain bool) {
+// questionCard is the agent's questions, in the frame every card that
+// waits on the user has: each with its options (one to pick, or several to
+// tick) and a line for an answer of the user's own, which stands in for a
+// single pick; 提交 sends them all. foot is what a place adds under it.
+func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question, foot func(*ui.Context, *palette)) {
 	t := c.Theme()
 	ink := t.Accent
-	// In the ink the mark is solid, the one dark spot on the slip.
+	// In the ink the mark is solid, the one dark spot on the card.
 	mark, sign := ink.Alpha(0.16), ink
 	if pal.inkAccent {
 		mark, sign = ink, t.AccentText
 	}
-	card := func(body func()) {
-		if plain {
-			cardBox(c, pal, cardPlain).Key("ask:"+q.req.RequestID).Gap(8).Padding(12, 16).Children(body)
-			return
-		}
-		slip(c, pal, "ask:"+q.req.RequestID).Children(body)
-	}
+	card := func(body func()) { waitCard(c, pal, "ask:"+q.req.RequestID).Children(body) }
 	card(func() {
 		s.agentSource(c, pal, v, q.req.SessionID)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().Font(pal.display).TextColor(sign) })
+			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().TextColor(sign) })
 			ui.Text(c, "想先问你").FontSize(13.5).Bold()
 		})
 		for i, qq := range q.req.Questions {
@@ -321,7 +717,7 @@ func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *questi
 						}
 					}
 				}
-				textField(c, pal, &q.custom[i], btnM, true).Placeholder("其他（可选）")
+				textField(c, pal, &q.custom[i], btnM, true).Placeholder("或自己写一个答案（可选）")
 			})
 		}
 		ui.Row(c).Padding(2, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -338,11 +734,13 @@ func (s *Shell) questionCardIn(c *ui.Context, pal *palette, v *wsView, q *questi
 					}
 				}()
 			}
-			if button(c, btnPrimary, "提交").Tooltip(s.keyTip(q, "提交")).Clicked() {
+			if s.slipButton(c, pal, q, "提交").Clicked() {
 				submitAnswers(q)
 			}
-			s.slipKeyHint(c, pal, q, "提交")
 		})
+		if foot != nil {
+			foot(c, pal)
+		}
 	})
 }
 
@@ -374,32 +772,22 @@ func submitAnswers(q *question) {
 // slip is the paper of a slip, the one large card in the window that
 // waits on the user: paper lifted off the sheet, edged in metal. Its mark
 // carries the slip's color; its edge is lit at the top left, in shade at
-// the bottom right, and a streak of light goes round it once in 8 seconds
-// (still when the system asks for less motion).
+// the bottom right. Nothing moves round it: a light that ran along the edge
+// read as a stray line of color at the card's top and bottom.
 func slip(c *ui.Context, pal *palette, key any) ui.Element {
-	still := c.Preferences().ReduceMotion
 	return ui.Column(c).Key(key).Gap(8).Padding(12, 16).Radius(slipR).Background(pal.content).
 		Shadow(0, 14, 36, -14, pal.shadow.Alpha(3)).Shadow(0, 1, 2, 0, pal.shadow).
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 8}}).
-		Draw(func(p *ui.Painter, r ui.Rect) { metalEdge(p, pal, r, still) })
+		Draw(func(p *ui.Painter, r ui.Rect) { metalEdge(p, pal, r) })
 }
 
 // slipR is a slip's radius.
 const slipR = 14
 
-// sweepTurn is how long the streak of light takes to go round a slip.
-const sweepTurn = 8 * time.Second
-
-// metalEdge paints a 1 DIP metal edge round r: the bevel, the streak of
-// light and, half as bright, its counterpart across, then the paper inside.
-func metalEdge(p *ui.Painter, pal *palette, r ui.Rect, still bool) {
-	turn := float32(0.92) // where a still streak rests: by the top left corner
-	if !still {
-		turn = float32(p.Now().UnixNano()%int64(sweepTurn)) / float32(sweepTurn)
-		p.AnimationFrameRate(30)
-	}
+// metalEdge paints a 1 DIP metal edge round r, the bevel, then the paper
+// inside.
+func metalEdge(p *ui.Painter, pal *palette, r ui.Rect) {
 	p.FillConicGradient(r, bevelGradient(pal), slipR)
-	p.FillConicGradient(r, ui.ConicGradient{Angle: turn * 360, Stops: streakStops(pal.streak)}, slipR)
 	p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, pal.content, slipR-1)
 }
 
@@ -414,17 +802,6 @@ func bevelGradient(pal *palette) ui.ConicGradient {
 		stops[i] = ui.GradientStop{Color: pal.bevelLo.Mix(pal.bevelHi, lit), At: at}
 	}
 	return ui.ConicGradient{Stops: stops}
-}
-
-// streakStops is the streak at the turn's start, fading out to either
-// side, and its counterpart, half as bright, half a turn on.
-func streakStops(c ui.Color) []ui.GradientStop {
-	clear := c.Alpha(0)
-	return []ui.GradientStop{
-		{Color: c, At: 0}, {Color: c.Alpha(0.35), At: 0.025}, {Color: clear, At: 0.07},
-		{Color: clear, At: 0.43}, {Color: c.Alpha(0.5), At: 0.5}, {Color: clear, At: 0.57},
-		{Color: clear, At: 0.93}, {Color: c.Alpha(0.35), At: 0.975}, {Color: c, At: 1},
-	}
 }
 
 // slipMark is the round mark that leads a slip's title, on bg.

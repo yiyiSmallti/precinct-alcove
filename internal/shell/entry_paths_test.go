@@ -90,7 +90,7 @@ func TestNewTaskHandedToABot(t *testing.T) {
 		t.Fatalf("no Mason to hand to: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("描述一个任务，「Mason」会在「季度报告」里完成，越界前先问你。") {
+	if !tt.HasText("描述一个任务，「Mason」会在「季度报告」里完成；要动文件夹外的东西会先问你。") {
 		t.Fatalf("the page does not say Mason takes it; texts: %v", tt.Texts())
 	}
 	// The runtime and permission chips are Index's; a bot's task runs as

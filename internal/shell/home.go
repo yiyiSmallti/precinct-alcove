@@ -14,18 +14,13 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// A workspace's home is where a new task starts: the question, and the
-// composer at the foot, where a task's composer is, so that sending the
-// first message changes the page over it and not the composer. Its tasks
-// are in the sidebar, not repeated here; the workspace's files are in a
-// panel on the right that folds away. Where the workspace is, whose it is and the
-// model show in the title bar and the composer; the title bar's 更多 opens
-// an organization workspace's pages from its owner plugin (sync, cloud
-// runs) and removes the workspace.
+// New tasks choose their workspace in the composer. The header keeps
+// the actions for the selected project.
 
 // panelState is the state of the file tree.
 type panelState struct {
@@ -43,60 +38,70 @@ type dirListing struct {
 
 // homeView is the workspace's home.
 func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
-	t := c.Theme()
 	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
-	name := v.ws.Name
-	if v.ws.ID == s.scratchID {
-		name = "默认文件夹"
-	}
-	topBar(c, pal, func() {
-		if v.ws.ID == s.scratchID {
-			ui.Icon(c, icHome).Size(16, 16).TextColor(t.TextMuted)
-		} else {
-			wsTile(c, pal, initial(name), 22)
-		}
-		// The folder is the workspace's name; its path is for the curious.
-		ui.Text(c, name).FontSize(14).Bold().SingleLine().Shrink(0).Tooltip(shortDir(v.ws.Dir))
-		if v.ws.OwnerName() != workspace.Personal {
-			tag(c, pal, "组织")
-		}
-		ui.Spacer(c)
+	h := head{title: "新任务", actions: func() {
+		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
-	})
+	}}
+	if v.ws.OwnerName() != workspace.Personal {
+		h.status = func() { tag(c, pal, "组织") }
+	}
+	pageHeader(c, pal, h)
 	s.sideColumn(c, pal, v, nil, func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			scrollFading(c, pal, nil, func() {
-				ui.Column(c).Padding(44, 32, 28).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Width(720).MaxWidthPercent(100).Gap(24).Children(func() {
-						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
-							display(c, pal, "要做什么？", 32)
-							where := "在「" + name + "」里"
-							who := "Alcove 会"
-							if ct, ok := s.draftBot(v); ok {
-								who = "「" + ct.Name + "」会"
-							}
-							ui.Text(c, "描述一个任务，"+who+where+"完成，越界前先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(600).LineHeight(1.5)
-							s.waitingHere(c, pal, v)
-						})
+		body := func() { s.homeBody(c, pal, v, s.wsName(v.ws), as, qs) }
+		if !s.projectOverviewDocked(c, v) {
+			ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(body)
+			return
+		}
+		s.paneDock(c, pal, "project-overview", &v.homeSide.width, paneOwn(v.homeSide.width), body, func() {
+			s.projectOverviewPane(c, pal, v)
+		})
+	})
+}
+
+// homeBody is the home page's question, box and ways to start, centered in
+// the room the page's pane leaves.
+func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as []*approval, qs []*question) {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		// The question and the box are one group, in the page's upper
+		// third, with the ways to start under them: the box used to sit
+		// at the foot of the page with the question at its head and a
+		// blank page between the two. The room the group leaves goes a
+		// quarter above it and the rest below, so it stands at the page's
+		// optical middle and the box's panels open under it, clear of the
+		// question.
+		sc := ui.Scroll(c).Grow(1)
+		// The frame before's height: a scroll's child can only place
+		// itself in a height it is given.
+		center := sc.LayoutBounds().H
+		sc.Children(func() {
+			ui.Column(c).MinHeight(center).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Grow(1)
+				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
+					ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
+						serifTitle(c, "要做什么？", titleHero)
+						where := "在「" + name + "」里"
+						who := "Alcove 会"
+						if ct, ok := s.draftBot(v); ok {
+							who = "「" + ct.Name + "」会"
+						}
+						openingBody(c, "描述一个任务，"+who+where+"完成；要动文件夹外的东西会先问你。").MaxWidth(600).TextAlign(ui.Center)
+						s.waitingHere(c, pal, v)
 					})
-				})
-			})
-			ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
 					s.homeLayerCompactCard(c, pal, v)
-					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
+					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) && !s.nativeModel(v, nil) {
 						s.credentialHint(c, pal)
 					}
 					if v.err != "" {
 						s.errorCard(c, pal, "err:new:"+v.ws.ID, failureOf(v.err), nil)
 					}
 					for _, a := range as {
-						s.approvalCard(c, pal, v, a)
+						s.approvalCard(c, pal, v, a, nil)
 					}
 					for _, q := range qs {
-						s.questionCard(c, pal, v, q)
+						s.questionCard(c, pal, v, q, nil)
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
@@ -105,10 +110,46 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 							s.handToBot(v, ct, text)
 							return
 						}
-						s.send(v, nil, text)
+						s.sendComposer(v, nil, text)
 					}, nil)
+					s.homeStarts(c, pal, v)
 				})
+				ui.Box(c).Grow(3)
 			})
+		})
+	})
+}
+
+func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
+	starts := s.suggestStarts(v.ws, s.nowT())
+	if len(starts) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "你可能想做").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
+			for _, item := range starts {
+				b := chipButton(c, pal, "start:"+item.ws+":"+item.label, item.label, false).Height(btnM.h).Padding(0, 12)
+				b.Children(func() {
+					ui.Text(c, item.label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(300).Tooltip(item.reason + "\n" + item.prompt)
+				})
+				if b.Clicked() {
+					dst := v
+					if item.ws != v.ws.ID {
+						dst = s.view(item.ws)
+						if dst == nil {
+							continue
+						}
+						s.newTask(item.ws)
+					}
+					text := item.prompt
+					if strings.TrimSpace(dst.draft) != "" {
+						text = strings.TrimRight(dst.draft, "\n") + "\n\n" + text
+					}
+					setDraft(&dst.draft, text)
+				}
+			}
 		})
 	})
 }
@@ -184,7 +225,7 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if n > 1 {
 		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
 	}
-	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(pal.waiting.Alpha(0.1))
+	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(pal.waitFill).Border(1, pal.waitEdge)
 	b.Gap(8)
 	b.Children(func() {
 		stateMark(c, pal, markWait)
@@ -219,7 +260,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 			if json.Unmarshal(ct.Raw, &pg) != nil || pg.Title == "" {
 				pg.Title = "设置"
 			}
-			if m.Item(displayName(owner) + " · " + pg.Title).Chosen() {
+			if m.Item(s.packageTitle(owner) + " · " + pg.Title).Chosen() {
 				s.page = pageView + owner + "#" + ct.ID
 			}
 		}
@@ -247,7 +288,7 @@ func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Accent)
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
-			ui.Text(c, "添加一个模型 API key 后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, "添加一个模型 API 密钥后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
 		})
 		if button(c, btnSecondary, "去添加").Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel
@@ -292,11 +333,11 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 					arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 				}
 			})
-			ic, col := icFile, t.TextMuted
 			if isDir {
-				ic, col = icFolder, t.Accent.Alpha(0.8)
+				ui.Icon(c, icFolder).Size(14, 14).TextColor(t.Accent.Alpha(0.8))
+			} else {
+				fileTypeIcon(c, pal, path, 14)
 			}
-			ui.Icon(c, ic).Size(14, 14).TextColor(col)
 			ui.Text(c, e.Name()).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
 		})
 		if r.Clicked() {
@@ -462,5 +503,62 @@ func (s *Shell) openDefault(path string) {
 	}
 	if err := s.OpenPath(path); err != nil {
 		s.post(func() { s.notice = "打不开 " + path + "：" + describe(err) })
+	}
+}
+
+// The new-session composer groups all workspaces regardless of the sidebar filter.
+func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
+	names := map[string]int{}
+	for _, w := range s.workspaces {
+		names[s.wsName(w)]++
+	}
+	shown := false
+	for _, group := range []struct {
+		scope sidebarScope
+		label string
+	}{{scopePersonal, "个人"}, {scopeOrg, "组织"}} {
+		first := true
+		showGroup := func() {
+			if !first {
+				return
+			}
+			if shown {
+				m.Separator()
+			}
+			m.Item(group.label).Disabled(true)
+			first = false
+			shown = true
+		}
+		for _, w := range s.workspaces {
+			if !group.scope.includes(w) {
+				continue
+			}
+			showGroup()
+			name := s.wsName(w)
+			if names[name] > 1 {
+				name += " · " + shortDir(w.Dir)
+			}
+			if m.Item(name).Radio(w.ID == current).Chosen() {
+				if s.scope != scopeAll {
+					s.scope = group.scope
+				}
+				s.newTask(w.ID)
+			}
+		}
+		if s.isRemote() && s.remote.activeRole == mesh.RoleReadOnly {
+			continue
+		}
+		if group.scope == scopePersonal && (s.PickFolder != nil || s.isRemote()) {
+			showGroup()
+			if m.Item("添加个人文件夹…").Chosen() {
+				s.createWorkspace()
+			}
+		}
+		if group.scope == scopeOrg && s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
+			showGroup()
+			if m.Item("选择团队本地目录…").Chosen() {
+				s.pickTeamFolder()
+			}
+		}
 	}
 }

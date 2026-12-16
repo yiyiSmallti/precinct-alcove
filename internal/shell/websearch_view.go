@@ -158,12 +158,12 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					err := s.App.Creds.SetSearchKey(id, key)
 					s.reload()
 					if err != nil {
-						s.post(func() { s.notice = "无法保存搜索的 key：" + describe(err) })
+						s.post(func() { s.notice = "无法保存搜索的 API 密钥：" + describe(err) })
 					}
 				}()
 			}
-			prefRow(c, pal, "API key", hint, func() {
-				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + " 的 API key").Grow(1)
+			prefRow(c, pal, "API 密钥", hint, func() {
+				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + " 的 API 密钥").Grow(1)
 				if strings.TrimSpace(f.key) != "" && button(c, btnSecondary, "保存").Clicked() {
 					key := strings.TrimSpace(f.key)
 					f.key, f.confirmDrop = "", false
@@ -196,7 +196,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
 			case f.problem != "":
-				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅内置执行者可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅 Index 可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.err != "":
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.result != "":

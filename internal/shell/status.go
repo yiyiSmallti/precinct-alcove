@@ -15,15 +15,22 @@ type taskStatus struct {
 	word string
 }
 
-// Words of state. Waiting says for what: 等你确认, 等你回答, 等你操作.
+// Words of state: one word for each state, the same on the board's group
+// heads and filters, in a task's header, in the sidebar (by time and 按状态), in
+// the overviews and in 待处理. Waiting says for what in a task's own header:
+// 等你确认, 等你回答, 等你操作; everywhere it is grouped or counted it is 等你.
 const (
-	wordRunning  = "运行中"
-	wordAgents   = "子代理运行中"
-	wordFailed   = "出错"
-	wordStopped  = "已停止"
-	wordDone     = "已完成"
-	wordReadOnly = "只读"
-	wordQueued   = "排队中"
+	// wordRunning is a task at work. A terminal session's program has a word
+	// of its own (wordTermRun): a program runs, a task makes progress.
+	wordRunning    = "进行中"
+	wordNotStarted = "未开始"
+	wordTermRun    = "运行中"
+	wordAgents     = "子代理在跑"
+	wordFailed     = "出错"
+	wordStopped    = "已停止"
+	wordDone       = "已完成"
+	wordReadOnly   = "只读"
+	wordQueued     = "排队中"
 	// wordWaitRuntime is a task whose prompt waits for its runtime to restart
 	// on a new spec, when the tasks running on it are done.
 	wordWaitRuntime = "等待运行时"
@@ -38,6 +45,67 @@ const (
 	wordAtWork = "在跑"
 	wordWaits  = "等你"
 )
+
+// taskGroups are the six states a task is in, each said once: its key, its
+// word and its mark (and so its color, markColor). This is the one table of
+// state: the board's groups and filters, the sidebar's 按状态 heads, the task
+// and project overviews and the subagent summaries all read their words
+// from it, so no surface can name a state its own way (完成 beside 已完成,
+// 未运行 beside 未开始, 待处理 beside 等你). The order is the board's.
+var taskGroups = []struct {
+	key, title string
+	m          mark
+}{
+	{"run", wordRunning, markRun},
+	{"wait", wordWaits, markWait},
+	{"stuck", wordFailed, markFail},
+	{"stopped", wordStopped, markStop},
+	{"new", wordNotStarted, markRest},
+	{"done", wordDone, markDone},
+}
+
+// markWord is the word of the group a mark stands for.
+func markWord(m mark) string {
+	for _, g := range taskGroups {
+		if g.m == m {
+			return g.title
+		}
+	}
+	return ""
+}
+
+// Indexes into taskGroups.
+const (
+	groupRun = iota
+	groupWait
+	groupFail
+	groupStop
+	groupNew
+	groupDone
+)
+
+// groupOf is the state a task is in: 已完成 is only for the ones that are
+// done. One that stopped, or never started, has a state of its own: it is
+// not finished, and its row should not read as if it were. A rest with a
+// word (排队中, 等待运行时) has begun and is grouped with the stopped.
+func groupOf(m mark, state string) int {
+	switch m {
+	case markRun:
+		return groupRun
+	case markWait:
+		return groupWait
+	case markFail:
+		return groupFail
+	case markStop:
+		return groupStop
+	case markRest:
+		if state == "" {
+			return groupNew
+		}
+		return groupStop
+	}
+	return groupDone
+}
 
 // waiting is the status of a task that waits on the user.
 func (v *wsView) waitingStatus(tk *taskView) taskStatus {
@@ -117,7 +185,8 @@ func lastTurn(sess *events.Session) turnShape {
 	for i := len(sess.Entries) - 1; i >= 0; i-- {
 		e := sess.Entries[i]
 		if e.Kind == events.User {
-			shape.Asked = isRequest(e.Text)
+			// A scheduled check or a verified goal can have a short answer.
+			shape.Asked = e.WorkRound == 0 && isRequest(e.Text)
 			break
 		}
 		switch e.Kind {
@@ -187,7 +256,10 @@ func stoppedByUser(e *events.Entry) bool {
 }
 
 // statusOf is a built-in task's status, most pressing first: waiting on
-// the user, then failed, running, stopped and done.
+// the user (a plan to confirm among it), then failed, running, stopped and
+// done. It is the one reading of a task's state: its row, its header, 看板's
+// groups and 待处理, Index's line in the sidebar and the window's alerts all
+// take it from here.
 func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	sess := tk.session
 	short := endedShort(sess)
@@ -195,6 +267,8 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	switch {
 	case len(as)+len(qs) > 0 || v.waiting(tk):
 		return v.waitingStatus(tk), true
+	case s.planPending(v, tk):
+		return taskStatus{markWait, wordWaits + "确认"}, true
 	case tk.err != "":
 		return taskStatus{markFail, wordFailed}, true
 	case sess.Running() || tk.starting:
@@ -204,9 +278,13 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	case short != nil && short.IsError:
 		return taskStatus{markFail, wordFailed}, true
 	case short != nil:
-		return taskStatus{markRest, wordStopped}, true
+		return taskStatus{markStop, wordStopped}, true
 	case s.waitingFor(v, tk):
 		return taskStatus{markRest, wordWaitRuntime}, true
+	case tk.run != nil:
+		return taskStatus{markRun, tk.run.mode}, true
+	case tk.workStopped:
+		return taskStatus{markStop, wordStopped}, true
 	case idled(sess):
 		return taskStatus{markFail, wordIdle}, true
 	case len(sess.Entries) > 0:

@@ -12,11 +12,12 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// 任务页右边的栏位，照编辑器做成多标签（结构 v2）：标签可以是文件、改动、
-// 终端（可多个）、浏览器（可多个）、后台任务、Office 文档。每个标签有图标、
-// 名字、未保存点和关闭；右边「＋」是打开菜单；左边文件夹按钮切文件树，点树
-// 里的文件在新标签打开，已开就切过去。关掉当前标签切到相邻的，全关显示空状
-// 态和几个打开按钮。每个任务记住自己的标签、当前标签和宽度。
+// 任务页右边的栏位，照编辑器做成多标签（结构 v2），是页面右栏（pane.go）的
+// 一种：标签可以是文件、改动、终端（可多个）、浏览器（可多个）、后台任务、
+// Office 文档。每个标签有图标、名字、未保存点和关闭；右边「＋」是打开菜单，
+// 「×」收起右栏；最左的「文件」标签切文件树，点树里的文件在新标签打开，已开
+// 就切过去。关掉当前标签切到相邻的，全关只剩文件树或收起。每个任务记住自己
+// 的标签、当前标签和宽度。
 
 // tabKind is what a tab shows.
 type tabKind string
@@ -38,6 +39,7 @@ type sideTab struct {
 	id   string
 	path string // file and office tabs
 	task string // terminal tabs: the terminal session's task
+	url  string // browser tabs: the address it was asked to show
 }
 
 // sideState is what a task remembers of the column.
@@ -571,17 +573,8 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 	if tk != nil {
 		s.refreshPR(v, tk)
 	}
-	_, h := c.Size()
-	pw := s.sideFloatW(c, v, st)
-	if pw < sidePanelW {
-		pw = sidePanelW
-	}
-	ui.PopoverBase(c, b, &st.float, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).
-			Margin(4, 0, 0, 0).Width(pw).Height(max(320, h-64-4-12)).Clip())
-		ui.Column(c).Key("side-panel").Grow(1).MinHeight(0).Children(func() {
-			s.sideContent(c, pal, v, tk, st)
-		})
+	paneFloat(c, pal, "side-panel", b, &st.float, s.sideOwn(c, v, st), func() {
+		s.sideContent(c, pal, v, tk, st)
 	})
 	if !st.float {
 		st.hide()
@@ -604,10 +597,26 @@ func (s *Shell) sideRoom(c *ui.Context) bool {
 func (s *Shell) sheetW(c *ui.Context) float32 {
 	w, _ := c.Size()
 	w -= 2*gutter + railW + gutter
-	if !s.sidebarOff {
+	if s.sidebarShown(c) {
 		w -= sideW + gutter
 	}
 	return w
+}
+
+// sidebarShown reports whether the window draws the sidebar's list: folded
+// away by hand, or a window under narrowWin, leaves the rail alone and gives
+// the page the width. A window too narrow to show the list beside the page
+// still shows it when the rail's switch asks for it, which is the way back
+// once either the person or the width has folded it.
+func (s *Shell) sidebarShown(c *ui.Context) bool {
+	if s.sidebarOn {
+		return true
+	}
+	if s.sidebarOff {
+		return false
+	}
+	w, _ := c.Size()
+	return w >= narrowWin
 }
 
 // sideColumn lays a page with its body and, beside it, the column; folded
@@ -625,7 +634,6 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			s.paneChanged(v.ws.ID)
 		}
 	}()
-	s.fitWindow(v, st)
 	st.narrow = !s.sideRoom(c)
 	// The pull request is the title bar's business as much as the column's,
 	// and the column is folded away while it has nothing in it.
@@ -639,86 +647,9 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		return
 	}
 	st.float = false
-	col := s.sideWidth(c, v, st)
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		edge := ui.Box(c).Key("side-edge").Width(5).Shrink(0).Cursor(ui.CursorResizeEW)
-		if edge.Hovered() || edge.Dragging() {
-			edge.Background(pal.hairline)
-		}
-		if dx, _, ok := edge.Dragged(); ok {
-			st.width = max(sidePanelW, min(sideColMax, col-dx))
-		}
-		ui.Column(c).Key("side-panel").Width(col).Shrink(0).MinHeight(0).Background(pal.content).
-			BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-			s.sideContent(c, pal, v, tk, st)
-		})
+	s.paneDock(c, pal, "side-panel", &st.width, s.sideOwn(c, v, st), body, func() {
+		s.sideContent(c, pal, v, tk, st)
 	})
-}
-
-// fitWindow makes room for the column outside the page: when the user opens
-// it the window widens by its width, and when they fold it away the window
-// narrows back by what it widened. Going to another task, whose column is
-// open or not, leaves the window as it is. A window that cannot widen (full
-// screen, maximized, at the screen's edge) shares its width as before.
-// It runs as the page is laid out, under mu: the window is resized from
-// another goroutine, which waits for the UI thread.
-func (s *Shell) fitWindow(v *wsView, st *sideState) {
-	if s.winGrowing {
-		return // a toggle meanwhile is seen once the resize is done
-	}
-	open := !st.folded && st.hasContent() && (!st.narrow || st.float)
-	was, same := s.winSideOpen, s.winSide == st
-	s.winSide, s.winSideOpen = st, open
-	if s.GrowWindow == nil || !same || open == was {
-		return
-	}
-	dx := 0
-	switch {
-	case open:
-		w := st.width
-		if w == 0 {
-			w = sidePanelW
-		}
-		dx = int(w + 5) // and the edge that drags it
-	case s.winGrown > 0:
-		dx = -s.winGrown
-	default:
-		return
-	}
-	s.winGrowing = true
-	grow := s.GrowWindow
-	go func() {
-		got := grow(dx)
-		s.post(func() {
-			s.winGrowing = false
-			s.winGrown = max(0, s.winGrown+got)
-		})
-	}()
-}
-
-// winState is how far the window widened for the column.
-type winState struct {
-	winGrown    int        // DIPs the window widened for the column
-	winGrowing  bool       // a resize is under way
-	winSide     *sideState // the column laid out last, and whether it was open
-	winSideOpen bool
-}
-
-// sideWidth is the column's width: its own, within sidePanelW and
-// sideColMax, grown for the tree while a tab is in front beside it.
-func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
-	w, _ := c.Size()
-	col := s.sideOwn(c, v, st)
-	room := w - 2*gutter - sideW - gutter
-	return max(sidePanelW, min(col, room-sideConv))
-}
-
-// sideFloatW is the column's width where it covers the page: its own, within
-// the window, with no conversation beside it to keep room for.
-func (s *Shell) sideFloatW(c *ui.Context, v *wsView, st *sideState) float32 {
-	w, _ := c.Size()
-	return max(sidePanelW, min(s.sideOwn(c, v, st), w-24))
 }
 
 // sideOwn is the column's width before the page is consulted: its own, grown
@@ -749,99 +680,84 @@ func (s *Shell) sideContent(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	s.sideBody(c, pal, v, tk, st)
 }
 
-// sideStrip is the column's tab strip: the tree's switch, the tabs, the
-// menu of what can be opened, and the switch that folds the column.
+// sideStrip is the column's head: 文件, the tree's switch, and the tabs,
+// each labelled; the menu of what can be opened; and the close that folds
+// the column away.
 func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
-	t := c.Theme()
-	ui.Row(c).Key("side-strip").Height(38).Shrink(0).AlignItems(ui.Stretch).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		if iconButton(c, pal, icFolder, "文件", st.treeOn).Size(26, 26).Clicked() {
-			st.treeOn = !st.treeOn
-		}
-		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {
-			ui.Row(c).Height(38).AlignItems(ui.Stretch).Children(func() {
-				for _, tab := range st.tabs {
-					tab := tab
-					sel := tab.id == st.cur
-					ui.Row(c).Key("side-tab:"+tab.id).Height(38).Gap(4).Padding(0, 4, 0, 8).AlignItems(ui.Center).
-						BorderWidth(0, 0, 0, 0).Children(func() {
-						cell := ui.Row(c).Key("side-tab-cell:"+tab.id).Height(38).Gap(4).Padding(0, 4, 0, 8).AlignItems(ui.Center).
-							Cursor(ui.CursorPointer).Focusable().Label(s.tabTitle(tab, v)).Tooltip(s.tabTitle(tab, v)).Shrink(0)
-						if sel {
-							cell.Background(pal.content)
-						} else if cell.Hovered() {
-							cell.Background(pal.hover)
-						}
-						cell.Children(func() {
-							col := t.TextMuted
-							if sel {
-								col = t.Text
-							}
-							ui.Icon(c, tabIcon(tab.kind)).Size(13, 13).TextColor(col).Shrink(0)
-							ui.Text(c, s.tabTitle(tab, v)).FontSize(12.5).TextColor(col).SingleLine().Ellipsis("…").MaxWidth(150).Shrink(1).MinWidth(0)
-							s.tabBadge(c, pal, v, tk, tab)
-							if st.preview(tab.id) != nil && st.preview(tab.id).edit != nil && st.preview(tab.id).edit.buf.Modified() {
-								// design-value: 圆点: 半径是边长的一半
-								ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip("未保存")
-							}
-						})
-						if cell.Clicked() && !sel {
-							was := s.browsing(v)
-							st.cur = tab.id
-							s.sideChanged(v, was)
-						}
-						if smallIconButton(c, pal, icClose, "关闭「"+s.tabTitle(tab, v)+"」").Clicked() {
-							was := s.browsing(v)
-							st.closeTab(tab.id)
-							s.sideChanged(v, was)
-						}
-					})
+	treeTip := "展开文件树"
+	if st.treeOn {
+		treeTip = "收起文件树"
+	}
+	tabs := []paneTab{{key: "tree", label: "文件", tip: treeTip, icon: icFolder, on: st.treeOn, pick: func() { st.treeOn = !st.treeOn }}}
+	for _, tab := range st.tabs {
+		tab := tab
+		title := s.tabTitle(tab, v)
+		tabs = append(tabs, paneTab{
+			key: tab.id, label: title, icon: tabIcon(tab.kind), on: tab.id == st.cur,
+			pick: func() {
+				if st.cur != tab.id {
+					was := s.browsing(v)
+					st.cur = tab.id
+					s.sideChanged(v, was)
 				}
-			})
-		})
-		ui.Row(c).Gap(2).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-			iconButton(c, pal, icPlus, "打开", false).PopoverMenuButton(func(m *ui.Menu) {
-				m.Item("打开文件…").Chosen() // the tree is the way to files
-				if m.Item("改动").Chosen() {
-					s.openKind(v, tk, tabChanges)
-				}
-				m.Separator()
-				sessions := terminalSessions(v, tk)
-				if len(sessions) == 0 {
-					m.Item("新终端").Disabled(true)
-				}
-				for _, sess := range sessions {
-					sess := sess
-					if m.Item("终端 · " + taskTitle(sess)).Chosen() {
-						s.sideOpen(v, sideTab{kind: tabTerminal, id: tabIDTerminal(sess.meta.ID), task: sess.meta.ID})
-					}
-				}
-				if m.Item("新浏览器标签").Chosen() {
-					s.newBrowserTab(v)
-				}
-				item := "后台任务"
-				if n := s.railRunning(v, tk); n > 0 {
-					item = fmt.Sprintf("后台任务 · %d 个运行中", n)
-				}
-				if m.Item(item).Chosen() {
-					s.openKind(v, tk, tabBackground)
-				}
-			})
-			if iconButton(c, pal, icHide, "收起右栏", false).Clicked() {
+			},
+			close: func() {
 				was := s.browsing(v)
-				st.hide()
+				st.closeTab(tab.id)
 				s.sideChanged(v, was)
+			},
+			closeLabel: "关闭「" + title + "」",
+			after: func() {
+				s.tabBadge(c, pal, v, tk, tab)
+				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.buf.Modified() {
+					// design-value: 圆点: 半径是边长的一半
+					ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip("未保存")
+				}
+			},
+		})
+	}
+	paneHead(c, pal, paneSpec{tabs: tabs, closeLabel: "收起右栏", close: func() {
+		was := s.browsing(v)
+		st.hide()
+		s.sideChanged(v, was)
+	}, actions: func() {
+		iconButton(c, pal, icPlus, "打开", false).PopoverMenuButton(func(m *ui.Menu) {
+			m.Item("打开文件…").Chosen() // the tree is the way to files
+			if m.Item("改动").Chosen() {
+				s.openKind(v, tk, tabChanges)
+			}
+			m.Separator()
+			sessions := terminalSessions(v, tk)
+			if len(sessions) == 0 {
+				m.Item("新终端").Disabled(true)
+			}
+			for _, sess := range sessions {
+				sess := sess
+				if m.Item("终端 · " + taskTitle(sess)).Chosen() {
+					s.sideOpen(v, sideTab{kind: tabTerminal, id: tabIDTerminal(sess.meta.ID), task: sess.meta.ID})
+				}
+			}
+			if m.Item("新浏览器标签").Chosen() {
+				s.newBrowserTab(v)
+			}
+			item := "后台任务"
+			if n := s.railRunning(v, tk); n > 0 {
+				item = fmt.Sprintf("后台任务 · %d 个运行中", n)
+			}
+			if m.Item(item).Chosen() {
+				s.openKind(v, tk, tabBackground)
 			}
 		})
-	})
+	}})
 }
 
 // tabBadge is a tab's count: the lines a change took, the commands running.
 func (s *Shell) tabBadge(c *ui.Context, pal *palette, v *wsView, tk *taskView, tab sideTab) {
 	switch tab.kind {
 	case tabChanges:
-		_, added, removed := sideChangeStats(v, tk)
-		changeStat(c, pal, pal.content, added, removed)
+		// The task's title bar says the files and the lines; the tab only
+		// says which view is which, so the same numbers do not stand twice
+		// in one window.
 	case tabBackground:
 		if n := s.railRunning(v, tk); n > 0 {
 			ui.Text(c, fmt.Sprintf("%d", n)).FontSize(11).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
@@ -882,11 +798,8 @@ func (s *Shell) sideBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 	}
 	tree := func() {
 		ui.Column(c).Key("side-tree").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-			if iconButton(c, pal, icClose, "关闭文件树", false).Size(24, 24).Clicked() {
-				st.treeOn = false
-			}
 			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Padding(4).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
+				ui.Column(c).Padding(4, 4, paneInset).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
 			})
 		})
 	}
@@ -918,7 +831,7 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 	case tabChanges:
 		s.sideChanges(c, pal, v, tk)
 	case tabBrowser:
-		s.browserPanelFor(c, pal, v, tab.id)
+		s.browserPanelFor(c, pal, v, tab.id, tab.url)
 	case tabTerminal:
 		s.sideTerminal(c, pal, v, tab.task)
 	case tabBackground:
@@ -929,30 +842,26 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 // sideChanges is the 改动 tab: what the task changed and the way into its
 // whole diff.
 func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	ui.Scroll(c).Key("side-changes").Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 16).Children(func() {
-			if tk != nil && tk.isTerminal() && tk.term != nil {
-				s.terminalChanges(c, pal, v, tk)
-				return
-			}
-			if tk == nil {
-				ui.Text(c, "还没有改动").FontSize(12).TextColor(pal.subtle)
-				return
-			}
-			s.railChanges(c, pal, v, tk)
-		})
+	paneBody(c, "side-changes", 0, func() {
+		if tk != nil && tk.isTerminal() && tk.term != nil {
+			s.terminalChanges(c, pal, v, tk)
+			return
+		}
+		if tk == nil {
+			ui.Text(c, "还没有改动").FontSize(12).TextColor(pal.subtle)
+			return
+		}
+		s.railChanges(c, pal, v, tk)
 	})
 }
 
 // sideBackground is the 后台任务 tab: the commands running now.
 func (s *Shell) sideBackground(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	ui.Scroll(c).Key("side-background").Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 16).Children(func() {
-			if s.railRunning(v, tk) == 0 {
-				return
-			}
-			s.railBackground(c, pal, v, tk)
-		})
+	paneBody(c, "side-background", 0, func() {
+		if s.railRunning(v, tk) == 0 {
+			return
+		}
+		s.railBackground(c, pal, v, tk)
 	})
 }
 

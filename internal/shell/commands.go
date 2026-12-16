@@ -43,7 +43,7 @@ func (s *Shell) shortcuts(c *ui.Context) {
 	case c.Shortcut(ui.Cmd, ui.KeyN):
 		s.newTaskHere()
 	case c.Shortcut(ui.Cmd, ui.Key1):
-		s.page = PageWaiting
+		s.showWaiting()
 	case c.Shortcut(ui.Cmd, ui.Key2):
 		s.page = PageTasks
 	case c.Shortcut(ui.Cmd, ui.KeyComma):
@@ -67,8 +67,8 @@ func (s *Shell) shortcuts(c *ui.Context) {
 // newTaskHere opens the new-task page of the workspace new tasks go to,
 // as the sidebar's 新任务 does.
 func (s *Shell) newTaskHere() {
-	if v := s.view(s.curWS); v != nil {
-		s.newTask(v.ws.ID)
+	if w := s.sidebarTarget(); w != nil {
+		s.newTask(w.ID)
 	}
 }
 
@@ -82,24 +82,24 @@ func (s *Shell) pageView() *wsView {
 	return s.view(s.curWS)
 }
 
-// stepTask opens the task before (d < 0) or after the one shown in its
-// workspace's list, most recent first; from the new-task page, the first
-// or the last.
+// stepTask follows the expanded 按状态 groups or the current project's time order.
 func (s *Shell) stepTask(d int) {
-	v := s.pageView()
-	if v == nil {
-		return
-	}
-	list := ordered(v)
-	if len(list) == 0 {
-		return
+	var list []sidebarSession
+	if s.settings.SidebarGTD {
+		for _, row := range s.statusSessions() {
+			if !s.statusCollapsed(row.group()) {
+				list = append(list, row)
+			}
+		}
+	} else if w := s.sidebarTarget(); w != nil {
+		v := s.view(w.ID)
+		list = s.projectSessions(v)
 	}
 	i := -1
-	if s.page == pageWS+v.ws.ID {
-		for k, tk := range list {
-			if tk.meta.ID == v.current {
-				i = k
-			}
+	for k, row := range list {
+		if s.page == pageWS+row.v.ws.ID && row.current() {
+			i = k
+			break
 		}
 	}
 	j := i + d
@@ -112,7 +112,7 @@ func (s *Shell) stepTask(d int) {
 	if j < 0 || j >= len(list) {
 		return
 	}
-	s.openTask(v, list[j].meta.ID)
+	s.openTask(list[j].v, list[j].tk.meta.ID)
 }
 
 // firstSlip is the slip ⌘↵ answers on the page shown: the first approval
@@ -142,6 +142,18 @@ func (s *Shell) firstSlip() any {
 	case s.page == PageWaiting:
 		// The slip of the entry the page shows, else the first it lists.
 		return s.inboxSlip()
+	case s.page == PageTasks:
+		// The first card the preview shows for the chosen task: the same
+		// card the task shows, answered by the same key.
+		if r, ok := s.selectedTaskRow(s.filterTaskRows(s.boardRows())); ok && r.v != nil && r.tk != nil {
+			as, qs := r.v.pending(r.tk)
+			if len(as) > 0 {
+				return as[0]
+			}
+			if len(qs) > 0 {
+				return qs[0]
+			}
+		}
 	}
 	return nil
 }
@@ -210,19 +222,10 @@ func (s *Shell) keyTip(slip any, label string) string {
 	return label
 }
 
-// slipKeyHint says, quietly at the end of the slip's buttons, that ⌘↵
-// does what its first button does; only on the slip the key answers.
-func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any, verb string) {
-	if slip != s.slipTarget {
-		return
-	}
-	ui.Spacer(c)
-	ui.Text(c, keyHint("↵", false)+" "+verb).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Shrink(0)
-}
-
 // command is one line of the palette.
 type command struct {
 	key   string
+	alias string // searchable names or task ID not printed in the row
 	icon  *ui.SVG
 	title string
 	sub   string // where it is, or what it waits on
@@ -250,29 +253,27 @@ func (s *Shell) openPalette() {
 func (s *Shell) commands() []command {
 	var out []command
 	add := func(cmd command) { out = append(out, cmd) }
-	if v := s.view(s.curWS); v != nil {
-		name := v.ws.Name
-		if v.ws.ID == s.scratchID {
-			name = "默认文件夹"
-		}
+	if w := s.sidebarTarget(); w != nil {
+		name := s.wsName(*w)
 		add(command{key: "new", icon: icCompose, title: "新任务", sub: "在「" + name + "」里", hint: keyHint("N", false), run: s.newTaskHere})
 	}
 	if s.scratchID != "" && s.curWS != s.scratchID {
 		id := s.scratchID
-		add(command{key: "new-scratch", icon: icCompose, title: "新会话", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
+		add(command{key: "new-scratch", icon: icCompose, title: "新任务", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
 	}
 	waiting := ""
 	if n := s.waitingTotal(); n > 0 {
 		waiting = fmt.Sprintf("%d 件事", n)
 	}
-	add(command{key: "waiting", icon: icInbox, title: "等你处理", sub: waiting, hint: keyHint("1", false), run: func() { s.page = PageWaiting }})
-	add(command{key: "tasks", icon: icList, title: "任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	add(command{key: "waiting", icon: icInbox, title: "看板 · 待处理", alias: "等你处理", sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
+	add(command{key: "automations", icon: icClock, title: "自动化", run: s.openAutomationsPage})
 	if s.cloisterMember.joined() {
 		add(command{key: "cloister", icon: icCloud, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
 	}
 	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
 	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
-	add(command{key: "settings-agents", icon: icGear, title: "设置 › Agent", sub: "检测、安装与卸载本机的编程 Agent", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
+	add(command{key: "settings-agents", icon: icGear, title: "设置 › 执行者", sub: "检测、安装与卸载本机的执行者", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
 	add(command{key: "settings-plugins", icon: icPuzzle, title: "插件", sub: "已安装插件、插件市场与本地安装", run: s.openPlugins})
 	add(command{key: "skills", icon: icSparkle, title: "技能", sub: "技能列表与文件", run: s.openSkills})
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
@@ -302,7 +303,7 @@ func (s *Shell) commands() []command {
 	}
 	for _, w := range s.projects() {
 		id := w.ID
-		add(command{key: "ws:" + id, icon: icFolder, title: w.Name, sub: "工作区 · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
+		add(command{key: "ws:" + id, icon: s.wsIcon(w), title: s.wsName(w), sub: "工作区 · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
 	}
 	var waitingTasks, rest []command
 	for _, w := range s.workspaces {
@@ -312,11 +313,11 @@ func (s *Shell) commands() []command {
 		}
 		where := w.Name
 		if w.ID == s.scratchID {
-			where = "最近会话"
+			where = scratchName
 		}
 		for _, tk := range ordered(v) {
 			v, id := v, tk.meta.ID
-			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), run: func() { s.openTask(v, id) }}
+			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), alias: id, run: func() { s.openTask(v, id) }}
 			m, word := markRest, when(tk.meta.UpdatedAt)
 			if st, ok := s.statusOf(v, tk); ok && (st.mark == markWait || st.mark == markRun || st.mark == markFail) {
 				m, word = st.mark, st.word
@@ -345,12 +346,7 @@ func matchCommands(all []command, query string) []command {
 	}
 	var out []command
 	for _, cmd := range all {
-		hay := strings.ToLower(cmd.title + " " + cmd.sub)
-		ok := true
-		for _, w := range words {
-			ok = ok && strings.Contains(hay, w)
-		}
-		if ok {
+		if matchesWords(words, cmd.title+" "+cmd.sub+" "+cmd.alias) {
 			out = append(out, cmd)
 		}
 	}
@@ -358,6 +354,17 @@ func matchCommands(all []command, query string) []command {
 		out = out[:40]
 	}
 	return out
+}
+
+// The board and the command palette both accept words in any order.
+func matchesWords(words []string, text string) bool {
+	text = strings.ToLower(text)
+	for _, word := range words {
+		if !strings.Contains(text, word) {
+			return false
+		}
+	}
+	return true
 }
 
 // paletteView is the command palette over the window: a line to type in

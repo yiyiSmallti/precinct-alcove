@@ -39,6 +39,7 @@ const permissionWait = 86400
 
 // Launch is how a terminal session's program starts.
 type Launch struct {
+	Options Options
 	Program string // Claude, Codex or Shell
 	Dir     string // its working directory
 	// ID is Alcove's id of the session; Socket its hook socket.
@@ -121,6 +122,16 @@ func (l Launch) codexConfig() []string {
 
 // Args is the program's own command line.
 func (l Launch) Args() []string {
+	args := l.baseArgs()
+	if !l.Resume && len(args) > 0 {
+		if flags := l.Options.flags(l.Program); len(flags) > 0 {
+			return append(append([]string{args[0]}, flags...), args[1:]...)
+		}
+	}
+	return args
+}
+
+func (l Launch) baseArgs() []string {
 	hooks := l.Node != "" && l.HookFile != ""
 	switch l.Program {
 	case Claude:
@@ -443,12 +454,22 @@ func codexMeta(path string) (cwd, id string, created time.Time) {
 		var l struct {
 			Type    string `json:"type"`
 			Payload struct {
-				ID        string `json:"id"`
-				Cwd       string `json:"cwd"`
-				Timestamp string `json:"timestamp"`
+				ID        string          `json:"id"`
+				Cwd       string          `json:"cwd"`
+				Timestamp string          `json:"timestamp"`
+				Parent    string          `json:"parent_thread_id"`
+				Source    json.RawMessage `json:"source"`
+				Thread    string          `json:"thread_source"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Type == "session_meta" {
+			var source struct {
+				Subagent json.RawMessage `json:"subagent"`
+			}
+			_ = json.Unmarshal(l.Payload.Source, &source)
+			if l.Payload.Parent != "" || len(source.Subagent) > 0 || l.Payload.Thread == "guardian_review" {
+				return "", "", time.Time{}
+			}
 			created, _ = time.Parse(time.RFC3339Nano, l.Payload.Timestamp)
 			return l.Payload.Cwd, l.Payload.ID, created
 		}

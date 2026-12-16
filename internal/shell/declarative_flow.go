@@ -17,6 +17,81 @@ import (
 
 var flowDisplays = map[string]bool{"hero": true, "lanes": true, "timeline": true, "list": true, "diff": true}
 
+// menuSections are a flow page's sections placed "menu": what the page can
+// do to the item but is not its main business (改派, 关闭). They open from the
+// page header's ⋯ instead of taking a card of the page.
+func menuSections(p settingsPage) []settingsSection {
+	var out []settingsSection
+	for _, sec := range p.Sections {
+		if sec.Place == "menu" {
+			out = append(out, sec)
+		}
+	}
+	return out
+}
+
+// pageHeroTitle is the title of the page's hero, when it has one: the item
+// the page is about (an issue, a project), shown as the last crumb of the
+// page's breadcrumb. An introducing hero names no item, so the breadcrumb
+// keeps the page's own name.
+func pageHeroTitle(p settingsPage) string {
+	for _, sec := range p.Sections {
+		if sec.Display == "hero" && !sec.intro() {
+			return sec.Title
+		}
+	}
+	return ""
+}
+
+// intro reports whether a hero only introduces its page (还没有项目 over an
+// empty one): it has neither chips nor controls of its own.
+func (sec settingsSection) intro() bool {
+	return sec.Display == "hero" && len(sec.Chips) == 0 && len(sec.Fields) == 0
+}
+
+// introPage is a page whose hero only introduces it: an empty state, as
+// every empty page of the window is one. The mark, the title and the line
+// stand centered over the form that starts it, and what comes after reads
+// as plain steps under the form, not as a card as heavy as the form.
+func (s *Shell) introPage(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, f *settingsForm, hero settingsSection) {
+	t := c.Theme()
+	ui.Column(c).Key(ct.ID).AlignItems(ui.Center).Padding(24, 0).Children(func() {
+		emptyState(c, icCloud, t.Accent, hero.Title, hero.Description, func() {
+			ui.Column(c).Width(480).MaxWidthPercent(100).Gap(24).Children(func() {
+				if f.err != "" {
+					ui.Text(c, f.err).FontSize(13).TextColor(t.Danger).Selectable()
+				}
+				for i, sec := range f.page.Sections {
+					if sec.Place == "main" {
+						s.flowSection(c, pal, plugin, ct.ID, f, sec, i, false)
+					}
+				}
+				for i, sec := range f.page.Sections {
+					if sec.Place != "aside" || len(sec.Entries) == 0 {
+						continue
+					}
+					ui.Column(c).Key(i).Gap(12).Padding(0, 4).Children(func() {
+						if sec.Title != "" {
+							ui.Text(c, sec.Title).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
+						}
+						for j, e := range sec.Entries {
+							ui.Row(c).Key(j).Gap(12).AlignItems(ui.Start).Children(func() {
+								ui.Text(c, fmt.Sprint(j+1)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pal.subtle).Width(12).Shrink(0)
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Text(c, e.Title).FontSize(13).FontWeight(500)
+									if e.Text != "" {
+										ui.Text(c, e.Text).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+									}
+								})
+							})
+						}
+					})
+				}
+			})
+		})
+	})
+}
+
 // flow reports whether the page uses any of v1.1; older pages keep the
 // settings box.
 func (p settingsPage) flow() bool {
@@ -84,6 +159,12 @@ func person(c *ui.Context, pal *palette, name string, size float32) {
 func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, f *settingsForm, narrow bool, title string) {
 	t := c.Theme()
 	secs := f.page.Sections
+	for _, sec := range secs {
+		if sec.intro() {
+			s.introPage(c, pal, plugin, ct, f, sec)
+			return
+		}
+	}
 	var main, aside []int
 	for i, sec := range secs {
 		switch sec.Place {
@@ -91,6 +172,8 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 			main = append(main, i)
 		case "aside":
 			aside = append(aside, i)
+		case "menu":
+			// The page header's ⋯ holds these (see pluginPageView).
 		}
 	}
 	// The aside is too narrow for labels beside their controls.
@@ -102,7 +185,7 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 	placed := false
 	ui.Column(c).Key(ct.ID).Gap(20).Children(func() {
 		if title != "" {
-			display(c, pal, title, 22)
+			serifTitle(c, title, titleOpening)
 		}
 		if f.err != "" {
 			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radL).Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.16)).Children(func() {
@@ -111,6 +194,9 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 			})
 		}
 		for i, sec := range secs {
+			if sec.Place == "menu" {
+				continue
+			}
 			if sec.Place != "main" && sec.Place != "aside" {
 				s.flowSection(c, pal, plugin, ct.ID, f, sec, i, narrow)
 				continue
@@ -161,44 +247,124 @@ func (s *Shell) flowSection(c *ui.Context, pal *palette, plugin, id string, f *s
 	case "lanes":
 		s.lanesView(c, pal, plugin, id, f, sec, key)
 	case "timeline", "list":
-		entriesView(c, pal, sec, key)
+		s.entriesView(c, pal, plugin, id, f, sec, key, narrow)
 	case "diff":
 		s.diffView(c, pal, plugin, id, f, sec, key)
 	case "card":
 		s.sectionCard(c, pal, plugin, id, f, sec, key, true)
 	default:
+		if sec.Title != "" && len(sec.Fields) == 0 && len(sec.Chips) == 0 && len(sec.Entries) == 0 && len(sec.Lines) == 0 && len(sec.Lanes) == 0 && !sec.Collapsible {
+			// A section with only a title and a line heads the sections
+			// under it (文件差异 over the files): a heading, not a card.
+			ui.Column(c).Key(key).Gap(2).Padding(8, 2, 0).Children(func() {
+				ui.Text(c, sec.Title).FontSize(14).FontWeight(600)
+				if sec.Description != "" {
+					ui.Text(c, sec.Description).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
+				}
+			})
+			return
+		}
 		ui.Column(c).Key(key).Children(func() {
 			settingsGroup(c, pal, "", func() { s.sectionView(c, pal, plugin, id, f, sec, narrow) })
 		})
 	}
 }
 
-// buttons draws a section's buttons; each sends its id.
-func (s *Shell) buttons(c *ui.Context, plugin, id string, f *settingsForm, fields []settingsField) {
+// buttons draws a section's buttons; each sends its id. page says the
+// section may hold the page's one 主要; a card in a list may not.
+func (s *Shell) buttons(c *ui.Context, plugin, id string, f *settingsForm, fields []settingsField, sz btnSize, page bool) {
 	for _, fd := range fields {
 		if fd.Type != "button" || f.values[fd.ID] == nil {
 			continue
 		}
-		label := fd.Label
-		if label == "" {
-			label = fd.ID
-		}
-		if usableButton(c, styledLevel(fd.Style), label, !f.busy).Key(fd.ID).Clicked() && !f.busy {
-			s.submit(plugin, id, f, fd.ID)
-		}
+		s.schemaButton(c, plugin, id, f, fd, sz, page)
 	}
 }
 
-// heroView heads a page: its title large in the serif, chips and a few
-// lines under it, the section's selects and buttons on the right, and the
-// caption as a line of news in the section's tone.
+// schemaButton is one button of a plugin schema where it stands. A place has
+// one main action: the first button that asks for 主要 fills, and the rest
+// stand beside it as 次要. What removes reads 危险, and asks once more in
+// its own words before it acts. A row or a card (page false) holds no 主要.
+func (s *Shell) schemaButton(c *ui.Context, plugin, id string, f *settingsForm, fd settingsField, sz btnSize, page bool) {
+	label := fd.Label
+	if label == "" {
+		label = fd.ID
+	}
+	style := buttonStyle(fd.Style, label)
+	level := btnSecondary
+	switch style {
+	case "primary":
+		if page && !f.mainUsed {
+			level, f.mainUsed = btnPrimary, true
+		}
+	case "danger":
+		level = btnDanger
+		if f.confirm == fd.ID {
+			label = "确认" + label
+		}
+	}
+	if !pushButton(c, level, sz, label, !f.busy, tintNone).Key(fd.ID).Clicked() || f.busy {
+		return
+	}
+	if style == "danger" && f.confirm != fd.ID {
+		f.confirm = fd.ID
+		return
+	}
+	f.confirm = ""
+	s.submit(plugin, id, f, fd.ID)
+}
+
 func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
 	t := c.Theme()
-	ui.Column(c).Key(key).Gap(12).Padding(2, 2, 4).Children(func() {
-		ui.Row(c).Gap(20).Wrap().AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8).Children(func() {
+	board := plugin == cloisterPluginName && id == cloisterProjectsID
+	header := ui.Column(c).Key(key).Gap(12).Padding(2, 2, 4)
+	if board {
+		header.Gap(8)
+	}
+	header.Children(func() {
+		var project *settingsField
+		if board {
+			for i, fd := range sec.Fields {
+				if fd.Type == "select" && fd.ID == "project_id" && f.values[fd.ID] != nil {
+					project = &sec.Fields[i]
+					break
+				}
+			}
+		}
+		renderSelect := func(fd settingsField) {
+			v := f.values[fd.ID]
+			if ui.Select(c, &v.text, optionLabels(fd.Options)).Label(fd.Label).Disabled(f.busy).Width(220).Changed() {
+				f.dirty, f.status = true, ""
+				if fd.Action != "" && !f.busy {
+					s.submit(plugin, id, f, fd.Action)
+				}
+			}
+		}
+		row := ui.Row(c).Gap(20).Wrap().AlignItems(ui.Start)
+		if board {
+			row.Gap(8).AlignItems(ui.Center)
+		}
+		row.Children(func() {
+			lead := ui.Column(c).Grow(1).Basis(360).MinWidth(0).Gap(8)
+			if board {
+				lead.Basis(220)
+			}
+			lead.Children(func() {
+				if project != nil {
+					ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+						renderSelect(*project)
+						chips(c, pal, sec.Chips)
+					})
+					return
+				}
+				if board {
+					if sec.Title != "" {
+						heading(c, sec.Title, headingDetail).LineHeight(1.3).Selectable()
+					}
+					return
+				}
 				if sec.Title != "" {
-					display(c, pal, sec.Title, 30).LineHeight(1.25).Selectable()
+					heading(c, sec.Title, headingDetail).LineHeight(1.3).Selectable()
 				}
 				if len(sec.Chips) > 0 {
 					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() { chips(c, pal, sec.Chips) })
@@ -206,23 +372,43 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 				if sec.Description != "" {
 					ui.Text(c, sec.Description).FontSize(13.5).LineHeight(1.6).TextColor(t.TextMuted).MaxWidth(680).Selectable()
 				}
+
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Shrink(0).Padding(4, 0, 0).Children(func() {
+			actions := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap()
+			if board {
+				actions.Shrink(1).MinWidth(0)
+			} else {
+				actions.Shrink(0).Padding(4, 0, 0)
+			}
+			actions.Children(func() {
 				for _, fd := range sec.Fields {
-					v := f.values[fd.ID]
-					if fd.Type != "select" || v == nil {
-						continue
-					}
-					if ui.Select(c, &v.text, optionLabels(fd.Options)).Label(fd.Label).Disabled(f.busy).Width(220).Changed() {
-						f.dirty, f.status = true, ""
-						if fd.Action != "" && !f.busy {
-							s.submit(plugin, id, f, fd.Action)
-						}
+					if fd.Type == "select" && f.values[fd.ID] != nil && (project == nil || fd.ID != project.ID) {
+						renderSelect(fd)
 					}
 				}
-				s.buttons(c, plugin, id, f, sec.Fields)
+				s.buttons(c, plugin, id, f, sec.Fields, btnM, true)
 			})
 		})
+		if project != nil {
+			if sec.Description != "" {
+				ui.Row(c).Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
+					summary, people, _ := strings.Cut(sec.Description, "\n")
+					ui.Text(c, summary).FontSize(13).FontWeight(500).MinWidth(0).Selectable()
+					if people != "" {
+						ui.Text(c, people).FontSize(12.5).TextColor(t.TextMuted).MinWidth(0).Selectable()
+					}
+				})
+			}
+		} else if board && (len(sec.Chips) > 0 || sec.Description != "") {
+			// The tags on one line, what the item is about under them from
+			// the same left edge: beside the tags it hung in mid-air.
+			if len(sec.Chips) > 0 {
+				ui.Row(c).Gap(4).Wrap().MinWidth(0).Children(func() { chips(c, pal, sec.Chips) })
+			}
+			if sec.Description != "" {
+				ui.Text(c, sec.Description).MaxWidth(680).MinWidth(0).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+			}
+		}
 		if sec.Caption != "" {
 			col := toneColor(c, pal, sec.Tone)
 			ui.Row(c).Padding(4, 12, 4, 8).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Start).Radius(14).Background(col.Alpha(0.1)).Children(func() {
@@ -233,9 +419,19 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 	})
 }
 
-// lanesView is a board: a lane per column, its head tinted in its tone
-// under an arch, its items as slips of paper that open when clicked.
-// Lanes wrap onto a second row on a narrow sheet.
+// markedTone reports whether a card's tone is one the user has to notice:
+// a card stuck, or waiting to be reviewed, keeps its color where the rest of
+// the board is paper.
+func markedTone(tone string) bool {
+	return tone == "danger" || tone == "waiting"
+}
+
+// lanesView is a board: a lane per column, a dot of its tone in its head,
+// its items as slips of paper that open when clicked. The lanes themselves
+// are the page's own ground: a wash of color under every column makes the
+// board read as four colors first and four columns second, so the color
+// stays in the dot and in the cards that need it. Lanes wrap onto a second
+// row on a narrow sheet.
 func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int) {
 	t := c.Theme()
 	ui.Column(c).Key(key).Gap(8).Children(func() {
@@ -245,19 +441,70 @@ func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *set
 				ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			})
 		}
-		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Stretch).Children(func() {
+		if plugin == cloisterPluginName && id == cloisterProjectsID && len(sec.Lanes) > 1 {
+			active := 0
+			for _, ln := range sec.Lanes {
+				if !ln.emptyLane() {
+					active++
+				}
+			}
+			if active <= 2 {
+				s.sparseBoard(c, pal, plugin, id, f, sec.Lanes)
+				return
+			}
+		}
+		// Each lane is as tall as its cards: an empty lane is not a gray
+		// column the height of the fullest one.
+		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Start).Children(func() {
 			for li, ln := range sec.Lanes {
-				s.laneView(c, pal, plugin, id, f, ln, li)
+				s.laneView(c, pal, plugin, id, f, ln, li, false)
 			}
 		})
 	})
 }
 
-func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, ln lane, key int) {
+func (ln lane) emptyLane() bool {
+	return len(ln.Items) == 0 && (ln.Count == nil || *ln.Count == 0)
+}
+
+// Preserve workflow order while folding adjacent empty stages into one row.
+func (s *Shell) sparseBoard(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, lanes []lane) {
+	for i := 0; i < len(lanes); {
+		if !lanes[i].emptyLane() {
+			s.laneView(c, pal, plugin, id, f, lanes[i], i, true)
+			i++
+			continue
+		}
+		start := i
+		for i < len(lanes) && lanes[i].emptyLane() {
+			i++
+		}
+		ui.Row(c).Key(start).Gap(16).Wrap().Padding(12, 16).Radius(radL).Border(1, pal.hairline).AlignItems(ui.Center).Children(func() {
+			for _, ln := range lanes[start:i] {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					dot(c, toneColor(c, pal, ln.Tone))
+					ui.Text(c, ln.Title).FontSize(12.5).TextColor(c.Theme().TextMuted)
+					ui.Text(c, "0").FontSize(12).TextColor(pal.subtle)
+				})
+			}
+		})
+	}
+}
+
+func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, ln lane, key int, horizontal bool) {
 	t := c.Theme()
 	col := toneColor(c, pal, ln.Tone)
-	ui.Column(c).Key(key).Grow(1).Basis(168).MinWidth(0).Gap(8).Padding(12, 8, 8).Radius(14, 14, 12, 12).
-		Background(col.Alpha(0.06)).Border(1, col.Alpha(0.14)).Children(func() {
+	board := plugin == cloisterPluginName && id == cloisterProjectsID
+	laneBox := ui.Column(c).Key(key).MinWidth(0).Gap(8).Padding(12, 8, 8)
+	if !horizontal {
+		laneBox.Grow(1).Basis(168)
+	}
+	if board {
+		laneBox.Radius(radL).Background(pal.subtle.Alpha(0.045))
+	} else {
+		laneBox.Radius(14, 14, 12, 12).Background(pal.code).Border(1, pal.hairline)
+	}
+	laneBox.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 4, 4).Children(func() {
 			dot(c, col)
 			ui.Text(c, ln.Title).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
@@ -265,20 +512,43 @@ func (s *Shell) laneView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			if ln.Count != nil {
 				count = *ln.Count
 			}
-			ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			badge := ui.Text(c, fmt.Sprint(count)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+			if board {
+				// The dot says the lane's state; the count is a neutral number.
+				badge.Background(pal.subtle.Alpha(0.1)).Padding(2, 8).Radius(radL)
+			}
 		})
 		if len(ln.Items) == 0 {
 			ui.Text(c, ln.Empty).FontSize(12).TextColor(pal.subtle).TextAlign(ui.Center).Padding(16, 8)
 		}
-		for i, it := range ln.Items {
-			s.laneItemView(c, pal, plugin, id, f, it, i, col)
+		items := func() {
+			for i, it := range ln.Items {
+				s.laneItemView(c, pal, plugin, id, f, it, i, col, horizontal)
+			}
+		}
+		if horizontal {
+			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Stretch).Children(items)
+		} else {
+			items()
 		}
 	})
 }
 
-func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, it laneItem, key int, laneCol ui.Color) {
+func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, it laneItem, key int, laneCol ui.Color, horizontal bool) {
 	t := c.Theme()
 	card := cardBox(c, pal, cardClick).Key(key).Gap(8).Padding(8, 12)
+	if plugin == cloisterPluginName && id == cloisterProjectsID {
+		card.Radius(radL).Padding(12).Gap(8)
+		if horizontal {
+			card.Grow(1).Basis(240).MinWidth(0)
+		}
+	}
+	// A card the user has to act on keeps its tone on its edge; its tag and
+	// its reason say the rest. Its ground stays paper, as every card on the
+	// page is, so one card in trouble does not outweigh the lane.
+	if markedTone(it.Tone) {
+		card.Border(1, laneCol.Alpha(0.4))
+	}
 	if it.ID != "" {
 		card.Cursor(ui.CursorPointer).Focusable().Label(it.Title)
 		if card.Hovered() || card.FocusVisible() {
@@ -297,7 +567,13 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 			}
 			ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.4).TextColor(toneColor(c, pal, tone).Mix(t.Text, 0.2)).MaxLines(2).Ellipsis("…")
 		}
-		if it.Person == "" && it.Caption == "" {
+		caption := it.Caption
+		if strings.Contains(caption, "/") {
+			// A repository path can consume the entire lane. Keep the owner visible.
+			ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+			caption = ""
+		}
+		if it.Person == "" && caption == "" {
 			return
 		}
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -306,8 +582,8 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 				ui.Text(c, it.Person).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 			}
 			ui.Spacer(c)
-			if it.Caption != "" {
-				ui.Text(c, it.Caption).FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(0)
+			if caption != "" {
+				ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			}
 		})
 	})
@@ -318,13 +594,13 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 
 // entriesView is a list (people, files) or a timeline: entries on a rail,
 // each with a dot in its tone.
-func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
+func (s *Shell) entriesView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, sec settingsSection, key int, narrow bool) {
 	t := c.Theme()
 	timeline := sec.Display == "timeline"
 	cardBox(c, pal, cardPlain).Key(key).Padding(4, 0).Children(func() {
 		if sec.Title != "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 16, 4).Children(func() {
-				ui.Text(c, sec.Title).FontSize(14).FontWeight(600)
+				heading(c, sec.Title, headingCard)
 				ui.Text(c, sec.Caption).FontSize(12).TextColor(pal.subtle)
 			})
 		}
@@ -375,6 +651,41 @@ func entriesView(c *ui.Context, pal *palette, sec settingsSection, key int) {
 				})
 			}
 		})
+		// What the section adds under its history: the comment box a page
+		// keeps at the foot of its timeline.
+		if len(sec.Fields) > 0 {
+			ui.Column(c).Padding(8, 12, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+				s.sectionView(c, pal, plugin, id, f, settingsSection{Fields: sec.Fields}, narrow)
+			})
+		}
+	})
+}
+
+// fileButtons is one changed file's actions: the first in the open (预览),
+// the rest under ⋯ (并排、交付前、交付后、下载). A row of four buttons on
+// every file is a wall of words.
+func (s *Shell) fileButtons(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, fields []settingsField) {
+	var buttons []settingsField
+	for _, fd := range fields {
+		if fd.Type == "button" && f.values[fd.ID] != nil {
+			buttons = append(buttons, fd)
+		}
+	}
+	if len(buttons) == 0 {
+		return
+	}
+	s.schemaButton(c, plugin, id, f, buttons[0], btnS, false)
+	if len(buttons) == 1 {
+		// Keep the ⋯ slot, so 预览 stands in one column row under row.
+		ui.Box(c).Size(30, 30).Shrink(0)
+		return
+	}
+	iconButton(c, pal, icMore, "这个文件的其它操作", false).PopoverMenuButton(func(mn *ui.Menu) {
+		for _, fd := range buttons[1:] {
+			if mn.Item(fd.Label).Chosen() {
+				s.submit(plugin, id, f, fd.ID)
+			}
+		}
 	})
 }
 
@@ -388,7 +699,7 @@ func (s *Shell) diffView(c *ui.Context, pal *palette, plugin, id string, f *sett
 			ui.Text(c, sec.Title).Font(pal.mono).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			chips(c, pal, sec.Chips)
 			ui.Spacer(c)
-			s.buttons(c, plugin, id, f, sec.Fields)
+			s.fileButtons(c, pal, plugin, id, f, sec.Fields)
 		})
 		if sec.Description != "" {
 			ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Padding(0, 12, 8)

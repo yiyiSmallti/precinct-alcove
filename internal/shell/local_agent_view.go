@@ -30,16 +30,13 @@ type localAgentSession struct {
 func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 	t := c.Theme()
 	remoteBlocked := s.isRemote() && !s.showsHost()
-	topBar(c, pal, func() {
-		s.botFace(c, ct, 22)
-		ui.Text(c, ct.Name).FontSize(14).Bold().SingleLine().Shrink(1).MinWidth(0)
-		ui.Spacer(c)
+	pageHeader(c, pal, head{mark: func() { s.botFace(c, ct, headFace) }, title: ct.Name, status: func() {
 		if remoteBlocked {
 			status(c, pal, markRest, "仅本机可用")
 		} else {
 			status(c, pal, markDone, "本机 CLI")
 		}
-	})
+	}})
 
 	var dirs []workspace.Workspace
 	for _, w := range s.workspaces {
@@ -52,13 +49,13 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(640).MaxWidthPercent(100).Gap(20).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(20).Children(func() {
 				// Header
 				ui.Column(c).Key("local-agent-intro").Padding(12, 0, 4).Gap(8).Children(func() {
 					s.botFace(c, ct, 44)
-					ui.Text(c, ct.Name).FontSize(22).FontWeight(650).Padding(4, 0, 0)
+					openingTitle(c, ct.Name)
 					if ct.Signature != "" {
-						ui.Text(c, ct.Signature).FontSize(14).TextColor(t.TextMuted).LineHeight(1.5)
+						openingBody(c, ct.Signature)
 					}
 					ui.Text(c, fmt.Sprintf("选择工作目录，后台启动本机 %s CLI 并直接渲染到 Alcove 页面中。", ct.ID)).
 						FontSize(13).TextColor(pal.subtle).LineHeight(1.5)
@@ -131,7 +128,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 func (s *Shell) localAgentDirRow(c *ui.Context, pal *palette, program string, w workspace.Workspace, disabled bool) {
 	t := c.Theme()
 	row := ui.Row(c).Key("dir:"+w.ID).Padding(12, 16).Gap(12).AlignItems(ui.Center).
-		Focusable().Label("在 " + w.Name + " 中启动")
+		Focusable().Label("在 " + s.wsName(w) + " 中启动")
 	if !disabled && !s.bots.localLaunching {
 		row.Cursor(ui.CursorPointer)
 		if row.Hovered() {
@@ -139,9 +136,9 @@ func (s *Shell) localAgentDirRow(c *ui.Context, pal *palette, program string, w 
 		}
 	}
 	row.Children(func() {
-		ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
+		ui.Icon(c, s.wsIcon(w)).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, w.Name).FontSize(13.5).FontWeight(550).SingleLine().Ellipsis("…")
+			ui.Text(c, s.wsName(w)).FontSize(13.5).FontWeight(550).SingleLine().Ellipsis("…")
 			ui.Text(c, shortDir(w.Dir)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
 		ui.Text(c, "启动").FontSize(12).FontWeight(550).TextColor(t.Accent).Shrink(0)
@@ -162,7 +159,7 @@ func (s *Shell) localAgentSessionRow(c *ui.Context, pal *palette, sess localAgen
 		stateMark(c, pal, sess.mark)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, taskTitle(sess.tk)).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…")
-			ui.Text(c, sess.v.ws.Name).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			ui.Text(c, s.wsName(sess.v.ws)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
 		ui.Text(c, sess.word).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 	})
@@ -189,9 +186,9 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 				m, word = s.termStatus(v, tk)
 				running = tk.term.term != nil || tk.term.launching
 			} else if tk.meta.Terminal.Exited {
-				m, word = markRest, "已退出"
+				m, word = markStop, "已退出"
 			} else {
-				m, word = markRun, "运行中"
+				m, word = markRun, wordTermRun
 				running = true
 			}
 			out = append(out, localAgentSession{v: v, tk: tk, running: running, mark: m, word: word})

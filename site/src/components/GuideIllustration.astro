@@ -1,0 +1,38 @@
+---
+// 连廊与远山。使用当前主题的纸色和石青色。
+---
+<svg viewBox="0 0 280 230" fill="none" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="currentColor" stop-opacity=".14" />
+      <stop offset="1" stop-color="currentColor" stop-opacity="0" />
+    </linearGradient>
+    <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 4 4 0" stroke="currentColor" opacity=".24" stroke-width=".8"/>
+    </pattern>
+  </defs>
+  <path d="M46 200V107a92 92 0 0 1 184 0v93" fill="url(#sky)"/>
+  <circle cx="167" cy="65" r="21" fill="#E69A54"/>
+  <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+    <path opacity=".45" d="M23 146q41-48 80-21t78-6q36-39 77 1M65 84h71m-53-6h34m65 9h69m-36-6h19"/>
+    <path d="M19 166q37-52 75-23t78-7q45-42 86 7v51H19Z" fill="currentColor" fill-opacity=".08" stroke-opacity=".45"/>
+    <path d="M8 200h264m-233 7h95m20 0h76m-128 7h64" opacity=".6"/>
+    <path d="M43 200V99l46-34 36 18v117Z" class="paper"/>
+    <path d="M89 65v135h36V83Z" fill="url(#hatch)"/>
+    <path d="M43 99l46-17 36 13M50 200v-78a15 21 0 0 1 30 0v78" />
+    <path d="M57 200v-74q0-22 13-24-20-2-20 25v73" fill="currentColor"/>
+    <path d="M65 200v-8h12v-8h12v-8h12v-8h12v-8h12v-8h12v48Z" class="paper"/>
+    <path class="paper" d="M111 200V111h131v89h-11v-40a23 23 0 0 0-46 0v40h-17v-40a23 23 0 0 0-46 0v40Z"/>
+    <path d="M111 120h131m-131 5h131m-118-14v9m16-9v9m16-9v9m16-9v9m16-9v9m16-9v9m16-9v9m16-9v9"/>
+    { [122,185].map(x => (
+      <path transform={'translate('+x+' 0)'} d="M0 200v-40a23 23 0 0 1 30-22q-21 4-21 25v37Z" fill="currentColor" />
+    )) }
+    <path d="M242 111l11 6v83h-11Z" fill="url(#hatch)"/>
+    <path d="M29 200v-33m0 20q-16-7 0-40 16 33 0 40M258 200v-23m0 14q-11-6 0-26 11 20 0 26" fill="currentColor"/>
+    <path d="M80 46q6-2 10 4 3-7 10-7m8-10q5-1 8 3 1-5 7-6"/>
+  </g>
+</svg>
+<style>
+  svg { width: 100%; display: block; color: var(--pc-accent); }
+  .paper { fill: var(--pc-paper); }
+</style>

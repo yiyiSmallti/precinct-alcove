@@ -15,6 +15,14 @@ final class Navigator {
     var chat: [Route] = []
     var contacts: [Route] = []
     var inbox: [Route] = []
+    var inboxFilter: InboxTab.Filter = .waiting
+
+    func showWaiting() {
+        inbox = []
+        inboxFilter = .waiting
+        tab = .inbox
+    }
+
     /// Where 消息's own composer sends: Index, in the default folder, unless
     /// changed behind its options button.
     var target = NewTarget()
@@ -95,6 +103,7 @@ final class Navigator {
         chat = []
         contacts = []
         inbox = []
+        inboxFilter = .waiting
         target = NewTarget()
         answering = nil
     }

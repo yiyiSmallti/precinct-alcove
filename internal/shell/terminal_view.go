@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -24,16 +24,16 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 		return markRun, "启动中"
 	case ts.term == nil && tk.meta.Terminal.Exited:
 		if tk.meta.Terminal.ExitCode > 0 {
-			return markRest, fmt.Sprintf("已退出（%d）", tk.meta.Terminal.ExitCode)
+			return markStop, fmt.Sprintf("已退出（%d）", tk.meta.Terminal.ExitCode)
 		}
-		return markRest, "已退出"
+		return markStop, "已退出"
 	case ts.term == nil:
 		return markRest, "未启动"
 	case v.waiting(tk):
 		st := v.waitingStatus(tk)
 		return st.mark, st.word
 	case tk.session.Running():
-		return markRun, wordRunning
+		return markRun, wordTermRun
 	}
 	return markDone, "空闲"
 }
@@ -42,44 +42,31 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 // view switch, and the conversation or the terminal under it, beside the
 // side panel of files and changes.
 func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	t := c.Theme()
 	ts := tk.term
 	meta := tk.meta.Terminal
 	view := termView(tk)
+	overview := view != viewTerminal && !ts.missing
 	m, word := s.termStatus(v, tk)
-	titleBar(c, pal, func() {
-		if meta.Program != termsess.Shell {
-			agentMark(c, meta.Program, 20)
-		} else {
-			ui.Icon(c, icTerminal).Size(16, 16).TextColor(t.TextMuted)
-		}
-		ui.Text(c, taskTitle(tk)).FontSize(17).Bold().Font(pal.display).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	mark := func() { headIcon(c, icTerminal) }
+	if meta.Program != termsess.Shell {
+		mark = func() { agentMark(c, meta.Program, headFace) }
+	}
+	parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}
+	if !tk.meta.CreatedAt.IsZero() {
+		parts = append(parts, when(tk.meta.CreatedAt)+" 开始")
+	}
+	pageHeader(c, pal, head{mark: mark, title: taskTitle(tk), tip: taskTitle(tk) + " · " + strings.Join(parts, " · "), status: func() {
 		statusTag(c, pal, m, word)
-	}, func() {
-		parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}
-		if !tk.meta.CreatedAt.IsZero() {
-			parts = append(parts, when(tk.meta.CreatedAt)+" 开始")
+		if s.sheetW(c) >= 1100 {
+			headMeta(c, pal, strings.Join(parts, " · "))
 		}
-		dot := threadColor(c, pal)
-		for i, p := range parts {
-			if i > 0 {
-				// design-value: 圆点: 半径是边长的一半
-				ui.Box(c).Size(3, 3).Radius(1.5).Background(dot).Shrink(0)
-			}
-			txt := ui.Text(c, p).FontSize(12).TextColor(pal.subtle).SingleLine()
-			if i == 0 {
-				txt.Ellipsis("…").Shrink(1).MinWidth(0)
-			} else {
-				txt.Shrink(0)
-			}
-		}
-		if tk.meta.Worktree != nil {
+		if !overview && s.sheetW(c) >= 1100 && tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
-		if n := s.prLink(v, tk); n > 0 {
-			tag(c, pal, fmt.Sprintf("PR #%d", n))
+		if n := s.prLink(v, tk); !overview && n > 0 && s.sheetW(c) >= 1100 {
+			tag(c, pal, fmt.Sprintf("分支 PR #%d", n))
 		}
-	}, func() {
+	}, actions: func() {
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {
 			termViewSwitch(c, pal, view == viewTerminal, func(toTerminal bool) {
 				if toTerminal {
@@ -103,7 +90,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 		switch {
 		case ts.term != nil:
-			if button(c, btnSecondary, "结束").Clicked() {
+			if button(c, btnSecondary, "结束终端").Label("结束终端").Tooltip("结束整个终端会话").Clicked() {
 				s.hangUp(v, tk)
 			}
 		case meta.Exited && !ts.launching && tk.meta.HandedTo != "":
@@ -121,6 +108,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
 			}
 		}
+		if overview {
+			s.overviewButton(c, pal, v, tk, changes{})
+		}
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多", false)
 		more.PopoverMenuButton(func(mn *ui.Menu) {
@@ -132,7 +122,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.removeTask(v, tk)
 			}
 		})
-	})
+	}})
 	s.sideColumn(c, pal, v, tk, func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			switch {
@@ -141,7 +131,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case view == viewTerminal:
 				s.terminalPane(c, pal, v, tk)
 			default:
-				s.termConversation(c, pal, v, tk)
+				s.overviewLayout(c, pal, v, tk, changes{}, func() { s.termConversation(c, pal, v, tk) })
 			}
 		})
 	})
@@ -268,7 +258,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 // noteBar is a one-line notice over the conversation, with a button.
 func noteBar(c *ui.Context, pal *palette, ic *ui.SVG, text, action string, click func()) {
 	t := c.Theme()
-	ui.Row(c).Key("note:"+text).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radL).Background(pal.waiting.Alpha(0.1)).Border(1, pal.waiting.Alpha(0.35)).Children(func() {
+	ui.Row(c).Key("note:"+text).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radL).Background(pal.waitFill).Border(1, pal.waitEdge).Children(func() {
 		ui.Icon(c, ic).Size(15, 15).TextColor(pal.waiting.Mix(t.Text, 0.25)).Shrink(0)
 		ui.Text(c, text).FontSize(13).LineHeight(1.45).Grow(1).MinWidth(0)
 		if action != "" && button(c, btnPrimary, action).Clicked() && click != nil {
@@ -290,8 +280,8 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	scrollFading(c, pal, &tk.scroll, func() {
 		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(720).MaxWidthPercent(100).Gap(16).Children(func() {
-				if len(tk.session.Entries) == 0 {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
+				if len(displayEntries(tk)) == 0 {
 					msg := fmt.Sprintf("这是你自己的 %s，在「%s」里运行。在下面输入，就像在终端里打字一样。", termsess.Title(meta.Program), v.ws.Name)
 					switch {
 					case ts.launching:
@@ -299,9 +289,13 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					case ts.term == nil && meta.Exited:
 						msg = "这个会话没有可显示的对话记录。"
 					}
-					ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
+					if ts.term != nil && !ts.launching {
+						terminalFallback(c, pal, tk)
+					} else {
+						ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
+					}
 				}
-				s.entries(c, pal, v, tk, changesIn(tk.session.Entries))
+				s.entries(c, pal, v, tk, changesIn(displayEntries(tk)))
 				if tk.session.Running() && !s.termAsking(v, tk) {
 					s.replyingLine(c, pal, tk)
 				}
@@ -311,8 +305,9 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			})
 		})
 	})
+	jumpToLatest(c, tk)
 	ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
+		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 			if ts.needsTerminal {
 				why := "需要在终端里操作"
 				if ts.why != "" {
@@ -321,10 +316,10 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 				noteBar(c, pal, icTerminal, why, "去终端", func() { s.setTermView(v, tk, viewTerminal) })
 			}
 			for _, a := range as {
-				s.approvalCard(c, pal, v, a)
+				s.approvalCard(c, pal, v, a, nil)
 			}
 			for _, q := range qs {
-				s.questionCard(c, pal, v, q)
+				s.questionCard(c, pal, v, q, nil)
 			}
 			s.handedNotes(c, pal, v, tk)
 			linked := s.linkedTask(v, tk)
@@ -355,14 +350,15 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			// Until the program is ready a message could go to a login or
 			// trust dialog, or nowhere.
 			paused := ts.term == nil || ts.needsTerminal || !ts.sessionStarted
-			placeholder := "发给 " + termsess.Title(meta.Program) + "…"
+			placeholder := "输入到 " + termsess.Title(meta.Program) + " 终端…"
 			switch {
 			case ts.needsTerminal:
 				placeholder = "程序在终端里等你操作，处理完再发"
 			case ts.term != nil && !ts.sessionStarted:
 				placeholder = termsess.Title(meta.Program) + " 正在启动，准备好就能发"
 			}
-			messageBoxState(c, pal, &tk.input, "task:"+tk.meta.ID, placeholder, 1, false, func(text string) {
+			files := s.imageFiles(func() int { return len(ts.attach) }, 0, func(path string, _ int64) { s.attachImage(tk, path) })
+			messageBox(c, pal, &tk.input, "task:"+tk.meta.ID, placeholder, 1, false, func(text string) {
 				s.terminalSend(v, tk, text)
 			}, onStop, func(composerFit) {
 				// A terminal session's own words: its ＋ adds a picture, and
@@ -378,7 +374,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle).Shrink(0)
 					ui.Text(c, termsess.Title(meta.Program)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 				})
-			}, nil, paused)
+			}, nil, paused, files)
 		})
 	})
 }
@@ -413,7 +409,7 @@ func (s *Shell) installCard(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Padding(32).Children(func() {
 		cardBox(c, pal, cardPlain).Width(560).MaxWidthPercent(100).Children(func() {
 			ui.Column(c).Padding(16, 20).Gap(12).Children(func() {
-				ui.Text(c, "没有找到 "+termsess.Title(program)).FontSize(16).Bold()
+				heading(c, "没有找到 "+termsess.Title(program), headingCard)
 				ui.Text(c, fmt.Sprintf("在你的登录 shell 的 PATH 里没有找到 `%s` 命令。装好以后，Alcove 用的就是你在系统终端里用的那一个。", program)).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
 				if cmd != "" {
 					ui.Text(c, "官方安装命令：").FontSize(12).FontWeight(600).TextColor(pal.subtle)
@@ -471,7 +467,7 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 						ts.hist = nil
 						s.launchTerminal(v, tk, false, false, "")
 					} else {
-						ts.err = fmt.Sprintf("安装命令没有成功（退出码 %d），可以在终端视图里看输出。", code)
+						ts.err = fmt.Sprintf("安装命令没有成功（代码 %d），可以在终端视图里看输出。", code)
 					}
 				})
 			})
@@ -550,10 +546,9 @@ func (s *Shell) terminalChanges(c *ui.Context, pal *palette, v *wsView, tk *task
 // terminalApprovalCard is a terminal session's permission request, in the
 // shape every approval has: what it is about in one sentence, why, the
 // command or the change itself, and 允许 or 拒绝.
-func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *approval) {
+func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
 	t := c.Theme()
 	ta := a.term
-	ink := pal.waiting
 	args := string(ta.input)
 	var m map[string]any
 	json.Unmarshal(ta.input, &m)
@@ -564,12 +559,9 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		rawArgs = prettyArgs(args)
 	}
 	long := oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != ""
-	slip(c, pal, "ask:"+a.req.RequestID).Children(func() {
+	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(ta.tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-				ui.Text(c, approvalTitle(ta.tool, a.req.Reason)).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				ui.Spacer(c)
+			approvalHead(c, pal, ta.tool, approvalTitle(ta.tool, a.req.Reason), func() {
 				ui.Text(c, termsess.Title(ta.tk.meta.Terminal.Program)+" 在终端里请求").FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
 			})
 			if a.req.Reason != "" {
@@ -616,53 +608,31 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		} else {
 			details()
 		}
-		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if button(c, btnPrimary, "允许").Tooltip(s.keyTip(a, "允许")).Clicked() {
-				s.chooseApproval(a, "允许")
-				answer(a, alrt.AllowedOnce)
-			}
-			if button(c, btnSecondary, "拒绝").Clicked() {
-				s.chooseApproval(a, "拒绝")
-				answer(a, alrt.Rejected)
-			}
-			ui.Spacer(c)
-			s.slipKeyHint(c, pal, a, "允许")
+		s.approvalButtons(c, pal, a, func(choice string) { s.chooseApproval(a, choice) }, func() {
 			if button(c, btnSecondary, "在终端里回答").Clicked() {
 				answer(a, answerInTerminal)
 			}
 		})
-	})
-}
-
-// newSessionMenu is the 「新会话 ▸」 submenu of a workspace (ADR 0014
-// 「入口」): Claude Code, Codex or a terminal, each in its own worktree
-// where the workspace can grow one.
-func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
-	m.Submenu("新会话", func(sm *ui.Menu) {
-		programs := []string{}
-		for _, a := range s.sessionAgents() {
-			programs = append(programs, a.ID)
-		}
-		for _, p := range append(programs, termsess.Shell) {
-			if sm.Item(termsess.Title(p)).Chosen() {
-				s.newTerminal(v, p, s.newTaskWorktree(v), "")
-			}
+		if foot != nil {
+			foot(c, pal)
 		}
 	})
 }
 
-// workspacePlus is the 「+」 on a workspace's row in the sidebar.
-func (s *Shell) workspacePlus(c *ui.Context, pal *palette, v *wsView) {
-	b := smallIconButton(c, pal, icPlus, "新建")
-	b.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("新任务").Chosen() {
-			s.newTask(v.ws.ID)
-		}
-		// Terminal sessions start on this device, or on this computer's
-		// resident host the window shows; another device's workspace gets
-		// none from here.
-		if !s.isRemote() || s.showsHost() {
-			s.newSessionMenu(m, v)
-		}
-	})
+// The 新建 chevron's popover lists the terminal sessions itself (看板's
+// newEntryButton): Claude Code, Codex or a terminal, each in its own worktree
+// where the workspace can grow one. The section is named for where the work
+// opens, a terminal: a unit of work is a 任务, and 会话 is only the CLI's
+// own session, which each item names.
+//
+// Each item ends in 会话: a bot of the same name can sit in 交给 above it,
+// and two rows reading "Claude Code" leave the user guessing which one
+// starts a session.
+//
+// sessionItem is a program's name in 新终端: "Claude Code 会话", "终端会话".
+func sessionItem(program string) string {
+	if program == termsess.Shell {
+		return "终端会话"
+	}
+	return termsess.Title(program) + " 会话"
 }

@@ -88,11 +88,13 @@ type Conversation struct {
 	// version reads or knowingly skips.
 	Lines, Typed, Known int
 
-	tools        map[string]*events.Entry // by call id
-	toolOutcomes map[string]string        // structured non-execution outcomes by call id
-	agent        *events.Entry            // claude's subagent call whose sidechain lines come
-	agyPending   []*events.Entry          // agy tool calls awaiting their GENERIC result steps
-	n            int
+	codexMessages map[string]*events.Entry
+	codexExec     map[string]bool          // wrapper call IDs, never the source of command details
+	tools         map[string]*events.Entry // by call id
+	toolOutcomes  map[string]string        // structured non-execution outcomes by call id
+	children      map[string]*Conversation // Claude sidechains keyed by parent tool use
+	agyPending    []*events.Entry          // agy tool calls awaiting their GENERIC result steps
+	n             int
 }
 
 // NewConversation returns an empty conversation of program's transcript.
@@ -191,6 +193,8 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 		SessionID        string `json:"sessionId"`
 		ToolDenialKind   string `json:"toolDenialKind"`
 		IsSidechain      bool   `json:"isSidechain"`
+		ParentTool       string `json:"parentToolUseID"`
+		ParentID         string `json:"parent_tool_use_id"`
 		IsMeta           bool   `json:"isMeta"`
 		IsCompactSummary bool   `json:"isCompactSummary"`
 		CustomTitle      string `json:"customTitle"`
@@ -233,7 +237,11 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 		blocks = []claudeBlock{{Type: "text", Text: text}}
 	}
 	if l.IsSidechain {
-		return c.sidechain(blocks)
+		id := l.ParentTool
+		if id == "" {
+			id = l.ParentID
+		}
+		return c.sidechain(id, typ, blocks, l.IsMeta)
 	}
 	if l.IsCompactSummary {
 		c.add(&events.Entry{Kind: events.Compaction, Text: textOfClaude(blocks), Done: true})
@@ -273,9 +281,7 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 						if b.IsError {
 							t.AgentStatus = "error"
 						}
-						if c.agent == t {
-							c.agent = nil
-						}
+						delete(c.children, t.Agent)
 					}
 					changed = true
 				}
@@ -309,7 +315,10 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 			}
 			if b.Name == "Task" || b.Name == "Agent" {
 				t.Agent, t.AgentStatus = b.ID, "running"
-				c.agent = t
+				if c.children == nil {
+					c.children = map[string]*Conversation{}
+				}
+				c.children[b.ID] = NewConversation(c.Program)
 			}
 			changed = true
 		}
@@ -336,28 +345,56 @@ func (c *Conversation) interrupted() bool {
 		if t.Agent != "" && t.AgentStatus == "running" {
 			t.AgentStatus = "stopped"
 		}
-		if c.agent == t {
-			c.agent = nil
-		}
+		delete(c.children, t.Agent)
 		open = true
 	}
 	return open
 }
 
-// sidechain counts a subagent's own steps toward the call that started it.
-func (c *Conversation) sidechain(blocks []claudeBlock) bool {
-	a := c.agent
-	if a == nil {
+// sidechain keeps tool IDs local to their child. Without a parent ID,
+// associate a line only when there is a single possible owner.
+func (c *Conversation) sidechain(id, typ string, blocks []claudeBlock, meta bool) bool {
+	if id == "" && len(c.children) == 1 {
+		for key := range c.children {
+			id = key
+		}
+	}
+	child, a := c.children[id], c.tools[id]
+	if child == nil || a == nil {
 		return false
 	}
 	changed := false
 	for _, b := range blocks {
-		if b.Type == "tool_use" {
+		switch b.Type {
+		case "text":
+			kind := events.Assistant
+			text := b.Text
+			if typ == "user" {
+				kind, text = events.User, userText(text, meta)
+			}
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			child.add(&events.Entry{Kind: kind, Text: text})
+		case "tool_use":
+			if b.ID != "" && child.tools[b.ID] != nil {
+				continue
+			}
+			child.tools[b.ID] = child.add(&events.Entry{Kind: events.Tool, CallID: b.ID, ToolName: b.Name, Args: string(b.Input)})
 			a.AgentSteps++
 			a.AgentTool, a.AgentArgs = b.Name, string(b.Input)
-			changed = true
+		case "tool_result":
+			t := child.tools[b.ToolUseID]
+			if t == nil {
+				continue
+			}
+			t.Result, t.IsError, t.Done = claudeResult(b.Content), b.IsError, true
+		default:
+			continue
 		}
+		changed = true
 	}
+	a.AgentEntries = child.Entries
 	return changed
 }
 
@@ -442,6 +479,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 	}
 	var p struct {
 		Type      string          `json:"type"`
+		Item      json.RawMessage `json:"item"`
 		ID        string          `json:"id"`
 		Cwd       string          `json:"cwd"`
 		Role      string          `json:"role"`
@@ -473,6 +511,8 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		return true
 	case "event_msg":
 		switch p.Type {
+		case "item_completed":
+			return c.codexCompleted(p.Item)
 		case "user_message":
 			return c.codexUser(p.Message)
 		case "exec_command_end", "patch_apply_end":
@@ -518,8 +558,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 			if strings.TrimSpace(text) == "" {
 				return false
 			}
-			c.add(&events.Entry{Kind: events.Assistant, Text: text})
-			return true
+			return c.codexAssistant(p.ID, text)
 		}
 	case "reasoning":
 		var sum []struct {
@@ -539,6 +578,13 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		return true
 	case "function_call", "custom_tool_call", "local_shell_call":
 		args := p.Arguments
+		if p.Type == "custom_tool_call" && p.Name == "exec" && p.CallID != "" {
+			if c.codexExec == nil {
+				c.codexExec = make(map[string]bool)
+			}
+			c.codexExec[p.CallID] = false
+			return false
+		}
 		if p.Type == "custom_tool_call" {
 			key := "input"
 			if p.Name == "apply_patch" {
@@ -553,6 +599,13 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		}
 		return true
 	case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
+		if covered, ok := c.codexExec[p.CallID]; ok {
+			delete(c.codexExec, p.CallID)
+			if covered {
+				return false
+			}
+			c.tools[p.CallID] = c.add(&events.Entry{Kind: events.Tool, ToolName: "exec", CallID: p.CallID})
+		}
 		t := c.tools[p.CallID]
 		if t == nil {
 			return false
@@ -642,7 +695,7 @@ func codexText(raw json.RawMessage) string {
 	var parts []string
 	for _, b := range blocks {
 		switch b.Type {
-		case "input_text", "output_text", "text":
+		case "input_text", "output_text", "text", "Text":
 			parts = append(parts, b.Text)
 		case "input_image":
 			parts = append(parts, "［图片］")

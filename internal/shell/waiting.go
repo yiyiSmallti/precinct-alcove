@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -38,23 +39,30 @@ func (s *Shell) waitingCards() []waitingCard {
 	return out
 }
 
-// waitingPanel lists the panel's tasks that wait on a click of the user's:
-// to start (待确认) or a decision (a question, ADR 0016), with buttons.
-func (s *Shell) waitingPanel() []app.PanelTask {
+func (s *Shell) panelTaskList() []app.PanelTask {
+	if s.panelTasks != nil {
+		return s.panelTasks()
+	}
 	if s.App == nil {
 		return nil
 	}
-	list := s.App.PanelTasks
-	if s.panelTasks != nil {
-		list = s.panelTasks
-	}
+	return s.App.PanelTasks()
+}
+
+// waitingPanel lists the panel's tasks that wait on a click of the user's:
+// to start (待确认) or a decision (a question, ADR 0016), with buttons.
+func (s *Shell) waitingPanel() []app.PanelTask {
 	var out []app.PanelTask
-	for _, t := range list() {
-		if !t.Offline && len(t.Actions) > 0 && (t.State == "waiting" || t.State == "awaiting_start") {
+	for _, t := range s.panelTaskList() {
+		if taskWaitsForChoice(&t) {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+func taskWaitsForChoice(t *app.PanelTask) bool {
+	return !t.Offline && !t.Restored && len(t.Actions) > 0 && (t.State == "waiting" || t.State == "awaiting_start")
 }
 
 // PanelTasksChanged tells the user (a system notification while the window
@@ -126,34 +134,54 @@ func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqI
 		extra = s.waitingLabels(v, tk.meta.ID)
 	}
 	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(4).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
-		ui.Icon(c, icFolder).Size(13, 13).TextColor(t.TextMuted)
-		ui.Text(c, v.ws.Name+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+		ui.Icon(c, s.wsIcon(v.ws)).Size(13, 13).TextColor(t.TextMuted)
+		ui.Text(c, s.wsName(v.ws)+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 		if tk != nil && smallButton(c, btnGhost, "打开任务").Clicked() {
 			s.openTask(v, tk.meta.ID)
 		}
 	})
 }
 
-// waitingLabels adds the task's executor (provider title) and its worktree
-// branch to a request's context line.
+// waitingLabels adds the task's executor (provider title) and its branch to
+// a request's context line, for the preview where there is room for both.
 func (s *Shell) waitingLabels(v *wsView, sid string) string {
 	var parts []string
-	for _, meta := range s.index[v.ws.ID] {
-		if meta.ID != sid {
-			continue
-		}
-		if rt := s.runtimeTitle(meta.RuntimeKind()); rt != "" {
-			parts = append(parts, rt)
-		}
-		if meta.Worktree != nil && meta.Worktree.Branch != "" {
-			parts = append(parts, meta.Worktree.Branch)
-		}
-		break
+	if rt := s.runtimeTitleOf(v, sid); rt != "" {
+		parts = append(parts, rt)
+	}
+	if br := s.waitingBranch(v, sid); br != "" {
+		parts = append(parts, br)
 	}
 	if len(parts) == 0 {
 		return ""
 	}
 	return " · " + strings.Join(parts, " · ")
+}
+
+// waitingBranch is the branch a waiting task works on, "" when it has none.
+// Two tasks of one workspace can carry the same title, and the branch is
+// what tells them apart in the list.
+func (s *Shell) waitingBranch(v *wsView, sid string) string {
+	for _, meta := range s.index[v.ws.ID] {
+		if meta.ID != sid {
+			continue
+		}
+		if meta.Worktree != nil {
+			return meta.Worktree.Branch
+		}
+		break
+	}
+	return ""
+}
+
+// runtimeTitleOf names the runtime a task runs on, "" when unknown.
+func (s *Shell) runtimeTitleOf(v *wsView, sid string) string {
+	for _, meta := range s.index[v.ws.ID] {
+		if meta.ID == sid {
+			return s.runtimeTitle(meta.RuntimeKind())
+		}
+	}
+	return ""
 }
 
 // waitingPanelRow is a panel task on 等你处理: where it comes from, what it
@@ -167,7 +195,7 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 	}
 	row.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icCloud).Size(12, 12).TextColor(th.TextMuted)
+			ui.Icon(c, icPuzzle).Size(12, 12).TextColor(th.TextMuted)
 			src := "来自 " + s.pluginTitle(task.Plugin)
 			if v := s.views[task.WorkspaceID]; v != nil {
 				src += " · " + v.ws.Name
@@ -183,26 +211,31 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 		if task.State == "waiting" && task.Detail != "" {
 			ui.Text(c, clip(task.Detail, 600)).FontSize(12.5).TextColor(th.Text).Selectable()
 		}
-		// What became of a click: sent and waiting for the plugin, or not.
-		switch {
-		case task.EditRefused != "":
-			ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
-		case task.EditTimedOut:
-			ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
-		case task.PendingEdit:
-			ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
-		}
-		ui.Row(c).Gap(4).Children(func() {
-			for _, a := range task.Actions {
-				style := a.Style
-				if style == "" {
-					style = "default"
-				}
-				if b := cardButton(c, style, a.Label, !task.PendingEdit); b.Clicked() && !task.PendingEdit {
-					s.PanelActionClick(task.Plugin, task.ID, a.ID)
-				}
+		s.panelChoices(c, pal, task)
+	})
+}
+
+// The inbox and the board preview offer the same pending decision.
+func (s *Shell) panelChoices(c *ui.Context, pal *palette, task *app.PanelTask) {
+	th := c.Theme()
+	switch {
+	case task.EditRefused != "":
+		ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
+	case task.EditTimedOut:
+		ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
+	case task.PendingEdit:
+		ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
+	}
+	ui.Row(c).Gap(4).Wrap().Children(func() {
+		for _, a := range task.Actions {
+			style := a.Style
+			if style == "" {
+				style = "default"
 			}
-		})
+			if b := cardButton(c, style, a.Label, !task.PendingEdit); b.Clicked() && !task.PendingEdit {
+				s.PanelActionClick(task.Plugin, task.ID, a.ID)
+			}
+		}
 	})
 }
 
@@ -216,6 +249,10 @@ type waitingState struct {
 	inboxSeen map[string]bool
 	// inboxKeys are the lines typed on the page, by entry key.
 	inboxKeys map[string]*string
+	// inboxSince is when each entry first showed up: a plugin's request
+	// carries no time of its own, and the row still says how long it has
+	// waited rather than leaving the column empty.
+	inboxSince map[string]time.Time
 	// panelSeen are the panel tasks already waiting on the user, as last
 	// told (PanelTasksChanged): only new ones notify.
 	panelSeen map[string]bool

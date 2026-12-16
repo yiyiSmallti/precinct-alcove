@@ -68,18 +68,18 @@ func (s *Shell) picksModel(ct app.Contact) bool {
 func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, fit composerFit) {
 	picked, activeCred, m, curModel := s.botActiveModel(ct, ch)
 	def := s.defaultModelName()
-	tip := ct.Name + " 用的模型：" + curModel
+	tip := ct.Name + " 用的模型：" + modelTitle(m)
 	if len(m.Efforts) > 0 {
 		tip += " · " + effortName(s.runEffort(activeCred.ID, m))
 	}
-	tip += "（只对它生效）"
-	tag := ""
-	if !picked {
-		tag = "默认"
+	if picked {
+		tip += "（只对它生效）"
+	} else {
+		tip += "（跟随默认）"
 	}
 	chip := composerChip(c, pal, "bot-model", "模型", ch.modelChip).Tooltip(tip).Shrink(1)
 	chip.Children(func() {
-		s.modelChipBody(c, pal, activeCred, m, fit, tag, ch.picking)
+		s.modelChipBody(c, pal, activeCred, m, fit, ch.picking)
 	})
 	if chip.Clicked() {
 		ch.modelChip = !ch.modelChip

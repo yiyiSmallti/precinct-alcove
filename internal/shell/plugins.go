@@ -141,6 +141,12 @@ type pluginsState struct {
 	pluginBackName string
 	// pluginFilter filters the unified 插件 page: 0=全部, 1=已安装, 2=未安装.
 	pluginFilter int
+	// marketSrc shows the market page's index source, behind its gear.
+	marketSrc   bool
+	pluginCheck *pluginUpdateCheck
+	// flowMenu holds a flow page's ⋯ open: its sections placed "menu" (改派、
+	// 关闭 Issue) wait there rather than in the page's aside.
+	flowMenu bool
 }
 
 func (s *Shell) openPluginFrom(name, backPage string, backTab int, backLabel string) {
@@ -199,6 +205,21 @@ type card struct {
 	Title   string       `json:"title"`
 	Body    string       `json:"body"`
 	Actions []cardAction `json:"actions"`
+}
+
+// reminder reports whether a card is a reminder: the ways to put it off are
+// its own actions. The window draws the clock for it, so the words of the
+// card carry no picture of their own.
+func (c *card) reminder() bool {
+	if c == nil {
+		return false
+	}
+	for _, a := range c.Actions {
+		if strings.HasPrefix(a.ID, "snooze:") {
+			return true
+		}
+	}
+	return false
 }
 
 type cardAction struct {
@@ -486,6 +507,9 @@ func (s *Shell) deliver(plugin string, o *outgoing) {
 				return
 			}
 			o.state = outDelivered
+			for _, f := range o.files {
+				s.releaseImage(f.Path)
+			}
 			s.saveChat(plugin, ch)
 			ch.waiting = time.Now()
 			// Redraw when the wait runs out, to drop the indicator.
@@ -557,6 +581,12 @@ func (s *Shell) reloadPlugins() {
 // most this many.
 const maxAttached = 5
 
+func (c *chat) addFile(f sidecar.InboxFile) {
+	if len(c.attached) < maxAttached && !slices.ContainsFunc(c.attached, func(a sidecar.InboxFile) bool { return a.Path == f.Path }) {
+		c.attached = append(c.attached, f)
+	}
+}
+
 // attachFiles asks for files to send with the next input of plugin's view.
 func (s *Shell) attachFiles(plugin string) {
 	if s.PickFiles == nil {
@@ -576,9 +606,7 @@ func (s *Shell) attachFiles(plugin string) {
 		s.post(func() {
 			c := s.chat(plugin)
 			for _, f := range files {
-				if len(c.attached) < maxAttached && !slices.ContainsFunc(c.attached, func(a sidecar.InboxFile) bool { return a.Path == f.Path }) {
-					c.attached = append(c.attached, f)
-				}
+				c.addFile(f)
 			}
 		})
 	}()
@@ -801,7 +829,7 @@ func (s *Shell) restart(name string) {
 			s.post(func() {
 				delete(s.busy, name)
 				if err != nil {
-					s.notice = "远程重启 " + displayName(name) + " 失败：" + describe(err)
+					s.notice = "远程重启 " + s.packageTitle(name) + " 失败：" + describe(err)
 					return
 				}
 				s.refreshActiveRemote()
@@ -814,7 +842,7 @@ func (s *Shell) restart(name string) {
 		s.post(func() {
 			delete(s.busy, name)
 			if err != nil {
-				s.notice = "无法启动 " + displayName(name) + "：" + describe(err)
+				s.notice = "无法启动 " + s.packageTitle(name) + "：" + describe(err)
 			}
 		})
 	}()
@@ -851,12 +879,52 @@ func (s *Shell) pluginTitle(name string) string {
 	return s.packageTitle(name)
 }
 
-// packageTitle is alcove.title, what the plugin page lists a plugin as.
+// assistantTitle is the one name Index's assistant goes by wherever she is
+// the subject: her own name, then the assistant she is. Her pages, her row
+// in 插件 and her conversations all say these words, so the person and the
+// plugin behind her are never two unexplained names.
+func (s *Shell) assistantTitle() string {
+	name := s.assistantPlugin()
+	if name == "" {
+		return s.agentName()
+	}
+	// The role is read straight from the plugin: packageTitle answers with
+	// assistantTitle for this plugin, which would come back here.
+	role := knownPluginNames[name]
+	if r, ok := s.installed(name); ok && r.Title != "" {
+		role = r.Title
+	}
+	if role == "" {
+		return s.agentName()
+	}
+	return s.agentName() + " · " + role
+}
+
+// packageTitle is alcove.title, what the plugin page lists a plugin as; a
+// first-party plugin without a title goes by the name people know it by
+// rather than its package name. Index's assistant is titled by her own name,
+// the same one her conversation carries.
 func (s *Shell) packageTitle(name string) string {
+	if name != "" && name == s.assistantPlugin() {
+		return s.assistantTitle()
+	}
 	if r, ok := s.installed(name); ok && r.Title != "" {
 		return r.Title
 	}
+	if title := knownPluginNames[name]; title != "" {
+		return title
+	}
 	return displayName(name)
+}
+
+// knownPluginNames are the names first-party plugins go by in the interface,
+// for the ones whose package name means nothing to read (dovetail is the
+// plugin market to everyone but its package).
+var knownPluginNames = map[string]string{
+	"@precinct/pstack":   "编码方法", // ui-word: 第一方插件的包名，界面上显示的是编码方法
+	"@precinct/cloister": "组织",
+	"@precinct/daily":    "日常助手",
+	"@precinct/dovetail": "插件市场",
 }
 
 // assistantPlugin is the plugin that is Index's assistant side, "" when
@@ -893,6 +961,15 @@ func (s *Shell) SoulChanged() {
 	})
 }
 
+// knownPluginTitle is packageTitle where there is no shell at hand: a
+// first-party plugin's name in the interface, else its package name.
+func knownPluginTitle(pkg string) string {
+	if title := knownPluginNames[pkg]; title != "" {
+		return title
+	}
+	return displayName(pkg)
+}
+
 // displayName is a package name without its scope.
 func displayName(pkg string) string {
 	if i := strings.LastIndex(pkg, "/"); i >= 0 {
@@ -903,27 +980,27 @@ func displayName(pkg string) string {
 
 // capNames says in words what each capability lets a plugin do.
 var capNames = map[string]string{
-	"settings_page":       "添加设置页",
-	"sidebar_item":        "在侧栏添加入口",
-	"inbox":               "在对话视图里给你发消息",
-	"background":          "在后台运行，并按需启动自己的运行时",
-	"runtime_launch_hook": "在运行时启动前设置环境变量",
-	"workspace_hook":      "知道工作区的创建、打开与移除",
-	"provider_endpoint":   "提供模型服务地址",
-	"workspace_session":   "在自己管理的工作区里运行任务",
-	"workspace_task":      "请你选一个工作区来运行它的任务（每次都由你确认）",
-	"task_source":         "把任务推进任务面板，并接收你在面板上的改动",
-	"session_export":      "读取它管理的组织工作区里的会话（已在本机脱敏），上传到组织的会话仓库",
-	"code_delivery":       "替编码任务把它管理的组织工作区里的提交，用你本机的 git 凭据推到组织 Issue 的分支，并读 Issue 的交付状态",
-	"deep_link":           "处理 alcove:// 链接",
-	"policy_write":        "修改策略设置（例如关闭本地执行）",
-	"plugin_install":      "从插件市场安装和更新插件（每次都由你确认）",
-	"browser":             "在 Alcove 的浏览器里打开、阅读和操作网页（你能看到并随时接手）",
-	"personal_history":    "读取你个人工作区里的对话（只读你自己发起的，不含组织工作区），在本机用来了解你的习惯",
-	"personal_context":    "改写个人工作区共用的「关于我」和全局技能（只有个人工作区读取）",
-	"runtime_provider":    "在个人工作区提供可选的运行时",
-	"bots":                "作为联系人里各个 bot 的大脑：替它们收发消息、接看板上派给它们的卡片",
-	"mesh":                "和你其他已完全信任的设备上的同一插件互通消息（不含只读设备和手机）",
+	"settings_page":       "在设置里加自己的页面",
+	"sidebar_item":        "在左边栏加一个入口",
+	"inbox":               "在对话里给你发消息",
+	"background":          "在你不用它的时候也在后台跑",
+	"runtime_launch_hook": "在执行者启动前准备好环境变量",
+	"workspace_hook":      "知道你新建、打开和删掉了哪些工作区",
+	"provider_endpoint":   "接入一个模型服务",
+	"workspace_session":   "在它自己管的工作区里跑任务",
+	"workspace_task":      "请你挑一个工作区跑它的任务，每次都问你",
+	"task_source":         "往任务面板里加卡片，也读你在面板上的改动",
+	"session_export":      "读它管的组织工作区里的对话，传到组织的会话仓库（本机先去掉敏感信息）",
+	"code_delivery":       "用你本机的 git 凭据把组织的提交推到 Issue 的分支，并读交付状态",
+	"deep_link":           "打开 alcove:// 链接",
+	"policy_write":        "改策略设置，比如关掉本地执行",
+	"plugin_install":      "装和更新插件，每次都问你",
+	"browser":             "在 Alcove 的浏览器里开网页、读网页、替你点，你能看到也能随时接手",
+	"personal_history":    "读你在个人工作区里的对话，了解你的习惯，只在本机用",
+	"personal_context":    "改写个人工作区共用的「关于我」和全局技能",
+	"runtime_provider":    "在个人工作区里提供一个执行者",
+	"bots":                "当联系人里 bot 的大脑：替它们收发消息，接派给它们的卡片",
+	"mesh":                "和你其他已完全信任的设备上的同一个插件互通消息",
 }
 
 func capName(c string) string {
@@ -1000,7 +1077,7 @@ func (s *Shell) pluginNav() []navItem {
 			}
 			json.Unmarshal(c.Raw, &it)
 			if it.Title == "" {
-				it.Title = displayName(r.Name)
+				it.Title = s.packageTitle(r.Name)
 			}
 			page := pagePlugin + r.Name
 			switch {
@@ -1033,7 +1110,7 @@ func (s *Shell) assistants() []navItem {
 	var out []navItem
 	index := s.assistantPlugin()
 	if index != "" {
-		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: s.face(index)})
+		out = append(out, navItem{page: pageInbox + index, title: s.assistantTitle(), avatar: s.face(index)})
 	}
 	for _, r := range s.plugins {
 		if b := s.avatars[r.Name]; b != nil && !r.Incomplete && hasCap(r, "inbox") && r.Name != index {

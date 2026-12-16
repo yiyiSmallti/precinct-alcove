@@ -230,6 +230,7 @@ func (a *App) exportFlush(v *expView, reason string) {
 			break // keep indexes stable: only the finished prefix
 		}
 		c := *e
+		c.AgentEntries, c.AgentSeq = nil, 0 // the export ledger contains the summary only
 		c.Key = ""
 		entries = append(entries, c)
 	}

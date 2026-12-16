@@ -53,55 +53,6 @@ func (s *Shell) indexTask(v *wsView, tk *taskView) bool {
 	return alrt.NormalizeKind(kind) == alrt.KindIndex
 }
 
-// permissionChip is the composer's tier picker. Raising a task to 完全放行
-// asks once more. Another executor's task takes a change from its next
-// turn, on a process of the tier's own; an Index task's session at once.
-func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
-	t := c.Theme()
-	cur := s.taskPermission(v, tk)
-	name := permission.Labels[cur]
-	chip := composerChip(c, pal, "perm-pick", "权限", false).Tooltip(name + "：" + permission.Hints[cur]).Shrink(0)
-	ink := t.Text
-	if cur == permission.Full {
-		ink = t.Danger
-		chip.Background(t.Danger.Alpha(0.1))
-	}
-	chip.Children(func() {
-		ui.Icon(c, icShield).Size(14, 14).TextColor(ink).Shrink(0)
-		// Its name while the foot has room, its sign alone after: the
-		// tooltip and the menu still say which tier it is.
-		if fit.permission {
-			ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
-		}
-		if fit.chevron {
-			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-		}
-	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		def := s.defaultPermission()
-		tiers := permission.ExecutorTiers
-		if s.indexTask(v, tk) {
-			tiers = permission.IndexModes
-		}
-		for _, tier := range tiers {
-			label := permission.Labels[tier]
-			if tier == def {
-				label += "（默认）"
-			}
-			// What the tier means, beside its name: four tiers are not
-			// self-explaining.
-			label += " · " + permission.Hints[tier]
-			if mn.Item(label).Radio(tier == cur).Chosen() {
-				s.setPermission(v, tk, tier)
-			}
-		}
-		if tk != nil && !s.indexTask(v, tk) {
-			mn.Separator()
-			mn.Item("这个执行者从下一轮起按新档位运行").Disabled(true)
-		}
-	})
-}
-
 // showsPermission reports whether a composer offers the tier picker at all: a
 // terminal session, the user's own agent on their own account, has no tiers
 // (ADR 0014), and neither has one being started in such a session.
@@ -142,6 +93,9 @@ func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView
 // setPermission picks a draft's tier, or changes a task's; raising a task
 // to 完全放行 waits for its confirmation.
 func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
+	if tier == permission.Plan && s.taskPermission(v, tk) != permission.Plan {
+		*v.workOptions(tk) = workOptions{beforePlan: s.taskPermission(v, tk)}
+	}
 	if tk == nil {
 		v.draftPermission = tier
 		if tier == s.defaultPermission() {
@@ -157,6 +111,9 @@ func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
 
 func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 	before := tk.meta.Permission
+	if permission.Norm(before) != tier && tk.run != nil {
+		tk.endWork("权限已更改，已停止自动执行")
+	}
 	tk.meta.Permission = tier
 	if tier == permission.Workspace {
 		tk.meta.Permission = ""
@@ -283,6 +240,22 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 				}
 				ui.Text(c, permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
 			})
+		})
+		prefRow(c, pal, "主 Bot 代审", "本机派单和子代理的常规操作与提问先交给主 Bot。越权或无法判断时再问你。", func() {
+			on := !s.settings.Bots.ManualReview
+			if toggle(c, &on).Label("主 Bot 代审").Changed() {
+				s.settings.Bots.ManualReview = !on
+				go func() {
+					st, err := s.App.Settings()
+					if err == nil {
+						st.Bots.ManualReview = !on
+						err = s.App.SaveSettings(st)
+					}
+					if err != nil {
+						s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+					}
+				}()
+			}
 		})
 	})
 }

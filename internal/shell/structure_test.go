@@ -152,8 +152,8 @@ func TestStructureApprovalSitsAboveTheInput(t *testing.T) {
 	if n := countText(tt, "等你确认"); n != 0 {
 		t.Fatalf("等你确认 stays after the answer: %d; texts: %v", n, tt.Texts())
 	}
-	if !tt.HasText("你选了允许") {
-		t.Fatalf("the conversation keeps no line of the choice; texts: %v", tt.Texts())
+	if ds := answers(s, v.tasks["chat-appr"]); len(ds) != 1 || ds[0].choice != "允许" || !tt.HasText(ds[0].text) {
+		t.Fatalf("the conversation keeps no line of the choice: %+v; texts: %v", ds, tt.Texts())
 	}
 }
 
@@ -204,14 +204,14 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	}
 	// The whole foot: the thinking effort and the context usage are there,
 	// under the box, not only the executor and the permission.
-	effort, okEffort := tt.Find("默认")
+	effort, okEffort := tt.Find("思考 默认")
 	context, okContext := tt.Find("上下文")
 	if !okEffort || !okContext || effort.Y < box.Y || context.Y < box.Y {
 		t.Fatalf("the foot is missing the thinking effort or the context: effort %v, context %v; texts: %v", okEffort, okContext, tt.Texts())
 	}
 	// The permission chip: its tier's name only on a wide card, so found
 	// by the name a screen reader gives it.
-	if perm, ok := tt.Find("权限"); !ok || perm.Y < box.Y {
+	if perm, ok := tt.Find("运行设置"); !ok || perm.Y < box.Y {
 		t.Fatalf("the foot has no permission; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("deepseek-v4-pro"); err != nil {
@@ -320,18 +320,18 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	v2.tasks["chat-ro"].session.Context = limit2 / 2
 	s2.mu.Unlock()
 	tt2.Frame()
-	if !tt2.HasText("执行环境已经不在了") {
+	if !tt2.HasText("这个任务需要重新安装才能继续") {
 		t.Fatalf("the task is not read-only; texts: %v", tt2.Texts())
 	}
 	box2, okBox2 := tt2.Find("消息")
 	model2, okModel2 := tt2.Find("deepseek-v4-pro")
-	effort2, okEffort2 := tt2.Find("默认")
+	effort2, okEffort2 := tt2.Find("思考 默认")
 	context2, okContext2 := tt2.Find("上下文")
 	if !okBox2 || !okModel2 || !okEffort2 || !okContext2 ||
 		model2.Y < box2.Y || effort2.Y < box2.Y || context2.Y < box2.Y {
 		t.Fatalf("a read-only task's foot is missing the model, the effort or the context; texts: %v", tt2.Texts())
 	}
-	if perm2, ok := tt2.Find("权限"); !ok || perm2.Y < box2.Y {
+	if perm2, ok := tt2.Find("运行设置"); !ok || perm2.Y < box2.Y {
 		t.Fatalf("a read-only task's foot has no permission; texts: %v", tt2.Texts())
 	}
 }
@@ -375,9 +375,9 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
-	// The title bar's chip says how the pull request stands, and opens it.
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
+	// The floating card shows how the pull request stands.
+	if err := tt.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("2 项失败") {
@@ -387,11 +387,15 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, want := range []string{"ci / test", "lint", "在 Gitea 打开"} {
+	for _, want := range []string{"ci / test", "lint", "在浏览器里打开"} {
 		if !tt.HasText(want) {
 			t.Errorf("the opened pull request does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
+	if err := tt.Click("收起任务概览"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	// 改动 is a tab of its own, with the way into the tree. The column is
 	// folded with nothing in it: its ＋ menu opens it.
 	railOpen(t, tt, "改动")
@@ -405,8 +409,8 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	v2 := taskPage(t, s2, t.TempDir())
 	openPage(s2, v2, "chat-none")
 	tt2.Frame()
-	if err := tt2.Click("上下文"); err != nil {
-		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt2.Texts())
+	if err := tt2.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt2.Texts())
 	}
 	tt2.Frame()
 	if tt2.HasText("拉取请求") {

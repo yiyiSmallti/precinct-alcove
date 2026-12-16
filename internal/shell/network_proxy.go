@@ -57,6 +57,6 @@ func (s *Shell) networkProxyRows(c *ui.Context, pal *palette) {
 		})
 	}
 	if d.err != "" {
-		ui.Text(c, d.err).TextColor(c.Theme().Danger).FontSize(12).Padding(0, 16, 8)
+		ui.Text(c, d.err).TextColor(c.Theme().Danger).FontSize(12).Padding(8, 16, 8)
 	}
 }

@@ -40,6 +40,7 @@ public enum RemoteMethod {
     public static let notifyApprovalResolved = "remote.approval.resolved"
     public static let notifyQuestionNew = "remote.question.new"
     public static let notifyQuestionResolved = "remote.question.resolved"
+    public static let notifyTaskAlert = "remote.taskAlert"
     public static let notifyStateChanged = "remote.stateChanged"
     public static let notifyTerminalUpdate = "remote.terminal.update"
     public static let notifyTerminalFrame = "remote.terminal.frame"
@@ -512,8 +513,13 @@ public struct DesktopSettings: Sendable, Equatable {
     }
 }
 
-/// Mirrored state of the desktop (mesh.Snapshot). Plugins also arrive but
-/// the phone does not manage them.
+public struct TaskAlert: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let at: Int64
+    public let message: String
+}
+
+/// Mirrored state of the desktop (mesh.Snapshot).
 public struct RemoteSnapshot: Codable, Sendable, Equatable {
     public var device: DeviceInfo
     public var role: String
@@ -534,6 +540,8 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     /// The bots whose home is this desktop (mesh.BotSummary, ADR 0012).
     public var bots: [BotSummary]
     public var terminalSessions: [TerminalSessionInfo]?
+    public var pushAvailable: Bool = false
+    public var taskAlerts: [TaskAlert] = []
     public var capturedAt: Date?
 
     public var readOnly: Bool { role == "readonly" }
@@ -555,7 +563,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
-        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, bots, terminalSessions, capturedAt
+        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, bots, terminalSessions, pushAvailable, taskAlerts, capturedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -576,6 +584,8 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         try c.encode(panelTasks, forKey: .panelTasks)
         try c.encode(bots, forKey: .bots)
         try c.encodeIfPresent(terminalSessions, forKey: .terminalSessions)
+        try c.encode(pushAvailable, forKey: .pushAvailable)
+        try c.encode(taskAlerts, forKey: .taskAlerts)
         try c.encodeIfPresent(capturedAt, forKey: .capturedAt)
     }
 
@@ -600,6 +610,8 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         panelTasks = (try? c.decodeIfPresent([PanelTask].self, forKey: .panelTasks)) ?? []
         bots = (try? c.decodeIfPresent([BotSummary].self, forKey: .bots)) ?? []
         terminalSessions = try? c.decodeIfPresent([TerminalSessionInfo].self, forKey: .terminalSessions)
+        pushAvailable = try c.decodeIfPresent(Bool.self, forKey: .pushAvailable) ?? false
+        taskAlerts = try c.decodeIfPresent([TaskAlert].self, forKey: .taskAlerts) ?? []
         capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
     }
 }
@@ -676,6 +688,7 @@ public enum RemoteNotification: Sendable {
     case approvalResolved(String)
     case questionNew(PendingQuestion)
     case questionResolved(String)
+    case taskAlert(TaskAlert)
     case stateChanged(String)
     case terminalUpdate(TerminalUpdatePush)
     case terminalFrame(TerminalFramePush)
@@ -708,6 +721,9 @@ public enum RemoteNotification: Sendable {
             return params(PendingQuestion.self).map { .questionNew($0) }
         case RemoteMethod.notifyQuestionResolved:
             return params(ResolvedPush.self).map { .questionResolved($0.requestId) }
+        case RemoteMethod.notifyTaskAlert:
+            guard let alert = params(TaskAlert.self), !alert.message.isEmpty, !alert.id.isEmpty else { return nil }
+            return .taskAlert(alert)
         case RemoteMethod.notifyStateChanged:
             return params(StateChangedPush.self).map { .stateChanged($0.reason) }
         case RemoteMethod.notifyTerminalUpdate:

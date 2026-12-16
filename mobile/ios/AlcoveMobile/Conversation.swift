@@ -112,7 +112,9 @@ private struct Conversation: View {
                             if case .row(let r) = item { return ends.contains(r.id) }
                             return false
                         }())
+                        .environment(\.visualDraft, model.readOnly || isTerminal ? nil : $draft)
                     }
+                    TurnProgress(activity: TurnActivity(rows: transcript.rows))
                     if transcript.running, approvals.isEmpty, questions.isEmpty {
                         LiveLine(rows: transcript.rows, agent: agent)
                     }
@@ -283,6 +285,7 @@ struct Composer: View {
                 // A new conversation goes out with the desktop's defaults;
                 // where, who, the mode and the model wait behind one button.
                 if case .new(let target) = mode, !model.readOnly { NewOptionsButton(target: target) }
+                if canWrite { VisualMenu(draft: $draft) }
                 field.padding(.vertical, 7)
                 action
             }

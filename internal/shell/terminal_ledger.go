@@ -130,6 +130,7 @@ func (s *Shell) exportTerminal(v *wsView, tk *taskView) {
 			break // keep indexes stable: only the finished prefix
 		}
 		c := *e
+		c.AgentEntries, c.AgentSeq = nil, 0 // the export ledger contains the summary only
 		c.Key, c.Streaming = "", false
 		entries = append(entries, c)
 	}

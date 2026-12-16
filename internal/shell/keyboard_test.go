@@ -146,7 +146,7 @@ func TestKeyboardAndUndo(t *testing.T) {
 		// ⌘↵ on 等你处理 allows the slip there: it leaves at once.
 		tt.Key(ui.Cmd, ui.Key1)
 		tt.Frame()
-		if !tt.HasText("允许") || !tt.HasText(keyHint("↵", false)+" 允许") {
+		if !tt.HasText("允许") || !tt.HasText(keyHint("↵", false)) {
 			t.Fatalf("no slip with its key: %v", tt.Texts())
 		}
 		tt.Key(ui.Cmd, ui.KeyEnter)

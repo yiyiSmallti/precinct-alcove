@@ -32,9 +32,9 @@ struct ContactsTab: View {
                 if !model.readOnly {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { creating = true } label: {
-                            Image(systemName: "plus").font(.system(size: 17, weight: .medium))
+                            Text("新建项目").font(.subheadline.weight(.semibold))
                         }
-                        .tint(Pc.ink)
+                        .tint(Pc.accent)
                         .disabled(!model.online)
                         .accessibilityLabel("新建项目")
                         .accessibilityIdentifier("projects-new-project")
@@ -47,6 +47,17 @@ struct ContactsTab: View {
                 NewProjectSheet { _ in }
             }
             .projectEditing(renaming: $renaming)
+        }
+    }
+
+    @ViewBuilder
+    private func actions(for workspace: Workspace, scratch: Bool) -> some View {
+        if !model.readOnly, model.online {
+            Button("在这里新会话", systemImage: "square.and.pencil") { nav.startNew(in: scratch ? nil : workspace.id) }
+            if !scratch {
+                Button("改名…", systemImage: "pencil") { renaming = workspace }
+                Button("移除项目…", systemImage: "trash", role: .destructive) { removing = workspace }
+            }
         }
     }
 
@@ -64,19 +75,25 @@ struct ContactsTab: View {
         }
         ForEach(Array(all.enumerated()), id: \.element.id) { i, w in
             let isScratch = w.id == model.scratchID
-            Button { nav.push(.project(w.id)) } label: { ProjectContactRow(workspace: w.id) }
-                .buttonStyle(RowPress())
-                .accessibilityLabel(model.place(w.id))
-                .contextMenu {
-                    if !model.readOnly, model.online {
-                        Button("在这里新会话", systemImage: "square.and.pencil") { nav.startNew(in: isScratch ? nil : w.id) }
-                        if !isScratch {
-                            Button("改名…", systemImage: "pencil") { renaming = w }
-                            Button("移除项目…", systemImage: "trash", role: .destructive) { removing = w }
-                        }
+            HStack(spacing: 6) {
+                Button { nav.push(.project(w.id)) } label: { ProjectContactRow(workspace: w.id) }
+                    .buttonStyle(RowPress())
+                    .accessibilityLabel(model.place(w.id))
+                    .contextMenu { actions(for: w, scratch: isScratch) }
+                if !model.readOnly, model.online {
+                    Menu {
+                        actions(for: w, scratch: isScratch)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("\(model.place(w.id))的项目操作")
+                    .accessibilityIdentifier("project-menu-\(w.id)")
                 }
-                .projectRemoval(w, removing: $removing)
+            }
+            .projectRemoval(w, removing: $removing)
             if i < all.count - 1 { RowDivider() }
         }
         if model.projects.isEmpty, q.isEmpty, !model.readOnly {
@@ -178,6 +195,7 @@ private struct ContactPage<Avatar: View, Actions: View>: View {
     var canStart: Bool
     var start: () -> Void
     var open: (String, String) -> Void
+    var emptyTitle = "还没有会话"
     @ViewBuilder var avatar: Avatar
     @ViewBuilder var actions: Actions
 
@@ -209,7 +227,7 @@ private struct ContactPage<Avatar: View, Actions: View>: View {
                 .padding(.top, 8)
                 .padding(.bottom, 8)
                 actions
-                ListSection(title: conversations.isEmpty ? "还没有会话" : "会话", count: conversations.count, tone: .quiet)
+                ListSection(title: conversations.isEmpty ? emptyTitle : "会话", count: conversations.count, tone: .quiet)
                 LazyVStack(spacing: 0) {
                     ForEach(Array(conversations.enumerated()), id: \.element.task.id) { i, c in
                         Button { open(c.workspace, c.task.id) } label: {
@@ -239,6 +257,7 @@ struct ProjectPage: View {
     @State private var renaming: Workspace?
     @State private var removing: Workspace?
     @State private var target: NewTarget
+    @State private var activityFilter: ProjectFilter?
     @State private var draft = ""
     @FocusState private var focused: Bool
 
@@ -251,11 +270,14 @@ struct ProjectPage: View {
     var body: some View {
         let w = model.workspace(workspace)
         let isScratch = workspace == model.scratchID
+        let tasks = model.tasks(in: workspace)
+        let visible = activityFilter.map { filter in tasks.filter { filter.matches($0, in: model) } } ?? tasks
         ContactPage(title: model.place(workspace), detail: w?.dir ?? "",
-                    conversations: model.tasks(in: workspace).map { (workspace: workspace, task: $0) },
-                    showWhere: false, canStart: false, start: {}, open: nav.open) {
+                    conversations: visible.map { (workspace: workspace, task: $0) },
+                    showWhere: false, canStart: false, start: {}, open: nav.open,
+                    emptyTitle: activityFilter == nil ? "还没有会话" : "没有匹配的会话") {
             ProjectAvatar(workspace: workspace, size: 72)
-        } actions: { EmptyView() }
+        } actions: { ProjectOverview(tasks: tasks, filter: $activityFilter) }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
                 Composer(mode: .new($target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }

@@ -641,7 +641,7 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 func (a *App) draftWorkspace(ctx context.Context, id, name string) (*workspace.Workspace, error) {
 	scratch := a.ScratchDir()
 	if scratch == "" {
-		return nil, errors.New("没有放工作区的文件夹（最近会话）")
+		return nil, errors.New("没有放工作区的文件夹（默认文件夹）")
 	}
 	git, err := exec.LookPath("git")
 	if err != nil {
@@ -728,7 +728,7 @@ func (a *App) runTrial(ctx context.Context, id string) {
 	examples, _ := a.Workshop.Examples(id)
 	trialID := bots.TrialPrefix + id
 	dir := filepath.Join(a.Bots.Dir, trialID)
-	rep := &bots.TrialReport{Round: st.Rounds, Device: a.Identity.Device, DeviceWhy: "住处：试跑在造 bot 的住处做", Started: a.now(),
+	rep := &bots.TrialReport{Round: st.Rounds, Device: a.Identity.Device, DeviceWhy: "设备：试跑在造 bot 的设备上做", Started: a.now(),
 		StubbedOut: []string{"外发（飞书、QQ、微信）：试跑 bot 没有外部通道", "派卡：试跑 bot 建卡一律被拒", "记忆：空库", "密钥：主人确认前不注入"}}
 	finish := func() {
 		a.maker.mu.Lock()
@@ -749,7 +749,7 @@ func (a *App) runTrial(ctx context.Context, id string) {
 	a.maker.mu.Unlock()
 	a.registryChanged()
 	_ = a.makerSay(st.Maker, fmt.Sprintf("trial-%s-r%d-%d-start", id, st.Revision, st.Rounds), "message",
-		fmt.Sprintf("开始试跑「%s」第 %d 轮，共 %d 个用例。在『%s』上做：这是我的住处。外发全部打桩，记忆是空的，定时用例立即触发。", d.Name, st.Rounds, len(examples), a.Identity.Device), nil)
+		fmt.Sprintf("开始试跑「%s」第 %d 轮，共 %d 个用例。在『%s』上做：这是我的设备。外发全部打桩，记忆是空的，定时用例立即触发。", d.Name, st.Rounds, len(examples), DeviceTitle(a.Identity.Device)), nil)
 	wait, quiet := a.trialWait()
 	for i, ex := range examples {
 		c := bots.TrialCase{File: ex.File, Trigger: ex.Trigger, Input: ex.Input}

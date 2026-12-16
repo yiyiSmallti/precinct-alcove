@@ -169,14 +169,14 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 		}
 	}
 	shot("legacy-uninstalled")
-	if !tt.HasText(snap.Entries[0].Text) || !tt.HasText("执行环境已经不在了") {
+	if !tt.HasText(snap.Entries[0].Text) || !tt.HasText("这个任务需要重新安装才能继续") {
 		t.Fatalf("missing transcript/read-only UI: %v", tt.Texts())
 	}
 	blocked()
 	must(tt.Click("重新安装"))
 	until(t, tt, s, func() bool { return !s.legacyInstalling && s.legacyDSHState() == legacyPreparing })
 	shot("legacy-preparing")
-	if !tt.HasText(s.legacyDSHMessage()) {
+	if !tt.HasText(legacyDSHPreparingTitle) {
 		t.Fatal("installed but unregistered provider was not shown as preparing")
 	}
 	blocked()

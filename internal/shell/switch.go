@@ -351,6 +351,7 @@ func (s *Shell) switchHostAgent(v *wsView, tk *taskView, dest string) {
 // it: hanging the terminal up gives that task back, and it would take
 // input again beside the new agent.
 func (s *Shell) setHanded(v *wsView, tk *taskView, to string) {
+	tk.endWork("")
 	tk.meta.HandedTo = to
 	s.saveTask(v, tk)
 	if tk.isTerminal() {

@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -23,6 +24,7 @@ type taskAsk struct {
 	plugin string
 	req    sidecar.TaskRequest
 	answer chan string // the workspace picked, "" declined
+	at     time.Time   // when it came, the time its row shows
 }
 
 // maxAskWorkspaces is how many workspaces a request offers, the current
@@ -32,7 +34,7 @@ const maxAskWorkspaces = 4
 // ConfirmTask is app.Config.ConfirmTask: it shows the request until the
 // user answers or ctx ends.
 func (s *Shell) ConfirmTask(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool) {
-	ask := &taskAsk{plugin: plugin, req: req, answer: make(chan string, 1)}
+	ask := &taskAsk{plugin: plugin, req: req, answer: make(chan string, 1), at: time.Now()}
 	s.post(func() { s.taskAsks = append(s.taskAsks, ask) })
 	select {
 	case ws := <-ask.answer:
@@ -97,17 +99,22 @@ func (s *Shell) askWorkspaces() []workspace.Workspace {
 }
 
 // askCard is one request, drawn as a task's approval: what the plugin wants
-// done, and a button per workspace to run it in.
-func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
+// done, and a button per workspace to run it in. titled is false where the
+// page around it names the request and its plugin already (待处理's pane).
+func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titled bool) {
 	t := c.Theme()
 	name := s.pluginTitle(ask.plugin)
 	slip(c, pal, key).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			s.speakerMark(c, ask.plugin, 26)
+			if titled {
+				s.speakerMark(c, ask.plugin, 26)
+			}
 			ui.Text(c, "需要你确认").FontSize(13.5).Bold()
 			ui.Text(c, name+" 想在工作区里运行任务").FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 		})
-		ui.Text(c, ask.req.Title).FontSize(14).FontWeight(600).Selectable()
+		if titled {
+			ui.Text(c, ask.req.Title).FontSize(14).FontWeight(600).Selectable()
+		}
 		if ask.req.Detail != "" {
 			ui.Text(c, ask.req.Detail).FontSize(13).TextColor(t.TextMuted).Selectable().MaxLines(6).Ellipsis("…")
 		}
@@ -119,7 +126,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 		ui.Text(c, note).FontSize(12).TextColor(pal.subtle)
 		ui.Row(c).Gap(8).Wrap().Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 			for i, w := range list {
-				label := fmt.Sprintf("在「%s」里运行", w.Name)
+				label := fmt.Sprintf("在「%s」里运行", s.wsName(w))
 				var b ui.Element
 				if i == 0 {
 					b = button(c, btnPrimary, label)

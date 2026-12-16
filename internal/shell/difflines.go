@@ -36,6 +36,10 @@ type diffDraw struct {
 	lines []linediff.Line
 	// path names the file in the head, workspace relative; "" draws no head.
 	path string
+	// noHead leaves the head out where the line above already names the
+	// file and says what changed in it: a step's own row does, so its diff
+	// does not say the name a second time.
+	noHead bool
 	// dir is where path is relative to, and ws the workspace 打开 opens it
 	// in; ws "" draws no way to open it.
 	dir, ws string
@@ -145,10 +149,14 @@ func diffItems(d diffDraw) []diffItem {
 func (s *Shell) drawDiff(c *ui.Context, pal *palette, d diffDraw) {
 	t := c.Theme()
 	added, removed := linediff.Count(d.lines)
+	// Both columns take the same width, so a number in one sits on the same
+	// line as the number beside it however many digits each side has.
 	oldW, newW := diffNums(d.lines)
+	oldW = max(oldW, newW)
+	newW = oldW
 	col := diffColorsOf(t, pal)
 	well(c, pal).Clip().Children(func() {
-		if d.path != "" {
+		if d.path != "" && !d.noHead {
 			s.diffHead(c, pal, d, added, removed)
 		}
 		if len(d.lines) == 0 {
@@ -223,9 +231,16 @@ func diffLine(c *ui.Context, pal *palette, col *diffColors, d diffDraw, i int, o
 		}
 	}
 	r.Children(func() {
-		diffNum(c, pal, l.Old, oldW)
-		diffNum(c, pal, l.New, newW)
-		ui.Text(c, sign).FontSize(diffFont).Font(pal.mono).TextColor(tone).Width(diffSignW).
+		// The margin is three fixed columns, the old number, the new and
+		// the sign, ruled off from the words: a removed line's number
+		// stands in the first, an added one's in the second, and every
+		// sign in the third, whatever the line.
+		ui.Row(c).Height(diffRowH).Shrink(0).AlignItems(ui.Center).Padding(0, 8, 0, 0).
+			BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
+			diffNum(c, pal, l.Old, oldW)
+			diffNum(c, pal, l.New, newW)
+		})
+		ui.Text(c, sign).FontSize(diffFont).Font(pal.mono).TextColor(tone).Width(diffSignW + 4).
 			TextAlign(ui.Center).Shrink(0)
 		switch {
 		case len(l.Spans) > 0:
@@ -388,11 +403,12 @@ func inkOn(th *ui.Theme, tone, ground ui.Color) ui.Color {
 }
 
 // diffOfText draws an edit: the lines its old and new text differ in, under
-// a head naming the file.
-func (s *Shell) diffOfText(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir, path, key, old, new string) {
+// a head naming the file, unless the row above already names it.
+func (s *Shell) diffOfText(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir, path, key, old, new string, noHead bool) {
 	s.diffOf(c, pal, v, tk, diffDraw{
 		lines:   linediff.Lines(old, new),
 		path:    relTo(dir, path),
+		noHead:  noHead,
 		dir:     dir,
 		ws:      v.ws.ID,
 		key:     key,
@@ -403,17 +419,18 @@ func (s *Shell) diffOfText(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 
 // diffOfPatch draws a unified diff, as a step that applies a patch shows
 // one: its hunks' lines, with the ones between them left out.
-func (s *Shell) diffOfPatch(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir, path, key, patch string) {
+func (s *Shell) diffOfPatch(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir, path, key, patch string, noHead bool) {
 	if path == "" {
 		path = patchPath(patch)
 	}
 	s.diffOf(c, pal, v, tk, diffDraw{
-		lines: linediff.Patch(patch),
-		path:  relTo(dir, path),
-		dir:   dir,
-		ws:    v.ws.ID,
-		key:   key,
-		fold:  diffFold,
+		lines:  linediff.Patch(patch),
+		path:   relTo(dir, path),
+		noHead: noHead,
+		dir:    dir,
+		ws:     v.ws.ID,
+		key:    key,
+		fold:   diffFold,
 	})
 }
 
