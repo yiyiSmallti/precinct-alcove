@@ -21,7 +21,6 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 	if m.Item(pinLabel).Chosen() {
 		s.setTaskPinned(v, tk, !tk.meta.Pinned)
 	}
-	s.gtdMenu(m, v, tk)
 	unreadLabel := "标记为未读"
 	if tk.meta.Unread {
 		unreadLabel = "标记为已读"

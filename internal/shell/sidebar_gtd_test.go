@@ -6,6 +6,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 func TestSidebarGTD(t *testing.T) {
@@ -43,7 +44,9 @@ func TestSidebarGTD(t *testing.T) {
 	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.SidebarGTD })
 	tt.Frame()
 	var last float32
-	for _, i := range []int{1, 2, 0, 6, 5, 4, 3, 7} {
+	// 看板's groups in its order (进行中, 等你, 出错, 未开始), the pinned
+	// first in its group.
+	for _, i := range []int{7, 2, 0, 1, 6, 5, 4, 3} {
 		r, ok := tt.Find(titles[i])
 		if !ok || r.Y <= last {
 			t.Fatalf("wrong sidebar order at %s: %v", titles[i], tt.Texts())
@@ -57,7 +60,7 @@ func TestSidebarGTD(t *testing.T) {
 	s.stepTask(1)
 	current := v.current
 	s.mu.Unlock()
-	if current != "chat-c" {
+	if current != "chat-g" {
 		t.Fatalf("next task = %s", current)
 	}
 	tt.SetSize(1280, 720)
@@ -74,15 +77,15 @@ func TestSidebarGTD(t *testing.T) {
 }
 
 func TestGTDOrder(t *testing.T) {
-	rank := func(st taskStatus) int { return (sidebarSession{tk: &taskView{}, status: st}).priority() }
-	want := []int{gtdAttention, gtdError, gtdReady, gtdRunning, gtdDone}
-	for i, st := range []taskStatus{{markWait, ""}, {markFail, wordFailed}, {markStop, wordStopped}, {markRun, wordRunning}, {markDone, wordDone}} {
-		if got := rank(st); got != want[i] {
-			t.Errorf("%v ranked %d, want %d", st, got, want[i])
+	group := func(st taskStatus) int { return (sidebarSession{tk: &taskView{}, status: st}).group() }
+	want := []int{groupWait, groupFail, groupStop, groupRun, groupDone, groupNew}
+	for i, st := range []taskStatus{{markWait, ""}, {markFail, wordFailed}, {markStop, wordStopped}, {markRun, wordRunning}, {markDone, wordDone}, {markRest, ""}} {
+		if got := group(st); got != want[i] {
+			t.Errorf("%v grouped %d, want %d", st, got, want[i])
 		}
 	}
-	if rank(taskStatus{markRest, wordWaitRuntime}) != gtdWaiting {
-		t.Error("runtime waits belong to waiting")
+	if group(taskStatus{markRest, wordWaitRuntime}) != groupStop {
+		t.Error("a task waiting on its runtime has begun: 看板 lists it under 已停止")
 	}
 }
 
@@ -146,24 +149,31 @@ func TestGTDGroupVisibility(t *testing.T) {
 	s.workspaces = []workspace.Workspace{{ID: "one", Name: "个人项目", Dir: t.TempDir()}, {ID: "two", Name: "团队项目", Dir: t.TempDir(), Owner: "cloister"}}
 	s.focus("one")
 	a, b := s.view("one"), s.view("two")
-	add := func(v *wsView, id, title string, state tasks.GTDStatus) *taskView {
-		return s.addTask(v, tasks.Task{ID: id, Title: title, GTD: state})
+	add := func(v *wsView, id, title string) *taskView {
+		return s.addTask(v, tasks.Task{ID: id, Title: title})
 	}
-	add(a, "chat-top", "本周计划", "").meta.Pinned = true
-	add(b, "chat-release", "核对发布清单", tasks.GTDNext)
-	add(a, "chat-review", "整理反馈", tasks.GTDNext)
-	add(b, "chat-build", "运行集成测试", "").starting = true
-	add(a, "chat-reply", "等待设计稿确认", tasks.GTDWaiting)
-	add(b, "chat-later", "整理旧文档", tasks.GTDLater)
-	add(a, "chat-done", "准备上周周报", tasks.GTDDone)
-	add(b, "chat-done", "更新使用指南", tasks.GTDDone)
+	done := func(tk *taskView) {
+		tk.session.Entries = []*events.Entry{{Key: "reply", Kind: events.Assistant, Text: "好了"}}
+	}
+	add(a, "chat-top", "本周计划").meta.Pinned = true
+	add(b, "chat-release", "核对发布清单")
+	add(a, "chat-review", "整理反馈")
+	add(b, "chat-build", "运行集成测试").starting = true
+	add(a, "chat-reply", "等待设计稿确认").err = "构建失败"
+	done(add(a, "chat-done", "准备上周周报"))
+	done(add(b, "chat-done", "更新使用指南"))
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("准备上周周报") || tt.HasText("更新使用指南") || !tt.HasText("已完成") || !tt.HasText("核对发布清单") || !tt.HasText("整理反馈") {
 		t.Fatal(tt.Texts())
 	}
-	boardClick(t, tt, "GTD 分组：下一步")
+	for _, old := range []string{"置顶", "下一步", "在等别人", "以后再做"} {
+		if tt.HasText("状态分组：" + old) {
+			t.Fatalf("a group of the old set is back: %s; %v", old, tt.Texts())
+		}
+	}
+	boardClick(t, tt, "状态分组：未开始")
 	tt.Frame()
 	if tt.HasText("核对发布清单") || tt.HasText("整理反馈") {
 		t.Fatal("group did not collapse across workspaces")
@@ -175,7 +185,7 @@ func TestGTDGroupVisibility(t *testing.T) {
 		t.Error("navigation entered hidden group")
 	}
 	s.mu.Unlock()
-	boardClick(t, tt, "GTD 分组：已完成")
+	boardClick(t, tt, "状态分组：已完成")
 	tt.Frame()
 	if !tt.HasText("准备上周周报") || !tt.HasText("更新使用指南") {
 		t.Fatal(tt.Texts())
@@ -186,4 +196,40 @@ func TestGTDGroupVisibility(t *testing.T) {
 	if !tt.HasText("准备上周周报") || tt.HasText("更新使用指南") {
 		t.Fatal("scope filter ignored")
 	}
+}
+
+func TestGTDAutomaticTransitions(t *testing.T) {
+	s, tt := newShell(t)
+	w, err := s.App.CreateWorkspace(t.Context(), "自动分组", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Load()
+	s.mu.Lock()
+	s.settings.SidebarGTD = true
+	s.focus(w.ID)
+	v := s.view(w.ID)
+	tk := s.addTask(v, tasks.Task{ID: "chat-auto", Title: "检查构建"})
+	s.mu.Unlock()
+	check := func(group int, change func()) {
+		t.Helper()
+		s.mu.Lock()
+		change()
+		got := s.sidebarSession(v, tk).group()
+		s.mu.Unlock()
+		tt.Frame()
+		title := taskGroups[group].title
+		if got != group || !tt.HasText("状态分组："+title) || tt.HasText("检查构建") != (group != groupDone) {
+			t.Fatalf("want %s, got %s: %v", title, taskGroups[got].title, tt.Texts())
+		}
+	}
+	check(groupNew, func() {})
+	check(groupRun, func() { tk.starting = true })
+	check(groupWait, func() { a := &approval{}; a.req.SessionID = tk.meta.ID; v.approvals = []*approval{a} })
+	check(groupFail, func() { v.approvals = nil; tk.starting = false; tk.err = "构建失败" })
+	check(groupRun, func() { tk.err = ""; tk.session.Status = "running" })
+	check(groupDone, func() {
+		tk.session.Status = "idle"
+		tk.session.Entries = []*events.Entry{{Key: "reply", Kind: events.Assistant, Text: "构建完成"}}
+	})
 }

@@ -12,7 +12,8 @@ import (
 // conversation, a plugin's and a terminal's all draw this card, so a control
 // is where it was in the last one.
 //
-// Compact cards split the controls into two rows. Each row gives up detail as the card
+// A narrow page's card with a stop splits the controls into two rows; the
+// compact card (看板's detail) never does. Each row gives up detail as the card
 // narrows, and the model's name ellipsizes for whatever the levels still do
 // not leave. The width the levels read is the card's own, not the window's: a
 // window with the right column open is a narrower card, and the foot has to
@@ -194,12 +195,18 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// control has.
 	cardW := composerCardW(c, box)
 	// A board preview is narrower than its host window even on its first
-	// frame. Keep the action buttons separate from the settings row.
+	// frame.
 	if sp.compact {
 		cardW = min(cardW, 376)
 	}
 	fit := composerFitAt(cardW)
-	stack := sp.lead != nil && sp.trail != nil && (sp.compact || cardW < 540 && sp.stop != nil)
+	// A compact card keeps its foot one row however narrow: who runs it and
+	// what it may do go to their marks, and the model's name takes the room
+	// that leaves.
+	if sp.compact && cardW < 480 {
+		fit = composerFit{modelName: min(140, max(48, cardW-250)), chevron: true}
+	}
+	stack := sp.lead != nil && sp.trail != nil && !sp.compact && cardW < 540 && sp.stop != nil
 	if stack {
 		fit.permission = true
 		fit.nameMax = min(110, max(64, (cardW-160)/2))

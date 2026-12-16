@@ -63,19 +63,14 @@ func TestNewPageScreens(t *testing.T) {
 			tt.Frame()
 		}
 
-		// GTD: every workspace's sessions grouped by state; 已完成 folded.
+		// 按状态: every workspace's tasks in 看板's groups; 已完成 folded.
 		s.mu.Lock()
 		s.settings.SidebarGTD = true
-		sv := s.view("w0")
-		sv.tasks["chat-r1"].meta.GTD = tasks.GTDNext
-		sv.tasks["chat-r2"].meta.GTD = tasks.GTDLater
-		v.tasks["task-a2"].meta.GTD = tasks.GTDWaiting
-		v.tasks["chat-old1"].meta.GTD = tasks.GTDDone
 		v.tasks["chat-today"].meta.Pinned = true
 		s.page, v.current = pageWS+v.ws.ID, "chat-report"
 		// 已完成 folded by default; the running task stays in view.
 		s.mu.Unlock()
-		shot("gtd", "置顶", "等你", "下一步", "已完成")
+		shot("gtd", "状态分组：等你", "状态分组：已完成")
 		s.mu.Lock()
 		s.settings.SidebarGTD = false
 		s.mu.Unlock()
