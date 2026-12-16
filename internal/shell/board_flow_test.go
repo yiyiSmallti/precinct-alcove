@@ -134,7 +134,7 @@ func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	boardClick(t, tt, "展开侧栏")
-	boardClick(t, tt, "按状态筛选")
+	boardClick(t, tt, "筛选看板")
 	boardClick(t, tt, "已完成 1")
 	// The board's own texts: the sidebar's marks say the state words too.
 	onBoard := tt.Texts()

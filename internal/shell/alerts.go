@@ -78,7 +78,7 @@ func (s *Shell) taskAlertNow() (text string, m mark, v *wsView, tk *taskView, ok
 	if !typed {
 		want = markRest
 	}
-	if want == markWait && s.waitingTotal() == 0 {
+	if want == markWait && s.waitingSummary("").n == 0 {
 		s.taskAlert = mesh.TaskAlert{}
 		return "", 0, nil, nil, false
 	}

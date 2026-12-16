@@ -216,36 +216,42 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 	}()
 }
 
-// waitingHere is, on the new-task page, the workspace's tasks that wait
-// on the user, as one line that opens the first: what is here to pick up
-// before starting anew.
+// waitingHere is, on the new-task page, what of the workspace waits on the
+// user, as one line that opens the most pressing: what is here to pick up
+// before starting anew. It counts as 看板's badge counts (waitSum), only
+// this workspace's part of it, in the same color rule.
 func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
-	var first *taskView
-	n := 0
-	for _, tk := range ordered(v) {
-		if v.waiting(tk) {
-			if first == nil {
-				first = tk
-			}
-			n++
-		}
-	}
-	if first == nil {
+	sum := s.waitingSummary(v.ws.ID)
+	first := sum.first.session
+	if sum.n == 0 || first == nil {
 		return
 	}
-	label := "「" + clipRunes(taskTitle(first), 24) + "」等你" + v.waitWord(first)
-	if n > 1 {
-		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
+	word := wordWaits + "处理"
+	if st, ok := s.statusOf(v, first); ok && (st.mark == markWait || st.mark == markFail) {
+		word = st.word
 	}
-	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(pal.waitFill).Border(1, pal.waitEdge)
+	label := "「" + clipRunes(taskTitle(first), 24) + "」" + word
+	if sum.n > 1 {
+		label = fmt.Sprintf("%d 件等你处理，先看「%s」", sum.n, clipRunes(taskTitle(first), 18))
+	}
+	fill, edge := pal.waitFill, pal.waitEdge
+	if sum.failed {
+		red := c.Theme().Danger
+		fill, edge = red.Alpha(0.06), red.Alpha(0.35)
+	}
+	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(fill).Border(1, edge)
 	b.Gap(8)
 	b.Children(func() {
-		stateMark(c, pal, markWait)
+		stateMark(c, pal, sum.mark())
 		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
 		ui.Icon(c, icForward).Size(12, 12).TextColor(c.Theme().TextMuted)
 	})
 	if b.Clicked() {
-		s.openTask(v, first.meta.ID)
+		if sum.first.open != nil {
+			sum.first.open()
+		} else {
+			s.openTask(v, first.meta.ID)
+		}
 	}
 }
 
