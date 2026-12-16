@@ -88,7 +88,7 @@ func TestLiveDisplayManaged(t *testing.T) {
 	for i, cmd := range []string{"rg files", "go version", "git diff", "go test", "git status"} {
 		r.tool(s, fmt.Sprint(i), "bash", fmt.Sprintf(`{"command":"/bin/zsh -c '%s'"}`, cmd), "ok", true)
 	}
-	tk.session.Context = 52000
+	tk.session.Context = 600000 // past half: the foot shows the ring
 	shot := func(name string) {
 		t.Helper()
 		tt.Frame()
@@ -177,7 +177,7 @@ func TestLiveDisplayCardSizes(t *testing.T) {
 	r.status(s, "running")
 	r.user(s, "演示")
 	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
-	tk.session.Context = 52000
+	tk.session.Context = 600000 // past half: the foot shows the ring
 	for _, width := range []int{280, 320, 376, 400, 480, 600} {
 		var draft string
 		stops := 0

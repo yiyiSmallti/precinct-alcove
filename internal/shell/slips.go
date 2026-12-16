@@ -47,6 +47,13 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		}
 	}
 	why := approvalWhy(reason, call, cmd+what)
+	// Paths read from the task's folder, or ~, or by their last parts; the
+	// command as it is only once the card is opened.
+	dir := ""
+	if tk != nil {
+		dir = taskDir(v, tk)
+	}
+	short := workPaths(cmd, dir)
 	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
 			s.agentSource(c, pal, v, a.req.SessionID)
@@ -59,7 +66,16 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			long := false
 			switch {
 			case cmd != "":
-				long = approvalLong(c, pal, cmd, approvalCommand(c, pal, cmd, a.expanded))
+				// Where it writes is what the user is asked about: that path
+				// gets a line of its own, over the command.
+				if to := writeTarget(cmd); to != "" {
+					targetLine(c, pal, workPath(to, dir), to)
+				}
+				shown := short
+				if a.expanded {
+					shown = cmd
+				}
+				long = approvalLong(c, pal, shown, approvalCommand(c, pal, shown, a.expanded)) || short != cmd
 			case what != "":
 				codeBoxPreview(c, pal, what, true)
 			}
@@ -202,6 +218,153 @@ func namesShown(tail, shown string) bool {
 		return false
 	}
 	return strings.Contains(shown, tail) || strings.Contains(tail, shown) || filepath.Base(tail) == filepath.Base(shown)
+}
+
+// targetLine says where a command writes, short (workPath), wrapping rather
+// than cut; the whole path is its tooltip.
+func targetLine(c *ui.Context, pal *palette, shown, full string) {
+	t := c.Theme()
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Tooltip(full).Children(func() {
+		ui.Text(c, "写到").FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, shown).FontSize(12).LineHeight(1.45).Font(pal.mono).Selectable().Grow(1).MinWidth(0)
+	})
+}
+
+// workPath is a path as the window says it: inside the task's folder (dir)
+// from there, inside the home folder from ~, and a long one elsewhere by its
+// last two parts after …, which is enough to tell where it goes; the whole
+// path stays one click or a tooltip away wherever it is shortened.
+func workPath(p, dir string) string {
+	if !filepath.IsAbs(p) {
+		return p
+	}
+	if dir != "" {
+		if r, err := filepath.Rel(dir, p); err == nil && r != "." && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return r
+		}
+	}
+	if h := shortDir(p); h != p {
+		return h
+	}
+	if parts := strings.Split(strings.Trim(p, "/"), "/"); len(p) > longPath && len(parts) > 3 {
+		return "…/" + strings.Join(parts[len(parts)-2:], "/")
+	}
+	return p
+}
+
+// longPath is how long a path outside the task's folder and the home folder
+// gets before it is said by its last parts.
+const longPath = 40
+
+// workPaths is text with each absolute path in it said as workPath says it.
+func workPaths(text, dir string) string {
+	if !strings.Contains(text, "/") {
+		return text
+	}
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if text[i] == '/' && (i == 0 || strings.IndexByte(" \t\n\"'=(:", text[i-1]) >= 0) {
+			j := i
+			for j < len(text) && strings.IndexByte(" \t\n\"'`;|&)<>", text[j]) < 0 {
+				j++
+			}
+			b.WriteString(workPath(text[i:j], dir))
+			i = j
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+// writeTarget is the file a command writes by a redirect or tee, the last it
+// names; "" when it names none (a redirect to /dev/null is no file).
+func writeTarget(cmd string) string {
+	toks := shellTokens(cmd)
+	target := ""
+	for i, tk := range toks {
+		switch {
+		case tk.op && (tk.s == ">" || tk.s == ">>"):
+			if i+1 < len(toks) && !toks[i+1].op {
+				target = toks[i+1].s
+			}
+		case !tk.op && tk.s == "tee":
+			for _, arg := range toks[i+1:] {
+				if arg.op {
+					break
+				}
+				if !strings.HasPrefix(arg.s, "-") {
+					target = arg.s
+					break
+				}
+			}
+		}
+	}
+	if target == "/dev/null" {
+		return ""
+	}
+	return target
+}
+
+// shellTok is one word of a command line, its quotes taken off, or one of
+// the shell's operators (op): a pipe, a redirect, a separator.
+type shellTok struct {
+	s  string
+	op bool
+}
+
+// shellTokens splits a command line into words and operators, for reading
+// it only: nothing is expanded. A redirect of another descriptor (2>) is
+// marked so it is not taken for the file the command writes.
+func shellTokens(cmd string) []shellTok {
+	var out []shellTok
+	var cur strings.Builder
+	word := false
+	flush := func() {
+		if word {
+			out = append(out, shellTok{s: cur.String()})
+			cur.Reset()
+			word = false
+		}
+	}
+	for i := 0; i < len(cmd); i++ {
+		switch ch := cmd[i]; ch {
+		case '\'', '"':
+			j := strings.IndexByte(cmd[i+1:], ch)
+			if j < 0 {
+				j = len(cmd) - i - 1
+			}
+			cur.WriteString(cmd[i+1 : i+1+j])
+			word = true
+			i += j + 1
+		case ' ', '\t', '\n':
+			flush()
+		case '>', '<', '|', ';', '&':
+			fd := word && strings.Trim(cur.String(), "0123456789") == ""
+			if fd {
+				cur.Reset()
+				word = false
+			} else {
+				flush()
+			}
+			j := i + 1
+			for j < len(cmd) && strings.IndexByte(">|&", cmd[j]) >= 0 {
+				j++
+			}
+			op := cmd[i:j]
+			if fd {
+				op = "fd" + op
+			}
+			out = append(out, shellTok{s: op, op: true})
+			i = j - 1
+		default:
+			cur.WriteByte(ch)
+			word = true
+		}
+	}
+	flush()
+	return out
 }
 
 const approvalExpandedMaxH = 260
@@ -419,6 +582,15 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	if tk == nil {
 		return
 	}
+	reason := a.req.DisplayReason.Text(s.Lang)
+	if reason == "" {
+		reason = a.req.Reason
+	}
+	var call *events.Entry
+	if a.term == nil {
+		call = tk.session.Call(a.req.CallID)
+	}
+	why := approvalWhy(reason, call, cmd+what)
 	doing := strings.TrimSpace(cmd)
 	if doing == "" {
 		doing = strings.TrimSpace(what)
@@ -426,15 +598,25 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	if doing == "" {
 		doing = toolVerb(a.req.ToolName)
 	}
+	// The line says what was let through in the card's own words (why it
+	// asked); the command itself is its tooltip.
+	about := oneLine(why)
+	if about == "" {
+		about = workPaths(oneLine(doing), taskDir(v, tk))
+	}
 	tk.decidedN++
-	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), call: a.req.CallID, text: "你选了" + choice + "：" + clip(oneLine(doing), 80), n: tk.decidedN})
+	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), call: a.req.CallID,
+		choice: choice, doing: doing, text: "已" + choice + " · " + clip(about, 80), n: tk.decidedN})
 }
 
 // decision is one answer the user gave on an approval, the turn it belongs
 // to (the message that started it), the call it answered, and its place
 // among the task's answers: two answers of one turn may read the same.
+// choice is the answer (允许, 拒绝) and doing what it answered, the command
+// whole; text is the line the conversation keeps of it.
 type decision struct {
 	turn, call, text string
+	choice, doing    string
 	n                int
 }
 

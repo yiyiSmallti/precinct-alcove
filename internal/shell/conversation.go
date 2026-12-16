@@ -243,16 +243,19 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 				s.waitBar(c, pal, v, tk)
 				s.queueList(c, pal, v, tk, &tk.input)
+				// The stop is there from the moment the message is sent: a
+				// turn still starting can be stopped too (stop).
 				var onStop func()
-				if sess.Running() && !tk.stopping {
+				if (sess.Running() || tk.starting && !s.isRemote()) && !tk.stopping {
 					onStop = func() { s.stop(v, tk) }
 				}
 				// One family of words in the box across a task's states:
 				// 追问 at rest (stopped or done alike), 补充要求 while a turn
-				// runs (composerRunning).
+				// runs (composerRunning), and the card above while the turn
+				// waits on it.
 				placeholder := "追问，或输入 / 看命令"
 				if running && !held {
-					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, "补充要求，这一轮结束后发送", 1, false,
+					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, runningPlaceholder(as, qs), 1, false,
 						func(text string) { s.queueMessage(v, tk, text) },
 						func(text string) { s.sendImmediately(v, tk, text) },
 						onStop, false)
@@ -267,6 +270,19 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	// The right column beside it: a terminal session's the resident host
 	// runs here, or a task's own.
 	s.sideColumn(c, pal, v, tk, func() { s.overviewLayout(c, pal, v, tk, ch, body) })
+}
+
+// runningPlaceholder is what the box says while a turn runs: what is written
+// goes after the turn, unless the turn waits on a card above, which comes
+// first.
+func runningPlaceholder(as []*approval, qs []*question) string {
+	switch {
+	case len(as) > 0:
+		return "先处理上面的确认"
+	case len(qs) > 0:
+		return "先回答上面的问题"
+	}
+	return "补充要求，这一轮结束后发送"
 }
 
 // waitCards are the cards a task waits on the user for: its approvals, then
@@ -704,7 +720,7 @@ func userBubble(c *ui.Context, pal *palette, text string) {
 	ui.Row(c).Children(func() {
 		ui.Spacer(c)
 		// design-value: 气泡: 圆角按气泡的高度取, 末角留话尾
-		ui.Text(c, text).FontSize(14).LineHeight(1.5).Selectable().Padding(8, 16).Radius(14, 14, 6, 14).Background(pal.userMsg).MaxWidth(540)
+		fadeBlock(ui.Text(c, text).FontSize(14).LineHeight(1.5).Selectable().Padding(8, 16).Radius(14, 14, 6, 14).Background(pal.userMsg).MaxWidth(540))
 	})
 }
 
@@ -758,12 +774,19 @@ func (s *Shell) decidedAt(c *ui.Context, pal *palette, tk *taskView, steps []*ev
 	}
 }
 
-// decidedLine is one answer the user gave on an approval.
+// decidedLine is one answer the user gave on an approval, its check in the
+// steps' gutter and its words where theirs start; what it let through, whole,
+// is its tooltip.
 func decidedLine(c *ui.Context, pal *palette, d decision) {
 	t := c.Theme()
-	ui.Row(c).Key(fmt.Sprintf("decided:%d", d.n)).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icCheck).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, d.text).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable()
+	fadeBlock(ui.Row(c).Key(fmt.Sprintf("decided:%d", d.n)).Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Tooltip(d.choice + "：" + d.doing)).Children(func() {
+		ui.Box(c).Width(10).Height(1).Shrink(0)
+		mark := gutterDone
+		if d.choice != "允许" {
+			mark = gutterNone
+		}
+		stepGutter(c, pal, mark)
+		ui.Text(c, d.text).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable().Shrink(1).MinWidth(0)
 	})
 }
 
@@ -817,6 +840,26 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	if !live || liveAt < agentsAt || liveAt != len(blocks)-1 {
 		liveAt = -1
 	}
+	// What the words before each stretch said it would do: a command that
+	// says nothing of itself reads as that.
+	for _, b := range blocks {
+		if len(b.Texts) == 0 || len(b.Steps) == 0 {
+			continue
+		}
+		said := statedIntent(b.Texts[len(b.Texts)-1].Text)
+		if said == "" {
+			continue
+		}
+		if tk.intents == nil {
+			tk.intents = map[string]string{}
+		}
+		for _, e := range b.Steps {
+			if e.Kind == events.Tool {
+				tk.intents[e.Key] = said
+				break
+			}
+		}
+	}
 	key := "turn:" + run[0].Key
 	ui.Column(c).Key(key).Gap(12).Children(func() {
 		shown := blocks
@@ -852,7 +895,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 			for _, e := range b.Texts {
 				e := e
-				ui.Column(c).Key(e.Key).Children(func() {
+				fadeBlock(ui.Column(c).Key(e.Key)).Children(func() {
 					reply, _ := workMarker(e.Text)
 					text := openUIMessage(reply, e.Streaming)
 					switch {
@@ -941,6 +984,24 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		return
 	case calls == 0:
 		what = fmt.Sprintf("思考了 %d 次", thoughts)
+	case calls == 1:
+		// One call reads as its own row did while it ran: the same words.
+		for _, e := range steps {
+			if e.Kind == events.Tool && commandTool(e.ToolName) {
+				what, _ = s.stepLabel(v, tk, e)
+			}
+		}
+	}
+	// How long the work took, when the window saw each of its calls run.
+	var took time.Duration
+	timed := calls > 0
+	for _, e := range steps {
+		if e.Kind != events.Tool {
+			continue
+		}
+		d, ok := s.stepTime(tk, e)
+		timed = timed && ok
+		took += d
 	}
 	// A failure the work got past is history, not the state of the group:
 	// the line stays neutral and only the count keeps the danger colour.
@@ -961,19 +1022,19 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		label += " · " + failWords
 	}
 	ui.Column(c).Key(key).Gap(2).Children(func() {
-		row := ui.Row(c).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+		row := fadeBlock(ui.Row(c).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade))
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}
 		row.Children(func() {
-			arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-			target := float32(-90)
-			if open {
-				target = 0
-			}
-			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-			if blown {
-				ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger).Shrink(0)
+			stepChevron(c, pal, open)
+			switch {
+			case blown:
+				stepGutter(c, pal, gutterFail)
+			case calls > 0:
+				stepGutter(c, pal, gutterDone)
+			default:
+				stepGutter(c, pal, gutterNone)
 			}
 			ink := t.TextMuted
 			if blown {
@@ -984,6 +1045,9 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			// work got past them.
 			if failWords != "" {
 				ui.Text(c, "· "+failWords).FontSize(12.5).TextColor(inkOn(t, t.Danger, pal.content)).SingleLine().Shrink(0)
+			}
+			if timed {
+				ui.Text(c, clockWords(took)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 			}
 			ui.Spacer(c)
 		})
@@ -1003,7 +1067,7 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 // waiting on its approval is left to its card, which says the same.
 func (s *Shell) liveSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes) {
 	key := "fold:" + steps[0].Key + "·live"
-	rows := pendingOut(v, tk, callsOnly(steps))
+	rows := settledCalls(pendingOut(v, tk, callsOnly(steps)))
 	asking := waitingOnUser(v, tk)
 	if len(rows) == 0 && asking {
 		return
@@ -1030,7 +1094,7 @@ func (s *Shell) liveSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			s.turnSteps(c, pal, v, tk, rows, ch, true)
 		}
 		if !busy && !asking {
-			s.liveLine(c, pal, v, tk, len(rows) > 0)
+			s.liveLine(c, pal, v, tk)
 		}
 	})
 }
@@ -1045,6 +1109,20 @@ func callsOnly(steps []*events.Entry) []*events.Entry {
 		}
 	}
 	return out
+}
+
+// settledCalls are the calls of a stretch the model has finished writing: a
+// call still being written does not know yet what it is for, so its row
+// waits for its words rather than standing as a bare 运行命令 that changes
+// once they come; the turn's line says it is getting the step ready.
+func settledCalls(steps []*events.Entry) []*events.Entry {
+	kept := make([]*events.Entry, 0, len(steps))
+	for _, e := range steps {
+		if !e.Streaming {
+			kept = append(kept, e)
+		}
+	}
+	return kept
 }
 
 // pendingOut is a stretch of work without the calls waiting on their
@@ -1079,14 +1157,14 @@ func recentSteps(steps []*events.Entry, n int) []*events.Entry {
 	return steps[len(steps)-n:]
 }
 
-// turnFoot closes a finished turn of more than one step in one quiet line:
-// how many steps it took and how long it ran. What the task has cost is the
-// one cumulative figure in 看板's preview (taskTokens), never a turn's own
-// line, which only the latest request's usage would back. A click opens every
-// group, or folds them all again once they are open; a single step needs no
-// line of its own, its group above already says it. The model that answered
-// is in the line's tooltip, and stands in the line only when it is not the
-// one the chip asked for.
+// turnFoot closes every finished turn that did work in one quiet line: how
+// many steps it took and how long it ran, the same close for the first turn
+// and every one after it. What the task has cost is the one cumulative
+// figure in 看板's preview (taskTokens), never a turn's own line, which only
+// the latest request's usage would back. A click opens every group, or folds
+// them all again once they are open. The model that answered is in the
+// line's tooltip, and stands in the line only when it is not the one the
+// chip asked for.
 func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, blocks []turnBlock, turn string, last bool) {
 	total := 0
 	var replies []*events.Entry
@@ -1108,15 +1186,9 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 	answered := turnModel(replies)
 	asked := s.askedModel(v)
 	wrong := answered != "" && asked != "" && !sameModel(answered, asked)
-	if total < 2 && !wrong {
-		return
-	}
-	var parts []string
-	if total >= 2 {
-		parts = append(parts, fmt.Sprintf("共 %d 步", total))
-		if took := tk.turnTook[turn]; took >= 2*time.Second {
-			parts = append(parts, tookWords(took))
-		}
+	parts := []string{fmt.Sprintf("共 %d 步", total)}
+	if took := tk.turnTook[turn]; took >= 2*time.Second {
+		parts = append(parts, tookWords(took))
 	}
 	label := strings.Join(parts, " · ")
 	keys := func() []string {
@@ -1144,7 +1216,7 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 		tip += " · 由 " + s.modelTitle(answered) + " 回答"
 	}
 	k := "foot:" + turn
-	row := ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(strings.TrimSpace(label + " " + act)).Tooltip(tip).Transition(fade)
+	row := fadeBlock(ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(strings.TrimSpace(label + " " + act)).Tooltip(tip).Transition(fade))
 	if label != "" {
 		row.Cursor(ui.CursorPointer).Focusable()
 		if row.Hovered() {
@@ -1339,44 +1411,32 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		// are why the turn stopped here.
 		open = e.IsError
 	}
-	brief, mono := stepBrief(e)
-	if brief == "" {
-		brief = toolVerb(e.ToolName)
-	}
-	// A path a step names reads from the home folder, as ~.
-	brief = shortHomePaths(shortDir(brief))
-	// A file the user attached is in Alcove's data: by its name.
-	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
-		brief, mono = "附件 "+filepath.Base(brief), false
-	}
-	row := ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	brief, mono := s.stepLabel(v, tk, e)
+	row := fadeBlock(ui.Row(c).Key(key).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade))
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
-		arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
-		target := float32(-90)
-		if open {
-			target = 0
-		}
-		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-		// The step at work is the only one that turns: the spinner stands
-		// where its kind's icon would, and how long it has been at it follows
-		// its words, so a slow call is not just a moving circle.
-		if e.Busy() {
-			ui.Spinner(c).Size(11, 11).TextColor(t.TextMuted).Shrink(0)
-		} else {
-			ic := ui.Icon(c, stepIcon(e.ToolName)).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-			if e.IsError {
-				ic.TextColor(t.Danger)
-			}
+		stepChevron(c, pal, open)
+		// Every step's state stands in the one gutter before its words: the
+		// spinner while it runs, a check once it is done, so the words never
+		// move as it ends.
+		switch {
+		case e.Busy():
+			stepGutter(c, pal, gutterRun)
+		case e.IsError:
+			stepGutter(c, pal, gutterFail)
+		default:
+			stepGutter(c, pal, gutterDone)
 		}
 		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.Text.Alpha(0.8)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if mono {
 			txt.Font(pal.mono).FontSize(12)
 		}
-		if at, ok := tk.stepAt[e.Key]; ok && e.Busy() {
-			ui.Text(c, clockWords(max(0, s.nowT().Sub(at)))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+		// How long it has been at it follows its words, and how long it took
+		// once it is done.
+		if d, ok := s.stepTime(tk, e); ok {
+			ui.Text(c, clockWords(d)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 		}
 		// A failed step says so in a word, not only in its icon's color —
 		// once: an open command's block already reads 命令失败（代码 N）.
@@ -1402,6 +1462,92 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 			s.stepDetail(c, pal, v, tk, e, past)
 		})
 	}
+}
+
+// stepLabel is a step's row in words, the same from the moment it starts to
+// after it ends: what the call says it does, else the words of its command,
+// else what the model said it was about to do; its paths read from the
+// task's folder (or ~). mono reports that the words are a path.
+func (s *Shell) stepLabel(v *wsView, tk *taskView, e *events.Entry) (string, bool) {
+	brief, mono := stepBrief(e)
+	if brief == "" {
+		brief = toolVerb(e.ToolName)
+	}
+	if strings.HasPrefix(brief, "运行命令") && tk != nil {
+		if said := tk.intents[e.Key]; said != "" {
+			brief, mono = said+strings.TrimPrefix(brief, "运行命令"), false
+		}
+	}
+	// A file the user attached is in Alcove's data: by its name.
+	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
+		return "附件 " + filepath.Base(brief), false
+	}
+	dir := ""
+	if v != nil {
+		dir = taskDir(v, tk)
+	}
+	return workPaths(brief, dir), mono
+}
+
+// statedIntent is what the words before a step said it was about to do: their
+// last sentence, short.
+func statedIntent(text string) string {
+	reply, _ := workMarker(text)
+	parts := strings.FieldsFunc(strings.TrimSpace(reply), func(r rune) bool { return strings.ContainsRune("。！？!?\n", r) })
+	for i := len(parts) - 1; i >= 0; i-- {
+		if p := strings.Trim(strings.TrimSpace(parts[i]), "，,：:；;—"); p != "" && !strings.ContainsAny(p, "`*[]") {
+			return clip(p, 60)
+		}
+	}
+	return ""
+}
+
+// stepTime is how long a step has run, while it runs, or how long it took
+// once it is done, when the window saw it run.
+func (s *Shell) stepTime(tk *taskView, e *events.Entry) (time.Duration, bool) {
+	if at, ok := tk.stepAt[e.Key]; ok && e.Busy() {
+		return max(0, s.nowT().Sub(at)), true
+	}
+	d, ok := tk.stepTook[e.Key]
+	return d, ok && !e.Busy()
+}
+
+// rowState is the state a step's row shows in its gutter.
+type rowState uint8
+
+const (
+	gutterNone rowState = iota
+	gutterRun
+	gutterDone
+	gutterFail
+)
+
+// stepChevron is the chevron a row of the turn's timeline opens with, turned
+// down while the row is open.
+func stepChevron(c *ui.Context, pal *palette, open bool) {
+	arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
+	target := float32(-90)
+	if open {
+		target = 0
+	}
+	arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+}
+
+// stepGutter is the one column every row of a turn's timeline keeps for its
+// state, right after the chevron: one width whatever stands in it, so a row's
+// words start at the same place running, done, failed or with no mark.
+func stepGutter(c *ui.Context, pal *palette, g rowState) {
+	t := c.Theme()
+	ui.Row(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		switch g {
+		case gutterRun:
+			ui.Spinner(c).Size(11, 11).TextColor(t.TextMuted)
+		case gutterDone:
+			ui.Icon(c, icCheck).Size(12, 12).TextColor(pal.subtle)
+		case gutterFail:
+			ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger)
+		}
+	})
 }
 
 // stepBrief is a tool call in a word for its turn's list: what the call
@@ -1438,6 +1584,9 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 // never stand in the line: the command is behind the step's click.
 func stepDoing(e *events.Entry) string {
 	verb := toolVerb(e.ToolName)
+	if e.Streaming && commandTool(e.ToolName) {
+		return "准备下一步"
+	}
 	if commandTool(e.ToolName) {
 		if d := strings.TrimSpace(jsonString(e.Args, "description")); d != "" && !sensitiveTerminalLine.MatchString(d) {
 			return clip(oneLine(d), 60)
@@ -1469,11 +1618,13 @@ func commandOutcome(e *events.Entry) string {
 // model gave no description for still reads as a sentence, and the paths in
 // it stay behind the click.
 func commandWords(cmd string) string {
-	head := commandHead(innerCommand(cmd))
+	// A path under the home folder is no secret, however long: it reads
+	// as ~ before the line is checked for one.
+	head := shortHomePaths(shortDir(commandHead(innerCommand(cmd))))
 	if sensitiveTerminalLine.MatchString(head) {
 		return "运行命令"
 	}
-	words := strings.Fields(shortHomePaths(shortDir(head)))
+	words := strings.Fields(head)
 	if len(words) == 0 {
 		return ""
 	}
@@ -1538,7 +1689,7 @@ func (s *Shell) thinkingRow(c *ui.Context, pal *palette, tk *taskView, e *events
 		label = "思考中"
 	}
 	ui.Column(c).Key(key).Children(func() {
-		row := ui.Row(c).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+		row := fadeBlock(ui.Row(c).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade))
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}
@@ -1594,7 +1745,7 @@ func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		return
 	}
 	ui.Column(c).Key("live").Gap(2).Children(func() {
-		s.liveLine(c, pal, v, tk, false)
+		s.liveLine(c, pal, v, tk)
 		if !waitingOnUser(v, tk) {
 			liveSkeleton(c, pal)
 		}
@@ -1602,20 +1753,18 @@ func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 }
 
 // liveLine is what a turn at work is doing now in one line, with how long
-// the turn has run once it has; under steps, its mark stands where theirs
-// do.
-func (s *Shell) liveLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, underSteps bool) {
+// the turn has run once it has; its mark stands where the steps' do.
+func (s *Shell) liveLine(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	asking := waitingOnUser(v, tk)
 	ui.Row(c).Key("live-line").Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-		if underSteps {
-			// A step's row opens with its chevron, 10 wide.
-			ui.Box(c).Width(10).Height(1).Shrink(0)
-		}
+		// Its mark stands in the steps' gutter, after the room of their
+		// chevron, so the words that replace it start where it started.
+		ui.Box(c).Width(10).Height(1).Shrink(0)
 		if asking {
 			stateMark(c, pal, markWait)
 		} else {
-			ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
+			stepGutter(c, pal, gutterRun)
 		}
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if !asking && !tk.turnAt.IsZero() {
@@ -1633,7 +1782,8 @@ func liveSkeleton(c *ui.Context, pal *palette) {
 	ui.Column(c).Key("live-skel").Gap(2).Children(func() {
 		for i, w := range []float32{56, 38} {
 			ui.Row(c).Key(i).Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(10, 10).Radius(radS).Background(pal.hairline).Shrink(0)
+				ui.Box(c).Width(10).Height(1).Shrink(0)
+				ui.Box(c).Size(12, 12).Radius(radS).Background(pal.hairline).Shrink(0)
 				ui.Box(c).WidthPercent(w).Height(10).Radius(radS).Background(pal.code)
 				ui.Spacer(c)
 			})

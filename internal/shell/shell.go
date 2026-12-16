@@ -247,6 +247,15 @@ type taskView struct {
 	// stepAt is when each running tool call started, by its entry key, for
 	// the rail's 后台.
 	stepAt map[string]time.Time
+	// stepTook is how long each call the window saw run took, by its entry
+	// key, for its row once it is done.
+	stepTook map[string]time.Duration
+	// stopOnStart is a stop pressed while the turn was still starting: it
+	// goes through once the prompt is in.
+	stopOnStart bool
+	// intents are what the words before a call said it would do, by the
+	// call's entry key: the row of a command that says nothing of itself.
+	intents map[string]string
 	// confirmDiscard is set after removing the task was refused for its
 	// unmerged worktree: the menu then offers to discard the changes.
 	confirmDiscard bool
