@@ -62,10 +62,12 @@ func paneHead(c *ui.Context, pal *palette, p paneSpec) {
 		switch {
 		case len(p.tabs) > 1:
 			ui.ScrollHorizontal(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Row(c).Height(paneHeadH).Gap(4).AlignItems(ui.Center).Children(func() {
-					for _, tb := range p.tabs {
-						paneTabCell(c, pal, tb, false)
-					}
+				ui.Row(c).Height(paneHeadH).AlignItems(ui.Center).Children(func() {
+					segmentTrack(c, pal, "pane-tabs", func() {
+						for _, tb := range p.tabs {
+							paneTabCell(c, pal, tb, false)
+						}
+					})
 				})
 			})
 		case len(p.tabs) == 1:
@@ -84,56 +86,50 @@ func paneHead(c *ui.Context, pal *palette, p paneSpec) {
 	})
 }
 
-// paneTabCell is one tab of a pane's head, or, alone, its title: the same
-// shape and the same left edge either way, so a pane that gains a second
-// tab does not move its first.
+// paneTabCell is one tab of a pane's head, a segment of the window's one
+// segmented control, or, alone, its title: the same left edge either way,
+// so a pane that gains a second tab does not move its first.
 func paneTabCell(c *ui.Context, pal *palette, tb paneTab, alone bool) {
-	t := c.Theme()
-	tab := ui.Row(c).Key("pane-tab:"+tb.key).Height(paneTabH).Gap(4).Padding(0, 8).Radius(radM).AlignItems(ui.Center).
-		Shrink(1).MinWidth(0).Transition(fade)
-	if tb.close != nil {
-		tab.Padding(0, 4, 0, 8)
-	}
-	if !alone {
-		switch {
-		case tb.on:
-			tab.Background(pal.selected)
-		case tab.Hovered():
-			tab.Background(pal.hover)
-		}
-	}
-	tab.Children(func() {
-		cell := ui.Row(c).Key("pane-tab-cell:" + tb.key).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0)
-		ink := t.TextMuted
-		if tb.on || alone {
-			ink = t.Text
-		}
-		if !alone {
-			tip := tb.tip
-			if tip == "" {
-				tip = tb.label
-			}
-			cell.Cursor(ui.CursorPointer).Focusable().Label(tb.label).Tooltip(tip)
-		}
-		cell.Children(func() {
+	if alone {
+		ui.Row(c).Key("pane-tab:"+tb.key).Height(paneTabH).Gap(8).Padding(0, 8).AlignItems(ui.Center).
+			Shrink(1).MinWidth(0).Children(func() {
 			if tb.icon != nil {
-				ui.Icon(c, tb.icon).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Icon(c, tb.icon).Size(14, 14).TextColor(c.Theme().TextMuted).Shrink(0)
 			}
-			label := ui.Text(c, tb.label).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").MaxWidth(180).Shrink(1).MinWidth(0)
-			if alone {
-				label.FontSize(13).FontWeight(600)
-			}
+			heading(c, tb.label, 13).SingleLine().Ellipsis("…").MaxWidth(180).Shrink(1).MinWidth(0)
 			if tb.after != nil {
 				tb.after()
 			}
 		})
-		if !alone && cell.Clicked() && tb.pick != nil {
-			tb.pick()
+		return
+	}
+	tip := tb.tip
+	if tip == "" {
+		tip = tb.label
+	}
+	tab := segmentCell(c, pal, "pane-tab:"+tb.key, tb.label, tb.on).Tooltip(tip).Shrink(1).MinWidth(0)
+	if tb.close != nil {
+		tab.Padding(0, 2, 0, 8)
+	}
+	closed := false
+	tab.Children(func() {
+		if tb.icon != nil {
+			segmentIcon(c, tb.icon, tb.on)
+		}
+		segmentText(c, tb.label, tb.on).Ellipsis("…").MaxWidth(180).Shrink(1).MinWidth(0)
+		if tb.after != nil {
+			tb.after()
 		}
 		if tb.close != nil && smallIconButton(c, pal, icClose, tb.closeLabel).Shrink(0).Clicked() {
-			tb.close()
+			closed = true
 		}
 	})
+	switch {
+	case closed:
+		tb.close()
+	case tab.Clicked() && tb.pick != nil:
+		tb.pick()
+	}
 }
 
 // paneBody is a pane's scrolling body: the pane's padding at its sides,

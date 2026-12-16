@@ -330,10 +330,7 @@ func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
 // the right of the home page where the sheet has room for it beside the
 // page, over the page under this button where it has not.
 func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
-	b := smallButton(c, btnGhost, "项目概览")
-	if v.overview {
-		b.Background(pal.selected)
-	}
+	b := iconButton(c, pal, icList, "项目概览", v.overview)
 	if b.Clicked() {
 		v.overview = !v.overview
 		if v.overview && s.sideShown(v) {
@@ -387,7 +384,17 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 	for _, n := range a.days {
 		peak = max(peak, n)
 	}
-	ui.Row(c).Gap(4).AlignItems(ui.End).Children(func() {
+	// The days stand on one baseline drawn across them all: a quiet day is
+	// that line alone, so a week of few tasks reads as a chart and not as
+	// bars floating in a box.
+	var base float32 // where the days' labels began the frame before
+	days := ui.Row(c).AlignItems(ui.End)
+	days.Draw(func(p *ui.Painter, r ui.Rect) {
+		if base > r.Y {
+			p.Line(r.X, base-2, r.X+r.W, base-2, 1, pal.edge)
+		}
+	})
+	days.Children(func() {
 		for i, n := range a.days {
 			date := now.AddDate(0, 0, i-6)
 			key := date.Format(time.DateOnly)
@@ -395,7 +402,7 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 			if i == 6 {
 				day = "今天"
 			}
-			d := ui.Column(c).Grow(1).Basis(0).Height(124).Justify(ui.End).MinWidth(0).AlignItems(ui.Center).Padding(4, 0).Radius(radM).Gap(4).Focusable().Label("筛选" + day).Cursor(ui.CursorPointer)
+			d := ui.Column(c).Grow(1).Basis(0).Height(124).Justify(ui.End).MinWidth(0).AlignItems(ui.Center).Padding(4, 2).Radius(radM).Gap(4).Focusable().Label("筛选" + day).Cursor(ui.CursorPointer)
 			if *filter == key {
 				d.Background(pal.running.Alpha(.12))
 			} else if d.Hovered() {
@@ -416,9 +423,11 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 				// A quiet day draws no bar; a day with work keeps a
 				// readable height however busy the busiest was.
 				if n > 0 {
-					ui.Box(c).Width(20).Height(max(12, 72*float32(n)/float32(peak))).Radius(radS).Background(pal.running)
+					ui.Box(c).Width(20).Height(max(12, 72*float32(n)/float32(peak))).Radius(radS).Background(pal.running).Margin(0, 0, -2)
 				}
-				ui.Text(c, day).FontSize(11).SingleLine().TextColor(pal.subtle)
+				lbl := ui.Text(c, day).FontSize(11).SingleLine().TextColor(pal.subtle)
+				base = lbl.LayoutBounds().Y
+
 			})
 		}
 	})

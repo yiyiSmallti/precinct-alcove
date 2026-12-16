@@ -106,6 +106,7 @@ func TestFederatedMesh(t *testing.T) {
 				sh.Load()
 				win := ui.NewTester(sh.View, 1280, 3000)
 				win.Frame()
+				outOfSettings(win)
 				for _, label := range []string{"切换设备", "配对与管理设备…", "账号绑定", "更多 / 企业自建", "GitHub", "Google", "企业微信", "飞书", "自定义 OIDC"} {
 					check(win.Click(label))
 					win.Frame()

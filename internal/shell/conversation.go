@@ -641,10 +641,15 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			next(full)
 		}
 	}
+	quiet := false
+	if tk != nil {
+		as, qs := v.pending(tk)
+		quiet = len(as)+len(qs) > 0
+	}
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled, files: s.draftFiles(input),
-		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk),
+		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
 		head: head, compact: compact, newTask: tk == nil,
 		lead: func(fit composerFit) {
 			s.addToMessage(c, pal, v, tk, input)
@@ -1007,7 +1012,8 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			// The caret stands while these are the last words in: once a
 			// call follows them, the turn's live line speaks instead.
 			writing := e.Streaming && e == run[len(run)-1]
-			fadeBlock(ui.Column(c).Key(e.Key)).Children(func() {
+			para := fadeBlock(ui.Column(c).Key(e.Key))
+			para.Children(func() {
 				reply, _ := workMarker(e.Text)
 				msg := openUIMessage(reply, e.Streaming)
 				switch {
@@ -1015,7 +1021,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					if writing {
 						reply += streamCaret
 					}
-					ui.Text(c, reply).FontSize(13).LineHeight(1.55).TextColor(c.Theme().Text).Selectable()
+					orphanless(c, ui.Text(c, reply).FontSize(13).LineHeight(1.55).TextColor(c.Theme().Text).Selectable(), reply, 13, para.LayoutBounds().W)
 				case e.Streaming:
 					if writing {
 						msg += streamCaret

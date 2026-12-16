@@ -78,6 +78,7 @@ func TestDesktopMesh(t *testing.T) {
 	r.step("逐对配对", nil, "B 无监听地址，三端都未配置中继。B 与 A、C 配对后，C 仍需单独与 A 配对。")
 
 	// Use the same sidebar entry a user would click.
+	outOfSettings(win)
 	check(win.Click("切换设备"))
 	check(waitFor(func() bool { win.Frame(); return win.HasText("Laptop-B") && win.HasText("对方已连接") }, 3*time.Second))
 	check(win.Click("Laptop-B"))
@@ -103,6 +104,7 @@ func TestDesktopMesh(t *testing.T) {
 	if sh.ActiveDeviceID() != "" {
 		t.Fatal("did not return to A")
 	}
+	outOfSettings(win)
 	check(win.Click("切换设备"))
 	check(waitFor(func() bool { win.Frame(); return win.HasText("双向连接") }, 3*time.Second))
 	r.step("侧栏切换与通知", nil, "A 从设备菜单切换到 B，收到 B 的任务提醒，切回本机后菜单显示双向连接。")

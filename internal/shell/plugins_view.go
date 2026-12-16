@@ -262,7 +262,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 					}
 				}
 				ui.Text(c, strings.Join(parts, " · ")).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-				ui.Segmented(c, &s.pluginFilter, "全部", "已安装", "未安装").Label("插件筛选")
+				segmentPick(c, pal, "plugin-filter", "插件筛选", &s.pluginFilter, "全部", "已安装", "未安装")
 			})
 
 			s.pluginCheckResult(c, marketForm, "", true)
@@ -629,7 +629,9 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		}
 		s.pluginRestart(c, r, st, known)
 	}})
-	columnPage(c, pal, 720, func() {
+	// A narrower column than a list's: the detail is a few cards, and at a
+	// list's width they read as a strip across an empty sheet.
+	columnPage(c, pal, 600, func() {
 		// What the plugin is for comes first: its name and state, one line on
 		// what it does, the pages it brings and what it may do. Its settings
 		// wait below, or on the pages themselves.

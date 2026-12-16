@@ -23,31 +23,33 @@ func (f *replyFigure) canPie() bool {
 
 func (st *figureState) header(c *ui.Context, pal *palette) {
 	f, i := st.fig, st.selected
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, figureNum(f.Values[i])).FontSize(22).FontWeight(600).FontFeatures("tnum").SingleLine()
-			ui.Text(c, f.Labels[i]).FontSize(12).SingleLine().Ellipsis("…").TextColor(c.Theme().TextMuted).Tooltip(f.Labels[i]).Shrink(1).MinWidth(0)
-			if i > 0 && st.mode != "pie" {
-				diff := f.Values[i] - f.Values[i-1]
-				ui.Text(c, figureSigned(diff)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pal.running).Padding(4, 8).Background(pal.running.Alpha(.10)).Radius(radM).Tooltip("相比 " + f.Labels[i-1]).SingleLine()
-			}
+	t := c.Theme()
+	unit := figureUnit(f.Title)
+	ui.Row(c).AlignItems(ui.End).Gap(8).Wrap().Children(func() {
+		// The figure's one number says what it is: the point it stands for
+		// over it, its unit after it, and the change since the point
+		// before in the unit too.
+		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
+			ui.Text(c, f.Labels[i]).FontSize(12).FontWeight(500).SingleLine().Ellipsis("…").TextColor(t.TextMuted).Tooltip(f.Labels[i])
+			ui.Row(c).AlignItems(ui.End).Gap(8).MinWidth(0).Children(func() {
+				ui.Row(c).AlignItems(ui.End).Gap(4).Shrink(0).Children(func() {
+					ui.Text(c, figureNum(f.Values[i])).FontSize(22).FontWeight(600).FontFeatures("tnum").SingleLine()
+					if unit != "" {
+						ui.Text(c, unit).FontSize(12).TextColor(t.TextMuted).Padding(0, 0, 4).SingleLine()
+					}
+				})
+				if i > 0 && st.mode != "pie" {
+					diff := strings.TrimSpace(figureSigned(f.Values[i]-f.Values[i-1]) + " " + unit)
+					ui.Text(c, diff).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pal.running).Padding(2, 8).Margin(0, 0, 4).Background(pal.running.Alpha(.10)).Radius(radM).Tooltip("相比 " + f.Labels[i-1]).SingleLine()
+				}
+			})
 		})
-		ui.Row(c).Gap(2).Background(pal.code).Padding(2).Radius(radM).Shrink(0).Children(func() {
+		segmentTrack(c, pal, "figure-mode", func() {
 			for _, item := range []struct{ mode, label string }{{"bar", "柱状"}, {"line", "折线"}, {"pie", "占比"}} {
 				if item.mode == "pie" && !f.canPie() {
 					continue
 				}
-				active := st.mode == item.mode
-				b := ui.Row(c).Padding(4, 8).Radius(radS).Focusable().Label("切换为" + item.label + "图").Cursor(ui.CursorPointer).Transition(fade)
-				ink := c.Theme().TextMuted
-				if active {
-					b.Background(pal.card).Shadow(0, 1, 3, 0, pal.shadow)
-					ink = pal.running
-				} else if b.Hovered() {
-					b.Background(pal.hover)
-				}
-				b.Children(func() { ui.Text(c, item.label).FontSize(12).FontWeight(500).TextColor(ink) })
-				if b.Clicked() {
+				if segment(c, pal, "mode:"+item.mode, "切换为"+item.label+"图", item.label, st.mode == item.mode) {
 					st.mode = item.mode
 				}
 			}
@@ -73,6 +75,11 @@ func (st *figureState) plot(c *ui.Context, pal *palette) {
 		}
 	}
 	ticks := y.Ticks(4)
+	if unit := figureUnit(f.Title); unit != "" {
+		// The axis's values carry no unit each: one caption over the axis
+		// says it once.
+		ui.Text(c, "单位："+unit).FontSize(11).TextColor(pal.subtle).Padding(4, 0, 0)
+	}
 	sc := ui.ScrollHorizontal(c).Height(184)
 	sc.Children(func() {
 		ui.Column(c).Width(max(sc.LayoutBounds().W, float32(64*len(f.Labels)+56))).Shrink(0).Padding(8, 8, 4, 0).Children(func() {
@@ -141,7 +148,7 @@ func (st *figureState) plot(c *ui.Context, pal *palette) {
 							if i == active {
 								ink = pal.running
 							}
-							p.FillGradient(ui.Rect{X: px - w/2, Y: min(py, zero), W: w, H: max(py, zero) - min(py, zero)}, ui.LinearGradient{From: ink, To: ink.Mix(pal.card, .18), Angle: 180}, radM)
+							p.Fill(ui.Rect{X: px - w/2, Y: min(py, zero), W: w, H: max(py, zero) - min(py, zero)}, ink, radM)
 						} else {
 							if i == active {
 								p.Fill(circle(px, py, 10), pal.running.Alpha(.18), 10)
@@ -215,6 +222,25 @@ func (st *figureState) pie(c *ui.Context, pal *palette) {
 
 // figureNum writes a chart's number the way the reply's prose does: digits
 // grouped by thousands (151,200), at most four decimals, no exponent.
+// figureUnit is the unit a figure's title names in its closing brackets,
+// 元 of 「第三季度每月收入（元）」; "" when it names none.
+func figureUnit(title string) string {
+	title = strings.TrimSpace(title)
+	for _, br := range [][2]string{{"（", "）"}, {"(", ")"}} {
+		if !strings.HasSuffix(title, br[1]) {
+			continue
+		}
+		i := strings.LastIndex(title, br[0])
+		if i < 0 {
+			continue
+		}
+		if u := strings.TrimSpace(title[i+len(br[0]) : len(title)-len(br[1])]); u != "" && len([]rune(u)) <= 6 {
+			return u
+		}
+	}
+	return ""
+}
+
 func figureNum(v float64) string {
 	s := strconv.FormatFloat(v, 'f', -1, 64)
 	if r := strconv.FormatFloat(v, 'f', 4, 64); len(r) < len(s) {

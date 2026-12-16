@@ -293,8 +293,8 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 		cfgOpen := s.isSectionOpen(cfgKey, false)
 		ui.Column(c).Key("m:"+model).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			// The row is the choice: a click on it makes the model the one in
-			// use, and the one in use says so with its check alone, not a
-			// button that looks as if it could still be pressed.
+			// use, and the one in use says so with a 默认 tag by its name, not
+			// a button that looks as if it could still be pressed.
 			row := ui.Row(c).Key("use:"+model).Padding(8, 16).Gap(8).AlignItems(ui.Center).Transition(fade)
 			if current {
 				row.Label("正在使用 " + modelTitle(m)).Tooltip("新任务用这个模型")
@@ -305,14 +305,17 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 				}
 			}
 			cfgClicked := false
+			// The row's gear shows under the pointer, on the focus, and while
+			// its drawer is open: a gear on every row is a column of noise.
+			gear := cfgOpen || row.Hovered() || row.FocusWithin()
 			row.Children(func() {
-				ui.Row(c).Width(14).Shrink(0).Justify(ui.Center).Children(func() {
-					if current {
-						ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
-					}
-				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, modelTitle(m)).FontSize(13).SingleLine().Ellipsis("…")
+					ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
+						ui.Text(c, modelTitle(m)).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						if current {
+							tag(c, pal, "默认")
+						}
+					})
 					meta := "上下文 " + tokens(m.Context)
 					if len(m.Efforts) > 0 {
 						var names []string
@@ -324,6 +327,9 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				})
 				cfg := iconButton(c, pal, icGear, "调整上下文与思考强度", cfgOpen).Key("cfg:" + model)
+				if !gear {
+					cfg.Opacity(0)
+				}
 				if cfg.Clicked() {
 					cfgClicked = true
 					s.setSectionOpen(cfgKey, !cfgOpen)

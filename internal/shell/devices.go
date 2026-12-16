@@ -1716,14 +1716,16 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						{auth.ProviderOIDC, "自定义 OIDC"},
 					}
 					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-						for _, p := range primaryProviders {
-							if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
-								s.selectAccountProvider(p.id)
-								s.remote.authErr = ""
-								s.remote.authDeviceCode = ""
-								s.remote.authDeviceURI = ""
+						segmentTrack(c, pal, "auth-primary", func() {
+							for _, p := range primaryProviders {
+								if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
+									s.selectAccountProvider(p.id)
+									s.remote.authErr = ""
+									s.remote.authDeviceCode = ""
+									s.remote.authDeviceURI = ""
+								}
 							}
-						}
+						})
 						advLabel := "更多 / 企业自建"
 						if s.remote.authAdvancedOpen {
 							advLabel = "收起高级选项"
@@ -1733,7 +1735,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						}
 					})
 					if s.remote.authAdvancedOpen {
-						ui.Row(c).Gap(4).Wrap().Children(func() {
+						segmentTrack(c, pal, "auth-enterprise", func() {
 							for _, p := range enterpriseProviders {
 								if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
 									s.selectAccountProvider(p.id)

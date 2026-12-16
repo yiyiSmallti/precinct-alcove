@@ -129,6 +129,7 @@ func TestAccountMesh(t *testing.T) {
 				sh.Load()
 				window = ui.NewTester(sh.View, 1280, 1400)
 				window.Frame()
+				outOfSettings(window)
 				check(window.Click("切换设备"))
 				window.Frame()
 			}

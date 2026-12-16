@@ -226,7 +226,9 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		// reads at 4.5:1 on paper and on a card.
 		bg, fg, hoverFg, edge = t.SurfacePressed, t.Text, t.Text, t.Border
 		if t.Dark {
-			bg, fg, hoverFg = t.Surface, white, white
+			// The dark's own edge halves to nothing: the muted ink's edge
+			// keeps the button's outline readable at half.
+			bg, fg, hoverFg, edge = t.SurfaceHover, white, white, t.TextMuted
 		}
 		b.Disabled(true)
 	}

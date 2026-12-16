@@ -88,6 +88,16 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 	return s, ui.NewTester(s.View, 1100, 760)
 }
 
+// offSettings leaves the settings a shell with no workspace opens on: they
+// put the sidebar away, and a test of the sidebar starts on 看板.
+func offSettings(s *Shell) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.page == PageSettings {
+		s.page = PageTasks
+	}
+}
+
 // until waits for cond, checked under the shell's lock, redrawing as it goes.
 func until(t *testing.T, tt *ui.Tester, s *Shell, cond func() bool) {
 	t.Helper()

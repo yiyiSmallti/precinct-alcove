@@ -34,7 +34,7 @@ func (s *Shell) networkProxyRows(c *ui.Context, pal *palette) {
 	}
 	prefRow(c, pal, "网络代理", "", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Segmented(c, &d.mode, "跟随系统", "手动", "不用代理").Label("网络代理模式")
+			segmentPick(c, pal, "proxy-mode", "网络代理模式", &d.mode, "跟随系统", "手动", "不用代理")
 			if button(c, btnSecondary, "保存网络代理").Clicked() {
 				no := d.noProxy
 				p := netproxy.Settings{Mode: []string{"", "manual", "off"}[d.mode], URL: d.url, NoProxy: &no}

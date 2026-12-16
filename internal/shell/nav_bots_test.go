@@ -33,6 +33,7 @@ import (
 // and the sessions and workspaces of the old sidebar are gone.
 func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	botCard(t, s, "card-loom", "整理 12 月的周报素材", "maker", board.Running)
 	s.mu.Lock()
@@ -72,6 +73,7 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 // SyncLocalAgentBots show up in the sidebar bot strip and open their page.
 func TestLocalAgentBotsInSidebar(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	gemini, ok := agents.Get("gemini")
 	if !ok {
@@ -114,6 +116,7 @@ func TestLocalAgentBotsInSidebar(t *testing.T) {
 // into its bot.json.
 func TestBotPageSetsTheBotUp(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	botCard(t, s, "card-loom", "整理 12 月的周报素材", "maker", board.Running)
 	s.mu.Lock()
@@ -166,6 +169,7 @@ func TestBotPageSetsTheBotUp(t *testing.T) {
 // without the page being left.
 func TestInboxAnswersInPlace(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	v := taskPage(t, s, t.TempDir())
 	openPage(s, v, "chat-appr")
@@ -236,6 +240,7 @@ func TestInboxAnswersInPlace(t *testing.T) {
 
 func TestBotStripWheel(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	s.mu.Lock()
 	s.loadContacts()

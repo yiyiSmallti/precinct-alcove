@@ -474,6 +474,7 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 	if sh.ActiveDeviceID() != "" {
 		t.Fatalf("expected local device active initially")
 	}
+	outOfSettings(tester)
 	if !tester.HasText("MacBook-Controller") {
 		t.Fatalf("expected sidebar device switcher to show local device name, got texts: %v", tester.Texts())
 	}
@@ -1019,5 +1020,13 @@ func TestMeshEmailOTPAndGitHubDeviceFlow(t *testing.T) {
 	}
 	if gotCode != "ABCD-1234" || openedURL != "https://github.com/login/device" || v.Subject != "778899" {
 		t.Fatalf("unexpected GitHub Device Flow result: code=%q url=%q id=%+v", gotCode, openedURL, v)
+	}
+}
+
+// outOfSettings leaves the settings page a device with no model service
+// opens on: settings hides the task sidebar, where the device switcher is.
+func outOfSettings(tt *ui.Tester) {
+	if tt.HasText("返回") && tt.Click("返回") == nil {
+		tt.Frame()
 	}
 }
