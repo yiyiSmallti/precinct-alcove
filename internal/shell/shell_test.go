@@ -78,6 +78,9 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 		t.Fatal(err)
 	}
 	s := New(a)
+	// The bots' faces hold still, each in its mood's pose: a screen comes
+	// out the same every run.
+	s.faces.still = true
 	// Runs before t.TempDir removes the data directory.
 	t.Cleanup(s.inboxSaves.Wait)
 	t.Cleanup(s.saves.pending.Wait)

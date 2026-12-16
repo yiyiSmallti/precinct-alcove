@@ -1354,7 +1354,7 @@ func commandOutcome(e *events.Entry) string {
 		return " · 未找到命令"
 	}
 	if code, ok := exitStatus(e.Result); e.IsError && ok {
-		return " · 退出码 " + code
+		return " · 代码 " + code
 	}
 	return ""
 }

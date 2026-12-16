@@ -97,6 +97,7 @@ type Shell struct {
 	modelsUI
 	searchUI
 	effortUI
+	faces faceUI
 	composeState
 	slashState
 	conversationUI

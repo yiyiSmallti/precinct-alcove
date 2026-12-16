@@ -64,6 +64,10 @@ func stateMarkOf(r host.Installed, st sidecar.Status, known bool) mark {
 // (pluginTitle): Index's, cropped round, for her assistant, else
 // pluginMark.
 func (s *Shell) speakerMark(c *ui.Context, name string, size float32) {
+	if name != "" && name == s.assistantPlugin() {
+		s.indexPicture(c, size)
+		return
+	}
 	if b := s.face(name); b != nil {
 		avatar(c, b, size)
 		return

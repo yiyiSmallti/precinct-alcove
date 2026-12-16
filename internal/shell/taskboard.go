@@ -135,7 +135,9 @@ func (s *Shell) taskRows() []taskRow {
 			continue
 		}
 		var face func(*ui.Context, float32)
-		if b := s.face(plugin); b != nil {
+		if plugin != "" && plugin == s.assistantPlugin() {
+			face = func(c *ui.Context, size float32) { s.indexPicture(c, size) }
+		} else if b := s.face(plugin); b != nil {
 			face = func(c *ui.Context, size float32) { avatar(c, b, size) }
 		}
 		m := panelTaskMark(t.State)
