@@ -101,6 +101,8 @@ type LaunchSpec struct {
 	// Credential records the credential the route came from; Launch ignores
 	// it, callers compare it: two custom endpoints can share route and model.
 	Credential string
+	// ChatGPTCredential is set by the host for a personal Index main or tool model.
+	ChatGPTCredential string
 	// Tuning records the settings the launch was made with besides the
 	// route (reasoning effort, compaction, SOUL hash); Launch ignores it,
 	// callers compare it to restart a runtime the user retuned.

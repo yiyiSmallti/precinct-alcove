@@ -360,17 +360,23 @@ func TestScreens(t *testing.T) {
 		}
 		s.Register("@precinct/dovetail", sidecar.Contribution{ID: "market", Type: "settings_page", Raw: json.RawMessage(market)})
 		s.Register("@precinct/dovetail", sidecar.Contribution{ID: "market-nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"market-nav","type":"sidebar_item","title":"插件市场 · 1 个更新","icon":"puzzle","viewId":"market"}`)})
+		// The daily assistant is what she is from install: Index's
+		// assistant plugin, with her package's picture, so the rail carries
+		// no extra chat bubble on the plugin pages.
+		logo, _ := os.ReadFile("testdata/daily-avatar.png")
+		face, _ := ui.DecodeBitmap(logo)
 		s.mu.Lock()
 		s.plugins = []host.Installed{
 			{Name: "@precinct/dovetail", Version: "0.1.0", Sidecar: "bin/dovetail", Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}},
 			{Name: "@precinct/cloister", Version: "0.1.0", Sidecar: "bin/cloister", Capabilities: []string{"settings_page", "provider_endpoint", "workspace_hook"}},
-			{Name: "@precinct/daily", Version: "0.1.0", Sidecar: "bin/daily", Capabilities: []string{"inbox", "background"}},
+			{Name: "@precinct/daily", Version: "0.1.0", Title: "日常助手", Assistant: true, Sidecar: "bin/daily", Capabilities: []string{"inbox", "background"}},
 		}
 		s.sidecars = map[string]sidecar.Status{
 			"@precinct/dovetail": {State: sidecar.Running},
 			"@precinct/cloister": {State: sidecar.Running},
 			"@precinct/daily":    {State: sidecar.Crashed, Crashes: 3, LastError: "exit status 2", Stderr: "panic: open bot/state.db: permission denied"},
 		}
+		s.avatars = map[string]*ui.Bitmap{"@precinct/daily": face}
 		s.mu.Unlock()
 		shot("plugins-list")
 		s.mu.Lock()
@@ -396,8 +402,6 @@ func TestScreens(t *testing.T) {
 		// The daily assistant, Index's (alcove.assistant): its
 		// introduction, a workspace task request and its reminders page.
 		// Its package's own picture is the one the plugin list shows.
-		logo, _ := os.ReadFile("testdata/daily-avatar.png")
-		face, _ := ui.DecodeBitmap(logo)
 		intro := `{"id":"intro","type":"inbox_intro","title":"你好，我是日常助手","body":"我帮你记事、定提醒，每天早上给你一份简报。需要改文件或跑命令的事，我会先问你在哪个工作区里做，你同意了才开始。\n\n已经定好的提醒和我记住的事，随时可以在上方的「提醒与日程」「记忆」里查看和删除。","suggestions":[
 			{"label":"定个提醒","text":"明天早上 9 点提醒我交周报"},{"label":"每天重复","text":"每个工作日下午 6 点提醒我写日报"},
 			{"label":"记住一件事","text":"记住：我每周三下午固定开组会"},{"label":"今天有什么","text":"今天我有哪些提醒和要跟进的事？"},
@@ -451,10 +455,13 @@ func TestScreens(t *testing.T) {
 		s.mu.Unlock()
 		s.mu.Lock()
 		s.page = PageWaiting
+		// The shot is of the ask, not the approval the list would open on.
+		s.inboxSel = "ask:0@precinct/dailya1"
 		s.mu.Unlock()
 		shot("waiting-ask")
 		s.mu.Lock()
 		s.taskAsks = nil
+		s.inboxSel = ""
 		s.page = pageView + "@precinct/daily#reminders"
 		ch.unread = 3
 		s.mu.Unlock()
@@ -584,6 +591,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}
 		s.page = PageWaiting
+		s.inboxSel = "ask:0@precinct/dailya1"
 		s.mu.Unlock()
 		tt.SetSize(1280, 1100)
 		shot("waiting-groups")

@@ -355,7 +355,7 @@ func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
 			gtd       bool
 		}{
 			{"时间", "按项目分组，置顶优先，其余按创建时间从新到旧排列", false},
-			{"GTD", "跨工作区按状态分组，点击组名展开或收起，右键任务可设置 GTD 状态", true},
+			{"按状态", "跨工作区按状态分组，点击组名展开或收起，右键任务可设置 GTD 状态", true},
 		} {
 			if sidebarChoice(c, pal, opt.name, opt.name+" 排序", opt.tip, s.settings.SidebarGTD == opt.gtd) {
 				s.settings.SidebarGTD = opt.gtd
@@ -518,17 +518,18 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		if tk.meta.Pinned {
-			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-		}
 		txt := ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
-		// One sign at the row's end, always a mark: how it is going when
-		// that needs a look (running, 等你, 出错, 已停止), with its word on
-		// hover, else that it has news. The GTD plan is said by the GTD
-		// view's groups and the row's menu, not by a pill in this column.
+		// Signs at the row's end in one column: the pin, then the mark of
+		// how it is going when that needs a look (running, 等你, 出错,
+		// 已停止), with its word on hover, else that it has news. The GTD
+		// plan is said by the GTD view's groups and the row's menu, not by
+		// a pill in this column.
+		if tk.meta.Pinned {
+			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+		}
 		switch m := row.status.mark; {
 		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
 			stateMarkTip(c, pal, m, row.status.word)
@@ -739,14 +740,10 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	if len(list) == 0 && !canMake {
 		return
 	}
-	// A heading says what the row of pictures is, the same word 新 bot uses.
-	ui.Row(c).Key("bots:head").Height(22).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Bot").FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
-	})
-	// One row, whatever the number of bots: the row of pictures scrolls
-	// aside, so 新 bot stays on the line instead of wrapping under it alone.
-	// The row shows whole pictures only, as many as fit, with 新 bot right
-	// after the last: a picture is never cut at the edge, nor its ring.
+	// The row of pictures needs no heading of its own: it is one quiet row
+	// under 自动化 so the task list starts higher. The row shows whole
+	// pictures only, as many as fit, with 新 bot right after the last: a
+	// picture is never cut at the edge, nor its ring.
 	row := ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 8).AlignItems(ui.Center)
 	room := row.LayoutBounds().W - 12
 	if canMake {
@@ -783,19 +780,14 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 			// 新 bot is not one of the pictures: the gap sets it apart from
 			// the scrollable row.
 			ui.Box(c).Width(4).Shrink(0)
-			b := ui.Column(c).Key("bots:new").Width(botTileW).Gap(2).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Label("新 Bot").Tooltip("新 Bot")
-			hover := b.Hovered()
+			b := ui.Row(c).Key("bots:new").Size(botRingW, botRingW).Radius(botRingW/2).AlignItems(ui.Center).Justify(ui.Center).
+				BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline).
+				Cursor(ui.CursorPointer).Focusable().Label("新 Bot").Tooltip("新 Bot").Transition(fade)
+			if b.Hovered() {
+				b.Background(pal.hover)
+			}
 			b.Children(func() {
-				disc := ui.Row(c).Size(botRingW, botRingW).Radius(botRingW/2).AlignItems(ui.Center).Justify(ui.Center).
-					BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline)
-				if hover {
-					disc.Background(pal.hover)
-				}
-				disc.Children(func() {
-					ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
-				})
-				ui.Text(c, "新 Bot").FontSize(10.5).TextColor(pal.subtle).SingleLine()
+				ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
 			})
 			if b.Clicked() {
 				s.newBot()
@@ -805,18 +797,8 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 }
 
 // botTileW is the width of a bot in the sidebar's row: its picture in its
-// ring, its name under it.
+// ring.
 const botTileW float32 = 40
-
-// tileName is a bot's name under its picture: the first word of a name of
-// several (Claude Code → Claude), which fits the tile where the whole name
-// was cut to 「Claud…」. The tooltip and the bot's page say it in full.
-func tileName(name string) string {
-	if i := strings.IndexByte(name, ' '); i > 0 {
-		return name[:i]
-	}
-	return name
-}
 
 // botRingW is the side of the ring round a bot's picture: the picture plus
 // room for the ring that marks the bot whose page is open.
@@ -879,12 +861,6 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 				})
 			}
 		})
-		name := ui.Text(c, tileName(ct.Name)).FontSize(10.5).SingleLine().Ellipsis("…").MaxWidth(botTileW)
-		if sel {
-			name.TextColor(t.Text).FontWeight(600)
-		} else {
-			name.TextColor(pal.subtle)
-		}
 	})
 	if sel && s.bots.stripShown != page {
 		// The bot opened elsewhere (a card, a search) is brought into the

@@ -221,11 +221,11 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		}
 	}})
 
-	ui.Scroll(c).Grow(1).Children(func() {
-		// Nothing installed and no market to browse: one empty state, not a
-		// card per filter with a button each. The way to install is the one
-		// in the title bar.
-		if len(s.installedPlugins()) == 0 && marketCT == nil {
+	// Nothing installed and no market to browse: one empty state, not a
+	// card per filter with a button each, centered in the empty sheet.
+	// The way to install is the one in the title bar.
+	if len(s.installedPlugins()) == 0 && marketCT == nil {
+		ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			body := "插件市场是 Alcove 自带的插件商店，装上它就能一键安装插件。"
 			if _, ok := s.installed(marketPlugin); ok {
 				body = "插件市场正在启动，或者暂时没有能装的插件。稍等一下，或者从文件装自己的插件包。"
@@ -241,8 +241,11 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 					ui.Spinner(c)
 				}
 			})
-			return
-		}
+		})
+		return
+	}
+
+	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(24, 40, 40).Gap(16).MaxWidth(colW).Children(func() {
 			// Summary line and filter tabs (全部 / 已安装 / 未安装).
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
@@ -258,7 +261,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 				ui.Segmented(c, &s.pluginFilter, "全部", "已安装", "未安装").Label("插件筛选")
 			})
 
-			s.pluginCheckResult(c, marketForm, "")
+			s.pluginCheckResult(c, marketForm, "", true)
 			if s.planErr != "" {
 				errorNote(c, s.planErr)
 			}
@@ -601,8 +604,22 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 			s.openPlugins()
 		}
 	}}
-	pageHeader(c, pal, head{mark: func() { s.pluginMark(c, name, headFace) }, parents: []crumb{back}, title: s.packageTitle(name), actions: func() {
-		s.pluginCheckButton(c, marketForm)
+	parents := []crumb{back}
+	title := s.packageTitle(name)
+	// A plugin the market lists sits under the market's own page, so the
+	// detail reads 插件 › 插件市场 › <name> and not the same trail as the
+	// list itself. The market's own detail ends on 详情: its name is the
+	// page it stands for.
+	if s.pluginBackPage == "" && marketForm != nil {
+		if nav := s.marketNav(); nav != nil && (name == marketPlugin || marketHasCard(marketForm.page, name)) {
+			nav := *nav
+			parents = append(parents, crumb{label: "插件市场", open: func() { s.page = nav.page }})
+			if name == marketPlugin {
+				title = "详情"
+			}
+		}
+	}
+	pageHeader(c, pal, head{mark: func() { s.pluginMark(c, name, headFace) }, parents: parents, title: title, actions: func() {
 		if s.busy[name] {
 			ui.Spinner(c)
 		}
@@ -627,11 +644,26 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 						})
 					})
 				})
+				// The one update control sits beside the version it acts
+				// on: 更新 while the market offers a newer build, 检查更新
+				// while it does not say so.
+				offer := ""
+				if marketForm != nil {
+					_, offer = pluginUpdateOffer(marketForm.page, name, s.pluginCheck != nil)
+				}
+				if offer != "" {
+					enabled := !marketForm.busy && !s.planBusy && s.plan == nil && !s.busy[name]
+					if usableButton(c, btnPrimary, "更新", enabled).Clicked() && enabled {
+						s.submit(marketPlugin, "market", marketForm, offer)
+					}
+				} else {
+					s.pluginCheckButton(c, marketForm)
+				}
 			})
 			if about := s.pluginAbout(name); about != "" {
 				ui.Text(c, about).FontSize(13).LineHeight(1.6).TextColor(t.TextMuted).Selectable().Padding(0, 16, 12)
 			}
-			s.pluginCheckResult(c, marketForm, name)
+			s.pluginCheckResult(c, marketForm, name, false)
 			if known && st.State != sidecar.Running && (st.LastError != "" || st.Stderr != "") {
 				ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 					if st.LastError != "" {
@@ -649,7 +681,14 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		if hasCap(r, "inbox") {
 			links = append(links, pageLink{id: "inbox", title: "对话"})
 		}
-		links = append(links, s.pageLinks(name)...)
+		for _, pg := range s.pageLinks(name) {
+			// A page named like the plugin itself only says the title
+			// again: the market's own page under 它的功能 read 插件市场.
+			if pg.title == s.packageTitle(name) {
+				continue
+			}
+			links = append(links, pg)
+		}
 		if len(links) > 0 {
 			settingsGroup(c, pal, "它的功能", func() {
 				for _, pg := range links {
@@ -1026,7 +1065,7 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 // from waits behind the page's gear.
 func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, narrow bool) {
 	t := c.Theme()
-	s.pluginCheckResult(c, f, "")
+	s.pluginCheckResult(c, f, "", true)
 	broken := marketIndexError(f.page) || indexReadFailed(f.err)
 	if broken {
 		s.marketIndexNotice(c, pal)
@@ -1098,6 +1137,17 @@ func marketCards(p settingsPage) []int {
 		}
 	}
 	return cards
+}
+
+// marketHasCard reports whether the market page carries a card for the
+// plugin: a detail under it reads 插件 › 插件市场 › <name>.
+func marketHasCard(p settingsPage, name string) bool {
+	for _, i := range marketCards(p) {
+		if marketCardPackage(marketPlugin, "market", p.Sections[i].Caption) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // marketSourceGroup is where the market reads its plugins from: its address

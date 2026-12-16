@@ -45,12 +45,10 @@ type composerFit struct {
 
 // composerFits is the foot by the card's own width, widest first: all of it at
 // 600, then the model's name shorter and the chips' words shorter, then the
-// effort's meter without its name, and under 280 (the window at its least
-// with the right column open) the model's mark alone and the chips without
-// their ▾. The foot is three chips — who runs it, how it runs (one 运行设置
-// chip for the tier, the mode and the folder), and the model — so each keeps
-// its words down to the narrowest card a page lays out: a sign alone does not
-// say which executor, which tier or which model it is. The send button, the ＋
+// effort's meter without its name, and under 380 the words go: a chip cut to
+// 「工作区…」 names nothing, so it collapses to its mark alone, and its
+// tooltip still says the words (a sign alone does not say which executor or
+// tier either — the mark and its tooltip carry it). The send button, the ＋
 // and the ring are at every width, so the foot is one row at the narrowest
 // card there is.
 var composerFits = []struct {
@@ -60,8 +58,8 @@ var composerFits = []struct {
 	{600, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 200, chevron: true}},
 	{480, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 140, nameMax: 120, chevron: true}},
 	{380, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 120, nameMax: 96, chevron: true}},
-	{280, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
-	{0, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 56}},
+	{280, composerFit{executor: true, permission: false, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
+	{0, composerFit{executor: false, permission: false, effort: false, percent: false, modelName: 0}},
 }
 
 // wide is how wide a chip's words may grow at this fit: def where the card

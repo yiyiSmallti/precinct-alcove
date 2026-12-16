@@ -164,11 +164,13 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		// scrolls; pinned, it takes from the room: either way the choice
 		// holds from one frame to the next.
 		inline := len(as)+len(qs) > 0 && tk.scroll.MaxY <= 0 && !s.envBlocks(tk)
-		scrollFading(c, pal, &tk.scroll, func() {
+		scrollFadingFill(c, pal, &tk.scroll, func(fill float32) {
 			// The foot is the column's gap: at the end, the card pinned under
 			// the conversation (an approval, the composer) follows the last
-			// block at the same distance as any block follows another.
-			ui.Column(c).Padding(28, 32, 16).AlignItems(ui.Center).Children(func() {
+			// block at the same distance as any block follows another. A
+			// conversation shorter than the view grows from the foot up,
+			// like a chat's first messages, not a block hung at the top.
+			ui.Column(c).MinHeight(fill).Padding(28, 32, 16).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 					if len(sess.Entries) == 0 && !running {
 						msg := "在下面输入，Alcove 会在这个文件夹里执行。"

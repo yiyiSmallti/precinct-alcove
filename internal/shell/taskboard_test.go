@@ -191,7 +191,11 @@ func TestTasksV2StateFilter(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if err := tt.Click("筛选 进行中"); err != nil {
+	if err := tt.Click("按状态筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("进行中 1"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

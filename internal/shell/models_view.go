@@ -34,7 +34,7 @@ var providerGroups = []struct {
 	ids   []string
 }{
 	{"国内", []string{"deepseek-official", "moonshotai-cn", "zai-coding-cn", "qwen-token-plan-cn", "minimax-cn", "xiaomi"}},
-	{"国际", []string{"openai", "anthropic", "google", "xai", "mistral", "groq"}},
+	{"国际", []string{credentials.ChatGPT, "openai", "anthropic", "google", "xai", "mistral", "groq"}},
 	{"聚合与自定义", []string{"openrouter", "opencode-go", credentials.Custom}},
 }
 
@@ -438,7 +438,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 	defOpen := len(s.creds) == 0 || f.open
 	s.collapsibleGroup(c, pal, "model:add", "添加服务", "选一家服务商", defOpen, func() {
 		// The service comes first, then its fields. With one picked, the
-		// fifteen chips fold into that one line, so the fields and the
+		// service chips fold into that one line, so the fields and the
 		// form's buttons stay in view under it.
 		if p, ok := providerNamed(f.provider); f.open && ok {
 			ui.Column(c).Key("form:" + p.ID).Children(func() {
@@ -458,12 +458,15 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 					ui.Text(c, g.title).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(4, 0, 0)
 					ui.Row(c).Gap(4).Wrap().Grow(1).MinWidth(0).Children(func() {
 						for _, id := range g.ids {
+							if id == credentials.ChatGPT && s.isRemote() {
+								continue
+							}
 							p, ok := credentials.ProviderOf(id)
 							if !ok {
 								continue
 							}
 							if serviceChip(c, pal, p.Name, false) {
-								s.cancelZCode()
+								s.dropForm()
 								s.formGen++
 								s.form = credForm{provider: p.Name, open: true, protocol: credentials.Protocols[0].Name, gen: s.formGen}
 							}
@@ -487,7 +490,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 func serviceChip(c *ui.Context, pal *palette, name string, on bool) bool {
 	t := c.Theme()
 	chip := chipButton(c, pal, "svc:"+name, name, on)
-	// One width for the chips that fit in it: fifteen services in ragged
+	// One width for the chips that fit in it: services in ragged
 	// rows of two and three read as a pile, in columns as a list.
 	chip.MinWidth(112)
 	chip.Children(func() {
@@ -514,6 +517,10 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		}
 		textField(c, pal, &f.label, btnM, usable).Placeholder("例如：" + name).Grow(1)
 	})
+	if p.ID == credentials.ChatGPT {
+		s.chatGPTForm(c, pal)
+		return
+	}
 	if custom {
 		prefRow(c, pal, "接口地址", "", func() {
 			textField(c, pal, &f.baseURL, btnM, usable).Placeholder("https://api.example.com/v1").Grow(1)
@@ -583,7 +590,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		}
 		if usableButton(c, btnPrimary, "保存", len(missing) == 0 && !f.saving).Clicked() && !f.saving {
 			f.saving = true
-			s.addCredential()
+			s.saveCredential(nil)
 		}
 	})
 }
@@ -647,7 +654,7 @@ func (s *Shell) zcodeDone(gen int, run *zcodeLoginUI, cancel context.CancelFunc,
 	cancel()
 	f := &s.form
 	f.saving = true
-	s.addCredential()
+	s.saveCredential(nil)
 }
 
 // cancelZCode stops a ZCode sign-in in flight on the credential form.
@@ -660,8 +667,11 @@ func (s *Shell) cancelZCode() {
 	}
 }
 
-// dropForm closes the credential form, stopping a ZCode sign-in in flight.
+// dropForm closes the credential form and cancels any browser sign-in.
 func (s *Shell) dropForm() {
+	if s.form.chatGPT != nil {
+		s.form.chatGPT.cancel()
+	}
 	s.cancelZCode()
 	s.form = credForm{}
 }
@@ -702,17 +712,28 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 				status = "正在获取模型列表…"
 			case m.saveErr != "":
 				status, col = "保存失败："+m.saveErr, t.Danger
+			case cr.Provider == credentials.ChatGPT && m.err != "":
+				source := "内置列表"
+				if len(cr.ReportedModels) > 0 {
+					source = "上次获取的列表"
+				}
+				status, col = m.err+"，当前显示"+source, t.Danger
 			case m.err != "":
 				if modelsUnsupported(m.err) {
 					status = "这个服务不支持列出模型，直接输入模型名添加。"
 				} else {
 					status, col = "获取失败："+m.err, t.Danger
 				}
+			case cr.Provider == credentials.ChatGPT:
+				status = fmt.Sprintf("账号可见 %d 个 · 已选 %d 个", len(m.remote), len(m.picked))
+				if s.isRemote() {
+					status = "请在运行 Alcove 的电脑上刷新 ChatGPT 模型"
+				}
 			case m.remote != nil:
 				status = fmt.Sprintf("%d 个可用 · 已选 %d 个", len(m.remote), len(m.picked))
 			}
 			ui.Text(c, status).FontSize(12).TextColor(col).Grow(1).MinWidth(0).Selectable()
-			if credentials.CanList(cr) && !m.fetching && !m.saving && !s.isRemote() && smallButton(c, btnGhost, "刷新列表").Clicked() {
+			if (cr.Provider == credentials.ChatGPT || credentials.CanList(cr)) && !m.fetching && !m.saving && !s.isRemote() && smallButton(c, btnGhost, "刷新列表").Clicked() {
 				s.fetchModels(cr)
 			}
 			if m.fetching || m.saving {

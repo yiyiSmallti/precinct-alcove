@@ -55,12 +55,14 @@ func TestComposerFootLevels(t *testing.T) {
 		{480, composerFit{executor: true, permission: true, effort: true, percent: true, modelName: 140, nameMax: 120, chevron: true}},
 		{479, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 120, nameMax: 96, chevron: true}},
 		{380, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 120, nameMax: 96, chevron: true}},
-		{379, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
-		{280, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
-		{279, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 56}},
-		// The send button, the ＋ and the ring are at every width, and who
-		// runs the turn and how it runs keep a word at every width.
-		{0, composerFit{executor: true, permission: true, effort: false, percent: false, modelName: 0, nameMax: 56}},
+		// A chip cut to 「工作区…」 names nothing: under 380 the run
+		// settings' chip is its sign alone, the tooltip still saying the
+		// words; under 280 every chip is its sign alone.
+		{379, composerFit{executor: true, permission: false, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
+		{280, composerFit{executor: true, permission: false, effort: false, percent: false, modelName: 72, nameMax: 64, chevron: true}},
+		{279, composerFit{}},
+		// The send button, the ＋ and the ring are at every width.
+		{0, composerFit{}},
 	} {
 		if got := composerFitAt(c.w); got != c.want {
 			t.Errorf("a card %v wide shows %+v, want %+v", c.w, got, c.want)

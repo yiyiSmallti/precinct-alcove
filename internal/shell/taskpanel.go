@@ -200,6 +200,15 @@ type panelBuiltinRow struct {
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	rows := s.boardRows()
 	hasRows := len(rows) > 0 || s.taskFiltersActive()
+	// The preview's width is known before the title bar is drawn: the 新建
+	// menu opens inside the list column, never over the preview's head.
+	visible := s.filterTaskRows(rows)
+	r, preview := s.selectedTaskRow(visible)
+	listW, previewW := s.sheetW(c), float32(0)
+	if preview {
+		previewW = min(400, listW*0.54)
+		listW -= previewW
+	}
 	var submitted bool
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: "看板", actions: func() {
 		s.boardTabs(c, pal)
@@ -214,7 +223,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			submitted = field.Submitted()
 		}
 		if v := s.view(s.curWS); v != nil {
-			s.newEntryMenu(c, pal, v)
+			s.newEntryMenu(c, pal, v, previewW)
 		} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
 			s.createWorkspace()
 		}
@@ -232,19 +241,12 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			s.botFilterMenu(c, pal)
 		}
 	})
-	visible := s.filterTaskRows(rows)
 	if submitted && strings.TrimSpace(s.boardSearch) != "" && len(visible) == 1 {
 		if r := visible[0]; r.open != nil {
 			r.open()
 		} else {
 			s.taskSel = r.key
 		}
-	}
-	r, preview := s.selectedTaskRow(visible)
-	listW, previewW := s.sheetW(c), float32(0)
-	if preview {
-		previewW = min(400, listW*0.54)
-		listW -= previewW
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
@@ -277,7 +279,7 @@ func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
 
 // taskFiltersActive reports whether the page is narrowed by any filter.
 func (s *Shell) taskFiltersActive() bool {
-	return s.panelFilter != "" || s.botFilter != "" || strings.TrimSpace(s.boardSearch) != ""
+	return s.panelFilter != "" || s.botFilter != "" || s.boardWS != "" || strings.TrimSpace(s.boardSearch) != ""
 }
 
 // panelGroupBox is a group of the task panel: its title over a box whose
@@ -630,8 +632,10 @@ type taskPanelUI struct {
 	panelDetails  map[string]bool    // expandable task details open in the task panel
 	panelFilter   string             // the head's state filter: "" all, run, wait, stuck
 	botFilter     string             // narrow to one bot, by name; "" all
+	boardWS       string             // narrow the board to one project, by workspace ID; "" all
 	boardSearch   string             // words in a task's title, ID, workspace or assignee
 	taskSel       string             // the row the preview shows, by key
 	previewDrafts map[string]*string // the preview's boxes, their words by row key
 	taskFold      map[string]bool    // folded status groups on the task page
+	newMenuOpen   bool               // the 新建 chevron's popover is open
 }

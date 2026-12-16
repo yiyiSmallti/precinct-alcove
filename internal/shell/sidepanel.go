@@ -745,9 +745,21 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	ui.Row(c).Key("side-strip").Height(38).Shrink(0).AlignItems(ui.Stretch).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		// The strip stretches its tabs to its height; the switch is centered
-		// on the tabs' line rather than pinned to the top.
-		if iconButton(c, pal, icFolder, "文件", st.treeOn).Size(26, 26).AlignSelf(ui.Center).Margin(0, 0, 0, 4).Clicked() && !st.treeOn {
-			st.treeOn = true
+		// on the tabs' line rather than pinned to the top. 文件 and the
+		// workspace's name stand where the tree does, so the column says
+		// whose files it holds.
+		treeTip := "展开文件树"
+		if st.treeOn {
+			treeTip = "收起文件树"
+		}
+		if iconButton(c, pal, icFolder, "文件", st.treeOn).Size(26, 26).AlignSelf(ui.Center).Margin(0, 0, 0, 4).Tooltip(treeTip).Clicked() {
+			st.treeOn = !st.treeOn
+		}
+		if st.treeOn {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, "文件").FontSize(12.5).FontWeight(600).SingleLine()
+				ui.Text(c, s.wsName(v.ws)).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(150)
+			})
 		}
 		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {
 			ui.Row(c).Height(38).AlignItems(ui.Stretch).Children(func() {
@@ -791,13 +803,6 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			})
 		})
 		ui.Row(c).Gap(2).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-			if st.treeOn {
-				// The tree closes from the strip's right end, in the row of
-				// the tabs it stands beside: no row of its own for a ×.
-				if smallIconButton(c, pal, icClose, "关闭文件树").Clicked() {
-					st.treeOn = false
-				}
-			}
 			iconButton(c, pal, icPlus, "打开", false).PopoverMenuButton(func(m *ui.Menu) {
 				m.Item("打开文件…").Chosen() // the tree is the way to files
 				if m.Item("改动").Chosen() {

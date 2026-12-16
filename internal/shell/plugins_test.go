@@ -121,7 +121,7 @@ func TestInboxRejectsBadItems(t *testing.T) {
 func TestPluginSettingsPage(t *testing.T) {
 	s, tt := newShell(t)
 	f := withPlugin(s, "settings_page", "sidebar_item")
-	page := `{"id":"main","type":"settings_page","title":"日常助手","sections":[{"title":"通用","fields":[
+	page := `{"id":"main","type":"settings_page","title":"偏好","sections":[{"title":"通用","fields":[
 		{"id":"name","type":"text","label":"称呼","value":"小李"},
 		{"id":"quiet","type":"toggle","label":"夜间免打扰","value":true},
 		{"id":"tone","type":"select","label":"语气","value":"brief","options":[{"value":"brief","label":"简洁"},{"value":"warm","label":"亲切"}]},

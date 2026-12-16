@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,6 +54,7 @@ type Provider struct {
 // credential.
 var Providers = []Provider{
 	{ID: "deepseek-official", Name: "DeepSeek", KeyEnv: "DEEPSEEK_API_KEY", BaseEnv: "DEEPSEEK_BASE_URL", Models: []string{"deepseek-v4-flash", "deepseek-v4-pro"}, Base: "https://api.deepseek.com", Listing: ListOpenAI},
+	{ID: ChatGPT, Name: "ChatGPT", Models: []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"}},
 	{ID: "openai", Name: "OpenAI", KeyEnv: "OPENAI_API_KEY", Models: []string{"gpt-5.5", "gpt-6.1-sol", "gpt-5.4-mini"}, Base: "https://api.openai.com/v1", Listing: ListOpenAI},
 	{ID: "anthropic", Name: "Anthropic Claude", KeyEnv: "ANTHROPIC_API_KEY", Models: []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"}, Base: "https://api.anthropic.com", Listing: ListAnthropic},
 	{ID: "google", Name: "Google Gemini", KeyEnv: "GEMINI_API_KEY", Models: []string{"gemini-pro-latest", "gemini-flash-latest"}, Base: "https://generativelanguage.googleapis.com/v1beta", Listing: ListGoogle},
@@ -119,6 +121,9 @@ func ModelOf(c Credential) string {
 		return c.Model
 	}
 	if p, ok := ProviderOf(c.Provider); ok && len(p.Models) > 0 {
+		if c.Provider == ChatGPT && len(c.ReportedModels) > 0 && !slices.Contains(c.ReportedModels, p.Models[0]) {
+			return c.ReportedModels[0]
+		}
 		return p.Models[0]
 	}
 	return ""
@@ -134,6 +139,9 @@ type Credential struct {
 	// Models are the ones the user picked to switch between; none means
 	// the provider's suggestions (EnabledModels).
 	Models []string `json:"models,omitempty"`
+	// ReportedModels caches ChatGPT's visible account catalog independently
+	// of the models explicitly selected by the user.
+	ReportedModels []string `json:"reportedModels,omitempty"`
 	// Context is how much context a conversation of a model gets before
 	// it is compacted, in tokens by model: below the runtime's window it
 	// caps it, above it widens it (up to the widest a catalog states);
@@ -158,9 +166,11 @@ type Credential struct {
 
 // Store keeps credential records in Path and keys in Secrets.
 type Store struct {
-	Path    string
-	Secrets SecretStore
-	mu      sync.Mutex
+	Path      string
+	Secrets   SecretStore
+	mu        sync.Mutex
+	refreshMu sync.Mutex
+	access    map[string]accessToken // guarded by mu
 }
 
 func secretKey(id string) string { return "credential/" + id }
@@ -188,6 +198,8 @@ func (s *Store) Add(label, provider, baseURL, key, model string) (*Credential, e
 	switch {
 	case !ok:
 		return nil, fmt.Errorf("unknown provider %q", provider)
+	case p.ID == ChatGPT:
+		return nil, errors.New("请在本机通过浏览器登录 ChatGPT")
 	case p.ID == Custom:
 		return nil, errors.New("a custom endpoint is added with AddCustom")
 	case baseURL != "" && p.BaseEnv == "":
@@ -271,6 +283,9 @@ func (s *Store) Keys() ([][]byte, error) {
 			return nil, fmt.Errorf("read the key of %s: %w", c.Label, err)
 		default:
 			out = append(out, v)
+		}
+		if token, ok := s.access[c.ID]; ok {
+			out = append(out, []byte(token.value))
 		}
 	}
 	for _, api := range SearchAPIs {
@@ -523,6 +538,9 @@ func (s *Store) SetEfforts(id, model string, efforts []string, clear bool) error
 // model it runs always among them.
 func EnabledModels(c Credential) []string {
 	list := c.Models
+	if c.Provider == ChatGPT && len(list) == 0 {
+		list = c.ReportedModels
+	}
 	if len(list) == 0 {
 		if p, ok := ProviderOf(c.Provider); ok && p.ID != Custom {
 			list = p.Models
@@ -562,6 +580,7 @@ func (s *Store) Remove(id string) error {
 	if err := s.Secrets.Delete(secretKey(id)); err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("delete key: %w", err)
 	}
+	delete(s.access, id)
 	return fsutil.WriteJSON(s.Path, keep, 0o600)
 }
 
@@ -580,6 +599,10 @@ func (s *Store) LaunchEnv(id string) (provider, model string, env []string, err 
 			continue
 		}
 		p, _ := ProviderOf(c.Provider)
+		// Index resolves ChatGPT credentials through the host bridge.
+		if p.ID == ChatGPT {
+			return p.ID, ModelOf(c), nil, nil
+		}
 		key, err := s.keyOf(c)
 		if err != nil {
 			return "", "", nil, err
