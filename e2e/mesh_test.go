@@ -474,6 +474,12 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 	if sh.ActiveDeviceID() != "" {
 		t.Fatalf("expected local device active initially")
 	}
+	// A device with no model service opens on settings, which hides the
+	// task sidebar; go back to reach the device switcher.
+	if tester.HasText("返回") {
+		tester.Click("返回")
+		tester.Frame()
+	}
 	if !tester.HasText("MacBook-Controller") {
 		t.Fatalf("expected sidebar device switcher to show local device name, got texts: %v", tester.Texts())
 	}
