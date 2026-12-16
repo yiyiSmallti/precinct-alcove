@@ -465,7 +465,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return tkA != nil && (tkA.starting || tkA.session.Running()) && len(tkA.session.Entries) == 0
 	}))
 	shot("journey-03-sent-waiting")
-	rep.step("03 发出后等第一个 token", nil, "journey-03；转圈和空步骤骨架，还没有字")
+	_, bubble := jFindExact(tt, jPromptMain)
+	rep.step("03 发出后等第一个 token", jErr(!bubble), "journey-03；用户的消息已经在对话里，下面是转圈和空步骤骨架")
 	close(jm.hold)
 
 	// 04. The model thinking, mid-stream.
@@ -502,7 +503,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return false
 	})
 	shot("journey-06-shell-running")
-	rep.step("06 一个命令步骤正在运行", errBash, "journey-06；「逐个读三个月的明细数据」带着转圈")
+	rep.step("06 一个命令步骤正在运行", errBash, "journey-06；「逐个读三个月的明细数据」一行，转圈和这一步的计时")
 
 	// 07. Several steps done, the next running.
 	errNext := wait("下一步在跑，前面已完成", func() bool {
@@ -520,7 +521,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return done >= 2 && busy
 	})
 	shot("journey-07-steps-next-running")
-	rep.step("07 已完成几步，下一个在跑", errNext, "journey-07；折行说「已运行 N 步」，当前命令转圈")
+	rep.step("07 已完成几步，下一个在跑", errNext, "journey-07；做完的步骤按意图折成一行，当前这一步转圈")
 
 	// 08. The approval card: a command writing outside the workspace under 工作区内放行.
 	fatal("写工作区外的确认出现", wait("批准卡", func() bool { return len(v.approvals) == 1 }))
@@ -528,7 +529,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		rep.step("08 写工作区外的批准卡", fmt.Errorf("没看到允许：%v", tt.Texts()), "")
 	} else {
 		shot("journey-08-approval-card")
-		rep.step("08 写工作区外的批准卡", nil, "journey-08；沙盒外运行命令的确认，允许/拒绝")
+		rep.step("08 写工作区外的批准卡", nil, "journey-08；先说原因，命令完整换行，⌘↵ 在允许上")
 	}
 
 	// 09. The same wait from the board, and the sidebar's mark.
@@ -554,8 +555,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	// 10. After 允许 the run goes on.
 	fatal("回到任务", tt.Click("打开"))
 	fatal("任务页打开", wait("回到任务页", func() bool { return s.page == pageWS+ws.ID && v.current == tkA.meta.ID }))
-	// ⌘↵ answers the slip the keycap is on, as its hint says.
-	tt.Key(ui.Cmd, ui.KeyEnter)
+	// The user's path: a click on the card's 允许.
+	fatal("点允许", tt.Click("允许"))
 	tt.Frame()
 	errGo := wait("批准后继续跑", func() bool {
 		if len(v.approvals) != 0 {
@@ -569,7 +570,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return tkA.session.Running()
 	})
 	shot("journey-10-approved-continuing")
-	rep.step("10 允许后这一轮继续", errGo, "journey-10；批准卡消失，下一步在跑")
+	rep.step("10 允许后这一轮继续", errGo, "journey-10；点了允许，批准卡消失，原位留下选择，下一步在跑")
 
 	// 11. The turn finished: the final reply and the written file.
 	fatal("第 1 轮结束", wait("这一轮结束", func() bool {
@@ -584,6 +585,13 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return err == nil
 	}
 	rep.step("11 这一轮完成，文件写进工作区", jErr(!exists("季度总结.md") || !exported() || !tt.HasText("汇总好了")), "journey-11；最终回复 + 写了 季度总结.md + 改了 1 个文件")
+	// The choice stays where the card stood: under the words that asked,
+	// above the work that came after it and the turn's foot.
+	choice, okChoice := jFind(tt, "你选了允许")
+	after, okAfter := jFind(tt, "导出完成")
+	foot, okFoot := jFind(tt, "共 5 步")
+	rep.step("11 「你选了允许」留在批准卡原来的位置", jErr(!okChoice || !okAfter || !okFoot || choice.Y > after.Y || choice.Y > foot.Y),
+		fmt.Sprintf("journey-11；选择 y=%.0f，之后的说明 y=%.0f，本轮小结 y=%.0f", choice.Y, after.Y, foot.Y))
 	shot("journey-11-turn-finished")
 
 	// 12. The task's overview beside it: files changed and what the run did.
@@ -737,6 +745,23 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	// Sessions over: let the runtimes' own writes settle before the temp
 	// dirs go away.
 	a.Runtimes.StopAll()
+}
+
+// jFind is the box of the first text on screen that starts with prefix.
+func jFind(tt *ui.Tester, prefix string) (ui.Rect, bool) {
+	for _, x := range tt.Texts() {
+		if strings.HasPrefix(x, prefix) {
+			return tt.Find(x)
+		}
+	}
+	return ui.Rect{}, false
+}
+
+// jFindExact is the box of the text on screen that reads exactly text, laid
+// out whole (a title cut short by its width does not count).
+func jFindExact(tt *ui.Tester, text string) (ui.Rect, bool) {
+	r, ok := tt.Find(text)
+	return r, ok && r.W > 0
 }
 
 func jErr(fail bool) error {

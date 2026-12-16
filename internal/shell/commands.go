@@ -224,17 +224,6 @@ func (s *Shell) keyTip(slip any, label string) string {
 	return label
 }
 
-// slipKeyHint is ⌘↵'s keycap after a slip's buttons, on the slip the key
-// answers: the key alone, since the button beside it already names what it
-// does.
-func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any) {
-	if slip != s.slipTarget {
-		return
-	}
-	ui.Text(c, keyHint("↵", false)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).Padding(1, 4).
-		Radius(radS).Border(1, pal.edge).SingleLine().Shrink(0)
-}
-
 // command is one line of the palette.
 type command struct {
 	key   string

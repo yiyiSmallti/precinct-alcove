@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,7 +199,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 	}
 	timelineShot(t, tt, "overview-full")
 	click("查看后台任务")
-	if tt.HasText("Git 状态") || !tt.HasText("go test ./billing/...") || frontTitle(t, s, v) != "后台任务" {
+	if tt.HasText("Git 状态") || !strings.Contains(strings.Join(tt.Texts(), "|"), "后台|运行 go test") || frontTitle(t, s, v) != "后台任务" {
 		t.Fatalf("wrong background panel: %v", tt.Texts())
 	}
 	click("显示任务概览")

@@ -266,6 +266,14 @@ type taskView struct {
 	scroll         ui.ScrollState
 	readAt         int // entry count when the reader left the end of this conversation
 	readingHistory bool
+	// slipsPinned keeps the cards the task waits on pinned over the
+	// composer, once the conversation scrolled with them, until none waits.
+	slipsPinned bool
+	// sending is a message on its way, shown as the user's own from the
+	// moment it is sent until the transcript has it; sentUsers is how many
+	// of the user's messages the transcript held then.
+	sending   string
+	sentUsers int
 	// term is a terminal session's live state; nil for a task.
 	term *termState
 	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).

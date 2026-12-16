@@ -638,4 +638,10 @@ type taskPanelUI struct {
 	previewDrafts map[string]*string // the preview's boxes, their words by row key
 	taskFold      map[string]bool    // folded status groups on the task page
 	newMenuOpen   bool               // the 新建 chevron's popover is open
+
+	// previewScroll is where the preview of row previewFor is scrolled: it
+	// follows its foot, where the newest lines and what waits on the user
+	// (an approval's 允许) are.
+	previewScroll ui.ScrollState
+	previewFor    string
 }
