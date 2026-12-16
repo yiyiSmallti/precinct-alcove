@@ -283,6 +283,7 @@ type taskView struct {
 	md, liveMD, mdBase *markdown.Options
 	mdDir              string
 	legacy             bool // the conversation from before tasks; no transcript
+	botTurn            bool // a bot's turn (bot_steps.go): its steps send nothing back
 	overview           taskOverview
 	agentReveal        string // subagent entry to open and scroll to from a request
 	// scroll is where the conversation is scrolled; it follows the end
@@ -589,6 +590,10 @@ func (s *Shell) TaskChanged(wsID, taskID string) {
 // OnEvent is App.OnEvent: it folds the event into the workspace whose
 // runtime sent it.
 func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
+	if bot, dir := s.App.BotBrain(runtimeID); bot != "" {
+		s.onBotEvent(bot, dir, runtimeID, e)
+		return
+	}
 	// A runtime a plugin started (the cloud bot's local tasks) is not yet
 	// the window's: adopt it by its workspace.
 	ws := s.App.RuntimeWorkspace(runtimeID)
@@ -645,6 +650,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 // runtime; a crash is shown.
 func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 	s.post(func() {
+		s.botBrainExited(runtimeID, err)
 		s.withLocalState(func() {
 			s.onExitLocal(k, runtimeID, err)
 		})

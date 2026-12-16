@@ -1634,7 +1634,17 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					if len(ch.entries) == 0 {
 						s.introView(c, pal, name, intro, ch)
 					}
+					// The steps of her turns stand between the messages, as
+					// on any bot's page.
+					groups := s.inboxSteps(name, ch)
+					drawSteps := func(slot int) {
+						for len(groups) > 0 && groups[0].slot <= slot {
+							s.botSteps(c, pal, &groups[0])
+							groups = groups[1:]
+						}
+					}
 					for i, e := range ch.entries {
+						drawSteps(i)
 						switch {
 						case e.out != nil:
 							s.outgoingView(c, pal, name, e.out, i)
@@ -1649,7 +1659,8 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 							})
 						}
 					}
-					if !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait {
+					drawSteps(len(ch.entries))
+					if !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait && !s.inboxStepping(name) {
 						ui.Row(c).Key("waiting").Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 							ui.Text(c, s.pluginTitle(name)+" 正在处理…").FontSize(13).TextColor(t.TextMuted)

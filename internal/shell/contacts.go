@@ -64,6 +64,9 @@ type botsState struct {
 	// live are the replies the bots whose home is here are writing, by bot
 	// (App.OnBotDraft).
 	live map[string]*app.BotDraft
+	// turns are the latest turns of the bots whose home is here, by bot,
+	// oldest first: the steps their conversations show (bot_steps.go).
+	turns map[string][]*botTurn
 	// profiles are the bots' own pages' settings, by home/id, for the bots
 	// whose bot.json is on this device.
 	profiles map[string]app.BotProfile
@@ -414,6 +417,9 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		s.loadContacts()
 	}
 	m, presence := contactPresence(ct)
+	if s.botTurnRunning(s.botTurnsOf(ct)) && ct.Busy == 0 {
+		m, presence = markRun, "正在处理"
+	}
 	s.botLayout(c, pal, ct, ch, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }}, func() { s.botMessageList(c, pal, ct, ch, conv) }, func() {
 		if ch.err != "" {
 			ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
@@ -1019,8 +1025,30 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		drafts = s.bots.drafts
 	}
 
+	// What the bot did stands between the messages it was done between. A
+	// reply being written says by itself that the bot is at work.
+	said := make([]botSaid, len(msgs))
+	for i, m := range msgs {
+		said[i] = botSaid{m.TS, m.From == "me"}
+	}
+	groups := s.botStepGroups(s.botTurnsOf(ct), said, live != nil)
+
+	type listRow struct {
+		msg   int
+		steps *botStepGroup
+	}
+	rows := make([]listRow, 0, len(msgs)+len(groups))
+	for i, g := 0, 0; i <= len(msgs); i++ {
+		for ; g < len(groups) && groups[g].slot == i; g++ {
+			rows = append(rows, listRow{steps: &groups[g]})
+		}
+		if i < len(msgs) {
+			rows = append(rows, listRow{msg: i})
+		}
+	}
+
 	msgStart := introCount
-	liveStart := msgStart + len(msgs)
+	liveStart := msgStart + len(rows)
 	draftStart := liveStart + liveCount
 	total := draftStart + len(drafts)
 
@@ -1029,11 +1057,14 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		case i < msgStart:
 			return "intro"
 		case i < liveStart:
-			m := msgs[i-msgStart]
-			if m.ID != "" {
-				return "msg:" + m.ID
+			row := rows[i-msgStart]
+			if row.steps != nil {
+				return row.steps.key()
 			}
-			return i - msgStart
+			if id := msgs[row.msg].ID; id != "" {
+				return "msg:" + id
+			}
+			return row.msg
 		case i < draftStart:
 			return "live"
 		default:
@@ -1055,7 +1086,12 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 					case i < msgStart:
 						s.botIntro(rc, pal, ct, total == msgStart)
 					case i < liveStart:
-						mi := i - msgStart
+						row := rows[i-msgStart]
+						if row.steps != nil {
+							s.botSteps(rc, pal, row.steps)
+							return
+						}
+						mi := row.msg
 						answered := mi < lastMe
 						if msgs[mi].From == "me" && !answered {
 							// The owner's last word still counts as on its way

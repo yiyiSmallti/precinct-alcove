@@ -1889,6 +1889,9 @@ func stepGutter(c *ui.Context, pal *palette, g rowState) {
 // A command's line never carries the command itself: that, its paths and
 // its exit code are behind the click.
 func stepBrief(e *events.Entry) (brief string, mono bool) {
+	if w := botToolWords(e); w != "" {
+		return w, false
+	}
 	if commandTool(e.ToolName) {
 		defer func() { brief += commandOutcome(e) }()
 	}
@@ -1916,6 +1919,9 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 // it works on. A command itself, and arguments the model is still writing,
 // never stand in the line: the command is behind the step's click.
 func stepDoing(e *events.Entry) string {
+	if w := botToolWords(e); w != "" {
+		return w
+	}
 	verb := toolVerb(e.ToolName)
 	if commandTool(e.ToolName) {
 		if d := strings.TrimSpace(jsonString(e.Args, "description")); d != "" && !sensitiveTerminalLine.MatchString(d) {
