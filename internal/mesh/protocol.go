@@ -998,7 +998,24 @@ type TaskAlert struct {
 	ID      string `json:"id"`
 	At      int64  `json:"at"`
 	Message string `json:"message"`
+	// Kind is what happened, one of the Alert* kinds ("" for any other), so
+	// a window can give the alert its state's tone.
+	Kind string `json:"kind,omitempty"`
+	// Session is the session the alert is about, for this host's own window
+	// only: it never leaves the host.
+	Session string `json:"-"`
 }
+
+// Kinds of TaskAlert.
+const (
+	AlertStarted  = "started"
+	AlertFollowUp = "followUp"
+	AlertDone     = "done"
+	AlertFailed   = "failed"
+	AlertStopped  = "stopped"
+	AlertApproval = "approval"
+	AlertQuestion = "question"
+)
 
 // StateChangedPush notifies controllers to refresh their mirrored state.
 type StateChangedPush struct {
