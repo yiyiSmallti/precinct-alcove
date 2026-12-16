@@ -495,8 +495,9 @@ type rowCounts struct {
 
 // countRows is the one count of a list of rows: the board's chips and group
 // heads and the project overview's bar all read it. 等你 counts the pending
-// things the rows carry, not the rows: one task can wait on two answers,
-// and the number is the same one the sidebar's badge and the 待处理 tab
+// things the rows carry, not the rows: one task can wait on two answers.
+// A failed run is in 待处理 too, but its row is 出错's and is counted there
+// once: with 等你 the two make the sidebar's badge and the 待处理 tab's
 // count (inboxEntries).
 func countRows(rows []taskRow) rowCounts {
 	var n rowCounts
@@ -508,7 +509,7 @@ func countRows(rows []taskRow) rowCounts {
 			n.group[r.group]++
 			// A row of another group can still carry a pending request;
 			// its count belongs to 等你 so the total stays the badge's.
-			if r.pending > 0 {
+			if r.pending > 0 && r.group != groupFail {
 				n.group[groupWait] += r.pending
 			}
 		}

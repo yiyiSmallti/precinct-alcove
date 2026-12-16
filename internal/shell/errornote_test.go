@@ -18,7 +18,7 @@ func TestFailureOf(t *testing.T) {
 	}{
 		{"busy", "529 overloaded: the model provider is busy", "模型服务现在很忙，这一轮没跑完", actRetry},
 		{"rate", "429 Too Many Requests", "请求太频繁，被模型服务限流了", actRetry},
-		{"key", "401 invalid api key", "模型服务不认这个 key", actModel},
+		{"key", "401 invalid api key", "模型服务的 API 密钥无效", actKey},
 		{"context", "maximum context length exceeded", "对话超出了这个模型的上下文上限", actNone},
 		{"network", "fetch failed: ECONNREFUSED", "连不上模型服务", actRetry},
 		{"missing runtime", "Codex 运行时未安装或未就绪", "", actInstall},

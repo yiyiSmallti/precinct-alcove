@@ -33,6 +33,7 @@ const (
 	kindTerm                      // a step that needs the user's terminal
 	kindDraft                     // a bot waiting to be added as a contact
 	kindCard                      // a plugin's card with buttons
+	kindPlan                      // a plan written in 计划模式, to carry out or change
 )
 
 // word is the kind's tag.
@@ -44,6 +45,8 @@ func (k inboxKind) word() string {
 		return "提问"
 	case kindFail:
 		return "失败"
+	case kindPlan:
+		return "计划"
 	}
 	return "通知"
 }
@@ -52,7 +55,7 @@ func (k inboxKind) word() string {
 // uses: 审批, 提问, 通知, 失败.
 func (k inboxKind) group() string {
 	switch k {
-	case kindApproval:
+	case kindApproval, kindPlan:
 		return "approval"
 	case kindQuestion:
 		return "question"
@@ -65,7 +68,7 @@ func (k inboxKind) group() string {
 // tone is the kind's color.
 func (k inboxKind) tone(c *ui.Context, pal *palette) ui.Color {
 	switch k {
-	case kindApproval:
+	case kindApproval, kindPlan:
 		return pal.waiting
 	case kindQuestion:
 		return c.Theme().Accent
@@ -98,6 +101,16 @@ type inboxEntry struct {
 	slip  any // the approval or question it answers, for ⌘↵
 }
 
+// failedOnly reports whether all that waits is runs that failed.
+func failedOnly(entries []inboxEntry) bool {
+	for _, e := range entries {
+		if e.kind != kindFail {
+			return false
+		}
+	}
+	return len(entries) > 0
+}
+
 // inboxCount is how many things wait on the user, for the sidebar.
 func (s *Shell) inboxCount() int { return len(s.inboxEntries()) }
 
@@ -119,6 +132,9 @@ func (s *Shell) inboxEntries() []inboxEntry {
 		for _, tk := range ordered(v) {
 			if e, ok := s.failEntry(v, tk); ok {
 				fails = append(fails, e)
+			}
+			if s.planPending(v, tk) {
+				approvals = append(approvals, s.planEntry(v, tk))
 			}
 			if tk.term == nil || !tk.term.needsTerminal {
 				continue
@@ -330,10 +346,46 @@ func (s *Shell) failEntry(v *wsView, tk *taskView) (inboxEntry, bool) {
 		title:   taskTitle(tk),
 		sum:     oneLine(why),
 		open:    func() { s.openTask(v, tk.meta.ID) },
-		body:    func(c *ui.Context, pal *palette) { s.failBody(c, pal, tk, why) },
+		body:    func(c *ui.Context, pal *palette) { s.failBody(c, pal, tk, key, why) },
 		reply:   func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, key) },
 	}
 	return e, true
+}
+
+// planEntry is a plan the task wrote in 计划模式 and stopped on: the plan
+// in the preview, carried out from here or changed in a line.
+func (s *Shell) planEntry(v *wsView, tk *taskView) inboxEntry {
+	key := "plan:" + v.ws.ID + "/" + tk.meta.ID
+	es := tk.session.Entries
+	plan := es[len(es)-1].Text
+	return inboxEntry{
+		key:     key,
+		kind:    kindPlan,
+		session: tk,
+		face:    s.taskFace(tk),
+		who:     s.taskWho(tk),
+		task:    s.wsName(v.ws) + " · " + taskTitle(tk),
+		labels:  s.waitingLabels(v, tk.meta.ID),
+		branch:  s.waitingBranch(v, tk.meta.ID),
+		at:      tk.meta.UpdatedAt,
+		title:   taskTitle(tk),
+		sum:     "计划写好了，等你确认",
+		open:    func() { s.openTask(v, tk.meta.ID) },
+		body: func(c *ui.Context, pal *palette) {
+			waitCard(c, pal, "plan:"+key).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					stateMark(c, pal, markWait)
+					ui.Text(c, "计划写好了，等你确认").FontSize(13).FontWeight(500).Grow(1)
+				})
+				ui.Text(c, clip(plan, 800)).FontSize(13).LineHeight(1.55).TextColor(c.Theme().TextMuted).Selectable()
+				if button(c, btnPrimary, "按计划执行").Clicked() {
+					s.chooseWorkMode(v, tk, "")
+					s.send(v, tk, "按计划执行")
+				}
+			})
+		},
+		reply: func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, key) },
+	}
 }
 
 // termEntry is a step that needs the user's own terminal.
@@ -705,7 +757,7 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 
 // failBody is a failed run at large: what went wrong and how to get back to
 // it; the line to tell it what to do next is drawn under it.
-func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, why string) {
+func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, key, why string) {
 	t := c.Theme()
 	cardBox(c, pal, cardPlain).Gap(8).Padding(16, 16).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -717,7 +769,7 @@ func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, why string) 
 			s.inboxSeen = map[string]bool{}
 		}
 		if smallButton(c, btnGhost, "知道了").Clicked() {
-			s.inboxSeen["fail:"+tk.meta.ID] = true
+			s.inboxSeen[key] = true
 		}
 	})
 }

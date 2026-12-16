@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -18,6 +19,7 @@ const (
 	actRetry   failAction = iota // send the turn on again
 	actModel                     // switch the model from the chip
 	actInstall                   // where executors are installed
+	actKey                       // the service's key, in 模型服务
 	actNone                      // nothing to do about it here
 )
 
@@ -43,7 +45,7 @@ func failureOf(raw string) failure {
 	case containsAny(low, "429", "rate limit", "rate_limit", "too many requests"):
 		return known("请求太频繁，被模型服务限流了", actRetry)
 	case containsAny(low, "401", "403", "invalid api key", "invalid_api_key", "unauthorized", "authentication"):
-		return known("模型服务不认这个 key", actModel)
+		return known("模型服务的 API 密钥无效", actKey)
 	case containsAny(low, "context length", "context_length", "context window", "too long", "maximum context"):
 		return known("对话超出了这个模型的上下文上限", actNone)
 	case containsAny(low, "econnrefused", "enotfound", "etimedout", "timeout", "timed out", "fetch failed", "socket hang up", "connection refused"):
@@ -68,6 +70,11 @@ func containsAny(s string, subs ...string) bool {
 // one sentence, the way out beside it, and the raw error behind 详情.
 func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, retry func()) {
 	t := c.Theme()
+	if f.Action == actKey {
+		if name := s.serviceName(); name != "" {
+			f.Reason = name + " 的 API 密钥无效"
+		}
+	}
 	sp := statusCardSpec{Icon: icAlert, Ink: t.Danger, Tint: t.Danger, Title: f.Reason}
 	if f.Raw != "" && strings.TrimSpace(f.Raw) != f.Reason {
 		sp.Raw = f.Raw
@@ -83,8 +90,30 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 	case actInstall:
 		sp.Main, sp.MainUsable = "重新安装", true
 		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabRuntimes }
+	case actKey:
+		// The key is what to fix; another model, or trying again once
+		// it is fixed, are the ways round it.
+		sp.Main, sp.MainUsable = "检查 API 密钥", true
+		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabModel }
+		sp.Second, sp.SecondOn = "换模型", func() { s.runMenu = true }
+		if retry != nil {
+			sp.Third, sp.ThirdOn = "重试", retry
+		}
 	}
 	s.statusCard(c, pal, key, sp)
+}
+
+// serviceName names the model service tasks run with, as its provider is
+// known ("" when there is none): DeepSeek, not the label the user gave it.
+func (s *Shell) serviceName() string {
+	cr := s.defaultCred()
+	if cr == nil {
+		return ""
+	}
+	if p, ok := credentials.ProviderOf(cr.Provider); ok && p.ID != credentials.Custom {
+		return p.Name
+	}
+	return cr.Label
 }
 
 // Keep the original reason (including a process exit status) available in

@@ -997,7 +997,9 @@ func recentSteps(steps []*events.Entry, n int) []*events.Entry {
 }
 
 // turnFoot closes a finished turn of more than one step in one quiet line:
-// how many steps it took, how long it ran, what it cost. A click opens every
+// how many steps it took and how long it ran. What the task has cost is the
+// one cumulative figure in 看板's preview (taskTokens), never a turn's own
+// line, which only the latest request's usage would back. A click opens every
 // group, or folds them all again once they are open; a single step needs no
 // line of its own, its group above already says it. The model that answered
 // is in the line's tooltip, and stands in the line only when it is not the
@@ -1031,11 +1033,6 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 		parts = append(parts, fmt.Sprintf("共 %d 步", total))
 		if took := tk.turnTook[turn]; took >= 2*time.Second {
 			parts = append(parts, tookWords(took))
-		}
-		if last {
-			if u := tk.session.Usage.Total(); u > 0 {
-				parts = append(parts, fmt.Sprintf("%d token", u))
-			}
 		}
 	}
 	label := strings.Join(parts, " · ")
@@ -1354,7 +1351,7 @@ func commandOutcome(e *events.Entry) string {
 		return " · 未找到命令"
 	}
 	if code, ok := exitStatus(e.Result); e.IsError && ok {
-		return " · 退出码 " + code
+		return " · 命令失败（代码 " + code + "）"
 	}
 	return ""
 }

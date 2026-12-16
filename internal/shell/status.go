@@ -260,7 +260,10 @@ func stoppedByUser(e *events.Entry) bool {
 }
 
 // statusOf is a built-in task's status, most pressing first: waiting on
-// the user, then failed, running, stopped and done.
+// the user (a plan to confirm among it), then failed, running, stopped and
+// done. It is the one reading of a task's state: its row, its header, 看板's
+// groups and 待处理, Index's line in the sidebar and the window's alerts all
+// take it from here.
 func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	sess := tk.session
 	short := endedShort(sess)
@@ -268,6 +271,8 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	switch {
 	case len(as)+len(qs) > 0 || v.waiting(tk):
 		return v.waitingStatus(tk), true
+	case s.planPending(v, tk):
+		return taskStatus{markWait, wordWaits + "确认"}, true
 	case tk.err != "":
 		return taskStatus{markFail, wordFailed}, true
 	case sess.Running() || tk.starting:

@@ -71,7 +71,7 @@ type Shell struct {
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
 	settings      app.Settings
-	taskAlert     string
+	taskAlert     mesh.TaskAlert
 	alertHistory  bool
 	alertVersion  uint64
 	notice        string // one line shown at the top, e.g. an error
@@ -367,10 +367,10 @@ func (s *Shell) now(fn func()) {
 func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
-		s.App.SetTaskAlertHandler(func(message string) {
+		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
 			// Terminal prompts can originate inside View with s.mu already held.
 			// Without a window queue, post would try to take the same lock inline.
-			show := func() { s.showTaskAlert(message) }
+			show := func() { s.showTaskAlert(alert) }
 			if s.Post == nil {
 				go s.post(show)
 				return
