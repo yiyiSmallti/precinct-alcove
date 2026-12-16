@@ -241,6 +241,22 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 				ui.Text(c, permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
 			})
 		})
+		prefRow(c, pal, "主 Bot 代审", "本机派单和子代理的常规操作与提问先交给主 Bot。越权或无法判断时再问你。", func() {
+			on := !s.settings.Bots.ManualReview
+			if toggle(c, &on).Label("主 Bot 代审").Changed() {
+				s.settings.Bots.ManualReview = !on
+				go func() {
+					st, err := s.App.Settings()
+					if err == nil {
+						st.Bots.ManualReview = !on
+						err = s.App.SaveSettings(st)
+					}
+					if err != nil {
+						s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+					}
+				}()
+			}
+		})
 	})
 }
 
