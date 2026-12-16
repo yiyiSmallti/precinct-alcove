@@ -36,6 +36,7 @@ const cardGutter float32 = 32
 // is room for them.
 type composerFit struct {
 	executor   bool    // the executor's name beside its mark; else its mark alone
+	directory  float32 // space for the new task’s directory name; 0 keeps just its icon
 	permission bool    // the run settings' summary in their chip; else their sign alone
 	effort     bool    // the effort's name in the model's chip
 	percent    bool    // the context's share beside its ring
@@ -104,6 +105,7 @@ type composerSpec struct {
 	// board's detail): the same parts in the same order, without the room
 	// and the shadow a page's own box has.
 	compact bool
+	newTask bool // the foot has a directory picker after run settings
 }
 
 // Different conversations deliver files through different transports.
@@ -200,6 +202,16 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		cardW = min(cardW, 376)
 	}
 	fit := composerFitAt(cardW)
+	if sp.newTask {
+		// Reserve room for both menus and the send button. Give up the
+		// directory name first, then the effort, before controls collide.
+		if cardW >= 640 {
+			fit.directory = min(124, cardW-592)
+		}
+		fit.effort = cardW >= 560
+		fit.permission = cardW >= 450
+		fit.executor = cardW >= 320
+	}
 	// A compact card keeps its foot one row however narrow: who runs it and
 	// what it may do go to their marks, and the model's name takes the room
 	// that leaves.

@@ -604,17 +604,14 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled, files: s.draftFiles(input),
 		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk),
-		head: head, compact: compact,
+		head: head, compact: compact, newTask: tk == nil,
 		lead: func(fit composerFit) {
-			// How the message goes: what it carries, who runs it, what that
-			// one may do without asking. A task handed to a bot runs as the
-			// bot sets it, not on these, so only 交给 stays: it is the way
-			// back to Index.
 			s.addToMessage(c, pal, v, tk, input)
-			// 交给 then 运行设置, in that order on every page that shows
-			// them: the model and the context follow at the right of the foot.
 			s.executorChip(c, pal, v, tk, fit)
 			s.runSettingsChip(c, pal, v, tk, fit)
+			if tk == nil {
+				s.directoryChip(c, pal, v, fit)
+			}
 		},
 		trail: func(fit composerFit) {
 			if _, toBot := s.draftBot(v); tk != nil || !toBot {
