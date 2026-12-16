@@ -712,6 +712,12 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 				status = "正在获取模型列表…"
 			case m.saveErr != "":
 				status, col = "保存失败："+m.saveErr, t.Danger
+			case cr.Provider == credentials.ChatGPT && m.err != "":
+				source := "内置列表"
+				if len(cr.ReportedModels) > 0 {
+					source = "上次获取的列表"
+				}
+				status, col = m.err+"，当前显示"+source, t.Danger
 			case m.err != "":
 				if modelsUnsupported(m.err) {
 					status = "这个服务不支持列出模型，直接输入模型名添加。"
@@ -719,12 +725,15 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 					status, col = "获取失败："+m.err, t.Danger
 				}
 			case cr.Provider == credentials.ChatGPT:
-				status = fmt.Sprintf("内置模型 · 已选 %d 个，实际可用范围取决于账号", len(m.picked))
+				status = fmt.Sprintf("账号可见 %d 个 · 已选 %d 个", len(m.remote), len(m.picked))
+				if s.isRemote() {
+					status = "请在运行 Alcove 的电脑上刷新 ChatGPT 模型"
+				}
 			case m.remote != nil:
 				status = fmt.Sprintf("%d 个可用 · 已选 %d 个", len(m.remote), len(m.picked))
 			}
 			ui.Text(c, status).FontSize(12).TextColor(col).Grow(1).MinWidth(0).Selectable()
-			if credentials.CanList(cr) && !m.fetching && !m.saving && !s.isRemote() && smallButton(c, btnGhost, "刷新列表").Clicked() {
+			if (cr.Provider == credentials.ChatGPT || credentials.CanList(cr)) && !m.fetching && !m.saving && !s.isRemote() && smallButton(c, btnGhost, "刷新列表").Clicked() {
 				s.fetchModels(cr)
 			}
 			if m.fetching || m.saving {

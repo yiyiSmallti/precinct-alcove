@@ -5,11 +5,13 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +49,15 @@ func TestChatGPTIndex(t *testing.T) {
 	loginCfg.DataDir = filepath.Join(work, "login")
 	write(loginCfg.RuntimeModules+sdk, `
  import { pathToFileURL } from 'node:url'
- globalThis.fetch = async (url, {body}) => {
+ globalThis.fetch = async (url, {body, headers, redirect}) => {
+   if (url.startsWith('https://chatgpt.com/backend-api/codex/models?client_version=')) {
+     if (redirect !== 'error' || headers['ChatGPT-Account-Id'] !== 'test-account' || !headers.Authorization.startsWith('Bearer fresh.')) throw Error('incorrect authentication')
+     return Response.json({models: [
+       {slug:'gpt-new-fixture', visibility:'list',context_window:272000,supported_reasoning_levels:[{effort:'medium'},{effort:'high'}]},
+       {slug:'private', visibility:'hide'},
+       {slug:'gpt-other-fixture', visibility:'list'}
+     ]})
+   }
    const renewing = body.get('grant_type') === 'refresh_token'
    if (url !== 'https://auth.openai.com/oauth/token') throw Error('unexpected endpoint')
    if (renewing ? body.get('refresh_token') !== 'fixture-refresh' : body.get('code') !== 'test-code' || !body.get('code_verifier')) throw Error('unexpected request')
@@ -73,7 +83,15 @@ func TestChatGPTIndex(t *testing.T) {
 				cancel()
 				return
 			}
+			page, readErr := io.ReadAll(res.Body)
 			res.Body.Close()
+			want := "已收到 ChatGPT 授权"
+			if state == "wrong" {
+				want = "ChatGPT 授权未完成"
+			}
+			if readErr != nil || !strings.Contains(string(page), want+" · Alcove") || !strings.Contains(string(page), "history.replaceState") || strings.Contains(string(page), "test-code") || strings.Contains(string(page), "Authentication successful") {
+				t.Error("unexpected callback page")
+			}
 			if (state == "wrong" && res.StatusCode != 400) || (state != "wrong" && res.StatusCode != 200) {
 				t.Errorf("callback HTTP %d", res.StatusCode)
 			}
@@ -89,9 +107,12 @@ func TestChatGPTIndex(t *testing.T) {
 	cfg.IndexBin = write(filepath.Join(work, "index.mjs"), `
  import { pathToFileURL } from 'node:url'
  import { writeFileSync } from 'node:fs'
+ import { zstdDecompressSync } from 'node:zlib'
  process.env.ALCOVE_RUNTIME_MODULES = `+quoted(cfg.RuntimeModules)+`
  globalThis.WebSocket = undefined
- globalThis.fetch = async (url,{headers})=>{
+ globalThis.fetch = async (url,{headers,body})=>{
+   if(headers.get('content-encoding')==='zstd') body=zstdDecompressSync(body)
+   if(JSON.parse(body).model !== 'gpt-new-fixture') throw Error('wrong model')
    if(url!=='https://chatgpt.com/backend-api/codex/responses' || headers.get('chatgpt-account-id')!=='test-account' || !headers.get('authorization')?.startsWith('Bearer fresh.')) return new Response('incorrect ChatGPT request',{status:400})
    writeFileSync(`+quoted(marker)+`, 'ok')
    const item={id:'msg_1',type:'message',role:'assistant',content:[]}
@@ -107,7 +128,7 @@ func TestChatGPTIndex(t *testing.T) {
  }
  await import(pathToFileURL(`+quoted(cfg.IndexBin)+`).href)
  `)
-	// Force the runtime's first request to refresh via the same mock SDK.
+	// Force the catalog request to refresh via the same mock SDK.
 	// The Index wrapper above uses the full, unmodified model payload.
 	cfg.RuntimeModules = loginCfg.RuntimeModules
 	a := testApp(t, work, cfg)
@@ -121,6 +142,18 @@ func TestChatGPTIndex(t *testing.T) {
 	}
 	if _, err := a.Bridge.ChatGPTAccess("unknown"); err == nil {
 		t.Fatal("unknown runtime obtained token")
+	}
+	ids, err := a.ChatGPTModels(ctx, cr.ID)
+	if err != nil || !slices.Equal(ids, []string{"gpt-new-fixture", "gpt-other-fixture"}) {
+		t.Fatalf("account catalog: %v, %v", ids, err)
+	}
+	saved, err := a.Creds.Get(cr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := a.ModelInfo(saved, ids[0])
+	if info.Context != 272000 || !slices.Equal(info.Efforts, []string{"medium", "high"}) {
+		t.Fatalf("account model metadata: %+v", info)
 	}
 	dir := filepath.Join(work, "project")
 	if err := os.Mkdir(dir, 0700); err != nil {

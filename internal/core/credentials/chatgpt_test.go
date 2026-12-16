@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -78,5 +79,48 @@ func TestChatGPTRemoveDuringRefresh(t *testing.T) {
 	}
 	if _, err := s.Secrets.Get(secretKey(c.ID)); err != ErrNotFound {
 		t.Fatal("secret resurrected")
+	}
+}
+
+func TestChatGPTAccountModels(t *testing.T) {
+	s := &Store{Path: filepath.Join(t.TempDir(), "credentials.json"), Secrets: &MemorySecrets{}}
+	add := func(label string) string {
+		t.Helper()
+		c, err := s.AddChatGPT(label, ChatGPTAuth{"access", "refresh", time.Now().Add(time.Hour).UnixMilli()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	id, other := add("A"), add("B")
+	data := []byte(`[{"id":"new","context_window":272000,"supported_reasoning_levels":[{"effort":"high"}]}, {"id":"new"}, {"id":"  "}, {"id":"another"}]`)
+	want := []string{"new", "another"}
+	if got, err := s.SaveChatGPTModels(id, data); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("catalog: %v, %v", got, err)
+	}
+	for _, bad := range []string{"[]", "invalid", `[{"id":""}]`} {
+		if _, err := s.SaveChatGPTModels(id, []byte(bad)); err == nil {
+			t.Fatal("accepted unusable catalog")
+		}
+	}
+	c, err := s.Get(id)
+	if err != nil || ModelOf(c) != "new" || !slices.Equal(EnabledModels(c), want) || c.ReportedContext["new"] != 272000 || !slices.Equal(c.ReportedEfforts["new"], []string{"high"}) {
+		t.Fatalf("lost cached model data: %+v, %v", c, err)
+	}
+	if otherCred, err := s.Get(other); err != nil || len(otherCred.ReportedModels) != 0 {
+		t.Fatal("catalog crossed account boundary")
+	}
+	if err := s.SetModels(id, []string{"manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetModel(id, "manual"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveChatGPTModels(id, []byte(`[{"id":"next"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	c, err = s.Get(id)
+	if err != nil || !slices.Equal(EnabledModels(c), []string{"manual"}) || !slices.Equal(c.ReportedModels, []string{"next"}) {
+		t.Fatalf("explicit selection changed: %+v, %v", c, err)
 	}
 }

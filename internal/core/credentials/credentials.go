@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -120,6 +121,9 @@ func ModelOf(c Credential) string {
 		return c.Model
 	}
 	if p, ok := ProviderOf(c.Provider); ok && len(p.Models) > 0 {
+		if c.Provider == ChatGPT && len(c.ReportedModels) > 0 && !slices.Contains(c.ReportedModels, p.Models[0]) {
+			return c.ReportedModels[0]
+		}
 		return p.Models[0]
 	}
 	return ""
@@ -135,6 +139,9 @@ type Credential struct {
 	// Models are the ones the user picked to switch between; none means
 	// the provider's suggestions (EnabledModels).
 	Models []string `json:"models,omitempty"`
+	// ReportedModels caches ChatGPT's visible account catalog independently
+	// of the models explicitly selected by the user.
+	ReportedModels []string `json:"reportedModels,omitempty"`
 	// Context is how much context a conversation of a model gets before
 	// it is compacted, in tokens by model: below the runtime's window it
 	// caps it, above it widens it (up to the widest a catalog states);
@@ -531,6 +538,9 @@ func (s *Store) SetEfforts(id, model string, efforts []string, clear bool) error
 // model it runs always among them.
 func EnabledModels(c Credential) []string {
 	list := c.Models
+	if c.Provider == ChatGPT && len(list) == 0 {
+		list = c.ReportedModels
+	}
 	if len(list) == 0 {
 		if p, ok := ProviderOf(c.Provider); ok && p.ID != Custom {
 			list = p.Models

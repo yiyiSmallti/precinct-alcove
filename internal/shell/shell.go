@@ -1340,6 +1340,7 @@ type modelPick struct {
 	remote   []string
 	err      string   // the service could not list its models
 	saveErr  string   // the picked models could not be saved
+	edited   bool     // preserve changes while the list is loading
 	picked   []string // in the order ticked
 	filter   string
 	saving   bool
@@ -1355,6 +1356,7 @@ func (m *modelPick) has(model string) bool {
 }
 
 func (m *modelPick) toggle(model string) {
+	m.edited = true
 	for i, p := range m.picked {
 		if p == model {
 			m.picked = append(m.picked[:i], m.picked[i+1:]...)
@@ -1372,8 +1374,11 @@ func (s *Shell) openPick(cr credentials.Credential) {
 	}
 	s.picks[cr.ID] = &modelPick{picked: append([]string(nil), credentials.EnabledModels(cr)...)}
 	if cr.Provider == credentials.ChatGPT {
-		s.picks[cr.ID].remote = s.App.Catalog.ModelIDs(cr.Provider)
-		return
+		m := s.picks[cr.ID]
+		m.remote = cr.ReportedModels
+		if len(m.remote) == 0 {
+			m.remote = s.App.Catalog.ModelIDs(cr.Provider)
+		}
 	}
 	s.fetchModels(cr)
 }
@@ -1384,8 +1389,15 @@ func (s *Shell) openPick(cr credentials.Credential) {
 // the model rows and the next runtime. One request per credential at a
 // time; a picker opened meanwhile takes the answer of the one out.
 func (s *Shell) fetchModels(cr credentials.Credential) {
-	// Only query custom endpoints when the user opens model management.
-	if (cr.Provider == credentials.Custom && s.picks[cr.ID] == nil) || !credentials.CanList(cr) {
+	// Only query custom endpoints and subscription accounts on demand.
+	if (cr.Provider == credentials.Custom || cr.Provider == credentials.ChatGPT) && s.picks[cr.ID] == nil {
+		return
+	}
+	if cr.Provider == credentials.ChatGPT {
+		if s.isRemote() {
+			return
+		}
+	} else if !credentials.CanList(cr) {
 		return
 	}
 	if m := s.picks[cr.ID]; m != nil {
@@ -1400,7 +1412,13 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 	}
 	s.modelLists[cr.ID] = true
 	go func() {
-		list, err := s.App.Creds.RemoteModels(context.Background(), cr.ID)
+		var list []string
+		var err error
+		if cr.Provider == credentials.ChatGPT {
+			list, err = s.App.ChatGPTModels(context.Background(), cr.ID)
+		} else {
+			list, err = s.App.Creds.RemoteModels(context.Background(), cr.ID)
+		}
 		var saved credentials.Credential
 		if err == nil {
 			saved, err = s.App.Creds.Get(cr.ID)
@@ -1410,6 +1428,7 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 			if err == nil {
 				for i := range s.creds {
 					if s.creds[i].ID == cr.ID {
+						s.creds[i].ReportedModels = saved.ReportedModels
 						s.creds[i].ReportedContext = saved.ReportedContext
 						s.creds[i].ReportedEfforts = saved.ReportedEfforts
 					}
@@ -1421,6 +1440,9 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 					m.err = describe(err)
 				} else {
 					m.remote = list
+					if cr.Provider == credentials.ChatGPT && !m.edited && !m.saving {
+						m.picked = append([]string(nil), credentials.EnabledModels(saved)...)
+					}
 				}
 			}
 		})
