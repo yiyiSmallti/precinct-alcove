@@ -490,6 +490,11 @@ func absIn(dir, p string) string {
 // the built-in right-hand file preview pane (openFilePreview).
 func (s *Shell) openPath(ws, path string) {
 	go func() {
+		if ws == "" {
+			// A bot's step names a file of no workspace.
+			s.openDefault(path)
+			return
+		}
 		if s.previews(ws, path) {
 			s.openPluginFile(ws, path)
 			return
