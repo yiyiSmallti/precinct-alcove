@@ -24,10 +24,11 @@ const (
 )
 
 // failure is what a failed turn or a failed send amounts to, in words a user
-// can act on: why, the action that answers it, and the service's own words,
-// kept for 详情.
+// can act on: why, in one sentence what it cost and what to do (Note), the
+// action that answers it, and the service's own words, kept for 详情.
 type failure struct {
 	Reason string
+	Note   string
 	Action failAction
 	Raw    string // the raw error, "" when Reason says it all
 }
@@ -36,25 +37,25 @@ type failure struct {
 // (usually English) is kept as Raw and never stands on its own.
 func failureOf(raw string) failure {
 	low := strings.ToLower(raw)
-	known := func(reason string, action failAction) failure {
-		return failure{Reason: reason, Action: action, Raw: strings.TrimSpace(raw)}
+	known := func(reason, note string, action failAction) failure {
+		return failure{Reason: reason, Note: note, Action: action, Raw: strings.TrimSpace(raw)}
 	}
 	switch {
 	case containsAny(low, "529", "503", "overloaded", "service unavailable"):
-		return known("模型服务现在很忙，这一轮没跑完", actRetry)
+		return known("模型服务现在很忙，这一轮没跑完", "已经做完的步骤都在，稍等一会儿重试，会从这里接着做。", actRetry)
 	case containsAny(low, "429", "rate limit", "rate_limit", "too many requests"):
-		return known("请求太频繁，被模型服务限流了", actRetry)
+		return known("请求太频繁，被模型服务限流了", "这一轮停在这里，已经做完的步骤都在；过一会儿重试就行。", actRetry)
 	case containsAny(low, "401", "403", "invalid api key", "invalid_api_key", "unauthorized", "authentication"):
-		return known("模型服务的 API 密钥无效", actKey)
+		return known("模型服务的 API 密钥无效", "服务没有接受这个密钥，这一轮没有开始；在设置里换好密钥，再发一次就行。", actKey)
 	case containsAny(low, "context length", "context_length", "context window", "too long", "maximum context"):
-		return known("对话超出了这个模型的上下文上限", actNone)
+		return known("对话超出了这个模型的上下文上限", "这个任务没法再往下接；换一个上下文更大的模型，或者开个新任务接着做。", actNone)
 	case containsAny(low, "econnrefused", "enotfound", "etimedout", "timeout", "timed out", "fetch failed", "socket hang up", "connection refused"):
-		return known("连不上模型服务", actRetry)
+		return known("连不上模型服务", "这一轮没跑完，已经做完的步骤都在；检查网络或服务地址后重试。", actRetry)
 	case strings.Contains(raw, "未安装") || strings.Contains(raw, "未就绪"):
-		return failure{Reason: raw, Action: actInstall}
+		return failure{Reason: raw, Note: "装好之前这个任务没法继续。", Action: actInstall}
 	}
 	// Nothing known: the message itself is the reason, in one line.
-	return failure{Reason: oneLine(raw), Action: actRetry}
+	return failure{Reason: oneLine(raw), Note: "这一轮停在了这里，已经做完的步骤都在。", Action: actRetry}
 }
 
 func containsAny(s string, subs ...string) bool {
@@ -75,30 +76,33 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 			f.Reason = name + " 的 API 密钥无效"
 		}
 	}
-	sp := statusCardSpec{Icon: icAlert, Ink: t.Danger, Tint: t.Danger, Title: f.Reason}
+	// One sentence of what happened and what it cost under the reason, on
+	// the neutral card with the danger's accent; one main way out and at
+	// most one quiet one beside it.
+	sp := statusCardSpec{Icon: icAlert, Ink: t.Danger, Tint: t.Danger, Title: f.Reason, Note: f.Note}
 	if f.Raw != "" && strings.TrimSpace(f.Raw) != f.Reason {
 		sp.Raw = f.Raw
 	}
+	changeModel := func() { s.runMenu = true }
 	switch f.Action {
 	case actRetry:
 		if retry != nil {
 			sp.Main, sp.MainOn, sp.MainUsable = "重试", retry, true
+			sp.Second, sp.SecondOn = "换模型", changeModel
+		} else {
+			sp.Main, sp.MainOn, sp.MainUsable = "换模型", changeModel, true
 		}
-	case actModel:
-		sp.Main, sp.MainUsable = "换模型", true
-		sp.MainOn = func() { s.runMenu = true }
+	case actModel, actNone:
+		sp.Main, sp.MainOn, sp.MainUsable = "换模型", changeModel, true
 	case actInstall:
 		sp.Main, sp.MainUsable = "重新安装", true
 		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabRuntimes }
 	case actKey:
-		// The key is what to fix; another model, or trying again once
-		// it is fixed, are the ways round it.
-		sp.Main, sp.MainUsable = "检查 API 密钥", true
+		// The key is what to fix, in settings; another model is the way
+		// round it. Trying again with the same key would fail the same way.
+		sp.Main, sp.MainUsable = "去设置", true
 		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabModel }
-		sp.Second, sp.SecondOn = "换模型", func() { s.runMenu = true }
-		if retry != nil {
-			sp.Third, sp.ThirdOn = "重试", retry
-		}
+		sp.Second, sp.SecondOn = "换模型", changeModel
 	}
 	s.statusCard(c, pal, key, sp)
 }

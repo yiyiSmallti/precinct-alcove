@@ -371,8 +371,7 @@ func (s *Shell) planEntry(v *wsView, tk *taskView) inboxEntry {
 				})
 				ui.Text(c, clip(plan, 800)).FontSize(13).LineHeight(1.55).TextColor(c.Theme().TextMuted).Selectable()
 				if button(c, btnPrimary, "按计划执行").Clicked() {
-					s.chooseWorkMode(v, tk, "")
-					s.send(v, tk, "按计划执行")
+					s.confirmPlan(v, tk)
 				}
 			})
 		},

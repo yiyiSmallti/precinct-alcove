@@ -305,11 +305,22 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	// The steps fold into one line: open it, then the edit.
 	var diffShot string
 	if err == nil {
-		err = tt.Click("运行了 echo hi from claude，改了 README.md")
+		// The finished turn folds under one 「共 N 步 · 时长」 row.
+		err = fmt.Errorf("no 共 N 步 row: %v", tt.Texts())
+		for _, l := range tt.Texts() {
+			if strings.HasPrefix(l, "共 ") && strings.Contains(l, " 步") {
+				err = tt.Click(l)
+				break
+			}
+		}
 		tt.Frame()
+		if err == nil {
+			err = tt.Click("运行了 echo hi from claude，改了 README.md")
+			tt.Frame()
+		}
 		if err == nil && !tt.HasText("hello from claude") {
 			for _, l := range tt.Texts() {
-				if strings.Contains(l, "README.md") && !strings.Contains(l, "运行了") && tt.Click(l) == nil {
+				if strings.Contains(l, "README.md") && !strings.HasPrefix(l, "共 ") && tt.Click(l) == nil {
 					tt.Frame()
 					if tt.HasText("hello from claude") {
 						break
