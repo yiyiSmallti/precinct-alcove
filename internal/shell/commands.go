@@ -262,7 +262,7 @@ func (s *Shell) commands() []command {
 		add(command{key: "new-scratch", icon: icCompose, title: "新任务", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
 	}
 	waiting := ""
-	if n := s.waitingTotal(); n > 0 {
+	if n := s.waitingSummary("").n; n > 0 {
 		waiting = fmt.Sprintf("%d 件事", n)
 	}
 	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
