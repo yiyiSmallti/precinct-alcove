@@ -16,23 +16,26 @@ import (
 // Only fixed descriptions leave the host. Never include prompts or tool arguments.
 type taskAlerts struct {
 	sync.Mutex
-	local   func(string)
+	local   func(mesh.TaskAlert)
 	history []mesh.TaskAlert
 	targets map[string]pushTarget
 	slots   chan struct{}
 }
 
-func (a *App) SetTaskAlertHandler(f func(string)) {
+func (a *App) SetTaskAlertHandler(f func(mesh.TaskAlert)) {
 	a.alerts.Lock()
 	a.alerts.local = f
 	a.alerts.Unlock()
 }
 
-func (a *App) alert(message string) {
+func (a *App) alert(message string) { a.alertAbout("", "", message) }
+
+// alertAbout is an alert of a kind (mesh.Alert*) about a session.
+func (a *App) alertAbout(kind, session, message string) {
 	if message == "" {
 		return
 	}
-	item := mesh.TaskAlert{ID: rand.Text(), At: a.now().UnixMilli(), Message: message}
+	item := mesh.TaskAlert{ID: rand.Text(), At: a.now().UnixMilli(), Message: message, Kind: kind, Session: session}
 	a.alerts.Lock()
 	a.alerts.history = append([]mesh.TaskAlert{item}, a.alerts.history...)
 	if len(a.alerts.history) > 50 {
@@ -41,7 +44,7 @@ func (a *App) alert(message string) {
 	f := a.alerts.local
 	a.alerts.Unlock()
 	if f != nil {
-		f(message)
+		f(item)
 	}
 	if a.Mesh != nil {
 		a.Mesh.BroadcastNotification(mesh.NotifyTaskAlert, item)
@@ -118,6 +121,9 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 		a.lifeMu.Unlock()
 		return
 	}
+	// A message after an earlier one in the session is a follow-up, not a
+	// new task.
+	followUp := l.alertSeq[sid] > 0
 	l.alertSeq[sid] = ev.Seq
 	index := alrt.NormalizeKind(l.key.Kind) == alrt.KindIndex
 	started := l.started
@@ -140,23 +146,28 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 		if ev.Data.Source.Kind != "user" && ev.Data.Source.Kind != "plugin" {
 			return
 		}
-		if index {
-			a.alert("Index：已收到任务，我开始处理了。")
-		} else {
-			a.alert("已收到新任务")
+		switch {
+		case followUp && index:
+			a.alertAbout(mesh.AlertFollowUp, sid, "Index：收到补充，接着处理。")
+		case followUp:
+			a.alertAbout(mesh.AlertFollowUp, sid, "任务收到补充")
+		case index:
+			a.alertAbout(mesh.AlertStarted, sid, "Index：已收到任务，我开始处理了。")
+		default:
+			a.alertAbout(mesh.AlertStarted, sid, "已收到新任务")
 		}
 		return
 	}
 	switch ev.Data.Reason.Kind {
 	case "completed":
 		if index {
-			a.alert("Index：这轮处理完了。")
+			a.alertAbout(mesh.AlertDone, sid, "Index：这轮处理完了。")
 		} else {
-			a.alert("本轮处理已结束")
+			a.alertAbout(mesh.AlertDone, sid, "本轮处理已结束")
 		}
 	case "error":
-		a.alert("任务执行失败，请查看会话")
+		a.alertAbout(mesh.AlertFailed, sid, "任务执行失败，请查看任务")
 	case "aborted":
-		a.alert("任务已停止")
+		a.alertAbout(mesh.AlertStopped, sid, "任务已停止")
 	}
 }

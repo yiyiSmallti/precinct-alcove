@@ -36,6 +36,7 @@ func (s *Shell) View(c *ui.Context) {
 	root.Children(func() {
 		s.window(c, pal, ui.Row(c).Fill())
 		s.undoToast(c, pal)
+		s.taskAlertToast(c, pal)
 		s.planDialog(c, pal)
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
@@ -103,7 +104,6 @@ func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
 	sheet(pal, col).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
-		s.taskAlertBar(c)
 		page()
 	})
 }

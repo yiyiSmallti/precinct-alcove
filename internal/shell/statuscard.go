@@ -22,6 +22,8 @@ type statusCardSpec struct {
 	MainUsable bool // false: the action shows, and takes no press
 	Second     string
 	SecondOn   func()
+	Third      string // a second quiet action, after Second
+	ThirdOn    func()
 	Raw        string // the raw error, kept for 详情
 }
 
@@ -64,6 +66,11 @@ func (s *Shell) statusCard(c *ui.Context, pal *palette, key string, sp statusCar
 			if sp.Second != "" {
 				if smallButton(c, btnSecondary, sp.Second).Key(key+":second").Clicked() && sp.SecondOn != nil {
 					sp.SecondOn()
+				}
+			}
+			if sp.Third != "" {
+				if smallButton(c, btnSecondary, sp.Third).Key(key+":third").Clicked() && sp.ThirdOn != nil {
+					sp.ThirdOn()
 				}
 			}
 			if sp.Raw != "" {

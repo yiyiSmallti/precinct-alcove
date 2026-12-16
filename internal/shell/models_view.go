@@ -1450,7 +1450,12 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 			if pct {
 				ui.Text(c, "上下文").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 			}
-			ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
+			// A share under 1% is not 0%: it says so.
+			share := fmt.Sprintf("%.0f%%", frac*100)
+			if frac < 0.01 {
+				share = "<1%"
+			}
+			ui.Text(c, share).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
 		}
 	})
 	return row
