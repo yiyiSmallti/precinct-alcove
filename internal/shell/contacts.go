@@ -974,6 +974,7 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		Grow(1).
 		Padding(28, 32, 32).
 		Gap(16).
+		Justify(ui.End).
 		ItemKey(rowKey).
 		Rows(func(r ui.ListRow) {
 			rc := r.Context

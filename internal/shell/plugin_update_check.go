@@ -119,8 +119,13 @@ func (s *Shell) pluginCheckMessage(f *settingsForm, name string) (message, actio
 	return "检查完成，未发现可用更新", "", false
 }
 
-func (s *Shell) pluginCheckResult(c *ui.Context, f *settingsForm, name string) {
+// withAction keeps the 更新 button in the row; a page that already shows
+// it beside the version (a plugin's own page) takes the message alone.
+func (s *Shell) pluginCheckResult(c *ui.Context, f *settingsForm, name string, withAction bool) {
 	message, action, failed := s.pluginCheckMessage(f, name)
+	if !withAction {
+		action = ""
+	}
 	if message == "" {
 		return
 	}
