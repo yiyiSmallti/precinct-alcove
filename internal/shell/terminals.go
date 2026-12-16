@@ -132,10 +132,12 @@ type termState struct {
 	// still under way.
 	exitHistory []byte
 	hooks       *termsess.Server
-	conv        *termsess.Conversation
-	tail        *termsess.Tail
-	rec         *termsess.Records
-	dir         string // where the program runs
+	// Read-only preview when hooks have not provided a durable identity.
+	screenEntries []*events.Entry
+	conv          *termsess.Conversation
+	tail          *termsess.Tail
+	rec           *termsess.Records
+	dir           string // where the program runs
 	// exited is closed once the running program's process exited (wait
 	// off the UI thread); set with term.
 	exited     func() <-chan struct{}
@@ -660,7 +662,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		}
 	}
 	var term *vterm.Terminal
-	opts := vterm.Options{
+	opts := vterm.Options{Theme: terminalLightTheme(), DarkTheme: vterm.DarkTheme(),
 		Command: l.Command(), Dir: ts.dir, Env: l.Env(), Font: font,
 		OnNotify: func(title, body string) {
 			s.post(func() {
@@ -717,6 +719,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.exited = term.Done
 	}
 	ts.starts++
+	ts.screenEntries = nil
 	ts.codexHooks = meta.Program == termsess.Codex && hookFile != ""
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
@@ -928,6 +931,9 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	var tail *termsess.Tail
+	var screenTail *termsess.Tail
+	var screenConv *termsess.Conversation
+	var nextMatch time.Time
 	final := false // the program ended: a last line without a newline counts
 	// read takes the transcript's next chunk (at most termsess's maxRead)
 	// and reports whether it got anything. What it read goes into the
@@ -939,18 +945,56 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 		var path, agentID string
 		var until int64
 		var active, waitForHook bool
+		var screen string
 		ready := true
 		s.now(func() {
 			active = ts.run == gen
 			if active {
 				path, agentID = transcriptPath(tk, dir), tk.meta.Terminal.AgentSession
 				waitForHook = ts.codexHooks && agentID == ""
+				if waitForHook && path == "" && screenTail == nil && ts.term != nil && !ts.needsTerminal && time.Now().After(nextMatch) && !final {
+					nextMatch = time.Now().Add(3 * time.Second)
+					for _, line := range terminalProgress(ts.term.Text()) {
+						screen += "• " + line + "\n"
+					}
+				}
 				if ts.tail != nil && ts.tail.Path == path {
 					tail = ts.tail
 				}
 				until, ready = ts.ledgerUntil, ts.ledgerReady
 			}
 		})
+		// A match from the screen is display-only. Never bind resume, ledger,
+		// remote export or permissions to a guessed agent session.
+		if active && waitForHook && path == "" && program == termsess.Codex {
+			if screen != "" {
+				if p, _ := termsess.MatchCodexScreen(dir, since, screen); p != "" {
+					screenTail = &termsess.Tail{Path: p}
+					screenConv = termsess.NewConversation(program)
+				}
+			}
+			if screenTail == nil {
+				return false
+			}
+			before := screenTail.Consumed()
+			lines, reset, err := screenTail.Read()
+			if err != nil || len(lines) == 0 && !reset {
+				return false
+			}
+			s.now(func() {
+				if ts.run != gen || tk.meta.Terminal.AgentSession != "" || transcriptPath(tk, dir) != "" {
+					return
+				}
+				if reset {
+					screenConv = termsess.NewConversation(program)
+				}
+				for _, line := range lines {
+					screenConv.Feed(line)
+				}
+				ts.screenEntries = screenConv.Entries
+			})
+			return screenTail.Consumed() > before
+		}
 		if active && program == termsess.Agy {
 			if id := termsess.FindAgyConversation(filepath.Join(s.App.TerminalDir(tk.meta.ID), termsess.AgyLogName)); id != "" && (id != agentID || path == "") {
 				p := termsess.AgyTranscript(id)

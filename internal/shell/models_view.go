@@ -926,6 +926,11 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 			s.contextPanel(c, pal, v, tk, used, limit, u, s.settings.Compaction)
 		})
 	}
+	if s.nativeModel(v, tk) {
+		ui.Text(c, "跟随本机配置").FontSize(12).TextColor(pal.subtle).SingleLine().MinWidth(0).Ellipsis("…").Tooltip("使用本机 CLI 的账号和模型。要使用 Alcove 中选择的模型，请选择托管模式。")
+		meter(0)
+		return
+	}
 	if v.ws.OwnerName() == cloisterPluginName && !s.isRemote() {
 		s.orgModelChip(c, pal, v, tk, fit)
 		meter(0)
@@ -1036,8 +1041,11 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 // assigneeMenu is 交给's menu: Index first, then the bots, then the runtime
 // Index would run on. Selecting a runtime also leaves bot assignment.
 func (s *Shell) assigneeMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string, toBot bool) {
-	if mn.Item("交给「" + s.agentName() + "」").Radio(!toBot).Chosen() {
-		v.draftBot = ""
+	if mn.Item("交给「" + s.agentName() + "」").Radio(!toBot && curKind == alrt.KindIndex).Chosen() {
+		v.draftBot, v.draftRuntime = "", alrt.KindIndex
+		if defKind == alrt.KindIndex {
+			v.draftRuntime = ""
+		}
 	}
 	var sessions []agents.Agent
 	device := s.remote.activeID
@@ -1073,7 +1081,7 @@ func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curNam
 		mn.Item(curName).Radio(true).Disabled(true)
 	}
 	for _, rt := range s.readyRuntimes() {
-		itemLabel := rt.Title + runtimeModeSuffix(rt.Mode)
+		itemLabel := s.runtimeTitle(rt.Kind)
 		if rt.Kind == defKind {
 			itemLabel += "（默认）"
 		}
@@ -1423,8 +1431,11 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 	row.Padding(0, t.Space(1.5))
 	row.Gap(4)
 	row.Children(func() {
-		// The ring is drawn whatever the model is known: with no limit it
-		// stays empty and the share reads 0%.
+		// An unknown limit gives an absolute count, never a fictitious 0%.
+		if limit <= 0 {
+			ui.Text(c, tokens(used)+" tokens").FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+			return
+		}
 		col := contextColor(c, pal, frac, cp)
 		f := float32(frac)
 		// The ring is the share taken, as the mockup's: a conic gradient

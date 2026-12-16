@@ -117,7 +117,7 @@ func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
 	ui.Text(c, pr.Title).FontSize(13).FontWeight(600).LineHeight(1.4).MaxLines(2).Ellipsis("…").Selectable()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
 		m, word := prPill(pr)
-		pill := chipButton(c, pal, "pr-state", "拉取请求的检查", tk.prOpen).Gap(4)
+		pill := chipButton(c, pal, "pr-state", "拉取请求的检查", tk.prOpen).Gap(4).Shrink(0)
 		pill.Children(func() {
 			stateMark(c, pal, m)
 			ui.Text(c, word).FontSize(12).SingleLine()
@@ -129,7 +129,7 @@ func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
 		if pr.Base != "" {
 			where += " → " + pr.Base
 		}
-		ui.Text(c, where).FontSize(11.5).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Text(c, where).Tooltip(where).FontSize(11.5).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 	})
 	if tk.prOpen {
 		ui.Column(c).Key("checks").Gap(2).Padding(4, 0, 0).Children(func() {

@@ -454,12 +454,22 @@ func codexMeta(path string) (cwd, id string, created time.Time) {
 		var l struct {
 			Type    string `json:"type"`
 			Payload struct {
-				ID        string `json:"id"`
-				Cwd       string `json:"cwd"`
-				Timestamp string `json:"timestamp"`
+				ID        string          `json:"id"`
+				Cwd       string          `json:"cwd"`
+				Timestamp string          `json:"timestamp"`
+				Parent    string          `json:"parent_thread_id"`
+				Source    json.RawMessage `json:"source"`
+				Thread    string          `json:"thread_source"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Type == "session_meta" {
+			var source struct {
+				Subagent json.RawMessage `json:"subagent"`
+			}
+			_ = json.Unmarshal(l.Payload.Source, &source)
+			if l.Payload.Parent != "" || len(source.Subagent) > 0 || l.Payload.Thread == "guardian_review" {
+				return "", "", time.Time{}
+			}
 			created, _ = time.Parse(time.RFC3339Nano, l.Payload.Timestamp)
 			return l.Payload.Cwd, l.Payload.ID, created
 		}

@@ -100,7 +100,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 						s.waitingHere(c, pal, v)
 					})
 					s.homeLayerCompactCard(c, pal, v)
-					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) {
+					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) && !s.nativeModel(v, nil) {
 						s.credentialHint(c, pal)
 					}
 					if v.err != "" {

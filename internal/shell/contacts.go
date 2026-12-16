@@ -1080,7 +1080,12 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	}
 	md := ch.md
 	if len(msg.Card) == 0 {
-		ui.Column(c).Key(key).Children(func() { markdown.View(c, openUIMessage(msg.Text, false), md) })
+		ui.Column(c).Key(key).Children(func() {
+			if ct.ID == bots.IndexID && ct.Home == s.App.Identity.ID && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {
+				return
+			}
+			markdown.View(c, openUIMessage(msg.Text, false), md)
+		})
 		return
 	}
 	var choice struct {

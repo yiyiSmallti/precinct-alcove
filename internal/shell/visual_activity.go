@@ -112,7 +112,7 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 	if drawWorkRounds(c, pal, tk) {
 		return true
 	}
-	es := tk.session.Entries
+	es := displayEntries(tk)
 	a := latestActivity(es)
 	n := a.done + a.running + a.failed + a.stopped
 	if n == 0 {
@@ -131,11 +131,36 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	anchor := ui.Column(c).Key("activity:" + key)
 	filter := ui.Local(anchor, "filter", func() string { return "" })
+	waiting := v.waiting(tk)
+	active := waiting || tk.starting || tk.session.Running() || a.running > 0 || tk.session.AgentsRunning() > 0
 	summary := fmt.Sprintf("完成 %d/%d 步", a.done, n)
-	if a.running > 0 {
-		summary += fmt.Sprintf(" · 进行中 %d", a.running)
+	if active {
+		state := "进行中"
+		if waiting {
+			state = "等你" + v.waitWord(tk)
+		} else if tk.session.AgentsRunning() > 0 && !tk.session.Running() {
+			state = wordAgents
+		} else if last := es[len(es)-1]; last.Kind == events.Assistant && last.Streaming {
+			state = "正在写回复"
+		}
+		summary = fmt.Sprintf("%s · 已执行 %d 步", state, n)
 	}
-	if a.failed > 0 {
+	interrupted := false
+	if !active {
+		short := endedShort(tk.session)
+		switch {
+		case tk.err != "" || short != nil && short.IsError:
+			summary = fmt.Sprintf("执行失败 · 已执行 %d 步", n)
+			interrupted = true
+		case short != nil || tk.workStopped:
+			summary = fmt.Sprintf("已停止 · 已执行 %d 步", n)
+			interrupted = true
+		}
+	}
+	if !active && !interrupted && a.stopped > 0 {
+		summary += fmt.Sprintf(" · 停止 %d", a.stopped)
+	}
+	if !active && !interrupted && a.failed > 0 {
 		summary += fmt.Sprintf(" · 出错 %d", a.failed)
 	}
 	if a.agents > 0 {
@@ -149,7 +174,7 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 			*filter = ""
 			return
 		}
-		ui.Text(c, summary).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
+		ui.Text(c, summary).Tooltip(summary).MinWidth(0).Shrink(1).Ellipsis("…").FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
 	})
 	if planWait {
 		ui.Row(c).Height(8).Radius(radS).Clip().Children(func() {
@@ -157,9 +182,23 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 		})
 		return true
 	}
-	// Steps still running are not done work: they stay the track's grey, so
-	// the bar reads as progress and not as a filled tally.
-	activityBar(c, pal, []activityPart{{wordDone, a.done, pal.done}, {wordRunning, a.running, pal.hairline}, {wordFailed, a.failed, c.Theme().Danger}, {wordStopped, a.stopped, pal.stopped}}, filter, false)
+	parts := []activityPart{{wordDone, a.done, pal.done}, {wordRunning, a.running, pal.running}, {wordFailed, a.failed, c.Theme().Danger}, {wordStopped, a.stopped, pal.stopped}}
+	if active || interrupted {
+		// Work already observed is not a prediction of the remaining work.
+		ui.Row(c).Wrap().Gap(4).Children(func() {
+			for _, p := range parts {
+				if p.count > 0 && smallButton(c, btnGhost, fmt.Sprintf("%s %d", p.name, p.count)).Label("筛选"+p.name).Clicked() {
+					if *filter == p.name {
+						*filter = ""
+					} else {
+						*filter = p.name
+					}
+				}
+			}
+		})
+	} else {
+		activityBar(c, pal, parts, filter, false)
+	}
 	if *filter != "" {
 		ui.Scroll(c).MaxHeight(164).Padding(4, 0, 0).Children(func() {
 			count := 0

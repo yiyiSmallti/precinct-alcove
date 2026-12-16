@@ -630,7 +630,7 @@ func (s *Shell) agentOp(a agents.Status, verb, command string) {
 func (s *Shell) agentDestinations() []rtOption {
 	var out []rtOption
 	for _, r := range s.readyRuntimes() {
-		out = append(out, rtOption{kind: r.Kind, label: r.Title + runtimeModeSuffix(r.Mode)})
+		out = append(out, rtOption{kind: r.Kind, label: s.runtimeTitle(r.Kind)})
 	}
 	if !s.isRemote() || s.showsHost() {
 		for _, a := range s.installedAgents() {

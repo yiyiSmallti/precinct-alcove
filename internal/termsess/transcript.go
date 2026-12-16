@@ -88,11 +88,13 @@ type Conversation struct {
 	// version reads or knowingly skips.
 	Lines, Typed, Known int
 
-	tools        map[string]*events.Entry // by call id
-	toolOutcomes map[string]string        // structured non-execution outcomes by call id
-	children     map[string]*Conversation // Claude sidechains keyed by parent tool use
-	agyPending   []*events.Entry          // agy tool calls awaiting their GENERIC result steps
-	n            int
+	codexMessages map[string]*events.Entry
+	codexExec     map[string]bool          // wrapper call IDs, never the source of command details
+	tools         map[string]*events.Entry // by call id
+	toolOutcomes  map[string]string        // structured non-execution outcomes by call id
+	children      map[string]*Conversation // Claude sidechains keyed by parent tool use
+	agyPending    []*events.Entry          // agy tool calls awaiting their GENERIC result steps
+	n             int
 }
 
 // NewConversation returns an empty conversation of program's transcript.
@@ -477,6 +479,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 	}
 	var p struct {
 		Type      string          `json:"type"`
+		Item      json.RawMessage `json:"item"`
 		ID        string          `json:"id"`
 		Cwd       string          `json:"cwd"`
 		Role      string          `json:"role"`
@@ -508,6 +511,8 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		return true
 	case "event_msg":
 		switch p.Type {
+		case "item_completed":
+			return c.codexCompleted(p.Item)
 		case "user_message":
 			return c.codexUser(p.Message)
 		case "exec_command_end", "patch_apply_end":
@@ -553,8 +558,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 			if strings.TrimSpace(text) == "" {
 				return false
 			}
-			c.add(&events.Entry{Kind: events.Assistant, Text: text})
-			return true
+			return c.codexAssistant(p.ID, text)
 		}
 	case "reasoning":
 		var sum []struct {
@@ -574,6 +578,13 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		return true
 	case "function_call", "custom_tool_call", "local_shell_call":
 		args := p.Arguments
+		if p.Type == "custom_tool_call" && p.Name == "exec" && p.CallID != "" {
+			if c.codexExec == nil {
+				c.codexExec = make(map[string]bool)
+			}
+			c.codexExec[p.CallID] = false
+			return false
+		}
 		if p.Type == "custom_tool_call" {
 			key := "input"
 			if p.Name == "apply_patch" {
@@ -588,6 +599,13 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		}
 		return true
 	case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
+		if covered, ok := c.codexExec[p.CallID]; ok {
+			delete(c.codexExec, p.CallID)
+			if covered {
+				return false
+			}
+			c.tools[p.CallID] = c.add(&events.Entry{Kind: events.Tool, ToolName: "exec", CallID: p.CallID})
+		}
 		t := c.tools[p.CallID]
 		if t == nil {
 			return false
@@ -677,7 +695,7 @@ func codexText(raw json.RawMessage) string {
 	var parts []string
 	for _, b := range blocks {
 		switch b.Type {
-		case "input_text", "output_text", "text":
+		case "input_text", "output_text", "text", "Text":
 			parts = append(parts, b.Text)
 		case "input_image":
 			parts = append(parts, "［图片］")
