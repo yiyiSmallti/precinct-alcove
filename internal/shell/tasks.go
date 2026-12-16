@@ -1006,6 +1006,11 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	steerWhileRunning := mode == "steer" && t.session.Running()
 	if !steerWhileRunning {
 		t.starting = true
+		if run == nil {
+			// What the user wrote is theirs on the page at once, before the
+			// runtime has it back.
+			t.sending, t.sentUsers = text, userMessages(t.session.Entries)
+		}
 	}
 	t.err = ""
 	t.meta.UpdatedAt = time.Now().UTC()
@@ -1034,6 +1039,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 						t.endWork("")
 					}
 					t.err = "创建独立副本失败：" + describe(werr)
+					t.sending = ""
 					t.wantWorktree = true // a resend retries the worktree
 					restore()
 				})
@@ -1139,6 +1145,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					t.endWork("")
 				}
 				t.err = describe(err)
+				t.sending = ""
 				restore()
 			}
 		})

@@ -87,7 +87,7 @@ func nowLine(v *wsView, tk *taskView, m mood) string {
 			e := tk.session.Entries[i]
 			switch {
 			case e.Busy() && e.Agent == "":
-				return strings.TrimSpace("正在" + toolVerb(e.ToolName) + " " + clip(entrySummary(*e), 60))
+				return "正在" + stepDoing(e)
 			case e.Kind == events.Reasoning && e.Streaming:
 				return "正在想下一步"
 			case e.Kind == events.Assistant && e.Streaming:

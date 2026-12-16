@@ -29,8 +29,8 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// TestReviewApprovalCommandFits: a command of a few lines can be opened in
-// full, and 允许/拒绝 stay in the window under it.
+// TestReviewApprovalCommandFits: a command of more lines than the card
+// shows can be opened in full, and 允许/拒绝 stay in the window under it.
 func TestReviewApprovalCommandFits(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(760, 700)
@@ -39,7 +39,7 @@ func TestReviewApprovalCommandFits(t *testing.T) {
 	r.status(s, "running")
 	r.user(s, "跑一下")
 	openPage(s, v, "chat-long")
-	cmd := "echo " + strings.Repeat("a", 60) + "\n" + strings.Repeat("b", 60) + "\necho done"
+	cmd := "echo " + strings.Repeat("a", 60) + "\n" + strings.Repeat("b", 60) + "\n" + strings.Repeat("c", 60) + "\n" + strings.Repeat("d", 60) + "\n" + strings.Repeat("e", 60) + "\necho done"
 	r.tool(s, "c1", "bash", `{"command":`+quote(cmd)+`}`, "", false)
 	done := make(chan string, 1)
 	go func() {
@@ -50,7 +50,7 @@ func TestReviewApprovalCommandFits(t *testing.T) {
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	tt.Frame()
 	if err := tt.Click("完整命令"); err != nil {
-		t.Fatalf("no 完整命令 for a three-line command: %v; texts: %v", err, tt.Texts())
+		t.Fatalf("no 完整命令 for a six-line command: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("收起命令") {
@@ -235,7 +235,7 @@ func TestReviewAnswerBeforeAnyMessage(t *testing.T) {
 }
 
 // TestReviewLongCommandInANarrowWindow: with the side panel open and little
-// room, a 130-character command still offers 完整命令, and the whole of it
+// room, a 300-character command still offers 完整命令, and the whole of it
 // shows once opened.
 func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	s, tt := newShell(t)
@@ -247,7 +247,7 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	r.status(s, "running")
 	r.user(s, "跑一下")
 	openPage(s, v, "chat-narrow")
-	cmd := "echo " + strings.Repeat("a", 120) + " done"
+	cmd := "echo " + strings.Repeat("a", 290) + " done"
 	r.tool(s, "c1", "bash", `{"command":`+quote(cmd)+`}`, "", false)
 	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-narrow", ToolName: "bash",
 		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})

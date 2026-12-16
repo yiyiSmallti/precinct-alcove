@@ -357,20 +357,12 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 // what is pinned under it (the slips, the composer) while there is more
 // below; track, if any, keeps where it is scrolled.
 func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func()) {
-	scrollFadingFill(c, pal, track, func(float32) { body() })
-}
-
-// scrollFadingFill is scrollFading plus the viewport's height handed to
-// the body: a scroll's child can only center itself in a height it is
-// given, so the frame before's height becomes the child's floor.
-func scrollFadingFill(c *ui.Context, pal *palette, track *ui.ScrollState, body func(fill float32)) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		sc := ui.Scroll(c).Grow(1)
 		if track != nil {
 			sc.TrackScroll(track)
 		}
-		fill := sc.LayoutBounds().H
-		sc.Children(func() { body(fill) })
+		sc.Children(body)
 		// Scrolled down, what goes under the title bar fades out rather
 		// than being cut through a line of it.
 		if track != nil && track.Y > 0 {

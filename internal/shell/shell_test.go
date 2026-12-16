@@ -271,13 +271,14 @@ func TestConversationFromRuntimeEvents(t *testing.T) {
 		t.Errorf("the task is not named by its first message: %v", tt.Texts())
 	}
 	// The two calls are over and the reply came after them: they fold into
-	// one line, which opens on a click; each step in it says what it did.
-	if tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，运行了 echo step 1") {
+	// one line, which opens on a click; each step in it says what it did,
+	// the command in its own words.
+	if tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，step 1") {
 		t.Errorf("finished steps not folded; texts: %v", tt.Texts())
 	}
 	clickLine(t, tt, "写了 hello.txt")
 	tt.Frame()
-	for _, want := range []string{"hello.txt", "echo step 1", "done after 2 tool calls"} {
+	for _, want := range []string{"hello.txt", "step 1", "done after 2 tool calls"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q; texts: %v", want, tt.Texts())
 		}

@@ -306,7 +306,7 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 	tt.Click("发送")
 	tt.Frame()
 	var tk *taskView
-	// While it runs: the live line opens into the steps so far.
+	// While it runs: the steps so far stand in rows of their own.
 	err = wait("命令跑完、轮次仍在进行", func() bool {
 		tk = v.tasks[v.current]
 		if tk == nil || tk.session == nil || !tk.session.Running() {
@@ -320,13 +320,7 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 		return false
 	})
 	if err == nil {
-		live := ""
-		for _, x := range tt.Texts() {
-			if strings.Contains(x, "已运行") {
-				live = x
-			}
-		}
-		if live == "" || !hasExact(tt, attachRow) {
+		if !hasExact(tt, attachRow) {
 			err = fmt.Errorf("进行中的步骤没有命令：%v", tt.Texts())
 		} else if err = tt.Click(attachRow); err == nil {
 			tt.Frame()
@@ -508,7 +502,7 @@ func live2(err error) string {
 	if err != nil {
 		return ""
 	}
-	return "「…已运行 2 步」展开后有 " + attachCmd
+	return "进行中的步骤逐行列出，点开有 " + attachCmd
 }
 
 // thinkOpen reports whether any thinking row of tk is opened.

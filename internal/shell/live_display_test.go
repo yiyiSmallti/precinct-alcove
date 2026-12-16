@@ -112,7 +112,7 @@ func TestLiveDisplayManaged(t *testing.T) {
 	if !tt.HasText("显示真实进度") {
 		t.Fatal(tt.Texts())
 	}
-	if !tt.HasText("本段已运行 5 步") {
+	if !tt.HasText("在处理你的要求") || tt.HasText("本段已运行") {
 		t.Fatal(tt.Texts())
 	}
 	if err := tt.Click("最近 3 条 · 展开全部 5 条"); err != nil {

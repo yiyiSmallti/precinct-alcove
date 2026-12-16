@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -824,7 +825,14 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	} else {
 		ui.Box(c).Height(1).Shrink(0).Background(pal.hairline)
 	}
-	ui.Scroll(c).Grow(1).Children(func() {
+	// The newest lines and what waits on the user stand at the foot: the
+	// preview opens there and stays there, as the conversation does, so a
+	// card's 允许 is in sight under however much came before it.
+	if sc := &s.previewScroll; s.previewFor != r.key || sc.Y >= sc.MaxY-1 {
+		s.previewFor = r.key
+		sc.Y = math.MaxFloat32
+	}
+	scrollFading(c, pal, &s.previewScroll, func() {
 		ui.Column(c).Padding(12, 16, 24).Gap(12).Children(func() {
 			if r.tk != nil && r.tk.meta.Source != "" {
 				ui.Text(c, "由 "+s.sourceLabel(r.v.ws, r.tk.meta.Source)+" 派发").FontSize(12).TextColor(pal.subtle)
@@ -1018,7 +1026,7 @@ func (s *Shell) previewLines(r taskRow) []previewLine {
 		if e.Kind == events.Tool {
 			brief := toolVerb(e.ToolName)
 			if commandTool(e.ToolName) {
-				brief = commandWords(firstString(e.Args, "command", "cmd")) + commandOutcome(e)
+				brief, _ = stepBrief(e)
 			}
 			if brief == "" || sensitiveTerminalLine.MatchString(brief) {
 				brief = "执行工具"
