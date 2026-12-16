@@ -120,7 +120,7 @@ func demo(t *testing.T, s *Shell) *wsView {
 	s.focus("w1")
 	now := time.Now().UTC()
 	for i, m := range []tasks.Task{
-		{ID: "chat-old1", Title: "整理 9 月的发票", UpdatedAt: now.Add(-50 * time.Hour)},
+		{ID: "chat-old1", Title: "整理 9 月的发票", Runtime: "index", UpdatedAt: now.Add(-50 * time.Hour)},
 		{ID: "chat-old2", Title: "修复 build.sh 在 macOS 上的路径问题", UpdatedAt: now.Add(-30 * time.Hour)},
 		{ID: "task-a2", Title: "总结 README", Source: "@precinct/cloister", UpdatedAt: now.Add(-2 * time.Hour)},
 		{ID: "chat-today", Title: "把会议纪要整理成待办清单", UpdatedAt: now.Add(-40 * time.Minute)},
