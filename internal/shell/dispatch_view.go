@@ -109,17 +109,8 @@ func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail 
 		return false
 	}
 	sid := app.TaskSessionID(plugin, run)
-	var v *wsView
-	for _, candidate := range s.views {
-		if tk := candidate.tasks[sid]; tk != nil && tk.meta.Source == plugin {
-			// Do not guess when two workspaces contain the same attempt.
-			if v != nil {
-				return false
-			}
-			v = candidate
-		}
-	}
-	if v == nil {
+	v, tk := s.dispatchSession(plugin, sid)
+	if tk == nil {
 		cardBox(c, pal, cardPlain).Padding(12, 16).Gap(8).Children(func() {
 			title, _, _ := strings.Cut(detail, "。进展在那个工作区的任务里看")
 			if _, subject, found := strings.Cut(title, "」开始："); found {
@@ -136,7 +127,6 @@ func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail 
 		})
 		return true
 	}
-	tk := v.tasks[sid]
 	m, word := s.sessionMark(v, tk, tk.isTerminal() && tk.term != nil)
 	if word == "" {
 		word = "已派发"
@@ -150,9 +140,20 @@ func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail 
 				s.openTask(v, sid)
 			}
 		})
+		if m == markWait {
+			return
+		}
 		if tk.session.Running() {
 			ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(12).TextColor(pal.subtle).MaxLines(2).Ellipsis("…")
-		} else if !tk.meta.UpdatedAt.IsZero() {
+			return
+		}
+		if m == markDone {
+			if reply := lastTurn(tk.session).Reply; reply != "" {
+				ui.Text(c, clip(oneLine(reply), 180)).FontSize(12).TextColor(pal.subtle).MaxLines(2).Ellipsis("…")
+				return
+			}
+		}
+		if !tk.meta.UpdatedAt.IsZero() {
 			ui.Text(c, "最后更新 "+when(tk.meta.UpdatedAt)).FontSize(12).TextColor(pal.subtle)
 		}
 	})

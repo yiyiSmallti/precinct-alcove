@@ -861,7 +861,10 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
 	tip := ct.Name
-	if line := botLine(ct, waiting, running); line != "" {
+	requests := len(s.requestsFor(ct))
+	if requests > 0 {
+		tip += "\n有审批或提问等你处理"
+	} else if line := botLine(ct, waiting, running); line != "" {
 		tip += "\n" + line
 	}
 	sel := s.page == page
@@ -884,7 +887,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		}
 		ring.Children(func() {
 			s.botFace(c, ct, 26)
-			if n := len(waiting); n > 0 {
+			if n := len(waiting) + requests; n > 0 {
 				ui.Row(c).Absolute().Top(-4).Right(-6).Children(func() {
 					countTag(c, pal.waiting, n)
 				})

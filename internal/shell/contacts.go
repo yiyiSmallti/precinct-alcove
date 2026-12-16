@@ -37,6 +37,8 @@ type botsState struct {
 	// stripShown is the bot page the strip last scrolled into view.
 	stripShown string
 	contacts   []app.Contact
+	// Local daily session ID to the contact that received its receipt.
+	dispatchers map[string]string
 	// board is the bots' cards, for the 任务 page.
 	board []app.BoardItem
 	// convs are the conversations read, by page; chats the composers.
@@ -87,6 +89,11 @@ type botAutomation struct {
 
 // botChat is one bot's composer and what is being sent or clicked.
 type botChat struct {
+	rail        string // automatic, progress, settings or closed
+	proposal    string
+	narrowPanel bool
+	review      any // the exact *approval or *question explicitly opened here
+
 	input   string
 	md      *markdown.Options
 	sending bool
@@ -194,6 +201,7 @@ func (s *Shell) loadContacts() {
 		s.post(func() {
 			s.bots.contacts, s.bots.board, s.bots.drafts, s.bots.faces = list, board, drafts, faces
 			s.bots.profiles = profiles
+			s.bots.dispatchers = dispatchers(list)
 			if conv != nil {
 				if s.bots.convs == nil {
 					s.bots.convs = map[string]bots.Conversation{}
@@ -404,26 +412,90 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		s.loadContacts()
 	}
 	m, presence := contactPresence(ct)
-	pageHeader(c, pal, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }})
+	s.botLayout(c, pal, ct, ch, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }}, func() { s.botMessageList(c, pal, ct, ch, conv) }, func() {
+		if ch.err != "" {
+			ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
+		}
+		if ct.ID == bots.IndexID {
+			// Index's messages go through her own conversation
+			// view; nothing is sent from here.
+			ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
+			return
+		}
+		s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
+	})
+}
+
+// Keep the Bot conversation and Index's plugin inbox on the same review
+// and panel layout. Each keeps its own message list, input and actions.
+func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, h head, messages, composer func()) {
+	work := s.collaboration(ct)
+	wide := s.sheetW(c) >= botRailW+460
+	if wide {
+		ch.narrowPanel = false
+	}
+	rail := ch.rail
+	if !wide && !ch.narrowPanel {
+		rail = ""
+	}
+	if rail == "" && wide {
+		if ct.ID != bots.IndexID {
+			rail = "settings"
+		}
+		if work.active() {
+			rail = "progress"
+			ch.rail = rail
+		}
+	}
+	actions := h.actions
+	h.actions = func() {
+		for _, item := range []struct{ id, label string }{{"progress", "协作进度"}, {"settings", "设定"}} {
+			if item.id == "settings" && ct.ID == bots.IndexID {
+				continue
+			}
+			style := btnGhost
+			if rail == item.id {
+				style = btnSecondary
+			}
+			if smallButton(c, style, item.label).Clicked() {
+				ch.narrowPanel = !wide
+				ch.rail = item.id
+				if rail == item.id {
+					ch.rail = "closed"
+				}
+			}
+		}
+		if actions != nil {
+			actions()
+		}
+	}
+	pageHeader(c, pal, h)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		if !wide && (rail == "settings" || rail == "progress") {
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				if smallButton(c, btnGhost, "返回对话").AlignSelf(ui.Start).Clicked() {
+					ch.rail = "closed"
+				}
+				s.botPanel(c, pal, ct, ch, work, rail)
+			})
+			return
+		}
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			s.botMessageList(c, pal, ct, ch, conv)
+			if !s.botReview(c, pal, ch, work) {
+				messages()
+			}
 			ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
-					if ch.err != "" {
-						ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
-					}
-					if ct.ID == bots.IndexID {
-						// Index's messages go through her own conversation
-						// view; nothing is sent from here.
-						ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
-						return
-					}
-					s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
+					s.botAttention(c, pal, ch, work)
+					composer()
 				})
 			})
 		})
-		s.botRail(c, pal, ct, ch)
+		if rail == "progress" || rail == "settings" {
+			ui.Column(c).Key("bot-rail:"+rail).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+				s.botPanel(c, pal, ct, ch, work, rail)
+			})
+		}
 	})
 }
 
@@ -475,7 +547,7 @@ const botRailW float32 = 280
 func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
 	waiting, running := s.botWork(ct)
-	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
 				heading(c, ct.Name+" 的设定", headingCard).Padding(0, 0, 4)
@@ -1080,7 +1152,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	md := ch.md
 	if len(msg.Card) == 0 {
 		ui.Column(c).Key(key).Children(func() {
-			if ct.ID == bots.IndexID && ct.Home == s.App.Identity.ID && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {
+			if s.localReceipt(ct, msg) && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {
 				return
 			}
 			markdown.View(c, openUIMessage(msg.Text, false), md)

@@ -39,6 +39,7 @@ type taskRow struct {
 	loose   bool
 	title   string
 	wsName  string
+	handoff string
 	botName string
 	face    func(*ui.Context, float32) // the bot's picture, nil for none
 	mark    mark
@@ -83,7 +84,7 @@ func (s *Shell) taskRows() []taskRow {
 		ws, id := row.ws, row.id
 		out = append(out, taskRow{
 			key: "t:" + ws + "/" + id, id: id, ws: ws, title: title, wsName: row.wsName,
-			botName: s.taskWho(tk), face: s.taskFace(tk),
+			handoff: s.dispatchBy(tk), botName: s.taskWho(tk), face: s.taskFace(tk),
 			mark: m, state: word, tokens: taskTokens(tk), updated: row.updated,
 			group: groupOf(m, word), term: row.term, program: row.program, v: v, tk: tk,
 			open: func() {
@@ -124,7 +125,7 @@ func (s *Shell) taskRows() []taskRow {
 		}
 		cards[it.ID] = len(out)
 		out = append(out, taskRow{
-			key: "b:" + it.ID, id: it.ID, ws: it.WorkspaceID, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(it.WorkspaceID),
+			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: it.WorkspaceID, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(it.WorkspaceID),
 			mark: m, state: panelStateWord(it.State), tokens: cardTokens(it), updated: it.UpdatedAt,
 			group: groupOf(m, panelStateWord(it.State)), body: cardNote(it), open: open,
 		})
@@ -677,6 +678,9 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 			if r.panel != nil && r.tk == nil {
 				ui.Text(c, "派单").FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
 			}
+			if r.handoff != "" && width >= 680 {
+				ui.Text(c, r.handoff).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(r.handoff)
+			}
 			if r.wsName != "" {
 				ui.Text(c, r.wsName).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(1).MaxWidth(120).Ellipsis("…")
 			}
@@ -834,8 +838,11 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	}
 	scrollFading(c, pal, &s.previewScroll, func() {
 		ui.Column(c).Padding(12, 16, 24).Gap(12).Children(func() {
+			if r.handoff != "" && r.tk == nil {
+				ui.Text(c, r.handoff).FontSize(12).TextColor(pal.subtle)
+			}
 			if r.tk != nil && r.tk.meta.Source != "" {
-				ui.Text(c, "由 "+s.sourceLabel(r.v.ws, r.tk.meta.Source)+" 派发").FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, "由 "+s.dispatchSource(r.v, r.tk)+" 派发").FontSize(12).TextColor(pal.subtle)
 			}
 			if r.term {
 				if len(lines) == 0 {
