@@ -67,4 +67,32 @@ func TestChatGPTSettings(t *testing.T) {
 	if cr.Provider != credentials.ChatGPT || cr.Label != "ChatGPT 个人" || s.picks[cr.ID] == nil || s.settings.DefaultCredential != cr.ID {
 		t.Fatalf("did not connect: %#v", cr)
 	}
+	// This shell has no bundled runtime. The fallback must be identified and
+	// leave a way to retry without deleting the account.
+	until(t, tt, s, func() bool { return !s.picks[cr.ID].fetching })
+	if !tt.HasText("刷新列表") || !tt.HasText("当前显示内置列表") {
+		t.Fatal(tt.Texts())
+	}
+	if _, err := s.App.Creds.SaveChatGPTModels(cr.ID, []byte(`[{"id":"new-chatgpt-model"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	s.reload()
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("管理模型"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return s.picks[cr.ID] != nil && !s.picks[cr.ID].fetching })
+	if !tt.HasText("当前显示上次获取的列表") || !tt.HasText("new-chatgpt-model") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("刷新列表"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return !s.picks[cr.ID].fetching })
+	if !s.picks[cr.ID].has("new-chatgpt-model") {
+		t.Fatal("retry lost cached selection")
+	}
 }

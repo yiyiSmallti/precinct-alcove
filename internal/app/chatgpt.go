@@ -41,7 +41,11 @@ func (a *App) chatGPTAccess(runtimeID string) (string, error) {
 	if p == nil || p.Spec.Kind != alrt.KindIndex || p.Spec.Owner != "" || p.Spec.ChatGPTCredential == "" {
 		return "", errors.New("当前执行者未连接 ChatGPT")
 	}
-	return a.Creds.ChatGPTAccess(p.Spec.ChatGPTCredential, func(token string) (credentials.ChatGPTAuth, error) {
+	return a.accountAccess(p.Spec.ChatGPTCredential)
+}
+
+func (a *App) accountAccess(id string) (string, error) {
+	return a.Creds.ChatGPTAccess(id, func(token string) (credentials.ChatGPTAuth, error) {
 		// Once rotation starts, finish saving even if the turn is cancelled.
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -49,11 +53,30 @@ func (a *App) chatGPTAccess(runtimeID string) (string, error) {
 	})
 }
 
-func (a *App) runChatGPT(ctx context.Context, refresh string, open func(string)) (credentials.ChatGPTAuth, error) {
-	var empty credentials.ChatGPTAuth
+// ChatGPTModels lists only the selected local account. Never pass the
+// vault's refresh token as a bearer to a generic OpenAI /models endpoint.
+func (a *App) ChatGPTModels(ctx context.Context, id string) ([]string, error) {
+	access, err := a.accountAccess(id)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	cmd, err := a.chatGPTCommand(ctx, "models", access)
+	if err != nil {
+		return nil, err
+	}
+	data, err := cmd.Output()
+	if err != nil {
+		return nil, errors.New("无法获取 ChatGPT 模型，请检查网络或重新登录")
+	}
+	return a.Creds.SaveChatGPTModels(id, data)
+}
+
+func (a *App) chatGPTCommand(ctx context.Context, action, secret string) (*exec.Cmd, error) {
 	st, err := a.Settings()
 	if err != nil {
-		return empty, err
+		return nil, err
 	}
 	read := a.cfg.ReadSystemProxy
 	if read == nil {
@@ -61,15 +84,24 @@ func (a *App) runChatGPT(ctx context.Context, refresh string, open func(string))
 	}
 	proxy, _, err := netproxy.Resolve(ctx, st.NetworkProxy, os.Environ(), read)
 	if err != nil {
-		return empty, err
+		return nil, err
 	}
 	sdk := filepath.Join(a.cfg.RuntimeModules, "@earendil-works", "pi-ai", "dist", "auth", "oauth", "openai-codex.js")
 	if _, err := os.Stat(sdk); err != nil || a.cfg.Node == "" || !filepath.IsAbs(a.cfg.RuntimeModules) {
-		return empty, errors.New("缺少 ChatGPT 登录组件，请更新 Alcove")
+		return nil, errors.New("缺少 ChatGPT 登录组件，请更新 Alcove")
 	}
-	cmd := exec.CommandContext(ctx, a.cfg.Node, "--use-env-proxy", "--input-type=module", "--eval", chatGPTScript, sdk)
+	cmd := exec.CommandContext(ctx, a.cfg.Node, "--use-env-proxy", "--input-type=module", "--eval", chatGPTScript, sdk, action)
 	cmd.Env = append(proxy.Env(), "PI_OAUTH_CALLBACK_HOST=127.0.0.1")
-	cmd.Stdin = strings.NewReader(refresh)
+	cmd.Stdin = strings.NewReader(secret)
+	return cmd, nil
+}
+
+func (a *App) runChatGPT(ctx context.Context, refresh string, open func(string)) (credentials.ChatGPTAuth, error) {
+	var empty credentials.ChatGPTAuth
+	cmd, err := a.chatGPTCommand(ctx, "auth", refresh)
+	if err != nil {
+		return empty, err
+	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return empty, err
