@@ -93,7 +93,11 @@ func TestDesktopMesh(t *testing.T) {
 		t.Fatal("missing reverse subscription")
 	}
 	check(waitFor(func() bool { win.Frame(); return win.HasText("来自 B 的任务提醒") }, 3*time.Second))
-	check(win.Click("知道了"))
+	check(win.Click("关闭"))
+	win.Frame()
+	if win.HasText("来自 B 的任务提醒") {
+		t.Fatal("remote task alert did not dismiss")
+	}
 	check(win.Click("切回本机"))
 	win.Frame()
 	if sh.ActiveDeviceID() != "" {
