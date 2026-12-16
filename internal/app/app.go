@@ -489,6 +489,7 @@ func New(cfg Config) (*App, error) {
 	a.Screen = screen.New(m)
 	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
+	a.Bridge.ChatGPTAccess = a.chatGPTAccess
 	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
 		OnState:         a.sidecarState,
@@ -1424,6 +1425,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			env = append(env, toolEnv...)
 		}
 	}
+	var chatGPTCredential string
+	if cr.Provider == credentials.ChatGPT {
+		chatGPTCredential = cr.ID
+	} else if tr != nil && tr.cred.Provider == credentials.ChatGPT {
+		chatGPTCredential = tr.cred.ID
+	}
+	if chatGPTCredential != "" && alrt.NormalizeKind(rc.kind) != alrt.KindIndex {
+		soulCleanup()
+		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
+	}
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
@@ -1432,10 +1443,11 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
-		Tuning:        effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
-		Credential:    credID,
-		Permission:    rc.permission,
-		PermissionMax: rc.permissionMax,
+		Tuning:            effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
+		Credential:        credID,
+		ChatGPTCredential: chatGPTCredential,
+		Permission:        rc.permission,
+		PermissionMax:     rc.permissionMax,
 		// Plugin variables first: the credentials always win.
 		Env:           append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
 		HostEnv:       hostEnv,

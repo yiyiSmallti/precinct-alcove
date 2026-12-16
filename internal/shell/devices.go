@@ -446,6 +446,9 @@ func (s *Shell) restoreLocalLocked() {
 }
 
 func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snapshot) {
+	if s.form.chatGPT != nil {
+		s.dropForm()
+	}
 	wasRemote := s.remote.local != nil // s.views are mirrored views, not local ones
 	s.saveLocalLocked()
 

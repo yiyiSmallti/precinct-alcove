@@ -24,6 +24,8 @@ import (
 // an audit log (PRD F3: every approval decision has a local record).
 type Bridge struct {
 	Answerer Answerer
+	// ChatGPTAccess resolves only the account bound to the authenticated Index process.
+	ChatGPTAccess func(runtimeID string) (string, error)
 	// AuditLog is a JSONL file; empty disables the record.
 	AuditLog string
 	// OnLive receives the bundle's session.live notifications (what a
@@ -248,6 +250,15 @@ func (b *Bridge) OnAttach(a *hostipc.Attachment) {}
 
 func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
 	switch method {
+	case "model.chatgptAccess":
+		if b.ChatGPTAccess == nil {
+			return nil, errors.New("ChatGPT 登录不可用")
+		}
+		token, err := b.ChatGPTAccess(a.Target)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"access": token}, nil
 	case "approval.ask":
 		var req ApprovalRequest
 		if err := json.Unmarshal(params, &req); err != nil {

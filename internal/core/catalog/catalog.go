@@ -6,8 +6,10 @@ package catalog
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -217,6 +219,14 @@ func (c *Catalog) widestOf(model string) int {
 // unlisted model of it has to be declared.
 func (c *Catalog) Routes(route string) bool {
 	return c != nil && len(c.route(route)) > 0
+}
+
+// ModelIDs lists the bundled chat models for a provider without querying an API.
+func (c *Catalog) ModelIDs(route string) []string {
+	if c == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(c.route(route)))
 }
 
 func (c *Catalog) route(route string) map[string]Model {

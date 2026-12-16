@@ -53,6 +53,7 @@ type Provider struct {
 // credential.
 var Providers = []Provider{
 	{ID: "deepseek-official", Name: "DeepSeek", KeyEnv: "DEEPSEEK_API_KEY", BaseEnv: "DEEPSEEK_BASE_URL", Models: []string{"deepseek-v4-flash", "deepseek-v4-pro"}, Base: "https://api.deepseek.com", Listing: ListOpenAI},
+	{ID: ChatGPT, Name: "ChatGPT", Models: []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"}},
 	{ID: "openai", Name: "OpenAI", KeyEnv: "OPENAI_API_KEY", Models: []string{"gpt-5.5", "gpt-6.1-sol", "gpt-5.4-mini"}, Base: "https://api.openai.com/v1", Listing: ListOpenAI},
 	{ID: "anthropic", Name: "Anthropic Claude", KeyEnv: "ANTHROPIC_API_KEY", Models: []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"}, Base: "https://api.anthropic.com", Listing: ListAnthropic},
 	{ID: "google", Name: "Google Gemini", KeyEnv: "GEMINI_API_KEY", Models: []string{"gemini-pro-latest", "gemini-flash-latest"}, Base: "https://generativelanguage.googleapis.com/v1beta", Listing: ListGoogle},
@@ -158,9 +159,11 @@ type Credential struct {
 
 // Store keeps credential records in Path and keys in Secrets.
 type Store struct {
-	Path    string
-	Secrets SecretStore
-	mu      sync.Mutex
+	Path      string
+	Secrets   SecretStore
+	mu        sync.Mutex
+	refreshMu sync.Mutex
+	access    map[string]accessToken // guarded by mu
 }
 
 func secretKey(id string) string { return "credential/" + id }
@@ -188,6 +191,8 @@ func (s *Store) Add(label, provider, baseURL, key, model string) (*Credential, e
 	switch {
 	case !ok:
 		return nil, fmt.Errorf("unknown provider %q", provider)
+	case p.ID == ChatGPT:
+		return nil, errors.New("请在本机通过浏览器登录 ChatGPT")
 	case p.ID == Custom:
 		return nil, errors.New("a custom endpoint is added with AddCustom")
 	case baseURL != "" && p.BaseEnv == "":
@@ -271,6 +276,9 @@ func (s *Store) Keys() ([][]byte, error) {
 			return nil, fmt.Errorf("read the key of %s: %w", c.Label, err)
 		default:
 			out = append(out, v)
+		}
+		if token, ok := s.access[c.ID]; ok {
+			out = append(out, []byte(token.value))
 		}
 	}
 	for _, api := range SearchAPIs {
@@ -562,6 +570,7 @@ func (s *Store) Remove(id string) error {
 	if err := s.Secrets.Delete(secretKey(id)); err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("delete key: %w", err)
 	}
+	delete(s.access, id)
 	return fsutil.WriteJSON(s.Path, keep, 0o600)
 }
 
@@ -580,6 +589,10 @@ func (s *Store) LaunchEnv(id string) (provider, model string, env []string, err 
 			continue
 		}
 		p, _ := ProviderOf(c.Provider)
+		// Index resolves ChatGPT credentials through the host bridge.
+		if p.ID == ChatGPT {
+			return p.ID, ModelOf(c), nil, nil
+		}
 		key, err := s.keyOf(c)
 		if err != nil {
 			return "", "", nil, err
