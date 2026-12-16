@@ -277,6 +277,32 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 	}
 }
 
+// noteStop keeps what was on its way when the user stopped a turn, by the
+// turn: a call the model was still writing is dropped as never made when
+// the turn ends, and the stop's row still says what it cut short.
+func (s *Shell) noteStop(v *wsView, t *taskView) {
+	es := t.session.Entries
+	for i := len(es) - 1; i >= 0 && es[i].Kind != events.User; i-- {
+		e := es[i]
+		if e.Kind != events.Tool || e.Agent != "" || !e.Busy() {
+			continue
+		}
+		what := ""
+		if e.Streaming {
+			what = oneLine(partialStrings(e.Args)["description"])
+		} else {
+			what, _ = s.stepLabel(v, t, e)
+		}
+		if what != "" {
+			if t.stopWhat == nil {
+				t.stopWhat = map[string]string{}
+			}
+			t.stopWhat[lastTurnKey(es)] = what
+		}
+		return
+	}
+}
+
 // trackSteps keeps the start time of running tools for the background tab.
 func (s *Shell) trackSteps(t *taskView, now time.Time) {
 	busy := map[string]time.Time{}
@@ -413,6 +439,17 @@ func lastTurnKey(es []*events.Entry) string {
 // clause, short enough for the bar over the task and a sidebar row to say
 // whole. The message itself keeps every word in its bubble.
 func titleFrom(text string) string {
+	line := titleLine(text)
+	if utf8.RuneCountInString(line) > titleRunes {
+		r := []rune(line)
+		line = strings.TrimSpace(string(r[:titleRunes])) + "…"
+	}
+	return line
+}
+
+// titleLine is the clause a title is made of, whole, before titleRunes cuts
+// it for the sidebar's row.
+func titleLine(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	line = namedPart(strings.TrimSpace(line))
 	if i := strings.IndexAny(line, "。！？!?;；"); i >= 0 {
@@ -423,11 +460,41 @@ func titleFrom(text string) string {
 	if i := strings.IndexAny(line, "，,"); i >= 0 && utf8.RuneCountInString(line[:i]) >= titleClause {
 		line = strings.TrimSpace(line[:i])
 	}
-	if utf8.RuneCountInString(line) > titleRunes {
-		r := []rune(line)
-		line = strings.TrimSpace(string(r[:titleRunes])) + "…"
-	}
 	return line
+}
+
+// headTitle is a task's name as its header says it: a name cut to
+// titleRunes from the first message reads whole there, so the bar's width
+// cuts it, and only once it has no more room.
+func headTitle(t *taskView) string {
+	title := taskTitle(t)
+	cut, ok := strings.CutSuffix(title, "…")
+	if !ok {
+		return title
+	}
+	// The first message, or the one on its way while the transcript has
+	// none yet.
+	first := t.sending
+	for _, en := range t.session.Entries {
+		if en.Kind == events.User {
+			first = en.Text
+			break
+		}
+	}
+	if line := titleLine(promptText(first)); first != "" && strings.HasPrefix(line, cut) {
+		return line
+	}
+	return title
+}
+
+// promptText is a user message without the pins a workspace put before it.
+func promptText(txt string) string {
+	if app.IsPinIntroTitle(txt) {
+		if idx := strings.Index(txt, "\n\n"); idx >= 0 {
+			return txt[idx+2:]
+		}
+	}
+	return txt
 }
 
 // titleClause is how many characters a first clause needs to stand as the
@@ -554,13 +621,7 @@ func (t *taskView) retitle() bool {
 	title := ""
 	for _, en := range t.session.Entries {
 		if en.Kind == events.User {
-			txt := en.Text
-			if app.IsPinIntroTitle(txt) {
-				if idx := strings.Index(txt, "\n\n"); idx >= 0 {
-					txt = txt[idx+2:]
-				}
-			}
-			title = titleFrom(txt)
+			title = titleFrom(promptText(en.Text))
 			break
 		}
 	}
@@ -1197,6 +1258,7 @@ func (s *Shell) startEnded(v *wsView, t *taskView, sent bool) {
 func (s *Shell) stop(v *wsView, t *taskView) {
 	t.endWork("")
 	t.pendingImmediate = ""
+	s.noteStop(v, t)
 	if t.starting && !t.session.Running() && !s.isRemote() {
 		t.stopping, t.stopOnStart, t.err = true, true, ""
 		return

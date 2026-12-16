@@ -57,7 +57,8 @@ func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 	// Their progress stays visible without opening a completed step fold.
 	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(`{"sessionId":"chat-fg","status":"idle"}`)})
 	tt.Frame()
-	for _, want := range []string{"派了 3 个子代理", "进行中 2 · 已完成 1", "1 步 · 读取文件 data.csv", "1 步 · 做好了一份。", "共 3 步"} {
+	// The turn is not over while its children run: its work stays open.
+	for _, want := range []string{"派了 3 个子代理", "进行中 2 · 已完成 1", "1 步 · 读取文件 data.csv", "1 步 · 做好了一份。"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q after parent stopped: %v", want, tt.Texts())
 		}
@@ -87,6 +88,9 @@ func TestConversationLineOpensItsCard(t *testing.T) {
 	tt.Frame()
 	finishChild(s, "chat-line", "sub-a", "ok", "构建路径已修复。")
 	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(`{"sessionId":"chat-line","status":"idle"}`)})
+	tt.Frame()
+	// The turn is over: its work folds under one line over its answer.
+	clickLine(t, tt, "共 2 步")
 	tt.Frame()
 	if !tt.HasText("已完成 2") || tt.HasText("子代理 sub-a") {
 		t.Fatalf("finished group did not fold: %v", tt.Texts())
@@ -233,6 +237,8 @@ func TestSingleSubagentHistory(t *testing.T) {
 	finishChild(s, r.sid, "first", "ok", "没有遗漏。")
 	r.say(s, 1, 1, "检查结束。")
 	r.status(s, "idle")
+	tt.Frame()
+	clickLine(t, tt, "共 1 步")
 	tt.Frame()
 	if !tt.HasText("子代理 · 检查测试覆盖率") || tt.HasText("没有遗漏。") {
 		t.Fatalf("folded history lost the assignment or leaked its reply: %v", tt.Texts())

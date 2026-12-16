@@ -14,7 +14,7 @@ import (
 type statusCardSpec struct {
 	Icon       *ui.SVG
 	Ink        ui.Color // the mark's ink; zero for the page's muted one
-	Tint       ui.Color // a wash under the card; zero for the sheet's paper
+	Tint       ui.Color // the accent down the card's edge; zero for none
 	Title      string
 	Note       string
 	Main       string // the one main action's words ("" for none)
@@ -22,8 +22,6 @@ type statusCardSpec struct {
 	MainUsable bool // false: the action shows, and takes no press
 	Second     string
 	SecondOn   func()
-	Third      string // a second quiet action, after Second
-	ThirdOn    func()
 	Raw        string // the raw error, kept for 详情
 }
 
@@ -39,11 +37,17 @@ func (s *Shell) statusCard(c *ui.Context, pal *palette, key string, sp statusCar
 		s.errFolds = map[string]bool{}
 	}
 	fold := s.errFolds[key]
+	// The card stays the sheet's own paper in both themes, its words on
+	// it as legible as anywhere; the alarm is the mark and a rule of the
+	// tone down its left edge.
 	box := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16)
 	if sp.Tint.A > 0 {
-		box.Border(1, sp.Tint.Alpha(0.28)).Background(sp.Tint.Alpha(0.06))
+		box.Clip()
 	}
 	box.Children(func() {
+		if sp.Tint.A > 0 {
+			ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(3).Background(sp.Tint)
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			slipMark(c, ink.Alpha(0.14), func() { ui.Icon(c, sp.Icon).Size(14, 14).TextColor(ink) })
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
@@ -64,13 +68,8 @@ func (s *Shell) statusCard(c *ui.Context, pal *palette, key string, sp statusCar
 				}
 			}
 			if sp.Second != "" {
-				if smallButton(c, btnSecondary, sp.Second).Key(key+":second").Clicked() && sp.SecondOn != nil {
+				if button(c, btnSecondary, sp.Second).Key(key+":second").Clicked() && sp.SecondOn != nil {
 					sp.SecondOn()
-				}
-			}
-			if sp.Third != "" {
-				if smallButton(c, btnSecondary, sp.Third).Key(key+":third").Clicked() && sp.ThirdOn != nil {
-					sp.ThirdOn()
 				}
 			}
 			if sp.Raw != "" {

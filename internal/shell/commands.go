@@ -139,6 +139,9 @@ func (s *Shell) firstSlip() any {
 		if len(qs) > 0 {
 			return qs[0]
 		}
+		if tk != nil && s.planPending(v, tk) {
+			return planSlip{v, tk}
+		}
 	case s.page == PageWaiting:
 		// The slip of the entry the page shows, else the first it lists.
 		return s.inboxSlip()
@@ -167,6 +170,8 @@ func (s *Shell) answerTarget() {
 		answer(x, alrt.AllowedOnce)
 	case *question:
 		submitAnswers(x)
+	case planSlip:
+		s.confirmPlan(x.v, x.tk)
 	}
 	s.slipTarget = nil
 }

@@ -976,7 +976,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		}
 		placeholder := "追问，发给 " + r.botName
 		if tk.session.Running() {
-			placeholder = runningPlaceholder(v.pending(tk))
+			placeholder = followUp
 		}
 		s.composerRunning(c, pal, v, tk, in, "preview:"+r.key, placeholder, 1, false,
 			func(text string) { s.queueMessage(v, tk, text) }, nil, stop, true)
@@ -1019,7 +1019,7 @@ func (s *Shell) previewEnding(c *ui.Context, pal *palette, r taskRow) {
 	if stoppedByUser(e) && s.previewTakesText(r) {
 		resume = func() { s.send(v, tk, "继续") }
 	}
-	s.noticeRow(c, pal, v, tk, e, resume)
+	s.noticeRow(c, pal, v, tk, e, s.lastCut(v, tk), resume)
 }
 
 // previewTakesText reports whether the row's detail has a box: a bot's card

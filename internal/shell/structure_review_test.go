@@ -103,7 +103,7 @@ func TestReviewStartingTaskSaysSo(t *testing.T) {
 	v.tasks["chat-start"].starting = true
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("正在启动") {
+	if !tt.HasText(wordThinking) {
 		t.Fatalf("no line of what is going on; texts: %v", tt.Texts())
 	}
 	if tt.HasText("在下面输入") {

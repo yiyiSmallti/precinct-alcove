@@ -70,6 +70,13 @@ func TestStructureTurnIsOneLine(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
+	// The turn completed: its work is one line over its answer, and in it
+	// the five commands and the thinking are one line again.
+	if tt.HasText("运行了 5 条命令") {
+		t.Fatalf("the finished turn's work is not folded; texts: %v", tt.Texts())
+	}
+	clickLine(t, tt, "共 5 步")
+	tt.Frame()
 	if !tt.HasText("运行了 5 条命令") {
 		t.Fatalf("the turn is not one line; texts: %v", tt.Texts())
 	}
