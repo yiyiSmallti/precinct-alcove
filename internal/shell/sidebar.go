@@ -642,6 +642,10 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		switch m := row.status.mark; {
 		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
 			stateMarkTip(c, pal, m, row.status.word)
+		case tk.term == nil && tk.meta.Unread && m == markDone:
+			// A turn that finished while the user was elsewhere: done, in
+			// the mark every surface gives it, until the task is opened.
+			stateMarkTip(c, pal, m, row.status.word)
 		case tk.term == nil && tk.meta.Unread:
 			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0).Label("有新消息").Tooltip("有新消息")
 		}

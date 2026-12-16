@@ -46,7 +46,12 @@ func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	wt := perm && s.newTaskWorktree(v) && tk == nil
 	if folder {
-		words = append(words, s.wsName(v.ws))
+		// The page's title and line already name the folder: the chip says
+		// it only when it has nothing else to say, so its words are the
+		// task's own from the new-task page to the run.
+		if !perm {
+			words = append(words, s.wsName(v.ws))
+		}
 		tips = append(tips, "工作区："+s.wsName(v.ws)+" · "+shortDir(v.ws.Dir))
 	}
 	if wt {

@@ -890,18 +890,18 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			for i, ln := range lines {
 				ln := ln
 				if ln.step {
-					ui.Text(c, ln.text).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(ln.text)
+					fadeBlock(ui.Text(c, ln.text).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(ln.text))
 					continue
 				}
 				if ln.user {
 					ui.Row(c).Key(fmt.Sprintf("preview:%d", i)).Justify(ui.End).Children(func() {
-						ui.Column(c).MaxWidthPercent(85).Padding(8, 12).Radius(radL).Background(pal.hover).Children(func() {
+						fadeBlock(ui.Column(c).MaxWidthPercent(85).Padding(8, 12).Radius(radL).Background(pal.hover)).Children(func() {
 							markdown.View(c, ln.text, pal.md)
 						})
 					})
 					continue
 				}
-				ui.Column(c).Key(fmt.Sprintf("preview:%d", i)).Children(func() {
+				fadeBlock(ui.Column(c).Key(fmt.Sprintf("preview:%d", i))).Children(func() {
 					markdown.View(c, ln.text, pal.md)
 				})
 			}
@@ -954,7 +954,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		}
 		placeholder := "追问，发给 " + r.botName
 		if tk.session.Running() {
-			placeholder = "补充要求，这一轮结束后发送"
+			placeholder = runningPlaceholder(v.pending(tk))
 		}
 		s.composerRunning(c, pal, v, tk, in, "preview:"+r.key, placeholder, 1, false,
 			func(text string) { s.queueMessage(v, tk, text) }, nil, stop, true)

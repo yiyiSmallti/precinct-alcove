@@ -53,6 +53,16 @@ func TestStepPathsUseHome(t *testing.T) {
 	s.openTask(v, "chat-home")
 	s.mu.Unlock()
 	tt.Frame()
+	// The step's line says what it runs; its command, with the path, is
+	// behind it: open the turn's work, then the step.
+	if err := tt.Click("运行 ls"); err != nil {
+		t.Fatalf("%v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	group, _ := tt.Find("运行 ls")
+	// The step's row sits under its group's, a row down and in by the thread.
+	tt.ClickAt(group.X+group.W/2+12, group.Y+group.H/2+28)
+	tt.Frame()
 	if !tt.HasText("~/project/precinct-alcove") {
 		t.Fatalf("the step's path does not use ~; texts: %v", tt.Texts())
 	}

@@ -256,6 +256,11 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 				t.turnTook[key] = now.Sub(t.turnAt)
 			}
 			t.turnAt, t.lastProgress = time.Time{}, time.Time{}
+			// A turn that ended out of the user's sight is news: its row in
+			// the sidebar says how it ended until the task is opened.
+			if s.page != pageWS+v.ws.ID || v.current != t.meta.ID {
+				t.meta.Unread = true
+			}
 			s.staleFiles(v.ws.Dir)
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
@@ -277,12 +282,18 @@ func (s *Shell) trackSteps(t *taskView, now time.Time) {
 	busy := map[string]time.Time{}
 	started := false
 	for _, en := range t.session.Entries {
+		at, ok := t.stepAt[en.Key]
 		if en.Busy() {
-			at, ok := t.stepAt[en.Key]
 			if !ok {
 				at, started = now, true
 			}
 			busy[en.Key] = at
+		} else if ok {
+			// A call that ended since: how long it took, for its row.
+			if t.stepTook == nil {
+				t.stepTook = map[string]time.Duration{}
+			}
+			t.stepTook[en.Key] = now.Sub(at)
 		}
 	}
 	t.stepAt = busy
@@ -1032,6 +1043,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					if !steerWhileRunning {
 						t.starting = false
 					}
+					s.startEnded(v, t, false)
 					if mode == "steer" {
 						t.dropSteering(text)
 					}
@@ -1081,7 +1093,10 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				cancelled := t.run != run || s.quitting.Load()
 				s.mu.Unlock()
 				if cancelled {
-					s.post(func() { t.starting = false })
+					s.post(func() {
+						t.starting = false
+						s.startEnded(v, t, false)
+					})
 					return
 				}
 			}
@@ -1126,6 +1141,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				if !steerWhileRunning {
 					t.starting = false
 				}
+				s.startEnded(v, t, false)
 				if mode == "steer" {
 					t.dropSteering(text)
 				}
@@ -1137,6 +1153,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			if !steerWhileRunning {
 				t.starting = false
 			}
+			s.startEnded(v, t, err == nil)
 			if err != nil {
 				if mode == "steer" {
 					t.dropSteering(text)
@@ -1162,10 +1179,28 @@ func busyRestart(err error) *alrt.BusyRestart {
 	return nil
 }
 
-// stop cancels a task's running turn.
+// startEnded ends a turn's start: a stop pressed while it started (stop)
+// goes through now that the prompt is in (sent), and has nothing to stop
+// when it did not go.
+func (s *Shell) startEnded(v *wsView, t *taskView, sent bool) {
+	if !t.stopOnStart {
+		return
+	}
+	t.stopOnStart, t.stopping = false, false
+	if sent {
+		s.stop(v, t)
+	}
+}
+
+// stop cancels a task's running turn. A turn still starting here has no
+// session to cancel yet: it is stopped as soon as its prompt is in (send).
 func (s *Shell) stop(v *wsView, t *taskView) {
 	t.endWork("")
 	t.pendingImmediate = ""
+	if t.starting && !t.session.Running() && !s.isRemote() {
+		t.stopping, t.stopOnStart, t.err = true, true, ""
+		return
+	}
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {

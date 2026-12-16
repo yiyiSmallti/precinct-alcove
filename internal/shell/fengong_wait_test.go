@@ -110,7 +110,7 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	until(t, tt, s, func() bool { return len(v.approvals) == 0 })
 	openPage(s, v, "chat-fg")
 	tt.Frame()
-	if tt.HasText("要把更新说明写到工作区外") {
+	if tt.HasText("拒绝") {
 		t.Fatalf("the card stays after it was answered; texts: %v", tt.Texts())
 	}
 	if tt.HasText("等你确认") {

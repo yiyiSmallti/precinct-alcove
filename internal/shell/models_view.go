@@ -907,10 +907,12 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 	if v.ws.OwnerName() == workspace.Personal {
 		def = s.defaultCred()
 	}
-	// The ring opens what the context holds. Nothing used yet is nothing to
-	// say: the foot carries no ring until a turn has taken some of it.
+	// The ring opens what the context holds. It stands in the foot once it
+	// matters, past half of the model's context: before that it would only
+	// come in mid-run and push the model aside. The model's panel says it
+	// at any time.
 	meter := func(limit int) {
-		if used <= 0 {
+		if used <= 0 || limit > 0 && float64(used) < float64(limit)*ctxShownFrom {
 			return
 		}
 		var u events.Usage
@@ -969,6 +971,10 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 	meter(limit)
 }
 
+// ctxShownFrom is the share of the model's context past which the composer's
+// foot shows the ring.
+const ctxShownFrom = 0.5
+
 // executorChip is who runs this message. A task not started yet picks among
 // the readies (the user's picker in every workspace, org ones included, ADR
 // 0008 决定 8); a task that started says who runs it, in small words, and
@@ -984,14 +990,17 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		blocked := s.switchBlocked(tk)
 		// A hand-over blocked now is the same chip at the same weight: the
 		// words do not grey out mid-run; only the ⌄ goes, and the tooltip
-		// says why there is no menu.
+		// says why there is no menu. A launch or a stop under way blocks it
+		// for a moment only: the chip keeps its ⌄ through it, so the foot
+		// does not change from the send to the run.
+		passing := tk.starting || tk.stopping
 		chip := composerChip(c, pal, "rt-locked", "运行时", false).Shrink(0)
 		chip.Children(func() {
 			s.executorMark(c, kind, 16)
 			if fit.executor {
 				ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 			}
-			if fit.chevron && blocked == "" {
+			if fit.chevron && (blocked == "" || passing) {
 				ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 			}
 		})
