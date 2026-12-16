@@ -243,41 +243,26 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	// 看板's 新建, on the workspace new tasks go to. The entry is the one
 	// in the page's bar; the board's empty state has its own 新任务.
 	//
-	// The menu is walked by the keys. A click lands on the center of the
-	// box an item reports, and on Linux those boxes are not where the rows
-	// are drawn (#265: the click on 新终端 landed on the 交给 Mason row
-	// above it, read off 01-sidebar-plus-menu.png), so End goes to 新终端,
-	// the last item, and Right opens its submenu. Its items name the
-	// program and 会话, so a bot of the same name in 交给 is a different
-	// row.
+	// The menu is a popover in the list column: 交给 first, then the
+	// 新终端 rows naming the program and 会话, so a bot of the same name
+	// in 交给 is a different row.
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	must(tt.Click("新建"))
 	menu := shot("new-entry-menu")
-	tt.Key(0, ui.KeyEnd)
-	tt.Frame()
-	tt.Key(0, ui.KeyRight)
 	sub := shot("new-session-submenu")
 	var sessions []string
 	for _, x := range tt.Texts() {
-		// The submenu's items show in order, each twice: its row, its text.
+		// The rows' items show in order, each twice: its row, its text.
 		if strings.HasSuffix(x, " 会话") && !slices.Contains(sessions, x) {
 			sessions = append(sessions, x)
 		}
 	}
-	at := slices.Index(sessions, sessionItem(termsess.Claude))
-	if at < 0 {
+	if !slices.Contains(sessions, sessionItem(termsess.Claude)) {
 		t.Fatalf("no Claude Code in 新终端: %v, on screen %v", sessions, tt.Texts())
 	}
-	// Right put the highlight on the submenu's first item, so Down skips
-	// the ones before Claude Code and Enter takes it.
-	for i := 0; i < at; i++ {
-		tt.Key(0, ui.KeyDown)
-		tt.Frame()
-	}
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
+	must(tt.Click(sessionItem(termsess.Claude)))
 	var ctk *taskView
 	err = wait("claude to start", func() bool {
 		ctk = current()
@@ -348,7 +333,9 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 		err = fmt.Errorf("task panel lacks the terminal row: %v", tt.Texts())
 	}
 	r.step("9", "任务面板：这一行在执行者列标「Claude Code」，状态「空闲」", err, panel)
-	must(tt.Click("筛选 终端会话"))
+	must(tt.Click("按状态筛选"))
+	tt.Frame()
+	must(tt.Click("终端会话 1"))
 	filtered := shot("task-panel-filter")
 	must(tt.Click(ctk.meta.Title))
 	err = wait("the session page", func() bool {
