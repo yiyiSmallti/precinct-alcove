@@ -68,7 +68,7 @@ func (s *Shell) picksModel(ct app.Contact) bool {
 func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, fit composerFit) {
 	picked, activeCred, m, curModel := s.botActiveModel(ct, ch)
 	def := s.defaultModelName()
-	tip := ct.Name + " 用的模型：" + curModel
+	tip := ct.Name + " 用的模型：" + m.Title()
 	if len(m.Efforts) > 0 {
 		tip += " · " + effortName(s.runEffort(activeCred.ID, m))
 	}

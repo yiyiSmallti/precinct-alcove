@@ -85,7 +85,7 @@ func (s *Shell) organizationService(c *ui.Context, pal *palette, w workspace.Wor
 		current = "自动"
 	}
 	if choice.Credential != "" {
-		current = "个人模型 · " + choice.Model
+		current = "个人模型 · " + s.modelTitle(choice.Model)
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {

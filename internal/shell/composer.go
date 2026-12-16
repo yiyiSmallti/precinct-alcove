@@ -360,7 +360,7 @@ func composerHeadBar(c *ui.Context, pal *palette, h composerHead) {
 		}
 		ui.Spacer(c)
 		if h.note != "" {
-			ui.Text(c, h.note).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			ui.Text(c, h.note).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		}
 		if h.onAct == nil {
 			return

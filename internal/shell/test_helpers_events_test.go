@@ -17,6 +17,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -98,6 +99,9 @@ func demo(t *testing.T, s *Shell) *wsView {
 		{ID: "c2", Label: "OpenAI 工作", Provider: "openai", Model: "gpt-6.1-sol", Models: []string{"gpt-6.1-sol", "gpt-5.5", "gpt-5.4-mini"}, Context: map[string]int{"gpt-6.1-sol": 1050000}},
 	}
 	s.settings.DefaultCredential = "c2"
+	// Model facts the runtime would give it: the ids above in a provider
+	// file's shape, so the window shows their friendly names.
+	s.App.Catalog = &catalog.Catalog{Dir: "testdata/providers"}
 	s.mu.Lock()
 	w := workspace.Workspace{ID: "w1", Name: "季度报表", Dir: dir, Profile: "ws-w1", Owner: "@precinct/cloister"}
 	s.workspaces = []workspace.Workspace{w, {ID: "w2", Name: "precinct-alcove", Dir: t.TempDir(), Profile: "ws-w2", Owner: "personal"},

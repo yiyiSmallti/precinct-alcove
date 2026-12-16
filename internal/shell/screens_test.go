@@ -269,7 +269,9 @@ func TestScreens(t *testing.T) {
 		s.prefs.tab = tabModel
 		s.settings.ReasoningEffort = "high"
 		// Model facts from the runtime's catalog, when one is given.
-		s.App.Catalog = catalog.FromModules(os.Getenv("ALCOVE_RUNTIME_MODULES"))
+		if modules := os.Getenv("ALCOVE_RUNTIME_MODULES"); modules != "" {
+			s.App.Catalog = catalog.FromModules(modules)
+		}
 
 		s.form = credForm{open: true, provider: "Kimi（月之暗面）", protocol: credentials.Protocols[0].Name}
 		s.mu.Unlock()

@@ -22,6 +22,9 @@ var Efforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"
 // Model is what the runtime knows about one model of a route.
 type Model struct {
 	ID string
+	// Name is the provider's display name for the model ("GPT-6.1 Sol");
+	// "" for a model none names, which the window calls by its ID.
+	Name string
 	// Context is the window the runtime gives the model unless told
 	// otherwise; Max is the largest any bundled catalog states for it (the
 	// same model through another service), which a pi-ai route can be told
@@ -33,6 +36,15 @@ type Model struct {
 	// Listed reports whether the route serves the model as it is; an
 	// unlisted model of a catalog route must be declared to the runtime.
 	Listed bool
+}
+
+// Title is how the window names the model: the provider's friendly name,
+// or the model's own ID for one none names.
+func (m Model) Title() string {
+	if m.Name != "" {
+		return m.Name
+	}
+	return m.ID
 }
 
 // Catalog reads pi-ai's provider files under Dir on first use.
@@ -118,7 +130,13 @@ func (c *Catalog) Lookup(route, model string) (m Model, ok bool) {
 		if model == "deepseek-flash" || model == "deepseek-v4-pro" {
 			window = 1048576
 		}
-		return Model{ID: model, Context: window, Max: window, Efforts: deepseekEfforts, Listed: true}, true
+		m := Model{ID: model, Context: window, Max: window, Efforts: deepseekEfforts, Listed: true}
+		if c != nil {
+			if found, listed := c.bareOf(model); listed {
+				m.Name = found.Name
+			}
+		}
+		return m, true
 	}
 	if route == customRoute {
 		if c != nil {
@@ -127,7 +145,7 @@ func (c *Catalog) Lookup(route, model string) (m Model, ok bool) {
 				if w <= 0 {
 					w = DefaultContext
 				}
-				return Model{ID: model, Context: w, Max: max(w, found.Max), Efforts: found.Efforts, Listed: true}, true
+				return Model{ID: model, Name: found.Name, Context: w, Max: max(w, found.Max), Efforts: found.Efforts, Listed: true}, true
 			}
 		}
 		return Model{ID: model, Context: DefaultContext, Max: DefaultContext, Efforts: levels(entry{Reasoning: true}), Listed: true}, true
@@ -137,7 +155,7 @@ func (c *Catalog) Lookup(route, model string) (m Model, ok bool) {
 		if found, listed := c.route(route)[model]; listed {
 			m, ok = found, true
 		} else if found, listed := c.bareOf(model); listed {
-			m.Efforts = found.Efforts
+			m.Name, m.Efforts = found.Name, found.Efforts
 		}
 	}
 	m.Max = m.Context
@@ -176,7 +194,7 @@ func (c *Catalog) indexAll() {
 				explicit := len(e.LevelMap) > 0
 				// Prefer entries that explicitly specify thinkingLevelMap over generic fallbacks.
 				if !exists || (explicit && !hasMap[id]) {
-					c.byBare[id] = Model{ID: id, Context: e.ContextWindow, Max: c.widest[id], Efforts: levels(e), Listed: true}
+					c.byBare[id] = Model{ID: id, Name: e.Name, Context: e.ContextWindow, Max: c.widest[id], Efforts: levels(e), Listed: true}
 					hasMap[id] = explicit
 				} else if cur.Max < c.widest[id] {
 					cur.Max = c.widest[id]
@@ -201,6 +219,13 @@ func (c *Catalog) bareOf(model string) (Model, bool) {
 	c.indexAll()
 	m, ok := c.byBare[BareID(model)]
 	return m, ok
+}
+
+// NameOf is the friendly name any provider file gives model, "" for one
+// none lists (the window then calls it by its ID).
+func (c *Catalog) NameOf(model string) string {
+	m, _ := c.bareOf(model)
+	return m.Name
 }
 
 // widestOf is the largest window any provider file states for model, by
@@ -236,6 +261,7 @@ func (c *Catalog) route(route string) map[string]Model {
 // entry is one model of a pi-ai provider file.
 type entry struct {
 	ID            string             `json:"id"`
+	Name          string             `json:"name"`
 	Type          string             `json:"type"`
 	Reasoning     bool               `json:"reasoning"`
 	ContextWindow int                `json:"contextWindow"`
@@ -262,7 +288,7 @@ func (c *Catalog) read(route string) map[string]Model {
 			if e.ID == "" || (e.Type != "" && e.Type != "chat") {
 				continue
 			}
-			out[e.ID] = Model{ID: e.ID, Context: e.ContextWindow, Efforts: levels(e), Listed: true}
+			out[e.ID] = Model{ID: e.ID, Name: e.Name, Context: e.ContextWindow, Efforts: levels(e), Listed: true}
 		}
 	}
 	return out

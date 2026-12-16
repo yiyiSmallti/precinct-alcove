@@ -62,13 +62,13 @@ func (s *Shell) workHead(c *ui.Context, pal *palette, v *wsView, t *taskView, pl
 		}
 		return nil, placeholder
 	case workPlan:
-		h := &composerHead{icon: icPlan, mode: workPlan, parts: []string{"先出计划给你看，同意了再动手"},
-			action: "退出模式", close: true}
+		// The foot's chip already names 计划模式 — it is the tier's own
+		// word — so no banner says it a second time; the placeholder still
+		// says what to write.
 		if t == nil || !t.session.Running() {
-			h.onAct = func() { s.chooseWorkMode(v, t, "") }
 			placeholder = "描述需求，先出计划给你看"
 		}
-		return h, placeholder
+		return nil, placeholder
 	}
 	h := &composerHead{icon: icWorkMode, mode: mode, action: "退出模式", close: true,
 		onAct: func() { s.chooseWorkMode(v, t, "") }}
@@ -104,25 +104,40 @@ func (s *Shell) workHead(c *ui.Context, pal *palette, v *wsView, t *taskView, pl
 	return h, placeholder
 }
 
-// planActions follow a plan the model wrote in 计划模式 and stopped on:
-// carry it out (leaving plan mode for the mode the task had before, as the
-// mode menu does) or tell it what to change in the box.
-func (s *Shell) planActions(c *ui.Context, v *wsView, tk *taskView) {
+// planPending reports that the task's last turn ended on a plan in 计划模式
+// that waits on the user's answer: 按计划执行 or 修改计划.
+func (s *Shell) planPending(v *wsView, tk *taskView) bool {
 	es := tk.session.Entries
 	if len(es) == 0 || s.taskPermission(v, tk) != permission.Plan || !s.indexTask(v, tk) || !s.showsWorkMode(v, tk) {
+		return false
+	}
+	last := es[len(es)-1]
+	return last.Kind == events.Assistant && !last.Streaming && !tk.session.Running() && !tk.starting && !v.waiting(tk)
+}
+
+// planActions follow a plan the model wrote in 计划模式 and stopped on:
+// carry it out (leaving plan mode for the mode the task had before, as the
+// mode menu does) or tell it what to change in the box. The card waits on
+// the user, so it wears the 等你 edge the approvals share.
+func (s *Shell) planActions(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	if !s.planPending(v, tk) {
 		return
 	}
-	if last := es[len(es)-1]; last.Kind != events.Assistant || last.Streaming || tk.session.Running() || tk.starting || v.waiting(tk) {
-		return
-	}
-	ui.Row(c).Key("plan-actions").Gap(8).AlignItems(ui.Center).Children(func() {
-		if button(c, btnPrimary, "按计划执行").Clicked() {
-			s.chooseWorkMode(v, tk, "")
-			s.send(v, tk, "按计划执行")
-		}
-		if button(c, btnSecondary, "修改计划").Tooltip("在输入框里说要改哪里").Clicked() {
-			refocusInput = &tk.input
-		}
+	t := c.Theme()
+	waitCard(c, pal, "plan-actions").Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			stateMark(c, pal, markWait)
+			ui.Text(c, "计划写好了，等你确认").FontSize(13).FontWeight(500).TextColor(t.Text).Grow(1)
+		})
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if button(c, btnPrimary, "按计划执行").Clicked() {
+				s.chooseWorkMode(v, tk, "")
+				s.send(v, tk, "按计划执行")
+			}
+			if button(c, btnSecondary, "修改计划").Tooltip("在输入框里说要改哪里").Clicked() {
+				refocusInput = &tk.input
+			}
+		})
 	})
 }
 
@@ -160,7 +175,7 @@ func roundResult(c *ui.Context, pal *palette, rest []*events.Entry) (string, ui.
 		}
 		switch {
 		case x.Kind == events.Notice && stoppedByUser(x):
-			result, ink = "已停止", pal.subtle
+			result, ink = "已停止", pal.stopped
 		case x.Kind == events.Notice:
 			result, ink = "出错", t.Danger
 		case x.Kind == events.Assistant && !x.Streaming:
@@ -170,7 +185,7 @@ func roundResult(c *ui.Context, pal *palette, rest []*events.Entry) (string, ui.
 			case "【需要协助】":
 				result, ink = "需要你协助", pal.waiting
 			case "【继续推进】":
-				result, ink = "未达成，继续", pal.subtle
+				result, ink = "未达成，继续", pal.waiting
 			case "【正常】":
 				result, ink = "正常", pal.done
 			case "【异常】":
