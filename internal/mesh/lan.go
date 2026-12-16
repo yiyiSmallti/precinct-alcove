@@ -81,12 +81,21 @@ func (d *accountDiscovery) announce(ctx context.Context, iface *net.Interface, n
 		return
 	}
 	defer conn.Close()
-	pc := ipv4.NewPacketConn(conn)
+	// Linux can choose another interface's address as the source even
+	// with IP_MULTICAST_IF set. Bind the sender to the advertised subnet
+	// so receivers can validate the source and dial the right listener.
+	sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: network.IP})
+	if err != nil {
+		log.Printf("mesh LAN %s: %v", iface.Name, err)
+		return
+	}
+	defer sender.Close()
+	pc := ipv4.NewPacketConn(sender)
 	if err = pc.SetMulticastInterface(iface); err == nil {
 		err = pc.SetMulticastTTL(1)
 	}
-	if err == nil && network.IP.IsLoopback() {
-		err = pc.SetMulticastLoopback(true)
+	if err == nil {
+		err = pc.SetMulticastLoopback(network.IP.IsLoopback())
 	}
 	if err != nil {
 		log.Printf("mesh LAN %s: %v", iface.Name, err)
@@ -103,7 +112,7 @@ func (d *accountDiscovery) announce(ctx context.Context, iface *net.Interface, n
 			if err != nil {
 				return
 			}
-			if _, err = conn.WriteToUDP(keys[0].Seal(nil, nil, plain, nil), lanGroup); err != nil {
+			if _, err = sender.WriteToUDP(keys[0].Seal(nil, nil, plain, nil), lanGroup); err != nil {
 				if ctx.Err() == nil {
 					log.Printf("mesh LAN %s: %v", iface.Name, err)
 				}
