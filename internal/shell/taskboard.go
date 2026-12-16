@@ -27,7 +27,7 @@ import (
 // taskRow is one task of the page: what it is, how it is going, who does it,
 // the tokens it took, and a way to open it and to preview it.
 type taskRow struct {
-	history      []taskRow
+	series       *dispatchGroup
 	pending      int
 	firstPending string
 	key          string
@@ -482,6 +482,15 @@ func markBoardPending(rows []taskRow, entries []inboxEntry) []taskRow {
 		r := &rows[i]
 		if r.tk != nil {
 			sessions[r.tk] = r
+			// Keep a historical failure attached to its ticket rather than
+			// reintroducing the old title as a separate pending row.
+			if g := r.series; g != nil && g.primary == r.tk {
+				for _, run := range g.runs {
+					if !g.visible(run.tk) {
+						sessions[run.tk] = r
+					}
+				}
+			}
 		}
 		if p := r.panel; p != nil {
 			panels[[2]string{p.Plugin, p.ID}] = r
@@ -697,6 +706,9 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 			if r.panel != nil && r.tk == nil {
 				ui.Text(c, "派单").FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
 			}
+			if r.series != nil {
+				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+			}
 			if r.handoff != "" && width >= 680 {
 				ui.Text(c, r.handoff).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(r.handoff)
 			}
@@ -884,9 +896,12 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 				}
 				ui.Text(c, "终端会话 · 打开后可输入或停止本轮").FontSize(12).TextColor(pal.subtle)
 			}
-			for _, old := range r.history {
-				if old.open != nil && smallButton(c, btnGhost, "查看此前执行 · "+when(old.updated)).Key(old.key).Clicked() {
-					old.open()
+			if r.series != nil {
+				for i := len(r.series.runs) - 1; i >= 0; i-- {
+					old := r.series.runs[i]
+					if old.tk != r.tk && smallButton(c, btnGhost, "查看"+executionLabel(i+1, old)).Key("attempt:"+old.tk.meta.ID).Clicked() {
+						s.openTask(r.v, old.tk.meta.ID)
+					}
 				}
 			}
 			if !r.term && len(lines) == 0 && r.panel == nil && !s.previewHasPending(r) {

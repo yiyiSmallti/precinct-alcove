@@ -193,7 +193,9 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
-	vaultAsk *vaultAsk
+	// Cache the ticket for the exact first message, not the current title.
+	ticketPrompt, ticketID string
+	vaultAsk               *vaultAsk
 	// hostScreen is the screen of a session the resident host runs, once
 	// shown; hostScreenOn shows it in place of an agent's conversation
 	// (always for a shell), as the host's dialogs need (ExitPlanMode).
