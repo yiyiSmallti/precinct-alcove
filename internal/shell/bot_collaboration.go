@@ -143,10 +143,11 @@ func (s *Shell) requestsFor(ct app.Contact) []botRequest {
 }
 
 type botJob struct {
-	v     *wsView
-	task  *taskView
-	state mark
-	word  string
+	series *dispatchGroup
+	v      *wsView
+	task   *taskView
+	state  mark
+	word   string
 }
 
 type botWorkView struct {
@@ -200,6 +201,7 @@ func (s *Shell) cardRoute(it app.BoardItem) string {
 
 func (s *Shell) collaboration(ct app.Contact) botWorkView {
 	w := botWorkView{requests: s.requestsFor(ct)}
+	groups := dispatchGroups{}
 	page := botPage(ct.Home, ct.ID)
 	for i := len(ct.DispatchRuns) - 1; i >= 0; i-- {
 		sid := app.TaskSessionID(dailySource, ct.DispatchRuns[i])
@@ -214,8 +216,18 @@ func (s *Shell) collaboration(ct app.Contact) botWorkView {
 		if word == "" {
 			word = "已派发"
 		}
-		w.jobs = append(w.jobs, botJob{v, t, m, word})
+		groups.add(v.ws.ID, t, m, word)
+		w.jobs = append(w.jobs, botJob{v: v, task: t, state: m, word: word})
 	}
+	series := groups.resolve()
+	visible := w.jobs[:0]
+	for _, j := range w.jobs {
+		j.series = series[j.task]
+		if j.series.visible(j.task) {
+			visible = append(visible, j)
+		}
+	}
+	w.jobs = visible
 	local := s.App != nil && !s.isRemote() && ct.Home == s.App.Identity.ID
 	w.cards = handoffCards(s.bots.board, ct, local)
 	return w
@@ -315,6 +327,7 @@ func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botCha
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							stateMark(c, pal, j.state)
 							ui.Text(c, j.word).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							s.executionMenu(c, pal, j.v, j.task, j.series)
 							if smallButton(c, btnGhost, "详情").Clicked() {
 								s.openTask(j.v, j.task.meta.ID)
 							}

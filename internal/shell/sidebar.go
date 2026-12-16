@@ -377,6 +377,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 // Session IDs are scoped to their workspace. Keep the owner with the row
 // for opening, renaming, context menus and keyboard navigation.
 type sidebarSession struct {
+	series *dispatchGroup
 	v      *wsView
 	tk     *taskView
 	status taskStatus
@@ -400,6 +401,34 @@ func (row sidebarSession) group() int {
 	return groupOf(row.status.mark, row.status.word)
 }
 
+// Group before sorting by status or truncating the project's visible list.
+func (s *Shell) projectSessions(v *wsView) []sidebarSession {
+	tasks := ordered(v)
+	rows := make([]sidebarSession, 0, len(tasks))
+	groups := dispatchGroups{}
+	for _, tk := range tasks {
+		row := s.sidebarSession(v, tk)
+		rows = append(rows, row)
+		groups.add(v.ws.ID, tk, row.status.mark, row.status.word)
+	}
+	if len(groups) == 0 {
+		return rows
+	}
+	series := groups.resolve()
+	out := rows[:0]
+	for _, row := range rows {
+		row.series = series[row.tk]
+		if row.series.visible(row.tk) {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func (row sidebarSession) current() bool {
+	return row.series.contains(row.tk, row.v.tasks[row.v.current])
+}
+
 // statusSessions are the tasks of every workspace in the sidebar's scope in
 // 看板's groups and order, the pinned first in each group, then the newest.
 func (s *Shell) statusSessions() []sidebarSession {
@@ -409,9 +438,7 @@ func (s *Shell) statusSessions() []sidebarSession {
 			continue
 		}
 		v := s.view(w.ID)
-		for _, tk := range v.tasks {
-			rows = append(rows, s.sidebarSession(v, tk))
-		}
+		rows = append(rows, s.projectSessions(v)...)
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -437,7 +464,7 @@ func (s *Shell) statusSessions() []sidebarSession {
 func (s *Shell) statusCounts(list []sidebarSession) rowCounts {
 	rows := make([]taskRow, len(list))
 	for i, row := range list {
-		rows[i] = taskRow{tk: row.tk, group: row.group(), term: row.tk.term != nil}
+		rows[i] = taskRow{tk: row.tk, series: row.series, group: row.group(), term: row.tk.term != nil}
 	}
 	markBoardPending(rows, s.inboxEntries())
 	return countRows(rows)
@@ -493,7 +520,6 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 	folded := s.wsFolded[id]
 	// A project with no task is its head alone, the plus beside its name
 	// the way to start one: no fold arrow over nothing, no line saying so.
-	tasks := ordered(v)
 	head := ui.Row(c).Key("ws:"+id).Height(30).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
 	if head.Hovered() {
@@ -502,7 +528,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 	head.Children(func() {
 		ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		if len(tasks) > 0 {
+		if len(v.tasks) > 0 {
 			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
 			target := float32(0)
 			if folded {
@@ -521,15 +547,16 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		}
 		s.wsFolded[id] = !folded
 	}
-	if folded || len(tasks) == 0 {
+	if folded || len(v.tasks) == 0 {
 		return
 	}
+	tasks := s.projectSessions(v)
 	all := s.wsShowAll[id]
-	for i, tk := range tasks {
-		if !all && i >= sideTasksShown && tk.meta.ID != v.current {
+	for i, row := range tasks {
+		if !all && i >= sideTasksShown && !row.current() {
 			continue
 		}
-		s.taskRow(c, pal, s.sidebarSession(v, tk))
+		s.taskRow(c, pal, row)
 	}
 	if len(tasks) > sideTasksShown {
 		label := "显示更多"
@@ -559,11 +586,17 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		indent = 24
 	}
 	id := tk.meta.ID
-	if !s.renameOnBoard && s.renamingWS == v.ws.ID && s.renamingID == id {
-		ui.Row(c).Key("task-rename:"+v.ws.ID+id).Padding(2, 4, 2, indent-4).Children(func() { s.taskRenameField(c, v, tk) })
+	sel := s.page == pageWS+v.ws.ID && row.current()
+	// A selected historical transcript has its own context actions. In
+	// particular, do not rename or delete the newest attempt in its place.
+	target := tk
+	if sel {
+		target = v.tasks[v.current]
+	}
+	if !s.renameOnBoard && s.renamingWS == v.ws.ID && s.renamingID == target.meta.ID {
+		ui.Row(c).Key("task-rename:"+v.ws.ID+target.meta.ID).Padding(2, 4, 2, indent-4).Children(func() { s.taskRenameField(c, v, target) })
 		return
 	}
-	sel := s.page == pageWS+v.ws.ID && v.current == id
 	title := taskTitle(tk)
 	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
@@ -581,6 +614,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
+		s.executionMenu(c, pal, v, tk, row.series)
 		// Signs at the row's end in one column: the pin, then the mark of
 		// how it is going when that needs a look (running, 等你, 出错,
 		// 已停止), with its word on hover, else that it has news.
@@ -598,7 +632,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 			ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Shrink(0).Label("有新消息").Tooltip("有新消息")
 		}
 	})
-	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, false) })
+	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, target, false) })
 	if r.Clicked() {
 		s.openTask(v, id)
 	}

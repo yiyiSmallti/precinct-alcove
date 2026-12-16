@@ -2,6 +2,8 @@ package shell
 
 import (
 	"encoding/json"
+	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -42,61 +44,188 @@ func dispatchFor(t *taskView, e *events.Entry) (d dispatchInfo, ok bool) {
 }
 
 func dispatchTicket(t *taskView) string {
-	if t != nil && t.session != nil && len(t.session.Entries) > 0 {
-		if d, ok := dispatchFor(t, t.session.Entries[0]); ok {
-			return d.Ticket
+	if t == nil || t.meta.Source != dailySource || t.session == nil || len(t.session.Entries) == 0 {
+		return ""
+	}
+	first := t.session.Entries[0]
+	if first == nil || first.Kind != events.User {
+		return ""
+	}
+	if first.Text != t.ticketPrompt {
+		t.ticketPrompt, t.ticketID = first.Text, ""
+		if d, ok := dispatchFor(t, first); ok {
+			t.ticketID = d.Ticket
 		}
 	}
-	return ""
+	return t.ticketID
 }
 
-// The panel identifies a ticket. The task session identifies an attempt.
-// Preserve all attempts and only merge within one plugin and workspace.
-func joinDispatches(rows []taskRow) []taskRow {
-	type identity struct{ source, ws, ticket string }
-	groups := map[identity][]int{}
-	for i, r := range rows {
-		if ticket := dispatchTicket(r.tk); ticket != "" && r.ws != "" {
-			key := identity{r.tk.meta.Source, r.ws, ticket}
-			groups[key] = append(groups[key], i)
+// Each ticket may have several execution sessions, even after its panel
+// entry has expired. Only the original dispatch envelope identifies a ticket.
+type dispatchKey struct{ source, ws, ticket string }
+type dispatchGroups map[dispatchKey]*dispatchGroup
+type dispatchGroup struct {
+	runs          []dispatchRun // oldest first, so the displayed ordinal stays stable
+	primary       *taskView
+	ordinal       map[*taskView]int
+	unreadHistory bool
+}
+type dispatchRun struct {
+	tk     *taskView
+	word   string
+	active bool
+}
+
+func (g dispatchGroups) add(ws string, tk *taskView, m mark, word string) {
+	if ws == "" || tk == nil || tk.meta.Source != dailySource {
+		return
+	}
+	ticket := dispatchTicket(tk)
+	if ticket == "" {
+		return
+	}
+	key := dispatchKey{tk.meta.Source, ws, ticket}
+	set := g[key]
+	if set == nil {
+		set = &dispatchGroup{}
+		g[key] = set
+	}
+	active := m == markWait || m == markRun || tk.session.Running() || tk.session.AgentsRunning() > 0 || tk.starting || tk.run != nil || word == wordWaitRuntime
+	set.runs = append(set.runs, dispatchRun{tk, word, active})
+}
+
+// Keep every pending/running or explicitly pinned attempt reachable on
+// its own row. An old session updated by reading or renaming it must not
+// displace a newer execution.
+func (g dispatchGroups) resolve() map[*taskView]*dispatchGroup {
+	var index map[*taskView]*dispatchGroup
+	for _, set := range g {
+		sort.Slice(set.runs, func(i, j int) bool {
+			a, b := set.runs[i].tk.meta, set.runs[j].tk.meta
+			if !a.CreatedAt.Equal(b.CreatedAt) {
+				return a.CreatedAt.Before(b.CreatedAt)
+			}
+			return a.ID < b.ID
+		})
+		set.primary = set.runs[len(set.runs)-1].tk
+		if len(set.runs) < 2 {
+			continue
 		}
+		if index == nil {
+			index = make(map[*taskView]*dispatchGroup)
+		}
+		set.ordinal = make(map[*taskView]int, len(set.runs))
+		for i, run := range set.runs {
+			set.ordinal[run.tk] = i + 1
+			if run.active {
+				set.primary = run.tk
+			}
+			index[run.tk] = set
+		}
+		for _, run := range set.runs {
+			if run.tk.meta.Unread && !set.visible(run.tk) {
+				set.unreadHistory = true
+				break
+			}
+		}
+	}
+	return index
+}
+
+func (g *dispatchGroup) visible(tk *taskView) bool {
+	if g == nil || tk == g.primary || tk.meta.Pinned {
+		return true
+	}
+	n := g.ordinal[tk]
+	return n == 0 || g.runs[n-1].active
+}
+
+// An open history item belongs to the primary row for keyboard navigation.
+// It still opens its own transcript and retains its own draft and actions.
+func (g *dispatchGroup) contains(tk, current *taskView) bool {
+	return tk == current || g != nil && tk == g.primary && current != nil && !g.visible(current)
+}
+
+func (g *dispatchGroup) label(tk *taskView) string {
+	if tk == g.primary {
+		return fmt.Sprintf("%d 次", len(g.runs))
+	}
+	return fmt.Sprintf("第 %d 次", g.ordinal[tk])
+}
+
+func executionLabel(n int, r dispatchRun) string {
+	label := fmt.Sprintf("第 %d 次", n)
+	if at := r.tk.meta.CreatedAt; !at.IsZero() {
+		label += " · " + at.Local().Format("01/02 15:04")
+	}
+	if r.word != "" {
+		label += " · " + r.word
+	}
+	if r.tk.meta.Unread {
+		label += " · 未读"
+	}
+	return label
+}
+
+func (s *Shell) executionMenu(c *ui.Context, pal *palette, v *wsView, tk *taskView, g *dispatchGroup) {
+	if g == nil {
+		return
+	}
+	label := g.label(tk)
+	active := s.page == pageWS+v.ws.ID
+	if active && tk == g.primary && v.current != tk.meta.ID && g.contains(tk, v.tasks[v.current]) {
+		label = g.label(v.tasks[v.current])
+	}
+	b := ui.Row(c).Key("runs:"+tk.meta.ID).Height(24).Padding(0, 4).AlignItems(ui.Center).Gap(2).Shrink(0).Radius(radS).Cursor(ui.CursorPointer).Focusable().Label("查看" + fmt.Sprint(len(g.runs)) + "次执行").Tooltip("查看执行记录")
+	if b.Hovered() {
+		b.Background(pal.hover)
+	}
+	b.Children(func() {
+		ink := c.Theme().TextMuted
+		if tk == g.primary && g.unreadHistory {
+			ink = c.Theme().Accent
+			b.Tooltip("此前执行有未读消息")
+		}
+		ui.Text(c, label).FontSize(11.5).TextColor(ink).SingleLine()
+		ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
+	})
+	b.PopoverMenuButton(func(m *ui.Menu) {
+		for i := len(g.runs) - 1; i >= 0; i-- {
+			r := g.runs[i]
+			if m.Item(executionLabel(i+1, r)).Radio(active && v.current == r.tk.meta.ID).Chosen() {
+				s.openTask(v, r.tk.meta.ID)
+			}
+		}
+	})
+}
+
+func joinDispatches(rows []taskRow) []taskRow {
+	groups := dispatchGroups{}
+	for _, r := range rows {
+		groups.add(r.ws, r.tk, r.mark, r.state)
 	}
 	if len(groups) == 0 {
 		return rows
 	}
-	hidden := map[int]bool{}
-	for i, r := range rows {
-		p := r.panel
-		if p == nil || r.tk != nil || r.bot != nil {
-			continue
-		}
-		matches := groups[identity{p.Plugin, p.WorkspaceID, p.ID}]
-		if len(matches) == 0 {
-			continue
-		}
-		best := matches[0]
-		for _, j := range matches[1:] {
-			a, b := rows[j], rows[best]
-			if a.tk.session.Running() && b.tk.session.Running() {
-				continue
+	series := groups.resolve()
+	panels := map[*taskView]*app.PanelTask{}
+	for _, r := range rows {
+		if p := r.panel; p != nil && r.tk == nil && r.bot == nil {
+			if group := groups[dispatchKey{p.Plugin, p.WorkspaceID, p.ID}]; group != nil {
+				panels[group.primary] = p
 			}
-			if a.tk.session.Running() || !b.tk.session.Running() && a.updated.After(b.updated) {
-				best = j
-			}
-		}
-		rows[best].panel = p
-		hidden[i] = true
-		for _, j := range matches {
-			if j == best || rows[j].tk.session.Running() || rows[j].mark == markWait || rows[j].mark == markRun || rows[j].tk.session.AgentsRunning() > 0 {
-				continue
-			}
-			rows[best].history = append(rows[best].history, rows[j])
-			hidden[j] = true
 		}
 	}
 	out := rows[:0]
-	for i, r := range rows {
-		if !hidden[i] {
+	for _, r := range rows {
+		if p := r.panel; p != nil && r.tk == nil && r.bot == nil && groups[dispatchKey{p.Plugin, p.WorkspaceID, p.ID}] != nil {
+			continue
+		}
+		if p := panels[r.tk]; p != nil {
+			r.panel = p
+		}
+		r.series = series[r.tk]
+		if r.series.visible(r.tk) {
 			out = append(out, r)
 		}
 	}

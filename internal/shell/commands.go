@@ -93,13 +93,11 @@ func (s *Shell) stepTask(d int) {
 		}
 	} else if w := s.sidebarTarget(); w != nil {
 		v := s.view(w.ID)
-		for _, tk := range ordered(v) {
-			list = append(list, sidebarSession{v: v, tk: tk})
-		}
+		list = s.projectSessions(v)
 	}
 	i := -1
 	for k, row := range list {
-		if s.page == pageWS+row.v.ws.ID && row.tk.meta.ID == row.v.current {
+		if s.page == pageWS+row.v.ws.ID && row.current() {
 			i = k
 			break
 		}
