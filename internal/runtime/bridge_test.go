@@ -68,3 +68,42 @@ func TestApprovalFailsWhenAuditCannotBeWritten(t *testing.T) {
 		t.Fatalf("granted without a record: %v", res)
 	}
 }
+
+type manualReview struct{ approvals, questions int }
+
+func (m *manualReview) Approve(context.Context, string, ApprovalRequest) (string, error) {
+	m.approvals++
+	return Rejected, nil
+}
+func (m *manualReview) AnswerQuestions(context.Context, string, QuestionRequest) ([]Answer, error) {
+	m.questions++
+	return []Answer{{ID: "q", Custom: "manual"}}, nil
+}
+
+func TestDispatchReviewFallbackAndWithdrawal(t *testing.T) {
+	manual := new(manualReview)
+	b := newTestBridge(manual, filepath.Join(t.TempDir(), "audit.jsonl"))
+	att := &hostipc.Attachment{Target: "rt"}
+	b.Review = func(_ context.Context, rt, sid string, ap *ApprovalRequest, q *QuestionRequest) ReviewResult {
+		if rt != "rt" || sid != "child" {
+			t.Fatal(rt, sid)
+		}
+		if ap != nil && ap.RequestID == "withdraw" {
+			b.Notify(att, "request.cancel", json.RawMessage(`{"requestId":"withdraw"}`))
+			return ReviewResult{By: "bot:index", Outcome: AllowedOnce}
+		}
+		return ReviewResult{}
+	}
+	for _, tc := range []struct{ id, want string }{{"unknown", Rejected}, {"withdraw", Cancelled}} {
+		raw, _ := json.Marshal(ApprovalRequest{RequestID: tc.id, SessionID: "child"})
+		got, err := b.Request(t.Context(), att, "approval.ask", raw)
+		if err != nil || got.(map[string]string)["outcome"] != tc.want {
+			t.Fatal(got, err)
+		}
+	}
+	got, err := b.Request(t.Context(), att, "questions.ask", json.RawMessage(`{"requestId":"r","sessionId":"child","questions":[{"id":"q","question":"需要决定"}]}`))
+	raw, _ := json.Marshal(got)
+	if err != nil || string(raw) != `{"answers":[{"id":"q","selected":null,"custom":"manual"}]}` || manual.approvals != 1 || manual.questions != 1 {
+		t.Fatal(string(raw), err, manual)
+	}
+}
