@@ -364,8 +364,11 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 		}
 		sc.Children(body)
 		// Scrolled down, what goes under the title bar fades out rather
-		// than being cut through a line of it.
-		if track != nil && track.Y > 0 {
+		// than being cut through a line of it. A page following its foot
+		// asks for math.MaxFloat32 each frame: only content that ran past
+		// the top in the last frame (MaxY) is scrolled, else its first line
+		// would fade under a bar it does not reach.
+		if track != nil && track.Y > 0 && track.MaxY > 0 {
 			edgeFadeH(c, pal.content, true, scrolledFadeH)
 		}
 		if track != nil && track.MaxY > 0 && track.Y >= track.MaxY-1 {
