@@ -125,8 +125,8 @@ func approvalHead(c *ui.Context, pal *palette, tool, title string, end func()) {
 	})
 }
 
-// approvalButtons are an approval's answers: 允许 first and filled, with
-// ⌘↵'s keycap in it on the card the key answers, and 拒绝 quiet beside it.
+// approvalButtons are an approval's answers: 允许 first and filled, its
+// tooltip naming ⌘↵ on the card the key answers, and 拒绝 quiet beside it.
 // decided records the choice before the answer goes; more is what a place
 // adds at the end of the row. The row is keyed: its buttons stay the same
 // ones whatever the card shows above them, so a press is released on the
@@ -150,22 +150,12 @@ func (s *Shell) approvalButtons(c *ui.Context, pal *palette, a *approval, decide
 	})
 }
 
-// slipButton is a slip's main button. On the slip ⌘↵ answers it carries
-// the keycap, so the key reads as this button's and no other's.
+// slipButton is a slip's main button. A primary button holds its words
+// alone: on the slip ⌘↵ answers, the key is in its tooltip and its
+// accessible name, so it reads as this button's and no other's.
 func (s *Shell) slipButton(c *ui.Context, pal *palette, slip any, label string) ui.Element {
-	keyed := slip == s.slipTarget
-	ink := accentFill(c.Theme()).fg
-	b := pushButtonBody(c, btnPrimary, btnM, label, true, tintNone, func() {
-		ui.Text(c, label).FontSize(btnM.font).SingleLine()
-		if keyed {
-			ui.Text(c, keyHint("↵", false)).FontSize(11).Font(pal.mono).TextColor(ink.Alpha(0.8)).Padding(0, 4).
-				Radius(radS).Border(1, ink.Alpha(0.35)).SingleLine().Shrink(0)
-		}
-	}).Tooltip(s.keyTip(slip, label))
-	if keyed {
-		b.Gap(8)
-	}
-	return b
+	tip := s.keyTip(slip, label)
+	return button(c, btnPrimary, label).Tooltip(tip).Label(tip)
 }
 
 // approvalTitle is what an approval is about in one sentence: the kind of

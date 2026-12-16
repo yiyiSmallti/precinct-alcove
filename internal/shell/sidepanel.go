@@ -609,6 +609,11 @@ func (s *Shell) sheetW(c *ui.Context) float32 {
 // still shows it when the rail's switch asks for it, which is the way back
 // once either the person or the width has folded it.
 func (s *Shell) sidebarShown(c *ui.Context) bool {
+	if s.page == PageSettings {
+		// Settings has a directory of its own: the task list beside it
+		// would make three columns of navigation for one page.
+		return false
+	}
 	if s.sidebarOn {
 		return true
 	}

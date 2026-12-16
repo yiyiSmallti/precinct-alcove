@@ -125,10 +125,65 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 						s.sendComposer(v, nil, text)
 					}, nil)
 					s.homeStarts(c, pal, v)
+					s.homeRecent(c, pal, v)
 				})
 				ui.Box(c).Grow(3)
 			})
 		})
+	})
+}
+
+// homeRecentN is how many of the project's tasks its home lists.
+const homeRecentN = 4
+
+// homeRecent is the project's latest tasks under the box, the last touched
+// first, each with how it stands and when: the way back into the work from
+// the page one lands on, in the room the box leaves. A project with no
+// tasks shows nothing.
+func (s *Shell) homeRecent(c *ui.Context, pal *palette, v *wsView) {
+	if !s.scope.includes(v.ws) {
+		return
+	}
+	// What the sidebar folds away (a status group put away) stays away
+	// here too.
+	var list []*taskView
+	for _, tk := range ordered(v) {
+		if s.settings.SidebarGTD && s.statusCollapsed(s.sidebarSession(v, tk).group()) {
+			continue
+		}
+		list = append(list, tk)
+	}
+	if len(list) == 0 {
+		return
+	}
+	touched := func(tk *taskView) time.Time {
+		if tk.meta.UpdatedAt.After(tk.meta.CreatedAt) {
+			return tk.meta.UpdatedAt
+		}
+		return tk.meta.CreatedAt
+	}
+	sort.SliceStable(list, func(i, j int) bool { return touched(list[i]).After(touched(list[j])) })
+	list = list[:min(len(list), homeRecentN)]
+	t := c.Theme()
+	ui.Column(c).Key("recent").Gap(4).Padding(12, 0, 0).Children(func() {
+		ui.Text(c, "最近的任务").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(0, 4)
+		for _, tk := range list {
+			row := s.sidebarSession(v, tk)
+			title := taskTitle(tk)
+			r := ui.Row(c).Key("recent:"+tk.meta.ID).Height(32).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).
+				Cursor(ui.CursorPointer).Focusable().Label("打开「" + title + "」").Transition(fade)
+			if r.Hovered() {
+				r.Background(pal.hover)
+			}
+			r.Children(func() {
+				stateMarkTip(c, pal, row.status.mark, row.status.word)
+				ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, when(touched(tk))).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
+			})
+			if r.Clicked() {
+				s.openTask(v, tk.meta.ID)
+			}
+		}
 	})
 }
 

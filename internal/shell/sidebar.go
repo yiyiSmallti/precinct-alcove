@@ -60,16 +60,24 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		if !shown {
 			label = "展开侧栏"
 		}
-		if iconButton(c, pal, icSidebar, label, shown).Clicked() {
-			s.sidebarOff = shown
-			s.sidebarOn = !shown
+		// The switch shows its state in its icon: lit, it would read as the
+		// page the rail is on, and the rail lights one page at a time.
+		if railButton(c, pal, icSidebar, label, false).Clicked() {
+			if s.page == PageSettings {
+				// Settings is a page of its own, the list put away: the
+				// way to the list is the way out of settings.
+				s.leaveSettings()
+			} else {
+				s.sidebarOff = shown
+				s.sidebarOn = !shown
+			}
 		}
-		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
+		if railButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
 		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
-			b := iconButton(c, pal, icPuzzle, "插件", s.underPlugins())
+			b := railButton(c, pal, icPuzzle, "插件", s.underPlugins())
 			if s.pluginUpdatesAvailable() {
 				b.Tooltip("插件有更新")
 				ui.Box(c).Size(8, 8).Radius(radS).Background(c.Theme().Danger).Absolute().Right(2).Top(2).Label("插件有更新")
@@ -84,16 +92,36 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 				ic = icChat
 			}
 			sel := (m.page != "" && s.page == m.page) || (m.here != nil && m.here())
-			if iconButton(c.Key("rail:"+m.key), pal, ic, m.title, sel).Clicked() {
+			if railButton(c.Key("rail:"+m.key), pal, ic, m.title, sel).Clicked() {
 				m.open()
 			}
 		}
 		ui.Spacer(c)
-		b := iconButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
+		b := railButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
 		if b.Clicked() {
 			s.page = PageSettings
 		}
 	})
+}
+
+// railButton is a page on the rail: an icon with its name in a tooltip,
+// and, for the page in front, the accent's wash under the accent's icon, so
+// the rail says where the window is the way the sidebar's chosen row does.
+func railButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) ui.Element {
+	t := c.Theme()
+	b := ui.Row(c).Size(30, 30).AlignItems(ui.Center).Justify(ui.Center).Radius(radL).Cursor(ui.CursorPointer).
+		Focusable().Label(label).Tooltip(label).Transition(fade)
+	col := t.TextMuted
+	switch {
+	case on:
+		b.Background(t.Accent.Alpha(0.14).Over(pal.sidebar))
+		col = pal.link
+	case b.Hovered():
+		b.Background(pal.hover)
+		col = t.Text
+	}
+	b.Children(func() { ui.Icon(c, ic).Size(16, 16).TextColor(col) })
+	return b
 }
 
 // sidebar is the left pane: Index, 看板 (with what waits on the user),
@@ -178,16 +206,21 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		bar.Children(func() {
 			s.deviceSwitcher(c, pal)
 			ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
-			folders := ui.Row(c).Height(36).Padding(0, 12).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("工作区管理").Tooltip("查看工作区目录或添加文件夹")
+			n := len(s.workspaces)
+			folders := ui.Row(c).Height(36).Padding(0, 8).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("工作区管理").
+				Tooltip(fmt.Sprintf("这台设备上有 %d 个工作区文件夹，点开查看或添加", n))
 			if folders.Hovered() {
 				folders.Background(pal.hover)
 			}
 			folders.Children(func() {
-				ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted)
+				ui.Icon(c, icFolder).Size(15, 15).TextColor(t.TextMuted)
 				if s.addedFolder != "" {
 					ui.Text(c, "已添加").FontSize(12).TextColor(pal.done).Tooltip(s.addedFolder)
 				} else {
-					ui.Text(c, fmt.Sprint(len(s.workspaces))).FontSize(12).FontWeight(500)
+					// The count says what it counts: a bare number by a
+					// folder reads as anything.
+					ui.Text(c, "文件夹").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, fmt.Sprint(n)).FontSize(12).FontWeight(600).FontFeatures("tnum")
 				}
 			})
 			if folders.Clicked() {
@@ -298,15 +331,18 @@ func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 	} else if s.scope == scopeOrg {
 		tip = "暂无可用的组织工作区"
 	}
-	ui.Row(c).Height(32).Radius(radM).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).Children(func() {
-		b := ui.Row(c).Key("sidebar-new").Grow(1).Height(32).Padding(0, 8).Gap(8).Radius(radM).AlignItems(ui.Center).Label("侧栏新任务").Tooltip(tip)
-		color := t.Accent
+	// 新任务 is a button, not a row of the list: paper with an edge and a
+	// soft shadow, so the one row lit in the sidebar is the page in front.
+	ui.Row(c).Height(32).AlignItems(ui.Center).Children(func() {
+		b := ui.Row(c).Key("sidebar-new").Grow(1).Height(32).Padding(0, 8).Gap(8).Radius(radL).AlignItems(ui.Center).Label("侧栏新任务").Tooltip(tip).
+			Background(pal.content).Border(1, pal.edge).Transition(fade)
+		color := pal.link
 		if w == nil {
 			color = t.TextMuted
 		} else {
-			b.Cursor(ui.CursorPointer).Focusable()
+			b.Cursor(ui.CursorPointer).Focusable().Shadow(0, 1, 2, 0, pal.shadow)
 			if b.Hovered() {
-				b.Background(pal.hover)
+				b.Background(pal.hover.Over(pal.content))
 			}
 		}
 		b.Children(func() {
@@ -973,7 +1009,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 			strip.X = x
 			return true
 		}).Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
 				for _, ct := range list {
 					s.botRow(c, pal, ct)
 				}
@@ -1040,7 +1076,8 @@ func (s *Shell) indexWork() indexLoad {
 }
 
 // botRow is a bot in the sidebar's row: its picture, its name under it in
-// small words, cut where it is long, and its latest news in the tooltip.
+// small words, on two lines where it is long, and its latest news in the
+// tooltip.
 // The bot whose page is in front is lit as a row of the sidebar is, the
 // tile keeping its footprint, so nothing in the row moves as the page
 // changes.
@@ -1056,7 +1093,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		tip += "\n" + line
 	}
 	sel := s.page == page
-	r := ui.Column(c).Key(page).Width(botTileW).Padding(4, 4).Gap(2).Radius(radL).AlignItems(ui.Center).
+	r := ui.Column(c).Key(page).Width(botTileW).Padding(4, 2).Gap(2).Radius(radL).AlignItems(ui.Center).
 		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Shrink(0).Transition(fade)
 	ink := t.TextMuted
 	switch {
@@ -1079,7 +1116,10 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 				})
 			}
 		})
-		name := ui.Text(c, ct.Name).FontSize(11).TextColor(ink).SingleLine().Ellipsis("…").MaxWidth(botTileW - 8)
+		// The whole name, on two lines where it is long (Claude / Code):
+		// a name cut to 「Claud…」 does not say which bot it is.
+		name := ui.Text(c, ct.Name).FontSize(11).TextColor(ink).MaxLines(2).Ellipsis("…").TextAlign(ui.Center).
+			LineHeight(1.2).Width(botTileW - 4)
 		if sel {
 			name.FontWeight(600)
 		}
@@ -1203,6 +1243,7 @@ type sidebarState struct {
 	sideListShape [3]float32      // the list's top, height and rows the frame before
 	sidebarOff    bool            // the sidebar is folded away, the rail staying
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
+	fromSettings  string          // the page settings went over, where its way back leads
 	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away
 	wsShowAll     map[string]bool // workspaces listing all their tasks, past sideTasksShown
 	renamingWS    string          // workspace of the task being renamed inline

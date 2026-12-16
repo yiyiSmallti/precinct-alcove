@@ -97,6 +97,7 @@ type composerSpec struct {
 	immediate   func(string) // Cmd+Enter: sent into the turn running now (nil: none)
 	stop        func()
 	stopTip     string                // the stop's tooltip when it ends more than the turn
+	stopQuiet   bool                  // the turn waits on a card above: the stop steps back
 	head        *composerHead         // the mode the task runs in, as a bar over the words (nil: none)
 	lead        func(fit composerFit) // ＋, who runs it, what it may do
 	trail       func(fit composerFit) // the model, the context
@@ -317,7 +318,7 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 	text := strings.TrimSpace(*sp.input)
 	off := !sp.canSend(text)
 	if sp.stop != nil {
-		if stopButton(c, pal, sp.stopTip) {
+		if stopButton(c, pal, sp.stopTip, sp.stopQuiet) {
 			sp.stop()
 		}
 		if off {
@@ -330,23 +331,28 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 	}
 }
 
-// stopButton is the foot's stop while a turn runs: a solid circle in the
-// ink of the words with the square of a stop in the paper's color, the one
-// filled thing in the foot, so it reads as the way to end the turn and not
-// as a send that is off.
-func stopButton(c *ui.Context, pal *palette, tip string) bool {
+// stopButton is the foot's stop while a turn runs: a neutral disc, the
+// pressed button's ground under an edge, with the square of a stop in the
+// words' ink. It is the one filled thing in the foot, so it reads as the
+// way to end the turn and not as a send that is off, without the glare of a
+// black disc on paper or a white one in the dark. While the turn waits on a
+// card above (quiet), the card is what to answer: the stop steps back.
+func stopButton(c *ui.Context, pal *palette, tip string, quiet bool) bool {
 	if tip == "" {
 		tip = "停止这一轮"
 	}
 	t := c.Theme()
-	bg := t.Text
+	bg, ink := pal.btnPress, t.Text
 	// design-value: 圆形按钮: 半径是边长的一半
-	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).
+	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.edge).
 		Label("停止").Tooltip(tip).Cursor(ui.CursorPointer).Focusable().Transition(fade)
-	if b.Hovered() {
-		bg = t.Text.Alpha(0.8)
+	if quiet {
+		bg, ink = pal.btn, t.TextMuted
 	}
-	b.Background(bg).Children(func() { ui.Icon(c, icStop).Size(12, 12).TextColor(pal.card) })
+	if b.Hovered() {
+		bg, ink = pal.btnPress.Over(pal.btnHover), t.Text
+	}
+	b.Background(bg).Children(func() { ui.Icon(c, icStop).Size(12, 12).TextColor(ink) })
 	return b.Clicked()
 }
 

@@ -107,15 +107,15 @@ func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) 
 				}
 				panelTitle(c, title).Grow(1).Tooltip(title)
 				if draft != nil && !state.source {
-					if input := draft(); input != nil && smallButton(c, btnGhost, "追问").Clicked() {
+					if input := draft(); input != nil && iconButton(c, pal, icChat, "追问", false).Clicked() {
 						appendVisualDraft(input, state.question())
 					}
 				}
-				label := "查看源码"
+				label, ic := "查看源码", icCode
 				if state.source {
-					label = "查看图形"
+					label, ic = "查看图形", icImage
 				}
-				if smallButton(c, btnGhost, label).Clicked() {
+				if iconButton(c, pal, ic, label, false).Clicked() {
 					state.source = !state.source
 				}
 			})

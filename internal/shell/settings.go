@@ -107,7 +107,13 @@ func (s *Shell) setSectionOpen(key string, open bool) {
 func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	tabs := s.settingsTabs()
 	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icGear) }, parents: []crumb{{label: "设置"}}, title: tab.label})
+	pageHeader(c, pal, head{mark: func() {
+		// Settings is a page of its own, the task list put away while it
+		// shows: the way back to where the window was leads off it.
+		if iconButton(c, pal, icBack, "返回", false).Clicked() {
+			s.leaveSettings()
+		}
+	}, parents: []crumb{{label: "设置"}}, title: tab.label})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
@@ -129,6 +135,15 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 			})
 		})
 	})
+}
+
+// leaveSettings goes back to the page settings was opened over, or to 看板
+// when it was opened first.
+func (s *Shell) leaveSettings() {
+	s.page = s.fromSettings
+	if s.page == "" || s.page == PageSettings {
+		s.page = PageTasks
+	}
 }
 
 // settingsDirectory is the settings' left column: the pages grouped under
@@ -204,26 +219,10 @@ func settingsTabIcon(tab int) *ui.SVG {
 	return icGear
 }
 
-// tabButton is one segment of a segmented control: raised on the track
-// when chosen. It reports a click.
+// tabButton is one segment of a segmentTrack, named by its words. It
+// reports a click.
 func tabButton(c *ui.Context, pal *palette, label string, sel bool) bool {
-	t := c.Theme()
-	r := ui.Row(c).Key("tab:"+label).Height(26).Padding(0, 12).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
-	switch {
-	case sel:
-		r.Background(pal.content).Shadow(0, 1, 3, 0, pal.shadow.Alpha(2.5)).Shadow(0, 0, 0, 0.5, pal.shadow.Alpha(2))
-	case r.Hovered():
-		r.Background(pal.hover)
-	}
-	r.Children(func() {
-		txt := ui.Text(c, label).FontSize(12.5)
-		if sel {
-			txt.FontWeight(600)
-		} else {
-			txt.TextColor(t.TextMuted)
-		}
-	})
-	return r.Clicked()
+	return segment(c, pal, "tab:"+label, label, label, sel)
 }
 
 // setAppearance shows a new look at once and saves it.
@@ -311,7 +310,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			for i, z := range zooms {
 				labels[i] = z.label
 			}
-			if ui.Segmented(c, &cur, labels...).Label("界面大小").Changed() {
+			if segmentPick(c, pal, "zoom", "界面大小", &cur, labels...) {
 				ap.Zoom = zooms[cur].z
 				if ap.Zoom == 1 {
 					ap.Zoom = 0
@@ -385,7 +384,7 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 		}
 		// The rows' bottom hairlines would double the box's own at the
 		// end: the last one is pushed under the clipped edge.
-		cardBox(c, pal, cardPlain).Clip().Children(func() {
+		pageCard(cardBox(c, pal, cardPlain).Clip()).Children(func() {
 			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
 		})
 	})
@@ -395,7 +394,7 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 // summary row until clicked, keeping low-frequency options out of the way.
 func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summary string, defOpen bool, rows func()) {
 	open := s.isSectionOpen(key, defOpen)
-	cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip().Children(func() {
+	pageCard(cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip()).Children(func() {
 		head := ui.Row(c).Key("fold:"+key).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
 		if head.Hovered() {
 			head.Background(pal.hover)

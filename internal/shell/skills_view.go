@@ -682,7 +682,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 			})
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "放在").FontSize(12).TextColor(t.TextMuted)
-				ui.Segmented(c, &st.newScope, "当前工作区", "个人").Label("放在哪里").Width(240)
+				segmentPick(c, pal, "skill-scope", "放在哪里", &st.newScope, "当前工作区", "个人")
 			})
 			if st.newErr != "" {
 				errorNote(c, st.newErr)

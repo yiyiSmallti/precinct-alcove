@@ -451,22 +451,22 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 	}
 	actions := h.actions
 	h.actions = func() {
-		for _, item := range []struct{ id, label string }{{"progress", "协作进度"}, {"settings", "设定"}} {
-			if item.id == "settings" && ct.ID == bots.IndexID {
-				continue
-			}
-			style := btnGhost
-			if rail == item.id {
-				style = btnSecondary
-			}
-			if smallButton(c, style, item.label).Clicked() {
-				ch.narrowPanel = !wide
-				ch.rail = item.id
-				if rail == item.id {
-					ch.rail = "closed"
+		// The bot's two panels are one switch: the window's segmented
+		// control, the panel shown raised; a press on it folds it away.
+		segmentTrack(c, pal, "bot-panels", func() {
+			for _, item := range []struct{ id, label string }{{"progress", "协作进度"}, {"settings", "设定"}} {
+				if item.id == "settings" && ct.ID == bots.IndexID {
+					continue
+				}
+				if segment(c, pal, "bot-panel:"+item.id, item.label, item.label, rail == item.id) {
+					ch.narrowPanel = !wide
+					ch.rail = item.id
+					if rail == item.id {
+						ch.rail = "closed"
+					}
 				}
 			}
-		}
+		})
 		if actions != nil {
 			actions()
 		}
@@ -1053,7 +1053,7 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 				ui.Column(rc).Width(colW).MaxWidthPercent(100).Children(func() {
 					switch {
 					case i < msgStart:
-						s.botIntro(rc, pal, ct)
+						s.botIntro(rc, pal, ct, total == msgStart)
 					case i < liveStart:
 						mi := i - msgStart
 						answered := mi < lastMe
@@ -1111,12 +1111,24 @@ func botAsks(m bots.Message) bool {
 }
 
 // botIntro is shown in an empty bot conversation before any messages exist.
-func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
-	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8).Children(func() {
+// Alone, it stands as the new-task page's opening does: centered on the
+// column and lowered toward the middle of the page, so the page above the
+// composer is one composition rather than a corner of words and a field of
+// paper.
+func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact, alone bool) {
+	col := ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8)
+	if alone {
+		_, h := c.Size()
+		col.Padding(max(32, (h-560)/3), 0, 8).AlignItems(ui.Center)
+	}
+	col.Children(func() {
 		s.botFace(c, ct, 44)
 		openingTitle(c, ct.Name)
 		if ct.Signature != "" {
-			openingBody(c, ct.Signature)
+			body := openingBody(c, ct.Signature)
+			if alone {
+				body.TextAlign(ui.Center)
+			}
 		}
 		where := "运行在「" + deviceTitle(ct.HomeName) + "」"
 		if ct.Source == bots.SourceFirstParty {

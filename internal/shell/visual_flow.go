@@ -81,15 +81,22 @@ func (g *replyFlow) route(e flowLink) (pts []flowAt, label flowAt) {
 	stops = append(stops, flowAt{b.main - bm, b.cross})
 	pts = []flowAt{{a.main + am, a.cross}}
 	// A child beyond the diamond's corner leaves from that corner; one
-	// nearer leaves from the bottom point with its sibling.
-	if next := stops[0]; a.shape == 'd' && abs32(next.cross-a.cross) >= ac {
-		side := ac
-		if next.cross < a.cross {
-			side = -ac
+	// nearer drops straight down from the diamond's lower edge above it.
+	// Every branch of a decision is then its own straight line from the
+	// diamond, its word on it, and none doubles back under the diamond.
+	if next := stops[0]; a.shape == 'd' {
+		switch dx := abs32(next.cross - a.cross); {
+		case dx >= ac:
+			side := ac
+			if next.cross < a.cross {
+				side = -ac
+			}
+			pts = []flowAt{{a.main, a.cross + side}, {a.main, next.cross}, next}
+			label = flowAt{(a.main + next.main) / 2, next.cross}
+			stops = stops[1:]
+		case dx > 0.5:
+			pts = []flowAt{{a.main + am*(1-dx/ac), next.cross}}
 		}
-		pts = []flowAt{{a.main, a.cross + side}, {a.main, next.cross}, next}
-		label = flowAt{(a.main + next.main) / 2, next.cross}
-		stops = stops[1:]
 	}
 	for k, p := range stops {
 		prev := pts[len(pts)-1]
@@ -193,6 +200,12 @@ func (g *replyFlow) draw(c *ui.Context, pal *palette, pick *int) {
 							on := active == i
 							btn := ui.Row(c).Absolute().Left(x-n.w/2).Top(y-n.h/2).Size(n.w, n.h).Justify(ui.Center).AlignItems(ui.Center).Tooltip(n.name).Label("节点 " + n.name).Focusable().Cursor(ui.CursorPointer).Transition(fade)
 							fill, border, stroke := pal.card, pal.edge, float32(1)
+							if n.shape == 'd' {
+								// A diamond has no shadow to stand on: its edge
+								// takes the strong line, so every decision reads
+								// as firmly as the steps.
+								border, stroke = t.Border.Mix(t.TextMuted, 0.45), 1.3
+							}
 							if on {
 								fill, border, stroke = t.Accent.Mix(pal.card, .9), t.Accent, 1.6
 							} else if btn.Hovered() {

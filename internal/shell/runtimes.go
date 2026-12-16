@@ -170,18 +170,22 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 	return opts, picked
 }
 
-// runtimeChooser is one executor to choose: the composer's chip and menu, so
-// a setting reads like the control it sets, with the one in use ticked.
+// runtimeChooser is one executor to choose: the settings' one control for
+// a pick among several, the drop-down field every such setting uses.
 func (s *Shell) runtimeChooser(c *ui.Context, pal *palette, label string, opts []rtOption, pick string, onPick func(kind string)) {
+	labels := make([]string, len(opts))
+	for i, o := range opts {
+		labels[i] = o.label
+	}
 	ui.Row(c).Key("chooser:" + label).Shrink(0).Children(func() {
-		chip := menuChip(c, pal, pick, label)
-		chip.PopoverMenuButton(func(m *ui.Menu) {
+		cur := pick
+		if ui.Select(c, &cur, labels).Label(label).Width(260).Changed() {
 			for _, o := range opts {
-				if m.Item(o.label).Radio(o.label == pick).Chosen() {
+				if o.label == cur {
 					onPick(o.kind)
 				}
 			}
-		})
+		}
 	})
 }
 

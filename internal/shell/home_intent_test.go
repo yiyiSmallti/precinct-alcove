@@ -121,7 +121,7 @@ func TestDefaultFolderProjectStarts(t *testing.T) {
 	add(project, tasks.Task{ID: "running"}, "下一步：正在执行的事").session.Status = "running"
 	s.mu.Unlock()
 	tt.Frame()
-	if tt.HasText("你可能想做") || tt.HasText("最近的任务") {
+	if tt.HasText("你可能想做") {
 		t.Fatal(tt.Texts())
 	}
 	s.mu.Lock()
