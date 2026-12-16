@@ -152,8 +152,8 @@ func TestStructureApprovalSitsAboveTheInput(t *testing.T) {
 	if n := countText(tt, "等你确认"); n != 0 {
 		t.Fatalf("等你确认 stays after the answer: %d; texts: %v", n, tt.Texts())
 	}
-	if !tt.HasText("你选了允许") {
-		t.Fatalf("the conversation keeps no line of the choice; texts: %v", tt.Texts())
+	if ds := answers(s, v.tasks["chat-appr"]); len(ds) != 1 || ds[0].choice != "允许" || !tt.HasText(ds[0].text) {
+		t.Fatalf("the conversation keeps no line of the choice: %+v; texts: %v", ds, tt.Texts())
 	}
 }
 

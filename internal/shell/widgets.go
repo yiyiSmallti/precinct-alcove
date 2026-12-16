@@ -362,11 +362,18 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 		if track != nil {
 			sc.TrackScroll(track)
 		}
+		outer := fadeBlocks
+		fadeBlocks = nil
 		sc.Children(body)
+		blocks := fadeBlocks
+		fadeBlocks = outer
 		// Scrolled down, what goes under the title bar fades out rather
-		// than being cut through a line of it.
+		// than being cut through a line of it: the one fade every scrolled
+		// conversation has at its top, the task's and 看板's preview alike.
+		// A block the edge cuts (a message's bubble, a line of words) is
+		// hidden whole down to its foot, never left as a pale strip of itself.
 		if track != nil && track.Y > 0 {
-			edgeFadeH(c, pal.content, true, scrolledFadeH)
+			edgeFadeH(c, pal.content, true, fadeH+cutCover(sc.LayoutBounds(), blocks))
 		}
 		if track != nil && track.MaxY > 0 && track.Y >= track.MaxY-1 {
 			// At the end there is nothing below to fade into.
@@ -380,10 +387,38 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 // its content by at least as much, so at either end nothing is under it.
 const fadeH float32 = 24
 
-// scrolledFadeH is the fade under the title bar of a conversation scrolled
-// down: as tall as a message bubble, so one the bar cuts through fades out
-// whole rather than showing a pale half of itself.
-const scrolledFadeH float32 = 48
+// fadeBlocks are the blocks of the scroll being drawn (fadeBlock: a
+// message's bubble, a paragraph, a step's row), as they were laid out the
+// frame before: the scroll's top fade covers one its edge cuts.
+var fadeBlocks []ui.Element
+
+// fadeBlock marks e as a block the top fade of the scroll it is drawn in
+// hides whole when the edge cuts it, and returns it.
+func fadeBlock(e ui.Element) ui.Element {
+	fadeBlocks = append(fadeBlocks, e)
+	return e
+}
+
+// cutCover is how far down from the top of view a block its top edge cuts
+// reaches, 0 when none is cut; a block that shows more than maxCover is left
+// to the fade.
+func cutCover(view ui.Rect, blocks []ui.Element) float32 {
+	cover := float32(0)
+	for _, b := range blocks {
+		r := b.LayoutBounds()
+		if r.H <= 0 || r.Y >= view.Y {
+			continue
+		}
+		if below := r.Y + r.H - view.Y; below > 0 && below <= maxCover {
+			cover = max(cover, below)
+		}
+	}
+	return cover
+}
+
+// maxCover is the most of a cut block the top fade hides: a long message's
+// bubble with more than this in sight fades like its words.
+const maxCover float32 = 96
 
 // edgeFade fades a scroll's top or foot into the surface bg it is on, so a
 // row the edge goes through reads as more to scroll to, not as cut off.

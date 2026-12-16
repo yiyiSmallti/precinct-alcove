@@ -466,7 +466,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	}))
 	shot("journey-03-sent-waiting")
 	_, bubble := jFindExact(tt, jPromptMain)
-	rep.step("03 发出后等第一个 token", jErr(!bubble), "journey-03；用户的消息已经在对话里，下面是转圈和空步骤骨架")
+	_, stopShown := tt.Find("停止")
+	rep.step("03 发出后等第一个 token", jErr(!bubble || !stopShown), "journey-03；用户的消息已经在对话里，下面是转圈和空步骤骨架；发出那一刻就有停止")
 	close(jm.hold)
 
 	// 04. The model thinking, mid-stream.
@@ -496,14 +497,17 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	// 06. A shell step running: reading the csv files takes a moment.
 	errBash := wait("读明细的命令在跑", func() bool {
 		for _, e := range tkA.session.Entries {
-			if e.Kind == events.Tool && e.ToolName == "bash" && e.Busy() {
-				return strings.Contains(e.Args, "逐个读") || strings.Contains(e.Args, "for f in")
+			if e.Kind == events.Tool && e.ToolName == "bash" && e.Busy() && !e.Streaming {
+				return strings.Contains(e.Args, "逐个读")
 			}
 		}
 		return false
 	})
 	shot("journey-06-shell-running")
-	rep.step("06 一个命令步骤正在运行", errBash, "journey-06；「逐个读三个月的明细数据」一行，转圈和这一步的计时")
+	if errBash == nil {
+		errBash = jErr(!tt.HasText("逐个读三个月的明细数据") || tt.HasText("运行命令"))
+	}
+	rep.step("06 一个命令步骤正在运行", errBash, "journey-06；从开始就是「逐个读三个月的明细数据」一行（不是「运行命令」），转圈和这一步的计时")
 
 	// 07. Several steps done, the next running.
 	errNext := wait("下一步在跑，前面已完成", func() bool {
@@ -512,7 +516,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 			if e.Kind != events.Tool {
 				continue
 			}
-			if e.Busy() {
+			if e.Busy() && !e.Streaming {
 				busy = true
 			} else if e.Done {
 				done++
@@ -529,7 +533,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		rep.step("08 写工作区外的批准卡", fmt.Errorf("没看到允许：%v", tt.Texts()), "")
 	} else {
 		shot("journey-08-approval-card")
-		rep.step("08 写工作区外的批准卡", nil, "journey-08；先说原因，命令完整换行，⌘↵ 在允许上")
+		rep.step("08 写工作区外的批准卡", jErr(!tt.HasText("写到")),
+			"journey-08；先说原因，「写到」一行短路径，⌘↵ 在允许上；输入框指向上面的确认")
 	}
 
 	// 09. The same wait from the board, and the sidebar's mark.
@@ -587,10 +592,18 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	rep.step("11 这一轮完成，文件写进工作区", jErr(!exists("季度总结.md") || !exported() || !tt.HasText("汇总好了")), "journey-11；最终回复 + 写了 季度总结.md + 改了 1 个文件")
 	// The choice stays where the card stood: under the words that asked,
 	// above the work that came after it and the turn's foot.
-	choice, okChoice := jFind(tt, "你选了允许")
+	// What was allowed is the export's command, kept with the answer.
+	s.mu.Lock()
+	ds := append([]decision(nil), tkA.decided...)
+	s.mu.Unlock()
+	var choice ui.Rect
+	okChoice := len(ds) == 1 && ds[0].choice == "允许" && strings.Contains(ds[0].doing, "季度数据汇总.csv")
+	if okChoice {
+		choice, okChoice = jFindExact(tt, ds[0].text)
+	}
 	after, okAfter := jFind(tt, "导出完成")
 	foot, okFoot := jFind(tt, "共 5 步")
-	rep.step("11 「你选了允许」留在批准卡原来的位置", jErr(!okChoice || !okAfter || !okFoot || choice.Y > after.Y || choice.Y > foot.Y),
+	rep.step("11 「已允许」留在批准卡原来的位置", jErr(!okChoice || !okAfter || !okFoot || choice.Y > after.Y || choice.Y > foot.Y),
 		fmt.Sprintf("journey-11；选择 y=%.0f，之后的说明 y=%.0f，本轮小结 y=%.0f", choice.Y, after.Y, foot.Y))
 	shot("journey-11-turn-finished")
 
@@ -636,7 +649,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	fatal("点停止", tt.Click("停止"))
 	fatal("这一轮停下", wait("已停止", func() bool { return endedShort(tkA.session) != nil }))
 	shot("journey-14-stopped")
-	rep.step("14 停止按钮停下一轮", jErr(!tt.HasText("你停下了这一轮")), "journey-14；「你停下了这一轮」和状态标记")
+	_, secondFoot := jFind(tt, "共 1 步")
+	rep.step("14 停止按钮停下一轮", jErr(!tt.HasText("你停下了这一轮") || !secondFoot), "journey-14；「你停下了这一轮」和状态标记；第 2 轮也有「共 1 步」收尾")
 
 	// 15. A turn that ends in a model error.
 	fatal("新任务", tt.Click("侧栏新任务"))
@@ -700,11 +714,20 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	fatal("新任务页", wait("新任务页", func() bool { return s.page == pageWS+ws.ID && v.current == "" }))
 	fatal("发问句任务", send(jPromptAsk))
 	var tkE *taskView
-	errDone := wait("问句任务完成", func() bool {
+	fatal("问句任务开始", wait("问句任务开始", func() bool {
 		tkE = v.tasks[v.current]
-		return tkE != nil && tkE != tkD && tkE.session.TurnEnded() && !tkE.session.Running()
+		return tkE != nil && tkE != tkD
+	}))
+	// The user goes to the board at once: the answer comes in out of sight,
+	// and the task's row in the sidebar says it is done until it is opened.
+	tt.Key(ui.Cmd, ui.Key2)
+	errDone := wait("问句任务完成", func() bool {
+		return tkE.session.TurnEnded() && !tkE.session.Running()
 	})
-	rep.step("问答任务做完", errDone, "看板上是「已完成」")
+	if errDone == nil {
+		errDone = wait("侧栏标出做完没看", func() bool { return tkE.meta.Unread })
+	}
+	rep.step("问答任务在看板时做完", errDone, "看板上是「已完成」，侧栏这一行标「已完成」")
 
 	// 18. The board: running, waiting, stopped, done (and the failed one).
 	tt.Key(ui.Cmd, ui.Key2)
