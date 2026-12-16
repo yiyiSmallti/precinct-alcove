@@ -231,7 +231,10 @@ func claimPayload(c SignedAccountClaim) []byte {
 
 // LoginRequest holds parameters for authenticating with a supported identity provider.
 type LoginRequest struct {
-	Provider string // github, google, wecom, feishu, oidc
+	// UseAccountIssuer exchanges a provider credential for a device-bound
+	// attestation and account discovery keys at the Alcove issuer.
+	UseAccountIssuer bool
+	Provider         string // github, google, wecom, feishu, oidc
 	// Issuer is required for custom OIDC; optional override for other providers
 	// (e.g. https://open.larksuite.com for Lark, or local servers in tests).
 	Issuer string
@@ -311,6 +314,9 @@ func VerifyClaimOwnership(ctx context.Context, c SignedAccountClaim, expectedDev
 	if c.AccountKey != expectedAccountKey {
 		return errors.New("account key mismatch")
 	}
+	if c.Provider != ProviderEmail && c.Attestation != nil {
+		return verifyFederatedAttestation(ctx, c.Attestation, expectedDeviceID, expectedPub, expectedAccountKey, nil)
+	}
 	if c.Provider == ProviderEmail && c.Attestation != nil {
 		return VerifyDeviceAttestation(ctx, c.Attestation, c.Issuer, expectedDeviceID, expectedPub, expectedAccountKey, nil)
 	}
@@ -342,6 +348,9 @@ func VerifyClaimOwnership(ctx context.Context, c SignedAccountClaim, expectedDev
 func VerifyWithToken(ctx context.Context, req LoginRequest) (*VerifiedIdentity, error) {
 	if req.Provider == ProviderEmail {
 		return VerifyEmailCode(ctx, req)
+	}
+	if req.UseAccountIssuer {
+		return verifyFederated(ctx, req, strings.TrimSpace(req.AccessToken), strings.TrimSpace(req.AuthCode))
 	}
 	if strings.TrimSpace(req.AccessToken) == "" {
 		return nil, errors.New("access token is required")
@@ -569,6 +578,9 @@ func LoginPKCE(ctx context.Context, req LoginRequest) (*VerifiedIdentity, error)
 	}
 	if tok.AccessToken == "" {
 		return nil, fmt.Errorf("token exchange error: %s", tok.Error)
+	}
+	if req.UseAccountIssuer {
+		return verifyFederated(ctx, req, tok.AccessToken, "")
 	}
 	if req.Provider == ProviderGitHub {
 		apiBase := "https://api.github.com"

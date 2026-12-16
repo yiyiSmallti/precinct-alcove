@@ -437,6 +437,7 @@ type Client struct {
 	mu        sync.Mutex
 	conn      net.Conn
 	connected bool
+	listMu    sync.Mutex // list replies have no request ID
 	listCh    chan []PeerPresence
 	cancel    context.CancelFunc
 }
@@ -621,6 +622,8 @@ func (c *Client) ListAccountPeers(ctx context.Context, accountKey string) ([]Pee
 	if accountKey == "" {
 		return nil, nil
 	}
+	c.listMu.Lock()
+	defer c.listMu.Unlock()
 	c.mu.Lock()
 	conn := c.conn
 	connected := c.connected

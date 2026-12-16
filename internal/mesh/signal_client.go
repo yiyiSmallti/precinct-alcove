@@ -34,10 +34,10 @@ const (
 
 // PunchConsentText is what the switch explains before it is turned on:
 // what the signaling service gets to see (PROTOCOL.md §9).
-const PunchConsentText = `打开后，这台电脑会一直连着 Cloudflare 上的 Alcove 服务（默认 signal.precinct.cloud），并在需要时向 Cloudflare 的公共 STUN 服务（stun.cloudflare.com）查询自己的公网地址。手机在外面连这台电脑时，先通过它交换一次地址、打洞直连，内容不经过它；打洞打不通（比如两边都在对称 NAT 后面、都用手机流量），内容会经 Alcove 服务转发：转发的是端到端加密后的数据，服务和 Cloudflare 都解不开。
+const PunchConsentText = `打开后，这台电脑会一直连着 Cloudflare 上的 Alcove 服务（默认 signal.precinct.cloud），并在需要时向 Cloudflare 的公共 STUN 服务（stun.cloudflare.com）查询自己的公网地址。其他电脑或手机从外网连接时，先通过它交换一次地址、打洞直连，内容不经过它；打洞打不通（比如两边都在对称 NAT 后面、都用手机流量），内容会经 Alcove 服务转发：转发的是端到端加密后的数据，服务和 Cloudflare 都解不开。
 
 它能看到：
-· 这台电脑和你的手机的公网 IP，以及在线、连接的时间；
+· 连接双方的公网 IP，以及在线、连接的时间；
 · 一个由这台电脑公钥算出的固定标识（不是设备 ID，也推不出公钥），以及哪部设备在什么时候想连它、成没成功；
 · 经它转发时：转发了多少字节、什么时候开始和结束。
 
@@ -518,6 +518,8 @@ func (m *Manager) dialSocket() (*punchSocket, bool, error) {
 type punchState struct {
 	sync       sync.Mutex
 	enabled    bool
+	explicit   bool
+	localOnly  bool
 	url        string
 	stun       string
 	running    *punchRun
@@ -546,15 +548,25 @@ type punchRun struct {
 // ("" is DefaultSignalURL) on or off. It runs only while remote control is
 // allowed and the manager is started.
 func (m *Manager) ConfigurePunch(enabled bool, signalURL string) {
+	m.ConfigureNetwork(enabled, !enabled, signalURL)
+}
+
+// ConfigureNetwork distinguishes an untouched switch from an explicit
+// opt-out. A signed-in desktop can register without a separate toggle.
+func (m *Manager) ConfigureNetwork(explicit, localOnly bool, signalURL string) {
 	signalURL = strings.TrimSpace(signalURL)
 	if signalURL == "" {
 		signalURL = DefaultSignalURL
 	}
 	m.mu.Lock()
-	m.punch.enabled = enabled
+	changed := m.punch.explicit != explicit || m.punch.localOnly != localOnly || m.punch.url != signalURL
+	m.punch.explicit, m.punch.localOnly = explicit, localOnly
 	m.punch.url = signalURL
 	m.mu.Unlock()
 	m.syncPunch()
+	if changed {
+		m.syncDiscovery()
+	}
 	m.notifyPeersChanged()
 }
 
@@ -648,6 +660,10 @@ func (m *Manager) syncPunch() {
 	defer m.punch.sync.Unlock()
 	m.mu.Lock()
 	base := m.baseCtx
+	b := m.binding
+	signedIn := b != nil && b.AutoTrustSameAccount && b.Claim.Attestation != nil &&
+		m.emailGroup.AccountKey == b.AccountKey && len(m.emailGroup.Secrets) > 0
+	m.punch.enabled = !m.punch.localOnly && (m.punch.explicit || signedIn)
 	want := base != nil && !m.closed && m.allowControl && m.punch.enabled
 	url := m.punch.url
 	cur := m.punch.running
@@ -657,6 +673,7 @@ func (m *Manager) syncPunch() {
 		host = "127.0.0.1"
 	}
 	if cur != nil && (!want || cur.url != url) {
+		m.punch.group = ""
 		m.punch.running = nil
 		m.punch.status = PunchStatus{}
 	}
