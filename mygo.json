@@ -2,7 +2,7 @@
   "name": "Alcove",
   "slug": "alcove",
   "identifier": "com.precinct.alcove",
-  "version": "0.1.150",
+  "version": "0.1.151",
   "copyright": "© 2026 Precinct",
   "main": "./cmd/alcove",
   "out": "build",
