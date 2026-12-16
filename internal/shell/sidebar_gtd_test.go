@@ -36,7 +36,7 @@ func TestSidebarGTD(t *testing.T) {
 	if !tt.HasText(titles[7]) || tt.HasText(titles[0]) {
 		t.Fatal("old failure should start below the fold")
 	}
-	if err := tt.Click("GTD 排序"); err != nil {
+	if err := tt.Click("按状态 排序"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.SidebarGTD })

@@ -341,11 +341,11 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 					arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 				}
 			})
-			ic, col := icFile, t.TextMuted
 			if isDir {
-				ic, col = icFolder, t.Accent.Alpha(0.8)
+				ui.Icon(c, icFolder).Size(14, 14).TextColor(t.Accent.Alpha(0.8))
+			} else {
+				fileTypeIcon(c, pal, path, 14)
 			}
-			ui.Icon(c, ic).Size(14, 14).TextColor(col)
 			ui.Text(c, e.Name()).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
 		})
 		if r.Clicked() {

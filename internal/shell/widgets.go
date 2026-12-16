@@ -357,12 +357,20 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 // what is pinned under it (the slips, the composer) while there is more
 // below; track, if any, keeps where it is scrolled.
 func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func()) {
+	scrollFadingFill(c, pal, track, func(float32) { body() })
+}
+
+// scrollFadingFill is scrollFading plus the viewport's height handed to
+// the body: a scroll's child can only center itself in a height it is
+// given, so the frame before's height becomes the child's floor.
+func scrollFadingFill(c *ui.Context, pal *palette, track *ui.ScrollState, body func(fill float32)) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		sc := ui.Scroll(c).Grow(1)
 		if track != nil {
 			sc.TrackScroll(track)
 		}
-		sc.Children(body)
+		fill := sc.LayoutBounds().H
+		sc.Children(func() { body(fill) })
 		// Scrolled down, what goes under the title bar fades out rather
 		// than being cut through a line of it.
 		if track != nil && track.Y > 0 {
@@ -423,8 +431,16 @@ func edgeFadeH(c *ui.Context, bg ui.Color, top bool, h float32) {
 // by more than fadeH, so the fades lie on that padding at either end and
 // only cover what is scrolled past them.
 func fadingPage(c *ui.Context, pal *palette, body func()) {
+	fadingPageFill(c, pal, func(float32) { body() })
+}
+
+// fadingPageFill is fadingPage plus the viewport's height handed to the
+// body, as scrollFadingFill hands it to a conversation's.
+func fadingPageFill(c *ui.Context, pal *palette, body func(fill float32)) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Scroll(c).Grow(1).Children(body)
+		sc := ui.Scroll(c).Grow(1)
+		fill := sc.LayoutBounds().H
+		sc.Children(func() { body(fill) })
 		edgeFade(c, pal.content, true)
 		edgeFade(c, pal.content, false)
 	})
@@ -458,9 +474,11 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 // width, centered on the sheet, for a page whose head is in the title bar.
 // A page that used to hold its column to the left left the sheet empty at
 // its right, and at another width every page was a different measure.
+// Content shorter than the view centers in it rather than hanging at the
+// top of an empty sheet.
 func columnPage(c *ui.Context, pal *palette, width float32, body func()) {
-	fadingPage(c, pal, func() {
-		ui.Column(c).Padding(28, 40, 64).AlignItems(ui.Center).Children(func() {
+	fadingPageFill(c, pal, func(fill float32) {
+		ui.Column(c).MinHeight(fill).Padding(28, 40, 64).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Column(c).Width(width).MaxWidthPercent(100).Gap(16).Children(body)
 		})
 	})
