@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -109,6 +110,25 @@ func (a *App) liveBot(id string) string {
 	a.botLive.bots[id] = bot
 	a.botLive.mu.Unlock()
 	return bot
+}
+
+// BotBrain is the bot whose brain runtime id is and the folder it works in:
+// a bot whose home is here, or Index herself (bots.IndexID), whose brain
+// runs in <data dir>/bot; "" for any other runtime.
+func (a *App) BotBrain(id string) (bot, dir string) {
+	bot = a.liveBot(id)
+	p := a.Runtimes.ByID(id)
+	if p == nil {
+		return bot, ""
+	}
+	dir = filepath.Clean(p.Spec.Cwd)
+	if bot == "" && p.Spec.Worktree == "" && dir == filepath.Join(a.Layout.Root, "bot") {
+		bot = bots.IndexID
+	}
+	if bot == "" {
+		return "", ""
+	}
+	return bot, dir
 }
 
 // botLiveEvent follows a bot's brain runtime for its replies being written.

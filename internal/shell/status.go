@@ -243,7 +243,7 @@ func idled(sess *events.Session) bool {
 // state of its own: the task keeps the state it ended in, and 只读 is drawn
 // beside it where the task is listed.
 func (s *Shell) readOnly(tk *taskView) bool {
-	return tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
+	return tk.botTurn || tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 }
 
 // stoppedByUser reports whether a turn's notice says the user stopped it
