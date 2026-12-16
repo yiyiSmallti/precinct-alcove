@@ -303,6 +303,15 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	work := t.TempDir()
 	cfg.DataDir = filepath.Join(work, "data")
 	cfg.ScratchDir = filepath.Join(work, "scratch")
+	// The window's computer has a person's name, as in the static set,
+	// not whatever the machine running the scenario is called.
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := json.Marshal(map[string]any{"id": "journey-device", "createdAt": time.Now().UTC(), "device": "小林的Mac mini"})
+	if err := os.WriteFile(filepath.Join(cfg.DataDir, "identity.json"), id, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	rep := &journeyReport{t: t}
 	defer rep.write()
