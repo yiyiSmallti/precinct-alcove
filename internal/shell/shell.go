@@ -316,7 +316,8 @@ type credForm struct {
 	gen                        int  // which form this is, so a late save leaves a newer one alone
 	// zcode is a ZCode sign-in in flight or just failed on this form, for
 	// the GLM Coding gateway whose key ZCode mints (models_view).
-	zcode *zcodeLoginUI
+	zcode   *zcodeLoginUI
+	chatGPT *chatGPTLoginUI
 }
 
 // New returns a shell for a; call Load once a is started.
@@ -1142,8 +1143,12 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 	}()
 }
 
-func (s *Shell) addCredential() {
+func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 	f := s.form
+	if auth != nil && s.isRemote() {
+		s.dropForm()
+		return
+	}
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -1185,7 +1190,9 @@ func (s *Shell) addCredential() {
 		var c *credentials.Credential
 		var err error
 		p, _ := providerNamed(f.provider)
-		if p.ID == credentials.Custom {
+		if auth != nil {
+			c, err = s.App.Creds.AddChatGPT(f.label, *auth)
+		} else if p.ID == credentials.Custom {
 			c, err = s.App.Creds.AddCustom(f.label, strings.TrimSpace(f.baseURL), protocolNamed(f.protocol), f.key, f.model)
 		} else {
 			c, err = s.App.Creds.Add(f.label, p.ID, f.baseURL, f.key, f.model)
@@ -1215,7 +1222,7 @@ func (s *Shell) addCredential() {
 			s.litAddedCred(c.ID)
 			// A listed service's models come next, from its own list. A
 			// custom endpoint has one model and no list to fetch.
-			if p.ID != credentials.Custom && credentials.CanList(*c) {
+			if p.ID == credentials.ChatGPT || (p.ID != credentials.Custom && credentials.CanList(*c)) {
 				s.openPick(*c)
 			}
 		})
@@ -1364,6 +1371,10 @@ func (s *Shell) openPick(cr credentials.Credential) {
 		s.picks = map[string]*modelPick{}
 	}
 	s.picks[cr.ID] = &modelPick{picked: append([]string(nil), credentials.EnabledModels(cr)...)}
+	if cr.Provider == credentials.ChatGPT {
+		s.picks[cr.ID].remote = s.App.Catalog.ModelIDs(cr.Provider)
+		return
+	}
 	s.fetchModels(cr)
 }
 

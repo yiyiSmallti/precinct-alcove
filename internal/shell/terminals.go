@@ -1717,6 +1717,7 @@ func (s *Shell) HangUpTerminals() {
 	s.quitting.Store(true)
 	s.stopAllTerminalWatchers()
 	s.mu.Lock()
+	s.dropForm()
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
