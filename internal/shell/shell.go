@@ -263,7 +263,9 @@ type taskView struct {
 	agentReveal        string // subagent entry to open and scroll to from a request
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
-	scroll ui.ScrollState
+	scroll         ui.ScrollState
+	readAt         int // entry count when the reader left the end of this conversation
+	readingHistory bool
 	// term is a terminal session's live state; nil for a task.
 	term *termState
 	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).

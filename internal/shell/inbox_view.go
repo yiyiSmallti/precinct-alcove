@@ -191,13 +191,19 @@ func (s *Shell) taskFace(tk *taskView) func(c *ui.Context, size float32) {
 // taskWho is the name of whoever carries a task out, as its face is its
 // picture: the user's own agent, Index, or the executor.
 func (s *Shell) taskWho(tk *taskView) string {
+	if tk.isTerminal() {
+		return termsess.Title(tk.meta.Terminal.Program) + " · 终端"
+	}
 	if id := s.localAgent(tk); id != "" {
-		return termsess.Title(id)
+		return termsess.Title(id) + " · 本机"
 	}
 	if tk == nil || onIndex(tk) {
 		return s.agentName()
 	}
 	if title := s.runtimeTitle(tk.meta.RuntimeKind()); title != "" {
+		if tk.meta.RuntimeKind() == "codex" && title == "Codex" {
+			return title + " · 托管"
+		}
 		return title
 	}
 	return s.agentName()
@@ -420,13 +426,21 @@ func (s *Shell) cardEntry(wc waitingCard) inboxEntry {
 	if wc.item.Card != nil {
 		title, sum = wc.item.Card.Title, wc.item.Card.Body
 	}
+	source := s.pluginTitle(wc.plugin)
+	if title == "组织" && strings.TrimSpace(sum) != "" {
+		source = title
+		line, rest, _ := strings.Cut(strings.TrimSpace(sum), "\n")
+		if subject := strings.Trim(line, "#* \t\r"); subject != "" {
+			title, sum = clip(subject, 80), rest
+		}
+	}
 	at, _ := time.Parse(time.RFC3339, wc.item.TS)
 	return inboxEntry{
 		key:   "card:" + wc.plugin + wc.item.ID,
 		kind:  kindCard,
 		face:  s.pluginFace(wc.plugin),
-		who:   s.pluginTitle(wc.plugin),
-		task:  s.pluginTitle(wc.plugin),
+		who:   source,
+		task:  source,
 		title: title,
 		clock: wc.item.Card.reminder(),
 		sum:   oneLine(sum),

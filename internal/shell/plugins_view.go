@@ -1636,7 +1636,10 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 						s.cardView(c, pal, name, e.item, i)
 					default:
 						ui.Column(c).Key(i).Children(func() {
-							markdown.View(c, e.item.Text, pal.reply)
+							at, _ := time.Parse(time.RFC3339, e.item.TS)
+							if !s.dispatchReceipt(c, pal, name, e.item.ID, e.item.Text, at) {
+								markdown.View(c, e.item.Text, pal.reply)
+							}
 						})
 					}
 				}

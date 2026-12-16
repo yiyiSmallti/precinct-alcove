@@ -136,7 +136,7 @@ func (s *Shell) gtdCollapsed(group int) bool {
 func (s *Shell) gtdSection(c *ui.Context, pal *palette, group int, rows []sidebarSession) {
 	title := gtdTitles[group]
 	folded := s.gtdCollapsed(group)
-	head := ui.Row(c).Key("gtd:"+title).Height(26).Margin(4, 0, 0, 0).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("GTD 分组：" + title)
+	head := ui.Row(c).Key("gtd:"+title).Height(26).Margin(4, 0, 0, 0).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("GTD 分组：" + title).Tooltip("这里只统计会话，看板还包含派单和待处理事项")
 	if head.Hovered() {
 		head.Background(pal.hover)
 	}

@@ -6,13 +6,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The composer is one rounded card: the words, and under them a single row
-// with every control the page needs, how the message goes on the left and
+// The composer is one rounded card: the words, and under them the controls
+// the page needs, how the message goes on the left and
 // what runs it on the right. A new task, a running task, a bot's
 // conversation, a plugin's and a terminal's all draw this card, so a control
 // is where it was in the last one.
 //
-// The foot never wraps: the levels of composerFits give up detail as the card
+// Compact cards split the controls into two rows. Each row gives up detail as the card
 // narrows, and the model's name ellipsizes for whatever the levels still do
 // not leave. The width the levels read is the card's own, not the window's: a
 // window with the right column open is a narrower card, and the foot has to
@@ -193,7 +193,20 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// column's aside), so the window alone does not say how much room a
 	// control has.
 	cardW := composerCardW(c, box)
+	// A board preview is narrower than its host window even on its first
+	// frame. Keep the action buttons separate from the settings row.
+	if sp.compact {
+		cardW = min(cardW, 376)
+	}
 	fit := composerFitAt(cardW)
+	stack := sp.lead != nil && sp.trail != nil && (sp.compact || cardW < 540 && sp.stop != nil)
+	if stack {
+		fit.permission = true
+		fit.nameMax = min(110, max(64, (cardW-160)/2))
+		fit.modelName = min(130, max(48, cardW-206))
+		fit.effort, fit.percent = false, false
+		fit.chevron = cardW >= 320
+	}
 	box.Children(func() {
 		if sp.head != nil {
 			composerHeadBar(c, pal, *sp.head)
@@ -260,8 +273,11 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		// room left over between them; the send keeps that gap from the ring
 		// too, so the end of the row is spaced like the rest of it.
 		gap := t.Space(1)
+		if stack {
+			dim(ui.Row(c).Height(composerFootH).Gap(gap).AlignItems(ui.Center)).Children(func() { sp.lead(fit) })
+		}
 		dim(ui.Row(c).Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
-			if sp.lead != nil {
+			if sp.lead != nil && !stack {
 				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.lead(fit) })
 			}
 			ui.Spacer(c)

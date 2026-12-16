@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
-	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The overview and the selected child belong to the task. The parent's
@@ -159,7 +158,7 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 					dir = tk.term.dir
 				}
 				rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0) }
-				if drawTurnActivity(c, pal, tk) {
+				if drawTurnActivity(c, pal, v, tk) {
 					rule()
 				}
 				if files := taskOutputs(tk, dir); len(files) > 0 || len(ch.files) > 0 || tk.term != nil {
@@ -171,6 +170,9 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 					title := "拉取请求"
 					if pr := tk.pr.pr; pr != nil {
 						title = fmt.Sprintf("拉取请求 #%d", pr.Number)
+						if tk.isTerminal() {
+							title = fmt.Sprintf("分支 PR #%d", pr.Number)
+						}
 					}
 					overviewHeading(c, pal, title, func() {
 						if smallIconButton(c, pal, icReload, "刷新拉取请求").Clicked() {
@@ -212,10 +214,7 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *
 	if s.isRemote() && !s.showsHost() {
 		device, label = s.remote.activeName, "远程设备"
 	}
-	executor := s.executorName(tk)
-	if tk.meta.Terminal != nil {
-		executor = termsess.Title(tk.meta.Terminal.Program)
-	}
+	executor := s.taskWho(tk)
 	overviewHeading(c, pal, "运行位置", nil)
 	fact := func(ic *ui.SVG, value, name, hint string) {
 		if value == "" {
@@ -313,7 +312,11 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 	for _, f := range ch.files {
 		counts[filepath.Clean(relTo(dir, f.path))] = f
 	}
-	overviewHeading(c, pal, "本任务改动", func() {
+	title := "本任务改动"
+	if tk.isTerminal() {
+		title = "终端目录改动"
+	}
+	overviewHeading(c, pal, title, func() {
 		// The total uses exactly the counts in the Changes tab, even
 		// outside a repository.
 		r := ui.Row(c).Key("overview:changes").Gap(4).AlignItems(ui.Center).Padding(2, 4).Radius(radM).
@@ -429,7 +432,7 @@ func (s *Shell) overviewGit(c *ui.Context, pal *palette, tk *taskView, dir strin
 		return
 	}
 	defer rule()
-	overviewHeading(c, pal, "Git 状态", func() {
+	overviewHeading(c, pal, "工作区 Git 状态", func() {
 		if local && smallIconButton(c, pal, icReload, "刷新 Git 状态").Clicked() {
 			o.git.at = time.Time{}
 		}

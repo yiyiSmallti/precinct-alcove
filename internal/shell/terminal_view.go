@@ -55,14 +55,16 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	if !tk.meta.CreatedAt.IsZero() {
 		parts = append(parts, when(tk.meta.CreatedAt)+" 开始")
 	}
-	pageHeader(c, pal, head{mark: mark, title: taskTitle(tk), status: func() {
+	pageHeader(c, pal, head{mark: mark, title: taskTitle(tk), tip: taskTitle(tk) + " · " + strings.Join(parts, " · "), status: func() {
 		statusTag(c, pal, m, word)
-		headMeta(c, pal, strings.Join(parts, " · "))
-		if !overview && tk.meta.Worktree != nil {
+		if s.sheetW(c) >= 1100 {
+			headMeta(c, pal, strings.Join(parts, " · "))
+		}
+		if !overview && s.sheetW(c) >= 1100 && tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
-		if n := s.prLink(v, tk); !overview && n > 0 {
-			tag(c, pal, fmt.Sprintf("PR #%d", n))
+		if n := s.prLink(v, tk); !overview && n > 0 && s.sheetW(c) >= 1100 {
+			tag(c, pal, fmt.Sprintf("分支 PR #%d", n))
 		}
 	}, actions: func() {
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {
@@ -88,7 +90,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 		switch {
 		case ts.term != nil:
-			if button(c, btnSecondary, "结束").Clicked() {
+			if button(c, btnSecondary, "结束终端").Label("结束终端").Tooltip("结束整个终端会话").Clicked() {
 				s.hangUp(v, tk)
 			}
 		case meta.Exited && !ts.launching && tk.meta.HandedTo != "":
@@ -279,7 +281,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	scrollFading(c, pal, &tk.scroll, func() {
 		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
-				if len(tk.session.Entries) == 0 {
+				if len(displayEntries(tk)) == 0 {
 					msg := fmt.Sprintf("这是你自己的 %s，在「%s」里运行。在下面输入，就像在终端里打字一样。", termsess.Title(meta.Program), v.ws.Name)
 					switch {
 					case ts.launching:
@@ -287,9 +289,13 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					case ts.term == nil && meta.Exited:
 						msg = "这个会话没有可显示的对话记录。"
 					}
-					ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
+					if ts.term != nil && !ts.launching {
+						terminalFallback(c, pal, tk)
+					} else {
+						ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
+					}
 				}
-				s.entries(c, pal, v, tk, changesIn(tk.session.Entries))
+				s.entries(c, pal, v, tk, changesIn(displayEntries(tk)))
 				if tk.session.Running() && !s.termAsking(v, tk) {
 					s.replyingLine(c, pal, tk)
 				}
@@ -299,6 +305,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			})
 		})
 	})
+	jumpToLatest(c, tk)
 	ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 			if ts.needsTerminal {
@@ -343,7 +350,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			// Until the program is ready a message could go to a login or
 			// trust dialog, or nowhere.
 			paused := ts.term == nil || ts.needsTerminal || !ts.sessionStarted
-			placeholder := "发给 " + termsess.Title(meta.Program) + "…"
+			placeholder := "输入到 " + termsess.Title(meta.Program) + " 终端…"
 			switch {
 			case ts.needsTerminal:
 				placeholder = "程序在终端里等你操作，处理完再发"

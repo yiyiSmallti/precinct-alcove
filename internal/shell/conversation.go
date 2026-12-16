@@ -201,6 +201,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				})
 			})
 		})
+		jumpToLatest(c, tk)
 		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 				if s.envBlocks(tk) {
@@ -599,7 +600,7 @@ var (
 // replies as text, and each turn's work as one line that opens into its
 // steps. A turn still at work is one line of what is going on now.
 func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
-	es := tk.session.Entries
+	es := displayEntries(tk)
 	turn := ""
 	for i := 0; i < len(es); {
 		e := es[i]
@@ -614,6 +615,20 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 				}
 				s.entryThumbs(c, e)
 				text, files := splitAttachments(e.Text)
+				if d, ok := dispatchFor(tk, e); ok {
+					ui.Text(c, s.sourceLabel(v.ws, tk.meta.Source)+" 派发 · "+d.Title).FontSize(13).FontWeight(600)
+					ui.Text(c, d.requirement()).FontSize(14).Selectable().LineHeight(1.5)
+					if d.Trigger.Text != "" && d.Trigger.Text != d.requirement() {
+						k := "original:" + e.Key
+						if smallButton(c, btnGhost, map[bool]string{true: "收起原始请求", false: "查看原始请求"}[tk.open[k]]).Clicked() {
+							tk.open[k] = !tk.open[k]
+						}
+						if tk.open[k] {
+							ui.Text(c, d.Trigger.Text).FontSize(13).Selectable()
+						}
+					}
+					return
+				}
 				s.userAttachments(c, pal, v, files)
 				if text != "" {
 					ui.Row(c).Children(func() {
@@ -704,7 +719,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	// A runtime can still say running once the turn has answered. Work in
 	// flight is what makes a turn live: the words are out, so the group is
 	// done and says what it did, not what it is doing.
-	if live && settled(run) {
+	if live && settled(run) && run[len(run)-1].Kind == events.Assistant {
 		live = false
 	}
 	// The last stretch of words is the turn's conclusion; the words before
@@ -765,7 +780,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					reply, _ := workMarker(e.Text)
 					text := openUIMessage(reply, e.Streaming)
 					switch {
-					case i != concl && !strings.Contains(text, "```") && !strings.Contains(text, "~~~"):
+					case i != concl && !strings.ContainsAny(text, "`~*_[]"):
 						ui.Text(c, reply).FontSize(13).LineHeight(1.55).TextColor(c.Theme().Text).Selectable()
 					case e.Streaming:
 						markdown.Stream(c, text, tk.liveMD)
@@ -849,7 +864,7 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		// and how much of the turn has already run.
 		what = nowLine(v, tk, moodWorking)
 		if calls > 0 {
-			what += fmt.Sprintf(" · 已运行 %d 步", calls)
+			what += fmt.Sprintf(" · 本段已运行 %d 步", calls)
 		}
 	case calls == 0 && thoughts == 0:
 		return
@@ -911,7 +926,20 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			// A group at work shows its last few calls; the thinking stays
 			// folded into its own line, as it does once the turn is done.
 			if live {
-				steps = recentSteps(pendingOut(v, tk, callsOnly(steps)), 3)
+				steps = pendingOut(v, tk, callsOnly(steps))
+				if len(steps) > 3 {
+					all := "all:" + key
+					label := fmt.Sprintf("最近 3 条 · 展开全部 %d 条", len(steps))
+					if tk.open[all] {
+						label = "只看最近 3 条"
+					}
+					if smallButton(c, btnGhost, label).Clicked() {
+						tk.open[all] = !tk.open[all]
+					}
+					if !tk.open[all] {
+						steps = recentSteps(steps, 3)
+					}
+				}
 			}
 			if len(steps) > 0 {
 				s.turnSteps(c, pal, v, tk, steps, ch)
@@ -1290,7 +1318,13 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 // A command's line never carries the command itself: that, its paths and
 // its exit code are behind the click.
 func stepBrief(e *events.Entry) (brief string, mono bool) {
+	if commandTool(e.ToolName) {
+		defer func() { brief += commandOutcome(e) }()
+	}
 	if d := strings.TrimSpace(jsonString(e.Args, "description")); d != "" {
+		if sensitiveTerminalLine.MatchString(d) {
+			return "运行命令", false
+		}
 		return oneLine(d), false
 	}
 	switch toolVerb(e.ToolName) {
@@ -1306,12 +1340,30 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 	return entrySummary(*e), true
 }
 
+// A pipeline can succeed even though an early command was missing.
+func commandOutcome(e *events.Entry) string {
+	if !e.Done {
+		return ""
+	}
+	if strings.Contains(e.Result, "command not found:") || strings.Contains(e.Result, ": command not found") {
+		return " · 未找到命令"
+	}
+	if code, ok := exitStatus(e.Result); e.IsError && ok {
+		return " · 退出码 " + code
+	}
+	return ""
+}
+
 // commandWords is a command in a person's words: 运行 and what it runs, the
 // lead and at most one word after it, never a flag or a path. A command the
 // model gave no description for still reads as a sentence, and the paths in
 // it stay behind the click.
 func commandWords(cmd string) string {
-	words := strings.Fields(shortHomePaths(shortDir(commandHead(cmd))))
+	head := commandHead(innerCommand(cmd))
+	if sensitiveTerminalLine.MatchString(head) {
+		return "运行命令"
+	}
+	words := strings.Fields(shortHomePaths(shortDir(head)))
 	if len(words) == 0 {
 		return ""
 	}
@@ -2304,4 +2356,46 @@ func workStopTip(tk *taskView) string {
 		return "停止这一轮，并结束自动执行"
 	}
 	return ""
+}
+
+func jumpToLatest(c *ui.Context, tk *taskView) {
+	n := len(displayEntries(tk))
+	if tk.scroll.MaxY <= 0 || tk.scroll.Y >= tk.scroll.MaxY-1 {
+		tk.readingHistory = false
+		return
+	}
+	if !tk.readingHistory || n < tk.readAt {
+		tk.readAt, tk.readingHistory = n, true
+	}
+	label := "回到最新"
+	if n > tk.readAt {
+		label += fmt.Sprintf(" · %d 条新进展", n-tk.readAt)
+	}
+	ui.Row(c).Justify(ui.Center).Children(func() {
+		if smallButton(c, btnSecondary, label).Label("回到最新").Clicked() {
+			tk.readingHistory = false
+			tk.scroll.Y = math.MaxFloat32
+		}
+	})
+}
+
+// Unwrap common shell arguments only for display, without evaluating them.
+func innerCommand(cmd string) string {
+	parts := strings.Fields(cmd)
+	if len(parts) < 3 {
+		return cmd
+	}
+	switch filepath.Base(parts[0]) {
+	case "sh", "zsh", "bash", "fish", "dash":
+	default:
+		return cmd
+	}
+	if parts[1] != "-c" && parts[1] != "-lc" && parts[1] != "-ic" {
+		return cmd
+	}
+	body := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cmd), parts[0])), parts[1]))
+	if len(body) >= 2 && (body[0] == '"' || body[0] == 39) && body[0] == body[len(body)-1] {
+		body = body[1 : len(body)-1]
+	}
+	return body
 }

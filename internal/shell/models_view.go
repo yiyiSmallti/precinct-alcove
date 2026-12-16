@@ -1409,8 +1409,11 @@ func contextMeter(c *ui.Context, pal *palette, used, limit int, cp app.Compactio
 	row.Padding(0, t.Space(1.5))
 	row.Gap(4)
 	row.Children(func() {
-		// The ring is drawn whatever the model is known: with no limit it
-		// stays empty and the share reads 0%.
+		// An unknown limit gives an absolute count, never a fictitious 0%.
+		if limit <= 0 {
+			ui.Text(c, tokens(used)+" tokens").FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+			return
+		}
 		col := contextColor(c, pal, frac, cp)
 		f := float32(frac)
 		// The ring is the share taken, as the mockup's: a conic gradient
