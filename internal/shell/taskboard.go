@@ -26,6 +26,7 @@ import (
 // taskRow is one task of the page: what it is, how it is going, who does it,
 // the tokens it took, and a way to open it and to preview it.
 type taskRow struct {
+	history      []taskRow
 	pending      int
 	firstPending string
 	key          string
@@ -63,7 +64,7 @@ type taskRow struct {
 // does it.
 func (s *Shell) taskRows() []taskRow {
 	var out []taskRow
-	idx := s.indexContact()
+
 	for _, row := range s.panelBuiltinFiltered("") {
 		v := s.views[row.ws]
 		if v == nil {
@@ -81,9 +82,8 @@ func (s *Shell) taskRows() []taskRow {
 		ws, id := row.ws, row.id
 		out = append(out, taskRow{
 			key: "t:" + ws + "/" + id, id: id, ws: ws, title: title, wsName: row.wsName,
-			botName: idxName(s, idx),
-			face:    func(c *ui.Context, size float32) { s.botFace(c, idx, size) },
-			mark:    m, state: word, tokens: taskTokens(tk), updated: row.updated,
+			botName: s.taskWho(tk), face: s.taskFace(tk),
+			mark: m, state: word, tokens: taskTokens(tk), updated: row.updated,
 			group: groupOf(m, word), term: row.term, program: row.program, v: v, tk: tk,
 			open: func() {
 				if v := s.view(ws); v != nil {
@@ -145,7 +145,7 @@ func (s *Shell) taskRows() []taskRow {
 			mark: m, state: panelStateWord(t.State), group: groupOf(m, panelStateWord(t.State)), body: t.Detail,
 		})
 	}
-	return out
+	return joinDispatches(out)
 }
 
 // sessionMark is the mark and word of a session of the user's on the board,
@@ -177,8 +177,7 @@ func idxName(s *Shell, ct app.Contact) string {
 	return s.agentName()
 }
 
-// taskTokens is a session's tokens all told: the sum of its replies, or what
-// its context holds when no reply history was kept.
+// taskTokens reports cumulative usage only. Context is a different metric.
 func taskTokens(tk *taskView) int {
 	if tk == nil {
 		return 0
@@ -190,7 +189,7 @@ func taskTokens(tk *taskView) int {
 		}
 		return total
 	}
-	return tk.session.Context
+	return 0
 }
 
 // cardTokens is a bot's card's tokens, over its runs.
@@ -318,11 +317,21 @@ func (s *Shell) botFilterMenu(c *ui.Context, pal *palette) {
 		if m.Item("全部执行者").Radio(s.botFilter == "").Chosen() {
 			s.botFilter = ""
 		}
-		for _, ct := range s.bots.contacts {
-			ct := ct
-			if m.Item("只看 " + ct.Name).Radio(s.botFilter == ct.Name).Chosen() {
-				s.botFilter = ct.Name
+		seen := map[string]bool{}
+		add := func(name string) {
+			if name == "" || seen[name] {
+				return
 			}
+			seen[name] = true
+			if m.Item("只看 " + name).Radio(s.botFilter == name).Chosen() {
+				s.botFilter = name
+			}
+		}
+		for _, ct := range s.bots.contacts {
+			add(ct.Name)
+		}
+		for _, r := range s.taskRows() {
+			add(r.botKey())
 		}
 	})
 }
@@ -460,7 +469,7 @@ func markBoardPending(rows []taskRow, entries []inboxEntry) []taskRow {
 			// its line.
 			title := e.title
 			if e.clock && e.sum != "" && e.sum != title {
-				title += " · " + e.sum
+				title += " · " + clip(strings.Join(strings.Fields(e.sum), " "), 80)
 			}
 			loose = append(loose, taskRow{
 				key: "pending:" + e.key, title: title, botName: e.who, face: e.face,
@@ -606,7 +615,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 const (
 	colMark     float32 = 16
 	colAction   float32 = 72
-	colExecutor float32 = 96
+	colExecutor float32 = 120
 	colTime     float32 = 56
 )
 
@@ -661,6 +670,9 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 			if title.Clicked() {
 				selectFromTitle = true
 			}
+			if r.panel != nil && r.tk == nil {
+				ui.Text(c, "派单").FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
+			}
 			if r.wsName != "" {
 				ui.Text(c, r.wsName).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(1).MaxWidth(120).Ellipsis("…")
 			}
@@ -691,20 +703,12 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 		})
 		if width >= 560 && executors {
 			ui.Row(c).Width(colExecutor).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-				if r.term {
-					// A terminal session has no executor: it says which
-					// program it is.
-					name := termsess.Title(r.program)
-					ui.Icon(c, icTerminal).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-					ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…").Tooltip("终端会话 · " + name)
-					return
-				}
 				if r.face != nil {
 					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						r.face(c, 16)
 					})
 				}
-				ui.Text(c, r.botName).FontSize(11.5).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
+				ui.Text(c, r.botName).Tooltip(r.botName).FontSize(11.5).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
 			})
 		}
 		if width >= 400 {
@@ -766,7 +770,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			ui.Spacer(c)
 			// A task whose detail has its box stops from the box's own
 			// stop; one that takes no text keeps the way to stop it here.
-			if r.v != nil && r.tk != nil && r.tk.session.Running() && !s.previewTakesText(r) {
+			if !r.term && r.v != nil && r.tk != nil && r.tk.session.Running() && !s.previewTakesText(r) {
 				if smallButton(c, btnGhost, "停止").Clicked() {
 					s.stop(r.v, r.tk)
 				}
@@ -811,7 +815,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 				ui.Text(c, r.title).FontSize(15).FontWeight(600).MaxLines(2).Ellipsis("…").Tooltip(r.title)
 			}
 			if r.tokens > 0 {
-				ui.Text(c, "上下文 "+tokens(r.tokens)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle)
+				ui.Text(c, "累计用量 "+tokens(r.tokens)+" tokens").FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle)
 			}
 		})
 	} else {
@@ -819,13 +823,31 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(12, 16, 24).Gap(12).Children(func() {
-			if len(lines) == 0 && r.panel == nil && !s.previewHasPending(r) {
-				ui.Text(c, "还没有内容。").FontSize(12.5).TextColor(pal.subtle)
+			if r.tk != nil && r.tk.meta.Source != "" {
+				ui.Text(c, "由 "+s.sourceLabel(r.v.ws, r.tk.meta.Source)+" 派发").FontSize(12).TextColor(pal.subtle)
+			}
+			if r.term {
+				if len(lines) == 0 {
+					terminalFallback(c, pal, r.tk)
+				}
+				ui.Text(c, "终端会话 · 打开后可输入或停止本轮").FontSize(12).TextColor(pal.subtle)
+			}
+			for _, old := range r.history {
+				if old.open != nil && smallButton(c, btnGhost, "查看此前执行 · "+when(old.updated)).Key(old.key).Clicked() {
+					old.open()
+				}
+			}
+			if !r.term && len(lines) == 0 && r.panel == nil && !s.previewHasPending(r) {
+				ui.Text(c, "暂无会话记录").FontSize(12.5).TextColor(pal.subtle)
 			}
 			// The words render as the conversation renders them: Markdown,
 			// not its source; the user's own in their bubble.
 			for i, ln := range lines {
 				ln := ln
+				if ln.step {
+					ui.Text(c, ln.text).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(ln.text)
+					continue
+				}
 				if ln.user {
 					ui.Row(c).Key(fmt.Sprintf("preview:%d", i)).Justify(ui.End).Children(func() {
 						ui.Column(c).MaxWidthPercent(85).Padding(8, 12).Radius(radL).Background(pal.hover).Children(func() {
@@ -848,7 +870,14 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 				case taskWaitsForChoice(task):
 					s.panelChoices(c, pal, task)
 				case len(lines) == 0:
-					ui.Text(c, "还没有内容。").FontSize(12.5).TextColor(pal.subtle)
+					ui.Text(c, "暂无执行回报 · "+s.pluginTitle(task.Plugin)).FontSize(12.5).TextColor(pal.subtle)
+					ui.Text(c, "派单编号 "+task.ID).FontSize(12).Selectable()
+					if !task.UpdatedAt.IsZero() {
+						ui.Text(c, "最后更新 "+when(task.UpdatedAt)).FontSize(12)
+					}
+					if smallButton(c, btnSecondary, "查看派单来源").Clicked() {
+						s.page = pageInbox + task.Plugin
+					}
 				}
 			}
 		})
@@ -893,7 +922,7 @@ func (s *Shell) previewTakesText(r taskRow) bool {
 	if r.bot != nil {
 		return true
 	}
-	return r.tk != nil && r.v != nil && !s.readOnly(r.tk) && r.tk.meta.HeldBy == "" && r.tk.meta.HandedTo == ""
+	return !r.term && r.tk != nil && r.v != nil && !s.readOnly(r.tk) && r.tk.meta.HeldBy == "" && r.tk.meta.HandedTo == ""
 }
 
 // previewDraft is the preview's box for a row: each row keeps its own words,
@@ -964,6 +993,7 @@ func (s *Shell) taskPreviewPending(c *ui.Context, pal *palette, r taskRow) {
 
 // previewLine is a line of a row's preview, and whether the user said it.
 type previewLine struct {
+	step bool
 	text string
 	user bool
 }
@@ -979,7 +1009,20 @@ func (s *Shell) previewLines(r taskRow) []previewLine {
 		return nil
 	}
 	var lines []previewLine
-	for _, e := range r.tk.session.Entries {
+	es := displayEntries(r.tk)
+	for i := len(es) - 1; i >= 0 && len(lines) < 6; i-- {
+		e := es[i]
+		if e.Kind == events.Tool {
+			brief := toolVerb(e.ToolName)
+			if commandTool(e.ToolName) {
+				brief = commandWords(firstString(e.Args, "command", "cmd")) + commandOutcome(e)
+			}
+			if brief == "" || sensitiveTerminalLine.MatchString(brief) {
+				brief = "执行工具"
+			}
+			lines = append(lines, previewLine{text: stepStatus(e) + " · " + brief, step: true})
+			continue
+		}
 		if e.Kind != events.User && e.Kind != events.Assistant {
 			continue
 		}
@@ -987,10 +1030,13 @@ func (s *Shell) previewLines(r taskRow) []previewLine {
 		if text == "" || e.Kind == events.User && text == strings.TrimSpace(r.title) {
 			continue
 		}
-		lines = append(lines, previewLine{text: e.Text, user: e.Kind == events.User})
+		if d, ok := dispatchFor(r.tk, e); ok {
+			text = d.requirement()
+		}
+		lines = append(lines, previewLine{text: text, user: e.Kind == events.User})
 	}
-	if len(lines) > 6 {
-		lines = lines[len(lines)-6:]
+	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+		lines[i], lines[j] = lines[j], lines[i]
 	}
 	return lines
 }

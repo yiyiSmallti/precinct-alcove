@@ -120,10 +120,12 @@ type Session struct {
 	// when this grows. Not restored from a snapshot.
 	Finished int
 
-	tools map[string]*Entry // by call id
-	live  map[string]*Entry // assistant text being streamed, by turn/step/index
-	think map[string]*Entry // reasoning being streamed
-	calls map[string]*Entry // tool calls whose arguments are being streamed
+	// Codex reports live deltas on the preceding step until item/completed.
+	CodexStepOffset bool
+	tools           map[string]*Entry // by call id
+	live            map[string]*Entry // assistant text being streamed, by turn/step/index
+	think           map[string]*Entry // reasoning being streamed
+	calls           map[string]*Entry // tool calls whose arguments are being streamed
 	// attempts is the reply attempt each turn/step streams from: a retry
 	// starts over. settled holds the turn/steps whose final message came:
 	// a chunk still on its way after it is late.
@@ -462,6 +464,14 @@ func (s *Session) applyEvent(e event) bool {
 		delete(s.attempts, prefix)
 		thinks := s.dropStreamed(s.think, prefix)
 		live := s.dropStreamed(s.live, prefix)
+		if s.CodexStepOffset && len(live) == 0 && d.Step > 0 && len(d.Message.Content) == 1 {
+			prevPrefix := stepPrefix(d.Turn, d.Step-1)
+			b := d.Message.Content[0]
+			if prior := s.live[prevPrefix+"0"]; prior != nil && b.Type == "text" && prior.Streaming && prior.Text != "" && strings.HasPrefix(b.Text, prior.Text) {
+				live = s.dropStreamed(s.live, prevPrefix)
+				s.settled[prevPrefix] = true
+			}
+		}
 		calls := s.dropStreamed(s.calls, prefix)
 		// Entries follow the final message's block order: streamed text
 		// keeps its place, and every other block goes right after the

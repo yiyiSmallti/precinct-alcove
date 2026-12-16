@@ -71,10 +71,33 @@ func (s *Shell) runtimeUnavailableSuffix(kind string) string {
 	return "（未安装）"
 }
 
+// A command can be reused in managed mode or run with its own login.
+// Only the managed mode takes the workspace's model selection.
+func (s *Shell) nativeModel(v *wsView, tk *taskView) bool {
+	kind := v.draftRuntime
+	if tk != nil {
+		kind = tk.meta.RuntimeKind()
+	} else if kind == "" {
+		kind = s.settings.RuntimeFor("")
+	}
+	for _, r := range s.runtimeList() {
+		if r.Kind == kind {
+			return r.Mode == "native" || strings.HasSuffix(kind, "-native")
+		}
+	}
+	return strings.HasSuffix(kind, "-native")
+}
+
 func (s *Shell) runtimeTitle(kind string) string {
 	kind = alrt.NormalizeKind(kind)
 	for _, r := range s.runtimeList() {
 		if r.Kind == kind && r.Title != "" {
+			if r.Mode == "native" {
+				return strings.TrimSuffix(r.Title, "（本机）") + runtimeModeSuffix(r.Mode)
+			}
+			if r.Kind == "codex" && r.Mode == "" {
+				return r.Title + runtimeModeSuffix("managed")
+			}
 			return r.Title + runtimeModeSuffix(r.Mode)
 		}
 	}
@@ -88,7 +111,9 @@ func (s *Shell) runtimeTitle(kind string) string {
 	case "pi":
 		return "Pi"
 	case "codex":
-		return "Codex"
+		return "Codex · 托管"
+	case "codex-native":
+		return "Codex · 本机"
 	case "terminal":
 		return "终端会话"
 	}

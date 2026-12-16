@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
-	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The overview and the selected child belong to the task. The parent's
@@ -171,6 +170,9 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 					title := "拉取请求"
 					if pr := tk.pr.pr; pr != nil {
 						title = fmt.Sprintf("拉取请求 #%d", pr.Number)
+						if tk.isTerminal() {
+							title = fmt.Sprintf("分支 PR #%d", pr.Number)
+						}
 					}
 					overviewHeading(c, pal, title, func() {
 						if smallIconButton(c, pal, icReload, "刷新拉取请求").Clicked() {
@@ -212,10 +214,7 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *
 	if s.isRemote() && !s.showsHost() {
 		device, label = s.remote.activeName, "远程设备"
 	}
-	executor := s.executorName(tk)
-	if tk.meta.Terminal != nil {
-		executor = termsess.Title(tk.meta.Terminal.Program)
-	}
+	executor := s.taskWho(tk)
 	overviewHeading(c, pal, "运行位置", nil)
 	fact := func(ic *ui.SVG, value, name, hint string) {
 		if value == "" {
@@ -231,6 +230,13 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *
 	}
 	fact(icDevice, device, label, device)
 	fact(icAgent, executor, "执行者", executor)
+	// The default can change mid-turn. Report the model of this process
+	// only while it actually owns the running task.
+	if tk.session.Running() && tk.runtimeID != "" && !s.isRemote() && s.App != nil && !tk.isTerminal() {
+		if p := s.App.Runtimes.ByID(tk.runtimeID); p != nil && p.Spec.Kind == tk.meta.RuntimeKind() && p.Spec.Mode != "native" {
+			fact(icModel, p.Spec.Model, "本轮请求模型", p.Spec.Model)
+		}
+	}
 	if dir != "" {
 		// The folder goes by the workspace's name, as the sidebar says it;
 		// its path is the tooltip.
@@ -313,7 +319,11 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 	for _, f := range ch.files {
 		counts[filepath.Clean(relTo(dir, f.path))] = f
 	}
-	overviewHeading(c, pal, "本任务改动", func() {
+	title := "本任务改动"
+	if tk.isTerminal() {
+		title = "终端目录改动"
+	}
+	overviewHeading(c, pal, title, func() {
 		// The total uses exactly the counts in the Changes tab, even
 		// outside a repository.
 		r := ui.Row(c).Key("overview:changes").Gap(4).AlignItems(ui.Center).Padding(2, 4).Radius(radM).
@@ -429,7 +439,7 @@ func (s *Shell) overviewGit(c *ui.Context, pal *palette, tk *taskView, dir strin
 		return
 	}
 	defer rule()
-	overviewHeading(c, pal, "Git 状态", func() {
+	overviewHeading(c, pal, "工作区 Git 状态", func() {
 		if local && smallIconButton(c, pal, icReload, "刷新 Git 状态").Clicked() {
 			o.git.at = time.Time{}
 		}

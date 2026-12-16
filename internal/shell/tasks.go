@@ -39,6 +39,9 @@ func (s *Shell) sourceOf(w workspace.Workspace, id string) string {
 // sourceLabel names who started a task: the cloud bot for a workspace a
 // plugin owns, else the plugin the user let run it.
 func (s *Shell) sourceLabel(w workspace.Workspace, source string) string {
+	if source == dailySource {
+		return s.agentName()
+	}
 	if source == w.OwnerName() {
 		return "云端 bot"
 	}
@@ -199,6 +202,8 @@ func (t *taskView) applyRuntimeEvent(runtimeID string, e alrt.Event) bool {
 			t.session.BindProcess(runtimeID)
 		}
 	}
+	kind := t.meta.RuntimeKind()
+	t.session.CodexStepOffset = kind == "codex" || kind == "codex-native"
 	return t.session.Apply(e.Method, e.Params)
 }
 
