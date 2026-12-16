@@ -200,7 +200,6 @@ type taskView struct {
 	hostScreen   *hostScreen
 	hostScreenOn bool
 	meta         tasks.Task
-	gtdSaving    bool
 	runtimeID    string
 	// wantWorktree asks send to give this new task its own worktree.
 	wantWorktree bool

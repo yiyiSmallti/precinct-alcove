@@ -16,7 +16,7 @@ type taskStatus struct {
 }
 
 // Words of state: one word for each state, the same on the board's group
-// heads and filters, in a task's header, in the sidebar (time and GTD), in
+// heads and filters, in a task's header, in the sidebar (by time and 按状态), in
 // the overviews and in 待处理. Waiting says for what in a task's own header:
 // 等你确认, 等你回答, 等你操作; everywhere it is grouped or counted it is 等你.
 const (
@@ -44,15 +44,11 @@ const (
 const (
 	wordAtWork = "在跑"
 	wordWaits  = "等你"
-	// wordWaitOthers is GTD's "waiting for": a task the user parked until
-	// someone or something else moves (and one queued for its runtime). It
-	// names the other party so it never reads as 等你.
-	wordWaitOthers = "在等别人"
 )
 
 // taskGroups are the six states a task is in, each said once: its key, its
 // word and its mark (and so its color, markColor). This is the one table of
-// state: the board's groups and filters, the sidebar's GTD heads, the task
+// state: the board's groups and filters, the sidebar's 按状态 heads, the task
 // and project overviews and the subagent summaries all read their words
 // from it, so no surface can name a state its own way (完成 beside 已完成,
 // 未运行 beside 未开始, 待处理 beside 等你). The order is the board's.
