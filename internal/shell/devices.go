@@ -879,7 +879,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				if len(s.remote.alerts) > 50 {
 					s.remote.alerts = s.remote.alerts[:50]
 				}
-				s.showTaskAlert(alert.Message)
+				s.showTaskAlert(alert)
 			}
 		case mesh.NotifyStateChanged:
 			s.refreshActiveRemote()
