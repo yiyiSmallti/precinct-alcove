@@ -191,7 +191,7 @@ func TestTasksV2StateFilter(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if err := tt.Click("按状态筛选"); err != nil {
+	if err := tt.Click("筛选看板"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -294,9 +294,14 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 		t.Fatalf("waiting task preview should expose inline approval action; texts: %v", tt.Texts())
 	}
 
-	// Folding 完成 hides its rows until clicked again.
+	// A group of two rows or more folds under its head; a group of one is
+	// its row alone, its state's word in the row, with no head to fold.
 	s.mu.Lock()
 	s.taskSel = ""
+	per := map[int][]string{}
+	for _, r := range s.filterTaskRows(s.boardRows()) {
+		per[r.group] = append(per[r.group], r.title)
+	}
 	s.mu.Unlock()
 	tt.Frame()
 	countOf := func(want string) int {
@@ -308,18 +313,27 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 		}
 		return n
 	}
-	// A task that finished is the one that folds under 完成; one with no
-	// transcript at all (the demo's 总结 README) never started, and now has
-	// a group of its own.
-	before := countOf("把会议纪要整理成待办清单")
-	if before < 2 {
-		t.Fatalf("expected the finished task in both sidebar and task list, got %d", before)
+	gi := -1
+	for g := range taskGroups {
+		if len(per[g]) >= 2 {
+			gi = g
+			break
+		}
 	}
-	if err := tt.Click("已完成"); err != nil {
+	if gi < 0 {
+		t.Fatalf("the demo has no group of two rows: %v", per)
+	}
+	row := per[gi][0]
+	before := countOf(row)
+	if before < 1 {
+		t.Fatalf("expected %q in the task list; texts: %v", row, tt.Texts())
+	}
+	if err := tt.Click(taskGroups[gi].title); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if after := countOf("把会议纪要整理成待办清单"); after != before-1 {
+	if after := countOf(row); after != before-1 {
+		t.Fatalf("expected %q hidden from the list after folding %s (before=%d, after=%d)", row, taskGroups[gi].title, before, after)
 		t.Fatalf("expected completed task hidden from list after folding 完成 (before=%d, after=%d)", before, after)
 	}
 }

@@ -44,9 +44,9 @@ func TestSidebarGTD(t *testing.T) {
 	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.SidebarGTD })
 	tt.Frame()
 	var last float32
-	// 看板's groups in its order (进行中, 等你, 出错, 未开始), the pinned
+	// 看板's groups in its order (等你, 出错, 进行中, 未开始), the pinned
 	// first in its group.
-	for _, i := range []int{7, 2, 0, 1, 6, 5, 4, 3} {
+	for _, i := range []int{2, 0, 7, 1, 6, 5, 4, 3} {
 		r, ok := tt.Find(titles[i])
 		if !ok || r.Y <= last {
 			t.Fatalf("wrong sidebar order at %s: %v", titles[i], tt.Texts())
@@ -181,7 +181,7 @@ func TestGTDGroupVisibility(t *testing.T) {
 	s.mu.Lock()
 	s.openTask(a, "chat-top")
 	s.stepTask(1)
-	if s.page != pageWS+"two" || b.current != "chat-build" {
+	if s.page != pageWS+"one" || a.current != "chat-reply" {
 		t.Error("navigation entered hidden group")
 	}
 	s.mu.Unlock()

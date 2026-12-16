@@ -60,14 +60,16 @@ const (
 // state: the board's groups and filters, the sidebar's 按状态 heads, the task
 // and project overviews and the subagent summaries all read their words
 // from it, so no surface can name a state its own way (完成 beside 已完成,
-// 未运行 beside 未开始, 待处理 beside 等你). The order is the board's.
+// 未运行 beside 未开始, 待处理 beside 等你). The order is the board's, most
+// urgent first: what waits on the user and what failed lead, then the work
+// going on, and what is done comes last.
 var taskGroups = []struct {
 	key, title string
 	m          mark
 }{
-	{"run", wordRunning, markRun},
 	{"wait", wordWaits, markWait},
 	{"stuck", wordFailed, markFail},
+	{"run", wordRunning, markRun},
 	{"stopped", wordStopped, markStop},
 	{"new", wordNotStarted, markRest},
 	{"done", wordDone, markDone},
@@ -85,9 +87,9 @@ func markWord(m mark) string {
 
 // Indexes into taskGroups.
 const (
-	groupRun = iota
-	groupWait
+	groupWait = iota
 	groupFail
+	groupRun
 	groupStop
 	groupNew
 	groupDone

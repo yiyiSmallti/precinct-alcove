@@ -81,6 +81,7 @@ func (k inboxKind) tone(c *ui.Context, pal *palette) ui.Color {
 // inboxEntry is one thing on 待处理.
 type inboxEntry struct {
 	session *taskView      // also resolves a subagent to its owning conversation
+	ws      string         // the workspace it comes from, "" for a plugin's or a bot's
 	panel   *app.PanelTask // plugin or mirrored board task
 	key     string
 	kind    inboxKind
@@ -101,45 +102,36 @@ type inboxEntry struct {
 	slip  any // the approval or question it answers, for ⌘↵
 }
 
-// failedOnly reports whether all that waits is runs that failed.
-func failedOnly(entries []inboxEntry) bool {
-	for _, e := range entries {
-		if e.kind != kindFail {
-			return false
-		}
-	}
-	return len(entries) > 0
-}
-
-// inboxCount is how many things wait on the user, for the sidebar.
-func (s *Shell) inboxCount() int { return len(s.inboxEntries()) }
-
 // inboxEntries is everything waiting on the user, the most pressing first:
 // approvals, questions, failed runs, then the rest.
 func (s *Shell) inboxEntries() []inboxEntry {
 	var approvals, questions, fails, rest []inboxEntry
 	s.eachWorkspace(func(v *wsView) {
+		add := func(list *[]inboxEntry, e inboxEntry) {
+			e.ws = v.ws.ID
+			*list = append(*list, e)
+		}
 		for _, a := range v.approvals {
 			if !a.answered {
-				approvals = append(approvals, s.approvalEntry(v, a))
+				add(&approvals, s.approvalEntry(v, a))
 			}
 		}
 		for _, q := range v.questions {
 			if !q.answered {
-				questions = append(questions, s.questionEntry(v, q))
+				add(&questions, s.questionEntry(v, q))
 			}
 		}
 		for _, tk := range ordered(v) {
 			if e, ok := s.failEntry(v, tk); ok {
-				fails = append(fails, e)
+				add(&fails, e)
 			}
 			if s.planPending(v, tk) {
-				approvals = append(approvals, s.planEntry(v, tk))
+				add(&approvals, s.planEntry(v, tk))
 			}
 			if tk.term == nil || !tk.term.needsTerminal {
 				continue
 			}
-			rest = append(rest, s.termEntry(v, tk))
+			add(&rest, s.termEntry(v, tk))
 		}
 	})
 	for _, task := range s.waitingPanel() {

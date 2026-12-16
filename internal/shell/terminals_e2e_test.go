@@ -333,7 +333,7 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 		err = fmt.Errorf("task panel lacks the terminal row: %v", tt.Texts())
 	}
 	r.step("9", "任务面板：这一行在执行者列标「Claude Code」，状态「空闲」", err, panel)
-	must(tt.Click("按状态筛选"))
+	must(tt.Click("筛选看板"))
 	tt.Frame()
 	must(tt.Click("终端会话 1"))
 	filtered := shot("task-panel-filter")
