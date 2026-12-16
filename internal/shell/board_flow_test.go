@@ -259,8 +259,7 @@ func TestBoardFlowSortByInstant(t *testing.T) {
 	}
 }
 
-// openRunSetting opens one of the composer's 运行设置 submenus: 权限, 任务模式
-// or 工作区, by the start of its line.
+// openRunSetting opens 权限 or 任务模式 by the start of its line.
 func openRunSetting(tt *ui.Tester, section string) error {
 	if err := tt.Click("运行设置"); err != nil {
 		return err

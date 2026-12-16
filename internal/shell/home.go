@@ -19,14 +19,8 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// A workspace's home is where a new task starts: the question, and the
-// composer at the foot, where a task's composer is, so that sending the
-// first message changes the page over it and not the composer. Its tasks
-// are in the sidebar, not repeated here; the workspace's files are in a
-// panel on the right that folds away. Where the workspace is, whose it is and the
-// model show in the title bar and the composer; the title bar's 更多 opens
-// an organization workspace's pages from its owner plugin (sync, cloud
-// runs) and removes the workspace.
+// New tasks choose their workspace in the composer. The header keeps
+// the actions for the selected project.
 
 // panelState is the state of the file tree.
 type panelState struct {
@@ -46,13 +40,7 @@ type dirListing struct {
 func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
-	name := v.ws.Name
-	if v.ws.ID == s.scratchID {
-		name = scratchName
-	}
-	// The mark the sidebar gives the project; the folder is the
-	// workspace's name, its path is for the curious.
-	h := head{mark: func() { headIcon(c, s.wsIcon(v.ws)) }, title: name, tip: shortDir(v.ws.Dir), actions: func() {
+	h := head{title: "新任务", actions: func() {
 		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
@@ -62,7 +50,7 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	}
 	pageHeader(c, pal, h)
 	s.sideColumn(c, pal, v, nil, func() {
-		body := func() { s.homeBody(c, pal, v, name, as, qs) }
+		body := func() { s.homeBody(c, pal, v, s.wsName(v.ws), as, qs) }
 		if !s.projectOverviewDocked(c, v) {
 			ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(body)
 			return

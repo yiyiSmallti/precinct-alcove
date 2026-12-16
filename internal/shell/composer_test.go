@@ -105,12 +105,15 @@ func composerPages() []composerPage {
 				s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
 				s.mu.Unlock()
 				canPick(s)
-				openWorkspace(s, "rt1")
+				v := openWorkspace(s, "rt1")
+				s.mu.Lock()
+				v.ws.Dir = t.TempDir()
+				s.mu.Unlock()
 			},
-			openSide: func(s *Shell) { s.mu.Lock(); s.sideOf(s.view("w1")).folded = false; s.mu.Unlock() },
+			openSide: func(s *Shell) { s.mu.Lock(); s.sideAsk(s.view("w1")); s.mu.Unlock() },
 			// A task nothing has run in has taken no context: the foot has
 			// no ring to show (TestComposerContextRingOnlyOnceUsed).
-			must: []string{"加到这条消息", "运行时", "运行设置", "模型与思考强度", "发送"},
+			must: []string{"加到这条消息", "运行时", "运行设置", "选择目录", "模型与思考强度", "发送"},
 		},
 		{
 			name: "task",

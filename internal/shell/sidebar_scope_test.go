@@ -70,7 +70,7 @@ func TestSidebarScope(t *testing.T) {
 	if _, ok := tt.Find("选择新任务文件夹"); ok {
 		t.Fatal("sidebar still has a folder picker")
 	}
-	runSetting(t, tt, "工作区")
+	boardClick(t, tt, "选择目录")
 	click("设计系统")
 	s.mu.Lock()
 	page = s.page
@@ -150,7 +150,20 @@ func TestNewSessionWorkspacePicker(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
-	runSetting(t, tt, "工作区")
+	settings, hasSettings := tt.Find("运行设置")
+	picker, hasPicker := tt.Find("选择目录")
+	name, hasName := tt.Find("precinct-alcove")
+	if !hasSettings || !hasPicker || !hasName || picker.X < settings.X+settings.W ||
+		name.X < picker.X || name.Y < picker.Y || name.Y+name.H > picker.Y+picker.H {
+		t.Fatalf("workspace name should be in the picker after settings: %v %v %v", settings, picker, name)
+	}
+	boardClick(t, tt, "显示右栏")
+	tt.Frame()
+	narrow, ok := tt.Find("选择目录")
+	if !ok || narrow.W >= picker.W {
+		t.Fatalf("directory picker should collapse to its icon beside the file pane: %v", narrow)
+	}
+	boardClick(t, tt, "选择目录")
 	p, pok := tt.Find("个人笔记")
 	o, ook := tt.Find("团队工作区")
 	if !pok || !ook || p.Y >= o.Y {
@@ -162,7 +175,7 @@ func TestNewSessionWorkspacePicker(t *testing.T) {
 		t.Error("wrong organization destination or draft")
 	}
 	s.mu.Unlock()
-	runSetting(t, tt, "工作区")
+	boardClick(t, tt, "选择目录")
 	boardClick(t, tt, "precinct-alcove")
 	s.mu.Lock()
 	if s.page != pageWS+"w1" || s.scope != scopePersonal || personal.draft != "我的个人草稿" || len(composerAttach[&personal.draft]) != 1 {
@@ -172,16 +185,11 @@ func TestNewSessionWorkspacePicker(t *testing.T) {
 	s.openTask(personal, "chat-test")
 	s.mu.Unlock()
 	tt.Frame()
-	if err := openRunSetting(tt, "工作区"); err == nil {
+	if _, ok := tt.Find("选择目录"); ok {
 		t.Error("existing conversation exposed the new-session picker")
 	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
 	boardClick(t, tt, "侧栏新任务")
-	if err := openRunSetting(tt, "工作区"); err != nil {
-		t.Error("new task did not expose the composer workspace picker")
-	}
-	tt.Key(0, ui.KeyEscape)
+	boardClick(t, tt, "选择目录")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	s.mu.Lock()
@@ -248,7 +256,7 @@ func TestComposerAddPersonalFolder(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
-	runSetting(t, tt, "工作区")
+	boardClick(t, tt, "选择目录")
 	oldRow, ok := tt.Find("原工作区")
 	add, addOK := tt.Find("添加个人文件夹…")
 	team, teamOK := tt.Find("选择团队本地目录…")
