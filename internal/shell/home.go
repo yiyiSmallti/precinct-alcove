@@ -515,8 +515,12 @@ func argPath(args string) string {
 
 func relTo(dir, p string) string {
 	if filepath.IsAbs(p) {
-		if r, err := filepath.Rel(dir, p); err == nil && !strings.HasPrefix(r, "..") {
-			return r
+		// macOS reaches /tmp and /var through /private; a CLI that reports
+		// real paths names the same file under the other spelling.
+		for _, d := range []string{dir, "/private" + dir, strings.TrimPrefix(dir, "/private")} {
+			if r, err := filepath.Rel(d, p); err == nil && !strings.HasPrefix(r, "..") {
+				return r
+			}
 		}
 	}
 	return p

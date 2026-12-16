@@ -40,7 +40,7 @@ func TestReasoningStreamKeepsItsHeight(t *testing.T) {
 	}
 	window := func() (h, y float32) {
 		t.Helper()
-		r, ok := tt.Find("正在想下一步")
+		r, ok := tt.Find(wordThinking)
 		if !ok {
 			t.Fatalf("no line of what is going on; texts: %v", tt.Texts())
 		}
@@ -78,7 +78,7 @@ func TestReasoningStreamKeepsItsHeight(t *testing.T) {
 	}}})
 	r.status(s, "idle")
 	tt.Frame()
-	if tt.HasText("正在想下一步") {
+	if tt.HasText(wordThinking) {
 		t.Fatalf("the line of what is going on outlived the turn; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("是偶发失败。") {

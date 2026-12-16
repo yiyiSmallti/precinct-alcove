@@ -26,6 +26,9 @@ type fileChange struct {
 	// deleted is a file the task removed (rm, git rm, a patch's Delete
 	// File) and did not write again after.
 	deleted bool
+	// outside is a file a command wrote outside the task's folder with the
+	// user's leave (outsideWrites): its lines are not counted.
+	outside bool
 }
 
 // changes are the lines the steps of a session added and removed: each

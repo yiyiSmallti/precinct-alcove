@@ -2,9 +2,13 @@ package shell
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -65,7 +69,11 @@ func (s *Shell) workHead(c *ui.Context, pal *palette, v *wsView, t *taskView, pl
 		// The foot's chip already names 计划模式 — it is the tier's own
 		// word — so no banner says it a second time; the placeholder still
 		// says what to write.
-		if t == nil || !t.session.Running() {
+		switch {
+		case t != nil && s.planPending(v, t):
+			// The plan waits on its card: what is written here changes it.
+			placeholder = "要改计划，直接在这里说"
+		case t == nil || !t.session.Running():
 			placeholder = "描述需求，先出计划给你看"
 		}
 		return nil, placeholder
@@ -115,29 +123,206 @@ func (s *Shell) planPending(v *wsView, tk *taskView) bool {
 	return last.Kind == events.Assistant && !last.Streaming && !tk.session.Running() && !tk.starting && !v.waiting(tk)
 }
 
-// planActions follow a plan the model wrote in 计划模式 and stopped on:
-// carry it out (leaving plan mode for the mode the task had before, as the
-// mode menu does) or tell it what to change in the box. The card waits on
-// the user, so it wears the 等你 edge the approvals share.
+// planActions follow a plan the model wrote in 计划模式 and stopped on: the
+// plan itself, which is what the user confirms, in the card that waits on
+// them, with the 等你 edge and the ⌘↵ the approvals share; carry it out
+// (confirmPlan) or tell it what to change in the box.
 func (s *Shell) planActions(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	if !s.planPending(v, tk) {
 		return
 	}
 	t := c.Theme()
+	es := tk.session.Entries
+	plan := es[len(es)-1].Text
 	waitCard(c, pal, "plan-actions").Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			stateMark(c, pal, markWait)
 			ui.Text(c, "计划写好了，等你确认").FontSize(13).FontWeight(500).TextColor(t.Text).Grow(1)
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if button(c, btnPrimary, "按计划执行").Clicked() {
-				s.chooseWorkMode(v, tk, "")
-				s.send(v, tk, "按计划执行")
+		ui.Column(c).Key("plan").Padding(2, 0, 4, slotW+slotGap).Children(func() {
+			s.planBody(c, pal, v, tk, plan, -1, false)
+		})
+		ui.Row(c).Key("answers").Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
+			if s.slipButton(c, pal, planSlip{v, tk}, "按计划执行").Clicked() {
+				s.confirmPlan(v, tk)
 			}
 			if button(c, btnSecondary, "修改计划").Tooltip("在输入框里说要改哪里").Clicked() {
 				refocusInput = &tk.input
 			}
 		})
+	})
+}
+
+// planGoText is what 按计划执行 sends: the runtime's cue to carry the plan
+// out. The conversation draws it as the line 计划已确认 (planLine), never as
+// a message the user wrote.
+const planGoText = "按计划执行"
+
+// planSlip is a plan waiting on its card, as the slip ⌘↵ answers.
+type planSlip struct {
+	v  *wsView
+	tk *taskView
+}
+
+// confirmPlan carries a plan out: the task goes back to the mode it had
+// before 计划模式, as the mode menu does, and the plan's cue goes.
+func (s *Shell) confirmPlan(v *wsView, tk *taskView) {
+	s.chooseWorkMode(v, tk, "")
+	tk.planBack = permission.Labels[s.taskPermission(v, tk)]
+	s.send(v, tk, planGoText)
+}
+
+// planConfirm reports whether a user message is a plan's confirmation.
+func planConfirm(e *events.Entry) bool {
+	return e.Kind == events.User && e.WorkRound == 0 && strings.TrimSpace(e.Text) == planGoText
+}
+
+// planGoing reports whether a plan's confirmation is on its way, not yet
+// back in the transcript.
+func (s *Shell) planGoing(v *wsView, tk *taskView) bool {
+	return tk.sending == planGoText && s.sendingShown(v, tk)
+}
+
+// planBefore is the plan a confirmation answers: the last reply before it.
+func planBefore(es []*events.Entry) string {
+	for i := len(es) - 1; i >= 0; i-- {
+		if es[i].Kind == events.User {
+			break
+		}
+		if es[i].Kind == events.Assistant && !es[i].Streaming {
+			return es[i].Text
+		}
+	}
+	return ""
+}
+
+// planLine is a plan the user confirmed, where its card stood: one row of
+// the timeline that says so, the mode the task went back to, and how far
+// the work after it has come; it opens to the plan, its items ticked as the
+// steps after it finish, in their order. after is the transcript after the
+// confirmation (nil while it is on its way).
+func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, key, plan string, after []*events.Entry) {
+	t := c.Theme()
+	items := planItems(plan)
+	var run []*events.Entry
+	for _, e := range after {
+		if e.Kind == events.User {
+			break
+		}
+		run = append(run, e)
+	}
+	// Only the last confirmation names the mode the task went back to.
+	latest := !slices.ContainsFunc(after, planConfirm)
+	running := len(run) == len(after) && (tk.session.Running() || tk.starting)
+	done := 0
+	for _, e := range run {
+		if e.Kind == events.Tool && e.Done && !e.IsError && !e.Busy() {
+			done++
+		}
+	}
+	if !running && len(run) > 0 && settled(run) && run[len(run)-1].Kind == events.Assistant {
+		done = len(items)
+	}
+	done = min(done, len(items))
+	parts := []string{wordPlanOK}
+	if latest && tk.planBack != "" {
+		parts = append(parts, "已切回「"+tk.planBack+"」")
+	}
+	if n := len(items); n > 0 {
+		switch {
+		case done == n:
+			parts = append(parts, fmt.Sprintf("%d 项都完成了", n))
+		case running:
+			parts = append(parts, fmt.Sprintf("做到第 %d/%d 项", done+1, n))
+		default:
+			parts = append(parts, fmt.Sprintf("完成 %d/%d 项", done, n))
+		}
+	}
+	label := strings.Join(parts, " · ")
+	k := "plan:" + key
+	open := tk.open[k]
+	ui.Column(c).Key(k).Gap(2).Children(func() {
+		row := fadeBlock(timelineRow(c).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade))
+		if row.Hovered() {
+			row.Background(pal.hover)
+		}
+		row.Children(func() {
+			stepChevron(c, pal, open)
+			stepGutter(c, pal, gutterDone)
+			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Spacer(c)
+		})
+		if row.Clicked() {
+			tk.open[k] = !open
+		}
+		if open {
+			stepBody(c, func() { s.planBody(c, pal, v, tk, plan, done, running) })
+		}
+	})
+}
+
+// planItem matches a plan's item: a numbered line or a bullet.
+var planItem = regexp.MustCompile(`^\s*(?:\d+[.)、]|[-*+])\s+(.+)$`)
+
+// planItems are a plan's items, in order.
+func planItems(plan string) []string {
+	var out []string
+	for _, line := range strings.Split(plan, "\n") {
+		if m := planItem.FindStringSubmatch(line); m != nil {
+			out = append(out, plainInline(m[1]))
+		}
+	}
+	return out
+}
+
+// plainInline is a line of markdown without its inline marks.
+func plainInline(s string) string {
+	return strings.TrimSpace(strings.NewReplacer("**", "", "__", "", "`", "").Replace(s))
+}
+
+// planBody draws a plan: its heading, its items and the lines around them.
+// done < 0 is a plan still waiting, its items numbered; else the first done
+// items are ticked, the next one turning while running. A plan with no
+// items reads as the reply it is.
+func (s *Shell) planBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, plan string, done int, running bool) {
+	t := c.Theme()
+	if len(planItems(plan)) == 0 {
+		markdown.View(c, plan, s.replyMarkdown(pal, v, tk))
+		return
+	}
+	ui.Column(c).Gap(4).Children(func() {
+		n := 0
+		for i, line := range strings.Split(strings.TrimSpace(plan), "\n") {
+			line := strings.TrimSpace(line)
+			switch m := planItem.FindStringSubmatch(line); {
+			case line == "":
+			case strings.HasPrefix(line, "#"):
+				ui.Text(c, plainInline(strings.TrimLeft(line, "# "))).Key(i).FontSize(13.5).FontWeight(600).Selectable()
+			case m != nil:
+				at := n
+				n++
+				ui.Row(c).Key(i).Gap(8).AlignItems(ui.Start).Children(func() {
+					ui.Row(c).Size(slotW+4, 20).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						switch {
+						case done < 0:
+							ui.Text(c, fmt.Sprintf("%d.", at+1)).FontSize(12.5).FontFeatures("tnum").TextColor(pal.subtle)
+						case at < done:
+							ui.Icon(c, icCheck).Size(12, 12).TextColor(pal.done)
+						case at == done && running:
+							ui.Spinner(c).Size(11, 11).TextColor(t.TextMuted)
+						default:
+							stateMark(c, pal, markRest)
+						}
+					})
+					txt := ui.Text(c, plainInline(m[1])).FontSize(13).LineHeight(1.5).Selectable().Grow(1).MinWidth(0)
+					if done >= 0 && at < done {
+						txt.TextColor(t.TextMuted)
+					}
+				})
+			default:
+				ui.Text(c, plainInline(line)).Key(i).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+			}
+		}
 	})
 }
 

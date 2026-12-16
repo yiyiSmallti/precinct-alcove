@@ -37,6 +37,15 @@ const (
 	// wordIdle is a turn that ended having done nothing: the user asked for
 	// work and none was done, so the task is stuck, not done.
 	wordIdle = "停下了 · 没有动手"
+	// wordThinking is a turn at work between its steps, the one phrase its
+	// live row says from the moment the message is sent: starting, thinking
+	// and getting the next step ready read alike, so the row never changes
+	// its words while nothing the user can see has changed.
+	wordThinking = "正在思考"
+	// wordCut is a step the user's stop interrupted: neither failed nor done.
+	wordCut = "已中断"
+	// wordPlanOK is a plan the user confirmed, where its card stood.
+	wordPlanOK = "计划已确认"
 )
 
 // Words of a bot's own work, at the end of its row in the sidebar and over

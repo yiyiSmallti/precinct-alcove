@@ -321,8 +321,9 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer model.Close()
-	out := t.TempDir()
-	arch := t.TempDir()
+	// The delivery and archive folders sit beside the project, outside its
+	// workspace, where a person keeps them.
+	out, arch := work, work
 	jm := &journeyModel{hold: make(chan struct{}), out: out, arch: arch}
 	model.Respond, model.Preamble, model.Think, model.Fail = jm.respond, jm.preamble, jm.think, jm.fail
 	model.Pace = 200 * time.Millisecond
@@ -467,7 +468,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	shot("journey-03-sent-waiting")
 	_, bubble := jFindExact(tt, jPromptMain)
 	_, stopShown := tt.Find("停止")
-	rep.step("03 发出后等第一个 token", jErr(!bubble || !stopShown), "journey-03；用户的消息已经在对话里，下面是转圈和空步骤骨架；发出那一刻就有停止")
+	live03, okLive03 := tt.Find(wordThinking)
+	rep.step("03 发出后等第一个 token", jErr(!bubble || !stopShown || !okLive03), "journey-03；用户的消息已经在对话里，下面只有一行「正在思考」，没有骨架；标题旁是「进行中」；发出那一刻就有停止")
 	close(jm.hold)
 
 	// 04. The model thinking, mid-stream.
@@ -480,7 +482,12 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return false
 	})
 	shot("journey-04-thinking")
-	rep.step("04 模型思考中（流式）", errThinking, "journey-04；行内显示「正在想下一步」")
+	if errThinking == nil {
+		// The live row keeps its place and its words from 03.
+		live04, ok := tt.Find(wordThinking)
+		errThinking = jErr(!ok || live04.X != live03.X || live04.Y != live03.Y)
+	}
+	rep.step("04 模型思考中（流式）", errThinking, "journey-04；还是同一行「正在思考」，位置不动")
 
 	// 05. Reply text streaming mid-sentence: the step's preamble.
 	errStream := wait("回复文字在写", func() bool {
@@ -533,8 +540,13 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		rep.step("08 写工作区外的批准卡", fmt.Errorf("没看到允许：%v", tt.Texts()), "")
 	} else {
 		shot("journey-08-approval-card")
-		rep.step("08 写工作区外的批准卡", jErr(!tt.HasText("写到")),
-			"journey-08；先说原因，「写到」一行短路径，⌘↵ 在允许上；输入框指向上面的确认")
+		plumbing := false
+		for _, x := range tt.Texts() {
+			plumbing = plumbing || strings.Contains(x, "sleep 2") || strings.Contains(x, "002")
+		}
+		_, dest := tt.Find("../交付/季度数据汇总.csv")
+		rep.step("08 写工作区外的批准卡", jErr(!tt.HasText("写到") || !dest || plumbing),
+			"journey-08；标题说在工作区外，「写到 ../交付/季度数据汇总.csv」说一次去哪；命令摘要不带 sleep，完整命令收在「完整命令」里；⌘↵ 在允许上")
 	}
 
 	// 09. The same wait from the board, and the sidebar's mark.
@@ -589,10 +601,24 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		_, err := os.Stat(filepath.Join(out, "交付", "季度数据汇总.csv"))
 		return err == nil
 	}
-	rep.step("11 这一轮完成，文件写进工作区", jErr(!exists("季度总结.md") || !exported() || !tt.HasText("汇总好了")), "journey-11；最终回复 + 写了 季度总结.md + 改了 1 个文件")
-	// The choice stays where the card stood: under the words that asked,
-	// above the work that came after it and the turn's foot.
+	rep.step("11 这一轮完成，文件写进工作区", jErr(!exists("季度总结.md") || !exported() || !tt.HasText("汇总好了")), "journey-11；最终回复 + 写了 季度总结.md + 导出了工作区外的 csv")
+	// The turn's work folds under one line over its answer; the answer and
+	// the files it changed (the csv written outside with the user's leave
+	// among them) are one block under it.
+	footText := jText(tt, "共 5 步")
+	foot, okFoot := tt.Find(footText)
+	answer, okAnswer := jFind(tt, "汇总好了")
+	_, okMD := tt.Find("季度总结.md")
+	_, okCSV := tt.Find("../交付/季度数据汇总.csv")
+	folded := !tt.HasText("导出完成")
+	rep.step("11 步骤收成答案上方的一行，结果带改动的文件", jErr(!okFoot || !okAnswer || foot.Y > answer.Y || !folded || !okMD || !okCSV),
+		fmt.Sprintf("journey-11；「%s」y=%.0f 在答案 y=%.0f 上方，默认收起；改动的文件里有 季度总结.md 和 ../交付/季度数据汇总.csv", footText, foot.Y, answer.Y))
+	shot("journey-11-turn-finished")
+	// Opened, the work is back in order: the choice stays where the card
+	// stood, under the words that asked, above the work it let through.
 	// What was allowed is the export's command, kept with the answer.
+	fatal("展开这一轮的步骤", tt.Click(footText))
+	tt.Frame()
 	s.mu.Lock()
 	ds := append([]decision(nil), tkA.decided...)
 	s.mu.Unlock()
@@ -602,10 +628,30 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		choice, okChoice = jFindExact(tt, ds[0].text)
 	}
 	after, okAfter := jFind(tt, "导出完成")
-	foot, okFoot := jFind(tt, "共 5 步")
-	rep.step("11 「已允许」留在批准卡原来的位置", jErr(!okChoice || !okAfter || !okFoot || choice.Y > after.Y || choice.Y > foot.Y),
-		fmt.Sprintf("journey-11；选择 y=%.0f，之后的说明 y=%.0f，本轮小结 y=%.0f", choice.Y, after.Y, foot.Y))
-	shot("journey-11-turn-finished")
+	foot, _ = tt.Find(footText)
+	rep.step("11 展开后「已允许」留在批准卡原来的位置", jErr(!okChoice || !okAfter || choice.Y > after.Y || choice.Y < foot.Y),
+		fmt.Sprintf("journey-11；本轮一行 y=%.0f，选择 y=%.0f，之后的说明 y=%.0f；选择写的是「%s」", foot.Y, choice.Y, after.Y, func() string {
+			if len(ds) > 0 {
+				return ds[0].text
+			}
+			return ""
+		}()))
+	// The choice opens to the command it let through.
+	if okChoice {
+		fatal("展开已允许", tt.Click(ds[0].text))
+		tt.Frame()
+		cmdShown := false
+		for _, x := range tt.Texts() {
+			cmdShown = cmdShown || strings.Contains(x, "季度数据汇总.csv") && strings.Contains(x, "cat ")
+		}
+		if !cmdShown {
+			t.Logf("已允许展开后：%v", tt.Texts())
+		}
+		rep.step("11 「已允许」能展开看到命令", jErr(!cmdShown), "journey-11；点开「已允许」一行，下面是它放行的完整命令")
+		fatal("收起已允许", tt.Click(ds[0].text))
+	}
+	fatal("收起这一轮的步骤", tt.Click(footText))
+	tt.Frame()
 
 	// 12. The task's overview beside it: files changed and what the run did.
 	fatal("打开任务概览", tt.Click("显示任务概览"))
@@ -632,7 +678,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	tt.Frame()
 	fatal("追问排上队", wait("排队的追问", func() bool { return len(tkA.queued) == 1 }))
 	shot("journey-13-queued-followup")
-	rep.step("13 运行中发追问进了队列", jErr(!tt.HasText("排队")), "journey-13；输入框上一条「排队」的追问")
+	_, firstFiles := tt.Find("季度总结.md")
+	rep.step("13 运行中发追问进了队列", jErr(!tt.HasText("排队") || !firstFiles), "journey-13；输入框上一条「排队」的追问；第 1 轮的改动的文件还留在第 1 轮下面")
 
 	// 14. Stop the queued turn mid-run with the stop button.
 	fatal("追问的轮开始跑", wait("第 3 轮开始", func() bool {
@@ -640,7 +687,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	}))
 	fatal("第 3 轮的命令在跑", wait("长命令在跑", func() bool {
 		for _, e := range tkA.session.Entries {
-			if e.Kind == events.Tool && e.Busy() {
+			if e.Kind == events.Tool && e.Busy() && !e.Streaming && strings.Contains(e.Args, "sleep 300") {
 				return true
 			}
 		}
@@ -650,7 +697,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	fatal("这一轮停下", wait("已停止", func() bool { return endedShort(tkA.session) != nil }))
 	shot("journey-14-stopped")
 	_, secondFoot := jFind(tt, "共 1 步")
-	rep.step("14 停止按钮停下一轮", jErr(!tt.HasText("你停下了这一轮") || !secondFoot), "journey-14；「你停下了这一轮」和状态标记；第 2 轮也有「共 1 步」收尾")
+	rep.step("14 停止按钮停下一轮", jErr(!tt.HasText("你停下了这一轮") || !tt.HasText("中断了「逐月汇总后算平均客单价」") || !secondFoot),
+		"journey-14；「你停下了这一轮 · 中断了「逐月汇总后算平均客单价」」，被停下的那一步标「已中断」；第 2 轮也有「共 1 步」一行")
 
 	// 15. A turn that ends in a model error.
 	fatal("新任务", tt.Click("侧栏新任务"))
@@ -668,7 +716,12 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return false
 	})
 	shot("journey-15-model-error")
-	rep.step("15 一轮以模型错误结束", errFail, "journey-15；出错提示和原因")
+	if errFail == nil {
+		_, toSettings := tt.Find("去设置")
+		_, retry := tt.Find("重试")
+		errFail = jErr(!toSettings || retry || !tt.HasText("这一轮没有开始"))
+	}
+	rep.step("15 一轮以模型错误结束", errFail, "journey-15；一句原因和后果，主按钮「去设置」，次按钮「换模型」，密钥无效不给「重试」")
 
 	// 16. Plan mode from the composer: the plan waits for confirmation.
 	fatal("新任务", tt.Click("侧栏新任务"))
@@ -684,7 +737,13 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return tkC != nil && tkC != tkB && s.planPending(v, tkC)
 	})
 	shot("journey-16-plan-pending")
-	rep.step("16 计划模式：计划写好了等确认", jErr(errPlan != nil || !tt.HasText("按计划执行")), "journey-16；计划渲染 + 「计划写好了，等你确认」")
+	plans := 0
+	for _, x := range tt.Texts() {
+		if x == "核对计划" {
+			plans++
+		}
+	}
+	rep.step("16 计划模式：计划写好了等确认", jErr(errPlan != nil || !tt.HasText("按计划执行") || plans != 1), "journey-16；计划在「计划写好了，等你确认」的卡片里，只画一次；按计划执行带 ⌘↵")
 
 	// 17. After 按计划执行 the work runs.
 	fatal("按计划执行", tt.Click("按计划执行"))
@@ -697,7 +756,11 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return false
 	})
 	shot("journey-17-plan-executing")
-	rep.step("17 按计划执行后在跑", errExec, "journey-17；切回默认权限，核对命令在跑")
+	if errExec == nil {
+		_, bubble := jFindExact(tt, planGoText)
+		errExec = jErr(bubble || !tt.HasText(wordPlanOK) || !tt.HasText("已切回「工作区内放行」"))
+	}
+	rep.step("17 按计划执行后在跑", errExec, "journey-17；没有「按计划执行」的用户气泡，卡片变成一行「计划已确认 · 已切回「工作区内放行」」，核对命令在跑")
 
 	// Two more tasks so the board holds every state at once: one waits on
 	// an approval it never gets, one answered and done.
@@ -778,6 +841,17 @@ func jFind(tt *ui.Tester, prefix string) (ui.Rect, bool) {
 		}
 	}
 	return ui.Rect{}, false
+}
+
+// jText is the first text on screen that starts with prefix and is no
+// row's accessible label (which says what its click does), "" for none.
+func jText(tt *ui.Tester, prefix string) string {
+	for _, x := range tt.Texts() {
+		if strings.HasPrefix(x, prefix) && !strings.HasSuffix(x, "步骤") {
+			return x
+		}
+	}
+	return ""
 }
 
 // jFindExact is the box of the text on screen that reads exactly text, laid

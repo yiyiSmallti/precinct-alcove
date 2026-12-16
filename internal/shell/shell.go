@@ -240,6 +240,14 @@ type taskView struct {
 	// read alike still have a key each.
 	decided  []decision
 	decidedN int
+	// cut are the steps a stop of the user's cut short, by entry key
+	// (markCut); stopWhat is what was on its way when the stop came, by the
+	// turn it stopped, for a call the runtime drops as never made.
+	cut      map[string]bool
+	stopWhat map[string]string
+	// planBack names the mode the task went back to from 计划模式 when the
+	// user confirmed its plan, for the line 计划已确认 (planLine).
+	planBack string
 	// side is the right column's state: the panels open, the tab in front,
 	// and whether the column is folded; prOpen opens its pull request's checks.
 	side   sideState
