@@ -38,7 +38,9 @@ func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 		tips = append(tips, "权限："+permission.Labels[cur]+"，"+permission.Hints[cur])
 	}
-	if curMode != "" {
+	// 计划模式 names itself nowhere else (no banner above the box), so the
+	// chip keeps its word; the other modes already stand in the banner.
+	if curMode == workPlan {
 		words = append(words, curMode)
 		tips = append(tips, "模式："+curMode)
 	}

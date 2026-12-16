@@ -108,7 +108,7 @@ func latestActivity(es []*events.Entry) turnActivity {
 // drawTurnActivity is the overview's one line on progress: the rounds of a
 // 目标模式 or 循环模式 run, else the steps of the latest turn, its count
 // and the bar adding up to the same number.
-func drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *taskView) bool {
+func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *taskView) bool {
 	if drawWorkRounds(c, pal, tk) {
 		return true
 	}
@@ -118,6 +118,9 @@ func drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *taskView) bool
 	if n == 0 {
 		return false
 	}
+	// A plan waiting on the user's answer is no progress yet: the count
+	// and the track say what waits, not that the turn is complete.
+	planWait := s.planPending(v, tk)
 	start := len(es) - 1
 	for start >= 0 && es[start].Kind != events.User {
 		start--
@@ -163,6 +166,9 @@ func drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *taskView) bool
 	if a.agents > 0 {
 		summary += fmt.Sprintf(" · 含 %d 个子代理", a.agents)
 	}
+	if planWait {
+		summary = "计划等你确认"
+	}
 	overviewHeading(c, pal, "本轮执行", func() {
 		if *filter != "" && smallButton(c, btnGhost, "收起步骤").Clicked() {
 			*filter = ""
@@ -170,6 +176,12 @@ func drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *taskView) bool
 		}
 		ui.Text(c, summary).Tooltip(summary).MinWidth(0).Shrink(1).Ellipsis("…").FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
 	})
+	if planWait {
+		ui.Row(c).Height(8).Radius(radS).Clip().Children(func() {
+			ui.Box(c).Height(8).Grow(1).Background(pal.hairline)
+		})
+		return true
+	}
 	parts := []activityPart{{wordDone, a.done, pal.done}, {wordRunning, a.running, pal.running}, {wordFailed, a.failed, c.Theme().Danger}, {wordStopped, a.stopped, pal.stopped}}
 	if active || interrupted {
 		// Work already observed is not a prediction of the remaining work.
@@ -242,21 +254,15 @@ func drawWorkRounds(c *ui.Context, pal *palette, tk *taskView) bool {
 		return false
 	}
 	last := es[rounds[len(rounds)-1]]
-	title := fmt.Sprintf("%s · %d 轮", last.WorkMode, last.WorkRound)
+	// The composer head already names the mode and when the next round
+	// runs; here the rounds alone.
+	title := fmt.Sprintf("共 %d 轮", last.WorkRound)
 	limit := last.WorkRound
-	var next string
 	if r := tk.run; r != nil {
 		limit = max(limit, r.limit)
-		title = fmt.Sprintf("%s · 第 %d/%d 轮", last.WorkMode, last.WorkRound, r.limit)
-		if r.timer != nil {
-			next = "下一轮 " + r.next.Format("15:04")
-		}
+		title = fmt.Sprintf("第 %d/%d 轮", last.WorkRound, r.limit)
 	}
-	overviewHeading(c, pal, title, func() {
-		if next != "" {
-			ui.Text(c, next).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
-		}
-	})
+	overviewHeading(c, pal, title, nil)
 	ui.Row(c).Height(8).Gap(2).Radius(radS).Clip().Children(func() {
 		for i, at := range rounds {
 			result, ink := roundResult(c, pal, es[at+1:])

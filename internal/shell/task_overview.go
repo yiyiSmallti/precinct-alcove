@@ -158,7 +158,7 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 					dir = tk.term.dir
 				}
 				rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0) }
-				if drawTurnActivity(c, pal, v, tk) {
+				if s.drawTurnActivity(c, pal, v, tk) {
 					rule()
 				}
 				if files := taskOutputs(tk, dir); len(files) > 0 || len(ch.files) > 0 || tk.term != nil {

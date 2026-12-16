@@ -40,7 +40,7 @@ type palette struct {
 	done     ui.Color // a finished task
 	waitEdge ui.Color // the 藤黄 edge of what waits on the user: lit enough to read as amber in the dark
 	waitFill ui.Color // the 藤黄 ground under it
-	stopped  ui.Color // a task stopped before it was done: 藕灰, not the grey of one not started
+	stopped  ui.Color // a task stopped before it was done: a neutral grey, no hue
 	shadow   ui.Color // under a card that rests on the sheet
 	lift     ui.Color // under a menu, a popover or a toast over the page
 	avatar   ui.Color // a workspace's tile
@@ -106,9 +106,9 @@ type neutrals struct {
 
 var (
 	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
-		"#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039", "#6E5F8A"}
+		"#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039", "#66707A"}
 	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#2E373E", "#3E4951", "#E3E9EC", "#A6B1B8", "#7D8991",
-		"#5CC08E", "#E4AF4C", "#F27C63", "#1B2227", "#D5DEE2", "#ADA0C8"}
+		"#5CC08E", "#F0A242", "#F27C63", "#1B2227", "#D5DEE2", "#98A2AA"}
 )
 
 // defaultInstitution is 石青, the series' own color.

@@ -96,13 +96,13 @@ func TestTurnTimeline(t *testing.T) {
 	first := timelineY(t, tt, "先看看这两个文件怎么同步的。")
 	reads := timelineY(t, tt, "读了 3 个文件")
 	second := timelineY(t, tt, "两处泄漏都在无头窗口里。")
-	runs := timelineY(t, tt, "运行了 2 条命令 · 1 条失败")
+	runs := timelineY(t, tt, "运行了 2 条命令")
 	third := timelineY(t, tt, "现在修第 1 个问题：给每个盒子自己的编辑器。")
 	if !(first < reads && reads < second && second < runs && runs < third) {
 		t.Fatalf("the turn is not in the order it happened: %v, %v, %v, %v, %v; texts: %v",
 			first, reads, second, runs, third, tt.Texts())
 	}
-	if !strings.Contains(fmt.Sprint(tt.Texts()), "1 条失败") {
+	if !strings.Contains(fmt.Sprint(tt.Texts()), "这条命令失败了") {
 		t.Fatalf("the failed call is not marked in its group; texts: %v", tt.Texts())
 	}
 
