@@ -204,7 +204,8 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// what it may do go to their marks, and the model's name takes the room
 	// that leaves.
 	if sp.compact && cardW < 480 {
-		fit = composerFit{modelName: min(140, max(48, cardW-250)), chevron: true}
+		// Under 340 the chips' ⌄ go too: the marks still open their menus.
+		fit = composerFit{modelName: min(140, max(48, cardW-250)), chevron: cardW >= 340}
 	}
 	stack := sp.lead != nil && sp.trail != nil && !sp.compact && cardW < 540 && sp.stop != nil
 	if stack {
