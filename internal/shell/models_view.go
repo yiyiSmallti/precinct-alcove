@@ -88,7 +88,7 @@ func (s *Shell) modelAdvancedSettings(c *ui.Context, pal *palette) {
 		summary = "自动压缩已关闭"
 	}
 	if s.settings.ToolModel.Model != "" {
-		summary = "工具模型：" + s.settings.ToolModel.Model + " · " + summary
+		summary = "工具模型：" + s.modelTitle(s.settings.ToolModel.Model) + " · " + summary
 	}
 	s.collapsibleGroup(c, pal, "model:advanced", "高级设置", summary, false, func() {
 		if len(s.creds) > 0 {
@@ -137,7 +137,7 @@ func (s *Shell) toolChoices(def *credentials.Credential) []toolChoice {
 			models = []string{credentials.ModelOf(cr)}
 		}
 		for _, m := range models {
-			out = append(out, toolChoice{label: cr.Label + " · " + m, tm: app.ToolModel{Credential: cr.ID, Model: m}})
+			out = append(out, toolChoice{label: cr.Label + " · " + s.modelTitle(m), tm: app.ToolModel{Credential: cr.ID, Model: m}})
 		}
 	}
 	// Credentials may share a name: the picker matches a choice by its
@@ -297,9 +297,9 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			// button that looks as if it could still be pressed.
 			row := ui.Row(c).Key("use:"+model).Padding(8, 16).Gap(8).AlignItems(ui.Center).Transition(fade)
 			if current {
-				row.Label("正在使用 " + model).Tooltip("新任务用这个模型")
+				row.Label("正在使用 " + m.Title()).Tooltip("新任务用这个模型")
 			} else {
-				row.Cursor(ui.CursorPointer).Focusable().Label("使用 " + model).Tooltip("点击改用这个模型")
+				row.Cursor(ui.CursorPointer).Focusable().Label("使用 " + m.Title()).Tooltip("点击改用这个模型")
 				if row.Hovered() || row.FocusVisible() {
 					row.Background(pal.hover)
 				}
@@ -312,8 +312,8 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 					}
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…")
-					meta := tokens(m.Context)
+					ui.Text(c, m.Title()).FontSize(13).SingleLine().Ellipsis("…")
+					meta := "上下文 " + tokens(m.Context)
 					if len(m.Efforts) > 0 {
 						var names []string
 						for _, e := range m.Efforts {
@@ -862,6 +862,17 @@ func (s *Shell) compactionRows(c *ui.Context, pal *palette) {
 	})
 }
 
+// modelTitle is how the window names a model: the catalog's friendly name,
+// or the id itself for one no provider file names.
+func (s *Shell) modelTitle(model string) string {
+	if s.App != nil {
+		if n := s.App.Catalog.NameOf(model); n != "" {
+			return n
+		}
+	}
+	return model
+}
+
 // menuChip is a small menu button showing text.
 func menuChip(c *ui.Context, pal *palette, text, label string) ui.Element {
 	t := c.Theme()
@@ -1179,7 +1190,7 @@ func (s *Shell) runEffort(credID string, m catalog.Model) string {
 // panel. The name ellipsizes to fit.modelName, and under 380 the chip is its
 // mark alone.
 func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model, fit composerFit) ui.Element {
-	chip := composerChip(c, pal, "run", "模型与思考强度", s.runMenu).Tooltip("用什么跑：" + m.ID + " · " + effortName(s.runEffort(cr.ID, m)))
+	chip := composerChip(c, pal, "run", "模型与思考强度", s.runMenu).Tooltip("用什么跑：" + m.Title() + " · " + effortName(s.runEffort(cr.ID, m)))
 	chip.Shrink(1)
 	chip.Children(func() {
 		s.modelChipBody(c, pal, cr, m, fit, false)
@@ -1201,9 +1212,12 @@ func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Creden
 	if mark {
 		ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 	} else {
-		// The name the model was chosen by, which is what the settings page
-		// lists it under; the catalog's bare id only when there is none.
-		name := credentials.ModelOf(cr)
+		// The model's friendly name, as the settings page lists it; the id
+		// it was chosen by only when the catalog names it none.
+		name := m.Name
+		if name == "" {
+			name = credentials.ModelOf(cr)
+		}
 		if name == "" {
 			name = m.ID
 		}
@@ -1271,15 +1285,15 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 			}
 		}
 		as.Model = model
-		_, size := s.runModel(as)
-		return listRow(c, pal, "m:"+id+"/"+model, model, false, func() {
+		mi, size := s.runModel(as)
+		return listRow(c, pal, "m:"+id+"/"+model, mi.Title(), false, func() {
 			ui.Box(c).Size(14, 14).Shrink(0).Children(func() {
 				if on {
 					ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
 				}
 			})
-			ui.Text(c, model).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			ui.Text(c, tokens(size)).FontSize(11).TextColor(pal.subtle).Shrink(0)
+			ui.Text(c, mi.Title()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, "上下文 "+tokens(size)).FontSize(11).TextColor(pal.subtle).Shrink(0)
 		})
 	}
 
@@ -1292,7 +1306,7 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 				}
 			})
 			ui.Text(c, "跟随默认").FontSize(13).Grow(1).MinWidth(0)
-			ui.Text(c, m.defModel).FontSize(11.5).TextColor(pal.subtle).Shrink(0).SingleLine().Ellipsis("…")
+			ui.Text(c, s.modelTitle(m.defModel)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).SingleLine().Ellipsis("…")
 		}) && !m.follow && m.follow_ != nil {
 			m.follow_()
 		}
@@ -1352,7 +1366,7 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 			}
 			// The size itself is a menu of the sizes the model takes.
 			sizes, cur := app.ContextSizes(m.cur, m.model)
-			menuChip(c, pal, tokens(m.limit), "上下文大小").PopoverMenuButton(func(mn *ui.Menu) {
+			menuChip(c, pal, "上限 "+tokens(m.limit), "上下文上限").PopoverMenuButton(func(mn *ui.Menu) {
 				for _, n := range sizes {
 					if mn.Item(sizeName(m.model, n)).Radio(n == cur).Chosen() && n != cur {
 						s.setContext(m.cur.ID, m.model.ID, n)
@@ -1636,8 +1650,8 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	choice := s.settings.OrganizationModel(id)
 	automatic := choice.Credential == "" && (choice.Model == "" || choice.Model == "auto")
 	resolved := s.orgResolvedModel(v, tk, choice)
-	name := resolved
-	if name == "" {
+	name := s.modelTitle(resolved)
+	if resolved == "" {
 		name = "自动"
 	}
 	var tip string
@@ -1671,7 +1685,11 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			catalog := s.orgCatalogFor(id, false)
 			models := catalog.models
 			for _, model := range append([]string{"auto"}, models...) {
-				if menu.Item(model).Radio(choice.Credential == "" && choice.Model == model).Chosen() {
+				label := s.modelTitle(model)
+				if model == "auto" {
+					label = "自动"
+				}
+				if menu.Item(label).Radio(choice.Credential == "" && choice.Model == model).Chosen() {
 					save(app.OrganizationModel{Model: model, Effort: s.settings.EffortFor("", model)})
 				}
 			}
@@ -1696,7 +1714,7 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 					models = []string{credentials.ModelOf(cr)}
 				}
 				for _, model := range models {
-					if model != "" && menu.Item(name+" · "+model).Radio(choice.Credential == cr.ID && choice.Model == model).Chosen() {
+					if model != "" && menu.Item(name+" · "+s.modelTitle(model)).Radio(choice.Credential == cr.ID && choice.Model == model).Chosen() {
 						save(app.OrganizationModel{Credential: cr.ID, Model: model, Effort: s.runEffort(cr.ID, s.App.ModelInfo(cr, model))})
 					}
 				}

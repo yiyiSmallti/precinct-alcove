@@ -546,14 +546,14 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 	t := c.Theme()
 	_, picked, cur, curModel := s.botModel(ct, ch)
 	row := ui.Row(c).Key("rail:model").Padding(2, 0).Gap(8).AlignItems(ui.Start).Cursor(ui.CursorPointer).
-		Focusable().Label("模型：" + curModel).Radius(radM)
+		Focusable().Label("模型：" + s.modelTitle(curModel)).Radius(radM)
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
 		ui.Text(c, "模型").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, curModel).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			ui.Text(c, s.modelTitle(curModel)).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if !picked {
 				ui.Text(c, "默认").FontSize(10.5).TextColor(pal.subtle).Padding(2, 4).Radius(radS).Background(pal.hover).Shrink(0)
 			}

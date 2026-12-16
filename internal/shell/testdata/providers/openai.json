@@ -1,0 +1,5 @@
+{"openai": {
+	"gpt-6.1-sol": {"id": "gpt-6.1-sol", "name": "GPT-6.1 Sol", "type": "chat", "reasoning": true, "contextWindow": 1050000, "thinkingLevelMap": {"off": null, "minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+	"gpt-5.5": {"id": "gpt-5.5", "name": "GPT-5.5", "type": "chat", "reasoning": true, "contextWindow": 400000, "thinkingLevelMap": {"off": null, "low": "low", "medium": "medium", "high": "high"}},
+	"gpt-5.4-mini": {"id": "gpt-5.4-mini", "name": "GPT-5.4 Mini", "type": "chat", "reasoning": false, "contextWindow": 262144}
+}}

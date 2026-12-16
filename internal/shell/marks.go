@@ -8,7 +8,7 @@ import (
 // shape of its own as well as a color, so that it reads without color
 // too. Running turns. Waiting on the user is a 藤黄 diamond. Done and
 // failed are rounds with a tick or a cross in them. A stopped task is a solid
-// round of 藕灰 with a bar cut out of it; one queued or not yet started is an
+// round of a plain grey with a bar cut out of it; one queued or not yet started is an
 // empty ring of 枯墨: two rests, told apart by shape and by color, in a list
 // and in a chart alike. No mark is a square, which would read as a box to
 // tick or as the stop button.

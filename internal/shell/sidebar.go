@@ -324,13 +324,13 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	// The user's own projects first, then the organization's in a group of
 	// their own: opening a project of the organization does not take the
 	// local ones off the sidebar.
-	var org []string
+	var org []workspace.Workspace
 	for _, w := range s.projects() {
 		if !s.scope.includes(w) {
 			continue
 		}
 		if w.OwnerName() != workspace.Personal {
-			org = append(org, w.ID)
+			org = append(org, w)
 			continue
 		}
 		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
@@ -343,10 +343,8 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 			ui.Text(c, "组织项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 		})
 	}
-	for _, id := range org {
-		if v := s.view(id); v != nil {
-			s.wsGroup(c, pal, v.ws.ID, v.ws.Name, s.wsIcon(v.ws))
-		}
+	for _, w := range org {
+		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
 	}
 }
 

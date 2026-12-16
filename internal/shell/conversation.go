@@ -183,6 +183,13 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
 					s.entries(c, pal, v, tk, ch)
+					if s.envBlocks(tk) {
+						// The executor is what stops this task, and it says so once,
+						// right under the last step: what happened, why, and the one
+						// button that answers it. A turn that also failed is folded
+						// in here instead of a second error above it.
+						s.legacyTaskNotice(c, pal, v, lastFailure(sess))
+					}
 					// Only a turn that completed is summed up as done; one that
 					// failed or was stopped ends on its notice.
 					if !running && sess.AgentsRunning() == 0 && tk.err == "" && short == nil && len(as)+len(qs) == 0 {
@@ -204,11 +211,6 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 				if s.envBlocks(tk) {
-					// The executor is what stops this task, and it says so once:
-					// what happened, why, and the one button that answers it. A
-					// turn that also failed is folded in here instead of a
-					// second error above it.
-					s.legacyTaskNotice(c, pal, v, lastFailure(sess))
 					// The composer knows this task's executor is gone: it is
 					// disabled, and its placeholder says what it waits for.
 					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID,
@@ -641,7 +643,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		}
 		i = j
 	}
-	s.planActions(c, v, tk)
+	s.planActions(c, pal, v, tk)
 	// Nothing came back yet (a worktree is being made, the runtime is
 	// starting, the first token is on its way): the line still says so.
 	if (len(es) == 0 || es[len(es)-1].Kind == events.User) && tk.liveHere() &&
@@ -865,7 +867,9 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		parts = append(parts, fmt.Sprintf("%d 个已停止", stopped))
 	}
 	failWords := ""
-	if !live && failed > 0 {
+	// An open group shows its failed steps, each already saying 失败 once:
+	// the count belongs to the folded line alone.
+	if !live && failed > 0 && !open {
 		failWords = fmt.Sprintf("%d 条失败", failed)
 	}
 	label := strings.Join(parts, " · ")
@@ -1029,7 +1033,7 @@ func (s *Shell) turnFoot(c *ui.Context, pal *palette, v *wsView, tk *taskView, b
 	}
 	tip := act
 	if answered != "" {
-		tip += " · 由 " + answered + " 回答"
+		tip += " · 由 " + s.modelTitle(answered) + " 回答"
 	}
 	k := "foot:" + turn
 	row := ui.Row(c).Key(k).Height(24).Gap(8).Padding(0, 4).Radius(6).AlignItems(ui.Center).Label(strings.TrimSpace(label + " " + act)).Tooltip(tip).Transition(fade)
@@ -1099,13 +1103,13 @@ func sameModel(a, b string) bool {
 func (s *Shell) turnModelMark(c *ui.Context, pal *palette, v *wsView, answered string) {
 	t := c.Theme()
 	asked := s.askedModel(v)
-	word := answered
+	word := s.modelTitle(answered)
 	if asked != "" && !sameModel(answered, asked) {
-		word = "实际 " + answered + "（选的 " + asked + "）"
+		word = "实际 " + s.modelTitle(answered) + "（选的 " + s.modelTitle(asked) + "）"
 	}
 	e := ui.Text(c, word).FontSize(11.5).TextColor(pal.subtle).Shrink(0).SingleLine()
 	if asked != "" && !sameModel(answered, asked) {
-		e.TextColor(t.Danger).Tooltip("这一轮是 " + answered + " 答的，不是芯片选的 " + asked)
+		e.TextColor(t.Danger).Tooltip("这一轮是 " + s.modelTitle(answered) + " 答的，不是芯片选的 " + s.modelTitle(asked))
 	}
 }
 
@@ -1259,8 +1263,9 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		if at, ok := tk.stepAt[e.Key]; ok && e.Busy() {
 			ui.Text(c, clockWords(max(0, s.nowT().Sub(at)))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 		}
-		// A failed step says so in a word, not only in its icon's color.
-		if e.IsError {
+		// A failed step says so in a word, not only in its icon's color —
+		// once: an open command's block already reads 命令失败（代码 N）.
+		if e.IsError && !(open && failedCommand(e)) {
 			markTag(c, pal, t.Danger, "失败")
 		}
 		// What the step touched, after its words: the file's type, and the
@@ -1423,18 +1428,38 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	asking := waitingOnUser(v, tk)
-	ui.Row(c).Key("live").Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-		if asking {
-			stateMark(c, pal, markWait)
-		} else {
-			ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
-		}
-		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	ui.Column(c).Key("live").Gap(2).Children(func() {
+		ui.Row(c).Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+			if asking {
+				stateMark(c, pal, markWait)
+			} else {
+				ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
+			}
+			ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(13).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			if !asking {
+				ui.Text(c, "·").FontSize(13).TextColor(pal.subtle).Shrink(0)
+				s.turnClock(c, pal, tk)
+			}
+			ui.Spacer(c)
+		})
 		if !asking {
-			ui.Text(c, "·").FontSize(13).TextColor(pal.subtle).Shrink(0)
-			s.turnClock(c, pal, tk)
+			liveSkeleton(c, pal)
 		}
-		ui.Spacer(c)
+	})
+}
+
+// liveSkeleton stands in for a turn's first steps while none has started:
+// two lines in the shape a step's row takes, so a turn at work is more
+// than one grey line on an empty page.
+func liveSkeleton(c *ui.Context, pal *palette) {
+	ui.Column(c).Key("live-skel").Gap(2).Children(func() {
+		for i, w := range []float32{56, 38} {
+			ui.Row(c).Key(i).Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(10, 10).Radius(radS).Background(pal.hairline).Shrink(0)
+				ui.Box(c).WidthPercent(w).Height(10).Radius(radS).Background(pal.code)
+				ui.Spacer(c)
+			})
+		}
 	})
 }
 
@@ -1504,19 +1529,18 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		return
 	}
 	if stoppedByUser(e) {
-		// A turn the user stopped is one line, not a card: why it stopped,
-		// and 继续 beside it while the task stands there at rest.
+		// A turn the user stopped is a quiet bar, not a card: why it
+		// stopped, and the way on as the bar's one button. The task rests
+		// here and can go on, so 继续 is the primary action.
 		line := head
 		if why != "" {
 			line += " · " + why
 		}
-		ui.Row(c).Key("stop:"+e.Key).Height(26).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icStop).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable().Shrink(1).MinWidth(0)
-			// The way on sits beside what it continues, as a button: a word
-			// at the far edge of the line reads as nothing to press.
+		ui.Row(c).Key("stop:"+e.Key).Padding(8, 12).Gap(8).Radius(radL).Background(pal.code).AlignItems(ui.Center).Children(func() {
+			stateMark(c, pal, markStop)
+			ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(e.Text).Selectable().Grow(1).MinWidth(0)
 			if resume != nil {
-				if smallButton(c, btnSecondary, "继续").Key("stop:" + e.Key + ":go").Clicked() {
+				if button(c, btnPrimary, "继续").Key("stop:" + e.Key + ":go").Shrink(0).Clicked() {
 					resume()
 				}
 			}
@@ -1774,6 +1798,21 @@ func taskDir(v *wsView, tk *taskView) string {
 		return tk.meta.Worktree.Dir()
 	}
 	return v.ws.Dir
+}
+
+// failedCommand reports that a failed step's open detail already says the
+// failure: its command block's head reads 命令失败（代码 N）.
+func failedCommand(e *events.Entry) bool {
+	if !e.IsError || toolVerb(e.ToolName) != "运行命令" {
+		return false
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(e.Args), &args) != nil {
+		return false
+	}
+	cmd, _ := args["command"].(string)
+	alt, _ := args["cmd"].(string)
+	return cmd != "" || alt != ""
 }
 
 // stepNamesFile reports that the step's own row already names the file, so

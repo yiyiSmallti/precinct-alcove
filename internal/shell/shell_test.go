@@ -530,7 +530,7 @@ func TestRunPanelContextSize(t *testing.T) {
 	s.mu.Unlock()
 	openWorkspace(s, "rt1")
 	tt.Frame()
-	for _, step := range []string{"模型与思考强度", "上下文大小", "128K"} {
+	for _, step := range []string{"模型与思考强度", "上下文上限", "128K"} {
 		if err := tt.Click(step); err != nil {
 			t.Fatalf("click %s: %v", step, err)
 		}
