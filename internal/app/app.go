@@ -1878,6 +1878,9 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		// A bot's brain runs on the model its owner picked for it.
 		rc.botModel = a.botModelForDir(cwd)
 	}
+	// Each bot's memory is its own: its brain keeps out of the others'
+	// folders, whatever the plugin passed.
+	env = append(env, a.botDenyEnv(cwd)...)
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {
 		return handle, err
