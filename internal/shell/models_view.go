@@ -1126,7 +1126,7 @@ func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 	}
 	switch {
 	case kind == "dsh", alrt.NormalizeKind(kind) == alrt.KindIndex:
-		avatar(c, s.indexFace(), size)
+		s.indexPicture(c, size)
 	default:
 		agentMark(c, kind, size)
 	}

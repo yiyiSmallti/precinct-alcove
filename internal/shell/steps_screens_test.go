@@ -11,6 +11,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -164,6 +167,89 @@ func TestStepScreens(t *testing.T) {
 		v.current = "chat-steps"
 		s.mu.Unlock()
 		shot("index-wait")
+
+		// The bots' faces in each mood, on Loom's page (its face in the
+		// sidebar, its head and its intro): at rest it blinks, at work it
+		// reads across, waiting on the user it hops, failed it frowns and
+		// offline it sleeps, both still. Each comes of Loom's real state,
+		// its card on the board and its status; the faces' clock is pinned
+		// at each frame's moment, from just before the face moves.
+		home := s.App.Identity.ID
+		s.mu.Lock()
+		back := s.page
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "maker" {
+				s.page = botPage(ct.Home, ct.ID)
+			}
+		}
+		s.mu.Unlock()
+		loom := func() app.Contact {
+			for _, ct := range s.bots.contacts {
+				if ct.ID == "maker" {
+					return ct
+				}
+			}
+			t.Fatal("no Loom")
+			return app.Contact{}
+		}
+		seed := faceSeed("maker")
+		faceFrames := func(name string, m faceMood, n int, dt float64) {
+			until(t, tt, s, func() bool { return !s.bots.loading && s.botMood(loom()) == m })
+			t0 := 0.0
+			for ; t0 < 30; t0 += .01 {
+				if _, hold, _ := facePose(m, seed, t0, false); hold == 0 {
+					break
+				}
+			}
+			for i := 0; i < n; i++ {
+				s.mu.Lock()
+				s.faces = faceUI{clock: faceClock{pinned: true, t: t0 + float64(i-1)*dt}}
+				s.mu.Unlock()
+				tt.Move(-10, -10)
+				tt.Frame()
+				f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s-f%d-%s.png", name, i, suffix)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				png.Encode(f, tt.Image())
+				f.Close()
+			}
+		}
+		card := func(state string) {
+			if _, err := s.App.Board.Put(board.Card{ID: "faces-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: state}); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			s.loadContacts()
+			s.mu.Unlock()
+		}
+		faceFrames("faces-idle", faceIdle, 8, .03)
+		card(board.Running)
+		faceFrames("faces-working", faceWork, 8, .05)
+		card(board.Waiting)
+		faceFrames("faces-waiting", faceWait, 8, .1)
+		card(board.Failed)
+		faceFrames("faces-error", faceFail, 2, 1)
+		until(t, tt, s, func() bool { return !s.bots.loading })
+		s.mu.Lock()
+		for i := range s.bots.contacts {
+			if s.bots.contacts[i].ID == "maker" {
+				s.bots.contacts[i].Status = "offline"
+			}
+		}
+		s.mu.Unlock()
+		faceFrames("faces-offline", faceAsleep, 2, 1)
+		s.mu.Lock()
+		s.faces = faceUI{still: true}
+		s.page = back
+		s.mu.Unlock()
+		if err := s.App.Board.Delete("faces-1"); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		s.loadContacts()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { return !s.bots.loading })
 		// Reduced motion: the same, still.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		s.mu.Lock()

@@ -588,7 +588,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		avatar(c, s.indexFace(), 24)
+		s.indexPicture(c, 24)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.agentName()).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)

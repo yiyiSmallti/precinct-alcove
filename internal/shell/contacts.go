@@ -225,11 +225,11 @@ func (s *Shell) openBot(ct app.Contact) {
 func (s *Shell) botFace(c *ui.Context, ct app.Contact, size float32) {
 	id, isAgent := localAgentID(ct)
 	if !isAgent || size < agentBadgeMin {
-		avatar(c, s.botAvatar(ct), size)
+		s.botPicture(c, ct, size)
 		return
 	}
 	ui.Box(c).Size(size, size).Shrink(0).Children(func() {
-		avatar(c, s.botAvatar(ct), size)
+		s.botPicture(c, ct, size)
 		// design-value: 角标: 头像边长的四成五, 认得出程序的标又不盖住石头的脸
 		badge := size * 0.45
 		ui.Box(c).Absolute().Right(-2).Bottom(-2).Children(func() {

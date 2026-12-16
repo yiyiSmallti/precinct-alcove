@@ -343,7 +343,7 @@ func (s *Shell) automationFilters(c *ui.Context, pal *palette) {
 			b := chipButton(c, pal, "af:"+w.id, "筛选 "+w.name, on)
 			b.Children(func() {
 				if ct, ok := s.automationContact(w.id); ok {
-					avatar(c, s.botAvatar(ct), 14)
+					s.botPicture(c, ct, 14)
 				}
 				ui.Text(c, w.name).FontSize(12).TextColor(inkOr(t, !on))
 			})
@@ -393,7 +393,7 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 			})
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				if ct, ok := s.automationContact(at.Bot); ok {
-					avatar(c, s.botAvatar(ct), 12)
+					s.botPicture(c, ct, 12)
 				}
 				ui.Text(c, at.BotName).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				if at.WorkspaceName != "" {
@@ -417,7 +417,7 @@ func (s *Shell) automationFailedRow(c *ui.Context, pal *palette, at app.Automati
 	ui.Row(c).Key("auto-fail:"+at.ID).Padding(8, 12).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, boolInt(last), 0).BorderColor(pal.hairline).Children(func() {
 		if ct, ok := s.automationContact(at.Bot); ok {
-			avatar(c, s.botAvatar(ct), 22)
+			s.botPicture(c, ct, 22)
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -501,7 +501,7 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 						on := f.bot == ct.ID
 						b := chipButton(c, pal, "ab:"+ct.ID, "交给 "+ct.Name, on)
 						b.Children(func() {
-							avatar(c, s.botAvatar(ct), 14)
+							s.botPicture(c, ct, 14)
 							ui.Text(c, ct.Name).FontSize(12).TextColor(inkOr(t, !on))
 						})
 						if b.Clicked() {
