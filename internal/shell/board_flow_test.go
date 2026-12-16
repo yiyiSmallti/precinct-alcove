@@ -147,7 +147,13 @@ func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	if rect, ok := tt.Find("搜索编号或标题"); !ok || rect.X+rect.W > 860 {
 		t.Fatalf("search out of bounds: %v", rect)
 	}
-	boardClick(t, tt, "更多操作")
+	// The row carries no hover buttons: its menu is the title's. The row
+	// is named 任务：<title> so it stays apart from the sidebar's bare
+	// title of the same task.
+	if err := tt.RightClick("任务：把会议纪要整理成待办清单"); err != nil {
+		t.Fatalf("right-click the row: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	boardClick(t, tt, "重命名")
 	if rect, ok := tt.Find("重命名任务"); !ok || rect.X < sideW+railW {
 		t.Fatalf("editor is not in the board: %v", rect)
@@ -156,7 +162,10 @@ func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	boardClick(t, tt, "收起侧栏")
-	boardClick(t, tt, "更多操作")
+	if err := tt.RightClick("任务：把会议纪要整理成待办清单"); err != nil {
+		t.Fatalf("right-click the row again: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	boardClick(t, tt, "重命名")
 	tt.Type("会议待办")
 	tt.Key(0, ui.KeyEnter)

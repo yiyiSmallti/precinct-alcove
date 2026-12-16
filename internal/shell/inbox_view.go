@@ -639,19 +639,30 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-		ui.Row(c).Height(44).Shrink(0).Padding(0, 12, 0, 20).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			// The thing's own name leads the pane; the card under it says
-			// what it wants without naming it a second time.
-			ui.Text(c, e.title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(0)
-			ui.Text(c, e.task).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if e.labels != "" {
-				ui.Text(c, e.labels).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
-			}
-			ui.Spacer(c)
-			if e.open != nil {
-				if smallButton(c, btnSecondary, "打开任务").Clicked() {
-					e.open()
+		ui.Column(c).Height(44).Shrink(0).Padding(0, 12, 0, 20).Justify(ui.Center).Gap(2).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				// The thing's own name leads the pane; the card under it says
+				// what it wants without naming it a second time.
+				ui.Text(c, e.title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				ui.Spacer(c)
+				if e.open != nil {
+					if smallButton(c, btnSecondary, "打开任务").Clicked() {
+						e.open()
+					}
 				}
+			})
+			// Where it comes from and what carries it get a line of their
+			// own, so a narrow pane ellipsizes one quiet line rather than
+			// cutting the title.
+			if e.task != "" || e.labels != "" {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					if e.task != "" {
+						ui.Text(c, e.task).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
+					if e.labels != "" {
+						ui.Text(c, e.labels).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
+					}
+				})
 			}
 		})
 		ui.Scroll(c).Grow(1).Children(func() {

@@ -612,29 +612,16 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	})
 }
 
-// newSessionMenu is the 「新终端 ▸」 submenu of a workspace (ADR 0014
-// 「入口」): Claude Code, Codex or a terminal, each in its own worktree
-// where the workspace can grow one. The menu is named for where the work
+// The 新建 chevron's popover lists the terminal sessions itself (看板's
+// newEntryMenu): Claude Code, Codex or a terminal, each in its own worktree
+// where the workspace can grow one. The section is named for where the work
 // opens, a terminal: a unit of work is a 任务, and 会话 is only the CLI's
 // own session, which each item names.
 //
 // Each item ends in 会话: a bot of the same name can sit in 交给 above it,
 // and two rows reading "Claude Code" leave the user guessing which one
 // starts a session.
-func (s *Shell) newSessionMenu(m *ui.Menu, v *wsView) {
-	m.Submenu("新终端", func(sm *ui.Menu) {
-		programs := []string{}
-		for _, a := range s.sessionAgents() {
-			programs = append(programs, a.ID)
-		}
-		for _, p := range append(programs, termsess.Shell) {
-			if sm.Item(sessionItem(p)).Chosen() {
-				s.newTerminal(v, p, s.newTaskWorktree(v), "")
-			}
-		}
-	})
-}
-
+//
 // sessionItem is a program's name in 新终端: "Claude Code 会话", "终端会话".
 func sessionItem(program string) string {
 	if program == termsess.Shell {
