@@ -39,7 +39,7 @@ const (
 // word is the kind's tag.
 func (k inboxKind) word() string {
 	switch k {
-	case kindApproval:
+	case kindApproval, kindAsk:
 		return "审批"
 	case kindQuestion:
 		return "提问"
@@ -55,7 +55,7 @@ func (k inboxKind) word() string {
 // uses: 审批, 提问, 通知, 失败.
 func (k inboxKind) group() string {
 	switch k {
-	case kindApproval, kindPlan:
+	case kindApproval, kindAsk, kindPlan:
 		return "approval"
 	case kindQuestion:
 		return "question"
@@ -68,7 +68,7 @@ func (k inboxKind) group() string {
 // tone is the kind's color.
 func (k inboxKind) tone(c *ui.Context, pal *palette) ui.Color {
 	switch k {
-	case kindApproval, kindPlan:
+	case kindApproval, kindAsk, kindPlan:
 		return pal.waiting
 	case kindQuestion:
 		return c.Theme().Accent
@@ -445,7 +445,7 @@ func (s *Shell) askEntry(ask *taskAsk, i int) inboxEntry {
 		sum:   oneLine(ask.req.Detail),
 		at:    ask.at,
 		body: func(c *ui.Context, pal *palette) {
-			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID))
+			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.plugin, ask.req.ID), false)
 		},
 	}
 }
@@ -716,11 +716,16 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 			})
 			// Where it comes from and what carries it get a line of their
 			// own, so a narrow pane ellipsizes one quiet line rather than
-			// cutting the title.
-			if e.task != "" || e.labels != "" {
+			// cutting the title. A plugin's own request comes from the
+			// plugin the line under it names already.
+			where := e.task
+			if where == e.who {
+				where = ""
+			}
+			if where != "" || e.labels != "" {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					if e.task != "" {
-						ui.Text(c, e.task).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					if where != "" {
+						ui.Text(c, where).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					}
 					if e.labels != "" {
 						ui.Text(c, e.labels).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)

@@ -102,9 +102,9 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *f
 	case legacyUnavailable:
 		// The title says plainly what the task misses, in its own words;
 		// the note names the component, so the button stays one verb.
-		sp.Title = "这个任务用的旧组件缺失"
+		sp.Title = "这个任务需要重新安装才能继续"
 		if s.legacyDSHGone() == "已停止" {
-			sp.Title = "这个任务用的旧组件已停止"
+			sp.Title = "这个任务用的" + name + " 已停止"
 		}
 		sp.Note = legacyDSHGoneNote
 		if last != nil {

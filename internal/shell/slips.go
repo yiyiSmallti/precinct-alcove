@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -508,32 +507,22 @@ func submitAnswers(q *question) {
 // slip is the paper of a slip, the one large card in the window that
 // waits on the user: paper lifted off the sheet, edged in metal. Its mark
 // carries the slip's color; its edge is lit at the top left, in shade at
-// the bottom right, and a streak of light goes round it once in 8 seconds
-// (still when the system asks for less motion).
+// the bottom right. Nothing moves round it: a light that ran along the edge
+// read as a stray line of color at the card's top and bottom.
 func slip(c *ui.Context, pal *palette, key any) ui.Element {
-	still := c.Preferences().ReduceMotion
 	return ui.Column(c).Key(key).Gap(8).Padding(12, 16).Radius(slipR).Background(pal.content).
 		Shadow(0, 14, 36, -14, pal.shadow.Alpha(3)).Shadow(0, 1, 2, 0, pal.shadow).
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 8}}).
-		Draw(func(p *ui.Painter, r ui.Rect) { metalEdge(p, pal, r, still) })
+		Draw(func(p *ui.Painter, r ui.Rect) { metalEdge(p, pal, r) })
 }
 
 // slipR is a slip's radius.
 const slipR = 14
 
-// sweepTurn is how long the streak of light takes to go round a slip.
-const sweepTurn = 8 * time.Second
-
-// metalEdge paints a 1 DIP metal edge round r: the bevel, the streak of
-// light and, half as bright, its counterpart across, then the paper inside.
-func metalEdge(p *ui.Painter, pal *palette, r ui.Rect, still bool) {
-	turn := float32(0.92) // where a still streak rests: by the top left corner
-	if !still {
-		turn = float32(p.Now().UnixNano()%int64(sweepTurn)) / float32(sweepTurn)
-		p.AnimationFrameRate(30)
-	}
+// metalEdge paints a 1 DIP metal edge round r, the bevel, then the paper
+// inside.
+func metalEdge(p *ui.Painter, pal *palette, r ui.Rect) {
 	p.FillConicGradient(r, bevelGradient(pal), slipR)
-	p.FillConicGradient(r, ui.ConicGradient{Angle: turn * 360, Stops: streakStops(pal.streak)}, slipR)
 	p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, pal.content, slipR-1)
 }
 
@@ -548,17 +537,6 @@ func bevelGradient(pal *palette) ui.ConicGradient {
 		stops[i] = ui.GradientStop{Color: pal.bevelLo.Mix(pal.bevelHi, lit), At: at}
 	}
 	return ui.ConicGradient{Stops: stops}
-}
-
-// streakStops is the streak at the turn's start, fading out to either
-// side, and its counterpart, half as bright, half a turn on.
-func streakStops(c ui.Color) []ui.GradientStop {
-	clear := c.Alpha(0)
-	return []ui.GradientStop{
-		{Color: c, At: 0}, {Color: c.Alpha(0.35), At: 0.025}, {Color: clear, At: 0.07},
-		{Color: clear, At: 0.43}, {Color: c.Alpha(0.5), At: 0.5}, {Color: clear, At: 0.57},
-		{Color: clear, At: 0.93}, {Color: c.Alpha(0.35), At: 0.975}, {Color: c, At: 1},
-	}
 }
 
 // slipMark is the round mark that leads a slip's title, on bg.

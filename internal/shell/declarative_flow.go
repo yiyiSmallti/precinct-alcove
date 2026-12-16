@@ -290,8 +290,9 @@ func (s *Shell) schemaButton(c *ui.Context, plugin, id string, f *settingsForm, 
 	if label == "" {
 		label = fd.ID
 	}
+	style := buttonStyle(fd.Style, label)
 	level := btnSecondary
-	switch fd.Style {
+	switch style {
 	case "primary":
 		if page && !f.mainUsed {
 			level, f.mainUsed = btnPrimary, true
@@ -305,7 +306,7 @@ func (s *Shell) schemaButton(c *ui.Context, plugin, id string, f *settingsForm, 
 	if !pushButton(c, level, sz, label, !f.busy, tintNone).Key(fd.ID).Clicked() || f.busy {
 		return
 	}
-	if fd.Style == "danger" && f.confirm != fd.ID {
+	if style == "danger" && f.confirm != fd.ID {
 		f.confirm = fd.ID
 		return
 	}

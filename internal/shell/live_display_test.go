@@ -242,7 +242,7 @@ func TestLiveDisplayReceiptAndJump(t *testing.T) {
 		})
 	}, 480, 600)
 	tt.Frame()
-	if !tt.HasText("暂无关联会话") || tt.HasText("打开任务") {
+	if !tt.HasText("暂无关联任务") || tt.HasText("打开任务") {
 		t.Fatal(tt.Texts())
 	}
 	run = "run"

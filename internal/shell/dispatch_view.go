@@ -125,7 +125,7 @@ func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail 
 			if _, subject, found := strings.Cut(title, "」开始："); found {
 				ui.Text(c, subject).FontWeight(600).MaxLines(2).Ellipsis("…")
 			}
-			state := "已派发 · 暂无关联会话"
+			state := "已派发 · 暂无关联任务"
 			if !at.IsZero() {
 				state += " · " + when(at)
 			}

@@ -1452,7 +1452,7 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 					switch {
 					case fd.Display == "check":
 						checks = append(checks, fd)
-					case fd.Style == "danger":
+					case buttonStyle(fd.Style, fd.Label) == "danger":
 						danger = append(danger, fd)
 					default:
 						acts = append(acts, fd)
@@ -1512,13 +1512,13 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			// end at the right edge with the main action last.
 			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 				for _, fd := range buttons {
-					if fd.Style == "danger" {
+					if buttonStyle(fd.Style, fd.Label) == "danger" {
 						s.schemaButton(c, plugin, id, f, fd, btnS, true)
 					}
 				}
 				ui.Spacer(c)
 				for _, fd := range buttons {
-					if fd.Style != "danger" {
+					if buttonStyle(fd.Style, fd.Label) != "danger" {
 						s.schemaButton(c, plugin, id, f, fd, btnS, true)
 					}
 				}
@@ -1655,7 +1655,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
 			for i, ask := range s.asksOf(name) {
-				s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.req.ID))
+				s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.req.ID), true)
 			}
 			if intro != nil && len(intro.Suggestions) > 0 && len(ch.entries) > 0 {
 				// The intro's examples stay at hand once the conversation started.

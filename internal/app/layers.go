@@ -134,7 +134,7 @@ type layerNotes struct {
 }
 
 // ErrUndoing refuses a prompt while the session's last turn is being undone.
-var ErrUndoing = errors.New("正在撤销这个会话的上一轮，撤销完再发")
+var ErrUndoing = errors.New("正在撤销这个任务的上一轮，撤销完再发")
 
 var notes layerNotes
 
@@ -697,7 +697,7 @@ func (a *App) CompactLayers(ctx context.Context, wsID string) error {
 			continue
 		}
 		if p := a.Runtimes.Get(k); p != nil && p.Busy() {
-			return errors.New("这个工作区有会话正在跑，等它这一轮结束再清理")
+			return errors.New("这个工作区有任务正在跑，等它这一轮结束再清理")
 		}
 		stop = append(stop, k)
 	}

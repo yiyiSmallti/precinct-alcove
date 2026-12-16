@@ -36,7 +36,8 @@ func TestSidebarGTD(t *testing.T) {
 	if !tt.HasText(titles[7]) || tt.HasText(titles[0]) {
 		t.Fatal("old failure should start below the fold")
 	}
-	if err := tt.Click("按状态 排序"); err != nil {
+	boardClick(t, tt, "任务视图")
+	if err := tt.Click("按状态"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.SidebarGTD })
@@ -61,7 +62,8 @@ func TestSidebarGTD(t *testing.T) {
 	}
 	tt.SetSize(1280, 720)
 	tt.Frame()
-	if err := tt.Click("时间 排序"); err != nil {
+	boardClick(t, tt, "任务视图")
+	if err := tt.Click("按时间"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !st.SidebarGTD })
@@ -105,7 +107,7 @@ func TestSidebarGTDAllWorkspaces(t *testing.T) {
 	s.settings.SidebarGTD = true
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("全部任务") || tt.HasText("组织项目") || tt.HasText("团队空间") || tt.HasText(scratchName) || tt.HasText("显示更多") {
+	if !tt.HasText("任务视图") || tt.HasText("组织项目") || tt.HasText("团队空间") || tt.HasText(scratchName) || tt.HasText("显示更多") {
 		t.Fatalf("unexpected GTD groups: %v", tt.Texts())
 	}
 	var last float32
@@ -178,6 +180,7 @@ func TestGTDGroupVisibility(t *testing.T) {
 	if !tt.HasText("准备上周周报") || !tt.HasText("更新使用指南") {
 		t.Fatal(tt.Texts())
 	}
+	boardClick(t, tt, "任务视图")
 	boardClick(t, tt, "个人任务")
 	tt.Frame()
 	if !tt.HasText("准备上周周报") || tt.HasText("更新使用指南") {

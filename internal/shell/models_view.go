@@ -297,9 +297,9 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			// button that looks as if it could still be pressed.
 			row := ui.Row(c).Key("use:"+model).Padding(8, 16).Gap(8).AlignItems(ui.Center).Transition(fade)
 			if current {
-				row.Label("正在使用 " + m.Title()).Tooltip("新任务用这个模型")
+				row.Label("正在使用 " + modelTitle(m)).Tooltip("新任务用这个模型")
 			} else {
-				row.Cursor(ui.CursorPointer).Focusable().Label("使用 " + m.Title()).Tooltip("点击改用这个模型")
+				row.Cursor(ui.CursorPointer).Focusable().Label("使用 " + modelTitle(m)).Tooltip("点击改用这个模型")
 				if row.Hovered() || row.FocusVisible() {
 					row.Background(pal.hover)
 				}
@@ -312,7 +312,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 					}
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, m.Title()).FontSize(13).SingleLine().Ellipsis("…")
+					ui.Text(c, modelTitle(m)).FontSize(13).SingleLine().Ellipsis("…")
 					meta := "上下文 " + tokens(m.Context)
 					if len(m.Efforts) > 0 {
 						var names []string
@@ -1169,6 +1169,17 @@ func (s *Shell) runModel(cr credentials.Credential) (catalog.Model, int) {
 	return m, limit
 }
 
+// modelTitle is how the window names m: the catalog's name without the
+// service some catalogs put in front of it (「DeepSeek: DeepSeek V4 Flash」),
+// which the chip's menu already groups by.
+func modelTitle(m catalog.Model) string {
+	t := m.Title()
+	if i := strings.Index(t, ": "); i > 0 && i+2 < len(t) {
+		return t[i+2:]
+	}
+	return t
+}
+
 // effortStops are the positions of the effort slider: the service's
 // default first, then the efforts m takes, least thinking first.
 func effortStops(m catalog.Model) []string {
@@ -1194,11 +1205,11 @@ func (s *Shell) runEffort(credID string, m catalog.Model) string {
 }
 
 // runChip shows what runs the task: the model's name and, for one that
-// thinks, a meter of its effort with the effort's name. A click opens the run
+// thinks, its effort in words (思考 高). A click opens the run
 // panel. The name ellipsizes to fit.modelName, and under 380 the chip is its
 // mark alone.
 func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model, fit composerFit) ui.Element {
-	chip := composerChip(c, pal, "run", "模型与思考强度", s.runMenu).Tooltip("用什么跑：" + m.Title() + " · " + effortName(s.runEffort(cr.ID, m)))
+	chip := composerChip(c, pal, "run", "模型与思考强度", s.runMenu).Tooltip("用什么跑：" + modelTitle(m) + " · " + effortName(s.runEffort(cr.ID, m)))
 	chip.Shrink(1)
 	chip.Children(func() {
 		s.modelChipBody(c, pal, cr, m, fit, false)
@@ -1208,21 +1219,23 @@ func (s *Shell) runChip(c *ui.Context, pal *palette, cr credentials.Credential, 
 
 // modelChipBody draws the inside of a composer's model chip, shared by tasks
 // and bots alike: the model's name (or mark when narrow), the thinking effort
-// meter when the model supports effort, and the chevron (or spinner while
+// in words when the model supports effort and the chip has room, and the chevron (or spinner while
 // saving). One rule on every page: the chip names the model and nothing
 // else; how it was chosen (跟随默认, 自动选) is the tooltip's and the menu's.
 func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model, fit composerFit, busy bool) {
 	t := c.Theme()
-	// Under 380 the chip is one button of its parts: the mark, the effort's
-	// meter and the chevron, the meter's rule left out so the three read as
-	// one chip rather than as a row of things.
+	// Under 380 the chip is one button of its parts: the mark and the
+	// chevron; the effort is the tooltip's.
 	mark := fit.modelName <= 0
 	if mark {
 		ui.Icon(c, icModel).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 	} else {
 		// The model's friendly name, as the settings page lists it; the id
 		// it was chosen by only when the catalog names it none.
-		name := m.Name
+		name := ""
+		if m.Name != "" {
+			name = modelTitle(m)
+		}
 		if name == "" {
 			name = credentials.ModelOf(cr)
 		}
@@ -1231,28 +1244,11 @@ func (s *Shell) modelChipBody(c *ui.Context, pal *palette, cr credentials.Creden
 		}
 		ui.Text(c, name).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").MinWidth(0).MaxWidth(fit.modelName)
 	}
-	if len(m.Efforts) > 0 {
+	if len(m.Efforts) > 0 && fit.effort {
 		stops := effortStops(m)
 		cur := indexOf(stops, s.runEffort(cr.ID, m))
-		if !mark {
-			ui.Box(c).Width(1).Height(12).Background(pal.hairline).Shrink(0)
-		}
-		// One bar per effort, lit up to the chosen one; none lit at
-		// the service's default.
-		n := len(stops) - 1
-		ui.Box(c).Size(float32(n*4-1), 11).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-			for i := 1; i <= n; i++ {
-				h := 4 + 7*float32(i)/float32(n)
-				col := pal.hairline
-				if i <= cur {
-					col = t.Accent
-				}
-				p.Fill(ui.Rect{X: r.X + float32(i-1)*4, Y: r.Y + r.H - h, W: 3, H: h}, col, 1)
-			}
-		})
-		if fit.effort {
-			ui.Text(c, effortName(stops[cur])).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
-		}
+		ui.Text(c, "·").FontSize(12).TextColor(pal.subtle).Shrink(0)
+		ui.Text(c, "思考 "+effortName(stops[cur])).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 	}
 	if busy {
 		ui.Spinner(c).Size(11, 11)
@@ -1294,13 +1290,13 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 		}
 		as.Model = model
 		mi, size := s.runModel(as)
-		return listRow(c, pal, "m:"+id+"/"+model, mi.Title(), false, func() {
+		return listRow(c, pal, "m:"+id+"/"+model, modelTitle(mi), false, func() {
 			ui.Box(c).Size(14, 14).Shrink(0).Children(func() {
 				if on {
 					ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
 				}
 			})
-			ui.Text(c, mi.Title()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, modelTitle(mi)).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			ui.Text(c, "上下文 "+tokens(size)).FontSize(11).TextColor(pal.subtle).Shrink(0)
 		})
 	}

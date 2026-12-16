@@ -67,6 +67,7 @@ func TestProjectScreens(t *testing.T) {
 				if height > 820 {
 					name += "-tall"
 				}
+				screenWords(t, "project-"+name, tt)
 				f, err := os.Create(filepath.Join(dir, "project-"+name+"-"+suffix+".png"))
 				if err != nil {
 					t.Fatal(err)

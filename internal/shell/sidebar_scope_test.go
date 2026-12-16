@@ -49,8 +49,10 @@ func TestSidebarScope(t *testing.T) {
 		}
 	}
 	check(true, true)
+	click("任务视图")
 	click("个人任务")
 	check(true, false)
+	click("任务视图")
 	click("组织任务")
 	check(false, true)
 	click("工作区管理")
@@ -79,8 +81,10 @@ func TestSidebarScope(t *testing.T) {
 	}
 	tt.Frame()
 	check(false, true)
+	click("任务视图")
 	click("个人任务")
 	check(true, false)
+	click("任务视图")
 	click("全部任务")
 	check(true, true)
 }

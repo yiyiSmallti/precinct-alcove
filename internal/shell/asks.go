@@ -99,17 +99,22 @@ func (s *Shell) askWorkspaces() []workspace.Workspace {
 }
 
 // askCard is one request, drawn as a task's approval: what the plugin wants
-// done, and a button per workspace to run it in.
-func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
+// done, and a button per workspace to run it in. titled is false where the
+// page around it names the request and its plugin already (待处理's pane).
+func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titled bool) {
 	t := c.Theme()
 	name := s.pluginTitle(ask.plugin)
 	slip(c, pal, key).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			s.speakerMark(c, ask.plugin, 26)
+			if titled {
+				s.speakerMark(c, ask.plugin, 26)
+			}
 			ui.Text(c, "需要你确认").FontSize(13.5).Bold()
 			ui.Text(c, name+" 想在工作区里运行任务").FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 		})
-		ui.Text(c, ask.req.Title).FontSize(14).FontWeight(600).Selectable()
+		if titled {
+			ui.Text(c, ask.req.Title).FontSize(14).FontWeight(600).Selectable()
+		}
 		if ask.req.Detail != "" {
 			ui.Text(c, ask.req.Detail).FontSize(13).TextColor(t.TextMuted).Selectable().MaxLines(6).Ellipsis("…")
 		}
@@ -132,7 +137,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any) {
 					s.answerAsk(ask, w.ID)
 				}
 			}
-			if button(c, btnDanger, "拒绝").Key("decline").Clicked() {
+			if button(c, btnSecondary, "拒绝").Key("decline").Clicked() {
 				s.answerAsk(ask, "")
 			}
 		})

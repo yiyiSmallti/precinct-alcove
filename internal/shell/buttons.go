@@ -86,6 +86,17 @@ func removalButtonIf(c *ui.Context, label string, usable bool) ui.Element {
 	return pushButton(c, btnDanger, btnS, label, usable, tintNone)
 }
 
+// buttonStyle is the style a schema's button is drawn in. 危险 is for what
+// removes (删除, 卸载); a plugin that marks a refusal (拒绝) danger gets
+// 次要, the face 拒绝 has everywhere else, since turning a request down
+// removes nothing.
+func buttonStyle(style, label string) string {
+	if style == "danger" && (label == "拒绝" || label == "驳回") {
+		return ""
+	}
+	return style
+}
+
 // styledLevel is the level of a plugin schema's button style: "primary",
 // "danger", and the default one, which stands beside the main action. It
 // is for the one place that may hold a main action: a form, a dialog, a
@@ -116,14 +127,14 @@ func cardButton(c *ui.Context, style, label string, usable bool) ui.Element {
 // whole place a decision is made in, so the action it leads with keeps 主要
 // and the others sit beside it as 次要.
 func chatCardButton(c *ui.Context, style, label string, usable bool) ui.Element {
-	return pushButton(c, styledLevel(style), btnM, label, usable, tintNone)
+	return pushButton(c, styledLevel(buttonStyle(style, label)), btnM, label, usable, tintNone)
 }
 
 // inlineButton is what a row or a card may show of a schema's styles: the
 // main action reads as 次要 there, because a place's one 主要 is above
 // them, and what removes keeps 危险's face.
 func inlineButton(c *ui.Context, sz btnSize, style, label string, usable bool) ui.Element {
-	if style == "danger" {
+	if buttonStyle(style, label) == "danger" {
 		return pushButton(c, btnDanger, sz, label, usable, tintNone)
 	}
 	return pushButton(c, btnSecondary, sz, label, usable, tintNone)

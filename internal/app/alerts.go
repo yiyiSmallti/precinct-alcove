@@ -166,7 +166,7 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 			a.alertAbout(mesh.AlertDone, sid, "本轮处理已结束")
 		}
 	case "error":
-		a.alertAbout(mesh.AlertFailed, sid, "任务执行失败，请查看任务")
+		a.alertAbout(mesh.AlertFailed, sid, "任务执行失败，打开任务查看原因")
 	case "aborted":
 		a.alertAbout(mesh.AlertStopped, sid, "任务已停止")
 	}
