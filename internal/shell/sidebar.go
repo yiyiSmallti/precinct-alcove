@@ -113,8 +113,14 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		ui.Box(c).Height(4)
 		s.indexRow(c, pal)
 		ui.Box(c).Height(4)
-		// 看板 holds what waits on the user too: its count is 待处理's.
-		n := s.waitingTotal()
+		// 看板 holds what waits on the user too: its count is 待处理's, in
+		// the waiting tone, and the danger one only when all it holds is
+		// runs that failed.
+		entries := s.inboxEntries()
+		n, tone := len(entries), pal.waiting
+		if failedOnly(entries) {
+			tone = t.Danger
+		}
 		waiting := false
 		board := hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
 			// The badge says there is something; the icon stays the page's.
@@ -123,7 +129,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			if n > 0 {
 				b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
 					Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("查看 %d 件待处理事项", n)).Tooltip(withKey("待处理", "1"))
-				b.Children(func() { countTag(c, t.Danger, n) })
+				b.Children(func() { countTag(c, tone, n) })
 				waiting = b.Clicked()
 			}
 		})
@@ -571,7 +577,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	// her line says what she is doing, not the count again. It is her own
 	// state, read from her runtime and her tasks: a bot's card or another
 	// executor's task waiting is not Index waiting.
-	running, waiting := s.indexWork()
+	work := s.indexWork()
 	rt := s.indexRuntime()
 	page := s.indexPage()
 	r := ui.Row(c).Key("index-card").Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
@@ -591,7 +597,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 					ui.Text(c, at.Local().Format("15:04")).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 				}
 			})
-			ui.Text(c, indexState(rt, running, waiting)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			ui.Text(c, indexState(rt, work)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
 	})
 	if r.Clicked() {
@@ -623,18 +629,22 @@ func (s *Shell) indexRuntime() indexRT {
 
 // indexState is what Index is doing, in a few words under her name: one
 // shape for every state, the state's word and then what it means for you.
-// Her runtime comes first: one not there cannot be waiting or at work. The
-// count of what waits is 看板's badge, not said a second time here.
-func indexState(rt indexRT, running, waiting int) string {
+// Her runtime comes first: one not there cannot be waiting or at work. What
+// waits on the user comes next, then her work, then a failed run: a run
+// that failed while another one goes on does not make her line say she
+// waits. The count of what waits is 看板's badge, not said a second time.
+func indexState(rt indexRT, w indexLoad) string {
 	switch {
 	case rt == indexMissing:
 		return "没装好 · 在设置里重新安装"
 	case rt == indexComing:
 		return "正在准备 · 好了就能说话"
-	case waiting > 0:
-		return "等你 · 在看板里处理"
-	case running > 0:
-		return fmt.Sprintf("在忙 · %d 个任务", running)
+	case w.waiting > 0:
+		return w.wait + " · 在看板里处理"
+	case w.running > 0:
+		return fmt.Sprintf("在忙 · %d 个任务", w.running)
+	case w.failed > 0:
+		return wordFailed + " · 在看板里处理"
 	}
 	return "在线 · 说一句就开始"
 }
@@ -803,26 +813,46 @@ const botTileW float32 = 40
 // room for the ring that marks the bot whose page is open.
 const botRingW float32 = 34
 
-// indexWork counts Index's own work: the tasks she runs that are at work,
-// and those waiting on the user.
-func (s *Shell) indexWork() (running, waiting int) {
+// indexLoad is Index's own work as statusOf reads her tasks: how many are
+// at work, how many wait on the user and the word for what they wait for
+// (等你确认 when that is all one thing, else 等你), and how many failed runs
+// wait in 待处理.
+type indexLoad struct {
+	running, waiting, failed int
+	wait                     string
+}
+
+// indexWork counts Index's own work: a bot's card or another executor's
+// task waiting is not Index waiting.
+func (s *Shell) indexWork() indexLoad {
+	var w indexLoad
 	for _, v := range s.views {
 		for _, tk := range v.tasks {
 			if !onIndex(tk) {
 				continue
 			}
-			// What waits is what 看板 lists of hers: an approval or a
-			// question, or a run of hers that failed.
-			_, failed := s.failEntry(v, tk)
-			switch {
-			case v.waiting(tk) || failed:
-				waiting++
-			case tk.session.Running() || tk.starting:
-				running++
+			st, ok := s.statusOf(v, tk)
+			if !ok {
+				continue
+			}
+			switch st.mark {
+			case markWait:
+				w.waiting++
+				if w.wait == "" {
+					w.wait = st.word
+				} else if w.wait != st.word {
+					w.wait = wordWaits
+				}
+			case markRun:
+				w.running++
+			case markFail:
+				if _, listed := s.failEntry(v, tk); listed {
+					w.failed++
+				}
 			}
 		}
 	}
-	return running, waiting
+	return w
 }
 
 // botRow keeps a fixed footprint and shows the name and status in a tooltip.
