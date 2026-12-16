@@ -107,8 +107,6 @@ type remoteState struct {
 	authClientID       string
 	authClientSecret   string
 	authAgentID        string
-	authPassphrase     string
-	authAutoTrust      bool
 	authAdvancedOpen   bool
 	authDeviceCode     string
 	authDeviceURI      string
@@ -203,7 +201,6 @@ func (s *Shell) refreshPeers() {
 			}
 			if s.remote.authProvider == "" {
 				s.remote.authProvider = auth.ProviderEmail
-				s.remote.authAutoTrust = true
 			}
 		})
 	}()
@@ -1337,6 +1334,12 @@ func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
 						if ps.Transport == mesh.TransportAlcoveRelay {
 							tag = "加密中继"
 						}
+						if ps.Inbound {
+							tag = "双向连接"
+						}
+					} else if ps.Inbound {
+						dot = pal.running
+						tag = "对方已连接"
 					}
 					name := deviceTitle(p.DeviceName)
 					if listRow(c, pal, "dev:"+p.DeviceID, name, sel, func() {
@@ -1433,8 +1436,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		s.remote.relayLoaded = true
 	}
 	if s.remote.authProvider == "" {
-		s.remote.authProvider = auth.ProviderGitHub
-		s.remote.authAutoTrust = true
+		s.remote.authProvider = auth.ProviderEmail
 	}
 
 	// 1. Local device.
@@ -1471,7 +1473,9 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			ps := ps
 			p := ps.Peer
 			stateText := "未连接"
-			if ps.Connected {
+			if ps.Connected && ps.Inbound {
+				stateText = "双向连接 · " + transportLabel(ps.Transport)
+			} else if ps.Connected {
 				stateText = "已连接 · " + transportLabel(ps.Transport)
 			} else if ps.Inbound {
 				stateText = "正在控制本机"
@@ -1557,7 +1561,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				ui.Text(c, pairReachNote(m)).FontSize(12).TextColor(t.TextMuted).Selectable()
 			})
 		})
-		prefRow(c, pal, "配对另一台设备", "", func() {
+		prefRow(c, pal, "配对另一台设备", "同账号电脑可自动互连。其他设备可在这里输入配对码。", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					textField(c, pal, &s.remote.pairInput, btnS, true).Placeholder("粘贴配对码").Grow(1)
@@ -1605,8 +1609,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			prefRow(c, pal, "已绑定账号", binding.Provider, func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, binding.Display).FontSize(13).FontWeight(600).Selectable()
-					// The one way to find the account's other computers: the
-					// account group, through the Alcove service.
+					// Automatic discovery and the optional outside directory.
 					s.groupDevicesView(c, pal, m)
 					// The older discovery goes through a self-hosted relay
 					// only; without one it could only fail.
@@ -1700,7 +1703,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				})
 			})
 		} else {
-			prefRow(c, pal, "绑定账号", "登录同一账号自动关联你的所有客户端（设备间全程 E2EE）。", func() {
+			prefRow(c, pal, "绑定账号", "使用同一账号登录即可从侧栏切换电脑，无需逐台配对。", func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					primaryProviders := []struct{ id, label string }{
 						{auth.ProviderEmail, "邮箱验证码"},
@@ -1716,7 +1719,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						segmentTrack(c, pal, "auth-primary", func() {
 							for _, p := range primaryProviders {
 								if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
-									s.remote.authProvider = p.id
+									s.selectAccountProvider(p.id)
 									s.remote.authErr = ""
 									s.remote.authDeviceCode = ""
 									s.remote.authDeviceURI = ""
@@ -1735,11 +1738,18 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						segmentTrack(c, pal, "auth-enterprise", func() {
 							for _, p := range enterpriseProviders {
 								if tabButton(c, pal, p.label, s.remote.authProvider == p.id) {
-									s.remote.authProvider = p.id
+									s.selectAccountProvider(p.id)
 									s.remote.authErr = ""
 								}
 							}
 						})
+					}
+
+					if s.remote.authProvider != auth.ProviderEmail {
+						ui.Text(c, "Alcove 认证服务会向登录平台核验授权，并为本机签发设备证明。其他电脑不会收到登录令牌。").FontSize(12).TextColor(t.TextMuted)
+					}
+					if !s.settings.Remote.AccountLocalOnly && !s.settings.Remote.Disabled {
+						ui.Text(c, "登录后通过 Alcove 服务自动发现同账号电脑。优先直连，无法直连时中继只转发密文。可随时关闭外网连接。").FontSize(12).TextColor(t.TextMuted)
 					}
 
 					switch s.remote.authProvider {
@@ -1803,11 +1813,6 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						if s.remote.authAdvancedOpen {
 							textField(c, pal, &s.remote.authClientID, btnM, true).Placeholder("自定义 OAuth Client ID（可选，覆盖内置配置）")
 							textField(c, pal, &s.remote.authToken, btnM, true).Placeholder("或直接填入 Access Token / PAT（快速验证）").Password()
-							textField(c, pal, &s.remote.authPassphrase, btnM, true).Placeholder("可选：同账号设备互信口令（填相同口令可启用 OAuth 全自动静默互信）").Password()
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-								toggle(c, &s.remote.authAutoTrust)
-								ui.Text(c, "允许同账号设备自动建立 E2EE 信任").FontSize(12.5)
-							})
 							if smallUsableButton(c, btnSecondary, "使用令牌验证并绑定", !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "")).Clicked() && !s.remote.authBusy {
 								s.runAccountBind(false)
 							}
@@ -1831,7 +1836,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 							clientIDPH = "飞书 App ID（浏览器登录）"
 							browserBtnLabel = "飞书浏览器登录"
 						case auth.ProviderWeCom:
-							tokenPH = "企业微信 access_token 或 access_token:code（快速验证）"
+							tokenPH = "企业微信 access_token:code（快速验证）"
 							clientIDPH = "企业微信 CorpID（扫码登录）"
 							browserBtnLabel = "企业微信扫码登录"
 						}
@@ -1839,7 +1844,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						if s.remote.authProvider == auth.ProviderWeCom || s.remote.authProvider == auth.ProviderFeishu {
 							secPH := "飞书 App Secret（浏览器登录可选）"
 							if s.remote.authProvider == auth.ProviderWeCom {
-								secPH = "企业微信 CorpSecret（扫码登录必填）"
+								secPH = "企业微信 CorpSecret（认证服务已配置时留空）"
 							}
 							textField(c, pal, &s.remote.authClientSecret, btnM, true).Placeholder(secPH).Password()
 						}
@@ -1847,11 +1852,6 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 							textField(c, pal, &s.remote.authAgentID, btnM, true).Placeholder("企业微信 AgentID（扫码登录）")
 						}
 						textField(c, pal, &s.remote.authToken, btnM, true).Placeholder(tokenPH).Password()
-						textField(c, pal, &s.remote.authPassphrase, btnM, true).Placeholder("可选：同账号设备互信口令（填相同口令启用全自动互信）").Password()
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							toggle(c, &s.remote.authAutoTrust)
-							ui.Text(c, "允许同账号设备自动建立 E2EE 信任").FontSize(12.5)
-						})
 						ui.Row(c).Gap(8).Children(func() {
 							if usableButton(c, btnPrimary, browserBtnLabel, !(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == "")).Clicked() && !s.remote.authBusy {
 								s.runAccountBind(true)
@@ -1911,6 +1911,19 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	})
 }
 
+// A token, endpoint or app secret entered for one provider must never
+// follow a tab switch into another provider's login request.
+func (s *Shell) selectAccountProvider(id string) {
+	if id == s.remote.authProvider {
+		return
+	}
+	s.remote.authProvider = id
+	s.remote.authIssuer, s.remote.authToken, s.remote.authCode = "", "", ""
+	s.remote.authClientID, s.remote.authClientSecret, s.remote.authAgentID = "", "", ""
+	s.remote.authEmailCode, s.remote.authDeviceCode, s.remote.authDeviceURI = "", "", ""
+	s.remote.authMsg, s.remote.authErr = "", ""
+}
+
 func (s *Shell) runSendEmailCode() {
 	email := strings.TrimSpace(s.remote.authEmail)
 	issuer := strings.TrimSpace(s.remote.authIssuer)
@@ -1937,17 +1950,16 @@ func (s *Shell) runAccountBind(usePKCE bool) {
 	m := s.App.Mesh
 	provider := s.remote.authProvider
 	req := auth.LoginRequest{
-		Provider:        provider,
-		Issuer:          strings.TrimSpace(s.remote.authIssuer),
-		AccessToken:     strings.TrimSpace(s.remote.authToken),
-		AuthCode:        strings.TrimSpace(s.remote.authCode),
-		Email:           strings.TrimSpace(s.remote.authEmail),
-		EmailCode:       strings.TrimSpace(s.remote.authEmailCode),
-		ClientID:        strings.TrimSpace(s.remote.authClientID),
-		ClientSecret:    strings.TrimSpace(s.remote.authClientSecret),
-		AgentID:         strings.TrimSpace(s.remote.authAgentID),
-		TrustPassphrase: strings.TrimSpace(s.remote.authPassphrase),
-		UseDeviceFlow:   provider == auth.ProviderGitHub && usePKCE && strings.TrimSpace(s.remote.authClientSecret) == "",
+		Provider:      provider,
+		Issuer:        strings.TrimSpace(s.remote.authIssuer),
+		AccessToken:   strings.TrimSpace(s.remote.authToken),
+		AuthCode:      strings.TrimSpace(s.remote.authCode),
+		Email:         strings.TrimSpace(s.remote.authEmail),
+		EmailCode:     strings.TrimSpace(s.remote.authEmailCode),
+		ClientID:      strings.TrimSpace(s.remote.authClientID),
+		ClientSecret:  strings.TrimSpace(s.remote.authClientSecret),
+		AgentID:       strings.TrimSpace(s.remote.authAgentID),
+		UseDeviceFlow: provider == auth.ProviderGitHub && usePKCE && strings.TrimSpace(s.remote.authClientSecret) == "",
 		OnDeviceCode: func(p auth.DeviceCodePrompt) {
 			s.post(func() {
 				s.remote.authDeviceCode = p.UserCode
@@ -1959,7 +1971,6 @@ func (s *Shell) runAccountBind(usePKCE bool) {
 			return mygo.Shell.OpenExternal(u)
 		},
 	}
-	autoTrust := s.remote.authAutoTrust || provider == auth.ProviderEmail
 	s.remote.authBusy = true
 	s.remote.authErr = ""
 	s.remote.authMsg = ""
@@ -1968,7 +1979,7 @@ func (s *Shell) runAccountBind(usePKCE bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		b, err := m.BindAccount(ctx, req, usePKCE, autoTrust)
+		b, err := m.BindAccount(ctx, req, usePKCE, true)
 		s.post(func() {
 			s.remote.authBusy = false
 			if err != nil {
@@ -1977,7 +1988,6 @@ func (s *Shell) runAccountBind(usePKCE bool) {
 			}
 			s.remote.authToken = ""
 			s.remote.authClientSecret = ""
-			s.remote.authPassphrase = ""
 			s.remote.authEmailCode = ""
 			s.remote.authDeviceCode = ""
 			s.remote.authDeviceURI = ""

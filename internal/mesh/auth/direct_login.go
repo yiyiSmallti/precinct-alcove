@@ -42,6 +42,7 @@ type DeviceCodePrompt struct {
 // Ed25519 public key and grants no external API access, it can be safely
 // presented during E2EE handshakes without a shared passphrase.
 type DeviceAttestation struct {
+	Federated    bool   `json:"federated,omitempty"`
 	Issuer       string `json:"issuer"`
 	Email        string `json:"email"`
 	AccountKey   string `json:"accountKey"`
@@ -237,6 +238,9 @@ func LoginGitHubDevice(ctx context.Context, req LoginRequest) (*VerifiedIdentity
 			return nil, decErr
 		}
 		if tok.AccessToken != "" {
+			if req.UseAccountIssuer {
+				return verifyFederated(ctx, req, tok.AccessToken, "")
+			}
 			return verifyGitHubToken(ctx, client, apiBase, issuer, tok.AccessToken)
 		}
 		switch tok.Error {
@@ -394,6 +398,9 @@ func VerifyEmailCode(ctx context.Context, req LoginRequest) (*VerifiedIdentity, 
 // AttestationPayload returns the canonical byte string signed by the email auth
 // issuer's Ed25519 private key.
 func AttestationPayload(a *DeviceAttestation) []byte {
+	if a.Federated {
+		return []byte(fmt.Sprintf("alcove-account-attest-v1|%s|%s|%s|%s|%d|%d", a.Issuer, a.AccountKey, a.DeviceID, a.DevicePubKey, a.IssuedAt, a.ExpiresAt))
+	}
 	return []byte(fmt.Sprintf("alcove-email-attest-v1|%s|%s|%s|%s|%s|%d|%d",
 		strings.TrimRight(strings.TrimSpace(a.Issuer), "/"),
 		normalizeEmail(a.Email),
@@ -409,8 +416,8 @@ func AttestationPayload(a *DeviceAttestation) []byte {
 // email auth issuer, not expired, and bound to expectedDeviceID, expectedPub,
 // and expectedAccountKey.
 func VerifyDeviceAttestation(ctx context.Context, att *DeviceAttestation, expectedIssuer, expectedDeviceID string, expectedPub ed25519.PublicKey, expectedAccountKey string, httpClient *http.Client) error {
-	if att == nil {
-		return errors.New("missing device attestation")
+	if att == nil || att.Federated {
+		return errors.New("missing email device attestation")
 	}
 	attIssuer := strings.TrimRight(strings.TrimSpace(att.Issuer), "/")
 	expIssuer := strings.TrimRight(strings.TrimSpace(expectedIssuer), "/")
@@ -432,6 +439,10 @@ func VerifyDeviceAttestation(ctx context.Context, att *DeviceAttestation, expect
 	if att.AccountKey != wantKey || (expectedAccountKey != "" && att.AccountKey != expectedAccountKey) {
 		return errors.New("attestation account key mismatch")
 	}
+	return verifyIssuerSignature(ctx, att, httpClient)
+}
+
+func verifyIssuerSignature(ctx context.Context, att *DeviceAttestation, httpClient *http.Client) error {
 	now := time.Now().Unix()
 	if att.ExpiresAt <= now {
 		return errors.New("attestation expired")
@@ -443,7 +454,7 @@ func VerifyDeviceAttestation(ctx context.Context, att *DeviceAttestation, expect
 	if err != nil || len(sigBytes) != ed25519.SignatureSize {
 		return errors.New("malformed attestation signature")
 	}
-	issuerKeys, err := resolveIssuerPubKeys(ctx, attIssuer, httpClient)
+	issuerKeys, err := resolveIssuerPubKeys(ctx, strings.TrimRight(strings.TrimSpace(att.Issuer), "/"), httpClient)
 	if err != nil {
 		return err
 	}

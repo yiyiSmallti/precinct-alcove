@@ -474,12 +474,7 @@ func TestMeshMultiDeviceE2EEAndRemoteControl(t *testing.T) {
 	if sh.ActiveDeviceID() != "" {
 		t.Fatalf("expected local device active initially")
 	}
-	// A device with no model service opens on settings, which hides the
-	// task sidebar; go back to reach the device switcher.
-	if tester.HasText("返回") {
-		tester.Click("返回")
-		tester.Frame()
-	}
+	outOfSettings(tester)
 	if !tester.HasText("MacBook-Controller") {
 		t.Fatalf("expected sidebar device switcher to show local device name, got texts: %v", tester.Texts())
 	}
@@ -551,6 +546,7 @@ func TestMeshWeComAndFeishuAuth(t *testing.T) {
 		}
 	}))
 	defer fakeFeishu.Close()
+	localAccountIssuer(t, fakeFeishu.URL)
 
 	// 2. Fake WeCom SSO + gettoken + getuserinfo + user/get server.
 	fakeWeCom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -587,6 +583,10 @@ func TestMeshWeComAndFeishuAuth(t *testing.T) {
 
 	dev1, _ := newMeshTestApp(t, "Feishu-Mac", "127.0.0.1:0", relayAddr)
 	dev2, _ := newMeshTestApp(t, "Feishu-Win", "-", relayAddr)
+
+	// This suite uses its own relay and local OAuth provider.
+	dev1.Mesh.ConfigurePunch(false, "")
+	dev2.Mesh.ConfigurePunch(false, "")
 
 	// Device 1 binds via Feishu Browser OAuth2 PKCE flow.
 	b1, err := dev1.Mesh.BindAccount(ctx, auth.LoginRequest{
@@ -1020,5 +1020,13 @@ func TestMeshEmailOTPAndGitHubDeviceFlow(t *testing.T) {
 	}
 	if gotCode != "ABCD-1234" || openedURL != "https://github.com/login/device" || v.Subject != "778899" {
 		t.Fatalf("unexpected GitHub Device Flow result: code=%q url=%q id=%+v", gotCode, openedURL, v)
+	}
+}
+
+// outOfSettings leaves the settings page a device with no model service
+// opens on: settings hides the task sidebar, where the device switcher is.
+func outOfSettings(tt *ui.Tester) {
+	if tt.HasText("返回") && tt.Click("返回") == nil {
+		tt.Frame()
 	}
 }
