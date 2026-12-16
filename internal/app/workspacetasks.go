@@ -266,7 +266,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			return sidecar.TaskStart{Reason: "this Alcove cannot ask the user"}, nil
 		}
 		var ok bool
-		ws, ok = a.cfg.ConfirmTask(ctx, plugin, req)
+		ws, ok = a.confirmDispatch(ctx, plugin, req, rtKind, tier)
 		if !ok {
 			reason := "the user declined"
 			if ctx.Err() != nil {
@@ -453,6 +453,7 @@ type grantState struct {
 	// grants are the workspace tasks the user agreed to (task.start),
 	// loaded on first use.
 	grantsMu sync.Mutex
+	choices  map[dispatchGroup]*dispatchChoice
 	// wtMu serializes worktree lookup+creation+grant recording of
 	// task.start, so two concurrent same-name tasks share one worktree.
 	wtMu   sync.Mutex

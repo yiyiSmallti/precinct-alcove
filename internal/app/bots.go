@@ -1306,6 +1306,7 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 	if to.Home == a.Identity.ID {
 		if c.State == board.Proposed && c.ParentID != "" {
 			c.State, c.Note = a.reviewProposal(ctx, parent, c)
+			c.ReviewedChild = c.State == board.Queued
 		}
 		return a.storeCard(ctx, c)
 	}
@@ -1512,6 +1513,7 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 				return errCard("卡片已经结束")
 			}
 			oldAssignee, stop = c.Assignee, c.Delivered
+			c.ReviewedChild = false
 			c.Assignee, c.Delivered, c.Question = to.ID, false, ""
 			if c.State != board.Proposed {
 				c.State, deliver = board.Queued, true

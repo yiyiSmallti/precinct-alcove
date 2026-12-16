@@ -14,6 +14,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -392,4 +393,114 @@ func parseReview(text, by string, q *alrt.QuestionRequest) alrt.ReviewResult {
 		}
 	}
 	return alrt.ReviewResult{By: by, Answers: reply.Answers}
+}
+
+// A workspace choice belongs to one live dispatch, not to the plugin or
+// even the project. Never reuse it after a restart or for a different tier.
+type dispatchGroup struct {
+	root, bot, workspace, runtime, tier string
+}
+type dispatchChoice struct {
+	done      chan struct{}
+	declined  bool
+	workspace string
+}
+
+func (a *App) dispatchGroup(req sidecar.TaskRequest, runtime, tier string) (dispatchGroup, string) {
+	var none dispatchGroup
+	if req.Origin != "daily" || req.ReviewCard == "" || req.Bot == "" || isOrgBot(req.Bot) || strings.HasPrefix(req.ID, "from.") || runtime != alrt.KindIndex || (tier != permission.Workspace && tier != permission.AcceptEdits) {
+		return none, ""
+	}
+	st, err := a.Settings()
+	if err != nil || st.Bots.ManualReview {
+		return none, ""
+	}
+	active := func(c board.Card) bool {
+		return c.Home == a.Identity.ID && !c.FromPeer && !c.Pending && c.Project == nil && c.WorkspaceID != "" && !isOrgBot(c.Assignee) && (c.State == board.Running || c.State == board.Planning || c.State == board.Queued && c.Delivered)
+	}
+	c, err := a.Board.Get(req.ReviewCard)
+	if err != nil || c.Assignee != req.Bot || !active(c) {
+		return none, ""
+	}
+	if c.ParentID != "" {
+		parent, err := a.Board.Get(c.ParentID)
+		if err != nil || !c.ReviewedChild || !active(parent) || c.Origin != "bot:"+parent.Assignee || c.WorkspaceID != parent.WorkspaceID {
+			return none, ""
+		}
+		sender, ok := a.localBot(parent.Assignee)
+		if !ok || !slices.Contains(sender.Permissions.Assign, c.Assignee) {
+			return none, ""
+		}
+		c = parent
+	}
+	if c.Origin != "index" || c.ParentID != "" {
+		return none, ""
+	}
+	w, err := a.Workspaces.Find(c.WorkspaceID)
+	if err != nil || w.OwnerName() != workspace.Personal || w.Missing() {
+		return none, ""
+	}
+	return dispatchGroup{c.ID, c.Assignee, c.WorkspaceID, runtime, tier}, c.Title
+}
+
+// Either the main task or a reviewed child can arrive first. Share only
+// the workspace explicitly selected for that group. Each worker still gets
+// its own grant, worktree, session and operation reviews.
+func (a *App) confirmDispatch(ctx context.Context, plugin string, req sidecar.TaskRequest, runtime, tier string) (string, bool) {
+	if plugin != dailyBrain {
+		return a.cfg.ConfirmTask(ctx, plugin, req)
+	}
+	key, title := a.dispatchGroup(req, runtime, tier)
+	if key.root == "" {
+		return a.cfg.ConfirmTask(ctx, plugin, req)
+	}
+	a.grantsMu.Lock()
+	pending := a.choices[key]
+	if pending == nil {
+		if a.choices == nil {
+			a.choices = map[dispatchGroup]*dispatchChoice{}
+		}
+		if len(a.choices) >= maxTaskGrants {
+			for k, v := range a.choices {
+				select {
+				case <-v.done:
+					delete(a.choices, k)
+				default:
+				}
+			}
+		}
+		pending = &dispatchChoice{done: make(chan struct{})}
+		a.choices[key] = pending
+		a.grantsMu.Unlock()
+		req.Detail = "本次派单「" + title + "」及主 Bot 批准的同项目子任务共用一次工作区确认。\n" + req.Detail
+		ws, ok := a.cfg.ConfirmTask(ctx, plugin, req)
+		current, _ := a.dispatchGroup(req, runtime, tier)
+		a.grantsMu.Lock()
+		pending.declined = !ok && ctx.Err() == nil
+		if ok && ws == key.workspace && current == key && ctx.Err() == nil && a.choices[key] == pending {
+			pending.workspace = ws
+		} else if a.choices[key] == pending {
+			delete(a.choices, key)
+		}
+		close(pending.done)
+		a.grantsMu.Unlock()
+		return ws, ok && ctx.Err() == nil && current == key
+	}
+	a.grantsMu.Unlock()
+	select {
+	case <-ctx.Done():
+		return "", false
+	case <-pending.done:
+	}
+	if ctx.Err() != nil {
+		return "", false
+	}
+	current, _ := a.dispatchGroup(req, runtime, tier)
+	if pending.workspace == key.workspace && current == key {
+		return key.workspace, true
+	}
+	if pending.declined || current != key {
+		return "", false
+	}
+	return a.cfg.ConfirmTask(ctx, plugin, req)
 }

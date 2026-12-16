@@ -2155,6 +2155,11 @@ func (a *App) SaveSettings(s Settings) error {
 	a.mu.Lock()
 	err := fsutil.WriteJSON(a.Layout.Settings(), s, 0o600)
 	a.mu.Unlock()
+	if err == nil && s.Bots.ManualReview {
+		a.grantsMu.Lock()
+		a.choices = nil
+		a.grantsMu.Unlock()
+	}
 	if err == nil && a.Mesh != nil {
 		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
 		a.Mesh.ConfigurePunch(s.Remote.Punch, s.Remote.SignalURL)
