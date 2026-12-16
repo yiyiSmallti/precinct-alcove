@@ -97,7 +97,14 @@ func FetchEmailGroupSecrets(ctx context.Context, att *DeviceAttestation, priv ed
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, issuer+"/v1/email/group-secret", bytes.NewReader(body))
+	path := "/v1/email/group-secret"
+	if att.Federated {
+		if issuer != ResolvedEmailAuthEndpoint("") {
+			return nil, errors.New("unexpected account issuer")
+		}
+		path = "/v1/account/group-secret"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, issuer+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

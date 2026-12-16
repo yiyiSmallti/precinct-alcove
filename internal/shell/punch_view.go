@@ -74,7 +74,7 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 						s.savePunch(false)
 					}
 				}
-				if !st.Enabled && !s.remote.punchConsent {
+				if !st.Enabled && !s.remote.punchConsent && m.AccountBinding() == nil {
 					ui.Text(c, "默认关闭。打开后，手机在外面也能连这台电脑：先打洞直连，内容不经过任何服务器；打不通时经 Alcove 服务（在 Cloudflare 上）转发端到端加密的数据。").FontSize(12).TextColor(t.TextMuted)
 				}
 				if st.Detail != "" {
@@ -143,6 +143,7 @@ func (s *Shell) punchAdvancedRow(c *ui.Context, pal *palette, m *mesh.Manager) {
 func (s *Shell) savePunch(on bool) {
 	st := s.settings
 	st.Remote.Punch = on
+	st.Remote.AccountLocalOnly = !on
 	s.settings = st
 	s.remote.punchMsg = ""
 	s.saveSettings(st)
@@ -156,6 +157,24 @@ func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
 	ready, why := m.GroupReady()
 	ui.Column(c).Gap(4).Padding(8, 12).Background(pal.code).Radius(8).Children(func() {
 		ui.Text(c, "我的其他电脑").FontSize(12.5).FontWeight(600)
+		if b := m.AccountBinding(); b != nil {
+			status := ""
+			switch {
+			case !m.AllowControl():
+				status = "已暂停自动互连。打开「允许远程控制本机」后恢复。"
+			case b.AutoTrustSameAccount && m.GroupSecretReady() && m.PunchEnabled():
+				status = "自动互连已开启。同账号电脑即使不在同一局域网，也会自动出现在侧栏。"
+			case b.AutoTrustSameAccount && m.GroupSecretReady():
+				status = "自动互连已开启。当前使用局域网或自建中继。"
+			case b.AutoTrustSameAccount && m.RelayAddr() != "":
+				status = "已通过自建中继开启同账号自动互连。"
+			case !b.AutoTrustSameAccount && m.GroupSecretReady():
+				status = "请重新登录以开启同账号自动互连。"
+			}
+			if status != "" {
+				ui.Text(c, status).FontSize(12).TextColor(t.TextMuted)
+			}
+		}
 		if !ready {
 			ui.Text(c, why).FontSize(12).TextColor(t.TextMuted).Selectable()
 			// Only the outside switch missing: turn it on right here, after

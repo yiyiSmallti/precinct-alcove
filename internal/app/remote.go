@@ -39,10 +39,10 @@ type RemoteSettings struct {
 	ListenAddr string `json:"listenAddr,omitempty"`
 	// RelayAddr is an optional blind-forwarding relay address (e.g. "relay.example.com:9443").
 	RelayAddr string `json:"relayAddr,omitempty"`
-	// Punch turns on hole punching through the signaling service
-	// (「通过 Alcove 服务从外网连接」: hole punching, then the service's relay). Off by default: while it is off Alcove
-	// talks to no service of the project's (docs/mesh-nat-traversal.md §8).
-	Punch bool `json:"punch,omitempty"`
+	// Punch is an explicit opt-in even without signing in. Signed-in
+	// devices discover each other outside the LAN unless opted out.
+	Punch            bool `json:"punch,omitempty"`
+	AccountLocalOnly bool `json:"accountLocalOnly,omitempty"`
 	// SignalURL is the signaling service; "" is mesh.DefaultSignalURL.
 	SignalURL string `json:"signalUrl,omitempty"`
 }
@@ -923,8 +923,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
-			// So is hole punching: turning it on takes the user's consent
-			// to what the signaling service sees, given on this computer.
+			// Only the local user changes outside discovery.
+			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL
 		}
 		if err := a.SaveSettings(s); err != nil {

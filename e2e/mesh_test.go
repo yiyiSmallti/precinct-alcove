@@ -545,6 +545,7 @@ func TestMeshWeComAndFeishuAuth(t *testing.T) {
 		}
 	}))
 	defer fakeFeishu.Close()
+	localAccountIssuer(t, fakeFeishu.URL)
 
 	// 2. Fake WeCom SSO + gettoken + getuserinfo + user/get server.
 	fakeWeCom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -581,6 +582,10 @@ func TestMeshWeComAndFeishuAuth(t *testing.T) {
 
 	dev1, _ := newMeshTestApp(t, "Feishu-Mac", "127.0.0.1:0", relayAddr)
 	dev2, _ := newMeshTestApp(t, "Feishu-Win", "-", relayAddr)
+
+	// This suite uses its own relay and local OAuth provider.
+	dev1.Mesh.ConfigurePunch(false, "")
+	dev2.Mesh.ConfigurePunch(false, "")
 
 	// Device 1 binds via Feishu Browser OAuth2 PKCE flow.
 	b1, err := dev1.Mesh.BindAccount(ctx, auth.LoginRequest{

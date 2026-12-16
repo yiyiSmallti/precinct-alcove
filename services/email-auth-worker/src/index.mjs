@@ -1,4 +1,8 @@
-// Cloudflare Worker for Alcove email OTP authentication (auth.precinct.cloud).
+// Alcove email and federated account issuer (auth.precinct.cloud).
+import { verifyProvider } from './federated.mjs';
+
+// Optional OIDC_USERINFO maps approved issuers to HTTPS UserInfo endpoints.
+// WECOM_CORP_SECRETS is a Worker secret mapping CorpID to its app secret.
 //
 // Required secrets (`wrangler secret put ...`):
 //   - SIGNING_PRIVATE_KEY_PKCS8_B64 : base64 PKCS#8 Ed25519 private key
@@ -64,10 +68,10 @@ async function sha256Hex(str) {
   return bytesToHex(hash);
 }
 
-// Matches Go auth.AccountKeyFor("email", issuer, email).
-async function accountKeyForEmail(issuer, email) {
+// Matches Go auth.AccountKeyFor.
+async function accountKeyFor(provider, issuer, subject) {
   const cleanIssuer = issuer.trim().replace(/\/+$/, '');
-  const fields = ['email', cleanIssuer, email];
+  const fields = [provider, cleanIssuer, subject];
   if (!fields.some((f) => f.includes('|'))) {
     return sha256Hex(`alcove-account-v1:${fields.join('|')}`);
   }
@@ -129,6 +133,9 @@ async function sendEmailCode(env, email, code) {
 }
 
 function attestationPayload(att) {
+  if (att.federated === true) {
+    return ['alcove-account-attest-v1', att.issuer, att.accountKey, att.deviceId, att.devicePubKey, att.issuedAt, att.expiresAt].join('|');
+  }
   return `alcove-email-attest-v1|${att.issuer}|${att.email}|${att.accountKey}|${att.deviceId}|${att.devicePubKey}|${att.issuedAt}|${att.expiresAt}`;
 }
 
@@ -221,6 +228,32 @@ export default {
       });
     }
 
+    if (request.method === 'POST' && url.pathname === '/v1/account/verify') {
+      if (!parseGroupKey(env.GROUP_KEY) || !env.SIGNING_PRIVATE_KEY_PKCS8_B64) {
+        return json({error:'account service unavailable'}, 503);
+      }
+      let body;
+      try {
+        body = await request.json();
+        if (typeof body.deviceId !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(body.deviceId) ||
+            b64ToBytes(body.devicePubKey).length !== 32 || bytesToB64(b64ToBytes(body.devicePubKey)) !== body.devicePubKey) {
+          return json({error:'invalid device'},400);
+        }
+      } catch { return json({error:'invalid request'},400); }
+      let user;
+      try { user = await verifyProvider(env, body); }
+      catch { return json({error:'provider verification failed'},401); }
+      if (!user) return json({error:'provider verification failed'},401);
+      const {deviceId,devicePubKey} = body;
+      const accountKey = await accountKeyFor(user.provider,user.issuer,user.subject);
+      const now = Math.floor(Date.now()/1000);
+      const ttl = Math.max(3600,parseInt(env.ATTESTATION_TTL_SECONDS || '2592000',10) || 2592000);
+      const attestation = {federated:true,issuer,accountKey,deviceId,devicePubKey,issuedAt:now,expiresAt:now+ttl};
+      attestation.signature = await signAttestation(env,attestation);
+      const groupSecrets = await issueGroupSecrets(env,issuer,accountKey,deviceId,devicePubKey,now);
+      return json({user,accountKey,attestation,groupSecrets});
+    }
+
     if (request.method === 'POST' && url.pathname === '/v1/email/start') {
       let body;
       try {
@@ -293,7 +326,7 @@ export default {
 
       const now = Math.floor(Date.now() / 1000);
       const ttl = Math.max(3600, parseInt(env.ATTESTATION_TTL_SECONDS || '2592000', 10) || 2592000);
-      const accountKey = await accountKeyForEmail(issuer, email);
+      const accountKey = await accountKeyFor('email', issuer, email);
       const attestation = {
         issuer,
         email,
@@ -316,7 +349,7 @@ export default {
     // refreshes, after a key rotation) its account's group secrets without a
     // new code: it shows the attestation and signs a fresh timestamp with the
     // device key the attestation names.
-    if (request.method === 'POST' && url.pathname === '/v1/email/group-secret') {
+    if (request.method === 'POST' && ['/v1/email/group-secret', '/v1/account/group-secret'].includes(url.pathname)) {
       if (!parseGroupKey(env.GROUP_KEY)) {
         return json({ error: 'group secrets not configured' }, 503);
       }
@@ -334,11 +367,14 @@ export default {
       const now = Math.floor(Date.now() / 1000);
       const deny = () => json({ error: 'unauthorized' }, 401);
       if (Math.abs(now - ts) > GROUP_FETCH_SKEW_SECONDS) return deny();
-      const fields = ['issuer', 'email', 'accountKey', 'deviceId', 'devicePubKey', 'signature'];
+      const federated = url.pathname === '/v1/account/group-secret';
+      if ((att.federated === true) !== federated) return deny();
+      const fields = ['issuer', 'accountKey', 'deviceId', 'devicePubKey', 'signature'];
+      if (!federated) fields.push('email');
       if (fields.some((f) => typeof att[f] !== 'string') || !Number.isInteger(att.issuedAt) || !Number.isInteger(att.expiresAt)) return deny();
       if (att.issuer.replace(/\/+$/, '') !== issuer || att.expiresAt <= now) return deny();
       if (!env.SIGNING_PUBLIC_KEY_B64 || !(await verifyEd25519(env.SIGNING_PUBLIC_KEY_B64, att.signature, attestationPayload(att)))) return deny();
-      if (att.accountKey !== (await accountKeyForEmail(issuer, normalizeEmail(att.email)))) return deny();
+      if (!federated && att.accountKey !== (await accountKeyFor('email', issuer, normalizeEmail(att.email)))) return deny();
       if (!(await verifyEd25519(att.devicePubKey, body.signature, groupFetchPayload(issuer, att.deviceId, ts)))) return deny();
 
       const groupSecrets = await issueGroupSecrets(env, issuer, att.accountKey, att.deviceId, att.devicePubKey, now);
