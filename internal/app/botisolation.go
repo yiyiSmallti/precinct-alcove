@@ -22,8 +22,12 @@ func (a *App) botBrainRoots() []string {
 }
 
 // botDenyEnv is DenyDirsEnv for a runtime started in cwd: none unless cwd
-// is a bot's folder.
+// is a bot's folder, and none when the owner made the bots' memory shared
+// (BotsSettings.Memory). Settings it cannot read keep the bots apart.
 func (a *App) botDenyEnv(cwd string) []string {
+	if s, err := a.Settings(); err == nil && s.Bots.Memory == BotMemoryShared {
+		return nil
+	}
 	roots := a.botBrainRoots()
 	for _, r := range roots {
 		if within(cwd, r) {

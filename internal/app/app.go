@@ -220,7 +220,14 @@ type BotsSettings struct {
 	// this device, by bot id; a bot without one runs on the default
 	// credential and its model, as Index does.
 	Models map[string]BotModel `json:"models,omitempty"`
+	// Memory is how the bots' memory folders stand to each other:
+	// BotMemoryShared lets a bot's brain into the others'; anything else
+	// keeps each out of all but its own (the default).
+	Memory string `json:"memory,omitempty"`
 }
+
+// BotMemoryShared is BotsSettings.Memory for 互通.
+const BotMemoryShared = "shared"
 
 // BotModel is a bot's own model: one of a credential's models.
 type BotModel struct {
@@ -1539,7 +1546,8 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") ||
-			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
+			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv) ||
+			envValue(p.Spec.Env, DenyDirsEnv) != envValue(spec.Env, DenyDirsEnv)) && !p.Busy() && !p.Held() {
 		p.Stop(0)
 	} else if p != nil && p.Spec.Owner != spec.Owner {
 		// Whose route it runs on changed (a plugin claimed or gave back a
@@ -1878,8 +1886,8 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		// A bot's brain runs on the model its owner picked for it.
 		rc.botModel = a.botModelForDir(cwd)
 	}
-	// Each bot's memory is its own: its brain keeps out of the others'
-	// folders, whatever the plugin passed.
+	// Each bot's memory is its own unless the owner made them shared: its
+	// brain keeps out of the others' folders, whatever the plugin passed.
 	env = append(env, a.botDenyEnv(cwd)...)
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {

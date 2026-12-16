@@ -38,3 +38,29 @@ func TestBotDenyEnv(t *testing.T) {
 		}
 	}
 }
+
+// With the bots' memory made shared, no bot's brain is kept out of any
+// folder; back to isolated, it is again.
+func TestBotDenyEnvShared(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Alcove")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Layout: paths.Layout{Root: root}}
+	cwd := filepath.Join(root, "bots", "writer")
+	s, _ := a.Settings()
+	s.Bots.Memory = BotMemoryShared
+	if err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if env := a.botDenyEnv(cwd); env != nil {
+		t.Fatalf("shared memory but got %v", env)
+	}
+	s.Bots.Memory = ""
+	if err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if env := a.botDenyEnv(cwd); len(env) != 1 {
+		t.Fatalf("isolated memory but got %v", env)
+	}
+}
