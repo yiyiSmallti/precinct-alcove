@@ -37,6 +37,8 @@ type botsState struct {
 	// stripShown is the bot page the strip last scrolled into view.
 	stripShown string
 	contacts   []app.Contact
+	// Local daily session ID to the contact that received its receipt.
+	dispatchers map[string]string
 	// board is the bots' cards, for the 任务 page.
 	board []app.BoardItem
 	// convs are the conversations read, by page; chats the composers.
@@ -67,11 +69,8 @@ type botsState struct {
 	profiles map[string]app.BotProfile
 	// auto is the 给它加自动化 form of a bot's page.
 	auto botAutomation
-	// paneOff is set once the person closed a bot's settings where they
-	// show by themselves, paneAsk once they opened them where they do not;
-	// paneW is the width the pane was dragged to.
-	paneOff, paneAsk bool
-	paneW            float32
+	// paneW is the width the bot's side pane was dragged to.
+	paneW float32
 	// localLaunching / localErr track directory-picker CLI launches on a
 	// local-agent page.
 	localLaunching bool
@@ -92,6 +91,11 @@ type botAutomation struct {
 
 // botChat is one bot's composer and what is being sent or clicked.
 type botChat struct {
+	rail        string // automatic, progress, settings or closed
+	proposal    string
+	narrowPanel bool
+	review      any // the exact *approval or *question explicitly opened here
+
 	input   string
 	md      *markdown.Options
 	sending bool
@@ -199,6 +203,7 @@ func (s *Shell) loadContacts() {
 		s.post(func() {
 			s.bots.contacts, s.bots.board, s.bots.drafts, s.bots.faces = list, board, drafts, faces
 			s.bots.profiles = profiles
+			s.bots.dispatchers = dispatchers(list)
 			if conv != nil {
 				if s.bots.convs == nil {
 					s.bots.convs = map[string]bots.Conversation{}
@@ -409,58 +414,93 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		s.loadContacts()
 	}
 	m, presence := contactPresence(ct)
-	pageHeader(c, pal, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }, actions: func() {
-		s.botPaneSwitch(c, pal, ct, ch)
-	}})
+	s.botLayout(c, pal, ct, ch, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }}, func() { s.botMessageList(c, pal, ct, ch, conv) }, func() {
+		if ch.err != "" {
+			ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
+		}
+		if ct.ID == bots.IndexID {
+			// Index's messages go through her own conversation
+			// view; nothing is sent from here.
+			ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
+			return
+		}
+		s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
+	})
+}
+
+// Keep the Bot conversation and Index's plugin inbox on the same review
+// and panel layout. Each keeps its own message list, input and actions.
+func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, h head, messages, composer func()) {
+	work := s.collaboration(ct)
+	wide := s.sheetW(c) >= sidePanelW+460
+	if wide {
+		ch.narrowPanel = false
+	}
+	rail := ch.rail
+	if !wide && !ch.narrowPanel {
+		rail = ""
+	}
+	if rail == "" && wide {
+		if ct.ID != bots.IndexID {
+			rail = "settings"
+		}
+		if work.active() {
+			rail = "progress"
+			ch.rail = rail
+		}
+	}
+	actions := h.actions
+	h.actions = func() {
+		for _, item := range []struct{ id, label string }{{"progress", "协作进度"}, {"settings", "设定"}} {
+			if item.id == "settings" && ct.ID == bots.IndexID {
+				continue
+			}
+			style := btnGhost
+			if rail == item.id {
+				style = btnSecondary
+			}
+			if smallButton(c, style, item.label).Clicked() {
+				ch.narrowPanel = !wide
+				ch.rail = item.id
+				if rail == item.id {
+					ch.rail = "closed"
+				}
+			}
+		}
+		if actions != nil {
+			actions()
+		}
+	}
+	pageHeader(c, pal, h)
+	if !wide && (rail == "settings" || rail == "progress") {
+		ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+			if smallButton(c, btnGhost, "返回对话").AlignSelf(ui.Start).Clicked() {
+				ch.rail = "closed"
+			}
+			s.botPanel(c, pal, ct, ch, work, rail)
+		})
+		return
+	}
 	body := func() {
-		s.botMessageList(c, pal, ct, ch, conv)
+		if !s.botReview(c, pal, ch, work) {
+			messages()
+		}
 		ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
-				if ch.err != "" {
-					ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
-				}
-				if ct.ID == bots.IndexID {
-					// Index's messages go through her own conversation
-					// view; nothing is sent from here.
-					ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
-					return
-				}
-				s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
+				s.botAttention(c, pal, ch, work)
+				composer()
 			})
 		})
 	}
-	if !s.botPaneShown(c) || !s.sideRoom(c) {
+	if rail != "progress" && rail != "settings" {
 		ui.Column(c).Grow(1).MinHeight(0).Children(body)
 		return
 	}
-	s.paneDock(c, pal, "bot-settings", &s.bots.paneW, paneOwn(s.bots.paneW), body, func() { s.botRail(c, pal, ct, ch) })
-}
-
-// botPaneShown reports whether a bot's settings are in its page's pane: by
-// themselves where the page has room for the pane beside it, unless closed;
-// in a narrower window once asked for, over the page.
-func (s *Shell) botPaneShown(c *ui.Context) bool {
-	if s.sideRoom(c) {
-		return !s.bots.paneOff
-	}
-	return s.bots.paneAsk
-}
-
-// botPaneSwitch is the title bar's switch for a bot's settings, which hang
-// under it in a window too narrow for them beside the conversation.
-func (s *Shell) botPaneSwitch(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
-	shown := s.botPaneShown(c)
-	label := "显示设定"
-	if shown {
-		label = "收起设定"
-	}
-	b := iconButton(c, pal, icPanel, label, shown)
-	if b.Clicked() {
-		s.bots.paneOff, s.bots.paneAsk = shown, !shown
-	}
-	if s.botPaneShown(c) && !s.sideRoom(c) {
-		paneFloat(c, pal, "bot-settings", b, &s.bots.paneAsk, paneOwn(s.bots.paneW), func() { s.botRail(c, pal, ct, ch) })
-	}
+	// The bot's panel is the window's one docked pane, as files and the
+	// task overview are.
+	s.paneDock(c, pal, "bot-rail:"+rail, &s.bots.paneW, paneOwn(s.bots.paneW), body, func() {
+		s.botPanel(c, pal, ct, ch, work, rail)
+	})
 }
 
 // botComposer is a bot's box: its own page's, and the board's detail of a
@@ -509,7 +549,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
 	waiting, running := s.botWork(ct)
 	paneHead(c, pal, paneSpec{title: ct.Name + " 的设定", closeLabel: "收起设定", close: func() {
-		s.bots.paneOff, s.bots.paneAsk = true, false
+		ch.rail = "closed"
 	}})
 	paneBody(c, "bot-settings-body", 4, func() {
 		railRow(c, pal, "负责", ct.Signature)
@@ -1111,7 +1151,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	md := ch.md
 	if len(msg.Card) == 0 {
 		ui.Column(c).Key(key).Children(func() {
-			if ct.ID == bots.IndexID && ct.Home == s.App.Identity.ID && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {
+			if s.localReceipt(ct, msg) && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {
 				return
 			}
 			markdown.View(c, openUIMessage(msg.Text, false), md)

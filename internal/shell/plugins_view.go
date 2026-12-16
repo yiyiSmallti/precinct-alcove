@@ -1621,102 +1621,120 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	if !known || st.State != sidecar.Running {
 		h.status = func() { status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known)) }
 	}
-	pageHeader(c, pal, h)
 	intro := s.inboxIntro(name)
-	fadingPage(c, pal, func() {
-		ui.Column(c).Padding(pagePadTop, 32, pagePadFoot).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
-				for _, ct := range s.contributions(name, "card") {
-					s.cardView(c, pal, name, s.contribCard(name, ct), "c:"+ct.ID)
-				}
-				if len(ch.entries) == 0 {
-					s.introView(c, pal, name, intro, ch)
-				}
-				for i, e := range ch.entries {
-					switch {
-					case e.out != nil:
-						s.outgoingView(c, pal, name, e.out, i)
-					case e.item.Kind == "card":
-						s.cardView(c, pal, name, e.item, i)
-					default:
-						ui.Column(c).Key(i).Children(func() {
-							at, _ := time.Parse(time.RFC3339, e.item.TS)
-							if !s.dispatchReceipt(c, pal, name, e.item.ID, e.item.Text, at) {
-								markdown.View(c, e.item.Text, pal.reply)
-							}
+	messages := func() {
+		fadingPage(c, pal, func() {
+			ui.Column(c).Padding(pagePadTop, 32, pagePadFoot).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
+					for _, ct := range s.contributions(name, "card") {
+						s.cardView(c, pal, name, s.contribCard(name, ct), "c:"+ct.ID)
+					}
+					if len(ch.entries) == 0 {
+						s.introView(c, pal, name, intro, ch)
+					}
+					for i, e := range ch.entries {
+						switch {
+						case e.out != nil:
+							s.outgoingView(c, pal, name, e.out, i)
+						case e.item.Kind == "card":
+							s.cardView(c, pal, name, e.item, i)
+						default:
+							ui.Column(c).Key(i).Children(func() {
+								at, _ := time.Parse(time.RFC3339, e.item.TS)
+								if !s.dispatchReceipt(c, pal, name, e.item.ID, e.item.Text, at) {
+									markdown.View(c, e.item.Text, pal.reply)
+								}
+							})
+						}
+					}
+					if !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait {
+						ui.Row(c).Key("waiting").Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Spinner(c).Size(13, 13).TextColor(pal.running)
+							ui.Text(c, s.pluginTitle(name)+" 正在处理…").FontSize(13).TextColor(t.TextMuted)
 						})
 					}
-				}
-				if !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait {
-					ui.Row(c).Key("waiting").Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Spinner(c).Size(13, 13).TextColor(pal.running)
-						ui.Text(c, s.pluginTitle(name)+" 正在处理…").FontSize(13).TextColor(t.TextMuted)
-					})
-				}
+				})
 			})
 		})
-	})
+	}
+	composer := func() {
+		for i, ask := range s.asksOf(name) {
+			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.req.ID), true)
+		}
+		if intro != nil && len(intro.Suggestions) > 0 && len(ch.entries) > 0 {
+			// The intro's examples stay at hand once the conversation started.
+			ui.Row(c).Key("chips").Gap(4).Wrap().Children(func() {
+				for i, sg := range intro.Suggestions {
+					chip := chipButton(c, pal, i, sg.Text, false).Tooltip(sg.Text)
+					chip.Children(func() { ui.Text(c, sg.Label).FontSize(12).TextColor(t.TextMuted).SingleLine() })
+					if chip.Clicked() {
+						setDraft(&ch.input, sg.Text)
+					}
+				}
+			})
+		}
+		// The assistant reads files: they go with the next message.
+		var lead func(composerFit)
+		var files composerFiles
+		if name == s.assistantPlugin() {
+			files = s.imageFiles(func() int { return len(ch.attached) }, maxAttached, func(path string, size int64) {
+				ch.addFile(sidecar.InboxFile{Path: path, Name: filepath.Base(path), Size: size})
+			})
+			lead = func(composerFit) {
+				b := composerSquare(c, pal, icPlus, "加到这条消息")
+				b.PopoverMenuButton(func(mn *ui.Menu) {
+					visualMenu(mn, &ch.input)
+					if s.PickFiles != nil && mn.Item("添加附件…").Chosen() {
+						s.attachFiles(name)
+					}
+				})
+				drop := -1
+				for i, f := range ch.attached {
+					if s.fileChip(c, pal, f, i, true) {
+						drop = i
+					}
+				}
+				if drop >= 0 {
+					s.releaseImage(ch.attached[drop].Path)
+					ch.attached = slices.Delete(ch.attached, drop, drop+1)
+				}
+			}
+		}
+		// Who runs a message to the assistant: she does, as her settings
+		// say. The foot names her right after the ＋, where a task's
+		// executor chip stands, so an inbox and a task's box read the
+		// same, and says why there is nothing to pick.
+		if name == s.assistantPlugin() {
+			plus := lead
+			lead = func(fit composerFit) {
+				plus(fit)
+				lockedRun(c, pal, fit, s.pluginTitle(name),
+					"这条消息交给「"+s.pluginTitle(name)+"」：它按自己的设定跑，执行者和权限都在插件的设定里",
+					func() { s.speakerMark(c, name, 16) })
+			}
+		}
+		messageBox(c, pal, &ch.input, "plugin:"+name, "发给 "+s.pluginTitle(name)+"…", 1, false, func(text string) {
+			s.sendInbox(name, ch, text)
+		}, nil, lead, nil, false, files)
+	}
+	if name == dailySource && name == s.assistantPlugin() && s.App != nil && !s.isRemote() {
+		ct := s.indexContact()
+		ct.Home = s.App.Identity.ID
+		for _, e := range ch.entries {
+			if e.item == nil || e.item.Kind == "card" {
+				continue
+			}
+			if run, ok := strings.CutPrefix(e.item.ID, "task-started-"); ok && run != "" {
+				ct.DispatchRuns = append(ct.DispatchRuns, run)
+			}
+		}
+		s.botLayout(c, pal, ct, s.botChatState(botPage(ct.Home, ct.ID)), h, messages, composer)
+		return
+	}
+	pageHeader(c, pal, h)
+	messages()
 	ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
-			for i, ask := range s.asksOf(name) {
-				s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.req.ID), true)
-			}
-			if intro != nil && len(intro.Suggestions) > 0 && len(ch.entries) > 0 {
-				// The intro's examples stay at hand once the conversation started.
-				ui.Row(c).Key("chips").Gap(4).Wrap().Children(func() {
-					for i, sg := range intro.Suggestions {
-						chip := chipButton(c, pal, i, sg.Text, false).Tooltip(sg.Text)
-						chip.Children(func() { ui.Text(c, sg.Label).FontSize(12).TextColor(t.TextMuted).SingleLine() })
-						if chip.Clicked() {
-							setDraft(&ch.input, sg.Text)
-						}
-					}
-				})
-			}
-			// The assistant reads files: they go with the next message.
-			var lead func(composerFit)
-			var files composerFiles
-			if name == s.assistantPlugin() {
-				files = s.imageFiles(func() int { return len(ch.attached) }, maxAttached, func(path string, size int64) {
-					ch.addFile(sidecar.InboxFile{Path: path, Name: filepath.Base(path), Size: size})
-				})
-				lead = func(composerFit) {
-					b := composerSquare(c, pal, icPlus, "加到这条消息")
-					b.PopoverMenuButton(func(mn *ui.Menu) {
-						visualMenu(mn, &ch.input)
-						if s.PickFiles != nil && mn.Item("添加附件…").Chosen() {
-							s.attachFiles(name)
-						}
-					})
-					drop := -1
-					for i, f := range ch.attached {
-						if s.fileChip(c, pal, f, i, true) {
-							drop = i
-						}
-					}
-					if drop >= 0 {
-						s.releaseImage(ch.attached[drop].Path)
-						ch.attached = slices.Delete(ch.attached, drop, drop+1)
-					}
-				}
-			}
-			// Who runs a message to the assistant: she does, as her settings
-			// say. The foot names her right after the ＋, where a task's
-			// executor chip stands, so an inbox and a task's box read the
-			// same, and says why there is nothing to pick.
-			if name == s.assistantPlugin() {
-				plus := lead
-				lead = func(fit composerFit) {
-					plus(fit)
-					lockedRun(c, pal, fit, s.pluginTitle(name),
-						"这条消息交给「"+s.pluginTitle(name)+"」：它按自己的设定跑，执行者和权限都在插件的设定里",
-						func() { s.speakerMark(c, name, 16) })
-				}
-			}
-			messageBox(c, pal, &ch.input, "plugin:"+name, "发给 "+s.pluginTitle(name)+"…", 1, false, func(text string) {
-				s.sendInbox(name, ch, text)
-			}, nil, lead, nil, false, files)
-		})
+		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(composer)
 	})
 }
 

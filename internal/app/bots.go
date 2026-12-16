@@ -500,6 +500,9 @@ type Contact struct {
 	// AvatarFile is the picture the owner uploaded for a bot whose home is
 	// here, "" without one.
 	AvatarFile string `json:"-"`
+	// Local task-start receipts, in conversation order. Do not publish
+	// personal execution identifiers in device or organisation snapshots.
+	DispatchRuns []string `json:"-"`
 }
 
 // localSummaries are this device's own bots as other devices see them (the
@@ -588,6 +591,11 @@ func (a *App) Contacts() []Contact {
 		if conv, err := a.conversation(s.Home, s.ID); err == nil {
 			c.Last, c.Unread = conv.Last(), conv.Unread()
 			for _, m := range conv.Messages {
+				if s.Home == a.Identity.ID && !isOrgBot(s.ID) && s.Source != bots.SourceLocalAgent && m.From == "bot" && len(m.Card) == 0 {
+					if run, ok := strings.CutPrefix(m.ID, "task-started-"); ok && run != "" {
+						c.DispatchRuns = append(c.DispatchRuns, run)
+					}
+				}
 				if m.From == "me" && m.Status == "queued" {
 					c.Queued++
 				}
@@ -1505,6 +1513,11 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 				c.State, deliver = board.Queued, true
 			}
 		case "dispatch":
+			// A review is for this recipient, even if another window
+			// reassigned the proposal while the review was open.
+			if req.Assignee != "" && req.Assignee != c.Assignee {
+				return errCard("接收任务的 Bot 已变更，请重新查看")
+			}
 			if c.State != board.Proposed {
 				return errCard("只有「提议」的卡片能派出")
 			}

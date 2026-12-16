@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -92,6 +93,15 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	as, qs := v.pending(tk)
 	short := endedShort(sess)
 	pageHeader(c, pal, head{title: taskTitle(tk), actions: func() {
+		if ct, ok := s.dispatchContact(tk); ok {
+			if smallButton(c, btnGhost, "返回 "+ct.Name).MaxWidth(144).Tooltip(ct.Name).Clicked() {
+				if ct.ID == bots.IndexID {
+					s.openIndex()
+				} else {
+					s.openBot(ct)
+				}
+			}
+		}
 		if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
 			termViewSwitch(c, pal, false, func(toTerminal bool) {
 				if toTerminal {
@@ -655,7 +665,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 				s.entryThumbs(c, e)
 				text, files := splitAttachments(e.Text)
 				if d, ok := dispatchFor(tk, e); ok {
-					ui.Text(c, s.sourceLabel(v.ws, tk.meta.Source)+" 派发 · "+d.Title).FontSize(13).FontWeight(600)
+					ui.Text(c, s.dispatchSource(v, tk)+" 派发 · "+d.Title).FontSize(13).FontWeight(600)
 					ui.Text(c, d.requirement()).FontSize(14).Selectable().LineHeight(1.5)
 					if d.Trigger.Text != "" && d.Trigger.Text != d.requirement() {
 						k := "original:" + e.Key
