@@ -15,7 +15,7 @@ import (
 // A narrow page's card with a stop splits the controls into two rows; the
 // compact card (看板's detail) never does. Each row gives up detail as the card
 // narrows, and the model's name ellipsizes for whatever the levels still do
-// not leave. The width the levels read is the card's own, not the window's: a
+// not leave; in a narrow compact card it goes, leaving the model's mark. The width the levels read is the card's own, not the window's: a
 // window with the right column open is a narrower card, and the foot has to
 // hold there too.
 
@@ -212,12 +212,12 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		fit.permission = cardW >= 450
 		fit.executor = cardW >= 320
 	}
-	// A compact card keeps its foot one row however narrow: who runs it and
-	// what it may do go to their marks, and the model's name takes the room
-	// that leaves.
+	// A compact card keeps its foot one row however narrow: who runs it,
+	// what it may do and the model go to their marks, the model's name
+	// hidden rather than cut to half of itself; its tooltip still says it.
 	if sp.compact && cardW < 480 {
 		// Under 340 the chips' ⌄ go too: the marks still open their menus.
-		fit = composerFit{modelName: min(140, max(48, cardW-250)), chevron: cardW >= 340}
+		fit = composerFit{chevron: cardW >= 340}
 	}
 	stack := sp.lead != nil && sp.trail != nil && !sp.compact && cardW < 540 && sp.stop != nil
 	if stack {

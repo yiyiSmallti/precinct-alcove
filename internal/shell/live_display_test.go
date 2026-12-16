@@ -266,7 +266,9 @@ func TestLiveDisplayTerminalPreview(t *testing.T) {
 		t.Fatal(name)
 	}
 	r := taskRow{tk: tk, term: true}
-	if got := s.previewLines(r); len(got) != 1 || !strings.Contains(got[0].text, "运行 git status") {
+	if got := s.previewLines(r); len(got) != 1 || got[0].step == nil {
+		t.Fatal(got)
+	} else if brief, _ := stepBrief(got[0].step); !strings.Contains(brief, "运行 git status") {
 		t.Fatal(got)
 	}
 	tk.meta.Terminal.AgentSession = "known"

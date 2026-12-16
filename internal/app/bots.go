@@ -1282,11 +1282,12 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 		if !b.CanAssign(to.ID) {
 			return board.Card{}, errCard("assign: 「%s」不能给「%s」派卡（permissions.assign 里没有它）", b.SoulName, to.ID)
 		}
-		state = board.Proposed // the owner dispatches it
+		state = board.Proposed // owner review unless the parent dispatcher approves below
 	}
+	var parent board.Card
 	depth := 1
 	if in.ParentID != "" {
-		parent, ok := a.findCard(in.ParentID)
+		parent, ok = a.findCard(in.ParentID)
 		if !ok {
 			return board.Card{}, errCard("父卡片 %q 不在看板上", in.ParentID)
 		}
@@ -1303,6 +1304,10 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 		c.Device = "auto"
 	}
 	if to.Home == a.Identity.ID {
+		if c.State == board.Proposed && c.ParentID != "" {
+			c.State, c.Note = a.reviewProposal(ctx, parent, c)
+			c.ReviewedChild = c.State == board.Queued
+		}
 		return a.storeCard(ctx, c)
 	}
 	req := &mesh.CardCreateRequest{ID: c.ID, Title: c.Title, Body: c.Body, Assignee: c.Assignee, Origin: c.Origin, ParentID: c.ParentID,
@@ -1508,6 +1513,7 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 				return errCard("卡片已经结束")
 			}
 			oldAssignee, stop = c.Assignee, c.Delivered
+			c.ReviewedChild = false
 			c.Assignee, c.Delivered, c.Question = to.ID, false, ""
 			if c.State != board.Proposed {
 				c.State, deliver = board.Queued, true
@@ -2034,7 +2040,7 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 		req.Origin = "me"
 	}
 	return a.storeCard(ctx, board.Card{ID: req.ID, Title: strings.TrimSpace(req.Title), Body: req.Body, Assignee: to.ID, Home: a.Identity.ID,
-		Origin: req.Origin, ParentID: req.ParentID, Depth: depth, WorkspaceID: req.WorkspaceID, Device: req.Device, Due: req.Due, State: state})
+		FromPeer: true, Origin: req.Origin, ParentID: req.ParentID, Depth: depth, WorkspaceID: req.WorkspaceID, Device: req.Device, Due: req.Due, State: state})
 }
 
 // botStores are the bots' stores and the UI's hooks for them, kept on App.
