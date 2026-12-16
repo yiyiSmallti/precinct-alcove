@@ -66,7 +66,7 @@ func TestWaitingPanelTasks(t *testing.T) {
 		t.Fatalf("first push told %q", got)
 	}
 	s.mu.Lock()
-	n := s.waitingTotal()
+	n := s.waitingSummary("").n
 	s.mu.Unlock()
 	if n != 2 {
 		t.Fatalf("waitingTotal %d, want the two live waiting tasks", n)

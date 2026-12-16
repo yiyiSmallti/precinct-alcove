@@ -1740,7 +1740,7 @@ func (s *Shell) Activity() (running, waiting int) {
 				}
 			}
 		}
-		waiting = s.waitingTotal()
+		waiting = s.waitingSummary("").n
 	})
 	return running, waiting
 }
