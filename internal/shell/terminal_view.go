@@ -620,7 +620,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 }
 
 // The 新建 chevron's popover lists the terminal sessions itself (看板's
-// newEntryMenu): Claude Code, Codex or a terminal, each in its own worktree
+// newEntryButton): Claude Code, Codex or a terminal, each in its own worktree
 // where the workspace can grow one. The section is named for where the work
 // opens, a terminal: a unit of work is a 任务, and 会话 is only the CLI's
 // own session, which each item names.

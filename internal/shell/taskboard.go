@@ -339,25 +339,17 @@ func (s *Shell) botFilterMenu(c *ui.Context, pal *palette) {
 	})
 }
 
-// newEntryMenu is the title bar's right side: the project the board lists
-// (and where a new task starts), then 新任务 with the chevron's menu of who
-// takes it — or a terminal session. Start in the named workspace; only an
-// explicit choice in the menu changes the assignee of an existing draft.
-// previewW is the detail column's width: the menu drops under its chevron
-// inside the list column, never over the preview's head (a menu of the
-// system's has no placement of its own).
-func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView, previewW float32) {
+// boardScope is the board's project filter, as a control that says so: the
+// chosen project's name and a chevron, every project of the sidebar's scope
+// in its menu. Picking one also makes it where a new task starts.
+func (s *Shell) boardScope(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	name := s.wsName(v.ws)
 	filterName := "全部项目"
 	if w := s.find(s.boardWS); s.boardWS != "" && w != nil {
 		filterName = s.wsName(*w)
 	} else if s.boardWS != "" {
 		s.boardWS = "" // a project that is gone narrows nothing
 	}
-	// The board's project filter, as a control that says so: the chosen
-	// project's name and a chevron, every project of the sidebar's scope in
-	// its menu. Picking one also makes it where a new task starts.
 	scope := ui.Row(c).Key("board-scope").Height(btnM.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
 		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("按项目筛选").Tooltip("看板上只看哪个项目的任务").
 		Shrink(1).MinWidth(0).MaxWidth(200).Transition(fade)
@@ -383,17 +375,26 @@ func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView, previewW fl
 			}
 		}
 	})
-	if button(c, btnPrimary, "新任务").Tooltip(withKey("在「"+name+"」里新建任务", "N")).Clicked() {
+}
+
+// newEntryButton is the title bar's one main action: 新任务, split, its
+// chevron half the menu of who takes it — or a terminal session. Start in
+// the named workspace; only an explicit choice in the menu changes the
+// assignee of an existing draft. The menu drops under the button, its end
+// at the button's.
+func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
+	name := s.wsName(v.ws)
+	main, b := splitButton(c, "新任务", "新建")
+	main.Tooltip(withKey("在「"+name+"」里新建任务", "N"))
+	b.Tooltip("选择执行者或新建终端")
+	if main.Clicked() {
 		s.newTask(v.ws.ID)
 	}
-	b := iconButton(c, pal, icChevron, "新建", false).Tooltip("选择执行者或新建终端会话")
 	if b.Clicked() {
 		s.newMenuOpen = !s.newMenuOpen
 	}
 	ui.PopoverBase(c, b, &s.newMenuOpen, func(panel ui.Element) {
-		// Under the chevron, its end at the list column's right edge: the
-		// preview column starts previewW left of the sheet's edge.
-		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, previewW, 0, 0).Width(240).Padding(4))
+		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0).Width(240).Padding(4))
 		if listRow(c, pal, "new:index", "交给 "+s.agentName(), false, func() {
 			ui.Text(c, "交给 "+s.agentName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}) {
@@ -432,6 +433,30 @@ func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView, previewW fl
 			}
 		}
 	})
+}
+
+// splitButton is a main action with a menu of its ways beside it: one
+// filled button, the chevron its own half past a hairline, so the two read
+// as one control and not as a button and a stray arrow.
+func splitButton(c *ui.Context, label, more string) (main, menu ui.Element) {
+	f := accentFill(c.Theme())
+	half := func(name string, padL, padR float32, body func()) ui.Element {
+		b := ui.ButtonBase(c).Height(btnM.h).Padding(0, padR, 0, padL).Label(name).Cursor(ui.CursorPointer).AlignItems(ui.Center).Transition(fade)
+		switch {
+		case b.Pressed():
+			b.Background(f.press)
+		case b.Hovered():
+			b.Background(f.hover)
+		}
+		b.TextColor(f.fg).Children(body)
+		return b
+	}
+	ui.Row(c).Key("split:" + label).Height(btnM.h).Radius(btnM.r).Clip().Background(f.bg).AlignItems(ui.Center).Shrink(0).Children(func() {
+		main = half(label, btnM.padX, btnM.padX-2, func() { ui.Text(c, label).FontSize(btnM.font).SingleLine() })
+		ui.Box(c).Width(1).Height(14).Background(f.fg.Alpha(0.35)).Shrink(0)
+		menu = half(more, 6, 7, func() { ui.Icon(c, icChevron).Size(12, 12) })
+	})
+	return main, menu
 }
 
 // boardRows is every row 看板 lists: the tasks, each marked with what of it
@@ -557,13 +582,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 	counts := countRows(rows)
 	// A column that says the same on every row says nothing: the executor
 	// shows only when the rows have more than one between them.
-	executors := false
-	for _, r := range rows {
-		if r.term || r.botKey() != rows[0].botKey() {
-			executors = true
-			break
-		}
-	}
+	executors := boardExecutors(rows)
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(4, 0, 32).Children(func() {
 			for gi, g := range taskGroups {
@@ -770,7 +789,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				stateMark(c, pal, r.mark)
 			})
-			ui.Text(c, taskGroups[r.group].title).FontSize(11.5).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
+			ui.Text(c, r.headWord()).FontSize(11.5).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
 			ui.Spacer(c)
 			// A task whose detail has its box stops from the box's own
 			// stop; one that takes no text keeps the way to stop it here.
@@ -812,6 +831,25 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	// selected row names the task, and the preview says it once, in the
 	// message's own bubble.
 	lines := s.previewLines(r)
+	// Following the foot, the preview starts at a whole line: while what it
+	// holds runs past the top, the oldest line goes, one a frame, rather
+	// than a pale half of it showing under the head.
+	// A row shown afresh, or a card that came or went, starts again with
+	// all its lines.
+	sig := fmt.Sprintf("%s|%t", r.key, s.previewHasPending(r))
+	if s.previewSig != sig {
+		s.previewSig, s.previewSkip = sig, 0
+		c.Invalidate()
+	}
+	if sc := &s.previewScroll; s.previewFor != r.key || sc.Y >= sc.MaxY-1 {
+		if s.previewFor == r.key && sc.MaxY > 0 && s.previewSkip < len(lines)-1 {
+			s.previewSkip++
+			c.Invalidate()
+		}
+		s.previewFor = r.key
+		sc.Y = math.MaxFloat32
+	}
+	lines = lines[min(s.previewSkip, max(len(lines)-1, 0)):]
 	titled := len(lines) > 0 && lines[0].user && strings.HasPrefix(strings.TrimSpace(lines[0].text), strings.TrimSuffix(r.title, "…"))
 	if !titled || r.tokens > 0 {
 		ui.Column(c).Shrink(0).Padding(0, 16, 12).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -828,10 +866,6 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	// The newest lines and what waits on the user stand at the foot: the
 	// preview opens there and stays there, as the conversation does, so a
 	// card's 允许 is in sight under however much came before it.
-	if sc := &s.previewScroll; s.previewFor != r.key || sc.Y >= sc.MaxY-1 {
-		s.previewFor = r.key
-		sc.Y = math.MaxFloat32
-	}
 	scrollFading(c, pal, &s.previewScroll, func() {
 		ui.Column(c).Padding(12, 16, 24).Gap(12).Children(func() {
 			if r.tk != nil && r.tk.meta.Source != "" {
@@ -871,6 +905,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 					markdown.View(c, ln.text, pal.md)
 				})
 			}
+			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
 			if task := r.panel; task != nil {
 				switch {
@@ -924,6 +959,45 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		s.composerRunning(c, pal, v, tk, in, "preview:"+r.key, placeholder, 1, false,
 			func(text string) { s.queueMessage(v, tk, text) }, nil, stop, true)
 	})
+}
+
+// headWord is the state a row's detail says over it: the group's word, and
+// for a task waiting on the user what it waits for (等你确认), the word its
+// own page says (statusOf).
+func (r taskRow) headWord() string {
+	if r.group == groupWait && r.state != "" {
+		return r.state
+	}
+	return taskGroups[r.group].title
+}
+
+// previewEnding is how a task that is not running ended, with the way on
+// its own page offers: a send that did not go and a failed turn get the
+// error card and its actions, a turn the user stopped its bar with 继续.
+func (s *Shell) previewEnding(c *ui.Context, pal *palette, r taskRow) {
+	v, tk := r.v, r.tk
+	if r.term || v == nil || tk == nil || tk.session.Running() || tk.starting {
+		return
+	}
+	if tk.err != "" {
+		if !s.envBlocks(tk) {
+			s.errorCard(c, pal, "err:"+tk.meta.ID, failureOf(tk.err), func() {
+				tk.err = ""
+				s.send(v, tk, "继续")
+			})
+		}
+		return
+	}
+	es := displayEntries(tk)
+	if len(es) == 0 || es[len(es)-1].Kind != events.Notice {
+		return
+	}
+	e := es[len(es)-1]
+	var resume func()
+	if stoppedByUser(e) && s.previewTakesText(r) {
+		resume = func() { s.send(v, tk, "继续") }
+	}
+	s.noticeRow(c, pal, v, tk, e, resume)
 }
 
 // previewTakesText reports whether the row's detail has a box: a bot's card
@@ -1031,7 +1105,13 @@ func (s *Shell) previewLines(r taskRow) []previewLine {
 			if brief == "" || sensitiveTerminalLine.MatchString(brief) {
 				brief = "执行工具"
 			}
-			lines = append(lines, previewLine{text: stepStatus(e) + " · " + brief, step: true})
+			// A step still open says how its task is going, as the head
+			// does: one waiting on the user is not 进行中.
+			word := stepStatus(e)
+			if e.Busy() && r.group != groupRun {
+				word = r.headWord()
+			}
+			lines = append(lines, previewLine{text: word + " · " + brief, step: true})
 			continue
 		}
 		if e.Kind != events.User && e.Kind != events.Assistant {

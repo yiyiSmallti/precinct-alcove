@@ -37,8 +37,17 @@ func TestWaitingCountsAgree(t *testing.T) {
 	if !tt.HasText("出错 · 在看板里处理") {
 		t.Fatalf("Index does not say 出错 · 在看板里处理; texts: %v", tt.Texts())
 	}
-	if got := indexState(indexReady, indexLoad{waiting: 1, wait: "等你确认"}); got != "等你确认 · 在看板里处理" {
+	if got := indexState(indexReady, indexLoad{waiting: 1, wait: "等你确认", waitAway: true}); got != "等你确认 · 在看板里处理" {
 		t.Fatalf("indexState = %q", got)
+	}
+	// The task open in front of the user is not sent to 看板; a key that is
+	// no good says so, and where it is fixed.
+	if got := indexState(indexReady, indexLoad{waiting: 1, wait: "等你确认"}); got != "等你确认" {
+		t.Fatalf("indexState with the task open = %q", got)
+	}
+	key := failureOf("401 invalid api key")
+	if got := indexState(indexReady, indexLoad{failed: 1, fail: &key, failAway: true}); got != "API 密钥无效 · 去设置" {
+		t.Fatalf("indexState for a bad key = %q", got)
 	}
 	if got := indexState(indexReady, indexLoad{running: 2, failed: 1}); got != "在忙 · 2 个任务" {
 		t.Fatalf("indexState at work = %q", got)

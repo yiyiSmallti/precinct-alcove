@@ -19,7 +19,7 @@ import (
 
 // approvalCard asks the user to allow a step past the workspace's bounds,
 // or to refuse it: what it is about to do, why, and the command itself, two
-// lines of it until the user asks for all of it. It is one card wherever it
+// rows of it, its end among them, until the user asks for all of it. It is one card wherever it
 // stands (in the task over the composer, on 待处理, in 看板's preview): the
 // same frame, head, buttons and spacing; foot is what a place adds under the
 // buttons (待处理's line for an answer of the user's own). Once answered it
@@ -395,9 +395,26 @@ func commandParts(line string) []string {
 	return out
 }
 
+// pathParts splits a word after each '/', so a path wraps between its
+// folders, never inside a name (交付 stays one word).
+func pathParts(word string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(word); i++ {
+		if word[i] == '/' {
+			out = append(out, word[start:i+1])
+			start = i + 1
+		}
+	}
+	if start < len(word) {
+		out = append(out, word[start:])
+	}
+	return out
+}
+
 // commandUsable is the room a command's box gives the text: its width from
 // the last frame, else the conversation's column on a window this wide
-// less what the card and the box take (as approvalLong estimates it).
+// less what the card and the box take.
 func commandUsable(c *ui.Context, txt ui.Element) float32 {
 	if w := txt.LayoutBounds().W; w > 0 {
 		return w
@@ -414,75 +431,122 @@ func spaceWidth(c *ui.Context, pal *palette) float32 {
 	return max(wide-thin, 1)
 }
 
-// commandRows is how many rows one line of a command takes at usable: a
-// word that does not fit starts a new row; a word wider than the room
-// wraps inside itself over the rows it needs, never cut. Spaces are their
-// own unit: they fill the row's end but never open a row of their own.
-func commandRows(c *ui.Context, pal *palette, line string, usable float32) int {
-	spW := spaceWidth(c, pal)
-	rows := 0
-	cur := float32(0)
-	for _, part := range commandParts(line) {
-		word := strings.TrimRight(part, " ")
-		spaces := float32(len(part) - len(word))
-		pw, _ := c.MeasureText(0, ui.Span{Text: word, Font: pal.mono, Size: 12})
-		if cur > 0 && cur+pw > usable {
-			rows++
-			cur = 0
+// middleCut is word shortened in its middle to what fits: a path keeps its
+// first folder and as many of its last as fit, joined by 「…/」, so where
+// it ends (the file a command writes) is always seen; a word with no
+// folders keeps its two ends.
+func middleCut(word string, fits func(string) bool) string {
+	if parts := pathParts(word); len(parts) >= 3 {
+		head, tail := parts[0], ""
+		i := len(parts) - 1
+		for ; i > 0 && fits(head+"…/"+parts[i]+tail); i-- {
+			tail = parts[i] + tail
 		}
-		if pw > usable {
-			rows += wideRows(pw, usable)
-			cur = 0
-			continue // its spaces stay off the next row's start
-		}
-		cur += pw + spaces*spW
-		if cur > usable {
-			cur = usable
+		if tail != "" {
+			for j := 1; j <= i && fits(head+parts[j]+"…/"+tail); j++ {
+				head += parts[j]
+			}
+			return head + "…/" + tail
 		}
 	}
-	if cur > 0 {
-		rows++
+	r := []rune(word)
+	lo, hi := 1, len(r)/2
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if fits(string(r[:mid]) + "…" + string(r[len(r)-mid:])) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
 	}
-	return max(rows, 1)
+	return string(r[:lo]) + "…" + string(r[len(r)-lo:])
 }
 
-// wideRows is how many rows a word wider than usable takes, wrapped inside
-// itself: a row breaks before the glyph that would cross its edge, so each
-// gives up to a glyph of its width.
-func wideRows(pw, usable float32) int {
-	return max(1, int(math.Ceil(float64(pw/max(usable-12, 1)))))
+// commandLayout lays a command out in rows of usable width, as its box
+// draws them. A row breaks at a space or, inside a path wider than the
+// row, after a '/'; a part wider than a whole row is cut by glyphs, never
+// through one. Folded, a word wider than a row is shortened in its middle
+// (middleCut) and a command of more than approvalRows rows keeps its first
+// rows and its last, an ellipsis between: its tail, where it writes, is
+// never what goes. cut is whether the folded rows leave anything out.
+func commandLayout(c *ui.Context, pal *palette, cmd string, usable float32, folded bool) (rows []string, cut bool) {
+	measure := func(s string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: s, Font: pal.mono, Size: 12})
+		return w
+	}
+	fits := func(s string) bool { return measure(s) <= usable }
+	spW := spaceWidth(c, pal)
+	for _, line := range strings.Split(strings.TrimRight(cmd, "\n"), "\n") {
+		var row strings.Builder
+		cur := float32(0)
+		put := func(piece string, spaces int) {
+			pw := measure(piece)
+			if cur > 0 && cur+pw > usable {
+				rows = append(rows, strings.TrimRight(row.String(), " "))
+				row.Reset()
+				cur = 0
+			}
+			row.WriteString(piece)
+			row.WriteString(strings.Repeat(" ", spaces))
+			cur += pw + float32(spaces)*spW
+		}
+		for _, part := range commandParts(line) {
+			word := strings.TrimRight(part, " ")
+			spaces := len(part) - len(word)
+			switch {
+			case fits(word):
+				put(word, spaces)
+			case folded:
+				cut = true
+				put(middleCut(word, fits), spaces)
+			default:
+				pieces := pathParts(word)
+				for i, piece := range pieces {
+					sp := 0
+					if i == len(pieces)-1 {
+						sp = spaces
+					}
+					for !fits(piece) {
+						r := []rune(piece)
+						n := 1
+						for n < len(r) && fits(string(r[:n+1])) {
+							n++
+						}
+						put(string(r[:n]), 0)
+						piece = string(r[n:])
+					}
+					put(piece, sp)
+				}
+			}
+		}
+		rows = append(rows, strings.TrimRight(row.String(), " "))
+	}
+	if folded && len(rows) > approvalRows {
+		rows = append(append(rows[:approvalRows-2:approvalRows-2], "…"), rows[len(rows)-1])
+		cut = true
+	}
+	return rows, cut
 }
 
 // approvalRows is how many rows of a command an approval shows before the
-// user asks for all of it: enough for most commands whole, with where they
-// write.
+// user asks for all of it: enough for most commands whole.
 const approvalRows = 4
 
-// approvalLong reports whether a command needs the whole-command toggle: more
-// than the box's rows, measured in the room the box itself gives the text,
-// in the font it draws it: a Chinese character counts its width, and a line
-// of the command that wraps by itself counts the lines it takes.
+// approvalLong reports whether a command needs the whole-command toggle:
+// folded in the room its box gives it, in the font it draws it, it leaves
+// something out (commandLayout).
 func approvalLong(c *ui.Context, pal *palette, cmd string, txt ui.Element) bool {
 	if strings.TrimSpace(cmd) == "" {
 		return false
 	}
-	usable := commandUsable(c, txt)
-	n := 0
-	for _, line := range strings.Split(strings.TrimRight(cmd, "\n"), "\n") {
-		n += commandRows(c, pal, line, usable)
-		if n > approvalRows {
-			return true
-		}
-	}
-	return false
+	_, cut := commandLayout(c, pal, cmd, commandUsable(c, txt), true)
+	return cut
 }
 
-// approvalCommand is the command an approval runs: its first rows, until
-// the user asks for all of it. It returns the element holding the command,
-// whose width from the last frame is the room the command had. A command
-// wraps at spaces — a path or a flag stays whole on its line — and a part
-// wider than the line wraps inside itself, so where a command writes is
-// never cut off.
+// approvalCommand is the command an approval runs: its folded rows until
+// the user asks for all of it (commandLayout). It returns the element
+// holding the command, whose width from the last frame is the room the
+// command had.
 func approvalCommand(c *ui.Context, pal *palette, cmd string, expanded bool) ui.Element {
 	var txt ui.Element
 	box := ui.Column(c).Padding(8, 12, 8).Radius(radL).Background(pal.term)
@@ -492,83 +556,18 @@ func approvalCommand(c *ui.Context, pal *palette, cmd string, expanded bool) ui.
 	box.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45)).Shrink(0)
-			// The column is named the whole command: the parts it splits
+			// The column is named the whole command: the rows it splits
 			// into are for the eyes, the name for a screen reader (and a
 			// test looking the command up).
 			txt = ui.Column(c).Grow(1).MinWidth(0).Label(cmd)
-			usable := commandUsable(c, txt)
-			// The collapsed card shows the first rows the command takes;
-			// 完整命令 opens all of it (that button is the cue there is more,
-			// so a cut row carries no tail of its own).
-			rowsLeft := -1
-			if !expanded {
-				rowsLeft = approvalRows
-			}
+			rows, _ := commandLayout(c, pal, cmd, commandUsable(c, txt), !expanded)
 			txt.Children(func() {
-				stop := false
-				for i, line := range strings.Split(strings.TrimRight(cmd, "\n"), "\n") {
-					if stop || rowsLeft == 0 {
-						break
+				for i, row := range rows {
+					if row == "" {
+						row = " "
 					}
-					ui.Row(c).Key(fmt.Sprintf("cmd:%d", i)).Wrap().Grow(1).Children(func() {
-						cur := float32(0)
-						if line == "" {
-							ui.Text(c, " ").FontSize(12).Font(pal.mono).LineHeight(1.45)
-							rowsLeft--
-							return
-						}
-						// A part's spaces draw as a spacer: a text's
-						// trailing spaces draw no width of their own.
-						spW := spaceWidth(c, pal)
-						for _, part := range commandParts(line) {
-							word := strings.TrimRight(part, " ")
-							spaces := float32(len(part) - len(word))
-							pw, _ := c.MeasureText(0, ui.Span{Text: word, Font: pal.mono, Size: 12})
-							if cur > 0 && cur+pw > usable {
-								rowsLeft--
-								cur = 0
-							}
-							if rowsLeft == 0 {
-								stop = true
-								return
-							}
-							if word != "" {
-								t := ui.Text(c, word).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(pal.termText).Selectable()
-								if pw > usable {
-									// Wider than the line, it takes whole rows
-									// of its own and wraps inside itself; its
-									// spaces stay off the next row's start.
-									n := wideRows(pw, usable)
-									t.Width(usable)
-									if rowsLeft > 0 && n >= rowsLeft {
-										t.MaxLines(rowsLeft).Ellipsis("…")
-										rowsLeft = 0
-										stop = true
-										return
-									}
-									rowsLeft -= n
-									cur = 0
-									continue
-								}
-								t.SingleLine().Shrink(0)
-							}
-							cur += pw
-							if spaces > 0 {
-								sw := spaces * spW
-								if cur+sw <= usable {
-									ui.Box(c).Width(sw).Height(1)
-									cur += sw
-								} else {
-									cur = usable
-								}
-							}
-						}
-						// The row the line ends on, unless a wide part
-						// closed it.
-						if cur > 0 {
-							rowsLeft--
-						}
-					})
+					ui.Text(c, row).Key(fmt.Sprintf("cmd:%d", i)).FontSize(12).Font(pal.mono).LineHeight(1.45).
+						TextColor(pal.termText).SingleLine().Selectable()
 				}
 			})
 		})

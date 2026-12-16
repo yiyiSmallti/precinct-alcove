@@ -372,7 +372,11 @@ func scrollFading(c *ui.Context, pal *palette, track *ui.ScrollState, body func(
 		// conversation has at its top, the task's and 看板's preview alike.
 		// A block the edge cuts (a message's bubble, a line of words) is
 		// hidden whole down to its foot, never left as a pale strip of itself.
-		if track != nil && track.Y > 0 {
+		// A page following its foot asks for math.MaxFloat32 each frame:
+		// only content that ran past the top in the last frame (MaxY) is
+		// scrolled, else its first line would fade under a bar it does not
+		// reach.
+		if track != nil && track.Y > 0 && track.MaxY > 0 {
 			edgeFadeH(c, pal.content, true, fadeH+cutCover(sc.LayoutBounds(), blocks))
 		}
 		if track != nil && track.MaxY > 0 && track.Y >= track.MaxY-1 {

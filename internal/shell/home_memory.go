@@ -178,7 +178,7 @@ func (s *Shell) suggestStarts(w workspace.Workspace, now time.Time) []homeStart 
 			// that is in progress, paused for approval or explicitly closed.
 			if row.status.mark == markRun || row.status.mark == markWait || row.status.mark == markStop ||
 				row.status.word == wordWaitRuntime || row.status.word == wordQueued ||
-				s.settings.SidebarGTD && row.priority() != gtdDone && s.gtdCollapsed(row.gtdGroup()) {
+				s.settings.SidebarGTD && row.group() != groupDone && s.statusCollapsed(row.group()) {
 				continue
 			}
 			if n := conversationClue(t); n.request != "" && n.result != "" {

@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -318,8 +319,8 @@ func sideHeading(c *ui.Context, name string) {
 	ui.Text(c, name).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).SingleLine().Grow(1)
 }
 
-// Time mode preserves each project's fold state. GTD groups sessions by status
-// across all workspaces visible on the selected device.
+// Time mode preserves each project's fold state. 按状态 groups the tasks of
+// every workspace visible on the selected device in 看板's groups.
 func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.scope == scopeOrg && s.sidebarTarget() == nil {
@@ -330,17 +331,18 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		return
 	}
 	if s.settings.SidebarGTD {
-		list := s.gtdSessions()
+		list := s.statusSessions()
 		if len(list) == 0 {
 			ui.Text(c, "还没有任务").FontSize(12).TextColor(pal.subtle).Padding(4, 8)
 		}
+		counts := s.statusCounts(list)
 		for len(list) > 0 {
-			group := list[0].gtdGroup()
+			group := list[0].group()
 			n := 1
-			for n < len(list) && list[n].gtdGroup() == group {
+			for n < len(list) && list[n].group() == group {
 				n++
 			}
-			s.gtdSection(c, pal, group, list[:n])
+			s.statusSection(c, pal, group, counts.group[group], list[:n])
 			list = list[n:]
 		}
 		return
@@ -392,7 +394,15 @@ func (s *Shell) sidebarSession(v *wsView, tk *taskView) sidebarSession {
 	return row
 }
 
-func (s *Shell) gtdSessions() []sidebarSession {
+// group is the board's group of a sidebar row (taskGroups): the sidebar
+// 按状态 lists a task where 看板 does, by the same reading (sessionMark).
+func (row sidebarSession) group() int {
+	return groupOf(row.status.mark, row.status.word)
+}
+
+// statusSessions are the tasks of every workspace in the sidebar's scope in
+// 看板's groups and order, the pinned first in each group, then the newest.
+func (s *Shell) statusSessions() []sidebarSession {
 	var rows []sidebarSession
 	for _, w := range s.workspaces {
 		if !s.scope.includes(w) {
@@ -400,20 +410,16 @@ func (s *Shell) gtdSessions() []sidebarSession {
 		}
 		v := s.view(w.ID)
 		for _, tk := range v.tasks {
-			row := s.sidebarSession(v, tk)
-			if row.status.mark == markRest && row.status.word == "" && !s.isRemote() && s.App.TaskQueued(w.ID, tk.meta.ID) {
-				row.status.word = wordQueued
-			}
-			rows = append(rows, row)
+			rows = append(rows, s.sidebarSession(v, tk))
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
+		if x, y := a.group(), b.group(); x != y {
+			return x < y
+		}
 		if a.tk.meta.Pinned != b.tk.meta.Pinned {
 			return a.tk.meta.Pinned
-		}
-		if x, y := a.priority(), b.priority(); x != y {
-			return x < y
 		}
 		if !a.tk.meta.CreatedAt.Equal(b.tk.meta.CreatedAt) {
 			return a.tk.meta.CreatedAt.After(b.tk.meta.CreatedAt)
@@ -424,6 +430,52 @@ func (s *Shell) gtdSessions() []sidebarSession {
 		return a.v.ws.ID < b.v.ws.ID
 	})
 	return rows
+}
+
+// statusCounts counts the sidebar's groups as 看板 counts its own
+// (countRows): 等你 in the things pending, the rest in tasks.
+func (s *Shell) statusCounts(list []sidebarSession) rowCounts {
+	rows := make([]taskRow, len(list))
+	for i, row := range list {
+		rows[i] = taskRow{tk: row.tk, group: row.group(), term: row.tk.term != nil}
+	}
+	markBoardPending(rows, s.inboxEntries())
+	return countRows(rows)
+}
+
+// statusCollapsed reports whether a group of 按状态 is folded: 已完成 is
+// until the user opens it, the rest are open until the user folds them.
+func (s *Shell) statusCollapsed(group int) bool {
+	return (group == groupDone) != s.statusToggled[group]
+}
+
+// statusSection is a group of 按状态: its head (the state's word and its
+// count, as 看板's head says them) and its tasks. The rows carry the marks,
+// so the head is one quiet line.
+func (s *Shell) statusSection(c *ui.Context, pal *palette, group, n int, rows []sidebarSession) {
+	title := taskGroups[group].title
+	folded := s.statusCollapsed(group)
+	head := ui.Row(c).Key("status:"+title).Height(26).Margin(4, 0, 0, 0).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("状态分组：" + title).Tooltip("这里只数任务，看板还包含派单和待处理事项")
+	if head.Hovered() {
+		head.Background(pal.hover)
+	}
+	head.Children(func() {
+		arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
+		if folded {
+			arrow.Rotate(-90)
+		}
+		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted)
+		ui.Text(c, strconv.Itoa(n)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle)
+	})
+	if head.Clicked() {
+		s.statusToggled[group] = !s.statusToggled[group]
+		folded = !folded
+	}
+	if !folded {
+		for _, row := range rows {
+			s.taskRow(c, pal, row)
+		}
+	}
 }
 
 // sideTaskIndent is how far a project's tasks sit in from its head, so
@@ -531,9 +583,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		}
 		// Signs at the row's end in one column: the pin, then the mark of
 		// how it is going when that needs a look (running, 等你, 出错,
-		// 已停止), with its word on hover, else that it has news. The GTD
-		// plan is said by the GTD view's groups and the row's menu, not by
-		// a pill in this column.
+		// 已停止), with its word on hover, else that it has news.
 		if tk.meta.Pinned {
 			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		}
@@ -644,13 +694,50 @@ func indexState(rt indexRT, w indexLoad) string {
 	case rt == indexComing:
 		return "正在准备 · 好了就能说话"
 	case w.waiting > 0:
-		return w.wait + " · 在看板里处理"
+		return toBoard(w.wait, w.waitAway)
 	case w.running > 0:
 		return fmt.Sprintf("在忙 · %d 个任务", w.running)
 	case w.failed > 0:
-		return wordFailed + " · 在看板里处理"
+		return failLine(w.fail, w.failAway)
 	}
 	return "在线 · 说一句就开始"
+}
+
+// toBoard is a state of Index's line with the way to it: 看板, unless what
+// it counts is the task open in front of the user, whose card is right there.
+func toBoard(state string, away bool) string {
+	if away {
+		return state + " · 在看板里处理"
+	}
+	return state
+}
+
+// failLine names a failure plainly, as the error card does (failureOf): a
+// key that is no good is fixed in settings; a known failure says what it
+// was; one the service said in its own words is 出错.
+func failLine(f *failure, away bool) string {
+	switch {
+	case f == nil:
+		return toBoard(wordFailed, away)
+	case f.Action == actKey:
+		return "API 密钥无效 · 去设置"
+	case f.Action == actInstall:
+		return f.Reason + " · 去设置"
+	case f.Raw == "":
+		return toBoard(wordFailed, away)
+	}
+	reason, _, _ := strings.Cut(f.Reason, "，")
+	return toBoard(reason, away)
+}
+
+// taskFailure is why a task failed: the send that did not go, else the turn
+// it stopped on; nil when neither says.
+func taskFailure(tk *taskView) *failure {
+	if tk.err != "" {
+		f := failureOf(tk.err)
+		return &f
+	}
+	return lastFailure(tk.session)
 }
 
 // indexPage is her conversation's page: her own view when her assistant
@@ -824,6 +911,11 @@ const botRingW float32 = 34
 type indexLoad struct {
 	running, waiting, failed int
 	wait                     string
+	// fail is why the first failed task failed, nil when it says nothing
+	// of its own; waitAway and failAway are that a task counted is not the
+	// one open in front of the user, so the line may point to 看板.
+	fail               *failure
+	waitAway, failAway bool
 }
 
 // indexWork counts Index's own work: a bot's card or another executor's
@@ -839,9 +931,11 @@ func (s *Shell) indexWork() indexLoad {
 			if !ok {
 				continue
 			}
+			away := s.page != pageWS+v.ws.ID || v.current != tk.meta.ID
 			switch st.mark {
 			case markWait:
 				w.waiting++
+				w.waitAway = w.waitAway || away
 				if w.wait == "" {
 					w.wait = st.word
 				} else if w.wait != st.word {
@@ -852,6 +946,10 @@ func (s *Shell) indexWork() indexLoad {
 			case markFail:
 				if _, listed := s.failEntry(v, tk); listed {
 					w.failed++
+					w.failAway = w.failAway || away
+					if w.fail == nil {
+						w.fail = taskFailure(tk)
+					}
 				}
 			}
 		}
@@ -1004,7 +1102,7 @@ func when(t time.Time) string {
 // sidebarState is the sidebar's own state kept on Shell, and the inline
 // rename a task row of 任务 carries.
 type sidebarState struct {
-	gtdToggled    [gtdGroupCount]bool // toggled from each group’s default visibility
+	statusToggled [groupDone + 1]bool // toggled from each 按状态 group’s default visibility
 	foldersOpen   bool
 	teamFolder    *teamFolderChoice
 	addedFolder   string

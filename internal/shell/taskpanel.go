@@ -200,8 +200,6 @@ type panelBuiltinRow struct {
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	rows := s.boardRows()
 	hasRows := len(rows) > 0 || s.taskFiltersActive()
-	// The preview's width is known before the title bar is drawn: the 新建
-	// menu opens inside the list column, never over the preview's head.
 	visible := s.filterTaskRows(rows)
 	r, preview := s.selectedTaskRow(visible)
 	listW, previewW := s.sheetW(c), float32(0)
@@ -209,11 +207,28 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		previewW = min(400, listW*0.54)
 		listW -= previewW
 	}
+	// The filters stand in the title bar when it has the room, between the
+	// view switch and the search; else they get a row of their own under it.
+	// The executors' filter shows once the rows have more than one.
+	executors := s.botFilter != "" || boardExecutors(rows)
+	need := float32(760)
+	if executors {
+		need += 100
+	}
+	inline := hasRows && s.sheetW(c) >= need
+	filters := func() {
+		s.taskStateFilters(c, pal, rows)
+		if executors {
+			s.botFilterMenu(c, pal)
+		}
+		s.boardScope(c, pal)
+	}
 	var submitted bool
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: "看板", actions: func() {
 		s.boardTabs(c, pal)
-		// The search sits in the title bar, clear of the filters and of the
-		// new task's menu, which drops over the row under it.
+		if inline {
+			filters()
+		}
 		if hasRows {
 			field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
 				Label("搜索编号或标题").Placeholder("搜索任务、项目或执行者…").Tooltip(withKey("搜索编号、标题、项目或执行者", "F"))
@@ -223,7 +238,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			submitted = field.Submitted()
 		}
 		if v := s.view(s.curWS); v != nil {
-			s.newEntryMenu(c, pal, v, previewW)
+			s.newEntryButton(c, pal, v)
 		} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
 			s.createWorkspace()
 		}
@@ -234,13 +249,10 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
-	ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		s.taskStateFilters(c, pal, rows)
-		if len(s.bots.contacts) > 0 || s.botFilter != "" {
-			s.botFilterMenu(c, pal)
-		}
-	})
+	if !inline {
+		ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(filters)
+	}
 	if submitted && strings.TrimSpace(s.boardSearch) != "" && len(visible) == 1 {
 		if r := visible[0]; r.open != nil {
 			r.open()
@@ -255,6 +267,17 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })
 		}
 	})
+}
+
+// boardExecutors reports whether the rows are done by more than one
+// executor (a terminal session counts as one of its own).
+func boardExecutors(rows []taskRow) bool {
+	for _, r := range rows {
+		if r.term || r.botKey() != rows[0].botKey() {
+			return true
+		}
+	}
+	return false
 }
 
 // boardTabs are 看板's two views, in its title bar: what waits on the user
@@ -644,4 +667,6 @@ type taskPanelUI struct {
 	// (an approval's 允许) are.
 	previewScroll ui.ScrollState
 	previewFor    string
+	previewSig    string // the row (and its card) previewSkip was found for
+	previewSkip   int    // the oldest lines left out so the preview starts at a whole one
 }
