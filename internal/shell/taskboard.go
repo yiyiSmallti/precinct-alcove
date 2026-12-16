@@ -343,10 +343,9 @@ func (s *Shell) botFilterMenu(c *ui.Context, pal *palette) {
 // (and where a new task starts), then 新任务 with the chevron's menu of who
 // takes it — or a terminal session. Start in the named workspace; only an
 // explicit choice in the menu changes the assignee of an existing draft.
-// previewW is the detail column's width: the menu drops under its chevron
-// inside the list column, never over the preview's head (a menu of the
-// system's has no placement of its own).
-func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView, previewW float32) {
+// The menu drops under its chevron, its right edge at the chevron's (a menu
+// of the system's has no placement of its own).
+func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	name := s.wsName(v.ws)
 	filterName := "全部项目"
@@ -391,9 +390,8 @@ func (s *Shell) newEntryMenu(c *ui.Context, pal *palette, v *wsView, previewW fl
 		s.newMenuOpen = !s.newMenuOpen
 	}
 	ui.PopoverBase(c, b, &s.newMenuOpen, func(panel ui.Element) {
-		// Under the chevron, its end at the list column's right edge: the
-		// preview column starts previewW left of the sheet's edge.
-		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, previewW, 0, 0).Width(240).Padding(4))
+		// Under the chevron that opened it, their ends on one line.
+		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0).Width(240).Padding(4))
 		if listRow(c, pal, "new:index", "交给 "+s.agentName(), false, func() {
 			ui.Text(c, "交给 "+s.agentName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}) {

@@ -326,10 +326,9 @@ func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
 	return a
 }
 
-// projectOverview is the header's 项目概览. A page wide enough for the box
-// and the overview docks it at the right of the home page
-// (projectOverviewDocked); a narrower one opens it over the page, so the
-// question and the box keep their width either way.
+// projectOverview is the header's 项目概览: the project's pane, docked at
+// the right of the home page where the sheet has room for it beside the
+// page, over the page under this button where it has not.
 func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
 	b := smallButton(c, btnGhost, "项目概览")
 	if v.overview {
@@ -342,41 +341,25 @@ func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
 			s.sideOf(v).hide()
 			s.sideChanged(v, was)
 		}
-		// As the task overview: docked, folding the sidebar for its room if
-		// need be, over the page only where even that is too narrow.
-		if v.overview && !s.projectOverviewDocked(c, v) {
-			s.makeRoom(c, projectOverviewNeed)
-		}
-		if !v.overview {
-			s.giveRoom()
-		}
 	}
-	if v.overview && !s.projectOverviewDocked(c, v) {
-		ui.PopoverBase(c, b, &v.overview, func(panel ui.Element) {
-			floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(projectOverviewWidth-24))
-			s.projectOverviewBody(c, pal, v)
+	if v.overview && !s.sideShown(v) && !s.sideRoom(c) {
+		paneFloat(c, pal, "project-overview", b, &v.overview, paneOwn(v.homeSide.width), func() {
+			s.projectOverviewPane(c, pal, v)
 		})
 	}
 }
 
-// projectOverviewWidth is the docked overview's column.
-const projectOverviewWidth float32 = 384
-
 // projectOverviewDocked reports whether the overview stands beside the home
-// page: only when the box keeps its full column beside it.
+// page, in its pane.
 func (s *Shell) projectOverviewDocked(c *ui.Context, v *wsView) bool {
-	return v.overview && !s.sideShown(v) && s.sheetW(c) >= projectOverviewNeed
+	return v.overview && !s.sideShown(v) && s.sideRoom(c)
 }
 
-// projectOverviewNeed is the sheet the docked overview and the home page's
-// full column take.
-const projectOverviewNeed = colW + 2*cardGutter + projectOverviewWidth
-
-// projectOverviewCard is the overview docked at the right of the home page.
-func (s *Shell) projectOverviewCard(c *ui.Context, pal *palette, v *wsView) {
-	cardBox(c, pal, cardPlain).Key("project-overview").Shrink(1).MinHeight(0).Children(func() {
-		s.projectOverviewBody(c, pal, v)
-	})
+// projectOverviewPane is the project's overview in the page's pane: where
+// the project's tasks stand and when they moved.
+func (s *Shell) projectOverviewPane(c *ui.Context, pal *palette, v *wsView) {
+	paneHead(c, pal, paneSpec{title: "项目概览", icon: icList, closeLabel: "收起项目概览", close: func() { v.overview = false }})
+	paneBody(c, "project-overview-body", 8, func() { s.projectOverviewBody(c, pal, v) })
 }
 
 // projectOverviewBody is where the project's sessions stand and when they
@@ -385,100 +368,92 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 	open := &v.overview
 	_, h := c.Size()
 	filter := &v.overviewFilter
-	{
-		ui.Column(c).Padding(16).Gap(8).Children(func() {
-			now := s.nowT()
-			rows := s.projectRows(v)
-			a := s.projectActivity(v, now)
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				// The count is this project's tasks only; 看板 counts every
-				// project's, so the title names whose these are.
-				panelTitle(c, fmt.Sprintf("任务分布 · %s %d 个", s.wsName(v.ws), len(rows))).Grow(1)
-				if iconButton(c, pal, icClose, "收起项目概览", false).Clicked() {
+	now := s.nowT()
+	rows := s.projectRows(v)
+	a := s.projectActivity(v, now)
+	// The count is this project's tasks only; 看板 counts every
+	// project's, so the pane's title names whose these are.
+	overviewHeading(c, pal, "任务分布", func() {
+		ui.Text(c, fmt.Sprintf("%d 个", len(rows))).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum")
+	})
+	if len(rows) == 0 {
+		ui.Text(c, "这个项目还没有任务").TextColor(pal.subtle)
+		return
+	}
+	activityBar(c, pal, a.parts(c, pal), filter, true)
+	ui.Box(c).Height(1).Background(pal.hairline)
+	overviewHeading(c, pal, "近 7 天活动", nil)
+	peak := 1
+	for _, n := range a.days {
+		peak = max(peak, n)
+	}
+	ui.Row(c).Gap(4).AlignItems(ui.End).Children(func() {
+		for i, n := range a.days {
+			date := now.AddDate(0, 0, i-6)
+			key := date.Format(time.DateOnly)
+			day := date.Format("1/2")
+			if i == 6 {
+				day = "今天"
+			}
+			d := ui.Column(c).Grow(1).Basis(0).Height(124).Justify(ui.End).MinWidth(0).AlignItems(ui.Center).Padding(4, 0).Radius(radM).Gap(4).Focusable().Label("筛选" + day).Cursor(ui.CursorPointer)
+			if *filter == key {
+				d.Background(pal.running.Alpha(.12))
+			} else if d.Hovered() {
+				d.Background(pal.hover)
+			}
+			if d.Clicked() {
+				if *filter == key {
+					*filter = ""
+				} else {
+					*filter = key
+				}
+			}
+			d.Children(func() {
+				// A quiet day is the baseline alone, not a row of zeros.
+				if n > 0 {
+					ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum")
+				}
+				// A quiet day draws no bar; a day with work keeps a
+				// readable height however busy the busiest was.
+				if n > 0 {
+					ui.Box(c).Width(20).Height(max(12, 72*float32(n)/float32(peak))).Radius(radS).Background(pal.running)
+				}
+				ui.Text(c, day).FontSize(11).SingleLine().TextColor(pal.subtle)
+			})
+		}
+	})
+	if *filter != "" {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, *filter).FontSize(12).FontWeight(600)
+			ui.Spacer(c)
+			if smallButton(c, btnGhost, "清除筛选").Clicked() {
+				*filter = ""
+			}
+		})
+		ui.Scroll(c).MaxHeight(min(220, h-420)).Children(func() {
+			count := 0
+			for _, r := range rows {
+				if r.updated.In(now.Location()).Format(time.DateOnly) != *filter && taskGroups[r.group].title != *filter {
+					continue
+				}
+				count++
+				r := r
+				if overviewRow(c, pal, "activity:"+r.key, "打开任务 "+r.title, false, func() {
+					ui.Icon(c, icChat).Size(14, 14).TextColor(pal.subtle)
+					overviewLine(c, r.title)
+					ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
+				}) {
 					*open = false
-					s.giveRoom()
+					switch {
+					case r.loose:
+						s.openPending(r.firstPending)
+					case r.open != nil:
+						r.open()
+					}
 				}
-			})
-			if len(rows) == 0 {
-				ui.Text(c, "这个项目还没有任务").TextColor(pal.subtle)
-				return
 			}
-			activityBar(c, pal, a.parts(c, pal), filter, true)
-			ui.Box(c).Height(1).Background(pal.hairline)
-			ui.Text(c, "近 7 天活动").FontSize(12).TextColor(c.Theme().TextMuted)
-			peak := 1
-			for _, n := range a.days {
-				peak = max(peak, n)
-			}
-			ui.Row(c).Gap(4).AlignItems(ui.End).Children(func() {
-				for i, n := range a.days {
-					date := now.AddDate(0, 0, i-6)
-					key := date.Format(time.DateOnly)
-					day := date.Format("1/2")
-					if i == 6 {
-						day = "今天"
-					}
-					d := ui.Column(c).Grow(1).Basis(0).Height(124).Justify(ui.End).MinWidth(0).AlignItems(ui.Center).Padding(4, 0).Radius(radM).Gap(4).Focusable().Label("筛选" + day).Cursor(ui.CursorPointer)
-					if *filter == key {
-						d.Background(pal.running.Alpha(.12))
-					} else if d.Hovered() {
-						d.Background(pal.hover)
-					}
-					if d.Clicked() {
-						if *filter == key {
-							*filter = ""
-						} else {
-							*filter = key
-						}
-					}
-					d.Children(func() {
-						// A quiet day is the baseline alone, not a row of zeros.
-						if n > 0 {
-							ui.Text(c, fmt.Sprint(n)).FontSize(12).FontFeatures("tnum")
-						}
-						// A quiet day draws no bar; a day with work keeps a
-						// readable height however busy the busiest was.
-						if n > 0 {
-							ui.Box(c).Width(20).Height(max(12, 72*float32(n)/float32(peak))).Radius(radS).Background(pal.running)
-						}
-						ui.Text(c, day).FontSize(11).SingleLine().TextColor(pal.subtle)
-					})
-				}
-			})
-			if *filter != "" {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, *filter).FontSize(12).FontWeight(600)
-					ui.Spacer(c)
-					if smallButton(c, btnGhost, "清除筛选").Clicked() {
-						*filter = ""
-					}
-				})
-				ui.Scroll(c).MaxHeight(min(220, h-420)).Children(func() {
-					count := 0
-					for _, r := range rows {
-						if r.updated.In(now.Location()).Format(time.DateOnly) != *filter && taskGroups[r.group].title != *filter {
-							continue
-						}
-						count++
-						r := r
-						if overviewRow(c, pal, "activity:"+r.key, "打开任务 "+r.title, false, func() {
-							ui.Icon(c, icChat).Size(14, 14).TextColor(pal.subtle)
-							overviewLine(c, r.title)
-							ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
-						}) {
-							*open = false
-							switch {
-							case r.loose:
-								s.openPending(r.firstPending)
-							case r.open != nil:
-								r.open()
-							}
-						}
-					}
-					if count == 0 {
-						ui.Text(c, "没有匹配的任务").FontSize(12).TextColor(pal.subtle)
-					}
-				})
+			if count == 0 {
+				ui.Text(c, "没有匹配的任务").FontSize(12).TextColor(pal.subtle)
 			}
 		})
 	}

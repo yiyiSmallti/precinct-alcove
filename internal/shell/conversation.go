@@ -160,20 +160,21 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		// A card waiting on the user follows the last block at the
 		// column's gap while the conversation fits the page, and is pinned
-		// over the composer once it scrolls. Inside, the card adds to what
-		// scrolls and the gap before it; pinned, it takes from the room and
-		// the composer's smaller gap. Chosen afresh from each frame's scroll,
-		// a conversation within that difference of the page's height would
-		// move the card in and out every frame, rebuilt each time under
-		// another parent, and a press on 允许 would be released on a button
-		// that is no longer the one pressed. Once pinned, the cards stay
-		// pinned until nothing waits.
+		// over the composer once it scrolls. Pinned, it takes from the room
+		// what it adds to the conversation inline (pinnedCards), so a
+		// conversation that fits with it inline fits beside it pinned: the
+		// card goes back under the last block as soon as the conversation
+		// shrinks to fit again (a step folded, the pane beside it closed),
+		// and never moves in and out frame after frame, where a press on
+		// 允许 would be released on a button rebuilt under another parent.
 		waits := len(as)+len(qs) > 0 && !s.envBlocks(tk)
 		switch {
 		case !waits:
 			tk.slipsPinned = false
-		case tk.scroll.MaxY > 0:
-			tk.slipsPinned = true
+		case tk.slipsPinned:
+			tk.slipsPinned = tk.scroll.MaxY > 0
+		default:
+			tk.slipsPinned = tk.scroll.MaxY > 1
 		}
 		inline := waits && !tk.slipsPinned
 		scrollFading(c, pal, &tk.scroll, func() {
@@ -231,7 +232,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				s.vaultCard(c, pal, v, tk)
 				s.layerSlips(c, pal, v, tk)
 				if !inline {
-					s.waitCards(c, pal, v, as, qs)
+					s.pinnedCards(c, pal, v, as, qs)
 				}
 				s.sessionNotice(c, v)
 				s.handedNotes(c, pal, v, tk)
@@ -278,6 +279,14 @@ func (s *Shell) waitCards(c *ui.Context, pal *palette, v *wsView, as []*approval
 	for _, q := range qs {
 		s.questionCard(c, pal, v, q, nil)
 	}
+}
+
+// pinnedCards are waitCards pinned over the composer: each with the gap
+// it has inline, the column's, before what follows it, so pinning one takes
+// from the room as much as it adds inline, and no conversation fits one
+// way and scrolls the other.
+func (s *Shell) pinnedCards(c *ui.Context, pal *palette, v *wsView, as []*approval, qs []*question) {
+	ui.Column(c).Gap(16).Margin(0, 0, 8, 0).Children(func() { s.waitCards(c, pal, v, as, qs) })
 }
 
 // allChangesRow is the list's way into the task's whole diff, over the

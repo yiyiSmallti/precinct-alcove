@@ -243,7 +243,7 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		tree.Background(pal.hover)
 	}
 	tree.Children(func() {
-		ui.Text(c, "±").FontSize(14).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
+		ui.Icon(c, tabIcon(tabChanges)).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		// The title bar above already says how many files and lines: this row
 		// names where the changes are, once.
 		ui.Text(c, worktreeName(tk)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

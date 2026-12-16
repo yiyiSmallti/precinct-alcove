@@ -419,15 +419,45 @@ func edgeFadeH(c *ui.Context, bg ui.Color, top bool, h float32) {
 	})
 }
 
-// fadingPage is a page's scroll faded at both edges: its content is padded
-// by more than fadeH, so the fades lie on that padding at either end and
-// only cover what is scrolled past them.
+// fadingPage is a page's scroll, faded at an edge only over what that edge
+// hides: its content is padded by pagePadTop and pagePadFoot (pageColumn's
+// own), and a fade is never taller than the rows past that padding the
+// edge cuts. A page that fits has none, and scrolled to its end the last
+// row stands whole above the padding.
 func fadingPage(c *ui.Context, pal *palette, body func()) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Scroll(c).Grow(1).Children(body)
-		edgeFade(c, pal.content, true)
-		edgeFade(c, pal.content, false)
+		sc := ui.Scroll(c).Grow(1)
+		var inner ui.Element
+		sc.Children(func() {
+			inner = ui.Column(c)
+			inner.Children(body)
+		})
+		edgeFadesOver(c, pal.content, sc.LayoutBounds(), inner.LayoutBounds(), pagePadTop, pagePadFoot, fadeH)
 	})
+}
+
+// The padding a page's scrolling column keeps over its first row and under
+// its last.
+const (
+	pagePadTop  float32 = 28
+	pagePadFoot float32 = 64
+)
+
+// edgeFadesOver fades the edges of a scroll whose box was view and whose
+// content box was content (the frame before) into bg: each edge only over
+// the content past its padding (top, foot) that the edge hides, at most h.
+func edgeFadesOver(c *ui.Context, bg ui.Color, view, content ui.Rect, top, foot, h float32) {
+	if hid := view.Y - content.Y - top; hid > 0 {
+		edgeFadeH(c, bg, true, min(h, hid))
+	}
+	footFadeOver(c, bg, view, content, foot, h)
+}
+
+// footFadeOver is edgeFadesOver at the foot alone.
+func footFadeOver(c *ui.Context, bg ui.Color, view, content ui.Rect, foot, h float32) {
+	if hid := content.Y + content.H - foot - (view.Y + view.H); hid > 0 {
+		edgeFadeH(c, bg, false, min(h, hid))
+	}
 }
 
 // pageColumn is a page's scrolling body on the sheet: a column of reading
@@ -435,7 +465,7 @@ func fadingPage(c *ui.Context, pal *palette, body func()) {
 // what the page is for.
 func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 	fadingPage(c, pal, func() {
-		ui.Column(c).Padding(28, 40, 64).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Padding(pagePadTop, 40, pagePadFoot).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 				// A page whose title bar names it has no title here.
 				if title != "" || about != "" {
@@ -460,7 +490,7 @@ func pageColumn(c *ui.Context, pal *palette, title, about string, body func()) {
 // its right, and at another width every page was a different measure.
 func columnPage(c *ui.Context, pal *palette, width float32, body func()) {
 	fadingPage(c, pal, func() {
-		ui.Column(c).Padding(28, 40, 64).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Padding(pagePadTop, 40, pagePadFoot).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(width).MaxWidthPercent(100).Gap(16).Children(body)
 		})
 	})

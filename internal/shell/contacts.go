@@ -67,6 +67,11 @@ type botsState struct {
 	profiles map[string]app.BotProfile
 	// auto is the 给它加自动化 form of a bot's page.
 	auto botAutomation
+	// paneOff is set once the person closed a bot's settings where they
+	// show by themselves, paneAsk once they opened them where they do not;
+	// paneW is the width the pane was dragged to.
+	paneOff, paneAsk bool
+	paneW            float32
 	// localLaunching / localErr track directory-picker CLI launches on a
 	// local-agent page.
 	localLaunching bool
@@ -404,27 +409,58 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		s.loadContacts()
 	}
 	m, presence := contactPresence(ct)
-	pageHeader(c, pal, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }})
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			s.botMessageList(c, pal, ct, ch, conv)
-			ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
-					if ch.err != "" {
-						ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
-					}
-					if ct.ID == bots.IndexID {
-						// Index's messages go through her own conversation
-						// view; nothing is sent from here.
-						ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
-						return
-					}
-					s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
-				})
+	pageHeader(c, pal, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }, actions: func() {
+		s.botPaneSwitch(c, pal, ct, ch)
+	}})
+	body := func() {
+		s.botMessageList(c, pal, ct, ch, conv)
+		ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
+				if ch.err != "" {
+					ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
+				}
+				if ct.ID == bots.IndexID {
+					// Index's messages go through her own conversation
+					// view; nothing is sent from here.
+					ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
+					return
+				}
+				s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
 			})
 		})
-		s.botRail(c, pal, ct, ch)
-	})
+	}
+	if !s.botPaneShown(c) || !s.sideRoom(c) {
+		ui.Column(c).Grow(1).MinHeight(0).Children(body)
+		return
+	}
+	s.paneDock(c, pal, "bot-settings", &s.bots.paneW, paneOwn(s.bots.paneW), body, func() { s.botRail(c, pal, ct, ch) })
+}
+
+// botPaneShown reports whether a bot's settings are in its page's pane: by
+// themselves where the page has room for the pane beside it, unless closed;
+// in a narrower window once asked for, over the page.
+func (s *Shell) botPaneShown(c *ui.Context) bool {
+	if s.sideRoom(c) {
+		return !s.bots.paneOff
+	}
+	return s.bots.paneAsk
+}
+
+// botPaneSwitch is the title bar's switch for a bot's settings, which hang
+// under it in a window too narrow for them beside the conversation.
+func (s *Shell) botPaneSwitch(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
+	shown := s.botPaneShown(c)
+	label := "显示设定"
+	if shown {
+		label = "收起设定"
+	}
+	b := iconButton(c, pal, icPanel, label, shown)
+	if b.Clicked() {
+		s.bots.paneOff, s.bots.paneAsk = shown, !shown
+	}
+	if s.botPaneShown(c) && !s.sideRoom(c) {
+		paneFloat(c, pal, "bot-settings", b, &s.bots.paneAsk, paneOwn(s.bots.paneW), func() { s.botRail(c, pal, ct, ch) })
+	}
 }
 
 // botComposer is a bot's box: its own page's, and the board's detail of a
@@ -467,76 +503,71 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 	})
 }
 
-// botRailW is the room a bot's own page takes beside its conversation.
-const botRailW float32 = 280
-
-// botRail is a bot's page beside its conversation: what it is set to do and
+// botRail is a bot's settings in its page's pane: what it is set to do and
 // with what, the work it has in hand, and the way to give it a schedule.
 func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
 	waiting, running := s.botWork(ct)
-	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
-				heading(c, ct.Name+" 的设定", headingCard).Padding(0, 0, 4)
-				railRow(c, pal, "负责", ct.Signature)
-				railRow(c, pal, "设备", deviceTitle(ct.HomeName))
-				if s.picksModel(ct) {
-					s.railModelRow(c, pal, ct, ch)
-				}
-				if prof.Runtime != "" {
-					railRowTip(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime), tipExecutor)
-				}
-				if prof.CanAutomate {
-					s.railExecutors(c, pal, ct, prof, ch)
-				} else if len(prof.Executors) > 0 {
-					var names []string
-					for _, e := range prof.Executors {
-						names = append(names, s.panelExecutorLabel(e))
-					}
-					railRowTip(c, pal, "可派给", strings.Join(names, "、"), tipDelegates)
-				}
-				if len(prof.Skills) > 0 {
-					// The skills it brought are counted, not named: their
-					// names are the folders they live in, which say nothing
-					// to the person reading the panel.
-					railRow(c, pal, "技能", fmt.Sprintf("%d 个", len(prof.Skills)))
-				}
-				if len(prof.Plugins) > 0 {
-					var names []string
-					for _, p := range prof.Plugins {
-						names = append(names, s.packageTitle(p))
-					}
-					railRow(c, pal, "插件", strings.Join(names, "、"))
-				}
-				cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
-				if len(cards) > 0 {
-					ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-					railGroup(c, pal, "手上的任务")
-					for _, it := range cards {
-						s.railCardRow(c, pal, ct, it)
-					}
-				}
-				ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-				railGroup(c, pal, "自动化")
-				var sched []bots.Trigger
-				for _, tr := range prof.Triggers {
-					if tr.Kind == "schedule" {
-						sched = append(sched, tr)
-					}
-				}
-				for _, tr := range sched {
-					railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
-				}
-				if prof.CanAutomate {
-					if s.bots.auto.open {
-						s.botAutomationForm(c, pal, ct)
-					} else if usableButton(c, btnSecondary, "给它加自动化", true).Clicked() {
-						s.bots.auto = botAutomation{open: true, at: "09:00"}
-					}
-				}
-			})
-		})
+	paneHead(c, pal, paneSpec{title: ct.Name + " 的设定", closeLabel: "收起设定", close: func() {
+		s.bots.paneOff, s.bots.paneAsk = true, false
+	}})
+	paneBody(c, "bot-settings-body", 4, func() {
+		railRow(c, pal, "负责", ct.Signature)
+		railRow(c, pal, "设备", deviceTitle(ct.HomeName))
+		if s.picksModel(ct) {
+			s.railModelRow(c, pal, ct, ch)
+		}
+		if prof.Runtime != "" {
+			railRowTip(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime), tipExecutor)
+		}
+		if prof.CanAutomate {
+			s.railExecutors(c, pal, ct, prof, ch)
+		} else if len(prof.Executors) > 0 {
+			var names []string
+			for _, e := range prof.Executors {
+				names = append(names, s.panelExecutorLabel(e))
+			}
+			railRowTip(c, pal, "可派给", strings.Join(names, "、"), tipDelegates)
+		}
+		if len(prof.Skills) > 0 {
+			// The skills it brought are counted, not named: their
+			// names are the folders they live in, which say nothing
+			// to the person reading the panel.
+			railRow(c, pal, "技能", fmt.Sprintf("%d 个", len(prof.Skills)))
+		}
+		if len(prof.Plugins) > 0 {
+			var names []string
+			for _, p := range prof.Plugins {
+				names = append(names, s.packageTitle(p))
+			}
+			railRow(c, pal, "插件", strings.Join(names, "、"))
+		}
+		cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
+		if len(cards) > 0 {
+			ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
+			railGroup(c, pal, "手上的任务")
+			for _, it := range cards {
+				s.railCardRow(c, pal, ct, it)
+			}
+		}
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
+		railGroup(c, pal, "自动化")
+		var sched []bots.Trigger
+		for _, tr := range prof.Triggers {
+			if tr.Kind == "schedule" {
+				sched = append(sched, tr)
+			}
+		}
+		for _, tr := range sched {
+			railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
+		}
+		if prof.CanAutomate {
+			if s.bots.auto.open {
+				s.botAutomationForm(c, pal, ct)
+			} else if usableButton(c, btnSecondary, "给它加自动化", true).Clicked() {
+				s.bots.auto = botAutomation{open: true, at: "09:00"}
+			}
+		}
 	})
 }
 
@@ -580,7 +611,7 @@ func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof 
 			// not by a word in front of its name.
 			remove := func(key, name string, face func(), ready bool) bool {
 				label := "移除 " + name
-				chip := chipButton(c, pal, key, label, ready).MaxWidth(botRailW - 80).Tooltip(label)
+				chip := chipButton(c, pal, key, label, ready).MaxWidth(sidePanelW - 80).Tooltip(label)
 				chip.Children(func() {
 					if face != nil {
 						face()
@@ -719,7 +750,7 @@ func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bo
 	remove := false
 	ink := inkOn(t, pal.waiting, pal.content)
 	ui.Row(c).Key("missing:"+kind).Height(btnS.h).Padding(0, 4, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
-		Border(1, pal.waitEdge).Background(pal.waitFill).MaxWidth(botRailW - 48).Children(func() {
+		Border(1, pal.waitEdge).Background(pal.waitFill).MaxWidth(sidePanelW - 48).Children(func() {
 		ui.Icon(c, icAlert).Size(11, 11).TextColor(ink).Shrink(0)
 		ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
 		ui.Text(c, state).FontSize(12).TextColor(ink).Shrink(0)

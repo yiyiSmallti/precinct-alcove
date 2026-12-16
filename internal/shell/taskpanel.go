@@ -223,7 +223,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			submitted = field.Submitted()
 		}
 		if v := s.view(s.curWS); v != nil {
-			s.newEntryMenu(c, pal, v, previewW)
+			s.newEntryMenu(c, pal, v)
 		} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
 			s.createWorkspace()
 		}

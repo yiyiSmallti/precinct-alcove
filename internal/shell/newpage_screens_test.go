@@ -90,7 +90,7 @@ func TestNewPageScreens(t *testing.T) {
 		}
 		shot("task-overview", "子代理", "全部 · 2", "运行位置")
 		s.mu.Lock()
-		tk.overview.popup = false
+		tk.overview.asked = false
 		s.mu.Unlock()
 
 		// The running subagent's own session, beside its parent.
