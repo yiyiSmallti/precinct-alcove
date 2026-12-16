@@ -219,32 +219,38 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 	for _, w := range []int{1914, 1560, 1440, 1280, 1168} {
 		tt.SetSize(w, 860)
 		tt.Frame()
+		if tt.HasText("收起任务概览") {
+			click("收起任务概览")
+		}
 		before, ok := tt.Find("消息")
 		if !ok || before.W < 670 {
 			t.Fatalf("width %d squeezed composer: %v", w, before)
 		}
-		if w >= 1440 {
-			click("收起任务概览")
-		} else {
-			click("显示任务概览")
-		}
+		click("显示任务概览")
 		after, ok := tt.Find("消息")
-		if w >= 1440 {
-			if !ok || before.W != after.W || w == 1914 && before.X != after.X {
+		if _, cok := tt.Find("运行位置"); !ok || !cok {
+			t.Fatalf("width %d: no overview beside the composer: %v", w, tt.Texts())
+		}
+		switch {
+		case w >= 1560:
+			// Room for the pane beside the full column: the box keeps its
+			// width, and its place where the sheet has room either side.
+			if before.W != after.W || w == 1914 && before.X != after.X {
 				t.Fatalf("width %d changed composer: %v -> %v", w, before, after)
 			}
-		} else {
-			// Too narrow for both at full width, the card opens over the
-			// page: the conversation and its box keep their width.
-			_, cok := tt.Find("运行位置")
-			if !ok || !cok || after.W != before.W {
+		case w >= 1280:
+			// Docked beside a conversation that gives way, never below the
+			// room the pane leaves it; the sidebar stays.
+			if after.W >= before.W || after.W < sideConv-2*cardGutter || !tt.HasText("侧栏新任务") {
+				t.Fatalf("width %d: overview did not dock beside the composer: %v -> %v", w, before, after)
+			}
+		default:
+			// Too narrow for both, the pane opens over the page: the
+			// conversation and its box keep their width.
+			if after.W != before.W {
 				t.Fatalf("width %d: overview reflowed the composer: %v -> %v", w, before, after)
 			}
 		}
-		if w >= 1440 {
-			click("显示任务概览")
-		} else {
-			click("收起任务概览")
-		}
+		click("收起任务概览")
 	}
 }

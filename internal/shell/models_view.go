@@ -951,7 +951,17 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 	}
 	running := tk != nil && tk.session.Running()
 	ui.PopoverBase(c, chip, &s.runMenu, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(312).Padding(4))
+		p := panel.AttachTo(chip, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(312).Padding(4)
+		if tk == nil {
+			// The new task's box stands under the page's question: the
+			// panel drops under its chip, its list of models giving way to
+			// fit above the window's foot, rather than turning up over the
+			// question and cutting it through.
+			_, h := c.Size()
+			r := chip.LayoutBounds()
+			p.MaxHeight(max(modelPanelMin, h-r.Y-r.H-4-gutter))
+		}
+		floatSurface(c, pal, p)
 		s.modelPanel(c, pal, modelMenu{
 			cur: *def, model: m, used: used, limit: limit, showCtx: true, running: running,
 			pick:  func(id, model string) { s.switchModel(id, model) },
@@ -1285,6 +1295,10 @@ type modelMenu struct {
 	setup    func() // 模型设置…
 }
 
+// modelPanelMin is the least height the model panel is held to: its list
+// keeps a couple of rows beside the effort and the context.
+const modelPanelMin float32 = 260
+
 // modelPanel draws m: the choices, then the effort, then the way to settings.
 func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 	t := c.Theme()
@@ -1328,7 +1342,9 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 		ui.Text(c, "这一轮还在跑：换了模型从下一轮起生效。").FontSize(11.5).TextColor(t.TextMuted).Padding(0, 8, 4)
 	}
 	// A service's name over its models, one service: no name, it says nothing.
-	ui.Column(c).Gap(1).MaxHeight(240).Children(func() {
+	// In a panel held to a height (under the new task's box) the list is
+	// what gives way.
+	ui.Column(c).Gap(1).MaxHeight(240).MinHeight(0).Children(func() {
 		ui.Scroll(c).Children(func() {
 			for _, cr := range s.creds {
 				models := credentials.EnabledModels(cr)

@@ -63,7 +63,6 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		if iconButton(c, pal, icSidebar, label, shown).Clicked() {
 			s.sidebarOff = shown
 			s.sidebarOn = !shown
-			s.roomTaken = false
 		}
 		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
 			s.openPalette()
@@ -151,20 +150,22 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	})
 	// Keep the view menu reachable even at the end of a long list.
 	ui.Column(c).Padding(4, 8, 0).Shrink(0).Children(func() { s.sidebarListHeader(c, pal) })
-	// The list fades out above the device bar rather than ending on a row
-	// cut in half; its foot leaves the fade's room, so the last row (显示更多)
-	// scrolls clear of it.
+	// The list's foot leaves sideFadeH under its last row (显示更多), so that
+	// row scrolls clear of the device bar; sideListFoot ends what shows of
+	// the list on a whole row.
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Scroll(c).Key(struct {
+		sc := ui.Scroll(c).Key(struct {
 			scope sidebarScope
 			gtd   bool
-		}{s.scope, s.settings.SidebarGTD}).Grow(1).Children(func() {
-			ui.Column(c).Padding(0, 8, sideFadeH).Gap(1).Children(func() {
-				s.projectSection(c, pal)
-			})
+		}{s.scope, s.settings.SidebarGTD}).Grow(1)
+		var list ui.Element
+		s.sideRows, s.sideRowNew = s.sideRows[:0], false
+		sc.Children(func() {
+			list = ui.Column(c).Padding(0, 8, sideFadeH).Gap(1)
+			list.Children(func() { s.projectSection(c, pal) })
 		})
 		if !pal.vibrant {
-			edgeFadeH(c, pal.sidebar, false, sideFadeH)
+			s.sideListFoot(c, pal, sc.LayoutBounds(), list.LayoutBounds())
 		}
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
@@ -201,6 +202,54 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 // row, so a row the bar cuts through fades out whole instead of showing
 // its upper half.
 const sideFadeH float32 = 48
+
+// sideRowSeen notes a row of the sidebar's list where the frame before laid
+// it out, for sideListFoot.
+func (s *Shell) sideRowSeen(r ui.Element) {
+	b := r.LayoutBounds()
+	if b.H == 0 {
+		s.sideRowNew = true // new this frame: laid out for the first time
+		return
+	}
+	s.sideRows = append(s.sideRows, b)
+}
+
+// sideListFoot is the foot of the sidebar's list over the device bar, the
+// list's box view and its content list as the frame before laid them out.
+// A list that fits ends on its last row, whole, with nothing over it. A
+// longer one, at rest, ends on the last row it shows whole, what is under
+// that row covered down to the bar: no row shows cut in half, nor as a pale
+// half-line. While it scrolls the foot fades, and the frame after it
+// settles ends it on a row again.
+func (s *Shell) sideListFoot(c *ui.Context, pal *palette, view, list ui.Rect) {
+	foot := view.Y + view.H
+	// At rest the list is laid out as it was the frame before, every row in
+	// it: the rows' boxes are then where they are drawn now.
+	shape := [3]float32{list.Y, list.H, float32(len(s.sideRows))}
+	rest := shape == s.sideListShape && !s.sideRowNew
+	s.sideListShape = shape
+	if list.Y+list.H-sideFadeH <= foot {
+		return
+	}
+	if !rest {
+		c.Invalidate()
+		footFadeOver(c, pal.sidebar, view, list, sideFadeH, sideFadeH)
+		return
+	}
+	end := float32(-1)
+	for _, r := range s.sideRows {
+		if r.Y >= view.Y && r.Y+r.H <= foot {
+			end = max(end, r.Y+r.H)
+		}
+	}
+	if end < 0 {
+		footFadeOver(c, pal.sidebar, view, list, sideFadeH, sideFadeH)
+		return
+	}
+	if h := foot - end; h >= 1 {
+		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(h).IgnoreInput(true).Background(pal.sidebar)
+	}
+}
 
 // sideTasksShown is how many tasks a project lists before 显示更多.
 const sideTasksShown = 5
@@ -522,6 +571,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 	// the way to start one: no fold arrow over nothing, no line saying so.
 	head := ui.Row(c).Key("ws:"+id).Height(30).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
+	s.sideRowSeen(head)
 	if head.Hovered() {
 		head.Background(pal.hover)
 	}
@@ -564,6 +614,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 			label = "收起"
 		}
 		r := ui.Row(c).Key("ws-more:"+id).Height(26).Padding(0, 8, 0, sideTaskIndent).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label)
+		s.sideRowSeen(r)
 		if r.Hovered() {
 			r.Background(pal.hover)
 		}
@@ -600,6 +651,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 	title := taskTitle(tk)
 	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
+	s.sideRowSeen(r)
 	if s.settings.SidebarGTD {
 		r.Tooltip(s.wsName(v.ws) + " · " + title)
 	}
@@ -896,8 +948,8 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	if len(list) == 0 {
 		return
 	}
-	// The row shows whole pictures only, as many as fit: a picture is
-	// never cut at the edge, nor its ring.
+	// The row shows whole tiles only, as many as fit: a picture or its
+	// name is never cut at the edge.
 	row := ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 4).AlignItems(ui.Center)
 	room := row.LayoutBounds().W - 8
 	fit := max(1, int((room+4)/(botTileW+4)))
@@ -930,13 +982,9 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	})
 }
 
-// botTileW is the width of a bot in the sidebar's row: its picture in its
-// ring.
-const botTileW float32 = 40
-
-// botRingW is the side of the ring round a bot's picture: the picture plus
-// room for the ring that marks the bot whose page is open.
-const botRingW float32 = 34
+// botTileW is the width of a bot in the sidebar's row: its picture with
+// its name under it.
+const botTileW float32 = 52
 
 // indexLoad is Index's own work as statusOf reads her tasks: how many are
 // at work, how many wait on the user and the word for what they wait for
@@ -991,7 +1039,11 @@ func (s *Shell) indexWork() indexLoad {
 	return w
 }
 
-// botRow keeps a fixed footprint and shows the name and status in a tooltip.
+// botRow is a bot in the sidebar's row: its picture, its name under it in
+// small words, cut where it is long, and its latest news in the tooltip.
+// The bot whose page is in front is lit as a row of the sidebar is, the
+// tile keeping its footprint, so nothing in the row moves as the page
+// changes.
 func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	t := c.Theme()
 	page := botPage(ct.Home, ct.ID)
@@ -1004,31 +1056,33 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		tip += "\n" + line
 	}
 	sel := s.page == page
-	r := ui.Column(c).Key(page).Width(botTileW).Gap(2).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Shrink(0)
-	hover := r.Hovered()
+	r := ui.Column(c).Key(page).Width(botTileW).Padding(4, 4).Gap(2).Radius(radL).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Shrink(0).Transition(fade)
+	ink := t.TextMuted
+	switch {
+	case sel:
+		r.Background(pal.selected)
+		ink = t.Text
+	case r.Hovered():
+		r.Background(pal.hover)
+		ink = t.Text
+	}
 	if ct.Status == "offline" || ct.Status == "disabled" {
 		r.Opacity(0.5)
 	}
 	r.Children(func() {
-		// The bot whose page is in front is ringed round its picture, the
-		// ring inside the tile's own width: nothing in the row moves as the
-		// page changes.
-		ring := ui.Row(c).Size(botRingW, botRingW).Radius(botRingW / 2).AlignItems(ui.Center).Justify(ui.Center).Transition(fade)
-		switch {
-		case sel:
-			ring.Border(2, t.Accent)
-		case hover:
-			ring.Background(pal.hover)
-		}
-		ring.Children(func() {
+		ui.Box(c).Size(26, 26).Shrink(0).Children(func() {
 			s.botFace(c, ct, 26)
 			if n := len(waiting) + requests; n > 0 {
-				ui.Row(c).Absolute().Top(-4).Right(-6).Children(func() {
+				ui.Row(c).Absolute().Top(-4).Right(-8).Children(func() {
 					countTag(c, pal.waiting, n)
 				})
 			}
 		})
+		name := ui.Text(c, ct.Name).FontSize(11).TextColor(ink).SingleLine().Ellipsis("…").MaxWidth(botTileW - 8)
+		if sel {
+			name.FontWeight(600)
+		}
 	})
 	if sel && s.bots.stripShown != page {
 		// The bot opened elsewhere (a card, a search) is brought into the
@@ -1144,10 +1198,11 @@ type sidebarState struct {
 	teamFolder    *teamFolderChoice
 	addedFolder   string
 	scope         sidebarScope
+	sideRows      []ui.Rect       // the list's rows as the frame before laid them out (sideListFoot)
+	sideRowNew    bool            // a row of the list is laid out for the first time
+	sideListShape [3]float32      // the list's top, height and rows the frame before
 	sidebarOff    bool            // the sidebar is folded away, the rail staying
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
-	roomTaken     bool            // an overview folded the sidebar for its room (makeRoom)
-	roomWas       [2]bool         // sidebarOff and sidebarOn before it did
 	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away
 	wsShowAll     map[string]bool // workspaces listing all their tasks, past sideTasksShown
 	renamingWS    string          // workspace of the task being renamed inline

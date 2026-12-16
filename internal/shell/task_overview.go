@@ -18,77 +18,73 @@ import (
 
 // The overview and the selected child belong to the task. The parent's
 // scroll position, input and editor tabs stay intact during navigation.
+// hidden is set once the person closed the overview where it shows by
+// itself; asked once they opened it where it does not.
 type taskOverview struct {
-	hidden, popup, list, moreFiles, gitOpen bool
+	hidden, asked, list, moreFiles, gitOpen bool
 	child                                   string
 	scroll                                  ui.ScrollState
 	git                                     overviewGit
 }
 
 func (o *taskOverview) show(id string, list bool) {
-	o.child, o.list, o.popup = id, list, false
+	o.child, o.list = id, list
 	o.scroll = ui.ScrollState{}
 }
 
-// Keep the full conversation and its two 32-point insets. Below that
-// width the button opens the same card over the page, on demand.
-const (
-	overviewBody             = colW + 2*cardGutter + 2 // include the sheet border
-	overviewWidth    float32 = 316
-	overviewMinWidth float32 = 280
-)
-
-func (s *Shell) overviewWide(c *ui.Context, v *wsView) bool {
-	return !s.sideShown(v) && s.sheetW(c) >= overviewBody+overviewMinWidth
+// overviewShown reports whether the task's overview is in the page's pane:
+// by itself where the sheet has room for it beside the full conversation,
+// unless it was closed; elsewhere once asked for. The column (files,
+// browser, changes) and the overview take turns in the one pane.
+func (s *Shell) overviewShown(c *ui.Context, v *wsView, o *taskOverview) bool {
+	switch {
+	case s.sideShown(v):
+		return false
+	case s.paneWide(c):
+		return !o.hidden
+	}
+	return o.asked
 }
 
-// overviewDocked reports whether the overview stands beside the conversation.
-// Only a page wide enough for both docks it: a narrower one keeps the
-// conversation and its box at full width and opens the card over the page.
+// overviewDocked reports whether the overview stands beside the
+// conversation, docked; shown in a window too narrow for both, it hangs
+// over the page under its switch.
 func (s *Shell) overviewDocked(c *ui.Context, v *wsView, o *taskOverview) bool {
-	return s.overviewWide(c, v) && !o.hidden
+	return s.overviewShown(c, v, o) && s.sideRoom(c)
+}
+
+// overviewPicked closes the overview where it hangs over the page, once a
+// row in it took the person somewhere.
+func (s *Shell) overviewPicked(c *ui.Context, o *taskOverview) {
+	if !s.sideRoom(c) {
+		o.asked = false
+	}
 }
 
 func (s *Shell) overviewButton(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	o := &tk.overview
-	wide := s.overviewWide(c, v)
-	if wide || s.sideShown(v) {
-		o.popup = false
-	}
-	shown := wide && !o.hidden || o.popup
+	shown := s.overviewShown(c, v, o)
 	label := "显示任务概览"
 	if shown {
 		label = "收起任务概览"
 	}
 	b := iconButton(c, pal, icList, label, shown)
 	if b.Clicked() {
-		// Switch surfaces without closing any file, terminal or browser tab.
-		if s.sideShown(v) {
-			was := s.browsing(v)
-			s.sideOf(v).hide()
-			s.sideChanged(v, was)
-			wide = s.overviewWide(c, v)
-		}
-		// One rule for the overview: beside the conversation where the page
-		// has room, folding the sidebar to the rail for it if that is what
-		// it takes, and over the page only where even that is too narrow.
-		switch {
-		case wide:
-			o.hidden = shown
-			if shown {
-				s.giveRoom()
+		if shown {
+			o.hidden, o.asked = true, false
+		} else {
+			// Switch surfaces without closing any file, terminal or browser tab.
+			if s.sideShown(v) {
+				was := s.browsing(v)
+				s.sideOf(v).hide()
+				s.sideChanged(v, was)
 			}
-		case !shown && s.makeRoom(c, overviewBody+overviewMinWidth):
-			o.hidden, o.popup = false, false
-		default:
-			o.popup = !shown
+			o.hidden, o.asked = false, true
 		}
 	}
-	if !wide && o.popup {
-		_, h := c.Size()
-		ui.PopoverBase(c, b, &o.popup, func(panel ui.Element) {
-			floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(overviewWidth-24).MaxHeight(h-96))
-			s.overviewContent(c, pal, v, tk, ch)
+	if s.overviewShown(c, v, o) && !s.sideRoom(c) {
+		paneFloat(c, pal, "task-overview", b, &o.asked, paneOwn(tk.side.width), func() {
+			s.overviewPane(c, pal, v, tk, ch)
 		})
 	}
 }
@@ -106,18 +102,8 @@ func (s *Shell) overviewLayout(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		body()
 		return
 	}
-	// Use the right margin first. Only shift the thread by the distance
-	// needed to clear the card, and keep it centered on large screens.
-	room := s.sheetW(c) - overviewBody
-	right := min(overviewWidth, room)
-	left := min(right, room-right)
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Box(c).Width(left).Shrink(0)
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		ui.Column(c).Width(right).Shrink(0).Padding(12, 16, 24, 8).Children(func() {
-			card := cardBox(c, pal, cardPlain).Key("task-overview").Shrink(1).MinHeight(0)
-			card.Children(func() { s.overviewContent(c, pal, v, tk, ch) })
-		})
+	s.paneDock(c, pal, "task-overview", &tk.side.width, paneOwn(tk.side.width), body, func() {
+		s.overviewPane(c, pal, v, tk, ch)
 	})
 }
 
@@ -146,66 +132,74 @@ func overviewLine(c *ui.Context, text string) ui.Element {
 	return ui.Text(c, text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 }
 
+// overviewPane is the task's overview in the page's pane: its head, then
+// what the task did, where it runs and what it holds open.
+func (s *Shell) overviewPane(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
+	o := &tk.overview
+	paneHead(c, pal, paneSpec{title: "任务概览", icon: icList, closeLabel: "收起任务概览", close: func() {
+		o.hidden, o.asked = true, false
+	}})
+	s.overviewContent(c, pal, v, tk, ch)
+}
+
 func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	o := &tk.overview
 	agents := subagents(tk)
-	_, h := c.Size()
-	ui.Column(c).MaxHeight(h - 128).MinHeight(0).Children(func() {
-		ui.Scroll(c).Children(func() {
-			ui.Column(c).Padding(12, 16).Gap(2).Children(func() {
-				dir := taskDir(v, tk)
-				if tk.term != nil && tk.term.dir != "" {
-					dir = tk.term.dir
+	paneBody(c, "task-overview-body", 2, func() {
+		dir := taskDir(v, tk)
+		if tk.term != nil && tk.term.dir != "" {
+			dir = tk.term.dir
+		}
+		rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0) }
+		if s.drawTurnActivity(c, pal, v, tk) {
+			rule()
+		}
+		if files := taskOutputs(tk, dir); len(files) > 0 || len(ch.files) > 0 || tk.term != nil {
+			s.overviewOutputs(c, pal, v, tk, dir, files, ch)
+			rule()
+		}
+		s.overviewGit(c, pal, tk, dir, rule)
+		if prShown(tk) {
+			title := "拉取请求"
+			if pr := tk.pr.pr; pr != nil {
+				title = fmt.Sprintf("拉取请求 #%d", pr.Number)
+				if tk.isTerminal() {
+					title = fmt.Sprintf("分支 PR #%d", pr.Number)
 				}
-				rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0) }
-				if s.drawTurnActivity(c, pal, v, tk) {
-					rule()
+			}
+			overviewHeading(c, pal, title, func() {
+				if smallIconButton(c, pal, icReload, "刷新拉取请求").Clicked() {
+					tk.pr.at = time.Time{}
 				}
-				if files := taskOutputs(tk, dir); len(files) > 0 || len(ch.files) > 0 || tk.term != nil {
-					s.overviewOutputs(c, pal, v, tk, dir, files, ch)
-					rule()
-				}
-				s.overviewGit(c, pal, tk, dir, rule)
-				if prShown(tk) {
-					title := "拉取请求"
-					if pr := tk.pr.pr; pr != nil {
-						title = fmt.Sprintf("拉取请求 #%d", pr.Number)
-						if tk.isTerminal() {
-							title = fmt.Sprintf("分支 PR #%d", pr.Number)
-						}
-					}
-					overviewHeading(c, pal, title, func() {
-						if smallIconButton(c, pal, icReload, "刷新拉取请求").Clicked() {
-							tk.pr.at = time.Time{}
-						}
-					})
-					s.prDetails(c, pal, tk)
-					rule()
-				}
-				if len(agents) > 0 {
-					overviewHeading(c, pal, "子代理", func() {
-						railLink(c, pal, fmt.Sprintf("全部 · %d", len(agents)), false, func() { o.show("", true) })
-					})
-					for _, e := range agents {
-						s.agentLink(c, pal, v, tk, e, false)
-					}
-					rule()
-				}
-				if n := s.railRunning(v, tk); n > 0 {
-					if overviewRow(c, pal, "overview:bg", "查看后台任务", false, func() {
-						ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle)
-						overviewLine(c, "后台任务")
-						ui.Text(c, fmt.Sprintf("%d 个运行中", n)).FontSize(12).TextColor(c.Theme().TextMuted)
-						ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
-					}) {
-						o.popup = false
-						s.openKind(v, tk, tabBackground)
-					}
-					rule()
-				}
-				s.overviewEnvironment(c, pal, v, tk, dir)
 			})
-		})
+			s.prDetails(c, pal, tk)
+			rule()
+		}
+		if len(agents) > 0 {
+			overviewHeading(c, pal, "子代理", func() {
+				railLink(c, pal, fmt.Sprintf("全部 · %d", len(agents)), false, func() {
+					o.show("", true)
+					s.overviewPicked(c, o)
+				})
+			})
+			for _, e := range agents {
+				s.agentLink(c, pal, v, tk, e, false)
+			}
+			rule()
+		}
+		if n := s.railRunning(v, tk); n > 0 {
+			if overviewRow(c, pal, "overview:bg", "查看后台任务", false, func() {
+				ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle)
+				overviewLine(c, "后台任务")
+				ui.Text(c, fmt.Sprintf("%d 个运行中", n)).FontSize(12).TextColor(c.Theme().TextMuted)
+				ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
+			}) {
+				s.overviewPicked(c, o)
+				s.openKind(v, tk, tabBackground)
+			}
+			rule()
+		}
+		s.overviewEnvironment(c, pal, v, tk, dir)
 	})
 }
 
@@ -340,7 +334,7 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 			ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		})
 		if r.Clicked() {
-			o.popup = false
+			s.overviewPicked(c, o)
 			s.openKind(v, tk, tabChanges)
 		}
 	})
@@ -356,7 +350,7 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 			}
 			ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		}) {
-			o.popup = false
+			s.overviewPicked(c, o)
 			if s.prLocal(tk) {
 				s.openPath(v.ws.ID, absIn(dir, f.path))
 			} else {
@@ -531,6 +525,7 @@ func (s *Shell) agentLink(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 	}) {
 		o.show(e.Agent, false)
+		s.overviewPicked(c, o)
 	}
 }
 

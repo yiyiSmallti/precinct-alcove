@@ -69,6 +69,8 @@ type botsState struct {
 	profiles map[string]app.BotProfile
 	// auto is the 给它加自动化 form of a bot's page.
 	auto botAutomation
+	// paneW is the width the bot's side pane was dragged to.
+	paneW float32
 	// localLaunching / localErr track directory-picker CLI launches on a
 	// local-agent page.
 	localLaunching bool
@@ -430,7 +432,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 // and panel layout. Each keeps its own message list, input and actions.
 func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, h head, messages, composer func()) {
 	work := s.collaboration(ct)
-	wide := s.sheetW(c) >= botRailW+460
+	wide := s.sheetW(c) >= sidePanelW+460
 	if wide {
 		ch.narrowPanel = false
 	}
@@ -470,32 +472,34 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 		}
 	}
 	pageHeader(c, pal, h)
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		if !wide && (rail == "settings" || rail == "progress") {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				if smallButton(c, btnGhost, "返回对话").AlignSelf(ui.Start).Clicked() {
-					ch.rail = "closed"
-				}
-				s.botPanel(c, pal, ct, ch, work, rail)
-			})
-			return
-		}
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			if !s.botReview(c, pal, ch, work) {
-				messages()
+	if !wide && (rail == "settings" || rail == "progress") {
+		ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+			if smallButton(c, btnGhost, "返回对话").AlignSelf(ui.Start).Clicked() {
+				ch.rail = "closed"
 			}
-			ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
-					s.botAttention(c, pal, ch, work)
-					composer()
-				})
+			s.botPanel(c, pal, ct, ch, work, rail)
+		})
+		return
+	}
+	body := func() {
+		if !s.botReview(c, pal, ch, work) {
+			messages()
+		}
+		ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
+				s.botAttention(c, pal, ch, work)
+				composer()
 			})
 		})
-		if rail == "progress" || rail == "settings" {
-			ui.Column(c).Key("bot-rail:"+rail).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-				s.botPanel(c, pal, ct, ch, work, rail)
-			})
-		}
+	}
+	if rail != "progress" && rail != "settings" {
+		ui.Column(c).Grow(1).MinHeight(0).Children(body)
+		return
+	}
+	// The bot's panel is the window's one docked pane, as files and the
+	// task overview are.
+	s.paneDock(c, pal, "bot-rail:"+rail, &s.bots.paneW, paneOwn(s.bots.paneW), body, func() {
+		s.botPanel(c, pal, ct, ch, work, rail)
 	})
 }
 
@@ -539,76 +543,71 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 	})
 }
 
-// botRailW is the room a bot's own page takes beside its conversation.
-const botRailW float32 = 280
-
-// botRail is a bot's page beside its conversation: what it is set to do and
+// botRail is a bot's settings in its page's pane: what it is set to do and
 // with what, the work it has in hand, and the way to give it a schedule.
 func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
 	waiting, running := s.botWork(ct)
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
-				heading(c, ct.Name+" 的设定", headingCard).Padding(0, 0, 4)
-				railRow(c, pal, "负责", ct.Signature)
-				railRow(c, pal, "设备", deviceTitle(ct.HomeName))
-				if s.picksModel(ct) {
-					s.railModelRow(c, pal, ct, ch)
-				}
-				if prof.Runtime != "" {
-					railRowTip(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime), tipExecutor)
-				}
-				if prof.CanAutomate {
-					s.railExecutors(c, pal, ct, prof, ch)
-				} else if len(prof.Executors) > 0 {
-					var names []string
-					for _, e := range prof.Executors {
-						names = append(names, s.panelExecutorLabel(e))
-					}
-					railRowTip(c, pal, "可派给", strings.Join(names, "、"), tipDelegates)
-				}
-				if len(prof.Skills) > 0 {
-					// The skills it brought are counted, not named: their
-					// names are the folders they live in, which say nothing
-					// to the person reading the panel.
-					railRow(c, pal, "技能", fmt.Sprintf("%d 个", len(prof.Skills)))
-				}
-				if len(prof.Plugins) > 0 {
-					var names []string
-					for _, p := range prof.Plugins {
-						names = append(names, s.packageTitle(p))
-					}
-					railRow(c, pal, "插件", strings.Join(names, "、"))
-				}
-				cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
-				if len(cards) > 0 {
-					ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-					railGroup(c, pal, "手上的任务")
-					for _, it := range cards {
-						s.railCardRow(c, pal, ct, it)
-					}
-				}
-				ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-				railGroup(c, pal, "自动化")
-				var sched []bots.Trigger
-				for _, tr := range prof.Triggers {
-					if tr.Kind == "schedule" {
-						sched = append(sched, tr)
-					}
-				}
-				for _, tr := range sched {
-					railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
-				}
-				if prof.CanAutomate {
-					if s.bots.auto.open {
-						s.botAutomationForm(c, pal, ct)
-					} else if usableButton(c, btnSecondary, "给它加自动化", true).Clicked() {
-						s.bots.auto = botAutomation{open: true, at: "09:00"}
-					}
-				}
-			})
-		})
+	paneHead(c, pal, paneSpec{title: ct.Name + " 的设定", closeLabel: "收起设定", close: func() {
+		ch.rail = "closed"
+	}})
+	paneBody(c, "bot-settings-body", 4, func() {
+		railRow(c, pal, "负责", ct.Signature)
+		railRow(c, pal, "设备", deviceTitle(ct.HomeName))
+		if s.picksModel(ct) {
+			s.railModelRow(c, pal, ct, ch)
+		}
+		if prof.Runtime != "" {
+			railRowTip(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime), tipExecutor)
+		}
+		if prof.CanAutomate {
+			s.railExecutors(c, pal, ct, prof, ch)
+		} else if len(prof.Executors) > 0 {
+			var names []string
+			for _, e := range prof.Executors {
+				names = append(names, s.panelExecutorLabel(e))
+			}
+			railRowTip(c, pal, "可派给", strings.Join(names, "、"), tipDelegates)
+		}
+		if len(prof.Skills) > 0 {
+			// The skills it brought are counted, not named: their
+			// names are the folders they live in, which say nothing
+			// to the person reading the panel.
+			railRow(c, pal, "技能", fmt.Sprintf("%d 个", len(prof.Skills)))
+		}
+		if len(prof.Plugins) > 0 {
+			var names []string
+			for _, p := range prof.Plugins {
+				names = append(names, s.packageTitle(p))
+			}
+			railRow(c, pal, "插件", strings.Join(names, "、"))
+		}
+		cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
+		if len(cards) > 0 {
+			ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
+			railGroup(c, pal, "手上的任务")
+			for _, it := range cards {
+				s.railCardRow(c, pal, ct, it)
+			}
+		}
+		ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
+		railGroup(c, pal, "自动化")
+		var sched []bots.Trigger
+		for _, tr := range prof.Triggers {
+			if tr.Kind == "schedule" {
+				sched = append(sched, tr)
+			}
+		}
+		for _, tr := range sched {
+			railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
+		}
+		if prof.CanAutomate {
+			if s.bots.auto.open {
+				s.botAutomationForm(c, pal, ct)
+			} else if usableButton(c, btnSecondary, "给它加自动化", true).Clicked() {
+				s.bots.auto = botAutomation{open: true, at: "09:00"}
+			}
+		}
 	})
 }
 
@@ -652,7 +651,7 @@ func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof 
 			// not by a word in front of its name.
 			remove := func(key, name string, face func(), ready bool) bool {
 				label := "移除 " + name
-				chip := chipButton(c, pal, key, label, ready).MaxWidth(botRailW - 80).Tooltip(label)
+				chip := chipButton(c, pal, key, label, ready).MaxWidth(sidePanelW - 80).Tooltip(label)
 				chip.Children(func() {
 					if face != nil {
 						face()
@@ -791,7 +790,7 @@ func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bo
 	remove := false
 	ink := inkOn(t, pal.waiting, pal.content)
 	ui.Row(c).Key("missing:"+kind).Height(btnS.h).Padding(0, 4, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
-		Border(1, pal.waitEdge).Background(pal.waitFill).MaxWidth(botRailW - 48).Children(func() {
+		Border(1, pal.waitEdge).Background(pal.waitFill).MaxWidth(sidePanelW - 48).Children(func() {
 		ui.Icon(c, icAlert).Size(11, 11).TextColor(ink).Shrink(0)
 		ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
 		ui.Text(c, state).FontSize(12).TextColor(ink).Shrink(0)

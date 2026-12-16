@@ -62,32 +62,35 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	}
 	pageHeader(c, pal, h)
 	s.sideColumn(c, pal, v, nil, func() {
-		docked := s.projectOverviewDocked(c, v)
-		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			s.homeBody(c, pal, v, name, as, qs)
-			if docked {
-				ui.Column(c).Width(projectOverviewWidth).Shrink(0).Padding(12, 16, 24, 8).Children(func() {
-					s.projectOverviewCard(c, pal, v)
-				})
-			}
+		body := func() { s.homeBody(c, pal, v, name, as, qs) }
+		if !s.projectOverviewDocked(c, v) {
+			ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(body)
+			return
+		}
+		s.paneDock(c, pal, "project-overview", &v.homeSide.width, paneOwn(v.homeSide.width), body, func() {
+			s.projectOverviewPane(c, pal, v)
 		})
 	})
 }
 
 // homeBody is the home page's question, box and ways to start, centered in
-// the room the docked overview leaves.
+// the room the page's pane leaves.
 func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as []*approval, qs []*question) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 		// The question and the box are one group, in the page's upper
 		// third, with the ways to start under them: the box used to sit
 		// at the foot of the page with the question at its head and a
-		// blank page between the two.
+		// blank page between the two. The room the group leaves goes a
+		// quarter above it and the rest below, so it stands at the page's
+		// optical middle and the box's panels open under it, clear of the
+		// question.
 		sc := ui.Scroll(c).Grow(1)
-		// The frame before's height: a scroll's child can only center
+		// The frame before's height: a scroll's child can only place
 		// itself in a height it is given.
 		center := sc.LayoutBounds().H
 		sc.Children(func() {
-			ui.Column(c).MinHeight(center).Padding(24, 32, 32).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Column(c).MinHeight(center).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Grow(1)
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
 					ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
 						serifTitle(c, "要做什么？", titleHero)
@@ -123,6 +126,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 					}, nil)
 					s.homeStarts(c, pal, v)
 				})
+				ui.Box(c).Grow(3)
 			})
 		})
 	})

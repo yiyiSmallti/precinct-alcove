@@ -343,7 +343,7 @@ func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botCha
 							if r.task == j.task && ch.review != r.ask {
 								if smallButton(c, btnSecondary, "处理请求").AlignSelf(ui.Start).Clicked() {
 									ch.review = r.ask
-									if s.sheetW(c) < botRailW+460 {
+									if s.sheetW(c) < sidePanelW+460 {
 										ch.rail = "closed"
 									}
 								}

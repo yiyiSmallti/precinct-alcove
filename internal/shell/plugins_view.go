@@ -881,7 +881,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 	// sheet; a page the plugin asks to be wide keeps the whole width.
 	if f.page.Layout == "wide" {
 		fadingPage(c, pal, func() {
-			ui.Column(c).Padding(28, 28, 64).Gap(16).FillWidth().MaxWidth(wideW).Children(func() {
+			ui.Column(c).Padding(pagePadTop, 28, pagePadFoot).Gap(16).FillWidth().MaxWidth(wideW).Children(func() {
 				s.settingsPageView(c, pal, name, *ct, false, false)
 			})
 		})
@@ -1624,7 +1624,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	intro := s.inboxIntro(name)
 	messages := func() {
 		fadingPage(c, pal, func() {
-			ui.Column(c).Padding(28, 32, 64).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Padding(pagePadTop, 32, pagePadFoot).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 					for _, ct := range s.contributions(name, "card") {
 						s.cardView(c, pal, name, s.contribCard(name, ct), "c:"+ct.ID)
