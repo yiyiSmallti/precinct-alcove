@@ -36,7 +36,7 @@ const cardGutter float32 = 32
 type composerFit struct {
 	executor   bool    // the executor's name beside its mark; else its mark alone
 	permission bool    // the run settings' summary in their chip; else their sign alone
-	effort     bool    // the effort's name beside its meter
+	effort     bool    // the effort's name in the model's chip
 	percent    bool    // the context's share beside its ring
 	modelName  float32 // the widest the model's name gets; 0 is its mark alone
 	nameMax    float32 // the widest a chip's words get; 0 is their own length
@@ -45,7 +45,7 @@ type composerFit struct {
 
 // composerFits is the foot by the card's own width, widest first: all of it at
 // 600, then the model's name shorter and the chips' words shorter, then the
-// effort's meter without its name, and under 380 the words go: a chip cut to
+// model's chip without the effort's name, and under 380 the words go: a chip cut to
 // 「工作区…」 names nothing, so it collapses to its mark alone, and its
 // tooltip still says the words (a sign alone does not say which executor or
 // tier either — the mark and its tooltip carry it). The send button, the ＋

@@ -169,7 +169,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 		}
 	}
 	shot("legacy-uninstalled")
-	if !tt.HasText(snap.Entries[0].Text) || !tt.HasText("这个任务用的旧组件缺失") {
+	if !tt.HasText(snap.Entries[0].Text) || !tt.HasText("这个任务需要重新安装才能继续") {
 		t.Fatalf("missing transcript/read-only UI: %v", tt.Texts())
 	}
 	blocked()

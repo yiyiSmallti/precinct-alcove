@@ -155,7 +155,7 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 			a.alert("本轮处理已结束")
 		}
 	case "error":
-		a.alert("任务执行失败，请查看会话")
+		a.alert("任务执行失败，打开任务查看原因")
 	case "aborted":
 		a.alert("任务已停止")
 	}

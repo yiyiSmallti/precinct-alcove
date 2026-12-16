@@ -299,7 +299,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Unlock()
 		shot("new-run-effort")
 		// The control's other looks (外观 › 思考强度).
-		for _, look := range []string{"stream", "embers"} {
+		for _, look := range []string{"orbit", "stream", "embers"} {
 			s.mu.Lock()
 			s.settings.Appearance.EffortStyle = look
 			s.mu.Unlock()

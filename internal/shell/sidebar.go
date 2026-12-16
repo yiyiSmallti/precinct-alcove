@@ -97,7 +97,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 }
 
 // sidebar is the left pane: Index, 看板 (with what waits on the user),
-// 自动化 and a row of the bots, then the tasks under the project each
+// 自动化 and the bots under their heading, then the tasks under the project each
 // belongs to, the ones outside a project under 默认文件夹; the device it runs on at
 // the foot. The pages one goes to now and then are on the rail.
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
@@ -142,7 +142,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}
 		s.botSection(c, pal)
 	})
-	// Keep the sort switch reachable even at the end of a long list.
+	// Keep the view menu reachable even at the end of a long list.
 	ui.Column(c).Padding(4, 8, 0).Shrink(0).Children(func() { s.sidebarListHeader(c, pal) })
 	// The list fades out above the device bar rather than ending on a row
 	// cut in half; its foot leaves the fade's room, so the last row (显示更多)
@@ -266,32 +266,50 @@ func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 	})
 }
 
+// sidebarListHeader heads the task list: its name, and one menu for what
+// the list shows (全部, 个人 or 组织) and how (按时间 or 按状态), the choice
+// in words on the button.
 func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
-	ui.Row(c).Height(32).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Height(24).Padding(2).Radius(radM).Background(pal.hover).AlignItems(ui.Center).Children(func() {
-			for i, name := range []string{"全部", "个人", "组织"} {
-				if sidebarChoice(c, pal, name, name+"任务", name+"任务", s.scope == sidebarScope(i)) {
+	scopes := []string{"全部", "个人", "组织"}
+	order := "按时间"
+	if s.settings.SidebarGTD {
+		order = "按状态"
+	}
+	ui.Row(c).Height(26).Padding(0, 0, 0, 8).AlignItems(ui.Center).Children(func() {
+		sideHeading(c, "任务")
+		b := ui.Row(c).Key("sidebar-view").Height(22).Padding(0, 8).Gap(4).Radius(radS).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Focusable().Label("任务视图").Tooltip("只看哪些任务，按什么排列").Transition(fade)
+		if b.Hovered() {
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			ui.Text(c, scopes[s.scope]+" · "+order).FontSize(11.5).TextColor(c.Theme().TextMuted).SingleLine()
+			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		})
+		b.PopoverMenuButton(func(m *ui.Menu) {
+			for i, name := range scopes {
+				if m.Item(name + "任务").Radio(s.scope == sidebarScope(i)).Chosen() {
 					s.scope = sidebarScope(i)
 				}
 			}
+			m.Separator()
+			for _, opt := range []struct {
+				name string
+				gtd  bool
+			}{{"按时间", false}, {"按状态", true}} {
+				if m.Item(opt.name).Radio(s.settings.SidebarGTD == opt.gtd).Chosen() && s.settings.SidebarGTD != opt.gtd {
+					s.settings.SidebarGTD = opt.gtd
+					s.saveSettings(s.settings)
+				}
+			}
 		})
-		ui.Spacer(c)
-		s.sidebarSortSwitch(c, pal)
 	})
 }
 
-func sidebarChoice(c *ui.Context, pal *palette, name, label, tip string, selected bool) bool {
-	t := c.Theme()
-	b := ui.Row(c).Key("sidebar-option-"+name).Height(20).Padding(0, 8).Radius(radS).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(tip)
-	color := t.TextMuted
-	if selected {
-		b.Background(t.Accent.Alpha(0.14))
-		color = t.Accent
-	} else if b.Hovered() {
-		b.Background(pal.hover)
-	}
-	b.Children(func() { ui.Text(c, name).SingleLine().FontSize(11.5).FontWeight(600).TextColor(color) })
-	return b.Clicked() && !selected
+// sideHeading is the small name over a group of the sidebar (Bot, 任务),
+// taking the row's room up to what follows it.
+func sideHeading(c *ui.Context, name string) {
+	ui.Text(c, name).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).SingleLine().Grow(1)
 }
 
 // Time mode preserves each project's fold state. GTD groups sessions by status
@@ -346,23 +364,6 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	for _, w := range org {
 		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
 	}
-}
-
-func (s *Shell) sidebarSortSwitch(c *ui.Context, pal *palette) {
-	ui.Row(c).Height(24).Padding(2).Radius(7).Background(pal.hover).AlignItems(ui.Center).Children(func() {
-		for _, opt := range []struct {
-			name, tip string
-			gtd       bool
-		}{
-			{"时间", "按项目分组，置顶优先，其余按创建时间从新到旧排列", false},
-			{"按状态", "跨工作区按状态分组，点击组名展开或收起，右键任务可设置 GTD 状态", true},
-		} {
-			if sidebarChoice(c, pal, opt.name, opt.name+" 排序", opt.tip, s.settings.SidebarGTD == opt.gtd) {
-				s.settings.SidebarGTD = opt.gtd
-				s.saveSettings(s.settings)
-			}
-		}
-	})
 }
 
 // Session IDs are scoped to their workspace. Keep the owner with the row
@@ -731,24 +732,39 @@ func (s *Shell) marketNav() *navItem {
 	return nil
 }
 
-// botSection is the bots, as a row of their pictures under 自动化: each
-// with its own waiting work on its corner, its name on hover; 新 bot ends
-// the row.
+// botSection is the bots under a small heading of their own, 新 Bot at its
+// end, then a row of their pictures under it: each with its own waiting
+// work on its corner, its name on hover.
 func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	list := s.otherContacts()
 	_, canMake := s.maker()
 	if len(list) == 0 && !canMake {
 		return
 	}
-	// The row of pictures needs no heading of its own: it is one quiet row
-	// under 自动化 so the task list starts higher. The row shows whole
-	// pictures only, as many as fit, with 新 bot right after the last: a
-	// picture is never cut at the edge, nor its ring.
-	row := ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 8).AlignItems(ui.Center)
-	room := row.LayoutBounds().W - 12
-	if canMake {
-		room -= 8 + botTileW
+	ui.Row(c).Height(26).Padding(4, 0, 0, 8).AlignItems(ui.Center).Children(func() {
+		sideHeading(c, "Bot")
+		if !canMake {
+			return
+		}
+		b := ui.Row(c).Key("bots:new").Size(22, 22).Radius(radS).AlignItems(ui.Center).Justify(ui.Center).
+			Cursor(ui.CursorPointer).Focusable().Label("新 Bot").Tooltip("新 Bot").Transition(fade)
+		if b.Hovered() {
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
+		})
+		if b.Clicked() {
+			s.newBot()
+		}
+	})
+	if len(list) == 0 {
+		return
 	}
+	// The row shows whole pictures only, as many as fit: a picture is
+	// never cut at the edge, nor its ring.
+	row := ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 4).AlignItems(ui.Center)
+	room := row.LayoutBounds().W - 8
 	fit := max(1, int((room+4)/(botTileW+4)))
 	row.Children(func() {
 		strip := &s.bots.strip
@@ -776,23 +792,6 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 				}
 			})
 		})
-		if canMake {
-			// 新 bot is not one of the pictures: the gap sets it apart from
-			// the scrollable row.
-			ui.Box(c).Width(4).Shrink(0)
-			b := ui.Row(c).Key("bots:new").Size(botRingW, botRingW).Radius(botRingW/2).AlignItems(ui.Center).Justify(ui.Center).
-				BorderWidth(1, 1, 1, 1).BorderColor(pal.hairline).
-				Cursor(ui.CursorPointer).Focusable().Label("新 Bot").Tooltip("新 Bot").Transition(fade)
-			if b.Hovered() {
-				b.Background(pal.hover)
-			}
-			b.Children(func() {
-				ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
-			})
-			if b.Clicked() {
-				s.newBot()
-			}
-		}
 	})
 }
 

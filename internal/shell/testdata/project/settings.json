@@ -62,7 +62,7 @@
     {
      "id": "user_id",
      "type": "text",
-     "label": "组织成员 ID",
+     "label": "成员账号",
      "placeholder": "比如：zhangsan"
     },
     {
@@ -116,7 +116,7 @@
      "id": "repo_reviewer",
      "type": "text",
      "label": "评审人（可选）",
-     "placeholder": "代码仓库（Gitea）的用户名"
+     "placeholder": "代码仓库的用户名"
     },
     {
      "id": "project.repo:p1",

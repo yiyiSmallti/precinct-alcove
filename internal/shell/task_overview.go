@@ -123,7 +123,7 @@ func (s *Shell) overviewLayout(c *ui.Context, pal *palette, v *wsView, tk *taskV
 
 func overviewHeading(c *ui.Context, pal *palette, name string, action func()) {
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Height(26).Children(func() {
-		ui.Text(c, name).FontSize(12).TextColor(c.Theme().TextMuted).FontWeight(500)
+		ui.Text(c, name).FontSize(12).TextColor(c.Theme().TextMuted).FontWeight(500).SingleLine().Shrink(0)
 		ui.Spacer(c)
 		if action != nil {
 			action()
@@ -642,7 +642,7 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 		markdown.View(c, result, md)
 	}
 	if len(es) == 0 {
-		note := "这次会话没有记录中间消息。"
+		note := "这个任务没有记录中间消息。"
 		if a.AgentStatus == "running" {
 			note = "正在等待子代理返回消息…"
 		}

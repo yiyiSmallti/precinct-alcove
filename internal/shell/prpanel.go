@@ -245,7 +245,7 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 			}
 			if linked {
 				if linkErr != nil {
-					p.err = "无法保存会话和 PR 的关联：" + describe(linkErr)
+					p.err = "无法保存任务和 PR 的关联：" + describe(linkErr)
 				} else {
 					p.linkURL, p.linkNum = pr.URL, pr.Number
 				}

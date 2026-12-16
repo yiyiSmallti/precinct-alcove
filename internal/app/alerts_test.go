@@ -20,7 +20,7 @@ func TestTaskAlertIndex(t *testing.T) {
 		send(`{"sessionId":"chat-a","event":{"type":"user/message","seq":2,"time":"1970-01-01T00:00:02.000Z","data":{"source":{"kind":"user"},"content":"private"}}}`)
 	}
 	send(`{"sessionId":"chat-a","event":{"type":"turn/end","seq":3,"time":3000,"data":{"reason":{"kind":"error"}}}}`)
-	if len(delivered) != 2 || delivered[0] != "Index：已收到任务，我开始处理了。" || delivered[1] != "任务执行失败，请查看会话" {
+	if len(delivered) != 2 || delivered[0] != "Index：已收到任务，我开始处理了。" || delivered[1] != "任务执行失败，打开任务查看原因" {
 		t.Fatal(delivered)
 	}
 	history := a.RecentAlerts()

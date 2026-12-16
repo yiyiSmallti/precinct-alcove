@@ -52,8 +52,8 @@ type palette struct {
 	// The flat fill of a button at rest, under the pointer and pressed.
 	btn, btnHover, btnPress ui.Color
 	// The metal edge of a slip: lit at its top left, in shade at its
-	// bottom right, and the streak of light that goes round it.
-	bevelHi, bevelLo, streak ui.Color
+	// bottom right.
+	bevelHi, bevelLo ui.Color
 
 	// inkAccent is an institution color that is ink (松烟): black on paper,
 	// near white in the dark. What the accent would light (a link, the
@@ -339,7 +339,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		termEdge: edge,
 		link:     acc, inkAccent: d.ink,
 		btn: ink.Alpha(0.06), btnHover: ink.Alpha(0.095), btnPress: ink.Alpha(0.14),
-		bevelHi: white.Alpha(0.95), bevelLo: text.Alpha(0.2), streak: acc.Mix(white, 0.28),
+		bevelHi: white.Alpha(0.95), bevelLo: text.Alpha(0.2),
 		mono: ap.CodeFont,
 	}
 	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = p.content, p.btn, p.btnHover, p.btnPress
@@ -361,7 +361,7 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		p.waitEdge, p.waitFill = p.waiting.Alpha(0.55), p.waiting.Alpha(0.1)
 		// Thin, quiet thumbs: the dark theme's own are a heavy grey bar.
 		t.Scrollbar, t.ScrollbarWidth = white.Alpha(0.2), 5
-		p.bevelHi, p.bevelLo, p.streak = white.Alpha(0.32), white.Alpha(0.04), acc.Mix(white, 0.45)
+		p.bevelHi, p.bevelLo = white.Alpha(0.32), white.Alpha(0.04)
 	}
 	// A state's colour is the state's, not the user's: a task at work
 	// spins in 石青 and a device online is lit in it whatever accent the
@@ -373,10 +373,9 @@ func lookFor(ap app.Appearance, dark bool) *look {
 	}
 	ring := acc
 	if d.ink {
-		// Ink links would be lost among the words, and an ink streak or
-		// ring in the dark: they take 石青.
+		// Ink links would be lost among the words, and an ink ring in the
+		// dark: they take 石青.
 		p.link, ring = p.running, p.running
-		p.streak = p.running.Mix(white, 0.28)
 	}
 	t.Selection, t.Focus = ring.Alpha(0.22), ring.Alpha(0.5)
 	t.Radius, t.FontSize, t.Font = 8, 13, ""

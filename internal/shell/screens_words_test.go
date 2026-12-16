@@ -75,6 +75,10 @@ var internalNames = []struct{ word, instead string }{
 	{"有事情等你", "say 等你 · 在看板里处理, the shape of Index's other states"},
 	{"住在「", "say 运行在「…」"},
 	{"1 的 Mac", "the screens' device is 小林的 Mac mini, not a bare number"},
+	// Round 15.
+	{"旧组件", "say what the task needs: 重新安装, or the executor's name"},
+	{"查看会话", "say 任务: a unit of work is a 任务"},
+	{"关联会话", "say 关联任务"},
 }
 
 // screenWords fails the shot when any text it draws names one of

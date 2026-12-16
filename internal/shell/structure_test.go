@@ -204,7 +204,7 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	}
 	// The whole foot: the thinking effort and the context usage are there,
 	// under the box, not only the executor and the permission.
-	effort, okEffort := tt.Find("默认")
+	effort, okEffort := tt.Find("思考 默认")
 	context, okContext := tt.Find("上下文")
 	if !okEffort || !okContext || effort.Y < box.Y || context.Y < box.Y {
 		t.Fatalf("the foot is missing the thinking effort or the context: effort %v, context %v; texts: %v", okEffort, okContext, tt.Texts())
@@ -320,12 +320,12 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	v2.tasks["chat-ro"].session.Context = limit2 / 2
 	s2.mu.Unlock()
 	tt2.Frame()
-	if !tt2.HasText("这个任务用的旧组件缺失") {
+	if !tt2.HasText("这个任务需要重新安装才能继续") {
 		t.Fatalf("the task is not read-only; texts: %v", tt2.Texts())
 	}
 	box2, okBox2 := tt2.Find("消息")
 	model2, okModel2 := tt2.Find("deepseek-v4-pro")
-	effort2, okEffort2 := tt2.Find("默认")
+	effort2, okEffort2 := tt2.Find("思考 默认")
 	context2, okContext2 := tt2.Find("上下文")
 	if !okBox2 || !okModel2 || !okEffort2 || !okContext2 ||
 		model2.Y < box2.Y || effort2.Y < box2.Y || context2.Y < box2.Y {
