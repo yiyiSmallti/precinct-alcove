@@ -53,6 +53,7 @@ func LoadCommitDiff(ctx context.Context, dir, commitID string) (*CommitDiffResul
 func parseCommitDiff(raw string) ([]CommitFileDiff, error) {
 	invalid := errors.New("无法解析 Git 改动清单")
 	var files []CommitFileDiff
+	var typeChanged []bool
 	next := func() string {
 		var field string
 		field, raw, _ = strings.Cut(raw, "\x00")
@@ -60,10 +61,11 @@ func parseCommitDiff(raw string) ([]CommitFileDiff, error) {
 	}
 	for strings.HasPrefix(raw, ":") {
 		fields := strings.Fields(next())
-		if len(fields) != 5 {
+		if len(fields) != 5 || fields[4] == "" {
 			return nil, invalid
 		}
 		f := CommitFileDiff{Path: next(), Status: "modified"}
+		changed := false
 		switch fields[4][0] {
 		case 'A':
 			f.Status = "added"
@@ -72,11 +74,16 @@ func parseCommitDiff(raw string) ([]CommitFileDiff, error) {
 		case 'R':
 			f.Status = "renamed"
 			f.OldPath, f.Path = f.Path, next()
+		case 'T':
+			// A type change has one raw and numstat record, but Git writes
+			// its patch as a deletion followed by a creation.
+			changed = true
 		}
 		if f.Path == "" {
 			return nil, invalid
 		}
 		files = append(files, f)
+		typeChanged = append(typeChanged, changed)
 	}
 	for i := range files {
 		f := &files[i]
@@ -105,12 +112,9 @@ func parseCommitDiff(raw string) ([]CommitFileDiff, error) {
 		}
 	}
 	patch := strings.TrimPrefix(raw, "\x00")
-	budget := MaxDiffTotalBytes
-	for i := range files {
-		f := &files[i]
+	takeSection := func() string {
 		if patch == "" {
-			f.TooBig = !f.Binary
-			continue
+			return ""
 		}
 		end := strings.Index(patch, "\ndiff --git ")
 		if end < 0 {
@@ -120,6 +124,19 @@ func parseCommitDiff(raw string) ([]CommitFileDiff, error) {
 		}
 		text := patch[:end]
 		patch = patch[end:]
+		return text
+	}
+	budget := MaxDiffTotalBytes
+	for i := range files {
+		f := &files[i]
+		if patch == "" {
+			f.TooBig = !f.Binary
+			continue
+		}
+		text := takeSection()
+		if typeChanged[i] {
+			text += takeSection()
+		}
 		if f.Binary {
 			continue
 		}

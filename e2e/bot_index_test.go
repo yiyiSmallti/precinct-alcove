@@ -20,11 +20,13 @@ func TestBotIndexExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer model.Close()
-	a := testApp(t, shortTemp(t), app.Config{MeshListenAddr: "-"})
+	work := shortTemp(t)
+	a := testApp(t, work, app.Config{MeshListenAddr: "-"})
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	startFakeBrain(t, ctx, a, work)
 	cred, err := a.Creds.AddCustom("本地测试", model.URL+"/v1", "openai-completions", "sk-e2e-test", "fake-custom")
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +50,7 @@ func TestBotIndexExecutor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, a, card.ID)
 	if _, err := a.SandboxOpen(ctx, "code", card.ID, a.Identity.ID, "", app.HandNeeds{Executors: []string{"index"}}); err != nil {
 		t.Fatal(err)
 	}

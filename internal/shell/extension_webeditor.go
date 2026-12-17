@@ -168,8 +168,7 @@ func (s *Shell) watchWebEdit(ws string, fp *filePreviewState, e *fileEdit) {
 		s.mu.Lock()
 		if fp.edit != e || e.closed || s.quitting.Load() || !s.showsPreview(ws, fp) {
 			s.mu.Unlock()
-			s.ext.webBases.Delete(e.web.sess.Base())
-			e.web.sess.Close()
+			s.retireWebEdit(ws, e)
 			return
 		}
 		known, busy := e.disk, e.saving || e.conflict
@@ -203,6 +202,62 @@ func (s *Shell) watchWebEdit(ws string, fp *filePreviewState, e *fileEdit) {
 	}
 }
 
+// editorPageView is what retires an editor page from its preview WebView.
+type editorPageView interface {
+	IsDestroyed() bool
+	URL() string
+	Destroy()
+}
+
+type mygoEditorView struct{ view *mygo.WebView }
+
+func (v mygoEditorView) IsDestroyed() bool { return v.view.IsDestroyed() }
+func (v mygoEditorView) URL() string       { return v.view.Page().URL() }
+func (v mygoEditorView) Destroy()          { v.view.Destroy() }
+
+// retireWebPage closes view when it is still on the editor's base, before
+// the base stops being confined.
+func (s *Shell) retireWebPage(base, loaded string, view editorPageView) bool {
+	if view == nil || view.IsDestroyed() {
+		return false
+	}
+	at := view.URL()
+	if !strings.HasPrefix(at, base) && !(at == "" && strings.HasPrefix(loaded, base)) {
+		return false
+	}
+	// Destroy closes the page now, so the base can go once it returns.
+	view.Destroy()
+	return true
+}
+
+// retireWebEdit takes an ended editor page off the workspace's preview
+// WebView before its address stops being confined: the page held the user's
+// file, so it must not stay there able to navigate out.
+func (s *Shell) retireWebEdit(ws string, e *fileEdit) {
+	base := e.web.sess.Base()
+	s.mu.Lock()
+	view := s.previewViews[ws]
+	loaded := s.loaded[ws]
+	s.mu.Unlock()
+	if view != nil && s.retireWebPage(base, loaded, mygoEditorView{view}) {
+		s.mu.Lock()
+		if s.previewViews[ws] == view {
+			delete(s.previewViews, ws)
+		}
+		if strings.HasPrefix(s.loaded[ws], base) {
+			delete(s.loaded, ws)
+		}
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	if strings.HasPrefix(s.loaded[ws], base) {
+		delete(s.loaded, ws)
+	}
+	s.mu.Unlock()
+	s.ext.webBases.Delete(base)
+	e.web.sess.Close()
+}
+
 // reloadWebEdit gives the page the file as it is on disk now.
 func (s *Shell) reloadWebEdit(fp *filePreviewState, e *fileEdit) {
 	var data []byte
@@ -228,6 +283,10 @@ func (j saveJob) runWeb(s *Shell) (r saveResult) {
 	cancel()
 	data, rev := j.web.sess.Content()
 	r.webRev = rev
+	if err == nil && j.canceled() {
+		r.err = errSaveCanceled
+		return r
+	}
 	still := j.still(&r, editorhost.MaxDocument)
 	if err != nil {
 		r.refused, r.err = true, err
@@ -246,6 +305,10 @@ func (j saveJob) runWeb(s *Shell) (r saveResult) {
 			data = []byte(text)
 			r.webNew = data
 		}
+	}
+	if j.canceled() {
+		r.err = errSaveCanceled
+		return r
 	}
 	r.disk = markOf(data)
 	r.err = j.pin.write(data, still)
