@@ -37,16 +37,28 @@ func (s *Shell) retryDesktop() {
 // Remove tasks that belonged to the last authoritative index, without
 // removing views created by a live event whose metadata is still being saved.
 func (s *Shell) pruneDesktop(snap *mesh.Snapshot) {
-	if snap.Tasks == nil {
+	if snap.Tasks == nil || snap.WorkspacesUnreadable || snap.UnreadableTasks == nil {
 		return
+	}
+	unreadable := make(map[string]bool, len(snap.UnreadableTasks))
+	for _, ws := range snap.UnreadableTasks {
+		unreadable[ws] = true
+	}
+	listed := make(map[string]bool, len(snap.Workspaces))
+	for _, w := range snap.Workspaces {
+		listed[w.ID] = true
 	}
 	for ws, list := range s.index {
 		v := s.views[ws]
-		if v == nil {
+		if v == nil || unreadable[ws] || !listed[ws] {
 			continue
 		}
-		current := make(map[string]bool, len(snap.Tasks[ws]))
-		for _, meta := range snap.Tasks[ws] {
+		snapTasks, ok := snap.Tasks[ws]
+		if !ok {
+			continue
+		}
+		current := make(map[string]bool, len(snapTasks))
+		for _, meta := range snapTasks {
 			current[meta.ID] = true
 		}
 		for _, meta := range list {
