@@ -69,6 +69,11 @@ type remoteState struct {
 	// device across device switches (deviceID -> wsID+"\x00"+taskID -> msgs).
 	savedQueues map[string]map[string][]queuedMsg
 
+	// pendingTaskSession is a notified task to open once the device's
+	// snapshot arrives (the click switched to another device first).
+	pendingTaskSession string
+	pendingTaskDevice  string
+
 	// Inline form to create a workspace on the remote machine.
 	newWSOpen  bool
 	newWSFocus bool
@@ -433,6 +438,7 @@ func (s *Shell) restoreLocalLocked() {
 	s.remote.activeSnap = nil
 	s.remote.remoteRuntimes = nil
 	s.remote.transcriptSeen = nil
+	s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
 	s.remote.newWSOpen = false
 
 	s.page = loc.page
@@ -582,6 +588,37 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		s.attachRemoteQuestionLocked(pq)
 	}
 
+	if sess := s.remote.pendingTaskSession; sess != "" {
+		dev := s.remote.pendingTaskDevice
+		if dev != "" && dev != rc.DeviceID {
+			// The window went to another device; the click is stale.
+			s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
+		} else if wsID := func() string {
+			for wsID, list := range snap.Tasks {
+				for _, tk := range list {
+					if tk.ID == sess {
+						return wsID
+					}
+				}
+			}
+			return ""
+		}(); wsID != "" && s.views[wsID] != nil && s.views[wsID].tasks[sess] != nil {
+			s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
+			s.openTaskSessionLocked(sess)
+		}
+	}
+	// Terminal waits the shown device reports (host sessions included).
+	waits := map[string]string{}
+	for _, ts := range snap.TerminalSessions {
+		if ts.NeedsTerminal {
+			waits[ts.WorkspaceID+"\x00"+ts.SessionID] = ts.Why
+		}
+	}
+	for wsID, v := range s.views {
+		for id, tk := range v.tasks {
+			tk.remoteWait = waits[wsID+"\x00"+id]
+		}
+	}
 	s.creds = snap.Credentials
 	s.availRuntimes = snap.AvailableRuntimes
 	s.soul = snap.Soul
@@ -763,6 +800,11 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			}
 			if v := s.views[p.WorkspaceID]; v != nil {
 				if tk := v.tasks[p.SessionID]; tk != nil {
+					if p.Info.NeedsTerminal {
+						tk.remoteWait = p.Info.Why
+					} else {
+						tk.remoteWait = ""
+					}
 					if p.Snapshot != nil {
 						tk.session.RestoreLive(*p.Snapshot)
 					}
@@ -917,7 +959,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				if len(s.remote.alerts) > 50 {
 					s.remote.alerts = s.remote.alerts[:50]
 				}
-				s.showTaskAlert(alert)
+				s.showTaskAlertFrom(alert, n.DeviceID)
 			}
 		case mesh.NotifyStateChanged:
 			s.refreshActiveRemote()

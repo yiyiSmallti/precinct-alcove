@@ -215,6 +215,8 @@ type Settings struct {
 	Bots BotsSettings `json:"bots,omitzero"`
 	// Voice configures local whisper.cpp or OpenAI-compatible dictation; off by default.
 	Voice speech.Settings `json:"voice,omitzero"`
+	// Notifications configures desktop notifications, sounds and Dock badge.
+	Notifications NotificationSettings `json:"notifications,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the

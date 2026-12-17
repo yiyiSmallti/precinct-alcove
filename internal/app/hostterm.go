@@ -483,6 +483,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		h.mu.Unlock()
 		hk.Abstain()
 		h.push(t)
+		h.a.alertAbout(mesh.AlertQuestion, t.id, "终端里的任务在等你确认计划")
 		return
 	}
 	if hk.Event == "PermissionRequest" {
@@ -493,6 +494,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		return
 	}
 	t.ready = true
+	alertKind, alertMessage := "", ""
 	switch hk.Event {
 	case "UserPromptSubmit":
 		t.status, t.why = "running", ""
@@ -503,17 +505,27 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 			t.status, t.why = "running", ""
 		}
 	case "Stop":
+		if t.status != "idle" {
+			alertKind, alertMessage = mesh.AlertDone, "终端里的这一轮处理已结束"
+		}
 		t.status, t.why = "idle", ""
 		// The turn's last lines may have been read while it still ran.
 		h.exportTurnLocked(t)
 	case "Notification":
 		if hk.Field("notification_type") != "idle_prompt" {
+			wasWaiting := t.status == "waiting" && t.why == hk.Field("message")
 			t.status, t.why = "waiting", hk.Field("message")
+			if !wasWaiting {
+				alertKind, alertMessage = mesh.AlertQuestion, "终端里的程序在等你处理"
+			}
 		}
 	}
 	h.mu.Unlock()
 	hk.Abstain()
 	h.push(t)
+	if alertMessage != "" {
+		h.a.alertAbout(alertKind, t.id, alertMessage)
+	}
 }
 
 func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
@@ -707,21 +719,30 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 		h.mu.Unlock()
 		return // its hooks say it, and more; or it ended
 	}
+	alertKind, alertMessage := "", ""
 	switch r.State {
 	case progstatus.Working:
 		t.status, t.why = "running", ""
 		h.runningLocked(t)
 	case progstatus.Blocked:
+		wasWaiting := t.status == "waiting" && t.why == r.Message
 		t.status, t.why = "waiting", r.Message
+		if !wasWaiting {
+			alertKind, alertMessage = mesh.AlertQuestion, "终端里的程序在等你处理"
+		}
 	default:
 		turnEnded := t.status != "idle"
 		t.status, t.why = "idle", ""
 		if turnEnded {
 			h.exportTurnLocked(t)
+			alertKind, alertMessage = mesh.AlertDone, "终端里的这一轮处理已结束"
 		}
 	}
 	h.mu.Unlock()
 	h.push(t)
+	if alertMessage != "" {
+		h.a.alertAbout(alertKind, t.id, alertMessage)
+	}
 }
 
 func (h *HostTerminals) exited(t *hostTerm, code int) {

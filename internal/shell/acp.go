@@ -10,6 +10,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/acp"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -349,8 +350,12 @@ func (s *Shell) sendACP(v *wsView, tk *taskView, text string, paths []string) {
 							case err != nil:
 								ts.err = describe(err)
 								a.add(tk, events.Notice, ts.err).IsError = true
-							case reason != "" && reason != "end_turn":
-								a.add(tk, events.Notice, "本轮结束 · "+reason)
+								s.notifyTaskAlert(mesh.TaskAlert{Session: tk.meta.ID, Kind: mesh.AlertFailed, Message: "任务执行失败，打开任务查看原因"})
+							default:
+								if reason != "" && reason != "end_turn" {
+									a.add(tk, events.Notice, "本轮结束 · "+reason)
+								}
+								s.notifyTerminalTurn(tk, false)
 							}
 							tk.meta.UpdatedAt = time.Now().UTC()
 							s.saveTask(v, tk)

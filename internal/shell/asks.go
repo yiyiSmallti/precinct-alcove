@@ -53,10 +53,8 @@ func (s *Shell) ConfirmTask(ctx context.Context, plugin string, req sidecar.Task
 // choose a folder. A click opens the plugin's conversation, where its card is.
 func (s *Shell) noteAsk(ask *taskAsk) {
 	shown := s.page == pageInbox+ask.plugin || s.page == PageWaiting
-	if s.Notify == nil || shown && (s.Active == nil || s.Active()) {
-		return
-	}
-	go s.Notify(ask.plugin, s.pluginTitle(ask.plugin), tx("等你选文件夹，选好才开始"), plainText(ask.req.Title, 200))
+	s.syncDockBadge(false)
+	s.deliverPluginNotification(notifCategoryWaiting, ask.plugin, s.pluginTitle(ask.plugin), tx("等你选文件夹，选好才开始"), plainText(ask.req.Title, 200), shown)
 }
 
 func (s *Shell) dropAsk(ask *taskAsk) {

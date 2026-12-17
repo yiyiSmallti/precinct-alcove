@@ -76,7 +76,7 @@ func (s *Shell) notePanelTasks() {
 	if s.panelSeen == nil {
 		s.panelSeen = map[string]bool{}
 	}
-	type note struct{ title, what, body string }
+	type note struct{ title, what, body, key string }
 	var fresh []note
 	now := map[string]bool{}
 	for _, t := range s.waitingPanel() {
@@ -88,18 +88,22 @@ func (s *Shell) notePanelTasks() {
 				what = tx("等你做个决定")
 			}
 			// The title is read under s.mu: plugins and the SOUL change under it.
-			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200)})
+			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200), s.panelEntry(&t).key})
 		}
 	}
 	s.panelSeen = now
-	notify, active := s.Notify, s.Active
+	s.syncDockBadge(false)
+	active, d := s.Active, s.desktopDelivery()
 	s.mu.Unlock()
-	if notify == nil || active != nil && active() {
+	if len(fresh) == 0 {
+		return
+	}
+	if ok, _ := shouldDeliverDesktopNotification(d.cfg, notifCategoryWaiting, active != nil && active()); !ok {
 		return
 	}
 	for _, n := range fresh {
-		// A click opens 等你处理, where its buttons are (OpenInbox).
-		go notify(waitingNote, n.title, n.what, n.body)
+		// Select this request, even if another request is more recent.
+		d.dispatch(DesktopNotification{Group: waitingNote, Title: n.title, Subtitle: n.what, Body: n.body, OnClick: func() { s.post(func() { s.openPending(n.key) }) }})
 	}
 }
 

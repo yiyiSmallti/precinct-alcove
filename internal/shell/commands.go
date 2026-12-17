@@ -304,6 +304,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "settings", icon: icGear, title: tx("设置"), hint: keyHint(",", false), run: func() { s.page = PageSettings }})
 	add(command{key: "settings-model", icon: icGear, title: tx("设置 › 模型服务"), sub: tx("模型凭据和默认模型"), run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
 	add(command{key: "settings-agents", icon: icGear, title: tx("设置 › 执行者"), sub: tx("检测、安装与卸载本机的执行者"), run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
+	add(command{key: "settings-notifications", icon: icBell, title: tx("设置 › 通知"), sub: tx("系统通知、提示音与 Dock 角标"), run: func() { s.page, s.prefs.tab = PageSettings, tabNotifications }})
 	add(command{key: "settings-plugins", icon: icPuzzle, title: tx("插件"), sub: tx("已安装插件、插件市场与本地安装"), run: s.openPlugins})
 	s.voiceCommands(add)
 	add(command{key: "skills", icon: icSparkle, title: tx("技能"), sub: tx("技能列表与文件"), run: s.openSkills})

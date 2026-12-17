@@ -113,6 +113,7 @@ type Shell struct {
 	taskPanelUI
 	usage usageState
 	waitingState
+	notifications notificationsUI
 	browserTabsState
 	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)
 	cloisterMember cloisterMembership
@@ -331,6 +332,9 @@ type taskView struct {
 	sentUsers int
 	// term is a terminal session's live state; nil for a task.
 	term *termState
+	// remoteWait is why a terminal session on the shown remote device waits
+	// for the user in its own terminal (terminal updates and snapshots).
+	remoteWait string
 	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).
 	pr prState
 	// confirmFull is set while raising the task to 完全放行 waits for the
@@ -529,6 +533,8 @@ func (s *Shell) reload() {
 }
 
 func (s *Shell) reloadAt(generation uint64) {
+	notifVer := s.notifications.saveVersion.Load()
+	notifSaved := s.notifications.savedVersion.Load()
 	s.reloadPlugins()
 	wss, err1 := s.App.Workspaces.All()
 	creds, err2 := s.App.Creds.List()
@@ -551,6 +557,12 @@ func (s *Shell) reloadAt(generation uint64) {
 		}
 		if s.isRemote() {
 			return
+		}
+		ver, saved := s.notifications.saveVersion.Load(), s.notifications.savedVersion.Load()
+		if ver != notifVer || saved != notifSaved || ver != saved {
+			// A notification change landed (or is still being written) while
+			// the settings file was read: keep the newer in-memory prefs.
+			st.Notifications = *s.localNotifications()
 		}
 		s.workspaces, s.creds = s.shownWorkspaces(wss), creds
 		if generation == s.settingsSaved.Load() {
@@ -1294,11 +1306,15 @@ func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 			c, err = s.App.Creds.Add(f.label, p.ID, f.baseURL, f.key, f.model)
 		}
 		if err == nil {
-			st, _ := s.App.Settings()
-			if st.DefaultCredential == "" {
+			// Read and write under the settings save lock; only set a
+			// default when none was configured yet.
+			s.settingsSave.Lock()
+			st, e := s.App.Settings()
+			if e == nil && st.DefaultCredential == "" {
 				st.DefaultCredential = c.ID
 				err = s.App.SaveSettings(st)
 			}
+			s.settingsSave.Unlock()
 		}
 		s.reload()
 		s.post(func() {
@@ -1374,17 +1390,17 @@ func (s *Shell) removeCredential(id string) {
 	}
 	go func() {
 		err := s.App.Creds.Remove(id)
-		st, _ := s.App.Settings()
-		if err == nil && (st.DefaultCredential == id || st.WebSearch.Credential == id) {
-			if st.DefaultCredential == id {
-				st.DefaultCredential = ""
-			}
-			if st.WebSearch.Credential == id {
-				// Its searching model goes with it, back to dsh's own.
-				delete(st.WebSearchEarlier, st.WebSearch.Key())
-				st.WebSearch = app.WebSearch{}
-			}
-			err = s.App.SaveSettings(st)
+		if err == nil {
+			err = s.editLocalSettings(func(st *app.Settings) {
+				if st.DefaultCredential == id {
+					st.DefaultCredential = ""
+				}
+				if st.WebSearch.Credential == id {
+					// Its searching model goes with it, back to dsh's own.
+					delete(st.WebSearchEarlier, st.WebSearch.Key())
+					st.WebSearch = app.WebSearch{}
+				}
+			})
 		}
 		s.reload()
 		if err != nil {
@@ -1425,6 +1441,11 @@ func (s *Shell) saveSettings(st app.Settings) {
 		defer s.settingsSave.Unlock()
 		if n != s.settingsSaved.Load() {
 			return
+		}
+		// Notification preferences have their own save path; keep whatever
+		// they hold on disk now so this snapshot cannot write an older one.
+		if cur, err := s.App.Settings(); err == nil {
+			st.Notifications = cur.Notifications
 		}
 		err := s.App.SaveSettings(st)
 		if n == s.settingsSaved.Load() {
@@ -1602,11 +1623,11 @@ func (s *Shell) switchModel(id, model string) {
 		return
 	}
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil && st.DefaultCredential != id {
-			st.DefaultCredential = id
-			err = s.App.SaveSettings(st)
-		}
+		err := s.editLocalSettings(func(st *app.Settings) {
+			if st.DefaultCredential != id {
+				st.DefaultCredential = id
+			}
+		})
 		if err == nil {
 			err = s.App.Creds.SetModel(id, model)
 		}

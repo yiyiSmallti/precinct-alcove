@@ -299,22 +299,7 @@ func main() {
 				bg.show()
 			}
 		})
-		// New conversation items: a notification (needs a built app) and
-		// the unread total on the Dock icon. A click opens the conversation.
-		if mygo.NotificationsSupported() {
-			s.Notify = func(plugin, title, subtitle, body string) {
-				n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Subtitle: subtitle, Body: body, Group: plugin})
-				n.OnClick(func() {
-					bg.show()
-					s.OpenInbox(plugin)
-				})
-				if err := n.Show(); err != nil && err != mygo.ErrNotificationsDenied {
-					log.Printf("notification: %v", err)
-				}
-			}
-		}
-		s.SetBadge = mygo.App.Dock.SetBadge
-		s.Active = mygo.App.IsActive
+		installNotifications(s, win, bg)
 		s.SaveFile = func(name string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出 ZIP 文件", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Zip", Extensions: []string{"zip"}}}})

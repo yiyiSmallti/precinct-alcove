@@ -48,11 +48,9 @@ func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
 func (s *Shell) saveBotMemory(v string) {
 	s.settings.Bots.Memory = v
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil {
+		err := s.editLocalSettings(func(st *app.Settings) {
 			st.Bots.Memory = v
-			err = s.App.SaveSettings(st)
-		}
+		})
 		if err != nil {
 			s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
 		}

@@ -24,6 +24,8 @@ const (
 	tabDevices = 4
 	tabUsage   = 5
 
+	tabNotifications = 6
+
 	// Legacy tab aliases kept for menu/command/test entry points after
 	// consolidating 8 tabs into 5.
 	tabRuntimes = tabAgents
@@ -68,6 +70,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{tx("通用"), ""},
 		{tx("设备"), ""},
 		{tx("用量"), tx("在这台设备上，任务跑过的 token，按天、按工作区看。")},
+		{tx("通知"), ""},
 	}
 }
 
@@ -84,7 +87,7 @@ type settingsNavGroup struct {
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
 	{"设备与用量", []int{tabDevices, tabUsage}},
-	{"外观与通用", []int{tabLook, tabOther}},
+	{"外观与通用", []int{tabLook, tabNotifications, tabOther}},
 }
 
 func (s *Shell) isSectionOpen(key string, def bool) bool {
@@ -133,6 +136,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 							s.devicesSettings(c, pal)
 						case tabUsage:
 							s.usageSettings(c, pal)
+						case tabNotifications:
+							s.notificationsSettings(c, pal)
 						default:
 							s.otherSettings(c, pal)
 						}
@@ -222,6 +227,8 @@ func settingsTabIcon(tab int) *ui.SVG {
 		return icImage
 	case tabUsage:
 		return icList
+	case tabNotifications:
+		return icBell
 	}
 	return icGear
 }

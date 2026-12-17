@@ -113,6 +113,9 @@ func (s *Shell) acpAsked(v *wsView, tk *taskView, a *acpState, ask *acpAsk) {
 			case <-ask.done:
 			}
 		}()
+	} else {
+		// Nothing above tells the desktop of a request only this computer answers.
+		s.notifyTerminalTurn(tk, true)
 	}
 	s.acpPush(v, tk)
 }

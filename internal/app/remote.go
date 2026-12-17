@@ -1344,6 +1344,7 @@ func restoreURLSecret(incoming, current string) string {
 }
 
 func redactSettingsSecrets(s Settings) Settings {
+	s.Notifications = NotificationSettings{} // Desktop preferences and file paths stay local.
 	s.NetworkProxy.URL = redactURLSecret(s.NetworkProxy.URL)
 	s.UpdateSource = redactURLSecret(s.UpdateSource)
 	s.WebSearch.BaseURL = redactURLSecret(s.WebSearch.BaseURL)
@@ -1359,6 +1360,7 @@ func redactSettingsSecrets(s Settings) Settings {
 }
 
 func restoreSettingsSecrets(s, cur Settings) Settings {
+	s.Notifications = cur.Notifications
 	s.NetworkProxy.URL = restoreURLSecret(s.NetworkProxy.URL, cur.NetworkProxy.URL)
 	s.UpdateSource = restoreURLSecret(s.UpdateSource, cur.UpdateSource)
 	s.WebSearch.BaseURL = restoreURLSecret(s.WebSearch.BaseURL, cur.WebSearch.BaseURL)
