@@ -1211,7 +1211,7 @@ func openedIn(tk *taskView, run []*events.Entry) bool {
 
 // streamCaret ends words still coming in, so a reply half written does not
 // read as one cut short.
-const streamCaret = "▍"
+const streamCaret = "▏"
 
 // caretOn is the words a turn at work ends on while nothing after them
 // shows: the last reply, when all that follows it is thinking or a call the
