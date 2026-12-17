@@ -141,12 +141,32 @@ func reasonText(why string) string {
 		return tx("排队记录写不进磁盘，恢复后继续")
 	case "等待启动":
 		return tx("等待启动")
+	case "等待回答":
+		return tx("等待回答")
+	case "等待问题得到回答":
+		return tx("等待问题得到回答")
 	case "等待 Bot 连接":
 		return tx("等待 Bot 连接")
 	case "等待执行设备确认停止":
 		return tx("等待执行设备确认停止")
 	case "等待 Bot 可用":
 		return tx("等待 Bot 可用")
+	case "运行超时":
+		return tx("运行超时")
+	case "执行者失联":
+		return tx("执行者失联")
+	case "已达到每卡 token 上限":
+		return tx("已达到每卡 token 上限")
+	case "已达到每卡运行时长上限":
+		return tx("已达到每卡运行时长上限")
+	case "Alcove 重启，运行中断":
+		return tx("Alcove 重启，运行中断")
+	case "Bot 未接收卡片":
+		return tx("Bot 未接收卡片")
+	case "执行设备已不再持有这张卡片":
+		return tx("执行设备已不再持有这张卡片")
+	case "卡片已改派或停止":
+		return tx("卡片已改派或停止")
 	}
 	return tx(why)
 }
@@ -156,7 +176,7 @@ func schedulerNote(note string) string {
 	if rest, ok := strings.CutPrefix(note, "试了 "); ok {
 		if nstr, tail, found := strings.Cut(rest, " 次都没成，已暂停，等你处理。最后一次："); found {
 			if n, err := strconv.Atoi(nstr); err == nil {
-				return fmt.Sprintf(tx("试了 %d 次都没成，已暂停，等你处理。最后一次：%s"), n, tail)
+				return fmt.Sprintf(tx("试了 %d 次都没成，已暂停，等你处理。最后一次：%s"), n, reasonText(tail))
 			}
 		}
 	}

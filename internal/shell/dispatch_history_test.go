@@ -140,6 +140,17 @@ func TestDispatchHistoryIdentityAndActivity(t *testing.T) {
 	}
 	runs[0].err = ""
 	runs[0].meta.Unread = false
+	// Load reads contacts in the background; let it finish before installing
+	// the synthetic dispatcher list, or the read replaces it.
+	for {
+		s.mu.Lock()
+		done := !s.bots.loading && !s.bots.again
+		s.mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	ct := app.Contact{ID: "code", Home: s.App.Identity.ID, DispatchRuns: []string{"attempt-1", "attempt-2", "attempt-3"}}
 	s.bots.dispatchers = dispatchers([]app.Contact{ct})
 	if jobs := s.collaboration(ct).jobs; len(jobs) != 1 || jobs[0].task != runs[2] {
