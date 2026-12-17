@@ -19,7 +19,7 @@ func Parse(data []byte, nameHint string) (ThemeDef, error) {
 	hint := fileHint(nameHint)
 	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
 	if len(data) == 0 {
-		return ThemeDef{}, fmt.Errorf("主题文件为空")
+		return ThemeDef{}, fmt.Errorf("%s", tx("主题文件为空"))
 	}
 	if clean, err := stripJSONC(data); err == nil {
 		clean = bytes.TrimSpace(clean)
@@ -70,10 +70,10 @@ func ParseJSON(data []byte, nameHint string) (ThemeDef, error) {
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(clean, &obj); err != nil {
-		return ThemeDef{}, fmt.Errorf("主题 JSON 无法解析：%w", err)
+		return ThemeDef{}, fmt.Errorf(tx("主题 JSON 无法解析：%w"), err)
 	}
 	if len(obj) == 0 {
-		return ThemeDef{}, fmt.Errorf("主题 JSON 为空")
+		return ThemeDef{}, fmt.Errorf("%s", tx("主题 JSON 为空"))
 	}
 	return parseOwnJSON(obj, clean, fileHint(nameHint))
 }
@@ -82,12 +82,12 @@ func parseOwnJSON(obj map[string]json.RawMessage, clean []byte, hint string) (Th
 	if !hasAnyKey(obj, "light", "dark", "colors", "paper", "ink") && len(obj) == 1 {
 		// A JSON object with only a name/id has no colors.
 		if _, ok := obj["name"]; ok {
-			return ThemeDef{}, fmt.Errorf("主题 JSON 没有配色")
+			return ThemeDef{}, fmt.Errorf("%s", tx("主题 JSON 没有配色"))
 		}
 	}
 	var def ThemeDef
 	if err := json.Unmarshal(clean, &def); err != nil {
-		return ThemeDef{}, fmt.Errorf("主题 JSON 无法解析：%w", err)
+		return ThemeDef{}, fmt.Errorf(tx("主题 JSON 无法解析：%w"), err)
 	}
 	if def.Name == "" && hint != "" {
 		def.Name = hint
@@ -124,22 +124,22 @@ func parseVSCode(clean []byte, hint string) (ThemeDef, error) {
 		Semantic map[string]any `json:"semanticTokenColors"`
 	}
 	if err := json.Unmarshal(clean, &raw); err != nil {
-		return ThemeDef{}, fmt.Errorf("VS Code 主题无法解析：%w", err)
+		return ThemeDef{}, fmt.Errorf(tx("VS Code 主题无法解析：%w"), err)
 	}
 	if len(raw.Colors) == 0 && len(raw.TokenColors) == 0 && len(raw.Semantic) == 0 {
-		return ThemeDef{}, fmt.Errorf("VS Code 主题没有 colors 或 tokenColors")
+		return ThemeDef{}, fmt.Errorf("%s", tx("VS Code 主题没有 colors 或 tokenColors"))
 	}
 	name := strings.TrimSpace(raw.Name)
 	if name == "" {
 		name = strings.TrimSpace(hint)
 	}
 	if name == "" {
-		return ThemeDef{}, fmt.Errorf("VS Code 主题缺少名称")
+		return ThemeDef{}, fmt.Errorf("%s", tx("VS Code 主题缺少名称"))
 	}
 	colors := raw.Colors
 	bg, hasBG := firstColor(colors, "editor.background", "sideBar.background", "activityBar.background", "panel.background")
 	if !hasBG {
-		return ThemeDef{}, fmt.Errorf("VS Code 主题缺少编辑器背景色")
+		return ThemeDef{}, fmt.Errorf("%s", tx("VS Code 主题缺少编辑器背景色"))
 	}
 	fg, hasFG := firstColor(colors, "editor.foreground", "foreground", "sideBar.foreground")
 	if !hasFG {
@@ -386,10 +386,10 @@ func mapTokenScope(t *TokenColors, scope, color string) {
 func ParseWarp(data []byte, nameHint string) (ThemeDef, error) {
 	var root map[string]any
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return ThemeDef{}, fmt.Errorf("Warp 主题无法解析：%w", err)
+		return ThemeDef{}, fmt.Errorf(tx("Warp 主题无法解析：%w"), err)
 	}
 	if len(root) == 0 {
-		return ThemeDef{}, fmt.Errorf("Warp 主题为空")
+		return ThemeDef{}, fmt.Errorf("%s", tx("Warp 主题为空"))
 	}
 	hint := fileHint(nameHint)
 	name := strings.TrimSpace(stringAt(root, "name"))
@@ -397,12 +397,12 @@ func ParseWarp(data []byte, nameHint string) (ThemeDef, error) {
 		name = hint
 	}
 	if name == "" {
-		name = "导入的 Warp 主题"
+		name = tx("导入的 Warp 主题")
 	}
 	bg, okBG := colorAt(root, "background")
 	fg, okFG := colorAt(root, "foreground")
 	if !okBG || !okFG {
-		return ThemeDef{}, fmt.Errorf("Warp 主题必须包含有效的 background 和 foreground")
+		return ThemeDef{}, fmt.Errorf("%s", tx("Warp 主题必须包含有效的 background 和 foreground"))
 	}
 	terminal, _ := mapAt(root, "terminal_colors")
 	normal, _ := mapAt(terminal, "normal")
@@ -417,7 +417,7 @@ func ParseWarp(data []byte, nameHint string) (ThemeDef, error) {
 		}
 	}
 	if len(ansi) == 0 {
-		return ThemeDef{}, fmt.Errorf("Warp 主题必须包含至少一个终端 ANSI 颜色")
+		return ThemeDef{}, fmt.Errorf("%s", tx("Warp 主题必须包含至少一个终端 ANSI 颜色"))
 	}
 	mode := "light"
 	dark := IsDark(bg)
@@ -651,7 +651,7 @@ func stripJSONC(src []byte) ([]byte, error) {
 					i++
 				}
 				if i+1 >= len(src) {
-					return nil, fmt.Errorf("JSONC 注释没有结束")
+					return nil, fmt.Errorf("%s", tx("JSONC 注释没有结束"))
 				}
 				i++
 			} else {

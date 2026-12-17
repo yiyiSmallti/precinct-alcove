@@ -9,7 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/i18n"
 )
+
+func tx(source string) string { return i18n.T(source) }
 
 // Version is the theme JSON format version Alcove writes.
 const Version = 1
@@ -346,7 +350,7 @@ func Prepare(def ThemeDef, nameHint string) (ThemeDef, error) {
 		def.Name = strings.TrimSpace(nameHint)
 	}
 	if def.Name == "" {
-		return ThemeDef{}, fmt.Errorf("主题缺少名称")
+		return ThemeDef{}, fmt.Errorf("%s", tx("主题缺少名称"))
 	}
 	def.ID = NormalizeID(orDefault(def.ID, def.Name))
 	if def.Base != "light" && def.Base != "dark" {
@@ -360,13 +364,13 @@ func Prepare(def ThemeDef, nameHint string) (ThemeDef, error) {
 		}
 	}
 	if colorsEmpty(def.Light) && colorsEmpty(def.Dark) {
-		return ThemeDef{}, fmt.Errorf("主题没有配色")
+		return ThemeDef{}, fmt.Errorf("%s", tx("主题没有配色"))
 	}
 	if !colorsEmpty(def.Light) && !validCoreColors(def.Light) {
-		return ThemeDef{}, fmt.Errorf("浅色主题缺少有效的 paper、ink 或 accent")
+		return ThemeDef{}, fmt.Errorf("%s", tx("浅色主题缺少有效的 paper、ink 或 accent"))
 	}
 	if !colorsEmpty(def.Dark) && !validCoreColors(def.Dark) {
-		return ThemeDef{}, fmt.Errorf("深色主题缺少有效的 paper、ink 或 accent")
+		return ThemeDef{}, fmt.Errorf("%s", tx("深色主题缺少有效的 paper、ink 或 accent"))
 	}
 	fallback := Default()
 	if colorsEmpty(def.Light) {
@@ -753,17 +757,17 @@ func fitSurfaceForText(surface, text, bg string, min float64) string {
 // settings that must already be usable.
 func Validate(def ThemeDef) error {
 	if strings.TrimSpace(def.Name) == "" {
-		return fmt.Errorf("主题缺少名称")
+		return fmt.Errorf("%s", tx("主题缺少名称"))
 	}
-	if err := validateMode("浅色", def.Light, def.EditorLight, false); err != nil {
+	if err := validateMode(tx("浅色"), def.Light, def.EditorLight, false); err != nil {
 		return err
 	}
-	return validateMode("深色", def.Dark, def.EditorDark, true)
+	return validateMode(tx("深色"), def.Dark, def.EditorDark, true)
 }
 
 func validateMode(name string, c Colors, code CodeColors, dark bool) error {
 	if !validCoreColors(c) {
-		return fmt.Errorf("%s主题缺少有效的 paper、ink 或 accent", name)
+		return fmt.Errorf(tx("%s主题缺少有效的 paper、ink 或 accent"), name)
 	}
 	fields := []struct {
 		label, value, ground string
@@ -802,21 +806,21 @@ func validateMode(name string, c Colors, code CodeColors, dark bool) error {
 	}
 	for _, tok := range tokens {
 		if _, ok := NormalizeHex(tok.value); !ok {
-			return fmt.Errorf("%s主题的编辑器 %s 颜色无效", name, tok.label)
+			return fmt.Errorf(tx("%s主题的编辑器 %s 颜色无效"), name, tok.label)
 		}
 		if got := Contrast(tok.value, code.Background); got < 4.5 {
-			return fmt.Errorf("%s主题的编辑器 %s 对比度 %.2f:1，低于 4.5:1", name, tok.label, got)
+			return fmt.Errorf(tx("%s主题的编辑器 %s 对比度 %.2f:1，低于 4.5:1"), name, tok.label, got)
 		}
 	}
 	for _, f := range fields {
 		if _, ok := NormalizeHex(f.value); !ok {
-			return fmt.Errorf("%s主题的 %s 颜色无效", name, f.label)
+			return fmt.Errorf(tx("%s主题的 %s 颜色无效"), name, f.label)
 		}
 		if _, ok := NormalizeHex(f.ground); !ok {
-			return fmt.Errorf("%s主题缺少 %s 的背景色", name, f.label)
+			return fmt.Errorf(tx("%s主题缺少 %s 的背景色"), name, f.label)
 		}
 		if got := Contrast(f.value, f.ground); got < f.min {
-			return fmt.Errorf("%s主题的 %s 对比度 %.2f:1，低于 %.1f:1", name, f.label, got, f.min)
+			return fmt.Errorf(tx("%s主题的 %s 对比度 %.2f:1，低于 %.1f:1"), name, f.label, got, f.min)
 		}
 	}
 	_ = dark

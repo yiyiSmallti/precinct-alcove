@@ -49,6 +49,8 @@ var tables = map[string]string{
 	"shell/contacts.go":               "tipExecutor tipDelegates",
 	"shell/diffview.go":               "diffStatusLabels",
 	"shell/language.go":               "terminalStartup",
+	"shell/appearance.go":             "sysUIFont sysChatFont sysEditorFont followAppTheme",
+	"core/theme/builtin.go":           "builtinSpecs",
 	"shell/terminals.go":              "remoteTerminalErr codexWaits agyWaits",
 }
 
@@ -81,7 +83,7 @@ func extract() (catalog, error) {
 			keys[s] = s
 		}
 	}
-	for _, base := range []string{"shell", "app", "core/permission", "plugins/sidecar", "core/credentials", "mesh"} {
+	for _, base := range []string{"shell", "app", "core/permission", "plugins/sidecar", "core/credentials", "core/theme", "mesh"} {
 		paths, err := filepath.Glob(filepath.Join("internal", base, "*.go"))
 		if err != nil {
 			return nil, err

@@ -350,7 +350,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 
 	lookSummary := orDefault(ap.CodeFont, tx(sysMono))
 	s.collapsibleGroup(c, pal, "look:more", tx("字体与动效"), lookSummary, false, func() {
-		prefRow(c, pal, tx("代码字体"), "终端、diff 与代码区块", func() {
+		prefRow(c, pal, tx("代码字体"), tx("终端、diff 与代码区块"), func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
 				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, tx(sysMono))
 			}
