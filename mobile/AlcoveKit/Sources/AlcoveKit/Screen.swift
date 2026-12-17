@@ -108,7 +108,7 @@ public extension RemoteSession {
     /// Remote desktop never falls back to a relay.
     private func requireDirectTransport() throws {
         guard transport.isDirectOrPunched else {
-            throw AlcoveError.refused("远程桌面仅支持直连（局域网或 P2P 打洞），不支持中继连接")
+            throw AlcoveError.refused(String(localized: "远程桌面仅支持直连（局域网或 P2P 打洞），不支持中继连接"))
         }
     }
 
