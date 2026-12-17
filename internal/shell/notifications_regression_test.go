@@ -151,7 +151,7 @@ func TestPickAudioRejectsUnplayableFile(t *testing.T) {
 	}
 
 	s.mu.Lock()
-	s.PickAudio = func() (string, error) { return broken, nil }
+	s.PickAudio = func() (string, error) { return filepath.Join(dir, "missing.wav"), nil }
 	s.notifications.playSoundFn = func(string, string, int) error { return errors.New("无法解码音频") }
 	s.mu.Unlock()
 	s.pickNotificationAudio()
@@ -159,13 +159,23 @@ func TestPickAudioRejectsUnplayableFile(t *testing.T) {
 		return !s.notifications.pickingAudio && s.notifications.testErr && s.notifications.testStatus != ""
 	})
 	s.mu.Lock()
-	if !strings.Contains(s.notifications.testStatus, "无法播放提示音") {
-		s.mu.Unlock()
-		t.Fatalf("status = %q", s.notifications.testStatus)
-	}
 	if got := s.notificationSettings(); got.Sound != app.NotificationSoundSystem || got.CustomSoundPath != "" {
 		s.mu.Unlock()
-		t.Fatalf("invalid audio was kept: sound=%s path=%q", got.Sound, got.CustomSoundPath)
+		t.Fatalf("invalid path was kept: sound=%s path=%q", got.Sound, got.CustomSoundPath)
+	}
+	// A file that exists but cannot be played is kept: the path is valid,
+	// and delivery falls back if playback fails then.
+	s.notifications.testStatus, s.notifications.testErr = "", false
+	s.PickAudio = func() (string, error) { return broken, nil }
+	s.mu.Unlock()
+	s.pickNotificationAudio()
+	waitPick(t, func() bool {
+		return !s.notifications.pickingAudio && s.notifications.testErr && strings.Contains(s.notifications.testStatus, "无法播放提示音")
+	})
+	s.mu.Lock()
+	if got := s.notificationSettings(); got.Sound != app.NotificationSoundCustom || got.CustomSoundPath != broken {
+		s.mu.Unlock()
+		t.Fatalf("playable-path audio was not kept: sound=%s path=%q", got.Sound, got.CustomSoundPath)
 	}
 	s.notifications.testStatus, s.notifications.testErr = "", false
 	s.PickAudio = func() (string, error) { return good, nil }
@@ -199,8 +209,11 @@ func TestLongCustomSoundNotCutAtEightSeconds(t *testing.T) {
 	if !ok || d <= 8*time.Second {
 		t.Fatalf("duration = %v, ok=%v", d, ok)
 	}
-	if timeout := notificationSoundPlaybackTimeout(path); timeout <= 8*time.Second || timeout <= d {
-		t.Fatalf("timeout %v does not cover duration %v", timeout, d)
+	if timeout := notificationSoundPlaybackTimeout(path); timeout <= 8*time.Second || timeout > 30*time.Second {
+		t.Fatalf("real notification timeout = %v (duration %v), want >8s and <=30s", timeout, d)
+	}
+	if timeout := notificationSoundPreviewTimeout(path); timeout <= 8*time.Second || timeout > 10*time.Second {
+		t.Fatalf("preview timeout = %v, want >8s and <=10s", timeout)
 	}
 	if !wavIsPCM16(wav) {
 		t.Fatal("16-bit PCM WAV not recognized")

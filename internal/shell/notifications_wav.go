@@ -76,26 +76,32 @@ func wavDuration(data []byte) (time.Duration, bool) {
 	return time.Duration(frames / float64(w.sampleRate) * float64(time.Second)), true
 }
 
-// notificationSoundPlaybackTimeout bounds a player that stalls. It follows the
-// WAV's actual length, with a one hour cap documented in the settings page, so
-// custom tones longer than the old eight seconds are not cut off.
+// notificationSoundPlaybackTimeout bounds a real notification sound: it
+// follows the WAV's length with a 30-second cap.
 func notificationSoundPlaybackTimeout(path string) time.Duration {
-	const minTimeout = 8 * time.Second
-	const maxTimeout = time.Hour
+	return notificationSoundPlaybackTimeoutLimit(path, notificationSoundMaxTimeout)
+}
+
+// notificationSoundPreviewTimeout bounds a preview to 10 seconds.
+func notificationSoundPreviewTimeout(path string) time.Duration {
+	return notificationSoundPlaybackTimeoutLimit(path, notificationPreviewMaxTimeout)
+}
+
+func notificationSoundPlaybackTimeoutLimit(path string, limit time.Duration) time.Duration {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return minTimeout
+		return min(notificationSoundMinTimeout, limit)
 	}
 	d, ok := wavDuration(raw)
 	if !ok {
-		d = maxTimeout
+		d = limit
 	}
 	d += 5 * time.Second
-	if d < minTimeout {
-		d = minTimeout
+	if d < notificationSoundMinTimeout {
+		d = notificationSoundMinTimeout
 	}
-	if d > maxTimeout {
-		d = maxTimeout
+	if d > limit {
+		d = limit
 	}
 	return d
 }
