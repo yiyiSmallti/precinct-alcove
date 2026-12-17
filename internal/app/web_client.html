@@ -35,37 +35,43 @@ section,aside,#login{border:1px solid #dce3df;border-radius:16px;padding:18px;ba
 </section></main>
 <script>
 const $=id=>document.getElementById(id)
-let token=sessionStorage.getItem('alcove')||'',ws='',task='',full=false,terminal=false,alive=false,revision=0,timer,busy=false
+let token=sessionStorage.getItem('alcove')||'',ws='',task='',full=false,terminal=false,alive=false,running=false,revision=0,timer
 const drafts=new Map()
 const show=(id,on)=>$(id).hidden=!on
 const error=e=>$('status').textContent=e.message
 const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b}
-// Keys belong to exactly one terminal and one login. Never retry them
-// after a network error: the command may have already run.
-let typing='',flushing=false
+// Keys and lines go to exactly one terminal, in the order typed, one request
+// at a time. Never retry them after a network error: the command may have
+// already run.
+let inputs=[],flying=null,flushing=false
 const controlKeys={Enter:'\r',Backspace:'\x7f',Escape:'\x1b',Tab:'\t',ArrowUp:'\x1b[A',ArrowDown:'\x1b[B',ArrowLeft:'\x1b[D',ArrowRight:'\x1b[C',Delete:'\x1b[3~',Home:'\x1b[H',End:'\x1b[F'}
 $('screen').onkeydown=e=>{
  if(!full||!terminal||!alive||!task||!token||e.isComposing||e.metaKey||e.altKey||e.shiftKey&&e.key==='Tab')return
  const key=e.ctrlKey?(/^[a-z]$/i.test(e.key)?String.fromCharCode(e.key.toUpperCase().charCodeAt(0)-64):''):controlKeys[e.key]||(e.key.length===1?e.key:'')
  if(!key)return
  e.preventDefault()
- typing+=key
+ type(key)
+}
+function type(text,line){
+ const last=inputs[inputs.length-1]
+ if(last&&!line&&!last.line&&last.task===task)last.text+=text
+ else inputs.push({text,line,workspace:ws,task})
  flushKeys()
 }
 async function flushKeys(){
  if(flushing)return
  flushing=true
  try{
- while(typing&&token&&full&&terminal&&alive&&task){
- const text=typing
- typing=''
- await api('input',{text})
+ while(inputs.length&&token&&full){
+ const {text,line,...to}=flying=inputs.shift()
+ await api('input',{...to,text})
+ if(line)sent(to,line)
  }
- }catch(e){typing='';error(e)}
- finally{flushing=false}
+ }catch(e){inputs=[];error(e)}
+ finally{flying=null;flushing=false}
 }
 function lock(){
- typing='';drafts.clear();$('message').value=''
+ inputs=[];drafts.clear();waiting.clear();$('message').value=''
  for(const card of cards.values())card.remove()
  cards.clear()
  token='';sessionStorage.removeItem('alcove');clearTimeout(timer);revision++
@@ -78,24 +84,47 @@ async function api(action,data={}){
  return res.json()
 }
 function select(w,id){
- typing=''
- drafts.set(ws+'/'+task,$('message').value);ws=w;task=id;revision++
+ drafts.set(ws+'/'+task,$('message').value);ws=w;task=id;shown=[];revision++
  $('message').value=drafts.get(w+'/'+id)||'';$('thread').textContent='';delete $('thread').dataset.content;$('screen').textContent=''
  show('control',false);refresh()
 }
+// The message went out: take it out of where it was written, unless it was
+// changed since.
+function sent(to,text){
+ if(to.workspace===ws&&to.task===task){if($('message').value===text)$('message').value=''}
+ else if(drafts.get(to.workspace+'/'+to.task)===text)drafts.delete(to.workspace+'/'+to.task)
+}
+// What was sent and has not shown up in the conversation yet.
+const waiting=new Map()
+let shown=[]
+const said=list=>list.filter(e=>e.kind==='user').length
+// One request of a kind at a time; different ones do not wait for each
+// other, so that a slow start never holds up an approval or a stop.
+const pending=new Set(),unfinished='上一次操作还没有完成，请稍候'
 async function act(action,data={}){
- if(busy)return
- if(action==='input'&&flushing){typing+=data.text;return}
- busy=true;$('status').textContent=''
- clearTimeout(timer)
- const rev=++revision,old=$('message').value
+ const to={workspace:ws,task}
+ const key=action+'/'+(data.requestID||ws+(action==='start'?'':'/'+task))
+ if(pending.has(key)){$('status').textContent=unfinished;return false}
+ pending.add(key);$('status').textContent='';buttons()
+ const before=task?said(shown):0
  try{
- const result=await api(action,data)
- if(rev!==revision)return
- if((action==='send'||action==='input'&&data.text===old+'\r') && $('message').value===old)$('message').value=''
- if(result.sessionId && task!==result.sessionId)select(ws,result.sessionId)
- }catch(e){error(e)}
- finally{busy=false;refresh()}
+ const result=await api(action,{...to,...data})
+ if(action==='send'){
+ sent(to,data.text)
+ const list=waiting.get(result.sessionId)||[]
+ list.push({text:data.text,after:before+list.length,until:Date.now()+120000})
+ waiting.set(result.sessionId,list)
+ }
+ // Show what was started, unless the user went elsewhere meanwhile.
+ if(result.sessionId&&task!==result.sessionId&&ws===to.workspace&&task===to.task)select(ws,result.sessionId)
+ return true
+ }catch(e){error(e);return false}
+ finally{pending.delete(key);if($('status').textContent===unfinished)$('status').textContent='';buttons();refresh()}
+}
+function buttons(){
+ $('start').disabled=pending.has('start/'+ws)
+ $('send').disabled=pending.has('send/'+ws+'/'+task)
+ $('cancel').disabled=pending.has('cancel/'+ws+'/'+task)
 }
 // Each card keeps its element while its request is pending, so that a poll
 // or another request arriving never clears a half-filled answer.
@@ -160,44 +189,46 @@ function render(state){
  const tasks=$('tasks')
  const key=JSON.stringify([list,task])
  if(tasks.dataset.key!==key){
- tasks.replaceChildren(...list.map(t=>{let b=button((t.Terminal?'▸ ':'')+(t.Title||t.ID),()=>select(ws,t.ID));if(t===item)b.className='active';return b}))
+ tasks.replaceChildren(...list.map(t=>{let b=button((t.Terminal?'▸ ':t.Running?'● ':'')+(t.Title||t.ID)+(t.Running&&!t.Terminal?' · 运行中':''),()=>select(ws,t.ID));if(t===item)b.className='active';return b}))
  tasks.dataset.key=key
  }
  renderAlerts(state,spaces)
- terminal=!!item?.Terminal;alive=!!state.alive
- if(!alive||!terminal||!full)typing=""
- $('title').textContent=item?.Title||(!ws?'暂无工作区':full?'新对话':'请选择任务')
- const thread=$('thread'),entries=state.transcript?.snapshot?.entries||[]
+ terminal=!!item?.Terminal;alive=!!state.alive;running=!!item?.Running&&!terminal
+ $('title').textContent=(item?.Title||(!ws?'暂无工作区':full?'新对话':'请选择任务'))+(running?' · 运行中':'')
+ shown=state.entries||[]
+ const thread=$('thread'),entries=[...shown],left=(waiting.get(task)||[]).filter(w=>said(shown)<=w.after&&Date.now()<w.until)
+ if(left.length)waiting.set(task,left);else waiting.delete(task)
+ for(const w of left)entries.push({kind:'user',text:w.text,note:'已发送，等待处理'})
  const content=JSON.stringify(entries)
  if(thread.dataset.content!==content){
  const follow=thread.scrollTop+thread.clientHeight>=thread.scrollHeight-32
  thread.replaceChildren(...entries.map(e=>{
  const a=document.createElement('article');a.className=e.kind
- const names={user:'我',assistant:'助手',tool:e.toolName,reasoning:'思考',notice:'提示'}
- a.textContent=[names[e.kind],e.text,e.args,e.result].filter(Boolean).join('\n');return a}))
+ const names={user:'我',assistant:'助手',tool:e.toolName,reasoning:'思考',notice:'提示',compaction:'上下文摘要',mode:'模式'}
+ a.textContent=[names[e.kind]+(e.note?' · '+e.note:''),e.text,e.args,e.result||e.output].filter(Boolean).join('\n');return a}))
  thread.dataset.content=content;if(follow)thread.scrollTop=thread.scrollHeight
  }
  show('screen',terminal)
  show('keyboard',full&&terminal&&alive)
  const screen=state.screen||(alive?'':'终端已退出')
  if($('screen').textContent!==screen)$('screen').textContent=screen
- show('control',full&&!!ws);show('keys',terminal);show('compose',!terminal||alive);show('cancel',!!task&&!terminal)
+ show('control',full&&!!ws);show('keys',terminal);show('compose',!terminal||alive);show('cancel',running);buttons()
  $('message').placeholder=terminal?'输入命令，发送时附加回车':'输入消息'
  $('send').textContent=terminal?'发送并回车':'发送'
  const keys=$('keys')
  if(keys.dataset.mode!==String(alive)){
  keys.dataset.mode=String(alive);keys.replaceChildren()
- if(alive){for(const [label,text] of [['Ctrl+C','\x03'],['Esc','\x1b'],['Tab','\t'],['↑','\x1b[A'],['↓','\x1b[B'],['回车','\r']])keys.append(button(label,()=>act('input',{text})))}
+ if(alive){for(const [label,text] of [['Ctrl+C','\x03'],['Esc','\x1b'],['Tab','\t'],['↑','\x1b[A'],['↓','\x1b[B'],['回车','\r']])keys.append(button(label,()=>type(text)))}
  else keys.append(button('继续终端',()=>act('resume')))
  }
 }
 async function refresh(){
  clearTimeout(timer)
- if(!token||busy)return
+ if(!token)return
  const rev=++revision
  try{const state=await api('state');if(rev===revision){render(state);if($('status').textContent==='连接中断，正在重连…')$('status').textContent=''}}
  catch(e){if(token && rev===revision)$('status').textContent='连接中断，正在重连…'}
- if(token&&rev===revision)timer=setTimeout(refresh,terminal&&alive?800:2500)
+ if(token&&rev===revision)timer=setTimeout(refresh,terminal&&alive?800:running||waiting.has(task)?1200:2500)
 }
 $('login').onsubmit=async e=>{
  e.preventDefault()
@@ -212,7 +243,7 @@ $('cancel').onclick=()=>act('cancel')
 $('compose').onsubmit=e=>{
  e.preventDefault()
  const text=$('message').value
- if(terminal)act('input',{text:text+'\r'})
+ if(terminal){if(flying?.line!==text&&!inputs.some(i=>i.line===text))type(text+'\r',text)}
  else if(text.trim())act('send',{text})
 }
 refresh()

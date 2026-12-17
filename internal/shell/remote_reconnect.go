@@ -29,7 +29,7 @@ func (s *Shell) retryDesktop() {
 				s.retryDesktop()
 				return
 			}
-			s.switchToDeviceLocked(id)
+			s.switchToDeviceLocked(id, true)
 		})
 	})
 }
@@ -87,6 +87,7 @@ func (s *Shell) resumeDesktop(snap *mesh.Snapshot, seen map[string]bool) {
 			}
 		}
 		for id, tk := range v.tasks {
+			tk.mirror = remoteMirror{}
 			if running[id] {
 				tk.session.Status = "running"
 			} else {
@@ -135,26 +136,6 @@ func (s *Shell) callDesktopPrompt(ctx context.Context, rc *mesh.RemoteClient, ep
 				rc = next
 				break
 			}
-		}
-	}
-}
-
-func (s *Shell) restoreRemoteTranscript(v *wsView, tk *taskView, key string, resp mesh.TranscriptResponse) {
-	current := tk.session.Snapshot()
-	if resp.Found && (len(tk.session.Entries) == 0 || resp.Snapshot.Seq > current.Seq || !tk.session.Running() && resp.Snapshot.SeqSource != current.SeqSource) {
-		if tk.session.Running() {
-			tk.session.RestoreLive(resp.Snapshot)
-			tk.session.Status = "running"
-		} else {
-			tk.session.Restore(resp.Snapshot)
-		}
-	}
-	if !resp.Found {
-		delete(s.remote.transcriptSeen, key)
-	}
-	if s.canControlDesktop() && !tk.session.Running() && !tk.starting {
-		if next := tk.nextQueuedOnIdle(); next != "" {
-			s.remoteSend(v, tk, next, "", true)
 		}
 	}
 }

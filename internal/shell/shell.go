@@ -193,6 +193,7 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
+	mirror remoteMirror // a task of the shown device (remote_transcript.go)
 	// Cache the ticket for the exact first message, not the current title.
 	ticketPrompt, ticketID string
 	vaultAsk               *vaultAsk

@@ -23,6 +23,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 //go:embed web_client.html
@@ -309,8 +310,18 @@ func (a *App) webAction(ctx context.Context, role string, r webAction) (any, err
 }
 
 type webItem struct {
-	ID, Title string
-	Terminal  bool
+	ID, Title         string
+	Terminal, Running bool
+}
+
+// webEntry is an entry as the page shows it.
+type webEntry struct {
+	Kind     events.Kind `json:"kind"`
+	Text     string      `json:"text,omitempty"`
+	ToolName string      `json:"toolName,omitempty"`
+	Args     string      `json:"args,omitempty"`
+	Result   string      `json:"result,omitempty"`
+	Output   string      `json:"output,omitempty"`
 }
 type webWorkspace struct {
 	ID, Name string
@@ -324,6 +335,7 @@ func (a *App) webState(ctx context.Context, p mesh.TrustedPeer, r webAction) (an
 	}
 	var spaces []webWorkspace
 	var selected *webItem
+	running := a.runningTasks()
 	for _, w := range list {
 		ws := webWorkspace{ID: w.ID, Name: w.Name}
 		tasks, err := a.Tasks.List(w.ID)
@@ -331,7 +343,7 @@ func (a *App) webState(ctx context.Context, p mesh.TrustedPeer, r webAction) (an
 			return nil, err
 		}
 		for _, t := range tasks {
-			item := webItem{t.ID, t.Title, t.IsTerminal()}
+			item := webItem{t.ID, t.Title, t.IsTerminal(), running(w.ID, t.ID)}
 			ws.Tasks = append(ws.Tasks, item)
 			if w.ID == r.Workspace && t.ID == r.Task {
 				selected = &item
@@ -349,12 +361,18 @@ func (a *App) webState(ctx context.Context, p mesh.TrustedPeer, r webAction) (an
 		out["approvals"], out["questions"] = approvals, questions
 	}
 	if selected != nil {
-		raw, _ := json.Marshal(mesh.TranscriptRequest{WorkspaceID: r.Workspace, TaskID: r.Task})
+		raw, _ := json.Marshal(mesh.TranscriptRequest{WorkspaceID: r.Workspace, TaskID: r.Task, Live: true})
 		tr, err := a.HandleRemoteRequest(ctx, p, mesh.MethodTranscriptGet, raw)
 		if err != nil {
 			return nil, err
 		}
-		out["transcript"] = tr
+		entries := []webEntry{}
+		if tr, ok := tr.(mesh.TranscriptResponse); ok {
+			for _, e := range tr.Snapshot.AllEntries() {
+				entries = append(entries, webEntry{e.Kind, e.Text, e.ToolName, e.Args, e.Result, e.Output})
+			}
+		}
+		out["entries"] = entries
 		if selected.Terminal {
 			if term, ok := a.Terminals.(interface {
 				RemoteTerminalText(string, string) (string, bool)

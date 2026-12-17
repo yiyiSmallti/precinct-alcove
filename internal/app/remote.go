@@ -556,6 +556,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			}
 			return mesh.TranscriptResponse{Found: false}, nil
 		}
+		if req.Live {
+			return a.liveTranscript(req.WorkspaceID, req.TaskID), nil
+		}
 		var snap events.Snapshot
 		if err := a.Tasks.LoadTranscript(req.WorkspaceID, req.TaskID, &snap); err != nil {
 			return mesh.TranscriptResponse{Found: false}, nil
@@ -1255,29 +1258,33 @@ func dirCrumbs(dir, home string) []mesh.DirEntry {
 }
 
 func (a *App) broadcastEvent(runtimeID string, e alrt.Event) {
+	wsID := a.RuntimeWorkspace(runtimeID)
+	n := a.live.fold(a, wsID, runtimeID, e)
 	if a.Mesh == nil {
 		return
 	}
-	wsID := a.RuntimeWorkspace(runtimeID)
 	a.Mesh.BroadcastNotification(mesh.NotifyEvent, mesh.EventPush{
 		WorkspaceID: wsID,
 		RuntimeID:   runtimeID,
 		Event:       e,
+		N:           n,
 	})
 }
 
 func (a *App) broadcastRuntimeExit(k alrt.Key, runtimeID string, err error) {
-	if a.Mesh == nil {
-		return
-	}
 	errStr := ""
 	if err != nil {
 		errStr = err.Error()
+	}
+	n := a.live.exited(a, runtimeID, errStr)
+	if a.Mesh == nil {
+		return
 	}
 	a.Mesh.BroadcastNotification(mesh.NotifyRuntimeExit, mesh.RuntimeExitPush{
 		Key:       k,
 		RuntimeID: runtimeID,
 		Error:     errStr,
+		N:         n,
 	})
 }
 

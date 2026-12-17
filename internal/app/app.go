@@ -395,6 +395,8 @@ type App struct {
 	maker  makerState
 	// desktop owns transient controller state, never persisted in settings.
 	desktop desktopService
+	// live is the running tasks' conversations, for other devices.
+	live liveTasks
 	// handIdle is the coding cards' turn reports waiting for their home
 	// (codecards.go).
 	handIdle handIdleState
@@ -905,6 +907,7 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 		return err
 	}
 	a.Tasks.RemoveWorkspace(id)
+	a.live.drop(id, "")
 	// Conversations of an organization workspace are organization data:
 	// they do not stay once the workspace is gone (ADR 0013 §5).
 	a.exportRemove(id)

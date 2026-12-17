@@ -788,12 +788,25 @@ type ModelChoice struct {
 type TranscriptRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	TaskID      string `json:"taskId"`
+	// Live asks for the conversation as it is now, in the middle of a turn
+	// too. Controllers that do not know it get the saved transcript, as
+	// they show a call without a result as one cut off.
+	Live bool `json:"live,omitempty"`
 }
 
 // TranscriptResponse returns the restored events snapshot.
 type TranscriptResponse struct {
 	Snapshot events.Snapshot `json:"snapshot"`
 	Found    bool            `json:"found"`
+	// Status answers a Live request: "running" or "idle". Empty: the host
+	// is an older one (or the task is a terminal session), and Snapshot may
+	// be behind the events it sent.
+	Status string `json:"status,omitempty"`
+	// Through is the last EventPush.N Snapshot has: the events of the task
+	// up to it are in, the later ones are not.
+	Through uint64 `json:"through,omitempty"`
+	// RuntimeID is the runtime the last of them came from.
+	RuntimeID string `json:"runtimeId,omitempty"`
 }
 
 // WorkspaceCreateRequest creates a workspace on the remote host.
@@ -973,6 +986,9 @@ type EventPush struct {
 	WorkspaceID string     `json:"workspaceId"`
 	RuntimeID   string     `json:"runtimeId"`
 	Event       alrt.Event `json:"event"`
+	// N numbers the events of one run of the host, from 1, for
+	// TranscriptResponse.Through. 0: an older host.
+	N uint64 `json:"n,omitempty"`
 	// BotID and BotMessage carry a line of a bot's conversation instead of
 	// a runtime event (ADR 0012 design 2): the bot's reply reaches every
 	// device the same way runtime events do. Home is the bot's home.
@@ -992,6 +1008,8 @@ type RuntimeExitPush struct {
 	Key       alrt.Key `json:"key"`
 	RuntimeID string   `json:"runtimeId"`
 	Error     string   `json:"error,omitempty"`
+	// N numbers it among the events (EventPush.N).
+	N uint64 `json:"n,omitempty"`
 }
 
 // ResolvedPush notifies controllers that an approval/question was answered.

@@ -99,6 +99,7 @@ func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 	if err := a.deleteTask(w, task, discard); err != nil {
 		return err
 	}
+	a.live.drop(w.ID, task.ID)
 	a.exportEnd(w, task)
 	return nil
 }
