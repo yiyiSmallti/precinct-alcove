@@ -1,12 +1,19 @@
 package issues
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type ghGraphQLResp struct {
@@ -17,73 +24,72 @@ type ghGraphQLResp struct {
 	} `json:"errors"`
 }
 
-func (g *GitHubClient) doGraphQL(ctx context.Context, query string, vars map[string]any, out any) error {
+// graphQL runs query and fills out with what came. GitHub answers with data and
+// errors together when only a part was refused (an organization behind a
+// sign-in of its own); partial reports those, and is nil when all came.
+func (g *GitHubClient) graphQL(ctx context.Context, query string, vars map[string]any, out any) (partial, err error) {
 	hdrs, err := g.headers(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var resp ghGraphQLResp
 	if _, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodPost, g.graphqlURL(), hdrs, map[string]any{
 		"query":     query,
 		"variables": vars,
 	}, &resp); err != nil {
-		return err
+		return nil, err
 	}
 	if len(resp.Errors) > 0 {
 		msgs := make([]string, 0, len(resp.Errors))
+		scope := false
 		for _, e := range resp.Errors {
-			if e.Message != "" {
+			if e.Message != "" && !slices.Contains(msgs, e.Message) {
 				msgs = append(msgs, e.Message)
 			}
+			scope = scope || e.Type == "INSUFFICIENT_SCOPES"
 		}
-		return &APIError{Provider: ProviderGitHub, Message: strings.Join(msgs, "；")}
+		msg := strings.Join(msgs, "；")
+		if scope {
+			msg = "登录缺少 Projects 权限：给令牌加上 project 权限，或运行 gh auth refresh -s project。" + msg
+		}
+		partial = &APIError{Provider: ProviderGitHub, Message: msg}
 	}
 	if out != nil && len(resp.Data) > 0 {
 		if err := json.Unmarshal(resp.Data, out); err != nil {
-			return fmt.Errorf("解析 GitHub GraphQL 响应失败：%w", err)
+			return partial, fmt.Errorf("解析 GitHub GraphQL 响应失败：%w", err)
 		}
 	}
-	return nil
+	return partial, nil
 }
 
-const ghListProjectsQuery = `
-query($hasRepo: Boolean!, $owner: String!, $repo: String!) {
-  viewer {
-    login
-    projectsV2(first: 25, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes {
-        id
-        number
-        title
-        url
-        closed
-        items { totalCount }
-        owner {
-          __typename
-          ... on User { login }
-          ... on Organization { login }
-        }
-      }
-    }
-  }
-  repository(owner: $owner, name: $repo) @include(if: $hasRepo) {
-    projectsV2(first: 25, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes {
-        id
-        number
-        title
-        url
-        closed
-        items { totalCount }
-        owner {
-          __typename
-          ... on User { login }
-          ... on Organization { login }
-        }
-      }
-    }
-  }
+// doGraphQL is graphQL where a part is not enough.
+func (g *GitHubClient) doGraphQL(ctx context.Context, query string, vars map[string]any, out any) error {
+	partial, err := g.graphQL(ctx, query, vars, out)
+	if err != nil {
+		return err
+	}
+	return partial
 }
+
+type ghPage struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
+}
+
+func (p ghPage) more() bool { return p.HasNextPage && p.EndCursor != "" }
+
+// after is a cursor as a GraphQL variable: null for the first page.
+func after(cursor string) any {
+	if cursor == "" {
+		return nil
+	}
+	return cursor
+}
+
+const ghProjectFields = `
+  id number title url closed
+  items(first: 1) { totalCount }
+  owner { __typename ... on User { login } ... on Organization { login } }
 `
 
 type ghProjectNode struct {
@@ -100,114 +106,212 @@ type ghProjectNode struct {
 	} `json:"owner"`
 }
 
-// ListProjects discovers GitHub Projects v2 for the authenticated viewer and optional repo.
+func (n ghProjectNode) summary() ProjectSummary {
+	return ProjectSummary{ID: n.ID, Number: n.Number, Title: n.Title, URL: n.URL, Owner: n.Owner.Login, Closed: n.Closed, ItemsCount: n.Items.TotalCount}
+}
+
+type ghProjects struct {
+	Nodes    []ghProjectNode `json:"nodes"`
+	PageInfo ghPage          `json:"pageInfo"`
+}
+
+// ListProjects discovers the open Projects v2 of a repository, of the user and
+// of the organizations the user is in. What was found comes back even with an
+// error, which then says which part could not be read.
 func (g *GitHubClient) ListProjects(ctx context.Context, owner, repo string) ([]ProjectSummary, error) {
 	if owner == "" || repo == "" {
-		if o, r, ok := splitOwnerRepo(g.src.Target); ok {
-			owner, repo = o, r
-		}
-	}
-	hasRepo := owner != "" && repo != ""
-	var data struct {
-		Viewer *struct {
-			Login      string `json:"login"`
-			ProjectsV2 struct {
-				Nodes []ghProjectNode `json:"nodes"`
-			} `json:"projectsV2"`
-		} `json:"viewer"`
-		Repository *struct {
-			ProjectsV2 struct {
-				Nodes []ghProjectNode `json:"nodes"`
-			} `json:"projectsV2"`
-		} `json:"repository"`
-	}
-	vars := map[string]any{
-		"hasRepo": hasRepo,
-		"owner":   owner,
-		"repo":    repo,
-	}
-	if err := g.doGraphQL(ctx, ghListProjectsQuery, vars, &data); err != nil {
-		return nil, err
+		owner, repo, _ = splitOwnerRepo(g.src.Target)
 	}
 	seen := map[string]bool{}
 	var out []ProjectSummary
-	appendNodes := func(nodes []ghProjectNode) {
+	var errs []error
+	fail := func(err error) {
+		if err != nil && !slices.ContainsFunc(errs, func(e error) bool { return e.Error() == err.Error() }) {
+			errs = append(errs, err)
+		}
+	}
+	add := func(nodes []ghProjectNode) {
 		for _, n := range nodes {
-			if n.ID == "" || seen[n.ID] {
+			if n.ID == "" || seen[n.ID] || n.Closed {
 				continue
 			}
 			seen[n.ID] = true
-			out = append(out, ProjectSummary{
-				ID:         n.ID,
-				Number:     n.Number,
-				Title:      n.Title,
-				URL:        n.URL,
-				Owner:      n.Owner.Login,
-				Closed:     n.Closed,
-				ItemsCount: n.Items.TotalCount,
-			})
+			out = append(out, n.summary())
 		}
 	}
-	if data.Repository != nil {
-		appendNodes(data.Repository.ProjectsV2.Nodes)
+	// read pages one owner's projects; pick takes them from the answer.
+	read := func(query string, vars map[string]any, pick func(json.RawMessage) (ghProjects, error)) {
+		cursor := ""
+		for range maxPages {
+			vars["after"] = after(cursor)
+			var data json.RawMessage
+			partial, err := g.graphQL(ctx, query, vars, &data)
+			fail(partial)
+			if err != nil {
+				fail(err)
+				return
+			}
+			page, err := pick(data)
+			if err != nil {
+				fail(err)
+				return
+			}
+			add(page.Nodes)
+			if !page.PageInfo.more() {
+				return
+			}
+			cursor = page.PageInfo.EndCursor
+		}
 	}
-	if data.Viewer != nil {
-		appendNodes(data.Viewer.ProjectsV2.Nodes)
+	type holder struct {
+		ProjectsV2 ghProjects `json:"projectsV2"`
 	}
-	return out, nil
+	under := func(name string) func(json.RawMessage) (ghProjects, error) {
+		return func(raw json.RawMessage) (ghProjects, error) {
+			var data map[string]*holder
+			if len(raw) == 0 {
+				return ghProjects{}, nil
+			}
+			if err := json.Unmarshal(raw, &data); err != nil {
+				return ghProjects{}, err
+			}
+			if data[name] == nil {
+				return ghProjects{}, nil
+			}
+			return data[name].ProjectsV2, nil
+		}
+	}
+	const list = `projectsV2(first: 50, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {` + ghProjectFields + `} pageInfo { hasNextPage endCursor } }`
+	if owner != "" && repo != "" {
+		read(`query($owner: String!, $repo: String!, $after: String) { repository(owner: $owner, name: $repo) { `+list+` } }`,
+			map[string]any{"owner": owner, "repo": repo}, under("repository"))
+	}
+	read(`query($after: String) { viewer { `+list+` } }`, map[string]any{}, under("viewer"))
+
+	orgs := ""
+	for range maxPages {
+		var data struct {
+			Viewer struct {
+				Organizations struct {
+					Nodes []*struct {
+						Login      string      `json:"login"`
+						ProjectsV2 *ghProjects `json:"projectsV2"`
+					} `json:"nodes"`
+					PageInfo ghPage `json:"pageInfo"`
+				} `json:"organizations"`
+			} `json:"viewer"`
+		}
+		partial, err := g.graphQL(ctx, `query($orgs: String, $after: String) { viewer { organizations(first: 20, after: $orgs) { nodes { login `+list+` } pageInfo { hasNextPage endCursor } } } }`,
+			map[string]any{"orgs": after(orgs), "after": nil}, &data)
+		fail(partial)
+		if err != nil {
+			fail(err)
+			break
+		}
+		for _, org := range data.Viewer.Organizations.Nodes {
+			if org == nil || org.ProjectsV2 == nil {
+				continue
+			}
+			add(org.ProjectsV2.Nodes)
+			if org.ProjectsV2.PageInfo.more() {
+				// The rest of this organization's, from its start: what came
+				// already is skipped by ID.
+				read(`query($login: String!, $after: String) { organization(login: $login) { `+list+` } }`,
+					map[string]any{"login": org.Login}, under("organization"))
+			}
+		}
+		if !data.Viewer.Organizations.PageInfo.more() {
+			break
+		}
+		orgs = data.Viewer.Organizations.PageInfo.EndCursor
+	}
+	return out, errors.Join(errs...)
 }
 
-const ghProjectTableQuery = `
-query($projectId: ID!) {
+var (
+	ghProjectPath = regexp.MustCompile(`^/(orgs|users)/([A-Za-z0-9_-]+)/projects/(\d+)(?:/views/(\d+))?/?$`)
+	ghProjectRef  = regexp.MustCompile(`^([A-Za-z0-9_-]+)[/#](\d+)$`)
+)
+
+// webHost is the host people open this GitHub at.
+func (g *GitHubClient) webHost() string { return hostFromURL(g.apiBase(), "github.com") }
+
+// ResolveProject finds the project ref names: its address, with the view it may
+// point at, or "owner/number".
+func (g *GitHubClient) ResolveProject(ctx context.Context, ref string) (ProjectSummary, int, error) {
+	ref = strings.TrimSpace(ref)
+	var owner, number, view string
+	roots := []string{"organization", "user"}
+	if m := ghProjectRef.FindStringSubmatch(ref); m != nil {
+		owner, number = m[1], m[2]
+	} else {
+		u, err := url.Parse(ref)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+			return ProjectSummary{}, 0, errors.New("请粘贴 Project 的网址，或写成 owner/编号")
+		}
+		if !strings.EqualFold(u.Host, g.webHost()) {
+			return ProjectSummary{}, 0, fmt.Errorf("这个网址在 %s，当前来源是 %s", u.Host, g.webHost())
+		}
+		m := ghProjectPath.FindStringSubmatch(u.Path)
+		if m == nil {
+			return ProjectSummary{}, 0, errors.New("这不是 Project 的网址，应像 https://github.com/orgs/名字/projects/1")
+		}
+		owner, number, view = m[2], m[3], m[4]
+		roots = roots[:1]
+		if m[1] == "users" {
+			roots = []string{"user"}
+		}
+	}
+	num, err := strconv.Atoi(number)
+	if err != nil {
+		return ProjectSummary{}, 0, fmt.Errorf("Project 编号无效：%s", number)
+	}
+	viewNumber, _ := strconv.Atoi(view)
+	var last error
+	for _, root := range roots {
+		var data map[string]*struct {
+			ProjectV2 *ghProjectNode `json:"projectV2"`
+		}
+		partial, err := g.graphQL(ctx, `query($owner: String!, $number: Int!) { `+root+`(login: $owner) { projectV2(number: $number) {`+ghProjectFields+`} } }`,
+			map[string]any{"owner": owner, "number": num}, &data)
+		if err != nil {
+			return ProjectSummary{}, 0, err
+		}
+		if data[root] != nil && data[root].ProjectV2 != nil {
+			return data[root].ProjectV2.summary(), viewNumber, nil
+		}
+		if partial != nil {
+			last = partial
+		}
+	}
+	if last == nil {
+		last = errors.New("没有找到这个 Project，或当前登录看不到它")
+	}
+	return ProjectSummary{}, 0, last
+}
+
+const ghProjectConfigQuery = `
+query($projectId: ID!, $views: String, $fields: String) {
   node(id: $projectId) {
-    ... on ProjectV2 {
-      id
-      number
-      title
-      url
-      closed
-      owner {
-        ... on User { login }
-        ... on Organization { login }
-      }
-      views(first: 20) {
+    ... on ProjectV2 {` + ghProjectFields + `
+      views(first: 50, after: $views) {
+        pageInfo { hasNextPage endCursor }
         nodes {
-          id
-          number
-          name
-          layout
-          filter
-          groupByFields(first: 5) {
-            nodes {
-              ... on ProjectV2FieldCommon { id }
-            }
-          }
-          verticalGroupByFields(first: 5) {
-            nodes {
-              ... on ProjectV2FieldCommon { id }
-            }
-          }
-          fields(first: 30) {
-            nodes {
-              ... on ProjectV2FieldCommon { id }
-            }
-          }
+          id number name layout filter
+          groupByFields(first: 1) { nodes { ... on ProjectV2FieldCommon { id } } }
+          verticalGroupByFields(first: 1) { nodes { ... on ProjectV2FieldCommon { id } } }
+          sortByFields(first: 5) { nodes { direction field { ... on ProjectV2FieldCommon { id } } } }
+          fields(first: 50) { nodes { ... on ProjectV2FieldCommon { id } } }
         }
       }
-      fields(first: 50) {
+      fields(first: 50, after: $fields) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           __typename
           ... on ProjectV2Field { id name dataType }
-          ... on ProjectV2SingleSelectField {
-            id
-            name
-            dataType
-            options { id name color }
-          }
+          ... on ProjectV2SingleSelectField { id name dataType options { id name color } }
           ... on ProjectV2IterationField {
-            id
-            name
-            dataType
+            id name dataType
             configuration {
               iterations { id title startDate duration }
               completedIterations { id title startDate duration }
@@ -215,316 +319,425 @@ query($projectId: ID!) {
           }
         }
       }
-      items(first: 100) {
+    }
+  }
+}`
+
+type ghFieldRefs struct {
+	Nodes []struct {
+		ID string `json:"id"`
+	} `json:"nodes"`
+}
+
+type ghProjectConfig struct {
+	ghProjectNode
+	Views struct {
+		PageInfo ghPage `json:"pageInfo"`
+		Nodes    []struct {
+			ID                    string      `json:"id"`
+			Number                int         `json:"number"`
+			Name                  string      `json:"name"`
+			Layout                string      `json:"layout"`
+			Filter                string      `json:"filter"`
+			GroupByFields         ghFieldRefs `json:"groupByFields"`
+			VerticalGroupByFields ghFieldRefs `json:"verticalGroupByFields"`
+			Fields                ghFieldRefs `json:"fields"`
+			SortByFields          struct {
+				Nodes []struct {
+					Direction string `json:"direction"`
+					Field     struct {
+						ID string `json:"id"`
+					} `json:"field"`
+				} `json:"nodes"`
+			} `json:"sortByFields"`
+		} `json:"nodes"`
+	} `json:"views"`
+	Fields struct {
+		PageInfo ghPage `json:"pageInfo"`
+		Nodes    []struct {
+			ID            string               `json:"id"`
+			Name          string               `json:"name"`
+			DataType      string               `json:"dataType"`
+			Options       []ProjectFieldOption `json:"options"`
+			Configuration *struct {
+				Iterations          []ProjectIteration `json:"iterations"`
+				CompletedIterations []ProjectIteration `json:"completedIterations"`
+			} `json:"configuration"`
+		} `json:"nodes"`
+	} `json:"fields"`
+}
+
+const ghProjectItemsQuery = `
+query($projectId: ID!, $after: String, $q: String) {
+  node(id: $projectId) {
+    ... on ProjectV2 {
+      items(first: 100, after: $after, query: $q, orderBy: {field: POSITION, direction: ASC}) {
+        totalCount
+        pageInfo { hasNextPage endCursor }
         nodes {
           id
           type
           content {
             __typename
             ... on Issue {
-              id
-              number
-              title
-              body
-              url
-              state
+              id number title body url state
               repository { nameWithOwner }
-              assignees(first: 5) { nodes { login name avatarUrl } }
-              labels(first: 10) { nodes { name color } }
+              assignees(first: 10) { nodes { login name avatarUrl } }
+              labels(first: 20) { nodes { name color } }
             }
             ... on PullRequest {
-              id
-              number
-              title
-              body
-              url
-              state
+              id number title body url state
               repository { nameWithOwner }
-              assignees(first: 5) { nodes { login name avatarUrl } }
-              labels(first: 10) { nodes { name color } }
+              assignees(first: 10) { nodes { login name avatarUrl } }
+              labels(first: 20) { nodes { name color } }
             }
             ... on DraftIssue {
-              id
-              title
-              body
+              id title body
+              assignees(first: 10) { nodes { login name avatarUrl } }
             }
           }
-          fieldValues(first: 30) {
+          fieldValues(first: 50) {
             nodes {
               __typename
-              ... on ProjectV2ItemFieldSingleSelectValue {
-                field { ... on ProjectV2FieldCommon { id name } }
-                optionId
-                name
-                color
-              }
-              ... on ProjectV2ItemFieldIterationValue {
-                field { ... on ProjectV2FieldCommon { id name } }
-                iterationId
-                title
-                startDate
-                duration
-              }
-              ... on ProjectV2ItemFieldTextValue {
-                field { ... on ProjectV2FieldCommon { id name } }
-                text
-              }
-              ... on ProjectV2ItemFieldNumberValue {
-                field { ... on ProjectV2FieldCommon { id name } }
-                number
-              }
-              ... on ProjectV2ItemFieldDateValue {
-                field { ... on ProjectV2FieldCommon { id name } }
-                date
-              }
+              ... on ProjectV2ItemFieldSingleSelectValue { field { ... on ProjectV2FieldCommon { id name } } optionId name color }
+              ... on ProjectV2ItemFieldIterationValue { field { ... on ProjectV2FieldCommon { id name } } iterationId title }
+              ... on ProjectV2ItemFieldTextValue { field { ... on ProjectV2FieldCommon { id name } } text }
+              ... on ProjectV2ItemFieldNumberValue { field { ... on ProjectV2FieldCommon { id name } } number }
+              ... on ProjectV2ItemFieldDateValue { field { ... on ProjectV2FieldCommon { id name } } date }
             }
           }
         }
       }
     }
   }
-}
-`
+}`
 
-// GetProjectTable loads a GitHub Project v2's views, fields, and items.
+type ghProjectItem struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Content *struct {
+		ID         string `json:"id"`
+		Number     int    `json:"number"`
+		Title      string `json:"title"`
+		Body       string `json:"body"`
+		URL        string `json:"url"`
+		State      string `json:"state"`
+		Repository *struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+		Assignees *struct {
+			Nodes []struct {
+				Login     string `json:"login"`
+				Name      string `json:"name"`
+				AvatarURL string `json:"avatarUrl"`
+			} `json:"nodes"`
+		} `json:"assignees"`
+		Labels *struct {
+			Nodes []struct {
+				Name  string `json:"name"`
+				Color string `json:"color"`
+			} `json:"nodes"`
+		} `json:"labels"`
+	} `json:"content"`
+	FieldValues struct {
+		Nodes []struct {
+			Typename string `json:"__typename"`
+			Field    *struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"field"`
+			OptionID    string   `json:"optionId"`
+			Name        string   `json:"name"`
+			Color       string   `json:"color"`
+			IterationID string   `json:"iterationId"`
+			Title       string   `json:"title"`
+			Text        string   `json:"text"`
+			Number      *float64 `json:"number"`
+			Date        string   `json:"date"`
+		} `json:"nodes"`
+	} `json:"fieldValues"`
+}
+
+func (raw ghProjectItem) item() ProjectItem {
+	it := ProjectItem{ID: raw.ID, ItemType: raw.Type, FieldValues: map[string]ProjectFieldValue{}}
+	if c := raw.Content; c != nil {
+		it.ContentID, it.Number, it.Title, it.Body, it.URL, it.State = c.ID, c.Number, c.Title, c.Body, c.URL, strings.ToLower(c.State)
+		if c.Repository != nil {
+			it.Repo = c.Repository.NameWithOwner
+		}
+		if c.Assignees != nil {
+			for _, a := range c.Assignees.Nodes {
+				it.Assignees = append(it.Assignees, User{Login: a.Login, Name: a.Name, Avatar: a.AvatarURL})
+			}
+		}
+		if c.Labels != nil {
+			for _, l := range c.Labels.Nodes {
+				it.Labels = append(it.Labels, Label{Name: l.Name, Color: l.Color})
+			}
+		}
+	}
+	for _, fv := range raw.FieldValues.Nodes {
+		if fv.Field == nil || fv.Field.ID == "" {
+			continue
+		}
+		val := ProjectFieldValue{FieldID: fv.Field.ID, FieldName: fv.Field.Name}
+		switch fv.Typename {
+		case "ProjectV2ItemFieldSingleSelectValue":
+			val.Kind, val.OptionID, val.OptionName, val.OptionColor = "single-select", fv.OptionID, fv.Name, fv.Color
+		case "ProjectV2ItemFieldIterationValue":
+			val.Kind, val.IterationID, val.Text = "iteration", fv.IterationID, fv.Title
+		case "ProjectV2ItemFieldTextValue":
+			val.Kind, val.Text = "text", fv.Text
+		case "ProjectV2ItemFieldNumberValue":
+			val.Kind, val.Number = "number", fv.Number
+		case "ProjectV2ItemFieldDateValue":
+			val.Kind, val.Date = "date", fv.Date
+		default:
+			continue
+		}
+		it.FieldValues[fv.Field.ID] = val
+	}
+	if it.Title == "" {
+		it.Title = "（没有权限查看）"
+		if it.ItemType != "REDACTED" {
+			it.Title = "（没有标题）"
+		}
+	}
+	return it
+}
+
+// MaxProjectItems bounds how many items of a project's view are loaded;
+// ProjectTable.TotalItems says how many there are.
+const MaxProjectItems = 1000
+
+// GetProjectTable loads a project's views and fields and the items of one view:
+// the one numbered viewNumber, or the first for 0. The view's own filter and
+// order hold.
 func (g *GitHubClient) GetProjectTable(ctx context.Context, projectID string, viewNumber int) (*ProjectTable, error) {
 	if strings.TrimSpace(projectID) == "" {
 		return nil, errors.New("缺少 GitHub Project ID")
 	}
-	var data struct {
-		Node *struct {
-			ID     string `json:"id"`
-			Number int    `json:"number"`
-			Title  string `json:"title"`
-			URL    string `json:"url"`
-			Closed bool   `json:"closed"`
-			Owner  struct {
-				Login string `json:"login"`
-			} `json:"owner"`
-			Views struct {
-				Nodes []struct {
-					ID            string `json:"id"`
-					Number        int    `json:"number"`
-					Name          string `json:"name"`
-					Layout        string `json:"layout"`
-					Filter        string `json:"filter"`
-					GroupByFields struct {
-						Nodes []struct {
-							ID string `json:"id"`
-						} `json:"nodes"`
-					} `json:"groupByFields"`
-					VerticalGroupByFields struct {
-						Nodes []struct {
-							ID string `json:"id"`
-						} `json:"nodes"`
-					} `json:"verticalGroupByFields"`
-					Fields struct {
-						Nodes []struct {
-							ID string `json:"id"`
-						} `json:"nodes"`
-					} `json:"fields"`
-				} `json:"nodes"`
-			} `json:"views"`
-			Fields struct {
-				Nodes []struct {
-					Typename string `json:"__typename"`
-					ID       string `json:"id"`
-					Name     string `json:"name"`
-					DataType string `json:"dataType"`
-					Options  []struct {
-						ID    string `json:"id"`
-						Name  string `json:"name"`
-						Color string `json:"color"`
-					} `json:"options"`
-					Configuration *struct {
-						Iterations          []ProjectIteration `json:"iterations"`
-						CompletedIterations []ProjectIteration `json:"completedIterations"`
-					} `json:"configuration"`
-				} `json:"nodes"`
-			} `json:"fields"`
-			Items struct {
-				Nodes []struct {
-					ID      string `json:"id"`
-					Type    string `json:"type"`
-					Content *struct {
-						Typename   string `json:"__typename"`
-						ID         string `json:"id"`
-						Number     int    `json:"number"`
-						Title      string `json:"title"`
-						Body       string `json:"body"`
-						URL        string `json:"url"`
-						State      string `json:"state"`
-						Repository *struct {
-							NameWithOwner string `json:"nameWithOwner"`
-						} `json:"repository"`
-						Assignees *struct {
-							Nodes []struct {
-								Login     string `json:"login"`
-								Name      string `json:"name"`
-								AvatarURL string `json:"avatarUrl"`
-							} `json:"nodes"`
-						} `json:"assignees"`
-						Labels *struct {
-							Nodes []struct {
-								Name  string `json:"name"`
-								Color string `json:"color"`
-							} `json:"nodes"`
-						} `json:"labels"`
-					} `json:"content"`
-					FieldValues struct {
-						Nodes []struct {
-							Typename string `json:"__typename"`
-							Field    *struct {
-								ID   string `json:"id"`
-								Name string `json:"name"`
-							} `json:"field"`
-							OptionID    string   `json:"optionId"`
-							Name        string   `json:"name"`
-							Color       string   `json:"color"`
-							IterationID string   `json:"iterationId"`
-							Title       string   `json:"title"`
-							Text        string   `json:"text"`
-							Number      *float64 `json:"number"`
-							Date        string   `json:"date"`
-						} `json:"nodes"`
-					} `json:"fieldValues"`
-				} `json:"nodes"`
-			} `json:"items"`
-		} `json:"node"`
-	}
-	if err := g.doGraphQL(ctx, ghProjectTableQuery, map[string]any{"projectId": projectID}, &data); err != nil {
-		return nil, err
-	}
-	if data.Node == nil || data.Node.ID == "" {
-		return nil, errors.New("未找到对应的 GitHub Project")
-	}
-	n := data.Node
-	table := &ProjectTable{
-		Project: ProjectSummary{
-			ID:         n.ID,
-			Number:     n.Number,
-			Title:      n.Title,
-			URL:        n.URL,
-			Owner:      n.Owner.Login,
-			Closed:     n.Closed,
-			ItemsCount: len(n.Items.Nodes),
-		},
-	}
-	for _, v := range n.Views.Nodes {
-		pv := ProjectView{
-			ID:     v.ID,
-			Number: v.Number,
-			Name:   v.Name,
-			Layout: ProjectViewLayout(v.Layout),
-			Filter: v.Filter,
+	table := &ProjectTable{}
+	views, fields := "", ""
+	seen := map[string]bool{}
+	for page := 0; ; page++ {
+		var data struct {
+			Node *ghProjectConfig `json:"node"`
 		}
-		if len(v.VerticalGroupByFields.Nodes) > 0 && v.VerticalGroupByFields.Nodes[0].ID != "" {
-			pv.GroupByField = v.VerticalGroupByFields.Nodes[0].ID
-		} else if len(v.GroupByFields.Nodes) > 0 && v.GroupByFields.Nodes[0].ID != "" {
-			pv.GroupByField = v.GroupByFields.Nodes[0].ID
+		if err := g.doGraphQL(ctx, ghProjectConfigQuery, map[string]any{"projectId": projectID, "views": after(views), "fields": after(fields)}, &data); err != nil {
+			return nil, err
 		}
-		for _, f := range v.Fields.Nodes {
-			if f.ID != "" {
-				pv.VisibleFields = append(pv.VisibleFields, f.ID)
+		n := data.Node
+		if n == nil || n.ID == "" {
+			return nil, errors.New("没有找到这个 GitHub Project")
+		}
+		table.Project = n.summary()
+		for _, v := range n.Views.Nodes {
+			if v.ID == "" || seen[v.ID] {
+				continue
 			}
+			seen[v.ID] = true
+			pv := ProjectView{ID: v.ID, Number: v.Number, Name: v.Name, Layout: ProjectViewLayout(v.Layout), Filter: v.Filter}
+			group := append(v.VerticalGroupByFields.Nodes, v.GroupByFields.Nodes...)
+			if pv.Layout != LayoutBoard {
+				group = append(v.GroupByFields.Nodes, v.VerticalGroupByFields.Nodes...)
+			}
+			if len(group) > 0 {
+				pv.GroupByField = group[0].ID
+			}
+			for _, f := range v.Fields.Nodes {
+				if f.ID != "" {
+					pv.VisibleFields = append(pv.VisibleFields, f.ID)
+				}
+			}
+			for _, by := range v.SortByFields.Nodes {
+				if by.Field.ID != "" {
+					pv.SortBy = append(pv.SortBy, ProjectSort{FieldID: by.Field.ID, Desc: by.Direction == "DESC"})
+				}
+			}
+			table.Views = append(table.Views, pv)
 		}
-		table.Views = append(table.Views, pv)
+		for _, f := range n.Fields.Nodes {
+			if f.ID == "" || seen[f.ID] {
+				continue
+			}
+			seen[f.ID] = true
+			pf := ProjectField{ID: f.ID, Name: f.Name, DataType: f.DataType, Options: f.Options}
+			if f.Configuration != nil {
+				pf.Iterations = append(append(pf.Iterations, f.Configuration.CompletedIterations...), f.Configuration.Iterations...)
+				slices.SortStableFunc(pf.Iterations, func(a, b ProjectIteration) int { return strings.Compare(a.StartDate, b.StartDate) })
+			}
+			table.Fields = append(table.Fields, pf)
+		}
+		if !n.Views.PageInfo.more() && !n.Fields.PageInfo.more() || page == maxPages {
+			break
+		}
+		// The end's cursor of a list that is done gives nothing more.
+		if n.Views.PageInfo.EndCursor != "" {
+			views = n.Views.PageInfo.EndCursor
+		}
+		if n.Fields.PageInfo.EndCursor != "" {
+			fields = n.Fields.PageInfo.EndCursor
+		}
 	}
+
+	table.SelectedView = ProjectView{Name: "全部条目", Layout: LayoutTable}
 	if len(table.Views) > 0 {
 		table.SelectedView = table.Views[0]
-		if viewNumber > 0 {
-			for _, v := range table.Views {
-				if v.Number == viewNumber {
-					table.SelectedView = v
-					break
-				}
-			}
+	}
+	if viewNumber > 0 {
+		at := slices.IndexFunc(table.Views, func(v ProjectView) bool { return v.Number == viewNumber })
+		if at < 0 {
+			return nil, fmt.Errorf("这个 Project 里没有第 %d 号视图，可能已被删除", viewNumber)
 		}
-	} else {
-		table.SelectedView = ProjectView{Name: "全部条目", Layout: LayoutTable}
+		table.SelectedView = table.Views[at]
 	}
 
-	for _, f := range n.Fields.Nodes {
-		if f.ID == "" {
-			continue
+	cursor := ""
+	for len(table.Items) < MaxProjectItems {
+		var data struct {
+			Node *struct {
+				Items struct {
+					TotalCount int             `json:"totalCount"`
+					PageInfo   ghPage          `json:"pageInfo"`
+					Nodes      []ghProjectItem `json:"nodes"`
+				} `json:"items"`
+			} `json:"node"`
 		}
-		pf := ProjectField{ID: f.ID, Name: f.Name, DataType: f.DataType}
-		for _, o := range f.Options {
-			pf.Options = append(pf.Options, ProjectFieldOption{ID: o.ID, Name: o.Name, Color: o.Color})
+		if err := g.doGraphQL(ctx, ghProjectItemsQuery, map[string]any{"projectId": projectID, "after": after(cursor), "q": table.SelectedView.Filter}, &data); err != nil {
+			return nil, err
 		}
-		if f.Configuration != nil {
-			pf.Iterations = append(pf.Iterations, f.Configuration.Iterations...)
-			pf.Iterations = append(pf.Iterations, f.Configuration.CompletedIterations...)
+		if data.Node == nil {
+			return nil, errors.New("没有找到这个 GitHub Project")
 		}
-		table.Fields = append(table.Fields, pf)
+		table.TotalItems = data.Node.Items.TotalCount
+		for _, raw := range data.Node.Items.Nodes {
+			table.Items = append(table.Items, raw.item())
+		}
+		if !data.Node.Items.PageInfo.more() {
+			break
+		}
+		cursor = data.Node.Items.PageInfo.EndCursor
 	}
-
-	for _, rawItem := range n.Items.Nodes {
-		it := ProjectItem{
-			ID:          rawItem.ID,
-			ItemType:    rawItem.Type,
-			FieldValues: map[string]ProjectFieldValue{},
-		}
-		if rawItem.Content != nil {
-			c := rawItem.Content
-			it.ContentID = c.ID
-			it.Number = c.Number
-			it.Title = c.Title
-			it.Body = c.Body
-			it.URL = c.URL
-			it.State = strings.ToLower(c.State)
-			if c.Repository != nil {
-				it.Repo = c.Repository.NameWithOwner
-			}
-			if c.Assignees != nil {
-				for _, a := range c.Assignees.Nodes {
-					it.Assignees = append(it.Assignees, User{Login: a.Login, Name: a.Name, Avatar: a.AvatarURL})
-				}
-			}
-			if c.Labels != nil {
-				for _, l := range c.Labels.Nodes {
-					it.Labels = append(it.Labels, Label{Name: l.Name, Color: l.Color})
-				}
-			}
-		}
-		for _, fv := range rawItem.FieldValues.Nodes {
-			if fv.Field == nil || fv.Field.ID == "" {
-				continue
-			}
-			val := ProjectFieldValue{FieldID: fv.Field.ID, FieldName: fv.Field.Name}
-			switch fv.Typename {
-			case "ProjectV2ItemFieldSingleSelectValue":
-				val.Kind = "single-select"
-				val.OptionID = fv.OptionID
-				val.OptionName = fv.Name
-				val.OptionColor = fv.Color
-			case "ProjectV2ItemFieldIterationValue":
-				val.Kind = "iteration"
-				val.IterationID = fv.IterationID
-				val.Text = fv.Title
-			case "ProjectV2ItemFieldTextValue":
-				val.Kind = "text"
-				val.Text = fv.Text
-				if it.Title == "" && strings.EqualFold(fv.Field.Name, "Title") {
-					it.Title = fv.Text
-				}
-			case "ProjectV2ItemFieldNumberValue":
-				val.Kind = "number"
-				val.Number = fv.Number
-			case "ProjectV2ItemFieldDateValue":
-				val.Kind = "date"
-				val.Date = fv.Date
-			default:
-				continue
-			}
-			it.FieldValues[fv.Field.ID] = val
-		}
-		if it.Title == "" {
-			it.Title = "(无标题条目)"
-		}
-		table.Items = append(table.Items, it)
-	}
+	table.TotalItems = max(table.TotalItems, len(table.Items))
+	table.sort()
 	return table, nil
+}
+
+// Field is the project's field id, or nil.
+func (t *ProjectTable) Field(id string) *ProjectField {
+	for i := range t.Fields {
+		if t.Fields[i].ID == id {
+			return &t.Fields[i]
+		}
+	}
+	return nil
+}
+
+// sort orders the items as the view does; items without a value come last
+// either way, and ties keep the project's own order.
+func (t *ProjectTable) sort() {
+	if len(t.SelectedView.SortBy) == 0 {
+		return
+	}
+	slices.SortStableFunc(t.Items, func(a, b ProjectItem) int {
+		for _, by := range t.SelectedView.SortBy {
+			f := t.Field(by.FieldID)
+			if f == nil {
+				continue
+			}
+			ka, oka := f.sortKey(a)
+			kb, okb := f.sortKey(b)
+			switch {
+			case !oka && !okb:
+				continue
+			case !oka:
+				return 1
+			case !okb:
+				return -1
+			}
+			n := cmp.Or(cmp.Compare(ka.n, kb.n), strings.Compare(ka.s, kb.s))
+			if by.Desc {
+				n = -n
+			}
+			if n != 0 {
+				return n
+			}
+		}
+		return 0
+	})
+}
+
+type projectKey struct {
+	n float64
+	s string
+}
+
+// sortKey is what item sorts by in field f, false when it has no value there.
+func (f ProjectField) sortKey(item ProjectItem) (projectKey, bool) {
+	switch f.DataType {
+	case "TITLE":
+		return projectKey{s: strings.ToLower(item.Title)}, true
+	case "REPOSITORY":
+		return projectKey{s: strings.ToLower(item.Repo)}, item.Repo != ""
+	case "ASSIGNEES":
+		if len(item.Assignees) == 0 {
+			return projectKey{}, false
+		}
+		return projectKey{s: strings.ToLower(item.Assignees[0].Display())}, true
+	}
+	v, ok := item.FieldValues[f.ID]
+	if !ok {
+		return projectKey{}, false
+	}
+	switch v.Kind {
+	case "single-select":
+		i := slices.IndexFunc(f.Options, func(o ProjectFieldOption) bool { return o.ID == v.OptionID })
+		return projectKey{n: float64(i)}, i >= 0
+	case "iteration":
+		i := slices.IndexFunc(f.Iterations, func(it ProjectIteration) bool { return it.ID == v.IterationID })
+		return projectKey{n: float64(i)}, i >= 0
+	case "number":
+		if v.Number == nil {
+			return projectKey{}, false
+		}
+		return projectKey{n: *v.Number}, true
+	}
+	return projectKey{s: strings.ToLower(v.Display())}, v.Display() != ""
+}
+
+// Apply puts a change UpdateProjectItemField made onto the loaded table, so
+// that the window need not read the whole project again to show it.
+func (t *ProjectTable) Apply(itemID, fieldID string, value *ProjectFieldMutation) {
+	f := t.Field(fieldID)
+	i := slices.IndexFunc(t.Items, func(it ProjectItem) bool { return it.ID == itemID })
+	if f == nil || i < 0 {
+		return
+	}
+	values := maps.Clone(t.Items[i].FieldValues)
+	if values == nil {
+		values = map[string]ProjectFieldValue{}
+	}
+	if value == nil {
+		delete(values, fieldID)
+		t.Items[i].FieldValues = values
+		return
+	}
+	v := ProjectFieldValue{FieldID: f.ID, FieldName: f.Name, Kind: value.Kind, Text: value.Text, Number: value.Number, Date: value.Date,
+		OptionID: value.OptionID, IterationID: value.IterationID}
+	for _, o := range f.Options {
+		if o.ID == value.OptionID {
+			v.OptionName, v.OptionColor = o.Name, o.Color
+		}
+	}
+	for _, it := range f.Iterations {
+		if it.ID == value.IterationID {
+			v.Text = it.Title
+		}
+	}
+	values[fieldID] = v
+	t.Items[i].FieldValues = values
+	t.sort()
 }
 
 // UpdateProjectItemField sets or clears a field value on a GitHub Project v2 item.
@@ -563,6 +776,9 @@ mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!) {
 		}
 		valueExpr, varType, varVal = "number: $value", "Float!", *value.Number
 	case "date":
+		if _, err := time.Parse("2006-01-02", value.Date); err != nil {
+			return errors.New("日期要写成 2026-01-31 这样")
+		}
 		valueExpr, varType, varVal = "date: $value", "Date!", value.Date
 	default:
 		return fmt.Errorf("不支持的字段更新类型：%q", value.Kind)
@@ -621,55 +837,38 @@ func BuildProjectBoardColumns(table *ProjectTable) ([]ProjectBoardColumn, *Proje
 
 	if len(field.Options) > 0 {
 		for _, opt := range field.Options {
-			optCopy := opt
 			idxByKey[opt.ID] = len(cols)
 			cols = append(cols, ProjectBoardColumn{
 				Key:       opt.ID,
 				Label:     opt.Name,
 				Color:     opt.Color,
 				FieldID:   field.ID,
-				DropValue: &ProjectFieldMutation{Kind: "single-select", OptionID: optCopy.ID},
+				DropValue: &ProjectFieldMutation{Kind: "single-select", OptionID: opt.ID},
 			})
 		}
 	} else {
 		for _, it := range field.Iterations {
-			itCopy := it
 			idxByKey[it.ID] = len(cols)
 			cols = append(cols, ProjectBoardColumn{
 				Key:       it.ID,
 				Label:     it.Title,
 				FieldID:   field.ID,
-				DropValue: &ProjectFieldMutation{Kind: "iteration", IterationID: itCopy.ID},
+				DropValue: &ProjectFieldMutation{Kind: "iteration", IterationID: it.ID},
 			})
 		}
 	}
 
-	const emptyKey = "__empty__"
-	emptyCol := ProjectBoardColumn{
-		Key:       emptyKey,
-		Label:     "未设置 " + field.Name,
-		FieldID:   field.ID,
-		DropValue: nil,
-	}
-
+	// Items without a value, and those whose option or iteration has since been
+	// deleted, stand in a column of their own, which is always there to move a
+	// card out of the others.
+	none := ProjectBoardColumn{Key: "__empty__", Label: "未设置 " + field.Name, FieldID: field.ID}
 	for _, item := range table.Items {
-		fv, ok := item.FieldValues[field.ID]
-		if !ok {
-			emptyCol.Items = append(emptyCol.Items, item)
-			continue
-		}
-		k := fv.OptionID
-		if k == "" {
-			k = fv.IterationID
-		}
-		if idx, found := idxByKey[k]; found {
+		fv := item.FieldValues[field.ID]
+		if idx, found := idxByKey[fv.OptionID+fv.IterationID]; found {
 			cols[idx].Items = append(cols[idx].Items, item)
 		} else {
-			emptyCol.Items = append(emptyCol.Items, item)
+			none.Items = append(none.Items, item)
 		}
 	}
-	if len(emptyCol.Items) > 0 || len(cols) == 0 {
-		cols = append([]ProjectBoardColumn{emptyCol}, cols...)
-	}
-	return cols, field
+	return append([]ProjectBoardColumn{none}, cols...), field
 }

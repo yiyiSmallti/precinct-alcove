@@ -75,9 +75,11 @@ func (s *Store) Token(id string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-// Save adds a new source (when cfg.ID == "") or updates an existing one.
-// If token is non-empty, it is stored in SecretStore; when editing an existing
-// source with empty token, any previously stored token is preserved.
+// Save adds a new source (when cfg.ID is "") or updates an existing one.
+// A token given goes to the SecretStore alone. Without one an existing source
+// keeps the token it has, but only for the service it was given for: pointing
+// the source at another address asks for that service's own token, and signing
+// in through the CLI forgets the stored one.
 func (s *Store) Save(cfg SourceConfig, token string) (SourceConfig, error) {
 	info, ok := ProviderMeta(cfg.Provider)
 	if !ok {
@@ -100,8 +102,20 @@ func (s *Store) Save(cfg SourceConfig, token string) (SourceConfig, error) {
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			return SourceConfig{}, fmt.Errorf("服务地址无效：%q", cfg.BaseURL)
 		}
+		if u.User != nil {
+			return SourceConfig{}, errors.New("服务地址里不要带用户名或密码，请把令牌填在「访问令牌」里")
+		}
+		if u.RawQuery != "" || u.Fragment != "" {
+			return SourceConfig{}, errors.New("服务地址里不要带 ? 或 # 之后的部分")
+		}
 	} else if cfg.Provider == ProviderJira {
 		return SourceConfig{}, errors.New("请填写 Jira 站点地址（例如 https://your-site.atlassian.net）")
+	}
+	if cfg.AuthMode == AuthToken && cfg.Provider == ProviderJira && !cfg.JiraServer && cfg.Email == "" {
+		return SourceConfig{}, errors.New("Jira Cloud 需要填写账号邮箱与 API 令牌")
+	}
+	if cfg.AuthMode == AuthCLI {
+		token = ""
 	}
 
 	s.mu.Lock()
@@ -111,66 +125,100 @@ func (s *Store) Save(cfg SourceConfig, token string) (SourceConfig, error) {
 		return SourceConfig{}, err
 	}
 
-	isNew := cfg.ID == ""
-	if isNew {
+	at := -1
+	if cfg.ID == "" {
 		raw := make([]byte, 8)
-		_, _ = rand.Read(raw)
+		if _, err := rand.Read(raw); err != nil {
+			return SourceConfig{}, err
+		}
 		cfg.ID = "iss-" + hex.EncodeToString(raw)
 		cfg.CreatedAt = time.Now().UTC()
-	}
-
-	if cfg.AuthMode == AuthToken {
-		hasExisting := false
-		if !isNew && s.Secrets != nil {
-			if b, err := s.Secrets.Get(sourceSecretKey(cfg.ID)); err == nil && strings.TrimSpace(string(b)) != "" {
-				hasExisting = true
-			}
-		}
-		if token == "" && !hasExisting && cfg.Provider != ProviderGitea {
-			return SourceConfig{}, fmt.Errorf("请填写 %s 访问令牌", info.Name)
-		}
-		if cfg.Provider == ProviderJira && !cfg.JiraServer && cfg.Email == "" {
-			return SourceConfig{}, errors.New("Jira Cloud 需要填写账号邮箱与 API 令牌")
-		}
-	}
-
-	if token != "" {
-		if s.Secrets == nil {
-			return SourceConfig{}, errors.New("系统凭据存储不可用")
-		}
-		if err := s.Secrets.Set(sourceSecretKey(cfg.ID), []byte(token)); err != nil {
-			return SourceConfig{}, fmt.Errorf("保存令牌到凭据存储失败：%w", err)
-		}
-	}
-
-	if isNew {
-		all = append(all, cfg)
 	} else {
-		updated := false
 		for i := range all {
 			if all[i].ID == cfg.ID {
-				if cfg.CreatedAt.IsZero() {
-					cfg.CreatedAt = all[i].CreatedAt
-				}
-				all[i] = cfg
-				updated = true
-				break
+				at = i
 			}
 		}
-		if !updated {
-			if cfg.CreatedAt.IsZero() {
-				cfg.CreatedAt = time.Now().UTC()
-			}
-			all = append(all, cfg)
+		if at < 0 {
+			return SourceConfig{}, errors.New("这个来源已经被删除，请重新添加")
+		}
+		cfg.CreatedAt = all[at].CreatedAt
+	}
+
+	var old string
+	if at >= 0 {
+		if old, err = s.Token(cfg.ID); err != nil {
+			return SourceConfig{}, fmt.Errorf("读取已保存的令牌失败：%w", err)
 		}
 	}
-	if err := s.saveLocked(all); err != nil {
+	moved := at >= 0 && tokenOrigin(all[at]) != tokenOrigin(cfg)
+	if cfg.AuthMode == AuthToken && token == "" {
+		switch {
+		case old != "" && moved:
+			return SourceConfig{}, errors.New("服务地址变了，原来的令牌不会发给新地址，请填写这个地址的令牌")
+		case old == "" && cfg.Provider != ProviderGitea:
+			return SourceConfig{}, fmt.Errorf("请填写 %s 访问令牌", info.Name)
+		}
+	}
+	if token != "" && s.Secrets == nil {
+		return SourceConfig{}, errors.New("系统凭据存储不可用")
+	}
+
+	next := append([]SourceConfig(nil), all...)
+	if at >= 0 {
+		next[at] = cfg
+	} else {
+		next = append(next, cfg)
+	}
+
+	// The token and the address it is for live in two places. The old token
+	// goes before the address changes and the new one comes after, so that
+	// stopping halfway leaves a source without a token, never one whose token
+	// is sent to the wrong service.
+	replaced := old != "" && (token != "" || cfg.AuthMode == AuthCLI)
+	if replaced {
+		if err := s.Secrets.Delete(sourceSecretKey(cfg.ID)); err != nil && !errors.Is(err, credentials.ErrNotFound) {
+			return SourceConfig{}, fmt.Errorf("更新凭据存储失败：%w", err)
+		}
+	}
+	if err := s.saveLocked(next); err != nil {
+		if replaced {
+			err = errors.Join(err, s.Secrets.Set(sourceSecretKey(cfg.ID), []byte(old)))
+		}
 		return SourceConfig{}, err
+	}
+	if token != "" {
+		if err := s.Secrets.Set(sourceSecretKey(cfg.ID), []byte(token)); err != nil {
+			err = fmt.Errorf("保存令牌到凭据存储失败：%w", err)
+			if undo := s.saveLocked(all); undo != nil {
+				return SourceConfig{}, errors.Join(err, undo)
+			}
+			if replaced {
+				err = errors.Join(err, s.Secrets.Set(sourceSecretKey(cfg.ID), []byte(old)))
+			}
+			return SourceConfig{}, err
+		}
 	}
 	return cfg, nil
 }
 
-// Delete removes source id from disk and deletes its secret token if present.
+// tokenOrigin is the service a source's token is sent to: its platform and the
+// scheme and host requests go to.
+func tokenOrigin(cfg SourceConfig) string {
+	base := cfg.EffectiveBaseURL()
+	if cfg.Provider == ProviderGitHub {
+		base = githubAPIBase(base)
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return string(cfg.Provider) + " " + base
+	}
+	return string(cfg.Provider) + " " + strings.ToLower(u.Scheme+"://"+u.Host)
+}
+
+// Delete removes source id's token and then the source itself, so that a
+// failure leaves the source in sight to delete again rather than a token
+// nothing points at.
 func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,26 +227,20 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	out := make([]SourceConfig, 0, len(all))
-	found := false
 	for _, src := range all {
-		if src.ID == id {
-			found = true
-			continue
+		if src.ID != id {
+			out = append(out, src)
 		}
-		out = append(out, src)
 	}
-	if !found {
+	if len(out) == len(all) {
 		return nil
-	}
-	if err := s.saveLocked(out); err != nil {
-		return err
 	}
 	if s.Secrets != nil {
 		if err := s.Secrets.Delete(sourceSecretKey(id)); err != nil && !errors.Is(err, credentials.ErrNotFound) {
-			return err
+			return fmt.Errorf("删除令牌失败：%w", err)
 		}
 	}
-	return nil
+	return s.saveLocked(out)
 }
 
 func (s *Store) loadLocked() ([]SourceConfig, error) {

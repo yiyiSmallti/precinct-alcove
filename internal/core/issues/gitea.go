@@ -36,7 +36,7 @@ func (g *GiteaClient) headers(ctx context.Context) map[string]string {
 	if tok := strings.TrimSpace(g.creds.Token); tok != "" {
 		return map[string]string{"Authorization": "token " + tok}
 	}
-	// Fallback to git credential helper when working against an organization Gitea host.
+	// Without a token: what git's credential helper holds for this very host.
 	if g.creds.WorkDir != "" {
 		if user, pass := gitCredentialForURL(ctx, g.creds.WorkDir, g.src.EffectiveBaseURL()); pass != "" {
 			return map[string]string{
@@ -142,6 +142,39 @@ func giteaStateOptions() []StateOption {
 	}
 }
 
+func (c gtComment) toComment() Comment {
+	return Comment{
+		ID:        strconv.FormatInt(c.ID, 10),
+		Author:    c.User.toUser(),
+		Body:      c.Body,
+		URL:       c.HTMLURL,
+		CreatedAt: parseTime(c.CreatedAt),
+		UpdatedAt: parseTime(c.UpdatedAt),
+	}
+}
+
+// labels reads every label of a repository. The server caps a page below what
+// is asked for, so a short page does not mean the last one: X-Total-Count says,
+// and without it an empty page does.
+func (g *GiteaClient) labels(ctx context.Context, hdrs map[string]string, owner, repo string) ([]Label, error) {
+	got := 0
+	raw, _, err := allPages(func(page int) ([]gtLabel, bool, error) {
+		var raw []gtLabel
+		hdr, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, fmt.Sprintf("%s/repos/%s/%s/labels?limit=50&page=%d", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), page), hdrs, nil, &raw)
+		if err != nil {
+			return nil, false, err
+		}
+		got += len(raw)
+		total, tErr := strconv.Atoi(strings.TrimSpace(hdr.Get("X-Total-Count")))
+		return raw, tErr != nil || got < total, nil
+	})
+	out := make([]Label, 0, len(raw))
+	for _, l := range raw {
+		out = append(out, Label{ID: strconv.FormatInt(l.ID, 10), Name: l.Name, Color: strings.TrimPrefix(l.Color, "#")})
+	}
+	return out, err
+}
+
 func (g *GiteaClient) mapIssue(raw gtIssue, fallbackRepo string) Issue {
 	repo := fallbackRepo
 	if raw.Repository != nil && raw.Repository.FullName != "" {
@@ -187,6 +220,16 @@ func (g *GiteaClient) ListIssues(ctx context.Context, filter ListFilter) (ListRe
 	hdrs := g.headers(ctx)
 	target := g.resolveTarget(f.Target)
 	owner, repo, hasRepo := splitOwnerRepo(target)
+	if target != "" && !hasRepo {
+		return ListResult{}, fmt.Errorf("仓库要写成 owner/repo，现在是「%s」", target)
+	}
+	if n, ok := issueNumberQuery(f.Query); ok && hasRepo {
+		iss, isPR, err := g.readIssue(ctx, hdrs, owner, repo, n)
+		if isPR {
+			iss = nil
+		}
+		return oneIssue(iss, err)
+	}
 
 	q := url.Values{}
 	q.Set("type", "issues")
@@ -199,9 +242,21 @@ func (g *GiteaClient) ListIssues(ctx context.Context, filter ListFilter) (ListRe
 	if f.Query != "" {
 		q.Set("q", f.Query)
 	}
-	if f.Assignee == "@me" {
+	// A repository's list filters by a name, the search across repositories
+	// only by oneself.
+	switch {
+	case f.Assignee == "":
+	case !hasRepo && f.Assignee == "@me":
 		q.Set("assigned", "true")
-	} else if f.Assignee != "" {
+	case !hasRepo:
+		return ListResult{}, errors.New("跨仓库时只能筛选指派给自己的，请先填写仓库")
+	case f.Assignee == "@me":
+		var me gtUser
+		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, g.apiBase()+"/user", hdrs, nil, &me); err != nil {
+			return ListResult{}, err
+		}
+		q.Set("assigned_by", me.Login)
+	default:
 		q.Set("assigned_by", f.Assignee)
 	}
 
@@ -227,18 +282,28 @@ func (g *GiteaClient) ListIssues(ctx context.Context, filter ListFilter) (ListRe
 		}
 		items = append(items, g.mapIssue(it, fallback))
 	}
-	totalPages := f.Page
-	hasMore := len(raw) >= f.PerPage
-	if tc, err := strconv.Atoi(strings.TrimSpace(respHdr.Get("X-Total-Count"))); err == nil && tc > 0 {
-		totalPages = (tc + f.PerPage - 1) / f.PerPage
-		hasMore = f.Page < totalPages
-	} else if hasMore {
-		totalPages = f.Page + 1
+	res := ListResult{Items: items, Page: f.Page, HasMore: len(raw) >= f.PerPage}
+	if tc, err := strconv.Atoi(strings.TrimSpace(respHdr.Get("X-Total-Count"))); err == nil {
+		res.TotalPages = max(1, (tc+f.PerPage-1)/f.PerPage)
+		res.HasMore = f.Page < res.TotalPages
 	}
-	return ListResult{Items: items, Page: f.Page, TotalPages: totalPages, HasMore: hasMore}, nil
+	return res, nil
 }
 
-// GetIssue fetches a Gitea issue and its comments.
+// readIssue reads one issue without its comments, and whether the number is a
+// pull request's.
+func (g *GiteaClient) readIssue(ctx context.Context, hdrs map[string]string, owner, repo string, num int) (*Issue, bool, error) {
+	var raw gtIssue
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), num)
+	if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, endpoint, hdrs, nil, &raw); err != nil {
+		return nil, false, err
+	}
+	iss := g.mapIssue(raw, owner+"/"+repo)
+	return &iss, raw.PullRequest != nil, nil
+}
+
+// GetIssue fetches a Gitea issue and its comments, which the server gives in
+// one answer.
 func (g *GiteaClient) GetIssue(ctx context.Context, target, key string) (*Issue, error) {
 	owner, repo, ok := splitOwnerRepo(g.resolveTarget(target))
 	if !ok {
@@ -249,54 +314,42 @@ func (g *GiteaClient) GetIssue(ctx context.Context, target, key string) (*Issue,
 		return nil, err
 	}
 	hdrs := g.headers(ctx)
-	base := fmt.Sprintf("%s/repos/%s/%s/issues/%d", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), num)
-	var raw gtIssue
-	if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, base, hdrs, nil, &raw); err != nil {
+	iss, _, err := g.readIssue(ctx, hdrs, owner, repo, num)
+	if err != nil {
 		return nil, err
 	}
-	iss := g.mapIssue(raw, owner+"/"+repo)
-	var comments []gtComment
-	if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, base+"/comments", hdrs, nil, &comments); err == nil {
-		for _, c := range comments {
-			iss.Comments = append(iss.Comments, Comment{
-				ID:        strconv.FormatInt(c.ID, 10),
-				Author:    c.User.toUser(),
-				Body:      c.Body,
-				URL:       c.HTMLURL,
-				CreatedAt: parseTime(c.CreatedAt),
-				UpdatedAt: parseTime(c.UpdatedAt),
-			})
-		}
-		iss.CommentsCount = len(iss.Comments)
+	var raw []gtComment
+	_, err = doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), num), hdrs, nil, &raw)
+	for _, c := range raw {
+		iss.Comments = append(iss.Comments, c.toComment())
 	}
-	return &iss, nil
+	iss.CommentsCount = max(iss.CommentsCount, len(iss.Comments))
+	iss.CommentsNote = commentsNote(len(iss.Comments), false, err)
+	return iss, nil
 }
 
-func (g *GiteaClient) resolveLabelIDs(ctx context.Context, hdrs map[string]string, owner, repo string, names []string) []int64 {
+// labelIDs turns label names into the IDs Gitea sets them by.
+func (g *GiteaClient) labelIDs(ctx context.Context, hdrs map[string]string, owner, repo string, names []string) ([]int64, error) {
 	if len(names) == 0 {
-		return []int64{}
+		return []int64{}, nil
 	}
-	var all []gtLabel
-	_, _ = doJSON(ctx, g.hc, ProviderGitea, http.MethodGet,
-		fmt.Sprintf("%s/repos/%s/%s/labels?limit=100", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo)), hdrs, nil, &all)
-	ids := make([]int64, 0, len(names))
-	for _, n := range names {
-		n = strings.TrimSpace(n)
-		if n == "" {
-			continue
-		}
-		if id, err := strconv.ParseInt(n, 10, 64); err == nil {
-			ids = append(ids, id)
-			continue
-		}
-		for _, lb := range all {
-			if strings.EqualFold(lb.Name, n) {
-				ids = append(ids, lb.ID)
-				break
-			}
-		}
+	all, err := g.labels(ctx, hdrs, owner, repo)
+	if err != nil {
+		return nil, err
 	}
-	return ids
+	picked, err := pickLabels(all, names)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(picked))
+	for _, l := range picked {
+		id, err := strconv.ParseInt(l.ID, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // CreateIssue creates a Gitea issue.
@@ -318,9 +371,11 @@ func (g *GiteaClient) CreateIssue(ctx context.Context, in CreateInput) (*Issue, 
 		payload["assignees"] = in.Assignees
 	}
 	if len(in.Labels) > 0 {
-		if ids := g.resolveLabelIDs(ctx, hdrs, owner, repo, in.Labels); len(ids) > 0 {
-			payload["labels"] = ids
+		ids, err := g.labelIDs(ctx, hdrs, owner, repo, in.Labels)
+		if err != nil {
+			return nil, err
 		}
+		payload["labels"] = ids
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo))
 	var created gtIssue
@@ -344,15 +399,6 @@ func (g *GiteaClient) UpdateIssue(ctx context.Context, target, key string, in Up
 	hdrs := g.headers(ctx)
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), num)
 
-	needCurrent := (in.Assignees == nil && (len(in.AddAssignees) > 0 || len(in.RemoveAssignees) > 0)) ||
-		(in.Labels == nil && (len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0))
-	var cur gtIssue
-	if needCurrent {
-		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, endpoint, hdrs, nil, &cur); err != nil {
-			return nil, err
-		}
-	}
-
 	payload := map[string]any{}
 	if in.Title != nil {
 		payload["title"] = *in.Title
@@ -361,42 +407,60 @@ func (g *GiteaClient) UpdateIssue(ctx context.Context, target, key string, in Up
 		payload["body"] = *in.Body
 	}
 	if in.State != nil {
-		st := strings.ToLower(strings.TrimSpace(*in.State))
-		if st == "closed" {
+		payload["state"] = "open"
+		if strings.EqualFold(strings.TrimSpace(*in.State), "closed") {
 			payload["state"] = "closed"
-		} else {
-			payload["state"] = "open"
 		}
 	}
 	if in.Assignees != nil || len(in.AddAssignees) > 0 || len(in.RemoveAssignees) > 0 {
-		existing := make([]string, 0, len(cur.Assignees))
-		for _, a := range cur.Assignees {
-			existing = append(existing, a.Login)
+		var existing []string
+		if in.Assignees == nil {
+			cur, _, err := g.readIssue(ctx, hdrs, owner, repo, num)
+			if err != nil {
+				return nil, err
+			}
+			for _, a := range cur.Assignees {
+				existing = append(existing, a.Login)
+			}
 		}
 		payload["assignees"] = applyStringListDelta(existing, in.Assignees, in.AddAssignees, in.RemoveAssignees)
 	}
-	var updated gtIssue
+
+	// The labels are found before anything is written, so that a wrong name
+	// changes nothing.
+	var setLabels, addLabels, dropLabels []int64
+	if in.Labels != nil {
+		setLabels, err = g.labelIDs(ctx, hdrs, owner, repo, *in.Labels)
+	} else {
+		if addLabels, err = g.labelIDs(ctx, hdrs, owner, repo, in.AddLabels); err == nil {
+			dropLabels, err = g.labelIDs(ctx, hdrs, owner, repo, in.RemoveLabels)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
 	if len(payload) > 0 {
-		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodPatch, endpoint, hdrs, payload, &updated); err != nil {
+		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodPatch, endpoint, hdrs, payload, nil); err != nil {
 			return nil, err
 		}
 	}
-	if in.Labels != nil || len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0 {
-		existing := make([]string, 0, len(cur.Labels))
-		for _, l := range cur.Labels {
-			existing = append(existing, l.Name)
-		}
-		next := applyStringListDelta(existing, in.Labels, in.AddLabels, in.RemoveLabels)
-		ids := g.resolveLabelIDs(ctx, hdrs, owner, repo, next)
-		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodPut, endpoint+"/labels", hdrs, map[string]any{"labels": ids}, nil); err != nil {
-			return nil, err
-		}
-		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, endpoint, hdrs, nil, &updated); err != nil {
+	if in.Labels != nil {
+		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodPut, endpoint+"/labels", hdrs, map[string]any{"labels": setLabels}, nil); err != nil {
 			return nil, err
 		}
 	}
-	iss := g.mapIssue(updated, owner+"/"+repo)
-	return &iss, nil
+	if len(addLabels) > 0 {
+		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodPost, endpoint+"/labels", hdrs, map[string]any{"labels": addLabels}, nil); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range dropLabels {
+		if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodDelete, fmt.Sprintf("%s/labels/%d", endpoint, id), hdrs, nil, nil); err != nil {
+			return nil, err
+		}
+	}
+	iss, _, err := g.readIssue(ctx, hdrs, owner, repo, num)
+	return iss, err
 }
 
 // AddComment posts a comment on a Gitea issue.
@@ -419,14 +483,8 @@ func (g *GiteaClient) AddComment(ctx context.Context, target, key, body string) 
 	if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodPost, endpoint, hdrs, map[string]string{"body": body}, &created); err != nil {
 		return nil, err
 	}
-	return &Comment{
-		ID:        strconv.FormatInt(created.ID, 10),
-		Author:    created.User.toUser(),
-		Body:      created.Body,
-		URL:       created.HTMLURL,
-		CreatedAt: parseTime(created.CreatedAt),
-		UpdatedAt: parseTime(created.UpdatedAt),
-	}, nil
+	c := created.toComment()
+	return &c, nil
 }
 
 // ListMetadata fetches Gitea repository labels and assignable users.
@@ -437,19 +495,13 @@ func (g *GiteaClient) ListMetadata(ctx context.Context, target string) (Metadata
 		return meta, nil
 	}
 	hdrs := g.headers(ctx)
-	var labels []gtLabel
-	if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet,
-		fmt.Sprintf("%s/repos/%s/%s/labels?limit=100", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo)), hdrs, nil, &labels); err == nil {
-		for _, l := range labels {
-			meta.Labels = append(meta.Labels, Label{ID: strconv.FormatInt(l.ID, 10), Name: l.Name, Color: strings.TrimPrefix(l.Color, "#")})
-		}
-	}
+	labels, errL := g.labels(ctx, hdrs, owner, repo)
+	meta.Labels = labels
 	var users []gtUser
-	if _, err := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet,
-		fmt.Sprintf("%s/repos/%s/%s/assignees", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo)), hdrs, nil, &users); err == nil {
-		for _, u := range users {
-			meta.Assignees = append(meta.Assignees, u.toUser())
-		}
+	_, errU := doJSON(ctx, g.hc, ProviderGitea, http.MethodGet, fmt.Sprintf("%s/repos/%s/%s/assignees", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo)), hdrs, nil, &users)
+	for _, u := range users {
+		meta.Assignees = append(meta.Assignees, u.toUser())
 	}
+	meta.Note = metaNote(errL, errU)
 	return meta, nil
 }

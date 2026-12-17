@@ -1,12 +1,17 @@
 package issues
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -109,6 +114,16 @@ type jiraCommentRaw struct {
 	Updated string   `json:"updated"`
 }
 
+func (j *JiraClient) toComment(c jiraCommentRaw) Comment {
+	return Comment{
+		ID:        c.ID,
+		Author:    c.Author.toUser(j.src.JiraServer),
+		Body:      ADFToMarkdown(c.Body),
+		CreatedAt: parseTime(c.Created),
+		UpdatedAt: parseTime(c.Updated),
+	}
+}
+
 type jiraTransitionRaw struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -201,49 +216,61 @@ func (j *JiraClient) mapIssue(raw jiraIssueRaw) Issue {
 	if raw.Fields.Comment != nil {
 		iss.CommentsCount = raw.Fields.Comment.Total
 		for _, c := range raw.Fields.Comment.Comments {
-			iss.Comments = append(iss.Comments, Comment{
-				ID:        c.ID,
-				Author:    c.Author.toUser(j.src.JiraServer),
-				Body:      ADFToMarkdown(c.Body),
-				CreatedAt: parseTime(c.Created),
-				UpdatedAt: parseTime(c.Updated),
-			})
+			iss.Comments = append(iss.Comments, j.toComment(c))
 		}
 		if len(iss.Comments) > iss.CommentsCount {
 			iss.CommentsCount = len(iss.Comments)
 		}
 	}
-	for _, tr := range raw.Transitions {
-		name := tr.To.Name
-		if name == "" {
-			name = tr.Name
-		}
-		iss.Transitions = append(iss.Transitions, StateOption{
-			ID:       tr.ID,
-			Name:     name,
-			Category: jiraStatusCategory(tr.To.StatusCategory.Key),
-		})
-	}
+	iss.Transitions = jiraTransitions(raw.Transitions)
 	return iss
 }
 
-func looksLikeJQL(q string) bool {
-	up := strings.ToUpper(q)
-	for _, kw := range []string{" = ", " != ", " ~ ", " IN ", " AND ", " OR ", " ORDER BY "} {
-		if strings.Contains(up, kw) {
-			return true
-		}
+// jiraTransitions are the moves an issue can make now, each named by the state
+// it leads to; two that lead to the same state say which move each is.
+func jiraTransitions(raw []jiraTransitionRaw) []StateOption {
+	to := map[string]int{}
+	for _, tr := range raw {
+		to[tr.To.Name]++
 	}
-	return false
+	var out []StateOption
+	for _, tr := range raw {
+		name := tr.To.Name
+		switch {
+		case name == "":
+			name = tr.Name
+		case to[name] > 1 && tr.Name != name:
+			name += "（" + tr.Name + "）"
+		}
+		out = append(out, StateOption{ID: tr.ID, Name: name, Category: jiraStatusCategory(tr.To.StatusCategory.Key)})
+	}
+	return out
 }
 
-func buildJiraJQL(target string, f ListFilter) string {
-	if f.Query != "" && looksLikeJQL(f.Query) {
-		return f.Query
-	}
+var (
+	// jqlClause is a JQL field, an operator and a value: what tells a query
+	// from words to search for, which may well hold "and" or an equals sign.
+	jqlClause = regexp.MustCompile(`(?i)(^|[\s(])("[^"]+"|cf\[\d+\]|project|status|statusCategory|assignee|reporter|creator|labels|priority|key|issuekey|id|text|summary|description|comment|environment|created|updated|due|duedate|resolution|resolved|resolutiondate|sprint|parent|type|issuetype|component|fixVersion|affectedVersion|watcher|voter|filter|category|level)\s*(!?=|!?~|[<>]=?|\s(not\s+)?in\s*\(|\sin\s+\w+\(\)|\sis\s+(not\s+)?(empty|null)\b|\swas\s|\schanged\b)`)
+	jqlOrder  = regexp.MustCompile(`(?i)(^|\s)order\s+by\s`)
+	jiraKey   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*-\d+$`)
+)
+
+func looksLikeJQL(q string) bool {
+	return jqlClause.MatchString(q) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(q)), "order by ")
+}
+
+func jqlQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// jiraQuery is the JQL of a filter, as its conditions and its order: the page's
+// filters and what the user typed all hold together, whether that is words or
+// JQL of their own.
+func jiraQuery(target string, f ListFilter) (where, order string) {
+	order = "updated DESC"
 	var clauses []string
 	if target != "" {
-		clauses = append(clauses, fmt.Sprintf("project = %q", target))
+		clauses = append(clauses, "project = "+jqlQuote(target))
 	}
 	switch f.State {
 	case "open":
@@ -254,19 +281,32 @@ func buildJiraJQL(target string, f ListFilter) string {
 	if f.Assignee == "@me" {
 		clauses = append(clauses, "assignee = currentUser()")
 	} else if f.Assignee != "" {
-		clauses = append(clauses, fmt.Sprintf("assignee = %q", f.Assignee))
+		clauses = append(clauses, "assignee = "+jqlQuote(f.Assignee))
 	}
 	if f.Label != "" {
-		clauses = append(clauses, fmt.Sprintf("labels = %q", f.Label))
+		clauses = append(clauses, "labels = "+jqlQuote(f.Label))
 	}
-	if f.Query != "" {
-		escaped := strings.ReplaceAll(f.Query, `"`, `\"`)
-		clauses = append(clauses, fmt.Sprintf(`(summary ~ "%s" OR description ~ "%s" OR key = "%s")`, escaped, escaped, escaped))
+	switch q := f.Query; {
+	case q == "":
+	case looksLikeJQL(q):
+		if at := jqlOrder.FindStringIndex(q); at != nil {
+			order = strings.TrimSpace(q[at[1]:])
+			q = strings.TrimSpace(q[:at[0]])
+		}
+		if q != "" {
+			clauses = append(clauses, "("+q+")")
+		}
+	case jiraKey.MatchString(q):
+		// A key that is not one is an error to Jira, so words never ask by key.
+		clauses = append(clauses, "key = "+jqlQuote(strings.ToUpper(q)))
+	default:
+		clauses = append(clauses, fmt.Sprintf("(summary ~ %s OR description ~ %s)", jqlQuote(q), jqlQuote(q)))
 	}
-	if len(clauses) == 0 {
-		return "updated >= -90d ORDER BY updated DESC"
-	}
-	return strings.Join(clauses, " AND ") + " ORDER BY updated DESC"
+	return strings.Join(clauses, " AND "), order
+}
+
+func joinJQL(where, order string) string {
+	return strings.TrimSpace(where + " ORDER BY " + order)
 }
 
 // ListIssues runs a Jira JQL search (Cloud /rest/api/3/search/jql or Server /rest/api/2/search).
@@ -280,7 +320,8 @@ func (j *JiraClient) ListIssues(ctx context.Context, filter ListFilter) (ListRes
 	if target == "" {
 		target = strings.TrimSpace(j.src.Target)
 	}
-	jql := buildJiraJQL(target, f)
+	where, order := jiraQuery(target, f)
+	jql := joinJQL(where, order)
 	fields := []string{"summary", "description", "status", "priority", "labels", "assignee", "reporter", "project", "created", "updated", "comment"}
 
 	if j.src.JiraServer {
@@ -327,20 +368,25 @@ func (j *JiraClient) ListIssues(ctx context.Context, filter ListFilter) (ListRes
 	}
 	_, err = doJSON(ctx, j.hc, ProviderJira, http.MethodPost, j.apiBase()+"/search/jql", hdrs, payload, &resp)
 	if err != nil {
-		// Retry with bounded project list if Cloud rejects an unbounded JQL (400), mirroring Orca.
+		// Cloud refuses a query with no bound, which asking for every open
+		// issue is: bound it by the projects the user sees.
 		var ae *APIError
 		if errors.As(err, &ae) && ae.StatusCode == http.StatusBadRequest && strings.Contains(strings.ToLower(ae.Message), "unbounded") {
-			if meta, mErr := j.ListMetadata(ctx, ""); mErr == nil && len(meta.Scopes) > 0 {
-				var keys []string
-				for _, sc := range meta.Scopes {
-					if sc.Key != "" {
-						keys = append(keys, fmt.Sprintf("%q", sc.Key))
-					}
+			projects, pErr := j.projects(ctx, hdrs)
+			if pErr != nil {
+				return ListResult{}, pErr
+			}
+			if len(projects) > 0 {
+				keys := make([]string, 0, len(projects))
+				for _, p := range projects {
+					keys = append(keys, jqlQuote(p.Key))
 				}
-				if len(keys) > 0 {
-					payload["jql"] = fmt.Sprintf("project in (%s) AND (%s)", strings.Join(keys, ", "), strings.TrimSuffix(jql, " ORDER BY updated DESC")) + " ORDER BY updated DESC"
-					_, err = doJSON(ctx, j.hc, ProviderJira, http.MethodPost, j.apiBase()+"/search/jql", hdrs, payload, &resp)
+				bound := "project in (" + strings.Join(keys, ", ") + ")"
+				if where != "" {
+					bound += " AND " + where
 				}
+				payload["jql"] = joinJQL(bound, order)
+				_, err = doJSON(ctx, j.hc, ProviderJira, http.MethodPost, j.apiBase()+"/search/jql", hdrs, payload, &resp)
 			}
 		}
 		if err != nil {
@@ -352,11 +398,124 @@ func (j *JiraClient) ListIssues(ctx context.Context, filter ListFilter) (ListRes
 		items = append(items, j.mapIssue(it))
 	}
 	hasMore := !resp.IsLast && resp.NextPageToken != ""
-	totalPages := f.Page
-	if hasMore {
-		totalPages = f.Page + 1
+	return ListResult{Items: items, Page: f.Page, HasMore: hasMore, NextCursor: resp.NextPageToken}, nil
+}
+
+// jiraAll reads every page of the list at endpoint, which is either the bare
+// array Server gives, or a page object whose records are under one of keys.
+func jiraAll[T any](ctx context.Context, j *JiraClient, hdrs map[string]string, endpoint string, q url.Values, keys ...string) ([]T, bool, error) {
+	const size = 100
+	startAt := 0
+	return allPages(func(int) ([]T, bool, error) {
+		v := url.Values{"startAt": {strconv.Itoa(startAt)}, "maxResults": {strconv.Itoa(size)}}
+		for k := range q {
+			v.Set(k, q.Get(k))
+		}
+		var body json.RawMessage
+		if _, err := doJSON(ctx, j.hc, ProviderJira, http.MethodGet, endpoint+"?"+v.Encode(), hdrs, nil, &body); err != nil {
+			return nil, false, err
+		}
+		var items []T
+		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
+			if err := json.Unmarshal(body, &items); err != nil {
+				return nil, false, err
+			}
+			// The users of a range who may not be assigned are left out of
+			// it, so only an empty page is the end.
+			startAt += size
+			return items, len(items) > 0, nil
+		}
+		var page map[string]json.RawMessage
+		if err := json.Unmarshal(body, &page); err != nil {
+			return nil, false, fmt.Errorf("Jira 返回的 JSON 无法解析：%w", err)
+		}
+		for _, k := range keys {
+			if raw, ok := page[k]; ok {
+				if err := json.Unmarshal(raw, &items); err != nil {
+					return nil, false, err
+				}
+				break
+			}
+		}
+		startAt += len(items)
+		var last bool
+		if raw, ok := page["isLast"]; ok && json.Unmarshal(raw, &last) == nil {
+			return items, !last, nil
+		}
+		var total int
+		if raw, ok := page["total"]; ok && json.Unmarshal(raw, &total) == nil {
+			return items, startAt < total, nil
+		}
+		return items, len(items) >= size, nil
+	})
+}
+
+// projects are the projects the user sees.
+func (j *JiraClient) projects(ctx context.Context, hdrs map[string]string) ([]TeamOrProject, error) {
+	if j.src.JiraServer { // the whole list in one answer
+		var all []TeamOrProject
+		_, err := doJSON(ctx, j.hc, ProviderJira, http.MethodGet, j.apiBase()+"/project", hdrs, nil, &all)
+		return all, err
 	}
-	return ListResult{Items: items, Page: f.Page, TotalPages: totalPages, HasMore: hasMore, NextCursor: resp.NextPageToken}, nil
+	all, _, err := jiraAll[TeamOrProject](ctx, j, hdrs, j.apiBase()+"/project/search", nil, "values")
+	return all, err
+}
+
+// assignable are the users an issue in scope (an issueKey or a project) can be
+// given to, those matching query when it is not "".
+func (j *JiraClient) assignable(ctx context.Context, hdrs map[string]string, scope, value, query string) ([]User, error) {
+	q := url.Values{scope: {value}}
+	if query != "" {
+		// Server filters by username; query is Cloud's.
+		if j.src.JiraServer {
+			q.Set("username", query)
+		} else {
+			q.Set("query", query)
+		}
+	}
+	raw, _, err := jiraAll[jiraUser](ctx, j, hdrs, j.apiBase()+"/user/assignable/search", q)
+	users := make([]User, 0, len(raw))
+	for _, u := range raw {
+		users = append(users, u.toUser(j.src.JiraServer))
+	}
+	return users, err
+}
+
+// resolveUser turns what the user typed (a name, an email or an account ID)
+// into the ID Jira assigns by.
+func (j *JiraClient) resolveUser(ctx context.Context, hdrs map[string]string, scope, value, q string) (string, error) {
+	users, err := j.assignable(ctx, hdrs, scope, value, "")
+	if err != nil {
+		return "", err
+	}
+	u, err := pickUser(users, q)
+	if err == nil {
+		return u.ID, nil
+	}
+	// Cloud hides most emails from the list yet still finds people by them.
+	found, sErr := j.assignable(ctx, hdrs, scope, value, strings.TrimPrefix(strings.TrimSpace(q), "@"))
+	if sErr == nil && len(found) == 1 && strings.Contains(q, "@") {
+		return found[0].ID, nil
+	}
+	return "", err
+}
+
+// issueTypes are the types an issue of project can be created as, without the
+// sub-task ones, which need a parent.
+func (j *JiraClient) issueTypes(ctx context.Context, hdrs map[string]string, project string) ([]IssueTypeOption, error) {
+	type rawType struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Subtask bool   `json:"subtask"`
+	}
+	raw, _, err := jiraAll[rawType](ctx, j, hdrs, fmt.Sprintf("%s/issue/createmeta/%s/issuetypes", j.apiBase(), url.PathEscape(project)), nil, "issueTypes", "values")
+	var out []IssueTypeOption
+	for _, t := range raw {
+		if !t.Subtask {
+			out = append(out, IssueTypeOption{ID: t.ID, Name: t.Name})
+		}
+	}
+	return out, err
 }
 
 // GetIssue loads a Jira issue with comments and available transitions.
@@ -375,24 +534,17 @@ func (j *JiraClient) GetIssue(ctx context.Context, _ string, key string) (*Issue
 		return nil, err
 	}
 	iss := j.mapIssue(raw)
-	if len(iss.Transitions) == 0 {
-		var trResp struct {
-			Transitions []jiraTransitionRaw `json:"transitions"`
-		}
-		if _, err := doJSON(ctx, j.hc, ProviderJira, http.MethodGet,
-			fmt.Sprintf("%s/issue/%s/transitions", j.apiBase(), url.PathEscape(key)), hdrs, nil, &trResp); err == nil {
-			for _, tr := range trResp.Transitions {
-				name := tr.To.Name
-				if name == "" {
-					name = tr.Name
-				}
-				iss.Transitions = append(iss.Transitions, StateOption{
-					ID:       tr.ID,
-					Name:     name,
-					Category: jiraStatusCategory(tr.To.StatusCategory.Key),
-				})
+	// An issue's answer holds its first comments only.
+	if n := len(iss.Comments); n < iss.CommentsCount || raw.Fields.Comment == nil {
+		rest, cut, err := jiraAll[jiraCommentRaw](ctx, j, hdrs, fmt.Sprintf("%s/issue/%s/comment", j.apiBase(), url.PathEscape(key)), nil, "comments")
+		if err == nil || len(rest) > n {
+			iss.Comments = nil
+			for _, c := range rest {
+				iss.Comments = append(iss.Comments, j.toComment(c))
 			}
 		}
+		iss.CommentsCount = max(iss.CommentsCount, len(iss.Comments))
+		iss.CommentsNote = commentsNote(len(iss.Comments), cut, err)
 	}
 	return &iss, nil
 }
@@ -414,13 +566,29 @@ func (j *JiraClient) CreateIssue(ctx context.Context, in CreateInput) (*Issue, e
 	if err != nil {
 		return nil, err
 	}
-	issueType := strings.TrimSpace(in.IssueType)
-	if issueType == "" {
-		issueType = "Task"
+	// The types a project has, and what they are called, are its own.
+	types, err := j.issueTypes(ctx, hdrs, proj)
+	if err != nil {
+		return nil, fmt.Errorf("读取项目 %s 的 Issue 类型失败：%w", proj, err)
+	}
+	if len(types) == 0 {
+		return nil, fmt.Errorf("项目 %s 没有可以新建的 Issue 类型", proj)
+	}
+	issueType := types[0]
+	if want := strings.TrimSpace(in.IssueType); want != "" {
+		at := slices.IndexFunc(types, func(t IssueTypeOption) bool { return t.ID == want || strings.EqualFold(t.Name, want) })
+		if at < 0 {
+			names := make([]string, 0, len(types))
+			for _, t := range types {
+				names = append(names, t.Name)
+			}
+			return nil, fmt.Errorf("项目 %s 没有「%s」类型，可用：%s", proj, want, strings.Join(names, "、"))
+		}
+		issueType = types[at]
 	}
 	fields := map[string]any{
 		"project":   map[string]any{"key": proj},
-		"issuetype": map[string]any{"name": issueType},
+		"issuetype": map[string]any{"id": issueType.ID},
 		"summary":   title,
 	}
 	if strings.TrimSpace(in.Body) != "" {
@@ -430,7 +598,14 @@ func (j *JiraClient) CreateIssue(ctx context.Context, in CreateInput) (*Issue, e
 		fields["labels"] = in.Labels
 	}
 	if len(in.Assignees) > 0 {
-		fields["assignee"] = j.userRef(in.Assignees[0])
+		if len(in.Assignees) > 1 {
+			return nil, errors.New("Jira 的 Issue 只能有一位负责人")
+		}
+		id, err := j.resolveUser(ctx, hdrs, "project", proj, in.Assignees[0])
+		if err != nil {
+			return nil, err
+		}
+		fields["assignee"] = j.userRef(id)
 	}
 	var created struct {
 		ID  string `json:"id"`
@@ -468,6 +643,24 @@ func (j *JiraClient) UpdateIssue(ctx context.Context, target, key string, in Upd
 	}
 	issueBase := fmt.Sprintf("%s/issue/%s", j.apiBase(), url.PathEscape(key))
 
+	// Who it goes to is found before anything is written, so that a wrong name
+	// changes nothing.
+	assign, assignee := false, ""
+	var want []string
+	switch {
+	case in.Assignees != nil:
+		assign, want = true, *in.Assignees
+	case len(in.AddAssignees) > 0:
+		assign, want = true, in.AddAssignees
+	case len(in.RemoveAssignees) > 0:
+		assign = true
+	}
+	if len(want) > 0 {
+		if assignee, err = j.resolveUser(ctx, hdrs, "issueKey", key, want[len(want)-1]); err != nil {
+			return nil, err
+		}
+	}
+
 	fields := map[string]any{}
 	if in.Title != nil {
 		fields["summary"] = *in.Title
@@ -504,16 +697,8 @@ func (j *JiraClient) UpdateIssue(ctx context.Context, target, key string, in Upd
 		}
 	}
 
-	if in.Assignees != nil || len(in.AddAssignees) > 0 || len(in.RemoveAssignees) > 0 {
-		nextID := ""
-		if in.Assignees != nil {
-			if len(*in.Assignees) > 0 {
-				nextID = (*in.Assignees)[0]
-			}
-		} else if len(in.AddAssignees) > 0 {
-			nextID = in.AddAssignees[0]
-		}
-		if _, err := doJSON(ctx, j.hc, ProviderJira, http.MethodPut, issueBase+"/assignee", hdrs, j.userRef(nextID), nil); err != nil {
+	if assign {
+		if _, err := doJSON(ctx, j.hc, ProviderJira, http.MethodPut, issueBase+"/assignee", hdrs, j.userRef(assignee), nil); err != nil {
 			return nil, err
 		}
 	}
@@ -556,59 +741,38 @@ func (j *JiraClient) AddComment(ctx context.Context, _ string, key, body string)
 	}, &created); err != nil {
 		return nil, err
 	}
-	return &Comment{
-		ID:        created.ID,
-		Author:    created.Author.toUser(j.src.JiraServer),
-		Body:      ADFToMarkdown(created.Body),
-		CreatedAt: parseTime(created.Created),
-		UpdatedAt: parseTime(created.Updated),
-	}, nil
+	c := j.toComment(created)
+	return &c, nil
 }
 
-// ListMetadata fetches Jira projects, assignable users, and issue types.
+// ListMetadata fetches the projects, and for one project its assignable users
+// and issue types, and the labels in use.
 func (j *JiraClient) ListMetadata(ctx context.Context, target string) (Metadata, error) {
 	hdrs, err := j.headers()
 	if err != nil {
 		return Metadata{}, err
 	}
 	var meta Metadata
-	var projects []struct {
-		ID   string `json:"id"`
-		Key  string `json:"key"`
-		Name string `json:"name"`
-	}
-	if _, err := doJSON(ctx, j.hc, ProviderJira, http.MethodGet, j.apiBase()+"/project", hdrs, nil, &projects); err == nil {
-		for _, p := range projects {
-			meta.Scopes = append(meta.Scopes, TeamOrProject{ID: p.ID, Key: p.Key, Name: p.Name})
-		}
+	if meta.Scopes, err = j.projects(ctx, hdrs); err != nil {
+		return Metadata{}, err
 	}
 	proj := strings.TrimSpace(target)
 	if proj == "" {
 		proj = strings.TrimSpace(j.src.Target)
 	}
+	var errL, errU error
 	if proj != "" {
-		var users []jiraUser
-		if _, err := doJSON(ctx, j.hc, ProviderJira, http.MethodGet,
-			j.apiBase()+"/user/assignable/search?project="+url.QueryEscape(proj)+"&maxResults=50", hdrs, nil, &users); err == nil {
-			for _, u := range users {
-				meta.Assignees = append(meta.Assignees, u.toUser(j.src.JiraServer))
-			}
+		meta.Assignees, errU = j.assignable(ctx, hdrs, "project", proj, "")
+		// Creating reads the types again and says what is wrong with them.
+		meta.IssueTypes, _ = j.issueTypes(ctx, hdrs, proj)
+	}
+	if !j.src.JiraServer { // Server has no list of labels
+		var names []string
+		names, _, errL = jiraAll[string](ctx, j, hdrs, j.apiBase()+"/label", url.Values{"maxResults": {"1000"}}, "values")
+		for _, n := range names {
+			meta.Labels = append(meta.Labels, Label{Name: n})
 		}
 	}
-	var types []struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Subtask bool   `json:"subtask"`
-	}
-	if _, err := doJSON(ctx, j.hc, ProviderJira, http.MethodGet, j.apiBase()+"/issuetype", hdrs, nil, &types); err == nil {
-		seen := map[string]bool{}
-		for _, t := range types {
-			if t.Subtask || seen[t.Name] {
-				continue
-			}
-			seen[t.Name] = true
-			meta.IssueTypes = append(meta.IssueTypes, IssueTypeOption{ID: t.ID, Name: t.Name})
-		}
-	}
+	meta.Note = metaNote(errL, errU)
 	return meta, nil
 }

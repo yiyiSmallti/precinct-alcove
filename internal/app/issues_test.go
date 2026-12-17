@@ -58,17 +58,17 @@ func TestAppIssuesEndToEnd(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web/issues":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/repos/acme/web/issues":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{"id": 1, "number": 11, "title": "首页闪烁", "state": "open", "body": "复现步骤"},
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web/issues/11":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/repos/acme/web/issues/11":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "number": 11, "title": "首页闪烁", "state": "open", "body": "复现步骤"})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web/issues/11/comments":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/repos/acme/web/issues/11/comments":
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
-		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/web/issues/11/comments":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/repos/acme/web/issues/11/comments":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 88, "body": "正在修", "user": map[string]any{"login": "me"}})
-		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/graphql":
 			var req struct {
 				Query     string         `json:"query"`
 				Variables map[string]any `json:"variables"`

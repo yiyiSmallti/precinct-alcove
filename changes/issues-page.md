@@ -1,3 +1,4 @@
-- 侧栏与命令面板新增「Issue」页面：支持接入 GitHub、GitLab、Linear、Jira 与自托管代码托管服务，可查看 Issue 列表、按状态/负责人/标签筛选、搜索、查看详情与评论、新建 Issue，以及直接修改状态、负责人与标签。
-- 「Issue」页面在 GitHub 来源下提供 GitHub Projects 表格与看板视图，支持按状态或迭代分列浏览并在线修改字段值。
-- 支持在 Issue 详情、列表行及 GitHub Projects 条目里一键从 Issue 开任务，自动匹配对应工作区并带入 Issue 上下文；各平台访问令牌保存在系统凭据存储中，GitHub 与 GitLab 也可直接复用本机 gh / glab CLI 登录状态。
+- 侧栏新增「Issue」页面：接入 GitHub、GitLab、Linear、Jira、Gitea，可以按状态、负责人、标签筛选和搜索，看详情和评论，新建 Issue，改状态、负责人和标签。
+- 「Issue」页面可以看 GitHub Projects 的表格和看板：在表格里改字段，在看板上拖动卡片换列；别人的项目粘贴网址就能打开。
+- 从 Issue 或项目条目点「开任务」，完整内容和评论会填进对应工作区的新任务，由你看过再发送；没有对应工作区时会先问你放在哪里。
+- 各平台的访问令牌保存在系统凭据存储里；GitHub 和 GitLab 也可以直接用本机 gh、glab 的登录。

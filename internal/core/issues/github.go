@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -18,25 +19,33 @@ type GitHubClient struct {
 	runner CLIRunner
 }
 
-func (g *GitHubClient) apiBase() string {
-	b := g.src.EffectiveBaseURL()
-	if b == "" {
+func (g *GitHubClient) apiBase() string { return githubAPIBase(g.src.EffectiveBaseURL()) }
+
+// githubAPIBase is the REST root of the GitHub at base, which people write as
+// the site's address as often as the API's: github.com and ghe.com tenants
+// answer at an api. host, a GitHub Enterprise Server under /api/v3.
+func githubAPIBase(base string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
 		return "https://api.github.com"
 	}
-	u, err := url.Parse(b)
-	if err == nil && (strings.EqualFold(u.Hostname(), "github.com") || strings.EqualFold(u.Hostname(), "www.github.com")) {
+	host := strings.ToLower(u.Host)
+	switch {
+	case host == "github.com" || host == "www.github.com" || host == "api.github.com":
 		return "https://api.github.com"
+	case strings.HasSuffix(host, ".ghe.com"):
+		return "https://api." + strings.TrimPrefix(host, "api.")
+	case strings.Trim(u.Path, "/") == "" || strings.Trim(u.Path, "/") == "api":
+		return u.Scheme + "://" + host + "/api/v3"
 	}
-	return strings.TrimRight(b, "/")
+	return base
 }
 
 func (g *GitHubClient) graphqlURL() string {
 	base := g.apiBase()
-	if strings.HasSuffix(base, "/graphql") {
-		return base
-	}
-	if strings.HasSuffix(base, "/api/v3") {
-		return strings.TrimSuffix(base, "/v3") + "/graphql"
+	if server, ok := strings.CutSuffix(base, "/v3"); ok {
+		return server + "/graphql"
 	}
 	return base + "/graphql"
 }
@@ -108,6 +117,17 @@ type ghComment struct {
 	User      ghUser `json:"user"`
 }
 
+func (c ghComment) toComment() Comment {
+	return Comment{
+		ID:        strconv.FormatInt(c.ID, 10),
+		Author:    c.User.toUser(),
+		Body:      c.Body,
+		URL:       c.HTMLURL,
+		CreatedAt: parseTime(c.CreatedAt),
+		UpdatedAt: parseTime(c.UpdatedAt),
+	}
+}
+
 func (g *GitHubClient) mapIssue(raw ghIssue, fallbackRepo string) Issue {
 	repo := fallbackRepo
 	if repo == "" && raw.RepositoryURL != "" {
@@ -164,6 +184,33 @@ func githubStateOptions() []StateOption {
 	}
 }
 
+// issueNumberQuery is the number a search for "#42" names.
+func issueNumberQuery(q string) (int, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(q), "#")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	return n, err == nil && n > 0
+}
+
+// oneIssue is the list a search for an issue's number gives: that issue, or
+// nothing when there is none.
+func oneIssue(iss *Issue, err error) (ListResult, error) {
+	res := ListResult{Page: 1, TotalPages: 1}
+	var ae *APIError
+	if errors.As(err, &ae) && (ae.StatusCode == http.StatusNotFound || ae.StatusCode == http.StatusGone) {
+		return res, nil
+	}
+	if err != nil {
+		return ListResult{}, err
+	}
+	if iss != nil {
+		res.Items = []Issue{*iss}
+	}
+	return res, nil
+}
+
 // ListIssues lists or searches GitHub issues.
 func (g *GitHubClient) ListIssues(ctx context.Context, filter ListFilter) (ListResult, error) {
 	f := filter.Normalized()
@@ -173,61 +220,129 @@ func (g *GitHubClient) ListIssues(ctx context.Context, filter ListFilter) (ListR
 	}
 	target := g.resolveTarget(f.Target)
 	owner, repo, hasRepo := splitOwnerRepo(target)
-
-	// Use GitHub Search API when a query is provided, when filtering by @me, or when no single repo is pinned.
+	if target != "" && !hasRepo {
+		return ListResult{}, fmt.Errorf("仓库要写成 owner/repo，现在是「%s」", target)
+	}
+	if n, ok := issueNumberQuery(f.Query); ok && hasRepo {
+		iss, isPR, err := g.readIssue(ctx, hdrs, owner, repo, n)
+		if isPR {
+			iss = nil
+		}
+		return oneIssue(iss, err)
+	}
 	if f.Query != "" || !hasRepo || f.Assignee == "@me" {
 		return g.searchIssues(ctx, hdrs, owner, repo, hasRepo, f)
 	}
+	return g.repoIssues(ctx, hdrs, owner, repo, f)
+}
 
+const (
+	ghRawPage = 100
+	// ghScanPages is how many raw pages one page of issues may read through.
+	ghScanPages = 10
+)
+
+// repoIssues is one page of a repository's issues. GitHub lists pull requests
+// among them, so a page is filled by reading on past those, and the cursor is
+// where to go on: "<raw page>:<position in it>". A repository with nothing but
+// pull requests for ghScanPages gives a page with no issues and more to come.
+func (g *GitHubClient) repoIssues(ctx context.Context, hdrs map[string]string, owner, repo string, f ListFilter) (ListResult, error) {
+	page, at, skip := 1, 0, 0
+	if f.Cursor != "" {
+		if _, err := fmt.Sscanf(f.Cursor, "%d:%d", &page, &at); err != nil || page < 1 || at < 0 {
+			return ListResult{}, fmt.Errorf("分页位置无效：%q", f.Cursor)
+		}
+	} else {
+		skip = (f.Page - 1) * f.PerPage
+	}
 	q := url.Values{}
 	q.Set("state", f.State)
 	q.Set("sort", "updated")
 	q.Set("direction", "desc")
-	q.Set("per_page", strconv.Itoa(f.PerPage))
-	q.Set("page", strconv.Itoa(f.Page))
+	q.Set("per_page", strconv.Itoa(ghRawPage))
 	if f.Label != "" {
 		q.Set("labels", f.Label)
 	}
 	if f.Assignee != "" {
 		q.Set("assignee", f.Assignee)
 	}
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues?%s", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), q.Encode())
-	var raw []ghIssue
-	respHdr, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, endpoint, hdrs, nil, &raw)
-	if err != nil {
-		return ListResult{}, err
-	}
-	items := make([]Issue, 0, len(raw))
-	for _, it := range raw {
-		if it.PullRequest != nil {
-			continue // GitHub REST /issues includes PRs; exclude them.
+	res := ListResult{Page: f.Page}
+	for scanned := 0; ; scanned++ {
+		if scanned == ghScanPages {
+			res.HasMore, res.NextCursor = true, fmt.Sprintf("%d:0", page)
+			return res, nil
 		}
-		items = append(items, g.mapIssue(it, owner+"/"+repo))
+		q.Set("page", strconv.Itoa(page))
+		var raw []ghIssue
+		endpoint := fmt.Sprintf("%s/repos/%s/%s/issues?%s", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), q.Encode())
+		hdr, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, endpoint, hdrs, nil, &raw)
+		if err != nil {
+			return ListResult{}, err
+		}
+		for i := at; i < len(raw); i++ {
+			if raw[i].PullRequest != nil {
+				continue
+			}
+			if skip > 0 {
+				skip--
+				continue
+			}
+			if len(res.Items) == f.PerPage {
+				res.HasMore, res.NextCursor = true, fmt.Sprintf("%d:%d", page, i)
+				return res, nil
+			}
+			res.Items = append(res.Items, g.mapIssue(raw[i], owner+"/"+repo))
+		}
+		if !ghMore(hdr, len(raw)) {
+			return res, nil
+		}
+		page, at = page+1, 0
 	}
-	totalPages, hasMore := parseGitHubLinkPagination(respHdr.Get("Link"), f.Page, len(raw) >= f.PerPage)
-	return ListResult{Items: items, Page: f.Page, TotalPages: totalPages, HasMore: hasMore}, nil
 }
+
+// ghMore reports whether a page of ghRawPage has another after it: what the
+// Link header says, or a full page when there is none.
+func ghMore(hdr http.Header, n int) bool {
+	if link := hdr.Get("Link"); link != "" {
+		return strings.Contains(link, `rel="next"`)
+	}
+	return n >= ghRawPage
+}
+
+// ghAll reads every page of the list at endpoint.
+func ghAll[T any](ctx context.Context, g *GitHubClient, hdrs map[string]string, endpoint string) ([]T, bool, error) {
+	return allPages(func(page int) ([]T, bool, error) {
+		var raw []T
+		hdr, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, fmt.Sprintf("%s?per_page=%d&page=%d", endpoint, ghRawPage, page), hdrs, nil, &raw)
+		return raw, err == nil && ghMore(hdr, len(raw)), err
+	})
+}
+
+// ghScoped is a search that already says whose issues it means.
+var ghScoped = regexp.MustCompile(`(?i)(^|\s)(repo|org|user|involves|author|assignee|mentions|commenter|team|project):`)
+
+// ghSearchMax is as many results as GitHub's search pages through.
+const ghSearchMax = 1000
 
 func (g *GitHubClient) searchIssues(ctx context.Context, hdrs map[string]string, owner, repo string, hasRepo bool, f ListFilter) (ListResult, error) {
 	parts := []string{"is:issue"}
 	if hasRepo {
 		parts = append(parts, fmt.Sprintf("repo:%s/%s", owner, repo))
 	}
-	switch f.State {
-	case "open", "closed":
+	if f.State != "all" {
 		parts = append(parts, "is:"+f.State)
 	}
-	if f.Assignee == "@me" {
-		parts = append(parts, "assignee:@me")
-	} else if f.Assignee != "" {
+	if f.Assignee != "" {
 		parts = append(parts, "assignee:"+f.Assignee)
 	}
 	if f.Label != "" {
-		parts = append(parts, fmt.Sprintf("label:%q", f.Label))
+		parts = append(parts, `label:"`+strings.ReplaceAll(f.Label, `"`, `\"`)+`"`)
 	}
 	if f.Query != "" {
 		parts = append(parts, f.Query)
-	} else if !hasRepo && f.Assignee == "" {
+	}
+	if !hasRepo && f.Assignee == "" && !ghScoped.MatchString(f.Query) {
+		// Without this a search runs over everyone's public repositories.
 		parts = append(parts, "involves:@me")
 	}
 	q := url.Values{}
@@ -241,8 +356,7 @@ func (g *GitHubClient) searchIssues(ctx context.Context, hdrs map[string]string,
 		TotalCount int       `json:"total_count"`
 		Items      []ghIssue `json:"items"`
 	}
-	respHdr, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, endpoint, hdrs, nil, &resp)
-	if err != nil {
+	if _, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, endpoint, hdrs, nil, &resp); err != nil {
 		return ListResult{}, err
 	}
 	fallback := ""
@@ -251,56 +365,27 @@ func (g *GitHubClient) searchIssues(ctx context.Context, hdrs map[string]string,
 	}
 	items := make([]Issue, 0, len(resp.Items))
 	for _, it := range resp.Items {
-		if it.PullRequest != nil {
-			continue
+		if it.PullRequest == nil {
+			items = append(items, g.mapIssue(it, fallback))
 		}
-		items = append(items, g.mapIssue(it, fallback))
 	}
-	totalPages := 1
-	if resp.TotalCount > 0 {
-		totalPages = (resp.TotalCount + f.PerPage - 1) / f.PerPage
-	}
-	lp, hasMore := parseGitHubLinkPagination(respHdr.Get("Link"), f.Page, f.Page < totalPages)
-	if lp > totalPages {
-		totalPages = lp
-	}
-	return ListResult{Items: items, Page: f.Page, TotalPages: totalPages, HasMore: hasMore}, nil
+	totalPages := max(1, (min(resp.TotalCount, ghSearchMax)+f.PerPage-1)/f.PerPage)
+	return ListResult{Items: items, Page: f.Page, TotalPages: totalPages, HasMore: f.Page < totalPages}, nil
 }
 
-func parseGitHubLinkPagination(link string, curPage int, fallbackHasMore bool) (totalPages int, hasMore bool) {
-	totalPages = curPage
-	hasMore = fallbackHasMore
-	if strings.TrimSpace(link) == "" {
-		if hasMore {
-			totalPages = curPage + 1
-		}
-		return totalPages, hasMore
+// readIssue reads one issue without its comments, and whether the number is a
+// pull request's.
+func (g *GitHubClient) readIssue(ctx context.Context, hdrs map[string]string, owner, repo string, num int) (*Issue, bool, error) {
+	var raw ghIssue
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), num)
+	if _, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, endpoint, hdrs, nil, &raw); err != nil {
+		return nil, false, err
 	}
-	hasMore = false
-	for _, seg := range strings.Split(link, ",") {
-		seg = strings.TrimSpace(seg)
-		if strings.Contains(seg, `rel="next"`) {
-			hasMore = true
-			if totalPages < curPage+1 {
-				totalPages = curPage + 1
-			}
-		}
-		if strings.Contains(seg, `rel="last"`) {
-			if start := strings.IndexByte(seg, '<'); start >= 0 {
-				if end := strings.IndexByte(seg[start+1:], '>'); end > 0 {
-					if u, err := url.Parse(seg[start+1 : start+1+end]); err == nil {
-						if p, err := strconv.Atoi(u.Query().Get("page")); err == nil && p > totalPages {
-							totalPages = p
-						}
-					}
-				}
-			}
-		}
-	}
-	return totalPages, hasMore
+	iss := g.mapIssue(raw, owner+"/"+repo)
+	return &iss, raw.PullRequest != nil, nil
 }
 
-// GetIssue fetches issue details and its comments.
+// GetIssue fetches issue details and all of its comments.
 func (g *GitHubClient) GetIssue(ctx context.Context, target, key string) (*Issue, error) {
 	owner, repo, ok := splitOwnerRepo(g.resolveTarget(target))
 	if !ok {
@@ -314,29 +399,18 @@ func (g *GitHubClient) GetIssue(ctx context.Context, target, key string) (*Issue
 	if err != nil {
 		return nil, err
 	}
-	base := fmt.Sprintf("%s/repos/%s/%s/issues/%d", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), num)
-	var raw ghIssue
-	if _, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, base, hdrs, nil, &raw); err != nil {
+	iss, _, err := g.readIssue(ctx, hdrs, owner, repo, num)
+	if err != nil {
 		return nil, err
 	}
-	iss := g.mapIssue(raw, owner+"/"+repo)
-
-	var rawComments []ghComment
-	if _, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, base+"/comments?per_page=100", hdrs, nil, &rawComments); err == nil {
-		iss.Comments = make([]Comment, 0, len(rawComments))
-		for _, c := range rawComments {
-			iss.Comments = append(iss.Comments, Comment{
-				ID:        strconv.FormatInt(c.ID, 10),
-				Author:    c.User.toUser(),
-				Body:      c.Body,
-				URL:       c.HTMLURL,
-				CreatedAt: parseTime(c.CreatedAt),
-				UpdatedAt: parseTime(c.UpdatedAt),
-			})
-		}
-		iss.CommentsCount = len(iss.Comments)
+	raw, cut, err := ghAll[ghComment](ctx, g, hdrs, fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo), num))
+	iss.Comments = make([]Comment, 0, len(raw))
+	for _, c := range raw {
+		iss.Comments = append(iss.Comments, c.toComment())
 	}
-	return &iss, nil
+	iss.CommentsCount = max(iss.CommentsCount, len(iss.Comments))
+	iss.CommentsNote = commentsNote(len(raw), cut, err)
+	return iss, nil
 }
 
 // CreateIssue creates a new GitHub issue.
@@ -457,14 +531,8 @@ func (g *GitHubClient) AddComment(ctx context.Context, target, key, body string)
 	if _, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodPost, endpoint, hdrs, map[string]string{"body": body}, &created); err != nil {
 		return nil, err
 	}
-	return &Comment{
-		ID:        strconv.FormatInt(created.ID, 10),
-		Author:    created.User.toUser(),
-		Body:      created.Body,
-		URL:       created.HTMLURL,
-		CreatedAt: parseTime(created.CreatedAt),
-		UpdatedAt: parseTime(created.UpdatedAt),
-	}, nil
+	c := created.toComment()
+	return &c, nil
 }
 
 // ListMetadata fetches repository labels, assignable users, and states.
@@ -478,19 +546,27 @@ func (g *GitHubClient) ListMetadata(ctx context.Context, target string) (Metadat
 	if err != nil {
 		return meta, err
 	}
-	var rawLabels []ghLabel
-	labelsURL := fmt.Sprintf("%s/repos/%s/%s/labels?per_page=100", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo))
-	if _, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, labelsURL, hdrs, nil, &rawLabels); err == nil {
-		for _, l := range rawLabels {
-			meta.Labels = append(meta.Labels, Label{ID: strconv.FormatInt(l.ID, 10), Name: l.Name, Color: l.Color})
-		}
+	base := fmt.Sprintf("%s/repos/%s/%s", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo))
+	labels, _, errL := ghAll[ghLabel](ctx, g, hdrs, base+"/labels")
+	for _, l := range labels {
+		meta.Labels = append(meta.Labels, Label{ID: strconv.FormatInt(l.ID, 10), Name: l.Name, Color: l.Color})
 	}
-	var rawUsers []ghUser
-	assigneesURL := fmt.Sprintf("%s/repos/%s/%s/assignees?per_page=100", g.apiBase(), url.PathEscape(owner), url.PathEscape(repo))
-	if _, err := doJSON(ctx, g.hc, ProviderGitHub, http.MethodGet, assigneesURL, hdrs, nil, &rawUsers); err == nil {
-		for _, u := range rawUsers {
-			meta.Assignees = append(meta.Assignees, u.toUser())
-		}
+	users, _, errU := ghAll[ghUser](ctx, g, hdrs, base+"/assignees")
+	for _, u := range users {
+		meta.Assignees = append(meta.Assignees, u.toUser())
 	}
+	meta.Note = metaNote(errL, errU)
 	return meta, nil
+}
+
+// metaNote is what Metadata says when a part of it could not be read.
+func metaNote(labels, users error) string {
+	var parts []string
+	if labels != nil {
+		parts = append(parts, "标签没读出来："+labels.Error())
+	}
+	if users != nil {
+		parts = append(parts, "可指派的人没读出来："+users.Error())
+	}
+	return strings.Join(parts, "；")
 }

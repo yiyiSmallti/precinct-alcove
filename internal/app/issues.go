@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -126,7 +125,7 @@ func (a *App) ProbeIssueCLI(ctx context.Context, provider issues.Provider, host 
 		bin = userGLab(ctx)
 	}
 	opts := a.issueClientOpts()
-	return issues.ProbeCLI(ctx, provider, bin, nil, host, opts.CLIRunner)
+	return issues.ProbeCLI(ctx, provider, bin, host, opts.CLIRunner)
 }
 
 func (a *App) issueClient(ctx context.Context, sourceID string) (issues.Client, issues.SourceConfig, error) {
@@ -137,14 +136,11 @@ func (a *App) issueClient(ctx context.Context, sourceID string) (issues.Client, 
 	if !ok {
 		return nil, issues.SourceConfig{}, fmt.Errorf("未找到 Issue 来源：%s", sourceID)
 	}
-	tok, err := a.issueStore().Token(src.ID)
-	if err != nil {
-		return nil, issues.SourceConfig{}, fmt.Errorf("读取令牌失败：%w", err)
-	}
-	creds := issues.Credentials{
-		Token:  tok,
-		Email:  src.Email,
-		UseCLI: src.EffectiveAuthMode() == issues.AuthCLI,
+	creds := issues.Credentials{Email: src.Email, UseCLI: src.EffectiveAuthMode() == issues.AuthCLI}
+	if !creds.UseCLI {
+		if creds.Token, err = a.issueStore().Token(src.ID); err != nil {
+			return nil, issues.SourceConfig{}, fmt.Errorf("读取令牌失败：%w", err)
+		}
 	}
 	if creds.UseCLI {
 		switch src.Provider {
@@ -154,10 +150,10 @@ func (a *App) issueClient(ctx context.Context, sourceID string) (issues.Client, 
 			creds.CLIPath = userGLab(ctx)
 		}
 	}
-	if src.Provider == issues.ProviderGitea && tok == "" {
-		// Provide a matching workspace dir for git credential fallback if available.
+	if src.Provider == issues.ProviderGitea && creds.Token == "" {
+		// git's credential for that host, as a checkout from it has it.
 		for _, d := range a.DetectWorkspaceIssueTargets(ctx) {
-			if strings.EqualFold(d.Target, src.Target) || strings.EqualFold(d.BaseURL, src.EffectiveBaseURL()) {
+			if d.SameHost(src) {
 				creds.WorkDir = d.Dir
 				break
 			}
@@ -188,22 +184,47 @@ func (a *App) GetIssue(ctx context.Context, sourceID, target, key string) (*issu
 	return c.GetIssue(ctx, target, key)
 }
 
-// CreateIssue creates a new issue in sourceID.
+// CreateIssue creates a new issue in sourceID. An issue comes back together
+// with an error when it was created but not with everything asked for; creating
+// it again would then make a second one.
 func (a *App) CreateIssue(ctx context.Context, sourceID string, in issues.CreateInput) (*issues.Issue, error) {
 	c, _, err := a.issueClient(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
-	return c.CreateIssue(ctx, in)
+	created, err := c.CreateIssue(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	if lost := issues.Missing(*created, in.Assignees, in.Labels); lost != "" {
+		return created, errors.New(lost)
+	}
+	return created, nil
 }
 
-// UpdateIssue edits state, assignees, labels, title, or body on an issue.
+// UpdateIssue edits state, assignees, labels, title, or body on an issue. As
+// with CreateIssue, the issue comes back with an error when a part of the
+// change did not take.
 func (a *App) UpdateIssue(ctx context.Context, sourceID, target, key string, in issues.UpdateInput) (*issues.Issue, error) {
 	c, _, err := a.issueClient(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
-	return c.UpdateIssue(ctx, target, key, in)
+	updated, err := c.UpdateIssue(ctx, target, key, in)
+	if err != nil {
+		return nil, err
+	}
+	people, labels := in.AddAssignees, in.AddLabels
+	if in.Assignees != nil {
+		people = *in.Assignees
+	}
+	if in.Labels != nil {
+		labels = *in.Labels
+	}
+	if lost := issues.Missing(*updated, people, labels); lost != "" {
+		return updated, errors.New(lost)
+	}
+	return updated, nil
 }
 
 // AddIssueComment adds a comment to an issue.
@@ -224,8 +245,7 @@ func (a *App) IssueMetadata(ctx context.Context, sourceID, target string) (issue
 	return c.ListMetadata(ctx, target)
 }
 
-// ListGitHubProjects discovers GitHub Projects v2 for a GitHub source.
-func (a *App) ListGitHubProjects(ctx context.Context, sourceID, owner, repo string) ([]issues.ProjectSummary, error) {
+func (a *App) gitHubProjects(ctx context.Context, sourceID string) (issues.GitHubProjectsClient, error) {
 	c, _, err := a.issueClient(ctx, sourceID)
 	if err != nil {
 		return nil, err
@@ -233,32 +253,43 @@ func (a *App) ListGitHubProjects(ctx context.Context, sourceID, owner, repo stri
 	pc, ok := c.(issues.GitHubProjectsClient)
 	if !ok {
 		return nil, errors.New("当前来源不支持 GitHub Projects")
+	}
+	return pc, nil
+}
+
+// ListGitHubProjects discovers GitHub Projects v2 for a GitHub source. What was
+// found comes back even with an error, which says which part could not be read.
+func (a *App) ListGitHubProjects(ctx context.Context, sourceID, owner, repo string) ([]issues.ProjectSummary, error) {
+	pc, err := a.gitHubProjects(ctx, sourceID)
+	if err != nil {
+		return nil, err
 	}
 	return pc.ListProjects(ctx, owner, repo)
 }
 
+// ResolveGitHubProject finds the project ref names: its address or owner/number.
+func (a *App) ResolveGitHubProject(ctx context.Context, sourceID, ref string) (issues.ProjectSummary, int, error) {
+	pc, err := a.gitHubProjects(ctx, sourceID)
+	if err != nil {
+		return issues.ProjectSummary{}, 0, err
+	}
+	return pc.ResolveProject(ctx, ref)
+}
+
 // GetGitHubProjectTable loads a GitHub Project v2's views, fields, and items.
 func (a *App) GetGitHubProjectTable(ctx context.Context, sourceID, projectID string, viewNumber int) (*issues.ProjectTable, error) {
-	c, _, err := a.issueClient(ctx, sourceID)
+	pc, err := a.gitHubProjects(ctx, sourceID)
 	if err != nil {
 		return nil, err
-	}
-	pc, ok := c.(issues.GitHubProjectsClient)
-	if !ok {
-		return nil, errors.New("当前来源不支持 GitHub Projects")
 	}
 	return pc.GetProjectTable(ctx, projectID, viewNumber)
 }
 
 // UpdateGitHubProjectField updates or clears a field value on a GitHub Project v2 item.
 func (a *App) UpdateGitHubProjectField(ctx context.Context, sourceID, projectID, itemID, fieldID string, value *issues.ProjectFieldMutation) error {
-	c, _, err := a.issueClient(ctx, sourceID)
+	pc, err := a.gitHubProjects(ctx, sourceID)
 	if err != nil {
 		return err
-	}
-	pc, ok := c.(issues.GitHubProjectsClient)
-	if !ok {
-		return errors.New("当前来源不支持 GitHub Projects")
 	}
 	return pc.UpdateProjectItemField(ctx, projectID, itemID, fieldID, value)
 }

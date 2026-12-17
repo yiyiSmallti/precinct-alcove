@@ -54,7 +54,7 @@ var Providers = []ProviderInfo{
 		SupportsProjects: true,
 		TargetLabel:      "仓库",
 		TargetHint:       "owner/repo（留空可搜索全账号 Issue）",
-		SearchHint:       "搜索标题、编号或 GitHub 语法…",
+		SearchHint:       "搜索标题、#编号或 GitHub 语法…",
 	},
 	{
 		ID:             ProviderGitLab,
@@ -90,7 +90,7 @@ var Providers = []ProviderInfo{
 		DefaultBaseURL: "https://gitea.com",
 		TargetLabel:    "仓库",
 		TargetHint:     "owner/repo（留空搜索跨仓库 Issue）",
-		SearchHint:     "搜索标题或关键词…",
+		SearchHint:     "搜索关键词或 #编号…",
 	},
 }
 
@@ -166,7 +166,6 @@ type Credentials struct {
 	Email   string
 	UseCLI  bool
 	CLIPath string
-	CLIEnv  []string
 	WorkDir string // optional git repo dir for git credential fallback
 }
 
@@ -245,12 +244,12 @@ type IssueTypeOption struct {
 
 // Metadata holds filter and editor options for a source/target.
 type Metadata struct {
-	States      []StateOption     `json:"states,omitempty"`
-	Assignees   []User            `json:"assignees,omitempty"`
-	Labels      []Label           `json:"labels,omitempty"`
-	Scopes      []TeamOrProject   `json:"scopes,omitempty"`
-	IssueTypes  []IssueTypeOption `json:"issueTypes,omitempty"`
-	CurrentUser *User             `json:"currentUser,omitempty"`
+	Note       string            `json:"note,omitempty"` // what could not be read; "" when all was
+	States     []StateOption     `json:"states,omitempty"`
+	Assignees  []User            `json:"assignees,omitempty"`
+	Labels     []Label           `json:"labels,omitempty"`
+	Scopes     []TeamOrProject   `json:"scopes,omitempty"`
+	IssueTypes []IssueTypeOption `json:"issueTypes,omitempty"`
 }
 
 // Issue is the unified model across all five issue trackers.
@@ -276,6 +275,7 @@ type Issue struct {
 	CreatedAt     time.Time     `json:"createdAt"`
 	UpdatedAt     time.Time     `json:"updatedAt"`
 	Comments      []Comment     `json:"comments,omitempty"`
+	CommentsNote  string        `json:"commentsNote,omitempty"` // why Comments is not all of them; "" when it is
 	Transitions   []StateOption `json:"transitions,omitempty"`
 }
 
@@ -288,6 +288,20 @@ func (i Issue) IsClosed() bool {
 	return low == "closed" || low == "done" || low == "canceled" || low == "cancelled" || low == "completed"
 }
 
+// StateLabel is the state as the window shows it. GitHub, GitLab and Gitea
+// have two, which are said in Chinese; Linear's and Jira's carry the names the
+// team gave them.
+func (i Issue) StateLabel() string {
+	switch i.Provider {
+	case ProviderGitHub, ProviderGitLab, ProviderGitea:
+		if i.IsClosed() {
+			return "已关闭"
+		}
+		return "进行中"
+	}
+	return i.State
+}
+
 // ListFilter configures listing and searching issues.
 type ListFilter struct {
 	Target   string // optional override for SourceConfig.Target
@@ -297,7 +311,7 @@ type ListFilter struct {
 	Query    string // search text or JQL
 	Page     int    // 1-based page number
 	PerPage  int    // items per page (default 25)
-	Cursor   string // cursor for GraphQL pagination (Linear)
+	Cursor   string // ListResult.NextCursor of the page before
 }
 
 // Normalized returns a copy of f with sane defaults.
@@ -325,7 +339,7 @@ func (f ListFilter) Normalized() ListFilter {
 type ListResult struct {
 	Items      []Issue `json:"items"`
 	Page       int     `json:"page"`
-	TotalPages int     `json:"totalPages"`
+	TotalPages int     `json:"totalPages"` // 0 when the service does not say
 	HasMore    bool    `json:"hasMore"`
 	NextCursor string  `json:"nextCursor,omitempty"`
 }
@@ -369,6 +383,7 @@ type Client interface {
 // GitHubProjectsClient is an optional capability implemented by the GitHub client.
 type GitHubProjectsClient interface {
 	ListProjects(ctx context.Context, owner, repo string) ([]ProjectSummary, error)
+	ResolveProject(ctx context.Context, ref string) (project ProjectSummary, viewNumber int, err error)
 	GetProjectTable(ctx context.Context, projectID string, viewNumber int) (*ProjectTable, error)
 	UpdateProjectItemField(ctx context.Context, projectID, itemID, fieldID string, value *ProjectFieldMutation) error
 }
@@ -402,6 +417,13 @@ type ProjectView struct {
 	Filter        string            `json:"filter,omitempty"`
 	GroupByField  string            `json:"groupByField,omitempty"` // field ID
 	VisibleFields []string          `json:"visibleFields,omitempty"`
+	SortBy        []ProjectSort     `json:"sortBy,omitempty"`
+}
+
+// ProjectSort is one field a view sorts its items by.
+type ProjectSort struct {
+	FieldID string `json:"fieldId"`
+	Desc    bool   `json:"desc,omitempty"`
 }
 
 // ProjectFieldOption is one option of a ProjectV2SingleSelectField.
@@ -494,6 +516,7 @@ type ProjectTable struct {
 	SelectedView ProjectView    `json:"selectedView"`
 	Fields       []ProjectField `json:"fields"`
 	Items        []ProjectItem  `json:"items"`
+	TotalItems   int            `json:"totalItems"` // how many the view holds; Items may stop short of it
 }
 
 // ProjectBoardColumn groups project items by a single-select or iteration column.

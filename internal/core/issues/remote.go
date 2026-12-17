@@ -21,9 +21,14 @@ func ParseGitRemote(raw string) (provider Provider, host, baseURL, target string
 		if err != nil || u.Host == "" {
 			return "", "", "", "", false
 		}
-		scheme, h, path = u.Scheme, u.Host, u.Path
-		if scheme == "ssh" || scheme == "git" {
-			scheme = "https"
+		scheme, h, path = strings.ToLower(u.Scheme), u.Host, u.Path
+		switch scheme {
+		case "http", "https":
+		case "ssh", "git", "git+ssh", "ssh+git":
+			// The port is ssh's, not the web's.
+			scheme, h = "https", u.Hostname()
+		default:
+			return "", "", "", "", false
 		}
 	} else if colon := strings.IndexByte(raw, ':'); colon > 0 && !strings.Contains(raw[:colon], "/") {
 		// git@github.com:owner/repo.git
@@ -41,10 +46,13 @@ func ParseGitRemote(raw string) (provider Provider, host, baseURL, target string
 		return "", "", "", "", false
 	}
 
-	lowHost := strings.ToLower(h)
+	h = strings.ToLower(h)
+	lowHost := h
 	switch {
-	case lowHost == "github.com" || strings.HasSuffix(lowHost, ".github.com"):
-		return ProviderGitHub, h, "https://api.github.com", parts[len(parts)-2] + "/" + parts[len(parts)-1], true
+	case lowHost == "github.com" || lowHost == "ssh.github.com" || lowHost == "www.github.com":
+		return ProviderGitHub, "github.com", "https://api.github.com", parts[len(parts)-2] + "/" + parts[len(parts)-1], true
+	case strings.HasSuffix(lowHost, ".ghe.com"):
+		return ProviderGitHub, h, "https://api." + h, parts[len(parts)-2] + "/" + parts[len(parts)-1], true
 	case strings.Contains(lowHost, "gitlab"):
 		return ProviderGitLab, h, scheme + "://" + h, path, true
 	case strings.Contains(lowHost, "gitea") || strings.Contains(lowHost, "forgejo") || strings.Contains(lowHost, "codeberg"):
@@ -68,4 +76,37 @@ func DetectGitRemote(ctx context.Context, dir string) (provider Provider, host, 
 		return "", "", "", "", false
 	}
 	return ParseGitRemote(string(out))
+}
+
+// SameHost reports whether the checkout's remote is on the host src reads.
+func (d DetectedRepo) SameHost(src SourceConfig) bool {
+	a, b := hostFromURL(d.BaseURL, d.Host), hostFromURL(src.EffectiveBaseURL(), "")
+	// A remote over ssh does not say which port the web is on.
+	return a != "" && (a == b || hostOnly(a) == hostOnly(b) && (hostOnly(a) == a || hostOnly(b) == b))
+}
+
+func hostOnly(h string) string {
+	if u, err := url.Parse("//" + h); err == nil {
+		return u.Hostname()
+	}
+	return h
+}
+
+// MatchWorkspaces are the workspaces, among repos, that are checkouts of repo
+// on the very service src reads: the same owner and name on another host is
+// another repository.
+func MatchWorkspaces(repos []DetectedRepo, src SourceConfig, repo string) []string {
+	repo = strings.Trim(strings.TrimSpace(repo), "/")
+	var out []string
+	switch src.Provider {
+	case ProviderGitHub, ProviderGitLab, ProviderGitea:
+	default:
+		return nil
+	}
+	for _, d := range repos {
+		if repo != "" && strings.EqualFold(d.Target, repo) && d.SameHost(src) {
+			out = append(out, d.WorkspaceID)
+		}
+	}
+	return out
 }

@@ -120,52 +120,51 @@ func TestGitHubIssuesAndProjectsClient(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/issues":
-			w.Header().Set("Link", `<http://example/issues?page=2>; rel="next", <http://example/issues?page=3>; rel="last"`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/repos/acme/app/issues":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{"id": 1, "node_id": "I_1", "number": 42, "title": "修复登录超时", "body": "复现步骤", "state": "open", "html_url": "https://github.com/acme/app/issues/42", "comments": 1, "user": map[string]any{"login": "alice"}, "assignees": []map[string]any{{"login": "bob"}}, "labels": []map[string]any{{"id": 7, "name": "bug", "color": "d73a4a"}}},
 				{"id": 2, "number": 43, "title": "PR should be excluded", "state": "open", "pull_request": map[string]any{"url": "x"}},
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/search/issues":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/search/issues":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"total_count": 1,
 				"items": []map[string]any{
 					{"id": 1, "number": 42, "title": "修复登录超时", "state": "open", "repository_url": "https://api.github.com/repos/acme/app"},
 				},
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/issues/42":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/repos/acme/app/issues/42":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": 1, "node_id": "I_1", "number": 42, "title": "修复登录超时", "body": "详细描述", "state": "open",
 				"assignees": []map[string]any{{"login": "bob"}}, "labels": []map[string]any{{"name": "bug"}},
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/issues/42/comments":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/repos/acme/app/issues/42/comments":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{"id": 100, "body": "已在排查", "user": map[string]any{"login": "bob"}, "created_at": "2026-01-02T03:04:05Z"},
 			})
-		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/issues":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/repos/acme/app/issues":
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": 9, "number": 99, "title": in["title"], "body": in["body"], "state": "open",
 			})
-		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/app/issues/42":
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v3/repos/acme/app/issues/42":
 			_ = json.NewDecoder(r.Body).Decode(&gotPatch)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": 1, "number": 42, "title": "修复登录超时", "state": gotPatch["state"],
 				"assignees": []map[string]any{{"login": "bob"}, {"login": "carol"}},
 				"labels":    []map[string]any{{"name": "bug"}, {"name": "p1"}},
 			})
-		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/issues/42/comments":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/repos/acme/app/issues/42/comments":
 			var in map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": 101, "body": in["body"], "user": map[string]any{"login": "alice"},
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/labels":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/repos/acme/app/labels":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 7, "name": "bug", "color": "d73a4a"}})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/assignees":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/repos/acme/app/assignees":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 2, "login": "bob"}})
-		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/graphql":
 			var body struct {
 				Query     string         `json:"query"`
 				Variables map[string]any `json:"variables"`
@@ -257,7 +256,7 @@ func TestGitHubIssuesAndProjectsClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListIssues: %v", err)
 	}
-	if len(list.Items) != 1 || list.Items[0].Number != 42 || list.TotalPages != 3 || !list.HasMore {
+	if len(list.Items) != 1 || list.Items[0].Number != 42 || list.HasMore {
 		t.Fatalf("unexpected list result: %+v", list)
 	}
 
@@ -324,7 +323,7 @@ func TestGitHubIssuesAndProjectsClient(t *testing.T) {
 func TestGitLabClient(t *testing.T) {
 	var gotPut map[string]any
 	srv := newFakeServer(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("PRIVATE-TOKEN") != "glpat-xyz" {
+		if r.Header.Get("Authorization") != "Bearer glpat-xyz" {
 			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
@@ -425,21 +424,11 @@ func TestLinearClient(t *testing.T) {
 		}
 		switch {
 		case strings.Contains(req.Query, "issues("):
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"issues": map[string]any{"nodes": []any{issueJSON}, "pageInfo": map[string]any{"hasNextPage": false}}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"page": map[string]any{"nodes": []any{issueJSON}, "pageInfo": map[string]any{"hasNextPage": false}}}})
 		case strings.Contains(req.Query, "searchIssues"):
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"searchIssues": map[string]any{"nodes": []any{issueJSON}}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"page": map[string]any{"nodes": []any{issueJSON}}}})
 		case strings.Contains(req.Query, "issue(id:"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"issue": issueJSON}})
-		case strings.Contains(req.Query, "teams("):
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
-				"viewer": map[string]any{"id": "u-1", "displayName": "chen"},
-				"teams": map[string]any{"nodes": []map[string]any{{
-					"id": "tm-1", "key": "ENG", "name": "Engineering",
-					"states":  map[string]any{"nodes": []map[string]any{{"id": "st-1", "name": "In Progress", "type": "started"}, {"id": "st-2", "name": "Done", "type": "completed"}}},
-					"labels":  map[string]any{"nodes": []map[string]any{{"id": "lb-1", "name": "UI"}}},
-					"members": map[string]any{"nodes": []map[string]any{{"id": "u-1", "displayName": "chen"}}},
-				}}},
-			}})
 		case strings.Contains(req.Query, "issueCreate"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"issueCreate": map[string]any{"success": true, "issue": issueJSON}}})
 		case strings.Contains(req.Query, "issueUpdate"):
@@ -562,7 +551,7 @@ func TestJiraCloudAndADF(t *testing.T) {
 }
 
 func TestGiteaClient(t *testing.T) {
-	var gotLabelsPut []int64
+	var added []int64
 	srv := newFakeServer(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "token gt_tok" {
 			http.Error(w, `{"message":"unauthorized"}`, http.StatusUnauthorized)
@@ -585,12 +574,12 @@ func TestGiteaClient(t *testing.T) {
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 21, "name": "ops"}, {"id": 22, "name": "bug"}})
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/repos/org/core/issues/3":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 10, "number": 3, "title": "清理过期缓存", "state": "closed"})
-		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/repos/org/core/issues/3/labels":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/core/issues/3/labels":
 			var body struct {
 				Labels []int64 `json:"labels"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			gotLabelsPut = body.Labels
+			added = body.Labels
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/org/core/issues/3/comments":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 10, "body": "完成", "user": map[string]any{"login": "wang"}})
@@ -613,8 +602,8 @@ func TestGiteaClient(t *testing.T) {
 	if _, err := client.UpdateIssue(ctx, "", "3", UpdateInput{State: &closed, AddLabels: []string{"bug"}}); err != nil {
 		t.Fatalf("UpdateIssue: %v", err)
 	}
-	if len(gotLabelsPut) != 2 {
-		t.Fatalf("expected 2 label IDs, got %v", gotLabelsPut)
+	if len(added) != 1 || added[0] != 22 {
+		t.Fatalf("labels added = %v, want the ID of bug", added)
 	}
 	if cm, err := client.AddComment(ctx, "", "3", "完成"); err != nil || cm.Body != "完成" {
 		t.Fatalf("AddComment: %+v, %v", cm, err)

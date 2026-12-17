@@ -34,9 +34,9 @@ func (g *GitLabClient) headers(ctx context.Context) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{
-		"PRIVATE-TOKEN": tok,
-	}, nil
+	// Personal, project and OAuth tokens (what glab's sign-in holds) all go
+	// as Bearer; PRIVATE-TOKEN takes only the first two.
+	return map[string]string{"Authorization": "Bearer " + tok}, nil
 }
 
 func (g *GitLabClient) resolveTarget(override string) string {
@@ -100,6 +100,41 @@ func gitlabStateOptions() []StateOption {
 		{ID: "opened", Name: "进行中", Category: "open"},
 		{ID: "closed", Name: "已关闭", Category: "closed"},
 	}
+}
+
+func (n glNote) toComment(issueURL string) Comment {
+	c := Comment{
+		ID:        strconv.FormatInt(n.ID, 10),
+		Author:    n.Author.toUser(),
+		Body:      n.Body,
+		CreatedAt: parseTime(n.CreatedAt),
+		UpdatedAt: parseTime(n.UpdatedAt),
+	}
+	if issueURL != "" {
+		c.URL = fmt.Sprintf("%s#note_%d", issueURL, n.ID)
+	}
+	return c
+}
+
+// glAll reads every page of the list at endpoint, which has no query of its own
+// besides q's.
+func glAll[T any](ctx context.Context, g *GitLabClient, hdrs map[string]string, endpoint string, q url.Values) ([]T, bool, error) {
+	const size = 100
+	return allPages(func(page int) ([]T, bool, error) {
+		v := url.Values{"per_page": {strconv.Itoa(size)}, "page": {strconv.Itoa(page)}}
+		for k := range q {
+			v.Set(k, q.Get(k))
+		}
+		var raw []T
+		hdr, err := doJSON(ctx, g.hc, ProviderGitLab, http.MethodGet, endpoint+"?"+v.Encode(), hdrs, nil, &raw)
+		if err != nil {
+			return nil, false, err
+		}
+		if _, told := hdr["X-Next-Page"]; told {
+			return raw, strings.TrimSpace(hdr.Get("X-Next-Page")) != "", nil
+		}
+		return raw, len(raw) >= size, nil
+	})
 }
 
 func (g *GitLabClient) mapIssue(raw glIssue, fallbackRepo string) Issue {
@@ -203,15 +238,13 @@ func (g *GitLabClient) ListIssues(ctx context.Context, filter ListFilter) (ListR
 	for _, it := range raw {
 		items = append(items, g.mapIssue(it, target))
 	}
-	totalPages := f.Page
-	hasMore := len(raw) >= f.PerPage
-	if tp, err := strconv.Atoi(strings.TrimSpace(respHdr.Get("X-Total-Pages"))); err == nil && tp >= 1 {
-		totalPages = tp
-		hasMore = f.Page < totalPages
-	} else if hasMore {
-		totalPages = f.Page + 1
+	res := ListResult{Items: items, Page: f.Page, HasMore: len(raw) >= f.PerPage}
+	// Over ten thousand results GitLab leaves the totals out.
+	if tp, err := strconv.Atoi(strings.TrimSpace(respHdr.Get("X-Total-Pages"))); err == nil {
+		res.TotalPages = max(tp, 1)
+		res.HasMore = f.Page < tp
 	}
-	return ListResult{Items: items, Page: f.Page, TotalPages: totalPages, HasMore: hasMore}, nil
+	return res, nil
 }
 
 // GetIssue fetches one GitLab issue and its comments (excluding system notes).
@@ -234,70 +267,60 @@ func (g *GitLabClient) GetIssue(ctx context.Context, target, key string) (*Issue
 		return nil, err
 	}
 	iss := g.mapIssue(raw, proj)
-	var notes []glNote
-	if _, err := doJSON(ctx, g.hc, ProviderGitLab, http.MethodGet, base+"/notes?sort=asc&per_page=100", hdrs, nil, &notes); err == nil {
-		iss.Comments = make([]Comment, 0, len(notes))
-		for _, n := range notes {
-			if n.System {
-				continue
-			}
-			noteURL := ""
-			if iss.URL != "" {
-				noteURL = fmt.Sprintf("%s#note_%d", iss.URL, n.ID)
-			}
-			iss.Comments = append(iss.Comments, Comment{
-				ID:        strconv.FormatInt(n.ID, 10),
-				Author:    n.Author.toUser(),
-				Body:      n.Body,
-				URL:       noteURL,
-				CreatedAt: parseTime(n.CreatedAt),
-				UpdatedAt: parseTime(n.UpdatedAt),
-			})
+	notes, cut, err := glAll[glNote](ctx, g, hdrs, base+"/notes", url.Values{"sort": {"asc"}, "order_by": {"created_at"}})
+	iss.Comments = make([]Comment, 0, len(notes))
+	for _, n := range notes {
+		if !n.System {
+			iss.Comments = append(iss.Comments, n.toComment(iss.URL))
 		}
-		iss.CommentsCount = len(iss.Comments)
 	}
+	iss.CommentsCount = max(iss.CommentsCount, len(iss.Comments))
+	iss.CommentsNote = commentsNote(len(iss.Comments), cut, err)
 	return &iss, nil
 }
 
-func (g *GitLabClient) resolveAssigneeIDs(ctx context.Context, hdrs map[string]string, proj string, handles []string) []int64 {
-	if len(handles) == 0 {
-		return []int64{}
+// members reads everyone in the project.
+func (g *GitLabClient) members(ctx context.Context, hdrs map[string]string, proj string) ([]User, error) {
+	raw, _, err := glAll[glUser](ctx, g, hdrs, fmt.Sprintf("%s/projects/%s/members/all", g.apiBase(), url.PathEscape(proj)), nil)
+	users := make([]User, 0, len(raw))
+	for _, m := range raw {
+		users = append(users, m.toUser())
 	}
-	// Resolve numeric IDs directly; look up usernames via project members.
-	var members []glUser
-	membersLoaded := false
+	return users, err
+}
+
+// assigneeIDs turns usernames into the IDs GitLab assigns by. One it cannot
+// find is an error: leaving it out would quietly assign fewer people. known
+// are users whose IDs are at hand, the issue's present assignees.
+func (g *GitLabClient) assigneeIDs(ctx context.Context, hdrs map[string]string, proj string, handles []string, known []User) ([]int64, error) {
 	ids := make([]int64, 0, len(handles))
+	var members []User
+	read := false
 	for _, h := range handles {
-		h = strings.TrimSpace(strings.TrimPrefix(h, "@"))
+		h = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(h), "@"))
 		if h == "" {
 			continue
 		}
-		if id, err := strconv.ParseInt(h, 10, 64); err == nil {
-			ids = append(ids, id)
-			continue
-		}
-		if !membersLoaded {
-			membersLoaded = true
-			endpoint := fmt.Sprintf("%s/projects/%s/members/all?per_page=100", g.apiBase(), url.PathEscape(proj))
-			_, _ = doJSON(ctx, g.hc, ProviderGitLab, http.MethodGet, endpoint, hdrs, nil, &members)
-		}
-		matched := false
-		for _, m := range members {
-			if strings.EqualFold(m.Username, h) || strings.EqualFold(m.Name, h) {
-				ids = append(ids, m.ID)
-				matched = true
-				break
+		u, err := pickUser(known, h)
+		if err != nil {
+			if !read {
+				var mErr error
+				if members, mErr = g.members(ctx, hdrs, proj); mErr != nil {
+					return nil, mErr
+				}
+				read = true
+			}
+			if u, err = pickUser(members, h); err != nil {
+				return nil, err
 			}
 		}
-		if !matched {
-			// Fallback to global user search by username.
-			var users []glUser
-			if _, err := doJSON(ctx, g.hc, ProviderGitLab, http.MethodGet, g.apiBase()+"/users?username="+url.QueryEscape(h), hdrs, nil, &users); err == nil && len(users) > 0 {
-				ids = append(ids, users[0].ID)
-			}
+		id, err := strconv.ParseInt(u.ID, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("用户「%s」没有可用的 ID", h)
 		}
+		ids = append(ids, id)
 	}
-	return ids
+	return ids, nil
 }
 
 // CreateIssue creates a GitLab issue.
@@ -322,9 +345,11 @@ func (g *GitLabClient) CreateIssue(ctx context.Context, in CreateInput) (*Issue,
 		payload["labels"] = strings.Join(in.Labels, ",")
 	}
 	if len(in.Assignees) > 0 {
-		if ids := g.resolveAssigneeIDs(ctx, hdrs, proj, in.Assignees); len(ids) > 0 {
-			payload["assignee_ids"] = ids
+		ids, err := g.assigneeIDs(ctx, hdrs, proj, in.Assignees, nil)
+		if err != nil {
+			return nil, err
 		}
+		payload["assignee_ids"] = ids
 	}
 	endpoint := fmt.Sprintf("%s/projects/%s/issues", g.apiBase(), url.PathEscape(proj))
 	var created glIssue
@@ -378,6 +403,7 @@ func (g *GitLabClient) UpdateIssue(ctx context.Context, target, key string, in U
 	}
 	if in.Assignees != nil || len(in.AddAssignees) > 0 || len(in.RemoveAssignees) > 0 {
 		var curHandles []string
+		var known []User
 		if in.Assignees == nil {
 			var cur glIssue
 			if _, err := doJSON(ctx, g.hc, ProviderGitLab, http.MethodGet, endpoint, hdrs, nil, &cur); err != nil {
@@ -385,10 +411,15 @@ func (g *GitLabClient) UpdateIssue(ctx context.Context, target, key string, in U
 			}
 			for _, a := range cur.Assignees {
 				curHandles = append(curHandles, a.Username)
+				known = append(known, a.toUser())
 			}
 		}
 		next := applyStringListDelta(curHandles, in.Assignees, in.AddAssignees, in.RemoveAssignees)
-		payload["assignee_ids"] = g.resolveAssigneeIDs(ctx, hdrs, proj, next)
+		ids, err := g.assigneeIDs(ctx, hdrs, proj, next, known)
+		if err != nil {
+			return nil, err
+		}
+		payload["assignee_ids"] = ids
 	}
 	var updated glIssue
 	if _, err := doJSON(ctx, g.hc, ProviderGitLab, http.MethodPut, endpoint, hdrs, payload, &updated); err != nil {
@@ -421,13 +452,8 @@ func (g *GitLabClient) AddComment(ctx context.Context, target, key, body string)
 	if _, err := doJSON(ctx, g.hc, ProviderGitLab, http.MethodPost, endpoint, hdrs, map[string]string{"body": body}, &created); err != nil {
 		return nil, err
 	}
-	return &Comment{
-		ID:        strconv.FormatInt(created.ID, 10),
-		Author:    created.Author.toUser(),
-		Body:      created.Body,
-		CreatedAt: parseTime(created.CreatedAt),
-		UpdatedAt: parseTime(created.UpdatedAt),
-	}, nil
+	c := created.toComment("")
+	return &c, nil
 }
 
 // ListMetadata fetches GitLab project labels and members.
@@ -441,19 +467,12 @@ func (g *GitLabClient) ListMetadata(ctx context.Context, target string) (Metadat
 	if err != nil {
 		return meta, err
 	}
-	var labels []glLabel
-	if _, err := doJSON(ctx, g.hc, ProviderGitLab, http.MethodGet,
-		fmt.Sprintf("%s/projects/%s/labels?per_page=100", g.apiBase(), url.PathEscape(proj)), hdrs, nil, &labels); err == nil {
-		for _, l := range labels {
-			meta.Labels = append(meta.Labels, Label{ID: strconv.FormatInt(l.ID, 10), Name: l.Name, Color: strings.TrimPrefix(l.Color, "#")})
-		}
+	labels, _, errL := glAll[glLabel](ctx, g, hdrs, fmt.Sprintf("%s/projects/%s/labels", g.apiBase(), url.PathEscape(proj)), nil)
+	for _, l := range labels {
+		meta.Labels = append(meta.Labels, Label{ID: strconv.FormatInt(l.ID, 10), Name: l.Name, Color: strings.TrimPrefix(l.Color, "#")})
 	}
-	var members []glUser
-	if _, err := doJSON(ctx, g.hc, ProviderGitLab, http.MethodGet,
-		fmt.Sprintf("%s/projects/%s/members/all?per_page=100", g.apiBase(), url.PathEscape(proj)), hdrs, nil, &members); err == nil {
-		for _, m := range members {
-			meta.Assignees = append(meta.Assignees, m.toUser())
-		}
-	}
+	users, errU := g.members(ctx, hdrs, proj)
+	meta.Assignees = users
+	meta.Note = metaNote(errL, errU)
 	return meta, nil
 }

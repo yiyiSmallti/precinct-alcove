@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -90,21 +93,9 @@ type linearIssueNode struct {
 			} `json:"nodes"`
 		} `json:"states"`
 	} `json:"team"`
-	Creator *struct {
-		ID          string `json:"id"`
-		DisplayName string `json:"displayName"`
-		Name        string `json:"name"`
-		Email       string `json:"email"`
-		AvatarURL   string `json:"avatarUrl"`
-	} `json:"creator"`
-	Assignee *struct {
-		ID          string `json:"id"`
-		DisplayName string `json:"displayName"`
-		Name        string `json:"name"`
-		Email       string `json:"email"`
-		AvatarURL   string `json:"avatarUrl"`
-	} `json:"assignee"`
-	Labels *struct {
+	Creator  *linearUser `json:"creator"`
+	Assignee *linearUser `json:"assignee"`
+	Labels   *struct {
 		Nodes []struct {
 			ID    string `json:"id"`
 			Name  string `json:"name"`
@@ -112,25 +103,51 @@ type linearIssueNode struct {
 		} `json:"nodes"`
 	} `json:"labels"`
 	Comments *struct {
-		Nodes []struct {
-			ID        string `json:"id"`
-			Body      string `json:"body"`
-			URL       string `json:"url"`
-			CreatedAt string `json:"createdAt"`
-			UpdatedAt string `json:"updatedAt"`
-			User      *struct {
-				ID          string `json:"id"`
-				DisplayName string `json:"displayName"`
-				Name        string `json:"name"`
-				AvatarURL   string `json:"avatarUrl"`
-			} `json:"user"`
-		} `json:"nodes"`
+		Nodes    []linearComment `json:"nodes"`
+		PageInfo linearPage      `json:"pageInfo"`
 	} `json:"comments"`
+}
+
+type linearPage struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
+}
+
+type linearUser struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	AvatarURL   string `json:"avatarUrl"`
+}
+
+func (u *linearUser) toUser() User {
+	if u == nil {
+		return User{}
+	}
+	name := u.DisplayName
+	if name == "" {
+		name = u.Name
+	}
+	return User{ID: u.ID, Login: u.DisplayName, Name: name, Email: u.Email, Avatar: u.AvatarURL}
+}
+
+type linearComment struct {
+	ID        string      `json:"id"`
+	Body      string      `json:"body"`
+	URL       string      `json:"url"`
+	CreatedAt string      `json:"createdAt"`
+	UpdatedAt string      `json:"updatedAt"`
+	User      *linearUser `json:"user"`
+}
+
+func (c linearComment) toComment() Comment {
+	return Comment{ID: c.ID, Author: c.User.toUser(), Body: c.Body, URL: c.URL, CreatedAt: parseTime(c.CreatedAt), UpdatedAt: parseTime(c.UpdatedAt)}
 }
 
 func linearStateCategory(stType string) string {
 	switch strings.ToLower(strings.TrimSpace(stType)) {
-	case "completed", "canceled", "cancelled":
+	case "completed", "canceled", "cancelled", "duplicate":
 		return "closed"
 	case "started":
 		return "in_progress"
@@ -187,19 +204,9 @@ func (l *LinearClient) mapIssue(n linearIssueNode) Issue {
 			}
 		}
 	}
-	if n.Creator != nil {
-		name := n.Creator.DisplayName
-		if name == "" {
-			name = n.Creator.Name
-		}
-		iss.Author = User{ID: n.Creator.ID, Login: n.Creator.DisplayName, Name: name, Email: n.Creator.Email, Avatar: n.Creator.AvatarURL}
-	}
+	iss.Author = n.Creator.toUser()
 	if n.Assignee != nil {
-		name := n.Assignee.DisplayName
-		if name == "" {
-			name = n.Assignee.Name
-		}
-		iss.Assignees = []User{{ID: n.Assignee.ID, Login: n.Assignee.DisplayName, Name: name, Email: n.Assignee.Email, Avatar: n.Assignee.AvatarURL}}
+		iss.Assignees = []User{n.Assignee.toUser()}
 	}
 	if n.Labels != nil {
 		for _, lb := range n.Labels.Nodes {
@@ -208,22 +215,7 @@ func (l *LinearClient) mapIssue(n linearIssueNode) Issue {
 	}
 	if n.Comments != nil {
 		for _, c := range n.Comments.Nodes {
-			var u User
-			if c.User != nil {
-				name := c.User.DisplayName
-				if name == "" {
-					name = c.User.Name
-				}
-				u = User{ID: c.User.ID, Login: c.User.DisplayName, Name: name, Avatar: c.User.AvatarURL}
-			}
-			iss.Comments = append(iss.Comments, Comment{
-				ID:        c.ID,
-				Author:    u,
-				Body:      c.Body,
-				URL:       c.URL,
-				CreatedAt: parseTime(c.CreatedAt),
-				UpdatedAt: parseTime(c.UpdatedAt),
-			})
+			iss.Comments = append(iss.Comments, c.toComment())
 		}
 		iss.CommentsCount = len(iss.Comments)
 	}
@@ -244,8 +236,41 @@ const linearIssueFields = `
   team { id key name }
   creator { id displayName name email avatarUrl }
   assignee { id displayName name email avatarUrl }
-  labels(first: 25) { nodes { id name color } }
+  labels(first: 50) { nodes { id name color } }
 `
+
+var linearUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+var linearClosed = []string{"completed", "canceled", "duplicate"}
+
+// linearFilter is the page's filters as Linear's IssueFilter, which its list
+// and its search both take.
+func linearFilter(target string, f ListFilter) map[string]any {
+	out := map[string]any{}
+	if linearUUID.MatchString(target) {
+		out["team"] = map[string]any{"id": map[string]any{"eq": target}}
+	} else if target != "" {
+		out["team"] = map[string]any{"key": map[string]any{"eqIgnoreCase": target}}
+	}
+	switch f.State {
+	case "open":
+		out["state"] = map[string]any{"type": map[string]any{"nin": linearClosed}}
+	case "closed":
+		out["state"] = map[string]any{"type": map[string]any{"in": linearClosed}}
+	}
+	switch {
+	case f.Assignee == "@me":
+		out["assignee"] = map[string]any{"isMe": map[string]any{"eq": true}}
+	case linearUUID.MatchString(f.Assignee):
+		out["assignee"] = map[string]any{"id": map[string]any{"eq": f.Assignee}}
+	case f.Assignee != "":
+		out["assignee"] = map[string]any{"displayName": map[string]any{"eqIgnoreCase": f.Assignee}}
+	}
+	if f.Label != "" {
+		out["labels"] = map[string]any{"some": map[string]any{"name": map[string]any{"eqIgnoreCase": f.Label}}}
+	}
+	return out
+}
 
 // ListIssues lists or searches Linear issues.
 func (l *LinearClient) ListIssues(ctx context.Context, filter ListFilter) (ListResult, error) {
@@ -254,103 +279,76 @@ func (l *LinearClient) ListIssues(ctx context.Context, filter ListFilter) (ListR
 	if target == "" {
 		target = strings.TrimSpace(l.src.Target)
 	}
-
-	if f.Query != "" {
-		const searchQ = `
-query($term: String!, $first: Int) {
-  searchIssues(term: $term, first: $first) {
-    nodes {` + linearIssueFields + `}
-  }
-}`
-		var data struct {
-			SearchIssues struct {
-				Nodes []linearIssueNode `json:"nodes"`
-			} `json:"searchIssues"`
-		}
-		if err := l.doGraphQL(ctx, searchQ, map[string]any{"term": f.Query, "first": f.PerPage}, &data); err != nil {
-			return ListResult{}, err
-		}
-		var items []Issue
-		for _, n := range data.SearchIssues.Nodes {
-			iss := l.mapIssue(n)
-			if target != "" && !strings.EqualFold(iss.Repo, target) && !strings.EqualFold(iss.TeamID, target) {
-				continue
-			}
-			if f.State == "open" && iss.IsClosed() {
-				continue
-			}
-			if f.State == "closed" && !iss.IsClosed() {
-				continue
-			}
-			items = append(items, iss)
-		}
-		return ListResult{Items: items, Page: 1, TotalPages: 1}, nil
+	vars := map[string]any{"first": f.PerPage, "filter": linearFilter(target, f)}
+	if f.Cursor != "" {
+		vars["after"] = f.Cursor
 	}
-
-	issueFilter := map[string]any{}
-	if target != "" {
-		if len(target) > 10 && strings.Contains(target, "-") {
-			issueFilter["team"] = map[string]any{"id": map[string]any{"eq": target}}
-		} else {
-			issueFilter["team"] = map[string]any{"key": map[string]any{"eqIgnoreCase": target}}
-		}
-	}
-	switch f.State {
-	case "open":
-		issueFilter["state"] = map[string]any{"type": map[string]any{"nin": []string{"completed", "canceled"}}}
-	case "closed":
-		issueFilter["state"] = map[string]any{"type": map[string]any{"in": []string{"completed", "canceled"}}}
-	}
-	if f.Assignee == "@me" {
-		issueFilter["assignee"] = map[string]any{"isMe": map[string]any{"eq": true}}
-	} else if f.Assignee != "" {
-		issueFilter["assignee"] = map[string]any{"displayName": map[string]any{"containsIgnoreCase": f.Assignee}}
-	}
-	if f.Label != "" {
-		issueFilter["labels"] = map[string]any{"name": map[string]any{"eqIgnoreCase": f.Label}}
-	}
-
-	const listQ = `
+	query := `
 query($first: Int, $after: String, $filter: IssueFilter) {
-  issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) {
+  page: issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) {
     nodes {` + linearIssueFields + `}
     pageInfo { hasNextPage endCursor }
   }
 }`
-	vars := map[string]any{"first": f.PerPage}
-	if f.Cursor != "" {
-		vars["after"] = f.Cursor
-	}
-	if len(issueFilter) > 0 {
-		vars["filter"] = issueFilter
+	if f.Query != "" {
+		vars["term"] = f.Query
+		query = `
+query($term: String!, $first: Int, $after: String, $filter: IssueFilter) {
+  page: searchIssues(term: $term, first: $first, after: $after, filter: $filter) {
+    nodes {` + linearIssueFields + `}
+    pageInfo { hasNextPage endCursor }
+  }
+}`
 	}
 	var data struct {
-		Issues struct {
+		Page struct {
 			Nodes    []linearIssueNode `json:"nodes"`
-			PageInfo struct {
-				HasNextPage bool   `json:"hasNextPage"`
-				EndCursor   string `json:"endCursor"`
-			} `json:"pageInfo"`
-		} `json:"issues"`
+			PageInfo linearPage        `json:"pageInfo"`
+		} `json:"page"`
 	}
-	if err := l.doGraphQL(ctx, listQ, vars, &data); err != nil {
+	if err := l.doGraphQL(ctx, query, vars, &data); err != nil {
 		return ListResult{}, err
 	}
-	items := make([]Issue, 0, len(data.Issues.Nodes))
-	for _, n := range data.Issues.Nodes {
+	items := make([]Issue, 0, len(data.Page.Nodes))
+	for _, n := range data.Page.Nodes {
 		items = append(items, l.mapIssue(n))
 	}
-	totalPages := f.Page
-	if data.Issues.PageInfo.HasNextPage {
-		totalPages = f.Page + 1
-	}
-	return ListResult{
-		Items:      items,
-		Page:       f.Page,
-		TotalPages: totalPages,
-		HasMore:    data.Issues.PageInfo.HasNextPage,
-		NextCursor: data.Issues.PageInfo.EndCursor,
-	}, nil
+	return ListResult{Items: items, Page: f.Page, HasMore: data.Page.PageInfo.HasNextPage, NextCursor: data.Page.PageInfo.EndCursor}, nil
+}
+
+// linearAll reads every page of the connection query asks for as "page", on the
+// root or, with under set, inside the object of that name.
+func linearAll[T any](ctx context.Context, l *LinearClient, query, under string, vars map[string]any) ([]T, bool, error) {
+	after := ""
+	return allPages(func(int) ([]T, bool, error) {
+		v := maps.Clone(vars)
+		if v == nil {
+			v = map[string]any{}
+		}
+		if after != "" {
+			v["after"] = after
+		}
+		var data map[string]json.RawMessage
+		if err := l.doGraphQL(ctx, query, v, &data); err != nil {
+			return nil, false, err
+		}
+		if under != "" {
+			raw := data[under]
+			data = nil
+			if err := json.Unmarshal(raw, &data); err != nil || data == nil {
+				return nil, false, errors.New("Linear 没有返回要读的内容，可能没有权限")
+			}
+		}
+		var page struct {
+			Nodes    []T        `json:"nodes"`
+			PageInfo linearPage `json:"pageInfo"`
+		}
+		if err := json.Unmarshal(data["page"], &page); err != nil {
+			return nil, false, fmt.Errorf("解析 Linear GraphQL 响应失败：%w", err)
+		}
+		after = page.PageInfo.EndCursor
+		return page.Nodes, page.PageInfo.HasNextPage && after != "", nil
+	})
 }
 
 // GetIssue loads one Linear issue by UUID or identifier (e.g. ENG-42), including comments and team workflow states.
@@ -367,17 +365,11 @@ query($id: String!) {
       id
       key
       name
-      states { nodes { id name type color } }
+      states(first: 100) { nodes { id name type color } }
     }
     comments(first: 50) {
-      nodes {
-        id
-        body
-        url
-        createdAt
-        updatedAt
-        user { id displayName name avatarUrl }
-      }
+      nodes { id body url createdAt updatedAt user { id displayName name avatarUrl } }
+      pageInfo { hasNextPage endCursor }
     }
   }
 }`
@@ -391,30 +383,138 @@ query($id: String!) {
 		return nil, fmt.Errorf("未找到 Linear Issue %s", key)
 	}
 	iss := l.mapIssue(*data.Issue)
+	if cs := data.Issue.Comments; cs != nil && cs.PageInfo.HasNextPage {
+		const moreQ = `
+query($id: String!, $after: String) {
+  issue(id: $id) {
+    page: comments(first: 100, after: $after) {
+      nodes { id body url createdAt updatedAt user { id displayName name avatarUrl } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+		all, cut, err := linearAll[linearComment](ctx, l, moreQ, "issue", map[string]any{"id": iss.ID})
+		if len(all) > len(iss.Comments) {
+			iss.Comments = nil
+			for _, c := range all {
+				iss.Comments = append(iss.Comments, c.toComment())
+			}
+		}
+		iss.CommentsCount = len(iss.Comments)
+		iss.CommentsNote = commentsNote(len(iss.Comments), cut, err)
+	}
+	slices.SortStableFunc(iss.Comments, func(a, b Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return &iss, nil
 }
 
-func (l *LinearClient) resolveTeamID(ctx context.Context, target string) (string, Metadata, error) {
-	meta, err := l.ListMetadata(ctx, target)
+// teams are the teams the user is in or can see.
+func (l *LinearClient) teams(ctx context.Context) ([]TeamOrProject, error) {
+	all, _, err := linearAll[TeamOrProject](ctx, l, `
+query($after: String) {
+  page: teams(first: 100, after: $after) { nodes { id key name } pageInfo { hasNextPage endCursor } }
+}`, "", nil)
+	return all, err
+}
+
+// team finds the team target names, the source's own when it is "". Without
+// either it is the only team there is; among several it has to be said.
+func (l *LinearClient) team(ctx context.Context, target string) (TeamOrProject, error) {
+	teams, err := l.teams(ctx)
 	if err != nil {
-		return "", Metadata{}, err
+		return TeamOrProject{}, err
 	}
-	target = strings.TrimSpace(target)
-	if target == "" {
+	if target = strings.TrimSpace(target); target == "" {
 		target = strings.TrimSpace(l.src.Target)
 	}
-	for _, sc := range meta.Scopes {
-		if strings.EqualFold(sc.ID, target) || strings.EqualFold(sc.Key, target) || strings.EqualFold(sc.Name, target) {
-			return sc.ID, meta, nil
-		}
-	}
-	if target == "" && len(meta.Scopes) > 0 {
-		return meta.Scopes[0].ID, meta, nil
+	if t, ok := pickTeam(teams, target); ok {
+		return t, nil
 	}
 	if target != "" {
-		return target, meta, nil
+		return TeamOrProject{}, fmt.Errorf("找不到 Linear 团队「%s」", target)
 	}
-	return "", meta, errors.New("未找到可用的 Linear 团队，请先在目标中填写团队 Key")
+	if len(teams) == 1 {
+		return teams[0], nil
+	}
+	return TeamOrProject{}, errors.New("请先选一个 Linear 团队")
+}
+
+func pickTeam(teams []TeamOrProject, want string) (TeamOrProject, bool) {
+	for _, t := range teams {
+		if want != "" && (t.ID == want || strings.EqualFold(t.Key, want) || strings.EqualFold(t.Name, want)) {
+			return t, true
+		}
+	}
+	return TeamOrProject{}, false
+}
+
+const (
+	linearMemberNodes = `nodes { id displayName name email avatarUrl } pageInfo { hasNextPage endCursor }`
+	linearLabelNodes  = `nodes { id name color isGroup } pageInfo { hasNextPage endCursor }`
+)
+
+// members are the people of a team, or of the whole workspace for "".
+func (l *LinearClient) members(ctx context.Context, teamID string) ([]User, error) {
+	query, under, vars := `query($after: String) { page: users(first: 100, after: $after) { `+linearMemberNodes+` } }`, "", map[string]any(nil)
+	if teamID != "" {
+		query = `query($id: String!, $after: String) { team(id: $id) { page: members(first: 100, after: $after) { ` + linearMemberNodes + ` } } }`
+		under, vars = "team", map[string]any{"id": teamID}
+	}
+	raw, _, err := linearAll[linearUser](ctx, l, query, under, vars)
+	users := make([]User, 0, len(raw))
+	for _, u := range raw {
+		users = append(users, u.toUser())
+	}
+	return users, err
+}
+
+// labels are the labels an issue of a team can carry: the team's own and the
+// workspace's. A group of labels is not one that can be put on an issue.
+func (l *LinearClient) labels(ctx context.Context, teamID string) ([]Label, error) {
+	filter := map[string]any{}
+	if teamID != "" {
+		filter["or"] = []any{
+			map[string]any{"team": map[string]any{"id": map[string]any{"eq": teamID}}},
+			map[string]any{"team": map[string]any{"null": true}},
+		}
+	}
+	type node struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Color   string `json:"color"`
+		IsGroup bool   `json:"isGroup"`
+	}
+	raw, _, err := linearAll[node](ctx, l, `query($after: String, $filter: IssueLabelFilter) { page: issueLabels(first: 100, after: $after, filter: $filter) { `+linearLabelNodes+` } }`, "", map[string]any{"filter": filter})
+	out := make([]Label, 0, len(raw))
+	for _, n := range raw {
+		if !n.IsGroup {
+			out = append(out, Label{ID: n.ID, Name: n.Name, Color: strings.TrimPrefix(n.Color, "#")})
+		}
+	}
+	return out, err
+}
+
+// memberID finds the one member of a team q names.
+func (l *LinearClient) memberID(ctx context.Context, teamID, q string) (string, error) {
+	users, err := l.members(ctx, teamID)
+	if err != nil {
+		return "", err
+	}
+	u, err := pickUser(users, q)
+	return u.ID, err
+}
+
+// labelIDs finds the labels names name among a team's.
+func (l *LinearClient) labelIDs(ctx context.Context, teamID string, names []string) ([]string, error) {
+	all, err := l.labels(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	picked, err := pickLabels(all, names)
+	ids := make([]string, 0, len(picked))
+	for _, lb := range picked {
+		ids = append(ids, lb.ID)
+	}
+	return ids, err
 }
 
 // CreateIssue creates a Linear issue.
@@ -423,12 +523,12 @@ func (l *LinearClient) CreateIssue(ctx context.Context, in CreateInput) (*Issue,
 	if title == "" {
 		return nil, errors.New("标题不能为空")
 	}
-	teamID, meta, err := l.resolveTeamID(ctx, in.Target)
+	team, err := l.team(ctx, in.Target)
 	if err != nil {
 		return nil, err
 	}
 	input := map[string]any{
-		"teamId": teamID,
+		"teamId": team.ID,
 		"title":  title,
 	}
 	if strings.TrimSpace(in.Body) != "" {
@@ -437,14 +537,17 @@ func (l *LinearClient) CreateIssue(ctx context.Context, in CreateInput) (*Issue,
 	if in.StateID != "" {
 		input["stateId"] = in.StateID
 	}
+	if len(in.Assignees) > 1 {
+		return nil, errors.New("Linear 的 Issue 只能有一位负责人")
+	}
 	if len(in.Assignees) > 0 {
-		if id := matchUserID(meta.Assignees, in.Assignees[0]); id != "" {
-			input["assigneeId"] = id
+		if input["assigneeId"], err = l.memberID(ctx, team.ID, in.Assignees[0]); err != nil {
+			return nil, err
 		}
 	}
 	if len(in.Labels) > 0 {
-		if ids := matchLabelIDs(meta.Labels, in.Labels); len(ids) > 0 {
-			input["labelIds"] = ids
+		if input["labelIds"], err = l.labelIDs(ctx, team.ID, in.Labels); err != nil {
+			return nil, err
 		}
 	}
 	const mut = `
@@ -476,7 +579,6 @@ func (l *LinearClient) UpdateIssue(ctx context.Context, target, key string, in U
 	if err != nil {
 		return nil, err
 	}
-	meta, _ := l.ListMetadata(ctx, cur.Repo)
 	input := map[string]any{}
 	if in.Title != nil {
 		input["title"] = *in.Title
@@ -497,27 +599,44 @@ func (l *LinearClient) UpdateIssue(ctx context.Context, target, key string, in U
 			}
 		}
 	}
-	if in.Assignees != nil || len(in.AddAssignees) > 0 || len(in.RemoveAssignees) > 0 {
-		var curHandles []string
-		for _, a := range cur.Assignees {
-			curHandles = append(curHandles, a.Handle())
+	switch {
+	case in.Assignees != nil && len(*in.Assignees) > 0:
+		input["assigneeId"], err = l.memberID(ctx, cur.TeamID, (*in.Assignees)[0])
+	case len(in.AddAssignees) > 0:
+		input["assigneeId"], err = l.memberID(ctx, cur.TeamID, in.AddAssignees[len(in.AddAssignees)-1])
+	case in.Assignees != nil || len(in.RemoveAssignees) > 0: // an issue has one
+		input["assigneeId"] = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case in.Labels != nil:
+		if input["labelIds"], err = l.labelIDs(ctx, cur.TeamID, *in.Labels); err != nil {
+			return nil, err
 		}
-		next := applyStringListDelta(curHandles, in.Assignees, in.AddAssignees, in.RemoveAssignees)
-		if len(next) == 0 {
-			input["assigneeId"] = nil
-		} else {
-			if id := matchUserID(meta.Assignees, next[len(next)-1]); id != "" {
-				input["assigneeId"] = id
+	case len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0:
+		// Added and removed rather than set, so that labels someone else puts
+		// on meanwhile stay.
+		if len(in.AddLabels) > 0 {
+			if input["addedLabelIds"], err = l.labelIDs(ctx, cur.TeamID, in.AddLabels); err != nil {
+				return nil, err
 			}
 		}
-	}
-	if in.Labels != nil || len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0 {
-		var curNames []string
-		for _, lb := range cur.Labels {
-			curNames = append(curNames, lb.Name)
+		if len(in.RemoveLabels) > 0 {
+			gone, err := pickLabels(cur.Labels, in.RemoveLabels)
+			if err != nil {
+				return nil, err
+			}
+			ids := make([]string, 0, len(gone))
+			for _, lb := range gone {
+				ids = append(ids, lb.ID)
+			}
+			input["removedLabelIds"] = ids
 		}
-		next := applyStringListDelta(curNames, in.Labels, in.AddLabels, in.RemoveLabels)
-		input["labelIds"] = matchLabelIDs(meta.Labels, next)
+	}
+	if len(input) == 0 {
+		return cur, nil
 	}
 	const mut = `
 mutation($id: String!, $input: IssueUpdateInput!) {
@@ -550,8 +669,11 @@ func (l *LinearClient) AddComment(ctx context.Context, target, key, body string)
 		return nil, errors.New("评论内容不能为空")
 	}
 	issueID := strings.TrimSpace(key)
-	// Linear commentCreate accepts UUID or identifier; resolve UUID if identifier given.
-	if cur, err := l.GetIssue(ctx, target, issueID); err == nil && cur.ID != "" {
+	if !linearUUID.MatchString(issueID) {
+		cur, err := l.GetIssue(ctx, target, issueID)
+		if err != nil {
+			return nil, err
+		}
 		issueID = cur.ID
 	}
 	const mut = `
@@ -570,20 +692,8 @@ mutation($input: CommentCreateInput!) {
 }`
 	var data struct {
 		CommentCreate struct {
-			Success bool `json:"success"`
-			Comment *struct {
-				ID        string `json:"id"`
-				Body      string `json:"body"`
-				URL       string `json:"url"`
-				CreatedAt string `json:"createdAt"`
-				UpdatedAt string `json:"updatedAt"`
-				User      *struct {
-					ID          string `json:"id"`
-					DisplayName string `json:"displayName"`
-					Name        string `json:"name"`
-					AvatarURL   string `json:"avatarUrl"`
-				} `json:"user"`
-			} `json:"comment"`
+			Success bool           `json:"success"`
+			Comment *linearComment `json:"comment"`
 		} `json:"commentCreate"`
 	}
 	if err := l.doGraphQL(ctx, mut, map[string]any{
@@ -594,164 +704,36 @@ mutation($input: CommentCreateInput!) {
 	if !data.CommentCreate.Success || data.CommentCreate.Comment == nil {
 		return nil, errors.New("发表 Linear 评论失败")
 	}
-	c := data.CommentCreate.Comment
-	var u User
-	if c.User != nil {
-		name := c.User.DisplayName
-		if name == "" {
-			name = c.User.Name
-		}
-		u = User{ID: c.User.ID, Login: c.User.DisplayName, Name: name, Avatar: c.User.AvatarURL}
-	}
-	return &Comment{
-		ID:        c.ID,
-		Author:    u,
-		Body:      c.Body,
-		URL:       c.URL,
-		CreatedAt: parseTime(c.CreatedAt),
-		UpdatedAt: parseTime(c.UpdatedAt),
-	}, nil
+	c := data.CommentCreate.Comment.toComment()
+	return &c, nil
 }
 
-// ListMetadata fetches Linear teams, workflow states, labels, and members.
+// ListMetadata fetches the teams, and the people and labels of the team target
+// names (of the whole workspace for none), with that team's workflow states.
 func (l *LinearClient) ListMetadata(ctx context.Context, target string) (Metadata, error) {
-	const metaQ = `
-query {
-  viewer { id displayName name email avatarUrl }
-  teams(first: 50) {
-    nodes {
-      id
-      key
-      name
-      states { nodes { id name type color } }
-      labels(first: 100) { nodes { id name color } }
-      members(first: 100) { nodes { id displayName name email avatarUrl } }
-    }
-  }
-}`
-	var data struct {
-		Viewer *struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"displayName"`
-			Name        string `json:"name"`
-			Email       string `json:"email"`
-			AvatarURL   string `json:"avatarUrl"`
-		} `json:"viewer"`
-		Teams struct {
-			Nodes []struct {
-				ID     string `json:"id"`
-				Key    string `json:"key"`
-				Name   string `json:"name"`
-				States struct {
-					Nodes []struct {
-						ID    string `json:"id"`
-						Name  string `json:"name"`
-						Type  string `json:"type"`
-						Color string `json:"color"`
-					} `json:"nodes"`
-				} `json:"states"`
-				Labels struct {
-					Nodes []struct {
-						ID    string `json:"id"`
-						Name  string `json:"name"`
-						Color string `json:"color"`
-					} `json:"nodes"`
-				} `json:"labels"`
-				Members struct {
-					Nodes []struct {
-						ID          string `json:"id"`
-						DisplayName string `json:"displayName"`
-						Name        string `json:"name"`
-						Email       string `json:"email"`
-						AvatarURL   string `json:"avatarUrl"`
-					} `json:"nodes"`
-				} `json:"members"`
-			} `json:"nodes"`
-		} `json:"teams"`
-	}
-	if err := l.doGraphQL(ctx, metaQ, nil, &data); err != nil {
-		return Metadata{}, err
-	}
 	var meta Metadata
-	if data.Viewer != nil {
-		meta.CurrentUser = &User{
-			ID:     data.Viewer.ID,
-			Login:  data.Viewer.DisplayName,
-			Name:   data.Viewer.Name,
-			Email:  data.Viewer.Email,
-			Avatar: data.Viewer.AvatarURL,
-		}
+	var err error
+	if meta.Scopes, err = l.teams(ctx); err != nil {
+		return Metadata{}, err
 	}
 	want := strings.TrimSpace(target)
 	if want == "" {
 		want = strings.TrimSpace(l.src.Target)
 	}
-	seenUser := map[string]bool{}
-	seenLabel := map[string]bool{}
-	seenState := map[string]bool{}
-	for _, tm := range data.Teams.Nodes {
-		meta.Scopes = append(meta.Scopes, TeamOrProject{ID: tm.ID, Key: tm.Key, Name: tm.Name})
-		if want != "" && !strings.EqualFold(tm.Key, want) && !strings.EqualFold(tm.ID, want) && !strings.EqualFold(tm.Name, want) {
-			continue
+	team, _ := pickTeam(meta.Scopes, want)
+	if team.ID != "" {
+		type node struct{ ID, Name, Type, Color string }
+		states, _, err := linearAll[node](ctx, l, `query($id: String!, $after: String) { team(id: $id) { page: states(first: 100, after: $after) { nodes { id name type color } pageInfo { hasNextPage endCursor } } } }`, "team", map[string]any{"id": team.ID})
+		if err != nil {
+			return meta, err
 		}
-		for _, st := range tm.States.Nodes {
-			if !seenState[st.ID] {
-				seenState[st.ID] = true
-				meta.States = append(meta.States, StateOption{ID: st.ID, Name: st.Name, Category: linearStateCategory(st.Type), Color: strings.TrimPrefix(st.Color, "#")})
-			}
-		}
-		for _, lb := range tm.Labels.Nodes {
-			if !seenLabel[lb.ID] {
-				seenLabel[lb.ID] = true
-				meta.Labels = append(meta.Labels, Label{ID: lb.ID, Name: lb.Name, Color: strings.TrimPrefix(lb.Color, "#")})
-			}
-		}
-		for _, m := range tm.Members.Nodes {
-			if !seenUser[m.ID] {
-				seenUser[m.ID] = true
-				name := m.DisplayName
-				if name == "" {
-					name = m.Name
-				}
-				meta.Assignees = append(meta.Assignees, User{ID: m.ID, Login: m.DisplayName, Name: name, Email: m.Email, Avatar: m.AvatarURL})
-			}
+		for _, st := range states {
+			meta.States = append(meta.States, StateOption{ID: st.ID, Name: st.Name, Category: linearStateCategory(st.Type), Color: strings.TrimPrefix(st.Color, "#")})
 		}
 	}
+	var errL, errU error
+	meta.Labels, errL = l.labels(ctx, team.ID)
+	meta.Assignees, errU = l.members(ctx, team.ID)
+	meta.Note = metaNote(errL, errU)
 	return meta, nil
-}
-
-func matchUserID(users []User, q string) string {
-	q = strings.TrimSpace(strings.TrimPrefix(q, "@"))
-	if q == "" {
-		return ""
-	}
-	for _, u := range users {
-		if strings.EqualFold(u.ID, q) || strings.EqualFold(u.Login, q) || strings.EqualFold(u.Name, q) || strings.EqualFold(u.Email, q) {
-			return u.ID
-		}
-	}
-	return q
-}
-
-func matchLabelIDs(labels []Label, names []string) []string {
-	out := make([]string, 0, len(names))
-	for _, n := range names {
-		n = strings.TrimSpace(n)
-		if n == "" {
-			continue
-		}
-		found := ""
-		for _, lb := range labels {
-			if strings.EqualFold(lb.ID, n) || strings.EqualFold(lb.Name, n) {
-				found = lb.ID
-				break
-			}
-		}
-		if found != "" {
-			out = append(out, found)
-		} else {
-			out = append(out, n)
-		}
-	}
-	return out
 }
