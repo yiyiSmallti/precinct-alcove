@@ -41,23 +41,23 @@ func TestGateHoldsDependentsUntilSettled(t *testing.T) {
 	if _, err := s.Claim("no", "one", "w"); !errors.Is(err, ErrNotReady) {
 		t.Fatal("a gate was claimed", err)
 	}
-	if _, err := s.Settle("no2", "work", ""); !errors.Is(err, ErrInvalid) {
+	if _, err := s.SettleGate("no2", "work", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 	// Answered over the limit and across a restart.
-	must(s.Settle("a1", "one", "好"))
+	must(s.SettleGate("a1", "one", "好"))
 	s.Close()
 	s = open()
 	defer s.Close()
-	must(s.Settle("a1", "one", "好")) // the same answer again
-	if _, err := s.Settle("a1b", "one", "不"); !errors.Is(err, ErrState) {
+	must(s.SettleGate("a1", "one", "好")) // the same answer again
+	if _, err := s.SettleGate("a1b", "one", "不"); !errors.Is(err, ErrState) {
 		t.Fatal("a second answer", err)
 	}
 	must(s.Finish("f", "busy", busy.Active().Lease, Success, ""))
 	if len(s.Ready()) != 0 {
 		t.Fatal("ready with a question open")
 	}
-	must(s.Settle("a2", "two", "好"))
+	must(s.SettleGate("a2", "two", "好"))
 	if r := s.Ready(); len(r) != 1 || r[0].ID != "work" {
 		t.Fatal(r)
 	}

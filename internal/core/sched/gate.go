@@ -1,6 +1,25 @@
 package sched
 
-import "os"
+import (
+	"os"
+	"time"
+)
+
+// SettleGate ends a gate: answered or withdrawn, what depends on it goes on.
+// Answers need no place, so a full queue never delays them.
+func (s *Scheduler) SettleGate(key, id, answer string) (Task, error) {
+	return s.change(key, "settle", id, answer, func(t *Task, now time.Time) error {
+		if !t.Gate {
+			return ErrInvalid
+		}
+		if t.State != Queued {
+			return ErrState
+		}
+		t.State = Succeeded
+		t.Runs = append(t.Runs, Run{Number: 1, Started: now, Ended: now, Result: answer})
+		return nil
+	})
+}
 
 // Load is how much work a device has: running now (parked work holds no
 // place) and waiting for one there. An empty device counts everything.

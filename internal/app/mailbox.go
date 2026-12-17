@@ -1000,7 +1000,7 @@ func (a *App) releaseTask(id, answer string) bool {
 	if t, ok := db.Get(gateID(id)); !ok || t.State != sched.Queued {
 		return true
 	}
-	_, err = db.Settle("settle/"+gateID(id), gateID(id), answer)
+	_, err = db.SettleGate("settle/"+gateID(id), gateID(id), answer)
 	a.scheduleError(err)
 	return err == nil
 }

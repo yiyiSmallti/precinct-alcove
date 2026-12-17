@@ -35,7 +35,7 @@
 
 ## 等一个回答
 
-`Spec.Gate` 为真的任务是一个问题，不是活：不进 `Queue()`、不占名额、不能领取。先 `Submit` 它，再用 `AddDependency` 让要等回答的任务依赖它，还在排队（包括等着重试）的任务都可以加。有了回答调 `Settle(key, id, answer)`，等它的任务随即可以领取；几个问题要全部回答。已经在跑的任务挡不住，宿主用 `Park` 让它让出名额。问题本身和往来消息在 `internal/core/mailbox`。
+`Spec.Gate` 为真的任务是一个问题，不是活：不进 `Queue()`、不占名额、不能领取。先 `Submit` 它，再用 `AddDependency` 让要等回答的任务依赖它，还在排队（包括等着重试）的任务都可以加。有了回答调 `SettleGate(key, id, answer)`，等它的任务随即可以领取；几个问题要全部回答。已经在跑的任务挡不住，宿主用 `Park` 让它让出名额。问题本身和往来消息在 `internal/core/mailbox`。
 
 `Load(device)` 是一台设备在跑和在排队的任务数，选设备时用。
 

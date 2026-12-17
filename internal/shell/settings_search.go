@@ -310,6 +310,7 @@ func (s *Shell) settingCommands() []command {
 		}
 	}
 	row(tabOther, "", tx("接受派来的任务"), "后台运行 远程设备 派任务 remote task")
+	row(tabOther, "", tx("agent 互发消息"), "消息 信箱 提问 交接 mail message agents")
 	row(tabOther, "", tx("防止睡眠"), "后台运行 不睡眠 sleep keep awake")
 	add(tabOther, "other:editor", "other:editor", tx("编辑器"), "编辑器 代码 缩进 自动保存 格式化 editor")
 	row(tabOther, "other:editor", tx("自动保存"), "编辑器 保存 editor autosave")

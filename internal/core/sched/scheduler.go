@@ -98,7 +98,7 @@ type Spec struct {
 	// holds no capacity and is left out of Queue. Settle ends it.
 	Record bool `json:",omitempty"`
 	// Gate marks a question: never claimed or listed in Queue, it holds its
-	// dependents until Settle. Omitted when false so that receipts written
+	// dependents until SettleGate. Omitted when false so that receipts written
 	// before this field still replay.
 	Gate bool `json:",omitempty"`
 }
@@ -312,7 +312,7 @@ func (s *Scheduler) AddDependency(key, id, prerequisite string) (Task, error) {
 	return s.change(key, "depend", id, prerequisite, func(t *Task, now time.Time) error {
 		pre, ok := s.tasks[prerequisite]
 		// A question can also hold a task that waits for its next attempt.
-		if t.State != Queued || len(t.Runs) > 0 && !pre.Gate && !pre.Record {
+		if t.State != Queued || len(t.Runs) > 0 && !pre.Gate {
 			return ErrState
 		}
 		if !ok {
@@ -382,50 +382,22 @@ func (s *Scheduler) Claim(key, id, worker string) (Task, error) {
 
 // Settle ends a Record in one step, by whom and with what result. Success
 // lets its dependents go on and needs its own prerequisites done; Permanent
-// and Stopped keep them blocked. A Gate may also be settled with just its
-// answer: Settle(key, id, answer), which needs no place in the queue.
-func (s *Scheduler) Settle(key, id string, args ...any) (Task, error) {
-	switch len(args) {
-	case 1:
-		answer, ok := args[0].(string)
-		if !ok {
-			return Task{}, ErrInvalid
+// and Stopped keep them blocked.
+func (s *Scheduler) Settle(key, id, by string, failure Failure, result string) (Task, error) {
+	return s.change(key, "settle", id, []any{by, failure, result}, func(t *Task, now time.Time) error {
+		if !t.Record || t.State != Queued {
+			return ErrState
 		}
-		return s.change(key, "settle", id, answer, func(t *Task, now time.Time) error {
-			if !t.Gate {
-				return ErrInvalid
-			}
-			if t.State != Queued {
-				return ErrState
-			}
-			t.State = Succeeded
-			t.Runs = append(t.Runs, Run{Number: 1, Started: now, Ended: now, Result: answer})
-			return nil
-		})
-	case 3:
-		by, ok1 := args[0].(string)
-		failure, ok2 := args[1].(Failure)
-		result, ok3 := args[2].(string)
-		if !ok1 || !ok2 || !ok3 {
-			return Task{}, ErrInvalid
+		if by == "" || failure != Success && failure != Permanent && failure != Stopped {
+			return ErrInvalid
 		}
-		return s.change(key, "settle", id, []any{by, failure, result}, func(t *Task, now time.Time) error {
-			if !t.Record || t.State != Queued {
-				return ErrState
-			}
-			if by == "" || failure != Success && failure != Permanent && failure != Stopped {
-				return ErrInvalid
-			}
-			if why := s.dependency(*t); failure == Success && why != "" {
-				return fmt.Errorf("%w: %s", ErrNotReady, why)
-			}
-			t.Runs = append(t.Runs, Run{Number: 1, Started: now, Dispatch: Dispatch{Worker: by}})
-			s.end(t, now, failure, result)
-			return nil
-		})
-	default:
-		return Task{}, ErrInvalid
-	}
+		if why := s.dependency(*t); failure == Success && why != "" {
+			return fmt.Errorf("%w: %s", ErrNotReady, why)
+		}
+		t.Runs = append(t.Runs, Run{Number: 1, Started: now, Dispatch: Dispatch{Worker: by}})
+		s.end(t, now, failure, result)
+		return nil
+	})
 }
 
 // worked is how long run i of t has been working, parked time excluded.
