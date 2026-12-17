@@ -20,6 +20,8 @@ const pageSkills = "skills"
 
 // skillsState is the skills page's own state.
 type skillsState struct {
+	distribution *distribution
+
 	list    []app.Skill
 	loaded  bool
 	loading bool
@@ -251,6 +253,9 @@ func (s *Shell) skillsView(c *ui.Context, pal *palette) {
 		if st.newScope == 1 {
 			scope = app.SkillPersonal
 		}
+		if button(c, btnSecondary, "分发与 Git").Clicked() {
+			s.openSkillDistribution(nil)
+		}
 		if s.PickFolder != nil || s.PickFiles != nil {
 			s.importButton(c, pal, scope)
 		}
@@ -263,6 +268,7 @@ func (s *Shell) skillsView(c *ui.Context, pal *palette) {
 		s.skillsDetail(c, pal)
 	})
 	s.skillCreateDialog(c, pal)
+	s.skillDistribution(c, pal)
 }
 
 // skillsList is the left column: the skills by scope, searched.
@@ -455,6 +461,9 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 				}
 			})
 			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+				if smallButton(c, btnSecondary, "安装或导出").Clicked() {
+					s.openSkillDistribution(&sk)
+				}
 				on := sk.Enabled
 				sw := toggle(c, &on).Label(map[bool]string{true: "停用", false: "启用"}[on] + "技能 " + sk.Name)
 				sw.Tooltip(map[bool]string{true: "停用这个技能", false: "启用这个技能"}[on])

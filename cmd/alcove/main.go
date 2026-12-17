@@ -58,6 +58,15 @@ func main() {
 			log.Printf("setting the login PATH: %v", err)
 		}
 	}
+	if len(os.Args) >= 2 && os.Args[1] == app.MCPBridgeFlag {
+		if len(os.Args) != 4 {
+			os.Exit(2)
+		}
+		if err := app.RunMCPBridge(os.Args[2], os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {
 		if err := runHost(); err != nil {
@@ -304,7 +313,7 @@ func main() {
 		s.SetBadge = mygo.App.Dock.SetBadge
 		s.Active = mygo.App.IsActive
 		s.SaveFile = func(name string) (string, error) {
-			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出诊断包", DefaultPath: name,
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出 ZIP 文件", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Zip", Extensions: []string{"zip"}}}})
 		}
 		s.SaveBotFile = func(name string) (string, error) {
