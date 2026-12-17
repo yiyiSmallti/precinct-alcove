@@ -53,6 +53,27 @@ func (a *App) Scheduler() (*sched.Scheduler, error) {
 	return q.db, q.err
 }
 
+// savedScheduler is Scheduler for what only reads, as the window does for its
+// lists: without a journal nothing was ever scheduled, so it returns nil and
+// leaves creating one, which waits for the disk, to the start or the first
+// submission.
+func (a *App) savedScheduler() *sched.Scheduler {
+	q := &a.queues
+	q.opening.Lock()
+	opened := q.opened
+	q.opening.Unlock()
+	if !opened {
+		if _, err := os.Stat(SchedulerLog(a.Layout.Root)); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	db, err := a.Scheduler()
+	if err != nil {
+		return nil
+	}
+	return db
+}
+
 func (a *App) openJournal() (db *sched.Scheduler, salvaged string, err error) {
 	if a.Layout.Root == "" {
 		return nil, "", errors.New("调度数据目录未设置")
@@ -504,14 +525,14 @@ func (a *App) queueDrop(match func(queueEntry) bool) bool {
 
 // TaskQueued reports whether a session has a prompt awaiting admission.
 func (a *App) TaskQueued(ws, id string) bool {
-	db, err := a.Scheduler()
-	return err == nil && db.SessionQueued(promptKind, ws, id)
+	db := a.savedScheduler()
+	return db != nil && db.SessionQueued(promptKind, ws, id)
 }
 
 // TaskQueueLabel includes position and the current admission reason.
 func (a *App) TaskQueueLabel(ws, id string) string {
-	db, err := a.Scheduler()
-	if err != nil {
+	db := a.savedScheduler()
+	if db == nil {
 		return ""
 	}
 	for _, e := range db.Queue() {

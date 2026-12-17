@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -439,5 +440,42 @@ func TestBoardShowsTheGate(t *testing.T) {
 		if row.ID == b && (row.State != board.Queued || !strings.Contains(row.Detail, waitsForGate)) {
 			t.Fatalf("%+v", row)
 		}
+	}
+}
+
+// What the window reads for its lists must not create the scheduling
+// journal: that waits for the disk, and it can still run as Alcove closes.
+func TestBoardReadsLeaveNoJournal(t *testing.T) {
+	root := t.TempDir()
+	open := func() *App {
+		a, err := New(Config{DataDir: root, Secrets: credentials.FileSecrets{Dir: root}, MeshListenAddr: "-"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := open()
+	defer func() { a.Close() }()
+	a.BoardView()
+	a.PanelTasks()
+	if a.cardStalled(board.Card{ID: "c", State: board.Queued}) || a.TaskQueued("ws", "task") || a.TaskQueueLabel("ws", "task") != "" {
+		t.Fatal("queued without a journal")
+	}
+	if _, err := os.Stat(filepath.Dir(SchedulerLog(root))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reading the board created the journal", err)
+	}
+
+	// One that exists is read before anything else opened it.
+	db, err := a.Scheduler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Submit("k", sched.Spec{ID: "job", Kind: promptKind, Workspace: "ws", Session: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	a = open()
+	if !a.TaskQueued("ws", "task") || a.TaskQueueLabel("ws", "task") == "" {
+		t.Fatal("a queue on disk is not shown before the start")
 	}
 }
