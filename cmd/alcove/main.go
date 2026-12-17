@@ -325,6 +325,9 @@ func main() {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择图片", Multiple: true,
 				Filters: []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "gif", "webp"}}}})
 		}
+		s.SetTerminalStore(hostData, func() ([]string, error) {
+			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入终端配置或主题", Multiple: true})
+		})
 		s.PickFiles = func() ([]string, error) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "添加附件", Multiple: true})
 		}

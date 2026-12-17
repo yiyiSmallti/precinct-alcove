@@ -209,7 +209,10 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 		}
 	})
 	hs := &hostScreen{conn: conn, wsID: wsID, sid: sid}
-	term, err := vterm.New(vterm.Options{Conn: conn, ResizeByConn: true})
+	opts := vterm.Options{Conn: conn, ResizeByConn: true}
+	s.configureTerminal(&opts)
+	opts.OpenLink = func(link string) bool { return s.terminalLink(v, tk, hs.term, link) }
+	term, err := vterm.New(opts)
 	if err != nil {
 		hs.err = err.Error()
 	}
@@ -316,7 +319,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 		case hs.term != nil:
 			ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
-				vterm.View(c, hs.term).Fill().AutoFocus()
+				s.terminalGrid(c, pal, v, tk, hs.term, meta != nil && !meta.Exited, true)
 			})
 		}
 	})

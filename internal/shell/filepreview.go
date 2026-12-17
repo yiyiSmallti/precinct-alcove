@@ -26,7 +26,8 @@ type filePreviewState struct {
 	// plugin is set while the file is shown through a plugin's editor.
 	plugin bool
 	// edit is set while the file is being edited here.
-	edit *fileEdit
+	edit     *fileEdit
+	lineView *terminalSource
 	// starting is set while a plugin's editor is starting for the file.
 	starting bool
 }
@@ -224,6 +225,10 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	if fp.edit != nil {
 		s.fileEditBody(c, pal, v, tk)
+		return
+	}
+	if fp.lineView != nil {
+		s.terminalSourceView(c, pal, v, tk, fp)
 		return
 	}
 	t := c.Theme()

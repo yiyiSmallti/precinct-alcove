@@ -329,15 +329,18 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	// The program's status reports (OSC 7501) are read on the way from its
 	// pseudo-terminal where Alcove has its own (macOS, Linux); on Windows
 	// MyGo's pseudo-console runs it, without them.
-	opts := vterm.Options{Command: l.Command(), Dir: w.Dir, Env: l.Env()}
+	prefs, _ := h.a.TerminalPreferences()
+	command := TerminalCommand(l, prefs)
+	opts := vterm.Options{Command: command, Dir: w.Dir, Env: l.Env()}
 	var conn *progstatus.Conn
 	if progstatus.Supported {
-		if conn, err = progstatus.NewConn(l.Command(), w.Dir, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
+		if conn, err = progstatus.NewConn(command, w.Dir, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
 			server.Close()
 			return "", err
 		}
 		opts = vterm.Options{Conn: conn}
 	}
+	opts.Scrollback = prefs.Scrollback()
 	opts.OnExit = func(code int) {
 		<-launched
 		if !started {

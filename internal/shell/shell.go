@@ -72,6 +72,7 @@ type Shell struct {
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
 	settings      app.Settings
+	terminalPrefs terminalPreferences
 	taskAlert     mesh.TaskAlert
 	alertHistory  bool
 	alertVersion  uint64
@@ -304,7 +305,8 @@ type taskView struct {
 	sending   string
 	sentUsers int
 	// term is a terminal session's live state; nil for a task.
-	term *termState
+	term      *termState
+	termTools terminalTools
 	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).
 	pr prState
 	// confirmFull is set while raising the task to 完全放行 waits for the

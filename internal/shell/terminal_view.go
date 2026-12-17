@@ -215,7 +215,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	term := ts.term
 	if term == nil {
 		if ts.hist == nil {
-			ts.hist = historyTerminal(s.App.TerminalDir(tk.meta.ID), ts.exitHistory, vterm.Font{Family: s.settings.Appearance.CodeFont})
+			ts.hist = s.historyTerminal(v, tk, s.App.TerminalDir(tk.meta.ID), ts.exitHistory)
 		}
 		term = ts.hist
 	}
@@ -230,10 +230,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		return
 	}
 	ui.Column(c).Key("term:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
-		el := vterm.View(c, term).Fill()
-		if ts.term != nil {
-			el.AutoFocus()
-		}
+		s.terminalGrid(c, pal, v, tk, term, ts.term != nil, ts.term != nil)
 	})
 	if ts.term == nil {
 		ui.Text(c, "程序已退出，上面是它最后的终端内容。").FontSize(12).TextColor(pal.subtle).Padding(4, 16, 8)
@@ -443,7 +440,7 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 	if runtime.GOOS == "windows" {
 		argv = []string{sh, "-NoLogo", "-Command", cmd}
 	}
-	term, err := vterm.New(vterm.Options{Command: argv, Dir: v.ws.Dir,
+	opts := vterm.Options{Command: argv, Dir: v.ws.Dir,
 		OnExit: func(code int) {
 			s.post(func() {
 				s.withLocalState(func() {
@@ -456,7 +453,9 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 					}
 				})
 			})
-		}})
+		}}
+	s.configureTerminal(&opts)
+	term, err := vterm.New(opts)
 	if err != nil {
 		ts.err = "无法打开终端：" + describe(err)
 		return

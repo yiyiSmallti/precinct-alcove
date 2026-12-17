@@ -124,9 +124,11 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
-	options termsess.Options
-	term    *vterm.Terminal // the running program; nil once it ended
-	hist    *vterm.Terminal // the scrollback of a session that ended
+	marks    *markedConn
+	cmdShell bool
+	options  termsess.Options
+	term     *vterm.Terminal // the running program; nil once it ended
+	hist     *vterm.Terminal // the scrollback of a session that ended
 	// exitHistory is the scrollback taken when the program last ended, the
 	// same history.vt gets: remote controllers read it while the save is
 	// still under way.
@@ -643,16 +645,15 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			return
 		}
 	}
-	var font vterm.Font
-	if s.settings.Appearance.CodeFont != "" {
-		font.Family = s.settings.Appearance.CodeFont
-	}
+	prefs := s.termPrefs().active
+	command := app.TerminalCommand(l, prefs)
+	ts.cmdShell = meta.Program == termsess.Shell && prefs.Shell == "cmd"
 	// The program's status reports (OSC 7501, ADR 0017 决定 5) are read on
 	// the way from its pseudo-terminal, where MyGo's terminal would drop
 	// them; Windows keeps MyGo's pseudo-console and has none.
 	var conn *progstatus.Conn
 	if progstatus.Supported {
-		conn, err = progstatus.NewConn(l.Command(), ts.dir, l.Env(), func(r progstatus.Report) {
+		conn, err = progstatus.NewConn(command, ts.dir, l.Env(), func(r progstatus.Report) {
 			s.post(func() { s.withLocalState(func() { s.terminalStatus(v, tk, gen, r) }) })
 		})
 		if err != nil {
@@ -662,8 +663,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		}
 	}
 	var term *vterm.Terminal
-	opts := vterm.Options{Theme: terminalLightTheme(), DarkTheme: vterm.DarkTheme(),
-		Command: l.Command(), Dir: ts.dir, Env: l.Env(), Font: font,
+	opts := vterm.Options{Command: command, Dir: ts.dir, Env: l.Env(),
 		OnNotify: func(title, body string) {
 			s.post(func() {
 				s.withLocalState(func() { s.terminalAttention(v, tk, gen, strings.TrimSpace(title+" "+body)) })
@@ -688,18 +688,18 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			}
 			s.post(func() { s.withLocalState(func() { s.terminalExited(v, tk, gen, code) }) })
 		},
-		OpenLink: func(link string) bool {
-			if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
-				return false // the system opens URLs
-			}
-			s.post(func() { s.openPath(v.ws.ID, absIn(ts.dir, stripLine(link))) })
-			return true
-		},
+		OpenLink: func(link string) bool { return s.terminalLink(v, tk, term, link) },
 	}
+	s.configureTerminal(&opts)
+	ts.marks = nil
 	if conn != nil {
-		opts.Conn = conn
+		ts.marks = &markedConn{Conn: conn}
+		opts.Conn = ts.marks
 	}
 	term, err = vterm.New(opts)
+	if ts.marks != nil {
+		ts.marks.term.Store(term)
+	}
 	if err != nil {
 		if conn != nil {
 			conn.Close()
@@ -1477,6 +1477,8 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	ts := tk.term
 	term := ts.term
 	ts.term = nil
+	ts.marks = nil
+	tk.termTools = terminalTools{}
 	history := term.History()
 	if len(history) == 0 {
 		history = term.Snapshot()
@@ -1855,7 +1857,7 @@ func (s *Shell) saveTerminalConversation(tk *taskView) {
 // historyTerminal is a terminal that shows a session's saved scrollback,
 // read-only, after its program ended: kept, the scrollback taken at its
 // exit (history.vt may still be saving), or else history.vt in dir.
-func historyTerminal(dir string, kept []byte, font vterm.Font) *vterm.Terminal {
+func (s *Shell) historyTerminal(v *wsView, tk *taskView, dir string, kept []byte) *vterm.Terminal {
 	b := kept
 	if len(b) == 0 {
 		var err error
@@ -1863,7 +1865,10 @@ func historyTerminal(dir string, kept []byte, font vterm.Font) *vterm.Terminal {
 			return nil
 		}
 	}
-	t, err := vterm.New(vterm.Options{Conn: &replay{data: b, done: make(chan struct{})}, Font: font})
+	var t *vterm.Terminal
+	opts := vterm.Options{Conn: &replay{data: b, done: make(chan struct{})}, OpenLink: func(link string) bool { return s.terminalLink(v, tk, t, link) }}
+	s.configureTerminal(&opts)
+	t, err := vterm.New(opts)
 	if err != nil {
 		return nil
 	}
