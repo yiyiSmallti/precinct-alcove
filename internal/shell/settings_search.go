@@ -261,6 +261,15 @@ func (s *Shell) settingCommands() []command {
 	row(tabOther, "other:scheduler", tx("每种执行者"), "并发 并发上限 executor runtime concurrency")
 	row(tabOther, "other:scheduler", tx("每个 Bot"), "并发 并发上限 bot concurrency")
 	row(tabOther, "other:scheduler", tx("单轮时长"), "并发 超时 时长 一轮 timeout turn")
+	add(tabOther, "other:cli", "other:cli", tx("命令行与编排"), "命令行 编排 终端命令 技能 cli command line orchestration skill")
+	row(tabOther, "other:cli", tx("alcove 命令"), "命令行 安装 PATH cli install")
+	for _, h := range s.cliHosts {
+		row(tabOther, "other:cli", h.Title, "命令行与编排 技能 安装 skill "+h.ID)
+	}
+	if !s.showsHost() && s.cliLimits.Workers != 0 {
+		row(tabOther, "other:cli", tx("同时工作的执行者"), "编排 并发 上限 workers limit")
+		row(tabOther, "other:cli", tx("执行者嵌套层数"), "编排 主控 层数 depth nesting")
+	}
 	add(tabOther, "other:project-secrets", "other:project-secrets", tx("项目密钥"), "密钥 项目 环境变量 钥匙串 secret secrets project env keychain")
 	row(tabOther, "other:project-secrets", tx("工作区"), "项目密钥 工作区 secret workspace")
 	add(tabOther, "other:voice", "other:voice", tx("语音输入"), "语音 麦克风 录音 识别 转写 voice speech input microphone whisper")
