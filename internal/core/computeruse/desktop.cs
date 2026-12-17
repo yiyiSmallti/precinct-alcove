@@ -12,6 +12,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 
 public class AlcoveDesktop {
     public class App {
@@ -108,15 +109,25 @@ public class AlcoveDesktop {
         var actual = Identify(target.pid);
         if (actual.start!=target.start || actual.path!=target.path || actual.name!=target.name ||
             (handle!=IntPtr.Zero && (Owner(handle)!=target.pid || !IsWindowVisible(handle) ||
-            IsIconic(handle) || Protected(Title(handle))))) throw new Refused(changed);
+            Protected(Title(handle))))) throw new Refused(changed);
     }
     static bool Sensitive(AutomationElement e) {
         var c = e.Current;
         return c.IsPassword || Regex.IsMatch(c.Name+" "+c.AutomationId+" "+c.ClassName,
             @"password|passcode|verification code|one.time code|密码|验证码",RegexOptions.IgnoreCase);
     }
+    // A hit test can land on the label or icon inside the command.
+    static bool PasteCommand(AutomationElement e) {
+        for (int n=0;e!=null && n<6;n++) {
+            var c=e.Current;
+            if ((c.ControlType==ControlType.MenuItem || c.ControlType==ControlType.Button || c.ControlType==ControlType.SplitButton) &&
+                Regex.IsMatch((c.Name??"").Replace("&",""),@"^\s*(paste\b|粘贴|黏贴|貼上)",RegexOptions.IgnoreCase)) return true;
+            e=TreeWalker.ControlViewWalker.GetParent(e);
+        }
+        return false;
+    }
     void Check(AutomationElement item) {
-        if (item==null || item.Current.ProcessId!=target.pid || Sensitive(item) || !item.Current.IsEnabled)
+        if (item==null || item.Current.ProcessId!=target.pid || Sensitive(item) || PasteCommand(item) || !item.Current.IsEnabled)
             throw new Refused(changed);
         for (int n=0; item!=null && n<34; n++) {
             if (Automation.Compare(item,root)) return;
@@ -164,6 +175,7 @@ public class AlcoveDesktop {
     }
 
     string Screenshot(int width,int height) {
+        if (IsIconic(handle)) throw new Refused("窗口已最小化，可读取元素，截图前请还原窗口");
         if ((long)width*height>32000000) throw new Refused("窗口过大，请缩小后重试");
         Verify();
         using (var bmp=new Bitmap(width,height,PixelFormat.Format24bppRgb)) {
@@ -186,7 +198,7 @@ public class AlcoveDesktop {
 
     void Foreground() {
         Rect now;
-        if (GetForegroundWindow()!=handle || Owner(handle)!=target.pid ||
+        if (IsIconic(handle) || GetForegroundWindow()!=handle || Owner(handle)!=target.pid ||
             !GetWindowRect(handle,out now) || !bounds.Equals(now)) throw new Refused(focus);
     }
     void Hit(Point p) {
@@ -195,7 +207,7 @@ public class AlcoveDesktop {
         if (p.X<bounds.left || p.Y<bounds.top || p.X>=bounds.right || p.Y>=bounds.bottom ||
             GetAncestor(hit,2)!=handle || Owner(hit)!=target.pid) throw new Refused(focus);
         var element=AutomationElement.FromPoint(new System.Windows.Point(p.X,p.Y));
-        if (element==null || element.Current.ProcessId!=target.pid || Sensitive(element)) throw new Refused(focus);
+        if (element==null || element.Current.ProcessId!=target.pid || Sensitive(element) || PasteCommand(element)) throw new Refused(focus);
     }
     void CheckCursor(Point expected) {
         Point current;
@@ -214,6 +226,77 @@ public class AlcoveDesktop {
         Hit(p);
         return p;
     }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern int GetClassName(IntPtr h,StringBuilder text,int size);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern int GetWindowLong(IntPtr h,int index);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr w,string text,uint flags,uint timeout,out UIntPtr result);
+
+    // Do not move focus, even as a fallback: a reference names exactly one
+    // field and a timed-out insertion might already have taken effect.
+    void InsertText(AutomationElement field) {
+        var c=field.Current;
+        if (c.ControlType!=ControlType.Edit && c.ControlType!=ControlType.Document)
+            throw new Refused("请选择可编辑文本框");
+        IntPtr h=new IntPtr(c.NativeWindowHandle);
+        var cls=new StringBuilder(256);
+        if (h!=IntPtr.Zero && GetClassName(h,cls,cls.Capacity)>0 &&
+            Regex.IsMatch(cls.ToString(),@"^(Edit|RichEdit[0-9]*[AW]?|WindowsForms[0-9.]+\.EDIT\..*)$",RegexOptions.IgnoreCase)) {
+            // ES_PASSWORD or ES_READONLY. EM_REPLACESEL preserves the caret
+            // and undo history without using the clipboard or keyboard.
+            int style=GetWindowLong(h,-16);
+            if (style==0 || (style&0x0820)!=0 || Owner(h)!=target.pid || GetAncestor(h,2)!=handle)
+                throw new Refused(changed);
+            UIntPtr result;
+            string insert=Regex.Replace(args.text,"\r\n|\r|\n","\r\n");
+            if (SendMessageTimeout(h,0xC2,new IntPtr(1),insert,2,1500,out result)==IntPtr.Zero)
+                throw new Refused("无法确认文字是否写入，请先重新读取窗口状态");
+            return;
+        }
+        object pattern;
+        if (c.FrameworkId=="Chrome" || !field.TryGetCurrentPattern(ValuePattern.Pattern,out pattern))
+            throw new Refused("此文本框不支持后台插入，请检查元素或使用 set_value 替换完整内容");
+        var value=(ValuePattern)pattern;
+        if (value.Current.IsReadOnly) throw new Refused("文本框只读");
+        string before=value.Current.Value;
+        string prefix=before, selection="";
+        TextPattern text=null;
+        if (field.TryGetCurrentPattern(TextPattern.Pattern,out pattern)) {
+            text=(TextPattern)pattern;
+            var ranges=text.GetSelection();
+            if (ranges.Length>1) throw new Refused("请只选择一段文字");
+            if (ranges.Length==1) {
+                var head=text.DocumentRange.Clone();
+                head.MoveEndpointByRange(TextPatternRangeEndpoint.End,ranges[0],TextPatternRangeEndpoint.Start);
+                prefix=head.GetText(-1);
+                selection=ranges[0].GetText(-1);
+                if (!before.StartsWith(prefix+selection,StringComparison.Ordinal)) throw new Refused(changed);
+            }
+        }
+        string leading=prefix+args.text;
+        string next=leading+before.Substring(prefix.Length+selection.Length);
+        Verify();
+        Check(field);
+        if (value.Current.Value!=before) throw new Refused(changed);
+        value.SetValue(next);
+        // Some providers reset their caret after SetValue. Select only a
+        // verified UTF-16 prefix, since UIA character units can be clusters.
+        if (text==null || value.Current.Value!=next) return;
+        try {
+            var caret=text.DocumentRange.Clone();
+            var start=TextPatternRangeEndpoint.Start;
+            var end=TextPatternRangeEndpoint.End;
+            caret.MoveEndpointByRange(end,caret,start);
+            int count=new System.Globalization.StringInfo(leading).LengthInTextElements;
+            caret.MoveEndpointByUnit(end,TextUnit.Character,count);
+            if (caret.GetText(-1)==leading) {
+                caret.MoveEndpointByRange(start,caret,end);
+                caret.Select();
+            }
+        } catch (InvalidOperationException) { /* caret adjustment is optional */ }
+    }
+
     static void Send(params Input[] batch) {
         if (SendInput((uint)batch.Length,batch,Marshal.SizeOf(typeof(Input)))!=batch.Length) throw new Refused(denied);
     }
@@ -223,15 +306,41 @@ public class AlcoveDesktop {
     static Input Keyboard(ushort vk,ushort scan,uint flags) {
         return new Input {type=1,ev=new Event {key=new Key {vk=vk,scan=scan,flags=flags}}};
     }
-    void Keys(AutomationElement e) {
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiThread {
+        public int size, flags;
+        public IntPtr active, focus, capture, menuOwner, moveSize, caret;
+        public Rect caretBounds;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiThread info);
+
+    // A letter in an open menu is a mnemonic and may mean Paste. Navigation
+    // is fine: the caller has checked that the focused item is not Paste.
+    void CheckMenu(AutomationElement active) {
+        var type=active.Current.ControlType;
+        var info=new GuiThread {size=Marshal.SizeOf(typeof(GuiThread))};
+        if (!GetGUIThreadInfo(0,ref info)) throw new Refused(focus);
+        bool item=type==ControlType.MenuItem;
+        // GUI_INMENUMODE, GUI_POPUPMENUMODE
+        if (!item && type!=ControlType.Menu && type!=ControlType.MenuBar && (info.flags&0x14)==0) return;
+        string key=tool=="press_key" ? args.key.ToUpperInvariant() : "";
+        bool move=Array.IndexOf(new string[]{"UP","DOWN","LEFT","RIGHT","HOME","END","ESC","ESCAPE"},key)>=0;
+        bool choose=item && Array.IndexOf(new string[]{"RETURN","ENTER","SPACE"},key)>=0;
+        if (!move && !choose) throw new Refused("菜单已打开，请用方向键选择或按 Escape 关闭");
+    }
+    void Keys() {
         Foreground();
-        if (e!=null) e.SetFocus();
         var active=AutomationElement.FocusedElement;
         Check(active);
-        if (e!=null && !Automation.Compare(e,active)) throw new Refused(focus);
+        CheckMenu(active);
+        // SendInput combines events with physically held modifiers.
+        foreach (int vk in new int[]{16,17,18,91,92})
+            if (GetAsyncKeyState(vk)<0) throw new Refused("请先松开键盘修饰键");
         if (tool=="type_text") {
             foreach (char ch in args.text) {
                 Foreground();
+                CheckMenu(active);
                 if (!Automation.Compare(active,AutomationElement.FocusedElement)) throw new Refused(focus);
                 Send(Keyboard(0,ch,4),Keyboard(0,ch,6));
             }
@@ -242,8 +351,11 @@ public class AlcoveDesktop {
             {"SPACE",32},{"BACKSPACE",8},{"ESC",27},{"ESCAPE",27},{"DELETE",46},{"HOME",36},
             {"END",35},{"LEFT",37},{"UP",38},{"RIGHT",39},{"DOWN",40},{"PAGEUP",33},{"PAGEDOWN",34}
         };
+        var parts=args.key.ToUpperInvariant().Split('+');
+        if (parts[parts.Length-1]=="V" && (Array.IndexOf(parts,"CTRL")>=0 || Array.IndexOf(parts,"CMD")>=0))
+            throw new Refused("禁止粘贴剪贴板内容");
         var events=new List<Input>();
-        foreach (var part in args.key.ToUpperInvariant().Split('+')) {
+        foreach (var part in parts) {
             ushort code=part.Length==1 ? (ushort)part[0] : codes[part];
             uint extended=(code>=33 && code<=46) ? 1u : 0u;
             events.Insert(events.Count/2,Keyboard(code,0,extended));
@@ -272,6 +384,25 @@ public class AlcoveDesktop {
         }
         return false;
     }
+    // The smallest container under the point that scrolls the right way. This
+    // needs neither the pointer nor the foreground, unlike the wheel.
+    AutomationElement ScrollableAt(int x,int y) {
+        var pt=new System.Windows.Point(bounds.left+x,bounds.top+y);
+        bool vertical=args.direction=="up" || args.direction=="down";
+        AutomationElement found=null;
+        double best=Double.MaxValue;
+        foreach (var e in refs.Values) {
+            object p;
+            var r=e.Current.BoundingRectangle;
+            if (r.IsEmpty || !r.Contains(pt) || r.Width*r.Height>best || !e.TryGetCurrentPattern(ScrollPattern.Pattern,out p)) continue;
+            var state=((ScrollPattern)p).Current;
+            if (vertical ? !state.VerticallyScrollable : !state.HorizontallyScrollable) continue;
+            found=e;
+            best=r.Width*r.Height;
+        }
+        if (found!=null) Check(found);
+        return found;
+    }
     void Action() {
         var e=Lookup(args.@ref);
         object p;
@@ -284,17 +415,17 @@ public class AlcoveDesktop {
             else throw new Refused("该元素不可设值");
             return;
         }
-        if (tool=="press_key" || tool=="type_text") { Keys(e); return; }
+        if (tool=="type_text" && e!=null) { InsertText(e); return; }
+        if (tool=="press_key" || tool=="type_text") { Keys(); return; }
         if (tool=="click" && e!=null && args.clickCount<=1 && (args.mouseButton==null || args.mouseButton=="left")) {
             if (e.TryGetCurrentPattern(InvokePattern.Pattern,out p)) { ((InvokePattern)p).Invoke(); return; }
             if (e.TryGetCurrentPattern(TogglePattern.Pattern,out p)) { ((TogglePattern)p).Toggle(); return; }
             if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern,out p)) { ((SelectionItemPattern)p).Select(); return; }
         }
-        if (tool=="scroll" && Scroll(e)) return;
+        if (tool=="scroll" && Scroll(e ?? ScrollableAt(args.x,args.y))) return;
         Point original;
         if (!GetCursorPos(out original)) throw new Refused(denied);
-        Point start=tool=="drag" ? Position(Lookup(args.fromRef),args.fromX,args.fromY) : Position(e,args.x,args.y);
-        Point end=tool=="drag" ? Position(Lookup(args.toRef),args.toX,args.toY) : start;
+        Point start=Position(e,args.x,args.y);
         try {
             if (!SetCursorPos(start.X,start.Y)) throw new Refused(denied);
             Hit(start);
@@ -311,17 +442,6 @@ public class AlcoveDesktop {
                     Send(MouseEvent(down),MouseEvent(down*2));
                     Thread.Sleep(35);
                 }
-            } else if (tool=="drag") {
-                CheckCursor(start);
-                Send(MouseEvent(2));
-                try {
-                    for (int i=1;i<=20;i++) {
-                        var next=new Point(start.X+(end.X-start.X)*i/20,start.Y+(end.Y-start.Y)*i/20);
-                        Hit(next);
-                        if (!SetCursorPos(next.X,next.Y)) throw new Refused(denied);
-                        Thread.Sleep(12);
-                    }
-                } finally { Send(MouseEvent(4)); }
             } else throw new Refused("未知操作");
         } finally { SetCursorPos(original.X,original.Y); }
     }
@@ -366,7 +486,7 @@ public class AlcoveDesktop {
         if (tool=="screenshot") return new {data=new {windowId,width,height},image=Screenshot(width,height)};
         root=AutomationElement.FromHandle(handle);
         if (root.Current.ProcessId!=target.pid) throw new Refused(changed);
-        if (tool=="get_app_state" || args.@ref!=null || args.fromRef!=null) Walk(root,0);
+        if (tool=="get_app_state" || tool=="scroll" || args.@ref!=null || args.fromRef!=null) Walk(root,0);
         if (tool=="get_app_state") {
             string image=null, screenshotError=null;
             if (!args.noScreenshot) {
@@ -375,6 +495,20 @@ public class AlcoveDesktop {
             }
             Verify();
             return new {data=new {windowId,width,height,elements=nodes,truncated,screenshotError},image};
+        }
+        if (tool=="drag") {
+            // Only preflight here. Cancellation can kill this process at any
+            // time. The host rechecks the window on each move and owns mouse-up.
+            Point a=Position(Lookup(args.fromRef),args.fromX,args.fromY);
+            Point b=Position(Lookup(args.toRef),args.toX,args.toY);
+            var points=new List<object>();
+            for (int step=0;step<=20;step++) {
+                var pt=new Point(a.X+(b.X-a.X)*step/20,a.Y+(b.Y-a.Y)*step/20);
+                Hit(pt);
+                points.Add(new {pt.X, pt.Y});
+            }
+            Verify();
+            return new {data=new {windowId,bounds,points}};
         }
         Action();
         return new { data=new {windowId,sent=true} };

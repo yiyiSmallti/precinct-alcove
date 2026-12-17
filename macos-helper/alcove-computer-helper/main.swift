@@ -140,7 +140,7 @@ struct Target {
   func check(_ item: AXUIElement) throws {
     guard !process.isTerminated, owner(item) == pid, windowID(window) == id,
       CFEqual(window, item) || element(item, "AXWindow").map({ CFEqual($0, window) }) == true,
-      read(item, "AXEnabled") as? Bool != false, !sensitive(item)
+      read(item, "AXEnabled") as? Bool != false, !sensitive(item), !pasteCommand(item)
     else { throw stale }
   }
 
@@ -206,7 +206,8 @@ struct Target {
     return (items, refs, truncated)
   }
 
-  func foreground(at point: CGPoint? = nil) throws {
+  @discardableResult
+  func foreground(at point: CGPoint? = nil) throws -> AXUIElement {
     guard process.isActive, !process.isTerminated, let focused = element(app, "AXFocusedWindow"),
       CFEqual(focused, window), windowID(focused) == id, frame(window) == bounds
     else { throw focusError }
@@ -218,7 +219,9 @@ struct Target {
           Float(point.x), Float(point.y), &hit) == .success, let hit
       else { throw focusError }
       try check(hit)
+      return hit
     }
+    return window
   }
 
   func send(_ event: CGEvent?) throws {
@@ -226,14 +229,13 @@ struct Target {
     event.postToPid(pid)
   }
 
-  func keyboard(_ tool: String, _ node: AXUIElement?) throws {
-    try foreground()
-    if let node {
-      guard AXUIElementSetAttributeValue(node, "AXFocused" as CFString, kCFBooleanTrue) == .success
-      else { throw focusError }
+  func keyboard(_ tool: String) throws {
+    try checkCancelled()
+    let closing = ["escape", "esc"].contains((args["key"] as? String ?? "").lowercased())
+    if !closing, pasteMenuOpen() {
+      throw Failure("包含粘贴命令的菜单已打开，请先按 Escape 关闭")
     }
-    guard let focus = element(app, "AXFocusedUIElement"), node.map({ CFEqual($0, focus) }) ?? true
-    else { throw focusError }
+    guard let focus = element(app, "AXFocusedUIElement") else { throw focusError }
     try check(focus)
     if tool == "type_text", let input = args["text"] as? String {
       var settable = DarwinBoolean(false)
@@ -246,15 +248,18 @@ struct Target {
         else { throw Failure("无法插入文字") }
         return
       }
-      for scalar in input.unicodeScalars {
-        try foreground()
+      for scalar in input {
+        try checkCancelled()
+        if process.isActive { try foreground() }
+        else if !onScreen() { throw focusError }
         guard let active = element(app, "AXFocusedUIElement"), CFEqual(active, focus) else {
           throw focusError
         }
         let chars = Array(String(scalar).utf16)
         for down in [true, false] {
           let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
-          event?.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars)
+          event?.flags = []
+          if down { event?.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars) }
           try send(event)
         }
       }
@@ -283,6 +288,7 @@ struct Target {
       default: throw Failure("不支持该修饰键")
       }
     }
+    guard safeChord(key, flags) else { throw Failure("不支持此快捷键") }
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
       event?.flags = flags
@@ -308,7 +314,7 @@ struct Target {
       } else {
         throw stale
       }
-      try foreground(at: p)
+      try inputPoint(p)
       return p
     }
     let node = try lookup("ref")
@@ -328,7 +334,12 @@ struct Target {
       guard AXUIElementSetAttributeValue(node, "AXValue" as CFString, newValue) == .success else {
         throw Failure("该元素不可设值")
       }
-    case "type_text", "press_key": try keyboard(tool, node)
+    case "type_text", "press_key":
+      if tool == "type_text", let node, let input = args["text"] as? String {
+        try insert(input, into: node)
+      } else {
+        try withKeyWindow { try keyboard(tool) }
+      }
     case "click":
       let button = args["mouseButton"] as? String ?? "left"
       let count = args["clickCount"] as? Int ?? 1
@@ -345,15 +356,22 @@ struct Target {
         ? (.right, .rightMouseDown, .rightMouseUp)
         : button == "middle"
           ? (.center, .otherMouseDown, .otherMouseUp) : (.left, .leftMouseDown, .leftMouseUp)
-      for index in 1...count {
-        try foreground(at: p)
-        for kind in [mouse.1, mouse.2] {
-          let event = CGEvent(
-            mouseEventSource: nil, mouseType: kind, mouseCursorPosition: p, mouseButton: mouse.0)
-          event?.setIntegerValueField(.mouseEventClickState, value: Int64(index))
-          try send(event)
+      func press() throws {
+        for index in 1...count {
+          try inputPoint(p)
+          for kind in [mouse.1, mouse.2] {
+            let event = CGEvent(
+              mouseEventSource: nil, mouseType: kind, mouseCursorPosition: p, mouseButton: mouse.0)
+            event?.setIntegerValueField(.mouseEventClickState, value: Int64(index))
+            try pointer(event, at: p)
+            usleep(28000)
+          }
         }
-        usleep(35000)
+      }
+      if needsKeyWindow(try inputPoint(p)) {
+        try withKeyWindow(press)
+      } else {
+        try press()
       }
     case "scroll":
       let p = try point(node, "x", "y")
@@ -363,12 +381,11 @@ struct Target {
       let delta =
         Int32(min(length * 0.8, 5000)) * (direction == "up" || direction == "left" ? 1 : -1)
       for _ in 0..<(args["pages"] as? Int ?? 1) {
-        try foreground(at: p)
+        try inputPoint(p)
         let event = CGEvent(
           scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
           wheel1: vertical ? delta : 0, wheel2: vertical ? 0 : delta, wheel3: 0)
-        event?.location = p
-        try send(event)
+        try pointer(event, at: p)
         usleep(60000)
       }
     case "drag":
@@ -376,19 +393,23 @@ struct Target {
       let start = p
       let end = try point(lookup("toRef"), "toX", "toY")
       func mouse(_ kind: CGEventType) throws {
-        try send(
+        try pointer(
           CGEvent(
-            mouseEventSource: nil, mouseType: kind, mouseCursorPosition: p, mouseButton: .left))
+            mouseEventSource: nil, mouseType: kind, mouseCursorPosition: p, mouseButton: .left), at: p)
       }
-      try mouse(.leftMouseDown)
-      defer { try? mouse(.leftMouseUp) }
-      for step in 1...20 {
-        let f = CGFloat(step) / 20
-        let next = CGPoint(x: start.x + (end.x - start.x) * f, y: start.y + (end.y - start.y) * f)
-        try foreground(at: next)
-        p = next
-        try mouse(.leftMouseDragged)
-        usleep(12000)
+      try withKeyWindow {
+        try inputPoint(start)
+        try holding({ try mouse(.leftMouseDown) }, release: { try? mouse(.leftMouseUp) }) {
+          for step in 1...20 {
+            let f = CGFloat(step) / 20
+            let next = CGPoint(
+              x: start.x + (end.x - start.x) * f, y: start.y + (end.y - start.y) * f)
+            try inputPoint(next)
+            p = next
+            try mouse(.leftMouseDragged)
+            usleep(12000)
+          }
+        }
       }
     default: throw Failure("未知操作")
     }
@@ -448,8 +469,11 @@ func run(_ request: Object) throws -> Object {
   guard let raw = read(app, "AXWindows") as? [AXUIElement] else { throw Failure(denied) }
   var list = [Object]()
   var windows = [AXUIElement]()
+  var ids = [CGWindowID]()
   for window in raw {
-    guard owner(window) == pid, let id = windowID(window), let r = frame(window) else { continue }
+    guard owner(window) == pid, let id = windowID(window) else { continue }
+    let minimized = read(window, "AXMinimized") as? Bool ?? false
+    guard let r = frame(window) ?? (minimized ? CGRect.zero : nil) else { continue }
     let title = text(window, "AXTitle")
     if title.range(
       of: "1password|bitwarden|keepass|dashlane|lastpass|proton pass|password manager|密码管理",
@@ -460,22 +484,18 @@ func run(_ request: Object) throws -> Object {
     list.append([
       "windowId": id, "windowIndex": list.count, "title": title, "width": r.width,
       "height": r.height,
-      "minimized": read(window, "AXMinimized") as? Bool ?? false,
+      "minimized": minimized,
     ])
+    ids.append(id)
     windows.append(window)
   }
   if tool == "list_windows" { return ["data": ["windows": list]] }
-  let index: Int
-  if let id = args["windowId"] as? UInt32 {
-    guard let found = windows.firstIndex(where: { windowID($0) == id }) else { throw stale }
-    index = found
-  } else {
-    index = args["windowIndex"] as? Int ?? 0
-  }
-  guard windows.indices.contains(index), let frame = frame(windows[index]),
-    let id = windowID(windows[index]),
-    list[index]["minimized"] as? Bool != true
-  else { throw Failure("窗口不可用，请检查编号或还原窗口") }
+  let index = try selectWindow(args, ids: ids)
+  let id = ids[index]
+  let minimized = list[index]["minimized"] as? Bool == true
+  guard windowID(windows[index]) == id,
+    let frame = frame(windows[index]) ?? (minimized ? CGRect.zero : nil)
+  else { throw stale }
   let targetWindow = Target(
     process: process, app: app, window: windows[index], id: id, bounds: frame, args: args)
   var data = list[index]
@@ -485,12 +505,16 @@ func run(_ request: Object) throws -> Object {
     data["elements"] = items
     data["truncated"] = truncated
   } else if tool != "screenshot" {
+    catchCancellation()
     try targetWindow.action(tool)
     data["sent"] = true
     return ["data": data]
   }
   if args["noScreenshot"] as? Bool != true {
-    do { reply["image"] = try capture(id, pid, frame) } catch let failure as Failure {
+    do {
+      guard !minimized else { throw Failure("窗口已最小化，可读取元素，截图前请还原窗口") }
+      reply["image"] = try capture(id, pid, frame)
+    } catch let failure as Failure {
       if tool == "screenshot" { throw failure }
       data["screenshotError"] = failure.message
     }
@@ -500,6 +524,9 @@ func run(_ request: Object) throws -> Object {
   return reply
 }
 
+#if COMPUTER_INPUT_TEST
+try testWindowInput()
+#else
 do {
   let raw = FileHandle.standardInput.readDataToEndOfFile()
   let request = try JSONSerialization.jsonObject(with: raw) as? Object ?? [:]
@@ -509,3 +536,4 @@ do {
   let msg = (error as? Failure)?.message ?? "无法处理电脑操作请求"
   FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: ["error": msg]))
 }
+#endif

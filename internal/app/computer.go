@@ -5,13 +5,16 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/computeruse"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/hostipc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 //go:embed computer_mcp.js
@@ -26,6 +29,7 @@ type computerAccess struct {
 type computerGrant struct {
 	session *computeruse.Session
 	owner   string
+	configs map[string]bool
 }
 
 func (a *App) computerGrant(ws string) computerGrant {
@@ -65,18 +69,22 @@ func (a *App) EnableComputer(ws string, on bool) *computeruse.Session {
 	if g.session == nil {
 		// Rotate the IPC target on every activation. An old task never regains
 		// the ability to call tools after the user turns them off and back on.
-		g = computerGrant{computeruse.New(computeruse.Native{}), computerOwner + rand.Text() + ":" + ws}
+		g = computerGrant{
+			session: computeruse.New(computeruse.Native{}),
+			owner:   computerOwner + rand.Text() + ":" + ws,
+			configs: make(map[string]bool),
+		}
 		a.computer.workspaces[ws] = g
 	}
 	return g.session
 }
 
-func (a *App) addComputerServer(ws string, servers map[string]mcpConfigServer) {
+func (a *App) addComputerServer(ws string, servers map[string]mcpConfigServer) string {
 	a.computer.mu.Lock()
 	defer a.computer.mu.Unlock()
 	g := a.computer.workspaces[ws]
 	if g.session == nil {
-		return
+		return ""
 	}
 	env := map[string]string{}
 	for _, kv := range a.pluginChan.ownerEnv(g.owner) {
@@ -87,25 +95,91 @@ func (a *App) addComputerServer(ws string, servers map[string]mcpConfigServer) {
 		env[k] = ""
 	}
 	servers["alcove-computer"] = mcpConfigServer{Command: a.cfg.Node, Args: []string{"--input-type=commonjs", "-e", computerAdapter}, Env: env}
+	return g.owner
 }
 
-func (a *App) computerCall(ctx context.Context, owner, method string, params json.RawMessage) (any, error) {
+// Remember the content-addressed paths computed by the host for this activation.
+// Never trust the current contents of a file a different workspace can edit.
+func (a *App) bindComputerConfig(ws, owner, path string) {
+	a.computer.mu.Lock()
+	defer a.computer.mu.Unlock()
+	if g := a.computer.workspaces[ws]; g.owner == owner {
+		g.configs[path] = true
+	}
+}
+
+// The token in a readable MCP config is only a routing key. Index starts
+// stdio servers as direct children. Match the kernel's peer information to
+// the actual launch, then match the Index-supplied session to its live tasks.
+func (a *App) computerRuntime(att *hostipc.Attachment, w *workspace.Workspace) *alrt.Process {
+	parent := a.pluginChan.srv.PeerParentPID(att)
+	if parent <= 0 {
+		return nil
+	}
+	for _, key := range a.Runtimes.Keys() {
+		if key.Profile != w.Profile || key.Cwd != w.Dir || key.Kind != alrt.KindIndex {
+			continue
+		}
+		p := a.Runtimes.Get(key)
+		if p == nil || p.Pid() != parent || p.Spec.ReadOnly || p.Spec.Owner != "" || p.Stopping() {
+			continue
+		}
+		select {
+		case <-p.Exited():
+			return nil
+		default:
+		}
+		a.computer.mu.Lock()
+		g := a.computer.workspaces[w.ID]
+		ok := g.owner == att.Target && g.configs[envValue(p.Spec.Env, MCPConfigEnv)]
+		a.computer.mu.Unlock()
+		if ok {
+			return p
+		}
+	}
+	return nil
+}
+
+func (a *App) computerTask(p *alrt.Process, ws, session string) bool {
+	if session == "" || !slices.Contains(p.Running(), session) {
+		return false
+	}
+	t, ok := a.Tasks.Get(ws, session)
+	if !ok || t.RuntimeKind() != alrt.KindIndex || t.IsTerminal() || t.HeldBy != "" || t.HandedTo != "" ||
+		t.Source != "" || permission.Stricter(t.Permission, permission.Ask) {
+		return false
+	}
+	if t.Worktree != nil {
+		return t.Worktree.Name == p.Spec.Worktree
+	}
+	return p.Spec.Worktree == "" || p.Spec.Worktree == layerPrefix+session
+}
+
+func (a *App) computerCall(ctx context.Context, att *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
+	owner := att.Target
 	_, ws, _ := strings.Cut(strings.TrimPrefix(owner, computerOwner), ":")
 	g := a.computerGrant(ws)
 	w, err := a.Workspaces.Find(ws)
 	if err != nil || w.OwnerName() != workspace.Personal || g.owner != owner || g.session == nil {
 		return nil, &jsonrpc.Error{Code: hostipc.CodeUnauthorized, Message: "电脑操作未开启"}
 	}
+	runtime := a.computerRuntime(att, w)
+	if runtime == nil {
+		return nil, &jsonrpc.Error{Code: hostipc.CodeUnauthorized, Message: "电脑操作仅供当前工作区获授权的 Index 运行时使用"}
+	}
 	switch method {
 	case "computer.list":
 		return map[string]any{"tools": computeruse.Tools()}, nil
 	case "computer.call":
 		var p struct {
-			Name      string
-			Arguments map[string]any
+			Name, Session string
+			Arguments     map[string]any
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, badParams(err)
+		}
+		if !a.computerTask(runtime, ws, p.Session) {
+			return nil, &jsonrpc.Error{Code: hostipc.CodeUnauthorized, Message: "电脑操作需要当前工作区正在运行的交互式任务"}
 		}
 		r, err := g.session.Call(ctx, p.Name, p.Arguments)
 		if err != nil {

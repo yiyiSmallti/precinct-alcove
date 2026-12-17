@@ -37,7 +37,7 @@ readline.createInterface({input: process.stdin}).on('line', line => {
       capabilities: {tools: {}}, serverInfo: {name: 'alcove-computer', version: '1'}}})
     case 'ping': return send(process.stdout, {id, result: {}})
     case 'tools/list': return request(id, 'computer.list', {})
-    case 'tools/call': return request(id, 'computer.call', {name: params.name, arguments: params.arguments})
+    case 'tools/call': return request(id, 'computer.call', {name: params.name, arguments: params.arguments, session: params._meta?.['alcove/sessionId']})
     default: send(process.stdout, {id, error: {code: -32601, message: 'Unknown method'}})
   }
 }).on('close', () => { for (const socket of pending.values()) socket.destroy() })

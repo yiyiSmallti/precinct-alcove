@@ -161,6 +161,7 @@ case $plat in
         -o "$out/alcove-screen-helper"
       chmod +x "$out/alcove-screen-helper"
       swiftc -O -target "${swift_arch}-apple-macos13.0" \
+        "$root/macos-helper/alcove-computer-helper/WindowInput.swift" \
         "$root/macos-helper/alcove-computer-helper/main.swift" \
         -o "$out/alcove-computer-helper"
     fi

@@ -44,3 +44,15 @@ func command(ctx context.Context, raw []byte) (*exec.Cmd, error) {
 	cmd.Stdin = strings.NewReader(base64.StdEncoding.EncodeToString(desktopSource) + "\n" + base64.StdEncoding.EncodeToString(raw) + "\n")
 	return cmd, nil
 }
+
+func runNative(ctx context.Context, q Request, raw []byte) (Result, error) {
+	cmd, err := command(ctx, raw)
+	if err != nil {
+		return Result{}, err
+	}
+	r, err := readResult(ctx, cmd)
+	if err != nil || q.Tool != "drag" {
+		return r, err
+	}
+	return finishDrag(ctx, q.Target, r)
+}

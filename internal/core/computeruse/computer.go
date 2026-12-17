@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,11 +78,7 @@ func (Native) Run(ctx context.Context, q Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	cmd, err := command(ctx, raw)
-	if err != nil {
-		return Result{}, err
-	}
-	return readResult(ctx, cmd)
+	return runNative(ctx, q, raw)
 }
 
 func readResult(ctx context.Context, cmd *exec.Cmd) (Result, error) {
@@ -150,10 +148,32 @@ func (s *Session) Close() {
 }
 
 func (s *Session) Inventory(ctx context.Context) (Result, error) {
+	// A refresh can overlap granting or re-granting an app. Only prune
+	// grants that existed before this particular successful inventory.
+	s.mu.Lock()
+	before := maps.Clone(s.grants)
+	s.mu.Unlock()
 	r, err := s.driver.Run(ctx, Request{Tool: "list_apps"})
 	if err != nil {
 		return Result{}, err
 	}
+	live := make(map[Application]bool)
+	for _, app := range r.Apps {
+		live[app] = true
+	}
+	s.mu.Lock()
+	for app, old := range before {
+		// An app that merely has no visible window right now keeps its grant.
+		// A newer launch of it, or a reused PID, replaces the old identity.
+		replaced := !live[app] && slices.ContainsFunc(r.Apps, func(b Application) bool {
+			return b.PID == app.PID || b.Path == app.Path
+		})
+		if replaced && s.grants[app].Context == old.Context {
+			old.cancel()
+			delete(s.grants, app)
+		}
+	}
+	s.mu.Unlock()
 	sort.SliceStable(r.Apps, func(i, j int) bool { return r.Apps[i].Name < r.Apps[j].Name })
 	return r, nil
 }
