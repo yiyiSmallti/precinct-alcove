@@ -50,13 +50,19 @@ final class TerminalMirrorState {
         for f in gate.answer(r) {
             feedFrame(f)
         }
-        lines = screen.lines
+        redraw()
     }
 
     func applyFrame(_ f: TerminalFramePush) {
         guard let f = gate.frame(f) else { return }
         feedFrame(f)
-        lines = screen.lines
+        redraw()
+    }
+
+    /// The screen as it is, with the cursor 设置 › 终端 asks for.
+    func redraw() {
+        let cursor = UserDefaults.standard.string(forKey: PhoneSetting.terminalCursor).flatMap(TerminalCursor.init) ?? .hidden
+        lines = screen.lines(cursor: alive ? cursor : .hidden)
     }
 
     private func feedFrame(_ f: TerminalFramePush) {
@@ -92,7 +98,9 @@ struct TerminalMirrorView: View {
     @State private var copied = false
     @State private var resuming = false
     @State private var settings = false
-    @AppStorage("terminal.points") private var points = 13.0
+    @AppStorage(PhoneSetting.terminalSize) private var points = 13.0
+    @AppStorage(PhoneSetting.terminalFont) private var font = TerminalFont.system
+    @AppStorage(PhoneSetting.terminalCursor) private var cursor = TerminalCursor.hidden
 
     private static let surfaceBg = Color(red: 0.086, green: 0.094, blue: 0.114)
     private static let surfaceFg = Color(red: 0.90, green: 0.91, blue: 0.93)
@@ -127,8 +135,8 @@ struct TerminalMirrorView: View {
                             ScrollView([.vertical, .horizontal]) {
                                 LazyVStack(alignment: .leading, spacing: 1) {
                                     ForEach(Array(mirror.lines.enumerated()), id: \.offset) { idx, line in
-                                        Text(Self.attributed(line, points: points))
-                                            .font(.system(size: points, design: .monospaced))
+                                        Text(Self.attributed(line, points: points, face: font))
+                                            .font(font.of(points))
                                             .fixedSize(horizontal: true, vertical: false)
                                             .frame(minHeight: points * 1.25, alignment: .leading)
                                             .id(idx)
@@ -164,6 +172,7 @@ struct TerminalMirrorView: View {
             footer
         }
         .sheet(isPresented: $settings) { TerminalSettings() }
+        .onChange(of: cursor) { mirror?.redraw() }
         .accessibilityIdentifier("terminal-mirror-view")
         .task(id: session) {
             mirror = model.startWatchingTerminal(workspace: workspace, session: session)
@@ -233,7 +242,7 @@ struct TerminalMirrorView: View {
 
     // MARK: - ANSI Color & AttributedString
 
-    private static func attributed(_ line: TerminalLine, points: CGFloat) -> AttributedString {
+    private static func attributed(_ line: TerminalLine, points: CGFloat, face: TerminalFont) -> AttributedString {
         if line.spans.isEmpty {
             return AttributedString(" ")
         }
@@ -247,7 +256,7 @@ struct TerminalMirrorView: View {
             let bg = st.inverse ? rawFg : rawBg
             seg.foregroundColor = st.faint ? fg.opacity(0.55) : fg
             if let bg { seg.backgroundColor = bg }
-            var font = Font.system(size: points, weight: st.bold ? .bold : .regular, design: .monospaced)
+            var font = face.of(points, bold: st.bold)
             if st.italic { font = font.italic() }
             seg.font = font
             if st.underline { seg.underlineStyle = .single }

@@ -260,7 +260,7 @@ struct ConnectionEvent: Identifiable {
     }
 }
 
-private struct ConnectionLog: View {
+struct ConnectionLog: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {

@@ -24,18 +24,70 @@ struct TerminalShortcut: Codable, Identifiable, Equatable {
     }
 }
 
+enum TerminalFont: String, CaseIterable {
+    case system, menlo, courier
+
+    var title: String {
+        switch self {
+        case .system: return String(localized: "系统等宽")
+        case .menlo: return "Menlo"
+        case .courier: return "Courier New"
+        }
+    }
+
+    func of(_ points: CGFloat, bold: Bool = false) -> Font {
+        let weight = bold ? Font.Weight.bold : .regular
+        switch self {
+        case .system: return .system(size: points, weight: weight, design: .monospaced)
+        case .menlo: return .custom("Menlo", fixedSize: points).weight(weight)
+        case .courier: return .custom("Courier New", fixedSize: points).weight(weight)
+        }
+    }
+}
+
+/// 设置 › 终端 over the terminal.
 struct TerminalSettings: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("terminal.points") private var points = 13.0
-    @AppStorage("terminal.keys") private var keys = Data()
+
+    var body: some View {
+        NavigationStack {
+            TerminalSettingsForm()
+                .navigationTitle("终端设置")
+                .toolbar { Button("完成") { dismiss() } }
+        }
+    }
+}
+
+struct TerminalSettingsForm: View {
+    @AppStorage(PhoneSetting.terminalSize) private var points = 13.0
+    @AppStorage(PhoneSetting.terminalFont) private var font = TerminalFont.system
+    @AppStorage(PhoneSetting.terminalCursor) private var cursor = TerminalCursor.hidden
+    @AppStorage(PhoneSetting.terminalKeys) private var keys = Data()
     @State private var item = TerminalShortcut()
     @State private var remove: TerminalShortcut?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Stepper("字号 \(Int(points)) pt", value: $points, in: 8...26, step: 1)
+        Form {
+            Group {
+                Section("显示效果") {
+                    Text(verbatim: "$ git status\nOn branch main")
+                        .font(font.of(points))
+                        .accessibilityHidden(true)
+                    Stepper("字号 \(Int(points)) pt", value: $points, in: 8...26, step: 1)
+                        .accessibilityIdentifier("settings-terminal-size")
+                    Picker("字体", selection: $font) {
+                        ForEach(TerminalFont.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("settings-terminal-font")
+                    Picker("光标", selection: $cursor) {
+                        Text("不显示").tag(TerminalCursor.hidden)
+                        Text("方块").tag(TerminalCursor.block)
+                        Text("下划线").tag(TerminalCursor.underline)
+                    }
+                    .accessibilityIdentifier("settings-terminal-cursor")
+                }
                 Section("自定义键和快捷命令") {
+                    if keys.shortcuts.isEmpty { Text("还没有添加").foregroundStyle(Pc.ink3) }
                     ForEach(keys.shortcuts) { entry in
                         HStack {
                             Button {
@@ -80,12 +132,11 @@ struct TerminalSettings: View {
                     Text("快捷命令确认后会自动回车。请勿在这里保存密码或密钥。")
                 }
             }
-            .navigationTitle("终端设置")
-            .toolbar { Button("完成") { dismiss() } }
-            .alert("移除快捷项？", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }), presenting: remove) { entry in
-                Button("移除", role: .destructive) { save(keys.shortcuts.filter { $0.id != entry.id }) }
-                Button("取消", role: .cancel) {}
-            }
+            .listRowBackground(Pc.paper)
+        }
+        .alert("移除快捷项？", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }), presenting: remove) { entry in
+            Button("移除", role: .destructive) { save(keys.shortcuts.filter { $0.id != entry.id }) }
+            Button("取消", role: .cancel) {}
         }
     }
 
@@ -101,7 +152,7 @@ private extension Data {
 struct CustomTerminalKeys: View {
     let modes: () -> TerminalKeyModes
     let send: (Data) -> Void
-    @AppStorage("terminal.keys") private var keys = Data()
+    @AppStorage(PhoneSetting.terminalKeys) private var keys = Data()
     @State private var pending: TerminalShortcut?
 
     var body: some View {

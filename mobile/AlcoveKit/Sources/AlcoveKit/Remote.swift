@@ -212,9 +212,14 @@ public final class RemoteSession: @unchecked Sendable {
 
     // MARK: alcove-remote/1 calls
 
-    public func registerPush(token: String) async throws {
-        struct Registration: Encodable { var token: String }
-        _ = try await rpc.call("remote.push.register", Registration(token: token), as: RPCConnection.Empty.self)
+    /// Returns whether the desktop leaves out the muted categories; an
+    /// older one pushes everything.
+    @discardableResult
+    public func registerPush(token: String, muted: Set<AlertCategory> = []) async throws -> Bool {
+        struct Registration: Encodable { var token: String; var mute: [String] }
+        struct Reply: Decodable { var filters: Bool? }
+        let mute = AlertCategory.allCases.filter(muted.contains).map(\.rawValue)
+        return try await rpc.call("remote.push.register", Registration(token: token, mute: mute), as: Reply.self).filters == true
     }
 
     public func snapshot() async throws -> RemoteSnapshot {

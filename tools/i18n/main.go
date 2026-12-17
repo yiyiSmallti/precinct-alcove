@@ -152,7 +152,7 @@ func extract() (catalog, error) {
 						}
 					case *ast.SelectorExpr:
 						// Task alerts travel untranslated between devices.
-						if base == "app" && (fun.Sel.Name == "alert" || fun.Sel.Name == "alertAbout") {
+						if base == "app" && (fun.Sel.Name == "alert" || fun.Sel.Name == "alertAbout" || fun.Sel.Name == "alertWaiting") {
 							add(literal(x.Args[len(x.Args)-1]))
 						}
 					}

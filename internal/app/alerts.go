@@ -30,12 +30,21 @@ func (a *App) SetTaskAlertHandler(f func(mesh.TaskAlert)) {
 
 func (a *App) alert(message string) { a.alertAbout("", "", message) }
 
+// alertWaiting is an alert of no kind about something that waits for the user.
+func (a *App) alertWaiting(message string) {
+	a.sendAlert(mesh.TaskAlert{Message: message, NeedsUser: true})
+}
+
 // alertAbout is an alert of a kind (mesh.Alert*) about a session.
 func (a *App) alertAbout(kind, session, message string) {
-	if message == "" {
+	a.sendAlert(mesh.TaskAlert{Message: message, Kind: kind, Session: session})
+}
+
+func (a *App) sendAlert(item mesh.TaskAlert) {
+	if item.Message == "" {
 		return
 	}
-	item := mesh.TaskAlert{ID: rand.Text(), At: a.now().UnixMilli(), Message: message, Kind: kind, Session: session}
+	item.ID, item.At = rand.Text(), a.now().UnixMilli()
 	a.alerts.Lock()
 	a.alerts.history = append([]mesh.TaskAlert{item}, a.alerts.history...)
 	if len(a.alerts.history) > 50 {
@@ -48,7 +57,7 @@ func (a *App) alertAbout(kind, session, message string) {
 	}
 	if a.Mesh != nil {
 		a.Mesh.BroadcastNotification(mesh.NotifyTaskAlert, item)
-		a.pushAlert(message)
+		a.pushAlert(item)
 	}
 }
 

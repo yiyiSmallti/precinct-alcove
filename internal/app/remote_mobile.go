@@ -26,6 +26,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 )
 
 var errMobileRole = errors.New("这项操作需要完全控制权限")
@@ -51,6 +52,8 @@ type mobileRequest struct {
 	Name        string   `json:"name"`
 	Signature   string   `json:"signature"`
 	Soul        string   `json:"soul"`
+	// Audio is mono 16 kHz PCM, 16-bit little endian.
+	Audio []byte `json:"audio"`
 }
 
 type mobileResult = map[string]any
@@ -66,7 +69,8 @@ func (a *App) handleMobileRequest(ctx context.Context, peer mesh.TrustedPeer, me
 	case mesh.MethodFilesList, mesh.MethodFilesSearch, mesh.MethodFilesRead, mesh.MethodFilesWrite,
 		mesh.MethodGitStatus, mesh.MethodGitStage, mesh.MethodGitCommit, mesh.MethodGitPush,
 		mesh.MethodPRList, mesh.MethodPRMerge, mesh.MethodAutomationList, mesh.MethodAutomationPause,
-		mesh.MethodBotList, mesh.MethodBotSave, mesh.MethodUsage:
+		mesh.MethodBotList, mesh.MethodBotSave, mesh.MethodUsage,
+		mesh.MethodVoiceStatus, mesh.MethodVoiceTranscribe:
 	default:
 		return nil, false, nil
 	}
@@ -87,6 +91,8 @@ func (a *App) mobileCall(ctx context.Context, method string, r mobileRequest) (a
 	switch method {
 	case mesh.MethodUsage:
 		return a.UsageReport(), nil
+	case mesh.MethodVoiceStatus, mesh.MethodVoiceTranscribe:
+		return a.mobileVoice(ctx, method, r)
 	case mesh.MethodAutomationList:
 		return mobileResult{"automations": a.Automations()}, nil
 	case mesh.MethodAutomationPause:
@@ -135,6 +141,48 @@ func (a *App) mobileCall(ctx context.Context, method string, r mobileRequest) (a
 	default:
 		return mobileGit(ctx, w.Dir, method, r)
 	}
+}
+
+// Four minutes of sound, the longest recording a phone sends: about as much
+// as its attachments may hold.
+const mobileAudioLimit = 4 * 60 * 2 * speech.SampleRate
+
+// mobileVoice recognizes a phone's recording the way this computer does its
+// own, so it goes nowhere the user has not agreed to here.
+func (a *App) mobileVoice(ctx context.Context, method string, r mobileRequest) (any, error) {
+	cfg, err := a.Voice()
+	if err != nil {
+		return nil, err
+	}
+	if method == mesh.MethodVoiceStatus {
+		out := mobileResult{"ready": true, "cloud": cfg.Normalized().Engine == speech.EngineOpenAI}
+		if err := a.mobileVoiceReady(cfg); err != nil {
+			out["ready"], out["reason"] = false, err.Error()
+		}
+		return out, nil
+	}
+	if err := a.mobileVoiceReady(cfg); err != nil {
+		return nil, err
+	}
+	if len(r.Audio) > mobileAudioLimit {
+		return nil, errors.New("录音太长，请分段说")
+	}
+	name := ""
+	if w, err := a.Workspaces.Find(r.WorkspaceID); err == nil {
+		name = w.Name
+	}
+	res, err := a.TranscribeSpeech(ctx, speech.DecodePCM16LE(r.Audio), name, nil)
+	if err != nil {
+		return nil, err
+	}
+	return mobileResult{"text": res.Text}, nil
+}
+
+func (a *App) mobileVoiceReady(cfg speech.Settings) error {
+	if !cfg.Enabled {
+		return errors.New("电脑上没有打开语音输入，请先在电脑的语音设置里打开")
+	}
+	return a.SpeechReady(cfg)
 }
 
 func mobileRevision(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }

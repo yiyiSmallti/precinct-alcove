@@ -886,7 +886,7 @@ func (a *App) alertMail(db *mailbox.Store) {
 		return
 	}
 	if asks {
-		a.alert("有 agent 在等你回答")
+		a.alertWaiting("有 agent 在等你回答")
 	} else {
 		a.alert("有 agent 给你发了消息")
 	}

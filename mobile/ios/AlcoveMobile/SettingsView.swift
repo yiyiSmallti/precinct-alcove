@@ -1,137 +1,22 @@
 import AlcoveKit
 import SwiftUI
 
-/// The desktop's settings and projects the phone can change, this phone,
-/// the desktops it trusts, and how the link is protected.
+/// 设置: one row per page. What this phone remembers about itself first,
+/// then the computer in front and the ones it is paired with.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Binding var path: [Route]
-    @State private var name = ""
-    @State private var forgetting: TrustedDesktop?
-    @State private var creating = false
-    @State private var renaming: Workspace?
-    @State private var removing: Workspace?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 linkCard.padding(.top, 8)
-                SectionTitle("通知")
-                PaperGroup {
-                    Toggle(isOn: Binding(
-                        get: { model.pushEnabled },
-                        set: { enabled in Task { await model.changePush(enabled) } }
-                    )) {
-                        Label("后台推送", systemImage: "bell")
-                    }
-                    .disabled(model.pushBusy)
-                    .accessibilityIdentifier("settings-push-toggle")
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 52)
-                }
-                Text(model.pushStatus.isEmpty
-                    ? String(localized: "在这部手机上接收所有已配对且支持推送的电脑发来的通知。")
-                    : model.pushStatus)
-                    .font(.caption).foregroundStyle(Pc.ink3)
-                    .padding(.horizontal, 4)
-
-                if model.snapshot != nil {
-                    SectionTitle("电脑上的设置")
-                    DesktopSettingsGroup()
-
-                    SectionTitle("项目", count: nil)
-                    PaperGroup {
-                        ForEach(model.projects) { w in
-                            ProjectRow(workspace: w, rename: { renaming = w }, remove: { removing = w })
-                                .projectRemoval(w, removing: $removing)
-                            GroupDivider(inset: 60)
-                        }
-                        Button { creating = true } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "folder.badge.plus")
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(width: 32, height: 32)
-                                    .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
-                                Text("新建项目")
-                            }
-                            .foregroundStyle(model.readOnly ? Pc.ink3 : Pc.accent)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 52)
-                        }
-                        .buttonStyle(RowButtonStyle())
-                        .disabled(model.readOnly || !model.online)
-                        .accessibilityIdentifier("settings-new-project")
-                    }
-                }
-
-                SectionTitle("这部手机")
-                PaperGroup {
-                    ValueRow(title: "名字", icon: "iphone") {
-                        TextField("名字", text: $name)
-                            .multilineTextAlignment(.trailing)
-                            .foregroundStyle(Pc.ink)
-                            .submitLabel(.done)
-                            .onSubmit { model.rename(name) }
-                    }
-                    GroupDivider()
-                    ValueRow(title: "指纹", icon: "touchid") {
-                        Text(model.identity?.fingerprint ?? "").font(.pcMonoSmall).foregroundStyle(Pc.ink2).textSelection(.enabled)
-                    }
-                }
-
-                if !model.runtimes.isEmpty {
-                    SectionTitle("正在运行", count: nil)
-                    PaperGroup {
-                        ForEach(Array(model.runtimes.enumerated()), id: \.offset) { i, r in
-                            if i > 0 { GroupDivider() }
-                            RuntimeRow(runtime: r)
-                        }
-                    }
-                }
-
-                SectionTitle("已配对的电脑")
-                PaperGroup {
-                    ForEach(model.desktops) { d in
-                        DesktopRow(desk: d, active: d.id == model.activeID) {
-                            model.select(d.id)
-                            path = []
-                        } forget: {
-                            forgetting = d
-                        }
-                        GroupDivider()
-                    }
-                    Button { path.append(.pair) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "plus")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(width: 32, height: 32)
-                                .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
-                            Text("添加电脑")
-                        }
-                        .foregroundStyle(Pc.accent)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 52)
-                    }
-                    .buttonStyle(RowButtonStyle())
-                }
-
-                SectionTitle("我的电脑")
-                MyComputersGroup { path = [] }
-
-                SectionTitle("关于")
-                PaperGroup {
-                    ValueRow(title: "加密", icon: "lock") { Text("alcove-e2ee/1").font(.pcMonoSmall).foregroundStyle(Pc.ink2) }
-                    GroupDivider()
-                    ValueRow(title: "密钥交换", icon: "key") { Text("X25519 临时密钥").foregroundStyle(Pc.ink2) }
-                    GroupDivider()
-                    ValueRow(title: "身份认证", icon: "signature") { Text("Ed25519 双向签名").foregroundStyle(Pc.ink2) }
-                    GroupDivider()
-                    ValueRow(title: "版本", icon: "info.circle") {
-                        Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "").foregroundStyle(Pc.ink2)
-                    }
-                }
+                SectionTitle("手机")
+                rows([.appearance, .chat, .alerts, .voice, .terminal, .links])
+                SectionTitle("电脑")
+                rows([.computer, .projects, .desktops])
+                SectionTitle("更多")
+                rows([.phone, .connection, .about])
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
@@ -139,17 +24,18 @@ struct SettingsView: View {
         .pcGround()
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { name = model.phoneName }
-        .onDisappear { model.rename(name) }
-        .sheet(isPresented: $creating) { NewProjectSheet { _ in } }
-        .projectEditing(renaming: $renaming)
-        .confirmationDialog("忘记「\(forgetting?.deviceName ?? "")」？", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible) {
-            Button("忘记这台电脑", role: .destructive) {
-                if let d = forgetting { model.forget(d.id) }
-                forgetting = nil
+    }
+
+    private func rows(_ pages: [SettingsPage]) -> some View {
+        PaperGroup {
+            ForEach(pages, id: \.self) { page in
+                if page != pages.first { GroupDivider(inset: 60) }
+                Button { path.append(.settingsPage(page)) } label: {
+                    ValueRow(title: page.title, icon: page.icon) { Disclosure() }
+                }
+                .buttonStyle(RowButtonStyle())
+                .accessibilityIdentifier("settings-page-\(page.rawValue)")
             }
-        } message: {
-            Text("这会删除手机上与这台电脑相关的所有草稿、待发送消息和附件，无法恢复。电脑仍会信任这部手机。")
         }
     }
 }
@@ -187,6 +73,119 @@ extension SettingsView {
         case .online(let t): return String(localized: "已连接「\(desk)」· \(NSLocalizedString(t.label, comment: ""))")
         case .connecting: return String(localized: "正在连接「\(desk)」…")
         case .offline, .idle: return String(localized: "没连上「\(desk)」")
+        }
+    }
+}
+
+/// 电脑上的设置: the desktop's own settings and what runs there.
+struct ComputerSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        SettingsScroll {
+            if model.partial || model.snapshot == nil {
+                SettingsNote("连上电脑后，才能查看和修改电脑上的设置。").padding(.top, 12)
+            } else {
+                DesktopSettingsGroup().padding(.top, 12)
+                SettingsNote(model.readOnly ? "这部手机只有只读权限，不能修改。" : "改动会保存到「\(model.active?.deviceName ?? "")」，对它的所有设备生效。")
+                if !model.runtimes.isEmpty {
+                    SectionTitle("正在运行", count: nil)
+                    PaperGroup {
+                        ForEach(Array(model.runtimes.enumerated()), id: \.offset) { i, r in
+                            if i > 0 { GroupDivider() }
+                            RuntimeRow(runtime: r)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 项目: the desktop's projects, to add, rename or remove.
+struct ProjectSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var creating = false
+    @State private var renaming: Workspace?
+    @State private var removing: Workspace?
+
+    var body: some View {
+        SettingsScroll {
+            PaperGroup {
+                ForEach(model.projects) { w in
+                    ProjectRow(workspace: w, rename: { renaming = w }, remove: { removing = w })
+                        .projectRemoval(w, removing: $removing)
+                    GroupDivider(inset: 60)
+                }
+                Button { creating = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                            .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                        Text("新建项目")
+                    }
+                    .foregroundStyle(model.readOnly ? Pc.ink3 : Pc.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                }
+                .buttonStyle(RowButtonStyle())
+                .disabled(model.readOnly || !model.online)
+                .accessibilityIdentifier("settings-new-project")
+            }
+            .padding(.top, 12)
+        }
+        .sheet(isPresented: $creating) { NewProjectSheet { _ in } }
+        .projectEditing(renaming: $renaming)
+    }
+}
+
+/// 已配对的电脑, and the account's others.
+struct DesktopsSettings: View {
+    @Environment(AppModel.self) private var model
+    @Binding var path: [Route]
+    @State private var forgetting: TrustedDesktop?
+
+    var body: some View {
+        SettingsScroll {
+            PaperGroup {
+                ForEach(model.desktops) { d in
+                    DesktopRow(desk: d, active: d.id == model.activeID) {
+                        model.select(d.id)
+                        path = []
+                    } forget: {
+                        forgetting = d
+                    }
+                    GroupDivider()
+                }
+                Button { path.append(.pair) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                            .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                        Text("添加电脑")
+                    }
+                    .foregroundStyle(Pc.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                }
+                .buttonStyle(RowButtonStyle())
+            }
+            .padding(.top, 12)
+
+            SectionTitle("我的电脑")
+            MyComputersGroup { path = [] }
+        }
+        .confirmationDialog("忘记「\(forgetting?.deviceName ?? "")」？", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible) {
+            Button("忘记这台电脑", role: .destructive) {
+                if let d = forgetting { model.forget(d.id) }
+                forgetting = nil
+            }
+        } message: {
+            Text("这会删除手机上与这台电脑相关的项目列表、草稿、待发送消息和附件，无法恢复。电脑仍会信任这部手机。")
         }
     }
 }
