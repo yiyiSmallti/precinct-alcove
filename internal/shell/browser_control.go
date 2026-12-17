@@ -1,0 +1,420 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/browserctl"
+)
+
+var _ browserctl.Controller = (*Shell)(nil)
+
+// Commands for a workspace share the same user-visible tabs. The channel
+// serializes commands without blocking the UI mutex during WebView calls.
+type browserQueue struct {
+	slot       chan struct{}
+	generation uint64
+	stop       context.CancelFunc
+	current    string
+	next       int
+}
+
+func (s *Shell) browserHeld(ws string) bool {
+	if tab := s.browsers[ws]; tab != nil && tab.held {
+		return true
+	}
+	for key, tab := range s.extraWeb {
+		if strings.HasPrefix(key, ws+"|") && tab.held {
+			return true
+		}
+	}
+	return false
+}
+
+// A command addressed to a background tab must still leave a takeover
+// button on the tab the user can actually see.
+func (s *Shell) browserActiveRecently(ws string) bool {
+	if t := s.browsers[ws]; t != nil && (t.recording || time.Since(t.agentAt) < agentLately) {
+		return true
+	}
+	for key, t := range s.extraWeb {
+		if strings.HasPrefix(key, ws+"|") && (t.recording || time.Since(t.agentAt) < agentLately) {
+			return true
+		}
+	}
+	return false
+}
+
+// Called with mu by closeBrowser. A removed workspace must leave no live
+// secondary pages or queued calls. A sidecar only owns the primary page.
+func (s *Shell) detachBrowserWorkspace(ws string) []*browserTab {
+	if s.find(ws) != nil {
+		return nil
+	}
+	if q := s.browserQueues[ws]; q != nil {
+		q.generation++
+		if q.stop != nil {
+			q.stop()
+		}
+		delete(s.browserQueues, ws)
+	}
+	var removed []*browserTab
+	for key, t := range s.extraWeb {
+		if strings.HasPrefix(key, ws+"|") {
+			delete(s.extraWeb, key)
+			removed = append(removed, t)
+		}
+	}
+	return removed
+}
+
+// A takeover is workspace-wide, even when a different tab is brought up.
+// Invalidate queued commands too, including across a quick hand-back.
+func (s *Shell) holdBrowser(ws string, tab *browserTab, held bool) {
+	if q := s.browserQueues[ws]; q != nil {
+		q.generation++
+		if q.stop != nil {
+			q.stop()
+		}
+	}
+	for _, id := range s.browserIDs(ws) {
+		t := s.webTabOf(ws, id)
+		t.held = false
+		t.agentAt = time.Time{}
+		if held && t.view != nil {
+			t.recording = false
+			go resetBrowserLog(t)
+		}
+	}
+	tab.held = held
+}
+
+func (s *Shell) browserIDs(ws string) []string {
+	var ids []string
+	if s.browsers[ws] != nil {
+		ids = append(ids, "web")
+	}
+	for key := range s.extraWeb {
+		if id, ok := strings.CutPrefix(key, ws+"|"); ok {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func (s *Shell) ControlBrowser(parent context.Context, ws string, c browserctl.Command) (any, error) {
+	s.mu.Lock()
+	if s.browserHeld(ws) {
+		s.mu.Unlock()
+		return nil, errHeld
+	}
+	if s.isRemote() || s.find(ws) == nil {
+		s.mu.Unlock()
+		return nil, errNoBrowser
+	}
+	if s.browserQueues == nil {
+		s.browserQueues = map[string]*browserQueue{}
+	}
+	q := s.browserQueues[ws]
+	if q == nil {
+		q = &browserQueue{slot: make(chan struct{}, 1)}
+		s.browserQueues[ws] = q
+	}
+	generation := q.generation
+	s.mu.Unlock()
+	select {
+	case q.slot <- struct{}{}:
+	case <-parent.Done():
+		return nil, parent.Err()
+	}
+	defer func() { <-q.slot }()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	s.mu.Lock()
+	if generation != q.generation || s.browserHeld(ws) {
+		s.mu.Unlock()
+		return nil, errHeld
+	}
+	q.stop = cancel
+	s.mu.Unlock()
+	result, err := s.runBrowser(ctx, ws, q, c)
+	s.mu.Lock()
+	q.stop = nil
+	held := generation != q.generation || s.browserHeld(ws)
+	s.mu.Unlock()
+	if held {
+		return nil, errHeld
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return result, err
+}
+
+type controlledTab struct {
+	Page    string `json:"page"`
+	Index   int    `json:"index"`
+	Current bool   `json:"current"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+}
+
+func (s *Shell) browserList(ws string, q *browserQueue) []controlledTab {
+	ids := s.browserIDs(ws)
+	if v := s.views[ws]; v != nil {
+		if front := s.sideOf(v).front(); front != nil && front.kind == tabBrowser && slices.Contains(ids, front.id) {
+			q.current = front.id
+		}
+	}
+	if !slices.Contains(ids, q.current) {
+		q.current = ""
+		if len(ids) != 0 {
+			q.current = ids[0]
+		}
+	}
+	out := make([]controlledTab, 0, len(ids))
+	for i, id := range ids {
+		t := s.webTabOf(ws, id)
+		out = append(out, controlledTab{id, i, id == q.current, t.title, t.url})
+	}
+	return out
+}
+
+func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c browserctl.Command) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	list := s.browserList(ws, q)
+	id := q.current
+	if c.Page != "" {
+		id = c.Page
+	}
+	if c.Index != nil {
+		if *c.Index < 0 || *c.Index >= len(list) {
+			s.mu.Unlock()
+			return nil, errors.New("标签页索引超出范围")
+		}
+		id = list[*c.Index].Page
+	}
+	if c.Op == "tab_create" || id == "" && c.Op == "goto" {
+		id = "web"
+		if s.browsers[ws] != nil {
+			q.next++
+			id = tabIDBrowser(fmt.Sprintf("agent-%08d", q.next))
+		}
+	} else if c.Op != "tab_list" && (id == "" || s.webTabOf(ws, id) == nil) {
+		s.mu.Unlock()
+		return nil, errors.New("标签页不存在，请先打开网页或列出标签页")
+	}
+	s.mu.Unlock()
+	if c.Op == "tab_list" {
+		return list, nil
+	}
+	if c.Op == "tab_show" || c.Op == "tab_current" {
+		for _, item := range list {
+			if item.Page == id {
+				return item, nil
+			}
+		}
+		return nil, errNoBrowser
+	}
+	if c.URL != "" && c.Op != "wait" && !browserctl.WebURL(c.URL) {
+		return nil, errors.New("不支持的网址")
+	}
+	tab, err := s.webTab(ws, id, c.Op == "goto" || c.Op == "tab_create")
+	if err != nil {
+		return nil, err
+	}
+	if tab == nil {
+		return nil, errNoBrowser
+	}
+	s.now(func() {
+		if ctx.Err() != nil || s.browserHeld(ws) || s.webTabOf(ws, id) != tab || s.isRemote() {
+			err = errHeld
+			return
+		}
+		tab.agentAt = time.Now()
+		v := s.view(ws)
+		if v == nil {
+			err = errNoBrowser
+			return
+		}
+		v.cancelPendingPreview()
+		st := s.sideOf(v)
+		if tk := v.tasks[c.Task]; tk != nil {
+			st = &tk.side
+		}
+		item := sideTab{kind: tabBrowser, id: id}
+		if c.Op == "tab_create" && !c.Focus && len(list) > 0 || c.Page != "" && c.Op != "tab_switch" && id != q.current {
+			st.open(item)
+		} else {
+			q.current = id
+			st.tab(item)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.paneChanged(ws)
+	time.AfterFunc(agentShown+50*time.Millisecond, func() { s.post(func() {}) })
+	time.AfterFunc(agentLately+50*time.Millisecond, func() { s.post(func() {}) })
+	page := tab.view.Page()
+	if c.Focus && ctx.Err() == nil {
+		tab.view.Focus()
+	}
+	approved, err := confirmBrowser(ctx, c, page)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	switch c.Op {
+	case "tab_close":
+		return s.closeControlledTab(ctx, ws, id, tab)
+	case "tab_switch":
+		return map[string]string{"page": id}, nil
+	case "tab_create", "goto", "back", "forward", "reload":
+		switch c.Op {
+		case "back":
+			page.GoBack()
+		case "forward":
+			page.GoForward()
+		case "reload":
+			page.Reload()
+		default:
+			if c.URL != "" {
+				if err := page.LoadURL(c.URL); err != nil {
+					return nil, err
+				}
+			}
+		}
+		waitLoaded(ctx, page)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return map[string]any{"page": id, "state": s.browserState(tab)}, nil
+	case "screenshot":
+		return captureBrowser(ctx, tab, c)
+	case "cookie_set", "cookie_get", "cookie_delete":
+		return browserCookies(ctx, approved, c)
+	}
+	if !browserctl.WebURL(page.URL()) {
+		return nil, errors.New("仅支持网页操作")
+	}
+	value, err := browserctl.Run(ctx, page, c, approved)
+	if c.Op == "capture_start" || c.Op == "capture_stop" {
+		s.mu.Lock()
+		tab.recording = ctx.Err() == nil && err == nil && c.Op == "capture_start"
+		reset := !tab.recording && c.Op == "capture_start"
+		s.mu.Unlock()
+		if reset {
+			resetBrowserLog(tab)
+		}
+	}
+	return value, err
+}
+
+func (s *Shell) closeControlledTab(ctx context.Context, ws, id string, tab *browserTab) (any, error) {
+	closed := false
+	s.now(func() {
+		if ctx.Err() != nil || s.browserHeld(ws) || s.webTabOf(ws, id) != tab {
+			return
+		}
+		if id == "web" {
+			delete(s.browsers, ws)
+		} else {
+			delete(s.extraWeb, ws+"|"+id)
+		}
+		if v := s.views[ws]; v != nil {
+			v.homeSide.closeTab(id)
+			for _, tk := range v.tasks {
+				tk.side.closeTab(id)
+			}
+		}
+		closed = true
+	})
+	if !closed {
+		return nil, errHeld
+	}
+	tab.view.Destroy()
+	s.paneChanged(ws)
+	return map[string]string{"closed": id}, nil
+}
+
+func resetBrowserLog(t *browserTab) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _ = t.view.Page().EvalContext(ctx, browserctl.LogScript("reset", 0))
+}
+
+func (s *Shell) resumeBrowserLog(ws string, tab *browserTab) {
+	s.mu.Lock()
+	active := tab.recording && !s.browserHeld(ws)
+	s.mu.Unlock()
+	if active {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = tab.view.Page().EvalContext(ctx, browserctl.LogScript("resume", 0))
+		s.mu.Lock()
+		stopped := !tab.recording || s.browserHeld(ws)
+		s.mu.Unlock()
+		if stopped {
+			resetBrowserLog(tab)
+		}
+	}
+}
+
+func confirmBrowser(ctx context.Context, c browserctl.Command, page *mygo.Page) (string, error) {
+	var message, detail string
+	switch c.Op {
+	case "tab_close":
+		message = "关闭这个标签页？未保存的内容可能会丢失。"
+	case "upload":
+		message = "允许 Agent 将以下文件交给此网页？"
+		detail = c.Root + "\n" + strings.Join(c.Files, "\n")
+	case "cookie_get":
+		message = "允许 Agent 读取此站点的 Cookie？其中可能包含登录凭证。"
+		detail = c.Name
+	case "cookie_set":
+		message = "允许 Agent 修改此站点的 Cookie？"
+		detail = c.Name + " " + c.Domain + " " + c.Path
+	case "cookie_delete":
+		message = "允许 Agent 删除此站点的 Cookie？"
+		detail = c.Name + " " + c.Domain + " " + c.Path
+	case "storage_local_clear":
+		message = "允许 Agent 清空此站点的本地存储？"
+	case "storage_session_clear":
+		message = "允许 Agent 清空此页面的会话存储？"
+	case "wait":
+		if c.Fn != "" {
+			message = "允许 Agent 在此网页反复执行以下脚本来判断条件？"
+			detail = c.Fn
+		}
+	}
+	if message == "" {
+		return "", nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	addr := page.URL()
+	if addr == "" || !browserctl.WebURL(addr) {
+		return "", errors.New("当前网址不可用")
+	}
+	r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Agent 操作浏览器", Message: message, Detail: addr + "\n" + detail, Buttons: []string{"允许一次", "取消"}, DefaultButton: 1, CancelButton: 1})
+	if err != nil || r.Button != 0 || ctx.Err() != nil {
+		return "", errors.New("操作已取消")
+	}
+	if page.URL() != addr {
+		return "", errors.New("页面已变化，请重试")
+	}
+	return addr, nil
+}
