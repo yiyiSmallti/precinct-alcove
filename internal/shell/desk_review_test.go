@@ -167,6 +167,11 @@ func TestDeskConversationKeepsSlipShortcut(t *testing.T) {
 	if got := s.firstSlip(); got != any(ask) {
 		t.Fatalf("visible slip not targeted: %v", got)
 	}
+	s.gitReview = &gitReview{}
+	if got := s.firstSlip(); got != nil {
+		t.Fatalf("the conflict page covers the slip, still targeted: %v", got)
+	}
+	s.gitReview = nil
 }
 
 func TestDeskSaveCoalescesAndRestores(t *testing.T) {

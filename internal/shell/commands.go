@@ -120,8 +120,8 @@ func (s *Shell) stepTask(d int) {
 // (else question) of the task or new-task page shown, or of 等你处理, in
 // the order the page lists them. nil when there is none.
 func (s *Shell) firstSlip() any {
-	if s.diff != nil {
-		return nil // the diff overlay covers the page and its slips
+	if s.diff != nil || s.gitReview != nil && !s.isRemote() {
+		return nil // the diff overlay or the conflict page covers the page and its slips
 	}
 	switch {
 	case strings.HasPrefix(s.page, pageWS):

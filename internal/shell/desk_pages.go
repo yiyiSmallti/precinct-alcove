@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -161,11 +160,11 @@ func (s *Shell) deskPageBody(c *ui.Context, pal *palette, v *wsView, t tabs.Tab)
 	}
 }
 
-// Closing a privately owned browser must stop its background page, without
-// destroying a side-column or agent browser. Reopen remembers only the URL
+// Closing a main tab must stop its background page, without destroying the
+// agent's browser or a page that a side column shows too. Reopen remembers only the URL
 // in memory. Never serialize addresses, history, cookies or form data.
 func (s *Shell) retireDeskBrowser(v *wsView, t tabs.Tab, remember bool) {
-	if t.Kind != tabs.Browser || !strings.HasPrefix(t.Resource, "web:main-") {
+	if t.Kind != tabs.Browser || t.Resource == tabIDBrowser("") || v.sideUsesWeb(t.Resource) || s.holdsWebTab(v.ws.ID, t.Resource) {
 		return
 	}
 	id := v.ws.ID + "|" + t.Resource
@@ -174,6 +173,7 @@ func (s *Shell) retireDeskBrowser(v *wsView, t tabs.Tab, remember bool) {
 		return
 	}
 	delete(s.extraWeb, id)
+	b.resetTools()
 	if remember && web(b.url) && b.url != "about:blank" {
 		d := &v.desk
 		if d.returnURLs == nil {
@@ -181,7 +181,7 @@ func (s *Shell) retireDeskBrowser(v *wsView, t tabs.Tab, remember bool) {
 		}
 		d.returnURLs[t.Key()] = b.url
 	}
-	go b.view.Destroy()
+	go b.destroy()
 }
 
 // Called only after workspace removal succeeds, never for browser.close (an
@@ -203,12 +203,7 @@ func (s *Shell) disposeDesk(ws string) {
 		d.returnURLs = nil
 		d.pending = nil
 	}
-	for id, b := range s.extraWeb {
-		if strings.HasPrefix(id, ws+"|") {
-			delete(s.extraWeb, id)
-			if b.view != nil {
-				go b.view.Destroy()
-			}
-		}
+	for _, b := range s.detachExtraWeb(ws, nil) {
+		go b.destroy()
 	}
 }

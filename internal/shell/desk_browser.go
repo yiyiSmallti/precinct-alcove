@@ -28,13 +28,26 @@ func (s *Shell) transferBrowser(ws string, original *browserTab, target *mygo.Wi
 	if err != nil {
 		return nil, err
 	}
-	view, err := target.NewWebView(mygo.WebViewOptions{Page: mygo.PageOptions{Session: mygo.NewSession("browser"), SessionState: state, PinchZoom: true, SwipeNavigation: true}})
+	opts := browserPageOptions(original.scope)
+	opts.URL, opts.Page.SessionState = "", state
+	view, err := target.NewWebView(opts)
 	if err != nil {
 		return nil, err
 	}
+	// The profile, zoom and viewport come along. The tools do not: they
+	// belong to the document, which loads anew.
 	page := &browserTab{view: view, url: view.Page().URL()}
+	s.mu.Lock()
+	page.webTools = webTools{profile: original.profile, scope: original.scope, zoom: original.zoom, width: original.width, height: original.height}
+	zoom := page.zoom
+	s.mu.Unlock()
+	if target != s.MainWindow {
+		page.window = target
+	}
+	if zoom != 100 {
+		view.Page().SetZoomFactor(float64(zoom) / 100)
+	}
 	s.wireBrowser(ws, page)
-
 	return page, nil
 }
 

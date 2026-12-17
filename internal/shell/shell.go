@@ -1181,6 +1181,9 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 					return
 				}
 				s.disposeDesk(id)
+				if tab := s.detachMainWeb(id); tab != nil {
+					go tab.destroy()
+				}
 				delete(s.views, id)
 				if s.page == pageWS+id {
 					s.page = ""

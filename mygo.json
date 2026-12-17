@@ -14,8 +14,13 @@
   },
   "macos": {
     "minimumSystemVersion": "13.0",
+    "entitlements": "installer/browser-media.entitlements.plist",
     "helperEntitlements": { "runtime/node": "installer/node.entitlements.plist" },
-    "infoPlist": { "LSApplicationCategoryType": "public.app-category.productivity" }
+    "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.productivity",
+      "NSCameraUsageDescription": "允许内置浏览器中经你授权的网站使用相机。",
+      "NSMicrophoneUsageDescription": "允许内置浏览器中经你授权的网站使用麦克风。"
+    }
   },
   "windows": {
     "installDirName": "Alcove"

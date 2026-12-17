@@ -148,7 +148,11 @@ func (s *Shell) returnDesk(v *wsView, w *deskWindow) {
 	delete(d.windows, k)
 	s.closeDeskFrame(w)
 	if w.browser != nil {
-		delete(s.extraWeb, v.ws.ID+"|"+w.tab.Resource)
+		// The workspace may have left with its device and come back since,
+		// with a page of its own under this key.
+		if id := v.ws.ID + "|" + w.tab.Resource; s.extraWeb[id] == w.browser {
+			delete(s.extraWeb, id)
+		}
 		if web(w.browser.url) && w.browser.url != "about:blank" {
 			if d.returnURLs == nil {
 				d.returnURLs = map[string]string{}
