@@ -888,6 +888,10 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 	tk := v.tasks[taskID]
 	ui.Column(c).Key("side-terminal").Grow(1).MinHeight(0).Children(func() {
 		switch {
+		case v.desk.terminalVisible(taskID):
+			if smallButton(c, btnSecondary, "前往终端标签").Clicked() {
+				v.desk.focusTerminal(taskID)
+			}
 		case tk == nil || tk.term == nil:
 			ui.Text(c, "这个终端没有连接").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
 		case tk.term != nil && termView(tk) != viewTerminal:

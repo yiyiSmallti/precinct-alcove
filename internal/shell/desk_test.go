@@ -193,6 +193,7 @@ func TestDeskResizeRenameAndZoom(t *testing.T) {
 	tt.Release(x+120, y)
 	tt.Frame()
 	tt.Frame()
+	s.saves.pending.Wait() // layout writes now run in the background
 	saved, err := tabs.Load(v.desk.path)
 	if err != nil || saved.Root.Ratio <= .55 {
 		t.Fatalf("did not save drag %v %+v live %v", err, saved.Root, v.desk.layout.Root.Ratio)

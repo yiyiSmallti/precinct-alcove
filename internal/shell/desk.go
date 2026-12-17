@@ -22,7 +22,9 @@ type workspaceDesk struct {
 	pending                  func()
 	rename, name, reveal     string
 	tree                     *tabs.Node
-	focused                  int
+	lastGroup                int
+	lastKey                  string
+	transfer                 bool
 	pages                    map[string]*deskPage
 	windows                  map[string]*deskWindow
 	returnURLs               map[string]string
@@ -74,7 +76,7 @@ func (d *workspaceDesk) load(s *Shell, v *wsView) {
 		return
 	}
 	d.path = tabs.Path(s.App.Layout.Root, s.remote.activeID+"\x00"+v.ws.ID)
-	l, err := tabs.Load(d.path)
+	l, err := s.loadDesk(d.path)
 	if err != nil {
 		s.notice = "无法恢复分屏：" + describe(err)
 		d.path = ""
@@ -95,6 +97,11 @@ func (d *workspaceDesk) sync(v *wsView) {
 	if d.layout == nil {
 		return
 	}
+	g := d.layout.Group(d.layout.Focus)
+	if d.lastGroup != g.ID || d.lastKey != g.Active {
+		d.transfer = true
+		d.lastGroup, d.lastKey = g.ID, g.Active
+	}
 	if t := d.selected(); t != nil {
 		v.current = t.TaskID
 		d.reveal = t.Key()
@@ -113,9 +120,7 @@ func (d *workspaceDesk) flush(s *Shell, v *wsView) {
 		s.setTaskUnread(v, tk, false)
 	}
 	if d.path != "" {
-		if err := tabs.Save(d.path, d.snapshot()); err != nil {
-			s.notice = "分屏布局未保存：" + describe(err)
-		}
+		s.saveDesk(d.path, d.snapshot())
 	}
 }
 
@@ -228,6 +233,10 @@ func (s *Shell) drawDesk(c *ui.Context, pal *palette, v *wsView) bool {
 	// selected by a runtime callback instead of the sidebar.
 	var stale []string
 	l.Root.Leaves(func(n *tabs.Node) {
+		if n.Owner != "" && v.tasks[n.Owner] == nil {
+			n.Owner = ""
+			d.dirty = true
+		}
 		for _, t := range n.Tabs {
 			if t.TaskID != "" && v.tasks[t.TaskID] == nil {
 				stale = append(stale, t.Key())
@@ -255,6 +264,7 @@ func (s *Shell) drawDesk(c *ui.Context, pal *palette, v *wsView) bool {
 		root = l.Group(l.Focus)
 	}
 	s.deskNode(c, pal, v, root, 1)
+	d.transfer = false
 	if fn := d.pending; fn != nil {
 		d.pending = nil
 		fn()
@@ -308,7 +318,7 @@ func (s *Shell) deskSource(e ui.Element, v *wsView, tk *taskView, st *sideState,
 	tab := tabs.Tab{TaskID: owner}
 	switch t.kind {
 	case tabTerminal:
-		tab = deskTask(t.task)
+		tab = deskTerminal(v, t.task)
 	case tabBrowser:
 		tab = tabs.Tab{Kind: tabs.Browser, Resource: t.id}
 	case tabChanges:
@@ -397,6 +407,9 @@ func (s *Shell) deskTitle(v *wsView, t tabs.Tab) string {
 		return "浏览器"
 	}
 	if tk := v.tasks[t.TaskID]; tk != nil {
+		if t.Kind == tabs.Terminal {
+			return "终端 · " + taskTitle(tk)
+		}
 		return taskTitle(tk)
 	}
 	return "新任务"

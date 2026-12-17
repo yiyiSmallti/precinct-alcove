@@ -84,13 +84,14 @@ func (s *Shell) deskGroup(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, 
 			})
 		})
 		body := ui.Column(c).Key("body:" + n.Active).Grow(1).MinHeight(0).MinWidth(0).Clip()
-		if body.FocusWithin() && d.focused != n.ID {
-			d.focused = n.ID
-			if n.ID != l.Focus && d.pending == nil {
-				d.edit(func() { l.Select(n, n.Active) })
-			}
-		} else if !body.FocusWithin() && d.focused == n.ID {
-			d.focused = 0
+		// Keep pointer-selected controls (including selection/caret) intact.
+		// Programmatic selection must also move native keyboard focus. Focus the
+		// body first so a tab without a composer cannot leave the old one live.
+		take := d.transfer && n.ID == l.Focus && !body.FocusWithin()
+		if take {
+			body.Focus()
+		} else if !d.transfer && body.FocusWithin() && n.ID != l.Focus && d.pending == nil {
+			d.edit(func() { l.Select(n, n.Active) })
 		}
 		target := func(drag deskDrag) tabs.Edge {
 			x, y, _ := body.PointerPosition()
@@ -120,6 +121,18 @@ func (s *Shell) deskGroup(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, 
 			if t := n.Selected(); t != nil {
 				prev := s.deskWidth
 				s.deskWidth = max(1, body.LayoutBounds().W)
+				if take && t.Kind == tabs.Task {
+					input := &v.draft
+					if tk := v.tasks[t.TaskID]; tk != nil {
+						input = &tk.input
+					}
+					refocusInput = input
+					defer func() {
+						if refocusInput == input {
+							refocusInput = nil
+						}
+					}()
+				}
 				s.deskContent(c, pal, v, n, *t)
 				s.deskWidth = prev
 				return
@@ -189,6 +202,8 @@ func (s *Shell) deskCell(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, i
 			icon = tabIcon(tabChanges)
 		case tabs.Browser:
 			icon = tabIcon(tabBrowser)
+		case tabs.Terminal:
+			icon = icTerminal
 		case tabs.Task:
 			if v.tasks[t.TaskID].isTerminal() {
 				icon = icTerminal
@@ -313,10 +328,7 @@ func (s *Shell) deskGroupMenu(m *ui.Menu, v *wsView, n *tabs.Node) {
 func (s *Shell) deskAdd(m *ui.Menu, v *wsView, n *tabs.Node) {
 	d := &v.desk
 	l := d.layout
-	owner := v.current
-	if t := n.Selected(); t != nil {
-		owner = t.TaskID
-	}
+	owner := n.ContextTask()
 	open := func(t tabs.Tab) {
 		d.edit(func() {
 			if w := d.windows[t.Key()]; w != nil {
@@ -333,6 +345,9 @@ func (s *Shell) deskAdd(m *ui.Menu, v *wsView, n *tabs.Node) {
 		for _, tk := range ordered(v) {
 			if m.Item(taskTitle(tk)).Chosen() {
 				open(deskTask(tk.meta.ID))
+			}
+			if tk.isTerminal() && termsess.Rich(tk.meta.Terminal.Program) && m.Item("终端 · "+taskTitle(tk)).Chosen() {
+				open(deskTerminal(v, tk.meta.ID))
 			}
 		}
 	}).Disabled(len(v.tasks) == 0)
@@ -378,6 +393,8 @@ func (s *Shell) deskContent(c *ui.Context, pal *palette, v *wsView, n *tabs.Node
 		if next != t.TaskID {
 			d.edit(func() { d.layout.Select(n, n.Active); d.openTask(v, next) })
 		}
+	case tabs.Terminal:
+		s.deskTerminalPane(c, pal, v, tk)
 	case tabs.Changes:
 		s.sideChanges(c, pal, v, tk)
 	case tabs.Tree:

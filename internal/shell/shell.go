@@ -53,6 +53,8 @@ const scratchName = "默认文件夹"
 // state in a struct declared in its own file and embedded here on one line,
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
+	deskFrame *deskWindow // nil in the main window, scoped to a locked frame
+	deskSaves map[string]*deskSave
 	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
 
 	App *app.App
@@ -1143,6 +1145,7 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 					failed()
 					return
 				}
+				s.disposeDesk(id)
 				delete(s.views, id)
 				if s.page == pageWS+id {
 					s.page = ""
@@ -1167,6 +1170,7 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 				return
 			}
 			s.hangUpWorkspace(s.views[id])
+			s.disposeDesk(id)
 			delete(s.views, id)
 			if s.page == pageWS+id {
 				s.page = ""

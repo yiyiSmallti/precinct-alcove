@@ -23,7 +23,7 @@ func (s *Shell) View(c *ui.Context) {
 	pal.reply = s.sharedReply
 	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
-	if s.vault == nil {
+	if s.vault == nil || s.vault.owner != nil {
 		s.shortcuts(c)
 	} else {
 		s.vault.visible = false
@@ -42,7 +42,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.workspaceFoldersDialog(c, pal)
 		s.teamFolderDialog(c, pal)
 		// A different conversation must never inherit an unfinished password field.
-		if f := s.vault; f != nil && !f.visible {
+		if f := s.vault; f != nil && f.owner == nil && !f.visible {
 			s.closeVault(false)
 		}
 	})

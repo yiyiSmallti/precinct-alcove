@@ -71,6 +71,7 @@ var errNoBrowser = errors.New("浏览器不可用")
 func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 	s.mu.Lock()
 	tab := s.browsers[ws]
+	owner := s.views[ws]
 	known := s.find(ws) != nil
 	s.mu.Unlock()
 	if !known {
@@ -94,6 +95,11 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
 	}
 	s.mu.Lock()
+	if s.find(ws) == nil || owner != nil && s.views[ws] != owner {
+		s.mu.Unlock()
+		view.Destroy()
+		return nil, errNoBrowser
+	}
 	if prev := s.browsers[ws]; prev != nil {
 		s.mu.Unlock()
 		view.Destroy()
@@ -144,6 +150,7 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 	key := ws + "|" + id
 	s.mu.Lock()
 	tab := s.extraWeb[key]
+	owner := s.views[ws]
 	known := s.find(ws) != nil
 	s.mu.Unlock()
 	if !known || tab != nil || !create {
@@ -157,6 +164,11 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
 	}
 	s.mu.Lock()
+	if s.find(ws) == nil || owner != nil && s.views[ws] != owner {
+		s.mu.Unlock()
+		view.Destroy()
+		return nil, errNoBrowser
+	}
 	if prev := s.extraWeb[key]; prev != nil {
 		s.mu.Unlock()
 		view.Destroy()

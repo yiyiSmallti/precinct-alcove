@@ -10,11 +10,12 @@ import (
 type Kind string
 
 const (
-	Task    Kind = "task" // empty owner denotes the new task composer
-	Browser Kind = "browser"
-	File    Kind = "file"
-	Tree    Kind = "tree"
-	Changes Kind = "changes"
+	Task     Kind = "task" // empty owner denotes the new task composer
+	Terminal Kind = "terminal"
+	Browser  Kind = "browser"
+	File     Kind = "file"
+	Tree     Kind = "tree"
+	Changes  Kind = "changes"
 )
 
 type Tab struct {
@@ -34,6 +35,14 @@ type Node struct {
 	First, Second *Node
 	Tabs          []Tab
 	Active        string
+	Owner         string `json:",omitempty"` // task context for empty panes and browser tabs
+}
+
+func (n *Node) ContextTask() string {
+	if t := n.Selected(); t != nil && t.Kind != Browser {
+		return t.TaskID
+	}
+	return n.Owner
 }
 
 func (n *Node) Selected() *Tab {
@@ -107,6 +116,9 @@ func (l *Layout) Select(n *Node, key string) {
 		return
 	}
 	n.Active, l.Focus = key, n.ID
+	if t := n.Selected(); t.Kind != Browser {
+		n.Owner = t.TaskID
+	}
 	l.Recent = slices.DeleteFunc(l.Recent, func(k string) bool { return key == k })
 	l.Recent = slices.Insert(l.Recent, 0, key)
 }
@@ -165,7 +177,7 @@ func (l *Layout) replace(n, with *Node) {
 }
 
 func (l *Layout) Split(n *Node, e Edge) *Node {
-	fresh := &Node{ID: l.Next}
+	fresh := &Node{ID: l.Next, Owner: n.ContextTask()}
 	l.Next++
 	branch := &Node{First: n, Second: fresh, Vertical: e == Up || e == Down, Ratio: .5}
 	if e == Left || e == Up {

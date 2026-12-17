@@ -24,6 +24,8 @@ func validTab(t Tab) bool {
 	switch t.Kind {
 	case Task, Changes, Tree:
 		return t.Resource == ""
+	case Terminal:
+		return t.TaskID != "" && t.Resource == ""
 	case Browser:
 		return t.TaskID == "" && (t.Resource == "web" || strings.HasPrefix(t.Resource, "web:"))
 	case File:
@@ -43,7 +45,7 @@ func (l *Layout) valid() bool {
 		if n.First != nil {
 			return len(n.Tabs) == 0 && n.Ratio >= .15 && n.Ratio <= .85 && check(n.First, depth+1) && check(n.Second, depth+1)
 		}
-		if n.Second != nil || n.ID <= 0 || groups[n.ID] || n.ID >= l.Next {
+		if strings.ContainsRune(n.Owner, 0) || n.Second != nil || n.ID <= 0 || groups[n.ID] || n.ID >= l.Next {
 			return false
 		}
 		groups[n.ID] = true
@@ -80,6 +82,10 @@ func Load(path string) (*Layout, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decode(b)
+}
+
+func decode(b []byte) (*Layout, error) {
 	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
 		return nil, nil
 	}
@@ -99,7 +105,7 @@ func Save(path string, l *Layout) error {
 		return errors.New("分屏布局无效")
 	}
 	if b, err := os.ReadFile(path); err == nil {
-		if _, err := Load(path); err != nil {
+		if _, err := decode(b); err != nil {
 			return err
 		}
 		if err := fsutil.WriteFile(path+".bak", b, 0600); err != nil {

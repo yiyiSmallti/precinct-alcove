@@ -133,7 +133,7 @@ func (s *Shell) firstSlip() any {
 		if !v.desk.taskVisible() {
 			return nil
 		}
-		if tk.isTerminal() && (tk.term == nil || tk.term.missing || termView(tk) == viewTerminal) {
+		if tk.isTerminal() && (tk.term == nil || tk.term.missing || termView(tk) == viewTerminal && !v.desk.terminalVisible(tk.meta.ID)) {
 			return nil // the terminal (or install card) shows, not its slips
 		}
 		as, qs := v.pending(tk)

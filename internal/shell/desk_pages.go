@@ -183,3 +183,32 @@ func (s *Shell) retireDeskBrowser(v *wsView, t tabs.Tab, remember bool) {
 	}
 	go b.view.Destroy()
 }
+
+// Called only after workspace removal succeeds, never for browser.close (an
+// agent must not be able to close the user's other tabs). Invalidate the
+// owners first so late preview/window callbacks cannot republish resources.
+func (s *Shell) disposeDesk(ws string) {
+	if v := s.views[ws]; v != nil {
+		d := &v.desk
+		for key := range d.pages {
+			d.release(key)
+		}
+		for key, w := range d.windows {
+			delete(d.windows, key)
+			s.closeDeskFrame(w)
+			if w.win != nil {
+				go w.win.Destroy()
+			}
+		}
+		d.returnURLs = nil
+		d.pending = nil
+	}
+	for id, b := range s.extraWeb {
+		if strings.HasPrefix(id, ws+"|") {
+			delete(s.extraWeb, id)
+			if b.view != nil {
+				go b.view.Destroy()
+			}
+		}
+	}
+}

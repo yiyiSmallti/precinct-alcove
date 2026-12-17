@@ -14,6 +14,7 @@ import (
 
 // The password editors never bind to a conversation draft.
 type vaultForm struct {
+	owner                  *deskWindow
 	ask                    *vaultAsk
 	bind                   string
 	visible                bool
@@ -37,7 +38,14 @@ func (s *Shell) canVault(v *wsView, tk *taskView) bool {
 
 func (s *Shell) openVault(v *wsView, input *string) {
 	store := s.App.Vault
-	f := &vaultForm{visible: true, ws: v.ws.ID, input: input, create: !store.Exists()}
+	if f := s.vault; f != nil {
+		if f.owner != nil {
+			f.owner.focus()
+		}
+		s.notice = "请先完成已打开的保险库表单"
+		return
+	}
+	f := &vaultForm{owner: s.deskFrame, visible: true, ws: v.ws.ID, input: input, create: !store.Exists()}
 	s.vault = f
 	if store.Unlocked() {
 		f.reload(store)
@@ -46,7 +54,7 @@ func (s *Shell) openVault(v *wsView, input *string) {
 
 func (f *vaultForm) reload(store *vault.Store) {
 	rows, err := store.List(f.ws)
-	*f = vaultForm{ask: f.ask, visible: true, ws: f.ws, input: f.input, rows: rows, unlocked: err == nil, generation: f.generation + 1}
+	*f = vaultForm{owner: f.owner, ask: f.ask, visible: true, ws: f.ws, input: f.input, rows: rows, unlocked: err == nil, generation: f.generation + 1}
 	if err != nil {
 		f.err = err.Error()
 	}
@@ -106,7 +114,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 	if f.unlocked {
 		c.After(time.Second)
 		if !store.Unlocked() {
-			*f = vaultForm{ask: f.ask, visible: true, ws: f.ws, input: f.input, generation: f.generation + 1, err: vault.ErrLocked.Error()}
+			*f = vaultForm{owner: f.owner, ask: f.ask, visible: true, ws: f.ws, input: f.input, generation: f.generation + 1, err: vault.ErrLocked.Error()}
 		}
 	}
 	open := true
