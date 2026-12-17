@@ -14,21 +14,22 @@ func (row SpaceRow) DropWithWorkspace() bool {
 	return row.Block == "" && row.Problem == "" && g.Head != "" && g.Merged && !g.Dirty && !g.Ignored && g.Unpushed == 0
 }
 
-func (a *App) dropReviewedCheckout(inv spaceInventory, w *workspace.Workspace, t tasks.Task, row SpaceRow) error {
-	release, err := a.spaceUse.acquire(t.Worktree.Path, true)
-	if err != nil {
-		return err
-	}
-	defer release()
+// dropReviewedCheckout deletes the checkout if its task is still as reviewed
+// and its files match git. The caller holds wtMu and the checkout.
+func (a *App) dropReviewedCheckout(inv spaceInventory, w *workspace.Workspace, t tasks.Task, row SpaceRow, git worktree.Space) error {
 	now := a.spaceRow(inv, *w, t)
 	if !row.matches(now, t) {
 		return errors.New("任务信息已变化")
+	}
+	after := row
+	if after.Git = git; !after.DropWithWorkspace() {
+		return errors.New("归档后有需要保留的本地内容")
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
 		return err
 	}
-	warning, err := worktree.Reclaim(t.Worktree, root, row.Git)
+	warning, err := worktree.Reclaim(t.Worktree, root, git)
 	if warning != "" {
 		a.pluginLog("host", "warn", warning)
 	}

@@ -1193,18 +1193,19 @@ func (s *Shell) worktreeReason(v *wsView) string {
 		v.wtReason = ""
 		if v.ws.OwnerName() != workspace.Personal {
 			v.wtReason = "挂载的工作区不能用独立副本"
-		} else if _, err := worktree.Available(v.ws.Dir); err != nil {
+		} else if root, err := worktree.Available(v.ws.Dir); err != nil {
 			v.wtReason = err.Error()
+		} else {
+			s.loadProjectOptions(v, root)
 		}
 	}
 	return v.wtReason
 }
 
 // newTaskWorktree reports whether a new task in v gets its own worktree:
-// always, unless the workspace cannot grow one (not a git repository, or
-// an organization workspace), where it runs in the folder as before.
+// eligible personal repositories default to isolation unless disabled.
 func (s *Shell) newTaskWorktree(v *wsView) bool {
-	return s.worktreeReason(v) == ""
+	return s.worktreeReason(v) == "" && (v.wtOptions.auto || v.wtOptions.draft.Once)
 }
 
 // runModel is what the runtime knows of cr's current model (ModelInfo) and

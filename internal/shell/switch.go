@@ -58,6 +58,8 @@ func (s *Shell) switchBlocked(tk *taskView) string {
 		return "-"
 	case tk.isTerminal() && tk.meta.Terminal.Program == termsess.Shell:
 		return "-"
+	case tk.meta.PendingWorktree != nil:
+		return "请先完成独立副本初始化"
 	case tk.meta.HandedTo != "":
 		return "已经切换给别的 Agent 了"
 	case tk.meta.HeldBy != "":

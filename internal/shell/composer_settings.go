@@ -20,7 +20,10 @@ func (s *Shell) directoryChip(c *ui.Context, pal *palette, v *wsView, fit compos
 			}
 		}
 	})
-	chip.PopoverMenuButton(func(m *ui.Menu) { s.workspaceChoices(m, v.ws.ID) })
+	chip.PopoverMenuButton(func(m *ui.Menu) {
+		s.worktreeMenu(m, v)
+		s.workspaceChoices(m, v.ws.ID)
+	})
 }
 
 // runSettingsChip groups the task's permission and work mode.
@@ -94,9 +97,9 @@ func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *task
 				mn.Submenu(label, func(m *ui.Menu) { s.workModeItems(m, v, tk, curMode) })
 			}
 		}
-		if wt {
+		if tk == nil && !s.isRemote() && s.worktreeReason(v) == "" {
 			mn.Separator()
-			mn.Item("每个任务都在自己的独立副本里运行").Disabled(true)
+			s.worktreeMenu(mn, v)
 		}
 	})
 }

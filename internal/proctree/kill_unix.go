@@ -21,3 +21,6 @@ func Contain(cmd *exec.Cmd) {}
 func KillTree(cmd *exec.Cmd) error {
 	return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 }
+
+// Release is a no-op on systems without Windows job handles.
+func Release(cmd *exec.Cmd) {}

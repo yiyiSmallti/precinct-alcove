@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,13 +26,15 @@ type SpaceRow struct {
 	Active         time.Time
 	Block, Problem string
 	Linked         bool
-	parent         tasks.Ref
-	children       []tasks.Ref
+	// Archive is set when removal first asks about a project script.
+	Archive  bool
+	parent   tasks.Ref
+	children []tasks.Ref
 }
 
 func (row SpaceRow) Automatic(r SpaceRules, now time.Time) bool {
 	age := now.Sub(row.Active)
-	if row.Block != "" || row.Problem != "" || row.Linked || row.Active.IsZero() || age < time.Hour || row.Git.Head == "" || row.Git.Dirty || row.Git.Ignored || row.Git.Unpushed != 0 {
+	if row.Block != "" || row.Problem != "" || row.Linked || row.Archive || row.Active.IsZero() || age < time.Hour || row.Git.Head == "" || row.Git.Dirty || row.Git.Ignored || row.Git.Unpushed != 0 {
 		return false
 	}
 	elapsed := func(n int) bool { return n >= 1 && n <= 3650 && age >= time.Duration(n)*24*time.Hour }
@@ -83,7 +87,7 @@ func (a *App) spaceRow(inv spaceInventory, w workspace.Workspace, t tasks.Task) 
 		row.Block = "已置顶"
 	case a.TaskQueued(w.ID, t.ID):
 		row.Block = "正在排队"
-	case !filepath.IsLocal(t.ID) || filepath.Base(t.ID) != t.ID || wt.Name != t.ID || wt.Branch != "alcove/"+t.ID || !workspace.SamePath(wt.Path, filepath.Join(a.Layout.Worktrees(), t.ID)):
+	case !filepath.IsLocal(t.ID) || filepath.Base(t.ID) != t.ID || !ownCheckoutName(wt.Name, t.ID) || wt.Branch == "" || !workspace.SamePath(wt.Path, filepath.Join(a.Layout.Worktrees(), wt.Name)):
 		row.Block = "非独立任务副本"
 	}
 	if last, err := a.Tasks.TranscriptTime(w.ID, t.ID); err == nil && last.After(row.Active) {
@@ -97,6 +101,17 @@ func (a *App) spaceRow(inv spaceInventory, w workspace.Workspace, t tasks.Task) 
 		}
 	}
 	return row
+}
+
+// ownCheckoutName accepts the numbered folder a task gets when a crash left
+// its first one behind. The branch is the user's to name.
+func ownCheckoutName(name, id string) bool {
+	if name == id {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(name, id+"-")
+	n, err := strconv.Atoi(suffix)
+	return ok && err == nil && n >= 2 && strconv.Itoa(n) == suffix
 }
 
 func (a *App) WorkspaceSpace(ctx context.Context) ([]SpaceRow, error) {
@@ -126,6 +141,7 @@ func (a *App) WorkspaceSpaceFor(ctx context.Context, wsID string) ([]SpaceRow, e
 			root, e := worktree.Available(w.Dir)
 			if e == nil {
 				row.Git, e = worktree.InspectSpace(t.Worktree, root)
+				row.Archive = hasArchive(root, t.Worktree)
 			}
 			if e != nil {
 				row.Problem = e.Error()
@@ -173,24 +189,13 @@ func (a *App) cleanSpace(row SpaceRow, automatic bool) (string, error) {
 		return "", err
 	}
 	defer release()
-	inv, err := a.spaceInventory()
-	if err != nil {
-		return "", err
-	}
 	w, err := a.Workspaces.Find(row.Ref.Workspace)
 	if err != nil {
 		return "", err
 	}
-	t, ok := a.Tasks.Get(w.ID, row.Ref.ID)
-	if !ok || t.Worktree == nil {
-		return "", errors.New("副本已不存在")
-	}
-	fresh := a.spaceRow(inv, *w, t)
-	if fresh.Block != "" {
-		return "", errors.New(fresh.Block)
-	}
-	if !row.matches(fresh, t) {
-		return "", errors.New("任务信息已变化，请刷新后再清理")
+	t, err := a.checkSpaceRow(w, row)
+	if err != nil {
+		return "", err
 	}
 	if automatic {
 		o, e := a.SpaceOptions()
@@ -205,7 +210,27 @@ func (a *App) cleanSpace(row SpaceRow, automatic bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	warning, err := worktree.Reclaim(t.Worktree, root, row.Git)
+	git := row.Git
+	if hasArchive(root, t.Worktree) {
+		if automatic {
+			return "", errors.New("项目有归档脚本，请手动清理并确认脚本")
+		}
+		if _, err := a.reviewArchive(root, t.Worktree); err != nil {
+			return "", err
+		}
+		// Other repositories must not wait for the script. The checkout
+		// stays held, its task is looked at again afterwards.
+		a.wtMu.Unlock()
+		git, err = a.archiveReviewed(root, row)
+		a.wtMu.Lock()
+		if err != nil {
+			return "", err
+		}
+		if t, err = a.checkSpaceRow(w, row); err != nil {
+			return "", err
+		}
+	}
+	warning, err := worktree.Reclaim(t.Worktree, root, git)
 	if err != nil {
 		return "", err
 	}
@@ -214,6 +239,27 @@ func (a *App) cleanSpace(row SpaceRow, automatic bool) (string, error) {
 	}
 	a.TasksChanged("task.removed")
 	return warning, nil
+}
+
+// checkSpaceRow is the row's task, when it may still be cleaned as reviewed.
+// The caller holds wtMu.
+func (a *App) checkSpaceRow(w *workspace.Workspace, row SpaceRow) (tasks.Task, error) {
+	inv, err := a.spaceInventory()
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	t, ok := a.Tasks.Get(w.ID, row.Ref.ID)
+	if !ok || t.Worktree == nil {
+		return t, errors.New("副本已不存在")
+	}
+	fresh := a.spaceRow(inv, *w, t)
+	if fresh.Block != "" {
+		return t, errors.New(fresh.Block)
+	}
+	if !row.matches(fresh, t) {
+		return t, errors.New("任务信息已变化，请刷新后再清理")
+	}
+	return t, nil
 }
 
 // AttachRepository uses a real child session so its executor, permissions,

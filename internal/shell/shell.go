@@ -92,6 +92,7 @@ type Shell struct {
 	inboxSaves sync.WaitGroup
 
 	// Features' state, each declared in its own file.
+	worktreeUI
 	pluginsState
 	contribState
 	legacyState
@@ -174,6 +175,7 @@ type wsView struct {
 	draftPermission string
 	work            workOptions
 	cliDrafts       map[string]*cliDraft
+	wtOptions       projectOptions
 	wtChecked       bool   // worktree availability was probed
 	wtReason        string // why it cannot, "" when it can
 	err             string // why a new task did not start
@@ -209,8 +211,9 @@ type taskView struct {
 	hostScreenOn bool
 	meta         tasks.Task
 	runtimeID    string
-	// wantWorktree asks send to give this new task its own worktree.
-	wantWorktree bool
+	// Only an in-flight checkout can be cancelled before sending.
+	copyCancel   context.CancelFunc
+	removeOnStop bool
 	session      *events.Session
 	input        string
 	work         workOptions
@@ -1052,6 +1055,14 @@ func (s *Shell) setScratchDir(dir string) {
 // task records go, its folder stays): the design system's undo in place
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	if !s.isRemote() {
+		for _, t := range v.tasks {
+			if t.copyCancel != nil {
+				s.notice = "正在创建独立副本，请先停止任务再移除工作区"
+				return
+			}
+		}
+	}
 	if !s.reviewWorkspaceRemoval(v) {
 		s.removeReviewedWorkspace(v, nil)
 	}
@@ -1174,7 +1185,8 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 		return
 	}
 	go func() {
-		err := s.App.RemoveWorkspaceReviewed(context.Background(), id, reviewed)
+		ctx := context.Background()
+		err := s.withCopyTrust(ctx, func() error { return s.App.RemoveWorkspaceReviewed(ctx, id, reviewed) })
 		s.reload()
 		if err == nil {
 			// After reload: a plugin can no longer make a new page for it.

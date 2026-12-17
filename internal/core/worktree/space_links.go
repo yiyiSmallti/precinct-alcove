@@ -78,6 +78,10 @@ func removeCheckout(repo string, info *Info, force bool) (err error) {
 		if !filepath.IsLocal(rel) {
 			return errors.New("依赖路径无效")
 		}
+		// A parent swapped for a link could lead to another checkout's links.
+		if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." && !safePath(info.Path, dir) {
+			return errors.New("共享目录路径已改变")
+		}
 		from := filepath.Join(base, filepath.FromSlash(rel))
 		if _, e := root.Lstat(from); errors.Is(e, os.ErrNotExist) {
 			continue

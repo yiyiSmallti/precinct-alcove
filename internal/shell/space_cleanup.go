@@ -92,6 +92,9 @@ func spaceEvidence(row app.SpaceRow) string {
 	if g.Ignored {
 		parts = append(parts, "含被忽略的本地文件")
 	}
+	if row.Archive {
+		parts = append(parts, "删除前需确认归档脚本")
+	}
 	if row.Linked {
 		parts = append(parts, "将解除父子关联")
 	}
@@ -218,7 +221,7 @@ func (s *Shell) drawSpaceRules(c *ui.Context, d *spaceSheet) {
 			}
 		})
 	}
-	spaceHint(c, "自动清理前会向仓库托管服务核实 PR。始终保留有开放 PR、无法核实 PR、最近一小时活动、正在使用、置顶、关联、状态不明、有忽略文件、有未提交或未推送改动的副本。")
+	spaceHint(c, "自动清理前会向仓库托管服务核实 PR。始终保留有开放 PR、无法核实 PR、最近一小时活动、正在使用、置顶、关联、状态不明、有忽略文件、有归档脚本、有未提交或未推送改动的副本。")
 	ui.Text(c, "授权后会自动删除符合条件的本机个人任务、会话快照、副本及已合并分支。未合并分支保留。").FontSize(13).TextColor(c.Theme().Danger)
 	label := "保存规则"
 	if d.review {
@@ -316,11 +319,15 @@ func (s *Shell) cleanSpace(d *spaceSheet, rows []app.SpaceRow) {
 			}
 			ref := row.Ref
 			key := ref.Workspace + "\x00" + ref.ID
-			warning, err := s.App.CleanSpaceWithSave(row, d == nil, func(del func() error) error {
-				if s.quitting.Load() {
-					return context.Canceled
-				}
-				return s.saves.remove([]string{key, key + "\x00meta", key + "\x00placement"}, gen, del)
+			var warning string
+			err := s.withCopyTrust(context.Background(), func() (err error) {
+				warning, err = s.App.CleanSpaceWithSave(row, d == nil, func(del func() error) error {
+					if s.quitting.Load() {
+						return context.Canceled
+					}
+					return s.saves.remove([]string{key, key + "\x00meta", key + "\x00placement"}, gen, del)
+				})
+				return err
 			})
 			if err != nil {
 				notes = append(notes, row.Title+"："+describe(err))

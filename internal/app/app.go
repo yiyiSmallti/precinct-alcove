@@ -365,6 +365,7 @@ type App struct {
 	layerHooks
 	exportState
 	grantState
+	archiveApprovals sync.Map // checkout path -> one-use archiveApproval
 	remotePlanState
 	memberClaimState
 	botStores
@@ -890,8 +891,15 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	return a.RemoveWorkspaceReviewed(ctx, id, nil)
 }
 
+// RemoveWorkspaceReviewed also deletes the reviewed checkouts that are still
+// as they were seen. It returns a *WorktreeReview, with nothing changed, when
+// an archive script has yet to be approved.
 func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed []SpaceRow) error {
 	w, err := a.Workspaces.Find(id)
+	if err != nil {
+		return err
+	}
+	copies, err := a.planCopyRemoval(w, reviewed)
 	if err != nil {
 		return err
 	}
@@ -902,7 +910,9 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 		ht.HangUpWorkspace(id)
 	}
 	a.closeWorkspace(w.Profile, w.Dir)
-	a.removeWorkspaceWorktrees(w, reviewed)
+	if err := a.removeWorkspaceWorktrees(w, copies); err != nil {
+		return err
+	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}
@@ -931,6 +941,9 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	if task != nil && task.PendingWorktree != nil {
+		return nil, errPendingCopy
+	}
 	if task != nil && task.Worktree != nil {
 		release, err := a.spaceUse.acquire(task.Worktree.Path, false)
 		if err != nil {
@@ -938,7 +951,6 @@ func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) 
 		}
 		defer release()
 	}
-
 	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())

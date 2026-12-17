@@ -21,12 +21,14 @@ import (
 // repository root, so the process runs in filepath.Join(Path, Rel); Links
 // are dependency links inside the worktree, relative to Path.
 type Info struct {
-	Name   string   `json:"name"`
-	Path   string   `json:"path"`
-	Branch string   `json:"branch"`
-	Base   string   `json:"base"`
-	Rel    string   `json:"rel,omitempty"`
-	Links  []string `json:"links,omitempty"`
+	Name          string   `json:"name"`
+	Path          string   `json:"path"`
+	Branch        string   `json:"branch"`
+	Base          string   `json:"base"`
+	Rel           string   `json:"rel,omitempty"`
+	Links         []string `json:"links,omitempty"`
+	PrivateCopies []string `json:"privateCopies,omitempty"`
+	ProjectSetup  bool     `json:"projectSetup,omitempty"`
 }
 
 // Dir is the directory the task process runs in.
@@ -132,13 +134,17 @@ func Create(repoRoot, rootDir, name, branch string) (*Info, error) {
 // CreateAt branches the commit at as branch in a new worktree named name
 // under rootDir.
 func CreateAt(repoRoot, rootDir, name, branch, at string) (*Info, error) {
+	return createAt(repoRoot, rootDir, name, branch, at, nil)
+}
+
+func createAt(repoRoot, rootDir, name, branch, at string, sparse []string) (*Info, error) {
 	if err := os.MkdirAll(rootDir, 0o700); err != nil {
 		return nil, err
 	}
 	var base string
 	var err, exists error
 	together(
-		func() { base, err = git(repoRoot, "rev-parse", "--verify", at+"^{commit}") },
+		func() { base, err = git(repoRoot, "rev-parse", "--verify", "--end-of-options", at+"^{commit}") },
 		func() { _, exists = git(repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch) },
 	)
 	if err != nil {
@@ -148,10 +154,19 @@ func CreateAt(repoRoot, rootDir, name, branch, at string) (*Info, error) {
 		return nil, fmt.Errorf("分支已存在：%s", branch)
 	}
 	path := filepath.Join(rootDir, name)
-	if _, err := git(repoRoot, "worktree", "add", "-b", branch, path, base); err != nil {
+	args := []string{"worktree", "add"}
+	if len(sparse) > 0 {
+		args = append(args, "--no-checkout")
+	}
+	if _, err := git(repoRoot, append(args, "-b", branch, path, base)...); err != nil {
 		return nil, err
 	}
 	info := &Info{Name: name, Path: path, Branch: branch, Base: base}
+	if len(sparse) > 0 {
+		if err := checkoutSparse(repoRoot, info, sparse); err != nil {
+			return nil, errors.Join(err, removeGit(repoRoot, info, true))
+		}
+	}
 	if err := prepareDeps(repoRoot, info); err != nil {
 		_ = removeGit(repoRoot, info, true)
 		return nil, err
@@ -186,6 +201,7 @@ func RestoreMissing(root string, info *Info) (bool, error) {
 		return false, err
 	}
 	info.Links = nil
+	info.PrivateCopies = nil
 	if err := prepareDeps(root, info); err != nil {
 		// Keep the original branch on rollback.
 		_, cleanupErr := git(root, "worktree", "remove", "--force", info.Path)
@@ -222,6 +238,12 @@ func populateDeps(repoRoot string, info *Info) error {
 		isDir := strings.HasSuffix(name, "/")
 		rel := strings.TrimSuffix(filepath.ToSlash(name), "/")
 		base := filepath.Base(rel)
+		if base != "node_modules" && base != ".venv" && base != "venv" && base != ".env" && !strings.HasPrefix(base, ".env.") {
+			continue
+		}
+		if !safePath(repoRoot, rel) || !safePath(info.Path, rel) {
+			continue
+		}
 		src := filepath.Join(repoRoot, filepath.FromSlash(rel))
 		dst := filepath.Join(info.Path, filepath.FromSlash(rel))
 		if isDir && (base == "node_modules" || base == ".venv" || base == "venv") {
@@ -249,6 +271,10 @@ func populateDeps(repoRoot string, info *Info) error {
 		if _, err := os.Lstat(dst); err == nil {
 			continue
 		}
+		if _, err := git(info.Path, "check-ignore", "-q", "--", rel); err != nil {
+			continue
+		}
+		info.PrivateCopies = append(info.PrivateCopies, rel)
 		if err := copyFile(src, dst); err != nil {
 			return err
 		}
@@ -289,10 +315,17 @@ func copyFile(src, dst string) error {
 	return closeErr
 }
 
+var excludeMu sync.Mutex
+
 func writeExclude(common string, links []string) error {
+	excludeMu.Lock()
+	defer excludeMu.Unlock()
 	const begin = "# alcove worktree links (managed)"
 	const end = "# end alcove"
 	path := filepath.Join(common, "info", "exclude")
+	if err := backupConfig(path); err != nil {
+		return err
+	}
 	b, _ := os.ReadFile(path)
 	text := string(b)
 	// The block is shared by every alcove worktree of the repository:
@@ -365,7 +398,7 @@ func Status(info *Info, repoRoot string) (dirty bool, unmerged int, err error) {
 	var statusErr, countErr error
 	together(
 		func() { status, statusErr = worktreeGit(info, repoRoot, "status", "--porcelain") },
-		func() { count, countErr = git(repoRoot, "rev-list", "--count", "HEAD.."+info.Branch) },
+		func() { count, countErr = git(repoRoot, "rev-list", "--count", "HEAD..refs/heads/"+info.Branch) },
 	)
 	if statusErr != nil {
 		return false, 0, statusErr
@@ -416,7 +449,18 @@ func Merge(info *Info, repoRoot, title string) error {
 		if err != nil || head != "refs/heads/"+info.Branch {
 			return fmt.Errorf("worktree 的 HEAD 不在任务分支 %s 上（%s），不替它提交", info.Branch, firstLine(head))
 		}
+		if len(info.PrivateCopies) == 0 {
+			if err := info.checkLocalFiles(repoRoot); err != nil {
+				return err
+			}
+		}
+		if err := info.checkPrivateCopies(repoRoot); err != nil {
+			return err
+		}
 		if _, err := worktreeGit(info, repoRoot, "add", "-A"); err != nil {
+			return err
+		}
+		if err := info.checkPrivateCopies(repoRoot); err != nil {
 			return err
 		}
 		if _, err := worktreeGit(info, repoRoot, append(identity, "commit", "-m", "Alcove 任务："+title)...); err != nil {
@@ -424,7 +468,7 @@ func Merge(info *Info, repoRoot, title string) error {
 		}
 	}
 	msg := "合并 Alcove 任务：" + title
-	if _, err := reviewGit(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch)...); err != nil {
+	if _, err := reviewGit(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, "refs/heads/"+info.Branch)...); err != nil {
 		state, inspectErr := InspectConflicts(repoRoot, nil)
 		if inspectErr == nil && len(state.Files) > 0 {
 			conflict := &ConflictError{}
@@ -471,7 +515,9 @@ func removeGit(repoRoot string, info *Info, force bool) error {
 // for a workspace that is no longer a repository git could remove it from.
 func RemoveFiles(info *Info) error {
 	for _, rel := range info.Links {
-		os.Remove(filepath.Join(info.Path, filepath.FromSlash(rel)))
+		if err := unlinkDependency(info.Path, rel); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return retryWindows(func() error { return os.RemoveAll(info.Path) })
 }
@@ -565,8 +611,8 @@ func trustedAdmin(path, common string) (string, string, error) {
 	}
 	// With extensions.worktreeConfig git reads config.worktree from the
 	// admin directory, whose settings (core.fsmonitor, filters) would run
-	// in the host's git. Alcove never creates one.
-	if _, err := os.Lstat(filepath.Join(want, "config.worktree")); err == nil {
+	// in the host's git. Allow only Git’s cone-mode sparse settings.
+	if !safeSparseConfig(filepath.Join(want, "config.worktree")) {
 		return "", "", errors.New("worktree 有自己的 config.worktree，不在宿主上跟随")
 	}
 	return common, name, nil
