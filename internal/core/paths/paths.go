@@ -91,3 +91,6 @@ func (l Layout) MeshDir() string   { return filepath.Join(l.Root, "mesh") }
 func (l Layout) MeshPeers() string { return filepath.Join(l.Root, "mesh", "peers.json") }
 func (l Layout) MeshAuth() string  { return filepath.Join(l.Root, "mesh", "auth.json") }
 func (l Layout) DeviceKey() string { return filepath.Join(l.Root, "mesh", "device.key") }
+
+// SpeechDir holds downloaded whisper.cpp models and optional audio helper cache.
+func (l Layout) SpeechDir() string { return filepath.Join(l.Root, "speech") }

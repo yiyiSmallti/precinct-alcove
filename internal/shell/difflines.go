@@ -174,7 +174,7 @@ func (s *Shell) drawDiff(c *ui.Context, pal *palette, d diffDraw) {
 			s.diffHead(c, pal, d, added, removed)
 		}
 		if len(d.lines) == 0 {
-			ui.Text(c, "没有改动").FontSize(12).TextColor(t.TextMuted).Padding(8, 8)
+			ui.Text(c, tx("没有改动")).FontSize(12).TextColor(t.TextMuted).Padding(8, 8)
 			return
 		}
 		ui.ScrollHorizontal(c).AlignSelf(ui.Stretch).Children(func() {
@@ -209,7 +209,7 @@ func (s *Shell) diffHead(c *ui.Context, pal *palette, d diffDraw, added, removed
 		fileTypeTag(c, pal, d.path)
 		changeStat(c, pal, pal.code, added, removed)
 		if s.OpenPath != nil && d.ws != "" {
-			if smallButton(c, btnGhost, "打开").Key("open").Clicked() {
+			if smallButton(c, btnGhost, tx("打开")).Key("open").Clicked() {
 				s.openPath(d.ws, absIn(d.dir, d.path))
 			}
 		}
@@ -304,7 +304,7 @@ func diffSpans(spans []linediff.Span, ink, word ui.Color, mono string) []ui.Span
 func diffGap(c *ui.Context, pal *palette, d diffDraw, it diffItem) {
 	r := ui.Row(c).Key("gap:"+it.key).Height(diffRowH).Padding(0, 4).AlignItems(ui.Center).Radius(radS)
 	if it.key != "" && d.open != nil {
-		r.Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("省略 %d 行", it.gap))
+		r.Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("省略 %d 行"), it.gap))
 		if r.Hovered() {
 			r.Background(pal.hover)
 		}
@@ -313,7 +313,7 @@ func diffGap(c *ui.Context, pal *palette, d diffDraw, it diffItem) {
 		}
 	}
 	r.Children(func() {
-		ui.Text(c, fmt.Sprintf("⋯ 省略 %d 行", it.gap)).FontSize(diffFont).TextColor(pal.subtle)
+		ui.Text(c, fmt.Sprintf(tx("⋯ 省略 %d 行"), it.gap)).FontSize(diffFont).TextColor(pal.subtle)
 	})
 }
 
@@ -321,11 +321,11 @@ func diffGap(c *ui.Context, pal *palette, d diffDraw, it diffItem) {
 // left, and a click to show them.
 func diffMore(c *ui.Context, pal *palette, d diffDraw, rest int) {
 	if d.open == nil {
-		ui.Text(c, fmt.Sprintf("⋯ 还有 %d 行改动", rest)).FontSize(diffFont).TextColor(pal.subtle).Padding(4, 4)
+		ui.Text(c, fmt.Sprintf(tx("⋯ 还有 %d 行改动"), rest)).FontSize(diffFont).TextColor(pal.subtle).Padding(4, 4)
 		return
 	}
 	ui.Row(c).Height(diffRowH+6).Padding(0, 2).AlignItems(ui.Center).Children(func() {
-		if smallButton(c, btnGhost, fmt.Sprintf("展开剩下 %d 行", rest)).Clicked() {
+		if smallButton(c, btnGhost, fmt.Sprintf(tx("展开剩下 %d 行"), rest)).Clicked() {
 			d.open[d.key+":all"] = true
 		}
 	})
@@ -393,7 +393,7 @@ func changeStat(c *ui.Context, pal *palette, ground ui.Color, added, removed int
 // the title bar says them: 2 个文件 +6 −1.
 func changeSummary(c *ui.Context, pal *palette, ground ui.Color, files, added, removed int) {
 	t := c.Theme()
-	spans := []ui.Span{{Text: fmt.Sprintf("%d 个文件", files), Size: 12.5, Features: "tnum", Color: t.Text}}
+	spans := []ui.Span{{Text: txn("%d 个文件", files), Size: 12.5, Features: "tnum", Color: t.Text}}
 	if added > 0 {
 		spans = append(spans, ui.Span{Text: " +" + strconv.Itoa(added), Size: 12.5, Features: "tnum",
 			Color: inkOn(t, pal.done, ground)})
@@ -451,7 +451,7 @@ func (s *Shell) diffOfPatch(c *ui.Context, pal *palette, v *wsView, tk *taskView
 func (s *Shell) diffOf(c *ui.Context, pal *palette, v *wsView, tk *taskView, d diffDraw) {
 	d.open = tk.open
 	if d.path == "" {
-		d.path = "改动"
+		d.path = tx("改动")
 	}
 	s.drawDiff(c, pal, d)
 }

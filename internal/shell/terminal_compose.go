@@ -239,7 +239,7 @@ func (s *Shell) attachments(c *ui.Context, pal *palette, tk *taskView) {
 					ui.Icon(c, icImage).Size(16, 16).TextColor(pal.subtle)
 				}
 				ui.Text(c, filepath.Base(p)).FontSize(12).SingleLine().Ellipsis("…").MaxWidth(160)
-				if smallIconButton(c, pal, icClose, "移除图片 "+filepath.Base(p)).Clicked() {
+				if smallIconButton(c, pal, icClose, tx("移除图片 ")+filepath.Base(p)).Clicked() {
 					s.releaseImage(p)
 					ts.attach = append(ts.attach[:i:i], ts.attach[i+1:]...)
 				}
@@ -293,7 +293,7 @@ func (s *Shell) entryThumbs(c *ui.Context, e *events.Entry) {
 	ui.Row(c).Gap(4).Children(func() {
 		ui.Spacer(c)
 		for i, img := range imgs {
-			ui.Box(c).Key(i).Size(96, 96).Radius(radL).Clip().Shrink(0).Label("图片").Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(96, 96) })
+			ui.Box(c).Key(i).Size(96, 96).Radius(radL).Clip().Shrink(0).Label(tx("图片")).Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(96, 96) })
 		}
 	})
 }
@@ -314,7 +314,7 @@ func (s *Shell) sendAttachments(tk *taskView) ([]string, error) {
 	for _, p := range ts.attach {
 		b, err := os.ReadFile(p)
 		if err != nil {
-			return nil, fmt.Errorf("读不了图片 %s：%w", filepath.Base(p), err)
+			return nil, fmt.Errorf(tx("读不了图片 %s：%w"), filepath.Base(p), err)
 		}
 		ext := strings.ToLower(filepath.Ext(p))
 		if ext == "" {

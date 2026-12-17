@@ -62,10 +62,13 @@ type Key struct {
 	// process of its own.
 	Permission string `json:",omitempty"`
 	BotMemory  bool   `json:",omitempty"`
+	// Session names the one task a process of its own was started for; ""
+	// is a process the workspace's tasks share.
+	Session string `json:",omitempty"`
 }
 
 func (spec LaunchSpec) Key() Key {
-	return Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission, BotMemory: spec.BotMemory.Enabled()}.norm()
+	return Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission, BotMemory: spec.BotMemory.Enabled(), Session: spec.Session}.norm()
 }
 
 func (k Key) norm() Key {
@@ -113,6 +116,12 @@ type ProviderInfo struct {
 
 // Manager starts runtimes on demand and keeps at most one per Key.
 type Manager struct {
+	// Background reaches the owner of tasks that outlive the window.
+	Background TaskDial
+	// Adopt checks a process found in Background before its events and
+	// requests reach the window; nil accepts every one (see RestoreTasks).
+	Adopt     func(context.Context, *Process) error
+	restoreMu sync.Mutex
 	// Ledger records the runtime processes running, for the next start to
 	// end the ones a crash left behind; nil keeps none.
 	Ledger         *Ledger
@@ -314,6 +323,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 	}
 	spec.Kind = NormalizeKind(spec.Kind)
 	k := spec.Key()
+	rejoins := 0
 	for {
 		m.mu.Lock()
 		if m.procs == nil {
@@ -367,12 +377,15 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 					continue
 				}
+				relinked := p.relinked()
 				if !p.reuse() {
 					// Stopping, about to exit idle, or its connection
-					// ended: wait for it to go, then start a new one.
+					// ended: wait for it to go, then start a new one. A
+					// background process may come back instead.
 					m.mu.Unlock()
 					select {
 					case <-p.Exited():
+					case <-relinked:
 					case <-ctx.Done():
 						if spec.OnCleanup != nil {
 							spec.OnCleanup()
@@ -400,6 +413,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 					return nil, fmt.Errorf("运行时 %q 未安装或尚未就绪，请在插件设置中安装或检查后再试", spec.Kind)
 				}
+				spec.Plugin = sp.Plugin
 				spec.Command = sp.Command
 				spec.Args = append([]string(nil), sp.Args...)
 				spec.Mode = sp.Mode
@@ -415,7 +429,11 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			spec.RuntimeModules = m.RuntimeModules
 			startedPid := 0
 			spec.OnStarted = func(pid int) { startedPid = pid; m.Ledger.Started(pid, spec.Command) }
-			p, err := Launch(ctx, spec)
+			launch := Launch
+			if spec.Workspace != "" && m.Background != nil {
+				launch = m.launchTask
+			}
+			p, err := launch(ctx, spec)
 			if err != nil && startedPid > 0 {
 				m.Ledger.Ended(startedPid)
 			}
@@ -428,7 +446,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 						revoked = true
 					}
 				}
-				if pid := p.Pid(); pid > 0 {
+				if pid := p.Pid(); pid > 0 && p.remote == nil {
 					go func() { <-p.Exited(); m.Ledger.Ended(pid) }()
 				}
 				if !revoked && !stopped {
@@ -460,6 +478,20 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				return nil, ErrRestarted
 			}
 			close(st.done)
+			if rpcCode(err) == codeTaskRunning {
+				// It went on without a window and has not been taken back
+				// yet: take it back now rather than refuse the message.
+				if rejoins++; rejoins <= 3 {
+					rerr := m.RestoreTasks(ctx)
+					if rerr == nil || m.Get(k) != nil {
+						continue
+					}
+					err = fmt.Errorf("任务仍在后台运行，暂时接不回来：%w", rerr)
+				}
+				if spec.OnCleanup != nil {
+					spec.OnCleanup()
+				}
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -502,6 +534,9 @@ func (m *Manager) watch(k Key, p *Process) {
 		delete(m.procs, k)
 	}
 	m.mu.Unlock()
+	if p.remote != nil && p.remote.isDetached() {
+		return
+	}
 	p.mu.Lock()
 	cut, asked := len(p.busy), p.stopping
 	p.mu.Unlock()

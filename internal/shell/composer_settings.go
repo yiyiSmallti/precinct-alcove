@@ -9,8 +9,8 @@ import (
 // directoryChip stays available even when a bot or terminal has no run settings.
 func (s *Shell) directoryChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
 	name := s.wsName(v.ws)
-	chip := composerChip(c, pal, "directory", "选择目录", false).
-		Tooltip("选择目录：" + name + "\n" + shortDir(v.ws.Dir)).Shrink(1)
+	chip := composerChip(c, pal, "directory", tx("选择目录"), false).
+		Tooltip(tx("选择目录：") + name + "\n" + shortDir(v.ws.Dir)).Shrink(1)
 	chip.Children(func() {
 		ui.Icon(c, s.wsIcon(v.ws)).Size(14, 14).TextColor(c.Theme().TextMuted)
 		if fit.directory > 0 {
@@ -20,7 +20,10 @@ func (s *Shell) directoryChip(c *ui.Context, pal *palette, v *wsView, fit compos
 			}
 		}
 	})
-	chip.PopoverMenuButton(func(m *ui.Menu) { s.workspaceChoices(m, v.ws.ID) })
+	chip.PopoverMenuButton(func(m *ui.Menu) {
+		s.worktreeMenu(m, v)
+		s.workspaceChoices(m, v.ws.ID)
+	})
 }
 
 // runSettingsChip groups the task's permission and work mode.
@@ -36,19 +39,19 @@ func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *task
 	if mode {
 		curMode = s.workMode(v, tk)
 	}
-	label := permission.Labels[cur]
-	tip := "权限：" + label + "，" + permission.Hints[cur]
+	label := tx(permission.Labels[cur])
+	tip := tx("权限：") + label + "，" + tx(permission.Hints[cur])
 	// Other modes already have a banner above the box.
 	if curMode == workPlan {
-		label = curMode
-		tip += "\n模式：" + curMode
+		label = tx(curMode)
+		tip += tx("\n模式：") + tx(curMode)
 	}
 	wt := tk == nil && s.newTaskWorktree(v)
 	if wt {
-		tip += "\n在自己的独立副本里运行"
+		tip += tx("\n在自己的独立副本里运行")
 	}
 	ink, icInk := t.Text, t.TextMuted
-	chip := composerChip(c, pal, "run-settings", "运行设置", false).Tooltip(tip).Shrink(1)
+	chip := composerChip(c, pal, "run-settings", tx("运行设置"), false).Tooltip(tip).Shrink(1)
 	switch {
 	case cur == permission.Full:
 		ink, icInk = t.Danger, t.Danger
@@ -81,22 +84,22 @@ func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 	})
 	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		mn.Submenu("权限 · "+permission.Labels[cur], func(m *ui.Menu) { s.permissionItems(m, v, tk) })
+		mn.Submenu(tx("权限 · ")+tx(permission.Labels[cur]), func(m *ui.Menu) { s.permissionItems(m, v, tk) })
 		if mode {
 			busy := tk != nil && (tk.session.Running() || tk.starting || tk.run != nil)
-			label := "任务模式 · 常规"
+			label := tx("任务模式 · 常规")
 			if curMode != "" {
-				label = "任务模式 · " + curMode
+				label = tx("任务模式 · ") + tx(curMode)
 			}
 			if busy {
-				mn.Item(label + "（任务结束或停止后可切换）").Disabled(true)
+				mn.Item(label + tx("（任务结束或停止后可切换）")).Disabled(true)
 			} else {
 				mn.Submenu(label, func(m *ui.Menu) { s.workModeItems(m, v, tk, curMode) })
 			}
 		}
-		if wt {
+		if tk == nil && !s.isRemote() && s.worktreeReason(v) == "" {
 			mn.Separator()
-			mn.Item("每个任务都在自己的独立副本里运行").Disabled(true)
+			s.worktreeMenu(mn, v)
 		}
 	})
 }
@@ -113,18 +116,18 @@ func (s *Shell) permissionItems(mn *ui.Menu, v *wsView, tk *taskView) {
 		tiers = permission.IndexModes
 	}
 	for _, tier := range tiers {
-		label := permission.Labels[tier]
+		label := tx(permission.Labels[tier])
 		if tier == def {
-			label += "（默认）"
+			label += tx("（默认）")
 		}
-		label += " · " + permission.Hints[tier]
+		label += " · " + tx(permission.Hints[tier])
 		if mn.Item(label).Radio(tier == cur).Chosen() {
 			s.setPermission(v, tk, tier)
 		}
 	}
 	if tk != nil && !s.indexTask(v, tk) {
 		mn.Separator()
-		mn.Item("这个执行者从下一轮起按新档位运行").Disabled(true)
+		mn.Item(tx("这个执行者从下一轮起按新档位运行")).Disabled(true)
 	}
 }
 
@@ -132,17 +135,17 @@ func (s *Shell) permissionItems(mn *ui.Menu, v *wsView, tk *taskView) {
 // a task Index runs.
 func (s *Shell) workModeItems(m *ui.Menu, v *wsView, t *taskView, cur string) {
 	for _, item := range []struct{ mode, label string }{
-		{"", "常规模式 · 执行一次"},
-		{workGoal, "目标模式 · 逐轮推进，验证后结束"},
-		{workPlan, "计划模式 · 先出计划，确认后执行"},
-		{workLoop, "循环模式 · 按间隔重复执行"},
+		{"", tx("常规模式 · 执行一次")},
+		{workGoal, tx("目标模式 · 逐轮推进，验证后结束")},
+		{workPlan, tx("计划模式 · 先出计划，确认后执行")},
+		{workLoop, tx("循环模式 · 按间隔重复执行")},
 	} {
 		if item.mode == workPlan && !s.indexTask(v, t) {
 			continue
 		}
 		label := item.label
 		if cur == workPlan && item.mode != workPlan {
-			label += " · " + permission.Labels[v.workOptions(t).afterPlan()]
+			label += " · " + tx(permission.Labels[v.workOptions(t).afterPlan()])
 		}
 		if m.Item(label).Radio(cur == item.mode).Chosen() && cur != item.mode {
 			s.chooseWorkMode(v, t, item.mode)

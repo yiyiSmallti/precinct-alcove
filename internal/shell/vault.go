@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 // The password editors never bind to a conversation draft.
 type vaultForm struct {
+	owner                  *deskWindow
 	ask                    *vaultAsk
 	bind                   string
 	visible                bool
@@ -37,7 +39,14 @@ func (s *Shell) canVault(v *wsView, tk *taskView) bool {
 
 func (s *Shell) openVault(v *wsView, input *string) {
 	store := s.App.Vault
-	f := &vaultForm{visible: true, ws: v.ws.ID, input: input, create: !store.Exists()}
+	if f := s.vault; f != nil {
+		if f.owner != nil {
+			f.owner.focus()
+		}
+		s.notice = "请先完成已打开的保险库表单"
+		return
+	}
+	f := &vaultForm{owner: s.deskFrame, visible: true, ws: v.ws.ID, input: input, create: !store.Exists()}
 	s.vault = f
 	if store.Unlocked() {
 		f.reload(store)
@@ -46,7 +55,7 @@ func (s *Shell) openVault(v *wsView, input *string) {
 
 func (f *vaultForm) reload(store *vault.Store) {
 	rows, err := store.List(f.ws)
-	*f = vaultForm{ask: f.ask, visible: true, ws: f.ws, input: f.input, rows: rows, unlocked: err == nil, generation: f.generation + 1}
+	*f = vaultForm{owner: f.owner, ask: f.ask, visible: true, ws: f.ws, input: f.input, rows: rows, unlocked: err == nil, generation: f.generation + 1}
 	if err != nil {
 		f.err = err.Error()
 	}
@@ -54,7 +63,7 @@ func (f *vaultForm) reload(store *vault.Store) {
 
 func (s *Shell) unlockVault(f *vaultForm) {
 	if f.create && f.master != f.repeat {
-		f.err = "两次输入的主密码不一致"
+		f.err = tx("两次输入的主密码不一致")
 		return
 	}
 	key := []byte(f.master)
@@ -106,35 +115,35 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 	if f.unlocked {
 		c.After(time.Second)
 		if !store.Unlocked() {
-			*f = vaultForm{ask: f.ask, visible: true, ws: f.ws, input: f.input, generation: f.generation + 1, err: vault.ErrLocked.Error()}
+			*f = vaultForm{owner: f.owner, ask: f.ask, visible: true, ws: f.ws, input: f.input, generation: f.generation + 1, err: vault.ErrLocked.Error()}
 		}
 	}
 	open := true
 	accepted := false
 	_, height := c.Size()
-	box := cardBox(c, pal, cardPlain).Key("vault").Width(colW).MaxWidthPercent(100).AlignSelf(ui.Center).Label("保险库")
+	box := cardBox(c, pal, cardPlain).Key("vault").Width(colW).MaxWidthPercent(100).AlignSelf(ui.Center).Label(tx("保险库"))
 	castShadow(box, pal, shadowRest)
 	box.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Padding(16, 20, 12).Gap(8).Children(func() {
 			ui.Icon(c, icShield).Size(16, 16).TextColor(c.Theme().Accent)
-			title := "保险库"
+			title := tx("保险库")
 			if f.ask != nil {
-				title = "Index 需要凭证 · " + f.ask.review.Entry.Name
+				title = tx("Index 需要凭证 · ") + f.ask.review.Entry.Name
 				if f.ask.review.UnlockOnly {
-					title = "解锁保险库 · " + f.ask.review.Entry.Name
+					title = tx("解锁保险库 · ") + f.ask.review.Entry.Name
 				}
 			}
 			ui.Text(c, title).FontSize(15).FontWeight(600).MinWidth(0).Shrink(1).SingleLine().Ellipsis("…")
 			ui.Spacer(c)
-			if stop != nil && smallButton(c, btnGhost, "停止任务").Clicked() {
+			if stop != nil && smallButton(c, btnGhost, tx("停止任务")).Clicked() {
 				open = false
 				stop()
 			}
-			if f.unlocked && smallButton(c, btnGhost, "立即锁定").Clicked() {
+			if f.unlocked && smallButton(c, btnGhost, tx("立即锁定")).Clicked() {
 				store.Lock()
 				open = false
 			}
-			if !f.busy && iconButton(c, pal, icClose, "关闭保险库", false).Clicked() {
+			if !f.busy && iconButton(c, pal, icClose, tx("关闭保险库"), false).Clicked() {
 				open = false
 			}
 		})
@@ -150,7 +159,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 				field := func(label, hint string, p *string, hidden bool) {
 					ui.Column(c).Key(label).Gap(4).Children(func() {
 						ui.Text(c, label).FontSize(13).FontWeight(500)
-						in := textField(c, pal, p, btnM, !f.busy).Label(label + "输入框").Placeholder(hint)
+						in := textField(c, pal, p, btnM, !f.busy).Label(fmt.Sprintf(tx("%s输入框"), label)).Placeholder(hint)
 						if hidden {
 							in.Password()
 						}
@@ -158,16 +167,16 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 				}
 				switch {
 				case !f.unlocked:
-					action := "解锁"
+					action := tx("解锁")
 					if f.create {
-						action = "创建保险库"
-						note("凭证加密保存在本机，仅供当前工作区使用。请记住主密码，丢失后无法找回。")
+						action = tx("创建保险库")
+						note(tx("凭证加密保存在本机，仅供当前工作区使用。请记住主密码，丢失后无法找回。"))
 					} else {
-						note("输入本机保险库的主密码。闲置 15 分钟后自动锁定。")
+						note(tx("输入本机保险库的主密码。闲置 15 分钟后自动锁定。"))
 					}
-					field("主密码", "至少 12 个字符", &f.master, true)
+					field(tx("主密码"), tx("至少 12 个字符"), &f.master, true)
 					if f.create {
-						field("确认主密码", "再次输入主密码", &f.repeat, true)
+						field(tx("确认主密码"), tx("再次输入主密码"), &f.repeat, true)
 					}
 					if f.busy {
 						ui.Spinner(c)
@@ -177,9 +186,9 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 				case f.ask != nil:
 					accepted, open = f.collect(c, store, note, field)
 				case f.bind != "":
-					note("为「" + f.bind + "」绑定固定地址。调用时仍需你确认。")
-					field("HTTPS 接口地址", "https://api.example.com/orders", &f.entry.URL, false)
-					if button(c, btnPrimary, "绑定地址").Clicked() {
+					note(fmt.Sprintf(tx("为「%s」绑定固定地址。调用时仍需你确认。"), f.bind))
+					field(tx("HTTPS 接口地址"), "https://api.example.com/orders", &f.entry.URL, false)
+					if button(c, btnPrimary, tx("绑定地址")).Clicked() {
 						if err := store.Bind(f.ws, f.bind, strings.TrimSpace(f.entry.URL)); err != nil {
 							f.err = err.Error()
 						} else {
@@ -187,22 +196,22 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 						}
 					}
 				case f.edit:
-					note("只有名称会插入聊天。每次调用前，你都可以检查请求地址。")
+					note(tx("只有名称会插入聊天。每次调用前，你都可以检查请求地址。"))
 					if f.replace {
-						ui.Text(c, "更新「"+f.entry.Name+"」").FontWeight(600)
+						ui.Text(c, fmt.Sprintf(tx("更新「%s」"), f.entry.Name)).FontWeight(600)
 					} else {
-						field("凭证名称", "例如 订单查询", &f.entry.Name, false)
+						field(tx("凭证名称"), tx("例如 订单查询"), &f.entry.Name, false)
 					}
-					field("HTTPS 接口地址", "可选，仅保存时留空", &f.entry.URL, false)
-					segmentPick(c, pal, "vault-kind", "凭证类型", &f.kind, "Bearer 令牌", "账号密码", "X-API-Key", "密码")
+					field(tx("HTTPS 接口地址"), tx("可选，仅保存时留空"), &f.entry.URL, false)
+					segmentPick(c, pal, "vault-kind", tx("凭证类型"), &f.kind, tx("Bearer 令牌"), tx("账号密码"), "X-API-Key", tx("密码"))
 					f.fields(vaultKinds[f.kind], field)
 					ui.Row(c).Gap(8).Wrap().Justify(ui.End).Children(func() {
-						if button(c, btnSecondary, "取消").Clicked() {
+						if button(c, btnSecondary, tx("取消")).Clicked() {
 							open = false
 							return
 						}
-						save := usableButton(c, btnSecondary, "保存凭证", f.secret != "").Clicked()
-						insert := usableButton(c, btnPrimary, "保存并插入", f.secret != "" && strings.TrimSpace(f.entry.URL) != "").Clicked()
+						save := usableButton(c, btnSecondary, tx("保存凭证"), f.secret != "").Clicked()
+						insert := usableButton(c, btnPrimary, tx("保存并插入"), f.secret != "" && strings.TrimSpace(f.entry.URL) != "").Clicked()
 						if save || insert {
 							e := f.entry
 							e.Name, e.URL, e.Auth = strings.TrimSpace(e.Name), strings.TrimSpace(e.URL), vaultKinds[f.kind]
@@ -223,21 +232,21 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 						}
 					})
 				default:
-					note("仅限当前工作区 · 闲置 15 分钟后自动锁定。插入名称后，发送消息让 Index 申请调用。")
+					note(tx("仅限当前工作区 · 闲置 15 分钟后自动锁定。插入名称后，发送消息让 Index 申请调用。"))
 					for _, e := range f.rows {
 						ui.Column(c).Key(e.Name).Gap(4).Padding(12).Radius(radL).Border(1, pal.hairline).Children(func() {
 							ui.Text(c, e.Name).FontSize(14).FontWeight(600)
 							if e.URL == "" {
-								note(e.Auth + " · 仅保存")
+								note(e.Auth + tx(" · 仅保存"))
 							} else {
 								note(e.Auth + "   ·   GET " + e.URL)
 							}
 							ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 								if f.remove == e.Name {
-									if smallButton(c, btnSecondary, "取消").Clicked() {
+									if smallButton(c, btnSecondary, tx("取消")).Clicked() {
 										f.remove = ""
 									}
-									if smallButton(c, btnDanger, "确认删除").Clicked() {
+									if smallButton(c, btnDanger, tx("确认删除")).Clicked() {
 										if err := store.Delete(f.ws, e.Name); err != nil {
 											f.err = err.Error()
 										} else {
@@ -247,24 +256,24 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 									return
 								}
 								if e.URL == "" {
-									if smallButton(c, btnSecondary, "绑定地址").Clicked() {
+									if smallButton(c, btnSecondary, tx("绑定地址")).Clicked() {
 										f.bind = e.Name
 										f.generation++
 									}
-								} else if smallButton(c, btnSecondary, "插入名称").Clicked() {
+								} else if smallButton(c, btnSecondary, tx("插入名称")).Clicked() {
 									f.insert(e.Name)
 									open = false
 								}
-								if smallButton(c, btnGhost, "更新").Clicked() {
+								if smallButton(c, btnGhost, tx("更新")).Clicked() {
 									f.startEdit(e)
 								}
-								if smallButton(c, btnGhost, "删除").Clicked() {
+								if smallButton(c, btnGhost, tx("删除")).Clicked() {
 									f.remove = e.Name
 								}
 							})
 						})
 					}
-					if button(c, btnPrimary, "添加凭证").Clicked() {
+					if button(c, btnPrimary, tx("添加凭证")).Clicked() {
 						f.startEdit(vault.Entry{})
 					}
 				}
@@ -293,35 +302,35 @@ type vaultField func(label, hint string, p *string, hidden bool)
 // The runtime selects a credential kind. The client owns the labels, field
 // count, masking and submission, including which values are never returned.
 func (f *vaultForm) fields(kind string, field vaultField) {
-	label := "密钥"
+	label := tx("密钥")
 	switch kind {
 	case vault.Basic:
-		field("用户名", "HTTP Basic 账号", &f.entry.User, false)
-		label = "密码"
+		field(tx("用户名"), tx("HTTP Basic 账号"), &f.entry.User, false)
+		label = tx("密码")
 	case vault.Password:
-		label = "密码"
+		label = tx("密码")
 	case vault.Bearer:
-		label = "令牌"
+		label = tx("令牌")
 	}
-	field(label, "加密保存在本机", &f.secret, true)
+	field(label, tx("加密保存在本机"), &f.secret, true)
 }
 
 func (f *vaultForm) collect(c *ui.Context, store *vault.Store, note func(string), field vaultField) (accepted, open bool) {
 	e := f.ask.review.Entry
 	if e.URL != "" {
-		note("请核对接口 · GET " + e.URL)
+		note(tx("请核对接口 · GET ") + e.URL)
 	}
-	note("保存后，Index 只收到凭证名称。每次使用都需要你确认。")
+	note(tx("保存后，Index 只收到凭证名称。每次使用都需要你确认。"))
 	for _, row := range f.rows {
 		if row.Name != e.Name {
 			continue
 		}
 		if row.Auth != e.Auth || e.URL != "" && row.URL != e.URL {
-			errorNote(c, "已有同名凭证，类型或地址不同。请取消后使用其他名称。")
-			return false, !button(c, btnSecondary, "取消").Clicked()
+			errorNote(c, tx("已有同名凭证，类型或地址不同。请取消后使用其他名称。"))
+			return false, !button(c, btnSecondary, tx("取消")).Clicked()
 		}
-		note("本工作区已有匹配的凭证，无需重新输入。")
-		if button(c, btnPrimary, "使用已有凭证").Clicked() {
+		note(tx("本工作区已有匹配的凭证，无需重新输入。"))
+		if button(c, btnPrimary, tx("使用已有凭证")).Clicked() {
 			return true, false
 		}
 		return false, true
@@ -329,11 +338,11 @@ func (f *vaultForm) collect(c *ui.Context, store *vault.Store, note func(string)
 	f.fields(e.Auth, field)
 	open = true
 	ui.Row(c).Gap(8).Wrap().Justify(ui.End).Children(func() {
-		if button(c, btnSecondary, "取消").Clicked() {
+		if button(c, btnSecondary, tx("取消")).Clicked() {
 			open = false
 			return
 		}
-		if usableButton(c, btnPrimary, "保存并继续", f.secret != "").Clicked() {
+		if usableButton(c, btnPrimary, tx("保存并继续"), f.secret != "").Clicked() {
 			e.User = f.entry.User
 			secret := []byte(f.secret)
 			err := store.Save(f.ws, e, secret, false)
@@ -440,15 +449,15 @@ func (s *Shell) vaultCard(c *ui.Context, pal *palette, v *wsView, t *taskView) {
 		return
 	}
 	slip(c, pal, ask).Children(func() {
-		deny, allow := "拒绝", "允许一次"
-		ui.Text(c, "保险库 · "+r.Entry.Name+" · "+r.Entry.Auth).FontSize(14).FontWeight(600)
+		deny, allow := tx("拒绝"), tx("允许一次")
+		ui.Text(c, tx("保险库 · ")+r.Entry.Name+" · "+r.Entry.Auth).FontSize(14).FontWeight(600)
 		ui.Text(c, "GET "+r.Entry.URL).FontSize(13).Selectable()
 		if r.Preview != "" {
-			deny, allow = "仅返回状态码", "分享正文"
-			ui.Text(c, "以下内容将进入对话，请先检查是否含敏感信息。").FontSize(12).TextColor(c.Theme().TextMuted)
+			deny, allow = tx("仅返回状态码"), tx("分享正文")
+			ui.Text(c, tx("以下内容将进入对话，请先检查是否含敏感信息。")).FontSize(12).TextColor(c.Theme().TextMuted)
 			ui.Scroll(c).MaxHeight(144).Children(func() { ui.Text(c, r.Preview).FontSize(13).Selectable() })
 		} else {
-			ui.Text(c, "Alcove 将携带凭证请求此地址。返回的正文由你决定是否分享给 Index。").FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("Alcove 将携带凭证请求此地址。返回的正文由你决定是否分享给 Index。")).FontSize(12).TextColor(c.Theme().TextMuted)
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			if button(c, btnSecondary, deny).Clicked() {

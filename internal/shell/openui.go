@@ -16,7 +16,11 @@ import (
 
 // EnableOpenUI creates isolated, temporary pages separate from browser tabs.
 func (s *Shell) EnableOpenUI(win *mygo.Window) {
-	s.NewOpenUI = func() (*mygo.WebView, error) {
+	s.NewOpenUI = openUIFactory(win)
+}
+
+func openUIFactory(win *mygo.Window) func() (*mygo.WebView, error) {
+	return func() (*mygo.WebView, error) {
 		return win.NewWebView(mygo.WebViewOptions{URL: "about:blank", Transparent: true, ScrollToContainer: true,
 			Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession()}})
 	}
@@ -49,6 +53,7 @@ type openUIInput struct {
 // Every code block owns its own renderer and transient form state. No
 // conversation, credential, filesystem or generic RPC is exposed to the page.
 type openUIBlock struct {
+	owner                              *deskWindow
 	view                               *mygo.WebView
 	draft                              func() *string
 	input, sent                        openUIInput
@@ -151,7 +156,9 @@ func (b *openUIBlock) pump(s *Shell) {
 }
 
 func (b *openUIBlock) mount(s *Shell) {
-	v, err := s.NewOpenUI()
+	b.owner = s.deskFrame
+	create := s.openUIFactory()
+	v, err := create()
 	if err != nil || v == nil {
 		b.failed = true
 		return
@@ -198,26 +205,42 @@ func (b *openUIBlock) mount(s *Shell) {
 // Drop native pages when their card scrolls away or its conversation closes.
 // The small snapshot stays with the keyed markdown element, not the WebView.
 func (s *Shell) releaseOpenUI() {
+	s.sweepOpenUI(s.deskFrame, false)
+}
+
+func (s *Shell) openUIFactory() func() (*mygo.WebView, error) {
+	if w := s.deskFrame; w != nil {
+		return w.newOpenUI
+	}
+	return s.NewOpenUI
+}
+
+func (s *Shell) sweepOpenUI(owner *deskWindow, closing bool) {
 	for b, used := range s.openUIViews {
-		if used {
+		if b.owner != owner {
+			continue
+		}
+		if used && !closing {
 			s.openUIViews[b] = false
 		} else {
 			delete(s.openUIViews, b)
 			v := b.view
 			b.view = nil
-			v.Destroy()
+			if v != nil {
+				v.Destroy()
+			}
 		}
 	}
 }
 
 func (s *Shell) openUI(c *ui.Context, pal *palette, cb *markdown.CodeBlockView, draft func() *string) {
 	code := cb.Code()
-	if s.NewOpenUI == nil || len(code) > 256<<10 || strings.TrimSpace(code) == "" {
+	if s.openUIFactory() == nil || len(code) > 256<<10 || strings.TrimSpace(code) == "" {
 		markdown.DefaultCodeBlock(c, cb)
 		return
 	}
 	box := ui.Column(c).Key(fmt.Sprintf("openui:%d", cb.Index)).MinWidth(0).Background(pal.card).Border(1, pal.hairline).Radius(radL).Clip()
-	b := ui.Local(box, "runtime", func() openUIBlock { c.AnimationFrame(); return openUIBlock{height: 180} })
+	b := blockState(s, box, "openui", cb.Index, func() openUIBlock { c.AnimationFrame(); return openUIBlock{height: 180} })
 	if b.input.Code != "" && b.input.Code != code && !(b.input.Streaming && strings.HasPrefix(code, strings.TrimRight(b.input.Code, "\n"))) {
 		// A replacement message cannot inherit another form's values.
 		if b.view != nil {
@@ -233,18 +256,18 @@ func (s *Shell) openUI(c *ui.Context, pal *palette, cb *markdown.CodeBlockView, 
 			ui.Icon(c, icBranch).Size(16, 16).TextColor(pal.running)
 			ui.Text(c, "OpenUI").FontSize(13).FontWeight(600).Grow(1)
 			if b.failed {
-				ui.Text(c, "加载失败").FontSize(12).TextColor(pal.subtle)
-				if smallButton(c, btnGhost, "重试").Clicked() {
+				ui.Text(c, tx("加载失败")).FontSize(12).TextColor(pal.subtle)
+				if smallButton(c, btnGhost, tx("重试")).Clicked() {
 					b.failed = false
 					b.source = false
 				}
 			} else {
 				if cb.Open {
-					ui.Text(c, "生成中").FontSize(12).TextColor(pal.subtle)
+					ui.Text(c, tx("生成中")).FontSize(12).TextColor(pal.subtle)
 				}
-				label, ic := "查看源码", icCode
+				label, ic := tx("查看源码"), icCode
 				if b.source {
-					label, ic = "查看界面", icImage
+					label, ic = tx("查看界面"), icImage
 				}
 				if iconButton(c, pal, ic, label, false).Clicked() {
 					b.source = !b.source
@@ -258,11 +281,11 @@ func (s *Shell) openUI(c *ui.Context, pal *palette, cb *markdown.CodeBlockView, 
 		if b.link != "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 12).Children(func() {
 				ui.Text(c, b.link).MinWidth(0).Grow(1).SingleLine().Ellipsis("…").Tooltip(b.link).FontSize(12)
-				if smallButton(c, btnSecondary, "打开链接").Clicked() {
+				if smallButton(c, btnSecondary, tx("打开链接")).Clicked() {
 					_ = mygo.Shell.OpenExternal(b.link)
 					b.link = ""
 				}
-				if smallButton(c, btnGhost, "取消").Clicked() {
+				if smallButton(c, btnGhost, tx("取消")).Clicked() {
 					b.link = ""
 				}
 			})

@@ -198,7 +198,7 @@ func (g *replyFlow) draw(c *ui.Context, pal *palette, pick *int) {
 						for i, n := range g.nodes {
 							x, y := g.screen(flowAt{n.main, n.cross})
 							on := active == i
-							btn := ui.Row(c).Absolute().Left(x-n.w/2).Top(y-n.h/2).Size(n.w, n.h).Justify(ui.Center).AlignItems(ui.Center).Tooltip(n.name).Label("节点 " + n.name).Focusable().Cursor(ui.CursorPointer).Transition(fade)
+							btn := ui.Row(c).Absolute().Left(x-n.w/2).Top(y-n.h/2).Size(n.w, n.h).Justify(ui.Center).AlignItems(ui.Center).Tooltip(n.name).Label(tx("节点 ") + n.name).Focusable().Cursor(ui.CursorPointer).Transition(fade)
 							fill, border, stroke := pal.card, pal.edge, float32(1)
 							if n.shape == 'd' {
 								// A diamond has no shadow to stand on: its edge
@@ -245,7 +245,7 @@ func (g *replyFlow) draw(c *ui.Context, pal *palette, pick *int) {
 	if active >= 0 {
 		ui.Row(c).Padding(0, 16, 12).Gap(12).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, g.details(active)).FontSize(12).LineHeight(1.6).Grow(1).MinWidth(0).TextColor(t.TextMuted).Selectable()
-			if smallButton(c, btnGhost, "显示全部").Clicked() {
+			if smallButton(c, btnGhost, tx("显示全部")).Clicked() {
 				*pick = -1
 			}
 		})
