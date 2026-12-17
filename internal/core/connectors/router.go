@@ -25,6 +25,13 @@ type Turn struct {
 	// person this device belongs to.
 	Sender, Name string
 	Owner        bool
+	// Files came with the message. Past is what others said in the group
+	// before it, and PastNote why that is not all; both are material.
+	Files    []File
+	Past     []Line
+	PastNote string
+	// Mixed says the session holds what other people of a group said or sent.
+	Mixed bool
 	// Ask puts a question or an approval in the thread and waits for it.
 	Ask func(context.Context, Prompt) (Reply, error)
 	// Follow has Manager.Report tell the thread how a task goes, also after
@@ -129,6 +136,7 @@ type link struct {
 	st        state
 	rates     map[string][]time.Time
 	notices   map[string]time.Time
+	heard     map[string]time.Time // by session, up to when Past was given
 	queues    map[string]chan message
 	waiting   map[string]*pending
 	turns     map[string]*turn // by session
@@ -136,7 +144,7 @@ type link struct {
 
 func newLink(ctx context.Context, cancel context.CancelFunc, c Config, m *Manager) *link {
 	l := &link{ctx: ctx, cancel: cancel, manager: m, cfg: c, owner: c.Owner, text: "正在连接",
-		kick: make(chan struct{}, 1), rates: map[string][]time.Time{}, notices: map[string]time.Time{},
+		kick: make(chan struct{}, 1), rates: map[string][]time.Time{}, notices: map[string]time.Time{}, heard: map[string]time.Time{},
 		queues: map[string]chan message{}, waiting: map[string]*pending{}, turns: map[string]*turn{}}
 	l.pacing.gap = m.gap
 	l.st.init()
@@ -315,19 +323,26 @@ func (l *link) accept(m message, role string) int {
 		p.answer <- Reply{Allowed: v[1] == "允许", Text: v[1]}
 		return http.StatusAccepted
 	}
-	if m.Text == "" {
-		l.send(m, "暂时只能读文字消息，图片和文件还读不了。")
+	if m.Text == "" && !l.readable(m) {
+		l.send(m, "这条消息里没有能读的内容。能读的是"+l.kinds())
 		return http.StatusAccepted
 	}
 	// What is written while the bot waits for an answer is the answer.
 	for code, p := range l.waiting {
 		if p.session == session && !p.prompt.Approval {
+			if m.Text == "" {
+				l.send(m, "Bot 在等你的回答，请先用文字回复，再发文件。")
+				return http.StatusAccepted
+			}
+			if len(m.attach) > 0 {
+				l.send(m, "这条消息当作回答收下了，附件没有传给 Bot。")
+			}
 			delete(l.waiting, code)
 			p.answer <- parseReply(p.prompt, m.Text)
 			return http.StatusAccepted
 		}
 	}
-	if m.Files {
+	if m.Files && (!l.cfg.ReadFiles || len(m.attach) == 0) {
 		m.Text += "\n（这条消息还带了附件，附件没有传过来。）"
 	}
 	q := l.queues[session]
@@ -348,6 +363,14 @@ func (l *link) accept(m message, role string) int {
 	}
 	l.st.Open[digest(session, m.ID)] = m
 	return http.StatusAccepted
+}
+
+// kinds names what the bot can read here.
+func (l *link) kinds() string {
+	if !l.cfg.ReadFiles {
+		return "文字，这个连接没有打开读附件。"
+	}
+	return "文字、图片、PDF 和文本文件。"
 }
 
 // parseReply reads a written answer: option numbers, an option's own words,
@@ -503,8 +526,12 @@ func (l *link) process(session string, owner bool, m message) {
 	shown := make(chan struct{})
 	go func() { defer close(shown); l.working(t.code, m, done) }()
 
+	files, past, note := l.material(ctx, session, m)
+	l.mu.Lock()
+	_, mixed := l.st.Mixed[session]
+	l.mu.Unlock()
 	text, err := l.manager.handle(ctx, Turn{Bot: l.cfg.Bot, Session: session, MessageID: digest(session, m.ID), Text: m.Text,
-		Sender: m.Sender, Name: m.Name, Owner: owner,
+		Sender: m.Sender, Name: m.Name, Owner: owner, Files: files, Past: past, PastNote: note, Mixed: mixed,
 		Ask:    func(call context.Context, p Prompt) (Reply, error) { return l.ask(ctx, call, session, owner, m, p) },
 		Follow: func(id string) { l.follow(id, session, m) },
 		Tasks:  func() []string { return l.following(session) }})

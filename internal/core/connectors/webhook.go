@@ -75,13 +75,16 @@ func (w *webhook) incoming(rw http.ResponseWriter, r *http.Request) {
 		Chat   string `json:"chat"`
 		Thread string `json:"thread"`
 		Text   string `json:"text"`
+		webhookExtras
 	}
-	if json.NewDecoder(http.MaxBytesReader(rw, r.Body, 64<<10)).Decode(&in) != nil || !idPattern.MatchString(in.ID) ||
+	if json.NewDecoder(http.MaxBytesReader(rw, r.Body, w.bodyLimit())).Decode(&in) != nil || !idPattern.MatchString(in.ID) ||
 		!idPattern.MatchString(in.Chat) || !idPattern.MatchString(in.Sender) || in.Thread != "" && !idPattern.MatchString(in.Thread) {
 		status(http.StatusBadRequest)
 		return
 	}
-	status(w.receive(message{ID: in.ID, Sender: in.Sender, Name: in.Name, Chat: in.Chat, Thread: in.Thread, Text: in.Text, Direct: true}))
+	m := message{ID: in.ID, Sender: in.Sender, Name: in.Name, Chat: in.Chat, Thread: in.Thread, Text: in.Text, Direct: true}
+	in.addTo(&m)
+	status(w.receive(m))
 }
 
 func (w *webhook) limit() int { return 60000 }

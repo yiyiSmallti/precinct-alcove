@@ -138,6 +138,7 @@ func (s *Shell) patrolBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		}
 		areaField(c, pal, &p.Focus, btnM, true).Lines(2, 6).Label("巡视重点").Placeholder("希望它特别关注什么？")
+		s.patrolSources(c, pal, d)
 	}
 	if button(c, btnPrimary, "保存巡视设置").Clicked() {
 		id, draft := d.page.ID, *p

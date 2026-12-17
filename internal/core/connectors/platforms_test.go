@@ -20,7 +20,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-type apiCall struct{ Method, Path, Auth, Body string }
+type apiCall struct{ Method, Path, Auth, Body, Query string }
 
 // fakeServer is a chat platform on loopback: answer says what each API call
 // returns, ws plays the long connection.
@@ -39,7 +39,7 @@ func newFake(t *testing.T, answer func(*fakeServer, apiCall) string, ws func(*we
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
-		out := answer(f, apiCall{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
+		out := answer(f, apiCall{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body), r.URL.RawQuery})
 		if code, rest, ok := strings.Cut(out, "|"); ok && len(code) == 3 {
 			n, _ := strconv.Atoi(code)
 			w.WriteHeader(n)
