@@ -190,6 +190,8 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 	for _, info := range a.RunningRuntimes() {
 		if info.ID == rt {
 			ex.Profile, ex.Cwd, ex.Worktree = info.Key.Profile, info.Key.Cwd, info.Key.Worktree
+			ex.Executor, ex.Permission, ex.BotMemory = info.Key.Kind, info.Key.Permission, info.Key.BotMemory
+			break
 		}
 	}
 	a.addHostedExec(h, ex)

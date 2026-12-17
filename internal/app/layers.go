@@ -205,6 +205,9 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 	if err != nil {
 		return nil, err
 	}
+	if err := a.checkBotWorkspace(ctx, w.Dir); err != nil {
+		return nil, err
+	}
 	use, why := a.layerPlan(w)
 	notes.mu.Lock()
 	undoing := notes.undoing[wsID+"\x00"+sid]
