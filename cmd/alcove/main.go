@@ -203,6 +203,7 @@ func main() {
 		if !quitAgreed.Load() {
 			s.HangUpTerminals()
 		}
+		s.StopRecovery()
 		s.ClosePreviewServer()
 		a.Close()
 	})
@@ -334,6 +335,9 @@ func main() {
 				s.StartFailed(err)
 			}
 			s.Load()
+			if hostData == "" {
+				s.StartRecovery()
+			}
 			if hostData != "" {
 				// The tasks run in the resident host: show it, and come
 				// back to it after it restarts.

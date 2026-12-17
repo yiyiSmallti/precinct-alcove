@@ -16,7 +16,7 @@ import (
 // Ledger keeps on disk the runtime processes Alcove started and has not seen
 // end (ADR 0017 决定 3): after Alcove itself crashed, the next start ends the
 // ones still running, with what they started, so no orphan stays behind; the
-// tasks resume from their sessions on their next message. Windows needs none:
+// desktop keeps interrupted sessions in a separate journal. Windows needs none:
 // a runtime's job object ends with Alcove.
 type Ledger struct {
 	Path string
@@ -112,8 +112,10 @@ func (l *Ledger) Reap() int {
 				}
 			}
 		case e.Started != "" && started == e.Started:
-			if kill(-e.Pid) == nil {
+			cleanup := collectDetached(e.Pid)
+			if startTime(e.Pid) == started && kill(-e.Pid) == nil {
 				n++
+				cleanup()
 			}
 		}
 		// A pid alive with another start time is another process: left alone.

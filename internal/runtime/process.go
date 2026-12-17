@@ -142,6 +142,7 @@ type Process struct {
 	events   chan Event
 	killed   chan struct{} // releases a reader waiting to deliver a durable event
 	killOnce sync.Once
+	treeOnce sync.Once
 
 	mu     sync.Mutex
 	pinned bool
@@ -179,7 +180,7 @@ type NotReady struct {
 }
 
 func (e *NotReady) Error() string {
-	s := ErrNotReady.Error() + ": " + e.Cause
+	s := e.Hint() + " · " + ErrNotReady.Error() + ": " + e.Cause
 	if e.ExitCode >= 0 {
 		s += fmt.Sprintf("; exit status %d", e.ExitCode)
 	}
@@ -220,8 +221,14 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	cmd.WaitDelay = 2 * time.Second
 	id := randomID()
 	cmd.Env = launchEnv(spec)
+	started := false
 	if spec.Bridge != nil {
 		cmd.Env = append(cmd.Env, spec.Bridge.launchEnv(id)...)
+		defer func() {
+			if !started {
+				spec.Bridge.srv.Revoke(id)
+			}
+		}()
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -230,13 +237,18 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Own the read end independently of Wait. A child can inherit stdout
+	// after its parent crashes; waiting for EOF before Wait would then
+	// deadlock the watcher and prevent the group from being reaped.
+	stdout, writer, err := os.Pipe()
 	if err != nil {
+		stdin.Close()
 		if spec.OnCleanup != nil {
 			spec.OnCleanup()
 		}
 		return nil, err
 	}
+	cmd.Stdout = writer
 	p := &Process{
 		Spec: spec, ID: id, cmd: cmd, stdin: stdin, stdout: stdout,
 		stderr: &tailBuffer{max: 16 << 10},
@@ -246,13 +258,17 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		exited: make(chan struct{}),
 	}
 	cmd.Stderr = p.stderr
-	if err := cmd.Start(); err != nil {
+	if err := proctree.StartContained(cmd); err != nil {
+		writer.Close()
+		stdout.Close()
+		stdin.Close()
 		if spec.OnCleanup != nil {
 			spec.OnCleanup()
 		}
-		return nil, fmt.Errorf("start %s: %w", spec.Kind, err)
+		return nil, launchFailure(cmd.Dir, err)
 	}
-	proctree.Contain(cmd)
+	started = true
+	writer.Close()
 	if spec.OnStarted != nil {
 		spec.OnStarted(cmd.Process.Pid)
 	}
@@ -273,12 +289,19 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 	}()
 	go func() {
-		// Wait must follow the last read from stdout; Serve returns at EOF.
-		<-p.conn.Done()
 		p.exitErr = cmd.Wait()
 		// End what the runtime left running (tool subprocesses), and on Windows
 		// release its job object.
-		proctree.KillTree(cmd)
+		p.endTree()
+		// Drain final records before OnExit. Bound the wait even when an
+		// escaped child inherited the pipe or the consumer stopped reading.
+		select {
+		case <-p.conn.Done():
+		case <-time.After(DefaultStopGrace):
+			p.kill()
+			<-p.conn.Done()
+		}
+		stdout.Close()
 		p.mu.Lock()
 		if p.idle != nil {
 			p.idle.Stop()
@@ -621,6 +644,7 @@ func (p *Process) shutdown(grace time.Duration) error {
 		return nil
 	default:
 	}
+	defer collectDetached(p.Pid())()
 	ctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
 	_ = p.conn.Call(ctx, "shutdown", nil, nil)
@@ -643,13 +667,17 @@ func (p *Process) Stop(grace time.Duration) error {
 	return p.shutdown(grace)
 }
 
+func (p *Process) endTree() {
+	p.treeOnce.Do(func() { proctree.EndContained(p.cmd) })
+}
+
 // kill ends the runtime and its descendants, and closes our pipe ends so the
 // reader stops even if a descendant that escaped the tree still holds them.
 func (p *Process) kill() {
 	p.killOnce.Do(func() {
 		close(p.killed)
 		if p.cmd.Process != nil {
-			proctree.KillTree(p.cmd)
+			p.endTree()
 		}
 		p.stdin.Close()
 		p.stdout.Close()

@@ -89,6 +89,7 @@ type Shell struct {
 	inboxSaves sync.WaitGroup
 
 	// Features' state, each declared in its own file.
+	recovery recoveryState
 	pluginsState
 	contribState
 	legacyState
@@ -650,8 +651,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 	})
 }
 
-// OnExit is App.OnRuntimeExit: the workspace's next message starts a new
-// runtime; a crash is shown.
+// OnExit settles the old incarnation before any continuation.
 func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 	s.post(func() {
 		s.botBrainExited(runtimeID, err)
@@ -683,6 +683,7 @@ func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
 		if err != nil {
 			why = err.Error()
 		}
+		s.lostTurn(v, t, runtimeID, err)
 		if t.runtimeExited(why) {
 			s.saveTranscript(v, t)
 		}
@@ -784,6 +785,7 @@ func (s *Shell) Approve(ctx context.Context, runtimeID string, req alrt.Approval
 	s.now(func() {
 		s.withLocalState(func() {
 			if v := s.runtimeView(runtimeID, ws); v != nil {
+				s.requireConsent(v.tasks[req.SessionID])
 				v.approvals = append(v.approvals, a)
 				ok = true
 			}
@@ -829,6 +831,7 @@ func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.
 	s.now(func() {
 		s.withLocalState(func() {
 			if v := s.runtimeView(runtimeID, ws); v != nil {
+				s.requireConsent(v.tasks[req.SessionID])
 				v.questions = append(v.questions, q)
 				ok = true
 			}
@@ -1612,6 +1615,10 @@ func providerName(id string) string {
 
 // describe turns an error into the line the user sees.
 func describe(err error) string {
+	var launch *alrt.LaunchError
+	if errors.As(err, &launch) {
+		return launch.Error()
+	}
 	switch {
 	case errors.Is(err, workspace.ErrTaken):
 		return "这个文件夹已经是工作区了"

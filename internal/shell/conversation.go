@@ -254,6 +254,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						s.openTask(v, tk.meta.HeldBy)
 					})
 				}
+				s.recoveryBar(c, pal, v, tk)
 				s.waitBar(c, pal, v, tk)
 				s.queueList(c, pal, v, tk, &tk.input)
 				// The stop is there from the moment the message is sent: a
