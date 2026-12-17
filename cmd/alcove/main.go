@@ -446,6 +446,14 @@ func main() {
 			}
 			return files[0], nil
 		}
+		s.PickCookies = func() (string, error) {
+			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入登录",
+				Filters: []mygo.FileFilter{{Name: "Cookie 文件", Extensions: []string{"json", "txt"}}}})
+			if err != nil || len(files) == 0 {
+				return "", err
+			}
+			return files[0], nil
+		}
 		s.SaveThemeFile = func(name string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出主题", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Alcove 主题", Extensions: []string{"json"}}}})

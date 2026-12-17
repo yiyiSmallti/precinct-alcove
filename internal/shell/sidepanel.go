@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -330,11 +331,11 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 		}
 		return tx("终端")
 	case tabBrowser:
-		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.title != "" {
-			return bt.title
+		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.name() != "" {
+			return bt.name()
 		}
-		if p := s.asleep[webKey(v.ws.ID, t.id)]; p != nil && p.title != "" {
-			return p.title
+		if p := s.asleep[webKey(v.ws.ID, t.id)]; p != nil && p.title+p.label != "" {
+			return cmp.Or(p.label, p.title)
 		}
 		return tx("浏览器")
 	case tabEmulator:

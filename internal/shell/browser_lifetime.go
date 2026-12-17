@@ -3,6 +3,8 @@ package shell
 import (
 	"strings"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/webnative"
+
 	tabs "github.com/yiyiSmallti/precinct-alcove/internal/core/tablayout"
 )
 
@@ -41,7 +43,9 @@ func (v *wsView) sideUsesWeb(id string) bool {
 // window has nothing else to show, and could not move a dead page back.
 func (t *browserTab) destroy() {
 	t.downloads.close()
+	t.dialog.drop()
 	if t.view != nil {
+		webnative.Forget(t.view)
 		t.view.Destroy()
 	}
 	if t.window != nil {

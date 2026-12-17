@@ -47,6 +47,10 @@ type browserTab struct {
 	recording   bool     // the Agent records the page's console and network
 	lastCapture [32]byte // the Agent's last screenshot, to say it is unchanged
 	downloads   downloadGuard
+	dialog      dialogBox // what the page waits on (browser_dialog.go)
+	label       string    // the name the Agent gave the tab
+	netMu       sync.Mutex
+	recorded    bool      // the page's requests are being recorded
 	seenAt      time.Time // when it was last on screen (browser_sleep.go)
 }
 
@@ -122,8 +126,12 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 // wireBrowser gives a page the callbacks the pane and the Agent's tools read.
 func (s *Shell) wireBrowser(ws string, tab *browserTab) {
 	page := tab.view.Page()
-	page.OnDOMReady(func() { go s.resumeBrowserLog(ws, tab) })
+	page.OnDOMReady(func() {
+		go s.resumeBrowserLog(ws, tab)
+		go s.followNetwork(tab)
+	})
 	page.OnDidNavigate(func(u string) {
+		tab.dialog.drop()
 		s.post(func() {
 			tab.resetTools()
 			tab.address, tab.failed, tab.url = shownURL(u), "", u
@@ -147,6 +155,7 @@ func (s *Shell) wireBrowser(ws string, tab *browserTab) {
 		return nil
 	})
 	s.wireBrowserTools(tab)
+	s.wireDialogs(tab)
 }
 
 // webTab is a browser tab's page: the workspace's own for id "web", or a tab
@@ -620,6 +629,9 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				ui.Icon(c, icAlert).Size(14, 14).TextColor(t.Danger)
 				ui.Text(c, tx("打不开这个页面：")+tab.failed).FontSize(12).TextColor(t.Danger).Grow(1).Selectable()
 			})
+		}
+		if tab != nil {
+			s.dialogBar(c, pal, tab)
 		}
 		if tab != nil && v.previewing == "" {
 			s.webPanel(c, pal, v, tab)

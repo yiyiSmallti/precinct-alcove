@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type Controller interface {
@@ -67,6 +69,10 @@ type Command struct {
 	Y           *float64 `json:"y,omitempty"`
 	DX          *float64 `json:"dx,omitempty"`
 	DY          *float64 `json:"dy,omitempty"`
+	Width       *int     `json:"width,omitempty"`
+	Height      *int     `json:"height,omitempty"`
+	Label       string   `json:"label,omitempty"`
+	Aim         bool     `json:"aim,omitempty"` // the host's own: only find where it goes
 }
 
 type spec struct{ op, description, fields string }
@@ -109,7 +115,11 @@ var commands = []spec{
 	{"capture_start", "开始记录本页控制台和网络请求。", ""}, {"capture_stop", "停止记录。", ""},
 	{"console", "读取最近的控制台记录。", "limit"}, {"network", "读取最近的网络请求。", "limit"},
 	{"tab_list", "列出本工作区的浏览器标签页。", ""}, {"tab_current", "查看当前标签页。", ""},
-	{"tab_show", "查看指定标签页。", "page!"}, {"tab_create", "新建标签页，focus 可切到前台。", "url focus"},
+	{"tab_show", "查看指定标签页。", "page!"}, {"tab_create", "新建标签页，focus 可切到前台，label 给它起个名字。", "url focus label"},
+	{"tab_label", "给标签页起名，用户在标签上看得到，page 参数也可以写这个名字。不传 label 则去掉。", "label page"},
+	{"dialog", "应答网页的 alert、confirm 或 prompt。action 为 status 只查看；text 是 prompt 要填的内容。", "action! text"},
+	{"viewport", "设置网页的显示尺寸（CSS 像素），用来看响应式布局。不传宽高则恢复随窗格调整。", "width height"},
+	{"clipboard_read", "经用户确认读取系统剪贴板里的文字。", ""}, {"clipboard_write", "经用户确认把文字放进系统剪贴板，会替换原有内容。", "text!"},
 	{"tab_switch", "按 page 或从 0 开始的 index 切换标签页。", "page index focus"},
 	{"tab_close", "经用户确认关闭指定或当前标签页。", "page index"},
 }
@@ -132,7 +142,7 @@ func Guarded(op string) bool { return guarded[op] }
 
 func (s spec) fieldsList() []string {
 	f := strings.Fields(s.fields)
-	if !strings.HasPrefix(s.op, "tab_") {
+	if !strings.HasPrefix(s.op, "tab_") && !strings.HasPrefix(s.op, "clipboard_") {
 		f = append(f, "page")
 	}
 	if guarded[s.op] {
@@ -151,6 +161,9 @@ func choices(op, k string) []string {
 	case "locator":
 		return []string{"role", "text", "label", "placeholder", "alt", "title", "testid"}
 	case "action":
+		if op == "dialog" {
+			return []string{"accept", "dismiss", "status"}
+		}
 		return []string{"click", "dblclick", "hover", "focus", "fill", "clear", "check", "uncheck", "text"}
 	case "button":
 		if op == "mouse_click" {
@@ -183,7 +196,7 @@ func Tools() []map[string]any {
 			}
 			p := map[string]any{"type": "string"}
 			switch k {
-			case "depth", "index", "amount", "timeout", "limit", "expires":
+			case "depth", "index", "amount", "timeout", "limit", "expires", "width", "height":
 				p["type"] = "integer"
 			case "x", "y", "dx", "dy":
 				p["type"] = "number"
@@ -199,7 +212,7 @@ func Tools() []map[string]any {
 			case "selector":
 				p["description"] = "CSS、XPath 或 @e 引用"
 			case "page":
-				p["description"] = "tab_list 返回的页面 ID"
+				p["description"] = "tab_list 返回的页面 ID，或标签页的名字"
 			}
 			if values := choices(s.op, k); values != nil {
 				p["enum"] = values
@@ -211,7 +224,10 @@ func Tools() []map[string]any {
 	return out
 }
 
-const maxReviewed = 2000
+const (
+	maxReviewed  = 2000
+	maxClipboard = 64 << 10
+)
 
 // Parse checks the same vocabulary advertised by tools/list, even when a
 // client bypasses the stdio adapter and calls the IPC endpoint directly.
@@ -276,6 +292,15 @@ func Parse(name string, raw json.RawMessage) (Command, error) {
 		// The user reviews the whole script in a dialog before it runs.
 		if len(c.Expression) > maxReviewed || len(c.Fn) > maxReviewed {
 			return c, fmt.Errorf("脚本不能超过 %d 字节，以便用户确认", maxReviewed)
+		}
+		if (c.Width == nil) != (c.Height == nil) || c.Width != nil && (min(*c.Width, *c.Height) < 100 || max(*c.Width, *c.Height) > 4096) {
+			return c, errors.New("width 与 height 需同时提供，范围 100 到 4096")
+		}
+		if utf8.RuneCountInString(c.Label) > 40 || strings.ContainsFunc(c.Label, unicode.IsControl) {
+			return c, errors.New("label 最多 40 个字，不能换行")
+		}
+		if c.Op == "clipboard_write" && len(c.Text) > maxClipboard {
+			return c, fmt.Errorf("文字不能超过 %d 字节", maxClipboard)
 		}
 		if c.Op == "upload" && (len(c.Files) == 0 || len(c.Files) > 16) {
 			return c, errors.New("请选择 1 至 16 个文件")

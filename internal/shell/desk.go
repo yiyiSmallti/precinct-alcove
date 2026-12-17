@@ -504,8 +504,8 @@ func (s *Shell) deskTitle(v *wsView, t tabs.Tab) string {
 	case tabs.Changes:
 		return "改动"
 	case tabs.Browser:
-		if b := s.webTabOf(v.ws.ID, t.Resource); b != nil && b.title != "" {
-			return b.title
+		if b := s.webTabOf(v.ws.ID, t.Resource); b != nil && b.name() != "" {
+			return b.name()
 		}
 		return "浏览器"
 	}

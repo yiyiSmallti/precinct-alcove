@@ -133,8 +133,12 @@ func (s *Shell) showWebTool(t *browserTab, panel string) {
 		t.view.Page().StopFindInPage()
 	}
 	suspending := t.panel == "design"
+	network := t.panel == "network" || panel == "network"
 	t.resetPanel()
 	t.panel = panel
+	if network {
+		go s.followNetwork(t)
+	}
 	if suspending {
 		s.designAction(t, "pause")
 	}
@@ -239,6 +243,9 @@ func (s *Shell) webPanel(c *ui.Context, pal *palette, v *wsView, t *browserTab) 
 				}
 				ui.Spacer(c)
 				if smallButton(c, btnGhost, "清空").Disabled(t.reading).Clicked() {
+					if t.panel == "network" {
+						s.clearNetwork(t)
+					}
 					s.readRecords(t, true)
 				}
 			}
@@ -252,23 +259,19 @@ func (s *Shell) webPanel(c *ui.Context, pal *palette, v *wsView, t *browserTab) 
 		if t.panel == "history" && t.pendingClear != "" {
 			s.confirmHistoryClear(c, t)
 		}
-		ui.Scroll(c).Height(164).Children(func() {
+		height := float32(164)
+		if t.panel == "network" && t.net.open != "" {
+			height = 320
+		}
+		ui.Scroll(c).Height(height).Children(func() {
 			switch t.panel {
 			case "history":
 				s.webLinks(c, pal, v, t, true)
 			case "downloads":
-				if len(t.profile.downloads) == 0 {
-					ui.Text(c, "还没有下载").FontSize(12).TextColor(pal.subtle)
-				}
-				for i, item := range t.profile.downloads {
-					ui.Row(c).Key(i).Padding(4, 0).AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, item.name+" · "+item.status).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(item.path + " " + item.status)
-						if item.done && s.Reveal != nil && smallButton(c, btnGhost, "显示文件").Clicked() {
-							go s.Reveal(item.path)
-						}
-					})
-				}
-			case "console", "network":
+				s.downloadRows(c, pal, t)
+			case "network":
+				s.networkRows(c, pal, t)
+			case "console":
 				if !t.reading && time.Now().After(t.refresh) {
 					s.readRecords(t, false)
 				}

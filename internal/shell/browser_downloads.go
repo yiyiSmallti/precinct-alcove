@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/browserctl"
+	"github.com/yiyiSmallti/precinct-alcove/internal/webnative"
 )
 
 // A download the Agent set off is the user's to allow, whichever command did
@@ -41,6 +42,8 @@ type downloadGuard struct {
 	claim    func(*mygo.DownloadEvent) bool // browser_download's, which was allowed
 	held     map[string]*heldDownload       // by the path they are written to
 	said     []string                       // for the Agent's next result
+	waits    map[string]chan error          // by path: who waits for one to end
+	hands    []handSpan                     // when the Agent's real input reached the page
 
 	ask     sync.Mutex // one question at a time
 	refused time.Time  // the last no: for all that had started by then
@@ -105,6 +108,12 @@ func (g *downloadGuard) expect(claim func(*mygo.DownloadEvent) bool) {
 // it was a held one.
 func (g *downloadGuard) finish(path string, err error) bool {
 	g.mu.Lock()
+	if wait := g.waits[path]; wait != nil {
+		select {
+		case wait <- err:
+		default: // it heard from the page itself
+		}
+	}
 	h := g.held[path]
 	delete(g.held, path)
 	dropped := h != nil && h.dropped
@@ -148,6 +157,22 @@ func (g *downloadGuard) inherit(old *downloadGuard) {
 	g.from, g.to, g.said = from, to, said
 }
 
+// listen has done hear how the download written to path ended, until the
+// function returned is called. done is buffered.
+func (g *downloadGuard) listen(path string, done chan error) (stop func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.waits == nil {
+		g.waits = map[string]chan error{}
+	}
+	g.waits[path] = done
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		delete(g.waits, path)
+	}
+}
+
 // say has the Agent hear of a download with its next result.
 func (g *downloadGuard) say(note string) {
 	g.mu.Lock()
@@ -173,7 +198,7 @@ func (g *downloadGuard) report(value any) any {
 // actsOnPage reports whether a command may set off a download: it changes
 // the page, opens one, or runs a script of the Agent's.
 func actsOnPage(c browserctl.Command) bool {
-	return browserctl.Guarded(c.Op) || c.Op == "tab_create" || c.Op == "wait" && c.Fn != ""
+	return browserctl.Guarded(c.Op) || c.Op == "tab_create" || c.Op == "dialog" || c.Op == "wait" && c.Fn != ""
 }
 
 // startDownload is a download starting in tab, on the UI thread.
@@ -197,6 +222,9 @@ func (s *Shell) startDownload(tab *browserTab, e *mygo.DownloadEvent) {
 		}
 	}
 	item := webDownload{path: e.Path, name: filepath.Base(e.SuggestedName), status: status}
+	if e.Path != "" && status != "无法保存" && tab.view != nil {
+		item.transfer = webnative.Starting(tab.view, e.Path)
+	}
 	s.post(func() {
 		p := tab.profile
 		p.downloads = append([]webDownload{item}, p.downloads[:min(99, len(p.downloads))]...)
@@ -234,6 +262,9 @@ func (s *Shell) settleHeld(tab *browserTab, h *heldDownload) {
 		s.post(func() {
 			if item := tab.listed(h.part); item != nil {
 				item.path, item.status, item.done = path, status, done
+				if path != h.part {
+					item.over()
+				}
 				s.notice = item.name + " · " + status
 			}
 		})
@@ -256,7 +287,7 @@ func (s *Shell) settleHeld(tab *browserTab, h *heldDownload) {
 	}
 	os.RemoveAll(h.dir)
 	if err != nil {
-		list("", "下载失败："+describe(err), false)
+		list("", downloadFailed(err), false)
 	} else {
 		list(path, "已完成", true)
 	}
@@ -311,7 +342,9 @@ func (s *Shell) touchedAt(tab *browserTab) time.Time {
 	defer cancel()
 	v, err := tab.view.Page().EvalContext(ctx, "window.__alcoveTouched")
 	if ms, _ := v.(float64); err == nil && ms > 0 {
-		return time.UnixMilli(int64(ms))
+		if at := time.UnixMilli(int64(ms)); !tab.downloads.agentsHand(at) {
+			return at
+		}
 	}
 	return time.Time{}
 }
