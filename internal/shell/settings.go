@@ -68,6 +68,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{"通用", ""},
 		{"设备", ""},
 		{"用量", "在这台设备上，任务跑过的 token，按天、按工作区看。"},
+		{"快捷键", ""},
 	}
 }
 
@@ -84,7 +85,7 @@ type settingsNavGroup struct {
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
 	{"设备与用量", []int{tabDevices, tabUsage}},
-	{"外观与通用", []int{tabLook, tabOther}},
+	{"外观与通用", []int{tabLook, tabOther, tabShortcuts}},
 }
 
 func (s *Shell) isSectionOpen(key string, def bool) bool {
@@ -115,6 +116,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	}, parents: []crumb{{label: "设置"}}, title: tab.label})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
+		s.beginSettingJump(c)
+		defer s.endSettingJump(c)
 		// The page starts a gutter after the directory, at reading width:
 		// centered in the room the directory leaves, it stood a column's
 		// width off it.
@@ -123,6 +126,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 				ui.Column(c).Padding(pagePadTop, 40, pagePadFoot, 32).AlignItems(ui.Start).Children(func() {
 					ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 						switch s.prefs.tab {
+						case tabShortcuts:
+							s.shortcutSettings(c, pal)
 						case tabLook:
 							s.appearanceSettings(c, pal)
 						case tabModel:
@@ -159,6 +164,9 @@ func (s *Shell) leaveSettings() {
 func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label, about string }) {
 	t := c.Theme()
 	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
+		if s.settingsSearch(c, pal) {
+			return
+		}
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(12, 8).Gap(2).FocusGroup(ui.Vertical).Children(func() {
 				for gi, g := range settingsNavGroups {
@@ -390,7 +398,7 @@ func fontField(c *ui.Context, pick *string, options []string, label string) bool
 func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 	ui.Column(c).Gap(8).Children(func() {
 		if title != "" {
-			ui.Text(c, title).FontSize(13).Bold().Padding(0, 2)
+			revealSetting(c, pal, ui.Text(c, title).FontSize(13).Bold().Padding(0, 2), title)
 		}
 		// The rows' bottom hairlines would double the box's own at the
 		// end: the last one is pushed under the clipped edge.
@@ -406,6 +414,7 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 	open := s.isSectionOpen(key, defOpen)
 	pageCard(cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip()).Children(func() {
 		head := ui.Row(c).Key("fold:"+key).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
+		revealSetting(c, pal, head, key)
 		if head.Hovered() {
 			head.Background(pal.hover)
 		}
@@ -438,10 +447,11 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 // after them. It is the form row every page uses (formField): in a narrow
 // window the label sits over the control instead.
 func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
-	formField(c, label, hint, narrowForm(c), control).
+	row := formField(c, label, hint, narrowForm(c), control).
 		Padding(12, 16).
 		BorderWidth(0, 0, 1, 0).
 		BorderColor(pal.hairline)
+	revealSetting(c, pal, row, label)
 }
 
 // modeCard is a small picture of the window in a mode, to choose it.

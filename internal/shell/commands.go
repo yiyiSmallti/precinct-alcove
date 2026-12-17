@@ -33,37 +33,6 @@ func keyHint(key string, shift bool) string {
 // withKey is a control's label with its shortcut, for its tooltip.
 func withKey(label, key string) string { return label + "（" + keyHint(key, false) + "）" }
 
-// shortcuts runs the window's shortcuts. They wait behind a dialog (the
-// palette's own keys are its own) and give way to a focused control that
-// takes the key.
-func (s *Shell) shortcuts(c *ui.Context) {
-	switch {
-	case c.Shortcut(ui.Cmd, ui.KeyK):
-		s.openPalette()
-	case c.Shortcut(ui.Cmd, ui.KeyN):
-		s.newTaskHere()
-	case c.Shortcut(ui.Cmd, ui.Key1):
-		s.showWaiting()
-	case c.Shortcut(ui.Cmd, ui.Key2):
-		s.page = PageTasks
-	case c.Shortcut(ui.Cmd, ui.KeyComma):
-		s.page = PageSettings
-	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft):
-		s.stepTask(-1)
-	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight):
-		s.stepTask(1)
-	case s.slipTarget != nil && c.Shortcut(ui.Cmd, ui.KeyEnter):
-		s.answerTarget()
-	case s.pendingUndo != nil && c.Shortcut(ui.Cmd, ui.KeyZ):
-		s.undoNow()
-	case s.treeShortcut(c),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyD, tabChanges),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, tabBrowser),
-		s.sideShortcut(c, ui.Cmd, ui.KeyJ, tabTerminal),
-		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, tabBackground):
-	}
-}
-
 // newTaskHere opens the new-task page of the workspace new tasks go to,
 // as the sidebar's 新任务 does.
 func (s *Shell) newTaskHere() {
@@ -225,45 +194,59 @@ func (s *Shell) taskForSession(sid string) (*wsView, *taskView) {
 // key answers.
 func (s *Shell) keyTip(slip any, label string) string {
 	if slip == s.slipTarget {
-		return withKey(label, "↵")
+		return s.shortcutTip(label, "answer")
 	}
 	return label
 }
 
 // command is one line of the palette.
 type command struct {
-	key   string
-	alias string // searchable names or task ID not printed in the row
-	icon  *ui.SVG
-	title string
-	sub   string // where it is, or what it waits on
-	hint  string // its shortcut
-	mark  *mark  // a task's state, in place of the icon
-	run   func()
+	source string
+	key    string
+	alias  string // searchable names or task ID not printed in the row
+	icon   *ui.SVG
+	title  string
+	sub    string // where it is, or what it waits on
+	hint   string // its shortcut
+	mark   *mark  // a task's state, in place of the icon
+	run    func()
 }
 
 // paletteState is the command palette's.
 type paletteState struct {
-	open  bool
-	query string
-	sel   int
+	lookup *paletteLookup
+	cache  *paletteCache
+	open   bool
+	query  string
+	sel    int
+	chosen string // preserve the keyboard selection as async results arrive
 	// reveal asks the chosen line to scroll into view, in the frame the
 	// arrows moved it and not after, so the wheel can still scroll away.
 	reveal bool
 }
 
 func (s *Shell) openPalette() {
-	s.palette = paletteState{open: true}
+	s.palette.stopSearch()
+	s.palette = paletteState{open: true, cache: newPaletteCache()}
 }
 
 // commands are what the palette offers: the pages and actions, then the
 // workspaces, then the tasks, those waiting on the user first.
 func (s *Shell) commands() []command {
 	var out []command
-	add := func(cmd command) { out = append(out, cmd) }
+	add := func(cmd command) {
+		if d, ok := shortcutByID(cmd.key); ok {
+			if cmd.title == "" {
+				cmd.title = d.title
+			}
+			cmd.hint = s.shortcutHint(cmd.key)
+			cmd.run = func() { d.run(s) }
+		}
+		out = append(out, cmd)
+	}
 	if w := s.sidebarTarget(); w != nil {
 		name := s.wsName(*w)
-		add(command{key: "new", icon: icCompose, title: "新任务", sub: "在「" + name + "」里", hint: keyHint("N", false), run: s.newTaskHere})
+		add(command{key: "new", icon: icCompose, sub: "在「" + name + "」里"})
 	}
 	if s.scratchID != "" && s.curWS != s.scratchID {
 		id := s.scratchID
@@ -273,15 +256,15 @@ func (s *Shell) commands() []command {
 	if n := s.waitingSummary("").n; n > 0 {
 		waiting = fmt.Sprintf("%d 件事", n)
 	}
-	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
-	add(command{key: "waiting", icon: icInbox, title: "看板 · 待处理", alias: "等你处理", sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
+	add(command{key: "tasks", icon: icList, sub: "所有工作区的任务"})
+	add(command{key: "waiting", icon: icInbox, alias: "等你处理", sub: waiting})
 	add(command{key: "automations", icon: icClock, title: "自动化", run: s.openAutomationsPage})
 	if s.cloisterMember.joined() {
 		add(command{key: "cloister", icon: icBoard, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
 	}
-	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
-	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
-	add(command{key: "settings-agents", icon: icGear, title: "设置 › 执行者", sub: "检测、安装与卸载本机的执行者", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
+	add(command{key: "settings", icon: icGear})
+	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.jumpSetting(tabModel, "", "") }})
+	add(command{key: "settings-agents", icon: icGear, title: "设置 › 执行者", sub: "检测、安装与卸载本机的执行者", run: func() { s.jumpSetting(tabAgents, "", "") }})
 	add(command{key: "settings-plugins", icon: icPuzzle, title: "插件", sub: "已安装插件、插件市场与本地安装", run: s.openPlugins})
 	add(command{key: "skills", icon: icSparkle, title: "技能", sub: "技能列表与文件", run: s.openSkills})
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
@@ -307,11 +290,11 @@ func (s *Shell) commands() []command {
 		add(command{key: "relaunch-update", icon: icReload, title: "重启更新到 " + v, sub: "新版本已下载好", run: s.Updater.Relaunch})
 	}
 	if s.pendingUndo != nil {
-		add(command{key: "undo", icon: icBack, title: "撤销：" + s.pendingUndo.text, hint: keyHint("Z", false), run: s.undoNow})
+		add(command{key: "undo", icon: icBack, title: "撤销：" + s.pendingUndo.text})
 	}
 	for _, w := range s.projects() {
 		id := w.ID
-		add(command{key: "ws:" + id, icon: s.wsIcon(w), title: s.wsName(w), sub: s.wsNoun(w) + " · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
+		add(command{source: "workspace", key: "ws:" + id, icon: s.wsIcon(w), title: s.wsName(w), sub: s.wsNoun(w) + " · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
 	}
 	var waitingTasks, rest []command
 	for _, w := range s.workspaces {
@@ -325,7 +308,7 @@ func (s *Shell) commands() []command {
 		}
 		for _, tk := range ordered(v) {
 			v, id := v, tk.meta.ID
-			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), alias: id, run: func() { s.openTask(v, id) }}
+			cmd := command{source: "task", key: "task:" + w.ID + id, title: taskTitle(tk), alias: id, run: func() { s.openTask(v, id) }}
 			m, word := markRest, when(tk.meta.UpdatedAt)
 			if st, ok := s.statusOf(v, tk); ok && (st.mark == markWait || st.mark == markRun || st.mark == markFail) {
 				m, word = st.mark, st.word
@@ -339,29 +322,11 @@ func (s *Shell) commands() []command {
 		}
 	}
 	out = append(waitingTasks, out...)
-	return append(out, rest...)
-}
-
-// matchCommands keeps the commands whose title or where they are holds
-// every word of query, in order; an empty query keeps the first few.
-func matchCommands(all []command, query string) []command {
-	words := strings.Fields(strings.ToLower(query))
-	if len(words) == 0 {
-		if len(all) > 14 {
-			all = all[:14]
-		}
-		return all
+	out = append(out, rest...)
+	for _, action := range s.paletteActions() {
+		add(action)
 	}
-	var out []command
-	for _, cmd := range all {
-		if matchesWords(words, cmd.title+" "+cmd.sub+" "+cmd.alias) {
-			out = append(out, cmd)
-		}
-	}
-	if len(out) > 40 {
-		out = out[:40]
-	}
-	return out
+	return append(out, s.paletteDestinations()...)
 }
 
 // The board and the command palette both accept words in any order.
@@ -378,26 +343,23 @@ func matchesWords(words []string, text string) bool {
 // paletteView is the command palette over the window: a line to type in
 // and what matches it; ↑↓ choose, ↵ runs, Esc closes.
 func (s *Shell) paletteView(c *ui.Context, pal *palette) {
+	s.shortcutDialog(c, pal)
 	if !s.palette.open {
 		return
 	}
 	t := c.Theme()
-	list := matchCommands(s.commands(), s.palette.query)
-	s.palette.sel = max(0, min(s.palette.sel, len(list)-1))
+	var list []command
 	var run func()
 	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.18)).Justify(ui.Start).Padding(96, 0, 0)
 		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
 		ui.Row(c).Height(52).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
-			switch {
-			case in.Changed():
-				s.palette.sel, s.palette.reveal = 0, true
-			case in.Shortcut(0, ui.KeyDown):
-				s.palette.sel, s.palette.reveal = min(s.palette.sel+1, len(list)-1), true
-			case in.Shortcut(0, ui.KeyUp):
-				s.palette.sel, s.palette.reveal = max(s.palette.sel-1, 0), true
+			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、聊天、标签页、设置或文件…").Label("搜索指令").Grow(1).AutoFocus()
+			list = matchCommands(append(s.commands(), s.lookupPalette()...), s.palette.query)
+			s.palette.chooseResult(in, list)
+			if lookup := s.palette.lookup; lookup != nil && lookup.pending > 0 {
+				ui.Spinner(c).Size(14, 14)
 			}
 			if in.Submitted() && len(list) > 0 {
 				run = list[s.palette.sel].run
@@ -407,7 +369,18 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 			ui.Scroll(c).Children(func() {
 				ui.Column(c).Padding(4).Gap(1).Children(func() {
 					if len(list) == 0 {
-						ui.Text(c, "没有匹配的任务、工作区或命令").FontSize(13).TextColor(t.TextMuted).Padding(12, 8)
+						msg := "没有匹配结果"
+						if lookup := s.palette.lookup; lookup != nil {
+							if lookup.pending > 0 {
+								msg = "正在搜索…"
+							} else if lookup.notice != "" {
+								msg = lookup.notice
+							}
+						}
+						if len(s.palette.query) > 2048 {
+							msg = "搜索内容过长，请缩短关键词"
+						}
+						ui.Text(c, msg).FontSize(13).TextColor(t.TextMuted).Padding(12, 8)
 					}
 					for i, cmd := range list {
 						sel := i == s.palette.sel
@@ -420,16 +393,21 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 			})
 		})
 		ui.Row(c).Height(32).Padding(0, 12).Gap(12).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			for _, h := range []string{"↑↓ 选择", "↵ 打开", "Esc 关闭"} {
+			for _, h := range []string{"> 命令", "@ Bot", "↑↓ 选择", "↵ 打开", "Esc 关闭"} {
 				ui.Text(c, h).FontSize(11).TextColor(pal.subtle)
 			}
 			ui.Spacer(c)
-			ui.Text(c, "随时按 "+keyHint("K", false)+" 打开").FontSize(11).TextColor(pal.subtle)
+			if hint := s.shortcutHint("palette"); hint != "" {
+				ui.Text(c, hint+" 打开").FontSize(11).TextColor(pal.subtle)
+			}
 		})
 	})
-	if run != nil {
+	if run != nil || !s.palette.open {
+		s.palette.stopSearch()
 		s.palette = paletteState{}
-		run()
+		if run != nil {
+			run()
+		}
 	}
 }
 
@@ -526,7 +504,7 @@ func (s *Shell) undoToast(c *ui.Context, pal *palette) {
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 14}}).Children(func() {
 		ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done).Shrink(0)
 		ui.Text(c, u.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		b := ui.Row(c).Height(28).Padding(0, 8).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("撤销").Tooltip(withKey("撤销", "Z")).Transition(fade)
+		b := ui.Row(c).Height(28).Padding(0, 8).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("撤销").Tooltip(s.shortcutTip("撤销", "undo")).Transition(fade)
 		if b.Hovered() {
 			b.Background(t.Accent.Alpha(0.1))
 		}
@@ -551,9 +529,12 @@ func clipRunes(s string, n int) string {
 
 // commandsUI is the command palette's, slips' and undo's state kept on Shell.
 type commandsUI struct {
-	palette     paletteState    // the command palette (⌘K)
-	slipTarget  any             // the slip ⌘↵ answers on the page shown: *approval or *question
-	pendingUndo *undoState      // a removal that can still be undone
-	hiddenWS    map[string]bool // workspaces removed on screen, waiting on their undo
-	hiddenTasks map[string]bool // tasks so removed, by workspace id + "\x00" + task id
+	PaletteSources PaletteSources
+	keys           shortcutState
+	finder         settingsFinder
+	palette        paletteState    // the command palette (⌘K)
+	slipTarget     any             // the slip ⌘↵ answers on the page shown: *approval or *question
+	pendingUndo    *undoState      // a removal that can still be undone
+	hiddenWS       map[string]bool // workspaces removed on screen, waiting on their undo
+	hiddenTasks    map[string]bool // tasks so removed, by workspace id + "\x00" + task id
 }

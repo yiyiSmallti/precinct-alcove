@@ -368,7 +368,7 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, "新任务", "新建")
-	main.Tooltip(withKey("在「"+name+"」里新建任务", "N"))
+	main.Tooltip(s.shortcutTip("在「"+name+"」里新建任务", "new"))
 	b.Tooltip("交给谁，或新建终端任务")
 	if main.Clicked() {
 		s.newTask(v.ws.ID)

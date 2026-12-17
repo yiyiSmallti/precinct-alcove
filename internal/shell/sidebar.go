@@ -84,7 +84,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		if railButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
+		if railButton(c, pal, icSearch, s.shortcutTip("搜索", "palette"), false).Clicked() {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
@@ -110,7 +110,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
-		b := railButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
+		b := railButton(c, pal, icGear, s.shortcutTip("设置", "settings"), s.page == PageSettings)
 		if b.Clicked() {
 			s.page = PageSettings
 		}
@@ -160,13 +160,13 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		sum := s.waitingSummary("")
 		n, tone := sum.n, sum.tone(c, pal)
 		waiting := false
-		board := hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
+		board := hintRow(c, pal, PageTasks, "看板", s.shortcutTip("看板", "tasks"), s.page == PageTasks || s.page == PageWaiting, func() {
 			// The badge says there is something; the icon stays the page's.
 			ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, "看板").FontSize(13).Grow(1)
 			if n > 0 {
 				b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
-					Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("查看 %d 件待处理事项", n)).Tooltip(withKey("待处理", "1"))
+					Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("查看 %d 件待处理事项", n)).Tooltip(s.shortcutTip("待处理", "waiting"))
 				b.Children(func() { countTag(c, tone, n) })
 				waiting = b.Clicked()
 			}
@@ -341,7 +341,7 @@ func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 	w := s.sidebarTarget()
 	tip := "请先添加可用文件夹"
 	if w != nil {
-		tip = withKey("在「"+s.wsName(*w)+"」里新建任务", "N")
+		tip = s.shortcutTip("在「"+s.wsName(*w)+"」里新建任务", "new")
 	} else if s.scope == scopeOrg {
 		tip = "暂无可用的组织工作区"
 	}

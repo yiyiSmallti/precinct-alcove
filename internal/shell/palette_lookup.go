@@ -1,0 +1,401 @@
+package shell
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"os/exec"
+	pathpkg "path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
+type paletteLookup struct {
+	query, ws, dir string
+	cancel         context.CancelFunc
+	rows           []command
+	pending        int
+	notice         string
+}
+
+func (p *paletteState) stopSearch() {
+	if p.lookup != nil {
+		p.lookup.cancel()
+		p.lookup = nil
+	}
+}
+
+func (s *Shell) lookupPalette() []command {
+	p := &s.palette
+	scope, q := paletteScope(p.query)
+	if !p.open || scope != "" || q == "" || len(p.query) > 2048 {
+		p.stopSearch()
+		return nil
+	}
+	var ws, dir string
+	if v := s.pageView(); v != nil {
+		ws = v.ws.ID
+		if !s.isRemote() {
+			dir = taskDir(v, v.tasks[v.current])
+		}
+	}
+	if old := p.lookup; old != nil && old.query == q && old.ws == ws && old.dir == dir {
+		return old.rows
+	}
+	p.stopSearch()
+	ctx, cancel := context.WithCancel(context.Background())
+	search := &paletteLookup{query: q, ws: ws, dir: dir, cancel: cancel}
+	p.lookup = search
+	start := func(label string, fn PaletteSource) {
+		if fn == nil {
+			return
+		}
+		search.pending++
+		go func() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+			hits, err := fn(ctx, ws, q)
+			if ctx.Err() != nil {
+				return
+			}
+			s.post(func() {
+				if s.palette.lookup != search || !s.palette.open {
+					return
+				}
+				search.pending--
+				if err != nil {
+					search.notice = label + "搜索失败"
+				}
+				for _, hit := range hits[:min(40, len(hits))] {
+					if hit.Open == nil || hit.Title == "" || hit.ID == "" {
+						continue
+					}
+					icon := icSearch
+					switch label {
+					case "文件":
+						icon = icFile
+					case "Issue":
+						icon = icBoard
+					case "端口":
+						icon = icGlobe
+					case "聊天", "聊天内容":
+						icon = icAgent
+					}
+					search.rows = append(search.rows, command{source: label, key: "lookup:" + label + ":" + hit.ID, title: hit.Title, sub: label + " · " + hit.Detail, alias: q, icon: icon, run: hit.Open})
+				}
+			})
+		}()
+	}
+	start("聊天", s.chatSource())
+	start("聊天内容", s.PaletteSources.Chats)
+	start("Issue", s.PaletteSources.Issues)
+	start("端口", s.PaletteSources.Ports)
+	if filepath.IsAbs(dir) && filepath.Dir(dir) != dir {
+		start("文件", s.fileSource(dir))
+	}
+	return nil
+}
+
+// paletteCache keeps what one opening of the palette read from disk, so each
+// letter typed doesn't read it again. A nil one keeps nothing.
+type paletteCache struct {
+	mu    sync.Mutex
+	texts map[string][]string // a saved conversation's messages, by document
+	files map[string][]string // a folder's files, relative and slashed
+}
+
+func newPaletteCache() *paletteCache {
+	return &paletteCache{texts: map[string][]string{}, files: map[string][]string{}}
+}
+
+func (p *paletteCache) messages(doc chatDocument) []string {
+	if p == nil {
+		return doc.load()
+	}
+	p.mu.Lock()
+	texts, ok := p.texts[doc.id]
+	p.mu.Unlock()
+	if !ok {
+		texts = doc.load()
+		p.mu.Lock()
+		p.texts[doc.id] = texts
+		p.mu.Unlock()
+	}
+	return texts
+}
+
+func (p *paletteCache) list(ctx context.Context, dir string) ([]string, error) {
+	if p != nil {
+		p.mu.Lock()
+		files, ok := p.files[dir]
+		p.mu.Unlock()
+		if ok {
+			return files, nil
+		}
+	}
+	files, err := listFiles(ctx, dir)
+	if err == nil && p != nil {
+		p.mu.Lock()
+		p.files[dir] = files
+		p.mu.Unlock()
+	}
+	return files, err
+}
+
+// listFiles lists a folder's files: what git doesn't ignore in a repository,
+// elsewhere everything but hidden files. Links and dependency trees are not
+// entered.
+func listFiles(ctx context.Context, dir string) ([]string, error) {
+	// The folder's own config must not get to run its file monitor.
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
+	cmd.Dir = dir
+	if out, err := cmd.Output(); err == nil {
+		var files []string
+		for _, rel := range strings.Split(string(out), "\x00") {
+			if rel != "" && !strings.Contains("/"+rel, "/node_modules/") {
+				files = append(files, rel)
+			}
+		}
+		return files, ctx.Err()
+	}
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			if path == dir {
+				return err
+			}
+			return nil
+		}
+		if path == dir {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		if rel, err := filepath.Rel(dir, path); err == nil {
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return files, err
+}
+
+// fileSource matches paths relative to the active task's worktree, those
+// whose name matches first. Like the file tree, opening one keeps within the
+// existing preview and unsaved-edit flow.
+func (s *Shell) fileSource(dir string) PaletteSource {
+	cache := s.palette.cache
+	return func(ctx context.Context, ws, q string) ([]PaletteHit, error) {
+		words := strings.Fields(strings.ToLower(filepath.ToSlash(q)))
+		files, err := cache.list(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		var tiers [4][]string
+		for i, rel := range files {
+			if i%1024 == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			name := strings.ToLower(pathpkg.Base(rel))
+			tier := 3
+			switch {
+			case !matchesWords(words, rel):
+				continue
+			case len(words) > 0 && name == words[0]:
+				tier = 0
+			case len(words) > 0 && strings.HasPrefix(name, words[0]):
+				tier = 1
+			case matchesWords(words, name):
+				tier = 2
+			}
+			tiers[tier] = append(tiers[tier], rel)
+		}
+		var hits []PaletteHit
+		for _, rel := range slices.Concat(tiers[:]...) {
+			if len(hits) >= 40 || ctx.Err() != nil {
+				break
+			}
+			path := filepath.Join(dir, filepath.FromSlash(rel))
+			// git still lists a file removed but not committed.
+			if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+				continue
+			}
+			hits = append(hits, PaletteHit{ID: rel, Title: filepath.Base(path), Detail: rel, Open: func() {
+				v := s.views[ws]
+				if v == nil || s.isRemote() || dir != taskDir(v, v.tasks[v.current]) {
+					return
+				}
+				s.focus(ws)
+				if !s.askUnsaved(v, path) && !s.switchToFile(v, path) {
+					s.openPath(ws, path)
+				}
+			}})
+		}
+		return hits, nil
+	}
+}
+
+type chatDocument struct {
+	id, title string
+	texts     []string
+	load      func() []string
+	open      func()
+}
+
+// Copy just immutable text references while holding the shell lock. Tool
+// arguments, reasoning, credentials and unpublished drafts are not indexed.
+func (s *Shell) chatSource() PaletteSource {
+	var docs []chatDocument
+	cache := s.palette.cache
+	a := s.App
+	local := a != nil && !s.isRemote()
+	for _, w := range s.workspaces {
+		v := s.views[w.ID]
+		if v == nil {
+			if local {
+				for _, meta := range s.index[w.ID] {
+					id := meta.ID
+					docs = append(docs, chatDocument{id: "task:" + w.ID + "/" + id, title: meta.Title, load: func() []string {
+						var snap events.Snapshot
+						if a.Tasks.LoadTranscript(w.ID, id, &snap) != nil {
+							return nil
+						}
+						var texts []string
+						for _, e := range snap.Entries {
+							if e.Kind == events.User || e.Kind == events.Assistant {
+								texts = append(texts, e.Text)
+							}
+						}
+						return texts
+					}, open: func() {
+						if s.isRemote() {
+							return
+						}
+						if view := s.view(w.ID); view != nil && view.tasks[id] != nil {
+							s.openTask(view, id)
+						}
+					}})
+				}
+			}
+			continue
+		}
+		for _, tk := range ordered(v) {
+			if tk.session == nil {
+				continue
+			}
+			id := tk.meta.ID
+			doc := chatDocument{id: "task:" + w.ID + "/" + id, title: taskTitle(tk), open: func() {
+				if s.views[w.ID] == v && v.tasks[id] == tk {
+					s.openTask(v, id)
+				}
+			}}
+			for _, e := range tk.session.Entries {
+				if e.Kind == events.User || e.Kind == events.Assistant {
+					doc.texts = append(doc.texts, e.Text)
+				}
+			}
+			if len(doc.texts) > 0 {
+				docs = append(docs, doc)
+			}
+		}
+	}
+	if plugin := s.assistantPlugin(); plugin != "" {
+		if ch := s.chats[plugin]; ch != nil {
+			doc := chatDocument{id: "index", title: s.agentName(), open: s.openIndex}
+			for _, e := range ch.entries {
+				if e.item != nil {
+					doc.texts = append(doc.texts, e.item.Text)
+				} else if e.out != nil {
+					doc.texts = append(doc.texts, e.out.text)
+				}
+			}
+			docs = append(docs, doc)
+		}
+	}
+	for _, ct := range s.bots.contacts {
+		if ct.ID == bots.IndexID {
+			continue
+		}
+		page := botPage(ct.Home, ct.ID)
+		doc := chatDocument{id: page, title: ct.Name, open: func() { s.openBot(ct) }}
+		for _, m := range s.bots.convs[page].Messages {
+			doc.texts = append(doc.texts, m.Text)
+		}
+		if ct.Last != nil {
+			doc.texts = append(doc.texts, ct.Last.Text)
+		}
+		if local && a.Chats != nil && a.OrgChats != nil {
+			doc.load = func() []string {
+				conv, err := a.BotConversation(ct.Home, ct.ID)
+				if err != nil {
+					return nil
+				}
+				var texts []string
+				for _, m := range conv.Messages {
+					texts = append(texts, m.Text)
+				}
+				return texts
+			}
+		}
+		docs = append(docs, doc)
+	}
+	return func(ctx context.Context, ws, q string) ([]PaletteHit, error) {
+		words := strings.Fields(strings.ToLower(q))
+		var hits []PaletteHit
+		if len(words) == 0 {
+			return nil, nil
+		}
+		for _, doc := range docs {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if doc.load != nil {
+				if texts := cache.messages(doc); len(texts) > 0 {
+					doc.texts = texts
+				}
+			}
+			for i := len(doc.texts) - 1; i >= 0; i-- {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				text := doc.texts[i]
+				if !matchesWords(words, text) {
+					continue
+				}
+				start := max(0, strings.Index(strings.ToLower(text), words[0])-36)
+				if start >= len(text) {
+					start = 0
+				}
+				for start > 0 && !utf8.RuneStart(text[start]) {
+					start--
+				}
+				snippet := strings.Join(strings.Fields(clip(text[start:], 180)), " ")
+				hits = append(hits, PaletteHit{ID: doc.id, Title: snippet, Detail: doc.title, Open: doc.open})
+				break
+			}
+			if len(hits) >= 40 {
+				break
+			}
+		}
+		return hits, nil
+	}
+}

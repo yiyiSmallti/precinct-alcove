@@ -1,0 +1,293 @@
+package shell
+
+import (
+	"fmt"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/keybindings"
+)
+
+type chord struct {
+	mods ui.Modifiers
+	key  ui.Key
+}
+
+var keyNames = func() map[ui.Key]string {
+	names := map[ui.Key]string{
+		ui.KeyEnter: "Enter", ui.KeySpace: "Space", ui.KeyTab: "Tab", ui.KeyBackspace: "Backspace", ui.KeyDelete: "Delete", ui.KeyHome: "Home", ui.KeyEnd: "End", ui.KeyPageUp: "PageUp", ui.KeyPageDown: "PageDown",
+		ui.KeyLeft: "Left", ui.KeyRight: "Right", ui.KeyUp: "Up", ui.KeyDown: "Down",
+		ui.KeyMinus: "-", ui.KeyEqual: "=", ui.KeyComma: ",", ui.KeyPeriod: ".", ui.KeySlash: "/", ui.KeySemicolon: ";", ui.KeyQuote: "'", ui.KeyBracketLeft: "[", ui.KeyBracketRight: "]", ui.KeyBackslash: "\\", ui.KeyBackquote: "`",
+	}
+	for i := range 26 {
+		names[ui.KeyA+ui.Key(i)] = string('A' + rune(i))
+	}
+	for i := range 10 {
+		names[ui.Key0+ui.Key(i)] = string('0' + rune(i))
+	}
+	for i := range 12 {
+		names[ui.KeyF1+ui.Key(i)] = fmt.Sprintf("F%d", i+1)
+	}
+	return names
+}()
+
+func (k chord) validate() error {
+	if keyNames[k.key] == "" || k.mods & ^(ui.Shift|ui.Alt|ui.Cmd|ui.Ctrl) != 0 {
+		return fmt.Errorf("不支持这个按键")
+	}
+	if k.mods & ^ui.Shift == 0 && (k.key < ui.KeyF1 || k.key > ui.KeyF12) {
+		mods := "Ctrl 或 Alt"
+		if ui.Cmd == ui.Super {
+			mods = "⌘、⌃ 或 ⌥"
+		}
+		return fmt.Errorf("请同时按住 %s，或使用 F1 至 F12", mods)
+	}
+	if k.mods == ui.Cmd && slices.Contains([]ui.Key{ui.KeyF, ui.KeyS, ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyA, ui.KeyQ, ui.KeyW}, k.key) {
+		return fmt.Errorf("该组合键已用于编辑、搜索或窗口操作")
+	}
+	return nil
+}
+
+func parseChord(str string) (chord, error) {
+	var k chord
+	parts := strings.Split(str, "+")
+	for _, part := range parts[:len(parts)-1] {
+		var mod ui.Modifiers
+		switch strings.ToLower(strings.TrimSpace(part)) {
+		case "mod", "cmd", "command":
+			mod = ui.Cmd
+		case "ctrl", "control":
+			mod = ui.Ctrl
+		case "alt", "option":
+			mod = ui.Alt
+		case "shift":
+			mod = ui.Shift
+		}
+		if mod == 0 || k.mods&mod != 0 {
+			return chord{}, fmt.Errorf("无效的修饰键 %q", part)
+		}
+		k.mods |= mod
+	}
+	for key, n := range keyNames {
+		if strings.EqualFold(strings.TrimSpace(parts[len(parts)-1]), n) {
+			k.key = key
+			break
+		}
+	}
+	return k, k.validate()
+}
+
+// Mod travels between Command on macOS and Control on Windows.
+func (k chord) format(display bool) string {
+	var parts []string
+	mac := display && runtime.GOOS == "darwin"
+	add := func(mod ui.Modifiers, word, symbol string) {
+		if k.mods&mod != 0 {
+			if mac {
+				word = symbol
+			}
+			parts = append(parts, word)
+		}
+	}
+	if ui.Cmd != ui.Ctrl {
+		add(ui.Ctrl, "Ctrl", "⌃")
+	}
+	if !mac {
+		name := "Mod"
+		if display {
+			name = "Ctrl"
+		}
+		add(ui.Cmd, name, "")
+	}
+	add(ui.Alt, "Alt", "⌥")
+	add(ui.Shift, "Shift", "⇧")
+	if mac {
+		add(ui.Cmd, "", "⌘")
+	}
+	key, sep := keyNames[k.key], "+"
+	if display && k.key == ui.KeyEnter {
+		key = "↵"
+	}
+	if mac {
+		sep = ""
+	}
+	return strings.Join(append(parts, key), sep)
+}
+
+type shortcutDef struct {
+	id, title  string
+	defaultKey chord
+	run        func(*Shell)
+}
+
+// Keep delivery, the settings list and the palette hints on one set of IDs.
+// Approval and undo only claim their keys while the action exists.
+var windowShortcuts = []shortcutDef{
+	{"palette", "命令面板", chord{ui.Cmd, ui.KeyK}, (*Shell).openPalette},
+	{"new", "新任务", chord{ui.Cmd, ui.KeyN}, (*Shell).newTaskHere},
+	{"waiting", "看板 · 待处理", chord{ui.Cmd, ui.Key1}, (*Shell).showWaiting},
+	{"tasks", "看板 · 任务", chord{ui.Cmd, ui.Key2}, func(s *Shell) { s.page = PageTasks }},
+	{"settings", "设置", chord{ui.Cmd, ui.KeyComma}, func(s *Shell) { s.page = PageSettings }},
+	{"previous", "上一个任务", chord{ui.Cmd | ui.Shift, ui.KeyBracketLeft}, func(s *Shell) { s.stepTask(-1) }},
+	{"next", "下一个任务", chord{ui.Cmd | ui.Shift, ui.KeyBracketRight}, func(s *Shell) { s.stepTask(1) }},
+	{"answer", "允许一次或提交回答", chord{ui.Cmd, ui.KeyEnter}, (*Shell).answerTarget},
+	{"undo", "撤销移除", chord{ui.Cmd, ui.KeyZ}, (*Shell).undoNow},
+	{"tree", "切换文件树", chord{ui.Cmd | ui.Shift, ui.KeyF}, (*Shell).toggleTree},
+	{"changes", "切换改动", chord{ui.Cmd | ui.Shift, ui.KeyD}, toggleSide(tabChanges)},
+	{"browser", "切换浏览器", chord{ui.Cmd | ui.Shift, ui.KeyB}, toggleSide(tabBrowser)},
+	{"terminal", "切换终端", chord{ui.Cmd, ui.KeyJ}, toggleSide(tabTerminal)},
+	{"background", "切换后台任务", chord{ui.Cmd | ui.Shift, ui.KeyK}, toggleSide(tabBackground)},
+}
+
+func toggleSide(kind tabKind) func(*Shell) {
+	return func(s *Shell) {
+		if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
+			s.openKind(v, v.tasks[v.current], kind)
+		}
+	}
+}
+
+type shortcutState struct {
+	file           *keybindings.File
+	overrides      map[string][]chord
+	query, problem string
+	failed         string // the command problem is about, "" for the whole file
+	filter         int    // shortcutFilters
+	recorder       *shortcutRecorder
+}
+
+func (s *Shell) loadShortcuts() {
+	if s.App == nil {
+		return
+	}
+	st := shortcutState{overrides: make(map[string][]chord), query: s.keys.query, filter: s.keys.filter}
+	defer func() { s.keys = st }()
+	file, err := keybindings.Load(s.App.Layout.Root)
+	if err != nil {
+		st.problem = err.Error()
+		return
+	}
+	st.file = file
+	var problems []string
+	for _, d := range windowShortcuts {
+		vals, err := file.Get(d.id)
+		if vals == nil && err == nil {
+			continue
+		}
+		st.overrides[d.id] = []chord{}
+		for _, v := range vals {
+			var key chord
+			key, err = parseChord(v)
+			if err != nil {
+				break
+			}
+			if !slices.Contains(st.overrides[d.id], key) {
+				st.overrides[d.id] = append(st.overrides[d.id], key)
+			}
+		}
+		if err != nil {
+			// A line that can't be read leaves the command on its default.
+			delete(st.overrides, d.id)
+			problems = append(problems, d.title+"："+err.Error()+"，暂用默认按键")
+		}
+	}
+	st.problem = strings.Join(problems, "\n")
+}
+
+func (st *shortcutState) bindings(d shortcutDef) []chord {
+	if val, ok := st.overrides[d.id]; ok {
+		return val
+	}
+	return []chord{d.defaultKey}
+}
+
+func (st *shortcutState) conflict(id string, k chord) string {
+	for _, other := range windowShortcuts {
+		if id != other.id && slices.Contains(st.bindings(other), k) {
+			return k.format(true) + " 与「" + other.title + "」冲突"
+		}
+	}
+	return ""
+}
+
+func (st *shortcutState) save(d shortcutDef, keys []chord) error {
+	if st.file == nil {
+		return fmt.Errorf("无法读取快捷键文件，请重新加载")
+	}
+	var vals []string
+	if keys != nil {
+		vals = []string{}
+		for _, k := range keys {
+			if err := k.validate(); err != nil {
+				return err
+			}
+			vals = append(vals, k.format(false))
+		}
+	}
+	if keys == nil || slices.Equal(keys, []chord{d.defaultKey}) {
+		keys = nil
+		vals = nil
+	}
+	check := keys
+	if keys == nil {
+		check = []chord{d.defaultKey}
+	}
+	for _, k := range check {
+		if msg := st.conflict(d.id, k); msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
+	}
+	if err := st.file.Set(d.id, vals); err != nil {
+		return err
+	}
+	if keys == nil {
+		delete(st.overrides, d.id)
+	} else {
+		st.overrides[d.id] = keys
+	}
+	return nil
+}
+
+func shortcutByID(id string) (shortcutDef, bool) {
+	for _, d := range windowShortcuts {
+		if d.id == id {
+			return d, true
+		}
+	}
+	return shortcutDef{}, false
+}
+
+func (s *Shell) shortcutHint(id string) string {
+	if d, ok := shortcutByID(id); ok {
+		if keys := s.keys.bindings(d); len(keys) > 0 {
+			return keys[0].format(true)
+		}
+	}
+	return ""
+}
+
+func (s *Shell) shortcutTip(label, id string) string {
+	if hint := s.shortcutHint(id); hint != "" {
+		return label + "（" + hint + "）"
+	}
+	return label
+}
+
+func (s *Shell) shortcuts(c *ui.Context) {
+	if s.keys.recorder != nil {
+		return
+	}
+	for _, d := range windowShortcuts {
+		if d.id == "answer" && s.slipTarget == nil || d.id == "undo" && s.pendingUndo == nil {
+			continue
+		}
+		for _, k := range s.keys.bindings(d) {
+			if c.Shortcut(k.mods, k.key) && s.keys.conflict(d.id, k) == "" {
+				d.run(s)
+				return
+			}
+		}
+	}
+}
