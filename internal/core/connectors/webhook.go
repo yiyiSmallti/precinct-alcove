@@ -15,66 +15,119 @@ import (
 	"time"
 )
 
-func (l *link) address() string { return "127.0.0.1:" + strconv.Itoa(l.cfg.Port) }
-func (l *link) webhook() error {
-	ln, err := net.Listen("tcp", l.address())
-	if err != nil {
-		return err
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(l.incoming), ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
-	stop := context.AfterFunc(l.ctx, func() { srv.Close() })
-	defer stop()
-	l.status("正在监听 " + l.address() + "/chat")
-	return srv.Serve(ln)
+// webhook takes messages on loopback from a gateway the user runs, and posts
+// the answers to an address of theirs.
+type webhook struct {
+	*link
+	held bool // the port is already ours, by the running connection
 }
-func (l *link) incoming(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" || r.URL.Path != "/chat" {
-		w.WriteHeader(404)
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+l.keys.Token)) != 1 {
-		w.WriteHeader(401)
-		return
-	}
-	var m message
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	if d.Decode(&m) != nil || !idPattern.MatchString(m.ID) || !idPattern.MatchString(m.Chat) || !idPattern.MatchString(m.Sender) || m.Thread != "" && !idPattern.MatchString(m.Thread) {
-		w.WriteHeader(400)
-		return
-	}
-	m.account = digest(l.keys.Token)
-	w.WriteHeader(l.receive(m))
-}
-func (l *link) testHook(live *link) error {
-	if live == nil || live.cfg.Port != l.cfg.Port {
-		ln, err := net.Listen("tcp", l.address())
+
+func (w *webhook) address() string { return "127.0.0.1:" + strconv.Itoa(w.cfg.Port) }
+
+func (w *webhook) probe() (string, error) {
+	if !w.held {
+		ln, err := net.Listen("tcp", w.address())
 		if err != nil {
-			return errors.New("监听端口不可用")
+			return "", fail(refused, "端口 "+strconv.Itoa(w.cfg.Port)+" 已被占用，请换一个")
 		}
 		ln.Close()
 	}
-	return l.postHook(l.ctx, object{"type": "test"})
+	return "回调地址", w.call(w.ctx, object{"type": "test"})
 }
-func (l *link) sendHook(ctx context.Context, m message, text string) error {
-	return l.postHook(ctx, object{"type": "reply", "id": m.ID, "chat": m.Chat, "thread": m.Thread, "sender": m.Sender, "text": text})
-}
-func (l *link) postHook(ctx context.Context, v object) error {
-	body, _ := json.Marshal(v)
-	req, err := http.NewRequestWithContext(ctx, "POST", l.keys.Aux, bytes.NewReader(body))
+
+func (w *webhook) serve() error {
+	ln, err := net.Listen("tcp", w.address())
 	if err != nil {
-		return errProtocol
+		return fail(temporary, "端口 "+strconv.Itoa(w.cfg.Port)+" 已被占用")
 	}
-	mac := hmac.New(sha256.New, []byte(l.keys.Token))
+	srv := &http.Server{Handler: http.HandlerFunc(w.incoming), ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	defer context.AfterFunc(w.ctx, func() { srv.Close() })()
+	w.ready("正在监听 " + w.address())
+	if err = srv.Serve(ln); errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return fail(temporary, "监听中断")
+}
+
+func (w *webhook) incoming(rw http.ResponseWriter, r *http.Request) {
+	status := func(code int) {
+		rw.Header().Set("Content-Type", "application/json")
+		rw.WriteHeader(code)
+		_, _ = rw.Write([]byte(`{"ok":` + strconv.FormatBool(code/100 == 2) + "}\n"))
+	}
+	if r.URL.Path != "/chat" {
+		status(http.StatusNotFound)
+		return
+	}
+	if r.Method != http.MethodPost {
+		status(http.StatusMethodNotAllowed)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+w.keys.Token)) != 1 {
+		status(http.StatusUnauthorized)
+		return
+	}
+	// Only these fields are the sender's to set.
+	var in struct {
+		ID     string `json:"id"`
+		Sender string `json:"sender"`
+		Name   string `json:"name"`
+		Chat   string `json:"chat"`
+		Thread string `json:"thread"`
+		Text   string `json:"text"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(rw, r.Body, 64<<10)).Decode(&in) != nil || !idPattern.MatchString(in.ID) ||
+		!idPattern.MatchString(in.Chat) || !idPattern.MatchString(in.Sender) || in.Thread != "" && !idPattern.MatchString(in.Thread) {
+		status(http.StatusBadRequest)
+		return
+	}
+	status(w.receive(message{ID: in.ID, Sender: in.Sender, Name: in.Name, Chat: in.Chat, Thread: in.Thread, Text: in.Text, Direct: true}))
+}
+
+func (w *webhook) limit() int { return 60000 }
+
+func (w *webhook) post(ctx context.Context, m message, o out) (string, error) {
+	body := object{"type": "reply", "id": m.ID, "chat": m.Chat, "thread": m.Thread, "sender": m.Sender, "text": o.Text}
+	if o.Key != "" {
+		body["delivery"] = o.Key
+	}
+	if len(o.Buttons) > 0 {
+		var options []string
+		for _, b := range o.Buttons {
+			options = append(options, b.Label)
+		}
+		body["type"], body["options"] = "prompt", options
+	}
+	return "", w.call(ctx, body)
+}
+
+func (w *webhook) edit(context.Context, message, string, out) error { return errNoEdit }
+func (w *webhook) remove(context.Context, message, string) error    { return errNoEdit }
+
+func (w *webhook) call(ctx context.Context, v object) error {
+	body, _ := json.Marshal(v)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.keys.Aux, bytes.NewReader(body))
+	if err != nil {
+		return malformed()
+	}
+	mac := hmac.New(sha256.New, []byte(w.keys.Token))
 	mac.Write(body)
 	req.Header.Set("X-Alcove-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := l.client.Do(req)
+	req.Header.Set("User-Agent", "Alcove/1.0")
+	res, err := w.http.Load().Do(req)
 	if err != nil {
-		return errors.New("无法连接回调地址")
+		return fail(temporary, "连不上回调地址")
 	}
-	resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return errors.New("回调未返回成功状态")
+	res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		kind := temporary
+		if c := res.StatusCode; c/100 == 3 || c/100 == 4 && c != http.StatusTooManyRequests && c != http.StatusRequestTimeout {
+			kind = refused
+		}
+		return fail(kind, "回调地址没有接受消息（"+strconv.Itoa(res.StatusCode)+"）")
 	}
 	return nil
 }

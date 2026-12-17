@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -79,10 +80,10 @@ func TestConnectorWebhookIndex(t *testing.T) {
 	ln.Close()
 	c := connectors.Config{Platform: connectors.Webhook, Enabled: true, Bot: "index", Owner: "me", Port: port}
 	k := connectors.Keys{Token: "test-only-webhook-key", Aux: hook.URL}
-	if err = a.ChatLinks.Save(c, k); err != nil {
+	if c, err = a.ChatLinks.Save(c, k); err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(a.ChatLinks.Status(c.Platform), "监听") && ctx.Err() == nil {
+	for !a.ChatLinks.Status(c.ID).Connected && ctx.Err() == nil {
 		time.Sleep(10 * time.Millisecond)
 	}
 	post := func(id, text string) {
@@ -103,23 +104,21 @@ func TestConnectorWebhookIndex(t *testing.T) {
 		case text := <-replies:
 			return text
 		case <-ctx.Done():
-			t.Fatal(ctx.Err(), a.ChatLinks.Status(c.Platform))
+			t.Fatal(ctx.Err(), a.ChatLinks.Status(c.ID))
 			return ""
 		}
 	}
 	post("q", "执行验证")
-	for i, cmd := range []string{"/回答 ", "/允许 "} {
-		text := next()
-		_, suffix, ok := strings.Cut(text, cmd)
-		if !ok {
-			t.Fatalf("missing %s in %q", cmd, text)
-		}
-		v := cmd + strings.Fields(suffix)[0]
-		if i == 0 {
-			v += " 优先跑单测"
-		}
-		post([]string{"a", "b"}[i], v)
+	if text := next(); !strings.Contains(text, "先跑哪组测试") {
+		t.Fatal(text)
 	}
+	post("a", "优先跑单测")
+	text := next()
+	verdict := regexp.MustCompile("允许 [0-9a-f]{4}").FindString(text)
+	if verdict == "" {
+		t.Fatalf("no code in %q", text)
+	}
+	post("b", verdict)
 	if v := next(); v != "已完成" {
 		t.Fatal(v)
 	}

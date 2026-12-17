@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,183 +21,449 @@ import (
 // arbitrary channel" operation and no access to platform credentials.
 type Turn struct {
 	Bot, Session, MessageID, Text string
-	Owner                         bool
-	Ask                           func(ctx context.Context, prompt string, approval bool, valid func(string) bool) (string, error)
-}
-type message struct {
-	ID             string `json:"id"`
-	Sender         string `json:"sender"`
-	Chat           string `json:"chat"`
-	Thread         string `json:"thread"`
-	Text           string `json:"text"`
-	account, reply string
-	topic          bool
-}
-type pending struct {
-	session  string
-	approval bool
-	valid    func(string) bool
-	answer   chan string
-}
-type link struct {
-	ctx      context.Context
-	stop     context.CancelFunc
-	cfg      Config
-	keys     Keys
-	manager  *Manager
-	state    atomic.Value
-	base     string
-	client   *http.Client
-	mu       sync.Mutex
-	seen     map[string]time.Time
-	rates    map[string][]time.Time
-	queues   map[string]chan message
-	waiting  map[string]*pending
-	aliases  map[string]string
-	sendMu   sync.Mutex
-	nextSend time.Time
-	send     func(context.Context, message, string) error
+	// Sender and Name are who wrote Text; Owner is whether that is the
+	// person this device belongs to.
+	Sender, Name string
+	Owner        bool
+	// Ask puts a question or an approval in the thread and waits for it.
+	Ask func(context.Context, Prompt) (Reply, error)
 }
 
-func newLink(ctx context.Context, c Config, m *Manager) *link {
-	l := &link{ctx: ctx, manager: m, cfg: c, seen: map[string]time.Time{}, rates: map[string][]time.Time{}, queues: map[string]chan message{}, waiting: map[string]*pending{}, aliases: map[string]string{},
-		client: &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	l.status("正在连接")
+// Prompt is something the bot waits for a person to decide.
+type Prompt struct {
+	Title, Text string
+	Options     []Option
+	// Approval offers 允许 and 拒绝, for this once.
+	Approval, Multi bool
+}
+
+type Option struct{ Label, Detail string }
+
+// Reply is what the person chose, or wrote.
+type Reply struct {
+	Allowed  bool
+	Selected []int
+	Text     string
+}
+
+const (
+	perMinute   = 20 // messages one person may send
+	queueLength = 8  // messages waiting in one thread
+	maxSessions = 32 // threads working at once
+	turnLimit   = 4 * time.Hour
+	askLimit    = 2 * time.Hour
+	noticeEvery = time.Hour
+)
+
+// out is a message for the chat. Buttons carry the data press gets back.
+type out struct {
+	Text    string
+	Buttons []choice
+	// Markdown says Text is a bot's answer; everything else is our own plain
+	// wording.
+	Markdown bool
+	// Key is the same for every try at the same message.
+	Key string
+}
+type choice struct{ Label, Data, Look string } // Look: "", "primary" or "danger"
+
+// platform is what differs between chat services.
+type platform interface {
+	// probe checks the credentials and names the account.
+	probe() (string, error)
+	// serve receives until the connection ends.
+	serve() error
+	post(context.Context, message, out) (string, error)
+	// edit and remove change a message of ours; a platform that cannot
+	// returns errNoEdit.
+	edit(context.Context, message, string, out) error
+	remove(context.Context, message, string) error
+	limit() int // characters (UTF-16) of one message
+}
+
+var errNoEdit = errors.New("此平台不能修改消息")
+
+type pending struct {
+	prompt  Prompt
+	session string
+	chat    string
+	owner   bool // asked in the owner's session
+	answer  chan Reply
+}
+
+type turn struct {
+	code    string // names it on its stop button
+	chat    string
+	owner   bool
+	cancel  context.CancelFunc
+	stopped atomic.Bool
+}
+
+type link struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	cfg     Config
+	keys    Keys
+	manager *Manager
+	p       platform
+	base    string
+	http    atomic.Pointer[http.Client]
+	proxy   ProxyFunc
+	kick    chan struct{} // the outbox has something new
+	up      time.Time     // since when serve receives; its goroutine's own
+	pacing  pacer
+
+	mu        sync.Mutex
+	owner     string
+	connected bool
+	text      string // how the connection is
+	trouble   string // the last answer that could not be delivered
+	st        state
+	rates     map[string][]time.Time
+	notices   map[string]time.Time
+	queues    map[string]chan message
+	waiting   map[string]*pending
+	turns     map[string]*turn // by session
+}
+
+func newLink(ctx context.Context, cancel context.CancelFunc, c Config, m *Manager) *link {
+	l := &link{ctx: ctx, cancel: cancel, manager: m, cfg: c, owner: c.Owner, text: "正在连接",
+		kick: make(chan struct{}, 1), rates: map[string][]time.Time{}, notices: map[string]time.Time{},
+		queues: map[string]chan message{}, waiting: map[string]*pending{}, turns: map[string]*turn{}}
+	l.pacing.gap = m.gap
+	l.st.init()
 	switch c.Platform {
 	case Telegram:
-		l.base = "https://api.telegram.org"
-		l.send = l.sendTelegram
+		l.base, l.p = "https://api.telegram.org", &telegram{link: l}
 	case Slack:
-		l.base = "https://slack.com/api"
-		l.send = l.sendSlack
+		l.base, l.p = "https://slack.com/api", &slack{link: l}
 	case Discord:
-		l.base = "https://discord.com/api/v10"
-		l.send = l.sendDiscord
+		l.base, l.p = "https://discord.com/api/v10", &discord{link: l}
 	case Feishu:
-		l.base = "https://open.feishu.cn"
-		l.send = l.sendFeishu
+		l.base, l.p = "https://open.feishu.cn", &feishu{link: l}
+		if c.Lark {
+			l.base = "https://open.larksuite.com"
+		}
 	case Webhook:
-		l.send = l.sendHook
+		l.p = &webhook{link: l}
+	}
+	if b := m.bases[c.Platform]; b != "" {
+		l.base = b
 	}
 	return l
 }
-func (l *link) status(s string) { l.state.Store(s) }
+
+// stop ends the link. Once it returns the link writes no state.
+func (l *link) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.cancel()
+}
+
+func (l *link) status(connected bool, text string) {
+	l.mu.Lock()
+	same := l.connected == connected && l.text == text
+	l.connected, l.text = connected, text
+	l.mu.Unlock()
+	if !same && l.ctx.Err() == nil {
+		l.manager.changed()
+	}
+}
+
+func (l *link) snapshot() Status {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := Status{Connected: l.connected, Text: l.text, Owner: l.owner}
+	if l.trouble != "" {
+		s.Text += "。" + l.trouble
+	}
+	for _, p := range l.st.People {
+		if l.role(p.ID) == "" {
+			s.People = append(s.People, p)
+		}
+	}
+	return s
+}
+
 func digest(parts ...string) string {
 	b, _ := json.Marshal(parts)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:16])
 }
-func (l *link) session(m message) string {
-	return "connector-" + digest(l.cfg.Platform, l.cfg.Bot, l.cfg.Owner, m.account, m.Chat, m.Thread, m.Sender)
+
+// role is "owner", "member" or "" for someone who may not use the bot; l.mu
+// is held.
+func (l *link) role(sender string) string {
+	switch {
+	case sender == "" || l.owner == "":
+		return ""
+	case sender == l.owner:
+		return "owner"
+	case slices.Contains(l.cfg.Allow, sender):
+		return "member"
+	}
+	return ""
 }
 
-// Replies in a group may reference a bot post instead of the original root.
-func (l *link) alias(m message, id string) {
-	if id == "" || m.Thread == "" {
-		return
-	}
+func (l *link) allowed(sender string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.aliases) >= 4096 {
-		clear(l.aliases)
-	}
-	l.aliases[digest(m.account, m.Chat, id)] = m.Thread
+	return l.role(sender) != ""
 }
-func (l *link) resolve(m message, id string) string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.aliases[digest(m.account, m.Chat, id)]
+
+// session is the bot session of a thread. Members talk to one of their own in
+// the same thread: the owner's session may read this computer's files, and
+// nothing another person wrote should be standing in it.
+func (l *link) session(m message, role string) string {
+	return "connector-" + digest(l.cfg.ID, l.cfg.Bot, m.Account, m.Chat, m.Thread, role)
 }
+
+var textVerdict = regexp.MustCompile(`^(允许|拒绝)\s*([0-9a-f]{4})$`)
+
+// receive takes one message addressed to the bot. The result is an HTTP
+// status, which is also what the webhook answers.
 func (l *link) receive(m message) int {
 	m.Text = strings.TrimSpace(m.Text)
-	if m.ID == "" || m.Chat == "" || m.Sender == "" || m.Text == "" || len(m.Text) > 32000 {
+	if m.ID == "" || m.Chat == "" || m.Sender == "" || m.Text == "" && !m.Files || len(m.Text) > 32000 {
 		return http.StatusBadRequest
 	}
-	if m.Sender != l.cfg.Owner && !slices.Contains(l.cfg.Allow, m.Sender) {
-		return http.StatusForbidden
-	}
-	session := l.session(m)
-	key := digest(m.account, m.Chat, m.ID)
+	key := digest(m.Account, m.Chat, m.ID)
 	now := time.Now()
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.ctx.Err() != nil {
+		l.mu.Unlock()
 		return http.StatusServiceUnavailable
 	}
-	if _, ok := l.seen[key]; ok {
+	if _, ok := l.st.Seen[key]; ok {
+		l.mu.Unlock()
 		return http.StatusOK
 	}
+	role := l.role(m.Sender)
+	if role == "" {
+		unclaimed := l.owner == ""
+		l.st.Seen[key] = now
+		if !unclaimed {
+			l.met(Person{m.Sender, m.Name})
+		}
+		l.persist()
+		l.mu.Unlock()
+		if unclaimed {
+			l.pair(m)
+		} else {
+			l.manager.changed()
+			l.turnAway(m, now)
+		}
+		return http.StatusForbidden
+	}
+	defer l.mu.Unlock()
 	recent := l.rates[m.Sender]
 	for len(recent) > 0 && now.Sub(recent[0]) >= time.Minute {
 		recent = recent[1:]
 	}
-	if len(recent) >= 20 {
+	if len(recent) >= perMinute {
+		l.rates[m.Sender] = recent
+		l.notice(m, "rate", "消息太快了，请过一分钟再发。", time.Minute, now)
 		return http.StatusTooManyRequests
 	}
 	l.rates[m.Sender] = append(recent, now)
-	if len(l.seen) >= 4096 {
-		for id, t := range l.seen {
-			if now.Sub(t) > time.Hour {
-				delete(l.seen, id)
-			}
-		}
-		if len(l.seen) >= 4096 {
-			return http.StatusTooManyRequests
-		}
+
+	code := l.accept(m, role)
+	if code != http.StatusTooManyRequests {
+		l.st.Seen[key] = now
+		l.persist()
 	}
-	// Control replies bypass the per-thread queue while the model is waiting.
-	fields := strings.Fields(m.Text)
-	// Slack and Discord intercept slash commands. Accept the same
-	// control syntax with a hash prefix in their message composers.
-	cmd := fields[0]
-	if strings.HasPrefix(cmd, "#") {
-		cmd = "/" + cmd[1:]
-	}
-	if cmd == "/允许" || cmd == "/拒绝" || cmd == "/回答" {
-		if len(fields) < 2 {
-			return http.StatusBadRequest
+	return code
+}
+
+// accept decides what an allowed message does; l.mu is held.
+func (l *link) accept(m message, role string) int {
+	session := l.session(m, role)
+	if m.Text == "停止" || strings.EqualFold(m.Text, "/stop") {
+		t := l.turns[session]
+		if t == nil {
+			l.send(m, "现在没有正在处理的任务。")
+			return http.StatusAccepted
 		}
-		p := l.waiting[fields[1]]
-		if p == nil || p.session != session || p.approval != (cmd != "/回答") {
+		t.stopped.Store(true)
+		t.cancel()
+		return http.StatusAccepted
+	}
+	if v := textVerdict.FindStringSubmatch(m.Text); v != nil {
+		p := l.waiting[v[2]]
+		if p == nil || p.session != session || !p.prompt.Approval {
+			l.send(m, "这个审批已经处理过或已失效。")
 			return http.StatusConflict
 		}
-		v := strings.TrimPrefix(cmd, "/")
-		if p.approval {
-			if m.Sender != l.cfg.Owner || len(fields) != 2 {
-				return http.StatusForbidden
-			}
-		} else {
-			v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(m.Text, fields[0])), fields[1]))
-		}
-		if v == "" || !p.valid(v) {
-			return http.StatusBadRequest
-		}
-		delete(l.waiting, fields[1])
-		p.answer <- v
-	} else {
-		q := l.queues[session]
-		if q == nil {
-			if len(l.queues) >= 16 {
-				return http.StatusTooManyRequests
-			}
-			q = make(chan message, 8)
-			l.queues[session] = q
-			go l.drain(session, q)
-		}
-		select {
-		case q <- m:
-		default:
-			return http.StatusTooManyRequests
+		delete(l.waiting, v[2])
+		p.answer <- Reply{Allowed: v[1] == "允许", Text: v[1]}
+		return http.StatusAccepted
+	}
+	if m.Text == "" {
+		l.send(m, "暂时只能读文字消息，图片和文件还读不了。")
+		return http.StatusAccepted
+	}
+	// What is written while the bot waits for an answer is the answer.
+	for code, p := range l.waiting {
+		if p.session == session && !p.prompt.Approval {
+			delete(l.waiting, code)
+			p.answer <- parseReply(p.prompt, m.Text)
+			return http.StatusAccepted
 		}
 	}
-	l.seen[key] = now
+	if m.Files {
+		m.Text += "\n（这条消息还带了附件，附件没有传过来。）"
+	}
+	q := l.queues[session]
+	if q == nil {
+		if len(l.queues) >= maxSessions {
+			l.notice(m, "busy", "同时处理的对话太多了，请稍后再发。", time.Minute, time.Now())
+			return http.StatusTooManyRequests
+		}
+		q = make(chan message, queueLength)
+		l.queues[session] = q
+		go l.drain(session, role == "owner", q)
+	}
+	select {
+	case q <- m:
+	default:
+		l.notice(m, "busy", "前面的消息还没处理完，请稍后再发。", time.Minute, time.Now())
+		return http.StatusTooManyRequests
+	}
+	l.st.Open[digest(session, m.ID)] = m
 	return http.StatusAccepted
 }
-func (l *link) drain(session string, q chan message) {
+
+// parseReply reads a written answer: option numbers, an option's own words,
+// or an answer of the person's own.
+func parseReply(p Prompt, text string) Reply {
+	r := Reply{Text: text}
+	for _, part := range strings.FieldsFunc(text, func(c rune) bool { return strings.ContainsRune(",，、 ", c) }) {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 1 || n > len(p.Options) || slices.Contains(r.Selected, n-1) {
+			r.Selected = nil
+			break
+		}
+		r.Selected = append(r.Selected, n-1)
+	}
+	if len(r.Selected) > 1 && !p.Multi {
+		r.Selected = nil
+	}
+	if r.Selected == nil {
+		for i, o := range p.Options {
+			if o.Label == text {
+				r.Selected = []int{i}
+			}
+		}
+	}
+	return r
+}
+
+// press is a click on one of our buttons. It returns what to tell whoever
+// clicked; ok is false when nothing came of it.
+func (l *link) press(sender, chat, data string) (say string, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kind, rest, _ := strings.Cut(data, ":")
+	code, index, _ := strings.Cut(rest, ":")
+	role := l.role(sender)
+	may := func(owners bool) bool { return role == "owner" || role == "member" && !owners }
+	switch kind {
+	case "s":
+		for _, t := range l.turns {
+			if t.chat != chat || t.code != code {
+				continue
+			}
+			if !may(t.owner) {
+				return "只有本人可以停止。", false
+			}
+			t.stopped.Store(true)
+			t.cancel()
+			return "正在停止…", true
+		}
+		return "这一轮已经结束。", false
+	case "a":
+		p := l.waiting[code]
+		if p == nil || p.chat != chat {
+			return "已经处理过或已失效。", false
+		}
+		if !may(p.owner) || p.prompt.Approval && role != "owner" {
+			return "只有本人可以操作。", false
+		}
+		n, err := strconv.Atoi(index)
+		if err != nil || n < 0 {
+			return "选项无效。", false
+		}
+		var r Reply
+		if p.prompt.Approval {
+			r = Reply{Allowed: n == 0}
+		} else if n < len(p.prompt.Options) {
+			r = Reply{Selected: []int{n}}
+		} else {
+			return "选项无效。", false
+		}
+		delete(l.waiting, code)
+		p.answer <- r
+		return "已收到。", true
+	}
+	return "选项无效。", false
+}
+
+// pair lets the sender of the pairing code own the connection.
+func (l *link) pair(m message) {
+	if !m.Direct || !l.manager.pairs(l.cfg.ID, m.Text) {
+		return
+	}
+	text := "绑定成功。现在只有你能使用这个 Bot，直接发消息就行。"
+	if err := l.manager.claim(l, Person{m.Sender, m.Name}); err != nil {
+		text = "绑定没有保存，请在 Alcove 的设置里重试。"
+	}
+	l.mu.Lock()
+	l.send(m, text)
+	l.mu.Unlock()
+	l.manager.changed()
+}
+
+// turnAway tells someone who may not use the bot, once an hour. The id is
+// there to be passed on to the owner.
+func (l *link) turnAway(m message, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.notice(m, "away", "这个 Bot 只对本人和白名单成员开放。需要使用时，请把你的用户 ID 发给 Bot 的主人："+m.Sender, noticeEvery, now)
+}
+
+// notice sends text unless the same kind went to the same person in the same
+// chat within every; l.mu is held.
+func (l *link) notice(m message, kind, text string, every time.Duration, now time.Time) {
+	if l.cfg.Platform == Webhook {
+		return // the HTTP status has said it
+	}
+	for k, at := range l.notices {
+		if now.Sub(at) >= noticeEvery {
+			delete(l.notices, k)
+		}
+	}
+	key := digest(kind, m.Chat, m.Sender)
+	if at, ok := l.notices[key]; ok && now.Sub(at) < every || len(l.notices) >= 500 {
+		return
+	}
+	l.notices[key] = now
+	l.send(m, text)
+}
+
+// send posts a short line of our own, without holding up the caller.
+func (l *link) send(m message, text string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(l.ctx, time.Minute)
+		defer cancel()
+		_, _ = l.post(ctx, m, out{Text: text})
+	}()
+}
+
+func (l *link) drain(session string, owner bool, q chan message) {
 	for {
 		m := <-q
 		if l.ctx.Err() == nil {
-			l.process(session, m)
+			l.process(session, owner, m)
 		}
 		l.mu.Lock()
 		if len(q) == 0 {
@@ -208,97 +474,168 @@ func (l *link) drain(session string, q chan message) {
 		l.mu.Unlock()
 	}
 }
-func (l *link) process(session string, m message) {
-	ctx, cancel := context.WithTimeout(l.ctx, 30*time.Minute)
+
+func (l *link) process(session string, owner bool, m message) {
+	ctx, cancel := context.WithTimeout(l.ctx, turnLimit)
 	defer cancel()
-	t := Turn{Bot: l.cfg.Bot, Session: session, MessageID: digest(session, m.ID), Text: m.Text, Owner: m.Sender == l.cfg.Owner}
-	t.Ask = func(call context.Context, prompt string, approval bool, valid func(string) bool) (string, error) {
-		if approval && !t.Owner {
-			return "", errors.New("仅本人可以审批")
-		}
-		id := make([]byte, 6)
-		rand.Read(id)
-		code := "c" + hex.EncodeToString(id)
-		p := &pending{session: session, approval: approval, valid: valid, answer: make(chan string, 1)}
-		l.mu.Lock()
-		l.waiting[code] = p
-		l.mu.Unlock()
-		defer func() { l.mu.Lock(); delete(l.waiting, code); l.mu.Unlock() }()
-		prefix := "/"
-		if l.cfg.Platform == Slack || l.cfg.Platform == Discord {
-			prefix = "#"
-		}
-		if m.Thread != "" {
-			prompt += "\n请在当前话题内引用本条消息或 @机器人。"
-		}
-		if approval {
-			prompt += "\n仅本次有效，回复 " + prefix + "允许 " + code + " 或 " + prefix + "拒绝 " + code
-		} else {
-			prompt += "\n回复 " + prefix + "回答 " + code + " 答案"
-		}
-		wait, stop := context.WithTimeout(ctx, 10*time.Minute)
-		defer stop()
-		unregister := context.AfterFunc(call, stop)
-		defer unregister()
-		if err := l.reply(wait, m, prompt); err != nil {
-			return "", err
-		}
-		select {
-		case v := <-p.answer:
-			return v, nil
-		case <-wait.Done():
-			return "", wait.Err()
-		}
+	t := &turn{code: digest("stop", session)[:16], chat: m.Chat, owner: owner, cancel: cancel}
+	l.mu.Lock()
+	l.turns[session] = t
+	l.mu.Unlock()
+	done := make(chan struct{})
+	shown := make(chan struct{})
+	go func() { defer close(shown); l.working(t.code, m, done) }()
+
+	text, err := l.manager.handle(ctx, Turn{Bot: l.cfg.Bot, Session: session, MessageID: digest(session, m.ID), Text: m.Text,
+		Sender: m.Sender, Name: m.Name, Owner: owner,
+		Ask: func(call context.Context, p Prompt) (Reply, error) { return l.ask(ctx, call, session, owner, m, p) }})
+	l.mu.Lock()
+	delete(l.turns, session)
+	l.mu.Unlock()
+	close(done)
+	<-shown
+	if l.ctx.Err() != nil {
+		return // the next start says the turn was cut
 	}
-	text, err := l.manager.handle(ctx, t)
-	if err != nil || strings.TrimSpace(text) == "" {
-		text = "本轮未能完成，请在 Alcove 检查 Bot 和模型设置。"
+	switch {
+	case t.stopped.Load():
+		text = "已停止。"
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		text = "这一轮用时太长，已停止。"
+	case err != nil:
+		text = "本轮未能完成：" + err.Error()
+	case strings.TrimSpace(text) == "":
+		text = "本轮已完成，没有文字回复。"
 	}
-	if l.reply(l.ctx, m, text) != nil && l.ctx.Err() == nil {
-		l.status("回复未送达或已拦截")
+	l.deliver(session, m, text)
+}
+
+// working shows that the bot is on it, with a way to stop it. A quick answer
+// needs neither.
+func (l *link) working(code string, m message, done chan struct{}) {
+	wait := time.NewTimer(1500 * time.Millisecond)
+	defer wait.Stop()
+	select {
+	case <-done:
+		return
+	case <-wait.C:
+	}
+	if l.cfg.Platform == Webhook {
+		return
+	}
+	id, err := l.post(l.ctx, m, out{Text: "正在处理…", Buttons: []choice{{"停止", "s:" + code, ""}}})
+	<-done
+	if err == nil && id != "" {
+		_ = l.p.remove(l.ctx, m, id)
 	}
 }
 
-var secretPattern = regexp.MustCompile(`(?i)(?:bearer\s+\S+|(?:api[_-]?key|password|secret|token|密码|密钥|令牌)\s*["']?\s*[:=：]\s*\S+|-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:sk-|gh[pousr]_|xox[baprs]-|xapp-)[\w-]{8,})`)
+// ask shows p in the thread of m and waits for an answer from someone allowed
+// to give it. ctx is the turn's, call the model's own request.
+func (l *link) ask(ctx, call context.Context, session string, owner bool, m message, p Prompt) (Reply, error) {
+	if p.Approval && !owner {
+		return Reply{}, errors.New("仅本人可以审批")
+	}
+	wait, stop := context.WithTimeout(ctx, askLimit)
+	defer stop()
+	defer context.AfterFunc(call, stop)()
 
-func (l *link) reply(ctx context.Context, m message, text string) error {
-	blocked := strings.Contains(text, l.keys.Token) || l.keys.Aux != "" && strings.Contains(text, l.keys.Aux) ||
-		!l.cfg.AllowSensitive && (secretPattern.MatchString(text) || l.manager.sensitive != nil && l.manager.sensitive(text))
-	if blocked {
-		text = "回复含敏感内容，已拦截。"
+	body := strings.TrimSpace(strings.TrimSpace(p.Title) + "\n\n" + strings.TrimSpace(p.Text))
+	for i, o := range p.Options {
+		body += "\n" + strings.TrimSpace(strconv.Itoa(i+1)+". "+o.Label+" "+o.Detail)
 	}
-	l.sendMu.Lock()
-	defer l.sendMu.Unlock()
-	// Stay under platform message limits, including UTF-16 surrogate pairs.
-	limit := 1800
-	if l.cfg.Platform == Discord {
-		limit = 950
+	if text, blocked := l.guard(body); blocked {
+		l.mu.Lock()
+		l.send(m, "Bot 有一个请求含疑似敏感内容，没有发到这里，已按拒绝处理。")
+		l.mu.Unlock()
+		return Reply{}, errors.New(text)
 	}
-	if l.cfg.Platform == Webhook {
-		limit = 64000
+	entry := &pending{prompt: p, session: session, chat: m.Chat, owner: owner, answer: make(chan Reply, 1)}
+	l.mu.Lock()
+	code := ""
+	for code == "" || l.waiting[code] != nil {
+		b := make([]byte, 2)
+		rand.Read(b)
+		code = hex.EncodeToString(b)
 	}
-	for parts := 0; len(text) > 0; parts++ {
-		if parts >= 24 {
-			return errors.New("回复过长")
-		}
-		chunk := text
-		if r := []rune(text); len(r) > limit {
-			chunk = string(r[:limit])
-		}
-		if d := time.Until(l.nextSend); d > 0 && !pause(ctx, d) {
-			return ctx.Err()
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		l.nextSend = time.Now().Add(time.Second)
-		if err := l.send(ctx, m, chunk); err != nil {
-			return err
-		}
-		text = text[len(chunk):]
+	l.waiting[code] = entry
+	l.mu.Unlock()
+	defer func() { l.mu.Lock(); delete(l.waiting, code); l.mu.Unlock() }()
+
+	at := ""
+	if !m.Direct {
+		at = "@ 机器人并"
 	}
-	if blocked {
-		return fmt.Errorf("敏感内容已拦截")
+	o := out{Key: digest("ask", code, session)}
+	var hint string
+	switch {
+	case p.Approval:
+		o.Buttons = []choice{{"允许", "a:" + code + ":0", "primary"}, {"拒绝", "a:" + code + ":1", "danger"}}
+		if l.cfg.Platform != Webhook {
+			at = "按钮没反应时，" + at
+		}
+		hint = "仅本次有效。" + at + "回复「允许 " + code + "」或「拒绝 " + code + "」。"
+	case p.Multi:
+		hint = "可多选，" + at + "回复序号，用逗号分隔。也可以直接写别的答案。"
+	case len(p.Options) > 0:
+		for i, x := range p.Options {
+			if i == 20 {
+				break
+			}
+			o.Buttons = append(o.Buttons, choice{x.Label, "a:" + code + ":" + strconv.Itoa(i), ""})
+		}
+		hint = "点按钮，或" + at + "回复序号。也可以直接写别的答案。"
+		if l.cfg.Platform == Webhook {
+			hint = "回复序号。也可以直接写别的答案。"
+		}
+	default:
+		hint = "请" + at + "直接回复。"
 	}
-	return nil
+	// All but the last part of a long request go ahead of the buttons.
+	parts := split(body, l.p.limit()-200)
+	if len(parts) > 8 {
+		return Reply{}, errors.New("内容太长，无法在聊天里确认")
+	}
+	for _, part := range parts[:len(parts)-1] {
+		if _, err := l.post(wait, m, out{Text: part}); err != nil {
+			return Reply{}, err
+		}
+	}
+	last := parts[len(parts)-1]
+	o.Text = last + "\n\n" + hint
+	id, err := l.post(wait, m, o)
+	if err != nil {
+		return Reply{}, err
+	}
+	var r Reply
+	result := "已失效。"
+	select {
+	case r = <-entry.answer:
+		result = "✓ " + outcome(p, r)
+	case <-wait.Done():
+		err = wait.Err()
+	}
+	if l.ctx.Err() == nil && id != "" {
+		edit, cancel := context.WithTimeout(l.ctx, 20*time.Second)
+		defer cancel()
+		_ = l.p.edit(edit, m, id, out{Text: last + "\n\n" + result})
+	}
+	return r, err
+}
+
+func outcome(p Prompt, r Reply) string {
+	if p.Approval {
+		if r.Allowed {
+			return "已允许这一次"
+		}
+		return "已拒绝"
+	}
+	var picked []string
+	for _, i := range r.Selected {
+		picked = append(picked, p.Options[i].Label)
+	}
+	if len(picked) == 0 {
+		return "已回答"
+	}
+	return "已选择：" + strings.Join(picked, "、")
 }

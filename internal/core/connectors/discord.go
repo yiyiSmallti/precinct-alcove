@@ -3,129 +3,377 @@ package connectors
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/net/websocket"
 )
 
-type gatewayPacket struct {
-	Op int
-	S  *int64
-	T  string
-	D  json.RawMessage
-}
-type discordPost struct {
-	ID, Content string
-	Channel     string `json:"channel_id"`
-	Guild       string `json:"guild_id"`
-	Webhook     string `json:"webhook_id"`
-	Author      struct {
-		ID  string
-		Bot bool
-	}
-	Reference struct {
-		ID string `json:"message_id"`
-	} `json:"message_reference"`
+// discord holds a Gateway session of a bot the user made. A mention in a
+// channel opens a thread, which is the bot's session from then on.
+type discord struct {
+	*link
+	self string
+	// The gateway session to go on with after a drop, so nothing said
+	// meanwhile is lost. Only serve uses these.
+	session, resumeURL string
+	seq                atomic.Pointer[int64]
+	intents            int
+	threads            sync.Map // channel id -> whether it is a thread
 }
 
-func (l *link) discord(test bool) error {
-	auth := "Bot " + l.keys.Token
-	var self struct{ ID string }
-	if l.api(l.ctx, "/users/@me", auth, nil, &self) != nil || self.ID == "" {
-		return errProtocol
+type gatewayPacket struct {
+	Op int             `json:"op"`
+	S  *int64          `json:"s"`
+	T  string          `json:"t"`
+	D  json.RawMessage `json:"d"`
+}
+
+type discordUser struct {
+	ID     string `json:"id"`
+	Name   string `json:"username"`
+	Global string `json:"global_name"`
+	Bot    bool   `json:"bot"`
+}
+
+type discordPost struct {
+	ID          string            `json:"id"`
+	Content     string            `json:"content"`
+	Type        int               `json:"type"`
+	Channel     string            `json:"channel_id"`
+	Guild       string            `json:"guild_id"`
+	Webhook     string            `json:"webhook_id"`
+	Author      discordUser       `json:"author"`
+	Attachments []json.RawMessage `json:"attachments"`
+	Reference   struct {
+		ID string `json:"message_id"`
+	} `json:"message_reference"`
+	Referenced *struct {
+		Author discordUser `json:"author"`
+	} `json:"referenced_message"`
+}
+
+const (
+	intentGuilds         = 1 << 0
+	intentGuildMessages  = 1 << 9
+	intentDirectMessages = 1 << 12
+	intentContent        = 1 << 15
+)
+
+func (d *discord) auth() string { return "Bot " + d.keys.Token }
+
+func (d *discord) who() (name string, err error) {
+	var self discordUser
+	if err = d.api(d.ctx, "GET", "/users/@me", d.auth(), nil, &self); err != nil {
+		return "", err
 	}
-	var endpoint struct{ URL string }
-	if l.api(l.ctx, "/gateway/bot", auth, nil, &endpoint) != nil || endpoint.URL == "" {
-		return errProtocol
+	if self.ID == "" {
+		return "", malformed()
 	}
-	if test {
-		return nil
+	d.self = self.ID
+	// Mentions and private messages carry their text without a privileged
+	// intent. Asking for one the app does not have ends the connection, so
+	// follow-ups without a mention work only where the owner turned it on.
+	d.intents = intentGuilds | intentGuildMessages | intentDirectMessages
+	var app struct {
+		Flags int `json:"flags"`
 	}
-	ws, err := l.socket(endpoint.URL + "?v=10&encoding=json")
+	if d.api(d.ctx, "GET", "/applications/@me", d.auth(), nil, &app) == nil && app.Flags&(1<<18|1<<19) != 0 {
+		d.intents |= intentContent
+	}
+	return self.Name, nil
+}
+
+func (d *discord) gateway() (string, error) {
+	var res struct {
+		URL   string `json:"url"`
+		Limit struct {
+			Total     int `json:"total"`
+			Remaining int `json:"remaining"`
+		} `json:"session_start_limit"`
+	}
+	if err := d.api(d.ctx, "GET", "/gateway/bot", d.auth(), nil, &res); err != nil {
+		return "", err
+	}
+	if res.Limit.Total > 0 && res.Limit.Remaining == 0 {
+		return "", fail(temporary, "今天的连接次数已用完")
+	}
+	return res.URL, nil
+}
+
+func (d *discord) probe() (string, error) {
+	name, err := d.who()
+	if err == nil {
+		_, err = d.gateway()
+	}
+	return name, err
+}
+
+func (d *discord) serve() error {
+	name, err := d.who()
 	if err != nil {
 		return err
 	}
-	defer ws.Close()
-	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	address, resuming := d.resumeURL, d.session != ""
+	if !resuming {
+		if address, err = d.gateway(); err != nil {
+			return err
+		}
+	}
+	s, err := d.dial(strings.TrimSuffix(address, "/") + "/?v=10&encoding=json")
+	if err != nil {
+		d.session = ""
+		return err
+	}
+	defer s.close()
 	var hello gatewayPacket
 	var info struct {
 		Interval int `json:"heartbeat_interval"`
 	}
-	if websocket.JSON.Receive(ws, &hello) != nil || hello.Op != 10 || json.Unmarshal(hello.D, &info) != nil || info.Interval < 100 || info.Interval > 300000 {
-		return errProtocol
-	}
-	// Mentioned messages, replies, and DMs do not require a privileged intent.
-	identify := object{"token": l.keys.Token, "intents": 1 | 1<<9 | 1<<12, "properties": object{"os": runtime.GOOS, "browser": "Alcove", "device": "Alcove"}}
-	if err = sendFrame(ws, object{"op": 2, "d": identify}); err != nil {
+	if err = s.receive(&hello); err != nil {
 		return err
 	}
-	var seq atomic.Pointer[int64]
-	var awaiting atomic.Bool
-	heartbeat := func() error {
-		awaiting.Store(true)
-		return sendFrame(ws, object{"op": 1, "d": seq.Load()})
+	if hello.Op != 10 || json.Unmarshal(hello.D, &info) != nil || info.Interval < 100 || info.Interval > 300000 {
+		return malformed()
 	}
-	return l.listen(ws, time.Duration(info.Interval)*time.Millisecond, func() error {
-		if awaiting.Load() {
-			return errProtocol
+	if resuming {
+		err = s.send(object{"op": 6, "d": object{"token": d.keys.Token, "session_id": d.session, "seq": d.seq.Load()}})
+	} else {
+		err = s.send(object{"op": 2, "d": object{"token": d.keys.Token, "intents": d.intents,
+			"properties": object{"os": runtime.GOOS, "browser": "Alcove", "device": "Alcove"}}})
+	}
+	if err != nil {
+		return err
+	}
+
+	// Opening a thread waits on the API, the heartbeat must not.
+	posts := make(chan discordPost, 256)
+	defer close(posts)
+	go func() {
+		for p := range posts {
+			d.route(p)
 		}
-		return heartbeat()
-	}, func() error {
+	}()
+	var awaiting, up atomic.Bool
+	beat := func() error {
+		if awaiting.Swap(true) {
+			return fail(temporary, dropped)
+		}
+		return s.send(object{"op": 1, "d": d.seq.Load()})
+	}
+	err = d.listen(s, time.Duration(info.Interval)*time.Millisecond, beat, func() error {
 		var env gatewayPacket
-		if err := websocket.JSON.Receive(ws, &env); err != nil {
+		if err := s.receive(&env); err != nil {
 			return err
 		}
 		if env.S != nil {
-			seq.Store(env.S)
+			d.seq.Store(env.S)
 		}
 		switch env.Op {
 		case 11:
 			awaiting.Store(false)
 		case 1:
-			return heartbeat()
-		case 7, 9:
-			return errProtocol
+			return s.send(object{"op": 1, "d": d.seq.Load()})
+		case 7:
+			return fail(temporary, "Discord 正在更换连接")
+		case 9:
+			var resumable bool
+			if json.Unmarshal(env.D, &resumable); !resumable {
+				d.session = ""
+			}
+			return fail(temporary, "Discord 会话已失效")
 		case 0:
-			if env.T == "MESSAGE_CREATE" {
-				var e discordPost
-				if json.Unmarshal(env.D, &e) == nil {
-					l.routeDiscord(self.ID, e)
+			switch env.T {
+			case "READY":
+				var r struct {
+					Session string `json:"session_id"`
+					URL     string `json:"resume_gateway_url"`
 				}
+				if json.Unmarshal(env.D, &r) == nil && r.URL != "" {
+					d.session, d.resumeURL = r.Session, r.URL
+				}
+				up.Store(true)
+				d.ready("已连接 " + name)
+			case "RESUMED":
+				up.Store(true)
+				d.ready("已连接 " + name)
+			case "MESSAGE_CREATE":
+				var p discordPost
+				if json.Unmarshal(env.D, &p) == nil {
+					select {
+					case posts <- p:
+					default: // a flood; nobody waits for the 256th answer
+					}
+				}
+			case "INTERACTION_CREATE":
+				d.pressed(env.D)
 			}
 		}
 		return nil
 	})
+	if !up.Load() {
+		d.session = "" // what could not be resumed is not tried again
+	}
+	return err
 }
-func (l *link) routeDiscord(self string, e discordPost) {
-	if e.Author.Bot || e.Author.ID == self || e.Webhook != "" {
+
+func (d *discord) pressed(raw json.RawMessage) {
+	var e struct {
+		ID      string `json:"id"`
+		Token   string `json:"token"`
+		Type    int    `json:"type"`
+		Channel string `json:"channel_id"`
+		Member  struct {
+			User discordUser `json:"user"`
+		} `json:"member"`
+		User discordUser `json:"user"`
+		Data struct {
+			ID string `json:"custom_id"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &e) != nil || e.Type != 3 {
 		return
 	}
-	text := strings.ReplaceAll(e.Content, "<@"+self+">", "")
-	text = strings.ReplaceAll(text, "<@!"+self+">", "")
-	m := message{account: self, ID: e.ID, Chat: e.Channel, Sender: e.Author.ID, Text: text}
-	// Discord gives every native thread its own channel ID.
-	if e.Guild != "" {
-		if text == e.Content && l.resolve(m, e.Reference.ID) == "" {
-			return
-		}
-		m.Thread = e.Channel
-		m.reply = e.ID
+	who := e.Member.User.ID
+	if who == "" {
+		who = e.User.ID
 	}
-	l.receive(m)
+	say, ok := d.press(who, e.Channel, e.Data.ID)
+	answer := object{"type": 6} // seen; the message itself changes
+	if !ok {
+		answer = object{"type": 4, "data": object{"content": say, "flags": 64}}
+	}
+	go func() {
+		_ = d.api(d.ctx, "POST", "/interactions/"+url.PathEscape(e.ID)+"/"+url.PathEscape(e.Token)+"/callback", "", answer, nil)
+	}()
 }
-func (l *link) sendDiscord(ctx context.Context, m message, text string) error {
-	data := object{"content": text, "allowed_mentions": object{"parse": []string{}, "replied_user": false}, "flags": 4}
-	if m.reply != "" {
-		data["message_reference"] = object{"message_id": m.reply}
+
+func (d *discord) route(e discordPost) {
+	// 0 is a message and 19 a reply; the others say who joined or pinned.
+	if e.Author.Bot || e.Author.ID == d.self || e.Webhook != "" || e.Type != 0 && e.Type != 19 {
+		return
 	}
-	var sent struct{ ID string }
-	if err := l.api(ctx, "/channels/"+url.PathEscape(m.Chat)+"/messages", "Bot "+l.keys.Token, data, &sent); err != nil {
-		return err
+	text := strings.NewReplacer("<@"+d.self+">", "", "<@!"+d.self+">", "").Replace(e.Content)
+	name := e.Author.Global
+	if name == "" {
+		name = e.Author.Name
 	}
-	l.alias(m, sent.ID)
-	return nil
+	m := message{Account: d.self, ID: e.ID, Chat: e.Channel, Sender: e.Author.ID, Name: name, Text: strings.TrimSpace(text),
+		Files: len(e.Attachments) > 0, Direct: e.Guild == ""}
+	if m.Direct {
+		d.receive(m)
+		return
+	}
+	mentioned := text != e.Content || e.Referenced != nil && e.Referenced.Author.ID == d.self
+	// The thread is a channel of its own; outside one, a chain of replies.
+	m.Thread = d.bound(m.Account, m.Chat, m.Chat)
+	inThread := m.Thread != ""
+	if !inThread {
+		m.Thread = d.bound(m.Account, m.Chat, e.Reference.ID)
+	}
+	if !mentioned && (m.Thread == "" || strings.HasPrefix(strings.TrimSpace(text), "<@") || m.Text == "" && !m.Files || !d.allowed(m.Sender)) {
+		return
+	}
+	if m.Thread == "" {
+		switch {
+		case !d.allowed(m.Sender):
+			m.Thread, m.Reply = m.ID, m.ID
+		case d.isThread(m.Chat):
+			m.Thread = m.Chat
+		default:
+			if id := d.openThread(m); id != "" {
+				m.Chat, m.Thread = id, id
+			} else {
+				m.Thread = m.ID
+			}
+		}
+		inThread = m.Thread == m.Chat
+	}
+	if !inThread {
+		m.Reply = m.ID
+	}
+	if d.receive(m) == 202 {
+		if inThread {
+			d.bind(m, m.Chat, m.Thread)
+		} else {
+			d.bind(m, m.ID, m.Thread)
+		}
+	}
+}
+
+// isThread asks what channel is, once.
+func (d *discord) isThread(channel string) bool {
+	if is, ok := d.threads.Load(channel); ok {
+		return is.(bool)
+	}
+	var c struct {
+		Type int `json:"type"`
+	}
+	if d.api(d.ctx, "GET", "/channels/"+url.PathEscape(channel), d.auth(), nil, &c) != nil {
+		return false
+	}
+	is := c.Type >= 10 && c.Type <= 12
+	d.threads.Store(channel, is)
+	return is
+}
+
+// openThread starts a thread under m; "" when the bot may not, and the
+// answer then goes below the message.
+func (d *discord) openThread(m message) string {
+	title := clip(strings.Join(strings.Fields(m.Text), " "), 80)
+	if title == "" {
+		title = "对话"
+	}
+	if title, _ = d.guard(title); title == blockedText {
+		title = "对话"
+	}
+	var c struct {
+		ID string `json:"id"`
+	}
+	if d.apiFor(d.ctx, 10*time.Second, "POST", "/channels/"+url.PathEscape(m.Chat)+"/messages/"+url.PathEscape(m.ID)+"/threads", d.auth(),
+		object{"name": title, "auto_archive_duration": 1440}, &c) != nil {
+		return ""
+	}
+	return c.ID
+}
+
+func (d *discord) limit() int { return 1900 }
+
+func discordBody(o out) object {
+	rows := []object{}
+	for i, b := range o.Buttons {
+		if i%5 == 0 {
+			rows = append(rows, object{"type": 1, "components": []object{}})
+		}
+		row := rows[len(rows)-1]
+		style := map[string]int{"": 2, "primary": 3, "danger": 4}[b.Look]
+		row["components"] = append(row["components"].([]object), object{"type": 2, "style": style, "label": clip(b.Label, 75), "custom_id": b.Data})
+	}
+	return object{"content": o.Text, "components": rows, "flags": 4, "allowed_mentions": object{"parse": []string{}, "replied_user": false}}
+}
+
+func (d *discord) post(ctx context.Context, m message, o out) (string, error) {
+	data := discordBody(o)
+	if m.Reply != "" {
+		data["message_reference"] = object{"message_id": m.Reply, "fail_if_not_exists": false}
+	}
+	if o.Key != "" {
+		data["nonce"], data["enforce_nonce"] = o.Key[:24], true
+	}
+	var sent struct {
+		ID string `json:"id"`
+	}
+	err := d.api(ctx, "POST", "/channels/"+url.PathEscape(m.Chat)+"/messages", d.auth(), data, &sent)
+	return sent.ID, err
+}
+
+func (d *discord) edit(ctx context.Context, m message, id string, o out) error {
+	return d.api(ctx, http.MethodPatch, "/channels/"+url.PathEscape(m.Chat)+"/messages/"+url.PathEscape(id), d.auth(), discordBody(o), nil)
+}
+
+func (d *discord) remove(ctx context.Context, m message, id string) error {
+	return d.api(ctx, http.MethodDelete, "/channels/"+url.PathEscape(m.Chat)+"/messages/"+url.PathEscape(id), d.auth(), nil, nil)
 }

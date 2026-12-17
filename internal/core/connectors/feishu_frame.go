@@ -2,7 +2,9 @@ package connectors
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"strconv"
 )
 
@@ -25,7 +27,7 @@ func pbFields(b []byte, visit func(uint64, uint64, []byte, []byte) error) error 
 		orig := b
 		tag, n := binary.Uvarint(b)
 		if n <= 0 || tag < 8 {
-			return errProtocol
+			return malformed()
 		}
 		b = b[n:]
 		var val uint64
@@ -34,12 +36,12 @@ func pbFields(b []byte, visit func(uint64, uint64, []byte, []byte) error) error 
 		case 0, 2:
 			val, n = binary.Uvarint(b)
 			if n <= 0 {
-				return errProtocol
+				return malformed()
 			}
 			b = b[n:]
 			if tag&7 == 2 {
 				if val > uint64(len(b)) {
-					return errProtocol
+					return malformed()
 				}
 				data = b[:val]
 				b = b[val:]
@@ -50,11 +52,11 @@ func pbFields(b []byte, visit func(uint64, uint64, []byte, []byte) error) error 
 				size = 8
 			}
 			if len(b) < size {
-				return errProtocol
+				return malformed()
 			}
 			b = b[size:]
 		default:
-			return errProtocol
+			return malformed()
 		}
 		if err := visit(tag, val, data, orig[:len(orig)-len(b)]); err != nil {
 			return err
@@ -65,10 +67,11 @@ func pbFields(b []byte, visit func(uint64, uint64, []byte, []byte) error) error 
 
 type fragments map[string][][]byte
 
-func (f fragments) decode(b []byte) (payload, ack []byte, err error) {
+// decode returns the event in frame b once all its parts are here, with the
+// envelope its answer goes back in. Other frames give nothing.
+func (f fragments) decode(b []byte) (payload, envelope []byte, err error) {
 	h := map[string]string{}
 	var method uint64
-	var envelope []byte
 	err = pbFields(b, func(tag, n uint64, v, raw []byte) error {
 		if tag == 66 {
 			payload = v
@@ -102,17 +105,17 @@ func (f fragments) decode(b []byte) (payload, ack []byte, err error) {
 	sum, e1 := strconv.Atoi(h["sum"])
 	seq, e2 := strconv.Atoi(h["seq"])
 	if id == "" || e1 != nil || e2 != nil || sum < 1 || sum > 1024 || seq < 0 || seq >= sum {
-		return nil, nil, errProtocol
+		return nil, nil, malformed()
 	}
 	if sum > 1 {
 		if f[id] == nil {
 			if len(f) >= 16 {
-				return nil, nil, errProtocol
+				return nil, nil, malformed()
 			}
 			f[id] = make([][]byte, sum)
 		}
 		if len(f[id]) != sum {
-			return nil, nil, errProtocol
+			return nil, nil, malformed()
 		}
 		f[id][seq] = bytes.Clone(payload)
 		size, complete := 0, true
@@ -121,7 +124,7 @@ func (f fragments) decode(b []byte) (payload, ack []byte, err error) {
 			complete = complete && v != nil
 		}
 		if size > 4<<20 {
-			return nil, nil, errProtocol
+			return nil, nil, malformed()
 		}
 		if !complete {
 			return nil, nil, nil
@@ -129,5 +132,16 @@ func (f fragments) decode(b []byte) (payload, ack []byte, err error) {
 		payload = bytes.Join(f[id], nil)
 		delete(f, id)
 	}
-	return payload, pbBytes(pbHeader(envelope, "biz_rt", "0"), 8, []byte(`{"code":200}`)), nil
+	return payload, envelope, nil
+}
+
+// feishuAck answers an event; what a card button gets back goes in result.
+func feishuAck(envelope []byte, result any) []byte {
+	body := object{"code": 200}
+	if result != nil {
+		raw, _ := json.Marshal(result)
+		body["data"] = base64.StdEncoding.EncodeToString(raw)
+	}
+	raw, _ := json.Marshal(body)
+	return pbBytes(pbHeader(envelope, "biz_rt", "0"), 8, raw)
 }
