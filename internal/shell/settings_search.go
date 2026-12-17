@@ -242,7 +242,7 @@ func (s *Shell) settingCommands() []command {
 					fold = "agents:installable"
 					installable = true
 				}
-				add(tabAgents, fold, "agent:"+a.ID, a.Title, "执行者 "+a.Vendor+" "+a.ID+" agent runtime")
+				add(tabAgents, fold, "agent:"+a.ID, tx(a.Title), "执行者 "+a.Vendor+" "+a.ID+" agent runtime")
 			}
 		}
 		if installable {
