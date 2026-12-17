@@ -19,6 +19,7 @@ var designScript string
 
 type webInspection struct {
 	Width, Height, Strokes int
+	Offscreen              bool
 	Items                  []struct {
 		Selector, HTML, React, Styles string
 		Box                           [4]int
@@ -60,6 +61,9 @@ func webSnippet(raw string) string {
 }
 
 func (out webInspection) prompt(raw, note string) (string, error) {
+	if out.Offscreen {
+		return "", fmt.Errorf("画笔标注超出截图范围，请滚动或缩小网页，让全部笔迹可见")
+	}
 	addr := browser.SafeURL(raw, false)
 	if addr == "" || len(out.Items) > 32 || out.Width <= 0 || out.Height <= 0 || out.Strokes < 0 || out.Strokes > 100 {
 		return "", fmt.Errorf("网页标注数据无效")
@@ -156,10 +160,18 @@ func (s *Shell) designAction(t *browserTab, cmd string) {
 			t.busy = false
 			if err != nil {
 				s.notice = "设计工具不可用，请刷新网页重试"
-				if cmd == "start" {
-					t.resetTools()
+				if cmd == "start" || cmd == "resume" {
+					t.resetPanel()
+					t.designStarted = false
+					t.drawing = false
+				} else if cmd == "pause" {
+					t.resetPanel()
+					t.panel = "design"
 				}
 				return
+			}
+			if cmd == "start" {
+				t.designStarted = true
 			}
 			if cmd == "draw" || cmd == "pick" {
 				t.drawing = cmd == "draw"
@@ -171,10 +183,11 @@ func (s *Shell) designAction(t *browserTab, cmd string) {
 // Freeze hover and selection until the WebView has returned the matching
 // screenshot. Both the document and the destination draft must still match.
 func (s *Shell) addDesign(v *wsView, t *browserTab, input *string) {
-	gen, addr, note := t.generation, t.url, t.note
+	gen, note := t.generation, t.note
 	t.busy = true
 	go func() {
 		page := t.view.Page()
+		addr := page.URL()
 		var data webInspection
 		err := pageJSON(page, "window.__alcoveDesign('capture')", &data)
 		var prompt string

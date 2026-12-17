@@ -44,6 +44,10 @@ type webTools struct {
 	noteVersion      int
 	matches          mygo.FindResult
 	generation       uint64
+	findSeq          uint64
+	pendingClear     string
+	removed          []browser.Entry
+	designStarted    bool
 	zoom             int
 	width, height    int
 	customW, customH string
@@ -115,12 +119,35 @@ func (s *Shell) browserLoaded(tab *browserTab) {
 	}
 }
 
+// MyGo reports document commits, but pushState and hash changes may
+// only update Page.URL. Do not reset the document's tools on those changes.
+// A preview's address is set before its load starts and must not go back.
+func (s *Shell) syncBrowserRoute(t *browserTab, current string) {
+	if t.preview || current == t.url || browser.SafeURL(current, false) == "" {
+		return
+	}
+	if t.address == shownURL(t.url) {
+		t.address = shownURL(current)
+	}
+	t.url = current
+	s.browserLoaded(t)
+}
+
 func (t *browserTab) resetTools() {
+	t.resetPanel()
+	t.noteVersion++
+	t.note = ""
+	t.drawing, t.designStarted = false, false
+}
+
+func (t *browserTab) resetPanel() {
 	t.generation++
-	t.panel, t.note, t.query, t.filter = "", "", "", ""
+	t.findSeq++
+	t.pendingClear, t.removed = "", nil
+	t.panel, t.query, t.filter = "", "", ""
 	t.entries = nil
 	t.matches = mygo.FindResult{}
-	t.busy, t.drawing = false, false
+	t.busy = false
 	t.refresh = time.Time{}
 }
 
@@ -192,10 +219,16 @@ func browserPermission(req mygo.PermissionRequest) string {
 	return fmt.Sprintf("允许 %s://%s 使用%s吗？", u.Scheme, u.Host, strings.Join(labels, "、"))
 }
 
-func (s *Shell) findPage(t *browserTab, next, back bool) {
-	t.generation++
-	gen, q := t.generation, t.query
+// Find can start before the asynchronous design pause completes. Its
+// latest-result check must not invalidate the design completion callback.
+func (t *browserTab) beginFind() uint64 {
+	t.findSeq++
 	t.matches = mygo.FindResult{}
+	return t.findSeq
+}
+
+func (s *Shell) findPage(t *browserTab, next, back bool) {
+	gen, q := t.beginFind(), t.query
 	page := t.view.Page()
 	if q == "" {
 		page.StopFindInPage()
@@ -204,7 +237,7 @@ func (s *Shell) findPage(t *browserTab, next, back bool) {
 	go func() {
 		res, err := page.FindInPage(q, mygo.FindOptions{FindNext: next, Backward: back})
 		s.post(func() {
-			if t.generation != gen {
+			if t.findSeq != gen {
 				return
 			}
 			if err != nil {

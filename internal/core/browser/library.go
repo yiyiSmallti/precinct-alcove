@@ -30,6 +30,9 @@ func Address(text, engine string) string {
 	if err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" {
 		return text
 	}
+	if addr := loginAddress(text); addr != "" {
+		return addr
+	}
 	if !strings.ContainsAny(text, " \t\n") && !strings.Contains(text, "://") {
 		if u, err := url.Parse("https://" + text); err == nil && u.Hostname() != "" && u.User == nil {
 			h := strings.ToLower(u.Hostname())
@@ -43,6 +46,10 @@ func Address(text, engine string) string {
 			}
 		}
 	}
+	// What is left goes to a search provider, unless it may hold a password.
+	if mayHoldLogin(text) {
+		return ""
+	}
 	base := "https://www.google.com/search?q="
 	switch engine {
 	case "DuckDuckGo":
@@ -55,35 +62,10 @@ func Address(text, engine string) string {
 	return base + url.QueryEscape(text)
 }
 
-// SafeURL never puts userinfo or fragments into saved entries or annotations.
-// Preserve ordinary query parameters for revisiting pages, but avoid saving
-// authentication links, including Kagi session links.
-func SafeURL(raw string, keepQuery bool) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || len(raw) > 8192 {
-		return ""
-	}
-	u.User = nil
-	u.Fragment = ""
-	u.ForceQuery = false
-	if !keepQuery {
-		u.RawQuery = ""
-	} else {
-		q := u.Query()
-		for k, v := range q {
-			if sensitive.MatchString(k) || sensitive.MatchString(strings.Join(v, " ")) || strings.EqualFold(k, "code") || strings.EqualFold(k, "key") || strings.EqualFold(k, "signature") {
-				q.Del(k)
-			}
-		}
-		u.RawQuery = q.Encode()
-	}
-	return u.String()
-}
-
 var sensitive = regexp.MustCompile("(?i)(token|session[_-]?id|password|passwd|authorization|bearer |api[_-]?key|secret|private[_-]?key|sk-[a-z0-9_-]{12,})")
 
 func Public(text string, limit int) string {
-	if sensitive.MatchString(text) {
+	if sensitive.MatchString(text) || signedText.MatchString(text) {
 		return "[已隐藏]"
 	}
 	runes := []rune(text)
@@ -111,7 +93,7 @@ func (l *Library) Visit(raw, title string, at time.Time) {
 		return
 	}
 	l.History = slices.DeleteFunc(l.History, func(e Entry) bool { return e.URL == addr })
-	l.History = append([]Entry{{addr, Public(title, 256), at}}, l.History[:min(499, len(l.History))]...)
+	l.History = append([]Entry{{addr, savedTitle(title), at}}, l.History[:min(499, len(l.History))]...)
 }
 
 func (l *Library) Favorite(raw string) int {
@@ -123,7 +105,7 @@ func (l *Library) Toggle(raw, title string) {
 	if i := l.Favorite(raw); i >= 0 {
 		l.Favorites = slices.Delete(l.Favorites, i, i+1)
 	} else if addr := SafeURL(raw, true); addr != "" {
-		l.Favorites = append([]Entry{{addr, Public(title, 256), time.Now()}}, l.Favorites...)
+		l.Favorites = append([]Entry{{addr, savedTitle(title), time.Now()}}, l.Favorites...)
 	}
 }
 
@@ -165,8 +147,12 @@ func Open(root, scope string) (*Store, *Library, error) {
 		}
 		return nil, &Library{Engine: Engines[0]}, err
 	}
-	for _, key := range []string{"Engine", "Profiles", "Favorites", "History"} {
-		delete(l.extra, key)
+	l.History, l.Favorites = cleanEntries(l.History), cleanEntries(l.Favorites)
+	for key := range l.extra {
+		switch strings.ToLower(key) {
+		case "engine", "profiles", "favorites", "history":
+			delete(l.extra, key)
+		}
 	}
 	if !slices.Contains(Engines, l.Engine) {
 		l.Engine = Engines[0]
@@ -188,12 +174,12 @@ func (s *Store) Save(l Library, revision uint64) error {
 	if revision <= s.revision {
 		return nil
 	}
-	fields := map[string]any{"Engine": l.Engine, "Profiles": l.Profiles, "Favorites": l.Favorites, "History": l.History}
+	fields := map[string]any{"Engine": l.Engine, "Profiles": l.Profiles, "Favorites": cleanEntries(l.Favorites), "History": cleanEntries(l.History)}
 	for k, v := range l.extra {
 		fields[k] = v
 	}
 	if old, err := os.ReadFile(s.path); err == nil {
-		if !json.Valid(old) {
+		if old, err = cleanLibrary(old); err != nil {
 			return errors.New("浏览器数据已损坏")
 		}
 		if err := fsutil.WriteFile(s.path+".bak", old, 0600); err != nil {

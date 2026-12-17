@@ -709,6 +709,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			close: func() {
 				was := s.browsing(v)
 				st.closeTab(tab.id)
+				if tab.kind == tabBrowser {
+					s.releaseUnusedWeb(v)
+				}
 				s.sideChanged(v, was)
 			},
 			closeLabel: "关闭「" + title + "」",

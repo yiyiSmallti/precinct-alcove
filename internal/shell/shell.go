@@ -1140,6 +1140,9 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 					failed()
 					return
 				}
+				for _, tab := range s.detachBrowser(id) {
+					go tab.view.Destroy()
+				}
 				delete(s.views, id)
 				if s.page == pageWS+id {
 					s.page = ""

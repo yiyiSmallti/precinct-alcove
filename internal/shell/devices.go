@@ -440,6 +440,7 @@ func (s *Shell) restoreLocalLocked() {
 	s.settings = loc.settings
 	s.plugins = loc.installed
 	s.sidecars = loc.sidecars
+	s.releaseStrayWeb()
 }
 
 func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snapshot) {
@@ -580,6 +581,7 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 			s.page = pageWS
 		}
 	}
+	s.releaseStrayWeb()
 }
 
 func (s *Shell) attachRemoteApprovalLocked(pa mesh.PendingApproval) {

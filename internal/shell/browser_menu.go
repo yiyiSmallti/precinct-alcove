@@ -132,14 +132,18 @@ func (s *Shell) showWebTool(t *browserTab, panel string) {
 	if t.panel == "find" {
 		t.view.Page().StopFindInPage()
 	}
-	stopping := t.panel == "design"
-	t.resetTools()
+	suspending := t.panel == "design"
+	t.resetPanel()
 	t.panel = panel
-	if stopping {
-		s.designAction(t, "stop")
+	if suspending {
+		s.designAction(t, "pause")
 	}
 	if panel == "design" {
-		s.designAction(t, "start")
+		if t.designStarted {
+			s.designAction(t, "resume")
+		} else {
+			s.designAction(t, "start")
+		}
 	}
 }
 
@@ -220,6 +224,7 @@ func (s *Shell) webPanel(c *ui.Context, pal *palette, v *wsView, t *browserTab) 
 				}
 			case "history":
 				textField(c, pal, &t.filter, btnS, true).Placeholder("搜索历史记录").Label("搜索历史记录").Grow(1).MinWidth(0).AutoFocus()
+				s.historyActions(c, t)
 			case "downloads":
 				ui.Text(c, "下载列表 · 本次运行").FontSize(13).FontWeight(600).Grow(1)
 			case "console", "network":
@@ -243,6 +248,9 @@ func (s *Shell) webPanel(c *ui.Context, pal *palette, v *wsView, t *browserTab) 
 		})
 		if t.panel == "" || t.panel == "find" || t.panel == "size" || t.panel == "profile" {
 			return
+		}
+		if t.panel == "history" && t.pendingClear != "" {
+			s.confirmHistoryClear(c, t)
 		}
 		ui.Scroll(c).Height(164).Children(func() {
 			switch t.panel {
@@ -317,6 +325,7 @@ func (s *Shell) webLinks(c *ui.Context, pal *palette, v *wsView, t *browserTab, 
 		})
 		if remove {
 			if history {
+				t.removed = []browser.Entry{e}
 				p.History = slices.Delete(p.History, i, i+1)
 			} else {
 				p.Favorites = slices.Delete(p.Favorites, i, i+1)

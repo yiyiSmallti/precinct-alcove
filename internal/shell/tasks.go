@@ -1357,10 +1357,12 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 		s.hiddenTasks = map[string]bool{}
 	}
 	s.hiddenTasks[key] = true
+	s.holdWeb(v, t)
 	s.removeTaskView(v, t)
 	title := taskTitle(t)
 	restore := func() {
 		delete(s.hiddenTasks, key)
+		delete(s.heldWeb, t)
 		if v.tasks[t.meta.ID] != nil {
 			return
 		}
@@ -1380,6 +1382,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 			s.post(func() {
 				if err == nil {
 					delete(s.hiddenTasks, key)
+					s.dropHeldWeb(t)
 					return
 				}
 				// On the local device's state, even if the window has since
@@ -1442,6 +1445,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 	delete(v.tasks, t.meta.ID)
+	s.releaseUnusedWeb(v)
 	s.markLayerSpaceStale(v.ws.ID)
 	idx := s.index[v.ws.ID]
 	for i := range idx {

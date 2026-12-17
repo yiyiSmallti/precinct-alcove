@@ -7,16 +7,49 @@
   host.attachShadow({mode:'closed'}).append(canvas)
   document.documentElement.append(host)
   const ctx = canvas.getContext('2d')
-  let selected = [], strokes = [], line, hover, draw = false, locked = false, snapshot
+  let selected = [], strokes = [], line, hover, draw = false, locked = false, paused = false, snapshot
   const controller = new AbortController()
+  // Use the same content-box transform for hit testing and for mapping
+  // a child's rectangle back into the screenshot, including frame borders.
+  function frameBox(frame) {
+    const r = frame.getBoundingClientRect()
+    const sx = r.width / frame.offsetWidth, sy = r.height / frame.offsetHeight
+    return {x:r.x + sx*frame.clientLeft, y:r.y + sy*frame.clientTop, sx, sy}
+  }
   function target(x,y) {
     let el = document.elementsFromPoint(x,y).find(e => e !== host)
-    while (el?.shadowRoot) {
-      const child = el.shadowRoot.elementFromPoint(x,y)
+    for (let i=0; el && i<32; i++) {
+      let child
+      if (el.localName === 'iframe') {
+        const doc = el.contentDocument
+        if (!doc) break // Cross-origin or sandboxed.
+        const box = frameBox(el)
+        x = (x-box.x)/box.sx
+        y = (y-box.y)/box.sy
+        if (!(x>=0 && y>=0 && x<el.clientWidth && y<el.clientHeight)) break
+        child = doc.elementFromPoint(x,y)
+      } else {
+        child = el.shadowRoot?.elementFromPoint(x,y)
+      }
       if (!child || child === el) break
       el = child
     }
     return el
+  }
+  function bounds(el) {
+    if (!el.isConnected) return null
+    let {x,y,width,height} = el.getBoundingClientRect()
+    for (let doc=el.ownerDocument; doc!==document;) {
+      const frame=doc.defaultView?.frameElement
+      if (!frame?.isConnected || frame.contentDocument!==doc) return null
+      const box=frameBox(frame)
+      const right=Math.min(x+width,frame.clientWidth), bottom=Math.min(y+height,frame.clientHeight)
+      x=Math.max(x,0); y=Math.max(y,0)
+      width=Math.max(0,right-x)*box.sx; height=Math.max(0,bottom-y)*box.sy
+      x=box.x+x*box.sx; y=box.y+y*box.sy
+      doc=frame.ownerDocument
+    }
+    return {x,y,width,height,top:y}
   }
   function selector(el) {
     const path = []
@@ -31,7 +64,9 @@
       }
       path.unshift(part)
     }
-    return path.join(' > ').slice(0,700)
+    const frame = el.ownerDocument.defaultView?.frameElement
+    const prefix = frame ? selector(frame)+' → ' : ''
+    return (prefix+path.join(' > ')).slice(0,700)
   }
   function react(el) {
     const chain = []
@@ -73,11 +108,11 @@
     return visit(root,0).slice(0,4096)
   }
   function inspect(el) {
-    if (!el.isConnected) throw Error('元素已离开页面')
-    const style = getComputedStyle(el)
+    const rect=bounds(el)
+    if (!rect) throw Error('元素已离开页面')
+    const style = el.ownerDocument.defaultView.getComputedStyle(el)
     const keys = ['display','position','width','height','margin','padding','color','background-color',
       'border','border-radius','font-family','font-size','font-weight','line-height','text-align','z-index']
-    const rect=el.getBoundingClientRect()
     return {selector:selector(el),html:snippet(el),react:react(el),
       box:[rect.x,rect.y,rect.width,rect.height].map(Math.round),
       styles:keys.map(k => k+': '+style.getPropertyValue(k).slice(0,160)).join('; ')}
@@ -91,7 +126,8 @@
     ctx.lineJoin=ctx.lineCap='round'
     ctx.font='bold 12px system-ui'
     function outline(el,caption,color) {
-      const r=el.getBoundingClientRect()
+      const r=bounds(el)
+      if (!r) return
       ctx.lineWidth=2
       ctx.strokeStyle=ctx.fillStyle=color
       ctx.strokeRect(r.x,r.y,r.width,r.height)
@@ -111,10 +147,11 @@
     for (const points of strokes) {
       ctx.beginPath()
       for (const [x,y] of points) ctx.lineTo(x-scrollX,y-scrollY)
+      if (points.length===1) ctx.lineTo(points[0][0]-scrollX+0.1,points[0][1]-scrollY)
       ctx.stroke()
     }
   }
-  function listen(name,fn) {window.addEventListener(name,fn,{capture:true,signal:controller.signal})}
+  function listen(name,fn) {window.addEventListener(name,e=>{if (!paused || name==="pagehide") fn(e)},{capture:true,signal:controller.signal})}
   function eat(e){e.preventDefault();e.stopImmediatePropagation()}
   listen('pointerdown',e=>{
     eat(e)
@@ -145,9 +182,9 @@
   listen('scroll',paint)
   listen('pagehide',()=>window.__alcoveDesign?.('stop'))
   function geometry() {
-    return JSON.stringify([innerWidth,innerHeight,scrollX,scrollY,...selected.map(el => {
-      if (!el.isConnected) return null
-      const r=el.getBoundingClientRect()
+    return JSON.stringify([location.href,innerWidth,innerHeight,scrollX,scrollY,...selected.map(el => {
+      const r=bounds(el)
+      if (!r) return
       return [r.x,r.y,r.width,r.height].map(Math.round)
     })])
   }
@@ -159,6 +196,16 @@
       delete window.__alcoveDesign
       return '{}'
     }
+    if (cmd==='pause') {
+      paused=true
+      line=hover=null
+      host.remove()
+      return '{}'
+    }
+    if (cmd==='resume' && paused) {
+      document.documentElement.append(host)
+      paused=false
+    }
     if (cmd==='clear') {selected=[];strokes=[];line=null}
     if (cmd==='undo') {
       if (draw) strokes.pop()
@@ -169,9 +216,11 @@
     hover=null
     paint()
     if (locked) {
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
       snapshot=geometry()
-      return JSON.stringify({width:innerWidth,height:innerHeight,items:selected.map(inspect),strokes:strokes.length})
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+      const offscreen=strokes.some(points=>points.some(([x,y])=>
+        x<scrollX || y<scrollY || x>=scrollX+innerWidth || y>=scrollY+innerHeight))
+      return JSON.stringify({width:innerWidth,height:innerHeight,items:selected.map(inspect),strokes:strokes.length,offscreen})
     }
     return '{}'
   }

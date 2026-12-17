@@ -93,6 +93,11 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
 	}
 	s.mu.Lock()
+	if s.find(ws) == nil {
+		s.mu.Unlock()
+		view.Destroy()
+		return nil, errNoBrowser
+	}
 	if prev := s.browsers[ws]; prev != nil {
 		s.mu.Unlock()
 		view.Destroy()
@@ -143,7 +148,7 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 	key := ws + "|" + id
 	s.mu.Lock()
 	tab := s.extraWeb[key]
-	known := s.find(ws) != nil
+	known := s.find(ws) != nil && s.views[ws].usesWebTab(id)
 	s.mu.Unlock()
 	if !known || tab != nil || !create {
 		return tab, nil
@@ -154,6 +159,13 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
 	}
 	s.mu.Lock()
+	// Native creation waits for the UI thread. The last column showing
+	// this tab may already have closed while we were waiting.
+	if s.find(ws) == nil || !s.views[ws].usesWebTab(id) {
+		s.mu.Unlock()
+		view.Destroy()
+		return nil, nil
+	}
 	if prev := s.extraWeb[key]; prev != nil {
 		s.mu.Unlock()
 		view.Destroy()
@@ -339,8 +351,7 @@ func runningTask(v *wsView) *taskView {
 // closeBrowser drops the workspace's page and hides its pane.
 func (s *Shell) closeBrowser(ws string) {
 	s.mu.Lock()
-	tab := s.browsers[ws]
-	delete(s.browsers, ws)
+	retired := s.detachBrowser(ws)
 	if v := s.views[ws]; v != nil {
 		v.cancelPendingPreview()
 		// No task of the workspace shows a browser once its pages are gone.
@@ -350,7 +361,7 @@ func (s *Shell) closeBrowser(ws string) {
 		dropBrowserTabs(&v.homeSide)
 	}
 	s.mu.Unlock()
-	if tab != nil {
+	for _, tab := range retired {
 		tab.view.Destroy()
 	}
 	s.paneChanged(ws)
@@ -479,6 +490,10 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 			var page *mygo.Page
 			if tab != nil {
 				page = tab.view.Page()
+				if !page.IsLoading() {
+					s.syncBrowserRoute(tab, page.URL())
+					c.After(500 * time.Millisecond)
+				}
 			}
 			nav := func(ic *ui.SVG, label string, ok bool, fn func(*mygo.Page)) {
 				b := iconButton(c, pal, ic, label, false).Size(28, 28)
@@ -516,7 +531,11 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 			} else {
 				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Margin(0, 4, 0, 4).Label("网址")
 				if in.Submitted() && strings.TrimSpace(tab.address) != "" {
-					tab.navigate(v, browser.Address(tab.address, tab.profile.Engine))
+					if addr := browser.Address(tab.address, tab.profile.Engine); addr != "" {
+						tab.navigate(v, addr)
+					} else {
+						s.notice = "网址格式有误，未发送搜索请求"
+					}
 				}
 			}
 			external := ""
@@ -609,6 +628,7 @@ type browserTabsState struct {
 	browserTools
 	browsers map[string]*browserTab // by workspace id: the workspace's own page
 	extraWeb map[string]*browserTab // by workspace id + "|" + tab id: the browser's other tabs
+	heldWeb  map[*taskView]string   // removed tasks that can still be undone, with their workspace: their pages stay
 	paneMu   sync.Mutex             // one paneChanged report at a time
 }
 
