@@ -158,14 +158,17 @@ func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
 	}
 }
 
-// prPill is how a pull request stands in one word: how many of its checks
-// failed, or are still running, else how the request itself stands.
+// prPill is how a pull request stands in one word. What only a person can
+// clear (a conflict, a review asking for changes) comes first; then how many
+// checks failed or are still running; then how the request itself stands.
 func prPill(pr *forge.PR) (mark, string) {
-	switch pr.State {
-	case "merged":
-		return markDone, "已合并"
-	case "closed":
-		return markRest, "已关闭"
+	switch {
+	case pr.State == "merged" || pr.State == "closed":
+		return prStateWord(pr)
+	case pr.Mergeable == "conflicting":
+		return markFail, "有冲突"
+	case pr.Review == "changes_requested":
+		return markWait, "要求修改"
 	}
 	failed, pending := 0, 0
 	for _, ck := range pr.Checks {
@@ -181,7 +184,7 @@ func prPill(pr *forge.PR) (mark, string) {
 		return markFail, fmt.Sprintf("%d 项失败", failed)
 	case pending > 0:
 		return markRun, fmt.Sprintf("%d 项检查中", pending)
-	case len(pr.Checks) > 0:
+	case len(pr.Checks) > 0 && !pr.Draft && pr.Review != "approved" && pr.Mergeable != "mergeable":
 		return markDone, "检查通过"
 	}
 	return prStateWord(pr)
