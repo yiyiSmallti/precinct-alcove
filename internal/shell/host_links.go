@@ -120,6 +120,9 @@ func (s *Shell) linkedSettings(c *ui.Context, pal *palette) {
 				s.scanHosts()
 			}
 		})
+		if len(h.targets) == 0 && len(h.sessions) == 0 && h.message == "" {
+			return // nothing read yet: no empty strip under the row
+		}
 		ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
 			if len(h.targets) > 0 {
 				smallButton(c, btnSecondary, h.selected.Label()).Label(tx("选择运行主机")).AlignSelf(ui.Start).PopoverMenuButton(func(m *ui.Menu) {
@@ -204,7 +207,8 @@ func (s *Shell) forwardRows(c *ui.Context, pal *palette) {
 		h.ports, h.message = spec, ""
 		return true
 	}
-	ui.Text(c, tx("端口转发 · 保存在本机，每次连接时恢复")).FontSize(12).TextColor(pal.subtle)
+	head := ui.Text(c, tx("端口转发 · 保存在本机，每次连接时恢复")).FontSize(12).TextColor(pal.subtle)
+	revealSetting(c, pal, head, "端口转发")
 	for i, f := range list {
 		text := fmt.Sprintf(tx("本机 %s → 远端 %s"), f.Listen, f.Dest)
 		if f.Remote {
