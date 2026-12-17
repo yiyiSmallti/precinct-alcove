@@ -17,6 +17,7 @@ type distribution struct {
 	cancel                      context.CancelFunc
 	picked                      map[int]bool
 	mcp                         []app.AgentMCP
+	move, reviewing             bool // importing: take the servers out of the clients; ask once more
 	service                     string
 	skills                      []app.AgentSkill
 	targets                     []app.AgentTarget
@@ -126,9 +127,18 @@ func (s *Shell) openAgentMCP(name string) {
 }
 
 func (s *Shell) scanAgentMCP(d *distribution, note string) {
-	d.busy, d.note, d.problem = true, note, ""
+	d.busy, d.reviewing, d.note, d.problem = true, false, note, ""
+	wsID := s.curWS
+	if d.service != "" || s.isRemote() || s.find(wsID) == nil {
+		wsID = "" // no files of a project to look at
+	}
 	go func() {
 		rows, err := s.App.ScanAgentMCP(d.service)
+		if err == nil && wsID != "" {
+			var project []app.AgentMCP
+			project, err = s.App.ScanProjectMCP(wsID)
+			rows = append(project, rows...)
+		}
 		s.post(func() {
 			d.mcp, d.busy, d.picked = rows, false, map[int]bool{}
 			if err != nil {
@@ -151,10 +161,14 @@ func (s *Shell) mcpDistribution(c *ui.Context, pal *palette) {
 		s.mcpCatalog(c, pal, d)
 		return
 	}
+	if d.reviewing {
+		s.mcpImportReview(c, pal, d)
+		return
+	}
 	importing := d.service == ""
 	d.dialog(c, pal, func() {
 		if importing {
-			distributionHint(c, "只复制所选服务，保留原配置。同名服务会自动改名。导入后任务可能启动这些命令，请先核对来源。")
+			s.mcpImportHead(c, pal, d)
 			ui.SearchField(c, &d.query).Label("搜索客户端或服务").Placeholder("搜索客户端或服务")
 		} else {
 			distributionHint(c, "勾选要执行的操作。写入和撤回前，会在原文件旁备份已有配置。客户端通过本机 Alcove 连接，独立于工作区开关。")
@@ -166,13 +180,11 @@ func (s *Shell) mcpDistribution(c *ui.Context, pal *palette) {
 			label := row.Target.Name
 			detail := row.Target.Config
 			if importing {
-				label += " · " + row.Name
+				label = mcpImportLabel(row)
 				if !d.match(label) {
 					continue
 				}
-				if row.Summary != "" {
-					detail = row.Summary + "\n" + detail
-				}
+				detail = mcpImportDetail(row)
 			} else if row.Stale {
 				label += " · Alcove 已移动，勾选修复"
 			} else if row.Published {
@@ -189,26 +201,25 @@ func (s *Shell) mcpDistribution(c *ui.Context, pal *palette) {
 		label := "确认修改配置"
 		if importing {
 			label = "确认导入"
+			if d.needsReview() {
+				label = tx("查看并导入")
+			}
 		}
 		if usableButton(c, btnPrimary, fmt.Sprintf("%s（%d）", label, len(d.picked)), len(d.picked) > 0).Clicked() && len(d.picked) > 0 && !d.busy {
-			d.busy, d.problem, d.note = true, "", ""
-			var selected []app.AgentMCP
-			for i, r := range d.mcp {
-				if d.picked[i] {
-					selected = append(selected, r)
-				}
+			selected := d.selected()
+			if importing && d.needsReview() {
+				d.reviewing, d.problem, d.note = true, "", ""
+				return
 			}
+			d.busy, d.problem, d.note = true, "", ""
 			go func() {
 				var report []string
 				last := ""
 				for _, r := range selected {
 					var msg string
 					if importing {
-						name, err := s.App.ImportAgentMCP(r)
-						if err != nil {
-							msg = err.Error()
-						} else {
-							msg = "已导入 " + name
+						var name string
+						if name, msg = s.importAgentMCP(r, false); name != "" {
 							last = name
 						}
 					} else {
