@@ -37,6 +37,15 @@ const (
 	// wordIdle is a turn that ended having done nothing: the user asked for
 	// work and none was done, so the task is stuck, not done.
 	wordIdle = "停下了 · 没有动手"
+	// wordThinking is a turn at work between its steps, the one phrase its
+	// live row says from the moment the message is sent: starting, thinking
+	// and getting the next step ready read alike, so the row never changes
+	// its words while nothing the user can see has changed.
+	wordThinking = "正在思考"
+	// wordCut is a step the user's stop interrupted: neither failed nor done.
+	wordCut = "已中断"
+	// wordPlanOK is a plan the user confirmed, where its card stood.
+	wordPlanOK = "计划已确认"
 )
 
 // Words of a bot's own work, at the end of its row in the sidebar and over
@@ -51,14 +60,16 @@ const (
 // state: the board's groups and filters, the sidebar's 按状态 heads, the task
 // and project overviews and the subagent summaries all read their words
 // from it, so no surface can name a state its own way (完成 beside 已完成,
-// 未运行 beside 未开始, 待处理 beside 等你). The order is the board's.
+// 未运行 beside 未开始, 待处理 beside 等你). The order is the board's, most
+// urgent first: what waits on the user and what failed lead, then the work
+// going on, and what is done comes last.
 var taskGroups = []struct {
 	key, title string
 	m          mark
 }{
-	{"run", wordRunning, markRun},
 	{"wait", wordWaits, markWait},
 	{"stuck", wordFailed, markFail},
+	{"run", wordRunning, markRun},
 	{"stopped", wordStopped, markStop},
 	{"new", wordNotStarted, markRest},
 	{"done", wordDone, markDone},
@@ -76,9 +87,9 @@ func markWord(m mark) string {
 
 // Indexes into taskGroups.
 const (
-	groupRun = iota
-	groupWait
+	groupWait = iota
 	groupFail
+	groupRun
 	groupStop
 	groupNew
 	groupDone
@@ -241,7 +252,7 @@ func idled(sess *events.Session) bool {
 // state of its own: the task keeps the state it ended in, and 只读 is drawn
 // beside it where the task is listed.
 func (s *Shell) readOnly(tk *taskView) bool {
-	return tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
+	return tk.botTurn || tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 }
 
 // stoppedByUser reports whether a turn's notice says the user stopped it

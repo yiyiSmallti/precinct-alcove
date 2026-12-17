@@ -240,6 +240,14 @@ type taskView struct {
 	// read alike still have a key each.
 	decided  []decision
 	decidedN int
+	// cut are the steps a stop of the user's cut short, by entry key
+	// (markCut); stopWhat is what was on its way when the stop came, by the
+	// turn it stopped, for a call the runtime drops as never made.
+	cut      map[string]bool
+	stopWhat map[string]string
+	// planBack names the mode the task went back to from 计划模式 when the
+	// user confirmed its plan, for the line 计划已确认 (planLine).
+	planBack string
 	// side is the right column's state: the panels open, the tab in front,
 	// and whether the column is folded; prOpen opens its pull request's checks.
 	side   sideState
@@ -275,6 +283,7 @@ type taskView struct {
 	md, liveMD, mdBase *markdown.Options
 	mdDir              string
 	legacy             bool // the conversation from before tasks; no transcript
+	botTurn            bool // a bot's turn (bot_steps.go): its steps send nothing back
 	overview           taskOverview
 	agentReveal        string // subagent entry to open and scroll to from a request
 	// scroll is where the conversation is scrolled; it follows the end
@@ -581,6 +590,10 @@ func (s *Shell) TaskChanged(wsID, taskID string) {
 // OnEvent is App.OnEvent: it folds the event into the workspace whose
 // runtime sent it.
 func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
+	if bot, dir := s.App.BotBrain(runtimeID); bot != "" {
+		s.onBotEvent(bot, dir, runtimeID, e)
+		return
+	}
 	// A runtime a plugin started (the cloud bot's local tasks) is not yet
 	// the window's: adopt it by its workspace.
 	ws := s.App.RuntimeWorkspace(runtimeID)
@@ -637,6 +650,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 // runtime; a crash is shown.
 func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 	s.post(func() {
+		s.botBrainExited(runtimeID, err)
 		s.withLocalState(func() {
 			s.onExitLocal(k, runtimeID, err)
 		})

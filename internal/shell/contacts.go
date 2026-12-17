@@ -64,6 +64,9 @@ type botsState struct {
 	// live are the replies the bots whose home is here are writing, by bot
 	// (App.OnBotDraft).
 	live map[string]*app.BotDraft
+	// turns are the latest turns of the bots whose home is here, by bot,
+	// oldest first: the steps their conversations show (bot_steps.go).
+	turns map[string][]*botTurn
 	// profiles are the bots' own pages' settings, by home/id, for the bots
 	// whose bot.json is on this device.
 	profiles map[string]app.BotProfile
@@ -414,6 +417,9 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		s.loadContacts()
 	}
 	m, presence := contactPresence(ct)
+	if s.botTurnRunning(s.botTurnsOf(ct)) && ct.Busy == 0 {
+		m, presence = markRun, "正在处理"
+	}
 	s.botLayout(c, pal, ct, ch, head{mark: func() { s.avatarMenu(c, pal, ct) }, title: ct.Name, status: func() { status(c, pal, m, presence) }}, func() { s.botMessageList(c, pal, ct, ch, conv) }, func() {
 		if ch.err != "" {
 			ui.Text(c, ch.err).FontSize(12.5).TextColor(t.Danger)
@@ -451,22 +457,22 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 	}
 	actions := h.actions
 	h.actions = func() {
-		for _, item := range []struct{ id, label string }{{"progress", "协作进度"}, {"settings", "设定"}} {
-			if item.id == "settings" && ct.ID == bots.IndexID {
-				continue
-			}
-			style := btnGhost
-			if rail == item.id {
-				style = btnSecondary
-			}
-			if smallButton(c, style, item.label).Clicked() {
-				ch.narrowPanel = !wide
-				ch.rail = item.id
-				if rail == item.id {
-					ch.rail = "closed"
+		// The bot's two panels are one switch: the window's segmented
+		// control, the panel shown raised; a press on it folds it away.
+		segmentTrack(c, pal, "bot-panels", func() {
+			for _, item := range []struct{ id, label string }{{"progress", "协作进度"}, {"settings", "设定"}} {
+				if item.id == "settings" && ct.ID == bots.IndexID {
+					continue
+				}
+				if segment(c, pal, "bot-panel:"+item.id, item.label, item.label, rail == item.id) {
+					ch.narrowPanel = !wide
+					ch.rail = item.id
+					if rail == item.id {
+						ch.rail = "closed"
+					}
 				}
 			}
-		}
+		})
 		if actions != nil {
 			actions()
 		}
@@ -1019,8 +1025,30 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		drafts = s.bots.drafts
 	}
 
+	// What the bot did stands between the messages it was done between. A
+	// reply being written says by itself that the bot is at work.
+	said := make([]botSaid, len(msgs))
+	for i, m := range msgs {
+		said[i] = botSaid{m.TS, m.From == "me"}
+	}
+	groups := s.botStepGroups(s.botTurnsOf(ct), said, live != nil)
+
+	type listRow struct {
+		msg   int
+		steps *botStepGroup
+	}
+	rows := make([]listRow, 0, len(msgs)+len(groups))
+	for i, g := 0, 0; i <= len(msgs); i++ {
+		for ; g < len(groups) && groups[g].slot == i; g++ {
+			rows = append(rows, listRow{steps: &groups[g]})
+		}
+		if i < len(msgs) {
+			rows = append(rows, listRow{msg: i})
+		}
+	}
+
 	msgStart := introCount
-	liveStart := msgStart + len(msgs)
+	liveStart := msgStart + len(rows)
 	draftStart := liveStart + liveCount
 	total := draftStart + len(drafts)
 
@@ -1029,11 +1057,14 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		case i < msgStart:
 			return "intro"
 		case i < liveStart:
-			m := msgs[i-msgStart]
-			if m.ID != "" {
-				return "msg:" + m.ID
+			row := rows[i-msgStart]
+			if row.steps != nil {
+				return row.steps.key()
 			}
-			return i - msgStart
+			if id := msgs[row.msg].ID; id != "" {
+				return "msg:" + id
+			}
+			return row.msg
 		case i < draftStart:
 			return "live"
 		default:
@@ -1053,9 +1084,14 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 				ui.Column(rc).Width(colW).MaxWidthPercent(100).Children(func() {
 					switch {
 					case i < msgStart:
-						s.botIntro(rc, pal, ct)
+						s.botIntro(rc, pal, ct, total == msgStart)
 					case i < liveStart:
-						mi := i - msgStart
+						row := rows[i-msgStart]
+						if row.steps != nil {
+							s.botSteps(rc, pal, row.steps)
+							return
+						}
+						mi := row.msg
 						answered := mi < lastMe
 						if msgs[mi].From == "me" && !answered {
 							// The owner's last word still counts as on its way
@@ -1111,12 +1147,24 @@ func botAsks(m bots.Message) bool {
 }
 
 // botIntro is shown in an empty bot conversation before any messages exist.
-func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact) {
-	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8).Children(func() {
+// Alone, it stands as the new-task page's opening does: centered on the
+// column and lowered toward the middle of the page, so the page above the
+// composer is one composition rather than a corner of words and a field of
+// paper.
+func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact, alone bool) {
+	col := ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8)
+	if alone {
+		_, h := c.Size()
+		col.Padding(max(32, (h-560)/3), 0, 8).AlignItems(ui.Center)
+	}
+	col.Children(func() {
 		s.botFace(c, ct, 44)
 		openingTitle(c, ct.Name)
 		if ct.Signature != "" {
-			openingBody(c, ct.Signature)
+			body := openingBody(c, ct.Signature)
+			if alone {
+				body.TextAlign(ui.Center)
+			}
 		}
 		where := "运行在「" + deviceTitle(ct.HomeName) + "」"
 		if ct.Source == bots.SourceFirstParty {

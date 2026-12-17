@@ -302,24 +302,65 @@ func segmentTrack(c *ui.Context, pal *palette, key any, body func()) {
 // text what it shows, which for a filter carries its count. It reports a
 // click.
 func segment(c *ui.Context, pal *palette, key any, label, text string, sel bool) bool {
-	t := c.Theme()
+	e := segmentCell(c, pal, key, label, sel)
+	e.Children(func() { segmentText(c, text, sel) })
+	return e.Clicked()
+}
+
+// segmentCell is a segment before what it shows: the window's one shape of
+// a choice among several, wherever a page switches what it shows (a pane's
+// tabs, a bot's panels, a setting's values, a plugin's pages). The caller
+// fills it: segmentText, an icon, a count.
+func segmentCell(c *ui.Context, pal *palette, key any, label string, sel bool) ui.Element {
 	e := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
 		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
+	case sel && c.Theme().Dark:
+		// Paper raised on the dark track reads as a hole in it: the chosen
+		// one takes the lit wash and the card's edge, so it holds at a
+		// glance against the dark ground.
+		e.Background(pal.selected.Over(pal.card)).Border(1, pal.edge).Shadow(0, 1, 3, 0, pal.shadow)
 	case sel:
 		e.Background(pal.content).Shadow(0, 1, 3, 0, pal.shadow.Alpha(2.5))
 	case e.Hovered():
 		e.Background(pal.hover)
 	}
-	e.Children(func() {
-		txt := ui.Text(c, text).FontSize(12).FontFeatures("tnum").SingleLine()
-		if sel {
-			txt.FontWeight(600)
-		} else {
-			txt.TextColor(t.TextMuted)
+	return e
+}
+
+// segmentText is a segment's words: bold in the text's ink when chosen,
+// muted when not.
+func segmentText(c *ui.Context, text string, sel bool) ui.Element {
+	txt := ui.Text(c, text).FontSize(12).FontFeatures("tnum").SingleLine()
+	if sel {
+		txt.FontWeight(600)
+	} else {
+		txt.TextColor(c.Theme().TextMuted)
+	}
+	return txt
+}
+
+// segmentIcon is a segment's icon, in the ink of its words.
+func segmentIcon(c *ui.Context, ic *ui.SVG, sel bool) {
+	ink := c.Theme().TextMuted
+	if sel {
+		ink = c.Theme().Text
+	}
+	ui.Icon(c, ic).Size(14, 14).TextColor(ink).Shrink(0)
+}
+
+// segmentPick is a segmented control over labels, *cur the chosen one: a
+// setting with a few values, a filter of a list. It reports a change.
+func segmentPick(c *ui.Context, pal *palette, key, label string, cur *int, labels ...string) bool {
+	changed := false
+	segmentTrack(c, pal, key, func() {
+		for i, l := range labels {
+			if segment(c, pal, fmt.Sprint(key, ":", i), label+" "+l, l, *cur == i) && *cur != i {
+				*cur, changed = i, true
+			}
 		}
 	})
-	return e.Clicked()
+	return changed
 }
 
 // bareField is a field with no box of its own: a search in the head of a

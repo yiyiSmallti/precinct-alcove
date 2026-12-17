@@ -17,15 +17,15 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// The task page (structure v2, multi-bot): the head filters — by state, by
-// the bot that does it, by title — and a new task; the list grouped by how
-// each task is going (进行中, 等你, 出错, 完成), each row naming the bot, the
-// tokens it took and when it last moved; and, beside the list, the latest
-// progress of the row chosen with a box to add to it. Clicking anywhere on a
+// The task page (structure v2, multi-bot): the head's view switch, its one
+// filter (project, state, bot), the search and a new task; the list in the
+// order of how urgent each task is (等你, 出错, 进行中, …), each row naming
+// its project, the bot and how long ago it last moved; and, beside the list,
+// the latest progress of the row chosen with a box to add to it. Clicking anywhere on a
 // row previews it; 打开 in the preview goes to the task's workbench.
 
 // taskRow is one task of the page: what it is, how it is going, who does it,
-// the tokens it took, and a way to open it and to preview it.
+// and a way to open it and to preview it.
 type taskRow struct {
 	series       *dispatchGroup
 	pending      int
@@ -44,7 +44,6 @@ type taskRow struct {
 	face    func(*ui.Context, float32) // the bot's picture, nil for none
 	mark    mark
 	state   string
-	tokens  int
 	updated time.Time
 	group   int
 	// A terminal session runs no executor: its row says which program it is
@@ -85,7 +84,7 @@ func (s *Shell) taskRows() []taskRow {
 		out = append(out, taskRow{
 			key: "t:" + ws + "/" + id, id: id, ws: ws, title: title, wsName: row.wsName,
 			handoff: s.dispatchBy(tk), botName: s.taskWho(tk), face: s.taskFace(tk),
-			mark: m, state: word, tokens: taskTokens(tk), updated: row.updated,
+			mark: m, state: word, updated: row.updated,
 			group: groupOf(m, word), term: row.term, program: row.program, v: v, tk: tk,
 			open: func() {
 				if v := s.view(ws); v != nil {
@@ -126,7 +125,7 @@ func (s *Shell) taskRows() []taskRow {
 		cards[it.ID] = len(out)
 		out = append(out, taskRow{
 			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: it.WorkspaceID, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(it.WorkspaceID),
-			mark: m, state: panelStateWord(it.State), tokens: cardTokens(it), updated: it.UpdatedAt,
+			mark: m, state: panelStateWord(it.State), updated: it.UpdatedAt,
 			group: groupOf(m, panelStateWord(it.State)), body: cardNote(it), open: open,
 		})
 	}
@@ -196,15 +195,6 @@ func taskTokens(tk *taskView) int {
 	return 0
 }
 
-// cardTokens is a bot's card's tokens, over its runs.
-func cardTokens(it app.BoardItem) int {
-	total := 0
-	for _, r := range it.Runs {
-		total += r.Tokens
-	}
-	return total
-}
-
 // cardNote is a bot's card's latest word: what it is doing, or the question
 // it waits on the user for.
 func cardNote(it app.BoardItem) string {
@@ -261,108 +251,74 @@ func (r taskRow) botKey() string {
 	return r.botName
 }
 
-// The state filter is one menu, never a row of tabs: the group heads under
-// it already say each state and its count, so the same words above the list
-// would only say them twice.
-func (s *Shell) taskStateFilters(c *ui.Context, pal *palette, rows []taskRow) {
-	type filter struct {
-		key, label string
+// boardHeader is 看板's title bar, on one row: the view switch (待处理 |
+// 任务), the one filter, the search and 新任务. It reports whether the
+// search was submitted. It stands apart from the page so the view switch
+// can become another control without touching the list.
+func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows bool) (submitted bool) {
+	s.boardTabs(c, pal)
+	if hasRows {
+		s.boardFilter(c, pal, rows)
+		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
+			Label("搜索编号或标题").Placeholder("搜索任务、项目或执行者…").Tooltip(withKey("搜索编号、标题、项目或执行者", "F"))
+		if c.Shortcut(ui.Cmd, ui.KeyF) {
+			field.Focus()
+		}
+		submitted = field.Submitted()
+	}
+	if v := s.view(s.curWS); v != nil {
+		s.newEntryButton(c, pal, v)
+	} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
+		s.createWorkspace()
+	}
+	return submitted
+}
+
+// boardFilter is the board's one filter: which project, and in its menu
+// under that the state and, once the rows have more than one, the executor.
+// It says what it narrows to — the project's name, then the state's word
+// and the executor's name — so a narrowed list is never mistaken for all of
+// it. Picking a project also makes it where a new task starts.
+func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
+	t := c.Theme()
+	if w := s.find(s.boardWS); s.boardWS != "" && w == nil {
+		s.boardWS = "" // a project that is gone narrows nothing
 	}
 	n := countRows(rows)
 	counts := map[string]int{"": n.all, panelFilterTerminal: n.term}
+	type choice struct{ key, label string }
+	states := []choice{{"", "全部状态"}}
 	for i, g := range taskGroups {
 		counts[g.key] = n.group[i]
-	}
-	choices := []filter{{"", "全部"}}
-	for _, g := range taskGroups {
-		if counts[g.key] > 0 || s.panelFilter == g.key {
-			choices = append(choices, filter{g.key, g.title})
+		if n.group[i] > 0 || s.panelFilter == g.key {
+			states = append(states, choice{g.key, g.title})
 		}
 	}
-	if counts[panelFilterTerminal] > 0 || s.panelFilter == panelFilterTerminal {
-		choices = append(choices, filter{panelFilterTerminal, "终端会话"})
+	if n.term > 0 || s.panelFilter == panelFilterTerminal {
+		states = append(states, choice{panelFilterTerminal, "终端会话"})
 	}
-	label := func(d filter) string { return fmt.Sprintf("%s %d", d.label, counts[d.key]) }
-	current := choices[0]
-	for _, d := range choices {
-		if s.panelFilter == d.key {
-			current = d
+	parts := []string{"全部项目"}
+	if w := s.find(s.boardWS); w != nil {
+		parts[0] = s.wsName(*w)
+	}
+	for _, d := range states[1:] {
+		if d.key == s.panelFilter {
+			parts = append(parts, d.label)
 		}
 	}
-	b := chipButton(c, pal, "ts-menu", "按状态筛选", s.panelFilter != "").Height(btnS.h + 4)
-	b.Children(func() {
-		ui.Text(c, label(current)).FontSize(12).SingleLine()
-		ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
-	})
-	b.PopoverMenuButton(func(m *ui.Menu) {
-		for _, d := range choices {
-			if m.Item(label(d)).Radio(s.panelFilter == d.key).Chosen() {
-				s.panelFilter = d.key
-			}
-		}
-	})
-}
-
-// botFilterMenu is the bots' filter as one dropdown: the chips wrapped onto
-// a second line and pushed the search field along.
-func (s *Shell) botFilterMenu(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	text := "全部执行者"
 	if s.botFilter != "" {
-		text = "只看 " + s.botFilter
+		parts = append(parts, s.botFilter)
 	}
-	b := chipButton(c, pal, "bf", "按执行者筛选", s.botFilter != "")
-	b.Height(btnS.h + 4).MaxWidth(140).Tooltip(text)
+	text := strings.Join(parts, " · ")
+	on := s.boardWS != "" || s.panelFilter != "" || s.botFilter != ""
+	b := chipButton(c, pal, "board-filter", "筛选看板", on).Height(btnM.h).Shrink(1).MinWidth(0).MaxWidth(240).
+		Tooltip("按项目、状态或执行者筛选")
 	b.Children(func() {
-		ui.Text(c, text).FontSize(12).TextColor(t.Text).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
-		ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-	})
-	b.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("全部执行者").Radio(s.botFilter == "").Chosen() {
-			s.botFilter = ""
-		}
-		seen := map[string]bool{}
-		add := func(name string) {
-			if name == "" || seen[name] {
-				return
-			}
-			seen[name] = true
-			if m.Item("只看 " + name).Radio(s.botFilter == name).Chosen() {
-				s.botFilter = name
-			}
-		}
-		for _, ct := range s.bots.contacts {
-			add(ct.Name)
-		}
-		for _, r := range s.taskRows() {
-			add(r.botKey())
-		}
-	})
-}
-
-// boardScope is the board's project filter, as a control that says so: the
-// chosen project's name and a chevron, every project of the sidebar's scope
-// in its menu. Picking one also makes it where a new task starts.
-func (s *Shell) boardScope(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	filterName := "全部项目"
-	if w := s.find(s.boardWS); s.boardWS != "" && w != nil {
-		filterName = s.wsName(*w)
-	} else if s.boardWS != "" {
-		s.boardWS = "" // a project that is gone narrows nothing
-	}
-	scope := ui.Row(c).Key("board-scope").Height(btnM.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).
-		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("按项目筛选").Tooltip("看板上只看哪个项目的任务").
-		Shrink(1).MinWidth(0).MaxWidth(200).Transition(fade)
-	if scope.Hovered() {
-		scope.Background(pal.hover)
-	}
-	scope.Children(func() {
 		ui.Icon(c, icFolder).Size(13, 13).TextColor(pal.subtle).Shrink(0)
-		ui.Text(c, filterName).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Text(c, text).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 	})
-	scope.PopoverMenuButton(func(m *ui.Menu) {
+	b.PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("全部项目").Radio(s.boardWS == "").Chosen() {
 			s.boardWS = ""
 		}
@@ -375,6 +331,30 @@ func (s *Shell) boardScope(c *ui.Context, pal *palette) {
 				s.curWS = w.ID
 			}
 		}
+		m.Separator()
+		for _, d := range states {
+			if m.Item(fmt.Sprintf("%s %d", d.label, counts[d.key])).Radio(s.panelFilter == d.key).Chosen() {
+				s.panelFilter = d.key
+			}
+		}
+		if s.botFilter == "" && !boardExecutors(rows) {
+			return
+		}
+		m.Separator()
+		if m.Item("全部执行者").Radio(s.botFilter == "").Chosen() {
+			s.botFilter = ""
+		}
+		seen := map[string]bool{}
+		for _, r := range rows {
+			name := r.botKey()
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			if m.Item("只看 " + name).Radio(s.botFilter == name).Chosen() {
+				s.botFilter = name
+			}
+		}
 	})
 }
 
@@ -382,7 +362,8 @@ func (s *Shell) boardScope(c *ui.Context, pal *palette) {
 // chevron half the menu of who takes it — or a terminal session. Start in
 // the named workspace; only an explicit choice in the menu changes the
 // assignee of an existing draft. The menu drops under the button, its end
-// at the button's.
+// at the button's: on 看板 with a task's detail open it lies over the
+// detail's head, never over the list, whose columns it covered and cut.
 func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, "新任务", "新建")
@@ -395,7 +376,8 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 		s.newMenuOpen = !s.newMenuOpen
 	}
 	ui.PopoverBase(c, b, &s.newMenuOpen, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0).Width(240).Padding(4))
+		panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd)
+		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(208).Padding(4))
 		if listRow(c, pal, "new:index", "交给 "+s.agentName(), false, func() {
 			ui.Text(c, "交给 "+s.agentName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}) {
@@ -462,9 +444,9 @@ func splitButton(c *ui.Context, label, more string) (main, menu ui.Element) {
 
 // boardRows is every row 看板 lists: the tasks, each marked with what of it
 // waits in 待处理, and, as rows of 等你 of their own, the requests no task
-// carries. The chips, the group heads and the project overview all count
-// this one list (countRows), so no number can name a set the list does not
-// show.
+// carries. The chips and the project overview count this one list
+// (countRows), and the group heads the rows of it they list, so no number
+// can name a set the list does not show.
 func (s *Shell) boardRows() []taskRow {
 	rows := s.taskRows()
 	return append(rows, markBoardPending(rows, s.inboxEntries())...)
@@ -531,8 +513,8 @@ type rowCounts struct {
 	group     [groupDone + 1]int
 }
 
-// countRows is the one count of a list of rows: the board's chips and group
-// heads and the project overview's bar all read it. 等你 counts the pending
+// countRows is the one count of a list of rows: the board's chips and the
+// project overview's bar read it. 等你 counts the pending
 // things the rows carry, not the rows: one task can wait on two answers.
 // A failed run is in 待处理 too, but its row is 出错's and is counted there
 // once: with 等你 the two make the sidebar's badge and the 待处理 tab's
@@ -563,20 +545,14 @@ func (s *Shell) openPending(key string) {
 	s.inboxSel = key
 }
 
-// pendingAction is a row's way into what of it waits in 待处理: an action,
-// not another word for the state, which the row's mark and its group say.
-func pendingAction(c *ui.Context, pal *palette, n int) {
-	label := "去处理"
-	if n > 1 {
-		label += fmt.Sprintf(" %d", n)
-	}
-	ui.Text(c, label).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(c.Theme().Accent).SingleLine()
-}
-
-// taskList is the left column: the rows grouped by how they are going, each
-// group collapsible when no filter narrows the view. A group's head counts
-// what it lists, as the chips count the same rows — 等你 in things pending,
-// the rest in rows (countRows).
+// taskList is the left column: the rows in the order of taskGroups, most
+// urgent first. Every group gets a head (its word and how many rows it
+// lists, folding while no filter narrows the view), a group of one as much
+// as a group of five: a row with no head over it read as one more row of
+// the group above, so 出错 under 等你 made 等你's count look wrong. What of
+// a row waits in 待处理 is its own button's count (去处理 2), not the
+// head's. The rows keep to a reading width: a wide window does not spread a
+// row's six columns across it.
 func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width float32) {
 	t := c.Theme()
 	if len(rows) == 0 {
@@ -589,19 +565,26 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 		return
 	}
 	filtering := s.taskFiltersActive()
-	counts := countRows(rows)
-	// A column that says the same on every row says nothing: the executor
-	// shows only when the rows have more than one between them.
-	executors := boardExecutors(rows)
+	per := [groupDone + 1]int{}
+	for _, r := range rows {
+		per[r.group]++
+	}
+	cols := boardColumns{
+		width: min(width, boardListW),
+		// A column that says the same on every row says nothing: the
+		// executor shows only when the rows have more than one between them,
+		// the project only when they come from more than one.
+		executors: boardExecutors(rows),
+		projects:  s.boardWS == "" && boardProjects(rows),
+	}
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(4, 0, 32).Children(func() {
+		ui.Column(c).Width(cols.width).MaxWidthPercent(100).Padding(4, 0, 32).Children(func() {
 			for gi, g := range taskGroups {
-				n := counts.group[gi]
-				if n == 0 {
+				if per[gi] == 0 {
 					continue
 				}
 				folded := !filtering && s.taskFold[g.key]
-				head := ui.Row(c).Key("tg:"+g.key).Height(32).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(g.title).Transition(fade)
+				head := ui.Row(c).Key("tg:"+g.key).Height(28).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(g.title).Transition(fade)
 				if !filtering {
 					head.Cursor(ui.CursorPointer).Focusable()
 				}
@@ -609,18 +592,14 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 					head.Background(pal.hover)
 				}
 				head.Children(func() {
-					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						if filtering {
-							return
-						}
-						ic := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle)
+					ui.Text(c, g.title).FontSize(12.5).FontWeight(600).Shrink(0)
+					ui.Text(c, fmt.Sprint(per[gi])).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
+					if !filtering {
+						ic := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
 						if folded {
 							ic.Rotate(-90)
 						}
-					})
-					dot(c, markColor(c, pal, g.m))
-					ui.Text(c, g.title).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
-					ui.Text(c, fmt.Sprint(n)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
+					}
 				})
 				if head.Clicked() && !filtering {
 					if s.taskFold == nil {
@@ -633,7 +612,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 				}
 				for _, r := range rows {
 					if r.group == gi {
-						s.taskRowView(c, pal, r, width, executors)
+						s.taskRowView(c, pal, r, cols)
 					}
 				}
 			}
@@ -641,25 +620,49 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 	})
 }
 
-// The list's columns, the same on every row: the state's mark, the title
-// with its project, one action (去处理 or 查看改动), the executor, then the
-// time — the last column, right-aligned to the list's edge. A cell a row
-// has nothing for stays empty at its width, so nothing after it moves.
+// boardListW is the widest the list's rows get.
+const boardListW float32 = 880
+
+// boardRowH is the height of a row of the list.
+const boardRowH float32 = 34
+
+// The list's columns, the same on every row: the state, the title, the
+// project, the executor, one action (去处理 or 查看改动), then the time —
+// the last column, right-aligned to the list's edge. A cell a row has
+// nothing for stays empty at its width, so nothing after it moves.
 const (
-	colMark     float32 = 16
+	colStatus   float32 = 64
+	colProject  float32 = 104
+	colExecutor float32 = 112
 	colAction   float32 = 72
-	colExecutor float32 = 120
-	colTime     float32 = 56
+	colTime     float32 = 64
 )
+
+// boardColumns is what the list's rows show: their width and the columns
+// that say something on this list.
+type boardColumns struct {
+	width               float32
+	executors, projects bool
+}
+
+// boardProjects reports whether the rows come from more than one project.
+func boardProjects(rows []taskRow) bool {
+	for _, r := range rows {
+		if r.wsName != rows[0].wsName {
+			return true
+		}
+	}
+	return false
+}
 
 // taskRowView is one row on the list's columns. A click anywhere on the row
 // selects it for the preview (a request with no task opens in 待处理); the
-// task's own menu is on the row and its title, and 打开 is in the preview,
-// so the row carries no buttons of its own and the time ends at the edge.
-func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float32, executors bool) {
+// task's own menu is on the row and its title, and 打开 is in the preview.
+func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardColumns) {
 	t := c.Theme()
+	width := cols.width
 	if r.tk != nil && s.renameOnBoard && s.renamingWS == r.v.ws.ID && s.renamingID == r.id {
-		ui.Row(c).Key("rename:"+r.key).Height(40).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("rename:"+r.key).Height(boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 			s.taskRenameField(c, r.v, r.tk)
 		})
 		return
@@ -667,7 +670,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 	sel := s.taskSel == r.key
 	selectFromTitle := false
 	actionTaken := false
-	row := ui.Row(c).Key("tr:"+r.key).Height(40).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key("tr:"+r.key).Height(boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if r.loose {
 		row.Label("处理：" + r.title)
 	} else {
@@ -682,10 +685,13 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
-		// The group says the state in words; the mark says it on hover and
-		// to a screen reader.
-		ui.Row(c).Size(colMark, colMark).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			stateMarkTip(c, pal, r.mark, r.state)
+		// Every row says its state the one way, in the one column: the
+		// mark, and its group's word in the mark's color.
+		ui.Row(c).Width(colStatus).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				stateMarkTip(c, pal, r.mark, r.state)
+			})
+			ui.Text(c, taskGroups[r.group].title).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).SingleLine()
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)
@@ -709,30 +715,40 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 			if r.series != nil {
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 			}
-			if r.handoff != "" && width >= 680 {
+			if r.handoff != "" && width >= 760 {
 				ui.Text(c, r.handoff).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(r.handoff)
 			}
-			if r.wsName != "" {
-				ui.Text(c, r.wsName).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(1).MaxWidth(120).Ellipsis("…")
-			}
 		})
-		// The row's one action: what of it waits in 待处理, else, for a
-		// task with its own worktree or session layer, its diff.
+		if cols.projects && width >= 480 {
+			ui.Text(c, r.wsName).Width(colProject).Shrink(0).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(r.wsName)
+		}
+		if cols.executors && width >= 560 {
+			ui.Row(c).Width(colExecutor).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				if r.face != nil {
+					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						r.face(c, 16)
+					})
+				}
+				ui.Text(c, r.botName).Tooltip(r.botName).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
+			})
+		}
+		// The row's one action, a small button in its own column: what of
+		// it waits in 待处理, else, for a task with its own worktree or
+		// session layer, its diff. The row whose detail is open shows what
+		// waits right there, so it needs no button for it.
 		ui.Row(c).Width(colAction).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			switch {
-			case r.pending > 0 && r.loose:
-				pendingAction(c, pal, r.pending)
-			case r.pending > 0:
-				b := ui.Row(c).Height(28).Padding(0, 4).Radius(radS).Shrink(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("处理：" + r.title).Tooltip("打开待处理事项")
-				if b.Hovered() {
-					b.Background(pal.hover)
+			case r.pending > 0 && !(sel && s.previewHasPending(r)):
+				label := "去处理"
+				if r.pending > 1 {
+					label = fmt.Sprintf("去处理 %d", r.pending)
 				}
-				b.Children(func() { pendingAction(c, pal, r.pending) })
+				b := smallButton(c, btnSecondary, label).Label("处理：" + r.title).Tooltip("打开待处理事项")
 				if b.Clicked() {
 					actionTaken = true
 					s.openPending(r.firstPending)
 				}
-			case width >= 560 && r.v != nil && r.tk != nil && s.canShowChanges(r.v, r.tk):
+			case r.pending == 0 && width >= 560 && r.v != nil && r.tk != nil && s.canShowChanges(r.v, r.tk):
 				ws, id := r.v.ws.ID, r.tk.meta.ID
 				if smallButton(c, btnGhost, "查看改动").Clicked() {
 					actionTaken = true
@@ -740,26 +756,16 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, width float3
 				}
 			}
 		})
-		if width >= 560 && executors {
-			ui.Row(c).Width(colExecutor).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-				if r.face != nil {
-					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						r.face(c, 16)
-					})
-				}
-				ui.Text(c, r.botName).Tooltip(r.botName).FontSize(11.5).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
-			})
-		}
 		if width >= 400 {
-			// One rule down the column (when): today's time, else the date.
-			// A row whose source gave no time says so with a dash, so the
-			// column has no holes.
+			// How long ago it last moved, by one rule down the column
+			// (when). A row whose source gave no time says so with a
+			// dash, so the column has no holes.
 			ui.Row(c).Width(colTime).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 				at := "—"
 				if !r.updated.IsZero() {
 					at = when(r.updated)
 				}
-				ui.Text(c, at).FontSize(11).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
+				ui.Text(c, at).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).SingleLine()
 			})
 		}
 	})
@@ -795,53 +801,6 @@ func (s *Shell) selectedTaskRow(rows []taskRow) (taskRow, bool) {
 // latest progress, and a box to add to it, with quick actions to open or stop.
 func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	t := c.Theme()
-	// The head is where the row stands and its buttons; the title is a line
-	// of its own under it, whole. The new task's menu drops from the title
-	// bar over this head, never over the title. The crumb (state · project ·
-	// who · when) gets a line of its own below the buttons' row, so a narrow
-	// pane ellipsizes one quiet line instead of cutting the state's words.
-	ui.Column(c).Height(48).Shrink(0).Padding(0, 12, 0, 16).Justify(ui.Center).Gap(2).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				stateMark(c, pal, r.mark)
-			})
-			ui.Text(c, r.headWord()).FontSize(11.5).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
-			ui.Spacer(c)
-			// A task whose detail has its box stops from the box's own
-			// stop; one that takes no text keeps the way to stop it here.
-			if !r.term && r.v != nil && r.tk != nil && r.tk.session.Running() && !s.previewTakesText(r) {
-				if smallButton(c, btnGhost, "停止").Clicked() {
-					s.stop(r.v, r.tk)
-				}
-			}
-			if r.open != nil {
-				if smallButton(c, btnSecondary, "打开").Clicked() {
-					r.open()
-				}
-			}
-			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
-				s.taskSel = ""
-			}
-		})
-		var meta []string
-		if r.wsName != "" {
-			meta = append(meta, r.wsName)
-		}
-		if r.botName != "" {
-			meta = append(meta, r.botName)
-		}
-		if !r.updated.IsZero() {
-			meta = append(meta, when(r.updated))
-		}
-		if len(meta) > 0 {
-			ui.Row(c).Padding(0, 0, 0, 24).Gap(4).AlignItems(ui.Center).Children(func() {
-				if r.face != nil {
-					r.face(c, 14)
-				}
-				ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			})
-		}
-	})
 	// In the order they came: what was said, then what waits on the user
 	// now. A title taken from the first message is that message: the list's
 	// selected row names the task, and the preview says it once, in the
@@ -867,18 +826,54 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	}
 	lines = lines[min(s.previewSkip, max(len(lines)-1, 0)):]
 	titled := len(lines) > 0 && lines[0].user && strings.HasPrefix(strings.TrimSpace(lines[0].text), strings.TrimSuffix(r.title, "…"))
-	if !titled || r.tokens > 0 {
-		ui.Column(c).Shrink(0).Padding(0, 16, 12).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			if !titled {
-				ui.Text(c, r.title).FontSize(15).FontWeight(600).MaxLines(2).Ellipsis("…").Tooltip(r.title)
+	// The head: where the row stands and its buttons, the title whole under
+	// it, then where it is and who has it — the three on one left edge, the
+	// mark standing in it as the meta line's picture does. What the task
+	// cost in tokens is the task's overview's, not the head's. The new
+	// task's menu drops left of this pane, never over its title.
+	ui.Column(c).Shrink(0).Padding(8, 12, 12, 16).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
+			stateMark(c, pal, r.mark)
+			ui.Text(c, r.headWord()).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
+			ui.Spacer(c)
+			// A task whose detail has its box stops from the box's own
+			// stop; one that takes no text keeps the way to stop it here.
+			if !r.term && r.v != nil && r.tk != nil && r.tk.session.Running() && !s.previewTakesText(r) {
+				if smallButton(c, btnGhost, "停止").Clicked() {
+					s.stop(r.v, r.tk)
+				}
 			}
-			if r.tokens > 0 {
-				ui.Text(c, "累计用量 "+tokens(r.tokens)+" tokens").FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle)
+			if r.open != nil {
+				if smallButton(c, btnSecondary, "打开").Clicked() {
+					r.open()
+				}
+			}
+			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
+				s.taskSel = ""
 			}
 		})
-	} else {
-		ui.Box(c).Height(1).Shrink(0).Background(pal.hairline)
-	}
+		if !titled {
+			ui.Text(c, r.title).FontSize(15).FontWeight(600).MaxLines(2).Ellipsis("…").Tooltip(r.title)
+		}
+		var meta []string
+		if r.wsName != "" && s.boardWS == "" {
+			meta = append(meta, r.wsName)
+		}
+		if r.botName != "" {
+			meta = append(meta, r.botName)
+		}
+		if !r.updated.IsZero() {
+			meta = append(meta, when(r.updated))
+		}
+		if len(meta) > 0 {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if r.face != nil {
+					ui.Row(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() { r.face(c, 14) })
+				}
+				ui.Text(c, strings.Join(meta, " · ")).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			})
+		}
+	})
 	// The newest lines and what waits on the user stand at the foot: the
 	// preview opens there and stays there, as the conversation does, so a
 	// card's 允许 is in sight under however much came before it.
@@ -905,28 +900,9 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 				}
 			}
 			if !r.term && len(lines) == 0 && r.panel == nil && !s.previewHasPending(r) {
-				ui.Text(c, "暂无会话记录").FontSize(12.5).TextColor(pal.subtle)
+				ui.Text(c, "还没有进展").FontSize(12.5).TextColor(pal.subtle)
 			}
-			// The words render as the conversation renders them: Markdown,
-			// not its source; the user's own in their bubble.
-			for i, ln := range lines {
-				ln := ln
-				if ln.step {
-					fadeBlock(ui.Text(c, ln.text).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(ln.text))
-					continue
-				}
-				if ln.user {
-					ui.Row(c).Key(fmt.Sprintf("preview:%d", i)).Justify(ui.End).Children(func() {
-						fadeBlock(ui.Column(c).MaxWidthPercent(85).Padding(8, 12).Radius(radL).Background(pal.hover)).Children(func() {
-							markdown.View(c, ln.text, pal.md)
-						})
-					})
-					continue
-				}
-				fadeBlock(ui.Column(c).Key(fmt.Sprintf("preview:%d", i))).Children(func() {
-					markdown.View(c, ln.text, pal.md)
-				})
-			}
+			s.previewTranscript(c, pal, r, lines)
 			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
 			if task := r.panel; task != nil {
@@ -976,11 +952,50 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		}
 		placeholder := "追问，发给 " + r.botName
 		if tk.session.Running() {
-			placeholder = runningPlaceholder(v.pending(tk))
+			placeholder = followUp
 		}
 		s.composerRunning(c, pal, v, tk, in, "preview:"+r.key, placeholder, 1, false,
 			func(text string) { s.queueMessage(v, tk, text) }, nil, stop, true)
 	})
+}
+
+// previewTranscript is a row's latest lines (previewLines) as its task's
+// conversation draws them: the words in Markdown, not its source, the
+// user's own in their bubble, and a run of steps one block of the task
+// page's own rows (stepRow), so the two read alike.
+func (s *Shell) previewTranscript(c *ui.Context, pal *palette, r taskRow, lines []previewLine) {
+	var ch changes
+	if r.tk != nil {
+		ch = changesIn(r.tk.session.Entries)
+	}
+	for i := 0; i < len(lines); i++ {
+		ln := lines[i]
+		if ln.step != nil {
+			j := i
+			for j < len(lines) && lines[j].step != nil {
+				j++
+			}
+			run := lines[i:j]
+			ui.Column(c).Key(fmt.Sprintf("preview-steps:%d", i)).Gap(1).Margin(0, 0, 0, -4).Children(func() {
+				for _, st := range run {
+					s.stepRow(c, pal, r.v, r.tk, st.step, ch, false)
+				}
+			})
+			i = j - 1
+			continue
+		}
+		if ln.user {
+			ui.Row(c).Key(fmt.Sprintf("preview:%d", i)).Justify(ui.End).Children(func() {
+				fadeBlock(ui.Column(c).MaxWidthPercent(85).Padding(8, 12).Radius(radL).Background(pal.hover)).Children(func() {
+					markdown.View(c, ln.text, pal.md)
+				})
+			})
+			continue
+		}
+		fadeBlock(ui.Column(c).Key(fmt.Sprintf("preview:%d", i))).Children(func() {
+			markdown.View(c, ln.text, pal.md)
+		})
+	}
 }
 
 // headWord is the state a row's detail says over it: the group's word, and
@@ -1019,7 +1034,7 @@ func (s *Shell) previewEnding(c *ui.Context, pal *palette, r taskRow) {
 	if stoppedByUser(e) && s.previewTakesText(r) {
 		resume = func() { s.send(v, tk, "继续") }
 	}
-	s.noticeRow(c, pal, v, tk, e, resume)
+	s.noticeRow(c, pal, v, tk, e, s.lastCut(v, tk), resume)
 }
 
 // previewTakesText reports whether the row's detail has a box: a bot's card
@@ -1098,16 +1113,18 @@ func (s *Shell) taskPreviewPending(c *ui.Context, pal *palette, r taskRow) {
 	}
 }
 
-// previewLine is a line of a row's preview, and whether the user said it.
+// previewLine is a line of a row's preview: a step of the work, or words,
+// and whether the user said them.
 type previewLine struct {
-	step bool
+	step *events.Entry
 	text string
 	user bool
 }
 
-// previewLines are a row's latest progress: the last few words of a session,
-// in order, else a card's note. The request the title was made of is the
-// title already, so it is not said twice.
+// previewLines are a row's latest progress: the last few words and steps
+// of a session, in order, else a card's note. The request the title was
+// made of is the title already, so it is not said twice; a call waiting on
+// its approval is the card under them, so it is not a step here as well.
 func (s *Shell) previewLines(r taskRow) []previewLine {
 	if r.tk == nil {
 		if r.body != "" && r.body != r.title {
@@ -1115,25 +1132,23 @@ func (s *Shell) previewLines(r taskRow) []previewLine {
 		}
 		return nil
 	}
+	waiting := map[string]bool{}
+	if r.v != nil {
+		as, _ := r.v.pending(r.tk)
+		for _, a := range as {
+			if a.req.CallID != "" {
+				waiting[a.req.CallID] = true
+			}
+		}
+	}
 	var lines []previewLine
 	es := displayEntries(r.tk)
 	for i := len(es) - 1; i >= 0 && len(lines) < 6; i-- {
 		e := es[i]
 		if e.Kind == events.Tool {
-			brief := toolVerb(e.ToolName)
-			if commandTool(e.ToolName) {
-				brief, _ = stepBrief(e)
+			if !waiting[e.CallID] {
+				lines = append(lines, previewLine{step: e})
 			}
-			if brief == "" || sensitiveTerminalLine.MatchString(brief) {
-				brief = "执行工具"
-			}
-			// A step still open says how its task is going, as the head
-			// does: one waiting on the user is not 进行中.
-			word := stepStatus(e)
-			if e.Busy() && r.group != groupRun {
-				word = r.headWord()
-			}
-			lines = append(lines, previewLine{text: word + " · " + brief, step: true})
 			continue
 		}
 		if e.Kind != events.User && e.Kind != events.Assistant {

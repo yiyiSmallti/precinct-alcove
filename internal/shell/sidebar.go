@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,19 +61,39 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		if !shown {
 			label = "展开侧栏"
 		}
-		if iconButton(c, pal, icSidebar, label, shown).Clicked() {
-			s.sidebarOff = shown
-			s.sidebarOn = !shown
-		}
-		if iconButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
+		// The switch shows its state in its icon: lit, it would read as the
+		// page the rail is on, and the rail lights one page at a time.
+		// Folded away, the sidebar takes 看板's badge with it: the switch
+		// keeps a dot of the same count in the same color (waitSum), so what
+		// waits on the user is never out of sight.
+		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
+			b := railButton(c, pal, icSidebar, label, false)
+			if sum := s.waitingSummary(""); !shown && sum.n > 0 {
+				tip := fmt.Sprintf("%d 件等你处理", sum.n)
+				b.Tooltip(label + " · " + tip)
+				ui.Box(c).Size(8, 8).Radius(radS).Background(sum.tone(c, pal)).Absolute().Right(2).Top(2).Label(tip)
+			}
+			if b.Clicked() {
+				if s.page == PageSettings {
+					// Settings is a page of its own, the list put away: the
+					// way to the list is the way out of settings.
+					s.leaveSettings()
+				} else {
+					s.sidebarOff = shown
+					s.sidebarOn = !shown
+				}
+			}
+		})
+		if railButton(c, pal, icSearch, withKey("搜索", "K"), false).Clicked() {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
 		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
-			b := iconButton(c, pal, icPuzzle, "插件", s.underPlugins())
+			b := railButton(c, pal, icPuzzle, "插件", s.underPlugins())
 			if s.pluginUpdatesAvailable() {
 				b.Tooltip("插件有更新")
-				ui.Box(c).Size(8, 8).Radius(radS).Background(c.Theme().Danger).Absolute().Right(2).Top(2).Label("插件有更新")
+				// An update is news, not a failure: red is only for what failed.
+				ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Absolute().Right(2).Top(2).Label("插件有更新")
 			}
 			if b.Clicked() {
 				s.openPlugins()
@@ -84,16 +105,36 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 				ic = icChat
 			}
 			sel := (m.page != "" && s.page == m.page) || (m.here != nil && m.here())
-			if iconButton(c.Key("rail:"+m.key), pal, ic, m.title, sel).Clicked() {
+			if railButton(c.Key("rail:"+m.key), pal, ic, m.title, sel).Clicked() {
 				m.open()
 			}
 		}
 		ui.Spacer(c)
-		b := iconButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
+		b := railButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
 		if b.Clicked() {
 			s.page = PageSettings
 		}
 	})
+}
+
+// railButton is a page on the rail: an icon with its name in a tooltip,
+// and, for the page in front, the accent's wash under the accent's icon, so
+// the rail says where the window is the way the sidebar's chosen row does.
+func railButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) ui.Element {
+	t := c.Theme()
+	b := ui.Row(c).Size(30, 30).AlignItems(ui.Center).Justify(ui.Center).Radius(radL).Cursor(ui.CursorPointer).
+		Focusable().Label(label).Tooltip(label).Transition(fade)
+	col := t.TextMuted
+	switch {
+	case on:
+		b.Background(t.Accent.Alpha(0.14).Over(pal.sidebar))
+		col = pal.link
+	case b.Hovered():
+		b.Background(pal.hover)
+		col = t.Text
+	}
+	b.Children(func() { ui.Icon(c, ic).Size(16, 16).TextColor(col) })
+	return b
 }
 
 // sidebar is the left pane: Index, 看板 (with what waits on the user),
@@ -115,12 +156,9 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		ui.Box(c).Height(4)
 		// 看板 holds what waits on the user too: its count is 待处理's, in
 		// the waiting tone, and the danger one only when all it holds is
-		// runs that failed.
-		entries := s.inboxEntries()
-		n, tone := len(entries), pal.waiting
-		if failedOnly(entries) {
-			tone = t.Danger
-		}
+		// runs that failed (waitSum).
+		sum := s.waitingSummary("")
+		n, tone := sum.n, sum.tone(c, pal)
 		waiting := false
 		board := hintRow(c, pal, PageTasks, "看板", "2", s.page == PageTasks || s.page == PageWaiting, func() {
 			// The badge says there is something; the icon stays the page's.
@@ -178,16 +216,21 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		bar.Children(func() {
 			s.deviceSwitcher(c, pal)
 			ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
-			folders := ui.Row(c).Height(36).Padding(0, 12).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("工作区管理").Tooltip("查看工作区目录或添加文件夹")
+			n := len(s.workspaces)
+			folders := ui.Row(c).Height(36).Padding(0, 8).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("工作区管理").
+				Tooltip(fmt.Sprintf("这台设备上有 %d 个工作区文件夹，点开查看或添加", n))
 			if folders.Hovered() {
 				folders.Background(pal.hover)
 			}
 			folders.Children(func() {
-				ui.Icon(c, icFolder).Size(16, 16).TextColor(t.TextMuted)
+				ui.Icon(c, icFolder).Size(15, 15).TextColor(t.TextMuted)
 				if s.addedFolder != "" {
 					ui.Text(c, "已添加").FontSize(12).TextColor(pal.done).Tooltip(s.addedFolder)
 				} else {
-					ui.Text(c, fmt.Sprint(len(s.workspaces))).FontSize(12).FontWeight(500)
+					// The count says what it counts: a bare number by a
+					// folder reads as anything.
+					ui.Text(c, "文件夹").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, fmt.Sprint(n)).FontSize(12).FontWeight(600).FontFeatures("tnum")
 				}
 			})
 			if folders.Clicked() {
@@ -298,15 +341,18 @@ func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 	} else if s.scope == scopeOrg {
 		tip = "暂无可用的组织工作区"
 	}
-	ui.Row(c).Height(32).Radius(radM).AlignItems(ui.Center).Background(t.Accent.Alpha(0.10)).Children(func() {
-		b := ui.Row(c).Key("sidebar-new").Grow(1).Height(32).Padding(0, 8).Gap(8).Radius(radM).AlignItems(ui.Center).Label("侧栏新任务").Tooltip(tip)
-		color := t.Accent
+	// 新任务 is a button, not a row of the list: paper with an edge and a
+	// soft shadow, so the one row lit in the sidebar is the page in front.
+	ui.Row(c).Height(32).AlignItems(ui.Center).Children(func() {
+		b := ui.Row(c).Key("sidebar-new").Grow(1).Height(32).Padding(0, 8).Gap(8).Radius(radL).AlignItems(ui.Center).Label("侧栏新任务").Tooltip(tip).
+			Background(pal.content).Border(1, pal.edge).Transition(fade)
+		color := pal.link
 		if w == nil {
 			color = t.TextMuted
 		} else {
-			b.Cursor(ui.CursorPointer).Focusable()
+			b.Cursor(ui.CursorPointer).Focusable().Shadow(0, 1, 2, 0, pal.shadow)
 			if b.Hovered() {
-				b.Background(pal.hover)
+				b.Background(pal.hover.Over(pal.content))
 			}
 		}
 		b.Children(func() {
@@ -714,10 +760,12 @@ func (s *Shell) underPlugins() bool {
 // doing, and when she last answered; a click opens her conversation.
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	// How many things wait on the user is said once, on 看板's badge below:
-	// her line says what she is doing, not the count again. It is her own
-	// state, read from her runtime and her tasks: a bot's card or another
-	// executor's task waiting is not Index waiting.
+	// her line reads the same count (waitSum) and says that something
+	// waits, or failed, in the badge's terms, without the number again —
+	// and nothing of it where the page in front already shows it.
 	work := s.indexWork()
+	work.pending = s.waitingSummary("")
+	work.shown = s.waitingInView(work.pending)
 	rt := s.indexRuntime()
 	page := s.indexPage()
 	r := ui.Row(c).Key("index-card").Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
@@ -770,50 +818,42 @@ func (s *Shell) indexRuntime() indexRT {
 // indexState is what Index is doing, in a few words under her name: one
 // shape for every state, the state's word and then what it means for you.
 // Her runtime comes first: one not there cannot be waiting or at work. What
-// waits on the user comes next, then her work, then a failed run: a run
-// that failed while another one goes on does not make her line say she
-// waits. The count of what waits is 看板's badge, not said a second time.
+// waits on the user comes next, read from the badge's own count and color
+// (waitSum): 等你 while anything waits, 出错 only when all of it failed.
+// Where the page in front already shows it, her line says her work.
 func indexState(rt indexRT, w indexLoad) string {
 	switch {
 	case rt == indexMissing:
 		return "没装好 · 在设置里重新安装"
 	case rt == indexComing:
 		return "正在准备 · 好了就能说话"
-	case w.waiting > 0:
-		return toBoard(w.wait, w.waitAway)
+	case w.pending.n > 0 && !w.shown && w.pending.failed:
+		return failLine(w.fail)
+	case w.pending.n > 0 && !w.shown:
+		return wordWaits + toBoard
 	case w.running > 0:
 		return fmt.Sprintf("在忙 · %d 个任务", w.running)
-	case w.failed > 0:
-		return failLine(w.fail, w.failAway)
 	}
 	return "在线 · 说一句就开始"
 }
 
-// toBoard is a state of Index's line with the way to it: 看板, unless what
-// it counts is the task open in front of the user, whose card is right there.
-func toBoard(state string, away bool) string {
-	if away {
-		return state + " · 在看板里处理"
-	}
-	return state
-}
+// toBoard is the way from Index's line to what it speaks of.
+const toBoard = " · 在看板里处理"
 
 // failLine names a failure plainly, as the error card does (failureOf): a
 // key that is no good is fixed in settings; a known failure says what it
 // was; one the service said in its own words is 出错.
-func failLine(f *failure, away bool) string {
+func failLine(f *failure) string {
 	switch {
-	case f == nil:
-		return toBoard(wordFailed, away)
+	case f == nil || f.Raw == "" && f.Action != actKey && f.Action != actInstall:
+		return wordFailed + toBoard
 	case f.Action == actKey:
 		return "API 密钥无效 · 去设置"
 	case f.Action == actInstall:
 		return f.Reason + " · 去设置"
-	case f.Raw == "":
-		return toBoard(wordFailed, away)
 	}
 	reason, _, _ := strings.Cut(f.Reason, "，")
-	return toBoard(reason, away)
+	return reason + toBoard
 }
 
 // taskFailure is why a task failed: the send that did not go, else the turn
@@ -973,7 +1013,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 			strip.X = x
 			return true
 		}).Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
 				for _, ct := range list {
 					s.botRow(c, pal, ct)
 				}
@@ -986,18 +1026,17 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 // its name under it.
 const botTileW float32 = 52
 
-// indexLoad is Index's own work as statusOf reads her tasks: how many are
-// at work, how many wait on the user and the word for what they wait for
-// (等你确认 when that is all one thing, else 等你), and how many failed runs
-// wait in 待处理.
+// indexLoad is Index's own work as statusOf reads her tasks — how many are
+// at work, wait on the user, and failed runs that wait in 待处理, which her
+// face shows — and, for her line, what waits on the user everywhere and
+// whether the page in front shows it already.
 type indexLoad struct {
 	running, waiting, failed int
-	wait                     string
 	// fail is why the first failed task failed, nil when it says nothing
-	// of its own; waitAway and failAway are that a task counted is not the
-	// one open in front of the user, so the line may point to 看板.
-	fail               *failure
-	waitAway, failAway bool
+	// of its own.
+	fail    *failure
+	pending waitSum
+	shown   bool
 }
 
 // indexWork counts Index's own work: a bot's card or another executor's
@@ -1013,22 +1052,14 @@ func (s *Shell) indexWork() indexLoad {
 			if !ok {
 				continue
 			}
-			away := s.page != pageWS+v.ws.ID || v.current != tk.meta.ID
 			switch st.mark {
 			case markWait:
 				w.waiting++
-				w.waitAway = w.waitAway || away
-				if w.wait == "" {
-					w.wait = st.word
-				} else if w.wait != st.word {
-					w.wait = wordWaits
-				}
 			case markRun:
 				w.running++
 			case markFail:
 				if _, listed := s.failEntry(v, tk); listed {
 					w.failed++
-					w.failAway = w.failAway || away
 					if w.fail == nil {
 						w.fail = taskFailure(tk)
 					}
@@ -1040,7 +1071,8 @@ func (s *Shell) indexWork() indexLoad {
 }
 
 // botRow is a bot in the sidebar's row: its picture, its name under it in
-// small words, cut where it is long, and its latest news in the tooltip.
+// small words, on two lines where it is long, and its latest news in the
+// tooltip.
 // The bot whose page is in front is lit as a row of the sidebar is, the
 // tile keeping its footprint, so nothing in the row moves as the page
 // changes.
@@ -1056,7 +1088,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		tip += "\n" + line
 	}
 	sel := s.page == page
-	r := ui.Column(c).Key(page).Width(botTileW).Padding(4, 4).Gap(2).Radius(radL).AlignItems(ui.Center).
+	r := ui.Column(c).Key(page).Width(botTileW).Padding(4, 2).Gap(2).Radius(radL).AlignItems(ui.Center).
 		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Shrink(0).Transition(fade)
 	ink := t.TextMuted
 	switch {
@@ -1079,7 +1111,10 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 				})
 			}
 		})
-		name := ui.Text(c, ct.Name).FontSize(11).TextColor(ink).SingleLine().Ellipsis("…").MaxWidth(botTileW - 8)
+		// The whole name, on two lines where it is long (Claude / Code):
+		// a name cut to 「Claud…」 does not say which bot it is.
+		name := ui.Text(c, ct.Name).FontSize(11).TextColor(ink).MaxLines(2).Ellipsis("…").TextAlign(ui.Center).
+			LineHeight(1.2).Width(botTileW - 4)
 		if sel {
 			name.FontWeight(600)
 		}
@@ -1177,15 +1212,27 @@ func startOfDay(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
-// when is a short time for a list: the time today, else the date.
+// when is a short time for a list, by how long ago it was: 刚刚, 5 分钟前,
+// 3 小时前 today, 昨天, 4 天前 within the week, then the date. A bare clock
+// time on a row reads as either a time or a length; this reads as neither.
 func when(t time.Time) string {
 	t = t.Local()
 	now := time.Now()
+	d := now.Sub(t)
+	today := startOfDay(now)
 	switch {
-	case t.After(startOfDay(now)):
-		return t.Format("15:04")
+	case d < time.Minute:
+		return "刚刚"
+	case d < time.Hour:
+		return fmt.Sprintf("%d 分钟前", int(d/time.Minute))
+	case !t.Before(today):
+		return fmt.Sprintf("%d 小时前", int(d/time.Hour))
+	case !t.Before(today.AddDate(0, 0, -1)):
+		return "昨天"
+	case !t.Before(today.AddDate(0, 0, -6)):
+		return fmt.Sprintf("%d 天前", int(math.Round(today.Sub(startOfDay(t)).Hours()/24)))
 	case t.Year() == now.Year():
-		return fmt.Sprintf("%d/%d", t.Month(), t.Day())
+		return fmt.Sprintf("%d月%d日", t.Month(), t.Day())
 	}
 	return t.Format("2006-01-02")
 }
@@ -1203,6 +1250,7 @@ type sidebarState struct {
 	sideListShape [3]float32      // the list's top, height and rows the frame before
 	sidebarOff    bool            // the sidebar is folded away, the rail staying
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
+	fromSettings  string          // the page settings went over, where its way back leads
 	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away
 	wsShowAll     map[string]bool // workspaces listing all their tasks, past sideTasksShown
 	renamingWS    string          // workspace of the task being renamed inline

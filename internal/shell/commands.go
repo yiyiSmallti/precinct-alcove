@@ -139,6 +139,9 @@ func (s *Shell) firstSlip() any {
 		if len(qs) > 0 {
 			return qs[0]
 		}
+		if tk != nil && s.planPending(v, tk) {
+			return planSlip{v, tk}
+		}
 	case s.page == PageWaiting:
 		// The slip of the entry the page shows, else the first it lists.
 		return s.inboxSlip()
@@ -167,6 +170,8 @@ func (s *Shell) answerTarget() {
 		answer(x, alrt.AllowedOnce)
 	case *question:
 		submitAnswers(x)
+	case planSlip:
+		s.confirmPlan(x.v, x.tk)
 	}
 	s.slipTarget = nil
 }
@@ -262,7 +267,7 @@ func (s *Shell) commands() []command {
 		add(command{key: "new-scratch", icon: icCompose, title: "新任务", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
 	}
 	waiting := ""
-	if n := s.waitingTotal(); n > 0 {
+	if n := s.waitingSummary("").n; n > 0 {
 		waiting = fmt.Sprintf("%d 件事", n)
 	}
 	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})

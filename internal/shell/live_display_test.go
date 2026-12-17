@@ -112,7 +112,7 @@ func TestLiveDisplayManaged(t *testing.T) {
 	if !tt.HasText("显示真实进度") {
 		t.Fatal(tt.Texts())
 	}
-	if !tt.HasText("在处理你的要求") || tt.HasText("本段已运行") {
+	if !tt.HasText(wordThinking) || tt.HasText("本段已运行") {
 		t.Fatal(tt.Texts())
 	}
 	if err := tt.Click("最近 3 条 · 展开全部 5 条"); err != nil {
@@ -266,7 +266,9 @@ func TestLiveDisplayTerminalPreview(t *testing.T) {
 		t.Fatal(name)
 	}
 	r := taskRow{tk: tk, term: true}
-	if got := s.previewLines(r); len(got) != 1 || !strings.Contains(got[0].text, "运行 git status") {
+	if got := s.previewLines(r); len(got) != 1 || got[0].step == nil {
+		t.Fatal(got)
+	} else if brief, _ := stepBrief(got[0].step); !strings.Contains(brief, "运行 git status") {
 		t.Fatal(got)
 	}
 	tk.meta.Terminal.AgentSession = "known"

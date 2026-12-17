@@ -86,18 +86,17 @@ func nowLine(v *wsView, tk *taskView, m mood) string {
 		for i := len(tk.session.Entries) - 1; i >= 0; i-- {
 			e := tk.session.Entries[i]
 			switch {
+			case e.Streaming && (e.Kind == events.Reasoning || e.Kind == events.Tool):
+				// Thinking and writing the next call are one phrase.
+				return wordThinking
 			case e.Busy() && e.Agent == "":
 				return "正在" + stepDoing(e)
-			case e.Kind == events.Reasoning && e.Streaming:
-				return "正在想下一步"
 			case e.Kind == events.Assistant && e.Streaming:
 				return "正在写回复"
 			}
 		}
-		if tk.starting {
-			return "正在启动"
-		}
-		return "在处理你的要求"
+		// Starting reads as the thinking that follows it.
+		return wordThinking
 	case moodDone:
 		calls := 0
 		for _, e := range tk.session.Entries {

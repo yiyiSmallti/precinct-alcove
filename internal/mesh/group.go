@@ -13,10 +13,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
 	"log"
 	"strings"
 	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
 )
 
 // The account group (services/signal/PROTOCOL.md §8): desktops signed in to
@@ -127,9 +129,8 @@ func groupEndpoint(base, gid string) string {
 }
 
 // AccountSecretSource is where the account group's secret S comes from
-// (§8.1): an email account takes the secrets the email auth service issues
-// (emailGroupSecret), any other account the one derived from the trust
-// passphrase (passphraseSecret).
+// (§8.1). Email and federated accounts use issuer grants. Older bindings
+// may have only the shared secret derived at login.
 type AccountSecretSource interface {
 	// AccountSecrets returns the S values for the account bound now, the
 	// current one first (more than one only while the auth service rotates
@@ -159,7 +160,7 @@ func (m *Manager) passphraseSecretNow() []byte {
 
 // secretSource is where this account's S comes from.
 func (m *Manager) secretSource() AccountSecretSource {
-	if b := m.AccountBinding(); b != nil && b.Provider == auth.ProviderEmail {
+	if b := m.AccountBinding(); b != nil && (b.Provider == auth.ProviderEmail || b.Claim.Attestation != nil) {
 		return emailGroupSecret{m}
 	}
 	return passphraseSecret{m}
@@ -200,15 +201,16 @@ func (m *Manager) GroupSecretReady() bool { return m.accountSecretNow() != nil }
 // GroupReady reports whether this device can use the account group: an
 // account bound with a trust passphrase, and the outside switch on.
 func (m *Manager) GroupReady() (ready bool, why string) {
+	b := m.AccountBinding()
 	switch {
-	case m.AccountBinding() == nil:
+	case b == nil:
 		return false, "登录账号后，同一账号的电脑能在外网互相找到"
-	case m.accountSecretNow() == nil && m.AccountBinding().Provider == auth.ProviderEmail:
-		return false, "邮箱认证服务暂时没有发组秘密，同一账号的电脑暂时不能在外网互相找到；配过对的设备照常能连"
+	case m.accountSecretNow() == nil && b.Provider == auth.ProviderEmail:
+		return false, "邮箱认证服务暂未提供自动发现所需的密钥。已配对设备仍可连接。"
 	case m.accountSecretNow() == nil:
-		return false, "设一个信任口令才能在外网找到你的其他设备：在「账号绑定」里解除绑定，重新绑定时填上信任口令（每台设备填同一个）"
+		return false, "请重新登录以获取设备证明，无需信任口令。"
 	case !m.PunchEnabled():
-		return false, "打开上面的「通过 Alcove 服务从外网连接」后，同一账号的电脑能在外网互相找到"
+		return false, "已关闭「通过 Alcove 服务从外网连接」。同一局域网或自建中继仍可使用。"
 	}
 	return true, ""
 }
@@ -255,6 +257,9 @@ func (m *Manager) setGroupState(st string) {
 	m.mu.Lock()
 	changed := m.punch.group != st
 	m.punch.group = st
+	if st == "listed" && m.discovery != nil {
+		m.discovery.listNow()
+	}
 	m.mu.Unlock()
 	if changed {
 		m.notifyPeersChanged()
@@ -377,50 +382,7 @@ func (m *Manager) listGroup(ctx context.Context, gk groupKeys) ([]listedDevice, 
 // sides prove the account (requireAccountProof) and the other desktop
 // decides whether to trust this one. It is saved as trusted on success.
 func (m *Manager) ConnectGroupDevice(ctx context.Context, d GroupDevice) (*RemoteClient, error) {
-	b := m.AccountBinding()
-	if b == nil {
-		return nil, errors.New("尚未绑定身份账号")
-	}
-	pub, err := base64.StdEncoding.DecodeString(d.PublicKey)
-	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return nil, errors.New("目标设备公钥无效")
-	}
-	signal := m.SignalURL()
-	if p, ok, _ := m.Peers.Get(d.DeviceID); ok && p.PublicKey == d.PublicKey {
-		if p.Signal != signal {
-			p.Signal = signal
-			_ = m.Peers.Upsert(*p)
-		}
-		return m.Connect(ctx, d.DeviceID)
-	}
-	if m.Peers.IsRevoked(d.DeviceID) {
-		return nil, errors.New("这台设备的信任已被撤销，需要重新扫码配对")
-	}
-	rc, err := m.dialAndHandshake(ctx, d.DeviceID, nil, m.RelayAddr(), signal, "", ed25519.PublicKey(pub), true)
-	if err != nil {
-		return nil, err
-	}
-	peer := makeTrustedPeer(
-		m.PrivateKey.Public().(ed25519.PublicKey),
-		rc.DeviceID,
-		rc.DeviceName,
-		rc.sc.Peer().PublicKey,
-		rc.sc.Peer().DirectAddrs,
-		m.RelayAddr(),
-		b.Provider,
-		b.Display,
-	)
-	peer.Signal = signal
-	_ = m.Peers.ClearRevoked(rc.DeviceID)
-	if err := m.Peers.Upsert(peer); err != nil {
-		_ = rc.Close()
-		return nil, err
-	}
-	if err := m.storeOutbound(rc); err != nil {
-		return nil, err
-	}
-	m.notifyPeersChanged()
-	return rc, nil
+	return m.connectAccount(ctx, m.AccountBinding(), relay.PeerPresence{DeviceID: d.DeviceID, PublicKey: d.PublicKey}, m.SignalURL())
 }
 
 // reregisterPunch restarts a running registration (the account changed:
@@ -432,5 +394,7 @@ func (m *Manager) reregisterPunch() {
 	m.mu.Unlock()
 	if run != nil {
 		go m.restartPunch(run)
+	} else {
+		m.syncPunch()
 	}
 }

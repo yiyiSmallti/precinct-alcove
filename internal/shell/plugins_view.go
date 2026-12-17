@@ -262,7 +262,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 					}
 				}
 				ui.Text(c, strings.Join(parts, " · ")).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-				ui.Segmented(c, &s.pluginFilter, "全部", "已安装", "未安装").Label("插件筛选")
+				segmentPick(c, pal, "plugin-filter", "插件筛选", &s.pluginFilter, "全部", "已安装", "未安装")
 			})
 
 			s.pluginCheckResult(c, marketForm, "", true)
@@ -629,7 +629,10 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		}
 		s.pluginRestart(c, r, st, known)
 	}})
-	columnPage(c, pal, 720, func() {
+	// The page's one reading column, as settings and a plugin's own pages
+	// have: at a narrower one its few cards floated half-width in an empty
+	// sheet.
+	columnPage(c, pal, colW, func() {
 		// What the plugin is for comes first: its name and state, one line on
 		// what it does, the pages it brings and what it may do. Its settings
 		// wait below, or on the pages themselves.
@@ -887,7 +890,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		})
 		return
 	}
-	columnPage(c, pal, 760, func() {
+	columnPage(c, pal, colW, func() {
 		s.settingsPageView(c, pal, name, *ct, false, false)
 	})
 }
@@ -1632,7 +1635,17 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					if len(ch.entries) == 0 {
 						s.introView(c, pal, name, intro, ch)
 					}
+					// The steps of her turns stand between the messages, as
+					// on any bot's page.
+					groups := s.inboxSteps(name, ch)
+					drawSteps := func(slot int) {
+						for len(groups) > 0 && groups[0].slot <= slot {
+							s.botSteps(c, pal, &groups[0])
+							groups = groups[1:]
+						}
+					}
 					for i, e := range ch.entries {
+						drawSteps(i)
 						switch {
 						case e.out != nil:
 							s.outgoingView(c, pal, name, e.out, i)
@@ -1647,7 +1660,8 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 							})
 						}
 					}
-					if !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait {
+					drawSteps(len(ch.entries))
+					if !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait && !s.inboxStepping(name) {
 						ui.Row(c).Key("waiting").Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 							ui.Text(c, s.pluginTitle(name)+" 正在处理…").FontSize(13).TextColor(t.TextMuted)

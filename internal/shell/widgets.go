@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -32,9 +34,11 @@ const (
 var fade = ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}
 
 // sheet lays a page on paper: opaque, rounded, edged by a hairline and
-// lifted off the window's ground by a soft shadow.
+// lifted off the window's ground by a soft shadow. The edge is a card's: in
+// the dark the paper sits a small step over the ground, and a divider's
+// hairline left the sheet's edge to the shadow alone.
 func sheet(pal *palette, e ui.Element) ui.Element {
-	e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.hairline)
+	e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.edge)
 	return castShadow(e, pal, shadowRest)
 }
 
@@ -463,16 +467,58 @@ func edgeFadeH(c *ui.Context, bg ui.Color, top bool, h float32) {
 // own), and a fade is never taller than the rows past that padding the
 // edge cuts. A page that fits has none, and scrolled to its end the last
 // row stands whole above the padding.
+//
+// A card the foot cuts with little of it in sight (a setting's card under
+// one that opened) is hidden whole down to the foot, as the top hides a
+// cut message: a card shows whole or not at all, never its upper sliver.
 func fadingPage(c *ui.Context, pal *palette, body func()) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		sc := ui.Scroll(c).Grow(1)
 		var inner ui.Element
+		outer := pageCards
+		pageCards = nil
 		sc.Children(func() {
 			inner = ui.Column(c)
 			inner.Children(body)
 		})
-		edgeFadesOver(c, pal.content, sc.LayoutBounds(), inner.LayoutBounds(), pagePadTop, pagePadFoot, fadeH)
+		blocks := pageCards
+		pageCards = outer
+		view := sc.LayoutBounds()
+		if cut := footCut(view, blocks); cut > 0 {
+			// The page ends on the gap above the card, in the paper: no
+			// sliver of the card's edge, no fade over the card above it.
+			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(cut + 1).IgnoreInput(true).Background(pal.content)
+			return
+		}
+		edgeFadesOver(c, pal.content, view, inner.LayoutBounds(), pagePadTop, pagePadFoot, fadeH)
 	})
+}
+
+// pageCards are the cards of the page being drawn (pageCard), where the
+// frame before laid them out: fadingPage's foot hides one it cuts.
+var pageCards []ui.Rect
+
+// pageCard marks e as a card of the page's column, and returns it.
+func pageCard(e ui.Element) ui.Element {
+	pageCards = append(pageCards, e.LayoutBounds())
+	return e
+}
+
+// footCut is how much of a card the foot of view cuts shows above it, 0
+// when none is cut or the one cut shows more than maxCover (the fade then
+// says there is more of it).
+func footCut(view ui.Rect, blocks []ui.Rect) float32 {
+	foot := view.Y + view.H
+	cut := float32(0)
+	for _, r := range blocks {
+		if r.H <= 0 || r.Y >= foot || r.Y+r.H <= foot {
+			continue
+		}
+		if shown := foot - r.Y; shown <= maxCover {
+			cut = max(cut, shown)
+		}
+	}
+	return cut
 }
 
 // The padding a page's scrolling column keeps over its first row and under
@@ -596,4 +642,31 @@ func cardHead(c *ui.Context, pal *palette, ic *ui.SVG, title string, trailing fu
 			trailing()
 		}
 	})
+}
+
+// orphanless narrows paragraph e, its text in the theme's face at size,
+// laid in a measure w wide (its column's width the frame before), where
+// its last line would hold one Han glyph alone (with the punctuation that
+// may not start a line): the whole paragraph rewraps a glyph or two
+// shorter, so its last line carries a few glyphs. The words are not
+// touched, so what is copied and found is what was written. mygo breaks
+// lines greedily and has no balancing of its own.
+func orphanless(c *ui.Context, e ui.Element, text string, size, w float32) ui.Element {
+	if w <= 0 {
+		return e
+	}
+	r := []rune(strings.TrimRightFunc(text, unicode.IsSpace))
+	end := len(r)
+	for end > 0 && unicode.IsPunct(r[end-1]) {
+		end--
+	}
+	if end < 4 || !unicode.Is(unicode.Han, r[end-1]) || !unicode.Is(unicode.Han, r[end-2]) {
+		return e
+	}
+	_, full := c.MeasureText(w, ui.Span{Text: string(r), Size: size})
+	_, less := c.MeasureText(w, ui.Span{Text: string(r[:end-1]), Size: size})
+	if full > less {
+		e.MaxWidth(w - 2*size)
+	}
+	return e
 }

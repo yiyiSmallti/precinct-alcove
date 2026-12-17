@@ -88,6 +88,16 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 	return s, ui.NewTester(s.View, 1100, 760)
 }
 
+// offSettings leaves the settings a shell with no workspace opens on: they
+// put the sidebar away, and a test of the sidebar starts on 看板.
+func offSettings(s *Shell) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.page == PageSettings {
+		s.page = PageTasks
+	}
+}
+
 // until waits for cond, checked under the shell's lock, redrawing as it goes.
 func until(t *testing.T, tt *ui.Tester, s *Shell, cond func() bool) {
 	t.Helper()
@@ -270,9 +280,12 @@ func TestConversationFromRuntimeEvents(t *testing.T) {
 	if !tt.HasText("do it") {
 		t.Errorf("the task is not named by its first message: %v", tt.Texts())
 	}
-	// The two calls are over and the reply came after them: they fold into
-	// one line, which opens on a click; each step in it says what it did,
-	// the command in its own words.
+	// The two calls are over and the reply came after them: the turn's work
+	// folds under one line over the reply, and opened, they are one line,
+	// which opens on a click; each step in it says what it did, the command
+	// in its own words.
+	clickLine(t, tt, "共 2 步")
+	tt.Frame()
 	if tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，step 1") {
 		t.Errorf("finished steps not folded; texts: %v", tt.Texts())
 	}

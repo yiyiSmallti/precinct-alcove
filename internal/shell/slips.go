@@ -47,30 +47,31 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		}
 	}
 	why := approvalWhy(reason, call, cmd+what)
-	// Paths read from the task's folder, or ~, or by their last parts; the
-	// command as it is only once the card is opened.
+	// Paths read from the task's folder, or ~, or beside it; the command
+	// summed up without its plumbing, as it is only once the card is opened.
 	dir := ""
 	if tk != nil {
 		dir = taskDir(v, tk)
 	}
-	short := workPaths(cmd, dir)
+	short := workPaths(commandGist(cmd), dir)
+	to := writeTarget(cmd)
 	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
 			s.agentSource(c, pal, v, a.req.SessionID)
 			approvalHead(c, pal, a.req.ToolName, approvalTitle(a.req.ToolName, reason), nil)
-			// Why it asks comes first, in the words of the one asking; what
-			// it would run is under it, once.
-			if why != "" {
+			// Why it asks, said once: where it writes, when the command says
+			// that (the title already says it is outside the workspace),
+			// else the words of the one asking; what it would run is under
+			// it.
+			switch {
+			case to != "":
+				targetLine(c, pal, workPath(to, dir), to)
+			case why != "":
 				ui.Text(c, why).FontSize(13).LineHeight(1.5).TextColor(t.Text).MaxLines(3).Ellipsis("…").Tooltip(why)
 			}
 			long := false
 			switch {
 			case cmd != "":
-				// Where it writes is what the user is asked about: that path
-				// gets a line of its own, over the command.
-				if to := writeTarget(cmd); to != "" {
-					targetLine(c, pal, workPath(to, dir), to)
-				}
 				shown := short
 				if a.expanded {
 					shown = cmd
@@ -125,8 +126,8 @@ func approvalHead(c *ui.Context, pal *palette, tool, title string, end func()) {
 	})
 }
 
-// approvalButtons are an approval's answers: 允许 first and filled, with
-// ⌘↵'s keycap in it on the card the key answers, and 拒绝 quiet beside it.
+// approvalButtons are an approval's answers: 允许 first and filled, its
+// tooltip naming ⌘↵ on the card the key answers, and 拒绝 quiet beside it.
 // decided records the choice before the answer goes; more is what a place
 // adds at the end of the row. The row is keyed: its buttons stay the same
 // ones whatever the card shows above them, so a press is released on the
@@ -150,22 +151,12 @@ func (s *Shell) approvalButtons(c *ui.Context, pal *palette, a *approval, decide
 	})
 }
 
-// slipButton is a slip's main button. On the slip ⌘↵ answers it carries
-// the keycap, so the key reads as this button's and no other's.
+// slipButton is a slip's main button. A primary button holds its words
+// alone: on the slip ⌘↵ answers, the key is in its tooltip and its
+// accessible name, so it reads as this button's and no other's.
 func (s *Shell) slipButton(c *ui.Context, pal *palette, slip any, label string) ui.Element {
-	keyed := slip == s.slipTarget
-	ink := accentFill(c.Theme()).fg
-	b := pushButtonBody(c, btnPrimary, btnM, label, true, tintNone, func() {
-		ui.Text(c, label).FontSize(btnM.font).SingleLine()
-		if keyed {
-			ui.Text(c, keyHint("↵", false)).FontSize(11).Font(pal.mono).TextColor(ink.Alpha(0.8)).Padding(0, 4).
-				Radius(radS).Border(1, ink.Alpha(0.35)).SingleLine().Shrink(0)
-		}
-	}).Tooltip(s.keyTip(slip, label))
-	if keyed {
-		b.Gap(8)
-	}
-	return b
+	tip := s.keyTip(slip, label)
+	return button(c, btnPrimary, label).Tooltip(tip).Label(tip)
 }
 
 // approvalTitle is what an approval is about in one sentence: the kind of
@@ -220,36 +211,117 @@ func namesShown(tail, shown string) bool {
 	return strings.Contains(shown, tail) || strings.Contains(tail, shown) || filepath.Base(tail) == filepath.Base(shown)
 }
 
-// targetLine says where a command writes, short (workPath), wrapping rather
-// than cut; the whole path is its tooltip.
+// targetLine says where a command writes, as a person names the place
+// (workPath), in the words' own face, wrapping rather than cut; the whole
+// path is its tooltip.
 func targetLine(c *ui.Context, pal *palette, shown, full string) {
 	t := c.Theme()
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Tooltip(full).Children(func() {
-		ui.Text(c, "写到").FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, shown).FontSize(12).LineHeight(1.45).Font(pal.mono).Selectable().Grow(1).MinWidth(0)
+		ui.Text(c, "写到").FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, shown).FontSize(13).LineHeight(1.5).TextColor(t.Text).Selectable().Grow(1).MinWidth(0)
 	})
 }
 
+// commandGist is a command as an approval sums it up: its parts, joined as
+// they were by && or ;, without the plumbing that does nothing the user is
+// asked about (a sleep, a true, a wait). The whole command is one click
+// away under 完整命令.
+func commandGist(cmd string) string {
+	type part struct{ text, sep string }
+	var parts []part
+	var cur strings.Builder
+	quote := byte(0)
+	for i := 0; i < len(cmd); i++ {
+		ch := cmd[i]
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == '\n':
+			return cmd
+		case ch == ';' || strings.HasPrefix(cmd[i:], "&&"):
+			sep := ";"
+			if ch == '&' {
+				sep, i = "&&", i+1
+			}
+			parts = append(parts, part{strings.TrimSpace(cur.String()), sep})
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	parts = append(parts, part{strings.TrimSpace(cur.String()), ""})
+	var kept []part
+	for _, p := range parts {
+		switch head, _, _ := strings.Cut(p.text, " "); head {
+		case "sleep", "true", ":", "wait", "":
+			continue
+		}
+		kept = append(kept, p)
+	}
+	if len(kept) == 0 || len(kept) == len(parts) {
+		return cmd
+	}
+	var b strings.Builder
+	for i, p := range kept {
+		b.WriteString(p.text)
+		switch {
+		case i == len(kept)-1:
+		case p.sep == ";":
+			b.WriteString("; ")
+		default:
+			b.WriteString(" && ")
+		}
+	}
+	return b.String()
+}
+
 // workPath is a path as the window says it: inside the task's folder (dir)
-// from there, inside the home folder from ~, and a long one elsewhere by its
-// last two parts after …, which is enough to tell where it goes; the whole
-// path stays one click or a tooltip away wherever it is shortened.
+// from there, inside the home folder from ~, beside the task's folder from
+// .., and a long one elsewhere by its head and its last parts, …
+// between; the whole path stays one click or a tooltip away wherever it is
+// shortened.
 func workPath(p, dir string) string {
 	if !filepath.IsAbs(p) {
 		return p
 	}
 	if dir != "" {
-		if r, err := filepath.Rel(dir, p); err == nil && r != "." && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		if r, ok := pathUnder(dir, p); ok {
 			return r
 		}
 	}
 	if h := shortDir(p); h != p {
 		return h
 	}
-	if parts := strings.Split(strings.Trim(p, "/"), "/"); len(p) > longPath && len(parts) > 3 {
-		return "…/" + strings.Join(parts[len(parts)-2:], "/")
+	// Beside the task's folder: a step up from it, where the user knows it.
+	if up := filepath.Dir(dir); dir != "" && up != filepath.Dir(up) {
+		if r, ok := pathUnder(up, p); ok {
+			return filepath.Join("..", r)
+		}
+	}
+	// Elsewhere, a long path keeps where it starts and where it ends: its
+	// middle goes, never its head, which says where the place is.
+	if parts := strings.Split(strings.Trim(p, "/"), "/"); len(p) > longPath && len(parts) > 4 {
+		return "/" + parts[0] + "/…/" + strings.Join(parts[len(parts)-3:], "/")
 	}
 	return p
+}
+
+// pathUnder is p from inside base, when it is there. The Mac's /tmp and
+// /var are /private's: a folder read through its real path and a path
+// written through the alias are one place.
+func pathUnder(base, p string) (string, bool) {
+	unalias := func(q string) string {
+		if t := strings.TrimPrefix(q, "/private"); t != q && (strings.HasPrefix(t, "/tmp/") || strings.HasPrefix(t, "/var/")) {
+			return t
+		}
+		return q
+	}
+	r, err := filepath.Rel(unalias(base), unalias(p))
+	return r, err == nil && r != "." && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
 // longPath is how long a path outside the task's folder and the home folder
@@ -598,25 +670,34 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	if doing == "" {
 		doing = toolVerb(a.req.ToolName)
 	}
-	// The line says what was let through in the card's own words (why it
-	// asked); the command itself is its tooltip.
-	about := oneLine(why)
+	// The line says what was let through: where it writes, when the command
+	// names that, else why it asked; the command itself is behind its click.
+	dir := taskDir(v, tk)
+	about := ""
+	if to := writeTarget(cmd); to != "" {
+		about = "写到 " + workPath(to, dir)
+	}
 	if about == "" {
-		about = workPaths(oneLine(doing), taskDir(v, tk))
+		about = oneLine(why)
+	}
+	if about == "" {
+		about = workPaths(oneLine(doing), dir)
 	}
 	tk.decidedN++
 	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), call: a.req.CallID,
-		choice: choice, doing: doing, text: "已" + choice + " · " + clip(about, 80), n: tk.decidedN})
+		choice: choice, doing: doing, command: cmd != "", text: "已" + choice + " · " + clip(about, 80), n: tk.decidedN})
 }
 
 // decision is one answer the user gave on an approval, the turn it belongs
 // to (the message that started it), the call it answered, and its place
 // among the task's answers: two answers of one turn may read the same.
 // choice is the answer (允许, 拒绝) and doing what it answered, the command
-// whole; text is the line the conversation keeps of it.
+// whole (command says it is one); text is the line the conversation keeps
+// of it.
 type decision struct {
 	turn, call, text string
 	choice, doing    string
+	command          bool
 	n                int
 }
 

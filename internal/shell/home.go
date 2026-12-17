@@ -113,10 +113,65 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 						s.sendComposer(v, nil, text)
 					}, nil)
 					s.homeStarts(c, pal, v)
+					s.homeRecent(c, pal, v)
 				})
 				ui.Box(c).Grow(3)
 			})
 		})
+	})
+}
+
+// homeRecentN is how many of the project's tasks its home lists.
+const homeRecentN = 4
+
+// homeRecent is the project's latest tasks under the box, the last touched
+// first, each with how it stands and when: the way back into the work from
+// the page one lands on, in the room the box leaves. A project with no
+// tasks shows nothing.
+func (s *Shell) homeRecent(c *ui.Context, pal *palette, v *wsView) {
+	if !s.scope.includes(v.ws) {
+		return
+	}
+	// What the sidebar folds away (a status group put away) stays away
+	// here too.
+	var list []*taskView
+	for _, tk := range ordered(v) {
+		if s.settings.SidebarGTD && s.statusCollapsed(s.sidebarSession(v, tk).group()) {
+			continue
+		}
+		list = append(list, tk)
+	}
+	if len(list) == 0 {
+		return
+	}
+	touched := func(tk *taskView) time.Time {
+		if tk.meta.UpdatedAt.After(tk.meta.CreatedAt) {
+			return tk.meta.UpdatedAt
+		}
+		return tk.meta.CreatedAt
+	}
+	sort.SliceStable(list, func(i, j int) bool { return touched(list[i]).After(touched(list[j])) })
+	list = list[:min(len(list), homeRecentN)]
+	t := c.Theme()
+	ui.Column(c).Key("recent").Gap(4).Padding(12, 0, 0).Children(func() {
+		ui.Text(c, "最近的任务").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(0, 4)
+		for _, tk := range list {
+			row := s.sidebarSession(v, tk)
+			title := taskTitle(tk)
+			r := ui.Row(c).Key("recent:"+tk.meta.ID).Height(32).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).
+				Cursor(ui.CursorPointer).Focusable().Label("打开「" + title + "」").Transition(fade)
+			if r.Hovered() {
+				r.Background(pal.hover)
+			}
+			r.Children(func() {
+				stateMarkTip(c, pal, row.status.mark, row.status.word)
+				ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, when(touched(tk))).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
+			})
+			if r.Clicked() {
+				s.openTask(v, tk.meta.ID)
+			}
+		}
 	})
 }
 
@@ -204,36 +259,42 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 	}()
 }
 
-// waitingHere is, on the new-task page, the workspace's tasks that wait
-// on the user, as one line that opens the first: what is here to pick up
-// before starting anew.
+// waitingHere is, on the new-task page, what of the workspace waits on the
+// user, as one line that opens the most pressing: what is here to pick up
+// before starting anew. It counts as 看板's badge counts (waitSum), only
+// this workspace's part of it, in the same color rule.
 func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
-	var first *taskView
-	n := 0
-	for _, tk := range ordered(v) {
-		if v.waiting(tk) {
-			if first == nil {
-				first = tk
-			}
-			n++
-		}
-	}
-	if first == nil {
+	sum := s.waitingSummary(v.ws.ID)
+	first := sum.first.session
+	if sum.n == 0 || first == nil {
 		return
 	}
-	label := "「" + clipRunes(taskTitle(first), 24) + "」等你" + v.waitWord(first)
-	if n > 1 {
-		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
+	word := wordWaits + "处理"
+	if st, ok := s.statusOf(v, first); ok && (st.mark == markWait || st.mark == markFail) {
+		word = st.word
 	}
-	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(pal.waitFill).Border(1, pal.waitEdge)
+	label := "「" + clipRunes(taskTitle(first), 24) + "」" + word
+	if sum.n > 1 {
+		label = fmt.Sprintf("%d 件等你处理，先看「%s」", sum.n, clipRunes(taskTitle(first), 18))
+	}
+	fill, edge := pal.waitFill, pal.waitEdge
+	if sum.failed {
+		red := c.Theme().Danger
+		fill, edge = red.Alpha(0.06), red.Alpha(0.35)
+	}
+	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(fill).Border(1, edge)
 	b.Gap(8)
 	b.Children(func() {
-		stateMark(c, pal, markWait)
+		stateMark(c, pal, sum.mark())
 		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
 		ui.Icon(c, icForward).Size(12, 12).TextColor(c.Theme().TextMuted)
 	})
 	if b.Clicked() {
-		s.openTask(v, first.meta.ID)
+		if sum.first.open != nil {
+			sum.first.open()
+		} else {
+			s.openTask(v, first.meta.ID)
+		}
 	}
 }
 
@@ -454,8 +515,12 @@ func argPath(args string) string {
 
 func relTo(dir, p string) string {
 	if filepath.IsAbs(p) {
-		if r, err := filepath.Rel(dir, p); err == nil && !strings.HasPrefix(r, "..") {
-			return r
+		// macOS reaches /tmp and /var through /private; a CLI that reports
+		// real paths names the same file under the other spelling.
+		for _, d := range []string{dir, "/private" + dir, strings.TrimPrefix(dir, "/private")} {
+			if r, err := filepath.Rel(d, p); err == nil && !strings.HasPrefix(r, "..") {
+				return r
+			}
 		}
 	}
 	return p
@@ -480,6 +545,11 @@ func absIn(dir, p string) string {
 // the built-in right-hand file preview pane (openFilePreview).
 func (s *Shell) openPath(ws, path string) {
 	go func() {
+		if ws == "" {
+			// A bot's step names a file of no workspace.
+			s.openDefault(path)
+			return
+		}
 		if s.previews(ws, path) {
 			s.openPluginFile(ws, path)
 			return

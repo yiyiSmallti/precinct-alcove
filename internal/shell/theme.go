@@ -107,7 +107,7 @@ type neutrals struct {
 var (
 	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
 		"#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039", "#66707A"}
-	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#2E373E", "#3E4951", "#E3E9EC", "#A6B1B8", "#7D8991",
+	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#2E373E", "#3E4951", "#E3E9EC", "#A6B1B8", "#8C98A0",
 		"#5CC08E", "#F0A242", "#F27C63", "#1B2227", "#D5DEE2", "#98A2AA"}
 )
 
@@ -363,18 +363,17 @@ func lookFor(ap app.Appearance, dark bool) *look {
 		t.Scrollbar, t.ScrollbarWidth = white.Alpha(0.2), 5
 		p.bevelHi, p.bevelLo = white.Alpha(0.32), white.Alpha(0.04)
 	}
-	// A state's colour is the state's, not the user's: a task at work
-	// spins in 石青 and a device online is lit in it whatever accent the
-	// user picked, so a purple accent never reads as a status.
-	stone := derive(defaultInstitution)
-	p.running = stone.light
-	if dark {
-		p.running = stone.dark
-	}
+	// What is at work is lit in the institution's color: a task's spinner,
+	// a device online, the accent the user picked, so a custom color is the
+	// window's color everywhere and not only on its buttons. Ink has no hue
+	// to light anything with: an ink accent's work, links and ring take 石青.
 	ring := acc
 	if d.ink {
-		// Ink links would be lost among the words, and an ink ring in the
-		// dark: they take 石青.
+		stone := derive(defaultInstitution)
+		p.running = stone.light
+		if dark {
+			p.running = stone.dark
+		}
 		p.link, ring = p.running, p.running
 	}
 	t.Selection, t.Focus = ring.Alpha(0.22), ring.Alpha(0.5)
@@ -462,6 +461,7 @@ var (
 	icBolt     = icon(`<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>`)
 	icShield   = icon(`<path d="M12 3 5 6v6c0 4.2 2.9 7.6 7 9 4.1-1.4 7-4.8 7-9V6z"/>`)
 	icModel    = icon(`<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/>`)
+	icCode     = icon(`<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>`)
 	icCopy     = icon(`<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 6.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h.5"/>`)
 
 	// The kinds of a task's steps, on the thread of its work.

@@ -140,9 +140,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 // termViewSwitch draws the segmented 「客户端 / 终端」 switch in a rich
 // terminal session's title bar (both local and resident-host sessions).
 func termViewSwitch(c *ui.Context, pal *palette, inTerminal bool, onSwitch func(toTerminal bool)) {
-	t := c.Theme()
-	ui.Row(c).Key("view-switch").Height(btnM.h).Padding(2).Gap(2).AlignItems(ui.Center).
-		Radius(radM).Background(pal.hover).Border(1, pal.hairline).Children(func() {
+	segmentTrack(c, pal, "view-switch", func() {
 		for _, opt := range []struct {
 			term                  bool
 			key, text, label, tip string
@@ -152,22 +150,10 @@ func termViewSwitch(c *ui.Context, pal *palette, inTerminal bool, onSwitch func(
 			{true, viewTerminal, "终端", "切到终端视图", "切到终端视图，程序不重开", icTerminal},
 		} {
 			active := inTerminal == opt.term
-			seg := ui.Row(c).Key("view:"+opt.key).Height(btnS.h).Padding(0, 8).Gap(4).
-				AlignItems(ui.Center).Radius(radS).Cursor(ui.CursorPointer).Focusable().
-				Label(opt.label).Tooltip(opt.tip).Transition(fade)
-			switch {
-			case active:
-				seg.Background(t.Surface).Border(1, pal.hairline)
-			case seg.Hovered():
-				seg.Background(pal.hover)
-			}
-			ink := t.TextMuted
-			if active {
-				ink = t.Text
-			}
+			seg := segmentCell(c, pal, "view:"+opt.key, opt.label, active).Tooltip(opt.tip)
 			seg.Children(func() {
-				ui.Icon(c, opt.ic).Size(14, 14).TextColor(ink)
-				ui.Text(c, opt.text).FontSize(12).FontWeight(550).TextColor(ink).SingleLine()
+				segmentIcon(c, opt.ic, active)
+				segmentText(c, opt.text, active)
 			})
 			if seg.Clicked() && !active && onSwitch != nil {
 				onSwitch(opt.term)

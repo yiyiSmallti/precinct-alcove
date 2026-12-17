@@ -51,6 +51,9 @@ func (s *Shell) View(c *ui.Context) {
 // window is the sidebar and the chosen page side by side, apart by the
 // gutters that show the window's ground.
 func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
+	if s.page != PageSettings {
+		s.fromSettings = s.page
+	}
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })
 		if s.sidebarShown(c) {

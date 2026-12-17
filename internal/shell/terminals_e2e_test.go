@@ -305,11 +305,22 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	// The steps fold into one line: open it, then the edit.
 	var diffShot string
 	if err == nil {
-		err = tt.Click("运行了 echo hi from claude，改了 README.md")
+		// The finished turn folds under one 「共 N 步 · 时长」 row.
+		err = fmt.Errorf("no 共 N 步 row: %v", tt.Texts())
+		for _, l := range tt.Texts() {
+			if strings.HasPrefix(l, "共 ") && strings.Contains(l, " 步") {
+				err = tt.Click(l)
+				break
+			}
+		}
 		tt.Frame()
+		if err == nil {
+			err = tt.Click("运行了 echo hi from claude，改了 README.md")
+			tt.Frame()
+		}
 		if err == nil && !tt.HasText("hello from claude") {
 			for _, l := range tt.Texts() {
-				if strings.Contains(l, "README.md") && !strings.Contains(l, "运行了") && tt.Click(l) == nil {
+				if strings.Contains(l, "README.md") && !strings.HasPrefix(l, "共 ") && tt.Click(l) == nil {
 					tt.Frame()
 					if tt.HasText("hello from claude") {
 						break
@@ -333,7 +344,7 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 		err = fmt.Errorf("task panel lacks the terminal row: %v", tt.Texts())
 	}
 	r.step("9", "任务面板：这一行在执行者列标「Claude Code」，状态「空闲」", err, panel)
-	must(tt.Click("按状态筛选"))
+	must(tt.Click("筛选看板"))
 	tt.Frame()
 	must(tt.Click("终端会话 1"))
 	filtered := shot("task-panel-filter")

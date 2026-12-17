@@ -242,11 +242,11 @@ func (s *Shell) openUI(c *ui.Context, pal *palette, cb *markdown.CodeBlockView, 
 				if cb.Open {
 					ui.Text(c, "生成中").FontSize(12).TextColor(pal.subtle)
 				}
-				label := "查看源码"
+				label, ic := "查看源码", icCode
 				if b.source {
-					label = "查看界面"
+					label, ic = "查看界面", icImage
 				}
-				if smallButton(c, btnGhost, label).Clicked() {
+				if iconButton(c, pal, ic, label, false).Clicked() {
 					b.source = !b.source
 				}
 			}

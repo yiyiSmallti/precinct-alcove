@@ -194,7 +194,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 						field("凭证名称", "例如 订单查询", &f.entry.Name, false)
 					}
 					field("HTTPS 接口地址", "可选，仅保存时留空", &f.entry.URL, false)
-					ui.Segmented(c, &f.kind, "Bearer 令牌", "账号密码", "X-API-Key", "密码").Label("凭证类型")
+					segmentPick(c, pal, "vault-kind", "凭证类型", &f.kind, "Bearer 令牌", "账号密码", "X-API-Key", "密码")
 					f.fields(vaultKinds[f.kind], field)
 					ui.Row(c).Gap(8).Wrap().Justify(ui.End).Children(func() {
 						if button(c, btnSecondary, "取消").Clicked() {

@@ -30,6 +30,7 @@ func TestCloisterMembership(t *testing.T) {
 
 func TestCloisterNativeBoard(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	dir := filepath.Join(s.App.Layout.Root, "cloister")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)

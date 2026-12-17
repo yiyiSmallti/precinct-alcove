@@ -87,8 +87,34 @@ func (s *Shell) introPage(c *ui.Context, pal *palette, plugin string, ct sidecar
 						}
 					})
 				}
+				s.orgFoldersNote(c, pal, plugin, ct.ID)
 			})
 		})
+	})
+}
+
+// orgFoldersNote is, on the organization's empty projects page, what the
+// organization's folders in the sidebar are: the page says 还没有项目 while
+// the sidebar lists 「季度报表」 under 组织项目, and the two are different
+// things — a folder the organization shares, where tasks run as anywhere,
+// and a project of Issues dealt to the members' bots.
+func (s *Shell) orgFoldersNote(c *ui.Context, pal *palette, plugin, id string) {
+	if plugin != cloisterPluginName || id != cloisterProjectsID {
+		return
+	}
+	var names []string
+	for _, w := range s.workspaces {
+		if w.OwnerName() == plugin && s.scope.includes(w) {
+			names = append(names, "「"+s.wsName(w)+"」")
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Padding(12, 12).Radius(radL).Background(pal.subtle.Alpha(0.06)).Children(func() {
+		ui.Icon(c, icCloud).Size(14, 14).TextColor(pal.subtle).Shrink(0).Margin(2, 0, 0)
+		ui.Text(c, "侧栏「组织项目」下的"+strings.Join(names, "、")+"是组织共享的文件夹，任务照常在那里开；这里新建的项目用来把 Issue 派给成员的 bot、评审交付。").
+			FontSize(12.5).LineHeight(1.5).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
 	})
 }
 
@@ -453,9 +479,21 @@ func (s *Shell) lanesView(c *ui.Context, pal *palette, plugin, id string, f *set
 				return
 			}
 		}
-		// Each lane is as tall as its cards: an empty lane is not a gray
-		// column the height of the fullest one.
-		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Start).Children(func() {
+		// The organization's board stands its columns the height of the
+		// page, every column's ground ending on the same line, so the board
+		// reads as a grid and not as stacks of cards of different heights.
+		// A page that scrolls is as tall as its fullest column; another
+		// board's lanes are as tall as their cards.
+		row := ui.Row(c).Key("lanes").Gap(8)
+		n := float32(len(sec.Lanes))
+		b := row.LayoutBounds()
+		if plugin == cloisterPluginName && id == cloisterProjectsID && b.W >= n*168+(n-1)*8 {
+			_, winH := c.Size()
+			row.AlignItems(ui.Stretch).MinHeight(max(0, winH-gutter-pagePadFoot-4-b.Y))
+		} else {
+			row.Wrap().AlignItems(ui.Start)
+		}
+		row.Children(func() {
 			for li, ln := range sec.Lanes {
 				s.laneView(c, pal, plugin, id, f, ln, li, false)
 			}
@@ -543,10 +581,13 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 			card.Grow(1).Basis(240).MinWidth(0)
 		}
 	}
-	// A card the user has to act on keeps its tone on its edge; its tag and
-	// its reason say the rest. Its ground stays paper, as every card on the
-	// page is, so one card in trouble does not outweigh the lane.
-	if markedTone(it.Tone) {
+	// A card says how it stands once: by its tag when it has one, else by
+	// its tone on its edge and in its reason. A tag, a colored edge and a
+	// colored reason on one card are one state said three times. Its ground
+	// stays paper, as every card on the page is, so one card in trouble does
+	// not outweigh the lane.
+	tagged := len(it.Chips) > 0
+	if markedTone(it.Tone) && !tagged {
 		card.Border(1, laneCol.Alpha(0.4))
 	}
 	if it.ID != "" {
@@ -556,8 +597,8 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 		}
 	}
 	card.Children(func() {
-		if len(it.Chips) > 0 {
-			ui.Row(c).Gap(4).Wrap().Children(func() { chips(c, pal, it.Chips) })
+		if tagged {
+			ui.Row(c).Gap(4).Wrap().Children(func() { chips(c, pal, it.Chips[:1]) })
 		}
 		ui.Text(c, it.Title).FontSize(13).FontWeight(500).LineHeight(1.4).MaxLines(3).Ellipsis("…")
 		if it.Note != "" {
@@ -565,7 +606,11 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 			if tone == "" {
 				tone = "waiting"
 			}
-			ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.4).TextColor(toneColor(c, pal, tone).Mix(t.Text, 0.2)).MaxLines(2).Ellipsis("…")
+			ink := toneColor(c, pal, tone).Mix(t.Text, 0.2)
+			if tagged {
+				ink = t.TextMuted
+			}
+			ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.4).TextColor(ink).MaxLines(2).Ellipsis("…")
 		}
 		caption := it.Caption
 		if strings.Contains(caption, "/") {
@@ -583,13 +628,29 @@ func (s *Shell) laneItemView(c *ui.Context, pal *palette, plugin, id string, f *
 			}
 			ui.Spacer(c)
 			if caption != "" {
-				ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				deliverable(c, pal, caption, plugin == cloisterPluginName && id == cloisterProjectsID)
 			}
 		})
 	})
 	if it.ID != "" && card.Clicked() && !f.busy {
 		s.submit(plugin, id, f, it.ID)
 	}
+}
+
+// deliverable is a card's foot word. On the organization's board it is what
+// the Issue hands in (文件, 答复, 代码), said as that — 交付文件 with a file's
+// mark — so it does not read as a count, a state or a link.
+func deliverable(c *ui.Context, pal *palette, caption string, board bool) {
+	marks := map[string]*ui.SVG{"文件": icFileText, "答复": icChat, "代码": icFileCode}
+	ic, known := marks[caption]
+	if !board || !known {
+		ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		return
+	}
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Tooltip("这条 Issue 交付的是" + caption).Children(func() {
+		ui.Icon(c, ic).Size(12, 12).TextColor(pal.subtle)
+		ui.Text(c, "交付"+caption).FontSize(11).TextColor(pal.subtle).SingleLine()
+	})
 }
 
 // entriesView is a list (people, files) or a timeline: entries on a rail,

@@ -494,7 +494,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	m.ConfigurePunch(curSettings.Remote.Punch, curSettings.Remote.SignalURL)
+	m.ConfigureNetwork(curSettings.Remote.Punch, curSettings.Remote.AccountLocalOnly, curSettings.Remote.SignalURL)
 	m.Handler = a
 	m.PluginMessages = a.pluginMessage
 	a.Mesh = m
@@ -2173,7 +2173,7 @@ func (a *App) SaveSettings(s Settings) error {
 	}
 	if err == nil && a.Mesh != nil {
 		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
-		a.Mesh.ConfigurePunch(s.Remote.Punch, s.Remote.SignalURL)
+		a.Mesh.ConfigureNetwork(s.Remote.Punch, s.Remote.AccountLocalOnly, s.Remote.SignalURL)
 	}
 	return err
 }

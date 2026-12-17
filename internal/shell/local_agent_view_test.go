@@ -11,6 +11,7 @@ import (
 
 func TestLocalAgentDirectoryLaunch(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	t.Cleanup(func() {
 		s.HangUpTerminals()
@@ -83,6 +84,7 @@ func TestLocalAgentDirectoryLaunch(t *testing.T) {
 
 func TestLocalAgentPickFolderLaunch(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	t.Cleanup(func() {
 		s.HangUpTerminals()

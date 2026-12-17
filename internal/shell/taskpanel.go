@@ -193,8 +193,8 @@ type panelBuiltinRow struct {
 	readOnly       bool
 }
 
-// tasksView is the task page (structure v2, multi-bot): the head's filters
-// — by state, by the bot that does it, by title — and a new task; the list
+// tasksView is the task page (structure v2, multi-bot): the head's view
+// switch, its one filter, the search and a new task; the list
 // grouped by how each task is going, each row naming the bot; and, beside
 // it, the latest progress of the row chosen, with a box to add to it.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
@@ -207,51 +207,15 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		previewW = min(400, listW*0.54)
 		listW -= previewW
 	}
-	// The filters stand in the title bar when it has the room, between the
-	// view switch and the search; else they get a row of their own under it.
-	// The executors' filter shows once the rows have more than one.
-	executors := s.botFilter != "" || boardExecutors(rows)
-	need := float32(760)
-	if executors {
-		need += 100
-	}
-	inline := hasRows && s.sheetW(c) >= need
-	filters := func() {
-		s.taskStateFilters(c, pal, rows)
-		if executors {
-			s.botFilterMenu(c, pal)
-		}
-		s.boardScope(c, pal)
-	}
 	var submitted bool
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: "看板", actions: func() {
-		s.boardTabs(c, pal)
-		if inline {
-			filters()
-		}
-		if hasRows {
-			field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-				Label("搜索编号或标题").Placeholder("搜索任务、项目或执行者…").Tooltip(withKey("搜索编号、标题、项目或执行者", "F"))
-			if c.Shortcut(ui.Cmd, ui.KeyF) {
-				field.Focus()
-			}
-			submitted = field.Submitted()
-		}
-		if v := s.view(s.curWS); v != nil {
-			s.newEntryButton(c, pal, v)
-		} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
-			s.createWorkspace()
-		}
+		submitted = s.boardHeader(c, pal, rows, hasRows)
 	}})
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, "还没有任务", "从右上角开始，或点项目旁的加号。", nil)
 		})
 		return
-	}
-	if !inline {
-		ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(filters)
 	}
 	if submitted && strings.TrimSpace(s.boardSearch) != "" && len(visible) == 1 {
 		if r := visible[0]; r.open != nil {
@@ -264,7 +228,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
 		if preview {
 			ui.Column(c).Key("task-preview").Width(previewW).Shrink(0).MinHeight(0).Background(pal.content).
-				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })
+				BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() { s.taskPreview(c, pal, r) })
 		}
 	})
 }
@@ -288,7 +252,7 @@ func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
 	segmentTrack(c, pal, "board-tabs", func() {
 		// The same count as the sidebar's badge on 看板: one number for one thing.
 		text := "待处理"
-		if n := s.waitingTotal(); n > 0 {
+		if n := s.waitingSummary("").n; n > 0 {
 			text = fmt.Sprintf("待处理 %d", n)
 		}
 		if segment(c, pal, "board:waiting", "看板 · 待处理", text, s.page == PageWaiting) {
@@ -653,7 +617,7 @@ func panelTaskMark(state string) mark {
 // taskPanelUI is the task panel's state kept on Shell.
 type taskPanelUI struct {
 	panelDetails  map[string]bool    // expandable task details open in the task panel
-	panelFilter   string             // the head's state filter: "" all, run, wait, stuck
+	panelFilter   string             // the filter's state: "" all, a key of taskGroups, or terminal
 	botFilter     string             // narrow to one bot, by name; "" all
 	boardWS       string             // narrow the board to one project, by workspace ID; "" all
 	boardSearch   string             // words in a task's title, ID, workspace or assignee
