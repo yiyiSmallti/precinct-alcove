@@ -246,8 +246,15 @@ func (s *Shell) openTaskSessionLocked(sessionID string) {
 }
 
 func (s *Shell) soundPlayer() func(sound, customPath string, volume int) error {
+	return s.soundPlayerFor(false)
+}
+
+func (s *Shell) soundPlayerFor(preview bool) func(sound, customPath string, volume int) error {
 	if s.notifications.playSoundFn != nil {
 		return s.notifications.playSoundFn
+	}
+	if preview {
+		return playNotificationSoundPreview
 	}
 	return playNotificationSound
 }
@@ -472,7 +479,7 @@ func (s *Shell) previewNotificationSound(sound, customPath string, volume int) {
 	if !app.UsesCustomNotificationSound(sound) {
 		return
 	}
-	play := s.soundPlayer()
+	play := s.soundPlayerFor(true)
 	go func() {
 		if err := play(sound, customPath, volume); err != nil {
 			s.post(func() {

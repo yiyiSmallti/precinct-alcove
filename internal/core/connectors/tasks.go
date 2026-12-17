@@ -74,7 +74,18 @@ func (l *link) report(id, what, text string, done bool) {
 	text, _ = l.guard(text)
 	l.mu.Lock()
 	t := l.st.Tasks[id]
-	if t == nil || t.Done || t.Told == what && !done || l.ctx.Err() != nil {
+	if t == nil || t.Done || l.ctx.Err() != nil {
+		l.mu.Unlock()
+		return
+	}
+	// An empty what with nothing to say forgets what was last told, so a
+	// question answered and asked again in the same words is news again.
+	if what == "" && text == "" && !done {
+		if t.Told == "" {
+			l.mu.Unlock()
+			return
+		}
+	} else if t.Told == what && !done {
 		l.mu.Unlock()
 		return
 	}
