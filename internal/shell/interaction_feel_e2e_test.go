@@ -74,7 +74,7 @@ func feelRespond(out string) func([]byte) (*fakemodel.ToolCall, string) {
 			}
 			return nil, long(3)
 		case strings.Contains(last, feelLong):
-			return nil, long(40)
+			return nil, long(120)
 		case strings.Contains(last, feelHold):
 			return bash("sleep 300", "跑一个很久的命令")
 		case strings.Contains(last, feelAsk):
@@ -306,12 +306,12 @@ func TestInteractionFeelEndToEnd(t *testing.T) {
 	model.Pace = 60 * time.Millisecond
 	long := newTask(feelLong)
 	wait("长回复开始并超出一屏", func() bool { return long.scroll.MaxY > 300 })
-	tt.Wheel(760, 400, 0, 200)
+	tt.Wheel(760, 400, 0, -200)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	y0, m0 := long.scroll.Y, long.scroll.MaxY
 	wait("又来了一段", func() bool { return long.scroll.MaxY > m0+150 || !long.session.Running() })
-	check("scroll 往上看时不被拉回底部", abs32(long.scroll.Y-y0) < 2 && y0 < m0-1, fmt.Sprintf("停在 %.0f，之后 %.0f；底部 %.0f → %.0f", y0, long.scroll.Y, m0, long.scroll.MaxY))
+	check("scroll 往上看时不被拉回底部", abs32(long.scroll.Y-y0) < 2 && y0 < m0-1 && long.scroll.MaxY > m0+1, fmt.Sprintf("停在 %.0f，之后 %.0f；底部 %.0f → %.0f", y0, long.scroll.Y, m0, long.scroll.MaxY))
 	click("消息")
 	tt.Compose("zhong", 5)
 	wait("组字中回复写完", idle(long))
@@ -320,7 +320,7 @@ func TestInteractionFeelEndToEnd(t *testing.T) {
 	tt.Frame()
 	check("ime 组字时一轮结束，字还在", strings.Contains(long.input, "中"), "输入框是「"+long.input+"」")
 	model.Pace = 0
-	tt.Wheel(760, 400, 0, 900)
+	tt.Wheel(760, 400, 0, -900)
 	settle()
 	up, upMax := long.scroll.Y, long.scroll.MaxY
 	click("消息")
@@ -330,7 +330,7 @@ func TestInteractionFeelEndToEnd(t *testing.T) {
 	settle()
 	shot("sent-from-above")
 	check("scroll 往上看时发消息，会看到它", up < upMax-1 && long.scroll.Y >= long.scroll.MaxY-1, fmt.Sprintf("发送前 %.0f/%.0f，发送后 %.0f/%.0f", up, upMax, long.scroll.Y, long.scroll.MaxY))
-	tt.Wheel(760, 400, 0, 300)
+	tt.Wheel(760, 400, 0, -300)
 	settle()
 	left := long.scroll.Y
 	s.mu.Lock()
@@ -360,15 +360,18 @@ func TestInteractionFeelEndToEnd(t *testing.T) {
 	if fold == "" {
 		check("scroll 有可展开的步骤", false, fmt.Sprint(tt.Texts()))
 	} else {
+		// The latest turn's work is open: the first click folds it, the
+		// second opens it again, and the line stays under the pointer.
 		was, _ := tt.Find(fold)
-		tt.ClickAt(was.X+was.W/2, was.Y+was.H/2)
-		settle()
-		now, seen := tt.Find(fold)
-		shot("fold-open")
-		check("scroll 展开步骤后那一行不动", seen && abs32(now.Y-was.Y) < 2, fmt.Sprintf("y 从 %.0f 到 %.0f，看得见=%v", was.Y, now.Y, seen))
-		if seen {
-			tt.ClickAt(now.X+now.W/2, now.Y+now.H/2)
+		for _, act := range []string{"折叠", "展开"} {
+			tt.ClickAt(was.X+was.W/2, was.Y+was.H/2)
 			settle()
+			now, seen := tt.Find(fold)
+			shot("fold-" + act)
+			check("scroll "+act+"步骤后那一行不动", seen && abs32(now.Y-was.Y) < 2, fmt.Sprintf("y 从 %.0f 到 %.0f，看得见=%v", was.Y, now.Y, seen))
+			if seen {
+				was = now
+			}
 		}
 	}
 

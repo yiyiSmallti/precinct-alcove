@@ -279,8 +279,9 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 					return w
 				})).
 				Label("消息").Disabled(sp.disabled)
-			if refocus {
+			if refocus || focusInput == sp.input {
 				area.Focus()
+				focusInput = nil
 			}
 			if !sp.disabled && sp.files.paste != nil {
 				services := c.Services()
@@ -288,6 +289,10 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			}
 			area.OnTextKey(func(k ui.TextKey) bool {
 				if slashKey(sp.input, k) {
+					return true
+				}
+				if k.Key == ui.KeyEscape && k.Mods == 0 && k.Text() == "" && sp.stop != nil && !sp.stopQuiet {
+					sp.stop()
 					return true
 				}
 				if k.Key != ui.KeyEnter {
@@ -315,11 +320,14 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		// right. One gap inside a group, the same on both sides, and the
 		// room left over between them; the send keeps that gap from the ring
 		// too, so the end of the row is spaced like the rest of it.
+		//
+		// Pressing a control of the foot leaves the keyboard in the box: the
+		// menu it opens gives it back there as it closes.
 		gap := t.Space(1)
 		if stack {
-			dim(ui.Row(c).Height(composerFootH).Gap(gap).AlignItems(ui.Center)).Children(func() { sp.lead(fit) })
+			dim(ui.Row(c).KeepFocus().Height(composerFootH).Gap(gap).AlignItems(ui.Center)).Children(func() { sp.lead(fit) })
 		}
-		dim(ui.Row(c).Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
+		dim(ui.Row(c).KeepFocus().Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
 			if sp.lead != nil && !stack {
 				ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() { sp.lead(fit) })
 			}
@@ -378,7 +386,7 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 // black disc on paper or a white one in the dark.
 func stopButton(c *ui.Context, pal *palette, tip string) bool {
 	if tip == "" {
-		tip = "停止这一轮"
+		tip = "停止这一轮（Esc）"
 	}
 	t := c.Theme()
 	bg, ink := pal.btnPress, t.Text

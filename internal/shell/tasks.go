@@ -832,8 +832,11 @@ func (s *Shell) openTask(v *wsView, id string) {
 	v.current = id
 	s.focus(v.ws.ID)
 	s.sideChanged(v, was)
-	if tk := v.tasks[id]; tk != nil && tk.meta.Unread {
-		s.setTaskUnread(v, tk, false)
+	if tk := v.tasks[id]; tk != nil {
+		focusInput = &tk.input
+		if tk.meta.Unread {
+			s.setTaskUnread(v, tk, false)
+		}
 	}
 	if s.isRemote() {
 		s.fetchRemoteTranscript(v.ws.ID, id)
@@ -1085,6 +1088,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		v.draftPermission = ""
 		v.work = workOptions{}
 		v.current = t.meta.ID
+		focusInput = &t.input
 		// Every new task gets its own worktree where the folder can grow
 		// one; follow-ups on the task keep running in it.
 		t.wantWorktree = s.newTaskWorktree(v)

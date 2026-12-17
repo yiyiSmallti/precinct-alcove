@@ -404,7 +404,7 @@ func sideChangeStats(v *wsView, tk *taskView) (files, added, removed int) {
 	if tk.isTerminal() && tk.term != nil {
 		return len(tk.term.changes), 0, 0
 	}
-	ch := changesIn(tk.session.Entries)
+	ch := tk.changes()
 	return len(ch.files), ch.added, ch.removed
 }
 
