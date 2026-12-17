@@ -465,11 +465,11 @@ func (a *App) PutBot(d bots.Def, soul string) (bots.Bot, error) {
 
 // RemoveBot deletes a contact; withMemory deletes its memory too.
 func (a *App) RemoveBot(id string, withMemory bool) error {
-	lock := a.botLifecycle(id)
-	if !lock.TryLock() {
-		return errors.New("助手正在处理消息或变更，请稍后再删除")
+	unlock, err := a.lockBotForRemoval(id)
+	if err != nil {
+		return err
 	}
-	defer lock.Unlock()
+	defer unlock()
 	b, err := a.Bots.Get(id)
 	if err != nil {
 		return err

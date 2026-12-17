@@ -128,3 +128,39 @@ func TestRetireBotWorkUndo(t *testing.T) {
 		t.Error("unreadable record ignored:", err)
 	}
 }
+
+func TestRemoveBotWaitsForInFlightDelivery(t *testing.T) {
+	a, err := New(Config{DataDir: t.TempDir(), Secrets: &memSecrets{m: map[string][]byte{}}, MeshListenAddr: "-"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := a.PutBot(bots.Def{ID: "helper", Name: "助手", Source: bots.SourceSelf}, ""); err != nil {
+		t.Fatal(err)
+	}
+	release := a.useBot("helper")
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		close(started)
+		done <- a.RemoveBot("helper", false)
+	}()
+	<-started
+	select {
+	case err := <-done:
+		t.Fatalf("RemoveBot returned while delivery held the bot: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RemoveBot did not finish after delivery ended")
+	}
+	if _, err := a.Bots.Get("helper"); err == nil {
+		t.Fatal("bot not removed")
+	}
+}

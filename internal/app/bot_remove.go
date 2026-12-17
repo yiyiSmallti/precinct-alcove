@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -29,6 +30,27 @@ func (a *App) useBot(id string) func() {
 	lock := a.botLifecycle(id)
 	lock.RLock()
 	return lock.RUnlock
+}
+
+// botRemovalWait bounds how long deletion waits for a read-to-delivery
+// interval already under way. A caller that is itself inside one of those
+// intervals cannot make progress, so it gets the busy error once the wait
+// runs out instead of deadlocking.
+const botRemovalWait = time.Second
+
+func (a *App) lockBotForRemoval(id string) (func(), error) {
+	lock := a.botLifecycle(id)
+	if lock.TryLock() {
+		return lock.Unlock, nil
+	}
+	deadline := time.Now().Add(botRemovalWait)
+	for time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+		if lock.TryLock() {
+			return lock.Unlock, nil
+		}
+	}
+	return nil, errors.New("助手正在处理消息或变更，请稍后再删除")
 }
 
 func (a *App) forQueuedMessages(id string, deliver func(bots.Message)) {
