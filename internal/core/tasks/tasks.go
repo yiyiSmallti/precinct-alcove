@@ -78,6 +78,11 @@ type Task struct {
 	Unread     bool      `json:"unread,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+
+	// Rebuilt is set on a task rewound or forked on an executor that could
+	// not fork its agent's session: a new session, whose first message
+	// carries the conversation before it (SaveSeed).
+	Rebuilt bool `json:"rebuilt,omitempty"`
 }
 
 // ModelPick is a model of one of the user's credentials, and how hard it
@@ -419,6 +424,7 @@ func (s *Store) Remove(ws, id string) error {
 		if s.Dir != "" {
 			os.Remove(s.transcript(ws, id))
 			os.Remove(s.composerPath(ws, id))
+			s.dropChatFiles(ws, id)
 		}
 	})
 }

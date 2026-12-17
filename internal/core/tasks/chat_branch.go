@@ -9,6 +9,7 @@ import (
 
 // PublishChat makes an already seeded session visible in one index write.
 // A rewind replaces the old record in place, without deleting its worktree.
+// Any executor's task can be: Index's, and the others' (chat_agent.go).
 func (s *Store) PublishChat(ws string, source, next Task, rewind bool, transcript any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -22,7 +23,7 @@ func (s *Store) PublishChat(ws string, source, next Task, rewind bool, transcrip
 		if t.ID == next.ID {
 			return errors.New("新会话已存在")
 		}
-		if t.ID == source.ID && t.Source == "" && t.RuntimeKind() == "index" && t.HandedTo == "" && t.HeldBy == "" && !t.IsTerminal() {
+		if t.ID == source.ID && t.Source == "" && t.RuntimeKind() == source.RuntimeKind() && t.RuntimeKind() != RuntimeTerminal && t.HandedTo == "" && t.HeldBy == "" && !t.IsTerminal() {
 			index = i
 			if rewind {
 				next.GTD = t.GTD
@@ -65,6 +66,7 @@ func (s *Store) PublishChat(ws string, source, next Task, rewind bool, transcrip
 	if rewind && s.Dir != "" {
 		_ = os.Remove(s.transcript(ws, source.ID))
 		_ = os.Remove(s.composerPath(ws, source.ID))
+		s.dropChatFiles(ws, source.ID)
 	}
 	return nil
 }
