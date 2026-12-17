@@ -168,6 +168,9 @@ func (s *Shell) diffBrowserView(c *ui.Context, pal *palette, d *diffState, uncom
 			}
 		}
 	})
+	if d.selFile == "" && d.draft != "" {
+		ui.Text(c, "已保留评论草稿，请重新选行").Padding(4, 12).FontSize(12).TextColor(pal.subtle)
+	}
 	if len(d.res.Files) == 0 {
 		if len(d.comments) > 0 || d.reviewErr != "" {
 			ui.Scroll(c).Grow(1).Children(func() { s.reviewPanel(c, pal, d) })
@@ -206,12 +209,12 @@ func (s *Shell) diffBrowserView(c *ui.Context, pal *palette, d *diffState, uncom
 			}
 		}
 		v.prefErr = ""
-		if err := writeDiffPrefs(s.diffPrefsPath(), v.prefs); err != nil {
-			v.prefErr = "无法保存显示偏好：" + err.Error()
-		}
+		s.saveDiffPrefs(v)
 	}
-	if v.prefErr != "" {
-		ui.Text(c, v.prefErr).FontSize(12).TextColor(c.Theme().Danger)
+	for _, msg := range []string{v.prefErr, v.openErr, v.selectionErr} {
+		if msg != "" {
+			ui.Text(c, msg).FontSize(12).TextColor(c.Theme().Danger)
+		}
 	}
 	if v.reviewOpen || d.reviewErr != "" {
 		ui.Scroll(c).MaxHeight(180).Children(func() { s.reviewPanel(c, pal, d) })

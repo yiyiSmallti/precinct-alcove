@@ -66,7 +66,19 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 						part.manual = true
 					}
 					if d.ws != "" && s.OpenPath != nil && f.Status != "deleted" && smallButton(c, btnGhost, "打开").Clicked() {
-						s.openPath(d.ws, absIn(v.index.Root(), f.Path))
+						v.openErr = ""
+						go func() {
+							path, err := v.index.OpenPath(row.file)
+							if err != nil {
+								s.post(func() {
+									if s.diff == d && d.browser == v {
+										v.openErr = "无法打开文件：" + err.Error()
+									}
+								})
+								return
+							}
+							s.openPath(d.ws, path)
+						}()
 					}
 				})
 			case diffInfo:
@@ -84,7 +96,7 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 					}
 				case data.err != "":
 					ui.Text(c, data.err).TextColor(c.Theme().Danger).FontSize(12).Padding(8).MinWidth(0).Shrink(1)
-					if smallButton(c, btnGhost, "重试").Clicked() {
+					if !data.limited && smallButton(c, btnGhost, "重试").Clicked() {
 						s.loadDiffPart(d, v, row.file, true)
 					}
 				case data.picture:
@@ -100,6 +112,7 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 						part.open = map[int]bool{}
 					}
 					part.open[row.a] = true
+					v.selectionErr = ""
 					v.dirty = true
 				}
 			default:
@@ -114,7 +127,7 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 				var left, right []linediff.Span
 				if row.kind == diffChange && a > 0 && b > 0 {
 					x, y := p.old.lines[a-1], p.cur.lines[b-1]
-					if len(x)+len(y) < 32768 {
+					if len(x) <= diffLineBytes && len(y) <= diffLineBytes {
 						left, right = linediff.Characters(x, y)
 					}
 				}
@@ -187,13 +200,18 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 		}
 		v.selectLines(d, old)
 	}
+	// MyGo keys selections by row. Consume the gesture here so a second
+	// press on the same row (including its other side) also emits Changed.
+	if !v.list.DragSelecting() {
+		v.chosen.Clear()
+	}
 }
 
 // Intersect syntax tokens with the character edit runs, both byte-based.
 func diffSyntax(src *diffSource, n int, edits []linediff.Span, ink, word ui.Color, font string, theme *editor.Theme) []ui.Span {
-	line := src.lines[n-1]
+	line := diffDisplayLine(src.lines[n-1])
 	var tokens []editor.Token
-	if src.lexer != nil && len(line) <= 16384 {
+	if src.lexer != nil && len(src.lines[n-1]) <= diffLineBytes {
 		tokens, _ = src.lexer.Tokenize(line, src.states[n-1], nil)
 	}
 	var out []ui.Span

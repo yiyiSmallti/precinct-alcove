@@ -39,7 +39,7 @@ func sourceLines(name string, data []byte) diffSource {
 	var scratch []editor.Token
 	for i, line := range s.lines {
 		w := 0
-		for _, ch := range line {
+		for _, ch := range diffDisplayLine(line) {
 			switch {
 			case ch == '\t':
 				w += 4
@@ -50,7 +50,7 @@ func sourceLines(name string, data []byte) diffSource {
 			}
 		}
 		s.width = max(s.width, w)
-		if s.lexer != nil && len(line) <= 16384 {
+		if s.lexer != nil && len(line) <= diffLineBytes {
 			s.states[i] = state
 			scratch, state = s.lexer.Tokenize(line, state, scratch[:0])
 		}
@@ -80,11 +80,11 @@ func (s diffSource) keys(trim bool) *editor.Buffer {
 }
 
 type diffContent struct {
-	old, cur        diffSource
-	exact, trimmed  []editor.DiffHunk
-	pictures        [2]*ui.Bitmap
-	picture, binary bool
-	err             string
+	old, cur                 diffSource
+	exact, trimmed           []editor.DiffHunk
+	pictures                 [2]*ui.Bitmap
+	picture, binary, limited bool
+	err                      string
 }
 
 func isDiffImage(name string) bool {
@@ -96,12 +96,24 @@ func isDiffImage(name string) bool {
 }
 
 func readDiffContent(v *worktree.Viewer, i int) *diffContent {
+	return loadDiffContent(v, i, true)
+}
+
+// A nil result is a request for an explicit load, never a failed read.
+func loadDiffContent(v *worktree.Viewer, i int, force bool) *diffContent {
 	f := v.Files[i]
 	p := &diffContent{picture: isDiffImage(f.Path) || isDiffImage(f.OldPath), binary: f.Binary}
 	if p.binary && !p.picture {
 		return p
 	}
-	a, b, err := v.Read(i)
+	read := v.ReadSmall
+	if force {
+		read = v.Read
+	}
+	a, b, err := read(i)
+	if err == worktree.ErrViewerLarge {
+		return nil
+	}
 	if err != nil {
 		p.err = err.Error()
 		return p
@@ -126,8 +138,14 @@ func readDiffContent(v *worktree.Viewer, i int) *diffContent {
 		p.binary = true
 		return p
 	}
+	if diffTextTooLarge(a, b) {
+		p.err = "改动前后合计超过 600 万字符，无法预览"
+		p.limited = true
+		return p
+	}
 	if bytes.Count(a, []byte{'\n'})+bytes.Count(b, []byte{'\n'}) > 600000 {
 		p.err = "文件超过 60 万行，无法预览"
+		p.limited = true
 		return p
 	}
 	p.old, p.cur = sourceLines(f.Path, a), sourceLines(f.Path, b)
@@ -147,6 +165,7 @@ func readDiffContent(v *worktree.Viewer, i int) *diffContent {
 
 type diffPart struct {
 	data                               *diffContent
+	large                              bool
 	loading, collapsed, viewed, manual bool
 	start                              int
 	open                               map[int]bool

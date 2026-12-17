@@ -2,10 +2,9 @@ package shell
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 )
@@ -14,7 +13,8 @@ type diffBrowser struct {
 	index                    *worktree.Viewer
 	parts                    []diffPart
 	prefs                    diffPrefs
-	prefErr                  string
+	prefErr, openErr         string
+	selectionErr             string
 	list, tree               ui.ListState
 	scroll                   ui.ScrollState
 	chosen                   ui.Selection[diffRow]
@@ -33,7 +33,7 @@ type diffBrowser struct {
 
 func (s *Shell) newDiffBrowser(index *worktree.Viewer, at string) *diffBrowser {
 	v := &diffBrowser{index: index, parts: make([]diffPart, len(index.Files)), dirty: true, folders: map[string]bool{}, excluded: map[string]bool{}}
-	if err := fsutil.ReadJSON(s.diffPrefsPath(), &v.prefs); err != nil {
+	if err := s.diffSave.read(s.diffPrefsPath(), &v.prefs); err != nil {
 		v.prefErr = "无法读取显示偏好：" + err.Error()
 	}
 	for i, f := range index.Files {
@@ -44,7 +44,9 @@ func (s *Shell) newDiffBrowser(index *worktree.Viewer, at string) *diffBrowser {
 	// Have the requested file ready when the overlay opens. The other
 	// sections are requested as the virtual list brings them into view.
 	if len(v.parts) > 0 && !v.deferred(v.target) {
-		v.parts[v.target].data = readDiffContent(index, v.target)
+		p := &v.parts[v.target]
+		p.data = loadDiffContent(index, v.target, false)
+		p.large = p.data == nil
 	}
 	v.rebuild()
 	return v
@@ -52,7 +54,7 @@ func (s *Shell) newDiffBrowser(index *worktree.Viewer, at string) *diffBrowser {
 
 func (v *diffBrowser) deferred(i int) bool {
 	f := v.index.Files[i]
-	return f.Added+f.Removed > autoDiffLines
+	return v.parts[i].large || f.Added+f.Removed > autoDiffLines
 }
 
 func (v *diffBrowser) activePath() string {
@@ -94,12 +96,12 @@ func (s *Shell) loadDiffPart(d *diffState, v *diffBrowser, i int, force bool) {
 	p.loading = true
 	v.inflight++
 	go func() {
-		data := readDiffContent(v.index, i)
+		data := loadDiffContent(v.index, i, force)
 		s.post(func() {
 			if s.diff != d || d.browser != v {
 				return
 			}
-			p.data, p.loading = data, false
+			p.data, p.loading, p.large = data, false, data == nil
 			v.inflight--
 			v.dirty = true
 			v.markReviews(d.comments)
@@ -208,6 +210,8 @@ func (v *diffBrowser) selectLines(d *diffState, old bool) {
 			continue
 		}
 		if file >= 0 && row.file != file {
+			d.clearDiffSelection()
+			v.selectionErr = "请选择同一文件中的代码"
 			return
 		}
 		file = row.file
@@ -233,6 +237,7 @@ func (v *diffBrowser) selectLines(d *diffState, old bool) {
 	if first == 0 {
 		return
 	}
+	v.selectionErr = ""
 	name := v.index.Files[file].Path
 	if first == last && !v.list.DragSelecting() {
 		if old != d.selOld {
@@ -243,28 +248,6 @@ func (v *diffBrowser) selectLines(d *diffState, old bool) {
 		d.selFile, d.selFrom, d.selTo = name, first, last
 	}
 	d.selOld = old
-}
-
-func (v *diffBrowser) quote(d *diffState) []string {
-	for i, f := range v.index.Files {
-		if f.Path != d.selFile {
-			continue
-		}
-		p := v.parts[i].data
-		if p == nil {
-			return nil
-		}
-		lines, sign := p.cur.lines, "+"
-		if d.selOld {
-			lines, sign = p.old.lines, "-"
-		}
-		var out []string
-		for n := d.selFrom; n <= min(len(lines), d.selTo); n++ {
-			out = append(out, sign+lines[n-1])
-		}
-		return out
-	}
-	return nil
 }
 
 // An unloaded file has no evidence that a sent comment was handled.
@@ -284,17 +267,7 @@ func (v *diffBrowser) markReviews(cs []review.Comment) {
 			if p == nil || p.err != "" {
 				break
 			}
-			for k, line := range cm.Lines {
-				lines := p.cur.lines
-				if strings.HasPrefix(line, "-") {
-					lines = p.old.lines
-				}
-				n := cm.From + k - 1
-				if n < 0 || n >= len(lines) || line[min(1, len(line)):] != lines[n] {
-					cm.Resolved = true
-					break
-				}
-			}
+			cm.Resolved = !p.matchesReview(*cm)
 			break
 		}
 	}

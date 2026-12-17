@@ -120,6 +120,7 @@ func (s *Shell) reloadDiff() {
 			if s.diff != d {
 				return
 			}
+			d.clearDiffSelection()
 			d.loading, d.browser, d.res = false, browser, nil
 			if err != nil {
 				d.err = err.Error()

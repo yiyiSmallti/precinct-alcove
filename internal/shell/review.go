@@ -103,14 +103,20 @@ func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState) {
 		ui.Row(c).Gap(4).Children(func() {
 			ui.Spacer(c)
 			if button(c, btnSecondary, "取消").Clicked() {
-				d.selFile, d.selFrom, d.selTo, d.draft = "", 0, 0, ""
+				d.clearDiffSelection()
+				d.draft = ""
 			}
 			text := strings.TrimSpace(d.draft)
 			if usableButton(c, btnPrimary, "添加评论", text != "").Clicked() && text != "" {
 				lines := d.browser.quote(d)
+				if len(lines) == 0 {
+					d.browser.selectionErr = "选区有折叠或截短的内容，请展开后再试，或重新选行"
+					return
+				}
 				d.comments = append(d.comments, review.Comment{ID: newID()[:12], File: d.selFile, From: d.selFrom, To: d.selTo,
 					Lines: lines, Text: text, At: time.Now().UTC()})
-				d.selFile, d.selFrom, d.selTo, d.draft = "", 0, 0, ""
+				d.clearDiffSelection()
+				d.draft = ""
 				s.saveReview(d)
 			}
 		})

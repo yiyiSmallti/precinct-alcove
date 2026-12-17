@@ -21,8 +21,22 @@ type Viewer struct {
 
 const maxViewerBytes = 32 << 20
 
+// ErrViewerLarge asks the caller to wait for an explicit load.
+var ErrViewerLarge = errors.New("文件较大，请手动加载")
+
+func viewerLimitError(limit int64) error {
+	if limit < maxViewerBytes {
+		return ErrViewerLarge
+	}
+	return errors.New("内容超过 32 MiB，无法预览")
+}
+
 // gitOutput keeps diagnostics out of file contents, including CRLF warnings.
 func gitOutput(dir string, noIndex bool, args ...string) ([]byte, error) {
+	return gitOutputLimit(dir, noIndex, maxViewerBytes, args...)
+}
+
+func gitOutputLimit(dir string, noIndex bool, limit int64, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", gitArgs(args)...)
 	cmd.Dir = dir
 	pipe, err := cmd.StdoutPipe()
@@ -34,14 +48,14 @@ func gitOutput(dir string, noIndex bool, args ...string) ([]byte, error) {
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(pipe, maxViewerBytes+1))
+	data, readErr := io.ReadAll(io.LimitReader(pipe, limit+1))
 	pipe.Close()
 	err = cmd.Wait()
 	if readErr != nil {
 		return nil, readErr
 	}
-	if len(data) > maxViewerBytes {
-		return nil, fmt.Errorf("内容超过 32 MiB，无法预览")
+	if int64(len(data)) > limit {
+		return nil, viewerLimitError(limit)
 	}
 	if err != nil && !(noIndex && cmd.ProcessState.ExitCode() == 1) {
 		return nil, fmt.Errorf("%w：%s", err, strings.TrimSpace(diag.String()))
@@ -159,22 +173,22 @@ func LayerViewer(original, root string, paths []string) (*Viewer, error) {
 		f := FileDiff{Path: name, Status: "modified"}
 		if os.IsNotExist(oe) {
 			old, f.Status = os.DevNull, "added"
-		} else if oe != nil {
-			return nil, oe
 		}
 		if os.IsNotExist(ce) {
 			cur, f.Status = os.DevNull, "deleted"
-		} else if ce != nil {
-			return nil, ce
 		}
 		if old == os.DevNull && cur == os.DevNull {
 			continue
 		}
-		raw, err := gitOutput(root, true, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--numstat", "--", old, cur)
-		if err != nil {
-			return nil, err
+		// Keep unsupported entries in their original position. Read reports
+		// their error on that file only. Never pass a link to git diff.
+		if old == "" || cur == "" {
+			v.Files = append(v.Files, f)
+			continue
 		}
-		if fields := strings.SplitN(string(raw), "\t", 3); len(fields) == 3 {
+		raw, err := gitOutput(root, true, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--numstat", "--", old, cur)
+		// Stats are optional: a file can disappear between Lstat and diff.
+		if fields := strings.SplitN(string(raw), "\t", 3); err == nil && len(fields) == 3 {
 			f.Binary = fields[0] == "-"
 			f.Added, _ = strconv.Atoi(fields[0])
 			f.Removed, _ = strconv.Atoi(fields[1])
@@ -186,7 +200,7 @@ func LayerViewer(original, root string, paths []string) (*Viewer, error) {
 
 func viewerPath(root, name string) (string, error) {
 	rel := filepath.FromSlash(name)
-	if !filepath.IsLocal(rel) {
+	if !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
 		return "", errors.New("文件不在工作区内")
 	}
 	r, err := os.OpenRoot(root)
@@ -205,6 +219,10 @@ func viewerPath(root, name string) (string, error) {
 }
 
 func viewerRead(root, name string) ([]byte, error) {
+	return viewerReadLimit(root, name, maxViewerBytes)
+}
+
+func viewerReadLimit(root, name string, limit int64) ([]byte, error) {
 	if _, err := viewerPath(root, name); err != nil {
 		return nil, err
 	}
@@ -218,9 +236,16 @@ func viewerRead(root, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxViewerBytes+1))
-	if len(data) > maxViewerBytes {
-		return nil, errors.New("内容超过 32 MiB，无法预览")
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() > limit {
+		return nil, viewerLimitError(limit)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(data)) > limit {
+		return nil, viewerLimitError(limit)
 	}
 	return data, err
 }
@@ -228,6 +253,16 @@ func viewerRead(root, name string) ([]byte, error) {
 // Read loads just the requested pair, pinning HEAD to the commit indexed
 // above. A missing side of an addition or deletion stays nil.
 func (v *Viewer) Read(i int) (old, cur []byte, err error) {
+	return v.read(i, maxViewerBytes)
+}
+
+// ReadSmall bounds automatic reads on both sides, including deleted blobs
+// where a stat of the current file would tell us nothing.
+func (v *Viewer) ReadSmall(i int) ([]byte, []byte, error) {
+	return v.read(i, 2<<20)
+}
+
+func (v *Viewer) read(i int, limit int64) (old, cur []byte, err error) {
 	f := v.Files[i]
 	if f.Status != "added" {
 		name := f.OldPath
@@ -235,19 +270,29 @@ func (v *Viewer) Read(i int) (old, cur []byte, err error) {
 			name = f.Path
 		}
 		if v.original != "" {
-			old, err = viewerRead(v.original, name)
+			old, err = viewerReadLimit(v.original, name, limit)
 		} else {
-			old, err = gitOutput(v.root, false, "cat-file", "blob", v.base+":"+name)
+			old, err = gitOutputLimit(v.root, false, limit, "cat-file", "blob", v.base+":"+name)
 		}
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	if f.Status != "deleted" {
-		cur, err = viewerRead(v.root, f.Path)
+		cur, err = viewerReadLimit(v.root, f.Path, limit)
 	}
 	return
 }
 
 // Root is the directory used to resolve the paths in Files.
 func (v *Viewer) Root() string { return v.root }
+
+// OpenPath resolves a literal repository entry, including a leading ~/,
+// with the same regular-file and root checks as Read, at click time.
+func (v *Viewer) OpenPath(i int) (string, error) {
+	f := v.Files[i]
+	if f.Status == "deleted" {
+		return "", os.ErrNotExist
+	}
+	return viewerPath(v.root, f.Path)
+}
