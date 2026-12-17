@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/netproxy"
 )
 
 func TestUpdatePolicyNormalization(t *testing.T) {
@@ -65,6 +67,18 @@ func TestReleaseDelayStatus(t *testing.T) {
 	// Nobody knows how old a release without a date is: it waits.
 	if ready, at := ReleaseDelayStatus(&Release{Version: "0.2.0"}, 7, pub); ready || !at.IsZero() {
 		t.Fatalf("undated release: ready %v at %v", ready, at)
+	}
+}
+
+// With a delay the feed is read through the system's proxy too, as mygo
+// reads it without one; http.DefaultClient knows only the environment's.
+func TestAgedUsesTheSystemProxy(t *testing.T) {
+	if c := (&Aged{}).client(); c.Transport != netproxy.Transport() {
+		t.Fatalf("transport %v", c.Transport)
+	}
+	own := &http.Client{}
+	if (&Aged{Client: own}).client() != own {
+		t.Fatal("the given client is not used")
 	}
 }
 

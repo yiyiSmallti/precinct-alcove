@@ -36,7 +36,7 @@ func (s *Shell) uninstallEnv() app.UninstallEnv {
 		return s.cleanup.env()
 	}
 	e := s.App.UninstallEnv()
-	e.Terminals = s.RunningTerminals
+	e.Terminals, e.ClearWeb = s.RunningTerminals, s.ClearWebCache
 	return e
 }
 

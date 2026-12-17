@@ -257,6 +257,7 @@ func main() {
 			return win.NewWebView(mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
 				Page: mygo.PageOptions{Session: browsing, SwipeNavigation: true, PinchZoom: true}})
 		}
+		s.ClearWebCache = func() error { return browsing.ClearData(mygo.SiteDataCaches) }
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
 		s.CopyText = mygo.Clipboard.WriteText

@@ -22,6 +22,9 @@ type guidanceState struct {
 
 	startupChecked bool
 	notifTried     bool // 发一条试试 was clicked
+	// ClearWebCache empties the cache of the browser's pages, for the
+	// uninstall cleanup where its files are locked while Alcove runs.
+	ClearWebCache func() error
 	// notifOff mirrors this device's Settings.NotificationsEnabled for the
 	// notification hook, which runs off the UI thread.
 	notifOff atomic.Bool
@@ -41,12 +44,15 @@ func (s *Shell) deviceSettings() *app.Settings {
 }
 
 // updateDeviceSettings changes this device's settings: those the window
-// holds at once, the file in the background.
+// holds at once, the file in the background. Only what change touches is
+// changed in the file, which can hold settings the window has not read yet.
+// change runs twice, the second time off the UI thread.
 func (s *Shell) updateDeviceSettings(change func(*app.Settings)) {
 	change(s.deviceSettings())
-	if !s.isRemote() {
-		s.saveSettings(s.settings)
-		return
+	local := !s.isRemote()
+	var n uint64
+	if local {
+		n = s.settingsSaved.Add(1)
 	}
 	s.saves.pending.Add(1)
 	go func() {
@@ -57,6 +63,9 @@ func (s *Shell) updateDeviceSettings(change func(*app.Settings)) {
 		if err == nil {
 			change(&st)
 			err = s.App.SaveSettings(st)
+		}
+		if local && n == s.settingsSaved.Load() {
+			s.reload()
 		}
 		if err != nil {
 			s.post(func() { s.notice = "无法保存设置：" + describe(err) })
@@ -194,6 +203,20 @@ func (s *Shell) guidanceSettings(c *ui.Context, pal *palette) {
 	})
 }
 
+// trialNote is the "plugin" of the 发一条试试 notification: a click opens
+// where notifications are set (OpenInbox).
+const trialNote = "alcove:trial"
+
+// openNotificationSettings shows 设置 › 通用 with the notifications open. A
+// dialog that is up, the wizard say, stays the one to go on with.
+func (s *Shell) openNotificationSettings() {
+	if s.guidanceDialogOpen() {
+		return
+	}
+	s.page, s.prefs.tab = PageSettings, tabOther
+	s.setSectionOpen("other:guidance", true)
+}
+
 // notificationControl turns desktop notifications on and off and sends one
 // to try.
 func (s *Shell) notificationControl(c *ui.Context) {
@@ -209,7 +232,7 @@ func (s *Shell) notificationControl(c *ui.Context) {
 		}
 		if on && smallButton(c, btnSecondary, "发一条试试").Clicked() {
 			notify := s.Notify
-			go notify("alcove", "Alcove", "", "有新消息或有事等你确认时，会在这里提醒你。")
+			go notify(trialNote, "Alcove", "", "有新消息或有事等你确认时，会在这里提醒你。")
 			s.notifTried = true
 		}
 		if on && s.notifTried {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/netproxy"
 )
 
 // Repo is the GitHub repository of the built-in feed (updates.github in
@@ -33,10 +34,10 @@ type DelayUpdater interface {
 // Aged is the built-in feed without the releases younger than MinAge.
 type Aged struct {
 	MinAge time.Duration
-	API    string // default https://api.github.com
-	Web    string // default https://github.com
-	Target string // default the running platform
-	Client *http.Client
+	API    string       // default https://api.github.com
+	Web    string       // default https://github.com
+	Target string       // default the running platform
+	Client *http.Client // default one through the system's proxy, as the built-in feed
 	Now    func() time.Time
 
 	// Held is the newest release Manifest passed over.
@@ -114,7 +115,16 @@ func (a *Aged) Open(ctx context.Context, fileURL string) (io.ReadCloser, error) 
 }
 
 func (a *Aged) get(ctx context.Context, u string) (io.ReadCloser, error) {
-	return (&Mirror{Client: a.Client}).get(ctx, u)
+	return (&Mirror{Client: a.client()}).get(ctx, u)
+}
+
+// client reaches GitHub the way mygo does without a delay: an app started
+// from the Dock has no proxy variables, only the system's settings.
+func (a *Aged) client() *http.Client {
+	if a.Client != nil {
+		return a.Client
+	}
+	return &http.Client{Transport: netproxy.Transport()}
 }
 
 func orElse(s, def string) string {

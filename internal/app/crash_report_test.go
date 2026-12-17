@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,30 @@ func TestStartupCrashAsksOnce(t *testing.T) {
 	appendLog(t, a, "crash.log", firstCrash)
 	if rep := startup(t, a, "1.1.0", now); rep == nil || rep.Summary != "panic: first one" {
 		t.Fatalf("after clearing: %+v", rep)
+	}
+}
+
+// The cleanup empties the log while Alcove runs, and this very run crashes
+// with more to say than the log held: all of it is new.
+func TestCrashAfterCleanupIsWhole(t *testing.T) {
+	for _, next := range []string{firstCrash + secondCrash, secondCrash} {
+		a := guidanceApp(t)
+		appendLog(t, a, "crash.log", secondCrash)
+		startup(t, a, "1.0.0", time.Now())
+		e := a.UninstallEnv()
+		logs := e.Plan(t.Context()).Items
+		logs = slices.DeleteFunc(logs, func(it UninstallItem) bool { return it.ID != "cache:logs" })
+		if len(logs) != 1 {
+			t.Fatalf("items %+v", logs)
+		}
+		if it := e.Remove(t.Context(), logs[0]); it.State != UninstallRemoved {
+			t.Fatalf("%+v", it)
+		}
+		appendLog(t, a, "crash.log", next)
+		rep := startup(t, a, "1.0.0", time.Now())
+		if rep == nil || rep.Version != "1.0.0" || !strings.HasPrefix(rep.Crash, "runtime: out of memory") {
+			t.Fatalf("report %+v", rep)
+		}
 	}
 }
 

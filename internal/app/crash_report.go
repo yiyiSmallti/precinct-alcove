@@ -82,6 +82,17 @@ func (a *App) StartupCrash(version string, now time.Time) (*CrashReport, error) 
 	return rep, fsutil.WriteJSON(statePath, crashState{Offset: size, Version: version}, 0o600)
 }
 
+// forgetCrashOffset is for a crash.log just emptied: what is written to it
+// next is new from its first byte, however long it gets.
+func forgetCrashOffset(statePath string) error {
+	var st crashState
+	if fsutil.ReadJSON(statePath, &st) != nil || st.Offset == 0 {
+		return nil // StartupCrash starts over from a record it cannot read
+	}
+	st.Offset = 0
+	return fsutil.WriteJSON(statePath, st, 0o600)
+}
+
 // LatestCrash is the last crash in crash.log, offered before or not; nil
 // when there is none.
 func (a *App) LatestCrash() (*CrashReport, error) { return a.crashFrom(0) }

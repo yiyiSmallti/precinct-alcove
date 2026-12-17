@@ -276,8 +276,91 @@ func TestUninstallServicesWindows(t *testing.T) {
 	if items := e.removeAll(); len(items) != 3 {
 		t.Fatalf("items %+v", items)
 	}
+	if strings.Contains(strings.Join(e.calls, "\n"), "/End") {
+		t.Errorf("ended what the task runs, this window maybe: %v", e.calls)
+	}
 	if !gone(link) || gone(other) || !gone(cmd) || e.calls[len(e.calls)-1] != "schtasks /Delete /TN Alcove /F" {
 		t.Fatalf("calls %v", e.calls)
+	}
+}
+
+// A login item that runs this very window goes without ending it.
+func TestUninstallServiceThatRunsThisWindow(t *testing.T) {
+	const plist = `<plist><dict><key>Label</key><string>me.alcove</string><string>/Applications/Alcove.app/Contents/MacOS/alcove</string></dict></plist>`
+	for _, how := range []string{"pid", "label"} {
+		e := newCleanupEnv(t, "darwin")
+		p := e.write(0o600, plist, "Library", "LaunchAgents", "alcove.plist")
+		e.PIDs, e.Service = []int{4242, 1}, "application.other"
+		if how == "label" {
+			e.PIDs, e.Service = nil, "me.alcove"
+		}
+		e.reply = func(line string) ([]byte, error) { return []byte("me.alcove = {\n\tpid = 4242\n}\n"), nil }
+		items := e.removeAll()
+		if !gone(p) || len(items) != 1 || !strings.Contains(items[0].Detail, "没有停掉") || strings.Contains(strings.Join(e.calls, "\n"), "bootout") {
+			t.Errorf("%s: %+v, calls %v", how, items, e.calls)
+		}
+	}
+
+	// Another process's: the file goes before the job does.
+	e := newCleanupEnv(t, "darwin")
+	p := e.write(0o600, plist, "Library", "LaunchAgents", "alcove.plist")
+	e.PIDs = []int{424}
+	stopped := false
+	e.reply = func(line string) ([]byte, error) {
+		if strings.Contains(line, "bootout") {
+			stopped = true
+			if !gone(p) {
+				t.Error("ended while it would start again")
+			}
+		}
+		return []byte("\tpid = 4242\n"), nil
+	}
+	if e.removeAll(); !stopped {
+		t.Error("not stopped")
+	}
+
+	e = newCleanupEnv(t, "linux")
+	p = e.write(0o600, "ExecStart=/opt/tools/alcove-app/alcove\n", ".config", "systemd", "user", "alcove.service")
+	e.Service = "0::/user.slice/user-501.slice/user@501.service/app.slice/alcove.service\n"
+	items := e.removeAll()
+	if !gone(p) || len(e.calls) != 1 || e.calls[0] != "systemctl --user disable alcove.service" || !strings.Contains(items[0].Detail, "没有停掉") {
+		t.Errorf("%+v, calls %v", items, e.calls)
+	}
+}
+
+func TestUninstallWebCache(t *testing.T) {
+	big := strings.Repeat("x", 2<<20)
+	e := newCleanupEnv(t, "windows")
+	profile := []string{"Caches", "Alcove", "WebView2", "EBWebView", "abc"}
+	cached := e.write(0o600, big, append(profile, "Cache", "Cache_Data", "f_1")...)
+	login := e.write(0o600, big, append(profile, "Network", "Cookies")...)
+	if items := e.Plan(t.Context()).Items; len(items) != 0 {
+		t.Fatalf("offered with nothing to clear it: %+v", items)
+	}
+	fail := true
+	e.ClearWeb = func() error {
+		if fail {
+			return errors.New("no runtime")
+		}
+		return os.Truncate(cached, 100)
+	}
+	items := e.Plan(t.Context()).Items
+	if len(items) != 1 || items[0].ID != "cache:web" || items[0].SizeBytes != 2<<20 {
+		t.Fatalf("items %+v", items)
+	}
+	if it := e.Remove(t.Context(), items[0]); it.State != UninstallError || it.Detail != "no runtime" {
+		t.Fatalf("%+v", it)
+	}
+	fail = false
+	if e.removeAll(); gone(login) || len(e.Plan(t.Context()).Items) != 0 {
+		t.Fatal("still listed, or the sign-in went")
+	}
+
+	e = newCleanupEnv(t, "linux")
+	cached = e.write(0o600, "x", "Caches", "Alcove", "Sessions", "abc", "WebKitCache", "f")
+	other := e.write(0o600, "x", "Caches", "Alcove", "other")
+	if items := e.removeAll(); len(items) != 1 || !gone(cached) || gone(other) {
+		t.Fatalf("items %+v", items)
 	}
 }
 

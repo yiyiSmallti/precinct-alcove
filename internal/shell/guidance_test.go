@@ -131,6 +131,17 @@ func TestOnboardingResumesAndSkips(t *testing.T) {
 	hold(tt, s, func() { s.onboarding = onboardingUI{} })
 	s.CheckStartupFlows()
 	until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == obStepModel })
+	// Every way to another step is kept, not only 下一步.
+	for _, way := range []struct {
+		label string
+		step  int
+	}{{"跳过此步", obStepTheme}, {"添加项目", obStepProject}, {"上一步", obStepNotifications}} {
+		press(t, tt, way.label)
+		until(t, tt, s, func() bool { return saved(s).Onboarding.LastStep == way.step })
+		hold(tt, s, func() { s.onboarding = onboardingUI{} })
+		s.CheckStartupFlows()
+		until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == way.step })
+	}
 	// Esc asks before it skips the lot.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -359,6 +370,40 @@ func TestUpdateChannelDelayAndModes(t *testing.T) {
 	}
 }
 
+// Changing one setting of this device leaves the others in the file alone,
+// those the window does not know of too.
+func TestDeviceSettingsChangeOnlyTheirOwn(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 2600)
+	s.Version, s.Updater = "0.1.0", &fakeUpdater{}
+	hold(tt, s, func() { s.page, s.prefs.tab = PageSettings, tabOther })
+	press(t, tt, "有任务在跑时不睡眠")
+	until(t, tt, s, func() bool { return saved(s).KeepAwake })
+	// Behind the window's back, as another device or a bot's page does.
+	st := saved(s)
+	st.DefaultPermission = "readonly"
+	if err := s.App.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	press(t, tt, "仅提示")
+	until(t, tt, s, func() bool { return saved(s).UpdateMode == update.ModeNotify })
+	hold(tt, s, func() { s.dismissTip("tip-tasks-board") })
+	until(t, tt, s, func() bool { return saved(s).Tips.IsDismissed("tip-tasks-board") })
+	until(t, tt, s, func() bool { return s.settings.DefaultPermission == "readonly" })
+	// A page that saves all the window holds.
+	hold(tt, s, func() { ap := s.settings.Appearance; ap.Mode = "dark"; s.setAppearance(ap) })
+	until(t, tt, s, func() bool { return saved(s).Appearance.Mode == "dark" })
+	if st := saved(s); !st.KeepAwake || st.DefaultPermission != "readonly" || st.UpdateMode != update.ModeNotify {
+		t.Fatalf("put back: keep awake %v, permission %q, mode %q", st.KeepAwake, st.DefaultPermission, st.UpdateMode)
+	}
+	if tt.HasText("镜像上只有最新一版") {
+		t.Fatal("a mirror's limit without a mirror")
+	}
+	hold(tt, s, func() { s.settings.UpdateSource = "https://mirror.example.com" })
+	if !tt.HasText("镜像上只有最新一版") {
+		t.Fatalf("nothing about the mirror: %q", tt.Texts())
+	}
+}
+
 func TestUninstallCleanup(t *testing.T) {
 	s, tt := guidanceShell(t, 1100, 2600)
 	home := t.TempDir()
@@ -413,7 +458,8 @@ func TestNotificationControl(t *testing.T) {
 	s, tt := guidanceShell(t, 1100, 2600)
 	var mu sync.Mutex
 	sent := 0
-	s.Notify = func(_, _, _, _ string) { mu.Lock(); sent++; mu.Unlock() }
+	plugin := ""
+	s.Notify = func(p, _, _, _ string) { mu.Lock(); sent++; plugin = p; mu.Unlock() }
 	hold(tt, s, func() {
 		s.page, s.prefs.tab = PageSettings, tabOther
 		s.setSectionOpen("other:guidance", true)
@@ -423,6 +469,10 @@ func TestNotificationControl(t *testing.T) {
 	}
 	press(t, tt, "发一条试试")
 	until(t, tt, s, func() bool { mu.Lock(); defer mu.Unlock(); return sent == 1 })
+	// A click on it leads back to where it is set.
+	hold(tt, s, func() { s.page = PageTasks; s.setSectionOpen("other:guidance", false) })
+	s.OpenInbox(plugin)
+	until(t, tt, s, func() bool { return s.page == PageSettings && tt.HasText("发一条试试") })
 	hold(tt, s, func() { s.setNotificationsEnabled(false) })
 	until(t, tt, s, func() bool { return !saved(s).NotificationsOn() })
 	if s.NotificationsEnabled() || tt.HasText("发一条试试") {

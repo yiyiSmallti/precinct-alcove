@@ -109,6 +109,12 @@ func (s *Shell) closeOnboarding(skipped bool) {
 	}
 }
 
+// goOnboardingStep shows a step; the next start goes on from it.
+func (s *Shell) goOnboardingStep(step int) {
+	s.onboarding.step = step
+	s.updateDeviceSettings(func(st *app.Settings) { st.Onboarding.LastStep = step })
+}
+
 // nextOnboardingStep leaves a step with 下一步: what it shows is what the
 // user wants, a default included.
 func (s *Shell) nextOnboardingStep() {
@@ -198,7 +204,7 @@ func (s *Shell) onboardingDialog(c *ui.Context, pal *palette) {
 				})
 				if stepRow.Clicked() {
 					ob.skipConfirm = false
-					ob.step = i
+					s.goOnboardingStep(i)
 				}
 			}
 		})
@@ -230,13 +236,13 @@ func (s *Shell) onboardingDialog(c *ui.Context, pal *palette) {
 			ui.Row(c).Padding(12, 20).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 				if ob.step > 0 {
 					if button(c, btnSecondary, "上一步").Clicked() {
-						ob.step--
+						s.goOnboardingStep(ob.step - 1)
 					}
 				}
 				ui.Spacer(c)
 				if ob.step < obStepCount-1 {
 					if button(c, btnGhost, "跳过此步").Clicked() {
-						ob.step++
+						s.goOnboardingStep(ob.step + 1)
 					}
 					if button(c, btnPrimary, "下一步").Clicked() {
 						s.nextOnboardingStep()

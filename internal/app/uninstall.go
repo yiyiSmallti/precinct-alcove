@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +79,8 @@ type UninstallEnv struct {
 	Exe       string // the running Alcove
 	BinDirs   []string
 	UID       int
+	PIDs      []int     // this process and the one that started it
+	Service   string    // what the system's service manager runs this process as
 	Started   time.Time // when this process started
 	Now       func() time.Time
 	// Run runs a system command (launchctl, schtasks, systemctl).
@@ -87,6 +91,9 @@ type UninstallEnv struct {
 	HostStop  func(ctx context.Context) error
 	// Terminals counts the terminal sessions running here.
 	Terminals func() int
+	// ClearWeb has the running web view empty its cache: on Windows its
+	// files are locked.
+	ClearWeb func() error
 }
 
 // processStart tells what an earlier run left from what this one uses.
@@ -104,7 +111,7 @@ func (a *App) UninstallEnv() UninstallEnv {
 	e := UninstallEnv{
 		GOOS: runtime.GOOS, HomeDir: home, DataDir: data, CacheDir: cache, AppData: os.Getenv("APPDATA"),
 		ClaudeDir: termsess.ClaudeHome(), CodexDir: termsess.CodexHome(),
-		Exe: exe, UID: os.Getuid(), Started: processStart, Now: time.Now,
+		Exe: exe, UID: os.Getuid(), PIDs: []int{os.Getpid(), os.Getppid()}, Service: ownService(), Started: processStart, Now: time.Now,
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
@@ -122,6 +129,16 @@ func (a *App) UninstallEnv() UninstallEnv {
 		e.BinDirs = append(e.BinDirs, "/usr/local/bin", "/opt/homebrew/bin")
 	}
 	return e
+}
+
+// ownService names the service this process runs in: launchd passes the
+// job's label on, systemd puts the unit in the control group.
+func ownService() string {
+	if runtime.GOOS == "linux" {
+		b, _ := os.ReadFile("/proc/self/cgroup")
+		return string(b)
+	}
+	return os.Getenv("XPC_SERVICE_NAME")
 }
 
 // Plan looks for what can be cleaned; it changes nothing.
@@ -353,7 +370,7 @@ func (e *UninstallEnv) fileNamesApp(p string) bool {
 // start Alcove count.
 func (e *UninstallEnv) serviceItems(ctx context.Context) []UninstallItem {
 	var out []UninstallItem
-	file := func(dir, pattern, title string, stop func(ctx context.Context, e *UninstallEnv, p string) error) {
+	file := func(dir, pattern, title, description string, remove func(ctx context.Context, e *UninstallEnv, p string) (string, error)) {
 		found, _ := filepath.Glob(filepath.Join(dir, pattern))
 		for _, p := range found {
 			fi, err := os.Lstat(p)
@@ -361,26 +378,23 @@ func (e *UninstallEnv) serviceItems(ctx context.Context) []UninstallItem {
 				continue
 			}
 			out = append(out, UninstallItem{ID: "svc:" + p, Category: UninstallService, Title: title + " " + filepath.Base(p),
-				Description: "停掉它，登录后不再自动启动 Alcove。正在它里面跑的任务会中断。", path: p,
+				Description: description, path: p,
 				remove: func(ctx context.Context, e *UninstallEnv) (string, error) {
 					if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
 						return "", nil
 					}
-					if stop != nil {
-						if err := stop(ctx, e, p); err != nil {
-							return "", err
-						}
-					}
-					return e.setAside(p)
+					return remove(ctx, e, p)
 				}})
 		}
 	}
+	const stops = "停掉它，登录后不再自动启动 Alcove。正在它里面跑的任务会中断。"
 	switch e.GOOS {
 	case "darwin":
-		file(filepath.Join(e.HomeDir, "Library", "LaunchAgents"), "*.plist", "登录启动项", stopLaunchAgent)
+		file(filepath.Join(e.HomeDir, "Library", "LaunchAgents"), "*.plist", "登录启动项", stops, removeLaunchAgent)
 	case "windows":
 		if e.AppData != "" {
-			file(filepath.Join(e.AppData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"), "*", "开机启动项", nil)
+			file(filepath.Join(e.AppData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"), "*", "开机启动项", "登录后不再自动启动 Alcove。已经在跑的不受影响。",
+				func(_ context.Context, e *UninstallEnv, p string) (string, error) { return e.setAside(p) })
 		}
 		for _, task := range []string{"Alcove", "AlcoveHost"} {
 			xml, err := e.Run(ctx, "schtasks", "/Query", "/TN", task, "/XML")
@@ -388,9 +402,11 @@ func (e *UninstallEnv) serviceItems(ctx context.Context) []UninstallItem {
 				continue
 			}
 			out = append(out, UninstallItem{ID: "svc:task:" + task, Category: UninstallService, Title: "计划任务 " + task,
-				Description: "停掉它，不再自动启动 Alcove。正在它里面跑的任务会中断。", DisplayPath: `任务计划程序\` + task,
+				Description: "删掉它，不再自动启动 Alcove。已经在跑的不受影响，常驻的 Alcove 要在下面单独停。", DisplayPath: `任务计划程序\` + task,
 				remove: func(ctx context.Context, e *UninstallEnv) (string, error) {
-					_, _ = e.Run(ctx, "schtasks", "/End", "/TN", task) // not running is fine
+					// Not /End: what it runs can be this window, gone then
+					// before the task is deleted and with no word about the
+					// tasks in it.
 					if b, err := e.Run(ctx, "schtasks", "/Delete", "/TN", task, "/F"); err != nil {
 						return "", commandError("删不掉计划任务", b, err)
 					}
@@ -398,7 +414,7 @@ func (e *UninstallEnv) serviceItems(ctx context.Context) []UninstallItem {
 				}})
 		}
 	default:
-		file(filepath.Join(e.HomeDir, ".config", "systemd", "user"), "*.service", "用户服务", stopSystemdUnit)
+		file(filepath.Join(e.HomeDir, ".config", "systemd", "user"), "*.service", "用户服务", stops, removeSystemdUnit)
 	}
 	endpoint := endpointFile(e.DataDir)
 	if _, err := os.Stat(endpoint); err == nil {
@@ -422,30 +438,73 @@ func (e *UninstallEnv) serviceItems(ctx context.Context) []UninstallItem {
 
 var plistLabel = regexp.MustCompile(`<key>Label</key>\s*<string>([^<]+)</string>`)
 
-func stopLaunchAgent(ctx context.Context, e *UninstallEnv, p string) error {
+var jobPID = regexp.MustCompile(`(?m)^\s*pid = (\d+)\s*$`)
+
+// ownRunning is what is said of a service this very window runs in: ending
+// it would end the window, and the tasks in it, without asking.
+const ownRunning = "现在这个 Alcove 就是它启动的，所以没有停掉；注销或重启电脑后就不再自动启动。"
+
+// removeLaunchAgent takes the file away before it ends the job: should the
+// job be this window after all, it is at least not started again.
+func removeLaunchAgent(ctx context.Context, e *UninstallEnv, p string) (string, error) {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return "", err
+	}
+	mode := fi.Mode().Perm()
 	b, err := os.ReadFile(p)
 	if err != nil {
-		return err
+		return "", err
 	}
 	label := strings.TrimSuffix(filepath.Base(p), ".plist")
 	if m := plistLabel.FindSubmatch(b); m != nil {
 		label = string(m[1])
 	}
 	service := fmt.Sprintf("gui/%d/%s", e.UID, label)
-	if _, err := e.Run(ctx, "launchctl", "print", service); err != nil {
-		return nil // not loaded
+	job, err := e.Run(ctx, "launchctl", "print", service)
+	loaded := err == nil
+	own := e.Service == label
+	if m := jobPID.FindSubmatch(job); m != nil {
+		own = own || slices.ContainsFunc(e.PIDs, func(pid int) bool { return strconv.Itoa(pid) == string(m[1]) })
+	}
+	backup, err := e.moveAside(p)
+	if err != nil {
+		return "", err
+	}
+	done := "备份在 " + e.display(backup)
+	switch {
+	case !loaded:
+		return done, nil
+	case own:
+		return done + "。" + ownRunning, nil
 	}
 	if out, err := e.Run(ctx, "launchctl", "bootout", service); err != nil {
-		return commandError("停不掉登录启动项", out, err)
+		err = commandError("停不掉登录启动项", out, err)
+		back := fsutil.WriteFile(p, b, mode)
+		if back != nil {
+			return "", fmt.Errorf("%w；文件已经移到 %s，没能放回去：%w", err, e.display(backup), back)
+		}
+		_ = os.Remove(backup)
+		return "", err
 	}
-	return nil
+	return done, nil
 }
 
-func stopSystemdUnit(ctx context.Context, e *UninstallEnv, p string) error {
-	if out, err := e.Run(ctx, "systemctl", "--user", "disable", "--now", filepath.Base(p)); err != nil {
-		return commandError("停不掉用户服务", out, err)
+func removeSystemdUnit(ctx context.Context, e *UninstallEnv, p string) (string, error) {
+	unit := filepath.Base(p)
+	args := []string{"--user", "disable", "--now", unit}
+	own := slices.ContainsFunc(strings.Split(strings.TrimSpace(e.Service), "/"), func(part string) bool { return part == unit })
+	if own {
+		args = []string{"--user", "disable", unit}
 	}
-	return nil
+	if out, err := e.Run(ctx, "systemctl", args...); err != nil {
+		return "", commandError("停不掉用户服务", out, err)
+	}
+	done, err := e.setAside(p)
+	if err == nil && own {
+		done += "。" + ownRunning
+	}
+	return done, err
 }
 
 func commandError(what string, out []byte, err error) error {
@@ -481,7 +540,11 @@ func (e *UninstallEnv) cacheItems(ctx context.Context) []UninstallItem {
 					if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
 						continue
 					}
-					errs = append(errs, os.Truncate(p, 0))
+					err := os.Truncate(p, 0)
+					if err == nil && n == "crash.log" {
+						err = forgetCrashOffset(filepath.Join(logs, "crash-state.json"))
+					}
+					errs = append(errs, err)
 				}
 				return "", errors.Join(errs...)
 			}})
@@ -503,17 +566,48 @@ func (e *UninstallEnv) cacheItems(ctx context.Context) []UninstallItem {
 				return "", errors.Join(errs...)
 			}})
 	}
-	// What the system's web view keeps for this app; by the system's own
-	// rules an app's folder there can be emptied at any time.
-	if e.GOOS == "darwin" && e.CacheDir != "" {
-		dir := filepath.Join(e.CacheDir, "com.precinct.alcove")
-		if size := dirSize(dir); size > 0 {
-			out = append(out, UninstallItem{ID: "cache:web", Category: UninstallCache, Title: "网页缓存", SizeBytes: size,
-				Description: "内置浏览器下载过的图片和脚本，用到时会重新下载。网站的登录不受影响。", path: dir,
-				remove: func(context.Context, *UninstallEnv) (string, error) { return "", emptyDir(dir) }})
-		}
+	if it, ok := e.webCache(); ok {
+		out = append(out, it)
 	}
 	return out
+}
+
+// webCache is what the browser's pages downloaded. Their sign-ins and site
+// data are elsewhere and stay.
+func (e *UninstallEnv) webCache() (UninstallItem, bool) {
+	it := UninstallItem{ID: "cache:web", Category: UninstallCache, Title: "网页缓存",
+		Description: "内置浏览器下载过的图片和脚本，用到时会重新下载。网站的登录不受影响。"}
+	if e.CacheDir == "" {
+		return it, false
+	}
+	switch e.GOOS {
+	case "windows":
+		// Profiles, each with its caches beside its cookies; the browser's
+		// is not the default one.
+		// The running browser locks the files: it empties them itself, and
+		// leaves empty indexes, which are not worth a line.
+		it.path = filepath.Join(e.CacheDir, "Alcove", "WebView2", "EBWebView")
+		for _, name := range []string{"Cache", "Code Cache"} {
+			found, _ := filepath.Glob(filepath.Join(it.path, "*", name))
+			for _, dir := range found {
+				if filepath.Base(filepath.Dir(dir)) != "Default" {
+					it.SizeBytes += dirSize(dir)
+				}
+			}
+		}
+		it.remove = func(_ context.Context, e *UninstallEnv) (string, error) { return "", e.ClearWeb() }
+		return it, e.ClearWeb != nil && it.SizeBytes >= 1<<20
+	case "darwin":
+		// By the system's own rules an app's folder there can be emptied at
+		// any time.
+		it.path = filepath.Join(e.CacheDir, "com.precinct.alcove")
+	default:
+		it.path = filepath.Join(e.CacheDir, "Alcove", "Sessions")
+	}
+	it.SizeBytes = dirSize(it.path)
+	dir := it.path
+	it.remove = func(context.Context, *UninstallEnv) (string, error) { return "", emptyDir(dir) }
+	return it, it.SizeBytes > 0
 }
 
 // staleSouls are the persona files of runs before this one (runtimes read
@@ -545,18 +639,31 @@ func (e *UninstallEnv) setAside(p string) (string, error) {
 	if fi.Mode()&os.ModeSymlink != 0 {
 		return "", os.Remove(p)
 	}
+	backup, err := e.moveAside(p)
+	if err != nil {
+		return "", err
+	}
+	return "备份在 " + e.display(backup), nil
+}
+
+// moveAside moves the file at p to <data>/uninstall-backups.
+func (e *UninstallEnv) moveAside(p string) (backup string, err error) {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return "", err
+	}
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return "", err
 	}
-	backup := unusedPath(filepath.Join(e.DataDir, "uninstall-backups", e.Now().Format("20060102-150405")+"-"+filepath.Base(p)))
+	backup = unusedPath(filepath.Join(e.DataDir, "uninstall-backups", e.Now().Format("20060102-150405")+"-"+filepath.Base(p)))
 	if err := fsutil.WriteFile(backup, b, fi.Mode().Perm()); err != nil {
 		return "", fmt.Errorf("备份失败，没有删除：%w", err)
 	}
 	if err := os.Remove(p); err != nil {
 		return "", err
 	}
-	return "备份在 " + e.display(backup), nil
+	return backup, nil
 }
 
 func unusedPath(want string) string {

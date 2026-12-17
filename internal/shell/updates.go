@@ -246,19 +246,9 @@ func (s *Shell) KeepAwake() bool { return s.updates.keepAwake.Load() }
 func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "后台运行", func() {
 		prefRow(c, pal, "接受派来的任务", "", func() {
-			on := s.settings.AcceptRemoteTasks
+			on := s.deviceSettings().AcceptRemoteTasks
 			if toggle(c, &on).Label("接受别的设备派来的任务").Changed() {
-				s.settings.AcceptRemoteTasks = on
-				go func() {
-					st, err := s.App.Settings()
-					if err == nil {
-						st.AcceptRemoteTasks = on
-						err = s.App.SaveSettings(st)
-					}
-					if err != nil {
-						s.post(func() { s.notice = "保存设置失败：" + describe(err) })
-					}
-				}()
+				s.updateDeviceSettings(func(st *app.Settings) { st.AcceptRemoteTasks = on })
 			}
 		})
 		prefRow(c, pal, "防止睡眠", "", func() {
@@ -273,16 +263,7 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 // setKeepAwake saves this device's Settings.KeepAwake.
 func (s *Shell) setKeepAwake(on bool) {
 	s.updates.keepAwake.Store(on)
-	go func() {
-		st, err := s.App.Settings()
-		if err == nil {
-			st.KeepAwake = on
-			err = s.App.SaveSettings(st)
-		}
-		if err != nil {
-			s.post(func() { s.notice = "保存设置失败：" + describe(err) })
-		}
-	}()
+	s.updateDeviceSettings(func(st *app.Settings) { st.KeepAwake = on })
 }
 
 // Updates are this device's: these save its settings even while the window
@@ -342,11 +323,13 @@ func (s *Shell) saveUpdateSource() {
 	go func() {
 		err := s.Updater.SetSource(src)
 		if err == nil {
+			s.settingsSave.Lock()
 			var st app.Settings
 			if st, err = s.App.Settings(); err == nil {
 				st.UpdateSource = src
 				err = s.App.SaveSettings(st)
 			}
+			s.settingsSave.Unlock()
 		}
 		s.reload()
 		s.post(func() {
@@ -500,7 +483,11 @@ func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
 	if mode == update.ModeOff {
 		return
 	}
-	prefRow(c, pal, "更新延迟", "新版本发布满这些天才提供给你", func() {
+	delayHint := "新版本发布满这些天才提供给你"
+	if st.UpdateSource != "" {
+		delayHint += "。镜像上只有最新一版，发版频繁时可能一直等不满，要用就点「立即下载」"
+	}
+	prefRow(c, pal, "更新延迟", delayHint, func() {
 		days := st.EffectiveUpdateDelayDays()
 		opts := slices.Clone(update.DelayDayOptions)
 		if !slices.Contains(opts, days) {
