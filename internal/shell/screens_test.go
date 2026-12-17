@@ -288,11 +288,12 @@ func TestScreens(t *testing.T) {
 			sv.current = ""
 		}
 		s.mu.Unlock()
-		shot("new-model")
+		// A new task ready to run, then its model and effort open.
+		shot("new-run")
 		s.mu.Lock()
 		s.runMenu = true
 		s.mu.Unlock()
-		shot("new-run")
+		shot("new-model")
 		// The same model, its thinking effort turned up: the slider.
 		s.mu.Lock()
 		s.settings.SetEffortFor("c2", "gpt-6.1-sol", "xhigh")
@@ -457,12 +458,24 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}
 		s.mu.Unlock()
+		// A question the agent asks on a task at work, chosen on 待处理: the
+		// shot is of the question, not the approvals listed over it.
+		var ask []alrt.Question
+		if err := json.Unmarshal([]byte(`[{"id":"scope","question":"README 里的哪些部分要分析？","options":[
+			{"label":"全部","description":"从头到尾通读，给出整体评价"},
+			{"label":"只看安装和使用","description":"跳过背景介绍和贡献指南"}]}]`), &ask); err != nil {
+			t.Fatal(err)
+		}
+		askCtx, cancelAsk := context.WithCancel(context.Background())
+		go s.AnswerQuestions(askCtx, "rt1", alrt.QuestionRequest{RequestID: "q-ask", SessionID: "task-c", Questions: ask})
+		until(t, tt, s, func() bool { return len(v.questions) == 1 })
 		s.mu.Lock()
 		s.page = PageWaiting
-		// The shot is of the ask, not the approval the list would open on.
-		s.inboxSel = "ask:0@precinct/dailya1"
+		s.inboxSel = "q:q-ask"
 		s.mu.Unlock()
 		shot("waiting-ask")
+		cancelAsk()
+		until(t, tt, s, func() bool { return len(v.questions) == 0 })
 		s.mu.Lock()
 		s.taskAsks = nil
 		s.inboxSel = ""
@@ -595,7 +608,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}
 		s.page = PageWaiting
-		s.inboxSel = "ask:0@precinct/dailya1"
+		s.inboxSel = ""
 		s.mu.Unlock()
 		tt.SetSize(1280, 1100)
 		shot("waiting-groups")

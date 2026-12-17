@@ -226,12 +226,9 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
-		s.previewX = 0
 		if preview {
-			pv := ui.Column(c).Key("task-preview").Width(previewW).Shrink(0).MinHeight(0).Background(pal.content).
-				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline)
-			s.previewX = pv.LayoutBounds().X
-			pv.Children(func() { s.taskPreview(c, pal, r) })
+			ui.Column(c).Key("task-preview").Width(previewW).Shrink(0).MinHeight(0).Background(pal.content).
+				BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() { s.taskPreview(c, pal, r) })
 		}
 	})
 }
@@ -628,7 +625,6 @@ type taskPanelUI struct {
 	previewDrafts map[string]*string // the preview's boxes, their words by row key
 	taskFold      map[string]bool    // folded status groups on the task page
 	newMenuOpen   bool               // the 新建 chevron's popover is open
-	previewX      float32            // where the preview's left edge was the frame before, 0 with none
 
 	// previewScroll is where the preview of row previewFor is scrolled: it
 	// follows its foot, where the newest lines and what waits on the user

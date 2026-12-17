@@ -104,7 +104,7 @@ func (s *Shell) askWorkspaces() []workspace.Workspace {
 func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titled bool) {
 	t := c.Theme()
 	name := s.pluginTitle(ask.plugin)
-	slip(c, pal, key).Children(func() {
+	waitCard(c, pal, key).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if titled {
 				s.speakerMark(c, ask.plugin, 26)
