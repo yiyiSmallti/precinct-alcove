@@ -80,7 +80,7 @@ func (s *Shell) scanHosts() {
 			defer cancel()
 			distros, e := hostlink.WSL(ctx, false)
 			if e != nil {
-				err = errors.Join(err, fmt.Errorf("读取 WSL 失败：%w", e))
+				err = errors.Join(err, fmt.Errorf("%s%w", tx("读取 WSL 失败："), e))
 			}
 			list = append(list, distros...)
 		}
@@ -96,9 +96,9 @@ func (s *Shell) scanHosts() {
 				}
 			}
 			if err != nil {
-				h.message = err.Error()
+				h.message = linkText(err.Error())
 			} else if len(list) == 0 {
-				h.message = "没有找到可连接的主机。"
+				h.message = tx("没有找到可连接的主机。")
 			}
 		})
 	}()
@@ -106,23 +106,23 @@ func (s *Shell) scanHosts() {
 
 func (s *Shell) linkedSettings(c *ui.Context, pal *palette) {
 	h := &s.links
-	title := "SSH 主机"
-	hint := "从 ~/.ssh/config 导入，登录、跳板和硬件密钥都由系统的 ssh 处理。"
+	title := tx("SSH 主机")
+	hint := tx("从 ~/.ssh/config 导入，登录、跳板和硬件密钥都由系统的 ssh 处理。")
 	if runtime.GOOS == "windows" {
-		title += " 与 WSL"
-		hint += "同时列出 WSL 发行版。"
+		title += tx(" 与 WSL")
+		hint += tx("同时列出 WSL 发行版。")
 	}
 	settingsGroup(c, pal, title, func() {
-		prefRow(c, pal, "可用主机", hint, func() {
+		prefRow(c, pal, tx("可用主机"), hint, func() {
 			if h.scanning {
 				ui.Spinner(c)
-			} else if smallButton(c, btnSecondary, "读取主机列表").Clicked() {
+			} else if smallButton(c, btnSecondary, tx("读取主机列表")).Clicked() {
 				s.scanHosts()
 			}
 		})
 		ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
 			if len(h.targets) > 0 {
-				smallButton(c, btnSecondary, h.selected.Label()).Label("选择运行主机").AlignSelf(ui.Start).PopoverMenuButton(func(m *ui.Menu) {
+				smallButton(c, btnSecondary, h.selected.Label()).Label(tx("选择运行主机")).AlignSelf(ui.Start).PopoverMenuButton(func(m *ui.Menu) {
 					for _, target := range h.targets {
 						if m.Item(target.Label()).Radio(h.selected == target).Chosen() {
 							s.chooseHost(target)
@@ -133,9 +133,9 @@ func (s *Shell) linkedSettings(c *ui.Context, pal *palette) {
 					s.forwardRows(c, pal)
 				}
 				if h.sessions[h.selected] == nil {
-					ui.Text(c, "远端没有安装 Alcove 时，会下载同版本的 Linux 宿主包，部署到远端的 ~/.alcove-host 并启动。断开后任务继续运行。").FontSize(12).TextColor(pal.subtle)
-					textField(c, pal, &h.archive, btnS, true).Label("本机宿主包").Placeholder("改用本机的宿主包（.tar.gz 路径，可留空）")
-					if smallButton(c, btnPrimary, "连接并新建任务").AlignSelf(ui.Start).Clicked() {
+					ui.Text(c, tx("远端没有安装 Alcove 时，会下载同版本的 Linux 宿主包，部署到远端的 ~/.alcove-host 并启动。断开后任务继续运行。")).FontSize(12).TextColor(pal.subtle)
+					textField(c, pal, &h.archive, btnS, true).Label(tx("本机宿主包")).Placeholder(tx("改用本机的宿主包（.tar.gz 路径，可留空）"))
+					if smallButton(c, btnPrimary, tx("连接并新建任务")).AlignSelf(ui.Start).Clicked() {
 						s.connectLinked(hostlink.Link{Target: h.selected, Forwards: h.ports, Package: strings.TrimSpace(h.archive)}, true)
 					}
 				}
@@ -144,7 +144,7 @@ func (s *Shell) linkedSettings(c *ui.Context, pal *palette) {
 				s.linkedRow(c, pal, target)
 			}
 			if h.message != "" {
-				ui.Text(c, h.message).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
+				ui.Text(c, linkText(h.message)).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
 			}
 		})
 	})
@@ -157,23 +157,23 @@ func (s *Shell) linkedRow(c *ui.Context, pal *palette, target hostlink.Target) {
 		s.sshQuestion(c, pal, target, session)
 	}
 	ui.Row(c).Key("link:" + target.ID()).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, target.Label()+" · "+session.status).FontSize(12).Grow(1).MinWidth(0).Selectable()
+		ui.Text(c, target.Label()+" · "+linkText(session.status)).FontSize(12).Grow(1).MinWidth(0).Selectable()
 		alive := clientAlive(session.client)
-		if alive && smallButton(c, btnSecondary, "新建任务").Clicked() {
+		if alive && smallButton(c, btnSecondary, tx("新建任务")).Clicked() {
 			s.openLinked(session.client)
 		}
-		if alive && session.managed && session.version != s.App.Version() && smallButton(c, btnSecondary, "更新远端").Clicked() {
+		if alive && session.managed && session.version != s.App.Version() && smallButton(c, btnSecondary, tx("更新远端")).Clicked() {
 			s.relink(target, hostlink.Link{Update: true, Package: strings.TrimSpace(s.links.archive)})
 			return
 		}
-		if session.stuck && smallButton(c, btnSecondary, "立即重连").Clicked() {
+		if session.stuck && smallButton(c, btnSecondary, tx("立即重连")).Clicked() {
 			s.relink(target, hostlink.Link{})
 			return
 		}
-		if smallButton(c, btnSecondary, "断开").Clicked() {
+		if smallButton(c, btnSecondary, tx("断开")).Clicked() {
 			s.dropLink(target)
 			if err := s.forwardStore().SetConnected(target, false); err != nil {
-				s.links.message = err.Error()
+				s.links.message = linkText(err.Error())
 			}
 			if session.client != nil && s.remote.activeID == session.client.DeviceID {
 				s.switchToDeviceLocked("")
@@ -204,40 +204,40 @@ func (s *Shell) forwardRows(c *ui.Context, pal *palette) {
 		h.ports, h.message = spec, ""
 		return true
 	}
-	ui.Text(c, "端口转发 · 保存在本机，每次连接时恢复").FontSize(12).TextColor(pal.subtle)
+	ui.Text(c, tx("端口转发 · 保存在本机，每次连接时恢复")).FontSize(12).TextColor(pal.subtle)
 	for i, f := range list {
-		text := "本机 " + f.Listen + " → 远端 " + f.Dest
+		text := fmt.Sprintf(tx("本机 %s → 远端 %s"), f.Listen, f.Dest)
 		if f.Remote {
-			text = "远端 " + f.Listen + " → 本机 " + f.Dest
+			text = fmt.Sprintf(tx("远端 %s → 本机 %s"), f.Listen, f.Dest)
 		}
 		ui.Row(c).Key("forward:" + f.String()).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, text).FontSize(12).Grow(1).MinWidth(0).Selectable()
-			if smallButton(c, btnSecondary, "移除").Label("移除转发 " + text).Clicked() {
+			if smallButton(c, btnSecondary, tx("移除")).Label(fmt.Sprintf(tx("移除转发 %s"), text)).Clicked() {
 				save(slices.Delete(slices.Clone(list), i, i+1))
 			}
 		})
 	}
 	ui.Row(c).Key("forward-new").Gap(8).AlignItems(ui.Center).Children(func() {
-		from, to := "本机端口", "远端地址，如 localhost:80"
+		from, to := tx("本机端口"), tx("远端地址，如 localhost:80")
 		if h.toRemote {
-			from, to = "远端端口", "本机地址，如 localhost:80"
+			from, to = tx("远端端口"), tx("本机地址，如 localhost:80")
 		}
-		direction := "本机 → 远端"
+		direction := tx("本机 → 远端")
 		if h.toRemote {
-			direction = "远端 → 本机"
+			direction = tx("远端 → 本机")
 		}
-		smallButton(c, btnSecondary, direction).Label("转发方向").PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item("本机 → 远端").Radio(!h.toRemote).Chosen() {
+		smallButton(c, btnSecondary, direction).Label(tx("转发方向")).PopoverMenuButton(func(m *ui.Menu) {
+			if m.Item(tx("本机 → 远端")).Radio(!h.toRemote).Chosen() {
 				h.toRemote = false
 			}
-			if m.Item("远端 → 本机").Radio(h.toRemote).Chosen() {
+			if m.Item(tx("远端 → 本机")).Radio(h.toRemote).Chosen() {
 				h.toRemote = true
 			}
 		})
-		textField(c, pal, &h.listen, btnS, true).Label("监听端口").Placeholder(from).Width(96)
-		textField(c, pal, &h.dest, btnS, true).Label("转发目标").Placeholder(to).Grow(1).MinWidth(0)
+		textField(c, pal, &h.listen, btnS, true).Label(tx("监听端口")).Placeholder(from).Width(96)
+		textField(c, pal, &h.dest, btnS, true).Label(tx("转发目标")).Placeholder(to).Grow(1).MinWidth(0)
 		usable := strings.TrimSpace(h.listen) != "" && strings.TrimSpace(h.dest) != ""
-		if smallUsableButton(c, btnSecondary, "添加转发", usable).Clicked() && usable {
+		if smallUsableButton(c, btnSecondary, tx("添加转发"), usable).Clicked() && usable {
 			f := hostlink.Forward{Remote: h.toRemote, Listen: strings.TrimSpace(h.listen), Dest: strings.TrimSpace(h.dest)}
 			if save(append(slices.Clone(list), f)) {
 				h.listen, h.dest = "", ""
@@ -246,8 +246,8 @@ func (s *Shell) forwardRows(c *ui.Context, pal *palette) {
 	})
 	if session := h.sessions[h.selected]; session != nil && session.ports != h.ports {
 		ui.Row(c).Key("forward-apply").Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "转发有改动，重新连接后生效，任务不受影响。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
-			if smallButton(c, btnSecondary, "重新连接").Clicked() {
+			ui.Text(c, tx("转发有改动，重新连接后生效，任务不受影响。")).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+			if smallButton(c, btnSecondary, tx("重新连接")).Clicked() {
 				s.relink(h.selected, hostlink.Link{})
 			}
 		})
@@ -351,7 +351,7 @@ func (s *Shell) startLink(l hostlink.Link, open, quiet bool) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &linkedHost{cancel: cancel, status: "正在连接…", ports: l.Forwards, wake: make(chan struct{}, 1)}
+	session := &linkedHost{cancel: cancel, status: tx("正在连接…"), ports: l.Forwards, wake: make(chan struct{}, 1)}
 	l.Wake, l.Client = session.wake, s.App.Identity.ID
 	h.sessions[l.Target] = session
 	h.message = ""
@@ -373,7 +373,7 @@ func (s *Shell) startLink(l hostlink.Link, open, quiet bool) {
 	l.Progress = func(text string) {
 		s.post(func() {
 			if h.sessions[l.Target] == session {
-				session.status, session.stuck = text, false
+				session.status, session.stuck = linkText(text), false
 			}
 		})
 	}
@@ -387,12 +387,12 @@ func (s *Shell) startLink(l hostlink.Link, open, quiet bool) {
 				return
 			}
 			if u.Err != nil {
-				session.status = u.Err.Error()
+				session.status = linkText(u.Err.Error())
 				session.stuck = u.Retry == hostlink.UntilWake
 				if session.stuck {
-					session.status += "。网络恢复或电脑唤醒后会再试"
+					session.status += tx("。网络恢复或电脑唤醒后会再试")
 				} else if u.Retry > 0 {
-					session.status = fmt.Sprintf("%s，%d 秒后重连", session.status, int(u.Retry.Seconds()))
+					session.status = fmt.Sprintf(tx("%s，%d 秒后重连"), session.status, int(u.Retry.Seconds()))
 				} else {
 					cancel()
 					delete(h.sessions, l.Target)
@@ -412,13 +412,13 @@ func (s *Shell) startLink(l hostlink.Link, open, quiet bool) {
 				return
 			}
 			answering.Store(true)
-			session.client, session.status, session.stuck = u.Client, "已连接", u.Info.Warning != ""
+			session.client, session.status, session.stuck = u.Client, tx("已连接"), u.Info.Warning != ""
 			session.managed, session.version = u.Info.Managed, u.Snapshot.Device.AlcoveVersion
 			if u.Info.Warning != "" {
-				session.status += " · " + u.Info.Warning
+				session.status += " · " + linkText(u.Info.Warning)
 			}
 			if err := s.forwardStore().SetConnected(l.Target, true); err != nil {
-				h.message = err.Error()
+				h.message = linkText(err.Error())
 			}
 			if !clientAlive(u.Client) {
 				return
@@ -444,7 +444,7 @@ func (s *Shell) openLinked(rc *mesh.RemoteClient) {
 				return
 			}
 			if err != nil || !clientAlive(rc) {
-				s.notice = "主机已断开，请在设备设置中重新连接。"
+				s.notice = tx("主机已断开，请在设备设置中重新连接。")
 				return
 			}
 			s.showLinked(rc, snap, true)
@@ -473,12 +473,53 @@ func (s *Shell) showLinked(rc *mesh.RemoteClient, snap *mesh.Snapshot, newTask b
 
 func linkedTransport(t string) bool { return t == "ssh" || t == "wsl" }
 
+// linkText translates a host link's status or error when it is shown. Some
+// messages come from the hostlink package with details filled in, so translate
+// those around the detail.
+func linkText(s string) string {
+	if t := tx(s); t != s {
+		return t
+	}
+	switch {
+	case strings.HasPrefix(s, "正在下载 ") && strings.HasSuffix(s, " 宿主包…"):
+		return fmt.Sprintf(tx("正在下载 %s 宿主包…"), strings.TrimSuffix(strings.TrimPrefix(s, "正在下载 "), " 宿主包…"))
+	case strings.HasPrefix(s, "部分端口转发没有启动："):
+		return tx("部分端口转发没有启动：") + strings.TrimPrefix(s, "部分端口转发没有启动：")
+	case strings.HasPrefix(s, "下载宿主包失败：") && strings.HasSuffix(s, "。也可以自己下载后填写本机路径"):
+		detail := strings.TrimSuffix(strings.TrimPrefix(s, "下载宿主包失败："), "。也可以自己下载后填写本机路径")
+		return fmt.Sprintf(tx("下载宿主包失败：%s。也可以自己下载后填写本机路径"), linkText(detail))
+	case strings.HasPrefix(s, "请填写本机的 ") && strings.HasSuffix(s, " 宿主 .tar.gz 包路径，或先在远端安装 alcove"):
+		platform := strings.TrimSuffix(strings.TrimPrefix(s, "请填写本机的 "), " 宿主 .tar.gz 包路径，或先在远端安装 alcove")
+		return fmt.Sprintf(tx("请填写本机的 %s 宿主 .tar.gz 包路径，或先在远端安装 alcove"), platform)
+	case strings.HasPrefix(s, "远端需要 ") && strings.HasSuffix(s, " 包"):
+		return fmt.Sprintf(tx("远端需要 %s 包"), strings.TrimSuffix(strings.TrimPrefix(s, "远端需要 "), " 包"))
+	case strings.HasPrefix(s, "主机密钥和保存的不一致，已拒绝连接，可能有人冒充这台主机。确认是你重装了它之后，删掉 ") && strings.HasSuffix(s, " 这一行再连接"):
+		where := strings.TrimSuffix(strings.TrimPrefix(s, "主机密钥和保存的不一致，已拒绝连接，可能有人冒充这台主机。确认是你重装了它之后，删掉 "), " 这一行再连接")
+		return fmt.Sprintf(tx("主机密钥和保存的不一致，已拒绝连接，可能有人冒充这台主机。确认是你重装了它之后，删掉 %s 这一行再连接"), where)
+	case strings.HasPrefix(s, "无效的转发规则 "):
+		return tx("无效的转发规则 ") + strings.TrimPrefix(s, "无效的转发规则 ")
+	case strings.HasPrefix(s, "无效的端口 "):
+		return tx("无效的端口 ") + strings.TrimPrefix(s, "无效的端口 ")
+	case strings.HasPrefix(s, "重复监听端口 "):
+		return tx("重复监听端口 ") + strings.TrimPrefix(s, "重复监听端口 ")
+	case strings.HasPrefix(s, "无法读取主机配置 "):
+		return tx("无法读取主机配置 ") + strings.TrimPrefix(s, "无法读取主机配置 ")
+	case strings.HasSuffix(s, " 的签名不对，已拒绝使用"):
+		return fmt.Sprintf(tx("%s 的签名不对，已拒绝使用"), strings.TrimSuffix(s, " 的签名不对，已拒绝使用"))
+	case strings.HasPrefix(s, "没有拿到宿主包的签名："):
+		return tx("没有拿到宿主包的签名：") + linkText(strings.TrimPrefix(s, "没有拿到宿主包的签名："))
+	case strings.HasPrefix(s, "这个版本没有 ") && strings.HasSuffix(s, " 宿主包"):
+		return fmt.Sprintf(tx("这个版本没有 %s 宿主包"), strings.TrimSuffix(strings.TrimPrefix(s, "这个版本没有 "), " 宿主包"))
+	}
+	return s
+}
+
 func (s *Shell) hostChoices(m *ui.Menu) {
 	if s.App == nil || s.App.Mesh == nil {
 		return
 	}
-	m.Submenu("运行主机 · "+s.activeDeviceLabel(), func(m *ui.Menu) {
-		if m.Item("本机").Radio(!s.isRemote() || s.showsHost()).Chosen() {
+	m.Submenu(fmt.Sprintf(tx("运行主机 · %s"), s.activeDeviceLabel()), func(m *ui.Menu) {
+		if m.Item(tx("本机")).Radio(!s.isRemote() || s.showsHost()).Chosen() {
 			s.switchToDeviceLocked("")
 			if s.hostID == "" {
 				s.newTaskHere()
@@ -490,7 +531,7 @@ func (s *Shell) hostChoices(m *ui.Menu) {
 				s.openLinked(rc)
 			}
 		}
-		if m.Item("连接运行主机…").Chosen() {
+		if m.Item(tx("连接运行主机…")).Chosen() {
 			if s.isRemote() && !s.showsHost() {
 				s.switchToDeviceLocked("")
 			}
@@ -534,12 +575,12 @@ func (s *Shell) hostAskpass(t hostlink.Target, session *linkedHost) hostlink.Ask
 				return
 			}
 			if prompt.Mode == "none" {
-				session.status = prompt.Text
-				s.notice = t.Label() + " · " + prompt.Text
+				session.status = linkText(prompt.Text)
+				s.notice = t.Label() + " · " + linkText(prompt.Text)
 				return
 			}
 			session.prompt = q
-			s.notice = t.Label() + " 需要验证，请在「设置 → 设备」中完成。"
+			s.notice = fmt.Sprintf(tx("%s 需要验证，请在「设置 → 设备」中完成。"), t.Label())
 		})
 		if prompt.Mode == "none" {
 			return "", true
@@ -568,16 +609,16 @@ func (s *Shell) sshQuestion(c *ui.Context, pal *palette, target hostlink.Target,
 		q.reply <- a
 	}
 	ui.Column(c).Key("ssh-auth:" + target.ID()).Gap(8).Children(func() {
-		confirm := "确认验证"
+		confirm := tx("确认验证")
 		if q.Mode == hostlink.HostKey {
-			ui.Text(c, target.Label()+" · 第一次连接这台主机，请核对指纹是否和主机上的一致：").FontSize(13)
-			confirm = "信任并连接"
+			ui.Text(c, fmt.Sprintf(tx("%s · 第一次连接这台主机，请核对指纹是否和主机上的一致："), target.Label())).FontSize(13)
+			confirm = tx("信任并连接")
 		}
 		ui.Text(c, strings.TrimSpace(q.Text)).FontSize(13).Selectable()
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			yesNo := q.Mode == "confirm" || q.Mode == hostlink.HostKey
 			if !yesNo {
-				textField(c, pal, &q.value, btnS, true).Password().Label("验证信息").Placeholder("验证信息，仅本次使用").Grow(1)
+				textField(c, pal, &q.value, btnS, true).Password().Label(tx("验证信息")).Placeholder(tx("验证信息，仅本次使用")).Grow(1)
 			}
 			if smallButton(c, btnPrimary, confirm).Clicked() {
 				if yesNo {
@@ -586,7 +627,7 @@ func (s *Shell) sshQuestion(c *ui.Context, pal *palette, target hostlink.Target,
 				answer(sshAnswer{q.value, true})
 				return
 			}
-			if smallButton(c, btnSecondary, "取消验证").Clicked() {
+			if smallButton(c, btnSecondary, tx("取消验证")).Clicked() {
 				if q.Mode == hostlink.HostKey {
 					answer(sshAnswer{"no", true})
 				} else {
