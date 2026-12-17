@@ -3,7 +3,7 @@ package cloud.precinct.alcovego;
 import static cloud.precinct.alcovego.Strings.tr;
 
 import android.content.*;
-import android.net.Uri;
+import android.net.*;
 import android.widget.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -215,6 +215,107 @@ final class Diagnostics {
     a.controls.page(tr("连接日志"), root, null);
   }
 
+  String lastCheck() {
+    long at = stored().lastCheckedAt;
+    return at <= 0
+        ? ""
+        : tr("上次检查 %s", Strings.ago(Math.max(0, System.currentTimeMillis() - at) / 60000));
+  }
+
+  // Asks every paired computer the way connecting does, then says what to try.
+  void check(LinearLayout found, TextView go) {
+    ConnectivityManager net = a.getSystemService(ConnectivityManager.class);
+    NetworkCapabilities link = net.getNetworkCapabilities(net.getActiveNetwork());
+    boolean network = link != null,
+        vpn = network && link.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+        // Under a VPN the connection beneath is not told, so the advice covers both.
+        wifi =
+            network
+                && (link.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || link.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+    found.removeAllViews();
+    a.gap(found, 8);
+    result(
+        found,
+        network,
+        tr("手机网络"),
+        !network ? tr("没有联网") : vpn ? "VPN" : wifi ? "Wi-Fi" : tr("移动数据"));
+    JSONObject phone = a.phone;
+    List<JSONObject> list = phone == null ? new ArrayList<>() : paired();
+    if (list.isEmpty()) {
+      result(found, false, tr("已配对的电脑"), tr("还没有，先在电脑上生成配对码"));
+      if (!network) advice(found, Checkup.causes(false, false, false, 0, 0, 0));
+      return;
+    }
+    go.setEnabled(false);
+    go.setText(tr("正在排查…"));
+    int[] left = {list.size()}, online = {0}, away = {0}, refused = {0};
+    Runnable one =
+        () -> {
+          if (--left[0] > 0) return;
+          go.setEnabled(true);
+          go.setText(tr("重新排查"));
+          advice(found, Checkup.causes(network, wifi, vpn, online[0], away[0], refused[0]));
+        };
+    String name = a.phoneName();
+    for (JSONObject c : list) {
+      if (current(c)) {
+        online[0]++;
+        result(found, true, c.optString("name"), a.controls.transport());
+        one.run();
+        continue;
+      }
+      jobs.execute(
+          () -> {
+            String how = null, why = "";
+            boolean no = false;
+            try (Remote r = Remote.connect(c, phone, name)) {
+              how = r.transport;
+            } catch (Exception e) {
+              no = e instanceof Remote.RefusedException;
+              why = a.error(e);
+            }
+            String transport = how, reason = why;
+            boolean turned = no;
+            a.ui.post(
+                () -> {
+                  if (transport != null) {
+                    online[0]++;
+                    if (c.optString("id").equals(a.computer())) a.reconnect();
+                  } else if (turned) refused[0]++;
+                  else away[0]++;
+                  result(
+                      found,
+                      transport != null,
+                      c.optString("name"),
+                      transport == null ? reason : Controls.transport(transport));
+                  one.run();
+                });
+          });
+    }
+  }
+
+  private void result(LinearLayout box, boolean good, String title, String detail) {
+    LinearLayout line = a.row(), words = a.column();
+    a.pad(line, 2, 6);
+    line.addView(a.pc.line(good ? "✓" : "✕", 16, good ? a.GREEN : a.RED, true), a.dp(24), -2);
+    a.fill(words, a.pc.line(title, 15, a.INK, true));
+    a.fill(words, a.text(detail, 13, a.subtle, false));
+    a.grow(line, words);
+    a.fill(box, line);
+  }
+
+  private void advice(LinearLayout box, List<String> causes) {
+    a.gap(box, 6);
+    if (causes.isEmpty()) {
+      a.label(box, tr("没有发现问题。"));
+      return;
+    }
+    a.label(box, tr("可以按顺序试试："));
+    for (String cause : causes)
+      a.controls.row(box, Checkup.title(cause), "", "", () -> a.settings.steps(cause));
+  }
+
   String version() {
     try {
       return a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
@@ -275,7 +376,7 @@ final class Diagnostics {
                     a.controls.confirm(
                         tr("有新版本 %s", release.version),
                         tr("在浏览器中打开下载页。下载后直接覆盖安装，配对记录会保留。"),
-                        () -> open(release.pageUrl));
+                        () -> a.links.outside(release.pageUrl));
                 else if (release != null && a.state.has("role") && a.session == null) a.home(false);
               });
         });
@@ -290,7 +391,10 @@ final class Diagnostics {
     a.grow(row, a.pc.line(tr("有新版本 %s", release.version), 14, a.INK, true));
     row.addView(
         a.button(
-            tr("下载"), android.graphics.Color.TRANSPARENT, a.BLUE, () -> open(release.pageUrl)));
+            tr("下载"),
+            android.graphics.Color.TRANSPARENT,
+            a.BLUE,
+            () -> a.links.outside(release.pageUrl)));
     row.addView(
         a.button(
             tr("忽略"),
@@ -304,17 +408,5 @@ final class Diagnostics {
             }));
     a.fill(box, row);
     a.gap(box, 10);
-  }
-
-  void open(String url) {
-    if (!AppUpdater.isSafeHttpsUrl(url)) {
-      a.toast(tr("链接无效"));
-      return;
-    }
-    try {
-      a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-    } catch (ActivityNotFoundException e) {
-      a.toast(tr("手机上没有可用的浏览器"));
-    }
   }
 }
