@@ -1179,6 +1179,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		s.notifyTerminalRemote(v, tk, false)
 		h.Abstain()
 	case "Stop":
+		s.notifyTerminalTurn(tk, false)
 		tk.session.Status = "idle"
 		// The turn is over: what the TUI waited on in the terminal (a
 		// permission or question answered there; its own notice of it may
@@ -1202,6 +1203,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		case typ == "permission_prompt" && s.termAsking(v, tk):
 			// The approval card asks.
 		default:
+			s.notifyTerminalWaiting(tk)
 			ts.needsTerminal = true
 			ts.why = msg
 			s.notifyTerminalRemote(v, tk, false)
@@ -1214,6 +1216,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 			return
 		}
 		h.Abstain()
+		s.notifyTerminalWaiting(tk)
 		ts.needsTerminal = true
 		switch h.Field("tool_name") {
 		case "ExitPlanMode":
@@ -1378,6 +1381,9 @@ func (s *Shell) terminalAttention(v *wsView, tk *taskView, gen int, what string)
 	if time.Since(ts.lastStop) < 2*time.Second || s.termAsking(v, tk) {
 		return
 	}
+	if what != "" { // a bell has its own notice (notifyTerminalBell)
+		s.notifyTerminalWaiting(tk)
+	}
 	ts.needsTerminal = true
 	ts.why = what
 	s.notifyTerminalRemote(v, tk, false)
@@ -1420,12 +1426,14 @@ func (s *Shell) terminalStatus(v *wsView, tk *taskView, gen int, r progstatus.Re
 		if why == "" {
 			why = "在终端里等你"
 		}
+		s.notifyTerminalWaiting(tk)
 		ts.needsTerminal, ts.why, ts.statusWaits = true, clip(why, 200), true
 	default:
 		wasRunning := tk.session.Status == "running"
 		tk.session.Status = "idle"
 		clear()
 		if wasRunning {
+			s.notifyTerminalTurn(tk, false)
 			// The turn's last lines may have been read while it still ran:
 			// the ledger takes the turn now, not at the next change.
 			s.exportTerminal(v, tk)
@@ -1746,6 +1754,7 @@ func (s *Shell) Activity() (running, waiting int) {
 			}
 		}
 		waiting = s.waitingSummary("").n
+		s.setDockBadge(waiting, false)
 	})
 	return running, waiting
 }

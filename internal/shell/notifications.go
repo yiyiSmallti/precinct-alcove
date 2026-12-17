@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -35,7 +36,9 @@ type notificationsUI struct {
 	testStatus   string
 	testErr      bool
 	pickingAudio bool
-	cooldownMu   sync.Mutex
+	saveVersion  atomic.Uint64
+	badgeMu      sync.Mutex
+	badgeVersion atomic.Uint64
 	cooldowns    map[string]time.Time
 	playSoundFn  func(sound, customPath string, volume int) error
 }
@@ -90,17 +93,12 @@ func (s *Shell) reserveNotificationCooldown(key string, now time.Time) bool {
 		return true
 	}
 	n := &s.notifications
-	n.cooldownMu.Lock()
-	defer n.cooldownMu.Unlock()
 	if n.cooldowns == nil {
 		n.cooldowns = map[string]time.Time{}
 	}
 	if last, ok := n.cooldowns[key]; ok {
 		diff := now.Sub(last)
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff < notificationCooldown {
+		if diff.Abs() < notificationCooldown {
 			return false
 		}
 	}
@@ -108,10 +106,7 @@ func (s *Shell) reserveNotificationCooldown(key string, now time.Time) bool {
 	if len(n.cooldowns) > maxNotificationCooldown {
 		for k, ts := range n.cooldowns {
 			diff := now.Sub(ts)
-			if diff < 0 {
-				diff = -diff
-			}
-			if diff >= notificationCooldown {
+			if diff.Abs() >= notificationCooldown {
 				delete(n.cooldowns, k)
 			}
 		}
@@ -130,63 +125,84 @@ func (s *Shell) reserveNotificationCooldown(key string, now time.Time) bool {
 }
 
 func (s *Shell) notificationSettings() app.ResolvedNotificationSettings {
+	return s.localNotifications().Resolve()
+}
+
+func (s *Shell) localNotifications() *app.NotificationSettings {
 	if s.isRemote() && s.remote.local != nil {
-		return s.remote.local.settings.Notifications.Resolve()
+		return &s.remote.local.settings.Notifications
 	}
-	return s.settings.Notifications.Resolve()
+	return &s.settings.Notifications
 }
 
 func (s *Shell) updateNotificationSettings(fn func(*app.NotificationSettings)) {
-	if s.isRemote() {
-		if s.remote.local != nil {
-			fn(&s.remote.local.settings.Notifications)
-		}
-	} else {
-		fn(&s.settings.Notifications)
-	}
+	prefs := s.localNotifications()
+	fn(prefs)
 	s.syncDockBadge(false)
 	if s.App == nil {
 		return
 	}
+
+	// Each UI snapshot includes all earlier changes. Coalesce slider events
+	// and reject stale writers even if goroutines acquire the lock in reverse.
+	next := *prefs
+	version := s.notifications.saveVersion.Add(1)
 	s.saves.pending.Add(1)
 	go func() {
 		defer s.saves.pending.Done()
+		time.Sleep(120 * time.Millisecond)
 		s.settingsSave.Lock()
-		defer s.settingsSave.Unlock()
-		st, err := s.App.Settings()
-		if err == nil {
-			fn(&st.Notifications)
-			err = s.App.SaveSettings(st)
+		if version != s.notifications.saveVersion.Load() {
+			s.settingsSave.Unlock()
+			return
 		}
+		err := s.App.SaveNotificationSettings(next)
+		s.settingsSave.Unlock()
 		if err != nil {
-			s.post(func() { s.notice = "保存通知设置失败：" + describe(err) })
+			s.post(func() {
+				if version == s.notifications.saveVersion.Load() {
+					s.notice = "保存通知设置失败：" + describe(err)
+				}
+			})
 		}
 	}()
 }
 
-// OpenTaskSession brings the window to the task owning sessionID (for example,
-// when the user clicks a macOS/Windows desktop notification).
+// Local session ids are deliberately absent from mesh notifications.
+// Resolve again on click, including workspaces that have no open view yet.
 func (s *Shell) OpenTaskSession(sessionID string) {
 	if sessionID == "" {
 		return
 	}
 	s.post(func() {
-		if v, tk := s.alertTask(sessionID); v != nil && tk != nil {
+		if s.isRemote() && s.remote.local != nil {
+			s.switchToDeviceLocked("")
+		}
+		s.diff = nil
+		if v, tk := s.alertTask(sessionID); tk != nil {
 			s.openTask(v, tk.meta.ID)
 			return
 		}
 		for _, w := range s.workspaces {
-			v := s.views[w.ID]
-			if v == nil {
-				continue
-			}
-			for _, meta := range s.index[w.ID] {
-				if meta.ID == sessionID {
-					s.openTask(v, meta.ID)
+			if s.indexed(w.ID, sessionID) {
+				if v := s.view(w.ID); v != nil {
+					s.openTask(v, sessionID)
 					return
 				}
 			}
 		}
+		for _, row := range s.boardRows() {
+			plugin := app.BoardPlugin
+			if row.panel != nil {
+				plugin = row.panel.Plugin
+			}
+			if row.tk == nil && app.TaskSessionID(plugin, row.id) == sessionID {
+				s.page, s.taskSel = PageTasks, row.key
+				s.panelFilter, s.botFilter, s.boardWS, s.boardSearch = "", "", "", ""
+				return
+			}
+		}
+		s.notice = "找不到通知对应的任务，可能已被移除"
 	})
 }
 
@@ -197,55 +213,109 @@ func (s *Shell) soundPlayer() func(sound, customPath string, volume int) error {
 	return playNotificationSound
 }
 
-func (s *Shell) dispatchDesktopNotification(req DesktopNotification, cfg app.ResolvedNotificationSettings, allowFallback bool) {
-	notify := s.DesktopNotify
-	play := s.soundPlayer()
+// Every native banner uses the same silent flag. Play app-managed audio
+// only after the OS accepts the notification, never on denial or failure.
+type notificationDelivery struct {
+	cfg  app.ResolvedNotificationSettings
+	show func(DesktopNotification) error
+	play func(string, string, int) error
+}
+
+func (s *Shell) desktopDelivery() notificationDelivery {
+	d := notificationDelivery{s.notificationSettings(), s.DesktopNotify, s.soundPlayer()}
+	if s.notifications.playSoundFn == nil {
+		d.play = playNotificationSoundInFocus
+	}
+	if d.show == nil && s.Notify != nil {
+		notify := s.Notify
+		d.show = func(req DesktopNotification) error {
+			notify(req.Group, req.Title, req.Subtitle, req.Body)
+			return nil
+		}
+	}
+	if d.show == nil && s.Post != nil {
+		d.show = desktopAlertWithOptions
+	}
+	return d
+}
+
+func (d notificationDelivery) send(req DesktopNotification) (sent bool, err error) {
+	if d.show == nil {
+		return false, errors.New("当前环境不支持系统通知")
+	}
+	req.Silent = d.cfg.Sound != app.NotificationSoundSystem
+	if err := d.show(req); err != nil {
+		return false, err
+	}
+	if app.UsesCustomNotificationSound(d.cfg.Sound) && d.cfg.Volume > 0 {
+		return true, d.play(d.cfg.Sound, d.cfg.CustomSoundPath, d.cfg.Volume)
+	}
+	return true, nil
+}
+
+func (d notificationDelivery) dispatch(req DesktopNotification) {
+	if d.show == nil {
+		return
+	}
 	go func() {
-		var err error
-		if notify != nil {
-			err = notify(req)
-		} else if allowFallback {
-			err = desktopAlertWithOptions(req)
-		} else {
-			return
-		}
-		if err != nil {
-			if !errors.Is(err, mygo.ErrNotificationsDenied) {
-				log.Printf("notification: %v", err)
-			}
-			return
-		}
-		if app.UsesCustomNotificationSound(cfg.Sound) {
-			if serr := play(cfg.Sound, cfg.CustomSoundPath, cfg.Volume); serr != nil {
-				log.Printf("notification sound: %v", serr)
-			}
+		if _, err := d.send(req); err != nil && !errors.Is(err, mygo.ErrNotificationsDenied) {
+			log.Printf("notification: %v", err)
 		}
 	}()
+}
+
+func (s *Shell) notifyTerminalTurn(tk *taskView, waiting bool) {
+	kind, message := mesh.AlertDone, "本轮处理已结束"
+	if waiting {
+		kind, message = mesh.AlertQuestion, "终端里的任务等你处理"
+	}
+	s.notifyTaskAlert(mesh.TaskAlert{Session: tk.meta.ID, Kind: kind, Message: message})
+}
+
+// notifyTerminalWaiting tells of a terminal that starts to wait on the user,
+// before its state is set. One wait is announced by more than one of the
+// program's hooks, its OSC notice and its status report: the first that says
+// why counts. A bell says nothing, so what follows it is still news.
+func (s *Shell) notifyTerminalWaiting(tk *taskView) {
+	if ts := tk.term; ts.needsTerminal && ts.why != "" {
+		return
+	}
+	s.notifyTerminalTurn(tk, true)
 }
 
 // notifyTaskAlert delivers a desktop notification for a task alert when the
 // user's notification settings permit it.
 func (s *Shell) notifyTaskAlert(alert mesh.TaskAlert) {
-	cfg := s.notificationSettings()
+	d := s.desktopDelivery()
 	appFocused := s.Active != nil && s.Active()
-	if ok, _ := shouldDeliverDesktopNotification(cfg, alertCategory(alert.Kind), appFocused); !ok {
+	if ok, _ := shouldDeliverDesktopNotification(d.cfg, alertCategory(alert.Kind), appFocused); !ok {
 		return
 	}
-	if s.DesktopNotify == nil && s.Post == nil {
+	if d.show == nil {
 		return
 	}
 	if alert.Session != "" {
+		// notePanelTasks already delivers the actionable card, including
+		// subsequent choices on the same task.
+		if alert.Kind == mesh.AlertQuestion && s.App != nil && s.App.OnPanelTasks != nil {
+			for _, t := range s.waitingPanel() {
+				if app.TaskSessionID(t.Plugin, t.ID) == alert.Session {
+					return
+				}
+			}
+		}
 		key := "task:" + alert.Kind + ":" + alert.Session
 		if !s.reserveNotificationCooldown(key, s.nowTime()) {
 			return
 		}
+		// A bell rung for the same news adds nothing to it.
+		s.reserveNotificationCooldown("bell:"+alert.Session, s.nowTime())
 	}
 	req := DesktopNotification{
-		ID:     alert.ID,
-		Title:  "Alcove",
-		Body:   alert.Message,
-		Group:  "alcove:task",
-		Silent: cfg.Sound != app.NotificationSoundSystem,
+		ID:    alert.ID,
+		Title: "Alcove",
+		Body:  alert.Message,
+		Group: "alcove:task",
 	}
 	if v, tk := s.alertTask(alert.Session); tk != nil {
 		req.ID = "task:" + tk.meta.ID
@@ -258,8 +328,10 @@ func (s *Shell) notifyTaskAlert(alert mesh.TaskAlert) {
 		req.OnClick = func() { s.OpenTaskSession(sid) }
 	} else if alert.Kind == mesh.AlertApproval || alert.Kind == mesh.AlertQuestion {
 		req.OnClick = func() { s.OpenInbox(waitingNote) }
+	} else if alert.Kind != "" {
+		req.OnClick = func() { s.post(func() { s.page = PageTasks }) }
 	}
-	s.dispatchDesktopNotification(req, cfg, s.Post != nil)
+	d.dispatch(req)
 }
 
 // notifyTerminalBell delivers a desktop notification when a terminal emits BEL
@@ -268,138 +340,68 @@ func (s *Shell) notifyTerminalBell(v *wsView, tk *taskView, gen int) {
 	if v == nil || tk == nil || tk.term == nil || tk.term.gen != gen || tk.term.term == nil {
 		return
 	}
-	cfg := s.notificationSettings()
+	d := s.desktopDelivery()
 	appFocused := s.Active != nil && s.Active()
-	if ok, _ := shouldDeliverDesktopNotification(cfg, notifCategoryBell, appFocused); !ok {
+	if ok, _ := shouldDeliverDesktopNotification(d.cfg, notifCategoryBell, appFocused); !ok {
 		return
 	}
-	if s.DesktopNotify == nil && s.Post == nil {
+	if d.show == nil {
 		return
 	}
-	if !s.reserveNotificationCooldown("bell:"+v.ws.ID+":"+tk.meta.ID, s.nowTime()) {
+	if !s.reserveNotificationCooldown("bell:"+tk.meta.ID, s.nowTime()) {
 		return
 	}
 	sid := tk.meta.ID
 	req := DesktopNotification{
-		ID:       "bell:" + sid,
+		ID:       "task:" + sid, // what the task says next replaces it
 		Title:    "「" + clipRunes(taskTitle(tk), 32) + "」终端响铃",
 		Subtitle: s.wsName(v.ws),
 		Body:     "终端发出响铃，点击查看任务",
 		Group:    "ws:" + v.ws.ID,
-		Silent:   cfg.Sound != app.NotificationSoundSystem,
 		OnClick:  func() { s.OpenTaskSession(sid) },
 	}
-	s.dispatchDesktopNotification(req, cfg, s.Post != nil)
+	d.dispatch(req)
 }
 
 // deliverPluginNotification gates and sends a notification for a plugin inbox
 // item or folder ask (called on the UI thread under s.mu).
 func (s *Shell) deliverPluginNotification(cat notifCategory, plugin, title, subtitle, body string, shown bool) {
-	cfg := s.notificationSettings()
+	d := s.desktopDelivery()
 	appFocused := s.Active != nil && s.Active()
-	if ok, _ := shouldDeliverDesktopNotification(cfg, cat, appFocused); !ok {
+	if ok, _ := shouldDeliverDesktopNotification(d.cfg, cat, appFocused); !ok {
 		return
 	}
-	if cfg.SuppressWhenFocused && shown && s.Active == nil {
+	if d.cfg.SuppressWhenFocused && shown && s.Active == nil {
 		return
 	}
-	deliverPluginAlert(cfg, s.DesktopNotify, s.Notify, s.soundPlayer(), plugin, title, subtitle, body, func() { s.OpenInbox(plugin) })
-}
-
-func deliverPluginAlert(
-	cfg app.ResolvedNotificationSettings,
-	desktopNotify func(DesktopNotification) error,
-	notify func(plugin, title, subtitle, body string),
-	play func(sound, customPath string, volume int) error,
-	plugin, title, subtitle, body string,
-	onClick func(),
-) {
-	if desktopNotify != nil {
-		req := DesktopNotification{
-			Title:    title,
-			Subtitle: subtitle,
-			Body:     body,
-			Group:    plugin,
-			Silent:   cfg.Sound != app.NotificationSoundSystem,
-			OnClick:  onClick,
-		}
-		go func() {
-			if err := desktopNotify(req); err != nil {
-				if !errors.Is(err, mygo.ErrNotificationsDenied) {
-					log.Printf("notification: %v", err)
-				}
-				return
-			}
-			if app.UsesCustomNotificationSound(cfg.Sound) {
-				if serr := play(cfg.Sound, cfg.CustomSoundPath, cfg.Volume); serr != nil {
-					log.Printf("notification sound: %v", serr)
-				}
-			}
-		}()
-		return
-	}
-	if notify == nil {
-		return
-	}
-	go func() {
-		notify(plugin, title, subtitle, body)
-		if app.UsesCustomNotificationSound(cfg.Sound) {
-			if err := play(cfg.Sound, cfg.CustomSoundPath, cfg.Volume); err != nil {
-				log.Printf("notification sound: %v", err)
-			}
-		}
-	}()
+	d.dispatch(DesktopNotification{Title: title, Subtitle: subtitle, Body: body, Group: plugin, OnClick: func() { s.OpenInbox(plugin) }})
 }
 
 // sendTestNotification sends a test desktop notification from Settings.
 func (s *Shell) sendTestNotification() {
-	cfg := s.notificationSettings()
-	if !cfg.Enabled {
+	d := s.desktopDelivery()
+	d.play = s.soundPlayer() // asked for: heard under a Focus too
+	if ok, _ := shouldDeliverDesktopNotification(d.cfg, notifCategoryTest, false); !ok {
 		s.notifications.testStatus = "请先开启通知总开关"
 		s.notifications.testErr = true
 		return
 	}
 	s.notifications.testStatus = "正在发送测试通知…"
 	s.notifications.testErr = false
-	req := DesktopNotification{
-		ID:     "alcove:test",
-		Title:  "Alcove 通知已开启",
-		Body:   "这是一条来自 Alcove 的测试通知。",
-		Group:  "alcove:test",
-		Silent: cfg.Sound != app.NotificationSoundSystem,
-	}
-	notify := s.DesktopNotify
-	play := s.soundPlayer()
 	go func() {
-		var err error
-		if notify != nil {
-			err = notify(req)
-		} else {
-			err = desktopAlertWithOptions(req)
-		}
-		if err != nil {
-			msg := "发送测试通知失败：" + describe(err)
-			if errors.Is(err, mygo.ErrNotificationsDenied) {
-				msg = "系统未允许 Alcove 发送通知，请在系统设置中开启通知权限"
-			}
-			s.post(func() {
-				s.notifications.testStatus = msg
-				s.notifications.testErr = true
-			})
-			return
-		}
-		if app.UsesCustomNotificationSound(cfg.Sound) {
-			if serr := play(cfg.Sound, cfg.CustomSoundPath, cfg.Volume); serr != nil {
-				s.post(func() {
-					s.notifications.testStatus = "测试通知已发送，但提示音播放失败：" + describe(serr)
-					s.notifications.testErr = true
-				})
-				return
-			}
-		}
+		sent, err := d.send(DesktopNotification{ID: "alcove:test", Title: "Alcove 通知已开启", Body: "这是一条来自 Alcove 的测试通知。", Group: "alcove:test"})
 		s.post(func() {
-			s.notifications.testStatus = "已发送测试通知"
-			s.notifications.testErr = false
+			s.notifications.testErr = err != nil
+			switch {
+			case err == nil:
+				s.notifications.testStatus = "已发送测试通知"
+			case sent:
+				s.notifications.testStatus = "测试通知已发送，但提示音播放失败：" + describe(err)
+			case errors.Is(err, mygo.ErrNotificationsDenied):
+				s.notifications.testStatus = "系统未允许 Alcove 发送通知，请在系统设置中开启通知权限"
+			default:
+				s.notifications.testStatus = "发送测试通知失败：" + describe(err)
+			}
 		})
 	}()
 }
@@ -425,12 +427,24 @@ func (s *Shell) syncDockBadge(force bool) {
 	if s.SetBadge == nil {
 		return
 	}
+	waiting := 0
+	if s.notificationSettings().DockWaitingBadge {
+		s.withLocalState(func() { waiting = s.waitingSummary("").n })
+	}
+	s.setDockBadge(waiting, force)
+}
+
+// The tray also supplies the local count when no window is drawing.
+func (s *Shell) setDockBadge(waiting int, force bool) {
+	if s.SetBadge == nil {
+		return
+	}
 	n := 0
 	for _, c := range s.chats {
 		n += c.unread
 	}
 	if s.notificationSettings().DockWaitingBadge {
-		n += s.waitingSummary("").n
+		n += waiting
 	}
 	text := ""
 	if n > 0 {
@@ -440,5 +454,13 @@ func (s *Shell) syncDockBadge(force bool) {
 		return
 	}
 	s.notifications.lastBadge = text
-	go s.SetBadge(text)
+	set := s.SetBadge
+	version := s.notifications.badgeVersion.Add(1)
+	go func() {
+		s.notifications.badgeMu.Lock()
+		defer s.notifications.badgeMu.Unlock()
+		if version == s.notifications.badgeVersion.Load() {
+			set(text)
+		}
+	}()
 }

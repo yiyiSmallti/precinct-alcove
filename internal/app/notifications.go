@@ -1,11 +1,16 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 // Notification sound identifiers.
@@ -192,8 +197,77 @@ func ValidateCustomSoundPath(path string) error {
 	if !info.Mode().IsRegular() {
 		return errors.New("指定的提示音路径不是普通文件")
 	}
+	if info.Size() == 0 {
+		return errors.New("提示音文件为空")
+	}
 	if info.Size() > MaxCustomSoundBytes {
 		return errors.New("提示音文件不能超过 10 MB")
 	}
 	return nil
+}
+
+// SaveNotificationSettings updates only this device's desktop preferences.
+// A slider change must not reconfigure the mesh, clear approval grants or
+// rewrite unrelated settings from an older snapshot of the window.
+func (a *App) SaveNotificationSettings(n NotificationSettings) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	path := a.Layout.Settings()
+	old, err := os.ReadFile(path)
+	doc := map[string]json.RawMessage{}
+	fields := map[string]json.RawMessage{}
+	if err == nil {
+		if err := json.Unmarshal(old, &doc); err != nil {
+			return err
+		}
+		if doc == nil {
+			return errors.New("设置文件不是有效的配置对象")
+		}
+		if raw := doc["notifications"]; raw != nil {
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				return err
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	// Unmarshal into the existing map to keep keys from newer versions.
+	patch, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(patch, &fields); err != nil {
+		return err
+	}
+	doc["notifications"], err = json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	if len(old) > 0 {
+		if err := fsutil.WriteFile(path+".notifications.bak", old, 0600); err != nil {
+			return fmt.Errorf("备份设置失败：%w", err)
+		}
+	}
+	return fsutil.WriteJSON(path, doc, 0600)
+}
+
+// alertTransition keeps board and sidecar events in the same notification
+// categories as session events. Session is local only (never sent to peers).
+func (a *App) alertTransition(plugin, id, before, after string) {
+	message := taskTransition(before, after)
+	if message == "" {
+		return
+	}
+	kind := mesh.AlertStarted
+	switch after {
+	case board.Waiting, board.AwaitingStart:
+		kind = mesh.AlertQuestion
+	case board.Done:
+		kind = mesh.AlertDone
+	case board.Failed:
+		kind = mesh.AlertFailed
+	case board.Cancelled:
+		kind = mesh.AlertStopped
+	}
+	a.alertAbout(kind, TaskSessionID(plugin, id), message)
 }

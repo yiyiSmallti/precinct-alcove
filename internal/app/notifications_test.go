@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
@@ -124,5 +125,68 @@ func TestNotificationSettingsPersistence(t *testing.T) {
 	res := loaded.Notifications.Resolve()
 	if !res.Enabled || res.AgentTaskComplete || !res.AgentNeedsInput || !res.TerminalBell || res.SuppressWhenFocused || res.Sound != NotificationSoundDing || res.Volume != 65 || !res.DockWaitingBadge {
 		t.Fatalf("persisted notification settings mismatch: %+v", res)
+	}
+}
+
+func TestNotificationPatchBacksUpAndPreservesSettings(t *testing.T) {
+	a := &App{Layout: paths.Layout{Root: t.TempDir()}}
+	path := a.Layout.Settings()
+	old := []byte(`{"other":{"n":9007199254740993},"notifications":{"future":42,"enabled":true}}`)
+	if err := os.WriteFile(path, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SaveNotificationSettings(NotificationSettings{Enabled: BoolPtr(false), Volume: IntPtr(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path + ".notifications.bak"); err != nil || string(b) != string(old) {
+		t.Fatalf("backup = %q, %v", b, err)
+	}
+	var doc struct {
+		Other         struct{ N int64 }
+		Notifications struct {
+			Future  int
+			Enabled *bool
+			Volume  *int
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &doc) != nil || doc.Other.N != 9007199254740993 || doc.Notifications.Future != 42 || doc.Notifications.Enabled == nil || *doc.Notifications.Enabled || doc.Notifications.Volume == nil || *doc.Notifications.Volume != 0 {
+		t.Fatalf("settings = %s, %v", b, err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SaveNotificationSettings(NotificationSettings{}); err == nil {
+		t.Fatal("overwrote malformed settings")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "{" {
+		t.Fatalf("changed malformed file %q", b)
+	}
+}
+
+func TestNotificationSettingsAreLocal(t *testing.T) {
+	local := Settings{Notifications: NotificationSettings{CustomSoundPath: "private.wav", TerminalBell: BoolPtr(true)}}
+	redacted := redactSettingsSecrets(local)
+	if redacted.Notifications != (NotificationSettings{}) {
+		t.Fatal("desktop settings sent to peer")
+	}
+	redacted.Notifications.CustomSoundPath = "remote.wav"
+	if restored := restoreSettingsSecrets(redacted, local); restored.Notifications != local.Notifications {
+		t.Fatal("peer replaced local sound path")
+	}
+}
+
+func TestNotificationCardCategories(t *testing.T) {
+	a := &App{}
+	for state, kind := range map[string]string{"done": "done", "failed": "failed", "cancelled": "stopped", "waiting": "question", "awaiting_start": "question"} {
+		a.alertTransition("test", "42", "running", state)
+		got := a.RecentAlerts()[0]
+		if got.Kind != kind || got.Session != TaskSessionID("test", "42") {
+			t.Fatalf("%s: %+v", state, got)
+		}
+		b, err := json.Marshal(got)
+		if err != nil || strings.Contains(string(b), got.Session) {
+			t.Fatal("session left the device")
+		}
 	}
 }

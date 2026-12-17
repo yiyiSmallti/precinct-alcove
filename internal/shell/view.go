@@ -29,7 +29,6 @@ func (s *Shell) View(c *ui.Context) {
 		s.vault.visible = false
 	}
 	s.slipTarget = s.firstSlip()
-	s.syncDockBadge(false)
 	root := ui.Box(c).Fill()
 	if !pal.vibrant {
 		root.Background(pal.canvas)

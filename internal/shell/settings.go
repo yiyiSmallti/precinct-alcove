@@ -16,13 +16,14 @@ import (
 // advanced and diagnostics) and 设备.
 
 const (
-	sysMono          = "默认等宽字体"
-	tabLook          = 0
-	tabModel         = 1
-	tabAgents        = 2
-	tabOther         = 3
-	tabDevices       = 4
-	tabUsage         = 5
+	sysMono    = "默认等宽字体"
+	tabLook    = 0
+	tabModel   = 1
+	tabAgents  = 2
+	tabOther   = 3
+	tabDevices = 4
+	tabUsage   = 5
+
 	tabNotifications = 6
 
 	// Legacy tab aliases kept for menu/command/test entry points after

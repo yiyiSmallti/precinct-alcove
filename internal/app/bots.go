@@ -1367,7 +1367,7 @@ func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
-		a.alert(taskTransition("", out.State))
+		a.alertTransition(BoardPlugin, out.ID, "", out.State)
 	}
 	if out.State == board.Queued {
 		go a.deliverCard(context.WithoutCancel(ctx), out)
@@ -1560,7 +1560,7 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
-		a.alert(taskTransition(previous, out.State))
+		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
 	}
 	if req.Action == "cancel" || req.Action == "assign" {
 		why := "卡片已取消"
@@ -1643,7 +1643,7 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
-		a.alert(taskTransition(previous, out.State))
+		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
 	}
 	if board.Terminal(out.State) {
 		a.handsOnCardEnd(context.Background(), out, "卡片已结束")

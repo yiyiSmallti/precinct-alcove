@@ -374,11 +374,15 @@ func (s *Shell) noteNew(plugin string, c *chat, it *inboxItem) {
 		c.unread++
 		s.badge()
 	}
+	cat := notifCategoryGeneral
 	subtitle, body := "", it.Text
 	if it.Card != nil {
 		subtitle, body = it.Card.Title, it.Card.Body
+		if len(it.Card.Actions) > 0 {
+			cat = notifCategoryWaiting
+		}
 	}
-	s.deliverPluginNotification(notifCategoryGeneral, plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200), shown)
+	s.deliverPluginNotification(cat, plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200), shown)
 }
 
 // markRead clears plugin's unread count; its view is shown.

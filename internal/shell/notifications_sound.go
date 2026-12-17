@@ -225,7 +225,7 @@ func scaleWAVVolume(data []byte, volume int) ([]byte, bool) {
 		id := string(out[offset : offset+4])
 		sz := int(binary.LittleEndian.Uint32(out[offset+4 : offset+8]))
 		body := offset + 8
-		if body+sz > len(out) {
+		if sz < 0 || sz > len(out)-body {
 			break
 		}
 		switch id {
@@ -254,29 +254,22 @@ func scaleWAVVolume(data []byte, volume int) ([]byte, bool) {
 	return out, true
 }
 
-func cachedBuiltInSoundPath(sound string, volume int) (string, error) {
-	dir := filepath.Join(os.TempDir(), "alcove-notification-sounds")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	vol := app.ClampNotificationVolume(volume)
-	path := filepath.Join(dir, fmt.Sprintf("%s-%d.wav", sound, vol))
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 44 {
-		return path, nil
-	}
-	wav, err := synthesizeNotificationWAV(sound, vol)
+// Use a private, unique temporary file for each player. Simultaneous
+// deliveries must not truncate another player's input.
+func writeNotificationWAV(data []byte) (string, error) {
+	f, err := os.CreateTemp("", "alcove-sound-*.wav")
 	if err != nil {
 		return "", err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, wav, 0o600); err != nil {
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
 		return "", err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return "", err
-	}
-	return path, nil
+	return f.Name(), nil
 }
 
 // playNotificationSound plays the configured built-in or custom notification
@@ -297,19 +290,17 @@ func playNotificationSound(sound, customPath string, volume int) error {
 		}
 		path = filepath.Clean(strings.TrimSpace(customPath))
 	} else {
-		// On macOS, afplay handles -v cleanly so cache a single 100% file;
-		// on Windows/Linux, bake volume into the cached WAV so SoundPlayer/aplay honor volume.
-		cacheVol := vol
-		preScaled = true
-		if runtime.GOOS == "darwin" {
-			cacheVol = 100
-			preScaled = false
-		}
-		p, err := cachedBuiltInSoundPath(sound, cacheVol)
+		wav, err := synthesizeNotificationWAV(sound, vol)
 		if err != nil {
 			return err
 		}
-		path = p
+		path, err = writeNotificationWAV(wav)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(path)
+		preScaled = true
+		vol = 100
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -327,51 +318,49 @@ func playNotificationSound(sound, customPath string, volume int) error {
 }
 
 func playSoundWindows(ctx context.Context, path string, volume int, preScaled bool) error {
-	ext := strings.ToLower(filepath.Ext(path))
-	if ext == ".wav" {
-		playPath := path
+	if strings.EqualFold(filepath.Ext(path), ".wav") {
 		if !preScaled && volume < 100 {
-			if raw, err := os.ReadFile(path); err == nil {
-				if scaled, ok := scaleWAVVolume(raw, volume); ok {
-					if f, err := os.CreateTemp("", "alcove-sound-*.wav"); err == nil {
-						_, werr := f.Write(scaled)
-						_ = f.Close()
-						if werr == nil {
-							playPath = f.Name()
-							defer os.Remove(playPath)
-						} else {
-							_ = os.Remove(f.Name())
-						}
-					}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if scaled, ok := scaleWAVVolume(raw, volume); ok {
+				path, err = writeNotificationWAV(scaled)
+				if err != nil {
+					return err
 				}
+				defer os.Remove(path)
+				preScaled = true
 			}
 		}
-		cmd := exec.CommandContext(ctx, "powershell.exe",
-			"-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-			"-Command", `[System.Media.SoundPlayer]::new($env:ALCOVE_SOUND_PATH).PlaySync()`,
-		)
-		cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+playPath)
-		hideWindow(cmd)
-		return cmd.Run()
+		if preScaled || volume == 100 {
+			cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+				`$ErrorActionPreference = 'Stop'; [System.Media.SoundPlayer]::new($env:ALCOVE_SOUND_PATH).PlaySync()`)
+			cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+path)
+			hideWindow(cmd)
+			return cmd.Run()
+		}
 	}
+	// MediaPlayer is asynchronous. Pump its dispatcher until playback
+	// ends or decoding fails. The command context bounds a stalled decoder.
 	script := `
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationCore
 $player = New-Object System.Windows.Media.MediaPlayer
+$frame = New-Object System.Windows.Threading.DispatcherFrame
+$script:failed = $false
+$player.add_MediaEnded({ $frame.Continue = $false })
+$player.add_MediaFailed({ $script:failed = $true; $frame.Continue = $false })
 $player.Volume = [double]$env:ALCOVE_SOUND_VOL
 $player.Open([Uri]$env:ALCOVE_SOUND_PATH)
 $player.Play()
-Start-Sleep -Milliseconds 1500
+[System.Windows.Threading.Dispatcher]::PushFrame($frame)
 $player.Close()
+if ($script:failed) { exit 1 }
 `
-	cmd := exec.CommandContext(ctx, "powershell.exe",
-		"-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-		"-Command", script,
-	)
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", script)
 	gain := strconv.FormatFloat(float64(volume)/100.0, 'f', 2, 64)
-	cmd.Env = append(os.Environ(),
-		"ALCOVE_SOUND_PATH="+path,
-		"ALCOVE_SOUND_VOL="+gain,
-	)
+	cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+path, "ALCOVE_SOUND_VOL="+gain)
 	hideWindow(cmd)
 	return cmd.Run()
 }

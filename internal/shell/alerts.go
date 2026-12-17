@@ -26,7 +26,7 @@ func (s *Shell) showTaskAlert(alert mesh.TaskAlert) {
 			}
 		})
 	})
-	s.notifyTaskAlert(alert)
+	s.withLocalState(func() { s.notifyTaskAlert(alert) })
 	s.syncDockBadge(false)
 }
 
@@ -111,8 +111,4 @@ func (s *Shell) taskAlertToast(c *ui.Context, pal *palette) {
 			s.taskAlert = mesh.TaskAlert{}
 		}
 	})
-}
-
-func desktopAlert(message string) {
-	_ = desktopAlertWithOptions(DesktopNotification{Title: "Alcove", Body: message})
 }

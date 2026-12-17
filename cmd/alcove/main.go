@@ -281,47 +281,7 @@ func main() {
 				bg.show()
 			}
 		})
-		// New conversation items: a notification (needs a built app) and
-		// the unread total on the Dock icon. A click opens the conversation.
-		if mygo.NotificationsSupported() {
-			s.Notify = func(plugin, title, subtitle, body string) {
-				n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Subtitle: subtitle, Body: body, Group: plugin})
-				n.OnClick(func() {
-					bg.show()
-					s.OpenInbox(plugin)
-				})
-				if err := n.Show(); err != nil && err != mygo.ErrNotificationsDenied {
-					log.Printf("notification: %v", err)
-				}
-			}
-			s.DesktopNotify = func(req shell.DesktopNotification) error {
-				n := mygo.NewNotification(mygo.NotificationOptions{
-					ID:       req.ID,
-					Title:    req.Title,
-					Subtitle: req.Subtitle,
-					Body:     req.Body,
-					Silent:   req.Silent,
-					Group:    req.Group,
-				})
-				if req.OnClick != nil {
-					n.OnClick(func() {
-						bg.show()
-						req.OnClick()
-					})
-				}
-				return n.Show()
-			}
-		}
-		s.PickAudio = func() (string, error) {
-			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择提示音文件",
-				Filters: []mygo.FileFilter{{Name: "音频文件", Extensions: []string{"wav", "mp3", "m4a", "aiff", "aac", "ogg", "flac"}}}})
-			if err != nil || len(files) == 0 {
-				return "", err
-			}
-			return files[0], nil
-		}
-		s.SetBadge = mygo.App.Dock.SetBadge
-		s.Active = mygo.App.IsActive
+		installNotifications(s, win, bg)
 		s.SaveFile = func(name string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出诊断包", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Zip", Extensions: []string{"zip"}}}})

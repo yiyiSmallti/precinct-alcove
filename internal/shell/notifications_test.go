@@ -3,22 +3,26 @@ package shell
 import (
 	"context"
 	"encoding/binary"
+	"errors"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
-	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 func TestNotificationGatingMatrix(t *testing.T) {
@@ -439,29 +443,96 @@ func TestNotificationSettingsUI(t *testing.T) {
 	if s.prefs.tab != tabNotifications {
 		t.Fatalf("tab = %d, want tabNotifications", s.prefs.tab)
 	}
-	for _, label := range []string{"启用通知", "任务完成", "等你处理", "终端响铃", "应用在前台时不弹", "Dock 角标计入等你处理"} {
+	labels := []string{"启用通知", "任务完成", "等你处理", "终端响铃", "应用在前台时不弹"}
+	if runtime.GOOS == "darwin" {
+		labels = append(labels, "Dock 角标计入等你处理")
+	} else if tt.HasText("Dock 角标计入等你处理") {
+		t.Fatal("Dock shown on non-macOS")
+	}
+	for _, label := range labels {
 		if !tt.HasText(label) {
 			t.Fatalf("missing label %q; texts=%v", label, tt.Texts())
 		}
 	}
 
+	if dir := os.Getenv("ALCOVE_SCREENS"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "notifications.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tt.Click("启用通知开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.notificationSettings().Enabled {
+		t.Fatal("switch click did not disable notifications")
+	}
+	if err := tt.Click("终端响铃"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.notificationSettings().TerminalBell {
+		t.Fatal("disabled switch toggled")
+	}
+	if err := tt.Click("启用通知"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !s.notificationSettings().Enabled {
+		t.Fatal("label click did not enable notifications")
+	}
 	// Toggle 终端响铃 and Dock 角标计入等你处理, verify persisted to settings.json.
 	if err := tt.Click("终端响铃"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("Dock 角标计入等你处理"); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS == "darwin" {
+		if err := tt.Click("Dock 角标计入等你处理"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 	}
-	tt.Frame()
+	if got := s.notificationSettings(); !got.TerminalBell || got.DockWaitingBadge != (runtime.GOOS == "darwin") {
+		t.Fatalf("after clicks: %+v", got)
+	}
 	until(t, tt, s, func() bool {
 		st, err := s.App.Settings()
 		if err != nil {
 			return false
 		}
 		res := st.Notifications.Resolve()
-		return res.TerminalBell && res.DockWaitingBadge
+		return res.TerminalBell && res.DockWaitingBadge == (runtime.GOOS == "darwin")
 	})
+
+	// Exercise the menu and slider themselves, including the step and readout.
+	reveal(t, tt, "选择提示音")
+	if err := tt.Click("选择提示音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("双音"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.notificationSettings().Sound != app.NotificationSoundTwoTone {
+		t.Fatal("sound selection lost")
+	}
+	reveal(t, tt, "提示音音量")
+	if err := tt.Click("提示音音量"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := s.notificationSettings().Volume; got != 50 || !tt.HasText("50%") {
+		t.Fatalf("volume at midpoint = %d", got)
+	}
+	rect, _ := tt.Find("提示音音量")
+	tt.ClickAt(rect.X+rect.W-1, rect.Y+rect.H/2)
+	tt.Frame()
 
 	// Pick custom audio file -> persists custom sound, previews it, shows volume control.
 	reveal(t, tt, "选择音频…")
@@ -494,7 +565,148 @@ func TestNotificationSettingsUI(t *testing.T) {
 	if len(notes) != 1 || !notes[0].Silent || notes[0].Title != "Alcove 通知已开启" {
 		t.Fatalf("unexpected test notifications: %+v", notes)
 	}
-	if len(sounds) < 2 {
+	if len(sounds) < 3 || sounds[len(sounds)-1].path != customWAV || sounds[len(sounds)-1].vol != 100 {
 		t.Fatalf("expected preview + test sound playback, got %+v", sounds)
 	}
+}
+
+func TestNotificationSoundRequiresAcceptedBanner(t *testing.T) {
+	calls := 0
+	d := notificationDelivery{cfg: app.ResolvedNotificationSettings{Sound: app.NotificationSoundDing, Volume: 80},
+		show: func(n DesktopNotification) error {
+			if !n.Silent {
+				t.Fatal("system audio not muted")
+			}
+			return mygo.ErrNotificationsDenied
+		},
+		play: func(sound, path string, volume int) error { calls++; return errors.New("sound failed") }}
+	if sent, err := d.send(DesktopNotification{}); sent || !errors.Is(err, mygo.ErrNotificationsDenied) || calls != 0 {
+		t.Fatal("played after denial")
+	}
+	d.show = func(n DesktopNotification) error { return nil }
+	if sent, err := d.send(DesktopNotification{}); !sent || err == nil || calls != 1 {
+		t.Fatal("lost playback error")
+	}
+	d.cfg.Volume = 0
+	if sent, err := d.send(DesktopNotification{}); !sent || err != nil || calls != 1 {
+		t.Fatal("played at zero volume")
+	}
+}
+
+func TestNotificationRapidEditsAndIndexedClick(t *testing.T) {
+	s, _ := newShell(t)
+	s.mu.Lock()
+	for i := 100; i >= 0; i -= 5 {
+		s.updateNotificationSettings(func(n *app.NotificationSettings) { n.Volume = app.IntPtr(i) })
+	}
+	s.updateNotificationSettings(func(n *app.NotificationSettings) { n.Sound = app.NotificationSoundBlip })
+	s.workspaces = []workspace.Workspace{{ID: "cold"}}
+	s.index = map[string][]tasks.Task{"cold": {{ID: "chat-cold", Title: "任务"}}}
+	s.mu.Unlock()
+	s.saves.pending.Wait()
+	st, err := s.App.Settings()
+	if err != nil || st.Notifications.Resolve().Volume != 0 || st.Notifications.Sound != app.NotificationSoundBlip {
+		t.Fatalf("lost final slider change: %+v %v", st.Notifications, err)
+	}
+	s.OpenTaskSession("chat-cold")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.page != pageWS+"cold" || s.views["cold"] == nil || s.views["cold"].current != "chat-cold" {
+		t.Fatal("could not open task in unopened workspace")
+	}
+}
+
+func TestMacFocusSilencesSound(t *testing.T) {
+	const id = "com.precinct.alcove"
+	active := `{"data":[{"storeAssertionRecords":[{"assertionDetails":{"assertionDetailsModeIdentifier":"work"}}]}]}`
+	mode := func(conf string) string {
+		return `{"data":[{"modeConfigurations":{"work":{"configuration":` + conf + `}}}]}`
+	}
+	secure := func(conf string) string {
+		return `{"data":[{"secureModeConfigurations":{"work":{"secureConfiguration":` + conf + `}}}]}`
+	}
+	for name, c := range map[string]struct {
+		assertions, modes, secure string
+		want                      bool
+	}{
+		"unreadable":        {"", "", "", false},
+		"malformed":         {"{", "", "", false},
+		"no focus":          {`{"data":[{}]}`, "", "", false},
+		"unknown mode":      {active, "", "", true},
+		"allowed":           {active, mode(`{"applicationConfigurationType":0}`), secure(`{"allowedApplications":{"` + id + `":{"minimumBreakthroughUrgency":2}}}`), false},
+		"allowed urgent":    {active, mode(`{"applicationConfigurationType":0}`), secure(`{"allowedApplications":{"` + id + `":{"minimumBreakthroughUrgency":1}}}`), true},
+		"not allowed":       {active, mode(`{"applicationConfigurationType":0}`), secure(`{"allowedApplications":{}}`), true},
+		"silenced":          {active, mode(`{"applicationConfigurationType":1}`), secure(`{"silencedApplications":[{"bundleID":"` + id + `"}]}`), true},
+		"others silenced":   {active, mode(`{"applicationConfigurationType":1}`), secure(`{"silencedApplications":[{"bundleID":"x"}]}`), false},
+		"unreadable entry":  {active, mode(`{"applicationConfigurationType":1}`), secure(`{"silencedApplications":[{}]}`), true},
+		"no silence list":   {active, mode(`{"applicationConfigurationType":1}`), secure(`{}`), true},
+		"intelligent":       {active, mode(`{"applicationConfigurationType":1,"allowIntelligentManagement":2}`), secure(`{"silencedApplications":[]}`), true},
+		"no secure mode":    {active, mode(`{"applicationConfigurationType":0}`), "", true},
+		"unknown list type": {active, mode(`{}`), secure(`{"silencedApplications":[]}`), true},
+	} {
+		dir := t.TempDir()
+		for file, text := range map[string]string{"Assertions.json": c.assertions, "ModeConfigurations.json": c.modes, "ModeConfigurationsSecure.json": c.secure} {
+			if text == "" {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := macFocusSilences(dir, id); got != c.want {
+			t.Errorf("%s: silenced = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestTerminalWaitIsAnnouncedOnce(t *testing.T) {
+	s, _ := newShell(t)
+	got := make(chan DesktopNotification, 8)
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	tk := &taskView{meta: tasks.Task{ID: "term-w", Title: "改计划"}, session: events.NewSession("term-w"), open: map[string]bool{}}
+	tk.term = &termState{gen: 1, term: &vterm.Terminal{}}
+	v := &wsView{ws: workspace.Workspace{ID: "ws-w", Name: "项目"}, tasks: map[string]*taskView{"term-w": tk}}
+	count := func(want int, what string) {
+		t.Helper()
+		for range want {
+			select {
+			case <-got:
+			case <-time.After(3 * time.Second):
+				t.Fatalf("%s: no notification", what)
+			}
+		}
+		select {
+		case n := <-got:
+			t.Fatalf("%s: extra notification %+v", what, n)
+		case <-time.After(60 * time.Millisecond):
+		}
+	}
+	step := func(fn func()) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		fn()
+	}
+	step(func() {
+		s.clock = func() time.Time { return now }
+		s.views = map[string]*wsView{v.ws.ID: v}
+		s.settings.Notifications.TerminalBell = app.BoolPtr(true)
+		s.DesktopNotify = func(n DesktopNotification) error { got <- n; return nil }
+		// A bell alone leaves the wait unexplained: the notice after it counts.
+		tk.term.needsTerminal = true
+		s.notifyTerminalWaiting(tk)
+		// The bell of the same news is not a second banner.
+		s.notifyTerminalBell(v, tk, 1)
+	})
+	count(1, "first notice")
+	step(func() {
+		tk.term.why = "在终端里确认计划"
+		now = now.Add(time.Minute)
+		s.notifyTerminalWaiting(tk)
+	})
+	count(0, "same wait, later hook")
+	step(func() {
+		tk.term.needsTerminal, tk.term.why = false, ""
+		s.notifyTerminalWaiting(tk)
+	})
+	count(1, "next wait")
 }

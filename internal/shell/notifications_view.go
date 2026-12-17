@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"runtime"
 
 	"github.com/egoist/mygo/ui"
 
@@ -68,62 +69,31 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 	cfg := s.notificationSettings()
 	disabled := !cfg.Enabled
 
+	// A click on either the description or the switch toggles once.
+	option := func(label, hint string, on, locked bool, change func(*app.NotificationSettings)) {
+		changed := false
+		row := formField(c, label, hint, narrowForm(c), func() {
+			changed = toggle(c, &on).Label(label + "开关").Disabled(locked).Changed()
+		}).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		if !locked && (row.Cursor(ui.CursorPointer).Clicked() || changed) {
+			s.updateNotificationSettings(change)
+		}
+	}
 	settingsGroup(c, pal, "通知", func() {
-		prefRow(c, pal, "启用通知", "在后台接收系统通知。", func() {
-			on := cfg.Enabled
-			if toggle(c, &on).Label("启用通知").Changed() {
-				s.updateNotificationSettings(func(n *app.NotificationSettings) {
-					n.Enabled = app.BoolPtr(on)
-				})
-			}
-		})
-		prefRow(c, pal, "任务完成", "任务执行结束、出错或停止时通知。", func() {
-			on := cfg.AgentTaskComplete
-			if toggle(c, &on).Label("任务完成").Disabled(disabled).Changed() && !disabled {
-				s.updateNotificationSettings(func(n *app.NotificationSettings) {
-					n.AgentTaskComplete = app.BoolPtr(on)
-				})
-			}
-		})
-		prefRow(c, pal, "等你处理", "需要审批、回答提问或确认开工时通知。", func() {
-			on := cfg.AgentNeedsInput
-			if toggle(c, &on).Label("等你处理").Disabled(disabled).Changed() && !disabled {
-				s.updateNotificationSettings(func(n *app.NotificationSettings) {
-					n.AgentNeedsInput = app.BoolPtr(on)
-				})
-			}
-		})
-		prefRow(c, pal, "终端响铃", "后台终端发出响铃时通知。", func() {
-			on := cfg.TerminalBell
-			if toggle(c, &on).Label("终端响铃").Disabled(disabled).Changed() && !disabled {
-				s.updateNotificationSettings(func(n *app.NotificationSettings) {
-					n.TerminalBell = app.BoolPtr(on)
-				})
-			}
-		})
+		option("启用通知", "控制这台电脑的系统通知和提示音。", cfg.Enabled, false, func(n *app.NotificationSettings) { n.Enabled = app.BoolPtr(!cfg.Enabled) })
+		option("任务完成", "任务执行结束、出错或停止时通知。", cfg.AgentTaskComplete, disabled, func(n *app.NotificationSettings) { n.AgentTaskComplete = app.BoolPtr(!cfg.AgentTaskComplete) })
+		option("等你处理", "需要审批、回答提问或确认开工时通知。", cfg.AgentNeedsInput, disabled, func(n *app.NotificationSettings) { n.AgentNeedsInput = app.BoolPtr(!cfg.AgentNeedsInput) })
+		option("终端响铃", "后台终端发出响铃时通知。", cfg.TerminalBell, disabled, func(n *app.NotificationSettings) { n.TerminalBell = app.BoolPtr(!cfg.TerminalBell) })
 	})
-
 	settingsGroup(c, pal, "显示与免打扰", func() {
-		prefRow(c, pal, "应用在前台时不弹", "窗口处于前台时跳过系统通知。", func() {
-			on := cfg.SuppressWhenFocused
-			if toggle(c, &on).Label("应用在前台时不弹").Disabled(disabled).Changed() && !disabled {
-				s.updateNotificationSettings(func(n *app.NotificationSettings) {
-					n.SuppressWhenFocused = app.BoolPtr(on)
-				})
-			}
-		})
-		prefRow(c, pal, "Dock 角标计入等你处理", "在应用图标角标中一并计入待处理的审批、提问和确认。", func() {
-			on := cfg.DockWaitingBadge
-			if toggle(c, &on).Label("Dock 角标计入等你处理").Changed() {
-				s.updateNotificationSettings(func(n *app.NotificationSettings) {
-					n.DockWaitingBadge = app.BoolPtr(on)
-				})
-			}
-		})
+		option("应用在前台时不弹", "窗口处于前台时跳过系统通知。", cfg.SuppressWhenFocused, disabled, func(n *app.NotificationSettings) { n.SuppressWhenFocused = app.BoolPtr(!cfg.SuppressWhenFocused) })
+		if runtime.GOOS == "darwin" {
+			option("Dock 角标计入等你处理", "在插件未读数上加上「等你处理」的条目数。", cfg.DockWaitingBadge, false, func(n *app.NotificationSettings) { n.DockWaitingBadge = app.BoolPtr(!cfg.DockWaitingBadge) })
+		}
 	})
 
 	settingsGroup(c, pal, "声音与测试", func() {
-		prefRow(c, pal, "提示音", "选择收到系统通知时播放的提示音。", func() {
+		prefRow(c, pal, "提示音", "选择内置或自定义提示音后可调节音量。", func() {
 			ids, labels := notificationSoundMenu(cfg.CustomSoundPath)
 			pick := labels[0]
 			for i, id := range ids {
@@ -135,7 +105,7 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					selDisabled := disabled || s.notifications.pickingAudio
-					if ui.Select(c, &pick, labels).Label("提示音").Width(220).Disabled(selDisabled).Changed() && !selDisabled {
+					if ui.Select(c, &pick, labels).Label("选择提示音").Width(220).Disabled(selDisabled).Changed() && !selDisabled {
 						for i, lb := range labels {
 							if lb == pick {
 								chosen := ids[i]
