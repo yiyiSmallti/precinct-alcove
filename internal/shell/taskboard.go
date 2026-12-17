@@ -934,6 +934,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			s.previewTranscript(c, pal, r, lines)
 			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
+			s.rowMail(c, pal, r)
 			if task := r.panel; task != nil {
 				switch {
 				case task.Offline:

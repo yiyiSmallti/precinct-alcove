@@ -93,6 +93,10 @@ type Spec struct {
 	DependsOn                                []string
 	Concurrency, CardsPerDay, TokensPerCard  int
 	Timeout, WallTime                        time.Duration
+	// Gate marks a question: never claimed or listed in Queue, it holds its
+	// dependents until Settle. Omitted when false so that receipts written
+	// before this field still replay.
+	Gate bool `json:",omitempty"`
 }
 
 // Dispatch is a worker assignment. Lease is unique even across restarts.
@@ -302,10 +306,12 @@ func (s *Scheduler) Submit(key string, spec Spec) (Task, error) {
 // blocked (including transitive ones), never implicitly successful.
 func (s *Scheduler) AddDependency(key, id, prerequisite string) (Task, error) {
 	return s.change(key, "depend", id, prerequisite, func(t *Task, now time.Time) error {
-		if t.State != Queued || len(t.Runs) > 0 {
+		pre, ok := s.tasks[prerequisite]
+		// A question can also hold a task that waits for its next attempt.
+		if t.State != Queued || len(t.Runs) > 0 && !pre.Gate {
 			return ErrState
 		}
-		if _, ok := s.tasks[prerequisite]; !ok {
+		if !ok {
 			return ErrInvalid
 		}
 		seen := map[string]bool{}

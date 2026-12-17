@@ -171,6 +171,7 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 				}()
 			}
 		})
+		s.mailPref(c, pal)
 		prefRow(c, pal, "防止睡眠", "", func() {
 			on := s.updates.keepAwake.Load()
 			if toggle(c, &on).Label("有任务在跑时不睡眠").Changed() {

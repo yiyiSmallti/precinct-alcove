@@ -201,6 +201,9 @@ func (c *pluginChannel) Request(ctx context.Context, att *hostipc.Attachment, me
 	if ws, ok := strings.CutPrefix(att.Target, vaultOwner); ok {
 		return c.a.vaultCall(ctx, ws, method, params)
 	}
+	if ws, ok := strings.CutPrefix(att.Target, mailOwner); ok {
+		return c.a.mailCall(ctx, ws, method, params)
+	}
 	plugin, wsID, _ := splitMCPOwner(att.Target)
 	switch method {
 	case "pane.open", "file.open", "file.preview", "pins.sync":
@@ -373,6 +376,12 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 }
 
 func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool) (string, error) {
+	return a.buildMCPConfig(prof, cwd, readOnly, interactiveIndex, true)
+}
+
+// buildMCPConfig adds the mailbox's tools with mail: a tool run of Alcove's
+// own is no agent to write to.
+func (a *App) buildMCPConfig(prof, cwd string, readOnly, interactiveIndex, mail bool) (string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
 		return "", err
@@ -400,6 +409,9 @@ func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool
 	servers := map[string]mcpConfigServer{}
 	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" && a.cfg.ConfirmVault != nil && a.cfg.Node != "" && a.pluginChan.started {
 		servers["alcove-vault"] = a.vaultServer(wsID)
+	}
+	if mail && !readOnly && kind == workspace.Personal && wsID != "" && a.mailTools() {
+		servers["alcove-mail"] = a.mailServer(wsID)
 	}
 	for _, rec := range recs {
 		if !pluginEnabled(rec, kind) || len(rec.MCP) == 0 {

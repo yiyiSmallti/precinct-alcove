@@ -825,6 +825,7 @@ func (a *App) openHand(ctx context.Context, c board.Card, b bots.Bot, deviceID, 
 	if err := a.placeCard(c, deviceID, ""); err != nil {
 		return board.Card{}, err
 	}
+	a.withdrawHandOps(c.ID) // of an earlier hand
 	if strings.TrimSpace(reason) == "" {
 		reason = pick.Reason
 	}
@@ -950,7 +951,9 @@ func (a *App) handSay(bot, card, device, text string) {
 // handCall runs fn against the device of the card's hand: here, or there
 // over the mesh.
 func (a *App) handCall(ctx context.Context, c board.Card, method string, params any, local func() (any, error)) (any, error) {
-	if c.Hand == nil || c.Hand.State != board.HandOpen {
+	// Input for an executor whose device is away waits in line.
+	waits := c.Hand != nil && c.Hand.State == board.HandOffline && method == mesh.MethodTaskInput
+	if c.Hand == nil || c.Hand.State != board.HandOpen && !waits {
 		return nil, errCard("卡片 %s 没有开着的手，先 sandbox_open", c.ID)
 	}
 	// The organisation's devices: own came after the hand opened: nothing
@@ -963,6 +966,9 @@ func (a *App) handCall(ctx context.Context, c board.Card, method string, params 
 	}
 	if c.Hand.Device == a.Identity.ID {
 		return local()
+	}
+	if _, err := a.Mail(); err == nil && mesh.IsMailOp(method) {
+		return a.handAsk(ctx, c, method, params)
 	}
 	rc, err := a.Mesh.Connect(ctx, c.Hand.Device)
 	if err != nil {
@@ -1125,6 +1131,7 @@ func (a *App) stopHand(ctx context.Context, cardID, why string) bool {
 	if err != nil || c.Hand == nil {
 		return true
 	}
+	a.withdrawHandOps(cardID)
 	if c.Hand.State != board.HandStopping {
 		c, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 			if x.Hand != nil {
@@ -1420,6 +1427,7 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 		return nil
 	})
 	if lost {
+		a.withdrawHandOps(c.ID)
 		a.lostCardHand(c, dev)
 	}
 	if changed {

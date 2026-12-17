@@ -352,7 +352,7 @@ func (a *App) maintainSchedule(db *sched.Scheduler) {
 			live = c.Delivered && a.Sidecars.HasBotsBrain()
 			// A card waiting on the owner, or on a device that went away, is
 			// not work: it gives up its place, not its lease.
-			if waits := c.State == board.Waiting || c.State == board.AwaitingStart; c.Delivered && t.Want == nil && waits == t.Parked.IsZero() {
+			if waits := c.State == board.Waiting || c.State == board.AwaitingStart || a.mailHolds(c.ID); c.Delivered && t.Want == nil && waits == t.Parked.IsZero() {
 				_, err = db.Park(queuedMsgID(), t.ID, d.Lease, waits)
 				if err == nil {
 					continue

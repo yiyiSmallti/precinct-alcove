@@ -40,6 +40,8 @@ func (s *Scheduler) Queue() []Entry {
 	for id := range s.active {
 		t := s.tasks[id]
 		switch {
+		case t.Gate:
+			continue
 		case t.State == Queued:
 			out = append(out, Entry{Task: t.clone(), Reason: s.reason(t, now), Orphaned: !s.parentLive(t, now)})
 		case t.Want != nil:
@@ -76,6 +78,7 @@ func (s *Scheduler) Ready() []Task {
 func (s *Scheduler) dependency(t Task) string {
 	todo := slices.Clone(t.DependsOn)
 	seen := map[string]bool{}
+	asked := false
 	for len(todo) > 0 {
 		id := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
@@ -88,10 +91,14 @@ func (s *Scheduler) dependency(t Task) string {
 		case Failed, Cancelled, Human:
 			return "前置任务未成功，等待人工处理"
 		case Queued:
+			asked = asked || dep.Gate
 			todo = append(todo, dep.DependsOn...)
 		case Succeeded:
 			delete(seen, id)
 		}
+	}
+	if asked {
+		return "等待问题得到回答"
 	}
 	if len(seen) > 0 {
 		return "等待前置任务完成"
@@ -115,6 +122,9 @@ func (s *Scheduler) parentLive(t Task, now time.Time) bool {
 }
 
 func (s *Scheduler) reason(t Task, now time.Time) string {
+	if t.Gate {
+		return "等待回答"
+	}
 	if !s.parentLive(t, now) {
 		return "上级任务已停止"
 	}
