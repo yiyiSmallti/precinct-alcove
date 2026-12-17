@@ -198,6 +198,9 @@ func (c *pluginChannel) Notify(*hostipc.Attachment, string, json.RawMessage) {
 }
 
 func (c *pluginChannel) Request(ctx context.Context, att *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
+	if strings.HasPrefix(att.Target, computerOwner) {
+		return c.a.computerCall(ctx, att.Target, method, params)
+	}
 	if ws, ok := strings.CutPrefix(att.Target, vaultOwner); ok {
 		return c.a.vaultCall(ctx, ws, method, params)
 	}
@@ -398,6 +401,9 @@ func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool
 		return "", nil
 	}
 	servers := map[string]mcpConfigServer{}
+	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" {
+		a.addComputerServer(wsID, servers)
+	}
 	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" && a.cfg.ConfirmVault != nil && a.cfg.Node != "" && a.pluginChan.started {
 		servers["alcove-vault"] = a.vaultServer(wsID)
 	}

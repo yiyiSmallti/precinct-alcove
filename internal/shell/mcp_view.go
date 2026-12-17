@@ -22,6 +22,8 @@ const pageMCP = "mcp"
 
 // mcpState is the MCP page's own state.
 type mcpState struct {
+	computer *computerDialog
+
 	list    []app.MCPServer
 	loaded  bool
 	loading bool
@@ -129,6 +131,7 @@ func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 	s.ensureMCP()
 	st := &s.mcp
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icPlug) }, title: "MCP", actions: func() {
+		s.computerButton(c)
 		if button(c, btnSecondary, "粘贴 JSON").Clicked() {
 			st.pasting, st.paste, st.pasteErr = true, "", ""
 		}
@@ -142,6 +145,7 @@ func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 	})
 	s.mcpFormDialog(c, pal)
 	s.mcpPasteDialog(c, pal)
+	s.computerPanel(c, pal)
 }
 
 // mcpList is the left column: the servers by who declared them, searched.
