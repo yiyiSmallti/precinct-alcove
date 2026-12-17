@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -58,6 +59,108 @@ func timeoutLabel(d time.Duration) string {
 		return fmt.Sprintf(tx("%d 小时"), d/time.Hour)
 	}
 	return fmt.Sprintf(tx("%d 分钟"), d/time.Minute)
+}
+
+// queueText translates a queue label at display. The position is formatted
+// here; reasons stay in Chinese in the journal and in what paired devices
+// read, so each known reason is translated when shown.
+func queueText(label string) string {
+	if label == "" {
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(label, "排队第 "); ok {
+		if pos, why, found := strings.Cut(rest, " 位 · "); found {
+			if n, err := strconv.Atoi(pos); err == nil {
+				return fmt.Sprintf(tx("排队第 %d 位 · %s"), n, reasonText(why))
+			}
+		}
+		if pos, ok := strings.CutSuffix(rest, " 位"); ok {
+			if n, err := strconv.Atoi(pos); err == nil {
+				return fmt.Sprintf(tx("排队第 %d 位"), n)
+			}
+		}
+	}
+	return reasonText(label)
+}
+
+func reasonText(why string) string {
+	if why == "" {
+		return ""
+	}
+	if tail, ok := strings.CutPrefix(why, "失败退避，"); ok {
+		if clock, ok := strings.CutSuffix(tail, " 重试"); ok {
+			return fmt.Sprintf(tx("失败退避，%s 重试"), clock)
+		}
+	}
+	if tail, ok := strings.CutPrefix(why, "这一轮超过了 "); ok {
+		if what, ok := strings.CutSuffix(tail, " 的时长上限，已停下"); ok {
+			return fmt.Sprintf(tx("这一轮超过了 %s 的时长上限，已停下"), reasonText(what))
+		}
+	}
+	if tail, ok := strings.CutSuffix(why, " 小时"); ok {
+		if n, err := strconv.Atoi(tail); err == nil {
+			return fmt.Sprintf(tx("%d 小时"), n)
+		}
+	}
+	if tail, ok := strings.CutSuffix(why, " 分钟"); ok {
+		if n, err := strconv.Atoi(tail); err == nil {
+			return fmt.Sprintf(tx("%d 分钟"), n)
+		}
+	}
+	if tail, ok := strings.CutSuffix(why, " 秒"); ok {
+		if n, err := strconv.Atoi(tail); err == nil {
+			return fmt.Sprintf(tx("%d 秒"), n)
+		}
+	}
+	switch why {
+	case "上级任务已停止":
+		return tx("上级任务已停止")
+	case "前置任务未成功，等待人工处理":
+		return tx("前置任务未成功，等待人工处理")
+	case "等待前置任务完成":
+		return tx("等待前置任务完成")
+	case "同一文件夹或分支正在排队":
+		return tx("同一文件夹或分支正在排队")
+	case "今日卡片额度已用完，明天继续":
+		return tx("今日卡片额度已用完，明天继续")
+	case "系统内存紧张，暂停启动":
+		return tx("系统内存紧张，暂停启动")
+	case "子进程数量增长过快，暂停启动":
+		return tx("子进程数量增长过快，暂停启动")
+	case "已达到全局并发上限":
+		return tx("已达到全局并发上限")
+	case "已达到设备并发上限":
+		return tx("已达到设备并发上限")
+	case "已达到工作区并发上限":
+		return tx("已达到工作区并发上限")
+	case "已达到执行者并发上限":
+		return tx("已达到执行者并发上限")
+	case "已达到 Bot 并发上限":
+		return tx("已达到 Bot 并发上限")
+	case "排队记录写不进磁盘，恢复后继续":
+		return tx("排队记录写不进磁盘，恢复后继续")
+	case "等待启动":
+		return tx("等待启动")
+	case "等待 Bot 连接":
+		return tx("等待 Bot 连接")
+	case "等待执行设备确认停止":
+		return tx("等待执行设备确认停止")
+	case "等待 Bot 可用":
+		return tx("等待 Bot 可用")
+	}
+	return tx(why)
+}
+
+// schedulerNote translates a card's scheduler-generated status at display.
+func schedulerNote(note string) string {
+	if rest, ok := strings.CutPrefix(note, "试了 "); ok {
+		if nstr, tail, found := strings.Cut(rest, " 次都没成，已暂停，等你处理。最后一次："); found {
+			if n, err := strconv.Atoi(nstr); err == nil {
+				return fmt.Sprintf(tx("试了 %d 次都没成，已暂停，等你处理。最后一次：%s"), n, tail)
+			}
+		}
+	}
+	return reasonText(note)
 }
 
 func (s *Shell) schedulerSettings(c *ui.Context, pal *palette) {

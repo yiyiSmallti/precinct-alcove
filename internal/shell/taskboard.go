@@ -84,7 +84,7 @@ func (s *Shell) taskRows() []taskRow {
 		}
 		ws, id := row.ws, row.id
 		if row.queued {
-			word = s.App.TaskQueueLabel(ws, id)
+			word = queueText(s.App.TaskQueueLabel(ws, id))
 		}
 		out = append(out, taskRow{
 			key: "t:" + ws + "/" + id, id: id, ws: ws, title: title, wsName: row.wsName,
@@ -121,7 +121,7 @@ func (s *Shell) taskRows() []taskRow {
 		m := panelTaskMark(it.State)
 		word := panelStateWord(it.State)
 		if it.QueueLabel != "" {
-			word = it.QueueLabel
+			word = queueText(it.QueueLabel)
 		}
 		var open func()
 		var recipient *app.Contact
@@ -208,10 +208,10 @@ func taskTokens(tk *taskView) int {
 // it waits on the user for.
 func cardNote(it app.BoardItem) string {
 	if it.QueueLabel != "" {
-		return it.QueueLabel
+		return queueText(it.QueueLabel)
 	}
 	if it.State == board.Waiting && it.Question == "" && it.Note != "" {
-		return it.Note
+		return schedulerNote(it.Note)
 	}
 	if it.Question != "" {
 		return it.Question
