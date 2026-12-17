@@ -1037,6 +1037,8 @@ type runtimeCmd struct {
 	// on the default credential and its model.
 	botModel *BotModel
 	botBrain bool
+	// pick is the model the task was started with (modelpick.go).
+	pick *tasks.ModelPick
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -1073,6 +1075,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provReadOnly = prov.ReadOnly
 		provPermissions = prov.Permissions
 		provTitle = prov.Title
+	}
+	if rc.kind == alrt.KindIndex && w.OwnerName() == workspace.Personal {
+		rc.usePick(a.UsablePick(modelPickFrom(ctx)))
 	}
 	lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
 	if wti != nil {
@@ -1479,11 +1484,15 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		soulCleanup()
 		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
 	}
+	if rc.pick != nil && rc.pick.Effort != "" {
+		s.SetEffortFor(cr.ID, model, rc.pick.Effort) // this launch's copy
+	}
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
+		Pick:      rc.pickKey(),
 		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;

@@ -314,6 +314,9 @@ func (q *controlCall) begin(ctx context.Context, w *workspace.Workspace, start T
 		start.Worktree = tree
 	}
 	if err := q.a.startSession(ctx, w, start, perm, first); err != nil {
+		if fresh {
+			err = q.a.unstarted(ctx, w, start.Session, start.Worktree, err)
+		}
 		if t, ok := q.a.Tasks.Get(w.ID, start.Session); ok {
 			return nil, refuse("start_failed", "会话 "+t.ID+" 已建好，可以在 Alcove 里打开它处理", "会话开了，但没能开始：%v", err)
 		}
@@ -747,15 +750,17 @@ func init() {
 				ID      string `json:"id"`
 				Account string `json:"account"`
 				Default bool   `json:"default,omitempty"`
+				// Efforts are the reasoning efforts --effort takes with it.
+				Efforts []string `json:"efforts,omitempty"`
 			}
 			st, _ := q.a.Settings()
 			out := []model{}
 			for _, cr := range list {
 				for _, m := range credentials.EnabledModels(cr) {
-					out = append(out, model{m, cr.Label, cr.ID == st.DefaultCredential && m == credentials.ModelOf(cr)})
+					out = append(out, model{m, cr.Label, cr.ID == st.DefaultCredential && m == credentials.ModelOf(cr), q.a.ModelInfo(cr, m).Efforts})
 				}
 			}
-			return map[string]any{"agent": id, "models": out, "selectable": false, "next": "Index 用设置里选的模型，派发时不能指定。"}, nil
+			return map[string]any{"agent": id, "models": out, "selectable": true, "next": "不写 --model 就用设置里选的模型。几个账户有同名模型时写「账户/模型」。"}, nil
 		}
 		if _, ok := agents.Get(id); !ok {
 			return nil, refuse("agent_not_found", "用 agent list 查看", "没有执行者「%s」", id)

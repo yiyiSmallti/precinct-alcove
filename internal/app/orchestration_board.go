@@ -45,6 +45,9 @@ func (a *App) refreshOrchestration() {
 	}
 }
 
+// waitsForGate is why a dispatch of a task with an open gate is not started.
+const waitsForGate = "等决策门的答复"
+
 func agentTitle(id string) string {
 	if id == indexAgent {
 		return "Index"
@@ -157,7 +160,11 @@ func (a *App) orchestrationTaskRows(v *orchView, s *orchTaskState, order int, re
 		t.State = board.Running
 		if last.t.State == sched.Queued {
 			t.State = board.Queued
-			detail = append(detail, cmp.Or(reasons[last.ID], "马上开始")+"。")
+			why := cmp.Or(reasons[last.ID], "马上开始")
+			if len(s.openGates()) > 0 {
+				why = waitsForGate
+			}
+			detail = append(detail, why+"。")
 		} else if w := a.getWatch(last.ID); w != nil && w.state == "waiting" {
 			detail = append(detail, "执行者在等你处理，打开它的会话查看。")
 		}
@@ -267,9 +274,23 @@ func (a *App) editOrchestration(id string, change map[string]any) error {
 			Subject: "用户停掉了执行者：" + s.Title, Body: "没有得到用户同意前，不要再派这个任务。"})
 		return err
 	case action == "retry" && ok && !last.active():
+		if s.broken() {
+			// It takes a person to try again, and this is one.
+			n := orchNote{Task: s.ID, Status: statusReady, By: "user"}
+			if s.note != nil {
+				n.Note = s.note.Note
+			}
+			if _, err := record(v.db, orchNoteKind, requestID("note_", queuedMsgID()), s.ID, n); err != nil {
+				return err
+			}
+			if v, err = a.orchestrated(); err != nil {
+				return err
+			}
+			s = v.byTask[id]
+		}
 		job := last.Job
-		in := workerInput{Task: s.ID, Agent: job.Agent, Model: job.Model, Effort: job.Effort, Permission: job.Permission, Workspace: job.Workspace,
-			Name: job.Name, Base: job.Base, tree: a.workerTree(job), RetryOf: last.ID, KeepOpen: job.KeepOpen}
+		in := workerInput{Task: s.ID, Agent: job.Agent, Model: job.Model, Effort: job.Effort, Permission: job.Permission, Workspace: job.Workspace, KeepOpen: job.KeepOpen}
+		a.again(s, last, &in)
 		c := orchCaller{Address: "user", Workspace: job.Workspace}
 		if parent, ok := v.dispatch(last.t.Parent); ok && parent.active() {
 			c = orchCaller{Address: "dispatch:" + parent.ID, Dispatch: parent.ID, Workspace: job.Workspace}

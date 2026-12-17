@@ -133,6 +133,7 @@ type orchTaskState struct {
 	orchTask
 	t      sched.Task
 	note   *orchNote // the latest update
+	set    string    // the status last set by hand, at sequence noted
 	noted  uint64
 	result string
 	gates  []orchGateState
@@ -221,7 +222,10 @@ func (a *App) orchestrated() (*orchView, error) {
 	for _, t := range db.List(orchNoteKind) {
 		n := read[orchNote](t)
 		if s := v.byTask[n.Task]; s != nil {
-			s.note, s.noted = &n, t.Sequence
+			s.note = &n
+			if n.Status != "" {
+				s.set, s.noted = n.Status, t.Sequence
+			}
 		}
 	}
 	for _, t := range db.List(orchGateKind) {
@@ -263,6 +267,19 @@ func (v *orchView) dispatch(id string) (orchDispatch, bool) {
 	return v.dispatches[i], true
 }
 
+// over is when the dispatch was cut off: stopped, lost, or its run closed.
+// Nothing sent before that may set its worker to work again. ok is false
+// for one that still has work, or ended with a report of its own.
+func (v *orchView) over(d orchDispatch) (at time.Time, ok bool) {
+	if r, found := v.run(d.Job.Run); found && r.t.State != sched.Queued {
+		at, ok = r.t.Updated, true
+	}
+	if !d.active() && !d.end.Reported {
+		at, ok = maxTime(at, d.t.Updated), true
+	}
+	return at, ok
+}
+
 // of is the latest dispatch whose worker is the session.
 func (v *orchView) of(session string) (orchDispatch, bool) {
 	for _, d := range slices.Backward(v.dispatches) {
@@ -294,7 +311,7 @@ func (s *orchTaskState) openGates() (out []orchGateState) {
 func (s *orchTaskState) broken() bool {
 	n := 0
 	for _, d := range slices.Backward(s.tries) {
-		if d.t.Sequence < s.noted && s.note != nil && s.note.Status != "" || !d.lost() {
+		if d.t.Sequence < s.noted || !d.lost() {
 			break
 		}
 		n++
@@ -316,9 +333,9 @@ func (v *orchView) status(s *orchTaskState) string {
 	if len(s.openGates()) > 0 {
 		return statusBlocked
 	}
-	set := s.note != nil && s.note.Status != "" && (!tried || s.noted > last.t.Sequence)
-	if set && (s.note.Status == statusBlocked || s.note.Status == statusFailed) {
-		return s.note.Status
+	set := s.set != "" && (!tried || s.noted > last.t.Sequence)
+	if set && (s.set == statusBlocked || s.set == statusFailed) {
+		return s.set
 	}
 	if !set && tried && (last.t.State == sched.Failed && last.end.Reported || s.broken()) {
 		return statusFailed
@@ -530,11 +547,29 @@ func (a *App) createGate(v *orchView, c orchCaller, request, task, question stri
 		return orchGate{}, refuse("task_settled", "", "任务已经结束，不用再决定")
 	}
 	g := orchGate{ID: requestID("gate_", request), Run: s.Run, Task: task, Question: question, Options: options, By: c.Address}
+	if slices.ContainsFunc(s.gates, func(old orchGateState) bool { return old.ID == g.ID }) && slices.Contains(s.t.DependsOn, g.ID) {
+		return g, nil // the same request again
+	}
+	last, tried := s.last()
+	if tried && last.t.State == sched.Running {
+		return g, refuse("task_dispatched", "等它汇报后再设；要马上停就先 worker-stop --dispatch "+last.ID+"。执行者自己要主控决定时用 ask",
+			"执行者 %s 已经在做这个任务，决策门拦不住它", last.ID)
+	}
 	if _, err := record(v.db, orchGateKind, g.ID, s.Run, g); err != nil {
 		return g, err
 	}
-	_, err := v.db.AddDependency("gate/"+g.ID, task, g.ID)
-	return g, err
+	if _, err := v.db.AddDependency("gate/"+g.ID, task, g.ID); err != nil {
+		return g, err
+	}
+	// A dispatch that waits already has prerequisites of its own. One that
+	// Alcove's restart put back in the queue takes no more: dispatchWorkers
+	// holds it.
+	if tried && last.t.State == sched.Queued {
+		if _, err := v.db.AddDependency("gate/"+g.ID+"/"+last.ID, last.ID, g.ID); err != nil && !errors.Is(err, sched.ErrState) {
+			return g, err
+		}
+	}
+	return g, nil
 }
 
 // answerGate settles a gate and tells the coordinator, unless that is who
@@ -598,10 +633,9 @@ func (a *App) startWorker(v *orchView, c orchCaller, request string, in workerIn
 		return orchDispatch{}, refuse("task_dispatched", "用 worker-show --dispatch "+last.ID+" 查看", "执行者 %s 已经在做这个任务", last.ID)
 	case statusCompleted, statusCancelled:
 		return orchDispatch{}, refuse("task_settled", "要重做就新建一个任务", "任务已经结束")
-	case statusFailed:
-		if s.broken() && in.RetryOf == "" {
-			return orchDispatch{}, refuse("circuit_broken", "查明原因后用 task-update --status ready 再派", "这个任务连着 %d 次中途断掉，不再自动派", maxTries)
-		}
+	}
+	if s.broken() {
+		return orchDispatch{}, refuse("circuit_broken", "查明原因后用 task-update --status ready 再派", "这个任务连着 %d 次中途断掉，不再自动派", maxTries)
 	}
 	if in.RetryOf != "" {
 		if d, ok := v.dispatch(in.RetryOf); !ok || d.Job.Task != in.Task || d.active() {
@@ -635,6 +669,36 @@ func (a *App) startWorker(v *orchView, c orchCaller, request string, in workerIn
 		return orchDispatch{}, err
 	}
 	return dispatchOf(t), nil
+}
+
+// again places a worker that takes over from old where old was: in the
+// worktree it had, else in one of its own when that is what it was to get.
+func (a *App) again(s *orchTaskState, old orchDispatch, in *workerInput) {
+	job := old.Job
+	in.RetryOf = old.ID
+	if in.Workspace == job.Workspace {
+		if in.tree = a.workerTree(job); in.tree != nil {
+			in.KeepOpen = in.KeepOpen || job.New
+			return
+		}
+	}
+	if !job.New {
+		return
+	}
+	in.Worktree = worktreeNew
+	if in.Base == "" {
+		in.Base = job.Base
+	}
+	if in.Name == "" && job.Name != "" {
+		in.Name = job.Name
+		if old.t.State == sched.Failed {
+			// The branch it asked for may be what it failed on.
+			if job.RetryOf != "" {
+				in.Name = strings.TrimSuffix(in.Name, fmt.Sprintf("-%d", len(s.tries)))
+			}
+			in.Name += fmt.Sprintf("-%d", len(s.tries)+1)
+		}
+	}
 }
 
 // orchLimits are the user's limits on workers (设置 › 通用 › 命令行与编排).

@@ -11,7 +11,7 @@ description: 用 alcove 命令操作 Alcove：开会话和终端、读写终端�
 
 ## 选哪个命令
 
-环境变量 `ALCOVE_CLI_COMMAND` 有值就用它的值（路径里有空格时加引号），否则用 `alcove`。选定后一直用同一个。下文写作 `ALCOVE`，执行时换成实际命令。
+环境变量 `ALCOVE_CLI_COMMAND` 有值就用它的值（路径里有空格时加引号；在 PowerShell 里写成 `& $env:ALCOVE_CLI_COMMAND`），否则用 `alcove`。选定后一直用同一个。下文写作 `ALCOVE`，执行时换成实际命令。
 
 它跑不起来时，把报错原样告诉用户，不要换别的程序代替。
 

@@ -43,6 +43,9 @@ type Task struct {
 	// while the user works on it in the terminal (ADR 0011「在终端里接手」):
 	// meanwhile nothing is sent to the task.
 	HeldBy string `json:"heldBy,omitempty"`
+	// Model is the model an Index task was started with; nil runs on the
+	// one the settings choose.
+	Model *ModelPick `json:"model,omitempty"`
 	// Permission is the tier the task's executor runs at (ADR 0018): one of
 	// permission.Tiers; "" is permission.Workspace, what tasks did before.
 	Permission string `json:"permission,omitempty"`
@@ -56,6 +59,14 @@ type Task struct {
 	Unread     bool      `json:"unread,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// ModelPick is a model of one of the user's credentials, and how hard it
+// thinks ("": as the settings say for it).
+type ModelPick struct {
+	Credential string `json:"credential"`
+	Model      string `json:"model"`
+	Effort     string `json:"effort,omitempty"`
 }
 
 // RuntimeTerminal is the Runtime of a terminal session: no runtime runs it.

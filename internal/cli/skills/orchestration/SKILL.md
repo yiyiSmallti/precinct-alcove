@@ -11,7 +11,7 @@ description: 在 Alcove 里派执行者干活并收回结果。用户要求把�
 
 ## 选哪个命令
 
-环境变量 `ALCOVE_CLI_COMMAND` 有值就用它的值（路径里有空格时加引号），否则用 `alcove`。选定后一直用同一个。下文写作 `ALCOVE`，执行时换成实际命令。
+环境变量 `ALCOVE_CLI_COMMAND` 有值就用它的值（路径里有空格时加引号；在 PowerShell 里写成 `& $env:ALCOVE_CLI_COMMAND`），否则用 `alcove`。选定后一直用同一个。下文写作 `ALCOVE`，执行时换成实际命令。
 
 ## 先读说明
 

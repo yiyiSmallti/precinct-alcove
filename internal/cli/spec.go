@@ -287,7 +287,7 @@ func workCommands() []Command {
 			Flag{Name: "title", Value: "标题", Help: "不写就从第一句话取"},
 			Flag{Name: "worktree", Value: "current|new", Help: "new 会先建独立工作树"},
 			Flag{Name: "name", Value: "名称", Help: "新工作树的分支名"}, Flag{Name: "base-branch", Value: "分支", Help: "新工作树从哪里分出"},
-			Flag{Name: "model", Value: "模型", Help: "命令行 agent 用的模型"}, Flag{Name: "effort", Value: "强度", Help: "推理强度，要和 --model 一起写"},
+			Flag{Name: "model", Value: "模型", Help: "用哪个模型，可选值见 agent models"}, Flag{Name: "effort", Value: "强度", Help: "推理强度，要和 --model 一起写"},
 			Flag{Name: "permission", Value: "权限", Help: "Index 会话的权限，只能比默认更严"}).
 			note("交出去就不管了用这个；要它汇报结果用 orchestration worker-start。"),
 		cmd("task read", "读会话内容").flags(Flag{Name: "task", Value: "会话 ID", Help: "哪个会话", Required: true},
@@ -362,11 +362,11 @@ func orchestrationCommands() []Command {
 		cmd("orchestration worker-start", "派一个执行者做任务").flags(
 			Flag{Name: "task", Value: "任务 ID", Help: "做哪个任务"}, Flag{Name: "spec", Value: "文字", Help: "直接写任务说明，会自动建任务；没有运行时也一起建", File: true},
 			Flag{Name: "title", Value: "标题", Help: "配合 --spec"}, Flag{Name: "deps", Value: "任务 ID,…", Help: "配合 --spec"}, fAgent,
-			Flag{Name: "model", Value: "模型", Help: "命令行 agent 用的模型"}, Flag{Name: "effort", Value: "强度", Help: "推理强度，要和 --model 一起写"},
+			Flag{Name: "model", Value: "模型", Help: "用哪个模型，可选值见 agent models"}, Flag{Name: "effort", Value: "强度", Help: "推理强度，要和 --model 一起写"},
 			Flag{Name: "worktree", Value: "current|new|ID|分支|路径", Help: "默认 current：和你同一个文件夹；new：独立工作树"},
 			Flag{Name: "name", Value: "名称", Help: "新工作树的分支名"}, Flag{Name: "base-branch", Value: "分支", Help: "新工作树从哪里分出"},
 			Flag{Name: "permission", Value: "权限", Help: "Index 执行者的权限，只能比默认更严"}, Flag{Name: "keep-open", Help: "做完也不自动关终端"},
-			Flag{Name: "retry-of", Value: "派发 ID", Help: "接替哪次失败的派发"}, fWorkspace, fRun, fFrom).long().
+			Flag{Name: "retry-of", Value: "派发 ID", Help: "接替哪次已结束的派发；不写 --worktree 就沿用它的工作树设置"}, fWorkspace, fRun, fFrom).long().
 			note("前置没完成或名额已满时先排队，之后自动开始，返回的 reason 说明在等什么。", "做完约 2 分钟后自动关掉终端；在独立工作树里的默认留着。",
 				"几个执行者要同时改文件时，各用各的工作树。").
 			eg("alcove orchestration worker-start --spec \"给 parser 补测试\" --agent codex --worktree new --name parser-tests --json"),
@@ -385,7 +385,7 @@ func orchestrationCommands() []Command {
 			Flag{Name: "outcome", Value: "succeeded|failed", Help: "worker_done 必须写"}, Flag{Name: "priority", Value: "normal|high|urgent", Help: "默认 normal"},
 			Flag{Name: "task-id", Value: "任务 ID", Help: "关于哪个任务"}, Flag{Name: "dispatch-id", Value: "派发 ID", Help: "worker_done 汇报的派发"},
 			Flag{Name: "files-modified", Value: "路径,…", Help: "改了哪些文件"}, Flag{Name: "report-path", Value: "路径", Help: "报告文件"}, fRun, fFrom).
-			note("对方空闲时会被叫醒，正忙时等它停下来再叫。", "执行者主动发的 status 只记录，不叫醒主控。", "给已经做完的执行者发消息，会重新打开它的会话。"),
+			note("对方空闲时会被叫醒，正忙时等它停下来再叫。", "执行者主动发的 status 只记录，不叫醒主控。", "给已经做完的执行者发消息，会重新打开它的会话。停掉或中断的收不到消息，要再派。"),
 		cmd("orchestration check", "读自己的新消息").flags(Flag{Name: "wait", Help: "没有新消息就等着"}, fTimeout, Flag{Name: "peek", Help: "只看，不标为已读"},
 			Flag{Name: "all", Help: "连读过的一起列出"}, Flag{Name: "types", Value: "类型,…", Help: "只要这些类型"}, fFrom).prints("text").long().
 			note("会话或终端里的 agent 空闲时，有新消息会自动叫醒，不用一直等。从 Alcove 外面启动的 agent 叫不醒，要用 --wait。"),
@@ -396,7 +396,7 @@ func orchestrationCommands() []Command {
 		cmd("orchestration reply", "答复一条消息").flags(Flag{Name: "id", Value: "消息 ID", Help: "答复哪条", Required: true}, Flag{Name: "body", Value: "文字", Help: "答复内容", Required: true, File: true}, fFrom),
 
 		cmd("orchestration gate-create", "给任务设一个决策门，答复前不能派发").flags(task, Flag{Name: "question", Value: "文字", Help: "要决定什么", Required: true, File: true},
-			Flag{Name: "options", Value: "选项,…", Help: "可选的答案，逗号分隔或 JSON 数组"}, fFrom).note("用户会在 Alcove 的「待处理」里看到它，可以直接选。"),
+			Flag{Name: "options", Value: "选项,…", Help: "可选的答案，逗号分隔或 JSON 数组"}, fFrom).note("用户会在 Alcove 的「待处理」里看到它，可以直接选。", "已经排队的派发也会等答复；执行者已经开工的任务不能再设。"),
 		cmd("orchestration gate-resolve", "答复决策门").flags(Flag{Name: "id", Value: "决策门 ID", Help: "哪一个", Required: true}, Flag{Name: "resolution", Value: "文字", Help: "决定", Required: true, File: true}, fFrom),
 		cmd("orchestration gate-list", "列出决策门").flags(Flag{Name: "all", Help: "连已答复的也列出"}, fRun, fFrom).rows("gates", "id=ID", "task=任务", "question=问题", "answer=答复"),
 	}

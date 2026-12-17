@@ -56,6 +56,10 @@ func TestControlEndToEnd(t *testing.T) {
 	if _, err := a.Creds.Add("假模型", "deepseek-official", "http://127.0.0.1:9", "sk-e2e", ""); err != nil {
 		t.Fatal(err)
 	}
+	other, err := a.Creds.Add("另一个", "deepseek-official", "http://127.0.0.1:9", "sk-e2e-2", "deepseek-v4-pro")
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(work, "ws")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -111,5 +115,32 @@ func TestControlEndToEnd(t *testing.T) {
 	run("orchestration", "send", "--from", "dispatch:"+d["id"].(string), "--type", "worker_done", "--outcome", "succeeded", "--subject", "看完了")
 	if got := run("orchestration", "task-list")["tasks"].([]any)[0].(map[string]any); got["status"] != "completed" {
 		t.Fatal(got)
+	}
+
+	// Another Index worker, on a model it names: a process of its own, and
+	// the next message to it goes to the same one.
+	d = run("orchestration", "worker-start", "--spec", "换个模型看", "--agent", "index", "--model", "另一个/deepseek-v4-pro", "--effort", "high")["dispatch"].(map[string]any)
+	sid = d["session"].(string)
+	on := func() (models []string) {
+		for _, info := range a.Runtimes.List() {
+			if p := a.Runtimes.Get(info.Key); p != nil && info.Key.Pick != "" {
+				if p.Spec.Credential != other.ID || p.Spec.ReasoningEffort != "high" {
+					t.Fatalf("%+v", p.Spec)
+				}
+				models = append(models, p.Spec.Model)
+			}
+		}
+		return models
+	}
+	if got := on(); len(got) != 1 || got[0] != "deepseek-v4-pro" {
+		t.Fatalf("the picked model runs on %v", got)
+	}
+	run("task", "wait", "--task", sid)
+	run("task", "send", "--task", sid, "--text", "接着看")
+	if got := on(); len(got) != 1 {
+		t.Fatalf("after the next message: %v", got)
+	}
+	if b, _ := os.ReadFile(log); strings.Count(string(b), "prompt "+sid) != 2 {
+		t.Fatalf("%s", b)
 	}
 }

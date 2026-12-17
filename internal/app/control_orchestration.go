@@ -115,6 +115,9 @@ func (a *App) dispatchInfo(v *orchView, d orchDispatch, infos map[string]mesh.Te
 				out.Reason = e.Reason
 			}
 		}
+		if s := v.byTask[job.Task]; s != nil && len(s.openGates()) > 0 {
+			out.Reason = waitsForGate
+		}
 		if out.Reason == "" && workersBusy(v.db, d.t.Parent) >= a.orchLimits().Workers {
 			out.Reason = "同时工作的执行者已达到上限"
 		}
@@ -419,6 +422,11 @@ func init() {
 		if err := checkText("答复", q.str("body")); err != nil {
 			return nil, err
 		}
+		if d, ok := v.dispatch(old.From); ok {
+			if err := v.reachable(d); err != nil {
+				return nil, err
+			}
+		}
 		m, err := q.a.mailbox().Send(Mail{ID: requestID("msg_", q.Request), Run: old.Run, From: c.Address, To: old.From, Type: mailStatus, Task: old.Task, Dispatch: old.Dispatch,
 			Subject: "答复：" + oneLineClip(old.Subject, 80), Body: q.str("body"), ReplyTo: old.ID, Thread: cmp.Or(old.Thread, old.ID)})
 		if err != nil {
@@ -489,9 +497,11 @@ func (q *controlCall) launchChoice(ctx context.Context) (agent, model, effort st
 	}
 	if agent == indexAgent {
 		if model != "" || effort != "" {
-			return "", "", "", refuse("invalid_argument", "去掉 --model 和 --effort，或换一个命令行 agent", "Index 用设置里选的模型，不能在这里指定")
+			if _, err := q.a.indexPick(nil, model, effort); err != nil {
+				return "", "", "", err
+			}
 		}
-		return agent, "", "", nil
+		return agent, model, effort, nil
 	}
 	if _, ok := agents.Get(agent); !ok {
 		return "", "", "", refuse("agent_not_found", "用 agent list 查看", "没有执行者「%s」", agent)
@@ -588,8 +598,12 @@ func workerStart(ctx context.Context, q *controlCall) (any, error) {
 		}
 		in := workerInput{Task: q.str("task"), Agent: agent, Model: model, Effort: effort, Permission: q.str("permission"), Name: q.str("name"), Base: q.str("base-branch"),
 			RetryOf: q.str("retry-of"), KeepOpen: q.on("keep-open")}
+		old, again := v.dispatch(in.RetryOf)
+		again = again && in.RetryOf != "" && old.Job.Task == in.Task && q.str("worktree") == ""
 		if s := v.byTask[in.Task]; s != nil && q.str("workspace") == "" {
-			in.Workspace = s.Workspace
+			if in.Workspace = s.Workspace; again {
+				in.Workspace = old.Job.Workspace
+			}
 		}
 		if in.Workspace == "" {
 			in.Workspace = c.Workspace
@@ -605,12 +619,17 @@ func workerStart(ctx context.Context, q *controlCall) (any, error) {
 		if c.Session != "" {
 			q.Caller.Session = c.Session
 		}
-		fresh, tree, err := q.tree(in.Workspace)
-		if err != nil {
-			return orchDispatch{}, err
+		if again {
+			a.again(v.byTask[in.Task], old, &in)
 		}
-		if in.tree = tree; fresh {
-			in.Worktree = worktreeNew
+		if !again || in.Worktree != worktreeNew && (in.Name != "" || in.Base != "") {
+			fresh, tree, err := q.tree(in.Workspace)
+			if err != nil {
+				return orchDispatch{}, err
+			}
+			if in.tree = tree; fresh {
+				in.Worktree = worktreeNew
+			}
 		}
 		if d, ok := v.dispatch(requestID("disp_", q.Request)); ok {
 			return d, nil
@@ -618,6 +637,15 @@ func workerStart(ctx context.Context, q *controlCall) (any, error) {
 		// Checked before a task is made for it.
 		if d, ok := v.dispatch(c.Dispatch); ok && d.Job.Depth+1 > a.orchLimits().Depth {
 			return orchDispatch{}, refuse("nested_worker_depth_exceeded", "在这里自己做完这部分，或汇报给上级", "执行者嵌套最多 %d 层", a.orchLimits().Depth)
+		}
+		if agent == indexAgent && model != "" {
+			w, err := a.Workspaces.Find(in.Workspace)
+			if err == nil {
+				_, err = a.indexPick(w, model, effort)
+			}
+			if err != nil {
+				return orchDispatch{}, err
+			}
 		}
 		if in.Task == "" {
 			c.Workspace = in.Workspace
@@ -750,6 +778,18 @@ func sendMail(q *controlCall, v *orchView, c orchCaller) (any, error) {
 	return map[string]any{"messages": sent}, nil
 }
 
+// reachable refuses mail to a worker that was cut off: nothing wakes it.
+func (v *orchView) reachable(d orchDispatch) error {
+	if _, over := v.over(d); !over {
+		return nil
+	}
+	if r, ok := v.run(d.Job.Run); ok && r.t.State != sched.Queued {
+		return refuse("run_closed", "", "运行 %s 已经结束，它的执行者收不到消息", r.ID)
+	}
+	return refuse("dispatch_settled", "要接着做就再派：worker-start --task "+d.Job.Task+" --retry-of "+d.ID+"，再把消息发给新的派发",
+		"派发 %s 已经停掉或中断，收不到消息", d.ID)
+}
+
 // recipients resolves --to. Without one, a worker writes to whoever gave it
 // the work.
 func (a *App) recipients(v *orchView, c orchCaller, to, named string) ([]string, string, error) {
@@ -793,6 +833,9 @@ func (a *App) recipients(v *orchView, c orchCaller, to, named string) ([]string,
 	switch kind {
 	case "dispatch":
 		if d, ok := v.dispatch(id); ok {
+			if err := v.reachable(d); err != nil {
+				return nil, "", err
+			}
 			return []string{to}, d.Job.Run, nil
 		}
 	case "run":

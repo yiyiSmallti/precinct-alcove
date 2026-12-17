@@ -3,11 +3,14 @@ package shell
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -78,7 +81,7 @@ func (s *Shell) StartTerminal(ctx context.Context, start app.TerminalStart) erro
 		return errors.New("找不到工作区")
 	}
 	s.App.BroadcastTerminalStateChanged("terminal.created")
-	for {
+	for waits := 0; ; {
 		up, why := false, ""
 		s.local(func() {
 			switch {
@@ -94,9 +97,15 @@ func (s *Shell) StartTerminal(ctx context.Context, start app.TerminalStart) erro
 			}
 		})
 		if up {
-			return nil
+			// The window saves in the background; whoever asked for the
+			// session looks for its record next.
+			if _, saved := s.App.Tasks.Get(start.Workspace, start.Session); saved || waits >= 40 {
+				return nil
+			}
+			waits++
 		}
 		if why != "" {
+			s.forgetUnstarted(start.Workspace, start.Session, ts)
 			return errors.New(why)
 		}
 		select {
@@ -104,6 +113,26 @@ func (s *Shell) StartTerminal(ctx context.Context, start app.TerminalStart) erro
 			return ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
+	}
+}
+
+// forgetUnstarted drops a session of StartTerminal's whose program never
+// ran, its record too before it returns: whoever asked hears why, and takes
+// back the worktree made for it.
+func (s *Shell) forgetUnstarted(ws, id string, ts *termState) {
+	gone, gen := false, uint64(0)
+	s.local(func() {
+		if v := s.views[ws]; v != nil {
+			if tk := v.tasks[id]; tk != nil && tk.term == ts && ts.starts == 0 {
+				gone, gen = true, s.saves.next()
+				s.removeTaskView(v, tk)
+			}
+		}
+	})
+	if gone {
+		key := ws + "\x00" + id
+		s.saves.remove([]string{key, key + "\x00meta"}, gen, func() error { return s.App.Tasks.Remove(ws, id) })
+		s.App.BroadcastTerminalStateChanged("terminal.closed")
 	}
 }
 
@@ -152,6 +181,36 @@ func (s *Shell) CloseTerminal(_ context.Context, ws, id string) error {
 		}
 	})
 	return nil
+}
+
+// pickedModel is the model a task was started with, when it runs on it.
+func (s *Shell) pickedModel(tk *taskView) (m catalog.Model, effort string, ok bool) {
+	if tk == nil || tk.meta.Model == nil || s.App == nil {
+		return m, "", false
+	}
+	// As App.UsablePick has it, from the list the window holds.
+	p := tk.meta.Model
+	i := slices.IndexFunc(s.creds, func(c credentials.Credential) bool {
+		return c.ID == p.Credential && slices.Contains(credentials.EnabledModels(c), p.Model)
+	})
+	if i < 0 {
+		return m, "", false
+	}
+	m = s.App.ModelInfo(s.creds[i], p.Model)
+	if effort = p.Effort; effort == "" {
+		effort = s.runEffort(p.Credential, m)
+	}
+	return m, effort, true
+}
+
+// pickedModelLabel stands where the model chip does for a task that was
+// started on a model of its own: the settings' choice does not reach it.
+func (s *Shell) pickedModelLabel(c *ui.Context, pal *palette, m catalog.Model, effort string) {
+	name := modelTitle(m)
+	if len(m.Efforts) > 0 {
+		name += " · 思考 " + effortName(effort)
+	}
+	ui.Text(c, name).FontSize(12).TextColor(pal.subtle).SingleLine().MinWidth(0).Ellipsis("…").Tooltip("这个会话开始时指定了模型，换设置里的模型不影响它。")
 }
 
 // CLIModels are the models an installed agent offers (agent models).

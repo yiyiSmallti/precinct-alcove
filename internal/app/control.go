@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 type controlState struct {
 	server *hostipc.Server
 	shim   string // the command agents are told of
+	named  bool   // its folder is on the PATH of what Alcove starts
 }
 
 // WindowDriver is the window, for commands that show something.
@@ -112,6 +114,11 @@ func (a *App) startControl(ctx context.Context) {
 		a.pluginLog("host", "warn", "写入 alcove 命令失败："+err.Error())
 	} else {
 		a.control.shim = shim
+		if runtime.GOOS == "windows" {
+			// What starts from here on finds it by name (cliCommand).
+			dir, path := filepath.Dir(shim)+string(os.PathListSeparator), os.Getenv("PATH")
+			a.control.named = strings.HasPrefix(path, dir) || os.Setenv("PATH", dir+path) == nil
+		}
 	}
 	s := &hostipc.Server{Protocol: cli.ProtocolName, Majors: []string{"1"}, Handler: controlServer{a}, Reusable: true}
 	name := a.Identity.ID
@@ -153,10 +160,22 @@ func (a *App) CLICommand() string {
 	if p == "" {
 		p = cli.ShimPath(a.Layout.Root)
 	}
-	if strings.ContainsAny(p, " ()&'$`\\") {
-		return `"` + p + `"`
+	return cliCommand(p, a.control.named)
+}
+
+// cliCommand is how a prompt writes the command at path. On Windows the
+// agent's shell may be PowerShell, which takes a quoted path for a string
+// unless & stands before it, cmd.exe, which knows no such &, or Git Bash,
+// which eats the backslashes of an unquoted one: only a bare name runs in
+// all three, so there its folder is on the PATH (named).
+func cliCommand(path string, named bool) string {
+	if named {
+		return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
-	return p
+	if strings.ContainsAny(path, " ()&'$`\\") {
+		return `"` + path + `"`
+	}
+	return path
 }
 
 // CLIEnv tells the agents Alcove starts which command reaches it.

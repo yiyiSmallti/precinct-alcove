@@ -25,6 +25,8 @@ type fakeAgents struct {
 	a  *App
 	mu sync.Mutex
 	on map[string]*fakeAgent
+	// broken is what StartTerminal fails with.
+	broken error
 }
 
 type fakeAgent struct {
@@ -74,6 +76,10 @@ func (f *fakeAgents) RemoteTerminalResume(_ context.Context, _, id string) error
 }
 func (f *fakeAgents) StartTerminal(_ context.Context, start TerminalStart) error {
 	f.mu.Lock()
+	if f.broken != nil {
+		defer f.mu.Unlock()
+		return f.broken
+	}
 	f.on[start.Session] = &fakeAgent{start: start, status: "idle"}
 	f.mu.Unlock()
 	return f.a.Tasks.Put(start.Workspace, NewTerminalTask(start))

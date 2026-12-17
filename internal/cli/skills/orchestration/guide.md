@@ -58,12 +58,12 @@ ALCOVE orchestration check
 ALCOVE orchestration gate-create --task <任务 ID> --question "<要决定什么>" --options "方案 A,方案 B" --json
 ```
 
-任务在得到答复前不会派发。用户在 Alcove 的「待处理」里直接选，你会被叫醒；用户在对话里告诉你的，用 `gate-resolve --id <ID> --resolution "<决定>"` 记下。
+任务在得到答复前不会派发，已经在排队的派发也会等。执行者已经开工的任务不能再设，先 `worker-stop` 停掉它。用户在 Alcove 的「待处理」里直接选，你会被叫醒；用户在对话里告诉你的，用 `gate-resolve --id <ID> --resolution "<决定>"` 记下。
 
 ## 出问题时
 
 - `worker-stop --dispatch <ID>`：停掉它和它派出的执行者，任务回到就绪。只停你派的。
-- 再派：`worker-start --task <ID> --retry-of <上次的派发 ID>`。连续 3 次中途断掉会按失败处理，先查明原因，再 `task-update --task <ID> --status ready`。
+- 再派：`worker-start --task <ID> --retry-of <上次的派发 ID>`。不写 `--worktree` 就沿用上次的：原来要独立工作树的还在独立工作树里做。停掉或中断的执行者收不到消息，再派后发给新的派发。连续 3 次中途断掉会按失败处理，加 `--retry-of` 也不行，先查明原因，再 `task-update --task <ID> --status ready`。
 - `task_dispatched`：已经有人在做，不要重复派。
 - `nested_worker_depth_exceeded`：嵌套太深，自己做完这部分。
 - 换了会话还想接着管：`run-list` 找到运行，再 `run-use --run <ID>`。

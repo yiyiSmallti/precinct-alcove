@@ -1857,6 +1857,9 @@ func (s *Shell) askedModel(v *wsView) string {
 	if v == nil || v.ws.OwnerName() != workspace.Personal {
 		return ""
 	}
+	if m, _, ok := s.pickedModel(v.tasks[v.current]); ok {
+		return m.ID
+	}
 	def := s.defaultCred()
 	if def == nil {
 		return ""

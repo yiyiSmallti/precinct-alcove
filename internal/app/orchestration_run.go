@@ -170,8 +170,15 @@ func (a *App) startOrchestration(ctx context.Context) {
 // done.
 func (a *App) stepOrchestration(ctx context.Context) error {
 	v, err := a.orchestrated()
-	if err != nil || len(v.runs) == 0 {
+	if err != nil {
 		return err
+	}
+	if len(v.runs) == 0 {
+		// Conversations write to each other without a run too.
+		if len(unread(a.mailbox().List())) > 0 {
+			a.wakeReaders(ctx, v, a.terminalInfos())
+		}
+		return nil
 	}
 	infos := a.terminalInfos()
 	errs := []error{a.dispatchWorkers(ctx, v)}
@@ -182,7 +189,7 @@ func (a *App) stepOrchestration(ctx context.Context) error {
 		// A report that came while a gate was open completes the task once
 		// the gate is answered; one a crash cut short completes it now.
 		if last, ok := s.last(); ok && s.t.State == sched.Queued && last.t.State == sched.Succeeded && len(s.openGates()) == 0 &&
-			(s.note == nil || s.note.Status == "" || s.noted < last.t.Sequence) {
+			s.noted < last.t.Sequence {
 			var why *cmdError
 			if err := a.completeTask(v.db, s.ID, "dispatch:"+last.ID, last.end.Text); !errors.As(err, &why) {
 				errs = append(errs, err)
@@ -196,9 +203,22 @@ func (a *App) stepOrchestration(ctx context.Context) error {
 }
 
 func (a *App) dispatchWorkers(ctx context.Context, v *orchView) error {
+	if !slices.ContainsFunc(v.dispatches, func(d orchDispatch) bool { return d.t.State == sched.Queued }) {
+		return nil
+	}
+	// A gate made meanwhile holds its task: gates and starts take turns.
+	a.orch.mu.Lock()
+	defer a.orch.mu.Unlock()
+	v, err := a.orchestrated()
+	if err != nil {
+		return err
+	}
 	limit := a.orchLimits().Workers
 	for _, e := range v.db.Queue() {
 		if e.Kind != workerKind || e.State != sched.Queued || e.Reason != "" || workersBusy(v.db, e.Parent) >= limit {
+			continue
+		}
+		if s := v.byTask[read[workerJob](e.Task).Task]; s != nil && len(s.openGates()) > 0 {
 			continue
 		}
 		t, err := v.db.Claim(queuedMsgID(), e.ID, a.Identity.ID)
@@ -245,6 +265,24 @@ func (a *App) setWatch(id string, w *workerWatch) {
 	}
 }
 
+// keepWatch puts back what watchWorker made of the copy w it took. Meanwhile
+// the worker may have come up, which only that start knows (launching is
+// its to end), or ended, unless the watch is new.
+func (a *App) keepWatch(id string, w *workerWatch, isNew bool) {
+	a.orch.watch.Lock()
+	defer a.orch.watch.Unlock()
+	now := a.orch.workers[id]
+	switch {
+	case now == nil && !isNew:
+	case now != nil && now.launching != w.launching:
+		now.renewed = w.renewed
+	case now == nil && a.orch.workers == nil:
+		a.orch.workers = map[string]*workerWatch{id: w}
+	default:
+		a.orch.workers[id] = w
+	}
+}
+
 func (a *App) getWatch(id string) *workerWatch {
 	a.orch.watch.Lock()
 	defer a.orch.watch.Unlock()
@@ -271,6 +309,7 @@ func (a *App) launchWorker(ctx context.Context, db *sched.Scheduler, d orchDispa
 	a.setWatch(d.ID, &workerWatch{since: a.now(), renewed: a.now(), saw: d.Job.Agent == indexAgent || termsess.Rich(d.Job.Agent)})
 	if a.holdLease(db, d.ID, lease) != nil {
 		// Stopped while it started.
+		a.setWatch(d.ID, nil)
 		a.haltSession(d.Job)
 	}
 }
@@ -298,9 +337,40 @@ func (a *App) bootWorker(ctx context.Context, db *sched.Scheduler, d orchDispatc
 			return fmt.Errorf("建独立工作树失败：%w", err)
 		}
 	}
-	return a.startSession(ctx, w, TerminalStart{Workspace: w.ID, Session: job.Session, Program: job.Agent, Title: job.Title,
-		Worktree: tree, Options: termsess.Options{Model: job.Model, Effort: job.Effort}}, job.Permission, a.workerPrompt(d, s))
+	if err = a.holdLease(db, d.ID, lease); err == nil {
+		err = a.startSession(ctx, w, TerminalStart{Workspace: w.ID, Session: job.Session, Program: job.Agent, Title: job.Title,
+			Worktree: tree, Options: termsess.Options{Model: job.Model, Effort: job.Effort}}, job.Permission, a.workerPrompt(d, s))
+	}
+	if err != nil && job.New {
+		return a.unstarted(ctx, w, job.Session, tree, err)
+	}
+	return err
 }
+
+// unstarted takes back the worktree made for a session that did not come to
+// be: no conversation shows it, and its branch would be in the way of the
+// next try. One that has anything in it stays, and err says where.
+func (a *App) unstarted(ctx context.Context, w *workspace.Workspace, session string, tree *worktree.Info, err error) error {
+	var up *cameUp
+	if _, saved := a.Tasks.Get(w.ID, session); saved || errors.As(err, &up) || ctx.Err() != nil {
+		return err // it is the session's, or may be any moment
+	}
+	root, gitErr := worktree.Available(w.Dir)
+	if gitErr == nil {
+		a.wtMu.Lock()
+		gitErr = worktree.Remove(tree, root, false)
+		a.wtMu.Unlock()
+	}
+	if gitErr != nil {
+		return fmt.Errorf("%w\n建好的工作树还留在 %s（分支 %s）：%v", err, tree.Path, tree.Branch, gitErr)
+	}
+	return err
+}
+
+// cameUp is what went wrong with a session that did start.
+type cameUp struct{ error }
+
+func (e *cameUp) Unwrap() error { return e.error }
 
 // startSession opens a new conversation on an agent with its first message:
 // on Index's runtime, or in a terminal.
@@ -313,14 +383,21 @@ func (a *App) startSession(ctx context.Context, w *workspace.Workspace, start Te
 		if err := d.StartTerminal(ctx, start); err != nil || first == "" {
 			return err
 		}
-		return a.typeFirst(ctx, start, first)
+		if err := a.typeFirst(ctx, start, first); err != nil {
+			return &cameUp{err}
+		}
+		return nil
 	}
 	tier, why := a.taskPermission(perm)
 	if why != "" {
 		return errors.New(why)
 	}
 	now := time.Now().UTC()
-	meta := tasks.Task{ID: start.Session, Title: start.Title, Runtime: indexAgent, Worktree: start.Worktree, Permission: tier, CreatedAt: now, UpdatedAt: now}
+	pick, err := a.indexPick(w, start.Options.Model, start.Options.Effort)
+	if err != nil {
+		return err
+	}
+	meta := tasks.Task{ID: start.Session, Title: start.Title, Runtime: indexAgent, Model: pick, Worktree: start.Worktree, Permission: tier, CreatedAt: now, UpdatedAt: now}
 	if err := a.Tasks.Put(w.ID, meta); err != nil {
 		return err
 	}
@@ -430,7 +507,8 @@ func (a *App) newWorktree(w *workspace.Workspace, session, name, base string) (*
 func (a *App) watchWorker(v *orchView, d orchDispatch, infos map[string]mesh.TerminalSessionInfo) error {
 	lease, now := d.t.Active().Lease, a.now()
 	w := a.getWatch(d.ID)
-	if w == nil {
+	isNew := w == nil
+	if isNew {
 		// Started by an earlier run of Alcove.
 		if !d.t.Runs[len(d.t.Runs)-1].Sent {
 			_, err := v.db.Interrupt(queuedMsgID(), d.ID, lease, sched.Interrupted, "Alcove 重启，重新派发")
@@ -455,7 +533,7 @@ func (a *App) watchWorker(v *orchView, d orchDispatch, infos map[string]mesh.Ter
 		w.renewed = now
 	}
 	if w.launching {
-		a.setWatch(d.ID, w)
+		a.keepWatch(d.ID, w, isNew)
 		return nil
 	}
 	live := a.live(infos, d.Job.Workspace, d.Job.Session)
@@ -490,7 +568,7 @@ func (a *App) watchWorker(v *orchView, d orchDispatch, infos map[string]mesh.Ter
 	if errors.Is(err, sched.ErrState) || errors.Is(err, sched.ErrLease) {
 		err = nil // settled meanwhile
 	}
-	a.setWatch(d.ID, w)
+	a.keepWatch(d.ID, w, isNew)
 	return err
 }
 
@@ -548,7 +626,7 @@ func (a *App) loseWorker(db *sched.Scheduler, id, reason string) {
 		return
 	}
 	a.setWatch(id, nil)
-	body := reason + "\n\n任务回到就绪列表，可以用 worker-start --task " + d.Job.Task + " --retry-of " + id + " 再派。"
+	body := reason + "\n\n任务回到就绪列表，可以再派：" + retryCommand(d) + "，会沿用原来的工作树设置。"
 	if v, err := a.orchestrated(); err == nil {
 		if s := v.byTask[d.Job.Task]; s != nil && s.broken() {
 			body = reason + fmt.Sprintf("\n\n这个任务已经连着 %d 次中途断掉，按失败处理。查明原因后用 task-update --status ready 再派。", maxTries)
@@ -557,6 +635,18 @@ func (a *App) loseWorker(db *sched.Scheduler, id, reason string) {
 	_, err := a.mailbox().Send(Mail{ID: "lost_" + id, Run: d.Job.Run, From: "dispatch:" + id, To: d.Job.By, Type: mailEscalation, Priority: "high",
 		Task: d.Job.Task, Dispatch: id, Subject: "执行者中断了：" + d.Job.Title, Body: body})
 	a.scheduleError(err)
+}
+
+// retryCommand is the command that sends another worker after d's.
+func retryCommand(d orchDispatch) string {
+	out := "worker-start --task " + d.Job.Task + " --retry-of " + d.ID + " --agent " + d.Job.Agent
+	if d.Job.Model != "" {
+		out += ` --model "` + d.Job.Model + `"`
+	}
+	if d.Job.Effort != "" {
+		out += " --effort " + d.Job.Effort
+	}
+	return out
 }
 
 // finishWorker takes a worker's report. The same report again is the same
@@ -687,7 +777,7 @@ func (a *App) releaseWorkers(ctx context.Context, v *orchView, infos map[string]
 			a.setWatch(key, &workerWatch{since: a.now()})
 			continue
 		}
-		if at := a.releaseAt(v, d, live); !at.IsZero() && !a.now().Before(at) && len(unread(a.mailbox().List("dispatch:"+d.ID, "session:"+d.Job.Session))) == 0 {
+		if at := a.releaseAt(v, d, live); !at.IsZero() && !a.now().Before(at) && !slices.ContainsFunc(unread(a.mailbox().List("dispatch:"+d.ID, "session:"+d.Job.Session)), func(m Mail) bool { return v.due(m, d.Job.Session) }) {
 			a.setWatch(key, nil)
 			a.haltSession(d.Job)
 		}
@@ -702,6 +792,27 @@ func unread(list []Mail) []Mail {
 // progress a worker sends on its own is there when they look.
 func (m Mail) wakes() bool {
 	return m.Type != mailStatus || m.ReplyTo != "" || !strings.HasPrefix(m.From, "dispatch:") || m.Priority == "high" || m.Priority == "urgent"
+}
+
+// due reports whether the mail may set the session to work: not what came
+// before its worker was stopped, lost or its run closed, and nothing at all
+// that was for that worker as such.
+func (v *orchView) due(m Mail, sid string) bool {
+	to := m.To
+	if run, ok := strings.CutPrefix(to, "run:"); ok {
+		to = v.leader[run]
+	}
+	if d, ok := v.dispatch(to); ok {
+		if _, over := v.over(d); over {
+			return false
+		}
+	}
+	if d, ok := v.of(sid); ok {
+		if at, over := v.over(d); over && !m.At.After(at) {
+			return false
+		}
+	}
+	return true
 }
 
 // reader is the session that reads an address now.
@@ -755,7 +866,7 @@ func (a *App) wakeReaders(ctx context.Context, v *orchView, infos map[string]mes
 			continue
 		}
 		ws, sid, ok := v.reader(a, m.To)
-		if !ok {
+		if !ok || !v.due(m, sid) {
 			continue
 		}
 		r := readers[sid]
@@ -776,9 +887,15 @@ func (a *App) wakeReaders(ctx context.Context, v *orchView, infos map[string]mes
 			continue
 		}
 		if live.State == "exited" {
-			// Only a worker's: the user closed their own terminals.
-			if c, ok := a.Terminals.(TerminalController); ok && strings.HasPrefix(r.as, "dispatch:") {
-				a.once(r.sid, func() { a.scheduleError(c.RemoteTerminalResume(ctx, r.ws, r.sid)) })
+			// Only a worker's that reported: the user closed their own
+			// terminals, and one gone in mid-work counts as lost.
+			d, isWorker := v.of(r.sid)
+			if c, ok := a.Terminals.(TerminalController); ok && strings.HasPrefix(r.as, "dispatch:") && isWorker && !d.active() {
+				a.once(r.sid, func() {
+					if a.stillDue(r.sid, r.mail) {
+						a.scheduleError(c.RemoteTerminalResume(ctx, r.ws, r.sid))
+					}
+				})
 			}
 			continue
 		}
@@ -787,7 +904,20 @@ func (a *App) wakeReaders(ctx context.Context, v *orchView, infos map[string]mes
 		}
 		text := a.mailPointer(r.as, r.mail)
 		a.once(r.sid, func() {
-			if err := a.tellSession(ctx, r.ws, r.sid, text); err != nil {
+			if !a.stillDue(r.sid, r.mail) {
+				return
+			}
+			err := a.tellSession(ctx, r.ws, r.sid, text)
+			if !a.stillDue(r.sid, r.mail) {
+				// Stopped while the words were on their way: stop it again.
+				if v, err := a.orchestrated(); err == nil {
+					if d, ok := v.of(r.sid); ok {
+						a.haltSession(d.Job)
+					}
+				}
+				return
+			}
+			if err != nil {
 				a.scheduleError(err)
 				return
 			}
@@ -801,6 +931,12 @@ func (a *App) wakeReaders(ctx context.Context, v *orchView, infos map[string]mes
 			}
 		})
 	}
+}
+
+// stillDue looks again, right before and after a session is told of mail.
+func (a *App) stillDue(sid string, mail []Mail) bool {
+	v, err := a.orchestrated()
+	return err == nil && slices.ContainsFunc(mail, func(m Mail) bool { return v.due(m, sid) })
 }
 
 // once runs fn for the session unless one is still under way.
