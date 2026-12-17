@@ -52,9 +52,9 @@ struct ContactsTab: View {
 
     @ViewBuilder
     private func actions(for workspace: Workspace, scratch: Bool) -> some View {
-        if !model.readOnly, model.online {
+        if model.canCompose {
             Button("在这里新会话", systemImage: "square.and.pencil") { nav.startNew(in: scratch ? nil : workspace.id) }
-            if !scratch {
+            if !scratch, model.online {
                 Button("改名…", systemImage: "pencil") { renaming = workspace }
                 Button("移除项目…", systemImage: "trash", role: .destructive) { removing = workspace }
             }
@@ -80,7 +80,7 @@ struct ContactsTab: View {
                     .buttonStyle(RowPress())
                     .accessibilityLabel(model.place(w.id))
                     .contextMenu { actions(for: w, scratch: isScratch) }
-                if !model.readOnly, model.online {
+                if model.canCompose {
                     Menu {
                         actions(for: w, scratch: isScratch)
                     } label: {

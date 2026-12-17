@@ -387,6 +387,9 @@ func (s *Shell) prepareDesktopCopy(ctx context.Context, w *workspace.Workspace, 
 }
 
 func (s *Shell) removeReviewed(keys []string, gen uint64, w *workspace.Workspace, m *tasks.Task, discard bool) error {
+	if m.Worktree != nil {
+		s.stopServers(m.Worktree.Path)
+	}
 	return s.withCopyTrust(context.Background(), func() error {
 		return s.saves.remove(keys, gen, func() error { return s.App.DeleteTask(w, m, discard) })
 	})

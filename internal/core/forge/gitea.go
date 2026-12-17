@@ -184,6 +184,7 @@ func (g *gitea) repoPath() string {
 
 type giteaPull struct {
 	Body      string
+	Labels    json.RawMessage
 	Requested []giteaUser `json:"requested_reviewers"`
 	Number    int         `json:"number"`
 	Title     string      `json:"title"`
@@ -253,7 +254,7 @@ func (g *gitea) lookup(ctx context.Context, branch, known, from string) (*PR, er
 			out.Mergeable = "mergeable"
 		}
 	}
-	out.Body = p.Body
+	out.Body, out.Labels = p.Body, labelsOf(p.Labels)
 	for _, u := range p.Requested {
 		out.review(Person{ID: u.Login, Name: u.Login})
 	}

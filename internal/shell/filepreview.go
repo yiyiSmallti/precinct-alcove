@@ -72,6 +72,7 @@ func (s *Shell) ensurePreviewServer() (*filepreview.Server, error) {
 		return nil, err
 	}
 	s.previewSrv = srv
+	s.serveLinkPreviews(srv)
 	return srv, nil
 }
 

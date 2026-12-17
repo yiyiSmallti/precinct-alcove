@@ -45,7 +45,9 @@ type PR struct {
 	Body      string
 	Reviewers []string
 	Auto      bool
-	NodeID    string
+	// AutoWait is what an automatic merge by Alcove itself waits for.
+	AutoWait string
+	NodeID   string
 	// People are the Reviewers with the ids their forge removes them by; an
 	// id it did not give is "".
 	People []Person
@@ -53,6 +55,8 @@ type PR struct {
 	// Note what else the page leaves out (a long list, a discussion).
 	Warning string
 	Note    string
+	// Labels are the ones on the request.
+	Labels []Label
 }
 
 // Check is one status or check run of the head commit: State is pending,

@@ -83,12 +83,12 @@ func Format(ctx context.Context, r FormatRequest) (FormatResult, error) {
 			return same, err
 		}
 		tool, args = filepath.Base(argv[0]), argv[1:]
-		if bin, err = findTool(r.Root, r.File, argv[0]); err != nil {
+		if bin, err = FindTool(r.Root, r.File, argv[0]); err != nil {
 			return same, fmt.Errorf("找不到格式化命令 %s", argv[0])
 		}
 	} else {
 		for _, c := range formatters(r.File) {
-			if p, err := findTool(r.Root, r.File, c.name); err == nil {
+			if p, err := FindTool(r.Root, r.File, c.name); err == nil {
 				bin, tool, args = p, c.name, c.args
 				break
 			}
@@ -240,10 +240,10 @@ func splitCommand(s string) ([]string, error) {
 	return out, nil
 }
 
-// findTool finds a program: a path as it is, else the project's own
+// FindTool finds a program: a path as it is, else the project's own
 // (node_modules/.bin and virtual environments, from the file's folder up to
 // root), else one on PATH.
-func findTool(root, file, name string) (string, error) {
+func FindTool(root, file, name string) (string, error) {
 	if strings.ContainsAny(name, `/\`) {
 		if !filepath.IsAbs(name) {
 			name = filepath.Join(root, name)

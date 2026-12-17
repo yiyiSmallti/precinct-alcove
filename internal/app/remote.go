@@ -776,9 +776,11 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if req.Mode == "steer" || req.Mode == "queue" {
 			promptOpts.Mode = req.Mode
 		}
-		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": req.Text}}, promptOpts); err != nil {
+		prompt, rebuiltSent := a.RebuiltPrompt(ws.ID, sid, req.Text)
+		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, promptOpts); err != nil {
 			return nil, err
 		}
+		rebuiltSent()
 		return mesh.TaskSendResponse{
 			WorkspaceID: ws.ID,
 			SessionID:   sid,
@@ -797,6 +799,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, nil
+	case mesh.MethodTaskChat:
+		return a.serveChat(ctx, peer.Role, params)
 	case mesh.MethodTaskCancel:
 		var req mesh.TaskCancelRequest
 		if err := json.Unmarshal(params, &req); err != nil {
@@ -1005,6 +1009,10 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s.Interface = cur.Interface
 			// And this device's browser, which its own window sets.
 			s.Browser = cur.Browser
+			// Who may approve for the user, what may be published and where
+			// pairing codes point are set on the device itself only.
+			s.More = cur.More
+			s.Orchestration = cur.Orchestration
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL

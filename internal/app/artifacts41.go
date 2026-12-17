@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/artifacts"
 )
@@ -113,6 +114,11 @@ func (a *App) PublishArtifact(ctx context.Context, id string, n int) (artifacts.
 // PublishArtifactTo publishes only if the configured target still matches
 // expectedTarget.
 func (a *App) PublishArtifactTo(ctx context.Context, id string, n int, expectedTarget string) (artifacts.Publication, error) {
+	if st, err := a.Settings(); err != nil {
+		return artifacts.Publication{}, err
+	} else if st.More.PublishOff {
+		return artifacts.Publication{}, errors.New("发布成果已在设置里关闭")
+	}
 	if a2, ok, err := a.Artifacts.Get(id); err == nil && ok {
 		a.rememberProjectSecrets(a2.WorkspaceID)
 	}

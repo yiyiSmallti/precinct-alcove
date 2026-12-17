@@ -547,30 +547,36 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				return
 			}
 		}
+		s.trustBar(c, pal, v, fp, e)
 		s.editorToolsRow(c, pal, v, fp, e)
 		s.extensionEditorBar(c, v, fp)
 		if fp.meta.Kind == filepreview.KindMarkdown && !e.tight {
 			s.markdownFormatToolbar(c, pal, e)
 		}
+		s.editPlusFrame(c, pal, v, fp, e)
 		panes := ui.Row(c).AlignItems(ui.Stretch)
 		if e.tight {
 			panes = ui.Column(c)
 		}
 		panes.Key("edit-panes").Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Key("edit-text").Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
+			pane := ui.Column(c).Key("edit-text").Grow(1).Basis(0).MinWidth(0).MinHeight(0)
+			e.overText = pane.Hovered()
+			pane.Children(func() {
 				el := editor.View(c, e.st).Grow(1)
 				if e.autofocus {
 					el.Focus()
 					e.autofocus = false
 				}
 			})
+			s.minimapView(c, pal, e, pane.Bounds().W)
 			if fp.meta.Kind == filepreview.KindMarkdown && e.mdSplit {
 				s.markdownPreviewPane(c, pal, fp, e)
 			}
 			s.editorOutlineSidebar(c, pal, v, fp, e)
 		})
+		s.notesPanel(c, pal, v, tk, fp, e)
 		s.editorNavResultsPanel(c, pal, v, e)
-		s.editorStatusBar(c, pal, e)
+		s.editorStatusBar(c, pal, v, fp, e)
 	})
 }
 

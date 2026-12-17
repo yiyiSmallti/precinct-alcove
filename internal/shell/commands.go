@@ -568,6 +568,9 @@ func clipRunes(s string, n int) string {
 type commandsUI struct {
 	PaletteSources PaletteSources
 	keys           shortcutState
+	taps           shortcutTaps
+	watchTaps      func(func(tapEvent)) (stop func()) // nil without a system keyboard (UseSystemKeyboard)
+	takenKeys      func([]chord) []chord
 	finder         settingsFinder
 	ask            *askBox // the question before something is removed or closed
 	iconPreviews   map[string]*ui.Bitmap

@@ -202,9 +202,15 @@ func (s *Shell) searchBody(c *ui.Context, pal *palette, v *wsView, dir, readOnly
 		if q.replacing && readOnly == "" {
 			textField(c, pal, &q.with, btnS, true).Placeholder("替换为").Label("替换为")
 			ready := q.res.Total > 0 && !q.running && !q.planning && !changed && !again && !s.files.busy
-			if usableButton(c, btnSecondary, "全部替换…", ready).Clicked() && ready {
-				s.askReplace(v, "")
-			}
+			last := s.lastReplace(dir)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if usableButton(c, btnSecondary, "全部替换…", ready).Clicked() && ready {
+					s.askReplace(v, "")
+				}
+				if last != nil && usableButton(c, btnGhost, tx("撤销上次替换"), !s.files.busy).Tooltip(last.text).Clicked() {
+					s.takeBack(v, last)
+				}
+			})
 		}
 		if q.within != "" {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -361,7 +367,7 @@ func (s *Shell) askReplace(v *wsView, only string) {
 func (s *Shell) confirmReplace(v *wsView, plan *fileops.ReplacePlan, with string) {
 	confirm := &fileConfirm{
 		title: fmt.Sprintf("替换 %d 个文件里的 %d 处？", len(plan.Files), plan.Matches),
-		body:  "会直接改写下面的文件，不能一键撤销。有没保存的修改、或搜索之后又改过的文件会跳过。",
+		body:  "会直接改写下面的文件，之后可以一键撤销。有没保存的修改、或搜索之后又改过的文件会跳过。",
 		ok:    "替换",
 		run:   func() { s.replace(v, plan) },
 	}
@@ -404,20 +410,9 @@ func (s *Shell) replace(v *wsView, plan *fileops.ReplacePlan) {
 			s.staleFiles(dir)
 			s.filesRewritten(out.Changed, texts)
 			note := fmt.Sprintf("已替换 %d 个文件里的 %d 处。", len(out.Changed), out.Matches)
-			for i, sk := range out.Skipped {
-				if i == 5 {
-					note += fmt.Sprintf("等 %d 个文件", len(out.Skipped))
-					break
-				}
-				if i == 0 {
-					note += "跳过："
-				} else {
-					note += "，"
-				}
-				note += sk.RelPath + "（" + sk.Reason + "）"
-			}
+			s.keepChange(v, &treeChange{text: note, replaced: out.Undo, dir: dir}, true)
 			s.runSearch(0)
-			q.note = note
+			q.note = note + skipNote(out.Skipped)
 		})
 	}()
 }

@@ -12,6 +12,7 @@ type agentEditor struct {
 	id, args, env, err, confirm, note string
 	pref                              agents.Preferences
 	chat, loaded, busy                bool
+	opens                             bool // chat as it was read
 }
 
 func (s *Shell) editAgent(a agents.Agent) {
@@ -29,7 +30,8 @@ func (s *Shell) editAgent(a agents.Agent) {
 			f.loaded = true
 			f.args, f.env = strings.Join(o.Args, "\n"), strings.Join(o.Env, "\n")
 			f.pref = o.Preferences
-			f.chat = o.Surface != "terminal"
+			f.chat = s.agentPref(o.Preferences).Surface != "terminal"
+			f.opens = f.chat
 		})
 	}()
 }
@@ -139,9 +141,12 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 			if smallUsableButton(c, btnPrimary, "保存设置", !s.agents.detecting && !f.busy).Clicked() {
 				o := agents.LaunchOptions{Preferences: f.pref, Args: agentLines(f.args), Env: agentLines(f.env)}
 				o.Path = strings.TrimSpace(o.Path)
-				o.Surface = "terminal"
-				if f.chat {
-					o.Surface = "chat"
+				// Left alone, it goes on following the choice for all agents.
+				if f.pref.Surface != "" || f.chat != f.opens {
+					o.Surface = "terminal"
+					if f.chat {
+						o.Surface = "chat"
+					}
 				}
 				f.busy, f.err = true, ""
 				store := s.App.AgentSettings()

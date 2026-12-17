@@ -751,6 +751,13 @@ func (s *Shell) artifactDetailHead(c *ui.Context, pal *palette, a artifacts.Arti
 func (s *Shell) artifactPublishActions(c *ui.Context, pal *palette, a artifacts.Artifact, n int) {
 	t := c.Theme()
 	st := &s.artifacts
+	if s.more().PublishOff {
+		ui.Text(c, tx("发布已在设置里关闭")).FontSize(12).TextColor(t.TextMuted)
+		if smallButton(c, btnSecondary, tx("去打开")).Clicked() {
+			s.jumpSetting(tabOther, "other:artifacts", tx("允许发布到网上"))
+		}
+		return
+	}
 	if !st.cfgLoaded {
 		if st.cfgLoading {
 			ui.Text(c, tx("正在读取发布设置…")).FontSize(11.5).TextColor(pal.subtle)

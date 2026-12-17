@@ -42,6 +42,7 @@ func (s *Shell) initialAgentView(program string) string {
 		return viewTerminal
 	}
 	pref, _ := s.App.AgentSettings().Read(program)
+	pref = s.agentPref(pref)
 	if pref.Surface == "terminal" {
 		return viewTerminal
 	}

@@ -137,6 +137,7 @@ struct MainTabs: View {
         // navigation bars ignore a top inset and would draw over it.
         VStack(spacing: 0) {
             if model.active?.isDemo == true { DemoBanner() }
+            else if model.stale, model.snapshot != nil { OfflineBanner() }
             tabs(nav)
         }
         .environment(nav)
@@ -185,6 +186,24 @@ private struct DemoBanner: View {
         .background(Pc.tint(Pc.wait), ignoresSafeAreaEdges: .top)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("demo-banner")
+    }
+}
+
+/// Over every tab while what it shows was saved earlier.
+private struct OfflineBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "icloud.slash").font(.caption.weight(.semibold))
+            Text("离线数据 · 更新于 \(When.ago(model.snapshotAt))").font(.caption.weight(.medium))
+        }
+        .foregroundStyle(Pc.ink2)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(Pc.well, ignoresSafeAreaEdges: .top)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("offline-banner")
     }
 }
 
@@ -269,6 +288,7 @@ struct RouteDestination: View {
     var body: some View {
         switch route {
         case .settings: SettingsView(path: $path)
+        case .settingsPage(let page): SettingsPageView(page: page, path: $path)
         case .pair: PairView()
         case .conversation(let c): ConversationPage(conversation: c, path: $path)
         case .project(let id): ProjectPage(workspace: id, path: $path)

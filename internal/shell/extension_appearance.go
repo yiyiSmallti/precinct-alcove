@@ -134,7 +134,9 @@ func (s *Shell) extensionTheme(c *ui.Context) *palette {
 	pal := useThemeThemes(c, ap, s.settings.CustomThemes)
 	pal.pluginIcons = icons
 	s.chatTheme(pal)
-	return s.routeLinks(c, pal)
+	routed := s.routeLinks(c, pal)
+	routed.md.Block = s.linkHookFor(routed.md)
+	return routed
 }
 
 // extensionAppearance is the window's appearance with what was chosen from

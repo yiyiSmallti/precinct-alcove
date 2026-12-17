@@ -10,8 +10,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 // ReplacePlan is a replacement worked out but not made: what the user is
@@ -43,6 +41,8 @@ type ReplaceOutcome struct {
 	Changed []string // paths
 	Matches int
 	Skipped []ReplaceSkip
+	// Undo takes it back; nil when nothing changed.
+	Undo *ReplaceUndo
 }
 
 // ReplaceSkip is a file Apply left alone and why.
@@ -97,9 +97,11 @@ func PlanReplace(ctx context.Context, opts SearchOptions, replacement string) (*
 }
 
 // Apply makes the replacement. A file that changed since the plan was made,
-// or that busy gives a reason to leave alone, is skipped.
+// or that busy gives a reason to leave alone, is skipped, as is one whose text
+// could not be kept for Undo.
 func (p *ReplacePlan) Apply(ctx context.Context, busy func(path string) string) ReplaceOutcome {
 	var out ReplaceOutcome
+	undo := &ReplaceUndo{root: p.root}
 	for _, f := range p.Files {
 		reason := ""
 		if ctx.Err() != nil {
@@ -108,7 +110,7 @@ func (p *ReplacePlan) Apply(ctx context.Context, busy func(path string) string) 
 			reason = busy(f.Path)
 		}
 		if reason == "" {
-			if err := p.apply(f); err != nil {
+			if err := p.apply(f, undo); err != nil {
 				reason = err.Error()
 			}
 		}
@@ -119,12 +121,17 @@ func (p *ReplacePlan) Apply(ctx context.Context, busy func(path string) string) 
 		out.Changed = append(out.Changed, f.Path)
 		out.Matches += f.Matches
 	}
+	if undo.Files() > 0 {
+		out.Undo = undo
+	} else {
+		undo.Forget()
+	}
 	return out
 }
 
 var errChangedSince = errors.New("搜索之后文件又改过")
 
-func (p *ReplacePlan) apply(f ReplaceFile) error {
+func (p *ReplacePlan) apply(f ReplaceFile, undo *ReplaceUndo) error {
 	real, err := p.root.resolve(f.Path)
 	if err != nil {
 		return err
@@ -146,11 +153,17 @@ func (p *ReplacePlan) apply(f ReplaceFile) error {
 	if n != f.Matches {
 		return errChangedSince
 	}
-	// Saved by something else while the above was worked out.
-	if now, err := os.Lstat(real); err != nil || !os.SameFile(info, now) || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
-		return errChangedSince
+	kept, err := undo.keep(data)
+	if err != nil {
+		return errors.New("没能留下替换前的内容")
 	}
-	return fsutil.WriteFile(real, b, info.Mode().Perm())
+	// It may have been saved by something else while the above was worked out.
+	if err := rewrite(real, info, b, errChangedSince); err != nil {
+		_ = os.Remove(kept)
+		return err
+	}
+	undo.files = append(undo.files, replacedFile{path: f.Path, rel: f.RelPath, kept: kept, matches: f.Matches, after: sha256.Sum256(b)})
+	return nil
 }
 
 // replace returns data with the matches replaced, and how many there were.

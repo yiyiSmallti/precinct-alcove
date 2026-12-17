@@ -50,7 +50,7 @@ struct ChatTab: View {
                     Button { nav.startNew(in: nav.target.workspace, kind: nav.target.kind) } label: {
                         Text("新会话").font(.subheadline.weight(.semibold))
                     }
-                    .disabled(model.readOnly || !model.online)
+                    .disabled(!model.canCompose)
                     .tint(Pc.accent)
                     .accessibilityLabel("新会话")
                     .accessibilityIdentifier("new-task")
@@ -189,7 +189,7 @@ private struct AgentThreadRow: View {
         }
     }
 
-    private var canStart: Bool { agent.runtime != nil && !model.readOnly && model.online }
+    private var canStart: Bool { agent.runtime != nil && model.canCompose }
 
     private func startNew() {
         guard canStart else { nav.push(.agent(agent.kind)); return }
@@ -241,7 +241,7 @@ struct ConversationPage: View {
     @Environment(Navigator.self) private var nav
     var conversation: OpenConversation
     @Binding var path: [Route]
-    @State private var showTerminal = false
+    @State private var showTerminal = UserDefaults.standard.string(forKey: PhoneSetting.sessionView) == SessionView.terminal.rawValue
     @State private var info = false
 
     var body: some View {
@@ -457,7 +457,7 @@ struct MeSheet: View {
                         RowDivider(inset: 54)
                     }
                     Button { path.append(.settings) } label: {
-                        ContactRow(title: "设置", subtitle: "模型、自动压缩、项目、手机名字和加密") {
+                        ContactRow(title: "设置", subtitle: "外观、聊天、通知、语音、电脑和项目") {
                             Image(systemName: "gearshape")
                                 .font(.system(size: 17))
                                 .foregroundStyle(Pc.ink2)
@@ -482,6 +482,7 @@ struct MeSheet: View {
             .navigationDestination(for: Route.self) { r in
                 switch r {
                 case .settings: SettingsView(path: $path)
+                case .settingsPage(let page): SettingsPageView(page: page, path: $path)
                 default: PairView()
                 }
             }
@@ -632,6 +633,20 @@ struct BotChatPage: View {
     @State private var draft = ""
     @State private var sending = false
     @FocusState private var focused: Bool
+    private var style = ChatStyle()
+
+    init(botID: String) { self.botID = botID }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !sending else { return }
+        draft = ""
+        sending = true
+        Task {
+            _ = await model.sendToBot(botID, text: text)
+            sending = false
+        }
+    }
 
     var body: some View {
         let bot = model.bot(id: botID)
@@ -686,22 +701,15 @@ struct BotChatPage: View {
             if !model.readOnly {
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField(bot?.status == "disabled" ? String(localized: "这个助手已停用") : String(localized: "给 \(bot?.name ?? String(localized: "助手")) 发消息…"), text: $draft, axis: .vertical)
+                        .font(style.body)
                         .lineLimit(1...5)
                         .focused($focused)
+                        .sendsOnReturn($draft, focused: focused, send: send)
                         .disabled(disabled)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Pc.well, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    Button {
-                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !text.isEmpty, !sending else { return }
-                        draft = ""
-                        sending = true
-                        Task {
-                            _ = await model.sendToBot(botID, text: text)
-                            sending = false
-                        }
-                    } label: {
+                    Button(action: send) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Pc.onAccent)
@@ -723,7 +731,10 @@ struct BotChatPage: View {
 }
 
 private struct BotMessageBubble: View {
-    var message: BotMessage
+    let message: BotMessage
+    private let style = ChatStyle()
+
+    init(message: BotMessage) { self.message = message }
 
     var body: some View {
         let isMe = message.from == "me"
@@ -732,7 +743,8 @@ private struct BotMessageBubble: View {
             if isMe { Spacer(minLength: 44) }
             VStack(alignment: isMe ? .trailing : .leading, spacing: 4) {
                 Text(text.isEmpty ? String(localized: "（卡片消息）") : text)
-                    .font(.body)
+                    .font(style.body)
+                    .lineSpacing(style.bubbleLine)
                     .foregroundStyle(isMe ? Pc.onAccent : Pc.ink)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)

@@ -22,7 +22,7 @@ final class TerminalSettings {
   void resize(int by) {
     int to = TerminalPrefs.clampFontPx(size() + by);
     a.getSharedPreferences("options", 0).edit().putInt("termFont", to).apply();
-    a.mirror.resizeText();
+    a.mirror.restyle();
   }
 
   List<TerminalPrefs.CustomKey> keys() {
@@ -38,6 +38,10 @@ final class TerminalSettings {
   }
 
   void open() {
+    open(null);
+  }
+
+  void open(Runnable closed) {
     LinearLayout root = a.column(), list = a.column();
     LinearLayout row = a.row();
     TextView now = a.pc.center(size() + " px", 16, a.INK, true);
@@ -57,6 +61,52 @@ final class TerminalSettings {
     }
     a.pc.section(root, tr("字号"));
     a.fill(root, row);
+    Settings s = a.settings;
+    s.segment(
+        root,
+        tr("字体"),
+        new String[] {tr("打字机"), tr("等宽")},
+        () -> Prefs.FONTS.indexOf(a.prefs.font()),
+        i -> {
+          a.prefs.choose("termFamily", Prefs.FONTS.get(i));
+          a.mirror.restyle();
+        });
+    s.segment(
+        root,
+        tr("行距"),
+        new String[] {tr("紧凑"), tr("适中"), tr("宽松")},
+        () -> Prefs.LINE_HEIGHTS.indexOf(a.prefs.termLine()),
+        i -> {
+          a.prefs.number("termLine", Prefs.LINE_HEIGHTS.get(i));
+          a.mirror.restyle();
+        });
+    s.segment(
+        root,
+        tr("光标"),
+        new String[] {tr("空心"), tr("方块"), tr("竖线"), tr("下划线")},
+        () -> Prefs.CURSORS.indexOf(a.prefs.cursor()),
+        i -> {
+          a.prefs.choose("termCursor", Prefs.CURSORS.get(i));
+          a.mirror.restyle();
+        });
+    s.toggle(
+        root,
+        tr("光标闪烁"),
+        "",
+        a.prefs::cursorBlinks,
+        on -> {
+          a.prefs.turn("termBlink", on);
+          a.mirror.restyle();
+        });
+    s.segment(
+        root,
+        tr("往回看的行数"),
+        new String[] {"500", "2000", "10000"},
+        () -> Prefs.HISTORY.indexOf(a.prefs.termHistory()),
+        i -> {
+          a.prefs.number("termHistory", Prefs.HISTORY.get(i));
+          a.mirror.restyle();
+        });
     a.pc.section(root, tr("自定义键和快捷命令"));
     a.fill(root, list);
     Runnable[] draw = new Runnable[1];
@@ -123,7 +173,7 @@ final class TerminalSettings {
             }));
     a.fill(root, add);
     a.label(root, tr("带回车的快捷命令点按后会先确认。请勿在这里保存密码或密钥。"));
-    a.controls.page(tr("终端设置"), root, null);
+    a.controls.screen(tr("终端设置"), root, closed);
   }
 
   private void edit(TerminalPrefs.CustomKey old, Runnable done) {

@@ -309,6 +309,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
 			s.quotaStopped(v, t)
+			s.turnEnded(t)
 			s.archiveTaskOutputs(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
 			if dispatchNext == "" {
@@ -1311,14 +1312,22 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			// the runtime started, when no session was there to take it.
 			index := alrt.NormalizeKind(rtKind) == alrt.KindIndex
 			opts := alrt.PromptOptions{Mode: mode}
+			mark := ""
+			if capture {
+				mark = s.chatCheckpoint(wsRec.Dir, meta)
+			}
 			if index {
-				if capture {
-					opts.MessageID = s.chatCheckpoint(wsRec.Dir, meta)
-				}
+				opts.MessageID = mark
 				opts.PermissionMode = s.permissionNow(t)
 			}
+			// A rebuilt session is told the conversation before it first.
+			prompt, rebuiltSent := s.App.RebuiltPrompt(id, sid, prompt)
 			_, err = p.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, opts)
 			if err == nil {
+				rebuiltSent()
+				if !index {
+					s.App.MarkChatFiles(id, sid, mark, text)
+				}
 				commitPins()
 				// A change made while the prompt was on its way raced it
 				// to the session: send the latest after it.

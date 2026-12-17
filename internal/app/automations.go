@@ -33,6 +33,7 @@ type Automation struct {
 	Options AutomationOptions `json:"options"`
 	Problem string            `json:"problem,omitempty"`
 	HookURL string            `json:"hookUrl,omitempty"`
+	Check   AutoCheck         `json:"check,omitzero"`
 	ID      string            `json:"id"`
 	Bot     string            `json:"bot"`
 	Name    string            `json:"name"`

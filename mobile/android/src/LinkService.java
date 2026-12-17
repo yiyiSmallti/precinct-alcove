@@ -51,8 +51,20 @@ public final class LinkService extends Service {
     Strings.use(c.getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM));
   }
 
+  // Whether the system would show an alert: the permission, the app's switch and
+  // the channel's own.
+  static boolean allowed(Context c) {
+    NotificationManager m = c.getSystemService(NotificationManager.class);
+    if (!m.areNotificationsEnabled()) return false;
+    NotificationChannel channel = m.getNotificationChannel("alerts");
+    return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+  }
+
   static void alert(Context c, String title, String message, int id) {
-    if (!enabled(c)) return;
+    if (enabled(c)) show(c, title, message, id);
+  }
+
+  static void show(Context c, String title, String message, int id) {
     language(c);
     NotificationManager m = c.getSystemService(NotificationManager.class);
     m.createNotificationChannel(

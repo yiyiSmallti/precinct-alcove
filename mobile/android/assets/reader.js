@@ -1,4 +1,5 @@
 const root = document.querySelector('article');
+const dark = document.documentElement.dataset.theme === 'dark';
 function load(name) {
   return new Promise((resolve, reject) => {
     const tag = document.createElement('script');
@@ -17,7 +18,7 @@ async function render(kind, text) {
       });
     } else if (kind === 'mermaid') {
       await load('mermaid.min.js');
-      mermaid.initialize({theme:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'neutral',htmlLabels:false,flowchart:{htmlLabels:false},startOnLoad:false,securityLevel:'strict',maxEdges:48,maxTextSize:32768});
+      mermaid.initialize({theme:dark?'dark':'neutral',htmlLabels:false,flowchart:{htmlLabels:false},startOnLoad:false,securityLevel:'strict',maxEdges:48,maxTextSize:32768});
       if(!/^\s*(?:graph|flowchart|pie)\b/.test(text)) throw Error();
       const result = await mermaid.render('graph',text);
       root.innerHTML = DOMPurify.sanitize(result.svg,{USE_PROFILES:{svg:true,svgFilters:true,html:true},FORBID_TAGS:['script','iframe','image']});
@@ -29,7 +30,7 @@ async function render(kind, text) {
       const head=document.createElement('h3'), bar=document.createElement('div'), canvas=document.createElement('canvas'), detail=document.createElement('div');
       head.textContent=String(data.title || '');
       root.append(head,bar,canvas,detail);
-      Chart.defaults.color=matchMedia('(prefers-color-scheme:dark)').matches?'#a6b1b8':'#4d5961';let chart;
+      Chart.defaults.color=dark?'#a6b1b8':'#4d5961';let chart;
       const types={bar:'柱状',line:'折线'};
       const total=data.values.reduce((a,b)=>a+b,0);
       if(total>0 && data.values.length<=12 && data.values.every(x=>x>=0)) types.pie='占比';

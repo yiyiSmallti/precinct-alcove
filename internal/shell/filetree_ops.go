@@ -20,9 +20,25 @@ const maxFileHistory = 20
 
 // treeChange is a change made that can be taken back.
 type treeChange struct {
-	text     string // what was done, with the item's name
+	text  string // what was done, with the item's name
+	steps []treeStep
+	// replaced is set instead of steps for a replacement in the files of
+	// the folder dir.
+	replaced *fileops.ReplaceUndo
+	dir      string
+}
+
+// treeStep is what a change did to one item.
+type treeStep struct {
 	ch       fileops.Change
 	from, to string // where the item was and is; "" for nowhere
+}
+
+// treeFail is an item a change left as it was, and why.
+type treeFail struct{ name, why string }
+
+func oneStep(text string, st treeStep) *treeChange {
+	return &treeChange{text: text, steps: []treeStep{st}}
 }
 
 // fileConfirm is a question to answer before files change.
@@ -64,15 +80,69 @@ func (s *Shell) fileOp(root, failed string, change func(*fileops.Root) (fileops.
 	}()
 }
 
+// fileBatch runs change on every one of paths, as one change: what fails is
+// told and the rest goes on. then has those done, under mu.
+func (s *Shell) fileBatch(root, failed string, paths []string, change func(*fileops.Root, string) (fileops.Change, error), then func([]treeStep)) {
+	if s.files.busy {
+		s.notice = failed + tx("：上一步还没做完，稍等再试")
+		return
+	}
+	s.files.busy = true
+	go func() {
+		var done []treeStep
+		var fails []treeFail
+		r, err := fileops.OpenRoot(root)
+		for _, p := range paths {
+			var ch fileops.Change
+			failed := err
+			if failed == nil {
+				ch, failed = change(r, p)
+			}
+			if failed != nil {
+				fails = append(fails, treeFail{filepath.Base(p), describe(failed)})
+				continue
+			}
+			done = append(done, treeStep{ch: ch, from: p, to: ch.Path})
+		}
+		s.post(func() {
+			s.files.busy = false
+			s.staleFiles(root)
+			if len(fails) > 0 {
+				s.notice = failNote(failed, fails, len(paths))
+			}
+			if len(done) > 0 {
+				then(done)
+			}
+		})
+	}()
+}
+
+// failNote says which of n items something failed for.
+func failNote(failed string, fails []treeFail, n int) string {
+	if n == 1 {
+		return failed + "：" + fails[0].why
+	}
+	list := make([]string, 0, 4)
+	for i, f := range fails {
+		if i == 3 {
+			list = append(list, fmt.Sprintf(tx("还有 %d 项"), len(fails)-i))
+			break
+		}
+		list = append(list, f.name+"（"+f.why+"）")
+	}
+	return fmt.Sprintf(tx("%s %d 项：%s"), failed, len(fails), strings.Join(list, "，"))
+}
+
 // keepChange notes a change for ⌘Z, and offers to take it back when toast.
 func (s *Shell) keepChange(v *wsView, fc *treeChange, toast bool) {
-	if fc.ch.Undo == nil {
+	fc.steps = slices.DeleteFunc(fc.steps, func(st treeStep) bool { return st.ch.Undo == nil })
+	if len(fc.steps) == 0 && fc.replaced == nil {
 		return
 	}
 	f := &s.files
 	f.history = append(f.history, fc)
 	if len(f.history) > maxFileHistory {
-		s.forgetChange(f.history[0])
+		go f.history[0].forget()
 		f.history = slices.Delete(f.history, 0, 1)
 	}
 	if toast {
@@ -80,18 +150,31 @@ func (s *Shell) keepChange(v *wsView, fc *treeChange, toast bool) {
 	}
 }
 
-// forgetChange drops what was kept to take a change back.
-func (s *Shell) forgetChange(fc *treeChange) {
-	if fc.ch.Forget != nil {
-		go fc.ch.Forget()
+// forget drops what was kept on disk to take a change back.
+func (fc *treeChange) forget() {
+	if fc.replaced != nil {
+		fc.replaced.Forget()
 	}
+	for _, st := range fc.steps {
+		if st.ch.Forget != nil {
+			st.ch.Forget()
+		}
+	}
+}
+
+// in reports whether the change was made in the folder dir.
+func (fc *treeChange) in(dir string) bool {
+	if fc.replaced != nil {
+		return fc.dir == dir
+	}
+	return slices.ContainsFunc(fc.steps, func(st treeStep) bool { return pathWithin(max(st.to, st.from), dir) })
 }
 
 // undoFile takes back the last change made in the folder shown: one made in
 // another workspace is not taken back out of sight.
 func (s *Shell) undoFile(v *wsView) {
 	for _, fc := range slices.Backward(s.files.history) {
-		if pathWithin(max(fc.to, fc.from), s.files.tree.dir) {
+		if fc.in(s.files.tree.dir) {
 			s.takeBack(v, fc)
 			return
 		}
@@ -104,36 +187,60 @@ func (s *Shell) takeBack(v *wsView, fc *treeChange) {
 	if i < 0 || f.busy {
 		return
 	}
-	if fc.to != "" && s.unsavedIn(fc.to) {
-		s.notice = "没有撤销：「" + filepath.Base(fc.to) + "」有没保存的修改，先保存或放弃"
-		return
+	for _, st := range fc.steps {
+		if st.to != "" && s.unsavedIn(st.to) {
+			s.notice = "没有撤销：「" + filepath.Base(st.to) + "」有没保存的修改，先保存或放弃"
+			return
+		}
 	}
 	f.history = slices.Delete(f.history, i, i+1)
 	f.busy = true
+	if fc.replaced != nil {
+		s.takeBackReplace(fc)
+		return
+	}
 	go func() {
-		err := fc.ch.Undo()
+		var back, left []treeStep
+		var fails []treeFail
+		// The last first, as a later one may stand on an earlier.
+		for _, st := range slices.Backward(fc.steps) {
+			if err := st.ch.Undo(); err != nil {
+				left = append(left, st)
+				fails = append(fails, treeFail{filepath.Base(max(st.from, st.to)), describe(err)})
+				continue
+			}
+			back = append(back, st)
+		}
 		s.post(func() {
 			f.busy = false
-			for _, p := range []string{fc.from, fc.to} {
-				if p != "" {
-					s.staleFiles(filepath.Dir(p))
+			for _, st := range fc.steps {
+				for _, p := range []string{st.from, st.to} {
+					if p != "" {
+						s.staleFiles(filepath.Dir(p))
+					}
 				}
 			}
-			if err != nil {
-				s.notice = "没有撤销：" + describe(err)
+			if len(left) > 0 {
+				s.notice = failNote(tx("没有撤销"), fails, len(fc.steps))
 				// It can be tried again once what was in its way is gone.
+				slices.Reverse(left)
+				fc.steps = left
 				f.history = append(f.history, fc)
-				return
 			}
-			switch {
-			case fc.from != "" && fc.to != "":
-				s.pathMoved(fc.to, fc.from)
-			case fc.to != "":
-				s.pathGone(fc.to)
+			var put []string
+			for _, st := range back {
+				switch {
+				case st.from != "" && st.to != "":
+					s.pathMoved(st.to, st.from)
+				case st.to != "":
+					s.pathGone(st.to)
+				}
+				if st.from != "" {
+					put = append(put, st.from)
+				}
 			}
-			if fc.from != "" {
-				f.tree.sel, f.tree.reveal = fc.from, fc.from
-			}
+			slices.Reverse(put)
+			f.tree.chooseAll(put)
 		})
 	}()
 }
@@ -146,7 +253,7 @@ func (s *Shell) commitName(v *wsView, root string, e *treeEdit) {
 		tree.edit, tree.focus = nil, true
 		return
 	}
-	if e.path != "" && s.refuseUnsaved(e.path, "改名") {
+	if e.path != "" && s.refuseUnsaved([]string{e.path}, "改名") {
 		return
 	}
 	e.busy = true
@@ -154,7 +261,7 @@ func (s *Shell) commitName(v *wsView, root string, e *treeEdit) {
 	if e.path != "" {
 		s.fileOp(root, "没能改名", func(r *fileops.Root) (fileops.Change, error) { return r.Rename(e.path, name) }, func(ch fileops.Change) {
 			s.endNaming(e)
-			s.moved(v, e.path, ch, "已改名为「"+name+"」")
+			s.moved(v, []treeStep{{ch: ch, from: e.path, to: ch.Path}}, "已改名为「"+name+"」")
 		}, again)
 		return
 	}
@@ -165,8 +272,8 @@ func (s *Shell) commitName(v *wsView, root string, e *treeEdit) {
 		return r.CreateFile(e.dir, name)
 	}, func(ch fileops.Change) {
 		s.endNaming(e)
-		tree.sel, tree.reveal = ch.Path, ch.Path
-		s.keepChange(v, &treeChange{text: "新建「" + name + "」", ch: ch, to: ch.Path}, false)
+		tree.chooseAll([]string{ch.Path})
+		s.keepChange(v, oneStep("新建「"+name+"」", treeStep{ch: ch, to: ch.Path}), false)
 		if !e.folder {
 			s.openAt(v, ch.Path, 0)
 		}
@@ -179,88 +286,141 @@ func (s *Shell) endNaming(e *treeEdit) {
 	}
 }
 
-// moved follows an item that went from one path to another.
-func (s *Shell) moved(v *wsView, from string, ch fileops.Change, text string) {
-	s.pathMoved(from, ch.Path)
-	s.files.tree.sel, s.files.tree.reveal = ch.Path, ch.Path
-	s.keepChange(v, &treeChange{text: text, ch: ch, from: from, to: ch.Path}, true)
+// moved follows items that went from one path to another.
+func (s *Shell) moved(v *wsView, steps []treeStep, text string) {
+	for _, st := range steps {
+		s.pathMoved(st.from, st.to)
+	}
+	s.files.tree.chooseAll(stepsTo(steps))
+	s.keepChange(v, &treeChange{text: text, steps: steps}, true)
 }
 
-// moveFile moves an item into the folder to.
-func (s *Shell) moveFile(v *wsView, root, path, to string) {
-	if filepath.Dir(path) == to || path == to || s.refuseUnsaved(path, "移动") {
+// stepsTo is where the items of steps are now.
+func stepsTo(steps []treeStep) []string {
+	to := make([]string, len(steps))
+	for i, st := range steps {
+		to[i] = st.to
+	}
+	return to
+}
+
+// stepsFrom is where the items of steps were.
+func stepsFrom(steps []treeStep) []string {
+	from := make([]string, len(steps))
+	for i, st := range steps {
+		from[i] = st.from
+	}
+	return from
+}
+
+// moveFiles moves items into the folder to.
+func (s *Shell) moveFiles(v *wsView, root string, paths []string, to string) {
+	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return filepath.Dir(p) == to || p == to })
+	if len(paths) == 0 || s.refuseUnsaved(paths, "移动") {
 		return
 	}
-	s.fileOp(root, "没能移动", func(r *fileops.Root) (fileops.Change, error) { return r.Move(path, to) }, func(ch fileops.Change) {
+	s.fileBatch(root, tx("没能移动"), paths, func(r *fileops.Root, p string) (fileops.Change, error) { return r.Move(p, to) }, func(done []treeStep) {
 		if to != root {
 			s.openFolder(to, true)
 		}
-		s.moved(v, path, ch, "已移动「"+filepath.Base(path)+"」")
-	}, nil)
+		s.moved(v, done, itemsText(stepsFrom(done), tx("已移动「%s」"), tx("已移动 %d 项")))
+	})
 }
 
-// copyFile copies an item into the folder to.
-func (s *Shell) copyFile(v *wsView, root, path, to string) {
+// copyFiles copies items into the folder to, or each beside itself for "".
+func (s *Shell) copyFiles(v *wsView, root string, paths []string, to string) {
 	trash := s.Trash
-	s.fileOp(root, "没能复制", func(r *fileops.Root) (fileops.Change, error) { return r.Copy(path, to, trash) }, func(ch fileops.Change) {
-		if to != root {
+	s.fileBatch(root, tx("没能复制"), paths, func(r *fileops.Root, p string) (fileops.Change, error) {
+		if to == "" {
+			return r.Copy(p, filepath.Dir(p), trash)
+		}
+		return r.Copy(p, to, trash)
+	}, func(done []treeStep) {
+		if to != "" && to != root {
 			s.openFolder(to, true)
 		}
-		s.files.tree.sel, s.files.tree.reveal = ch.Path, ch.Path
-		s.keepChange(v, &treeChange{text: "已复制为「" + filepath.Base(ch.Path) + "」", ch: ch, to: ch.Path}, true)
-	}, nil)
+		// The items copied stay where they are.
+		for i := range done {
+			done[i].from = ""
+		}
+		made := stepsTo(done)
+		s.files.tree.chooseAll(made)
+		s.keepChange(v, &treeChange{text: itemsText(made, tx("已复制为「%s」"), tx("已复制 %d 项")), steps: done}, true)
+	})
 }
 
-// pasteFile puts the item copied or cut in row's folder.
-func (s *Shell) pasteFile(v *wsView, root string, row treeRow) {
+// pasteFiles puts the items copied or cut in row's folder.
+func (s *Shell) pasteFiles(v *wsView, root string, row treeRow) {
 	clip := s.files.clip
-	if clip.path == "" {
+	if len(clip.paths) == 0 {
 		return
 	}
 	to := row.path
-	if !row.dir {
-		to = filepath.Dir(row.path)
-	}
-	if clip.path == row.path && row.dir {
+	if !row.dir || slices.Contains(clip.paths, row.path) {
 		// ⌘C ⌘V on a folder copies it beside itself, not into itself.
 		to = filepath.Dir(row.path)
 	}
 	if clip.cut {
 		s.files.clip = fileClip{}
-		s.moveFile(v, root, clip.path, to)
+		s.moveFiles(v, root, clip.paths, to)
 		return
 	}
-	s.copyFile(v, root, clip.path, to)
+	s.copyFiles(v, root, clip.paths, to)
 }
 
-// askTrash asks before an item goes to the trash.
-func (s *Shell) askTrash(v *wsView, root string, row treeRow) {
-	if s.Trash == nil || row.path == root || s.refuseUnsaved(row.path, "删除") {
+// askTrash asks before items go to the trash.
+func (s *Shell) askTrash(v *wsView, root string, rows []treeRow) {
+	rows = topRows(rows)
+	paths := rowPaths(rows)
+	if s.Trash == nil || len(paths) == 0 || slices.Contains(paths, root) || s.refuseUnsaved(paths, "删除") {
 		return
 	}
+	folder := slices.ContainsFunc(rows, func(r treeRow) bool { return r.dir && !r.link })
+	link := slices.ContainsFunc(rows, func(r treeRow) bool { return r.link })
 	body := "可以马上撤销，也可以之后从" + trashName() + "里还原。"
-	if row.dir && !row.link {
-		body = "文件夹和里面的所有内容会一起移走。" + body
-	}
-	if row.link {
+	if link && len(rows) > 1 {
+		body = tx("其中的链接只移走链接本身，它指向的内容不受影响。") + body
+	} else if link {
 		body = "只移走这个链接，它指向的内容不受影响。" + body
 	}
-	path, trash := row.path, s.Trash
-	s.files.confirm = &fileConfirm{title: "把「" + row.name + "」移到" + trashName() + "？", body: body, ok: "移到" + trashName(), run: func() {
-		// It may have been edited in another task's column meanwhile.
-		if s.refuseUnsaved(path, "删除") {
+	if folder {
+		body = "文件夹和里面的所有内容会一起移走。" + body
+	}
+	q := &fileConfirm{body: body, ok: "移到" + trashName()}
+	q.title = itemsText(paths, tx("把「%s」移到%s？"), tx("把 %d 项移到%s？"), tx(trashName()))
+	if len(paths) > 1 {
+		q.lines = relPaths(root, paths)
+		if n := len(q.lines); n > 50 {
+			q.lines = append(q.lines[:50:50], fmt.Sprintf(tx("……还有 %d 项"), n-50))
+		}
+	}
+	trash := s.Trash
+	q.run = func() {
+		// They may have been edited in another task's column meanwhile.
+		if s.refuseUnsaved(paths, "删除") {
 			return
 		}
-		s.fileOp(root, "没能删除", func(r *fileops.Root) (fileops.Change, error) { return r.Trash(path, trash) }, func(ch fileops.Change) {
-			s.pathGone(path)
-			text := "已把「" + filepath.Base(path) + "」移到" + trashName()
-			if ch.Undo == nil {
-				s.notice = text + "。它太大，没有留副本，要找回请从" + trashName() + "里还原"
-				return
+		s.fileBatch(root, tx("没能删除"), paths, func(r *fileops.Root, p string) (fileops.Change, error) { return r.Trash(p, trash) }, func(done []treeStep) {
+			lost := 0
+			for i := range done {
+				done[i].to = ""
+				s.pathGone(done[i].from)
+				if done[i].ch.Undo == nil {
+					lost++
+				}
 			}
-			s.keepChange(v, &treeChange{text: text, ch: ch, from: path}, true)
-		}, nil)
-	}}
+			text := itemsText(stepsFrom(done), tx("已把「%s」移到%s"), tx("已把 %d 项移到%s"), tx(trashName()))
+			switch {
+			case lost == 0:
+			case len(done) == 1:
+				s.notice = text + "。它太大，没有留副本，要找回请从" + trashName() + "里还原"
+			default:
+				s.notice = fmt.Sprintf(tx("%s。其中 %d 项太大，没有留副本，撤销时不会放回，要找回请从%s里还原"), text, lost, tx(trashName()))
+			}
+			s.keepChange(v, &treeChange{text: text, steps: done}, true)
+		})
+	}
+	s.files.confirm = q
 }
 
 // confirmDialog is the question before files change. Only its button goes on:
@@ -339,12 +499,15 @@ func (s *Shell) unsavedIn(path string) bool {
 	return found
 }
 
-func (s *Shell) refuseUnsaved(path, what string) bool {
-	if !s.unsavedIn(path) {
-		return false
+// refuseUnsaved says so when one of paths has edits that are not saved.
+func (s *Shell) refuseUnsaved(paths []string, what string) bool {
+	for _, p := range paths {
+		if s.unsavedIn(p) {
+			s.notice = fmt.Sprintf("「%s」有没保存的修改，先保存或放弃再%s", filepath.Base(p), what)
+			return true
+		}
 	}
-	s.notice = fmt.Sprintf("「%s」有没保存的修改，先保存或放弃再%s", filepath.Base(path), what)
-	return true
+	return false
 }
 
 // pathGone closes what shows an item that is not there any more.
@@ -365,9 +528,7 @@ func (s *Shell) pathGone(path string) {
 	for ws, list := range s.files.recent {
 		s.files.recent[ws] = slices.DeleteFunc(list, func(p string) bool { return pathWithin(p, path) })
 	}
-	if pathWithin(s.files.clip.path, path) {
-		s.files.clip = fileClip{}
-	}
+	s.files.clip.paths = slices.DeleteFunc(slices.Clone(s.files.clip.paths), func(p string) bool { return pathWithin(p, path) })
 	s.files.tree.gen++
 }
 
@@ -421,8 +582,9 @@ func (s *Shell) pathMoved(from, to string) {
 			list[i], _ = follow(p)
 		}
 	}
-	if p, ok := follow(s.files.clip.path); ok {
-		s.files.clip.path = p
+	s.files.clip.paths = slices.Clone(s.files.clip.paths)
+	for i, p := range s.files.clip.paths {
+		s.files.clip.paths[i], _ = follow(p)
 	}
 	s.files.tree.gen++
 }

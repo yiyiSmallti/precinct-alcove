@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,17 +44,66 @@ func (d Device) CanBoot() bool {
 	return d.Platform == IOS && d.State == "Shutdown" || d.Platform == Android && d.State == "Shutdown" && d.AVD != ""
 }
 
+var sdk struct {
+	sync.RWMutex
+	root string
+}
+
+// SetAndroidSDK is the SDK's folder the user chose, "" to look for it.
+func SetAndroidSDK(root string) {
+	sdk.Lock()
+	sdk.root = root
+	sdk.Unlock()
+}
+
+func androidSDK() string {
+	sdk.RLock()
+	defer sdk.RUnlock()
+	return sdk.root
+}
+
+// ValidAndroidSDK reports whether root holds an SDK with adb.
+func ValidAndroidSDK(root string) bool {
+	_, err := exec.LookPath(filepath.Join(root, sdkFolder("adb"), "adb"))
+	return filepath.IsAbs(root) && err == nil
+}
+
+func sdkFolder(name string) string {
+	if name == "emulator" {
+		return name
+	}
+	return "platform-tools"
+}
+
+// Tool is a program the panel uses, with where it is ("" for missing).
+type Tool struct{ Name, Path string }
+
+// Tools looks for the programs p's devices need.
+func Tools(p Platform) (out []Tool) {
+	names := []string{"adb", "emulator", "ffmpeg", "scrcpy"}
+	if p == IOS {
+		names = []string{"xcrun", "serve-sim"}
+	}
+	for _, n := range names {
+		out = append(out, Tool{n, tool(n)})
+	}
+	return out
+}
+
 func tool(name string) string {
+	// The SDK the user chose comes before whatever PATH has.
+	if sdk := androidSDK(); sdk != "" && (name == "adb" || name == "emulator") {
+		if p, err := exec.LookPath(filepath.Join(sdk, sdkFolder(name), name)); err == nil {
+			return p
+		}
+	}
 	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
 	home, _ := os.UserHomeDir()
 	var dirs []string
 	if name == "adb" || name == "emulator" {
-		sub := "platform-tools"
-		if name == "emulator" {
-			sub = name
-		}
+		sub := sdkFolder(name)
 		for _, root := range []string{os.Getenv("ANDROID_HOME"), os.Getenv("ANDROID_SDK_ROOT"), filepath.Join(home, "Library", "Android", "sdk"), filepath.Join(home, "Android", "Sdk"), filepath.Join(os.Getenv("LOCALAPPDATA"), "Android", "Sdk")} {
 			if filepath.IsAbs(root) {
 				dirs = append(dirs, filepath.Join(root, sub))
@@ -97,7 +147,7 @@ func run(ctx context.Context, timeout time.Duration, input, name string, args ..
 	if bin == "" {
 		switch name {
 		case "adb":
-			return nil, errors.New("找不到 adb，请安装 Android SDK 平台工具并设置 ANDROID_HOME")
+			return nil, errors.New("找不到 adb，请安装 Android SDK 平台工具，或在设置 › 通用 › 模拟器里填它的文件夹")
 		case "serve-sim":
 			return nil, errors.New("iOS 操控需要安装 serve-sim 并加入 PATH")
 		default:

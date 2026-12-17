@@ -38,7 +38,19 @@ type ChatBranch struct {
 	snapshot  events.Snapshot
 	Rewind    bool
 	MessageID string
+	// Another executor's task (chat_agent.go): the turns of its session
+	// kept and dropped, the history a rebuilt session is told, and the
+	// file snapshots of the messages kept.
+	agent                bool
+	keepTurns, dropTurns int
+	brief                string
+	marks                []tasks.ChatMark
+	// Next is the task as published.
+	Next tasks.Task
 }
+
+// Agent reports whether the plan is of another executor's task.
+func (p *ChatBranch) Agent() bool { return p.agent }
 
 func (a *App) chatLog(id string) string {
 	return filepath.Join(a.Layout.IndexHome(), "sessions", id, "events.jsonl")
@@ -49,6 +61,9 @@ func (a *App) chatLog(id string) string {
 // turn, with tool results, expanded skills and compaction checkpoints
 // verbatim; the caller never offers a reply still being written.
 func (a *App) PlanChat(ws string, source tasks.Task, snap events.Snapshot, at int) (*ChatBranch, error) {
+	if source.RuntimeKind() != "index" {
+		return a.planAgentChat(ws, source, snap, at)
+	}
 	if source.RuntimeKind() != "index" || source.IsTerminal() || source.Source != "" || !chatID.MatchString(source.ID) || at < 0 || at >= len(snap.Entries) {
 		return nil, errChatChanged
 	}
@@ -156,9 +171,16 @@ func (a *App) PublishChat(p *ChatBranch, next tasks.Task, restore *chatcheckpoin
 	if !chatID.MatchString(next.ID) || next.ID == p.source.ID || restore != nil && !p.Rewind {
 		return errChatChanged
 	}
-	if err := a.publishChat(p, next, restore); err != nil {
+	var err error
+	if p.agent {
+		err = a.publishAgentChat(p, &next, restore)
+	} else {
+		err = a.publishChat(p, next, restore)
+	}
+	if err != nil {
 		return err
 	}
+	p.Next = next
 	if p.Rewind {
 		a.live.drop(p.ws, p.source.ID)
 	}

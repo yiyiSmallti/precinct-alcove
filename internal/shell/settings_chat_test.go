@@ -41,12 +41,12 @@ func TestChatSettingsSavedFromPage(t *testing.T) {
 	tt.Frame()
 	for _, name := range []string{"发送键 " + modEnterName(), "执行中发的消息 插话", "发送后滚到最新", "标出新消息", "聊天内容宽度 宽", "改动的文件", "PR 和 CI 的变化"} {
 		reveal(t, tt, name)
-		if r, _ := tt.Find(name); strings.Contains(name, " ") && !strings.Contains(name, "PR") {
+		if strings.Contains(name, " ") && !strings.Contains(name, "PR") {
 			if err := tt.Click(name); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 		} else {
-			tt.ClickAt(r.X+formLabelW+24, r.Y+12) // the switch, right of its name
+			flipSwitch(t, s, tt, name)
 		}
 		tt.Frame()
 	}

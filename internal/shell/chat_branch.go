@@ -2,16 +2,19 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/chatcheckpoint"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -27,12 +30,38 @@ type chatAction struct {
 	// with the resent message); why is why there is no snapshot.
 	attached []string
 	why      string
+	// remote is a task of the device the window shows: that device does
+	// the cut (remote.task.chat). peer is the answer owed to another
+	// device that asked this one to do it (RemoteChat).
+	remote bool
+	peer   chan chatPeerReply
 }
 
+type chatPeerReply struct {
+	resp mesh.TaskChatResponse
+	err  error
+}
+
+// chatSupported is whether t's conversation can be rewound and forked:
+// any executor's (Index cuts its own log, the others fork their session or
+// start one anew, chat_agent.go), here or on the device the window shows,
+// which does it (chatRemote).
 func (s *Shell) chatSupported(v *wsView, t *taskView) bool {
-	return s.App != nil && !s.isRemote() && v != nil && v.ws.OwnerName() == workspace.Personal && t != nil &&
-		!s.space.cleaning[spaceRef(v, t)] && !t.isTerminal() && !t.botTurn && !t.legacy && t.meta.Source == "" && t.meta.RuntimeKind() == "index" && strings.HasPrefix(t.meta.ID, "chat-") &&
+	return s.App != nil && (!s.isRemote() || s.chatRemote()) && v != nil && v.ws.OwnerName() == workspace.Personal && t != nil &&
+		!s.space.cleaning[spaceRef(v, t)] && !t.isTerminal() && !t.botTurn && !t.legacy && t.meta.Source == "" && t.meta.RuntimeKind() != tasks.RuntimeTerminal && strings.HasPrefix(t.meta.ID, "chat-") &&
 		t.meta.HandedTo == "" && t.meta.HandedFrom == "" && t.meta.HeldBy == "" && t.meta.RepoSession == ""
+}
+
+// chatRemote is whether the device the window shows takes rewinds and
+// forks from it: only with full control of it.
+func (s *Shell) chatRemote() bool {
+	return s.isRemote() && s.remote.activeRole == mesh.RoleFull && clientAlive(s.remote.activeClient)
+}
+
+// chatLocalIndex is whether t is an Index task of this device: /side and
+// /btw ask a question beside it.
+func (s *Shell) chatLocalIndex(v *wsView, t *taskView) bool {
+	return !s.isRemote() && s.chatSupported(v, t) && t.meta.RuntimeKind() == "index"
 }
 
 func (s *Shell) chatReady(v *wsView, t *taskView) bool {
@@ -131,10 +160,15 @@ func joinDraft(draft, text string) string {
 func (s *Shell) forkedNote(c *ui.Context, pal *palette, v *wsView, t *taskView) {
 	from := v.tasks[t.meta.ForkedFrom]
 	if t.meta.ForkedFrom == "" || from == nil {
+		s.rebuiltNote(c, pal, t)
 		return
 	}
 	ui.Row(c).Key("forked").AlignItems(ui.Center).Gap(4).Children(func() {
-		ui.Text(c, tx("从「")+taskTitle(from)+tx("」分叉，不影响那边的对话")).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+		note := tx("从「") + taskTitle(from) + tx("」分叉，不影响那边的对话")
+		if t.meta.Rebuilt {
+			note = tx("从「") + taskTitle(from) + tx("」分叉。执行者不支持分叉会话，这是新会话，之前的对话随第一条消息带上")
+		}
+		ui.Text(c, note).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(note).MinWidth(0).Grow(1)
 		if smallButton(c, btnGhost, tx("回到原任务")).Clicked() {
 			s.openTask(v, from.meta.ID)
 		}
@@ -188,7 +222,7 @@ func (s *Shell) chatReplyActions(c *ui.Context, v *wsView, t *taskView, start, e
 }
 
 func (s *Shell) chatCommands(v *wsView, t *taskView, list []termsess.Command) []termsess.Command {
-	if !s.chatSupported(v, t) {
+	if !s.chatLocalIndex(v, t) {
 		return list
 	}
 	list = slices.DeleteFunc(list, func(cmd termsess.Command) bool { return cmd.Name == "side" || cmd.Name == "btw" })
@@ -197,7 +231,7 @@ func (s *Shell) chatCommands(v *wsView, t *taskView, list []termsess.Command) []
 
 func (s *Shell) sideQuestion(v *wsView, t *taskView, text string) bool {
 	words := strings.Fields(text)
-	if !s.chatSupported(v, t) || len(words) == 0 || (!strings.EqualFold(words[0], "/side") && !strings.EqualFold(words[0], "/btw")) {
+	if !s.chatLocalIndex(v, t) || len(words) == 0 || (!strings.EqualFold(words[0], "/side") && !strings.EqualFold(words[0], "/btw")) {
 		return false
 	}
 	if t.branch == nil {
@@ -232,7 +266,15 @@ func (s *Shell) startChatAction(v *wsView, t *taskView, i int, b *chatAction) {
 			s.notice = reason
 			return
 		}
-		b.text, b.attached = splitAttachments(b.row.Text)
+		b.text, b.attached = splitAttachments(agents.StripRebuild(b.row.Text))
+	}
+	if s.isRemote() {
+		b.remote, t.branch = true, b
+		b.why = tx("别的设备上的任务只回退对话，文件保持原样。")
+		if b.row.Kind != events.User {
+			s.publishChat(v, t, b)
+		}
+		return
 	}
 	b.loading = true
 	t.branch = b
@@ -262,14 +304,21 @@ func (s *Shell) startChatAction(v *wsView, t *taskView, i int, b *chatAction) {
 				if b.command != "" {
 					setDraft(&t.input, joinDraft(t.input, b.command))
 				}
-				if err != nil {
-					s.notice = tx(err.Error())
+				if err == nil {
+					err = errors.New(tx("任务已变化，请重新打开"))
 				}
+				if b.peer != nil {
+					b.peer <- chatPeerReply{err: err}
+					return
+				}
+				s.notice = tx(err.Error())
 				return
 			}
 			b.plan, b.available, b.why = plan, available, why
 			switch {
-			case !plan.Rewind:
+			case !plan.Rewind || b.peer != nil:
+				// Another device's rewind leaves the files as they are.
+				b.available = false
 				s.publishChat(v, t, b)
 			case available && s.chatWorkspaceBusy(v, t):
 				b.available, b.why = false, tx("同一目录还有任务在运行，停下它之后才能还原文件。")
@@ -389,7 +438,7 @@ func (s *Shell) chatActionCard(c *ui.Context, pal *palette, v *wsView, t *taskVi
 				if smallUsableButton(c, btnGhost, tx("取消"), !b.saving).Clicked() {
 					t.branch = nil
 				}
-				ok := !b.saving && !b.loading && b.plan != nil && (!b.restore || b.files != nil) && (!b.edit || strings.TrimSpace(b.text) != "")
+				ok := !b.saving && !b.loading && (b.plan != nil || b.remote) && (!b.restore || b.files != nil) && (!b.edit || strings.TrimSpace(b.text) != "")
 				if smallUsableButton(c, btnDanger, confirm, ok).Clicked() && ok {
 					s.publishChat(v, t, b)
 				}
@@ -401,11 +450,23 @@ func (s *Shell) chatActionCard(c *ui.Context, pal *palette, v *wsView, t *taskVi
 
 func (s *Shell) publishChat(v *wsView, t *taskView, b *chatAction) {
 	if b.saving || !s.chatSupported(v, t) {
+		if b.peer != nil {
+			t.branch = nil
+			b.peer <- chatPeerReply{err: errors.New(tx("任务已变化，请重新打开"))}
+		}
+		return
+	}
+	if b.remote {
+		s.publishRemoteChat(v, t, b)
 		return
 	}
 	rewind := b.plan.Rewind
 	if rewind && (!s.chatReady(v, t) || !slices.Contains(t.session.Entries, b.row) || s.layerPending(v, t, true) != "") {
 		b.failure = tx("任务状态已变化，请等任务结束后重新选择消息。")
+		if b.peer != nil {
+			t.branch = nil
+			b.peer <- chatPeerReply{err: errors.New(b.failure)}
+		}
 		return
 	}
 	if b.restore && s.chatWorkspaceBusy(v, t) {
@@ -413,17 +474,12 @@ func (s *Shell) publishChat(v *wsView, t *taskView, b *chatAction) {
 		return
 	}
 	b.saving = true
-	next, old := t.meta, t.meta.ID
-	next.ID = "chat-" + newID()[:16]
-	next.UpdatedAt = time.Now().UTC()
-	if next.Worktree != nil && next.Checkout == "" {
-		next.Checkout = old
-	}
-	if !rewind {
-		next = tasks.Task{ID: next.ID, Title: tx("分叉 · ") + taskTitle(t), Runtime: next.Runtime, Permission: next.Permission, Worktree: next.Worktree, Checkout: next.Checkout, CreatedAt: next.UpdatedAt, UpdatedAt: next.UpdatedAt, ForkedFrom: old}
-		if b.command != "" {
-			next.Title = tx("旁支 · ") + taskTitle(t)
-		}
+	old := t.meta.ID
+	meta := t.meta
+	meta.Title = taskTitle(t)
+	next := app.ChatNext(meta, rewind, "chat-"+newID()[:16], tx("分叉 · "))
+	if !rewind && b.command != "" {
+		next.Title = tx("旁支 · ") + taskTitle(t)
 	}
 	ws := v.ws.ID
 	var keys []string
@@ -448,6 +504,15 @@ func (s *Shell) publishChat(v *wsView, t *taskView, b *chatAction) {
 		}
 		s.post(func() {
 			s.withLocalState(func() {
+				if b.peer != nil {
+					if err == nil {
+						b.peer <- chatPeerReply{resp: mesh.TaskChatResponse{SessionID: b.plan.Next.ID, Rewind: rewind, Rebuilt: b.plan.Next.Rebuilt}}
+					} else {
+						t.branch = nil
+						b.peer <- chatPeerReply{err: err}
+						return
+					}
+				}
 				if err != nil {
 					b.saving = false
 					if rewind {
@@ -462,7 +527,8 @@ func (s *Shell) publishChat(v *wsView, t *taskView, b *chatAction) {
 					return
 				}
 				t.branch = nil
-				focused := v.current == old
+				next := b.plan.Next
+				focused := v.current == old && b.peer == nil
 				// What is open beside the conversation goes on with it.
 				var side sideState
 				if rewind {
@@ -496,11 +562,15 @@ func (s *Shell) publishChat(v *wsView, t *taskView, b *chatAction) {
 					s.staleFiles(v.ws.Dir)
 					if b.files != nil && b.files.Backup != "" {
 						s.notice = tx("文件已还原，还原前的文件备份在 ") + b.files.Backup
+					} else if next.Rebuilt {
+						s.notice = tx("执行者不支持回退会话，已开新会话，之前的对话随下一条消息带上")
 					}
 					files := composerAttach[&t.input]
 					delete(composerAttach, &t.input)
 					n.input = t.input
-					if !b.edit {
+					if b.peer != nil {
+						// Asked for by another device: its user goes on there.
+					} else if !b.edit {
 						files = append(files, b.attached...)
 						setDraft(&n.input, joinDraft(n.input, b.text))
 					}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // TranscribeResult is the output of a complete dictation processing pass.
@@ -71,6 +72,7 @@ func TranscribeAndProcess(ctx context.Context, in TranscribeInput) (TranscribeRe
 			WhisperBin: cfg.WhisperBin,
 			SpeechRoot: in.SpeechRoot,
 			UseGPU:     cfg.GPUEnabled(),
+			Keep:       time.Duration(cfg.KeepModelMinutes) * time.Minute,
 		}
 		raw, err = tr.Transcribe(ctx, req)
 	}
