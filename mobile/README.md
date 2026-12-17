@@ -58,7 +58,13 @@ Xcode 不在 `/Applications` 时，先设置 `DEVELOPER_DIR=/path/to/Xcode.app/C
 
 ## 测试
 
-两条 e2e 都启动一个真实的 Alcove 核心（Index 运行时和假模型），需要先设置好 `README.dev.md` 里的 Index 变量。
+同时配对两台电脑、断线排队的界面用例只要模拟器，不用 Index 变量（`ALCOVE_E2E_IOS_DEVICE` 指定的模拟器里会先卸载 AlcoveGO）：
+
+```sh
+ALCOVE_E2E_IOS_DEVICE="iPhone 17" go test -tags e2e ./e2e -run TestMobileSecondComputerUI -count=1 -v
+```
+
+下面两条 e2e 都启动一个真实的 Alcove 核心（Index 运行时和假模型），需要先设置好 `README.dev.md` 里的 Index 变量。
 
 协议层（AlcoveKit 对真实核心）：
 

@@ -45,7 +45,7 @@ struct RunChip: View {
         Button { open = true } label: {
             HStack(spacing: 4) {
                 Image(systemName: "cpu").font(.caption)
-                Text(model.currentModel.map { model.shortName($0) } ?? "模型").lineLimit(1).truncationMode(.middle)
+                Text(model.currentModel.map { model.shortName($0) } ?? String(localized: "模型")).lineLimit(1).truncationMode(.middle)
                 if !(model.currentModel?.efforts ?? []).isEmpty {
                     EffortMeter(effort: model.runEffort, efforts: model.currentModel?.efforts ?? [])
                 }
@@ -271,7 +271,7 @@ struct DesktopSettingsGroup: View {
                         }
                     }
                 } label: {
-                    ValueRow(title: "模型", icon: "cpu") { MenuValue(text: cur?.model ?? "未选") }
+                    ValueRow(title: String(localized: "模型"), icon: "cpu") { MenuValue(text: cur?.model ?? String(localized: "未选")) }
                 }
                 .accessibilityIdentifier("settings-model")
                 GroupDivider(inset: 60)

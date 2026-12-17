@@ -80,7 +80,7 @@ struct NewProjectSheet: View {
                 SectionTitle(l.path == l.home ? "主目录" : l.crumbs.last?.name ?? l.path)
                 PaperGroup {
                     if let parent = l.parent {
-                        FolderRow(icon: "arrow.turn.left.up", name: "上一级", detail: display(parent), quiet: true) {
+                        FolderRow(icon: "arrow.turn.left.up", name: String(localized: "上一级"), detail: display(parent), quiet: true) {
                             Task { await go(parent) }
                         }
                         if !l.dirs.isEmpty { GroupDivider(inset: 60) }
@@ -88,7 +88,7 @@ struct NewProjectSheet: View {
                     ForEach(Array(l.dirs.enumerated()), id: \.element.id) { i, d in
                         if i > 0 { GroupDivider(inset: 60) }
                         FolderRow(icon: d.workspace == nil ? "folder" : "folder.fill", name: d.name,
-                                  detail: d.workspace.map { "已是项目「\($0)」" }, project: d.workspace != nil) {
+                                  detail: d.workspace.map { String(localized: "已是项目「\($0)」") }, project: d.workspace != nil) {
                             Task { await go(d.path) }
                         }
                         .accessibilityIdentifier("dir-\(d.name)")
@@ -191,10 +191,10 @@ struct NewProjectSheet: View {
 
     /// What is wrong with a new folder's name, before asking the desktop.
     private func problem(_ name: String, in l: DirsListing) -> String? {
-        if name.isEmpty { return "请填写文件夹名称" }
-        if name.contains(where: { "/\\:".contains($0) }) { return "文件夹名称里不能有 /、\\ 或 :" }
-        if name.hasPrefix(".") { return "文件夹名称不能以 . 开头" }
-        if l.dirs.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return "这里已经有「\(name)」" }
+        if name.isEmpty { return String(localized: "请填写文件夹名称") }
+        if name.contains(where: { "/\\:".contains($0) }) { return String(localized: "文件夹名称里不能有 /、\\ 或 :") }
+        if name.hasPrefix(".") { return String(localized: "文件夹名称不能以 . 开头") }
+        if l.dirs.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return String(localized: "这里已经有「\(name)」") }
         return nil
     }
 }

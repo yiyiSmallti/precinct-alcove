@@ -9,20 +9,49 @@ final class MobileMail {
     private let archive = MailArchive(url: URL.applicationSupportDirectory.appending(path: "MobileMail/messages.plist"))
     private(set) var storageError: String?
     private(set) var ready = false
+    /// The saved messages cannot be read now. Sending online goes on
+    /// without them; nothing is queued or saved until they can be.
+    private(set) var loadFailed = false
+    private(set) var damaged = false
+    /// Counts loads that succeeded after a failed one.
+    private(set) var recoveries = 0
+    private var loading = false
     private var revision = 0
     private var forgottenWhileLoading = Set<String>()
 
-    init() {
+    init() { load() }
+
+    func load() {
+        guard !ready, !loading else { return }
+        loading = true
         Task {
+            defer { loading = false }
             do {
                 store = try await archive.load()
+                damaged = await archive.damaged
                 ready = true
+                storageError = nil
+                if loadFailed { loadFailed = false; recoveries += 1 }
                 if !forgottenWhileLoading.isEmpty {
+                    if damaged { discardDamaged() }
                     for id in forgottenWhileLoading { store.forget(id) }
                     forgottenWhileLoading.removeAll()
                     flush()
                 }
-            } catch { storageError = error.localizedDescription }
+            } catch {
+                loadFailed = true
+                storageError = String(localized: "暂时读不出保存的草稿和待发送消息，连上电脑时仍可发送：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    var problem: String? {
+        storageError ?? (damaged ? String(localized: "部分草稿或待发送消息已损坏，无法读取，其余不受影响") : nil)
+    }
+
+    func discardDamaged() {
+        Task {
+            do { try await archive.discardDamaged(); damaged = false } catch { storageError = error.localizedDescription }
         }
     }
 
@@ -55,12 +84,16 @@ final class MobileMail {
     }
 
     func forget(_ id: String) {
-        guard ready else { forgottenWhileLoading.insert(id); return }
+        // Damaged records cannot say whose they are, and forgetting a
+        // computer promises to delete everything kept for it.
+        if damaged { discardDamaged() }
+        guard ready else { forgottenWhileLoading.insert(id); load(); return }
         store.forget(id)
         flush()
     }
 
     func enqueue(_ draft: ChatDraft, at address: ChatAddress, defaultPermission: String) {
+        guard ready else { return }
         store.enqueue(draft, at: address, defaultPermission: defaultPermission)
         flush()
     }
@@ -77,7 +110,7 @@ final class MobileMail {
     }
 
     func drain(_ model: AppModel) {
-        guard sending == nil, !model.verifyingPairing, let host = model.active, model.online, !model.readOnly,
+        guard sending == nil, let host = model.active, !model.pairingReview.holds(host.id), model.online, !model.readOnly,
               let item = store.next(for: host.id, publicKey: host.publicKey),
               let address = item.destination else { return }
         let id = host.id
@@ -108,10 +141,17 @@ struct OutboxPanel: View {
     @Environment(AppModel.self) private var model
     @State private var removing: OutgoingMessage?
     @State private var retry: OutgoingMessage?
+    @State private var clearing = false
 
     var body: some View {
         List {
-            if let problem = model.mail.storageError { Text(problem).foregroundStyle(.red) }
+            if let problem = model.mail.problem {
+                Section {
+                    Text(problem).foregroundStyle(.red)
+                    if model.mail.loadFailed { Button("重试") { model.mail.load() } }
+                    if model.mail.damaged { Button("清除损坏的记录", role: .destructive) { clearing = true } }
+                }
+            }
             let legacy = model.mail.store.drafts.filter { $0.key.publicKey == nil }
             if !legacy.isEmpty {
                 Section("旧版草稿") {
@@ -126,7 +166,7 @@ struct OutboxPanel: View {
                     }
                 }
             }
-            if model.mail.store.queue.isEmpty { Text("没有待发送消息") }
+            if model.mail.ready, model.mail.store.queue.isEmpty { Text("没有待发送消息") }
             ForEach(model.mail.store.queue) { item in
                 let a = item.address
                 VStack(alignment: .leading, spacing: 8) {
@@ -154,6 +194,10 @@ struct OutboxPanel: View {
             }
         }
         .navigationTitle("待发送消息")
+        .alert("清除损坏的记录？", isPresented: $clearing) {
+            Button("清除", role: .destructive) { model.mail.discardDamaged() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("这些草稿和消息已经读不出来，清除后无法恢复。") }
         .alert("移除待发送消息？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
             Button("移除", role: .destructive) { model.mail.resolve(item, retry: false, model: model) }
             Button("取消", role: .cancel) {}
@@ -165,9 +209,31 @@ struct OutboxPanel: View {
     }
 }
 
+/// Why saved messages are missing, above the composer even while it takes
+/// no text.
+struct MailProblem: View {
+    @Environment(AppModel.self) private var model
+    @State private var details = false
+
+    var body: some View {
+        if let problem = model.mail.problem {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(problem).foregroundStyle(Pc.danger).frame(maxWidth: .infinity, alignment: .leading)
+                if model.mail.loadFailed { Button("重试") { model.mail.load() } }
+                Button("查看") { details = true }
+            }
+            .font(.footnote)
+            .tint(Pc.accent)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .sheet(isPresented: $details) { NavigationStack { OutboxPanel() } }
+        }
+    }
+}
+
 extension Composer {
     var destination: ChatAddress? {
-        guard let host = model.active, host.isDemo || model.mail.ready else { return nil }
+        guard let host = model.active, host.isDemo || model.mail.ready || model.mail.loadFailed else { return nil }
         switch mode {
         case .new(let target):
             let choice = target.wrappedValue
@@ -185,6 +251,9 @@ extension Composer {
         return model.active?.isDemo == false
     }
 
+    /// A message can wait for the computer to come back.
+    var canQueue: Bool { supportsMail && model.mail.ready }
+
     func submit() {
         guard let address = destination, !sending else { return }
         let submitted = draft
@@ -192,7 +261,7 @@ extension Composer {
         guard !message.text.isEmpty || !message.files.isEmpty else { return }
         let waiting = model.mail.store.queue.contains { $0.address == address }
         if !model.online || waiting {
-            guard supportsMail else { return }
+            guard canQueue else { return }
             model.mail.enqueue(message, at: address, defaultPermission: model.defaultPermission)
             draft = ""
             attachments = []

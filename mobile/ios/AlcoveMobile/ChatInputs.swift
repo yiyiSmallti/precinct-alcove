@@ -51,7 +51,6 @@ struct ChatInputs: View {
             if speech.active {
                 Text(speech.words.isEmpty ? String(localized: "正在听…") : speech.words).lineLimit(3)
             }
-            if let problem = model.mail.storageError { Text(problem).foregroundStyle(.red) }
         }
         .font(.footnote)
         .padding(.horizontal, 16)

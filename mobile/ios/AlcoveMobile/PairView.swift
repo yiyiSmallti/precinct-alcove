@@ -6,13 +6,13 @@ import SwiftUI
 struct PairView: View {
     var onboarding = false
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @State private var code = ""
     @State private var name = ""
     @State private var busy = false
     @State private var error: String?
-    @State private var paired: TrustedDesktop?
     @FocusState private var typing: Bool
+
+    private var paired: TrustedDesktop? { model.unverified }
 
     var body: some View {
         ScrollView {
@@ -116,16 +116,16 @@ struct PairView: View {
             if let error { Banner(tone: .failed, text: error) {} }
             if let paired {
                 Button("一致，开始使用") {
-                    if !onboarding { dismiss() }
                     model.finishPairing()
                 }
                 .buttonStyle(.pcPrimary)
                 .accessibilityIdentifier("pair-confirm")
                 MismatchButton(desk: paired) {
+                    let done = String(localized: "已取消配对 · 也请在电脑上撤销这部手机")
                     model.forget(paired.id)
-                    self.paired = nil
                     code = ""
-                    error = String(localized: "已取消配对 · 也请在电脑上撤销这部手机")
+                    // With other computers left, the tabs come back instead.
+                    if model.onboarding { error = done } else { model.notice = done }
                 }
             } else {
                 Button {
@@ -158,7 +158,7 @@ struct PairView: View {
         error = nil
         model.rename(name)
         do {
-            paired = try await model.pair(code: code)
+            try await model.pair(code: code)
         } catch {
             self.error = String(localized: "配对失败：\(error.localizedDescription)")
         }
@@ -272,8 +272,8 @@ private struct SafetyCheck: View {
                 .buttonStyle(.plain)
                 if showPrints {
                     VStack(alignment: .leading, spacing: 10) {
-                        fingerprint("电脑", desk.fingerprint)
-                        fingerprint("这部手机", phone)
+                        fingerprint(String(localized: "这台电脑"), desk.fingerprint)
+                        fingerprint(String(localized: "这部手机"), phone)
                     }
                 }
             }

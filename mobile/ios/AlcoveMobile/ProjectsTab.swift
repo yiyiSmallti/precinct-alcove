@@ -156,9 +156,9 @@ private struct ProjectContactRow: View {
             ProjectAvatar(workspace: workspace, size: 46)
         } trailing: {
             if waiting > 0 {
-                StatusChip(text: "\(waiting) 待处理", tone: .waiting)
+                StatusChip(text: String(localized: "\(waiting) 待处理"), tone: .waiting)
             } else if running > 0 {
-                StatusChip(text: "\(running) 进行中", tone: .running)
+                StatusChip(text: String(localized: "\(running) 进行中"), tone: .running)
             }
         }
     }
@@ -347,12 +347,12 @@ struct AgentPage: View {
 
     private var detail: String {
         switch kind {
-        case Permission.indexKind: return "你的助手，在电脑上替你做事"
-        case "shell": return "电脑终端里的 Shell"
+        case Permission.indexKind: return String(localized: "你的助手，在电脑上替你做事")
+        case "shell": return String(localized: "电脑终端里的 Shell")
         default:
             let c = model.contact(for: kind)
-            if c.runtime == nil { return "在电脑终端里运行" }
-            return model.providers.first { $0.kind == c.runtime }?.readOnly == true ? "只读" : ""
+            if c.runtime == nil { return String(localized: "在电脑终端里运行") }
+            return model.providers.first { $0.kind == c.runtime }?.readOnly == true ? String(localized: "只读") : ""
         }
     }
 

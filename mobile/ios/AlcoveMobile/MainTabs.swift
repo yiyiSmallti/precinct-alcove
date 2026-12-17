@@ -247,9 +247,9 @@ extension AppModel {
 
     /// How a conversation waits on the user, if it does.
     func waitLabel(_ sessionID: String) -> String? {
-        if approvals.contains(where: { $0.request.sessionId == sessionID }) { return "待确认" }
-        if questions.contains(where: { $0.request.sessionId == sessionID }) { return "待回答" }
-        if terminalInfo(sessionID)?.needsTerminal == true { return "终端等待" }
+        if approvals.contains(where: { $0.request.sessionId == sessionID }) { return String(localized: "待确认") }
+        if questions.contains(where: { $0.request.sessionId == sessionID }) { return String(localized: "待回答") }
+        if terminalInfo(sessionID)?.needsTerminal == true { return String(localized: "终端等待") }
         return nil
     }
 
@@ -303,7 +303,7 @@ struct ChatRow: View {
                         .foregroundStyle(Pc.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(running ? "进行中" : When.ago(task.updatedAt))
+                    Text(running ? String(localized: "进行中") : When.ago(task.updatedAt))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(running ? Pc.accent : Pc.ink3)
                 }

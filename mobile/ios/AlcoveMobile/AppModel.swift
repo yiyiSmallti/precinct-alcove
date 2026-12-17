@@ -233,7 +233,7 @@ final class AppModel {
             }
             identity = DeviceIdentity(deviceID: id, deviceName: Self.storedName(defaults), signingKey: key)
         } catch {
-            startupError = "无法读取钥匙串里的设备密钥：\(error.localizedDescription)"
+            startupError = String(localized: "无法读取钥匙串里的设备密钥：\(error.localizedDescription)")
         }
         desktops = (try? TrustStore.decode(Data(contentsOf: Self.desktopsURL))) ?? []
         activeID = defaults.string(forKey: Self.activeKey)
@@ -261,11 +261,14 @@ final class AppModel {
         )
     }
 
-    private(set) var verifyingPairing = false
+    private(set) var pairingReview = PairingReview()
+    /// Paired, but the safety number is not confirmed yet. RootView shows
+    /// the question until it is answered.
+    var unverified: TrustedDesktop? { desktops.first { pairingReview.holds($0.id) } }
 
     func finishPairing() {
         onboarding = false
-        verifyingPairing = false
+        pairingReview.finish()
         if snapshot != nil { mail.drain(self) }
     }
 
@@ -284,7 +287,7 @@ final class AppModel {
 
     private static func storedName(_ d: UserDefaults) -> String {
         if let n = d.string(forKey: nameKey), !n.isEmpty { return n }
-        return UIDevice.current.userInterfaceIdiom == .pad ? "我的 iPad" : "我的 iPhone"
+        return UIDevice.current.userInterfaceIdiom == .pad ? String(localized: "我的 iPad") : String(localized: "我的 iPhone")
     }
 
     var active: TrustedDesktop? { activeID.flatMap { id in desktops.first { $0.id == id } } }
@@ -319,7 +322,7 @@ final class AppModel {
         do {
             try TrustStore.encode(desktops).write(to: Self.desktopsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
-            notice = "保存已配对的电脑失败：\(error.localizedDescription)"
+            notice = String(localized: "保存已配对的电脑失败：\(error.localizedDescription)")
         }
     }
 
@@ -343,18 +346,17 @@ final class AppModel {
     }
 
     /// Pairs with a desktop from its one-time code and switches to it.
-    func pair(code: String) async throws -> TrustedDesktop {
+    func pair(code: String) async throws {
         guard let identity else { throw AlcoveError.notConnected }
         let (desk, s) = try await Connector.pair(code: code.trimmingCharacters(in: .whitespacesAndNewlines), local: identity)
         try acceptPairing(desk, s)
-        verifyingPairing = true
-        return desk
+        pairingReview.begin(desk.id)
     }
 
     /// Forgets a desktop on this phone. The desktop keeps trusting the phone
     /// until it is revoked there.
     func forget(_ id: String) {
-        if activeID == id { verifyingPairing = false }
+        pairingReview.forget(id)
         mail.forget(id)
         let forgotten = desktops.first { $0.id == id }
         if let forgotten, !forgotten.isDemo, let identity, pushEnabled || pushRevocations.contains(id) {
@@ -449,6 +451,7 @@ final class AppModel {
         if !on { mail.flush() }
         foreground = on
         if on {
+            mail.load()
             if !online, link != .connecting { connect() }
             if pushEnabled { requestPushToken() }
             else if !pushRevocations.isEmpty { UIApplication.shared.unregisterForRemoteNotifications() }
@@ -560,11 +563,11 @@ final class AppModel {
     func findMyComputers() async {
         guard let account, !myComputersBusy else { return }
         guard let signal = account.signalURL, !signal.isEmpty else {
-            myComputersError = "交出账号的电脑「\(account.grantedByName)」没打开「通过 Alcove 服务从外网连接」"
+            myComputersError = String(localized: "交出账号的电脑「\(account.grantedByName)」没打开「通过 Alcove 服务从外网连接」")
             return
         }
         guard !account.groupSecrets.isEmpty else {
-            myComputersError = "这个账号暂时不能在外网找到其他电脑：在「\(account.grantedByName)」上收回再重新把账号交给这部手机试试"
+            myComputersError = String(localized: "这个账号暂时不能在外网找到其他电脑：在「\(account.grantedByName)」上收回再重新把账号交给这部手机试试")
             return
         }
         myComputersBusy = true
@@ -598,7 +601,7 @@ final class AppModel {
             try acceptPairing(desk, s)
             return true
         } catch {
-            notice = "连接「\(m.name)」失败：\(error.localizedDescription)"
+            notice = String(localized: "连接「\(m.name)」失败：\(error.localizedDescription)")
             return false
         }
     }
@@ -739,7 +742,7 @@ final class AppModel {
     func terminalTitle(_ ws: String, _ sessionID: String) -> String {
         if let info = terminalInfos[sessionID] { return info.programTitle }
         if let meta = task(ws, sessionID)?.terminal { return meta.programTitle }
-        return "终端"
+        return String(localized: "终端")
     }
 
     var workspaces: [Workspace] {

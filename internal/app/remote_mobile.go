@@ -356,22 +356,36 @@ func mobileGit(ctx context.Context, dir, method string, r mobileRequest) (any, e
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var privateIndex string
-	run := func(args ...string) (string, error) {
+	command := func(args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs", "-c", "core.fsmonitor=false"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 		if privateIndex != "" {
 			cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+privateIndex)
 		}
-		out, err := cmd.Output()
+		return cmd
+	}
+	failed := func(err error) error {
+		return fmt.Errorf("Git 操作失败，请在电脑上检查仓库、分支和凭据：%w", err)
+	}
+	run := func(args ...string) (string, error) {
+		out, err := command(args...).Output()
 		if err != nil {
-			return "", fmt.Errorf("Git 操作失败，请在电脑上检查仓库、分支和凭据：%w", err)
+			return "", failed(err)
 		}
 		if len(out) > 4<<20 {
 			return "", errors.New("改动太多，请在电脑上查看")
 		}
 		return string(out), nil
 	}
+	repo := mobileRepo{run: run, stream: func(w io.Writer, args ...string) error {
+		cmd := command(args...)
+		cmd.Stdout = w
+		if err := cmd.Run(); err != nil {
+			return failed(err)
+		}
+		return nil
+	}}
 	prefix, err := run("rev-parse", "--show-prefix")
 	if err != nil {
 		return nil, err
@@ -381,7 +395,7 @@ func mobileGit(ctx context.Context, dir, method string, r mobileRequest) (any, e
 	}
 	switch method {
 	case mesh.MethodGitStatus:
-		branch, revision, err := mobileIndexVersion(run)
+		branch, revision, err := repo.indexVersion()
 		if err != nil {
 			return nil, err
 		}
@@ -389,7 +403,7 @@ func mobileGit(ctx context.Context, dir, method string, r mobileRequest) (any, e
 		if err != nil {
 			return nil, err
 		}
-		if err = checkMobileIndex(run, branch, revision); err != nil {
+		if err = repo.checkIndex(branch, revision); err != nil {
 			return nil, err
 		}
 		rows := []mobileResult{}
@@ -439,7 +453,7 @@ func mobileGit(ctx context.Context, dir, method string, r mobileRequest) (any, e
 			return nil, errors.Join(e, closeErr)
 		}
 		privateIndex = tmp.Name()
-		if err = checkMobileIndex(run, r.Branch, r.Revision); err != nil {
+		if err = repo.checkIndex(r.Branch, r.Revision); err != nil {
 			return nil, err
 		}
 		_, err = run("commit", "-m", r.Message)

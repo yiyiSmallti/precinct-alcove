@@ -31,9 +31,9 @@ struct LinkStatus: View {
             case .online:
                 EmptyView()
             case .connecting:
-                Banner(tone: .running, text: "正在连接「\(model.active?.deviceName ?? "电脑")」…") {}
+                Banner(tone: .running, text: String(localized: "正在连接「\(model.active?.deviceName ?? String(localized: "this.computer", defaultValue: "电脑"))」…")) {}
             case .offline(let why, let rejected):
-                Banner(tone: .failed, text: rejected ? "「\(model.active?.deviceName ?? "电脑")」不再信任这部手机" : "连不上「\(model.active?.deviceName ?? "电脑")」", detail: rejected ? nil : why) {
+                Banner(tone: .failed, text: rejected ? String(localized: "「\(model.active?.deviceName ?? String(localized: "this.computer", defaultValue: "电脑"))」不再信任这部手机") : String(localized: "连不上「\(model.active?.deviceName ?? String(localized: "this.computer", defaultValue: "电脑"))」"), detail: rejected ? nil : why) {
                     HStack(spacing: 8) {
                         if rejected {
                             Button("重新配对", action: onRepair).buttonStyle(.pc(.secondary))
@@ -44,13 +44,13 @@ struct LinkStatus: View {
                 }
             case .idle:
                 if model.active != nil {
-                    Banner(tone: .quiet, text: "还没有连接「\(model.active?.deviceName ?? "电脑")」") {
+                    Banner(tone: .quiet, text: String(localized: "还没有连接「\(model.active?.deviceName ?? String(localized: "this.computer", defaultValue: "电脑"))」")) {
                         Button("连接") { model.connect() }.buttonStyle(.pc(.secondary))
                     }
                 }
             }
             if model.readOnly {
-                Banner(tone: .quiet, text: "只读 · 电脑：设置 › 设备") {}
+                Banner(tone: .quiet, text: String(localized: "只读 · 电脑：设置 › 设备")) {}
             }
         }
     }
@@ -94,7 +94,7 @@ struct RuntimeRow: View {
                     Text(model.runtimeTitle(runtime.key.Kind)).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
                     if runtime.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Pc.ink3) }
                 }
-                Text([model.workspace(of: runtime)?.name ?? runtime.key.Cwd, runtime.busy ? "运行中" : "空闲"].joined(separator: " · "))
+                Text([model.workspace(of: runtime)?.name ?? runtime.key.Cwd, runtime.busy ? String(localized: "运行中") : String(localized: "空闲")].joined(separator: " · "))
                     .font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 4)
@@ -119,25 +119,25 @@ enum ToolVerb {
     static func of(_ name: String) -> (verb: String, icon: String) {
         switch name.lowercased() {
         case "bash", "shell", "exec", "exec_command", "run", "terminal", "command":
-            return ("运行命令", "terminal")
+            return (String(localized: "运行命令"), "terminal")
         case "read", "read_file", "view", "cat":
-            return ("读取文件", "doc.text")
+            return (String(localized: "读取文件"), "doc.text")
         case "write", "write_file", "create", "create_file":
-            return ("写入文件", "doc.badge.plus")
+            return (String(localized: "写入文件"), "doc.badge.plus")
         case "edit", "multiedit", "apply_patch", "patch", "str_replace", "edit_file":
-            return ("修改文件", "pencil")
+            return (String(localized: "修改文件"), "pencil")
         case "ls", "list", "list_dir", "list_directory", "glob":
-            return ("查看目录", "folder")
+            return (String(localized: "查看目录"), "folder")
         case "grep", "search", "find", "rg", "search_files":
-            return ("搜索", "magnifyingglass")
+            return (String(localized: "搜索"), "magnifyingglass")
         case "task", "agent", "subagent", "spawn_agent":
-            return ("子代理", "person.2")
+            return (String(localized: "子代理"), "person.2")
         case "fetch", "web_fetch", "webfetch", "web_search", "websearch", "browse", "navigate", "open_url":
-            return ("访问网页", "globe")
+            return (String(localized: "访问网页"), "globe")
         case "click", "type", "press", "key", "scroll", "hover":
-            return ("操作网页", "cursorarrow")
+            return (String(localized: "操作网页"), "cursorarrow")
         case "exit_plan_mode":
-            return ("提交计划", "list.bullet.clipboard")
+            return (String(localized: "提交计划"), "list.bullet.clipboard")
         default:
             return (name, "wrench.and.screwdriver")
         }
@@ -165,7 +165,7 @@ struct ApprovalCard: View {
                 if showTask {
                     Button(action: openTask) {
                         HStack(spacing: 2) {
-                            Text(model.workspace(approval.workspaceId)?.name ?? "任务").lineLimit(1)
+                            Text(model.workspace(approval.workspaceId)?.name ?? String(localized: "任务")).lineLimit(1)
                             Image(systemName: "chevron.right")
                         }
                         .font(.caption)
@@ -535,11 +535,11 @@ struct ReviewPage: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if let error {
-                    Banner(tone: .failed, text: "读取改动失败", detail: error) {}
+                    Banner(tone: .failed, text: String(localized: "读取改动失败"), detail: error) {}
                 } else if diff == nil {
                     Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 60)
                 } else if files.isEmpty {
-                    EmptyHint(icon: "checkmark.circle", text: "这个会话还没有改动文件")
+                    EmptyHint(icon: "checkmark.circle", text: String(localized: "这个会话还没有改动文件"))
                 } else {
                     Text(model.readOnly ? "这部手机只读，只能看改动" : "点一行写评论；再点同一文件的另一行，选中一段")
                         .font(.footnote).foregroundStyle(Pc.ink3)

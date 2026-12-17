@@ -353,7 +353,7 @@ struct ShellKeyboard: View {
                                 .background(Self.keyBg.opacity(0.6), in: Capsule())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Ctrl-\(String(c).uppercased())，\(name)")
+                        .accessibilityLabel("Ctrl-\(String(c).uppercased())，\(NSLocalizedString(name, comment: ""))")
                     }
                 }
                 .padding(.horizontal, 14)
@@ -364,17 +364,17 @@ struct ShellKeyboard: View {
                     keyButton("Tab", "Tab") { key(.tab) }
                     stickyButton("Ctrl", ctrl) { ctrl.tap() }
                     stickyButton("Alt", alt) { alt.tap() }
-                    RepeatKey(title: "↑", label: "上") { key(.up) }
-                    RepeatKey(title: "↓", label: "下") { key(.down) }
-                    RepeatKey(title: "←", label: "左") { key(.left) }
-                    RepeatKey(title: "→", label: "右") { key(.right) }
+                    RepeatKey(title: "↑", label: String(localized: "上")) { key(.up) }
+                    RepeatKey(title: "↓", label: String(localized: "下")) { key(.down) }
+                    RepeatKey(title: "←", label: String(localized: "左")) { key(.left) }
+                    RepeatKey(title: "→", label: String(localized: "右")) { key(.right) }
                     ForEach(Self.symbols, id: \.self) { sym in
                         keyButton(sym, sym) { typed(sym) }
                     }
                     keyButton("Home", "Home") { key(.home) }
                     keyButton("End", "End") { key(.end) }
-                    keyButton("PgUp", "上一页") { key(.pageUp) }
-                    keyButton("PgDn", "下一页") { key(.pageDown) }
+                    keyButton("PgUp", String(localized: "上一页")) { key(.pageUp) }
+                    keyButton("PgDn", String(localized: "下一页")) { key(.pageDown) }
                 }
                 .padding(.horizontal, 14)
             }
@@ -519,7 +519,7 @@ struct KeystrokeField: UIViewRepresentable {
         f.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
         f.textColor = UIColor(ShellKeyboard.fg)
         f.tintColor = UIColor(ShellKeyboard.fg)
-        f.attributedPlaceholder = NSAttributedString(string: "直接输入，按一个键发一个键",
+        f.attributedPlaceholder = NSAttributedString(string: String(localized: "直接输入，按一个键发一个键"),
                                                      attributes: [.foregroundColor: UIColor(ShellKeyboard.fg.opacity(0.4))])
         f.delegate = context.coordinator
         f.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)

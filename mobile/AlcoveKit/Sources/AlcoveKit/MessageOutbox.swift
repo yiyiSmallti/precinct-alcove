@@ -82,6 +82,15 @@ public struct MessageOutbox: Codable, Sendable {
         return current
     }
 
+    /// What the composer holds once saved drafts can be read after all: both
+    /// the saved draft and what was typed meanwhile.
+    public func draft(for address: ChatAddress, adding typed: ChatDraft) -> ChatDraft {
+        guard var saved = drafts[address], saved != typed else { return typed }
+        saved.text = [saved.text, typed.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        for file in typed.files where !saved.files.contains(file) { try? saved.add(file) }
+        return saved
+    }
+
     public mutating func enqueue(_ draft: ChatDraft, at address: ChatAddress, defaultPermission: String) {
         queue.append(OutgoingMessage(id: UUID(), address: address, draft: draft, paused: false,
                                      permission: address.session == nil ? address.permission ?? defaultPermission : nil))

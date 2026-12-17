@@ -558,11 +558,11 @@ struct MarkGlow: View {
 enum Greeting {
     static func now(_ d: Date = .now) -> String {
         switch Calendar.current.component(.hour, from: d) {
-        case 5..<11: return "早上好"
-        case 11..<14: return "中午好"
-        case 14..<18: return "下午好"
-        case 18..<23: return "晚上好"
-        default: return "夜深了"
+        case 5..<11: return String(localized: "早上好")
+        case 11..<14: return String(localized: "中午好")
+        case 14..<18: return String(localized: "下午好")
+        case 18..<23: return String(localized: "晚上好")
+        default: return String(localized: "夜深了")
         }
     }
 }

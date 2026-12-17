@@ -96,7 +96,7 @@ private struct Conversation: View {
                         Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 40)
                     }
                     if let e = transcript.loadError {
-                        Banner(tone: .failed, text: "读取对话失败：\(e)") {
+                        Banner(tone: .failed, text: String(localized: "读取对话失败：\(e)")) {
                             Button("重试") { Task { await model.load(transcript) } }.buttonStyle(.pc(.secondary))
                         }
                     }
@@ -108,7 +108,7 @@ private struct Conversation: View {
                     }
                     ForEach(items) { item in
                         ConversationItemView(item: item, agent: agent, phase: item.id == lastHeader ? phase : .done,
-                                             waitText: !approvals.isEmpty ? "等你确认" : !questions.isEmpty ? "等你回答" : "等你按键", actions: {
+                                             waitText: !approvals.isEmpty ? String(localized: "等你确认") : !questions.isEmpty ? String(localized: "等你回答") : String(localized: "等你按键"), actions: {
                             if case .row(let r) = item { return ends.contains(r.id) }
                             return false
                         }())
@@ -124,7 +124,7 @@ private struct Conversation: View {
                         // Enter to continue", a dialog to leave): the keys it
                         // most often wants are here, the screen a tap away.
                         let canKey = model.online && !model.readOnly
-                        Banner(tone: .waiting, text: canKey ? "程序在终端里等你按键" : "需要在电脑终端里操作", detail: detail) {
+                        Banner(tone: .waiting, text: canKey ? String(localized: "程序在终端里等你按键") : String(localized: "需要在电脑终端里操作"), detail: detail) {
                             HStack(spacing: 8) {
                                 if canKey {
                                     Button("回车") {
@@ -143,8 +143,8 @@ private struct Conversation: View {
                     if isTerminal, !termAlive {
                         let code = taskMeta?.terminal?.exitCode ?? 0
                         let canResume = model.online && !model.readOnly
-                        let how = canResume ? "点「继续」重开。" : "可在电脑上点「继续」重开。"
-                        let msg = code > 0 ? "程序已退出（退出码 \(code)），\(how)" : "程序已退出，\(how)"
+                        let how = canResume ? String(localized: "点「继续」重开。") : String(localized: "可在电脑上点「继续」重开。")
+                        let msg = code > 0 ? String(localized: "程序已退出（退出码 \(code)），\(how)") : String(localized: "程序已退出，\(how)")
                         Banner(tone: .quiet, text: msg) {
                             HStack(spacing: 8) {
                                 if canResume {
@@ -251,12 +251,12 @@ private struct LiveLine: View {
 
     private func line(_ busy: TranscriptRow?) -> String {
         guard let b = busy else {
-            return rows.last?.kind == .reasoning ? "\(agent) 在想…" : "\(agent) 在处理…"
+            return rows.last?.kind == .reasoning ? String(localized: "\(agent) 在想…") : String(localized: "\(agent) 在处理…")
         }
         if !b.agent.isEmpty { return String(localized: "子代理 \(b.agent) 在做事…") }
         let v = ToolVerb.of(b.toolName)
         let what = ToolArgs.summary(b.args, tool: b.toolName)
-        return what.isEmpty ? "正在\(v.verb)…" : "正在\(v.verb)：\(what)"
+        return what.isEmpty ? String(localized: "正在\(v.verb)…") : String(localized: "正在\(v.verb)：\(what)")
     }
 }
 
@@ -283,6 +283,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if supportsMail { MailProblem() }
             if supportsMail, canWrite, let address = destination {
                 ChatInputs(text: $draft, files: $attachments, address: address)
                     .id(address).disabled(sending)
@@ -324,6 +325,13 @@ struct Composer: View {
                 model.mail.save(value, at: new)
             }
         }
+        .onChange(of: model.mail.recoveries) {
+            guard supportsMail, let address = destination else { return }
+            let value = model.mail.store.draft(for: address, adding: ChatDraft(draft, files: attachments))
+            draft = value.text
+            attachments = value.files
+            model.mail.save(value, at: address)
+        }
         .onChange(of: ChatDraft(draft, files: attachments)) { _, value in
             if supportsMail, let address = loadedAddress, address == destination,
                value == ChatDraft(draft, files: attachments) {
@@ -363,7 +371,7 @@ struct Composer: View {
         return nil
     }
 
-    private var canWrite: Bool { (model.online || supportsMail) && !model.readOnly && blockReason == nil && destination != nil }
+    private var canWrite: Bool { (model.online || canQueue) && !model.readOnly && blockReason == nil && destination != nil }
 
     private var isNew: Bool { if case .new = mode { return true } else { return false } }
 
@@ -418,7 +426,7 @@ struct Composer: View {
 
     private var placeholder: String {
         if model.readOnly { return String(localized: "这部手机只有只读权限") }
-        if !model.online { return supportsMail ? String(localized: "离线，发送后等待重连") : String(localized: "连上电脑后才能发送") }
+        if !model.online { return canQueue && destination != nil ? String(localized: "离线，发送后等待重连") : String(localized: "连上电脑后才能发送") }
         if let why = blockReason { return why }
         if case .new(let target) = mode {
             let kind = target.wrappedValue.kind
@@ -455,7 +463,7 @@ struct WhereChip: View {
                 Button("新建项目…", systemImage: "folder.badge.plus") { creating = true }
             }
         } label: {
-            ChipLabel(icon: ws == nil ? "house" : "folder", text: ws?.name ?? "默认文件夹")
+            ChipLabel(icon: ws == nil ? "house" : "folder", text: ws?.name ?? String(localized: "默认文件夹"))
         }
         .accessibilityIdentifier("task-workspace")
         .sheet(isPresented: $creating) {
@@ -474,11 +482,11 @@ struct WhoChip: View {
             Picker("由谁来做", selection: $target.kind) {
                 Text("电脑默认").tag("")
                 ForEach(model.providers) { p in
-                    Text(p.readOnly == true ? "\(p.title)（只读）" : p.title).tag(p.kind)
+                    Text(p.readOnly == true ? String(localized: "\(p.title)（只读）") : p.title).tag(p.kind)
                 }
             }
         } label: {
-            ChipLabel(icon: "person.crop.circle", text: target.kind.isEmpty ? "电脑默认" : model.runtimeTitle(target.kind))
+            ChipLabel(icon: "person.crop.circle", text: target.kind.isEmpty ? String(localized: "电脑默认") : model.runtimeTitle(target.kind))
         }
         .accessibilityIdentifier("task-runtime")
     }
@@ -498,7 +506,7 @@ struct ModeChip: View {
         } face: {
             ChipLabel(icon: Permission.icon(cur), text: NSLocalizedString(Permission.label(cur), comment: ""), danger: cur == Permission.full)
         }
-        .accessibilityLabel("权限：\(Permission.label(cur))")
+        .accessibilityLabel("权限：\(NSLocalizedString(Permission.label(cur), comment: ""))")
         .accessibilityIdentifier("task-permission")
     }
 }
@@ -520,7 +528,7 @@ struct ModeButton: View {
             ChipLabel(icon: Permission.icon(cur), text: NSLocalizedString(Permission.label(cur), comment: ""), danger: cur == Permission.full)
         }
         .disabled(!model.canTune)
-        .accessibilityLabel("权限：\(Permission.label(cur))")
+        .accessibilityLabel("权限：\(NSLocalizedString(Permission.label(cur), comment: ""))")
         .accessibilityIdentifier("mode-button")
     }
 }
