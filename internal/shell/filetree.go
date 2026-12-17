@@ -42,6 +42,8 @@ type filesState struct {
 	side, sideOn bool
 	desk         *deskTree // the split the tree is in, nil for the side column
 	closed       bool      // the app is quitting
+	// remote is the column while the window shows another device.
+	remote remoteFiles
 }
 
 type treeState struct {
@@ -130,7 +132,7 @@ func (s *Shell) filesDir(v *wsView) string { return taskDir(v, v.tasks[v.current
 func (s *Shell) filesColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir string, at *deskTree) {
 	f := &s.files
 	if !s.localFiles() {
-		ui.Text(c, "这些文件在另一台设备上，要到那台设备上查看。").FontSize(12.5).TextColor(c.Theme().TextMuted).Padding(12, 12)
+		s.remoteFilesColumn(c, pal, v, tk)
 		return
 	}
 	f.drawn, f.desk = true, at
