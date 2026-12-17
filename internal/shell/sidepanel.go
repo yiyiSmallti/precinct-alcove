@@ -845,11 +845,14 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 }
 
 // sideChanges is the 改动 tab: what the task changed and the way into its
-// whole diff.
+// whole diff. A terminal session's pull request, with its checks and
+// comments, stands under them: the terminal view and a resident host's
+// screen have no 任务概览 to say it.
 func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	paneBody(c, "side-changes", 0, func() {
 		if tk != nil && tk.isTerminal() && tk.term != nil {
 			s.terminalChanges(c, pal, v, tk)
+			s.prCard(c, pal, v, tk)
 			return
 		}
 		if tk == nil {
@@ -857,6 +860,9 @@ func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			return
 		}
 		s.railChanges(c, pal, v, tk)
+		if tk.isTerminal() {
+			s.prCard(c, pal, v, tk)
+		}
 	})
 }
 

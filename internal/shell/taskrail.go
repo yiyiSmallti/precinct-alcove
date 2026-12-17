@@ -253,7 +253,7 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	}
 
 	pr := tk.pr.pr
-	if pr == nil {
+	if pr == nil || tk.isTerminal() { // a terminal session's has a card of its own (sideChanges)
 		return
 	}
 	m, word := prPill(pr)
