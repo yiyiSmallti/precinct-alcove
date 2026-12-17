@@ -11,6 +11,21 @@ final class Demo {
   static final String CODE = "alcove-demo:v1:apple-review";
   final JSONArray spaces = new JSONArray(), models = new JSONArray(), pending = new JSONArray();
   final JSONObject tasks = obj(), history = obj();
+  final JSONArray bots = new JSONArray();
+  final JSONArray automations = new JSONArray();
+  final java.util.Map<String, String> demoFiles = new java.util.LinkedHashMap<>();
+  final java.util.Set<String> stagedFiles = new java.util.LinkedHashSet<>();
+  final java.util.Set<String> unstagedFiles = new java.util.LinkedHashSet<>();
+  int gitAhead = 1;
+  String prState = "OPEN";
+  JSONObject soul =
+      obj(
+          "name",
+          "Index",
+          "raw",
+          "---\nname: Index\n---\n\n我是你的个人开发助手，直接、简洁、先做后说。",
+          "custom",
+          false);
   JSONObject settings =
       obj(
           "defaultRuntime",
@@ -18,7 +33,9 @@ final class Demo {
           "defaultPermission",
           "ask",
           "compaction",
-          obj("threshold", 80));
+          obj("threshold", 80),
+          "bots",
+          obj("allow", "on", "manualReview", false, "memory", "", "labels", new JSONArray()));
 
   final JSONArray questions = new JSONArray();
   private String input = "", screen = "AlcoveGO demo\r\n$ ";
@@ -153,6 +170,91 @@ final class Demo {
                 "questions",
                 new JSONArray()
                     .put(obj("id", "palette", "question", "你想要哪种配色？", "options", choices)))));
+    bots.put(
+        obj(
+            "id",
+            "index",
+            "name",
+            "Index",
+            "signature",
+            "个人主助手",
+            "status",
+            "online",
+            "busy",
+            0));
+    demoFiles.put("README.md", "# Sample App\n\n演示项目说明。\n\n- 安装依赖：`npm install`\n- 启动：`npm run dev`\n");
+    demoFiles.put(
+        "src/login.ts",
+        "const EMAIL = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n\nexport function validateEmail(v: string): boolean {\n  return EMAIL.test(v.trim());\n}\n");
+    demoFiles.put(
+        "package.json",
+        "{\n  \"name\": \"sample-app\",\n  \"version\": \"1.0.0\",\n  \"scripts\": {\n    \"test\": \"vitest run\"\n  }\n}\n");
+    unstagedFiles.add("src/login.ts");
+    unstagedFiles.add("README.md");
+    automations.put(
+        obj(
+            "id",
+            "auto-daily",
+            "bot",
+            "index",
+            "botName",
+            "Index",
+            "name",
+            "每日构建巡检",
+            "prompt",
+            "检查最新提交并汇报失败的测试。",
+            "workspace",
+            "sample",
+            "workspaceName",
+            "示例项目",
+            "cron",
+            "0 9 * * 1-5",
+            "tz",
+            "Asia/Shanghai",
+            "paused",
+            false,
+            "next",
+            Instant.now().plusSeconds(3600 * 6).toString(),
+            "last",
+            Instant.now().minusSeconds(3600 * 18).toString(),
+            "runs",
+            new JSONArray()
+                .put(
+                    obj(
+                        "cardId",
+                        "run-1",
+                        "at",
+                        Instant.now().minusSeconds(3600 * 18).toString(),
+                        "state",
+                        "done",
+                        "ok",
+                        true,
+                        "remark",
+                        "全部 12 项测试通过"))));
+    automations.put(
+        obj(
+            "id",
+            "auto-deps",
+            "bot",
+            "index",
+            "botName",
+            "Index",
+            "name",
+            "每周依赖安全检查",
+            "prompt",
+            "扫描过期的依赖包并生成升级建议。",
+            "workspace",
+            "site",
+            "workspaceName",
+            "个人网站",
+            "cron",
+            "0 10 * * 1",
+            "tz",
+            "Asia/Shanghai",
+            "paused",
+            true,
+            "runs",
+            new JSONArray()));
   }
 
   JSONArray running() {
@@ -229,6 +331,10 @@ final class Demo {
             settings,
             "models",
             models,
+            "bots",
+            bots,
+            "soul",
+            soul,
             "credentials",
             new JSONArray().put(obj("id", "demo", "label", "演示模型")),
             "availableRuntimes",
@@ -355,6 +461,255 @@ final class Demo {
       case "review.list":
       case "review.send":
         break;
+      case "soul.save":
+        soul.put("raw", p.optString("text"));
+        soul.put("custom", true);
+        break;
+      case "bot.history":
+        return obj(
+            "botId",
+            p.optString("botId"),
+            "messages",
+            new JSONArray()
+                .put(obj("id", "m1", "from", "bot", "text", "你好！这是演示模式下的助手对话。")));
+      case "bot.send":
+        break;
+      case "files.list":
+        {
+          String dir = p.optString("path").replaceAll("^/+|/+$", "");
+          JSONArray entries = new JSONArray();
+          java.util.Set<String> seenDirs = new java.util.LinkedHashSet<>();
+          for (java.util.Map.Entry<String, String> e : demoFiles.entrySet()) {
+            String k = e.getKey();
+            if (!dir.isEmpty()) {
+              if (!k.startsWith(dir + "/")) continue;
+              k = k.substring(dir.length() + 1);
+            }
+            int slash = k.indexOf('/');
+            if (slash > 0) {
+              String sub = k.substring(0, slash);
+              if (seenDirs.add(sub)) {
+                String full = dir.isEmpty() ? sub : dir + "/" + sub;
+                entries.put(obj("name", sub, "path", full, "isDir", true, "size", 0));
+              }
+            } else {
+              entries.put(
+                  obj(
+                      "name",
+                      k,
+                      "path",
+                      e.getKey(),
+                      "isDir",
+                      false,
+                      "size",
+                      e.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8).length));
+            }
+          }
+          return obj("path", dir, "entries", entries);
+        }
+      case "files.read":
+        {
+          String path = p.optString("path");
+          String content = demoFiles.get(path);
+          if (content == null) throw new java.io.IOException("文件不存在：" + path);
+          return obj("path", path, "content", content, "binary", false, "size", content.length());
+        }
+      case "files.write":
+        demoFiles.put(p.optString("path"), p.optString("content"));
+        unstagedFiles.add(p.optString("path"));
+        return obj("ok", true);
+      case "files.search":
+        {
+          String q = p.optString("query").toLowerCase(java.util.Locale.ROOT);
+          JSONArray matches = new JSONArray();
+          for (java.util.Map.Entry<String, String> e : demoFiles.entrySet()) {
+            String[] lines = e.getValue().split("\n");
+            for (int i = 0; i < lines.length; i++) {
+              if (lines[i].toLowerCase(java.util.Locale.ROOT).contains(q)
+                  || e.getKey().toLowerCase(java.util.Locale.ROOT).contains(q)) {
+                matches.put(obj("path", e.getKey(), "line", i + 1, "text", lines[i].trim()));
+                break;
+              }
+            }
+          }
+          return obj("matches", matches);
+        }
+      case "git.status":
+        {
+          JSONArray staged = new JSONArray(), unstaged = new JSONArray();
+          for (String f : stagedFiles) staged.put(obj("path", f, "status", "M"));
+          for (String f : unstagedFiles) unstaged.put(obj("path", f, "status", "M"));
+          return obj(
+              "branch",
+              "feat/email-validation",
+              "upstream",
+              "origin/feat/email-validation",
+              "ahead",
+              gitAhead,
+              "behind",
+              0,
+              "staged",
+              staged,
+              "unstaged",
+              unstaged,
+              "untracked",
+              new JSONArray());
+        }
+      case "git.stage":
+        {
+          JSONArray paths = p.optJSONArray("paths");
+          if (p.optBoolean("all") || paths == null) {
+            stagedFiles.addAll(unstagedFiles);
+            unstagedFiles.clear();
+          } else {
+            for (int i = 0; i < paths.length(); i++) {
+              String path = paths.optString(i);
+              if (unstagedFiles.remove(path)) stagedFiles.add(path);
+            }
+          }
+          return obj("ok", true);
+        }
+      case "git.unstage":
+        {
+          JSONArray paths = p.optJSONArray("paths");
+          if (p.optBoolean("all") || paths == null) {
+            unstagedFiles.addAll(stagedFiles);
+            stagedFiles.clear();
+          } else {
+            for (int i = 0; i < paths.length(); i++) {
+              String path = paths.optString(i);
+              if (stagedFiles.remove(path)) unstagedFiles.add(path);
+            }
+          }
+          return obj("ok", true);
+        }
+      case "git.commit":
+        if (stagedFiles.isEmpty()) throw new java.io.IOException("没有已暂存的改动");
+        stagedFiles.clear();
+        gitAhead++;
+        return obj("ok", true, "sha", "demo9a8b7c");
+      case "git.push":
+        gitAhead = 0;
+        return obj("ok", true);
+      case "pr.get":
+        return obj(
+            "found",
+            true,
+            "number",
+            42,
+            "title",
+            "修复登录页邮箱正则校验",
+            "body",
+            "修复了形如 `a@b` 的无效邮箱通过校验的问题，并补充了单元测试。",
+            "state",
+            prState,
+            "draft",
+            false,
+            "author",
+            "demo",
+            "head",
+            "feat/email-validation",
+            "base",
+            "main",
+            "additions",
+            14,
+            "deletions",
+            3,
+            "changedFiles",
+            2,
+            "url",
+            "https://github.com/yiyiSmallti/precinct-alcove",
+            "checks",
+            new JSONArray()
+                .put(obj("name", "Unit Tests", "status", "completed", "conclusion", "success"))
+                .put(obj("name", "Lint", "status", "completed", "conclusion", "success")),
+            "reviews",
+            new JSONArray()
+                .put(obj("author", "reviewer", "state", "APPROVED", "body", "LGTM")));
+      case "pr.merge":
+        prState = "MERGED";
+        return obj("ok", true, "merged", true);
+      case "automations.list":
+        return obj("automations", automations);
+      case "automations.set":
+        {
+          String aid = p.optString("id");
+          boolean paused = p.has("paused") ? p.optBoolean("paused") : !p.optBoolean("enabled", true);
+          for (int i = 0; i < automations.length(); i++) {
+            JSONObject item = automations.getJSONObject(i);
+            if (aid.equals(item.optString("id"))) item.put("paused", paused);
+          }
+          return obj("ok", true);
+        }
+      case "usage.get":
+        return obj(
+            "updatedAt",
+            Instant.now().toString(),
+            "providers",
+            new JSONArray()
+                .put(
+                    obj(
+                        "provider",
+                        "claude",
+                        "name",
+                        "Claude",
+                        "account",
+                        "demo@example.com",
+                        "windows",
+                        new JSONArray()
+                            .put(
+                                obj(
+                                    "label",
+                                    "5h",
+                                    "usedPercent",
+                                    32,
+                                    "resetAt",
+                                    Instant.now().plusSeconds(7200).toString()))
+                            .put(
+                                obj(
+                                    "label",
+                                    "7d",
+                                    "usedPercent",
+                                    18,
+                                    "resetAt",
+                                    Instant.now().plusSeconds(86400 * 4).toString())))),
+            "today",
+            obj("inputTokens", 48200, "outputTokens", 12450, "cost", 0.24),
+            "week",
+            obj("inputTokens", 312000, "outputTokens", 84100, "cost", 1.62),
+            "byModel",
+            new JSONArray()
+                .put(obj("model", "deepseek-chat", "inputTokens", 312000, "outputTokens", 84100, "cost", 1.62)));
+      case "attach.put":
+        return obj(
+            "path",
+            "/Users/demo/.alcove/attachments/" + p.optString("name", "file"),
+            "name",
+            p.optString("name", "file"));
+      case "terminal.open":
+        {
+          String tsid = "term-" + UUID.randomUUID().toString().substring(0, 6);
+          String prog = p.optString("program", "shell");
+          String targetWid = wid.isEmpty() ? "sample" : wid;
+          tasks
+              .getJSONArray(targetWid)
+              .put(
+                  obj(
+                      "id",
+                      tsid,
+                      "title",
+                      "终端 (" + prog + ")",
+                      "runtime",
+                      "terminal",
+                      "terminal",
+                      obj("program", prog),
+                      "updatedAt",
+                      Instant.now().toString()));
+          history.put(
+              tsid,
+              new JSONArray().put(obj("kind", "assistant", "text", "演示终端已打开。")));
+          return obj("workspaceId", targetWid, "sessionId", tsid);
+        }
       default:
         throw new java.io.IOException("请连接真实电脑使用此功能");
     }

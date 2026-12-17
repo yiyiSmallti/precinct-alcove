@@ -23,6 +23,40 @@ import org.json.*;
 // while the user is idle, so the desktop never waits for us to poll.
 final class Remote implements Closeable {
   static final String PREFIX = "alcove-pair:v1:", PROTOCOL = "alcove-e2ee/1";
+  static final int CODE_METHOD_NOT_FOUND = -32601;
+
+  static final class RpcException extends IOException {
+    final int code;
+
+    RpcException(int code, String message) {
+      super(message == null || message.isEmpty() ? "请求失败" : message);
+      this.code = code;
+    }
+
+    boolean isMethodNotFound() {
+      if (code == CODE_METHOD_NOT_FOUND) return true;
+      String m = getMessage();
+      if (m == null) return false;
+      String lower = m.toLowerCase(Locale.ROOT);
+      return lower.contains("method not found") || lower.contains("unknown method");
+    }
+  }
+
+  interface Logger {
+    void log(String hostId, String hostName, String level, String code, String msg, String detail);
+  }
+
+  static volatile Logger logger;
+
+  private static void emitLog(
+      JSONObject target, String level, String code, String msg, String detail) {
+    Logger l = logger;
+    if (l == null) return;
+    String id = target == null ? "" : target.optString("id");
+    String name = target == null ? "" : target.optString("name");
+    l.log(id, name, level, code, msg, detail);
+  }
+
   private static final SecureRandom RANDOM = new SecureRandom();
   private final Socket socket;
   private final DataInputStream in;
@@ -161,37 +195,77 @@ final class Remote implements Closeable {
   }
 
   static Remote connect(JSONObject code, JSONObject local, String name) throws Exception {
+    return connect(code, local, name, 1500, 8000);
+  }
+
+  static Remote connect(
+      JSONObject code, JSONObject local, String name, int dialTimeoutMs, int handshakeTimeoutMs)
+      throws Exception {
     JSONArray addrs = code.optJSONArray("addrs");
     if (addrs == null) addrs = new JSONArray();
+    emitLog(
+        code,
+        ConnectionLog.INFO,
+        "connect_start",
+        "Connecting to host",
+        "addrs=" + addrs.length());
     for (int i = 0; i < Math.min(24, addrs.length()); i++) {
       if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
       Socket socket = new Socket();
+      String addr = addrs.getString(i);
+      long t0 = System.currentTimeMillis();
       try {
-        String addr = addrs.getString(i);
         int colon = addr.lastIndexOf(':');
         if (colon < 1) throw new IllegalArgumentException();
         String host = addr.substring(0, colon);
         if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
         socket.connect(
-            new InetSocketAddress(host, Integer.parseInt(addr.substring(colon + 1))), 1500);
+            new InetSocketAddress(host, Integer.parseInt(addr.substring(colon + 1))),
+            dialTimeoutMs);
       } catch (IOException | IllegalArgumentException e) {
+        emitLog(
+            code,
+            ConnectionLog.INFO,
+            "direct_fail",
+            "Direct dial failed: " + addr,
+            e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         socket.close();
         continue;
       }
       try {
-        socket.setSoTimeout(8000);
+        socket.setSoTimeout(handshakeTimeoutMs);
         socket.setTcpNoDelay(true);
-        Remote r = new Remote(socket, code, local, name, addrs.getString(i), "direct");
+        Remote r = new Remote(socket, code, local, name, addr, "direct");
         socket.setSoTimeout(0);
+        emitLog(
+            r.desktop,
+            ConnectionLog.OK,
+            "handshake_ok",
+            "Connected (direct)",
+            addr + " · " + (System.currentTimeMillis() - t0) + "ms");
         return r;
       } catch (Exception e) {
+        emitLog(
+            code,
+            ConnectionLog.ERROR,
+            "handshake_fail",
+            "Handshake failed: " + addr,
+            e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         socket.close();
         throw e;
       }
     }
     String signal = code.optString("sig"), relay = code.optString("relay");
-    if (signal.isEmpty() && relay.isEmpty())
+    if (signal.isEmpty() && relay.isEmpty()) {
+      emitLog(code, ConnectionLog.ERROR, "connect_fail", "No direct route or relay configured", "");
       throw new IOException("无法直连电脑，请确认电脑在线，或在电脑上开启跨网连接后重新配对");
+    }
+    emitLog(
+        code,
+        ConnectionLog.INFO,
+        "mesh_try",
+        "Trying P2P/relay transport",
+        (!signal.isEmpty() ? "signal " : "") + (!relay.isEmpty() ? "relay" : ""));
     JSONObject result =
         Mesh.call(
             obj(
@@ -218,10 +292,19 @@ final class Remote implements Closeable {
             }
           }
         },
-        15000);
+        Math.max(handshakeTimeoutMs, 15000));
     try {
-      return new Remote(socket, code, local, name, null, socket.transport);
+      Remote r = new Remote(socket, code, local, name, null, socket.transport);
+      emitLog(
+          r.desktop, ConnectionLog.OK, "handshake_ok", "Connected (" + socket.transport + ")", "");
+      return r;
     } catch (Exception e) {
+      emitLog(
+          code,
+          ConnectionLog.ERROR,
+          "mesh_fail",
+          "Mesh handshake failed",
+          e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
       socket.close();
       throw e;
     } finally {
@@ -422,7 +505,14 @@ final class Remote implements Closeable {
       throw e;
     }
     JSONObject err = reply.optJSONObject("error");
-    if (err != null) throw new IOException(err.optString("message", "请求失败"));
+    if (err != null) {
+      int code = err.optInt("code", 0);
+      String msg = err.optString("message", "请求失败");
+      if (code != CODE_METHOD_NOT_FOUND) {
+        emitLog(desktop, ConnectionLog.WARN, "rpc_error", method + " failed", code + " " + msg);
+      }
+      throw new RpcException(code, msg);
+    }
     return reply.optJSONObject("result") != null ? reply.optJSONObject("result") : new JSONObject();
   }
 

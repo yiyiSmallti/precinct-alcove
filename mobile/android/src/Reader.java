@@ -68,7 +68,7 @@ final class Reader {
   void copy(String text) {
     a.getSystemService(android.content.ClipboardManager.class)
         .setPrimaryClip(ClipData.newPlainText("AlcoveGO", text));
-    a.toast("已复制");
+    a.toast(a.tr("已复制", "Copied"));
   }
 
   private final List<WebView> embedded = new ArrayList<>();
@@ -351,12 +351,20 @@ final class Reader {
   }
 
   void terminalPage(WebView w) throws Exception {
+    terminalPage(w, TerminalPrefs.DEFAULT_FONT_PX);
+  }
+
+  void terminalPage(WebView w, int fontPx) throws Exception {
+    int size = TerminalPrefs.clampFontPx(fontPx);
     w.loadDataWithBaseURL(
         BASE,
         "<meta name='viewport' content='width=device-width'><link rel='stylesheet'"
             + " href='xterm.css'><body style='background:#000;margin:0'><div"
             + " id='term'></div><script src='xterm.js'></script><script>const t=new"
-            + " Terminal({fontSize:12,scrollback:500,disableStdin:true});t.open(document.getElementById('term'));function"
+            + " Terminal({fontSize:"
+            + size
+            + ",scrollback:500,disableStdin:true});t.open(document.getElementById('term'));function"
+            + " setFontSize(px){t.options.fontSize=px;}function"
             + " frame(c,r,data){if(t.cols!==c||t.rows!==r)t.resize(c,r);if(data)t.write(Uint8Array.from(atob(data),x=>x.charCodeAt(0)))}</script>",
         "text/html",
         "utf-8",
@@ -378,8 +386,8 @@ final class Reader {
                 : android.R.style.Theme_Material_Light_NoActionBar);
     LinearLayout root = a.column(), bar = a.row();
     a.fill(root, bar);
-    a.grow(bar, a.button("返回", a.BG, a.BLUE, d::dismiss));
-    a.grow(bar, a.button("复制源码", a.BG, a.BLUE, () -> copy(content)));
+    a.grow(bar, a.button(a.tr("返回"), a.BG, a.BLUE, d::dismiss));
+    a.grow(bar, a.button(a.tr("复制源码"), a.BG, a.BLUE, () -> copy(content)));
     WebView w = content(d, kind, content);
     a.fitInsets(root);
     a.grow(root, w);

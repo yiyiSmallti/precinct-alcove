@@ -35,9 +35,12 @@ final class Controls {
   Dialog sheet(String title, LinearLayout v) {
     Dialog d = new Dialog(a);
     d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-    boolean full = title.equals("我") || title.equals("设置");
+    boolean isMe = title.equals("我") || title.equals("Me");
+    boolean isSettings = title.equals("设置") || title.equals("Settings");
+    boolean isSessionInfo = title.equals("会话信息") || title.equals("Session info");
+    boolean full = isMe || isSettings;
     LinearLayout root = a.column();
-    root.setBackground(a.shape(title.equals("设置") ? a.BG : a.WHITE, 30));
+    root.setBackground(a.shape(isSettings ? a.BG : a.WHITE, 30));
     root.setPadding(0, a.dp(7), 0, a.dp(15));
     root.setGravity(Gravity.CENTER_HORIZONTAL);
     if (!full) {
@@ -47,13 +50,12 @@ final class Controls {
     }
     LinearLayout bar = a.row();
     a.pad(bar, 15, 7);
-    boolean settings = title.equals("设置");
-    View start = settings ? a.pc.circle(R.drawable.ic_back, "返回", d::dismiss) : new Space(a);
-    bar.addView(start, a.dp(settings ? 44 : 64), a.dp(44));
+    View start = isSettings ? a.pc.circle(R.drawable.ic_back, a.tr("返回"), d::dismiss) : new Space(a);
+    bar.addView(start, a.dp(isSettings ? 44 : 64), a.dp(44));
     a.grow(bar, a.pc.center(title, 17, a.INK, true));
-    if (settings) bar.addView(new Space(a), a.dp(44), 1);
+    if (isSettings) bar.addView(new Space(a), a.dp(44), 1);
     else {
-      TextView done = a.button("完成", a.WHITE, a.BLUE, d::dismiss);
+      TextView done = a.button(a.tr("完成"), a.WHITE, a.BLUE, d::dismiss);
       a.pc.pill(done, d::dismiss);
       bar.addView(done, a.dp(64), a.dp(44));
     }
@@ -70,7 +72,7 @@ final class Controls {
     window.setGravity(Gravity.BOTTOM);
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     int height = a.getResources().getDisplayMetrics().heightPixels;
-    int max = height * (full ? 91 : title.equals("会话信息") ? 57 : 84) / 100;
+    int max = height * (full ? 91 : isSessionInfo ? 64 : 84) / 100;
     int width = Math.min(a.dp(700), a.getResources().getDisplayMetrics().widthPixels);
     if (!full) {
       root.measure(
@@ -87,14 +89,14 @@ final class Controls {
 
   void select(String title, List<String> options, Consumer<Integer> action) {
     if (options.isEmpty()) {
-      a.toast("暂无可用选项");
+      a.toast(a.tr("暂无可用选项"));
       return;
     }
     show(
         new AlertDialog.Builder(a)
             .setTitle(title)
             .setItems(options.toArray(new String[0]), (d, i) -> action.accept(i))
-            .setNegativeButton("取消", null));
+            .setNegativeButton(a.tr("取消"), null));
   }
 
   void ask(String title, String hint, String prefill, Consumer<String> save) {
@@ -106,8 +108,8 @@ final class Controls {
             new AlertDialog.Builder(a)
                 .setTitle(title)
                 .setView(value)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确定", null));
+                .setNegativeButton(a.tr("取消"), null)
+                .setPositiveButton(a.tr("确定"), null));
     d.getButton(-1)
         .setOnClickListener(
             v -> {
@@ -126,8 +128,8 @@ final class Controls {
         new AlertDialog.Builder(a)
             .setTitle(title)
             .setMessage(detail)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确认", (d, w) -> act.run()));
+            .setNegativeButton(a.tr("取消"), null)
+            .setPositiveButton(a.tr("确认"), (d, w) -> act.run()));
   }
 
   void option(LinearLayout box, String label, Runnable action) {
@@ -204,11 +206,11 @@ final class Controls {
   String transport() {
     switch (a.remote.transport) {
       case "direct":
-        return "直连";
+        return a.tr("直连");
       case "punched":
-        return "跨网直连";
+        return a.tr("跨网直连");
       default:
-        return "中继";
+        return a.tr("中继");
     }
   }
 
@@ -283,26 +285,42 @@ final class Controls {
     a.gap(hero, 6);
     hero.addView(pc.center("●  " + connection(), 14, a.MUTED, false));
     a.fill(v, hero);
-    pc.section(v, "电脑");
+    pc.section(v, a.tr("电脑"));
     pc.listRow(
         v,
         pc.icon(R.drawable.ic_desktop, 28, a.MUTED),
         a.desktop.optString("name"),
-        "正在使用",
+        a.tr("正在使用"),
         "✓  〉",
         "",
         false,
         () -> {
-          if (a.demo()) a.toast("演示电脑仅使用本机数据");
-          else confirm("安全码", a.remote.safety + "\n" + transport() + " · 端到端加密", () -> {});
+          if (a.demo()) a.toast(a.tr("演示电脑仅使用本机数据", "Demo computer runs locally"));
+          else
+            confirm(
+                a.tr("安全码"),
+                a.remote.safety + "\n" + transport() + " · " + a.tr("端到端加密", "E2EE"),
+                () -> {});
         });
     pc.rule(v, 40);
     if (!a.demo()) computers(v);
+    if (a.computers.length() > 0) {
+      pc.listRow(
+          v,
+          pc.icon(R.drawable.ic_desktop, 28, a.BLUE),
+          a.tr("所有电脑汇总", "All Computers"),
+          a.tr("查看所有已配对电脑的在线状态与待办汇总", "Overview & status across paired computers"),
+          "〉",
+          "",
+          false,
+          a.diagnostics::openAllComputers);
+      pc.rule(v, 40);
+    }
     pc.listRow(
         v,
         pc.icon(R.drawable.ic_plus, 28, a.BLUE),
-        "添加电脑",
-        "在电脑的设置 › 设备里生成配对码",
+        a.tr("添加电脑"),
+        a.tr("在电脑的设置 › 设备里生成配对码"),
         "〉",
         "",
         false,
@@ -310,36 +328,52 @@ final class Controls {
           close();
           a.addComputer();
         });
-    runtimeRows(v, "正在运行");
-    pc.section(v, "更多");
+    runtimeRows(v, a.tr("正在运行"));
+    pc.section(v, a.tr("更多"));
+    if (a.capabilities.supports(Capabilities.AUTOMATIONS_LIST)) {
+      option(v, a.tr("自动化", "Automations"), a.opsSheet::openAutomations);
+    }
+    if (a.capabilities.supports(Capabilities.USAGE_GET)) {
+      option(v, a.tr("用量", "Usage"), a.opsSheet::openUsage);
+    }
+    option(v, a.tr("Bot 设置", "Bot Settings"), () -> a.opsSheet.openBotSettings(null));
+    if (a.outbox.count(null) > 0) {
+      option(
+          v,
+          a.tr("待发送队列 · " + a.outbox.count(null), "Queued messages · " + a.outbox.count(null)),
+          a.diagnostics::openOutboxSheet);
+    }
+    option(v, a.tr("连接日志", "Connection Logs"), a.diagnostics::openConnectionLogs);
     pc.listRow(
         v,
         pc.icon(R.drawable.ic_options, 28, a.MUTED),
-        "设置",
-        "模型、自动压缩、项目、手机名字和加密",
+        a.tr("设置"),
+        a.tr("模型、自动压缩、项目、手机名字和加密"),
         "〉",
         "",
         false,
         () -> settings(true));
-    if (a.demo()) option(v, "退出演示", () -> a.disconnect(""));
+    if (a.demo()) option(v, a.tr("退出演示"), () -> a.disconnect(""));
     else {
       option(
           v,
-          "远程桌面",
+          a.tr("远程桌面"),
           () -> {
             close();
             a.mirror.screen();
           });
-      option(v, "断开连接", () -> a.disconnect(""));
-      option(v, "忘记这台电脑", a::forget);
+      option(v, a.tr("断开连接"), () -> a.disconnect(""));
+      option(v, a.tr("忘记这台电脑"), a::forget);
     }
-    sheet("我", v);
+    sheet(a.tr("我"), v);
   }
 
   String connection() {
     return a.desktop.optString("name")
         + " · "
-        + (a.demo() ? "演示模式（本机模拟，没有连接真实电脑）" : transport() + " · 端到端加密");
+        + (a.demo()
+            ? a.tr("演示模式（本机模拟，没有连接真实电脑）", "Demo mode (local simulation)")
+            : transport() + " · " + a.tr("端到端加密", "E2EE"));
   }
 
   void device(LinearLayout v) {
@@ -510,30 +544,55 @@ final class Controls {
   }
 
   void projectMenu(String wid) {
-    List<String> opts = new ArrayList<>(Arrays.asList("项目概览", "在这里新会话", "改名", "移除项目"));
-    if (!a.full() || wid.equals(a.state.optString("scratchId")))
-      opts = opts.subList(0, a.full() ? 2 : 1);
-    select(
-        a.name(wid),
-        opts,
-        i -> {
-          if (i == 0) a.workspace.overview(wid);
-          if (i == 1) {
+    List<String> opts = new ArrayList<>();
+    List<Runnable> acts = new ArrayList<>();
+    opts.add(a.tr("项目概览"));
+    acts.add(() -> a.workspace.overview(wid));
+    if (a.full()) {
+      opts.add(a.tr("在这里新会话"));
+      acts.add(
+          () -> {
             a.workspace.runtime = a.workspace.permission = null;
-            a.chat(wid, "", "新建会话");
-          }
-          if (i == 2)
-            ask(
-                "项目改名",
-                "输入名称",
-                a.name(wid),
-                s -> a.write("workspace.rename", obj("id", wid, "name", s), r -> a.toast("已改名")));
-          if (i == 3)
-            confirm(
-                "移除「" + a.name(wid) + "」？",
-                "将停止相关运行时并删除项目的会话记录。文件夹和文件保留。",
-                () -> a.write("workspace.remove", obj("id", wid), r -> a.switchTab(1)));
-        });
+            a.chat(wid, "", a.tr("新建会话"));
+          });
+    }
+    if (a.capabilities.supports(Capabilities.FILES_LIST)) {
+      opts.add(a.tr("浏览文件", "Browse files"));
+      acts.add(() -> a.filesSheet.open(wid, ""));
+    }
+    if (a.capabilities.supports(Capabilities.GIT_STATUS)) {
+      opts.add(a.tr("Git 提交与推送", "Git Source Control"));
+      acts.add(() -> a.gitSheet.openGit(wid));
+    }
+    if (a.capabilities.supports(Capabilities.PR_GET)) {
+      opts.add(a.tr("查看 PR", "Pull Request"));
+      acts.add(() -> a.gitSheet.openPr(wid));
+    }
+    if (a.full() && a.capabilities.supports(Capabilities.TERMINAL_OPEN)) {
+      opts.add(a.tr("新开终端", "New Terminal"));
+      acts.add(() -> a.mirror.openNewTerminal(wid));
+    }
+    if (a.full() && !wid.equals(a.state.optString("scratchId"))) {
+      opts.add(a.tr("改名"));
+      acts.add(
+          () ->
+              ask(
+                  a.tr("项目改名"),
+                  a.tr("输入名称"),
+                  a.name(wid),
+                  s ->
+                      a.write(
+                          "workspace.rename", obj("id", wid, "name", s), r -> a.toast(a.tr("已改名")))));
+      opts.add(a.tr("移除项目"));
+      acts.add(
+          () ->
+              confirm(
+                  a.tr("移除「" + a.name(wid) + "」？", "Remove " + a.name(wid) + "?"),
+                  a.tr("将停止相关运行时并删除项目的会话记录。文件夹和文件保留。",
+                      "Stops active runtimes and removes session history. Files remain on disk."),
+                  () -> a.write("workspace.remove", obj("id", wid), r -> a.switchTab(1))));
+    }
+    select(a.name(wid), opts, i -> acts.get(i).run());
   }
 
   // The desktop sends the working directory as part of the runtime key.
@@ -724,7 +783,39 @@ final class Controls {
                   i -> patch("compaction.threshold", 50 + i * 10)));
     }
     if (phoneSettings) {
-      a.pc.section(page, "项目");
+      a.pc.section(page, a.tr("应用偏好", "App Preferences"));
+      LinearLayout appPrefs = a.card(page);
+      row(
+          appPrefs,
+          a.tr("界面语言", "Language"),
+          "",
+          Strings.languageLabel(a.en, a.languagePref()),
+          () ->
+              select(
+                  a.tr("界面语言", "Language"),
+                  Arrays.asList(a.tr("跟随系统", "Follow system"), "简体中文", "English"),
+                  idx ->
+                      a.setLanguagePref(
+                          idx == 1 ? Strings.LANG_ZH : idx == 2 ? Strings.LANG_EN : Strings.LANG_SYSTEM)));
+      row(
+          appPrefs,
+          a.tr("终端设置", "Terminal Settings"),
+          a.tr("字号与自定义按键", "Font size & custom keys"),
+          a.diagnostics.terminalFontPx() + " pt",
+          () -> a.diagnostics.openTerminalPrefs(null));
+      option(appPrefs, a.tr("Bot 设置", "Bot Settings"), () -> a.opsSheet.openBotSettings(null));
+      if (a.capabilities.supports(Capabilities.USAGE_GET)) {
+        option(appPrefs, a.tr("用量", "Usage"), a.opsSheet::openUsage);
+      }
+      option(appPrefs, a.tr("连接日志", "Connection Logs"), a.diagnostics::openConnectionLogs);
+      row(
+          appPrefs,
+          a.tr("检查更新", "Check for Updates"),
+          "",
+          "v" + a.diagnostics.appVersion(),
+          () -> a.diagnostics.checkUpdates(true));
+
+      a.pc.section(page, a.tr("项目"));
       LinearLayout projects = a.card(page);
       for (JSONObject ws : rows(a.state, "workspaces")) {
         String id = ws.optString("id");
@@ -739,18 +830,18 @@ final class Controls {
       if (a.full())
         option(
             projects,
-            "新建项目",
+            a.tr("新建项目"),
             () -> {
               close();
               dirs(null);
             });
-      runtimeRows(page, "正在运行");
+      runtimeRows(page, a.tr("正在运行"));
       if (!a.demo()) {
-        a.pc.section(page, "设备与账号");
+        a.pc.section(page, a.tr("设备与账号"));
         device(a.card(page));
       }
     }
-    sheet(phoneSettings ? "设置" : "运行方式", page);
+    sheet(phoneSettings ? a.tr("设置") : a.tr("运行方式"), page);
   }
 
   void agents(Consumer<String> cb) {
@@ -881,25 +972,40 @@ final class Controls {
               close();
               a.mirror.terminal();
             });
-      option(v, "查看改动并评论", () -> diff(obj("workspaceId", wid, "taskId", sid)));
+      option(v, a.tr("查看改动并评论"), () -> diff(obj("workspaceId", wid, "taskId", sid)));
       String key = pc.agent(wid, sid);
       List<JSONObject> chats = a.workspace.list(null);
       chats.removeIf(t -> !key.equals(t.optString("agent")) || sid.equals(t.optString("id")));
       if (!chats.isEmpty())
-        option(v, pc.agentName(key) + " 的其他会话", () -> a.workspace.choose("其他会话", chats));
+        option(
+            v,
+            pc.agentName(key) + a.tr(" 的其他会话", " other chats"),
+            () -> a.workspace.choose(a.tr("其他会话", "Other sessions"), chats));
+    }
+    if (a.capabilities.supports(Capabilities.FILES_LIST)) {
+      option(v, a.tr("浏览文件", "Browse files"), () -> a.filesSheet.open(wid, ""));
+    }
+    if (a.capabilities.supports(Capabilities.GIT_STATUS)) {
+      option(v, a.tr("Git 提交与推送", "Git Source Control"), () -> a.gitSheet.openGit(wid));
+    }
+    if (a.capabilities.supports(Capabilities.PR_GET)) {
+      option(v, a.tr("查看 PR", "Pull Request"), () -> a.gitSheet.openPr(wid));
+    }
+    if (a.full() && a.capabilities.supports(Capabilities.TERMINAL_OPEN)) {
+      option(v, a.tr("新开终端", "New Terminal"), () -> a.mirror.openNewTerminal(wid));
     }
     if (a.full() && !a.workspace.terminal(sid))
       option(
           v,
-          "可视化回复",
+          a.tr("可视化回复"),
           () -> {
             close();
             a.reader.prompt();
           });
-    if (a.full() && a.running(sid)) option(v, "停止本轮", a::cancelTurn);
+    if (a.full() && a.running(sid)) option(v, a.tr("停止本轮"), a::cancelTurn);
     option(
         v,
-        "打开项目",
+        a.tr("打开项目"),
         () -> {
           close();
           a.switchTab(1);
@@ -908,12 +1014,12 @@ final class Controls {
         });
     option(
         v,
-        "重新读取",
+        a.tr("重新读取"),
         () -> {
           close();
           a.refresh(true);
         });
-    sheet(sid.isEmpty() ? "这次怎么做" : "会话信息", v);
+    sheet(sid.isEmpty() ? a.tr("这次怎么做") : a.tr("会话信息"), v);
   }
 
   void diff(JSONObject target) {

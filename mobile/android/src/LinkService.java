@@ -44,20 +44,35 @@ public final class LinkService extends Service {
         .build();
   }
 
+  static boolean isEnglish(Context c) {
+    String pref = c.getSharedPreferences("options", 0).getString("lang", Strings.LANG_SYSTEM);
+    return Strings.isEnglish(pref, java.util.Locale.getDefault());
+  }
+
   static void alert(Context c, String title, String message, int id) {
     if (!enabled(c)) return;
+    boolean en = isEnglish(c);
     NotificationManager m = c.getSystemService(NotificationManager.class);
     m.createNotificationChannel(
-        new NotificationChannel("alerts", "任务提醒", NotificationManager.IMPORTANCE_DEFAULT));
+        new NotificationChannel(
+            "alerts", Strings.tr(en, "任务提醒", "Task alerts"), NotificationManager.IMPORTANCE_DEFAULT));
     m.notify("tasks", id, notification(c, "alerts", title, message));
   }
 
   public void onCreate() {
     super.onCreate();
+    boolean en = isEnglish(this);
     getSystemService(NotificationManager.class)
         .createNotificationChannel(
-            new NotificationChannel("link", "电脑连接", NotificationManager.IMPORTANCE_LOW));
-    startForeground(1, notification(this, "link", "AlcoveGO 已连接", "正在接收电脑上的任务提醒，点按返回应用"));
+            new NotificationChannel(
+                "link", Strings.tr(en, "电脑连接", "Computer link"), NotificationManager.IMPORTANCE_LOW));
+    startForeground(
+        1,
+        notification(
+            this,
+            "link",
+            Strings.tr(en, "AlcoveGO 已连接", "AlcoveGO connected"),
+            Strings.tr(en, "正在接收电脑上的任务提醒，点按返回应用", "Receiving task alerts from your computer")));
   }
 
   public IBinder onBind(Intent i) {

@@ -75,6 +75,10 @@ final class Mirror {
   }
 
   Dialog window(LinearLayout root, String title) {
+    return window(root, title, null);
+  }
+
+  Dialog window(LinearLayout root, String title, java.util.function.Consumer<LinearLayout> extraTop) {
     Dialog d =
         new Dialog(
             a,
@@ -82,14 +86,55 @@ final class Mirror {
                 ? android.R.style.Theme_Material_NoActionBar
                 : android.R.style.Theme_Material_Light_NoActionBar);
     LinearLayout top = a.row();
+    a.pad(top, 8, 4);
     a.grow(top, a.text(title, 17, a.INK, true));
-    top.addView(a.button("返回", a.BG, a.BLUE, d::dismiss));
+    if (extraTop != null) extraTop.accept(top);
+    top.addView(a.button(a.tr("返回"), a.BG, a.BLUE, d::dismiss));
     a.fill(root, top);
     a.fitInsets(root);
     d.setContentView(root);
     window = d;
     d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     return d;
+  }
+
+  void openNewTerminal(String wid) {
+    if (!a.full() || !a.capabilities.supports(Capabilities.TERMINAL_OPEN)) return;
+    String targetWid = (wid == null || wid.isEmpty()) ? a.workspace.defaultWorkspace() : wid;
+    if (targetWid.isEmpty()) {
+      a.toast(a.tr("请先创建项目", "Create a project first"));
+      return;
+    }
+    List<String> labels = Arrays.asList("Shell", "Claude Code", "Codex");
+    List<String> programs = Arrays.asList("shell", "claude", "codex");
+    a.controls.select(
+        a.tr("新开终端", "New Terminal"),
+        labels,
+        i -> {
+          String prog = programs.get(i);
+          a.writeOptional(
+              Capabilities.TERMINAL_OPEN,
+              obj("workspaceId", targetWid, "program", prog, "cols", 80, "rows", 24),
+              res -> {
+                String newSid = res.optString("sessionId", res.optString("id"));
+                String newWid = res.optString("workspaceId", targetWid);
+                if (newSid.isEmpty()) {
+                  a.toast(a.tr("电脑未返回终端会话", "Host did not return a terminal session"));
+                  return;
+                }
+                a.controls.close();
+                a.project = newWid;
+                a.session = newSid;
+                a.chatTitle = a.tr("终端", "Terminal") + " (" + labels.get(i) + ")";
+                terminal();
+              });
+        });
+  }
+
+  void applyTerminalFont() {
+    if (term != null) {
+      term.evaluateJavascript("setFontSize(" + a.diagnostics.terminalFontPx() + ")", null);
+    }
   }
 
   void terminal() {
@@ -99,7 +144,43 @@ final class Mirror {
     answered = false;
     early.clear();
     LinearLayout root = a.column();
-    Dialog d = window(root, "终端画面");
+    LinearLayout keys = a.row();
+    Runnable[] rebuildKeys = new Runnable[1];
+    Dialog d =
+        window(
+            root,
+            a.tr("终端画面"),
+            top -> {
+              top.addView(
+                  a.button(
+                      "A−",
+                      a.BG,
+                      a.INK,
+                      () -> {
+                        a.diagnostics.setTerminalFontPx(a.diagnostics.terminalFontPx() - 1);
+                        applyTerminalFont();
+                      }));
+              top.addView(
+                  a.button(
+                      "A+",
+                      a.BG,
+                      a.INK,
+                      () -> {
+                        a.diagnostics.setTerminalFontPx(a.diagnostics.terminalFontPx() + 1);
+                        applyTerminalFont();
+                      }));
+              top.addView(
+                  a.button(
+                      a.tr("按键", "Keys"),
+                      a.BG,
+                      a.BLUE,
+                      () ->
+                          a.diagnostics.openTerminalPrefs(
+                              () -> {
+                                applyTerminalFont();
+                                if (rebuildKeys[0] != null) rebuildKeys[0].run();
+                              })));
+            });
     JSONObject start = obj("workspaceId", wid, "sessionId", sid, "watch", true),
         stop = obj("workspaceId", wid, "sessionId", sid, "watch", false);
     term =
@@ -107,6 +188,7 @@ final class Mirror {
             new HashSet<>(Arrays.asList("xterm.js", "xterm.css")),
             () -> {
               if (window != d) return;
+              applyTerminalFont();
               a.query(
                   "terminal.watch",
                   start,
@@ -127,33 +209,45 @@ final class Mirror {
     a.grow(root, term);
     if (a.full()) {
       HorizontalScrollView sc = new HorizontalScrollView(a);
-      LinearLayout keys = a.row();
-      String[] labels = {"回车", "Esc", "Tab", "↑", "↓", "←", "→", "退格", "Ctrl+C", "继续运行"};
-      String[] data = {"\r", "\033", "\t", "\033[A", "\033[B", "\033[D", "\033[C", "\177", "\003"};
-      for (int i = 0; i < labels.length; i++) {
-        int k = i;
-        keys.addView(
-            a.button(
-                labels[i],
-                a.TINT,
-                a.BLUE,
-                () -> {
-                  if (k < data.length) input(data[k]);
-                  else
-                    a.query(
-                        "terminal.resume",
-                        obj("workspaceId", wid, "sessionId", sid),
-                        r -> a.toast("已请求继续"));
-                }));
-      }
+      rebuildKeys[0] =
+          () -> {
+            keys.removeAllViews();
+            String[] labels = {
+              a.tr("回车"), "Esc", "Tab", "↑", "↓", "←", "→", a.tr("退格"), "Ctrl+C", a.tr("继续运行")
+            };
+            String[] data = {
+              "\r", "\033", "\t", "\033[A", "\033[B", "\033[D", "\033[C", "\177", "\003"
+            };
+            for (int i = 0; i < labels.length; i++) {
+              int k = i;
+              keys.addView(
+                  a.button(
+                      labels[i],
+                      a.TINT,
+                      a.BLUE,
+                      () -> {
+                        if (k < data.length) input(data[k]);
+                        else
+                          a.query(
+                              "terminal.resume",
+                              obj("workspaceId", wid, "sessionId", sid),
+                              r -> a.toast(a.tr("已请求继续")));
+                      }));
+            }
+            for (TerminalPrefs.CustomKey ck : a.diagnostics.customKeys()) {
+              if (!ck.visible) continue;
+              keys.addView(a.button(ck.label, a.well, a.INK, () -> input(ck.payload())));
+            }
+          };
+      rebuildKeys[0].run();
       sc.addView(keys);
       a.fill(root, sc);
       LinearLayout row = a.row();
-      EditText value = a.editor("输入内容，回车单独发送");
+      EditText value = a.editor(a.tr("输入内容，回车单独发送"));
       a.grow(row, value);
       row.addView(
           a.button(
-              "发送",
+              a.tr("发送"),
               a.BLUE,
               a.WHITE,
               () -> {
@@ -174,7 +268,7 @@ final class Mirror {
         });
     d.show();
     try {
-      a.reader.terminalPage(term);
+      a.reader.terminalPage(term, a.diagnostics.terminalFontPx());
     } catch (Exception e) {
       d.dismiss();
       a.toast(a.error(e));

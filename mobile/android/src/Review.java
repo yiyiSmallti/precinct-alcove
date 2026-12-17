@@ -32,7 +32,7 @@ final class Review {
         target,
         r -> {
           if (a.full()) {
-            submit = a.button("选择改动行添加评论", a.TINT, a.BLUE, this::send);
+            submit = a.button(a.tr("选择改动行添加评论"), a.TINT, a.BLUE, this::send);
             a.fill(body, submit);
           }
           a.query(
@@ -46,22 +46,22 @@ final class Review {
                       body,
                       m.optString("file") + ":" + m.optInt("from") + " · " + m.optString("text"));
                 }
-                if (unsent && submit != null) submit.setText("发送待提交评论");
+                if (unsent && submit != null) submit.setText(a.tr("发送待提交评论"));
               });
           List<JSONObject> files = rows(r, "files");
-          if (files.isEmpty()) a.label(body, "没有文件改动");
+          if (files.isEmpty()) a.label(body, a.tr("没有文件改动"));
           for (JSONObject f : files)
             c.option(
                 body,
                 f.optString("path") + "   +" + f.optInt("added") + "  −" + f.optInt("removed"),
                 () -> file(f));
-          c.sheet("改动与评论", body);
+          c.sheet(a.tr("改动与评论"), body);
         });
   }
 
   void send() {
-    if (drafts.length() == 0 && !submit.getText().toString().equals("发送待提交评论")) {
-      a.toast("请先打开文件，选择要评论的行");
+    if (drafts.length() == 0 && !submit.getText().toString().equals(a.tr("发送待提交评论"))) {
+      a.toast(a.tr("请先打开文件，选择要评论的行", "Open a file and pick lines to comment first"));
       return;
     }
     try {
@@ -72,7 +72,7 @@ final class Review {
           req,
           r -> {
             c.close();
-            a.toast("评论已发送");
+            a.toast(a.tr("评论已发送"));
           });
     } catch (Exception e) {
       a.toast(a.error(e));
