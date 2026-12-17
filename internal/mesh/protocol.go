@@ -204,6 +204,8 @@ type Placement struct {
 	Load     float64  `json:"load"`            // 1-minute load per CPU
 	FreeDisk int64    `json:"freeDisk,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
+	// Work is how busy its scheduler is; nil on an older Alcove.
+	Work *WorkFact `json:"work,omitempty"`
 }
 
 // ExecutorFact is one executor installed on a device.
@@ -483,6 +485,7 @@ type TerminalSessionInfo struct {
 	Alive         bool   `json:"alive"`
 	Ready         bool   `json:"ready"`
 	NeedsTerminal bool   `json:"needsTerminal,omitempty"`
+	Draft         bool   `json:"draft,omitempty"` // text typed into it waits for its Enter
 	Why           string `json:"why,omitempty"`
 	Unreadable    string `json:"unreadable,omitempty"`
 	Cols          int    `json:"cols,omitempty"`
@@ -946,6 +949,8 @@ type TaskSendRequest struct {
 	Text        string `json:"text"`
 	RuntimeKind string `json:"runtimeKind,omitempty"`
 	Mode        string `json:"mode,omitempty"` // "", "queue", or "steer"
+	// MessageID lets a runtime that knows it take a repeated prompt once.
+	MessageID string `json:"messageId,omitempty"`
 	// Permission is a new task's permission tier or Index mode
 	// (permission.Tiers); empty is the desktop's default. Ignored when
 	// continuing a task: that one has its own (remote.task.permission.set).

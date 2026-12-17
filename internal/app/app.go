@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/awake"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/cliusage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
@@ -218,6 +220,8 @@ type Settings struct {
 	Remote RemoteSettings `json:"remote,omitempty"`
 	// Bots is this device's part in bots' work (ADR 0012 design 4).
 	Bots BotsSettings `json:"bots,omitzero"`
+	// Orchestration limits agents that start agents (orchestration.go).
+	Orchestration Orchestration `json:"orchestration,omitzero"`
 	// Voice configures local whisper.cpp or OpenAI-compatible dictation; off by default.
 	Voice speech.Settings `json:"voice,omitzero"`
 	// Notifications configures desktop notifications, sounds and Dock badge.
@@ -347,6 +351,8 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
+	CLI          *cliusage.Store
+	Power        awake.Keeper
 	spaceUse     checkoutUse
 	computer     computerAccess
 	ChatLinks    externalChats
@@ -444,6 +450,7 @@ type App struct {
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
 	dispatch dispatchState
+	mail     mailState // mail.go
 	// delivery is the coding tasks' commit/publish service (codedelivery.go).
 	delivery *codeDelivery
 	inbox    inboxFiles
@@ -470,6 +477,10 @@ type App struct {
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands   handsState
 	botLive botLive
+	// orch is agents coordinating others (orchestration.go), control the
+	// alcove command's service (control.go).
+	orch    orchState
+	control controlState
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -497,6 +508,7 @@ func New(cfg Config) (*App, error) {
 	speech.SweepRecordings(l.SpeechDir())
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	a.Vault = vault.New(filepath.Join(l.Root, "vault.bin"))
+	a.CLI = &cliusage.Store{Path: filepath.Join(l.Root, "cli-usage.json"), Secrets: cfg.Secrets}
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
 	a.initTask41()
 	a.Sandboxes = a.newSandboxes()
@@ -695,6 +707,8 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	started.Wait()
 	a.startScheduler(ctx)
+	a.startControl(ctx)
+	a.startMail(ctx)
 	go a.runBots(ctx)
 	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
@@ -710,6 +724,7 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	a.Power.Set(false)
 	a.StopWebClient()
 	a.closeAutomations()
 	if a.ChatLinks.Manager != nil {
@@ -730,6 +745,8 @@ func (a *App) Close() {
 	if a.Mesh != nil {
 		a.Mesh.Close()
 	}
+	a.closeControl()
+	a.mailClose()
 	a.queueClose()
 	a.waitsClose()
 	if terms != nil {
@@ -1147,6 +1164,8 @@ type runtimeCmd struct {
 	// on the default credential and its model.
 	botModel *BotModel
 	botBrain bool
+	// pick is the model the task was started with (modelpick.go).
+	pick *tasks.ModelPick
 	// projectEnv and projectTuning carry a workspace's project secrets into
 	// the launch and restart an idle runtime when those values change.
 	projectEnv    []string
@@ -1155,7 +1174,7 @@ type runtimeCmd struct {
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
 	if w.Missing() {
-		return nil, fmt.Errorf("workspace folder %s is gone", w.Dir)
+		return nil, fmt.Errorf("工作区目录已不可用，请恢复目录或重新选择工作区（%s）", w.Dir)
 	}
 	projectEnv, projectTuning, err := a.projectSecretLaunch(ctx, w.ID)
 	if err != nil {
@@ -1177,10 +1196,10 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
 		provTitle = "Index"
 		if a.cfg.IndexBin == "" {
-			return nil, errors.New("内置 Index 运行时未配置")
+			return nil, errors.New("内置 Index 运行时未配置，请更新或重新安装 Alcove")
 		}
 		if _, err := os.Stat(a.cfg.IndexBin); err != nil {
-			return nil, fmt.Errorf("内置 Index 运行时未就绪：%w", err)
+			return nil, &alrt.LaunchError{Hint: "内置 Index 运行时未就绪，请检查文件权限或重新安装 Alcove", Cause: err}
 		}
 		rc.command = a.cfg.Node
 		rc.args = []string{a.cfg.IndexBin, "--home", a.Layout.IndexHome()}
@@ -1196,6 +1215,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provReadOnly = prov.ReadOnly
 		provPermissions = prov.Permissions
 		provTitle = prov.Title
+	}
+	if rc.kind == alrt.KindIndex && w.OwnerName() == workspace.Personal {
+		rc.usePick(a.UsablePick(modelPickFrom(ctx)))
 	}
 	lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
 	if wti != nil {
@@ -1463,10 +1485,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		if err != nil {
 			return nil, err
 		}
-		hostEnv, err := gitNativeLaunch(rc, extra)
+		hostEnv, generation, err := a.cliLaunch(rc.kind, owner, extra)
 		if err != nil {
 			return nil, err
 		}
+		gitEnv, err := gitNativeLaunch(rc, extra)
+		if err != nil {
+			return nil, err
+		}
+		hostEnv = append(hostEnv, gitEnv...)
+		rc.routeGeneration += generation
 		if skillDirs != "" {
 			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
 		}
@@ -1501,7 +1529,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if dir != "" {
 		mcpDir = dir
 	}
-	mcpConfig, err := a.runtimeMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool)
+	mcpConfig, err := a.buildMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool, !tool)
 	if err != nil {
 		return nil, err
 	}
@@ -1627,12 +1655,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		soulCleanup()
 		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
 	}
+	if rc.pick != nil && rc.pick.Effort != "" {
+		s.SetEffortFor(cr.ID, model, rc.pick.Effort) // this launch's copy
+	}
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Workspace: rc.workspace,
 		Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
+		Pick:      rc.pickKey(),
 		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
@@ -1809,6 +1841,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	if spec.IdleTimeout == 0 {
 		spec.IdleTimeout = a.cfg.RuntimeIdle
 	}
+	spec.HostEnv = append(spec.HostEnv[:len(spec.HostEnv):len(spec.HostEnv)], a.CLIEnv()...)
 	return a.Runtimes.Ensure(ctx, spec)
 }
 

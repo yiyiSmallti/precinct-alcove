@@ -97,27 +97,40 @@ func (a *App) dispatchStart(ctx context.Context, plugin string, req sidecar.Task
 	if repo == "" {
 		return sidecar.TaskStart{Reason: "工作区没有 git 远程地址，另一台设备认不出是哪个仓库"}, nil
 	}
-	rc, err := a.Mesh.Connect(ctx, req.Device)
-	if err != nil {
-		return sidecar.TaskStart{Reason: "连不上那台设备：" + err.Error()}, nil
+	if p, ok, err := a.Mesh.Peers.Get(req.Device); err != nil || !ok || !mesh.MailPeer(*p) {
+		return sidecar.TaskStart{Reason: "连不上那台设备：没有配对，或者它不接受派工"}, nil
 	}
 	fwd := req
 	fwd.Device, fwd.WorkspaceID, fwd.ReuseOf, fwd.Permission = "", "", "", tier
-	var res sidecar.TaskStart
-	if err := rc.Call(ctx, mesh.MethodDispatchStart, mesh.DispatchStartRequest{Plugin: plugin, Request: fwd, Repo: repo}, &res); err != nil {
+	d := dispatched{device: req.Device, plugin: plugin, localWS: ws, remoteSID: TaskSessionID(plugin, dispatchTag(a.Identity.ID)+req.ID)}
+	ask := mesh.DispatchStartRequest{Plugin: plugin, Request: fwd, Repo: repo}
+	key, _ := json.Marshal(ask)
+	o, queued, err := a.askDispatch(ctx, sid, d, mesh.MethodDispatchStart, ask, string(key))
+	if err != nil {
+		return sidecar.TaskStart{Reason: "没能交给那台设备：" + err.Error()}, nil
+	}
+	if queued {
+		// It is away: the task waits here and goes there once it is back.
+		// A refusal then ends the task's turn (dispatchOutcome).
+		a.setDispatched(sid, d)
+		if ctx.Err() != nil {
+			return sidecar.TaskStart{Accepted: true, WorkspaceID: ws, SessionID: sid, Reason: "任务已经交给那台设备，还没有等到回话"}, nil
+		}
+		return sidecar.TaskStart{Accepted: true, WorkspaceID: ws, SessionID: sid, Reason: "那台设备现在连不上" + a.peerWhy(req.Device) + "，任务已经排队，连上后自动开始"}, nil
+	}
+	if err := opError(o); err != nil {
 		return sidecar.TaskStart{Reason: "那台设备没有接下：" + err.Error()}, nil
+	}
+	var res sidecar.TaskStart
+	if err := json.Unmarshal(o.Result, &res); err != nil {
+		return sidecar.TaskStart{}, err
 	}
 	if !res.Accepted {
 		return res, nil
 	}
-	a.dispatch.mu.Lock()
-	if a.dispatch.out == nil {
-		a.dispatch.out = map[string]dispatched{}
-	}
-	d := dispatched{device: req.Device, deviceWS: res.WorkspaceID, plugin: plugin, localWS: ws, remoteSID: res.SessionID}
-	a.dispatch.out[sid] = d
-	a.dispatch.mu.Unlock()
-	go a.dispatchWatch(sid, d)
+	d.deviceWS, d.remoteSID = res.WorkspaceID, res.SessionID
+	a.setDispatched(sid, d)
+	a.dispatchWatch(sid, d)
 	// The plugin goes on naming the task by its local workspace.
 	return sidecar.TaskStart{Accepted: true, WorkspaceID: ws, SessionID: sid}, nil
 }
@@ -129,17 +142,20 @@ func (a *App) dispatchedPrompt(ctx context.Context, plugin, wsID, sid, text stri
 	if !ok {
 		return "", false, nil
 	}
-	rc, err := a.Mesh.Connect(ctx, d.device)
-	if err != nil {
+	o, queued, err := a.askDispatch(ctx, sid, d, mesh.MethodDispatchPrompt, mesh.DispatchPromptRequest{Plugin: plugin, WorkspaceID: d.deviceWS, SessionID: d.remoteSID, Text: text}, "")
+	if err != nil || queued {
+		return o.ID, true, err // in line: dispatchOutcome goes on with it
+	}
+	if err := opError(o); err != nil {
 		return "", true, err
 	}
 	var res struct {
 		MessageID string `json:"messageId"`
 	}
-	if err := rc.Call(ctx, mesh.MethodDispatchPrompt, mesh.DispatchPromptRequest{Plugin: plugin, WorkspaceID: d.deviceWS, SessionID: d.remoteSID, Text: text}, &res); err != nil {
+	if err := json.Unmarshal(o.Result, &res); err != nil {
 		return "", true, err
 	}
-	go a.dispatchWatch(sid, d)
+	a.dispatchWatch(sid, d)
 	return res.MessageID, true, nil
 }
 
@@ -150,14 +166,23 @@ func (a *App) dispatchedCancel(ctx context.Context, plugin, wsID, sid string) (c
 	if !ok {
 		return false, false, nil
 	}
-	rc, err := a.Mesh.Connect(ctx, d.device)
+	if a.withdrawDispatch(sid) {
+		return true, true, nil // it had not left yet
+	}
+	o, queued, err := a.askDispatch(ctx, sid, d, mesh.MethodDispatchCancel, mesh.DispatchPromptRequest{Plugin: plugin, WorkspaceID: d.deviceWS, SessionID: d.remoteSID}, "")
+	if err == nil && queued {
+		err = errors.New("那台设备现在连不上" + a.peerWhy(d.device) + "，停止已经排队，连上后先停下")
+	}
+	if err == nil {
+		err = opError(o)
+	}
 	if err != nil {
 		return false, true, err
 	}
 	var res struct {
 		Cancelled bool `json:"cancelled"`
 	}
-	err = rc.Call(ctx, mesh.MethodDispatchCancel, mesh.DispatchPromptRequest{Plugin: plugin, WorkspaceID: d.deviceWS, SessionID: d.remoteSID}, &res)
+	err = json.Unmarshal(o.Result, &res)
 	return res.Cancelled, true, err
 }
 
@@ -168,34 +193,6 @@ func (a *App) dispatchedOf(plugin, wsID, sid string) (dispatched, bool) {
 	defer a.dispatch.mu.Unlock()
 	d, ok := a.dispatch.out[sid]
 	return d, ok && d.plugin == plugin && d.localWS == wsID
-}
-
-// dispatchWatch waits for the task's turn to end on the other device and
-// tells the plugin, as watchSession does for a local one.
-func (a *App) dispatchWatch(sid string, d dispatched) {
-	ev := map[string]any{"sessionId": sid, "workspaceId": d.localWS}
-	var res mesh.DispatchWaitResponse
-	err := errors.New("no answer")
-	for try := 0; try < 3; try++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
-		var rc *mesh.RemoteClient
-		if rc, err = a.Mesh.Connect(ctx, d.device); err == nil {
-			err = rc.Call(ctx, mesh.MethodDispatchWait, mesh.DispatchWaitRequest{WorkspaceID: d.deviceWS, SessionID: d.remoteSID}, &res)
-		}
-		cancel()
-		if err == nil {
-			break
-		}
-		time.Sleep(10 * time.Second)
-	}
-	ev["text"] = res.Text
-	switch {
-	case err != nil:
-		ev["error"] = "the task on the other device did not report back: " + err.Error()
-	case res.Error != "":
-		ev["error"] = res.Error
-	}
-	a.Sidecars.Notify(d.plugin, "onSessionIdle", ev)
 }
 
 // handleDispatch serves the receiving side.
@@ -216,6 +213,7 @@ func (a *App) handleDispatch(ctx context.Context, peer mesh.TrustedPeer, method 
 		if !strings.Contains(req.SessionID, dispatchTag(peer.DeviceID)) {
 			return nil, true, errors.New("这个任务不是那台设备派来的")
 		}
+		req.WorkspaceID = a.dispatchWorkspace(req.Plugin, req.WorkspaceID, req.SessionID)
 		if method == mesh.MethodDispatchCancel {
 			ok, err := a.cancelForPlugin(ctx, req.Plugin, req.WorkspaceID, req.SessionID)
 			return map[string]bool{"cancelled": ok}, true, err
@@ -294,13 +292,37 @@ func (a *App) acceptDispatch(ctx context.Context, peer mesh.TrustedPeer, req mes
 	return a.startIn(ctx, req.Plugin, req.Request, sid, rtKind, tier, ws, false)
 }
 
+// dispatchWorkspace is where a handed-over task runs here: a device that
+// queued its prompt before this one took the task does not know.
+func (a *App) dispatchWorkspace(plugin, ws, sid string) string {
+	if g, ok := a.grantFor(plugin, sid); ok && ws == "" {
+		return g.Workspace
+	}
+	return ws
+}
+
 // waitDispatched waits until a handed-over task's turn ended and answers
 // with its last reply.
 func (a *App) waitDispatched(ctx context.Context, req mesh.DispatchWaitRequest) (mesh.DispatchWaitResponse, error) {
-	a.sessions.mu.Lock()
-	s := a.sessions.get(req.WorkspaceID, req.SessionID)
-	a.sessions.mu.Unlock()
+	find := func() *pluginSession {
+		a.sessions.mu.Lock()
+		defer a.sessions.mu.Unlock()
+		return a.sessions.get(req.WorkspaceID, req.SessionID)
+	}
+	s := find()
+	for s == nil && a.TaskQueued(req.WorkspaceID, req.SessionID) {
+		// Taken, but waiting for its place here.
+		select {
+		case <-ctx.Done():
+			return mesh.DispatchWaitResponse{}, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		s = find()
+	}
 	if s == nil {
+		if _, ok := a.Tasks.Get(req.WorkspaceID, req.SessionID); ok {
+			return mesh.DispatchWaitResponse{Error: "那台设备重启过，这一轮停在了半路；再发一条消息可以接着做"}, nil
+		}
 		return mesh.DispatchWaitResponse{}, errors.New("这台设备上没有这个任务")
 	}
 	p := a.Runtimes.ByID(s.runtime)

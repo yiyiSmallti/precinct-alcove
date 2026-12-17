@@ -31,6 +31,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/cli"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -42,7 +43,7 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
-	if sshPrompt() {
+	if runCodexAccount() || sshPrompt() {
 		return
 	}
 	if handled, err := app.RunGitNativeCLI(); handled {
@@ -54,6 +55,9 @@ func main() {
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
+	}
+	if cli.Wanted(os.Args) {
+		os.Exit(runCLI(os.Args[1:]))
 	}
 	if queueWanted(os.Args) {
 		if err := runQueue(os.Args[1:]); err != nil {
@@ -302,6 +306,7 @@ func main() {
 		if !quitAgreed.Load() {
 			s.DetachTerminals()
 		}
+		s.StopRecovery()
 		s.CloseEdits()
 		cancelTasks()
 		a.Runtimes.DetachTasks()
@@ -390,6 +395,7 @@ func main() {
 			}
 		}, s.KeepAwake)
 		bg.start()
+		s.Raise = bg.show
 		s.OnBackground = bg.set
 		watchNetwork(s.WakeHostLinks)
 		mygo.App.OnSecondInstance(func([]string, string) { bg.show() })
@@ -458,6 +464,7 @@ func main() {
 			s.Load()
 			s.CheckStartupFlows()
 			if hostData == "" {
+				s.StartRecovery()
 				go a.RestoreBackgroundTasks(taskCtx)
 			}
 			if hostData != "" {

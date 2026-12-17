@@ -146,6 +146,8 @@ func (s *Shell) inboxEntries() []inboxEntry {
 			add(&rest, s.termEntry(v, tk))
 		}
 	})
+	asked, news := s.mailEntries()
+	questions, rest = append(questions, asked...), append(rest, news...)
 	for _, task := range s.waitingPanel() {
 		rest = append(rest, s.panelEntry(&task))
 	}

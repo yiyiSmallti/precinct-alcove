@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/cliusage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
@@ -109,6 +110,9 @@ func (s *Shell) jumpSetting(tab int, fold, target string) {
 	s.page, s.prefs.tab = PageSettings, tab
 	if fold != "" {
 		s.setSectionOpen(fold, true)
+	}
+	if tab == tabUsage {
+		s.cli.page = 0 // where the rows below are
 	}
 	if tab == tabShortcuts {
 		s.keys.query, s.keys.filter = "", 0
@@ -218,6 +222,10 @@ func (s *Shell) settingCommands() []command {
 	add(tabAgents, "agents:task-defaults", "agents:task-defaults", tx("自动化默认用的执行者"), "自动化默认用 自动化 定时任务 默认执行者 automation default executor")
 	row(tabAgents, "agents:task-defaults", s.agentName()+tx(" 派的任务"), "自动化默认执行者")
 	row(tabAgents, "agents:task-defaults", tx("定时任务"), "自动化默认执行者 定时 schedule")
+	if s.recovery.store != nil && !s.isRemote() {
+		row(tabAgents, "", tx("中断后自动继续"), "回合恢复 中断 崩溃 断网 续跑 resume recovery")
+		row(tabAgents, "", tx("用量重置后自动继续"), "回合恢复 用量 限额 重置 resume usage limit reset")
+	}
 	running := 0
 	if s.isRemote() {
 		running = len(s.remote.remoteRuntimes)
@@ -261,6 +269,15 @@ func (s *Shell) settingCommands() []command {
 	row(tabOther, "other:scheduler", tx("每种执行者"), "并发 并发上限 executor runtime concurrency")
 	row(tabOther, "other:scheduler", tx("每个 Bot"), "并发 并发上限 bot concurrency")
 	row(tabOther, "other:scheduler", tx("单轮时长"), "并发 超时 时长 一轮 timeout turn")
+	add(tabOther, "other:cli", "other:cli", tx("命令行与编排"), "命令行 编排 终端命令 技能 cli command line orchestration skill")
+	row(tabOther, "other:cli", tx("alcove 命令"), "命令行 安装 PATH cli install")
+	for _, h := range s.cliHosts {
+		row(tabOther, "other:cli", h.Title, "命令行与编排 技能 安装 skill "+h.ID)
+	}
+	if !s.showsHost() && s.cliLimits.Workers != 0 {
+		row(tabOther, "other:cli", tx("同时工作的执行者"), "编排 并发 上限 workers limit")
+		row(tabOther, "other:cli", tx("执行者嵌套层数"), "编排 主控 层数 depth nesting")
+	}
 	add(tabOther, "other:project-secrets", "other:project-secrets", tx("项目密钥"), "密钥 项目 环境变量 钥匙串 secret secrets project env keychain")
 	row(tabOther, "other:project-secrets", tx("工作区"), "项目密钥 工作区 secret workspace")
 	add(tabOther, "other:voice", "other:voice", tx("语音输入"), "语音 麦克风 录音 识别 转写 voice speech input microphone whisper")
@@ -297,6 +314,7 @@ func (s *Shell) settingCommands() []command {
 		}
 	}
 	row(tabOther, "", tx("接受派来的任务"), "后台运行 远程设备 派任务 remote task")
+	row(tabOther, "", tx("agent 互发消息"), "消息 信箱 提问 交接 mail message agents")
 	row(tabOther, "", tx("防止睡眠"), "后台运行 不睡眠 sleep keep awake")
 	add(tabOther, "other:editor", "other:editor", tx("编辑器"), "编辑器 代码 缩进 自动保存 格式化 editor")
 	row(tabOther, "other:editor", tx("自动保存"), "编辑器 保存 editor autosave")
@@ -397,6 +415,19 @@ func (s *Shell) settingCommands() []command {
 		if len(s.usage.report.Workspaces) > 0 {
 			row(tabUsage, "", tx("按工作区排行"), "用量 工作区 usage")
 		}
+	}
+	if s.App != nil && s.App.CLI != nil && !s.isRemote() {
+		sub := func(page int, title, keywords string) {
+			row(tabUsage, "", title, keywords)
+			jump := out[len(out)-1].run
+			out[len(out)-1].run = func() { jump(); s.cliOpen(page) }
+		}
+		for _, p := range []string{cliusage.Claude, cliusage.Codex} {
+			sub(usageAccounts, p, "账号与额度 账号 登录 切换 限额 重置 account login quota limit "+p)
+		}
+		sub(usageAccounts, tx("自动换号"), "账号与额度 达到限额时 限额 切换账号 switch account limit")
+		sub(usageBar, tx("底部状态栏"), "状态栏 显示 隐藏 额度 远程 任务数 status bar")
+		sub(usageBar, tx("本机防睡眠"), "防睡眠 不睡眠 始终 sleep keep awake")
 	}
 
 	// 通知

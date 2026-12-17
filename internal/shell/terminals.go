@@ -127,6 +127,9 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
+	pid      func() int
+	sampleID string
+
 	link      *termdaemon.Link // to the daemon that holds the PTY; nil when this process does
 	rejoining bool             // its PTY may run on in the daemon: being taken back
 	restored  bool             // taken back from the daemon by this window
@@ -175,6 +178,8 @@ type termState struct {
 	// nextSend is when a message may be pasted: after the Enter of the
 	// one before.
 	nextSend time.Time
+	// draft is what the user typed into the terminal and did not send.
+	draft *termsess.Draft
 	// needsTerminal is set while the TUI waits on the user for something
 	// the conversation cannot draw; why says what, as far as Alcove knows.
 	needsTerminal bool
@@ -695,7 +700,7 @@ func (s *Shell) programLaunch(ws, id, dir string, meta tasks.Terminal, inv agent
 		node, hookFile = "", ""
 	}
 	data := s.App.TerminalDir(id)
-	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, Options: options, Program: meta.Program, Dir: dir, ID: id, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, CLI: s.App.CLIEnv(), Options: options, Program: meta.Program, Dir: dir, ID: id, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(data, termsess.SettingsName), LogFile: filepath.Join(data, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
 	if err := s.App.BrowserCLI(ws, &l); err != nil {
@@ -914,6 +919,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			return false // the terminal clears itself
 		},
 	}
+	draft := &termsess.Draft{}
 	started := s.configureTerminal(&opts)
 	var marked *app.MarkedConn
 	switch pty := conn.(type) {
@@ -932,6 +938,8 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			return pty.Clear(c)
 		}
 	}
+	ts.sampleID = app.MarkTerminal(opts.Command)
+	watchDraft(&opts, conn, draft)
 	term, err = vterm.New(opts)
 	if marked != nil {
 		marked.Attach(term)
@@ -947,8 +955,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	started(term)
+	if conn == nil {
+		draft.SetAltQuery(func() bool { return termsess.AltScreen(term.Snapshot()) })
+	}
 	ts.closeHistory()
-	ts.term, ts.hooks, ts.marks = term, server, marks
+	ts.term, ts.hooks, ts.marks, ts.draft = term, server, marks, draft
 	ts.byAlcove = false
 	ts.ptyID = ptyID
 	s.portBindTerminal(wsID, taskID, ptyID)
@@ -965,6 +976,12 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	// where Alcove runs it, else MyGo's terminal (Windows).
 	ts.code = nil
 	if conn != nil {
+		switch c := conn.(type) {
+		case *progstatus.Conn:
+			ts.pid = c.PID
+		case *termdaemon.Link:
+			ts.pid = c.Pid
+		}
 		ts.exited, ts.code = conn.Exited, conn.ExitCode
 	} else {
 		ts.exited = term.Done
@@ -1989,7 +2006,9 @@ func (s *Shell) terminalPaste(v *wsView, tk *taskView, pastes []string, switchIf
 	}
 	enterAt := at + 80*time.Millisecond + time.Duration(len(pastes)-1)*40*time.Millisecond
 	ts.nextSend = now.Add(enterAt + 70*time.Millisecond)
-	time.AfterFunc(enterAt, func() { term.Send([]byte("\r")) })
+	draft := ts.draft
+	seen := progstatus.Supported || ts.link != nil
+	time.AfterFunc(enterAt, func() { term.Send([]byte("\r")); sentApart(draft, []byte("\r"), seen) })
 	tk.meta.UpdatedAt = time.Now().UTC()
 }
 

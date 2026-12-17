@@ -556,6 +556,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 	if out, ok, err := a.handleDispatch(ctx, peer, method, params); ok {
 		return out, err
 	}
+	if out, ok, err := a.handleMail(peer, method, params); ok {
+		return out, err
+	}
 	switch method {
 	case mesh.MethodPushRegister:
 		return a.registerPush(peer, params)
@@ -755,7 +758,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			_ = proc.Resume(ctx, sid)
 		}
 		// An Index session takes the task's mode with the prompt.
-		promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid)}
+		promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid), MessageID: req.MessageID}
 		if req.Mode == "steer" || req.Mode == "queue" {
 			promptOpts.Mode = req.Mode
 		}

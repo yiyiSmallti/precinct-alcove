@@ -152,6 +152,17 @@ func TestBotDispatchConversation(t *testing.T) {
 
 func TestBotDispatchIdentity(t *testing.T) {
 	s, _ := newShell(t)
+	// Load reads contacts in the background; let it finish before installing
+	// the synthetic dispatcher list, or the read replaces it.
+	for {
+		s.mu.Lock()
+		done := !s.bots.loading && !s.bots.again
+		s.mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	v := taskPage(t, s, t.TempDir())
 	sid := app.TaskSessionID(dailySource, "run")
 	openPage(s, v, sid)

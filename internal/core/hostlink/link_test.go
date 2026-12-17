@@ -186,6 +186,17 @@ esac
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	link := Link{Target: Target{"ssh", "dev"}, Package: path}
+	// The host starts in the background, and writes into dir.
+	started := func() {
+		t.Helper()
+		for range 500 {
+			if b, err := os.ReadFile(filepath.Join(dir, "started")); err == nil && string(b) == "started\n" {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("the host did not start")
+	}
 	for range 2 {
 		conn, id, err := link.Dial(ctx)
 		if err != nil || id != "deployed" {
@@ -201,12 +212,7 @@ esac
 		if _, err := io.ReadFull(conn, reply); err != nil || string(reply) != "ping\n" {
 			t.Fatal(err, string(reply))
 		}
-		for range 100 {
-			if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		started()
 		conn.Close()
 		link.Package = ""
 	}
@@ -244,6 +250,7 @@ esac
 	if b, _ := os.ReadFile(filepath.Join(dir, "stopped")); string(b) != "stopped\n" {
 		t.Fatalf("stops: %q", b)
 	}
+	started()
 }
 
 func TestSSHAskpass(t *testing.T) {

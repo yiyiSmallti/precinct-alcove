@@ -203,10 +203,11 @@ func TestFilePreviewInlineBlameToggleE2E(t *testing.T) {
 		return fp != nil && fp.url != ""
 	})
 
-	tt.Frame()
-	if err := tt.Click("显示 Blame"); err != nil {
-		t.Fatalf("click Blame toggle: %v; texts=%v", err, tt.Texts())
-	}
+	// The button may come some frames after the preview does.
+	waitForCondition(t, 10*time.Second, "Blame toggle clicked", func() bool {
+		tt.Frame()
+		return tt.Click("显示 Blame") == nil
+	})
 
 	var blameURL string
 	waitForCondition(t, 4*time.Second, "preview URL reloaded with blame=1", func() bool {

@@ -20,6 +20,7 @@ const (
 	actModel                     // switch the model from the chip
 	actInstall                   // where executors are installed
 	actKey                       // the service's key, in 模型服务
+	actAccount                   // which CLI account is current
 	actNone                      // nothing to do about it here
 )
 
@@ -41,6 +42,9 @@ func failureOf(raw string) failure {
 		return failure{Reason: reason, Note: note, Action: action, Raw: strings.TrimSpace(raw)}
 	}
 	switch {
+	case strings.Contains(low, "invalid_encrypted_content"):
+		// Codex history holds reasoning only its own account can read.
+		return known(tx("这个任务的历史来自另一个账号"), tx("换回原来的账号可以继续；也可以新开任务，用现在的账号做。"), actAccount)
 	case containsAny(low, "529", "503", "overloaded", "service unavailable"):
 		return known(tx("模型服务现在很忙，这一轮没跑完"), tx("已经做完的步骤都在，稍等一会儿重试，会从这里接着做。"), actRetry)
 	case containsAny(low, "429", "rate limit", "rate_limit", "too many requests"):
@@ -97,6 +101,9 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 	case actInstall:
 		sp.Main, sp.MainUsable = tx("重新安装"), true
 		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabRuntimes }
+	case actAccount:
+		sp.Main, sp.MainUsable = tx("去切换账号"), true
+		sp.MainOn = func() { s.cliOpen(usageAccounts) }
 	case actKey:
 		// The key is what to fix, in settings; 重试 sends the message again
 		// once it is, and another model is the way round it.

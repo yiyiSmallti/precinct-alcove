@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -88,6 +90,9 @@ type LaunchSpec struct {
 	ClearProxyEnv bool
 	// Provider and Model select the SDK route at initialize.
 	Provider, Model string
+	// Pick names the model when the tasks chose it themselves rather than
+	// follow the settings; "" follows them.
+	Pick string
 	// ReasoningEffort is optional.
 	ReasoningEffort string
 	// Owner records whose route this launch uses (the workspace owner, or
@@ -150,6 +155,7 @@ type Process struct {
 	events   chan Event
 	killed   chan struct{} // releases a reader waiting to deliver a durable event
 	killOnce sync.Once
+	treeOnce sync.Once
 
 	mu     sync.Mutex
 	pinned bool
@@ -158,11 +164,13 @@ type Process struct {
 	held      bool
 	prompting int             // session/prompt requests awaiting acknowledgement
 	busy      map[string]bool // sessions currently running
+	worked    map[string]bool // sessions that ran a turn in this process
 	inflight  int             // requests Alcove is waiting on (prompts included)
 	idle      *time.Timer
 	idleGen   int       // bumps whenever the idle timer is reset or dropped
 	idleExit  time.Time // when the idle timer fires
 	stopping  bool
+	detached  map[int]string // descendants outside the process group, pid to start time
 	exited    chan struct{}
 	exitErr   error
 
@@ -187,7 +195,7 @@ type NotReady struct {
 }
 
 func (e *NotReady) Error() string {
-	s := ErrNotReady.Error() + ": " + e.Cause
+	s := e.Hint() + " · " + ErrNotReady.Error() + ": " + e.Cause
 	if e.ExitCode >= 0 {
 		s += fmt.Sprintf("; exit status %d", e.ExitCode)
 	}
@@ -228,8 +236,14 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	cmd.WaitDelay = 2 * time.Second
 	id := randomID()
 	cmd.Env = launchEnv(spec)
+	started := false
 	if spec.Bridge != nil {
 		cmd.Env = append(cmd.Env, spec.Bridge.launchEnv(id)...)
+		defer func() {
+			if !started {
+				spec.Bridge.srv.Revoke(id)
+			}
+		}()
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -238,13 +252,18 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Own the read end independently of Wait. A child can inherit stdout
+	// after its parent crashes; waiting for EOF before Wait would then
+	// deadlock the watcher and prevent the group from being reaped.
+	stdout, writer, err := os.Pipe()
 	if err != nil {
+		stdin.Close()
 		if spec.OnCleanup != nil {
 			spec.OnCleanup()
 		}
 		return nil, err
 	}
+	cmd.Stdout = writer
 	p := &Process{
 		Spec: spec, ID: id, cmd: cmd, stdin: stdin, stdout: stdout,
 		stderr: &tailBuffer{max: 16 << 10},
@@ -254,13 +273,17 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		exited: make(chan struct{}),
 	}
 	cmd.Stderr = p.stderr
-	if err := cmd.Start(); err != nil {
+	if err := proctree.StartContained(cmd); err != nil {
+		writer.Close()
+		stdout.Close()
+		stdin.Close()
 		if spec.OnCleanup != nil {
 			spec.OnCleanup()
 		}
-		return nil, fmt.Errorf("start %s: %w", spec.Kind, err)
+		return nil, launchFailure(cmd.Dir, err)
 	}
-	proctree.Contain(cmd)
+	started = true
+	writer.Close()
 	if spec.OnStarted != nil {
 		spec.OnStarted(cmd.Process.Pid)
 	}
@@ -281,12 +304,20 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 	}()
 	go func() {
-		// Wait must follow the last read from stdout; Serve returns at EOF.
-		<-p.conn.Done()
 		p.exitErr = cmd.Wait()
 		// End what the runtime left running (tool subprocesses), and on Windows
 		// release its job object.
-		proctree.KillTree(cmd)
+		p.endTree()
+		p.endDetached()
+		// Drain final records before OnExit. Bound the wait even when an
+		// escaped child inherited the pipe or the consumer stopped reading.
+		select {
+		case <-p.conn.Done():
+		case <-time.After(DefaultStopGrace):
+			p.kill()
+			<-p.conn.Done()
+		}
+		stdout.Close()
 		p.mu.Lock()
 		if p.idle != nil {
 			p.idle.Stop()
@@ -445,6 +476,14 @@ func (p *Process) Running() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Worked lists the sessions that ran a turn in this process, running or
+// not: the ones it holds open.
+func (p *Process) Worked() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Sorted(maps.Keys(p.worked))
 }
 
 // IdleExit is when the process exits unless something happens first;
@@ -639,6 +678,7 @@ func (p *Process) shutdown(grace time.Duration) error {
 		return nil
 	default:
 	}
+	p.captureDetached()
 	ctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
 	method := "shutdown"
@@ -665,6 +705,10 @@ func (p *Process) Stop(grace time.Duration) error {
 	return p.shutdown(grace)
 }
 
+func (p *Process) endTree() {
+	p.treeOnce.Do(func() { proctree.EndContained(p.cmd) })
+}
+
 // kill ends the runtime and its descendants, and closes our pipe ends so the
 // reader stops even if a descendant that escaped the tree still holds them.
 func (p *Process) kill() {
@@ -675,7 +719,7 @@ func (p *Process) kill() {
 			return
 		}
 		if p.cmd.Process != nil {
-			proctree.KillTree(p.cmd)
+			p.endTree()
 		}
 		p.stdin.Close()
 		p.stdout.Close()
@@ -792,6 +836,10 @@ func (p *Process) Notify(method string, params json.RawMessage) {
 		p.mu.Lock()
 		if st.Status == "running" {
 			p.busy[st.SessionID] = true
+			if p.worked == nil {
+				p.worked = map[string]bool{}
+			}
+			p.worked[st.SessionID] = true
 		} else {
 			delete(p.busy, st.SessionID)
 		}

@@ -46,7 +46,11 @@ func (s *Shell) View(c *ui.Context) {
 		root.Background(pal.canvas)
 	}
 	root.Children(func() {
-		s.extensionWindow(c, pal)
+		ui.Column(c).Fill().Children(func() {
+			// A page taller than the window scrolls instead of pushing the bar out.
+			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() { s.extensionWindow(c, pal) })
+			s.cliBar(c, pal)
+		})
 		s.undoToast(c, pal)
 		s.taskAlertToast(c, pal)
 		s.voiceToast(c, pal)
@@ -215,6 +219,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
 	s.schedulerSettings(c, pal)
+	s.cliSettings(c, pal)
 	s.projectSecretsSettings(c, pal)
 	s.voiceSettings(c, pal)
 	s.chatLinkSettings(c, pal)

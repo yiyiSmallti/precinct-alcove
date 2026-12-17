@@ -97,6 +97,7 @@ type Shell struct {
 	inboxSaves sync.WaitGroup
 
 	// Features' state, each declared in its own file.
+	recovery recoveryState
 	worktreeUI
 	pluginsState
 	contribState
@@ -114,7 +115,11 @@ type Shell struct {
 	conversationUI
 	taskPanelUI
 	schedulerUI
+	cliUI
 	usage usageState
+	cli   cliStatus
+	// StatusPorts returns cached local port labels without blocking the UI.
+	StatusPorts func() []string
 	waitingState
 	notifications notificationsUI
 	browserTabsState
@@ -139,6 +144,7 @@ type Shell struct {
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock         func() time.Time
 	updates       updatesState
+	mail          mailView      // mail_view.go
 	bots          botsState     // the contacts besides Index and their conversations
 	autos         automationsUI // the 自动化 page: the bots' schedule triggers
 	issues        issuesUI      // the Issue page: multi-provider issues and GitHub Projects
@@ -231,9 +237,13 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
-	mirror remoteMirror // a task of the shown device (remote_transcript.go)
-	branch *chatAction  // a rewind or fork under way (chat_branch.go)
-	chat   chatState
+	// flush finishes the last save of meta, for a caller off the UI thread
+	// that needs it on disk; it does nothing once that is written.
+	flush          func()
+	quotaContinued bool
+	mirror         remoteMirror // a task of the shown device (remote_transcript.go)
+	branch         *chatAction  // a rewind or fork under way (chat_branch.go)
+	chat           chatState
 	// Cache the ticket for the exact first message, not the current title.
 	ticketPrompt, ticketID string
 	vaultAsk               *vaultAsk
@@ -450,6 +460,7 @@ func (s *Shell) now(fn func()) {
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
+	s.loadCLI()
 	s.post(s.loadShortcuts)
 	if s.App != nil {
 		s.App.Terminals = s
@@ -727,8 +738,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 	})
 }
 
-// OnExit is App.OnRuntimeExit: the workspace's next message starts a new
-// runtime; a crash is shown.
+// OnExit settles the old incarnation before any continuation.
 func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 	s.post(func() {
 		s.botBrainExited(runtimeID, err)
@@ -760,6 +770,7 @@ func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
 		if err != nil {
 			why = err.Error()
 		}
+		s.lostTurn(v, t, runtimeID, err)
 		if t.runtimeExited(why) {
 			s.saveTranscript(v, t)
 		}
@@ -862,6 +873,7 @@ func (s *Shell) Approve(ctx context.Context, runtimeID string, req alrt.Approval
 	s.now(func() {
 		s.withLocalState(func() {
 			if v := s.runtimeView(runtimeID, ws); v != nil {
+				s.requireConsent(v.tasks[req.SessionID])
 				v.approvals = append(v.approvals, a)
 				ok = true
 			}
@@ -907,6 +919,7 @@ func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.
 	s.now(func() {
 		s.withLocalState(func() {
 			if v := s.runtimeView(runtimeID, ws); v != nil {
+				s.requireConsent(v.tasks[req.SessionID])
 				v.questions = append(v.questions, q)
 				ok = true
 			}
@@ -1739,6 +1752,14 @@ func providerName(id string) string {
 
 // describe turns an error into the line the user sees.
 func describe(err error) string {
+	var launch *alrt.LaunchError
+	if errors.As(err, &launch) {
+		hint, cause := tx(launch.Hint), ""
+		if launch.Cause != nil {
+			cause = tx(launch.Cause.Error())
+		}
+		return fmt.Sprintf(tx("%s（%s）"), hint, cause)
+	}
 	switch {
 	case errors.Is(err, workspace.ErrTaken):
 		return tx("这个文件夹已经是工作区了")
@@ -1752,6 +1773,9 @@ func describe(err error) string {
 		return tx("它已被移动或删除")
 	case errors.Is(err, fs.ErrPermission):
 		return tx("Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权")
+	}
+	if text := tx(err.Error()); text != err.Error() {
+		return text
 	}
 	return fmt.Sprint(err)
 }

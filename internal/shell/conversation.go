@@ -267,6 +267,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						s.openTask(v, tk.meta.HeldBy)
 					})
 				}
+				s.recoveryBar(c, pal, v, tk)
 				if !held && !readOnly {
 					tk.chat.reader.quoteBar(c, pal, &tk.input)
 				}
@@ -2003,6 +2004,9 @@ func turnModel(replies []*events.Entry) string {
 func (s *Shell) askedModel(v *wsView) string {
 	if v == nil || v.ws.OwnerName() != workspace.Personal {
 		return ""
+	}
+	if m, _, ok := s.pickedModel(v.tasks[v.current]); ok {
+		return m.ID
 	}
 	def := s.defaultCred()
 	if def == nil {

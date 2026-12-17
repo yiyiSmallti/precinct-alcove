@@ -968,6 +968,11 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 		meter(0)
 		return
 	}
+	if picked, effort, ok := s.pickedModel(tk); ok && def != nil {
+		s.pickedModelLabel(c, pal, picked, effort)
+		meter(picked.Context)
+		return
+	}
 	if def == nil {
 		// An org's workspace runs with what the org gives it: no model to
 		// pick here, but the ring still says how full the context is.

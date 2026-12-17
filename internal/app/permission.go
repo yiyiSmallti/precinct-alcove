@@ -62,7 +62,7 @@ func withTask(ctx context.Context, task *tasks.Task) context.Context {
 	if task == nil {
 		return ctx
 	}
-	ctx = withPermission(ctx, task.Permission)
+	ctx = withModelPick(withPermission(ctx, task.Permission), task.Model)
 	if task.GitAction != "" {
 		ctx = context.WithValue(ctx, gitModelKey{}, BotModel{Credential: task.GitCredential, Model: task.GitModel})
 	}

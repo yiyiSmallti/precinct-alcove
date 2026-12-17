@@ -2,6 +2,7 @@ package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.MainActivity.*;
 import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
 
 import android.app.*;
 import android.content.*;
@@ -9,20 +10,56 @@ import android.os.Build;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.json.*;
 
 final class Controls {
   final MainActivity a;
   final Set<Dialog> dialogs = new HashSet<>();
+  private final Map<Dialog, BooleanSupplier> changes = new HashMap<>();
 
   Controls(MainActivity a) {
     this.a = a;
   }
 
   void close() {
+    closeThen(null);
+  }
+
+  private void closeThen(Runnable action) {
+    for (Dialog d : new ArrayList<>(dialogs)) {
+      BooleanSupplier changed = changes.get(d);
+      if (changed != null && changed.getAsBoolean()) {
+        confirm(tr("放弃未保存的修改？"), "", () -> discardAll(action));
+        return;
+      }
+    }
+    discardAll(action);
+  }
+
+  // The activity is going away, so there is nothing left to ask on.
+  void discard() {
+    discardAll(null);
+  }
+
+  private void discardAll(Runnable action) {
     for (Dialog d : new ArrayList<>(dialogs)) d.dismiss();
     dialogs.clear();
+    changes.clear();
+    if (action != null) action.run();
+  }
+
+  // True when a sheet with unsaved edits asked first; action runs after discard.
+  boolean leave(Runnable action) {
+    for (Dialog d : new ArrayList<>(dialogs)) {
+      BooleanSupplier changed = changes.get(d);
+      if (changed != null && changed.getAsBoolean()) {
+        confirm(tr("放弃未保存的修改？"), "", () -> discardAll(action));
+        return true;
+      }
+    }
+    return false;
   }
 
   AlertDialog show(AlertDialog.Builder b) {
@@ -33,11 +70,41 @@ final class Controls {
   }
 
   Dialog sheet(String title, LinearLayout v) {
-    Dialog d = new Dialog(a);
+    return sheet(title, v, false, null);
+  }
+
+  // A tall sheet whose content may arrive later. leave decides whether it may
+  // close, for example while an edit is unsaved.
+  Dialog page(String title, LinearLayout v, Runnable leave) {
+    return page(title, v, leave, null);
+  }
+
+  Dialog page(String title, LinearLayout v, Runnable leave, BooleanSupplier changed) {
+    return sheet(title, v, true, leave, changed);
+  }
+
+  private Dialog sheet(String title, LinearLayout v, boolean tall, Runnable leave) {
+    return sheet(title, v, tall, leave, null);
+  }
+
+  private Dialog sheet(
+      String title, LinearLayout v, boolean tall, Runnable leave, BooleanSupplier changed) {
+    Dialog d =
+        new Dialog(a) {
+          @Override
+          public void onBackPressed() {
+            if (leave == null) super.onBackPressed();
+            else leave.run();
+          }
+        };
+    Runnable close = leave == null ? d::dismiss : leave;
     d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-    boolean full = title.equals("我") || title.equals("设置");
+    boolean isMe = title.equals(tr("我"));
+    boolean isSettings = title.equals(tr("设置"));
+    boolean isSessionInfo = title.equals(tr("会话信息"));
+    boolean full = tall || isMe || isSettings;
     LinearLayout root = a.column();
-    root.setBackground(a.shape(title.equals("设置") ? a.BG : a.WHITE, 30));
+    root.setBackground(a.shape(isSettings ? a.BG : a.WHITE, 30));
     root.setPadding(0, a.dp(7), 0, a.dp(15));
     root.setGravity(Gravity.CENTER_HORIZONTAL);
     if (!full) {
@@ -47,14 +114,13 @@ final class Controls {
     }
     LinearLayout bar = a.row();
     a.pad(bar, 15, 7);
-    boolean settings = title.equals("设置");
-    View start = settings ? a.pc.circle(R.drawable.ic_back, "返回", d::dismiss) : new Space(a);
-    bar.addView(start, a.dp(settings ? 44 : 64), a.dp(44));
+    View start = isSettings ? a.pc.circle(R.drawable.ic_back, tr("返回"), d::dismiss) : new Space(a);
+    bar.addView(start, a.dp(isSettings ? 44 : 64), a.dp(44));
     a.grow(bar, a.pc.center(title, 17, a.INK, true));
-    if (settings) bar.addView(new Space(a), a.dp(44), 1);
+    if (isSettings) bar.addView(new Space(a), a.dp(44), 1);
     else {
-      TextView done = a.button("完成", a.WHITE, a.BLUE, d::dismiss);
-      a.pc.pill(done, d::dismiss);
+      TextView done = a.button(tr("完成"), a.WHITE, a.BLUE, close);
+      a.pc.pill(done, close);
       bar.addView(done, a.dp(64), a.dp(44));
     }
     a.fill(root, bar);
@@ -63,14 +129,14 @@ final class Controls {
     sc.addView(v, -1, -2);
     root.addView(sc, new LinearLayout.LayoutParams(-1, full ? 0 : -2, 1));
     d.setContentView(root);
-    d.setCanceledOnTouchOutside(true);
+    d.setCanceledOnTouchOutside(leave == null);
     Window window = d.getWindow();
     window.setBackgroundDrawable(
         new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
     window.setGravity(Gravity.BOTTOM);
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     int height = a.getResources().getDisplayMetrics().heightPixels;
-    int max = height * (full ? 91 : title.equals("会话信息") ? 57 : 84) / 100;
+    int max = height * (full ? 91 : isSessionInfo ? 64 : 84) / 100;
     int width = Math.min(a.dp(700), a.getResources().getDisplayMetrics().widthPixels);
     if (!full) {
       root.measure(
@@ -80,21 +146,26 @@ final class Controls {
     }
     window.setLayout(width, max);
     dialogs.add(d);
-    d.setOnDismissListener(x -> dialogs.remove(d));
+    if (changed != null) changes.put(d, changed);
+    d.setOnDismissListener(
+        x -> {
+          dialogs.remove(d);
+          changes.remove(d);
+        });
     d.show();
     return d;
   }
 
   void select(String title, List<String> options, Consumer<Integer> action) {
     if (options.isEmpty()) {
-      a.toast("暂无可用选项");
+      a.toast(tr("暂无可用选项"));
       return;
     }
     show(
         new AlertDialog.Builder(a)
             .setTitle(title)
             .setItems(options.toArray(new String[0]), (d, i) -> action.accept(i))
-            .setNegativeButton("取消", null));
+            .setNegativeButton(tr("取消"), null));
   }
 
   void ask(String title, String hint, String prefill, Consumer<String> save) {
@@ -106,8 +177,8 @@ final class Controls {
             new AlertDialog.Builder(a)
                 .setTitle(title)
                 .setView(value)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确定", null));
+                .setNegativeButton(tr("取消"), null)
+                .setPositiveButton(tr("确定"), null));
     d.getButton(-1)
         .setOnClickListener(
             v -> {
@@ -126,8 +197,8 @@ final class Controls {
         new AlertDialog.Builder(a)
             .setTitle(title)
             .setMessage(detail)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确认", (d, w) -> act.run()));
+            .setNegativeButton(tr("取消"), null)
+            .setPositiveButton(tr("确认"), (d, w) -> act.run()));
   }
 
   void option(LinearLayout box, String label, Runnable action) {
@@ -139,12 +210,12 @@ final class Controls {
 
   void row(LinearLayout box, String title, String detail, String value, Runnable action) {
     boolean destructive =
-        title.startsWith("移除") || title.startsWith("忘记") || title.startsWith("停止");
+        title.startsWith(tr("移除")) || title.startsWith(tr("忘记")) || title.startsWith(tr("停止"));
     LinearLayout r = a.row(), text = a.column();
     r.setMinimumHeight(a.dp(detail.isEmpty() ? 53 : 64));
     a.pad(r, 6, 7);
     int icon = 0;
-    switch (title) {
+    switch (Strings.source(title)) {
       case "模型":
       case "运行方式":
         icon = R.drawable.ic_mode;
@@ -170,7 +241,7 @@ final class Controls {
         icon = R.drawable.ic_plus;
         break;
       default:
-        if (title.endsWith("的其他会话")) icon = R.drawable.ic_clock;
+        if (title.contains(tr("%s 的其他会话", "").trim())) icon = R.drawable.ic_clock;
     }
     if (icon != 0) {
       ImageView mark = a.pc.icon(icon, 26, a.MUTED);
@@ -187,7 +258,7 @@ final class Controls {
     a.grow(r, text);
     if (!value.isEmpty()) {
       TextView val = a.pc.line(value, 14, a.MUTED, false);
-      if (title.equals("权限")) {
+      if (title.equals(tr("权限"))) {
         val.setBackground(a.shape(a.well, 18));
         a.pad(val, 9, 6);
       }
@@ -202,13 +273,14 @@ final class Controls {
   }
 
   String transport() {
+    if (a.remote == null) return tr("离线");
     switch (a.remote.transport) {
       case "direct":
-        return "直连";
+        return tr("直连");
       case "punched":
-        return "跨网直连";
+        return tr("跨网直连");
       default:
-        return "中继";
+        return tr("中继");
     }
   }
 
@@ -218,9 +290,9 @@ final class Controls {
       if (desk == null
           || (a.desktop != null && desk.optString("id").equals(a.desktop.optString("id"))))
         continue;
-      option(v, "连接 " + desk.optString("name"), () -> a.selectComputer(desk));
+      option(v, tr("连接 ") + desk.optString("name"), () -> a.selectComputer(desk));
     }
-    if (a.account != null) option(v, "查找同账号电脑", this::group);
+    if (a.account != null) option(v, tr("查找同账号电脑"), this::group);
   }
 
   void updateSignal() {
@@ -249,7 +321,7 @@ final class Controls {
 
   void toggleAlerts() {
     if (a.demo()) {
-      a.toast("请连接真实电脑后开启提醒");
+      a.toast(tr("请连接真实电脑后开启提醒"));
       return;
     }
     if (LinkService.enabled(a)) {
@@ -257,8 +329,8 @@ final class Controls {
       return;
     }
     confirm(
-        "接收任务提醒",
-        "保持与电脑的加密连接，并在后台显示通知。断开连接或强制退出应用后停止提醒。",
+        tr("接收任务提醒"),
+        tr("保持与电脑的加密连接，并在后台显示通知。断开连接或强制退出应用后停止提醒。"),
         () -> {
           if (Build.VERSION.SDK_INT >= 33)
             a.requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 2);
@@ -283,26 +355,43 @@ final class Controls {
     a.gap(hero, 6);
     hero.addView(pc.center("●  " + connection(), 14, a.MUTED, false));
     a.fill(v, hero);
-    pc.section(v, "电脑");
+    pc.section(v, tr("电脑"));
     pc.listRow(
         v,
         pc.icon(R.drawable.ic_desktop, 28, a.MUTED),
         a.desktop.optString("name"),
-        "正在使用",
+        tr("正在使用"),
         "✓  〉",
         "",
         false,
         () -> {
-          if (a.demo()) a.toast("演示电脑仅使用本机数据");
-          else confirm("安全码", a.remote.safety + "\n" + transport() + " · 端到端加密", () -> {});
+          if (a.demo()) a.toast(tr("演示电脑仅使用本机数据"));
+          else
+            confirm(
+                tr("安全码"),
+                (a.remote == null ? "" : a.remote.safety + "\n" + tr("端到端加密") + " · ")
+                    + transport(),
+                () -> {});
         });
     pc.rule(v, 40);
     if (!a.demo()) computers(v);
+    if (!a.demo()) {
+      pc.listRow(
+          v,
+          pc.icon(R.drawable.ic_tray, 28, a.MUTED),
+          tr("所有电脑"),
+          tr("在线状态、进行中和待处理的汇总"),
+          "〉",
+          "",
+          false,
+          a.diagnostics::computers);
+      pc.rule(v, 40);
+    }
     pc.listRow(
         v,
         pc.icon(R.drawable.ic_plus, 28, a.BLUE),
-        "添加电脑",
-        "在电脑的设置 › 设备里生成配对码",
+        tr("添加电脑"),
+        tr("在电脑的设置 › 设备里生成配对码"),
         "〉",
         "",
         false,
@@ -310,53 +399,65 @@ final class Controls {
           close();
           a.addComputer();
         });
-    runtimeRows(v, "正在运行");
-    pc.section(v, "更多");
+    runtimeRows(v, tr("正在运行"));
+    pc.section(v, tr("更多"));
+    if (a.offers(Capabilities.AUTOMATIONS))
+      option(v, tr("自动化"), () -> new OpsSheet(a).automations());
+    if (a.full() && a.offers(Capabilities.BOTS))
+      option(v, tr("助手设置"), () -> new OpsSheet(a).bots());
+    if (a.offers(Capabilities.USAGE)) option(v, tr("用量"), () -> new OpsSheet(a).usage());
+    if (!a.demo()) {
+      int queued = a.mail.box.queue.size();
+      option(v, tr("待发送消息") + (queued > 0 ? " · " + queued : ""), a.mail::open);
+      option(v, tr("连接日志"), a.diagnostics::logs);
+    }
     pc.listRow(
         v,
         pc.icon(R.drawable.ic_options, 28, a.MUTED),
-        "设置",
-        "模型、自动压缩、项目、手机名字和加密",
+        tr("设置"),
+        tr("模型、自动压缩、项目、手机名字和加密"),
         "〉",
         "",
         false,
         () -> settings(true));
-    if (a.demo()) option(v, "退出演示", () -> a.disconnect(""));
+    if (a.demo()) option(v, tr("退出演示"), () -> a.disconnect(""));
     else {
       option(
           v,
-          "远程桌面",
+          tr("远程桌面"),
           () -> {
             close();
             a.mirror.screen();
           });
-      option(v, "断开连接", () -> a.disconnect(""));
-      option(v, "忘记这台电脑", a::forget);
+      option(v, tr("断开连接"), () -> a.disconnect(""));
+      option(v, tr("忘记这台电脑"), a::forget);
     }
-    sheet("我", v);
+    sheet(tr("我"), v);
   }
 
   String connection() {
     return a.desktop.optString("name")
         + " · "
-        + (a.demo() ? "演示模式（本机模拟，没有连接真实电脑）" : transport() + " · 端到端加密");
+        + (a.demo()
+            ? tr("演示模式（本机模拟，没有连接真实电脑）")
+            : a.remote == null ? transport() : transport() + " · " + tr("端到端加密"));
   }
 
   void device(LinearLayout v) {
     if (a.account != null)
       option(
           v,
-          "移除本机账号",
+          tr("移除本机账号"),
           () ->
               confirm(
-                  "移除账号？",
-                  "已配对的电脑仍然保留。",
+                  tr("移除账号？"),
+                  tr("已配对的电脑仍然保留。"),
                   () -> {
                     if (a.saveDevice(a.phone, a.desktop, a.computers, null)) a.home(false);
                   }));
     option(
         v,
-        "从电脑接收账号",
+        tr("从电脑接收账号"),
         () ->
             a.query(
                 "mesh.accountGrant",
@@ -364,40 +465,40 @@ final class Controls {
                 grant -> {
                   try {
                     if (!Remote.grantValid(grant, a.phone, a.desktop)) {
-                      a.toast(grant.optString("reason", "请先在电脑设备列表将账号交给本机"));
+                      a.toast(grant.optString("reason", tr("请先在电脑设备列表将账号交给本机")));
                       return;
                     }
                     grant.put("by", a.desktop.getString("id"));
                     grant.put("signal", a.desktop.optString("sig"));
                     confirm(
-                        "接收账号",
+                        tr("接收账号"),
                         grant.optString("display", grant.optString("subject")),
                         () -> {
                           if (a.saveDevice(a.phone, a.desktop, a.computers, grant)) a.home(false);
                         });
                   } catch (Exception e) {
-                    a.toast("电脑授权信息无效");
+                    a.toast(tr("电脑授权信息无效"));
                   }
                 }));
-    a.label(v, "这部手机");
+    a.label(v, tr("这部手机"));
     option(
         v,
-        a.phoneName() + " · 改名",
+        a.phoneName() + tr(" · 改名"),
         () ->
             ask(
-                "手机名称",
-                "手机名称",
+                tr("手机名称"),
+                tr("手机名称"),
                 a.phoneName(),
                 s -> {
                   a.getSharedPreferences("options", 0).edit().putString("name", s).apply();
                   close();
                   a.home(false);
-                  a.toast("下次连接时生效");
+                  a.toast(tr("下次连接时生效"));
                 }));
     try {
       a.label(
           v,
-          "指纹 "
+          tr("指纹 ")
               + Remote.fingerprint(a.phone)
               + "\nAlcoveGO "
               + a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName
@@ -409,7 +510,7 @@ final class Controls {
   void group() {
     int gen = a.generation;
     JSONObject g = a.account, identity = a.phone;
-    a.toast("正在查找在线电脑");
+    a.toast(tr("正在查找在线电脑"));
     a.io.execute(
         () -> {
           try {
@@ -458,7 +559,7 @@ final class Controls {
                                 "grant",
                                 g));
                   }
-                  select("同账号电脑", labels, i -> a.selectComputer(targets.get(i)));
+                  select(tr("同账号电脑"), labels, i -> a.selectComputer(targets.get(i)));
                 });
           } catch (Exception e) {
             a.ui.post(
@@ -478,19 +579,19 @@ final class Controls {
           String here = r.optString("path");
           List<String> labels = new ArrayList<>();
           List<Runnable> acts = new ArrayList<>();
-          labels.add("将当前文件夹添加为项目");
-          acts.add(() -> ask("项目名称", "输入名称", "", s -> create(s, here, null)));
-          labels.add("在此新建文件夹和项目");
-          acts.add(() -> ask("新建文件夹", "输入文件夹名称", "", s -> create(s, here, s)));
+          labels.add(tr("将当前文件夹添加为项目"));
+          acts.add(() -> ask(tr("项目名称"), tr("输入名称"), "", s -> create(s, here, null)));
+          labels.add(tr("在此新建文件夹和项目"));
+          acts.add(() -> ask(tr("新建文件夹"), tr("输入文件夹名称"), "", s -> create(s, here, s)));
           if (!r.optString("parent").isEmpty()) {
-            labels.add("↑ 上一级");
+            labels.add(tr("↑ 上一级"));
             acts.add(() -> dirs(r.optString("parent")));
           }
           for (String field : new String[] {"places", "dirs"})
             for (JSONObject item : rows(r, field)) {
               String used = item.optString("workspace");
               labels.add(
-                  (field.equals("places") ? "常用 · " : "")
+                  (field.equals("places") ? tr("常用 · ") : "")
                       + item.optString("name")
                       + (used.isEmpty() ? "" : " · " + used));
               acts.add(() -> dirs(item.optString("path")));
@@ -505,35 +606,71 @@ final class Controls {
         obj("name", name, "dir", dir, "newFolder", folder),
         res -> {
           a.switchTab(1);
-          a.toast("项目已创建");
+          a.toast(tr("项目已创建"));
         });
   }
 
+  static final class Tool {
+    final String label;
+    final Runnable open;
+
+    Tool(String label, Runnable open) {
+      this.label = label;
+      this.open = open;
+    }
+  }
+
+  // What this computer can do in a project, beyond conversations.
+  List<Tool> tools(String wid) {
+    List<Tool> list = new ArrayList<>();
+    if (a.offers(Capabilities.FILES_LIST, wid))
+      list.add(new Tool(tr("文件"), () -> new FilesSheet(a, wid).open()));
+    if (a.offers(Capabilities.GIT_STATUS, wid))
+      list.add(new Tool("Git", () -> new GitSheet(a, wid).openGit()));
+    if (a.offers(Capabilities.PR_LIST, wid))
+      list.add(new Tool("PR", () -> new GitSheet(a, wid).openPRs()));
+    if (a.full() && a.offers(Capabilities.TERMINAL, wid))
+      list.add(new Tool(tr("新开终端"), () -> a.mirror.start(wid)));
+    return list;
+  }
+
   void projectMenu(String wid) {
-    List<String> opts = new ArrayList<>(Arrays.asList("项目概览", "在这里新会话", "改名", "移除项目"));
-    if (!a.full() || wid.equals(a.state.optString("scratchId")))
-      opts = opts.subList(0, a.full() ? 2 : 1);
-    select(
-        a.name(wid),
-        opts,
-        i -> {
-          if (i == 0) a.workspace.overview(wid);
-          if (i == 1) {
+    List<String> opts = new ArrayList<>();
+    List<Runnable> acts = new ArrayList<>();
+    opts.add(tr("项目概览"));
+    acts.add(() -> a.workspace.overview(wid));
+    if (a.full()) {
+      opts.add(tr("在这里新会话"));
+      acts.add(
+          () -> {
             a.workspace.runtime = a.workspace.permission = null;
-            a.chat(wid, "", "新建会话");
-          }
-          if (i == 2)
-            ask(
-                "项目改名",
-                "输入名称",
-                a.name(wid),
-                s -> a.write("workspace.rename", obj("id", wid, "name", s), r -> a.toast("已改名")));
-          if (i == 3)
-            confirm(
-                "移除「" + a.name(wid) + "」？",
-                "将停止相关运行时并删除项目的会话记录。文件夹和文件保留。",
-                () -> a.write("workspace.remove", obj("id", wid), r -> a.switchTab(1)));
-        });
+            a.chat(wid, "", tr("新建会话"));
+          });
+    }
+    for (Tool t : tools(wid)) {
+      opts.add(t.label);
+      acts.add(t.open);
+    }
+    if (a.full() && !wid.equals(a.state.optString("scratchId"))) {
+      opts.add(tr("改名"));
+      acts.add(
+          () ->
+              ask(
+                  tr("项目改名"),
+                  tr("输入名称"),
+                  a.name(wid),
+                  s ->
+                      a.write(
+                          "workspace.rename", obj("id", wid, "name", s), r -> a.toast(tr("已改名")))));
+      opts.add(tr("移除项目"));
+      acts.add(
+          () ->
+              confirm(
+                  tr("移除「%s」？", a.name(wid)),
+                  tr("将停止相关运行时并删除项目的会话记录。文件夹和文件保留。"),
+                  () -> a.write("workspace.remove", obj("id", wid), r -> a.switchTab(1))));
+    }
+    select(a.name(wid), opts, i -> acts.get(i).run());
   }
 
   // The desktop sends the working directory as part of the runtime key.
@@ -569,7 +706,11 @@ final class Controls {
       info.addView(pc.line(agent, 17, a.INK, true));
       a.gap(info, 3);
       info.addView(
-          pc.line(project + " · " + (r.optBoolean("Busy") ? "运行中" : "空闲"), 14, a.subtle, false));
+          pc.line(
+              project + " · " + (r.optBoolean("Busy") ? tr("运行中") : tr("空闲")),
+              14,
+              a.subtle,
+              false));
       a.grow(row, info);
       if (r.optBoolean("Busy")) {
         ProgressBar busy = new ProgressBar(a, null, android.R.attr.progressBarStyleSmall);
@@ -579,22 +720,22 @@ final class Controls {
       if (a.full()) {
         TextView stop =
             a.button(
-                "停止",
+                tr("停止"),
                 android.graphics.Color.TRANSPARENT,
                 a.RED,
                 () ->
                     confirm(
-                        "停止 " + agent + "？",
-                        project + " · 该运行时上的所有进行中任务将停止。",
+                        tr("停止 %s？", agent),
+                        project + tr(" · 该运行时上的所有进行中任务将停止。"),
                         () ->
                             a.write(
                                 "runtime.stop",
                                 obj("key", r),
                                 x -> {
                                   close();
-                                  a.toast("运行时已停止");
+                                  a.toast(tr("运行时已停止"));
                                 })));
-        stop.setContentDescription("停止 " + project + " 的 " + agent);
+        stop.setContentDescription(tr("停止 %s 的 %s", project, agent));
         row.addView(stop);
       }
       a.fill(box, row);
@@ -607,7 +748,7 @@ final class Controls {
         obj("key", k, "value", val),
         r -> {
           close();
-          a.toast("已同步到电脑");
+          a.toast(tr("已同步到电脑"));
         });
   }
 
@@ -627,20 +768,20 @@ final class Controls {
       a.gap(hero, 9);
       hero.addView(a.pc.center("Index", 24, a.INK, true));
       a.gap(hero, 6);
-      hero.addView(a.pc.center("●  已连接 " + connection(), 13, a.MUTED, false));
+      hero.addView(a.pc.center(tr("●  已连接 ") + connection(), 13, a.MUTED, false));
       if (!rows(a.state, "runningRuntimes").isEmpty()) {
         a.gap(hero, 7);
         TextView count =
-            a.pc.center(rows(a.state, "runningRuntimes").size() + " 个在运行", 12, a.MUTED, true);
+            a.pc.center(rows(a.state, "runningRuntimes").size() + tr(" 个在运行"), 12, a.MUTED, true);
         count.setBackground(a.shape(a.well, 15));
         a.pad(count, 8, 4);
         hero.addView(count, -2, -2);
       }
-      a.pc.section(page, "通知");
+      a.pc.section(page, tr("通知"));
       LinearLayout box = a.card(page), line = a.row();
-      a.grow(line, a.pc.line("后台提醒", 16, a.INK, true));
+      a.grow(line, a.pc.line(tr("后台提醒"), 16, a.INK, true));
       notification = new Switch(a);
-      notification.setContentDescription("后台提醒");
+      notification.setContentDescription(tr("后台提醒"));
       updateNotifications();
       notification.setOnClickListener(
           view -> {
@@ -649,10 +790,10 @@ final class Controls {
           });
       line.addView(notification);
       a.fill(box, line);
-      a.label(page, "保持与电脑的连接以接收提醒。断开连接或结束应用进程后停止提醒。");
-      a.pc.section(page, "电脑上的设置");
+      a.label(page, tr("保持与电脑的连接以接收提醒。断开连接或结束应用进程后停止提醒。"));
+      a.pc.section(page, tr("电脑上的设置"));
       v = a.card(page);
-    } else a.label(v, "改动同步到电脑，对后续任务生效。");
+    } else a.label(v, tr("改动同步到电脑，对后续任务生效。"));
     List<JSONObject> models = rows(a.state, "models");
     JSONObject current = null;
     for (JSONObject m : models)
@@ -662,10 +803,10 @@ final class Controls {
         current = m;
         break;
       }
-    String currentName = current == null ? "自动" : current.optString("model", "自动");
+    String currentName = current == null ? tr("自动") : current.optString("model", tr("自动"));
     if (phoneSettings) {
-      if (a.full()) row(v, "模型", "", currentName, () -> modelPicker(models));
-      else a.label(v, "模型 · " + currentName);
+      if (a.full()) row(v, tr("模型"), "", currentName, () -> modelPicker(models));
+      else a.label(v, tr("模型 · ") + currentName);
     } else modelRows(v, models);
     if (current != null) {
       JSONObject selected = current;
@@ -676,12 +817,12 @@ final class Controls {
         if (phoneSettings)
           row(
               v,
-              "思考强度",
+              tr("思考强度"),
               "",
-              s.optString("reasoningEffort", "默认"),
-              () -> select("思考强度", efforts, j -> patch("reasoningEffort", efforts.get(j))));
+              s.optString("reasoningEffort", tr("默认")),
+              () -> select(tr("思考强度"), efforts, j -> patch("reasoningEffort", efforts.get(j))));
         else {
-          a.pc.section(v, "思考强度");
+          a.pc.section(v, tr("思考强度"));
           a.pc.segment(
               v,
               efforts.toArray(new String[0]),
@@ -689,22 +830,22 @@ final class Controls {
               j -> patch("reasoningEffort", efforts.get(j)));
           a.gap(v, 10);
         }
-      } else a.label(v, "思考强度 · " + s.optString("reasoningEffort", "不可调"));
-      if (a.full()) row(v, "上下文", "", window(selected), () -> context(selected));
+      } else a.label(v, tr("思考强度 · ") + s.optString("reasoningEffort", tr("不可调")));
+      if (a.full()) row(v, tr("上下文"), "", window(selected), () -> context(selected));
     }
     if (phoneSettings && a.full()) {
       option(
           v,
-          "新会话由谁来做 · " + a.pc.agentName(s.optString("defaultRuntime", "index")),
+          tr("新会话由谁来做 · ") + a.pc.agentName(s.optString("defaultRuntime", "index")),
           () -> agents(k -> patch("defaultRuntime", k)));
       JSONObject comp = s.optJSONObject("compaction");
       boolean off = comp != null && comp.optBoolean("off");
       LinearLayout toggle = a.row();
       toggle.setMinimumHeight(a.dp(53));
       a.pad(toggle, 6, 7);
-      a.grow(toggle, a.pc.line("自动压缩", 16, a.INK, true));
+      a.grow(toggle, a.pc.line(tr("自动压缩"), 16, a.INK, true));
       Switch compaction = new Switch(a);
-      compaction.setContentDescription("自动压缩");
+      compaction.setContentDescription(tr("自动压缩"));
       compaction.setChecked(!off);
       compaction.setOnClickListener(
           x -> {
@@ -716,15 +857,45 @@ final class Controls {
       a.pc.rule(v, 6);
       option(
           v,
-          "压缩时机 · " + (comp == null ? 80 : comp.optInt("threshold", 80)) + "%",
+          tr("压缩时机 · ") + (comp == null ? 80 : comp.optInt("threshold", 80)) + "%",
           () ->
               select(
-                  "上下文使用比例",
+                  tr("上下文使用比例"),
                   Arrays.asList("50%", "60%", "70%", "80%", "90%"),
                   i -> patch("compaction.threshold", 50 + i * 10)));
     }
     if (phoneSettings) {
-      a.pc.section(page, "项目");
+      a.pc.section(page, tr("这个应用"));
+      LinearLayout app = a.card(page);
+      List<String> langs = Arrays.asList(Strings.SYSTEM, Strings.ZH, Strings.EN),
+          names = Arrays.asList(tr("跟随系统"), tr("简体中文"), "English");
+      String lang = a.getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM);
+      row(
+          app,
+          tr("界面语言"),
+          "",
+          names.get(Math.max(0, langs.indexOf(lang))),
+          () ->
+              select(
+                  tr("界面语言"),
+                  names,
+                  i -> {
+                    a.getSharedPreferences("options", 0)
+                        .edit()
+                        .putString("lang", langs.get(i))
+                        .apply();
+                    Strings.use(langs.get(i));
+                    a.rebuild();
+                  }));
+      row(
+          app,
+          tr("终端设置"),
+          tr("字号、自定义键和快捷命令"),
+          a.terminalSettings.size() + " px",
+          a.terminalSettings::open);
+      row(app, tr("检查更新"), "", a.diagnostics.version(), () -> a.diagnostics.checkUpdate(true));
+
+      a.pc.section(page, tr("项目"));
       LinearLayout projects = a.card(page);
       for (JSONObject ws : rows(a.state, "workspaces")) {
         String id = ws.optString("id");
@@ -739,18 +910,18 @@ final class Controls {
       if (a.full())
         option(
             projects,
-            "新建项目",
+            tr("新建项目"),
             () -> {
               close();
               dirs(null);
             });
-      runtimeRows(page, "正在运行");
+      runtimeRows(page, tr("正在运行"));
       if (!a.demo()) {
-        a.pc.section(page, "设备与账号");
+        a.pc.section(page, tr("设备与账号"));
         device(a.card(page));
       }
     }
-    sheet(phoneSettings ? "设置" : "运行方式", page);
+    sheet(phoneSettings ? tr("设置") : tr("运行方式"), page);
   }
 
   void agents(Consumer<String> cb) {
@@ -760,7 +931,7 @@ final class Controls {
         labels.add(p.optString("title", p.optString("kind")));
         kinds.add(p.optString("kind"));
       }
-    select("选择执行者", labels, i -> cb.accept(kinds.get(i)));
+    select(tr("选择执行者"), labels, i -> cb.accept(kinds.get(i)));
   }
 
   void chatOptions() {
@@ -797,45 +968,41 @@ final class Controls {
         dir.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         a.fill(metadata, dir);
       }
-    pc.section(v, "怎么做");
+    pc.section(v, tr("怎么做"));
     if (sid.isEmpty())
       option(
           v,
-          "在哪里 · " + a.name(wid),
+          tr("在哪里 · ") + a.name(wid),
           () -> {
             List<JSONObject> spaces = rows(a.state, "workspaces");
             List<String> names = new ArrayList<>();
             for (JSONObject w : spaces) names.add(a.name(w.optString("id")));
             select(
-                "选择项目",
+                tr("选择项目"),
                 names,
                 i -> {
-                  String draft = a.input.getText().toString();
-                  close();
-                  a.chat(spaces.get(i).optString("id"), "", "新建会话");
-                  a.input.setText(draft);
+                  String to = spaces.get(i).optString("id");
+                  if (!to.equals(wid)) moveDraft(wid, to);
                 });
           });
     if (sid.isEmpty() && a.full())
       option(
           v,
-          "切换执行者",
+          tr("切换执行者"),
           () ->
               agents(
                   k -> {
-                    String draft = a.input.getText().toString();
                     a.workspace.runtime = k;
                     a.workspace.permission = null;
                     close();
-                    a.chat(wid, "", "新建会话");
-                    a.input.setText(draft);
+                    a.chat(wid, "", tr("新建会话"));
                     chatOptions();
                   }));
     boolean index = Design.key(kind).equals("index");
     List<String> labels =
         index
-            ? Arrays.asList("确认每一步", "自动接受编辑", "计划模式", "工作区内放行", "完全放行")
-            : Arrays.asList("只读", "确认每一步", "工作区内放行", "完全放行");
+            ? Arrays.asList(tr("确认每一步"), tr("自动接受编辑"), tr("计划模式"), tr("工作区内放行"), tr("完全放行"))
+            : Arrays.asList(tr("只读"), tr("确认每一步"), tr("工作区内放行"), tr("完全放行"));
     List<String> modes =
         index
             ? Arrays.asList("ask", "accept-edits", "plan", "workspace", "full")
@@ -843,12 +1010,12 @@ final class Controls {
     if (a.full() && !a.workspace.terminal(sid))
       row(
           v,
-          "权限",
-          sid.isEmpty() ? "" : index ? "正在跑的这一轮从下一步起生效" : "下一轮生效",
-          modes.contains(permission) ? labels.get(modes.indexOf(permission)) : "工作区内放行",
+          tr("权限"),
+          sid.isEmpty() ? "" : index ? tr("正在跑的这一轮从下一步起生效") : tr("下一轮生效"),
+          modes.contains(permission) ? labels.get(modes.indexOf(permission)) : tr("工作区内放行"),
           () ->
               select(
-                  "选择权限",
+                  tr("选择权限"),
                   labels,
                   i -> {
                     String mode = modes.get(i);
@@ -864,42 +1031,44 @@ final class Controls {
                                 obj("workspaceId", wid, "taskId", sid, "permission", mode),
                                 r -> {
                                   close();
-                                  a.toast("已切换权限");
+                                  a.toast(tr("已切换权限"));
                                 });
                         };
-                    if (mode.equals("full")) confirm("完全放行？", "执行者可以在工作区之外操作，不再逐步确认。", apply);
+                    if (mode.equals("full"))
+                      confirm(tr("完全放行？"), tr("执行者可以在工作区之外操作，不再逐步确认。"), apply);
                     else apply.run();
                   }));
-    row(v, "运行方式", "模型、思考强度和上下文", "", this::settings);
-    pc.section(v, "这个会话");
+    row(v, tr("运行方式"), tr("模型、思考强度和上下文"), "", this::settings);
+    pc.section(v, tr("这个会话"));
     if (!sid.isEmpty()) {
       if (a.workspace.terminal(sid))
         option(
             v,
-            "终端画面",
+            tr("终端画面"),
             () -> {
               close();
               a.mirror.terminal();
             });
-      option(v, "查看改动并评论", () -> diff(obj("workspaceId", wid, "taskId", sid)));
+      option(v, tr("查看改动并评论"), () -> diff(obj("workspaceId", wid, "taskId", sid)));
       String key = pc.agent(wid, sid);
       List<JSONObject> chats = a.workspace.list(null);
       chats.removeIf(t -> !key.equals(t.optString("agent")) || sid.equals(t.optString("id")));
       if (!chats.isEmpty())
-        option(v, pc.agentName(key) + " 的其他会话", () -> a.workspace.choose("其他会话", chats));
+        option(v, tr("%s 的其他会话", pc.agentName(key)), () -> a.workspace.choose(tr("其他会话"), chats));
     }
+    for (Tool t : tools(wid)) option(v, t.label, t.open);
     if (a.full() && !a.workspace.terminal(sid))
       option(
           v,
-          "可视化回复",
+          tr("可视化回复"),
           () -> {
             close();
             a.reader.prompt();
           });
-    if (a.full() && a.running(sid)) option(v, "停止本轮", a::cancelTurn);
+    if (a.full() && a.running(sid)) option(v, tr("停止本轮"), a::cancelTurn);
     option(
         v,
-        "打开项目",
+        tr("打开项目"),
         () -> {
           close();
           a.switchTab(1);
@@ -908,12 +1077,39 @@ final class Controls {
         });
     option(
         v,
-        "重新读取",
+        tr("重新读取"),
         () -> {
           close();
           a.refresh(true);
         });
-    sheet(sid.isEmpty() ? "这次怎么做" : "会话信息", v);
+    sheet(sid.isEmpty() ? tr("这次怎么做") : tr("会话信息"), v);
+  }
+
+  // The other project may have an unfinished message of its own.
+  private void moveDraft(String from, String to) {
+    String old = Outbox.key(a.computer(), from, ""), next = Outbox.key(a.computer(), to, "");
+    String text = a.input.getText().toString(), there = a.mail.draft(next);
+    Runnable show =
+        () -> {
+          close();
+          a.chat(to, "", tr("新建会话"));
+        };
+    Runnable move =
+        () -> {
+          a.mail.draft(old, "");
+          a.mail.draft(next, text);
+          a.attachments.move(old, next);
+          show.run();
+        };
+    boolean here = !text.trim().isEmpty() || a.attachments.any(old);
+    if (!here || there.isEmpty() && !a.attachments.any(next)) {
+      (here ? move : show).run();
+      return;
+    }
+    select(
+        tr("「%s」里已有一份草稿", a.name(to)),
+        Arrays.asList(tr("打开那份草稿，这份留在原项目"), tr("用现在写的替换它")),
+        i -> (i == 0 ? show : move).run());
   }
 
   void diff(JSONObject target) {
@@ -923,12 +1119,12 @@ final class Controls {
   void modelPicker(List<JSONObject> models) {
     LinearLayout box = a.column();
     modelRows(box, models);
-    sheet("模型", box);
+    sheet(tr("模型"), box);
   }
 
   void modelRows(LinearLayout box, List<JSONObject> models) {
     if (models.isEmpty()) {
-      a.label(box, "电脑尚未提供可选模型");
+      a.label(box, tr("电脑尚未提供可选模型"));
       return;
     }
     for (JSONObject cr : rows(a.state, "credentials")) {
@@ -957,7 +1153,7 @@ final class Controls {
                     obj("id", id, "model", name),
                     r -> {
                       close();
-                      a.toast("已切换模型");
+                      a.toast(tr("已切换模型"));
                     }));
       }
     }
@@ -966,7 +1162,7 @@ final class Controls {
   String window(JSONObject m) {
     int n = m.optInt("context");
     if (n > 0) return size(n);
-    return m.optInt("window") > 0 ? "自动 (" + size(m.optInt("window")) + ")" : "自动";
+    return m.optInt("window") > 0 ? tr("自动 (") + size(m.optInt("window")) + ")" : tr("自动");
   }
 
   String size(int n) {
@@ -981,9 +1177,9 @@ final class Controls {
       for (int i = 0; i < options.length(); i++)
         if (options.optInt(i) > 0) sizes.add(options.optInt(i));
     List<String> labels = new ArrayList<>();
-    for (int n : sizes) labels.add(n == 0 ? "自动" : size(n));
+    for (int n : sizes) labels.add(n == 0 ? tr("自动") : size(n));
     select(
-        "上下文大小",
+        tr("上下文大小"),
         labels,
         i ->
             a.write(
@@ -997,7 +1193,7 @@ final class Controls {
                     sizes.get(i)),
                 r -> {
                   close();
-                  a.toast("已更新上下文");
+                  a.toast(tr("已更新上下文"));
                 }));
   }
 }
