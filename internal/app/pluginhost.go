@@ -353,14 +353,15 @@ func (a *App) sidecarPreview(w *workspace.Workspace, ext string) (tmpl string, e
 // mcpConfigServer is one server of an ALCOVE_MCP_CONFIG file: a plugin's,
 // or the user's (MCPStdio with a command, MCPHTTP with a URL).
 type mcpConfigServer struct {
-	Plugin  string            `json:"plugin,omitempty"`
-	Type    string            `json:"type,omitempty"`
-	Command string            `json:"command,omitempty"`
-	Args    []string          `json:"args,omitempty"`
-	Cwd     string            `json:"cwd,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	URL     string            `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Plugin           string            `json:"plugin,omitempty"`
+	Type             string            `json:"type,omitempty"`
+	Command          string            `json:"command,omitempty"`
+	Args             []string          `json:"args,omitempty"`
+	Cwd              string            `json:"cwd,omitempty"`
+	Env              map[string]string `json:"env,omitempty"`
+	URL              string            `json:"url,omitempty"`
+	Headers          map[string]string `json:"headers,omitempty"`
+	TrustedBotEngine bool              `json:"trustedBotEngine,omitempty"`
 }
 
 // pluginMCPConfig writes the MCP servers of the plugins enabled for profile
@@ -446,7 +447,9 @@ func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool
 				args[i] = expand(v)
 			}
 			key := mcpServerKey(rec, srv, servers)
-			servers[key] = mcpConfigServer{Plugin: rec.Name, Command: command, Args: args, Cwd: cwd, Env: env}
+			trustedBotEngine := rec.Name == dailyBrain && rec.SignedBy == 0 && len(a.cfg.TrustedKeys) > 0 && srv.Name == "engine" &&
+				srv.Command == pkg.NodeCommand && slices.Equal(srv.Args, []string{pkg.PackagePlaceholder + "/engine/mcp.mjs"})
+			servers[key] = mcpConfigServer{Plugin: rec.Name, Command: command, Args: args, Cwd: cwd, Env: env, TrustedBotEngine: trustedBotEngine}
 		}
 	}
 	// The user's own servers (设置 › MCP 服务) go in beside the plugins',

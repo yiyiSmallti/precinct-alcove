@@ -76,20 +76,13 @@ func darwinBotCommand(spec LaunchSpec) (*exec.Cmd, error) {
 		profile += workspaceWriteRules(spec)
 	}
 	for _, root := range memory.Roots {
-		filters := memorySubpaths(root)
-		profile += " (deny file-write* " + filters + ")"
-		if !memory.Shared {
-			profile += " (deny file-read* " + filters + ")"
-		}
+		profile += memoryFileRules(root, memory.Shared)
 	}
 	if memory.Own != "" {
 		profile += " (allow file-read* file-write* " + memorySubpaths(memory.Own) + ")"
 		for _, root := range memory.Roots {
 			if memoryChild(memory.Own, root) {
-				profile += " (deny file-write* " + memorySubpaths(root) + ")"
-				if !memory.Shared {
-					profile += " (deny file-read* " + memorySubpaths(root) + ")"
-				}
+				profile += memoryFileRules(root, memory.Shared)
 			}
 		}
 	}
@@ -105,6 +98,15 @@ func darwinBotCommand(spec LaunchSpec) (*exec.Cmd, error) {
 	}
 	args := append([]string{"-p", profile, "--", command}, spec.Args...)
 	return exec.Command("/usr/bin/sandbox-exec", args...), nil
+}
+
+func memoryFileRules(root string, shared bool) string {
+	filters := memorySubpaths(root)
+	if !shared {
+		return " (deny file-read* file-write* " + filters + ")"
+	}
+	return " (deny file-write* " + filters + ")" +
+		` (deny file-read* (require-all (require-any ` + filters + `) (regex #"/[.][eE][nN][gG][iI][nN][eE](/|$)")))`
 }
 
 func memoryChild(parent, child string) bool {

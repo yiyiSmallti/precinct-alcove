@@ -44,6 +44,14 @@ func TestBotMemoryConfinesExecutor(t *testing.T) {
 	if err := os.WriteFile(note, []byte("a bot note"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	engine := filepath.Join(memory, ".engine")
+	if err := os.Mkdir(engine, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	descriptor := filepath.Join(engine, "mcp.json")
+	if err := os.WriteFile(descriptor, []byte("private tool credentials"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	spec := LaunchSpec{Kind: "claude-code", Command: "/bin/cat", Args: []string{note}, Cwd: workspace,
 		BotMemory: BotMemoryPolicy{Roots: []string{memory}}}
 	command, err := runtimeCommand(spec)
@@ -66,6 +74,14 @@ func TestBotMemoryConfinesExecutor(t *testing.T) {
 	}
 	if out, err := command.CombinedOutput(); err != nil || string(out) != "a bot note" {
 		t.Fatalf("shared read: %q, %v", out, err)
+	}
+	spec.Args = []string{descriptor}
+	command, err = runtimeCommand(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := command.CombinedOutput(); err == nil {
+		t.Fatalf("shared executor read private tool credentials: %q", out)
 	}
 	spec.Command, spec.Args = "/usr/bin/touch", []string{filepath.Join(memory, "new.txt")}
 	command, err = runtimeCommand(spec)

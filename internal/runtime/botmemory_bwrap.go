@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 )
 
 func linuxBotCommand(spec LaunchSpec) (*exec.Cmd, error) {
@@ -81,10 +82,11 @@ func linuxBotCommand(spec LaunchSpec) (*exec.Cmd, error) {
 			continue
 		}
 		if memory.Shared {
-			args = append(args, "--ro-bind", root, root)
-			if memoryChild(root, own) {
-				args = append(args, "--bind", own, own)
+			mounts, err := sharedMemoryMounts(root, own, roots)
+			if err != nil {
+				return nil, err
 			}
+			args = append(args, mounts...)
 		} else {
 			args = append(args, "--tmpfs", root)
 			if memoryChild(root, own) {
@@ -95,4 +97,32 @@ func linuxBotCommand(spec LaunchSpec) (*exec.Cmd, error) {
 	}
 	args = append(args, "--", command)
 	return exec.Command(bwrap, append(args, spec.Args...)...), nil
+}
+
+func sharedMemoryMounts(dir, own string, roots []string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"--tmpfs", dir}
+	group := filepath.Base(dir) == "bots" || filepath.Base(dir) == ".drafts"
+	for _, entry := range entries {
+		if entry.Name() == ".engine" || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		switch {
+		case path == own:
+			args = append(args, "--bind", path, path)
+		case entry.IsDir() && (group || slices.Contains(roots, path) || memoryChild(path, own)):
+			mounts, err := sharedMemoryMounts(path, own, roots)
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, mounts...)
+		case entry.IsDir() || entry.Type().IsRegular():
+			args = append(args, "--ro-bind-try", path, path)
+		}
+	}
+	return append(args, "--remount-ro", dir), nil
 }
