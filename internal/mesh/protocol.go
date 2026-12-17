@@ -10,6 +10,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -115,6 +116,9 @@ const (
 	// host's store, where its plugin reads it.
 	MethodPluginSecretSet = "remote.plugin.secret.set"
 	NotifyUI              = "remote.ui"
+	// MethodPluginSaveHook asks the resident host's plugins about a file a
+	// window's editor is about to save.
+	MethodPluginSaveHook = "remote.plugin.saveHook"
 	// ADR 0019 决定 3: a plugin's task handed to another device.
 	MethodDispatchStart = "remote.dispatch.start"
 	MethodDispatchWait  = "remote.dispatch.wait"
@@ -496,6 +500,9 @@ type TerminalWatchResponse struct {
 	// Watch numbers this watch among the peer's watches of the session;
 	// its frames carry the same number, and Seq counts within it.
 	Watch uint64 `json:"watch,omitempty"`
+	// Commands marks the rows that are commands the shell ran (digests,
+	// never their text).
+	Commands *termmarks.Set `json:"commands,omitempty"`
 }
 
 // TerminalUpdatePush pushes a terminal session's live state and optional
@@ -520,6 +527,8 @@ type TerminalFramePush struct {
 	// Watch is the number of the watch this frame belongs to (see
 	// TerminalWatchResponse.Watch): a frame of another is stale.
 	Watch uint64 `json:"watch,omitempty"`
+	// Commands replaces the watch's command marks when they changed.
+	Commands *termmarks.Set `json:"commands,omitempty"`
 }
 
 // PanelTask is one row of the task panel a plugin pushed.
@@ -633,6 +642,27 @@ type PluginSecretRequest struct {
 	Value  []byte `json:"value"`
 }
 
+// PluginPrepareRequest names the package to check: the file at Path, or
+// with Source a folder or a Git repository.
+type PluginPrepareRequest struct {
+	Path   string `json:"path"`
+	Source string `json:"source,omitempty"` // "", folder or git
+}
+
+// PluginSaveHookRequest is the text an editor is about to save over Path,
+// relative to the workspace when inside it.
+type PluginSaveHookRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	Path        string `json:"path"`
+	Text        string `json:"text"`
+}
+
+// PluginSaveHookResponse is the text to save, or why not to.
+type PluginSaveHookResponse struct {
+	Text   string `json:"text"`
+	Denied string `json:"denied,omitempty"`
+}
+
 // PluginUIActionRequest is a click in a plugin's page.
 type PluginUIActionRequest struct {
 	Plugin       string          `json:"plugin"`
@@ -657,15 +687,19 @@ type TerminalInputRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId"`
 	Data        []byte `json:"data"`
+	// Clear clears the resident host's terminal instead of typing Data.
+	Clear bool `json:"clear,omitempty"`
 }
 
 // TerminalStartRequest opens a terminal session running Program (claude,
 // codex, shell) in a workspace.
 type TerminalStartRequest struct {
-	First       string           `json:"first,omitempty"`
-	Options     termsess.Options `json:"options,omitzero"`
-	WorkspaceID string           `json:"workspaceId"`
-	Program     string           `json:"program"`
+	First string `json:"first,omitempty"`
+	// WorktreeTaskID names a task in WorkspaceID, never a client-provided path.
+	WorktreeTaskID string           `json:"worktreeTaskId,omitempty"`
+	Options        termsess.Options `json:"options,omitzero"`
+	WorkspaceID    string           `json:"workspaceId"`
+	Program        string           `json:"program"`
 }
 
 // TaskPermissionRequest sets a task's tier (ADR 0018).
@@ -727,6 +761,9 @@ type BotSendRequest struct {
 // CardCreateRequest makes a card on the called device, the home of its
 // assignee. ID is the caller's, so a resend makes no second card.
 type CardCreateRequest struct {
+	// At is when the owner made the card: one that waited in an outbox while
+	// its bot was deleted is refused.
+	At          time.Time  `json:"at,omitzero"`
 	ID          string     `json:"id"`
 	Title       string     `json:"title"`
 	Body        string     `json:"body,omitempty"`
@@ -899,6 +936,9 @@ type TaskSendRequest struct {
 	// (permission.Tiers); empty is the desktop's default. Ignored when
 	// continuing a task: that one has its own (remote.task.permission.set).
 	Permission string `json:"permission,omitempty"`
+	// InputKind is "launch" for the first message of a terminal session
+	// just opened; empty is a message of the user's.
+	InputKind string `json:"inputKind,omitempty"`
 }
 
 // TaskSendResponse identifies the session and runtime that accepted the message.

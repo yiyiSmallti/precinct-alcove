@@ -23,11 +23,11 @@ var LookupPR = forge.Lookup
 // Gitea is read with the member's git credential, GitHub through the
 // GitHub CLI plugin's gh or else the user's own, as their agent runs it.
 func (a *App) SessionPullRequest(ctx context.Context, wsID, dir, known string) (*forge.PR, error) {
-	return LookupPR(ctx, dir, known, a.sessionForgeOptions(wsID, dir))
+	return LookupPR(ctx, dir, known, a.forgeOptions(wsID, dir))
 }
 
-func (a *App) sessionForgeOptions(wsID, dir string) forge.Options {
-	return forge.Options{GitHubCLI: func(ctx context.Context) (string, []string) {
+func (a *App) forgeOptions(wsID, dir string) forge.Options {
+	return forge.Options{Credentials: a.forgeCredentials, GitHubCLI: func(ctx context.Context) (string, []string) {
 		if w, err := a.Workspaces.Find(wsID); err == nil {
 			lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
 			if dir != w.Dir {

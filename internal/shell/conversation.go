@@ -149,6 +149,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			}
 			s.switchMenu(m, v, tk)
 			s.gitMenu(m, v, tk)
+			if !s.isRemote() && taskDir(v, tk) != "" && m.Item(tx("Git 历史")).Chosen() {
+				s.openGitHistory(v, tk)
+			}
 			if tk.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
 				if m.Item(tx("查看改动")).Chosen() {
 					s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
@@ -249,6 +252,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				if s.chatActionCard(c, pal, v, tk) {
 					return
 				}
+				s.backgroundNote(c, v, tk)
 				s.vaultCard(c, pal, v, tk)
 				s.layerSlips(c, pal, v, tk)
 				if !inline {
@@ -825,6 +829,15 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	es := displayEntries(tk)
 	var rows []threadRow
 	add := func(key string, draw func()) { rows = append(rows, threadRow{key: key, draw: draw}) }
+	// What became of the pull request stands after the turn it was seen at.
+	notices := func(turn int, last bool) {
+		for i, n := range tk.pr.watch.Notices {
+			if n.Turn == turn || last && n.Turn > turn {
+				add(fmt.Sprintf("pr-notice:%d:%d", n.At.UnixNano(), i), func() { prNotice(c, pal, n) })
+			}
+		}
+	}
+	prTurn := 0
 	turn := ""
 	// The answers given before any message of the user's, drawn once.
 	untold := true
@@ -833,6 +846,10 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	pending := s.planPending(v, tk)
 	for i := 0; i < len(es); {
 		e := es[i]
+		if e.Kind == events.User {
+			notices(prTurn, false)
+			prTurn++
+		}
 		if planConfirm(e) {
 			// The plan the user confirmed: no message of theirs, the
 			// card's line in its place, the plan behind it.
@@ -886,6 +903,7 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		})
 		rows[len(rows)-1].run = run
 	}
+	notices(prTurn, true)
 	// The message on its way stands where the transcript will put it, in
 	// the user's own bubble, from the moment it is sent.
 	echo := s.sendingShown(v, tk)

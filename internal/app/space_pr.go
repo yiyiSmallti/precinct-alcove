@@ -38,7 +38,7 @@ func (a *App) checkSpacePR(row SpaceRow) error {
 		}
 	}
 	// A linked PR can already have closed while a new one uses this branch.
-	open, err := forge.OpenBranchPR(ctx, w.Dir, row.Info.Branch, a.sessionForgeOptions(w.ID, w.Dir))
+	open, err := forge.OpenBranchPR(ctx, w.Dir, row.Info.Branch, a.forgeOptions(w.ID, w.Dir))
 	if err != nil {
 		return unknown
 	}

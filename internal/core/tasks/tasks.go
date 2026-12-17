@@ -84,6 +84,9 @@ const RuntimeTerminal = "terminal"
 type Terminal struct {
 	// Program is "claude", "codex" or "shell" (the login shell).
 	Program string `json:"program"`
+	// Shell is "cmd" for a login-shell session running Windows' cmd, which
+	// joins commands its own way; "" for any other.
+	Shell string `json:"shell,omitempty"`
 	// AgentSession is the agent's own session id: the one Alcove gave
 	// claude (--session-id), or the one codex reported; "" for a shell or
 	// before codex reported it.

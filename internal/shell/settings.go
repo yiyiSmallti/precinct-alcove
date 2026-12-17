@@ -362,6 +362,8 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
+	s.terminalSettings(c, pal)
+
 	if ap != (app.Appearance{}) {
 		ui.Row(c).Children(func() {
 			if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {

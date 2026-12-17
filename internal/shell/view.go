@@ -25,7 +25,7 @@ func (s *Shell) View(c *ui.Context) {
 			focusInput = nil // its box does not show
 		}
 	}()
-	pal := useTheme(c, s.settings.Appearance)
+	pal := s.extensionTheme(c)
 	s.faces.indexMoodOK = false
 	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
 		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
@@ -45,10 +45,11 @@ func (s *Shell) View(c *ui.Context) {
 		root.Background(pal.canvas)
 	}
 	root.Children(func() {
-		s.window(c, pal, ui.Row(c).Fill())
+		s.extensionWindow(c, pal)
 		s.undoToast(c, pal)
 		s.taskAlertToast(c, pal)
 		s.voiceToast(c, pal)
+		s.portToast(c, pal)
 		s.planDialog(c, pal)
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
@@ -56,7 +57,9 @@ func (s *Shell) View(c *ui.Context) {
 		s.worktreeDialog(c, pal)
 		s.teamFolderDialog(c, pal)
 		s.botManagementDialog(c, pal)
+		s.botRemovalDialog(c, pal)
 		s.remoteChangeDialog(c, pal)
+		s.fileDialogs(c, pal)
 		// A different conversation must never inherit an unfinished password field.
 		if f := s.vault; f != nil && f.owner == nil && !f.visible {
 			s.closeVault(false)
@@ -83,6 +86,10 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
 			return
 		}
+		if s.gitHistoryCurrent() {
+			s.onSheet(c, pal, func() { s.gitHistoryOverlay(c, pal) })
+			return
+		}
 		switch {
 		case strings.HasPrefix(s.page, pageWS):
 			if v := s.view(strings.TrimPrefix(s.page, pageWS)); v != nil {
@@ -104,6 +111,10 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.issuesView(c, pal) })
 		case s.page == PageCloister:
 			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
+		case s.page == extensionTools:
+			s.onSheet(c, pal, func() { s.extensionToolsView(c, pal) })
+		case strings.HasPrefix(s.page, extensionPage):
+			s.onSheet(c, pal, func() { s.extensionPanel(c, pal) })
 		case s.page == PagePlugins:
 			s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
@@ -203,6 +214,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 	s.editorSettings(c, pal)
+	s.openWithSettings(c, pal)
 
 	soulSummary := tx("内置默认")
 	if s.soul.Custom {

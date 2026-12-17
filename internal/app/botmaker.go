@@ -1162,6 +1162,7 @@ func (a *App) BotDraftPages() []bots.Page {
 // is checked once more, network "*" and auto sends keep only the boxes
 // ticked, and the bot becomes a contact (a new version for 维护).
 func (a *App) ConfirmBotDraft(ctx context.Context, id, stamp string, ticks map[string]bool) (bots.Bot, error) {
+	defer a.useBot(id)()
 	unlock, err := a.lockDraft(id)
 	if err != nil {
 		return bots.Bot{}, err

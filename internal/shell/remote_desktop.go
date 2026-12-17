@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -45,6 +46,15 @@ func (s *Shell) RemoteTerminalStart(ctx context.Context, req mesh.TerminalStartR
 	if req.Program != termsess.Shell && termsess.Find(ctx, req.Program) == "" {
 		return "", errors.New("目标设备找不到 " + req.Program)
 	}
+	// The task's own worktree, read here: never a path the controller sent.
+	var wt *worktree.Info
+	if req.WorktreeTaskID != "" {
+		parent, ok := s.App.Tasks.Get(req.WorkspaceID, req.WorktreeTaskID)
+		if req.Program != termsess.Shell || !ok || parent.Worktree == nil {
+			return "", errors.New("找不到当前任务的独立副本，无法打开终端")
+		}
+		wt = parent.Worktree
+	}
 	var tk *taskView
 	s.now(func() {
 		s.withLocalState(func() {
@@ -54,7 +64,7 @@ func (s *Shell) RemoteTerminalStart(ctx context.Context, req mesh.TerminalStartR
 				}
 			}
 			if v := s.view(req.WorkspaceID); v != nil && !s.quitting.Load() {
-				tk = s.startDeviceTerminal(v, req.Program, false, nil, "", "", req.First, &req.Options)
+				tk = s.startDeviceTerminal(v, req.Program, false, wt, "", "", req.First, &req.Options, nil)
 			}
 		})
 	})

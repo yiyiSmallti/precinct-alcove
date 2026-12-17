@@ -290,6 +290,36 @@ func (s *Shell) RemoteTerminalInput(wsID, sessionID string, data []byte) error {
 	return nil
 }
 
+// RemoteTerminalClear clears a live session's terminal for another device that
+// shows it, as 清空 in this window does.
+func (s *Shell) RemoteTerminalClear(wsID, sessionID string) error {
+	err := errors.New("终端会话已退出")
+	s.now(func() {
+		s.withLocalState(func() {
+			v := s.views[wsID]
+			if v == nil {
+				return
+			}
+			tk := v.tasks[sessionID]
+			if tk == nil || tk.term == nil || tk.term.term == nil {
+				return
+			}
+			err = nil
+			if link := tk.term.link; link != nil {
+				// The daemon's terminal clears; this one shows its frames.
+				link.Clear(vterm.ClearScreen)
+				tk.termTools.cleared(tk.term.term)
+				return
+			}
+			if tk.term.term.ClearScreen() {
+				tk.term.marks.Clear()
+				tk.termTools.cleared(tk.term.term)
+			}
+		})
+	})
+	return err
+}
+
 // RemoteTerminalResume implements app.TerminalController: opens again a
 // session whose program ended, as its 继续 button does. A session that runs
 // or is starting is left alone.

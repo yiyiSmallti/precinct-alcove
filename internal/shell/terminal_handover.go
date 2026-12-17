@@ -144,8 +144,15 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	// What the task shows is the whole conversation, as the transcript has
 	// it: the turns of both sides.
 	term := ts.term
+	var gone <-chan struct{}
 	if term != nil {
-		s.endTerminalByAlcove(v, tk) // gives k back too, once its program is gone
+		gone = term.Done()
+		if ts.link != nil {
+			gone = ts.link.Exited()
+			k.meta.HeldBy = tk.meta.ID
+			s.App.SetHeld(v.ws.ID, k.meta.ID, tk.meta.ID)
+		}
+		s.hangUp(v, tk) // gives k back too, once its program is gone
 	}
 	// The runtime's own event watermark stays: a new task starts at 0.
 	// A transcript not yet read in full (a terminal opened a moment ago)
@@ -172,7 +179,7 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 		if term != nil {
 			// The terminal's program lets go of the session first.
 			select {
-			case <-term.Done():
+			case <-gone:
 			case <-time.After(10 * time.Second):
 				err = errors.New(tx("终端里的程序还没退出，等它退出后在任务上再试"))
 			}

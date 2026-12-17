@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +39,7 @@ const permissionWait = 86400
 
 // Launch is how a terminal session's program starts.
 type Launch struct {
+	PluginLaunch
 	Executable          string
 	ExtraArgs, ExtraEnv []string
 	Options             Options
@@ -105,7 +105,7 @@ func (l Launch) ClaudeSettings() []byte {
 			h["timeout"] = 15
 		}
 		matcher := ""
-		if ev == "PreToolUse" || ev == "PostToolUse" {
+		if (ev == "PreToolUse" || ev == "PostToolUse") && !l.AllTools {
 			matcher = TerminalTools
 		}
 		hooks[ev] = []any{map[string]any{"matcher": matcher, "hooks": []any{h}}}
@@ -193,11 +193,7 @@ func (l Launch) Command() []string {
 	if sh == "" {
 		sh = LoginShell()
 	}
-	drop := Dropped(os.Environ())
-	for _, pair := range l.ExtraEnv {
-		key, _, _ := strings.Cut(pair, "=")
-		drop = slices.DeleteFunc(drop, func(k string) bool { return strings.EqualFold(k, key) })
-	}
+	drop := l.kept(Dropped(os.Environ()))
 	args := l.Args()
 	if runtime.GOOS == "windows" {
 		var b strings.Builder
@@ -206,6 +202,9 @@ func (l Launch) Command() []string {
 		}
 		if args == nil {
 			return []string{sh, "-NoLogo", "-NoExit", "-Command", b.String()}
+		}
+		if l.Raw != "" {
+			return []string{sh, "-NoLogo", "-Command", b.String() + l.Raw}
 		}
 		b.WriteString("& ")
 		for i, a := range args {
@@ -230,6 +229,10 @@ func (l Launch) Command() []string {
 	if args == nil {
 		// The login shell itself, as a terminal app starts it.
 		b.WriteString(" " + shQuote(sh) + " -l")
+	} else if l.Raw != "" {
+		// A plugin's line may be more than one command: a shell of its own
+		// runs it, whatever the login shell's language is.
+		b.WriteString(" /bin/sh -c " + shQuote(l.Raw))
 	} else {
 		for _, a := range args {
 			b.WriteString(" " + shQuote(a))
@@ -240,7 +243,7 @@ func (l Launch) Command() []string {
 
 // Env is what Alcove adds to the program's environment.
 func (l Launch) Env() []string {
-	return append([]string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}, l.ExtraEnv...)
+	return append([]string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}, l.addedEnv()...)
 }
 
 // Dropped are the variables of env a terminal session does not inherit:

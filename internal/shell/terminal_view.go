@@ -19,6 +19,8 @@ import (
 func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 	ts := tk.term
 	switch {
+	case ts.rejoining:
+		return markRun, tx("正在接回")
 	case ts.launching:
 		return markRun, tx("启动中")
 	case !ts.alive() && tk.meta.Terminal.Exited:
@@ -68,7 +70,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if !overview && s.sheetW(c) >= 1100 && tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
-		if n := s.prLink(v, tk); !overview && n > 0 && s.sheetW(c) >= 1100 {
+		if n := s.prLink(v, tk); !overview && n > 0 && s.sideRoom(c) {
 			tag(c, pal, fmt.Sprintf(tx("分支 PR #%d"), n))
 		}
 	}, actions: func() {
@@ -144,6 +146,8 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.installCard(c, pal, v, tk)
 			case view == viewTerminal && separate:
 				ui.Text(c, "终端正在独立标签中显示").FontSize(13).TextColor(pal.subtle)
+			case view == viewTerminal && s.terminalInSide(v, tk):
+				s.terminalOverview(c, pal, v, tk)
 			case view == viewTerminal:
 				s.terminalPane(c, pal, v, tk)
 			default:
@@ -232,7 +236,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	term := ts.term
 	if term == nil {
 		if ts.hist == nil {
-			ts.hist = historyTerminal(s.App.TerminalDir(tk.meta.ID), ts.exitHistory, vterm.Font{Family: s.settings.Appearance.CodeFont})
+			ts.hist = s.historyTerminal(v, tk, s.App.TerminalDir(tk.meta.ID), ts.exitHistory)
 		}
 		term = ts.hist
 	}
@@ -247,12 +251,9 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		return
 	}
 	ui.Column(c).Key("term:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
-		el := vterm.View(c, term).Fill()
-		if ts.term != nil {
-			v.desk.focusScreen(el, tk.meta.ID)
-		}
+		s.terminalGrid(c, pal, v, tk, term, ts.term != nil, ts.term != nil)
 	})
-	if ts.term == nil {
+	if ts.term == nil && !ts.launching {
 		ui.Text(c, tx("程序已退出，上面是它最后的终端内容。")).FontSize(12).TextColor(pal.subtle).Padding(4, 16, 8)
 	}
 }
@@ -477,24 +478,28 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 	if runtime.GOOS == "windows" {
 		argv = []string{sh, "-NoLogo", "-Command", cmd}
 	}
-	term, err := vterm.New(vterm.Options{Command: argv, Dir: v.ws.Dir,
+	opts := vterm.Options{Command: argv, Dir: v.ws.Dir,
 		OnExit: func(code int) {
 			s.post(func() {
 				s.withLocalState(func() {
 					ts.installing = false
 					if code == 0 {
-						ts.hist = nil
+						ts.closeHistory()
 						s.launchTerminal(v, tk, false, false, "")
 					} else {
 						ts.err = fmt.Sprintf(tx("安装命令没有成功（代码 %d），可以在终端视图里看输出。"), code)
 					}
 				})
 			})
-		}})
+		}}
+	started := s.configureTerminal(&opts)
+	term, err := vterm.New(opts)
 	if err != nil {
 		ts.err = tx("无法打开终端：") + describe(err)
 		return
 	}
+	started(term)
+	ts.closeHistory()
 	ts.missing, ts.installing, ts.hist = false, true, term
 	tk.meta.Terminal.View = viewTerminal
 }

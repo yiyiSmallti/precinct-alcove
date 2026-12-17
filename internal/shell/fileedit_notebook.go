@@ -160,6 +160,18 @@ func (ns *notebookEditState) showSource(e *fileEdit, on bool) {
 	ns.err, ns.sourceMode = "", false
 }
 
+// take shows text, written to disk in place of the cells. One that is not a
+// notebook any more shows as source.
+func (ns *notebookEditState) take(e *fileEdit, text string) {
+	applyText(e.buf, text)
+	ns.bufAt = ^uint64(0) // the cells are read from the source again
+	ns.showSource(e, false)
+	if ns.err != "" {
+		ns.sourceMode = true
+	}
+	e.savedRev = ns.rev
+}
+
 func (ns *notebookEditState) close() {
 	ns.queue, ns.ask = nil, nil
 	ns.endKernel()

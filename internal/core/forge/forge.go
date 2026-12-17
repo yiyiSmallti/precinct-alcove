@@ -6,8 +6,7 @@
 // credentials, Cloister holds none), so Gitea goes first: any origin host
 // whose /api/v1/version answers is Gitea (or Forgejo), read with the git
 // credential the member pushes with. github.com goes through the GitHub
-// CLI the user's agent opens pull requests with. Other forges have no pull
-// request here.
+// CLI the user's agent opens pull requests with. Hosted providers use repository-scoped tokens.
 package forge
 
 import (
@@ -24,7 +23,7 @@ import (
 
 // PR is a pull request as the side panel shows it.
 type PR struct {
-	Forge  string // "gitea" or "github"
+	Forge  string
 	URL    string
 	Number int
 	Title  string
@@ -35,19 +34,36 @@ type PR struct {
 	// know (yet).
 	Mergeable string
 	// Review is approved, changes_requested or "" (none decided yet).
-	Review   string
-	Branch   string // the head branch
-	Base     string
-	Head     string // the head commit
-	MergedAt time.Time
-	ClosedAt time.Time
-	Checks   []Check
-	Comments []Comment
+	Review    string
+	Branch    string // the head branch
+	Base      string
+	Head      string // the head commit
+	MergedAt  time.Time
+	ClosedAt  time.Time
+	Checks    []Check
+	Comments  []Comment
+	Body      string
+	Reviewers []string
+	Auto      bool
+	NodeID    string
+	// People are the Reviewers with the ids their forge removes them by; an
+	// id it did not give is "".
+	People []Person
+	// Warning says why the verdict or the checks could not be read in full;
+	// Note what else the page leaves out (a long list, a discussion).
+	Warning string
+	Note    string
 }
 
 // Check is one status or check run of the head commit: State is pending,
 // success, failure or skipped.
 type Check struct {
+	Job      string
+	Workflow bool // Job identifies the workflow run when GitHub has no job link.
+	// Run is the rest of the job's address where a number alone does not
+	// name it: the GitLab project or the Gitea run it is in, or the Azure
+	// policy evaluation that queues it.
+	Run   string
 	Name  string
 	State string
 	URL   string
@@ -56,10 +72,13 @@ type Check struct {
 // Comment is a comment on the pull request, a review's summary, or a
 // review comment on a line (Path set, "file:line").
 type Comment struct {
-	ID     string
-	Author string
-	Body   string
-	Path   string
+	ID                   string
+	Thread               string
+	Root                 string
+	Resolvable, Resolved bool
+	Author               string
+	Body                 string
+	Path                 string
 	// Review is a review's verdict (approved, changes_requested) on a
 	// review summary; "" on a plain comment.
 	Review string
@@ -100,6 +119,7 @@ func (p *PR) ChecksState() string {
 
 // Options are what Lookup needs from Alcove.
 type Options struct {
+	Credentials func(web string) (Access, error)
 	// GitHubCLI finds gh and the variables to run it with; "" when it is
 	// not installed. Called only for a github.com origin.
 	GitHubCLI func(ctx context.Context) (string, []string)
@@ -127,17 +147,17 @@ func Lookup(ctx context.Context, dir, known string, o Options) (*PR, error) {
 		}
 		branch = b
 	}
-	if r.host == "github.com" {
-		return githubLookup(ctx, dir, branch, known, o)
-	}
-	g, err := giteaFor(ctx, dir, r)
-	if err != nil {
+	c, err := connect(ctx, dir, r, o)
+	if err != nil || c == nil {
 		return nil, err
 	}
-	if g == nil {
-		return nil, nil // not Gitea
+	if known == "" {
+		return c.byBranch(ctx, branch, o)
 	}
-	return g.lookup(ctx, branch, known)
+	if c, err = c.at(ctx, known, o); err != nil {
+		return nil, err
+	}
+	return c.read(ctx, "", known, nil)
 }
 
 // remote is an origin URL taken apart: the web base the repository's path
@@ -189,7 +209,7 @@ func parseRemote(raw string) (remote, error) {
 	return r, nil
 }
 
-var pullNumber = regexp.MustCompile(`/pulls?/(\d+)`)
+var pullNumber = regexp.MustCompile(`(?i)/(?:pulls?|pull-requests|merge_requests|pullrequest)/(\d+)`)
 
 // NumberOf is the pull request number in a pull request's URL, 0 when it
 // names none.

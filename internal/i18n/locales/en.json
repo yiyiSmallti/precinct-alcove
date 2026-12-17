@@ -2020,5 +2020,15 @@
   "未开启": "Off",
   "等待确认": "Waiting for confirmation",
   "包括我自己": "Include myself",
-  "包括我自己（Linear 令牌对应的账号）做的操作": "Include actions by me (the account of the Linear token)"
+  "包括我自己（Linear 令牌对应的账号）做的操作": "Include actions by me (the account of the Linear token)",
+  "Git 历史": "Git history",
+  "只列出前 %d 项": "Only the first %d items are listed",
+  "提交历史图、diff、检出与分支操作": "Commit graph, diffs, checkout and branches",
+  "搜索文件内容": "Search in files",
+  "没有保存：": "Not saved: ",
+  "正在接回": "Reconnecting",
+  "用…打开": "Open with…",
+  "端口": "Ports",
+  "跟随外观": "Match appearance",
+  "默认 %s": "Default: %s"
 }

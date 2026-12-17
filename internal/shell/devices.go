@@ -564,6 +564,9 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		dropped[id] = v
 	}
 	endPreviews(dropped)
+	if rc.DeviceID == s.hostID && s.App != nil {
+		s.keepPRWatches(snap.Tasks)
+	}
 	s.views = map[string]*wsView{}
 	s.byRuntime = map[string]string{}
 	for _, w := range snap.Workspaces {

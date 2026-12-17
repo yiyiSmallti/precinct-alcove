@@ -81,14 +81,6 @@ func editFile(t *testing.T, s *Shell, tt *ui.Tester, v *wsView, dir, name string
 	return fp
 }
 
-func click(t *testing.T, tt *ui.Tester, label string) {
-	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatalf("click %s: %v; texts: %v", label, err, tt.Texts())
-	}
-	tt.Frame()
-}
-
 // put makes the edit's text text, as typing would.
 func put(s *Shell, fp *filePreviewState, text string) {
 	s.mu.Lock()
@@ -236,7 +228,7 @@ func TestEditorCloseAsks(t *testing.T) {
 	fp := editFile(t, s, tt, v, dir, "a.txt")
 	put(s, fp, "a1\n")
 	tt.Frame()
-	s.openFilePreview(v.ws.ID, fp.path, nil)
+	s.openFilePreview(v.ws.ID, fp.path, nil, 0)
 	s.mu.Lock()
 	same := s.previewOf(v) == fp
 	s.mu.Unlock()

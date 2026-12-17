@@ -407,7 +407,7 @@ func fileTypeIcon(c *ui.Context, pal *palette, p string, size float32) ui.Elemen
 	if !ok {
 		col = pal.subtle
 	}
-	return ui.Icon(c, fileIcon(p)).Size(size, size).TextColor(col).Shrink(0)
+	return ui.Icon(c, pal.fileIcon(p)).Size(size, size).TextColor(col).Shrink(0)
 }
 
 // fileNames are the types of files known by their whole name.

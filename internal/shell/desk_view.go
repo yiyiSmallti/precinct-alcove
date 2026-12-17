@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -402,12 +403,91 @@ func (s *Shell) deskContent(c *ui.Context, pal *palette, v *wsView, n *tabs.Node
 			ui.Text(c, "无法在这台设备上浏览远程目录").FontSize(13).TextColor(pal.subtle)
 			return
 		}
-		d.tree = n
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(4, 4, paneInset).Children(func() { s.dirRows(c, pal, v.ws.ID, deskDir(v, t.TaskID), 0) })
-		})
-		d.tree = nil
+		at, dir := &deskTree{n.ID, t.TaskID}, deskDir(v, t.TaskID)
+		if s.files.sideOn || s.files.drawn {
+			// The whole tree is the side column's, or another split's.
+			ui.Scroll(c).Grow(1).Children(func() {
+				ui.Column(c).Padding(4, 4, paneInset).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, at, 0) })
+			})
+			return
+		}
+		s.filesColumn(c, pal, v, tk, dir, at)
 	case tabs.Browser, tabs.File:
 		s.deskPageBody(c, pal, v, t)
+	}
+}
+
+// maxPlainRows is how many items of a folder dirRows lists.
+const maxPlainRows = 500
+
+// dirRows is a plain tree of dir, for a split's 文件 tab while the whole one
+// (filesColumn) shows elsewhere in the window: there is one of that.
+func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, at *deskTree, depth int) {
+	t := c.Theme()
+	l := s.listing(dir)
+	indent := float32(8 + depth*16)
+	switch {
+	case l.loading:
+		ui.Row(c).Padding(4, indent).Children(func() { ui.Spinner(c).Size(12, 12) })
+		return
+	case l.err != "":
+		ui.Text(c, l.err).FontSize(12).TextColor(t.Danger).Padding(4, indent)
+		return
+	case len(l.entries) == 0 && depth == 0:
+		ui.Text(c, tx("文件夹是空的。")).FontSize(12.5).TextColor(t.TextMuted).Padding(8, 8)
+		return
+	}
+	shown := 0
+	for _, e := range l.entries {
+		if !s.settings.Files.ShowHidden && strings.HasPrefix(e.Name, ".") {
+			continue
+		}
+		if shown++; shown > maxPlainRows {
+			ui.Text(c, fmt.Sprintf(tx("只列出前 %d 项"), maxPlainRows)).FontSize(12).TextColor(t.TextMuted).Padding(4, 8, 4, indent)
+			break
+		}
+		path := filepath.Join(dir, e.Name)
+		isDir := e.Dir
+		open := s.panels.open[path]
+		r := ui.Row(c).Key(path).Height(28).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name).Transition(fade)
+		switch {
+		case s.selectedFile(ws) == path:
+			r.Background(pal.selected)
+		case r.Hovered():
+			r.Background(pal.hover)
+		}
+		r.Children(func() {
+			ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
+				if isDir {
+					arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
+					target := float32(-90)
+					if open {
+						target = 0
+					}
+					arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+				}
+			})
+			if isDir {
+				ui.Icon(c, icFolder).Size(14, 14).TextColor(t.Accent.Alpha(0.8))
+			} else {
+				fileTypeIcon(c, pal, path, 14)
+			}
+			ui.Text(c, e.Name).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
+		})
+		if r.Clicked() {
+			if isDir {
+				s.openFolder(path, !open)
+			} else {
+				mv := s.views[ws]
+				if mv == nil {
+					s.openPath(ws, path)
+				} else if !mv.desk.openTreeFile(mv, at, path, 0) {
+					s.openAt(mv, path, 0)
+				}
+			}
+		}
+		if isDir && open && depth < 8 {
+			s.dirRows(c, pal, ws, path, at, depth+1)
+		}
 	}
 }

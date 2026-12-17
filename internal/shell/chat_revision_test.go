@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -294,7 +293,7 @@ func TestChatRevisionTerminalConversation(t *testing.T) {
 			tt.Key(0, ui.KeyEscape)
 			tt.Frame()
 			// Replay is an in-memory PTY with no command or user CLI attached.
-			term := historyTerminal("", []byte("ready"), vterm.Font{})
+			term := s.historyTerminal(v, a, "", []byte("ready"))
 			if term == nil {
 				t.Fatal("no replay terminal")
 			}

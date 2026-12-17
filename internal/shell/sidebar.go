@@ -91,7 +91,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
 		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
-			b := railButton(c, pal, icPuzzle, tx("插件"), s.underPlugins())
+			b := railButton(c, pal, icPuzzle, s.extensionText("plugins", tx("插件")), s.underPlugins())
 			if s.pluginUpdatesAvailable() {
 				b.Tooltip(tx("插件有更新"))
 				// An update is news, not a failure: red is only for what failed.
@@ -112,7 +112,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
-		b := railButton(c, pal, icGear, withKey(tx("设置"), ","), s.page == PageSettings)
+		b := railButton(c, pal, icGear, withKey(s.extensionText("settings", tx("设置")), ","), s.page == PageSettings)
 		if b.Clicked() {
 			s.page = PageSettings
 		}
@@ -1187,6 +1187,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 			name.FontWeight(600)
 		}
 	})
+	s.botRemovalMenu(r, ct)
 	if sel && s.bots.stripShown != page {
 		// The bot opened elsewhere (a card, a search) is brought into the
 		// strip once; the strip stays where the user scrolls it after.

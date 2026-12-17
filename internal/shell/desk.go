@@ -21,7 +21,7 @@ type workspaceDesk struct {
 	path                     string
 	pending                  func()
 	rename, name, reveal     string
-	tree                     *tabs.Node
+	lines                    map[string]int // where to open a file's page, by key
 	lastGroup                int
 	lastKey                  string
 	transfer                 bool
@@ -203,7 +203,7 @@ func (s *Shell) deskCommands(v *wsView, add func(command)) {
 }
 
 func (s *Shell) deskShortcut(c *ui.Context) bool {
-	if s.diff != nil || s.gitReview != nil && !s.isRemote() || s.palette.open || !strings.HasPrefix(s.page, pageWS) {
+	if s.diff != nil || s.gitReview != nil && !s.isRemote() || s.gitHistory != nil || s.palette.open || !strings.HasPrefix(s.page, pageWS) {
 		return false
 	}
 	v := s.pageView()
@@ -297,23 +297,113 @@ func deskDir(v *wsView, owner string) string {
 	return v.ws.Dir
 }
 
-func (d *workspaceDesk) openTreeFile(v *wsView, path string) bool {
-	n := d.tree
+// deskTree is where a split's file tree is: its group, and the task whose
+// files it shows.
+type deskTree struct {
+	group int
+	owner string
+}
+
+// openTreeFile opens a file chosen in the tree at, beside it, at a line from 1
+// unless it is 0. It reports false where there is no such split.
+func (d *workspaceDesk) openTreeFile(v *wsView, at *deskTree, path string, line int) bool {
+	if at == nil || d.layout == nil {
+		return false
+	}
+	n := d.layout.Group(at.group)
 	if n == nil {
 		return false
 	}
-	owner := n.Selected().TaskID
-	rel, err := filepath.Rel(deskDir(v, owner), path)
+	rel, err := filepath.Rel(deskDir(v, at.owner), path)
 	if err != nil || !filepath.IsLocal(rel) {
 		return false
 	}
-	t := tabs.Tab{Kind: tabs.File, TaskID: owner, Resource: rel}
+	t := tabs.Tab{Kind: tabs.File, TaskID: at.owner, Resource: rel}
+	if line > 0 {
+		if d.lines == nil {
+			d.lines = map[string]int{}
+		}
+		d.lines[t.Key()] = line
+		d.release(t.Key()) // its page is loaded at the line
+	}
 	if w := d.windows[t.Key()]; w != nil {
 		w.focus()
 		return true
 	}
 	d.edit(func() { d.layout.Open(n, t) })
 	return true
+}
+
+// pathMoved has the pages of an item in the splits and their windows follow it.
+func (d *workspaceDesk) pathMoved(v *wsView, follow func(string) (string, bool)) {
+	if d.layout == nil {
+		return
+	}
+	renamed := map[string]string{}
+	move := func(t *tabs.Tab) {
+		if t.Kind != tabs.File {
+			return
+		}
+		dir := deskDir(v, t.TaskID)
+		p, ok := follow(filepath.Join(dir, t.Resource))
+		if !ok {
+			return
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil || !filepath.IsLocal(rel) {
+			return
+		}
+		was := t.Key()
+		t.Resource = rel
+		renamed[was] = t.Key()
+		d.release(was)
+	}
+	d.layout.Root.Leaves(func(n *tabs.Node) {
+		for i := range n.Tabs {
+			move(&n.Tabs[i])
+		}
+		if k, ok := renamed[n.Active]; ok {
+			n.Active = k
+		}
+	})
+	for i := range d.layout.Closed {
+		move(&d.layout.Closed[i].Tab)
+	}
+	for i, k := range d.layout.Recent {
+		if now, ok := renamed[k]; ok {
+			d.layout.Recent[i] = now
+		}
+	}
+	for _, w := range d.windows {
+		move(&w.tab)
+	}
+	for was, now := range renamed {
+		if w := d.windows[was]; w != nil {
+			delete(d.windows, was)
+			d.windows[now] = w
+		}
+	}
+	d.dirty = d.dirty || len(renamed) > 0
+}
+
+// pathGone closes the pages of an item that is not there any more.
+func (d *workspaceDesk) pathGone(v *wsView, path string) {
+	if d.layout == nil {
+		return
+	}
+	var gone []string
+	d.layout.Root.Leaves(func(n *tabs.Node) {
+		for _, t := range n.Tabs {
+			if t.Kind == tabs.File && pathWithin(filepath.Join(deskDir(v, t.TaskID), t.Resource), path) {
+				gone = append(gone, t.Key())
+			}
+		}
+	})
+	for _, k := range gone {
+		d.layout.Close(k, false)
+		d.release(k)
+		d.dirty = true
+	}
 }
 
 type deskDrag struct {

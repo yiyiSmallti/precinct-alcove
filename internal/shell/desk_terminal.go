@@ -1,7 +1,6 @@
 package shell
 
 import (
-	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	tabs "github.com/yiyiSmallti/precinct-alcove/internal/core/tablayout"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -29,9 +28,12 @@ func (d *workspaceDesk) terminalVisible(id string) bool {
 }
 
 // screenVisible reports whether a split or a window of its own draws the
-// session's remote screen as a task tab: one terminal is never drawn twice.
+// session's screen as a task tab: one terminal is never drawn twice.
 func (d *workspaceDesk) screenVisible(tk *taskView) bool {
-	if d.layout == nil || !tk.isTerminal() || termsess.Rich(tk.meta.Terminal.Program) && !tk.hostScreenOn {
+	if d.layout == nil || !tk.isTerminal() {
+		return false
+	}
+	if tk.term != nil && termView(tk) != viewTerminal || tk.term == nil && termsess.Rich(tk.meta.Terminal.Program) && !tk.hostScreenOn {
 		return false
 	}
 	key := deskTask(tk.meta.ID).Key()
@@ -43,7 +45,12 @@ func (d *workspaceDesk) screenVisible(tk *taskView) bool {
 }
 
 func (d *workspaceDesk) focusTerminal(id string) {
-	key := tabs.Tab{Kind: tabs.Terminal, TaskID: id}.Key()
+	d.focusKey(tabs.Tab{Kind: tabs.Terminal, TaskID: id}.Key())
+}
+
+// focusKey brings the open tab with key to the front, in its split or in
+// the window of its own.
+func (d *workspaceDesk) focusKey(key string) {
 	if w := d.windows[key]; w != nil {
 		w.focus()
 		return
@@ -62,8 +69,7 @@ func (s *Shell) deskTerminalPane(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if hs.err != "" {
 			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(13).TextColor(c.Theme().Danger)
 		} else if hs.term != nil {
-			el := vterm.View(c, hs.term).Fill()
-			v.desk.focusScreen(el, tk.meta.ID)
+			s.terminalGrid(c, pal, v, tk, hs.term, !tk.meta.Terminal.Exited && s.canControlDesktop(), true)
 		}
 	default:
 		ui.Text(c, "这个终端没有连接").FontSize(13).TextColor(pal.subtle).Padding(12, 16)

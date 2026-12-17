@@ -71,6 +71,7 @@ var errAutoRepeat = errors.New("重复请求")
 func (a *App) updateAuto(ctx context.Context, r localRule, change func(*autoCursor) (bool, error)) error {
 	a.bots.auto.edit.Lock()
 	defer a.bots.auto.edit.Unlock()
+	defer a.useBot(r.Bot)() // not removed between the check and its card
 	tr, ok := a.findRuleTrigger(r.Bot, r.Trigger.ID)
 	if !ok || tr.Paused || tr.LocalRule != r.Revision {
 		return ErrNoSuchAutomation

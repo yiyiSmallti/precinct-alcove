@@ -51,8 +51,10 @@ func NormalizeKind(kind string) string {
 
 // LaunchSpec says what to start.
 type LaunchSpec struct {
+	Workspace       string // desktop task owner, empty for local-only launches
 	RouteGeneration string // optional plugin route generation for runtime.ensure
 	Kind            string // "" defaults to Index; other kinds are plugin providers
+	Plugin          string // what registered Kind, "" for the built-in runtime
 	Profile         string
 	Node            string // host-owned Node executable
 	DataDir         string // host-owned Alcove data directory
@@ -112,14 +114,14 @@ type LaunchSpec struct {
 	Tuning string
 	// Bridge, when set, lets the alcove-bridge bundle in this process connect
 	// back for approvals and questions.
-	Bridge       *Bridge
+	Bridge       *Bridge `json:"-"`
 	ReadyTimeout time.Duration
 	IdleTimeout  time.Duration // <0 disables idle exit
 	// OnCleanup runs after the process exits (e.g. removing temporary soul file).
-	OnCleanup func()
+	OnCleanup func() `json:"-"`
 	// OnStarted gets the process's pid as soon as it started, before it
 	// answered initialize.
-	OnStarted func(pid int)
+	OnStarted func(pid int) `json:"-"`
 }
 
 // Event is one notification from the runtime.
@@ -130,7 +132,8 @@ type Event struct {
 
 // Process is a running runtime.
 type Process struct {
-	Spec LaunchSpec
+	remote *taskClient
+	Spec   LaunchSpec
 	// ID names this launch (bridge token target, audit records).
 	ID string
 	// Started is when the runtime became ready.
@@ -510,7 +513,7 @@ func (p *Process) PromptWith(ctx context.Context, sessionID string, blocks []any
 		PromptOptions
 	}{sessionID, blocks, opts}
 	var res PromptResult
-	err := p.conn.Call(ctx, "session/prompt", params, &res)
+	err := p.link().Call(ctx, "session/prompt", params, &res)
 	p.mu.Lock()
 	p.prompting--
 	p.inflight--
@@ -625,7 +628,11 @@ func (p *Process) shutdown(grace time.Duration) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
-	_ = p.conn.Call(ctx, "shutdown", nil, nil)
+	method := "shutdown"
+	if p.remote != nil {
+		method = "task.stop"
+	}
+	_ = p.link().Call(ctx, method, nil, nil)
 	select {
 	case <-p.exited:
 		return nil
@@ -650,6 +657,10 @@ func (p *Process) Stop(grace time.Duration) error {
 func (p *Process) kill() {
 	p.killOnce.Do(func() {
 		close(p.killed)
+		if p.remote != nil {
+			p.remote.kill()
+			return
+		}
 		if p.cmd.Process != nil {
 			proctree.KillTree(p.cmd)
 		}
@@ -665,7 +676,7 @@ func (p *Process) call(ctx context.Context, method string, params, out any) erro
 	p.inflight++
 	p.touchLocked()
 	p.mu.Unlock()
-	err := p.conn.Call(ctx, method, params, out)
+	err := p.link().Call(ctx, method, params, out)
 	p.mu.Lock()
 	p.inflight--
 	p.touchLocked()
@@ -678,7 +689,7 @@ func (p *Process) call(ctx context.Context, method string, params, out any) erro
 // activity, so p serves the caller for at least an idle period.
 func (p *Process) reuse() bool {
 	select {
-	case <-p.conn.Done():
+	case <-p.link().Done():
 		return false
 	default:
 	}
@@ -694,7 +705,7 @@ func (p *Process) reuse() bool {
 // alive reports whether p is neither stopping nor cut off.
 func (p *Process) alive() bool {
 	select {
-	case <-p.conn.Done():
+	case <-p.link().Done():
 		return false
 	default:
 	}
@@ -858,6 +869,9 @@ func (t *tailBuffer) Tail(lines int) string {
 
 // Pid is the runtime process's id, 0 before it started.
 func (p *Process) Pid() int {
+	if p.remote != nil {
+		return p.remote.pid
+	}
 	if p.cmd == nil || p.cmd.Process == nil {
 		return 0
 	}
