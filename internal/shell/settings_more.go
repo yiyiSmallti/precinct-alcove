@@ -235,7 +235,7 @@ func (s *Shell) artifactSettings(c *ui.Context, pal *palette) {
 		settingToggle(c, pal, tx("自动收进成果库"), tx("自动收进成果库"), tx("任务每轮结束后，把其中的网页、文档和图表收进「成果」。"), !o.ArchiveOff, func(on bool) {
 			s.updateMore(func(o *app.MoreOptions) { o.ArchiveOff = !on })
 		})
-		settingToggle(c, pal, tx("允许发布到网上"), tx("允许发布到网上"), tx("关闭后不能再发布新的成果，已经发布的不会撤下。"), !o.PublishOff, func(on bool) {
+		settingToggle(c, pal, tx("允许发布到网上"), tx("允许发布到网上"), tx("关闭后不能再发布成果或分享技能，已经发布的不会撤下。"), !o.PublishOff, func(on bool) {
 			s.updateMore(func(o *app.MoreOptions) { o.PublishOff = !on })
 		})
 	})

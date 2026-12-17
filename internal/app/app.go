@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -368,6 +369,7 @@ type App struct {
 	computer     computerAccess
 	loginEnv     loginEnv
 	ChatLinks    externalChats
+	SkillLinks   http.RoundTripper // reads share links in tests; nil is the guarded network
 	Vault        *vault.Store
 	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
