@@ -98,9 +98,10 @@ func (s *Shell) previewWebView(ws string, create bool) (*mygo.WebView, error) {
 	s.previewViews[ws] = v
 	s.mu.Unlock()
 	page := v.Page()
+	editing := s.confineWebEdits(page)
 	// External links clicked inside Markdown/HTML previews open externally.
 	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if web(req.URL) && s.OpenPath != nil {
+		if !editing() && web(req.URL) && s.OpenPath != nil {
 			go func() { _ = s.OpenPath(req.URL) }()
 		}
 		return nil
@@ -272,7 +273,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				path := fp.path
 				go s.openDefault(path)
 			}
-			s.toggleExtensionPreview(c, fp)
+			s.toggleExtensionPreview(c, v, fp)
 			if ok, why := s.editableFile(v, tk, fp.meta); ok {
 				if smallButton(c, btnSecondary, s.extensionText("edit", "编辑")).Tooltip("在预览里编辑这个文件").Clicked() {
 					s.beginEdit(v, tk)
@@ -280,6 +281,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			} else if why != "" {
 				ui.Text(c, "只读").FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(why)
 			}
+			s.webEditorButton(c, v, tk, fp)
 			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
 				if !s.askCloseUnsaved(v) {
 					if st := s.sideOf(v); st != nil {
@@ -312,7 +314,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 						go s.openDefault(path)
 					}
 				})
-			case s.extensionPreviewBody(c, pal, fp):
+			case s.extensionPreviewBody(c, pal, v, fp):
 			case view != nil:
 				ui.WebView(c, view).Grow(1)
 			default:

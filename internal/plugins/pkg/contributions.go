@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -97,8 +98,12 @@ type Syntax struct {
 type CustomEditor struct {
 	Named
 	FileMatch
-	Preview  string    `json:"preview"`
+	Preview  string    `json:"preview,omitempty"`
 	Snippets []Snippet `json:"snippets,omitempty"`
+	// Entry is the editor's own page (an .html file of the package), shown
+	// in an isolated web view; ContentKind is what it edits: text or bytes.
+	Entry       string `json:"entry,omitempty"`
+	ContentKind string `json:"contentKind,omitempty"`
 }
 type Snippet struct {
 	Title string `json:"title"`
@@ -106,7 +111,10 @@ type Snippet struct {
 }
 type Hook struct {
 	Event   string `json:"event"`
-	Command string `json:"command"`
+	Command string `json:"command,omitempty"`
+	// OnError is what a failing deciding hook does: pass (the default)
+	// goes on without it, deny refuses the action.
+	OnError string `json:"onError,omitempty"`
 }
 
 // Score prefers exact names over suffixes, then the longest suffix.
@@ -208,9 +216,15 @@ func (c *Contributions) Check(sidecar bool, files map[string]bool) error {
 		}
 	}
 	for _, v := range c.Hooks {
-		cmd := cmds[v.Command]
-		if !claim("hook", v.Event) || !slices.Contains([]string{"workspace.changed", "workspace.created", "workspace.removed", "workspace.create.after", "agent.status.changed", "editor.typography.changed", "editor.save.before", "editor.save.after", "editor.open"}, v.Event) || !slices.Contains([]string{"message", "status.update", "ui.action"}, cmd.Action) || scope(cmd.When) != "global" {
-			return fmt.Errorf("事件或处理命令无效：%s", v.Event)
+		cmd, ok := cmds[v.Command], claim("hook", v.Event)
+		if v.Command == "" {
+			point, known := HookPoints[v.Event]
+			ok = ok && known && sidecar && (v.OnError == "" || point.Decides && slices.Contains([]string{"pass", "deny"}, v.OnError))
+		} else {
+			ok = ok && v.OnError == "" && slices.Contains(observedEvents, v.Event) && slices.Contains([]string{"message", "status.update", "ui.action"}, cmd.Action) && scope(cmd.When) == "global"
+		}
+		if !ok {
+			return fmt.Errorf("事件或处理方式无效：%s", v.Event)
 		}
 	}
 	for _, v := range c.Themes {
@@ -256,7 +270,17 @@ func (c *Contributions) Check(sidecar bool, files map[string]bool) error {
 		}
 	}
 	for _, v := range c.Editors {
-		if !named("editor", v.Named) || !v.valid() || !slices.Contains([]string{"lines", "json", "checklist"}, v.Preview) || len(v.Snippets) > 16 {
+		if !named("editor", v.Named) || !v.valid() || len(v.Snippets) > 16 {
+			return fmt.Errorf("编辑器无效：%s", v.ID)
+		}
+		if v.Entry != "" {
+			if v.Preview != "" || len(v.Snippets) > 0 || !slices.Contains([]string{"", "text", "bytes"}, v.ContentKind) {
+				return fmt.Errorf("网页编辑器只能声明 entry 和 contentKind：%s", v.ID)
+			}
+			if !safeRel(v.Entry) || strings.Contains(v.Entry, `\`) || path.Clean(v.Entry) != v.Entry || !files[v.Entry] || strings.ToLower(path.Ext(v.Entry)) != ".html" {
+				return fmt.Errorf("网页编辑器的入口必须是包内的 .html 文件：%s", v.Entry)
+			}
+		} else if v.ContentKind != "" || !slices.Contains([]string{"lines", "json", "checklist"}, v.Preview) {
 			return fmt.Errorf("编辑器无效：%s", v.ID)
 		}
 		for _, item := range v.Snippets {
@@ -292,12 +316,26 @@ func (m FileMatch) valid() bool {
 	return true
 }
 
-// ReviewKey binds actions that can run without an explicit click to what
-// the user reviewed. Passive changes (e.g. a new color) can reload freely.
+// ReviewKey is what the user agreed to: everything that acts, is shown in a
+// new place or is given files. Wording and colours reload freely, as does
+// new text in a panel already agreed to.
 func (c *Contributions) ReviewKey() string {
 	if c == nil {
-		return ""
+		c = &Contributions{}
 	}
-	b, _ := json.Marshal([]any{c.Keybindings, c.Hooks, c.Commands})
+	var places [][]string
+	for _, p := range c.Panels {
+		places = append(places, []string{"panel", p.ID})
+	}
+	for _, v := range c.Status {
+		places = append(places, []string{"status", v.ID, v.Command})
+	}
+	for _, e := range c.Editors {
+		files := append(slices.Clone(e.Extensions), e.Filenames...)
+		slices.Sort(files)
+		places = append(places, append([]string{"editor", e.ID, e.Entry, e.ContentKind}, files...))
+	}
+	slices.SortFunc(places, slices.Compare)
+	b, _ := json.Marshal([]any{append([]Binding{}, c.Keybindings...), append([]Hook{}, c.Hooks...), append([]Command{}, c.Commands...), places})
 	return string(b)
 }

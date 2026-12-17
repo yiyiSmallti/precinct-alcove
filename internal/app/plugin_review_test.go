@@ -59,3 +59,49 @@ func TestExtensionPreinstallConsent(t *testing.T) {
 		t.Fatal(ok, err, calls)
 	}
 }
+
+// A bundled update that comes with a panel the user never saw, or over a
+// plugin installed from elsewhere, waits for the user as well.
+func TestExtensionPreinstallPanelAndSource(t *testing.T) {
+	data := t.TempDir()
+	a, err := New(Config{DataDir: data, AlcoveVersion: "1.0.0", AllowUnsigned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ctx := context.Background()
+	dir := filepath.Join(data, "source")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pack := func(name, version, contributes string) string {
+		raw := `{"name":"` + name + `","version":"` + version + `","alcove":{"protocol":1,"host":"*","contributes":` + contributes + `}}`
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		tgz := filepath.Join(data, name+version+".tgz")
+		if _, err := development.Pack(dir, tgz, pkg.Env{GOOS: runtime.GOOS, AlcoveVersion: "1.0.0"}); err != nil {
+			t.Fatal(err)
+		}
+		return tgz
+	}
+	if ok, err := a.preinstallOne(ctx, pack("panels", "1.0.0", `{}`)); !ok || err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := a.preinstallOne(ctx, pack("panels", "1.1.0", `{}`)); !ok || err != nil {
+		t.Fatal("an update of nothing the user decides on:", err)
+	}
+	if ok, err := a.preinstallOne(ctx, pack("panels", "1.2.0", `{"panels":[{"id":"p","title":"新","items":[{"text":"x"}]}]}`)); ok || err == nil {
+		t.Fatal("a new panel went in unasked")
+	}
+	plan, err := a.PreparePlugin(ctx, pack("moved", "1.0.0", `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := a.Plugins.Install(ctx, plan); err != nil || rec.Source != host.FileSource {
+		t.Fatal(rec, err)
+	}
+	if ok, err := a.preinstallOne(ctx, pack("moved", "1.1.0", `{}`)); ok || err == nil {
+		t.Fatal("a plugin from a file was replaced by another source's unasked")
+	}
+}

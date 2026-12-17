@@ -160,6 +160,9 @@ func (h *Host) Prepare(ctx context.Context, tgz string) (*Plan, error) {
 		return nil, &StepError{Step: "check", Err: err}
 	}
 	plan.Problems = p.Check(pkg.Env{AlcoveVersion: h.AlcoveVersion, GOOS: h.GOOS})
+	for _, name := range p.MissingFiles(h.GOOS) {
+		plan.Problems = append(plan.Problems, pkg.Problem{Code: "files", Message: "包里缺少清单声明的文件 " + name})
+	}
 
 	h.mu.Lock()
 	installed, err := h.load()

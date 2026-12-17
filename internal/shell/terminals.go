@@ -125,8 +125,9 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 // termState is a terminal session's live state, on its task view.
 type termState struct {
 	options termsess.Options
-	term    *vterm.Terminal // the running program; nil once it ended
-	hist    *vterm.Terminal // the scrollback of a session that ended
+	plugin  termsess.PluginLaunch // what plugins made of this start
+	term    *vterm.Terminal       // the running program; nil once it ended
+	hist    *vterm.Terminal       // the scrollback of a session that ended
 	// exitHistory is the scrollback taken when the program last ended, the
 	// same history.vt gets: remote controllers read it while the save is
 	// still under way.
@@ -408,7 +409,7 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 		}
 		// The host holds the message until the program is up.
 		if err == nil && strings.TrimSpace(first) != "" {
-			err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: wsID, SessionID: started.SessionID, Text: first}, nil)
+			err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: wsID, SessionID: started.SessionID, Text: first, InputKind: "launch"}, nil)
 		}
 		s.post(func() {
 			if err != nil {
@@ -548,7 +549,22 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 				s.saveTask(v, tk)
 			})
 		}
-		s.post(func() { s.withLocalState(func() { s.startProgram(v, tk, gen, resume, first) }) })
+		hooked, msg, kept, err := s.hookTerminal(ctx, wsRec, id, meta, ts, gen, resume, first)
+		if err != nil {
+			fail(describe(err))
+			return
+		}
+		s.post(func() {
+			s.withLocalState(func() {
+				ts.plugin = hooked
+				s.startProgram(v, tk, gen, resume, msg)
+				if kept != "" && ts.gen == gen {
+					// The program starts without the refused message.
+					keep()
+					ts.err = kept
+				}
+			})
+		})
 	}()
 }
 
@@ -609,7 +625,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.err = "无法准备会话目录：" + describe(err)
 		return
 	}
+	wsID, program := v.ws.ID, meta.Program
 	server, err := termsess.Listen(dir, func(h *termsess.Hook) {
+		if s.App.AgentToolHook(wsID, tk.meta.ID, program, h) {
+			return
+		}
 		s.post(func() { s.withLocalState(func() { s.terminalHook(v, tk, gen, h) }) })
 	})
 	if err != nil {
@@ -620,7 +640,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if err != nil {
 		node, hookFile = "", ""
 	}
-	l := termsess.Launch{Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{PluginLaunch: ts.plugin, Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
 	if meta.Program == termsess.Agy {

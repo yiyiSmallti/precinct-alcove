@@ -670,11 +670,21 @@ func (a *App) sidecarSpec(r host.Installed) sidecar.Spec {
 }
 
 func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace.Workspace, error) {
+	// Alcove's own folder for tasks outside a project is not the plugins' to
+	// refuse: without it there is nowhere to start.
+	if name != Scratch {
+		var err error
+		if name, err = a.hookNewWorkspace(ctx, name, dir); err != nil {
+			return nil, err
+		}
+	}
 	w, err := a.Workspaces.Create(name, dir)
 	if err != nil {
 		return nil, err
 	}
 	a.Sidecars.WorkspaceEvent(ctx, "created", sidecarView(w))
+	a.NotifyPluginHook("workspace.create.after", w.OwnerName(), HookPayload{}.set("workspaceId", w.ID).
+		set("kind", "folder").set("path", w.Dir).set("name", w.Name).set("branch", ""))
 	return w, nil
 }
 

@@ -23,14 +23,14 @@ func PrepareSource(ctx context.Context, h *host.Host, source string, git bool) (
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
-	dir, origin := source, "本地文件夹 · "+source
+	dir, origin := source, host.FolderSource+source
 	if git {
 		dir = filepath.Join(tmp, "repository")
 		rev, e := checkout(ctx, source, dir)
 		if e != nil {
 			return nil, e
 		}
-		origin = "Git · " + source + " @ " + rev
+		origin = host.GitSource + source + " @ " + rev
 	} else if !filepath.IsAbs(dir) {
 		return nil, errors.New("请使用本机文件夹绝对路径")
 	}

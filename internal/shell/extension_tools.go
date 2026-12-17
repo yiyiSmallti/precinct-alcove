@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/development"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
 )
@@ -28,7 +28,7 @@ func describeContributions(x *pkg.Contributions) string {
 		lines = append(lines, "快捷键 · "+b.Key+" → "+b.Command)
 	}
 	for _, h := range x.Hooks {
-		lines = append(lines, "事件 · "+h.Event+" → "+h.Command)
+		lines = append(lines, describeHook(h))
 	}
 	for _, v := range x.Panels {
 		lines = append(lines, "面板 · "+v.Title)
@@ -37,7 +37,11 @@ func describeContributions(x *pkg.Contributions) string {
 		lines = append(lines, "状态栏 · "+v.Text)
 	}
 	for _, v := range x.Editors {
-		lines = append(lines, "编辑器 · "+v.Title+" · "+strings.Join(slices.Concat(v.Extensions, v.Filenames), ", "))
+		kind := "编辑器 · "
+		if v.Entry != "" {
+			kind = "网页编辑器（读取并修改打开的文件）· "
+		}
+		lines = append(lines, kind+v.Title+" · "+strings.Join(slices.Concat(v.Extensions, v.Filenames), ", "))
 	}
 	for _, v := range x.Syntaxes {
 		lines = append(lines, "语法 · "+v.Title)
@@ -57,6 +61,30 @@ func describeContributions(x *pkg.Contributions) string {
 	return strings.Join(lines, "\n")
 }
 
+// hookReach says what a sidecar hook is given and may do, for the dialog
+// the user agrees in.
+var hookReach = map[string]string{
+	"terminal.send":           "读取、改写或拒绝任务接口发往普通终端的文字",
+	"workspace.create.before": "改名或拒绝新建工作区",
+	"workspace.create.after":  "得知新建工作区的位置",
+	"agent.launch.before":     "改写命令行、添加环境变量或拒绝启动终端 Agent",
+	"agent.prompt.before":     "读取、改写或拒绝自动发给 Agent 的消息",
+	"agent.tool.before":       "读取、改写或拒绝终端 Agent 的工具调用",
+	"agent.tool.after":        "读取终端 Agent 的工具调用结果",
+	"editor.save.before":      "读取、改写或拒绝保存的文本",
+}
+
+func describeHook(h pkg.Hook) string {
+	if h.Command != "" {
+		return "事件 · " + h.Event + " → " + h.Command
+	}
+	line := "边车钩子 · " + h.Event + " · " + hookReach[h.Event]
+	if h.OnError == "deny" {
+		line += " · 插件出错时拒绝操作"
+	}
+	return line
+}
+
 func (s *Shell) extensionReview(c *ui.Context, p *host.Plan) {
 	if p.Source != "" {
 		ui.Text(c, "来源 · "+p.Source).Selectable()
@@ -67,6 +95,9 @@ func (s *Shell) extensionReview(c *ui.Context, p *host.Plan) {
 	a := p.Package.Alcove
 	if p.NeedsReview() {
 		ui.Text(c, "权限或插件动作已变化，更新即重新授权").TextColor(c.Theme().Danger)
+		if p.SourceChanged() {
+			ui.Text(c, "来源已改变 · 原来源 "+p.Replaces.Source).TextColor(c.Theme().Danger).Selectable()
+		}
 		ui.Text(c, "原权限 · "+strings.Join(p.Replaces.Capabilities, "、")).FontSize(12)
 	}
 	if a.Contributes != nil || p.NeedsReview() || p.Source != "" {
@@ -74,8 +105,8 @@ func (s *Shell) extensionReview(c *ui.Context, p *host.Plan) {
 		if len(a.Sidecar) > 0 || len(a.MCP) > 0 {
 			ui.Text(c, "含本机可执行代码，确认信任来源后再安装").TextColor(c.Theme().Danger)
 		}
-		if len(a.MCP) > 0 || len(a.Profiles) > 0 || len(a.SkillDirs) > 0 || len(a.Previews) > 0 {
-			ui.Text(c, fmt.Sprintf("启用范围 %v · 技能 %v · 预览 %v · MCP 服务 %d", a.Profiles, a.SkillDirs, a.Previews, len(a.MCP))).FontSize(12)
+		if a.Contributes != nil || len(a.MCP) > 0 || len(a.Profiles) > 0 || len(a.SkillDirs) > 0 || len(a.Previews) > 0 {
+			ui.Text(c, fmt.Sprintf("启用范围 %s · 技能 %v · 预览 %v · MCP 服务 %d", reviewScope(a), a.SkillDirs, a.Previews, len(a.MCP))).FontSize(12)
 		}
 		if summary := describeContributions(a.Contributes); summary != "" {
 			ui.Text(c, summary).FontSize(12).Selectable()
@@ -83,13 +114,39 @@ func (s *Shell) extensionReview(c *ui.Context, p *host.Plan) {
 	}
 }
 
+// reviewScope names the workspaces the package takes part in. One without
+// profiles only adds data to the window, which every workspace shows.
+func reviewScope(a *pkg.Alcove) string {
+	if len(a.Profiles) == 0 && a.Contributes != nil {
+		return "界面扩展对所有工作区生效"
+	}
+	if len(a.Profiles) == 0 {
+		return "未声明"
+	}
+	return strings.Join(a.Profiles, "、")
+}
+
 func (s *Shell) prepareSource(path string, git bool) {
-	if s.planBusy || !s.localExtensions() || s.hostID != "" || s.App == nil {
+	if s.planBusy || !s.localExtensions() || s.App == nil {
 		return
 	}
 	s.planBusy, s.planErr = true, ""
+	hostID := s.hostID
 	go func() {
-		plan, err := development.PrepareSource(context.Background(), s.App.Plugins, path, git)
+		req := mesh.PluginPrepareRequest{Path: path, Source: "folder"}
+		if git {
+			req.Source = "git"
+		}
+		// The resident host, where there is one, fetches and checks the
+		// package against its own plugins: it is the one that installs it.
+		var plan *host.Plan
+		var token string
+		var err error
+		if hostID != "" {
+			plan, token, err = s.hostPrepare(req)
+		} else {
+			plan, err = s.App.PreparePluginSource(context.Background(), req)
+		}
 		s.post(func() {
 			s.planBusy = false
 			if err != nil {
@@ -97,11 +154,16 @@ func (s *Shell) prepareSource(path string, git bool) {
 				s.extensionLog(s.planErr)
 				return
 			}
-			if !s.localExtensions() || s.hostID != "" || s.plan != nil {
-				s.App.DiscardPlugin(plan)
+			waiting := s.plan != nil
+			if waiting || !s.localExtensions() || s.hostID != hostID {
+				if hostID != "" {
+					s.discardHostPlan(hostID, token)
+				} else {
+					s.App.DiscardPlugin(plan)
+				}
 				return
 			}
-			s.plan, s.planSource = plan, path
+			s.plan, s.planSource, s.planHost, s.planToken = plan, path, hostID, token
 		})
 	}()
 }
@@ -140,25 +202,21 @@ func (s *Shell) extensionToolsView(c *ui.Context, pal *palette) {
 			errorNote(c, s.planErr)
 		}
 		heading(c, "安装已签名插件", headingCard)
-		if s.hostID == "" {
-			ui.Text(c, "目录或仓库根目录需包含 plugin.tgz 和 plugin.tgz.sig，或源码与 alcove.sig。仅访问公开 HTTPS 仓库。").FontSize(13)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if usableButton(c, btnSecondary, "选择本地文件夹…", !s.planBusy && s.PickFolder != nil).Clicked() {
-					s.pickExtensionDir(false)
-				}
-				textField(c, pal, &s.ext.git, btnM, !s.planBusy).Placeholder("https://…/插件.git").Label("Git 地址").Grow(1).MinWidth(0)
-				if usableButton(c, btnSecondary, "检查 Git 来源", !s.planBusy && s.ext.git != "").Clicked() {
-					s.prepareSource(strings.TrimSpace(s.ext.git), true)
-				}
-				if s.planBusy {
-					ui.Spinner(c)
-				}
-			})
-		} else {
-			ui.Text(c, "常驻宿主窗口请在插件页从已签名的 .tgz 文件安装。")
-		}
+		ui.Text(c, "目录或仓库根目录需包含 plugin.tgz 和 plugin.tgz.sig，或源码与 alcove.sig。仅访问公开 HTTPS 仓库。").FontSize(13)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if usableButton(c, btnSecondary, "选择本地文件夹…", !s.planBusy && s.PickFolder != nil).Clicked() {
+				s.pickExtensionDir(false)
+			}
+			textField(c, pal, &s.ext.git, btnM, !s.planBusy).Placeholder("https://…/插件.git").Label("Git 地址").Grow(1).MinWidth(0)
+			if usableButton(c, btnSecondary, "检查 Git 来源", !s.planBusy && s.ext.git != "").Clicked() {
+				s.prepareSource(strings.TrimSpace(s.ext.git), true)
+			}
+			if s.planBusy {
+				ui.Spinner(c)
+			}
+		})
 		heading(c, "本机开发者模式", headingCard)
-		ui.Text(c, "仅当前窗口有效。加载未签名的声明式插件后，会自动重读 package.json。命令、快捷键或事件变化时暂停，重新同意后生效。").FontSize(13)
+		ui.Text(c, "仅当前窗口有效。加载未签名的声明式插件后，会自动重读 package.json。命令、快捷键、事件、面板或编辑器变化时暂停，重新同意后生效。带边车或网页编辑器的插件要签名后安装。").FontSize(13)
 		if !s.ext.developer {
 			if button(c, btnSecondary, "开启开发者模式").Clicked() {
 				s.ext.developer = true

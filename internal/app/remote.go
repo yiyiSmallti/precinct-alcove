@@ -653,7 +653,21 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				if a.Terminals == nil {
 					return nil, errors.New("桌面端终端会话服务不可用")
 				}
-				if err := a.Terminals.RemoteTerminalSend(ctx, ws.ID, sid, req.Text); err != nil {
+				text, enter, err := a.hookTerminalSend(ctx, ws, saved, req)
+				if err != nil {
+					return nil, err
+				}
+				if !enter {
+					// Never with Enter instead: that would run the line.
+					tc, ok := a.Terminals.(TerminalController)
+					if !ok {
+						return nil, errors.New("插件要求只填入不回车，这个终端做不到，没有发送")
+					}
+					err = tc.RemoteTerminalInput(ws.ID, sid, []byte(text))
+				} else {
+					err = a.Terminals.RemoteTerminalSend(ctx, ws.ID, sid, text)
+				}
+				if err != nil {
 					return nil, err
 				}
 				return mesh.TaskSendResponse{

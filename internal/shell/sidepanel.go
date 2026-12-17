@@ -714,7 +714,7 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			closeLabel: "关闭「" + title + "」",
 			after: func() {
 				s.tabBadge(c, pal, v, tk, tab)
-				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.buf.Modified() {
+				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.modified() {
 					// design-value: 圆点: 半径是边长的一半
 					ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip("未保存")
 				}

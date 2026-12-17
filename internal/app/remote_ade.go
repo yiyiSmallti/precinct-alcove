@@ -286,13 +286,11 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		ref, err := a.SetPluginSecret(req.Plugin, req.Name, req.Value)
 		return map[string]string{"ref": ref}, true, err
 	case mesh.MethodPluginPrepareFile:
-		var req struct {
-			Path string `json:"path"`
-		}
+		var req mesh.PluginPrepareRequest
 		if err := json.Unmarshal(params, &req); err != nil || req.Path == "" {
 			return bad(errors.New("remote.plugin.prepareFile needs path"))
 		}
-		plan, err := a.PreparePlugin(ctx, req.Path)
+		plan, err := a.PreparePluginSource(ctx, req)
 		if err != nil {
 			return nil, true, err
 		}
@@ -362,6 +360,13 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 			return bad(err)
 		}
 		return map[string]bool{"ok": true}, true, a.Sidecars.UIAction(ctx, req.Plugin, req.Contribution, req.Action, req.Payload)
+	case mesh.MethodPluginSaveHook:
+		var req mesh.PluginSaveHookRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		res, err := a.PluginEditorSave(ctx, req)
+		return res, true, err
 	case mesh.MethodPluginInbox:
 		var req mesh.PluginInboxRequest
 		if err := json.Unmarshal(params, &req); err != nil {

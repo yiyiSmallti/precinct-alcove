@@ -95,6 +95,13 @@ func ReadDev(dir string, env pkg.Env) (*Snapshot, error) {
 	if err = json.Unmarshal(data, &p); err != nil {
 		return nil, err
 	}
+	if a := p.Alcove; a != nil && a.Contributes != nil {
+		for _, e := range a.Contributes.Editors {
+			if e.Entry != "" {
+				return nil, errors.New("网页编辑器会运行代码，只能从已签名的插件包安装，不能用未签名的开发目录加载")
+			}
+		}
+	}
 	if issues := p.Check(env); len(issues) > 0 {
 		return nil, errors.New(issues[0].String())
 	}
@@ -199,6 +206,9 @@ func Validate(tgz string, env pkg.Env) (*pkg.Package, error) {
 	}
 	if issues := p.Check(env); len(issues) > 0 {
 		return nil, errors.New(issues[0].String())
+	}
+	if missing := p.MissingFiles(""); len(missing) > 0 {
+		return nil, fmt.Errorf("清单里声明的文件不在包内：%s", strings.Join(missing, "、"))
 	}
 	if _, err = p.Requirements(); err != nil {
 		return nil, err

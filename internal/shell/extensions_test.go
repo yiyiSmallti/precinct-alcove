@@ -6,12 +6,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/development"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
@@ -65,7 +67,7 @@ func TestExtensionEditor(t *testing.T) {
 	p := exampleExtension(t)
 	s.mu.Lock()
 	s.plugins = []host.Installed{{Name: p.Name, Contributes: p.Contributions, SHA256: p.Revision}}
-	lang := s.extensionLanguage("TEST.NOTES")
+	lang := s.extensionLanguage(v.ws.OwnerName(), "TEST.NOTES")
 	s.mu.Unlock()
 	tok, _ := lang.Tokenizer.Tokenize("NEXT // hi", 0, nil)
 	if len(tok) != 3 || tok[0].Kind != editor.TokenKeyword || tok[2].Kind != editor.TokenComment {
@@ -210,9 +212,11 @@ func TestExtensionSignedFolderUI(t *testing.T) {
 	if err = os.WriteFile(s.extensionPrefs(), []byte(`{"keep":{"a":1}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	click("主题 · 松林")
-	click("图标 · 文稿")
-	click("语言 · English")
+	for _, label := range []string{"主题 · 松林", "图标 · 文稿", "语言 · English"} {
+		click(label)
+		until(t, tt, s, func() bool { return !s.ext.applying })
+		tt.Frame()
+	}
 	data, err := os.ReadFile(s.extensionPrefs() + ".bak")
 	if err != nil || !strings.Contains(string(data), "keep") || !strings.Contains(string(data), "notes-helper#forest") {
 		t.Fatal(string(data), err)
@@ -220,6 +224,7 @@ func TestExtensionSignedFolderUI(t *testing.T) {
 	s.mu.Lock()
 	s.ext.choices = nil
 	s.mu.Unlock()
+	s.loadExtensionChoices()
 	tt.Frame()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -252,13 +257,11 @@ func TestExtensionObservation(t *testing.T) {
 	}
 	s := new(Shell)
 	s.plugins = []host.Installed{{Name: "observer", Contributes: x}}
-	tk := &taskView{session: &events.Session{Status: "running"}}
-	s.views = map[string]*wsView{"other": {tasks: map[string]*taskView{"task": tk}}}
 	step := func(font string, expected ...string) {
 		t.Helper()
 		s.ext.log = nil
-		s.observeExtensions(s.extensions(), font)
-		s.observeExtensions(s.extensions(), font)
+		s.observeExtensions(font)
+		s.observeExtensions(font)
 		if len(s.ext.log) != len(expected) {
 			t.Fatal(s.ext.log, expected)
 		}
@@ -268,15 +271,112 @@ func TestExtensionObservation(t *testing.T) {
 			}
 		}
 	}
-	step("one", "workspace.changed")
+	open := func(ws, id, status string) *taskView {
+		tk := &taskView{meta: tasks.Task{ID: id}, session: &events.Session{Status: status}}
+		if s.views[ws] == nil {
+			w := s.find(ws)
+			if w == nil {
+				w = &workspace.Workspace{ID: ws}
+			}
+			s.views[ws] = &wsView{ws: *w, tasks: map[string]*taskView{}}
+		}
+		s.views[ws].tasks[id] = tk
+		return tk
+	}
+	s.views = map[string]*wsView{}
+
+	// Cold start: frames drawn before the lists are read, then the lists,
+	// then the first workspace, are all what already was.
 	step("one")
-	s.workspaces = []workspace.Workspace{{ID: "first"}}
+	s.workspaces = []workspace.Workspace{{ID: "first"}, {ID: "second"}}
+	s.ext.listed = true
+	step("one")
 	s.curWS = "first"
-	step("one", "workspace.changed", "workspace.created", "workspace.create.after")
-	tk.session.Status = "done"
+	step("one")
+	// Opening tasks from the list, with the status their transcript gives.
+	old, running := open("first", "old", "idle"), open("second", "running", "running")
+	late := open("first", "late", "")
+	step("one")
+	late.session.Status = "idle"
+	step("one")
+	// A plugin installed now is not told of the workspace in front either.
+	s.plugins[0].SHA256 = "new"
+	step("one")
+
+	s.curWS = "second"
+	step("one", "workspace.changed")
+	s.curWS = ""
+	step("one")
+	s.curWS = "second"
+	step("one")
+	running.session.Status = "idle"
+	old.session.Status = "running" // two at once are one event
 	step("two", "editor.typography.changed", "agent.status.changed")
-	s.workspaces = nil
+	fresh := open("second", "fresh", "")
+	step("two")
+	fresh.session.Status = "running"
+	step("two", "agent.status.changed")
+	s.workspaces = append(s.workspaces, workspace.Workspace{ID: "third"})
+	step("two", "workspace.created", "workspace.create.after")
+	s.workspaces = s.workspaces[:2]
 	step("two", "workspace.removed")
+
+	// Another device's lists are not changes of this one's.
+	s.hostID, s.remote.activeID, s.remote.local = "desk", "desk", &localSnapshot{}
+	s.workspaces, s.views, s.curWS = []workspace.Workspace{{ID: "far"}}, map[string]*wsView{}, "far"
+	if !s.localExtensions() {
+		t.Fatal("not the resident host's window")
+	}
+	step("two")
+}
+
+func TestExtensionObservationScope(t *testing.T) {
+	signal := func(name string, targets ...string) host.Installed {
+		x := &pkg.Contributions{Commands: []pkg.Command{{Named: pkg.Named{ID: "signal", Title: "事件"}, Action: "message", Text: "变化"}}}
+		for _, event := range []string{"workspace.changed", "workspace.created", "workspace.removed", "agent.status.changed", "editor.save.after"} {
+			x.Hooks = append(x.Hooks, pkg.Hook{Event: event, Command: "signal"})
+		}
+		return host.Installed{Name: name, Targets: targets, Contributes: x}
+	}
+	s := new(Shell)
+	s.ext.listed = true
+	s.plugins = []host.Installed{signal("own", workspace.Personal), signal("acme"), signal("org-tool", "acme"), signal("data")}
+	s.plugins[1].Targets = []string{"acme"}
+	mine, org := workspace.Workspace{ID: "mine"}, workspace.Workspace{ID: "org", Owner: "acme"}
+	if org.OwnerName() != "acme" || mine.OwnerName() != workspace.Personal {
+		t.Fatal(org.OwnerName(), mine.OwnerName())
+	}
+	told := func(event string) (names []string) {
+		for _, line := range s.ext.log {
+			if strings.Contains(line, " "+event+" ") {
+				names = append(names, strings.Fields(line)[1])
+			}
+		}
+		s.ext.log = nil
+		return
+	}
+	s.workspaces, s.curWS = []workspace.Workspace{mine}, "mine"
+	s.observeExtensions("f")
+	s.workspaces = append(s.workspaces, org)
+	s.observeExtensions("f")
+	if got := told("workspace.created"); !slices.Equal(got, []string{"acme", "org-tool", "data"}) {
+		t.Fatal(got)
+	}
+	s.curWS = "org"
+	s.observeExtensions("f")
+	if got := told("workspace.changed"); !slices.Equal(got, []string{"acme", "org-tool", "data"}) {
+		t.Fatal(got)
+	}
+	s.curWS = "mine"
+	s.observeExtensions("f")
+	if got := told("workspace.changed"); !slices.Equal(got, []string{"own", "data"}) {
+		t.Fatal(got)
+	}
+	s.workspaces = s.workspaces[:1]
+	s.observeExtensions("f")
+	if got := told("workspace.removed"); !slices.Equal(got, []string{"acme", "org-tool", "data"}) {
+		t.Fatal(got)
+	}
 }
 
 func TestExtensionBusyConsent(t *testing.T) {

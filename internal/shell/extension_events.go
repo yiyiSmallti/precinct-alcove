@@ -1,92 +1,99 @@
 package shell
 
-import (
-	"maps"
-
-	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
-)
-
 // Keep observations local to this window. Only event names reach the
 // plugin, never workspace names, file contents or session identifiers.
+//
+// The first look at anything only notes it: what was there when the window
+// opened, switched device or opened a saved task has not just happened.
 type extensionObservations struct {
-	focus      map[string]string
-	workspaces map[string]bool
-	tasks      map[*taskView]string
-	font       string
+	source     string // the device whose lists these are
 	ready      bool
+	focus      string
+	workspaces map[string]string // id → owner
+	tasks      map[string]string // workspace and task → status
+	font       string
 }
 
-func (s *Shell) observeExtensions(active []host.Installed, font string) {
-	o := &s.ext.observed
-	var workspace, task, typography bool
-	var focus map[string]string
-	for _, r := range active {
-		for _, h := range r.Contributes.Hooks {
-			switch h.Event {
-			case "workspace.changed":
-				if focus == nil {
-					focus = map[string]string{}
-				}
-				id := r.Name + "#" + r.SHA256
-				if last, ok := o.focus[id]; !ok || last != s.curWS {
-					s.runExtension(r, h.Command, h.Event)
-				}
-				focus[id] = s.curWS
-			case "workspace.created", "workspace.removed", "workspace.create.after":
-				workspace = true
-			case "agent.status.changed":
-				task = true
-			case "editor.typography.changed":
-				typography = true
-			}
-		}
-	}
-	o.focus = focus
-	if typography && o.ready && o.font != font {
-		s.extensionEvent("editor.typography.changed")
-	}
-	o.ready, o.font = typography, font
-	if workspace {
-		now := make(map[string]bool, len(s.workspaces))
-		for _, w := range s.workspaces {
-			now[w.ID] = true
-		}
-		if o.workspaces != nil {
-			if hasNewWorkspace(now, o.workspaces) {
-				s.extensionEvent("workspace.created")
-				s.extensionEvent("workspace.create.after")
-			}
-			if hasNewWorkspace(o.workspaces, now) {
-				s.extensionEvent("workspace.removed")
-			}
-		}
-		o.workspaces = now
-	} else {
-		o.workspaces = nil
-	}
-	if !task {
-		o.tasks = nil
+func (s *Shell) observeExtensions(font string) {
+	// Another device's lists say nothing about this one's, and the local
+	// ones are nothing until they were read.
+	if !s.localExtensions() || s.remote.activeID == "" && !s.ext.listed {
 		return
 	}
-	now := map[*taskView]string{}
-	for _, v := range s.views {
-		for _, t := range v.tasks {
-			if t.session != nil && t.term == nil {
-				now[t] = t.session.Status
-			}
+	o := &s.ext.observed
+	if o.source != s.remote.activeID || !o.ready {
+		*o = extensionObservations{source: s.remote.activeID, ready: true, font: font,
+			workspaces: map[string]string{}, tasks: map[string]string{}}
+		for _, w := range s.workspaces {
+			o.workspaces[w.ID] = w.OwnerName()
 		}
 	}
-	if o.tasks != nil && !maps.Equal(o.tasks, now) {
-		s.extensionEvent("agent.status.changed")
+	if font != o.font {
+		o.font = font
+		s.extensionEvent("editor.typography.changed")
 	}
-	o.tasks = now
+	s.observeWorkspaces(o)
+	s.observeTasks(o)
 }
 
-func hasNewWorkspace(after, before map[string]bool) bool {
-	for id := range after {
-		if !before[id] {
-			return true
+func (s *Shell) observeWorkspaces(o *extensionObservations) {
+	here := map[string]bool{}
+	var created, removed []string
+	for _, w := range s.workspaces {
+		here[w.ID] = true
+		delete(s.ext.removing, w.ID) // it stayed: the removal failed
+		if _, known := o.workspaces[w.ID]; !known {
+			created = append(created, w.OwnerName())
+		}
+		o.workspaces[w.ID] = w.OwnerName()
+	}
+	for id, owner := range o.workspaces {
+		// One waiting on its undo, or whose removal is still going on, is
+		// not gone yet.
+		if here[id] || s.hiddenWS[id] || s.ext.removing[id] && s.views[id] != nil {
+			continue
+		}
+		delete(o.workspaces, id)
+		delete(s.ext.removing, id)
+		removed = append(removed, owner)
+	}
+	if len(created) > 0 {
+		s.extensionEvent("workspace.created", created...)
+		s.extensionEvent("workspace.create.after", created...)
+	}
+	if len(removed) > 0 {
+		s.extensionEvent("workspace.removed", removed...)
+	}
+	w := s.find(s.curWS)
+	if w == nil {
+		return // none chosen yet, or between two
+	}
+	if o.focus != "" && o.focus != w.ID {
+		s.extensionEvent("workspace.changed", w.OwnerName())
+	}
+	o.focus = w.ID
+}
+
+func (s *Shell) observeTasks(o *extensionObservations) {
+	var changed []string
+	now := make(map[string]string, len(o.tasks))
+	for id, v := range s.views {
+		for _, t := range v.tasks {
+			if t.session == nil || t.term != nil {
+				continue
+			}
+			key, status := id+"\x00"+t.meta.ID, t.session.Status
+			last, known := o.tasks[key]
+			// Neither a status read back from the saved transcript nor a view
+			// made anew is a change.
+			if known && status != "" && last != status && (last != "" || status == "running") {
+				changed = append(changed, v.ws.OwnerName())
+			}
+			now[key] = status
 		}
 	}
-	return false
+	o.tasks = now
+	if len(changed) > 0 {
+		s.extensionEvent("agent.status.changed", changed...)
+	}
 }

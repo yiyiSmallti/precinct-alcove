@@ -498,6 +498,7 @@ func (s *Shell) StartFailed(err error) {
 }
 
 func (s *Shell) reload() {
+	s.loadExtensionChoices()
 	s.reloadPlugins()
 	wss, err1 := s.App.Workspaces.All()
 	creds, err2 := s.App.Creds.List()
@@ -518,6 +519,7 @@ func (s *Shell) reload() {
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
+		s.ext.listed = s.ext.listed || err1 == nil
 		if err1 == nil {
 			s.index = s.shownTasks(idx)
 		}
@@ -1079,6 +1081,10 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
 			return
 		}
+		if s.ext.removing == nil {
+			s.ext.removing = map[string]bool{}
+		}
+		s.ext.removing[id] = true
 		s.removeWorkspace(id, func() {
 			// Not removed: back in the sidebar, if the window still shows
 			// that device, and the device asked again for what it holds.

@@ -45,6 +45,82 @@ func (s *Shell) saveChoice(kind, key string) error {
 	return fsutil.WriteJSON(path, values, 0600)
 }
 
+// loadExtensionChoices reads the saved choices once, off the UI thread and
+// before the window's first frame (reload).
+func (s *Shell) loadExtensionChoices() {
+	s.mu.Lock()
+	loaded := s.ext.choices != nil
+	s.mu.Unlock()
+	if loaded {
+		return
+	}
+	choices := map[string]string{}
+	var values map[string]json.RawMessage
+	if path := s.extensionPrefs(); path != "" && fsutil.ReadJSON(path, &values) == nil {
+		for k, b := range values {
+			var key string
+			if json.Unmarshal(b, &key) == nil {
+				choices[k] = key
+			}
+		}
+	}
+	s.post(func() {
+		if s.ext.choices == nil {
+			s.ext.choices = choices
+		}
+	})
+}
+
+// applyChoice uses key for kind and keeps it; key is "" for the default. The
+// font file is read, and the choice written, off the UI thread.
+func (s *Shell) applyChoice(r host.Installed, kind, key string, font *pkg.Font) {
+	if r.SignedBy < 0 {
+		if s.ext.temporary == nil {
+			s.ext.temporary = map[string]string{}
+		}
+		if key == "" {
+			delete(s.ext.temporary, kind)
+		} else {
+			s.ext.temporary[kind] = key
+		}
+		return
+	}
+	if s.ext.applying {
+		return
+	}
+	s.ext.applying = true
+	load := key != "" && font != nil && font.Path != "" && s.extensionFontUnread(r, *font)
+	go func() {
+		var err error
+		if load {
+			err = loadExtensionFont(r, *font)
+		}
+		if err == nil {
+			err = s.saveChoice(kind, key)
+		}
+		s.post(func() {
+			s.ext.applying = false
+			if err != nil {
+				s.notice = describe(err)
+				return
+			}
+			if load {
+				s.fontState(fontFamily(r, *font)).ready = true
+			}
+			delete(s.ext.temporary, kind)
+			if s.ext.choices == nil {
+				s.ext.choices = map[string]string{}
+			}
+			s.ext.choices[kind] = key
+		})
+	}()
+}
+
+func (s *Shell) extensionFontUnread(r host.Installed, f pkg.Font) bool {
+	st := s.ext.fonts[fontFamily(r, f)]
+	return st == nil || !st.ready
+}
+
 func (s *Shell) choice(kind string) string {
 	if v, ok := s.ext.temporary[kind]; ok {
 		return v
@@ -53,18 +129,6 @@ func (s *Shell) choice(kind string) string {
 }
 
 func (s *Shell) extensionTheme(c *ui.Context) *palette {
-	if s.ext.choices == nil {
-		s.ext.choices = map[string]string{}
-		var values map[string]json.RawMessage
-		if path := s.extensionPrefs(); path != "" && fsutil.ReadJSON(path, &values) == nil {
-			for k, b := range values {
-				var key string
-				if json.Unmarshal(b, &key) == nil {
-					s.ext.choices[k] = key
-				}
-			}
-		}
-	}
 	ap := s.settings.Appearance
 	var icons map[string]string
 	for _, r := range s.extensions() {
@@ -81,7 +145,7 @@ func (s *Shell) extensionTheme(c *ui.Context) *palette {
 		}
 		for _, f := range r.Contributes.Fonts {
 			if s.extensionSelected(r, "font", prefix+f.Family) {
-				if name, err := s.extensionFont(r, f); err == nil {
+				if name := s.extensionFont(r, f); name != "" {
 					ap.CodeFont = name
 				}
 			}
@@ -92,39 +156,63 @@ func (s *Shell) extensionTheme(c *ui.Context) *palette {
 	return pal
 }
 
-func (s *Shell) extensionFont(r host.Installed, f pkg.Font) (string, error) {
+type extensionFontState struct{ ready bool }
+
+func fontFamily(r host.Installed, f pkg.Font) string {
 	if f.Path == "" {
-		return f.Family, nil
+		return f.Family
 	}
-	if r.SignedBy < 0 || r.StoreDir == "" {
-		return "", errors.New("字体文件必须来自已签名插件")
-	}
-	id := r.Name + "#" + r.SHA256 + "#" + f.Family
-	if result, ok := s.ext.registered[id]; ok {
-		if result != "" {
-			return "", errors.New(result)
-		}
-		return id, nil
-	}
-	if s.ext.registered == nil {
-		s.ext.registered = map[string]string{}
-	}
-	err := loadExtensionFont(r.StoreDir, f.Path, id)
-	if err != nil {
-		s.ext.registered[id] = err.Error()
-		return "", err
-	}
-	s.ext.registered[id] = ""
-	return id, nil
+	return r.Name + "#" + r.SHA256 + "#" + f.Family
 }
 
-func loadExtensionFont(dir, path, name string) error {
-	root, err := os.OpenRoot(dir)
+// extensionFont is the family to draw with, "" while its file is being read
+// (a frame must not wait for it) or when it cannot be used.
+func (s *Shell) extensionFont(r host.Installed, f pkg.Font) string {
+	id := fontFamily(r, f)
+	if f.Path == "" {
+		return id
+	}
+	if st := s.ext.fonts[id]; st != nil {
+		if st.ready {
+			return id
+		}
+		return ""
+	}
+	st := s.fontState(id)
+	go func() {
+		err := loadExtensionFont(r, f)
+		s.post(func() {
+			st.ready = st.ready || err == nil
+			if err != nil {
+				s.extensionLog(r.Name + " · 字体没有载入：" + describe(err))
+			}
+		})
+	}()
+	return ""
+}
+
+func (s *Shell) fontState(id string) *extensionFontState {
+	if s.ext.fonts == nil {
+		s.ext.fonts = map[string]*extensionFontState{}
+	}
+	if s.ext.fonts[id] == nil {
+		s.ext.fonts[id] = &extensionFontState{}
+	}
+	return s.ext.fonts[id]
+}
+
+// loadExtensionFont reads and registers a package's font file, off the UI
+// thread.
+func loadExtensionFont(r host.Installed, f pkg.Font) error {
+	if r.SignedBy < 0 || r.StoreDir == "" {
+		return errors.New("字体文件必须来自已签名插件")
+	}
+	root, err := os.OpenRoot(r.StoreDir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	file, err := root.Open(filepath.FromSlash(path))
+	file, err := root.Open(filepath.FromSlash(f.Path))
 	if err != nil {
 		return err
 	}
@@ -136,7 +224,7 @@ func loadExtensionFont(dir, path, name string) error {
 	if len(data) > 8<<20 {
 		return errors.New("字体文件超过 8 MiB")
 	}
-	return ui.RegisterFont(data, name)
+	return ui.RegisterFont(data, fontFamily(r, f))
 }
 
 func (s *Shell) extensionText(key, fallback string) string {
@@ -162,40 +250,14 @@ func (s *Shell) extensionOptions(c *ui.Context, pal *palette, r host.Installed) 
 		ui.Text(c, text).FontSize(12).Selectable().TextColor(c.Theme().TextMuted)
 	}
 	ui.Row(c).Gap(8).Wrap().Children(func() {
-		choose := func(kind, title, id string, check func() error) {
+		choose := func(kind, title, id string, font *pkg.Font) {
 			key := r.Name + "#" + id
-			active := s.extensionSelected(r, kind, key)
-			if active {
-				title = "恢复默认 · " + title
+			if s.extensionSelected(r, kind, key) {
+				key, title = "", "恢复默认 · "+title
 			}
-			if !smallButton(c.Key(kind+key), btnSecondary, title).Clicked() {
-				return
+			if usableButton(c.Key(kind+r.Name+"#"+id), btnSecondary, title, !s.ext.applying).Clicked() {
+				s.applyChoice(r, kind, key, font)
 			}
-			if active {
-				key = ""
-			} else if check != nil {
-				if err := check(); err != nil {
-					s.notice = describe(err)
-					return
-				}
-			}
-			if r.SignedBy < 0 {
-				if s.ext.temporary == nil {
-					s.ext.temporary = map[string]string{}
-				}
-				if active {
-					delete(s.ext.temporary, kind)
-				} else {
-					s.ext.temporary[kind] = key
-				}
-				return
-			}
-			if err := s.saveChoice(kind, key); err != nil {
-				s.notice = describe(err)
-				return
-			}
-			delete(s.ext.temporary, kind)
-			s.ext.choices[kind] = key
 		}
 		for _, p := range x.Panels {
 			if smallButton(c, btnSecondary, "打开 "+p.Title).Clicked() {
@@ -212,7 +274,7 @@ func (s *Shell) extensionOptions(c *ui.Context, pal *palette, r host.Installed) 
 			choose("language", "语言 · "+l.DisplayName, l.Locale, nil)
 		}
 		for _, f := range x.Fonts {
-			choose("font", "代码字体 · "+f.Family, f.Family, func() error { _, err := s.extensionFont(r, f); return err })
+			choose("font", "代码字体 · "+f.Family, f.Family, &f)
 		}
 	})
 }

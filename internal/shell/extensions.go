@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/development"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
@@ -20,15 +24,22 @@ const (
 )
 
 type extensionState struct {
-	developer  bool
-	git        string
-	watch      *devWatch
-	log        []string
-	status     map[string]string
-	observed   extensionObservations
-	choices    map[string]string
-	temporary  map[string]string
-	registered map[string]string
+	developer bool
+	git       string
+	watch     *devWatch
+	log       []string
+	status    map[string]string
+	observed  extensionObservations
+	choices   map[string]string
+	temporary map[string]string
+	fonts     map[string]*extensionFontState
+	applying  bool            // an appearance choice is being saved
+	listed    bool            // this device's workspaces have been read
+	removing  map[string]bool // workspaces whose removal is under way
+	webBases  sync.Map        // addresses of plugins' editor pages (string → true)
+
+	// saveHookCall stands in for the hosts' save hook in tests.
+	saveHookCall func(context.Context, mesh.PluginSaveHookRequest) (mesh.PluginSaveHookResponse, error)
 }
 
 type devWatch struct {
@@ -59,6 +70,22 @@ func (s *Shell) extensions() []host.Installed {
 	return out
 }
 
+// extensionsFor are the plugins that take part in workspaces of owner: what
+// the install dialog said they are enabled for.
+func (s *Shell) extensionsFor(owner string) []host.Installed {
+	return slices.DeleteFunc(s.extensions(), func(r host.Installed) bool { return !r.ShownFor(owner) })
+}
+
+// extensionsHere are those of the workspace in front; before one is, the
+// personal ones. What a user chose to look like (themes, fonts, language)
+// is the window's and asks extensions instead.
+func (s *Shell) extensionsHere() []host.Installed {
+	if w := s.find(s.curWS); w != nil {
+		return s.extensionsFor(w.OwnerName())
+	}
+	return s.extensionsFor(workspace.Personal)
+}
+
 func (s *Shell) unsignedBuild() bool {
 	return s.App != nil && s.App.Plugins != nil && s.App.Plugins.AllowUnsigned
 }
@@ -74,7 +101,7 @@ func panelPage(name, id string) string { return extensionPage + name + "#" + id 
 
 func (s *Shell) extensionNav() []navItem {
 	var out []navItem
-	for _, r := range s.extensions() {
+	for _, r := range s.extensionsHere() {
 		for _, p := range r.Contributes.Panels {
 			if len(out) >= 4 {
 				return out
@@ -98,7 +125,7 @@ func (s *Shell) addExtensionCommands(out []command) []command {
 			out[i].title = s.extensionText(key, cmd.title)
 		}
 	}
-	for _, r := range s.extensions() {
+	for _, r := range s.extensionsHere() {
 		for _, cmd := range r.Contributes.Commands {
 			if !s.extensionAvailable(cmd) {
 				continue
@@ -128,7 +155,7 @@ func (s *Shell) extensionShortcut(c *ui.Context) {
 	if s.palette.open || s.plan != nil {
 		return
 	}
-	for _, r := range s.extensions() {
+	for _, r := range s.extensionsHere() {
 		for _, b := range r.Contributes.Keybindings {
 			if b.When == "workspace" && s.curWS == "" || len(b.Key) == 0 {
 				continue
@@ -195,10 +222,15 @@ func (s *Shell) runExtension(r host.Installed, id, event string) {
 	}
 }
 
-func (s *Shell) extensionEvent(event string) {
+// extensionEvent runs the hooks of event in the plugins enabled for one of
+// owners, the owners of the workspaces it is about; none is the window's.
+func (s *Shell) extensionEvent(event string, owners ...string) {
 	for _, r := range s.extensions() {
+		if len(owners) > 0 && !slices.ContainsFunc(owners, r.ShownFor) {
+			continue
+		}
 		for _, h := range r.Contributes.Hooks {
-			if h.Event == event {
+			if h.Event == event && h.Command != "" {
 				s.runExtension(r, h.Command, event)
 			}
 		}
@@ -206,7 +238,7 @@ func (s *Shell) extensionEvent(event string) {
 }
 
 func (s *Shell) extensionPanel(c *ui.Context, pal *palette) {
-	for _, r := range s.extensions() {
+	for _, r := range s.extensionsHere() {
 		for _, p := range r.Contributes.Panels {
 			if s.page != panelPage(r.Name, p.ID) {
 				continue
@@ -231,8 +263,8 @@ func (s *Shell) extensionPanel(c *ui.Context, pal *palette) {
 }
 
 func (s *Shell) extensionWindow(c *ui.Context, pal *palette) {
-	active := s.extensions()
-	s.observeExtensions(active, pal.mono)
+	active := s.extensionsHere()
+	s.observeExtensions(pal.mono)
 	warning := s.ext.developer || s.unsignedBuild()
 	show := warning
 	for _, r := range active {

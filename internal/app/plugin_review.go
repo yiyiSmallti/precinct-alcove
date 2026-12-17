@@ -9,7 +9,7 @@ import (
 // A bundled update used to be unattended. Reuse the same snapshot and
 // consent dialog as market updates. A headless host keeps the old version.
 func (a *App) approveBundledUpdate(ctx context.Context, plan *host.Plan) bool {
-	plan.Source = "Alcove 随包插件"
+	plan.Source = host.BundledSource
 	if !plan.NeedsReview() {
 		return true
 	}

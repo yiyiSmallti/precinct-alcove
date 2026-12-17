@@ -25,6 +25,10 @@ import (
 // with ALCOVE_PROP_FAKE_RUNTIME=1 it speaks just enough of the runtime
 // protocol (initialize after FAKE_INIT_MS, shutdown).
 func TestMain(m *testing.M) {
+	if log := os.Getenv("ALCOVE_FAKE_HOOK_LOG"); log != "" {
+		fakeHookSidecar(log)
+		os.Exit(0)
+	}
 	if os.Getenv("ALCOVE_PROP_FAKE_RUNTIME") == "1" {
 		fakeRuntime()
 		os.Exit(0)

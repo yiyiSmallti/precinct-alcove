@@ -193,6 +193,7 @@ package.json
   onSessionIdle{ workspaceId?, runtimeId?, sessionId, text, error? }  session.prompt 的会话空闲（含其子代理）时的通知，地址与 prompt 一致，只带其中一个 id；text 为最后一个回合的最终回答，回合没正常结束（取消、出错）或运行时退出时带 error
   onTaskEdit({ id, change })              需要 task_source（ADE 增量，ADR 0008；M6 第二块已实现）；用户在面板上改了计划或点了按钮，宿主通知推这条任务的插件。change 恰是 { action: <按钮 id> }、{ executor: <kind> }、{ cancel: true }、{ order: <int> } 之一
   mesh.message({ from: { device_id, name, public_key }, payload }) → 任意 JSON  需要 mesh；请求，另一台完全信任的设备上同名插件 mesh.send 来的消息，结果原样作为对方的 reply；只收 role full、不是手机的已配对设备；不算远程控制，关了「允许远程控制」也照收（这时已信任的设备仍可直连进来，但这条连接上只认 remote.plugin.message；中继与打洞随「允许远程控制」关闭）
+  onHook{ event, payload } → { decision?: "continue"|"deny", payload?, reason? }  清单 alcove.contributes.hooks 里不带 command 的事件：terminal.send、workspace.create.before、agent.launch.before、agent.prompt.before、agent.tool.before、editor.save.before 等待回答，workspace.create.after、agent.tool.after 为通知。只发给 alcove.profiles 含该工作区种类的插件，按包名依次处理，可改写各事件规定的字段；启动中最多等 10 s，每次最多 2 s；出错默认放行，onError 为 deny 时拒绝。字段表见 plugin-authoring.md「边车钩子」
   onClearPins{ workspaceId, items }        通知；边车经 pins.sync 给的标注随消息发出后，请插件清掉
   shutdown()
 ```

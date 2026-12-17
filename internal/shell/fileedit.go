@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -37,6 +38,10 @@ type fileEdit struct {
 	// changes; close asks to close the preview instead.
 	pending string
 	close   bool
+	// web is set while a plugin's own page edits the file (buf is unused);
+	// saving while a save waits for plugins or the page.
+	web    *webEdit
+	saving bool
 }
 
 // editableFile reports whether the file can be edited here, and why not when
@@ -77,7 +82,7 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 		return
 	}
 	buf := editor.NewBuffer(string(data))
-	buf.SetLanguage(s.extensionLanguage(fp.path))
+	buf.SetLanguage(s.extensionLanguage(v.ws.OwnerName(), fp.path))
 	st := &editor.State{Buffer: buf, LineNumbers: editor.LineNumbersOn}
 	mtime := fp.meta.ModTime
 	if info, err := os.Stat(fp.path); err == nil {
@@ -93,39 +98,18 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 		return false
 	}
 	fp.edit = e
-	s.extensionEvent("editor.open")
+	s.extensionEvent("editor.open", v.ws.OwnerName())
 }
 
 // saveEdit writes the buffer over the file, unless it changed on disk since
 // the edit began: then it asks.
-func (s *Shell) saveEdit(v *wsView) {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil {
-		return
-	}
-	e := fp.edit
-	if st, err := os.Stat(fp.path); err == nil && st.ModTime().After(e.mtime) {
-		e.conflict = true
-		return
-	}
-	s.extensionEvent("editor.save.before")
-	if err := writeAtomic(fp.path, e.buf); err != nil {
-		s.notice = "保存失败：" + describe(err)
-		return
-	}
-	e.buf.MarkSaved()
-	if st, err := os.Stat(fp.path); err == nil {
-		e.mtime = st.ModTime()
-	}
-	e.conflict = false
-	s.afterSaved(v, fp)
-}
+func (s *Shell) saveEdit(v *wsView) { s.commitEdit(v, false, nil) }
 
 // afterSaved leaves a Markdown edit for its rendered view; a source file
 // keeps its editor open.
 func (s *Shell) afterSaved(v *wsView, fp *filePreviewState) {
-	s.extensionEvent("editor.save.after")
-	if fp.meta.Kind == filepreview.KindMarkdown {
+	s.extensionEvent("editor.save.after", v.ws.OwnerName())
+	if fp.meta.Kind == filepreview.KindMarkdown && s.previewOf(v) == fp {
 		s.endEdit(v)
 	}
 }
@@ -138,6 +122,7 @@ func (s *Shell) endEdit(v *wsView) {
 	if fp == nil || fp.edit == nil {
 		return
 	}
+	s.closeWebEdit(fp.edit)
 	fp.edit = nil
 	ws, path, dark := v.ws.ID, fp.path, s.lastDark
 	go s.reloadFilePreview(ws, path, dark)
@@ -155,8 +140,12 @@ func (s *Shell) reloadEdit(v *wsView) {
 		return
 	}
 	e := fp.edit
-	e.buf.Set(string(data))
-	e.buf.MarkSaved()
+	if e.web != nil {
+		e.web.sess.Replace(data)
+	} else {
+		e.buf.Set(string(data))
+		e.buf.MarkSaved()
+	}
 	if st, err := os.Stat(fp.path); err == nil {
 		e.mtime = st.ModTime()
 	}
@@ -165,30 +154,13 @@ func (s *Shell) reloadEdit(v *wsView) {
 
 // overwriteEdit writes the buffer over a file that changed on disk since the
 // edit began, as the user chose.
-func (s *Shell) overwriteEdit(v *wsView) {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil {
-		return
-	}
-	e := fp.edit
-	s.extensionEvent("editor.save.before")
-	if err := writeAtomic(fp.path, e.buf); err != nil {
-		s.notice = "保存失败：" + describe(err)
-		return
-	}
-	e.buf.MarkSaved()
-	if st, err := os.Stat(fp.path); err == nil {
-		e.mtime = st.ModTime()
-	}
-	e.conflict = false
-	s.afterSaved(v, fp)
-}
+func (s *Shell) overwriteEdit(v *wsView) { s.commitEdit(v, true, nil) }
 
 // writeAtomic writes buf's text to path through a temporary file in the same
 // folder, renamed into place, so a half-written file is never read. It writes
 // with the buffer's line ending (a CRLF file stays CRLF), follows a link to
 // its target, and syncs before the rename.
-func writeAtomic(path string, buf *editor.Buffer) error {
+func writeAtomic(path string, buf io.WriterTo) error {
 	// Write over what a link points at, not the link.
 	if target, err := filepath.EvalSymlinks(path); err == nil && target != path {
 		path = target
@@ -221,7 +193,7 @@ func writeAtomic(path string, buf *editor.Buffer) error {
 // while the buffer has unsaved changes, and shows the prompt.
 func (s *Shell) askUnsaved(v *wsView, next string) bool {
 	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil || !fp.edit.buf.Modified() || fp.path == next {
+	if fp == nil || fp.edit == nil || !fp.edit.modified() || fp.path == next {
 		return false
 	}
 	fp.edit.pending, fp.edit.close = next, false
@@ -231,7 +203,7 @@ func (s *Shell) askUnsaved(v *wsView, next string) bool {
 // askCloseUnsaved does the same for closing the preview.
 func (s *Shell) askCloseUnsaved(v *wsView) bool {
 	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil || !fp.edit.buf.Modified() {
+	if fp == nil || fp.edit == nil || !fp.edit.modified() {
 		return false
 	}
 	fp.edit.close, fp.edit.pending = true, ""
@@ -258,10 +230,13 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			if fp.meta.KindLabel != "" {
 				tag(c, pal, fp.meta.KindLabel)
 			}
-			if e.buf.Modified() {
+			if e.modified() {
 				ui.Text(c, "未保存").FontSize(11.5).TextColor(pal.waiting).Shrink(0)
 			}
-			if smallButton(c, btnPrimary, "保存").Tooltip("保存到磁盘（⌘S）").Clicked() {
+			if e.saving {
+				ui.Spinner(c).Size(14, 14)
+			}
+			if (e.web == nil || !e.web.readOnly) && smallButton(c, btnPrimary, "保存").Tooltip("保存到磁盘（⌘S）").Clicked() {
 				s.saveEdit(v)
 			}
 			if smallButton(c, btnGhost, s.extensionText("done", "完成")).Tooltip("回到渲染的预览").Clicked() {
@@ -270,7 +245,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				}
 			}
 		})
-		s.extensionEditorBar(c, fp)
+		s.extensionEditorBar(c, v, fp)
 		if e.conflict {
 			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
@@ -293,10 +268,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				if smallButton(c, btnPrimary, "保存并继续").Clicked() {
 					// Capture the target before a Markdown save clears the editor.
 					pending, isClose := e.pending, e.close
-					s.saveEdit(v)
-					if fp.edit == nil || !fp.edit.conflict {
-						s.finishPending(v, pending, isClose, true)
-					}
+					s.commitEdit(v, false, func() { s.finishPending(v, pending, isClose, true) })
 				}
 				if smallButton(c, btnSecondary, "放弃修改").Clicked() {
 					s.finishPending(v, e.pending, e.close, false)
@@ -307,6 +279,10 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			})
 		}
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+			if e.web != nil {
+				s.webEditView(c, v, e)
+				return
+			}
 			e.st.Font.Family = pal.mono
 			el := editor.View(c, e.st).Grow(1)
 			if e.autofocus {

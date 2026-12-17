@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,13 +17,13 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
 )
 
-func (s *Shell) extensionEditor(path string) *pkg.CustomEditor {
+func (s *Shell) extensionEditor(owner, path string) *pkg.CustomEditor {
 	var result *pkg.CustomEditor
 	best := 0
-	for _, r := range s.extensions() {
+	for _, r := range s.extensionsFor(owner) {
 		for i := range r.Contributes.Editors {
 			v := &r.Contributes.Editors[i]
-			if n := v.Score(path); n > best {
+			if n := v.Score(path); v.Entry == "" && n > best {
 				result, best = v, n
 			}
 		}
@@ -30,10 +31,10 @@ func (s *Shell) extensionEditor(path string) *pkg.CustomEditor {
 	return result
 }
 
-func (s *Shell) extensionLanguage(path string) *editor.Language {
+func (s *Shell) extensionLanguage(owner, path string) *editor.Language {
 	var result *pkg.Syntax
 	best := 0
-	for _, r := range s.extensions() {
+	for _, r := range s.extensionsFor(owner) {
 		for i := range r.Contributes.Syntaxes {
 			v := &r.Contributes.Syntaxes[i]
 			if n := v.Score(path); n > best {
@@ -91,6 +92,47 @@ type extensionPreview struct {
 	loaded     bool
 }
 
+const (
+	maxPreviewText  = 1 << 20
+	maxPreviewLines = 20000
+)
+
+// indentFits works out, without writing it, that json.Indent's output for
+// data stays within the preview's limits.
+func indentFits(data []byte) bool {
+	size, lines, depth := len(data), 0, 0
+	inString, escaped := false, false
+	for _, b := range data {
+		switch {
+		case escaped:
+			escaped = false
+			continue
+		case inString:
+			escaped = b == '\\'
+			inString = b != '"'
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+			continue
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth = max(depth-1, 0)
+		case ',':
+		default:
+			continue
+		}
+		lines++
+		size += 2 + 2*depth
+		if size > maxPreviewText || lines > maxPreviewLines {
+			return false
+		}
+	}
+	return true
+}
+
 func renderExtensionFile(path, mode string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -104,9 +146,20 @@ func renderExtensionFile(path, mode string) (string, error) {
 	if len(data) > 256<<10 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return "", fmt.Errorf("仅支持 256 KiB 以内的 UTF-8 文本")
 	}
+	if bytes.Count(data, []byte("\n")) > maxPreviewLines {
+		return "", fmt.Errorf("超过 %d 行，请用原预览查看", maxPreviewLines)
+	}
 	var out bytes.Buffer
 	switch mode {
 	case "json":
+		// Indenting repeats the depth on every line: a small nested file
+		// could become gigabytes. Such a file is shown as it is.
+		if !indentFits(data) {
+			if !json.Valid(data) {
+				return "", errors.New("不是有效的 JSON")
+			}
+			return "层级太深或内容太多，未重新排版：\n\n" + string(data), nil
+		}
 		if err = json.Indent(&out, data, "", "  "); err != nil {
 			return "", err
 		}
@@ -132,7 +185,7 @@ func renderExtensionFile(path, mode string) (string, error) {
 	return out.String(), nil
 }
 
-func (s *Shell) extensionPreviewBody(c *ui.Context, pal *palette, fp *filePreviewState) bool {
+func (s *Shell) extensionPreviewBody(c *ui.Context, pal *palette, v *wsView, fp *filePreviewState) bool {
 	if fp.plugin || fp.original || fp.meta.Size > 256<<10 {
 		return false
 	}
@@ -141,12 +194,12 @@ func (s *Shell) extensionPreviewBody(c *ui.Context, pal *palette, fp *filePrevie
 	default:
 		return false
 	}
-	v := s.extensionEditor(fp.path)
-	if v == nil {
+	ed := s.extensionEditor(v.ws.OwnerName(), fp.path)
+	if ed == nil {
 		return false
 	}
-	if fp.custom == nil || fp.custom.mode != v.Preview {
-		state := &extensionPreview{mode: v.Preview}
+	if fp.custom == nil || fp.custom.mode != ed.Preview {
+		state := &extensionPreview{mode: ed.Preview}
 		fp.custom = state
 		path := fp.path
 		go func() {
@@ -159,7 +212,7 @@ func (s *Shell) extensionPreviewBody(c *ui.Context, pal *palette, fp *filePrevie
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(12).Gap(8).Children(func() {
-			heading(c, v.Title, headingCard)
+			heading(c, ed.Title, headingCard)
 			if !fp.custom.loaded {
 				ui.Spinner(c)
 			} else {
@@ -170,11 +223,14 @@ func (s *Shell) extensionPreviewBody(c *ui.Context, pal *palette, fp *filePrevie
 	return true
 }
 
-func (s *Shell) extensionEditorBar(c *ui.Context, fp *filePreviewState) {
-	if v := s.extensionEditor(fp.path); v != nil && fp.edit != nil {
+func (s *Shell) extensionEditorBar(c *ui.Context, v *wsView, fp *filePreviewState) {
+	if fp.edit == nil || fp.edit.web != nil {
+		return
+	}
+	if ed := s.extensionEditor(v.ws.OwnerName(), fp.path); ed != nil {
 		ui.Row(c).Padding(4, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, v.Title).FontSize(12).TextColor(c.Theme().TextMuted)
-			for _, snippet := range v.Snippets {
+			ui.Text(c, ed.Title).FontSize(12).TextColor(c.Theme().TextMuted)
+			for _, snippet := range ed.Snippets {
 				if smallButton(c, btnSecondary, snippet.Title).Clicked() {
 					fp.edit.st.Insert(snippet.Text)
 					fp.edit.autofocus = true
@@ -184,8 +240,8 @@ func (s *Shell) extensionEditorBar(c *ui.Context, fp *filePreviewState) {
 	}
 }
 
-func (s *Shell) toggleExtensionPreview(c *ui.Context, fp *filePreviewState) {
-	if fp.plugin || fp.starting || fp.meta.Size > 256<<10 || s.extensionEditor(fp.path) == nil {
+func (s *Shell) toggleExtensionPreview(c *ui.Context, v *wsView, fp *filePreviewState) {
+	if fp.plugin || fp.starting || fp.meta.Size > 256<<10 || s.extensionEditor(v.ws.OwnerName(), fp.path) == nil {
 		return
 	}
 	switch fp.meta.Kind {

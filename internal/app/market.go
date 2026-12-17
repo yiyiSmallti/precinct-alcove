@@ -86,6 +86,7 @@ func (m market) Install(ctx context.Context, plugin, path string) (sidecar.Insta
 	if err != nil {
 		return sidecar.InstallResult{}, err
 	}
+	plan.Source = host.MarketSource
 	if !plan.OK() {
 		a.Plugins.Discard(plan)
 		var msgs []string
