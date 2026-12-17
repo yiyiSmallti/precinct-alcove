@@ -281,7 +281,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	meta := tk.meta.Terminal
 	mark := func() { headIcon(c, icTerminal) }
 	if meta != nil && meta.Program != termsess.Shell {
-		mark = func() { agentMark(c, meta.Program, headFace) }
+		mark = func() { s.agentFace(c, meta.Program, headFace) }
 	}
 	sub := s.wsName(v.ws) + " · 在常驻宿主上运行"
 	if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {

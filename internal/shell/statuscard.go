@@ -9,8 +9,8 @@ import (
 )
 
 // statusCardSpec is what one state of a task says: a mark and its ink, what
-// happened, one sentence about it, the way out (one main action, and a
-// quieter second one beside it), and—behind 详情—the service's own words.
+// happened, one sentence about it, the way out (one main action, and quieter
+// ones beside it), and—behind 详情—the service's own words.
 type statusCardSpec struct {
 	Icon       *ui.SVG
 	Ink        ui.Color // the mark's ink; zero for the page's muted one
@@ -22,6 +22,8 @@ type statusCardSpec struct {
 	MainUsable bool // false: the action shows, and takes no press
 	Second     string
 	SecondOn   func()
+	Third      string // a way round it, beside the second (换模型 by 重试)
+	ThirdOn    func()
 	Raw        string // the raw error, kept for 详情
 }
 
@@ -72,12 +74,17 @@ func (s *Shell) statusCard(c *ui.Context, pal *palette, key string, sp statusCar
 					sp.SecondOn()
 				}
 			}
+			if sp.Third != "" {
+				if button(c, btnSecondary, sp.Third).Key(key+":third").Clicked() && sp.ThirdOn != nil {
+					sp.ThirdOn()
+				}
+			}
 			if sp.Raw != "" {
 				label := "详情"
 				if fold {
 					label = "收起详情"
 				}
-				if disclosureButton(c, label, fold).Key(key + ":fold").Clicked() {
+				if detailsButton(c, label, fold).Key(key + ":fold").Clicked() {
 					s.errFolds[key] = !fold
 				}
 			}

@@ -44,15 +44,20 @@ for plugin in dovetail daily cloister; do
   "$tmp/dovetail" pack "$dovetail/plugins/alcove/$plugin" -o "$tmp/out" >/dev/null
 done
 "$runtimes/build.sh" "$tmp/out" pi codex dsh
-# Earlier Pi plugins mistake the macOS archive's pi/ directory for the executable.
+# Reject stale sibling checkouts. Older Pi builds select the archive directory
+# as the executable, and older Codex builds cannot use the bot memory sandbox.
 node -e '
-  const {name, version} = require(process.argv[1])
-  const [major, minor, patch] = version.split(/[.+-]/, 3).map(Number)
-  const fixed = major > 0 || minor > 2 || (minor === 2 && patch >= 2 && !version.startsWith("0.2.2-"))
-  if (name !== "@precinct/pi" || !fixed) {
-    throw new Error("stage-plugins: expected @precinct/pi >= 0.2.2, got " + name + "@" + version)
+  for (const [id, minPatch] of [["pi", 2], ["codex", 5]]) {
+    const {name, version} = require(process.argv[1] + "/" + id + "/package.json")
+    const [release, prerelease] = version.split("+")[0].split("-", 2)
+    const [major, minor, patch] = release.split(".").map(Number)
+    const fixed = major > 0 || minor > 2 || (minor === 2 &&
+      (patch > minPatch || (patch === minPatch && prerelease === undefined)))
+    if (name !== "@precinct/" + id || !fixed) {
+      throw new Error("stage-plugins: expected @precinct/" + id + " >= 0.2." + minPatch + ", got " + name + "@" + version)
+    }
   }
-' "$tmp/out/pi/package.json"
+' "$tmp/out"
 # runtimes' build packs each provider and leaves its directory next to the
 # tarball: sign the managed runtime there and pack it again.
 if [ -n "$devid" ]; then

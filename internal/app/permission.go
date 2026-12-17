@@ -63,6 +63,9 @@ func withTask(ctx context.Context, task *tasks.Task) context.Context {
 		return ctx
 	}
 	ctx = withPermission(ctx, task.Permission)
+	if task.Source == dailyBrain || strings.HasPrefix(task.Source, "bot:") || strings.HasPrefix(task.Source, handPluginPrefix) {
+		ctx = context.WithValue(ctx, botExecutorKey{}, true)
+	}
 	if strings.HasPrefix(task.Source, handPluginPrefix) || task.Source == "bot:code" {
 		ctx = withCodingTask(ctx)
 	}

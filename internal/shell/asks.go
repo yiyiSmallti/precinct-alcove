@@ -35,7 +35,10 @@ const maxAskWorkspaces = 4
 // user answers or ctx ends.
 func (s *Shell) ConfirmTask(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool) {
 	ask := &taskAsk{plugin: plugin, req: req, answer: make(chan string, 1), at: time.Now()}
-	s.post(func() { s.taskAsks = append(s.taskAsks, ask) })
+	s.post(func() {
+		s.taskAsks = append(s.taskAsks, ask)
+		s.noteAsk(ask)
+	})
 	select {
 	case ws := <-ask.answer:
 		return ws, ws != ""
@@ -43,6 +46,17 @@ func (s *Shell) ConfirmTask(ctx context.Context, plugin string, req sidecar.Task
 		s.post(func() { s.dropAsk(ask) })
 		return "", false
 	}
+}
+
+// noteAsk tells the user of a request that just came, as a system
+// notification unless they are looking at it: nothing starts until they
+// choose a folder. A click opens the plugin's conversation, where its card is.
+func (s *Shell) noteAsk(ask *taskAsk) {
+	shown := s.page == pageInbox+ask.plugin || s.page == PageWaiting
+	if s.Notify == nil || shown && (s.Active == nil || s.Active()) {
+		return
+	}
+	go s.Notify(ask.plugin, s.pluginTitle(ask.plugin), "等你选文件夹，选好才开始", plainText(ask.req.Title, 200))
 }
 
 func (s *Shell) dropAsk(ask *taskAsk) {

@@ -227,7 +227,7 @@ type BotsSettings struct {
 	// credential and its model, as Index does.
 	Models map[string]BotModel `json:"models,omitempty"`
 	// Memory is how the bots' memory folders stand to each other:
-	// BotMemoryShared lets a bot's brain into the others'; anything else
+	// BotMemoryShared lets bots read each other's memory; anything else
 	// keeps each out of all but its own (the default).
 	Memory string `json:"memory,omitempty"`
 }
@@ -356,6 +356,7 @@ type App struct {
 	proxyNotice         sync.Once
 	proxyReadNotice     sync.Once
 	pluginVersionsMu    sync.RWMutex // launch preparation must finish before version reclamation
+	botMemoryMu         sync.RWMutex
 	autoInstallRuntimes map[string]bool
 	autoInstallCall     func(ctx context.Context, plugin, pageID, action string, payload json.RawMessage) error
 
@@ -970,6 +971,9 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 		if err != nil {
 			return nil, err
 		}
+		if err := a.checkBotWorkspace(ctx, w.Dir); err != nil {
+			return nil, err
+		}
 		// Attached workspaces may run any registered executor (ADR 0008
 		// 决定 8); the org rules are in openOnce.
 		p, err := a.openOnce(ctx, w, kind, wt)
@@ -979,11 +983,7 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 			}
 			return nil, err
 		}
-		wtName := ""
-		if wt != nil {
-			wtName = wt.Name
-		}
-		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: kind, Worktree: wtName, Permission: p.Spec.Permission}
+		k := p.Spec.Key()
 		now, err := a.Workspaces.Find(id)
 		if err != nil {
 			a.Runtimes.Stop(k)
@@ -1026,6 +1026,7 @@ type runtimeCmd struct {
 	// botModel is the model a bot's brain runs on (botmodel.go); nil runs
 	// on the default credential and its model.
 	botModel *BotModel
+	botBrain bool
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -1184,6 +1185,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	if wti != nil {
 		wtName = wti.Name
 		dir = wti.Dir()
+		if err := a.checkBotWorkspace(ctx, dir); err != nil {
+			return nil, err
+		}
 		// Index draws their writable boundary at the session cwd
 		// and cannot be widened per path; other runtimes get the git
 		// paths a commit inside the worktree writes (the spike's set).
@@ -1284,12 +1288,15 @@ func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 }
 
 func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool, wtName, dir string, native bool) (*alrt.Process, error) {
+	a.botMemoryMu.RLock()
+	defer a.botMemoryMu.RUnlock()
 	a.pluginVersionsMu.RLock()
 	defer a.pluginVersionsMu.RUnlock()
 	s, err := a.Settings()
 	if err != nil {
 		return nil, err
 	}
+	memory := a.botMemoryPolicy(ctx, s, cwd, rc.botBrain)
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
@@ -1313,6 +1320,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
+			BotMemory:  memory,
 			Owner:      owner,
 			ReadOnly:   rc.readOnly,
 			Permission: rc.permission,
@@ -1390,6 +1398,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
+			BotMemory:     memory,
 			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
@@ -1465,6 +1474,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
+		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
@@ -1621,15 +1631,14 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	// exactly those, so the comparisons below never ran for them and a
 	// switch of model or credential kept the old process (and the old
 	// model) running.
-	k := alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission}
+	k := spec.Key()
 	if p := a.Runtimes.Get(k); p != nil && p.Spec.Owner == spec.Owner &&
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_SKILL_DIRS") ||
 			envValue(p.Spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") != envValue(spec.HostEnv, "ALCOVE_PLUGIN_PACKAGES") ||
-			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv) ||
-			envValue(p.Spec.Env, DenyDirsEnv) != envValue(spec.Env, DenyDirsEnv)) && !p.Busy() && !p.Held() {
+			envValue(p.Spec.Env, MCPConfigEnv) != envValue(spec.Env, MCPConfigEnv)) && !p.Busy() && !p.Held() {
 		p.Stop(0)
 	} else if p != nil && p.Spec.Owner != spec.Owner {
 		// Whose route it runs on changed (a plugin claimed or gave back a
@@ -1913,7 +1922,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() || !filepath.IsAbs(cwd) {
 		return handle, fmt.Errorf("runtime.ensure: %q is not an existing absolute directory", cwd)
 	}
-	rc := runtimeCmd{kind: kind, routeGeneration: generation}
+	rc := runtimeCmd{kind: kind, routeGeneration: generation, botBrain: true}
 	handle.Kind = kind
 	switch kind {
 	case alrt.KindIndex:
@@ -1968,9 +1977,6 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		// A bot's brain runs on the model its owner picked for it.
 		rc.botModel = a.botModelForDir(cwd)
 	}
-	// Each bot's memory is its own unless the owner made them shared: its
-	// brain keeps out of the others' folders, whatever the plugin passed.
-	env = append(env, a.botDenyEnv(cwd)...)
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {
 		return handle, err
@@ -2176,9 +2182,21 @@ func (a *App) SaveSettings(s Settings) error {
 	if err := s.NetworkProxy.Validate(); err != nil {
 		return err
 	}
+	a.botMemoryMu.Lock()
 	a.mu.Lock()
 	err := fsutil.WriteJSON(a.Layout.Settings(), s, 0o600)
 	a.mu.Unlock()
+	if err == nil && a.Runtimes != nil {
+		shared := s.Bots.Memory == BotMemoryShared
+		var stopping sync.WaitGroup
+		for _, runtime := range a.Runtimes.List() {
+			if process := a.Runtimes.Get(runtime.Key); process != nil && process.Spec.BotMemory.Enabled() && process.Spec.BotMemory.Shared != shared {
+				stopping.Go(func() { _ = process.Stop(0) })
+			}
+		}
+		stopping.Wait()
+	}
+	a.botMemoryMu.Unlock()
 	if err == nil && s.Bots.ManualReview {
 		a.grantsMu.Lock()
 		a.choices = nil

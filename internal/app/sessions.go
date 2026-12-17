@@ -225,7 +225,7 @@ func (a *App) livePluginRuntime(p *alrt.Process) bool {
 		return false
 	default:
 	}
-	return a.Runtimes.Get(alrt.Key{Profile: p.Spec.Profile, Cwd: p.Spec.Cwd, Kind: p.Spec.Kind, Permission: p.Spec.Permission}) == p
+	return a.Runtimes.Get(p.Spec.Key()) == p
 }
 
 func (a *App) forgetPluginRuntime(id string) {
@@ -345,6 +345,9 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			ev["error"] = "the session did not finish: " + err.Error()
 		case failed != "":
 			ev["error"] = failed
+			if strings.HasPrefix(failed, events.StoppedByUser) {
+				ev["stopped"] = true
+			}
 		}
 		if s.ws == "" {
 			a.Sidecars.NotifyGranted(s.plugin, "background", "onSessionIdle", ev)

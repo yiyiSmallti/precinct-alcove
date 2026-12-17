@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -60,6 +61,11 @@ type Key struct {
 	// is permission.Workspace, the default. A task at another tier gets a
 	// process of its own.
 	Permission string `json:",omitempty"`
+	BotMemory  bool   `json:",omitempty"`
+}
+
+func (spec LaunchSpec) Key() Key {
+	return Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission, BotMemory: spec.BotMemory.Enabled()}.norm()
 }
 
 func (k Key) norm() Key {
@@ -307,7 +313,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		return nil, ErrLocalDisabled
 	}
 	spec.Kind = NormalizeKind(spec.Kind)
-	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission}.norm()
+	k := spec.Key()
 	for {
 		m.mu.Lock()
 		if m.procs == nil {
@@ -326,6 +332,11 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				routeChanged := p.Spec.RouteGeneration != spec.RouteGeneration
 				packagesChanged := p.Spec.Mode != "native" && hostPluginPackages(p.Spec.HostEnv) != hostPluginPackages(spec.HostEnv)
 				capChanged := p.Spec.PermissionMax != spec.PermissionMax
+				if !p.Spec.BotMemory.equal(spec.BotMemory) {
+					m.mu.Unlock()
+					_ = p.Stop(0)
+					continue
+				}
 				if (routeChanged || packagesChanged || capChanged || p.Spec.ReadOnly != spec.ReadOnly) && p.alive() {
 					p.mu.Lock()
 					if len(p.busy) != 0 || p.held || p.prompting != 0 {
@@ -491,6 +502,13 @@ func (m *Manager) watch(k Key, p *Process) {
 		delete(m.procs, k)
 	}
 	m.mu.Unlock()
+	p.mu.Lock()
+	cut, asked := len(p.busy), p.stopping
+	p.mu.Unlock()
+	if cut > 0 || p.ExitErr() != nil && !asked {
+		// Whatever cut a turn off must be found afterwards.
+		log.Printf("runtime %s (%s) exited: %v; asked to: %t; turns cut off: %d; stderr: %s", k.Kind, k.Cwd, p.ExitErr(), asked, cut, p.Stderr(10))
+	}
 	if m.OnExit != nil {
 		m.OnExit(k, p.ID, p.ExitErr())
 	}
@@ -522,7 +540,10 @@ func (m *Manager) List() []Info {
 		if out[i].Cwd != out[j].Cwd {
 			return out[i].Cwd < out[j].Cwd
 		}
-		return out[i].Worktree < out[j].Worktree
+		if out[i].Worktree != out[j].Worktree {
+			return out[i].Worktree < out[j].Worktree
+		}
+		return !out[i].BotMemory && out[j].BotMemory
 	})
 	return out
 }
@@ -617,6 +638,9 @@ func (k Key) String() string {
 	base := fmt.Sprintf("%s[%s]@%s", k.Profile, NormalizeKind(k.Kind), k.Cwd)
 	if k.Worktree != "" {
 		base += "#" + k.Worktree
+	}
+	if k.BotMemory {
+		base += " (bot)"
 	}
 	return base
 }

@@ -48,7 +48,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	m, word := s.termStatus(v, tk)
 	mark := func() { headIcon(c, icTerminal) }
 	if meta.Program != termsess.Shell {
-		mark = func() { agentMark(c, meta.Program, headFace) }
+		mark = func() { s.agentFace(c, meta.Program, headFace) }
 	}
 	parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}
 	if !tk.meta.CreatedAt.IsZero() {
@@ -593,23 +593,23 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		} else {
 			details()
 		}
+		if foot != nil {
+			foot(c, pal)
+		}
 		s.approvalButtons(c, pal, a, func(choice string) { s.chooseApproval(a, choice) }, func() {
 			if button(c, btnSecondary, "在终端里回答").Clicked() {
 				answer(a, answerInTerminal)
 			}
 		})
-		if foot != nil {
-			foot(c, pal)
-		}
 	})
 }
 
 // The 新建 chevron's popover lists the terminal tasks itself (看板's
 // newEntryButton): Claude Code, Codex or a terminal, each in its own worktree
 // where the workspace can grow one, under 新终端任务 — apart from 交给 above
-// it, whose rows are bots with their faces. A row there shows the program's
-// mark and name; a bot of the same name in 交给 is told apart by its face and
-// its section.
+// it, whose rows are who takes the task. A row there says what it is
+// (终端 · Claude Code) and, on a line under it, how it differs from handing
+// the task over (在终端里自己操作), beside the program's one face.
 //
 // sessionItem is a program's row in 新终端任务 as it is labeled for
 // assistive tech and tests: "新终端任务 · Claude Code".

@@ -131,13 +131,19 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	anchor := ui.Column(c).Key("activity:" + key)
 	filter := ui.Local(anchor, "filter", func() string { return "" })
-	waiting := v.waiting(tk)
+	// Whether it waits is statusOf's reading, as its header and its row say
+	// it, and how much of 待处理 it carries is that one count's (waitSum).
+	st, _ := s.statusOf(v, tk)
+	waiting := st.mark == markWait
 	active := waiting || tk.starting || tk.session.Running() || a.running > 0 || tk.session.AgentsRunning() > 0
 	summary := fmt.Sprintf("完成 %d/%d 步", a.done, n)
 	if active {
 		state := wordRunning
 		if waiting {
 			state = wordWaits
+			if w := s.taskWaiting(tk); w.n > 1 {
+				state = fmt.Sprintf("%s %d 件", wordWaits, w.n)
+			}
 		} else if tk.session.AgentsRunning() > 0 && !tk.session.Running() {
 			state = wordAgents
 		} else if last := es[len(es)-1]; last.Kind == events.Assistant && last.Streaming {

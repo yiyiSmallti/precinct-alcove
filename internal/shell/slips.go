@@ -21,8 +21,9 @@ import (
 // or to refuse it: what it is about to do, why, and the command itself, two
 // rows of it, its end among them, until the user asks for all of it. It is one card wherever it
 // stands (in the task over the composer, on 待处理, in 看板's preview): the
-// same frame, head, buttons and spacing; foot is what a place adds under the
-// buttons (待处理's line for an answer of the user's own). Once answered it
+// same frame, head, buttons and spacing; foot is what a place adds over the
+// buttons, which come last (待处理's line for an answer of the user's own,
+// where no composer stands under the card). Once answered it
 // leaves, and the conversation keeps a line of what was chosen.
 func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval, foot func(*ui.Context, *palette)) {
 	if a.term != nil {
@@ -65,7 +66,8 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			// it.
 			switch {
 			case to != "":
-				targetLine(c, pal, workPath(to, dir), to)
+				name, where := placeOf(to, dir)
+				targetLine(c, pal, name, where, absIn(dir, to))
 			case why != "":
 				ui.Text(c, why).FontSize(13).LineHeight(1.5).TextColor(t.Text).MaxLines(3).Ellipsis("…").Tooltip(why)
 			}
@@ -105,10 +107,10 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		} else {
 			details()
 		}
-		s.approvalButtons(c, pal, a, func(choice string) { s.decide(v, tk, a, choice, cmd, what) }, nil)
 		if foot != nil {
 			foot(c, pal)
 		}
+		s.approvalButtons(c, pal, a, func(choice string) { s.decide(v, tk, a, choice, cmd, what) }, nil)
 	})
 }
 
@@ -135,7 +137,8 @@ func approvalHead(c *ui.Context, pal *palette, tool, title string, end func()) {
 }
 
 // approvalButtons are an approval's answers: 允许 first and filled, its
-// tooltip naming ⌘↵ on the card the key answers, and 拒绝 quiet beside it.
+// tooltip naming ⌘↵ on the card the key answers, and 拒绝 beside it in the
+// outline every refusal has (pushButton).
 // decided records the choice before the answer goes; more is what a place
 // adds at the end of the row. The row is keyed: its buttons stay the same
 // ones whatever the card shows above them, so a press is released on the
@@ -146,8 +149,8 @@ func (s *Shell) approvalButtons(c *ui.Context, pal *palette, a *approval, decide
 			decided("允许")
 			answer(a, alrt.AllowedOnce)
 		}
-		// 拒绝 is the quiet one: one main action on a card, and going
-		// back is not the end of anything.
+		// 拒绝 is the outlined one: one main action on a card, and the
+		// refusal told from it by its 朱砂 edge, not by a second fill.
 		if button(c, btnSecondary, "拒绝").Clicked() {
 			decided("拒绝")
 			answer(a, alrt.Rejected)
@@ -205,9 +208,16 @@ func approvalWhy(reason string, call *events.Entry, shown string) string {
 		}
 	}
 	if head != "" {
-		return head
+		return workspaceWords(head)
 	}
 	return oneLine(desc)
+}
+
+// workspaceWords is the runtime's words for where a step runs as the window
+// says it: what it calls the sandbox is the workspace (工作区外, never 沙盒外),
+// the word the card's title, the mode and the box all use.
+func workspaceWords(s string) string {
+	return strings.NewReplacer("工作区沙盒", "工作区", "沙盒", "工作区").Replace(s)
 }
 
 // namesShown reports whether the end of a reason names what the card shows
@@ -220,13 +230,18 @@ func namesShown(tail, shown string) bool {
 }
 
 // targetLine says where a command writes, as a person names the place
-// (workPath), in the words' own face, wrapping rather than cut; the whole
-// path is its tooltip.
-func targetLine(c *ui.Context, pal *palette, shown, full string) {
+// (placeOf): the file, then where it is in the muted ink when that is
+// outside the task's folder, in the words' own face, wrapping rather than
+// cut; the whole path is its tooltip.
+func targetLine(c *ui.Context, pal *palette, name, where, full string) {
 	t := c.Theme()
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Tooltip(full).Children(func() {
 		ui.Text(c, "写到").FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, shown).FontSize(13).LineHeight(1.5).TextColor(t.Text).Selectable().Grow(1).MinWidth(0)
+		ui.Text(c, name).FontSize(13).LineHeight(1.5).TextColor(t.Text).Selectable().Shrink(1).MinWidth(0)
+		if where != "" {
+			ui.Text(c, where).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Shrink(0)
+		}
+		ui.Spacer(c)
 	})
 }
 
@@ -316,6 +331,45 @@ func workPath(p, dir string) string {
 		return "/" + parts[0] + "/…/" + strings.Join(parts[len(parts)-3:], "/")
 	}
 	return p
+}
+
+// placeOf is a file as the window names it to the user, in a changed file's
+// row, an approval's 写到 and a step's words: inside the task's folder (dir)
+// by its path from there; anywhere else by its name, where it is said as a
+// place (交付 文件夹 · 工作区外), never as a path climbing out of the folder
+// (../交付/…). The whole path stays in the tooltip of whatever shows it.
+func placeOf(p, dir string) (name, where string) {
+	abs := absIn(dir, p)
+	if dir == "" || !filepath.IsAbs(abs) {
+		return workPath(p, dir), ""
+	}
+	if r, ok := pathUnder(dir, abs); ok {
+		return r, ""
+	}
+	return filepath.Base(abs), folderPlace(filepath.Dir(abs)) + " · 工作区外"
+}
+
+// placeText is placeOf in one line: the name, then where it is.
+func placeText(p, dir string) string {
+	name, where := placeOf(p, dir)
+	if where == "" {
+		return name
+	}
+	return name + " · " + where
+}
+
+// homeFolders are the folders of a Mac's home by the names Finder gives
+// them.
+var homeFolders = map[string]string{"Desktop": "桌面", "Downloads": "下载", "Documents": "文稿"}
+
+// folderPlace names a folder as a place: its name and 文件夹 (交付 文件夹),
+// a home folder's Desktop by Finder's name for it (桌面 文件夹).
+func folderPlace(d string) string {
+	name := filepath.Base(d)
+	if zh, ok := homeFolders[name]; ok && shortDir(d) == "~/"+name {
+		name = zh
+	}
+	return name + " 文件夹"
 }
 
 // pathUnder is p from inside base, when it is there. The Mac's /tmp and
@@ -683,7 +737,7 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	dir := taskDir(v, tk)
 	about := ""
 	if to := writeTarget(cmd); to != "" {
-		about = "写到 " + workPath(to, dir)
+		about = "写到 " + placeText(to, dir)
 	}
 	if about == "" {
 		about = oneLine(why)
@@ -693,7 +747,7 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	}
 	tk.decidedN++
 	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), call: a.req.CallID,
-		choice: choice, doing: doing, command: cmd != "", text: "已" + choice + " · " + clip(about, 80), n: tk.decidedN})
+		choice: choice, doing: doing, command: cmd != "", text: "你" + choice + "了：" + clip(about, 80), n: tk.decidedN})
 }
 
 // decision is one answer the user gave on an approval, the turn it belongs
@@ -764,8 +818,10 @@ func answer(a *approval, outcome string) {
 
 // questionCard is the agent's questions, in the frame every card that
 // waits on the user has: each with its options (one to pick, or several to
-// tick) and a line for an answer of the user's own, which stands in for a
-// single pick; 提交 sends them all. foot is what a place adds under it.
+// tick) and, last among them, 自己写一个答案, which opens the one line to
+// type it in (a single pick it stands in for); a question with no options
+// is answered on that line alone. 提交 sends them all, the card's last
+// control. foot is what a place adds over 提交.
 func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question, foot func(*ui.Context, *palette)) {
 	t := c.Theme()
 	ink := t.Accent
@@ -791,10 +847,12 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 					// Details may be Markdown: a plan from plan mode is.
 					ui.Column(c).Key("detail").Children(func() { markdown.View(c, qq.Detail, pal.md) })
 				}
-				// A single pick counts only while no answer is typed.
-				own := strings.TrimSpace(q.custom[i]) != ""
+				if len(qq.Options) == 0 {
+					textField(c, pal, &q.custom[i], btnM, true).Placeholder("写下你的答案")
+					return
+				}
 				for j, o := range qq.Options {
-					on := q.choice[i] == j && !own
+					on := q.choice[i] == j
 					if qq.MultiSelect {
 						on = q.multi[i][j]
 					}
@@ -802,12 +860,25 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 						if qq.MultiSelect {
 							q.multi[i][j] = !q.multi[i][j]
 						} else {
-							q.choice[i], q.custom[i] = j, ""
+							q.choice[i] = j
 						}
 					}
 				}
-				textField(c, pal, &q.custom[i], btnM, true).Placeholder("或自己写一个答案（可选）")
+				own := ownAnswer(q, i)
+				if optionRow(c, pal, len(qq.Options), "自己写一个答案", "", own, qq.MultiSelect) {
+					if qq.MultiSelect {
+						q.multi[i] = append(q.multi[i][:len(qq.Options)], !own)
+					} else {
+						q.choice[i] = len(qq.Options)
+					}
+				}
+				if own {
+					textField(c, pal, &q.custom[i], btnM, true).Placeholder("写下你的答案").Label("你的答案")
+				}
 			})
+		}
+		if foot != nil {
+			foot(c, pal)
 		}
 		ui.Row(c).Padding(2, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			if q.term != nil {
@@ -823,14 +894,35 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 					}
 				}()
 			}
-			if s.slipButton(c, pal, q, "提交").Clicked() {
+			if !answersReady(q) {
+				usableButton(c, btnPrimary, "提交", false)
+			} else if s.slipButton(c, pal, q, "提交").Clicked() {
 				submitAnswers(q)
 			}
 		})
-		if foot != nil {
-			foot(c, pal)
-		}
 	})
+}
+
+// answersReady reports whether a question's slip can be sent: an answer of
+// the user's own that was asked for and is still empty holds 提交 (and ⌘↵)
+// back, for it would send nothing for that question.
+func answersReady(q *question) bool {
+	for i, qq := range q.req.Questions {
+		if (len(qq.Options) == 0 || ownAnswer(q, i)) && strings.TrimSpace(q.custom[i]) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// ownAnswer reports whether question i is to be answered in the user's own
+// words: its 自己写一个答案 picked (one past its options) or ticked.
+func ownAnswer(q *question, i int) bool {
+	n := len(q.req.Questions[i].Options)
+	if q.req.Questions[i].MultiSelect {
+		return len(q.multi[i]) > n && q.multi[i][n]
+	}
+	return q.choice[i] == n
 }
 
 // submitAnswers sends the answers picked and typed on a question's slip,
@@ -838,15 +930,18 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 func submitAnswers(q *question) {
 	var out []alrt.Answer
 	for i, qq := range q.req.Questions {
-		a := alrt.Answer{ID: qq.ID, Custom: strings.TrimSpace(q.custom[i])}
+		a := alrt.Answer{ID: qq.ID}
+		if len(qq.Options) == 0 || ownAnswer(q, i) {
+			a.Custom = strings.TrimSpace(q.custom[i])
+		}
 		switch {
 		case qq.MultiSelect:
 			for j, on := range q.multi[i] {
-				if on {
+				if on && j < len(qq.Options) {
 					a.Selected = append(a.Selected, qq.Options[j].Label)
 				}
 			}
-		case len(qq.Options) > 0 && a.Custom == "":
+		case q.choice[i] >= 0 && q.choice[i] < len(qq.Options):
 			a.Selected = []string{qq.Options[q.choice[i]].Label}
 		}
 		out = append(out, a)

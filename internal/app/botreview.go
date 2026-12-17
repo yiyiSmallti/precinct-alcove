@@ -156,6 +156,11 @@ func (a *App) reviewAgent(id string) *alrt.Process {
 		}
 		dir = bot.Dir
 	}
+	return a.brainRuntime(dir)
+}
+
+// brainRuntime is the running Index runtime of the bot whose folder is dir.
+func (a *App) brainRuntime(dir string) *alrt.Process {
 	a.sessions.mu.Lock()
 	defer a.sessions.mu.Unlock()
 	for k, p := range a.sessions.handles {
@@ -215,7 +220,7 @@ func (a *App) reviewProposal(ctx context.Context, parent, child board.Card) (sta
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	r := parseReview(a.reviewTurn(ctx, agent, string(data)), reviewer, nil)
+	r := parseReview(a.reviewTurn(ctx, agent, reviewInstructions, string(data)), reviewer, nil)
 	if ctx.Err() != nil || !current() || a.reviewAgent(reviewer) != agent {
 		return pending, ""
 	}
@@ -295,7 +300,7 @@ func (a *App) reviewRequest(ctx context.Context, rt, sid string, ap *alrt.Approv
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	text := a.reviewTurn(ctx, target.agent, string(data))
+	text := a.reviewTurn(ctx, target.agent, reviewInstructions, string(data))
 	if text == "" || ctx.Err() != nil || a.reviewTarget(rt, sid) != target {
 		return none
 	}
@@ -304,7 +309,7 @@ func (a *App) reviewRequest(ctx context.Context, rt, sid string, ap *alrt.Approv
 
 // One tool-free turn per request, even when the dispatcher itself is
 // waiting for the child. Only this view consumes the review's events.
-func (a *App) reviewTurn(ctx context.Context, p *alrt.Process, text string) string {
+func (a *App) reviewTurn(ctx context.Context, p *alrt.Process, instructions, text string) string {
 	sid := reviewPrefix + shortRandHex(16)
 	s := &pluginSession{id: sid, runtime: p.ID, view: events.NewSession(sid)}
 	a.sessions.mu.Lock()
@@ -325,7 +330,7 @@ func (a *App) reviewTurn(ctx context.Context, p *alrt.Process, text string) stri
 			}()
 		}
 	}()
-	agent, _ := json.Marshal(map[string]any{"systemPrompt": reviewInstructions, "tools": []string{}})
+	agent, _ := json.Marshal(map[string]any{"systemPrompt": instructions, "tools": []string{}})
 	_, err := p.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": text}}, alrt.PromptOptions{Agent: agent, PermissionMode: permission.ReadOnly})
 	if err != nil || p.Wait(ctx, sid) != nil {
 		return ""

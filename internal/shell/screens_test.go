@@ -19,7 +19,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -309,17 +309,25 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.settings.Appearance.EffortStyle = ""
 		s.mu.Unlock()
-		// A task on the personal credentials that took some context.
+		// A task on the personal credentials that took some context, at work
+		// in 默认文件夹, a folder of the user's own: an organization's folder
+		// runs with what the organization gives it (orgModelChip). No folder
+		// changes kind for the shot, so the sidebar keeps its order, its marks
+		// and its 组织文件夹 head whichever task is open.
 		s.mu.Lock()
 		s.settings.DefaultCredential = "c2"
 		s.runMenu = false
-		s.page = pageWS + v.ws.ID
-		// The workspace turns personal in its one record and its view
-		// alike, so the sidebar and the crumb draw the same mark.
-		owner := v.ws.Owner
-		v.ws.Owner = workspace.Personal
-		s.find(v.ws.ID).Owner = workspace.Personal
-		v.tasks["chat-report"].session.Context = 712400
+		dv := s.view(s.scratchID)
+		dv.runtimeID = "rt0"
+		s.byRuntime["rt0"] = s.scratchID
+		s.addTask(dv, tasks.Task{ID: "chat-run", Title: "读一遍合同，标出要改的条款", Runtime: "index"})
+		s.page, dv.current = pageWS+s.scratchID, "chat-run"
+		s.mu.Unlock()
+		run := &ev{sid: "chat-run", rt: "rt0"}
+		run.status(s, "running")
+		run.user(s, "读一遍 合同.docx，标出要改的条款，等我补充要求")
+		s.mu.Lock()
+		dv.tasks["chat-run"].session.Context = 712400
 		s.mu.Unlock()
 		shot("task-run")
 		s.mu.Lock()
@@ -328,8 +336,9 @@ func TestScreens(t *testing.T) {
 		shot("task-run-panel")
 		s.mu.Lock()
 		s.runMenu = false
-		v.ws.Owner = owner
-		s.find(v.ws.ID).Owner = owner
+		delete(dv.tasks, "chat-run")
+		dv.current, dv.runtimeID = "", ""
+		delete(s.byRuntime, "rt0")
 		s.mu.Unlock()
 		s.mu.Lock()
 		s.page = PageSettings
@@ -406,8 +415,9 @@ func TestScreens(t *testing.T) {
 		shot("plugin-crashed")
 		// The daily assistant, Index's (alcove.assistant): its
 		// introduction, a workspace task request and its reminders page.
-		// Its package's own picture is the one the plugin list shows.
-		intro := `{"id":"intro","type":"inbox_intro","title":"你好，我是日常助手","body":"我帮你记事、定提醒，每天早上给你一份简报。需要改文件或跑命令的事，我会先问你在哪个工作区里做，你同意了才开始。\n\n已经定好的提醒和我记住的事，随时可以在上方的「提醒与日程」「记忆」里查看和删除。","suggestions":[
+		// Her face is the one the plugin list shows too, whatever picture
+		// her package carries.
+		intro := `{"id":"intro","type":"inbox_intro","title":"你好，我是 Index","body":"我帮你记事、定提醒，每天早上给你一份简报。需要改文件或跑命令的事，我会先问你在哪个工作区里做，你同意了才开始。\n\n已经定好的提醒和我记住的事，随时可以在上方的「提醒与日程」「记忆」里查看和删除。","suggestions":[
 			{"label":"定个提醒","text":"明天早上 9 点提醒我交周报"},{"label":"每天重复","text":"每个工作日下午 6 点提醒我写日报"},
 			{"label":"记住一件事","text":"记住：我每周三下午固定开组会"},{"label":"今天有什么","text":"今天我有哪些提醒和要跟进的事？"},
 			{"label":"在项目里做事","text":"帮我把项目 README 里的待办事项整理成清单"}]}`
@@ -585,9 +595,7 @@ func TestScreens(t *testing.T) {
 			Items: []bots.PermItem{{Key: "triggers", Label: "什么时候干活", Value: "每天 08:00（Asia/Shanghai）；你找它聊天时"}, {Key: "network", Label: "能上哪些网站", Value: "所有网站", Tick: bots.TickNetworkAll}, {Key: "send", Label: "能往外发什么", Value: "不往外发，结果发在和你的对话里"}},
 			Check: bots.CheckResult{OK: true}, Trial: &bots.TrialReport{Round: 1, Passed: 2, Cases: make([]bots.TrialCase, 2)}}}
 		s.mu.Unlock()
-		tt.SetSize(1280, 1100)
 		shot("bot-new")
-		tt.SetSize(1280, 800)
 		// An avatar the owner uploaded, on Mason.
 		if err := s.App.SetBotAvatar("code", "", "testdata/daily-avatar.png"); err != nil {
 			t.Fatal(err)

@@ -597,10 +597,21 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				ui.WebView(c, tab.view).Grow(1)
 			default:
 				// Nothing to show yet: one sign that the page is on its way,
-				// not three.
-				ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				// not three; the site it is going to under it, and the way
+				// to see it now in the system's browser.
+				host := ""
+				if u, err := url.Parse(wanted); err == nil && strings.HasPrefix(u.Scheme, "http") {
+					host = u.Host
+				}
+				ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Padding(0, 16).Children(func() {
 					ui.Spinner(c).Size(18, 18)
 					ui.Text(c, "正在打开页面").FontSize(13).TextColor(t.TextMuted)
+					if host != "" {
+						ui.Text(c, host).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(90).Tooltip(wanted)
+						if smallButton(c, btnSecondary, "在系统浏览器中打开").Margin(4, 0, 0).Clicked() {
+							openURL(wanted)
+						}
+					}
 				})
 			}
 		})
