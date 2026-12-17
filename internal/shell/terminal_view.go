@@ -593,14 +593,14 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 		} else {
 			details()
 		}
+		if foot != nil {
+			foot(c, pal)
+		}
 		s.approvalButtons(c, pal, a, func(choice string) { s.chooseApproval(a, choice) }, func() {
 			if button(c, btnSecondary, "在终端里回答").Clicked() {
 				answer(a, answerInTerminal)
 			}
 		})
-		if foot != nil {
-			foot(c, pal)
-		}
 	})
 }
 

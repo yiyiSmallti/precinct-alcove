@@ -54,7 +54,7 @@ func (s *Shell) legacyDSHMessage() string {
 const (
 	legacyDSHPreparingTitle = "正在准备"
 	legacyDSHPreparingNote  = "之前的记录可以先看，就绪后就能接着做。"
-	legacyDSHGoneNote       = "这个任务是旧版 Index 做的，现在的 Index 不受影响；重新安装后就能接着做。"
+	legacyDSHGoneNote       = "重新安装后，这个任务就能接着做；其他任务不受影响。"
 )
 
 // legacyDSHGone is which of the two ways the older executor is gone, as the
@@ -88,21 +88,19 @@ func (s *Shell) legacyEnvName() string {
 func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *failure) {
 	t := c.Theme()
 	name := s.legacyEnvName()
-	// The card itself is neutral; the alert mark alone carries the warning,
-	// so it does not read as a second error.
-	sp := statusCardSpec{
-		Icon: icAlert,
-		Ink:  t.Danger,
-	}
+	// Nothing failed: the task waits for its executor to be updated. The
+	// card, its mark and the header's chip (wordNeedsUpdate) all say it in
+	// the one neutral ink, so no part of it reads as 出错.
+	sp := statusCardSpec{Icon: icReload}
 	switch s.legacyDSHState() {
 	case legacyPreparing:
 		// On its way back: nothing is wrong, so no warning ink and nothing
 		// to do but wait.
 		sp = statusCardSpec{Icon: icClock, Ink: t.TextMuted, Title: name + " " + legacyDSHPreparingTitle, Note: legacyDSHPreparingNote}
 	case legacyUnavailable:
-		// The title says plainly what the task misses, in its own words;
-		// the note names the component, so the button stays one verb.
-		sp.Title = "这个任务需要重新安装才能继续"
+		// The title names what is to be updated, in the header's word;
+		// the note says how, so the button stays one verb.
+		sp.Title = wordNeedsUpdate + name + " 才能继续"
 		if s.legacyDSHGone() == "已停止" {
 			sp.Title = "这个任务用的" + name + " 已停止"
 		}

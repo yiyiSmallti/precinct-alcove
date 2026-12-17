@@ -66,7 +66,9 @@ func TestCheckPluginUpdates(t *testing.T) {
 	const facts = "最新 0.2.0 · 已安装 0.1.0"
 	updated := strings.Replace(strings.Replace(raw, "最新 0.1.0 · 已安装 0.1.0", facts, 1), `"fields":[]`, `"fields":[{"id":"install:@precinct/daily","type":"button","label":"更新","style":"primary"}]`, 1)
 	send(updated)
-	if !tt.HasText(facts) || !slices.Contains(tt.Texts(), "更新") {
+	// The page says the update once, beside the version it replaces.
+	const offered = "0.1.0 → 0.2.0 可更新"
+	if !tt.HasText(offered) || tt.HasText(facts) || !slices.Contains(tt.Texts(), "更新") {
 		t.Fatal(tt.Texts())
 	}
 	if _, a := fake.got(); len(a) != 2 || a[1] != marketPlugin+"|market|refresh|{}" {
@@ -85,7 +87,7 @@ func TestCheckPluginUpdates(t *testing.T) {
 	}
 	s.Unregister(marketPlugin, "market")
 	tt.Frame()
-	if tt.HasText(facts) || slices.Contains(tt.Texts(), "更新") {
+	if tt.HasText(offered) || tt.HasText(facts) || slices.Contains(tt.Texts(), "更新") {
 		t.Fatal("stale offer after unregister")
 	}
 }

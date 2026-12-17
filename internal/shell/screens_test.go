@@ -595,9 +595,7 @@ func TestScreens(t *testing.T) {
 			Items: []bots.PermItem{{Key: "triggers", Label: "什么时候干活", Value: "每天 08:00（Asia/Shanghai）；你找它聊天时"}, {Key: "network", Label: "能上哪些网站", Value: "所有网站", Tick: bots.TickNetworkAll}, {Key: "send", Label: "能往外发什么", Value: "不往外发，结果发在和你的对话里"}},
 			Check: bots.CheckResult{OK: true}, Trial: &bots.TrialReport{Round: 1, Passed: 2, Cases: make([]bots.TrialCase, 2)}}}
 		s.mu.Unlock()
-		tt.SetSize(1280, 1100)
 		shot("bot-new")
-		tt.SetSize(1280, 800)
 		// An avatar the owner uploaded, on Mason.
 		if err := s.App.SetBotAvatar("code", "", "testdata/daily-avatar.png"); err != nil {
 			t.Fatal(err)

@@ -297,7 +297,10 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 					s.customAccent(c, pal, ap)
 				})
 				if s.prefs.picking {
-					ui.Column(c).Key("accent-picker").Width(232).MaxWidthPercent(100).Padding(8).Radius(radL).Border(1, pal.hairline).Transition(fade).Children(func() {
+					// As wide as the three mode cards over it (3 × 112 and
+					// their gaps), so the panel lines up with the group
+					// rather than floating at a width of its own.
+					ui.Column(c).Key("accent-picker").Width(3*112+2*12).MaxWidthPercent(100).Padding(8).Radius(radL).Border(1, pal.hairline).Transition(fade).Children(func() {
 						s.accentPicker(c, pal)
 					})
 				}

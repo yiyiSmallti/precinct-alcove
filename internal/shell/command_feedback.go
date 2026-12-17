@@ -21,25 +21,91 @@ type commandFeedbackCache struct {
 	last            *events.Entry
 	count, finished int
 	notes           map[*events.Entry]string
+	past            map[*events.Entry]bool
 }
 
 func (tk *taskView) unresolved(e *events.Entry) bool {
 	return e.IsError && tk.commandNote(e) == ""
 }
 
+// blocking reports whether a failed step is one the work stopped on: a
+// failure with no note (recovered, an expected negative) that no later step
+// of its turn got past. Only such a step paints its group and its turn as
+// failed; one the work went on from stays red on its own row alone.
+func (tk *taskView) blocking(e *events.Entry) bool {
+	if !tk.unresolved(e) {
+		return false
+	}
+	c := tk.feedback()
+	return c == nil || !c.past[e]
+}
+
+// gotPast reports whether the work went on past a failed command: a later
+// step of its turn succeeded.
+func (tk *taskView) gotPast(e *events.Entry) bool {
+	if !e.IsError || tk == nil || tk.cut[e.Key] {
+		return false
+	}
+	c := tk.feedback()
+	return c != nil && c.past[e]
+}
+
 func (tk *taskView) commandNote(e *events.Entry) string {
 	if !e.IsError || tk == nil || tk.session == nil || !commandTool(e.ToolName) || tk.cut[e.Key] {
 		return ""
 	}
+	if c := tk.feedback(); c != nil {
+		return c.notes[e]
+	}
+	return ""
+}
+
+// feedback is the session's command notes and the failures it got past,
+// worked out again only when the transcript changed.
+func (tk *taskView) feedback() *commandFeedbackCache {
+	if tk == nil || tk.session == nil {
+		return nil
+	}
 	entries := tk.session.Entries
 	if len(entries) == 0 {
-		return ""
+		return nil
 	}
 	c := &tk.commandFeedback
 	if c.count != len(entries) || c.last != entries[len(entries)-1] || c.finished != tk.session.Finished {
-		*c = commandFeedbackCache{entries[len(entries)-1], len(entries), tk.session.Finished, commandNotes(entries)}
+		*c = commandFeedbackCache{entries[len(entries)-1], len(entries), tk.session.Finished, commandNotes(entries), failuresPassed(entries)}
 	}
-	return c.notes[e]
+	return c
+}
+
+// failuresPassed are the failed commands of the main thread a later step of
+// the same turn succeeded after: the work went on, so the failure did not
+// stop it. A user's message or a notice ends a turn's reach.
+func failuresPassed(entries []*events.Entry) map[*events.Entry]bool {
+	past := make(map[*events.Entry]bool)
+	var open []*events.Entry
+	for _, e := range entries {
+		if e.Kind == events.User || e.Kind == events.Notice {
+			open = open[:0]
+			continue
+		}
+		if e.Kind != events.Tool || !e.Done || e.Streaming || e.Agent != "" {
+			continue
+		}
+		if e.IsError {
+			if commandTool(e.ToolName) {
+				open = append(open, e)
+			}
+			continue
+		}
+		if _, failed := exitedNonZero(e); failed {
+			continue
+		}
+		for _, f := range open {
+			past[f] = true
+		}
+		open = open[:0]
+	}
+	return past
 }
 
 func commandExit(e *events.Entry) (string, bool) {

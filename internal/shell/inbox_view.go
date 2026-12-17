@@ -252,7 +252,7 @@ func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
 		slip:    a,
 	}
 	// The line for an answer of the user's own is part of the card it
-	// answers: inside it, under the buttons.
+	// answers: inside it, over the buttons, which come last.
 	var foot func(*ui.Context, *palette)
 	if tk != nil {
 		foot = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
@@ -292,11 +292,10 @@ func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
 		sum:     oneLine(sum),
 		slip:    q,
 	}
-	var foot func(*ui.Context, *palette)
-	if tk != nil {
-		foot = func(c *ui.Context, pal *palette) { s.opinionField(c, pal, v, tk, e.key) }
-	}
-	e.body = func(c *ui.Context, pal *palette) { s.questionCard(c, pal, v, q, foot) }
+	// The card's own answers are the one place to type: a question takes
+	// an answer of the user's own on it (自己写一个答案), so no second line
+	// for a message to the task stands under it.
+	e.body = func(c *ui.Context, pal *palette) { s.questionCard(c, pal, v, q, nil) }
 	if tk != nil {
 		e.at = tk.meta.UpdatedAt
 		e.labels = s.waitingLabels(v, tk.meta.ID)
@@ -713,19 +712,15 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 			// own, so a narrow pane ellipsizes one quiet line rather than
 			// cutting the title. A plugin's own request comes from the
 			// plugin the line under it names already.
+			// The executor and branch follow it on the same left edge, one
+			// line read in one go: pushed to the right end on their own, a
+			// lone 「· Index」 hung off the pane's edge.
 			where := e.task
 			if where == e.who {
 				where = ""
 			}
-			if where != "" || e.labels != "" {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					if where != "" {
-						ui.Text(c, where).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					}
-					if e.labels != "" {
-						ui.Text(c, e.labels).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
-					}
-				})
+			if line := strings.TrimPrefix(where+e.labels, " · "); line != "" {
+				ui.Text(c, line).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(line)
 			}
 		})
 		ui.Scroll(c).Grow(1).Children(func() {

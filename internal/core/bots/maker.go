@@ -214,11 +214,135 @@ type DraftState struct {
 	// Workspace is the folder of the workspace the coding cards are bound
 	// to: a clone of the draft, outside the data directory.
 	Workspace string `json:"workspace,omitempty"`
+	// Parts is what 造 bot said the bot is made of, for the check that each
+	// was delivered.
+	Parts []Part `json:"parts,omitempty"`
 	// Digest and Origin are an imported or distributed package's: its
 	// SHA-256 and where it came from (the file name, 组织).
 	Digest  string    `json:"digest,omitempty"`
 	Origin  string    `json:"origin,omitempty"`
 	Updated time.Time `json:"updated"`
+}
+
+// Part is a line of a draft's part table: where one part comes from.
+type Part struct {
+	Part   string `json:"part"`
+	Source string `json:"source"` // plugin, builtin, soul, skill, script or coding
+	What   string `json:"what"`
+}
+
+var (
+	partSkill  = regexp.MustCompile(`skills/([A-Za-z0-9._-]+)`)
+	partScript = regexp.MustCompile(`scripts/[A-Za-z0-9._/-]+`)
+)
+
+// Scripts are the scripts/ paths p names.
+func (p Part) Scripts() []string {
+	var out []string
+	for _, m := range partScript.FindAllString(p.Part+" "+p.What, -1) {
+		out = append(out, strings.TrimRight(m, "./-"))
+	}
+	return out
+}
+
+// CheckParts says which of a draft's parts nothing delivers: a skill not
+// written, a script not there. coded are the scripts the coding bot was
+// given.
+func CheckParts(dir string, parts []Part, coded []string) []string {
+	var out []string
+	there := func(p string) bool {
+		_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p)))
+		return err == nil
+	}
+	for _, p := range parts {
+		switch p.Source {
+		case "skill":
+			names := partSkill.FindAllStringSubmatch(p.Part+" "+p.What, -1)
+			if len(names) == 0 {
+				out = append(out, fmt.Sprintf("部件「%s」是技能，但没写是哪个：在 what 里写 skills/<名字>", p.Part))
+			}
+			for _, m := range names {
+				if !there("skills/" + m[1] + "/SKILL.md") {
+					out = append(out, fmt.Sprintf("部件「%s」要的技能 skills/%s 没有做", p.Part, m[1]))
+				}
+			}
+		case "script", "coding":
+			paths := p.Scripts()
+			if len(paths) == 0 {
+				out = append(out, fmt.Sprintf("部件「%s」是脚本，但没写是哪个：在 what 里写 scripts/ 下的路径", p.Part))
+			}
+			for _, s := range paths {
+				switch {
+				case there(s):
+				case slices.Contains(coded, s):
+					out = append(out, fmt.Sprintf("部件「%s」要的 %s 还在 Mason 那里，没有交付", p.Part, s))
+				default:
+					out = append(out, fmt.Sprintf("部件「%s」要的 %s 没有做，也没有交给 Mason", p.Part, s))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// skillLink is a link to a file in a skill's text.
+var skillLink = regexp.MustCompile(`\]\(([^)\s#]+)[^)]*\)`)
+
+// missingFiles are the files skill's SKILL.md links to that did not come
+// with it.
+func missingFiles(skill string) []string {
+	raw, _ := os.ReadFile(filepath.Join(skill, "SKILL.md"))
+	var out []string
+	for _, m := range skillLink.FindAllStringSubmatch(string(raw), -1) {
+		p := strings.Trim(m[1], "<>")
+		if strings.Contains(p, ":") || strings.HasPrefix(p, "/") || slices.Contains(out, p) || !filepath.IsLocal(filepath.FromSlash(p)) {
+			continue // a URL, or a file outside the skill
+		}
+		if _, err := os.Stat(filepath.Join(skill, filepath.FromSlash(p))); err != nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// maxSkillCopy caps what one skill folder copied into a draft holds.
+const maxSkillCopy = 5 << 20
+
+// CopySkill copies the skill folder src whole into the draft as
+// skills/<name>, in place of what is there.
+func (w *Workshop) CopySkill(id, name, src string) error {
+	if err := allowedPath("skills/" + name + "/SKILL.md"); err != nil || strings.Contains(name, "/") {
+		return fmt.Errorf("技能名 %q 不合规", name)
+	}
+	if fi, err := os.Stat(filepath.Join(src, "SKILL.md")); err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s 不是技能文件夹：里面没有 SKILL.md", src)
+	}
+	var size int64
+	err := filepath.WalkDir(src, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
+			size += info.Size()
+		}
+		if size > maxSkillCopy {
+			return fmt.Errorf("%s 超过 %d MB", src, maxSkillCopy>>20)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, part := range []string{"skills", "skills/" + name} {
+		if fi, err := os.Lstat(filepath.Join(w.Dir(id), filepath.FromSlash(part))); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%q: a symbolic link in the draft", part)
+		}
+	}
+	dst := filepath.Join(w.Dir(id), "skills", name)
+	if err := os.RemoveAll(dst); err != nil {
+		return err
+	}
+	return copyTree(src, dst)
 }
 
 // CheckResult is the folder check (design 9): errors block, warnings are
@@ -231,12 +355,18 @@ type CheckResult struct {
 
 // TrialCase is one example's result.
 type TrialCase struct {
-	File     string   `json:"file"`
-	Trigger  string   `json:"trigger"`
-	Input    string   `json:"input"`
-	Pass     bool     `json:"pass"`
-	Missing  []string `json:"missing,omitempty"`
-	Evidence string   `json:"evidence"`
+	File    string   `json:"file"`
+	Trigger string   `json:"trigger"`
+	Input   string   `json:"input"`
+	Pass    bool     `json:"pass"`
+	Missing []string `json:"missing,omitempty"`
+	// Why is why it did not pass when that is not a missing word: no answer
+	// in time, or what the model that judged the answer found.
+	Why string `json:"why,omitempty"`
+	// Judged says that a model read the answer; without it only the words
+	// were looked for.
+	Judged   bool   `json:"judged,omitempty"`
+	Evidence string `json:"evidence"`
 }
 
 // TrialReport is one trial round.
@@ -717,11 +847,22 @@ func (w *Workshop) Check(id string, plugins []string, firstParty bool, coded []s
 	} else if strings.TrimSpace(soul) == "" {
 		bad("没有 SOUL.md")
 	}
+	st, _ := w.State(id) // none yet: nothing to hold it to
 	skills, _ := filepath.Glob(filepath.Join(dir, "skills", "*", "SKILL.md"))
 	for _, s := range skills {
 		raw, _ := os.ReadFile(s)
 		rel, _ := filepath.Rel(dir, s)
 		scan(filepath.ToSlash(rel), string(raw))
+		if lost := missingFiles(filepath.Dir(s)); len(lost) > 0 {
+			say := bad
+			if st.Digest != "" {
+				say = warn // someone else's package: the owner decides
+			}
+			say("%s 提到的文件没有带上：%s。已有的技能用 skills_from 整个复制", filepath.ToSlash(rel), strings.Join(lost, "、"))
+		}
+	}
+	for _, e := range CheckParts(dir, st.Parts, coded) {
+		bad("%s", e)
 	}
 	for _, sk := range d.Skills {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(sk), "SKILL.md")); err != nil {

@@ -321,6 +321,9 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 	if board {
 		header.Gap(8)
 	}
+	// On the page of its own the header's last crumb is this hero's title
+	// already (pageHeroTitle): the page names its item once, there.
+	named := sec.Title != "" && s.page == pageView+plugin+"#"+id && sec.Title == pageHeroTitle(f.page)
 	header.Children(func() {
 		var project *settingsField
 		if board {
@@ -358,12 +361,12 @@ func (s *Shell) heroView(c *ui.Context, pal *palette, plugin, id string, f *sett
 					return
 				}
 				if board {
-					if sec.Title != "" {
+					if sec.Title != "" && !named {
 						heading(c, sec.Title, headingDetail).LineHeight(1.3).Selectable()
 					}
 					return
 				}
-				if sec.Title != "" {
+				if sec.Title != "" && !named {
 					heading(c, sec.Title, headingDetail).LineHeight(1.3).Selectable()
 				}
 				if len(sec.Chips) > 0 {

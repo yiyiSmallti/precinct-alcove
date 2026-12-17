@@ -150,7 +150,7 @@ func TestGTDGroupVisibility(t *testing.T) {
 	s.focus("one")
 	a, b := s.view("one"), s.view("two")
 	add := func(v *wsView, id, title string) *taskView {
-		return s.addTask(v, tasks.Task{ID: id, Title: title})
+		return s.addTask(v, tasks.Task{ID: id, Title: title, Runtime: "index"})
 	}
 	done := func(tk *taskView) {
 		tk.session.Entries = []*events.Entry{{Key: "reply", Kind: events.Assistant, Text: "好了"}}
@@ -209,7 +209,7 @@ func TestGTDAutomaticTransitions(t *testing.T) {
 	s.settings.SidebarGTD = true
 	s.focus(w.ID)
 	v := s.view(w.ID)
-	tk := s.addTask(v, tasks.Task{ID: "chat-auto", Title: "检查构建"})
+	tk := s.addTask(v, tasks.Task{ID: "chat-auto", Title: "检查构建", Runtime: "index"})
 	s.mu.Unlock()
 	check := func(group int, change func()) {
 		t.Helper()

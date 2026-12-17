@@ -84,7 +84,7 @@ func (s *Shell) statusCard(c *ui.Context, pal *palette, key string, sp statusCar
 				if fold {
 					label = "收起详情"
 				}
-				if disclosureButton(c, label, fold).Key(key + ":fold").Clicked() {
+				if detailsButton(c, label, fold).Key(key + ":fold").Clicked() {
 					s.errFolds[key] = !fold
 				}
 			}
