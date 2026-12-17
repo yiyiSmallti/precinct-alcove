@@ -28,8 +28,9 @@ type Task struct {
 	Title   string `json:"title"`
 	Source  string `json:"source,omitempty"`  // "" for the user, else the plugin that started it
 	Runtime string `json:"runtime,omitempty"` // "" means "dsh"
-	// Worktree is the task's own git worktree; nil runs in the workspace.
-	Worktree *worktree.Info `json:"worktree,omitempty"`
+	// A pending checkout must never fall back to the workspace.
+	PendingWorktree *worktree.Draft `json:"pendingWorktree,omitempty"`
+	Worktree        *worktree.Info  `json:"worktree,omitempty"`
 	// Terminal is set on a terminal session (ADR 0014): the user's own
 	// claude, codex or login shell in a pseudo-terminal, listed with the
 	// tasks but run by no executor. Its Runtime is RuntimeTerminal.
@@ -313,6 +314,11 @@ func (s *Store) Put(ws string, t Task) error {
 				t.GTD = all[i].GTD
 				if t.Worktree == nil {
 					t.Worktree = all[i].Worktree
+				}
+				if t.Worktree != nil {
+					t.PendingWorktree = nil
+				} else if t.PendingWorktree == nil {
+					t.PendingWorktree = all[i].PendingWorktree
 				}
 				all[i] = t
 				return

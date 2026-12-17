@@ -33,6 +33,13 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 	if (s.page != pageWS+v.ws.ID || v.current != tk.meta.ID) && m.Item("打开任务").Chosen() {
 		s.openTask(v, tk.meta.ID)
 	}
+	if tk.copyCancel != nil && !tk.stopping && m.Item("停止初始化").Chosen() {
+		if tk.isTerminal() {
+			s.terminalStop(tk)
+		} else {
+			s.stop(v, tk)
+		}
+	}
 	if !tk.isTerminal() && sess.Running() && !tk.stopping && m.Item("停止任务").Chosen() {
 		s.stop(v, tk)
 	}

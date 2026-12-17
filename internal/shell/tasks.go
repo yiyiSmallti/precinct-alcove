@@ -414,9 +414,10 @@ func (s *Shell) saveTranscript(v *wsView, t *taskView) {
 
 // transcriptSaves orders task metadata and transcript writes by snapshot.
 type transcriptSaves struct {
-	gen     uint64 // the last snapshot taken (UI thread)
-	mu      sync.Mutex
-	written map[string]uint64 // the newest snapshot written, by task
+	gen      uint64 // the last snapshot taken (UI thread)
+	mu       sync.Mutex
+	removing map[string]chan struct{}
+	written  map[string]uint64 // the newest snapshot written, by task
 	// pending counts writes still running, so tests can wait for them
 	// before their data directory goes.
 	pending sync.WaitGroup
@@ -437,7 +438,7 @@ func (ts *transcriptSaves) background(key string, gen uint64, save func()) {
 }
 
 func (ts *transcriptSaves) write(key string, gen uint64, save func()) {
-	ts.mu.Lock()
+	ts.lockAvailable([]string{key})
 	defer ts.mu.Unlock()
 	if ts.written == nil {
 		ts.written = map[string]uint64{}
@@ -452,12 +453,25 @@ func (ts *transcriptSaves) write(key string, gen uint64, save func()) {
 // remove runs a deletion in the same order as the writes and leaves a
 // tombstone on each key, so a save queued before it cannot recreate the task.
 func (ts *transcriptSaves) remove(keys []string, gen uint64, del func() error) error {
+	ts.lockAvailable(keys)
+	if ts.removing == nil {
+		ts.removing = map[string]chan struct{}{}
+	}
+	done := make(chan struct{})
+	for _, key := range keys {
+		ts.removing[key] = done
+	}
+	ts.mu.Unlock()
+	err := del()
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
+	for _, key := range keys {
+		delete(ts.removing, key)
+	}
+	close(done)
 	if ts.written == nil {
 		ts.written = map[string]uint64{}
 	}
-	err := del()
 	if err == nil {
 		for _, key := range keys {
 			ts.written[key] = max(ts.written[key], gen)
@@ -1014,6 +1028,10 @@ func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, rest
 }
 
 func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool, run *workRun) {
+	if t != nil && t.copyCancel != nil {
+		t.prependQueued(text)
+		return
+	}
 	if t != nil {
 		t.endWork("")
 	}
@@ -1080,13 +1098,15 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		if perm == permission.Workspace {
 			perm = ""
 		}
-		t = s.addTask(v, tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm})
+		meta := tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm}
+		if s.newTaskWorktree(v) {
+			meta.PendingWorktree = v.wtOptions.pending()
+		}
+		t = s.addTask(v, meta)
 		t.work.beforePlan = v.work.beforePlan
 		v.draftPermission = ""
 		v.work = workOptions{}
 		v.current = t.meta.ID
-		t.wantWorktree = s.newTaskWorktree(v)
-		t.wtDraft = v.wtOptions.take()
 	}
 	if t.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady {
 		t.err = s.legacyDSHMessage()
@@ -1116,15 +1136,16 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	rtKind := t.meta.RuntimeKind()
 	// Everything the goroutine needs of the task view is captured here:
 	// mutating t off the UI thread races with it.
-	wantWorktree, wtDraft := t.wantWorktree, t.wtDraft
-	t.wantWorktree = false
+	copyCtx, copyDone := s.beginCopy(t)
 	meta := t.meta
 	wsRec := v.ws
 	s.saveTask(v, t)
 	go func() {
 		ctx := context.Background()
-		if wantWorktree {
-			wt, werr := s.prepareDesktopCopy(&wsRec, sid, wtDraft)
+		if meta.PendingWorktree != nil {
+			wt, werr := s.prepareDesktopCopy(copyCtx, &wsRec, sid, *meta.PendingWorktree)
+			werr = s.finishCopy(v, t, copyCtx, wt, werr)
+			copyDone()
 			if werr != nil {
 				s.post(func() {
 					if !steerWhileRunning {
@@ -1139,11 +1160,10 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					}
 					t.err = "创建独立副本失败：" + describe(werr)
 					t.sending = ""
-					t.wantWorktree = wt == nil
-					if wt != nil {
-						t.meta.Worktree = wt
-						s.saveTask(v, t)
+					if errors.Is(werr, context.Canceled) {
+						t.err = "已停止创建独立副本"
 					}
+					s.finishCopyRemoval(v, t)
 					if !restoreOnErr && t.input == "" {
 						setDraft(&t.input, text)
 					}
@@ -1151,13 +1171,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				})
 				return
 			}
-			meta.Worktree = wt
-			s.post(func() {
-				s.withLocalState(func() {
-					t.meta.Worktree = wt
-					s.saveTask(v, t)
-				})
-			})
+			meta.Worktree, meta.PendingWorktree = wt, nil
 		}
 		var p *alrt.Process
 		var err error
@@ -1292,6 +1306,9 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 	t.endWork("")
 	t.pendingImmediate = ""
 	s.noteStop(v, t)
+	if t.copyCancel != nil {
+		t.copyCancel()
+	}
 	if t.starting && !t.session.Running() && !s.isRemote() {
 		t.stopping, t.stopOnStart, t.err = true, true, ""
 		return
@@ -1344,6 +1361,15 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 // seconds before it is deleted (as forget). A worktree task with unmerged
 // changes that cannot go comes back, with why and the way to discard them.
 func (s *Shell) removeTask(v *wsView, t *taskView) {
+	if t.copyCancel != nil {
+		t.removeOnStop = true
+		t.copyCancel()
+		return
+	}
+	if t.starting || t.term != nil && t.term.launching {
+		s.notice = "任务正在启动，请先停止再移除"
+		return
+	}
 	if s.askCopyRemoval(v, t, false) {
 		return
 	}

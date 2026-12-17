@@ -26,12 +26,11 @@ type WorktreeDefaults struct {
 	Base    string `json:"base"`
 }
 
-type WorktreeDraft struct {
-	Base, Branch, Sparse string
-	SkipSetup, Once      bool
-}
+type WorktreeDraft = worktree.Draft
 
-func (d WorktreeDraft) options(def WorktreeDefaults) worktree.Options {
+var errPendingCopy = errors.New("独立副本尚未创建，请在本机继续任务并确认项目配置")
+
+func draftOptions(d WorktreeDraft, def WorktreeDefaults) worktree.Options {
 	base := strings.TrimSpace(d.Base)
 	if base == "" {
 		base = def.Base
@@ -81,7 +80,7 @@ func (a *App) updateProject(root string, values map[string]any) error {
 
 func (a *App) SaveWorktreeDefaults(root string, d WorktreeDefaults, draft WorktreeDraft) error {
 	if d.Auto || draft.Once {
-		if err := worktree.ValidateOptions(root, draft.options(d)); err != nil {
+		if err := worktree.ValidateOptions(root, draftOptions(draft, d)); err != nil {
 			return err
 		}
 		if draft.Base != "" && d.Base != "" {
@@ -97,44 +96,104 @@ func (a *App) SaveWorktreeDefaults(root string, d WorktreeDefaults, draft Worktr
 // after approval, outside the task store and shared checkout locks.
 type WorktreeReview struct {
 	Root, Preview, Digest, Base string
-	source, commit              string
+	source, commit, revision    string
+	config                      string
+	archiveInfo                 *worktree.Info
+	approval                    *archiveApproval
 	Archive                     bool
 }
 
 func (*WorktreeReview) Error() string { return "需要先确认信任项目配置" }
 
-func (a *App) TrustWorktree(r *WorktreeReview) error {
+// A command may delegate to any file in the checkout (package scripts,
+// Makefiles, etc.). Trust the pinned commit, not just the command string.
+func (r *WorktreeReview) read() (*worktree.Project, error) {
 	p, err := worktree.ReadProjectAt(r.source, r.commit)
+	if err != nil || p == nil || r.Archive && p.Scripts.Archive == "" {
+		return nil, err
+	}
+	if r.Archive {
+		head, err := worktree.ArchiveHead(r.Root, r.archiveInfo)
+		if err != nil {
+			return nil, err
+		}
+		if r.revision != "" && head != r.revision {
+			return nil, errors.New("副本提交已更改，请重新确认")
+		}
+		r.revision = head
+		r.Base = r.archiveInfo.Branch + " · " + head
+	}
+	r.config = p.Digest
+	p.Digest = fmt.Sprintf("%x", sha256.Sum256([]byte(p.Digest+"\x00"+r.revision)))
+	return p, nil
+}
+
+type archiveApproval struct{ digest string }
+
+func (a *App) TrustWorktree(r *WorktreeReview) error {
+	p, err := r.read()
 	if err != nil {
 		return err
 	}
 	if p == nil || p.Digest != r.Digest {
 		return errors.New("项目配置已更改，请重新确认")
 	}
-	return a.updateProject(r.Root, map[string]any{"trusted": p.Digest})
+	if r.Archive {
+		// The executor may have edited the checkout since setup. Never
+		// carry approval of this deletion to another checkout or setup.
+		r.approval = &archiveApproval{p.Digest}
+		a.archiveApprovals.Store(r.archiveInfo.Path, r.approval)
+		return nil
+	}
+	return a.updateProject(r.Root, map[string]any{"trusted": p.Digest, "trustedConfig": r.config})
 }
 
-func (a *App) reviewedProject(root, source, base, commit string, archive bool) (*worktree.Project, error) {
-	p, err := worktree.ReadProjectAt(source, commit)
+// Drop unused approvals when a later review in the same removal is refused.
+func (a *App) EndWorktreeReview(r *WorktreeReview) {
+	if r.approval != nil {
+		a.archiveApprovals.CompareAndDelete(r.archiveInfo.Path, r.approval)
+	}
+}
+
+func (a *App) reviewedProject(r *WorktreeReview) (*worktree.Project, error) {
+	p, err := r.read()
 	if err != nil || p == nil {
 		return nil, err
 	}
-	if archive && p.Scripts.Archive == "" {
-		return nil, nil
+	r.Preview, r.Digest = p.Preview, p.Digest
+	if r.Archive {
+		if approved, ok := a.archiveApprovals.Load(r.archiveInfo.Path); ok {
+			if approved.(*archiveApproval).digest == p.Digest {
+				return p, nil
+			}
+		}
+		return nil, r
 	}
-	var saved struct{ Trusted string }
-	if err := fsutil.ReadJSON(a.projectFile(root), &saved); err != nil {
+	var saved struct{ Trusted, TrustedConfig string }
+	if err := fsutil.ReadJSON(a.projectFile(r.Root), &saved); err != nil {
 		return nil, err
 	}
-	if saved.Trusted != p.Digest {
-		return nil, &WorktreeReview{Root: root, source: source, commit: commit, Preview: p.Preview, Digest: p.Digest, Base: base, Archive: archive}
+	if saved.Trusted == p.Digest {
+		return p, nil
 	}
-	return p, nil
+	// Commits the project has merged need no new answer while the commands
+	// are the approved ones. A pull request's are not in the default branch.
+	if saved.TrustedConfig == r.config && worktree.InDefaultBranch(r.Root, r.revision) {
+		return p, nil
+	}
+	return nil, r
 }
 
 // PrepareDesktopWorktree is deliberately separate from plugin, bot and remote
 // creation. Only a local user can opt into repository-authored host scripts.
 func (a *App) PrepareDesktopWorktree(w *workspace.Workspace, id string, d WorktreeDraft) (*worktree.Info, error) {
+	return a.PrepareDesktopWorktreeContext(context.Background(), w, id, d)
+}
+
+func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Workspace, id string, d WorktreeDraft) (*worktree.Info, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if w.OwnerName() != workspace.Personal {
 		return nil, errors.New("挂载的工作区不能用独立副本")
 	}
@@ -150,44 +209,53 @@ func (a *App) PrepareDesktopWorktree(w *workspace.Workspace, id string, d Worktr
 	if err != nil {
 		return nil, err
 	}
-	opts := d.options(def)
+	opts := draftOptions(d, def)
 	var p *worktree.Project
 	if !d.SkipSetup {
 		ref := opts.Base
-		if ref != "" && ref != "HEAD" {
-			opts.Base, err = worktree.ResolveBase(root, ref)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			opts.Base = ""
+		if ref == "" {
+			ref = "HEAD"
 		}
-		p, err = a.reviewedProject(root, root, ref, opts.Base, false)
+		opts.Base, err = worktree.ResolveBase(root, ref)
 		if err != nil {
 			return nil, err
 		}
+		review := &WorktreeReview{Root: root, source: root, Base: ref + " · " + opts.Base, revision: opts.Base}
+		if ref != "HEAD" {
+			review.commit = opts.Base
+		}
+		p, err = a.reviewedProject(review)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	info, err := worktree.CreateTask(root, a.Layout.Worktrees(), id, rel, opts)
 	if err != nil {
 		return nil, err
 	}
 	info.ProjectSetup = !d.SkipSetup
+	if err := ctx.Err(); err != nil {
+		return info, err
+	}
 	if p != nil {
 		// A script can leave valuable work behind, even on failure. Keep the
 		// checkout attached to the task and do not start the executor.
 		if err := p.Populate(root, info); err != nil {
 			return info, err
 		}
-		if err := p.Run(root, info, false); err != nil {
+		if err := p.RunContext(ctx, root, info, false); err != nil {
 			return info, err
 		}
 	}
 	return info, nil
 }
 
-func (a *App) archiveProject(root string, info *worktree.Info) error {
+func (a *App) reviewArchive(root string, info *worktree.Info) (*worktree.Project, error) {
 	if !info.ProjectSetup {
-		return nil
+		return nil, nil
 	}
 	source := root
 	for _, name := range []string{"alcove.yaml", "orca.yaml"} {
@@ -196,9 +264,17 @@ func (a *App) archiveProject(root string, info *worktree.Info) error {
 			break
 		}
 	}
-	p, err := a.reviewedProject(root, source, info.Branch, "", true)
+	return a.reviewedProject(&WorktreeReview{Root: root, source: source, Archive: true, archiveInfo: info})
+}
+
+func (a *App) archiveProject(root string, info *worktree.Info) error {
+	p, err := a.reviewArchive(root, info)
 	if err != nil || p == nil {
 		return err
+	}
+	v, ok := a.archiveApprovals.LoadAndDelete(info.Path)
+	if !ok || v.(*archiveApproval).digest != p.Digest {
+		return errors.New("归档确认已失效，请重新移除")
 	}
 	return p.Run(root, info, true)
 }

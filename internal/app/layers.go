@@ -195,6 +195,9 @@ func (a *App) UsesLayers(wsID string) bool {
 
 func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*alrt.Process, error) {
 	if task, ok := a.Tasks.Get(wsID, sid); ok {
+		if task.PendingWorktree != nil {
+			return nil, errPendingCopy
+		}
 		if task.Worktree != nil {
 			return a.OpenTaskRuntime(ctx, wsID, &task)
 		}

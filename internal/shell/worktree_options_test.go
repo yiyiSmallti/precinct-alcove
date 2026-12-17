@@ -29,8 +29,11 @@ func TestCopyComposerImportAndTrust(t *testing.T) {
 	run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "start")
 	sha := run("rev-parse", "HEAD")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The task page's pull request panel asks on its own whether this
+		// host is Gitea (/api/v1/version), at a time the test does not set.
 		if r.URL.Path != "/api/v1/repos/a/b/pulls/1" {
-			t.Errorf("unexpected %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
 		}
 		fmt.Fprintf(w, `{"title":"修复标题","body":"修复说明","head":{"sha":%q}}`, sha)
 	}))

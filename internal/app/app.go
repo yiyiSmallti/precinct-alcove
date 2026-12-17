@@ -364,6 +364,7 @@ type App struct {
 	layerHooks
 	exportState
 	grantState
+	archiveApprovals sync.Map // checkout path -> one-use archiveApproval
 	remotePlanState
 	memberClaimState
 	botStores
@@ -886,7 +887,15 @@ func (a *App) localEnabled() bool {
 // RemoveWorkspace stops its runtime, deletes its profile and forgets it.
 // The folder and its files are left alone.
 func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
+	return a.removeWorkspace(ctx, id, false)
+}
+
+func (a *App) removeWorkspace(ctx context.Context, id string, confirmed bool) error {
 	w, err := a.Workspaces.Find(id)
+	if err != nil {
+		return err
+	}
+	copies, err := a.planCopyRemoval(w, confirmed)
 	if err != nil {
 		return err
 	}
@@ -897,7 +906,9 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 		ht.HangUpWorkspace(id)
 	}
 	a.closeWorkspace(w.Profile, w.Dir)
-	a.removeWorkspaceWorktrees(w)
+	if err := a.removeWorkspaceWorktrees(w, copies); err != nil {
+		return err
+	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}
@@ -926,6 +937,9 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	if task != nil && task.PendingWorktree != nil {
+		return nil, errPendingCopy
+	}
 	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())

@@ -43,7 +43,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
@@ -466,11 +465,10 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 	if !termsess.Rich(program) {
 		meta.Terminal.View = viewTerminal
 	}
-	tk := s.addTask(v, meta)
 	if worktree {
-		tk.wtDraft = v.wtOptions.take()
-		tk.wantWorktree = true
+		meta.PendingWorktree = v.wtOptions.pending()
 	}
+	tk := s.addTask(v, meta)
 	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}}
 	if from == "" {
 		tk.term.options = v.cliOptions(program, first)
@@ -501,11 +499,16 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 	ts.gen++
 	gen := ts.gen
 	wsRec, meta := v.ws, *tk.meta.Terminal
-	wtDraft := tk.wtDraft
-	worktree = worktree || tk.wantWorktree
+	if worktree && tk.meta.Worktree == nil && tk.meta.PendingWorktree == nil {
+		tk.meta.PendingWorktree = v.wtOptions.pending()
+		s.saveTask(v, tk)
+	}
+	pending := tk.meta.PendingWorktree
+	copyCtx, copyDone := s.beginCopy(tk)
 	id := tk.meta.ID
 	prevFollower := ts.followDone
 	go func() {
+		defer copyDone()
 		// The last run's follower first reads its transcript to the end and
 		// closes that run in the ledger (bounded: a stuck read does not
 		// keep the session from starting).
@@ -525,12 +528,17 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 		fail := func(msg string) {
 			s.post(func() {
 				ts.launching = false
+				if tk.copyCancel != nil {
+					tk.copyCancel()
+					tk.copyCancel = nil
+				}
+				s.finishCopyRemoval(v, tk)
 				ts.err = msg
 				keep()
 				s.releaseHold(v, tk) // a task it was to take is the task's again
 			})
 		}
-		ctx := context.Background()
+		ctx := copyCtx
 		if why := s.App.TerminalCheck(ctx, wsRec.ID, meta.Program); why != "" {
 			fail(why)
 			return
@@ -538,20 +546,19 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 		if meta.Program != termsess.Shell && termsess.Find(ctx, meta.Program) == "" {
 			s.post(func() {
 				ts.launching, ts.missing = false, true
+				if tk.copyCancel != nil {
+					tk.copyCancel()
+					tk.copyCancel = nil
+				}
+				s.finishCopyRemoval(v, tk)
 				keep()
 				s.releaseHold(v, tk)
 			})
 			return
 		}
-		if worktree && wsRec.OwnerName() == workspace.Personal {
-			wt, err := s.prepareDesktopCopy(&wsRec, id, wtDraft)
-			if wt != nil {
-				s.post(func() {
-					tk.wantWorktree = false
-					tk.meta.Worktree = wt
-					s.saveTask(v, tk)
-				})
-			}
+		if pending != nil {
+			wt, err := s.prepareDesktopCopy(copyCtx, &wsRec, id, *pending)
+			err = s.finishCopy(v, tk, copyCtx, wt, err)
 			if err != nil {
 				fail("创建独立副本失败：" + describe(err))
 				return
@@ -570,7 +577,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	ts.launching = false
 	// The login-shell lookup can finish after HangUpTerminals has already
 	// visited this task. Do not start a new process during shutdown.
-	if s.quitting.Load() {
+	if s.quitting.Load() || v.tasks[tk.meta.ID] != tk || tk.meta.PendingWorktree != nil {
 		return
 	}
 	prevExited := tk.meta.Terminal.Exited
@@ -1686,6 +1693,10 @@ func (s *Shell) terminalPaste(v *wsView, tk *taskView, pastes []string, switchIf
 
 // terminalStop sends the TUI its interrupt key: Esc, for claude and codex.
 func (s *Shell) terminalStop(tk *taskView) {
+	if tk.copyCancel != nil {
+		tk.copyCancel()
+		return
+	}
 	if ts := tk.term; ts.term != nil {
 		ts.term.Send([]byte{0x1b})
 	}
@@ -1775,6 +1786,9 @@ func (s *Shell) HangUpTerminals() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
 				tk.endWork("")
+				if tk.copyCancel != nil {
+					tk.copyCancel()
+				}
 				if tk.term != nil && tk.term.term != nil {
 					s.endTerminalByAlcove(v, tk)
 				}

@@ -205,9 +205,9 @@ type taskView struct {
 	hostScreenOn bool
 	meta         tasks.Task
 	runtimeID    string
-	// wantWorktree asks send to give this new task its own worktree.
-	wantWorktree bool
-	wtDraft      app.WorktreeDraft
+	// Only an in-flight checkout can be cancelled before sending.
+	copyCancel   context.CancelFunc
+	removeOnStop bool
 	session      *events.Session
 	input        string
 	work         workOptions
@@ -1038,6 +1038,10 @@ func (s *Shell) setScratchDir(dir string) {
 // task records go, its folder stays): the design system's undo in place
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	confirmed := s.workspaceRemoval == v && s.workspaceRemovalAccepted && !s.isRemote()
+	if !confirmed && s.askWorkspaceRemoval(v) {
+		return
+	}
 	id, name := v.ws.ID, v.ws.Name
 	remote, rc := s.isRemote(), s.remote.activeClient
 	at := -1
@@ -1082,7 +1086,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
 			return
 		}
-		s.removeWorkspace(id, func() {
+		s.removeWorkspace(id, confirmed, func() {
 			// Not removed: back in the sidebar, if the window still shows
 			// that device, and the device asked again for what it holds.
 			if s.isRemote() == remote && s.remote.activeClient == rc {
@@ -1127,7 +1131,7 @@ func (s *Shell) shownTasks(idx map[string][]tasks.Task) map[string][]tasks.Task 
 // removeWorkspace removes a workspace from Alcove on the device shown (its
 // task records go, its folder stays); failed runs on the UI thread when a
 // remote device could not remove it (a local failure reloads instead).
-func (s *Shell) removeWorkspace(id string, failed func()) {
+func (s *Shell) removeWorkspace(id string, confirmed bool, failed func()) {
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -1154,7 +1158,13 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		return
 	}
 	go func() {
-		err := s.App.RemoveWorkspace(context.Background(), id)
+		ctx := context.Background()
+		err := s.withCopyTrust(ctx, func() error {
+			if confirmed {
+				return s.App.RemoveWorkspaceConfirmed(ctx, id)
+			}
+			return s.App.RemoveWorkspace(ctx, id)
+		})
 		s.reload()
 		if err == nil {
 			// After reload: a plugin can no longer make a new page for it.

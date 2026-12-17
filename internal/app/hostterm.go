@@ -246,6 +246,16 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	}
 	now := time.Now().UTC()
 	resume := meta != nil
+	if resume && meta.PendingWorktree != nil {
+		return "", errPendingCopy
+	}
+	if resume && meta.Worktree != nil {
+		wt, err := h.a.taskWorktree(wsID, meta)
+		if err != nil {
+			return "", err
+		}
+		w.Dir = wt.Dir()
+	}
 	if meta == nil {
 		id := "term-" + shortRandHex(8)
 		meta = &tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,

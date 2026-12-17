@@ -20,13 +20,14 @@ import (
 // repository root, so the process runs in filepath.Join(Path, Rel); Links
 // are dependency links inside the worktree, relative to Path.
 type Info struct {
-	Name         string   `json:"name"`
-	Path         string   `json:"path"`
-	Branch       string   `json:"branch"`
-	Base         string   `json:"base"`
-	Rel          string   `json:"rel,omitempty"`
-	Links        []string `json:"links,omitempty"`
-	ProjectSetup bool     `json:"projectSetup,omitempty"`
+	Name          string   `json:"name"`
+	Path          string   `json:"path"`
+	Branch        string   `json:"branch"`
+	Base          string   `json:"base"`
+	Rel           string   `json:"rel,omitempty"`
+	Links         []string `json:"links,omitempty"`
+	PrivateCopies []string `json:"privateCopies,omitempty"`
+	ProjectSetup  bool     `json:"projectSetup,omitempty"`
 }
 
 // Dir is the directory the task process runs in.
@@ -199,6 +200,7 @@ func RestoreMissing(root string, info *Info) (bool, error) {
 		return false, err
 	}
 	info.Links = nil
+	info.PrivateCopies = nil
 	if err := prepareDeps(root, info); err != nil {
 		// Keep the original branch on rollback.
 		_, cleanupErr := git(root, "worktree", "remove", "--force", info.Path)
@@ -268,6 +270,10 @@ func populateDeps(repoRoot string, info *Info) error {
 		if _, err := os.Lstat(dst); err == nil {
 			continue
 		}
+		if _, err := git(info.Path, "check-ignore", "-q", "--", rel); err != nil {
+			continue
+		}
+		info.PrivateCopies = append(info.PrivateCopies, rel)
 		if err := copyFile(src, dst); err != nil {
 			return err
 		}
@@ -434,7 +440,18 @@ func Merge(info *Info, repoRoot, title string) error {
 		if err != nil || head != "refs/heads/"+info.Branch {
 			return fmt.Errorf("worktree 的 HEAD 不在任务分支 %s 上（%s），不替它提交", info.Branch, firstLine(head))
 		}
+		if len(info.PrivateCopies) == 0 {
+			if err := info.checkLocalFiles(repoRoot); err != nil {
+				return err
+			}
+		}
+		if err := info.checkPrivateCopies(repoRoot); err != nil {
+			return err
+		}
 		if _, err := worktreeGit(info, repoRoot, "add", "-A"); err != nil {
+			return err
+		}
+		if err := info.checkPrivateCopies(repoRoot); err != nil {
 			return err
 		}
 		if _, err := worktreeGit(info, repoRoot, append(identity, "commit", "-m", "Alcove 任务："+title)...); err != nil {
@@ -496,7 +513,9 @@ func removeGit(repoRoot string, info *Info, force bool) error {
 // for a workspace that is no longer a repository git could remove it from.
 func RemoveFiles(info *Info) error {
 	for _, rel := range info.Links {
-		_ = unlinkDependency(info.Path, rel)
+		if err := unlinkDependency(info.Path, rel); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return retryWindows(func() error { return os.RemoveAll(info.Path) })
 }
@@ -602,18 +621,26 @@ func trustedAdmin(path, common string) (string, string, error) {
 // them, so metadata rewritten from inside the worktree cannot lead the
 // host's git to a repository whose config runs commands.
 func worktreeGit(info *Info, repoRoot string, args ...string) (string, error) {
-	common, err := commonDir(repoRoot)
+	cmd, err := worktreeCmd(info, repoRoot, args...)
 	if err != nil {
 		return "", err
 	}
+	return runGit(cmd, args)
+}
+
+func worktreeCmd(info *Info, repoRoot string, args ...string) (*exec.Cmd, error) {
+	common, err := commonDir(repoRoot)
+	if err != nil {
+		return nil, err
+	}
 	common, name, err := trustedAdmin(info.Path, common)
 	if err != nil {
-		return "", fmt.Errorf("worktree %s 的 git 元数据被改过：%w", info.Path, err)
+		return nil, fmt.Errorf("worktree %s 的 git 元数据被改过：%w", info.Path, err)
 	}
 	cmd := exec.Command("git", gitArgs(args)...)
 	cmd.Dir = info.Path
 	cmd.Env = append(os.Environ(), "GIT_DIR="+filepath.Join(common, "worktrees", name), "GIT_COMMON_DIR="+common, "GIT_WORK_TREE="+canonical(info.Path))
-	return runGit(cmd, args)
+	return cmd, nil
 }
 
 func gitWritable(common, name string) GitPaths {

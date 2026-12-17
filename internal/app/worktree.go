@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 
@@ -115,30 +114,27 @@ func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 	if task.Worktree != nil {
 		a.wtMu.Lock()
 		defer a.wtMu.Unlock()
-		list, err := a.Tasks.List(w.ID)
-		if err != nil {
+		if done, err := a.removeTaskReference(w, task); done || err != nil {
 			return err
-		}
-		found, shared := false, false
-		for _, other := range list {
-			if other.Worktree == nil || other.Worktree.Path != task.Worktree.Path {
-				continue
-			}
-			if other.ID == task.ID {
-				found = true
-			} else {
-				shared = true
-			}
-		}
-		if !found {
-			return nil
-		}
-		if shared {
-			return a.Tasks.Remove(w.ID, task.ID)
 		}
 		// Refuse before stopping anything: a refused delete leaves the
 		// task running as it was.
 		if err := a.checkTaskWorktree(w, task, discard); err != nil {
+			return err
+		}
+		if err := a.stopWorktreeRuntimes(w, task.Worktree.Name); err != nil {
+			return err
+		}
+		// An archive script can run for minutes: other repositories' tasks
+		// must not wait for it. Another task may have taken this checkout
+		// meanwhile, so look again before deleting anything.
+		a.wtMu.Unlock()
+		err := a.archiveTask(w, task)
+		a.wtMu.Lock()
+		if err != nil {
+			return err
+		}
+		if done, err := a.removeTaskReference(w, task); done || err != nil {
 			return err
 		}
 		if err := a.stopWorktreeRuntimes(w, task.Worktree.Name); err != nil {
@@ -149,6 +145,43 @@ func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 		}
 	}
 	return a.Tasks.Remove(w.ID, task.ID)
+}
+
+// removeTaskReference is done when the task's checkout is not to be removed:
+// the record is gone already, or another task still uses the checkout and
+// only this record goes. The caller holds wtMu.
+func (a *App) removeTaskReference(w *workspace.Workspace, task *tasks.Task) (done bool, err error) {
+	list, err := a.Tasks.List(w.ID)
+	if err != nil {
+		return false, err
+	}
+	found, shared := false, false
+	for _, other := range list {
+		if other.Worktree == nil || other.Worktree.Path != task.Worktree.Path {
+			continue
+		}
+		if other.ID == task.ID {
+			found = true
+		} else {
+			shared = true
+		}
+	}
+	if !found {
+		return true, nil
+	}
+	if shared {
+		return true, a.Tasks.Remove(w.ID, task.ID)
+	}
+	return false, nil
+}
+
+// archiveTask runs the approved archive script, if the project has one.
+func (a *App) archiveTask(w *workspace.Workspace, task *tasks.Task) error {
+	root, err := worktree.Available(w.Dir)
+	if err != nil {
+		return nil // removeTaskWorktree decides about the files left
+	}
+	return a.archiveProject(root, task.Worktree)
 }
 
 // stopWorktreeRuntimes stops every runtime running in the workspace's
@@ -192,39 +225,5 @@ func (a *App) removeTaskWorktree(w *workspace.Workspace, task *tasks.Task, force
 		}
 		return worktree.RemoveFiles(task.Worktree)
 	}
-	if err := a.archiveProject(root, task.Worktree); err != nil {
-		return err
-	}
 	return worktree.Remove(task.Worktree, root, force)
-}
-
-// removeWorkspaceWorktrees drops the clean, merged worktrees of the
-// workspace's tasks; the rest stay on disk, their paths logged.
-func (a *App) removeWorkspaceWorktrees(w *workspace.Workspace) {
-	list, err := a.Tasks.List(w.ID)
-	if err != nil {
-		return
-	}
-	root, rootErr := worktree.Available(w.Dir)
-	for i := range list {
-		t := &list[i]
-		if t.Worktree == nil {
-			continue
-		}
-		if rootErr != nil {
-			a.pluginLog("host", "info", fmt.Sprintf("workspace %s: keeping task worktree %s (workspace is no longer a git repository)", w.ID, t.Worktree.Path))
-			continue
-		}
-		dirty, unmerged, err := worktree.Status(t.Worktree, root)
-		if err != nil || dirty || unmerged != 0 {
-			a.pluginLog("host", "info", fmt.Sprintf("workspace %s: keeping task worktree %s (unmerged or unclean)", w.ID, t.Worktree.Path))
-			continue
-		}
-		if err := a.stopWorktreeRuntimes(w, t.Worktree.Name); err != nil {
-			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: stopping runtimes in task worktree %s: %v", w.ID, t.Worktree.Path, err))
-		}
-		if err := a.removeTaskWorktree(w, t, false); err != nil {
-			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: removing task worktree %s: %v", w.ID, t.Worktree.Path, err))
-		}
-	}
 }

@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -14,16 +15,19 @@ import (
 )
 
 type worktreeUI struct {
-	removal     *copyRemoval
-	copyForm    *copyForm
-	copyReviews []*copyReview
+	workspaceRemoval         *wsView
+	workspaceRemovalAccepted bool
+	removal                  *copyRemoval
+	copyForm                 *copyForm
+	copyReviews              []*copyReview
 }
 
 type projectOptions struct {
-	root     string
-	auto     bool
-	draft    app.WorktreeDraft
-	imported string
+	defaultBase string
+	root        string
+	auto        bool
+	draft       app.WorktreeDraft
+	imported    string
 }
 
 func (o *projectOptions) take() app.WorktreeDraft {
@@ -51,7 +55,7 @@ func (s *Shell) loadProjectOptions(v *wsView, root string) {
 	if s.App != nil {
 		def, err := s.App.WorktreeDefaults(root)
 		if err == nil {
-			v.wtOptions.auto = def.Auto
+			v.wtOptions.auto, v.wtOptions.defaultBase = def.Auto, def.Base
 		}
 	}
 }
@@ -169,14 +173,14 @@ func (s *Shell) saveCopyForm(f *copyForm) {
 			}
 			for _, v := range s.views {
 				if v.wtOptions.root == f.root {
-					v.wtOptions.auto = def.Auto
+					v.wtOptions.auto, v.wtOptions.defaultBase = def.Auto, def.Base
 				}
 			}
 			if s.copyForm != f || s.isRemote() {
 				return
 			}
 			v := f.v
-			v.wtOptions.auto, v.wtOptions.draft = def.Auto, d
+			v.wtOptions.auto, v.wtOptions.draft, v.wtOptions.defaultBase = def.Auto, d, def.Base
 			if r := f.source; r.URL != "" {
 				text := strings.TrimSpace(strings.Replace(v.draft, r.URL, "", 1))
 				parts := []string{r.Title, r.URL}
@@ -197,6 +201,10 @@ func (s *Shell) saveCopyForm(f *copyForm) {
 func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 	if len(s.copyReviews) > 0 {
 		s.copyReviewDialog(c, pal, s.copyReviews[0])
+		return
+	}
+	if s.workspaceRemoval != nil {
+		s.workspaceRemovalDialog(c, pal)
 		return
 	}
 	if s.removal != nil {
@@ -331,12 +339,24 @@ type copyReview struct {
 
 // Neither the global task write lock nor a repository lock is held while
 // waiting for a local decision. Multiple simultaneous tasks queue dialogs.
-func (s *Shell) withCopyTrust(run func() error) error {
-	err := run()
-	var review *app.WorktreeReview
-	if !errors.As(err, &review) {
-		return err
+func (s *Shell) withCopyTrust(ctx context.Context, run func() error) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := run()
+		var review *app.WorktreeReview
+		if !errors.As(err, &review) {
+			return err
+		}
+		defer s.App.EndWorktreeReview(review)
+		if err := s.askCopyTrust(ctx, review); err != nil {
+			return err
+		}
 	}
+}
+
+func (s *Shell) askCopyTrust(ctx context.Context, review *app.WorktreeReview) error {
 	ask := &copyReview{review: review, answer: make(chan bool, 1)}
 	s.now(func() { s.copyReviews = append(s.copyReviews, ask) })
 	defer s.now(func() {
@@ -348,6 +368,8 @@ func (s *Shell) withCopyTrust(run func() error) error {
 		}
 	})
 	select {
+	case <-ctx.Done():
+		return ctx.Err()
 	case ok := <-ask.answer:
 		if !ok {
 			return errors.New("已取消，项目配置未获信任")
@@ -355,23 +377,23 @@ func (s *Shell) withCopyTrust(run func() error) error {
 	case <-time.After(5 * time.Minute):
 		return errors.New("项目配置确认已超时")
 	}
-	if err := s.App.TrustWorktree(review); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return run()
+	return s.App.TrustWorktree(review)
 }
 
-func (s *Shell) prepareDesktopCopy(w *workspace.Workspace, id string, d app.WorktreeDraft) (info *worktree.Info, err error) {
-	err = s.withCopyTrust(func() error {
+func (s *Shell) prepareDesktopCopy(ctx context.Context, w *workspace.Workspace, id string, d app.WorktreeDraft) (info *worktree.Info, err error) {
+	err = s.withCopyTrust(ctx, func() error {
 		var e error
-		info, e = s.App.PrepareDesktopWorktree(w, id, d)
+		info, e = s.App.PrepareDesktopWorktreeContext(ctx, w, id, d)
 		return e
 	})
 	return
 }
 
 func (s *Shell) removeReviewed(keys []string, gen uint64, w *workspace.Workspace, m *tasks.Task, discard bool) error {
-	return s.withCopyTrust(func() error {
+	return s.withCopyTrust(context.Background(), func() error {
 		return s.saves.remove(keys, gen, func() error { return s.App.DeleteTask(w, m, discard) })
 	})
 }
@@ -393,7 +415,7 @@ func (s *Shell) copyReviewDialog(c *ui.Context, pal *palette, ask *copyReview) {
 				action += " · " + r.Base
 			}
 			ui.Text(c, action).FontSize(13)
-			ui.Text(c, "脚本以你的身份在本机执行，可访问文件和网络。共享目录会直接修改原目录。请检查配置和所选分支，内容变更后会重新询问。").FontSize(13).TextColor(c.Theme().Danger)
+			ui.Text(c, "脚本以你的身份在本机执行，可能运行副本中的代码，并访问文件、网络和共享目录。请检查配置和对应提交。归档前还请检查副本中的本地改动。").FontSize(13).TextColor(c.Theme().Danger)
 			ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() { ui.Text(c, r.Preview).FontSize(13).Selectable() })
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)

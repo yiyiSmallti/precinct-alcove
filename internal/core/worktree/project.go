@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/proctree"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -174,7 +175,7 @@ func safePath(root, rel string) bool {
 		if os.IsNotExist(err) {
 			return true
 		}
-		if err != nil || st.Mode()&os.ModeSymlink != 0 {
+		if err != nil || st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 			return false
 		}
 	}
@@ -192,7 +193,14 @@ func unlinkDependency(root, rel string) error {
 		return err
 	}
 	if st.Mode()&os.ModeSymlink == 0 {
-		return errors.New("共享目录已被替换，保留本地文件")
+		// Go 1.23+ reports Windows junctions as irregular. Readlink
+		// recognizes junctions but rejects other reparse points.
+		if runtime.GOOS != "windows" || st.Mode()&os.ModeIrregular == 0 {
+			return errors.New("共享目录已被替换，保留本地文件")
+		}
+		if _, err := os.Readlink(path); err != nil {
+			return errors.New("共享目录不是目录联接，保留本地文件")
+		}
 	}
 	return os.Remove(path)
 }
@@ -262,8 +270,23 @@ func (p *Project) Populate(root string, info *Info) error {
 		if err != nil {
 			return err
 		}
+		var paths []string
 		for _, rel := range strings.Split(string(b), "\x00") {
-			if !safePath(root, rel) || !safePath(info.Path, rel) {
+			if safePath(root, rel) && safePath(info.Path, rel) {
+				paths = append(paths, rel)
+			}
+		}
+		srcIgnored, err := ignoredPaths(root, paths)
+		if err != nil {
+			return err
+		}
+		dstIgnored, err := ignoredPaths(info.Path, paths)
+		if err != nil {
+			return err
+		}
+		for _, rel := range paths {
+			private := group.ignored || srcIgnored[rel] || envFile(rel)
+			if private && !dstIgnored[rel] {
 				continue
 			}
 			src, dst := filepath.Join(root, rel), filepath.Join(info.Path, rel)
@@ -273,6 +296,9 @@ func (p *Project) Populate(root string, info *Info) error {
 			}
 			if _, err := os.Lstat(dst); !os.IsNotExist(err) {
 				continue
+			}
+			if private {
+				info.PrivateCopies = append(info.PrivateCopies, rel)
 			}
 			total += st.Size()
 			count++
@@ -291,6 +317,10 @@ func (p *Project) Populate(root string, info *Info) error {
 }
 
 func (p *Project) Run(root string, info *Info, archive bool) error {
+	return p.RunContext(context.Background(), root, info, archive)
+}
+
+func (p *Project) RunContext(parent context.Context, root string, info *Info, archive bool) error {
 	script, label := p.Scripts.Setup, "初始化"
 	if archive {
 		script, label = p.Scripts.Archive, "归档"
@@ -305,7 +335,7 @@ func (p *Project) Run(root string, info *Info, archive bool) error {
 	if _, _, err := trustedAdmin(info.Path, common); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	defer cancel()
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
@@ -345,8 +375,37 @@ func (p *Project) Run(root string, info *Info, archive bool) error {
 		cmd.Env = append(cmd.Env, prefix+"ROOT_PATH="+root, prefix+"WORKTREE_PATH="+info.Path, prefix+"WORKSPACE_NAME="+info.Name, prefix+"WORKTREE_ID="+info.Name, prefix+"WORKSPACE_ID="+info.Name)
 	}
 	cmd.Env = append(cmd.Env, "CONDUCTOR_ROOT_PATH="+root, "CONDUCTOR_WORKSPACE_PATH="+info.Path, "CONDUCTOR_WORKSPACE_NAME="+info.Name, "GHOSTX_ROOT_PATH="+root, "ALCOVE_BRANCH="+info.Branch, "ALCOVE_BASE="+info.Base)
-	if err := cmd.Run(); err != nil {
+	proctree.OwnProcessGroup(cmd)
+	contained := make(chan struct{})
+	cmd.Cancel = func() error {
+		<-contained
+		return proctree.KillTree(cmd)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("%s脚本启动失败：%w", label, err)
+	}
+	proctree.Contain(cmd)
+	defer proctree.Release(cmd)
+	close(contained)
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
 		return fmt.Errorf("%s脚本失败（%s）：%w", label, info.Path, err)
 	}
 	return nil
+}
+
+// ArchiveHead reads the actual checkout, not the original base saved on the
+// task. Validate its admin directory before invoking git on writable metadata.
+func ArchiveHead(root string, info *Info) (string, error) {
+	head, err := worktreeGit(info, root, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if !isHex(head) {
+		return "", errors.New("副本提交无效")
+	}
+	return head, nil
 }

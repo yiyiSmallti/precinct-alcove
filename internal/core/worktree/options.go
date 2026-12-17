@@ -10,6 +10,15 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
+// Draft is persisted with the task until it owns a checkout.
+type Draft struct {
+	Base      string `json:"base,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Sparse    string `json:"sparse,omitempty"`
+	SkipSetup bool   `json:"skipSetup,omitempty"`
+	Once      bool   `json:"once,omitempty"`
+}
+
 type Options struct {
 	Base, Branch, Prefix string
 	Sparse               []string
@@ -54,6 +63,7 @@ func CreateTask(root, parent, name, rel string, o Options) (*Info, error) {
 	if err := validBranch(root, branch); err != nil {
 		return nil, err
 	}
+	folder := name
 	if o.Base == "" {
 		o.Base = "HEAD"
 	}
@@ -71,6 +81,14 @@ func CreateTask(root, parent, name, rel string, o Options) (*Info, error) {
 	if len(dirs) > 0 && rel != "" && rel != "." {
 		dirs = append(dirs, rel)
 	}
+	// A crash can leave a checkout no task record knows. Keep it on disk and
+	// use a free folder, so sending the task again still works.
+	for n := 2; n <= 1000; n++ {
+		if _, err := os.Lstat(filepath.Join(parent, folder)); os.IsNotExist(err) {
+			break
+		}
+		folder = fmt.Sprintf("%s-%d", name, n)
+	}
 	for n := 1; n <= 1000; n++ {
 		candidate := branch
 		if n > 1 {
@@ -79,7 +97,7 @@ func CreateTask(root, parent, name, rel string, o Options) (*Info, error) {
 		if _, err := git(root, "show-ref", "--quiet", "--verify", "refs/heads/"+candidate); err == nil {
 			continue
 		}
-		info, err := createAt(root, parent, name, candidate, o.Base, dirs)
+		info, err := createAt(root, parent, folder, candidate, o.Base, dirs)
 		if err != nil {
 			return nil, err
 		}
@@ -223,6 +241,17 @@ func ResolveBase(root, ref string) (string, error) {
 		return "", fmt.Errorf("找不到基线 %s，请填写本地可用的分支或提交", ref)
 	}
 	return sha, nil
+}
+
+// InDefaultBranch reports whether origin's default branch, as last fetched,
+// contains the commit. False when it is not known.
+func InDefaultBranch(root, sha string) bool {
+	ref, err := git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+	if err != nil || !isHex(sha) || !strings.HasPrefix(ref, "refs/remotes/origin/") {
+		return false
+	}
+	_, err = git(root, "merge-base", "--is-ancestor", sha, ref)
+	return err == nil
 }
 
 // WritableForTask keeps custom branch grants confined to the exact refs
