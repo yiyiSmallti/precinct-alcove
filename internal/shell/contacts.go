@@ -35,8 +35,9 @@ func botPage(home, id string) string { return pageBot + home + "/" + id }
 
 // botsState is the window's copy of the contacts and the open conversation.
 type botsState struct {
-	dialog *botDialog
-	strip  ui.ScrollState
+	dialog  *botDialog
+	removal *botRemoval
+	strip   ui.ScrollState
 	// stripShown is the bot page the strip last scrolled into view.
 	stripShown string
 	contacts   []app.Contact
@@ -670,6 +671,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 			}
 		}
 		s.botShareRail(c, pal, ct)
+		s.botRemovalRail(c, pal, ct)
 	})
 }
 

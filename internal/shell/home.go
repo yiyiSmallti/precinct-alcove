@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -29,7 +30,7 @@ type panelState struct {
 }
 
 type dirListing struct {
-	entries []os.DirEntry
+	entries []fileops.Entry
 	err     string
 	loading bool // read for the first time: nothing to show yet
 	reading bool // being read, the first time or again
@@ -316,10 +317,14 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	}
 	hasLayers := v.layer.checked && v.layer.info.Eligible && v.layer.info.Initialized
 	removable := v.ws.ID != s.scratchID
-	if len(pages) == 0 && !hasLayers && !removable {
+	hasDir := !s.isRemote() && v.ws.Dir != ""
+	if len(pages) == 0 && !hasLayers && !removable && !hasDir {
 		return
 	}
 	iconButton(c, pal, icMore, tx("更多"), false).PopoverMenuButton(func(m *ui.Menu) {
+		if hasDir && m.Item(tx("Git 历史")).Chosen() {
+			s.openGitHistory(v, nil)
+		}
 		for _, ct := range pages {
 			var pg struct {
 				Title string `json:"title"`
@@ -364,79 +369,8 @@ func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 	})
 }
 
-func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) {
-	t := c.Theme()
-	l := s.listing(dir)
-	indent := float32(8 + depth*16)
-	switch {
-	case l.loading:
-		ui.Row(c).Padding(4, indent).Children(func() { ui.Spinner(c).Size(12, 12) })
-		return
-	case l.err != "":
-		ui.Text(c, l.err).FontSize(12).TextColor(t.Danger).Padding(4, indent)
-		return
-	case len(l.entries) == 0 && depth == 0:
-		ui.Text(c, tx("文件夹是空的。")).FontSize(12.5).TextColor(t.TextMuted).Padding(8, 8)
-		return
-	}
-	for _, e := range l.entries {
-		path := filepath.Join(dir, e.Name())
-		isDir := e.IsDir()
-		open := s.panels.open[path]
-		r := ui.Row(c).Key(path).Height(28).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
-		switch {
-		case s.selectedFile(ws) == path:
-			r.Background(pal.selected)
-		case r.Hovered():
-			r.Background(pal.hover)
-		}
-		r.Children(func() {
-			ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
-				if isDir {
-					arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
-					target := float32(-90)
-					if open {
-						target = 0
-					}
-					arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-				}
-			})
-			if isDir {
-				ui.Icon(c, icFolder).Size(14, 14).TextColor(t.Accent.Alpha(0.8))
-			} else {
-				fileTypeIcon(c, pal, path, 14)
-			}
-			ui.Text(c, e.Name()).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-		})
-		if r.Clicked() {
-			if isDir {
-				if s.panels.open == nil {
-					s.panels.open = map[string]bool{}
-				}
-				s.panels.open[path] = !open
-			} else {
-				mv := s.views[ws]
-				if mv != nil && mv.desk.openTreeFile(mv, path) {
-					return
-				}
-				if mv != nil && s.askUnsaved(mv, path) {
-					return
-				}
-				if mv != nil && s.switchToFile(mv, path) {
-					return
-				}
-				s.openPath(ws, path)
-			}
-		}
-		if isDir && open && depth < 8 {
-			s.dirRows(c, pal, ws, path, depth+1)
-		}
-	}
-}
-
 // listing returns a folder's entries, reading them in the background the
-// first time and again once staleFiles marked them: folders first, hidden
-// files and .git left out.
+// first time and again once staleFiles marked them.
 func (s *Shell) listing(dir string) *dirListing {
 	if s.panels.dirs == nil {
 		s.panels.dirs = map[string]*dirListing{}
@@ -453,24 +387,10 @@ func (s *Shell) listing(dir string) *dirListing {
 	}
 	l.reading = true
 	go func() {
-		all, err := os.ReadDir(dir)
-		var keep []os.DirEntry
-		for _, e := range all {
-			if !strings.HasPrefix(e.Name(), ".") {
-				keep = append(keep, e)
-			}
-		}
-		sort.SliceStable(keep, func(i, j int) bool {
-			if keep[i].IsDir() != keep[j].IsDir() {
-				return keep[i].IsDir()
-			}
-			return strings.ToLower(keep[i].Name()) < strings.ToLower(keep[j].Name())
-		})
-		if len(keep) > 500 {
-			keep = keep[:500]
-		}
+		all, err := fileops.ReadDir(dir)
 		s.post(func() {
-			l.loading, l.reading, l.entries, l.err = false, false, keep, ""
+			l.loading, l.reading, l.entries, l.err = false, false, all, ""
+			s.files.tree.gen++
 			if err != nil {
 				l.err = tx("读不了这个文件夹：") + describe(err)
 			}
@@ -492,6 +412,7 @@ func (s *Shell) staleFiles(dir string) {
 			l.stale = true
 		}
 	}
+	s.filesStale(dir)
 }
 
 // changedFiles lists the files a task's tool calls wrote or edited, in the
@@ -553,23 +474,32 @@ func absIn(dir, p string) string {
 // clicked (the files card, a task's changed files, a call's path): in the
 // pane through a plugin when one previews its kind (openPreview), else in
 // the built-in right-hand file preview pane (openFilePreview).
-func (s *Shell) openPath(ws, path string) { s.openPinned(ws, path, nil) }
+func (s *Shell) openPath(ws, path string) { s.openPathAt(ws, path, 0) }
 
-// openPinned is openPath for a file that must stay where pin found it; a nil
-// pin follows the path.
-func (s *Shell) openPinned(ws, path string, pin *filePin) {
-	go func() {
-		if ws == "" {
-			// A bot's step names a file of no workspace.
-			s.openDefault(path)
-			return
-		}
-		if s.previews(ws, path) {
-			s.openPluginFile(ws, path, pin)
-			return
-		}
-		s.openFilePreview(ws, path, pin)
-	}()
+// openPathAt is openPath at a line from 1, unless it is 0.
+func (s *Shell) openPathAt(ws, path string, line int) { s.openFile(ws, path, nil, line) }
+
+// openPinned is openPath for a file that must stay where pin found it.
+func (s *Shell) openPinned(ws, path string, pin *filePin) { s.openFile(ws, path, pin, 0) }
+
+// openFile opens path, at line unless it is 0; a nil pin follows the path.
+func (s *Shell) openFile(ws, path string, pin *filePin, line int) {
+	go s.openFileNow(ws, path, pin, line)
+}
+
+// openFileNow is openFile, returning once the file's tab is there. Not on the
+// UI thread.
+func (s *Shell) openFileNow(ws, path string, pin *filePin, line int) {
+	if ws == "" {
+		// A bot's step names a file of no workspace.
+		s.openDefault(path)
+		return
+	}
+	if s.previews(ws, path) {
+		s.openPluginFile(ws, path, pin, line)
+		return
+	}
+	s.openFilePreview(ws, path, pin, line)
 }
 
 // previews reports whether a plugin previews a workspace file.

@@ -46,6 +46,9 @@ type fileEdit struct {
 	// next is what a click asked for while there were unsaved changes: it
 	// runs once they are saved or dropped.
 	next func()
+	// web is set while a plugin's own page edits the file: buf is unused
+	// then, and st nil.
+	web *webEdit
 	saveState
 	editExtras
 }
@@ -118,8 +121,13 @@ func (s *Shell) beginEditAt(v *wsView, tk *taskView, fp *filePreviewState, pos *
 		e := s.newEdit(v, tk, fp, l)
 		if pos != nil {
 			e.st.GoTo(*pos)
+		} else if fp.line > 0 && fp.col > 0 {
+			gotoTerminalLine(e.st, fp.line, fp.col)
+		} else {
+			e.goTo(fp.line)
 		}
 		fp.edit = e
+		s.extensionEvent("editor.open", v.ws.OwnerName())
 	})
 }
 
@@ -173,7 +181,7 @@ func (s *Shell) newEdit(v *wsView, tk *taskView, fp *filePreviewState, l editLoa
 		}
 	}
 	if !e.long {
-		buf.SetLanguage(editor.LanguageFor(fp.path))
+		buf.SetLanguage(s.extensionLanguage(v.ws.OwnerName(), fp.path))
 	}
 	e.disk, e.savedEOL = l.disk, buf.LineEnding()
 	s.initEditExtras(v, fp, e, l)
@@ -209,6 +217,10 @@ func (s *Shell) stalePreview(ws string, fp *filePreviewState) {
 // reloadEdit throws the changes away for the file as it is on disk now.
 func (s *Shell) reloadEdit(v *wsView, tk *taskView, fp *filePreviewState) {
 	old := fp.edit
+	if old.web != nil {
+		s.reloadWebEdit(fp, old)
+		return
+	}
 	var l editLoad
 	var err error
 	s.aside(func() { l, err = loadEdit(fp.path, old.pin, fp.meta.Kind) }, func() {
@@ -224,10 +236,47 @@ func (s *Shell) reloadEdit(v *wsView, tk *taskView, fp *filePreviewState) {
 	})
 }
 
+// webFlushTimeout is how long a page gets to hand over edits it still holds.
+const webFlushTimeout = 2 * time.Second
+
+// flushWebEdit asks a plugin's page for the edits it still holds, off the UI
+// thread, then runs done on the UI thread if fp still edits with e.
+func (s *Shell) flushWebEdit(fp *filePreviewState, done func()) {
+	e := fp.edit
+	if e == nil || e.web == nil {
+		done()
+		return
+	}
+	sess := e.web.sess
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), webFlushTimeout)
+		_ = sess.Flush(ctx)
+		cancel()
+		s.post(func() {
+			if fp.edit != e || e.closed {
+				return
+			}
+			done()
+		})
+	}()
+}
+
 // afterUnsaved runs next at once when fp has nothing unsaved, or once it is
 // saved or dropped: 自动保存 saves it, else the editor comes to the front and
-// asks.
+// asks. A plugin's page is asked for what it still holds first.
 func (s *Shell) afterUnsaved(v *wsView, fp *filePreviewState, next func()) {
+	if fp == nil || fp.edit == nil {
+		next()
+		return
+	}
+	if fp.edit.web != nil {
+		s.flushWebEdit(fp, func() { s.afterUnsavedNow(v, fp, next) })
+		return
+	}
+	s.afterUnsavedNow(v, fp, next)
+}
+
+func (s *Shell) afterUnsavedNow(v *wsView, fp *filePreviewState, next func()) {
 	if fp == nil || fp.edit == nil || !fp.edit.dirty() {
 		next()
 		return
@@ -242,13 +291,14 @@ func (s *Shell) afterUnsaved(v *wsView, fp *filePreviewState, next func()) {
 }
 
 // askUnsaved keeps the editor in front when a click asked for another file
-// while the buffer has unsaved changes, and shows the prompt.
-func (s *Shell) askUnsaved(v *wsView, next string) bool {
+// while the buffer has unsaved changes, and shows the prompt. line is where to
+// open the other file, or 0.
+func (s *Shell) askUnsaved(v *wsView, next string, line int) bool {
 	fp := s.previewOf(v)
 	if fp == nil || fp.edit == nil || !fp.edit.dirty() || fp.path == next || s.ownSettings().Editor.AutoSave {
 		return false
 	}
-	fp.edit.next = func() { s.openPath(v.ws.ID, next) }
+	fp.edit.next = func() { s.showAt(v, next, line) }
 	return true
 }
 
@@ -417,20 +467,26 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	}
 	pane.Children(func() {
 		ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			if !e.tight {
-				ui.Icon(c, icPencil).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			}
-			ui.Text(c, fp.meta.Name).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(relDisplay(e.root, fp.path))
-			if fp.meta.KindLabel != "" && !e.tight {
-				tag(c, pal, fp.meta.KindLabel)
-			}
+			// As in the preview, what the file is gives way to the buttons.
+			ui.Row(c).Gap(8).Grow(1).Shrink(1).Basis(0).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+				if !e.tight {
+					ui.Icon(c, icPencil).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				}
+				ui.Text(c, fp.meta.Name).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(relDisplay(e.root, fp.path))
+				if fp.meta.KindLabel != "" && !e.tight {
+					tag(c, pal, fp.meta.KindLabel)
+				}
+			})
 			if e.dirty() {
 				ui.Text(c, tx("未保存")).FontSize(11.5).TextColor(pal.waiting).Shrink(0)
 			}
-			if smallButton(c, btnPrimary, tx("保存")).Tooltip(withKey(tx("保存到磁盘"), "S")).Clicked() {
+			if e.asking {
+				ui.Spinner(c).Size(14, 14)
+			}
+			if (e.web == nil || !e.web.readOnly) && smallButton(c, btnPrimary, tx("保存")).Tooltip(withKey(tx("保存到磁盘"), "S")).Clicked() {
 				s.saveFile(v, fp, saveAsk{})
 			}
-			if smallButton(c, btnGhost, tx("完成")).Tooltip(tx("回到渲染的预览")).Clicked() {
+			if smallButton(c, btnGhost, s.extensionText("done", tx("完成"))).Tooltip(tx("回到渲染的预览")).Clicked() {
 				s.afterUnsaved(v, fp, func() { s.endEdit(v, fp) })
 			}
 		})
@@ -471,6 +527,11 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			return // saved, or dropped, by a button above
 		}
 		s.scheduleAutoSave(v, fp)
+		if e.web != nil {
+			s.webEditView(c, v, e)
+			return
+		}
+		e.st.Font.Family = pal.mono // a plugin's font is the window's alone
 		if e.csvEdit != nil {
 			s.csvToolbar(c, pal, fp, e)
 			if e.csvEdit.tableMode {
@@ -486,6 +547,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			}
 		}
 		s.editorToolsRow(c, pal, v, fp, e)
+		s.extensionEditorBar(c, v, fp)
 		if fp.meta.Kind == filepreview.KindMarkdown && !e.tight {
 			s.markdownFormatToolbar(c, pal, e)
 		}
@@ -542,8 +604,9 @@ func relDisplay(dir, path string) string {
 
 // openPluginFile opens a file through the plugin that previews its kind, in
 // the 文件 panel's preview position (not the browser). When no plugin does,
-// the built-in read-only preview shows the way to install or enable it.
-func (s *Shell) openPluginFile(ws, path string, pin *filePin) {
+// the built-in read-only preview shows the way to install or enable it, at
+// line unless it is 0.
+func (s *Shell) openPluginFile(ws, path string, pin *filePin, line int) {
 	if pin != nil {
 		if _, err := pin.stat(); err != nil {
 			s.post(func() { s.notice = "无法打开文件：" + describe(err) })
@@ -570,6 +633,7 @@ func (s *Shell) openPluginFile(ws, path string, pin *filePin) {
 			return
 		}
 		if st.keepEdit(meta.Path) {
+			st.preview(fileTabID(meta.Path)).edit.goTo(line)
 			return
 		}
 		if st.previewCancel != nil {
@@ -582,7 +646,7 @@ func (s *Shell) openPluginFile(ws, path string, pin *filePin) {
 		st.tab(tab)
 		st.ensurePreviews()
 		st.previews[tab.id].end()
-		st.previews[tab.id] = &filePreviewState{path: meta.Path, meta: meta, starting: true, pin: pin}
+		st.previews[tab.id] = &filePreviewState{path: meta.Path, meta: meta, starting: true, pin: pin, line: line}
 		ok = true
 	})
 	if !ok {
@@ -599,6 +663,7 @@ func (s *Shell) openPluginFile(ws, path string, pin *filePin) {
 		s.pluginPreviewFailed(ws, path, meta, seq, pin, verr)
 		return
 	}
+	shown := false
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
@@ -609,13 +674,16 @@ func (s *Shell) openPluginFile(ws, path string, pin *filePin) {
 			return // a newer open superseded this one
 		}
 		st.previewCancel = nil
-		st.ensurePreviews()
-		st.previews[fileTabID(meta.Path)] = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark, pin: pin}
+		if fp := st.previewByPath(meta.Path); fp == nil || !fp.starting {
+			return // closed, or the file was moved, while it started
+		}
+		shown = true
+		st.previews[fileTabID(meta.Path)] = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark, pin: pin, line: line}
 		// Loaded below, outside mu: a page's methods wait for the UI
 		// thread, which takes mu to draw.
 		s.markLoaded(ws, addr)
 	})
-	if view != nil {
+	if shown && view != nil {
 		_ = view.Page().LoadURL(addr)
 	}
 }
@@ -625,7 +693,7 @@ func (s *Shell) openPluginFile(ws, path string, pin *filePin) {
 // plugin that failed to start opens with its default application and the
 // notice says why, and a superseded request says nothing.
 func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, seq uint64, pin *filePin, err error) {
-	ours := false
+	ours, line := false, 0
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
@@ -640,6 +708,7 @@ func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, 
 		if fp == nil || !fp.starting {
 			return
 		}
+		line = fp.line
 		st.closeTab(fileTabID(meta.Path))
 		ours = true
 	})
@@ -650,7 +719,7 @@ func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, 
 	case err == nil || errors.Is(err, app.ErrNoPreview):
 		// No plugin edits this kind here: the built-in preview, and the way
 		// to install or enable the plugin.
-		s.openFilePreview(ws, path, pin)
+		s.openFilePreview(ws, path, pin, line)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		// A newer open or the user's own action superseded it: nothing to say.
 	default:

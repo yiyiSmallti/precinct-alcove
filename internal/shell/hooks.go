@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
 
@@ -35,6 +37,15 @@ type windowHooks struct {
 	OpenPath func(path string) error
 	Reveal   func(path string)
 	CopyText func(text string)
+	// Trash moves a file or folder to the system's trash; nil: nothing can
+	// be deleted. WatchDir calls changed with the folders below dir that
+	// something changed in, until ctx is done. Both block, and neither is
+	// called on the UI thread or under mu.
+	Trash    func(path string) error
+	WatchDir func(ctx context.Context, dir string, changed func(dirs []string)) error
+	// LaunchEditor opens a file in one of the user's editors; nil starts it
+	// (fileops.Launch). Called off the UI thread.
+	LaunchEditor func(fileops.ExternalEditor, fileops.LaunchTarget) error
 	// OnBackground is called (on the UI thread) when Alcove starts or stops
 	// having a plugin that runs in the background: the window then hides to
 	// the tray / menu bar on close instead of quitting (SPEC 3.2 常驻).

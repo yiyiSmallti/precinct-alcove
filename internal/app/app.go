@@ -221,6 +221,8 @@ type Settings struct {
 	Notifications NotificationSettings `json:"notifications,omitzero"`
 	// Editor holds preferences for the built-in file editor.
 	Editor EditorSettings `json:"editor,omitzero"`
+	// Files is the file tree and the editors files open in.
+	Files FilesSettings `json:"files,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -344,6 +346,11 @@ type App struct {
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
 	OnRuntimeExit func(k alrt.Key, runtimeID string, err error)
+	// OnBackgroundNote says why these tasks that went on in the background
+	// are not back yet, or were ended; "" once they are. Set it before
+	// Start.
+	OnBackgroundNote func(wsID string, tasks []string, note string)
+	background       backgroundTasks
 	// OnEvent receives every runtime notification (the UI's hook); set it
 	// before Start.
 	OnEvent func(runtimeID string, e alrt.Event)
@@ -474,8 +481,11 @@ func New(cfg Config) (*App, error) {
 				cfg.RuntimesChanged()
 			}
 			a.Sidecars.ProvidersChanged(a.runtimeProviders())
+			a.wakeBackgroundTasks()
 		},
+		Adopt: a.adoptTask,
 	}
+	a.background.wake = make(chan struct{}, 1)
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		if a.tapReviewEvent(id, e) {
@@ -648,6 +658,7 @@ func (a *App) Start(ctx context.Context) error {
 		go a.preinstall(ctx)
 	}
 	go a.resumeLayers(ctx)
+	go a.runPRWatches(ctx)
 	return nil
 }
 
@@ -698,11 +709,21 @@ func (a *App) sidecarSpec(r host.Installed) sidecar.Spec {
 }
 
 func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace.Workspace, error) {
+	// Alcove's own folder for tasks outside a project is not the plugins' to
+	// refuse: without it there is nowhere to start.
+	if name != Scratch {
+		var err error
+		if name, err = a.hookNewWorkspace(ctx, name, dir); err != nil {
+			return nil, err
+		}
+	}
 	w, err := a.Workspaces.Create(name, dir)
 	if err != nil {
 		return nil, err
 	}
 	a.Sidecars.WorkspaceEvent(ctx, "created", sidecarView(w))
+	a.NotifyPluginHook("workspace.create.after", w.OwnerName(), HookPayload{}.set("workspaceId", w.ID).
+		set("kind", "folder").set("path", w.Dir).set("name", w.Name).set("branch", ""))
 	return w, nil
 }
 
@@ -892,23 +913,8 @@ func sidecarView(w *workspace.Workspace) sidecar.Workspace {
 // protected settings namespace. Absent means enabled; a policy that cannot
 // be read or parsed disables local execution rather than ignoring it.
 func (a *App) localEnabled() bool {
-	raw, err := a.Sidecars.Settings.Read(sidecar.PolicyNS)
-	if err != nil {
-		return false
-	}
-	var pol struct {
-		Executors struct {
-			Local struct {
-				Enabled *bool `json:"enabled"`
-			} `json:"local"`
-		} `json:"executors"`
-	}
-	if string(raw) != "null" && len(raw) > 0 {
-		if err := json.Unmarshal(raw, &pol); err != nil {
-			return false
-		}
-	}
-	return pol.Executors.Local.Enabled == nil || *pol.Executors.Local.Enabled
+	enabled, err := a.localPolicy()
+	return err == nil && enabled
 }
 
 // RemoveWorkspace stops its runtime, deletes its profile and forgets it.
@@ -949,6 +955,7 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 	// they do not stay once the workspace is gone (ADR 0013 §5).
 	a.exportRemove(id)
 	a.Sidecars.WorkspaceEvent(ctx, "removed", sidecarView(w))
+	a.wakeBackgroundTasks()
 	return nil
 }
 
@@ -1067,6 +1074,7 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
+	workspace       string
 	orgWorkspace    string
 	orgSelection    *OrganizationModel
 	orgEnv          []string
@@ -1265,6 +1273,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	if pick != nil {
 		rc.routeGeneration += "git:" + pick.Credential + ":" + pick.Model
 	}
+	if !botExecutor(ctx) {
+		rc.workspace = w.ID
+	}
 	return a.launchWith(ctx, rc, w.Profile, w.Dir, env, route, owner, false, wtName, dir, native)
 }
 
@@ -1390,7 +1401,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
 		}
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+			Workspace: rc.workspace,
+			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
 			BotMemory:  memory,
 			Owner:      owner,
@@ -1468,7 +1480,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			}
 		}
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+			Workspace: rc.workspace,
+			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			BotMemory:     memory,
 			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
@@ -1544,7 +1557,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
-		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+		Workspace: rc.workspace,
+		Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
 		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:

@@ -299,6 +299,7 @@ func (a *App) SaveAutomation(in AutomationInput) (Automation, error) {
 	if in.Bot == "" {
 		return Automation{}, errors.New("先选交给哪个 bot")
 	}
+	defer a.useBot(in.Bot)()
 	if !foundBot(a.AutomationContacts(), in.Bot) {
 		return Automation{}, fmt.Errorf("bot %q 不在本机", in.Bot)
 	}
@@ -427,6 +428,7 @@ func scheduleError(err error, spec string) error {
 func (a *App) SetAutomationPaused(bot, id string, paused bool) error {
 	a.bots.auto.edit.Lock()
 	defer a.bots.auto.edit.Unlock()
+	defer a.useBot(bot)()
 	return a.pauseAutomation(bot, id, paused)
 }
 func (a *App) pauseAutomation(bot, id string, paused bool) error {
@@ -479,6 +481,7 @@ func (a *App) pauseAutomation(bot, id string, paused bool) error {
 func (a *App) RemoveAutomation(bot, id string) error {
 	a.bots.auto.edit.Lock()
 	defer a.bots.auto.edit.Unlock()
+	defer a.useBot(bot)()
 
 	trs, err := a.botTriggers(bot)
 	if err != nil {
@@ -517,6 +520,7 @@ func (a *App) TryAutomation(ctx context.Context, in AutomationInput) (board.Card
 	if in.Bot == "" {
 		return board.Card{}, errors.New("先选交给哪个 bot")
 	}
+	defer a.useBot(in.Bot)()
 	if !foundBot(a.AutomationContacts(), in.Bot) {
 		return board.Card{}, fmt.Errorf("bot %q 不在本机", in.Bot)
 	}

@@ -443,15 +443,24 @@ func (b *remoteBroker) pending() ([]mesh.PendingApproval, []mesh.PendingQuestion
 // BuildSnapshot returns the full mirrored state of this local Alcove instance.
 // Secrets (API keys, device private keys) are never included.
 func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
-	wss, _ := a.Workspaces.All()
+	wss, wsErr := a.Workspaces.All()
 	scratchID := ""
 	if sw, err := a.ScratchWorkspace(); err == nil && sw != nil {
 		scratchID = sw.ID
 	}
 	taskMap := map[string][]tasks.Task{}
-	for _, w := range wss {
-		if list, err := a.Tasks.List(w.ID); err == nil {
-			taskMap[w.ID] = list
+	unreadableTasks := make([]string, 0)
+	if wsErr == nil {
+		for _, w := range wss {
+			if a.Tasks == nil {
+				unreadableTasks = append(unreadableTasks, w.ID)
+				continue
+			}
+			if list, err := a.Tasks.List(w.ID); err == nil {
+				taskMap[w.ID] = list
+			} else {
+				unreadableTasks = append(unreadableTasks, w.ID)
+			}
 		}
 	}
 	creds, _ := a.Creds.List()
@@ -508,26 +517,28 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 			Fingerprint:   fp,
 			Placement:     a.placementFacts(),
 		},
-		Role:              role,
-		ScratchID:         scratchID,
-		Workspaces:        wss,
-		Tasks:             taskMap,
-		PendingApprovals:  apps,
-		PendingQuestions:  qs,
-		RunningRuntimes:   a.RunningRuntimes(),
-		AvailableRuntimes: a.AvailableRuntimes(),
-		Credentials:       creds,
-		Settings:          settingsJSON,
-		Plugins:           plugins,
-		Soul:              soul,
-		Models:            models,
-		Bots:              a.localSummaries(),
-		Cards:             a.localCards(),
-		PanelTasks:        a.remotePanelTasks(),
-		TerminalSessions:  termSessions,
-		PushAvailable:     role != mesh.RoleReadOnly && a.pushProvider().URL != "",
-		TaskAlerts:        a.RecentAlerts(),
-		CapturedAt:        time.Now().UTC(),
+		Role:                 role,
+		ScratchID:            scratchID,
+		Workspaces:           wss,
+		Tasks:                taskMap,
+		WorkspacesUnreadable: wsErr != nil,
+		UnreadableTasks:      unreadableTasks,
+		PendingApprovals:     apps,
+		PendingQuestions:     qs,
+		RunningRuntimes:      a.RunningRuntimes(),
+		AvailableRuntimes:    a.AvailableRuntimes(),
+		Credentials:          creds,
+		Settings:             settingsJSON,
+		Plugins:              plugins,
+		Soul:                 soul,
+		Models:               models,
+		Bots:                 a.localSummaries(),
+		Cards:                a.localCards(),
+		PanelTasks:           a.remotePanelTasks(),
+		TerminalSessions:     termSessions,
+		PushAvailable:        role != mesh.RoleReadOnly && a.pushProvider().URL != "",
+		TaskAlerts:           a.RecentAlerts(),
+		CapturedAt:           time.Now().UTC(),
 	}, nil
 }
 
@@ -688,7 +699,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				if a.Terminals == nil {
 					return nil, errors.New("桌面端终端会话服务不可用")
 				}
-				if err := a.Terminals.RemoteTerminalSend(ctx, ws.ID, sid, req.Text); err != nil {
+				if err := a.sendTerminal(ctx, ws, saved, req); err != nil {
 					return nil, err
 				}
 				return mesh.TaskSendResponse{

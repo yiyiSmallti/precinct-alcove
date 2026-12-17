@@ -101,7 +101,7 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 			s.saveTask(v, t)
 		}
 	}
-	if meta.HeldBy != "" && saved && s.App != nil {
+	if meta.HeldBy != "" && saved && s.App != nil && !s.daemonHolds(v.ws.ID, meta.HeldBy) {
 		// Read back after a restart: no terminal runs to hold it.
 		s.dropStaleHold(v, t)
 	}
@@ -1578,6 +1578,7 @@ func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 	s.keepTaskEdits(v, t)
 	// An undone removal does not arm it again: the idle period is over.
 	t.cancelIdleCompact()
+	t.term.closeHistory()
 	delete(v.tasks, t.meta.ID)
 	s.releaseUnusedWeb(v)
 	s.markLayerSpaceStale(v.ws.ID)

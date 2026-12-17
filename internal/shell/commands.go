@@ -40,6 +40,7 @@ func (s *Shell) shortcuts(c *ui.Context) {
 	case s.deskShortcut(c):
 	case c.Shortcut(ui.Cmd, ui.KeyK):
 		s.openPalette()
+	case s.fileShortcuts(c):
 	case c.Shortcut(ui.Cmd, ui.KeyN):
 		s.newTaskHere()
 	case c.Shortcut(ui.Cmd, ui.Key1):
@@ -60,11 +61,15 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.answerTarget()
 	case s.pendingUndo != nil && c.Shortcut(ui.Cmd, ui.KeyZ):
 		s.undoNow()
+	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG):
+		s.toggleGitHistory()
 	case s.treeShortcut(c),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyD, tabChanges),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, tabBrowser),
 		s.sideShortcut(c, ui.Cmd, ui.KeyJ, tabTerminal),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, tabBackground):
+	default:
+		s.extensionShortcut(c)
 	}
 }
 
@@ -137,8 +142,8 @@ func (s *Shell) stepTask(d int) {
 // (else question) of the task or new-task page shown, or of 等你处理, in
 // the order the page lists them. nil when there is none.
 func (s *Shell) firstSlip() any {
-	if s.diff != nil || s.gitReview != nil && !s.isRemote() {
-		return nil // the diff overlay or the conflict page covers the page and its slips
+	if s.diff != nil || s.gitReview != nil && !s.isRemote() || s.gitHistory != nil {
+		return nil // the diff overlay, the conflict page or the git history covers the page and its slips
 	}
 	switch {
 	case strings.HasPrefix(s.page, pageWS):
@@ -321,6 +326,9 @@ func (s *Shell) commands() []command {
 				}})
 			}
 		}
+		if !s.isRemote() && taskDir(v, v.tasks[v.current]) != "" {
+			add(command{key: "git-history", alias: tx("git history graph log 提交历史"), icon: icBranch, title: tx("Git 历史"), sub: tx("提交历史图、diff、检出与分支操作"), hint: keyHint("G", true), run: s.openGitHistoryForCurrent})
+		}
 		label := tx("收起右栏")
 		if !s.sideShown(v) {
 			label = tx("显示右栏")
@@ -336,6 +344,9 @@ func (s *Shell) commands() []command {
 				s.sideChanged(v, was)
 			}
 		}})
+	}
+	for _, cmd := range s.fileCommands() {
+		add(cmd)
 	}
 	if v := s.updateReady(); v != "" {
 		add(command{key: "relaunch-update", icon: icReload, title: tx("重启更新到 ") + v, sub: tx("新版本已下载好"), run: s.Updater.Relaunch})
@@ -372,6 +383,7 @@ func (s *Shell) commands() []command {
 			}
 		}
 	}
+	out = s.addExtensionCommands(out)
 	out = append(waitingTasks, out...)
 	return append(out, rest...)
 }

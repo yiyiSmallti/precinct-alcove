@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	tabs "github.com/yiyiSmallti/precinct-alcove/internal/core/tablayout"
+	"github.com/yiyiSmallti/precinct-alcove/internal/filepreview"
 )
 
 // File pages cannot reuse the side column's single web view: several
@@ -53,7 +54,7 @@ func deskFilePath(dir, rel string) (string, error) {
 	return path, nil
 }
 
-func (s *Shell) deskPreview(dir, rel string, dark bool, win *mygo.Window) (*mygo.WebView, error) {
+func (s *Shell) deskPreview(dir, rel string, dark bool, line int, win *mygo.Window) (*mygo.WebView, error) {
 	path, err := deskFilePath(dir, rel)
 	if err != nil {
 		return nil, err
@@ -77,7 +78,7 @@ func (s *Shell) deskPreview(dir, rel string, dark bool, win *mygo.Window) (*mygo
 	page := view.Page()
 	page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
-	if err = page.LoadURL(srv.URL(path, dark)); err != nil {
+	if err = page.LoadURL(srv.URL(path, dark) + filepreview.LineFragment(line)); err != nil {
 		view.Destroy()
 		return nil, err
 	}
@@ -96,6 +97,8 @@ func (s *Shell) deskPageBody(c *ui.Context, pal *palette, v *wsView, t tabs.Tab)
 		d.pages[key] = p
 		back := d.returnURLs[key]
 		delete(d.returnURLs, key)
+		line := d.lines[key]
+		delete(d.lines, key)
 		dir, ws, dark := deskDir(v, t.TaskID), v.ws.ID, c.Theme().Dark
 		var win *mygo.Window
 		if w := d.windows[key]; w != nil {
@@ -114,7 +117,7 @@ func (s *Shell) deskPageBody(c *ui.Context, pal *palette, v *wsView, t tabs.Tab)
 						err = b.view.Page().LoadURL(back)
 					}
 				} else {
-					view, err = s.deskPreview(dir, t.Resource, dark, win)
+					view, err = s.deskPreview(dir, t.Resource, dark, line, win)
 				}
 				s.post(func() {
 					if d.pages[key] != p {

@@ -307,6 +307,7 @@ func (a *App) ConfirmBotImport(ctx context.Context, draft, stamp string, ticks m
 		return bots.Bot{}, err
 	}
 	if w == a.imports {
+		defer a.useBot(id)()
 		if _, err := a.Bots.Get(id); err == nil {
 			return bots.Bot{}, fmt.Errorf("联系人里已经有 %q", id)
 		}

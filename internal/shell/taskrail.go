@@ -156,6 +156,7 @@ func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
 		// the same whichever service holds the request.
 		railLink(c, pal, tx("在浏览器里打开"), true, func() { go openURL(pr.URL) })
 	}
+	prComments(c, pal, pr)
 }
 
 // prPill is how a pull request stands in one word. What only a person can
