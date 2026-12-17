@@ -99,7 +99,7 @@ type nbPicture struct {
 func newNotebookEdit(nb *editorx.Notebook, err error, buf *editor.Buffer) *notebookEditState {
 	ns := &notebookEditState{nb: nb, bufAt: buf.Version(), cells: map[int]*nbCellView{}}
 	if err != nil {
-		ns.err, ns.sourceMode = err.Error(), true
+		ns.err, ns.sourceMode = tx(err.Error()), true
 	}
 	return ns
 }
@@ -144,7 +144,7 @@ func (ns *notebookEditState) showSource(e *fileEdit, on bool) {
 	if e.buf.Version() != ns.bufAt || ns.nb == nil {
 		nb, err := editorx.ParseNotebook(e.buf.String())
 		if err != nil {
-			ns.err = err.Error()
+			ns.err = tx(err.Error())
 			return
 		}
 		// Cells are new ones, with keys of their own: what ran in the old
@@ -194,7 +194,7 @@ func (ns *notebookEditState) stopRuns() {
 	case ns.running == 0 && !ns.starting:
 	case ns.stopping || ns.starting:
 		ns.endKernel()
-		ns.runErr = "Python 已强制停止，变量都清空了"
+		ns.runErr = tx("Python 已强制停止，变量都清空了")
 	default:
 		ns.stopping = true
 		k := ns.kernel
@@ -303,7 +303,7 @@ func (s *Shell) startKernel(fp *filePreviewState, e *fileEdit) {
 		}
 		ns.starting = false
 		if err != nil {
-			ns.queue, ns.runErr = nil, "没能启动 Python："+err.Error()
+			ns.queue, ns.runErr = nil, tx("没能启动 Python：")+err.Error()
 			return
 		}
 		ns.kernel = k
@@ -373,10 +373,10 @@ func (s *Shell) kernelEvent(fp *filePreviewState, e *fileEdit, ev editorx.Kernel
 	case "dead":
 		why := editorx.Clip(strings.TrimSpace(ev.Text), 300)
 		if why != "" {
-			why = "：" + why
+			why = tx("：") + why
 		}
 		ns.endKernel()
-		ns.queue, ns.runErr = nil, "Python 意外退出，变量都清空了"+why
+		ns.queue, ns.runErr = nil, tx("Python 意外退出，变量都清空了")+why
 	}
 	s.pumpCells(fp, e)
 }
@@ -457,24 +457,24 @@ func (s *Shell) notebookToolbar(c *ui.Context, pal *palette, fp *filePreviewStat
 		if ns.sourceMode {
 			mode = 1
 		}
-		if segmentPick(c, pal, "nb-mode", "笔记本模式", &mode, "笔记本", "源码") {
+		if segmentPick(c, pal, "nb-mode", tx("笔记本模式"), &mode, tx("笔记本"), tx("源码")) {
 			ns.showSource(e, mode == 1)
 		}
 		if ns.sourceMode {
 			if ns.err != "" {
-				ui.Text(c, "不能按单元显示："+ns.err).FontSize(12).TextColor(pal.waiting).SingleLine().Ellipsis("…").Tooltip(ns.err)
+				ui.Text(c, tx("不能按单元显示：")+ns.err).FontSize(12).TextColor(pal.waiting).SingleLine().Ellipsis("…").Tooltip(ns.err)
 			}
 			return
 		}
 		if ns.running != 0 || ns.starting {
-			label, tip := "停止", "停下正在运行的单元，变量还在"
+			label, tip := tx("停止"), tx("停下正在运行的单元，变量还在")
 			if ns.stopping || ns.starting {
-				label, tip = "强制停止", "结束 Python，变量会清空"
+				label, tip = tx("强制停止"), tx("结束 Python，变量会清空")
 			}
 			if smallButton(c, btnDanger, label).Tooltip(tip).Clicked() {
 				ns.stopRuns()
 			}
-		} else if smallButton(c, btnPrimary, "全部运行").Tooltip("按顺序运行所有代码单元").Clicked() {
+		} else if smallButton(c, btnPrimary, tx("全部运行")).Tooltip(tx("按顺序运行所有代码单元")).Clicked() {
 			var keys []int
 			for _, cell := range ns.nb.Cells {
 				if cell.Type == "code" {
@@ -483,12 +483,12 @@ func (s *Shell) notebookToolbar(c *ui.Context, pal *palette, fp *filePreviewStat
 			}
 			s.runCells(fp, e, keys...)
 		}
-		if smallUsableButton(c, btnGhost, "重启 Python", ns.kernel != nil).Tooltip("结束 Python，清空所有变量").Clicked() {
+		if smallUsableButton(c, btnGhost, tx("重启 Python"), ns.kernel != nil).Tooltip(tx("结束 Python，清空所有变量")).Clicked() {
 			ns.queue = nil
 			ns.endKernel()
-			e.setStatus("Python 已重启，下次运行时从头开始")
+			e.setStatus(tx("Python 已重启，下次运行时从头开始"))
 		}
-		if smallButton(c, btnGhost, "清除输出").Tooltip("清除所有单元的输出").Clicked() {
+		if smallButton(c, btnGhost, tx("清除输出")).Tooltip(tx("清除所有单元的输出")).Clicked() {
 			for _, cell := range ns.nb.Cells {
 				if cell.Type == "code" && cell.Key != ns.running && (len(cell.Outputs) > 0 || cell.Count > 0) {
 					cell.ClearOutputs()
@@ -496,13 +496,13 @@ func (s *Shell) notebookToolbar(c *ui.Context, pal *palette, fp *filePreviewStat
 				}
 			}
 		}
-		if smallButton(c, btnGhost, "+ 代码").Clicked() {
+		if smallButton(c, btnGhost, tx("+ 代码")).Clicked() {
 			ns.insert(s, fp, e, len(ns.nb.Cells), "code")
 		}
 		if smallButton(c, btnGhost, "+ Markdown").Clicked() {
 			ns.insert(s, fp, e, len(ns.nb.Cells), "markdown")
 		}
-		if n := len(ns.deleted); n > 0 && smallButton(c, btnGhost, "撤销删除").Tooltip("放回刚删除的单元").Clicked() {
+		if n := len(ns.deleted); n > 0 && smallButton(c, btnGhost, tx("撤销删除")).Tooltip(tx("放回刚删除的单元")).Clicked() {
 			d := ns.deleted[n-1]
 			ns.deleted = ns.deleted[:n-1]
 			ns.nb.Restore(d.at, d.cell)
@@ -524,29 +524,29 @@ func (s *Shell) notebookBody(c *ui.Context, pal *palette, fp *filePreviewState, 
 		dir := filepath.Dir(fp.path)
 		switch {
 		case ns.finding:
-			bar("正在找本机的 Python", "", func() { ui.Spinner(c).Size(12, 12) })
+			bar(tx("正在找本机的 Python"), "", func() { ui.Spinner(c).Size(12, 12) })
 		case ns.noPython:
-			bar("没有找到 Python", "装好 Python 3，或在项目里建好 .venv 再运行", func() {
-				if smallButton(c, btnGhost, "知道了").Clicked() {
+			bar(tx("没有找到 Python"), tx("装好 Python 3，或在项目里建好 .venv 再运行"), func() {
+				if smallButton(c, btnGhost, tx("知道了")).Clicked() {
 					ns.ask, ns.noPython = nil, false
 				}
 			})
 		default:
-			bar("运行这个笔记本里的代码？", "会用 "+ns.python.String()+" 在 "+dir+" 里运行。代码能读写你的文件、访问网络，只运行你信任的笔记本。", func() {
-				if smallButton(c, btnPrimary, "信任并运行").Clicked() {
+			bar(tx("运行这个笔记本里的代码？"), fmt.Sprintf(tx("会用 %s 在 %s 里运行。代码能读写你的文件、访问网络，只运行你信任的笔记本。"), ns.python.String(), dir), func() {
+				if smallButton(c, btnPrimary, tx("信任并运行")).Clicked() {
 					keys := ns.ask
 					ns.ask, ns.trusted = nil, true
 					s.runCells(fp, e, keys...)
 				}
-				if smallButton(c, btnGhost, "取消").Clicked() {
+				if smallButton(c, btnGhost, tx("取消")).Clicked() {
 					ns.ask = nil
 				}
 			})
 		}
 	}
 	if ns.runErr != "" {
-		bar("运行停止", ns.runErr, func() {
-			if smallButton(c, btnGhost, "知道了").Clicked() {
+		bar(tx("运行停止"), ns.runErr, func() {
+			if smallButton(c, btnGhost, tx("知道了")).Clicked() {
 				ns.runErr = ""
 			}
 		})
@@ -567,7 +567,7 @@ func (s *Shell) notebookBody(c *ui.Context, pal *palette, fp *filePreviewState, 
 	}).Grow(1).MinHeight(0).Padding(12, 16).Gap(12)
 	ui.Row(c).Height(28).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).
 		Background(pal.card).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d 个单元", len(ns.nb.Cells))).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Text(c, txn("%d 个单元", len(ns.nb.Cells))).FontSize(11.5).TextColor(t.TextMuted)
 		ui.Spacer(c)
 		s.editNote(c, pal, e)
 	})
@@ -582,7 +582,7 @@ func (s *Shell) notebookCell(c *ui.Context, pal *palette, fp *filePreviewState, 
 	cardBox(c, pal, cardPlain).Clip().Children(func() {
 		ui.Row(c).Padding(4, 12).Gap(4).AlignItems(ui.Center).
 			Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			badge := map[string]string{"markdown": "Markdown", "raw": "原始文本"}[cell.Type]
+			badge := map[string]string{"markdown": "Markdown", "raw": tx("原始文本")}[cell.Type]
 			if e.tight && cell.Type == "markdown" {
 				badge = "MD"
 			}
@@ -597,25 +597,25 @@ func (s *Shell) notebookCell(c *ui.Context, pal *palette, fp *filePreviewState, 
 			case ns.running == cell.Key:
 				ui.Spinner(c).Size(12, 12)
 			case slices.Contains(ns.queue, cell.Key):
-				ui.Text(c, "等待运行").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+				ui.Text(c, tx("等待运行")).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 			}
 			ui.Spacer(c)
 			if code {
 				waiting := ns.running == cell.Key || slices.Contains(ns.queue, cell.Key)
-				if smallUsableButton(c, btnSecondary, "运行", !waiting).Tooltip("运行这个单元（Shift+Enter）").Clicked() {
+				if smallUsableButton(c, btnSecondary, tx("运行"), !waiting).Tooltip(tx("运行这个单元（Shift+Enter）")).Clicked() {
 					s.runCells(fp, e, cell.Key)
 				}
 			} else if cell.Type == "markdown" {
-				label := "编辑单元"
+				label := tx("编辑单元")
 				if cv.editing {
-					label = "看结果"
+					label = tx("看结果")
 				}
 				if smallButton(c, btnGhost, label).Clicked() {
 					cv.editing = !cv.editing
 					cv.focus = cv.editing
 				}
 			}
-			smallButton(c, btnGhost, "更多").PopoverMenuButton(func(m *ui.Menu) { s.cellMenu(m, fp, e, cell) })
+			smallButton(c, btnGhost, tx("更多")).PopoverMenuButton(func(m *ui.Menu) { s.cellMenu(m, fp, e, cell) })
 		})
 		if cell.Type == "markdown" && !cv.editing {
 			body := ui.Column(c).Padding(12)
@@ -624,7 +624,7 @@ func (s *Shell) notebookCell(c *ui.Context, pal *palette, fp *filePreviewState, 
 			}
 			body.Children(func() {
 				if strings.TrimSpace(cell.Source) == "" {
-					ui.Text(c, "空的 Markdown 单元，双击编辑").FontSize(12.5).TextColor(pal.subtle)
+					ui.Text(c, tx("空的 Markdown 单元，双击编辑")).FontSize(12.5).TextColor(pal.subtle)
 					return
 				}
 				markdown.View(c, cell.Source, ns.md)
@@ -646,7 +646,7 @@ func (s *Shell) notebookCell(c *ui.Context, pal *palette, fp *filePreviewState, 
 					s.notebookOutput(c, pal, ns, o)
 				}
 				if cell.Clipped {
-					ui.Text(c, "输出太多，后面的没有保留").FontSize(11.5).TextColor(pal.waiting)
+					ui.Text(c, tx("输出太多，后面的没有保留")).FontSize(11.5).TextColor(pal.waiting)
 				}
 			})
 		}
@@ -659,7 +659,7 @@ func (s *Shell) cellMenu(m *ui.Menu, fp *filePreviewState, e *fileEdit, cell *ed
 	if i < 0 {
 		return
 	}
-	for _, k := range [][2]string{{"code", "转为代码"}, {"markdown", "转为 Markdown"}} {
+	for _, k := range [][2]string{{"code", tx("转为代码")}, {"markdown", tx("转为 Markdown")}} {
 		if cell.Type != k[0] && m.Item(k[1]).Disabled(ns.running == cell.Key).Chosen() {
 			cell.SetType(k[0])
 			ns.view(s, fp, e, cell).editing = true
@@ -667,28 +667,28 @@ func (s *Shell) cellMenu(m *ui.Menu, fp *filePreviewState, e *fileEdit, cell *ed
 		}
 	}
 	m.Separator()
-	if m.Item("在上方插入代码").Chosen() {
+	if m.Item(tx("在上方插入代码")).Chosen() {
 		ns.insert(s, fp, e, i, "code")
 	}
-	if m.Item("在下方插入代码").Chosen() {
+	if m.Item(tx("在下方插入代码")).Chosen() {
 		ns.insert(s, fp, e, i+1, "code")
 	}
-	if m.Item("在下方插入 Markdown").Chosen() {
+	if m.Item(tx("在下方插入 Markdown")).Chosen() {
 		ns.insert(s, fp, e, i+1, "markdown")
 	}
 	m.Separator()
-	if m.Item("上移").Disabled(i == 0).Chosen() && ns.nb.Move(i, -1) {
+	if m.Item(tx("上移")).Disabled(i == 0).Chosen() && ns.nb.Move(i, -1) {
 		ns.rev++
 	}
-	if m.Item("下移").Disabled(i == len(ns.nb.Cells)-1).Chosen() && ns.nb.Move(i, 1) {
+	if m.Item(tx("下移")).Disabled(i == len(ns.nb.Cells)-1).Chosen() && ns.nb.Move(i, 1) {
 		ns.rev++
 	}
 	m.Separator()
-	if cell.Type == "code" && m.Item("清除输出").Disabled(ns.running == cell.Key).Chosen() {
+	if cell.Type == "code" && m.Item(tx("清除输出")).Disabled(ns.running == cell.Key).Chosen() {
 		cell.ClearOutputs()
 		ns.rev++
 	}
-	if m.Item("删除单元").Disabled(ns.running == cell.Key).Chosen() {
+	if m.Item(tx("删除单元")).Disabled(ns.running == cell.Key).Chosen() {
 		ns.pull()
 		ns.deleted = append(ns.deleted, nbDeleted{i, ns.nb.Delete(i)})
 		ns.rev++
@@ -725,7 +725,7 @@ func (s *Shell) outputView(o editorx.NotebookOutput) nbOutputView {
 		var err error
 		s.aside(func() { src, err = decodePicture(data) }, func() {
 			if pic.src = src; err != nil {
-				pic.err = "这张图显示不了：" + err.Error()
+				pic.err = tx("这张图显示不了：") + err.Error()
 			}
 		})
 		return v
@@ -737,10 +737,10 @@ func (s *Shell) outputView(o editorx.NotebookOutput) nbOutputView {
 	v.text = strings.TrimRight(o.Plain(), "\n")
 	if cut := len(v.text) - maxShownOutput; cut > 0 {
 		v.text = strings.ToValidUTF8(v.text[cut:], "")
-		v.note = "输出较长，只显示最后一部分；保存的文件里有全部"
+		v.note = tx("输出较长，只显示最后一部分；保存的文件里有全部")
 	}
 	if o.HTML() != "" {
-		v.note = "这是网页内容，这里只显示文字；保存后点「完成」，在预览里看完整样子"
+		v.note = tx("这是网页内容，这里只显示文字；保存后点「完成」，在预览里看完整样子")
 	}
 	return v
 }

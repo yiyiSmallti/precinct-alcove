@@ -56,7 +56,7 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 	}
 	for _, m := range controls.Modes {
 		if d.Mode == m.Value {
-			summary += " · " + m.Label
+			summary += " · " + tx(m.Label)
 		}
 	}
 	if d.Effort != "" {
@@ -104,9 +104,9 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 			}
 			pick := tx("跟随 CLI")
 			for _, item := range choices {
-				names = append(names, item.Label)
+				names = append(names, tx(item.Label))
 				if item.Value == *value {
-					pick = item.Label
+					pick = tx(item.Label)
 				}
 			}
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
@@ -115,7 +115,7 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 				if ui.Select(c, &pick, names).Label(tx("选择") + label).Width(182).Changed() {
 					*value = ""
 					for _, item := range choices {
-						if item.Label == pick {
+						if tx(item.Label) == pick {
 							*value = item.Value
 						}
 					}

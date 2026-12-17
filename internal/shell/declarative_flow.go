@@ -230,7 +230,7 @@ func (s *Shell) flowPageView(c *ui.Context, pal *palette, plugin string, ct side
 					if f.busy {
 						ui.Spinner(c)
 					}
-					if usableButton(c, btnPrimary, "保存", !f.busy).Clicked() {
+					if usableButton(c, btnPrimary, tx("保存"), !f.busy).Clicked() {
 						s.submit(plugin, ct.ID, f, "submit")
 					}
 				})
@@ -300,7 +300,7 @@ func (s *Shell) schemaButton(c *ui.Context, plugin, id string, f *settingsForm, 
 	case "danger":
 		level = btnDanger
 		if f.confirm == fd.ID {
-			label = "确认" + label
+			label = fmt.Sprintf(tx("确认%s"), label)
 		}
 	}
 	if !pushButton(c, level, sz, label, !f.busy, tintNone).Key(fd.ID).Clicked() || f.busy {
@@ -621,12 +621,12 @@ func deliverable(c *ui.Context, pal *palette, caption string, board bool) {
 	marks := map[string]*ui.SVG{"文件": icFileText, "答复": icChat, "代码": icFileCode}
 	ic, known := marks[caption]
 	if !board || !known {
-		ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		ui.Text(c, tx(caption)).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		return
 	}
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Tooltip("这条 Issue 交付的是" + caption).Children(func() {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Tooltip(fmt.Sprintf(tx("这条 Issue 交付的是%s"), tx(caption))).Children(func() {
 		ui.Icon(c, ic).Size(12, 12).TextColor(pal.subtle)
-		ui.Text(c, "交付"+caption).FontSize(11).TextColor(pal.subtle).SingleLine()
+		ui.Text(c, fmt.Sprintf(tx("交付%s"), tx(caption))).FontSize(11).TextColor(pal.subtle).SingleLine()
 	})
 }
 
@@ -718,7 +718,7 @@ func (s *Shell) fileButtons(c *ui.Context, pal *palette, plugin, id string, f *s
 		ui.Box(c).Size(30, 30).Shrink(0)
 		return
 	}
-	iconButton(c, pal, icMore, "这个文件的其它操作", false).PopoverMenuButton(func(mn *ui.Menu) {
+	iconButton(c, pal, icMore, tx("这个文件的其它操作"), false).PopoverMenuButton(func(mn *ui.Menu) {
 		for _, fd := range buttons[1:] {
 			if mn.Item(fd.Label).Chosen() {
 				s.submit(plugin, id, f, fd.ID)

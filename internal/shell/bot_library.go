@@ -13,25 +13,25 @@ import (
 func (s *Shell) botLibrary(c *ui.Context, pal *palette, d *botDialog) {
 	switch d.section {
 	case "模板库":
-		textField(c, pal, &d.filter, btnM, true).Placeholder("搜索模板或用途").Label("搜索模板")
+		textField(c, pal, &d.filter, btnM, true).Placeholder(tx("搜索模板或用途")).Label(tx("搜索模板"))
 		last := ""
 		for _, t := range bots.Templates {
-			if !strings.Contains(strings.ToLower(t.Category+t.Name+t.Purpose), strings.ToLower(strings.TrimSpace(d.filter))) {
+			if !strings.Contains(strings.ToLower(t.Category+t.Name+t.Purpose+tx(t.Name)+tx(t.Purpose)), strings.ToLower(strings.TrimSpace(d.filter))) {
 				continue
 			}
 			if t.Category != last {
-				railGroup(c, pal, t.Category)
+				railGroup(c, pal, tx(t.Category))
 				last = t.Category
 			}
 			ui.Row(c).Key(t.Name).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, t.Name).FontSize(13).FontWeight(600)
-					botHint(c, t.Purpose)
+					ui.Text(c, tx(t.Name)).FontSize(13).FontWeight(600)
+					botHint(c, tx(t.Purpose))
 					if e, ok := t.EventRule(); ok {
 						botHint(c, fmt.Sprintf(tx("可按事件运行：%s"), tx(e.When)))
 					}
 				})
-				if smallButton(c, btnSecondary, "使用模板").Label("使用" + t.Name).Clicked() {
+				if smallButton(c, btnSecondary, tx("使用模板")).Label(fmt.Sprintf(tx("使用%s"), tx(t.Name))).Clicked() {
 					d.draft = bots.DirectoryBot{Name: t.Name, Soul: t.Soul()}
 					d.template, d.event = t, botEventDraft{}
 					d.section = "确认创建"
@@ -40,19 +40,19 @@ func (s *Shell) botLibrary(c *ui.Context, pal *palette, d *botDialog) {
 			})
 		}
 		if last == "" {
-			botHint(c, "没有匹配的模板")
+			botHint(c, tx("没有匹配的模板"))
 		}
 	case "导入目录":
-		botHint(c, "选择 OpenClaw 工作区或 Hermes 档案目录。只读取 Markdown 人设、记忆与技能说明，跳过配置、脚本和数据库。")
+		botHint(c, tx("选择 OpenClaw 工作区或 Hermes 档案目录。只读取 Markdown 人设、记忆与技能说明，跳过配置、脚本和数据库。"))
 		for _, home := range d.homes {
-			if button(c, btnGhost, "本机找到 "+home).Key("home-" + home).Clicked() {
+			if button(c, btnGhost, fmt.Sprintf(tx("本机找到 %s"), home)).Key("home-" + home).Clicked() {
 				d.path = home
 				s.previewImport(d)
 			}
 		}
-		textField(c, pal, &d.path, btnM, true).Label("导入目录路径").Placeholder("粘贴完整目录路径")
+		textField(c, pal, &d.path, btnM, true).Label(tx("导入目录路径")).Placeholder(tx("粘贴完整目录路径"))
 		ui.Row(c).Gap(8).Children(func() {
-			if s.PickFolder != nil && button(c, btnSecondary, "选择目录").Clicked() {
+			if s.PickFolder != nil && button(c, btnSecondary, tx("选择目录")).Clicked() {
 				pick := s.PickFolder
 				s.botOperation(d, func() (func(), error) {
 					path, err := pick()
@@ -63,12 +63,12 @@ func (s *Shell) botLibrary(c *ui.Context, pal *palette, d *botDialog) {
 					}, err
 				})
 			}
-			if usableButton(c, btnPrimary, "预览导入", d.path != "").Clicked() {
+			if usableButton(c, btnPrimary, tx("预览导入"), d.path != "").Clicked() {
 				s.previewImport(d)
 			}
 		})
 		if d.folderRoot == strings.TrimSpace(d.path) && len(d.folders) > 1 {
-			botHint(c, "请选择要预览的工作区或档案")
+			botHint(c, tx("请选择要预览的工作区或档案"))
 			for _, path := range d.folders {
 				if button(c, btnGhost, path).Key(path).Clicked() {
 					s.botOperation(d, func() (func(), error) {
@@ -85,25 +85,25 @@ func (s *Shell) botLibrary(c *ui.Context, pal *palette, d *botDialog) {
 		}
 	case "确认创建":
 		src := &d.draft
-		botHint(c, "新 Bot 名称")
-		textField(c, pal, &src.Name, btnM, true).Label("新 Bot 名称")
-		botHint(c, "人设")
-		areaField(c, pal, &src.Soul, btnM, true).Lines(5, 12).Label("新人设")
+		botHint(c, tx("新 Bot 名称"))
+		textField(c, pal, &src.Name, btnM, true).Label(tx("新 Bot 名称"))
+		botHint(c, tx("人设"))
+		areaField(c, pal, &src.Soul, btnM, true).Lines(5, 12).Label(tx("新人设"))
 		if !src.Imported && d.template.Cron != "" {
-			if botToggle(c, pal, "routine", "按计划运行 · "+d.template.When, len(src.Schedule) > 0) {
+			if botToggle(c, pal, "routine", fmt.Sprintf(tx("按计划运行 · %s"), tx(d.template.When)), len(src.Schedule) > 0) {
 				if len(src.Schedule) > 0 {
 					src.Schedule = nil
 				} else {
 					src.Schedule = d.template.Routine()
 				}
 			}
-			botHint(c, "到点自动派发「"+d.template.Task+"」，默认不开启，之后可在触发里修改。")
+			botHint(c, fmt.Sprintf(tx("到点自动派发「%s」，默认不开启，之后可在触发里修改。"), tx(d.template.Task)))
 		}
 		s.templateEvent(c, pal, d)
 		if src.Imported {
-			botHint(c, "请核对来源，移除凭据及不可信指令。确认后会创建独立副本，原目录不变。")
+			botHint(c, tx("请核对来源，移除凭据及不可信指令。确认后会创建独立副本，原目录不变。"))
 			for i := range src.Notes {
-				label := fmt.Sprintf("记忆 %d", i+1)
+				label := fmt.Sprintf(tx("记忆 %d"), i+1)
 				botHint(c, label)
 				areaField(c, pal, &src.Notes[i], btnM, true).Lines(2, 6).Label(label)
 			}
@@ -113,18 +113,18 @@ func (s *Shell) botLibrary(c *ui.Context, pal *palette, d *botDialog) {
 			}
 			slices.Sort(keys)
 			for _, key := range keys {
-				botHint(c, "技能 · "+key)
+				botHint(c, fmt.Sprintf(tx("技能 · %s"), key))
 				ui.Text(c, src.Skills[key]).FontSize(12).Selectable()
 			}
 		}
 		ui.Row(c).Gap(8).Children(func() {
-			if button(c, btnSecondary, "返回").Clicked() {
+			if button(c, btnSecondary, tx("返回")).Clicked() {
 				d.section = "模板库"
 				if src.Imported {
 					d.section = "导入目录"
 				}
 			}
-			if button(c, btnPrimary, "确认创建").Clicked() {
+			if button(c, btnPrimary, tx("确认创建")).Clicked() {
 				s.createFromDraft(d)
 			}
 		})
@@ -162,13 +162,13 @@ func (s *Shell) readRooms(d *botDialog) {
 func (s *Shell) roomBody(c *ui.Context, pal *palette, d *botDialog) {
 	switch d.section {
 	case "群聊":
-		if button(c, btnSecondary, "新建群聊").Clicked() {
+		if button(c, btnSecondary, tx("新建群聊")).Clicked() {
 			d.room = bots.Room{}
 			d.members = nil
 			d.section = "新群聊"
 		}
 		for _, r := range d.rooms {
-			if button(c, btnGhost, fmt.Sprintf("%s · %d 人", r.Name, len(r.Members))).Key(r.ID).Clicked() {
+			if button(c, btnGhost, fmt.Sprintf(tx("%s · %d 人"), r.Name, len(r.Members))).Key(r.ID).Clicked() {
 				d.room = r
 				d.section = "群消息"
 				d.input = ""
@@ -177,8 +177,8 @@ func (s *Shell) roomBody(c *ui.Context, pal *palette, d *botDialog) {
 		}
 	case "新群聊", "群设置":
 		edit := d.section == "群设置"
-		textField(c, pal, &d.room.Name, btnM, true).Label("群名").Placeholder("群名")
-		botHint(c, "选择本机 Bot，默认由首位成员回复。每位成员每轮最多回复一次。")
+		textField(c, pal, &d.room.Name, btnM, true).Label(tx("群名")).Placeholder(tx("群名"))
+		botHint(c, tx("选择本机 Bot，默认由首位成员回复。每位成员每轮最多回复一次。"))
 		ui.Row(c).Wrap().Gap(8).Children(func() {
 			for _, ct := range s.otherContacts() {
 				if s.manageable(ct) && botToggle(c, pal, ct.ID, ct.Name, slices.Contains(d.members, ct.ID)) {
@@ -186,17 +186,17 @@ func (s *Shell) roomBody(c *ui.Context, pal *palette, d *botDialog) {
 				}
 			}
 		})
-		if botToggle(c, pal, "all", "未点名时全员回复", d.room.All) {
+		if botToggle(c, pal, "all", tx("未点名时全员回复"), d.room.All) {
 			d.room.All = !d.room.All
 		}
 		ui.Row(c).Gap(8).Children(func() {
-			if smallButton(c, btnGhost, "返回群列表").Clicked() {
+			if smallButton(c, btnGhost, tx("返回群列表")).Clicked() {
 				d.section, d.confirm = "群聊", ""
 				s.readRooms(d)
 			}
-			save := "创建群聊"
+			save := tx("创建群聊")
 			if edit {
-				save = "保存群设置"
+				save = tx("保存群设置")
 			}
 			if button(c, btnPrimary, save).Clicked() {
 				id, name, all, ids := d.room.ID, d.room.Name, d.room.All, slices.Clone(d.members)
@@ -219,24 +219,24 @@ func (s *Shell) roomBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		})
 		if edit {
-			botHint(c, "删除群聊会清除其中的消息，不影响 Bot 和它们的单聊。")
+			botHint(c, tx("删除群聊会清除其中的消息，不影响 Bot 和它们的单聊。"))
 		}
 	case "群消息":
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if smallButton(c, btnGhost, "返回群列表").Clicked() {
+			if smallButton(c, btnGhost, tx("返回群列表")).Clicked() {
 				d.section = "群聊"
 				s.readRooms(d)
 			}
 			heading(c, d.room.Name, headingCard)
 			ui.Spacer(c)
-			if smallButton(c, btnGhost, "群设置").Clicked() {
+			if smallButton(c, btnGhost, tx("群设置")).Clicked() {
 				d.section, d.members = "群设置", nil
 				for _, m := range d.room.Members {
 					d.members = append(d.members, m.ID)
 				}
 			}
 		})
-		botHint(c, "独立群聊 · 仅讨论，不执行工具。点击成员点名，回复中的 @名字 会转交。最新消息在上方。")
+		botHint(c, tx("独立群聊 · 仅讨论，不执行工具。点击成员点名，回复中的 @名字 会转交。最新消息在上方。"))
 		ui.Row(c).Wrap().Gap(4).Children(func() {
 			for _, m := range append(slices.Clone(d.room.Members), bots.Member{Name: "所有人"}) {
 				if smallButton(c, btnSecondary, "@"+m.Name).Clicked() {
@@ -244,8 +244,8 @@ func (s *Shell) roomBody(c *ui.Context, pal *palette, d *botDialog) {
 				}
 			}
 		})
-		areaField(c, pal, &d.input, btnM, true).Lines(2, 6).Label("群消息").Placeholder("给群成员发消息")
-		if usableButton(c, btnPrimary, "发送群消息", strings.TrimSpace(d.input) != "").Clicked() {
+		areaField(c, pal, &d.input, btnM, true).Lines(2, 6).Label(tx("群消息")).Placeholder(tx("给群成员发消息"))
+		if usableButton(c, btnPrimary, tx("发送群消息"), strings.TrimSpace(d.input) != "").Clicked() {
 			id, text := d.room.ID, d.input
 			ctx, cancel := context.WithCancel(context.Background())
 			d.stopRoom = cancel

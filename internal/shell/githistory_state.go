@@ -50,7 +50,7 @@ func (s *Shell) gitActionAllowed(gh *gitHistoryOverlayState) bool {
 	}
 	for _, tk := range gh.owner.tasks {
 		if taskDir(gh.owner, tk) == gh.dir && (tk.starting || tk.session.Running()) {
-			gh.statusLevel, gh.statusMsg = "warn", "助手正在这个目录中执行任务，请等任务结束后再操作。"
+			gh.statusLevel, gh.statusMsg = "warn", tx("助手正在这个目录中执行任务，请等任务结束后再操作。")
 			return false
 		}
 	}

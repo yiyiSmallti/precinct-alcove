@@ -39,7 +39,7 @@ func (s *Shell) setPlacement(ref tasks.Ref, p tasks.Placement) {
 						s.showPlacement(ref, old)
 					}
 				})
-				s.notice = "未能更新任务：" + describe(err)
+				s.notice = tx("未能更新任务：") + describe(err)
 			})
 		}
 	})
@@ -107,12 +107,12 @@ func (s *Shell) spaceTaskMenu(m *ui.Menu, v *wsView, t *taskView) {
 			}
 		}
 		menu.Separator()
-		if menu.Item("管理状态与休眠任务").Chosen() {
+		if menu.Item(tx("管理状态与休眠任务")).Chosen() {
 			s.openSpace(spaceStatus, tasks.Ref{})
 		}
 	})
 	if t.meta.Placement.Sleeping {
-		if m.Item("唤醒任务").Chosen() {
+		if m.Item(tx("唤醒任务")).Chosen() {
 			s.openTask(v, t.meta.ID)
 		}
 	} else if m.Item(spaceSleep).Disabled(spaceLaunching(t) || t.stopping || t.merging || t.meta.HeldBy != "" || len(t.queued) > 0).Chosen() {
@@ -132,15 +132,15 @@ func spaceStillRunning(t *taskView) bool {
 func (s *Shell) drawSpaceSleep(c *ui.Context, d *spaceSheet) {
 	t := s.spaceTask(d.task)
 	if t == nil {
-		spaceHint(c, "任务已移除")
+		spaceHint(c, tx("任务已移除"))
 		return
 	}
-	spaceHint(c, "休眠会停止当前回合、自动执行和此任务的终端，释放独占运行时。保留文件与对话，可在侧栏「文件夹 → 任务状态」中唤醒。")
+	spaceHint(c, tx("休眠会停止当前回合、自动执行和此任务的终端，释放独占运行时。保留文件与对话，可在侧栏「文件夹 → 任务状态」中唤醒。"))
 	ui.Text(c, taskTitle(t)).FontSize(13).FontWeight(600)
-	if usableButton(c, btnPrimary, "确认休眠", !d.busy).Clicked() {
+	if usableButton(c, btnPrimary, tx("确认休眠"), !d.busy).Clicked() {
 		v := s.views[d.task.Workspace]
 		if spaceLaunching(t) || t.stopping || t.merging || len(t.queued) > 0 || s.App.TaskQueued(d.task.Workspace, d.task.ID) {
-			d.msg = "任务正在切换或有排队消息，请稍后再试"
+			d.msg = tx("任务正在切换或有排队消息，请稍后再试")
 			return
 		}
 		d.busy = true
@@ -161,7 +161,7 @@ func (s *Shell) finishSpaceSleep(d *spaceSheet, t *taskView, deadline time.Time)
 	if spaceStillRunning(t) {
 		if time.Now().After(deadline) {
 			d.busy = false
-			d.msg = "任务尚未停止，未休眠"
+			d.msg = tx("任务尚未停止，未休眠")
 			return
 		}
 		time.AfterFunc(200*time.Millisecond, func() { s.post(func() { s.finishSpaceSleep(d, t, deadline) }) })
@@ -179,7 +179,7 @@ func (s *Shell) finishSpaceSleep(d *spaceSheet, t *taskView, deadline time.Time)
 				return
 			}
 			if spaceStillRunning(t) || t.merging || len(t.queued) > 0 {
-				d.msg = "任务已重新启动，未休眠"
+				d.msg = tx("任务已重新启动，未休眠")
 				return
 			}
 			p := t.meta.Placement
@@ -220,7 +220,7 @@ func (s *Shell) spaceTaskBadge(c *ui.Context, pal *palette, t *taskView) {
 		if v := s.views[p.Parent.Workspace]; v != nil && v.tasks[p.Parent.ID] != nil {
 			title = taskTitle(v.tasks[p.Parent.ID])
 		}
-		ui.Icon(c, icBranch).Size(12, 12).TextColor(pal.subtle).Tooltip("父任务 · " + title)
+		ui.Icon(c, icBranch).Size(12, 12).TextColor(pal.subtle).Tooltip(fmt.Sprintf(tx("父任务 · %s"), title))
 	}
 	if p.Status == "" {
 		return
@@ -256,11 +256,11 @@ func (s *Shell) spaceCards() []spaceCard {
 type columnDrag string
 
 func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
-	spaceHint(c, "将任务拖到目标状态组，拖动组名可调整顺序。休眠任务可在这里唤醒。")
+	spaceHint(c, tx("将任务拖到目标状态组，拖动组名可调整顺序。休眠任务可在这里唤醒。"))
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.TextInput(c, &d.edit.Label).Placeholder("状态名称").Label("状态名称").Grow(1).MinWidth(0)
+		ui.TextInput(c, &d.edit.Label).Placeholder(tx("状态名称")).Label(tx("状态名称")).Grow(1).MinWidth(0)
 		for i, name := range []string{"灰色", "运行色", "等待色", "完成色", "警示色", "强调色", "紫色", "玫红"} {
-			dot := ui.Box(c).Key(name).Size(20, 20).Radius(radL).Background(spaceColor(c, pal, i)).Focusable().Cursor(ui.CursorPointer).Label(name).Tooltip(name)
+			dot := ui.Box(c).Key(name).Size(20, 20).Radius(radL).Background(spaceColor(c, pal, i)).Focusable().Cursor(ui.CursorPointer).Label(tx(name)).Tooltip(tx(name))
 			if d.edit.Color == i {
 				dot.Border(2, c.Theme().Text)
 			}
@@ -268,9 +268,9 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 				d.edit.Color = i
 			}
 		}
-		label := "添加状态"
+		label := tx("添加状态")
 		if d.edit.ID != "" {
-			label = "保存状态"
+			label = tx("保存状态")
 		}
 		if usableButton(c, btnPrimary, label, !s.space.saving && strings.TrimSpace(d.edit.Label) != "").Clicked() {
 			o := s.space.options
@@ -289,7 +289,7 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 			}
 			s.saveSpaceOptions(d, o, func() { d.edit = app.SpaceStatus{} })
 		}
-		if d.edit.ID != "" && smallButton(c, btnGhost, "取消").Clicked() {
+		if d.edit.ID != "" && smallButton(c, btnGhost, tx("取消")).Clicked() {
 			d.edit = app.SpaceStatus{}
 		}
 	})
@@ -311,7 +311,7 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 		box.Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(12, 12).Radius(radS).Background(spaceColor(c, pal, col.Color))
-				name := ui.Row(c).Key(col.ID).Grow(1).MinWidth(0).Drag(columnDrag(col.ID)).Label("调整顺序 " + col.Label)
+				name := ui.Row(c).Key(col.ID).Grow(1).MinWidth(0).Drag(columnDrag(col.ID)).Label(fmt.Sprintf(tx("调整顺序 %s"), col.Label))
 				name.Children(func() { ui.Text(c, fmt.Sprintf("%s  %d", col.Label, len(group))).FontSize(13).FontWeight(600) })
 				if _, ok := ui.DragOver[columnDrag](name); ok {
 					name.Background(pal.selected)
@@ -327,10 +327,10 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 						}
 					}
 				}
-				if smallButton(c, btnGhost, "编辑").Label("编辑 " + col.Label).Clicked() {
+				if smallButton(c, btnGhost, tx("编辑")).Label(fmt.Sprintf(tx("编辑 %s"), col.Label)).Clicked() {
 					d.edit = col
 				}
-				if col.ID != "in-progress" && len(group) == 0 && removalButton(c, "移除状态").Label("移除 "+col.Label).Clicked() {
+				if col.ID != "in-progress" && len(group) == 0 && removalButton(c, tx("移除状态")).Label(fmt.Sprintf(tx("移除 %s"), col.Label)).Clicked() {
 					o := s.space.options
 					o.Columns = slices.Delete(slices.Clone(o.Columns), i, i+1)
 					s.saveSpaceOptions(d, o, func() { d.edit = app.SpaceStatus{} })
@@ -342,13 +342,13 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 					r.Background(pal.hover)
 				}
 				r.Children(func() {
-					ui.Text(c, card.project+" / "+card.meta.Title).FontSize(13).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Drag(card.ref).Label("拖动 " + card.meta.Title)
+					ui.Text(c, card.project+" / "+card.meta.Title).FontSize(13).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Drag(card.ref).Label(fmt.Sprintf(tx("拖动 %s"), card.meta.Title))
 					if card.meta.Placement.Sleeping {
-						tag(c, pal, "已休眠")
+						tag(c, pal, tx("已休眠"))
 					}
-					action := "打开"
+					action := tx("打开")
 					if card.meta.Placement.Sleeping {
-						action = "唤醒"
+						action = tx("唤醒")
 					}
 					if smallButton(c, btnGhost, action).Label(action + " " + card.meta.Title).Clicked() {
 						s.openSpaceCard(d, card.ref)

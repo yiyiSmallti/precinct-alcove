@@ -232,7 +232,7 @@ func (s *Shell) reloadGitHistory(gh *gitHistoryOverlayState, appendPage bool) {
 					return
 				}
 				gh.loading, gh.loadingMore = false, false
-				gh.err = err.Error()
+				gh.err = tx(err.Error())
 			})
 			return
 		}
@@ -248,10 +248,10 @@ func (s *Shell) reloadGitHistory(gh *gitHistoryOverlayState, appendPage bool) {
 			if err != nil {
 				gh.seeking = false
 				if appendPage {
-					gh.pageError = err.Error()
+					gh.pageError = tx(err.Error())
 					return
 				}
-				gh.err = err.Error()
+				gh.err = tx(err.Error())
 				return
 			}
 			if res.HistoryChanged {
@@ -310,7 +310,7 @@ func (s *Shell) reloadGitHistory(gh *gitHistoryOverlayState, appendPage bool) {
 				}
 			}
 			if gh.seeking {
-				gh.statusMsg, gh.statusLevel = "没有找到这个提交", "warn"
+				gh.statusMsg, gh.statusLevel = tx("没有找到这个提交"), "warn"
 				gh.seeking = false
 			}
 			if gh.revealID != "" && gh.findCommit(gh.revealID) == nil {
@@ -347,7 +347,7 @@ func (s *Shell) loadGitHistoryRefs(gh *gitHistoryOverlayState) {
 			gh.refsLoading = false
 			gh.refsLoaded = true
 			if err != nil {
-				gh.refsErr = err.Error()
+				gh.refsErr = tx(err.Error())
 				return
 			}
 			gh.refs = refs
@@ -393,7 +393,7 @@ func (s *Shell) loadGitCommitDiff(gh *gitHistoryOverlayState, commitID string) {
 			}
 			gh.diffLoading = false
 			if err != nil {
-				gh.diffErr = err.Error()
+				gh.diffErr = tx(err.Error())
 				return
 			}
 			gh.diffRes = res
@@ -444,7 +444,7 @@ func (s *Shell) jumpToGitCommit(gh *gitHistoryOverlayState, id string) {
 	} else {
 		gh.seeking = false
 		gh.revealID = ""
-		gh.statusMsg, gh.statusLevel = "没有找到这个提交", "warn"
+		gh.statusMsg, gh.statusLevel = tx("没有找到这个提交"), "warn"
 		if gh.narrowed() {
 			gh.outsideID = id
 		}
@@ -472,7 +472,7 @@ func (s *Shell) runGitHistoryAction(gh *gitHistoryOverlayState) {
 		var res githistory.ActionResult
 		var err error
 		if p.kind != ghActionCreateBranch && !githistory.HeadMatches(ctx, dir, expected) {
-			res = githistory.ActionResult{Outcome: githistory.OutcomeRefused, Message: "当前分支或提交已变化，请核对后重新确认"}
+			res = githistory.ActionResult{Outcome: githistory.OutcomeRefused, Message: tx("当前分支或提交已变化，请核对后重新确认")}
 		} else {
 			switch p.kind {
 			case ghActionCheckout:
@@ -491,13 +491,13 @@ func (s *Shell) runGitHistoryAction(gh *gitHistoryOverlayState) {
 		}
 		s.post(func() {
 			if s.gitHistory != gh {
-				s.notice = "Git 历史 · " + gh.title + " · " + res.Message
+				s.notice = tx("Git 历史") + " · " + gh.title + " · " + tx(res.Message)
 				return
 			}
 			gh.actionBusy = false
 			if err != nil {
 				gh.statusLevel = "err"
-				gh.statusMsg = err.Error()
+				gh.statusMsg = tx(err.Error())
 			} else {
 				switch res.Outcome {
 				case githistory.OutcomeLanded:
@@ -507,7 +507,7 @@ func (s *Shell) runGitHistoryAction(gh *gitHistoryOverlayState) {
 				default:
 					gh.statusLevel = "err"
 				}
-				gh.statusMsg = res.Message
+				gh.statusMsg = tx(res.Message)
 				if res.CommitID != "" {
 					gh.selectedID = res.CommitID
 					gh.revealID = res.CommitID
@@ -535,17 +535,17 @@ func (s *Shell) runGitHistorySequencer(gh *gitHistoryOverlayState, abort bool) {
 		ctx := githistory.WithConfig(context.Background(), config)
 		var msg, level string
 		if live, id := githistory.OperationIdentity(ctx, dir); live != op || id == "" || id != opID {
-			level, msg = "err", "当前 Git 操作已变化，请刷新后重新确认"
+			level, msg = "err", tx("当前 Git 操作已变化，请刷新后重新确认")
 		} else if abort {
 			if err := githistory.AbortOperation(ctx, dir, op); err != nil {
-				level, msg = "err", err.Error()
+				level, msg = "err", tx(err.Error())
 			} else {
-				level, msg = "ok", fmt.Sprintf("已中止 %s", op)
+				level, msg = "ok", fmt.Sprintf(tx("已中止 %s"), op)
 			}
 		} else {
 			res, err := githistory.ContinueOperation(ctx, dir, op)
 			if err != nil {
-				level, msg = "err", err.Error()
+				level, msg = "err", tx(err.Error())
 			} else {
 				switch res.Outcome {
 				case githistory.OutcomeLanded:
@@ -555,12 +555,12 @@ func (s *Shell) runGitHistorySequencer(gh *gitHistoryOverlayState, abort bool) {
 				default:
 					level = "err"
 				}
-				msg = res.Message
+				msg = tx(res.Message)
 			}
 		}
 		s.post(func() {
 			if s.gitHistory != gh {
-				s.notice = "Git 历史 · " + gh.title + " · " + msg
+				s.notice = tx("Git 历史") + " · " + gh.title + " · " + msg
 				return
 			}
 			gh.actionBusy = false
@@ -584,7 +584,7 @@ func (s *Shell) explainGitCommit(gh *gitHistoryOverlayState, c githistory.Commit
 	}
 	prompt := explainCommitPrompt(c)
 	if strings.HasPrefix(v.draftRuntime, draftTerminal) {
-		gh.statusMsg, gh.statusLevel = "请先在新任务中选择对话助手，再解释提交。", "warn"
+		gh.statusMsg, gh.statusLevel = tx("请先在新任务中选择对话助手，再解释提交。"), "warn"
 		return
 	}
 	s.closeGitHistory()
@@ -601,7 +601,7 @@ func (s *Shell) copyCommitHash(gh *gitHistoryOverlayState, c githistory.Commit) 
 		gh.copiedID = c.ID
 		gh.copiedUntil = s.nowT().Add(1500 * time.Millisecond)
 		gh.statusLevel = "ok"
-		gh.statusMsg = "已复制提交哈希 " + c.ShortID
+		gh.statusMsg = tx("已复制提交哈希 ") + c.ShortID
 	}
 }
 
@@ -631,17 +631,17 @@ func gitGraphLaneColor(t *ui.Theme, pal *palette, col githistory.LaneColor) ui.C
 func gitHistoryActionTitle(kind gitHistoryActionKind) string {
 	switch kind {
 	case ghActionCheckout:
-		return "检出提交"
+		return txAs("检出提交", "noun")
 	case ghActionCheckoutBranch:
-		return "切换分支"
+		return txAs("切换分支", "noun")
 	case ghActionCreateBranch:
-		return "创建分支"
+		return txAs("创建分支", "noun")
 	case ghActionCherryPick:
 		return "Cherry-pick"
 	case ghActionRevert:
 		return "Revert"
 	default:
-		return "确认操作"
+		return txAs("确认操作", "noun")
 	}
 }
 
@@ -655,21 +655,21 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 	pageHeader(c, pal, head{
 		mark:    func() { headIcon(c, icBranch) },
 		parents: []crumb{{label: gh.title, open: func() { s.closeGitHistory() }}},
-		title:   "Git 历史",
+		title:   tx("Git 历史"),
 		actions: func() {
 			if gh.loading || gh.loadingMore || gh.actionBusy {
 				ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 			}
 			if gh.diffFull {
-				if button(c, btnSecondary, "返回提交图").Clicked() {
+				if button(c, btnSecondary, tx("返回提交图")).Clicked() {
 					gh.diffFull = false
 				}
 			}
-			if usableButton(c, btnSecondary, "刷新", !gh.loading && !gh.actionBusy).Clicked() {
+			if usableButton(c, btnSecondary, tx("刷新"), !gh.loading && !gh.actionBusy).Clicked() {
 				s.reloadGitHistory(gh, false)
 				s.loadGitHistoryRefs(gh)
 			}
-			if iconButton(c, pal, icClose, "关闭", false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭"), false).Clicked() {
 				s.closeGitHistory()
 			}
 		},
@@ -677,8 +677,8 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 
 	if gh.err != "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icAlert, t.Danger, "无法读取 Git 历史", gh.err, func() {
-				if button(c, btnSecondary, "重试").Clicked() {
+			emptyState(c, icAlert, t.Danger, tx("无法读取 Git 历史"), gh.err, func() {
+				if button(c, btnSecondary, tx("重试")).Clicked() {
 					s.reloadGitHistory(gh, false)
 				}
 			})
@@ -694,7 +694,7 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 			BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icAlert).Size(14, 14).TextColor(pal.waiting).Shrink(0)
-			ui.Text(c, fmt.Sprintf("当前有进行中的 %s（可能存在未解决冲突）", gh.inProgressOp)).
+			ui.Text(c, fmt.Sprintf(tx("当前有进行中的 %s（可能存在未解决冲突）"), gh.inProgressOp)).
 				FontSize(12.5).TextColor(t.Text).Grow(1).MinWidth(0)
 			if gh.abortConfirm {
 				abortNote := tx("中止会丢弃冲突解决进度。")
@@ -702,17 +702,17 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 					abortNote = tx("中止会回到整个序列开始之前，已经落下的提交也会撤掉。")
 				}
 				ui.Text(c, abortNote).FontSize(12).TextColor(t.Danger)
-				if smallButton(c, btnDanger, "确认中止").Clicked() {
+				if smallButton(c, btnDanger, tx("确认中止")).Clicked() {
 					s.runGitHistorySequencer(gh, true)
 				}
-				if smallButton(c, btnGhost, "取消").Clicked() {
+				if smallButton(c, btnGhost, tx("取消")).Clicked() {
 					gh.abortConfirm = false
 				}
 			} else {
-				if smallUsableButton(c, btnPrimary, "继续", !gh.blocked()).Clicked() {
+				if smallUsableButton(c, btnPrimary, tx("继续"), !gh.blocked()).Clicked() {
 					s.runGitHistorySequencer(gh, false)
 				}
-				if smallUsableButton(c, btnDanger, "中止", !gh.blocked()).Clicked() {
+				if smallUsableButton(c, btnDanger, tx("中止"), !gh.blocked()).Clicked() {
 					gh.abortConfirm = true
 					gh.pending = nil
 				}
@@ -734,18 +734,18 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 			BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, gh.statusMsg).FontSize(12).TextColor(fg).Grow(1).MinWidth(0).Selectable()
 			if gh.outsideID != "" {
-				if smallUsableButton(c, btnSecondary, "在全部分支中查看", !gh.loading && !gh.actionBusy).Clicked() {
+				if smallUsableButton(c, btnSecondary, tx("在全部分支中查看"), !gh.loading && !gh.actionBusy).Clicked() {
 					s.showAllFor(gh, gh.outsideID)
 				}
 			}
-			if smallButton(c, btnGhost, "关闭提示").Clicked() {
+			if smallButton(c, btnGhost, tx("关闭提示")).Clicked() {
 				gh.statusMsg, gh.outsideID = "", ""
 			}
 		})
 	}
 
 	if gh.readOnly {
-		ui.Text(c, "当前工作区或任务为只读，不能执行 Git 写入操作。").FontSize(12).TextColor(t.TextMuted).Padding(8, 16)
+		ui.Text(c, tx("当前工作区或任务为只读，不能执行 Git 写入操作。")).FontSize(12).TextColor(t.TextMuted).Padding(8, 16)
 	}
 	// Full-width commit diff view when requested.
 	if gh.diffFull {
@@ -778,12 +778,12 @@ func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOve
 	t := c.Theme()
 	ui.Row(c).Height(44).Shrink(0).Padding(0, 16).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		filterLabel := "全部分支"
+		filterLabel := tx("全部分支")
 		switch gh.filter {
 		case githistory.FilterHead:
-			filterLabel = "当前分支"
+			filterLabel = tx("当前分支")
 		case githistory.FilterRefs:
-			filterLabel = fmt.Sprintf("已选 %d 个引用", len(gh.selectedRefs))
+			filterLabel = txn("已选 %d 个引用", len(gh.selectedRefs))
 		}
 		btn := smallButton(c, btnSecondary, filterLabel)
 		if btn.Clicked() {
@@ -801,7 +801,7 @@ func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOve
 						if gh.filter == githistory.FilterAll {
 							allLvl = btnPrimary
 						}
-						if smallButton(c, allLvl, "全部分支").Clicked() {
+						if smallButton(c, allLvl, tx("全部分支")).Clicked() {
 							gh.filter = githistory.FilterAll
 							gh.selectedRefs = nil
 							gh.refPickerOpen = false
@@ -811,18 +811,18 @@ func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOve
 						if gh.filter == githistory.FilterHead {
 							headLvl = btnPrimary
 						}
-						if smallButton(c, headLvl, "当前分支").Clicked() {
+						if smallButton(c, headLvl, tx("当前分支")).Clicked() {
 							gh.filter = githistory.FilterHead
 							gh.selectedRefs = nil
 							gh.refPickerOpen = false
 							s.reloadGitHistory(gh, false)
 						}
 					})
-					textField(c, pal, &gh.refQuery, btnS, true).Placeholder("搜索分支或标签…").Label("搜索引用")
+					textField(c, pal, &gh.refQuery, btnS, true).Placeholder(tx("搜索分支或标签…")).Label(tx("搜索引用"))
 					if gh.refsLoading {
 						ui.Row(c).Padding(8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Spinner(c).Size(13, 13)
-							ui.Text(c, "正在加载引用…").FontSize(12).TextColor(t.TextMuted)
+							ui.Text(c, tx("正在加载引用…")).FontSize(12).TextColor(t.TextMuted)
 						})
 					} else if gh.refsErr != "" {
 						ui.Text(c, gh.refsErr).FontSize(12).TextColor(t.Danger)
@@ -837,7 +837,7 @@ func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOve
 									}
 									shown++
 									if shown > gh.refLimit {
-										if smallButton(c, btnSecondary, "更多引用").Clicked() {
+										if smallButton(c, btnSecondary, tx("更多引用")).Clicked() {
 											gh.refLimit += 80
 										}
 										break
@@ -861,7 +861,7 @@ func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOve
 												gh.filter = githistory.FilterAll
 											}
 										} else if len(gh.selectedRefs) >= 1000 {
-											gh.statusLevel, gh.statusMsg = "warn", "最多可选择 1000 个引用"
+											gh.statusLevel, gh.statusMsg = "warn", tx("最多可选择 1000 个引用")
 											return
 										} else {
 											gh.filter = githistory.FilterRefs
@@ -871,7 +871,7 @@ func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOve
 									}
 								}
 								if shown == 0 {
-									ui.Text(c, "没有匹配的分支或标签").FontSize(12).TextColor(t.TextMuted).Padding(8, 4)
+									ui.Text(c, tx("没有匹配的分支或标签")).FontSize(12).TextColor(t.TextMuted).Padding(8, 4)
 								}
 							})
 						})
@@ -883,19 +883,19 @@ func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOve
 		// Commit search field.
 		ui.Row(c).Grow(1).MinWidth(0).MaxWidth(360).Gap(4).AlignItems(ui.Center).Children(func() {
 			in := textField(c, pal, &gh.query, btnS, true).
-				Placeholder("搜索提交说明、作者或哈希…").
-				Label("搜索提交").
+				Placeholder(tx("搜索提交说明、作者或哈希…")).
+				Label(tx("搜索提交")).
 				Grow(1).MinWidth(0)
 			if in.Submitted() {
 				gh.appliedQuery = strings.TrimSpace(gh.query)
 				s.reloadGitHistory(gh, false)
 			}
-			if smallButton(c, btnSecondary, "搜索").Clicked() {
+			if smallButton(c, btnSecondary, tx("搜索")).Clicked() {
 				gh.appliedQuery = strings.TrimSpace(gh.query)
 				s.reloadGitHistory(gh, false)
 			}
 			if gh.query != "" || gh.appliedQuery != "" {
-				if smallButton(c, btnGhost, "清除").Clicked() {
+				if smallButton(c, btnGhost, tx("清除")).Clicked() {
 					gh.query = ""
 					gh.appliedQuery = ""
 					s.reloadGitHistory(gh, false)
@@ -909,7 +909,7 @@ func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOve
 				ui.Icon(c, icBranch).Size(13, 13).TextColor(t.TextMuted)
 				label := gh.currentRef.Name
 				if gh.currentRef.Category == githistory.RefCommit {
-					label = "分离头指针 " + gh.currentRef.Name
+					label = tx("分离头指针 ") + gh.currentRef.Name
 				}
 				ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).SingleLine().MaxWidth(160).Ellipsis("…").Tooltip(label)
 			})
@@ -928,14 +928,14 @@ func (s *Shell) gitHistoryGraphList(c *ui.Context, pal *palette, gh *gitHistoryO
 	// Sticky column header.
 	ui.Row(c).Height(28).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Background(pal.code).Children(func() {
-		ui.Text(c, "分支 / 标签").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Width(refsW).Shrink(0)
-		ui.Text(c, "提交图").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Width(graphW).Shrink(0)
-		ui.Text(c, "提交说明").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		ui.Text(c, tx("分支 / 标签")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Width(refsW).Shrink(0)
+		ui.Text(c, tx("提交图")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Width(graphW).Shrink(0)
+		ui.Text(c, tx("提交说明")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 		if meta >= 340 {
-			ui.Text(c, "作者").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Width(96).Shrink(0)
+			ui.Text(c, tx("作者")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Width(96).Shrink(0)
 		}
 		if meta >= 420 {
-			ui.Text(c, "时间").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Width(76).Shrink(0)
+			ui.Text(c, tx("时间")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Width(76).Shrink(0)
 		}
 		ui.Box(c).Width(24).Shrink(0)
 	})
@@ -947,9 +947,9 @@ func (s *Shell) gitHistoryGraphList(c *ui.Context, pal *palette, gh *gitHistoryO
 		return
 	}
 	if len(gh.rows) == 0 {
-		msg := "这个仓库还没有提交记录"
+		msg := tx("这个仓库还没有提交记录")
 		if gh.appliedQuery != "" {
-			msg = "没有匹配的提交记录"
+			msg = tx("没有匹配的提交记录")
 		}
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icBranch, t.TextMuted, msg, "", nil)
@@ -998,9 +998,9 @@ func (s *Shell) gitHistoryGraphList(c *ui.Context, pal *palette, gh *gitHistoryO
 			return
 		}
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-			label := "加载更多"
+			label := tx("加载更多")
 			if gh.loadingMore {
-				label = "正在加载…"
+				label = tx("正在加载…")
 			}
 			if smallUsableButton(c, btnSecondary, label, !gh.loadingMore).Clicked() {
 				s.reloadGitHistory(gh, true)
@@ -1069,7 +1069,7 @@ func (s *Shell) gitHistoryRow(c *ui.Context, pal *palette, gh *gitHistoryOverlay
 
 		}
 		// Quick row action menu.
-		more := smallIconButton(c, pal, icMore, "提交操作")
+		more := smallIconButton(c, pal, icMore, tx("提交操作"))
 		more.PopoverMenuButton(func(m *ui.Menu) { s.gitCommitMenu(m, gh, item, row.IsMerge) })
 	})
 }
@@ -1094,9 +1094,9 @@ func (s *Shell) gitHistoryRefBadge(c *ui.Context, pal *palette, gh *gitHistoryOv
 	}
 	b := ui.Row(c).Key("refbadge:"+ref.ID).Height(18).Padding(0, 4).Gap(4).AlignItems(ui.Center).
 		Radius(radS).Background(bg).Shrink(1).MinWidth(0).Tooltip(ref.ID)
-	what := "分支 "
+	what := tx("分支 ")
 	if ref.Category == githistory.RefTag {
-		what = "标签 "
+		what = tx("标签 ")
 	}
 	b.Cursor(ui.CursorPointer).Focusable().Label(what + ref.Name)
 	b.PopoverMenuButton(func(m *ui.Menu) { s.gitRefMenu(m, gh, item, ref) })
@@ -1208,7 +1208,7 @@ func (s *Shell) gitHistoryDetailsPane(c *ui.Context, pal *palette, gh *gitHistor
 	sel := gh.findCommit(gh.selectedID)
 	if sel == nil {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Text(c, "选择一个提交查看详情与改动").FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx("选择一个提交查看详情与改动")).FontSize(12.5).TextColor(t.TextMuted)
 		})
 		return
 	}
@@ -1229,14 +1229,14 @@ func (s *Shell) gitHistoryDetailsPane(c *ui.Context, pal *palette, gh *gitHistor
 				// Commit action toolbar.
 				ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 					if !full {
-						if smallButton(c, btnSecondary, "查看 Diff").Clicked() {
+						if smallButton(c, btnSecondary, tx("查看 Diff")).Clicked() {
 							gh.diffFull = true
 						}
 					}
-					if smallUsableButton(c, btnSecondary, "检出", !gh.blocked()).Clicked() {
+					if smallUsableButton(c, btnSecondary, tx("检出"), !gh.blocked()).Clicked() {
 						gh.pending = &gitHistoryPendingAction{kind: ghActionCheckout, commit: item}
 					}
-					if smallUsableButton(c, btnSecondary, "建分支", !gh.blocked()).Clicked() {
+					if smallUsableButton(c, btnSecondary, tx("建分支"), !gh.blocked()).Clicked() {
 						gh.pending = &gitHistoryPendingAction{kind: ghActionCreateBranch, commit: item}
 					}
 					if smallUsableButton(c, btnSecondary, "Cherry-pick", !gh.blocked() && !isMerge).Clicked() {
@@ -1245,19 +1245,19 @@ func (s *Shell) gitHistoryDetailsPane(c *ui.Context, pal *palette, gh *gitHistor
 					if smallUsableButton(c, btnSecondary, "Revert", !gh.blocked() && !isMerge).Clicked() {
 						gh.pending = &gitHistoryPendingAction{kind: ghActionRevert, commit: item}
 					}
-					copyLabel := "复制哈希"
+					copyLabel := tx("复制哈希")
 					if gh.copiedID == item.ID && s.nowT().Before(gh.copiedUntil) {
-						copyLabel = "已复制"
+						copyLabel = tx("已复制")
 					}
 					if smallButton(c, btnGhost, copyLabel).Clicked() {
 						s.copyCommitHash(gh, item)
 					}
-					if smallButton(c, btnPrimary, "让 Agent 解释").Clicked() {
+					if smallButton(c, btnPrimary, tx("让 Agent 解释")).Clicked() {
 						s.explainGitCommit(gh, item)
 					}
 				})
 				if isMerge {
-					ui.Text(c, "暂不支持在此处 cherry-pick 或 revert 合并提交").FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, tx("暂不支持在此处 cherry-pick 或 revert 合并提交")).FontSize(11.5).TextColor(t.TextMuted)
 				}
 
 				body := strings.TrimSpace(strings.TrimPrefix(item.Message, item.Subject))
@@ -1285,13 +1285,13 @@ func (s *Shell) gitHistoryDetailsPane(c *ui.Context, pal *palette, gh *gitHistor
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, item.ID).FontSize(11).Font(pal.mono).TextColor(t.TextMuted).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Selectable()
-						if smallIconButton(c, pal, icCopy, "复制完整哈希").Clicked() {
+						if smallIconButton(c, pal, icCopy, tx("复制完整哈希")).Clicked() {
 							s.copyCommitHash(gh, item)
 						}
 					})
 					if len(item.ParentIDs) > 0 {
 						ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "父提交").FontSize(11.5).TextColor(pal.subtle)
+							ui.Text(c, tx("父提交")).FontSize(11.5).TextColor(pal.subtle)
 							for _, pid := range item.ParentIDs {
 								pid := pid
 								if smallButton(c, btnGhost, githistory.ShortHash(pid)).Clicked() {
@@ -1305,9 +1305,9 @@ func (s *Shell) gitHistoryDetailsPane(c *ui.Context, pal *palette, gh *gitHistor
 				// Changed files & unified diff section.
 				ui.Row(c).Padding(8, 0, 0).Gap(8).AlignItems(ui.Center).
 					BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-					ui.Text(c, "改动文件").FontSize(12).FontWeight(600).TextColor(t.TextMuted).Grow(1)
+					ui.Text(c, tx("改动文件")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 					if gh.diffRes != nil {
-						ui.Text(c, fmt.Sprintf("%d 个文件 · 基线 %s", len(gh.diffRes.Files), gh.diffRes.BaseShort)).
+						ui.Text(c, txn("%d 个文件 · 基线 %s", len(gh.diffRes.Files), gh.diffRes.BaseShort)).
 							FontSize(11.5).TextColor(pal.subtle)
 					}
 				})
@@ -1316,12 +1316,12 @@ func (s *Shell) gitHistoryDetailsPane(c *ui.Context, pal *palette, gh *gitHistor
 				case gh.diffLoading:
 					ui.Row(c).Padding(8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Spinner(c).Size(14, 14).TextColor(pal.running)
-						ui.Text(c, "正在加载提交改动…").FontSize(12).TextColor(t.TextMuted)
+						ui.Text(c, tx("正在加载提交改动…")).FontSize(12).TextColor(t.TextMuted)
 					})
 				case gh.diffErr != "":
-					ui.Text(c, "加载改动失败："+gh.diffErr).FontSize(12).TextColor(t.Danger).Selectable()
+					ui.Text(c, tx("加载改动失败：")+gh.diffErr).FontSize(12).TextColor(t.Danger).Selectable()
 				case gh.diffRes == nil || len(gh.diffRes.Files) == 0:
-					ui.Text(c, "此次提交没有文件改动").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, tx("此次提交没有文件改动")).FontSize(12).TextColor(t.TextMuted)
 				default:
 					// File list summary.
 					ui.Column(c).Gap(2).Children(func() {
@@ -1357,10 +1357,10 @@ func (s *Shell) gitHistoryDetailsPane(c *ui.Context, pal *palette, gh *gitHistor
 							switch {
 							case f.Binary:
 								nameDiffFile(c, pal, f.Path)
-								ui.Text(c, "二进制文件").FontSize(12).TextColor(t.TextMuted)
+								ui.Text(c, tx("二进制文件")).FontSize(12).TextColor(t.TextMuted)
 							case f.TooBig:
 								nameDiffFile(c, pal, f.Path)
-								ui.Text(c, fmt.Sprintf("改动超过显示上限（+%d −%d）", f.Added, f.Removed)).
+								ui.Text(c, fmt.Sprintf(tx("改动超过显示上限（+%d −%d）"), f.Added, f.Removed)).
 									FontSize(12).TextColor(t.TextMuted)
 							case len(gh.diffLines[i]) == 0:
 								nameDiffFile(c, pal, f.Path)
@@ -1402,18 +1402,18 @@ func (s *Shell) gitHistoryConfirmStrip(c *ui.Context, pal *palette, gh *gitHisto
 	if p.branchRef != nil {
 		target = p.branchRef.Name
 	}
-	promptText := fmt.Sprintf("确认%s %s？", gitHistoryActionTitle(p.kind), target)
+	promptText := fmt.Sprintf(tx("确认%s %s？"), gitHistoryActionTitle(p.kind), target)
 	if p.kind == ghActionCreateBranch {
-		promptText = fmt.Sprintf("在 %s 创建分支，保留当前检出位置", target)
+		promptText = fmt.Sprintf(tx("在 %s 创建分支，保留当前检出位置"), target)
 	}
 	if p.kind == ghActionRevert {
-		promptText = fmt.Sprintf("创建新提交，撤销 %s 的改动？", target)
+		promptText = fmt.Sprintf(tx("创建新提交，撤销 %s 的改动？"), target)
 	}
 	if p.kind == ghActionCherryPick {
-		promptText = fmt.Sprintf("将 %s 的改动提交到当前位置？", target)
+		promptText = fmt.Sprintf(tx("将 %s 的改动提交到当前位置？"), target)
 	}
 	if p.kind == ghActionCheckout {
-		promptText = fmt.Sprintf("确认检出提交 %s？（将进入分离头指针状态）", target)
+		promptText = fmt.Sprintf(tx("确认检出提交 %s？（将进入分离头指针状态）"), target)
 	}
 
 	ui.Column(c).Padding(12, 16).Gap(8).Background(pal.waitFill).
@@ -1428,21 +1428,21 @@ func (s *Shell) gitHistoryConfirmStrip(c *ui.Context, pal *palette, gh *gitHisto
 			} else {
 				in = textField(c, pal, &p.branchName, btnS, true)
 			}
-			in.Placeholder("输入新分支名，例如 feat/my-branch").Label("新分支名").AutoFocus()
+			in.Placeholder(tx("输入新分支名，例如 feat/my-branch")).Label(tx("新分支名")).AutoFocus()
 			if in.Submitted() && validName {
 				s.runGitHistoryAction(gh)
 				return
 			}
 			if invalidName {
-				ui.Text(c, "分支名不合法，请换一个名称").FontSize(11.5).TextColor(t.Danger)
+				ui.Text(c, tx("分支名不合法，请换一个名称")).FontSize(11.5).TextColor(t.Danger)
 			}
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			canRun := !gh.blocked() && (!creating || validName)
-			if smallUsableButton(c, btnPrimary, "确认"+gitHistoryActionTitle(p.kind), canRun).Clicked() {
+			if smallUsableButton(c, btnPrimary, fmt.Sprintf(tx("确认%s"), gitHistoryActionTitle(p.kind)), canRun).Clicked() {
 				s.runGitHistoryAction(gh)
 			}
-			if smallButton(c, btnGhost, "取消").Clicked() {
+			if smallButton(c, btnGhost, tx("取消")).Clicked() {
 				gh.pending = nil
 			}
 		})

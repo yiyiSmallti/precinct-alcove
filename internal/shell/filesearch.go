@@ -173,7 +173,7 @@ func (s *Shell) searchBody(c *ui.Context, pal *palette, v *wsView, dir, readOnly
 	q.dir = dir
 	changed, again := false, false
 	ui.Column(c).Key("file-search").Shrink(0).Padding(8, 8).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		in := textField(c, pal, &q.query, btnM, true).Placeholder("搜索文件内容").Label("搜索文件内容")
+		in := textField(c, pal, &q.query, btnM, true).Placeholder(tx("搜索文件内容")).Label(tx("搜索文件内容"))
 		if q.focus {
 			q.focus = false
 			in.Focus().SetTextSelection(0, len([]rune(q.query)))
@@ -184,27 +184,27 @@ func (s *Shell) searchBody(c *ui.Context, pal *palette, v *wsView, dir, readOnly
 			s.toggleSearch(dir, "")
 		}
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-			again = searchFlag(c, pal, "Aa", "区分大小写", &q.caseOn) || again
-			again = searchFlag(c, pal, "词", "全词匹配", &q.wordOn) || again
-			again = searchFlag(c, pal, ".*", "正则表达式", &q.regex) || again
+			again = searchFlag(c, pal, "Aa", tx("区分大小写"), &q.caseOn) || again
+			again = searchFlag(c, pal, tx("词"), tx("全词匹配"), &q.wordOn) || again
+			again = searchFlag(c, pal, ".*", tx("正则表达式"), &q.regex) || again
 			ui.Spacer(c)
-			if searchFlag(c, pal, "滤", "包含与排除", &q.filtering) {
+			if searchFlag(c, pal, tx("滤"), tx("包含与排除"), &q.filtering) {
 				again = again || q.include != "" || q.exclude != ""
 			}
 			if readOnly == "" {
-				searchFlag(c, pal, "换", "替换", &q.replacing)
+				searchFlag(c, pal, tx("换"), tx("替换"), &q.replacing)
 			}
 		})
 		if q.filtering {
-			changed = textField(c, pal, &q.include, btnS, true).Placeholder("只搜，比如 *.go, src/").Label("包含的文件").Changed() || changed
-			changed = textField(c, pal, &q.exclude, btnS, true).Placeholder("不搜，比如 *.min.js").Label("排除的文件").Changed() || changed
+			changed = textField(c, pal, &q.include, btnS, true).Placeholder(tx("只搜，比如 *.go, src/")).Label(tx("包含的文件")).Changed() || changed
+			changed = textField(c, pal, &q.exclude, btnS, true).Placeholder(tx("不搜，比如 *.min.js")).Label(tx("排除的文件")).Changed() || changed
 		}
 		if q.replacing && readOnly == "" {
-			textField(c, pal, &q.with, btnS, true).Placeholder("替换为").Label("替换为")
+			textField(c, pal, &q.with, btnS, true).Placeholder(tx("替换为")).Label(tx("替换为"))
 			ready := q.res.Total > 0 && !q.running && !q.planning && !changed && !again && !s.files.busy
 			last := s.lastReplace(dir)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if usableButton(c, btnSecondary, "全部替换…", ready).Clicked() && ready {
+				if usableButton(c, btnSecondary, tx("全部替换…"), ready).Clicked() && ready {
 					s.askReplace(v, "")
 				}
 				if last != nil && usableButton(c, btnGhost, tx("撤销上次替换"), !s.files.busy).Tooltip(last.text).Clicked() {
@@ -214,8 +214,8 @@ func (s *Shell) searchBody(c *ui.Context, pal *palette, v *wsView, dir, readOnly
 		}
 		if q.within != "" {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "只搜 "+q.within).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				if smallIconButton(c, pal, icClose, "搜索整个文件夹").Clicked() {
+				ui.Text(c, fmt.Sprintf(tx("只搜 %s"), q.within)).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if smallIconButton(c, pal, icClose, tx("搜索整个文件夹")).Clicked() {
 					q.within, again = "", true
 				}
 			})
@@ -248,7 +248,7 @@ func (s *Shell) searchStatus(c *ui.Context, pal *palette) {
 	case q.running, q.planning:
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Height(20).Children(func() {
 			ui.Spinner(c).Size(12, 12)
-			ui.Text(c, "正在搜索").FontSize(12).TextColor(col)
+			ui.Text(c, tx("正在搜索")).FontSize(12).TextColor(col)
 		})
 		return
 	case q.err != "":
@@ -258,11 +258,11 @@ func (s *Shell) searchStatus(c *ui.Context, pal *palette) {
 	case q.query == "":
 		return
 	case q.res.Total == 0:
-		text = "没有找到"
+		text = tx("没有找到")
 	default:
-		text = fmt.Sprintf("%d 个文件里有 %d 处", len(q.res.Files), q.res.Total)
+		text = fmt.Sprintf(tx("%d 个文件里有 %d 处"), len(q.res.Files), q.res.Total)
 		if q.res.Truncated {
-			text = fmt.Sprintf("结果太多，只列出 %d 处", q.res.Total)
+			text = fmt.Sprintf(tx("结果太多，只列出 %d 处"), q.res.Total)
 		}
 	}
 	ui.Text(c, text).FontSize(12).TextColor(col).Selectable()
@@ -284,7 +284,7 @@ func (s *Shell) searchLine(c *ui.Context, pal *palette, v *wsView, files []fileo
 			}
 			ui.Spacer(c)
 			ui.Text(c, fmt.Sprint(len(f.Matches))).FontSize(11).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
-			if q.replacing && readOnly == "" && !q.running && !q.planning && !s.files.busy && smallIconButton(c, pal, icPencil, "只替换 "+f.RelPath).Clicked() {
+			if q.replacing && readOnly == "" && !q.running && !q.planning && !s.files.busy && smallIconButton(c, pal, icPencil, fmt.Sprintf(tx("只替换 %s"), f.RelPath)).Clicked() {
 				s.askReplace(v, f.RelPath)
 			}
 		})
@@ -319,15 +319,15 @@ func (s *Shell) searchLine(c *ui.Context, pal *palette, v *wsView, files []fileo
 }
 
 func (s *Shell) searchMenu(m *ui.Menu, v *wsView, f fileops.SearchFile, line int) {
-	if m.Item("打开").Chosen() {
+	if m.Item(tx("打开")).Chosen() {
 		s.openPicked(v, f.Path, line)
 	}
 	s.openWithMenu(m, f.Path, line, false)
 	m.Separator()
-	if s.CopyText != nil && m.Item("复制路径").Chosen() {
+	if s.CopyText != nil && m.Item(tx("复制路径")).Chosen() {
 		s.CopyText(f.Path)
 	}
-	if s.Reveal != nil && m.Item("在文件夹中显示").Chosen() {
+	if s.Reveal != nil && m.Item(tx("在文件夹中显示")).Chosen() {
 		go s.Reveal(f.Path)
 	}
 }
@@ -356,7 +356,7 @@ func (s *Shell) askReplace(v *wsView, only string) {
 			case err != nil:
 				q.err = describe(err)
 			case plan.Matches == 0:
-				q.note = "没有可以替换的内容"
+				q.note = tx("没有可以替换的内容")
 			default:
 				s.confirmReplace(v, plan, with)
 			}
@@ -366,20 +366,20 @@ func (s *Shell) askReplace(v *wsView, only string) {
 
 func (s *Shell) confirmReplace(v *wsView, plan *fileops.ReplacePlan, with string) {
 	confirm := &fileConfirm{
-		title: fmt.Sprintf("替换 %d 个文件里的 %d 处？", len(plan.Files), plan.Matches),
-		body:  "会直接改写下面的文件，之后可以一键撤销。有没保存的修改、或搜索之后又改过的文件会跳过。",
-		ok:    "替换",
+		title: fmt.Sprintf(tx("替换 %d 个文件里的 %d 处？"), len(plan.Files), plan.Matches),
+		body:  tx("会直接改写下面的文件，之后可以一键撤销。有没保存的修改、或搜索之后又改过的文件会跳过。"),
+		ok:    tx("替换"),
 		run:   func() { s.replace(v, plan) },
 	}
 	if with == "" {
-		confirm.title = fmt.Sprintf("删掉 %d 个文件里的 %d 处？", len(plan.Files), plan.Matches)
+		confirm.title = fmt.Sprintf(tx("删掉 %d 个文件里的 %d 处？"), len(plan.Files), plan.Matches)
 	}
 	for i, f := range plan.Files {
 		if i == 50 {
-			confirm.lines = append(confirm.lines, fmt.Sprintf("……还有 %d 个文件", len(plan.Files)-i))
+			confirm.lines = append(confirm.lines, fmt.Sprintf(tx("……还有 %d 个文件"), len(plan.Files)-i))
 			break
 		}
-		confirm.lines = append(confirm.lines, fmt.Sprintf("%s（%d 处）", f.RelPath, f.Matches))
+		confirm.lines = append(confirm.lines, fmt.Sprintf(tx("%s（%d 处）"), f.RelPath, f.Matches))
 		if i < 5 {
 			confirm.lines = append(confirm.lines, "  - "+f.Before, "  + "+f.After)
 		}
@@ -390,7 +390,7 @@ func (s *Shell) confirmReplace(v *wsView, plan *fileops.ReplacePlan, with string
 func (s *Shell) replace(v *wsView, plan *fileops.ReplacePlan) {
 	q := &s.files.search
 	if s.files.busy {
-		s.notice = "没有替换：上一步还没做完，稍等再试"
+		s.notice = tx("没有替换：上一步还没做完，稍等再试")
 		return
 	}
 	s.files.busy = true
@@ -400,7 +400,7 @@ func (s *Shell) replace(v *wsView, plan *fileops.ReplacePlan) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.unsavedIn(path) {
-				return "有没保存的修改"
+				return tx("有没保存的修改")
 			}
 			return ""
 		})
@@ -409,7 +409,7 @@ func (s *Shell) replace(v *wsView, plan *fileops.ReplacePlan) {
 			s.files.busy = false
 			s.staleFiles(dir)
 			s.filesRewritten(out.Changed, texts)
-			note := fmt.Sprintf("已替换 %d 个文件里的 %d 处。", len(out.Changed), out.Matches)
+			note := fmt.Sprintf(tx("已替换 %d 个文件里的 %d 处。"), len(out.Changed), out.Matches)
 			s.keepChange(v, &treeChange{text: note, replaced: out.Undo, dir: dir}, true)
 			s.runSearch(0)
 			q.note = note + skipNote(out.Skipped)

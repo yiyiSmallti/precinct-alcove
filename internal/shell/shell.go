@@ -643,7 +643,7 @@ func (s *Shell) reloadAt(generation uint64) {
 			}
 		}
 		if err := errors.Join(err1, err2, err3, err4); err != nil {
-			s.notice = err.Error()
+			s.notice = tx(err.Error())
 		}
 	})
 }

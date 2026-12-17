@@ -433,9 +433,9 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 			}
 			for _, p := range append(programs, termsess.Shell) {
 				p := p
-				title, sub := "终端 · "+termsess.Title(p), "在终端里自己操作"
+				title, sub := tx("终端 · ")+termsess.Title(p), tx("在终端里自己操作")
 				if p == termsess.Shell {
-					title, sub = termsess.Title(p), "空的命令行，自己输命令"
+					title, sub = termsess.Title(p), tx("空的命令行，自己输命令")
 				}
 				r := ui.Row(c).Key("term:"+p).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).
 					Focusable().Label(sessionItem(p)).Tooltip(title + " · " + sub).Transition(fade)

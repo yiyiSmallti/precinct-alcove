@@ -25,10 +25,10 @@ func (s *Shell) computerButton(c *ui.Context) {
 	if w == nil || w.OwnerName() != workspace.Personal {
 		return
 	}
-	title := "电脑操作"
+	title := tx("电脑操作")
 	session := s.App.ComputerSession(w.ID)
 	if session != nil {
-		title += " · 已开启"
+		title += tx(" · 已开启")
 	}
 	if button(c, btnSecondary, title).Clicked() {
 		d := &computerDialog{ws: w.ID}
@@ -84,30 +84,30 @@ func (s *Shell) computerPanel(c *ui.Context, pal *palette) {
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("computer-access").Width(560).MaxWidthPercent(92).MaxHeightPercent(86).Radius(14).
-			Background(pal.content).Border(1, pal.hairline).Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("电脑操作")
+			Background(pal.content).Border(1, pal.hairline).Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(tx("电脑操作"))
 		ui.Column(c).Padding(16, 20, 12).Gap(8).Children(func() {
-			heading(c, "电脑操作 · "+s.curWorkspaceName(), headingCard)
-			note("开启后，此工作区新启动的交互式 Index 任务可读取已授权应用的窗口、截图和文字，也能点击和输入。窗口内容会发给任务使用的模型。")
-			note("只授权可信应用。应用重启后需重新授权，关闭电脑操作或退出 Alcove 会清除全部授权。")
+			heading(c, fmt.Sprintf(tx("电脑操作 · %s"), s.curWorkspaceName()), headingCard)
+			note(tx("开启后，此工作区新启动的交互式 Index 任务可读取已授权应用的窗口、截图和文字，也能点击和输入。窗口内容会发给任务使用的模型。"))
+			note(tx("只授权可信应用。应用重启后需重新授权，关闭电脑操作或退出 Alcove 会清除全部授权。"))
 			if session != nil {
 				if runtime.GOOS == "darwin" && !d.busy && d.err == "" && (!d.result.Accessibility || !d.result.Screenshots) {
-					note("在系统设置 → 隐私与安全性中允许 Alcove 或电脑操作助手，完成后刷新。")
+					note(tx("在系统设置 → 隐私与安全性中允许 Alcove 或电脑操作助手，完成后刷新。"))
 					ui.Row(c).Gap(8).Children(func() {
-						if !d.result.Accessibility && smallButton(c, btnSecondary, "请求辅助功能权限").Clicked() {
+						if !d.result.Accessibility && smallButton(c, btnSecondary, tx("请求辅助功能权限")).Clicked() {
 							s.loadComputer(d, session, "request_accessibility")
 						}
-						if !d.result.Screenshots && smallButton(c, btnSecondary, "请求屏幕录制权限").Clicked() {
+						if !d.result.Screenshots && smallButton(c, btnSecondary, tx("请求屏幕录制权限")).Clicked() {
 							s.loadComputer(d, session, "request_screenshots")
 						}
 					})
 				}
 				if runtime.GOOS == "windows" {
-					note("请在同一桌面使用相同权限级别的应用。无法控制管理员窗口和安全桌面。")
+					note(tx("请在同一桌面使用相同权限级别的应用。无法控制管理员窗口和安全桌面。"))
 				}
 				if d.busy {
 					ui.Spinner(c)
 				} else if len(d.result.Apps) == 0 && d.err == "" {
-					note("没有可授权的应用，请打开应用后刷新。")
+					note(tx("没有可授权的应用，请打开应用后刷新。"))
 				}
 			}
 			if d.err != "" {
@@ -125,7 +125,7 @@ func (s *Shell) computerPanel(c *ui.Context, pal *palette) {
 								ui.Text(c, a.Path).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(a.Path)
 							})
 							if a.Blocked() {
-								tag(c, pal, "受保护")
+								tag(c, pal, tx("受保护"))
 								return
 							}
 							allowed := session.Allowed(a)
@@ -133,7 +133,7 @@ func (s *Shell) computerPanel(c *ui.Context, pal *palette) {
 							if allowed {
 								action = "撤回"
 							}
-							if smallButton(c, btnSecondary, action).Label(action + " " + label).Clicked() {
+							if smallButton(c, btnSecondary, tx(action)).Label(tx(action) + " " + label).Clicked() {
 								if err := session.Allow(a, !allowed); err != nil {
 									d.err = describe(err)
 								}
@@ -145,23 +145,23 @@ func (s *Shell) computerPanel(c *ui.Context, pal *palette) {
 		}
 		ui.Row(c).Gap(8).Padding(12, 20).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			if session == nil {
-				if button(c, btnPrimary, "开启电脑操作").Clicked() {
+				if button(c, btnPrimary, tx("开启电脑操作")).Clicked() {
 					if current := s.App.EnableComputer(d.ws, true); current != nil {
 						s.loadComputer(d, current, "")
 					} else {
-						d.err = "本机运行时尚未就绪，无法开启电脑操作"
+						d.err = tx("本机运行时尚未就绪，无法开启电脑操作")
 					}
 				}
 			} else {
-				if button(c, btnSecondary, "关闭并撤回全部授权").Clicked() {
+				if button(c, btnSecondary, tx("关闭并撤回全部授权")).Clicked() {
 					s.App.EnableComputer(d.ws, false)
 					s.mcp.computer = &computerDialog{ws: d.ws}
 				}
-				if usableButton(c, btnSecondary, "刷新", !d.busy).Clicked() {
+				if usableButton(c, btnSecondary, tx("刷新"), !d.busy).Clicked() {
 					s.loadComputer(d, session, "")
 				}
 			}
-			if button(c, btnSecondary, "完成").Clicked() {
+			if button(c, btnSecondary, tx("完成")).Clicked() {
 				open = false
 			}
 		})

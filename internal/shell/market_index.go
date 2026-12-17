@@ -87,16 +87,16 @@ func (s *Shell) marketIndexNotice(c *ui.Context, pal *palette) {
 	cardBox(c, pal, cardPlain).Gap(8).Padding(12, 16).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icReload).Size(15, 15).TextColor(t.Accent)
-			ui.Text(c, "市场插件版本太旧，读不了新版市场索引").FontSize(13).FontWeight(600)
+			ui.Text(c, tx("市场插件版本太旧，读不了新版市场索引")).FontSize(13).FontWeight(600)
 		})
-		ui.Text(c, "市场插件随 Alcove 一起更新，请先更新 Alcove，或从文件安装更新的插件包。").FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.5)
+		ui.Text(c, tx("市场插件随 Alcove 一起更新，请先更新 Alcove，或从文件安装更新的插件包。")).FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.5)
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 			if canUpdate {
-				if usableButton(c, btnPrimary, "检查 Alcove 更新", true).Clicked() {
+				if usableButton(c, btnPrimary, tx("检查 Alcove 更新"), true).Clicked() {
 					s.checkUpdatesFromMarket()
 				}
 			}
-			if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
+			if usableButton(c, btnSecondary, tx("从文件安装…"), !s.planBusy).Clicked() && !s.planBusy {
 				s.pickPlugin()
 			}
 			if s.planBusy {

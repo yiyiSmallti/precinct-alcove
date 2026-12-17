@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -53,7 +55,7 @@ func (s *Shell) copyRemovable(t *taskView, row app.SpaceRow) bool {
 
 func (s *Shell) drawSpaceRemoval(c *ui.Context, d *spaceSheet) {
 	if d.busy {
-		spaceHint(c, "正在检查分支和本地文件…")
+		spaceHint(c, tx("正在检查分支和本地文件…"))
 		return
 	}
 	t := s.spaceTask(d.task)
@@ -77,18 +79,18 @@ func (s *Shell) drawSpaceRemoval(c *ui.Context, d *spaceSheet) {
 	}
 	for _, card := range s.spaceCards() {
 		if card.meta.Placement.Parent == d.task {
-			spaceHint(c, "子任务将保留并解除关联："+card.meta.Title)
+			spaceHint(c, fmt.Sprintf(tx("子任务将保留并解除关联：%s"), card.meta.Title))
 		}
 	}
-	warning := "将移除任务及本地会话快照，删除独占副本、忽略文件和已合并分支。存在未提交或未合并内容时将拒绝删除。"
-	label := "确认移除"
+	warning := tx("将移除任务及本地会话快照，删除独占副本、忽略文件和已合并分支。存在未提交或未合并内容时将拒绝删除。")
+	label := tx("确认移除")
 	if shared {
-		warning = "将移除本任务及本地会话快照。仍有其他任务使用这个副本，副本和分支将保留。"
+		warning = tx("将移除本任务及本地会话快照。仍有其他任务使用这个副本，副本和分支将保留。")
 	} else if d.discard {
-		warning = "将永久删除任务、会话快照、整个副本及本地分支。未提交的文件和未推送的提交可能无法恢复。"
-		label = "确认丢弃并删除"
+		warning = tx("将永久删除任务、会话快照、整个副本及本地分支。未提交的文件和未推送的提交可能无法恢复。")
+		label = tx("确认丢弃并删除")
 	} else if !row.Git.Merged {
-		spaceHint(c, "想保留分支，可在「工作区空间」中清理干净的副本。")
+		spaceHint(c, tx("想保留分支，可在「工作区空间」中清理干净的副本。"))
 	}
 	ui.Text(c, warning).FontSize(13).TextColor(c.Theme().Danger)
 	clean := !d.discard && row.DropWithWorkspace()

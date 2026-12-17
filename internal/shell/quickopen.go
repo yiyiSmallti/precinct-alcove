@@ -138,7 +138,7 @@ func (s *Shell) openQuick() {
 			}
 			q.listed, q.stop = true, nil
 			if err != nil {
-				q.err = "读不了这个文件夹：" + describe(err)
+				q.err = tx("读不了这个文件夹：") + describe(err)
 				return
 			}
 			q.files, q.cut = files, cut
@@ -230,7 +230,7 @@ func findQuick(ctx context.Context, dir, active string, files, recent []string, 
 		if active == "" {
 			return nil, nil
 		}
-		return []quickItem{{path: active, title: fmt.Sprintf("转到第 %d 行", ask.Line), sub: filepath.Base(active), line: ask.Line}}, nil
+		return []quickItem{{path: active, title: fmt.Sprintf(tx("转到第 %d 行"), ask.Line), sub: filepath.Base(active), line: ask.Line}}, nil
 	}
 	var items []quickItem
 	for _, m := range fileops.FuzzyMatchFiles(ctx, files, ask.PathQuery, recent, 0) {
@@ -239,7 +239,7 @@ func findQuick(ctx context.Context, dir, active string, files, recent []string, 
 			it.sub = ""
 		}
 		if m.Recent {
-			it.note = "最近"
+			it.note = tx("最近")
 		}
 		items = append(items, it)
 	}
@@ -251,7 +251,7 @@ func symbolWord(kind string) string {
 		"fn": "函数", "method": "方法", "class": "类", "iface": "接口", "struct": "结构", "type": "类型",
 		"enum": "枚举", "const": "常量", "var": "变量", "mod": "模块", "heading": "标题",
 	}[kind]; w != "" {
-		return w
+		return tx(w)
 	}
 	return kind
 }
@@ -266,10 +266,10 @@ func (s *Shell) quickDialog(c *ui.Context, pal *palette) {
 	pick := -1
 	ui.DialogBase(c, &q.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.18)).Justify(ui.Start).Padding(96, 0, 0)
-		floatSurface(c, pal, panel.Key("quick-open").Width(600).MaxWidthPercent(90)).Clip().Label("打开文件")
+		floatSurface(c, pal, panel.Key("quick-open").Width(600).MaxWidthPercent(90)).Clip().Label(tx("打开文件"))
 		ui.Row(c).Height(52).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := bareField(c, &q.query, 15).Placeholder("文件名，加 :行号 到那一行，@ 找符号").Label("要打开的文件").Grow(1).AutoFocus()
+			in := bareField(c, &q.query, 15).Placeholder(tx("文件名，加 :行号 到那一行，@ 找符号")).Label(tx("要打开的文件")).Grow(1).AutoFocus()
 			down, up := in.Shortcut(0, ui.KeyDown), in.Shortcut(0, ui.KeyUp)
 			switch {
 			case in.Changed():
@@ -296,16 +296,16 @@ func (s *Shell) quickDialog(c *ui.Context, pal *palette) {
 			q.list.ScrollTo(0, ui.Start)
 		}
 		if len(items) == 0 {
-			text := "没有匹配的文件"
+			text := tx("没有匹配的文件")
 			switch {
 			case q.err != "":
 				text = q.err
 			case q.running || !q.listed:
-				text = "正在查找"
+				text = tx("正在查找")
 			case fileops.ParseQuickOpenQuery(q.query).Mode == fileops.QuickOpenSymbols:
-				text = "没有匹配的符号"
+				text = tx("没有匹配的符号")
 				if len(q.query) <= 1 {
-					text = "输入要找的函数、类型或标题的名字"
+					text = tx("输入要找的函数、类型或标题的名字")
 				}
 			}
 			ui.Text(c, text).FontSize(13).TextColor(t.TextMuted).Padding(12, 16)
@@ -318,11 +318,11 @@ func (s *Shell) quickDialog(c *ui.Context, pal *palette) {
 		}
 		ui.Row(c).Height(32).Padding(0, 12).Gap(12).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			for _, h := range []string{"↑↓ 选择", "↵ 打开", "Esc 关闭"} {
-				ui.Text(c, h).FontSize(11).TextColor(pal.subtle)
+				ui.Text(c, tx(h)).FontSize(11).TextColor(pal.subtle)
 			}
 			ui.Spacer(c)
 			if q.cut {
-				ui.Text(c, fmt.Sprintf("文件太多，只列出了前 %d 个", len(q.files))).FontSize(11).TextColor(pal.subtle)
+				ui.Text(c, txn("文件太多，只列出了前 %d 个", len(q.files))).FontSize(11).TextColor(pal.subtle)
 			}
 		})
 	})

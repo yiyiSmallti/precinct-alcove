@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -10,6 +11,7 @@ import (
 )
 
 func tx(source string) string                      { return i18n.T(source) }
+func txAs(source, sense string) string             { return i18n.As(source, sense) }
 func txn(source string, n int, args ...any) string { return i18n.N(source, n, args...) }
 
 // LoadLanguage runs before the first window and before notification hooks.
@@ -99,4 +101,13 @@ func terminalWhy(why string) string {
 		return fmt.Sprintf(tx(terminalStartup), program)
 	}
 	return tx(why)
+}
+
+// txOnly translates s only when it is one of the given phrases Alcove itself
+// writes, so a title a person chose is never taken for one of ours.
+func txOnly(s string, ours ...string) string {
+	if slices.Contains(ours, s) {
+		return tx(s)
+	}
+	return s
 }

@@ -39,7 +39,7 @@ func (s *Shell) saveDesk(path string, snapshot *tabs.Layout) {
 			s.mu.Unlock()
 			if done {
 				if err != nil {
-					s.post(func() { s.notice = "分屏布局未保存：" + describe(err) })
+					s.post(func() { s.notice = tx("分屏布局未保存：") + describe(err) })
 				}
 				return
 			}

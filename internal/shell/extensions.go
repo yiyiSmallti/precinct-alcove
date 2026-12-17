@@ -141,7 +141,7 @@ func (s *Shell) addExtensionCommands(out []command) []command {
 		}
 		for _, p := range r.Contributes.Panels {
 			page := panelPage(r.Name, p.ID)
-			out = append(out, command{key: page, title: p.Title, icon: icPanel, sub: "面板 · " + r.Name, run: func() { s.page = page }})
+			out = append(out, command{key: page, title: p.Title, icon: icPanel, sub: fmt.Sprintf(tx("面板 · %s"), r.Name), run: func() { s.page = page }})
 		}
 	}
 	return out
@@ -181,7 +181,7 @@ func (s *Shell) runExtension(r host.Installed, id, event string) {
 			continue
 		}
 		if !s.extensionAvailable(cmd) {
-			s.notice = "请先选择工作区"
+			s.notice = tx("请先选择工作区")
 			return
 		}
 		s.extensionLog(r.Name + " · " + event + " " + cmd.ID)
@@ -205,7 +205,7 @@ func (s *Shell) runExtension(r host.Installed, id, event string) {
 			s.ext.status[r.Name+"#"+r.SHA256+"#"+cmd.Target] = cmd.Text
 		case "ui.action":
 			if r.SignedBy < 0 || r.Sidecar == "" {
-				s.notice = "仅已签名插件可以调用后台进程"
+				s.notice = tx("仅已签名插件可以调用后台进程")
 				return
 			}
 			calls := s.calls()
@@ -243,9 +243,9 @@ func (s *Shell) extensionPanel(c *ui.Context, pal *palette) {
 			if s.page != panelPage(r.Name, p.ID) {
 				continue
 			}
-			pageHeader(c, pal, head{title: p.Title, parents: []crumb{{label: "插件", open: s.openPlugins}}})
+			pageHeader(c, pal, head{title: p.Title, parents: []crumb{{label: tx("插件"), open: s.openPlugins}}})
 			columnPage(c, pal, colW, func() {
-				ui.Text(c, "来自 "+r.Name).FontSize(12).TextColor(c.Theme().TextMuted)
+				ui.Text(c, fmt.Sprintf(tx("来自 %s"), r.Name)).FontSize(12).TextColor(c.Theme().TextMuted)
 				for i, item := range p.Items {
 					if item.Command == "" {
 						ui.Text(c, item.Text).Selectable()
@@ -278,13 +278,13 @@ func (s *Shell) extensionWindow(c *ui.Context, pal *palette) {
 		s.window(c, pal, ui.Row(c).Grow(1).MinHeight(0))
 		ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Background(pal.content).Children(func() {
 			if warning {
-				title := "开发者模式 · 允许未签名插件"
+				title := tx("开发者模式 · 允许未签名插件")
 				if w := s.ext.watch; w != nil && w.active == nil {
-					title = "开发者模式 · 插件已暂停，请检查或重新同意"
+					title = tx("开发者模式 · 插件已暂停，请检查或重新同意")
 				}
 				ui.Icon(c, icAlert).Size(14, 14).TextColor(pal.waiting)
 				ui.Text(c, title).FontSize(12).TextColor(pal.waiting).Shrink(0)
-				if s.localExtensions() && smallButton(c, btnSecondary, "开发工具").Clicked() {
+				if s.localExtensions() && smallButton(c, btnSecondary, tx("开发工具")).Clicked() {
 					s.page = extensionTools
 				}
 			}
@@ -363,12 +363,12 @@ func (s *Shell) acceptSnapshot(w *devWatch, p *development.Snapshot, err error) 
 	s.clearDevStatus(old)
 	w.active, w.pending, w.problem = nil, nil, ""
 	if err != nil {
-		w.problem = err.Error()
+		w.problem = describe(err)
 		s.extensionLog("暂停加载 · " + w.problem)
 		return
 	}
 	if _, exists := s.installed(p.Name); exists {
-		w.problem = "与已安装插件同名，请更换开发包名"
+		w.problem = tx("与已安装插件同名，请更换开发包名")
 		s.extensionLog(w.problem)
 		return
 	}

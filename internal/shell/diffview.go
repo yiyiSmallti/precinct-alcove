@@ -141,7 +141,7 @@ func (s *Shell) reloadDiff() {
 			d.clearDiffSelection()
 			d.loading, d.browser, d.res = false, browser, nil
 			if err != nil {
-				d.err = err.Error()
+				d.err = tx(err.Error())
 				return
 			}
 			d.res, d.since = &index.Diff, since
@@ -166,7 +166,7 @@ func (s *Shell) mergeDiff(d *diffState) {
 					return
 				}
 				if err != nil {
-					s.diff.mergeErr = err.Error()
+					s.diff.mergeErr = tx(err.Error())
 				}
 			}
 		})

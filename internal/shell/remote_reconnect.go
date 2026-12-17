@@ -63,7 +63,7 @@ func (s *Shell) pruneDesktop(snap *mesh.Snapshot) {
 					v.current = ""
 				}
 				if len(tk.queued) > 0 {
-					s.notice = "远端任务已删除，未补发排队消息"
+					s.notice = tx("远端任务已删除，未补发排队消息")
 				}
 			}
 		}
@@ -153,7 +153,7 @@ func (s *Shell) queueOffline(v *wsView, t *taskView, text, mode string, restore 
 		}
 		setDraft(&v.draft, text)
 		s.remote.offlineDraft[v] = offlinePrompt{text, v.draftRuntime, s.taskPermission(v, nil)}
-		s.notice = "重新连接后发送，编辑草稿可取消补发"
+		s.notice = tx("重新连接后发送，编辑草稿可取消补发")
 	} else {
 		if mode == "steer" {
 			t.dropSteering(text)
@@ -164,7 +164,7 @@ func (s *Shell) queueOffline(v *wsView, t *taskView, text, mode string, restore 
 		} else {
 			t.queued = append(t.queued, queuedMsg{id: newID()[:8], text: text})
 		}
-		s.notice = "已排队，重新连接后自动发送"
+		s.notice = tx("已排队，重新连接后自动发送")
 	}
 	s.retryDesktop()
 }

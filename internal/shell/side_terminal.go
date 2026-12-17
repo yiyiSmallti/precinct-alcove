@@ -9,7 +9,7 @@ import (
 
 func (s *Shell) newSideTerminal(v *wsView, tk *taskView, side *sideState) {
 	if tk != nil && tk.meta.Worktree == nil && tk.meta.PendingWorktree != nil {
-		s.notice = "任务的独立副本还没准备好，请稍后再开终端"
+		s.notice = tx("任务的独立副本还没准备好，请稍后再开终端")
 		return
 	}
 	if s.isRemote() {
@@ -47,9 +47,9 @@ func (s *Shell) terminalInSide(v *wsView, tk *taskView) bool {
 func (s *Shell) terminalOverview(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c).Padding(8, 16).AlignItems(ui.Center).Gap(8).Children(func() {
-			heading(c, "任务概览", headingCard)
+			heading(c, tx("任务概览"), headingCard)
 			ui.Spacer(c)
-			if smallButton(c, btnSecondary, "将终端移回主区域").Clicked() {
+			if smallButton(c, btnSecondary, tx("将终端移回主区域")).Clicked() {
 				tk.side.closeTab(tabIDTerminal(tk.meta.ID))
 			}
 		})

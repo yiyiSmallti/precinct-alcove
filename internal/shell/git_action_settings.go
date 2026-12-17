@@ -20,7 +20,7 @@ func (s *Shell) editGitRecipe(id string) {
 		s.post(func() {
 			e.busy = false
 			if err != nil {
-				e.err = err.Error()
+				e.err = tx(err.Error())
 				return
 			}
 			e.before, e.draft = r, r
@@ -119,7 +119,7 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 						s.post(func() {
 							e.busy = false
 							if err != nil {
-								e.err = err.Error()
+								e.err = tx(err.Error())
 								return
 							}
 							e.before, e.saved, e.err = next, true, ""

@@ -169,7 +169,7 @@ func (s *Shell) searchHistory() {
 }
 func historyProject(dir string) string {
 	if dir == "" {
-		return "未知项目"
+		return tx("未知项目")
 	}
 	return filepath.Base(dir)
 }
@@ -185,11 +185,11 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 	}
 	ui.Column(c).Padding(12, 12, 0).Gap(8).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			fieldLook(c, pal, ui.TextInput(c, &h.filter.Query), btnM, fieldRest).Placeholder("搜索标题和对话全文").Label("搜索历史").Grow(1).MinWidth(0)
+			fieldLook(c, pal, ui.TextInput(c, &h.filter.Query), btnM, fieldRest).Placeholder(tx("搜索标题和对话全文")).Label(tx("搜索历史")).Grow(1).MinWidth(0)
 			if h.busy || h.searching {
 				ui.Spinner(c)
 			}
-			if iconButton(c, pal, icReload, "刷新历史", false).Disabled(h.busy).Clicked() {
+			if iconButton(c, pal, icReload, tx("刷新历史"), false).Disabled(h.busy).Clicked() {
 				s.scanHistory()
 			}
 		})
@@ -201,7 +201,7 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 			}{
 				{"项目", h.dirs, &h.filter.Project}, {"执行者", h.agents, &h.filter.Agent},
 			} {
-				label := item.label
+				label := tx(item.label)
 				if *item.key != "" {
 					if item.label == "项目" {
 						label = clip(historyProject(*item.key), 16)
@@ -209,8 +209,8 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 						label = clip(termsess.Title(*item.key), 16)
 					}
 				}
-				smallButton(c, btnSecondary, label).Label("筛选" + item.label).Tooltip(*item.key).PopoverMenuButton(func(m *ui.Menu) {
-					if m.Item("全部" + item.label).Radio(*item.key == "").Chosen() {
+				smallButton(c, btnSecondary, label).Label(historyFilterLabel(item.label)).Tooltip(*item.key).PopoverMenuButton(func(m *ui.Menu) {
+					if m.Item(historyAllLabel(item.label)).Radio(*item.key == "").Chosen() {
 						*item.key = ""
 					}
 					for _, value := range item.values {
@@ -224,15 +224,15 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 					}
 				})
 			}
-			label := "时间"
+			label := tx("时间")
 			if h.days != 0 {
-				label = fmt.Sprintf("近 %d 天", h.days)
+				label = txn("近 %d 天", h.days)
 			}
-			smallButton(c, btnSecondary, label).Label("筛选时间").PopoverMenuButton(func(m *ui.Menu) {
+			smallButton(c, btnSecondary, label).Label(tx("筛选时间")).PopoverMenuButton(func(m *ui.Menu) {
 				for _, day := range []int{0, 1, 7, 30, 90} {
-					text := "全部时间"
+					text := tx("全部时间")
 					if day > 0 {
-						text = fmt.Sprintf("近 %d 天", day)
+						text = txn("近 %d 天", day)
 					}
 					if m.Item(text).Radio(h.days == day).Chosen() {
 						h.days = day
@@ -247,13 +247,13 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 		if h.last != h.filter {
 			s.searchHistory()
 		}
-		note := fmt.Sprintf("本机会话 · %d 条", len(h.hits))
+		note := fmt.Sprintf(tx("本机会话 · %d 条"), len(h.hits))
 		if h.busy {
-			note = "正在读取本机历史…"
+			note = tx("正在读取本机历史…")
 		} else if h.searching {
-			note = "正在搜索…"
+			note = tx("正在搜索…")
 		} else if len(h.hits) == 0 {
-			note = "没有找到匹配的本机会话"
+			note = tx("没有找到匹配的本机会话")
 		}
 		ui.Text(c, note).FontSize(12).TextColor(pal.subtle)
 	})
@@ -263,7 +263,7 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 		}
 		for _, hit := range h.hits[:min(len(h.hits), h.limit)] {
 			row := hit.Session
-			b := ui.Column(c).Key(row.Key()).Gap(4).Padding(8).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label("预览历史 · " + row.Title).Tooltip(row.Dir)
+			b := ui.Column(c).Key(row.Key()).Gap(4).Padding(8).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("预览历史 · %s"), row.Title)).Tooltip(row.Dir)
 			if b.Hovered() {
 				b.Background(pal.hover)
 			}
@@ -281,7 +281,7 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 				h.start = max(0, hit.Message)
 			}
 		}
-		if len(h.hits) > h.limit && smallButton(c, btnGhost, "显示更多历史").Clicked() {
+		if len(h.hits) > h.limit && smallButton(c, btnGhost, tx("显示更多历史")).Clicked() {
 			h.limit += historyPageSize
 		}
 	})
@@ -296,51 +296,51 @@ func (s *Shell) historyPreview(c *ui.Context, pal *palette, v *wsView, hit aivau
 	}
 	ui.Column(c).Gap(8).Padding(12, 12, 0).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if smallButton(c, btnGhost, "返回历史").Disabled(h.busy).Clicked() {
+			if smallButton(c, btnGhost, tx("返回历史")).Disabled(h.busy).Clicked() {
 				h.selected = nil
 			}
 			ui.Spacer(c)
-			if smallButton(c, btnGhost, "移除记录").Disabled(h.busy).Clicked() {
+			if smallButton(c, btnGhost, tx("移除记录")).Disabled(h.busy).Clicked() {
 				h.confirm = true
 			}
 		})
 		ui.Text(c, row.Title).FontSize(13).FontWeight(600).Selectable()
 		ui.Text(c, termsess.Title(row.Agent)+" · "+row.Updated.Local().Format("2006-01-02 15:04")).FontSize(12).TextColor(pal.subtle)
-		where := "项目 · "
+		where := tx("项目 · ")
 		if row.Dir == "" {
-			where = "未记录项目，将使用当前目录 · "
+			where = tx("未记录项目，将使用当前目录 · ")
 		}
 		ui.Text(c, where+shortHomePaths(dir)).FontSize(12).TextColor(c.Theme().TextMuted).Selectable().Tooltip(dir)
 		switch {
 		case h.busy:
 			ui.Spinner(c)
 		case h.confirm:
-			ui.Text(c, "仅从 Alcove 历史中移除，原始会话会保留。").FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("仅从 Alcove 历史中移除，原始会话会保留。")).FontSize(12).TextColor(c.Theme().TextMuted)
 			ui.Row(c).Gap(8).Children(func() {
-				if smallButton(c, btnSecondary, "取消").Clicked() {
+				if smallButton(c, btnSecondary, tx("取消")).Clicked() {
 					h.confirm = false
 				}
-				if removalButton(c, "确认移除").Clicked() {
+				if removalButton(c, tx("确认移除")).Clicked() {
 					s.removeHistory(row)
 				}
 			})
 		default:
 			ui.Row(c).Gap(4).Children(func() {
 				if row.CanResume() {
-					if smallButton(c, btnSecondary, "终端恢复").Clicked() {
+					if smallButton(c, btnSecondary, tx("终端恢复")).Clicked() {
 						s.continueHistory(row, dir, viewTerminal, "")
 					}
-					if termsess.Rich(row.Agent) && smallButton(c, btnSecondary, "对话恢复").Clicked() {
+					if termsess.Rich(row.Agent) && smallButton(c, btnSecondary, tx("对话恢复")).Clicked() {
 						s.continueHistory(row, dir, viewConversation, "")
 					}
 				}
 				if len(row.Messages) > 0 {
 					destinations := s.agentDestinations()
-					hint := "生成交接草稿，确认后发送"
+					hint := tx("生成交接草稿，确认后发送")
 					if len(destinations) == 0 {
-						hint = "暂无可用的执行者，请先配置执行者"
+						hint = tx("暂无可用的执行者，请先配置执行者")
 					}
-					smallButton(c, btnPrimary, "交给…").Disabled(len(destinations) == 0).Tooltip(hint).PopoverMenuButton(func(m *ui.Menu) {
+					smallButton(c, btnPrimary, tx("交给…")).Disabled(len(destinations) == 0).Tooltip(hint).PopoverMenuButton(func(m *ui.Menu) {
 						for _, d := range destinations {
 							if m.Item(d.label).Chosen() {
 								s.continueHistory(row, dir, "", d.kind)
@@ -350,7 +350,7 @@ func (s *Shell) historyPreview(c *ui.Context, pal *palette, v *wsView, hit aivau
 				}
 			})
 			if !row.CanResume() && len(row.Messages) > 0 {
-				ui.Text(c, "此记录无法原地恢复，可交给执行者在新会话中继续。").FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, tx("此记录无法原地恢复，可交给执行者在新会话中继续。")).FontSize(12).TextColor(pal.subtle)
 			}
 		}
 		if h.problem != "" {
@@ -358,7 +358,7 @@ func (s *Shell) historyPreview(c *ui.Context, pal *palette, v *wsView, hit aivau
 		}
 	})
 	paneBody(c, fmt.Sprintf("history-preview-%s-%d", row.Key(), h.start), 12, func() {
-		if h.start > 0 && smallButton(c, btnGhost, "更早消息").Clicked() {
+		if h.start > 0 && smallButton(c, btnGhost, tx("更早消息")).Clicked() {
 			h.start = max(0, h.start-historyPageSize)
 		}
 		end := min(len(row.Messages), h.start+historyPageSize)
@@ -366,17 +366,17 @@ func (s *Shell) historyPreview(c *ui.Context, pal *palette, v *wsView, hit aivau
 			msg := row.Messages[i]
 			name := termsess.Title(row.Agent)
 			if msg.User {
-				name = "你"
+				name = tx("你")
 			}
 			if i == hit.Message {
-				name += " · 搜索命中"
+				name += tx(" · 搜索命中")
 			}
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(pal.subtle)
 				ui.Text(c, msg.Text).FontSize(13).Selectable()
 			})
 		}
-		if end < len(row.Messages) && smallButton(c, btnGhost, "后续消息").Clicked() {
+		if end < len(row.Messages) && smallButton(c, btnGhost, tx("后续消息")).Clicked() {
 			h.start = end
 		}
 	})
@@ -400,4 +400,18 @@ func (s *Shell) removeHistory(row aivault.Session) {
 			s.searchHistory()
 		})
 	}()
+}
+
+func historyFilterLabel(kind string) string {
+	if kind == "项目" {
+		return tx("筛选项目")
+	}
+	return tx("筛选执行者")
+}
+
+func historyAllLabel(kind string) string {
+	if kind == "项目" {
+		return tx("全部项目")
+	}
+	return tx("全部执行者")
 }

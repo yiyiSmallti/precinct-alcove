@@ -73,7 +73,7 @@ func (s *Shell) saveDiffPrefs(p diffPrefs) {
 		if err != nil {
 			s.post(func() {
 				if s.diff != nil && s.diff.browser != nil {
-					s.diff.browser.prefErr = "无法保存显示偏好：" + err.Error()
+					s.diff.browser.prefErr = tx("无法保存显示偏好：") + err.Error()
 					return
 				}
 				s.notice = tx("无法保存改动对比的设置：") + describe(err)

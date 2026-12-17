@@ -143,7 +143,7 @@ func (s *Shell) networkRows(c *ui.Context, pal *palette, t *browserTab) {
 		n.open = ""
 	}
 	if len(n.list) == 0 && len(t.entries) == 0 {
-		ui.Text(c, "暂无记录").FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, tx("暂无记录")).FontSize(12).TextColor(pal.subtle)
 	}
 	for _, r := range n.list {
 		line := requestLine(r)

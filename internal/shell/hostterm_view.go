@@ -220,7 +220,7 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 		if err := rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil); err != nil {
 			s.post(func() {
 				if s.remote.activeClient == rc {
-					s.notice = "终端输入失败：" + describe(err)
+					s.notice = tx("终端输入失败：") + describe(err)
 				}
 			})
 		}
@@ -237,7 +237,7 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 	}
 	term, err := vterm.New(opts)
 	if err != nil {
-		hs.err = err.Error()
+		hs.err = tx(err.Error())
 	}
 	started(term)
 	hs.term = term
@@ -252,7 +252,7 @@ func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
 	wsID, sid, rc := v.ws.ID, tk.meta.ID, s.remote.activeClient
 	hs.client = rc
 	if rc == nil {
-		hs.err = "正在重新连接"
+		hs.err = tx("正在重新连接")
 		return
 	}
 	go func() {
@@ -305,7 +305,7 @@ func (hs *hostScreen) mark(set *termmarks.Set) {
 func (s *Shell) clearHostTerminal(tk *taskView, hs *hostScreen) {
 	rc := hs.client
 	if !clientAlive(rc) {
-		s.notice = "清空终端失败：连接已断开"
+		s.notice = tx("清空终端失败：连接已断开")
 		return
 	}
 	go func() {
@@ -314,7 +314,7 @@ func (s *Shell) clearHostTerminal(tk *taskView, hs *hostScreen) {
 		err := rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: hs.wsID, SessionID: hs.sid, Clear: true}, nil)
 		s.post(func() {
 			if err != nil {
-				s.notice = "清空终端失败：" + describe(err)
+				s.notice = tx("清空终端失败：") + describe(err)
 				return
 			}
 			tk.termTools.cleared(hs.term)

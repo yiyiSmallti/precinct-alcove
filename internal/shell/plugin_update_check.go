@@ -46,7 +46,7 @@ func (s *Shell) checkPluginUpdates() {
 	check := &pluginUpdateCheck{}
 	s.pluginCheck = check
 	check.timer = time.AfterFunc(time.Minute, func() {
-		s.post(func() { check.finish("检查更新超时，请重试") })
+		s.post(func() { check.finish(tx("检查更新超时，请重试")) })
 	})
 	calls := s.calls()
 	go func() {
@@ -55,7 +55,7 @@ func (s *Shell) checkPluginUpdates() {
 		// Do not submit the form: refresh with values.index would save an
 		// unfinished edit and silently change the trusted market source.
 		if err := calls.UIAction(ctx, marketPlugin, "market", "refresh", json.RawMessage("{}")); err != nil {
-			s.post(func() { check.finish("无法检查插件更新，" + describe(err)) })
+			s.post(func() { check.finish(fmt.Sprintf(tx("无法检查插件更新，%s"), describe(err))) })
 		}
 	}()
 }
@@ -63,13 +63,13 @@ func (s *Shell) checkPluginUpdates() {
 func (s *Shell) pluginCheckButton(c *ui.Context, f *settingsForm) {
 	checking := s.pluginCheck.running() || (f != nil && marketReading(f.page) && (s.pluginCheck == nil || s.pluginCheck.err == ""))
 	enabled := f != nil && !checking && !f.busy && !s.planBusy && s.plan == nil
-	label := "检查更新"
+	label := tx("检查更新")
 	if checking {
-		label = "正在检查…"
+		label = tx("正在检查…")
 	}
 	b := usableButton(c, btnSecondary, label, enabled)
 	if f == nil {
-		b.Tooltip("插件市场启动后即可检查更新")
+		b.Tooltip(tx("插件市场启动后即可检查更新"))
 	}
 	if b.Clicked() && enabled {
 		if s.page == PagePlugins && s.pluginFilter == 2 {
@@ -96,7 +96,7 @@ func (s *Shell) pluginCheckMessage(f *settingsForm, name string) (message, actio
 		if name == "" {
 			return
 		} // The list already has a dedicated notice.
-		return "请先更新 Alcove，再检查插件更新", "", true
+		return tx("请先更新 Alcove，再检查插件更新"), "", true
 	}
 	if f.err != "" {
 		return f.err, "", true
@@ -115,9 +115,9 @@ func (s *Shell) pluginCheckMessage(f *settingsForm, name string) (message, actio
 	}
 	groups := marketGroups(marketPlugin, "market", f.page.Sections, marketCards(f.page))
 	if n := len(groups[0].cards); n > 0 {
-		return fmt.Sprintf("检查完成，%d 个插件可更新", n), "", false
+		return txn("检查完成，%d 个插件可更新", n), "", false
 	}
-	return "检查完成，未发现可用更新", "", false
+	return tx("检查完成，未发现可用更新"), "", false
 }
 
 // withAction keeps the 更新 button in the row; a page that already shows
@@ -142,7 +142,7 @@ func (s *Shell) pluginCheckResult(c *ui.Context, f *settingsForm, name string, w
 		ui.Text(c, message).FontSize(12.5).TextColor(color).Grow(1).MinWidth(0).Selectable()
 		if action != "" {
 			enabled := !f.busy && !s.planBusy && s.plan == nil && !s.busy[name]
-			if usableButton(c, btnPrimary, "更新", enabled).Clicked() && enabled {
+			if usableButton(c, btnPrimary, tx("更新"), enabled).Clicked() && enabled {
 				s.submit(marketPlugin, "market", f, action)
 			}
 		}
@@ -164,7 +164,7 @@ func pluginUpdateOffer(page settingsPage, name string, checked bool) (string, st
 		for _, fd := range sec.Fields {
 			if fd.Type == "button" && fd.Label == "更新" && (fd.ID == "install:"+name || fd.ID == "update:"+name) {
 				if facts == "" {
-					facts = "有新版本可用"
+					facts = tx("有新版本可用")
 				}
 				return facts, fd.ID
 			}
@@ -174,13 +174,13 @@ func pluginUpdateOffer(page settingsPage, name string, checked bool) (string, st
 				return facts, ""
 			}
 			if strings.Contains(facts, "已安装") {
-				return "未发现可用更新", ""
+				return tx("未发现可用更新"), ""
 			}
 		}
 		break
 	}
 	if checked {
-		return "当前插件市场未收录此插件", ""
+		return tx("当前插件市场未收录此插件"), ""
 	}
 	return "", ""
 }

@@ -79,7 +79,7 @@ func (d *workspaceDesk) load(s *Shell, v *wsView) {
 	d.path = tabs.Path(s.App.Layout.Root, s.remote.activeID+"\x00"+v.ws.ID)
 	l, err := s.loadDesk(d.path)
 	if err != nil {
-		s.notice = "无法恢复分屏：" + describe(err)
+		s.notice = tx("无法恢复分屏：") + describe(err)
 		d.path = ""
 		return
 	}
@@ -447,7 +447,7 @@ func (s *Shell) deskSource(e ui.Element, v *wsView, tk *taskView, st *sideState,
 			name string
 			edge tabs.Edge
 		}{{"移至主区标签", tabs.Center}, {"移至右侧分栏", tabs.Right}, {"移至下方分栏", tabs.Down}} {
-			if m.Item(a.name).Chosen() {
+			if m.Item(tx(a.name)).Chosen() {
 				d := &v.desk
 				starting := d.layout == nil
 				if starting {
@@ -498,24 +498,24 @@ func (s *Shell) deskTitle(v *wsView, t tabs.Tab) string {
 	}
 	switch t.Kind {
 	case tabs.Tree:
-		return "文件"
+		return tx("文件")
 	case tabs.File:
 		return filepath.Base(t.Resource)
 	case tabs.Changes:
-		return "改动"
+		return tx("改动")
 	case tabs.Browser:
 		if b := s.webTabOf(v.ws.ID, t.Resource); b != nil && b.name() != "" {
 			return b.name()
 		}
-		return "浏览器"
+		return tx("浏览器")
 	}
 	if tk := v.tasks[t.TaskID]; tk != nil {
 		if t.Kind == tabs.Terminal {
-			return "终端 · " + taskTitle(tk)
+			return fmt.Sprintf(tx("终端 · %s"), taskTitle(tk))
 		}
 		return taskTitle(tk)
 	}
-	return "新任务"
+	return tx("新任务")
 }
 
 func deskKey(id int) string { return fmt.Sprintf("desk-%d", id) }

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -146,8 +147,6 @@ func (s *Shell) readBehind(wsID string, tk *taskView) {
 	})
 }
 
-const desktopGoneNotice = "的连接已断开，正在自动重连…"
-
 // desktopGone is the end of the connection the window shows a device
 // through: reported by the mesh, or seen by watchDesktop.
 func (s *Shell) desktopGone(rc *mesh.RemoteClient) {
@@ -156,7 +155,8 @@ func (s *Shell) desktopGone(rc *mesh.RemoteClient) {
 	}
 	s.remote.activeClient = nil
 	closeHostScreens(s.views)
-	s.notice = "与远程设备「" + s.remote.activeName + "」" + desktopGoneNotice
+	s.remote.goneNotice = fmt.Sprintf(tx("与远程设备「%s」的连接已断开，正在自动重连…"), s.remote.activeName)
+	s.notice = s.remote.goneNotice
 	// An ssh/WSL host reconnects through its own link, forwards included.
 	if rc.Done() != nil && !linkedTransport(s.remote.activeTransport) {
 		s.retryDesktop()

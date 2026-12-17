@@ -98,7 +98,7 @@ func (s *Shell) goToRefHome(gh *gitHistoryOverlayState, ref githistory.Ref) {
 			home, ok := homes[ref.ID]
 			v := s.views[home.wsID]
 			if err != nil || !ok || v == nil || home.taskID != "" && v.tasks[home.taskID] == nil {
-				gh.statusLevel, gh.statusMsg = "warn", "这个分支已经不在别的任务或工作区里了，请刷新。"
+				gh.statusLevel, gh.statusMsg = "warn", tx("这个分支已经不在别的任务或工作区里了，请刷新。")
 				return
 			}
 			s.closeGitHistory()
@@ -117,32 +117,32 @@ func (s *Shell) gitRefMenu(m *ui.Menu, gh *gitHistoryOverlayState, item githisto
 	current := gh.currentRef != nil && ref.ID == gh.currentRef.ID
 	away := gh.refElsewhere[ref.ID]
 	if branch && !current && !away {
-		if m.Item("切换到此分支").Disabled(gh.blocked()).Chosen() {
+		if m.Item(tx("切换到此分支")).Disabled(gh.blocked()).Chosen() {
 			s.selectGitCommit(gh, item.ID)
 			gh.pending = &gitHistoryPendingAction{kind: ghActionCheckoutBranch, commit: item, branchRef: &ref}
 		}
 	}
 	if away {
 		if _, ok := gh.refHomes[ref.ID]; !ok {
-			m.Item("已在别的文件夹检出").Disabled(true)
-		} else if m.Item("转到使用此分支的位置").Chosen() {
+			m.Item(tx("已在别的文件夹检出")).Disabled(true)
+		} else if m.Item(tx("转到使用此分支的位置")).Chosen() {
 			s.goToRefHome(gh, ref)
 		}
 	}
-	label := "复制分支名"
+	label := tx("复制分支名")
 	if !branch {
-		label = "复制标签名"
+		label = tx("复制标签名")
 	}
 	if m.Item(label).Chosen() {
 		s.copyText(ref.Name)
-		gh.statusLevel, gh.statusMsg = "ok", "已复制 "+ref.Name
+		gh.statusLevel, gh.statusMsg = "ok", tx("已复制 ")+ref.Name
 	}
 }
 
 // gitMoreRefs is the +N after a row's labels; each hidden one gets its menu.
 func (s *Shell) gitMoreRefs(c *ui.Context, pal *palette, gh *gitHistoryOverlayState, item githistory.Commit, rest []githistory.Ref) {
 	b := ui.Row(c).Key("more-refs").Height(18).Padding(0, 4).Radius(radS).AlignItems(ui.Center).Shrink(0).
-		Cursor(ui.CursorPointer).Focusable().Label("其他分支和标签")
+		Cursor(ui.CursorPointer).Focusable().Label(tx("其他分支和标签"))
 	if b.Hovered() {
 		b.Background(pal.hover)
 	}
@@ -162,15 +162,15 @@ func (s *Shell) gitCommitMenu(m *ui.Menu, gh *gitHistoryOverlayState, item githi
 		s.selectGitCommit(gh, item.ID)
 		gh.pending = &gitHistoryPendingAction{kind: kind, commit: item}
 	}
-	if m.Item("查看 Diff").Chosen() {
+	if m.Item(tx("查看 Diff")).Chosen() {
 		s.selectGitCommit(gh, item.ID)
 		gh.diffFull = true
 	}
 	m.Separator()
-	if m.Item("检出提交").Disabled(gh.blocked()).Chosen() {
+	if m.Item(tx("检出提交")).Disabled(gh.blocked()).Chosen() {
 		ask(ghActionCheckout)
 	}
-	if m.Item("从此处建分支…").Disabled(gh.blocked()).Chosen() {
+	if m.Item(tx("从此处建分支…")).Disabled(gh.blocked()).Chosen() {
 		ask(ghActionCreateBranch)
 	}
 	if m.Item("Cherry-pick").Disabled(gh.blocked() || merge).Chosen() {
@@ -180,15 +180,15 @@ func (s *Shell) gitCommitMenu(m *ui.Menu, gh *gitHistoryOverlayState, item githi
 		ask(ghActionRevert)
 	}
 	m.Separator()
-	if m.Item("复制提交哈希").Chosen() {
+	if m.Item(tx("复制提交哈希")).Chosen() {
 		s.copyCommitHash(gh, item)
 	}
-	if m.Item("复制提交说明").Chosen() {
+	if m.Item(tx("复制提交说明")).Chosen() {
 		s.copyText(item.Message)
-		gh.statusLevel, gh.statusMsg = "ok", "已复制提交说明"
+		gh.statusLevel, gh.statusMsg = "ok", tx("已复制提交说明")
 	}
 	m.Separator()
-	if m.Item("让 Agent 解释").Chosen() {
+	if m.Item(tx("让 Agent 解释")).Chosen() {
 		s.explainGitCommit(gh, item)
 	}
 }

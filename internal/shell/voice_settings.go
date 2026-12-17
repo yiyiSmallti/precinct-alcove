@@ -86,7 +86,7 @@ func (s *Shell) saveVoice(change func(*speech.Settings)) {
 		s.settingsSave.Lock()
 		defer s.settingsSave.Unlock()
 		if err := s.App.SaveVoice(cfg); err != nil {
-			s.post(func() { s.notice = "无法保存语音设置：" + describe(err) })
+			s.post(func() { s.notice = tx("无法保存语音设置：") + describe(err) })
 		}
 	}()
 }
@@ -133,19 +133,29 @@ func (s *Shell) voiceSettings(c *ui.Context, pal *palette) {
 
 // voiceChoice is a setting with a few values, saved as it is picked.
 func (s *Shell) voiceChoice(c *ui.Context, pal *palette, label, hint, cur string, ids, names []string, set func(*speech.Settings, string)) {
-	prefRow(c, pal, label, hint, func() {
+	prefRow(c, pal, tx(label), tx(hint), func() {
 		i := max(slices.Index(ids, cur), 0)
-		if segmentPick(c, pal, "voice-"+label, label, &i, names...) {
+		if segmentPick(c, pal, "voice-"+label, tx(label), &i, voiceTx(names)...) {
 			s.saveVoice(func(v *speech.Settings) { set(v, ids[i]) })
 		}
 	})
 }
 
+// voiceTx is the names of a list's choices, as the window's language says them.
+func voiceTx(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = tx(n)
+	}
+	return out
+}
+
 // voiceSelect is voiceChoice of many values, in a menu.
 func (s *Shell) voiceSelect(c *ui.Context, pal *palette, label, hint, cur string, ids, names []string, set func(*speech.Settings, string)) {
-	prefRow(c, pal, label, hint, func() {
+	prefRow(c, pal, tx(label), tx(hint), func() {
+		names := voiceTx(names)
 		pick := names[max(slices.Index(ids, cur), 0)]
-		if ui.Select(c, &pick, names).Label(label).Width(240).Changed() {
+		if ui.Select(c, &pick, names).Label(tx(label)).Width(240).Changed() {
 			if i := slices.Index(names, pick); i >= 0 {
 				s.saveVoice(func(v *speech.Settings) { set(v, ids[i]) })
 			}
@@ -154,8 +164,8 @@ func (s *Shell) voiceSelect(c *ui.Context, pal *palette, label, hint, cur string
 }
 
 func (s *Shell) voiceToggle(c *ui.Context, pal *palette, label, hint string, on bool, set func(*speech.Settings, bool)) {
-	prefRow(c, pal, label, hint, func() {
-		if toggle(c, &on).Label(label).Changed() {
+	prefRow(c, pal, tx(label), tx(hint), func() {
+		if toggle(c, &on).Label(tx(label)).Changed() {
 			s.saveVoice(func(v *speech.Settings) { set(v, on) })
 		}
 	})
@@ -224,9 +234,9 @@ func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 	}
 	ids, names = nil, nil
 	for _, n := range secs {
-		name := fmt.Sprintf("%d 秒", n)
+		name := fmt.Sprintf(tx("%d 秒"), n)
 		if n == 0 {
-			name = "不自动停"
+			name = tx("不自动停")
 		}
 		ids, names = append(ids, fmt.Sprint(n)), append(names, name)
 	}
@@ -268,12 +278,12 @@ func voiceLine(c *ui.Context, row func()) {
 func (s *Shell) voiceDownload(c *ui.Context, spec speech.ModelSpec) bool {
 	f := &s.voice.form
 	yes := false
-	voiceText(c, "要从 "+hostOf(spec.URL)+" 下载 "+speech.FormatSize(spec.SizeBytes)+"，保存在这台电脑上，下载后会核对文件是否完好。")
+	voiceText(c, fmt.Sprintf(tx("要从 %s 下载 %s，保存在这台电脑上，下载后会核对文件是否完好。"), hostOf(spec.URL), speech.FormatSize(spec.SizeBytes)))
 	voiceLine(c, func() {
-		if smallButton(c, btnPrimary, "下载 "+speech.FormatSize(spec.SizeBytes)).Clicked() {
+		if smallButton(c, btnPrimary, fmt.Sprintf(tx("下载 %s"), speech.FormatSize(spec.SizeBytes))).Clicked() {
 			f.confirm, yes = "", true
 		}
-		if smallButton(c, btnSecondary, "不下载").Clicked() {
+		if smallButton(c, btnSecondary, tx("不下载")).Clicked() {
 			f.confirm = ""
 		}
 	})
@@ -285,12 +295,12 @@ func voiceProgress(c *ui.Context, st speech.ModelStatus) bool {
 	stop := false
 	voiceLine(c, func() {
 		ui.Spinner(c)
-		text := fmt.Sprintf("正在下载 %d%%（%s / %s）", st.Progress(), speech.FormatSize(st.Downloaded), speech.FormatSize(st.Spec.SizeBytes))
+		text := fmt.Sprintf(tx("正在下载 %d%%（%s / %s）"), st.Progress(), speech.FormatSize(st.Downloaded), speech.FormatSize(st.Spec.SizeBytes))
 		if st.Status == speech.ModelVerifying {
-			text = "正在校验…"
+			text = tx("正在校验…")
 		}
 		ui.Text(c, text).FontSize(12).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
-		stop = smallButton(c, btnSecondary, "取消下载").Clicked()
+		stop = smallButton(c, btnSecondary, tx("取消下载")).Clicked()
 	})
 	return stop
 }
@@ -299,7 +309,7 @@ const brewWhisper = "brew install whisper-cpp"
 
 func (s *Shell) voiceEngineRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, "识别程序", "在本机识别要用 whisper.cpp。", func() {
+	prefRow(c, pal, tx("识别程序"), tx("在本机识别要用 whisper.cpp。"), func() {
 		voiceColumn(c, func() {
 			spec, canGet := speech.EngineSpec()
 			switch {
@@ -318,16 +328,16 @@ func (s *Shell) voiceEngineRow(c *ui.Context, pal *palette, cfg speech.Settings)
 				}
 			case canGet:
 				voiceLine(c, func() {
-					if button(c, btnSecondary, "下载 whisper.cpp（"+speech.FormatSize(spec.SizeBytes)+"）").Clicked() {
+					if button(c, btnSecondary, fmt.Sprintf(tx("下载 whisper.cpp（%s）"), speech.FormatSize(spec.SizeBytes))).Clicked() {
 						f.confirm, f.engineErr = voiceEngine, ""
 					}
 					s.voiceRecheck(c)
 				})
 			default:
-				voiceText(c, "这台电脑上还没有。请在终端里运行下面的命令安装，然后点「重新检测」。")
+				voiceText(c, tx("这台电脑上还没有。请在终端里运行下面的命令安装，然后点「重新检测」。"))
 				voiceLine(c, func() {
 					ui.Text(c, brewWhisper).FontSize(12.5).Font(pal.mono).Selectable()
-					if smallButton(c, btnSecondary, "复制命令").Clicked() {
+					if smallButton(c, btnSecondary, tx("复制命令")).Clicked() {
 						c.WriteClipboard(brewWhisper)
 					}
 					s.voiceRecheck(c)
@@ -335,8 +345,8 @@ func (s *Shell) voiceEngineRow(c *ui.Context, pal *palette, cfg speech.Settings)
 			}
 			voiceProblem(c, f.engineErr)
 			voiceLine(c, func() {
-				textField(c, pal, &f.bin, btnM, true).Label("自己的 whisper-cli 路径").Placeholder("已装在别处？填 whisper-cli 的完整路径").Width(320).MaxWidthPercent(100)
-				if usableButton(c, btnSecondary, "使用这个路径", strings.TrimSpace(f.bin) != cfg.WhisperBin).Clicked() {
+				textField(c, pal, &f.bin, btnM, true).Label(tx("自己的 whisper-cli 路径")).Placeholder(tx("已装在别处？填 whisper-cli 的完整路径")).Width(320).MaxWidthPercent(100)
+				if usableButton(c, btnSecondary, tx("使用这个路径"), strings.TrimSpace(f.bin) != cfg.WhisperBin).Clicked() {
 					s.setWhisperBin(strings.TrimSpace(f.bin))
 				}
 			})
@@ -345,7 +355,7 @@ func (s *Shell) voiceEngineRow(c *ui.Context, pal *palette, cfg speech.Settings)
 }
 
 func (s *Shell) voiceRecheck(c *ui.Context) {
-	if button(c, btnSecondary, "重新检测").Clicked() {
+	if button(c, btnSecondary, tx("重新检测")).Clicked() {
 		s.voice.form.asked = false
 	}
 }
@@ -356,11 +366,11 @@ func (s *Shell) setWhisperBin(path string) {
 	f.engineErr = ""
 	if path != "" {
 		if !filepath.IsAbs(path) {
-			f.engineErr = "请填写完整路径"
+			f.engineErr = tx("请填写完整路径")
 			return
 		}
 		if _, err := s.App.SpeechEngine(path); err != nil {
-			f.engineErr = err.Error()
+			f.engineErr = tx(err.Error())
 			return
 		}
 	}
@@ -378,7 +388,7 @@ func (s *Shell) installEngine(spec speech.ModelSpec) {
 		s.post(func() {
 			f.engineStop, f.asked = nil, false
 			if err != nil && !errors.Is(err, context.Canceled) {
-				f.engineErr = err.Error()
+				f.engineErr = tx(err.Error())
 			}
 		})
 	}()
@@ -387,7 +397,7 @@ func (s *Shell) installEngine(spec speech.ModelSpec) {
 func (s *Shell) voiceModelRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
 	t := c.Theme()
-	prefRow(c, pal, "识别模型", "越大越准，也越慢、越占内存。", func() {
+	prefRow(c, pal, tx("识别模型"), tx("越大越准，也越慢、越占内存。"), func() {
 		voiceColumn(c, func() {
 			for _, m := range f.models {
 				ui.Column(c).Key("voice-model-" + m.Spec.ID).Gap(4).Children(func() {
@@ -396,36 +406,36 @@ func (s *Shell) voiceModelRow(c *ui.Context, pal *palette, cfg speech.Settings) 
 						ui.Text(c, m.Spec.Name).FontSize(13)
 						voiceText(c, speech.FormatSize(m.Spec.SizeBytes))
 						if m.Spec.Recommended {
-							tag(c, pal, "推荐")
+							tag(c, pal, tx("推荐"))
 						}
 						switch {
 						case have && cfg.Model == m.Spec.ID:
-							toneTag(c, pal, "done", "使用中")
+							toneTag(c, pal, "done", tx("使用中"))
 						case have:
-							if smallButton(c, btnSecondary, "使用").Label("使用 " + m.Spec.Name).Clicked() {
+							if smallButton(c, btnSecondary, tx("使用")).Label(fmt.Sprintf(tx("使用 %s"), m.Spec.Name)).Clicked() {
 								s.saveVoice(func(v *speech.Settings) { v.Model = m.Spec.ID })
 							}
 						case m.Status == speech.ModelNotDownloaded && f.confirm != m.Spec.ID:
-							if smallButton(c, btnSecondary, "下载").Label("下载 " + m.Spec.Name).Clicked() {
+							if smallButton(c, btnSecondary, tx("下载")).Label(fmt.Sprintf(tx("下载 %s"), m.Spec.Name)).Clicked() {
 								f.confirm = m.Spec.ID
 							}
 						case m.Status == speech.ModelError && f.confirm != m.Spec.ID:
-							if smallButton(c, btnSecondary, "重新下载").Label("重新下载 " + m.Spec.Name).Clicked() {
+							if smallButton(c, btnSecondary, tx("重新下载")).Label(fmt.Sprintf(tx("重新下载 %s"), m.Spec.Name)).Clicked() {
 								f.confirm = m.Spec.ID
 							}
 						}
 						if m.Path != "" && f.confirm != m.Spec.ID {
 							key := "voice-model:" + m.Spec.ID
-							label := "删除"
+							label := tx("删除")
 							if s.danger.waiting(key) {
-								label = "确认删除"
+								label = tx("确认删除")
 							}
 							if removalButton(c, label).Label(label+" "+m.Spec.Name).Clicked() && s.danger.press(key) {
 								s.deleteVoiceModel(m.Spec.ID)
 							}
 						}
 					})
-					ui.Text(c, m.Spec.Summary).FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, tx(m.Spec.Summary)).FontSize(11.5).TextColor(t.TextMuted)
 					switch {
 					case f.confirm == m.Spec.ID:
 						if s.voiceDownload(c, m.Spec) {
@@ -474,7 +484,7 @@ func (s *Shell) deleteVoiceModel(id string) {
 		s.post(func() {
 			s.voice.form.asked = false
 			if err != nil {
-				s.notice = err.Error()
+				s.notice = tx(err.Error())
 			}
 		})
 	}()
@@ -484,27 +494,27 @@ func (s *Shell) deleteVoiceModel(id string) {
 // 同意并保存, and another address asks again.
 func (s *Shell) voiceServiceRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, "转写接口", "填 OpenAI 或兼容它的语音转写服务，密钥用你自己的。", func() {
+	prefRow(c, pal, tx("转写接口"), tx("填 OpenAI 或兼容它的语音转写服务，密钥用你自己的。"), func() {
 		voiceColumn(c, func() {
 			at, err := speech.NormalizeTranscriptionEndpoint(f.base)
 			same := err == nil && at == cfg.Cloud.ConsentedEndpoint
-			textField(c, pal, &f.base, btnM, true).Label("接口地址").Placeholder(speech.DefaultOpenAIBaseURL).Width(360).MaxWidthPercent(100)
-			textField(c, pal, &f.model, btnM, true).Label("转写模型").Placeholder(speech.DefaultOpenAIModel).Width(360).MaxWidthPercent(100)
-			hint := "API 密钥"
+			textField(c, pal, &f.base, btnM, true).Label(tx("接口地址")).Placeholder(speech.DefaultOpenAIBaseURL).Width(360).MaxWidthPercent(100)
+			textField(c, pal, &f.model, btnM, true).Label(tx("转写模型")).Placeholder(speech.DefaultOpenAIModel).Width(360).MaxWidthPercent(100)
+			hint := tx("API 密钥")
 			if same && f.keySet {
-				hint = "密钥已保存，留空就继续用它"
+				hint = tx("密钥已保存，留空就继续用它")
 			}
-			textField(c, pal, &f.key, btnM, true).Password().Label("API 密钥").Placeholder(hint).Width(360).MaxWidthPercent(100)
+			textField(c, pal, &f.key, btnM, true).Password().Label(tx("API 密钥")).Placeholder(hint).Width(360).MaxWidthPercent(100)
 			if err != nil {
-				voiceProblem(c, err.Error())
+				voiceProblem(c, tx(err.Error()))
 			} else {
-				voiceText(c, "语音输入时，你的录音、词表里的词和当前工作区的名字会发送到 "+hostOf(at)+"，由它转成文字。密钥保存在系统的凭据库里，只会发给这个地址。")
+				voiceText(c, fmt.Sprintf(tx("语音输入时，你的录音、词表里的词和当前工作区的名字会发送到 %s，由它转成文字。密钥保存在系统的凭据库里，只会发给这个地址。"), hostOf(at)))
 			}
 			changed := !same || f.key != "" || strings.TrimSpace(f.model) != cfg.Cloud.Model
 			voiceLine(c, func() {
-				label := "同意并保存"
+				label := tx("同意并保存")
 				if same {
-					label = "保存"
+					label = tx("保存")
 				}
 				if usableButton(c, btnPrimary, label, err == nil && changed && !f.saving).Clicked() && err == nil && changed && !f.saving {
 					s.saveVoiceService()
@@ -512,12 +522,12 @@ func (s *Shell) voiceServiceRow(c *ui.Context, pal *palette, cfg speech.Settings
 				if f.saving {
 					ui.Spinner(c)
 				}
-				if cfg.Cloud.ConsentedEndpoint != "" && usableButton(c, btnSecondary, "撤回同意并删除密钥", !f.saving).Clicked() && !f.saving {
+				if cfg.Cloud.ConsentedEndpoint != "" && usableButton(c, btnSecondary, tx("撤回同意并删除密钥"), !f.saving).Clicked() && !f.saving {
 					s.forgetVoiceService()
 				}
 			})
 			if cfg.CloudConsented() {
-				voiceText(c, "已同意把录音发送到 "+hostOf(cfg.Cloud.ConsentedEndpoint)+"。")
+				voiceText(c, fmt.Sprintf(tx("已同意把录音发送到 %s。"), hostOf(cfg.Cloud.ConsentedEndpoint)))
 			}
 			voiceProblem(c, f.cloudErr)
 		})
@@ -533,7 +543,7 @@ func (s *Shell) saveVoiceService() {
 		s.post(func() {
 			f.saving = false
 			if err != nil {
-				f.cloudErr = err.Error()
+				f.cloudErr = tx(err.Error())
 				return
 			}
 			f.key, f.asked = "", false
@@ -552,7 +562,7 @@ func (s *Shell) forgetVoiceService() {
 		s.post(func() {
 			f.saving, f.key, f.keySet = false, "", false
 			if err != nil {
-				f.cloudErr = "删除密钥失败：" + err.Error()
+				f.cloudErr = tx("删除密钥失败：") + err.Error()
 			}
 		})
 	}()
@@ -560,23 +570,23 @@ func (s *Shell) forgetVoiceService() {
 
 func (s *Shell) voiceWordsRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, "词表", "人名、产品名、术语。填了「常被听成」的，会自动改过来。", func() {
+	prefRow(c, pal, tx("词表"), tx("人名、产品名、术语。填了「常被听成」的，会自动改过来。"), func() {
 		voiceColumn(c, func() {
 			for i, term := range cfg.Vocabulary {
 				ui.Row(c).Key("voice-term-" + term.Term + "\x00" + term.HeardAs).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, term.Term).FontSize(13).SingleLine().Ellipsis("…").MinWidth(0)
 					if term.HeardAs != "" {
-						ui.Text(c, "常被听成「"+term.HeardAs+"」").FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").MinWidth(0)
+						ui.Text(c, fmt.Sprintf(tx("常被听成「%s」"), term.HeardAs)).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").MinWidth(0)
 					}
-					if smallIconButton(c, pal, icClose, "移除 "+term.Term).Clicked() {
+					if smallIconButton(c, pal, icClose, fmt.Sprintf(tx("移除 %s"), term.Term)).Clicked() {
 						s.saveVoice(func(v *speech.Settings) { v.Vocabulary = slices.Delete(slices.Clone(v.Vocabulary), i, i+1) })
 					}
 				})
 			}
 			voiceLine(c, func() {
-				a := textField(c, pal, &f.term, btnM, true).Label("正确写法").Placeholder("正确写法").Width(150)
-				b := textField(c, pal, &f.heard, btnM, true).Label("常被听成").Placeholder("常被听成（可不填）").Width(170)
-				add := usableButton(c, btnSecondary, "添加", strings.TrimSpace(f.term) != "").Clicked()
+				a := textField(c, pal, &f.term, btnM, true).Label(tx("正确写法")).Placeholder(tx("正确写法")).Width(150)
+				b := textField(c, pal, &f.heard, btnM, true).Label(tx("常被听成")).Placeholder(tx("常被听成（可不填）")).Width(170)
+				add := usableButton(c, btnSecondary, tx("添加"), strings.TrimSpace(f.term) != "").Clicked()
 				if a.Submitted() || b.Submitted() || add {
 					s.addVoiceTerm()
 				}
@@ -594,10 +604,10 @@ func (s *Shell) addVoiceTerm() {
 	case !ok:
 		return
 	case len(s.voice.cfg.Vocabulary) >= speech.MaxVocabularyEntries:
-		f.termErr = fmt.Sprintf("词表最多 %d 条，请先移除一些", speech.MaxVocabularyEntries)
+		f.termErr = fmt.Sprintf(tx("词表最多 %d 条，请先移除一些"), speech.MaxVocabularyEntries)
 		return
 	case slices.Contains(s.voice.cfg.Vocabulary, term):
-		f.termErr = "词表里已经有这一条了"
+		f.termErr = tx("词表里已经有这一条了")
 		return
 	}
 	f.term, f.heard = "", ""
@@ -610,20 +620,20 @@ func (s *Shell) addVoiceTerm() {
 func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
 	ai := cfg.AICleanup
-	prefRow(c, pal, "AI 润色", "转成文字后，再让模型修标点、口误和数字。", func() {
+	prefRow(c, pal, tx("AI 润色"), tx("转成文字后，再让模型修标点、口误和数字。"), func() {
 		voiceColumn(c, func() {
 			if len(f.polish) == 0 {
-				voiceText(c, "需要一个用 API 密钥的模型服务（ChatGPT 登录不能用于润色）。")
-				if button(c, btnSecondary, "去添加模型服务").Clicked() {
+				voiceText(c, tx("需要一个用 API 密钥的模型服务（ChatGPT 登录不能用于润色）。"))
+				if button(c, btnSecondary, tx("去添加模型服务")).Clicked() {
 					s.prefs.tab = tabModel
 				}
-				if ai.Enabled && button(c, btnSecondary, "关闭 AI 润色").Clicked() {
+				if ai.Enabled && button(c, btnSecondary, tx("关闭 AI 润色")).Clicked() {
 					s.saveVoice(func(v *speech.Settings) { v.AICleanup.Enabled = false })
 				}
 				return
 			}
 			const none = "选择模型服务…"
-			names, cur := []string{none}, none
+			names, cur := []string{tx(none)}, tx(none)
 			var picked *app.SpeechCleanupService
 			for i := range f.polish {
 				svc := &f.polish[i]
@@ -636,7 +646,7 @@ func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings)
 					cur, picked = name, svc
 				}
 			}
-			if ui.Select(c, &cur, names).Label("润色用的模型服务").Width(320).MaxWidthPercent(100).Changed() {
+			if ui.Select(c, &cur, names).Label(tx("润色用的模型服务")).Width(320).MaxWidthPercent(100).Changed() {
 				f.polishPick, f.polishModel = "", ""
 				if i := slices.Index(names, cur); i > 0 {
 					f.polishPick = f.polish[i-1].CredentialID
@@ -645,18 +655,18 @@ func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings)
 			}
 			agreed := ai.Enabled && picked != nil && picked.CredentialID == ai.CredentialID && picked.ServiceID == ai.ConsentedService
 			if ai.Enabled && !agreed {
-				voiceProblem(c, "现在不会润色：润色用的服务和你同意过的不一样，请重新确认或关闭。")
+				voiceProblem(c, tx("现在不会润色：润色用的服务和你同意过的不一样，请重新确认或关闭。"))
 			}
 			if picked != nil {
-				textField(c, pal, &f.polishModel, btnM, true).Label("润色用的模型").Placeholder("模型，默认 " + picked.Model).Width(320).MaxWidthPercent(100)
+				textField(c, pal, &f.polishModel, btnM, true).Label(tx("润色用的模型")).Placeholder(fmt.Sprintf(tx("模型，默认 %s"), picked.Model)).Width(320).MaxWidthPercent(100)
 				voiceLine(c, func() {
-					textField(c, pal, &f.cue, btnM, true).Label("口头改口词").Placeholder("不用改口词").Width(150)
-					voiceText(c, "说到这个词，就删掉前面说错的那段。")
+					textField(c, pal, &f.cue, btnM, true).Label(tx("口头改口词")).Placeholder(tx("不用改口词")).Width(150)
+					voiceText(c, tx("说到这个词，就删掉前面说错的那段。"))
 				})
-				areaField(c, pal, &f.guide, btnM, true).Label("润色要求").Placeholder(speech.DefaultCleanupInstructions).Lines(2, 6).WidthPercent(100)
+				areaField(c, pal, &f.guide, btnM, true).Label(tx("润色要求")).Placeholder(speech.DefaultCleanupInstructions).Lines(2, 6).WidthPercent(100)
 			}
 			if picked != nil && !agreed {
-				voiceText(c, "会发送：转写出的文字、词表里的词、当前工作区的名字、上面的润色要求。\n不会发送：录音、对话内容和你的文件。\n发往："+picked.Host+"，费用算在这个服务的账户上。最多等 10 秒，没等到就用原文。")
+				voiceText(c, fmt.Sprintf(tx("会发送：转写出的文字、词表里的词、当前工作区的名字、上面的润色要求。\n不会发送：录音、对话内容和你的文件。\n发往：%s，费用算在这个服务的账户上。最多等 10 秒，没等到就用原文。"), picked.Host))
 			}
 			next := speech.AICleanupConfig{Enabled: true, CredentialID: f.polishPick, Model: strings.TrimSpace(f.polishModel),
 				CorrectionWord: strings.TrimSpace(f.cue), Instructions: strings.TrimSpace(f.guide)}
@@ -669,7 +679,7 @@ func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings)
 			voiceLine(c, func() {
 				switch {
 				case picked != nil && !agreed:
-					if button(c, btnPrimary, "同意并开启润色").Clicked() {
+					if button(c, btnPrimary, tx("同意并开启润色")).Clicked() {
 						s.saveVoice(func(v *speech.Settings) { v.AICleanup = next })
 					}
 				case agreed:
@@ -678,11 +688,11 @@ func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings)
 					if was.CorrectionWord == "" {
 						was.CorrectionWord = "-"
 					}
-					if usableButton(c, btnSecondary, "保存润色设置", next != was).Clicked() && next != was {
+					if usableButton(c, btnSecondary, tx("保存润色设置"), next != was).Clicked() && next != was {
 						s.saveVoice(func(v *speech.Settings) { v.AICleanup = next })
 					}
 				}
-				if ai.Enabled && button(c, btnSecondary, "关闭 AI 润色").Clicked() {
+				if ai.Enabled && button(c, btnSecondary, tx("关闭 AI 润色")).Clicked() {
 					s.saveVoice(func(v *speech.Settings) { v.AICleanup.Enabled, v.AICleanup.ConsentedService = false, "" })
 				}
 			})

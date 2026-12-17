@@ -74,11 +74,11 @@ func (s *Shell) openCloisterPage() {
 // handling as its settings entry. The plugin owns membership and updates.
 func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 	ct := s.settingsPage(cloisterPluginName, cloisterProjectsID)
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: "连廊", actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("连廊"), actions: func() {
 		if ct != nil && s.pluginForm(cloisterPluginName, *ct).busy {
 			ui.Spinner(c)
 		}
-		if button(c, btnSecondary, "组织设置").Clicked() {
+		if button(c, btnSecondary, tx("组织设置")).Clicked() {
 			s.page = pagePlugin + cloisterPluginName
 			if s.settingsPage(cloisterPluginName, "cloister") != nil {
 				s.page = pageView + cloisterPluginName + "#cloister"
@@ -86,11 +86,11 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 		}
 	}})
 	if s.cloisterMember.State != "approved" {
-		emptyState(c, icBoard, c.Theme().Accent, "设备待审批", "请邀请人在连廊的「邀请成员」页面批准这台设备。获批后会自动显示项目。", nil)
+		emptyState(c, icBoard, c.Theme().Accent, tx("设备待审批"), tx("请邀请人在连廊的「邀请成员」页面批准这台设备。获批后会自动显示项目。"), nil)
 		return
 	}
 	if ct == nil {
-		emptyState(c, icBoard, c.Theme().Accent, "正在等待连廊插件", "如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。", nil)
+		emptyState(c, icBoard, c.Theme().Accent, tx("正在等待连廊插件"), tx("如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。"), nil)
 		return
 	}
 	w, _ := c.Size()

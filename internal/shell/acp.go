@@ -192,7 +192,7 @@ func (s *Shell) closeACP(v *wsView, tk *taskView, byUser bool) {
 		}(ts.followDone)
 	}
 	if !byUser {
-		ts.err = "Agent 已断开连接，可点「继续」尝试恢复。"
+		ts.err = tx("Agent 已断开连接，可点「继续」尝试恢复。")
 	}
 	a.finish(tk)
 	m.Exited, m.EndedAt = true, time.Now().UTC()

@@ -57,7 +57,7 @@ func (s *Shell) botManagerButton(c *ui.Context, pal *palette) {
 }
 
 func (s *Shell) openBotEditor(ct app.Contact) {
-	d := &botDialog{title: ct.Name + " 的设定", section: "人设"}
+	d := &botDialog{title: fmt.Sprintf(tx("%s 的设定"), ct.Name), section: "人设"}
 	s.bots.dialog = d
 	s.botOperation(d, func() (func(), error) {
 		p, err := s.App.BotSettingsPage(ct.ID)
@@ -103,7 +103,7 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(16, 20, 12).AlignItems(ui.Center).Children(func() {
 			heading(c, tx(d.title), headingCard)
 			ui.Spacer(c)
-			if iconButton(c, pal, icClose, "关闭 Bot 管理", false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭 Bot 管理"), false).Clicked() {
 				open = false
 			}
 		})
@@ -113,8 +113,8 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 		if d.busy && d.stopRoom != nil {
 			ui.Row(c).Padding(8, 20).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Spinner(c)
-				botHint(c, "群成员正在回复")
-				if smallButton(c, btnSecondary, "停止群聊回复").Clicked() {
+				botHint(c, tx("群成员正在回复"))
+				if smallButton(c, btnSecondary, tx("停止群聊回复")).Clicked() {
 					d.stopRoom()
 				}
 			})
@@ -122,7 +122,7 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 			return
 		}
 		if d.busy {
-			ui.Row(c).Padding(20).Gap(8).Children(func() { ui.Spinner(c); ui.Text(c, "正在处理…").FontSize(13) })
+			ui.Row(c).Padding(20).Gap(8).Children(func() { ui.Spinner(c); ui.Text(c, tx("正在处理…")).FontSize(13) })
 			return
 		}
 		tabs := []string{"模板库", "导入目录", "群聊"}
@@ -136,8 +136,8 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(0, 20, 12).Gap(4).Wrap().Children(func() {
 			for _, tab := range tabs {
 				active := tab == d.section
-				chip := chipButton(c, pal, "tab-"+tab, "Bot 管理 · "+tab, active)
-				chip.Children(func() { ui.Text(c, tab).FontSize(12) })
+				chip := chipButton(c, pal, "tab-"+tab, fmt.Sprintf(tx("Bot 管理 · %s"), tx(tab)), active)
+				chip.Children(func() { ui.Text(c, tx(tab)).FontSize(12) })
 				if chip.Clicked() && !active {
 					d.section = tab
 					d.confirm = ""
@@ -173,9 +173,9 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 				return
 			}
 			ui.Row(c).Padding(8, 20, 16).AlignItems(ui.Center).Gap(8).Children(func() {
-				botHint(c, "保存前自动备份，MCP 在运行时下次启动时生效。")
+				botHint(c, tx("保存前自动备份，MCP 在运行时下次启动时生效。"))
 				ui.Spacer(c)
-				if button(c, btnPrimary, "保存设定").Clicked() {
+				if button(c, btnPrimary, tx("保存设定")).Clicked() {
 					e := d.page.Editor
 					s.botOperation(d, func() (func(), error) {
 						return func() { s.bots.dialog = nil; s.loadContacts() }, s.App.SaveBotEditor(e)
@@ -220,16 +220,16 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 	e := &p.Editor
 	switch d.section {
 	case "人设":
-		botHint(c, "简介")
-		textField(c, pal, &e.Signature, btnM, true).Label("Bot 简介")
-		botHint(c, "人设 · 保留文件开头的名称和其他设定")
-		areaField(c, pal, &e.Raw, btnM, true).Label("Bot 人设").Lines(10, 22)
+		botHint(c, tx("简介"))
+		textField(c, pal, &e.Signature, btnM, true).Label(tx("Bot 简介"))
+		botHint(c, tx("人设 · 保留文件开头的名称和其他设定"))
+		areaField(c, pal, &e.Raw, btnM, true).Label(tx("Bot 人设")).Lines(10, 22)
 	case "工具与 MCP":
-		botHint(c, "允许使用的工具 · 带 * 的条目允许同一前缀的工具")
+		botHint(c, tx("允许使用的工具 · 带 * 的条目允许同一前缀的工具"))
 		ui.Row(c).Gap(8).Wrap().Children(func() {
 			for _, name := range slices.Clone(e.Tools) {
 				if name == bots.MakeTool {
-					botHint(c, "创建 Bot · 第一方专用")
+					botHint(c, tx("创建 Bot · 第一方专用"))
 					continue
 				}
 				if botToggle(c, pal, "used-"+name, name, true) {
@@ -237,7 +237,7 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 				}
 			}
 		})
-		botHint(c, "可添加")
+		botHint(c, tx("可添加"))
 		ui.Row(c).Gap(8).Wrap().Children(func() {
 			for _, name := range p.OriginalTools {
 				if !bots.Allowed(e.Tools, name) && !slices.ContainsFunc(bots.BuiltinTools, func(v bots.Tool) bool { return v.Name == name }) && botToggle(c, pal, "restore-"+name, name, false) {
@@ -253,9 +253,9 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 				}
 			}
 		})
-		botHint(c, "本机 MCP 服务 · 在设置里添加服务与凭据")
+		botHint(c, tx("本机 MCP 服务 · 在设置里添加服务与凭据"))
 		if len(p.Servers) == 0 {
-			botHint(c, "暂无启用的服务")
+			botHint(c, tx("暂无启用的服务"))
 		}
 		for _, name := range p.Servers {
 			if botToggle(c, pal, "mcp-"+name, strings.Replace(name, "|", " · ", 1), !slices.Contains(e.MCPOff, name)) {
@@ -263,9 +263,9 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		}
 	case "技能":
-		botHint(c, "选中后，Bot 会在对话中读取该技能的说明。")
+		botHint(c, tx("选中后，Bot 会在对话中读取该技能的说明。"))
 		if len(p.Skills) == 0 {
-			botHint(c, "暂无技能，可在技能页添加个人技能。")
+			botHint(c, tx("暂无技能，可在技能页添加个人技能。"))
 		}
 		for _, name := range p.Skills {
 			if botToggle(c, pal, "skill-"+name, name, slices.Contains(e.Skills, name)) {
@@ -273,12 +273,12 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		}
 	case "权限":
-		botHint(c, "允许派单给")
+		botHint(c, tx("允许派单给"))
 		if slices.Contains(e.Permissions.Assign, "*") {
-			if botToggle(c, pal, "grant-all", "全部 Bot", true) {
+			if botToggle(c, pal, "grant-all", tx("全部 Bot"), true) {
 				toggleName(&e.Permissions.Assign, "*")
 			}
-			botHint(c, "取消全部授权后可单独选择成员")
+			botHint(c, tx("取消全部授权后可单独选择成员"))
 		} else {
 			for _, ct := range s.otherContacts() {
 				if !s.manageable(ct) || ct.ID == e.ID {
@@ -289,7 +289,7 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 				}
 			}
 		}
-		botHint(c, "允许使用的执行者")
+		botHint(c, tx("允许使用的执行者"))
 		kinds := slices.Clone(e.Hands.Executors)
 		for _, v := range s.availRuntimes {
 			if v.Ready && !slices.Contains(kinds, v.Kind) {
@@ -302,7 +302,7 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		}
 	case "触发":
-		botHint(c, "定时触发 · 使用五段式 cron，时区留空时使用 UTC，填 Local 使用本机时间")
+		botHint(c, tx("定时触发 · 使用五段式 cron，时区留空时使用 UTC，填 Local 使用本机时间"))
 		remove := -1
 		for i := range e.Triggers {
 			tr := &e.Triggers[i]
@@ -310,12 +310,12 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 				continue
 			}
 			cardBox(c, pal, cardPlain).Padding(12).Gap(8).Key(fmt.Sprintf("trigger-%d", i)).Children(func() {
-				textField(c, pal, &tr.Card, btnM, true).Label("任务标题").Placeholder("任务标题")
-				areaField(c, pal, &tr.Prompt, btnM, true).Lines(2, 6).Label("任务说明").Placeholder("任务说明")
+				textField(c, pal, &tr.Card, btnM, true).Label(tx("任务标题")).Placeholder(tx("任务标题"))
+				areaField(c, pal, &tr.Prompt, btnM, true).Lines(2, 6).Label(tx("任务说明")).Placeholder(tx("任务说明"))
 				ui.Row(c).Gap(8).Children(func() {
-					textField(c, pal, &tr.Cron, btnM, true).Label("定时表达式").Grow(1)
-					textField(c, pal, &tr.TZ, btnM, true).Label("时区").Placeholder("时区").Grow(1)
-					if botToggle(c, pal, "enabled", "启用", !tr.Paused) {
+					textField(c, pal, &tr.Cron, btnM, true).Label(tx("定时表达式")).Grow(1)
+					textField(c, pal, &tr.TZ, btnM, true).Label(tx("时区")).Placeholder(tx("时区")).Grow(1)
+					if botToggle(c, pal, "enabled", tx("启用"), !tr.Paused) {
 						tr.Paused = !tr.Paused
 					}
 					if confirmBotChange(c, d, "移除", i) {
@@ -328,7 +328,7 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			e.Triggers = slices.Delete(e.Triggers, remove, remove+1)
 			d.confirm = ""
 		}
-		if smallButton(c, btnSecondary, "添加定时触发").Clicked() {
+		if smallButton(c, btnSecondary, tx("添加定时触发")).Clicked() {
 			e.Triggers = append(e.Triggers, bots.Trigger{Kind: "schedule", ID: fmt.Sprintf("schedule-%d", time.Now().UnixNano()), TZ: "Local", Cron: "0 9 * * 1-5"})
 		}
 	}
@@ -343,9 +343,9 @@ func (s *Shell) openCardDiscussion(c *ui.Context, r taskRow) {
 			continue
 		}
 		if it.DoneMeans != "" {
-			ui.Text(c, "完成标准 · "+it.DoneMeans).FontSize(13).Selectable()
+			ui.Text(c, fmt.Sprintf(tx("完成标准 · %s"), it.DoneMeans)).FontSize(13).Selectable()
 		}
-		if smallButton(c, btnSecondary, fmt.Sprintf("完成标准与评论（%d）", len(it.Comments))).Clicked() {
+		if smallButton(c, btnSecondary, fmt.Sprintf(tx("完成标准与评论（%d）"), len(it.Comments))).Clicked() {
 			s.bots.dialog = &botDialog{section: "任务讨论", title: "任务讨论", card: it, criteria: it.DoneMeans}
 		}
 		return
@@ -354,15 +354,15 @@ func (s *Shell) openCardDiscussion(c *ui.Context, r taskRow) {
 func (s *Shell) cardDiscussion(c *ui.Context, pal *palette, d *botDialog) {
 	create := d.section == "派任务"
 	if create {
-		textField(c, pal, &d.card.Title, btnM, true).Label("任务标题").Placeholder("任务标题")
-		areaField(c, pal, &d.card.Body, btnM, true).Lines(3, 8).Label("任务内容").Placeholder("任务内容")
+		textField(c, pal, &d.card.Title, btnM, true).Label(tx("任务标题")).Placeholder(tx("任务标题"))
+		areaField(c, pal, &d.card.Body, btnM, true).Lines(3, 8).Label(tx("任务内容")).Placeholder(tx("任务内容"))
 	} else {
 		ui.Text(c, d.card.Title).FontSize(14).Selectable()
 	}
-	botHint(c, "完成标准")
-	areaField(c, pal, &d.criteria, btnM, true).Lines(2, 6).Label("完成标准").Placeholder("如何验证任务完成？")
+	botHint(c, tx("完成标准"))
+	areaField(c, pal, &d.criteria, btnM, true).Lines(2, 6).Label(tx("完成标准")).Placeholder(tx("如何验证任务完成？"))
 	if create {
-		if button(c, btnPrimary, "创建并派发").Clicked() {
+		if button(c, btnPrimary, tx("创建并派发")).Clicked() {
 			in := app.CardInput{Title: d.card.Title, Body: d.card.Body, DoneMeans: d.criteria, Assignee: d.page.ID, Home: d.page.Home}
 			s.botOperation(d, func() (func(), error) {
 				_, err := s.App.CreateCard(context.Background(), in)
@@ -372,17 +372,17 @@ func (s *Shell) cardDiscussion(c *ui.Context, pal *palette, d *botDialog) {
 		return
 	}
 	if d.card.Delivered {
-		botHint(c, "任务已派发。更新的标准和评论会作为消息发给 Bot，未结束的任务才会发送。")
+		botHint(c, tx("任务已派发。更新的标准和评论会作为消息发给 Bot，未结束的任务才会发送。"))
 	}
-	if smallUsableButton(c, btnSecondary, "更新完成标准", d.criteria != d.card.DoneMeans).Clicked() {
+	if smallUsableButton(c, btnSecondary, tx("更新完成标准"), d.criteria != d.card.DoneMeans).Clicked() {
 		s.saveDiscussion(d, "criteria", d.criteria)
 	}
 	for _, v := range d.card.Comments {
-		botHint(c, "我 · "+v.At.Local().Format("01-02 15:04"))
+		botHint(c, fmt.Sprintf(tx("我 · %s"), v.At.Local().Format("01-02 15:04")))
 		ui.Text(c, v.Text).FontSize(13).Selectable()
 	}
-	areaField(c, pal, &d.input, btnM, true).Lines(2, 6).Label("任务评论").Placeholder("添加评论")
-	if button(c, btnPrimary, "发表评论").Clicked() {
+	areaField(c, pal, &d.input, btnM, true).Lines(2, 6).Label(tx("任务评论")).Placeholder(tx("添加评论"))
+	if button(c, btnPrimary, tx("发表评论")).Clicked() {
 		s.saveDiscussion(d, "comment", d.input)
 	}
 }

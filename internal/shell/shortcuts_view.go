@@ -36,7 +36,7 @@ func (s *Shell) shortcutDialog(c *ui.Context, pal *palette) {
 			r.problem = tx("这个命令已使用该组合键")
 		default:
 			if err := s.keys.save(r.def, keys); err != nil {
-				r.problem = err.Error()
+				r.problem = tx(err.Error())
 			} else {
 				s.keys.recorder = nil
 				c.Invalidate()
@@ -99,7 +99,7 @@ func (s *Shell) showShortcutFile(show func(string)) {
 	}
 	path, err := keybindings.Ensure(s.App.Layout.Root)
 	if err != nil {
-		s.keys.problem, s.keys.failed = err.Error(), ""
+		s.keys.problem, s.keys.failed = tx(err.Error()), ""
 		return
 	}
 	s.loadShortcuts() // later changes build on the file just made
@@ -159,7 +159,7 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 			row.Children(func() {
 				update := func(next []chord) {
 					if err := st.save(d, next); err != nil {
-						st.problem, st.failed = err.Error(), d.id
+						st.problem, st.failed = tx(err.Error()), d.id
 					}
 				}
 				ui.Row(c).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {

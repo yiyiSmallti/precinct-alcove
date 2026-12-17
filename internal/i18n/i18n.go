@@ -77,6 +77,15 @@ func T(source string) string {
 	return source
 }
 
+// As translates a source that has more than one meaning: sense, an English
+// word, tells them apart in a catalog as "source##sense".
+func As(source, sense string) string {
+	if v := current.Load().words[source+"##"+sense]; v != "" {
+		return v
+	}
+	return T(source)
+}
+
 // N formats an integer count followed by any additional fmt arguments.
 // Chinese uses one invariant form. English distinguishes one from other.
 func N(source string, count int, args ...any) string {

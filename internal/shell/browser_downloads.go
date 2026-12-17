@@ -228,7 +228,7 @@ func (s *Shell) startDownload(tab *browserTab, e *mygo.DownloadEvent) {
 	s.post(func() {
 		p := tab.profile
 		p.downloads = append([]webDownload{item}, p.downloads[:min(99, len(p.downloads))]...)
-		s.notice = "下载：" + item.name + " · " + item.status
+		s.notice = fmt.Sprintf(tx("下载：%s · %s"), item.name, tx(item.status))
 	})
 	if held != nil {
 		go s.settleHeld(tab, held)
@@ -265,7 +265,7 @@ func (s *Shell) settleHeld(tab *browserTab, h *heldDownload) {
 				if path != h.part {
 					item.over()
 				}
-				s.notice = item.name + " · " + status
+				s.notice = fmt.Sprintf(tx("%s · %s"), item.name, tx(status))
 			}
 		})
 	}
@@ -314,7 +314,7 @@ func (g *downloadGuard) allowed(h *heldDownload, ask func(*heldDownload) bool) b
 }
 
 func (s *Shell) askDownload(h *heldDownload) bool {
-	opts := mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Agent 操作浏览器",
+	opts := mygo.MessageOptions{Type: mygo.MessageWarning, Title: tx("Agent 操作浏览器"),
 		Message: tx("Agent 操作之后，网页要下载一个文件。允许保存吗？"),
 		Detail:  h.to + "\n" + clip(h.url, 500),
 		Buttons: []string{tx("允许一次"), tx("取消")}, DefaultButton: 1, CancelButton: 1}

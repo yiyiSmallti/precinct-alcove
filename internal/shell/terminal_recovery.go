@@ -60,7 +60,7 @@ func (s *Shell) inventoryTerminals() {
 				for _, v := range s.views {
 					for _, tk := range v.tasks {
 						if tk.term != nil && tk.term.rejoining {
-							tk.term.err = "无法连接终端守护进程，正在重试：" + d.err
+							tk.term.err = tx("无法连接终端守护进程，正在重试：") + d.err
 						}
 					}
 				}
@@ -118,7 +118,7 @@ func (s *Shell) reattachTerminal(v *wsView, tk *taskView) bool {
 func (s *Shell) resolveTerminal(v *wsView, tk *taskView, info termdaemon.Info) {
 	ts, meta := tk.term, tk.meta.Terminal
 	if info.Workspace != "" && (info.Workspace != v.ws.ID || info.Program != meta.Program) {
-		ts.err = "后台终端与任务不匹配，请在设置中检查守护进程"
+		ts.err = tx("后台终端与任务不匹配，请在设置中检查守护进程")
 		return
 	}
 	if info.Workspace == "" || info.Exited {
@@ -175,7 +175,7 @@ func (s *Shell) openMirror(v *wsView, tk *taskView) {
 					}
 				}
 				ts.launching = true
-				ts.err = "接回终端失败，正在重试：" + describe(err)
+				ts.err = tx("接回终端失败，正在重试：") + describe(err)
 				time.AfterFunc(2*time.Second, func() {
 					s.post(func() {
 						s.withLocalState(func() {

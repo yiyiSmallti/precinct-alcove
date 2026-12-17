@@ -57,21 +57,21 @@ func (s *Shell) autoRunDetails(c *ui.Context, pal *palette, at app.Automation) {
 	}
 	ui.Column(c).Key("runs:"+at.ID).Gap(8).Padding(8, 12).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("运行历史 · 第 %d 页", len(h.cursors))).FontSize(12).FontWeight(600).Grow(1)
-			if len(h.cursors) > 1 && smallButton(c, btnGhost, "上一页").Clicked() && !h.loading {
+			ui.Text(c, fmt.Sprintf(tx("运行历史 · 第 %d 页"), len(h.cursors))).FontSize(12).FontWeight(600).Grow(1)
+			if len(h.cursors) > 1 && smallButton(c, btnGhost, tx("上一页")).Clicked() && !h.loading {
 				h.cursors = h.cursors[:len(h.cursors)-1]
 				s.reloadAutoHistory()
 			}
-			if h.next != "" && smallButton(c, btnSecondary, "下一页").Clicked() && !h.loading {
+			if h.next != "" && smallButton(c, btnSecondary, tx("下一页")).Clicked() && !h.loading {
 				h.cursors = append(h.cursors, h.next)
 				s.reloadAutoHistory()
 			}
-			if smallButton(c, btnGhost, "收起").Clicked() {
+			if smallButton(c, btnGhost, tx("收起")).Clicked() {
 				s.autos.history = nil
 			}
 		})
 		if len(h.rows) == 0 && !h.loading {
-			ui.Text(c, "还没有运行记录").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("还没有运行记录")).FontSize(12).TextColor(pal.subtle)
 		}
 		for _, r := range h.rows {
 			ui.Row(c).Key("run:" + r.CardID).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
@@ -79,13 +79,13 @@ func (s *Shell) autoRunDetails(c *ui.Context, pal *palette, at app.Automation) {
 				done := board.Terminal(r.State) || strings.HasPrefix(r.State, "skipped_")
 				switch r.State {
 				case "skipped_precheck":
-					state = "检查跳过"
+					state = tx("检查跳过")
 				case "skipped_grace":
-					state = "错过"
+					state = tx("错过")
 				case board.Cancelled:
-					state = "已取消"
+					state = tx("已取消")
 				case board.Planning:
-					state = "准备中"
+					state = tx("准备中")
 				}
 				ui.Text(c, r.At.Local().Format("01-02 15:04:05")+" · "+state).FontSize(12)
 				if r.Duration > 0 {
@@ -96,15 +96,15 @@ func (s *Shell) autoRunDetails(c *ui.Context, pal *palette, at app.Automation) {
 				}
 				ui.Spacer(c)
 				if v := s.view(at.Workspace); r.Session != "" && v != nil && v.tasks[r.Session] != nil {
-					if smallButton(c, btnGhost, "打开会话").Clicked() {
+					if smallButton(c, btnGhost, tx("打开会话")).Clicked() {
 						s.openTask(v, r.Session)
 					}
 				}
-				label := "重跑"
+				label := tx("重跑")
 				if !done {
-					label = "取消运行"
+					label = tx("取消运行")
 					if h.confirm.waiting(r.CardID) {
-						label = "确认取消"
+						label = tx("确认取消")
 					}
 				}
 				if smallButton(c, btnSecondary, label).Clicked() && !h.busy && (done || h.confirm.press(r.CardID)) {
@@ -125,7 +125,7 @@ func (s *Shell) autoRunDetails(c *ui.Context, pal *palette, at app.Automation) {
 				}
 			})
 			if r.Remark != "" {
-				ui.Text(c, r.Remark).FontSize(12).MaxLines(3).TextColor(pal.subtle).Selectable().Tooltip(r.Remark)
+				ui.Text(c, tx(r.Remark)).FontSize(12).MaxLines(3).TextColor(pal.subtle).Selectable().Tooltip(tx(r.Remark))
 			}
 		}
 	})

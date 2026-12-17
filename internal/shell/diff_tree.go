@@ -68,10 +68,10 @@ func (v *diffBrowser) treeRows() []diffNode {
 
 func (v *diffBrowser) fileTree(c *ui.Context, pal *palette) {
 	ui.Column(c).Width(256).MaxWidthPercent(42).Padding(8).Gap(4).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
-		textField(c, pal, &v.query, btnS, true).Placeholder("筛选路径或状态").Label("筛选改动文件")
+		textField(c, pal, &v.query, btnS, true).Placeholder(tx("筛选路径或状态")).Label(tx("筛选改动文件"))
 		ui.Row(c).Gap(4).Children(func() {
-			diffOption(c, "仅未看", &v.unseen)
-			smallButton(c, btnGhost, "扩展名").PopoverMenuButton(func(m *ui.Menu) {
+			diffOption(c, tx("仅未看"), &v.unseen)
+			smallButton(c, btnGhost, tx("扩展名")).PopoverMenuButton(func(m *ui.Menu) {
 				var names []string
 				found := map[string]bool{}
 				for _, f := range v.index.Files {
@@ -82,11 +82,11 @@ func (v *diffBrowser) fileTree(c *ui.Context, pal *palette) {
 					}
 				}
 				slices.Sort(names)
-				if m.Item("显示全部").Chosen() {
+				if m.Item(tx("显示全部")).Chosen() {
 					clear(v.excluded)
 				}
 				for _, name := range names {
-					if m.Item(name).Checked(!v.excluded[name]).Chosen() {
+					if m.Item(tx(name)).Checked(!v.excluded[name]).Chosen() {
 						v.excluded[name] = !v.excluded[name]
 					}
 				}
@@ -94,9 +94,9 @@ func (v *diffBrowser) fileTree(c *ui.Context, pal *palette) {
 		})
 		rows := v.treeRows()
 		if len(rows) == 0 {
-			label := "没有匹配的文件"
+			label := tx("没有匹配的文件")
 			if len(v.query) > 2048 {
-				label = "筛选内容过长"
+				label = tx("筛选内容过长")
 			}
 			ui.Text(c, label).FontSize(12).TextColor(pal.subtle)
 			return
@@ -161,42 +161,42 @@ func (s *Shell) diffBrowserView(c *ui.Context, pal *palette, d *diffState, uncom
 		if d.info.Branch != "" {
 			tag(c, pal, d.info.Branch)
 		}
-		from := "基线 "
+		from := tx("基线 ")
 		if d.since != "" {
 			from = fmt.Sprintf(tx("上游 %s · "), d.since)
 		}
 		ui.Text(c, from+d.res.BaseShort+" · "+uncommitted).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().MinWidth(0).Grow(1)
 		if len(d.comments) > 0 {
-			if smallButton(c, btnSecondary, fmt.Sprintf("评审（%d）", len(d.comments))).Clicked() {
+			if smallButton(c, btnSecondary, fmt.Sprintf(tx("评审（%d）"), len(d.comments))).Clicked() {
 				v.reviewOpen = !v.reviewOpen
 			}
 		}
 	})
 	if d.selFile == "" && d.draft != "" {
-		ui.Text(c, "已保留评论草稿，请重新选行").Padding(4, 12).FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, tx("已保留评论草稿，请重新选行")).Padding(4, 12).FontSize(12).TextColor(pal.subtle)
 	}
 	if len(d.res.Files) == 0 {
 		if len(d.comments) > 0 || d.reviewErr != "" {
 			ui.Scroll(c).Grow(1).Children(func() { s.reviewPanel(c, pal, d) })
 		}
-		ui.Text(c, "没有改动").Padding(12).FontSize(13).TextColor(pal.subtle)
+		ui.Text(c, tx("没有改动")).Padding(12).FontSize(13).TextColor(pal.subtle)
 		return
 	}
 	prev := v.prefs
 	ui.Row(c).Wrap().Padding(4, 12).Gap(4).AlignItems(ui.Center).Children(func() {
-		diffOption(c, fmt.Sprintf("文件树（%d）", len(v.parts)), &v.prefs.Tree)
-		mode := "单列"
+		diffOption(c, fmt.Sprintf(tx("文件树（%d）"), len(v.parts)), &v.prefs.Tree)
+		mode := tx("单列")
 		if v.prefs.Split {
-			mode = "并排"
+			mode = tx("并排")
 		}
-		if smallButton(c, btnSecondary, mode).Tooltip("切换并排和单列").Clicked() {
+		if smallButton(c, btnSecondary, mode).Tooltip(tx("切换并排和单列")).Clicked() {
 			v.prefs.Split = !v.prefs.Split
 		}
 		ignore := !v.prefs.Spaces
-		diffOption(c, "忽略空白", &ignore)
+		diffOption(c, tx("忽略空白"), &ignore)
 		v.prefs.Spaces = !ignore
-		diffOption(c, "自动换行", &v.prefs.Wrap)
-		diffOption(c, "折叠未改动", &v.prefs.Fold)
+		diffOption(c, tx("自动换行"), &v.prefs.Wrap)
+		diffOption(c, tx("折叠未改动"), &v.prefs.Fold)
 		smallButton(c, btnGhost, fmt.Sprintf(tx("编码：%s"), diffEncodingName(v.prefs.Encoding))).Tooltip(tx("怎么读不是 UTF-8 的文件")).PopoverMenuButton(func(m *ui.Menu) {
 			for _, e := range diffEncodings {
 				if m.Item(tx(e.name)).Radio(e.id == v.prefs.Encoding).Chosen() {
@@ -204,10 +204,10 @@ func (s *Shell) diffBrowserView(c *ui.Context, pal *palette, d *diffState, uncom
 				}
 			}
 		})
-		if smallButton(c, btnGhost, "上一处").Tooltip("上一处改动（Shift+F7）").Clicked() || c.Shortcut(ui.Shift, ui.KeyF7) {
+		if smallButton(c, btnGhost, tx("上一处")).Tooltip(tx("上一处改动（Shift+F7）")).Clicked() || c.Shortcut(ui.Shift, ui.KeyF7) {
 			v.step(-1)
 		}
-		if smallButton(c, btnGhost, "下一处").Tooltip("下一处改动（F7）").Clicked() || c.Shortcut(0, ui.KeyF7) {
+		if smallButton(c, btnGhost, tx("下一处")).Tooltip(tx("下一处改动（F7）")).Clicked() || c.Shortcut(0, ui.KeyF7) {
 			v.step(1)
 		}
 	})

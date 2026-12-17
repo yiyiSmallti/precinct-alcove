@@ -42,7 +42,7 @@ func (s *Shell) issuesView(c *ui.Context, pal *palette) {
 		actions: func() {
 			if listing && info.SupportsProjects {
 				segmentTrack(c, pal, "issues:mode", func() {
-					if segment(c, pal, "list", "Issue 列表", "列表", !u.inProjects) && u.inProjects {
+					if segment(c, pal, "list", tx("Issue 列表"), tx("列表"), !u.inProjects) && u.inProjects {
 						u.inProjects = false
 						s.refreshIssues()
 					}
@@ -52,20 +52,20 @@ func (s *Shell) issuesView(c *ui.Context, pal *palette) {
 					}
 				})
 			}
-			if listing && iconButton(c, pal, icReload, "刷新", false).Clicked() {
+			if listing && iconButton(c, pal, icReload, tx("刷新"), false).Clicked() {
 				s.refreshIssues()
 			}
 			if len(u.sources) > 0 {
-				label := "管理来源"
+				label := tx("管理来源")
 				if u.manage {
-					label = "返回"
+					label = tx("返回")
 				}
 				if button(c, btnSecondary, label).Clicked() {
 					u.manage, u.form = !u.manage, nil
 					s.danger.close()
 				}
 			}
-			if listing && !u.inProjects && u.create == nil && button(c, btnPrimary, "新建 Issue").Clicked() {
+			if listing && !u.inProjects && u.create == nil && button(c, btnPrimary, tx("新建 Issue")).Clicked() {
 				s.newIssueForm()
 			}
 		},
@@ -127,7 +127,7 @@ func issueErrorBar(c *ui.Context, pal *palette, text string, retry func()) {
 	ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(t.Danger.Alpha(0.08)).Children(func() {
 		ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger).Shrink(0)
 		ui.Text(c, text).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
-		if retry != nil && smallButton(c, btnSecondary, "重试").Clicked() {
+		if retry != nil && smallButton(c, btnSecondary, tx("重试")).Clicked() {
 			retry()
 		}
 	})
@@ -150,24 +150,24 @@ func isWebPage(raw string) bool {
 func (s *Shell) issuesWelcome(c *ui.Context, pal *palette) {
 	u := &s.issues
 	if !u.loaded {
-		issueLoading(c, "正在读取来源…")
+		issueLoading(c, tx("正在读取来源…"))
 		return
 	}
 	if u.err != "" {
 		issueErrorBar(c, pal, u.err, func() { s.loadIssueSources(false) })
 	}
-	issueEmpty(c, icIssue, "连接你的 Issue 平台",
-		"查看、筛选和回复 GitHub、GitLab、Linear、Jira 等平台的 Issue，改状态、负责人和标签，并从 Issue 开任务。",
+	issueEmpty(c, icIssue, tx("连接你的 Issue 平台"),
+		tx("查看、筛选和回复 GitHub、GitLab、Linear、Jira 等平台的 Issue，改状态、负责人和标签，并从 Issue 开任务。"),
 		func() {
 			ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
-				if button(c, btnPrimary, "添加来源").Clicked() {
+				if button(c, btnPrimary, tx("添加来源")).Clicked() {
 					s.openNewSourceForm(issues.ProviderGitHub, issues.AuthToken)
 				}
 				for _, p := range issues.Providers {
 					if st := u.cliStatus[p.ID]; st.LoggedIn {
-						label := "用 " + p.CLIName + " 的登录接入 " + p.Name
+						label := fmt.Sprintf(tx("用 %s 的登录接入 %s"), p.CLIName, p.Name)
 						if st.Account != "" {
-							label = "用 " + p.CLIName + "（" + st.Account + "）接入 " + p.Name
+							label = fmt.Sprintf(tx("用 %s（%s）接入 %s"), p.CLIName, st.Account, p.Name)
 						}
 						if button(c, btnSecondary, label).Clicked() {
 							s.openNewSourceForm(p.ID, issues.AuthCLI)
@@ -195,7 +195,7 @@ func (s *Shell) issueSourceBar(c *ui.Context, pal *palette) {
 					s.selectIssueSource(src.ID)
 				}
 			}
-			if smallButton(c, btnGhost, "添加来源").Clicked() {
+			if smallButton(c, btnGhost, tx("添加来源")).Clicked() {
 				s.openNewSourceForm(issues.ProviderGitHub, issues.AuthToken)
 			}
 		})
@@ -218,30 +218,30 @@ func (s *Shell) issueLaunchBar(c *ui.Context, pal *palette) {
 		if l.busy {
 			ui.Spinner(c)
 		}
-		ui.Text(c, "开任务："+name).FontSize(12.5).FontWeight(600).SingleLine().Ellipsis("…").MinWidth(0)
+		ui.Text(c, tx("开任务：")+name).FontSize(12.5).FontWeight(600).SingleLine().Ellipsis("…").MinWidth(0)
 		switch {
 		case l.busy:
-			ui.Text(c, "正在读取完整内容…").FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
+			ui.Text(c, tx("正在读取完整内容…")).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
 		case l.err != "":
 			ui.Text(c, l.err).FontSize(12.5).TextColor(t.Danger).Selectable()
 		case len(s.workspaces) == 0:
-			ui.Text(c, "还没有工作区，请先添加一个").FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx("还没有工作区，请先添加一个")).FontSize(12.5).TextColor(t.TextMuted)
 		default:
-			ui.Text(c, "没有唯一对应的工作区，请选一个").FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx("没有唯一对应的工作区，请选一个")).FontSize(12.5).TextColor(t.TextMuted)
 		}
 		ui.Spacer(c)
 		if !l.busy {
 			if len(s.workspaces) > 0 {
-				s.issueWorkspacePicker(c, pal, "launch", "选择工作区", l.ws, func(id string) {
+				s.issueWorkspacePicker(c, pal, "launch", tx("选择工作区"), l.ws, func(id string) {
 					l.ws = id
 					s.runIssueTask(l)
 				})
 			}
-			if l.err != "" && l.ws != "" && smallButton(c, btnSecondary, "重试").Clicked() {
+			if l.err != "" && l.ws != "" && smallButton(c, btnSecondary, tx("重试")).Clicked() {
 				s.runIssueTask(l)
 			}
 		}
-		if smallButton(c, btnGhost, "取消").Clicked() {
+		if smallButton(c, btnGhost, tx("取消")).Clicked() {
 			s.issues.launchJob.stop()
 			s.issues.launch = nil
 		}
@@ -269,14 +269,14 @@ func (s *Shell) issueFilterBar(c *ui.Context, pal *palette, info issues.Provider
 				s.setIssueTarget(u.targetDraft)
 			}
 			if len(u.meta.Scopes) > 0 {
-				opts := []pickOption{{id: "", text: "全部", on: f.target == ""}}
+				opts := []pickOption{{id: "", text: tx("全部"), on: f.target == ""}}
 				for _, sc := range u.meta.Scopes {
 					opts = append(opts, pickOption{id: sc.Key, text: sc.Name, sub: sc.Key, on: strings.EqualFold(sc.Key, f.target)})
 				}
-				s.issuePicker(c, pal, "scope", "选择"+info.TargetLabel, "选择", false, true, opts, "", s.setIssueTarget)
+				s.issuePicker(c, pal, "scope", tx("选择")+tx(info.TargetLabel), tx("选择"), false, true, opts, "", s.setIssueTarget)
 			}
 			q := textField(c.Key("query"), pal, &u.queryDraft, btnS, true).Grow(1).MinWidth(0).Placeholder(info.SearchHint)
-			q.Label("搜索 Issue")
+			q.Label(tx("搜索 Issue"))
 			search := func() {
 				f.query = strings.TrimSpace(u.queryDraft)
 				if target := strings.TrimSpace(u.targetDraft); target != f.target {
@@ -288,21 +288,21 @@ func (s *Shell) issueFilterBar(c *ui.Context, pal *palette, info issues.Provider
 			if q.Submitted() {
 				search()
 			}
-			if smallButton(c, btnSecondary, "搜索").Clicked() {
+			if smallButton(c, btnSecondary, tx("搜索")).Clicked() {
 				search()
 			}
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			segmentTrack(c, pal, "issues:state", func() {
-				for _, st := range []struct{ id, label string }{{"open", "进行中"}, {"closed", "已关闭"}, {"all", "全部"}} {
+				for _, st := range []struct{ id, label string }{{"open", tx("进行中")}, {"closed", tx("已关闭")}, {"all", tx("全部")}} {
 					if segment(c, pal, st.id, st.label, st.label, f.state == st.id) && f.state != st.id {
 						f.state = st.id
 						s.loadIssuesList(true)
 					}
 				}
 			})
-			mine := chipButton(c, pal, "mine", "指派给我", f.assignee == "@me")
-			mine.Children(func() { ui.Text(c, "指派给我").FontSize(12).SingleLine() })
+			mine := chipButton(c, pal, "mine", tx("指派给我"), f.assignee == "@me")
+			mine.Children(func() { ui.Text(c, tx("指派给我")).FontSize(12).SingleLine() })
 			if mine.Clicked() {
 				f.who = ""
 				if f.assignee == "@me" {
@@ -312,12 +312,12 @@ func (s *Shell) issueFilterBar(c *ui.Context, pal *palette, info issues.Provider
 				}
 				s.loadIssuesList(true)
 			}
-			who := "负责人"
+			who := tx("负责人")
 			if f.who != "" {
-				who += "：" + f.who
+				who += tx("：") + f.who
 			}
 			people := userOptions(u.meta.Assignees, func(p issues.User) bool { return p.Handle() == f.assignee })
-			s.issuePicker(c, pal, "assignee", "按负责人筛选", who, f.who != "", true, append([]pickOption{{id: "", text: "不限", on: f.assignee == ""}}, people...), "使用", func(id string) {
+			s.issuePicker(c, pal, "assignee", tx("按负责人筛选"), who, f.who != "", true, append([]pickOption{{id: "", text: tx("不限"), on: f.assignee == ""}}, people...), tx("使用"), func(id string) {
 				f.assignee, f.who = id, id
 				for _, p := range u.meta.Assignees {
 					if p.Handle() == id {
@@ -326,17 +326,17 @@ func (s *Shell) issueFilterBar(c *ui.Context, pal *palette, info issues.Provider
 				}
 				s.loadIssuesList(true)
 			})
-			label := "标签"
+			label := tx("标签")
 			if f.label != "" {
-				label += "：" + f.label
+				label += tx("：") + f.label
 			}
 			labels := labelOptions(u.meta.Labels, func(n string) bool { return strings.EqualFold(n, f.label) })
-			s.issuePicker(c, pal, "label", "按标签筛选", label, f.label != "", true, append([]pickOption{{id: "", text: "不限", on: f.label == ""}}, labels...), "使用", func(id string) {
+			s.issuePicker(c, pal, "label", tx("按标签筛选"), label, f.label != "", true, append([]pickOption{{id: "", text: tx("不限"), on: f.label == ""}}, labels...), tx("使用"), func(id string) {
 				f.label = id
 				s.loadIssuesList(true)
 			})
 			if f.query != "" || f.label != "" || f.assignee != "" || f.state != "open" {
-				if smallButton(c, btnGhost, "清除筛选").Clicked() {
+				if smallButton(c, btnGhost, tx("清除筛选")).Clicked() {
 					*f = issueFilter{state: "open", target: f.target}
 					u.queryDraft = ""
 					s.loadIssuesList(true)
@@ -364,26 +364,26 @@ func (s *Shell) issueListPane(c *ui.Context, pal *palette) {
 			})
 		})
 	case u.loading:
-		issueLoading(c, "正在加载 Issue…")
+		issueLoading(c, tx("正在加载 Issue…"))
 	case u.err == "" && (u.hasMore || u.page > 1):
-		issueEmpty(c, icIssue, "这一页没有符合条件的 Issue", "可以翻到别的页看看。", nil)
+		issueEmpty(c, icIssue, tx("这一页没有符合条件的 Issue"), tx("可以翻到别的页看看。"), nil)
 	case u.err == "":
-		issueEmpty(c, icIssue, "没有符合条件的 Issue", "可以换个筛选条件，或新建一条。", nil)
+		issueEmpty(c, icIssue, tx("没有符合条件的 Issue"), tx("可以换个筛选条件，或新建一条。"), nil)
 	default:
 		ui.Spacer(c)
 	}
 	if u.page > 1 || u.hasMore {
 		ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			prev, next := u.page > 1 && !u.loading, u.hasMore && !u.loading
-			if smallUsableButton(c, btnSecondary, "上一页", prev).Clicked() && prev {
+			if smallUsableButton(c, btnSecondary, tx("上一页"), prev).Clicked() && prev {
 				s.turnIssuePage(-1)
 			}
-			at := fmt.Sprintf("第 %d 页", u.page)
+			at := fmt.Sprintf(tx("第 %d 页"), u.page)
 			if u.totalPages > 0 {
-				at = fmt.Sprintf("第 %d / %d 页", u.page, max(u.totalPages, u.page))
+				at = fmt.Sprintf(tx("第 %d / %d 页"), u.page, max(u.totalPages, u.page))
 			}
 			ui.Text(c, at).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum")
-			if smallUsableButton(c, btnSecondary, "下一页", next).Clicked() && next {
+			if smallUsableButton(c, btnSecondary, tx("下一页"), next).Clicked() && next {
 				s.turnIssuePage(1)
 			}
 			if u.loading {
@@ -434,20 +434,20 @@ func (s *Shell) issueRow(c *ui.Context, pal *palette, it issues.Issue, sel bool)
 					small(fmt.Sprintf("+%d", n))
 				}
 				if it.Priority != "" {
-					small("优先级 " + it.Priority)
+					small(tx("优先级 ") + it.Priority)
 				}
 				if len(it.Assignees) > 0 {
 					small(issuePeople(it.Assignees))
 				}
 				if it.CommentsCount > 0 {
-					small(fmt.Sprintf("%d 条评论", it.CommentsCount))
+					small(txn("%d 条评论", it.CommentsCount))
 				}
 				if !it.UpdatedAt.IsZero() {
 					small(issueAge(it.UpdatedAt))
 				}
 			})
 		})
-		launch = smallButton(c, btnSecondary, "开任务").Label("从 " + key + " 开任务").Clicked()
+		launch = smallButton(c, btnSecondary, tx("开任务")).Label(fmt.Sprintf(tx("从 %s 开任务"), key)).Clicked()
 	})
 	switch {
 	case launch:
@@ -462,20 +462,20 @@ func issuePeople(users []issues.User) string {
 	for _, u := range users {
 		names = append(names, u.Display())
 	}
-	return strings.Join(names, "、")
+	return strings.Join(names, tx("、"))
 }
 
 func issueAge(ts time.Time) string {
 	d := time.Since(ts)
 	switch {
 	case d < time.Minute:
-		return "刚刚"
+		return tx("刚刚")
 	case d < time.Hour:
-		return fmt.Sprintf("%d 分钟前", int(d.Minutes()))
+		return txn("%d 分钟前", int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%d 小时前", int(d.Hours()))
+		return txn("%d 小时前", int(d.Hours()))
 	case d < 30*24*time.Hour:
-		return fmt.Sprintf("%d 天前", int(d.Hours()/24))
+		return txn("%d 天前", int(d.Hours()/24))
 	}
 	return ts.Local().Format("2006-01-02")
 }

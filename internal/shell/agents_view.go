@@ -533,7 +533,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 					status(c, pal, markDone, agentVersionLine(a))
 				}
 			})
-			if smallButton(c, btnGhost, "启动设置").Label(a.Title + " 启动设置").Clicked() {
+			if smallButton(c, btnGhost, tx("启动设置")).Label(fmt.Sprintf(tx("%s 启动设置"), a.Title)).Clicked() {
 				if st.editor != nil && st.editor.id == a.ID {
 					st.editor = nil
 				} else {

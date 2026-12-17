@@ -84,10 +84,10 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 			ui.Spinner(c)
 		}
 		ui.Spacer(c)
-		if isWebPage(d.URL) && iconButton(c, pal, icExtLink, "在浏览器打开", false).Clicked() {
+		if isWebPage(d.URL) && iconButton(c, pal, icExtLink, tx("在浏览器打开"), false).Clicked() {
 			openWebPage(c, d.URL)
 		}
-		if iconButton(c, pal, icClose, "关闭详情", false).Clicked() {
+		if iconButton(c, pal, icClose, tx("关闭详情"), false).Clicked() {
 			s.closeIssueDetail()
 		}
 	})
@@ -103,27 +103,27 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 				by = append(by, d.Repo)
 			}
 			if who := d.Author.Display(); who != "" {
-				by = append(by, who+" 创建")
+				by = append(by, fmt.Sprintf(tx("%s 创建"), who))
 			}
 			if !d.UpdatedAt.IsZero() {
-				by = append(by, issueAge(d.UpdatedAt)+"更新")
+				by = append(by, fmt.Sprintf(tx("%s更新"), issueAge(d.UpdatedAt)))
 			}
 			if len(by) > 0 {
 				ui.Text(c, strings.Join(by, " · ")).FontSize(12).TextColor(t.TextMuted)
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if button(c, btnPrimary, "从 Issue 开任务").Clicked() {
+				if button(c, btnPrimary, tx("从 Issue 开任务")).Clicked() {
 					s.startIssueTask(*d, nil, "", "")
 				}
 				if len(s.workspaces) > 1 {
-					s.issueWorkspacePicker(c, pal, "detail-ws", "在指定的工作区开任务", "", func(id string) { s.startIssueTask(*d, nil, "", id) })
+					s.issueWorkspacePicker(c, pal, "detail-ws", tx("在指定的工作区开任务"), "", func(id string) { s.startIssueTask(*d, nil, "", id) })
 				}
 			})
 
 			if u.detailErr != "" {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "详情没有读出来："+u.detailErr).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
-					if smallButton(c, btnSecondary, "重试").Clicked() {
+					ui.Text(c, tx("详情没有读出来：")+u.detailErr).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
+					if smallButton(c, btnSecondary, tx("重试")).Clicked() {
 						s.reloadIssueDetail()
 					}
 				})
@@ -138,16 +138,16 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(body)
 				})
 			}
-			section("状态", func() {
+			section(tx("状态"), func() {
 				opts := make([]pickOption, 0, 4)
 				for _, st := range s.issueStates(d) {
 					opts = append(opts, pickOption{id: st.ID, text: st.Name, on: inIssueState(d, st)})
 				}
 				now := d.StateLabel()
 				if now == "" {
-					now = "未知"
+					now = tx("未知")
 				}
-				s.issuePicker(c, pal, "set-state", "改状态", now, false, usable, opts, "", func(id string) {
+				s.issuePicker(c, pal, "set-state", tx("改状态"), now, false, usable, opts, "", func(id string) {
 					for _, o := range opts {
 						if o.id == id && !o.on {
 							s.changeIssue(issueStateChange(d.Provider, id))
@@ -155,25 +155,25 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 					}
 				})
 			})
-			section("负责人", func() {
+			section(tx("负责人"), func() {
 				for _, a := range d.Assignees {
-					if removableChip(c, pal, "who:"+a.Handle(), a.Display(), "移除负责人 "+a.Display(), usable) {
+					if removableChip(c, pal, "who:"+a.Handle(), a.Display(), tx("移除负责人 ")+a.Display(), usable) {
 						s.changeIssue(issues.UpdateInput{RemoveAssignees: []string{a.Handle()}})
 					}
 				}
 				people := slices.DeleteFunc(slices.Clone(u.detailMeta.Assignees), func(p issues.User) bool { return hasIssueUser(d.Assignees, p) })
-				s.issuePicker(c, pal, "add-who", "添加负责人", "添加", false, usable, userOptions(people, func(issues.User) bool { return false }), "使用", func(id string) {
+				s.issuePicker(c, pal, "add-who", tx("添加负责人"), tx("添加"), false, usable, userOptions(people, func(issues.User) bool { return false }), tx("使用"), func(id string) {
 					s.changeIssue(issues.UpdateInput{AddAssignees: []string{id}})
 				})
 			})
-			section("标签", func() {
+			section(tx("标签"), func() {
 				for _, lb := range d.Labels {
-					if removableChip(c, pal, "label:"+lb.Name, lb.Name, "移除标签 "+lb.Name, usable) {
+					if removableChip(c, pal, "label:"+lb.Name, lb.Name, tx("移除标签 ")+lb.Name, usable) {
 						s.changeIssue(issues.UpdateInput{RemoveLabels: []string{lb.Name}})
 					}
 				}
 				rest := slices.DeleteFunc(slices.Clone(u.detailMeta.Labels), func(l issues.Label) bool { return hasIssueLabel(d.Labels, l.Name) })
-				s.issuePicker(c, pal, "add-label", "添加标签", "添加", false, usable, labelOptions(rest, func(string) bool { return false }), "使用", func(id string) {
+				s.issuePicker(c, pal, "add-label", tx("添加标签"), tx("添加"), false, usable, labelOptions(rest, func(string) bool { return false }), tx("使用"), func(id string) {
 					s.changeIssue(issues.UpdateInput{AddLabels: []string{id}})
 				})
 			})
@@ -186,14 +186,14 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 				case strings.TrimSpace(d.Body) != "":
 					markdown.View(c, d.Body, pal.md)
 				case u.detailLoading:
-					ui.Text(c, "正在读取描述…").FontSize(13).TextColor(pal.subtle)
+					ui.Text(c, tx("正在读取描述…")).FontSize(13).TextColor(pal.subtle)
 				default:
-					ui.Text(c, "没有描述").FontSize(13).TextColor(pal.subtle)
+					ui.Text(c, tx("没有描述")).FontSize(13).TextColor(pal.subtle)
 				}
 			})
 
 			ui.Column(c).Gap(8).Children(func() {
-				ui.Text(c, fmt.Sprintf("评论（%d）", max(len(d.Comments), d.CommentsCount))).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
+				ui.Text(c, txn("评论（%d）", max(len(d.Comments), d.CommentsCount))).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
 				if d.CommentsNote != "" {
 					ui.Text(c, d.CommentsNote).FontSize(11.5).TextColor(t.TextMuted)
 				}
@@ -202,7 +202,7 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							who := cm.Author.Display()
 							if who == "" {
-								who = "未知用户"
+								who = tx("未知用户")
 							}
 							ui.Text(c, who).FontSize(12.5).FontWeight(600).SingleLine()
 							ui.Spacer(c)
@@ -214,10 +214,10 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 					})
 				}
 				box := s.issueComment(ref)
-				areaField(c.Key("comment-box"), pal, box, btnM, !busy).Placeholder("写下评论…").MinHeight(72)
+				areaField(c.Key("comment-box"), pal, box, btnM, !busy).Placeholder(tx("写下评论…")).MinHeight(72)
 				ui.Row(c).Children(func() {
 					can := usable && strings.TrimSpace(*box) != ""
-					if usableButton(c, btnSecondary, "发表评论", can).Clicked() && can {
+					if usableButton(c, btnSecondary, tx("发表评论"), can).Clicked() && can {
 						s.postIssueComment()
 					}
 				})

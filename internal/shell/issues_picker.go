@@ -53,7 +53,7 @@ func (s *Shell) issuePicker(c *ui.Context, pal *palette, key, label, text string
 		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(280).Padding(8))
 		ui.Column(c).Gap(4).Children(func() {
 			q := strings.TrimSpace(u.pickQuery)
-			in := textField(c, pal, &u.pickQuery, btnM, true).Placeholder("输入来查找").AutoFocus()
+			in := textField(c, pal, &u.pickQuery, btnM, true).Placeholder(tx("输入来查找")).AutoFocus()
 			var shown []pickOption
 			for _, o := range options {
 				if q == "" || strings.Contains(strings.ToLower(o.text+" "+o.sub), strings.ToLower(q)) {
@@ -95,11 +95,11 @@ func (s *Shell) issuePicker(c *ui.Context, pal *palette, key, label, text string
 			})
 			switch {
 			case more > 0:
-				ui.Text(c, fmt.Sprintf("还有 %d 个，输入关键词查找", more)).FontSize(11.5).TextColor(pal.subtle)
+				ui.Text(c, fmt.Sprintf(tx("还有 %d 个，输入关键词查找"), more)).FontSize(11.5).TextColor(pal.subtle)
 			case len(options) == 0:
-				ui.Text(c, "没有可选的").FontSize(11.5).TextColor(pal.subtle)
+				ui.Text(c, tx("没有可选的")).FontSize(11.5).TextColor(pal.subtle)
 			case len(shown) == 0 && free == "":
-				ui.Text(c, "没有匹配的").FontSize(11.5).TextColor(pal.subtle)
+				ui.Text(c, tx("没有匹配的")).FontSize(11.5).TextColor(pal.subtle)
 			}
 		})
 	})

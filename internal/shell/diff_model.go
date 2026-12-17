@@ -124,7 +124,7 @@ func loadDiffContent(v *worktree.Viewer, i int, force bool, enc string) *diffCon
 		return nil
 	}
 	if err != nil {
-		p.err = err.Error()
+		p.err = tx(err.Error())
 		return p
 	}
 	if p.picture {
@@ -153,12 +153,12 @@ func loadDiffContent(v *worktree.Viewer, i int, force bool, enc string) *diffCon
 		p.binary = false
 	}
 	if diffTextTooLarge(a, b) {
-		p.err = "改动前后合计超过 600 万字符，无法预览"
+		p.err = tx("改动前后合计超过 600 万字符，无法预览")
 		p.limited = true
 		return p
 	}
 	if bytes.Count(a, []byte{'\n'})+bytes.Count(b, []byte{'\n'}) > 600000 {
-		p.err = "文件超过 60 万行，无法预览"
+		p.err = tx("文件超过 60 万行，无法预览")
 		p.limited = true
 		return p
 	}

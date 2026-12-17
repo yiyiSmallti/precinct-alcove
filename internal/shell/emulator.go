@@ -125,7 +125,7 @@ func (p *emulatorPane) work(s *Shell, label string, fn func(context.Context) err
 			}
 			p.busy = ""
 			if err != nil {
-				p.problem = err.Error()
+				p.problem = describe(err)
 				return
 			}
 			if done != nil {
@@ -143,13 +143,13 @@ func (p *emulatorPane) refresh(s *Shell) {
 	platform := p.platform
 	var devices []emulator.Device
 	var warning error
-	p.work(s, "正在查找设备…", func(ctx context.Context) error {
+	p.work(s, tx("正在查找设备…"), func(ctx context.Context) error {
 		devices, warning = emulator.List(ctx, platform)
 		return nil
 	}, func() {
 		p.devices = devices
 		if warning != nil {
-			p.problem = warning.Error()
+			p.problem = describe(warning)
 		}
 		p.connectWanted(s)
 	})
@@ -157,7 +157,7 @@ func (p *emulatorPane) refresh(s *Shell) {
 
 func (p *emulatorPane) connect(s *Shell, d emulator.Device) {
 	var live emulator.Device
-	p.work(s, "正在连接 "+d.Name+"…", func(ctx context.Context) error {
+	p.work(s, fmt.Sprintf(tx("正在连接 %s…"), d.Name), func(ctx context.Context) error {
 		var err error
 		live, err = d.Boot(ctx)
 		return err
@@ -195,7 +195,7 @@ func (p *emulatorPane) video(s *Shell) {
 				p.stopVideo()
 				p.paused = true
 				if err != nil {
-					p.problem = err.Error()
+					p.problem = describe(err)
 				}
 			}
 		})
@@ -225,7 +225,7 @@ func (s *Shell) emulatorHere() bool { return !s.isRemote() || s.showsHost() }
 
 func (s *Shell) emulatorPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
 	if !s.emulatorHere() {
-		ui.Text(c, "请在本机任务中连接模拟器").TextColor(pal.subtle)
+		ui.Text(c, tx("请在本机任务中连接模拟器")).TextColor(pal.subtle)
 		return
 	}
 	if st.emulator == nil {
@@ -248,7 +248,7 @@ func (s *Shell) emulatorPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 	if p.clipboard != nil {
 		c.WriteClipboard(*p.clipboard)
 		p.clipboard = nil
-		p.notice = "已复制设备剪贴板文字"
+		p.notice = tx("已复制设备剪贴板文字")
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Padding(8).Gap(8).Clip().Children(func() {
 		if p.device.Ready() {
@@ -283,19 +283,19 @@ func (p *emulatorPane) inventory(c *ui.Context, pal *palette, s *Shell) {
 			}
 		}
 		ui.Spacer(c)
-		if smallUsableButton(c, btnSecondary, "刷新", p.busy == "").Clicked() {
+		if smallUsableButton(c, btnSecondary, tx("刷新"), p.busy == "").Clicked() {
 			p.refresh(s)
 		}
 	})
 	ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).Gap(8).Children(func() {
-			hint := "请开启 USB 调试并允许此电脑连接。安装 FFmpeg 可使用视频流，剪贴板和中文输入需要 scrcpy。"
+			hint := tx("请开启 USB 调试并允许此电脑连接。安装 FFmpeg 可使用视频流，剪贴板和中文输入需要 scrcpy。")
 			if p.platform == emulator.IOS {
-				hint = "使用 Xcode 管理设备。点击、滑动、输入和旋转需要安装 serve-sim。"
+				hint = tx("使用 Xcode 管理设备。点击、滑动、输入和旋转需要安装 serve-sim。")
 			}
 			ui.Text(c, hint).FontSize(12).TextColor(pal.subtle)
 			if len(p.devices) == 0 && p.busy == "" {
-				msg := "没有可用设备"
+				msg := tx("没有可用设备")
 				if p.problem != "" {
 					msg = p.problem
 				}
@@ -310,15 +310,15 @@ func (p *emulatorPane) inventory(c *ui.Context, pal *palette, s *Shell) {
 							detail = "iOS " + d.Runtime
 						}
 						if !d.Ready() && !d.CanBoot() {
-							detail += " · " + map[string]string{"offline": "离线", "unauthorized": "待授权", "Booting": "正在启动", "no": "无权限"}[d.State]
+							detail += " · " + map[string]string{"offline": tx("离线"), "unauthorized": tx("待授权"), "Booting": tx("正在启动"), "no": tx("无权限")}[d.State]
 						}
 						ui.Text(c, detail).SingleLine().Ellipsis("…").FontSize(12).TextColor(pal.subtle)
 					})
-					label := "连接"
+					label := tx("连接")
 					if d.CanBoot() {
-						label = "启动"
+						label = tx("启动")
 					} else if !d.Ready() {
-						label = "不可用"
+						label = tx("不可用")
 					}
 					if smallUsableButton(c, btnSecondary, label, p.busy == "" && (d.Ready() || d.CanBoot())).Clicked() {
 						p.connect(s, d)
@@ -333,12 +333,12 @@ func (p *emulatorPane) controls(c *ui.Context, pal *palette, s *Shell, v *wsView
 	d := p.device
 	free := p.busy == ""
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		if smallUsableButton(c, btnGhost, "切换设备", free).Clicked() {
+		if smallUsableButton(c, btnGhost, tx("切换设备"), free).Clicked() {
 			p.refresh(s)
 			return
 		}
 		ui.Text(c, d.Name).FontSize(13).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Tooltip(d.ID)
-		smallUsableButton(c, btnSecondary, "更多", free).PopoverMenuButton(func(m *ui.Menu) { p.menu(c, m, s) })
+		smallUsableButton(c, btnSecondary, tx("更多"), free).PopoverMenuButton(func(m *ui.Menu) { p.menu(c, m, s) })
 	})
 	if !p.device.Ready() {
 		return
@@ -349,11 +349,11 @@ func (p *emulatorPane) controls(c *ui.Context, pal *palette, s *Shell, v *wsView
 	}
 	if p.logs {
 		ui.Row(c).Gap(4).Children(func() {
-			if smallUsableButton(c, btnSecondary, "返回画面", free).Clicked() {
+			if smallUsableButton(c, btnSecondary, tx("返回画面"), free).Clicked() {
 				p.logs = false
 				p.lines = ""
 			}
-			if smallUsableButton(c, btnGhost, "刷新日志", free).Clicked() {
+			if smallUsableButton(c, btnGhost, tx("刷新日志"), free).Clicked() {
 				p.loadLogs(s)
 			}
 		})
@@ -363,31 +363,31 @@ func (p *emulatorPane) controls(c *ui.Context, pal *palette, s *Shell, v *wsView
 	p.video(s)
 	p.showNext()
 	ui.Row(c).Gap(4).Wrap().Children(func() {
-		if smallUsableButton(c, btnSecondary, "旋转", free && p.picture != nil).Clicked() {
+		if smallUsableButton(c, btnSecondary, tx("旋转"), free && p.picture != nil).Clicked() {
 			w, h := p.picture.Size()
 			if p.rotation%180 != 0 {
 				w, h = h, w
 			}
-			p.work(s, "正在旋转…", func(ctx context.Context) error { return d.Rotate(ctx, h >= w) }, p.stopVideo)
+			p.work(s, tx("正在旋转…"), func(ctx context.Context) error { return d.Rotate(ctx, h >= w) }, p.stopVideo)
 		}
-		if smallUsableButton(c, btnSecondary, "日志", free).Clicked() {
+		if smallUsableButton(c, btnSecondary, tx("日志"), free).Clicked() {
 			p.stopVideo()
 			p.logs = true
 			p.loadLogs(s)
 		}
-		if smallUsableButton(c, btnSecondary, "装包", free).Clicked() {
+		if smallUsableButton(c, btnSecondary, tx("装包"), free).Clicked() {
 			p.stopVideo()
 			p.install = true
 		}
 		blocked := s.emulatorShotBlocked(tk)
-		shot := smallUsableButton(c, btnSecondary, "截图加入对话", free && blocked == "")
+		shot := smallUsableButton(c, btnSecondary, tx("截图加入对话"), free && blocked == "")
 		if blocked != "" {
 			shot.Tooltip(blocked)
 		}
 		if shot.Clicked() {
 			var png []byte
 			device := s.remote.activeID
-			p.work(s, "正在截图…", func(ctx context.Context) error {
+			p.work(s, tx("正在截图…"), func(ctx context.Context) error {
 				var err error
 				png, err = d.Screenshot(ctx)
 				return err
@@ -396,34 +396,34 @@ func (p *emulatorPane) controls(c *ui.Context, pal *palette, s *Shell, v *wsView
 					return
 				}
 				if err := s.attachEmulatorShot(v, tk, png); err != nil {
-					p.problem = err.Error()
+					p.problem = describe(err)
 				} else {
-					p.notice = "截图已加入输入框"
+					p.notice = tx("截图已加入输入框")
 					if tk != nil && (tk.hostScreenOn || tk.term != nil && termView(tk) == viewTerminal) {
-						p.notice = "截图已加入输入框，切到「客户端」后发送"
+						p.notice = tx("截图已加入输入框，切到「客户端」后发送")
 					}
 				}
 			})
 		}
 	})
 	if p.paused {
-		if smallButton(c, btnSecondary, "重新连接画面").Clicked() {
+		if smallButton(c, btnSecondary, tx("重新连接画面")).Clicked() {
 			p.paused = false
 			p.problem = ""
 		}
 		ui.Spacer(c)
 	} else if p.picture == nil {
 		ui.Spacer(c)
-		ui.Text(c, "正在读取画面…").FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, tx("正在读取画面…")).FontSize(12).TextColor(pal.subtle)
 		ui.Spacer(c)
 	} else {
 		p.screen(c, s)
 	}
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		field := textField(c, pal, &p.text, btnS, free).Grow(1).MinWidth(0).Placeholder("向设备输入文字").Label("设备文字")
-		if (smallUsableButton(c, btnSecondary, "输入", free && p.text != "").Clicked() || field.Submitted()) && p.text != "" {
+		field := textField(c, pal, &p.text, btnS, free).Grow(1).MinWidth(0).Placeholder(tx("向设备输入文字")).Label(tx("设备文字"))
+		if (smallUsableButton(c, btnSecondary, tx("输入"), free && p.text != "").Clicked() || field.Submitted()) && p.text != "" {
 			value := p.text
-			p.work(s, "正在输入…", func(ctx context.Context) error { return d.Type(ctx, value) }, func() { p.text = "" })
+			p.work(s, tx("正在输入…"), func(ctx context.Context) error { return d.Type(ctx, value) }, func() { p.text = "" })
 		}
 	})
 }
@@ -433,13 +433,13 @@ func (p *emulatorPane) controls(c *ui.Context, pal *palette, s *Shell, v *wsView
 func (s *Shell) emulatorShotBlocked(tk *taskView) string {
 	switch {
 	case s.App == nil || !s.emulatorHere():
-		return "这里不能添加附件"
+		return tx("这里不能添加附件")
 	case tk == nil:
 		return ""
 	case tk.meta.HandedTo != "":
-		return "这个任务已经切换给别的 Agent，不再接收输入"
+		return tx("这个任务已经切换给别的 Agent，不再接收输入")
 	case tk.isTerminal() && (!termsess.Rich(tk.meta.Terminal.Program) || tk.term != nil && (tk.term.missing || tk.term.unreadable != "")):
-		return "这个终端会话没有对话输入框，可以用「更多 → 保存截图」"
+		return tx("这个终端会话没有对话输入框，可以用「更多 → 保存截图」")
 	}
 	return ""
 }
@@ -468,13 +468,13 @@ func (s *Shell) attachEmulatorShot(v *wsView, tk *taskView, png []byte) error {
 func (p *emulatorPane) loadLogs(s *Shell) {
 	d := p.device
 	var lines string
-	p.work(s, "正在读取日志…", func(ctx context.Context) error {
+	p.work(s, tx("正在读取日志…"), func(ctx context.Context) error {
 		var err error
 		lines, err = d.Logs(ctx, 200)
 		return err
 	}, func() {
 		if lines == "" {
-			lines = "暂无日志"
+			lines = tx("暂无日志")
 		}
 		p.lines = lines
 	})
@@ -498,9 +498,9 @@ func writeScreenshot(path string, png []byte) error {
 
 func (p *emulatorPane) menu(c *ui.Context, m *ui.Menu, s *Shell) {
 	d := p.device
-	if s.SaveImage != nil && m.Item("保存截图…").Chosen() {
+	if s.SaveImage != nil && m.Item(tx("保存截图…")).Chosen() {
 		save, saved := s.SaveImage, true
-		p.work(s, "正在保存截图…", func(ctx context.Context) error {
+		p.work(s, tx("正在保存截图…"), func(ctx context.Context) error {
 			data, err := d.Screenshot(ctx)
 			if err != nil {
 				return err
@@ -516,38 +516,38 @@ func (p *emulatorPane) menu(c *ui.Context, m *ui.Menu, s *Shell) {
 			return writeScreenshot(path, data)
 		}, func() {
 			if saved {
-				p.notice = "截图已保存"
+				p.notice = tx("截图已保存")
 			}
 		})
 	}
-	if m.Item("主屏幕").Chosen() {
-		p.work(s, "正在返回主屏幕…", func(ctx context.Context) error { return d.Button(ctx, "home") }, nil)
+	if m.Item(tx("主屏幕")).Chosen() {
+		p.work(s, tx("正在返回主屏幕…"), func(ctx context.Context) error { return d.Button(ctx, "home") }, nil)
 	}
 	if d.Platform != emulator.Android {
 		return
 	}
-	if m.Item("返回上一级").Chosen() {
-		p.work(s, "正在返回…", func(ctx context.Context) error { return d.Button(ctx, "back") }, nil)
+	if m.Item(tx("返回上一级")).Chosen() {
+		p.work(s, tx("正在返回…"), func(ctx context.Context) error { return d.Button(ctx, "back") }, nil)
 	}
-	if m.Item("恢复自动旋转").Chosen() {
-		p.work(s, "正在恢复旋转…", d.AutoRotate, p.stopVideo)
+	if m.Item(tx("恢复自动旋转")).Chosen() {
+		p.work(s, tx("正在恢复旋转…"), d.AutoRotate, p.stopVideo)
 	}
 	m.Separator()
-	if m.Item("复制设备剪贴板到本机").Chosen() {
+	if m.Item(tx("复制设备剪贴板到本机")).Chosen() {
 		var value string
-		p.work(s, "正在读取剪贴板…", func(ctx context.Context) error {
+		p.work(s, tx("正在读取剪贴板…"), func(ctx context.Context) error {
 			var err error
 			value, err = d.ReadClipboard(ctx)
 			return err
 		}, func() { p.clipboard = &value })
 	}
-	if m.Item("复制本机文字到设备剪贴板").Chosen() {
+	if m.Item(tx("复制本机文字到设备剪贴板")).Chosen() {
 		value := c.ReadClipboard()
 		if value == "" {
-			p.problem = "本机剪贴板没有文字"
+			p.problem = tx("本机剪贴板没有文字")
 			return
 		}
-		p.work(s, "正在写入剪贴板…", func(ctx context.Context) error { return d.WriteClipboard(ctx, value) }, func() { p.notice = "已复制到设备剪贴板" })
+		p.work(s, tx("正在写入剪贴板…"), func(ctx context.Context) error { return d.WriteClipboard(ctx, value) }, func() { p.notice = tx("已复制到设备剪贴板") })
 	}
 }
 
@@ -557,14 +557,14 @@ func (p *emulatorPane) packageForm(c *ui.Context, pal *palette, s *Shell) {
 	if d.Platform == emulator.IOS {
 		ext = ".app"
 	}
-	ui.Text(c, fmt.Sprintf("安装到 %s（%s）", d.Name, d.ID)).FontSize(13)
-	ui.Text(c, "请选择可信的 "+ext+" 安装包。安装可能替换设备上的同名应用。").FontSize(12).TextColor(pal.subtle)
+	ui.Text(c, fmt.Sprintf(tx("安装到 %s（%s）"), d.Name, d.ID)).FontSize(13)
+	ui.Text(c, fmt.Sprintf(tx("请选择可信的 %s 安装包。安装可能替换设备上的同名应用。"), ext)).FontSize(12).TextColor(pal.subtle)
 	free := p.busy == ""
-	textField(c, pal, &p.path, btnM, free).Placeholder(ext + " 完整路径").Label("安装包路径")
+	textField(c, pal, &p.path, btnM, free).Placeholder(fmt.Sprintf(tx("%s 完整路径"), ext)).Label(tx("安装包路径"))
 	ui.Row(c).Gap(4).Wrap().Children(func() {
-		if files := s.PickFiles; files != nil && smallUsableButton(c, btnSecondary, "选择文件…", free).Clicked() {
+		if files := s.PickFiles; files != nil && smallUsableButton(c, btnSecondary, tx("选择文件…"), free).Clicked() {
 			var paths []string
-			p.work(s, "正在选择文件…", func(context.Context) error {
+			p.work(s, tx("正在选择文件…"), func(context.Context) error {
 				var err error
 				paths, err = files()
 				return err
@@ -574,14 +574,14 @@ func (p *emulatorPane) packageForm(c *ui.Context, pal *palette, s *Shell) {
 				}
 			})
 		}
-		if smallUsableButton(c, btnGhost, "取消", free).Clicked() {
+		if smallUsableButton(c, btnGhost, tx("取消"), free).Clicked() {
 			p.install = false
 			p.path = ""
 			p.problem = ""
 		}
-		if smallUsableButton(c, btnPrimary, "确认安装", free && strings.TrimSpace(p.path) != "").Clicked() {
+		if smallUsableButton(c, btnPrimary, tx("确认安装"), free && strings.TrimSpace(p.path) != "").Clicked() {
 			path := strings.TrimSpace(p.path)
-			p.work(s, "正在安装…", func(ctx context.Context) error { return d.Install(ctx, path) }, func() { p.notice = "安装完成"; p.install = false; p.path = "" })
+			p.work(s, tx("正在安装…"), func(ctx context.Context) error { return d.Install(ctx, path) }, func() { p.notice = tx("安装完成"); p.install = false; p.path = "" })
 		}
 	})
 	ui.Spacer(c)
@@ -606,7 +606,7 @@ func (p *emulatorPane) screen(c *ui.Context, s *Shell) {
 	if rotation%180 != 0 {
 		size.X, size.Y = size.Y, size.X
 	}
-	box := ui.Box(c).Key("emulator-screen").Grow(1).MinHeight(0).Clip().Label("设备画面").Cursor(ui.CursorPointer)
+	box := ui.Box(c).Key("emulator-screen").Grow(1).MinHeight(0).Clip().Label(tx("设备画面")).Cursor(ui.CursorPointer)
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		if rotation%180 != 0 {
@@ -633,12 +633,12 @@ func (p *emulatorPane) screen(c *ui.Context, s *Shell) {
 		switch {
 		case ended && !at.IsZero():
 			duration := min(2*time.Second, max(80*time.Millisecond, time.Since(at)))
-			p.work(s, "滑动中…", func(ctx context.Context) error { return d.Swipe(ctx, start, point, size, duration) }, nil)
+			p.work(s, tx("滑动中…"), func(ctx context.Context) error { return d.Swipe(ctx, start, point, size, duration) }, nil)
 		case clicked && inside:
-			p.work(s, "点击中…", func(ctx context.Context) error { return d.Tap(ctx, point, size) }, nil)
+			p.work(s, tx("点击中…"), func(ctx context.Context) error { return d.Tap(ctx, point, size) }, nil)
 		}
 	} else if !held && !box.Dragging() {
 		p.pressed = time.Time{}
 	}
-	ui.Text(c, p.source+" · 点击或拖动画面操作").FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
+	ui.Text(c, fmt.Sprintf(tx("%s · 点击或拖动画面操作"), p.source)).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
 }

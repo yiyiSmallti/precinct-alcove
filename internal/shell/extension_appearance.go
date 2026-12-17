@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -263,28 +264,28 @@ func (s *Shell) extensionOptions(c *ui.Context, pal *palette, r host.Installed) 
 		choose := func(kind, title, id string, font *pkg.Font) {
 			key := r.Name + "#" + id
 			if s.extensionSelected(r, kind, key) {
-				key, title = "", "恢复默认 · "+title
+				key, title = "", fmt.Sprintf(tx("恢复默认 · %s"), title)
 			}
 			if usableButton(c.Key(kind+r.Name+"#"+id), btnSecondary, title, !s.ext.applying).Clicked() {
 				s.applyChoice(r, kind, key, font)
 			}
 		}
 		for _, p := range x.Panels {
-			if smallButton(c, btnSecondary, "打开 "+p.Title).Clicked() {
+			if smallButton(c, btnSecondary, fmt.Sprintf(tx("打开 %s"), p.Title)).Clicked() {
 				s.page = panelPage(r.Name, p.ID)
 			}
 		}
 		for _, t := range x.Themes {
-			choose("theme", "主题 · "+t.Title, t.ID, nil)
+			choose("theme", fmt.Sprintf(tx("主题 · %s"), t.Title), t.ID, nil)
 		}
 		for _, t := range x.Icons {
-			choose("icons", "图标 · "+t.Title, t.ID, nil)
+			choose("icons", fmt.Sprintf(tx("图标 · %s"), t.Title), t.ID, nil)
 		}
 		for _, l := range x.Languages {
-			choose("language", "语言 · "+l.DisplayName, l.Locale, nil)
+			choose("language", fmt.Sprintf(tx("语言 · %s"), l.DisplayName), l.Locale, nil)
 		}
 		for _, f := range x.Fonts {
-			choose("font", "代码字体 · "+f.Family, f.Family, &f)
+			choose("font", fmt.Sprintf(tx("代码字体 · %s"), f.Family), f.Family, &f)
 		}
 	})
 }

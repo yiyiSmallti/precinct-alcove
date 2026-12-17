@@ -372,7 +372,7 @@ var homeFolders = map[string]string{"Desktop": "桌面", "Downloads": "下载", 
 func folderPlace(d string) string {
 	name := filepath.Base(d)
 	if zh, ok := homeFolders[name]; ok && shortDir(d) == "~/"+name {
-		name = zh
+		name = tx(zh)
 	}
 	return name + tx(" 文件夹")
 }
