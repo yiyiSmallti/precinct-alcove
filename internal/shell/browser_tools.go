@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"path/filepath"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +21,10 @@ var browserRecords string
 type browserTools struct {
 	factory  func(scope string) (*mygo.WebView, error)
 	profiles map[string]*webProfile
+	temp     browserTempDir
+	// askUser and touched stand in for the dialog and the page in tests.
+	askUser func(mygo.MessageOptions) bool
+	touched func(*browserTab) time.Time
 }
 
 type webProfile struct {
@@ -63,6 +67,7 @@ type webTools struct {
 // EnableBrowser keeps the browser's inspector and page instrumentation out
 // of file previews, which use Shell.NewWebView directly.
 func (s *Shell) EnableBrowser(win *mygo.Window) {
+	go sweepBrowserTemp(os.TempDir())
 	s.factory = func(scope string) (*mygo.WebView, error) {
 		return win.NewWebView(browserPageOptions(scope))
 	}
@@ -161,6 +166,7 @@ func (t *browserTab) navigate(v *wsView, raw string) {
 		return
 	}
 	v.cancelPendingPreview()
+	t.downloads.release()
 	t.preview = false
 	t.address, t.failed = shownURL(raw), ""
 	go t.view.Page().LoadURL(raw)
@@ -168,20 +174,11 @@ func (t *browserTab) navigate(v *wsView, raw string) {
 
 func (s *Shell) wireBrowserTools(tab *browserTab) {
 	page := tab.view.Page()
-	page.OnWillDownload(func(e *mygo.DownloadEvent) {
-		s.post(func() {
-			// Read once every listener had its say: the Agent's download
-			// chooses its own path after this one (downloadFrom).
-			item := webDownload{path: e.Path, name: filepath.Base(e.SuggestedName), status: "正在下载"}
-			if e.Path == "" {
-				item.status = "无法保存"
-			}
-			p := tab.profile
-			p.downloads = append([]webDownload{item}, p.downloads[:min(99, len(p.downloads))]...)
-			s.notice = "下载：" + item.name + " · " + item.status
-		})
-	})
+	page.OnWillDownload(func(e *mygo.DownloadEvent) { s.startDownload(tab, e) })
 	page.OnDownloadDone(func(d *mygo.Download) {
+		if tab.downloads.finish(d.Path, d.Err) {
+			return
+		}
 		s.post(func() {
 			for i := range tab.profile.downloads {
 				item := &tab.profile.downloads[i]
@@ -213,16 +210,13 @@ func (s *Shell) wireBrowserTools(tab *browserTab) {
 // settleDownload gives the Agent's download in the list the place it was
 // kept at, or says that it was not: part is a temporary file, gone by now.
 func (t *browserTab) settleDownload(part, path string, err error) {
-	for i := range t.profile.downloads {
-		item := &t.profile.downloads[i]
-		if item.path != part {
-			continue
-		}
-		item.path, item.done, item.status = path, err == nil, "已完成"
-		if err != nil {
-			item.status = "下载失败：" + describe(err)
-		}
+	item := t.listed(part)
+	if item == nil {
 		return
+	}
+	item.path, item.done, item.status = path, err == nil, "已完成"
+	if err != nil {
+		item.status = "下载失败：" + describe(err)
 	}
 }
 

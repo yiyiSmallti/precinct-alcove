@@ -24,7 +24,7 @@ func (s *Shell) languageRow(c *ui.Context, pal *palette) {
 	label := tx("界面语言")
 	prefRow(c, pal, label, "", func() {
 		codes := []string{i18n.System, "zh", "en"}
-		names := []string{tx("跟随系统"), "简体中文", "English"}
+		names := []string{tx("跟随系统"), "简体中文", "English (preview)"}
 		pick := names[0]
 		for i, code := range codes {
 			if i18n.Preference() == code {

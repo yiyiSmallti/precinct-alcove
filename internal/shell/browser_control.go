@@ -71,6 +71,7 @@ func (s *Shell) dropBrowserQueue(ws string) {
 // Called under s.mu.
 func (s *Shell) inherit(ws string, t, from *browserTab) {
 	t.held, t.agentAt, t.recording = from.held, from.agentAt, from.recording
+	t.downloads.inherit(&from.downloads)
 	if t.recording && t.view != nil {
 		go s.resumeBrowserLog(ws, t)
 	}
@@ -89,6 +90,7 @@ func (s *Shell) holdBrowser(ws string, tab *browserTab, held bool) {
 		t := s.webTabOf(ws, id)
 		t.held = held // each of them, so that closing one does not hand back
 		t.agentAt = time.Time{}
+		t.downloads.release()
 		if held && t.view != nil {
 			t.recording = false
 			go resetBrowserLog(t)
@@ -278,6 +280,7 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 			err = errHeld
 			return
 		}
+		lately := s.browserActiveRecently(ws)
 		tab.agentAt = time.Now()
 		v := s.view(ws)
 		if v == nil {
@@ -300,14 +303,7 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 			}
 			return
 		}
-		st := s.agentSide(v, c.Task)
-		item := sideTab{kind: tabBrowser, id: id}
-		if c.Op == "tab_create" && !c.Focus && len(list) > 0 || c.Page != "" && c.Op != "tab_switch" && id != q.current {
-			st.open(item)
-		} else {
-			q.current = id
-			st.tab(item)
-		}
+		q.place(s.agentSide(v, c.Task), c, id, len(list) > 0, lately)
 	})
 	if err != nil {
 		return nil, err
@@ -334,6 +330,9 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	if actsOnPage(c) {
+		defer tab.downloads.acts()()
+	}
 	switch c.Op {
 	case "tab_close":
 		return s.closeControlledTab(ctx, ws, id, tab)
@@ -358,7 +357,7 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return map[string]any{"page": id, "state": s.browserState(tab)}, nil
+		return tab.downloads.report(map[string]any{"page": id, "state": s.browserState(tab)}), nil
 	case "screenshot":
 		return captureBrowser(ctx, tab, c)
 	case "full_screenshot":
@@ -367,7 +366,7 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 		}
 		return captureFullPage(ctx, page, tab.view.CapturePage, c.Format)
 	case "pdf":
-		return savePDF(page)
+		return s.savePDF(page.PrintToPDF)
 	case "cookie_set", "cookie_get", "cookie_delete":
 		return browserCookies(ctx, approved, c)
 	}
@@ -375,7 +374,7 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 		return nil, errors.New("仅支持网页操作")
 	}
 	if c.Op == "download" {
-		return downloadFrom(ctx, page, c, approved, func(part, path string, err error) {
+		return s.downloadFrom(ctx, tab, c, approved, func(part, path string, err error) {
 			s.post(func() { tab.settleDownload(part, path, err) })
 		})
 	}
@@ -397,7 +396,27 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 			resetBrowserLog(tab)
 		}
 	}
+	if err == nil {
+		value = tab.downloads.report(value)
+	}
 	return value, err
+}
+
+// place puts the page a command works in among st's tabs. It comes to the
+// front as the Agent begins and when it asks for it; with the Agent at work
+// there lately, the user stays where they went since.
+func (q *browserQueue) place(st *sideState, c browserctl.Command, id string, others, lately bool) {
+	item := sideTab{kind: tabBrowser, id: id}
+	if c.Op == "tab_create" && !c.Focus && others || c.Page != "" && c.Op != "tab_switch" && id != q.current {
+		st.open(item)
+		return
+	}
+	q.current = id
+	if lately && c.Op != "tab_create" && c.Op != "tab_switch" {
+		st.open(item)
+		return
+	}
+	st.tab(item)
 }
 
 // agentSide is the column the Agent's pages open in: its task's, else that
@@ -502,8 +521,9 @@ func (s *Shell) resumeBrowserLog(ws string, tab *browserTab) {
 	}
 }
 
-func confirmBrowser(ctx context.Context, c browserctl.Command, page *mygo.Page) (string, error) {
-	var message, detail string
+// browserQuestion is what the user is asked before a command runs, "" when it
+// runs without.
+func browserQuestion(c browserctl.Command) (message, detail string) {
 	switch c.Op {
 	case "tab_close":
 		message = "关闭这个标签页？未保存的内容可能会丢失。"
@@ -528,6 +548,12 @@ func confirmBrowser(ctx context.Context, c browserctl.Command, page *mygo.Page) 
 	case "cookie_delete":
 		message = "允许 Agent 删除此站点的 Cookie？"
 		detail = c.Name + " " + c.Domain + " " + c.Path
+	case "storage_local_get":
+		message = tx("允许 Agent 读取此站点的本地存储？其中可能包含登录凭证。")
+		detail = c.Key
+	case "storage_session_get":
+		message = tx("允许 Agent 读取此页面的会话存储？其中可能包含登录凭证。")
+		detail = c.Key
 	case "storage_local_clear":
 		message = "允许 Agent 清空此站点的本地存储？"
 	case "storage_session_clear":
@@ -538,6 +564,11 @@ func confirmBrowser(ctx context.Context, c browserctl.Command, page *mygo.Page) 
 			detail = c.Fn
 		}
 	}
+	return message, detail
+}
+
+func confirmBrowser(ctx context.Context, c browserctl.Command, page *mygo.Page) (string, error) {
+	message, detail := browserQuestion(c)
 	if message == "" {
 		return "", nil
 	}

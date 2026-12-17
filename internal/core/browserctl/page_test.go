@@ -95,11 +95,25 @@ func TestBrowserWait(t *testing.T) {
 }
 
 func TestBrowserEval(t *testing.T) {
+	thrown := 0
 	page := evalFunc(func(_ context.Context, code string) (any, error) {
-		if code != "1+1" {
-			return strings.Repeat("x", maxResult), nil
+		// Whatever runs checks in the same turn that the page is still the
+		// one it was reviewed for.
+		if !strings.Contains(code, "location.href") || !strings.Contains(code, `["https://a.test/"]`) {
+			t.Errorf("no address checked in %s", code)
 		}
-		return 2.0, nil
+		switch {
+		case strings.Contains(code, "(\n1+1\n)"):
+			return 2.0, nil
+		case strings.Contains(code, "(\nlet n"):
+			return nil, errors.New("SyntaxError: Unexpected token")
+		case strings.HasSuffix(code, "\nlet n = 3; return n"):
+			return 3.0, nil
+		case strings.Contains(code, "JSON.parse"):
+			thrown++
+			return nil, errors.New("mygo: javascript error: SyntaxError")
+		}
+		return strings.Repeat("x", maxResult), nil
 	})
 	if _, err := Run(t.Context(), page, Command{Op: "eval", Expression: "1+1"}, ""); err == nil {
 		t.Fatal("ran without approval")
@@ -110,6 +124,13 @@ func TestBrowserEval(t *testing.T) {
 	}
 	if _, err := Run(t.Context(), page, Command{Op: "eval", Expression: "big"}, "https://a.test/"); err == nil {
 		t.Fatal("oversized result")
+	}
+	v, err = Run(t.Context(), page, Command{Op: "eval", Expression: "let n = 3; return n"}, "https://a.test/")
+	if err != nil || v.(map[string]any)["result"] != 3.0 {
+		t.Fatalf("statements: %v %v", v, err)
+	}
+	if _, err := Run(t.Context(), page, Command{Op: "eval", Expression: "JSON.parse('')"}, "https://a.test/"); err == nil || thrown != 1 {
+		t.Fatalf("a script that threw ran %d times: %v", thrown, err)
 	}
 }
 

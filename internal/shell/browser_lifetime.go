@@ -40,6 +40,7 @@ func (v *wsView) sideUsesWeb(id string) bool {
 // destroy ends a retired page, along with the window it was moved to: that
 // window has nothing else to show, and could not move a dead page back.
 func (t *browserTab) destroy() {
+	t.downloads.close()
 	if t.view != nil {
 		t.view.Destroy()
 	}

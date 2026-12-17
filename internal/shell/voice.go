@@ -3,12 +3,14 @@ package shell
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 )
 
@@ -33,6 +35,7 @@ type voiceUI struct {
 	last     string // the composer the shortcut speaks into
 	sendNext string // the draft to send once its words landed
 	sendNow  string // the draft whose words landed, to send as it is drawn
+	sendBy   int    // the last frame sendNow holds for
 	focus    string // the draft to give the keyboard to
 	note     voiceNote
 	orphan   string // text whose box is gone, for the clipboard
@@ -54,6 +57,10 @@ type voiceNote struct {
 }
 
 const voiceNoteFor = 12 * time.Second
+
+// voiceCloseTimeout is how long quitting waits for the recognizer to end and
+// its recording to be deleted.
+const voiceCloseTimeout = 5 * time.Second
 
 // voicePress is the microphone button going down or up.
 type voicePress struct {
@@ -143,6 +150,9 @@ func (s *Shell) voiceState() speech.DictationState {
 func (s *Shell) voiceFrame(c *ui.Context, keys bool) {
 	v := &s.voice
 	v.frame++
+	if v.frame > v.sendBy {
+		v.sendNow = "" // its box was not drawn: the words wait to be read
+	}
 	if v.orphan != "" {
 		c.WriteClipboard(v.orphan)
 		v.orphan = ""
@@ -224,6 +234,14 @@ func (s *Shell) cancelVoice() {
 	s.voice.sendNext = ""
 }
 
+// retryVoice has the recording that failed recognized again. Its words wait
+// in the box to be read, also when the first try was to be sent: the message
+// may have gone without them since.
+func (s *Shell) retryVoice() {
+	s.voice.sendNext = ""
+	s.dictation().Retry()
+}
+
 // voiceDraft resolves the draft of a task or of a workspace's next task in
 // the maps shown now.
 func (s *Shell) voiceDraft(draft string) (*wsView, *string) {
@@ -251,6 +269,25 @@ func (s *Shell) voiceWorkspace(draft string) string {
 // task's own draft, also one of this computer's while the window shows
 // another; nil when that is gone.
 func (s *Shell) voiceInput(draft string) *string {
+	kind, id, _ := strings.Cut(draft, ":")
+	switch kind {
+	case "plugin":
+		// Uninstalling the plugin drops its conversation, drawn or not.
+		if ch := s.chats[id]; ch != nil {
+			return &ch.input
+		}
+		return nil
+	case "preview":
+		// The board keeps the words of a row that left it, out of sight.
+		listed := s.takesPreview(id)
+		if !listed {
+			s.withLocalState(func() { listed = s.takesPreview(id) })
+		}
+		if !listed {
+			return nil
+		}
+		return s.previewDraft(id)
+	}
 	b := s.voice.boxes[draft]
 	if b != nil && b.frame >= s.voice.frame-1 {
 		return b.input
@@ -259,10 +296,20 @@ func (s *Shell) voiceInput(draft string) *string {
 	if input == nil {
 		s.withLocalState(func() { _, input = s.voiceDraft(draft) })
 	}
-	if input == nil && b != nil && !strings.HasPrefix(draft, "task:") && !strings.HasPrefix(draft, "new:") {
+	if input == nil && b != nil && kind == "bot" && s.hasContact(id) {
 		input = b.input
 	}
 	return input
+}
+
+// takesPreview reports whether the board lists the row of key with a box.
+func (s *Shell) takesPreview(key string) bool {
+	return slices.ContainsFunc(s.taskRows(), func(r taskRow) bool { return r.key == key && s.previewTakesText(r) })
+}
+
+// hasContact reports whether the bot of page, as "home/id", is still there.
+func (s *Shell) hasContact(page string) bool {
+	return slices.ContainsFunc(s.bots.contacts, func(ct app.Contact) bool { return ct.Home+"/"+ct.ID == page })
 }
 
 // landSpeech puts dictated text into the box it was spoken into, where the
@@ -277,7 +324,7 @@ func (s *Shell) landSpeech(req speech.DictationRequest, res speech.TranscribeRes
 	input := s.voiceInput(req.Target)
 	if input == nil {
 		v.orphan = res.Text
-		s.notice = "听写时的输入框已经不在了，文字已复制到剪贴板"
+		s.notice = tx("听写时的输入框已经不在了，文字已复制到剪贴板")
 		return
 	}
 	b := v.boxes[req.Target]
@@ -296,7 +343,7 @@ func (s *Shell) landSpeech(req speech.DictationRequest, res speech.TranscribeRes
 			v.focus = req.Target
 		}
 		if send {
-			v.sendNow = req.Target
+			v.sendNow, v.sendBy = req.Target, v.frame+1
 		}
 	}
 }
@@ -335,13 +382,20 @@ func composerVoice(pal *palette, sp *composerSpec) *voiceComposer {
 		}
 	}
 	if vc.busy() {
-		later := func(text string) {
-			setDraft(sp.input, text)
-			vc.sendLater()
+		later := func(send func(string)) func(string) {
+			return func(text string) {
+				// A microphone still opening has heard nothing to wait for.
+				if s.dictation().CancelOpening() {
+					send(text)
+					return
+				}
+				setDraft(sp.input, text)
+				vc.sendLater()
+			}
 		}
-		sp.send = later
+		sp.send = later(sp.send)
 		if sp.immediate != nil {
-			sp.immediate = later
+			sp.immediate = later(sp.immediate)
 		}
 	}
 	return vc
@@ -394,6 +448,9 @@ func (vc *voiceComposer) takesKey(k ui.TextKey) bool {
 	}
 	switch k.Key {
 	case ui.KeyEnter:
+		if vc.s.voiceState().Phase == speech.PhaseStarting {
+			return false // what is typed goes on its own, as composerVoice has it
+		}
 		vc.sendLater()
 		return true
 	case ui.KeyEscape:
@@ -527,7 +584,7 @@ func (s *Shell) voiceStrip(c *ui.Context, pal *palette, st speech.DictationState
 				s.openVoiceSettings()
 			}
 			if st.CanRetry && smallButton(c, btnSecondary, "重试").Shrink(0).Clicked() {
-				s.dictation().Retry()
+				s.retryVoice()
 			}
 			if composerIconButton(c, pal, icClose, "放弃这段语音", 24).Clicked() {
 				s.cancelVoice()

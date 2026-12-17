@@ -46,6 +46,7 @@ type browserTab struct {
 	held        bool
 	recording   bool     // the Agent records the page's console and network
 	lastCapture [32]byte // the Agent's last screenshot, to say it is unchanged
+	downloads   downloadGuard
 }
 
 // errHeld is what a plugin hears while the user holds the page. It goes
@@ -262,6 +263,9 @@ func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.Browse
 		return nil, errHeld
 	}
 	s.agentActed(ws, tab)
+	if op.Op != "capture" {
+		defer tab.downloads.acts()()
+	}
 	page := tab.view.Page()
 	switch op.Op {
 	case "eval":
@@ -464,6 +468,7 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 			v.cancelPendingPreview()
 		}
 		tab.preview = true
+		tab.downloads.release()
 		tab.address, tab.failed, tab.url, tab.agentAt = shownURL(addr), "", addr, time.Time{}
 		if v != nil {
 			s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser("")})
