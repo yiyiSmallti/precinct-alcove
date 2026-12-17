@@ -69,7 +69,8 @@ type LaunchSpec struct {
 	// Cwd keeps it grouped under the workspace.
 	Dir string
 	// Worktree is the task worktree name; "" is the workspace itself.
-	Worktree string
+	Worktree  string
+	BotMemory BotMemoryPolicy
 	// Env holds KEY=VALUE pairs injected into this process only: API keys
 	// resolved from the keychain, bridge endpoint and token, and whatever
 	// launch hooks add. Never written to disk.
@@ -183,7 +184,13 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 		return nil, errors.New("runtime command is required")
 	}
-	cmd := exec.Command(spec.Command, spec.Args...)
+	cmd, err := runtimeCommand(spec)
+	if err != nil {
+		if spec.OnCleanup != nil {
+			spec.OnCleanup()
+		}
+		return nil, err
+	}
 	cmd.Dir = spec.Dir
 	if cmd.Dir == "" {
 		cmd.Dir = spec.Cwd
@@ -327,7 +334,7 @@ func launchEnv(spec LaunchSpec) []string {
 	}
 	for _, kv := range base {
 		key, _, _ := strings.Cut(kv, "=")
-		if !roots(key) {
+		if !roots(key) && !botMemoryEnv(key) {
 			add(kv)
 		}
 	}
@@ -336,7 +343,7 @@ func launchEnv(spec LaunchSpec) []string {
 		// The package roots a native executor may read are the host's
 		// alone; so is every root of a native one (a provider's own value
 		// must not reach it).
-		if strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS") || (spec.Mode == "native" && roots(key)) {
+		if botMemoryEnv(key) || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS") || (spec.Mode == "native" && roots(key)) {
 			continue
 		}
 		add(kv)
@@ -346,8 +353,16 @@ func launchEnv(spec LaunchSpec) []string {
 		// A native executor gets the enabled plugins' skill folders and their
 		// packages to read (Charter ADR 0011 决定 7), never the package list
 		// a managed runtime loads plugins from.
-		if spec.Mode != "native" || !strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") {
+		if !botMemoryEnv(key) && (spec.Mode != "native" || !strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES")) {
 			add(kv)
+		}
+	}
+	if spec.BotMemory.Enabled() {
+		for _, kv := range spec.BotMemory.env() {
+			add(kv)
+		}
+		if spec.Kind != KindIndex && (goruntime.GOOS == "darwin" || goruntime.GOOS == "linux") {
+			add(memoryOSEnv + "=1")
 		}
 	}
 	for _, kv := range []string{
