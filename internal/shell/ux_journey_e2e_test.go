@@ -469,7 +469,9 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	_, bubble := jFindExact(tt, jPromptMain)
 	_, stopShown := tt.Find("停止")
 	live03, okLive03 := tt.Find(wordThinking)
-	rep.step("03 发出后等第一个 token", jErr(!bubble || !stopShown || !okLive03), "journey-03；用户的消息已经在对话里，下面只有一行「正在思考」，没有骨架；标题旁是「进行中」；发出那一刻就有停止")
+	_, okClock03 := tt.Find(wordRunning + " ·")
+	rep.step("03 发出后等第一个 token", jErr(!bubble || !stopShown || !okLive03 || !okClock03),
+		"journey-03；用户的消息已经在对话里，下面一行是回复的头：执行者的头像和名字、「"+wordThinking+"」和秒数；标题旁「进行中 · N 秒」从第一帧就有计时；发出那一刻就有停止")
 	close(jm.hold)
 
 	// 04. The model thinking, mid-stream.
@@ -483,11 +485,12 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	})
 	shot("journey-04-thinking")
 	if errThinking == nil {
-		// The live row keeps its place and its words from 03.
-		live04, ok := tt.Find(wordThinking)
-		errThinking = jErr(!ok || live04.X != live03.X || live04.Y != live03.Y)
+		// The head row keeps its place: 正在思考 became 思考 N 秒 where it
+		// stood.
+		live04, ok := jFind(tt, "思考 ")
+		errThinking = jErr(!ok || live04.X != live03.X || live04.Y != live03.Y || tt.HasText(wordThinking))
 	}
-	rep.step("04 模型思考中（流式）", errThinking, "journey-04；还是同一行「正在思考」，位置不动")
+	rep.step("04 模型思考中（流式）", errThinking, "journey-04；同一行原地变成「思考 N 秒 ›」，头像、名字和位置不动")
 
 	// 05. Reply text streaming mid-sentence: the step's preamble.
 	errStream := wait("回复文字在写", func() bool {
@@ -594,45 +597,34 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		return err == nil
 	}
 	rep.step("11 这一轮完成，文件写进工作区", jErr(!exists("季度总结.md") || !exported() || !tt.HasText("汇总好了")), "journey-11；最终回复 + 写了 季度总结.md + 导出了工作区外的 csv")
-	// The turn's work folds under one line over its answer; the answer and
-	// the files it changed (the csv written outside with the user's leave
-	// among them) are one block under it.
+	// The turn's line stands over its answer and its work stays open under
+	// it until the next turn starts; the answer and the files it changed
+	// (the csv written outside with the user's leave among them) are one
+	// block under it, and what the user allowed is a line of its own over
+	// them, not a tag on the step it let through.
 	footText := jText(tt, "共 5 步")
 	foot, okFoot := tt.Find(footText)
 	answer, okAnswer := jFind(tt, "汇总好了")
 	_, okMD := tt.Find("季度总结.md")
 	_, okCSV := tt.Find("../交付/季度数据汇总.csv")
-	folded := !tt.HasText("导出完成")
-	rep.step("11 步骤收成答案上方的一行，结果带改动的文件", jErr(!okFoot || !okAnswer || foot.Y > answer.Y || !folded || !okMD || !okCSV),
-		fmt.Sprintf("journey-11；「%s」y=%.0f 在答案 y=%.0f 上方，默认收起；改动的文件里有 季度总结.md 和 ../交付/季度数据汇总.csv", footText, foot.Y, answer.Y))
-	shot("journey-11-turn-finished")
-	// Opened, the work is back in order: the choice is on the step it let
-	// through, one row, under the words that asked. What was allowed is the
-	// export's command, behind that step's click.
-	fatal("展开这一轮的步骤", tt.Click(footText))
-	tt.Frame()
+	after, okAfter := jFind(tt, "导出完成")
+	rep.step("11 这一轮的一行在答案上方，做完的步骤留着，结果带改动的文件", jErr(!okFoot || !okAnswer || foot.Y > answer.Y || !okAfter || after.Y > answer.Y || !okMD || !okCSV),
+		fmt.Sprintf("journey-11；「%s」y=%.0f 在答案 y=%.0f 上方；这一轮刚做完，步骤还展开着（「导出完成」y=%.0f）；改动的文件里有 季度总结.md 和 ../交付/季度数据汇总.csv", footText, foot.Y, answer.Y, after.Y))
 	s.mu.Lock()
 	ds := append([]decision(nil), tkA.decided...)
 	s.mu.Unlock()
 	const exportStep = "把合并好的原始数据导出到工作区外的交付目录"
-	var choice, step ui.Rect
 	okChoice := len(ds) == 1 && ds[0].choice == "允许" && strings.Contains(ds[0].doing, "季度数据汇总.csv")
-	if okChoice {
-		var okStep bool
-		choice, okChoice = jFindExact(tt, "已允许")
-		step, okStep = jFindExact(tt, exportStep)
-		okChoice = okChoice && okStep && choice.Y < step.Y+step.H && step.Y < choice.Y+choice.H
-	}
-	choices := 0
+	receipt, okReceipt := jFind(tt, "你允许了：写到")
+	tags := 0
 	for _, x := range tt.Texts() {
 		if strings.HasPrefix(x, "已允许") {
-			choices++
+			tags++
 		}
 	}
-	after, okAfter := jFind(tt, "导出完成")
-	foot, _ = tt.Find(footText)
-	rep.step("11 展开后「已允许」并在它放行的那一步里", jErr(!okChoice || choices != 1 || !okAfter || choice.Y > after.Y || choice.Y < foot.Y),
-		fmt.Sprintf("journey-11；本轮一行 y=%.0f，「%s」一行 y=%.0f 带「已允许」y=%.0f（共 %d 处），之后的说明 y=%.0f", foot.Y, exportStep, step.Y, choice.Y, choices, after.Y))
+	rep.step("11 允许过的写入留成一行「你允许了：写到 …」", jErr(!okChoice || !okReceipt || receipt.Y < after.Y || receipt.Y > answer.Y || tags != 0),
+		fmt.Sprintf("journey-11；「%s」y=%.0f 在步骤之后、答案之前；步骤上不再另挂「已允许」（%d 处）", ds[0].text, receipt.Y, tags))
+	shot("journey-11-turn-finished")
 	// The step opens to the command it was allowed to run.
 	if okChoice {
 		fatal("展开放行的那一步", tt.Click(exportStep))
@@ -644,10 +636,9 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		if !cmdShown {
 			t.Logf("放行的那一步展开后：%v", tt.Texts())
 		}
-		rep.step("11 带「已允许」的那一步能展开看到命令", jErr(!cmdShown), "journey-11；点开这一步，下面是它放行的完整命令")
+		rep.step("11 放行的那一步能展开看到命令", jErr(!cmdShown), "journey-11；点开这一步，下面是它放行的完整命令")
 		fatal("收起放行的那一步", tt.Click(exportStep))
 	}
-	fatal("收起这一轮的步骤", tt.Click(footText))
 	tt.Frame()
 
 	// 12. The task's overview beside it: files changed and what the run did.
@@ -683,7 +674,10 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	fatal("追问排上队", wait("排队的追问", func() bool { return len(tkA.queued) == 1 }))
 	shot("journey-13-queued-followup")
 	_, firstFiles := tt.Find("季度总结.md")
+	_, firstReceipt := jFind(tt, "你允许了：写到")
 	rep.step("13 运行中发追问进了队列", jErr(!tt.HasText("排队") || !firstFiles), "journey-13；输入框上一条「排队」的追问；第 1 轮的改动的文件还留在第 1 轮下面")
+	rep.step("13 下一轮开始，上一轮收成一行", jErr(tt.HasText("导出完成") || !firstReceipt || !tt.HasText(footText)),
+		"journey-13；第 2 轮一开始，第 1 轮的步骤收进「"+footText+"」（有收起的过渡），「你允许了：写到 …」那一行还在")
 
 	// 14. Stop the queued turn mid-run with the stop button.
 	fatal("追问的轮开始跑", wait("第 3 轮开始", func() bool {
@@ -702,8 +696,11 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	shot("journey-14-stopped")
 	_, oneStepFold := jFind(tt, "共 1 步")
 	_, resume := tt.Find("继续")
-	rep.step("14 停止按钮停下一轮", jErr(!tt.HasText("你停下了这一轮") || !tt.HasText("中断了「逐月汇总后算平均客单价」") || oneStepFold || !resume || tt.HasText("已中断")),
-		"journey-14；停下只说一次：一行「你停下了这一轮 · 中断了「逐月汇总后算平均客单价」」带「继续」，被停下的那一步只用标记；只有一步的轮直接显示那一步，没有「共 1 步」折叠行")
+	s.mu.Lock()
+	hint14 := followUpHint(v, tkA)
+	s.mu.Unlock()
+	rep.step("14 停止按钮停下一轮", jErr(!tt.HasText("你停下了这一轮") || tt.HasText("中断了") || oneStepFold || !resume || tt.HasText("已中断") || hint14 != stopFollowUp),
+		"journey-14；停下只说一次：一行淡色的「你停下了这一轮」带次要按钮「继续」，不再重复被停下的那一步，那一步只用标记；只有一步的轮直接显示那一步，没有「共 1 步」折叠行；输入框提示「"+stopFollowUp+"」")
 
 	// 15. A turn that ends in a model error.
 	fatal("新任务", tt.Click("侧栏新任务"))
@@ -724,9 +721,30 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	if errFail == nil {
 		_, toSettings := tt.Find("去设置")
 		_, retry := tt.Find("重试")
-		errFail = jErr(!toSettings || retry || !tt.HasText("这一轮没有开始"))
+		_, otherModel := tt.Find("换模型")
+		s.mu.Lock()
+		hint := followUpHint(v, tkB)
+		s.mu.Unlock()
+		errFail = jErr(!toSettings || !retry || !otherModel || !tt.HasText("这一轮没有开始") || hint != keyFollowUp)
 	}
-	rep.step("15 一轮以模型错误结束", errFail, "journey-15；一句原因和后果，主按钮「去设置」，次按钮「换模型」，密钥无效不给「重试」")
+	rep.step("15 一轮以模型错误结束", errFail, "journey-15；一句原因和后果，主按钮「去设置」，旁边「重试」和「换模型」；输入框提示「"+keyFollowUp+"」")
+	// 重试 sends the same message again: the turn never began, so there is
+	// nothing to go on from.
+	if errFail == nil {
+		errRetry := tt.Click("重试")
+		if errRetry == nil {
+			errRetry = wait("重试又发了一遍同一条消息", func() bool {
+				n := 0
+				for _, e := range tkB.session.Entries {
+					if e.Kind == events.User && e.Text == jPromptStale {
+						n++
+					}
+				}
+				return n == 2 && !tkB.session.Running() && !tkB.starting && endedShort(tkB.session) != nil
+			})
+		}
+		rep.step("15 点「重试」重发同一条消息", errRetry, "journey-15；对话里第二条一样的消息「"+jPromptStale+"」，模型又收到它（密钥还是无效，这一轮照样出错）")
+	}
 	rep.step("15 没有别的任务在跑时，Index 一行说密钥无效", jErr(!tt.HasText("API 密钥无效 · 去设置")), "journey-15；Index 一行「API 密钥无效 · 去设置」")
 
 	// 16. Plan mode from the composer: the plan waits for confirmation.
@@ -766,10 +784,10 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	if errExec == nil {
 		_, bubble := jFindExact(tt, planGoText)
 		_, item := tt.Find("先读 data/ 下三个月的 csv，确认列名和行数一致")
-		errExec = jErr(bubble || !tt.HasText(wordPlanOK) || !tt.HasText("已切回「工作区内放行」") || !item ||
+		errExec = jErr(bubble || !tt.HasText(wordPlanOK) || tt.HasText("已切回") || !item ||
 			tt.HasText("API 密钥无效") || !tt.HasText(wordRunning+" · 1"))
 	}
-	rep.step("17 按计划执行后在跑", errExec, "journey-17；没有「按计划执行」的用户气泡；「计划已确认」下面计划还在，做到的一项亮着，「已切回「工作区内放行」」是下面一行小字；Index 一行「"+wordRunning+" · 1」，没有别的任务的密钥错误")
+	rep.step("17 按计划执行后在跑", errExec, "journey-17；没有「按计划执行」的用户气泡；「计划已确认」下面计划还在，做到的一项亮着；切回的权限只由输入框的模式 chip 说，没有「已切回」那行小字；Index 一行「"+wordRunning+" · 1」，没有别的任务的密钥错误")
 
 	// Two more tasks so the board holds every state at once: one waits on
 	// an approval it never gets, one answered and done.

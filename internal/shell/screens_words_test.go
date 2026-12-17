@@ -49,7 +49,7 @@ var internalNames = []struct{ word, instead string }{
 	{"越界前先问你", "say 要动文件夹外的东西会先问你"},
 	{"点击后在原文件夹填入提示", "the suggestion itself names the next action"},
 	{"回车把消息排到下一轮", "say 补充要求，这一轮结束后发送"},
-	{"思考了 1 段", "say 思考了 N 次"},
+	{"思考了", "say 思考 N 秒: how long it thought, not how many times"},
 	{"改了的文件", "say 改动的文件"},
 	{"最近通知", "say 通知历史"},
 	{"在哪儿跑", "say 运行位置"},

@@ -89,10 +89,9 @@ func TestConversationLineOpensItsCard(t *testing.T) {
 	finishChild(s, "chat-line", "sub-a", "ok", "构建路径已修复。")
 	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(`{"sessionId":"chat-line","status":"idle"}`)})
 	tt.Frame()
-	// The turn is over: its work folds under one line over its answer.
-	clickLine(t, tt, "共 2 步")
-	tt.Frame()
-	if !tt.HasText("已完成 2") || tt.HasText("子代理 sub-a") {
+	// The turn is over: its work stays open under one line over its answer
+	// until the next turn starts.
+	if !tt.HasText("共 2 步") || !tt.HasText("已完成 2") || tt.HasText("子代理 sub-a") {
 		t.Fatalf("finished group did not fold: %v", tt.Texts())
 	}
 	clickLine(t, tt, "交给 2 个子代理")

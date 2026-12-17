@@ -170,10 +170,11 @@ func TestTurnTimeline(t *testing.T) {
 		t.Fatalf("the folded group does not open; texts: %v", tt.Texts())
 	}
 	timelineShot(t, tt, "turn-done")
-	// The turn's line folds its work away.
+	// The turn's line folds its work away, as it goes.
 	if err := tt.Click(foot); err != nil {
 		t.Fatalf("click the footer: %v", err)
 	}
+	tt.Advance(foldTime)
 	tt.Frame()
 	if hasExact(tt, "运行 echo step-1") || tt.HasText("两处泄漏都在无头窗口里。") {
 		t.Fatalf("the turn's line did not fold its work; texts: %v", tt.Texts())
@@ -193,9 +194,11 @@ func TestTurnTimelineLong(t *testing.T) {
 	}
 	r.status(s, "idle")
 	tt.Frame()
-	// The turn completed: its work is behind its line until opened.
-	clickLine(t, tt, "共 300 步")
-	tt.Frame()
+	// The turn completed: it stays open under its line until the next turn
+	// starts, its first blocks behind a fold of their own.
+	if !tt.HasText("共 300 步") {
+		t.Fatalf("the finished turn has no line; texts: %v", tt.Texts())
+	}
 	old := ""
 	for _, x := range tt.Texts() {
 		if strings.Contains(x, "前面还有") {

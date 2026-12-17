@@ -316,13 +316,31 @@ func (s *Shell) taskState(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	if !ok {
 		return
 	}
-	word := st.word
-	if st.mark == markRun && !tk.turnAt.IsZero() && tk.session.Running() {
-		d := max(0, s.nowT().Sub(tk.turnAt))
-		c.After(time.Second - d%time.Second)
-		word += " · " + clockWords(d)
+	began := tk.turnBegan()
+	if st.mark != markRun || began.IsZero() || !tk.session.Running() && !tk.starting {
+		statusTag(c, pal, st.mark, st.word)
+		return
 	}
-	statusTag(c, pal, st.mark, word)
+	d := max(0, s.nowT().Sub(began))
+	c.After(time.Second - d%time.Second)
+	clockTag(c, pal, st.mark, st.word, clockWords(d))
+}
+
+// clockTag is statusTag with the turn's clock after its word, from the
+// first frame the turn runs: the clock's slot is two digits' seconds wide
+// from the start and its figures one width, so the tag keeps its width as
+// the seconds come and go up, and the header beside it never moves.
+func clockTag(c *ui.Context, pal *palette, m mark, word, clock string) {
+	t := c.Theme()
+	col := markColor(c, pal, m)
+	ink := tagInk(t, pal, col)
+	slot, _ := c.MeasureText(0, ui.Span{Text: "00 秒", Size: 12, Weight: 500})
+	ui.Row(c).Key("state-clock").Height(tagH).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(radM).
+		Background(col.Alpha(0.12)).Shrink(0).Children(func() {
+		stateMark(c, pal, m)
+		ui.Text(c, word+" ·").FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(c, clock).Key("clock").FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(ink).SingleLine().MinWidth(slot)
+	})
 }
 
 // followUp is what a task's box says once the task has begun: the one
@@ -334,10 +352,49 @@ const followUp = "追问或补充要求，输入 / 看命令"
 // here goes after the turn.
 const waitFollowUp = "补充要求，这一轮结束后发送"
 
-// followUpHint is the box's line for a task now: what typing in it does.
+// stopFollowUp is what the box says once the user stopped the turn: it takes
+// what to do instead, beside the row's 继续.
+const stopFollowUp = "说说要怎么改，或点继续"
+
+// keyFollowUp and retryFollowUp are what the box says under a turn that
+// failed: with a key the service did not take, nothing goes until the key
+// is fixed or another model picked; after a failure 重试 answers, the box
+// can still say more first.
+const (
+	keyFollowUp   = "换好密钥后点重试，或换个模型再发"
+	retryFollowUp = "点重试接着做，或补充要求再发"
+)
+
+// followUpHint is the box's line for a task now: what typing in it does,
+// following the state the task is in.
 func followUpHint(v *wsView, tk *taskView) string {
-	if tk.session.Running() && waitingOnUser(v, tk) {
+	running := tk.session.Running() || tk.starting
+	if running && waitingOnUser(v, tk) {
 		return waitFollowUp
+	}
+	if running {
+		return followUp
+	}
+	var f *failure
+	if tk.err != "" {
+		ff := failureOf(tk.err)
+		f = &ff
+	} else if e := endedShort(tk.session); e != nil {
+		if !e.IsError {
+			if stoppedByUser(e) {
+				return stopFollowUp
+			}
+			return followUp
+		}
+		ff := noticeFailure(noticeParts(e.Text))
+		f = &ff
+	}
+	switch {
+	case f == nil:
+	case f.Action == actKey:
+		return keyFollowUp
+	case f.Action == actRetry:
+		return retryFollowUp
 	}
 	return followUp
 }
@@ -666,7 +723,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled, files: s.draftFiles(input),
 		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
-		head: head, compact: compact, newTask: tk == nil,
+		head: head, compact: compact, newTask: tk == nil, fly: !compact && s.composerFlies(v, tk),
 		lead: func(fit composerFit) {
 			s.addToMessage(c, pal, v, tk, input)
 			s.executorChip(c, pal, v, tk, fit)
@@ -681,6 +738,18 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			}
 		},
 	})
+}
+
+// composerFlies reports whether the box goes from the new task's page to its
+// task's as one box (composerMatch): on the new task's page while it holds
+// something to send, and on the task's page while its first message is on
+// its way. Nowhere else does the box move with the page: a pane opening
+// beside it narrows it where it stands.
+func (s *Shell) composerFlies(v *wsView, tk *taskView) bool {
+	if tk == nil {
+		return strings.TrimSpace(v.draft) != ""
+	}
+	return s.sendingShown(v, tk) && userMessages(tk.session.Entries) == 0
 }
 
 // messageBox is the rounded input with its send (and stop) button, shared by
@@ -788,10 +857,11 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 	}
 	s.planActions(c, pal, v, tk)
 	// Nothing came back yet (a worktree is being made, the runtime is
-	// starting, the first token is on its way): the line still says so.
+	// starting, the first token is on its way): the reply's head row says
+	// who is on it and for how long.
 	if (len(es) == 0 || es[len(es)-1].Kind == events.User || echo) && tk.liveHere() &&
 		(tk.session.Running() || tk.starting) {
-		s.liveRow(c, pal, v, tk)
+		s.replyHead(c, pal, v, tk, nil)
 	}
 	// A quiet command or a long model call can leave even a previously
 	// answered turn looking finished. Report elapsed silence without
@@ -861,17 +931,26 @@ func (s *Shell) decidedAt(tk *taskView, steps []*events.Entry, placed map[int]bo
 	}
 }
 
-// decisionFor is the answer the user gave on the card of a step's call.
+// decisionFor is the answer the user gave on the card of a step's call,
+// while its turn goes on: once the turn is over, the answer is the turn's
+// line of its own (decidedLine), not a tag on the step it let through.
 func (tk *taskView) decisionFor(e *events.Entry) (decision, bool) {
 	if e.Kind != events.Tool || e.CallID == "" {
 		return decision{}, false
 	}
 	for _, d := range tk.decided {
 		if d.call == e.CallID {
-			return d, true
+			return d, !tk.turnOver(d.turn)
 		}
 	}
 	return decision{}, false
+}
+
+// turnOver reports whether the turn a user message's key starts is over:
+// the task runs no longer, a turn came after it, or one is on its way.
+func (tk *taskView) turnOver(turn string) bool {
+	es := tk.session.Entries
+	return !tk.session.Running() || turn != lastTurnKey(es) || tk.sending != "" && userMessages(es) <= tk.sentUsers
 }
 
 // decisionMark is the user's answer on a step's card, after the step's words:
@@ -898,24 +977,23 @@ func (s *Shell) decisionTag(c *ui.Context, pal *palette, tk *taskView, steps []*
 	}
 }
 
-// decidedLine is one answer the user gave on an approval, a step of the
-// turn on its grid: its check in the marks' column and its words where
-// theirs start, opening, like any step, into what it let through.
+// decidedLine is one answer the user gave on an approval, the receipt of
+// it a turn keeps (你允许了：写到 …, or 你拒绝了), a quiet row of the turn on
+// its grid: the permission's shield in the marks' column and its words
+// where theirs start, opening, like any step, into what it let through.
 func (s *Shell) decidedLine(c *ui.Context, pal *palette, tk *taskView, d decision) {
 	t := c.Theme()
 	key := fmt.Sprintf("decided:%d", d.n)
 	open := tk.open[key]
 	ui.Column(c).Key(key).Gap(2).Children(func() {
-		row := fadeBlock(timelineRow(c).Label("展开已" + d.choice + "的内容").Cursor(ui.CursorPointer).Focusable().Transition(fade))
+		row := fadeBlock(timelineRow(c).Label("展开你" + d.choice + "的内容").Cursor(ui.CursorPointer).Focusable().Transition(fade))
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}
 		row.Children(func() {
-			mark := gutterDone
-			if d.choice != "允许" {
-				mark = gutterNone
-			}
-			stepGutter(c, pal, mark)
+			ui.Row(c).Size(slotW, slotW).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Icon(c, icShield).Size(12, 12).TextColor(pal.subtle)
+			})
 			ui.Text(c, d.text).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			stepChevron(c, pal, open)
 			ui.Spacer(c)
@@ -953,18 +1031,38 @@ func settled(run []*events.Entry) bool {
 // turnTrace draws one turn as a timeline: the model's words and the work
 // that followed them, in the order they happened. Each stretch of work is
 // one line that opens into its steps. A finished turn that did work opens
-// with one line of all of it, folded once it completed, over the answer it
-// ended on and the files it changed: the result reads apart from the work
-// that led to it, and stays with its turn. plan is a turn whose last words
-// are a plan its card (or the line that took the card's place) shows.
+// with one line of all of it, its work open under it until the next turn
+// starts and then folding into it, over what the user let through on its
+// cards, the answer it ended on and the files it changed: the result reads
+// apart from the work that led to it, and stays with its turn. plan is a
+// turn whose last words are a plan its card (or the line that took the
+// card's place) shows.
 func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, run []*events.Entry, last bool, turn string, ch changes, placed map[int]bool, plan bool) {
+	key := "turn:" + run[0].Key
+	all := run
+	// The thinking the turn opened with is its reply's head row, the one
+	// that said 正在思考 before it came, and it stays over the rest of the
+	// turn, folded or not.
+	var think *events.Entry
+	if run[0].Kind == events.Reasoning && strings.TrimSpace(run[0].Text) != "" {
+		think, run = run[0], run[1:]
+	}
+	headOnly := func() {
+		if think != nil {
+			ui.Column(c).Key(key).Gap(12).Children(func() { s.replyHead(c, pal, v, tk, think) })
+		}
+	}
+	if len(run) == 0 {
+		headOnly()
+		return
+	}
 	blocks := turnBlocks(turnSegments(run))
 	running := last && (tk.session.Running() || tk.starting)
 	live := running && tk.liveHere()
 	// A runtime can still say running once the turn has answered. Work in
 	// flight is what makes a turn live: the words are out, so the group is
 	// done and says what it did, not what it is doing.
-	if live && settled(run) && run[len(run)-1].Kind == events.Assistant {
+	if live && settled(all) && run[len(run)-1].Kind == events.Assistant {
 		live = false
 	}
 	// The last stretch of words is the turn's conclusion; the words before
@@ -1021,6 +1119,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	if plan && concl >= 0 {
 		hide = blocks[concl].Texts[len(blocks[concl].Texts)-1]
 		if b := blocks[0]; len(blocks) == 1 && len(b.Texts) == 1 && len(b.Steps)+len(b.Agents) == 0 && b.Notice == nil {
+			headOnly()
 			return
 		}
 	}
@@ -1029,9 +1128,12 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	if !running && len(blocks) > 0 {
 		tail = blocks[len(blocks)-1].Notice
 	}
-	what := ""
+	what, marked := "", false
 	if tail != nil && stoppedByUser(tail) {
 		what = s.markCut(v, tk, run, turn)
+		for _, e := range run {
+			marked = marked || e.Kind == events.Tool && tk.cut[e.Key]
+		}
 	}
 	// A turn whose subagents still run, or with a call still at work (a
 	// message put in before its end), is not over, however it ended.
@@ -1045,7 +1147,6 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	if finished && tail == nil && concl == len(blocks)-1 && len(blocks[concl].Steps) == 0 && len(blocks[concl].Agents) == 0 {
 		ans = concl
 	}
-	key := "turn:" + run[0].Key
 	md := s.replyMarkdown(pal, v, tk)
 	caret := caretOn(run, live && !waitingOnUser(v, tk))
 	// text draws a block's words: the conclusion in the reply's markdown,
@@ -1098,11 +1199,15 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if b.Notice != nil {
 				// A turn the user stopped ends on 你停下了这一轮, with the way
 				// on beside it: that is the whole state of the task.
-				var resume func()
-				if last && !running && b.Notice == tail && stoppedByUser(b.Notice) {
-					resume = func() { s.send(v, tk, "继续") }
+				if stoppedByUser(b.Notice) {
+					var resume func()
+					if last && !running && b.Notice == tail {
+						resume = func() { s.send(v, tk, "继续") }
+					}
+					s.stopRow(c, pal, b.Notice, what, marked, resume)
+					continue
 				}
-				s.noticeRow(c, pal, v, tk, b.Notice, what, resume)
+				s.noticeRow(c, pal, v, tk, b.Notice, what, nil)
 				continue
 			}
 			text(b, i == concl && !finished)
@@ -1121,8 +1226,41 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 		}
 	}
-	ui.Column(c).Key(key).Gap(12).Children(func() {
-		if finished && tail != nil && stoppedByUser(tail) {
+	// A finished turn of more than one step opens with its summary's line,
+	// and its work shows under it while open: the latest turn's until the
+	// next one starts, so what the user just watched stays where it was;
+	// an earlier one's folded, unless it stopped or failed or holds a
+	// failed step it never got past, for where it went wrong is the point,
+	// or the user opened some of its work while it ran.
+	stopped := finished && tail != nil && stoppedByUser(tail)
+	_, wrong := s.answeredBy(v, blocks)
+	summed := finished && !stopped && (turnCount(tk, blocks).total != 1 || wrong)
+	logKey := "log:" + all[0].Key
+	open := true
+	if summed {
+		var seen bool
+		if open, seen = tk.open[logKey]; !seen {
+			open = last && !s.sendingShown(v, tk) || tail != nil || openedIn(tk, all)
+			for _, b := range blocks {
+				_, _, failed, _ := tk.foldSummary(b.Steps)
+				open = open || failed > 0
+				for _, e := range b.Agents {
+					open = open || e.AgentStatus == "error"
+				}
+			}
+		}
+	}
+	col := ui.Column(c).Key(key).Gap(12)
+	shown := float32(0)
+	if open {
+		shown = 1
+	}
+	shown = col.Animate("open", shown, foldTime)
+	col.Children(func() {
+		if think != nil {
+			s.replyHead(c, pal, v, tk, think)
+		}
+		if stopped {
 			// A turn the user stopped says so once, in the row it ends on
 			// with 继续 (noticeRow): no line over its work says it again,
 			// and its work stays where it stood, each stretch on its line.
@@ -1133,6 +1271,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				}
 			}
 			draw(work)
+			s.decidedLines(c, pal, tk, turn, placed)
 			s.turnFiles(c, pal, v, tk, run, turn)
 			draw([]int{len(blocks) - 1})
 			return
@@ -1156,24 +1295,8 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 			return
 		}
-		logKey := "log:" + run[0].Key
-		open, seen := tk.open[logKey]
-		if !seen {
-			// A turn that completed folds its work away; one that was
-			// stopped or failed, or holds a failed step it never got past,
-			// keeps it open, for where it went wrong is the point. Work the
-			// user opened while it ran stays open under their eyes.
-			open = tail != nil || openedIn(tk, run)
-			for _, b := range blocks {
-				_, _, failed, _ := tk.foldSummary(b.Steps)
-				open = open || failed > 0
-				for _, e := range b.Agents {
-					open = open || e.AgentStatus == "error"
-				}
-			}
-		}
-		if !s.turnSummary(c, pal, v, tk, blocks, turn, logKey, open) {
-			open = true
+		if summed {
+			s.turnSummary(c, pal, v, tk, blocks, turn, logKey, open)
 		}
 		var work []int
 		for i := range blocks {
@@ -1181,17 +1304,12 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				work = append(work, i)
 			}
 		}
-		if open {
-			draw(work)
-		} else {
-			// The answers given on its cards fold with the work they let
-			// through.
-			for _, d := range tk.decided {
-				if d.turn == turn {
-					placed[d.n] = true
-				}
-			}
+		if open || shown > 0 {
+			foldPanel(c, shown, 12, func() { draw(work) })
 		}
+		// What the user let through, or turned down, on the turn's cards
+		// stays in the turn as a line of its own, folded or not.
+		s.decidedLines(c, pal, tk, turn, placed)
 		ui.Column(c).Key("result").Gap(8).Children(func() {
 			if ans >= 0 {
 				text(blocks[ans], true)
@@ -1202,6 +1320,27 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			draw([]int{len(blocks) - 1})
 		}
 	})
+}
+
+// foldTime is how long a turn's work takes to fold into its summary's line,
+// or to open out of it.
+const foldTime = 200 * time.Millisecond
+
+// foldPanel draws fn in a column shown as tall as what fn draws times p,
+// from 0 (folded) to 1 (open), clipping the rest: as a turn's work folds,
+// what is under it comes up with it, as ui.Collapsible's panel does,
+// rather than at once. The column takes the gap before it, its parent's,
+// with it as it folds.
+func foldPanel(c *ui.Context, p, gap float32, fn func()) {
+	clip := ui.Column(c).Key("fold").Shrink(0)
+	var inner ui.Element
+	clip.Children(func() {
+		inner = ui.Column(c).Gap(gap).Shrink(0)
+		inner.Children(fn)
+	})
+	if p < 1 {
+		clip.ClipY().Height(p*inner.LayoutBounds().H).Margin(-gap*(1-p), 0, 0, 0)
+	}
 }
 
 // openedIn reports whether the user opened any of a turn's work: a fold, a
@@ -1300,17 +1439,17 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		// step and what it printed are the point of the line.
 		open = failed > 0
 	}
-	thoughts := 0
+	var thoughts []*events.Entry
 	for _, e := range steps {
 		if e.Kind == events.Reasoning {
-			thoughts++
+			thoughts = append(thoughts, e)
 		}
 	}
 	switch {
-	case calls == 0 && thoughts == 0:
+	case calls == 0 && len(thoughts) == 0:
 		return
 	case calls == 0:
-		what = fmt.Sprintf("思考了 %d 次", thoughts)
+		what = s.thinkLabel(c, tk, thoughts)
 	case calls == 1:
 		// One call reads as its own row did while it ran: the same words.
 		for _, e := range steps {
@@ -1386,7 +1525,7 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			tk.open[key] = !open
 		}
 		switch {
-		case open && calls == 1 && thoughts == 0:
+		case open && calls == 1 && len(thoughts) == 0:
 			// One call's line is that step's own row: it opens straight to
 			// what the step ran and printed, not to a row saying it again.
 			for _, e := range steps {
@@ -1572,26 +1711,16 @@ func groupGutter(failed, stopped int) rowState {
 // mark its steps add up to (groupGutter), the same for the first turn and
 // every one after it. A turn of one step has no such line (a fold of 共 1
 // 步 over it says nothing the step does not) unless the line has a model
-// to name; it reports whether it drew one, so a turn without it shows its
-// step. A click opens its work or
+// to name (turnTrace decides), and shows its step. A click opens its work or
 // folds it again. What the task has cost is the one cumulative figure in
 // 看板's preview (taskTokens), never a turn's own line, which only the
 // latest request's usage would back. The model that answered is in the
 // line's tooltip, and stands in the line only when it is not the one the
 // chip asked for.
-func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView, blocks []turnBlock, turn, key string, open bool) bool {
+func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView, blocks []turnBlock, turn, key string, open bool) {
 	t := c.Theme()
-	var replies []*events.Entry
-	for _, b := range blocks {
-		replies = append(replies, b.Texts...)
-	}
-	answered := turnModel(replies)
-	asked := s.askedModel(v)
-	wrong := answered != "" && asked != "" && !sameModel(answered, asked)
+	answered, wrong := s.answeredBy(v, blocks)
 	steps := turnCount(tk, blocks)
-	if steps.total == 1 && !wrong {
-		return false
-	}
 	parts := []string{fmt.Sprintf("共 %d 步", steps.total)}
 	if took := tk.turnTook[turn]; took >= 2*time.Second {
 		parts = append(parts, tookWords(took))
@@ -1628,7 +1757,18 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if row.Clicked() {
 		tk.open[key] = !open
 	}
-	return true
+}
+
+// answeredBy is the model that answered a turn, as its replies name it, and
+// whether it is another than the one the chip asks for.
+func (s *Shell) answeredBy(v *wsView, blocks []turnBlock) (string, bool) {
+	var replies []*events.Entry
+	for _, b := range blocks {
+		replies = append(replies, b.Texts...)
+	}
+	answered := turnModel(replies)
+	asked := s.askedModel(v)
+	return answered, answered != "" && asked != "" && !sameModel(answered, asked)
 }
 
 // markCut marks the steps of a turn the user stopped that the stop cut
@@ -1681,7 +1821,7 @@ func (s *Shell) lastCut(v *wsView, tk *taskView) string {
 // then its words, and a row that opens ends its words with its chevron
 // (stepChevron). Marks and words each stand in one column whatever row they
 // are in, the marks on the edge the prose starts at, so nothing moves
-// sideways as one row takes another's place (正在思考 becoming 思考了 N 次);
+// sideways as one row takes another's place (正在思考 becoming 思考 N 秒);
 // a row with no mark keeps the slot. The pill it lights under the pointer
 // reaches 4 DIPs past it.
 func timelineRow(c *ui.Context) ui.Element {
@@ -2187,10 +2327,7 @@ func (s *Shell) thinkingRow(c *ui.Context, pal *palette, tk *taskView, e *events
 	t := c.Theme()
 	key := "think:" + e.Key
 	open := tk.open[key]
-	label := "思考"
-	if e.Streaming {
-		label = "思考中"
-	}
+	label := s.thinkLabel(c, tk, []*events.Entry{e})
 	ui.Column(c).Key(key).Children(func() {
 		row := fadeBlock(timelineRow(c).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade))
 		if row.Hovered() {
@@ -2210,6 +2347,98 @@ func (s *Shell) thinkingRow(c *ui.Context, pal *palette, tk *taskView, e *events
 		}
 		if open {
 			ui.Text(c, txt).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable().Padding(2, 0, 4, slotW+slotGap)
+		}
+	})
+}
+
+// thinkLabel is stretches of the model's thinking in words: how long they
+// went on (思考 N 秒, counting while one still does), or 思考 alone when the
+// window did not see them come in.
+func (s *Shell) thinkLabel(c *ui.Context, tk *taskView, es []*events.Entry) string {
+	var took time.Duration
+	for _, e := range es {
+		d, ok := s.thinkTime(tk, e)
+		if !ok {
+			return "思考"
+		}
+		if _, live := tk.stepAt[e.Key]; live {
+			c.After(time.Second - d%time.Second)
+		}
+		took += d
+	}
+	return "思考 " + clockWords(took)
+}
+
+// thinkTime is how long a stretch of thinking has gone on while it still
+// does, or went on once it ended (trackSteps), when the window saw it.
+func (s *Shell) thinkTime(tk *taskView, e *events.Entry) (time.Duration, bool) {
+	if at, ok := tk.stepAt[e.Key]; ok {
+		return max(0, s.nowT().Sub(at)), true
+	}
+	d, ok := tk.stepTook[e.Key]
+	return d, ok
+}
+
+// replyHead is the row the executor's reply opens on, from the moment the
+// message is sent: its picture and name in the timeline's columns, then
+// what it is doing — 正在思考 and the seconds the turn has run, until its
+// thinking comes in, when the same row, in the same place and at the same
+// height, says how long it has thought and opens into what it thought.
+// think is the thinking the turn opened with, nil before it comes.
+func (s *Shell) replyHead(c *ui.Context, pal *palette, v *wsView, tk *taskView, think *events.Entry) {
+	t := c.Theme()
+	name := s.executorName(tk)
+	key, label, thought, open := "reply-head", name, "", false
+	if think != nil {
+		key = "think:" + think.Key
+		open = tk.open[key]
+		thought = s.thinkLabel(c, tk, []*events.Entry{think})
+		label = name + " · " + thought
+	}
+	ui.Column(c).Key(key).Children(func() {
+		row := fadeBlock(timelineRow(c).Key("head").Label(label))
+		if think != nil {
+			row.Cursor(ui.CursorPointer).Focusable().Transition(fade)
+			if row.Hovered() {
+				row.Background(pal.hover)
+			}
+		}
+		row.Children(func() {
+			// The picture stands in the marks' column, a little larger
+			// than a mark, so the name starts where the words do.
+			ui.Row(c).Size(slotW, slotW).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				s.executorMark(c, tk.meta.RuntimeKind(), 16)
+			})
+			ui.Text(c, name).FontSize(12.5).FontWeight(600).TextColor(t.Text).SingleLine().Shrink(0)
+			dot := func() { ui.Text(c, "·").FontSize(12.5).TextColor(pal.subtle).Shrink(0) }
+			switch {
+			case think != nil:
+				dot()
+				ui.Text(c, thought).FontSize(12.5).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Shrink(0)
+				stepChevron(c, pal, open)
+			case waitingOnUser(v, tk):
+				// A card the turn waits on says what for, right under it.
+			default:
+				dot()
+				ui.Text(c, wordThinking).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
+				if began := tk.turnBegan(); !began.IsZero() {
+					dot()
+					d := max(0, s.nowT().Sub(began))
+					c.After(time.Second - d%time.Second)
+					ui.Text(c, clockWords(d)).Key("turn-clock").FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).
+						Tooltip("这一轮已运行的时间").SingleLine().Shrink(0)
+				}
+			}
+			ui.Spacer(c)
+		})
+		if think == nil {
+			return
+		}
+		if row.Clicked() {
+			tk.open[key] = !open
+		}
+		if open {
+			ui.Text(c, strings.TrimSpace(think.Text)).FontSize(12.5).LineHeight(1.55).TextColor(t.TextMuted).Selectable().Padding(2, 0, 4, slotW+slotGap)
 		}
 	})
 }
@@ -2235,11 +2464,10 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 	return tk.md
 }
 
-// liveRow is a turn at work as one line, in the place its steps will stand
-// once it is done: a spinner while it works, and the 等你 diamond when what
-// it is doing is waiting on the user, which is not work. It is the one row
-// of the same height from the moment the message is sent until the first
-// thing comes back, which takes its place on the same grid.
+// liveRow is a turn at work between its steps as one line, in the place
+// the next will stand: a spinner while it works, and the 等你 diamond when
+// what it is doing is waiting on the user, which is not work. Before
+// anything comes back, the reply's head row (replyHead) says it instead.
 func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	// A card the turn waits on says what it waits for, right under it.
 	if as, qs := v.pending(tk); len(as)+len(qs) > 0 {
@@ -2337,39 +2565,13 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		}
 		var retry func()
 		if resume == nil && tk != nil {
-			retry = func() {
-				tk.err = ""
-				s.send(v, tk, "继续")
-			}
+			retry = func() { s.retryTurn(v, tk) }
 		}
 		s.errorCard(c, pal, "err:"+e.Key, f, retry)
 		return
 	}
 	if stoppedByUser(e) {
-		// A turn the user stopped is a row of its timeline, not a card: that
-		// it stopped, what the stop cut short, and the way on right after
-		// the words. The task rests here and can go on, so 继续 is the
-		// primary action.
-		line := ""
-		switch {
-		case what != "":
-			line = "中断了「" + clip(what, 60) + "」"
-		case why != "":
-			line = why
-		}
-		timelineRow(c).Key("stop:" + e.Key).Height(32).Tooltip(e.Text).Children(func() {
-			stepGutter(c, pal, gutterStop)
-			ui.Text(c, head).FontSize(13).FontWeight(500).TextColor(t.Text).SingleLine().Shrink(0)
-			if line != "" {
-				ui.Text(c, "· "+line).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable().Shrink(1).MinWidth(0)
-			}
-			if resume != nil {
-				if button(c, btnPrimary, "继续").Key("stop:"+e.Key+":go").Margin(0, 0, 0, 8).Tooltip("从停下的地方接着做").Shrink(0).Clicked() {
-					resume()
-				}
-			}
-			ui.Spacer(c)
-		})
+		s.stopRow(c, pal, e, what, false, resume)
 		return
 	}
 	ui.Column(c).Key(e.Key).Gap(2).Children(func() {
@@ -2381,6 +2583,64 @@ func (s *Shell) noticeRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			ui.Text(c, why).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).Selectable().Padding(0, 0, 0, slotW+slotGap)
 		}
 	})
+}
+
+// stopRow is a turn the user stopped: one quiet row of its timeline, not a
+// card, that says so, with the way on right after the words. The task rests
+// here and the box takes what to do next as well, so 继续 is no main action.
+// The step the stop cut short says so in its own mark (marked): the row then
+// has no mark and does not name the step again; where no step shows it, the
+// row keeps the mark and says what was cut (what).
+func (s *Shell) stopRow(c *ui.Context, pal *palette, e *events.Entry, what string, marked bool, resume func()) {
+	t := c.Theme()
+	head, why := noticeParts(e.Text)
+	line := ""
+	switch {
+	case marked:
+	case what != "":
+		line = "中断了「" + clip(what, 60) + "」"
+	case why != "":
+		line = why
+	}
+	timelineRow(c).Key("stop:" + e.Key).Tooltip(e.Text).Children(func() {
+		g := gutterStop
+		if marked {
+			g = gutterNone
+		}
+		stepGutter(c, pal, g)
+		ui.Text(c, head).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
+		if line != "" {
+			ui.Text(c, "· "+line).FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Selectable().Shrink(1).MinWidth(0)
+		}
+		if resume != nil {
+			if smallButton(c, btnSecondary, "继续").Key("stop:"+e.Key+":go").Margin(0, 0, 0, 8).Tooltip("从停下的地方接着做").Shrink(0).Clicked() {
+				resume()
+			}
+		}
+		ui.Spacer(c)
+	})
+}
+
+// retryTurn sends the turn that failed again: the user's message as they
+// sent it when the turn did nothing before it failed (the model never took
+// it in), else 继续, on from where its work stopped.
+func (s *Shell) retryTurn(v *wsView, tk *taskView) {
+	tk.err = ""
+	text := "继续"
+	es := tk.session.Entries
+	for i := len(es) - 1; i >= 0; i-- {
+		e := es[i]
+		if e.Kind == events.User {
+			if strings.TrimSpace(e.Text) != "" && e.WorkRound == 0 && !planConfirm(e) {
+				text = e.Text
+			}
+			break
+		}
+		if e.Kind != events.Notice {
+			break
+		}
+	}
+	s.send(v, tk, text)
 }
 
 // turnFiles closes a finished turn that changed files, under its answer:

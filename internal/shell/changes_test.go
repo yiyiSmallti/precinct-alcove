@@ -45,12 +45,10 @@ func TestStepAndTaskLineCounts(t *testing.T) {
 	r.tool(s, "w1", "write", `{"file_path":"notes.md","content":"one\ntwo\nthree\n"}`, "ok", true)
 	tt.Frame()
 
-	// The turn is over: its work folds under one line over its answer, its
-	// calls one line in it, and each step in it says the lines it changed
-	// once the line is open.
+	// The turn is over: its work stays open under one line over its answer
+	// until the next turn starts, its calls one line in it, and each step
+	// in it says the lines it changed once the line is open.
 	r.status(s, "idle")
-	tt.Frame()
-	clickLine(t, tt, "共 3 步")
 	tt.Frame()
 	clickLine(t, tt, "改了 2 个文件")
 	tt.Frame()
