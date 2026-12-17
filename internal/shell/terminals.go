@@ -197,6 +197,7 @@ type termState struct {
 	// missing is set when the login shell does not find the program: the
 	// view shows how to install it.
 	missing  bool
+	ending   bool // asking whether to end the program
 	checking bool
 	// installing runs the install command in this session's terminal.
 	installing bool

@@ -180,24 +180,6 @@ func (s *Shell) settingCommands() []command {
 	row(tabLook, "look:more", tx("聊天行高"), "字体与动效 行高 聊天 line height chat")
 	row(tabLook, "look:more", tx("编辑器主题（浅色）"), "字体与动效 编辑器 主题 浅色 editor theme light")
 	row(tabLook, "look:more", tx("编辑器主题（深色）"), "字体与动效 编辑器 主题 深色 editor theme dark")
-	add(tabTerminalPage, "look:terminal", "look:terminal", tx("终端"), "终端 主题 字体 光标 Shell terminal")
-	row(tabTerminalPage, "look:terminal", tx("终端主题"), "终端 主题 配色 terminal theme")
-	row(tabTerminalPage, "look:terminal", tx("配色预览"), "终端 预览 配色 preview")
-	row(tabTerminalPage, "look:terminal", tx("逐色覆盖"), "终端 颜色 覆盖 配色 color override")
-	if s.terminalPrefs.pick != nil {
-		row(tabTerminalPage, "look:terminal", tx("导入配置或主题"), "终端 导入 配置 主题 Ghostty Kitty Warp import theme")
-	}
-	row(tabTerminalPage, "look:terminal", tx("终端字体"), "终端 字体 font")
-	row(tabTerminalPage, "look:terminal", tx("终端字号"), "终端 字号 字体大小 font size")
-	row(tabTerminalPage, "look:terminal", tx("行高"), "终端 行高 line height")
-	row(tabTerminalPage, "look:terminal", tx("回滚行数"), "终端 回滚 行数 scrollback")
-	row(tabTerminalPage, "look:terminal", tx("光标"), "终端 光标 cursor")
-	row(tabTerminalPage, "look:terminal", tx("光标闪烁"), "终端 光标 闪烁 blink")
-	row(tabTerminalPage, "look:terminal", tx("选中即复制"), "终端 复制 选中 copy")
-	if runtime.GOOS == "darwin" {
-		row(tabTerminalPage, "look:terminal", tx("Option 作 Alt"), "终端 Option Alt 按键 key")
-	}
-	row(tabTerminalPage, "look:terminal", tx("默认 Shell"), "终端 Shell 命令 shell")
 
 	// 模型服务
 	add(tabModel, "model:add", "model:add", tx("添加服务"), "服务商 模型凭据 API 密钥 接口地址 协议 自定义 key provider")
