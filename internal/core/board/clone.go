@@ -8,6 +8,7 @@ import "slices"
 func (c Card) clone() Card {
 	c.Runs = slices.Clone(c.Runs)
 	c.Answers = slices.Clone(c.Answers)
+	c.DependsOn = slices.Clone(c.DependsOn)
 	c.Due = clonePtr(c.Due)
 	c.Deliverable = clonePtr(c.Deliverable)
 	c.Project = clonePtr(c.Project)
