@@ -366,7 +366,7 @@ struct ValueRow<Value: View>: View {
                     .frame(width: 32, height: 32)
                     .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
             }
-            Text(title).foregroundStyle(Pc.ink).fixedSize()
+            Text(LocalizedStringKey(title)).foregroundStyle(Pc.ink).fixedSize()
             Spacer(minLength: 8)
             value.lineLimit(1).truncationMode(.middle)
         }

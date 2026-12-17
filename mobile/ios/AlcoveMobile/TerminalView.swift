@@ -91,6 +91,8 @@ struct TerminalMirrorView: View {
     @State private var mirror: TerminalMirrorState?
     @State private var copied = false
     @State private var resuming = false
+    @State private var settings = false
+    @AppStorage("terminal.points") private var points = 13.0
 
     private static let surfaceBg = Color(red: 0.086, green: 0.094, blue: 0.114)
     private static let surfaceFg = Color(red: 0.90, green: 0.91, blue: 0.93)
@@ -125,10 +127,10 @@ struct TerminalMirrorView: View {
                             ScrollView([.vertical, .horizontal]) {
                                 LazyVStack(alignment: .leading, spacing: 1) {
                                     ForEach(Array(mirror.lines.enumerated()), id: \.offset) { idx, line in
-                                        Text(Self.attributed(line))
-                                            .font(.system(size: 12, design: .monospaced))
+                                        Text(Self.attributed(line, points: points))
+                                            .font(.system(size: points, design: .monospaced))
                                             .fixedSize(horizontal: true, vertical: false)
-                                            .frame(minHeight: 15, alignment: .leading)
+                                            .frame(minHeight: points * 1.25, alignment: .leading)
                                             .id(idx)
                                     }
                                     Color.clear.frame(height: 1).id("term-bottom")
@@ -137,6 +139,9 @@ struct TerminalMirrorView: View {
                                 .padding(.vertical, 10)
                                 .textSelection(.enabled)
                             }
+                            .simultaneousGesture(MagnifyGesture().onEnded { value in
+                                points = min(26, max(8, (points * value.magnification).rounded()))
+                            })
                             .onChange(of: mirror.lines.count) {
                                 DispatchQueue.main.async { proxy.scrollTo("term-bottom", anchor: .bottom) }
                             }
@@ -158,6 +163,7 @@ struct TerminalMirrorView: View {
             }
             footer
         }
+        .sheet(isPresented: $settings) { TerminalSettings() }
         .accessibilityIdentifier("terminal-mirror-view")
         .task(id: session) {
             mirror = model.startWatchingTerminal(workspace: workspace, session: session)
@@ -178,7 +184,7 @@ struct TerminalMirrorView: View {
             Circle()
                 .fill(liveOnline ? Pc.done : Pc.ink3)
                 .frame(width: 7, height: 7)
-            Text(!model.online ? "连接已断开，重连后将自动刷新画面" : mirror?.alive == true ? (model.readOnly ? "终端原样画面（只读）" : program == "shell" ? "终端" : "终端原样画面（只看）") : "程序已退出，显示最后的终端内容")
+            Text(LocalizedStringKey(!model.online ? "连接已断开，重连后将自动刷新画面" : mirror?.alive == true ? (model.readOnly ? "终端原样画面（只读）" : program == "shell" ? "终端" : "终端原样画面（只看）") : "程序已退出，显示最后的终端内容"))
                 .font(.caption)
                 .foregroundStyle(Self.surfaceFg.opacity(0.75))
                 .lineLimit(1)
@@ -188,6 +194,9 @@ struct TerminalMirrorView: View {
                     .foregroundStyle(Self.surfaceFg.opacity(0.45))
             }
             Spacer(minLength: 4)
+            Button { settings = true } label: {
+                Image(systemName: "textformat.size").foregroundStyle(Self.surfaceFg)
+            }.accessibilityLabel("终端设置")
             if let mirror, !mirror.alive, !mirror.loading, model.online, !model.readOnly {
                 Button {
                     resuming = true
@@ -224,7 +233,7 @@ struct TerminalMirrorView: View {
 
     // MARK: - ANSI Color & AttributedString
 
-    private static func attributed(_ line: TerminalLine) -> AttributedString {
+    private static func attributed(_ line: TerminalLine, points: CGFloat) -> AttributedString {
         if line.spans.isEmpty {
             return AttributedString(" ")
         }
@@ -238,7 +247,7 @@ struct TerminalMirrorView: View {
             let bg = st.inverse ? rawFg : rawBg
             seg.foregroundColor = st.faint ? fg.opacity(0.55) : fg
             if let bg { seg.backgroundColor = bg }
-            var font = Font.system(size: 12, weight: st.bold ? .bold : .regular, design: .monospaced)
+            var font = Font.system(size: points, weight: st.bold ? .bold : .regular, design: .monospaced)
             if st.italic { font = font.italic() }
             seg.font = font
             if st.underline { seg.underlineStyle = .single }
@@ -330,12 +339,13 @@ struct ShellKeyboard: View {
         VStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    CustomTerminalKeys(modes: modes, send: send)
                     ForEach(Self.shortcuts, id: \.0) { c, name in
                         Button {
                             tapped()
                             send(TerminalKey.character(c, .ctrl, modes()))
                         } label: {
-                            Text("^\(String(c).uppercased()) \(name)")
+                            Text("^\(String(c).uppercased()) \(NSLocalizedString(name, comment: ""))")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(Self.fg)
                                 .padding(.horizontal, 10)

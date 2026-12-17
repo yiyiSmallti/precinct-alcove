@@ -166,7 +166,8 @@ func IsDirectOnlyMethod(method string) bool {
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
 func IsReadOnlyMethod(method string) bool {
 	switch method {
-	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory:
+	case MethodFilesList, MethodFilesRead, MethodFilesSearch, MethodGitStatus, MethodPRList, MethodAutomationList, MethodUsage,
+		MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory:
 		return true
 	default:
 		return false
@@ -883,6 +884,8 @@ type TaskSendRequest struct {
 	// (permission.Tiers); empty is the desktop's default. Ignored when
 	// continuing a task: that one has its own (remote.task.permission.set).
 	Permission string `json:"permission,omitempty"`
+
+	Attachments []MobileAttachment `json:"attachments,omitempty"`
 }
 
 // TaskSendResponse identifies the session and runtime that accepted the message.

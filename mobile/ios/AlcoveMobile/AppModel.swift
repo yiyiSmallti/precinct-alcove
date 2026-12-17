@@ -23,7 +23,15 @@ final class AppModel {
     private(set) var identity: DeviceIdentity?
     private(set) var desktops: [TrustedDesktop] = []
     private(set) var activeID: String?
-    private(set) var link: Link = .idle
+    let mail = MobileMail()
+    private(set) var connectionEvents: [ConnectionEvent] = []
+    private(set) var link: Link = .idle {
+        didSet {
+            guard oldValue != link, let desk = active else { return }
+            connectionEvents.append(ConnectionEvent(desktop: desk.deviceName, link: link))
+            if connectionEvents.count > 150 { connectionEvents.removeFirst() }
+        }
+    }
     private(set) var snapshot: RemoteSnapshot?
     private(set) var pending = PendingRequests()
     var approvals: [PendingApproval] { pending.approvals }
@@ -330,6 +338,7 @@ final class AppModel {
     /// Forgets a desktop on this phone. The desktop keeps trusting the phone
     /// until it is revoked there.
     func forget(_ id: String) {
+        mail.forget(id)
         let forgotten = desktops.first { $0.id == id }
         if let forgotten, !forgotten.isDemo, let identity, pushEnabled || pushRevocations.contains(id) {
             Task {
@@ -415,6 +424,7 @@ final class AppModel {
     }
 
     func setForeground(_ on: Bool) {
+        if !on { mail.flush() }
         foreground = on
         if on {
             if !online, link != .connecting { connect() }
@@ -603,6 +613,7 @@ final class AppModel {
             let ids = Set(snap.taskAlerts.map(\.id))
             snap.taskAlerts = Array((arrivals.filter { !ids.contains($0.id) } + snap.taskAlerts).prefix(50))
             snapshot = snap
+            mail.drain(self)
             // Hole punching follows the desktop's switch, which comes with
             // every snapshot.
             if let desk = active {
@@ -684,7 +695,7 @@ final class AppModel {
 
     /// Where a conversation is, as the phone names it.
     func place(_ ws: String) -> String {
-        ws == scratchID ? "默认文件夹" : workspace(ws)?.name ?? ""
+        ws == scratchID ? String(localized: "默认文件夹") : workspace(ws)?.name ?? ""
     }
 
     /// Whether a conversation waits on the user (an approval, a question, or
@@ -945,7 +956,7 @@ final class AppModel {
 
     // MARK: actions
 
-    private func live() throws -> RemoteSession {
+    func live() throws -> RemoteSession {
         guard let s = session else { throw AlcoveError.notConnected }
         return s
     }

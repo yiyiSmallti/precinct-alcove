@@ -253,7 +253,7 @@ private struct LiveLine: View {
         guard let b = busy else {
             return rows.last?.kind == .reasoning ? "\(agent) 在想…" : "\(agent) 在处理…"
         }
-        if !b.agent.isEmpty { return "子代理 \(b.agent) 在做事…" }
+        if !b.agent.isEmpty { return String(localized: "子代理 \(b.agent) 在做事…") }
         let v = ToolVerb.of(b.toolName)
         let what = ToolArgs.summary(b.args, tool: b.toolName)
         return what.isEmpty ? "正在\(v.verb)…" : "正在\(v.verb)：\(what)"
@@ -270,17 +270,23 @@ struct Composer: View {
         case follow(TaskTranscript)
     }
 
-    @Environment(AppModel.self) private var model
+    @Environment(AppModel.self) var model
     var mode: Mode
     /// Owned by the page, so ways to start can fill it in.
     @Binding var draft: String
     var focused: FocusState<Bool>.Binding
     /// The workspace and session the message went to.
     var sent: (String, String) -> Void
-    @State private var sending = false
+    @State var sending = false
+    @State var attachments: [ChatFile] = []
+    @State private var loadedAddress: ChatAddress?
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            if supportsMail, canWrite, let address = destination {
+                ChatInputs(text: $draft, files: $attachments, address: address)
+                    .id(address).disabled(sending)
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 // A new conversation goes out with the desktop's defaults;
                 // where, who, the mode and the model wait behind one button.
@@ -304,6 +310,28 @@ struct Composer: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { focused.wrappedValue = true }
+        .onChange(of: destination, initial: true) { old, new in
+            defer { loadedAddress = new }
+            let changedChat = old?.desktop != new?.desktop || old?.workspace != new?.workspace || old?.session != new?.session
+            if changedChat && old != nil {
+                draft = ""
+                attachments = []
+            }
+            guard supportsMail, let new else { return }
+            if let saved = model.mail.store.drafts[new], draft.isEmpty && attachments.isEmpty {
+                draft = saved.text
+                attachments = saved.files
+            } else if !changedChat, let old, old != new {
+                // Changing only the executor or permission keeps the text in place.
+                model.mail.save(ChatDraft(), at: old)
+                model.mail.save(ChatDraft(draft, files: attachments), at: new)
+            }
+        }
+        .onChange(of: ChatDraft(draft, files: attachments)) { _, value in
+            if supportsMail, let address = loadedAddress, address == destination {
+                model.mail.save(value, at: address)
+            }
+        }
         .padding(.horizontal, 12)
         .padding(.top, 14)
         .padding(.bottom, 8)
@@ -320,24 +348,24 @@ struct Composer: View {
     private var blockReason: String? {
         guard case .follow(let t) = mode else { return nil }
         if model.task(t.workspaceID, t.sessionID)?.isHandedOff == true {
-            return "已经切换给别的 Agent 接着做，这里不再接收输入"
+            return String(localized: "已经切换给别的 Agent 接着做，这里不再接收输入")
         }
         guard model.isTerminal(t.workspaceID, t.sessionID) else { return nil }
         let info = model.terminalInfo(t.sessionID)
         let meta = model.task(t.workspaceID, t.sessionID)?.terminal
         if info?.alive == false || (info == nil && meta?.exited == true) {
-            return "终端会话已退出"
+            return String(localized: "终端会话已退出")
         }
         if info?.needsTerminal == true {
-            return "程序在电脑终端里等你操作，处理完再发"
+            return String(localized: "程序在电脑终端里等你操作，处理完再发")
         }
         if let info, !info.ready {
-            return "\(info.programTitle) 正在启动，准备好就能发"
+            return String(localized: "\(info.programTitle) 正在启动，准备好就能发")
         }
         return nil
     }
 
-    private var canWrite: Bool { model.online && !model.readOnly && blockReason == nil }
+    private var canWrite: Bool { (model.online || supportsMail) && !model.readOnly && blockReason == nil && destination != nil }
 
     private var isNew: Bool { if case .new = mode { return true } else { return false } }
 
@@ -353,8 +381,8 @@ struct Composer: View {
     /// 发送, or 停止 while the turn runs and nothing is written.
     @ViewBuilder
     private var action: some View {
-        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if case .follow(let t) = mode, t.running, empty, !sending, !model.readOnly {
+        let empty = attachments.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if case .follow(let t) = mode, t.running, model.online, empty, !sending, !model.readOnly {
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 Task { await model.cancel(workspace: t.workspaceID, session: t.sessionID) }
@@ -370,7 +398,7 @@ struct Composer: View {
             .accessibilityIdentifier("composer-stop")
         } else {
             let canSend = canWrite && !sending && !empty
-            Button(action: send) {
+            Button(action: submit) {
                 Group {
                     if sending {
                         Spinner(size: 15, color: Pc.onAccent)
@@ -391,52 +419,17 @@ struct Composer: View {
     }
 
     private var placeholder: String {
-        if model.readOnly { return "这部手机只有只读权限" }
-        if !model.online { return "连上电脑后才能发送" }
+        if model.readOnly { return String(localized: "这部手机只有只读权限") }
+        if !model.online { return supportsMail ? String(localized: "离线，发送后等待重连") : String(localized: "连上电脑后才能发送") }
         if let why = blockReason { return why }
         if case .new(let target) = mode {
             let kind = target.wrappedValue.kind
-            return "给 \(model.runsOnIndex(kind) ? model.agentName : model.runtimeTitle(kind)) 发消息…"
+            return String(localized: "给 \(model.runsOnIndex(kind) ? model.agentName : model.runtimeTitle(kind)) 发消息…")
         }
         if case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) {
-            return "发给 \(model.terminalTitle(t.workspaceID, t.sessionID))…"
+            return String(localized: "发给 \(model.terminalTitle(t.workspaceID, t.sessionID))…")
         }
-        return "继续说…"
-    }
-
-    private func send() {
-        let submitted = draft
-        let text = submitted.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        sending = true
-        // Clears what was sent; anything typed while it went stays.
-        func clearSent() {
-            if draft.hasPrefix(submitted) {
-                draft = String(draft.dropFirst(submitted.count).drop { $0.isWhitespace })
-            }
-        }
-        Task {
-            do {
-                switch mode {
-                case .new(let target):
-                    guard let ws = target.wrappedValue.workspace ?? model.scratchID ?? model.workspaces.first?.id else { break }
-                    let kind = target.wrappedValue.kind
-                    let perm = target.wrappedValue.permission
-                    let sid = try await model.send(workspace: ws, session: nil, text: text, runtimeKind: kind.isEmpty ? nil : kind,
-                                                   permission: perm.isEmpty ? nil : perm)
-                    clearSent()
-                    if draft.isEmpty { focused.wrappedValue = false }
-                    sent(ws, sid)
-                case .follow(let t):
-                    try await model.send(workspace: t.workspaceID, session: t.sessionID, text: text)
-                    clearSent()
-                    sent(t.workspaceID, t.sessionID)
-                }
-            } catch {
-                model.report(error)
-            }
-            sending = false
-        }
+        return String(localized: "继续说…")
     }
 }
 
@@ -505,7 +498,7 @@ struct ModeChip: View {
         ModeMenu(current: cur, options: Permission.options(index: model.runsOnIndex(target.kind)), defaultTier: def) { t in
             target.permission = t == def ? "" : t
         } face: {
-            ChipLabel(icon: Permission.icon(cur), text: Permission.label(cur), danger: cur == Permission.full)
+            ChipLabel(icon: Permission.icon(cur), text: NSLocalizedString(Permission.label(cur), comment: ""), danger: cur == Permission.full)
         }
         .accessibilityLabel("权限：\(Permission.label(cur))")
         .accessibilityIdentifier("task-permission")
@@ -526,7 +519,7 @@ struct ModeButton: View {
             UISelectionFeedbackGenerator().selectionChanged()
             Task { await model.setPermission(workspace: workspace, task: task.id, to: t) }
         } face: {
-            ChipLabel(icon: Permission.icon(cur), text: Permission.label(cur), danger: cur == Permission.full)
+            ChipLabel(icon: Permission.icon(cur), text: NSLocalizedString(Permission.label(cur), comment: ""), danger: cur == Permission.full)
         }
         .disabled(!model.canTune)
         .accessibilityLabel("权限：\(Permission.label(cur))")
@@ -551,7 +544,7 @@ struct ModeMenu<Face: View>: View {
                 if t == Permission.full { confirmingFull = true } else { pick(t) }
             })) {
                 ForEach(options, id: \.self) { t in
-                    Label(Permission.label(t) + (t == defaultTier ? "（默认）" : ""), systemImage: Permission.icon(t)).tag(t)
+                    Label(NSLocalizedString(Permission.label(t), comment: "") + (t == defaultTier ? String(localized: "（默认）") : ""), systemImage: Permission.icon(t)).tag(t)
                 }
             }
         } label: {

@@ -124,9 +124,9 @@ struct ContactRow<Avatar: View, Trailing: View>: View {
         HStack(spacing: 12) {
             avatar
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
+                Text(LocalizedStringKey(title)).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
+                    Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
@@ -152,7 +152,7 @@ private struct ProjectContactRow: View {
         let tasks = model.tasks(in: workspace)
         let waiting = tasks.filter { model.waiting($0.id) }.count
         let running = tasks.filter { model.isRunning($0.id) }.count
-        ContactRow(title: model.place(workspace), subtitle: tasks.isEmpty ? (model.workspace(workspace)?.dir ?? "") : "\(tasks.count) 个会话 · \(When.ago(tasks.first?.updatedAt))") {
+        ContactRow(title: model.place(workspace), subtitle: tasks.isEmpty ? (model.workspace(workspace)?.dir ?? "") : String(localized: "\(tasks.count) 个会话 · \(When.ago(tasks.first?.updatedAt))")) {
             ProjectAvatar(workspace: workspace, size: 46)
         } trailing: {
             if waiting > 0 {
@@ -277,7 +277,10 @@ struct ProjectPage: View {
                     showWhere: false, canStart: false, start: {}, open: nav.open,
                     emptyTitle: activityFilter == nil ? "还没有会话" : "没有匹配的会话") {
             ProjectAvatar(workspace: workspace, size: 72)
-        } actions: { ProjectOverview(tasks: tasks, filter: $activityFilter) }
+        } actions: {
+            ProjectTools(workspace: workspace)
+            ProjectOverview(tasks: tasks, filter: $activityFilter)
+        }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
                 Composer(mode: .new($target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }

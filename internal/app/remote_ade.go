@@ -269,6 +269,10 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
+		if window, ok := a.Terminals.(interface{ RemoteStartShell(string) (string, error) }); ok && req.Program == "shell" {
+			id, err := window.RemoteStartShell(req.WorkspaceID)
+			return map[string]string{"sessionId": id}, true, err
+		}
 		ht, ok := a.Terminals.(*HostTerminals)
 		if !ok {
 			return nil, true, errors.New("这台设备的终端会话由窗口开")

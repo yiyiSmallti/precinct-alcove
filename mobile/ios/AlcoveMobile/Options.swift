@@ -89,8 +89,8 @@ struct OptionRow<Control: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
-                    Text(detail).font(.caption).foregroundStyle(Pc.ink3).lineLimit(2)
+                    Text(LocalizedStringKey(title)).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
+                    Text(LocalizedStringKey(detail)).font(.caption).foregroundStyle(Pc.ink3).lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 control
@@ -231,7 +231,7 @@ struct ConversationInfoSheet: View {
         Button(action: run) {
             HStack(spacing: 12) {
                 Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Pc.ink2).frame(width: 24)
-                Text(title).font(.body).foregroundStyle(Pc.ink)
+                Text(LocalizedStringKey(title)).font(.body).foregroundStyle(Pc.ink)
                 Spacer(minLength: 0)
                 Disclosure()
             }

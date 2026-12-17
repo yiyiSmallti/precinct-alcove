@@ -67,7 +67,8 @@ struct InboxTab: View {
         case .running: n = model.runningConversations.count + activePanel.count
         case .ended, .alerts: n = 0
         }
-        return n > 0 ? "\(f.title) \(n)" : f.title
+        let title = NSLocalizedString(f.title, comment: "")
+        return n > 0 ? "\(title) \(n)" : title
     }
 
     // MARK: 待处理

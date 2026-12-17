@@ -298,7 +298,7 @@ struct ChatRow: View {
             ChatAvatar(workspace: workspace, task: task)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(task.title.isEmpty ? "新会话" : task.title)
+                    Text(task.title.isEmpty ? String(localized: "新会话") : task.title)
                         .font(.body.weight(.medium))
                         .foregroundStyle(Pc.ink)
                         .lineLimit(1)
@@ -367,7 +367,7 @@ struct ListSection: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Pc.ink3)
+            Text(LocalizedStringKey(title)).font(.footnote.weight(.semibold)).foregroundStyle(Pc.ink3)
             if count > 0 {
                 Text("\(count)").font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(tone.color)
             }

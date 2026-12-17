@@ -199,9 +199,9 @@ private struct AgentThreadRow: View {
     private func preview(_ c: (workspace: String, task: TaskMeta)?) -> String {
         guard let c else {
             switch agent.kind {
-            case Permission.indexKind: return "随时吩咐，在电脑上替你做事"
-            case "shell": return "电脑终端里的会话"
-            default: return "还没有会话，点开开始"
+            case Permission.indexKind: return String(localized: "随时吩咐，在电脑上替你做事")
+            case "shell": return String(localized: "电脑终端里的会话")
+            default: return String(localized: "还没有会话，点开开始")
             }
         }
         let title = c.task.title.isEmpty ? "新会话" : c.task.title
@@ -319,7 +319,7 @@ struct ConversationPage: View {
 
     private var title: String {
         if let t = model.task(conversation.workspace, conversation.session)?.title, !t.isEmpty { return t }
-        return "新会话"
+        return String(localized: "新会话")
     }
 }
 
@@ -398,6 +398,7 @@ struct MeSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 8)
 
+                    ComputerTools()
                     ListSection(title: "电脑")
                     ForEach(model.desktops) { d in
                         Button { model.select(d.id) } label: {
@@ -491,9 +492,9 @@ struct MeSheet: View {
     private var linkLine: String {
         var parts = [model.active?.deviceName ?? "电脑"]
         switch model.link {
-        case .online(let t): parts.append(t.label)
-        case .connecting: parts.append("连接中…")
-        case .offline, .idle: parts.append("未连接")
+        case .online(let t): parts.append(NSLocalizedString(t.label, comment: ""))
+        case .connecting: parts.append(String(localized: "连接中…"))
+        case .offline, .idle: parts.append(String(localized: "未连接"))
         }
         if model.readOnly { parts.append("只读") }
         return parts.joined(separator: " · ")
@@ -591,7 +592,7 @@ private struct BotThreadRow: View {
         let preview: String = {
             if let t = last?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
             if let sig = bot.signature, !sig.isEmpty { return sig }
-            return "电脑上的助手"
+            return String(localized: "电脑上的助手")
         }()
         Button { nav.push(.bot(bot.id)) } label: {
             HStack(spacing: 12) {
