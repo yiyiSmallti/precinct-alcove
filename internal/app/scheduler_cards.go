@@ -60,6 +60,13 @@ func (a *App) deliverCard(_ context.Context, c board.Card) {
 	if c.Origin == "schedule" {
 		spec.Priority = -1
 	}
+	if c.ParentID != "" {
+		// The card that handed this one out may be waiting for it.
+		spec.Parent = "card/" + c.ParentID
+		if p, err := a.homeCardGet(c.ParentID); err == nil {
+			spec.Parent = cardJob(p)
+		}
+	}
 	_, err = db.Submit("submit/"+id, spec)
 	a.scheduleError(err)
 }
@@ -183,9 +190,14 @@ func (a *App) settleCard(c board.Card) {
 	if err = a.holdLease(db, t.ID, lease); err == nil {
 		_, err = db.Finish("settle/"+lease, t.ID, lease, f, c.State)
 	}
-	if !errors.Is(err, sched.ErrLease) { // out of time: the next reap says so
-		a.scheduleError(err)
+	if errors.Is(err, sched.ErrLease) {
+		// It used up its time as it ended. The card has its result; only
+		// the job's place is left to give back.
+		if _, err = db.Reap("expire/"+lease, t.ID, lease); errors.Is(err, sched.ErrLease) {
+			err = nil
+		}
 	}
+	a.scheduleError(err)
 }
 
 // Called under the board store lock. Never reenter the board synchronously.
@@ -269,6 +281,7 @@ func (a *App) scheduleUsage(rt string, e alrt.Event) {
 	a.hands.mu.Lock()
 	for _, h := range a.hands.hosted {
 		if h.Home != a.Identity.ID {
+			countForHome(h, env.SessionID, env.Event.Seq, env.Event.Data.Usage.Total())
 			continue
 		}
 		for _, ex := range h.Executors {
@@ -323,6 +336,9 @@ func (a *App) maintainSchedule(db *sched.Scheduler) {
 			slot := a.queues.holders[promptOf(t).queueSession]
 			live = slot != nil && slot.lease == d.Lease
 			a.queues.mu.Unlock()
+			if a.maintainPrompt(db, t, slot, live) {
+				continue
+			}
 		case cardKind:
 			c, err := a.homeCardGet(t.Card)
 			if err != nil || cardJob(c) != t.ID {
@@ -336,7 +352,7 @@ func (a *App) maintainSchedule(db *sched.Scheduler) {
 			live = c.Delivered && a.Sidecars.HasBotsBrain()
 			// A card waiting on the owner, or on a device that went away, is
 			// not work: it gives up its place, not its lease.
-			if waits := c.State == board.Waiting || c.State == board.AwaitingStart; c.Delivered && waits == t.Parked.IsZero() {
+			if waits := c.State == board.Waiting || c.State == board.AwaitingStart; c.Delivered && t.Want == nil && waits == t.Parked.IsZero() {
 				_, err = db.Park(queuedMsgID(), t.ID, d.Lease, waits)
 				if err == nil {
 					continue
@@ -356,6 +372,9 @@ func (a *App) maintainSchedule(db *sched.Scheduler) {
 				_, err = db.Heartbeat(queuedMsgID(), t.ID, d.Lease, 0)
 				a.scheduleError(err)
 				continue
+			}
+			if t.Kind == promptKind {
+				continue // out of time: maintainPrompt stops it next
 			}
 		case !lapsing && t.Timeout == 0 && t.WallTime == 0:
 			continue
@@ -399,6 +418,9 @@ func (a *App) restoreSchedule(db *sched.Scheduler) {
 		}
 		if c.Delivered {
 			_, err = db.Adopt("restart/"+lease, t.ID, lease)
+			if err == nil && t.Want != nil { // who waited for the place is gone
+				_, err = db.Await("restart/want/"+lease, t.ID, lease, "", "")
+			}
 		} else {
 			_, err = db.Interrupt("restart/"+lease, t.ID, lease, sched.Interrupted, "Alcove 重启，运行中断")
 		}
@@ -489,6 +511,14 @@ func (a *App) placeCard(c board.Card, device, executor string) error {
 	if t.State != sched.Running {
 		return errCard("这张卡片还没有获准运行或已经停下")
 	}
-	_, err = db.Place(queuedMsgID(), t.ID, t.Active().Lease, device, executor)
+	lease := t.Active().Lease
+	if t.Want != nil {
+		// Another of its calls waits: one at a time.
+		return &placeFull{job: t.ID, lease: lease, device: device, executor: executor, err: errCard("这张卡片在等另一个位置")}
+	}
+	_, err = db.Place(queuedMsgID(), t.ID, lease, device, executor)
+	if errors.Is(err, sched.ErrNotReady) {
+		return &placeFull{job: t.ID, lease: lease, device: device, executor: executor, err: err}
+	}
 	return err
 }

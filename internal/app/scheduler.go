@@ -21,37 +21,78 @@ const (
 )
 
 type schedulerState struct {
-	once sync.Once
-	db   *sched.Scheduler
-	err  error
-	stop context.CancelFunc
+	opening sync.Mutex // guards the fields up to salvaged
+	opened  bool       // Open was tried
+	db      *sched.Scheduler
+	err     error
 	// salvaged names the backup of a damaged journal replaced at start.
 	salvaged string
+	stop     context.CancelFunc
+	usage    sync.Mutex // one charge of a hand's usage at a time
+
+	said   sync.Mutex // scheduleError's last line
+	saidAt time.Time
+	saidIt string
 }
+
+// reopenEvery spaces the tries to open a journal that could not be opened.
+const reopenEvery = 5 * time.Second
 
 // Scheduler returns this host's shared durable scheduler. The App owns
 // Close. Other consumers should namespace Kind, ID and mutation keys;
-// only alcove.prompt and alcove.card are dispatched by this adapter.
+// only alcove.prompt and alcove.card are dispatched by this adapter. While
+// the journal cannot be opened it returns why; startScheduler tries again.
 func (a *App) Scheduler() (*sched.Scheduler, error) {
 	q := &a.queues
-	q.once.Do(func() {
-		if a.Layout.Root == "" {
-			q.err = errors.New("调度数据目录未设置")
-			return
-		}
-		path, opt := SchedulerLog(a.Layout.Root), sched.Options{Now: a.cfg.Clock}
-		if q.db, q.err = sched.Open(path, opt); errors.Is(q.err, sched.ErrCorrupt) {
-			// One bad block must not keep Alcove from starting.
-			backup, err := sched.Salvage(path)
-			if err != nil {
-				q.err = errors.Join(q.err, err)
-				return
-			}
-			q.salvaged = backup
-			q.db, q.err = sched.Open(path, opt)
-		}
-	})
+	q.opening.Lock()
+	defer q.opening.Unlock()
+	if !q.opened {
+		q.opened = true
+		q.db, q.salvaged, q.err = a.openJournal()
+	}
 	return q.db, q.err
+}
+
+func (a *App) openJournal() (db *sched.Scheduler, salvaged string, err error) {
+	if a.Layout.Root == "" {
+		return nil, "", errors.New("调度数据目录未设置")
+	}
+	path, opt := SchedulerLog(a.Layout.Root), sched.Options{Now: a.cfg.Clock}
+	if db, err = sched.Open(path, opt); errors.Is(err, sched.ErrCorrupt) {
+		// One bad block must not keep Alcove from scheduling.
+		if salvaged, err = sched.Salvage(path); err == nil {
+			db, err = sched.Open(path, opt)
+		}
+	}
+	return db, salvaged, err
+}
+
+// waitScheduler opens the journal again and again until it works or ctx
+// ends. Nobody waits behind the lock while the disk is tried.
+func (a *App) waitScheduler(ctx context.Context) bool {
+	q := &a.queues
+	for {
+		if _, err := a.Scheduler(); err == nil {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(a.reopenWait()):
+		}
+		db, salvaged, err := a.openJournal()
+		q.opening.Lock()
+		q.db, q.salvaged, q.err = db, salvaged, err
+		q.opening.Unlock()
+		a.scheduleError(err)
+	}
+}
+
+func (a *App) reopenWait() time.Duration {
+	if a.cfg.BotRetry > 0 {
+		return min(a.cfg.BotRetry, reopenEvery)
+	}
+	return reopenEvery
 }
 
 // SchedulerLog is the scheduling journal in a data directory.
@@ -60,25 +101,47 @@ func SchedulerLog(data string) string { return filepath.Join(data, "scheduler", 
 // SchedulerSalvaged is where a damaged journal was kept at this start, or "".
 func (a *App) SchedulerSalvaged() string {
 	a.Scheduler()
+	a.queues.opening.Lock()
+	defer a.queues.opening.Unlock()
 	return a.queues.salvaged
 }
 
 // holdLease confirms that lease is still the task's current one. The host
 // itself sees that this worker is alive, so a lease that only lapsed (the
-// computer slept) is extended; one replaced or out of time is refused.
+// computer slept, the disk was full) is extended; one replaced or out of
+// time is refused.
 func (a *App) holdLease(db *sched.Scheduler, id, lease string) error {
 	err := db.CheckLease(id, lease)
 	if !errors.Is(err, sched.ErrLease) {
 		return err
 	}
+	t, _ := db.Get(id)
+	if d := t.Active(); lease == "" || d.Lease != lease || a.now().Before(d.Until) {
+		return err // not lapsed: it ended, or used up its time
+	}
 	if _, err := db.Adopt(queuedMsgID(), id, lease); err != nil {
+		if errors.Is(err, sched.ErrStorage) {
+			return nil // still the current run; renewed once the disk is back
+		}
 		return err
 	}
 	return db.CheckLease(id, lease)
 }
 
+// scheduleError logs err. The dispatcher runs every second, so the same
+// line again is left out for a minute.
 func (a *App) scheduleError(err error) {
-	if err != nil && !errors.Is(err, os.ErrClosed) {
+	if err == nil || errors.Is(err, os.ErrClosed) {
+		return
+	}
+	q := &a.queues
+	q.said.Lock()
+	again := q.saidIt == err.Error() && time.Since(q.saidAt) < time.Minute
+	if !again {
+		q.saidIt, q.saidAt = err.Error(), time.Now()
+	}
+	q.said.Unlock()
+	if !again {
 		a.pluginLog("host", "warn", "任务调度："+err.Error())
 	}
 }
@@ -87,17 +150,32 @@ func (a *App) scheduleError(err error) {
 // queue metadata is touched while q.mu is held, never a runtime RPC.
 func (a *App) startScheduler(ctx context.Context) {
 	q := &a.queues
-	db, err := a.Scheduler()
-	if err != nil {
-		a.scheduleError(err)
-		return
-	}
-	if q.salvaged != "" {
-		a.scheduleError(errors.New("调度日志有损坏，损坏之后的排队记录没有恢复，原文件保存在 " + q.salvaged))
-	}
 	q.mu.Lock()
 	ctx, q.stop = context.WithCancel(ctx)
 	q.mu.Unlock()
+	if _, err := a.Scheduler(); err != nil {
+		// The rest of Alcove works without it.
+		a.scheduleError(err)
+		q.running.Go(func() {
+			if a.waitScheduler(ctx) {
+				a.runScheduler(ctx)
+				a.boardChanged()
+			}
+		})
+		return
+	}
+	a.runScheduler(ctx)
+}
+
+func (a *App) runScheduler(ctx context.Context) {
+	q := &a.queues
+	db, err := a.Scheduler()
+	if err != nil {
+		return
+	}
+	if backup := a.SchedulerSalvaged(); backup != "" {
+		a.scheduleError(errors.New("调度日志有损坏，损坏之后的排队记录没有恢复，原文件保存在 " + backup))
+	}
 	var monitor pressureMonitor
 	monitor.update(ctx, db)
 	a.restoreSchedule(db)
@@ -112,6 +190,12 @@ func (a *App) startScheduler(ctx context.Context) {
 				return
 			case <-tick.C:
 				monitor.update(ctx, db)
+				if db.Fault() != nil {
+					if a.scheduleError(db.Recover(queuedMsgID())); db.Fault() != nil {
+						continue
+					}
+					a.boardChanged()
+				}
 				a.maintainSchedule(db)
 			case e, ok := <-ch:
 				if !ok {
@@ -153,7 +237,7 @@ func (a *App) queueAcquire(folder string, e queueEntry, executor string) (*queue
 	if err != nil {
 		return nil, err
 	}
-	spec := sched.Spec{ID: queuedMsgID(), Kind: promptKind, Session: e.session, Device: a.Identity.ID, Workspace: e.ws, Folder: folder, Executor: executor, Payload: string(payload)}
+	spec := sched.Spec{ID: queuedMsgID(), Kind: promptKind, Session: e.session, Device: a.Identity.ID, Workspace: e.ws, Folder: folder, Executor: executor, Payload: string(payload), Timeout: db.Limits().Timeout}
 	if g, ok := a.grantFor(e.plugin, e.session); ok && g.Workspace == e.ws {
 		spec.Bot = g.Bot
 		if g.Unstarted {
@@ -161,7 +245,10 @@ func (a *App) queueAcquire(folder string, e queueEntry, executor string) (*queue
 			// firstPrompt persisted the acceptance in the grant file.
 			spec.ID = fmt.Sprintf("first/%s/%s/%d", e.ws, e.session, g.At.UnixNano())
 		}
-		if g.ReviewCard != "" {
+		if home, _, ok := splitHandPlugin(e.plugin); ok && home != a.Identity.ID && g.ReviewCard != "" {
+			// The card waits for this on another device.
+			spec.Parent = "card/" + home + "/" + g.ReviewCard
+		} else if g.ReviewCard != "" {
 			if c, err := a.homeCardGet(g.ReviewCard); err == nil && c.Assignee == g.Bot {
 				if parent, ok := db.Get(cardJob(c)); ok {
 					spec.ParentLease = parent.Active().Lease
@@ -219,6 +306,15 @@ func (a *App) dispatchLocked(db *sched.Scheduler, immediate string) (*queueSlot,
 				continue
 			}
 			if candidate.Reason != "" {
+				continue
+			}
+			if t.Want != nil {
+				if t.Kind == cardKind {
+					_, err := db.Place(queuedMsgID(), t.ID, t.Active().Lease, t.Want.Device, t.Want.Executor)
+					if errors.Is(err, sched.ErrStorage) {
+						return nil, err
+					}
+				}
 				continue
 			}
 			switch t.Kind {
@@ -351,6 +447,9 @@ func (a *App) queueRelease(slot *queueSlot, runErr error, failed string) {
 	if q.closed {
 		return
 	}
+	if t, _ := q.db.Get(slot.id); t.Active().Lease != slot.lease {
+		return // stopped or timed out: settled already
+	}
 	failure := sched.Success
 	switch {
 	case strings.HasPrefix(failed, events.StoppedByUser) || errors.Is(runErr, context.Canceled):
@@ -360,9 +459,25 @@ func (a *App) queueRelease(slot *queueSlot, runErr error, failed string) {
 	case runErr != nil || failed != "":
 		failure = sched.Permanent
 	}
-	err := a.holdLease(q.db, slot.id, slot.lease)
+	a.settleRun(slot.id, slot.lease, failure)
+}
+
+// settleRun records how a prompt's run ended; q.mu is held. Until the disk
+// takes it, it is kept for maintainPrompt: a run only known as lost would be
+// sent to the runtime again.
+func (a *App) settleRun(id, lease string, failure sched.Failure) {
+	q := &a.queues
+	err := a.holdLease(q.db, id, lease)
 	if err == nil {
-		_, err = q.db.Finish("settle/"+slot.lease, slot.id, slot.lease, failure, "")
+		_, err = q.db.Finish("settle/"+lease, id, lease, failure, "")
+	}
+	if errors.Is(err, sched.ErrStorage) {
+		if q.unsettled == nil {
+			q.unsettled = map[string]sched.Failure{}
+		}
+		q.unsettled[lease] = failure
+	} else {
+		delete(q.unsettled, lease)
 	}
 	a.scheduleError(err)
 }
@@ -414,7 +529,8 @@ func queueLabel(e sched.Entry) string {
 	return fmt.Sprintf("排队第 %d 位 · %s", e.Position, why)
 }
 
-// SetSchedulerLimits changes admission for new starts only.
+// SetSchedulerLimits changes admission for new starts only. It waits for
+// the disk.
 func (a *App) SetSchedulerLimits(limits sched.Limits) error {
 	db, err := a.Scheduler()
 	if err != nil {

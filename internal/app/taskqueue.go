@@ -3,7 +3,10 @@ package app
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"os"
 	"sync"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/sched"
 )
 
 // The worktree queue (ADR 0008): tasks that asked for a worktree but the
@@ -30,14 +33,18 @@ type queueSlot struct {
 	// deferred: the submitter was answered before this ran. transient: its
 	// runtime did not come up, worth another try.
 	deferred, transient bool
+	// timedOut is why the turn was stopped, when it ran out of time.
+	timedOut string
 }
 
 type taskQueues struct {
 	mu sync.Mutex
 	schedulerState
 	holders map[queueSession]*queueSlot
-	closed  bool           // shutting down: nothing more is dispatched
-	running sync.WaitGroup // dispatches in flight
+	// unsettled is how runs ended, by lease, that the disk did not take yet.
+	unsettled map[string]sched.Failure
+	closed    bool           // shutting down: nothing more is dispatched
+	running   sync.WaitGroup // dispatches in flight
 }
 
 // queueClose stops dispatching and waits for dispatches in flight, so
@@ -50,6 +57,11 @@ func (a *App) queueClose() {
 	}
 	a.queues.mu.Unlock()
 	a.queues.running.Wait()
+	a.queues.opening.Lock()
+	if !a.queues.opened {
+		a.queues.opened, a.queues.err = true, os.ErrClosed // too late now
+	}
+	a.queues.opening.Unlock()
 	if db, err := a.Scheduler(); err == nil {
 		// What still runs ends with this process; the next start settles it.
 		_ = db.Close()

@@ -171,7 +171,8 @@ type CardInput struct {
 type CardUpdate struct {
 	// Lease echoes onCardAssigned for workers supporting fenced updates.
 	Lease string `json:"lease,omitempty"`
-	// TokenDelta is charged once per UsageID (e.g. a remote model reply).
+	// TokenDelta is charged once per UsageID. It is for model calls Alcove
+	// does not see; executors' own, here or on the card's device, are counted.
 	TokenDelta  int             `json:"tokenDelta,omitempty"`
 	UsageID     string          `json:"usageId,omitempty"`
 	ID          string          `json:"id"`

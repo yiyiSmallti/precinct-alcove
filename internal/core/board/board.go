@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -192,6 +193,9 @@ type HandExec struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId"`
 	Executor    string `json:"executor"`
+	// Tokens is what the card's budget was charged for this session so
+	// far, when it runs on another device.
+	Tokens int `json:"tokens,omitempty"`
 }
 
 // Candidate is one device as the placement saw it: OK ones could take the
@@ -354,6 +358,14 @@ func (s *Store) Update(id string, fn func(*Card) error) (Card, error) {
 		return Card{}, ErrNotFound
 	}
 	next := *c
+	// Cards handed out before share these: fn changes its own copies, so
+	// their readers see no change half made, nor one that is refused below.
+	next.Runs, next.Answers = slices.Clone(c.Runs), slices.Clone(c.Answers)
+	if c.Hand != nil {
+		h := *c.Hand
+		h.Executors = slices.Clone(h.Executors)
+		next.Hand = &h
+	}
 	if err := fn(&next); err != nil {
 		return Card{}, err
 	}

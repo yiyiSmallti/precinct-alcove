@@ -178,6 +178,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		a.sessions.byID[wsID+"\x00"+sessionID] = s
 	}
 	a.sessions.mu.Unlock()
+	a.hostedStarted(wsID, sessionID, p)
 	if fresh {
 		// A session persisted by an earlier runtime continues; a new one is
 		// created by the prompt.
@@ -343,6 +344,9 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 		s.queueSlots = nil
 		text, failed := lastAnswer(s.view)
 		a.sessions.mu.Unlock()
+		if why := a.timedOut(slots); why != "" {
+			failed, err = why, nil
+		}
 		ev := map[string]any{"sessionId": s.id, "text": text}
 		if s.ws == "" {
 			ev["runtimeId"] = s.runtime

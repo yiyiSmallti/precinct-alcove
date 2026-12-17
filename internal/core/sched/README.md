@@ -15,11 +15,25 @@
 
 保存领取响应的 `task.Active().Lease`，每个后续变更都带原租约。默认租期 1 分钟，建议每 30 秒调用 `Heartbeat(key, id, lease, tokenDelta)`。用量按增量计，同一条用量回报应使用同一 key。返回 `Human` 时宿主应立即停止执行者。选定不同设备或执行者时用 `Place`，只复核变了的那一项。
 
+选定的设备或执行者已满时 `Place` 返回 `ErrNotReady`，占用不变。要排队等位置就调 `Await(key, id, lease, device, executor)`：任务让出名额、停住计时，带着 `Want` 出现在 `Queue()` 里（不在 `Ready()` 里），和新任务一起排先后；原因变空后由宿主用 `Want` 里的值调 `Place`。两个值都传空表示不等了，留在原处继续。`alcove.card` 的这一步由宿主派发器做。
+
 向外发出不可撤回的动作前先调 `MarkSent`。重启后没有这个标记的运行可以直接重来，有标记的要先对账。等人回答或设备离线时调 `Park(key, id, lease, true)`：不占并发、租约不过期、计时暂停，文件夹互斥仍然保留；恢复时再传 `false`。
 
-`Finish(key, id, lease, sched.Success, result)` 结算成功。临时错误、失联和超时分别使用 `Transient`、`Lost`、`Timeout`，初始退避 1 秒，第二次 2 秒，第三次转 `Human`。宿主自己中断的用 `Interrupted`，会重试但不计入三次，总共最多 10 次运行。`Spec.Timeout` 限制单次运行，超时重试；`Spec.WallTime` 是全部运行合计的预算，用完直接转 `Human`。确定不可重试用 `Permanent`。用户主动取消用 `Cancel(key, id)`，并调用具体执行器的停止接口。
+`Finish(key, id, lease, sched.Success, result)` 结算成功。临时错误、失联和超时分别使用 `Transient`、`Lost`、`Timeout`，初始退避 1 秒，第二次 2 秒，第三次转 `Human`。宿主自己中断的用 `Interrupted`，会重试但不计入三次，总共最多 10 次运行。`Spec.Timeout` 限制单次运行，超时重试（`Limits.Timeout` 只是供生产者取用的默认值，宿主把它填给 `alcove.prompt`，到点停下这一轮，不重发）；`Spec.WallTime` 是全部运行合计的预算，用完直接转 `Human`。确定不可重试用 `Permanent`。用户主动取消用 `Cancel(key, id)`，并调用具体执行器的停止接口。
 
-每个消费者定期扫描自己的 `RunningTasks(kind)` 并调用 `Reap(key, id, lease)`。尚未过期返回 `ErrNotReady`，旧租约返回 `ErrLease`。恢复后仍在租期内的派发保持占位，先向原执行者对账：执行者还在就 `Adopt`（租约过期也能接上，停机时间不计时），确定没了就 `Interrupt`。电脑睡眠后租约过期但执行者仍在本进程时同样用 `Adopt`。只有确认旧任务结束，才能重新执行有外部副作用的工作。
+每个消费者定期扫描自己的 `RunningTasks(kind)` 并调用 `Reap(key, id, lease)`。尚未过期返回 `ErrNotReady`，旧租约返回 `ErrLease`。恢复后仍在租期内的派发保持占位，先向原执行者对账：执行者还在就 `Adopt`（租约过期也能接上，停机时间不计时；宿主一直在运行时不要用，否则会退还已用掉的时长），确定没了就 `Interrupt`。电脑睡眠后租约过期但执行者仍在本进程时同样用 `Adopt`。只有确认旧任务结束，才能重新执行有外部副作用的工作。
+
+## 上下级任务
+
+上级会等下级做完的，提交下级时要写明上级，否则两个上级可能各占一个名额、互相挡住对方的下级。`ParentLease` 填上级当前的租约：那次运行一结束，下级就成为 `Orphaned`，由宿主取消。`Parent` 填上级的任务 ID：下级可以比上级活得久；上级在另一台设备上时填一个本机没有的 ID。
+
+这样的任务只等真正在干活的任务：自己的上级，以及别的还有未完成下级的任务，都不算占它的名额。普通任务仍把这些上级算在内。因此上限被调低、等待中的任务恢复后超限，或内存持续紧张时，总有任务能往下走。文件夹互斥不受影响。
+
+## 写盘失败
+
+写不进磁盘时操作返回 `ErrStorage`，没有任何效果，`Fault()` 给出原因，所有排队原因改为等磁盘恢复。之后每次写入都会先修好文件再写，无需重启；宿主每秒调一次 `Recover(key)` 试探。读接口（`Queue`、`Get`、`Limits` 等）不等磁盘，可以在界面线程调用；`Configure` 等写接口会等，不要在界面线程调用。
+
+## 订阅和压力
 
 先调用 `Subscribe(buffer)` 再读取 `List(kind)` 和 `Queue()`。事件通知后刷新快照。通道关闭可能因消费太慢，宿主仍在运行时重新订阅。到达退避时间或跨日不会写日志，消费者还需定时刷新就绪集合。
 

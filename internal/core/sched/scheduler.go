@@ -65,7 +65,12 @@ var (
 
 // Limits apply independently to each nonempty dimension. Zero means
 // unlimited. Reducing a limit never interrupts an existing worker.
-type Limits struct{ Global, Device, Workspace, Executor, Bot int }
+// Timeout is the attempt limit a producer gives tasks that name none of
+// their own; the scheduler itself enforces only Spec.Timeout.
+type Limits struct {
+	Global, Device, Workspace, Executor, Bot int
+	Timeout                                  time.Duration `json:",omitempty"`
+}
 
 // Spec describes one logical job. Payload is opaque, local and durable;
 // store references, never credentials. Kind routes work to a consumer.
@@ -73,12 +78,17 @@ type Limits struct{ Global, Device, Workspace, Executor, Bot int }
 // distinct card per bot per local calendar day. Timeout is per attempt and
 // retries; WallTime is a budget over all attempts and goes to Human. Neither
 // counts time spent parked.
-// ParentLease lets a nested executor use the running parent card's slot
-// for shared dimensions, without exempting its own executor or folder.
+// A nested task has a parent that waits for it, so it must never wait for a
+// task that itself waits for nested ones: neither its parent nor any other
+// task with an unfinished nested task counts against it, only those that
+// really work (see capacity). ParentLease names the parent's run, and the
+// task is orphaned when that run ends. Parent names the parent task and
+// lets the nested one outlive it; an ID unknown here is a parent on another
+// host. A folder is never shared, not even with the parent.
 type Spec struct {
 	ID, Kind, Payload, Session               string
 	Device, Workspace, Executor, Bot, Folder string
-	Card, ParentLease                        string
+	Card, ParentLease, Parent                string
 	Priority                                 int
 	DependsOn                                []string
 	Concurrency, CardsPerDay, TokensPerCard  int
@@ -105,6 +115,9 @@ type Run struct {
 	Idle time.Duration
 }
 
+// Want is where a running task asks to go on (see Await).
+type Want struct{ Device, Executor string }
+
 // Task snapshots are caller-owned. Runs are ordered oldest first.
 type Task struct {
 	Spec
@@ -115,6 +128,7 @@ type Task struct {
 	// Parked is set while a running task waits for a person or an
 	// unreachable device (see Park).
 	Parked   time.Time
+	Want     *Want `json:",omitempty"`
 	Sequence uint64
 	Runs     []Run
 	Tokens   int
@@ -123,6 +137,10 @@ type Task struct {
 func (t Task) clone() Task {
 	t.Runs = slices.Clone(t.Runs)
 	t.DependsOn = slices.Clone(t.DependsOn)
+	if t.Want != nil {
+		w := *t.Want
+		t.Want = &w
+	}
 	return t
 }
 
@@ -142,14 +160,21 @@ type Options struct {
 
 // Scheduler is safe for concurrent use. Use Open, never copy it.
 type Scheduler struct {
-	mu          sync.Mutex
-	opt         Options
-	path        string
-	log, lock   *os.File
-	offset      int64 // end of the last applied record
-	compactAt   int64
-	seen        os.FileInfo // the file a View last read
-	err         error
+	// mu serializes mutations and is held while the disk works. view guards
+	// what readers see and is held only for memory work, so a user
+	// interface never waits for the disk. mu is taken before view.
+	mu        sync.Mutex
+	view      sync.RWMutex
+	opt       Options
+	path      string
+	log, lock *os.File
+	offset    int64 // end of the last applied record
+	compactAt int64
+	seen      os.FileInfo // the file a View last read
+	dirty     bool        // the file may hold more than was applied (see repair)
+
+	err         error // closed or read-only: final
+	fault       error // the last write did not reach the disk: it may pass
 	tasks       map[string]Task
 	active      map[string]bool // bounded by pending + running, independent of history
 	charges     map[dayKey]map[string]bool
@@ -162,16 +187,16 @@ type Scheduler struct {
 }
 
 func (s *Scheduler) Get(id string) (Task, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.view.RLock()
+	defer s.view.RUnlock()
 	t, ok := s.tasks[id]
 	return t.clone(), ok
 }
 
 // List returns tasks of kind (empty selects all) in submission order.
 func (s *Scheduler) List(kind string) []Task {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.view.RLock()
+	defer s.view.RUnlock()
 	var out []Task
 	for _, t := range s.tasks {
 		if kind == "" || t.Kind == kind {
@@ -185,8 +210,8 @@ func (s *Scheduler) List(kind string) []Task {
 // SessionQueued is a cheap UI lookup. It avoids ranking all candidates
 // and parsing stored prompt bodies for each visible workspace row.
 func (s *Scheduler) SessionQueued(kind, workspace, session string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.view.RLock()
+	defer s.view.RUnlock()
 	for id := range s.active {
 		t := s.tasks[id]
 		if t.State == Queued && t.Kind == kind && t.Workspace == workspace && t.Session == session {
@@ -199,8 +224,8 @@ func (s *Scheduler) SessionQueued(kind, workspace, session string) bool {
 // RunningTasks is the live subset for host reconciliation, independent
 // of the number of historic tasks. Empty kind selects every consumer.
 func (s *Scheduler) RunningTasks(kind string) []Task {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.view.RLock()
+	defer s.view.RUnlock()
 	var out []Task
 	for id := range s.active {
 		t := s.tasks[id]
@@ -215,8 +240,8 @@ func (s *Scheduler) RunningTasks(kind string) []Task {
 // CheckLease validates worker authority without extending the deadline.
 // Mutations still recheck it under the writer lock.
 func (s *Scheduler) CheckLease(id, lease string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.view.RLock()
+	defer s.view.RUnlock()
 	if s.err != nil {
 		return s.err
 	}
@@ -224,15 +249,15 @@ func (s *Scheduler) CheckLease(id, lease string) error {
 }
 
 func (s *Scheduler) Limits() Limits {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.view.RLock()
+	defer s.view.RUnlock()
 	return s.limits
 }
 
 // Configure persists limits alongside receipts, leaving prior settings
 // intact in the journal. It does not modify the user's settings JSON.
 func (s *Scheduler) Configure(key string, limits Limits) error {
-	if min(limits.Global, limits.Device, limits.Workspace, limits.Executor, limits.Bot) < 0 {
+	if min(limits.Global, limits.Device, limits.Workspace, limits.Executor, limits.Bot) < 0 || limits.Timeout < 0 {
 		return ErrInvalid
 	}
 	_, err := s.write(key, "configure", limits, func(now time.Time, r *record) error { r.Limits = &limits; return nil })
@@ -242,8 +267,8 @@ func (s *Scheduler) Configure(key string, limits Limits) error {
 // SetPressure is a transient host observation, never restored at boot.
 // An empty reason resumes admission. Running tasks are unaffected.
 func (s *Scheduler) SetPressure(reason string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.view.Lock()
+	defer s.view.Unlock()
 	if reason != s.pressure {
 		s.pressure = reason
 		s.emit(Event{Seq: s.seq, Op: "pressure", Reason: reason})
@@ -415,6 +440,7 @@ func (s *Scheduler) Finish(key, id, lease string, failure Failure, result string
 }
 
 func (s *Scheduler) end(t *Task, now time.Time, f Failure, result string) {
+	t.Want = nil
 	unpark(t, now)
 	run := &t.Runs[len(t.Runs)-1]
 	run.Ended, run.Failure, run.Result = now, f, result
@@ -454,13 +480,14 @@ func unpark(t *Task, now time.Time) {
 // approval) or for an unreachable device. It keeps its lease and folder,
 // but holds no capacity, its lease does not lapse and its clocks stop.
 // Unparking renews the lease; capacity taken meanwhile is not awaited, so
-// a limit can be exceeded until a task ends. Parking twice is ErrState.
+// a limit can be exceeded until a task ends. Parking twice is ErrState, and
+// so is either while the task waits for a place (Await).
 func (s *Scheduler) Park(key, id, lease string, parked bool) (Task, error) {
 	return s.change(key, "park", id, []any{lease, parked}, func(t *Task, now time.Time) error {
 		if err := check(*t, lease, now); err != nil {
 			return err
 		}
-		if parked != t.Parked.IsZero() {
+		if parked != t.Parked.IsZero() || t.Want != nil {
 			return ErrState
 		}
 		if parked {
@@ -486,9 +513,10 @@ func (s *Scheduler) MarkSent(key, id, lease string) (Task, error) {
 	})
 }
 
-// Adopt is for a host that has just restarted: it extends a lease that may
-// have lapsed while the host was down, for a worker that carries on by
-// itself. The downtime does not count as work. The lease is still the
+// Adopt is for a host that was down or asleep: it extends a lease that may
+// have lapsed meanwhile, for a worker that carries on by itself. The time
+// since the last record does not count as work, so never call it for a host
+// that kept running: a lease refused before its Until is out of time. The lease is still the
 // task's latest, so no newer run can be overridden.
 func (s *Scheduler) Adopt(key, id, lease string) (Task, error) {
 	return s.change(key, "adopt", id, lease, func(t *Task, now time.Time) error {

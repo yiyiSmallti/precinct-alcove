@@ -38,6 +38,10 @@ var ErrCorrupt = errors.New("调度日志已损坏")
 // ErrReadOnly answers every mutation of a View.
 var ErrReadOnly = errors.New("调度日志以只读方式打开")
 
+// ErrStorage is a mutation that could not be written. Nothing of it
+// happened; the same key can be used again once the disk is back.
+var ErrStorage = errors.New("排队记录写不进磁盘")
+
 // compactAt is the journal size that first triggers compaction.
 const compactAt = 4 << 20
 
@@ -103,18 +107,24 @@ func (s *Scheduler) Refresh() ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.view.Lock()
+	defer s.view.Unlock()
 	s.log = file
 	defer func() { s.log = nil }()
-	if s.seen == nil || !os.SameFile(s.seen, info) || info.Size() < s.offset {
-		last := s.seq
-		s.reset()
-		events, err := s.load()
-		if err == nil {
-			s.seen = info
+	if s.seen != nil && os.SameFile(s.seen, info) && info.Size() >= s.offset {
+		if events, err := s.load(); err == nil {
+			return events, nil
 		}
-		return slices.DeleteFunc(events, func(e Event) bool { return e.Seq <= last }), err
+		// The owner may have taken back a failed record this had read.
 	}
-	return s.load()
+	last := s.seq
+	s.reset()
+	s.seen = nil
+	events, err := s.load()
+	if err == nil {
+		s.seen = info
+	}
+	return slices.DeleteFunc(events, func(e Event) bool { return e.Seq <= last }), err
 }
 
 func newScheduler(path string, opt Options) *Scheduler {
@@ -169,6 +179,8 @@ func syncDir(path string) {
 func (s *Scheduler) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.view.Lock()
+	defer s.view.Unlock()
 	for c := range s.subscribers {
 		delete(s.subscribers, c)
 		close(c)
@@ -332,7 +344,7 @@ func (s *Scheduler) retained() map[string]bool {
 // compact replaces the journal by one without long finished tasks, pure
 // lease renewals and superseded limits; their receipts go with them. Every
 // other receipt still replays. A crash leaves the old or the new file,
-// never a mix. s.err is set only if the journal cannot be opened again.
+// never a mix. If the journal cannot be opened again, that is a Fault.
 func (s *Scheduler) compact() error {
 	keep := s.retained()
 	newest, limits, tokens := map[string]uint64{}, uint64(0), map[string]int{}
@@ -385,20 +397,107 @@ func (s *Scheduler) compact() error {
 		os.Remove(s.path + ".tmp")
 	}
 	syncDir(s.path)
-	if s.log, err = os.OpenFile(s.path, os.O_RDWR, 0600); err != nil {
-		s.log, s.err = nil, err
+	s.log = nil
+	if err = s.reopen(); err != nil {
+		s.failed(err)
 		return err
 	}
-	seq := s.seq
-	s.reset()
-	if _, err = s.load(); err != nil {
-		s.err = err
-		return err
-	}
-	// The newest record may have belonged to a dropped task.
-	s.seq = max(s.seq, seq)
 	s.compactAt = max(compactAt, 2*s.offset)
 	return nil
+}
+
+// reopen reads the journal into a new state beside the current one, which
+// readers keep seeing meanwhile, and then swaps the two.
+func (s *Scheduler) reopen() error {
+	n := newScheduler(s.path, s.opt)
+	var err error
+	if n.log, err = os.OpenFile(s.path, os.O_RDWR, 0600); err != nil {
+		return err
+	}
+	if _, err = n.load(); err == nil {
+		err = n.dropTail()
+	}
+	if err != nil {
+		n.log.Close()
+		return err
+	}
+	s.view.Lock()
+	defer s.view.Unlock()
+	s.log, s.offset, s.receipts = n.log, n.offset, n.receipts
+	s.tasks, s.active, s.charges, s.last, s.limits = n.tasks, n.active, n.charges, n.last, n.limits
+	// The newest record may have belonged to a dropped task.
+	s.seq, s.dirty = max(s.seq, n.seq), false
+	return nil
+}
+
+// failed notes a write that did not reach the disk. What the file holds
+// after s.offset is unknown until repair.
+func (s *Scheduler) failed(err error) {
+	s.view.Lock()
+	// A follower may have read the failed record: never reuse its number.
+	s.seq++
+	s.dirty, s.fault = true, err
+	s.view.Unlock()
+}
+
+// repair drops whatever a failed write left, on a new handle if the old
+// one is no good. Committed records are never touched.
+func (s *Scheduler) repair() error {
+	if s.log != nil {
+		if err := s.truncate(s.log); err == nil {
+			s.dirty = false
+			return nil
+		}
+		f, err := os.OpenFile(s.path, os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		err = s.truncate(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		s.log.Close()
+		s.log = nil
+	}
+	return s.reopen()
+}
+
+func (s *Scheduler) truncate(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() < s.offset {
+		return fmt.Errorf("%w：文件变短了", ErrCorrupt)
+	}
+	if err = f.Truncate(s.offset); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+// Fault is why the last write did not reach the disk, nil once one did.
+// Meanwhile every mutation is tried again and refused with ErrStorage, and
+// nothing new starts; the state in memory stays what is on disk.
+func (s *Scheduler) Fault() error {
+	s.view.RLock()
+	defer s.view.RUnlock()
+	return s.fault
+}
+
+// Recover tries the disk again after a Fault, with a record that changes
+// nothing. The host calls it now and then with a new key.
+func (s *Scheduler) Recover(key string) error {
+	if s.Fault() == nil {
+		return nil
+	}
+	_, err := s.write(key, "recover", nil, func(_ time.Time, r *record) error {
+		limits := s.limits
+		r.Limits = &limits
+		return nil
+	})
+	return err
 }
 
 func (s *Scheduler) apply(r record, offset int64, size int) {
@@ -450,6 +549,11 @@ func (s *Scheduler) write(key, op string, args any, fn func(time.Time, *record) 
 	if key == "" {
 		return Task{}, ErrInvalid
 	}
+	if s.dirty {
+		if err := s.repair(); err != nil {
+			return Task{}, fmt.Errorf("%w：%w", ErrStorage, err)
+		}
+	}
 	input, err := json.Marshal([]any{op, args})
 	if err != nil {
 		return Task{}, err
@@ -472,7 +576,10 @@ func (s *Scheduler) write(key, op string, args any, fn func(time.Time, *record) 
 	}
 	r := record{Version: 1, Seq: s.seq + 1, Op: op, Key: key, Hash: hash}
 	now := s.opt.Now()
-	if err = fn(now, &r); err != nil {
+	s.view.RLock()
+	err = fn(now, &r)
+	s.view.RUnlock()
+	if err != nil {
 		return Task{}, err
 	}
 	if r.Limits == nil {
@@ -490,16 +597,20 @@ func (s *Scheduler) write(key, op string, args any, fn func(time.Time, *record) 
 		err = s.log.Sync()
 	}
 	if err != nil {
-		// Indeterminate commit: forbid a second append after a torn record.
-		s.err = err
-		return Task{}, err
+		// Part or all of the record may be there. Take it back now if the
+		// disk lets us, else before the next append.
+		s.failed(err)
+		_ = s.repair()
+		return Task{}, fmt.Errorf("%w：%w", ErrStorage, err)
 	}
+	s.view.Lock()
+	s.fault = nil
 	s.apply(r, offset, len(line))
 	t := s.tasks[r.Task.ID].clone()
 	s.emit(eventOf(r))
+	s.view.Unlock()
 	if s.offset > s.compactAt && s.compact() != nil {
-		// This mutation is committed either way. Try again later; a journal
-		// that could not be reopened has set s.err for the next one.
+		// This mutation is committed either way. Try again later.
 		s.compactAt = 2 * s.offset
 	}
 	return t, nil
@@ -522,8 +633,8 @@ type Event struct {
 // List/Queue snapshot after subscribing. On overflow the channel closes;
 // resubscribe and refresh the snapshot. A slow UI never stalls workers.
 func (s *Scheduler) Subscribe(buffer int) (<-chan Event, func()) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.view.Lock()
+	defer s.view.Unlock()
 	c := make(chan Event, max(1, buffer))
 	if s.err == os.ErrClosed || s.err == ErrReadOnly {
 		close(c)
@@ -531,8 +642,8 @@ func (s *Scheduler) Subscribe(buffer int) (<-chan Event, func()) {
 		s.subscribers[c] = true
 	}
 	return c, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+		s.view.Lock()
+		defer s.view.Unlock()
 		if s.subscribers[c] {
 			delete(s.subscribers, c)
 			close(c)

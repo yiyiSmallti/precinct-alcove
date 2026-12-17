@@ -546,7 +546,8 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 	}
 	wait := a.handStopWait()
 	allStopped := true
-	for _, ex := range h.Executors {
+	for _, ex := range hostedCopy(h).Executors {
+		ex, starting := a.stopStarting(card, ex, wait)
 		k := alrt.Key{Profile: ex.Profile, Cwd: ex.Cwd, Kind: alrt.NormalizeKind(ex.Executor), Worktree: ex.Worktree, Permission: ex.Permission, BotMemory: ex.BotMemory}
 		a.sessions.mu.Lock()
 		var runtimeID string
@@ -557,7 +558,7 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 		if process := a.Runtimes.ByID(runtimeID); process != nil && process.Spec.BotMemory.Enabled() {
 			k = process.Spec.Key()
 		}
-		st := mesh.ExecutorStopped{SessionID: ex.SessionID}
+		st := mesh.ExecutorStopped{SessionID: ex.SessionID, Tokens: ex.Tokens}
 		info, running := a.runtimeOf(k)
 		if running {
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -589,7 +590,7 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 		}
 		info, still := a.runtimeOf(k)
 		// Its own process must be gone; in a shared one, its turn must be.
-		st.Stopped = !still || (k.Worktree == "" && !slices.Contains(info.Running, ex.SessionID))
+		st.Stopped = !starting && (!still || (k.Worktree == "" && !slices.Contains(info.Running, ex.SessionID)))
 		if st.Detail == "" {
 			if st.Stopped {
 				st.Detail = "已退出"
@@ -776,6 +777,16 @@ func (a *App) DeviceCandidates(ctx context.Context, botID, cardID string, needs 
 // without waiting for them: the bot's conversation, the card's device label
 // and the banner on that device.
 func (a *App) SandboxOpen(ctx context.Context, botID, cardID, deviceID, reason string, needs HandNeeds) (board.Card, error) {
+	for {
+		c, err := a.sandboxOpen(ctx, botID, cardID, deviceID, reason, needs)
+		again, err := a.awaitPlace(ctx, err)
+		if !again {
+			return c, err
+		}
+	}
+}
+
+func (a *App) sandboxOpen(ctx context.Context, botID, cardID, deviceID, reason string, needs HandNeeds) (board.Card, error) {
 	unlock := a.lockCard(cardID)
 	defer unlock()
 	c, b, err := a.cardForHand(botID, cardID)
@@ -1041,6 +1052,16 @@ type CardTaskRequest struct {
 
 // CardTaskStart starts an executor on the device of the card's hand.
 func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTaskRequest) (mesh.TaskStartResponse, error) {
+	for {
+		res, err := a.cardTaskStartNow(ctx, botID, cardID, in)
+		again, err := a.awaitPlace(ctx, err)
+		if !again {
+			return res, err
+		}
+	}
+}
+
+func (a *App) cardTaskStartNow(ctx context.Context, botID, cardID string, in CardTaskRequest) (mesh.TaskStartResponse, error) {
 	unlock := a.lockCard(cardID)
 	defer unlock()
 	c, b, err := a.cardForHand(botID, cardID)
@@ -1145,6 +1166,7 @@ func (a *App) stopHand(ctx context.Context, cardID, why string) bool {
 	var lines []string
 	for _, e := range res.Executors {
 		stopped = stopped && e.Stopped
+		a.chargeHand(cardID, h.Device, e.SessionID, e.Tokens)
 		lines = append(lines, e.SessionID+" "+e.Detail)
 	}
 	if !stopped {
@@ -1235,6 +1257,15 @@ func (a *App) switchHand(ctx context.Context, cardID string, b bots.Bot, want st
 // switchOpen is the second half of 换一台, once the old device confirmed
 // the stop: open on the next device.
 func (a *App) switchOpen(ctx context.Context, cardID string, b bots.Bot, h board.Hand, want string) {
+	for {
+		if again, _ := a.awaitPlace(ctx, a.switchOpenNow(ctx, cardID, b, h, want)); !again {
+			return
+		}
+	}
+}
+
+// switchOpenNow returns an error only when the next device is full.
+func (a *App) switchOpenNow(ctx context.Context, cardID string, b bots.Bot, h board.Hand, want string) error {
 	old := h.Device
 	var execs []string
 	for _, e := range h.Executors {
@@ -1244,7 +1275,7 @@ func (a *App) switchOpen(ctx context.Context, cardID string, b bots.Bot, h board
 	defer unlock()
 	c, err := a.homeCardGet(cardID)
 	if err != nil || c.Hand != nil || board.Terminal(c.State) {
-		return
+		return nil
 	}
 	needs := HandNeeds{Executors: slices.Compact(execs)}
 	p := a.placements(ctx, b, c, needs, old)
@@ -1262,15 +1293,20 @@ func (a *App) switchOpen(ctx context.Context, cardID string, b bots.Bot, h board
 			return nil
 		})
 		a.boardChanged()
-		return
+		return nil
 	}
 	if _, err := a.openHand(ctx, c, b, target, "", needs, old); err != nil {
+		var full *placeFull
+		if errors.As(err, &full) {
+			return full
+		}
 		_, _ = a.homeCardUpdate(cardID, func(x *board.Card) error {
 			x.Note = "换一台没成：" + err.Error()
 			return nil
 		})
 		a.boardChanged()
 	}
+	return nil
 }
 
 // pumpHands runs first in every round of the pump: a stop waiting for a
@@ -1341,6 +1377,9 @@ func (a *App) listHosted(ctx context.Context, dev string) (map[string]bool, bool
 	out := map[string]bool{}
 	for _, h := range list {
 		out[h.CardID] = true
+		for _, ex := range h.Executors {
+			a.chargeHand(h.CardID, dev, ex.SessionID, ex.Tokens)
+		}
 	}
 	return out, true
 }

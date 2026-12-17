@@ -104,6 +104,9 @@ func printQueue(ctx context.Context, w io.Writer, path string, follow, asJSON bo
 	if err == nil {
 		defer view.Close()
 		for _, t := range view.RunningTasks("") {
+			if t.Want != nil {
+				continue // among the queued below
+			}
 			empty = false
 			if err := put(lineOf(t)); err != nil {
 				return err

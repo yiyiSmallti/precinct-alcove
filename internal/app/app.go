@@ -571,9 +571,6 @@ func New(cfg Config) (*App, error) {
 // does not stop Alcove.
 func (a *App) Start(ctx context.Context) error {
 	ctx, a.cancel = context.WithCancel(ctx)
-	if _, err := a.Scheduler(); err != nil {
-		return err
-	}
 	// A short name: the endpoint lands in the temp dir (macOS caps socket
 	// paths at 104 bytes) or becomes \\.\pipe\<name> on Windows.
 	a.clearMCPConfigs()
