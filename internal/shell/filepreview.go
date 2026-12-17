@@ -184,9 +184,10 @@ func (s *Shell) openFilePreview(ws, path string, pin *filePin, line int) {
 
 	s.mu.Lock()
 	dark := s.lastDark
+	blame := s.blameByDefault(meta.Kind)
+	u := s.previewPage(srv, meta.Path, dark, blame) + filepreview.LineFragment(line)
 	s.mu.Unlock()
 
-	u := srv.URL(meta.Path, dark) + filepreview.LineFragment(line)
 	editing := false
 	s.now(func() {
 		v := s.view(ws)
@@ -204,12 +205,13 @@ func (s *Shell) openFilePreview(ws, path string, pin *filePin, line int) {
 			st.ensurePreviews()
 			st.previews[tab.id].end()
 			st.previews[tab.id] = &filePreviewState{
-				path: meta.Path,
-				meta: meta,
-				url:  u,
-				dark: dark,
-				pin:  pin,
-				line: line,
+				path:  meta.Path,
+				meta:  meta,
+				url:   u,
+				dark:  dark,
+				blame: blame,
+				pin:   pin,
+				line:  line,
 			}
 		}
 	})
@@ -267,7 +269,7 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 		if v == nil || fp == nil || fp.path != path || fp.plugin || fp.edit != nil {
 			return
 		}
-		u = srv.URLWithBlame(meta.Path, dark, fp.blame)
+		u = s.previewPage(srv, meta.Path, dark, fp.blame)
 		fp.meta = meta
 		fp.custom = nil
 		fp.url = u

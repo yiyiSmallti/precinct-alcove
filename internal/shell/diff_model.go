@@ -6,10 +6,10 @@ import (
 	"image"
 	"path"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/textenc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 )
 
@@ -84,7 +84,10 @@ type diffContent struct {
 	exact, trimmed           []editor.DiffHunk
 	pictures                 [2]*ui.Bitmap
 	picture, binary, limited bool
-	err                      string
+	// foreign is set when a side is not UTF-8: how it reads is up to the
+	// encoding chosen.
+	foreign bool
+	err     string
 }
 
 func isDiffImage(name string) bool {
@@ -96,21 +99,27 @@ func isDiffImage(name string) bool {
 }
 
 func readDiffContent(v *worktree.Viewer, i int) *diffContent {
-	return loadDiffContent(v, i, true)
+	return loadDiffContent(v, i, true, "")
 }
 
 // A nil result is a request for an explicit load, never a failed read.
-func loadDiffContent(v *worktree.Viewer, i int, force bool) *diffContent {
+func loadDiffContent(v *worktree.Viewer, i int, force bool, enc string) *diffContent {
 	f := v.Files[i]
 	p := &diffContent{picture: isDiffImage(f.Path) || isDiffImage(f.OldPath), binary: f.Binary}
 	if p.binary && !p.picture {
-		return p
+		// Git calls UTF-16 text binary too.
+		if p.foreign = true; enc == "" {
+			return p
+		}
 	}
 	read := v.ReadSmall
 	if force {
 		read = v.Read
 	}
 	a, b, err := read(i)
+	if err != nil && p.binary && !p.picture {
+		return p
+	}
 	if err == worktree.ErrViewerLarge {
 		return nil
 	}
@@ -134,9 +143,14 @@ func loadDiffContent(v *worktree.Viewer, i int, force bool) *diffContent {
 		}
 		p.picture = false
 	}
-	if f.Binary || bytes.IndexByte(a, 0) >= 0 || bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(a) || !utf8.Valid(b) {
-		p.binary = true
-		return p
+	if f.Binary || !textenc.IsUTF8(a) || !textenc.IsUTF8(b) {
+		p.foreign = true
+		var ok bool
+		if a, b, ok = textenc.DecodePair(a, b, enc); !ok {
+			p.binary = true
+			return p
+		}
+		p.binary = false
 	}
 	if diffTextTooLarge(a, b) {
 		p.err = "改动前后合计超过 600 万字符，无法预览"

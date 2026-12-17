@@ -190,7 +190,7 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
 			return
 		}
-		writeHTML(w, renderMarkdownPage(meta, string(raw), basePrefix+"/asset/", truncated, dark))
+		writeHTML(w, renderMarkdownPage(meta, string(raw), basePrefix+"/asset/", truncated, dark, r.URL.Query().Get("view") == "source"))
 	case KindHTML:
 		raw, truncated, err := readLimited(filePath, maxTextBytes)
 		if err != nil {

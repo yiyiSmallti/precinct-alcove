@@ -35,8 +35,10 @@ type paneTab struct {
 	key, label, tip string
 	icon            *ui.SVG
 	// on is set while it shows in the pane.
-	on   bool
-	pick func()
+	on bool
+	// loose is set while another file may take its place: its name leans.
+	loose bool
+	pick  func()
 	// close shuts it, with closeLabel; nil for one that does not close.
 	close      func()
 	closeLabel string
@@ -120,7 +122,10 @@ func paneTabCell(c *ui.Context, pal *palette, tb paneTab, alone bool) {
 		if tb.icon != nil {
 			segmentIcon(c, tb.icon, tb.on)
 		}
-		segmentText(c, tb.label, tb.on).Ellipsis("…").MaxWidth(180).Shrink(1).MinWidth(0)
+		name := segmentText(c, tb.label, tb.on).Ellipsis("…").MaxWidth(180).Shrink(1).MinWidth(0)
+		if tb.loose {
+			name.Italic()
+		}
 		if tb.after != nil {
 			tb.after()
 		}
