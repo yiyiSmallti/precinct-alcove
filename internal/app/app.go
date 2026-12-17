@@ -1422,6 +1422,19 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	}
 	if bm := a.usableBotModel(rc.botModel); bm != nil && bm.Credential == credID && bm.Model != "" {
 		model = bm.Model
+		if provider == credentials.Custom {
+			replaced := false
+			for i, kv := range env {
+				if strings.HasPrefix(kv, "ALCOVE_CUSTOM_MODEL=") {
+					env[i] = "ALCOVE_CUSTOM_MODEL=" + model
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				env = append(env, "ALCOVE_CUSTOM_MODEL="+model)
+			}
+		}
 	}
 	var tr *toolRoute
 	if tool {
