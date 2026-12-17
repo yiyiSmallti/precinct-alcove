@@ -142,6 +142,7 @@ type Shell struct {
 	runtimes runtimesState
 	danger   dangerConfirm // the dangerous button that asked once and waits
 	agents   agentsState
+	history  aiHistory
 	saves    transcriptSaves
 	// settingsSave keeps a settings write and the reload after it in order:
 	// two saves in a row (drag the effort, then another setting) would
@@ -556,13 +557,13 @@ func (s *Shell) reloadAt(generation uint64) {
 			idx[w.ID], _ = s.App.Tasks.List(w.ID)
 		}
 	}
-	s.post(func() {
+	s.postLocalWindow(func() {
 		// Voice input is this computer's, whichever device the window shows.
 		if generation == s.settingsSaved.Load() {
 			s.voiceLoaded(st.Voice)
 		}
 		if s.isRemote() {
-			return
+			return // nothing was put aside for this device to update
 		}
 		ver, saved := s.notifications.saveVersion.Load(), s.notifications.savedVersion.Load()
 		if ver != notifVer || saved != notifSaved || ver != saved {

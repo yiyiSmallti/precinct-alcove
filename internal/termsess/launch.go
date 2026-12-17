@@ -339,12 +339,23 @@ func AgyHome() string {
 }
 
 // AgyTranscript is where Antigravity CLI writes conversation id's transcript:
-// brain/<id>/.system_generated/logs/transcript.jsonl.
+// brain/<id>/.system_generated/logs/transcript.jsonl, or the folder of the
+// chunk series a version that writes no such file leaves instead (Tail).
 func AgyTranscript(id string) string {
 	if id == "" {
 		return ""
 	}
-	return filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs", "transcript.jsonl")
+	logs := filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs")
+	whole := filepath.Join(logs, "transcript.jsonl")
+	if _, err := os.Stat(whole); err != nil {
+		for _, kind := range []string{"transcript_full", "transcript"} {
+			dir := filepath.Join(logs, "chunks", kind)
+			if n, err := TranscriptSize(dir); err == nil && n > 0 {
+				return dir
+			}
+		}
+	}
+	return whole
 }
 
 // FindAgyConversation scans an agy CLI --log-file and returns the latest

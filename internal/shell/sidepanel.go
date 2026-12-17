@@ -331,6 +331,8 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 		return tx("浏览器")
 	case tabEmulator:
 		return tx("模拟器")
+	case tabHistory:
+		return tx("历史")
 	case tabBackground:
 		return tx("后台任务")
 	}
@@ -354,6 +356,8 @@ func tabIcon(k tabKind) *ui.SVG {
 		return icGlobe
 	case tabEmulator:
 		return icDevice
+	case tabHistory:
+		return icClock
 	case tabBackground:
 		return icReload
 	}
@@ -786,6 +790,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				st.treeOn = false
 				s.sideOpen(v, sideTab{kind: tabEmulator, id: string(tabEmulator)})
 			}
+			if s.historyAllowed(v) && m.Item(tx("历史")).Chosen() {
+				s.openHistory(v)
+			}
 			item := tx("后台任务")
 			if n := s.railRunning(v, tk); n > 0 {
 				item = fmt.Sprintf(tx("后台任务 · %d 个运行中"), n)
@@ -884,6 +891,8 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 		s.sideTerminal(c, pal, v, tab.task)
 	case tabEmulator:
 		s.emulatorPanel(c, pal, v, tk, st)
+	case tabHistory:
+		s.historyPane(c, pal, v)
 	case tabBackground:
 		s.sideBackground(c, pal, v, tk)
 	}

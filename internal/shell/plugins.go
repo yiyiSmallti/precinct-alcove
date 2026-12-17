@@ -549,7 +549,7 @@ func (s *Shell) reloadPlugins() {
 			st[r.Name] = v
 		}
 	}
-	s.post(func() {
+	s.postLocalWindow(func() {
 		if err != nil {
 			s.notice = "无法读取插件列表：" + describe(err)
 			return
