@@ -343,7 +343,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				p.at = time.Time{}
 			}
 			if pr != nil && pr.URL != "" && smallIconButton(c, pal, icOpen, tx("在浏览器打开")).Clicked() {
-				go openURL(pr.URL)
+				s.followLink(nil, pr.URL)
 			}
 		})
 	})
@@ -388,7 +388,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						ui.Text(c, ck.Name).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 					if ck.URL != "" && r.Clicked() {
-						go openURL(ck.URL)
+						s.followLink(nil, ck.URL)
 					}
 				}
 			})

@@ -191,7 +191,7 @@ func (s *Shell) deskWindowView(c *ui.Context, v *wsView, w *deskWindow) {
 	// secondary view as well while its task receives runtime events.
 	c.After(150 * time.Millisecond)
 	pal := s.extensionTheme(c)
-	pal.reply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
+	pal.reply = &markdown.Options{Theme: pal.md.Theme, OnLink: pal.md.OnLink, Code: s.replyBlocks(pal, nil, false)}
 	ui.Column(c).Fill().Background(pal.content).Children(func() {
 		ui.Row(c).Height(paneHeadH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, s.deskTitle(v, w.tab)).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

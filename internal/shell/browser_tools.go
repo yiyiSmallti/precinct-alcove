@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/browser"
 )
 
@@ -19,18 +22,20 @@ import (
 var browserRecords string
 
 type browserTools struct {
-	factory  func(scope string) (*mygo.WebView, error)
+	factory  func(scope string, saved *sleepingPage) (*mygo.WebView, error)
 	profiles map[string]*webProfile
 	temp     browserTempDir
 	// askUser and touched stand in for the dialog and the page in tests.
 	askUser func(mygo.MessageOptions) bool
 	touched func(*browserTab) time.Time
+	browserPrefs
 }
 
 type webProfile struct {
 	*browser.Library
 	store     *browser.Store
 	rev       uint64
+	grantMu   sync.Mutex // Grants: pages ask on the UI thread, which may not wait for s.mu
 	downloads []webDownload
 }
 
@@ -68,21 +73,29 @@ type webTools struct {
 // of file previews, which use Shell.NewWebView directly.
 func (s *Shell) EnableBrowser(win *mygo.Window) {
 	go sweepBrowserTemp(os.TempDir())
-	s.factory = func(scope string) (*mygo.WebView, error) {
-		return win.NewWebView(browserPageOptions(scope))
+	s.factory = func(scope string, saved *sleepingPage) (*mygo.WebView, error) {
+		opts := browserPageOptions(scope, s.browserOpts())
+		if saved != nil {
+			opts.URL, opts.Page.SessionState, opts.Page.ZoomFactor = saved.url, saved.state, float64(saved.zoom)/100
+		}
+		return win.NewWebView(opts)
 	}
+	go s.watchSleep()
 }
 
 // browserPageOptions are a browser page's, in whichever window it stands.
-func browserPageOptions(scope string) mygo.WebViewOptions {
-	return mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
+func browserPageOptions(scope string, o app.BrowserOptions) mygo.WebViewOptions {
+	opts := mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
 		Page: mygo.PageOptions{Session: mygo.NewSession(browser.ProfileID(scope)), SwipeNavigation: true,
-			PinchZoom: true, DevTools: mygo.DevToolsEnabled, PreloadScript: browserRecords, Untrusted: true}}
+			PinchZoom: true, DevTools: mygo.DevToolsEnabled, PreloadScript: browserRecords, Untrusted: true,
+			ZoomFactor: float64(o.PageZoom()) / 100}}
+	opts.Page.UserAgent, opts.Page.UserAgentSuffix = browserIdentity(o, runtime.GOOS)
+	return opts
 }
 
-func (s *Shell) newBrowserPage(scope string) (*mygo.WebView, error) {
+func (s *Shell) newBrowserPage(scope string, saved *sleepingPage) (*mygo.WebView, error) {
 	if s.factory != nil {
-		return s.factory(scope)
+		return s.factory(scope, saved)
 	}
 	if scope == "" && s.NewWebView != nil {
 		return s.NewWebView()
@@ -102,6 +115,9 @@ func (s *Shell) profileFor(scope string) *webProfile {
 	if err != nil {
 		s.notice = "无法加载浏览器数据，已暂停保存：" + describe(err)
 	}
+	if scope != "" && !browser.Saved(root, scope) {
+		l.Engine = s.profileFor("").Engine
+	}
 	p := &webProfile{Library: l, store: store}
 	if s.profiles == nil {
 		s.profiles = map[string]*webProfile{}
@@ -112,7 +128,9 @@ func (s *Shell) profileFor(scope string) *webProfile {
 
 func (s *Shell) saveBrowser(p *webProfile) {
 	p.rev++
+	p.grantMu.Lock()
 	rev, data := p.rev, p.Snapshot()
+	p.grantMu.Unlock()
 	s.saves.pending.Add(1)
 	go func() {
 		defer s.saves.pending.Done()
@@ -176,6 +194,7 @@ func (s *Shell) wireBrowserTools(tab *browserTab) {
 	page := tab.view.Page()
 	page.OnWillDownload(func(e *mygo.DownloadEvent) { s.startDownload(tab, e) })
 	page.OnDownloadDone(func(d *mygo.Download) {
+		s.saving.Delete(d.Path)
 		if tab.downloads.finish(d.Path, d.Err) {
 			return
 		}
@@ -197,13 +216,7 @@ func (s *Shell) wireBrowserTools(tab *browserTab) {
 		})
 	})
 	page.SetPermissionHandler(func(req mygo.PermissionRequest) bool {
-		message := browserPermission(req)
-		if message == "" {
-			return false
-		}
-		result, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: tab.view.Window(), Title: "站点权限", Message: message,
-			Detail: "仅在信任该站点时允许。网页和操作此页的 Agent 都可能使用此权限。", Buttons: []string{"拒绝", "允许"}, DefaultButton: 0, CancelButton: 0})
-		return err == nil && result.Button == 1
+		return s.permitSite(tab, req)
 	})
 }
 
@@ -220,6 +233,8 @@ func (t *browserTab) settleDownload(part, path string, err error) {
 	}
 }
 
+var permissionNames = map[mygo.Permission]string{mygo.PermissionCamera: "相机", mygo.PermissionMicrophone: "麦克风", mygo.PermissionGeolocation: "位置", mygo.PermissionNotifications: "通知"}
+
 func browserPermission(req mygo.PermissionRequest) string {
 	u, err := url.Parse(req.Origin)
 	if err != nil || !web(req.Origin) || u.Hostname() == "" || u.User != nil || len(req.Permissions) == 0 {
@@ -227,7 +242,7 @@ func browserPermission(req mygo.PermissionRequest) string {
 	}
 	var labels []string
 	for _, k := range req.Permissions {
-		label := map[mygo.Permission]string{mygo.PermissionCamera: "相机", mygo.PermissionMicrophone: "麦克风", mygo.PermissionGeolocation: "位置", mygo.PermissionNotifications: "通知"}[k]
+		label := permissionNames[k]
 		if label == "" {
 			return ""
 		}
@@ -307,7 +322,10 @@ func (s *Shell) readRecords(t *browserTab, clear bool) {
 	}()
 }
 
+// browserScope is the profile a tab belongs to, which its id says: one that
+// is not the profile's first ends in "|" and a number.
 func browserScope(ws, id string) string {
+	id, _, _ = strings.Cut(id, "|")
 	if id == tabIDBrowser("workspace") {
 		return "workspace:" + ws
 	}

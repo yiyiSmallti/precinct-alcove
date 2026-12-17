@@ -21,7 +21,31 @@ import (
 
 var Engines = []string{"Google", "DuckDuckGo", "Bing", "Kagi"}
 
+// Address is the address text stands for, a search of engine's when it is
+// not one itself.
 func Address(text, engine string) string {
+	text = strings.TrimSpace(text)
+	if addr := Site(text); addr != "" {
+		return addr
+	}
+	// What is left goes to a search provider, unless it may hold a password.
+	if mayHoldLogin(text) {
+		return ""
+	}
+	base := "https://www.google.com/search?q="
+	switch engine {
+	case "DuckDuckGo":
+		base = "https://duckduckgo.com/?q="
+	case "Bing":
+		base = "https://www.bing.com/search?q="
+	case "Kagi":
+		base = "https://kagi.com/search?q="
+	}
+	return base + url.QueryEscape(text)
+}
+
+// Site is the page text names, "" when it names none.
+func Site(text string) string {
 	text = strings.TrimSpace(text)
 	if text == "about:blank" {
 		return text
@@ -46,20 +70,7 @@ func Address(text, engine string) string {
 			}
 		}
 	}
-	// What is left goes to a search provider, unless it may hold a password.
-	if mayHoldLogin(text) {
-		return ""
-	}
-	base := "https://www.google.com/search?q="
-	switch engine {
-	case "DuckDuckGo":
-		base = "https://duckduckgo.com/?q="
-	case "Bing":
-		base = "https://www.bing.com/search?q="
-	case "Kagi":
-		base = "https://kagi.com/search?q="
-	}
-	return base + url.QueryEscape(text)
+	return ""
 }
 
 var sensitive = regexp.MustCompile("(?i)(token|session[_-]?id|password|passwd|authorization|bearer |api[_-]?key|secret|private[_-]?key|sk-[a-z0-9_-]{12,})")
@@ -83,6 +94,8 @@ type Library struct {
 	Profiles  []string
 	Favorites []Entry
 	History   []Entry
+	// Grants are what sites may use without asking again.
+	Grants []Grant
 	// Keep future settings when this client saves.
 	extra map[string]json.RawMessage
 }
@@ -122,6 +135,7 @@ type Store struct {
 	path     string
 	mu       sync.Mutex
 	revision uint64
+	removed  bool
 }
 
 func Open(root, scope string) (*Store, *Library, error) {
@@ -150,7 +164,7 @@ func Open(root, scope string) (*Store, *Library, error) {
 	l.History, l.Favorites = cleanEntries(l.History), cleanEntries(l.Favorites)
 	for key := range l.extra {
 		switch strings.ToLower(key) {
-		case "engine", "profiles", "favorites", "history":
+		case "engine", "profiles", "favorites", "history", "grants":
 			delete(l.extra, key)
 		}
 	}
@@ -163,7 +177,7 @@ func Open(root, scope string) (*Store, *Library, error) {
 // Snapshot before leaving the UI thread. A delayed older write cannot
 // overwrite a newer state. A malformed existing file is never replaced.
 func (l *Library) Snapshot() Library {
-	return Library{Engine: l.Engine, Profiles: slices.Clone(l.Profiles), Favorites: slices.Clone(l.Favorites), History: slices.Clone(l.History), extra: l.extra}
+	return Library{Engine: l.Engine, Profiles: slices.Clone(l.Profiles), Favorites: slices.Clone(l.Favorites), History: slices.Clone(l.History), Grants: slices.Clone(l.Grants), extra: l.extra}
 }
 func (s *Store) Save(l Library, revision uint64) error {
 	if s == nil || s.path == "" {
@@ -171,10 +185,13 @@ func (s *Store) Save(l Library, revision uint64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if revision <= s.revision {
+	if s.removed || revision <= s.revision {
 		return nil
 	}
 	fields := map[string]any{"Engine": l.Engine, "Profiles": l.Profiles, "Favorites": cleanEntries(l.Favorites), "History": cleanEntries(l.History)}
+	if len(l.Grants) > 0 {
+		fields["Grants"] = l.Grants
+	}
 	for k, v := range l.extra {
 		fields[k] = v
 	}
@@ -206,4 +223,9 @@ func (l *Library) AddProfile(label string) error {
 	}
 	l.Profiles = append(l.Profiles, label)
 	return nil
+}
+
+// RemoveProfile takes label off the shared profile's list.
+func (l *Library) RemoveProfile(label string) {
+	l.Profiles = slices.DeleteFunc(slices.Clone(l.Profiles), func(p string) bool { return p == label })
 }

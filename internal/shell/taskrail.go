@@ -146,7 +146,7 @@ func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
 					ui.Text(c, ck.Name).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 				if ck.URL != "" && r.Clicked() {
-					go openURL(ck.URL)
+					s.followLink(nil, ck.URL)
 				}
 			}
 		})
@@ -154,7 +154,7 @@ func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
 	if pr.URL != "" {
 		// The forge is the user's business, not the window's: a link reads
 		// the same whichever service holds the request.
-		railLink(c, pal, tx("在浏览器里打开"), true, func() { go openURL(pr.URL) })
+		railLink(c, pal, tx("在浏览器里打开"), true, func() { s.followLink(nil, pr.URL) })
 	}
 	prComments(c, pal, pr)
 }
@@ -278,7 +278,7 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		more := iconButton(c, pal, icMore, tx("拉取请求的更多操作"), false).Size(22, 22)
 		more.PopoverMenuButton(func(mu *ui.Menu) {
 			if mu.Item(tx("在浏览器打开")).Chosen() && pr.URL != "" {
-				go openURL(pr.URL)
+				s.followLink(nil, pr.URL)
 			}
 			if mu.Item(tx("复制链接")).Chosen() && s.CopyText != nil && pr.URL != "" {
 				s.CopyText(pr.URL)

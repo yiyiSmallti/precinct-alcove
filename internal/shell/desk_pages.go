@@ -102,6 +102,7 @@ func (s *Shell) deskPageBody(c *ui.Context, pal *palette, v *wsView, t tabs.Tab)
 		delete(d.returnURLs, key)
 		line := d.lines[key]
 		delete(d.lines, key)
+		fresh := t.Kind == tabs.Browser && s.webUnmade(v.ws.ID, t.Resource)
 		dir, ws, dark := deskDir(v, t.TaskID), v.ws.ID, c.Theme().Dark
 		var win *mygo.Window
 		if w := d.windows[key]; w != nil {
@@ -118,6 +119,8 @@ func (s *Shell) deskPageBody(c *ui.Context, pal *palette, v *wsView, t tabs.Tab)
 					b, err = s.webTab(ws, t.Resource, true)
 					if b != nil && back != "" {
 						err = b.view.Page().LoadURL(back)
+					} else if b != nil && fresh {
+						s.firstPage(b, "")
 					}
 				} else {
 					view, err = s.deskPreview(dir, t.Resource, dark, line, win)
@@ -174,19 +177,26 @@ func (s *Shell) retireDeskBrowser(v *wsView, t tabs.Tab, remember bool) {
 		return
 	}
 	id := v.ws.ID + "|" + t.Resource
+	keep := func(url string) {
+		if remember && web(url) && url != "about:blank" {
+			d := &v.desk
+			if d.returnURLs == nil {
+				d.returnURLs = map[string]string{}
+			}
+			d.returnURLs[t.Key()] = url
+		}
+	}
+	if p := s.asleep[id]; p != nil {
+		delete(s.asleep, id)
+		keep(p.url)
+	}
 	b := s.extraWeb[id]
 	if b == nil {
 		return
 	}
 	delete(s.extraWeb, id)
 	b.resetTools()
-	if remember && web(b.url) && b.url != "about:blank" {
-		d := &v.desk
-		if d.returnURLs == nil {
-			d.returnURLs = map[string]string{}
-		}
-		d.returnURLs[t.Key()] = b.url
-	}
+	keep(b.url)
 	go b.destroy()
 }
 
@@ -212,4 +222,9 @@ func (s *Shell) disposeDesk(ws string) {
 	for _, b := range s.detachExtraWeb(ws, nil) {
 		go b.destroy()
 	}
+}
+
+// forgetWeb has a browser's main tab make its page again when it next shows.
+func (d *workspaceDesk) forgetWeb(id string) {
+	delete(d.pages, tabs.Tab{Kind: tabs.Browser, Resource: id}.Key())
 }

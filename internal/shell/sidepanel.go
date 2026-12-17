@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -270,8 +271,7 @@ func (s *Shell) sideOpen(v *wsView, t sideTab) {
 	was := s.browsing(v)
 	st.tab(t)
 	if t.kind == tabBrowser {
-		ws, id := v.ws.ID, t.id
-		go func() { _, _ = s.webTab(ws, id, true) }()
+		s.startWeb(v.ws.ID, t)
 	}
 	s.sideChanged(v, was)
 }
@@ -332,6 +332,9 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 	case tabBrowser:
 		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.title != "" {
 			return bt.title
+		}
+		if p := s.asleep[webKey(v.ws.ID, t.id)]; p != nil && p.title != "" {
+			return p.title
 		}
 		return tx("浏览器")
 	case tabEmulator:
@@ -471,8 +474,7 @@ func (s *Shell) openKind(v *wsView, tk *taskView, k tabKind) {
 	} else {
 		st.tab(t)
 		if t.kind == tabBrowser {
-			ws, id := v.ws.ID, t.id
-			go func() { _, _ = s.webTab(ws, id, true) }()
+			s.startWeb(v.ws.ID, t)
 		}
 	}
 	s.sideChanged(v, was)
@@ -495,7 +497,7 @@ func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 				return *t, true
 			}
 		}
-		return sideTab{kind: tabBrowser, id: "web"}, true
+		return sideTab{kind: tabBrowser, id: s.firstWebID(v)}, true
 	case tabTerminal:
 		sessions := s.terminalSessions(v, tk)
 		if len(sessions) == 0 {
@@ -815,17 +817,11 @@ func (s *Shell) newBrowserTab(v *wsView) {
 	if st == nil {
 		return
 	}
-	n := 1
-	for _, t := range st.tabs {
-		if t.kind == tabBrowser {
-			n++
-		}
+	id := s.firstWebID(v)
+	if slices.ContainsFunc(st.tabs, func(t sideTab) bool { return t.kind == tabBrowser }) {
+		id = s.freeWebID(v)
 	}
-	page := ""
-	if n > 1 {
-		page = fmt.Sprintf("%d", n)
-	}
-	s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser(page)})
+	s.sideOpen(v, sideTab{kind: tabBrowser, id: id})
 }
 
 // sideBody is the tab in front, with the tree beside it while it is on; with

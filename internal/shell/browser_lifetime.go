@@ -60,6 +60,11 @@ func (s *Shell) detachExtraWeb(ws string, owner *wsView) []*browserTab {
 			retired = append(retired, tab)
 		}
 	}
+	for key := range s.asleep {
+		if id, ok := strings.CutPrefix(key, ws+"|"); ok && id != "web" && !owner.usesWebTab(id) && !(owner != nil && s.holdsWebTab(ws, id)) {
+			delete(s.asleep, key)
+		}
+	}
 	return retired
 }
 
@@ -101,6 +106,7 @@ func (s *Shell) detachBrowser(ws string) []*browserTab {
 }
 
 func (s *Shell) detachMainWeb(ws string) *browserTab {
+	delete(s.asleep, webKey(ws, "web"))
 	tab := s.browsers[ws]
 	if tab != nil {
 		delete(s.browsers, ws)
@@ -143,6 +149,15 @@ func (s *Shell) detachStrayWeb() []*browserTab {
 		ws, _, _ := strings.Cut(key, "|")
 		v, _ := s.webOwner(ws)
 		retired = append(retired, s.detachExtraWeb(ws, v)...)
+	}
+	for key := range s.asleep {
+		ws, id, _ := strings.Cut(key, "|")
+		v, known := s.webOwner(ws)
+		if !known {
+			retired = append(retired, s.detachBrowser(ws)...)
+		} else if id != "web" {
+			retired = append(retired, s.detachExtraWeb(ws, v)...)
+		}
 	}
 	for ws := range s.browsers {
 		if _, known := s.webOwner(ws); !known {

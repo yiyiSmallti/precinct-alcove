@@ -128,7 +128,9 @@ func (s *Shell) previewWebView(ws string, create bool) (*mygo.WebView, error) {
 	editing := s.confineWebEdits(page)
 	// External links clicked inside Markdown/HTML previews open externally.
 	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if !editing() && web(req.URL) && s.OpenPath != nil {
+		if !editing() && isWebPage(req.URL) && s.linkRoutes() {
+			s.post(func() { s.followLink(nil, req.URL) })
+		} else if !editing() && web(req.URL) && s.OpenPath != nil {
 			go func() { _ = s.OpenPath(req.URL) }()
 		}
 		return nil

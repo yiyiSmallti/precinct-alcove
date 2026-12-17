@@ -47,6 +47,7 @@ type browserTab struct {
 	recording   bool     // the Agent records the page's console and network
 	lastCapture [32]byte // the Agent's last screenshot, to say it is unchanged
 	downloads   downloadGuard
+	seenAt      time.Time // when it was last on screen (browser_sleep.go)
 }
 
 // errHeld is what a plugin hears while the user holds the page. It goes
@@ -93,7 +94,9 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 	if tab != nil || !create {
 		return tab, nil
 	}
-	view, err := s.newBrowserPage("")
+	key := webKey(ws, "web")
+	saved := s.sleeping(key)
+	view, err := s.newBrowserPage("", saved)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
 	}
@@ -108,7 +111,8 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 		view.Destroy()
 		return prev, nil
 	}
-	tab = &browserTab{view: view, held: s.browserHeld(ws), webTools: webTools{profile: s.profileFor(""), zoom: 100}}
+	tab = &browserTab{view: view, held: s.browserHeld(ws), webTools: webTools{profile: s.profileFor("")}}
+	s.wakeWeb(key, tab, saved)
 	s.browsers[ws] = tab
 	s.mu.Unlock()
 	s.wireBrowser(ws, tab)
@@ -161,7 +165,8 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 		return tab, nil
 	}
 	scope := browserScope(ws, id)
-	view, err := s.newBrowserPage(scope)
+	saved := s.sleeping(key)
+	view, err := s.newBrowserPage(scope, saved)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
 	}
@@ -186,7 +191,8 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 	if s.extraWeb == nil {
 		s.extraWeb = map[string]*browserTab{}
 	}
-	tab = &browserTab{view: view, held: s.browserHeld(ws), webTools: webTools{profile: s.profileFor(scope), scope: scope, zoom: 100}}
+	tab = &browserTab{view: view, held: s.browserHeld(ws), webTools: webTools{profile: s.profileFor(scope), scope: scope}}
+	s.wakeWeb(key, tab, saved)
 	s.extraWeb[key] = tab
 	s.mu.Unlock()
 	s.wireBrowser(ws, tab)
@@ -219,6 +225,9 @@ func shownURL(u string) string {
 // Browse is the sidecars' browser (sidecar.Browser).
 func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.BrowserOp) (any, error) {
 	if op.Op != "state" {
+		if s.browserOpts().AgentOff {
+			return nil, errAgentOff
+		}
 		s.mu.Lock()
 		held := s.browserHeld(ws)
 		s.mu.Unlock()
@@ -502,6 +511,10 @@ func describePreview(err error) string {
 func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, wanted string) {
 	t := c.Theme()
 	tab := s.webTabOf(v.ws.ID, id)
+	if p := s.asleep[webKey(v.ws.ID, id)]; tab == nil && p != nil && !p.waking {
+		p.waking = true
+		s.startWeb(v.ws.ID, sideTab{kind: tabBrowser, id: id})
+	}
 	held := s.browserHeld(v.ws.ID)
 	agent := !held && tab != nil && time.Since(tab.agentAt) < agentShown
 	lately := tab != nil && s.browserActiveRecently(v.ws.ID)

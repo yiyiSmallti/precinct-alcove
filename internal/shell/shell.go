@@ -1498,6 +1498,7 @@ func (s *Shell) saveSettings(st app.Settings) {
 		// they hold on disk now so this snapshot cannot write an older one.
 		if cur, err := s.App.Settings(); err == nil {
 			st.Notifications = cur.Notifications
+			st.Browser = cur.Browser
 		}
 		err := s.App.SaveSettings(st)
 		if n == s.settingsSaved.Load() {

@@ -26,6 +26,9 @@ func (a *App) browserServer(ws, dir, task string) (mcpConfigServer, bool) {
 	if _, ok := a.cfg.Browser.(browserctl.Controller); !ok || ws == "" || a.cfg.Node == "" || !a.pluginChan.started {
 		return mcpConfigServer{}, false
 	}
+	if st, err := a.Settings(); err == nil && st.Browser.AgentOff {
+		return mcpConfigServer{}, false
+	}
 	owner := browserOwner + ws + "\x00" + dir + "\x00" + task
 	env := map[string]string{}
 	for _, kv := range a.pluginChan.ownerEnv(owner) {
