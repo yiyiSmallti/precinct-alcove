@@ -58,6 +58,7 @@ type Shell struct {
 	deskFrame *deskWindow // nil in the main window, scoped to a locked frame
 	deskSaves map[string]*deskSave
 	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
+	chatTools chatTools
 
 	App *app.App
 	windowHooks
@@ -113,6 +114,7 @@ type Shell struct {
 	taskPanelUI
 	usage usageState
 	waitingState
+	notifications notificationsUI
 	browserTabsState
 	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)
 	cloisterMember cloisterMembership
@@ -140,6 +142,7 @@ type Shell struct {
 	runtimes runtimesState
 	danger   dangerConfirm // the dangerous button that asked once and waits
 	agents   agentsState
+	history  aiHistory
 	saves    transcriptSaves
 	// settingsSave keeps a settings write and the reload after it in order:
 	// two saves in a row (drag the effort, then another setting) would
@@ -166,11 +169,13 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
-	desk      workspaceDesk
-	ws        workspace.Workspace
-	runtimeID string
-	tasks     map[string]*taskView // by session id
-	current   string               // the task shown; "" is a new task
+	savedDraft draftSnapshot
+	editor     chatEditor
+	desk       workspaceDesk
+	ws         workspace.Workspace
+	runtimeID  string
+	tasks      map[string]*taskView // by session id
+	current    string               // the task shown; "" is a new task
 	// pendingCurrent is a session opened on the shown device (the resident
 	// host), current once its state lists it.
 	pendingCurrent string
@@ -216,6 +221,8 @@ type queuedMsg struct {
 // taskView is one task: a session of the workspace.
 type taskView struct {
 	mirror remoteMirror // a task of the shown device (remote_transcript.go)
+	branch *chatAction  // a rewind or fork under way (chat_branch.go)
+	chat   chatState
 	// Cache the ticket for the exact first message, not the current title.
 	ticketPrompt, ticketID string
 	vaultAsk               *vaultAsk
@@ -331,6 +338,9 @@ type taskView struct {
 	sentUsers int
 	// term is a terminal session's live state; nil for a task.
 	term *termState
+	// remoteWait is why a terminal session on the shown remote device waits
+	// for the user in its own terminal (terminal updates and snapshots).
+	remoteWait string
 	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).
 	pr prState
 	// confirmFull is set while raising the task to 完全放行 waits for the
@@ -430,6 +440,7 @@ func (s *Shell) now(fn func()) {
 func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
+		s.loadIdlePreference()
 		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
 			// Terminal prompts can originate inside View with s.mu already held.
 			// Without a window queue, post would try to take the same lock inline.
@@ -529,6 +540,8 @@ func (s *Shell) reload() {
 }
 
 func (s *Shell) reloadAt(generation uint64) {
+	notifVer := s.notifications.saveVersion.Load()
+	notifSaved := s.notifications.savedVersion.Load()
 	s.reloadPlugins()
 	wss, err1 := s.App.Workspaces.All()
 	creds, err2 := s.App.Creds.List()
@@ -544,13 +557,19 @@ func (s *Shell) reloadAt(generation uint64) {
 			idx[w.ID], _ = s.App.Tasks.List(w.ID)
 		}
 	}
-	s.post(func() {
+	s.postLocalWindow(func() {
 		// Voice input is this computer's, whichever device the window shows.
 		if generation == s.settingsSaved.Load() {
 			s.voiceLoaded(st.Voice)
 		}
 		if s.isRemote() {
-			return
+			return // nothing was put aside for this device to update
+		}
+		ver, saved := s.notifications.saveVersion.Load(), s.notifications.savedVersion.Load()
+		if ver != notifVer || saved != notifSaved || ver != saved {
+			// A notification change landed (or is still being written) while
+			// the settings file was read: keep the newer in-memory prefs.
+			st.Notifications = *s.localNotifications()
 		}
 		s.workspaces, s.creds = s.shownWorkspaces(wss), creds
 		if generation == s.settingsSaved.Load() {
@@ -793,6 +812,7 @@ func (s *Shell) view(id string) *wsView {
 		}
 		v = &wsView{ws: *w, tasks: map[string]*taskView{}}
 		s.views[id] = v
+		s.restoreComposer(id, "", &v.draft, nil, &v.savedDraft)
 		s.addIndexed(v)
 	}
 	return v
@@ -1076,6 +1096,9 @@ func (s *Shell) setScratchDir(dir string) {
 // task records go, its folder stays): the design system's undo in place
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	if s.unsavedHoldWorkspace(v) {
+		return
+	}
 	if !s.isRemote() {
 		for _, t := range v.tasks {
 			if t.copyCancel != nil {
@@ -1090,6 +1113,9 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 }
 
 func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
+	if s.unsavedHoldWorkspace(v) {
+		return // a cell's output came in during the review
+	}
 	id, name := v.ws.ID, v.ws.Name
 	remote, rc := s.isRemote(), s.remote.activeClient
 	at := -1
@@ -1104,6 +1130,7 @@ func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
 	for _, tk := range v.tasks {
 		tk.endWork("")
 	}
+	v.cancelIdleCompacts()
 	s.hiddenWS[id] = true
 	s.workspaces = s.shownWorkspaces(s.workspaces)
 	if s.curWS == id {
@@ -1294,11 +1321,15 @@ func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 			c, err = s.App.Creds.Add(f.label, p.ID, f.baseURL, f.key, f.model)
 		}
 		if err == nil {
-			st, _ := s.App.Settings()
-			if st.DefaultCredential == "" {
+			// Read and write under the settings save lock; only set a
+			// default when none was configured yet.
+			s.settingsSave.Lock()
+			st, e := s.App.Settings()
+			if e == nil && st.DefaultCredential == "" {
 				st.DefaultCredential = c.ID
 				err = s.App.SaveSettings(st)
 			}
+			s.settingsSave.Unlock()
 		}
 		s.reload()
 		s.post(func() {
@@ -1374,17 +1405,17 @@ func (s *Shell) removeCredential(id string) {
 	}
 	go func() {
 		err := s.App.Creds.Remove(id)
-		st, _ := s.App.Settings()
-		if err == nil && (st.DefaultCredential == id || st.WebSearch.Credential == id) {
-			if st.DefaultCredential == id {
-				st.DefaultCredential = ""
-			}
-			if st.WebSearch.Credential == id {
-				// Its searching model goes with it, back to dsh's own.
-				delete(st.WebSearchEarlier, st.WebSearch.Key())
-				st.WebSearch = app.WebSearch{}
-			}
-			err = s.App.SaveSettings(st)
+		if err == nil {
+			err = s.editLocalSettings(func(st *app.Settings) {
+				if st.DefaultCredential == id {
+					st.DefaultCredential = ""
+				}
+				if st.WebSearch.Credential == id {
+					// Its searching model goes with it, back to dsh's own.
+					delete(st.WebSearchEarlier, st.WebSearch.Key())
+					st.WebSearch = app.WebSearch{}
+				}
+			})
 		}
 		s.reload()
 		if err != nil {
@@ -1425,6 +1456,11 @@ func (s *Shell) saveSettings(st app.Settings) {
 		defer s.settingsSave.Unlock()
 		if n != s.settingsSaved.Load() {
 			return
+		}
+		// Notification preferences have their own save path; keep whatever
+		// they hold on disk now so this snapshot cannot write an older one.
+		if cur, err := s.App.Settings(); err == nil {
+			st.Notifications = cur.Notifications
 		}
 		err := s.App.SaveSettings(st)
 		if n == s.settingsSaved.Load() {
@@ -1602,11 +1638,11 @@ func (s *Shell) switchModel(id, model string) {
 		return
 	}
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil && st.DefaultCredential != id {
-			st.DefaultCredential = id
-			err = s.App.SaveSettings(st)
-		}
+		err := s.editLocalSettings(func(st *app.Settings) {
+			if st.DefaultCredential != id {
+				st.DefaultCredential = id
+			}
+		})
 		if err == nil {
 			err = s.App.Creds.SetModel(id, model)
 		}

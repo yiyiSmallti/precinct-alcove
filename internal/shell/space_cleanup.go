@@ -55,7 +55,12 @@ func (s *Shell) spaceBlock(row app.SpaceRow) string {
 			return "当前打开的任务"
 		}
 		if t := v.tasks[ref.ID]; t != nil {
-			if spaceLaunching(t) || t.stopping || t.merging || t.run != nil || len(t.queued) > 0 || t.session.Running() || v.waiting(t) || t.term != nil && t.term.term != nil {
+			for _, fp := range t.side.previews {
+				if taskEditLost(v, t, fp) {
+					return "有未保存的文件"
+				}
+			}
+			if spaceLaunching(t) || t.branch != nil || t.stopping || t.merging || t.run != nil || len(t.queued) > 0 || t.session.Running() || v.waiting(t) || t.term != nil && t.term.alive() {
 				return "任务正在使用中"
 			}
 			if t.meta.Pinned || t.meta.UpdatedAt.After(row.Active) || t.meta.Placement.Visited.After(row.Active) {
@@ -318,6 +323,11 @@ func (s *Shell) cleanSpace(d *spaceSheet, rows []app.SpaceRow) {
 				break
 			}
 			ref := row.Ref
+			// A project not opened since the start has its drafts on disk only.
+			if d, err := s.App.Tasks.LoadComposer(ref.Workspace, ref.ID); err != nil || !d.Empty() {
+				notes = append(notes, row.Title+"：有未发送的草稿")
+				continue
+			}
 			key := ref.Workspace + "\x00" + ref.ID
 			var warning string
 			err := s.withCopyTrust(context.Background(), func() (err error) {
@@ -325,7 +335,7 @@ func (s *Shell) cleanSpace(d *spaceSheet, rows []app.SpaceRow) {
 					if s.quitting.Load() {
 						return context.Canceled
 					}
-					return s.saves.remove([]string{key, key + "\x00meta", key + "\x00placement"}, gen, del)
+					return s.saves.remove([]string{draftKey(ref.Workspace, ref.ID), key, key + "\x00meta", key + "\x00placement"}, gen, del)
 				})
 				return err
 			})

@@ -273,12 +273,22 @@ package.json
 ### 3.5 Agent 管理与切换 Agent 继续
 
 - 目录（`internal/agents.Catalog`）：Claude Code、Codex、Gemini CLI、Qwen Code、GitHub Copilot CLI、OpenCode、Crush、Amp、iFlow CLI（npm）；Kimi CLI、Aider（uv tool）；Goose（brew）；Cursor Agent、Droid（官方安装脚本，Windows 上不提供）。`ID` 就是命令名，也是终端会话的 `Program`。
+- 目录现有 48 种（`catalog_extra.go` 补上其余的）。支持 ACP 的（`Agent.ACP`）默认用原生对话（`View == "acp"`，`internal/core/acp`）：低于 `MinVersions` 的新会话改用终端并说明原因；启动时把会话设成会先询问的权限模式（`AskMode`），设不成就不启动；授权请求同时出现在会话页、「待处理」和手机上，先答者胜，手机只有允许一次与拒绝。ACP 会话只在开着的应用里跑，不交给常驻宿主。
+- 状态钩子（`termsess.ChangeStatusHooks`）：用户点两次才写进各工具自己的配置，写前备份、保留别的内容，只报告运行、等待和结束。
 - 检测：先跑一次登录 shell 的 `env` 取 PATH（fish 的 `$PATH` 是列表，`env` 里各 shell 都是冒号串），在其中找每个命令；找到的并行跑 `<命令> --version`（10 秒超时）取版本；同时问 `npm ls -g --depth=0 --json`、`uv tool list`、`brew list --formula -1` 装了哪些包。包管理器列出了它的包才算「可一键管理」，才给「更新」「卸载」；别处装的（官方脚本、手工）只显示路径和提示，Alcove 不删。子进程的环境同终端会话：去掉 `ALCOVE_*` 与 `*_API_KEY`。
 - 安装、更新、卸载：在登录 shell 里跑包管理器命令（`npm install -g <包>@latest`、`npm uninstall -g <包>` 等），加 `CI=1`、`npm_config_yes=true`、`HOMEBREW_NO_AUTO_UPDATE=1`、`NONINTERACTIVE=1` 不让它停下来问；同一时刻只跑一个；页面显示最后 12 行输出与失败原因，结束后重新检测。卸载要点两次。
 - 调度：新建任务的运行时菜单与工作区的「新会话」列出检测到的 Agent（检测没完成前先列 Claude Code 与 Codex）。Claude Code、Codex 照旧有对话视图（转录与 hooks）；其余 Agent（`termsess.Rich` 为假）只有终端视图，不读转录、不挂 hooks，组织工作区只读期间不拉起。首条消息：目录给了 `Prompt` 的放上命令行（如 `gemini -i <消息>`、`opencode --prompt <消息>`），没给的等屏幕画出来且 1.5 秒不变后粘贴。
 - 切换 Agent 继续：个人与组织工作区里用户自己的任务都可以（插件发起的任务、正在终端里人工接手的、旧会话、远程设备上不行）。入口是任务输入框下方的运行时标签，终端会话在「更多」里。目标是就绪的运行时或已装的 Agent。正在启动或停止的任务不能切换。宿主先停掉原来的：终端挂断，等它的进程真的退出（忽略 SIGHUP 的程序约 2 秒后连同进程组被强制结束，`progstatus.Conn.Close`；10 秒内没退出就不交接）；转成任务的终端在那个任务执行时不能切换；正在跑的回合先取消，等会话确认这一轮结束（最多 30 秒）才继续，取消失败或超时就不交接、原任务复原。同时把 `tasks.Task.HandedTo` 记为 `-`，后台生成交接说明，再在原任务的 worktree（没有就是工作区目录）里起新任务，`HandedFrom` 指回原任务，`HandedTo` 改成新任务 id。用了会话层（ADR 0015）的任务交给运行时时，新任务的会话层接着原任务的会话层（`Layers.Carry`）；交给终端里的 Agent 时，原任务还有没合回文件夹的改动（有一轮没结束或没合回）就不让切；正在跑的先取消，等这一轮结束并合回文件夹再起终端 Agent，等不到就不交接。从任务「在终端里打开」的终端被切换时，那个任务一起记为已交接（挂断终端会还回它的接手，不能让它重新收消息）。原任务从此拒收输入，宿主对手机发来的消息也拒收（`app.ErrHanded`），手机快照里的 `handedTo` 让输入框停用；界面提示「已经切换给 X 接着做」；重启时还是 `-` 的复原为空。两个任务共用 worktree，删除时按已有规则保留到最后一个引用它的任务被删。
 - 交接说明（`agents.Handoff.Brief`，不超过 24 KiB）：任务标题、原 Agent 与新 Agent、工作目录、要求先看目录现状（以目录为准、不重做不回退）、`git status --short`／`git diff --stat HEAD`／最近 5 条提交，以及之前的对话（用户原话保留、助手回复与工具调用截短；放不下时保留第一条用户消息和最近的部分）。原来是只有终端视图的 Agent 时，用它终端屏幕上的文字代替对话。
 - e2e：`internal/shell/agents_e2e_test.go`（假登录 shell、假 npm、假 qwen 与 faketerm 的 claude；报告 `e2e/report/agents.md`）。
+
+### 3.6 对话回退与分叉
+
+- 范围：本机个人工作区里用户自己的 Index 任务。dsh、Pi、Codex 等插件运行时的协议没有截断或复制会话的方法，终端会话的记录归那边的程序管；这些任务和组织工作区、插件发起的、交接过的、远程设备上的任务都不显示入口，`/side`、`/btw` 原样交给运行时。
+- 截取：`App.PlanChat` 把界面上的用户消息逐条与 Index 的 `events.jsonl` 对上，在某条用户消息之前切开，前半段原样作为新会话的日志（工具结果、压缩检查点都在）。对不上就拒绝。会话总是换新 id，因为运行中的 Index 进程记得旧会话。回退用新任务顶替原任务（保留 worktree、置顶与状态），分叉新增任务并以 `forkedFrom` 指回原任务，两者共用目录或 worktree。
+- `/side`、`/btw`：从最近一条已完成的回复分叉，把后面的文字作为第一条消息发给新任务。原任务正在回答时也能用。
+- 文件快照（`internal/core/chatcheckpoint`）：每条 Index 消息发送前保存一次，最多等 5 秒，失败不影响发送。Git 工作区用自己的索引把原始字节写成 `refs/alcove/checkpoints/*` 下的提交，不经过滤器，不动 HEAD 和用户的暂存区；被忽略的文件不保存也不还原。其它文件夹按内容哈希存在数据目录 `chat-checkpoints/` 下，跳过 `node_modules`、`.venv` 和内嵌仓库。大小和时间没变的文件不重读。上限 5 万个文件，Git 工作区 1 GiB，其它文件夹 256 MiB。单个超过 50 MB 的文件不进快照（Git 工作区只跳过未跟踪或已改的大文件），还原时不会删除或覆盖它们；确认还原的界面会提示超过 50 MB 的文件不会还原。其它文件夹的快照总占用上限 2 GiB，超过时从最旧的删起，最新一份保留。每个目录留最近 50 到 60 份，删除 worktree 或移除工作区时清掉。
+- 还原：先列出改动供确认，写每个文件前再核对它没有变；原文件先备份到 `chat-checkpoints/<目录>/recovery/`（留最近 10 份），更新任务失败时放回。同一目录或互为上下级的目录（跨所有工作区，解析链接后判断）有别的任务在跑、Git 索引被锁、路径被链接或目录占用时不还原。还原期间手机发来的同目录任务消息返回「正在还原文件，请稍后再发」。同目录或互为上下级的目录有别的任务在跑时发出的消息和运行中插入的消息没有快照。
 
 ## 4. 里程碑与任务
 

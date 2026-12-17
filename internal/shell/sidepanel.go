@@ -139,6 +139,7 @@ func (st *sideState) closeTab(id string) {
 	if st.tabs[i].kind == tabEmulator {
 		st.emulator = nil
 	}
+	st.previews[id].end()
 	delete(st.previews, id)
 	st.tabs = append(st.tabs[:i], st.tabs[i+1:]...)
 	if st.cur != id {
@@ -330,6 +331,8 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 		return tx("浏览器")
 	case tabEmulator:
 		return tx("模拟器")
+	case tabHistory:
+		return tx("历史")
 	case tabBackground:
 		return tx("后台任务")
 	}
@@ -353,6 +356,8 @@ func tabIcon(k tabKind) *ui.SVG {
 		return icGlobe
 	case tabEmulator:
 		return icDevice
+	case tabHistory:
+		return icClock
 	case tabBackground:
 		return icReload
 	}
@@ -697,7 +702,11 @@ func (s *Shell) sideOwn(c *ui.Context, v *wsView, st *sideState) float32 {
 		if tree == 0 {
 			tree = sideTreeW
 		}
-		col = max(col, tree+260)
+		room := float32(260)
+		if fp := st.preview(st.front().id); fp != nil && fp.edit != nil {
+			room = tightEditW + 20
+		}
+		col = max(col, tree+room)
 	}
 	return max(sidePanelW, min(col, sideColMax))
 }
@@ -735,18 +744,11 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					s.sideChanged(v, was)
 				}
 			},
-			close: func() {
-				was := s.browsing(v)
-				st.closeTab(tab.id)
-				if tab.kind == tabBrowser {
-					s.releaseUnusedWeb(v)
-				}
-				s.sideChanged(v, was)
-			},
+			close:      func() { s.closeFileTab(v, st, tab.id) },
 			closeLabel: tx("关闭「") + title + "」",
 			after: func() {
 				s.tabBadge(c, pal, v, tk, tab)
-				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.buf.Modified() {
+				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.dirty() {
 					// design-value: 圆点: 半径是边长的一半
 					ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip(tx("未保存"))
 				}
@@ -787,6 +789,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if s.emulatorHere() && m.Item(tx("模拟器")).Chosen() {
 				st.treeOn = false
 				s.sideOpen(v, sideTab{kind: tabEmulator, id: string(tabEmulator)})
+			}
+			if s.historyAllowed(v) && m.Item(tx("历史")).Chosen() {
+				s.openHistory(v)
 			}
 			item := tx("后台任务")
 			if n := s.railRunning(v, tk); n > 0 {
@@ -886,6 +891,8 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 		s.sideTerminal(c, pal, v, tab.task)
 	case tabEmulator:
 		s.emulatorPanel(c, pal, v, tk, st)
+	case tabHistory:
+		s.historyPane(c, pal, v)
 	case tabBackground:
 		s.sideBackground(c, pal, v, tk)
 	}

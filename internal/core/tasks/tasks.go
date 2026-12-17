@@ -39,6 +39,9 @@ type Task struct {
 	// A pending checkout must never fall back to the workspace.
 	PendingWorktree *worktree.Draft `json:"pendingWorktree,omitempty"`
 	Worktree        *worktree.Info  `json:"worktree,omitempty"`
+	// Checkout is the id of the task Worktree was made for, when this one
+	// took it over with the conversation (PublishChat); "" is ID.
+	Checkout string `json:"checkout,omitempty"`
 	// Terminal is set on a terminal session (ADR 0014): the user's own
 	// claude, codex or login shell in a pseudo-terminal, listed with the
 	// tasks but run by no executor. Its Runtime is RuntimeTerminal.
@@ -52,14 +55,21 @@ type Task struct {
 	// while the user works on it in the terminal (ADR 0011「在终端里接手」):
 	// meanwhile nothing is sent to the task.
 	HeldBy string `json:"heldBy,omitempty"`
+	// AgentSession is the agent's own session a native executor's task
+	// works on, once its runtime told it; a terminal session's is in
+	// Terminal.
+	AgentSession string `json:"agentSession,omitempty"`
 	// Permission is the tier the task's executor runs at (ADR 0018): one of
 	// permission.Tiers; "" is permission.Workspace, what tasks did before.
 	Permission string `json:"permission,omitempty"`
 	// HandedTo is the task another agent took this one over in (切换
 	// Agent 继续): the task takes no more input, the new one goes on in
 	// the same folder or worktree. HandedFrom is the other way round.
-	HandedTo   string    `json:"handedTo,omitempty"`
-	HandedFrom string    `json:"handedFrom,omitempty"`
+	HandedTo   string `json:"handedTo,omitempty"`
+	HandedFrom string `json:"handedFrom,omitempty"`
+	// ForkedFrom is the task whose conversation this one began with a copy
+	// of (PublishChat); both go on.
+	ForkedFrom string    `json:"forkedFrom,omitempty"`
 	GTD        GTDStatus `json:"gtd,omitempty"`
 	Pinned     bool      `json:"pinned,omitempty"`
 	Unread     bool      `json:"unread,omitempty"`
@@ -394,6 +404,7 @@ func (s *Store) Remove(ws, id string) error {
 		}
 		if s.Dir != "" {
 			os.Remove(s.transcript(ws, id))
+			os.Remove(s.composerPath(ws, id))
 		}
 	})
 }

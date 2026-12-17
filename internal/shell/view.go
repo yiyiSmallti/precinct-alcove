@@ -15,6 +15,7 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.releaseOpenUI()
+	defer s.flushDrafts()
 	defer s.emulatorFrame()()
 	s.viewing, fadeBlocks = true, nil
 	asked := focusInput
@@ -198,8 +199,10 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
 	s.voiceSettings(c, pal)
+	s.chatLinkSettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
+	s.editorSettings(c, pal)
 
 	soulSummary := tx("内置默认")
 	if s.soul.Custom {

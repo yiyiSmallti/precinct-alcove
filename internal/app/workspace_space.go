@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -87,7 +88,7 @@ func (a *App) spaceRow(inv spaceInventory, w workspace.Workspace, t tasks.Task) 
 		row.Block = "已置顶"
 	case a.TaskQueued(w.ID, t.ID):
 		row.Block = "正在排队"
-	case !filepath.IsLocal(t.ID) || filepath.Base(t.ID) != t.ID || !ownCheckoutName(wt.Name, t.ID) || wt.Branch == "" || !workspace.SamePath(wt.Path, filepath.Join(a.Layout.Worktrees(), wt.Name)):
+	case !filepath.IsLocal(t.ID) || filepath.Base(t.ID) != t.ID || !ownCheckoutName(wt.Name, cmp.Or(t.Checkout, t.ID)) || wt.Branch == "" || !workspace.SamePath(wt.Path, filepath.Join(a.Layout.Worktrees(), wt.Name)):
 		row.Block = "非独立任务副本"
 	}
 	if last, err := a.Tasks.TranscriptTime(w.ID, t.ID); err == nil && last.After(row.Active) {
@@ -234,6 +235,7 @@ func (a *App) cleanSpace(row SpaceRow, automatic bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	a.clearChatFiles(t.Worktree.Dir(), w.Dir)
 	if err = a.Tasks.Remove(w.ID, t.ID); err != nil {
 		return warning, fmt.Errorf("副本已清理，移除任务记录失败：%w", err)
 	}

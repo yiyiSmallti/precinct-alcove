@@ -29,6 +29,12 @@ func (v *wsView) cliOptions(program, first string) termsess.Options {
 }
 
 func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, fit composerFit) {
+	if !s.isRemote() && s.agents.report != nil {
+		if st, ok := s.agents.report.Find(program); ok && usesACP(st.Agent, st.Pref) {
+			tag(c, pal, "原生对话")
+			return
+		}
+	}
 	controls := termsess.StartupControls(program)
 	if !controls.Model {
 		return

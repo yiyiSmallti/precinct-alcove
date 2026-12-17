@@ -30,6 +30,12 @@ type localAgentSession struct {
 func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 	t := c.Theme()
 	remoteBlocked := !s.canControlDesktop()
+	disabled := false
+	if !s.isRemote() && s.agents.report != nil {
+		if st, ok := s.agents.report.Find(ct.ID); ok {
+			disabled = st.Pref.Disabled
+		}
+	}
 	pageHeader(c, pal, head{mark: func() { s.botFace(c, ct, headFace) }, title: ct.Name, status: func() {
 		if remoteBlocked {
 			status(c, pal, markRest, tx("无法启动"))
@@ -63,6 +69,8 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 
 				if remoteBlocked {
 					errorNote(c, tx("打开终端需要完全控制权限和有效连接"))
+				} else if disabled {
+					errorNote(c, tx("此 Agent 已停用，可在「设置 › Agent › 启动设置」重新启用。"))
 				} else if s.bots.localErr != "" {
 					errorNote(c, s.bots.localErr)
 				}
@@ -76,7 +84,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 							if s.bots.localLaunching {
 								label = tx("启动中…")
 							}
-							b := button(c, btnPrimary, label).Disabled(remoteBlocked || s.bots.localLaunching)
+							b := button(c, btnPrimary, label).Disabled(disabled || remoteBlocked || s.bots.localLaunching)
 							if b.Clicked() {
 								s.pickAndLaunchLocalAgent(ct.ID)
 							}
@@ -89,7 +97,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 									if i > 0 {
 										ui.Box(c).Height(1).Background(pal.hairline)
 									}
-									s.localAgentDirRow(c, pal, ct.ID, w, remoteBlocked)
+									s.localAgentDirRow(c, pal, ct.ID, w, disabled || remoteBlocked)
 								}
 							})
 						})
@@ -184,7 +192,7 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 			var running bool
 			if tk.term != nil {
 				m, word = s.termStatus(v, tk)
-				running = tk.term.term != nil || tk.term.launching
+				running = tk.term.alive() || tk.term.launching
 			} else if tk.meta.Terminal.Exited {
 				m, word = markStop, tx("已退出")
 			} else {

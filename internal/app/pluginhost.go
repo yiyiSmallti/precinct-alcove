@@ -207,6 +207,9 @@ func (c *pluginChannel) Request(ctx context.Context, att *hostipc.Attachment, me
 	if ws, ok := strings.CutPrefix(att.Target, vaultOwner); ok {
 		return c.a.vaultCall(ctx, ws, method, params)
 	}
+	if bot, ok := strings.CutPrefix(att.Target, chatBotOwner); ok {
+		return c.a.connectorCall(ctx, bot, method, params)
+	}
 	plugin, wsID, _ := splitMCPOwner(att.Target)
 	switch method {
 	case "pane.open", "file.open", "file.preview", "pins.sync":
@@ -421,6 +424,11 @@ func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool
 	}
 	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" && a.cfg.ConfirmVault != nil && a.cfg.Node != "" && a.pluginChan.started {
 		servers["alcove-vault"] = a.vaultServer(wsID)
+	}
+	if prof == connectorProfile {
+		if srv, ok := a.connectorServer(cwd); ok {
+			servers["alcove-bot"] = srv
+		}
 	}
 	for _, rec := range recs {
 		if !pluginEnabled(rec, kind) || len(rec.MCP) == 0 {

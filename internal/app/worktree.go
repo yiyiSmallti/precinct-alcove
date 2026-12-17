@@ -144,6 +144,7 @@ func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 		if err := a.removeTaskWorktree(w, task, discard); err != nil {
 			return err
 		}
+		a.clearChatFiles(task.Worktree.Dir(), w.Dir)
 	}
 	return a.Tasks.Remove(w.ID, task.ID)
 }

@@ -133,6 +133,8 @@ type Config struct {
 	// Notify shows a system notification (a bot started working on this
 	// device for another one); nil shows none.
 	Notify func(title, body string)
+	// CanNotify reports whether Notify reaches the system; nil: it does.
+	CanNotify func() bool
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
@@ -215,6 +217,10 @@ type Settings struct {
 	Bots BotsSettings `json:"bots,omitzero"`
 	// Voice configures local whisper.cpp or OpenAI-compatible dictation; off by default.
 	Voice speech.Settings `json:"voice,omitzero"`
+	// Notifications configures desktop notifications, sounds and Dock badge.
+	Notifications NotificationSettings `json:"notifications,omitzero"`
+	// Editor holds preferences for the built-in file editor.
+	Editor EditorSettings `json:"editor,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -304,6 +310,7 @@ type Appearance struct {
 type App struct {
 	spaceUse     checkoutUse
 	computer     computerAccess
+	ChatLinks    externalChats
 	Vault        *vault.Store
 	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
@@ -383,6 +390,7 @@ type App struct {
 	// mcpProbes are the last tests of the MCP servers (mcp.go).
 	mcpProbes mcpProbes
 	held      holds
+	restoring restoreDirs
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
 	dispatch dispatchState
@@ -453,7 +461,7 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.reviewRequest, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.connectorReview, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
@@ -514,6 +522,7 @@ func New(cfg Config) (*App, error) {
 	a.Mesh = m
 	a.Screen = screen.New(m)
 	a.initBots()
+	a.initConnectors()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.Bridge.ChatGPTAccess = a.chatGPTAccess
 	a.delivery = &codeDelivery{a: a}
@@ -631,6 +640,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	started.Wait()
 	go a.runBots(ctx)
+	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
 		go a.detectLocalAgentBots(ctx)
 	}
@@ -644,6 +654,10 @@ func (a *App) Start(ctx context.Context) error {
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
 	a.StopWebClient()
+	a.closeAutomations()
+	if a.ChatLinks.Manager != nil {
+		a.ChatLinks.Close()
+	}
 	if a.Vault != nil {
 		a.Vault.Lock()
 	}
@@ -930,6 +944,7 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 	}
 	a.Tasks.RemoveWorkspace(id)
 	a.live.drop(id, "")
+	a.clearChatFiles(w.Dir, w.Dir)
 	// Conversations of an organization workspace are organization data:
 	// they do not stay once the workspace is gone (ADR 0013 §5).
 	a.exportRemove(id)
@@ -963,6 +978,11 @@ func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) 
 			return nil, err
 		}
 		defer release()
+	}
+	if task != nil {
+		if p := a.autoProcess(task.ID); p != nil {
+			return p, nil
+		}
 	}
 	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
@@ -1342,6 +1362,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if err != nil {
 		return nil, err
 	}
+	if err := a.applyAutomationRoute(ctx, &rc, &s, owner, native); err != nil {
+		return nil, err
+	}
 	memory := a.botMemoryPolicy(ctx, s, cwd, rc.botBrain)
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
@@ -1680,6 +1703,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	// exactly those, so the comparisons below never ran for them and a
 	// switch of model or credential kept the old process (and the old
 	// model) running.
+	spec.Session = autoLane(ctx)
 	k := spec.Key()
 	if p := a.Runtimes.Get(k); p != nil && p.Spec.Owner == spec.Owner &&
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&

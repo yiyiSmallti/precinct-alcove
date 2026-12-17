@@ -69,6 +69,11 @@ type remoteState struct {
 	// device across device switches (deviceID -> wsID+"\x00"+taskID -> msgs).
 	savedQueues map[string]map[string][]queuedMsg
 
+	// pendingTaskSession is a notified task to open once the device's
+	// snapshot arrives (the click switched to another device first).
+	pendingTaskSession string
+	pendingTaskDevice  string
+
 	// Inline form to create a workspace on the remote machine.
 	newWSOpen  bool
 	newWSFocus bool
@@ -229,13 +234,16 @@ func (s *Shell) switchToDeviceLocked(deviceID string, background ...bool) {
 		// was made on, before the window shows another.
 		s.commitUndo()
 	}
-	s.remote.switchGen++
-	gen := s.remote.switchGen
+	gen := s.remote.switchGen + 1
 	// A window of a resident host has no device of its own to show (ADR
 	// 0017 第 2 期): 本机 is the host.
 	if deviceID == "" && s.hostID != "" {
 		deviceID = s.hostID
 	}
+	if deviceID != s.remote.activeID && s.editsHoldDevice() {
+		return
+	}
+	s.remote.switchGen = gen
 	if deviceID == "" {
 		s.remote.switching = false
 		s.restoreLocalLocked()
@@ -261,6 +269,7 @@ func (s *Shell) switchToDeviceLocked(deviceID string, background ...bool) {
 			return
 		}
 		s.remote.switching = false
+		s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
 		s.retryDesktop()
 		if !retry {
 			s.notice = why
@@ -291,6 +300,10 @@ func (s *Shell) switchToDeviceLocked(deviceID string, background ...bool) {
 				// device was active), so mirroring now would leave a dead
 				// client that is never reconnected.
 				failed(tx("与目标设备的加密连接已断开。"))
+				return
+			}
+			if deviceID != s.remote.activeID && s.editsHoldDevice() {
+				failed(s.notice) // typed while it connected
 				return
 			}
 			s.remote.switching = false
@@ -424,6 +437,7 @@ func (s *Shell) restoreLocalLocked() {
 	s.remote.offlineDraft = nil
 	retirePromptsLocked(s.views, never, never)
 	closeHostScreens(s.views)
+	endPreviews(s.views)
 	s.remote.activeID = ""
 	s.remote.activeName = ""
 	s.remote.activeTransport = ""
@@ -433,6 +447,7 @@ func (s *Shell) restoreLocalLocked() {
 	s.remote.activeSnap = nil
 	s.remote.remoteRuntimes = nil
 	s.remote.transcriptSeen = nil
+	s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
 	s.remote.newWSOpen = false
 
 	s.page = loc.page
@@ -471,6 +486,10 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		s.remote.reconnecting = false
 	}
 	prevViews := map[string]*wsView{}
+	snapWS := map[string]bool{}
+	for _, w := range snap.Workspaces {
+		snapWS[w.ID] = true
+	}
 	if s.remote.activeID == rc.DeviceID {
 		prevViews = s.views
 		if reconnected {
@@ -486,6 +505,7 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		// The host screens of the views left behind go with them.
 		if wasRemote {
 			closeHostScreens(s.views)
+			endPreviews(s.views)
 		}
 	}
 	// Pending prompts still pending in the new snapshot keep their view
@@ -494,10 +514,6 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	// not leave goroutines waiting for answers that can never come.
 	if wasRemote {
 		sameClient := s.remote.activeClient == rc && s.remote.activeID == rc.DeviceID
-		inSnap := map[string]bool{}
-		for _, w := range snap.Workspaces {
-			inSnap[w.ID] = true
-		}
 		pendingA, pendingQ := map[string]bool{}, map[string]bool{}
 		for _, pa := range snap.PendingApprovals {
 			pendingA[pa.Request.RequestID] = true
@@ -506,7 +522,7 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 			pendingQ[pq.Request.RequestID] = true
 		}
 		for id, v := range s.views {
-			keep := sameClient && inSnap[id] && prevViews[id] == v
+			keep := sameClient && snapWS[id] && prevViews[id] == v
 			retirePromptsLocked(map[string]*wsView{id: v},
 				func(rid string) bool { return keep && pendingA[rid] },
 				func(rid string) bool { return keep && pendingQ[rid] })
@@ -538,6 +554,16 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	for wsID, list := range snap.Tasks {
 		s.index[wsID] = list
 	}
+	// Views the snapshot no longer has end their previews before they go,
+	// except those held below for unsaved files.
+	dropped := map[string]*wsView{}
+	for id, v := range prevViews {
+		if snapWS[id] || v == nil || v.unsavedFiles() > 0 {
+			continue
+		}
+		dropped[id] = v
+	}
+	endPreviews(dropped)
 	s.views = map[string]*wsView{}
 	s.byRuntime = map[string]string{}
 	for _, w := range snap.Workspaces {
@@ -574,6 +600,25 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		}
 		s.views[w.ID] = v
 	}
+	// A workspace that left the snapshot while a file in it has unsaved
+	// changes stays open with its notice; it goes once saved or discarded.
+	for id, v := range prevViews {
+		if _, ok := s.views[id]; ok || v == nil || v.unsavedFiles() == 0 {
+			continue
+		}
+		s.views[id] = v
+		s.unsavedHoldWorkspace(v)
+		listed := false
+		for _, w := range s.workspaces {
+			if w.ID == id {
+				listed = true
+				break
+			}
+		}
+		if !listed {
+			s.workspaces = append(s.workspaces, v.ws)
+		}
+	}
 
 	for _, pa := range snap.PendingApprovals {
 		s.attachRemoteApprovalLocked(pa)
@@ -582,6 +627,37 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		s.attachRemoteQuestionLocked(pq)
 	}
 
+	if sess := s.remote.pendingTaskSession; sess != "" {
+		dev := s.remote.pendingTaskDevice
+		if dev != "" && dev != rc.DeviceID {
+			// The window went to another device; the click is stale.
+			s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
+		} else if wsID := func() string {
+			for wsID, list := range snap.Tasks {
+				for _, tk := range list {
+					if tk.ID == sess {
+						return wsID
+					}
+				}
+			}
+			return ""
+		}(); wsID != "" && s.views[wsID] != nil && s.views[wsID].tasks[sess] != nil {
+			s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
+			s.openTaskSessionLocked(sess)
+		}
+	}
+	// Terminal waits the shown device reports (host sessions included).
+	waits := map[string]string{}
+	for _, ts := range snap.TerminalSessions {
+		if ts.NeedsTerminal {
+			waits[ts.WorkspaceID+"\x00"+ts.SessionID] = ts.Why
+		}
+	}
+	for wsID, v := range s.views {
+		for id, tk := range v.tasks {
+			tk.remoteWait = waits[wsID+"\x00"+id]
+		}
+	}
 	s.creds = snap.Credentials
 	s.availRuntimes = snap.AvailableRuntimes
 	s.soul = snap.Soul
@@ -763,6 +839,11 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 			}
 			if v := s.views[p.WorkspaceID]; v != nil {
 				if tk := v.tasks[p.SessionID]; tk != nil {
+					if p.Info.NeedsTerminal {
+						tk.remoteWait = p.Info.Why
+					} else {
+						tk.remoteWait = ""
+					}
 					if p.Snapshot != nil {
 						tk.session.RestoreLive(*p.Snapshot)
 					}
@@ -917,7 +998,7 @@ func (s *Shell) OnMeshNotification(n mesh.RemoteNotification) {
 				if len(s.remote.alerts) > 50 {
 					s.remote.alerts = s.remote.alerts[:50]
 				}
-				s.showTaskAlert(alert)
+				s.showTaskAlertFrom(alert, n.DeviceID)
 			}
 		case mesh.NotifyStateChanged:
 			s.refreshActiveRemote()

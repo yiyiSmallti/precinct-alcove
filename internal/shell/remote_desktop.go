@@ -71,7 +71,7 @@ func (s *Shell) waitDesktopTerminal(ctx context.Context, ws string, tk *taskView
 	defer tick.Stop()
 	for {
 		s.mu.Lock()
-		id, starting, alive, why := tk.meta.ID, tk.term.launching, tk.term.term != nil, tk.term.err
+		id, starting, alive, why := tk.meta.ID, tk.term.launching, tk.term.alive(), tk.term.err
 		s.mu.Unlock()
 		if !starting {
 			if alive {
@@ -123,7 +123,7 @@ func (s *Shell) RemoteTaskChange(r mesh.TaskMutation, remove bool, perform func(
 		s.withLocalState(func() {
 			if v := s.views[r.WorkspaceID]; v != nil {
 				if t := v.tasks[r.TaskID]; t != nil {
-					busy = t.starting || t.copyCancel != nil || t.session.Running() || t.merging || t.run != nil || (t.term != nil && (t.term.launching || t.term.term != nil))
+					busy = t.starting || t.copyCancel != nil || t.session.Running() || t.merging || t.run != nil || (t.term != nil && (t.term.launching || t.term.alive()))
 				}
 			}
 			gen = s.saves.next()
@@ -136,7 +136,7 @@ func (s *Shell) RemoteTaskChange(r mesh.TaskMutation, remove bool, perform func(
 		return perform()
 	}
 	key := r.WorkspaceID + "\x00" + r.TaskID
-	if err := s.saves.remove([]string{key, key + "\x00meta"}, gen, perform); err != nil {
+	if err := s.saves.remove([]string{draftKey(r.WorkspaceID, r.TaskID), key, key + "\x00meta"}, gen, perform); err != nil {
 		return err
 	}
 	s.now(func() {

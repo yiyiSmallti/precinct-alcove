@@ -18,11 +18,13 @@ import (
 // the workspace's browser tab so previewing files never disturbs the user's
 // or Agent's browsing session.
 type filePreviewState struct {
-	path string
-	meta filepreview.FileMeta
-	url  string
-	dark bool
-	err  string
+	tight bool // narrow: the bar keeps to what matters most
+	drawn bool // laid out at least once
+	path  string
+	meta  filepreview.FileMeta
+	url   string
+	dark  bool
+	err   string
 	// plugin is set while the file is shown through a plugin's editor.
 	plugin bool
 	// edit is set while the file is being edited here.
@@ -31,6 +33,23 @@ type filePreviewState struct {
 	pin *filePin
 	// starting is set while a plugin's editor is starting for the file.
 	starting bool
+	// opening is set while the file is being read for editing.
+	opening bool
+	// pdfFind is the search in a PDF.
+	pdfFind *pdfFindState
+}
+
+// end ends what the tab has running.
+func (fp *filePreviewState) end() {
+	if fp == nil {
+		return
+	}
+	if fp.edit != nil {
+		fp.edit.cleanup()
+	}
+	if fp.pdfFind != nil {
+		fp.pdfFind.end()
+	}
 }
 
 func (s *Shell) ensurePreviewServer() (*filepreview.Server, error) {
@@ -116,7 +135,13 @@ func (s *Shell) closeFilePreview(ws string) {
 	delete(s.previewViews, ws)
 	if v := s.views[ws]; v != nil {
 		for _, tk := range v.tasks {
+			for _, fp := range tk.side.previews {
+				fp.end()
+			}
 			tk.side.previews = nil
+		}
+		for _, fp := range v.homeSide.previews {
+			fp.end()
 		}
 		v.homeSide.previews = nil
 	}
@@ -165,6 +190,7 @@ func (s *Shell) openFilePreview(ws, path string, pin *filePin) {
 			tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
 			st.tab(tab)
 			st.ensurePreviews()
+			st.previews[tab.id].end()
 			st.previews[tab.id] = &filePreviewState{
 				path: meta.Path,
 				meta: meta,
@@ -177,7 +203,6 @@ func (s *Shell) openFilePreview(ws, path string, pin *filePin) {
 	if editing {
 		return
 	}
-
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {
@@ -248,6 +273,10 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 	}
 }
 
+// tightPreviewW is the width under which the bar of a preview drops the
+// file's name and kind.
+const tightPreviewW float32 = 340
+
 // filePreviewBody renders the workspace's built-in file preview in the
 // right column's 文件 panel.
 func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, fp *filePreviewState) {
@@ -276,23 +305,41 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 		rel = filepath.ToSlash(r)
 	}
 
-	ui.Column(c).Key("file-preview-pane").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
+	pane := ui.Column(c).Key("file-preview-pane").Grow(1).MinHeight(0).Background(pal.content)
+	if w := pane.Bounds().W; w == 0 && !fp.drawn {
+		fp.drawn = true
+		c.After(0) // its width is known once it has been laid out
+	} else if w > 0 && fp.tight != (w < tightPreviewW) {
+		fp.tight = !fp.tight
+		c.After(0) // what was built before this is of the old width
+	}
+	pane.Children(func() {
 		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
 		}
 		r.Children(func() {
-			ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
-			if fp.meta.KindLabel != "" {
-				tag(c, pal, fp.meta.KindLabel)
+			// Beside the file tree there is only room for what is done to
+			// the file; its tab says which one it is.
+			if !fp.tight {
+				ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
+				if fp.meta.KindLabel != "" {
+					tag(c, pal, fp.meta.KindLabel)
+				}
 			}
 			ui.Spacer(c)
+			if fp.meta.Kind == filepreview.KindPDF {
+				pdfOpen := fp.pdfFind != nil && fp.pdfFind.open
+				if iconButton(c, pal, icSearch, withKey(tx("在 PDF 中查找"), "F"), pdfOpen).Clicked() {
+					fp.togglePDFFind()
+				}
+			}
 			if iconButton(c, pal, icReload, tx("刷新预览"), false).Clicked() {
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
 			}
-			if s.Reveal != nil && iconButton(c, pal, icFolder, tx("在文件夹中显示"), false).Clicked() {
+			if s.Reveal != nil && !fp.tight && iconButton(c, pal, icFolder, tx("在文件夹中显示"), false).Clicked() {
 				path := fp.path
 				go s.Reveal(path)
 			}
@@ -310,18 +357,17 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				ui.Text(c, tx("只读")).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(why)
 			}
 			if iconButton(c, pal, icClose, tx("关闭预览"), false).Clicked() {
-				if !s.askCloseUnsaved(v) {
-					if st := s.sideOf(v); st != nil {
-						if t := st.front(); t != nil {
-							st.closeTab(t.id)
-						}
-					}
+				if st := s.sideOf(v); st != nil && st.front() != nil {
+					s.closeFileTab(v, st, st.front().id)
 				}
 			}
 		})
 
 		if !fp.plugin && !fp.starting && officeKind(fp.meta.Kind) {
 			s.officeBar(c, pal, v)
+		}
+		if !fp.plugin && !fp.starting && fp.meta.Kind == filepreview.KindPDF {
+			s.pdfFindBar(c, pal, v, fp)
 		}
 		body := ui.Column(c).Grow(1).MinHeight(0)
 		body.Children(func() {
@@ -384,6 +430,8 @@ type previewViewsState struct {
 	previewSrvMu sync.Mutex
 	previewSrv   *filepreview.Server
 	lastDark     bool
+	// formatDraft is the formatter's command being typed in the settings.
+	formatDraft *string
 	// loaded is the address each workspace's preview WebView shows, so a
 	// switch of task reloads the shared view with the task's own file.
 	loaded map[string]string

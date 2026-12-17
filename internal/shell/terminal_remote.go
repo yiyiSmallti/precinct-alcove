@@ -84,11 +84,14 @@ func (s *Shell) termRemoteInfo(v *wsView, tk *taskView) mesh.TerminalSessionInfo
 		}
 		return info
 	}
-	info.Alive = ts.term != nil
+	info.Alive = ts.alive()
 	info.NeedsTerminal = ts.needsTerminal
 	info.Why = ts.why
 	info.Unreadable = ts.unreadable
-	info.Ready = ts.term != nil && ts.sessionStarted && !ts.needsTerminal
+	if why := ts.acpWaits(); why != "" {
+		info.NeedsTerminal, info.Why = true, why
+	}
+	info.Ready = ts.alive() && ts.sessionStarted && !ts.needsTerminal
 	if ts.term != nil {
 		info.Cols, info.Rows = ts.term.Size()
 	} else if len(ts.exitHistory) > 0 {
@@ -99,7 +102,7 @@ func (s *Shell) termRemoteInfo(v *wsView, tk *taskView) mesh.TerminalSessionInfo
 	switch {
 	case ts.launching:
 		info.Status = "launching"
-	case ts.term == nil:
+	case !ts.alive():
 		info.Status = "exited"
 	case v.waiting(tk):
 		info.Status = "waiting"
@@ -120,7 +123,7 @@ func (s *Shell) notifyTerminalRemote(v *wsView, tk *taskView, includeSnapshot bo
 	}
 	info := s.termRemoteInfo(v, tk)
 	var snap *events.Snapshot
-	if includeSnapshot && termsess.Rich(tk.meta.Terminal.Program) {
+	if includeSnapshot && (tk.isACP() || termsess.Rich(tk.meta.Terminal.Program)) {
 		cp := s.termConversationSnapshot(tk)
 		snap = &cp
 	}
@@ -186,7 +189,7 @@ func (s *Shell) RemoteTerminalSnapshot(wsID, sessionID string) (events.Snapshot,
 			if tk == nil || !tk.isTerminal() || tk.term == nil || tk.term.conv == nil {
 				return
 			}
-			if len(tk.term.conv.Entries) == 0 && tk.term.term == nil {
+			if len(tk.term.conv.Entries) == 0 && !tk.term.alive() {
 				return // fall back to saved conversation.json if not loaded yet
 			}
 			snap = s.termConversationSnapshot(tk)
@@ -217,6 +220,12 @@ func (s *Shell) RemoteTerminalSend(_ context.Context, wsID, sessionID, text stri
 				return
 			}
 			ts := tk.term
+			if tk.isACP() {
+				if err = acpBlocked(tk); err == nil {
+					s.sendACP(v, tk, text, nil)
+				}
+				return
+			}
 			switch {
 			case ts == nil || ts.term == nil:
 				err = errors.New("终端会话已退出，请在电脑上点「继续」重新打开")
@@ -263,6 +272,10 @@ func (s *Shell) RemoteTerminalInput(wsID, sessionID string, data []byte) error {
 				err = errors.New("找不到终端会话")
 				return
 			}
+			if tk.isACP() {
+				err = errors.New("这个会话是原生对话，没有终端画面，直接发消息就行")
+				return
+			}
 			if tk.term == nil || tk.term.term == nil {
 				err = errors.New("终端会话已退出")
 				return
@@ -300,7 +313,7 @@ func (s *Shell) RemoteTerminalResume(ctx context.Context, wsID, sessionID string
 			case ts == nil:
 				err = errors.New("终端会话还没准备好")
 				return
-			case ts.term != nil || ts.launching:
+			case ts.alive() || ts.launching:
 				return
 			case !meta.Exited:
 				return
@@ -332,7 +345,7 @@ func (s *Shell) RemoteTerminalStop(_ context.Context, wsID, sessionID string) (b
 				return
 			}
 			tk := v.tasks[sessionID]
-			if tk == nil || !tk.isTerminal() || tk.term == nil || tk.term.term == nil {
+			if tk == nil || !tk.isTerminal() || !tk.term.alive() || tk.isACP() && !tk.session.Running() {
 				return
 			}
 			s.terminalStop(tk)
@@ -404,12 +417,12 @@ func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID
 
 	var term *vterm.Terminal
 	var hist []byte
-	var found bool
+	var found, native, alive bool
 	s.now(func() {
 		s.withLocalState(func() {
 			if v := s.views[wsID]; v != nil {
 				if tk := v.tasks[sessionID]; tk != nil && tk.isTerminal() {
-					found = true
+					found, native, alive = true, tk.isACP(), tk.term.alive()
 					if tk.term != nil {
 						term, hist = tk.term.term, tk.term.exitHistory
 					}
@@ -426,6 +439,11 @@ func (s *Shell) RemoteTerminalWatch(ctx context.Context, peerID, wsID, sessionID
 		return mesh.TerminalWatchResponse{}, errors.New("找不到终端会话")
 	}
 
+	if native {
+		// No program draws here: the screen says so instead of standing empty.
+		return mesh.TerminalWatchResponse{WorkspaceID: wsID, SessionID: sessionID, Alive: alive, Cols: 80, Rows: 24,
+			Data: []byte("这个会话是原生对话，没有终端画面。\r\n请回到对话里查看。\r\n"), Seq: 1, Watch: turn.gen}, nil
+	}
 	if term == nil {
 		// The scrollback kept at exit is the last screen even while it is
 		// still being saved over the previous run's history.vt.

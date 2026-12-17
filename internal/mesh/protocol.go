@@ -1024,9 +1024,9 @@ type TaskAlert struct {
 	// Kind is what happened, one of the Alert* kinds ("" for any other), so
 	// a window can give the alert its state's tone.
 	Kind string `json:"kind,omitempty"`
-	// Session is the session the alert is about, for this host's own window
-	// only: it never leaves the host.
-	Session string `json:"-"`
+	// Session is the task or session the alert is about, so a click on the
+	// notification can open it on the device that sent the alert.
+	Session string `json:"session,omitempty"`
 }
 
 // Kinds of TaskAlert.

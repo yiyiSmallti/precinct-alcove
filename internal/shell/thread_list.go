@@ -161,6 +161,22 @@ func (th *threadList) reveal(key string, rows []threadRow) {
 	}
 }
 
+// find scrolls to the row holding what the reader looks for. A row in view
+// takes it from there, down to the match itself, and ends the request.
+func (th *threadList) find(r *chatReader, rows []threadRow) {
+	if !r.reveal || r.target == "" {
+		return
+	}
+	for i := range rows {
+		if rows[i].key == "user:"+r.target || slices.ContainsFunc(rows[i].run, func(e *events.Entry) bool { return e.Key == r.target }) {
+			if first, last := th.list.Visible(); i < first || i > last {
+				th.list.ScrollIntoView(i)
+			}
+			return
+		}
+	}
+}
+
 // changesSeen is what changesIn reads of an entry.
 type changesSeen struct {
 	e          *events.Entry

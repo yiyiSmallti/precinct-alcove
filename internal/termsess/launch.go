@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,9 +40,11 @@ const permissionWait = 86400
 
 // Launch is how a terminal session's program starts.
 type Launch struct {
-	Options Options
-	Program string // Claude, Codex or Shell
-	Dir     string // its working directory
+	Executable          string
+	ExtraArgs, ExtraEnv []string
+	Options             Options
+	Program             string // Claude, Codex or Shell
+	Dir                 string // its working directory
 	// ID is Alcove's id of the session; Socket its hook socket.
 	ID, Socket string
 	// Node and HookFile run the hook script; "" leaves the hooks out.
@@ -59,7 +62,10 @@ type Launch struct {
 	LoginShell string
 	// Argv is the command line of another agent than Claude Code and
 	// Codex (the agent page's), its first message on it when it takes one.
-	Argv        []string
+	Argv []string
+	// ArgvHead is how many words of Argv ExtraArgs go after (the command
+	// and its subcommand); 0 is the command alone.
+	ArgvHead    int
 	BrowserArgs []string // host-provided MCP flags for this launch only
 }
 
@@ -127,6 +133,14 @@ func (l Launch) Args() []string {
 	if len(l.BrowserArgs) > 0 && (l.Program == Claude || l.Program == Codex) {
 		args = append(append([]string{args[0]}, l.BrowserArgs...), args[1:]...)
 	}
+	if len(args) > 0 && l.Executable != "" {
+		head := 1
+		if len(l.Argv) > 0 && !Rich(l.Program) {
+			head = min(max(l.ArgvHead, 1), len(args))
+		}
+		own := append([]string{l.Executable}, args[1:head]...)
+		args = append(append(own, l.ExtraArgs...), args[head:]...)
+	}
 	if !l.Resume && len(args) > 0 {
 		if flags := l.Options.flags(l.Program); len(flags) > 0 {
 			return append(append([]string{args[0]}, flags...), args[1:]...)
@@ -180,6 +194,10 @@ func (l Launch) Command() []string {
 		sh = LoginShell()
 	}
 	drop := Dropped(os.Environ())
+	for _, pair := range l.ExtraEnv {
+		key, _, _ := strings.Cut(pair, "=")
+		drop = slices.DeleteFunc(drop, func(k string) bool { return strings.EqualFold(k, key) })
+	}
 	args := l.Args()
 	if runtime.GOOS == "windows" {
 		var b strings.Builder
@@ -222,7 +240,7 @@ func (l Launch) Command() []string {
 
 // Env is what Alcove adds to the program's environment.
 func (l Launch) Env() []string {
-	return []string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}
+	return append([]string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}, l.ExtraEnv...)
 }
 
 // Dropped are the variables of env a terminal session does not inherit:
@@ -321,12 +339,23 @@ func AgyHome() string {
 }
 
 // AgyTranscript is where Antigravity CLI writes conversation id's transcript:
-// brain/<id>/.system_generated/logs/transcript.jsonl.
+// brain/<id>/.system_generated/logs/transcript.jsonl, or the folder of the
+// chunk series a version that writes no such file leaves instead (Tail).
 func AgyTranscript(id string) string {
 	if id == "" {
 		return ""
 	}
-	return filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs", "transcript.jsonl")
+	logs := filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs")
+	whole := filepath.Join(logs, "transcript.jsonl")
+	if _, err := os.Stat(whole); err != nil {
+		for _, kind := range []string{"transcript_full", "transcript"} {
+			dir := filepath.Join(logs, "chunks", kind)
+			if n, err := TranscriptSize(dir); err == nil && n > 0 {
+				return dir
+			}
+		}
+	}
+	return whole
 }
 
 // FindAgyConversation scans an agy CLI --log-file and returns the latest

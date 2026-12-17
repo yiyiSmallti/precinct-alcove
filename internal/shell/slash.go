@@ -279,7 +279,7 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 			}
 			s.post(func() {
 				if st.key == key {
-					st.list, st.loading, st.err = list, false, why
+					st.list, st.loading, st.err = s.chatCommands(v, tk, list), false, why
 				}
 			})
 		}()

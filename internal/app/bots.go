@@ -37,6 +37,7 @@ const DefaultBotRetry = 15 * time.Second
 
 type botsState struct {
 	manager botManager
+	auto    automationState
 	mu      sync.Mutex
 	// peers is what each other device last reported (snapshot).
 	peers map[string]*peerBots
@@ -255,6 +256,7 @@ func (a *App) boardChanged() {
 	a.panelChanged()
 	a.botsChanged()
 	a.broadcastStateChanged("cards")
+	go a.reportChatTasks()
 }
 
 // runBots is the pump: it delivers what waits, refreshes what other devices
@@ -283,6 +285,7 @@ func (a *App) pumpBots(ctx context.Context) {
 	a.syncOrgBots()
 	a.fireSchedules(ctx)
 	a.deliverLocal(ctx)
+	a.reportChatTasks()
 	a.syncPeers(ctx)
 	a.flushOutbox(ctx)
 }
@@ -468,6 +471,7 @@ func (a *App) RemoveBot(id string, withMemory bool) error {
 	if err := a.Bots.Remove(id, withMemory); err != nil {
 		return err
 	}
+	a.sweepAutomations()
 	a.registryChanged()
 	return nil
 }
@@ -1380,7 +1384,7 @@ func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
-		a.alert(taskTransition("", out.State))
+		a.alertTransition(BoardPlugin, out.ID, "", out.State)
 	}
 	if out.State == board.Queued {
 		go a.deliverCard(context.WithoutCancel(ctx), out)
@@ -1579,13 +1583,14 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
-		a.alert(taskTransition(previous, out.State))
+		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
 	}
 	if req.Action == "cancel" || req.Action == "assign" {
 		why := "卡片已取消"
 		if req.Action == "assign" {
 			why = whyReassigned
 		}
+		a.stopAutomation(out.ID)
 		a.handsOnCardEnd(ctx, out, why)
 	}
 	bg := context.WithoutCancel(ctx)
@@ -1665,10 +1670,13 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
-		a.alert(taskTransition(previous, out.State))
+		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
 	}
 	if board.Terminal(out.State) {
 		a.handsOnCardEnd(context.Background(), out, "卡片已结束")
+		if out.Origin == "schedule" {
+			a.kickBots()
+		}
 	}
 	return out, nil
 }
@@ -1888,12 +1896,13 @@ func (a *App) fireSchedules(ctx context.Context) {
 	if trs := a.indexTriggers(); len(trs) > 0 {
 		list = append(list, bots.Bot{Def: bots.Def{ID: bots.IndexID, Triggers: trs}})
 	}
+	a.pumpAutomations(ctx, list)
 	now := a.now()
 	changed := false
 	for _, b := range list {
 		a.pumpPatrol(ctx, b, now)
 		for i, tr := range b.Triggers {
-			if tr.Kind != "schedule" {
+			if tr.Kind != "schedule" || tr.LocalRule != "" {
 				continue
 			}
 			key := fmt.Sprintf("%s#%d#%s#%s", b.ID, i, tr.Cron, tr.TZ)

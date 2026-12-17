@@ -68,7 +68,9 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		// waits on the user is never out of sight.
 		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
 			b := railButton(c, pal, icSidebar, label, false)
-			if sum := s.waitingSummary(""); !shown && sum.n > 0 {
+			sum := s.waitingSummary("")
+			s.setDockBadge(sum.n, false)
+			if !shown && sum.n > 0 {
 				tip := fmt.Sprintf(tx("待处理 %d 件"), sum.n)
 				b.Tooltip(label + " · " + tip)
 				ui.Box(c).Size(8, 8).Radius(radS).Background(sum.tone(c, pal)).Absolute().Right(2).Top(2).Label(tip)
@@ -190,6 +192,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				s.openCloisterPage()
 			}
 		}
+		s.historyNav(c, pal)
 		s.botSection(c, pal)
 	})
 	// Keep the view menu reachable even at the end of a long list.

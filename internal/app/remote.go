@@ -87,6 +87,21 @@ type pendingQuestionEntry struct {
 	requireNonEmpty bool
 }
 
+// hasPendingApproval reports whether session waits on an approval card.
+func (b *remoteBroker) hasPendingApproval(session string) bool {
+	if b == nil || session == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, e := range b.approvals {
+		if e != nil && !e.answered && e.info.Request.SessionID == session {
+			return true
+		}
+	}
+	return false
+}
+
 // claimApproval marks entry as resolved by the local side (local window or
 // cancellation). If a remote answer already claimed it, that answer is
 // returned instead and must be used.
@@ -650,13 +665,23 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if sid == "" {
 			sid = "chat-" + shortRandHex(6)
 			isNew = true
-		} else if err := a.heldError(ws.ID, sid); err != nil {
-			// In the user's hands in a terminal on this device: nothing
-			// goes in from another either (ADR 0011).
-			return nil, err
-		} else if err := a.handedError(ws.ID, sid); err != nil {
-			// Another agent goes on with it in the same folder.
-			return nil, err
+		}
+		taskDir := ws.Dir
+		if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.Worktree != nil && saved.Worktree.Dir() != "" {
+			taskDir = saved.Worktree.Dir()
+		}
+		if a.RestoringFiles(taskDir) {
+			return nil, ErrRestoring
+		}
+		if sid != "" {
+			if err := a.heldError(ws.ID, sid); err != nil {
+				// In the user's hands in a terminal on this device: nothing
+				// goes in from another either (ADR 0011).
+				return nil, err
+			} else if err := a.handedError(ws.ID, sid); err != nil {
+				// Another agent goes on with it in the same folder.
+				return nil, err
+			}
 		}
 		if sid != "" {
 			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {
@@ -1344,6 +1369,7 @@ func restoreURLSecret(incoming, current string) string {
 }
 
 func redactSettingsSecrets(s Settings) Settings {
+	s.Notifications = NotificationSettings{} // Desktop preferences and file paths stay local.
 	s.NetworkProxy.URL = redactURLSecret(s.NetworkProxy.URL)
 	s.UpdateSource = redactURLSecret(s.UpdateSource)
 	s.WebSearch.BaseURL = redactURLSecret(s.WebSearch.BaseURL)
@@ -1359,6 +1385,7 @@ func redactSettingsSecrets(s Settings) Settings {
 }
 
 func restoreSettingsSecrets(s, cur Settings) Settings {
+	s.Notifications = cur.Notifications
 	s.NetworkProxy.URL = restoreURLSecret(s.NetworkProxy.URL, cur.NetworkProxy.URL)
 	s.UpdateSource = restoreURLSecret(s.UpdateSource, cur.UpdateSource)
 	s.WebSearch.BaseURL = restoreURLSecret(s.WebSearch.BaseURL, cur.WebSearch.BaseURL)

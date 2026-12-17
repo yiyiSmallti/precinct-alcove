@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -246,11 +247,9 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 			if toggle(c, &on).Label(tx("主 Bot 代审")).Changed() {
 				s.settings.Bots.ManualReview = !on
 				go func() {
-					st, err := s.App.Settings()
-					if err == nil {
+					err := s.editLocalSettings(func(st *app.Settings) {
 						st.Bots.ManualReview = !on
-						err = s.App.SaveSettings(st)
-					}
+					})
 					if err != nil {
 						s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
 					}
@@ -267,11 +266,9 @@ func (s *Shell) saveDefaultPermission(tier string) {
 	}
 	s.settings.DefaultPermission = tier
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil {
+		err := s.editLocalSettings(func(st *app.Settings) {
 			st.DefaultPermission = tier
-			err = s.App.SaveSettings(st)
-		}
+		})
 		if err != nil {
 			s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
 		}
