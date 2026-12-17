@@ -34,13 +34,13 @@ func matchCommands(all []command, query string) []command {
 	}
 	q = strings.ToLower(q)
 	words := strings.Fields(q)
-	var tiers [6][]command
+	var tiers [7][]command
 	for _, cmd := range all {
 		if scope == ">" && cmd.source != "" || scope == "@" && cmd.source != "bot" {
 			continue
 		}
 		title := strings.ToLower(cmd.title)
-		rank := 4
+		rank := 5
 		switch {
 		case title == q:
 			rank = 0
@@ -50,12 +50,16 @@ func matchCommands(all []command, query string) []command {
 			rank = 2
 		case matchesWords(words, title):
 			rank = 3
+		case slices.Contains(strings.Fields(strings.ToLower(cmd.alias)), q):
+			// A keyword typed whole goes before one only holding it: "port"
+			// is the ports panel before "report".
+			rank = 4
 		case !matchesWords(words, title+" "+cmd.sub+" "+cmd.alias+" "+cmd.hint):
 			// A slip in an English keyword still finds the setting, last.
 			if cmd.source != "setting" || !nearWords(words, title+" "+strings.ToLower(cmd.alias)) {
 				continue
 			}
-			rank = 5
+			rank = 6
 		}
 		tiers[rank] = append(tiers[rank], cmd)
 	}
