@@ -26,6 +26,18 @@ var structuralKeys = map[string]bool{
 // and re-marshals the document. Invalid JSON or a failing replacement leaves
 // the input unchanged.
 func Bytes(b []byte, fn func(string) string) []byte {
+	return bytesWith(b, fn, true)
+}
+
+// BytesAll is Bytes for free-form JSON payloads such as tool arguments:
+// every string value is passed through fn, regardless of its field name.
+// Only a record's own schema fields are structural; a tool call may use
+// any name (key, type, mode, tool, ...) for user data.
+func BytesAll(b []byte, fn func(string) string) []byte {
+	return bytesWith(b, fn, false)
+}
+
+func bytesWith(b []byte, fn func(string) string, skipStructural bool) []byte {
 	if fn == nil || len(b) == 0 {
 		return b
 	}
@@ -33,7 +45,7 @@ func Bytes(b []byte, fn func(string) string) []byte {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return b
 	}
-	out, err := json.Marshal(Value(v, fn))
+	out, err := json.Marshal(redactValue(v, fn, skipStructural))
 	if err != nil {
 		return b
 	}
@@ -46,24 +58,24 @@ func Value(v any, fn func(string) string) any {
 	if fn == nil {
 		return v
 	}
-	return redactValue(v, fn)
+	return redactValue(v, fn, true)
 }
 
-func redactValue(v any, fn func(string) string) any {
+func redactValue(v any, fn func(string) string, skipStructural bool) any {
 	switch x := v.(type) {
 	case string:
 		return fn(x)
 	case []any:
 		for i := range x {
-			x[i] = redactValue(x[i], fn)
+			x[i] = redactValue(x[i], fn, skipStructural)
 		}
 		return x
 	case map[string]any:
 		for k := range x {
-			if structuralKeys[strings.ToLower(k)] {
+			if skipStructural && structuralKeys[strings.ToLower(k)] {
 				continue
 			}
-			x[k] = redactValue(x[k], fn)
+			x[k] = redactValue(x[k], fn, skipStructural)
 		}
 		return x
 	case json.RawMessage:
@@ -74,7 +86,7 @@ func redactValue(v any, fn func(string) string) any {
 		if json.Unmarshal(x, &inner) != nil {
 			return x
 		}
-		b, err := json.Marshal(redactValue(inner, fn))
+		b, err := json.Marshal(redactValue(inner, fn, skipStructural))
 		if err != nil {
 			return x
 		}

@@ -90,6 +90,12 @@ func (r *Records) Decide(d Decision) error {
 	if d.Time.IsZero() {
 		d.Time = time.Now().UTC()
 	}
+	if r.Redact != nil && len(d.Input) > 0 {
+		// Input is the tool's own arguments, not this record's schema:
+		// every field in it (including key, type, mode, tool, ...) may
+		// hold a project secret and must be masked.
+		d.Input = redact.BytesAll(d.Input, r.Redact)
+	}
 	b, err := json.Marshal(d)
 	if err != nil {
 		return err

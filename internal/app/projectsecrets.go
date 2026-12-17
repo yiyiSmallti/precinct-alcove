@@ -32,7 +32,7 @@ func (a *App) SaveProjectSecret(workspaceID string, e projectsecrets.Entry, lite
 		return err
 	}
 	if norm.Provider == projectsecrets.ProviderVault && literal != "" && a.SecretResolver != nil {
-		a.SecretResolver.Remember(norm.Name, literal)
+		a.SecretResolver.RememberDistinct(norm.Name, literal)
 	}
 	if a.SecretResolver != nil {
 		a.SecretResolver.Invalidate(workspaceID)
@@ -243,9 +243,44 @@ func (a *App) rememberProjectSecrets(workspaceID string) {
 			continue
 		}
 		if b, err := a.cfg.Secrets.Get(projectsecrets.SecretKey(workspaceID, e.Name)); err == nil && len(b) > 0 {
-			a.SecretResolver.Remember(e.Name, string(b))
+			a.SecretResolver.RememberDistinct(e.Name, string(b))
 		}
 	}
+}
+
+// ProjectSecretsReadyForArchive reports whether every project secret of a
+// workspace is known in this process, so transcript outputs can be archived
+// without leaking values that were never resolved after a restart.
+func (a *App) ProjectSecretsReadyForArchive(workspaceID string) bool {
+	if a == nil || a.ProjectSecrets == nil {
+		return true
+	}
+	entries, err := a.ProjectSecrets.List(workspaceID)
+	if err != nil {
+		return false
+	}
+	if len(entries) == 0 {
+		return true
+	}
+	if a.SecretResolver != nil && a.SecretResolver.ResolvedAll(workspaceID) {
+		return true
+	}
+	// Host-vault literals are preloaded from the keychain without a
+	// provider login, so a workspace with only those can still be redacted
+	// after a restart.
+	a.rememberProjectSecrets(workspaceID)
+	for _, e := range entries {
+		if e.Provider != projectsecrets.ProviderVault {
+			return false
+		}
+		if e.HasValue && a.cfg.Secrets != nil {
+			// A locked keychain leaves the value unknown, so unmasked.
+			if _, err := a.cfg.Secrets.Get(projectsecrets.SecretKey(workspaceID, e.Name)); err != nil && !errors.Is(err, credentials.ErrNotFound) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func projectSecretKey(workspaceID, name string) string {

@@ -392,6 +392,7 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 			tk.session.Status = "running"
 		} else if tk.session.Status == "running" && ts.conv.Known > 0 {
 			tk.session.Status = "idle"
+			s.archiveTaskOutputs(v, tk)
 		}
 	}
 	title := ts.conv.Title
@@ -1352,7 +1353,6 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 					s.showConversation(v, tk)
 					s.saveTerminalConversation(tk)
 					s.exportTerminal(v, tk)
-					s.archiveTaskOutputs(v, tk)
 				} else if ts.conv.Unreadable() && ts.unreadable == "" {
 					// Lines none of which this version reads change no
 					// entry: say so and show the terminal.
@@ -1461,6 +1461,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		tk.meta.UpdatedAt = time.Now().UTC()
 		s.saveTask(v, tk)
 		s.exportTerminal(v, tk)
+		s.archiveTaskOutputs(v, tk)
 		s.staleFiles(ts.dir)
 		ts.changesAt = time.Time{}
 		s.notifyTerminalRemote(v, tk, false)
@@ -1716,6 +1717,7 @@ func (s *Shell) terminalStatus(v *wsView, tk *taskView, gen int, r progstatus.Re
 			// The turn's last lines may have been read while it still ran:
 			// the ledger takes the turn now, not at the next change.
 			s.exportTerminal(v, tk)
+			s.archiveTaskOutputs(v, tk)
 		}
 	}
 }

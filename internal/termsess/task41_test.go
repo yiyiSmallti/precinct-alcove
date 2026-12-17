@@ -1,6 +1,7 @@
 package termsess
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -76,5 +77,38 @@ func TestRecordsRedactProjectSecrets(t *testing.T) {
 		if !strings.Contains(string(b), "«secret:TOKEN»") {
 			t.Errorf("%s was not redacted: %s", name, b)
 		}
+	}
+}
+
+func TestDecideRedactsSecretToolInputUnderStructuralFieldNames(t *testing.T) {
+	dir := t.TempDir()
+	const secret = "gkfjsl-woeurn-9931"
+	rec := &Records{
+		Dir:    dir,
+		Redact: func(s string) string { return strings.ReplaceAll(s, secret, "«secret:PROJECT_KEY»") },
+	}
+	input := []byte(`{"key":"` + secret + `","type":"` + secret + `","args":{"key":"` + secret + `"}}`)
+	if err := rec.Decide(Decision{
+		WorkspaceID: "w1", SessionID: "s1", RequestID: "req-1", Tool: "mcp",
+		Input: input, Outcome: "allow",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, DecisionsName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), secret) {
+		t.Fatalf("decisions.jsonl leaked secret in tool args: %s", b)
+	}
+	if strings.Count(string(b), "«secret:PROJECT_KEY»") != 3 {
+		t.Fatalf("tool argument secret values were not all redacted: %s", b)
+	}
+	var row map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(b))), &row); err != nil {
+		t.Fatalf("decisions.jsonl invalid: %v (%s)", err, b)
+	}
+	if row["workspaceId"] != "w1" || row["sessionId"] != "s1" || row["tool"] != "mcp" {
+		t.Errorf("record schema fields changed: %v", row)
 	}
 }

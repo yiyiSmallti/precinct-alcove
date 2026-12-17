@@ -150,6 +150,9 @@ func (s *Store) Add(in AddInput) (Artifact, bool, error) {
 	if len(in.Content) > MaxContentBytes {
 		return Artifact{}, false, &Error{Msg: "成果超过 10 MB 上限"}
 	}
+	// Redaction deliberately skips very short or common secret values
+	// (see projectsecrets.RememberDistinct): masking words like "test",
+	// "true" or "3000" would rewrite ordinary prose and generated HTML.
 	in.Content = s.redactBytes(in.Content)
 	in.Title = s.redactText(in.Title)
 	in.OriginalFileName = s.redactText(in.OriginalFileName)
@@ -374,7 +377,14 @@ func sanitizeExportName(s string) string {
 
 // Delete removes a local artifact and all its versions. An artifact with
 // live remote copies must be retracted first so no remote copy is orphaned.
-func (s *Store) Delete(id string) error {
+func (s *Store) Delete(id string) error { return s.delete(id, false) }
+
+// DeleteLocalOnly removes a local artifact and all its versions while
+// leaving any remote publications in place. The caller must have warned the
+// user that the online copies remain reachable and asked for confirmation.
+func (s *Store) DeleteLocalOnly(id string) error { return s.delete(id, true) }
+
+func (s *Store) delete(id string, keepRemote bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx, err := s.readIndex()
@@ -394,7 +404,7 @@ func (s *Store) Delete(id string) error {
 	if removed == nil {
 		return &Error{Msg: "成果不存在"}
 	}
-	if len(removed.Publications) > 0 {
+	if len(removed.Publications) > 0 && !keepRemote {
 		return &Error{Msg: "这个成果还有未撤回的远端发布，请先撤回再删除"}
 	}
 	for _, v := range removed.Versions {

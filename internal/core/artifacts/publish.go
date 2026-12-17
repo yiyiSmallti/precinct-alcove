@@ -660,6 +660,14 @@ func (s *Store) publishS3(ctx context.Context, a Artifact, n int, cfg PublishCon
 type gistResponse struct {
 	ID      string `json:"id"`
 	HTMLURL string `json:"html_url"`
+	Owner   *struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+	} `json:"owner,omitempty"`
+}
+
+func gistTokenFingerprint(token string) string {
+	return sha256Hex([]byte(token))
 }
 
 func (s *Store) gistRequest(ctx context.Context, method, apiBase, token, id string, body []byte) (*http.Response, error) {
@@ -681,14 +689,101 @@ func (s *Store) gistRequest(ctx context.Context, method, apiBase, token, id stri
 	return s.httpClient().Do(req)
 }
 
-func (s *Store) deleteGistRemote(ctx context.Context, apiBase, token, id string) error {
+func (s *Store) gistCurrentAccount(ctx context.Context, apiBase, token string) (int64, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(apiBase, "/")+"/user", nil)
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "Alcove")
+	resp, err := s.httpClient().Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		detail := readErrorBody(resp)
+		if detail == "" {
+			detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		return 0, "", errors.New(detail)
+	}
+	var out struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return 0, "", err
+	}
+	if out.ID == 0 && out.Login == "" {
+		return 0, "", errors.New("GitHub 没有返回账号信息")
+	}
+	return out.ID, out.Login, nil
+}
+
+func gistAccountLabel(id int64, login string) string {
+	if login != "" && id != 0 {
+		return fmt.Sprintf("%s（%d）", login, id)
+	}
+	if login != "" {
+		return login
+	}
+	if id != 0 {
+		return fmt.Sprintf("%d", id)
+	}
+	return "未知账号"
+}
+
+// gistMissingIsWithdrawn decides whether a Gist 404 can be trusted as
+// "already gone". The same token proves the same GitHub account; a changed
+// token is only safe when the recorded account matches the current one.
+// Old records without account identity cannot be verified and stay
+// unretracted with an explanation rather than being silently dropped.
+func (s *Store) gistMissingIsWithdrawn(ctx context.Context, apiBase, token string, pub Publication) error {
+	if pub.GistTokenHash != "" && pub.GistTokenHash == gistTokenFingerprint(token) {
+		return nil
+	}
+	hasAccount := pub.GistAccountID != 0 || pub.GistAccount != ""
+	if hasAccount {
+		id, login, err := s.gistCurrentAccount(ctx, apiBase, token)
+		if err != nil {
+			return fmt.Errorf("Gist 返回 404，但当前 GitHub 账号无法确认（%v）；发布时的账号是 %s，不能当作已撤回", err, gistAccountLabel(pub.GistAccountID, pub.GistAccount))
+		}
+		same := false
+		if pub.GistAccountID != 0 && id != 0 {
+			same = pub.GistAccountID == id
+		} else {
+			same = pub.GistAccount != "" && strings.EqualFold(pub.GistAccount, login)
+		}
+		if same {
+			return nil
+		}
+		return fmt.Errorf("Gist 返回 404：当前 GitHub 账号 %s 不是发布时的账号 %s；旧 Gist 可能仍可访问，不能当作已撤回", gistAccountLabel(id, login), gistAccountLabel(pub.GistAccountID, pub.GistAccount))
+	}
+	if pub.GistTokenHash != "" {
+		// Different token and no account saved: say which account the
+		// current token belongs to when possible, but never treat it as gone.
+		if id, login, err := s.gistCurrentAccount(ctx, apiBase, token); err == nil {
+			return fmt.Errorf("Gist 返回 404：当前使用 GitHub 账号 %s，但发布记录没有保存发布时的账号，无法确认旧 Gist 是否已撤回", gistAccountLabel(id, login))
+		}
+		return errors.New("Gist 返回 404：当前 GitHub Token 与发布时不同，发布记录也没有保存账号信息，无法确认旧 Gist 是否已撤回")
+	}
+	return errors.New("Gist 返回 404：这条发布记录较早，没有保存 GitHub 账号或令牌信息，无法确认当前账号是否为发布时的账号，不能当作已撤回")
+}
+
+func (s *Store) deleteGistRemote(ctx context.Context, apiBase, token, id string, pub Publication) error {
 	resp, err := s.gistRequest(ctx, http.MethodDelete, apiBase, token, id, nil)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return s.gistMissingIsWithdrawn(ctx, apiBase, token, pub)
 	}
 	detail := readErrorBody(resp)
 	if detail == "" {
@@ -712,12 +807,16 @@ func (s *Store) publishGist(ctx context.Context, a Artifact, n int, cfg PublishC
 	}
 	public := cfg.Gist.Public
 	newPub := Publication{
-		Target:      TargetGist,
-		RemoteName:  remoteName,
-		Version:     n,
-		PublishedAt: s.now(),
-		APIBaseURL:  apiBase,
-		Public:      &public,
+		Target:        TargetGist,
+		RemoteName:    remoteName,
+		Version:       n,
+		PublishedAt:   s.now(),
+		APIBaseURL:    apiBase,
+		Public:        &public,
+		GistTokenHash: gistTokenFingerprint(token),
+	}
+	if prev, ok := a.PublicationFor(TargetGist); ok {
+		newPub.GistAccountID, newPub.GistAccount = prev.GistAccountID, prev.GistAccount
 	}
 	create := func() (Publication, error) {
 		createBody, _ := json.Marshal(map[string]any{
@@ -747,6 +846,14 @@ func (s *Store) publishGist(ctx context.Context, a Artifact, n int, cfg PublishC
 		p := newPub
 		p.RemoteID = out.ID
 		p.URL = out.HTMLURL
+		if out.Owner != nil {
+			if out.Owner.ID != 0 {
+				p.GistAccountID = out.Owner.ID
+			}
+			if out.Owner.Login != "" {
+				p.GistAccount = out.Owner.Login
+			}
+		}
 		if p.URL == "" {
 			p.URL = "https://gist.github.com/" + out.ID
 		}
@@ -766,8 +873,8 @@ func (s *Store) publishGist(ctx context.Context, a Artifact, n int, cfg PublishC
 			if err != nil {
 				return Publication{}, nil, err
 			}
-			if err := s.deleteGistRemote(ctx, existingAPI, token, existing.RemoteID); err != nil {
-				if rerr := s.deleteGistRemote(ctx, apiBase, token, created.RemoteID); rerr != nil {
+			if err := s.deleteGistRemote(ctx, existingAPI, token, existing.RemoteID, existing); err != nil {
+				if rerr := s.deleteGistRemote(ctx, apiBase, token, created.RemoteID, created); rerr != nil {
 					return Publication{}, nil, &Error{Msg: fmt.Sprintf("切换 Gist 公开状态失败：旧 Gist 未能撤回（%v），新建的 Gist 也未能删除（%s，%v），请手动删除", err, created.URL, rerr)}
 				}
 				return Publication{}, nil, &Error{Msg: "切换 Gist 公开状态失败：旧 Gist 未能撤回：" + err.Error()}
@@ -785,6 +892,9 @@ func (s *Store) publishGist(ctx context.Context, a Artifact, n int, cfg PublishC
 		}
 		if resp.StatusCode == http.StatusNotFound {
 			resp.Body.Close()
+			if err := s.gistMissingIsWithdrawn(ctx, existingAPI, token, existing); err != nil {
+				return Publication{}, nil, &Error{Msg: "发布到 GitHub Gist 失败：" + err.Error()}
+			}
 			created, err := create()
 			if err != nil {
 				return Publication{}, nil, err
@@ -809,6 +919,14 @@ func (s *Store) publishGist(ctx context.Context, a Artifact, n int, cfg PublishC
 		p := newPub
 		p.RemoteID = out.ID
 		p.URL = out.HTMLURL
+		if out.Owner != nil {
+			if out.Owner.ID != 0 {
+				p.GistAccountID = out.Owner.ID
+			}
+			if out.Owner.Login != "" {
+				p.GistAccount = out.Owner.Login
+			}
+		}
 		if p.URL == "" {
 			p.URL = existing.URL
 		}
@@ -871,7 +989,7 @@ func (s *Store) retractGist(ctx context.Context, pub Publication) error {
 	if apiBase == "" {
 		apiBase = defaultGistAPI
 	}
-	if err := s.deleteGistRemote(ctx, apiBase, token, pub.RemoteID); err != nil {
+	if err := s.deleteGistRemote(ctx, apiBase, token, pub.RemoteID, pub); err != nil {
 		return fmt.Errorf("GitHub Gist 发布撤回失败：%w", err)
 	}
 	return nil
