@@ -62,7 +62,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if !overview && s.sheetW(c) >= 1100 && tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
-		if n := s.prLink(v, tk); !overview && n > 0 && s.sheetW(c) >= 1100 {
+		if n := s.prLink(v, tk); !overview && n > 0 && s.sideRoom(c) {
 			tag(c, pal, fmt.Sprintf("分支 PR #%d", n))
 		}
 	}, actions: func() {
@@ -127,6 +127,8 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			switch {
 			case ts.missing:
 				s.installCard(c, pal, v, tk)
+			case view == viewTerminal && s.terminalInSide(v, tk):
+				s.terminalOverview(c, pal, v, tk)
 			case view == viewTerminal:
 				s.terminalPane(c, pal, v, tk)
 			default:

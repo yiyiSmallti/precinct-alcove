@@ -463,6 +463,13 @@ func (a *App) PutBot(d bots.Def, soul string) (bots.Bot, error) {
 
 // RemoveBot deletes a contact; withMemory deletes its memory too.
 func (a *App) RemoveBot(id string, withMemory bool) error {
+	b, err := a.Bots.Get(id)
+	if err != nil {
+		return err
+	}
+	if !a.CanRemoveBot(b.Home, b.Source) {
+		return errors.New("只能删除本机自建或导入的助手")
+	}
 	if err := a.Bots.Remove(id, withMemory); err != nil {
 		return err
 	}

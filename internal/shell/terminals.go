@@ -392,9 +392,9 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 // window shows, sends it the first message once the program runs, and
 // shows it when the host's state comes back.
 func (s *Shell) startHostTerminal(v *wsView, program, first string) {
-	s.startHostWithOptions(v, program, first, termsess.Options{})
+	s.startHostWithOptions(v, program, first, termsess.Options{}, nil)
 }
-func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options) {
+func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options, side *sideState) {
 	wsID, hostID := v.ws.ID, s.hostID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -411,17 +411,28 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 			err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: wsID, SessionID: started.SessionID, Text: first}, nil)
 		}
 		s.post(func() {
+			if side != nil && (s.views[wsID] != v || !s.showsHost()) {
+				return
+			}
 			if err != nil {
+				if side != nil {
+					s.notice = "无法打开终端：" + describe(err)
+					return
+				}
 				if vv := s.views[wsID]; vv != nil {
 					vv.err = "在宿主上开终端会话失败：" + describe(err)
 				}
 				return
 			}
 			// The new session is the one shown once the host's state is back.
-			if vv := s.views[wsID]; vv != nil {
-				vv.pendingCurrent = started.SessionID
+			if side != nil {
+				s.showSideTerminal(v, side, started.SessionID)
+			} else {
+				if vv := s.views[wsID]; vv != nil {
+					vv.pendingCurrent = started.SessionID
+				}
+				s.focus(wsID)
 			}
-			s.focus(wsID)
 			s.refreshActiveRemote()
 		})
 	}()
@@ -431,7 +442,7 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 	if s.isRemote() && s.showsHost() && !worktree {
 		// This computer's resident host runs it (ADR 0017 第 2 期): it lives
 		// on when the window closes.
-		s.startHostWithOptions(v, program, first, v.cliOptions(program, first))
+		s.startHostWithOptions(v, program, first, v.cliOptions(program, first), nil)
 		return nil
 	}
 	if s.isRemote() {
@@ -440,7 +451,7 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 		v.err = remoteTerminalErr
 		return nil
 	}
-	return s.startTerminal(v, program, worktree, nil, "", "", first)
+	return s.startTerminal(v, program, worktree, nil, "", "", first, nil)
 }
 
 // newTerminalIn starts a terminal session that takes over task from (切换
@@ -450,10 +461,10 @@ func (s *Shell) newTerminalIn(v *wsView, program string, wt *worktree.Info, titl
 		v.err = remoteTerminalErr
 		return nil
 	}
-	return s.startTerminal(v, program, false, wt, title, from, first)
+	return s.startTerminal(v, program, false, wt, title, from, first, nil)
 }
 
-func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string) *taskView {
+func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string, side *sideState) *taskView {
 	id := "term-" + newID()[:16]
 	if title == "" {
 		title = termsess.Title(program)
@@ -472,8 +483,12 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 		tk.term.options = v.cliOptions(program, first)
 	}
 	tk.term.conv = termsess.NewConversation(program)
-	v.current = id
-	s.focus(v.ws.ID)
+	if side != nil {
+		s.showSideTerminal(v, side, id)
+	} else {
+		v.current = id
+		s.focus(v.ws.ID)
+	}
 	if s.App != nil {
 		s.App.BroadcastTerminalStateChanged("terminal.created")
 	}

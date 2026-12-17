@@ -1,0 +1,91 @@
+package shell
+
+import (
+	vterm "github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
+)
+
+func (s *Shell) newSideTerminal(v *wsView, tk *taskView, side *sideState) {
+	if s.showsHost() {
+		s.startHostWithOptions(v, termsess.Shell, "", termsess.Options{}, side)
+		return
+	}
+	if s.isRemote() {
+		return
+	}
+	var wt *worktree.Info
+	if tk != nil {
+		wt = tk.meta.Worktree
+	}
+	s.startTerminal(v, termsess.Shell, false, wt, "", "", "", side)
+}
+
+// Keep a delayed host reply in the column that requested the shell.
+func (s *Shell) showSideTerminal(v *wsView, side *sideState, id string) {
+	tab := sideTab{kind: tabTerminal, id: tabIDTerminal(id), task: id}
+	if s.sideOf(v) == side {
+		s.sideOpen(v, tab)
+	} else {
+		side.tab(tab)
+	}
+}
+
+// MyGo measures one grid per terminal. Never let two views compete to
+// resize the same PTY or receive its keystrokes.
+func (s *Shell) terminalInSide(v *wsView, tk *taskView) bool {
+	front := tk.side.front()
+	return front != nil && front.kind == tabTerminal && front.task == tk.meta.ID && s.sideShown(v)
+}
+
+func (s *Shell) terminalOverview(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+		ui.Row(c).Padding(8, 16).AlignItems(ui.Center).Gap(8).Children(func() {
+			heading(c, "任务概览", headingCard)
+			ui.Spacer(c)
+			if smallButton(c, btnSecondary, "将终端移回主区域").Clicked() {
+				tk.side.closeTab(tabIDTerminal(tk.meta.ID))
+			}
+		})
+		s.overviewContent(c, pal, v, tk, changes{})
+	})
+}
+
+func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID string) {
+	tk := v.tasks[taskID]
+	ui.Column(c).Key("side-terminal:" + taskID).Grow(1).MinHeight(0).Children(func() {
+		switch {
+		case !tk.isTerminal() || tk.term == nil && !s.showsHost():
+			ui.Text(c, "这个终端没有连接").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
+			return
+		case tk.term != nil:
+			s.terminalPane(c, pal, v, tk)
+		default:
+			hs := s.hostScreenFor(v, tk)
+			switch {
+			case hs.err != "":
+				ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
+			case hs.term != nil:
+				ui.Column(c).Key("side-hostterm:"+taskID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
+					// Host frames address absolute cells. A narrower grid loses
+					// the ends of lines when the next frame moves the cursor.
+					// Allow room for the default 13-point monospace cells.
+					ui.ScrollBoth(c).Grow(1).MinHeight(0).Children(func() {
+						vterm.View(c, hs.term).Fill().MinWidth(float32(hs.cols)*9 + 16).MinHeight(float32(hs.rows)*18 + 8).AutoFocus()
+					})
+				})
+			}
+		}
+		if tk.meta.Terminal.Program == termsess.Shell && tk.meta.Terminal.Exited && v.current != taskID {
+			if tk.term == nil {
+				if smallButton(c, btnSecondary, "继续").Clicked() {
+					s.resumeHostTerminal(v, tk)
+				}
+			} else if !tk.term.launching && tk.term.term == nil && smallButton(c, btnSecondary, "继续").Clicked() {
+				s.launchTerminal(v, tk, false, false, "")
+			}
+		}
+	})
+}

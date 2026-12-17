@@ -156,6 +156,7 @@ func (s *Shell) prDetails(c *ui.Context, pal *palette, tk *taskView) {
 		// the same whichever service holds the request.
 		railLink(c, pal, "在浏览器里打开", true, func() { go openURL(pr.URL) })
 	}
+	prComments(c, pal, pr)
 }
 
 // prPill is how a pull request stands in one word: how many of its checks
@@ -166,6 +167,9 @@ func prPill(pr *forge.PR) (mark, string) {
 		return markDone, "已合并"
 	case "closed":
 		return markRest, "已关闭"
+	}
+	if pr.Mergeable == "conflicting" {
+		return prStateWord(pr)
 	}
 	failed, pending := 0, 0
 	for _, ck := range pr.Checks {
@@ -252,6 +256,10 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		s.openKind(v, tk, tabChanges)
 	}
 
+	if tk.isTerminal() && s.showsHost() {
+		s.prCard(c, pal, v, tk)
+		return
+	}
 	pr := tk.pr.pr
 	if pr == nil {
 		return

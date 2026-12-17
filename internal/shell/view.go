@@ -41,6 +41,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
 		s.teamFolderDialog(c, pal)
+		s.botRemovalDialog(c, pal)
 		// A different conversation must never inherit an unfinished password field.
 		if f := s.vault; f != nil && !f.visible {
 			s.closeVault(false)
