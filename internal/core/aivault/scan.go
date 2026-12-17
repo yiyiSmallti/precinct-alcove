@@ -23,6 +23,7 @@ import (
 type Scanner struct {
 	Home, DataDir string
 	Env           func(string) string
+	Skip          []string // agents whose sessions are left out
 	cache         map[string]cached
 }
 type cached struct {
@@ -84,7 +85,7 @@ func (x *scan) publish(s Session) {
 		return
 	}
 	key := s.Key()
-	if x.hidden[key] {
+	if x.hidden[key] || slices.Contains(x.Skip, s.Agent) {
 		return
 	}
 	s.Dir = localDir(s.Dir)
@@ -170,6 +171,9 @@ func unchanged(a, b os.FileInfo) bool {
 var sessionUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 func (x *scan) read(agent, path, id string) []Session {
+	if slices.Contains(x.Skip, agent) {
+		return nil
+	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		x.issue(err)

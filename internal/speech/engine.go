@@ -85,7 +85,7 @@ func installEngine(ctx context.Context, speechRoot string, d *Downloader, spec M
 // maxEngineFile bounds one unpacked file.
 const maxEngineFile = 64 << 20
 
-// unpackEngine takes whisper-cli and the libraries it loads out of the
+// unpackEngine takes whisper-cli, whisper-server and the libraries it loads out of the
 // release's zip, by their base names, and leaves the other tools.
 func unpackEngine(archive, dir string) error {
 	z, err := zip.OpenReader(archive)
@@ -97,7 +97,7 @@ func unpackEngine(archive, dir string) error {
 	for _, f := range z.File {
 		name := strings.ToLower(path.Base(f.Name))
 		lib := strings.HasSuffix(name, ".dll") && (strings.HasPrefix(name, "ggml") || name == "whisper.dll" || strings.HasPrefix(name, "libomp"))
-		if name != "whisper-cli.exe" && !lib || !f.Mode().IsRegular() {
+		if name != "whisper-cli.exe" && name != "whisper-server.exe" && !lib || !f.Mode().IsRegular() {
 			continue
 		}
 		if err := unpackFile(f, filepath.Join(dir, name)); err != nil {

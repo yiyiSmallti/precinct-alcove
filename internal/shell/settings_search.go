@@ -244,6 +244,10 @@ func (s *Shell) settingCommands() []command {
 	if running > 0 {
 		add(tabAgents, "agents:running", "agents:running", tx("正在运行的执行者"), "执行者 运行中 停止 runtime")
 	}
+	if !s.isRemote() && s.App != nil {
+		row(tabAgents, "", tx("新会话打开为"), "执行者 默认 对话 终端 chat terminal default")
+		row(tabAgents, "", tx("自动更新执行者"), "执行者 自动更新 auto update agents")
+	}
 	if !s.isRemote() {
 		if s.daemon.manager != nil {
 			add(tabAgents, "agents:terminal-daemon", "agents:terminal-daemon", tx("终端守护进程"), "终端 守护进程 后台终端 daemon terminal")
@@ -286,6 +290,8 @@ func (s *Shell) settingCommands() []command {
 	if !s.showsHost() && s.cliLimits.Workers != 0 {
 		row(tabOther, "other:cli", tx("同时工作的执行者"), "编排 并发 上限 workers limit")
 		row(tabOther, "other:cli", tx("执行者嵌套层数"), "编排 主控 层数 depth nesting")
+		row(tabOther, "other:cli", tx("做完后自动关闭终端"), "编排 执行者 释放 关闭 auto release workers")
+		row(tabOther, "other:cli", tx("主控可以替执行者审批"), "编排 主控 审批 权限 coordinator approve")
 	}
 	add(tabOther, "other:project-secrets", "other:project-secrets", tx("项目密钥"), "密钥 项目 环境变量 钥匙串 secret secrets project env keychain")
 	row(tabOther, "other:project-secrets", tx("工作区"), "项目密钥 工作区 secret workspace")
@@ -301,6 +307,9 @@ func (s *Shell) settingCommands() []command {
 			row(tabOther, "other:voice", tx("识别程序"), "语音 识别 程序 whisper.cpp whisper")
 			row(tabOther, "other:voice", tx("识别模型"), "语音 识别 模型 model")
 			row(tabOther, "other:voice", tx("使用显卡加速"), "语音 显卡 GPU 加速 acceleration")
+			if speech.WhisperServer(s.voice.form.engine) != "" {
+				row(tabOther, "other:voice", tx("识别模型留在内存里"), "语音 模型 常驻 加载 内存 keep model loaded")
+			}
 		}
 		row(tabOther, "other:voice", tx("说话的语言"), "语音 语言 language")
 		row(tabOther, "other:voice", tx("麦克风"), "语音 麦克风 输入 microphone")
@@ -350,6 +359,9 @@ func (s *Shell) settingCommands() []command {
 	if s.prefs.proxyDraft.mode == 1 || !s.prefs.proxyDraft.loaded && s.settings.NetworkProxy.Mode == "manual" {
 		row(tabOther, "other:advanced", tx("HTTP 代理"), "代理地址 proxy")
 		row(tabOther, "other:advanced", tx("不走代理"), "no proxy")
+	}
+	if !s.isRemote() {
+		row(tabOther, "other:advanced", tx("只用 HTTP/1.1"), "高级与诊断 网络 兼容 代理 http2 http/1.1 compatibility")
 	}
 	row(tabOther, "other:advanced", tx("诊断包"), "高级与诊断 导出日志 diagnostics")
 	if s.App != nil && s.App.DefaultScratchDir() != "" {
@@ -403,6 +415,8 @@ func (s *Shell) settingCommands() []command {
 		row(tabDevices, "", tx("已信任设备"), "移除设备 信任设备 trusted devices")
 		add(tabDevices, "devices:pair", "devices:pair", tx("快速配对"), "快速配对 配对码 pair")
 		row(tabDevices, "devices:pair", tx("生成本机配对码"), "快速配对 配对码")
+		row(tabDevices, "devices:pair", tx("配对码里的网络"), "快速配对 网络接口 网卡 局域网 network interface")
+		row(tabDevices, "devices:pair", tx("自定义地址"), "快速配对 公网 域名 端口转发 custom address")
 		row(tabDevices, "devices:pair", tx("配对另一台设备"), "快速配对 输入配对码")
 		add(tabDevices, "devices:auth", "devices:auth", tx("账号绑定"), "登录 账户 账号 account login")
 		if s.App.Mesh.AccountBinding() != nil {
@@ -436,6 +450,7 @@ func (s *Shell) settingCommands() []command {
 		}
 		sub(usageAccounts, tx("自动换号"), "账号与额度 达到限额时 限额 切换账号 switch account limit")
 		sub(usageBar, tx("底部状态栏"), "状态栏 显示 隐藏 额度 远程 任务数 status bar")
+		sub(usageBar, tx("Claude 缓存倒计时"), "提示缓存 缓存 计时 过期 prompt cache timer")
 		sub(usageBar, tx("本机防睡眠"), "防睡眠 不睡眠 始终 sleep keep awake")
 	}
 
@@ -450,6 +465,13 @@ func (s *Shell) settingCommands() []command {
 	row(tabNotifications, "", tx("应用在前台时不弹"), "通知 免打扰 前台 suppress when focused")
 	if runtime.GOOS == "darwin" {
 		add(tabNotifications, "", "Dock 角标计入等你处理", tx("系统通知、提示音与 Dock 角标"), "通知 Dock 角标 未读 等你处理 dock badge")
+	}
+	row(tabNotifications, "", tx("电脑与设备"), "通知 电脑 设备 computer devices")
+	row(tabNotifications, "", tx("磁盘快满"), "通知 磁盘 空间 disk space low")
+	row(tabNotifications, "", tx("后台浏览器标签过多"), "通知 浏览器 标签 内存 hidden browser tabs")
+	if s.hostID == "" {
+		row(tabNotifications, "", tx("聊天记录过大"), "通知 聊天记录 占用 空间 chat history size")
+		row(tabNotifications, "", tx("设备上线和离线"), "通知 设备 上线 下线 离线 断开 device online offline")
 	}
 	add(tabNotifications, "", "声音与测试", tx("声音与测试"), "通知 声音 提示音 测试 sound test")
 	row(tabNotifications, "", tx("提示音"), "通知 声音 提示音 sound")

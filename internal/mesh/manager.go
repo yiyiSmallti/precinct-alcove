@@ -120,6 +120,8 @@ type Manager struct {
 	allowControl bool
 	listenAddr   string
 	relayAddr    string
+	pairIface    string // the interface pairing codes name; "" for all
+	pairAddr     string // one more address others may reach this device at
 	ln           net.Listener
 	relayClient  *relay.Client
 	binding      *auth.AccountBinding
@@ -518,9 +520,12 @@ func (m *Manager) Fingerprint() string {
 }
 
 // DirectAddrs returns the local addresses other devices can reach directly.
-func (m *Manager) DirectAddrs() []string {
+func (m *Manager) DirectAddrs() []string { return m.directAddrs("") }
+
+// directAddrs is DirectAddrs of one network interface, or of all with "".
+func (m *Manager) directAddrs(only string) []string {
 	m.mu.Lock()
-	ln := m.ln
+	ln, extra := m.ln, m.pairAddr
 	m.mu.Unlock()
 	if ln == nil {
 		return nil
@@ -529,12 +534,21 @@ func (m *Manager) DirectAddrs() []string {
 	if err != nil {
 		return nil
 	}
-	// If bound to a specific non-wildcard address (e.g. 127.0.0.1), advertise only that address.
-	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
-		return []string{net.JoinHostPort(ip.String(), port)}
-	}
 	var out []string
 	seen := map[string]bool{}
+	if extra != "" {
+		// The user's own address comes first: it is the one that works.
+		h, p, err := net.SplitHostPort(extra)
+		if err != nil {
+			h, p = extra, port
+		}
+		seen[net.JoinHostPort(h, p)] = true
+		out = append(out, net.JoinHostPort(h, p))
+	}
+	// If bound to a specific non-wildcard address (e.g. 127.0.0.1), advertise only that address.
+	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
+		return append(out, net.JoinHostPort(ip.String(), port))
+	}
 	add := func(h string) {
 		a := net.JoinHostPort(h, port)
 		if !seen[a] {
@@ -545,7 +559,7 @@ func (m *Manager) DirectAddrs() []string {
 	var v6 []ipv6Cand
 	if ifaces, err := net.Interfaces(); err == nil {
 		for _, iface := range ifaces {
-			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || only != "" && iface.Name != only {
 				continue
 			}
 			addrs, _ := iface.Addrs()
@@ -612,7 +626,7 @@ func (m *Manager) GeneratePairingCode(ttl time.Duration) (string, time.Time, err
 		DeviceName: m.Identity.Device,
 		PublicKey:  pubB64,
 		Token:      tok,
-		Addrs:      m.DirectAddrs(),
+		Addrs:      m.pairingAddrs(),
 		RelayAddr:  relayAddr,
 		Signal:     signal,
 		ExpiresAt:  exp,

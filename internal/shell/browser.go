@@ -41,6 +41,7 @@ type browserTab struct {
 	title   string       // the page's title
 	failed  string       // why the last load failed
 	agentAt time.Time    // when a plugin last acted on the page
+	shown   time.Time    // when the pane last drew the page
 	// held: the user took the page over; plugins' calls are refused until
 	// they hand it back.
 	held        bool

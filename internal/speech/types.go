@@ -75,6 +75,7 @@ type Settings struct {
 	RemoveFillerWords       *bool           `json:"removeFillerWords,omitempty"`       // nil = true
 	StopAfterSilenceSeconds *int            `json:"stopAfterSilenceSeconds,omitempty"` // nil = 60; 0 = off
 	UseGPU                  *bool           `json:"useGPU,omitempty"`                  // nil = true
+	KeepModelMinutes        int             `json:"keepModelMinutes,omitempty"`        // local model kept loaded after use; 0 = not at all, -1 = until Alcove quits
 	WhisperBin              string          `json:"whisperBin,omitempty"`              // optional custom whisper-cli path
 	Vocabulary              []Term          `json:"vocabulary,omitempty"`              // personal terms
 	RepoNameHint            *bool           `json:"repoNameHint,omitempty"`            // nil = true

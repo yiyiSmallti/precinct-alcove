@@ -30,6 +30,9 @@ type LocalTranscriber struct {
 	SpeechRoot string // optional <dataDir>/speech for bundled bin lookup
 	UseGPU     bool
 	Threads    int
+	// Keep is how long the model stays loaded after a recording; 0 loads it
+	// each time, below 0 keeps it until UnloadModel.
+	Keep time.Duration
 }
 
 // whisperNames are the names whisper.cpp's command goes by. "whisper" is not
@@ -90,6 +93,15 @@ func (l *LocalTranscriber) Transcribe(ctx context.Context, req TranscribeRequest
 		return "", err
 	}
 
+	if server := WhisperServer(bin); l.Keep != 0 && server != "" {
+		text, err := l.transcribeResident(ctx, server, req)
+		if err == nil || ctx.Err() != nil {
+			return text, err
+		}
+		// The command below still works when the server does not.
+		UnloadModel()
+	}
+
 	wavPath, err := writeRecording(recordingsDir(l.SpeechRoot), req.PCM)
 	if err != nil {
 		return "", err
@@ -122,23 +134,28 @@ func (l *LocalTranscriber) Transcribe(ctx context.Context, req TranscribeRequest
 	return cleanWhisperOutput(stdout.String()), nil
 }
 
+// rel is p as whisper.cpp gets it, run in the speech folder.
+func (l *LocalTranscriber) rel(p string) string {
+	if r, err := filepath.Rel(l.SpeechRoot, p); err == nil && filepath.IsLocal(r) {
+		return r
+	}
+	return p
+}
+
+func (l *LocalTranscriber) threads() int {
+	if l.Threads > 0 {
+		return l.Threads
+	}
+	return defaultThreads()
+}
+
 // args are whisper-cli's options for one recording.
 func (l *LocalTranscriber) args(wavPath string, req TranscribeRequest) []string {
-	rel := func(p string) string {
-		if r, err := filepath.Rel(l.SpeechRoot, p); err == nil && filepath.IsLocal(r) {
-			return r
-		}
-		return p
-	}
-	threads := l.Threads
-	if threads <= 0 {
-		threads = defaultThreads()
-	}
 	lang := strings.ToLower(strings.TrimSpace(req.Language))
 	if lang == "" {
 		lang = "auto" // left out, whisper-cli takes the speech for English
 	}
-	args := []string{"-m", rel(l.ModelPath), "-f", rel(wavPath), "-l", lang, "-t", strconv.Itoa(threads), "-nt", "-np"}
+	args := []string{"-m", l.rel(l.ModelPath), "-f", l.rel(wavPath), "-l", lang, "-t", strconv.Itoa(l.threads()), "-nt", "-np"}
 	if prompt := BuildWhisperPrompt(promptTerms(req.Terms)); prompt != "" {
 		args = append(args, "--prompt", prompt)
 	}

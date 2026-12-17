@@ -105,6 +105,20 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 		}
 	})
 
+	settingsGroup(c, pal, tx("电脑与设备"), func() {
+		watch := func(label, hint string, on bool, change func(*app.NotificationSettings)) {
+			option(label, hint, on, disabled, func(n *app.NotificationSettings) { change(n); s.armDeviceWatch(watchFirst) })
+		}
+		watch(tx("磁盘快满"), tx("可用空间不到 10 GB（小磁盘为 5%）时提醒，每天最多一次。"), cfg.DiskLow, func(n *app.NotificationSettings) { n.DiskLow = app.BoolPtr(!cfg.DiskLow) })
+		if s.hostID == "" {
+			watch(tx("聊天记录过大"), tx("占用超过 2 GB 时提醒，每天最多一次。"), cfg.ChatLarge, func(n *app.NotificationSettings) { n.ChatLarge = app.BoolPtr(!cfg.ChatLarge) })
+		}
+		watch(tx("后台浏览器标签过多"), tx("10 个以上的标签超过一小时没看时提醒，每天最多一次。"), cfg.HiddenTabs, func(n *app.NotificationSettings) { n.HiddenTabs = app.BoolPtr(!cfg.HiddenTabs) })
+		if s.hostID == "" {
+			watch(tx("设备上线和离线"), tx("已配对的电脑或手机连上、断开时提醒。"), cfg.DeviceStatus, func(n *app.NotificationSettings) { n.DeviceStatus = app.BoolPtr(!cfg.DeviceStatus) })
+		}
+	})
+
 	settingsGroup(c, pal, tx("声音与测试"), func() {
 		prefRow(c, pal, tx("提示音"), tx("选择内置或自定义提示音后可调节音量。"), func() {
 			ids, labels := notificationSoundMenu(cfg.CustomSoundPath)

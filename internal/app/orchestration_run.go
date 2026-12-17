@@ -590,6 +590,10 @@ func (a *App) reportPause(v *orchView, d orchDispatch, live sessionLive, now tim
 	if live.State == "waiting" {
 		m.Subject = "执行者在等用户处理：" + d.Job.Title
 		m.Body = live.Why + "\n只有用户能在 Alcove 里处理。"
+		if ask, ok := a.workerAsks(d); ok && a.orchLimits().Approve {
+			m.Body = askWords(ask) + "\n用户能在 Alcove 里处理，你也可以在确认它安全、在任务范围内后允许这一次：\nworker-approve --dispatch " + d.ID +
+				" --request " + ask.RequestID + " --reason \"<为什么可以>\"\n拿不准就等用户。"
+		}
 	} else {
 		m.Body = "它的最后一句话：\n" + clipText(a.lastWords(d.Job.Workspace, d.Job.Session), 2000) +
 			"\n\n用 send --to dispatch:" + d.ID + " 让它接着做，或用 worker-stop 停掉。"
@@ -739,7 +743,7 @@ func (v *orchView) keptOpen(d orchDispatch) bool {
 	if keep, said := v.kept[d.ID]; said {
 		return keep
 	}
-	return d.Job.KeepOpen || d.Job.New
+	return d.Job.KeepOpen || d.Job.New || v.keepAll
 }
 
 // releaseAt is when a finished worker's terminal closes by itself; zero

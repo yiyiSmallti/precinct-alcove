@@ -2,6 +2,7 @@ package shell
 
 import (
 	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 )
 
@@ -54,6 +55,11 @@ func (s *Shell) networkProxyRows(c *ui.Context, pal *palette) {
 		})
 		prefRow(c, pal, tx("不走代理"), "", func() {
 			textField(c, pal, &d.noProxy, btnM, true).Label(tx("不走代理列表")).Grow(1)
+		})
+	}
+	if !s.isRemote() && s.App != nil {
+		settingToggle(c, pal, tx("只用 HTTP/1.1"), tx("只用 HTTP/1.1"), tx("公司网络或代理经常断开连接时可以试试，不影响执行者自己的联网。重启 Alcove 后生效。"), s.more().HTTP1, func(on bool) {
+			s.updateMore(func(o *app.MoreOptions) { o.HTTP1 = on })
 		})
 	}
 	if d.err != "" {

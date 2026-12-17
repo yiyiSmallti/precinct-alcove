@@ -23,6 +23,7 @@ type emulatorPane struct {
 	ctx                   context.Context
 	cancel, stop          context.CancelFunc
 	platform              emulator.Platform
+	want                  string // the device to connect to once they are listed
 	devices               []emulator.Device
 	device                emulator.Device
 	busy, notice, problem string
@@ -150,6 +151,7 @@ func (p *emulatorPane) refresh(s *Shell) {
 		if warning != nil {
 			p.problem = warning.Error()
 		}
+		p.connectWanted(s)
 	})
 }
 
@@ -227,10 +229,7 @@ func (s *Shell) emulatorPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		return
 	}
 	if st.emulator == nil {
-		st.emulator = &emulatorPane{platform: emulator.Android}
-		if runtime.GOOS == "darwin" {
-			st.emulator.platform = emulator.IOS
-		}
+		st.emulator = s.newEmulatorPane()
 	}
 	p := st.emulator
 	if s.emulators == nil {
@@ -279,7 +278,7 @@ func (p *emulatorPane) inventory(c *ui.Context, pal *palette, s *Shell) {
 			chip := chipButton(c, pal, string(platform), string(platform), p.platform == platform).Disabled(p.busy != "")
 			chip.Children(func() { ui.Text(c, string(platform)).FontSize(12) })
 			if chip.Clicked() && p.platform != platform {
-				p.platform = platform
+				p.platform, p.want = platform, ""
 				p.refresh(s)
 			}
 		}

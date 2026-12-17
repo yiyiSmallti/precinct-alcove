@@ -45,7 +45,7 @@ func (a *App) ComputerSession(ws string) *computeruse.Session {
 func (a *App) EnableComputer(ws string, on bool) *computeruse.Session {
 	if on {
 		w, err := a.Workspaces.Find(ws)
-		if !computeruse.Supported || err != nil || w.OwnerName() != workspace.Personal || !a.pluginChan.started || a.cfg.Node == "" {
+		if st, readErr := a.Settings(); !computeruse.Supported || readErr != nil || st.More.ComputerOff || err != nil || w.OwnerName() != workspace.Personal || !a.pluginChan.started || a.cfg.Node == "" {
 			return nil
 		}
 	}
