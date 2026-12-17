@@ -16,7 +16,8 @@ import (
 
 const (
 	maxBlameFileBytes = 2 << 20
-	maxBlameCache     = 128
+	maxBlameCache     = 16
+	maxBlameLines     = 50000
 )
 
 var blameRecordHeaderRe = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+) (\d+)$`)
@@ -161,6 +162,9 @@ func ParseBlameIncremental(output string) ([]BlameCommit, []int) {
 			curIdx = idx
 			curStart, _ = strconv.Atoi(m[2])
 			curCount, _ = strconv.Atoi(m[3])
+			if curStart < 1 || curCount < 1 || curStart > maxBlameLines || curCount > maxBlameLines-curStart+1 {
+				return nil, nil
+			}
 			continue
 		}
 		key, val, _ := strings.Cut(line, " ")
@@ -243,7 +247,7 @@ func MapBufferLinesToHead(headLines, bufferLines []string) []int {
 			return mapping
 		}
 	}
-	diffLines := linediff.Lines(strings.Join(headLines, "\n"), strings.Join(bufferLines, "\n"))
+	diffLines := linediff.Lines(strings.Join(headLines, "\n")+"\n", strings.Join(bufferLines, "\n")+"\n")
 	for _, dl := range diffLines {
 		if dl.Kind == linediff.Same && dl.Old >= 1 && dl.New >= 1 {
 			if dl.New-1 < len(mapping) && dl.Old-1 < len(headLines) {
@@ -257,6 +261,24 @@ func MapBufferLinesToHead(headLines, bufferLines []string) []int {
 // BlameFile computes inline Git blame for filePath, attributing unchanged lines to their
 // HEAD commits and marking working-tree edits as uncommitted.
 func BlameFile(ctx context.Context, filePath string) BlameResult {
+	bufBytes, err := readDiskFileLimited(filePath, maxBlameFileBytes)
+	if err != nil {
+		if err == errOutputTooLarge {
+			return BlameResult{Kind: BlameTooLarge}
+		}
+		return BlameResult{Kind: BlameUnavailable}
+	}
+	return BlameBuffer(ctx, filePath, bufBytes)
+}
+
+// BlameBuffer maps the exact preview snapshot to its last committed contents.
+func BlameBuffer(ctx context.Context, filePath string, bufBytes []byte) BlameResult {
+	if bytes.IndexByte(bufBytes, 0) >= 0 {
+		return BlameResult{Kind: BlameUnavailable}
+	}
+	if len(bufBytes) > maxBlameFileBytes || bytes.Count(bufBytes, []byte{'\n'}) >= maxBlameLines {
+		return BlameResult{Kind: BlameTooLarge}
+	}
 	clean := filepath.Clean(filePath)
 	fileDir := filepath.Dir(clean)
 	fileName := filepath.Base(clean)
@@ -280,19 +302,9 @@ func BlameFile(ctx context.Context, filePath string) BlameResult {
 		}
 	}
 	if cached.kind != BlameReady {
-		return BlameResult{Kind: cached.kind, HeadOID: baseline}
+		return BlameResult{Kind: cached.kind, HeadOID: head.oid}
 	}
 
-	bufBytes, err := readDiskFileLimited(clean, maxBlameFileBytes)
-	if err != nil {
-		if err == errOutputTooLarge {
-			return BlameResult{Kind: BlameTooLarge, HeadOID: baseline}
-		}
-		return BlameResult{Kind: BlameUnavailable}
-	}
-	if bytes.IndexByte(bufBytes, 0) >= 0 {
-		return BlameResult{Kind: BlameUnavailable}
-	}
 	bufLines := SplitBlameLines(string(bufBytes))
 	mapping := MapBufferLinesToHead(cached.headLines, bufLines)
 
@@ -307,7 +319,7 @@ func BlameFile(ctx context.Context, filePath string) BlameResult {
 	commits := append([]BlameCommit(nil), cached.commits...)
 	return BlameResult{
 		Kind:    BlameReady,
-		HeadOID: baseline,
+		HeadOID: head.oid,
 		Commits: commits,
 		Lines:   lines,
 	}
@@ -333,12 +345,11 @@ func loadHeadBlame(ctx context.Context, fileDir, fileName, repoPath, oid, baseli
 	}()
 	wg.Wait()
 
-	if blobErr == errOutputTooLarge || blameBig {
+	if blobErr == errOutputTooLarge || blameBig || bytes.Count(blobBytes, []byte{'\n'}) >= maxBlameLines {
 		return &cachedHeadBlame{kind: BlameTooLarge, headOID: baseline}
 	}
 	if blobErr != nil {
-		var ge *gitError
-		if errorsAsGit(blobErr, &ge) {
+		if ge, ok := blobErr.(*gitError); ok {
 			msg := strings.ToLower(ge.stderr)
 			if strings.Contains(msg, "does not exist") || strings.Contains(msg, "not a valid object") || strings.Contains(msg, "path") {
 				return &cachedHeadBlame{kind: BlameUntracked, headOID: baseline}
@@ -357,14 +368,6 @@ func loadHeadBlame(ctx context.Context, fileDir, fileName, repoPath, oid, baseli
 		commits:    commits,
 		lineCommit: lineCommit,
 	}
-}
-
-func errorsAsGit(err error, target **gitError) bool {
-	ge, ok := err.(*gitError)
-	if ok {
-		*target = ge
-	}
-	return ok
 }
 
 func readDiskFileLimited(path string, maxBytes int) ([]byte, error) {

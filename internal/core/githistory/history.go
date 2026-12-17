@@ -1,6 +1,8 @@
 package githistory
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -60,9 +62,8 @@ type tokenStore struct {
 var historyTokens = &tokenStore{entries: map[string]pinnedHistory{}}
 
 const (
-	tokenTTL   = 15 * time.Minute
-	maxTokens  = 64
-	searchScan = 8000
+	tokenTTL  = 15 * time.Minute
+	maxTokens = 64
 )
 
 func filterIdentity(filter FilterMode, refs []string) string {
@@ -155,11 +156,11 @@ func resolveCommitOID(ctx context.Context, dir, ref string) string {
 }
 
 func currentBranchName(ctx context.Context, dir string) string {
-	out, _, err := runGit(ctx, dir, []string{"symbolic-ref", "--quiet", "--short", "HEAD"}, runOpts{})
+	out, _, err := runGit(ctx, dir, []string{"symbolic-ref", "--quiet", "HEAD"}, runOpts{})
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimPrefix(strings.TrimSpace(string(out)), "refs/heads/")
 }
 
 func resolveCurrentRef(ctx context.Context, dir, headOID string) (*Ref, string) {
@@ -298,9 +299,6 @@ func ListRefs(ctx context.Context, dir, query string) ([]Ref, error) {
 		ref := refFromFullName(r.name, r.name, rev)
 		ref.WorktreePath = r.worktreePath
 		refs = append(refs, ref)
-		if len(refs) >= 1000 {
-			break
-		}
 	}
 	sortRefsByCategory(refs)
 	return refs, nil
@@ -475,68 +473,65 @@ func loadFilteredHistory(
 	res *HistoryResult,
 ) (*HistoryResult, error) {
 	lower := strings.ToLower(query)
-	args := []string{
-		"log",
-		"--no-show-signature",
-		"--no-color",
-		"--encoding=UTF-8",
-		"--format=" + logCommitFormat,
-		"-z",
-		"--topo-order",
-		"--decorate=full",
-		"-n" + strconv.Itoa(searchScan),
-		"--stdin",
-	}
-	out, _, err := runGit(ctx, dir, args, runOpts{stdin: strings.Join(revisions, "\n") + "\n"})
+	// Read one NUL-terminated record at a time. A rare match may be
+	// anywhere in the selected history, and a revision-like search string
+	// must never escape the selected branches.
+	args := []string{"log", "--no-show-signature", "--no-color", "--encoding=UTF-8",
+		"--format=" + logCommitFormat, "-z", "--topo-order", "--decorate=full", "--stdin"}
+	cmd := gitCommand(ctx, dir, args, runOpts{stdin: strings.Join(revisions, "\n") + "\n"})
+	var stderr bytes.Buffer
+	cmd.Stderr = &limitedWriter{w: &stderr, limit: 1 << 20}
+	pipe, err := cmd.StdoutPipe()
 	if err != nil {
-		if isPinned && isChangedHistoryError(err) {
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	scan := bufio.NewScanner(pipe)
+	scan.Buffer(make([]byte, 64<<10), 32<<20)
+	scan.Split(func(data []byte, eof bool) (int, []byte, error) {
+		if n := bytes.IndexByte(data, 0); n >= 0 {
+			return n + 1, data[:n], nil
+		}
+		if eof && len(data) > 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	})
+	for scan.Scan() {
+		records := parseLogOutput(scan.Text())
+		if len(records) == 0 || !matchesQuery(records[0], lower) {
+			continue
+		}
+		if skip > 0 {
+			skip--
+			continue
+		}
+		if len(res.Items) == limit {
+			res.HasMore = true
+			break
+		}
+		res.Items = append(res.Items, records[0])
+	}
+	if res.HasMore || scan.Err() != nil {
+		_ = cmd.Process.Kill()
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if scan.Err() != nil {
+		return nil, scan.Err()
+	}
+	if err != nil && !res.HasMore {
+		failure := &gitError{args: args, stderr: stderr.String(), err: err}
+		if isPinned && isChangedHistoryError(failure) {
 			res.HistoryChanged = true
 			return res, nil
 		}
-		return nil, err
+		return nil, failure
 	}
-	all := parseLogOutput(string(out))
-	matched := make([]Commit, 0, limit+1)
-	seen := map[string]bool{}
-	skipped := 0
-	for _, c := range all {
-		if !matchesQuery(c, lower) {
-			continue
-		}
-		seen[c.ID] = true
-		if skipped < skip {
-			skipped++
-			continue
-		}
-		matched = append(matched, c)
-		if len(matched) > limit {
-			break
-		}
-	}
-	// If query resolves directly as a commit hash outside the scan window, include it on page 0.
-	if skip == 0 && len(matched) == 0 && IsSafeRef(query) {
-		if oid := resolveCommitOID(ctx, dir, query); oid != "" && !seen[oid] {
-			singleArgs := []string{
-				"log",
-				"--no-show-signature",
-				"--no-color",
-				"--encoding=UTF-8",
-				"--format=" + logCommitFormat,
-				"-z",
-				"--decorate=full",
-				"-n1",
-				oid,
-			}
-			if sOut, _, sErr := runGit(ctx, dir, singleArgs, runOpts{}); sErr == nil {
-				matched = append(matched, parseLogOutput(string(sOut))...)
-			}
-		}
-	}
-	if len(matched) > limit {
-		res.HasMore = true
-		matched = matched[:limit]
-	}
-	res.Items = matched
 	return res, nil
 }
 

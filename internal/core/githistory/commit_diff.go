@@ -2,172 +2,133 @@ package githistory
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
-// Size caps for per-file and total commit diff payloads.
 const (
 	MaxDiffFileLines  = 5000
 	MaxDiffTotalBytes = 2 << 20
 )
 
-// LoadCommitDiff returns the changed files and unified diffs introduced by commitID
-// compared to its first parent (or empty tree for a root commit).
+// LoadCommitDiff compares the selected commit to its first parent, including
+// merges. For a root commit diff-tree --root supplies the empty tree.
 func LoadCommitDiff(ctx context.Context, dir, commitID string) (*CommitDiffResult, error) {
-	if !IsSafeRef(commitID) {
-		return nil, fmt.Errorf("无效的提交哈希：%s", commitID)
+	if !IsFullOID(commitID) {
+		return nil, errors.New("需要完整的提交哈希")
 	}
-	revOut, _, err := runGit(ctx, dir, []string{
-		"rev-list", "--parents", "-n", "1", "--no-walk=unsorted", "--end-of-options", commitID + "^{commit}",
-	}, runOpts{})
-	if err != nil {
+	out, _, err := runGit(ctx, dir, []string{"rev-list", "--parents", "-n1", commitID + "^{commit}", "--"}, runOpts{})
+	parts := strings.Fields(string(out))
+	if err != nil || len(parts) == 0 || !IsFullOID(parts[0]) {
 		return nil, fmt.Errorf("找不到提交 %s", commitID)
 	}
-	parts := strings.Fields(strings.TrimSpace(string(revOut)))
-	if len(parts) == 0 || !IsFullOID(parts[0]) {
-		return nil, fmt.Errorf("找不到提交 %s", commitID)
+	res := &CommitDiffResult{CommitOID: parts[0], ShortOID: ShortHash(parts[0]), BaseShort: "空树"}
+	args := []string{"diff-tree", "-r", "--root", "--no-commit-id", "--no-color", "--no-textconv", "--no-ext-diff",
+		"--find-renames", "--submodule=short", "--no-relative", "--raw", "--numstat", "-z"}
+	if len(parts) > 1 {
+		res.ParentOID = parts[1]
+		res.BaseShort = ShortHash(parts[1])
+		args = append(args, parts[1])
 	}
-	oid := parts[0]
-	parentOID := ""
-	baseShort := "空树"
-	if len(parts) > 1 && IsFullOID(parts[1]) {
-		parentOID = parts[1]
-		baseShort = ShortHash(parentOID)
+	args = append(args, parts[0], "--")
+	// Read metadata even for a commit whose patch exceeds the output limit.
+	raw, _, err := runGit(ctx, dir, append([]string{args[0], "-p"}, args[1:]...), runOpts{maxBytes: 16 << 20})
+	if errors.Is(err, errOutputTooLarge) {
+		raw, _, err = runGit(ctx, dir, args, runOpts{})
 	}
-
-	raw, _, err := runGit(ctx, dir, []string{
-		"show",
-		"--root",
-		"-m",
-		"--first-parent",
-		"--no-show-signature",
-		"--no-color",
-		"--find-renames",
-		"--format=",
-		oid,
-	}, runOpts{maxBytes: 16 << 20})
 	if err != nil {
 		return nil, err
 	}
-
-	files := parseMultiFileDiff(string(raw))
-	total := 0
-	for i := range files {
-		if files[i].Binary {
-			files[i].Text = ""
-			continue
-		}
-		total += len(files[i].Text)
-		if files[i].Added+files[i].Removed > MaxDiffFileLines || total > MaxDiffTotalBytes {
-			files[i].Text = ""
-			files[i].TooBig = true
-		}
+	res.Files, err = parseCommitDiff(string(raw))
+	if err != nil {
+		return nil, err
 	}
-
-	return &CommitDiffResult{
-		CommitOID: oid,
-		ParentOID: parentOID,
-		ShortOID:  ShortHash(oid),
-		BaseShort: baseShort,
-		Files:     files,
-	}, nil
+	return res, nil
 }
 
-func parseMultiFileDiff(raw string) []CommitFileDiff {
-	if strings.TrimSpace(raw) == "" {
-		return nil
+// Use Git's NUL-delimited path records. Patch headers are ambiguous for
+// binary files, renames and filenames containing whitespace or quotes.
+func parseCommitDiff(raw string) ([]CommitFileDiff, error) {
+	invalid := errors.New("无法解析 Git 改动清单")
+	var files []CommitFileDiff
+	next := func() string {
+		var field string
+		field, raw, _ = strings.Cut(raw, "\x00")
+		return field
 	}
-	chunks := strings.Split("\n"+raw, "\ndiff --git ")
-	out := make([]CommitFileDiff, 0, len(chunks)-1)
-	for _, ch := range chunks[1:] {
-		ch = strings.TrimSuffix(ch, "\n")
-		f := CommitFileDiff{Status: "modified"}
-		lines := strings.Split(ch, "\n")
-		head := "diff --git " + lines[0]
-		inHunk := false
-		for _, l := range lines {
-			switch {
-			case strings.HasPrefix(l, "@@ "):
-				inHunk = true
-			case !inHunk && strings.HasPrefix(l, "new file mode"):
-				f.Status = "added"
-			case !inHunk && strings.HasPrefix(l, "deleted file mode"):
-				f.Status = "deleted"
-			case !inHunk && strings.HasPrefix(l, "rename from "):
-				f.Status = "renamed"
-				f.OldPath = unquoteGitPath(strings.TrimPrefix(l, "rename from "))
-			case !inHunk && strings.HasPrefix(l, "rename to "):
-				f.Path = unquoteGitPath(strings.TrimPrefix(l, "rename to "))
-			case !inHunk && (strings.HasPrefix(l, "Binary files") || l == "GIT binary patch"):
-				f.Binary = true
-			case !inHunk && strings.HasPrefix(l, "+++ b/"):
-				if f.Path == "" {
-					f.Path = unquoteGitPath(strings.TrimPrefix(l, "+++ b/"))
-				}
-			case !inHunk && strings.HasPrefix(l, `+++ "b/`):
-				if f.Path == "" {
-					f.Path = strings.TrimPrefix(unquoteGitPath(strings.TrimPrefix(l, "+++ ")), "b/")
-				}
-			case !inHunk && strings.HasPrefix(l, "--- a/"):
-				if f.Path == "" && f.Status == "deleted" {
-					f.Path = unquoteGitPath(strings.TrimPrefix(l, "--- a/"))
-				}
-			case !inHunk && strings.HasPrefix(l, `--- "a/`):
-				if f.Path == "" && f.Status == "deleted" {
-					f.Path = strings.TrimPrefix(unquoteGitPath(strings.TrimPrefix(l, "--- ")), "a/")
-				}
-			case inHunk && strings.HasPrefix(l, "+"):
-				f.Added++
-			case inHunk && strings.HasPrefix(l, "-"):
-				f.Removed++
-			}
+	for strings.HasPrefix(raw, ":") {
+		fields := strings.Fields(next())
+		if len(fields) != 5 {
+			return nil, invalid
+		}
+		f := CommitFileDiff{Path: next(), Status: "modified"}
+		switch fields[4][0] {
+		case 'A':
+			f.Status = "added"
+		case 'D':
+			f.Status = "deleted"
+		case 'R':
+			f.Status = "renamed"
+			f.OldPath, f.Path = f.Path, next()
 		}
 		if f.Path == "" {
-			if parts := strings.Fields(head); len(parts) >= 4 {
-				f.Path = strings.TrimPrefix(unquoteGitPath(parts[3]), "b/")
+			return nil, invalid
+		}
+		files = append(files, f)
+	}
+	for i := range files {
+		f := &files[i]
+		stat := strings.SplitN(next(), "\t", 3)
+		if len(stat) != 3 {
+			return nil, invalid
+		}
+		path := stat[2]
+		if path == "" {
+			if next() != f.OldPath {
+				return nil, invalid
 			}
+			path = next()
 		}
-		if f.Status == "renamed" && f.OldPath == f.Path {
-			f.OldPath = ""
+		if path != f.Path {
+			return nil, invalid
 		}
-		f.Text = head + "\n" + strings.Join(lines[1:], "\n")
-		out = append(out, f)
+		f.Binary = stat[0] == "-"
+		if !f.Binary {
+			a, e1 := strconv.Atoi(stat[0])
+			d, e2 := strconv.Atoi(stat[1])
+			if e1 != nil || e2 != nil {
+				return nil, invalid
+			}
+			f.Added, f.Removed = a, d
+		}
 	}
-	return out
-}
-
-func unquoteGitPath(p string) string {
-	p = strings.TrimSpace(p)
-	if len(p) < 2 || p[0] != '"' || p[len(p)-1] != '"' {
-		return p
-	}
-	p = p[1 : len(p)-1]
-	var b strings.Builder
-	for i := 0; i < len(p); i++ {
-		if p[i] != '\\' || i+1 >= len(p) {
-			b.WriteByte(p[i])
+	patch := strings.TrimPrefix(raw, "\x00")
+	budget := MaxDiffTotalBytes
+	for i := range files {
+		f := &files[i]
+		if patch == "" {
+			f.TooBig = !f.Binary
 			continue
 		}
-		i++
-		switch p[i] {
-		case 'n':
-			b.WriteByte('\n')
-		case 't':
-			b.WriteByte('\t')
-		case 'r':
-			b.WriteByte('\r')
-		case '"', '\\':
-			b.WriteByte(p[i])
-		default:
-			if i+2 < len(p) && p[i] >= '0' && p[i] <= '3' && p[i+1] >= '0' && p[i+1] <= '7' && p[i+2] >= '0' && p[i+2] <= '7' {
-				v := (p[i]-'0')*64 + (p[i+1]-'0')*8 + (p[i+2] - '0')
-				b.WriteByte(v)
-				i += 2
-			} else {
-				b.WriteByte(p[i])
-			}
+		end := strings.Index(patch, "\ndiff --git ")
+		if end < 0 {
+			end = len(patch)
+		} else {
+			end++
 		}
+		text := patch[:end]
+		patch = patch[end:]
+		if f.Binary {
+			continue
+		}
+		if len(text) > budget || f.Added+f.Removed > MaxDiffFileLines {
+			f.TooBig = true
+			continue
+		}
+		f.Text = strings.Clone(text)
+		budget -= len(text)
 	}
-	return b.String()
+	return files, nil
 }

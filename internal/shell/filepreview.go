@@ -186,36 +186,27 @@ func (s *Shell) openFilePreview(ws, path string) {
 // reloadFilePreview re-inspects the currently previewed file and reloads it
 // with the requested theme.
 func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
-	s.mu.Lock()
-	blame := false
-	if v := s.views[ws]; v != nil {
-		if fp := s.previewOf(v); fp != nil && fp.path == path {
-			blame = fp.blame
-		}
-	}
-	s.mu.Unlock()
-	s.reloadFilePreviewOpts(ws, path, dark, blame)
-}
-
-func (s *Shell) reloadFilePreviewOpts(ws, path string, dark, blame bool) {
 	srv, err := s.ensurePreviewServer()
 	if err != nil {
 		return
 	}
 	meta := filepreview.Inspect(path)
-	u := srv.URLWithBlame(meta.Path, dark, blame)
+	var u string
 	s.now(func() {
 		v := s.views[ws]
 		fp := s.previewOf(v)
-		if v == nil || fp == nil || fp.path != path {
+		if v == nil || fp == nil || fp.path != path || fp.plugin || fp.edit != nil {
 			return
 		}
+		u = srv.URLWithBlame(meta.Path, dark, fp.blame)
 		fp.meta = meta
 		fp.url = u
 		fp.dark = dark
-		fp.blame = blame
 		fp.err = ""
 	})
+	if u == "" {
+		return
+	}
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {
@@ -282,19 +273,6 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				path := fp.path
 				go s.openDefault(path)
 			}
-			if !fp.plugin && !fp.starting && filepreview.SupportsBlame(fp.meta.Kind) {
-				lvl := btnSecondary
-				tip := "在预览里显示行内 Git Blame"
-				if fp.blame {
-					lvl = btnPrimary
-					tip = "隐藏行内 Git Blame"
-				}
-				if smallButton(c, lvl, "Blame").Tooltip(tip).Clicked() {
-					fp.blame = !fp.blame
-					wsID, path, dark, blame := v.ws.ID, fp.path, t.Dark, fp.blame
-					go s.reloadFilePreviewOpts(wsID, path, dark, blame)
-				}
-			}
 			if ok, why := s.editableFile(v, tk, fp.meta); ok {
 				if smallButton(c, btnSecondary, "编辑").Tooltip("在预览里编辑这个文件").Clicked() {
 					s.beginEdit(v, tk)
@@ -316,6 +294,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 		if !fp.plugin && !fp.starting && officeKind(fp.meta.Kind) {
 			s.officeBar(c, pal, v)
 		}
+		s.blameBar(c, pal, v, fp)
 		body := ui.Column(c).Grow(1).MinHeight(0)
 		body.Children(func() {
 			switch {

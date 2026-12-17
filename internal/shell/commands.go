@@ -289,7 +289,9 @@ func (s *Shell) commands() []command {
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
-		add(command{key: "git-history", alias: "git history graph log 提交历史", icon: icBranch, title: "Git 历史", sub: "提交历史图、diff、检出与分支操作", hint: keyHint("G", true), run: s.openGitHistoryForCurrent})
+		if !s.isRemote() && taskDir(v, v.tasks[v.current]) != "" {
+			add(command{key: "git-history", alias: "git history graph log 提交历史", icon: icBranch, title: "Git 历史", sub: "提交历史图、diff、检出与分支操作", hint: keyHint("G", true), run: s.openGitHistoryForCurrent})
+		}
 		label := "收起右栏"
 		if !s.sideShown(v) {
 			label = "显示右栏"

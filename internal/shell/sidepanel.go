@@ -731,7 +731,7 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if m.Item("改动").Chosen() {
 				s.openKind(v, tk, tabChanges)
 			}
-			if m.Item("Git 历史").Chosen() {
+			if !s.isRemote() && taskDir(v, tk) != "" && m.Item("Git 历史").Chosen() {
 				s.openGitHistory(v, tk)
 			}
 			m.Separator()

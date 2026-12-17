@@ -85,3 +85,35 @@ func TestServerInlineBlameEndpointAndToggle(t *testing.T) {
 		t.Fatalf("expected 404 for bad token on /blame, got %d", resp.StatusCode)
 	}
 }
+
+func TestBlameSnapshotIsBoundToRenderedFile(t *testing.T) {
+	srv, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "notes.md")
+	before := []byte("# Old\n")
+	if err := os.WriteFile(path, before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	u := srv.URLWithBlame(path, true, true)
+	_, body := httpGet(t, u, nil)
+	snapshot := "?snapshot=" + blameDigest(before)
+	if !strings.Contains(body, snapshot) || !strings.Contains(body, "blameCard") {
+		t.Fatal("missing snapshot for markup source view")
+	}
+	if err := os.WriteFile(path, []byte("inserted\n# Old\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base, _, _ := strings.Cut(u, "?")
+	_, raw := httpGet(t, base+"/blame"+snapshot, nil)
+	var result githistory.BlameResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil || result.Kind != "stale" || len(result.Lines) > 0 {
+		t.Fatalf("mismatched snapshot: %s, %v", raw, err)
+	}
+	_, body = httpGet(t, srv.URLWithBlame(path, true, false), nil)
+	if strings.Contains(body, "blameCard") {
+		t.Fatal("blame leaked into normal markdown view")
+	}
+}

@@ -205,3 +205,30 @@ func MaxLanes(rows []GraphRow) int {
 	}
 	return n
 }
+
+// BuildVisibleGraph omits edges to commits excluded by a search. Carrying
+// them forward would create a phantom lane for every non-adjacent hit.
+func BuildVisibleGraph(items []Commit, current, remote *Ref, filtered bool) []GraphRow {
+	if !filtered {
+		return BuildGraph(items, current, remote)
+	}
+	shown := make(map[string]bool, len(items))
+	for _, c := range items {
+		shown[c.ID] = true
+	}
+	visible := make([]Commit, len(items))
+	for i, c := range items {
+		visible[i] = c
+		visible[i].ParentIDs = nil
+		for _, p := range c.ParentIDs {
+			if shown[p] {
+				visible[i].ParentIDs = append(visible[i].ParentIDs, p)
+			}
+		}
+	}
+	rows := BuildGraph(visible, current, remote)
+	for i := range rows {
+		rows[i].IsMerge = len(items[i].ParentIDs) > 1
+	}
+	return rows
+}

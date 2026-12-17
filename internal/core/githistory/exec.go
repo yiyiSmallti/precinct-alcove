@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
 var hexOIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$`)
@@ -67,7 +68,11 @@ type runOpts struct {
 	maxBytes int // 0 means default limit (32 MiB)
 }
 
-var errOutputTooLarge = errors.New("git output exceeded size limit")
+// writeOpts lets a confirmed action fetch objects a partial clone lacks.
+// Browsing must not reach the network, so reads leave that off.
+var writeOpts = runOpts{extraEnv: []string{"GIT_NO_LAZY_FETCH=0"}}
+
+var errOutputTooLarge = errors.New("Git 输出过大，无法显示")
 
 func gitArgs(args []string) []string {
 	if runtime.GOOS == "windows" {
@@ -80,17 +85,21 @@ func gitEnv(extra []string) []string {
 	base := os.Environ()
 	out := make([]string, 0, len(base)+len(extra)+3)
 	for _, kv := range base {
-		if strings.HasPrefix(kv, "LC_ALL=") || strings.HasPrefix(kv, "LANG=") || strings.HasPrefix(kv, "GIT_TERMINAL_PROMPT=") {
+		name, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(name) {
+		// A parent Git process (e.g. a hook) must never redirect a command
+		// away from the worktree the user is looking at.
+		case "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_NAMESPACE", "LC_ALL", "LANG", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GIT_NO_LAZY_FETCH":
 			continue
 		}
 		out = append(out, kv)
 	}
-	out = append(out, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	out = append(out, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
 	out = append(out, extra...)
 	return out
 }
 
-func runGit(ctx context.Context, dir string, args []string, opts runOpts) ([]byte, []byte, error) {
+func gitCommand(ctx context.Context, dir string, args []string, opts runOpts) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", gitArgs(args)...)
 	cmd.Dir = dir
 	cmd.Env = gitEnv(opts.extraEnv)
@@ -98,6 +107,12 @@ func runGit(ctx context.Context, dir string, args []string, opts runOpts) ([]byt
 	if opts.stdin != "" {
 		cmd.Stdin = strings.NewReader(opts.stdin)
 	}
+	cmd.WaitDelay = 2 * time.Second
+	return cmd
+}
+
+func runGit(ctx context.Context, dir string, args []string, opts runOpts) ([]byte, []byte, error) {
+	cmd := gitCommand(ctx, dir, args, opts)
 	limit := opts.maxBytes
 	if limit <= 0 {
 		limit = 32 << 20

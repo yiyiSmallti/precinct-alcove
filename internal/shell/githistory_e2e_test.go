@@ -142,6 +142,9 @@ func TestGitHistoryOverlayE2E(t *testing.T) {
 		return cmd.Run() == nil
 	})
 
+	// While branch references are refreshing the checkout controls stay disabled.
+	until(t, tt, s, func() bool { return s.gitHistory != nil && !s.gitHistory.blocked() && s.gitHistory.diffRes != nil })
+
 	// Checkout c1 (detached HEAD) via confirm strip.
 	s.mu.Lock()
 	s.selectGitCommit(s.gitHistory, c1)
@@ -162,6 +165,10 @@ func TestGitHistoryOverlayE2E(t *testing.T) {
 		return err == nil && strings.TrimSpace(string(out)) == c1
 	})
 
+	until(t, tt, s, func() bool {
+		return s.gitHistory != nil && !s.gitHistory.blocked() && s.gitHistory.currentRef != nil && s.gitHistory.currentRef.Revision == c1
+	})
+
 	// Explain commit with agent should close overlay and trigger a new task.
 	if err := tt.Click("让 Agent 解释"); err != nil {
 		t.Fatalf("click 让 Agent 解释: %v", err)
@@ -173,6 +180,7 @@ func TestGitHistoryOverlayE2E(t *testing.T) {
 	if !closed {
 		t.Fatal("expected Git history overlay to close after clicking 让 Agent 解释")
 	}
+	explainSettled(t, tt, s, v)
 }
 
 func TestFilePreviewInlineBlameToggleE2E(t *testing.T) {
@@ -196,7 +204,7 @@ func TestFilePreviewInlineBlameToggleE2E(t *testing.T) {
 	})
 
 	tt.Frame()
-	if err := tt.Click("Blame"); err != nil {
+	if err := tt.Click("显示 Blame"); err != nil {
 		t.Fatalf("click Blame toggle: %v; texts=%v", err, tt.Texts())
 	}
 

@@ -47,6 +47,8 @@ func InProgressOperation(ctx context.Context, dir string) string {
 		return "cherry-pick"
 	case pathExists(filepath.Join(gd, "REVERT_HEAD")):
 		return "revert"
+	case pathExists(filepath.Join(gd, "sequencer")):
+		return "多提交序列"
 	case pathExists(filepath.Join(gd, "MERGE_HEAD")):
 		return "merge"
 	case pathExists(filepath.Join(gd, "rebase-merge")):
@@ -77,10 +79,7 @@ func operationLabelCN(op string) string {
 
 func hasUnmergedEntries(ctx context.Context, dir string) bool {
 	out, _, err := runGit(ctx, dir, []string{"ls-files", "-u", "--", ":/"}, runOpts{})
-	if err != nil {
-		return false
-	}
-	return unmergedStageRe.Match(out)
+	return err != nil || unmergedStageRe.Match(out)
 }
 
 func currentBranch(ctx context.Context, dir string) string {
@@ -129,97 +128,6 @@ func ValidateBranchName(ctx context.Context, dir, name string) error {
 		return fmt.Errorf("分支 %s 已存在", name)
 	}
 	return nil
-}
-
-// CheckoutCommit detaches HEAD at commitID.
-func CheckoutCommit(ctx context.Context, dir, commitID string) (ActionResult, error) {
-	if !IsFullOID(commitID) {
-		return ActionResult{Outcome: OutcomeRefused, Message: "需要完整的提交哈希"}, nil
-	}
-	if op := InProgressOperation(ctx, dir); op != "" {
-		return ActionResult{
-			Outcome: OutcomeRefused,
-			Message: fmt.Sprintf("当前有进行中的%s操作，请先完成或中止后再试", operationLabelCN(op)),
-		}, nil
-	}
-	_, stderr, err := runGit(ctx, dir, []string{"checkout", "--detach", commitID + "^{commit}", "--"}, runOpts{})
-	if err != nil {
-		msg := strings.TrimSpace(string(stderr))
-		if dirtyTreeRe.MatchString(msg) {
-			return ActionResult{
-				Outcome: OutcomeRefused,
-				Message: "工作区有未提交的改动，请先提交或暂存后再检出",
-			}, nil
-		}
-		return ActionResult{
-			Outcome: OutcomeRefused,
-			Message: firstFailureLine(msg, "无法检出该提交"),
-		}, nil
-	}
-	head := readHeadOID(ctx, dir)
-	return ActionResult{
-		Outcome:  OutcomeLanded,
-		CommitID: head,
-		Message:  fmt.Sprintf("已检出提交 %s（分离头指针）", ShortHash(head)),
-	}, nil
-}
-
-// CheckoutBranch checks out a local or remote branch reference.
-func CheckoutBranch(ctx context.Context, dir string, ref Ref) (ActionResult, error) {
-	if op := InProgressOperation(ctx, dir); op != "" {
-		return ActionResult{
-			Outcome: OutcomeRefused,
-			Message: fmt.Sprintf("当前有进行中的%s操作，请先完成或中止后再试", operationLabelCN(op)),
-		}, nil
-	}
-	var args []string
-	switch {
-	case strings.HasPrefix(ref.ID, "refs/heads/"):
-		name := strings.TrimPrefix(ref.ID, "refs/heads/")
-		if !IsSafeRef(name) {
-			return ActionResult{Outcome: OutcomeRefused, Message: "无效的分支名"}, nil
-		}
-		args = []string{"checkout", name, "--"}
-	case strings.HasPrefix(ref.ID, "refs/remotes/"):
-		remoteBranch := strings.TrimPrefix(ref.ID, "refs/remotes/")
-		slash := strings.IndexByte(remoteBranch, '/')
-		if slash <= 0 || slash+1 >= len(remoteBranch) {
-			return ActionResult{Outcome: OutcomeRefused, Message: "无效的远程分支名"}, nil
-		}
-		localName := remoteBranch[slash+1:]
-		if !IsSafeRef(localName) || !IsSafeRef(remoteBranch) {
-			return ActionResult{Outcome: OutcomeRefused, Message: "无效的远程分支名"}, nil
-		}
-		if _, _, err := runGit(ctx, dir, []string{"show-ref", "--verify", "--quiet", "refs/heads/" + localName}, runOpts{}); err == nil {
-			args = []string{"checkout", localName, "--"}
-		} else {
-			args = []string{"checkout", "--track", "-b", localName, remoteBranch, "--"}
-		}
-	default:
-		return ActionResult{Outcome: OutcomeRefused, Message: "仅支持检出本地或远程分支"}, nil
-	}
-	_, stderr, err := runGit(ctx, dir, args, runOpts{})
-	if err != nil {
-		msg := strings.TrimSpace(string(stderr))
-		if dirtyTreeRe.MatchString(msg) {
-			return ActionResult{
-				Outcome: OutcomeRefused,
-				Message: "工作区有未提交的改动，请先提交或暂存后再切换分支",
-			}, nil
-		}
-		return ActionResult{
-			Outcome: OutcomeRefused,
-			Message: firstFailureLine(msg, "切换分支失败"),
-		}, nil
-	}
-	head := readHeadOID(ctx, dir)
-	br := currentBranch(ctx, dir)
-	return ActionResult{
-		Outcome:  OutcomeLanded,
-		CommitID: head,
-		Branch:   br,
-		Message:  fmt.Sprintf("已切换到分支 %s（%s）", br, ShortHash(head)),
-	}, nil
 }
 
 // CreateBranch creates a new local branch pointing at commitID without switching HEAD.
@@ -280,7 +188,7 @@ func applyCommit(ctx context.Context, dir, op, commitID string) (ActionResult, e
 	}
 
 	before := readHeadOID(ctx, dir)
-	stdout, stderr, runErr := runGit(ctx, dir, []string{op, "--no-edit", commitID}, runOpts{})
+	stdout, stderr, runErr := runGit(ctx, dir, []string{op, "--no-edit", commitID}, writeOpts)
 	after := readHeadOID(ctx, dir)
 	br := currentBranch(ctx, dir)
 
@@ -320,7 +228,7 @@ func applyCommit(ctx context.Context, dir, op, commitID string) (ActionResult, e
 	if dirtyTreeRe.MatchString(string(stderr)) {
 		return ActionResult{
 			Outcome: OutcomeRefused,
-			Message: "工作区有未提交的改动，请先提交或暂存后再试",
+			Message: "工作区有未提交的改动，请先提交或储藏改动后再试",
 		}, nil
 	}
 	return ActionResult{
@@ -332,9 +240,10 @@ func applyCommit(ctx context.Context, dir, op, commitID string) (ActionResult, e
 func finishEmptySequencer(ctx context.Context, dir, op, failureText string) (ActionResult, bool) {
 	inProg := InProgressOperation(ctx, dir)
 	gd, gdErr := resolveGitDir(ctx, dir)
-	emptyWithoutState := inProg == "" &&
-		nothingToCommitRe.MatchString(failureText) &&
-		(gdErr != nil || !pathExists(filepath.Join(gd, "sequencer")))
+	if gdErr != nil || pathExists(filepath.Join(gd, "sequencer")) || !nothingToCommitRe.MatchString(failureText) {
+		return ActionResult{}, false
+	}
+	emptyWithoutState := inProg == ""
 	if inProg != op && !emptyWithoutState {
 		return ActionResult{}, false
 	}
@@ -345,7 +254,13 @@ func finishEmptySequencer(ctx context.Context, dir, op, failureText string) (Act
 		return ActionResult{}, false
 	}
 	if !emptyWithoutState {
-		_, _, _ = runGit(ctx, dir, []string{op, "--skip"}, runOpts{extraEnv: []string{"GIT_EDITOR=true"}})
+		// --skip resets the working tree. Never drop an unstaged resolution.
+		if _, _, err := runGit(ctx, dir, []string{"diff-files", "--quiet", "--ignore-submodules=none", "--"}, runOpts{}); err != nil {
+			return ActionResult{}, false
+		}
+		if _, _, err := runGit(ctx, dir, []string{op, "--skip"}, runOpts{extraEnv: []string{"GIT_EDITOR=true"}}); err != nil {
+			return ActionResult{}, false
+		}
 	}
 	msg := "该提交的改动已存在，无需重复 cherry-pick"
 	if op == "revert" {
@@ -406,4 +321,30 @@ func firstFailureLine(stderr, fallback string) string {
 		return line
 	}
 	return fallback
+}
+
+// OperationIdentity binds a confirmation to the commit being resolved.
+func OperationIdentity(ctx context.Context, dir string) (string, string) {
+	op := InProgressOperation(ctx, dir)
+	switch op {
+	case "cherry-pick":
+		return op, resolveCommitOID(ctx, dir, "CHERRY_PICK_HEAD")
+	case "revert":
+		return op, resolveCommitOID(ctx, dir, "REVERT_HEAD")
+	}
+	return op, ""
+}
+
+// HeadMatches checks both the branch and its tip. Even branches at the
+// same commit are different destinations for a cherry-pick or a revert.
+func HeadMatches(ctx context.Context, dir string, expected *Ref) bool {
+	head := readHeadOID(ctx, dir)
+	if expected == nil {
+		return head == "" && ctx.Err() == nil
+	}
+	if head == "" || head != expected.Revision {
+		return false
+	}
+	live, _ := resolveCurrentRef(ctx, dir, head)
+	return live.ID == expected.ID
 }

@@ -8,7 +8,7 @@ import "time"
 // DefaultLimit and MaxLimit bound one history page.
 const (
 	DefaultLimit = 50
-	MaxLimit     = 500
+	MaxLimit     = 200
 )
 
 // RefCategory classifies a Git reference attached to a commit.

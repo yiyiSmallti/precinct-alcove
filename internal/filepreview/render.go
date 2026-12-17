@@ -333,76 +333,23 @@ table.code td.ln {
   white-space: nowrap;
   border-right: 1px solid var(--line);
 }
-table.code td.blame {
-  display: none;
-  user-select: none;
-  padding: 0 10px;
-  color: var(--ink3);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 11.5px;
-  vertical-align: top;
-  width: 1%;
-  max-width: 240px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border-right: 1px solid var(--line);
-  background: var(--well);
-  cursor: pointer;
-}
-table.code.show-blame td.blame { display: table-cell; }
-table.code td.blame.same-group { color: transparent; }
-table.code td.blame.same-group:hover { color: var(--ink3); }
-table.code td.blame.uncommitted { color: var(--accent); font-style: italic; }
-table.code tr:hover td.blame { background: var(--code-bg); color: var(--ink2); }
 table.code td.src { padding: 0 16px 0 14px; white-space: pre; tab-size: 4; }
 table.code.wrap td.src { white-space: pre-wrap; word-break: break-word; }
 .tok-kw { color: var(--kw); font-weight: 600; }
 .tok-str { color: var(--str); }
 .tok-num { color: var(--num); }
 .tok-cmt { color: var(--cmt); font-style: italic; }
-.btn.active { border-color: var(--accent); color: var(--accent); background: var(--well); font-weight: 600; }
-.blame-status {
-  display: none;
-  padding: 6px 14px;
-  font-size: 12px;
-  color: var(--ink2);
-  background: var(--well);
-  border-bottom: 1px solid var(--line);
-}
-.blame-status.visible { display: block; }
-#blameCard {
-  display: none;
-  position: fixed;
-  z-index: 40;
-  max-width: 360px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--line-strong);
-  background: var(--paper);
-  color: var(--ink);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.16);
-  font-size: 12px;
-  line-height: 1.5;
-}
-#blameCard .bc-head { font-weight: 600; margin-bottom: 2px; word-break: break-all; }
-#blameCard .bc-meta { color: var(--ink3); font-size: 11.5px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-#blameCard .bc-hash { font-family: var(--mono); padding: 1px 5px; border-radius: 4px; background: var(--well); border: 1px solid var(--line); cursor: pointer; color: var(--ink); }
-#blameCard .bc-summary { white-space: pre-wrap; word-break: break-word; }
 `
 	banner := ""
 	if truncated {
 		banner = `<div class="banner">文件较大（` + html.EscapeString(formatSize(meta.Size)) + `），仅预览前 2 MB 内容。</div>`
 	}
-	blameBtnHTML := ""
-	if blameURL != "" {
-		activeCls := ""
-		btnLabel := "行内 Blame"
-		if blameOn {
-			activeCls = " active"
-			btnLabel = "隐藏 Blame"
-		}
-		blameBtnHTML = `<button class="btn` + activeCls + `" id="blameBtn">` + btnLabel + `</button>`
+	var blameBtnHTML, blameExtras, blameScript string
+	if blameOn {
+		css += blameCSS
+		blameBtnHTML = `<button class="btn" id="blameBtn">逐行显示作者</button>`
+		blameExtras = `<div class="blame-status" id="blameStatus"></div><div id="blameCard" role="dialog" aria-label="提交详情"></div>`
+		blameScript = "var blameOn = true; var blameURL = " + safeJSON(blameURL) + ";\n" + blameJS
 	}
 	lines := strings.Count(content, "\n") + 1
 	body := `
@@ -412,22 +359,14 @@ table.code.wrap td.src { white-space: pre-wrap; word-break: break-word; }
   ` + blameBtnHTML + `
   <button class="btn" id="wrapBtn">自动换行</button>
   <button class="btn" id="copyBtn">复制全部</button>
-</div>` + banner + `<div class="blame-status" id="blameStatus"></div>
-<div class="code-wrap"><table class="code" id="codeTbl"><tbody id="codeBody"></tbody></table></div>
-<div id="blameCard" role="dialog" aria-label="Blame 详情"></div>`
+</div>` + banner + blameExtras + `
+<div class="code-wrap"><table class="code" id="codeTbl"><tbody id="codeBody"></tbody></table></div>`
 	js := `
 (function(){
   var text = ` + safeJSON(content) + `;
   var ext = ` + safeJSON(meta.Ext) + `;
-  var blameURL = ` + safeJSON(blameURL) + `;
-  var blameOn = ` + fmt.Sprintf("%t", blameOn) + `;
   var tbody = document.getElementById('codeBody');
   var tbl = document.getElementById('codeTbl');
-  var blameBtn = document.getElementById('blameBtn');
-  var blameStatus = document.getElementById('blameStatus');
-  var blameCard = document.getElementById('blameCard');
-  var blameData = null;
-  var blameLoading = false;
   var kwSet = new Set(['func','package','import','return','type','struct','interface','map','chan','go','defer','select','case','default','switch','for','range','if','else','var','const','break','continue','fallthrough','goto','function','let','class','extends','new','this','super','async','await','try','catch','finally','throw','export','from','as','def','lambda','with','yield','pass','raise','elif','in','not','and','or','None','True','False','true','false','null','nil','undefined','pub','fn','impl','trait','match','enum','mut','use','mod','crate','where','public','private','protected','static','void','int','string','bool','float','double','char','byte','final','abstract','SELECT','FROM','WHERE','INSERT','INTO','UPDATE','DELETE','JOIN','LEFT','RIGHT','INNER','ON','GROUP','BY','ORDER','LIMIT','CREATE','TABLE','ALTER','DROP','AS','AND','OR','NOT','NULL']);
   function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
   function highlightLine(line) {
@@ -475,166 +414,14 @@ table.code.wrap td.src { white-space: pre-wrap; word-break: break-word; }
     }
     return out;
   }
-  function relTime(unixSec) {
-    if (!unixSec) return '';
-    var diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
-    if (diff < 60) return '刚刚';
-    if (diff < 3600) return Math.floor(diff / 60) + ' 分钟前';
-    if (diff < 86400) return Math.floor(diff / 3600) + ' 小时前';
-    if (diff < 2592000) return Math.floor(diff / 86400) + ' 天前';
-    if (diff < 31536000) return Math.floor(diff / 2592000) + ' 个月前';
-    return Math.floor(diff / 31536000) + ' 年前';
-  }
-  function fmtDate(unixSec) {
-    if (!unixSec) return '';
-    try { return new Date(unixSec * 1000).toLocaleString(); } catch(e) { return ''; }
-  }
   var lines = text.replace(/\r\n/g, '\n').split('\n');
   var frag = [];
   for (var i = 0; i < lines.length; i++) {
-    frag.push('<tr><td class="ln">' + (i + 1) + '</td><td class="blame" data-line="' + (i + 1) + '"></td><td class="src">' + highlightLine(lines[i]) + '</td></tr>');
+    frag.push('<tr><td class="ln">' + (i + 1) + '</td><td class="src">' + highlightLine(lines[i]) + '</td></tr>');
   }
   tbody.innerHTML = frag.join('');
 
-  function setStatus(msg) {
-    if (!blameStatus) return;
-    blameStatus.textContent = msg || '';
-    blameStatus.classList.toggle('visible', !!msg);
-  }
-  function hideCard() {
-    if (blameCard) blameCard.style.display = 'none';
-  }
-  function showCard(commit, x, y) {
-    if (!blameCard || !commit) return;
-    var heading = commit.authorEmail ? (commit.author + ' <' + commit.authorEmail + '>') : commit.author;
-    blameCard.innerHTML =
-      '<div class="bc-head">' + esc(heading) + '</div>' +
-      '<div class="bc-meta"><span>' + esc(fmtDate(commit.authorTime)) + '</span><span class="bc-hash" title="点击复制完整哈希">' + esc(commit.shortOid || commit.oid.slice(0, 7)) + '</span></div>' +
-      '<div class="bc-summary">' + esc(commit.summary || '(无提交说明)') + '</div>';
-    var hashEl = blameCard.querySelector('.bc-hash');
-    if (hashEl) {
-      hashEl.onclick = function(ev) {
-        ev.stopPropagation();
-        if (navigator.clipboard) {
-          navigator.clipboard.writeText(commit.oid).then(function(){
-            hashEl.textContent = '已复制';
-            setTimeout(function(){ hashEl.textContent = commit.shortOid || commit.oid.slice(0, 7); }, 1000);
-          });
-        }
-      };
-    }
-    blameCard.style.display = 'block';
-    var left = Math.min(window.innerWidth - blameCard.offsetWidth - 12, Math.max(12, x + 12));
-    var top = Math.min(window.innerHeight - blameCard.offsetHeight - 12, Math.max(12, y + 12));
-    blameCard.style.left = left + 'px';
-    blameCard.style.top = top + 'px';
-  }
-  function applyBlame(data) {
-    if (!data || data.kind !== 'ready') {
-      tbl.classList.remove('show-blame');
-      var kind = data ? data.kind : 'unavailable';
-      if (kind === 'untracked') setStatus('该文件尚未提交到 Git，暂无行内 Blame 信息。');
-      else if (kind === 'too-large') setStatus('文件较大，暂不显示行内 Blame。');
-      else setStatus('当前文件不在 Git 仓库中，暂无行内 Blame 信息。');
-      return;
-    }
-    setStatus('');
-    var byLine = Object.create(null);
-    (data.lines || []).forEach(function(item){ byLine[item.line] = item; });
-    var cells = tbody.querySelectorAll('td.blame');
-    var prevKey = '';
-    for (var i = 0; i < cells.length; i++) {
-      var cell = cells[i];
-      var ln = Number(cell.getAttribute('data-line'));
-      var info = byLine[ln];
-      cell.className = 'blame';
-      cell.removeAttribute('data-commit');
-      if (!info) {
-        cell.textContent = '';
-        prevKey = '';
-        continue;
-      }
-      if (info.uncommitted) {
-        var key = 'uncommitted';
-        cell.textContent = '未提交的改动';
-        cell.classList.add('uncommitted');
-        if (key === prevKey) cell.classList.add('same-group');
-        prevKey = key;
-        continue;
-      }
-      var c = (data.commits || [])[info.commitIndex];
-      if (!c) {
-        cell.textContent = '';
-        prevKey = '';
-        continue;
-      }
-      cell.setAttribute('data-commit', String(info.commitIndex));
-      cell.textContent = c.author + ' · ' + relTime(c.authorTime);
-      cell.title = c.author + ' (' + (c.shortOid || c.oid.slice(0, 7)) + ') · ' + (c.summary || '');
-      if (c.oid === prevKey) cell.classList.add('same-group');
-      prevKey = c.oid;
-    }
-    tbl.classList.add('show-blame');
-  }
-  function loadAndShowBlame() {
-    if (!blameURL) return;
-    if (blameData) {
-      applyBlame(blameData);
-      return;
-    }
-    if (blameLoading) return;
-    blameLoading = true;
-    setStatus('正在加载行内 Blame…');
-    fetch(blameURL).then(function(r){ return r.json(); }).then(function(data){
-      blameLoading = false;
-      blameData = data;
-      if (blameOn) applyBlame(data);
-    }).catch(function(){
-      blameLoading = false;
-      if (blameOn) setStatus('读取 Git Blame 失败。');
-    });
-  }
-  function syncBlameUI() {
-    if (blameBtn) {
-      blameBtn.classList.toggle('active', blameOn);
-      blameBtn.textContent = blameOn ? '隐藏 Blame' : '行内 Blame';
-    }
-    if (blameOn) {
-      loadAndShowBlame();
-    } else {
-      tbl.classList.remove('show-blame');
-      setStatus('');
-      hideCard();
-    }
-  }
-  if (blameBtn) {
-    blameBtn.onclick = function() {
-      blameOn = !blameOn;
-      syncBlameUI();
-    };
-  }
-  tbody.addEventListener('click', function(ev) {
-    var cell = ev.target && ev.target.closest ? ev.target.closest('td.blame') : null;
-    if (!cell || !blameData || blameData.kind !== 'ready') {
-      hideCard();
-      return;
-    }
-    var idx = cell.getAttribute('data-commit');
-    if (idx === null) {
-      hideCard();
-      return;
-    }
-    var c = (blameData.commits || [])[Number(idx)];
-    if (c) showCard(c, ev.clientX, ev.clientY);
-  });
-  document.addEventListener('click', function(ev) {
-    if (blameCard && blameCard.style.display === 'block' && !blameCard.contains(ev.target) && (!ev.target.closest || !ev.target.closest('td.blame'))) {
-      hideCard();
-    }
-  });
-  if (blameOn) {
-    syncBlameUI();
-  }
+  ` + blameScript + `
   document.getElementById('wrapBtn').onclick = function(){
     tbl.classList.toggle('wrap');
     this.textContent = tbl.classList.contains('wrap') ? '取消换行' : '自动换行';

@@ -167,7 +167,7 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
 			return
 		}
-		writeHTML(w, renderCodePageWithBlame(meta, string(raw), truncated, dark, blameURL, true))
+		writeHTML(w, renderCodePageWithBlame(meta, string(raw), truncated, dark, blameURL+"?snapshot="+blameDigest(raw), true))
 		return
 	}
 
@@ -249,7 +249,7 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
 			return
 		}
-		writeHTML(w, renderCodePageWithBlame(meta, string(raw), truncated, dark, blameURL, false))
+		writeHTML(w, renderCodePage(meta, string(raw), truncated, dark))
 	default:
 		writeHTML(w, renderFallbackPage(meta, "", dark))
 	}

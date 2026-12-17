@@ -322,7 +322,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	}
 	hasLayers := v.layer.checked && v.layer.info.Eligible && v.layer.info.Initialized
 	removable := v.ws.ID != s.scratchID
-	hasDir := v.ws.Dir != ""
+	hasDir := !s.isRemote() && v.ws.Dir != ""
 	if len(pages) == 0 && !hasLayers && !removable && !hasDir {
 		return
 	}

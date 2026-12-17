@@ -63,7 +63,7 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
 			return
 		}
-		if s.gitHistory != nil {
+		if s.gitHistoryCurrent() {
 			s.onSheet(c, pal, func() { s.gitHistoryOverlay(c, pal) })
 			return
 		}

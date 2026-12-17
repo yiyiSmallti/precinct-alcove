@@ -143,7 +143,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				m.Item("在终端里打开").Disabled(true)
 			}
 			s.switchMenu(m, v, tk)
-			if m.Item("Git 历史").Chosen() {
+			if !s.isRemote() && taskDir(v, tk) != "" && m.Item("Git 历史").Chosen() {
 				s.openGitHistory(v, tk)
 			}
 			if tk.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
