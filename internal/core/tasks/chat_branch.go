@@ -38,6 +38,11 @@ func (s *Store) PublishChat(ws string, source, next Task, rewind bool, transcrip
 	}
 	if rewind {
 		all[index] = next
+		for i := range all {
+			if all[i].ForkedFrom == source.ID {
+				all[i].ForkedFrom = next.ID
+			}
+		}
 	} else {
 		all = append(all, next)
 	}

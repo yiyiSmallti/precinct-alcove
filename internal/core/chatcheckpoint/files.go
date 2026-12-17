@@ -1,13 +1,18 @@
 // Package chatcheckpoint saves the files seen just before a desktop prompt.
 // Snapshots are scoped to the actual working directory, including a task's
 // worktree or a subdirectory of a repository.
+//
+// In a git work tree the contents are objects of that repository, held by a
+// hidden ref; elsewhere they are content-addressed files in Alcove's data.
+// Either way a file whose size, mode and time have not moved since the last
+// snapshot is not read again.
 package chatcheckpoint
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,192 +21,346 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 const (
-	maxBytes = 128 << 20
-	maxFiles = 30000
+	maxFiles       = 50000
+	maxGitBytes    = 1 << 30
+	maxFolderBytes = 256 << 20 // these are copied into Alcove's data
+
+	// Pruning goes from pruneAt down to keep, so it does not run every time.
+	keep, pruneAt  = 50, 60
+	keepRecoveries = 10
+
+	// After this many failures in a row a folder is left alone for a while:
+	// the capture stands in front of the user's message.
+	failLimit = 2
+	failPause = 5 * time.Minute
 )
 
+var errTooLarge = errors.New("目录太大，没有保存文件快照")
+var errPaused = errors.New("最近几次快照都没有完成，暂停几分钟后再试")
+
+// file is one regular file. Time tells whether it moved since it was read;
+// it is not part of what a snapshot restores.
 type file struct {
-	mode fs.FileMode
-	data []byte
+	Mode fs.FileMode `json:"m"`
+	Size int64       `json:"s"`
+	Time int64       `json:"t,omitempty"`
+	Hash string      `json:"h,omitempty"`
 }
+
 type tree map[string]file
 
+// manifest is one snapshot. Files is empty for a git one, whose names and
+// contents are Commit's tree.
+type manifest struct {
+	Commit string                 `json:"commit,omitempty"`
+	Modes  map[string]fs.FileMode `json:"modes,omitempty"`
+	Files  tree                   `json:"files,omitempty"`
+	// Skipped are the paths, folders included, that the snapshot does not
+	// hold though something was there: ignored files, links, other
+	// repositories. Restoring never deletes what is there now.
+	Skipped map[string]bool `json:"skipped,omitempty"`
+}
+
+func (m manifest) skipped(name string) bool {
+	for name != "." {
+		if m.Skipped[name] {
+			return true
+		}
+		name = filepath.ToSlash(filepath.Dir(filepath.FromSlash(name)))
+	}
+	return false
+}
+
+// Store is the snapshots of one working directory, Dir, kept under Home.
 type Store struct{ Home, Dir string }
 
 func key(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 func (s Store) base() string {
 	return filepath.Join(s.Home, "chat-checkpoints", key(filepath.Clean(s.Dir)))
 }
-func (s Store) path(id string) string { return filepath.Join(s.base(), key(id)) }
+func (s Store) manifest(id string) string { return filepath.Join(s.base(), key(id)+".json") }
+func (s Store) note(id string) string     { return filepath.Join(s.base(), key(id)+".note") }
+func (s Store) cache() string             { return filepath.Join(s.base(), "stat-cache.json") }
+func (s Store) blob(hash string) string {
+	return filepath.Join(s.base(), "blobs", hash[:2], hash)
+}
+
+// dirState serializes the work on one directory.
+type dirState struct {
+	sync.Mutex
+	fails int
+	last  time.Time
+}
+
+var states sync.Map // base -> *dirState
+
+func (s Store) state() *dirState {
+	v, _ := states.LoadOrStore(s.base(), &dirState{})
+	return v.(*dirState)
+}
 
 func safe(name string) bool {
-	if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, "\\\x00\r\n") {
+	if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(filepath.FromSlash(name)) || strings.ContainsAny(name, "\\\x00\r\n") {
 		return false
 	}
 	for _, part := range strings.Split(name, "/") {
-		if strings.EqualFold(strings.TrimRight(part, " ."), ".git") || strings.Contains(part, ":") {
+		if strings.EqualFold(strings.TrimRight(part, " ."), ".git") {
 			return false
 		}
 	}
 	return true
 }
 
-var tooLarge = errors.New("目录超过快照上限（3 万个文件或 128 MiB）")
-
-func (s Store) read(ctx context.Context, git bool) (tree, error) {
-	root, err := os.OpenRoot(s.Dir)
-	if err != nil {
-		return nil, err
+// list finds the regular files of Dir without reading them.
+func (s Store) list(ctx context.Context, root *os.Root, git bool) (tree, map[string]bool, error) {
+	files, skipped := tree{}, map[string]bool{}
+	left := int64(maxFolderBytes)
+	if git {
+		left = maxGitBytes
 	}
-	defer root.Close()
-	files := tree{}
-	left := int64(maxBytes)
-	add := func(name string) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !safe(name) {
-			return fmt.Errorf("不支持的文件路径 %q", name)
-		}
-		nameOS := filepath.FromSlash(name)
-		info, err := root.Lstat(nameOS)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
+	add := func(name string, info fs.FileInfo) error {
+		if !info.Mode().IsRegular() || !safe(name) {
+			skipped[name] = true
 			return nil
 		}
 		if _, seen := files[name]; seen {
 			return nil
 		}
-		if info.Size() > left || len(files) >= maxFiles {
-			return tooLarge
+		if left -= info.Size(); left < 0 || len(files) >= maxFiles {
+			return errTooLarge
 		}
-		f, err := root.Open(nameOS)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		b := make([]byte, info.Size())
-		_, err = io.ReadFull(f, b)
-		if err != nil {
-			return err
-		}
-		if later, err := f.Stat(); err != nil || later.Size() != info.Size() || later.ModTime() != info.ModTime() {
-			return errors.New("读取期间文件发生变化")
-		}
-		left -= int64(len(b))
-		files[name] = file{info.Mode().Perm(), b}
+		files[name] = file{Mode: info.Mode().Perm(), Size: info.Size(), Time: info.ModTime().UnixNano()}
 		return nil
 	}
-	if git {
-		list, err := s.git(ctx, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
-		if err != nil {
-			return nil, err
-		}
-		for _, name := range strings.Split(string(list), "\x00") {
-			if name == "" || strings.HasSuffix(name, "/") {
-				continue
-			}
-			if err := add(name); err != nil {
-				return nil, err
-			}
-		}
-	} else {
-		err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+	if !git {
+		err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if d.IsDir() {
-				if name != "." {
-					switch d.Name() {
-					case ".git", ".hg", ".svn", "node_modules", ".venv", "__pycache__":
-						return fs.SkipDir
-					}
-					if _, err := root.Lstat(filepath.Join(name, ".git")); err == nil {
-						return fs.SkipDir
-					}
+				if name == "." {
+					return nil
 				}
-				return ctx.Err()
+				switch d.Name() {
+				case ".git", ".hg", ".svn", "node_modules", ".venv", "__pycache__":
+					skipped[name] = true
+					return fs.SkipDir
+				}
+				if _, err := root.Lstat(filepath.Join(filepath.FromSlash(name), ".git")); err == nil {
+					skipped[name] = true
+					return fs.SkipDir
+				}
+				return nil
 			}
-			if d.Type().IsRegular() {
-				return add(name)
+			info, err := d.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
 			}
-			return nil
+			if err != nil {
+				return err
+			}
+			return add(name, info)
 		})
-		if err != nil {
-			return nil, err
-		}
+		return files, skipped, err
 	}
-	return files, nil
-}
-
-func archive(path string, files tree) error {
-	var buf bytes.Buffer
-	z := zip.NewWriter(&buf)
-	for name, f := range files {
-		h := zip.FileHeader{Name: name, Method: zip.Store}
-		h.SetMode(f.mode)
-		w, err := z.CreateHeader(&h)
-		if err != nil {
-			return err
-		}
-		if _, err = w.Write(f.data); err != nil {
-			return err
-		}
-	}
-	if err := z.Close(); err != nil {
-		return err
-	}
-	return fsutil.WriteFile(path, buf.Bytes(), 0600)
-}
-
-func unarchive(path string) (tree, error) {
-	z, err := zip.OpenReader(path)
+	out, err := s.git(ctx, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer z.Close()
-	files := tree{}
-	left := int64(maxBytes)
-	for _, item := range z.File {
-		if !safe(item.Name) || !item.Mode().IsRegular() {
-			return nil, errors.New("快照中的路径无效")
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name == "" {
+			continue
 		}
-		if len(files) >= maxFiles || item.UncompressedSize64 > uint64(left) {
-			return nil, tooLarge
+		if strings.HasSuffix(name, "/") { // a repository inside this one
+			skipped[strings.TrimSuffix(name, "/")] = true
+			continue
 		}
-		f, err := item.Open()
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		info, err := root.Lstat(filepath.FromSlash(name))
 		if err != nil {
-			return nil, err
+			// Deleted but still in the index, or under what is now a link.
+			if !errors.Is(err, fs.ErrNotExist) {
+				skipped[name] = true
+			}
+			continue
 		}
-		b, err := io.ReadAll(io.LimitReader(f, left+1))
-		f.Close()
-		if err != nil {
-			return nil, err
+		if err := add(name, info); err != nil {
+			return nil, nil, err
 		}
-		left -= int64(len(b))
-		if left < 0 {
-			return nil, tooLarge
-		}
-		files[item.Name] = file{item.Mode().Perm(), b}
 	}
-	return files, nil
+	return files, skipped, nil
 }
 
+// scan lists Dir with each file's hash. With save, the contents of files it
+// had to read are stored as well.
+func (s Store) scan(ctx context.Context, git, save bool) (tree, map[string]bool, error) {
+	root, err := os.OpenRoot(s.Dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	started := time.Now()
+	files, skipped, err := s.list(ctx, root, git)
+	if err != nil {
+		return nil, nil, err
+	}
+	var cache tree
+	if fsutil.ReadJSON(s.cache(), &cache) != nil {
+		cache = nil
+	}
+	var fresh []string
+	for name, f := range files {
+		old, ok := cache[name]
+		if ok && old.Size == f.Size && old.Time == f.Time && old.Mode == f.Mode && s.kept(git, old.Hash) {
+			f.Hash = old.Hash
+			files[name] = f
+			continue
+		}
+		fresh = append(fresh, name)
+	}
+	slices.Sort(fresh)
+	if len(fresh) > 0 {
+		var hashes []string
+		if git {
+			hashes, err = s.hashGit(ctx, fresh, save)
+		} else {
+			hashes, err = s.hashFolder(ctx, root, fresh, save)
+		}
+		for i, hash := range hashes {
+			name := fresh[i]
+			f := files[name]
+			info, statErr := root.Lstat(filepath.FromSlash(name))
+			if statErr != nil || !info.Mode().IsRegular() || info.Size() != f.Size || info.ModTime().UnixNano() != f.Time {
+				if err == nil {
+					err = errors.New("读取期间文件发生变化")
+				}
+				continue
+			}
+			f.Hash = hash
+			files[name] = f
+		}
+	}
+	// What was read stays read when time ran out: the next message goes on
+	// from there. A file touched just now may be written again without its
+	// time moving, so it is read again.
+	if save && len(fresh) > 0 {
+		next := tree{}
+		for name, f := range files {
+			if f.Hash != "" && f.Time < started.Add(-2*time.Second).UnixNano() {
+				next[name] = f
+			}
+		}
+		_ = fsutil.WriteJSON(s.cache(), next, 0600)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return files, skipped, nil
+}
+
+// kept is whether a cached hash still has its contents. Git's are checked
+// all at once when the tree is written.
+func (s Store) kept(git bool, hash string) bool {
+	if git {
+		return validOID(hash)
+	}
+	if len(hash) != 64 || !validOID(hash) {
+		return false
+	}
+	_, err := os.Lstat(s.blob(hash))
+	return err == nil
+}
+
+func (s Store) hashFolder(ctx context.Context, root *os.Root, names []string, save bool) ([]string, error) {
+	var out []string
+	one := func(name string) (string, error) {
+		f, err := root.Open(filepath.FromSlash(name))
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		h := sha256.New()
+		if !save {
+			_, err = io.Copy(h, f)
+			return hex.EncodeToString(h.Sum(nil)), err
+		}
+		dir := filepath.Join(s.base(), "blobs")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return "", err
+		}
+		tmp, err := os.CreateTemp(dir, "new-")
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(tmp.Name())
+		_, err = io.Copy(io.MultiWriter(h, tmp), f)
+		if err = errors.Join(err, tmp.Close()); err != nil {
+			return "", err
+		}
+		hash := hex.EncodeToString(h.Sum(nil))
+		if s.kept(false, hash) {
+			return hash, nil
+		}
+		if err := os.MkdirAll(filepath.Dir(s.blob(hash)), 0700); err != nil {
+			return "", err
+		}
+		return hash, os.Rename(tmp.Name(), s.blob(hash))
+	}
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		hash, err := one(name)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, hash)
+	}
+	return out, nil
+}
+
+// within is whether path is dir or inside it, whichever way either is spelled.
+func within(dir, path string) bool {
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
+	for p := path; ; p = filepath.Dir(p) {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			path = filepath.Join(real, strings.TrimPrefix(path, p))
+			break
+		}
+		if p == filepath.Dir(p) {
+			break
+		}
+	}
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// isGit is whether a repository tracks Dir. A folder a repository above it
+// ignores (a scratch folder, a home kept in git) is an ordinary one.
 func (s Store) isGit() bool {
 	for d := filepath.Clean(s.Dir); ; d = filepath.Dir(d) {
 		if _, err := os.Lstat(filepath.Join(d, ".git")); !errors.Is(err, fs.ErrNotExist) {
-			return true
+			if d == filepath.Clean(s.Dir) {
+				return true
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err := s.git(ctx, nil, "check-ignore", "-q", "--", s.Dir)
+			return err != nil
 		}
 		if d == filepath.Dir(d) {
 			return false
@@ -209,64 +368,76 @@ func (s Store) isGit() bool {
 	}
 }
 
+// Capture saves the files as they are now under id. When it cannot, Why
+// says so later.
 func (s Store) Capture(ctx context.Context, id string) error {
 	if id == "" || !filepath.IsAbs(s.Dir) || !filepath.IsAbs(s.Home) || filepath.Dir(s.Dir) == s.Dir {
 		return errors.New("无效的快照目录")
 	}
-	if rel, err := filepath.Rel(s.Dir, s.Home); err == nil && filepath.IsLocal(rel) {
-		return errors.New("工作区包含 Alcove 数据目录")
+	st := s.state()
+	st.Lock()
+	defer st.Unlock()
+	err := errPaused
+	if st.fails < failLimit || time.Since(st.last) > failPause {
+		err = s.capture(ctx, id)
+		if ctx.Err() != nil {
+			err = errors.New("目录读取超时，没有保存文件快照")
+		}
+		if err == nil {
+			st.fails = 0
+			return nil
+		}
+		st.fails, st.last = st.fails+1, time.Now()
+	}
+	_ = fsutil.WriteFile(s.note(id), []byte(err.Error()), 0600)
+	return err
+}
+
+func (s Store) capture(ctx context.Context, id string) error {
+	if within(s.Dir, s.Home) {
+		return errors.New("工作目录包含 Alcove 的数据目录，不保存文件快照")
 	}
 	git := s.isGit()
-	files, err := s.read(ctx, git)
+	files, skipped, err := s.scan(ctx, git, true)
 	if err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	path := s.path(id)
+	m := manifest{Files: files, Skipped: skipped}
 	if git {
-		ignored, err := s.git(ctx, nil, "ls-files", "-z", "--others", "--ignored", "--directory", "--exclude-standard", "--", ".")
-		if err != nil {
-			return err
-		}
-		meta := gitMetadata{Ignored: map[string]bool{}, Modes: map[string]fs.FileMode{}}
-		for _, p := range strings.Split(string(ignored), "\x00") {
-			if p != "" {
-				meta.Ignored[strings.TrimSuffix(p, "/")] = true
+		if m, err = s.saveGit(ctx, id, files, skipped); err != nil {
+			// The cache may name objects the repository no longer has.
+			if ctx.Err() == nil {
+				_ = os.Remove(s.cache())
 			}
-		}
-		for name, f := range files {
-			meta.Modes[name] = f.mode
-		}
-		meta.OID, err = s.saveGit(ctx, id, files)
-		if err != nil {
 			return err
 		}
-		err = fsutil.WriteJSON(path+".ref", meta, 0600)
-		if err != nil {
-			return err
-		}
-	} else if err := archive(path+".zip", files); err != nil {
+	}
+	if err := fsutil.WriteJSON(s.manifest(id), m, 0600); err != nil {
 		return err
 	}
 	s.prune(ctx)
 	return nil
 }
 
+// Available is whether id has a snapshot to restore.
 func (s Store) Available(id string) bool {
 	if id == "" {
 		return false
 	}
-	ext := ".zip"
-	if s.isGit() {
-		ext = ".ref"
-	}
-	fi, err := os.Lstat(s.path(id) + ext)
+	fi, err := os.Lstat(s.manifest(id))
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// Retire only checkpoints we published. Recovery copies are kept separately.
+// Why says why id has no snapshot; "" when nothing is known.
+func (s Store) Why(id string) string {
+	b, err := os.ReadFile(s.note(id))
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// prune retires the oldest snapshots, and the contents only they held.
 func (s Store) prune(ctx context.Context) {
 	entries, _ := os.ReadDir(s.base())
 	type record struct {
@@ -275,26 +446,95 @@ func (s Store) prune(ctx context.Context) {
 	}
 	var list []record
 	for _, e := range entries {
-		if len(e.Name()) != 68 || !(strings.HasSuffix(e.Name(), ".ref") || strings.HasSuffix(e.Name(), ".zip")) {
+		ext := filepath.Ext(e.Name())
+		if !validOID(strings.TrimSuffix(e.Name(), ext)) || ext != ".json" && ext != ".note" {
 			continue
 		}
 		if fi, err := e.Info(); err == nil {
 			list = append(list, record{e.Name(), fi.ModTime()})
 		}
 	}
+	if len(list) <= pruneAt {
+		return
+	}
 	slices.SortFunc(list, func(a, b record) int { return b.at.Compare(a.at) })
-	for _, r := range list[min(30, len(list)):] {
+	for _, r := range list[keep:] {
 		path := filepath.Join(s.base(), r.name)
-		if strings.HasSuffix(r.name, ".ref") {
-			var meta gitMetadata
-			err := fsutil.ReadJSON(path, &meta)
-			if err != nil || !validOID(meta.OID) || !validOID(r.name[:64]) {
-				continue
-			}
-			if _, err = s.git(ctx, nil, "update-ref", "--no-deref", "-d", refPrefix+r.name[:64], meta.OID); err != nil {
-				continue
+		var m manifest
+		if strings.HasSuffix(r.name, ".json") && fsutil.ReadJSON(path, &m) == nil && m.Commit != "" {
+			if _, err := s.git(ctx, nil, "update-ref", "--no-deref", "-d", refPrefix+strings.TrimSuffix(r.name, ".json"), m.Commit); err != nil {
+				continue // tried again next time
 			}
 		}
 		_ = os.Remove(path)
 	}
+	used := map[string]bool{}
+	for _, r := range list[:keep] {
+		var m manifest
+		if !strings.HasSuffix(r.name, ".json") {
+			continue
+		}
+		if fsutil.ReadJSON(filepath.Join(s.base(), r.name), &m) != nil {
+			return // not known what it needs
+		}
+		for _, f := range m.Files {
+			used[f.Hash] = true
+		}
+	}
+	_ = filepath.WalkDir(filepath.Join(s.base(), "blobs"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !used[d.Name()] {
+			_ = os.Remove(path)
+		}
+		return nil
+	})
+}
+
+// Clear forgets every snapshot of Dir, for when Dir itself goes or is gone:
+// repo is a folder still in the repository that holds their refs. The copies
+// made before a restore stay.
+func (s Store) Clear(ctx context.Context, repo string) {
+	st := s.state()
+	st.Lock()
+	defer st.Unlock()
+	entries, err := os.ReadDir(s.base())
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.Name() == recoveryDir {
+			continue
+		}
+		path := filepath.Join(s.base(), e.Name())
+		var m manifest
+		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok && validOID(id) && fsutil.ReadJSON(path, &m) == nil && m.Commit != "" {
+			_, _ = Store{s.Home, repo}.git(ctx, nil, "update-ref", "--no-deref", "-d", refPrefix+id, m.Commit)
+		}
+		_ = os.RemoveAll(path)
+	}
+	_ = os.Remove(s.base()) // only when nothing is left in it
+}
+
+// copyFile writes src's contents to a new file at dst in root.
+func copyFile(root *os.Root, src io.Reader, dst string, mode fs.FileMode) (err error) {
+	tmp := filepath.Join(filepath.Dir(dst), ".alcove-"+rand.Text())
+	w, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = root.Remove(tmp)
+		}
+	}()
+	_, err = io.Copy(w, src)
+	if err == nil {
+		err = w.Chmod(mode)
+	}
+	if err == nil {
+		err = w.Sync()
+	}
+	if err = errors.Join(err, w.Close()); err != nil {
+		return err
+	}
+	return root.Rename(tmp, dst)
 }

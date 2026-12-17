@@ -1023,12 +1023,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		}
 	}
 	if s.chatRestoring(v, t) {
-		s.notice = "正在回退，请稍后再发送"
-		if t != nil {
-			setDraft(&t.input, text)
-		} else {
-			setDraft(&v.draft, text)
-		}
+		s.holdForRewind(v, t, text, mode, restoreOnErr)
 		return
 	}
 	if s.startErr != "" {

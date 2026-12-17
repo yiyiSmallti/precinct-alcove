@@ -147,6 +147,7 @@ func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 		if err := a.removeTaskWorktree(w, task, discard); err != nil {
 			return err
 		}
+		a.clearChatFiles(task.Worktree.Dir(), w.Dir)
 	}
 	return a.Tasks.Remove(w.ID, task.ID)
 }
@@ -222,6 +223,8 @@ func (a *App) removeWorkspaceWorktrees(w *workspace.Workspace) {
 		}
 		if err := worktree.Remove(t.Worktree, root, false); err != nil {
 			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: removing task worktree %s: %v", w.ID, t.Worktree.Path, err))
+			continue
 		}
+		a.clearChatFiles(t.Worktree.Dir(), w.Dir)
 	}
 }

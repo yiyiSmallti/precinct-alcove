@@ -251,6 +251,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 				s.sessionNotice(c, v)
 				s.handedNotes(c, pal, v, tk)
+				s.forkedNote(c, pal, v, tk)
 				held := tk.meta.HeldBy != "" || tk.meta.HandedTo != ""
 				if tk.meta.HeldBy != "" {
 					noteBar(c, pal, icTerminal, "你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。", "去终端", func() {

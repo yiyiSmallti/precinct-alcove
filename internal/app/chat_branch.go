@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/chatcheckpoint"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -43,8 +45,9 @@ func (a *App) chatLog(id string) string {
 }
 
 // PlanChat matches the selected row against durable events, not just the
-// text of a possibly repeated prompt. Fork only at a completed turn, keeping
-// tool results, expanded skills and compaction checkpoints verbatim.
+// text of a possibly repeated prompt. A fork keeps the whole of the reply's
+// turn, with tool results, expanded skills and compaction checkpoints
+// verbatim; the caller never offers a reply still being written.
 func (a *App) PlanChat(ws string, source tasks.Task, snap events.Snapshot, at int) (*ChatBranch, error) {
 	if source.RuntimeKind() != "index" || source.IsTerminal() || source.Source != "" || !chatID.MatchString(source.ID) || at < 0 || at >= len(snap.Entries) {
 		return nil, errChatChanged
@@ -68,39 +71,34 @@ func (a *App) PlanChat(ws string, source tasks.Task, snap events.Snapshot, at in
 		return nil, errors.New("会话记录过长，不能安全地截取上下文")
 	}
 	p.size = int64(len(raw))
-	cursor := 0
-	seq, cut, cutSeq := 0, -1, 0
-	found, open := false, false
+	// The log is cut right before a message of the user's: the selected one
+	// to rewind, or the one after the selected reply to fork. Index takes a
+	// message only between steps, so nothing is left half done before it.
+	stop := at
+	if !p.Rewind {
+		for stop++; stop < len(snap.Entries) && snap.Entries[stop].Kind != events.User; stop++ {
+		}
+	}
+	cursor, end, seq, cut, cutSeq := 0, 0, 0, -1, 0
 	replay := events.NewSession(source.ID)
 	for pos := 0; pos < len(raw); {
-		n := bytes.IndexByte(raw[pos:], '\n')
-		if n < 0 {
-			return nil, errChatChanged
-		}
-		line := raw[pos : pos+n]
 		start := pos
-		pos += n + 1
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
+		line, _, _ := bytes.Cut(raw[pos:], []byte{'\n'})
+		pos = min(pos+len(line)+1, len(raw))
 		var ev struct {
 			Type string
 			Seq  int
 			Data struct{ ID string }
 		}
-		if json.Unmarshal(line, &ev) != nil || ev.Seq <= seq {
+		if json.Unmarshal(line, &ev) != nil {
+			continue // blank, or torn by a crash: Index passes over it too
+		}
+		if ev.Seq <= seq {
 			return nil, errChatChanged
 		}
 		prevSeq := seq
-		seq = ev.Seq
-		if ev.Type == "turn/end" {
-			open = false
-			if found && !p.Rewind {
-				cut, cutSeq = pos, seq
-				break
-			}
-		}
-		if ev.Type != "user/message" && ev.Type != "assistant/message" {
+		seq, end = ev.Seq, pos
+		if cut >= 0 || ev.Type != "user/message" && ev.Type != "assistant/message" {
 			continue
 		}
 		before := len(replay.Entries)
@@ -110,37 +108,40 @@ func (a *App) PlanChat(ws string, source tasks.Task, snap events.Snapshot, at in
 			if row.Kind != events.User && row.Kind != events.Assistant {
 				continue
 			}
-			for cursor < len(snap.Entries) && snap.Entries[cursor].Kind != events.User && snap.Entries[cursor].Kind != events.Assistant {
+			// The page can have more than the log between two messages: tool
+			// calls, and the part of a reply that had come when it was
+			// stopped. A message of the user's is never passed over.
+			for cursor < len(snap.Entries) && snap.Entries[cursor].Kind != events.User &&
+				(snap.Entries[cursor].Kind != row.Kind || snap.Entries[cursor].Text != row.Text) {
 				cursor++
+			}
+			if row.Kind == events.User && cursor == stop {
+				cut, cutSeq = start, prevSeq
+				if p.Rewind {
+					p.MessageID = ev.Data.ID
+				}
+				// Sent after the page was read, to a task being forked.
+				if cursor == len(snap.Entries) {
+					break
+				}
 			}
 			if cursor >= len(snap.Entries) || snap.Entries[cursor].Kind != row.Kind || snap.Entries[cursor].Text != row.Text {
 				return nil, errChatChanged
 			}
-			if cursor == at {
-				found = true
-				if p.Rewind {
-					if open {
-						return nil, errors.New("运行中插入的消息不能单独回退，请选择这一轮的第一条消息")
-					}
-					cut, cutSeq = start, prevSeq
-					p.MessageID = ev.Data.ID
-				}
-			} else if found && !p.Rewind {
-				return nil, errors.New("请选择该轮的最后一条回复")
-			}
 			cursor++
 		}
-		open = true
+		if cut >= 0 && !p.Rewind {
+			break
+		}
+	}
+	if cut < 0 && !p.Rewind && cursor > 0 && !slices.ContainsFunc(snap.Entries[cursor:], func(e events.Entry) bool { return e.Kind == events.User }) {
+		cut, cutSeq = end, seq
 	}
 	if cut < 0 || p.Rewind && seq != snap.Seq {
 		return nil, errChatChanged
 	}
 	p.prefix = raw[:cut]
-	end := at
-	if !p.Rewind {
-		end++
-	}
-	p.snapshot = events.Snapshot{Title: snap.Title, Entries: snap.Entries[:end], Seq: cutSeq}
+	p.snapshot = events.Snapshot{Title: snap.Title, Entries: snap.Entries[:stop], Seq: cutSeq}
 	if p.Rewind {
 		// Usage already billed to this task survives a rewind. A fork must
 		// not charge its inherited history a second time.
@@ -155,6 +156,21 @@ func (a *App) PublishChat(p *ChatBranch, next tasks.Task, restore *chatcheckpoin
 	if !chatID.MatchString(next.ID) || next.ID == p.source.ID || restore != nil && !p.Rewind {
 		return errChatChanged
 	}
+	if err := a.publishChat(p, next, restore); err != nil {
+		return err
+	}
+	if p.Rewind && a.Layers != nil && a.Workspaces != nil {
+		// The old session's layer holds nothing that is not in the folder
+		// (the shell checked); one that does after all is kept.
+		if w, err := a.Workspaces.Find(p.ws); err == nil {
+			_ = a.removeTaskLayer(w, p.source.ID, false)
+		}
+	}
+	a.TasksChanged("task.chat")
+	return nil
+}
+
+func (a *App) publishChat(p *ChatBranch, next tasks.Task, restore *chatcheckpoint.Restore) error {
 	a.wtMu.Lock()
 	defer a.wtMu.Unlock()
 	log := a.chatLog(next.ID)
@@ -186,12 +202,26 @@ func (a *App) PublishChat(p *ChatBranch, next tasks.Task, restore *chatcheckpoin
 	if p.Rewind {
 		_ = os.Remove(p.log)
 	}
-	a.TasksChanged("task.chat")
 	return nil
 }
 
+// CaptureChatFiles saves the files of dir before the message id is sent. The
+// message goes out whether or not that worked; Store.Why tells later.
 func (a *App) CaptureChatFiles(dir, id string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return a.ChatFiles(dir).Capture(ctx, id) == nil
+}
+
+// clearChatFiles forgets the snapshots of a folder that is gone, or that no
+// workspace uses any more; repo is a folder of the same repository.
+func (a *App) clearChatFiles(dir, repo string) {
+	if a.Workspaces != nil {
+		if list, err := a.Workspaces.All(); err != nil || slices.ContainsFunc(list, func(w workspace.Workspace) bool { return filepath.Clean(w.Dir) == filepath.Clean(dir) }) {
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	a.ChatFiles(dir).Clear(ctx, repo)
 }

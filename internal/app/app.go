@@ -902,6 +902,7 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 		return err
 	}
 	a.Tasks.RemoveWorkspace(id)
+	a.clearChatFiles(w.Dir, w.Dir)
 	// Conversations of an organization workspace are organization data:
 	// they do not stay once the workspace is gone (ADR 0013 §5).
 	a.exportRemove(id)

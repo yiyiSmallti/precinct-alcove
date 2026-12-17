@@ -1,9 +1,11 @@
 package shell
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,7 +43,9 @@ func TestChatBranchActions(t *testing.T) {
 		t.Fatal("capture")
 	}
 	write(file, "after")
-	add(`{"seq":1,"type":"user/message","data":{"id":"first","source":{"kind":"user"},"content":[{"type":"text","text":"重复问题"}]}}`)
+	attached := filepath.Join(t.TempDir(), "a.txt")
+	first, _ := json.Marshal("重复问题\n\n" + attachHead + "\n- " + attached)
+	add(`{"seq":1,"type":"user/message","data":{"id":"first","source":{"kind":"user"},"content":[{"type":"text","text":` + string(first) + `}]}}`)
 	add(`{"seq":2,"type":"assistant/message","data":{"turn":1,"message":{"content":[{"type":"text","text":"第一条回答"}]}}}`)
 	add(`{"seq":3,"type":"turn/end","data":{"reason":{"kind":"completed"}}}`)
 	prefix := log.String()
@@ -66,6 +70,13 @@ func TestChatBranchActions(t *testing.T) {
 		t.Fatalf("fork failed: %s", s.notice)
 	}
 	fork := v.tasks[v.current]
+	if fork.meta.ForkedFrom != id {
+		t.Fatal("fork does not know its source")
+	}
+	tt.Frame()
+	if !tt.HasText("回到原任务") {
+		t.Fatalf("no way back: %v", tt.Texts())
+	}
 	if len(fork.session.Entries) != 2 || len(tk.session.Entries) != 4 {
 		t.Fatal("incorrect history")
 	}
@@ -81,15 +92,10 @@ func TestChatBranchActions(t *testing.T) {
 	if tk.branch == nil || !tk.branch.available {
 		t.Fatalf("no restore option: %s", s.notice)
 	}
-	if err := tt.Click("同时还原文件"); err != nil {
-		t.Fatal(err, tt.Texts())
-	}
-	tt.Frame()
-	until(t, tt, s, func() bool { return !tk.branch.loading })
-	if tk.branch.files == nil {
+	if !tk.branch.restore || tk.branch.files == nil {
 		t.Fatalf("preview: %s", tk.branch.failure)
 	}
-	if err := tt.Click("确认回退"); err != nil {
+	if err := tt.Click("回退对话和文件"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	tt.Frame()
@@ -100,6 +106,12 @@ func TestChatBranchActions(t *testing.T) {
 	}
 	if b, err := os.ReadFile(file); err != nil || string(b) != "before" {
 		t.Fatal("files not restored")
+	}
+	if saved, _ := s.App.Tasks.Get(v.ws.ID, fork.meta.ID); fork.meta.ForkedFrom != n.meta.ID || saved.ForkedFrom != n.meta.ID {
+		t.Fatal("fork points at the replaced task")
+	}
+	if !slices.Equal(composerAttach[&n.input], []string{attached}) {
+		t.Fatalf("attachments: %v", composerAttach[&n.input])
 	}
 	if _, ok := s.App.Tasks.Get(v.ws.ID, id); ok {
 		t.Fatal("old task is still listed")
