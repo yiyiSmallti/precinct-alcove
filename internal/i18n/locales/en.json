@@ -1019,7 +1019,7 @@
   "撤销时工作区已经又改过": "Workspace changed again before undo",
   "撤销这一轮": "Undo turn",
   "撤销：": "Undo: ",
-  "支持常见音频格式，单个文件不超过 10 MB，最长播放 1 小时。": "Common audio formats are supported, up to 10 MB per file and 1 hour of playback.",
+  "支持常见音频格式，单个文件不超过 10 MB，最长播放 30 秒。": "Common audio formats are supported, up to 10 MB per file and 30 seconds of playback.",
   "收回账号": "Revoke account",
   "收尾": "Finish up",
   "收起": "Collapse",
@@ -1804,6 +1804,7 @@
   "还允许谁用，填用户 ID，用逗号分隔。留空就只有你。他们只能对话，不能动这台电脑的文件，也不能审批。": "Who else may use it: user IDs, separated by commas. Leave blank for only you. They can only chat; they cannot touch files on this computer or approve anything.",
   "还原": "Restore",
   "还原修改": "Revert",
+  "超过 50 MB 的文件不会还原": "Files over 50 MB are not restored",
   "还有 %d 个，输入关键词筛选。": "%d more. Type to filter.",
   "还没有交出去的任务": "No assigned tasks yet",
   "还没有任务": "No tasks yet",
@@ -2017,5 +2018,7 @@
   "听写时的输入框已经不在了，文字已复制到剪贴板": "The box you dictated into is gone. The text was copied to the clipboard.",
   "已拦下": "Blocked",
   "未开启": "Off",
-  "等待确认": "Waiting for confirmation"
+  "等待确认": "Waiting for confirmation",
+  "包括我自己": "Include myself",
+  "包括我自己（Linear 令牌对应的账号）做的操作": "Include actions by me (the account of the Linear token)"
 }

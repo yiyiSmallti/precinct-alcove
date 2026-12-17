@@ -192,9 +192,8 @@ func (a *App) reportChatTasks() {
 			a.ChatLinks.Report(id, "gone", "", true)
 			continue
 		}
-		if what, text := chatTaskNews(c); what != "" {
-			a.ChatLinks.Report(id, what, text, board.Terminal(c.State))
-		}
+		what, text := chatTaskNews(c)
+		a.ChatLinks.Report(id, what, text, board.Terminal(c.State))
 	}
 }
 
@@ -276,22 +275,29 @@ func (a *App) chatCallArgs(rt string, ap *alrt.ApprovalRequest) string {
 	return ""
 }
 
+// chatWaitCallArgs waits for the session's events to tell the call ap is
+// about: the request comes over the bridge and the call among the events, so
+// either may be here first.
+func (a *App) chatWaitCallArgs(ctx context.Context, rt string, ap *alrt.ApprovalRequest) (string, bool) {
+	for end := time.Now().Add(chatCallWait); ; {
+		if args := a.chatCallArgs(rt, ap); args != "" || time.Now().After(end) {
+			return args, args != ""
+		}
+		select {
+		case <-ctx.Done():
+			return "", false
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 // chatTaskApproval is the whole of what a call of the two tools would hand
 // on: the runtime's own reason cuts it short, and nobody should approve what
 // they cannot read. ok is false when the call is not known.
 func (a *App) chatTaskApproval(ctx context.Context, rt string, ap *alrt.ApprovalRequest) (p connectors.Prompt, ok bool) {
-	// The request comes over the bridge and the call among the session's
-	// events, so either may be here first.
-	args := ""
-	for end := time.Now().Add(chatCallWait); ; {
-		if args = a.chatCallArgs(rt, ap); args != "" || time.Now().After(end) {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return p, false
-		case <-time.After(20 * time.Millisecond):
-		}
+	args, ok := a.chatWaitCallArgs(ctx, rt, ap)
+	if !ok {
+		return p, false
 	}
 	var q chatTaskArgs
 	if json.Unmarshal([]byte(args), &q) != nil {
@@ -307,4 +313,147 @@ func (a *App) chatTaskApproval(ctx context.Context, rt string, ap *alrt.Approval
 		p.Text += "\n\n项目：" + q.Workspace
 	}
 	return p, q.Title != ""
+}
+
+const (
+	chatPreviewRunes = 1500
+	chatWriteLines   = 40
+	chatEditLines    = 40
+	chatFenceRunes   = 8   // "```\n" and "\n```"
+	chatNoteReserve  = 64  // room for the remaining-lines note
+	chatEditSideMax  = 700 // each side of an edit, leaving room for both and the notes
+)
+
+// chatSafePreview keeps triple backticks in user content from ending the
+// code block that carries it.
+func chatSafePreview(text string) string {
+	return strings.ReplaceAll(text, "```", "``\u200b`")
+}
+
+func chatRunes(text string) int { return len([]rune(text)) }
+
+func chatCutRunes(text string, n int) string {
+	r := []rune(text)
+	if len(r) <= n {
+		return text
+	}
+	if n <= 1 {
+		return "…"
+	}
+	return string(r[:n-1]) + "…"
+}
+
+// chatWritePreview shows the new content of a write: its first 40 lines and
+// at most 1500 characters, saying how many lines are left when it cuts.
+func chatWritePreview(content string) string {
+	if content == "" {
+		return "```\n```"
+	}
+	lines := strings.Split(content, "\n")
+	keep := min(len(lines), chatWriteLines)
+	budget := chatPreviewRunes - chatFenceRunes - chatNoteReserve
+	shown := make([]string, 0, keep)
+	used := 0
+	for i := 0; i < keep; i++ {
+		line := chatSafePreview(lines[i])
+		cost := chatRunes(line)
+		if i > 0 {
+			cost++
+		}
+		if used+cost > budget {
+			if len(shown) == 0 {
+				shown = append(shown, chatCutRunes(line, budget))
+			}
+			break
+		}
+		shown = append(shown, line)
+		used += cost
+	}
+	remaining := len(lines) - len(shown)
+	out := "```\n" + strings.Join(shown, "\n") + "\n```"
+	if remaining > 0 {
+		out += "\n" + fmt.Sprintf("…（还有 %d 行）", remaining)
+	}
+	return out
+}
+
+// chatEditPreview shows an edit as the lines removed and added. Each side is
+// bounded, and the whole stays within the same 1500-character budget.
+func chatEditPreview(oldText, newText string) string {
+	side := func(prefix, text string) ([]string, int) {
+		if text == "" {
+			return nil, 0
+		}
+		lines := strings.Split(text, "\n")
+		keep := min(len(lines), chatEditLines)
+		shown := make([]string, 0, keep)
+		used := 0
+		for i := 0; i < keep; i++ {
+			line := prefix + chatSafePreview(lines[i])
+			cost := chatRunes(line)
+			if i > 0 {
+				cost++
+			}
+			if used+cost > chatEditSideMax {
+				if len(shown) == 0 {
+					shown = append(shown, chatCutRunes(line, chatEditSideMax))
+				}
+				break
+			}
+			shown = append(shown, line)
+			used += cost
+		}
+		return shown, len(lines) - len(shown)
+	}
+	oldLines, oldLeft := side("- ", oldText)
+	newLines, newLeft := side("+ ", newText)
+	body := append(append([]string{}, oldLines...), newLines...)
+	if oldLeft > 0 {
+		body = append(body, fmt.Sprintf("…（还有 %d 行）", oldLeft))
+	}
+	if newLeft > 0 {
+		body = append(body, fmt.Sprintf("…（还有 %d 行）", newLeft))
+	}
+	return "```\n" + strings.Join(body, "\n") + "\n```"
+}
+
+// chatToolApproval shows what a write or edit call will change, with the
+// whole arguments from the session's events, as chatTaskApproval does.
+func (a *App) chatToolApproval(ctx context.Context, rt string, ap *alrt.ApprovalRequest) (p connectors.Prompt, ok bool) {
+	args, ok := a.chatWaitCallArgs(ctx, rt, ap)
+	if !ok {
+		return p, false
+	}
+	var in struct {
+		FilePath  string `json:"file_path"`
+		Content   string `json:"content"`
+		OldString string `json:"old_string"`
+		NewString string `json:"new_string"`
+		Edits     []struct {
+			OldString string `json:"old_string"`
+			NewString string `json:"new_string"`
+		} `json:"edits"`
+	}
+	if json.Unmarshal([]byte(args), &in) != nil {
+		return p, false
+	}
+	p.Approval = true
+	if strings.EqualFold(ap.ToolName, "write") {
+		p.Title = "写入文件：" + in.FilePath
+		p.Text = chatWritePreview(in.Content)
+		return p, true
+	}
+	p.Title = "修改文件：" + in.FilePath
+	oldText, newText := in.OldString, in.NewString
+	for _, e := range in.Edits {
+		if oldText != "" || newText != "" {
+			oldText, newText = oldText+"\n", newText+"\n"
+		}
+		oldText, newText = oldText+e.OldString, newText+e.NewString
+	}
+	if oldText == "" && newText == "" {
+		return p, false // nothing to show: not for the chat to approve
+	}
+	p.Text = chatEditPreview(oldText, newText)
+	return p, true
 }

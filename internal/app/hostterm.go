@@ -495,6 +495,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 	}
 	t.ready = true
 	alertKind, alertMessage := "", ""
+	approvalReminder := false
 	switch hk.Event {
 	case "UserPromptSubmit":
 		t.status, t.why = "running", ""
@@ -517,10 +518,14 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 			t.status, t.why = "waiting", hk.Field("message")
 			if !wasWaiting {
 				alertKind, alertMessage = mesh.AlertQuestion, "终端里的程序在等你处理"
+				approvalReminder = true
 			}
 		}
 	}
 	h.mu.Unlock()
+	if approvalReminder && h.a.remote.hasPendingApproval(t.id) {
+		alertMessage = ""
+	}
 	hk.Abstain()
 	h.push(t)
 	if alertMessage != "" {

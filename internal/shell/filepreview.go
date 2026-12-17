@@ -18,11 +18,13 @@ import (
 // the workspace's browser tab so previewing files never disturbs the user's
 // or Agent's browsing session.
 type filePreviewState struct {
-	path string
-	meta filepreview.FileMeta
-	url  string
-	dark bool
-	err  string
+	tight bool // narrow: the bar keeps to what matters most
+	drawn bool // laid out at least once
+	path  string
+	meta  filepreview.FileMeta
+	url   string
+	dark  bool
+	err   string
 	// plugin is set while the file is shown through a plugin's editor.
 	plugin bool
 	// edit is set while the file is being edited here.
@@ -271,6 +273,10 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 	}
 }
 
+// tightPreviewW is the width under which the bar of a preview drops the
+// file's name and kind.
+const tightPreviewW float32 = 340
+
 // filePreviewBody renders the workspace's built-in file preview in the
 // right column's 文件 panel.
 func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, fp *filePreviewState) {
@@ -299,16 +305,28 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 		rel = filepath.ToSlash(r)
 	}
 
-	ui.Column(c).Key("file-preview-pane").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
+	pane := ui.Column(c).Key("file-preview-pane").Grow(1).MinHeight(0).Background(pal.content)
+	if w := pane.Bounds().W; w == 0 && !fp.drawn {
+		fp.drawn = true
+		c.After(0) // its width is known once it has been laid out
+	} else if w > 0 && fp.tight != (w < tightPreviewW) {
+		fp.tight = !fp.tight
+		c.After(0) // what was built before this is of the old width
+	}
+	pane.Children(func() {
 		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
 		}
 		r.Children(func() {
-			ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
-			if fp.meta.KindLabel != "" {
-				tag(c, pal, fp.meta.KindLabel)
+			// Beside the file tree there is only room for what is done to
+			// the file; its tab says which one it is.
+			if !fp.tight {
+				ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
+				if fp.meta.KindLabel != "" {
+					tag(c, pal, fp.meta.KindLabel)
+				}
 			}
 			ui.Spacer(c)
 			if fp.meta.Kind == filepreview.KindPDF {
@@ -321,7 +339,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
 			}
-			if s.Reveal != nil && iconButton(c, pal, icFolder, tx("在文件夹中显示"), false).Clicked() {
+			if s.Reveal != nil && !fp.tight && iconButton(c, pal, icFolder, tx("在文件夹中显示"), false).Clicked() {
 				path := fp.path
 				go s.Reveal(path)
 			}

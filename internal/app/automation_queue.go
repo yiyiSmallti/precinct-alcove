@@ -224,7 +224,8 @@ func (cur *autoCursor) take(r localRule, events []autoEvent, now time.Time) bool
 	}
 	var fresh, missed []autoEvent
 	add := func(e autoEvent, late bool) {
-		if e.Self && !(r.Event == "github.pr_opened" && r.IncludeSelf) || !r.matches(e) {
+		includeSelf := r.IncludeSelf && (r.Event == "github.pr_opened" || strings.HasPrefix(r.Event, "linear."))
+		if e.Self && !includeSelf || !r.matches(e) {
 			return
 		}
 		if late {

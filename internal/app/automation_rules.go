@@ -34,7 +34,8 @@ type AutomationOptions struct {
 	Results                                       string
 	Event, Place, Subject, Contains, From, Except string
 	Project                                       string
-	// IncludeSelf takes the PRs the signed-in GitHub account opens itself.
+	// IncludeSelf takes the signed-in account's own events: new PRs on
+	// GitHub, and issue activity on Linear.
 	IncludeSelf bool
 }
 

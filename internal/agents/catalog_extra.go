@@ -163,7 +163,7 @@ var acpLaunches = map[string]ACPLaunch{
 	"mimo-code":    {Args: []string{"acp"}, Env: []string{"MIMOCODE_ENABLE_QUESTION_TOOL=false"}},
 	"qoder-cn":     {Args: []string{"--acp"}},
 	"grok":         {Args: []string{"agent", "stdio"}},
-	"omp":          {Args: []string{"acp"}, Env: []string{"PI_NO_PTY=1"}},
+	"omp":          {Args: []string{"acp"}, Env: []string{"PI_NO_PTY=1"}, MinVersions: []string{"17.0.5"}},
 }
 
 func reservedPrompt(s string) bool {
