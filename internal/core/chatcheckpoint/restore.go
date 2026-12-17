@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,9 @@ type Restore struct {
 	before, after tree
 	changes       []string
 	Deleted       int
+	// SkippedLarge is whether the snapshot left out files over the size
+	// limit; restoring those is never offered.
+	SkippedLarge bool
 	// Backup is the folder Apply kept the replaced files in; "" when there
 	// were none.
 	Backup string
@@ -72,11 +76,21 @@ func (s Store) Prepare(ctx context.Context, id string) (*Restore, error) {
 			return nil, errors.New("文件快照已损坏")
 		}
 	}
-	now, _, err := s.scan(ctx, git, false)
+	now, _, large, err := s.scanLarge(ctx, git, false)
 	if err != nil {
 		return nil, err
 	}
-	r := &Restore{store: s, dirInfo: info, git: git, before: now, after: target}
+	// A file that grew past the limit since is left as it is now.
+	grown := false
+	for _, name := range large {
+		if _, ok := target[name]; ok {
+			if !grown {
+				target, grown = maps.Clone(target), true
+			}
+			delete(target, name)
+		}
+	}
+	r := &Restore{store: s, dirInfo: info, git: git, before: now, after: target, SkippedLarge: grown || len(m.Large) > 0}
 	for name := range now {
 		if _, ok := target[name]; !ok && !m.skipped(name) {
 			r.changes = append(r.changes, name)

@@ -28,9 +28,11 @@ import (
 )
 
 const (
-	maxFiles       = 50000
-	maxGitBytes    = 1 << 30
-	maxFolderBytes = 256 << 20 // these are copied into Alcove's data
+	maxFiles           = 50000
+	maxGitBytes        = 1 << 30
+	maxFolderBytes     = 256 << 20 // these are copied into Alcove's data
+	maxFolderDiskBytes = 2 << 30   // all snapshots of a folder together
+	maxFileBytes       = 50 << 20  // one file left out of a snapshot
 
 	// Pruning goes from pruneAt down to keep, so it does not run every time.
 	keep, pruneAt  = 50, 60
@@ -64,13 +66,17 @@ type manifest struct {
 	Files  tree                   `json:"files,omitempty"`
 	// Skipped are the paths, folders included, that the snapshot does not
 	// hold though something was there: ignored files, links, other
-	// repositories. Restoring never deletes what is there now.
+	// repositories, files over maxFileBytes. Restoring never deletes what
+	// is there now.
 	Skipped map[string]bool `json:"skipped,omitempty"`
+	// Large are the files over maxFileBytes that were left out; restoring
+	// them is never offered.
+	Large []string `json:"large,omitempty"`
 }
 
 func (m manifest) skipped(name string) bool {
 	for name != "." {
-		if m.Skipped[name] {
+		if m.Skipped[name] || slices.Contains(m.Large, name) {
 			return true
 		}
 		name = filepath.ToSlash(filepath.Dir(filepath.FromSlash(name)))
@@ -120,17 +126,30 @@ func safe(name string) bool {
 
 // list finds the regular files of Dir without reading them.
 func (s Store) list(ctx context.Context, root *os.Root, git bool) (tree, map[string]bool, error) {
+	files, skipped, _, err := s.listLarge(ctx, root, git)
+	return files, skipped, err
+}
+
+// listLarge is list with the names of files left out because they are over
+// maxFileBytes.
+func (s Store) listLarge(ctx context.Context, root *os.Root, git bool) (tree, map[string]bool, []string, error) {
 	files, skipped := tree{}, map[string]bool{}
+	var large []string
 	left := int64(maxFolderBytes)
 	if git {
 		left = maxGitBytes
 	}
-	add := func(name string, info fs.FileInfo) error {
+	add := func(name string, info fs.FileInfo, skipLarge bool) error {
 		if !info.Mode().IsRegular() || !safe(name) {
 			skipped[name] = true
 			return nil
 		}
 		if _, seen := files[name]; seen {
+			return nil
+		}
+		if skipLarge && info.Size() > maxFileBytes {
+			skipped[name] = true
+			large = append(large, name)
 			return nil
 		}
 		if left -= info.Size(); left < 0 || len(files) >= maxFiles {
@@ -169,13 +188,13 @@ func (s Store) list(ctx context.Context, root *os.Root, git bool) (tree, map[str
 			if err != nil {
 				return err
 			}
-			return add(name, info)
+			return add(name, info, true)
 		})
-		return files, skipped, err
+		return files, skipped, large, err
 	}
 	out, err := s.git(ctx, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for name := range strings.SplitSeq(string(out), "\x00") {
 		if name == "" {
@@ -186,7 +205,7 @@ func (s Store) list(ctx context.Context, root *os.Root, git bool) (tree, map[str
 			continue
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		info, err := root.Lstat(filepath.FromSlash(name))
 		if err != nil {
@@ -196,25 +215,59 @@ func (s Store) list(ctx context.Context, root *os.Root, git bool) (tree, map[str
 			}
 			continue
 		}
-		if err := add(name, info); err != nil {
-			return nil, nil, err
+		skipLarge := false
+		if info.Mode().IsRegular() && safe(name) && info.Size() > maxFileBytes {
+			// Unchanged tracked files are already in the repository; only
+			// untracked or changed large files would add bytes to it.
+			clean, err := s.gitTrackedClean(ctx, name)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			skipLarge = !clean
+		}
+		if err := add(name, info, skipLarge); err != nil {
+			return nil, nil, nil, err
 		}
 	}
-	return files, skipped, nil
+	return files, skipped, large, nil
+}
+
+// gitTrackedClean reports whether name is tracked and has no changes from
+// the index or HEAD.
+func (s Store) gitTrackedClean(ctx context.Context, name string) (bool, error) {
+	literal := ":(literal)" + name
+	out, err := s.git(ctx, nil, "ls-files", "-z", "--cached", "--", literal)
+	if err != nil {
+		return false, err
+	}
+	if len(out) == 0 {
+		return false, nil
+	}
+	out, err = s.git(ctx, nil, "status", "--porcelain=v1", "--untracked-files=no", "--", literal)
+	if err != nil {
+		return false, err
+	}
+	return len(out) == 0, nil
 }
 
 // scan lists Dir with each file's hash. With save, the contents of files it
 // had to read are stored as well.
 func (s Store) scan(ctx context.Context, git, save bool) (tree, map[string]bool, error) {
+	files, skipped, _, err := s.scanLarge(ctx, git, save)
+	return files, skipped, err
+}
+
+// scanLarge is scan with the names of files left out for their size.
+func (s Store) scanLarge(ctx context.Context, git, save bool) (tree, map[string]bool, []string, error) {
 	root, err := os.OpenRoot(s.Dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer root.Close()
 	started := time.Now()
-	files, skipped, err := s.list(ctx, root, git)
+	files, skipped, large, err := s.listLarge(ctx, root, git)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var cache tree
 	if fsutil.ReadJSON(s.cache(), &cache) != nil {
@@ -265,9 +318,9 @@ func (s Store) scan(ctx context.Context, git, save bool) (tree, map[string]bool,
 		_ = fsutil.WriteJSON(s.cache(), next, 0600)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return files, skipped, nil
+	return files, skipped, large, nil
 }
 
 // kept is whether a cached hash still has its contents. Git's are checked
@@ -398,11 +451,12 @@ func (s Store) capture(ctx context.Context, id string) error {
 		return errors.New("工作目录包含 Alcove 的数据目录，不保存文件快照")
 	}
 	git := s.isGit()
-	files, skipped, err := s.scan(ctx, git, true)
+	files, skipped, large, err := s.scanLarge(ctx, git, true)
 	if err != nil {
 		return err
 	}
-	m := manifest{Files: files, Skipped: skipped}
+	slices.Sort(large)
+	m := manifest{Files: files, Skipped: skipped, Large: large}
 	if git {
 		if m, err = s.saveGit(ctx, id, files, skipped); err != nil {
 			// The cache may name objects the repository no longer has.
@@ -411,6 +465,7 @@ func (s Store) capture(ctx context.Context, id string) error {
 			}
 			return err
 		}
+		m.Large = large
 	}
 	if err := fsutil.WriteJSON(s.manifest(id), m, 0600); err != nil {
 		return err
@@ -438,6 +493,19 @@ func (s Store) Why(id string) string {
 }
 
 // prune retires the oldest snapshots, and the contents only they held.
+// blobBytes is what the stored contents take on disk.
+func (s Store) blobBytes() (n int64) {
+	_ = filepath.WalkDir(filepath.Join(s.base(), "blobs"), func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
 func (s Store) prune(ctx context.Context) {
 	entries, _ := os.ReadDir(s.base())
 	type record struct {
@@ -454,11 +522,67 @@ func (s Store) prune(ctx context.Context) {
 			list = append(list, record{e.Name(), fi.ModTime()})
 		}
 	}
-	if len(list) <= pruneAt {
+	if len(list) == 0 {
 		return
 	}
 	slices.SortFunc(list, func(a, b record) int { return b.at.Compare(a.at) })
-	for _, r := range list[keep:] {
+	remove := map[string]bool{}
+	if len(list) > pruneAt {
+		for _, r := range list[keep:] {
+			remove[r.name] = true
+		}
+	}
+	if over := !s.isGit() && s.blobBytes() > maxFolderDiskBytes; !over && len(remove) == 0 {
+		return
+	} else if over {
+		// Folder snapshots also share a disk budget. Drop the oldest until
+		// the rest fit, always keeping the newest.
+		type snap struct {
+			name string
+			m    manifest
+		}
+		used := func(snaps []snap) int64 {
+			seen := map[string]bool{}
+			var total int64
+			for _, sn := range snaps {
+				if fi, err := os.Stat(filepath.Join(s.base(), sn.name)); err == nil {
+					total += fi.Size()
+				}
+				for _, f := range sn.m.Files {
+					if seen[f.Hash] {
+						continue
+					}
+					seen[f.Hash] = true
+					if fi, err := os.Stat(s.blob(f.Hash)); err == nil {
+						total += fi.Size()
+					} else if f.Size > 0 {
+						total += f.Size
+					}
+				}
+			}
+			return total
+		}
+		var snaps []snap
+		for _, r := range list {
+			if remove[r.name] || !strings.HasSuffix(r.name, ".json") {
+				continue
+			}
+			var m manifest
+			if fsutil.ReadJSON(filepath.Join(s.base(), r.name), &m) == nil {
+				snaps = append(snaps, snap{r.name, m})
+			}
+		}
+		for len(snaps) > 1 && used(snaps) > maxFolderDiskBytes {
+			old := snaps[len(snaps)-1]
+			snaps = snaps[:len(snaps)-1]
+			remove[old.name] = true
+			remove[strings.TrimSuffix(old.name, ".json")+".note"] = true
+		}
+	}
+	for _, r := range list {
+		if !remove[r.name] {
+			continue
+		}
 		path := filepath.Join(s.base(), r.name)
 		var m manifest
 		if strings.HasSuffix(r.name, ".json") && fsutil.ReadJSON(path, &m) == nil && m.Commit != "" {
@@ -469,12 +593,16 @@ func (s Store) prune(ctx context.Context) {
 		_ = os.Remove(path)
 	}
 	used := map[string]bool{}
-	for _, r := range list[:keep] {
-		var m manifest
+	for _, r := range list {
 		if !strings.HasSuffix(r.name, ".json") {
 			continue
 		}
-		if fsutil.ReadJSON(filepath.Join(s.base(), r.name), &m) != nil {
+		path := filepath.Join(s.base(), r.name)
+		if _, err := os.Lstat(path); err != nil {
+			continue
+		}
+		var m manifest
+		if fsutil.ReadJSON(path, &m) != nil {
 			return // not known what it needs
 		}
 		for _, f := range m.Files {

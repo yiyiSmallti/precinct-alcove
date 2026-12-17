@@ -1,12 +1,10 @@
 //go:build e2e
 
-// Terminal sessions start on this device only (alcove#110). Failure modes,
-// written before the e2e:
-//   - while mirroring another device, the workspace 「+」 still offers
-//     新终端 ▸ Claude Code / Codex / 终端, whose choice records the remote
-//     workspace's task in this device's task store and launches (or fails
-//     to launch) a local process;
-//   - the composer's runtime picker still offers the terminal entries;
+// A terminal session started while mirroring another device runs on that
+// device (alcove#110). Failure modes:
+//   - 新终端 in a remote workspace records the task in this device's task
+//     store, or launches a local process;
+//   - the session does not start on the other device;
 //   - back on this device, the entries are missing.
 //
 // Writes e2e/report/remote-terminal.md.
@@ -24,13 +22,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 )
 
 func TestRemoteViewTerminal(t *testing.T) {
 	ctx := context.Background()
-	r := &report{t: t, title: "远程控制时不从本机开终端会话（alcove#110）", file: "remote-terminal.md"}
-	defer r.write(fmt.Sprintf("%s/%s · %s\n\n复现：`go test -tags e2e ./e2e -run '^TestRemoteViewTerminal$' -count=1 -v`。两个真实 `app.App` 经一次性配对码直连；A 上的 `shell.New` 切到 B，在 B 的工作区上点侧栏「+」与运行时选择器。",
+	r := &report{t: t, title: "远程控制时终端会话开在对方设备上（alcove#110）", file: "remote-terminal.md"}
+	defer r.write(fmt.Sprintf("%s/%s · %s\n\n复现：`go test -tags e2e ./e2e -run '^TestRemoteViewTerminal$' -count=1 -v`。两个真实 `app.App` 经一次性配对码直连；A 上的 `shell.New` 切到 B，在 B 的工作区上点「新建」里的终端。",
 		runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)))
 	check := func(name string, ok bool, detail string) {
 		t.Helper()
@@ -70,6 +69,13 @@ func TestRemoteViewTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// B's own window starts what is asked of it.
+	shB := shell.New(devB)
+	shB.Load()
+	t.Cleanup(shB.HangUpTerminals)
+	ttB := ui.NewTester(shB.View, 1280, 900)
+	ttB.Frame()
+
 	sh := shell.New(devA)
 	sh.Load()
 	tt := ui.NewTester(sh.View, 1280, 900)
@@ -91,21 +97,16 @@ func TestRemoteViewTerminal(t *testing.T) {
 	clickErr := tt.Click("新建")
 	tt.Frame()
 	hasTask, hasSession := tt.HasText("新任务"), tt.HasText("新终端")
-	check("远程视图里「+」只有新任务、没有新终端", clickErr == nil && hasTask && !hasSession,
+	check("远程视图里「+」有新任务和新终端", clickErr == nil && hasTask && hasSession,
 		fmt.Sprintf("点「新建」：%v；新任务=%v，新终端=%v", clickErr, hasTask, hasSession))
-	tt.Click("新任务")
-	tt.Frame()
-	for i := 0; i < 5; i++ {
+	startErr := tt.Click("新终端任务 · 终端")
+	var onB []tasks.Task
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && len(onB) == 0; time.Sleep(30 * time.Millisecond) {
 		tt.Frame()
+		ttB.Frame()
+		onB, _ = devB.Tasks.List(ws.ID)
 	}
-	// The runtime picker of B's new task page.
-	pickErr := tt.Click("运行时")
-	tt.Frame()
-	opened := tt.HasText("运行时设置…")
-	termEntries := tt.HasText("Claude Code（我的账号）") || tt.HasText("Codex（我的账号）")
-	check("远程视图的运行时选择器没有终端会话项", pickErr == nil && opened && !termEntries, fmt.Sprintf("打开选择器：%v，已展开=%v；终端项出现=%v", pickErr, opened, termEntries))
-	tt.Click("运行时")
-	tt.Frame()
+	check("终端会话开在 B 上", startErr == nil && len(onB) == 1, fmt.Sprintf("点「终端」：%v；B 上的任务数 %d", startErr, len(onB)))
 
 	localTasks, _ := devA.Tasks.List(ws.ID)
 	check("A 的任务库里没有记下 B 工作区的终端会话", len(localTasks) == 0, fmt.Sprintf("A 上 %s 的任务数 %d", ws.ID, len(localTasks)))
