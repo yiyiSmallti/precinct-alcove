@@ -66,7 +66,8 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			// it.
 			switch {
 			case to != "":
-				targetLine(c, pal, workPath(to, dir), to)
+				name, where := placeOf(to, dir)
+				targetLine(c, pal, name, where, absIn(dir, to))
 			case why != "":
 				ui.Text(c, why).FontSize(13).LineHeight(1.5).TextColor(t.Text).MaxLines(3).Ellipsis("…").Tooltip(why)
 			}
@@ -229,13 +230,18 @@ func namesShown(tail, shown string) bool {
 }
 
 // targetLine says where a command writes, as a person names the place
-// (workPath), in the words' own face, wrapping rather than cut; the whole
-// path is its tooltip.
-func targetLine(c *ui.Context, pal *palette, shown, full string) {
+// (placeOf): the file, then where it is in the muted ink when that is
+// outside the task's folder, in the words' own face, wrapping rather than
+// cut; the whole path is its tooltip.
+func targetLine(c *ui.Context, pal *palette, name, where, full string) {
 	t := c.Theme()
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Tooltip(full).Children(func() {
 		ui.Text(c, "写到").FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, shown).FontSize(13).LineHeight(1.5).TextColor(t.Text).Selectable().Grow(1).MinWidth(0)
+		ui.Text(c, name).FontSize(13).LineHeight(1.5).TextColor(t.Text).Selectable().Shrink(1).MinWidth(0)
+		if where != "" {
+			ui.Text(c, where).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Shrink(0)
+		}
+		ui.Spacer(c)
 	})
 }
 
@@ -325,6 +331,45 @@ func workPath(p, dir string) string {
 		return "/" + parts[0] + "/…/" + strings.Join(parts[len(parts)-3:], "/")
 	}
 	return p
+}
+
+// placeOf is a file as the window names it to the user, in a changed file's
+// row, an approval's 写到 and a step's words: inside the task's folder (dir)
+// by its path from there; anywhere else by its name, where it is said as a
+// place (交付 文件夹 · 工作区外), never as a path climbing out of the folder
+// (../交付/…). The whole path stays in the tooltip of whatever shows it.
+func placeOf(p, dir string) (name, where string) {
+	abs := absIn(dir, p)
+	if dir == "" || !filepath.IsAbs(abs) {
+		return workPath(p, dir), ""
+	}
+	if r, ok := pathUnder(dir, abs); ok {
+		return r, ""
+	}
+	return filepath.Base(abs), folderPlace(filepath.Dir(abs)) + " · 工作区外"
+}
+
+// placeText is placeOf in one line: the name, then where it is.
+func placeText(p, dir string) string {
+	name, where := placeOf(p, dir)
+	if where == "" {
+		return name
+	}
+	return name + " · " + where
+}
+
+// homeFolders are the folders of a Mac's home by the names Finder gives
+// them.
+var homeFolders = map[string]string{"Desktop": "桌面", "Downloads": "下载", "Documents": "文稿"}
+
+// folderPlace names a folder as a place: its name and 文件夹 (交付 文件夹),
+// a home folder's Desktop by Finder's name for it (桌面 文件夹).
+func folderPlace(d string) string {
+	name := filepath.Base(d)
+	if zh, ok := homeFolders[name]; ok && shortDir(d) == "~/"+name {
+		name = zh
+	}
+	return name + " 文件夹"
 }
 
 // pathUnder is p from inside base, when it is there. The Mac's /tmp and
@@ -692,7 +737,7 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	dir := taskDir(v, tk)
 	about := ""
 	if to := writeTarget(cmd); to != "" {
-		about = "写到 " + workPath(to, dir)
+		about = "写到 " + placeText(to, dir)
 	}
 	if about == "" {
 		about = oneLine(why)

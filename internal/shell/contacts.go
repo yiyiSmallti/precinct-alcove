@@ -17,6 +17,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // The bots besides Index (ADR 0012 「联系人与对话」): the sidebar's 助手
@@ -264,6 +265,35 @@ func (s *Shell) botFace(c *ui.Context, ct app.Contact, size float32) {
 // agentBadgeMin is the smallest picture that carries a program's badge: on
 // a smaller one the badge is a speck.
 const agentBadgeMin float32 = 20
+
+// agentFace is a coding agent's one picture wherever the window names it:
+// the sidebar's bots, 新任务's menu (交给 and its terminal rows alike),
+// 设置 › 执行者, the composer's chip, 看板's rows and a terminal session's
+// head. It is the agent's bot as botFace draws it (its stone, the program's
+// mark as a badge), and where this computer lists no bot of it, the stone
+// that bot would have. id is a catalog agent, a terminal program or a
+// runtime kind (claude-code is Claude Code). Index's runtimes are her face;
+// a runtime that is no coding agent (Pi) keeps its own mark.
+func (s *Shell) agentFace(c *ui.Context, id string, size float32) {
+	switch a := agentOf(id); {
+	case id == "dsh" || alrt.NormalizeKind(id) == alrt.KindIndex:
+		s.indexPicture(c, size)
+		return
+	case a == "":
+		agentMark(c, id, size)
+		return
+	default:
+		id = a
+	}
+	ct := app.Contact{ID: id, Source: bots.SourceLocalAgent, Avatar: app.LocalAgentAvatarPrefix + id}
+	for _, b := range s.bots.contacts {
+		if aid, ok := localAgentID(b); ok && aid == id {
+			ct = b
+			break
+		}
+	}
+	s.botFace(c, ct, size)
+}
 
 // contactPresence is a contact's state: its mark and the words for it.
 func contactPresence(ct app.Contact) (mark, string) {

@@ -75,10 +75,17 @@ func (s *Shell) speakerMark(c *ui.Context, name string, size float32) {
 	s.pluginMark(c, name, size)
 }
 
-// pluginMark is a plugin's own picture beside its package name: its
-// package avatar, its brand PNG (market CLI or coding agent logo), its
-// first-party SVG mark, a CLI icon for -cli packages, or a tinted monogram.
+// pluginMark is a plugin's own picture beside its package name: Index's
+// face for her assistant (installed, or the first-party one in the market),
+// whatever picture its package carries, so she has one mark everywhere; else
+// its package avatar, its brand PNG (market CLI), a coding agent's one face,
+// its first-party SVG mark, a CLI icon for -cli packages, or a tinted
+// monogram.
 func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
+	if name != "" && (name == s.assistantPlugin() || name == dailySource) {
+		s.indexPicture(c, size)
+		return
+	}
 	if b := s.avatars[name]; b != nil {
 		avatar(c, b, size)
 		return
@@ -88,7 +95,7 @@ func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
 		return
 	}
 	if id := pluginAgentLogoID(name); id != "" {
-		agentMark(c, id, size)
+		s.agentFace(c, id, size)
 		return
 	}
 	if spec, ok := pluginBrandIcons[name]; ok {
@@ -1673,12 +1680,8 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	ch := s.chat(name)
 	s.markRead(name)
 	st, known := s.sidecars[name]
-	// Her page carries the one name she goes by everywhere: her own, and
-	// the assistant she is (assistantTitle).
+	// Her page carries the one name she goes by everywhere: her own.
 	title := s.pluginTitle(name)
-	if name == s.assistantPlugin() {
-		title = s.assistantTitle()
-	}
 	h := head{mark: func() { s.speakerMark(c, name, headFace) }, title: title, actions: func() {
 		// The plugin's own pages (reminders, memory…) are a click away.
 		s.pageLinkBar(c, pal, name, s.pageLinks(name), "", "插件设置")

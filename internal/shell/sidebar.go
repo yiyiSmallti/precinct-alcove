@@ -69,7 +69,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
 			b := railButton(c, pal, icSidebar, label, false)
 			if sum := s.waitingSummary(""); !shown && sum.n > 0 {
-				tip := fmt.Sprintf("待处理 %d 件", sum.n)
+				tip := fmt.Sprintf("%s %d 件", wordPending, sum.n)
 				b.Tooltip(label + " · " + tip)
 				ui.Box(c).Size(8, 8).Radius(radS).Background(sum.tone(c, pal)).Absolute().Right(2).Top(2).Label(tip)
 			}
@@ -155,8 +155,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		s.indexRow(c, pal)
 		ui.Box(c).Height(4)
 		// 看板 holds what waits on the user too: its count is 待处理's, in
-		// the waiting tone, and the danger one only when all it holds is
-		// runs that failed (waitSum).
+		// its one colour (waitSum), whatever it holds.
 		sum := s.waitingSummary("")
 		n, tone := sum.n, sum.tone(c, pal)
 		waiting := false
@@ -166,7 +165,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			ui.Text(c, "看板").FontSize(13).Grow(1)
 			if n > 0 {
 				b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
-					Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("查看 %d 件待处理事项", n)).Tooltip(withKey("待处理", "1"))
+					Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("查看 %d 件%s事项", n, wordPending)).Tooltip(withKey(wordPending, "1"))
 				b.Children(func() { countTag(c, tone, n) })
 				waiting = b.Clicked()
 			}
@@ -763,9 +762,10 @@ func (s *Shell) underPlugins() bool {
 // indexRow is Index herself, first of the bots: her picture, what she is
 // doing, and when she last answered; a click opens her conversation.
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
-	// Her line reads her tasks as statusOf does (indexWork), the same on
-	// every page: what waits on the user, else what is at work.
-	work := s.indexWork()
+	// Her line says what needs the user in 待处理's one count, the number
+	// 看板's badge shows (waitSum), else what of hers is at work (indexWork),
+	// the same on every page.
+	sum, work := s.waitingSummary(""), s.indexWork()
 	rt := s.indexRuntime()
 	page := s.indexPage()
 	r := ui.Row(c).Key("index-card").Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
@@ -785,7 +785,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 					ui.Text(c, at.Local().Format("15:04")).FontSize(10.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 				}
 			})
-			ui.Text(c, indexState(rt, work)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			ui.Text(c, indexState(rt, sum, work)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
 	})
 	if r.Clicked() {
@@ -815,47 +815,56 @@ func (s *Shell) indexRuntime() indexRT {
 	return indexMissing
 }
 
-// indexState is what Index is doing, in a few words under her name, read
-// from her tasks' live state (indexWork) in status.go's words: one shape for
-// every state, the word and then how many or what it means for you. Her
-// runtime comes first: one not there cannot be waiting or at work. Then
-// what waits on the user (等你确认 · 1), then what is at work (进行中 · 2).
-// A failed run speaks only when nothing else does and no turn of hers went
-// through since (indexWork): a key that is no good is the failed task's,
-// never her line's while another task runs on it.
-func indexState(rt indexRT, w indexLoad) string {
+// indexState is what Index is doing, in a few words under her name, in
+// status.go's words: one shape for every state, the word and then how many.
+// Her runtime comes first: one not there cannot be waiting or at work.
+// Then what needs the user, in 待处理's count (waitSum), the number 看板's
+// badge and the board's 待处理 tab show, so the two lines a row apart never
+// say two numbers (待处理 · 3); when all of it is runs that failed, hers says
+// why and nothing of hers runs, the reason follows (待处理 · 1 · API 密钥无效):
+// a key another task is running on is no longer the reason. Then what of
+// hers is at work (进行中 · 2).
+func indexState(rt indexRT, sum waitSum, w indexLoad) string {
 	switch {
 	case rt == indexMissing:
 		return "没装好 · 在设置里重新安装"
 	case rt == indexComing:
 		return "正在准备 · 好了就能说话"
-	case w.waiting > 0:
-		return fmt.Sprintf("%s · %d", wordWaits, w.waiting)
+	case sum.n > 0:
+		line := fmt.Sprintf("%s · %d", wordPending, sum.n)
+		if why := w.failNamed(sum); why != "" {
+			line += " · " + why
+		}
+		return line
 	case w.running > 0:
 		return fmt.Sprintf("%s · %d", wordRunning, w.running)
-	case w.failed > 0:
-		return failLine(w.fail)
 	}
 	return "在线 · 说一句就开始"
 }
 
-// toBoard is the way from Index's line to the failure it speaks of.
-const toBoard = " · 在看板里处理"
+// failNamed is the failure of hers her line names, "" for none: all that
+// waits is runs that failed, hers says why, and nothing of hers runs.
+func (w indexLoad) failNamed(sum waitSum) string {
+	if !sum.failed || w.running > 0 {
+		return ""
+	}
+	return failReason(w.fail)
+}
 
-// failLine names a failure plainly, as the error card does (failureOf): a
-// key that is no good is fixed in settings; a known failure says what it
-// was; one the service said in its own words is 出错.
-func failLine(f *failure) string {
+// failReason names a failure plainly, as the error card does (failureOf), in
+// a few words: a key that is no good, what is missing, a known failure by
+// its reason; "" for one the service said in its own words, or none.
+func failReason(f *failure) string {
 	switch {
 	case f == nil || f.Raw == "" && f.Action != actKey && f.Action != actInstall:
-		return wordFailed + toBoard
+		return ""
 	case f.Action == actKey:
-		return "API 密钥无效 · 去设置"
+		return "API 密钥无效"
 	case f.Action == actInstall:
-		return f.Reason + " · 去设置"
+		return f.Reason
 	}
 	reason, _, _ := strings.Cut(f.Reason, "，")
-	return reason + toBoard
+	return reason
 }
 
 // taskFailure is why a task failed: the send that did not go, else the turn
@@ -1058,19 +1067,19 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 const botTileW float32 = 52
 
 // indexLoad is Index's own work as statusOf reads her tasks, which her line
-// and her face show: how many wait on the user, how many are at work, and
-// the failed runs still news — listed in 待处理 and newer than her last turn
-// that went through.
+// and her face show beside 待处理's count: how many are at work, and why the
+// latest failed run still news failed — listed in 待处理 and newer than her
+// last turn that went through.
 type indexLoad struct {
-	running, waiting, failed int
+	running int
 	// fail is why the latest failed task failed, nil when it says nothing
 	// of its own.
 	fail *failure
 }
 
 // indexWork counts Index's own work: a bot's card or another executor's
-// task waiting is not Index waiting. A run that failed (a key the service
-// refused) stops being hers to show once a later turn of hers completed:
+// task at work is not Index at work. A run that failed (a key the service
+// refused) stops being hers to name once a later turn of hers completed:
 // the model answered since, so what failed is that task's alone.
 func (s *Shell) indexWork() indexLoad {
 	var w indexLoad
@@ -1090,8 +1099,6 @@ func (s *Shell) indexWork() indexLoad {
 				continue
 			}
 			switch st.mark {
-			case markWait:
-				w.waiting++
 			case markRun:
 				w.running++
 			case markDone:
@@ -1110,7 +1117,6 @@ func (s *Shell) indexWork() indexLoad {
 		if !through.IsZero() && !f.at.After(through) {
 			continue
 		}
-		w.failed++
 		if latest == nil || f.at.After(latest.at) {
 			latest = &fails[i]
 		}

@@ -107,25 +107,34 @@ func (s *Shell) notePanelTasks() {
 const waitingNote = "alcove:waiting"
 
 // waitSum is what 待处理 holds, as every surface that speaks of it reads
-// it: 看板's badge in the sidebar, the board's 待处理 N, the rail's dot, the
-// home page's line, the palette, the dock's count and the alerts. Index's
-// line counts her tasks instead (indexWork): a failed run is in 待处理 but
-// waits on nobody. One count (every entry of 待处理) and one color rule, so no
-// two of them can disagree: amber while anything waits for the user's
-// answer, red only when all that waits is runs that failed.
+// it: 看板's badge in the sidebar, the board's 待处理 N, the rail's dot,
+// Index's line, the home page's line, a task's overview, the palette, the
+// dock's count and the alerts. One count (every entry of 待处理, waitingWhere)
+// in one colour (status.go's 待处理), so no two of them can disagree.
 type waitSum struct {
 	n      int
-	failed bool       // all of it is runs that failed
+	failed bool       // all of it is runs that failed: a line can say why
 	first  inboxEntry // the most pressing, for a line that opens it
 }
 
 // waitingSummary is what waits on the user, in one workspace or, for "",
 // everywhere.
 func (s *Shell) waitingSummary(ws string) waitSum {
+	return s.waitingWhere(func(e inboxEntry) bool { return ws == "" || e.ws == ws })
+}
+
+// taskWaiting is the share of 待处理 one task carries: its requests and its
+// subagents', its failed run, its plan.
+func (s *Shell) taskWaiting(tk *taskView) waitSum {
+	return s.waitingWhere(func(e inboxEntry) bool { return e.session == tk })
+}
+
+// waitingWhere is the one count of 待处理: of its entries, the ones in keeps.
+func (s *Shell) waitingWhere(in func(inboxEntry) bool) waitSum {
 	var w waitSum
 	fails := 0
 	for _, e := range s.inboxEntries() {
-		if ws != "" && e.ws != ws {
+		if !in(e) {
 			continue
 		}
 		if w.n == 0 {
@@ -140,16 +149,8 @@ func (s *Shell) waitingSummary(ws string) waitSum {
 	return w
 }
 
-// mark is the state the count stands for: 出错 when only failures wait.
-func (w waitSum) mark() mark {
-	if w.failed {
-		return markFail
-	}
-	return markWait
-}
-
-// tone is the count's color, by its mark: amber or red, never the other way.
-func (w waitSum) tone(c *ui.Context, pal *palette) ui.Color { return markColor(c, pal, w.mark()) }
+// tone is the count's colour: the waiting amber, whatever it holds.
+func (w waitSum) tone(c *ui.Context, pal *palette) ui.Color { return markColor(c, pal, markWait) }
 
 // eachWorkspace runs fn on each workspace's view, in the sidebar's order.
 func (s *Shell) eachWorkspace(fn func(v *wsView)) {

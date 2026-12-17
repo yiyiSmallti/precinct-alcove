@@ -382,8 +382,11 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 			panel.Right(s.boardDetailW)
 		}
 		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(240).Padding(4))
-		// Two kinds of start, each under its word: 交给 someone, by their
-		// face, or a new terminal task, by its program's mark.
+		// Two kinds of start, each under its word: 交给 someone, who does the
+		// task, or a new terminal task, where the user works the program
+		// themselves. Each name is in the one list of who can take it; a
+		// terminal row says what it is (终端 · Claude Code) and how it
+		// differs (在终端里自己操作), the picture the program's one face.
 		panelHeading(c, pal, "交给")
 		if listRow(c, pal, "new:index", "交给 "+s.agentName(), false, func() {
 			s.indexPicture(c, 18)
@@ -416,16 +419,29 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 			}
 			for _, p := range append(programs, termsess.Shell) {
 				p := p
-				if listRow(c, pal, "term:"+p, sessionItem(p), false, func() {
+				title, sub := "终端 · "+termsess.Title(p), "在终端里自己操作"
+				if p == termsess.Shell {
+					title, sub = termsess.Title(p), "空的命令行，自己输命令"
+				}
+				r := ui.Row(c).Key("term:"+p).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).
+					Focusable().Label(sessionItem(p)).Tooltip(title + " · " + sub).Transition(fade)
+				if r.Hovered() {
+					r.Background(pal.hover)
+				}
+				r.Children(func() {
 					if p == termsess.Shell {
 						ui.Row(c).Size(18, 18).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 							ui.Icon(c, icTerminal).Size(15, 15).TextColor(c.Theme().TextMuted)
 						})
 					} else {
-						agentMark(c, p, 18)
+						s.agentFace(c, p, 18)
 					}
-					ui.Text(c, termsess.Title(p)).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				}) {
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+						ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…")
+						ui.Text(c, sub).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+					})
+				})
+				if r.Clicked() {
 					s.newMenuOpen = false
 					s.newTerminal(v, p, s.newTaskWorktree(v), "")
 				}

@@ -411,7 +411,7 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 	}
 	card.Children(func() {
 		if row.term && row.program != termsess.Shell {
-			agentMark(c, row.program, 18)
+			s.agentFace(c, row.program, 18)
 		} else if row.term {
 			ui.Icon(c, icTerminal).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 		}

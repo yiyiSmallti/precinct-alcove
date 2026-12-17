@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -286,9 +287,15 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			return
 		}
 	}
-	for _, model := range credentials.EnabledModels(cr) {
+	enabled := credentials.EnabledModels(cr)
+	infos := make(map[string]catalog.Model, len(enabled))
+	for _, model := range enabled {
+		infos[model] = s.App.ModelInfo(cr, model)
+	}
+	names := modelNames(infos)
+	for _, model := range enabled {
 		current := curID == cr.ID && curModel == model
-		m := s.App.ModelInfo(cr, model)
+		m := infos[model]
 		cfgKey := "mcfg:" + cr.ID + "/" + model
 		cfgOpen := s.isSectionOpen(cfgKey, false)
 		ui.Column(c).Key("m:"+model).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -297,9 +304,9 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			// a button that looks as if it could still be pressed.
 			row := ui.Row(c).Key("use:"+model).Padding(8, 16).Gap(8).AlignItems(ui.Center).Transition(fade)
 			if current {
-				row.Label("正在使用 " + modelTitle(m)).Tooltip("新任务用这个模型")
+				row.Label("正在使用 " + names[model]).Tooltip("新任务用这个模型")
 			} else {
-				row.Cursor(ui.CursorPointer).Focusable().Label("使用 " + modelTitle(m)).Tooltip("点击改用这个模型")
+				row.Cursor(ui.CursorPointer).Focusable().Label("使用 " + names[model]).Tooltip("点击改用这个模型")
 				if row.Hovered() || row.FocusVisible() {
 					row.Background(pal.hover)
 				}
@@ -311,7 +318,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			row.Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-						ui.Text(c, modelTitle(m)).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						ui.Text(c, names[model]).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 						if current {
 							tag(c, pal, "默认")
 						}
@@ -868,12 +875,23 @@ func (s *Shell) compactionRows(c *ui.Context, pal *palette) {
 	})
 }
 
-// modelTitle is how the window names a model: the catalog's friendly name,
-// or the id itself for one no provider file names.
+// modelTitle is how the window names a model: the catalog's friendly name
+// (friendlyModel), or the id itself for one no provider file names.
 func (s *Shell) modelTitle(model string) string {
 	if s.App != nil {
 		if n := s.App.Catalog.NameOf(model); n != "" {
-			return n
+			return friendlyModel(n)
+		}
+	}
+	return model
+}
+
+// modelRelease is a model's name with its release kept, for where two would
+// read alike without it (the model that answered beside the one asked for).
+func (s *Shell) modelRelease(model string) string {
+	if s.App != nil {
+		if n := s.App.Catalog.NameOf(model); n != "" {
+			return serviceless(n)
 		}
 	}
 	return model
@@ -1141,19 +1159,20 @@ func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curNam
 }
 
 // executorMark is the small picture of whoever runs a message: the agent's
-// logo, or Index's stone. Index runs on more than one runtime (the built-in
-// one, and the older 助手 kind her plugin carried), and she is one person
-// everywhere: those draw her face, never the runtime's own mark.
+// one picture (agentFace), or Index's stone. Index runs on more than one
+// runtime (the built-in one, and the older 助手 kind her plugin carried), and
+// she is one person everywhere: those draw her face, never the runtime's own
+// mark.
 func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 	if id, ok := strings.CutPrefix(kind, draftTerminal); ok {
-		agentMark(c, id, size)
+		s.agentFace(c, id, size)
 		return
 	}
 	switch {
 	case kind == "dsh", alrt.NormalizeKind(kind) == alrt.KindIndex:
 		s.indexPicture(c, size)
 	default:
-		agentMark(c, kind, size)
+		s.agentFace(c, kind, size)
 	}
 }
 
@@ -1194,15 +1213,51 @@ func (s *Shell) runModel(cr credentials.Credential) (catalog.Model, int) {
 	return m, limit
 }
 
-// modelTitle is how the window names m: the catalog's name without the
-// service some catalogs put in front of it (「DeepSeek: DeepSeek V4 Flash」),
-// which the chip's menu already groups by.
-func modelTitle(m catalog.Model) string {
-	t := m.Title()
-	if i := strings.Index(t, ": "); i > 0 && i+2 < len(t) {
-		return t[i+2:]
+// modelTitle is how the window names m, wherever it names a model to the
+// user: its friendly name (friendlyModel).
+func modelTitle(m catalog.Model) string { return friendlyModel(m.Title()) }
+
+// friendlyModel is a catalog's name for a model as the window says it:
+// without the service some catalogs put in front of it (「DeepSeek: DeepSeek
+// V4 Flash」), which the chip's menu already groups by, and without the
+// release stamp after it (DeepSeek V4 Flash 0423 is DeepSeek V4 Flash): when
+// the service released it is its bookkeeping, not the model's name.
+func friendlyModel(name string) string {
+	name = serviceless(name)
+	if at := releaseStamp.FindStringIndex(name); at != nil && at[0] > 0 {
+		return name[:at[0]]
 	}
-	return t
+	return name
+}
+
+// serviceless is a catalog's name for a model without the service in front.
+func serviceless(name string) string {
+	if i := strings.Index(name, ": "); i > 0 && i+2 < len(name) {
+		return name[i+2:]
+	}
+	return name
+}
+
+// releaseStamp is a release date at the end of a model's name: 0423,
+// 20250514, 2024-08-06 or 05-20, in brackets or not.
+var releaseStamp = regexp.MustCompile(`\s+\(?(\d{4}|\d{6}|\d{8}|\d{4}-\d{2}-\d{2}|\d{2}-\d{2})\)?$`)
+
+// modelNames names a service's models in a list as modelTitle does, but
+// keeps the release of the ones that would read alike without it (V4 Flash
+// 0423 beside V4 Flash 0731).
+func modelNames(infos map[string]catalog.Model) map[string]string {
+	seen := map[string]int{}
+	for _, m := range infos {
+		seen[modelTitle(m)]++
+	}
+	out := make(map[string]string, len(infos))
+	for id, m := range infos {
+		out[id] = modelTitle(m)
+		if seen[out[id]] > 1 {
+			out[id] = serviceless(m.Title())
+		}
+	}
+	return out
 }
 
 // effortStops are the positions of the effort slider: the service's
@@ -1310,6 +1365,9 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 	t := c.Theme()
 	heading := func(text string) { panelHeading(c, pal, text) }
 	rule := func() { ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4) }
+	// names are the models of the service being listed, as modelNames says
+	// them.
+	var names map[string]string
 	row := func(id, model string, on bool) bool {
 		as := credentials.Credential{}
 		for _, cr := range s.creds {
@@ -1319,13 +1377,17 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 		}
 		as.Model = model
 		mi, size := s.runModel(as)
-		return listRow(c, pal, "m:"+id+"/"+model, modelTitle(mi), false, func() {
+		name := modelTitle(mi)
+		if n := names[model]; n != "" {
+			name = n
+		}
+		return listRow(c, pal, "m:"+id+"/"+model, name, false, func() {
 			ui.Box(c).Size(14, 14).Shrink(0).Children(func() {
 				if on {
 					ui.Icon(c, icCheck).Size(14, 14).TextColor(t.Accent)
 				}
 			})
-			ui.Text(c, modelTitle(mi)).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, name).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			ui.Text(c, "上下文 "+tokens(size)).FontSize(11).TextColor(pal.subtle).Shrink(0)
 		})
 	}
@@ -1357,6 +1419,13 @@ func (s *Shell) modelPanel(c *ui.Context, pal *palette, m modelMenu) {
 				if len(models) == 0 {
 					continue
 				}
+				infos := make(map[string]catalog.Model, len(models))
+				for _, model := range models {
+					as := cr
+					as.Model = model
+					infos[model], _ = s.runModel(as)
+				}
+				names = modelNames(infos)
 				if len(s.creds) > 1 {
 					ui.Text(c, cr.Label).Key("svc:"+cr.ID).FontSize(11).TextColor(pal.subtle).Padding(4, 8, 2).SingleLine()
 				}
