@@ -439,6 +439,7 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summary string, defOpen bool, rows func()) {
 	open := s.isSectionOpen(key, defOpen)
 	pageCard(cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip()).Children(func() {
+		traceSetting("group", key, title)
 		head := ui.Row(c).Key("fold:"+key).Padding(pal.rowPadV, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
 		revealSetting(c, pal, head, key)
 		if head.Hovered() {
@@ -479,6 +480,7 @@ func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
 // prefRowKey is prefRow with its own search target, for a label another row
 // on the same or another page also uses.
 func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) {
+	traceSetting("row", key, label)
 	row := formField(c, label, hint, narrowForm(c), control).
 		Padding(pal.rowPadV, 16).
 		BorderWidth(0, 0, 1, 0).

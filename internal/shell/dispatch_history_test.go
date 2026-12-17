@@ -143,6 +143,10 @@ func TestDispatchHistoryIdentityAndActivity(t *testing.T) {
 	runs[0].err = ""
 	runs[0].meta.Unread = false
 	ct := app.Contact{ID: "code", Home: s.App.Identity.ID, DispatchRuns: []string{"attempt-1", "attempt-2", "attempt-3"}}
+	// As a frame holds it: the contacts loading in the background would put
+	// their own dispatchers back.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.bots.dispatchers = dispatchers([]app.Contact{ct})
 	if jobs := s.collaboration(ct).jobs; len(jobs) != 1 || jobs[0].task != runs[2] {
 		t.Fatal("duplicate progress")
