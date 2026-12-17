@@ -21,6 +21,9 @@ const (
 // kept aside to put it back, as macOS does not tell where in the Trash the
 // item went; Change.Undo is nil when there is none.
 func (r *Root) Trash(path string, trash func(string) error) (Change, error) {
+	if r.ops != nil {
+		return r.ops.Trash(path)
+	}
 	if trash == nil {
 		return Change{}, errors.New("这台电脑上不能移到废纸篓")
 	}

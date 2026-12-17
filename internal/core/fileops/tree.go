@@ -168,6 +168,7 @@ var ErrOutside = errors.New("这一项不在工作区文件夹里（可能是指
 type Root struct {
 	dir  string // as the caller names it
 	real string // with links resolved
+	ops  Ops    // makes the changes instead, on another device (Over)
 }
 
 // OpenRoot prepares dir for changes within it.
@@ -261,6 +262,11 @@ func (r *Root) CreateFile(dir, name string) (Change, error) { return r.create(di
 func (r *Root) CreateDir(dir, name string) (Change, error) { return r.create(dir, name, true) }
 
 func (r *Root) create(dir, name string, folder bool) (Change, error) {
+	if r.ops != nil && folder {
+		return r.ops.CreateDir(dir, name)
+	} else if r.ops != nil {
+		return r.ops.CreateFile(dir, name)
+	}
 	name = strings.TrimSpace(name)
 	if err := ValidateEntryName(name); err != nil {
 		return Change{}, err
@@ -311,6 +317,9 @@ func existsErr(err error, name string) error {
 // Rename gives the item at path another name in the same folder. It never
 // replaces another item.
 func (r *Root) Rename(path, name string) (Change, error) {
+	if r.ops != nil {
+		return r.ops.Rename(path, name)
+	}
 	name = strings.TrimSpace(name)
 	if err := ValidateEntryName(name); err != nil {
 		return Change{}, err
@@ -326,6 +335,9 @@ func (r *Root) Rename(path, name string) (Change, error) {
 // Move puts the item at path in the folder dir under the same name. It never
 // replaces another item.
 func (r *Root) Move(path, dir string) (Change, error) {
+	if r.ops != nil {
+		return r.ops.Move(path, dir)
+	}
 	src, err := r.resolve(path)
 	if err != nil {
 		return Change{}, err
@@ -397,6 +409,9 @@ func renameChecked(src, dst string) error {
 // taken there. Trash is what undoing it uses, so a copy edited since is not
 // lost.
 func (r *Root) Copy(path, dir string, trash func(string) error) (Change, error) {
+	if r.ops != nil {
+		return r.ops.Copy(path, dir)
+	}
 	src, err := r.resolve(path)
 	if err != nil {
 		return Change{}, err
