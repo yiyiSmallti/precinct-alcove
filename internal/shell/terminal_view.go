@@ -316,7 +316,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 36, foldsOpen(tk.open), rows)
 	jumpToLatest(c, tk)
 	ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
+		ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(8).Children(func() {
 			if ts.needsTerminal {
 				why := tx("需要在终端里操作")
 				if ts.why != "" {

@@ -315,6 +315,9 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 				s.armIdleCompact(v, t)
 			}
 			t.chat.compacting = false
+			if dispatchNext == "" {
+				s.askAfterTurn(v, t)
+			}
 		}
 	}
 	if changed {

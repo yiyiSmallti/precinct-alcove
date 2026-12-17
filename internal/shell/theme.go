@@ -24,6 +24,8 @@ import (
 // mode, the institution's color, the code font, the effort control's look
 // and the window's zoom.
 type palette struct {
+	chat chatLook // how conversations look and their box behaves (settings_chat.go)
+
 	pluginIcons map[string]string
 
 	content  ui.Color // 纸: the sheet's paper

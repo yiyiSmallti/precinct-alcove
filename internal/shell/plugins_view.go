@@ -1705,7 +1705,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		ch.reader.bar(c, pal, true, ch.lines)
 		fadingPage(c, pal, func() {
 			ui.Column(c).Padding(pagePadTop, 32, pagePadFoot).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
+				ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(16).Children(func() {
 					for _, ct := range s.contributions(name, "card") {
 						s.cardView(c, pal, name, s.contribCard(name, ct), "c:"+ct.ID)
 					}
@@ -1831,7 +1831,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	pageHeader(c, pal, h)
 	messages()
 	ui.Column(c).Padding(0, 32, 20).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(composer)
+		ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(8).Children(composer)
 	})
 }
 

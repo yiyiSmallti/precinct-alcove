@@ -236,12 +236,13 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		// The foot is the column's gap: at the end, the card pinned under
 		// the conversation (an approval, the composer) follows the last
 		// block at the same distance as any block follows another.
+		rows = s.markNewRows(c, pal, tk, rows)
 		tk.thread.reveal(tk.agentReveal, rows)
 		tk.thread.find(&tk.chat.reader, rows)
 		s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 16, foldsOpen(tk.open), rows)
 		jumpToLatest(c, tk)
 		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
+			ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(8).Children(func() {
 				if s.envBlocks(tk) {
 					// The composer knows this task's executor is gone: it is
 					// disabled, and its placeholder says what it waits for.
@@ -285,14 +286,15 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				placeholder := followUpHint(v, tk)
 				if running && !held {
 					s.composerRunning(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, placeholder, 1, false,
-						func(text string) { s.queueMessage(v, tk, text) },
-						func(text string) { s.sendImmediately(v, tk, text) },
+						func(text string) { s.followUpSend(v, tk, text, s.chatPrefs().SteerFollowUps) },
+						func(text string) { s.followUpSend(v, tk, text, !s.chatPrefs().SteerFollowUps) },
 						onStop, false)
 				} else {
 					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID, placeholder, 1, held, func(text string) {
 						s.sendComposer(v, tk, text)
 					}, onStop)
 				}
+				s.placeRow(c, pal, v, tk)
 			})
 		})
 	}
@@ -757,17 +759,21 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			if s.sideQuestion(v, tk, full) {
 				return
 			}
-			if tk != nil && !queues {
-				tk.thread.toEnd(&tk.scroll)
+			if tk != nil {
+				tk.chat.seen.mark = 0
+				if !queues && !s.chatPrefs().KeepPlaceOnSend {
+					tk.thread.toEnd(&tk.scroll)
+				}
 			}
 			next(full)
 		}
 	}
 	quiet := tk != nil && waitingOnUser(v, tk)
+	running, steers := tk != nil && (tk.session.Running() || tk.starting), s.chatPrefs().SteerFollowUps
 	composerCard(c, pal, composerSpec{
 		editor: s.taskEditor(v, tk), input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled || s.remote.uploading[input] || s.isRemote() && s.remote.activeRole == mesh.RoleReadOnly, files: s.draftFiles(input),
-		send: attach(send, tk != nil && (tk.session.Running() || tk.starting)), immediate: attach(immediate, false), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
+		send: attach(send, running && !steers), immediate: attach(immediate, running && steers), suggest: s.suggestionFor(tk, compact), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
 		head: head, compact: compact, newTask: tk == nil, fly: !compact && s.composerFlies(v, tk),
 		lead: func(fit composerFit) {
 			s.addToMessage(c, pal, v, tk, input)
@@ -832,6 +838,9 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	add := func(key string, draw func()) { rows = append(rows, threadRow{key: key, draw: draw}) }
 	// What became of the pull request stands after the turn it was seen at.
 	notices := func(turn int, last bool) {
+		if s.chatPrefs().HidePRNotices {
+			return
+		}
 		for i, n := range tk.pr.watch.Notices {
 			if n.Turn == turn || last && n.Turn > turn {
 				add(fmt.Sprintf("pr-notice:%d:%d", n.At.UnixNano(), i), func() { prNotice(c, pal, n) })
@@ -2815,6 +2824,13 @@ func (s *Shell) retryTurn(v *wsView, tk *taskView) {
 // took, and a click to open one. It stays with its turn when the next one
 // starts.
 func (s *Shell) turnFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView, run []*events.Entry, turn string) {
+	prefs := s.chatPrefs()
+	if prefs.ShowOpenedPRs {
+		s.openedPRs(c, pal, run)
+	}
+	if prefs.HideTurnFiles {
+		return
+	}
 	dir := taskDir(v, tk)
 	ch := filesChanged(tk, run, dir)
 	files := ch.files
@@ -3177,7 +3193,7 @@ func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 	well(c, pal).Padding(8, 12).Children(func() {
 		txt = ui.Text(c, text).FontSize(12).LineHeight(1.5).Selectable()
 		if mono {
-			txt.Font(pal.mono)
+			txt.Font(pal.mono).FontSize(pal.codeSize())
 		}
 	})
 	return txt
@@ -3187,9 +3203,7 @@ func codeBox(c *ui.Context, pal *palette, text string, mono bool) ui.Element {
 // window of argLines of them, in the code font.
 const (
 	argLines = 6
-	argFont  = 12
 	argLead  = 1.5
-	argH     = argLines * argFont * argLead
 )
 
 // liveCodeBox is a box of a fixed height for what is still being written,
@@ -3197,8 +3211,8 @@ const (
 // cut, so that the box keeps its height as the text comes in.
 func liveCodeBox(c *ui.Context, pal *palette, text string) {
 	well(c, pal).Padding(8, 12).Children(func() {
-		ui.Column(c).Height(argH).Clip().Reverse().Children(func() {
-			ui.Text(c, text).FontSize(argFont).LineHeight(argLead).Font(pal.mono).Selectable()
+		ui.Column(c).Height(argLines * argLead * pal.codeSize()).Clip().Reverse().Children(func() {
+			ui.Text(c, text).FontSize(pal.codeSize()).LineHeight(argLead).Font(pal.mono).Selectable()
 		})
 	})
 }
@@ -3266,8 +3280,8 @@ func terminal(c *ui.Context, pal *palette, cmd, out, exit string) {
 	}
 	box.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
-			ui.Text(c, cmd).FontSize(12).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
+			ui.Text(c, "$").FontSize(pal.codeSize()).Font(pal.mono).TextColor(pal.termText.Alpha(0.45))
+			ui.Text(c, cmd).FontSize(pal.codeSize()).Font(pal.mono).TextColor(pal.termText).Selectable().Grow(1).MinWidth(0)
 			if exit != "" {
 				ui.Text(c, exit).FontSize(11.5).FontFeatures("tnum").Shrink(0).TextColor(t.Danger)
 			}
@@ -3277,7 +3291,7 @@ func terminal(c *ui.Context, pal *palette, cmd, out, exit string) {
 		}
 		if out = tailLines(out, 80); strings.TrimSpace(out) != "" {
 			col := pal.termText.Alpha(0.72)
-			ui.Text(c, out).FontSize(12).Font(pal.mono).LineHeight(1.45).TextColor(col).Selectable()
+			ui.Text(c, out).FontSize(pal.codeSize()).Font(pal.mono).LineHeight(1.45).TextColor(col).Selectable()
 		}
 	})
 }
@@ -3352,7 +3366,7 @@ func liveBox(c *ui.Context, pal *palette, text string, term, mono bool) {
 	box.Children(func() {
 		txt := ui.Text(c, text).FontSize(12).LineHeight(1.45).TextColor(col)
 		if mono || term {
-			txt.Font(pal.mono)
+			txt.Font(pal.mono).FontSize(pal.codeSize())
 		}
 	})
 }

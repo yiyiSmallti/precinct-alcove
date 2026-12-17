@@ -133,6 +133,7 @@ func (s *Shell) extensionTheme(c *ui.Context) *palette {
 	ap, icons := s.extensionAppearance()
 	pal := useThemeThemes(c, ap, s.settings.CustomThemes)
 	pal.pluginIcons = icons
+	s.chatTheme(pal)
 	return pal
 }
 

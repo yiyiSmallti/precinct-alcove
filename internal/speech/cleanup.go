@@ -117,6 +117,18 @@ func CleanupTranscript(ctx context.Context, ep CleanupEndpoint, text string, cfg
 	return out, nil
 }
 
+// Ask puts one prompt to ep and returns the answer as it came.
+func Ask(ctx context.Context, ep CleanupEndpoint, prompt string, client *http.Client) (string, error) {
+	if _, err := serviceURL(ep.BaseURL); err != nil {
+		return "", err
+	}
+	call := callOpenAICleanup
+	if ep.Protocol == "anthropic-messages" {
+		call = callAnthropicCleanup
+	}
+	return call(ctx, guarded(client), ep, prompt)
+}
+
 // errCutShort is a reply that ran out of tokens: landing it would lose the
 // end of what was said.
 var errCutShort = errors.New("模型的回答不完整")

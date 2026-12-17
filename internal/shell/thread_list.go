@@ -139,7 +139,7 @@ func (s *Shell) thread(c *ui.Context, pal *palette, th *threadList, track *ui.Sc
 				defer s.mu.Unlock()
 			}
 			ui.Column(c).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(rows[r.Index].draw)
+				ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(16).Children(rows[r.Index].draw)
 			})
 		})
 		return sc

@@ -363,6 +363,7 @@ type App struct {
 	Power        awake.Keeper
 	spaceUse     checkoutUse
 	computer     computerAccess
+	loginEnv     loginEnv
 	ChatLinks    externalChats
 	Vault        *vault.Store
 	alerts       taskAlerts
@@ -1846,9 +1847,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 		// runtime it starts): busy or not, it may not go on on the old one.
 		p.Stop(0)
 	}
-	if spec.IdleTimeout == 0 {
-		spec.IdleTimeout = a.cfg.RuntimeIdle
-	}
+	a.chatLaunch(ctx, &spec)
 	spec.HostEnv = append(spec.HostEnv[:len(spec.HostEnv):len(spec.HostEnv)], a.CLIEnv()...)
 	return a.Runtimes.Ensure(ctx, spec)
 }
@@ -2408,6 +2407,7 @@ func (a *App) SaveSettings(s Settings) error {
 			}
 		}
 		stopping.Wait()
+		a.applyIdleStop(s.Chat)
 	}
 	a.botMemoryMu.Unlock()
 	if err == nil && s.Bots.ManualReview {

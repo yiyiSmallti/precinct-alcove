@@ -64,7 +64,7 @@ func (st *figureState) question() string {
 
 func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) map[string]func(*ui.Context, *markdown.CodeBlockView) {
 	render := func(c *ui.Context, b *markdown.CodeBlockView) {
-		if b.Open {
+		if b.Open || b.Language != "html" && s.chatPrefs().PlainFigures {
 			markdown.DefaultCodeBlock(c, b)
 			return
 		}
@@ -138,7 +138,7 @@ func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) 
 		})
 	}
 	interactive := func(c *ui.Context, b *markdown.CodeBlockView) {
-		if b.Open && !streaming {
+		if b.Open && !streaming || s.chatPrefs().PlainFigures {
 			markdown.DefaultCodeBlock(c, b)
 			return
 		}

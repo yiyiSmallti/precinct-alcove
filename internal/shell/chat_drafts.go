@@ -31,6 +31,8 @@ type chatState struct {
 	reader                      chatReader
 	editor                      chatEditor
 	search                      *chatDocument
+	seen                        chatSeen
+	next                        nextPrompt
 }
 
 func draftKey(ws, id string) string { return ws + "\x00" + id + "\x00composer" }
