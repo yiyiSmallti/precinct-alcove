@@ -204,6 +204,9 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 		kind = task.RuntimeKind()
 		ctx = withTask(ctx, &task)
 	}
+	if p := a.autoProcess(sid); p != nil {
+		return p, nil
+	}
 	w, err := a.Workspaces.Find(wsID)
 	if err != nil {
 		return nil, err

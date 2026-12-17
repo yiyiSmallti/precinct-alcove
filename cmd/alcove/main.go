@@ -159,6 +159,7 @@ func main() {
 	cfg.RuntimesChanged = s.RuntimesChanged
 	cfg.TaskChanged = s.TaskChanged
 	cfg.SoulChanged = s.SoulChanged
+	connectNotices(&cfg, s)
 	cfg.ConfirmTask = s.ConfirmTask
 	cfg.ConfirmVault = s.ConfirmVault
 	// The plugin market ships with Alcove (installer/stage-market.sh).

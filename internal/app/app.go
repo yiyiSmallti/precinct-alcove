@@ -133,6 +133,8 @@ type Config struct {
 	// Notify shows a system notification (a bot started working on this
 	// device for another one); nil shows none.
 	Notify func(title, body string)
+	// CanNotify reports whether Notify reaches the system; nil: it does.
+	CanNotify func() bool
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
@@ -647,6 +649,7 @@ func (a *App) Start(ctx context.Context) error {
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
 	a.StopWebClient()
+	a.closeAutomations()
 	if a.Vault != nil {
 		a.Vault.Lock()
 	}
@@ -966,6 +969,11 @@ func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) 
 			return nil, err
 		}
 		defer release()
+	}
+	if task != nil {
+		if p := a.autoProcess(task.ID); p != nil {
+			return p, nil
+		}
 	}
 	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
@@ -1345,6 +1353,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if err != nil {
 		return nil, err
 	}
+	if err := a.applyAutomationRoute(ctx, &rc, &s, owner, native); err != nil {
+		return nil, err
+	}
 	memory := a.botMemoryPolicy(ctx, s, cwd, rc.botBrain)
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
@@ -1683,6 +1694,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	// exactly those, so the comparisons below never ran for them and a
 	// switch of model or credential kept the old process (and the old
 	// model) running.
+	spec.Session = autoLane(ctx)
 	k := spec.Key()
 	if p := a.Runtimes.Get(k); p != nil && p.Spec.Owner == spec.Owner &&
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&

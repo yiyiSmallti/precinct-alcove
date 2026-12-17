@@ -12,7 +12,7 @@ import (
 // and tray notifications (including silent ones) on Windows.
 func installNotifications(s *shell.Shell, win *mygo.Window, bg *background) {
 	if mygo.NotificationsSupported() {
-		s.DesktopNotify = func(req shell.DesktopNotification) error {
+		s.SetNotify(func(req shell.DesktopNotification) error {
 			n := mygo.NewNotification(mygo.NotificationOptions{
 				ID: req.ID, Title: req.Title, Subtitle: req.Subtitle,
 				Body: req.Body, Silent: req.Silent, Group: req.Group,
@@ -24,7 +24,7 @@ func installNotifications(s *shell.Shell, win *mygo.Window, bg *background) {
 				}
 			})
 			return n.Show()
-		}
+		})
 	}
 	s.PickAudio = func() (string, error) {
 		files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择提示音文件",
