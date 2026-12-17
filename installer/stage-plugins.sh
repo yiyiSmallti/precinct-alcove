@@ -45,9 +45,9 @@ for plugin in dovetail daily cloister; do
 done
 "$runtimes/build.sh" "$tmp/out" pi codex dsh
 # Reject stale sibling checkouts. Older Pi builds select the archive directory
-# as the executable, and older Codex builds lose tools when switching to GPT-6.
+# as the executable, and older Codex builds cannot use the bot memory sandbox.
 node -e '
-  for (const [id, minPatch] of [["pi", 2], ["codex", 4]]) {
+  for (const [id, minPatch] of [["pi", 2], ["codex", 5]]) {
     const {name, version} = require(process.argv[1] + "/" + id + "/package.json")
     const [release, prerelease] = version.split("+")[0].split("-", 2)
     const [major, minor, patch] = release.split(".").map(Number)

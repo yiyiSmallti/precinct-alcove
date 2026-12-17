@@ -484,9 +484,9 @@ func TestBotsB6(t *testing.T) {
 		{"阶段：实现与自检", "阶段：实现与自检 · 结论：PASS\n改了什么：login.js 加空密码校验\n证据：npm test 通过"},
 		{"你是独立审查者", "阶段：独立审查 · 结论：PASS\n问题：无"},
 	})
-	runLog, pidFile, busyFile := filepath.Join(work, "codex-log"), filepath.Join(work, "codex-pids"), filepath.Join(work, "codex-busy")
+	runLog, busyFile := filepath.Join(work, "codex-log"), filepath.Join(work, "codex-busy")
 	err = devB.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: fakeBin,
-		Env: []string{"FAKE_RUNTIME_REPLIES=" + string(replies), "FAKE_RUNTIME_LOG=" + runLog, "FAKE_RUNTIME_PID_FILE=" + pidFile, "FAKE_RUNTIME_WRITE=1",
+		Env: []string{"FAKE_RUNTIME_REPLIES=" + string(replies), "FAKE_RUNTIME_LOG=" + runLog, "FAKE_RUNTIME_WRITE=1",
 			"FAKE_RUNTIME_BUSY_FILE=" + busyFile}})
 	if err != nil {
 		t.Fatal(err)
@@ -1390,15 +1390,16 @@ func TestBotsB6(t *testing.T) {
 	r.step("乙自己的组织策略也是 alcove_bots.devices: own：只配对的甲直接发来的 remote.task.start 和 remote.task.input 都被乙拒收", err, fmt.Sprint(startErr))
 
 	// The executors are processes of 乙: none outlives the instances.
+	pids := executorPIDs(devB)
 	devA.Close()
 	devB.Close()
 	err = nil
-	for _, pid := range pidsIn(pidFile) {
+	for _, pid := range pids {
 		if waitFor(func() bool { return !pidAlive(pid) }, 20*time.Second) != nil {
 			err = errors.Join(err, fmt.Errorf("codex %d still running", pid))
 		}
 	}
-	r.step("结束：两台实例关闭，乙上的 Codex 进程都已退出", err, fmt.Sprint(pidsIn(pidFile)))
+	r.step("结束：两台实例关闭，乙上的 Codex 进程都已退出", err, fmt.Sprint(pids))
 }
 
 func b6FirstLine(s string) string {

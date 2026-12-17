@@ -1,17 +1,15 @@
 package app
 
 import (
-	"os"
+	"context"
+	"errors"
 	"path/filepath"
 	"strings"
+
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
-// DenyDirsEnv lists the folders a bot's brain may neither read nor write,
-// its own folder excepted: the other bots' memory stays theirs. The Index
-// runtime (precinct-index) enforces it in its file tools and, on macOS, in
-// the sandbox of every command. Unset when the owner made the bots' memory
-// shared (BotsSettings.Memory), so a bot then reads the others' folders.
-const DenyDirsEnv = "ALCOVE_DENY_DIRS"
+type botExecutorKey struct{}
 
 // botBrainRoots are the folders bots think in: Index's, the organisation's
 // Index's and bots', and the contacts'. The runtime keeps its own folder
@@ -22,17 +20,43 @@ func (a *App) botBrainRoots() []string {
 	return []string{filepath.Join(root, "bot"), filepath.Join(root, OrgBotDir), filepath.Join(root, OrgBotDir, "bots"), filepath.Join(root, "bots")}
 }
 
-// botDenyEnv is DenyDirsEnv for a runtime started in cwd: none unless cwd
-// is a bot's folder, and none when the owner made the bots' memory shared
-// (BotsSettings.Memory). Settings it cannot read keep the bots apart.
-func (a *App) botDenyEnv(cwd string) []string {
-	if s, err := a.Settings(); err == nil && s.Bots.Memory == BotMemoryShared {
+func (a *App) botMemoryPolicy(ctx context.Context, settings Settings, cwd string, brain bool) alrt.BotMemoryPolicy {
+	roots := a.botBrainRoots()
+	memory := alrt.BotMemoryPolicy{Roots: roots, Shared: settings.Bots.Memory == BotMemoryShared}
+	if brain {
+		cwd = filepath.Clean(cwd)
+		for _, root := range roots {
+			if within(cwd, root) {
+				if cwd != filepath.Join(a.Layout.Root, "bots") && cwd != filepath.Join(a.Layout.Root, OrgBotDir, "bots") {
+					memory.Own = cwd
+				}
+				return memory
+			}
+		}
+	}
+	if botExecutor(ctx) {
+		return memory
+	}
+	return alrt.BotMemoryPolicy{}
+}
+
+func botExecutor(ctx context.Context) bool {
+	executor, _ := ctx.Value(botExecutorKey{}).(bool)
+	return executor
+}
+
+func (a *App) checkBotWorkspace(ctx context.Context, dir string) error {
+	if !botExecutor(ctx) {
 		return nil
 	}
-	roots := a.botBrainRoots()
-	for _, r := range roots {
-		if within(cwd, r) {
-			return []string{DenyDirsEnv + "=" + strings.Join(roots, string(os.PathListSeparator))}
+	realDir, dirErr := filepath.EvalSymlinks(dir)
+	for _, root := range a.botBrainRoots() {
+		if within(dir, root) || within(root, dir) {
+			return errors.New("bot 的执行者需要使用与 bot 记忆分开的工作区")
+		}
+		realRoot, rootErr := filepath.EvalSymlinks(root)
+		if dirErr == nil && rootErr == nil && (within(realDir, realRoot) || within(realRoot, realDir)) {
+			return errors.New("bot 的执行者需要使用与 bot 记忆分开的工作区")
 		}
 	}
 	return nil

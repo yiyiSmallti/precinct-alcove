@@ -480,7 +480,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	if err != nil {
 		return mesh.TaskStartResponse{}, err
 	}
-	ex := mesh.HostExec{WorkspaceID: w.ID, SessionID: sid, Executor: kind, Profile: proc.Spec.Profile, Cwd: proc.Spec.Cwd, Worktree: proc.Spec.Worktree}
+	ex := mesh.HostExec{WorkspaceID: w.ID, SessionID: sid, Executor: proc.Spec.Kind, Profile: proc.Spec.Profile, Cwd: proc.Spec.Cwd, Worktree: proc.Spec.Worktree, Permission: proc.Spec.Key().Permission, BotMemory: proc.Spec.BotMemory.Enabled()}
 	a.hands.mu.Lock()
 	h.Executors = append(h.Executors, ex)
 	a.hands.mu.Unlock()
@@ -547,7 +547,16 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 	wait := a.handStopWait()
 	allStopped := true
 	for _, ex := range h.Executors {
-		k := alrt.Key{Profile: ex.Profile, Cwd: ex.Cwd, Kind: ex.Executor, Worktree: ex.Worktree}
+		k := alrt.Key{Profile: ex.Profile, Cwd: ex.Cwd, Kind: alrt.NormalizeKind(ex.Executor), Worktree: ex.Worktree, Permission: ex.Permission, BotMemory: ex.BotMemory}
+		a.sessions.mu.Lock()
+		var runtimeID string
+		if session := a.sessions.get(ex.WorkspaceID, ex.SessionID); session != nil {
+			runtimeID = session.runtime
+		}
+		a.sessions.mu.Unlock()
+		if process := a.Runtimes.ByID(runtimeID); process != nil && process.Spec.BotMemory.Enabled() {
+			k = process.Spec.Key()
+		}
 		st := mesh.ExecutorStopped{SessionID: ex.SessionID}
 		info, running := a.runtimeOf(k)
 		if running {
@@ -555,7 +564,7 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 			_ = a.CancelSession(cctx, info.ID, ex.SessionID)
 			cancel()
 		}
-		if running && ex.Worktree == "" {
+		if running && k.Worktree == "" {
 			// A runtime shared with the owner's own sessions: wait for this
 			// session's turn to end before ending the process.
 			deadline := time.Now().Add(wait)
@@ -580,7 +589,7 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 		}
 		info, still := a.runtimeOf(k)
 		// Its own process must be gone; in a shared one, its turn must be.
-		st.Stopped = !still || (ex.Worktree == "" && !slices.Contains(info.Running, ex.SessionID))
+		st.Stopped = !still || (k.Worktree == "" && !slices.Contains(info.Running, ex.SessionID))
 		if st.Detail == "" {
 			if st.Stopped {
 				st.Detail = "已退出"
