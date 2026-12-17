@@ -238,6 +238,9 @@ func TestMailWaitsForTheTurnOrInterrupts(t *testing.T) {
 	if _, err := h.SendMail(MailInput{From: ada, To: mailbox.SessionAddr(h.ws, "term-1"), Body: "rm"}); err == nil {
 		t.Fatal("mail to a shell")
 	}
+	// A group is whoever is there: bob's agent may have ended with StopAll.
+	back := h.send(MailInput{From: ada, To: bob, Body: "回来"})
+	eventually(t, "bob is there again", func() bool { return !h.msg(back.ID).Read.IsZero() })
 	if sent, err := h.SendMail(MailInput{From: ada, To: "@fake", Body: "大家好"}); err != nil || len(sent) != 1 || sent[0].To != bob {
 		t.Fatal(sent, err)
 	}
