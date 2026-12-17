@@ -114,8 +114,8 @@ func TestParseDarwinNetstatListeners(t *testing.T) {
 }
 
 func TestLsofMetadataParsers(t *testing.T) {
-	cwds := ParseLsofCwdOutput("p123\nn/Users/yi/my\\x20project\np456\nn/tmp/work\n")
-	if cwds[123] != "/Users/yi/my project" || cwds[456] != "/tmp/work" {
+	cwds := ParseLsofCwdOutput("p123\nn/Users/dev/my\\x20project\np456\nn/tmp/work\n")
+	if cwds[123] != "/Users/dev/my project" || cwds[456] != "/tmp/work" {
 		t.Errorf("cwds = %+v", cwds)
 	}
 	if got := UnescapeLsofName(`/a\\b\nc\x41`); got != "/a\\b\ncA" {
