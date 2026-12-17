@@ -400,6 +400,7 @@ func (s *Store) Remove(ws, id string) error {
 		}
 		if s.Dir != "" {
 			os.Remove(s.transcript(ws, id))
+			os.Remove(s.composerPath(ws, id))
 		}
 	})
 }

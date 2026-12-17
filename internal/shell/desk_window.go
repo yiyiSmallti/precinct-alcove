@@ -182,6 +182,7 @@ func (s *Shell) deskWindowView(c *ui.Context, v *wsView, w *deskWindow) {
 	}
 	defer s.beginDeskFrame(w)()
 	defer s.emulatorFrame()()
+	defer s.flushDrafts()
 	// The conversation's rows take the state themselves when they are built
 	// outside a view (thread); in this one it is already held.
 	s.viewing = true

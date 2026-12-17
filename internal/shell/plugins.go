@@ -164,6 +164,9 @@ type contribCard struct {
 // chat is one plugin's conversation view: what the plugin posted and what
 // the user typed, in arrival order.
 type chat struct {
+	reader  chatReader
+	editor  chatEditor
+	doc     *chatDocument
 	input   string
 	entries []*chatEntry
 	byID    map[string]*chatEntry // plugin items by id
@@ -306,6 +309,7 @@ func (c *chat) restore(data []byte) {
 
 // save hands the view to the app to store (under mu).
 func (s *Shell) saveChat(plugin string, c *chat) {
+	c.doc = nil
 	if s.App == nil {
 		return
 	}

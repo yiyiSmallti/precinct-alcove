@@ -136,7 +136,7 @@ func (s *Shell) RemoteTaskChange(r mesh.TaskMutation, remove bool, perform func(
 		return perform()
 	}
 	key := r.WorkspaceID + "\x00" + r.TaskID
-	if err := s.saves.remove([]string{key, key + "\x00meta"}, gen, perform); err != nil {
+	if err := s.saves.remove([]string{draftKey(r.WorkspaceID, r.TaskID), key, key + "\x00meta"}, gen, perform); err != nil {
 		return err
 	}
 	s.now(func() {

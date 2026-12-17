@@ -58,6 +58,7 @@ type Shell struct {
 	deskFrame *deskWindow // nil in the main window, scoped to a locked frame
 	deskSaves map[string]*deskSave
 	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
+	chatTools chatTools
 
 	App *app.App
 	windowHooks
@@ -167,11 +168,13 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
-	desk      workspaceDesk
-	ws        workspace.Workspace
-	runtimeID string
-	tasks     map[string]*taskView // by session id
-	current   string               // the task shown; "" is a new task
+	savedDraft draftSnapshot
+	editor     chatEditor
+	desk       workspaceDesk
+	ws         workspace.Workspace
+	runtimeID  string
+	tasks      map[string]*taskView // by session id
+	current    string               // the task shown; "" is a new task
 	// pendingCurrent is a session opened on the shown device (the resident
 	// host), current once its state lists it.
 	pendingCurrent string
@@ -218,6 +221,7 @@ type queuedMsg struct {
 type taskView struct {
 	mirror remoteMirror // a task of the shown device (remote_transcript.go)
 	branch *chatAction  // a rewind or fork under way (chat_branch.go)
+	chat   chatState
 	// Cache the ticket for the exact first message, not the current title.
 	ticketPrompt, ticketID string
 	vaultAsk               *vaultAsk
@@ -435,6 +439,7 @@ func (s *Shell) now(fn func()) {
 func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
+		s.loadIdlePreference()
 		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
 			// Terminal prompts can originate inside View with s.mu already held.
 			// Without a window queue, post would try to take the same lock inline.
@@ -806,6 +811,7 @@ func (s *Shell) view(id string) *wsView {
 		}
 		v = &wsView{ws: *w, tasks: map[string]*taskView{}}
 		s.views[id] = v
+		s.restoreComposer(id, "", &v.draft, nil, &v.savedDraft)
 		s.addIndexed(v)
 	}
 	return v
@@ -1123,6 +1129,7 @@ func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
 	for _, tk := range v.tasks {
 		tk.endWork("")
 	}
+	v.cancelIdleCompacts()
 	s.hiddenWS[id] = true
 	s.workspaces = s.shownWorkspaces(s.workspaces)
 	if s.curWS == id {

@@ -102,6 +102,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}}
 	s.agentHead(c, pal, v, tk, &h)
 	h.actions = func() {
+		tk.chat.reader.buttons(c, pal)
 		if ct, ok := s.dispatchContact(tk); ok {
 			if smallButton(c, btnGhost, tx("返回 ")+ct.Name).MaxWidth(144).Tooltip(ct.Name).Clicked() {
 				if ct.ID == bots.IndexID {
@@ -175,6 +176,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	pageHeader(c, pal, h)
 	body := func() {
+		tk.chat.reader.bar(c, pal, s.readerKeys(v, tk), func() []chatLine { return taskLines(tk) })
 		// A card waiting on the user follows the last block at the
 		// column's gap while the conversation fits the page, and is pinned
 		// over the composer once it scrolls. Pinned, it takes from the room
@@ -232,6 +234,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		// the conversation (an approval, the composer) follows the last
 		// block at the same distance as any block follows another.
 		tk.thread.reveal(tk.agentReveal, rows)
+		tk.thread.find(&tk.chat.reader, rows)
 		s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 16, foldsOpen(tk.open), rows)
 		jumpToLatest(c, tk)
 		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
@@ -259,6 +262,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					noteBar(c, pal, icTerminal, tx("你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。"), tx("去终端"), func() {
 						s.openTask(v, tk.meta.HeldBy)
 					})
+				}
+				if !held && !readOnly {
+					tk.chat.reader.quoteBar(c, pal, &tk.input)
 				}
 				s.waitBar(c, pal, v, tk)
 				s.queueList(c, pal, v, tk, &tk.input)
@@ -531,11 +537,12 @@ func changeBar(c *ui.Context, pal *palette, f fileChange) {
 // queueList is what waits behind the running turn, over the box: each
 // message can go back into the box to be edited, or in at once.
 func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
+	defer s.resumeEditedQueue(v, tk)
 	if len(tk.queued) == 0 && len(tk.steering) == 0 && tk.pendingImmediate == "" {
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Key("queue").Gap(4).Children(func() {
+	queueTray(c, len(tk.queued)+len(tk.steering), func() {
 		for i, st := range tk.steering {
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 				markTag(c, pal, t.Accent, tx("即将插入"))
@@ -548,20 +555,24 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				ui.Text(c, singleLinePreview(tk.pendingImmediate)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
-		for _, q := range tk.queued {
+		for _, q := range slices.Clone(tk.queued) {
 			q := q
 			ui.Row(c).Key("q:"+q.id).Gap(8).AlignItems(ui.Center).Padding(4, 8, 4, 12).Radius(radL).Border(1, pal.edge).Background(pal.code).Children(func() {
+				if tk.chat.editing == q.id {
+					tk.queueEditor(c)
+					return
+				}
 				tag(c, pal, tx("排队"))
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				if smallButton(c, btnGhost, tx("撤回编辑")).Key("recall:" + q.id).Clicked() {
-					s.recallQueued(tk, input, q.id)
+				if tk.chat.deleting == q.id {
+					s.queueTools(c, pal, tk, q)
 					return
 				}
 				if tk.confirmInsert == q.id {
 					// Put in at once, it cannot be taken back: the runtime
 					// takes it with no way to drop it again, so the button
 					// asks first.
-					ui.Text(c, tx("插入后不能撤回")).FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
+					ui.Text(c, s.queueHint(v, tk)).FontSize(12).TextColor(t.Danger).SingleLine().Ellipsis("…").MinWidth(0)
 					if smallButton(c, btnPrimary, tx("插入")).Key("insert-yes:" + q.id).Clicked() {
 						tk.confirmInsert = ""
 						s.promoteQueued(v, tk, q.id)
@@ -571,9 +582,14 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					}
 					return
 				}
-				if smallButton(c, btnSecondary, tx("插入")).Key("insert:" + q.id).Clicked() {
+				if smallButton(c, btnGhost, tx("撤回编辑")).Key("recall:" + q.id).Clicked() {
+					s.recallQueued(tk, input, q.id)
+					return
+				}
+				if smallButton(c, btnSecondary, tx("插入")).Tooltip(tx("立即发送") + " · " + s.queueHint(v, tk)).Key("insert:" + q.id).Clicked() {
 					tk.confirmInsert = q.id
 				}
+				s.queueTools(c, pal, tk, q)
 			})
 		}
 	})
@@ -699,6 +715,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	} else if tk != nil {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
+	if !compact {
+		s.contextWarning(c, pal, v, tk)
+	}
 	s.runtimeSlashMenu(c, pal, v, tk, input)
 	s.fullConfirm(c, pal, v, tk)
 	var head *composerHead
@@ -741,7 +760,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	quiet := tk != nil && waitingOnUser(v, tk)
 	composerCard(c, pal, composerSpec{
-		input: input, draft: draft, placeholder: placeholder, lines: lines,
+		editor: s.taskEditor(v, tk), input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled || s.remote.uploading[input] || s.isRemote() && s.remote.activeRole == mesh.RoleReadOnly, files: s.draftFiles(input),
 		send: attach(send, tk != nil && (tk.session.Running() || tk.starting)), immediate: attach(immediate, false), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
 		head: head, compact: compact, newTask: tk == nil, fly: !compact && s.composerFlies(v, tk),
@@ -776,9 +795,10 @@ func (s *Shell) composerFlies(v *wsView, tk *taskView) bool {
 // messageBox is the rounded input with its send (and stop) button, shared by
 // plugin conversations and terminals; lead and trail, if any, stand left and
 // right of its foot.
-func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool, files composerFiles) {
+func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool, files composerFiles, editor editorHook) {
 	composerCard(c, pal, composerSpec{
-		input: input, draft: draft, placeholder: placeholder, lines: lines,
+		editor: editor,
+		input:  input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy, disabled: disabled, send: send, stop: stop,
 		lead: lead, trail: trail, files: files,
 	})
@@ -851,7 +871,9 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		from := i
 		i = j
 		if plan && onlyPlan(run) && !tk.decidedIn(of) {
-			continue // a turn that is only that plan draws nothing
+			if _, hit := tk.chat.reader.activeHit(run[0].Key); !hit {
+				continue // a turn that is only that plan draws nothing
+			}
 		}
 		if last {
 			tk.noteIntents(turnBlocks(turnSegments(run)))
@@ -910,7 +932,9 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 // began, a bot's dispatch, or their own words and files. after is the
 // transcript after it.
 func (s *Shell) userEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, after []*events.Entry) {
-	ui.Column(c).Key(e.Key).Gap(4).Children(func() {
+	bubble := tk.chat.reader.mark(c, ui.Column(c).Key(e.Key).Gap(4).Selectable(), e.Key)
+	tk.chat.reader.capture(bubble)
+	bubble.Children(func() {
 		if e.WorkRound > 0 {
 			roundDivider(c, pal, e, after)
 			if e.WorkRound > 1 {
@@ -918,6 +942,9 @@ func (s *Shell) userEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 		}
 		s.entryThumbs(c, e)
+		if tk.chat.reader.showHit(c, e.Key) {
+			return
+		}
 		text, files := splitAttachments(e.Text)
 		if d, ok := dispatchFor(tk, e); ok {
 			ui.Text(c, s.dispatchSource(v, tk)+tx(" 派发 · ")+d.Title).FontSize(13).FontWeight(600)
@@ -1194,7 +1221,9 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	var hide *events.Entry
 	if plan && concl >= 0 {
 		hide = blocks[concl].Texts[len(blocks[concl].Texts)-1]
-		if b := blocks[0]; len(blocks) == 1 && len(b.Texts) == 1 && len(b.Steps)+len(b.Agents) == 0 && b.Notice == nil {
+		if _, hit := tk.chat.reader.activeHit(hide.Key); hit {
+			hide = nil // reveal even a plan behind a confirmation line
+		} else if b := blocks[0]; len(blocks) == 1 && len(b.Texts) == 1 && len(b.Steps)+len(b.Agents) == 0 && b.Notice == nil {
 			headOnly()
 			return
 		}
@@ -1236,8 +1265,14 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			// The caret stands while these are the last words that show:
 			// once a call follows them in a row of its own, that row speaks.
 			writing := e == caret
-			para := fadeBlock(ui.Column(c).Key(e.Key))
+			para := tk.chat.reader.mark(c, fadeBlock(ui.Column(c).Key(e.Key)).Selectable(), e.Key)
+			tk.chat.reader.capture(para)
 			para.Children(func() {
+				hit := false
+				s.inEntry(tk, e.Key, func() { hit = tk.chat.reader.markdownHit(c, e.Key, md) })
+				if hit {
+					return
+				}
 				reply, _ := workMarker(e.Text)
 				msg := openUIMessage(reply, e.Streaming)
 				switch {
@@ -1250,9 +1285,9 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					if writing {
 						msg += streamCaret
 					}
-					s.inEntry(tk, e.Key, func() { markdown.Stream(c, msg, tk.liveMD) })
+					s.inEntry(tk, e.Key, func() { tk.chat.reader.capture(markdown.Stream(c, msg, tk.liveMD)) })
 				default:
-					s.inEntry(tk, e.Key, func() { markdown.View(c, msg, md) })
+					s.inEntry(tk, e.Key, func() { tk.chat.reader.capture(markdown.View(c, msg, md)) })
 				}
 			})
 		}
@@ -1326,12 +1361,30 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 		}
 	}
+	targeted := false
+	if id := tk.chat.reader.target; id != "" {
+		for _, line := range all {
+			if line.Key == id {
+				open, targeted = true, true
+				if !tk.open["turnold:"+key] {
+					// Not a fold the user pressed: the list holds no line
+					// for it, and leaves no room under the end.
+					tk.open["turnold:"+key] = true
+					tk.thread.folds = foldsOpen(tk.open)
+				}
+				break
+			}
+		}
+	}
 	col := ui.Column(c).Key(key).Gap(12)
 	shown := float32(0)
 	if open {
 		shown = 1
 	}
 	shown = col.Animate("open", shown, foldTime)
+	if targeted {
+		shown = 1 // the find anchor needs the full height on its first frame
+	}
 	col.Children(func() {
 		if think != nil {
 			s.replyHead(c, pal, v, tk, think)

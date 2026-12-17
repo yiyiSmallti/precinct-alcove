@@ -843,6 +843,7 @@ func (s *Shell) compactionRows(c *ui.Context, pal *palette) {
 			s.saveSettings(st)
 		}
 	})
+	s.idlePreferenceRow(c, pal)
 	prefRow(c, pal, tx("压缩时机"), "", func() {
 		cur := cp.Threshold
 		if cur <= 0 || cur >= 100 {

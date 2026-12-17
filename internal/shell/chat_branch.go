@@ -394,7 +394,7 @@ func (s *Shell) publishChat(v *wsView, t *taskView, b *chatAction) {
 	var keys []string
 	if rewind {
 		key := ws + "\x00" + old
-		keys = []string{key, key + "\x00meta", key + "\x00placement", key + "\x00title"}
+		keys = []string{draftKey(ws, old), key, key + "\x00meta", key + "\x00placement", key + "\x00title"}
 	}
 	gen := s.saves.next()
 	go func() {

@@ -78,6 +78,7 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	} else {
 		t.legacy = meta.ID == app.LegacySessionID(v.ws.ID)
 	}
+	s.restoreComposer(v.ws.ID, meta.ID, &t.input, &t.queued, &t.chat.saved)
 	v.tasks[meta.ID] = t
 	if t.retitle() && s.indexed(v.ws.ID, meta.ID) {
 		// A title the old build made from the folder is taken again as the
@@ -86,6 +87,10 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	}
 	if meta.Terminal != nil && saved && s.App != nil {
 		s.attachTerminal(v, t)
+		if !t.isACP() {
+			t.term.attach = composerAttach[&t.input]
+			delete(composerAttach, &t.input)
+		}
 	}
 	if meta.HandedTo == "-" && saved {
 		// Alcove quit while the task was being handed over: it is the
@@ -189,6 +194,7 @@ func (t *taskView) clearSteeredEntries(prevEntries int) {
 // nextQueuedOnIdle finishes a running turn's queue/steer state and returns the
 // next prompt to dispatch automatically (if any).
 func (t *taskView) nextQueuedOnIdle() string {
+	t.chat.resumeQueue = false
 	wasStopping := t.stopping
 	t.stopping = false
 	t.steering = nil
@@ -198,6 +204,10 @@ func (t *taskView) nextQueuedOnIdle() string {
 		return next
 	}
 	if !wasStopping && t.err == "" && endedShort(t.session) == nil && len(t.queued) > 0 {
+		if t.chat.editing != "" || t.chat.deleting != "" {
+			t.chat.resumeQueue = true
+			return ""
+		}
 		next := t.queued[0].text
 		t.queued = t.queued[1:]
 		return next
@@ -246,6 +256,11 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 	if !applied {
 		return
 	}
+	// document observes appended entries and tail text itself. A final
+	// event can also replace an earlier live entry behind a tool call.
+	if d := t.chat.search; d != nil && e.Method == "session.event" {
+		d.dirty = true
+	}
 	now := s.nowT()
 	if t.session.Running() {
 		t.lastProgress = now
@@ -266,6 +281,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 				t.endWork("")
 			}
 			// A turn the user sent began when they sent it.
+			t.cancelIdleCompact()
 			t.turnAt = now
 			if t.starting && !t.sentAt.IsZero() {
 				t.turnAt = t.sentAt
@@ -286,9 +302,16 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 				t.meta.Unread = true
 			}
 			s.staleFiles(v.ws.Dir)
+			if s.chatTools.files.root == taskDir(v, t) {
+				s.chatTools.files.loaded = time.Time{}
+			}
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
+			if dispatchNext == "" {
+				s.armIdleCompact(v, t)
+			}
+			t.chat.compacting = false
 		}
 	}
 	if changed {
@@ -1043,6 +1066,14 @@ func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, rest
 func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool, run *workRun) {
 	if t != nil && s.space.cleaning[spaceRef(v, t)] {
 		t.err = "正在清理该副本"
+		if mode == "steer" {
+			t.dropSteering(text)
+		}
+		if restoreOnErr {
+			t.prependQueued(text)
+		} else if text != "" { // not a scheduled round
+			setDraft(&t.input, joinDraft(t.input, text))
+		}
 		return
 	}
 	if t != nil && t.copyCancel != nil {
@@ -1050,6 +1081,10 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		return
 	}
 	if t != nil {
+		t.cancelIdleCompact()
+		if text != "/compact" {
+			t.chat.compacting = false
+		}
 		t.endWork("")
 	}
 	restore := func() {
@@ -1088,7 +1123,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		if mode == "steer" {
 			t.dropSteering(text)
 		}
-		if !restoreOnErr {
+		if restoreOnErr {
+			restore()
+		} else {
 			setDraft(&t.input, text)
 		}
 		return
@@ -1143,6 +1180,12 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		t.run = run
 		text = run.prompt()
 	}
+	var delivered func(error)
+	if restoreOnErr {
+		delivered = s.trackQueuedSend(v, t, text)
+	} else if t.chat.compacting {
+		delivered = s.compactSent(t)
+	}
 	steerWhileRunning := mode == "steer" && t.session.Running()
 	if !steerWhileRunning {
 		t.startTurn(s.nowT())
@@ -1170,6 +1213,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			werr = s.finishCopy(v, t, copyCtx, wt, werr)
 			copyDone()
 			if werr != nil {
+				if delivered != nil {
+					delivered(werr)
+				}
 				s.post(func() {
 					if !steerWhileRunning {
 						t.starting = false
@@ -1190,7 +1236,6 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					if !restoreOnErr && t.input == "" {
 						setDraft(&t.input, text)
 					}
-					restore()
 				})
 				return
 			}
@@ -1234,7 +1279,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			prompt := text
 			commitPins, abortPins := func() {}, func() {}
 			// Automatic follow-ups must not take pins from a new draft.
-			if meta.GitAction == "" && (run == nil || run.round == 1) {
+			if meta.GitAction == "" && (run == nil || run.round == 1) && text != "/compact" {
 				var prefix string
 				var n int
 				prefix, n, commitPins, abortPins = s.App.StageWorkspacePins(id)
@@ -1266,7 +1311,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			}
 		}
 		if br := busyRestart(err); run == nil && br != nil &&
-			s.App.WaitForRuntime(id, sid, text, rtKind, 0, br.Proc) {
+			s.App.WaitForRuntimeWithResult(id, sid, text, rtKind, 0, br.Proc, delivered) {
 			// The runtime has to restart on the new spec and is busy with
 			// other tasks: the message waits for it in the app and goes in
 			// by itself when they are done, so nothing is lost and nothing
@@ -1283,6 +1328,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			})
 			return
 		}
+		if delivered != nil {
+			delivered(err)
+		}
 		s.post(func() {
 			if !steerWhileRunning {
 				t.starting = false
@@ -1297,7 +1345,6 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 				}
 				t.err = describe(err)
 				t.sending = ""
-				restore()
 			}
 		})
 	}()
@@ -1447,7 +1494,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 	s.offerUndo(tx("已移除「")+clipRunes(title, 30)+"」", restore, func() {
 		w, m := v.ws, t.meta
 		gen := s.saves.next()
-		keys := []string{w.ID + "\x00" + m.ID, w.ID + "\x00" + m.ID + "\x00meta"}
+		keys := []string{draftKey(w.ID, m.ID), w.ID + "\x00" + m.ID, w.ID + "\x00" + m.ID + "\x00meta"}
 		go func() {
 			err := s.removeReviewed(keys, gen, &w, &m, false)
 			s.post(func() {
@@ -1498,7 +1545,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	}
 	done := make(chan error, 1)
 	gen := s.saves.next()
-	keys := []string{w.ID + "\x00" + meta.ID, w.ID + "\x00" + meta.ID + "\x00meta"}
+	keys := []string{draftKey(w.ID, meta.ID), w.ID + "\x00" + meta.ID, w.ID + "\x00" + meta.ID + "\x00meta"}
 	go func() {
 		done <- s.removeReviewed(keys, gen, &w, &meta, discard)
 	}()
@@ -1529,6 +1576,8 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 	s.keepTaskEdits(v, t)
+	// An undone removal does not arm it again: the idle period is over.
+	t.cancelIdleCompact()
 	delete(v.tasks, t.meta.ID)
 	s.releaseUnusedWeb(v)
 	s.markLayerSpaceStale(v.ws.ID)

@@ -323,6 +323,11 @@ func (s *Shell) cleanSpace(d *spaceSheet, rows []app.SpaceRow) {
 				break
 			}
 			ref := row.Ref
+			// A project not opened since the start has its drafts on disk only.
+			if d, err := s.App.Tasks.LoadComposer(ref.Workspace, ref.ID); err != nil || !d.Empty() {
+				notes = append(notes, row.Title+"：有未发送的草稿")
+				continue
+			}
 			key := ref.Workspace + "\x00" + ref.ID
 			var warning string
 			err := s.withCopyTrust(context.Background(), func() (err error) {
@@ -330,7 +335,7 @@ func (s *Shell) cleanSpace(d *spaceSheet, rows []app.SpaceRow) {
 					if s.quitting.Load() {
 						return context.Canceled
 					}
-					return s.saves.remove([]string{key, key + "\x00meta", key + "\x00placement"}, gen, del)
+					return s.saves.remove([]string{draftKey(ref.Workspace, ref.ID), key, key + "\x00meta", key + "\x00placement"}, gen, del)
 				})
 				return err
 			})

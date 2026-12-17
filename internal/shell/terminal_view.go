@@ -72,6 +72,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			tag(c, pal, fmt.Sprintf(tx("分支 PR #%d"), n))
 		}
 	}, actions: func() {
+		if overview {
+			tk.chat.reader.buttons(c, pal)
+		}
 		if !tk.isACP() && termsess.Rich(meta.Program) && ts.unreadable == "" {
 			termViewSwitch(c, pal, view == viewTerminal, func(toTerminal bool) {
 				if toTerminal && separate {
@@ -274,6 +277,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	ts := tk.term
 	meta := tk.meta.Terminal
 	as, qs := v.pending(tk)
+	tk.chat.reader.bar(c, pal, s.readerKeys(v, tk), func() []chatLine { return taskLines(tk) })
 	var rows []threadRow
 	add := func(key string, draw func()) { rows = append(rows, threadRow{key: key, draw: draw}) }
 	if len(displayEntries(tk)) == 0 {
@@ -307,6 +311,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	if ts.err != "" {
 		add("err", func() { errorNote(c, ts.err) })
 	}
+	tk.thread.find(&tk.chat.reader, rows)
 	s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 36, foldsOpen(tk.open), rows)
 	jumpToLatest(c, tk)
 	ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
@@ -349,6 +354,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case linked != nil && linked.meta.HeldBy == tk.meta.ID:
 				noteBar(c, pal, icTerminal, fmt.Sprintf(tx("你在终端里接手了任务「%s」：期间它不接收别的输入。结束或「转成任务」后交还给它。"), taskTitle(linked)), "", nil)
 			}
+			tk.chat.reader.quoteBar(c, pal, &tk.input)
 			s.slashMenu(c, pal, &tk.input, func() ([]termsess.Command, string) {
 				if ts.cmdLoading {
 					return s.termCommands(tk), tx("正在读取命令…")
@@ -387,7 +393,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle).Shrink(0)
 					ui.Text(c, termsess.Title(meta.Program)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 				})
-			}, nil, paused, files)
+			}, nil, paused, files, s.taskEditor(v, tk))
 		})
 	})
 }

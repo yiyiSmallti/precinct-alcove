@@ -64,6 +64,7 @@ func (s *Store) PublishChat(ws string, source, next Task, rewind bool, transcrip
 	}
 	if rewind && s.Dir != "" {
 		_ = os.Remove(s.transcript(ws, source.ID))
+		_ = os.Remove(s.composerPath(ws, source.ID))
 	}
 	return nil
 }

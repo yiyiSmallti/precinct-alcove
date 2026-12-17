@@ -15,6 +15,7 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.releaseOpenUI()
+	defer s.flushDrafts()
 	defer s.emulatorFrame()()
 	s.viewing, fadeBlocks = true, nil
 	asked := focusInput

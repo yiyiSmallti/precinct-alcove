@@ -410,7 +410,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	list := matchCommands(s.commands(), s.palette.query)
+	list := s.searchCommands(matchCommands(s.commands(), s.palette.query), s.palette.query)
 	s.palette.sel = max(0, min(s.palette.sel, len(list)-1))
 	var run func()
 	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
@@ -421,7 +421,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 			// The dialog gives its first field the keyboard by itself. Taken
 			// with AutoFocus, the field is what the dialog notes as having had
 			// it before, and closing gives it back to nothing.
-			in := bareField(c, &s.palette.query, 15).Placeholder(tx("搜索任务、工作区或命令…")).Label(tx("搜索指令")).Grow(1)
+			in := bareField(c, &s.palette.query, 15).Placeholder(tx("搜索任务、对话正文、工作区或命令…")).Label(tx("搜索指令")).Grow(1)
 			switch {
 			case in.Changed():
 				s.palette.sel, s.palette.reveal = 0, true

@@ -34,6 +34,7 @@ func (s *Shell) acpComposer(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if len(a.asks) > 0 {
 		s.acpAskCard(c, pal, v, tk, a, a.asks[0])
 	}
+	tk.chat.reader.quoteBar(c, pal, &tk.input)
 	s.pendingAttachments(c, pal, &tk.input)
 	var stop func()
 	if tk.session.Running() {
@@ -77,7 +78,7 @@ func (s *Shell) acpComposer(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				}
 			})
 		}
-	}, nil, false, s.draftFiles(&tk.input))
+	}, nil, false, s.draftFiles(&tk.input), s.taskEditor(v, tk))
 }
 
 func (s *Shell) selectACP(tk *taskView, sel acp.Selector, id string) {

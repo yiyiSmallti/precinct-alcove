@@ -267,6 +267,8 @@ func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
 			ts.convSeq = saved.Seq
 			if tk.isACP() {
 				tk.session.RestoreLive(saved)
+			} else if saved.Seq > 0 {
+				tk.session.Restore(saved)
 			}
 		}
 	}
@@ -1887,7 +1889,11 @@ func (s *Shell) HangUpTerminals() {
 	// the followers post runs at once instead of queueing behind it.
 	s.quitting.Store(true)
 	s.stopAllTerminalWatchers()
+	if s.App != nil {
+		s.App.FinishRuntimeWaits()
+	}
 	s.mu.Lock()
+	s.flushDrafts()
 	for p := range s.emulators {
 		p.detach()
 	}
@@ -1896,6 +1902,7 @@ func (s *Shell) HangUpTerminals() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
 				tk.endWork("")
+				tk.cancelIdleCompact()
 				if tk.copyCancel != nil {
 					tk.copyCancel()
 				}
@@ -1916,6 +1923,11 @@ func (s *Shell) HangUpTerminals() {
 	case <-done:
 	case <-time.After(10 * time.Second):
 	}
+	s.saves.pending.Wait()
+	// A write still pending at the initial flush may itself have failed.
+	s.mu.Lock()
+	s.flushDrafts()
+	s.mu.Unlock()
 	s.saves.pending.Wait()
 }
 
@@ -1941,6 +1953,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 	if v == nil {
 		return
 	}
+	v.cancelIdleCompacts()
 	for _, tk := range v.tasks {
 		if tk.term.alive() || tk.isACP() && tk.term != nil && tk.term.acp != nil {
 			s.endTerminalByAlcove(v, tk)
