@@ -10,6 +10,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -499,6 +500,9 @@ type TerminalWatchResponse struct {
 	// Watch numbers this watch among the peer's watches of the session;
 	// its frames carry the same number, and Seq counts within it.
 	Watch uint64 `json:"watch,omitempty"`
+	// Commands marks the rows that are commands the shell ran (digests,
+	// never their text).
+	Commands *termmarks.Set `json:"commands,omitempty"`
 }
 
 // TerminalUpdatePush pushes a terminal session's live state and optional
@@ -523,6 +527,8 @@ type TerminalFramePush struct {
 	// Watch is the number of the watch this frame belongs to (see
 	// TerminalWatchResponse.Watch): a frame of another is stale.
 	Watch uint64 `json:"watch,omitempty"`
+	// Commands replaces the watch's command marks when they changed.
+	Commands *termmarks.Set `json:"commands,omitempty"`
 }
 
 // PanelTask is one row of the task panel a plugin pushed.
@@ -681,6 +687,8 @@ type TerminalInputRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId"`
 	Data        []byte `json:"data"`
+	// Clear clears the resident host's terminal instead of typing Data.
+	Clear bool `json:"clear,omitempty"`
 }
 
 // TerminalStartRequest opens a terminal session running Program (claude,

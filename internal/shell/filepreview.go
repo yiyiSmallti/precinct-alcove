@@ -38,6 +38,8 @@ type filePreviewState struct {
 	starting bool
 	// line is the line the file was opened at, from 1, or 0.
 	line int
+	// col is the column on that line, from 1 in characters, or 0.
+	col int
 	// opening is set while the file is being read for editing.
 	opening bool
 	// pdfFind is the search in a PDF.

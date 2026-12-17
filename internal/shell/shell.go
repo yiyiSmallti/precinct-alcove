@@ -79,6 +79,7 @@ type Shell struct {
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
 	settings      app.Settings
+	terminalPrefs terminalPreferences
 	taskAlert     mesh.TaskAlert
 	alertHistory  bool
 	alertVersion  uint64
@@ -339,7 +340,8 @@ type taskView struct {
 	sending   string
 	sentUsers int
 	// term is a terminal session's live state; nil for a task.
-	term *termState
+	term      *termState
+	termTools terminalTools
 	// remoteWait is why a terminal session on the shown remote device waits
 	// for the user in its own terminal (terminal updates and snapshots).
 	remoteWait string

@@ -18,6 +18,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
@@ -59,6 +60,7 @@ type hostWatch struct {
 type hostTerm struct {
 	ws, id, program string
 	term            *vterm.Terminal
+	marks           *termmarks.Book // the commands its shell ran
 	hooks           *termsess.Server
 	// gone is closed once the program's process exited (its terminal
 	// ending does not say so).
@@ -359,15 +361,23 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	// The program's status reports (OSC 7501) are read on the way from its
 	// pseudo-terminal where Alcove has its own (macOS, Linux); on Windows
 	// MyGo's pseudo-console runs it, without them.
-	opts := vterm.Options{Command: l.Command(), Dir: cwd, Env: l.Env()}
+	prefs, _ := h.a.TerminalPreferences()
+	command := TerminalCommand(l, prefs)
+	env := TerminalEnv(l, prefs)
+	opts := vterm.Options{Command: command, Dir: cwd, Env: env}
+	t.marks = &termmarks.Book{}
 	var conn *progstatus.Conn
+	var marked *MarkedConn
 	if progstatus.Supported {
-		if conn, err = progstatus.NewConn(l.Command(), cwd, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
+		if conn, err = progstatus.NewConn(command, cwd, env, func(r progstatus.Report) { h.report(t, r) }); err != nil {
 			server.Close()
 			return "", err
 		}
-		opts = vterm.Options{Conn: conn}
+		marked = &MarkedConn{Conn: conn, Book: t.marks}
+		opts = vterm.Options{Conn: marked}
 	}
+	opts.Scrollback = prefs.Scrollback()
+	opts.OnNotify = func(title, body string) { t.marks.Notify(title, body) }
 	opts.OnExit = func(code int) {
 		<-launched
 		if !started {
@@ -387,10 +397,14 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", err
 	}
 	t.term, t.hooks = term, server
+	if marked != nil {
+		marked.Attach(term)
+	}
 	if conn != nil {
 		t.gone, t.code = conn.Exited, conn.ExitCode
 	}
 	meta.Terminal.Exited, meta.Terminal.ExitCode, meta.Terminal.EndedAt = false, 0, time.Time{}
+	meta.Terminal.Shell = TerminalShellKind(program, prefs)
 	meta.UpdatedAt = now
 	if err := h.a.Tasks.Put(wsID, *meta); err != nil {
 		term.Close()
@@ -1246,6 +1260,22 @@ func (h *HostTerminals) RemoteTerminalInput(_, sessionID string, data []byte) er
 	return h.Input(sessionID, data)
 }
 
+// Clear clears the session's screen and scrollback, as the window's 清空 does
+// for a terminal of its own: the window only shows a mirror of this one.
+func (h *HostTerminals) Clear(sessionID string) error {
+	t := h.running(sessionID)
+	if t == nil {
+		return errors.New("终端会话已退出")
+	}
+	if t.term.ClearScreen() {
+		t.marks.Clear()
+	}
+	return nil
+}
+
+// RemoteTerminalClear clears the session for a window that shows it.
+func (h *HostTerminals) RemoteTerminalClear(_, sessionID string) error { return h.Clear(sessionID) }
+
 // RemoteTerminalResume implements TerminalController.
 func (h *HostTerminals) RemoteTerminalResume(ctx context.Context, wsID, sessionID string) error {
 	return h.Resume(ctx, wsID, sessionID)
@@ -1310,6 +1340,8 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 		resp.Cols, resp.Rows = cols, rows
 	}
 	resp.Data, _ = m.Frame()
+	marks, marksVersion := t.marks.Set()
+	resp.Commands = &marks
 	resp.Alive = true
 	stop := mine.stop
 	h.mu.Lock()
@@ -1338,8 +1370,12 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 				cols, rows = 80, 24
 			}
 			seq++
-			return h.a.NotifyTerminalFrame(peerID, mesh.TerminalFramePush{WorkspaceID: wsID, SessionID: sessionID,
-				Cols: cols, Rows: rows, Data: data, Seq: seq, Exited: exited, Watch: resp.Watch})
+			push := mesh.TerminalFramePush{WorkspaceID: wsID, SessionID: sessionID,
+				Cols: cols, Rows: rows, Data: data, Seq: seq, Exited: exited, Watch: resp.Watch}
+			if set, v := t.marks.Set(); v != marksVersion {
+				push.Commands, marksVersion = &set, v
+			}
+			return h.a.NotifyTerminalFrame(peerID, push)
 		}
 		for {
 			select {
@@ -1350,7 +1386,8 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 				send(final, true)
 				return
 			case <-tick.C:
-				if frame, _ := m.Frame(); len(frame) > 0 && !send(frame, false) {
+				frame, _ := m.Frame()
+				if (len(frame) > 0 || t.marks.Version() != marksVersion) && !send(frame, false) {
 					return
 				}
 			}

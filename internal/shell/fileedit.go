@@ -121,6 +121,8 @@ func (s *Shell) beginEditAt(v *wsView, tk *taskView, fp *filePreviewState, pos *
 		e := s.newEdit(v, tk, fp, l)
 		if pos != nil {
 			e.st.GoTo(*pos)
+		} else if fp.line > 0 && fp.col > 0 {
+			gotoTerminalLine(e.st, fp.line, fp.col)
 		} else {
 			e.goTo(fp.line)
 		}

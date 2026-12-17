@@ -253,6 +253,15 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
+		if req.Clear {
+			tc, ok := a.Terminals.(interface {
+				RemoteTerminalClear(wsID, sessionID string) error
+			})
+			if !ok {
+				return nil, true, errors.New("这台设备不能从别的设备清空终端")
+			}
+			return map[string]bool{"ok": true}, true, tc.RemoteTerminalClear(req.WorkspaceID, req.SessionID)
+		}
 		if len(req.Data) == 0 {
 			return map[string]bool{"ok": true}, true, nil
 		}

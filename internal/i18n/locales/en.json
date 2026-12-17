@@ -1655,6 +1655,7 @@
   "组织模型按组织给的设置运行：": "Organization model settings: ",
   "组织模型自动选，这一轮用的是 ": "Auto-selected organization model: ",
   "终端": "Terminal",
+  "跟随外观": "Match appearance",
   "终端 · ": "Terminal · ",
   "终端会话": "Terminal sessions",
   "终端会话 · 打开后可输入或停止本轮": "Terminal session · Open to type or stop this turn",

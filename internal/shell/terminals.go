@@ -45,6 +45,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/emulator"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
@@ -124,6 +125,7 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
+	marks   *termmarks.Book // the commands its shell ran
 	inv     agents.Invocation
 	acp     *acpState
 	options termsess.Options
@@ -786,16 +788,16 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			return
 		}
 	}
-	var font vterm.Font
-	if s.settings.Appearance.CodeFont != "" {
-		font.Family = s.settings.Appearance.CodeFont
-	}
+	prefs := s.termPrefs().active
+	command, env := app.TerminalCommand(l, prefs), app.TerminalEnv(l, prefs)
+	meta.Shell = app.TerminalShellKind(meta.Program, prefs)
+	marks := &termmarks.Book{}
 	// The program's status reports (OSC 7501, ADR 0017 决定 5) are read on
 	// the way from its pseudo-terminal, where MyGo's terminal would drop
 	// them; Windows keeps MyGo's pseudo-console and has none.
 	var conn *progstatus.Conn
 	if progstatus.Supported {
-		conn, err = progstatus.NewConn(l.Command(), ts.dir, l.Env(), func(r progstatus.Report) {
+		conn, err = progstatus.NewConn(command, ts.dir, env, func(r progstatus.Report) {
 			s.post(func() { s.withLocalState(func() { s.terminalStatus(v, tk, gen, r) }) })
 		})
 		if err != nil {
@@ -805,9 +807,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		}
 	}
 	var term *vterm.Terminal
-	opts := vterm.Options{Theme: terminalLightTheme(), DarkTheme: vterm.DarkTheme(),
-		Command: l.Command(), Dir: ts.dir, Env: l.Env(), Font: font,
+	opts := vterm.Options{Command: command, Dir: ts.dir, Env: env,
 		OnNotify: func(title, body string) {
+			if marks.Notify(title, body) {
+				return
+			}
 			s.post(func() {
 				s.withLocalState(func() { s.terminalAttention(v, tk, gen, strings.TrimSpace(title+" "+body)) })
 			})
@@ -836,18 +840,23 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			}
 			s.post(func() { s.withLocalState(func() { s.terminalExited(v, tk, gen, code) }) })
 		},
-		OpenLink: func(link string) bool {
-			if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
-				return false // the system opens URLs
-			}
-			s.post(func() { s.openPath(v.ws.ID, absIn(ts.dir, stripLine(link))) })
-			return true
+		OpenLink: func(link string) bool { return s.terminalLink(v, tk, term, link) },
+		OnClear: func(vterm.Clear) bool {
+			marks.Clear()
+			s.post(func() { tk.termTools.cleared(term) })
+			return false // the terminal clears itself
 		},
 	}
+	started := s.configureTerminal(&opts)
+	var marked *app.MarkedConn
 	if conn != nil {
-		opts.Conn = conn
+		marked = &app.MarkedConn{Conn: conn, Book: marks}
+		opts.Conn = marked
 	}
 	term, err = vterm.New(opts)
+	if marked != nil {
+		marked.Attach(term)
+	}
 	if err != nil {
 		if conn != nil {
 			conn.Close()
@@ -856,8 +865,9 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.err = tx("无法打开终端：") + describe(err)
 		return
 	}
+	started(term)
 	ts.closeHistory()
-	ts.term, ts.hooks = term, server
+	ts.term, ts.hooks, ts.marks = term, server, marks
 	ts.byAlcove = false
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).
@@ -1654,6 +1664,8 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	ts := tk.term
 	term := ts.term
 	ts.term = nil
+	ts.marks = nil
+	tk.termTools = terminalTools{}
 	history := term.History()
 	if len(history) == 0 {
 		history = term.Snapshot()
@@ -2070,7 +2082,7 @@ func (s *Shell) saveTerminalConversation(tk *taskView) {
 // historyTerminal is a terminal that shows a session's saved scrollback,
 // read-only, after its program ended: kept, the scrollback taken at its
 // exit (history.vt may still be saving), or else history.vt in dir.
-func historyTerminal(dir string, kept []byte, font vterm.Font) *vterm.Terminal {
+func (s *Shell) historyTerminal(v *wsView, tk *taskView, dir string, kept []byte) *vterm.Terminal {
 	b := kept
 	if len(b) == 0 {
 		var err error
@@ -2078,7 +2090,10 @@ func historyTerminal(dir string, kept []byte, font vterm.Font) *vterm.Terminal {
 			return nil
 		}
 	}
-	t, err := vterm.New(vterm.Options{Conn: &replay{data: b, done: make(chan struct{})}, Font: font})
+	var t *vterm.Terminal
+	opts := vterm.Options{Conn: &replay{data: b, done: make(chan struct{})}, OpenLink: func(link string) bool { return s.terminalLink(v, tk, t, link) }}
+	s.configureTerminal(&opts)
+	t, err := vterm.New(opts)
 	if err != nil {
 		return nil
 	}

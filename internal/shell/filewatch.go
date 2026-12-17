@@ -252,7 +252,7 @@ func (s *Shell) showAt(v *wsView, path string, line int) {
 		if line <= 0 || fp == nil {
 			return
 		}
-		fp.line = line
+		fp.line, fp.col = line, 0
 		if fp.edit != nil {
 			fp.edit.goTo(line)
 		} else if !fp.plugin && !fp.starting {

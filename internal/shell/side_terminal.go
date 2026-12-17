@@ -1,7 +1,6 @@
 package shell
 
 import (
-	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -88,11 +87,7 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 				ui.Column(c).Key("side-hostterm:"+taskID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
 					// Host frames address absolute cells. A narrower grid loses
 					// the ends of lines when the next frame moves the cursor.
-					// Allow room for the default 13-point monospace cells.
-					ui.ScrollBoth(c).Grow(1).MinHeight(0).Children(func() {
-						el := vterm.View(c, hs.term).Fill().MinWidth(float32(hs.cols)*9 + 16).MinHeight(float32(hs.rows)*18 + 8)
-						v.desk.focusScreen(el, taskID)
-					})
+					s.terminalGridSized(c, pal, v, tk, hs.term, !tk.meta.Terminal.Exited && s.canControlDesktop(), true, hs.cols, hs.rows)
 				})
 			}
 		}

@@ -484,18 +484,22 @@ func (s *Shell) openPinned(ws, path string, pin *filePin) { s.openFile(ws, path,
 
 // openFile opens path, at line unless it is 0; a nil pin follows the path.
 func (s *Shell) openFile(ws, path string, pin *filePin, line int) {
-	go func() {
-		if ws == "" {
-			// A bot's step names a file of no workspace.
-			s.openDefault(path)
-			return
-		}
-		if s.previews(ws, path) {
-			s.openPluginFile(ws, path, pin, line)
-			return
-		}
-		s.openFilePreview(ws, path, pin, line)
-	}()
+	go s.openFileNow(ws, path, pin, line)
+}
+
+// openFileNow is openFile, returning once the file's tab is there. Not on the
+// UI thread.
+func (s *Shell) openFileNow(ws, path string, pin *filePin, line int) {
+	if ws == "" {
+		// A bot's step names a file of no workspace.
+		s.openDefault(path)
+		return
+	}
+	if s.previews(ws, path) {
+		s.openPluginFile(ws, path, pin, line)
+		return
+	}
+	s.openFilePreview(ws, path, pin, line)
 }
 
 // previews reports whether a plugin previews a workspace file.
