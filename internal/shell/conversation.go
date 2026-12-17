@@ -33,6 +33,9 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 	// The home and a task's page lie on the same sheet, so that sending the
 	// first message changes what is on it, not the sheet.
 	s.onSheet(c, pal, func() {
+		if s.drawDesk(c, pal, v) {
+			return
+		}
 		if tk == nil {
 			s.homeView(c, pal, v)
 		} else {
@@ -122,6 +125,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多操作", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
+			s.deskEntry(m, v)
 			if tk.isTerminal() && s.showsHost() {
 				if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
 					if m.Item("继续").Chosen() {

@@ -53,6 +53,8 @@ const scratchName = "默认文件夹"
 // state in a struct declared in its own file and embedded here on one line,
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
+	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
+
 	App *app.App
 	windowHooks
 	openUIViews map[*openUIBlock]bool
@@ -146,6 +148,7 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
+	desk      workspaceDesk
 	ws        workspace.Workspace
 	runtimeID string
 	tasks     map[string]*taskView // by session id

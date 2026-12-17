@@ -226,6 +226,9 @@ func (s *Shell) sideAsk(v *wsView) {
 
 // browsing reports whether a browser page of the workspace is on screen.
 func (s *Shell) browsing(v *wsView) bool {
+	if v != nil && v.desk.browserVisible() {
+		return true
+	}
 	st := s.sideOf(v)
 	if st == nil || !s.sideShown(v) {
 		return false
@@ -544,6 +547,9 @@ func (s *Shell) treeShortcut(c *ui.Context) bool {
 
 // sideToggleButton is the title bar's switch for the whole column.
 func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
+	if v.desk.secondary {
+		return
+	}
 	st := s.sideOf(v)
 	if st == nil {
 		return
@@ -554,6 +560,9 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 		label = "收起右栏"
 	}
 	b := iconButton(c, pal, icPanel, label, shown)
+	if v.desk.layout == nil {
+		b.Tooltip(label + "（右键分屏与标签）").ContextMenu(func(m *ui.Menu) { s.deskEntry(m, v) })
+	}
 	if b.Clicked() {
 		was := s.browsing(v)
 		if shown {
@@ -595,6 +604,9 @@ func (s *Shell) sideRoom(c *ui.Context) bool {
 // sheetW is the width a page's sheet has: the window less its margins, the
 // rail, and the sidebar unless it is folded away.
 func (s *Shell) sheetW(c *ui.Context) float32 {
+	if s.deskWidth > 0 {
+		return s.deskWidth
+	}
 	w, _ := c.Size()
 	w -= 2*gutter + railW + gutter
 	if s.sidebarShown(c) {
@@ -639,7 +651,7 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			s.paneChanged(v.ws.ID)
 		}
 	}()
-	st.narrow = !s.sideRoom(c)
+	st.narrow = v.desk.layout != nil || !s.sideRoom(c)
 	// The pull request is the title bar's business as much as the column's,
 	// and the column is folded away while it has nothing in it.
 	if tk != nil {
@@ -699,6 +711,7 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		title := s.tabTitle(tab, v)
 		tabs = append(tabs, paneTab{
 			key: tab.id, label: title, icon: tabIcon(tab.kind), on: tab.id == st.cur,
+			configure: func(e ui.Element) { s.deskSource(e, v, tk, st, tab) },
 			pick: func() {
 				if st.cur != tab.id {
 					was := s.browsing(v)

@@ -38,6 +38,7 @@ func withKey(label, key string) string { return label + "（" + keyHint(key, fal
 // takes the key.
 func (s *Shell) shortcuts(c *ui.Context) {
 	switch {
+	case s.deskShortcut(c):
 	case c.Shortcut(ui.Cmd, ui.KeyK):
 		s.openPalette()
 	case c.Shortcut(ui.Cmd, ui.KeyN):
@@ -129,6 +130,9 @@ func (s *Shell) firstSlip() any {
 			return nil
 		}
 		tk := v.tasks[v.current]
+		if !v.desk.taskVisible() {
+			return nil
+		}
 		if tk.isTerminal() && (tk.term == nil || tk.term.missing || termView(tk) == viewTerminal) {
 			return nil // the terminal (or install card) shows, not its slips
 		}
@@ -287,6 +291,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
+		s.deskCommands(v, add)
 		label := "收起右栏"
 		if !s.sideShown(v) {
 			label = "显示右栏"
