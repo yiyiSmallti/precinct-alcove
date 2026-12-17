@@ -21,6 +21,7 @@ var templateEvents = map[string]TemplateEvent{
 	"更新说明": {"github.tag", "GitHub 推送标签时", "起草这个版本的更新说明", "仓库推送了一个新标签。对照上一个标签整理用户能感知的改动，分成新功能、修复和升级注意事项。" + reportOnly},
 	"构建排障": {"github.ci_failed", "GitHub CI 失败时", "排查失败的检查", "仓库有一次检查失败。找到日志里第一处有效错误，判断是环境抖动还是代码回归，给出起因提交、复现命令和最小修复。" + reportOnly},
 	"缺陷接收": {"github.issue_opened", "GitHub 有新议题时", "整理新报告", "仓库里来了一条新议题。若是缺陷报告，整理环境、操作、预期和实际，列出阻碍复现的缺失信息，并起草追问。" + reportOnly},
+	"部署观察": {"github.pr_merged", "GitHub PR 合并时", "观察这次合并的部署", "仓库合并了一个 PR。对照合并前后的版本、错误率和延迟，圈出异常时间窗，给出是否需要回滚的依据。" + reportOnly},
 	"需求草拟": {"linear.mentioned", "Linear 里提及我时", "整理提及我的讨论", "有人在 Linear 里提及了主人。概括讨论和对方要的答复，列出范围、待定问题和建议回复。" + reportOnly},
 }
 

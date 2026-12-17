@@ -22,7 +22,7 @@ type autoChoice struct{ id, label string }
 
 var autoTimes = []autoChoice{{"daily", "每天"}, {"weekly", "每周"}, {"weekdays", "工作日"}, {"hourly", "每小时"}, {"cron", "Cron"}, {"once", "一次性"}, {"event", "事件"}}
 var autoSources = []autoChoice{
-	{"github.pr_opened", "GitHub 新 PR"}, {"github.watch", "盯 PR"}, {"github.review", "GitHub 评审"}, {"github.ci_failed", "GitHub CI 失败"}, {"github.comment", "GitHub 评论"}, {"github.tag", "GitHub 推送标签"}, {"github.issue_opened", "GitHub 新 Issue"},
+	{"github.pr_opened", "GitHub 新 PR"}, {"github.pr_merged", "GitHub PR 合并"}, {"github.watch", "盯 PR"}, {"github.review", "GitHub 评审"}, {"github.ci_failed", "GitHub CI 失败"}, {"github.comment", "GitHub 评论"}, {"github.tag", "GitHub 推送标签"}, {"github.issue_opened", "GitHub 新 Issue"},
 	{"linear.issue_created", "Linear 新问题"}, {"linear.issue_moved", "Linear 状态变更"}, {"linear.assigned", "Linear 指派给我"}, {"linear.mentioned", "Linear 提及我"}, {"webhook", "本机 Webhook"}, {"file", "文件变化"},
 }
 
@@ -311,6 +311,8 @@ func (s *Shell) autoSource(c *ui.Context, pal *palette, f *autoForm) {
 		hint = "相对路径，如 src/*.go 或 **/*.go"
 	case o.Event == "github.watch":
 		hint = "owner/repo#编号 或 PR 链接"
+	case o.Event == "linear.mentioned":
+		hint = "团队代号，留空为全部团队"
 	case strings.HasPrefix(o.Event, "linear."):
 		hint = "团队代号，如 ENG"
 	}

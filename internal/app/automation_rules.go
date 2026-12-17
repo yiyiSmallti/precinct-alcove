@@ -209,7 +209,7 @@ func (o *AutomationOptions) validate(now time.Time, tr bots.Trigger, trial bool)
 		if !trial && tr.Cron == "" && o.Once.IsZero() {
 			return errors.New("请选择触发时间")
 		}
-	case "github.pr_opened", "github.review", "github.ci_failed", "github.comment", "github.tag", "github.issue_opened", "github.watch":
+	case "github.pr_opened", "github.pr_merged", "github.review", "github.ci_failed", "github.comment", "github.tag", "github.issue_opened", "github.watch":
 		ref := strings.TrimPrefix(strings.TrimSuffix(o.Place, "/"), "https://github.com/")
 		ref = strings.Replace(ref, "/pull/", "#", 1)
 		o.Place = ref
@@ -224,7 +224,7 @@ func (o *AutomationOptions) validate(now time.Time, tr bots.Trigger, trial bool)
 			return errors.New("请填写 owner/repo，盯 PR 时需附上 #编号或粘贴 PR 链接")
 		}
 	case "linear.issue_created", "linear.issue_moved", "linear.assigned", "linear.mentioned":
-		if o.Place == "" {
+		if o.Place == "" && o.Event != "linear.mentioned" {
 			return errors.New("请填写 Linear 团队代号")
 		}
 	case "file":

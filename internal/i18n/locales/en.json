@@ -3821,5 +3821,20 @@
   "不格式化": "Do not format",
   "这个项目的创建脚本": "Project setup script",
   "这个项目的归档脚本": "Project archive script",
-  "跟随浏览器设置": "Follow browser settings"
+  "跟随浏览器设置": "Follow browser settings",
+  "Alcove 开着时约每 %s查一次，%d 分钟没有变化后约每 %s查一次，出错或接口用量不足时自动放慢。": "While Alcove is open it checks about every %s. After %d minutes with no changes it checks about every %s, and it slows down on errors or when the API allowance runs low.",
+  "GitHub 仓库": "GitHub repository",
+  "Linear 个人 API 令牌，保存在系统钥匙串": "Linear personal API key, kept in the system keychain",
+  "Linear 令牌": "Linear key",
+  "Linear 团队": "Linear team",
+  "会用你的 gh 账号在这个仓库添加一个临时 Webhook。需先在终端运行 gh extension install cli/gh-webhook。GitHub 说明它用于测试，每个仓库同时只能有一个；连不上时仍按上面的间隔查。": "Adds a temporary webhook to this repository with your gh account. First run gh extension install cli/gh-webhook in a terminal. GitHub says it is meant for testing, and each repository can have only one at a time. If it can't connect, checks continue at the interval above.",
+  "可按事件运行：%s": "Can run on an event: %s",
+  "团队代号，如 ENG": "Team key, such as ENG",
+  "团队代号，留空为全部团队": "Team key, or leave empty for all teams",
+  "实时接收": "Real-time",
+  "实时接收，另外约每 %s核对一次": "Real-time, double-checked about every %s",
+  "按事件运行 · %s": "Run on an event · %s",
+  "有事件时自动派发「%s」，每次会用一次模型额度。默认不开启，之后可在自动化页修改。": "Sends \"%s\" when the event happens. Each run uses model quota. Off by default; you can change it later on the Automations page.",
+  "有动静几秒内就查，需要仓库管理权限": "Checks within seconds of a change. Needs admin access to the repository",
+  "约每 %s查一次": "Checks about every %s"
 }

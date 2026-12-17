@@ -54,8 +54,10 @@ func (a *App) autoGH(ctx context.Context, ws string) (bin, dir string, env []str
 // next run, and that one another. Without knowing whose account it is, no
 // event is taken.
 func ownedGitHubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error) {
-	if r.Event == "github.tag" || r.Event == "github.ci_failed" {
-		return githubEvents(ctx, r, gh) // how the repository stands, whoever pushed
+	if r.Event == "github.tag" || r.Event == "github.ci_failed" || r.Event == "github.pr_merged" {
+		// How the repository stands, whoever pushed. A PR is merged once,
+		// so a run that merges cannot start itself again.
+		return githubEvents(ctx, r, gh)
 	}
 	list, err := githubEvents(ctx, r, gh)
 	if err != nil || len(list) == 0 {
@@ -79,11 +81,12 @@ type githubItem struct {
 	ID                                   int64
 	Number                               int
 	Title, Body, Name, State, Conclusion string
-	HTML                                 string    `json:"html_url"`
-	Issue                                string    `json:"issue_url"`
-	Pull                                 string    `json:"pull_request_url"`
-	Created                              time.Time `json:"created_at"`
-	Updated                              time.Time `json:"updated_at"`
+	HTML                                 string     `json:"html_url"`
+	Issue                                string     `json:"issue_url"`
+	Pull                                 string     `json:"pull_request_url"`
+	Created                              time.Time  `json:"created_at"`
+	Merged                               *time.Time `json:"merged_at"`
+	Updated                              time.Time  `json:"updated_at"`
 	User, Actor                          struct{ Login string }
 	PullRequest                          json.RawMessage        `json:"pull_request"`
 	PullRequests                         []struct{ Number int } `json:"pull_requests"`
@@ -97,6 +100,7 @@ func githubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, er
 	}
 	endpoints := map[string][]string{
 		"github.pr_opened":    {"pulls?state=all&sort=created&direction=desc&per_page=100"},
+		"github.pr_merged":    {"pulls?state=closed&sort=updated&direction=desc&per_page=100"},
 		"github.issue_opened": {"issues?state=all&sort=created&direction=desc&per_page=100"},
 		"github.comment":      {"issues/comments?sort=created&direction=desc&per_page=100", "pulls/comments?sort=created&direction=desc&per_page=100"},
 		"github.tag":          {"tags?per_page=100"},
@@ -143,6 +147,11 @@ func githubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, er
 				if len(x.PullRequest) > 0 {
 					continue
 				}
+			case "github.pr_merged":
+				if x.Merged == nil {
+					continue // closed without merging
+				}
+				e.Key, e.At, e.Text = "merged"+fmt.Sprint(x.ID), *x.Merged, strings.TrimSpace("已合并 "+x.Title+" "+x.Body)
 			case "github.tag":
 				e.Key, e.Version, e.Subject, e.Text = x.Name, x.Commit.SHA, x.Name, x.Name+" "+x.Commit.SHA
 			case "github.comment":

@@ -88,6 +88,12 @@ type linearData struct {
 }
 
 func linearQuery(ctx context.Context, endpoint, key, query string, vars map[string]any) (linearData, error) {
+	return linearAsk(ctx, endpoint, key, query, vars, nil)
+}
+
+// linearAsk is linearQuery that also has p, when there is one, slow down as
+// the key's allowance runs low.
+func linearAsk(ctx context.Context, endpoint, key, query string, vars map[string]any, p *autoPoll) (linearData, error) {
 	var resp struct {
 		Errors []json.RawMessage
 		Data   linearData
@@ -105,6 +111,17 @@ func linearQuery(ctx context.Context, endpoint, key, query string, vars map[stri
 	}
 	defer res.Body.Close()
 	err = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&resp)
+	if p != nil {
+		// Linear names its allowance as requests per hour, its reset in
+		// milliseconds.
+		hdr := http.Header{}
+		hdr.Set("X-RateLimit-Limit", res.Header.Get("X-RateLimit-Requests-Limit"))
+		hdr.Set("X-RateLimit-Remaining", res.Header.Get("X-RateLimit-Requests-Remaining"))
+		if ms, err := strconv.ParseInt(res.Header.Get("X-RateLimit-Requests-Reset"), 10, 64); err == nil && ms > 0 {
+			hdr.Set("X-RateLimit-Reset", strconv.FormatInt(ms/1000, 10))
+		}
+		_ = p.limits("Linear", 200, hdr)
+	}
 	if res.StatusCode == http.StatusTooManyRequests || slices.ContainsFunc(resp.Errors, func(e json.RawMessage) bool { return bytes.Contains(e, []byte("RATELIMITED")) }) {
 		until := time.Now().Add(10 * time.Minute)
 		if ms, err := strconv.ParseInt(res.Header.Get("X-RateLimit-Requests-Reset"), 10, 64); err == nil && ms > 0 {
@@ -120,7 +137,7 @@ func linearQuery(ctx context.Context, endpoint, key, query string, vars map[stri
 
 // linearLatest is the latest change of what r's rule reads, which costs a
 // small part of reading the changes themselves.
-func linearLatest(ctx context.Context, r localRule, key, endpoint string) (string, error) {
+func linearLatest(ctx context.Context, r localRule, key, endpoint string, p *autoPoll) (string, error) {
 	query, vars := linearLatestIssue, map[string]any{"team": r.Place}
 	switch r.Event {
 	case "linear.issue_created":
@@ -129,7 +146,7 @@ func linearLatest(ctx context.Context, r localRule, key, endpoint string) (strin
 		query = linearLatestNotice
 		delete(vars, "team")
 	}
-	data, err := linearQuery(ctx, endpoint, key, query, vars)
+	data, err := linearAsk(ctx, endpoint, key, query, vars, p)
 	if err != nil {
 		return "", err
 	}
@@ -164,7 +181,8 @@ func linearEvents(ctx context.Context, r localRule, key string, since time.Time,
 			}
 		}
 		for _, n := range data.Notifications.Nodes {
-			if n.Type != "issueMention" && n.Type != "issueCommentMention" || !strings.EqualFold(n.Issue.Team.Key, r.Place) || !r.inProject(n.Issue) {
+			// A mention may come from any team unless one is named.
+			if n.Type != "issueMention" && n.Type != "issueCommentMention" || r.Place != "" && !strings.EqualFold(n.Issue.Team.Key, r.Place) || !r.inProject(n.Issue) {
 				continue
 			}
 			e := n.Issue.event()

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/proctree"
@@ -23,6 +24,7 @@ import (
 // liveEvents are the webhook events that may be news to each kind of rule.
 var liveEvents = map[string][]string{
 	"github.pr_opened":    {"pull_request"},
+	"github.pr_merged":    {"pull_request"},
 	"github.issue_opened": {"issues"},
 	"github.comment":      {"issue_comment", "pull_request_review_comment"},
 	"github.review":       {"pull_request_review"},
@@ -42,10 +44,8 @@ type autoLive struct {
 	retry             time.Time
 }
 
-var (
-	autoLiveSettle = 5 * time.Second // a connection refused has ended by then
-	autoWakeDelay  = 2 * time.Second // for a burst, and for GitHub's API to catch up
-)
+// autoWakeDelay is for a burst, and for GitHub's API to catch up.
+var autoWakeDelay = 2 * time.Second
 
 func liveKey(place string) string { return strings.ToLower(place) }
 
@@ -130,8 +130,15 @@ func (a *App) runAutoLive(ctx context.Context, l *autoLive) error {
 	cmd.WaitDelay = time.Second
 	cmd.Env = append(append(os.Environ(), env...), "NO_COLOR=1", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1")
 	// The payloads go to standard output. That there is one is all that is
-	// used of it.
-	said := &tailWriter{}
+	// used of it. The extension says on standard error once GitHub is
+	// sending.
+	up := make(chan struct{}, 1)
+	said := &tailWriter{ready: func() {
+		select {
+		case up <- struct{}{}:
+		default:
+		}
+	}}
 	cmd.Stderr = said
 	cmd.Stdout = wakeWriter(func() { a.wakeAutoLive(l) })
 	if err := proctree.StartContained(cmd); err != nil {
@@ -139,10 +146,9 @@ func (a *App) runAutoLive(ctx context.Context, l *autoLive) error {
 	}
 	ended := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(ended) }()
-	settled := time.After(autoLiveSettle)
 	for {
 		select {
-		case <-settled:
+		case <-up:
 			a.bots.auto.mu.Lock()
 			l.up, l.problem = true, ""
 			a.bots.auto.mu.Unlock()
@@ -216,15 +222,31 @@ func (w wakeWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// tailWriter keeps the end of what is written.
-type tailWriter struct{ b []byte }
+// tailWriter keeps the end of what is written, and calls ready each time the
+// extension says it is forwarding.
+type tailWriter struct {
+	mu    sync.Mutex
+	b     []byte
+	ready func()
+}
 
 func (w *tailWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	from := max(len(w.b)-64, 0)
 	w.b = append(w.b, p...)
+	if w.ready != nil && bytes.Contains(bytes.ToLower(w.b[from:]), []byte("forwarding webhook events")) {
+		w.ready()
+		w.b = w.b[:0] // said once per connection
+	}
 	if n := len(w.b) - 4096; n > 0 {
 		w.b = append([]byte(nil), w.b[n:]...)
 	}
 	return len(p), nil
 }
 
-func (w *tailWriter) String() string { return string(w.b) }
+func (w *tailWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.b)
+}

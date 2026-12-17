@@ -237,7 +237,7 @@ func (a *App) pollAuto(ctx context.Context, r localRule, p *autoPoll) ([]autoEve
 			return nil, err
 		}
 		if p != nil {
-			latest, err := linearLatest(ctx, r, string(key), linearEndpoint)
+			latest, err := linearLatest(ctx, r, string(key), linearEndpoint, p)
 			if err != nil {
 				return nil, err
 			}

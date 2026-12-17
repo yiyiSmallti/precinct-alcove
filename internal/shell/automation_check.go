@@ -46,9 +46,9 @@ func autoChecking(c *ui.Context, pal *palette, o *app.AutomationOptions) {
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		toggle(c, &o.Realtime).Label(tx("实时接收"))
-		ui.Text(c, tx("实时接收（需要仓库管理权限）")).FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, tx("有动静几秒内就查，需要仓库管理权限")).FontSize(12).TextColor(pal.subtle)
 	})
 	if o.Realtime {
-		ui.Text(c, tx("会用你的 gh 账号在这个仓库添加一个临时 Webhook，有动静几秒内就查。需先在终端运行 gh extension install cli/gh-webhook。GitHub 说明它用于测试，每个仓库同时只能有一个；连不上时仍按上面的间隔查。")).FontSize(11.5).TextColor(pal.subtle).Selectable()
+		ui.Text(c, tx("会用你的 gh 账号在这个仓库添加一个临时 Webhook。需先在终端运行 gh extension install cli/gh-webhook。GitHub 说明它用于测试，每个仓库同时只能有一个；连不上时仍按上面的间隔查。")).FontSize(11.5).TextColor(pal.subtle).Selectable()
 	}
 }

@@ -33,6 +33,9 @@ func (s *Shell) templateEvent(c *ui.Context, pal *palette, d *botDialog) {
 	label, hint := tx("GitHub 仓库"), "owner/repo"
 	if linear {
 		label, hint = tx("Linear 团队"), tx("团队代号，如 ENG")
+		if e.Event == "linear.mentioned" {
+			hint = tx("团队代号，留空为全部团队")
+		}
 	}
 	textField(c, pal, &d.event.place, btnM, true).Label(label).Placeholder(hint)
 	if linear {
