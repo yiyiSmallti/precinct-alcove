@@ -351,6 +351,28 @@ func (s *Store) SearchKey(api string) (string, error) {
 	return string(v), nil
 }
 
+func speechKey() string { return "speech/openai" }
+
+// SetSpeechKey stores the API key for OpenAI-compatible speech transcription; "" removes it.
+func (s *Store) SetSpeechKey(key string) error {
+	if strings.TrimSpace(key) == "" {
+		if err := s.Secrets.Delete(speechKey()); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return nil
+	}
+	return s.Secrets.Set(speechKey(), []byte(strings.TrimSpace(key)))
+}
+
+// SpeechKey returns the stored API key for OpenAI-compatible speech transcription.
+func (s *Store) SpeechKey() (string, error) {
+	v, err := s.Secrets.Get(speechKey())
+	if err != nil {
+		return "", err
+	}
+	return string(v), nil
+}
+
 // Key is the key of credential id.
 func (s *Store) Key(id string) (string, error) {
 	c, err := s.Get(id)
