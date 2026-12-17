@@ -73,9 +73,9 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 
 // settingsNavGroup is one heading of the settings' left directory and the
 // pages under it. The pages are main's: runtimes live in Agent, and the
-// agent's identity lives in 通用. A heading earns its line only over
-// several pages: over one page it would just say that page's name twice
-// (设备 over 设备), so a group of one reads as its page alone.
+// agent's identity lives in 通用. Every page is under a heading: 设备 and
+// 用量 (where tasks run, and what they ran there) share one, so no page
+// stands loose between the groups.
 type settingsNavGroup struct {
 	title string
 	tabs  []int
@@ -83,9 +83,8 @@ type settingsNavGroup struct {
 
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
-	{"", []int{tabDevices}},
+	{"设备与用量", []int{tabDevices, tabUsage}},
 	{"外观与通用", []int{tabLook, tabOther}},
-	{"", []int{tabUsage}},
 }
 
 func (s *Shell) isSectionOpen(key string, def bool) bool {
@@ -116,22 +115,29 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	}, parents: []crumb{{label: "设置"}}, title: tab.label})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
+		// The page starts a gutter after the directory, at reading width:
+		// centered in the room the directory leaves, it stood a column's
+		// width off it.
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			pageColumn(c, pal, "", "", func() {
-				switch s.prefs.tab {
-				case tabLook:
-					s.appearanceSettings(c, pal)
-				case tabModel:
-					s.modelSettings(c, pal)
-				case tabAgents:
-					s.agentsAndRuntimesSettings(c, pal)
-				case tabDevices:
-					s.devicesSettings(c, pal)
-				case tabUsage:
-					s.usageSettings(c, pal)
-				default:
-					s.otherSettings(c, pal)
-				}
+			fadingPage(c, pal, func() {
+				ui.Column(c).Padding(pagePadTop, 40, pagePadFoot, 32).AlignItems(ui.Start).Children(func() {
+					ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
+						switch s.prefs.tab {
+						case tabLook:
+							s.appearanceSettings(c, pal)
+						case tabModel:
+							s.modelSettings(c, pal)
+						case tabAgents:
+							s.agentsAndRuntimesSettings(c, pal)
+						case tabDevices:
+							s.devicesSettings(c, pal)
+						case tabUsage:
+							s.usageSettings(c, pal)
+						default:
+							s.otherSettings(c, pal)
+						}
+					})
+				})
 			})
 		})
 	})
@@ -152,19 +158,14 @@ func (s *Shell) leaveSettings() {
 // the rows; Enter opens the focused one.
 func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label, about string }) {
 	t := c.Theme()
-	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(12, 8).Gap(2).FocusGroup(ui.Vertical).Children(func() {
 				for gi, g := range settingsNavGroups {
 					if gi > 0 {
 						ui.Box(c).Height(10)
 					}
-					// A group of one page is drawn as that page: the
-					// heading over it would repeat its own name, so
-					// those groups keep an empty title.
-					if g.title != "" {
-						ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
-					}
+					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
 					for _, ti := range g.tabs {
 						if s.settingsDirRow(c, pal, ti, tabs[ti].label) {
 							s.prefs.tab = ti
@@ -184,7 +185,13 @@ func (s *Shell) settingsDirRow(c *ui.Context, pal *palette, tab int, label strin
 	r := ui.Row(c).Key(fmt.Sprintf("settings-tab:%d", tab)).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case sel:
-		r.Background(t.Accent.Alpha(0.14).Over(pal.content))
+		// In the dark the chosen page takes more of the accent: at the
+		// light's share it sank into the paper.
+		share := float32(0.14)
+		if t.Dark {
+			share = 0.24
+		}
+		r.Background(t.Accent.Alpha(share).Over(pal.content))
 	case r.Hovered():
 		r.Background(pal.hover)
 	}
