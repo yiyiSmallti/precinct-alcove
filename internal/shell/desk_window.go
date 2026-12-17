@@ -180,6 +180,10 @@ func (s *Shell) deskWindowView(c *ui.Context, v *wsView, w *deskWindow) {
 		return
 	}
 	defer s.beginDeskFrame(w)()
+	// The conversation's rows take the state themselves when they are built
+	// outside a view (thread); in this one it is already held.
+	s.viewing = true
+	defer func() { s.viewing = false }()
 	// The normal event pump invalidates the main window. Refresh this
 	// secondary view as well while its task receives runtime events.
 	c.After(150 * time.Millisecond)
