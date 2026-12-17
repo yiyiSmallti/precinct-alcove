@@ -1022,6 +1022,15 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			t.prependQueued(text)
 		}
 	}
+	if s.chatRestoring(v, t) {
+		s.notice = "正在回退，请稍后再发送"
+		if t != nil {
+			setDraft(&t.input, text)
+		} else {
+			setDraft(&v.draft, text)
+		}
+		return
+	}
 	if s.startErr != "" {
 		msg := "Alcove 没有正常启动，暂时不能执行任务：" + s.startErr
 		if t == nil {
@@ -1121,6 +1130,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	t.wantWorktree = false
 	meta := t.meta
 	wsRec := v.ws
+	capture := s.chatSupported(v, t) && !steerWhileRunning && !s.chatWorkspaceBusy(v, t)
 	s.saveTask(v, t)
 	go func() {
 		ctx := context.Background()
@@ -1205,6 +1215,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			index := alrt.NormalizeKind(rtKind) == alrt.KindIndex
 			opts := alrt.PromptOptions{Mode: mode}
 			if index {
+				if capture {
+					opts.MessageID = s.chatCheckpoint(wsRec.Dir, meta)
+				}
 				opts.PermissionMode = s.permissionNow(t)
 			}
 			_, err = p.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, opts)
@@ -1400,6 +1413,9 @@ func (s *Shell) forget(v *wsView, t *taskView) {
 }
 
 func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
+	if t.branch != nil && t.branch.saving {
+		return
+	}
 	if s.isRemote() {
 		s.notice = "暂不支持在远程镜像视图中删除远程任务，请在该设备本机操作。"
 		return

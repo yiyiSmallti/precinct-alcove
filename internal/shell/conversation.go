@@ -241,6 +241,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						"装好前不能发消息", 1, false, func(string) {}, nil)
 					return
 				}
+				if s.chatActionCard(c, pal, v, tk) {
+					return
+				}
 				s.vaultCard(c, pal, v, tk)
 				s.layerSlips(c, pal, v, tk)
 				if !inline {
@@ -715,7 +718,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 				}
 				return
 			}
-			next(full)
+			if !s.sideQuestion(v, tk, full) {
+				next(full)
+			}
 		}
 	}
 	quiet := tk != nil && waitingOnUser(v, tk)
@@ -820,6 +825,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 				if text != "" {
 					userBubble(c, pal, text)
 				}
+				s.chatUserActions(c, v, tk, i)
 			})
 			i++
 			// A turn with nothing back yet (an approval answered before its
@@ -837,6 +843,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		// behind the line that took the card's place once confirmed.
 		plan := (j < len(es) && planConfirm(es[j])) || (j == len(es) && (going || s.planPending(v, tk)))
 		s.turnTrace(c, pal, v, tk, es[i:j], j == len(es), turn, ch, placed, plan)
+		s.chatReplyActions(c, v, tk, i, j)
 		if turn != "" {
 			s.decidedLines(c, pal, tk, turn, placed)
 		}
