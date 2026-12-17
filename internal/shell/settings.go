@@ -61,6 +61,7 @@ type prefsState struct {
 	proxyDraft appProxyDraft
 	addedCred  string // the service just connected, lit for a moment
 	addedLabel string // its label, when a remote device adds it by name
+	git        gitPrefs
 }
 
 var zooms = []struct {

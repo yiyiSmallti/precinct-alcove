@@ -35,7 +35,16 @@ func draftOptions(d WorktreeDraft, def WorktreeDefaults) worktree.Options {
 	if base == "" {
 		base = def.Base
 	}
-	return worktree.Options{Base: base, Branch: strings.TrimSpace(d.Branch), Prefix: def.Prefix, GitUser: def.GitUser, Sparse: strings.FieldsFunc(d.Sparse, func(r rune) bool { return r == ',' || r == '，' || r == '\n' })}
+	return worktree.Options{Base: base, Branch: strings.TrimSpace(d.Branch), Prefix: def.Prefix, GitUser: def.GitUser, Sparse: sparseDirs(d.Sparse)}
+}
+
+// sparseDirs are the directories list names; "/" is the whole repository, as
+// none is.
+func sparseDirs(list string) []string {
+	if strings.TrimSpace(list) == "/" {
+		return nil
+	}
+	return strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == '，' || r == '\n' })
 }
 
 var projectWrite sync.Mutex
@@ -47,8 +56,29 @@ func (a *App) projectFile(root string) string {
 	return filepath.Join(a.Layout.Root, "worktree-projects", fmt.Sprintf("%x.json", sha256.Sum256([]byte(filepath.Clean(root)))))
 }
 
+// WorktreeDefaults is how tasks of the project at root get their copies: the
+// settings' defaults, under what the project was set to on its own.
 func (a *App) WorktreeDefaults(root string) (WorktreeDefaults, error) {
-	d := WorktreeDefaults{Auto: true, Prefix: "alcove/"}
+	s, err := a.Settings()
+	if err != nil {
+		return WorktreeDefaults{Auto: true, Prefix: "alcove/"}, err
+	}
+	return a.WorktreeDefaultsUnder(root, s.Git)
+}
+
+// WorktreeDefaultsUnder is WorktreeDefaults with g for the settings.
+func (a *App) WorktreeDefaultsUnder(root string, g GitOptions) (WorktreeDefaults, error) {
+	d := g.worktreeDefaults()
+	var own struct{ Base *string }
+	if err := fsutil.ReadJSON(a.projectFile(root), &own); err != nil {
+		return d, err
+	}
+	if own.Base == nil && d.Base != "" {
+		// One default for every repository: not all of them have it.
+		if _, err := worktree.ResolveBase(root, d.Base); err != nil {
+			d.Base = ""
+		}
+	}
 	err := fsutil.ReadJSON(a.projectFile(root), &d)
 	return d, err
 }
@@ -89,7 +119,25 @@ func (a *App) SaveWorktreeDefaults(root string, d WorktreeDefaults, draft Worktr
 			}
 		}
 	}
-	return a.updateProject(root, map[string]any{"base": d.Base, "prefix": d.Prefix, "auto": d.Auto, "gitUser": d.GitUser})
+	// What is as it was stays the settings' to change.
+	old, err := a.WorktreeDefaults(root)
+	if err != nil {
+		return err
+	}
+	own := map[string]any{}
+	if d.Base != old.Base {
+		own["base"] = d.Base
+	}
+	if d.Auto != old.Auto {
+		own["auto"] = d.Auto
+	}
+	if d.Prefix != old.Prefix || d.GitUser != old.GitUser {
+		own["prefix"], own["gitUser"] = d.Prefix, d.GitUser
+	}
+	if len(own) == 0 {
+		return nil
+	}
+	return a.updateProject(root, own)
 }
 
 // A review is returned before creation or removal. The UI retries the operation
@@ -209,7 +257,23 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 	if err != nil {
 		return nil, err
 	}
+	settings, err := a.Settings()
+	if err != nil {
+		return nil, err
+	}
+	parent, err := a.worktreeParent(root, settings.Git)
+	if err != nil {
+		return nil, err
+	}
+	a.updateMain(ctx, w, root, settings.Git)
 	opts := draftOptions(d, def)
+	if strings.TrimSpace(d.Sparse) == "" && strings.TrimSpace(settings.Git.Sparse) != "" {
+		ref := opts.Base
+		if ref == "" {
+			ref = "HEAD"
+		}
+		opts.Sparse = worktree.DirsIn(root, ref, sparseDirs(settings.Git.Sparse))
+	}
 	var p *worktree.Project
 	if !d.SkipSetup {
 		ref := opts.Base
@@ -232,10 +296,17 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	info, err := worktree.CreateTask(root, a.Layout.Worktrees(), id, rel, opts)
+	if settings.Git.NameBranches && opts.Branch == "" && d.Topic != "" {
+		opts.Name = a.branchFor(ctx, d.Topic, settings)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info, err := worktree.CreateTask(root, parent, id, rel, opts)
 	if err != nil {
 		return nil, err
 	}
+	info.Placed = a.placed(parent)
 	info.ProjectSetup = !d.SkipSetup
 	if err := ctx.Err(); err != nil {
 		return info, err

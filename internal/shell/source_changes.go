@@ -64,11 +64,17 @@ func (p *sourcePanel) changes(c *ui.Context, pal *palette, st *sideState) {
 			}
 		})
 	}
-	if len(staged) > 0 {
-		p.group(c, pal, st, true, "", staged, 0)
+	show := func(on bool, files []gitops.Change) {
+		if len(files) > 0 {
+			p.group(c, pal, st, on, "", files, 0)
+		}
 	}
-	if len(work) > 0 {
-		p.group(c, pal, st, false, "", work, 0)
+	if p.shell.settings.Git.WorkFirst {
+		show(false, work)
+		show(true, staged)
+	} else {
+		show(true, staged)
+		show(false, work)
 	}
 }
 
@@ -99,9 +105,12 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 	}
 	groups := map[string][]gitops.Change{}
 	var order []string
+	flat := p.shell.settings.Git.FlatFiles
 	for _, f := range files {
 		name, _, nested := strings.Cut(strings.TrimPrefix(f.Path, dir), "/")
-		if nested {
+		if flat {
+			name = f.Path
+		} else if nested {
 			name += "/"
 		}
 		if _, ok := groups[name]; !ok {
@@ -117,6 +126,10 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 			continue
 		}
 		f := children[0]
+		if folder, base := path.Split(name); folder != "" {
+			// The name first: a narrow panel cuts the end.
+			name = base + "  " + strings.TrimSuffix(folder, "/")
+		}
 		code := f.Work
 		if staged {
 			code = f.Index

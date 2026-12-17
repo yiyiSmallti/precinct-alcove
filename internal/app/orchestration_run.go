@@ -493,12 +493,17 @@ func (a *App) newWorktree(w *workspace.Workspace, session, name, base string) (*
 	if base == "" {
 		base = "HEAD"
 	}
-	a.wtMu.Lock()
-	defer a.wtMu.Unlock()
-	info, err := worktree.CreateAt(root, a.Layout.Worktrees(), session, "alcove/"+branch, base)
+	parent, err := a.prepareWorktreeParent(w, root)
 	if err != nil {
 		return nil, err
 	}
+	a.wtMu.Lock()
+	defer a.wtMu.Unlock()
+	info, err := worktree.CreateAt(root, parent, session, "alcove/"+branch, base)
+	if err != nil {
+		return nil, err
+	}
+	info.Placed = a.placed(parent)
 	info.Rel = rel
 	return info, nil
 }

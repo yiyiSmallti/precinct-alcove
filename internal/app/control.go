@@ -247,7 +247,7 @@ func (a *App) place(dir string) (*workspace.Workspace, *tasks.Task) {
 	if err != nil {
 		return nil, nil
 	}
-	if within(dir, resolvedPath(a.Layout.Worktrees())) {
+	if within(dir, resolvedPath(a.Layout.Worktrees())) || inLinkedCheckout(dir) {
 		for i := range all {
 			list, _ := a.Tasks.List(all[i].ID)
 			for j := range list {
@@ -435,15 +435,18 @@ func (a *App) agentSession(dir string) string {
 	dir = resolvedPath(dir)
 	found := ""
 	for _, info := range a.RunningRuntimes() {
+		p := a.Runtimes.ByID(info.ID)
+		if p == nil {
+			continue
+		}
 		cwd := info.Cwd
 		if info.Worktree != "" {
 			cwd = filepath.Join(a.Layout.Worktrees(), info.Worktree)
+			if _, err := os.Stat(cwd); err != nil {
+				cwd = p.Spec.Dir // in a folder the settings chose
+			}
 		}
 		if cwd == "" || !within(dir, resolvedPath(cwd)) {
-			continue
-		}
-		p := a.Runtimes.ByID(info.ID)
-		if p == nil {
 			continue
 		}
 		for _, sid := range p.Running() {

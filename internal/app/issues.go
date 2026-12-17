@@ -136,10 +136,24 @@ func (a *App) issueClient(ctx context.Context, sourceID string) (issues.Client, 
 	if !ok {
 		return nil, issues.SourceConfig{}, fmt.Errorf("未找到 Issue 来源：%s", sourceID)
 	}
+	creds, err := a.issueCredentials(ctx, src)
+	if err != nil {
+		return nil, issues.SourceConfig{}, err
+	}
+	client, err := issues.NewClient(src, creds, a.issueClientOpts())
+	if err != nil {
+		return nil, issues.SourceConfig{}, err
+	}
+	return client, src, nil
+}
+
+// issueCredentials are what src signs in with.
+func (a *App) issueCredentials(ctx context.Context, src issues.SourceConfig) (issues.Credentials, error) {
+	var err error
 	creds := issues.Credentials{Email: src.Email, UseCLI: src.EffectiveAuthMode() == issues.AuthCLI}
 	if !creds.UseCLI {
 		if creds.Token, err = a.issueStore().Token(src.ID); err != nil {
-			return nil, issues.SourceConfig{}, fmt.Errorf("读取令牌失败：%w", err)
+			return creds, fmt.Errorf("读取令牌失败：%w", err)
 		}
 	}
 	if creds.UseCLI {
@@ -159,11 +173,7 @@ func (a *App) issueClient(ctx context.Context, sourceID string) (issues.Client, 
 			}
 		}
 	}
-	client, err := issues.NewClient(src, creds, a.issueClientOpts())
-	if err != nil {
-		return nil, issues.SourceConfig{}, err
-	}
-	return client, src, nil
+	return creds, nil
 }
 
 // ListIssues lists or searches issues from sourceID.
