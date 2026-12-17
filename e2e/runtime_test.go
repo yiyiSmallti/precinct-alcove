@@ -34,7 +34,13 @@ func TestRuntime(t *testing.T) {
 	cfg := testConfig(t, work, app.Config{})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	model, err := fakemodel.Start(3)
+	// Keep this endpoint on IPv6 loopback: another test's leftover localhost
+	// client (on 127.0.0.1) must not be mistaken for a request from this runtime
+	// when ephemeral ports are reused.
+	model, err := fakemodel.StartOn("[::1]:0", "", 3)
+	if err != nil {
+		model, err = fakemodel.Start(3)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
