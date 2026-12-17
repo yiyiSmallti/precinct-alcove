@@ -355,6 +355,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		case pr.State == "closed" && !pr.ClosedAt.IsZero():
 			ui.Text(c, "关闭于 "+when(pr.ClosedAt)+"，没有合并").FontSize(12).TextColor(t.TextMuted)
 		}
+		s.gitPRButtons(c, v, tk)
 		if len(pr.Checks) > 0 {
 			ui.Text(c, fmt.Sprintf("检查 %d/%d 通过", pr.Passed(), len(pr.Checks))).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
 			ui.Column(c).Gap(2).Children(func() {

@@ -34,7 +34,8 @@ func botPage(home, id string) string { return pageBot + home + "/" + id }
 
 // botsState is the window's copy of the contacts and the open conversation.
 type botsState struct {
-	strip ui.ScrollState
+	dialog *botDialog
+	strip  ui.ScrollState
 	// stripShown is the bot page the strip last scrolled into view.
 	stripShown string
 	contacts   []app.Contact
@@ -598,6 +599,9 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 		ch.rail = "closed"
 	}})
 	paneBody(c, "bot-settings-body", 4, func() {
+		if prof.CanAutomate && s.App != nil && !s.isRemote() && s.manageable(ct) && smallButton(c, btnSecondary, "编辑设定与记忆").Clicked() {
+			s.openBotEditor(ct)
+		}
 		railRow(c, pal, "负责", ct.Signature)
 		railRow(c, pal, "设备", deviceTitle(ct.HomeName))
 		if s.picksModel(ct) {

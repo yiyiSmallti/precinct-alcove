@@ -32,6 +32,9 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 	// The home and a task's page lie on the same sheet, so that sending the
 	// first message changes what is on it, not the sheet.
 	s.onSheet(c, pal, func() {
+		if s.drawDesk(c, pal, v) {
+			return
+		}
 		if tk == nil {
 			s.homeView(c, pal, v)
 		} else {
@@ -80,7 +83,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	// A shell or non-Rich CLI agent the resident host runs has no rich
 	// conversation view: show its live terminal screen directly.
-	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && (!termsess.Rich(tk.meta.Terminal.Program) || tk.hostScreenOn) {
+	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && (!termsess.Rich(tk.meta.Terminal.Program) || tk.hostScreenOn && !v.desk.terminalVisible(tk.meta.ID)) {
 		s.hostTerminalView(c, pal, v, tk)
 		return
 	}
@@ -110,7 +113,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
 			termViewSwitch(c, pal, false, func(toTerminal bool) {
 				if toTerminal {
-					tk.hostScreenOn = true
+					v.desk.showHostScreen(tk)
 				}
 			})
 		}
@@ -121,13 +124,14 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多操作", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
+			s.deskEntry(m, v)
 			if tk.isTerminal() && s.showsHost() {
 				if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
 					if m.Item("继续").Chosen() {
 						s.resumeHostTerminal(v, tk)
 					}
 				} else if m.Item("终端画面").Chosen() {
-					tk.hostScreenOn = true
+					v.desk.showHostScreen(tk)
 				}
 			}
 			// ADR 0011「在终端里接手」: the user's own terminal on this
@@ -142,6 +146,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				m.Item("在终端里打开").Disabled(true)
 			}
 			s.switchMenu(m, v, tk)
+			s.gitMenu(m, v, tk)
 			if tk.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
 				if m.Item("查看改动").Chosen() {
 					s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
@@ -675,7 +680,7 @@ func (s *Shell) composer(c *ui.Context, pal *palette, v *wsView, tk *taskView, i
 // (immediate, Cmd+Enter); compact is the card for a narrow column (the
 // board's detail), the same parts in the same order.
 func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string, draft, placeholder string, lines int, busy bool, send, immediate func(string), stop func(), compact bool) {
-	if f := s.vault; f != nil && f.input == input && f.ws == v.ws.ID && s.canVault(v, tk) {
+	if f := s.vault; f != nil && f.owner == s.deskFrame && f.input == input && f.ws == v.ws.ID && s.canVault(v, tk) {
 		s.vaultComposer(c, pal, f, stop)
 		return
 	}

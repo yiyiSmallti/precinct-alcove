@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/browser"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
@@ -32,12 +33,14 @@ import (
 
 // browserTab is a workspace's page.
 type browserTab struct {
+	webTools
 	view    *mygo.WebView
-	address string    // the address field
-	url     string    // the page shown, as last loaded or navigated to
-	title   string    // the page's title
-	failed  string    // why the last load failed
-	agentAt time.Time // when a plugin last acted on the page
+	window  *mygo.Window // the window of its own the page was moved to, nil in the main one
+	address string       // the address field
+	url     string       // the page shown, as last loaded or navigated to
+	title   string       // the page's title
+	failed  string       // why the last load failed
+	agentAt time.Time    // when a plugin last acted on the page
 	// held: the user took the page over; plugins' calls are refused until
 	// they hand it back.
 	held bool
@@ -71,6 +74,7 @@ var errNoBrowser = errors.New("浏览器不可用")
 func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 	s.mu.Lock()
 	tab := s.browsers[ws]
+	owner := s.views[ws]
 	known := s.find(ws) != nil
 	s.mu.Unlock()
 	if !known {
@@ -86,20 +90,22 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 	if tab != nil || !create {
 		return tab, nil
 	}
-	if s.NewWebView == nil {
-		return nil, errNoBrowser
-	}
-	view, err := s.NewWebView()
+	view, err := s.newBrowserPage("")
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
 	}
 	s.mu.Lock()
+	if s.find(ws) == nil || owner != nil && s.views[ws] != owner {
+		s.mu.Unlock()
+		view.Destroy()
+		return nil, errNoBrowser
+	}
 	if prev := s.browsers[ws]; prev != nil {
 		s.mu.Unlock()
 		view.Destroy()
 		return prev, nil
 	}
-	tab = &browserTab{view: view}
+	tab = &browserTab{view: view, webTools: webTools{profile: s.profileFor(""), zoom: 100}}
 	s.browsers[ws] = tab
 	s.mu.Unlock()
 	s.wireBrowser(ws, tab)
@@ -111,6 +117,7 @@ func (s *Shell) wireBrowser(ws string, tab *browserTab) {
 	page := tab.view.Page()
 	page.OnDidNavigate(func(u string) {
 		s.post(func() {
+			tab.resetTools()
 			tab.address, tab.failed, tab.url = shownURL(u), "", u
 			s.paneChanged(ws)
 		})
@@ -123,7 +130,7 @@ func (s *Shell) wireBrowser(ws string, tab *browserTab) {
 	})
 	// The toolbar shows loading: redraw as it starts and stops.
 	page.OnWillNavigate(func(*mygo.NavigateEvent) { s.post(func() {}) })
-	page.OnDidFinishLoad(func() { s.post(func() {}) })
+	page.OnDidFinishLoad(func() { s.post(func() { s.browserLoaded(tab) }) })
 	// Links that open a new window open in the page instead.
 	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
 		if web(req.URL) {
@@ -131,8 +138,7 @@ func (s *Shell) wireBrowser(ws string, tab *browserTab) {
 		}
 		return nil
 	})
-	// No camera, microphone, location or notifications.
-	page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
+	s.wireBrowserTools(tab)
 }
 
 // webTab is a browser tab's page: the workspace's own for id "web", or a tab
@@ -144,19 +150,30 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 	key := ws + "|" + id
 	s.mu.Lock()
 	tab := s.extraWeb[key]
-	known := s.find(ws) != nil
+	owner := s.views[ws]
+	known := s.find(ws) != nil && owner.usesWebTab(id)
 	s.mu.Unlock()
 	if !known || tab != nil || !create {
 		return tab, nil
 	}
-	if s.NewWebView == nil {
-		return nil, errNoBrowser
-	}
-	view, err := s.NewWebView()
+	scope := browserScope(ws, id)
+	view, err := s.newBrowserPage(scope)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errNoBrowser, err)
 	}
 	s.mu.Lock()
+	if s.find(ws) == nil || s.views[ws] != owner {
+		s.mu.Unlock()
+		view.Destroy()
+		return nil, errNoBrowser
+	}
+	// Native creation waits for the UI thread. The last column or main tab
+	// showing this page may already have closed while we were waiting.
+	if !owner.usesWebTab(id) {
+		s.mu.Unlock()
+		view.Destroy()
+		return nil, nil
+	}
 	if prev := s.extraWeb[key]; prev != nil {
 		s.mu.Unlock()
 		view.Destroy()
@@ -165,7 +182,7 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 	if s.extraWeb == nil {
 		s.extraWeb = map[string]*browserTab{}
 	}
-	tab = &browserTab{view: view}
+	tab = &browserTab{view: view, webTools: webTools{profile: s.profileFor(scope), scope: scope, zoom: 100}}
 	s.extraWeb[key] = tab
 	s.mu.Unlock()
 	s.wireBrowser(ws, tab)
@@ -193,21 +210,6 @@ func shownURL(u string) string {
 		return ""
 	}
 	return u
-}
-
-// typedURL is the page for what the user typed in the address field: an
-// address, with https:// added when it has no scheme, or else a search.
-func typedURL(text string) string {
-	text = strings.TrimSpace(text)
-	if web(text) {
-		return text
-	}
-	if !strings.ContainsAny(text, " \t") && strings.Contains(text, ".") && !strings.Contains(text, "://") {
-		if u := "https://" + text; web(u) {
-			return u
-		}
-	}
-	return "https://duckduckgo.com/?q=" + url.QueryEscape(text)
 }
 
 // Browse is the sidecars' browser (sidecar.Browser).
@@ -264,7 +266,7 @@ func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.Browse
 		}
 		return map[string]any{"png": base64.StdEncoding.EncodeToString(png)}, nil
 	case "navigate":
-		s.post(func() { tab.address, tab.failed = shownURL(op.URL), "" })
+		s.post(func() { tab.preview = false; tab.address, tab.failed = shownURL(op.URL), "" })
 		if err := page.LoadURL(op.URL); err != nil {
 			return nil, err
 		}
@@ -354,11 +356,11 @@ func runningTask(v *wsView) *taskView {
 	return nil
 }
 
-// closeBrowser drops the workspace's page and hides its pane.
+// closeBrowser drops the workspace's page and those of its columns, and
+// hides the pane. An agent can ask for it, so the pages the user keeps in
+// main tabs and windows of their own stay; disposeDesk retires those.
 func (s *Shell) closeBrowser(ws string) {
 	s.mu.Lock()
-	tab := s.browsers[ws]
-	delete(s.browsers, ws)
 	if v := s.views[ws]; v != nil {
 		v.cancelPendingPreview()
 		// No task of the workspace shows a browser once its pages are gone.
@@ -367,9 +369,14 @@ func (s *Shell) closeBrowser(ws string) {
 		}
 		dropBrowserTabs(&v.homeSide)
 	}
+	owner, _ := s.webOwner(ws)
+	retired := s.detachExtraWeb(ws, owner)
+	if tab := s.detachMainWeb(ws); tab != nil {
+		retired = append(retired, tab)
+	}
 	s.mu.Unlock()
-	if tab != nil {
-		tab.view.Destroy()
+	for _, tab := range retired {
+		tab.destroy()
 	}
 	s.paneChanged(ws)
 }
@@ -442,6 +449,7 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 		if reqSeq == 0 && v != nil {
 			v.cancelPendingPreview()
 		}
+		tab.preview = true
 		tab.address, tab.failed, tab.url, tab.agentAt = shownURL(addr), "", addr, time.Time{}
 		if v != nil {
 			s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser("")})
@@ -484,7 +492,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 	if pal.inkAccent {
 		hand = pal.running
 	}
-	ui.Column(c).Key("browser-panel").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
+	ui.Column(c).Key("browser-panel:" + v.ws.ID + "|" + id).Grow(1).MinHeight(0).Background(pal.content).Children(func() {
 		// One compact bar, as the other panels' toolbars: the three ways
 		// through history close together, the address taking the rest, and
 		// the way out to the system's browser at the end.
@@ -496,6 +504,10 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 			var page *mygo.Page
 			if tab != nil {
 				page = tab.view.Page()
+				if !page.IsLoading() {
+					s.syncBrowserRoute(tab, page.URL())
+					c.After(500 * time.Millisecond)
+				}
 			}
 			nav := func(ic *ui.SVG, label string, ok bool, fn func(*mygo.Page)) {
 				b := iconButton(c, pal, ic, label, false).Size(28, 28)
@@ -533,10 +545,11 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 			} else {
 				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Margin(0, 4, 0, 4).Label("网址")
 				if in.Submitted() && strings.TrimSpace(tab.address) != "" {
-					v.cancelPendingPreview()
-					u := typedURL(tab.address)
-					tab.address, tab.failed = u, ""
-					go page.LoadURL(u)
+					if addr := browser.Address(tab.address, tab.profile.Engine); addr != "" {
+						tab.navigate(v, addr)
+					} else {
+						s.notice = "网址格式有误，未发送搜索请求"
+					}
 				}
 			}
 			external := ""
@@ -544,6 +557,9 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				external = page.URL()
 			}
 			nav(icOpen, "在系统浏览器中打开", strings.HasPrefix(external, "http"), func(*mygo.Page) { openURL(external) })
+			if tab != nil {
+				s.webMenu(c, pal, v, tab)
+			}
 			switch {
 			case tab != nil && tab.held:
 				if smallButton(c, btnSecondary, "交还给 Agent").Tooltip("让 Agent 继续使用浏览器").Clicked() {
@@ -572,6 +588,9 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				ui.Text(c, "打不开这个页面："+tab.failed).FontSize(12).TextColor(t.Danger).Grow(1).Selectable()
 			})
 		}
+		if tab != nil && v.previewing == "" {
+			s.webPanel(c, pal, v, tab)
+		}
 		// A thin bar under the toolbar while a page loads. A page still being
 		// made has its spinner in the body instead: one sign per state.
 		bar := ui.Row(c).Height(2).Shrink(0)
@@ -594,7 +613,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 					ui.Text(c, v.previewing).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(80)
 				})
 			case tab != nil:
-				ui.WebView(c, tab.view).Grow(1)
+				s.webBody(c, pal, v, tab)
 			default:
 				// Nothing to show yet: one sign that the page is on its way,
 				// not three; the site it is going to under it, and the way
@@ -620,8 +639,10 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 
 // browserTabsState is the browser pane's state kept on Shell.
 type browserTabsState struct {
+	browserTools
 	browsers map[string]*browserTab // by workspace id: the workspace's own page
 	extraWeb map[string]*browserTab // by workspace id + "|" + tab id: the browser's other tabs
+	heldWeb  map[*taskView]string   // removed tasks that can still be undone, with their workspace: their pages stay
 	paneMu   sync.Mutex             // one paneChanged report at a time
 }
 

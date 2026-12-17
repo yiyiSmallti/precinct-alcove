@@ -6,8 +6,11 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/egoist/mygo v0.7.4
+	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/quic-go/quic-go v0.66.0
+	github.com/tidwall/jsonc v0.3.2
 	github.com/yiyiSmallti/precinct-gatehouse/redact v0.0.0-20261207184144-50d8bf26ae74
+	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/crypto v0.57.0
 	golang.org/x/image v0.46.0
 	golang.org/x/net v0.59.0

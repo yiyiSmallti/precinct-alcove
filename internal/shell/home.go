@@ -102,6 +102,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
+					s.worktreeHint(c, pal, v)
 					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
 						if ct, ok := s.draftBot(v); ok {
 							s.handToBot(v, ct, text)
@@ -342,6 +343,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 				v.layer.compactNote = ""
 			}
 		}
+		s.gitMenu(m, v, nil)
 		if removable && m.Item("移除工作区").Chosen() {
 			s.removeWorkspaceUndoable(v)
 		}
@@ -415,6 +417,9 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 				s.panels.open[path] = !open
 			} else {
 				mv := s.views[ws]
+				if mv != nil && mv.desk.openTreeFile(mv, path) {
+					return
+				}
 				if mv != nil && s.askUnsaved(mv, path) {
 					return
 				}
@@ -549,7 +554,11 @@ func absIn(dir, p string) string {
 // clicked (the files card, a task's changed files, a call's path): in the
 // pane through a plugin when one previews its kind (openPreview), else in
 // the built-in right-hand file preview pane (openFilePreview).
-func (s *Shell) openPath(ws, path string) {
+func (s *Shell) openPath(ws, path string) { s.openPinned(ws, path, nil) }
+
+// openPinned is openPath for a file that must stay where pin found it; a nil
+// pin follows the path.
+func (s *Shell) openPinned(ws, path string, pin *filePin) {
 	go func() {
 		if ws == "" {
 			// A bot's step names a file of no workspace.
@@ -557,10 +566,10 @@ func (s *Shell) openPath(ws, path string) {
 			return
 		}
 		if s.previews(ws, path) {
-			s.openPluginFile(ws, path)
+			s.openPluginFile(ws, path, pin)
 			return
 		}
-		s.openFilePreview(ws, path)
+		s.openFilePreview(ws, path, pin)
 	}()
 }
 

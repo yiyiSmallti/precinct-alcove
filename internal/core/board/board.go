@@ -102,6 +102,9 @@ type Answer struct {
 
 // Card is one card.
 type Card struct {
+	DoneMeans string    `json:"doneMeans,omitempty"`
+	Comments  []Comment `json:"comments,omitempty"`
+
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	Body        string `json:"body,omitempty"`

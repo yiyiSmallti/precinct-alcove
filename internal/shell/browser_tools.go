@@ -1,0 +1,306 @@
+package shell
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/browser"
+)
+
+//go:embed browser_records.js
+var browserRecords string
+
+type browserTools struct {
+	factory  func(scope string) (*mygo.WebView, error)
+	profiles map[string]*webProfile
+}
+
+type webProfile struct {
+	*browser.Library
+	store     *browser.Store
+	rev       uint64
+	downloads []webDownload
+}
+
+type webDownload struct {
+	path, name, status string
+	done               bool
+}
+
+type webTools struct {
+	profile          *webProfile
+	scope            string
+	panel            string
+	filter, query    string
+	profileLabel     string
+	noteVersion      int
+	matches          mygo.FindResult
+	generation       uint64
+	findSeq          uint64
+	pendingClear     string
+	removed          []browser.Entry
+	designStarted    bool
+	zoom             int
+	width, height    int
+	customW, customH string
+	entries          []string
+	reading          bool
+	refresh          time.Time
+	note             string
+	busy             bool
+	drawing          bool
+	preview          bool
+}
+
+// EnableBrowser keeps the browser's inspector and page instrumentation out
+// of file previews, which use Shell.NewWebView directly.
+func (s *Shell) EnableBrowser(win *mygo.Window) {
+	s.factory = func(scope string) (*mygo.WebView, error) {
+		return win.NewWebView(browserPageOptions(scope))
+	}
+}
+
+// browserPageOptions are a browser page's, in whichever window it stands.
+func browserPageOptions(scope string) mygo.WebViewOptions {
+	return mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
+		Page: mygo.PageOptions{Session: mygo.NewSession(browser.ProfileID(scope)), SwipeNavigation: true,
+			PinchZoom: true, DevTools: mygo.DevToolsEnabled, PreloadScript: browserRecords, Untrusted: true}}
+}
+
+func (s *Shell) newBrowserPage(scope string) (*mygo.WebView, error) {
+	if s.factory != nil {
+		return s.factory(scope)
+	}
+	if scope == "" && s.NewWebView != nil {
+		return s.NewWebView()
+	}
+	return nil, errNoBrowser
+}
+
+func (s *Shell) profileFor(scope string) *webProfile {
+	if p := s.profiles[scope]; p != nil {
+		return p
+	}
+	root := ""
+	if s.App != nil {
+		root = s.App.Layout.Root
+	}
+	store, l, err := browser.Open(root, scope)
+	if err != nil {
+		s.notice = "无法加载浏览器数据，已暂停保存：" + describe(err)
+	}
+	p := &webProfile{Library: l, store: store}
+	if s.profiles == nil {
+		s.profiles = map[string]*webProfile{}
+	}
+	s.profiles[scope] = p
+	return p
+}
+
+func (s *Shell) saveBrowser(p *webProfile) {
+	p.rev++
+	rev, data := p.rev, p.Snapshot()
+	s.saves.pending.Add(1)
+	go func() {
+		defer s.saves.pending.Done()
+		if err := p.store.Save(data, rev); err != nil {
+			s.post(func() { s.notice = "保存浏览器数据失败：" + describe(err) })
+		}
+	}()
+}
+
+func (s *Shell) browserLoaded(tab *browserTab) {
+	if !tab.preview && browser.SafeURL(tab.url, true) != "" {
+		tab.profile.Visit(tab.url, tab.title, time.Now())
+		s.saveBrowser(tab.profile)
+	}
+}
+
+// MyGo reports document commits, but pushState and hash changes may
+// only update Page.URL. Do not reset the document's tools on those changes.
+// A preview's address is set before its load starts and must not go back.
+func (s *Shell) syncBrowserRoute(t *browserTab, current string) {
+	if t.preview || current == t.url || browser.SafeURL(current, false) == "" {
+		return
+	}
+	if t.address == shownURL(t.url) {
+		t.address = shownURL(current)
+	}
+	t.url = current
+	s.browserLoaded(t)
+}
+
+func (t *browserTab) resetTools() {
+	t.resetPanel()
+	t.noteVersion++
+	t.note = ""
+	t.drawing, t.designStarted = false, false
+}
+
+func (t *browserTab) resetPanel() {
+	t.generation++
+	t.findSeq++
+	t.pendingClear, t.removed = "", nil
+	t.panel, t.query, t.filter = "", "", ""
+	t.entries = nil
+	t.matches = mygo.FindResult{}
+	t.busy = false
+	t.refresh = time.Time{}
+}
+
+func (t *browserTab) navigate(v *wsView, raw string) {
+	if !web(raw) {
+		return
+	}
+	v.cancelPendingPreview()
+	t.preview = false
+	t.address, t.failed = shownURL(raw), ""
+	go t.view.Page().LoadURL(raw)
+}
+
+func (s *Shell) wireBrowserTools(tab *browserTab) {
+	page := tab.view.Page()
+	page.OnWillDownload(func(e *mygo.DownloadEvent) {
+		item := webDownload{path: e.Path, name: filepath.Base(e.SuggestedName), status: "正在下载"}
+		if e.Path == "" {
+			item.status = "无法保存"
+		}
+		s.post(func() {
+			p := tab.profile
+			p.downloads = append([]webDownload{item}, p.downloads[:min(99, len(p.downloads))]...)
+			s.notice = "下载：" + item.name + " · " + item.status
+		})
+	})
+	page.OnDownloadDone(func(d *mygo.Download) {
+		s.post(func() {
+			for i := range tab.profile.downloads {
+				item := &tab.profile.downloads[i]
+				if item.path != d.Path || item.status != "正在下载" {
+					continue
+				}
+				if d.Err != nil {
+					item.status = "下载失败：" + describe(d.Err)
+				} else {
+					item.done = true
+					item.status = "已完成"
+				}
+				s.notice = item.name + " · " + item.status
+				break
+			}
+		})
+	})
+	page.SetPermissionHandler(func(req mygo.PermissionRequest) bool {
+		message := browserPermission(req)
+		if message == "" {
+			return false
+		}
+		result, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: tab.view.Window(), Title: "站点权限", Message: message,
+			Detail: "仅在信任该站点时允许。网页和操作此页的 Agent 都可能使用此权限。", Buttons: []string{"拒绝", "允许"}, DefaultButton: 0, CancelButton: 0})
+		return err == nil && result.Button == 1
+	})
+}
+
+func browserPermission(req mygo.PermissionRequest) string {
+	u, err := url.Parse(req.Origin)
+	if err != nil || !web(req.Origin) || u.Hostname() == "" || u.User != nil || len(req.Permissions) == 0 {
+		return ""
+	}
+	var labels []string
+	for _, k := range req.Permissions {
+		label := map[mygo.Permission]string{mygo.PermissionCamera: "相机", mygo.PermissionMicrophone: "麦克风", mygo.PermissionGeolocation: "位置", mygo.PermissionNotifications: "通知"}[k]
+		if label == "" {
+			return ""
+		}
+		labels = append(labels, label)
+	}
+	return fmt.Sprintf("允许 %s://%s 使用%s吗？", u.Scheme, u.Host, strings.Join(labels, "、"))
+}
+
+// Find can start before the asynchronous design pause completes. Its
+// latest-result check must not invalidate the design completion callback.
+func (t *browserTab) beginFind() uint64 {
+	t.findSeq++
+	t.matches = mygo.FindResult{}
+	return t.findSeq
+}
+
+func (s *Shell) findPage(t *browserTab, next, back bool) {
+	gen, q := t.beginFind(), t.query
+	page := t.view.Page()
+	if q == "" {
+		page.StopFindInPage()
+		return
+	}
+	go func() {
+		res, err := page.FindInPage(q, mygo.FindOptions{FindNext: next, Backward: back})
+		s.post(func() {
+			if t.findSeq != gen {
+				return
+			}
+			if err != nil {
+				s.notice = "页内查找失败：" + describe(err)
+				return
+			}
+			t.matches = res
+		})
+	}()
+}
+
+func pageJSON(page *mygo.Page, code string, out any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	x, err := page.EvalContext(ctx, code)
+	if err != nil {
+		return err
+	}
+	raw, ok := x.(string)
+	if !ok || len(raw) > 1024*1024 {
+		return fmt.Errorf("网页返回的数据无效或过大")
+	}
+	return json.Unmarshal([]byte(raw), out)
+}
+
+func (s *Shell) readRecords(t *browserTab, clear bool) {
+	if t.reading || !slices.Contains([]string{"console", "network"}, t.panel) {
+		return
+	}
+	t.reading = true
+	gen := t.generation
+	code := fmt.Sprintf("window.__alcoveRecords(%q,%t)", t.panel, clear)
+	go func() {
+		var entries []string
+		err := pageJSON(t.view.Page(), code, &entries)
+		if err != nil {
+			entries = []string{"无法读取记录，请刷新网页重试"}
+		}
+		entries = entries[:min(200, len(entries))]
+		for i, line := range entries {
+			entries[i] = browser.Public(line, 1000)
+		}
+		s.post(func() {
+			t.reading = false
+			if gen == t.generation {
+				t.entries = entries
+				t.refresh = time.Now().Add(time.Second)
+			}
+		})
+	}()
+}
+
+func browserScope(ws, id string) string {
+	if id == tabIDBrowser("workspace") {
+		return "workspace:" + ws
+	}
+	if label, ok := strings.CutPrefix(id, tabIDBrowser("profile:")); ok && label != "" {
+		return "named:" + label
+	}
+	return ""
+}

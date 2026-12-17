@@ -72,14 +72,14 @@ func (a *App) TaskDiff(ctx context.Context, req mesh.DiffRequest) (*worktree.Dif
 		if wt == nil {
 			return nil, errors.New("这个任务没在独立副本里跑，没有改动可以对比")
 		}
-		return worktree.DiffWorktree(wt)
+		return a.WorkspaceDiff(t.WorkspaceID, wt)
 	}
 	meta, ok := a.Tasks.Get(req.WorkspaceID, req.TaskID)
 	if !ok {
 		return nil, errors.New("任务记录不存在")
 	}
 	if meta.Worktree != nil {
-		return worktree.DiffWorktree(meta.Worktree)
+		return a.WorkspaceDiff(req.WorkspaceID, meta.Worktree)
 	}
 	if a.LayerStatus(req.WorkspaceID, req.TaskID).Layer != nil {
 		return a.LayerDiff(ctx, req.WorkspaceID, req.TaskID)

@@ -953,6 +953,11 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 		})
 	}
 	if s.nativeModel(v, tk) {
+		if tk != nil && tk.meta.GitAction != "" && tk.meta.GitModel != "" && tk.meta.GitCredential == "" {
+			ui.Text(c, tk.meta.GitModel).FontSize(12).TextColor(pal.subtle).SingleLine().MinWidth(0).Ellipsis("…").Tooltip("Git 动作指定的本机模型")
+			meter(0)
+			return
+		}
 		ui.Text(c, "跟随本机配置").FontSize(12).TextColor(pal.subtle).SingleLine().MinWidth(0).Ellipsis("…").Tooltip("使用本机 CLI 的账号和模型。要使用 Alcove 中选择的模型，请选择托管模式。")
 		meter(0)
 		return
@@ -966,6 +971,10 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 		// An org's workspace runs with what the org gives it: no model to
 		// pick here, but the ring still says how full the context is.
 		meter(0)
+		return
+	}
+	if tk != nil && tk.meta.GitCredential != "" && !s.isRemote() {
+		meter(s.gitActionModel(c, pal, tk, fit))
 		return
 	}
 	m, limit := s.runModel(*def)
@@ -1184,18 +1193,19 @@ func (s *Shell) worktreeReason(v *wsView) string {
 		v.wtReason = ""
 		if v.ws.OwnerName() != workspace.Personal {
 			v.wtReason = "挂载的工作区不能用独立副本"
-		} else if _, err := worktree.Available(v.ws.Dir); err != nil {
+		} else if root, err := worktree.Available(v.ws.Dir); err != nil {
 			v.wtReason = err.Error()
+		} else {
+			s.loadProjectOptions(v, root)
 		}
 	}
 	return v.wtReason
 }
 
 // newTaskWorktree reports whether a new task in v gets its own worktree:
-// always, unless the workspace cannot grow one (not a git repository, or
-// an organization workspace), where it runs in the folder as before.
+// eligible personal repositories default to isolation unless disabled.
 func (s *Shell) newTaskWorktree(v *wsView) bool {
-	return s.worktreeReason(v) == ""
+	return s.worktreeReason(v) == "" && (v.wtOptions.auto || v.wtOptions.draft.Once)
 }
 
 // runModel is what the runtime knows of cr's current model (ModelInfo) and

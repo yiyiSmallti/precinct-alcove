@@ -182,6 +182,9 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		if navRow(c, pal, "automations", icClock, "自动化", s.page == PageAutomations) {
 			s.openAutomationsPage()
 		}
+		if navRow(c, pal, PageIssues, icIssue, "Issue", s.page == PageIssues) {
+			s.openIssuesPage()
+		}
 		if s.cloisterMember.joined() {
 			if navRow(c, pal, PageCloister, icBoard, "连廊", s.page == PageCloister) {
 				s.openCloisterPage()
@@ -505,6 +508,9 @@ func (s *Shell) projectSessions(v *wsView) []sidebarSession {
 	rows := make([]sidebarSession, 0, len(tasks))
 	groups := dispatchGroups{}
 	for _, tk := range tasks {
+		if tk.meta.Placement.Sleeping && !tk.session.Running() && v.current != tk.meta.ID {
+			continue
+		}
 		row := s.sidebarSession(v, tk)
 		rows = append(rows, row)
 		groups.add(v.ws.ID, tk, row.status.mark, row.status.word)
@@ -715,6 +721,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
+		s.spaceTaskBadge(c, pal, tk)
 		s.executionMenu(c, pal, v, tk, row.series)
 		// Signs at the row's end in one column: the pin, then the mark of
 		// how it is going when that needs a look (running, 等你, 出错,
@@ -983,6 +990,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	}
 	ui.Row(c).Height(26).Padding(4, 0, 0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
 		sideHeading(c, "Bot")
+		s.botManagerButton(c, pal)
 		if pendingImports > 0 {
 			label := fmt.Sprintf("待确认 %d", pendingImports)
 			b := ui.Row(c).Key("bots:pending-import").Padding(1, 4).Radius(radS).AlignItems(ui.Center).

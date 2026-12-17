@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +54,11 @@ const scratchName = "默认文件夹"
 // state in a struct declared in its own file and embedded here on one line,
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
+	space     spaceUI
+	deskFrame *deskWindow // nil in the main window, scoped to a locked frame
+	deskSaves map[string]*deskSave
+	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
+
 	App *app.App
 	windowHooks
 	openUIViews map[*openUIBlock]bool
@@ -89,6 +95,7 @@ type Shell struct {
 	inboxSaves sync.WaitGroup
 
 	// Features' state, each declared in its own file.
+	worktreeUI
 	pluginsState
 	contribState
 	legacyState
@@ -116,13 +123,18 @@ type Shell struct {
 	mcp    mcpState
 	vault  *vaultForm
 
+	gitReview *gitReview
+	gitPrefs  *gitRecipeEditor
+
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock    func() time.Time
 	updates  updatesState
 	bots     botsState     // the contacts besides Index and their conversations
 	autos    automationsUI // the 自动化 page: the bots' schedule triggers
+	issues   issuesUI      // the Issue page: multi-provider issues and GitHub Projects
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
+	diffSave diffPrefWrites
 	runtimes runtimesState
 	danger   dangerConfirm // the dangerous button that asked once and waits
 	agents   agentsState
@@ -152,6 +164,7 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
+	desk      workspaceDesk
 	ws        workspace.Workspace
 	runtimeID string
 	tasks     map[string]*taskView // by session id
@@ -174,6 +187,7 @@ type wsView struct {
 	draftPermission string
 	work            workOptions
 	cliDrafts       map[string]*cliDraft
+	wtOptions       projectOptions
 	wtChecked       bool   // worktree availability was probed
 	wtReason        string // why it cannot, "" when it can
 	err             string // why a new task did not start
@@ -209,8 +223,9 @@ type taskView struct {
 	hostScreenOn bool
 	meta         tasks.Task
 	runtimeID    string
-	// wantWorktree asks send to give this new task its own worktree.
-	wantWorktree bool
+	// Only an in-flight checkout can be cancelled before sending.
+	copyCancel   context.CancelFunc
+	removeOnStop bool
 	session      *events.Session
 	input        string
 	work         workOptions
@@ -441,6 +456,7 @@ func (s *Shell) Load() {
 		s.App.OnBotDraft = s.onBotDraft
 	}
 	s.reload()
+	s.loadSpace()
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {
@@ -506,6 +522,10 @@ func (s *Shell) StartFailed(err error) {
 }
 
 func (s *Shell) reload() {
+	s.reloadAt(s.settingsSaved.Load())
+}
+
+func (s *Shell) reloadAt(generation uint64) {
 	s.reloadPlugins()
 	wss, err1 := s.App.Workspaces.All()
 	creds, err2 := s.App.Creds.List()
@@ -522,7 +542,13 @@ func (s *Shell) reload() {
 		}
 	}
 	s.post(func() {
-		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
+		if s.isRemote() {
+			return
+		}
+		s.workspaces, s.creds = s.shownWorkspaces(wss), creds
+		if generation == s.settingsSaved.Load() {
+			s.settings = st
+		}
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
@@ -1043,6 +1069,20 @@ func (s *Shell) setScratchDir(dir string) {
 // task records go, its folder stays): the design system's undo in place
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	if !s.isRemote() {
+		for _, t := range v.tasks {
+			if t.copyCancel != nil {
+				s.notice = "正在创建独立副本，请先停止任务再移除工作区"
+				return
+			}
+		}
+	}
+	if !s.reviewWorkspaceRemoval(v) {
+		s.removeReviewedWorkspace(v, nil)
+	}
+}
+
+func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
 	id, name := v.ws.ID, v.ws.Name
 	remote, rc := s.isRemote(), s.remote.activeClient
 	at := -1
@@ -1087,7 +1127,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
 			return
 		}
-		s.removeWorkspace(id, func() {
+		s.removeWorkspace(id, reviewed, func() {
 			// Not removed: back in the sidebar, if the window still shows
 			// that device, and the device asked again for what it holds.
 			if s.isRemote() == remote && s.remote.activeClient == rc {
@@ -1132,7 +1172,7 @@ func (s *Shell) shownTasks(idx map[string][]tasks.Task) map[string][]tasks.Task 
 // removeWorkspace removes a workspace from Alcove on the device shown (its
 // task records go, its folder stays); failed runs on the UI thread when a
 // remote device could not remove it (a local failure reloads instead).
-func (s *Shell) removeWorkspace(id string, failed func()) {
+func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func()) {
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -1148,6 +1188,10 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 					failed()
 					return
 				}
+				s.disposeDesk(id)
+				if tab := s.detachMainWeb(id); tab != nil {
+					go tab.destroy()
+				}
 				delete(s.views, id)
 				if s.page == pageWS+id {
 					s.page = ""
@@ -1159,7 +1203,8 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		return
 	}
 	go func() {
-		err := s.App.RemoveWorkspace(context.Background(), id)
+		ctx := context.Background()
+		err := s.withCopyTrust(ctx, func() error { return s.App.RemoveWorkspaceReviewed(ctx, id, reviewed) })
 		s.reload()
 		if err == nil {
 			// After reload: a plugin can no longer make a new page for it.
@@ -1171,9 +1216,15 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 				s.notice = "无法移除工作区：" + describe(err)
 				return
 			}
-			s.hangUpWorkspace(s.views[id])
-			delete(s.views, id)
-			if s.page == pageWS+id {
+			s.withLocalState(func() {
+				s.hangUpWorkspace(s.views[id])
+				s.disposeDesk(id) // before the view goes, it finds the pages and windows there
+				delete(s.views, id)
+				delete(s.index, id)
+				s.detachSpaceChildren(tasks.Ref{Workspace: id})
+				s.workspaces = slices.DeleteFunc(s.workspaces, func(w workspace.Workspace) bool { return w.ID == id })
+			})
+			if !s.isRemote() && s.page == pageWS+id {
 				s.page = ""
 				s.openFirst()
 			}
@@ -1364,9 +1415,12 @@ func (s *Shell) saveSettings(st app.Settings) {
 		defer s.saves.pending.Done()
 		s.settingsSave.Lock()
 		defer s.settingsSave.Unlock()
+		if n != s.settingsSaved.Load() {
+			return
+		}
 		err := s.App.SaveSettings(st)
 		if n == s.settingsSaved.Load() {
-			s.reload()
+			s.reloadAt(n)
 		}
 		if err != nil {
 			s.post(func() { s.notice = "无法保存设置：" + describe(err) })

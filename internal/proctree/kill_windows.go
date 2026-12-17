@@ -66,3 +66,11 @@ func KillTree(cmd *exec.Cmd) error {
 	}
 	return nil
 }
+
+// Release closes a completed command's kill-on-close job without looking
+// up a PID that the system may already have reused.
+func Release(cmd *exec.Cmd) {
+	if j, ok := jobs.LoadAndDelete(cmd); ok {
+		windows.CloseHandle(j.(windows.Handle))
+	}
+}

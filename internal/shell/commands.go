@@ -38,6 +38,7 @@ func withKey(label, key string) string { return label + "（" + keyHint(key, fal
 // takes the key.
 func (s *Shell) shortcuts(c *ui.Context) {
 	switch {
+	case s.deskShortcut(c):
 	case c.Shortcut(ui.Cmd, ui.KeyK):
 		s.openPalette()
 	case c.Shortcut(ui.Cmd, ui.KeyN):
@@ -136,8 +137,8 @@ func (s *Shell) stepTask(d int) {
 // (else question) of the task or new-task page shown, or of 等你处理, in
 // the order the page lists them. nil when there is none.
 func (s *Shell) firstSlip() any {
-	if s.diff != nil {
-		return nil // the diff overlay covers the page and its slips
+	if s.diff != nil || s.gitReview != nil && !s.isRemote() {
+		return nil // the diff overlay or the conflict page covers the page and its slips
 	}
 	switch {
 	case strings.HasPrefix(s.page, pageWS):
@@ -146,7 +147,10 @@ func (s *Shell) firstSlip() any {
 			return nil
 		}
 		tk := v.tasks[v.current]
-		if tk.isTerminal() && (tk.term == nil || tk.term.missing || termView(tk) == viewTerminal) {
+		if !v.desk.taskVisible() {
+			return nil
+		}
+		if tk.isTerminal() && (tk.term == nil || tk.term.missing || termView(tk) == viewTerminal && !v.desk.terminalVisible(tk.meta.ID)) {
 			return nil // the terminal (or install card) shows, not its slips
 		}
 		as, qs := v.pending(tk)
@@ -293,6 +297,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
 	add(command{key: "waiting", icon: icInbox, title: "看板 · 待处理", alias: "等你处理", sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
 	add(command{key: "automations", icon: icClock, title: "自动化", run: s.openAutomationsPage})
+	add(command{key: "issues", icon: icIssue, title: "Issue", sub: "多平台 Issue 与 GitHub Projects 看板", run: s.openIssuesPage})
 	if s.cloisterMember.joined() {
 		add(command{key: "cloister", icon: icBoard, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
 	}
@@ -304,6 +309,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
+		s.deskCommands(v, add)
 		label := "收起右栏"
 		if !s.sideShown(v) {
 			label = "显示右栏"

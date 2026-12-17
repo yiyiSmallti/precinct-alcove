@@ -94,7 +94,7 @@ func (s *Shell) linkedTerminal(v *wsView, k *taskView) *taskView {
 // is not offered at all, "" when it can.
 func (s *Shell) convertBlocked(v *wsView, tk *taskView) string {
 	ts, meta := tk.term, tk.meta.Terminal
-	if !termsess.Rich(meta.Program) || nativeKind(meta.Program) == "" || s.isRemote() || ts.missing || tk.meta.HandedTo != "" {
+	if tk.meta.PendingWorktree != nil || !termsess.Rich(meta.Program) || nativeKind(meta.Program) == "" || s.isRemote() || ts.missing || tk.meta.HandedTo != "" {
 		return "-"
 	}
 	if ts.term == nil && s.linkedTask(v, tk) != nil {
@@ -221,7 +221,7 @@ func (s *Shell) openTaskProcess(ctx context.Context, wsID string, meta *tasks.Ta
 // "-" when it is not offered (not a native executor's task), "" when it
 // can.
 func (s *Shell) handoverBlocked(v *wsView, k *taskView) string {
-	if k.isTerminal() || s.isRemote() || programOfKind(k.meta.RuntimeKind()) == "" {
+	if k.meta.PendingWorktree != nil || k.isTerminal() || s.isRemote() || programOfKind(k.meta.RuntimeKind()) == "" {
 		return "-"
 	}
 	if k.meta.HeldBy != "" || k.meta.HandedTo != "" {

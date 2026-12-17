@@ -43,6 +43,12 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
+	if handled, err := app.RunGitNativeCLI(); handled {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
@@ -51,6 +57,15 @@ func main() {
 		if err := agents.RestoreDesktopPATH(); err != nil {
 			log.Printf("setting the login PATH: %v", err)
 		}
+	}
+	if len(os.Args) >= 2 && os.Args[1] == app.MCPBridgeFlag {
+		if len(os.Args) != 4 {
+			os.Exit(2)
+		}
+		if err := app.RunMCPBridge(os.Args[2], os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {
@@ -246,8 +261,10 @@ func main() {
 			opts.Vibrancy = mygo.VibrancyMica
 		}
 		win := mygo.NewWindow(opts)
+		s.MainWindow = win
 		s.Post = win.Update
 		s.EnableOpenUI(win)
+		s.EnableBrowser(win)
 		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
@@ -298,7 +315,7 @@ func main() {
 		s.SetBadge = mygo.App.Dock.SetBadge
 		s.Active = mygo.App.IsActive
 		s.SaveFile = func(name string) (string, error) {
-			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出诊断包", DefaultPath: name,
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出 ZIP 文件", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Zip", Extensions: []string{"zip"}}}})
 		}
 		s.SaveBotFile = func(name string) (string, error) {

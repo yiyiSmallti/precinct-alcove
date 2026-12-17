@@ -42,7 +42,8 @@ type windowHooks struct {
 	// Version is Alcove's version, shown in settings.
 	Version string
 	// Updater checks for and installs new versions; nil hides updates.
-	Updater update.Updater
+	Updater    update.Updater
+	MainWindow *mygo.Window // destination when docking a native browser page
 	// NewWebView makes a page for the browser; nil: no browser.
 	NewWebView func() (*mygo.WebView, error)
 	NewOpenUI  func() (*mygo.WebView, error)

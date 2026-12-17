@@ -31,7 +31,7 @@ func (s *Shell) View(c *ui.Context) {
 	pal.reply = s.sharedReply
 	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
-	if s.vault == nil {
+	if s.vault == nil || s.vault.owner != nil {
 		s.shortcuts(c)
 	} else {
 		s.vault.visible = false
@@ -48,9 +48,12 @@ func (s *Shell) View(c *ui.Context) {
 		s.planDialog(c, pal)
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
+		s.spaceDialog(c, pal)
+		s.worktreeDialog(c, pal)
 		s.teamFolderDialog(c, pal)
+		s.botManagementDialog(c, pal)
 		// A different conversation must never inherit an unfinished password field.
-		if f := s.vault; f != nil && !f.visible {
+		if f := s.vault; f != nil && f.owner == nil && !f.visible {
 			s.closeVault(false)
 		}
 	})
@@ -66,6 +69,10 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })
 		if s.sidebarShown(c) {
 			ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
+		}
+		if g := s.gitReview; g != nil && !s.isRemote() {
+			s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })
+			return
 		}
 		if d := s.diff; d != nil {
 			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
@@ -88,6 +95,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
 		case s.page == PageAutomations:
 			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
+		case s.page == PageIssues:
+			s.onSheet(c, pal, func() { s.issuesView(c, pal) })
 		case s.page == PageCloister:
 			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
 		case s.page == PagePlugins:

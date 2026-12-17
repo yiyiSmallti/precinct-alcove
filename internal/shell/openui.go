@@ -16,7 +16,11 @@ import (
 
 // EnableOpenUI creates isolated, temporary pages separate from browser tabs.
 func (s *Shell) EnableOpenUI(win *mygo.Window) {
-	s.NewOpenUI = func() (*mygo.WebView, error) {
+	s.NewOpenUI = openUIFactory(win)
+}
+
+func openUIFactory(win *mygo.Window) func() (*mygo.WebView, error) {
+	return func() (*mygo.WebView, error) {
 		return win.NewWebView(mygo.WebViewOptions{URL: "about:blank", Transparent: true, ScrollToContainer: true,
 			Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession()}})
 	}
@@ -49,6 +53,7 @@ type openUIInput struct {
 // Every code block owns its own renderer and transient form state. No
 // conversation, credential, filesystem or generic RPC is exposed to the page.
 type openUIBlock struct {
+	owner                              *deskWindow
 	view                               *mygo.WebView
 	draft                              func() *string
 	input, sent                        openUIInput
@@ -151,7 +156,9 @@ func (b *openUIBlock) pump(s *Shell) {
 }
 
 func (b *openUIBlock) mount(s *Shell) {
-	v, err := s.NewOpenUI()
+	b.owner = s.deskFrame
+	create := s.openUIFactory()
+	v, err := create()
 	if err != nil || v == nil {
 		b.failed = true
 		return
@@ -198,21 +205,37 @@ func (b *openUIBlock) mount(s *Shell) {
 // Drop native pages when their card scrolls away or its conversation closes.
 // The small snapshot stays with the keyed markdown element, not the WebView.
 func (s *Shell) releaseOpenUI() {
+	s.sweepOpenUI(s.deskFrame, false)
+}
+
+func (s *Shell) openUIFactory() func() (*mygo.WebView, error) {
+	if w := s.deskFrame; w != nil {
+		return w.newOpenUI
+	}
+	return s.NewOpenUI
+}
+
+func (s *Shell) sweepOpenUI(owner *deskWindow, closing bool) {
 	for b, used := range s.openUIViews {
-		if used {
+		if b.owner != owner {
+			continue
+		}
+		if used && !closing {
 			s.openUIViews[b] = false
 		} else {
 			delete(s.openUIViews, b)
 			v := b.view
 			b.view = nil
-			v.Destroy()
+			if v != nil {
+				v.Destroy()
+			}
 		}
 	}
 }
 
 func (s *Shell) openUI(c *ui.Context, pal *palette, cb *markdown.CodeBlockView, draft func() *string) {
 	code := cb.Code()
-	if s.NewOpenUI == nil || len(code) > 256<<10 || strings.TrimSpace(code) == "" {
+	if s.openUIFactory() == nil || len(code) > 256<<10 || strings.TrimSpace(code) == "" {
 		markdown.DefaultCodeBlock(c, cb)
 		return
 	}

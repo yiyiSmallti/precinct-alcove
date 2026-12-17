@@ -482,7 +482,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			})
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
 				if smallButton(c, btnGhost, "查看改动").Clicked() {
-					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
+					s.openPanelDiff(task.WorkspaceID, task.Title, wt, task.Plugin, task.ID)
 				}
 			}
 		})
