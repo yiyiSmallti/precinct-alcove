@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/unicode/norm"
 )
 
 var (
@@ -81,7 +83,15 @@ func PDF(data []byte, limit int) (text string, err error) {
 	return text, nil
 }
 
+// Fonts often name a Chinese character by its radical, and place it alone.
+var (
+	radicals = regexp.MustCompile(`[\x{2E80}-\x{2FDF}]`)
+	hanGap   = regexp.MustCompile(`(\p{Han}) +(\p{Han})`)
+)
+
 func tidy(s string) string {
+	s = radicals.ReplaceAllStringFunc(s, norm.NFKC.String)
+	s = hanGap.ReplaceAllString(hanGap.ReplaceAllString(s, "$1$2"), "$1$2")
 	var lines []string
 	blank := 0
 	for _, line := range strings.Split(s, "\n") {
@@ -532,6 +542,19 @@ func utf16Text(b []byte) string {
 	return string(utf16.Decode(u))
 }
 
+// matrix is a PDF transformation, a b c d e f.
+type matrix [6]float64
+
+var unit = matrix{1, 0, 0, 1, 0, 0}
+
+func (m matrix) times(n matrix) matrix {
+	return matrix{
+		m[0]*n[0] + m[1]*n[2], m[0]*n[1] + m[1]*n[3],
+		m[2]*n[0] + m[3]*n[2], m[2]*n[1] + m[3]*n[3],
+		m[4]*n[0] + m[5]*n[2] + n[4], m[4]*n[1] + m[5]*n[3] + n[5],
+	}
+}
+
 // content writes the text a content stream shows.
 func (d *doc) content(out *strings.Builder, data []byte, res dict, depth int) {
 	if depth > maxDepth {
@@ -546,7 +569,24 @@ func (d *doc) content(out *strings.Builder, data []byte, res dict, depth int) {
 			out.WriteByte('\n')
 		}
 	}
+	// Where text goes: the drawing matrix, its saved ones, and the matrix of
+	// the text line. Words of one line are often each placed on their own,
+	// so only a change of height starts a new line.
+	ctm, line, saved := unit, unit, []matrix(nil)
+	var height float64
+	moved, placed := false, false
 	show := func(v any) {
+		if moved {
+			at := line.times(ctm)
+			size := math.Abs(at[3]) + math.Abs(at[1])
+			switch {
+			case placed && math.Abs(at[5]-height) > max(size, 1):
+				newline()
+			case placed && !strings.HasSuffix(out.String(), " ") && !strings.HasSuffix(out.String(), "\n"):
+				out.WriteByte(' ')
+			}
+			height, moved, placed = at[5], false, true
+		}
 		switch x := v.(type) {
 		case pdfStr:
 			out.WriteString(cur.text(x))
@@ -587,7 +627,25 @@ func (d *doc) content(out *strings.Builder, data []byte, res dict, depth int) {
 			}
 			return nil
 		}
+		nums := func(n int) (v matrix) {
+			for i := range n {
+				v[i] = num(last(n - 1 - i))
+			}
+			return v
+		}
 		switch o {
+		case "q":
+			if len(saved) < 64 {
+				saved = append(saved, ctm)
+			}
+		case "Q":
+			if n := len(saved); n > 0 {
+				ctm, saved = saved[n-1], saved[:n-1]
+			}
+		case "cm":
+			ctm = nums(6).times(ctm)
+		case "BT":
+			line, moved = unit, true
 		case "Tf":
 			if fonts != nil {
 				if n, ok := last(1).(name); ok {
@@ -601,16 +659,13 @@ func (d *doc) content(out *strings.Builder, data []byte, res dict, depth int) {
 		case "'", "\"":
 			newline()
 			show(last(0))
-		case "T*", "ET":
+		case "T*":
 			newline()
 		case "Td", "TD":
-			if y, _ := last(0).(float64); y != 0 {
-				newline()
-			} else if x, _ := last(1).(float64); x > 0 {
-				out.WriteByte(' ')
-			}
+			d := nums(2)
+			line, moved = matrix{1, 0, 0, 1, d[0], d[1]}.times(line), true
 		case "Tm":
-			newline()
+			line, moved = nums(6), true
 		case "BI":
 			lx.skipInlineImage()
 		case "Do":

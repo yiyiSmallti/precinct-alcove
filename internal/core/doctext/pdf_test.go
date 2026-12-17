@@ -124,3 +124,14 @@ func TestDamagedPDFs(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestWordsPlacedOneByOne(t *testing.T) {
+	page := "q 1 0 0 -1 0 800 cm BT 1 0 0 1 10 20 Tm (One) Tj ET BT 1 0 0 1 40 20 Tm (line.) Tj ET BT 1 0 0 1 10 40 Tm (Next) Tj ET Q"
+	got, err := PDF(pdfFile("<< /Type /Page /Contents 2 0 R /Resources << >> >>", streamObj("", page)), 1000)
+	if err != nil || got != "One line.\nNext" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if got := tidy("使 \u2f64 软 件 ok 好"); got != "使用软件 ok 好" {
+		t.Fatalf("%q", got)
+	}
+}
