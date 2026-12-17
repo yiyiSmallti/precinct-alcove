@@ -1,3 +1,3 @@
-- 任务可以跑在别的机器上：在「设置 → 设备」读取 `~/.ssh/config` 里的 SSH 主机（Windows 上还有 WSL 发行版），连接后从新任务的「选择目录 → 运行主机」选在哪跑。远端没装 Alcove 会自动部署，断线自动重连，任务不停。
+- 任务可以跑在别的机器上：在「设置 → 设备」读取 `~/.ssh/config` 里的 SSH 主机（Windows 上还有 WSL 发行版），连接后从新任务的「选择目录 → 运行主机」选在哪跑。远端没装 Alcove 会自动部署，断线自动重连，网络恢复或电脑唤醒后也会接着连，任务不停。
 - SSH 主机可以保存端口转发，本机到远端、远端到本机都行，每次连接自动恢复。
-- 新增 Linux 宿主安装包。`alcove --host service install` 把宿主装成后台服务，`status`、`pair`、`revoke`、`stop`、`update` 管理它。
+- 新增 Linux 宿主安装包，带桌面版的预装插件。`alcove --host service install` 把宿主装成后台服务，`status`、`pair`、`revoke`、`stop`、`update` 管理它。Windows 终端里用安装目录的 `alcove-host.cmd`。

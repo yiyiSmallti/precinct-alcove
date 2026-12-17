@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -83,7 +84,10 @@ func TestHostReleaseUpdate(t *testing.T) {
 		tar.Header{Name: "runtime/", Typeflag: tar.TypeDir},
 		tar.Header{Name: "runtime/index/bin.js", Typeflag: tar.TypeReg})
 	pkg, _ := os.ReadFile(filepath.Join(www, name))
-	os.WriteFile(filepath.Join(www, "SHA256SUMS"), fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(pkg), name), 0600)
+	sum := fmt.Sprintf("%x", sha256.Sum256(pkg))
+	os.WriteFile(filepath.Join(www, "SHA256SUMS"), []byte(sum+"  "+name+"\n"), 0600)
+	pub, key, _ := ed25519.GenerateKey(nil)
+	os.WriteFile(filepath.Join(www, name+".sig"), []byte(hostlink.SignAsset(key, hostlink.Asset{Name: name, Sum: sum})), 0600)
 	srv := httptest.NewServer(http.FileServer(http.Dir(www)))
 	defer srv.Close()
 	exe := filepath.Join(dir, "alcove")
@@ -93,7 +97,9 @@ func TestHostReleaseUpdate(t *testing.T) {
 	read := func(p string) string { b, _ := os.ReadFile(filepath.Join(dir, p)); return string(b) }
 	restarts := 0
 	update := func(yes bool, check func(string) error) error {
-		return updateFrom(t.Context(), hostlink.LatestRelease(srv.URL, t.TempDir()), exe, yes, check, func() error { restarts++; return nil })
+		rel := hostlink.LatestRelease(srv.URL, t.TempDir())
+		rel.Key = pub
+		return updateFrom(t.Context(), rel, exe, yes, check, func() error { restarts++; return nil })
 	}
 	fine := func(string) error { return nil }
 	if err := update(false, fine); err != nil || read("alcove") != "old" {
@@ -101,6 +107,18 @@ func TestHostReleaseUpdate(t *testing.T) {
 	}
 	if err := update(true, checkHostBuild); err == nil || read("alcove") != "old" || restarts != 0 {
 		t.Fatal("installed a foreign program", err)
+	}
+	// Signed by somebody else: the key of this build refuses it.
+	if err := updateFrom(t.Context(), hostlink.LatestRelease(srv.URL, t.TempDir()), exe, true, fine, nil); err == nil || read("alcove") != "old" {
+		t.Fatal("installed a package with a foreign signature", err)
+	}
+	// A signed package older than the host does not take it back.
+	running := Version
+	Version = "10.0.0"
+	err := update(true, fine)
+	Version = running
+	if err != nil || read("alcove") != "old" {
+		t.Fatal("went back to an older version", err)
 	}
 	if err := update(true, fine); err != nil {
 		t.Fatal(err)

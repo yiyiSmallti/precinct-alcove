@@ -17,6 +17,12 @@ func TestHostUnits(t *testing.T) {
 		if err != nil || !strings.Contains(body, tc.want) || !strings.Contains(body, "--quiet") || !strings.Contains(body, "ALCOVE_DATA_DIR") {
 			t.Fatal(body, err)
 		}
+		if got := unitData(tc.platform, body); got != "/tmp/user path" {
+			t.Fatal(tc.platform, got)
+		}
+		if _, body, _ = hostUnit(tc.platform, "/x", `/a&b "c" 100%/d`); unitData(tc.platform, body) != `/a&b "c" 100%/d` {
+			t.Fatal(unitData(tc.platform, body))
+		}
 		if _, _, err = hostUnit(tc.platform, "/opt/name\nExecStart=/bad", "/x"); err == nil {
 			t.Fatal("newline in unit")
 		}
@@ -61,6 +67,13 @@ func TestHostServiceLifecycle(t *testing.T) {
 	if n := len(slices.DeleteFunc(slices.Clone(calls), func(s string) bool { return !strings.Contains(s, "bootstrap") })); runtime.GOOS == "darwin" && n != 1 {
 		t.Fatal(calls)
 	}
+	// The management commands find the service's data without being told.
+	want := os.Getenv("ALCOVE_DATA_DIR")
+	t.Setenv("ALCOVE_DATA_DIR", "")
+	if got, err := hostCommandData(); err != nil || got != want {
+		t.Fatal(got, err)
+	}
+	t.Setenv("ALCOVE_DATA_DIR", want)
 	if err := installHostService("/somewhere/else", false); err == nil {
 		t.Fatal("replaced a different unit")
 	}

@@ -16,7 +16,38 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 )
 
-func serviceData() string   { return "" }
+// serviceData is the data directory of the installed service, "" without one.
+func serviceData() string {
+	path, err := hostUnitPath()
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return unitData(runtime.GOOS, string(b))
+}
+
+// unitData reads back the ALCOVE_DATA_DIR hostUnit wrote.
+func unitData(platform, body string) string {
+	if platform == "darwin" {
+		_, s, _ := strings.Cut(body, "<key>ALCOVE_DATA_DIR</key><string>")
+		s, _, _ = strings.Cut(s, "</string>")
+		return html.UnescapeString(s)
+	}
+	for line := range strings.Lines(body) {
+		if s, ok := strings.CutPrefix(strings.TrimSpace(line), "Environment="); ok {
+			if s, err := strconv.Unquote(s); err == nil {
+				if s, ok = strings.CutPrefix(s, "ALCOVE_DATA_DIR="); ok {
+					return strings.ReplaceAll(s, "%%", "%")
+				}
+			}
+		}
+	}
+	return ""
+}
+
 func runHostService() error { return errors.New("请使用 alcove --host service install") }
 
 func hostUnit(platform, exe, data string) (string, string, error) {
@@ -94,6 +125,10 @@ func installHostService(exe string, dry bool) error {
 		fmt.Print(body)
 		return nil
 	}
+	have, _ := os.ReadFile(path)
+	if err = checkServiceData(data, string(have) == body); err != nil {
+		return err
+	}
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -117,7 +152,7 @@ func installHostService(exe string, dry bool) error {
 				return err
 			}
 		}
-		fmt.Printf("已安装并启动 %s\n", path)
+		fmt.Printf("已安装 %s\n", path)
 		return nil
 	}
 	if _, err = runManager("systemctl", "--user", "daemon-reload"); err != nil {
@@ -126,7 +161,7 @@ func installHostService(exe string, dry bool) error {
 	if _, err = runManager("systemctl", "--user", "enable", "--now", systemdUnit); err != nil {
 		return err
 	}
-	fmt.Printf("已安装并启动 %s\n", path)
+	fmt.Printf("已安装 %s\n", path)
 	// Without lingering systemd ends the user's services at logout.
 	if out, err := runManager("loginctl", "show-user", strconv.Itoa(os.Getuid()), "--property=Linger", "--value"); err != nil || out != "yes" {
 		fmt.Println("退出登录后服务会停止。要让它一直运行，请执行 loginctl enable-linger")

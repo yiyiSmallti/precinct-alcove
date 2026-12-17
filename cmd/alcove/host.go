@@ -16,7 +16,6 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 )
 
@@ -61,9 +60,8 @@ func runHost(parent context.Context, quiet, managed bool) error {
 		node = "node.exe"
 	}
 	cfg := app.Config{
-		DataDir: data,
-		// No credential store to unlock without a desktop session.
-		Secrets:           credentials.FileSecrets{Dir: filepath.Join(data, "host", "secrets")},
+		DataDir:           data,
+		Secrets:           hostSecrets(paths.Layout{Root: data}),
 		AlcoveVersion:     strings.TrimSuffix(Version, "-dev"),
 		Node:              env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
 		IndexBin:          env("ALCOVE_INDEX", filepath.Join(rt, "index", "bin.js")),

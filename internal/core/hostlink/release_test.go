@@ -1,6 +1,7 @@
 package hostlink
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -12,11 +13,14 @@ import (
 
 func TestReleasePackage(t *testing.T) {
 	body, hits := "package", 0
+	pub, key, _ := ed25519.GenerateKey(nil)
 	const name = "alcove-host-1.2.3-linux-amd64.tar.gz"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/r/SHA256SUMS":
 			fmt.Fprintf(w, "%064d  alcove-1.2.3-arm64.dmg\n%x  %s\n", 0, sha256.Sum256([]byte("package")), name)
+		case "/r/" + name + ".sig":
+			fmt.Fprint(w, SignAsset(key, Asset{Name: name, Sum: fmt.Sprintf("%x", sha256.Sum256([]byte("package")))}))
 		case "/r/" + name:
 			hits++
 			fmt.Fprint(w, body)
@@ -27,6 +31,7 @@ func TestReleasePackage(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	rel := VersionReleases(srv.URL+"/r/", "1.2.3", dir)
+	rel.Key = pub
 	asset, err := rel.Find(t.Context(), "linux-amd64", "1.2.3")
 	if err != nil || asset.Name != name || asset.Version != "1.2.3" {
 		t.Fatal(asset, err)

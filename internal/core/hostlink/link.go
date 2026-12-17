@@ -64,6 +64,36 @@ if ! LC_ALL=C grep -aq 'ALCOVE-READY' "$bin"; then
  echo '请先在远端安装支持 attach 的 Alcove 版本' >&2
  exit 64
 fi
+# The sshd process of this connection, found by walking up from the shell. One
+# this desktop recorded earlier and that still runs is left from a network
+# failure. Its start time tells it from a later process of the same number.
+if [ -n "$client" ]; then
+ pid=$PPID
+ for _ in 1 2 3 4; do
+   case "$(ps -o comm= -p "$pid" 2>/dev/null || true)" in
+     *sshd*)
+       mkdir -p "$root/links"
+       old=; since=
+       if [ -f "$root/links/$client" ]; then { read -r old; read -r since; } < "$root/links/$client" || true; fi
+       case "$old" in ''|*[!0-9]*|0|1|"$pid") old= ;; esac
+       if [ -n "$old" ] && [ -n "$since" ] && [ "$(ps -o lstart= -p "$old" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//')" = "$since" ]; then
+         case "$(ps -o comm= -p "$old" 2>/dev/null || true)" in
+           *sshd*)
+             if kill "$old" 2>/dev/null; then
+               for _ in 1 2 3 4 5 6 7 8 9 10; do
+                 if ! kill -0 "$old" 2>/dev/null; then echo ALCOVE-FREED; break; fi
+                 sleep 0.2
+               done
+             fi ;;
+         esac
+       fi
+       { echo "$pid"; ps -o lstart= -p "$pid" | tr -s ' ' | sed 's/^ //;s/ $//'; } > "$root/links/$client" || true
+       break ;;
+   esac
+   pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+   case "$pid" in ''|0|1) break ;; esac
+ done
+fi
 ours() { ALCOVE_DATA_DIR="$root/data" "$bin" --host "$@"; }
 if [ "$bin" = "$root/current/alcove" ]; then
  echo ALCOVE-MANAGED
@@ -97,7 +127,13 @@ type Link struct {
 	Fetch   func(ctx context.Context, platform string) (string, error)
 	// Update replaces the package this desktop deployed, unless tasks run.
 	Update bool
+	// Client names this desktop on the remote: a connection of its own that a
+	// network failure left there is ended, as it still holds the ports of
+	// "remote to local" forwards. Empty leaves everything alone.
+	Client string
 	Ask    Ask
+	// Wake tells Follow that the network came back or the computer woke up.
+	Wake <-chan struct{}
 	// Progress says what a connection that takes long is doing.
 	Progress func(string)
 }
@@ -115,7 +151,11 @@ func (l Link) script() string {
 	if l.Update {
 		update = "1"
 	}
-	b := base64.StdEncoding.EncodeToString([]byte("update=" + update + "\n" + bootstrap))
+	client := ""
+	if l.Client != "" && l.Target.Kind == "ssh" {
+		client = fmt.Sprintf("%x", sha256.Sum256([]byte(l.Client+"/"+l.Target.ID())))[:32]
+	}
+	b := base64.StdEncoding.EncodeToString([]byte("update=" + update + "\nclient=" + client + "\n" + bootstrap))
 	return `eval "$(echo ` + b + ` | base64 -d)"`
 }
 
@@ -159,7 +199,7 @@ func (l Link) command(ctx context.Context) (*exec.Cmd, error) {
 		"-T", "-S", "none", "-o", "StrictHostKeyChecking=" + hostKeyOption(ctx, l.Target.Name), "-o", "UpdateHostKeys=no",
 		"-o", "BatchMode=no", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=15",
 		// A port in use loses that forward, not the host.
-		"-o", "ServerAliveCountMax=3", "-o", "ExitOnForwardFailure=no", "-o", "RemoteCommand=none",
+		"-o", "ServerAliveCountMax=3", "-o", "ExitOnForwardFailure=no", "-o", "RemoteCommand=none", "-o", "ForwardX11=no",
 	}
 	args = append(args, fwd...)
 	args = append(args, "--", l.Target.Name, "sh -c '"+l.script()+"'")
@@ -183,6 +223,9 @@ type Info struct {
 	Managed bool
 	// Warning names port forwards that could not start.
 	Warning string
+	// stale: a "remote to local" forward failed while an earlier connection
+	// of this desktop, ended since, held its port.
+	stale bool
 }
 
 // InfoOf is the Info of a connection Follow handed out.
@@ -304,7 +347,19 @@ func (p progressWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Dial connects. Forwards are bound before the remote command runs, so a port
+// that only an earlier connection of ours held is free for a second try.
 func (l Link) Dial(ctx context.Context) (io.ReadWriteCloser, string, error) {
+	conn, id, err := l.dial(ctx)
+	if err == nil && InfoOf(conn).stale {
+		conn.Close()
+		l.Update = false
+		return l.dial(ctx)
+	}
+	return conn, id, err
+}
+
+func (l Link) dial(ctx context.Context) (io.ReadWriteCloser, string, error) {
 	life, cancel := context.WithCancel(ctx)
 	cmd, err := l.command(life)
 	if err != nil {
@@ -355,7 +410,7 @@ func (l Link) Dial(ctx context.Context) (io.ReadWriteCloser, string, error) {
 	context.AfterFunc(life, func() { r.Close() })
 	br := bufio.NewReaderSize(r, 8192)
 	s := &stream{Reader: br, WriteCloser: w, cancel: cancel, cmd: cmd}
-	uploaded := false
+	uploaded, freed := false, false
 	for range 32 {
 		line, e := br.ReadSlice('\n')
 		if e != nil {
@@ -367,8 +422,15 @@ func (l Link) Dial(ctx context.Context) (io.ReadWriteCloser, string, error) {
 		if msg == "ALCOVE-MANAGED" {
 			s.info.Managed = true
 		}
+		if msg == "ALCOVE-FREED" {
+			freed = true
+		}
 		if id, ok := strings.CutPrefix(msg, "ALCOVE-READY "); ok && alias.MatchString(id) {
+			if freed {
+				time.Sleep(200 * time.Millisecond) // stderr is read on the side
+			}
 			s.info.Warning = forwardWarning(diag.text())
+			s.info.stale = freed && strings.Contains(strings.ToLower(s.info.Warning), "remote port forwarding failed")
 			return s, id, nil
 		}
 		if platform, ok := strings.CutPrefix(msg, "ALCOVE-PACKAGE "); ok && !uploaded {
@@ -400,53 +462,4 @@ func (l Link) Dial(ctx context.Context) (io.ReadWriteCloser, string, error) {
 		}
 	}
 	return nil, "", err
-}
-
-var delays = []time.Duration{1, 2, 5, 5, 10, 10, 10, 30, 30}
-
-// Follow keeps an established connection alive. Failed authentication is
-// terminal. A short-lived success resets the failure count but not the delay.
-func (l Link) Follow(ctx context.Context, serve func(io.ReadWriteCloser, string) error, retry func(error, time.Duration)) error {
-	var identity string
-	failures, step := 0, 0
-	for {
-		conn, id, err := l.Dial(ctx)
-		if err == nil {
-			if identity != "" && identity != id {
-				conn.Close()
-				return errors.New("宿主身份已变化，已停止自动连接")
-			}
-			identity = id
-			l.Update = false // one update, not one per reconnect
-			start := time.Now()
-			err = serve(conn, id)
-			conn.Close()
-			if err == nil {
-				failures = 0
-				if time.Since(start) >= time.Minute {
-					step = 0
-				}
-				err = errors.New("与宿主的连接已断开")
-			} else {
-				failures++
-			}
-		} else {
-			failures++
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		var stop permanent
-		if errors.As(err, &stop) || failures > len(delays) {
-			return err
-		}
-		wait := delays[min(step, len(delays)-1)] * time.Second
-		step++
-		retry(err, wait)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
-		}
-	}
 }

@@ -68,14 +68,27 @@ func answer(c net.Conn, req challenge, out io.Writer) error {
 	return err
 }
 
+// askpassEnv is the environment for an ssh that asks through a helper. Before
+// OpenSSH 8.4 (Windows 10 ships 8.1) there is no SSH_ASKPASS_REQUIRE: ssh only
+// runs the helper when it has no terminal and DISPLAY is set. The value is
+// never used, as the link turns X11 forwarding off.
+func askpassEnv() []string {
+	env := os.Environ()
+	if os.Getenv("DISPLAY") == "" {
+		env = append(env, "DISPLAY=:0")
+	}
+	return env
+}
+
 func askpass(ctx context.Context, cmd *exec.Cmd, ask Ask) error {
 	if ask == nil {
 		return nil
 	}
 	if os.Getenv("SSH_ASKPASS") != "" {
 		// The user's own helper; a window has no terminal to fall back on.
+		cmd.Env = askpassEnv()
 		if os.Getenv("SSH_ASKPASS_REQUIRE") == "" {
-			cmd.Env = append(os.Environ(), "SSH_ASKPASS_REQUIRE=force")
+			cmd.Env = append(cmd.Env, "SSH_ASKPASS_REQUIRE=force")
 		}
 		return nil
 	}
@@ -91,7 +104,7 @@ func askpass(ctx context.Context, cmd *exec.Cmd, ask Ask) error {
 	var secret [32]byte
 	rand.Read(secret[:])
 	token := hex.EncodeToString(secret[:])
-	cmd.Env = append(os.Environ(), "SSH_ASKPASS="+exe, "SSH_ASKPASS_REQUIRE=force", helperAddr+"="+ln.Addr().String(), helperToken+"="+token)
+	cmd.Env = append(askpassEnv(), "SSH_ASKPASS="+exe, "SSH_ASKPASS_REQUIRE=force", helperAddr+"="+ln.Addr().String(), helperToken+"="+token)
 	go func() {
 		for {
 			c, err := ln.Accept()

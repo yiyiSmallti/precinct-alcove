@@ -39,6 +39,10 @@ type linkedHost struct {
 	version string
 	// ports are the forwards this connection was made with.
 	ports string
+	// wake has the link try again at once; stuck: it waits for that, or runs
+	// with a forward missing.
+	wake  chan struct{}
+	stuck bool
 }
 
 func (s *Shell) forwardStore() hostlink.Store {
@@ -162,6 +166,10 @@ func (s *Shell) linkedRow(c *ui.Context, pal *palette, target hostlink.Target) {
 			s.relink(target, hostlink.Link{Update: true, Package: strings.TrimSpace(s.links.archive)})
 			return
 		}
+		if session.stuck && smallButton(c, btnSecondary, "立即重连").Clicked() {
+			s.relink(target, hostlink.Link{})
+			return
+		}
 		if smallButton(c, btnSecondary, "断开").Clicked() {
 			s.dropLink(target)
 			if err := s.forwardStore().SetConnected(target, false); err != nil {
@@ -269,6 +277,19 @@ func (s *Shell) relink(target hostlink.Target, l hostlink.Link) {
 	s.connectLinked(l, false)
 }
 
+// WakeHostLinks has the links that lost their host try again at once: the
+// network came back, or the computer woke up.
+func (s *Shell) WakeHostLinks() {
+	s.post(func() {
+		for _, session := range s.links.sessions {
+			select {
+			case session.wake <- struct{}{}:
+			default:
+			}
+		}
+	})
+}
+
 // RestoreHostLinks connects, in the background, the hosts that were connected
 // when Alcove last ended. Nothing is asked: a host that wants a password or a
 // new fingerprint waits until the user connects it. A stopped WSL
@@ -330,7 +351,8 @@ func (s *Shell) startLink(l hostlink.Link, open, quiet bool) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &linkedHost{cancel: cancel, status: "正在连接…", ports: l.Forwards}
+	session := &linkedHost{cancel: cancel, status: "正在连接…", ports: l.Forwards, wake: make(chan struct{}, 1)}
+	l.Wake, l.Client = session.wake, s.App.Identity.ID
 	h.sessions[l.Target] = session
 	h.message = ""
 	if open {
@@ -351,7 +373,7 @@ func (s *Shell) startLink(l hostlink.Link, open, quiet bool) {
 	l.Progress = func(text string) {
 		s.post(func() {
 			if h.sessions[l.Target] == session {
-				session.status = text
+				session.status, session.stuck = text, false
 			}
 		})
 	}
@@ -366,7 +388,10 @@ func (s *Shell) startLink(l hostlink.Link, open, quiet bool) {
 			}
 			if u.Err != nil {
 				session.status = u.Err.Error()
-				if u.Retry > 0 {
+				session.stuck = u.Retry == hostlink.UntilWake
+				if session.stuck {
+					session.status += "。网络恢复或电脑唤醒后会再试"
+				} else if u.Retry > 0 {
 					session.status = fmt.Sprintf("%s，%d 秒后重连", session.status, int(u.Retry.Seconds()))
 				} else {
 					cancel()
@@ -387,7 +412,7 @@ func (s *Shell) startLink(l hostlink.Link, open, quiet bool) {
 				return
 			}
 			answering.Store(true)
-			session.client, session.status = u.Client, "已连接"
+			session.client, session.status, session.stuck = u.Client, "已连接", u.Info.Warning != ""
 			session.managed, session.version = u.Info.Managed, u.Snapshot.Device.AlcoveVersion
 			if u.Info.Warning != "" {
 				session.status += " · " + u.Info.Warning

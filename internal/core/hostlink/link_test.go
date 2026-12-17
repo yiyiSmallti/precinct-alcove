@@ -248,6 +248,7 @@ esac
 
 func TestSSHAskpass(t *testing.T) {
 	t.Setenv("SSH_ASKPASS", "")
+	t.Setenv("DISPLAY", "")
 	cmd := exec.Command("ssh")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -263,6 +264,10 @@ func TestSSHAskpass(t *testing.T) {
 	for _, v := range cmd.Env {
 		k, s, _ := strings.Cut(v, "=")
 		vars[k] = s
+	}
+	// What OpenSSH before 8.4 wants set before it runs a helper.
+	if vars["DISPLAY"] == "" || vars["SSH_ASKPASS"] == "" {
+		t.Fatal(vars["DISPLAY"], vars["SSH_ASKPASS"])
 	}
 	c, err := net.DialTimeout("tcp", vars[helperAddr], time.Second)
 	if err != nil {

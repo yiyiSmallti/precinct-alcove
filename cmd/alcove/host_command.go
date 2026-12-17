@@ -46,6 +46,9 @@ func hostCommand(args []string) error {
 			return runHostService()
 		case "--help", "-h", "help":
 			fmt.Println(hostUsage)
+			if runtime.GOOS == "windows" {
+				fmt.Println("\n在 Windows 终端里请用 Alcove.exe 同目录的 alcove-host.cmd 代替 alcove --host，它会等命令结束")
+			}
 			return nil
 		}
 	}
@@ -132,7 +135,16 @@ func hostServiceCommand(args []string) error {
 		if err != nil {
 			return err
 		}
-		return installHostService(exe, len(args) == 2)
+		if err = installHostService(exe, len(args) == 2); err != nil || len(args) == 2 {
+			return err
+		}
+		data := serviceData()
+		fmt.Println("正在启动宿主…")
+		if err = awaitHost(context.Background(), data, time.Minute); err != nil {
+			return err
+		}
+		fmt.Println("宿主已启动，数据目录 " + data)
+		return nil
 	case slices.Equal(args, []string{"status"}):
 		installed, state := hostServiceState()
 		if !installed {

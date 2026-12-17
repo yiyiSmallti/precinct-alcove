@@ -31,8 +31,10 @@ type LinkUpdate struct {
 	Client   *mesh.RemoteClient
 	Snapshot *mesh.Snapshot
 	Info     hostlink.Info
-	Retry    time.Duration
-	Err      error
+	// Retry is the wait until the next attempt, hostlink.UntilWake, or 0
+	// when the link ended.
+	Retry time.Duration
+	Err   error
 }
 
 func FollowHost(ctx context.Context, link hostlink.Link, notify func(mesh.RemoteNotification), update func(LinkUpdate)) {

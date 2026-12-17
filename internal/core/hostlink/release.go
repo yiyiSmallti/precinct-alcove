@@ -3,6 +3,7 @@ package hostlink
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,12 +19,15 @@ import (
 )
 
 // Releases finds the Linux host packages published with each version of
-// Alcove. Files are checked against the release's SHA256SUMS.
+// Alcove. Each is checked against the release's SHA256SUMS, and its line there
+// against the package's signature.
 type Releases struct {
 	// Base is the folder holding SHA256SUMS and the packages.
 	Base string
 	// Dir keeps downloaded packages.
 	Dir string
+	// Key verifies packages; nil is the key of Alcove's updates.
+	Key ed25519.PublicKey
 }
 
 const releasePage = "https://github.com/yiyiSmallti/precinct-alcove/releases"
@@ -77,7 +81,7 @@ func (r Releases) get(ctx context.Context, name string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// Find looks up the package of a platform ("linux-amd64"); version "" takes
+// Find looks up and authenticates the package of a platform ("linux-amd64"); version "" takes
 // whichever the release holds.
 func (r Releases) Find(ctx context.Context, platform, version string) (Asset, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -104,7 +108,17 @@ func (r Releases) Find(ctx context.Context, platform, version string) (Asset, er
 		if sum, err := hex.DecodeString(f[0]); err != nil || len(sum) != sha256.Size {
 			return Asset{}, errors.New("SHA256SUMS 格式不对")
 		}
-		return Asset{Version: v, Name: name, Sum: strings.ToLower(f[0])}, nil
+		a := Asset{Version: v, Name: name, Sum: strings.ToLower(f[0])}
+		signature, err := r.get(ctx, name+".sig")
+		if err != nil {
+			return Asset{}, fmt.Errorf("没有拿到宿主包的签名：%w", err)
+		}
+		defer signature.Close()
+		b, err := io.ReadAll(io.LimitReader(signature, 4096))
+		if err != nil {
+			return Asset{}, err
+		}
+		return a, r.verify(a, string(b))
 	}
 	if err := scanner.Err(); err != nil {
 		return Asset{}, err

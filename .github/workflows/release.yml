@@ -29,7 +29,8 @@ name: release
 #
 # Secrets:
 #   MYGO_UPDATER_PRIVATE_KEY  the update key of `go tool mygo keygen`; without
-#                             it installed apps cannot verify the update
+#                             it installed apps cannot verify the update. It
+#                             signs the Linux host packages too
 #   PRECINCT_SIGNING_KEY      the first-party plugin key (the key file's
 #                             content), which signs the preinstalled plugins
 #   ALCOVE_SIGN_P12           the Developer ID Application certificate and
@@ -212,7 +213,18 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
       - name: Build Linux host
         if: startsWith(matrix.target, 'linux-')
-        run: installer/build-linux-host.sh "${{ matrix.target }}"
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          : "${MYGO_UPDATER_PRIVATE_KEY:?Missing the MYGO_UPDATER_PRIVATE_KEY secret}"
+          : "${SIGNING_KEY:?Missing the PRECINCT_SIGNING_KEY secret}"
+          export PRECINCT_SIGNING_KEY="$RUNNER_TEMP/precinct-first-party.key"
+          printf '%s\n' "$SIGNING_KEY" > "$PRECINCT_SIGNING_KEY"
+          installer/build-linux-host.sh "$TARGET"
+          rm -f "$PRECINCT_SIGNING_KEY"
       - name: Build ${{ matrix.target }}
         if: "!startsWith(matrix.target, 'linux-')"
         env:
@@ -319,7 +331,8 @@ jobs:
               || { echo "::error::$name differs from SHA256SUMS"; exit 1; }
           done
           for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe" \
-            "alcove-host-$VERSION-linux-amd64.tar.gz" "alcove-host-$VERSION-linux-arm64.tar.gz"; do
+            "alcove-host-$VERSION-linux-amd64.tar.gz" "alcove-host-$VERSION-linux-arm64.tar.gz" \
+            "alcove-host-$VERSION-linux-amd64.tar.gz.sig" "alcove-host-$VERSION-linux-arm64.tar.gz.sig"; do
             awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "$name" || { echo "::error::No build made $name"; exit 1; }
           done
           for name in update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
@@ -350,6 +363,7 @@ jobs:
           gh release download "$tag" --dir "$dir" --pattern SHA256SUMS
           for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe" \
             "alcove-host-$VERSION-linux-amd64.tar.gz" "alcove-host-$VERSION-linux-arm64.tar.gz" \
+            "alcove-host-$VERSION-linux-amd64.tar.gz.sig" "alcove-host-$VERSION-linux-arm64.tar.gz.sig" \
             update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
             gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$name" \
               || { echo "::error::$tag has no $name"; exit 1; }

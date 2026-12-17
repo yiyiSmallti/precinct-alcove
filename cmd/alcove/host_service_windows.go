@@ -80,7 +80,7 @@ func installHostService(exe string, dry bool) error {
 	if err = s.Start(); err != nil {
 		return err
 	}
-	fmt.Println("已安装并启动服务 " + serviceName)
+	fmt.Println("已安装服务 " + serviceName)
 	return nil
 }
 

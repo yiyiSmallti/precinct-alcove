@@ -95,7 +95,7 @@ git tag v<版本> origin/main && git push origin v<版本>
 
 `.github/scripts/auto-release-test.sh` 在临时的仓库副本里把这些情况各跑一遍（只读查本仓库的 Release 和 PR 标题，只推到临时副本）；改了 `auto-release.sh` 就跑它。手动运行 `release.yml`（`gh workflow run release.yml --ref <分支>`）会打印现在合并会发什么，再照常试打包，不碰 `main` 和 Release。
 
-`.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用 Developer ID 签名、公证，打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；在 Linux 上用 `installer/build-linux-host.sh` 打 amd64、arm64 两个无窗口宿主包（用法见 `docs/host.md`）；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、Developer ID 签名证书 `ALCOVE_SIGN_P12` 与其密码、公证用的 `ALCOVE_NOTARY_APPLE_ID` 与 App 专用密码 `ALCOVE_NOTARY_PASSWORD`、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
+`.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用 Developer ID 签名、公证，打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；在 Linux 上用 `installer/build-linux-host.sh` 打 amd64、arm64 两个无窗口宿主包（用法见 `docs/host.md`），同样预装七个第一方插件（`installer/linux-plugins.sh` 换上 Linux 边车），并用更新私钥签出 `.sig`（`cmd/sign-host`）；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、Developer ID 签名证书 `ALCOVE_SIGN_P12` 与其密码、公证用的 `ALCOVE_NOTARY_APPLE_ID` 与 App 专用密码 `ALCOVE_NOTARY_PASSWORD`、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
 
 手机端不跟桌面版本走：改了 `mobile/` 的合并由 `.github/workflows/testflight.yml` 发到 TestFlight，见 `mobile/README.md`「发 TestFlight」。
 
@@ -103,4 +103,4 @@ git tag v<版本> origin/main && git push origin v<版本>
 
 过渡期：0.1.1–0.1.5 只会去 `yiyiSmallti/alcove-releases` 找更新。`installer/mirror-legacy.sh` 把本仓库已发布的版本（含更新清单）原样复制到那里并发布；清单里的下载地址指向本仓库，老版本照它升级后就改从本仓库检查更新。必须先发布本仓库的版本再运行它，草稿里的文件匿名下载不到。差量包按本仓库已发布的清单生成，0.1.6 是这里的第一版，没有差量包，0.1.7 起恢复。等装着 0.1.5 及更早版本的用户很少了，就停止镜像。
 
-应用内更新（A5）：启动时与每 24 小时检查一次，设置页"更新"可手动检查、看更新说明、下载安装（有差量包时只下差量）并重启。"更新源"填企业镜像的 https 目录（放一份发布文件的拷贝）后，清单与文件都从镜像取，但仍须是同一把密钥签的包。
+应用内更新（A5）：启动时与每 24 小时检查一次，设置页"更新"可手动检查、看更新说明、下载安装（有差量包时只下差量）并重启。"更新源"填企业镜像的 https 目录（放一份发布文件的拷贝）后，清单与文件都从镜像取，但仍须是同一把密钥签的包。Linux 宿主包也一样，镜像要连 `.sig` 一起拷。

@@ -168,3 +168,6 @@ jobs:
           go-version-file: go.mod
       - name: host terminal e2e
         run: go test -tags e2e -count=1 -run "TestHostTerminalWindows|TestHostTerminalClaudeWindows" -v ./internal/app
+      # The installed app is a GUI program: its --host commands in a terminal.
+      - name: host commands in a console
+        run: go test -count=1 -run TestHostConsoleOutput -v ./cmd/alcove

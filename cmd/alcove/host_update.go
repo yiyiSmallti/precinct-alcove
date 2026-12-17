@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
+
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/hostlink"
@@ -52,7 +54,11 @@ func updateFrom(ctx context.Context, rel hostlink.Releases, exe string, yes bool
 	if err != nil {
 		return err
 	}
-	if asset.Version == Version {
+	// A mirror left behind, or one offering an old signed package, must not
+	// take the host back.
+	if newer, err := newerVersion(asset.Version, Version); err != nil {
+		return err
+	} else if !newer {
 		fmt.Printf("已是最新版本 %s\n", Version)
 		return nil
 	}
@@ -85,6 +91,15 @@ func updateFrom(ctx context.Context, rel hostlink.Releases, exe string, yes bool
 	}
 	fmt.Printf("已更新到 %s，原文件备份为同目录的 *.bak-*\n", asset.Version)
 	return restart()
+}
+
+func newerVersion(a, b string) (bool, error) {
+	va, err := semver.NewVersion(a)
+	if err != nil {
+		return false, err
+	}
+	vb, err := semver.NewVersion(b)
+	return err == nil && va.GreaterThan(vb), err
 }
 
 // extractPackage unpacks a host package: plain files and folders only, all

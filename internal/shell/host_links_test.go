@@ -132,3 +132,29 @@ func TestHostKeyQuestion(t *testing.T) {
 		until(t, tt, s, func() bool { return session.prompt == nil })
 	}
 }
+
+// A host that stayed out of reach keeps its row: the network's return, or the
+// user, has it tried again.
+func TestHostLinkWaitsForNetwork(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1250, 1000)
+	dev := hostlink.Target{Kind: "ssh", Name: "dev"}
+	session := &linkedHost{cancel: func() {}, status: "连不上", stuck: true, wake: make(chan struct{}, 1)}
+	s.mu.Lock()
+	s.page, s.prefs.tab = PageSettings, tabDevices
+	s.links.sessions = map[hostlink.Target]*linkedHost{dev: session}
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("立即重连") {
+		t.Fatal(tt.Texts())
+	}
+	s.WakeHostLinks()
+	s.WakeHostLinks() // signals come in bursts
+	until(t, tt, s, func() bool { return len(session.wake) == 1 })
+	shellSSH(t, `echo 'dev: Permission denied (publickey).' >&2
+exit 255`)
+	if err := tt.Click("立即重连"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return strings.Contains(s.links.message, "Permission denied") })
+}
