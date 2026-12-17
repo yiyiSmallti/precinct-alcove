@@ -573,7 +573,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 			for _, e := range prof.Executors {
 				names = append(names, s.panelExecutorLabel(e))
 			}
-			railRowTip(c, pal, "可派给", strings.Join(names, "、"), tipDelegates)
+			railRowTip(c, pal, "可交给", strings.Join(names, "、"), tipDelegates)
 		}
 		if len(prof.Skills) > 0 {
 			// The skills it brought are counted, not named: their
@@ -651,7 +651,7 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 // kinds have separate namespaces (a Codex contact can coexist with Codex).
 func (s *Shell) railExecutors(c *ui.Context, pal *palette, ct app.Contact, prof app.BotProfile, ch *botChat) {
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, "可派给").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0).Tooltip(tipDelegates)
+		ui.Text(c, "可交给").FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0).Padding(4, 0).Tooltip(tipDelegates)
 		ui.Row(c).Wrap().Gap(4).Grow(1).MinWidth(0).Children(func() {
 			// A bot is told from a runtime of the same name by its picture,
 			// not by a word in front of its name.
@@ -716,7 +716,7 @@ func (s *Shell) removeBotExecutor(ct app.Contact, prof app.BotProfile, ch *botCh
 // The brain only receives the other personal bots on this device. Each
 // runtime is keyed by its exact registered kind, including native modes.
 func (s *Shell) botAccessMenu(m *ui.Menu, ct app.Contact, prof app.BotProfile, ch *botChat) {
-	m.Item("可派卡的 Bot").Disabled(true)
+	m.Item("可交给的 Bot").Disabled(true)
 	hasBot := false
 	for _, other := range s.otherContacts() {
 		if other.Home != ct.Home || other.ID == ct.ID || other.Source == bots.SourceOrg ||
@@ -854,7 +854,7 @@ func railRow(c *ui.Context, pal *palette, label, value string) {
 // waits on the word, not in a paragraph under the rows.
 const (
 	tipExecutor  = "替它干活的程序"
-	tipDelegates = "它能把活转交出去的 Bot 和程序"
+	tipDelegates = "它能把活交给的 Bot 和执行者"
 )
 
 // railRowTip is railRow with the label's meaning on the label.

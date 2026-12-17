@@ -388,7 +388,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 								markTag(c, pal, pal.waiting, "要求修改")
 							}
 							if cm.Path != "" {
-								ui.Text(c, cm.Path).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+								ui.Text(c, cm.Path).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 							}
 							ui.Spacer(c)
 							if !cm.At.IsZero() {

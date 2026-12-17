@@ -190,7 +190,7 @@ func (s *Shell) diffHead(c *ui.Context, pal *palette, d diffDraw, added, removed
 	ui.Row(c).Height(28).Padding(0, 8, 0, 4).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		fileTypeIcon(c, pal, d.path, 12)
-		ui.Text(c, d.path).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).SingleLine().
+		ui.Text(c, d.path).FontSize(11.5).TextColor(t.TextMuted).SingleLine().
 			Ellipsis("…").Grow(1).MinWidth(0).Selectable()
 		fileTypeTag(c, pal, d.path)
 		changeStat(c, pal, pal.code, added, removed)

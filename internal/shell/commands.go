@@ -274,7 +274,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "waiting", icon: icInbox, title: "看板 · 待处理", alias: "等你处理", sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
 	add(command{key: "automations", icon: icClock, title: "自动化", run: s.openAutomationsPage})
 	if s.cloisterMember.joined() {
-		add(command{key: "cloister", icon: icCloud, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
+		add(command{key: "cloister", icon: icBoard, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
 	}
 	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
 	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
@@ -308,7 +308,7 @@ func (s *Shell) commands() []command {
 	}
 	for _, w := range s.projects() {
 		id := w.ID
-		add(command{key: "ws:" + id, icon: s.wsIcon(w), title: s.wsName(w), sub: "工作区 · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
+		add(command{key: "ws:" + id, icon: s.wsIcon(w), title: s.wsName(w), sub: s.wsNoun(w) + " · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
 	}
 	var waitingTasks, rest []command
 	for _, w := range s.workspaces {

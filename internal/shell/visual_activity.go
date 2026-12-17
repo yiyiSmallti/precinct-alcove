@@ -329,11 +329,15 @@ func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
 	return a
 }
 
-// projectOverview is the header's 项目概览: the project's pane, docked at
+// projectOverview is the header's 概览: the workspace's pane, docked at
 // the right of the home page where the sheet has room for it beside the
 // page, over the page under this button where it has not.
 func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
-	b := iconButton(c, pal, icList, "项目概览", v.overview)
+	label := "显示概览"
+	if v.overview {
+		label = "收起概览"
+	}
+	b := iconButton(c, pal, icList, label, v.overview)
 	if b.Clicked() {
 		v.overview = !v.overview
 		if v.overview && s.sideShown(v) {
@@ -358,7 +362,9 @@ func (s *Shell) projectOverviewDocked(c *ui.Context, v *wsView) bool {
 // projectOverviewPane is the project's overview in the page's pane: where
 // the project's tasks stand and when they moved.
 func (s *Shell) projectOverviewPane(c *ui.Context, pal *palette, v *wsView) {
-	paneHead(c, pal, paneSpec{title: "项目概览", icon: icList, closeLabel: "收起项目概览", close: func() { v.overview = false }})
+	// The pane is named for the place, by its mark and name as the
+	// sidebar and the crumb draw it.
+	paneHead(c, pal, paneSpec{title: s.wsName(v.ws), icon: s.wsIcon(v.ws), closeLabel: "收起概览", close: func() { v.overview = false }})
 	paneBody(c, "project-overview-body", 8, func() { s.projectOverviewBody(c, pal, v) })
 }
 
@@ -377,7 +383,7 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 		ui.Text(c, fmt.Sprintf("%d 个", len(rows))).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum")
 	})
 	if len(rows) == 0 {
-		ui.Text(c, "这个项目还没有任务").TextColor(pal.subtle)
+		ui.Text(c, "这里还没有任务").TextColor(pal.subtle)
 		return
 	}
 	activityBar(c, pal, a.parts(c, pal), filter, true)

@@ -95,7 +95,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 						})
 					} else {
 						cardBox(c, pal, cardPlain).Padding(16, 16).Children(func() {
-							ui.Text(c, "还没有已添加的项目目录。点击右上角「选择文件夹…」选一个目录即可启动。").
+							ui.Text(c, "还没有添加文件夹。点击右上角「选择文件夹…」选一个即可启动。").
 								FontSize(13).TextColor(t.TextMuted).LineHeight(1.5)
 						})
 					}

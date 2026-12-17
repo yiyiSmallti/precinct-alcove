@@ -92,9 +92,11 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	readOnly := s.readOnly(tk)
 	as, qs := v.pending(tk)
 	title := headTitle(tk)
-	pageHeader(c, pal, head{mark: func() { s.taskCrumb(c, pal, v) }, title: title, tip: title, status: func() {
+	h := head{mark: func() { s.taskCrumb(c, pal, v) }, title: title, tip: title, status: func() {
 		s.taskState(c, pal, v, tk)
-	}, actions: func() {
+	}}
+	s.agentHead(c, pal, v, tk, &h)
+	h.actions = func() {
 		if ct, ok := s.dispatchContact(tk); ok {
 			if smallButton(c, btnGhost, "返回 "+ct.Name).MaxWidth(144).Tooltip(ct.Name).Clicked() {
 				if ct.ID == bots.IndexID {
@@ -163,7 +165,8 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 			}
 		})
-	}})
+	}
+	pageHeader(c, pal, h)
 	body := func() {
 		// At the end (and at first), the conversation stays at its end as it
 		// grows; scrolled up, it stays put.
@@ -404,10 +407,12 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, fil
 
 // fileName is a changed file's name in the list, in the ink of a link (a
 // click opens it), struck through in red for one the task removed: the
-// green of added lines stays with the counts.
+// green of added lines stays with the counts. A path is a name, set in the
+// sans as every path is: the code face has no CJK, and its fallback spaces
+// a name's slashes apart (../交付 / 季度.csv). Mono is for commands and code.
 func fileName(c *ui.Context, pal *palette, f fileChange, name string) ui.Element {
 	t := c.Theme()
-	txt := ui.Text(c, name).Font(pal.mono).SingleLine().Ellipsis("…").MinWidth(0)
+	txt := ui.Text(c, name).SingleLine().Ellipsis("…").MinWidth(0)
 	switch {
 	case f.deleted:
 		txt.TextColor(t.Danger).Strikethrough().DecorationColor(t.Danger).Tooltip("已删除")
@@ -1105,7 +1110,9 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				}
 			}
 		}
-		s.turnSummary(c, pal, v, tk, blocks, turn, logKey, open, tail)
+		if !s.turnSummary(c, pal, v, tk, blocks, turn, logKey, open) {
+			open = true
+		}
 		var work []int
 		for i := range blocks {
 			if i != ans && (tail == nil || blocks[i].Notice != tail) {
@@ -1219,6 +1226,9 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		for _, e := range steps {
 			if e.Kind == events.Tool && commandTool(e.ToolName) {
 				what, _ = s.stepLabel(v, tk, e)
+				if open {
+					what = shownOutcome(e, what)
+				}
 			}
 		}
 	}
@@ -1257,15 +1267,11 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		}
 		row.Children(func() {
 			stepChevron(c, pal, open)
-			// A stretch with a failed step in it never reads as done.
-			switch {
-			case failed > 0:
-				stepGutter(c, pal, gutterFail)
-			case stopped > 0:
-				stepGutter(c, pal, gutterStop)
-			case calls > 0:
-				stepGutter(c, pal, gutterDone)
-			default:
+			// A stretch with a failed step in it never reads as done, and
+			// its mark is the failed step's own, one colour for one failure.
+			if calls > 0 {
+				stepGutter(c, pal, groupGutter(failed, stopped))
+			} else {
 				stepGutter(c, pal, gutterThink)
 			}
 			ink := t.TextMuted
@@ -1387,41 +1393,75 @@ func recentSteps(steps []*events.Entry, n int) []*events.Entry {
 	return steps[len(steps)-n:]
 }
 
-// turnSummary opens every finished turn that did work, over the answer it
-// ended on: how many steps it took and how long it ran, after the mark of
-// how it went (done, a step that failed on the way, stopped, failed), the
-// same for the first turn and every one after it. A click opens its work or
-// folds it again. What the task has cost is the one cumulative figure in
-// 看板's preview (taskTokens), never a turn's own line, which only the
-// latest request's usage would back. The model that answered is in the
-// line's tooltip, and stands in the line only when it is not the one the
-// chip asked for.
-func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView, blocks []turnBlock, turn, key string, open bool, tail *events.Entry) {
-	t := c.Theme()
-	total, failed := 0, 0
-	var replies []*events.Entry
+// stepCount counts a turn's steps (its calls and its subagents): how many,
+// how many failed and how many the user's stop cut short.
+type stepCount struct{ total, failed, stopped int }
+
+func turnCount(tk *taskView, blocks []turnBlock) stepCount {
+	var n stepCount
 	for _, b := range blocks {
-		replies = append(replies, b.Texts...)
-		total += len(b.Agents)
+		n.total += len(b.Agents)
 		for _, e := range b.Agents {
 			if e.AgentStatus == "error" {
-				failed++
+				n.failed++
 			}
 		}
 		for _, e := range b.Steps {
 			if e.Kind != events.Tool {
 				continue
 			}
-			total++
-			if (tk.unresolved(e) || e.AgentStatus == "error") && !tk.cut[e.Key] {
-				failed++
+			n.total++
+			switch {
+			case tk.cut[e.Key]:
+				n.stopped++
+			case tk.unresolved(e) || e.AgentStatus == "error":
+				n.failed++
 			}
 		}
+	}
+	return n
+}
+
+// groupGutter is the mark of a group of steps, read from the steps under
+// it alone: the warning of a failed one, else the stop of one cut short,
+// else done. How the turn itself ended is its own row's to say (the stop's,
+// the error's), so a group never wears a mark its steps contradict.
+func groupGutter(failed, stopped int) rowState {
+	switch {
+	case failed > 0:
+		return gutterFail
+	case stopped > 0:
+		return gutterStop
+	}
+	return gutterDone
+}
+
+// turnSummary opens every finished turn of more than one step, over the
+// answer it ended on: how many steps it took and how long it ran, after the
+// mark its steps add up to (groupGutter), the same for the first turn and
+// every one after it. A turn of one step has no such line (a fold of 共 1
+// 步 over it says nothing the step does not) unless the line has a model
+// to name; it reports whether it drew one, so a turn without it shows its
+// step. A click opens its work or
+// folds it again. What the task has cost is the one cumulative figure in
+// 看板's preview (taskTokens), never a turn's own line, which only the
+// latest request's usage would back. The model that answered is in the
+// line's tooltip, and stands in the line only when it is not the one the
+// chip asked for.
+func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView, blocks []turnBlock, turn, key string, open bool) bool {
+	t := c.Theme()
+	var replies []*events.Entry
+	for _, b := range blocks {
+		replies = append(replies, b.Texts...)
 	}
 	answered := turnModel(replies)
 	asked := s.askedModel(v)
 	wrong := answered != "" && asked != "" && !sameModel(answered, asked)
-	parts := []string{fmt.Sprintf("共 %d 步", total)}
+	steps := turnCount(tk, blocks)
+	if steps.total == 1 && !wrong {
+		return false
+	}
+	parts := []string{fmt.Sprintf("共 %d 步", steps.total)}
 	if took := tk.turnTook[turn]; took >= 2*time.Second {
 		parts = append(parts, tookWords(took))
 	}
@@ -1441,16 +1481,7 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	}
 	row.Children(func() {
 		stepChevron(c, pal, open)
-		switch {
-		case tail != nil && stoppedByUser(tail):
-			stepGutter(c, pal, gutterStop)
-		case tail != nil && tail.IsError:
-			stepGutter(c, pal, gutterFail)
-		case failed > 0:
-			stepGutter(c, pal, gutterWarn)
-		default:
-			stepGutter(c, pal, gutterDone)
-		}
+		stepGutter(c, pal, groupGutter(steps.failed, steps.stopped))
 		ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MinWidth(0)
 		if wrong {
 			s.turnModelMark(c, pal, v, answered)
@@ -1460,6 +1491,7 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if row.Clicked() {
 		tk.open[key] = !open
 	}
+	return true
 }
 
 // markCut marks the steps of a turn the user stopped that the stop cut
@@ -1685,6 +1717,9 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	if !seen && cut {
 		open = false
 	}
+	if open {
+		brief = shownOutcome(e, brief)
+	}
 	busy := e.Busy() && !cut
 	row := fadeBlock(timelineRow(c).Key(key).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade))
 	if row.Hovered() {
@@ -1713,9 +1748,6 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if busy {
 			txt.TextColor(t.Text).FontWeight(500)
-		}
-		if mono {
-			txt.Font(pal.mono).FontSize(12)
 		}
 		// How long it has been at it follows its words, and how long it took
 		// once it is done.
@@ -1812,7 +1844,6 @@ const (
 	gutterRun
 	gutterDone
 	gutterFail
-	gutterWarn  // a stretch that got past a failed step
 	gutterStop  // cut short by the user's stop
 	gutterThink // the model's thinking, with no call
 )
@@ -1844,8 +1875,6 @@ func stepGutter(c *ui.Context, pal *palette, g rowState) {
 			ui.Icon(c, icCheck).Size(12, 12).TextColor(pal.subtle)
 		case gutterFail:
 			ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger)
-		case gutterWarn:
-			ui.Icon(c, icAlert).Size(12, 12).TextColor(pal.waiting)
 		case gutterStop:
 			stateMark(c, pal, markStop)
 		case gutterThink:
@@ -1901,6 +1930,15 @@ func stepDoing(e *events.Entry) string {
 		return verb
 	}
 	return strings.TrimSpace(verb + " " + clip(entrySummary(*e), 60))
+}
+
+// shownOutcome is a step's words once its command block is open under them:
+// the block's head says 命令失败（代码 N）, so the words do not say it again.
+func shownOutcome(e *events.Entry, brief string) string {
+	if !failedCommand(e) {
+		return brief
+	}
+	return strings.TrimSuffix(brief, commandOutcome(e))
 }
 
 // A pipeline can succeed even though an early command was missing.
@@ -2296,7 +2334,7 @@ func (tk *taskView) foldSummary(steps []*events.Entry) (what string, calls, fail
 var foldWords = map[string][2]string{
 	"运行命令": {"运行了", "条命令"}, "读取文件": {"读了", "个文件"}, "写入文件": {"写了", "个文件"},
 	"修改文件": {"改了", "个文件"}, "查看目录": {"查看了", "个目录"}, "搜索": {"搜索了", "次"},
-	"访问网页": {"访问了", "个网页"}, "打开网页": {"打开了", "个网页"}, "子代理": {"派了", "个子代理"},
+	"访问网页": {"访问了", "个网页"}, "打开网页": {"打开了", "个网页"}, "子代理": {"交给了", "个子代理"},
 }
 
 // foldPhrase is one kind of call in a fold's line: what the one call was
@@ -2521,7 +2559,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 	abs := absIn(dir, p)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		fileTypeIcon(c, pal, p, 13)
-		ui.Text(c, relTo(dir, p)).FontSize(12.5).Font(pal.mono).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
+		ui.Text(c, relTo(dir, p)).FontSize(12.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
 		fileTypeTag(c, pal, p)
 		if s.OpenPath != nil && smallButton(c, btnGhost, "打开").Clicked() {
 			s.openPath(v.ws.ID, abs)

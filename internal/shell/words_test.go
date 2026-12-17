@@ -54,9 +54,7 @@ func TestStepPathsUseHome(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	// The step's line says what it runs; its command, with the path, is
-	// behind it: open the turn's work, then the step.
-	clickLine(t, tt, "共 1 步")
-	tt.Frame()
+	// behind it: a turn of one step shows it with no fold over it.
 	if err := tt.Click("运行 ls"); err != nil {
 		t.Fatalf("%v; texts: %v", err, tt.Texts())
 	}

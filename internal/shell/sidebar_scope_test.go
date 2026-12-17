@@ -258,12 +258,12 @@ func TestComposerAddPersonalFolder(t *testing.T) {
 	tt.Frame()
 	boardClick(t, tt, "选择目录")
 	oldRow, ok := tt.Find("原工作区")
-	add, addOK := tt.Find("添加个人文件夹…")
-	team, teamOK := tt.Find("选择团队本地目录…")
+	add, addOK := tt.Find("添加文件夹…")
+	team, teamOK := tt.Find(addOrgFolder)
 	if !ok || !addOK || !teamOK || oldRow.Y >= add.Y || add.Y >= team.Y {
 		t.Fatalf("menu: %v", tt.Texts())
 	}
-	boardClick(t, tt, "添加个人文件夹…")
+	boardClick(t, tt, "添加文件夹…")
 	until(t, tt, s, func() bool {
 		w := s.find(s.curWS)
 		return w != nil && workspace.SamePath(w.Dir, dir) && w.OwnerName() == workspace.Personal && s.page == pageWS+w.ID

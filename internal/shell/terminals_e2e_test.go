@@ -31,7 +31,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -244,23 +243,16 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	// in the page's bar; the board's empty state has its own 新任务.
 	//
 	// The menu is a popover in the list column: 交给 first, then the
-	// 新终端 rows naming the program and 会话, so a bot of the same name
-	// in 交给 is a different row.
+	// 新终端任务 rows, each labeled with its section, so a bot of the same
+	// name in 交给 is a different row.
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	must(tt.Click("新建"))
 	menu := shot("new-entry-menu")
 	sub := shot("new-session-submenu")
-	var sessions []string
-	for _, x := range tt.Texts() {
-		// The rows' items show in order, each twice: its row, its text.
-		if strings.HasSuffix(x, " 会话") && !slices.Contains(sessions, x) {
-			sessions = append(sessions, x)
-		}
-	}
-	if !slices.Contains(sessions, sessionItem(termsess.Claude)) {
-		t.Fatalf("no Claude Code in 新终端: %v, on screen %v", sessions, tt.Texts())
+	if _, ok := tt.Find(sessionItem(termsess.Claude)); !ok || !tt.HasText("新终端任务") {
+		t.Fatalf("no Claude Code in 新终端任务, on screen %v", tt.Texts())
 	}
 	must(tt.Click(sessionItem(termsess.Claude)))
 	var ctk *taskView

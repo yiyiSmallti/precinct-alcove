@@ -300,7 +300,7 @@ func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botCha
 		ui.Column(c).Padding(16).Gap(12).Children(func() {
 			if len(w.cards)+len(w.jobs) == 0 {
 				heading(c, "协作进度", headingCard)
-				ui.Text(c, "还没有派出的任务或转交记录").FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, "还没有交出去的任务").FontSize(12).TextColor(pal.subtle)
 				return
 			}
 			for _, history := range []bool{false, true} {
