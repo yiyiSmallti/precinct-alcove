@@ -396,12 +396,19 @@ type PluginSnapshot struct {
 // Sensitive secrets (API keys, private keys) are NEVER included.
 type Snapshot struct {
 	// DesktopEpoch advertises desktop RPCs and scopes prompt retries to this host process.
-	DesktopEpoch      string                   `json:"desktopEpoch,omitempty"`
-	Device            DeviceInfo               `json:"device"`
-	Role              string                   `json:"role"` // RoleFull or RoleReadOnly
-	ScratchID         string                   `json:"scratchId"`
-	Workspaces        []workspace.Workspace    `json:"workspaces"`
-	Tasks             map[string][]tasks.Task  `json:"tasks"` // workspaceID -> tasks
+	DesktopEpoch string                  `json:"desktopEpoch,omitempty"`
+	Device       DeviceInfo              `json:"device"`
+	Role         string                  `json:"role"` // RoleFull or RoleReadOnly
+	ScratchID    string                  `json:"scratchId"`
+	Workspaces   []workspace.Workspace   `json:"workspaces"`
+	Tasks        map[string][]tasks.Task `json:"tasks"` // workspaceID -> tasks
+	// WorkspacesUnreadable says Workspaces could not be read; its emptiness
+	// does not mean the workspaces are gone.
+	WorkspacesUnreadable bool `json:"workspacesUnreadable,omitempty"`
+	// UnreadableTasks lists workspaces whose task list could not be read. A
+	// new host always sends a non-nil slice; a missing field is an old host
+	// and callers must not prune tasks or watches from it.
+	UnreadableTasks   []string                 `json:"unreadableTasks"`
 	PendingApprovals  []PendingApproval        `json:"pendingApprovals,omitempty"`
 	PendingQuestions  []PendingQuestion        `json:"pendingQuestions,omitempty"`
 	RunningRuntimes   []alrt.Info              `json:"runningRuntimes,omitempty"`

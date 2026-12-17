@@ -334,7 +334,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 	pane.Children(func() {
 		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if fp.tight {
-			r.Padding(0, 4, 0, 4).Gap(2)
+			r.Padding(0, 4, 0, 6).Gap(2)
 		}
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()

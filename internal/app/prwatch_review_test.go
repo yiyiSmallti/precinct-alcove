@@ -10,6 +10,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 // What a read left out of the page (Note) does not stop the watch; a verdict
@@ -120,5 +121,69 @@ func TestPRWatchHostSessions(t *testing.T) {
 		if _, err := os.Stat(a.prWatchFile("ws", id)); (err == nil) != want {
 			t.Error(id, err)
 		}
+	}
+}
+
+func TestSnapshotMarksUnreadableTasksAndWatchesKeepTheySurvive(t *testing.T) {
+	a, err := New(Config{DataDir: t.TempDir(), Secrets: &memSecrets{m: map[string][]byte{}}, MeshListenAddr: "-"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	w, err := a.Workspaces.Create("项目", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(bad, "as-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	validTasksPath := a.Tasks.Path
+	a.Tasks.Path = filepath.Join(bad, "as-dir")
+	snap, err := a.BuildSnapshot(mesh.RoleFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.WorkspacesUnreadable || len(snap.UnreadableTasks) != 1 || snap.UnreadableTasks[0] != w.ID {
+		t.Fatalf("failure not recorded: wsUnreadable=%v tasksUnreadable=%v", snap.WorkspacesUnreadable, snap.UnreadableTasks)
+	}
+	if _, listed := snap.Tasks[w.ID]; listed {
+		t.Fatalf("failed task list was sent as listed: %v", snap.Tasks)
+	}
+
+	// Watches of the unreadable workspace stay; a watch in a listed workspace
+	// whose task is gone still goes. A deleted workspace is not in the
+	// snapshot at all and its watch goes too.
+	for _, id := range []string{"kept", "gone"} {
+		if _, err := a.WatchPR(w.ID, id, w.Dir, &forge.PR{URL: "https://github.com/t/a/pull/1", State: "merged"}, 0, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.WatchPR("deleted-ws", "old", w.Dir, &forge.PR{URL: "https://github.com/t/a/pull/1", State: "merged"}, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := map[string]bool{}
+	for _, id := range snap.UnreadableTasks {
+		unreadable[id] = true
+	}
+	a.KeepPRWatchesUnreadable(map[string]bool{}, unreadable)
+	for id, want := range map[string]bool{w.ID + "\x00kept": true, w.ID + "\x00gone": true, "deleted-ws\x00old": false} {
+		ws, task, _ := strings.Cut(id, "\x00")
+		if _, err := os.Stat(a.prWatchFile(ws, task)); (err == nil) != want {
+			t.Errorf("%s exists=%v want=%v", id, err == nil, want)
+		}
+	}
+
+	// A failed workspace read says so and is not mistaken for an empty list.
+	a.Tasks.Path = validTasksPath
+	validWS := a.Workspaces.Path
+	a.Workspaces.Path = filepath.Join(bad, "as-dir")
+	snap, err = a.BuildSnapshot(mesh.RoleFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Workspaces.Path = validWS
+	if !snap.WorkspacesUnreadable || snap.UnreadableTasks == nil {
+		t.Fatalf("workspace read failure not recorded: %+v", snap)
 	}
 }
