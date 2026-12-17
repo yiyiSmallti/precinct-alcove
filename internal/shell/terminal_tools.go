@@ -109,6 +109,9 @@ func (a *terminalTools) closeSearch() {
 	a.focusTerm = true
 	a.find = false
 	a.cancelWork()
+	if a.mark > 0 {
+		a.query = "" // the command it showed must not outlive it
+	}
 	a.screen, a.matches, a.mark, a.nth = "", nil, 0, 0
 }
 
@@ -144,6 +147,9 @@ func (a *terminalTools) searchBar(c *ui.Context, pal *palette) {
 			}
 			if smallButton(c, style, opt.label).Tooltip(opt.hint).Label(opt.hint).Clicked() {
 				*opt.on = !*opt.on
+				if a.mark > 0 {
+					a.query = ""
+				}
 				changed = true
 			}
 		}

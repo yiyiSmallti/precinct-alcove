@@ -98,8 +98,23 @@ func TestQuickDialogNamesTheFolder(t *testing.T) {
 	}
 }
 
+// clearKey is the platform's key that clears the terminal, and the
+// binding to add where MyGo has none (Linux).
+func clearKey(opts *vterm.Options) (ui.Modifiers, ui.Key) {
+	mods, key := ui.Cmd, ui.KeyK
+	if runtime.GOOS != "darwin" {
+		mods |= ui.Shift
+		if runtime.GOOS != "windows" {
+			opts.Keybinds = append(opts.Keybinds, vterm.Keybind{Mods: mods, Key: key, Action: vterm.ActionClearScreen, Performable: true})
+		}
+	}
+	return mods, key
+}
+
 func TestClearedCommandsStayGone(t *testing.T) {
-	term, tk, tt := shownTerminal(t, vterm.Options{}, "$ deploy --token hunter2\r\ndone\r\n$ ls\r\na\r\n$ ")
+	opts := vterm.Options{}
+	mods, key := clearKey(&opts)
+	term, tk, tt := shownTerminal(t, opts, "$ deploy --token hunter2\r\ndone\r\n$ ls\r\na\r\n$ ")
 	tk.term.marks.Add("$ deploy --token hunter2", false)
 	tk.term.marks.Add("$ ls", false)
 	tt.Frame()
@@ -123,10 +138,6 @@ func TestClearedCommandsStayGone(t *testing.T) {
 	tt.Click("上一命令")
 	settleSearch(t, tt, a)
 	tt.ClickAt(400, 300)
-	mods, key := ui.Cmd, ui.KeyK
-	if runtime.GOOS != "darwin" {
-		mods |= ui.Shift
-	}
 	tt.Key(mods, key)
 	tt.Frame()
 	if strings.Contains(term.Text(), "hunter2") {
@@ -156,6 +167,68 @@ func TestClearedCommandsStayGone(t *testing.T) {
 	settleSearch(t, tt, a)
 	if a.query != "" || a.problem == "" {
 		t.Fatalf("brought back %q", a.query)
+	}
+}
+
+// Closing the find bar, or switching its options, drops a command it showed:
+// clearing the terminal afterwards must not bring the command back.
+func TestClosedSearchForgetsTheCommand(t *testing.T) {
+	opts := vterm.Options{}
+	mods, key := clearKey(&opts)
+	term, tk, tt := shownTerminal(t, opts, "$ deploy --token hunter2\r\ndone\r\n$ ls\r\na\r\n$ ")
+	tk.term.marks.Add("$ deploy --token hunter2", false)
+	tk.term.marks.Add("$ ls", false)
+	tt.Frame()
+	a := &tk.termTools
+	for range 2 {
+		if err := tt.Click("上一命令"); err != nil {
+			t.Fatal(err)
+		}
+		settleSearch(t, tt, a)
+	}
+	if a.mark != 2 || !strings.Contains(a.query, "hunter2") {
+		t.Fatalf("not on the command: %q (%d)", a.query, a.mark)
+	}
+	// Esc closes the find bar and forgets what it showed.
+	tt.Key(0, ui.KeyEscape)
+	settleSearch(t, tt, a)
+	if a.find || a.query != "" {
+		t.Fatalf("kept %q after closing: %v", a.query, a.find)
+	}
+	// The user's clear, then a new find: nothing of the command remains.
+	tt.ClickAt(400, 300)
+	tt.Key(mods, key)
+	tt.Frame()
+	if strings.Contains(term.Text(), "hunter2") {
+		t.Fatal("not cleared")
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	settleSearch(t, tt, a)
+	if !a.find || a.query != "" || strings.Contains(strings.Join(tt.Texts(), "\n"), "hunter2") {
+		t.Fatalf("came back: find=%v query=%q %v", a.find, a.query, tt.Texts())
+	}
+	// Switching Aa or .* while showing a command drops it too.
+	for _, toggle := range []struct {
+		label, line, row string
+		on               *bool
+	}{{"Aa", "make secret", "$ make secret", &a.matchCase}, {".*", "regex secret", "$ regex secret", &a.regex}} {
+		term.Feed([]byte(toggle.line + "\r\n$ "))
+		tk.term.marks.Add(toggle.row, false)
+		tt.Frame()
+		if err := tt.Click("上一命令"); err != nil {
+			t.Fatal(err)
+		}
+		settleSearch(t, tt, a)
+		if a.query != toggle.row || a.mark != 1 {
+			t.Fatalf("jumped to %q (%d), want %q", a.query, a.mark, toggle.row)
+		}
+		if err := tt.Click(toggle.label); err != nil {
+			t.Fatal(err)
+		}
+		settleSearch(t, tt, a)
+		if a.query != "" || a.mark != 0 || !*toggle.on {
+			t.Fatalf("%s left %q (%d), on=%v", toggle.label, a.query, a.mark, *toggle.on)
+		}
 	}
 }
 
