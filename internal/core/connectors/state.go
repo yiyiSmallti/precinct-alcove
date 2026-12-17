@@ -27,6 +27,21 @@ type message struct {
 	Text   string `json:"text"`
 	// Files says the message carried something that is not text.
 	Files bool `json:"files,omitempty"`
+	// At is when it was said, the zero time when the platform does not tell.
+	At time.Time `json:"at,omitzero"`
+
+	// Only for the turn: a message cut off by a restart is not run again.
+	called bool         // someone called the bot, in a group
+	attach []attachment // its files
+	quote  *Line        // what it replies to
+	past   []Line       // what a webhook's gateway sent along
+	origin string       // where what came before it stands, when not in Chat
+}
+
+// address is m without what it said: where an answer to it goes.
+func (m message) address() message {
+	m.Text, m.attach, m.quote, m.past = "", nil, nil, nil
+	return m
 }
 
 // delivery is an answer not yet (wholly) in the chat.
@@ -53,6 +68,9 @@ type state struct {
 	Outbox  []*delivery          `json:"outbox"`
 	People  []Person             `json:"people"`
 	Tasks   map[string]*task     `json:"tasks,omitempty"` // by task id
+	// Mixed are the sessions of group threads that hold what others said or
+	// sent: their turns look at no file of this computer by themselves.
+	Mixed map[string]time.Time `json:"mixed,omitempty"`
 }
 
 const (
@@ -97,6 +115,9 @@ func (s *state) init() {
 	if s.Open == nil {
 		s.Open = map[string]message{}
 	}
+	if s.Mixed == nil {
+		s.Mixed = map[string]time.Time{}
+	}
 	if s.Tasks == nil {
 		s.Tasks = map[string]*task{}
 	}
@@ -128,6 +149,7 @@ func (l *link) save() {
 	if n := len(l.st.Outbox); n > maxOutbox {
 		l.st.Outbox = slices.Clone(l.st.Outbox[n-maxOutbox:])
 	}
+	trim(l.st.Mixed, maxThreads, func(t time.Time) time.Time { return t })
 	trim(l.st.Tasks, maxTasks, func(t *task) time.Time { return t.At })
 	raw, err := json.Marshal(l.st)
 	l.mu.Unlock()

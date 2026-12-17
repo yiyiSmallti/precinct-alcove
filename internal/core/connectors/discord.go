@@ -47,13 +47,11 @@ type discordPost struct {
 	Guild       string            `json:"guild_id"`
 	Webhook     string            `json:"webhook_id"`
 	Author      discordUser       `json:"author"`
-	Attachments []json.RawMessage `json:"attachments"`
+	Attachments []discordFile     `json:"attachments"`
 	Reference   struct {
 		ID string `json:"message_id"`
 	} `json:"message_reference"`
-	Referenced *struct {
-		Author discordUser `json:"author"`
-	} `json:"referenced_message"`
+	Referenced *discordPost `json:"referenced_message"`
 }
 
 const (
@@ -257,17 +255,20 @@ func (d *discord) route(e discordPost) {
 		return
 	}
 	text := strings.NewReplacer("<@"+d.self+">", "", "<@!"+d.self+">", "").Replace(e.Content)
-	name := e.Author.Global
-	if name == "" {
-		name = e.Author.Name
-	}
-	m := message{Account: d.self, ID: e.ID, Chat: e.Channel, Sender: e.Author.ID, Name: name, Text: strings.TrimSpace(text),
-		Files: len(e.Attachments) > 0, Direct: e.Guild == ""}
+	m := message{Account: d.self, ID: e.ID, Chat: e.Channel, Sender: e.Author.ID, Name: e.Author.shown(), Text: strings.TrimSpace(text),
+		Files: len(e.Attachments) > 0, Direct: e.Guild == "", At: snowflakeTime(e.ID), attach: e.files(), origin: e.Channel}
 	if m.Direct {
 		d.receive(m)
 		return
 	}
 	mentioned := text != e.Content || e.Referenced != nil && e.Referenced.Author.ID == d.self
+	m.called = mentioned
+	if mentioned && e.Referenced != nil && e.Referenced.Author.ID != d.self {
+		m.attach = append(m.attach, e.Referenced.files()...)
+		m.Files = len(m.attach) > 0
+		q := d.line(*e.Referenced)
+		m.quote = &q
+	}
 	// The thread is a channel of its own; outside one, a chain of replies.
 	m.Thread = d.bound(m.Account, m.Chat, m.Chat)
 	inThread := m.Thread != ""

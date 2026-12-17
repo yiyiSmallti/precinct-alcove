@@ -15,6 +15,7 @@ type telegram struct {
 	*link
 	self tgUser
 	tag  *regexp.Regexp
+	said tgPast
 }
 
 type tgUser struct {
@@ -23,6 +24,8 @@ type tgUser struct {
 	Last     string `json:"last_name"`
 	Username string `json:"username"`
 	Bot      bool   `json:"is_bot"`
+	// All says the bot gets every message of its groups, not just those to it.
+	All bool `json:"can_read_all_group_messages"`
 }
 
 func (u tgUser) name() string {
@@ -46,12 +49,14 @@ type tgMessage struct {
 	Topic    bool            `json:"is_topic_message"`
 	Thread   int64           `json:"message_thread_id"`
 	Reply    *tgMessage      `json:"reply_to_message"`
-	Photo    json.RawMessage `json:"photo"`
-	Document json.RawMessage `json:"document"`
+	Album    string          `json:"media_group_id"`
+	Photo    []tgFile        `json:"photo"` // one picture in several sizes
+	Document *tgFile         `json:"document"`
 	Voice    json.RawMessage `json:"voice"`
 	Audio    json.RawMessage `json:"audio"`
 	Video    json.RawMessage `json:"video"`
 	Sticker  json.RawMessage `json:"sticker"`
+	more     []attachment    // of the rest of its album
 }
 
 type tgPress struct {
@@ -151,7 +156,13 @@ func (t *telegram) serve() error {
 		if hold == 0 {
 			t.ready("已连接 @" + t.self.Username)
 		}
+		var list []*tgMessage
 		for _, u := range batch {
+			list = append(list, u.Message)
+		}
+		tgAlbums(list)
+		for i, u := range batch {
+			u.Message = list[i]
 			if u.ID < offset {
 				continue
 			}
@@ -197,8 +208,8 @@ func (t *telegram) route(account string, v tgMessage) {
 	if c := tgCommand.FindStringSubmatch(text); c != nil && strings.EqualFold(c[2], t.self.Username) {
 		text, command = "/"+c[1]+text[len(c[0]):], true
 	}
-	m := message{Account: account, ID: id(v.ID), Chat: id(v.Chat.ID), Sender: id(v.From.ID), Name: v.From.name(),
-		Files: v.Photo != nil || v.Document != nil || v.Voice != nil || v.Audio != nil || v.Video != nil || v.Sticker != nil}
+	m := message{Account: account, ID: id(v.ID), Chat: id(v.Chat.ID), Sender: id(v.From.ID), Name: v.From.name(), At: time.Unix(v.Date, 0), attach: v.files()}
+	m.Files = len(m.attach) > 0
 	if v.Chat.Type == "private" {
 		if age > 24*time.Hour {
 			return
@@ -234,15 +245,29 @@ func (t *telegram) route(account string, v tgMessage) {
 	} else if reply != nil {
 		key = id(reply.ID)
 	}
+	m.origin = m.Chat + "/"
+	if m.Topic {
+		m.origin += id(v.Thread)
+	}
 	root := t.bound(account, m.Chat, key)
 	addressed := command || reply != nil && reply.From.ID == t.self.ID || t.tag.MatchString(text)
+	if t.cfg.Context > 0 {
+		t.said.add(m.origin, v.line(), !addressed)
+	}
 	if !addressed {
 		other := tgOther.MatchString(text) || m.Topic && reply != nil
 		if root == "" || other || !t.allowed(m.Sender) {
 			return
 		}
 	}
-	m.Text = strings.TrimSpace(t.tag.ReplaceAllString(text, "$1"))
+	m.Text, m.called = strings.TrimSpace(t.tag.ReplaceAllString(text, "$1")), addressed
+	if addressed && reply != nil && reply.From.ID != t.self.ID {
+		// "@bot what is this", below someone's picture.
+		m.attach = append(m.attach, reply.files()...)
+		m.Files = len(m.attach) > 0
+		q := reply.line()
+		m.quote = &q
+	}
 	switch {
 	case m.Topic:
 		m.Thread = id(v.Thread)

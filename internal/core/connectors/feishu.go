@@ -41,7 +41,7 @@ func (v verdict) err() error {
 		return fail(unauthorized, "应用 ID 或密钥不正确")
 	case 99991400, 1000040343, 1:
 		return fail(temporary, "飞书暂时不可用")
-	case 99991672, 99991679:
+	case 99991672, 99991679, 230027:
 		return fail(refused, "应用缺少权限，请开通后发布新版本")
 	}
 	if v.expired() {
@@ -180,8 +180,9 @@ func (f *feishu) serve() error {
 }
 
 type feishuMention struct {
-	Key string `json:"key"`
-	ID  openID `json:"id"`
+	Key  string `json:"key"`
+	ID   openID `json:"id"`
+	Name string `json:"name"`
 }
 
 type feishuMessage struct {
@@ -246,7 +247,8 @@ func (f *feishu) event(self string, payload []byte) any {
 }
 
 func (f *feishu) route(self, sender string, e feishuMessage) {
-	if ms, err := strconv.ParseInt(e.Created, 10, 64); err == nil && time.Since(time.UnixMilli(ms)) > 24*time.Hour {
+	at := feishuTime(e.Created)
+	if !at.IsZero() && time.Since(at) > 24*time.Hour {
 		return
 	}
 	text, files := feishuText(e.Type, e.Content)
@@ -263,7 +265,8 @@ func (f *feishu) route(self, sender string, e feishuMessage) {
 			toOther = true
 		}
 	}
-	m := message{Account: f.cfg.AppID, ID: e.ID, Sender: sender, Chat: e.Chat, Text: text, Files: files, Direct: e.Kind == "p2p"}
+	m := message{Account: f.cfg.AppID, ID: e.ID, Sender: sender, Chat: e.Chat, Text: text, Files: files, Direct: e.Kind == "p2p",
+		At: at, attach: feishuFiles(e.ID, e.Type, e.Content), origin: e.Thread, called: mentioned}
 	if m.Direct {
 		f.receive(m)
 		return

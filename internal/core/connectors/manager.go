@@ -55,6 +55,11 @@ type Config struct {
 	AppID          string   `json:"appId,omitempty"`
 	Lark           bool     `json:"lark,omitempty"` // Feishu's international edition
 	Port           int      `json:"port,omitempty"`
+	// NoFiles leaves attachments unread.
+	NoFiles bool `json:"noFiles,omitempty"`
+	// Context is how many lines said before it go along when someone calls
+	// the bot in a group; 0 for none.
+	Context int `json:"context,omitempty"`
 }
 
 // Keys never shares a serialization path with Config. Aux is the Slack
@@ -309,6 +314,9 @@ func validate(c Config, k Keys) error {
 			return errors.New("白名单应填写用户 ID，用逗号分隔")
 		}
 	}
+	if c.Context < 0 || c.Context > maxPast {
+		return errors.New("群聊上文最多带 50 条")
+	}
 	if k.Token == "" {
 		return errors.New("请填写连接凭据")
 	}
@@ -464,7 +472,7 @@ func (m *Manager) write(c Config) error {
 		return err
 	}
 	// Omitted fields must not keep their old values.
-	for _, k := range []string{"appId", "lark", "port"} {
+	for _, k := range []string{"appId", "lark", "port", "noFiles", "context"} {
 		delete(fields, k)
 	}
 	raw, _ := json.Marshal(c)

@@ -19,7 +19,7 @@ type task struct {
 }
 
 func (l *link) follow(id, session string, m message) {
-	m.Text = ""
+	m = m.address()
 	l.mu.Lock()
 	l.st.Tasks[id] = &task{Session: session, Owner: l.owner, To: m, At: time.Now()}
 	l.persist()
