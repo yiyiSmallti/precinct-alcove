@@ -13,6 +13,9 @@ func OwnProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+// NoWindow is a no-op here: only Windows opens a console for a program.
+func NoWindow(cmd *exec.Cmd) {}
+
 // Contain is a no-op here: the process group from OwnProcessGroup already
 // holds the tree. On Windows it puts the started cmd in a job object.
 func Contain(cmd *exec.Cmd) {}

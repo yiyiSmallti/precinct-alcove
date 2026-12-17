@@ -106,6 +106,20 @@ func TestNotebookOutputCaps(t *testing.T) {
 	}
 }
 
+// TestNotebookKeysAreNew: a notebook read again shares no key with the one
+// before, whose cells may still be running.
+func TestNotebookKeysAreNew(t *testing.T) {
+	const text = `{"cells": [{"cell_type": "code", "source": "1", "metadata": {}, "outputs": []}], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}`
+	a, err := ParseNotebook(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := ParseNotebook(text)
+	if b.Index(a.Cells[0].Key) >= 0 || a.Index(b.Cells[0].Key) >= 0 || a.Insert(1, "code").Key == b.Cells[0].Key {
+		t.Error("two cells share a key")
+	}
+}
+
 func TestKernel(t *testing.T) {
 	dir := t.TempDir()
 	py, ok := FindPython(dir, dir)

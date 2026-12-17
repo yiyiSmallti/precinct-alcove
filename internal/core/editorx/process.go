@@ -41,6 +41,7 @@ func runFilter(ctx context.Context, dir, bin string, args []string, stdin string
 	// A grandchild holding the pipes must not keep Wait from returning.
 	cmd.WaitDelay = time.Second
 	proctree.OwnProcessGroup(cmd)
+	proctree.NoWindow(cmd)
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

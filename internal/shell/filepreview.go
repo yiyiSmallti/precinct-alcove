@@ -180,6 +180,7 @@ func (s *Shell) openFilePreview(ws, path string) {
 			tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
 			st.tab(tab)
 			st.ensurePreviews()
+			st.previews[tab.id].end()
 			st.previews[tab.id] = &filePreviewState{
 				path: meta.Path,
 				meta: meta,

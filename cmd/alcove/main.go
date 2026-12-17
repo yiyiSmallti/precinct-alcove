@@ -178,9 +178,13 @@ func main() {
 			e.PreventDefault()
 			go func() {
 				if n := s.SaveEdits(); n > 0 {
+					where := "回到右栏的编辑器里可以保存它们。"
+					if s.EditsAside() {
+						where = "这些文件在这台电脑上：先从正在看的设备切回本机，再到右栏的编辑器里保存。"
+					}
 					r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
 						Title: "退出 Alcove", Message: fmt.Sprintf("有 %d 个文件还没保存，退出会丢掉这些修改。", n),
-						Detail:  "回到右栏的编辑器里可以保存它们。",
+						Detail:  where,
 						Buttons: []string{"不保存并退出", "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
 					if err != nil || r.Button != 0 {
 						return

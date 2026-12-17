@@ -234,6 +234,19 @@ func (s *Shell) saveEditorSettings(ed app.EditorSettings) {
 	s.saveSettings(s.settings)
 }
 
+// ownSettings is this computer's settings, also while the window shows
+// another device and s.settings are that one's: the files being edited are
+// on this computer, and so are the formatters run on them.
+func (s *Shell) ownSettings() *app.Settings {
+	if s.elsewhere() && s.remote.local != nil {
+		return &s.remote.local.settings
+	}
+	return &s.settings
+}
+
+// elsewhere reports whether the window shows another computer.
+func (s *Shell) elsewhere() bool { return s.isRemote() && !s.showsHost() }
+
 // applyEditorSettingsToOpen updates all currently open editors with the latest
 // editor preferences.
 func (s *Shell) applyEditorSettingsToOpen() {
@@ -246,7 +259,8 @@ func (s *Shell) applyEditorPrefs(e *fileEdit) {
 	if e == nil || e.st == nil {
 		return
 	}
-	ed := s.settings.Editor
+	own := s.ownSettings()
+	ed := own.Editor
 	if !e.wrapOverridden {
 		e.st.SoftWrap = ed.EffectiveWordWrap() && !e.long
 	}
@@ -264,8 +278,8 @@ func (s *Shell) applyEditorPrefs(e *fileEdit) {
 	if sz := ed.EffectiveFontSize(); sz > 0 {
 		e.st.Font.Size = sz
 	}
-	if s.settings.Appearance.CodeFont != "" {
-		e.st.Font.Family = s.settings.Appearance.CodeFont
+	if own.Appearance.CodeFont != "" {
+		e.st.Font.Family = own.Appearance.CodeFont
 	}
 }
 

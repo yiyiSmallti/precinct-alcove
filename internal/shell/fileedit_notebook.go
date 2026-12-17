@@ -120,17 +120,24 @@ func (ns *notebookEditState) pull() {
 	}
 }
 
+// toSource writes the notebook into the edit's buffer when it changed since
+// the last time.
+func (ns *notebookEditState) toSource(e *fileEdit) {
+	if ns.nb != nil && ns.rev != ns.bufRev {
+		applyText(e.buf, ns.nb.Text())
+		if ns.rev == e.savedRev && !e.unsynced {
+			e.buf.MarkSaved()
+		}
+	}
+	ns.bufRev, ns.bufAt = ns.rev, e.buf.Version()
+}
+
 // showSource moves between the cells and the source.
 func (ns *notebookEditState) showSource(e *fileEdit, on bool) {
 	if on {
 		ns.pull()
-		if ns.nb != nil && ns.rev != ns.bufRev {
-			applyText(e.buf, ns.nb.Text())
-			if ns.rev == e.savedRev && !e.unsynced {
-				e.buf.MarkSaved()
-			}
-		}
-		ns.sourceMode, ns.bufRev, ns.bufAt = true, ns.rev, e.buf.Version()
+		ns.toSource(e)
+		ns.sourceMode = true
 		e.autofocus = true
 		return
 	}
@@ -140,7 +147,8 @@ func (ns *notebookEditState) showSource(e *fileEdit, on bool) {
 			ns.err = err.Error()
 			return
 		}
-		// Cells are new ones: what ran in the old ones has no place.
+		// Cells are new ones, with keys of their own: what ran in the old
+		// ones, and is still to come from them, has no place.
 		ns.stopRuns()
 		ns.nb, ns.cells, ns.deleted = nb, map[int]*nbCellView{}, nil
 		ns.rev++
@@ -339,13 +347,16 @@ func (s *Shell) kernelEvent(fp *filePreviewState, e *fileEdit, ev editorx.Kernel
 		}
 		ns.rev++
 	case "done":
+		stopped := ns.stopping
 		ns.running, ns.stopping = 0, false
 		if cell != nil {
 			cell.Count = ev.Count
 			ns.rev++
 		}
-		if !ev.OK {
-			ns.queue = nil // what follows counts on what failed
+		if !ev.OK && !stopped {
+			// What follows counts on what failed. Stopping emptied the queue
+			// itself: what is in it was asked for since.
+			ns.queue = nil
 		}
 	case "dead":
 		why := editorx.Clip(strings.TrimSpace(ev.Text), 300)

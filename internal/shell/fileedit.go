@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -67,6 +68,9 @@ func (s *Shell) editableFile(v *wsView, tk *taskView, meta filepreview.FileMeta)
 	}
 	if v.ws.OwnerName() != workspace.Personal {
 		return false, "只读：组织文件夹不能在这里编辑文件"
+	}
+	if s.elsewhere() {
+		return false, "只读：另一台设备上的文件不能在这里编辑"
 	}
 	if tk != nil && s.readOnly(tk) {
 		return false, "只读：这个任务只能查看"
@@ -177,15 +181,20 @@ func (s *Shell) endEdit(v *wsView, fp *filePreviewState) {
 	fp.edit.cleanup()
 	fp.edit = nil
 	ws, path, dark := v.ws.ID, fp.path, s.lastDark
-	if s.previewOf(v) == fp {
+	if s.views[ws] == v && s.previewOf(v) == fp {
 		go s.reloadFilePreview(ws, path, dark)
 		return
 	}
-	// Its page is out of date: the tab loads it again when it comes back.
+	s.stalePreview(ws, fp)
+}
+
+// stalePreview has fp's page load again when its tab comes back to the
+// front.
+func (s *Shell) stalePreview(ws string, fp *filePreviewState) {
 	if s.loaded[ws] == fp.url {
 		delete(s.loaded, ws)
 	}
-	fp.dark = !dark
+	fp.dark = !s.lastDark
 }
 
 // reloadEdit throws the changes away for the file as it is on disk now.
@@ -215,7 +224,7 @@ func (s *Shell) afterUnsaved(v *wsView, fp *filePreviewState, next func()) {
 		return
 	}
 	e := fp.edit
-	if s.settings.Editor.AutoSave && !e.conflict {
+	if s.ownSettings().Editor.AutoSave && !e.conflict {
 		s.saveFile(v, fp, saveAsk{auto: true, then: next})
 		return
 	}
@@ -227,7 +236,7 @@ func (s *Shell) afterUnsaved(v *wsView, fp *filePreviewState, next func()) {
 // while the buffer has unsaved changes, and shows the prompt.
 func (s *Shell) askUnsaved(v *wsView, next string) bool {
 	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil || !fp.edit.dirty() || fp.path == next || s.settings.Editor.AutoSave {
+	if fp == nil || fp.edit == nil || !fp.edit.dirty() || fp.path == next || s.ownSettings().Editor.AutoSave {
 		return false
 	}
 	fp.edit.next = func() { s.openPath(v.ws.ID, next) }
@@ -254,10 +263,49 @@ func (st *sideState) editing(path string) bool {
 	return true
 }
 
-// allEdits is every file being edited, in every task.
+// allEdits is every file being edited, in every task: also those of this
+// computer's views put aside while the window shows another device.
 func (s *Shell) allEdits(fn func(*wsView, *filePreviewState)) {
+	views := []map[string]*wsView{s.views}
+	if s.remote.local != nil {
+		views = append(views, s.remote.local.views)
+	}
+	for _, vs := range views {
+		for _, v := range vs {
+			v.edits(func(fp *filePreviewState) { fn(v, fp) })
+		}
+	}
+}
+
+// editsHoldDevice reports, and says, that the window cannot leave the device
+// it shows yet: the views of a resident host are dropped on the way to
+// another device, and unsaved files would go with them. This computer's own
+// are put aside and come back.
+func (s *Shell) editsHoldDevice() bool {
+	if !s.isRemote() {
+		return false
+	}
+	n := 0
 	for _, v := range s.views {
-		v.edits(func(fp *filePreviewState) { fn(v, fp) })
+		n += v.unsavedFiles()
+	}
+	if n > 0 {
+		s.notice = fmt.Sprintf("有 %d 个文件还没保存，先保存或放弃修改再切换设备。", n)
+	}
+	return n > 0
+}
+
+// endPreviews ends what the file tabs of views being discarded have running.
+func endPreviews(views map[string]*wsView) {
+	for _, v := range views {
+		for _, fp := range v.homeSide.previews {
+			fp.end()
+		}
+		for _, tk := range v.tasks {
+			for _, fp := range tk.side.previews {
+				fp.end()
+			}
+		}
 	}
 }
 
@@ -311,23 +359,30 @@ func (s *Shell) holdsEdits(v *wsView, tk *taskView) bool {
 
 // keepTaskEdits moves the unsaved files of a task that goes to the
 // workspace's own column, and ends its other edits. The files of its
-// worktree went with it.
+// worktree went with it. Its tabs show the files as they are on disk from
+// then on: 撤销 may bring the task back.
 func (s *Shell) keepTaskEdits(v *wsView, tk *taskView) {
 	for id, fp := range tk.side.previews {
-		if fp == nil || fp.edit == nil {
+		if fp == nil {
 			continue
 		}
-		if !fp.edit.dirty() || taskEditLost(v, tk, fp) {
-			fp.edit.cleanup()
+		if fp.edit == nil || !fp.edit.dirty() || taskEditLost(v, tk, fp) {
+			fp.end()
+			if fp.edit != nil {
+				fp.edit = nil
+				s.stalePreview(v.ws.ID, fp)
+			}
 			continue
 		}
+		shown := &filePreviewState{path: fp.path, meta: fp.meta}
+		s.stalePreview(v.ws.ID, shown)
+		tk.side.previews[id] = shown
 		v.homeSide.preview(id).end()
 		v.homeSide.open(sideTab{kind: tabFile, id: id, path: fp.path})
 		v.homeSide.ensurePreviews()
 		v.homeSide.previews[id] = fp
 		s.notice = "「" + fp.meta.Name + "」还没保存，已移到工作区首页的右栏"
 	}
-	tk.side.previews = nil
 }
 
 // fileEditBody is the 文件 panel while a file is being edited: the editor
@@ -507,6 +562,7 @@ func (s *Shell) openPluginFile(ws, path string) {
 		tab := sideTab{kind: tabOffice, id: fileTabID(meta.Path), path: meta.Path}
 		st.tab(tab)
 		st.ensurePreviews()
+		st.previews[tab.id].end()
 		st.previews[tab.id] = &filePreviewState{path: meta.Path, meta: meta, starting: true}
 		ok = true
 	})

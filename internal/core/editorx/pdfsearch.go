@@ -63,7 +63,10 @@ func parsePDFText(ctx context.Context, data []byte) (t *PDFText, err error) {
 			t, err = nil, errors.New("PDF 的内容读不出来")
 		}
 	}()
-	f := readPDF(data)
+	f := readPDF(ctx, data)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if f.encrypted {
 		return nil, errors.New("PDF 加了密，没法查找文字")
 	}
@@ -96,6 +99,9 @@ func parsePDFText(ctx context.Context, data []byte) (t *PDFText, err error) {
 			t.Blank++
 		}
 		t.pages = append(t.pages, text)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return t, nil
 }

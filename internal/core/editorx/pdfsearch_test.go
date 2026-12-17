@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func flate(s string) string {
@@ -94,6 +95,41 @@ func TestPDFTextRefuses(t *testing.T) {
 	cancel()
 	if _, err := parsePDFText(ctx, testPDF("", "<< /Type /Page >>")); err == nil {
 		t.Error("a stopped read went on")
+	}
+}
+
+// TestPDFTextManyObjects: the time to read a file goes with its size, not
+// with its size times its objects, and a stopped read ends at once.
+func TestPDFTextManyObjects(t *testing.T) {
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] >>", "<< /Type /Page /Contents 4 0 R >>",
+		pdfStream("", "BT /F 10 Tf (needle) Tj ET")}
+	for range 20000 {
+		objs = append(objs, pdfStream("", strings.Repeat("x", 2000)))
+	}
+	data := testPDF("/Root 1 0 R", objs...)
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if f := readPDF(stopped, data); len(f.objs) != 0 {
+		t.Errorf("a stopped read took %d objects", len(f.objs))
+	}
+	// A fraction of a second; minutes when each object searches the rest of
+	// the file.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	start := time.Now()
+	doc, err := parsePDFText(ctx, data)
+	if err != nil {
+		t.Fatalf("%d MiB: %v", len(data)>>20, err)
+	}
+	t.Logf("%d MiB, %d objects: %v", len(data)>>20, len(objs), time.Since(start))
+	if len(doc.Search("needle", false)) != 1 {
+		t.Error("the text was not found")
+	}
+
+	// Updated files have a trailer for each update; the last one counts.
+	old := testPDF("/Root 9 0 R", "<< /Type /Catalog /Pages 2 0 R >>")
+	if f := readPDF(t.Context(), append(old, testPDF("/Root 1 0 R", objs[:4]...)...)); f.root != pdfRef(1) || len(f.objs) != 4 {
+		t.Errorf("an updated file: root %v, %d objects", f.root, len(f.objs))
 	}
 }
 

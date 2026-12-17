@@ -65,7 +65,7 @@ type navResultItem struct {
 }
 
 func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l editLoad) {
-	e.buf.SetLineEnding(editorx.ResolveLineEnding(l.text, s.settings.Editor.EffectiveEndOfLine(), runtime.GOOS == "windows"))
+	e.buf.SetLineEnding(editorx.ResolveLineEnding(l.text, s.ownSettings().Editor.EffectiveEndOfLine(), runtime.GOOS == "windows"))
 	e.savedEOL = e.buf.LineEnding()
 	s.applyEditorPrefs(e)
 
@@ -110,7 +110,7 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 
 	switch fp.meta.Kind {
 	case filepreview.KindMarkdown:
-		e.mdSplit = s.settings.Editor.MarkdownSplit
+		e.mdSplit = s.ownSettings().Editor.MarkdownSplit
 	case filepreview.KindCSV:
 		e.csvEdit = newCSVEdit(fp.path, e.buf)
 	case filepreview.KindNotebook:
@@ -134,7 +134,7 @@ func (s *Shell) formatEdit(fp *filePreviewState) {
 	}
 	e.formatting = true
 	at := e.buf.Version()
-	req := editorx.FormatRequest{File: fp.path, Root: e.root, Text: e.buf.String(), Command: s.settings.Editor.FormatCommand}
+	req := editorx.FormatRequest{File: fp.path, Root: e.root, Text: e.buf.String(), Command: s.ownSettings().Editor.FormatCommand}
 	var out editorx.FormatResult
 	var err error
 	s.aside(func() {
@@ -559,7 +559,7 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, e *fileEdit) {
 }
 
 func (s *Shell) hasEditNote(e *fileEdit) bool {
-	return e.saving || s.settings.Editor.AutoSave || e.statusNote != "" && time.Since(e.statusTime) < editNoteFor
+	return e.saving || s.ownSettings().Editor.AutoSave || e.statusNote != "" && time.Since(e.statusTime) < editNoteFor
 }
 
 // editNoteFor is how long what was just done stays said.
@@ -571,11 +571,11 @@ func (s *Shell) editNote(c *ui.Context, pal *palette, e *fileEdit) {
 	switch {
 	case e.saving:
 		ui.Text(c, "正在保存…").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
-	case s.settings.Editor.AutoSave && e.conflict:
+	case s.ownSettings().Editor.AutoSave && e.conflict:
 		ui.Text(c, "自动保存已暂停").FontSize(11.5).TextColor(pal.waiting).Shrink(0)
 	case e.statusNote != "" && time.Since(e.statusTime) < editNoteFor:
 		ui.Text(c, e.statusNote).FontSize(11.5).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(e.statusNote)
-	case s.settings.Editor.AutoSave:
+	case s.ownSettings().Editor.AutoSave:
 		ui.Text(c, "自动保存已开").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 	}
 }

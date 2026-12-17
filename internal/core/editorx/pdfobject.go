@@ -3,6 +3,7 @@ package editorx
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/ascii85"
 	"errors"
 	"io"
@@ -238,29 +239,46 @@ func (l *pdfLexer) hex() pdfStr {
 }
 
 type pdfFile struct {
+	ctx       context.Context
 	objs      map[int]pdfObj
 	root      any
 	encrypted bool
 }
 
-// readPDF finds the objects of a file, the last of a number winning.
-func readPDF(data []byte) *pdfFile {
-	f := &pdfFile{objs: map[int]pdfObj{}}
-	for at := 0; ; {
-		i := bytes.Index(data[at:], []byte("obj"))
-		j := bytes.Index(data[at:], []byte("trailer"))
-		if j >= 0 && (i < 0 || j < i) {
-			l := &pdfLexer{b: data, i: at + j + len("trailer")}
-			if d, ok := l.next(0); ok {
+// readPDF finds the objects of a file, the last of a number winning. It
+// stops where it is when ctx ends. Each byte is looked at a few times at
+// most, however many objects there are: files come with a hundred thousand.
+func readPDF(ctx context.Context, data []byte) *pdfFile {
+	f := &pdfFile{ctx: ctx, objs: map[int]pdfObj{}}
+	// Where word is from at on, the end of the file when it is nowhere.
+	find := func(word string, at int) int {
+		if i := bytes.Index(data[at:], []byte(word)); i >= 0 {
+			return at + i
+		}
+		return len(data)
+	}
+	at, pos, trailer := 0, -1, -1
+	for ctx.Err() == nil {
+		// Searched for again only once passed.
+		if pos < at {
+			pos = find("obj", at)
+		}
+		if trailer < at {
+			trailer = find("trailer", at)
+		}
+		if trailer < pos {
+			at = trailer + len("trailer")
+			l := &pdfLexer{b: data, i: at}
+			if l.space(); bytes.HasPrefix(data[l.i:], []byte("<<")) {
+				d, _ := l.next(0)
 				f.trailer(d)
+				at = l.i
 			}
-			at += j + len("trailer")
 			continue
 		}
-		if i < 0 {
+		if pos == len(data) {
 			break
 		}
-		pos := at + i
 		at = pos + 3
 		num, ok := pdfObjNumber(data, pos)
 		if !ok {
@@ -269,7 +287,7 @@ func readPDF(data []byte) *pdfFile {
 		l := &pdfLexer{b: data, i: at}
 		v, ok := l.next(0)
 		if !ok {
-			continue
+			break // the end of the file
 		}
 		o := pdfObj{v: v}
 		l.space()
@@ -358,6 +376,9 @@ func (f *pdfFile) objectStream(o pdfObj) {
 	}
 	head := &pdfLexer{b: body[:int(first)], content: true}
 	for range int(min(n, 1e6)) {
+		if f.ctx.Err() != nil {
+			return
+		}
 		num, ok1 := head.next(0)
 		off, ok2 := head.next(0)
 		a, isNum := num.(float64)
@@ -414,6 +435,9 @@ func (f *pdfFile) streamOf(v any) []byte {
 var errPDFFilter = errors.New("unsupported filter")
 
 func (f *pdfFile) decode(o pdfObj) ([]byte, error) {
+	if err := f.ctx.Err(); err != nil {
+		return nil, err
+	}
 	d, ok := o.v.(pdfDict)
 	if !ok || o.stream == nil {
 		return nil, errPDFFilter

@@ -99,7 +99,7 @@ func (e *fileEdit) stopAutoSave() {
 func (s *Shell) scheduleAutoSave(v *wsView, fp *filePreviewState) {
 	e := fp.edit
 	at := e.stamp()
-	if !s.settings.Editor.AutoSave || e.conflict || e.saving || !e.dirty() || at == e.autoStuck {
+	if !s.ownSettings().Editor.AutoSave || e.conflict || e.saving || !e.dirty() || at == e.autoStuck {
 		e.stopAutoSave()
 		return
 	}
@@ -108,10 +108,10 @@ func (s *Shell) scheduleAutoSave(v *wsView, fp *filePreviewState) {
 	}
 	e.stopAutoSave()
 	e.autoAt = at
-	e.autoTimer = time.AfterFunc(s.settings.Editor.EffectiveAutoSaveDelay(), func() {
+	e.autoTimer = time.AfterFunc(s.ownSettings().Editor.EffectiveAutoSaveDelay(), func() {
 		s.post(func() {
 			// The tab may be behind another by now: it is saved all the same.
-			if e.closed || e.conflict || !s.settings.Editor.AutoSave || !e.dirty() {
+			if e.closed || e.conflict || !s.ownSettings().Editor.AutoSave || !e.dirty() {
 				return
 			}
 			s.saveFile(v, fp, saveAsk{auto: true})
@@ -165,12 +165,17 @@ func (s *Shell) saveFile(v *wsView, fp *filePreviewState, ask saveAsk) {
 	}
 	at := e.stamp()
 	job := saveJob{path: fp.path, eol: at.eol, disk: e.disk, overwrite: ask.overwrite}
-	prefs := s.settings.Editor
+	prefs := s.ownSettings().Editor
 	if ns := e.nbEdit; ns != nil && !ns.sourceMode {
 		ns.pull()
 		at = e.stamp()
 		job.nb = ns.nb.Clone()
 	} else {
+		if ns != nil && ns.nb != nil && e.buf.Version() == ns.bufAt {
+			// A cell that went on running behind the source has new output.
+			ns.toSource(e)
+			at = e.stamp()
+		}
 		job.text = e.buf.String()
 		job.finalNewline = prefs.InsertFinalNewline
 	}
@@ -369,7 +374,7 @@ func writeAtomic(path string, data []byte, still func() error) error {
 // UI thread.
 func (s *Shell) SaveEdits() int {
 	s.mu.Lock()
-	if s.settings.Editor.AutoSave {
+	if s.ownSettings().Editor.AutoSave {
 		s.allEdits(func(v *wsView, fp *filePreviewState) {
 			if fp.edit.dirty() && !fp.edit.conflict {
 				s.saveFile(v, fp, saveAsk{auto: true})
@@ -397,12 +402,17 @@ func (s *Shell) SaveEdits() int {
 func (s *Shell) EditsUnsaved() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, v := range s.views {
-		if v.unsavedFiles() > 0 {
-			return true
-		}
-	}
-	return false
+	unsaved := false
+	s.allEdits(func(_ *wsView, fp *filePreviewState) { unsaved = unsaved || fp.edit.dirty() })
+	return unsaved
+}
+
+// EditsAside reports whether the window shows another device, so that the
+// files being edited are not on screen.
+func (s *Shell) EditsAside() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.elsewhere()
 }
 
 // CloseEdits ends the notebooks' Pythons before Alcove quits.

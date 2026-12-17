@@ -111,6 +111,7 @@ func StartKernel(py Python, dir string, on func(KernelEvent)) (*Kernel, error) {
 		return nil, err
 	}
 	proctree.OwnProcessGroup(cmd)
+	proctree.NoWindow(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

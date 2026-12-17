@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 const (
@@ -30,12 +31,11 @@ type Notebook struct {
 	fields jsonObject
 	indent string
 	minor  int
-	keys   int
 }
 
 // NotebookCell is one cell.
 type NotebookCell struct {
-	Key     int // tells cells apart while the notebook is open
+	Key     int // one no other cell has, of any notebook read before either
 	Type    string
 	Source  string
 	Count   int // execution_count, 0 when it has not run
@@ -202,7 +202,7 @@ func ParseNotebook(text string) (*Notebook, error) {
 		return nil, errors.New("笔记本里没有单元列表")
 	}
 	for _, f := range cells {
-		c := &NotebookCell{Key: nb.key(), fields: f, Source: nbText(f.get("source"))}
+		c := &NotebookCell{Key: newCellKey(), fields: f, Source: nbText(f.get("source"))}
 		_ = json.Unmarshal(f.get("cell_type"), &c.Type)
 		_ = json.Unmarshal(f.get("execution_count"), &c.Count)
 		var outs []json.RawMessage
@@ -219,10 +219,12 @@ func ParseNotebook(text string) (*Notebook, error) {
 	return nb, nil
 }
 
-func (nb *Notebook) key() int {
-	nb.keys++
-	return nb.keys
-}
+var cellKeys atomic.Int64
+
+// newCellKey is a key not given before. A notebook read again has new ones,
+// so that what a Python still sends for the cells it ran goes to none of
+// them.
+func newCellKey() int { return int(cellKeys.Add(1)) }
 
 func parseOutput(raw json.RawMessage) NotebookOutput {
 	var v struct {
@@ -312,7 +314,7 @@ func (nb *Notebook) Insert(at int, kind string) *NotebookCell {
 		f = append(f, jsonField{"id", rawJSON(hex.EncodeToString(id[:]))})
 	}
 	f = append(f, jsonField{"metadata", json.RawMessage("{}")})
-	c := &NotebookCell{Key: nb.key(), Type: kind, kind: kind, fields: f}
+	c := &NotebookCell{Key: newCellKey(), Type: kind, kind: kind, fields: f}
 	nb.Cells = slices.Insert(nb.Cells, max(0, min(at, len(nb.Cells))), c)
 	return c
 }

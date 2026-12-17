@@ -223,13 +223,16 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 	// A removal still waiting on its undo is carried out on the device it
 	// was made on, before the window shows another.
 	s.commitUndo()
-	s.remote.switchGen++
-	gen := s.remote.switchGen
+	gen := s.remote.switchGen + 1
 	// A window of a resident host has no device of its own to show (ADR
 	// 0017 第 2 期): 本机 is the host.
 	if deviceID == "" && s.hostID != "" {
 		deviceID = s.hostID
 	}
+	if deviceID != s.remote.activeID && s.editsHoldDevice() {
+		return
+	}
+	s.remote.switchGen = gen
 	if deviceID == "" {
 		s.remote.switching = false
 		s.restoreLocalLocked()
@@ -288,6 +291,9 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 				// client that is never reconnected.
 				s.notice = "与目标设备的加密连接已断开，请重新选择该设备重连。"
 				return
+			}
+			if deviceID != s.remote.activeID && s.editsHoldDevice() {
+				return // typed while it connected
 			}
 			s.applyRemoteSnapshotLocked(rc, &snap)
 		})
@@ -415,6 +421,7 @@ func (s *Shell) restoreLocalLocked() {
 	s.remote.local = nil
 	retirePromptsLocked(s.views, never, never)
 	closeHostScreens(s.views)
+	endPreviews(s.views)
 	s.remote.activeID = ""
 	s.remote.activeName = ""
 	s.remote.activeTransport = ""
@@ -462,6 +469,7 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		// The host screens of the views left behind go with them.
 		if wasRemote {
 			closeHostScreens(s.views)
+			endPreviews(s.views)
 		}
 	}
 	// Pending prompts still pending in the new snapshot keep their view

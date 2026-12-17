@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"strconv"
 	"sync"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -12,6 +13,17 @@ import (
 // OwnProcessGroup is a no-op on Windows; Contain puts the started process
 // in a job object instead.
 func OwnProcessGroup(cmd *exec.Cmd) {}
+
+// NoWindow keeps a console program from opening a console window. Alcove is
+// a windowed program with no console to share, so Windows would give each
+// one a window of its own. The program still has a console, not shown, which
+// what it starts in turn shares. Windows the program opens itself do show.
+func NoWindow(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+}
 
 var jobs sync.Map // *exec.Cmd -> windows.Handle
 
@@ -52,7 +64,9 @@ func Contain(cmd *exec.Cmd) {
 // descendants orphaned by cmd's exit. Safe to call again, and after cmd
 // has exited.
 func KillTree(cmd *exec.Cmd) error {
-	err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
+	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	NoWindow(kill)
+	err := kill.Run()
 	if j, ok := jobs.LoadAndDelete(cmd); ok {
 		job := j.(windows.Handle)
 		jerr := windows.TerminateJobObject(job, 1)
