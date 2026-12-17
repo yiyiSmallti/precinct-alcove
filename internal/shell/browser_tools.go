@@ -124,7 +124,7 @@ func (s *Shell) profileFor(scope string) *webProfile {
 	}
 	store, l, err := browser.Open(root, scope)
 	if err != nil {
-		s.notice = "无法加载浏览器数据，已暂停保存：" + describe(err)
+		s.notice = tx("无法加载浏览器数据，已暂停保存：") + describe(err)
 	}
 	if scope != "" && !browser.Saved(root, scope) {
 		l.Engine = s.profileFor("").Engine
@@ -146,7 +146,7 @@ func (s *Shell) saveBrowser(p *webProfile) {
 	go func() {
 		defer s.saves.pending.Done()
 		if err := p.store.Save(data, rev); err != nil {
-			s.post(func() { s.notice = "保存浏览器数据失败：" + describe(err) })
+			s.post(func() { s.notice = tx("保存浏览器数据失败：") + describe(err) })
 		}
 	}()
 }
@@ -248,9 +248,9 @@ func browserPermission(req mygo.PermissionRequest) string {
 		if label == "" {
 			return ""
 		}
-		labels = append(labels, label)
+		labels = append(labels, tx(label))
 	}
-	return fmt.Sprintf("允许 %s://%s 使用%s吗？", u.Scheme, u.Host, strings.Join(labels, "、"))
+	return fmt.Sprintf(tx("允许 %s://%s 使用%s吗？"), u.Scheme, u.Host, strings.Join(labels, tx("、")))
 }
 
 // Find can start before the asynchronous design pause completes. Its
@@ -275,7 +275,7 @@ func (s *Shell) findPage(t *browserTab, next, back bool) {
 				return
 			}
 			if err != nil {
-				s.notice = "页内查找失败：" + describe(err)
+				s.notice = tx("页内查找失败：") + describe(err)
 				return
 			}
 			t.matches = res
@@ -308,7 +308,7 @@ func (s *Shell) readRecords(t *browserTab, clear bool) {
 		var entries []string
 		err := pageJSON(t.view.Page(), code, &entries)
 		if err != nil {
-			entries = []string{"无法读取记录，请刷新网页重试"}
+			entries = []string{tx("无法读取记录，请刷新网页重试")}
 		}
 		entries = entries[:min(200, len(entries))]
 		for i, line := range entries {

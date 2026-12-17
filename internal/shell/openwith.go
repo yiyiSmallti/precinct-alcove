@@ -17,7 +17,7 @@ import (
 // others, the system's own choice and the settings under it.
 func (s *Shell) openWithMenu(m *ui.Menu, path string, line int, folder bool) {
 	def := fileops.DefaultEditor(s.settings.Files.Editors, s.settings.Files.DefaultEditor)
-	if m.Item("用 " + def.Label + " 打开").Chosen() {
+	if m.Item(fmt.Sprintf(tx("用 %s 打开"), def.Label)).Chosen() {
 		s.launchEditor(def, path, line, folder)
 	}
 	m.Submenu(tx("用…打开"), func(m *ui.Menu) { s.editorItems(m, path, line, folder) })
@@ -30,10 +30,10 @@ func (s *Shell) editorItems(m *ui.Menu, path string, line int, folder bool) {
 		}
 	}
 	m.Separator()
-	if s.OpenPath != nil && m.Item("系统默认程序").Chosen() {
+	if s.OpenPath != nil && m.Item(tx("系统默认程序")).Chosen() {
 		go s.openDefault(path)
 	}
-	if m.Item("设置编辑器…").Chosen() {
+	if m.Item(tx("设置编辑器…")).Chosen() {
 		s.page, s.prefs.tab = PageSettings, tabOther
 	}
 }
@@ -42,7 +42,7 @@ func (s *Shell) editorItems(m *ui.Menu, path string, line int, folder bool) {
 func (s *Shell) previewOpenMenu(m *ui.Menu, fp *filePreviewState) {
 	path := fp.path
 	if s.Reveal != nil {
-		if m.Item("在文件夹中显示").Chosen() {
+		if m.Item(tx("在文件夹中显示")).Chosen() {
 			go s.Reveal(path)
 		}
 		m.Separator()
@@ -98,18 +98,18 @@ func (s *Shell) openWithSettings(c *ui.Context, pal *palette) {
 				ui.Text(c, ed.Label).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				ui.Text(c, ed.Command).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if found, known := f.found[ed.Command]; known && !found {
-					ui.Text(c, "没有找到").FontSize(12).TextColor(pal.waiting).Shrink(0)
+					ui.Text(c, tx("没有找到")).FontSize(12).TextColor(pal.waiting).Shrink(0)
 				}
 				ui.Spacer(c)
 				if ed.ID == def.ID {
-					tag(c, pal, "默认")
-				} else if smallButton(c, btnGhost, "设为默认").Label("把 " + ed.Label + " 设为默认").Clicked() {
+					tag(c, pal, tx("默认"))
+				} else if smallButton(c, btnGhost, tx("设为默认")).Label(fmt.Sprintf(tx("把 %s 设为默认"), ed.Label)).Clicked() {
 					save(list, ed.ID)
 				}
-				if smallIconButton(c, pal, icPencil, "修改 "+ed.Label).Clicked() {
+				if smallIconButton(c, pal, icPencil, fmt.Sprintf(tx("修改 %s"), ed.Label)).Clicked() {
 					*f = editorForm{open: true, focus: true, id: ed.ID, label: ed.Label, command: ed.Command, found: f.found}
 				}
-				if len(list) > 1 && smallIconButton(c, pal, icClose, "移除 "+ed.Label).Clicked() {
+				if len(list) > 1 && smallIconButton(c, pal, icClose, fmt.Sprintf(tx("移除 %s"), ed.Label)).Clicked() {
 					save(slices.Delete(slices.Clone(list), i, i+1), def.ID)
 				}
 			})
@@ -118,10 +118,10 @@ func (s *Shell) openWithSettings(c *ui.Context, pal *palette) {
 			s.editorRow(c, pal, list, func(list []fileops.ExternalEditor) { save(list, def.ID) })
 		}
 		ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-			if usableButton(c, btnSecondary, "添加编辑器", len(list) < fileops.MaxExternalEditors && !f.open).Clicked() && len(list) < fileops.MaxExternalEditors && !f.open {
+			if usableButton(c, btnSecondary, tx("添加编辑器"), len(list) < fileops.MaxExternalEditors && !f.open).Clicked() && len(list) < fileops.MaxExternalEditors && !f.open {
 				*f = editorForm{open: true, focus: true, found: f.found}
 			}
-			ui.Text(c, "命令里可以用 {file}、{line}、{col} 表示文件、行号和列号").FontSize(12).TextColor(pal.subtle).Shrink(1).MinWidth(0)
+			ui.Text(c, tx("命令里可以用 {file}、{line}、{col} 表示文件、行号和列号")).FontSize(12).TextColor(pal.subtle).Shrink(1).MinWidth(0)
 		})
 	})
 }
@@ -132,15 +132,15 @@ func (s *Shell) editorRow(c *ui.Context, pal *palette, list []fileops.ExternalEd
 	ui.Column(c).Key("editor-form").Padding(8, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		done := false
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			name := textField(c, pal, &f.label, btnM, true).Placeholder("名称").Label("编辑器名称").Width(140)
-			command := textField(c, pal, &f.command, btnM, true).Placeholder("命令，比如 code 或 /路径/编辑器 {file}").Label("编辑器命令").Grow(1).MinWidth(0)
+			name := textField(c, pal, &f.label, btnM, true).Placeholder(tx("名称")).Label(tx("编辑器名称")).Width(140)
+			command := textField(c, pal, &f.command, btnM, true).Placeholder(tx("命令，比如 code 或 /路径/编辑器 {file}")).Label(tx("编辑器命令")).Grow(1).MinWidth(0)
 			if f.focus {
 				name.Focus()
 				f.focus = false
 			}
 			done = name.Submitted() || command.Submitted()
-			done = button(c, btnPrimary, "保存编辑器").Clicked() || done
-			if button(c, btnGhost, "取消").Clicked() {
+			done = button(c, btnPrimary, tx("保存编辑器")).Clicked() || done
+			if button(c, btnGhost, tx("取消")).Clicked() {
 				f.open = false
 			}
 		})
@@ -153,10 +153,10 @@ func (s *Shell) editorRow(c *ui.Context, pal *palette, list []fileops.ExternalEd
 		ed := fileops.ExternalEditor{ID: f.id, Label: strings.TrimSpace(f.label), Command: strings.TrimSpace(f.command)}
 		switch err := fileops.ValidateEditorCommand(ed.Command); {
 		case ed.Label == "":
-			f.err = "给它起个名称"
+			f.err = tx("给它起个名称")
 			return
 		case err != nil:
-			f.err = err.Error()
+			f.err = describe(err)
 			return
 		}
 		list = slices.Clone(list)

@@ -207,10 +207,10 @@ func (s *Shell) terminalFilesDialog(c *ui.Context, pal *palette, v *wsView, a *t
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
-		panel.Key("terminal-files").Width(480).MaxWidthPercent(92).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip().Label("选择要打开的文件")
+		panel.Key("terminal-files").Width(480).MaxWidthPercent(92).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip().Label(tx("选择要打开的文件"))
 		ui.Column(c).Padding(20).Gap(12).Children(func() {
-			heading(c, "选择要打开的文件", headingCard)
-			ui.Text(c, "终端里有多个同名文件").FontSize(13).TextColor(pal.subtle)
+			heading(c, tx("选择要打开的文件"), headingCard)
+			ui.Text(c, tx("终端里有多个同名文件")).FontSize(13).TextColor(pal.subtle)
 			ui.Scroll(c).MaxHeight(216).Children(func() {
 				for _, file := range a.files {
 					if button(c.Key(file), btnGhost, file).Tooltip(file).Clicked() {
@@ -220,7 +220,7 @@ func (s *Shell) terminalFilesDialog(c *ui.Context, pal *palette, v *wsView, a *t
 				}
 			})
 			ui.Row(c).Justify(ui.End).Children(func() {
-				if button(c, btnGhost, "取消").Clicked() {
+				if button(c, btnGhost, tx("取消")).Clicked() {
 					open = false
 				}
 			})

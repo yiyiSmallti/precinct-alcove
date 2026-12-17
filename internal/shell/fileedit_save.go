@@ -323,7 +323,7 @@ func (s *Shell) saved(v *wsView, fp *filePreviewState, e *fileEdit, ask saveAsk,
 	}
 	if e.closed {
 		if r.err != nil && !errors.Is(r.err, errSaveCanceled) {
-			s.notice = "「" + fp.meta.Name + "」没有保存：" + describe(r.err)
+			s.notice = fmt.Sprintf(tx("「%s」没有保存：%s"), fp.meta.Name, describe(r.err))
 		}
 		return
 	}
@@ -363,13 +363,13 @@ func (s *Shell) saved(v *wsView, fp *filePreviewState, e *fileEdit, ask saveAsk,
 	}
 	switch {
 	case r.formatErr != nil:
-		e.setStatus("已保存，没有格式化：" + editorx.FirstLine(r.formatErr.Error()))
+		e.setStatus(fmt.Sprintf(tx("已保存，没有格式化：%s"), editorx.FirstLine(r.formatErr.Error())))
 	case ask.auto:
-		e.setStatus("已自动保存")
+		e.setStatus(tx("已自动保存"))
 	case r.tool != "":
-		e.setStatus("已保存，用 " + r.tool + " 格式化")
+		e.setStatus(fmt.Sprintf(tx("已保存，用 %s 格式化"), r.tool))
 	default:
-		e.setStatus("已保存")
+		e.setStatus(tx("已保存"))
 	}
 	if again != nil {
 		if again.then == nil {

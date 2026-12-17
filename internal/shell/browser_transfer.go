@@ -19,7 +19,7 @@ func downloadFailed(err error) string {
 	if errors.Is(err, webnative.ErrCanceled) {
 		return tx("已取消")
 	}
-	return "下载失败：" + describe(err)
+	return fmt.Sprintf(tx("下载失败：%s"), describe(err))
 }
 
 // downloadEnded hears that the download written to path is over, on the UI
@@ -42,7 +42,7 @@ func (s *Shell) downloadEnded(tab *browserTab, path string, err error) {
 				item.done = true
 				item.status = "已完成"
 			}
-			s.notice = item.name + " · " + item.status
+			s.notice = fmt.Sprintf(tx("%s · %s"), item.name, tx(item.status))
 			break
 		}
 	})
@@ -139,11 +139,11 @@ func sizeText(n int64) string {
 func (s *Shell) downloadRows(c *ui.Context, pal *palette, t *browserTab) {
 	p := t.profile
 	if len(p.downloads) == 0 {
-		ui.Text(c, "还没有下载").FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, tx("还没有下载")).FontSize(12).TextColor(pal.subtle)
 	}
 	for i := range p.downloads {
 		item := &p.downloads[i]
-		status := item.status
+		status := tx(item.status)
 		if item.paused {
 			status = tx("已暂停")
 		}
@@ -164,7 +164,7 @@ func (s *Shell) downloadRows(c *ui.Context, pal *palette, t *browserTab) {
 					s.steer(p, item, webnative.Transfer.Cancel, false)
 				}
 			}
-			if item.done && s.Reveal != nil && smallButton(c, btnGhost, "显示文件").Clicked() {
+			if item.done && s.Reveal != nil && smallButton(c, btnGhost, tx("显示文件")).Clicked() {
 				go s.Reveal(item.path)
 			}
 		})

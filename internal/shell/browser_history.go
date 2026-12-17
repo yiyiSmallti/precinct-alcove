@@ -1,20 +1,21 @@
 package shell
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
 func (s *Shell) historyActions(c *ui.Context, t *browserTab) {
-	if len(t.removed) != 0 && smallButton(c, btnGhost, "撤销").Tooltip("恢复上次移除的历史记录").Clicked() {
+	if len(t.removed) != 0 && smallButton(c, btnGhost, tx("撤销")).Tooltip(tx("恢复上次移除的历史记录")).Clicked() {
 		t.profile.RestoreHistory(t.removed)
 		t.pendingClear, t.removed = "", nil
 		s.saveBrowser(t.profile)
 	}
-	smallUsableButton(c, btnGhost, "清除", len(t.profile.History) > 0).PopoverMenuButton(func(m *ui.Menu) {
+	smallUsableButton(c, btnGhost, tx("清除"), len(t.profile.History) > 0).PopoverMenuButton(func(m *ui.Menu) {
 		for _, label := range []string{"最近一小时", "今天", "全部"} {
-			if m.Item(label).Chosen() {
+			if m.Item(tx(label)).Chosen() {
 				t.pendingClear = label
 			}
 		}
@@ -23,11 +24,11 @@ func (s *Shell) historyActions(c *ui.Context, t *browserTab) {
 
 func (s *Shell) confirmHistoryClear(c *ui.Context, t *browserTab) {
 	ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-		ui.Text(c, "清除"+t.pendingClear+"的历史？").FontSize(12).Grow(1).MinWidth(0)
-		if smallButton(c, btnGhost, "取消").Clicked() {
+		ui.Text(c, fmt.Sprintf(tx("清除%s的历史？"), tx(t.pendingClear))).FontSize(12).Grow(1).MinWidth(0)
+		if smallButton(c, btnGhost, tx("取消")).Clicked() {
 			t.pendingClear = ""
 		}
-		if smallButton(c, btnSecondary, "确认清除").Clicked() {
+		if smallButton(c, btnSecondary, tx("确认清除")).Clicked() {
 			s.clearHistory(t, time.Now())
 		}
 	})
@@ -49,6 +50,6 @@ func (s *Shell) clearHistory(t *browserTab, now time.Time) {
 		t.removed = removed
 		s.saveBrowser(t.profile)
 	} else {
-		s.notice = "所选时间范围内没有历史记录"
+		s.notice = tx("所选时间范围内没有历史记录")
 	}
 }

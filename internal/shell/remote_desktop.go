@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -172,11 +173,11 @@ func (s *Shell) RemoteTaskChange(r mesh.TaskMutation, remove bool, perform func(
 
 func (s *Shell) askRemoteChange(v *wsView, t *taskView, remove, discard bool) {
 	if !s.canControlDesktop() {
-		s.notice = "请确认连接正常且拥有完全控制权限"
+		s.notice = tx("请确认连接正常且拥有完全控制权限")
 		return
 	}
 	if s.remote.activeSnap == nil || s.remote.activeSnap.DesktopEpoch == "" {
-		s.notice = "请先更新目标设备上的 Alcove"
+		s.notice = tx("请先更新目标设备上的 Alcove")
 		return
 	}
 	s.remote.change = &desktopChange{s.remote.activeClient, v, t, remove, discard}
@@ -192,24 +193,24 @@ func (s *Shell) remoteChangeDialog(c *ui.Context, pal *palette) {
 		s.remote.change = nil
 		return
 	}
-	action, method := "合并到工作区", mesh.MethodTaskMerge
+	action, method := tx("合并到工作区"), mesh.MethodTaskMerge
 	if d.remove {
-		action, method = "删除远端任务", mesh.MethodTaskDelete
+		action, method = tx("删除远端任务"), mesh.MethodTaskDelete
 	}
 	if d.discard {
-		action = "丢弃未合并的改动并删除"
+		action = tx("丢弃未合并的改动并删除")
 	}
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("remote-task-confirm").Width(440).MaxWidthPercent(92).Radius(radL).Background(pal.content).Padding(20).Gap(12)
 		heading(c, action, headingCard)
-		ui.Text(c, "目标设备「"+s.remote.activeName+"」 · "+s.wsName(v.ws)+"\n"+clipRunes(taskTitle(t), 100)).FontSize(13)
+		ui.Text(c, fmt.Sprintf(tx("目标设备「%s」 · %s\n%s"), s.remote.activeName, s.wsName(v.ws), clipRunes(taskTitle(t), 100))).FontSize(13)
 		if d.remove {
-			ui.Text(c, "此操作无法撤销。").FontSize(13).TextColor(c.Theme().Danger)
+			ui.Text(c, tx("此操作无法撤销。")).FontSize(13).TextColor(c.Theme().Danger)
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if button(c, btnSecondary, "取消").Clicked() {
+			if button(c, btnSecondary, tx("取消")).Clicked() {
 				open = false
 			}
 			if button(c, btnPrimary, action).Disabled(t.merging || t.session.Running()).Clicked() {
@@ -227,15 +228,15 @@ func (s *Shell) remoteChangeDialog(c *ui.Context, pal *palette) {
 						}
 						if err != nil {
 							t.err = describe(err)
-							s.notice = action + "失败：" + t.err
-							t.confirmDiscard = d.remove && !d.discard && clientAlive(d.rc) && (strings.Contains(t.err, "合并的改动") || strings.Contains(t.err, "合回的改动"))
+							s.notice = fmt.Sprintf(tx("%s失败："), action) + t.err
+							t.confirmDiscard = d.remove && !d.discard && clientAlive(d.rc) && (strings.Contains(err.Error(), "合并的改动") || strings.Contains(err.Error(), "合回的改动"))
 							return
 						}
 						if d.remove {
 							s.removeTaskView(v, t)
 							s.detachSpaceChildren(spaceRef(v, t))
 						}
-						s.notice = action + "成功"
+						s.notice = fmt.Sprintf(tx("%s成功"), action)
 						s.refreshActiveRemote()
 					})
 				}()

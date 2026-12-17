@@ -576,7 +576,7 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 			full, err := s.withAttachments(input, text)
 			if err != nil {
 				setDraft(input, text)
-				ch.err = err.Error()
+				ch.err = tx(err.Error())
 				return
 			}
 			s.sendBot(ct, ch, full)
@@ -1017,7 +1017,7 @@ func (s *Shell) addBotAutomation(ct app.Contact) {
 	}
 	cron, err := scheduleCron(form.at, form.weekday)
 	if err != nil {
-		form.err = err.Error()
+		form.err = tx(err.Error())
 		return
 	}
 	form.busy, form.err = true, ""
@@ -1395,7 +1395,7 @@ func (s *Shell) botCardAction(ct app.Contact, ch *botChat, msgID, action string)
 		s.post(func() {
 			delete(ch.busy, msgID)
 			if err != nil {
-				ch.err = err.Error()
+				ch.err = tx(err.Error())
 			}
 			s.loadContacts()
 		})
@@ -1686,7 +1686,7 @@ func (s *Shell) confirmDraft(pg bots.Page, ticks map[string]bool) {
 		s.post(func() {
 			s.bots.confirming = ""
 			if err != nil {
-				s.bots.draftErr = err.Error()
+				s.bots.draftErr = tx(err.Error())
 			} else {
 				delete(s.bots.ticks, pg.Draft)
 				s.notice = fmt.Sprintf(tx("「%s」已经加进助手。"), b.SoulName)
@@ -1704,7 +1704,7 @@ func (s *Shell) declineDraft(pg bots.Page) {
 		s.post(func() {
 			s.bots.confirming = ""
 			if err != nil {
-				s.bots.draftErr = err.Error()
+				s.bots.draftErr = tx(err.Error())
 			}
 			s.loadContacts()
 		})

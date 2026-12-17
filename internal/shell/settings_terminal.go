@@ -221,7 +221,7 @@ func (f *terminalForm) look() {
 	if d.light == nil || d.base != p.Theme {
 		var err error
 		if d.light, d.dark, err = terminalBases(p); err != nil {
-			d.err, d.at = err.Error(), termLook
+			d.err, d.at = tx(err.Error()), termLook
 		}
 		d.base = p.Theme
 	}

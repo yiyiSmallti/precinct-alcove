@@ -38,5 +38,5 @@ func diffDisplayLine(line string) string {
 	for !utf8.RuneStart(line[end]) {
 		end--
 	}
-	return "〔超长行，仅显示开头〕" + line[:end] + "…"
+	return tx("〔超长行，仅显示开头〕") + line[:end] + "…"
 }

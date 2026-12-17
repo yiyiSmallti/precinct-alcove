@@ -125,24 +125,24 @@ func (s *Shell) designBar(c *ui.Context, pal *palette, v *wsView, t *browserTab)
 			if mode.on {
 				level = btnSecondary
 			}
-			if smallUsableButton(c, level, mode.name, !t.busy).Clicked() {
+			if smallUsableButton(c, level, tx(mode.name), !t.busy).Clicked() {
 				s.designAction(t, mode.cmd)
 			}
 		}
 		ui.Spacer(c)
-		if smallIconButton(c, pal, icClose, "退出设计模式").Disabled(t.busy).Clicked() {
+		if smallIconButton(c, pal, icClose, tx("退出设计模式")).Disabled(t.busy).Clicked() {
 			s.showWebTool(t, "")
 		}
 	})
 	input := s.designInputFor(v, t)
-	hint := "按住 Shift 多选。单选截取元素，多选或画笔截取视口"
+	hint := tx("按住 Shift 多选。单选截取元素，多选或画笔截取视口")
 	if input == nil {
-		hint = "请在本机可编辑的任务对话中添加标注"
+		hint = tx("请在本机可编辑的任务对话中添加标注")
 	}
 	ui.Text(c, hint).FontSize(12).TextColor(c.Theme().TextMuted)
 	ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-		textField(c.Key(t.noteVersion), pal, &t.note, btnM, !t.busy).Label("网页批注").Placeholder("写批注…").MinWidth(0).Grow(1)
-		if smallUsableButton(c, btnPrimary, "加入对话", !t.busy && input != nil).Clicked() {
+		textField(c.Key(t.noteVersion), pal, &t.note, btnM, !t.busy).Label(tx("网页批注")).Placeholder(tx("写批注…")).MinWidth(0).Grow(1)
+		if smallUsableButton(c, btnPrimary, tx("加入对话"), !t.busy && input != nil).Clicked() {
 			s.addDesign(v, t, input)
 		}
 	})
@@ -166,7 +166,7 @@ func (s *Shell) designAction(t *browserTab, cmd string) {
 			}
 			t.busy = false
 			if err != nil {
-				s.notice = "设计工具不可用，请刷新网页重试"
+				s.notice = tx("设计工具不可用，请刷新网页重试")
 				if cmd == "start" || cmd == "resume" {
 					t.resetPanel()
 					t.designStarted = false
@@ -227,11 +227,11 @@ func (s *Shell) addDesign(v *wsView, t *browserTab, input *string) {
 				err = s.stageDesign(input, prompt, png)
 			}
 			if err != nil {
-				s.notice = "未加入对话：" + describe(err)
+				s.notice = tx("未加入对话：") + describe(err)
 				s.designAction(t, "resume")
 				return
 			}
-			s.notice = "批注和截图已加入草稿，请检查后发送"
+			s.notice = tx("批注和截图已加入草稿，请检查后发送")
 			t.note = ""
 			t.noteVersion++
 			s.designAction(t, "clear")

@@ -43,9 +43,9 @@ func (d *distribution) dialog(c *ui.Context, pal *palette, body, footer, closeDi
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
-		panel.Key("distribution:"+d.title).Width(600).MaxWidthPercent(92).MaxHeightPercent(86).Radius(14).Background(pal.content).Border(1, pal.hairline).Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(d.title)
+		panel.Key("distribution:"+d.title).Width(600).MaxWidthPercent(92).MaxHeightPercent(86).Radius(14).Background(pal.content).Border(1, pal.hairline).Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(tx(d.title))
 		ui.Row(c).Padding(16, 20, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			heading(c, d.title, headingCard)
+			heading(c, tx(d.title), headingCard)
 			if d.busy {
 				ui.Spinner(c)
 			}
@@ -63,11 +63,11 @@ func (d *distribution) dialog(c *ui.Context, pal *palette, body, footer, closeDi
 		})
 		ui.Row(c).Gap(8).Padding(12, 20).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			if d.cancel != nil {
-				if button(c, btnSecondary, "取消").Clicked() {
+				if button(c, btnSecondary, tx("取消")).Clicked() {
 					d.cancel()
 				}
 			} else if !d.busy {
-				if button(c, btnSecondary, "关闭").Clicked() {
+				if button(c, btnSecondary, tx("关闭")).Clicked() {
 					open = false
 				}
 				footer()
@@ -99,7 +99,7 @@ func (d *distribution) choice(c *ui.Context, pal *palette, i int, label, detail,
 		})
 		if problem == "" {
 			on := d.picked[i]
-			toggle(c, &on).Label("选择 " + label)
+			toggle(c, &on).Label(fmt.Sprintf(tx("选择 %s"), label))
 			if row.Clicked() {
 				on = !d.picked[i]
 			}
@@ -120,7 +120,7 @@ func (s *Shell) openAgentMCP(name string) {
 	d := newDistribution("从其他客户端导入")
 	d.service = name
 	if name != "" {
-		d.title = "分发或撤回 · " + name
+		d.title = fmt.Sprintf(tx("分发或撤回 · %s"), name)
 	}
 	s.mcp.distribution = d
 	s.scanAgentMCP(d, "")
@@ -142,7 +142,7 @@ func (s *Shell) scanAgentMCP(d *distribution, note string) {
 		s.post(func() {
 			d.mcp, d.busy, d.picked = rows, false, map[int]bool{}
 			if err != nil {
-				d.problem = err.Error()
+				d.problem = tx(err.Error())
 			}
 		})
 	}()
@@ -169,12 +169,12 @@ func (s *Shell) mcpDistribution(c *ui.Context, pal *palette) {
 	d.dialog(c, pal, func() {
 		if importing {
 			s.mcpImportHead(c, pal, d)
-			ui.SearchField(c, &d.query).Label("搜索客户端或服务").Placeholder("搜索客户端或服务")
+			ui.SearchField(c, &d.query).Label(tx("搜索客户端或服务")).Placeholder(tx("搜索客户端或服务"))
 		} else {
-			distributionHint(c, "勾选要执行的操作。写入和撤回前，会在原文件旁备份已有配置。客户端通过本机 Alcove 连接，独立于工作区开关。")
+			distributionHint(c, tx("勾选要执行的操作。写入和撤回前，会在原文件旁备份已有配置。客户端通过本机 Alcove 连接，独立于工作区开关。"))
 		}
 		if len(d.mcp) == 0 {
-			distributionHint(c, "没有发现可导入的服务。")
+			distributionHint(c, tx("没有发现可导入的服务。"))
 		}
 		for i, row := range d.mcp {
 			label := row.Target.Name
@@ -186,26 +186,26 @@ func (s *Shell) mcpDistribution(c *ui.Context, pal *palette) {
 				}
 				detail = mcpImportDetail(row)
 			} else if row.Stale {
-				label += " · Alcove 已移动，勾选修复"
+				label += tx(" · Alcove 已移动，勾选修复")
 			} else if row.Published {
-				label += " · 已分发，勾选撤回"
+				label += tx(" · 已分发，勾选撤回")
 			} else {
-				label += " · 写入"
+				label += tx(" · 写入")
 			}
 			d.choice(c, pal, i, label, detail, row.Problem)
 		}
 	}, func() {
-		if button(c, btnSecondary, "重新扫描").Clicked() {
+		if button(c, btnSecondary, tx("重新扫描")).Clicked() {
 			s.scanAgentMCP(d, "")
 		}
-		label := "确认修改配置"
+		label := tx("确认修改配置")
 		if importing {
-			label = "确认导入"
+			label = tx("确认导入")
 			if d.needsReview() {
 				label = tx("查看并导入")
 			}
 		}
-		if usableButton(c, btnPrimary, fmt.Sprintf("%s（%d）", label, len(d.picked)), len(d.picked) > 0).Clicked() && len(d.picked) > 0 && !d.busy {
+		if usableButton(c, btnPrimary, fmt.Sprintf(tx("%s（%d）"), label, len(d.picked)), len(d.picked) > 0).Clicked() && len(d.picked) > 0 && !d.busy {
 			selected := d.selected()
 			if importing && d.needsReview() {
 				d.reviewing, d.problem, d.note = true, "", ""
@@ -225,17 +225,17 @@ func (s *Shell) mcpDistribution(c *ui.Context, pal *palette) {
 					} else {
 						path, err := s.App.PublishAgentMCP(r)
 						if err != nil {
-							msg = err.Error()
+							msg = tx(err.Error())
 						} else {
-							msg = "已写入"
+							msg = tx("已写入")
 							if r.Stale {
-								msg = "已修复"
+								msg = tx("已修复")
 							}
 							if r.Published {
-								msg = "已撤回"
+								msg = tx("已撤回")
 							}
 							if path != "" {
-								msg += " · 备份在 " + path
+								msg += tx(" · 备份在 ") + path
 							}
 						}
 					}
@@ -258,35 +258,35 @@ func (s *Shell) distributionActions(c *ui.Context, pal *palette, v app.MCPServer
 		return
 	}
 	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		if smallButton(c, btnSecondary, "分发或撤回").Clicked() {
+		if smallButton(c, btnSecondary, tx("分发或撤回")).Clicked() {
 			s.openAgentMCP(v.Name)
 		}
 		if v.Type != app.MCPHTTP {
 			return
 		}
 		if v.OAuth {
-			tag(c, pal, "已授权")
+			tag(c, pal, tx("已授权"))
 		}
-		if smallButton(c, btnSecondary, "浏览器登录").Clicked() {
+		if smallButton(c, btnSecondary, tx("浏览器登录")).Clicked() {
 			s.loginMCP(v, false)
 		}
-		if v.OAuth && smallButton(c, btnGhost, "退出登录").Clicked() {
+		if v.OAuth && smallButton(c, btnGhost, tx("退出登录")).Clicked() {
 			s.loginMCP(v, true)
 		}
 	})
 }
 
 func (s *Shell) loginMCP(v app.MCPServer, logout bool) {
-	d := newDistribution("登录 " + v.Name)
+	d := newDistribution(fmt.Sprintf(tx("登录 %s"), v.Name))
 	d.login = true
-	d.note = "请在浏览器中核对服务地址并授权。\n" + v.URL
+	d.note = tx("请在浏览器中核对服务地址并授权。\n") + v.URL
 	var open func(string) error = mygo.Shell.OpenExternal
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	d.cancel = cancel
 	if logout {
 		open = nil
 		d.cancel = nil
-		d.title = "退出登录"
+		d.title = tx("退出登录")
 		d.note = v.Name
 	}
 	d.busy = true
@@ -297,7 +297,7 @@ func (s *Shell) loginMCP(v app.MCPServer, logout bool) {
 		s.post(func() {
 			d.cancel, d.busy, d.note = nil, false, ""
 			if err != nil {
-				d.problem = err.Error()
+				d.problem = tx(err.Error())
 				return
 			}
 			s.mcp.distribution = nil
@@ -315,31 +315,31 @@ func (s *Shell) openMCPCatalog() {
 
 func (s *Shell) mcpCatalog(c *ui.Context, pal *palette, d *distribution) {
 	d.dialog(c, pal, func() {
-		distributionHint(c, "这些都是服务商自己提供的远程服务。添加后会打开浏览器登录，登录凭据存进系统凭据库。")
-		ui.SearchField(c, &d.query).Label("搜索常用服务").Placeholder("搜索常用服务")
+		distributionHint(c, tx("这些都是服务商自己提供的远程服务。添加后会打开浏览器登录，登录凭据存进系统凭据库。"))
+		ui.SearchField(c, &d.query).Label(tx("搜索常用服务")).Placeholder(tx("搜索常用服务"))
 		category, shown := "", 0
 		for _, item := range app.MCPCatalog {
-			if !d.match(item.Title + " " + item.Line + " " + item.Category) {
+			if !d.match(item.Title + " " + tx(item.Line) + " " + tx(item.Category)) {
 				continue
 			}
 			shown++
 			if item.Category != category {
 				category = item.Category
-				sectionLabel(c, category)
+				sectionLabel(c, tx(category))
 			}
 			ui.Row(c).Key("catalog-"+item.Name).Gap(12).Padding(4, 8).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Text(c, item.Title).FontSize(13).FontWeight(500)
-					distributionHint(c, item.Line)
+					distributionHint(c, tx(item.Line))
 				})
 				s.catalogAction(c, pal, d, item)
 			})
 		}
 		if shown == 0 {
-			distributionHint(c, "没有找到相符的服务，可以手动填写地址。")
+			distributionHint(c, tx("没有找到相符的服务，可以手动填写地址。"))
 		}
 	}, func() {
-		if button(c, btnSecondary, "手动填写").Clicked() {
+		if button(c, btnSecondary, tx("手动填写")).Clicked() {
 			s.mcp.distribution = nil
 			s.openMCPForm(nil)
 		}
@@ -348,12 +348,12 @@ func (s *Shell) mcpCatalog(c *ui.Context, pal *palette, d *distribution) {
 
 func (s *Shell) catalogAction(c *ui.Context, pal *palette, d *distribution, item app.MCPCatalogEntry) {
 	if s.hasMCPServer(item.Name) {
-		tag(c, pal, "已添加")
+		tag(c, pal, tx("已添加"))
 		return
 	}
-	label := "添加"
+	label := tx("添加")
 	if item.Login {
-		label = "添加并登录"
+		label = tx("添加并登录")
 	}
 	b := smallButton(c, btnSecondary, label).Label(label + " " + item.Title)
 	if len(item.Sites) == 0 && !item.Hosted {
@@ -364,15 +364,15 @@ func (s *Shell) catalogAction(c *ui.Context, pal *palette, d *distribution, item
 	}
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		for _, site := range item.Sites {
-			if m.Item(site.Name).Chosen() {
+			if m.Item(tx(site.Name)).Chosen() {
 				s.addFromCatalog(d, item, site.URL)
 			}
 		}
 		if item.Hosted {
-			if m.Item("官方站点").Chosen() {
+			if m.Item(tx("官方站点")).Chosen() {
 				s.addFromCatalog(d, item, item.URL)
 			}
-			if m.Item("自建地址…").Chosen() {
+			if m.Item(tx("自建地址…")).Chosen() {
 				s.mcp.distribution = nil
 				s.mcp.form = &mcpForm{name: item.Name, typ: 1, url: strings.Replace(item.URL, "gitlab.com", "gitlab.example.com", 1)}
 			}
@@ -393,7 +393,7 @@ func (s *Shell) addFromCatalog(d *distribution, item app.MCPCatalogEntry, url st
 		s.post(func() {
 			d.busy = false
 			if err != nil {
-				d.problem = err.Error()
+				d.problem = tx(err.Error())
 				return
 			}
 			s.mcp.sel = v.Name

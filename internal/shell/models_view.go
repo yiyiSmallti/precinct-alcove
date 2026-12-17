@@ -1195,7 +1195,7 @@ func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 // it can; probed once per view.
 func (s *Shell) worktreeReason(v *wsView) string {
 	if s.isRemote() {
-		return "在目标设备的工作区中运行"
+		return tx("在目标设备的工作区中运行")
 	}
 	if !v.wtChecked {
 		v.wtChecked = true

@@ -58,6 +58,7 @@ type remoteState struct {
 	alerts          []mesh.TaskAlert
 	activeID        string
 	activeName      string
+	goneNotice      string // what the window said when the connection ended
 	activeTransport string
 	activeRole      string
 	activeSafety    string
@@ -308,7 +309,7 @@ func (s *Shell) switchToDeviceLocked(deviceID string, background ...bool) {
 				return
 			}
 			s.remote.switching = false
-			if strings.HasSuffix(s.notice, desktopGoneNotice) {
+			if s.notice != "" && s.notice == s.remote.goneNotice {
 				s.notice = ""
 			}
 			s.applyRemoteSnapshotLocked(rc, &snap)
@@ -2208,7 +2209,7 @@ func (s *Shell) refreshScreenPermissions() {
 			s.remote.screenPermBusy = false
 			s.remote.screenPermLoaded = true
 			if err != nil {
-				s.remote.screenPermErr = err.Error()
+				s.remote.screenPermErr = tx(err.Error())
 				return
 			}
 			s.remote.screenPermErr = ""

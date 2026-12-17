@@ -276,7 +276,7 @@ func acpBlocked(tk *taskView) error {
 func (s *Shell) acpAskCard(c *ui.Context, pal *palette, v *wsView, tk *taskView, a *acpState, ask *acpAsk) {
 	req := ask.req
 	cardBox(c, pal, cardPlain).Key("acp-ask:" + ask.id).Padding(12).Gap(8).Children(func() {
-		ui.Text(c, "请求权限 · "+ask.title()).FontSize(13).Bold()
+		ui.Text(c, tx("请求权限 · ")+tx(ask.title())).FontSize(13).Bold()
 		if len(req.ToolCall.RawInput) > 0 {
 			codeBox(c, pal, string(req.ToolCall.RawInput), true)
 		}
@@ -289,14 +289,15 @@ func (s *Shell) acpAskCard(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 				if label == "" {
 					continue
 				}
+				shown := tx(label)
 				if o.Name != "" && o.Name != label {
-					label += " · " + o.Name
+					shown += " · " + o.Name
 				}
-				if smallButton(c, btnSecondary, label).Key(o.OptionID).Clicked() {
+				if smallButton(c, btnSecondary, shown).Key(o.OptionID).Clicked() {
 					s.acpAnswer(v, tk, a, ask, o.OptionID)
 				}
 			}
-			if smallButton(c, btnGhost, "取消请求").Clicked() {
+			if smallButton(c, btnGhost, tx("取消请求")).Clicked() {
 				s.acpAnswer(v, tk, a, ask, "")
 			}
 		})
@@ -313,7 +314,7 @@ func (s *Shell) acpEntries(v *wsView, tk *taskView) []inboxEntry {
 	for _, ask := range a.asks {
 		sum := ask.detail()
 		if sum == "" {
-			sum = ask.title()
+			sum = tx(ask.title())
 		}
 		out = append(out, inboxEntry{
 			key:     "acp:" + ask.id,
@@ -325,7 +326,7 @@ func (s *Shell) acpEntries(v *wsView, tk *taskView) []inboxEntry {
 			labels:  s.waitingLabels(v, id),
 			branch:  s.waitingBranch(v, id),
 			at:      ask.at,
-			title:   "请求权限 · " + ask.title(),
+			title:   tx("请求权限 · ") + tx(ask.title()),
 			sum:     oneLine(sum),
 			open:    func() { s.openTask(v, id) },
 			body:    func(c *ui.Context, pal *palette) { s.acpAskCard(c, pal, v, tk, a, ask) },

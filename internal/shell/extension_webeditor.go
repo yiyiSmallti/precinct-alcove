@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,11 +59,11 @@ func (s *Shell) webEditorButton(c *ui.Context, v *wsView, tk *taskView, fp *file
 		return
 	}
 	readOnly := v.ws.OwnerName() != workspace.Personal || tk != nil && s.readOnly(tk)
-	label := "用「" + ed.Title + "」编辑"
+	label := fmt.Sprintf(tx("用「%s」编辑"), ed.Title)
 	if readOnly {
-		label = "用「" + ed.Title + "」查看"
+		label = fmt.Sprintf(tx("用「%s」查看"), ed.Title)
 	}
-	if smallButton(c, btnSecondary, label).Tooltip("由插件 " + rec.Name + " 提供").Clicked() {
+	if smallButton(c, btnSecondary, label).Tooltip(fmt.Sprintf(tx("由插件 %s 提供"), rec.Name)).Clicked() {
 		s.beginWebEdit(v, fp, rec, ed, readOnly)
 	}
 }
@@ -112,7 +113,7 @@ func (s *Shell) beginWebEdit(v *wsView, fp *filePreviewState, rec host.Installed
 					go sess.Close()
 				}
 				if err != nil {
-					s.notice = "打不开编辑器：" + describe(err)
+					s.notice = tx("打不开编辑器：") + describe(err)
 				}
 				return
 			}

@@ -243,7 +243,7 @@ func (s *Shell) projectSecretList(c *ui.Context, pal *palette, wsID string) {
 								ui.Icon(c, icX).Size(13, 13).TextColor(t.Danger)
 								msg := fmt.Sprintf(tx("%s 解析失败"), chk.Name)
 								if chk.Error != "" {
-									msg = fmt.Sprintf(tx("%s 解析失败：%s"), chk.Name, chk.Error)
+									msg = fmt.Sprintf(tx("%s 解析失败：%s"), chk.Name, tx(chk.Error))
 								}
 								ui.Text(c, msg).FontSize(12.5).TextColor(t.Danger).Selectable()
 							}
@@ -463,7 +463,7 @@ func (s *Shell) testProjectSecrets(wsID string) {
 			s.projSecrets.testing = false
 			s.projSecrets.testRes = &res
 			if err != nil {
-				s.projSecrets.testErr = err.Error()
+				s.projSecrets.testErr = tx(err.Error())
 			} else {
 				s.projSecrets.testErr = ""
 			}

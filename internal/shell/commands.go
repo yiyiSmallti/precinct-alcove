@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -30,7 +31,9 @@ func keyHint(key string, shift bool) string {
 }
 
 // withKey is a control's label with its shortcut, for its tooltip.
-func withKey(label, key string) string { return label + "（" + keyHint(key, false) + "）" }
+func withKey(label, key string) string {
+	return fmt.Sprintf(tx("%s（%s）"), label, keyHint(key, false))
+}
 
 // newTaskHere opens the new-task page of the workspace new tasks go to,
 // as the sidebar's 新任务 does.

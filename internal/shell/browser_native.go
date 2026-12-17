@@ -125,7 +125,7 @@ func near(a int, b float64) bool { d := float64(a) - b; return d > -2 && d < 2 }
 // clipboard asks the user each time: what they copied may be a secret, and
 // what they copied is lost when it is replaced.
 func (s *Shell) clipboard(ctx context.Context, c browserctl.Command) (any, error) {
-	opts := mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Agent 操作浏览器",
+	opts := mygo.MessageOptions{Type: mygo.MessageWarning, Title: tx("Agent 操作浏览器"),
 		Message: tx("允许 Agent 读取剪贴板里的文字？其中可能有密码等隐私内容。"),
 		Buttons: []string{tx("允许一次"), tx("取消")}, DefaultButton: 1, CancelButton: 1}
 	if c.Op == "clipboard_write" {

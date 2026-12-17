@@ -82,13 +82,13 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 					ui.Text(c, tx("默认关闭。打开后，手机在外面也能连这台电脑：先打洞直连，内容不经过任何服务器；打不通时经 Alcove 服务（在 Cloudflare 上）转发端到端加密的数据。")).FontSize(12).TextColor(t.TextMuted)
 				}
 				if st.Detail != "" {
-					ui.Text(c, st.Detail).FontSize(12).TextColor(t.TextMuted).Selectable()
+					ui.Text(c, tx(st.Detail)).FontSize(12).TextColor(t.TextMuted).Selectable()
 				}
 				if st.Network != "" {
-					ui.Text(c, st.Network).FontSize(12).TextColor(t.TextMuted).Selectable()
+					ui.Text(c, tx(st.Network)).FontSize(12).TextColor(t.TextMuted).Selectable()
 				}
 				if st.Group != "" {
-					ui.Text(c, st.Group).FontSize(12).TextColor(t.TextMuted).Selectable()
+					ui.Text(c, tx(st.Group)).FontSize(12).TextColor(t.TextMuted).Selectable()
 				}
 			})
 		})
@@ -180,7 +180,7 @@ func (s *Shell) groupDevicesView(c *ui.Context, pal *palette, m *mesh.Manager) {
 			}
 		}
 		if !ready {
-			ui.Text(c, why).FontSize(12).TextColor(t.TextMuted).Selectable()
+			ui.Text(c, tx(why)).FontSize(12).TextColor(t.TextMuted).Selectable()
 			// Only the outside switch missing: turn it on right here, after
 			// the same notice as in「在外面连这台电脑」.
 			if m.GroupSecretReady() && !m.PunchEnabled() {

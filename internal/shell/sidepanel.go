@@ -322,7 +322,7 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 	case tabFile, tabOffice:
 		return filepath.Base(t.path)
 	case tabSource:
-		return "源代码管理"
+		return tx("源代码管理")
 	case tabChanges:
 		return tx("改动")
 	case tabTerminal:
@@ -570,7 +570,7 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 	}
 	b := iconButton(c, pal, icPanel, label, shown)
 	if v.desk.layout == nil {
-		b.Tooltip(label + "（右键分屏与标签）").ContextMenu(func(m *ui.Menu) { s.deskEntry(m, v) })
+		b.Tooltip(fmt.Sprintf(tx("%s（右键分屏与标签）"), label)).ContextMenu(func(m *ui.Menu) { s.deskEntry(m, v) })
 	}
 	if b.Clicked() {
 		was := s.browsing(v)

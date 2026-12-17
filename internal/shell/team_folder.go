@@ -44,7 +44,7 @@ func (s *Shell) pickTeamFolder() {
 	}
 	org := s.backupOrg()
 	if org == "" || s.PickFolder == nil {
-		s.notice = "请在本机使用支持单向备份的连廊插件，并确认设备已获组织批准。"
+		s.notice = tx("请在本机使用支持单向备份的连廊插件，并确认设备已获组织批准。")
 		return
 	}
 	pick, device := s.PickFolder, s.remote.activeID
@@ -62,15 +62,15 @@ func (s *Shell) pickTeamFolder() {
 		}
 		s.post(func() {
 			if err != nil {
-				s.notice = "无法选择本地目录：" + describe(err)
+				s.notice = tx("无法选择本地目录：") + describe(err)
 				return
 			}
 			if !info.IsDir() || !filepath.IsAbs(dir) {
-				s.notice = "请选择本地文件夹"
+				s.notice = tx("请选择本地文件夹")
 				return
 			}
 			if s.remote.activeID != device || s.backupOrg() != org {
-				s.notice = "组织或设备已切换，请重新选择"
+				s.notice = tx("组织或设备已切换，请重新选择")
 				return
 			}
 			choice := &teamFolderChoice{dir: dir, org: org, device: device}
@@ -79,7 +79,7 @@ func (s *Shell) pickTeamFolder() {
 					continue
 				}
 				if w.ID == s.scratchID || w.OwnerName() != workspace.Personal {
-					s.notice = "请选择专用的本地目录，不能使用默认文件夹或已有的组织文件夹"
+					s.notice = tx("请选择专用的本地目录，不能使用默认文件夹或已有的组织文件夹")
 					return
 				}
 				choice.existing = w.ID
@@ -98,23 +98,23 @@ func (s *Shell) teamFolderDialog(c *ui.Context, pal *palette) {
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("team-folder").Width(496).MaxWidthPercent(92).Padding(20).Gap(12).Radius(radL).Background(pal.content).Border(1, pal.hairline)
-		heading(c, "添加团队本地目录", headingCard)
+		heading(c, tx("添加团队本地目录"), headingCard)
 		ui.Text(c, f.dir).FontSize(13).Selectable().Tooltip(f.dir)
-		ui.Text(c, "使用组织模型和权限，文件保留在本机。首次确认、任务结束和工作区关闭时向连廊上传备份，云端不会回写此目录，退出组织后保留本地文件。").FontSize(13)
-		ui.Text(c, "组织 "+f.org+" · 内部 · 跳过符号链接、超过 16 MiB 的文件、.git 和 .env 等敏感文件。请先检查目录中是否还有不适合上传的内容。").FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx("使用组织模型和权限，文件保留在本机。首次确认、任务结束和工作区关闭时向连廊上传备份，云端不会回写此目录，退出组织后保留本地文件。")).FontSize(13)
+		ui.Text(c, fmt.Sprintf(tx("组织 %s · 内部 · 跳过符号链接、超过 16 MiB 的文件、.git 和 .env 等敏感文件。请先检查目录中是否还有不适合上传的内容。"), f.org)).FontSize(12).TextColor(c.Theme().TextMuted)
 		if f.existing != "" {
-			ui.Text(c, "该个人工作区将改为团队工作区，已运行的执行者会停止。").FontSize(12).TextColor(c.Theme().Danger)
+			ui.Text(c, tx("该个人工作区将改为团队工作区，已运行的执行者会停止。")).FontSize(12).TextColor(c.Theme().Danger)
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if f.busy {
 				ui.Spinner(c)
-				ui.Text(c, "正在关联并备份…").FontSize(12)
+				ui.Text(c, tx("正在关联并备份…")).FontSize(12)
 			}
 			ui.Spacer(c)
-			if button(c, btnSecondary, "取消").Disabled(f.busy).Clicked() && !f.busy {
+			if button(c, btnSecondary, tx("取消")).Disabled(f.busy).Clicked() && !f.busy {
 				open = false
 			}
-			if button(c, btnPrimary, "确认关联并备份").Disabled(f.busy).Clicked() && !f.busy {
+			if button(c, btnPrimary, tx("确认关联并备份")).Disabled(f.busy).Clicked() && !f.busy {
 				s.confirmTeamFolder(f)
 			}
 		})
@@ -127,7 +127,7 @@ func (s *Shell) teamFolderDialog(c *ui.Context, pal *palette) {
 func (s *Shell) confirmTeamFolder(f *teamFolderChoice) {
 	if f.org == "" || s.backupOrg() != f.org || f.device != s.remote.activeID {
 		s.teamFolder = nil
-		s.notice = "组织或设备已切换，请重新选择"
+		s.notice = tx("组织或设备已切换，请重新选择")
 		return
 	}
 	f.busy = true
@@ -176,12 +176,12 @@ func (s *Shell) confirmTeamFolder(f *teamFolderChoice) {
 				s.applyRemoteSnapshotLocked(rc, &snap)
 			}
 			if err != nil {
-				s.notice = fmt.Sprintf("关联或备份未完成，请检查连廊的工作区状态。%s", describe(err))
+				s.notice = fmt.Sprintf(tx("关联或备份未完成，请检查连廊的工作区状态。%s"), describe(err))
 				return
 			}
 			w := s.find(id)
 			if w == nil || w.OwnerName() != cloisterPluginName || s.backupOrg() != f.org {
-				s.notice = "尚未确认工作区的组织归属，请刷新后查看"
+				s.notice = tx("尚未确认工作区的组织归属，请刷新后查看")
 				return
 			}
 			s.notice = ""

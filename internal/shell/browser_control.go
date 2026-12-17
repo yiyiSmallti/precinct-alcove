@@ -571,27 +571,27 @@ func (s *Shell) resumeBrowserLog(ws string, tab *browserTab) {
 func browserQuestion(c browserctl.Command) (message, detail string) {
 	switch c.Op {
 	case "tab_close":
-		message = "关闭这个标签页？未保存的内容可能会丢失。"
+		message = tx("关闭这个标签页？未保存的内容可能会丢失。")
 	case "upload":
-		message = "允许 Agent 将以下文件交给此网页？"
+		message = tx("允许 Agent 将以下文件交给此网页？")
 		detail = c.Root + "\n" + strings.Join(c.Files, "\n")
 	case "eval":
-		message = "允许 Agent 在此网页执行以下脚本？"
+		message = tx("允许 Agent 在此网页执行以下脚本？")
 		detail = c.Expression
 	case "download":
-		message = "允许 Agent 从此网页下载文件到工作目录？"
+		message = tx("允许 Agent 从此网页下载文件到工作目录？")
 		detail = filepath.Join(c.Root, c.Path)
 		if filepath.IsAbs(filepath.FromSlash(c.Path)) {
 			detail = c.Path
 		}
 	case "cookie_get":
-		message = "允许 Agent 读取此站点的 Cookie？其中可能包含登录凭证。"
+		message = tx("允许 Agent 读取此站点的 Cookie？其中可能包含登录凭证。")
 		detail = c.Name
 	case "cookie_set":
-		message = "允许 Agent 修改此站点的 Cookie？"
+		message = tx("允许 Agent 修改此站点的 Cookie？")
 		detail = c.Name + " " + c.Domain + " " + c.Path
 	case "cookie_delete":
-		message = "允许 Agent 删除此站点的 Cookie？"
+		message = tx("允许 Agent 删除此站点的 Cookie？")
 		detail = c.Name + " " + c.Domain + " " + c.Path
 	case "storage_local_get":
 		message = tx("允许 Agent 读取此站点的本地存储？其中可能包含登录凭证。")
@@ -600,12 +600,12 @@ func browserQuestion(c browserctl.Command) (message, detail string) {
 		message = tx("允许 Agent 读取此页面的会话存储？其中可能包含登录凭证。")
 		detail = c.Key
 	case "storage_local_clear":
-		message = "允许 Agent 清空此站点的本地存储？"
+		message = tx("允许 Agent 清空此站点的本地存储？")
 	case "storage_session_clear":
-		message = "允许 Agent 清空此页面的会话存储？"
+		message = tx("允许 Agent 清空此页面的会话存储？")
 	case "wait":
 		if c.Fn != "" {
-			message = "允许 Agent 在此网页反复执行以下脚本来判断条件？"
+			message = tx("允许 Agent 在此网页反复执行以下脚本来判断条件？")
 			detail = c.Fn
 		}
 	}
@@ -624,7 +624,7 @@ func confirmBrowser(ctx context.Context, c browserctl.Command, page *mygo.Page) 
 	if addr == "" || !browserctl.WebURL(addr) {
 		return "", errors.New("当前网址不可用")
 	}
-	r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Agent 操作浏览器", Message: message, Detail: addr + "\n" + detail, Buttons: []string{"允许一次", "取消"}, DefaultButton: 1, CancelButton: 1})
+	r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: tx("Agent 操作浏览器"), Message: message, Detail: addr + "\n" + detail, Buttons: []string{tx("允许一次"), tx("取消")}, DefaultButton: 1, CancelButton: 1})
 	if err != nil || r.Button != 0 || ctx.Err() != nil {
 		return "", errors.New("操作已取消")
 	}

@@ -95,7 +95,7 @@ func (a *terminalTools) runSearch() {
 	}
 	re, err := regexp.Compile("(?m)" + pattern)
 	if err != nil {
-		a.problem = "表达式无效"
+		a.problem = tx("表达式无效")
 		return
 	}
 	a.background(func(text string) func(*terminalTools) {
@@ -106,7 +106,7 @@ func (a *terminalTools) runSearch() {
 			}
 		}
 		if len(found) > maxMatches {
-			return func(a *terminalTools) { a.problem = "匹配过多" }
+			return func(a *terminalTools) { a.problem = tx("匹配过多") }
 		}
 		if len(found) == 0 {
 			return nil
@@ -165,7 +165,7 @@ func (a *terminalTools) jump(set termmarks.Set, delta int) {
 		rows := set.Find(text)
 		if len(rows) == 0 {
 			return func(a *terminalTools) {
-				a.find, a.query, a.mark, a.problem = true, "", 0, "没有可跳转的命令"
+				a.find, a.query, a.mark, a.problem = true, "", 0, tx("没有可跳转的命令")
 			}
 		}
 		want = min(max(1, want), len(rows))

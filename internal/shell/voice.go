@@ -101,7 +101,7 @@ type voiceShortcut struct {
 var voiceShortcuts = []voiceShortcut{
 	{speech.DefaultShortcut, ui.Cmd, ui.KeyE, func() string { return keyHint("E", false) }},
 	{"Mod+Shift+E", ui.Cmd | ui.Shift, ui.KeyE, func() string { return keyHint("E", true) }},
-	{"Mod+Shift+Space", ui.Cmd | ui.Shift, ui.KeySpace, func() string { return keyHint("空格", true) }},
+	{"Mod+Shift+Space", ui.Cmd | ui.Shift, ui.KeySpace, func() string { return keyHint(tx("空格"), true) }},
 	{"Mod+Shift+M", ui.Cmd | ui.Shift, ui.KeyM, func() string { return keyHint("M", true) }},
 }
 
@@ -534,8 +534,8 @@ func (vc *voiceComposer) strip(c *ui.Context, pal *palette) {
 	c.After(left)
 	voiceBar(c, pal, "voice-note").Children(func() {
 		ui.Icon(c, icAlert).Size(14, 14).TextColor(pal.subtle).Shrink(0)
-		ui.Text(c, note.text).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
-		if composerIconButton(c, pal, icClose, "知道了", 24).Clicked() {
+		ui.Text(c, tx(note.text)).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
+		if composerIconButton(c, pal, icClose, tx("知道了"), 24).Clicked() {
 			*note = voiceNote{}
 		}
 	})
@@ -563,45 +563,45 @@ func (s *Shell) voiceStrip(c *ui.Context, pal *palette, st speech.DictationState
 		case speech.PhaseListening:
 			voiceLevel(c, st.Level)
 			ui.Text(c, voiceClock(time.Since(st.Since))).FontSize(12).FontFeatures("tnum").TextColor(t.Text).Shrink(0)
-			hint := "正在听，说完点「完成」"
+			hint := tx("正在听，说完点「完成」")
 			switch {
 			case s.voice.key.Held() || s.voice.mouse.Held():
-				hint = "正在听，松开就结束"
+				hint = tx("正在听，松开就结束")
 			case s.voice.sendNext == st.Target:
-				hint = "正在听"
+				hint = tx("正在听")
 			}
 			ui.Text(c, hint).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if smallButton(c, btnSecondary, "取消").Shrink(0).Clicked() {
+			if smallButton(c, btnSecondary, tx("取消")).Shrink(0).Clicked() {
 				s.cancelVoice()
 			}
-			if smallButton(c, btnSecondary, "完成").Shrink(0).Clicked() {
+			if smallButton(c, btnSecondary, tx("完成")).Shrink(0).Clicked() {
 				s.dictation().Stop()
 			}
 		case speech.PhaseError:
 			ui.Icon(c, icAlert).Size(14, 14).TextColor(t.Danger).Shrink(0)
 			ui.Text(c, st.Err).FontSize(12).TextColor(t.Text).Grow(1).MinWidth(0).Selectable()
-			if st.Setup && smallButton(c, btnSecondary, "去设置").Shrink(0).Clicked() {
+			if st.Setup && smallButton(c, btnSecondary, tx("去设置")).Shrink(0).Clicked() {
 				s.openVoiceSettings()
 			}
-			if st.CanRetry && smallButton(c, btnSecondary, "重试").Shrink(0).Clicked() {
+			if st.CanRetry && smallButton(c, btnSecondary, tx("重试")).Shrink(0).Clicked() {
 				s.retryVoice()
 			}
-			if composerIconButton(c, pal, icClose, "放弃这段语音", 24).Clicked() {
+			if composerIconButton(c, pal, icClose, tx("放弃这段语音"), 24).Clicked() {
 				s.cancelVoice()
 			}
 		default:
 			ui.Spinner(c)
 			switch st.Phase {
 			case speech.PhaseStarting:
-				word("正在打开麦克风…")
+				word(tx("正在打开麦克风…"))
 			case speech.PhaseCleaning:
-				word("正在润色…")
+				word(tx("正在润色…"))
 			default:
-				word("正在转成文字…")
+				word(tx("正在转成文字…"))
 			}
-			label := "取消"
+			label := tx("取消")
 			if st.Phase == speech.PhaseCleaning {
-				label = "跳过润色"
+				label = tx("跳过润色")
 			}
 			if smallButton(c, btnSecondary, label).Shrink(0).Clicked() {
 				if st.Phase == speech.PhaseCleaning {
@@ -625,7 +625,7 @@ func voiceLevel(c *ui.Context, level speech.LevelSnapshot) {
 	t := c.Theme()
 	const bars = 5
 	const barR float32 = 1.5
-	ui.Row(c).Size(22, 14).Gap(2).AlignItems(ui.Center).Shrink(0).Label("音量").Children(func() {
+	ui.Row(c).Size(22, 14).Gap(2).AlignItems(ui.Center).Shrink(0).Label(tx("音量")).Children(func() {
 		for i := range bars {
 			// The middle ones move most.
 			share := float32(1) - float32(max(i-bars/2, bars/2-i))*0.25

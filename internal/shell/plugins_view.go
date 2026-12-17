@@ -18,25 +18,25 @@ import (
 
 func stateText(r host.Installed, st sidecar.Status, known bool) string {
 	if r.Incomplete {
-		return "安装未完成，请卸载后重装"
+		return tx("安装未完成，请卸载后重装")
 	}
 	if r.Sidecar == "" {
-		return "无后台进程"
+		return tx("无后台进程")
 	}
 	if !known {
-		return "未启动"
+		return tx("未启动")
 	}
 	switch st.State {
 	case sidecar.Starting:
-		return "启动中"
+		return tx("启动中")
 	case sidecar.Running:
-		return "运行中"
+		return tx("运行中")
 	case sidecar.Backoff:
-		return fmt.Sprintf("崩溃后等待重启（第 %d 次）", st.Crashes)
+		return fmt.Sprintf(tx("崩溃后等待重启（第 %d 次）"), st.Crashes)
 	case sidecar.Crashed:
-		return "崩溃次数过多，已停止"
+		return tx("崩溃次数过多，已停止")
 	case sidecar.Stopped:
-		return "已停止"
+		return tx("已停止")
 	}
 	return string(st.State)
 }
@@ -161,7 +161,7 @@ func (s *Shell) installMarket() {
 		s.post(func() {
 			s.planBusy = false
 			if err != nil {
-				s.planErr = "插件市场没有装成：" + describeInstall(err)
+				s.planErr = tx("插件市场没有装成：") + describeInstall(err)
 			}
 		})
 	}()
@@ -222,15 +222,15 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		marketBroken = marketIndexError(marketForm.page) || indexReadFailed(marketForm.err)
 	}
 
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icPuzzle) }, title: "插件", actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icPuzzle) }, title: tx("插件"), actions: func() {
 		if s.planBusy || (marketForm != nil && marketForm.busy) {
 			ui.Spinner(c)
 		}
 		s.pluginCheckButton(c, marketForm)
-		if s.localExtensions() && smallButton(c, btnSecondary, "来源与开发").Clicked() {
+		if s.localExtensions() && smallButton(c, btnSecondary, tx("来源与开发")).Clicked() {
 			s.page = extensionTools
 		}
-		if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
+		if usableButton(c, btnSecondary, tx("从文件安装…"), !s.planBusy).Clicked() && !s.planBusy {
 			s.pickPlugin()
 		}
 	}})
@@ -240,15 +240,15 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 	// The way to install is the one in the title bar.
 	if len(s.installedPlugins()) == 0 && marketCT == nil {
 		ui.Column(c).Grow(1).MinHeight(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			body := "插件市场是 Alcove 自带的插件商店，装上它就能一键安装插件。"
+			body := tx("插件市场是 Alcove 自带的插件商店，装上它就能一键安装插件。")
 			if _, ok := s.installed(marketPlugin); ok {
-				body = "插件市场正在启动，或者暂时没有能装的插件。稍等一下，或者从文件装自己的插件包。"
-				emptyState(c, icPuzzle, t.Accent, "还没有装插件", body, nil)
+				body = tx("插件市场正在启动，或者暂时没有能装的插件。稍等一下，或者从文件装自己的插件包。")
+				emptyState(c, icPuzzle, t.Accent, tx("还没有装插件"), body, nil)
 				return
 			}
-			emptyState(c, icPuzzle, t.Accent, "先装插件市场", body, func() {
+			emptyState(c, icPuzzle, t.Accent, tx("先装插件市场"), body, func() {
 				busy := s.planBusy
-				if usableButton(c, btnPrimary, "安装插件市场", !busy).Clicked() && !busy {
+				if usableButton(c, btnPrimary, tx("安装插件市场"), !busy).Clicked() && !busy {
 					s.installMarket()
 				}
 				if busy {
@@ -264,15 +264,15 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 			// Summary line and filter tabs (全部 / 已安装 / 未安装).
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
 				var parts []string
-				parts = append(parts, fmt.Sprintf("已安装 %d 个", len(s.installedPlugins())))
+				parts = append(parts, fmt.Sprintf(tx("已安装 %d 个"), len(s.installedPlugins())))
 				if marketCT != nil {
-					parts = append(parts, fmt.Sprintf("未安装 %d 个", len(installCards)+len(compatCards)))
+					parts = append(parts, fmt.Sprintf(tx("未安装 %d 个"), len(installCards)+len(compatCards)))
 					if len(updateCards) > 0 {
-						parts = append(parts, fmt.Sprintf("%d 个有更新", len(updateCards)))
+						parts = append(parts, fmt.Sprintf(tx("%d 个有更新"), len(updateCards)))
 					}
 				}
 				ui.Text(c, strings.Join(parts, " · ")).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-				segmentPick(c, pal, "plugin-filter", "插件筛选", &s.pluginFilter, "全部", "已安装", "未安装")
+				segmentPick(c, pal, "plugin-filter", tx("插件筛选"), &s.pluginFilter, tx("全部"), tx("已安装"), tx("未安装"))
 			})
 
 			s.pluginCheckResult(c, marketForm, "", true)
@@ -288,14 +288,14 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 
 			// Updatable installed plugins.
 			if showInstalled && marketCT != nil && len(updateCards) > 0 {
-				s.marketCardGroup(c, pal, "mg:0", "有更新", "", marketPlugin, marketCT.ID, marketForm, updateCards, marketBroken, false)
+				s.marketCardGroup(c, pal, "mg:0", tx("有更新"), "", marketPlugin, marketCT.ID, marketForm, updateCards, marketBroken, false)
 			}
 
 			// Installed plugins management list.
 			if showInstalled {
 				ui.Column(c).Key("plugins:installed").Gap(8).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-						ui.Text(c, "已安装").FontSize(14).FontWeight(600)
+						ui.Text(c, tx("已安装")).FontSize(14).FontWeight(600)
 						ui.Text(c, fmt.Sprint(len(s.installedPlugins()))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 					})
 					settingsGroup(c, pal, "", func() {
@@ -304,9 +304,9 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 							// Nothing installed yet: a sentence on what will
 							// appear; the install itself is the title bar's.
 							ui.Row(c).Padding(12, 16).Gap(8).Wrap().AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-								ui.Text(c, "还没有装插件。装一个，它的页面就在左边出现。").FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+								ui.Text(c, tx("还没有装插件。装一个，它的页面就在左边出现。")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 								if _, ok := s.installed(marketPlugin); ok {
-									if smallButton(c, btnGhost, "打开插件市场").Clicked() {
+									if smallButton(c, btnGhost, tx("打开插件市场")).Clicked() {
 										s.page = pagePlugin + marketPlugin
 									}
 								}
@@ -325,15 +325,15 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 				switch {
 				case marketCT != nil:
 					if len(installCards) > 0 {
-						s.marketCardGroup(c, pal, "mg:1", "未安装", "安装和更新都会先请你确认它要的权限", marketPlugin, marketCT.ID, marketForm, installCards, marketBroken, false)
+						s.marketCardGroup(c, pal, "mg:1", tx("未安装"), tx("安装和更新都会先请你确认它要的权限"), marketPlugin, marketCT.ID, marketForm, installCards, marketBroken, false)
 					} else if !marketBroken {
-						msg := "当前插件市场没有可安装的插件"
+						msg := tx("当前插件市场没有可安装的插件")
 						if marketTotal > 0 {
-							msg = "市场里的插件都已安装"
+							msg = tx("市场里的插件都已安装")
 						}
 						ui.Column(c).Key("plugins:available-empty").Gap(8).Children(func() {
 							ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-								ui.Text(c, "未安装").FontSize(14).FontWeight(600)
+								ui.Text(c, tx("未安装")).FontSize(14).FontWeight(600)
 								ui.Text(c, "0").FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 							})
 							settingsGroup(c, pal, "", func() {
@@ -342,7 +342,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 						})
 					}
 					if len(compatCards) > 0 {
-						s.marketCardGroup(c, pal, "mg:3", "需要更新 Alcove", "这些插件要新版 Alcove 才能装", marketPlugin, marketCT.ID, marketForm, compatCards, marketBroken, false)
+						s.marketCardGroup(c, pal, "mg:3", tx("需要更新 Alcove"), tx("这些插件要新版 Alcove 才能装"), marketPlugin, marketCT.ID, marketForm, compatCards, marketBroken, false)
 					}
 				default:
 					s.marketUnavailableGroup(c, pal)
@@ -352,7 +352,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 			// Market index source settings at the foot.
 			if showAvailable && marketCT != nil && len(marketRows) > 0 {
 				ui.Column(c).Key("source").Padding(8, 0, 0).Children(func() {
-					settingsGroup(c, pal, "插件从哪里来", func() {
+					settingsGroup(c, pal, tx("插件从哪里来"), func() {
 						for _, i := range marketRows {
 							sec := marketForm.page.Sections[i]
 							if marketBroken {
@@ -379,10 +379,10 @@ func (s *Shell) marketCardGroup(c *ui.Context, pal *palette, key, title, about, 
 	t := c.Theme()
 	ui.Column(c).Key(key).Gap(8).Padding(4, 0, 0).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-			ui.Text(c, title).FontSize(14).FontWeight(600)
+			ui.Text(c, tx(title)).FontSize(14).FontWeight(600)
 			ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 			if about != "" {
-				ui.Text(c, about).FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, tx(about)).FontSize(12).TextColor(pal.subtle)
 			}
 		})
 		grid := ui.Row(c).Gap(12).Wrap().AlignItems(ui.Stretch)
@@ -407,7 +407,7 @@ func (s *Shell) marketUnavailableGroup(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ui.Column(c).Key("plugins:market-unavailable").Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-			ui.Text(c, "未安装").FontSize(14).FontWeight(600)
+			ui.Text(c, tx("未安装")).FontSize(14).FontWeight(600)
 		})
 		settingsGroup(c, pal, "", func() {
 			r, hasMarket := s.installed(marketPlugin)
@@ -415,22 +415,22 @@ func (s *Shell) marketUnavailableGroup(c *ui.Context, pal *palette) {
 				// No market: say what that means, and how to get plugins anyway
 				// (the title bar's 从文件安装…).
 				ui.Row(c).Padding(12, 16).Gap(8).Wrap().AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-					ui.Text(c, "这台机器上还没有插件市场，所以这里看不到能装的插件。装市场就能在这里挑，自己的插件包用右上角的「从文件安装…」装上。").FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+					ui.Text(c, tx("这台机器上还没有插件市场，所以这里看不到能装的插件。装市场就能在这里挑，自己的插件包用右上角的「从文件安装…」装上。")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 				})
 				return
 			}
 			st, known := s.sidecars[r.Name]
-			msg := "插件市场正在启动，稍后可浏览未安装的插件…"
+			msg := tx("插件市场正在启动，稍后可浏览未安装的插件…")
 			canRestart := false
 			if known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
-				msg = "插件市场未运行，启动后可浏览未安装的插件。"
+				msg = tx("插件市场未运行，启动后可浏览未安装的插件。")
 				canRestart = true
 			}
 			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 				if canRestart {
 					busy := s.busy[r.Name]
-					if usableButton(c, btnSecondary, "重新启动", !busy).Clicked() && !busy {
+					if usableButton(c, btnSecondary, tx("重新启动"), !busy).Clicked() && !busy {
 						s.restart(r.Name)
 					}
 				}
@@ -448,9 +448,9 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 	}
 	t := c.Theme()
 	p := plan.Package
-	verb, title := "安装", "安装 "+s.packageTitle(p.Name)+"？"
+	verb, title := tx("安装"), fmt.Sprintf(tx("安装 %s？"), s.packageTitle(p.Name))
 	if r := plan.Replaces; r != nil {
-		verb, title = "更新", "更新 "+s.packageTitle(p.Name)+"？"
+		verb, title = tx("更新"), fmt.Sprintf(tx("更新 %s？"), s.packageTitle(p.Name))
 	}
 	// A bundled install may itself be waiting for this answer.
 	canAnswer := !s.planBusy || s.planAnswer != nil
@@ -464,12 +464,12 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 			s.pluginMark(c, p.Name, 36)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				heading(c, title, headingCard)
-				signed, col := "签名有效", pal.done
+				signed, col := tx("签名有效"), pal.done
 				if plan.SignedBy < 0 {
-					signed, col = "未签名（只在开发模式下允许）", pal.waiting
+					signed, col = tx("未签名（只在开发模式下允许）"), pal.waiting
 				}
 				if s.planFrom != "" {
-					signed = "由「" + s.packageTitle(s.planFrom) + "」发起 · " + signed
+					signed = fmt.Sprintf(tx("由「%s」发起 · %s"), s.packageTitle(s.planFrom), signed)
 				}
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					dot(c, col)
@@ -485,7 +485,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 				}
 				if p.Alcove != nil && len(p.Alcove.Capabilities) > 0 {
 					well(c, pal).Gap(8).Padding(12, 12).Children(func() {
-						ui.Text(c, "它会").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+						ui.Text(c, tx("它会")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 						for _, cp := range p.Alcove.Capabilities {
 							capLine(c, cp)
 						}
@@ -497,7 +497,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 			})
 		})
 		ui.Row(c).Gap(8).Padding(12, 20).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			if usableButton(c, btnSecondary, "取消", canAnswer).Clicked() && canAnswer {
+			if usableButton(c, btnSecondary, tx("取消"), canAnswer).Clicked() && canAnswer {
 				s.cancelPlan()
 			}
 			if usableButton(c, btnPrimary, verb, plan.OK() && canAnswer).Clicked() {
@@ -529,7 +529,7 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					title := ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
 					if r.Version != "" {
-						title.Tooltip("版本 " + r.Version)
+						title.Tooltip(fmt.Sprintf(tx("版本 %s"), r.Version))
 					}
 				})
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -540,7 +540,7 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 			if s.busy[r.Name] {
 				ui.Spinner(c)
 			}
-			if smallButton(c, btnGhost, "打开").Clicked() {
+			if smallButton(c, btnGhost, tx("打开")).Clicked() {
 				s.pluginBackPage, s.pluginBackName = "", ""
 				s.page = pagePlugin + r.Name
 			}
@@ -558,7 +558,7 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 func (s *Shell) pluginRestart(c *ui.Context, r host.Installed, st sidecar.Status, known bool) {
 	busy := s.busy[r.Name]
 	if r.Sidecar != "" && known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
-		if usableButton(c, btnSecondary, "重新启动", !busy).Clicked() && !busy {
+		if usableButton(c, btnSecondary, tx("重新启动"), !busy).Clicked() && !busy {
 			s.restart(r.Name)
 		}
 	}
@@ -572,10 +572,10 @@ func (s *Shell) pluginUninstall(c *ui.Context, r host.Installed, level btnLevel)
 	}
 	busy := s.busy[r.Name]
 	if s.confirm == r.Name {
-		if smallButton(c, btnSecondary, "不卸载").Clicked() {
+		if smallButton(c, btnSecondary, tx("不卸载")).Clicked() {
 			s.confirm = ""
 		}
-		if smallButton(c, btnDanger, "确认卸载").Clicked() {
+		if smallButton(c, btnDanger, tx("确认卸载")).Clicked() {
 			s.uninstall(r.Name)
 		}
 		return
@@ -583,12 +583,12 @@ func (s *Shell) pluginUninstall(c *ui.Context, r host.Installed, level btnLevel)
 	// In a row the way in is 朱砂 at the small rung, waiting for 确认卸载;
 	// on the page's foot it is the level that place asks for.
 	if level == btnGhost {
-		if removalButtonIf(c, "卸载", !busy).Clicked() && !busy {
+		if removalButtonIf(c, tx("卸载"), !busy).Clicked() && !busy {
 			s.confirm = r.Name
 		}
 		return
 	}
-	if usableButton(c, level, "卸载", !busy).Clicked() && !busy {
+	if usableButton(c, level, tx("卸载"), !busy).Clicked() && !busy {
 		s.confirm = r.Name
 	}
 }
@@ -609,7 +609,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	}
 	// The parent is where the page was opened from: 插件, or the page
 	// that sent here.
-	backLabel := "插件"
+	backLabel := tx("插件")
 	if s.pluginBackPage != "" && s.pluginBackName != "" {
 		backLabel = s.pluginBackName
 	}
@@ -630,9 +630,9 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	if s.pluginBackPage == "" && marketForm != nil {
 		if nav := s.marketNav(); nav != nil && (name == marketPlugin || marketHasCard(marketForm.page, name)) {
 			nav := *nav
-			parents = append(parents, crumb{label: "插件市场", open: func() { s.page = nav.page }})
+			parents = append(parents, crumb{label: tx("插件市场"), open: func() { s.page = nav.page }})
 			if name == marketPlugin {
-				title = "详情"
+				title = tx("详情")
 			}
 		}
 	}
@@ -647,7 +647,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	// sheet.
 	columnPage(c, pal, colW, func() {
 		if r.Source != "" {
-			ui.Text(c, "来源 · "+r.Source).FontSize(12).Selectable()
+			ui.Text(c, fmt.Sprintf(tx("来源 · %s"), r.Source)).FontSize(12).Selectable()
 		}
 		s.extensionOptions(c, pal, r)
 		// What the plugin is for comes first: its name and state, one line on
@@ -677,7 +677,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 						}
 						switch {
 						case latest != "":
-							ui.Text(c, r.Version+" → "+latest+" 可更新").FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+							ui.Text(c, fmt.Sprintf(tx("%s → %s 可更新"), r.Version, latest)).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 						case r.Version != "":
 							ui.Text(c, r.Version).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle)
 						}
@@ -692,7 +692,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				// while it does not say so.
 				if offer != "" {
 					enabled := !marketForm.busy && !s.planBusy && s.plan == nil && !s.busy[name]
-					if usableButton(c, btnPrimary, "更新", enabled).Clicked() && enabled {
+					if usableButton(c, btnPrimary, tx("更新"), enabled).Clicked() && enabled {
 						s.submit(marketPlugin, "market", marketForm, offer)
 					}
 				} else {
@@ -720,7 +720,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		// page (the market's, for the market).
 		var links []pageLink
 		if hasCap(r, "inbox") {
-			links = append(links, pageLink{id: "inbox", title: "对话"})
+			links = append(links, pageLink{id: "inbox", title: tx("对话")})
 		}
 		for _, pg := range s.pageLinks(name) {
 			// A page named like the plugin itself only says the title
@@ -731,7 +731,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 			links = append(links, pg)
 		}
 		if len(links) > 0 {
-			settingsGroup(c, pal, "它的功能", func() {
+			settingsGroup(c, pal, tx("它的功能"), func() {
 				for _, pg := range links {
 					ic := pageMark(pg.id, pg.title)
 					if linkRow(c, pal, "page:"+pg.id, ic, pg.title) {
@@ -748,7 +748,7 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		// What it may do, in the open: installing a plugin is a promise about
 		// what it can reach.
 		if len(r.Capabilities) > 0 {
-			settingsGroup(c, pal, "权限", func() {
+			settingsGroup(c, pal, tx("权限"), func() {
 				ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
 					for _, cp := range r.Capabilities {
 						capLine(c, cp)
@@ -798,7 +798,7 @@ func (s *Shell) marketInstalled(c *ui.Context, pal *palette) {
 	if len(list) == 0 {
 		return
 	}
-	settingsGroup(c, pal, fmt.Sprintf("已安装的插件 %d", len(list)), func() {
+	settingsGroup(c, pal, fmt.Sprintf(tx("已安装的插件 %d"), len(list)), func() {
 		for i, r := range list {
 			name := s.packageTitle(r.Name)
 			row := ui.Row(c).Key("installed:"+r.Name).Padding(8, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
@@ -868,11 +868,11 @@ func (s *Shell) pluginDanger(c *ui.Context, pal *palette, r host.Installed) {
 	}
 	t := c.Theme()
 	ui.Column(c).Key("danger").Padding(16, 0, 0).Children(func() {
-		settingsGroup(c, pal, "卸载", func() {
+		settingsGroup(c, pal, tx("卸载"), func() {
 			ui.Row(c).Padding(12, 16).Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Basis(320).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, "卸载这个插件").FontSize(13).TextColor(t.Danger)
-					ui.Text(c, "它的页面、设置和数据都会从这台机器上删掉。").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, tx("卸载这个插件")).FontSize(13).TextColor(t.Danger)
+					ui.Text(c, tx("它的页面、设置和数据都会从这台机器上删掉。")).FontSize(12).TextColor(t.TextMuted)
 				})
 				s.pluginUninstall(c, r, btnDanger)
 			})
@@ -916,7 +916,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 	if name == marketPlugin {
 		// The market is reached from 插件, not from a package people
 		// have no name for.
-		backLabel, backPage = "插件", PagePlugins
+		backLabel, backPage = tx("插件"), PagePlugins
 	}
 	back := crumb{label: backLabel, open: func() {
 		s.page = backPage
@@ -937,7 +937,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		if menus := menuSections(f.page); len(menus) > 0 {
 			// The page's changes that are not its main business (改派、关闭)
 			// wait behind ⋯ in the header.
-			more := iconButton(c, pal, icMore, "更多操作", s.flowMenu)
+			more := iconButton(c, pal, icMore, tx("更多操作"), s.flowMenu)
 			ui.PopoverBase(c, more, &s.flowMenu, func(panel ui.Element) {
 				floatSurface(c, pal, panel.AttachTo(more, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(360).Padding(4)).
 					Children(func() {
@@ -957,7 +957,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 			s.marketSourceGear(c, pal, name, id, f)
 			return
 		}
-		s.pageLinkBar(c, pal, name, s.pageLinks(name), id, "插件详情")
+		s.pageLinkBar(c, pal, name, s.pageLinks(name), id, tx("插件详情"))
 	}})
 	// A page of its own reads at the plugin's measure, centered on the
 	// sheet; a page the plugin asks to be wide keeps the whole width.
@@ -1001,7 +1001,7 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 	if titled {
 		title = f.page.Title
 		if title == "" {
-			title = "设置"
+			title = tx("设置")
 		}
 	}
 	if f.page.flow() {
@@ -1066,7 +1066,7 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 					if f.busy {
 						ui.Spinner(c)
 					}
-					if editable && usableButton(c, btnPrimary, "保存", !f.busy).Clicked() {
+					if editable && usableButton(c, btnPrimary, tx("保存"), !f.busy).Clicked() {
 						s.submit(plugin, ct.ID, f, "submit")
 					}
 				})
@@ -1105,14 +1105,14 @@ func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *se
 		total += len(g.cards)
 	}
 	if total > 0 {
-		about := fmt.Sprintf("%d 个插件", total)
+		about := txn("%d 个插件", total)
 		if n := len(groups[0].cards); n > 0 {
-			about += fmt.Sprintf(" · %d 个有更新", n)
+			about += txn(" · %d 个有更新", n)
 		}
 		if n := len(s.installedPlugins()); n > 0 {
-			about += fmt.Sprintf(" · 已安装 %d 个", n)
+			about += fmt.Sprintf(tx(" · 已安装 %d 个"), n)
 		}
-		ui.Text(c, about+"。安装和更新都会先请你确认它要的权限。").FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
+		ui.Text(c, about+tx("。安装和更新都会先请你确认它要的权限。")).FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
 	}
 	for gi, g := range groups {
 		// 已安装 is the host's own management list, below the update and
@@ -1165,13 +1165,13 @@ func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f 
 	if len(groups) > 0 {
 		updates = len(groups[0].cards)
 	}
-	about := fmt.Sprintf("%d 个插件可以装", total-updates)
+	about := txn("%d 个插件可以装", total-updates)
 	if total == 0 {
-		about = "市场里还没有可装的插件"
+		about = tx("市场里还没有可装的插件")
 	} else if updates > 0 {
-		about = fmt.Sprintf("%d 个可以装 · %d 个有更新", total-updates, updates)
+		about = fmt.Sprintf(tx("%d 个可以装 · %d 个有更新"), total-updates, updates)
 	}
-	ui.Text(c, about+"。安装和更新都会先请你确认它要的权限。").FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
+	ui.Text(c, about+tx("。安装和更新都会先请你确认它要的权限。")).FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
 	// A reading that failed says why here, not behind the gear: the reason
 	// is what the user has to act on, the address is not.
 	switch {
@@ -1190,7 +1190,7 @@ func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f 
 		s.marketCardGroup(c, pal, fmt.Sprint("mg:", gi), g.title, g.about, plugin, id, f, g.cards, broken, narrow)
 	}
 	if total == 0 && !broken {
-		emptyState(c, icPuzzle, t.Accent, "市场里还没有插件", "插件市场读的是插件索引；索引里上了新插件，这里就能装。", nil)
+		emptyState(c, icPuzzle, t.Accent, tx("市场里还没有插件"), tx("插件市场读的是插件索引；索引里上了新插件，这里就能装。"), nil)
 	}
 }
 
@@ -1205,7 +1205,7 @@ func (s *Shell) marketSourceGear(c *ui.Context, pal *palette, plugin, id string,
 		}
 	}
 	broken := marketIndexError(f.page) || indexReadFailed(f.err)
-	gear := iconButton(c, pal, icGear, "插件来源", s.marketSrc)
+	gear := iconButton(c, pal, icGear, tx("插件来源"), s.marketSrc)
 	ui.PopoverBase(c, gear, &s.marketSrc, func(panel ui.Element) {
 		floatSurface(c, pal, panel.AttachTo(gear, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0).Width(420).Padding(4)).
 			Children(func() {
@@ -1244,7 +1244,7 @@ func (s *Shell) marketSourceGroup(c *ui.Context, pal *palette, plugin, id string
 		return
 	}
 	ui.Column(c).Key("source").Padding(8, 0, 0).Children(func() {
-		settingsGroup(c, pal, "插件从哪里来", func() {
+		settingsGroup(c, pal, tx("插件从哪里来"), func() {
 			for _, i := range rows {
 				sec := f.page.Sections[i]
 				if broken {
@@ -1323,7 +1323,7 @@ func rowStatus(c *ui.Context, pal *palette, status string) {
 	if status != "overdue" {
 		return
 	}
-	ui.Icon(c, icClock).Size(13, 13).TextColor(dangerInk(c.Theme())).Shrink(0).Tooltip("已逾期")
+	ui.Icon(c, icClock).Size(13, 13).TextColor(dangerInk(c.Theme())).Shrink(0).Tooltip(tx("已逾期"))
 }
 
 // rowCheck is a row's own tick: the circle at its start that sends the
@@ -1332,7 +1332,7 @@ func (s *Shell) rowCheck(c *ui.Context, pal *palette, plugin, id string, f *sett
 	t := c.Theme()
 	label := fd.Label
 	if label == "" {
-		label = "完成"
+		label = tx("完成")
 	}
 	// design-value: 勾选圈: 半径是边长的一半
 	b := ui.Row(c).Size(18, 18).Shrink(0).Radius(9).AlignItems(ui.Center).Justify(ui.Center).
@@ -1371,11 +1371,11 @@ func (s *Shell) rowDanger(c *ui.Context, pal *palette, plugin, id string, f *set
 		}
 	}
 	if aimed != nil {
-		ui.Text(c, "删除后还能撤销").FontSize(12).TextColor(pal.subtle).Shrink(0)
-		if smallButton(c, btnGhost, "取消").Clicked() {
+		ui.Text(c, tx("删除后还能撤销")).FontSize(12).TextColor(pal.subtle).Shrink(0)
+		if smallButton(c, btnGhost, tx("取消")).Clicked() {
 			f.confirm = ""
 		}
-		if smallButton(c, btnDanger, "确认"+aimed.Label).Clicked() {
+		if smallButton(c, btnDanger, fmt.Sprintf(tx("确认%s"), aimed.Label)).Clicked() {
 			s.removeRow(plugin, id, f, sec, *aimed)
 		}
 		return
@@ -1388,7 +1388,7 @@ func (s *Shell) rowDanger(c *ui.Context, pal *palette, plugin, id string, f *set
 		}
 		return
 	}
-	iconButton(c, pal, icMore, "这一行的更多操作", false).PopoverMenuButton(func(mn *ui.Menu) {
+	iconButton(c, pal, icMore, tx("这一行的更多操作"), false).PopoverMenuButton(func(mn *ui.Menu) {
 		for _, fd := range danger {
 			if mn.Item(fd.Label).Chosen() {
 				f.confirm = fd.ID
@@ -1409,7 +1409,7 @@ func (s *Shell) removeRow(plugin, id string, f *settingsForm, sec settingsSectio
 	if what == "" {
 		what = fd.Label
 	}
-	s.offerUndo("已删除「"+what+"」", func() {
+	s.offerUndo(fmt.Sprintf(tx("已删除「%s」"), what), func() {
 		f.gone[fd.ID] = false
 	}, func() {
 		s.submit(plugin, id, f, fd.ID)
@@ -1496,7 +1496,7 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		expanded := f.open[openKey]
 		toggleLabel := sec.Title
 		if toggleLabel == "" {
-			toggleLabel = "更多选项"
+			toggleLabel = tx("更多选项")
 		}
 		hdr := ui.Row(c).Key("fold:"+openKey).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(toggleLabel).Transition(fade)
 		if narrow {
@@ -1651,9 +1651,9 @@ func (s *Shell) fieldView(c *ui.Context, pal *palette, f *settingsForm, fd setti
 				}
 				changed = areaField(c, pal, &v.text, btnM, !f.busy).Placeholder(fd.Placeholder).Label(label).Lines(lines, 24).Grow(1).Changed()
 			case "secretRef":
-				ph := "输入后保存，只存在系统凭据库里"
+				ph := tx("输入后保存，只存在系统凭据库里")
 				if v.hasRef {
-					ph = "已保存；输入新值可替换"
+					ph = tx("已保存；输入新值可替换")
 				}
 				changed = textField(c, pal, &v.text, btnM, !f.busy).Password().Placeholder(ph).Grow(1).Changed()
 			case "toggle":
@@ -1695,7 +1695,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	h := head{mark: func() { s.speakerMark(c, name, headFace) }, title: title, actions: func() {
 		ch.reader.buttons(c, pal)
 		// The plugin's own pages (reminders, memory…) are a click away.
-		s.pageLinkBar(c, pal, name, s.pageLinks(name), "", "插件设置")
+		s.pageLinkBar(c, pal, name, s.pageLinks(name), "", tx("插件设置"))
 	}}
 	if !known || st.State != sidecar.Running {
 		h.status = func() { status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known)) }
@@ -1744,7 +1744,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					if !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait && !s.inboxStepping(name) {
 						ui.Row(c).Key("waiting").Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Spinner(c).Size(13, 13).TextColor(pal.running)
-							ui.Text(c, s.pluginTitle(name)+" 正在处理…").FontSize(13).TextColor(t.TextMuted)
+							ui.Text(c, fmt.Sprintf(tx("%s 正在处理…"), s.pluginTitle(name))).FontSize(13).TextColor(t.TextMuted)
 						})
 					}
 				})
@@ -1775,10 +1775,10 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 				ch.addFile(sidecar.InboxFile{Path: path, Name: filepath.Base(path), Size: size})
 			})
 			lead = func(composerFit) {
-				b := composerSquare(c, pal, icPlus, "加到这条消息")
+				b := composerSquare(c, pal, icPlus, tx("加到这条消息"))
 				b.PopoverMenuButton(func(mn *ui.Menu) {
 					visualMenu(mn, &ch.input)
-					if s.PickFiles != nil && mn.Item("添加附件…").Chosen() {
+					if s.PickFiles != nil && mn.Item(tx("添加附件…")).Chosen() {
 						s.attachFiles(name)
 					}
 				})
@@ -1803,7 +1803,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			lead = func(fit composerFit) {
 				plus(fit)
 				lockedRun(c, pal, fit, s.pluginTitle(name),
-					"这条消息交给「"+s.pluginTitle(name)+"」：它按自己的设定跑，执行者和权限都在插件的设定里",
+					fmt.Sprintf(tx("这条消息交给「%s」：它按自己的设定跑，执行者和权限都在插件的设定里"), s.pluginTitle(name)),
 					func() { s.speakerMark(c, name, 16) })
 			}
 		}
@@ -1911,7 +1911,7 @@ func (s *Shell) pageLinkBar(c *ui.Context, pal *palette, name string, links []pa
 		}
 		return
 	}
-	iconButton(c, pal, icMore, "更多页面", false).PopoverMenuButton(func(m *ui.Menu) {
+	iconButton(c, pal, icMore, tx("更多页面"), false).PopoverMenuButton(func(m *ui.Menu) {
 		for _, pg := range links[len(shown):] {
 			if m.Item(pg.title).Chosen() {
 				s.page = pageView + name + "#" + pg.id
@@ -1953,7 +1953,7 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 	ui.Column(c).Key("intro").Padding(32, 0, 8).Gap(8).Children(func() {
 		s.speakerMark(c, name, 44)
 		if in == nil {
-			openingBody(c, "在下面输入，消息会交给 "+s.pluginTitle(name)+"。")
+			openingBody(c, fmt.Sprintf(tx("在下面输入，消息会交给 %s。"), s.pluginTitle(name)))
 			return
 		}
 		title := in.Title
@@ -1968,7 +1968,7 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 		if len(in.Suggestions) == 0 {
 			return
 		}
-		ui.Text(c, "试试这样说").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(8, 0, 0)
+		ui.Text(c, tx("试试这样说")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(8, 0, 0)
 		ui.Row(c).Gap(8).Wrap().Children(func() {
 			for i, sg := range in.Suggestions {
 				card := cardBox(c, pal, cardClick).Key(i).Width(355).MaxWidthPercent(100).Gap(4).Padding(12, 12).Label(sg.Label)
@@ -2006,11 +2006,11 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 		}
 		switch o.state {
 		case outSending:
-			ui.Text(c, "发送中…").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tx("发送中…")).FontSize(12).TextColor(t.TextMuted)
 		case outFailed:
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "未送达").FontSize(12).TextColor(t.Danger)
-				if smallButton(c, btnSecondary, "重发").Clicked() {
+				ui.Text(c, tx("未送达")).FontSize(12).TextColor(t.Danger)
+				if smallButton(c, btnSecondary, tx("重发")).Clicked() {
 					s.deliver(plugin, o)
 				}
 			})
@@ -2031,7 +2031,7 @@ func (s *Shell) fileChip(c *ui.Context, pal *palette, file sidecar.InboxFile, ke
 			fileTypeIcon(c, pal, name, 12)
 		}
 		ui.Text(c, name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(180).Tooltip(name)
-		if removable && smallIconButton(c, pal, icX, "移除 "+name).Clicked() {
+		if removable && smallIconButton(c, pal, icX, fmt.Sprintf(tx("移除 %s"), name)).Clicked() {
 			removed = true
 		}
 	})

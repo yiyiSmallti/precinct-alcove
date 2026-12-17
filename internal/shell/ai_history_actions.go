@@ -59,7 +59,7 @@ func (s *Shell) continueHistory(row aivault.Session, dir, view, dest string) {
 			}
 			v := s.view(id)
 			if !s.historyAllowed(v) {
-				h.problem = "仅支持在本机个人项目中继续"
+				h.problem = tx("仅支持在本机个人项目中继续")
 				return
 			}
 			if dest != "" {
@@ -98,7 +98,7 @@ func (s *Shell) historyDraft(v *wsView, row aivault.Session, dest string) {
 		return
 	}
 	if v.draft != "" || len(composerAttach[&v.draft]) != 0 || v.handing {
-		s.history.problem = "目标项目已有草稿，请先处理后再交接"
+		s.history.problem = tx("目标项目已有草稿，请先处理后再交接")
 		return
 	}
 	brief := agents.Handoff{Title: row.Title, From: termsess.Title(row.Agent), To: s.destTitle(dest), Dir: v.ws.Dir}

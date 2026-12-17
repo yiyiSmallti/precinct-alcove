@@ -52,13 +52,13 @@ type fileConfirm struct {
 // fileOp runs change in the background, with then on its result under mu.
 func (s *Shell) fileOp(root, failed string, change func(*fileops.Root) (fileops.Change, error), then func(fileops.Change), undone func()) {
 	fail := func(why string) {
-		s.notice = failed + "：" + why
+		s.notice = fmt.Sprintf(tx("%s：%s"), failed, why)
 		if undone != nil {
 			undone()
 		}
 	}
 	if s.files.busy {
-		fail("上一步还没做完，稍等再试")
+		fail(tx("上一步还没做完，稍等再试"))
 		return
 	}
 	s.files.busy = true
@@ -120,7 +120,7 @@ func (s *Shell) fileBatch(root, failed string, paths []string, change func(*file
 // failNote says which of n items something failed for.
 func failNote(failed string, fails []treeFail, n int) string {
 	if n == 1 {
-		return failed + "：" + fails[0].why
+		return fmt.Sprintf(tx("%s：%s"), failed, fails[0].why)
 	}
 	list := make([]string, 0, 4)
 	for i, f := range fails {
@@ -189,7 +189,7 @@ func (s *Shell) takeBack(v *wsView, fc *treeChange) {
 	}
 	for _, st := range fc.steps {
 		if st.to != "" && s.unsavedIn(st.to) {
-			s.notice = "没有撤销：「" + filepath.Base(st.to) + "」有没保存的修改，先保存或放弃"
+			s.notice = fmt.Sprintf(tx("没有撤销：「%s」有没保存的修改，先保存或放弃"), filepath.Base(st.to))
 			return
 		}
 	}
@@ -253,19 +253,19 @@ func (s *Shell) commitName(v *wsView, root string, e *treeEdit) {
 		tree.edit, tree.focus = nil, true
 		return
 	}
-	if e.path != "" && s.refuseUnsaved([]string{e.path}, "改名") {
+	if e.path != "" && s.refuseUnsaved([]string{e.path}, tx("再改名")) {
 		return
 	}
 	e.busy = true
 	again := func() { e.busy, e.focus = false, true }
 	if e.path != "" {
-		s.fileOp(root, "没能改名", func(r *fileops.Root) (fileops.Change, error) { return r.Rename(e.path, name) }, func(ch fileops.Change) {
+		s.fileOp(root, tx("没能改名"), func(r *fileops.Root) (fileops.Change, error) { return r.Rename(e.path, name) }, func(ch fileops.Change) {
 			s.endNaming(e)
-			s.moved(v, []treeStep{{ch: ch, from: e.path, to: ch.Path}}, "已改名为「"+name+"」")
+			s.moved(v, []treeStep{{ch: ch, from: e.path, to: ch.Path}}, fmt.Sprintf(tx("已改名为「%s」"), name))
 		}, again)
 		return
 	}
-	s.fileOp(root, "没能新建", func(r *fileops.Root) (fileops.Change, error) {
+	s.fileOp(root, tx("没能新建"), func(r *fileops.Root) (fileops.Change, error) {
 		if e.folder {
 			return r.CreateDir(e.dir, name)
 		}
@@ -273,7 +273,7 @@ func (s *Shell) commitName(v *wsView, root string, e *treeEdit) {
 	}, func(ch fileops.Change) {
 		s.endNaming(e)
 		tree.chooseAll([]string{ch.Path})
-		s.keepChange(v, oneStep("新建「"+name+"」", treeStep{ch: ch, to: ch.Path}), false)
+		s.keepChange(v, oneStep(fmt.Sprintf(tx("新建「%s」"), name), treeStep{ch: ch, to: ch.Path}), false)
 		if !e.folder {
 			s.openAt(v, ch.Path, 0)
 		}
@@ -316,7 +316,7 @@ func stepsFrom(steps []treeStep) []string {
 // moveFiles moves items into the folder to.
 func (s *Shell) moveFiles(v *wsView, root string, paths []string, to string) {
 	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return filepath.Dir(p) == to || p == to })
-	if len(paths) == 0 || s.refuseUnsaved(paths, "移动") {
+	if len(paths) == 0 || s.refuseUnsaved(paths, tx("再移动")) {
 		return
 	}
 	s.fileBatch(root, tx("没能移动"), paths, func(r *fileops.Root, p string) (fileops.Change, error) { return r.Move(p, to) }, func(done []treeStep) {
@@ -372,21 +372,21 @@ func (s *Shell) pasteFiles(v *wsView, root string, row treeRow) {
 func (s *Shell) askTrash(v *wsView, root string, rows []treeRow) {
 	rows = topRows(rows)
 	paths := rowPaths(rows)
-	if s.Trash == nil || len(paths) == 0 || slices.Contains(paths, root) || s.refuseUnsaved(paths, "删除") {
+	if s.Trash == nil || len(paths) == 0 || slices.Contains(paths, root) || s.refuseUnsaved(paths, tx("再删除")) {
 		return
 	}
 	folder := slices.ContainsFunc(rows, func(r treeRow) bool { return r.dir && !r.link })
 	link := slices.ContainsFunc(rows, func(r treeRow) bool { return r.link })
-	body := "可以马上撤销，也可以之后从" + trashName() + "里还原。"
+	body := fmt.Sprintf(tx("可以马上撤销，也可以之后从%s里还原。"), tx(trashName()))
 	if link && len(rows) > 1 {
 		body = tx("其中的链接只移走链接本身，它指向的内容不受影响。") + body
 	} else if link {
-		body = "只移走这个链接，它指向的内容不受影响。" + body
+		body = tx("只移走这个链接，它指向的内容不受影响。") + body
 	}
 	if folder {
-		body = "文件夹和里面的所有内容会一起移走。" + body
+		body = tx("文件夹和里面的所有内容会一起移走。") + body
 	}
-	q := &fileConfirm{body: body, ok: "移到" + trashName()}
+	q := &fileConfirm{body: body, ok: fmt.Sprintf(tx("移到%s"), tx(trashName()))}
 	q.title = itemsText(paths, tx("把「%s」移到%s？"), tx("把 %d 项移到%s？"), tx(trashName()))
 	if len(paths) > 1 {
 		q.lines = relPaths(root, paths)
@@ -397,7 +397,7 @@ func (s *Shell) askTrash(v *wsView, root string, rows []treeRow) {
 	trash := s.Trash
 	q.run = func() {
 		// They may have been edited in another task's column meanwhile.
-		if s.refuseUnsaved(paths, "删除") {
+		if s.refuseUnsaved(paths, tx("再删除")) {
 			return
 		}
 		s.fileBatch(root, tx("没能删除"), paths, func(r *fileops.Root, p string) (fileops.Change, error) { return r.Trash(p, trash) }, func(done []treeStep) {
@@ -413,7 +413,7 @@ func (s *Shell) askTrash(v *wsView, root string, rows []treeRow) {
 			switch {
 			case lost == 0:
 			case len(done) == 1:
-				s.notice = text + "。它太大，没有留副本，要找回请从" + trashName() + "里还原"
+				s.notice = fmt.Sprintf(tx("%s。它太大，没有留副本，要找回请从%s里还原"), text, tx(trashName()))
 			default:
 				s.notice = fmt.Sprintf(tx("%s。其中 %d 项太大，没有留副本，撤销时不会放回，要找回请从%s里还原"), text, lost, tx(trashName()))
 			}
@@ -449,7 +449,7 @@ func (s *Shell) confirmDialog(c *ui.Context, pal *palette) {
 			})
 		}
 		ui.Row(c).Shrink(0).Padding(12, 20).Gap(8).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			if button(c, btnSecondary, "取消").AutoFocus().Clicked() {
+			if button(c, btnSecondary, tx("取消")).AutoFocus().Clicked() {
 				open = false
 			}
 			if button(c, btnDanger, q.ok).Clicked() {
@@ -503,7 +503,7 @@ func (s *Shell) unsavedIn(path string) bool {
 func (s *Shell) refuseUnsaved(paths []string, what string) bool {
 	for _, p := range paths {
 		if s.unsavedIn(p) {
-			s.notice = fmt.Sprintf("「%s」有没保存的修改，先保存或放弃再%s", filepath.Base(p), what)
+			s.notice = fmt.Sprintf(tx("「%s」有没保存的修改，先保存或放弃%s"), filepath.Base(p), what)
 			return true
 		}
 	}

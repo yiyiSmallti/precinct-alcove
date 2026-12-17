@@ -751,9 +751,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			if err != nil {
 				setDraft(input, text)
 				if tk != nil {
-					tk.err = err.Error()
+					tk.err = tx(err.Error())
 				} else {
-					v.err = err.Error()
+					v.err = tx(err.Error())
 				}
 				return
 			}

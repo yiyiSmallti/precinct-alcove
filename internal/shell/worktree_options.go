@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -65,9 +66,9 @@ func (s *Shell) worktreeMenu(m *ui.Menu, v *wsView) {
 	if _, bot := s.draftBot(v); bot {
 		return
 	}
-	label := "独立副本 · 已关闭"
+	label := tx("独立副本 · 已关闭")
 	if v.wtOptions.auto {
-		label = "独立副本 · 自动创建"
+		label = tx("独立副本 · 自动创建")
 	}
 	if m.Item(label).Chosen() {
 		s.openCopyForm(v)
@@ -81,7 +82,7 @@ func (s *Shell) worktreeHint(c *ui.Context, pal *palette, v *wsView) {
 	o := v.wtOptions
 	link := forge.ReferenceLink(v.draft)
 	if link != "" && link != o.imported {
-		if smallButton(c, btnSecondary, "从 PR 或 Issue 导入").Clicked() {
+		if smallButton(c, btnSecondary, tx("从 PR 或 Issue 导入")).Clicked() {
 			s.openCopyForm(v)
 		}
 		return
@@ -89,15 +90,15 @@ func (s *Shell) worktreeHint(c *ui.Context, pal *palette, v *wsView) {
 	if (!o.auto && !o.draft.Once) || o.draft == (app.WorktreeDraft{}) {
 		return
 	}
-	label := "独立副本"
+	label := tx("独立副本")
 	if o.draft.Base != "" {
-		label += " · 从 " + clipRunes(o.draft.Base, 20)
+		label += fmt.Sprintf(tx(" · 从 %s"), clipRunes(o.draft.Base, 20))
 	}
 	if o.draft.Branch != "" {
 		label += " → " + clipRunes(o.draft.Branch, 20)
 	}
 	if o.draft.Sparse != "" {
-		label += " · 稀疏检出"
+		label += tx(" · 稀疏检出")
 	}
 	if smallButton(c, btnGhost, label).Clicked() {
 		s.openCopyForm(v)
@@ -125,7 +126,7 @@ func (s *Shell) importCopySource(f *copyForm) {
 	link, token := forge.ReferenceLink(f.link), strings.TrimSpace(f.token)
 	f.token = ""
 	if link == "" {
-		f.err = "请粘贴当前仓库的 PR 或 Issue 链接"
+		f.err = tx("请粘贴当前仓库的 PR 或 Issue 链接")
 		return
 	}
 	if f.source.Head != "" && f.draft.Base == f.source.Head {
@@ -211,10 +212,10 @@ func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("copy-options").Width(560).MaxWidthPercent(92).MaxHeightPercent(88).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip()
 		ui.Row(c).Padding(16, 20, 12).AlignItems(ui.Center).Children(func() {
-			heading(c, "独立副本", headingCard)
+			heading(c, tx("独立副本"), headingCard)
 			ui.Spacer(c)
-			ui.Text(c, "新任务自动创建").FontSize(13).Margin(0, 8, 0, 0)
-			toggle(c, &f.defaults.Auto).Label("自动创建独立副本").Disabled(f.busy)
+			ui.Text(c, tx("新任务自动创建")).FontSize(13).Margin(0, 8, 0, 0)
+			toggle(c, &f.defaults.Auto).Label(tx("自动创建独立副本")).Disabled(f.busy)
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 16).Gap(8).Children(func() {
@@ -228,15 +229,15 @@ func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 				hint(f.root)
 				if !f.defaults.Auto {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						toggle(c, &f.draft.Once).Label("仅本次创建独立副本").Disabled(f.busy)
-						ui.Text(c, "仅本次创建独立副本").FontSize(13)
+						toggle(c, &f.draft.Once).Label(tx("仅本次创建独立副本")).Disabled(f.busy)
+						ui.Text(c, tx("仅本次创建独立副本")).FontSize(13)
 					})
 				}
 				if f.defaults.Auto || f.draft.Once {
-					heading(c, "本次任务", headingCard)
-					field("基线", "分支或提交，留空使用项目默认值", &f.draft.Base)
+					heading(c, tx("本次任务"), headingCard)
+					field(tx("基线"), tx("分支或提交，留空使用项目默认值"), &f.draft.Base)
 					if len(f.refs) > 0 {
-						smallButton(c, btnSecondary, "选择已有分支").Disabled(f.busy).PopoverMenuButton(func(m *ui.Menu) {
+						smallButton(c, btnSecondary, tx("选择已有分支")).Disabled(f.busy).PopoverMenuButton(func(m *ui.Menu) {
 							for _, ref := range f.refs {
 								if m.Item(ref).Radio(f.draft.Base == ref).Chosen() {
 									f.draft.Base = ref
@@ -244,33 +245,33 @@ func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 							}
 						})
 					}
-					field("新分支", "留空自动命名，手填时不加前缀", &f.draft.Branch)
-					sparse := "相对目录，用逗号分隔，留空完整检出"
+					field(tx("新分支"), tx("留空自动命名，手填时不加前缀"), &f.draft.Branch)
+					sparse := tx("相对目录，用逗号分隔，留空完整检出")
 					if strings.TrimSpace(s.settings.Git.Sparse) != "" {
 						sparse = tx("留空用设置里的默认目录，填 / 完整检出")
 					}
-					field("稀疏检出", sparse, &f.draft.Sparse)
+					field(tx("稀疏检出"), sparse, &f.draft.Sparse)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						toggle(c, &f.draft.SkipSetup).Label("跳过项目配置").Disabled(f.busy)
-						ui.Text(c, "跳过项目脚本、共享目录和复制规则").FontSize(13)
+						toggle(c, &f.draft.SkipSetup).Label(tx("跳过项目配置")).Disabled(f.busy)
+						ui.Text(c, tx("跳过项目脚本、共享目录和复制规则")).FontSize(13)
 					})
-					heading(c, "项目默认值", headingCard)
-					field("默认基线", "留空使用 HEAD", &f.defaults.Base)
+					heading(c, tx("项目默认值"), headingCard)
+					field(tx("默认基线"), tx("留空使用 HEAD"), &f.defaults.Base)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						toggle(c, &f.defaults.GitUser).Label("使用 Git 用户名").Disabled(f.busy)
-						ui.Text(c, "用 Git 用户名作为分支前缀").FontSize(13)
+						toggle(c, &f.defaults.GitUser).Label(tx("使用 Git 用户名")).Disabled(f.busy)
+						ui.Text(c, tx("用 Git 用户名作为分支前缀")).FontSize(13)
 					})
 					if !f.defaults.GitUser {
-						field("分支前缀", "例如 team/，留空不加前缀", &f.defaults.Prefix)
+						field(tx("分支前缀"), tx("例如 team/，留空不加前缀"), &f.defaults.Prefix)
 					}
 				} else {
-					hint("新任务将直接在工作区目录中运行。")
+					hint(tx("新任务将直接在工作区目录中运行。"))
 				}
-				heading(c, "从链接导入", headingCard)
-				field("PR 或 Issue", "当前仓库的链接", &f.link)
+				heading(c, tx("从链接导入"), headingCard)
+				field(tx("PR 或 Issue"), tx("当前仓库的链接"), &f.link)
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					textField(c, pal, &f.token, btnM, !f.busy).Label("仓库访问令牌").Password().Placeholder("可选访问令牌，读取成功后存入凭据库").Grow(1).MinWidth(0)
-					if smallButton(c, btnSecondary, "读取链接").Disabled(f.busy || f.link == "").Clicked() {
+					textField(c, pal, &f.token, btnM, !f.busy).Label(tx("仓库访问令牌")).Password().Placeholder(tx("可选访问令牌，读取成功后存入凭据库")).Grow(1).MinWidth(0)
+					if smallButton(c, btnSecondary, tx("读取链接")).Disabled(f.busy || f.link == "").Clicked() {
 						s.importCopySource(f)
 					}
 				})
@@ -283,21 +284,21 @@ func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 				if f.source.URL != "" {
 					ui.Text(c, f.source.Title).FontSize(13).FontWeight(600)
 					hint(clipRunes(f.source.Body, 240))
-					hint("应用后会填入标题和正文。发送前请检查外部内容。")
+					hint(tx("应用后会填入标题和正文。发送前请检查外部内容。"))
 				}
 				if len(f.checkouts) > 0 {
-					heading(c, "仓库的其他副本", headingCard)
+					heading(c, tx("仓库的其他副本"), headingCard)
 					for _, item := range f.checkouts {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							label := item.Branch
 							if label == "" {
-								label = "分离状态"
+								label = tx("分离状态")
 							}
 							ui.Column(c).MinWidth(0).Grow(1).Children(func() {
 								ui.Text(c, label+" · "+clipRunes(item.Head, 10)).FontSize(13)
 								ui.Text(c, item.Path).FontSize(12).TextColor(t.TextMuted).Selectable()
 							})
-							if smallButton(c, btnGhost, "从此提交开始").Disabled(f.busy || !f.defaults.Auto && !f.draft.Once).Clicked() {
+							if smallButton(c, btnGhost, tx("从此提交开始")).Disabled(f.busy || !f.defaults.Auto && !f.draft.Once).Clicked() {
 								f.draft.Base = item.Head
 							}
 						})
@@ -309,13 +310,13 @@ func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 			if f.err != "" {
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).MinWidth(0).Grow(1)
 			} else if f.busy {
-				ui.Text(c, "处理中…").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, tx("处理中…")).FontSize(12).TextColor(t.TextMuted)
 			}
 			ui.Spacer(c)
-			if button(c, btnGhost, "取消").Clicked() {
+			if button(c, btnGhost, tx("取消")).Clicked() {
 				open = false
 			}
-			if button(c, btnPrimary, "应用").Disabled(f.busy).Clicked() {
+			if button(c, btnPrimary, tx("应用")).Disabled(f.busy).Clicked() {
 				s.saveCopyForm(f)
 			}
 		})
@@ -402,24 +403,24 @@ func (s *Shell) copyReviewDialog(c *ui.Context, pal *palette, ask *copyReview) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("project-trust").Width(560).MaxWidthPercent(92).MaxHeightPercent(80).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip()
 		ui.Column(c).Gap(8).Padding(16, 20).Shrink(1).Children(func() {
-			heading(c, "信任这个仓库的项目配置？", headingCard)
+			heading(c, tx("信任这个仓库的项目配置？"), headingCard)
 			ui.Text(c, r.Root).FontSize(13).Selectable()
-			action := "创建副本"
+			action := tx("创建副本")
 			if r.Archive {
-				action = "移除副本并删除任务分支"
+				action = tx("移除副本并删除任务分支")
 			}
 			if r.Base != "" {
 				action += " · " + r.Base
 			}
 			ui.Text(c, action).FontSize(13)
-			ui.Text(c, "脚本以你的身份在本机执行，可能运行副本中的代码，并访问文件、网络和共享目录。请检查配置和对应提交。归档前还请检查副本中的本地改动。").FontSize(13).TextColor(c.Theme().Danger)
+			ui.Text(c, tx("脚本以你的身份在本机执行，可能运行副本中的代码，并访问文件、网络和共享目录。请检查配置和对应提交。归档前还请检查副本中的本地改动。")).FontSize(13).TextColor(c.Theme().Danger)
 			ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() { ui.Text(c, r.Preview).FontSize(13).Selectable() })
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if button(c, btnSecondary, "取消").Clicked() {
+				if button(c, btnSecondary, tx("取消")).Clicked() {
 					open = false
 				}
-				if button(c, btnPrimary, "信任并继续").Clicked() {
+				if button(c, btnPrimary, tx("信任并继续")).Clicked() {
 					open, accept = false, true
 				}
 			})

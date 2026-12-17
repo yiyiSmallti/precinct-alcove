@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -16,17 +17,17 @@ func (s *Shell) acpComposer(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		return
 	}
 	if ts.launching {
-		ui.Text(c, "正在连接 Agent…").FontSize(12).TextColor(pal.subtle)
-		if a != nil && smallButton(c, btnSecondary, "取消连接").Clicked() {
+		ui.Text(c, tx("正在连接 Agent…")).FontSize(12).TextColor(pal.subtle)
+		if a != nil && smallButton(c, btnSecondary, tx("取消连接")).Clicked() {
 			s.closeACP(v, tk, true)
 		}
 		return
 	}
 	if a == nil {
-		if !tk.meta.Terminal.Exited && smallButton(c, btnSecondary, "重试").Clicked() {
+		if !tk.meta.Terminal.Exited && smallButton(c, btnSecondary, tx("重试")).Clicked() {
 			s.launchTerminal(v, tk, tk.meta.Terminal.AgentSession != "", false, "")
 		}
-		if canRetryInTerminal(tk) && smallButton(c, btnSecondary, "改用终端").Clicked() {
+		if canRetryInTerminal(tk) && smallButton(c, btnSecondary, tx("改用终端")).Clicked() {
 			s.retryInTerminal(v, tk)
 		}
 		return
@@ -40,21 +41,21 @@ func (s *Shell) acpComposer(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if tk.session.Running() {
 		stop = func() { s.terminalStop(tk) }
 	}
-	messageBox(c, pal, &tk.input, "task:"+tk.meta.ID, "发给 "+termsess.Title(tk.meta.Terminal.Program)+"…", 1, tk.session.Running() || a.switching, func(text string) {
+	messageBox(c, pal, &tk.input, "task:"+tk.meta.ID, fmt.Sprintf(tx("发给 %s…"), termsess.Title(tk.meta.Terminal.Program)), 1, tk.session.Running() || a.switching, func(text string) {
 		paths := composerAttach[&tk.input]
 		delete(composerAttach, &tk.input)
 		s.sendACP(v, tk, text, paths)
 	}, stop, func(fit composerFit) {
 		caps := a.session.Prompt
 		if s.canAttach() && (caps.Image || caps.Audio || caps.EmbeddedContext) {
-			if composerSquare(c, pal, icPlus, "添加附件").Clicked() {
+			if composerSquare(c, pal, icPlus, tx("添加附件")).Clicked() {
 				s.pickAttachments(&tk.input)
 			}
 		}
 		for _, sel := range a.session.Selectors() {
-			label := "模式"
+			label := tx("模式")
 			if sel.Kind == "model" {
-				label = "模型"
+				label = tx("模型")
 			}
 			chosen := sel.Current
 			for _, item := range sel.Choices {
@@ -99,7 +100,7 @@ func (s *Shell) selectACP(tk *taskView, sel acp.Selector, id string) {
 			}
 			a.switching = false
 			if err != nil {
-				ts.err = "切换失败：" + describe(err)
+				ts.err = tx("切换失败：") + describe(err)
 				return
 			}
 			a.session.Options.Apply(u)

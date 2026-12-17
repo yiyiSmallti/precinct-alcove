@@ -93,15 +93,15 @@ func autoRuleWords(at app.Automation) string {
 	case "event":
 		for _, v := range autoSources {
 			if v.id == f.opts.Event {
-				return v.label + " " + f.opts.Place + autoSubject(f.opts.Subject)
+				return tx(v.label) + " " + f.opts.Place + autoSubject(f.opts.Subject)
 			}
 		}
 	case "once":
-		return "一次性 " + f.once + autoZone(f.zone)
+		return tx("一次性") + " " + f.once + autoZone(f.zone)
 	case "hourly":
-		return "每小时 " + f.minute + " 分" + autoZone(f.zone)
+		return fmt.Sprintf(tx("每小时 %s 分"), f.minute) + autoZone(f.zone)
 	case "weekdays":
-		return "工作日 " + f.at + autoZone(f.zone)
+		return tx("工作日") + " " + f.at + autoZone(f.zone)
 	}
 	return autoWords(at.Cron, at.TZ)
 }
@@ -201,14 +201,14 @@ func (s *Shell) automationInput(f *autoForm) (app.AutomationInput, error) {
 }
 
 func autoTemplates(c *ui.Context, f *autoForm) {
-	smallButton(c, btnSecondary, "套用模板").PopoverMenuButton(func(m *ui.Menu) {
+	smallButton(c, btnSecondary, tx("套用模板")).PopoverMenuButton(func(m *ui.Menu) {
 		for _, v := range []struct{ name, prompt, mode, clock, grace string }{
 			{"工作日仓库巡检", "检查依赖更新、失败测试、静态检查与高风险改动，按优先级给出建议。", "weekdays", "09:00", "720"},
 			{"每周发布评估", "汇总发布阻碍、待合并的风险改动、验证与文档缺口，给出是否发布的建议。", "weekly", "14:00", "1440"},
 			{"每日代码审查", "审阅最近一天的变更，标出可能的回归、缺少的测试和需要跟进的文件。", "daily", "16:30", "180"},
 			{"每小时维护", "检查最近的构建与测试失败和待处理事项，只汇报需要采取行动的问题。", "hourly", "00:15", "30"},
 		} {
-			if m.Item(v.name).Chosen() {
+			if m.Item(tx(v.name)).Chosen() {
 				f.name, f.prompt, f.mode, f.at, f.grace = v.name, v.prompt, v.mode, v.clock, v.grace
 				f.minute, f.day = "15", 4
 			}
@@ -227,8 +227,8 @@ func autoChoices(c *ui.Context, pal *palette, key string, current *string, items
 	changed := false
 	for _, v := range items {
 		on := *current == v.id
-		b := chipButton(c, pal, key+v.id, key+" "+v.label, on)
-		b.Children(func() { ui.Text(c, v.label).FontSize(12).TextColor(inkOr(c.Theme(), !on)) })
+		b := chipButton(c, pal, key+v.id, tx(key)+" "+tx(v.label), on)
+		b.Children(func() { ui.Text(c, tx(v.label)).FontSize(12).TextColor(inkOr(c.Theme(), !on)) })
 		if b.Clicked() && !on {
 			*current = v.id
 			changed = true
@@ -238,7 +238,7 @@ func autoChoices(c *ui.Context, pal *palette, key string, current *string, items
 }
 
 func (s *Shell) autoTiming(c *ui.Context, pal *palette, f *autoForm) {
-	s.formRow(c, pal, "什么时候", func() {
+	s.formRow(c, pal, tx("什么时候"), func() {
 		ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 			if autoChoices(c, pal, "什么时候", &f.mode, autoTimes) {
 				f.once = ""
@@ -252,23 +252,23 @@ func (s *Shell) autoTiming(c *ui.Context, pal *palette, f *autoForm) {
 			case "event":
 				s.autoSource(c, pal, f)
 			case "cron":
-				textField(c, pal, &f.cron, btnS, true).Label("Cron 表达式").Placeholder("分 时 日 月 星期，至少间隔 15 分钟").Grow(1)
+				textField(c, pal, &f.cron, btnS, true).Label(tx("Cron 表达式")).Placeholder(tx("分 时 日 月 星期，至少间隔 15 分钟")).Grow(1)
 			case "hourly":
-				textField(c, pal, &f.minute, btnS, true).Label("每小时第几分").Width(72)
-				ui.Text(c, "分").FontSize(12)
+				textField(c, pal, &f.minute, btnS, true).Label(tx("每小时第几分")).Width(72)
+				ui.Text(c, tx("分")).FontSize(12)
 			case "once":
-				textField(c, pal, &f.once, btnS, true).Label("一次性时间").Placeholder("年-月-日 时:分").Width(180)
+				textField(c, pal, &f.once, btnS, true).Label(tx("一次性时间")).Placeholder(tx("年-月-日 时:分")).Width(180)
 			default:
 				if f.mode == "weekly" {
 					for _, d := range []int{1, 2, 3, 4, 5, 6, 0} {
-						b := chipButton(c, pal, fmt.Sprint("ad:", d), autoWeekdays[d], f.day == d)
-						b.Children(func() { ui.Text(c, autoWeekdays[d]).FontSize(12) })
+						b := chipButton(c, pal, fmt.Sprint("ad:", d), tx(autoWeekdays[d]), f.day == d)
+						b.Children(func() { ui.Text(c, tx(autoWeekdays[d])).FontSize(12) })
 						if b.Clicked() {
 							f.day = d
 						}
 					}
 				}
-				textField(c, pal, &f.at, btnS, true).Label("开始时间").Width(72)
+				textField(c, pal, &f.at, btnS, true).Label(tx("开始时间")).Width(72)
 			}
 			if f.mode != "event" {
 				ui.Text(c, autoZoneLabel(f.zone)).FontSize(11.5).TextColor(pal.subtle)
@@ -281,7 +281,7 @@ func (s *Shell) autoTiming(c *ui.Context, pal *palette, f *autoForm) {
 }
 func autoZoneLabel(zone string) string {
 	if zone == "Local" {
-		return "本机时区"
+		return tx("本机时区")
 	}
 	return zone
 }
@@ -294,9 +294,9 @@ func (s *Shell) autoSource(c *ui.Context, pal *palette, f *autoForm) {
 			label = v.label
 		}
 	}
-	smallButton(c, btnSecondary, label).Label("事件来源").PopoverMenuButton(func(m *ui.Menu) {
+	smallButton(c, btnSecondary, tx(label)).Label(tx("事件来源")).PopoverMenuButton(func(m *ui.Menu) {
 		for _, v := range autoSources {
-			if m.Item(v.label).Radio(v.id == o.Event).Chosen() && v.id != o.Event {
+			if m.Item(tx(v.label)).Radio(v.id == o.Event).Chosen() && v.id != o.Event {
 				o.Event, o.Place, o.Subject, o.From, o.Except, o.Project = v.id, "", "", "", "", ""
 				o.IncludeSelf, o.Realtime = false, false
 				f.once, f.token, f.filters = "", "", false
@@ -316,57 +316,57 @@ func (s *Shell) autoSource(c *ui.Context, pal *palette, f *autoForm) {
 	case strings.HasPrefix(o.Event, "linear."):
 		hint = "团队代号，如 ENG"
 	}
-	textField(c, pal, &o.Place, btnS, true).Label("监听范围").Placeholder(hint).Grow(1).MinWidth(120)
+	textField(c, pal, &o.Place, btnS, true).Label(tx("监听范围")).Placeholder(tx(hint)).Grow(1).MinWidth(120)
 }
 
 func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 	o := &f.opts
 	if o.Event == "webhook" || strings.HasPrefix(o.Event, "linear.") {
-		s.formRow(c, pal, "凭据", func() {
-			hint := "Linear 个人 API 令牌"
+		s.formRow(c, pal, tx("凭据"), func() {
+			hint := tx("Linear 个人 API 令牌")
 			if o.Event == "webhook" {
-				hint = "签名密钥，至少 16 字节"
+				hint = tx("签名密钥，至少 16 字节")
 			}
 			if f.id != "" {
-				hint += "，留空沿用"
+				hint += tx("，留空沿用")
 			}
-			textField(c, pal, &f.token, btnS, true).Label("事件凭据").Placeholder(hint).Password()
+			textField(c, pal, &f.token, btnS, true).Label(tx("事件凭据")).Placeholder(hint).Password()
 			if o.Event == "webhook" {
 				url := f.hook
 				if url == "" {
-					url = "保存后在列表中查看本机地址"
+					url = tx("保存后在列表中查看本机地址")
 				}
 				ui.Text(c, url).FontSize(12).Selectable()
-				ui.Text(c, "POST 请求头 X-Alcove-Timestamp 填 Unix 秒，X-Alcove-Signature 填 HMAC-SHA256 十六进制签名，签名内容为「时间戳.原始正文」，有效期 5 分钟。").FontSize(11.5).TextColor(pal.subtle).Selectable()
+				ui.Text(c, tx("POST 请求头 X-Alcove-Timestamp 填 Unix 秒，X-Alcove-Signature 填 HMAC-SHA256 十六进制签名，签名内容为「时间戳.原始正文」，有效期 5 分钟。")).FontSize(11.5).TextColor(pal.subtle).Selectable()
 			}
 		})
 	}
-	s.formRow(c, pal, "过滤条件", func() {
+	s.formRow(c, pal, tx("过滤条件"), func() {
 		ui.Row(c).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
 			if o.Event != "file" && o.Event != "github.tag" {
-				textField(c, pal, &o.Subject, btnS, true).Label("事件对象").Placeholder("PR 编号或问题标识").Width(160)
+				textField(c, pal, &o.Subject, btnS, true).Label(tx("事件对象")).Placeholder(tx("PR 编号或问题标识")).Width(160)
 			}
-			textField(c, pal, &o.Contains, btnS, true).Label("包含文本").Placeholder("包含文本，不区分大小写").Grow(1)
+			textField(c, pal, &o.Contains, btnS, true).Label(tx("包含文本")).Placeholder(tx("包含文本，不区分大小写")).Grow(1)
 			if o.Event != "file" && o.Event != "github.tag" {
-				if smallButton(c, btnGhost, "人员筛选").Clicked() {
+				if smallButton(c, btnGhost, tx("人员筛选")).Clicked() {
 					f.filters = !f.filters
 				}
 			}
 		})
 		if strings.HasPrefix(o.Event, "linear.") {
-			textField(c, pal, &o.Project, btnS, true).Label("Linear 项目").Placeholder("可选项目名称或 ID，多个用逗号分隔")
+			textField(c, pal, &o.Project, btnS, true).Label(tx("Linear 项目")).Placeholder(tx("可选项目名称或 ID，多个用逗号分隔"))
 		}
 		if f.filters {
 			ui.Row(c).Gap(4).Children(func() {
-				textField(c, pal, &o.From, btnS, true).Label("仅来自").Placeholder("仅来自，逗号分隔").Grow(1)
-				textField(c, pal, &o.Except, btnS, true).Label("排除").Placeholder("排除，逗号分隔").Grow(1)
+				textField(c, pal, &o.From, btnS, true).Label(tx("仅来自")).Placeholder(tx("仅来自，逗号分隔")).Grow(1)
+				textField(c, pal, &o.Except, btnS, true).Label(tx("排除")).Placeholder(tx("排除，逗号分隔")).Grow(1)
 			})
 		}
 		switch o.Event {
 		case "github.pr_opened":
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				toggle(c, &o.IncludeSelf).Label("包括我自己新建的 PR")
-				ui.Text(c, "包括我自己（gh 登录的账号）新建的 PR").FontSize(12).TextColor(pal.subtle)
+				toggle(c, &o.IncludeSelf).Label(tx("包括我自己新建的 PR"))
+				ui.Text(c, tx("包括我自己（gh 登录的账号）新建的 PR")).FontSize(12).TextColor(pal.subtle)
 			})
 		case "linear.issue_created", "linear.issue_moved", "linear.assigned", "linear.mentioned":
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -374,16 +374,16 @@ func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 				ui.Text(c, tx("包括我自己（Linear 令牌对应的账号）做的操作")).FontSize(12).TextColor(pal.subtle)
 			})
 		case "github.comment", "github.review", "github.issue_opened", "github.watch":
-			ui.Text(c, "gh 登录的账号自己的操作不会触发，避免任务回复后再次启动自己。").FontSize(11.5).TextColor(pal.subtle)
+			ui.Text(c, tx("gh 登录的账号自己的操作不会触发，避免任务回复后再次启动自己。")).FontSize(11.5).TextColor(pal.subtle)
 		case "file":
-			ui.Text(c, "任务运行期间不会再次启动；运行结束时产生的新改动会并入基线，不会再次触发。").FontSize(11.5).TextColor(pal.subtle)
+			ui.Text(c, tx("任务运行期间不会再次启动；运行结束时产生的新改动会并入基线，不会再次触发。")).FontSize(11.5).TextColor(pal.subtle)
 		}
 		if strings.HasPrefix(o.Event, "linear.") && !o.IncludeSelf {
-			ui.Text(c, "Linear 里你自己账号做的改动不会触发，避免任务修改问题后再次启动自己。").FontSize(11.5).TextColor(pal.subtle)
+			ui.Text(c, tx("Linear 里你自己账号做的改动不会触发，避免任务修改问题后再次启动自己。")).FontSize(11.5).TextColor(pal.subtle)
 		}
 		if o.Event == "github.watch" {
-			ui.Text(c, "评审、评论、全部检查结束、冲突、合并或关闭时运行一次，默认两小时后兜底。").FontSize(11.5).TextColor(pal.subtle)
-			textField(c, pal, &f.once, btnS, true).Label("截止时间").Placeholder("可选截止时间，年-月-日 时:分")
+			ui.Text(c, tx("评审、评论、全部检查结束、冲突、合并或关闭时运行一次，默认两小时后兜底。")).FontSize(11.5).TextColor(pal.subtle)
+			textField(c, pal, &f.once, btnS, true).Label(tx("截止时间")).Placeholder(tx("可选截止时间，年-月-日 时:分"))
 		}
 		autoChecking(c, pal, o)
 	})
@@ -391,7 +391,7 @@ func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 
 func (s *Shell) autoSettings(c *ui.Context, pal *palette, f *autoForm) {
 	o := &f.opts
-	s.formRow(c, pal, "运行设置", func() {
+	s.formRow(c, pal, tx("运行设置"), func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			label := "执行者、环境与结果"
 			if f.mode == "event" && f.hasGrace() {
@@ -402,27 +402,27 @@ func (s *Shell) autoSettings(c *ui.Context, pal *palette, f *autoForm) {
 			if f.advanced {
 				label = "收起设置"
 			}
-			if smallButton(c, btnSecondary, label).Clicked() {
+			if smallButton(c, btnSecondary, tx(label)).Clicked() {
 				f.advanced = !f.advanced
 			}
 			if !f.advanced {
-				text := "交给 Bot"
+				text := tx("交给 Bot")
 				if o.Runtime != "" {
 					text = o.Runtime
 				}
 				if o.Worktree {
-					text += " · 独立副本"
+					text += tx(" · 独立副本")
 				}
 				if o.Model != "" {
 					text += " · " + o.Model
 				}
 				if o.Precheck != "" && f.mode != "event" {
-					text += " · 有前置检查"
+					text += tx(" · 有前置检查")
 				}
 				if o.Results == "webhook" {
-					text += " · 发送到 Webhook"
+					text += tx(" · 发送到 Webhook")
 				} else if o.Results == "notify" {
-					text += " · 通知"
+					text += tx(" · 通知")
 				}
 				ui.Text(c, text).FontSize(12).TextColor(pal.subtle)
 			}
@@ -431,66 +431,66 @@ func (s *Shell) autoSettings(c *ui.Context, pal *palette, f *autoForm) {
 	if !f.advanced {
 		return
 	}
-	s.formRow(c, pal, "名称", func() {
-		textField(c, pal, &f.name, btnS, true).Label("自动化名称").Placeholder("留空使用任务首行")
+	s.formRow(c, pal, tx("名称"), func() {
+		textField(c, pal, &f.name, btnS, true).Label(tx("自动化名称")).Placeholder(tx("留空使用任务首行"))
 	})
 	if f.mode != "event" || o.Event == "github.watch" {
-		s.formRow(c, pal, "时区", func() {
+		s.formRow(c, pal, tx("时区"), func() {
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				textField(c, pal, &f.zone, btnS, true).Label("时区").Placeholder("Local 或 Asia/Shanghai").Width(180)
+				textField(c, pal, &f.zone, btnS, true).Label(tx("时区")).Placeholder(tx("Local 或 Asia/Shanghai")).Width(180)
 				if f.mode != "once" && f.mode != "event" {
-					ui.Text(c, "错过后").FontSize(12)
-					textField(c, pal, &f.grace, btnS, true).Label("宽限分钟").Width(72)
-					ui.Text(c, "分钟内补跑一次").FontSize(12)
+					ui.Text(c, tx("错过后")).FontSize(12)
+					textField(c, pal, &f.grace, btnS, true).Label(tx("宽限分钟")).Width(72)
+					ui.Text(c, tx("分钟内补跑一次")).FontSize(12)
 				}
 			})
 		})
 	}
 	if f.mode == "event" && f.hasGrace() {
-		s.formRow(c, pal, "错过宽限", func() {
+		s.formRow(c, pal, tx("错过宽限"), func() {
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "发生后").FontSize(12)
-				textField(c, pal, &f.grace, btnS, true).Label("宽限分钟").Width(72)
-				ui.Text(c, "分钟内仍会处理，更早的只记入历史").FontSize(12)
+				ui.Text(c, tx("发生后")).FontSize(12)
+				textField(c, pal, &f.grace, btnS, true).Label(tx("宽限分钟")).Width(72)
+				ui.Text(c, tx("分钟内仍会处理，更早的只记入历史")).FontSize(12)
 			})
 		})
 	}
 	if f.mode != "event" {
-		s.formRow(c, pal, "前置检查", func() {
+		s.formRow(c, pal, tx("前置检查"), func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				textField(c, pal, &o.Precheck, btnS, true).Label("前置检查命令").Placeholder("仅定时运行，退出码为 0 时继续").Grow(1)
-				textField(c, pal, &f.timeout, btnS, true).Label("超时秒数").Width(72)
-				ui.Text(c, "秒超时").FontSize(12)
+				textField(c, pal, &o.Precheck, btnS, true).Label(tx("前置检查命令")).Placeholder(tx("仅定时运行，退出码为 0 时继续")).Grow(1)
+				textField(c, pal, &f.timeout, btnS, true).Label(tx("超时秒数")).Width(72)
+				ui.Text(c, tx("秒超时")).FontSize(12)
 			})
 			if o.Precheck != "" {
-				ui.Text(c, "命令会在原文件夹以本机权限自动执行，请只填写可信命令，不要写入密钥。文件夹更换后需重新保存确认。").FontSize(12).TextColor(c.Theme().Danger)
+				ui.Text(c, tx("命令会在原文件夹以本机权限自动执行，请只填写可信命令，不要写入密钥。文件夹更换后需重新保存确认。")).FontSize(12).TextColor(c.Theme().Danger)
 				if dir := s.autoDir(f.ws); dir != "" {
-					ui.Text(c, "执行位置："+dir).FontSize(12).TextColor(pal.subtle).Selectable()
+					ui.Text(c, fmt.Sprintf(tx("执行位置：%s"), dir)).FontSize(12).TextColor(pal.subtle).Selectable()
 				}
 			}
 		})
 	}
 	s.autoExecutor(c, pal, f)
-	s.formRow(c, pal, "结果去处", func() {
+	s.formRow(c, pal, tx("结果去处"), func() {
 		ui.Row(c).Gap(4).Wrap().Children(func() {
 			autoChoices(c, pal, "结果", &o.Results, []autoChoice{{"chat", "对话"}, {"notify", "系统通知"}, {"webhook", "Webhook"}})
 		})
 		if o.Results == "webhook" {
-			textField(c, pal, &f.resultURL, btnS, true).Label("结果地址").Placeholder("发送运行结果的 HTTPS 地址，编辑时留空沿用").Password()
+			textField(c, pal, &f.resultURL, btnS, true).Label(tx("结果地址")).Placeholder(tx("发送运行结果的 HTTPS 地址，编辑时留空沿用")).Password()
 		}
 	})
 }
 
 func (s *Shell) autoExecutor(c *ui.Context, pal *palette, f *autoForm) {
 	o := &f.opts
-	s.formRow(c, pal, "执行者", func() {
+	s.formRow(c, pal, tx("执行者"), func() {
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			label := "交给 Bot"
+			label := tx("交给 Bot")
 			if o.Runtime != "" {
 				label = o.Runtime
 			}
-			smallButton(c, btnSecondary, label).Label("执行者").PopoverMenuButton(func(m *ui.Menu) {
-				if m.Item("交给 Bot").Radio(o.Runtime == "").Chosen() {
+			smallButton(c, btnSecondary, label).Label(tx("执行者")).PopoverMenuButton(func(m *ui.Menu) {
+				if m.Item(tx("交给 Bot")).Radio(o.Runtime == "").Chosen() {
 					o.Runtime, o.Credential, o.Model, o.Effort, o.Worktree = "", "", "", "", false
 				}
 				for _, v := range s.readyRuntimes() {
@@ -508,12 +508,12 @@ func (s *Shell) autoExecutor(c *ui.Context, pal *palette, f *autoForm) {
 					return
 				}
 			}
-			model := "默认模型"
+			model := tx("默认模型")
 			if o.Model != "" {
 				model = o.Model
 			}
-			smallButton(c, btnSecondary, model).Label("模型").PopoverMenuButton(func(m *ui.Menu) {
-				if m.Item("默认模型").Radio(o.Model == "").Chosen() {
+			smallButton(c, btnSecondary, model).Label(tx("模型")).PopoverMenuButton(func(m *ui.Menu) {
+				if m.Item(tx("默认模型")).Radio(o.Model == "").Chosen() {
 					o.Model, o.Credential, o.Effort = "", "", ""
 				}
 				for _, cr := range s.creds {
@@ -532,12 +532,12 @@ func (s *Shell) autoExecutor(c *ui.Context, pal *palette, f *autoForm) {
 				if len(levels) == 0 {
 					break
 				}
-				label := "默认强度"
+				label := tx("默认强度")
 				if o.Effort != "" {
 					label = effortName(o.Effort)
 				}
-				smallButton(c, btnSecondary, label).Label("思考强度").PopoverMenuButton(func(m *ui.Menu) {
-					if m.Item("默认强度").Radio(o.Effort == "").Chosen() {
+				smallButton(c, btnSecondary, label).Label(tx("思考强度")).PopoverMenuButton(func(m *ui.Menu) {
+					if m.Item(tx("默认强度")).Radio(o.Effort == "").Chosen() {
 						o.Effort = ""
 					}
 					for _, level := range levels {
@@ -550,7 +550,7 @@ func (s *Shell) autoExecutor(c *ui.Context, pal *palette, f *autoForm) {
 		})
 	})
 	if o.Runtime != "" {
-		s.formRow(c, pal, "环境", func() {
+		s.formRow(c, pal, tx("环境"), func() {
 			ui.Row(c).Gap(4).Wrap().Children(func() {
 				mode := "folder"
 				if o.Worktree {
@@ -559,7 +559,7 @@ func (s *Shell) autoExecutor(c *ui.Context, pal *palette, f *autoForm) {
 				autoChoices(c, pal, "环境", &mode, []autoChoice{{"folder", "原文件夹"}, {"copy", "每次新建独立副本"}})
 				o.Worktree = mode == "copy"
 			})
-			ui.Text(c, "在指定工作区直接新建执行者会话，所选 Bot 接收对话结果。").FontSize(11.5).TextColor(pal.subtle)
+			ui.Text(c, tx("在指定工作区直接新建执行者会话，所选 Bot 接收对话结果。")).FontSize(11.5).TextColor(pal.subtle)
 		})
 	}
 }

@@ -226,7 +226,7 @@ func (s *Shell) portTargetsLocked() []ports.Target {
 			seen[key] = true
 			title := t.Title
 			if title == "" {
-				title = "新任务"
+				title = tx("新任务")
 			}
 			dir := w.Dir
 			if t.Worktree != nil {
@@ -286,9 +286,9 @@ func (s *Shell) portApplyScanLocked(res ports.Result) {
 }
 
 func (s *Shell) portShowToastLocked(p ports.Port, count int) {
-	text := "发现新端口 :" + strconv.Itoa(p.Port)
+	text := fmt.Sprintf(tx("发现新端口 :%d"), p.Port)
 	if count > 1 {
-		text = fmt.Sprintf("发现 %d 个新端口，包括 :%d", count, p.Port)
+		text = fmt.Sprintf(tx("发现 %d 个新端口，包括 :%d"), count, p.Port)
 	}
 	wsID := ""
 	if p.Owner != nil {
@@ -477,7 +477,7 @@ func (s *Shell) portTerminalOutput(ptyID string) func([]byte) {
 func (s *Shell) portsPanel(c *ui.Context, pal *palette, v *wsView) {
 	if s.portsAway() {
 		paneBody(c, "side-ports", 8, func() {
-			ui.Text(c, "端口面板只显示这台电脑上的端口，切回本机后可以查看。").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("端口面板只显示这台电脑上的端口，切回本机后可以查看。")).FontSize(12).TextColor(pal.subtle)
 		})
 		return
 	}
@@ -492,27 +492,27 @@ func (s *Shell) portsPanel(c *ui.Context, pal *palette, v *wsView) {
 func (s *Shell) portsPanelBody(c *ui.Context, pal *palette, v *wsView) {
 	list := s.ports.scan.Ports
 	ui.Row(c).Key("ports-head").Gap(8).AlignItems(ui.Center).Children(func() {
-		label := "本机监听端口"
+		label := tx("本机监听端口")
 		if len(list) > 0 {
-			label = fmt.Sprintf("本机监听端口 · %d", len(list))
+			label = fmt.Sprintf(tx("本机监听端口 · %d"), len(list))
 		}
 		ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(pal.subtle).Grow(1).MinWidth(0)
 		if s.ports.scanning {
-			ui.Text(c, "正在扫描").FontSize(11).TextColor(pal.subtle).Shrink(0)
+			ui.Text(c, tx("正在扫描")).FontSize(11).TextColor(pal.subtle).Shrink(0)
 		}
-		if smallIconButton(c, pal, icReload, "刷新端口").Clicked() {
+		if smallIconButton(c, pal, icReload, tx("刷新端口")).Clicked() {
 			s.portKickScanLocked()
 		}
 	})
 	if s.ports.unavailable != "" {
-		ui.Text(c, "端口扫描暂时不可用："+s.ports.unavailable).FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, tx("端口扫描暂时不可用：")+tx(s.ports.unavailable)).FontSize(12).TextColor(pal.subtle)
 	}
 	if len(list) == 0 {
 		switch {
 		case s.ports.scanning:
-			ui.Text(c, "正在扫描…").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("正在扫描…")).FontSize(12).TextColor(pal.subtle)
 		case s.ports.unavailable == "":
-			ui.Text(c, "还没有监听的端口").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("还没有监听的端口")).FontSize(12).TextColor(pal.subtle)
 		}
 		return
 	}
@@ -528,12 +528,12 @@ func (s *Shell) portsPanelBody(c *ui.Context, pal *palette, v *wsView) {
 			external = append(external, p)
 		}
 	}
-	s.portSection(c, pal, v, "active", "当前工作区", active, true)
+	s.portSection(c, pal, v, "active", tx("当前工作区"), active, true)
 	if len(other) > 0 {
-		s.portSection(c, pal, v, "other", "其他工作区", other, false)
+		s.portSection(c, pal, v, "other", tx("其他工作区"), other, false)
 	}
 	if len(external) > 0 {
-		s.portSection(c, pal, v, "external", "外部与容器", external, false)
+		s.portSection(c, pal, v, "external", tx("外部与容器"), external, false)
 	}
 }
 
@@ -541,7 +541,7 @@ func (s *Shell) portSection(c *ui.Context, pal *palette, v *wsView, group, title
 	open := !s.ports.folded[group]
 	t := c.Theme()
 	head := ui.Row(c).Key("ports-section:"+group).Height(30).Gap(8).AlignItems(ui.Center).Padding(4, 2, 0).
-		Cursor(ui.CursorPointer).Focusable().Label(title + " 分组").Radius(radM).Transition(fade)
+		Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("%s 分组"), title)).Radius(radM).Transition(fade)
 	if head.Hovered() {
 		head.Background(pal.hover)
 	}
@@ -565,7 +565,7 @@ func (s *Shell) portSection(c *ui.Context, pal *palette, v *wsView, group, title
 	}
 	if len(list) == 0 {
 		if active && !s.ports.scanning && s.ports.unavailable == "" {
-			ui.Text(c, "当前工作区还没有监听的端口").FontSize(11.5).TextColor(pal.subtle).Padding(0, 8)
+			ui.Text(c, tx("当前工作区还没有监听的端口")).FontSize(11.5).TextColor(pal.subtle).Padding(0, 8)
 		}
 		return
 	}
@@ -597,33 +597,33 @@ func (s *Shell) portRow(c *ui.Context, pal *palette, v *wsView, p ports.Port) {
 			}
 		})
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-			if smallIconButton(c, pal, icGlobe, "在内置浏览器打开").Clicked() {
+			if smallIconButton(c, pal, icGlobe, tx("在内置浏览器打开")).Clicked() {
 				s.openPortInApp(v, p)
 			}
-			if smallIconButton(c, pal, icOpen, "在系统浏览器打开").Clicked() {
+			if smallIconButton(c, pal, icOpen, tx("在系统浏览器打开")).Clicked() {
 				openURL(ports.BrowserURL(p))
 			}
-			if smallIconButton(c, pal, icCopy, "复制地址").Clicked() {
+			if smallIconButton(c, pal, icCopy, tx("复制地址")).Clicked() {
 				s.copyText(ports.AddressForPort(p))
 			}
 			if s.ports.expanded == p.ID {
-				if smallButton(c, btnGhost, "收起详情").Clicked() {
+				if smallButton(c, btnGhost, tx("收起详情")).Clicked() {
 					s.ports.expanded = ""
 				}
-			} else if smallButton(c, btnGhost, "详情").Clicked() {
+			} else if smallButton(c, btnGhost, tx("详情")).Clicked() {
 				s.ports.expanded = p.ID
 			}
 			ui.Spacer(c)
 			if p.Kind == ports.KindWorkspace && p.PID > 0 {
 				key := "port:" + p.ID
 				if s.danger.waiting(key) {
-					if smallButton(c, btnGhost, "取消").Clicked() {
+					if smallButton(c, btnGhost, tx("取消")).Clicked() {
 						s.danger.close()
 					}
-					if smallButton(c, btnDanger, "确认结束").Clicked() && s.danger.press(key) {
+					if smallButton(c, btnDanger, tx("确认结束")).Clicked() && s.danger.press(key) {
 						go s.portKill(p)
 					}
-				} else if smallButton(c, btnGhost, "结束进程").Clicked() {
+				} else if smallButton(c, btnGhost, tx("结束进程")).Clicked() {
 					s.danger.press(key)
 				}
 			}
@@ -659,10 +659,10 @@ func (s *Shell) portDetails(c *ui.Context, pal *palette, p ports.Port) {
 
 func portDetailRow(c *ui.Context, pal *palette, label, value string) {
 	if value == "" {
-		value = "未知"
+		value = tx("未知")
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, label).FontSize(11.5).TextColor(pal.subtle).Width(44).Shrink(0)
+		ui.Text(c, tx(label)).FontSize(11.5).TextColor(pal.subtle).Width(44).Shrink(0)
 		ui.Text(c, value).FontSize(11.5).TextColor(pal.subtle).Grow(1).MinWidth(0).Selectable()
 	})
 }
@@ -688,14 +688,14 @@ func portOwnerDetail(p ports.Port) string {
 func portOwnerLabel(p ports.Port) string {
 	switch p.Kind {
 	case ports.KindContainer:
-		return "容器或转发服务"
+		return tx("容器或转发服务")
 	case ports.KindWorkspace:
 		if name := portOwnerDetail(p); name != "" {
 			return name
 		}
-		return "工作区"
+		return tx("工作区")
 	default:
-		return "外部进程"
+		return tx("外部进程")
 	}
 }
 
@@ -735,29 +735,29 @@ func portProtocolLabel(protocol ports.Protocol) string {
 	case ports.ProtocolHTTPS:
 		return "HTTPS"
 	}
-	return "未知"
+	return tx("未知")
 }
 
 func portKindLabel(kind ports.Kind) string {
 	switch kind {
 	case ports.KindWorkspace:
-		return "工作区"
+		return tx("工作区")
 	case ports.KindContainer:
-		return "容器或转发"
+		return tx("容器或转发")
 	}
-	return "外部"
+	return tx("外部")
 }
 
 func portConfidenceLabel(confidence ports.Confidence) string {
 	switch confidence {
 	case ports.ConfidenceCwd:
-		return "工作目录"
+		return tx("工作目录")
 	case ports.ConfidenceCommand:
-		return "命令行"
+		return tx("命令行")
 	case ports.ConfidenceProcess:
-		return "终端进程"
+		return tx("终端进程")
 	}
-	return "未知"
+	return tx("未知")
 }
 
 func (s *Shell) openPortInApp(v *wsView, p ports.Port) {
@@ -768,7 +768,7 @@ func (s *Shell) openPortInApp(v *wsView, p ports.Port) {
 	addr := ports.BrowserURL(p)
 	go func() {
 		if err := s.showPage(wsID, addr, true); err != nil {
-			s.now(func() { s.notice = "打不开内置浏览器：" + describe(err) })
+			s.now(func() { s.notice = tx("打不开内置浏览器：") + describe(err) })
 		}
 	}()
 }
@@ -777,7 +777,7 @@ func (s *Shell) portKill(p ports.Port) {
 	s.mu.Lock()
 	if s.portsAway() {
 		s.mu.Unlock()
-		s.now(func() { s.notice = "窗口正显示另一台电脑，没有结束本机的进程。" })
+		s.now(func() { s.notice = tx("窗口正显示另一台电脑，没有结束本机的进程。") })
 		return
 	}
 	targets := s.portTargetsLocked()
@@ -789,7 +789,7 @@ func (s *Shell) portKill(p ports.Port) {
 	}
 	err := fn(ports.KillRequest{PID: p.PID, Port: p.Port, HostPID: host, Targets: targets, Advertised: watcher})
 	if err != nil {
-		s.now(func() { s.notice = err.Error() })
+		s.now(func() { s.notice = tx(err.Error()) })
 		return
 	}
 	s.portScanNow()
@@ -838,10 +838,10 @@ func (s *Shell) portToast(c *ui.Context, pal *palette) {
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: -8}}).Children(func() {
 		ui.Icon(c, icPlug).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 		ui.Text(c, tp.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(tp.text)
-		if smallButton(c, btnGhost, "查看端口").Clicked() {
+		if smallButton(c, btnGhost, tx("查看端口")).Clicked() {
 			s.openPortsForWorkspace(tp.wsID)
 		}
-		if smallIconButton(c, pal, icClose, "关闭端口提醒").Clicked() {
+		if smallIconButton(c, pal, icClose, tx("关闭端口提醒")).Clicked() {
 			s.ports.toast = nil
 		}
 	})

@@ -591,7 +591,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 					if addr := browser.Address(tab.address, tab.profile.Engine); addr != "" {
 						tab.navigate(v, addr)
 					} else {
-						s.notice = "网址格式有误，未发送搜索请求"
+						s.notice = tx("网址格式有误，未发送搜索请求")
 					}
 				}
 			}
