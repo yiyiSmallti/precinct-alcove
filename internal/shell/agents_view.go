@@ -145,6 +145,7 @@ func (s *Shell) agentsAndRuntimesSettings(c *ui.Context, pal *palette) {
 	s.primaryRuntimeSettings(c, pal)
 	s.agentSettings(c, pal)
 	s.runtimeAdvancedSettings(c, pal)
+	s.gitActionSettings(c, pal)
 }
 
 // runtimeKindOf is the runtime kind a catalog agent runs as.

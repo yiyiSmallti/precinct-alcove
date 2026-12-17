@@ -950,6 +950,10 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 		meter(0)
 		return
 	}
+	if tk != nil && tk.meta.GitCredential != "" && !s.isRemote() {
+		meter(s.gitActionModel(c, pal, tk, fit))
+		return
+	}
 	m, limit := s.runModel(*def)
 	chip := s.runChip(c, pal, *def, m, fit)
 	if chip.Clicked() {

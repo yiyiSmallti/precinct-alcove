@@ -388,6 +388,11 @@ func commitEnvArgs(repoRoot string) []string {
 // Merge commits the worktree's changes if needed and merges its branch into
 // the repository's checked-out branch.
 func Merge(info *Info, repoRoot, title string) error {
+	conflictWriter.Lock()
+	defer conflictWriter.Unlock()
+	if err := checkMergeSource(repoRoot, info); err != nil {
+		return err
+	}
 	out, err := git(repoRoot, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
@@ -411,17 +416,20 @@ func Merge(info *Info, repoRoot, title string) error {
 			return err
 		}
 		if _, err := worktreeGit(info, repoRoot, append(identity, "commit", "-m", "Alcove 任务："+title)...); err != nil {
-			return err
+			return &CommitError{Err: err}
 		}
 	}
 	msg := "合并 Alcove 任务：" + title
 	if _, err := git(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch)...); err != nil {
-		files, _ := git(repoRoot, "diff", "--name-only", "--diff-filter=U")
-		_, _ = git(repoRoot, "merge", "--abort")
-		if files == "" {
-			return err
+		state, inspectErr := InspectConflicts(repoRoot, nil)
+		if inspectErr == nil && len(state.Files) > 0 {
+			conflict := &ConflictError{}
+			for _, file := range state.Files {
+				conflict.Files = append(conflict.Files, file.Path)
+			}
+			return conflict
 		}
-		return fmt.Errorf("合并冲突：%s", strings.ReplaceAll(files, "\n", "、"))
+		return err
 	}
 	return nil
 }

@@ -143,6 +143,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				m.Item("在终端里打开").Disabled(true)
 			}
 			s.switchMenu(m, v, tk)
+			s.gitMenu(m, v, tk)
 			if tk.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
 				if m.Item("查看改动").Chosen() {
 					s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))

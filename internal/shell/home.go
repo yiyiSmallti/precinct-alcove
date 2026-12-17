@@ -348,6 +348,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 				v.layer.compactNote = ""
 			}
 		}
+		s.gitMenu(m, v, nil)
 		if removable && m.Item("移除工作区").Chosen() {
 			s.removeWorkspaceUndoable(v)
 		}

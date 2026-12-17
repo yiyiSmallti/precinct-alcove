@@ -1155,7 +1155,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		}
 		var p *alrt.Process
 		var err error
-		if meta.Worktree != nil {
+		if meta.Worktree != nil || meta.GitAction != "" {
 			p, err = s.App.OpenTaskRuntime(ctx, id, &meta)
 		} else {
 			p, err = s.App.OpenSessionRuntime(ctx, id, sid, rtKind) // its own session layer in a non-git folder (ADR 0015)
@@ -1191,7 +1191,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			prompt := text
 			commitPins, abortPins := func() {}, func() {}
 			// Automatic follow-ups must not take pins from a new draft.
-			if run == nil || run.round == 1 {
+			if meta.GitAction == "" && (run == nil || run.round == 1) {
 				var prefix string
 				var n int
 				prefix, n, commitPins, abortPins = s.App.StageWorkspacePins(id)
@@ -1469,7 +1469,7 @@ func (s *Shell) mergeTask(v *wsView, t *taskView) {
 		err := s.App.MergeTask(&w, &meta)
 		s.post(func() {
 			t.merging = false
-			if err != nil {
+			if err != nil && !s.reviewMergeError(w.ID, meta.ID, err) {
 				t.err = describe(err)
 			}
 		})

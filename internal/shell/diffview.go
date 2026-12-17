@@ -141,8 +141,12 @@ func (s *Shell) mergeDiff(d *diffState) {
 	go func() {
 		err := s.mergeTaskByID(wsID, taskID)
 		s.post(func() {
-			if s.diff != nil {
+			if s.diff == d {
 				s.diff.merging = false
+				if s.reviewMergeError(wsID, taskID, err) {
+					s.diff = nil
+					return
+				}
 				if err != nil {
 					s.diff.mergeErr = err.Error()
 				}
