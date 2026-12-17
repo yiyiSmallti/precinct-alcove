@@ -288,6 +288,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 			s.staleFiles(v.ws.Dir)
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
+			s.archiveTaskOutputs(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
 		}
 	}
@@ -406,7 +407,10 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 // run in the background, one at a time, and a snapshot older than one
 // already written is dropped, so the file never goes back in time.
 func (s *Shell) saveTranscript(v *wsView, t *taskView) {
-	snap := t.session.Snapshot()
+	var snap any = t.session.Snapshot()
+	if s.App != nil {
+		snap = s.App.RedactForStorage(snap)
+	}
 	ws, id := v.ws.ID, t.meta.ID
 	gen := s.saves.next()
 	s.saves.background(ws+"\x00"+id, gen, func() { s.App.Tasks.SaveTranscript(ws, id, snap) })

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/redact"
 	"github.com/yiyiSmallti/precinct-alcove/internal/hostipc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 )
@@ -31,6 +32,9 @@ type Bridge struct {
 	ChatGPTAccess func(runtimeID string) (string, error)
 	// AuditLog is a JSONL file; empty disables the record.
 	AuditLog string
+	// Redact, when set, masks secret values in each audit record before it is
+	// written.
+	Redact func(string) string
 	// OnLive receives the bundle's session.live notifications (what a
 	// running command prints, the summary a compaction is writing) as
 	// runtime events of the runtime that sent them; nil drops them.
@@ -473,6 +477,9 @@ func (b *Bridge) audit(rec map[string]any) error {
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return err
+	}
+	if b.Redact != nil {
+		line = redact.Bytes(line, b.Redact)
 	}
 	b.logMu.Lock()
 	defer b.logMu.Unlock()

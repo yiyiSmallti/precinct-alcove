@@ -237,6 +237,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	if why := h.a.TerminalCheck(ctx, wsID, program); why != "" {
 		return "", errors.New(why)
 	}
+	projectEnv, err := h.a.TerminalProjectEnv(ctx, wsID)
+	if err != nil {
+		return "", err
+	}
 	w, err := h.a.Workspaces.Find(wsID)
 	if err != nil {
 		return "", err
@@ -260,7 +264,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", err
 	}
 	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
-		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: w.Dir, since: time.Now(), ready: program == termsess.Shell,
+		rec: &termsess.Records{Dir: dir, Redact: h.a.RedactProjectSecrets}, stop: make(chan struct{}), dir: w.Dir, since: time.Now(), ready: program == termsess.Shell,
 		repoSession: meta.Terminal.RepoSession, transcript: meta.Terminal.Transcript, agent: meta.Terminal.AgentSession,
 		ledgerStatus: sessexport.StatusIdle, ledgerReady: true}
 	// The folder's HEAD now: a session the ledger cannot read leaves its
@@ -312,8 +316,8 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	t.codexHooks = program == termsess.Codex && hookFile != ""
 	l := termsess.Launch{Options: options, Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
-		AgentSession: meta.Terminal.AgentSession,
-		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+		AgentSession: meta.Terminal.AgentSession, ExtraEnv: projectEnv,
+		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
 	if program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}

@@ -212,6 +212,8 @@ type termState struct {
 	ledgerFrom  int
 	ledgerUntil int64
 	ledgerReady bool
+	// projectEnv are the workspace's project secret variables for this run.
+	projectEnv []string
 }
 
 type termPending struct {
@@ -257,7 +259,7 @@ func termView(tk *taskView) string {
 // shown) and, for a session that was running when Alcove quit, that it
 // ended then.
 func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
-	ts := &termState{dir: terminalDir(v, tk), rec: &termsess.Records{Dir: s.App.TerminalDir(tk.meta.ID)}, patches: map[string]string{}}
+	ts := &termState{dir: terminalDir(v, tk), rec: &termsess.Records{Dir: s.App.TerminalDir(tk.meta.ID), Redact: s.App.RedactProjectSecrets}, patches: map[string]string{}}
 	if s.App != nil {
 		if saved, ok := s.App.LoadTerminalConversation(tk.meta.ID); ok && saved.Seq > 0 {
 			ts.convSeq = saved.Seq
@@ -467,7 +469,7 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 		meta.Terminal.View = viewTerminal
 	}
 	tk := s.addTask(v, meta)
-	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}}
+	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id), Redact: s.App.RedactProjectSecrets}, patches: map[string]string{}}
 	if from == "" {
 		tk.term.options = v.cliOptions(program, first)
 	}
@@ -529,6 +531,11 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 			fail(why)
 			return
 		}
+		projectEnv, err := s.App.TerminalProjectEnv(ctx, wsRec.ID)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
 		if meta.Program != termsess.Shell && termsess.Find(ctx, meta.Program) == "" {
 			s.post(func() {
 				ts.launching, ts.missing = false, true
@@ -548,7 +555,9 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 				s.saveTask(v, tk)
 			})
 		}
-		s.post(func() { s.withLocalState(func() { s.startProgram(v, tk, gen, resume, first) }) })
+		s.post(func() {
+			s.withLocalState(func() { ts.projectEnv = projectEnv; s.startProgram(v, tk, gen, resume, first) })
+		})
 	}()
 }
 
@@ -622,7 +631,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	l := termsess.Launch{Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
-		AgentSession: meta.AgentSession, Resume: resume}
+		AgentSession: meta.AgentSession, Resume: resume, ExtraEnv: ts.projectEnv}
 	if meta.Program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}

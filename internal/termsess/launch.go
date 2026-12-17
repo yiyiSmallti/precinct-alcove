@@ -60,6 +60,9 @@ type Launch struct {
 	// Argv is the command line of another agent than Claude Code and
 	// Codex (the agent page's), its first message on it when it takes one.
 	Argv []string
+	// ExtraEnv are project variables injected for this session. They are
+	// not removed by the login-shell environment cleanup.
+	ExtraEnv []string
 }
 
 // LoginShell is the user's login shell: $SHELL, else the platform's.
@@ -176,6 +179,20 @@ func (l Launch) Command() []string {
 		sh = LoginShell()
 	}
 	drop := Dropped(os.Environ())
+	if len(l.ExtraEnv) > 0 {
+		keep := make(map[string]bool, len(l.ExtraEnv))
+		for _, kv := range l.ExtraEnv {
+			k, _, _ := strings.Cut(kv, "=")
+			keep[k] = true
+		}
+		filtered := drop[:0]
+		for _, k := range drop {
+			if !keep[k] {
+				filtered = append(filtered, k)
+			}
+		}
+		drop = filtered
+	}
 	args := l.Args()
 	if runtime.GOOS == "windows" {
 		var b strings.Builder
@@ -218,7 +235,8 @@ func (l Launch) Command() []string {
 
 // Env is what Alcove adds to the program's environment.
 func (l Launch) Env() []string {
-	return []string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}
+	out := []string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}
+	return append(out, l.ExtraEnv...)
 }
 
 // Dropped are the variables of env a terminal session does not inherit:

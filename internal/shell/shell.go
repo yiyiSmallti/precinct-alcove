@@ -117,16 +117,18 @@ type Shell struct {
 	vault  *vaultForm
 
 	// clock is the window's time: nil for the wall clock (a test sets one).
-	clock    func() time.Time
-	updates  updatesState
-	bots     botsState     // the contacts besides Index and their conversations
-	autos    automationsUI // the 自动化 page: the bots' schedule triggers
-	panels   panelState
-	diff     *diffState // the diff overlay, when open
-	runtimes runtimesState
-	danger   dangerConfirm // the dangerous button that asked once and waits
-	agents   agentsState
-	saves    transcriptSaves
+	clock       func() time.Time
+	updates     updatesState
+	bots        botsState     // the contacts besides Index and their conversations
+	autos       automationsUI // the 自动化 page: the bots' schedule triggers
+	panels      panelState
+	diff        *diffState // the diff overlay, when open
+	runtimes    runtimesState
+	projSecrets projectSecretsUI
+	artifacts   artifactsUI
+	danger      dangerConfirm // the dangerous button that asked once and waits
+	agents      agentsState
+	saves       transcriptSaves
 	// settingsSave keeps a settings write and the reload after it in order:
 	// two saves in a row (drag the effort, then another setting) would
 	// otherwise read the settings back at the same time, and the read taken

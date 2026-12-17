@@ -82,6 +82,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
 		case s.page == PageCloister:
 			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
+		case s.page == PageArtifacts:
+			s.onSheet(c, pal, func() { s.artifactsView(c, pal) })
 		case s.page == PagePlugins:
 			s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
@@ -176,6 +178,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
+	s.projectSecretsSettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 

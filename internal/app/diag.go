@@ -66,6 +66,7 @@ func (a *App) ExportDiagnostics(ctx context.Context, w io.Writer) (*diag.Manifes
 		Files: []string{
 			rel(a.Layout.Settings()), rel(a.Layout.Workspaces()), rel(a.Layout.Credentials()),
 			rel(filepath.Join(a.Layout.Plugins(), "installed.json")), rel(a.pluginSecretsIndex()),
+			rel(a.ProjectSecrets.Path), rel(filepath.Join(a.Artifacts.Dir, "index.json")),
 		},
 		Dirs:    []string{rel(a.Layout.Logs()), rel(a.Layout.PluginSettings())},
 		Extra:   extra,
@@ -99,6 +100,11 @@ func (a *App) secretValues() ([][]byte, error) {
 			}
 		}
 	}
+	projectSecrets, err := a.projectSecretValuesForDiag()
+	if err != nil {
+		return nil, fmt.Errorf("read project secrets: %w", err)
+	}
+	out = append(out, projectSecrets...)
 	return out, nil
 }
 

@@ -276,6 +276,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
 	add(command{key: "waiting", icon: icInbox, title: "看板 · 待处理", alias: "等你处理", sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
 	add(command{key: "automations", icon: icClock, title: "自动化", run: s.openAutomationsPage})
+	add(command{key: "artifacts", icon: icArtifact, title: "成果", sub: "查看 HTML、Markdown 和图表", run: s.openArtifacts})
 	if s.cloisterMember.joined() {
 		add(command{key: "cloister", icon: icBoard, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
 	}
