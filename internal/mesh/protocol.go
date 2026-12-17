@@ -171,7 +171,8 @@ func IsDirectOnlyMethod(method string) bool {
 func IsReadOnlyMethod(method string) bool {
 	switch method {
 	case MethodFilesList, MethodFilesRead, MethodFilesSearch, MethodGitStatus, MethodPRList, MethodAutomationList, MethodUsage,
-		MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory:
+		MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory,
+		MethodTreeRead:
 		return true
 	default:
 		return false
@@ -406,12 +407,14 @@ type PluginSnapshot struct {
 // Sensitive secrets (API keys, private keys) are NEVER included.
 type Snapshot struct {
 	// DesktopEpoch advertises desktop RPCs and scopes prompt retries to this host process.
-	DesktopEpoch string                  `json:"desktopEpoch,omitempty"`
-	Device       DeviceInfo              `json:"device"`
-	Role         string                  `json:"role"` // RoleFull or RoleReadOnly
-	ScratchID    string                  `json:"scratchId"`
-	Workspaces   []workspace.Workspace   `json:"workspaces"`
-	Tasks        map[string][]tasks.Task `json:"tasks"` // workspaceID -> tasks
+	DesktopEpoch string     `json:"desktopEpoch,omitempty"`
+	Device       DeviceInfo `json:"device"`
+	Role         string     `json:"role"` // RoleFull or RoleReadOnly
+	// Trees says the device answers MethodTreeRead and MethodTreeWrite.
+	Trees      bool                    `json:"trees,omitempty"`
+	ScratchID  string                  `json:"scratchId"`
+	Workspaces []workspace.Workspace   `json:"workspaces"`
+	Tasks      map[string][]tasks.Task `json:"tasks"` // workspaceID -> tasks
 	// WorkspacesUnreadable says Workspaces could not be read; its emptiness
 	// does not mean the workspaces are gone.
 	WorkspacesUnreadable bool `json:"workspacesUnreadable,omitempty"`

@@ -224,6 +224,11 @@ func main() {
 					if s.EditsAside() {
 						where = "这些文件在这台电脑上：先从正在看的设备切回本机，再到右栏的编辑器里保存。"
 					}
+					if far := s.RemoteEdits(); far == n {
+						where = "这些文件在另一台设备上：切到那台设备，在右栏打开它们再保存。"
+					} else if far > 0 {
+						where += fmt.Sprintf("其中 %d 个在另一台设备上，要切到那台设备保存。", far)
+					}
 					r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
 						Title: "退出 Alcove", Message: fmt.Sprintf("有 %d 个文件还没保存，退出会丢掉这些修改。", n),
 						Detail:  where,
@@ -382,6 +387,7 @@ func main() {
 		s.Reveal = mygo.Shell.ShowItemInFolder
 		s.CopyText = mygo.Clipboard.WriteText
 		s.Trash = mygo.Shell.TrashItem
+		a.TrashItem = mygo.Shell.TrashItem
 		s.WatchDir = shell.WatchDir
 		s.PickFolder = func() (string, error) {
 			dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择工作区文件夹", Directory: true, CreateDirectories: true})

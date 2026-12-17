@@ -36,6 +36,8 @@ type quickState struct {
 	stop    context.CancelFunc // of the listing
 	running bool
 	err     string
+	// remote is set while it opens the files of the device the window shows.
+	remote bool
 }
 
 // quickItem is one thing to open.
@@ -62,7 +64,7 @@ func (s *Shell) fileShortcuts(c *ui.Context) bool {
 // fileCommands are the palette's lines for files.
 func (s *Shell) fileCommands() []command {
 	v := s.pageView()
-	if v == nil || !s.localFiles() {
+	if v == nil || !s.localFiles() && s.remoteFilesWhy(v) != "" {
 		return nil
 	}
 	sub := tx("在「") + s.wsName(v.ws) + tx("」里")
@@ -79,7 +81,7 @@ func (s *Shell) openSearch() {
 		return
 	}
 	if !s.localFiles() {
-		s.notice = "这些文件在另一台设备上，要到那台设备上搜索"
+		s.openRemoteSearch(v)
 		return
 	}
 	s.diff = nil
@@ -107,7 +109,7 @@ func (s *Shell) openQuick() {
 		return
 	}
 	if !s.localFiles() {
-		s.notice = "这些文件在另一台设备上，要到那台设备上打开"
+		s.openRemoteQuick(v)
 		return
 	}
 	s.stopQuick()
@@ -174,6 +176,12 @@ func (s *Shell) matchQuick() {
 	q.cancel, q.running = cancel, true
 	ask := fileops.ParseQuickOpenQuery(q.query)
 	files, dir, active := q.files, q.dir, q.active
+	if q.remote && ask.Mode == fileops.QuickOpenSymbols {
+		// Symbols are looked up in this computer's files only.
+		q.running, q.cancel, q.items, q.err = false, nil, nil, tx("另一台设备上的文件不能按符号查找")
+		cancel()
+		return
+	}
 	var recent []string
 	for _, p := range s.files.recent[q.ws] {
 		if rel, err := filepath.Rel(dir, p); err == nil && filepath.IsLocal(rel) {
@@ -322,7 +330,9 @@ func (s *Shell) quickDialog(c *ui.Context, pal *palette) {
 		it := q.items[pick]
 		v := s.views[q.ws]
 		q.open = false
-		if v != nil {
+		if v != nil && q.remote {
+			s.pickRemoteQuick(v, filepath.ToSlash(it.path), it.line)
+		} else if v != nil {
 			s.diff = nil
 			s.page = pageWS + q.ws
 			s.openAt(v, it.path, it.line)

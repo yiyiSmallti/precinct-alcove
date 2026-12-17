@@ -303,7 +303,10 @@ func TestTreeOfAnotherDevice(t *testing.T) {
 	s.locked(func() { s.remote.activeID = "other" })
 	defer s.locked(func() { s.remote.activeID = "" })
 	tt.Frame()
-	if tt.HasText("a.txt") || !tt.HasText("这些文件在另一台设备上，要到那台设备上查看。") {
+	// This computer's files never show for another device; without a
+	// connection to it, the column says so (remote_files_test.go has the
+	// device's own files).
+	if tt.HasText("a.txt") || !tt.HasText("还没连上这台设备") {
 		t.Errorf("texts: %v", tt.Texts())
 	}
 }

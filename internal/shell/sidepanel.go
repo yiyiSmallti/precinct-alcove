@@ -760,7 +760,7 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		s.sideChanged(v, was)
 	}, actions: func() {
 		iconButton(c, pal, icPlus, tx("打开"), false).PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(tx("打开文件…")).Disabled(!s.localFiles()).Shortcut(ui.Cmd, ui.KeyP).Chosen() {
+			if m.Item(tx("打开文件…")).Disabled(!s.localFiles() && s.remoteFilesWhy(v) != "").Shortcut(ui.Cmd, ui.KeyP).Chosen() {
 				s.openQuick()
 			}
 			if !s.isRemote() && m.Item(tx("源代码管理")).Chosen() {

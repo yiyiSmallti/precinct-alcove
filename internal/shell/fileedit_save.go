@@ -449,7 +449,7 @@ func (s *Shell) SaveEdits() int {
 		})
 		s.mu.Unlock()
 		if !saving || time.Now().After(until) {
-			return left
+			return left + s.RemoteEdits()
 		}
 	}
 }
@@ -460,7 +460,7 @@ func (s *Shell) EditsUnsaved() bool {
 	defer s.mu.Unlock()
 	unsaved := false
 	s.allEdits(func(_ *wsView, fp *filePreviewState) { unsaved = unsaved || fp.edit.dirty() })
-	return unsaved
+	return unsaved || s.files.remote.unsaved() > 0
 }
 
 // EditsAside reports whether the window shows another device, so that the
