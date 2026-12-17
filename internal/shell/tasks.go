@@ -120,6 +120,25 @@ func (t *taskView) prependQueued(text string) {
 	t.queued = append([]queuedMsg{{id: newID()[:8], text: text}}, t.queued...)
 }
 
+// startTurn marks a turn starting with a message on its way: from now its
+// clocks count (turnBegan), before the runtime says it runs.
+func (t *taskView) startTurn(now time.Time) {
+	t.starting = true
+	if !t.session.Running() {
+		t.sentAt = now
+	}
+}
+
+// turnBegan is when the turn on its way began, for its clocks: when the
+// runtime said it runs, or, while it is still starting, when its message
+// was sent. It is zero when neither is known.
+func (t *taskView) turnBegan() time.Time {
+	if t.turnAt.IsZero() && t.starting {
+		return t.sentAt
+	}
+	return t.turnAt
+}
+
 // runtimeExited settles partial output without dispatching queued messages.
 // It reports whether the transcript changed.
 func (t *taskView) runtimeExited(why string) bool {
@@ -246,7 +265,12 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 			if t.run == nil || t.run.timer != nil {
 				t.endWork("")
 			}
+			// A turn the user sent began when they sent it.
 			t.turnAt = now
+			if t.starting && !t.sentAt.IsZero() {
+				t.turnAt = t.sentAt
+			}
+			t.sentAt = time.Time{}
 		} else if !t.turnAt.IsZero() {
 			// The turn that just ended: how long it took, for its line.
 			if key := lastTurnKey(t.session.Entries); key != "" {
@@ -307,18 +331,32 @@ func (s *Shell) noteStop(v *wsView, t *taskView) {
 // A call the turn ended without (a stop cut it short, and its result never
 // came) is not at work any more: its clock stops with the turn, so its row,
 // 看板's preview and every other place read the one time it ran.
+//
+// Thinking is timed the same way: it goes on while it is the last thing the
+// turn wrote, and the thinking a turn opens with began when the turn did,
+// so its 思考 N 秒 goes on from the seconds the row counted before it came.
 func (s *Shell) trackSteps(t *taskView, now time.Time) {
 	busy := map[string]time.Time{}
 	started := false
 	running := t.session.Running()
-	for _, en := range t.session.Entries {
+	es := t.session.Entries
+	for i, en := range es {
 		at, ok := t.stepAt[en.Key]
-		if en.Busy() && (running || en.Done) {
+		switch {
+		case en.Busy() && (running || en.Done):
 			if !ok {
 				at, started = now, true
 			}
 			busy[en.Key] = at
-		} else if ok {
+		case en.Kind == events.Reasoning && en.Streaming && running && i == len(es)-1:
+			if !ok {
+				at = now
+				if began := t.turnBegan(); !began.IsZero() && (i == 0 || es[i-1].Kind == events.User) {
+					at = began
+				}
+			}
+			busy[en.Key] = at
+		case ok:
 			// A call that ended since: how long it took, for its row.
 			if t.stepTook == nil {
 				t.stepTook = map[string]time.Duration{}
@@ -1066,7 +1104,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	steerWhileRunning := mode == "steer" && t.session.Running()
 	if !steerWhileRunning {
-		t.starting = true
+		t.startTurn(s.nowT())
 		if run == nil {
 			// What the user wrote is theirs on the page at once, before the
 			// runtime has it back.

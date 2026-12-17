@@ -2,6 +2,7 @@ package shell
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -107,6 +108,10 @@ type composerSpec struct {
 	// and the shadow a page's own box has.
 	compact bool
 	newTask bool // the foot has a directory picker after run settings
+	// fly is a box that goes from one page to the next as one box
+	// (composerMatch): the new task's, and its task's while the first
+	// message is on its way.
+	fly bool
 }
 
 // Different conversations deliver files through different transports.
@@ -172,6 +177,16 @@ func composerPlaceholder(s string, w float32, measure func(string) float32) stri
 	return string(r[:lo]) + "…"
 }
 
+// composerMatch is the identity the new task's box shares with its task's:
+// the first message of a new task takes the box from the middle of the
+// page, where the new task asked for it, to the foot of the task's page, as
+// the one box moving there rather than one going and another coming.
+type composerMatch struct{}
+
+// composerMove eases the box's colors as fade does, and moves it from where
+// the page before had it (composerMatch).
+var composerMove = ui.ElementTransition{Duration: fade.Duration + 100*time.Millisecond, Colors: true, Match: composerMatch{}}
+
 // composerCard draws sp's input box at the reading width the conversation
 // keeps, centered in the page: with the right column folded away the page is
 // wide enough for a line too long to follow.
@@ -180,7 +195,11 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away. The card keeps colW and
 	// centers itself in the page, which can be wider than that.
-	box := cardBox(c, pal, cardPlain).Key("message-box").Width(colW).MaxWidthPercent(100).AlignSelf(ui.Center).Padding(t.Space(3)).Gap(8).Transition(fade)
+	move := fade
+	if sp.fly {
+		move = composerMove
+	}
+	box := cardBox(c, pal, cardPlain).Key("message-box").Width(colW).MaxWidthPercent(100).AlignSelf(ui.Center).Padding(t.Space(3)).Gap(8).Transition(move)
 	if sp.compact {
 		box.Padding(t.Space(2))
 	}

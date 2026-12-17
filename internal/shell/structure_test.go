@@ -47,9 +47,10 @@ func countText(tt *ui.Tester, s string) int {
 	return n
 }
 
-// TestStructureTurnIsOneLine: five commands and a long reasoning in one turn
-// are one line that opens into each of them; the thinking is not on screen
-// until the line is open.
+// TestStructureTurnIsOneLine: five commands in one turn are one line that
+// opens into each of them, under the turn's line, which folds them all; the
+// reasoning the turn opened with is the reply's head row, not on screen
+// until that row is open.
 func TestStructureTurnIsOneLine(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 860)
@@ -70,14 +71,9 @@ func TestStructureTurnIsOneLine(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
-	// The turn completed: its work is one line over its answer, and in it
-	// the five commands and the thinking are one line again.
-	if tt.HasText("运行了 5 条命令") {
-		t.Fatalf("the finished turn's work is not folded; texts: %v", tt.Texts())
-	}
-	clickLine(t, tt, "共 5 步")
-	tt.Frame()
-	if !tt.HasText("运行了 5 条命令") {
+	// The turn completed: it stays open under its line until the next one
+	// starts, and in it the five commands are one line.
+	if !tt.HasText("共 5 步") || !tt.HasText("运行了 5 条命令") {
 		t.Fatalf("the turn is not one line; texts: %v", tt.Texts())
 	}
 	for _, gone := range append([]string{"第 1 步：先看报表"}, descs...) {
@@ -86,11 +82,19 @@ func TestStructureTurnIsOneLine(t *testing.T) {
 		}
 	}
 	clickLine(t, tt, "运行了 5 条命令")
+	clickLine(t, tt, "思考")
 	tt.Frame()
 	for _, want := range append([]string{"第 1 步：先看报表"}, descs...) {
 		if !tt.HasText(want) {
 			t.Errorf("the opened line does not show %q; texts: %v", want, tt.Texts())
 		}
+	}
+	// The turn's line folds the commands away, as it goes.
+	clickLine(t, tt, "共 5 步")
+	tt.Advance(foldTime)
+	tt.Frame()
+	if tt.HasText("运行了 5 条命令") {
+		t.Fatalf("the turn's line did not fold its work; texts: %v", tt.Texts())
 	}
 }
 

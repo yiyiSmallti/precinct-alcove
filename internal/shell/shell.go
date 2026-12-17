@@ -237,6 +237,10 @@ type taskView struct {
 	turnAt       time.Time
 	lastProgress time.Time // most recent visible event while running
 	turnTook     map[string]time.Duration
+	// sentAt is when the user sent the message a turn is starting with: its
+	// clocks count from there (turnBegan), not from when the runtime first
+	// says it runs, and the turn keeps it as its turnAt.
+	sentAt time.Time
 	// decided keeps the answers the user gave on the task's approvals, each
 	// with the turn it was given in; decidedN numbers them, so that two that
 	// read alike still have a key each.
@@ -247,9 +251,6 @@ type taskView struct {
 	// turn it stopped, for a call the runtime drops as never made.
 	cut      map[string]bool
 	stopWhat map[string]string
-	// planBack names the mode the task went back to from 计划模式 when the
-	// user confirmed its plan, for the line 计划已确认 (planLine).
-	planBack string
 	// side is the right column's state: the panels open, the tab in front,
 	// and whether the column is folded; prOpen opens its pull request's checks.
 	side   sideState
@@ -257,10 +258,11 @@ type taskView struct {
 	// prPanel opens the pull request under its row in the 改动 list.
 	prPanel bool
 	// stepAt is when each running tool call started, by its entry key, for
-	// the rail's 后台.
+	// the rail's 后台, and when the thinking still coming in began.
 	stepAt map[string]time.Time
 	// stepTook is how long each call the window saw run took, by its entry
-	// key, for its row once it is done.
+	// key, for its row once it is done; and how long each stretch of
+	// thinking went on, for 思考 N 秒.
 	stepTook map[string]time.Duration
 	// stopOnStart is a stop pressed while the turn was still starting: it
 	// goes through once the prompt is in.
