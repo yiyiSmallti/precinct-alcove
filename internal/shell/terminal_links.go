@@ -36,6 +36,9 @@ func (s *Shell) terminalLink(v *wsView, tk *taskView, term *vterm.Terminal, link
 		if runtime.GOOS == "windows" {
 			link = strings.TrimPrefix(link, "/")
 		}
+	} else if isWebPage(link) && s.linkRoutes() {
+		s.post(func() { s.followLink(v, link) })
+		return true
 	} else if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
 		return false
 	}

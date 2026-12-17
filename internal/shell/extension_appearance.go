@@ -133,7 +133,7 @@ func (s *Shell) extensionTheme(c *ui.Context) *palette {
 	ap, icons := s.extensionAppearance()
 	pal := useThemeThemes(c, ap, s.settings.CustomThemes)
 	pal.pluginIcons = icons
-	return pal
+	return s.routeLinks(c, pal)
 }
 
 // extensionAppearance is the window's appearance with what was chosen from

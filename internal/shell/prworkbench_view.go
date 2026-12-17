@@ -301,7 +301,7 @@ func (s *Shell) prChecks(c *ui.Context, pal *palette, v *wsView, tk *taskView, r
 				stateMark(c, pal, checkMark(ck.State))
 				ui.Text(c, ck.Name).FontSize(13).Selectable()
 				if ck.URL != "" && smallButton(c, btnGhost, "详情").Clicked() {
-					go openURL(ck.URL)
+					s.followLink(nil, ck.URL)
 				}
 				if ck.State != "failure" {
 					return

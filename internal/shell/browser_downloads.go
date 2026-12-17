@@ -181,6 +181,7 @@ func (s *Shell) startDownload(tab *browserTab, e *mygo.DownloadEvent) {
 	status := "正在下载"
 	var held *heldDownload
 	if !tab.downloads.claimed(e) {
+		s.placeDownload(e)
 		if e.Path == "" {
 			status = "无法保存"
 		} else if from, agents := tab.downloads.agents(time.Now()); agents {
@@ -189,6 +190,9 @@ func (s *Shell) startDownload(tab *browserTab, e *mygo.DownloadEvent) {
 			if held, err = s.holdDownload(tab, e, from); err != nil {
 				e.PreventDefault()
 				status = "无法保存"
+			}
+			if err == nil {
+				s.saving.Delete(held.to) // it finds its place once it is allowed
 			}
 		}
 	}

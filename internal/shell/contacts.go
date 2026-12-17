@@ -1270,7 +1270,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		return
 	}
 	if ch.md == nil || ch.md.Theme != pal.md.Theme {
-		ch.md = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, func() *string { return &ch.input }, false)}
+		ch.md = &markdown.Options{Theme: pal.md.Theme, OnLink: pal.md.OnLink, Code: s.replyBlocks(pal, func() *string { return &ch.input }, false)}
 	}
 	md := ch.md
 	if len(msg.Card) == 0 {

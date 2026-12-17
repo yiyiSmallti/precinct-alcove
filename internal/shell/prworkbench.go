@@ -350,7 +350,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 					hint("已开启自动合并")
 				}
 				if smallButton(c, btnGhost, "在浏览器里打开").Clicked() {
-					go openURL(pr.URL)
+					s.followLink(nil, pr.URL)
 				}
 				if !tk.isTerminal() {
 					label := "将状态变化写入对话"

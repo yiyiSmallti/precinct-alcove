@@ -29,7 +29,7 @@ func (s *Shell) View(c *ui.Context) {
 	pal := s.extensionTheme(c)
 	s.faces.indexMoodOK = false
 	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
-		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
+		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, OnLink: pal.md.OnLink, Code: s.replyBlocks(pal, nil, false)}
 	}
 	pal.reply, pal.voice = s.sharedReply, s
 	s.lastDark = c.Theme().Dark

@@ -124,13 +124,16 @@ func (s *Shell) freeBrowserID(v *wsView, ws string, q *browserQueue) string {
 	for {
 		q.next++
 		id := tabIDBrowser(fmt.Sprintf("agent-%08d", q.next))
-		if s.webTabOf(ws, id) == nil && !v.usesWebTab(id) && !s.holdsWebTab(ws, id) {
+		if s.webIDFree(v, ws, id) {
 			return id
 		}
 	}
 }
 
 func (s *Shell) ControlBrowser(parent context.Context, ws string, c browserctl.Command) (any, error) {
+	if s.browserOpts().AgentOff {
+		return nil, errAgentOff
+	}
 	s.mu.Lock()
 	if s.browserHeld(ws) {
 		s.mu.Unlock()
@@ -229,7 +232,7 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 	}
 	if c.Op == "tab_create" || id == "" && c.Op == "goto" {
 		id = "web"
-		if s.browsers[ws] != nil {
+		if s.browsers[ws] != nil || s.asleep[webKey(ws, id)] != nil {
 			// A tab beyond the workspace's own lives while a column shows
 			// it: give it its place before making the page.
 			v := s.view(ws)

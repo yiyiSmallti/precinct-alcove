@@ -992,6 +992,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s.Bots = cur.Bots
 			// So is where this device's microphone recordings go.
 			s.Voice = cur.Voice
+			// And this device's browser, which its own window sets.
+			s.Browser = cur.Browser
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL
