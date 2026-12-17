@@ -1,249 +1,212 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
-	"github.com/yiyiSmallti/precinct-alcove/internal/diag"
 )
-
-// DefaultIssueRepo is the GitHub repository targeted by prefilled crash and feedback issues.
-const DefaultIssueRepo = "yiyiSmallti/precinct-alcove"
 
 const (
-	maxCrashLogPreview = 32 << 10 // 32 KiB tail of crash.log
-	maxAppLogExcerpt   = 8 << 10  // 8 KiB tail of alcove.log
-	maxIssueURLBody    = 5500     // keep GitHub new-issue URL well under browser/server limits
+	maxCrashScan  = 2 << 20  // how far back the last crash is looked for
+	maxCrashShown = 24 << 10 // the start of a crash says the most
+	maxLogShown   = 8 << 10  // the tail of alcove.log
+	// A crash with no record of an earlier start beside it (the first start
+	// of a version that keeps one) is offered only while it is fresh.
+	freshCrash = 24 * time.Hour
 )
 
-// CrashReport is a redacted report built from logs/crash.log after an unexpected exit.
+// CrashReport is one crash out of logs/crash.log, redacted for a public
+// issue.
 type CrashReport struct {
-	ID              string    `json:"id"`
-	DetectedAt      time.Time `json:"detectedAt"`
-	AppVersion      string    `json:"appVersion"`
-	OS              string    `json:"os"`
-	Arch            string    `json:"arch"`
-	GoVersion       string    `json:"goVersion"`
-	Summary         string    `json:"summary"`
-	RedactedCrash   string    `json:"redactedCrash"`
-	RedactedAppLog  string    `json:"redactedAppLog,omitempty"`
-	Redactions      int       `json:"redactions"`
-	KeychainSkipped bool      `json:"keychainSkipped,omitempty"`
-	FileSize        int64     `json:"fileSize"`
-	FileModUnixNano int64     `json:"fileModUnixNano"`
+	At         time.Time
+	Version    string // the version that crashed, "" when not known
+	OS, Arch   string
+	GoVersion  string
+	Summary    string
+	Crash      string
+	AppLog     string // the tail of alcove.log
+	Redactions int
+	// Unredacted: the credential store could not be read, so no log text is
+	// in the report.
+	Unredacted bool
+	LogPath    string // the log itself, to look at on this computer
 }
 
-// CrashState records which crash log snapshot has already been shown/acknowledged.
-type CrashState struct {
-	LastID          string `json:"lastId,omitempty"`
-	LastSize        int64  `json:"lastSize,omitempty"`
-	LastModUnixNano int64  `json:"lastModUnixNano,omitempty"`
-	AcknowledgedAt  string `json:"acknowledgedAt,omitempty"`
+// crashState is logs/crash-state.json: how much of crash.log was offered
+// already, and the version that started last.
+type crashState struct {
+	Offset  int64  `json:"offset"`
+	Version string `json:"version"`
 }
 
-func (a *App) crashLogPath() string   { return filepath.Join(a.Layout.Logs(), "crash.log") }
-func (a *App) appLogPath() string     { return filepath.Join(a.Layout.Logs(), "alcove.log") }
-func (a *App) crashStatePath() string { return filepath.Join(a.Layout.Logs(), "crash-state.json") }
+func (a *App) logFile(name string) string { return filepath.Join(a.sharedRoot(), "logs", name) }
 
-// DetectPendingCrash checks whether logs/crash.log contains a new crash since
-// the last acknowledged snapshot. Returns (nil, nil) when there is no new crash.
-func (a *App) DetectPendingCrash() (*CrashReport, error) {
-	rep, err := a.LatestCrashReport()
-	if err != nil || rep == nil {
+// StartupCrash is called once a start, with the running version: it returns
+// the crash that ended an earlier run, nil when there is none, and records
+// that it was offered, so that it asks once. It can be opened again with
+// LatestCrash.
+func (a *App) StartupCrash(version string, now time.Time) (*CrashReport, error) {
+	statePath := a.logFile("crash-state.json")
+	var st crashState
+	_, statErr := os.Stat(statePath)
+	known := statErr == nil && fsutil.ReadJSON(statePath, &st) == nil
+	fi, err := os.Stat(a.logFile("crash.log"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	var st CrashState
-	if err := fsutil.ReadJSON(a.crashStatePath(), &st); err != nil {
+	var size int64
+	if fi != nil {
+		size = fi.Size()
+	}
+	from := st.Offset
+	if from > size {
+		from = 0 // the log was cleared
+	}
+	var rep *CrashReport
+	if size > from && (known || now.Sub(fi.ModTime()) < freshCrash) {
+		if rep, err = a.crashFrom(from); err != nil {
+			return nil, err
+		}
+		if rep != nil {
+			rep.Version = st.Version
+		}
+	}
+	return rep, fsutil.WriteJSON(statePath, crashState{Offset: size, Version: version}, 0o600)
+}
+
+// LatestCrash is the last crash in crash.log, offered before or not; nil
+// when there is none.
+func (a *App) LatestCrash() (*CrashReport, error) { return a.crashFrom(0) }
+
+// crashStart is the line a Go crash starts with.
+var crashStart = regexp.MustCompile(`(?m)^(?:panic: |fatal error: |SIG[A-Z]+: |runtime: |unexpected fault address )`)
+
+func (a *App) crashFrom(from int64) (*CrashReport, error) {
+	path := a.logFile("crash.log")
+	raw, mod, err := readFrom(path, from, maxCrashScan)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	text := strings.TrimSpace(lastCrash(string(raw)))
+	if text == "" {
+		return nil, nil
+	}
+	if len(text) > maxCrashShown {
+		text = strings.ToValidUTF8(text[:maxCrashShown], "") + "\n…"
+	}
+	rep := &CrashReport{At: mod, OS: runtime.GOOS, Arch: runtime.GOARCH, GoVersion: runtime.Version(), LogPath: path}
+	crash, n, err := a.publicText(text)
+	if err != nil {
+		rep.Unredacted = true
+		rep.Summary = "应用意外退出"
 		return rep, nil
 	}
-	if st.LastID == rep.ID || (st.LastSize == rep.FileSize && st.LastModUnixNano == rep.FileModUnixNano) {
-		return nil, nil
+	rep.Crash, rep.Redactions = crash, n
+	rep.Summary = truncateRunes(strings.SplitN(crash, "\n", 2)[0], 120)
+	if log, _, err := a.recentLog(); err == nil {
+		rep.AppLog = log
 	}
 	return rep, nil
 }
 
-// LatestCrashReport reads and redacts logs/crash.log (if non-empty) regardless
-// of whether it was already acknowledged. Returns (nil, nil) when no crash log exists.
-func (a *App) LatestCrashReport() (*CrashReport, error) {
-	p := a.crashLogPath()
-	fi, err := os.Stat(p)
+// lastCrash cuts out the last crash of a log that only grows. The lines
+// "runtime: …" can come before the "fatal error:" of the same crash, with no
+// goroutine between them.
+func lastCrash(s string) string {
+	at := crashStart.FindAllStringIndex(s, -1)
+	if len(at) == 0 {
+		return s
+	}
+	i := len(at) - 1
+	for i > 0 && !strings.Contains(s[at[i-1][0]:at[i][0]], "\ngoroutine ") {
+		i--
+	}
+	return s[at[i][0]:]
+}
+
+// recentLog is the tail of alcove.log, redacted for a public issue.
+func (a *App) recentLog() (string, int, error) {
+	path := a.logFile("alcove.log")
+	fi, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", 0, nil
+	}
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
+		return "", 0, err
 	}
-	if fi.Size() == 0 {
-		return nil, nil
-	}
-	rawCrash, err := readFileTail(p, maxCrashLogPreview)
+	raw, _, err := readFrom(path, max(0, fi.Size()-maxLogShown), maxLogShown)
 	if err != nil {
-		return nil, err
+		return "", 0, err
 	}
-	if strings.TrimSpace(string(rawCrash)) == "" {
-		return nil, nil
+	s := string(raw)
+	if fi.Size() > maxLogShown {
+		// Start at a line.
+		_, s, _ = strings.Cut(s, "\n")
 	}
-
-	secrets, keychainErr := a.secretValues()
-	home, _ := os.UserHomeDir()
-	redactedCrash, n1 := diag.RedactString(string(rawCrash), secrets, home)
-
-	var redactedAppLog string
-	var n2 int
-	if rawApp, err := readFileTail(a.appLogPath(), maxAppLogExcerpt); err == nil && len(rawApp) > 0 {
-		redactedAppLog, n2 = diag.RedactString(string(rawApp), secrets, home)
-	}
-
-	h := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s", fi.Size(), fi.ModTime().UnixNano(), redactedCrash)))
-	ver := a.cfg.AlcoveVersion
-	if ver == "" {
-		ver = "dev"
-	}
-	return &CrashReport{
-		ID:              hex.EncodeToString(h[:8]),
-		DetectedAt:      fi.ModTime().UTC(),
-		AppVersion:      ver,
-		OS:              runtime.GOOS,
-		Arch:            runtime.GOARCH,
-		GoVersion:       runtime.Version(),
-		Summary:         extractCrashSummary(redactedCrash),
-		RedactedCrash:   strings.TrimSpace(redactedCrash),
-		RedactedAppLog:  strings.TrimSpace(redactedAppLog),
-		Redactions:      n1 + n2,
-		KeychainSkipped: keychainErr != nil,
-		FileSize:        fi.Size(),
-		FileModUnixNano: fi.ModTime().UnixNano(),
-	}, nil
+	s, n, err := a.publicText(s)
+	return strings.TrimSpace(s), n, err
 }
 
-// AcknowledgeCrashReport marks report as seen so it does not prompt again on the next launch.
-func (a *App) AcknowledgeCrashReport(report CrashReport) error {
-	if err := os.MkdirAll(a.Layout.Logs(), 0o700); err != nil {
-		return err
-	}
-	st := CrashState{
-		LastID:          report.ID,
-		LastSize:        report.FileSize,
-		LastModUnixNano: report.FileModUnixNano,
-		AcknowledgedAt:  time.Now().UTC().Format(time.RFC3339),
-	}
-	return fsutil.WriteJSON(a.crashStatePath(), st, 0o600)
-}
-
-// FormatCrashReportMarkdown formats a crash report for copying or pasting into a GitHub issue.
-func FormatCrashReportMarkdown(report CrashReport, userNotes string, includeLogs bool) string {
-	var b strings.Builder
-	b.WriteString("## 崩溃摘要\n\n")
-	if s := strings.TrimSpace(report.Summary); s != "" {
-		b.WriteString(s + "\n\n")
-	}
-	b.WriteString("## 运行环境\n\n")
-	fmt.Fprintf(&b, "- Alcove 版本：`%s`\n", orNA(report.AppVersion))
-	fmt.Fprintf(&b, "- 系统：`%s/%s`\n", orNA(report.OS), orNA(report.Arch))
-	fmt.Fprintf(&b, "- Go 版本：`%s`\n", orNA(report.GoVersion))
-	if !report.DetectedAt.IsZero() {
-		fmt.Fprintf(&b, "- 崩溃时间：`%s`\n", report.DetectedAt.UTC().Format(time.RFC3339))
-	}
-	fmt.Fprintf(&b, "- 日志脱敏：已自动脱敏 %d 处敏感信息\n", report.Redactions)
-
-	if notes := strings.TrimSpace(userNotes); notes != "" {
-		b.WriteString("\n## 复现步骤 / 补充说明\n\n")
-		b.WriteString(notes + "\n")
-	}
-
-	if includeLogs {
-		if c := strings.TrimSpace(report.RedactedCrash); c != "" {
-			b.WriteString("\n## 崩溃日志（已脱敏）\n\n```text\n")
-			b.WriteString(c)
-			b.WriteString("\n```\n")
-		}
-		if l := strings.TrimSpace(report.RedactedAppLog); l != "" {
-			b.WriteString("\n## 近期运行日志（已脱敏）\n\n```text\n")
-			b.WriteString(l)
-			b.WriteString("\n```\n")
-		}
-	}
-	return b.String()
-}
-
-// BuildCrashIssueURL builds a prefilled GitHub new-issue URL for a crash report.
-// If the full markdown exceeds safe URL query bounds, the body is truncated with
-// a note telling the user they can paste the full copied report.
-func BuildCrashIssueURL(repo string, report CrashReport, userNotes string, includeLogs bool) (string, bool) {
-	if strings.TrimSpace(repo) == "" {
-		repo = DefaultIssueRepo
-	}
-	title := "[崩溃报告] " + truncateRunes(firstNonEmpty(report.Summary, "应用意外退出"), 80)
-	body := FormatCrashReportMarkdown(report, userNotes, includeLogs)
-	truncated := false
-	if len(body) > maxIssueURLBody {
-		truncated = true
-		body = truncateUTF8Bytes(body, maxIssueURLBody-120) +
-			"\n```\n\n> 注：完整脱敏日志超出链接长度限制，已在应用内提供「复制报告」按钮，可直接粘贴到此处。\n"
-	}
-	q := url.Values{}
-	q.Set("title", title)
-	q.Set("labels", "bug,crash")
-	q.Set("body", body)
-	return "https://github.com/" + strings.Trim(repo, "/") + "/issues/new?" + q.Encode(), truncated
-}
-
-func extractCrashSummary(text string) string {
-	for _, raw := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "panic:") ||
-			strings.HasPrefix(lower, "fatal error:") ||
-			strings.HasPrefix(lower, "runtime error:") ||
-			strings.HasPrefix(lower, "sig") {
-			return truncateRunes(line, 140)
-		}
-	}
-	for _, raw := range strings.Split(text, "\n") {
-		if line := strings.TrimSpace(raw); line != "" {
-			return truncateRunes(line, 140)
-		}
-	}
-	return "应用意外退出"
-}
-
-func readFileTail(path string, limit int64) ([]byte, error) {
+// readFrom reads path from an offset to its end, its last limit bytes when
+// that is more, and when it was last written.
+func readFrom(path string, from, limit int64) ([]byte, time.Time, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
-	if fi.Size() <= limit {
-		return io.ReadAll(f)
+	if from = max(from, fi.Size()-limit); from < 0 {
+		from = 0
 	}
-	if _, err := f.Seek(-limit, io.SeekEnd); err != nil {
-		return nil, err
+	if _, err := f.Seek(from, io.SeekStart); err != nil {
+		return nil, time.Time{}, err
 	}
-	b, err := io.ReadAll(f)
-	if err != nil {
-		return nil, err
+	b, err := io.ReadAll(io.LimitReader(f, limit))
+	return b, fi.ModTime(), err
+}
+
+// Issue writes the report as a GitHub issue, with the user's notes and the
+// logs they chose to add.
+func (r CrashReport) Issue(notes string, crash, appLog bool) Issue {
+	var b strings.Builder
+	if notes = strings.TrimSpace(notes); notes != "" {
+		fmt.Fprintf(&b, "## 当时在做什么\n\n%s\n\n", notes)
 	}
-	if i := strings.IndexByte(string(b), '\n'); i >= 0 && i+1 < len(b) {
-		b = b[i+1:]
+	summary := r.Summary
+	if !crash {
+		// What the crash said goes with its log.
+		summary = "应用意外退出"
 	}
-	return b, nil
+	b.WriteString("## 运行环境\n\n")
+	if r.Version != "" {
+		fmt.Fprintf(&b, "- Alcove 版本：%s\n", r.Version)
+	}
+	fmt.Fprintf(&b, "- 系统：%s/%s\n- Go 版本：%s\n", r.OS, r.Arch, r.GoVersion)
+	if !r.At.IsZero() {
+		fmt.Fprintf(&b, "- 崩溃时间：%s\n", r.At.UTC().Format("2006-01-02 15:04 UTC"))
+	}
+	if crash && r.Crash != "" {
+		b.WriteString("\n## 崩溃日志（已脱敏）\n\n" + fenced(r.Crash))
+	}
+	if appLog && r.AppLog != "" {
+		b.WriteString("\n## 运行日志（已脱敏）\n\n" + fenced(r.AppLog))
+	}
+	return Issue{Title: "[崩溃] " + truncateRunes(summary, 80), Labels: "bug", Body: b.String()}
 }
 
 func truncateRunes(s string, max int) string {
@@ -252,31 +215,4 @@ func truncateRunes(s string, max int) string {
 		return string(r)
 	}
 	return string(r[:max]) + "…"
-}
-
-func truncateUTF8Bytes(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	n := maxBytes
-	for n > 0 && s[n]&0xC0 == 0x80 {
-		n--
-	}
-	return s[:n]
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
-func orNA(s string) string {
-	if strings.TrimSpace(s) == "" {
-		return "unknown"
-	}
-	return s
 }

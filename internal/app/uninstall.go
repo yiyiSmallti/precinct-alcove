@@ -1,24 +1,30 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// UninstallCategory groups cleanup items on the uninstall maintenance page.
+// The cleanup before Alcove is uninstalled. It lists by name what Alcove, or
+// someone setting it up, can have left on the computer and what can be made
+// again, and removes one thing at a time. What is the user's is not on any
+// list: conversations (<data>/index is where Index keeps them), tasks,
+// workspaces, credentials, bots, and the records of what was approved
+// (logs/decisions.jsonl, logs/bot-hands.jsonl).
+
+// UninstallCategory groups cleanup items on the page.
 type UninstallCategory string
 
 const (
@@ -28,7 +34,7 @@ const (
 	UninstallCache   UninstallCategory = "cache"
 )
 
-// UninstallState describes the lifecycle of one cleanup item.
+// UninstallState is how far an item's removal is.
 type UninstallState string
 
 const (
@@ -37,705 +43,583 @@ const (
 	UninstallError   UninstallState = "error"
 )
 
-// UninstallItem is one concrete artifact Alcove can inspect and remove.
+// UninstallItem is one thing the cleanup found.
 type UninstallItem struct {
-	ID          string            `json:"id"`
-	Category    UninstallCategory `json:"category"`
-	Title       string            `json:"title"`
-	Description string            `json:"description"`
-	Path        string            `json:"path"`
-	DisplayPath string            `json:"displayPath"`
-	SizeBytes   int64             `json:"sizeBytes,omitempty"`
-	State       UninstallState    `json:"state"`
-	Detail      string            `json:"detail,omitempty"`
-	BackupPath  string            `json:"backupPath,omitempty"`
+	ID          string
+	Category    UninstallCategory
+	Title       string
+	Description string
+	DisplayPath string
+	SizeBytes   int64
+	State       UninstallState
+	Detail      string // what went wrong, or where the backup is
 
-	// Internal execution metadata.
-	kind string // "hook-script", "hook-json", "cli-file", "service-file", "service-task", "host-state", "cache-dir"
-	meta string // e.g. task name or service unit name
+	path   string
+	remove func(ctx context.Context, e *UninstallEnv) (detail string, err error)
 }
 
-// UninstallPlan is the read-only inventory of removable Alcove artifacts.
+// UninstallPlan is what the cleanup found, in the order it is removed.
 type UninstallPlan struct {
-	Platform   string          `json:"platform"`
-	Items      []UninstallItem `json:"items"`
-	RemoveHint string          `json:"removeHint"`
+	Items      []UninstallItem
+	RemoveHint string // how the app itself goes
 }
 
-// UninstallCommandRunner executes OS service management commands (launchctl, schtasks, systemctl).
-type UninstallCommandRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
-
-// UninstallEnv parameterizes paths and OS commands for cross-platform cleanup and testing.
+// UninstallEnv is the computer being cleaned: the real one
+// (App.UninstallEnv), or a test's.
 type UninstallEnv struct {
-	GOOS     string
-	HomeDir  string
-	DataDir  string
-	CacheDir string
-	AppData  string // Windows %APPDATA%
-	LocalApp string // Windows %LOCALAPPDATA%
-	BinDirs  []string
-	UID      int
-	Now      func() time.Time
-	RunCmd   UninstallCommandRunner
+	GOOS      string
+	HomeDir   string
+	DataDir   string // <数据目录>, the resident host's when there is one
+	CacheDir  string // os.UserCacheDir
+	AppData   string // %APPDATA%
+	ClaudeDir string
+	CodexDir  string
+	Exe       string // the running Alcove
+	BinDirs   []string
+	UID       int
+	Started   time.Time // when this process started
+	Now       func() time.Time
+	// Run runs a system command (launchctl, schtasks, systemctl).
+	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// HostStop asks the resident host to end and waits for it; HostAlive
+	// asks whether one answers.
+	HostAlive func(ctx context.Context) bool
+	HostStop  func(ctx context.Context) error
+	// Terminals counts the terminal sessions running here.
+	Terminals func() int
 }
 
-// DefaultUninstallEnv constructs an UninstallEnv for the running platform and App.
-func (a *App) DefaultUninstallEnv() UninstallEnv {
+// processStart tells what an earlier run left from what this one uses.
+var processStart = time.Now()
+
+// UninstallEnv is this computer.
+func (a *App) UninstallEnv() UninstallEnv {
 	home, _ := os.UserHomeDir()
-	cacheDir, _ := os.UserCacheDir()
-	env := UninstallEnv{
-		GOOS:     runtime.GOOS,
-		HomeDir:  home,
-		DataDir:  a.Layout.Root,
-		CacheDir: cacheDir,
-		AppData:  os.Getenv("APPDATA"),
-		LocalApp: os.Getenv("LOCALAPPDATA"),
-		UID:      os.Getuid(),
-		Now:      time.Now,
-		RunCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cache, _ := os.UserCacheDir()
+	exe, _ := os.Executable()
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	data := a.sharedRoot()
+	e := UninstallEnv{
+		GOOS: runtime.GOOS, HomeDir: home, DataDir: data, CacheDir: cache, AppData: os.Getenv("APPDATA"),
+		ClaudeDir: termsess.ClaudeHome(), CodexDir: termsess.CodexHome(),
+		Exe: exe, UID: os.Getuid(), Started: processStart, Now: time.Now,
+		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, name, args...)
+			hideConsole(cmd)
+			return cmd.CombinedOutput()
 		},
+		HostAlive: func(ctx context.Context) bool { return hostAnswers(ctx, data) },
+		HostStop:  func(ctx context.Context) error { return StopHost(ctx, data) },
 	}
-	env.BinDirs = defaultCLIBinDirs(env)
-	return env
+	if home != "" {
+		e.BinDirs = []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin")}
+	}
+	if runtime.GOOS != "windows" {
+		e.BinDirs = append(e.BinDirs, "/usr/local/bin", "/opt/homebrew/bin")
+	}
+	return e
 }
 
-// BuildUninstallPlan scans the system read-only for Alcove hooks, CLI shims,
-// background services, and rebuildable cache directories.
-func (a *App) BuildUninstallPlan(ctx context.Context) UninstallPlan {
-	return BuildUninstallPlanWithEnv(ctx, a.DefaultUninstallEnv())
-}
-
-// RemoveUninstallItem removes a single item from plan and returns the updated item.
-func (a *App) RemoveUninstallItem(ctx context.Context, item UninstallItem) UninstallItem {
-	return RemoveUninstallItemWithEnv(ctx, a.DefaultUninstallEnv(), item)
-}
-
-// BuildUninstallPlanWithEnv performs the read-only scan using env.
-func BuildUninstallPlanWithEnv(ctx context.Context, env UninstallEnv) UninstallPlan {
-	if env.GOOS == "" {
-		env.GOOS = runtime.GOOS
-	}
-	if env.Now == nil {
-		env.Now = time.Now
-	}
-	if len(env.BinDirs) == 0 {
-		env.BinDirs = defaultCLIBinDirs(env)
-	}
-	plan := UninstallPlan{
-		Platform:   env.GOOS,
-		RemoveHint: appRemovalHint(env.GOOS),
-	}
-	plan.Items = append(plan.Items, scanHookItems(env)...)
-	plan.Items = append(plan.Items, scanCLIItems(env)...)
-	plan.Items = append(plan.Items, scanServiceItems(ctx, env)...)
-	plan.Items = append(plan.Items, scanCacheItems(env)...)
-	return plan
-}
-
-// RemoveUninstallItemWithEnv removes one item cleanly, backing up any user
-// CLI config file before editing and preserving unknown JSON keys.
-func RemoveUninstallItemWithEnv(ctx context.Context, env UninstallEnv, item UninstallItem) UninstallItem {
-	if item.State == UninstallRemoved {
-		return item
-	}
-	if env.Now == nil {
-		env.Now = time.Now
-	}
-	if env.RunCmd == nil {
-		env.RunCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+// Plan looks for what can be cleaned; it changes nothing.
+func (e *UninstallEnv) Plan(ctx context.Context) UninstallPlan {
+	p := UninstallPlan{RemoveHint: removeHint(e.GOOS)}
+	p.Items = append(p.Items, e.hookItems()...)
+	p.Items = append(p.Items, e.cliItems()...)
+	p.Items = append(p.Items, e.serviceItems(ctx)...)
+	p.Items = append(p.Items, e.cacheItems(ctx)...)
+	for i := range p.Items {
+		it := &p.Items[i]
+		it.State = UninstallPresent
+		if it.DisplayPath == "" {
+			it.DisplayPath = e.display(it.path)
 		}
 	}
-	var err error
-	var backup string
-	switch item.kind {
-	case "hook-script":
-		err = removeHookScript(item.Path)
-	case "hook-json":
-		backup, err = removeAlcoveHooksFromJSON(item.Path, env.DataDir, env.Now())
-	case "cli-file":
-		err = removeOwnedCLIFile(item.Path)
-	case "service-file":
-		err = removeServiceFile(ctx, env, item)
-	case "service-task":
-		err = removeServiceTask(ctx, env, item)
-	case "host-state":
-		err = removeFileIfExists(item.Path)
-	case "cache-dir":
-		err = clearDirectoryContents(item.Path)
-	default:
-		err = fmt.Errorf("未知的清理项类型：%s", item.kind)
+	return p
+}
+
+// Remove removes one item and returns it as it is then.
+func (e *UninstallEnv) Remove(ctx context.Context, it UninstallItem) UninstallItem {
+	if it.State == UninstallRemoved || it.remove == nil {
+		return it
 	}
-	if backup != "" {
-		item.BackupPath = backup
-	}
+	detail, err := it.remove(ctx, e)
 	if err != nil {
-		item.State = UninstallError
-		item.Detail = err.Error()
-		return item
+		it.State, it.Detail = UninstallError, err.Error()
+		return it
 	}
-	item.State = UninstallRemoved
-	item.Detail = ""
-	if backup != "" {
-		item.Detail = "已备份原配置到 " + collapseHome(backup, env.HomeDir)
-	}
-	return item
+	it.State, it.Detail = UninstallRemoved, detail
+	return it
 }
 
-func defaultCLIBinDirs(env UninstallEnv) []string {
-	var dirs []string
-	if env.GOOS == "windows" {
-		if env.LocalApp != "" {
-			dirs = append(dirs, filepath.Join(env.LocalApp, "Alcove", "bin"))
-		}
-		if env.HomeDir != "" {
-			dirs = append(dirs, filepath.Join(env.HomeDir, ".local", "bin"))
-		}
-		return dirs
-	}
-	if env.HomeDir != "" {
-		dirs = append(dirs,
-			filepath.Join(env.HomeDir, ".local", "bin"),
-			filepath.Join(env.HomeDir, "bin"),
-		)
-	}
-	dirs = append(dirs, "/usr/local/bin", "/opt/homebrew/bin")
-	return dirs
-}
-
-func appRemovalHint(goos string) string {
+func removeHint(goos string) string {
 	switch goos {
 	case "darwin":
-		return "清理完以上条目后，可在「应用程序」文件夹中将 Alcove.app 移至废纸篓以卸载应用本体。"
+		return "清理完后退出 Alcove，在「应用程序」里把它移到废纸篓。"
 	case "windows":
-		return "清理完以上条目后，可在系统「设置 › 应用 › 已安装的应用」中卸载 Alcove 本体。"
+		return "清理完后退出 Alcove，在系统「设置 › 应用 › 已安装的应用」里卸载它。"
 	default:
-		return "清理完以上条目后，可直接删除 Alcove 可执行文件或安装包以完成卸载。"
+		return "清理完后退出 Alcove，删掉它的程序文件夹。"
 	}
 }
 
-func scanHookItems(env UninstallEnv) []UninstallItem {
-	var out []UninstallItem
-	if env.DataDir != "" {
-		script := filepath.Join(env.DataDir, "terminal", "hook.cjs")
-		if st, err := os.Stat(script); err == nil && !st.IsDir() {
-			out = append(out, UninstallItem{
-				ID:          "hook:script",
-				Category:    UninstallHooks,
-				Title:       "Alcove 终端钩子脚本",
-				Description: "终端会话用于向 Alcove 汇报状态与审批请求的辅助脚本。",
-				Path:        script,
-				DisplayPath: collapseHome(script, env.HomeDir),
-				SizeBytes:   st.Size(),
-				State:       UninstallPresent,
-				kind:        "hook-script",
-			})
+// --- hooks
+
+func (e *UninstallEnv) hookScript() string { return filepath.Join(e.DataDir, "terminal", "hook.cjs") }
+
+// hookConfigs are the configuration files of coding agents that can call
+// Alcove's hook script.
+func (e *UninstallEnv) hookConfigs() []struct{ title, path string } {
+	var out []struct{ title, path string }
+	add := func(title, dir string, file ...string) {
+		if dir != "" {
+			out = append(out, struct{ title, path string }{title, filepath.Join(append([]string{dir}, file...)...)})
 		}
 	}
-	if env.HomeDir == "" {
-		return out
-	}
-	configs := []struct {
-		id    string
-		title string
-		path  string
-	}{
-		{"hook:claude", "Claude Code 钩子配置", filepath.Join(env.HomeDir, ".claude", "settings.json")},
-		{"hook:codex", "Codex 钩子配置", filepath.Join(env.HomeDir, ".codex", "hooks.json")},
-		{"hook:gemini", "Gemini CLI 钩子配置", filepath.Join(env.HomeDir, ".gemini", "settings.json")},
-	}
-	for _, cfg := range configs {
-		if hasAlcoveHookInJSON(cfg.path, env.DataDir) {
-			out = append(out, UninstallItem{
-				ID:          cfg.id,
-				Category:    UninstallHooks,
-				Title:       cfg.title,
-				Description: "仅移除指向 Alcove 的钩子条目，先自动备份原文件并保留其它配置。",
-				Path:        cfg.path,
-				DisplayPath: collapseHome(cfg.path, env.HomeDir),
-				State:       UninstallPresent,
-				kind:        "hook-json",
-			})
-		}
+	add("Claude Code", e.ClaudeDir, "settings.json")
+	add("Codex", e.CodexDir, "hooks.json")
+	if e.HomeDir != "" {
+		add("Gemini CLI", e.HomeDir, ".gemini", "settings.json")
 	}
 	return out
 }
 
-func scanCLIItems(env UninstallEnv) []UninstallItem {
+func (e *UninstallEnv) hookItems() []UninstallItem {
 	var out []UninstallItem
-	names := []string{"alcove"}
-	if env.GOOS == "windows" {
-		names = []string{"alcove.cmd", "alcove.bat", "alcove.ps1", "alcove.exe"}
-	}
-	seen := map[string]bool{}
-	for _, dir := range env.BinDirs {
-		if dir == "" {
+	for _, c := range e.hookConfigs() {
+		if !e.callsHook(c.path) {
 			continue
 		}
-		for _, name := range names {
-			p := filepath.Join(dir, name)
-			if seen[p] {
-				continue
-			}
-			seen[p] = true
-			if !isOwnedCLIFile(p) {
-				continue
-			}
-			out = append(out, UninstallItem{
-				ID:          "cli:" + p,
-				Category:    UninstallCLI,
-				Title:       "命令行快捷入口 (" + name + ")",
-				Description: "移除注册在 PATH 中的 Alcove 命令行链接或启动脚本。",
-				Path:        p,
-				DisplayPath: collapseHome(p, env.HomeDir),
-				State:       UninstallPresent,
-				kind:        "cli-file",
-			})
-		}
+		path := c.path
+		out = append(out, UninstallItem{ID: "hook:" + path, Category: UninstallHooks, Title: c.title + " 里的 Alcove 钩子",
+			Description: "只去掉调用 Alcove 脚本的那几条，其它配置原样保留，改之前先备份。", path: path,
+			remove: func(_ context.Context, e *UninstallEnv) (string, error) { return e.stripHooks(path) }})
+	}
+	// After the configurations that call it.
+	if st, err := os.Lstat(e.hookScript()); err == nil && st.Mode().IsRegular() {
+		out = append(out, UninstallItem{ID: "hook:script", Category: UninstallHooks, Title: "终端会话的钩子脚本", SizeBytes: st.Size(),
+			Description: "终端会话靠它报告进度和等你确认。再开终端会话时会重新生成。", path: e.hookScript(), remove: removeHookScript})
 	}
 	return out
 }
 
-func scanServiceItems(ctx context.Context, env UninstallEnv) []UninstallItem {
-	var out []UninstallItem
-	switch env.GOOS {
-	case "darwin":
-		if env.HomeDir != "" {
-			dir := filepath.Join(env.HomeDir, "Library", "LaunchAgents")
-			matches, _ := filepath.Glob(filepath.Join(dir, "com.precinct.alcove*.plist"))
-			slices.Sort(matches)
-			for _, m := range matches {
-				out = append(out, UninstallItem{
-					ID:          "svc:" + filepath.Base(m),
-					Category:    UninstallService,
-					Title:       "macOS 后台服务 (" + filepath.Base(m) + ")",
-					Description: "停止并移除登录自启的 LaunchAgent 配置文件。",
-					Path:        m,
-					DisplayPath: collapseHome(m, env.HomeDir),
-					State:       UninstallPresent,
-					kind:        "service-file",
-					meta:        filepath.Base(m),
-				})
-			}
-		}
-	case "windows":
-		if env.AppData != "" {
-			startup := filepath.Join(env.AppData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
-			matches, _ := filepath.Glob(filepath.Join(startup, "Alcove*"))
-			slices.Sort(matches)
-			for _, m := range matches {
-				out = append(out, UninstallItem{
-					ID:          "svc:startup:" + filepath.Base(m),
-					Category:    UninstallService,
-					Title:       "Windows 开机自启项 (" + filepath.Base(m) + ")",
-					Description: "移除启动文件夹中的 Alcove 自启快捷方式。",
-					Path:        m,
-					DisplayPath: collapseHome(m, env.HomeDir),
-					State:       UninstallPresent,
-					kind:        "service-file",
-				})
-			}
-		}
-		if env.RunCmd != nil {
-			if _, err := env.RunCmd(ctx, "schtasks", "/Query", "/TN", "AlcoveHost"); err == nil {
-				out = append(out, UninstallItem{
-					ID:          "svc:schtasks:AlcoveHost",
-					Category:    UninstallService,
-					Title:       "Windows 计划任务 (AlcoveHost)",
-					Description: "停止并移除常驻后台服务计划任务。",
-					Path:        "AlcoveHost",
-					DisplayPath: "任务计划程序 \\AlcoveHost",
-					State:       UninstallPresent,
-					kind:        "service-task",
-					meta:        "AlcoveHost",
-				})
-			}
-		}
-	default:
-		if env.HomeDir != "" {
-			dir := filepath.Join(env.HomeDir, ".config", "systemd", "user")
-			matches, _ := filepath.Glob(filepath.Join(dir, "alcove*.service"))
-			slices.Sort(matches)
-			for _, m := range matches {
-				out = append(out, UninstallItem{
-					ID:          "svc:" + filepath.Base(m),
-					Category:    UninstallService,
-					Title:       "systemd 用户服务 (" + filepath.Base(m) + ")",
-					Description: "停止并移除 systemd 用户级后台服务单元。",
-					Path:        m,
-					DisplayPath: collapseHome(m, env.HomeDir),
-					State:       UninstallPresent,
-					kind:        "service-file",
-					meta:        filepath.Base(m),
-				})
-			}
-		}
-	}
-	if env.DataDir != "" {
-		ep := filepath.Join(env.DataDir, "host", "endpoint.json")
-		if _, err := os.Stat(ep); err == nil {
-			out = append(out, UninstallItem{
-				ID:          "svc:host-endpoint",
-				Category:    UninstallService,
-				Title:       "常驻宿主连接记录",
-				Description: "移除后台常驻宿主写入的本地连接端点文件。",
-				Path:        ep,
-				DisplayPath: collapseHome(ep, env.HomeDir),
-				State:       UninstallPresent,
-				kind:        "host-state",
-			})
-		}
-	}
-	return out
+// hookPath is the hook script in a command line, however the folder before
+// it is written and quoted.
+var hookPath = regexp.MustCompile(`(?i)/alcove/terminal/hook\.cjs\b`)
+
+// ownHook reports whether a hook's command runs Alcove's hook script. A
+// command that merely mentions Alcove is the user's.
+func (e *UninstallEnv) ownHook(command string) bool {
+	norm := func(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, `\ `, " "), `\`, "/") }
+	c := norm(command)
+	return hookPath.MatchString(c) || e.DataDir != "" && strings.Contains(c, norm(e.hookScript()))
 }
 
-func scanCacheItems(env UninstallEnv) []UninstallItem {
-	type cand struct {
-		id, title, desc, dir string
-	}
-	var cands []cand
-	if env.DataDir != "" {
-		cands = append(cands,
-			cand{"cache:logs", "运行与崩溃日志", "清理本地日志与崩溃记录文件，不影响任务与设置。", filepath.Join(env.DataDir, "logs")},
-			cand{"cache:run", "运行时临时文件", "清理运行时生成的临时套接字与中间文件。", filepath.Join(env.DataDir, "run")},
-			cand{"cache:index", "本地搜索索引缓存", "清理可自动重建的本地索引缓存。", filepath.Join(env.DataDir, "index")},
-			cand{"cache:data", "应用缓存目录", "清理下载与渲染产生的临时缓存文件。", filepath.Join(env.DataDir, "cache")},
-		)
-	}
-	if env.CacheDir != "" {
-		cands = append(cands, cand{
-			"cache:os", "系统缓存目录", "清理系统缓存目录中的 Alcove 临时缓存。", filepath.Join(env.CacheDir, "Alcove"),
-		})
-	}
-	var out []UninstallItem
-	for _, c := range cands {
-		sz, count := dirSizeAndFiles(c.dir)
-		if count == 0 {
-			continue
-		}
-		out = append(out, UninstallItem{
-			ID:          c.id,
-			Category:    UninstallCache,
-			Title:       c.title,
-			Description: c.desc,
-			Path:        c.dir,
-			DisplayPath: collapseHome(c.dir, env.HomeDir),
-			SizeBytes:   sz,
-			State:       UninstallPresent,
-			kind:        "cache-dir",
-		})
-	}
-	return out
-}
-
-func isAlcoveHookCommand(cmd, dataDir string) bool {
-	s := strings.TrimSpace(cmd)
-	if s == "" {
-		return false
-	}
-	lower := strings.ToLower(s)
-	if dataDir != "" && strings.Contains(lower, strings.ToLower(filepath.Join(dataDir, "terminal", "hook.cjs"))) {
-		return true
-	}
-	if strings.Contains(lower, "alcove") && (strings.Contains(lower, "hook") || strings.Contains(lower, "terminal")) {
-		return true
-	}
-	return false
-}
-
-// hasAlcoveHookInJSON checks whether path is a JSON file containing a top-level
-// "hooks" object with any entry referencing Alcove.
-func hasAlcoveHookInJSON(path, dataDir string) bool {
+func (e *UninstallEnv) callsHook(path string) bool {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
-	_, removed, err := stripAlcoveHooksJSON(b, dataDir)
-	return err == nil && removed > 0
+	_, n, err := stripHooks(b, e.ownHook)
+	return err == nil && n > 0
 }
 
-// removeAlcoveHooksFromJSON backs up path before modifying it, strips only
-// Alcove-owned hook entries, and preserves every other top-level and nested field.
-func removeAlcoveHooksFromJSON(path, dataDir string, now time.Time) (string, error) {
-	orig, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
-		}
-		return "", err
-	}
-	updated, removed, err := stripAlcoveHooksJSON(orig, dataDir)
-	if err != nil {
-		return "", err
-	}
-	if removed == 0 {
+func (e *UninstallEnv) stripHooks(path string) (string, error) {
+	// A settings file kept in a dotfiles repository is a link: write the
+	// file it leads to, not over the link.
+	real, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
-	backup := fmt.Sprintf("%s.alcove.bak.%s", path, now.UTC().Format("20060102-150405"))
-	if err := fsutil.WriteFile(backup, orig, 0o600); err != nil {
-		return "", fmt.Errorf("备份原配置文件失败：%w", err)
+	if err != nil {
+		return "", err
 	}
-	if err := fsutil.WriteFile(path, updated, 0o600); err != nil {
-		return backup, fmt.Errorf("写入配置文件失败（已备份）：%w", err)
+	st, err := os.Stat(real)
+	if err != nil {
+		return "", err
 	}
-	return backup, nil
+	old, err := os.ReadFile(real)
+	if err != nil {
+		return "", err
+	}
+	out, n, err := stripHooks(old, e.ownHook)
+	if err != nil {
+		return "", fmt.Errorf("读不懂这个配置文件，没有改动：%w", err)
+	}
+	if n == 0 {
+		return "", nil
+	}
+	backup := unusedPath(real + ".alcove-backup-" + e.Now().Format("20060102-150405"))
+	if err := fsutil.WriteFile(backup, old, st.Mode().Perm()); err != nil {
+		return "", fmt.Errorf("备份失败，没有改动：%w", err)
+	}
+	if err := fsutil.WriteFile(real, out, st.Mode().Perm()); err != nil {
+		return "", fmt.Errorf("写不进去，没有改动：%w", err)
+	}
+	return "原来的配置备份在 " + e.display(backup), nil
 }
 
-// stripAlcoveHooksJSON removes Alcove-managed hook entries from the top-level
-// "hooks" map while preserving every unknown field in the JSON object.
-func stripAlcoveHooksJSON(src []byte, dataDir string) ([]byte, int, error) {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(src, &top); err != nil {
-		return nil, 0, fmt.Errorf("解析 JSON 配置失败：%w", err)
-	}
-	rawHooks, ok := top["hooks"]
-	if !ok {
-		return src, 0, nil
-	}
-	var hooksMap map[string]json.RawMessage
-	if err := json.Unmarshal(rawHooks, &hooksMap); err != nil {
-		return src, 0, nil
-	}
-	removed := 0
-	for event, rawVal := range hooksMap {
-		var entries []json.RawMessage
-		if err := json.Unmarshal(rawVal, &entries); err != nil {
-			continue
-		}
-		var kept []json.RawMessage
-		for _, entry := range entries {
-			nextEntry, n := filterHookEntry(entry, dataDir)
-			removed += n
-			if nextEntry != nil {
-				kept = append(kept, nextEntry)
-			}
-		}
-		if len(kept) == 0 {
-			delete(hooksMap, event)
-		} else {
-			enc, err := json.Marshal(kept)
-			if err != nil {
-				return nil, 0, err
-			}
-			hooksMap[event] = enc
+func removeHookScript(_ context.Context, e *UninstallEnv) (string, error) {
+	if e.Terminals != nil {
+		if n := e.Terminals(); n > 0 {
+			return "", fmt.Errorf("有 %d 个终端会话正在用它，先结束它们", n)
 		}
 	}
-	if removed == 0 {
-		return src, 0, nil
-	}
-	if len(hooksMap) == 0 {
-		delete(top, "hooks")
-	} else {
-		enc, err := json.Marshal(hooksMap)
-		if err != nil {
-			return nil, 0, err
+	for _, c := range e.hookConfigs() {
+		if e.callsHook(c.path) {
+			return "", fmt.Errorf("%s 的配置还在调用它，先移除那一项", c.title)
 		}
-		top["hooks"] = enc
 	}
-	out, err := json.MarshalIndent(top, "", "  ")
-	if err != nil {
-		return nil, 0, err
+	if err := removeIfThere(e.hookScript()); err != nil {
+		return "", err
 	}
-	out = append(out, '\n')
-	return out, removed, nil
+	_ = os.Remove(filepath.Dir(e.hookScript())) // only when empty
+	return "", nil
 }
 
-// filterHookEntry handles both flat hook objects ({"command": "..."}) and
-// Claude-style grouped hook objects ({"matcher": "...", "hooks": [{"command": "..."}]}).
-func filterHookEntry(entry json.RawMessage, dataDir string) (json.RawMessage, int) {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(entry, &obj); err != nil {
-		return entry, 0
+// --- command line
+
+func (e *UninstallEnv) cliItems() []UninstallItem {
+	names := []string{"alcove"}
+	if e.GOOS == "windows" {
+		names = []string{"alcove.cmd", "alcove.bat", "alcove.ps1"}
 	}
-	if rawCmd, ok := obj["command"]; ok {
-		var cmd string
-		if json.Unmarshal(rawCmd, &cmd) == nil && isAlcoveHookCommand(cmd, dataDir) {
-			return nil, 1
-		}
-	}
-	rawNested, ok := obj["hooks"]
-	if !ok {
-		return entry, 0
-	}
-	var nested []json.RawMessage
-	if err := json.Unmarshal(rawNested, &nested); err != nil {
-		return entry, 0
-	}
-	removed := 0
-	var kept []json.RawMessage
-	for _, sub := range nested {
-		var subObj map[string]json.RawMessage
-		if json.Unmarshal(sub, &subObj) == nil {
-			if rawCmd, hasCmd := subObj["command"]; hasCmd {
-				var cmd string
-				if json.Unmarshal(rawCmd, &cmd) == nil && isAlcoveHookCommand(cmd, dataDir) {
-					removed++
-					continue
-				}
+	var out []UninstallItem
+	for _, dir := range e.BinDirs {
+		for _, name := range names {
+			p := filepath.Join(dir, name)
+			if !e.ownCommand(p) {
+				continue
 			}
+			out = append(out, UninstallItem{ID: "cli:" + p, Category: UninstallCLI, Title: "命令 " + name,
+				Description: "在终端里打开 Alcove 的命令，不影响应用本身。", path: p,
+				remove: func(_ context.Context, e *UninstallEnv) (string, error) {
+					if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
+						return "", nil
+					}
+					if !e.ownCommand(p) {
+						return "", errors.New("这个文件已经不是打开 Alcove 的命令了，没有动它")
+					}
+					return e.setAside(p)
+				}})
 		}
-		kept = append(kept, sub)
 	}
-	if removed == 0 {
-		return entry, 0
-	}
-	if len(kept) == 0 {
-		return nil, removed
-	}
-	enc, err := json.Marshal(kept)
-	if err != nil {
-		return entry, 0
-	}
-	obj["hooks"] = enc
-	rebuilt, err := json.Marshal(obj)
-	if err != nil {
-		return entry, 0
-	}
-	return rebuilt, removed
+	return out
 }
 
-func isOwnedCLIFile(path string) bool {
-	fi, err := os.Lstat(path)
+// ownCommand reports whether the command at p opens Alcove: a link into the
+// app, or a short script that runs it. Anything else named alcove is not
+// Alcove's to remove.
+func (e *UninstallEnv) ownCommand(p string) bool {
+	fi, err := os.Lstat(p)
 	if err != nil {
 		return false
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(path)
+		target, err := os.Readlink(p)
 		if err != nil {
 			return false
 		}
-		return strings.Contains(strings.ToLower(target), "alcove")
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(p), target)
+		}
+		return e.namesApp(target)
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > 64<<10 {
-		return false
-	}
-	b, err := os.ReadFile(path)
+	return fi.Mode().IsRegular() && fi.Size() <= 16<<10 && e.fileNamesApp(p)
+}
+
+// namesApp reports whether text names Alcove's program: the running one, or
+// one in an Alcove.app.
+func (e *UninstallEnv) namesApp(text string) bool {
+	return strings.Contains(text, "/Alcove.app/Contents/") || e.Exe != "" && strings.Contains(text, e.Exe)
+}
+
+func (e *UninstallEnv) fileNamesApp(p string) bool {
+	b, err := os.ReadFile(p)
 	if err != nil {
 		return false
 	}
-	lower := bytes.ToLower(b)
-	return bytes.Contains(lower, []byte("alcove"))
+	// Shortcuts and task definitions of Windows are UTF-16 in places.
+	return e.namesApp(string(b)) || e.namesApp(strings.ReplaceAll(string(b), "\x00", ""))
 }
 
-func removeOwnedCLIFile(path string) error {
-	if !isOwnedCLIFile(path) {
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-			return nil
+// --- services
+
+// Alcove registers no service by itself; `alcove --host` is kept running by
+// what its user set up. These are the usual places, and only entries that
+// start Alcove count.
+func (e *UninstallEnv) serviceItems(ctx context.Context) []UninstallItem {
+	var out []UninstallItem
+	file := func(dir, pattern, title string, stop func(ctx context.Context, e *UninstallEnv, p string) error) {
+		found, _ := filepath.Glob(filepath.Join(dir, pattern))
+		for _, p := range found {
+			fi, err := os.Lstat(p)
+			if err != nil || !fi.Mode().IsRegular() || fi.Size() > 256<<10 || !e.fileNamesApp(p) {
+				continue
+			}
+			out = append(out, UninstallItem{ID: "svc:" + p, Category: UninstallService, Title: title + " " + filepath.Base(p),
+				Description: "停掉它，登录后不再自动启动 Alcove。正在它里面跑的任务会中断。", path: p,
+				remove: func(ctx context.Context, e *UninstallEnv) (string, error) {
+					if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
+						return "", nil
+					}
+					if stop != nil {
+						if err := stop(ctx, e, p); err != nil {
+							return "", err
+						}
+					}
+					return e.setAside(p)
+				}})
 		}
-		return errors.New("目标文件并非由 Alcove 创建，已跳过以避免误删")
 	}
-	return os.Remove(path)
-}
-
-func removeHookScript(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	// Remove parent terminal/ directory only if empty.
-	dir := filepath.Dir(path)
-	if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
-		_ = os.Remove(dir)
-	}
-	return nil
-}
-
-func removeServiceFile(ctx context.Context, env UninstallEnv, item UninstallItem) error {
-	switch env.GOOS {
+	switch e.GOOS {
 	case "darwin":
-		if env.RunCmd != nil {
-			domain := fmt.Sprintf("gui/%d", env.UID)
-			_, _ = env.RunCmd(ctx, "launchctl", "bootout", domain, item.Path)
-		}
-		return removeFileIfExists(item.Path)
+		file(filepath.Join(e.HomeDir, "Library", "LaunchAgents"), "*.plist", "登录启动项", stopLaunchAgent)
 	case "windows":
-		return removeFileIfExists(item.Path)
+		if e.AppData != "" {
+			file(filepath.Join(e.AppData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"), "*", "开机启动项", nil)
+		}
+		for _, task := range []string{"Alcove", "AlcoveHost"} {
+			xml, err := e.Run(ctx, "schtasks", "/Query", "/TN", task, "/XML")
+			if err != nil || !e.namesApp(strings.ReplaceAll(string(xml), "\x00", "")) {
+				continue
+			}
+			out = append(out, UninstallItem{ID: "svc:task:" + task, Category: UninstallService, Title: "计划任务 " + task,
+				Description: "停掉它，不再自动启动 Alcove。正在它里面跑的任务会中断。", DisplayPath: `任务计划程序\` + task,
+				remove: func(ctx context.Context, e *UninstallEnv) (string, error) {
+					_, _ = e.Run(ctx, "schtasks", "/End", "/TN", task) // not running is fine
+					if b, err := e.Run(ctx, "schtasks", "/Delete", "/TN", task, "/F"); err != nil {
+						return "", commandError("删不掉计划任务", b, err)
+					}
+					return "", nil
+				}})
+		}
 	default:
-		if env.RunCmd != nil && item.meta != "" {
-			_, _ = env.RunCmd(ctx, "systemctl", "--user", "disable", "--now", item.meta)
-		}
-		return removeFileIfExists(item.Path)
+		file(filepath.Join(e.HomeDir, ".config", "systemd", "user"), "*.service", "用户服务", stopSystemdUnit)
 	}
+	endpoint := endpointFile(e.DataDir)
+	if _, err := os.Stat(endpoint); err == nil {
+		it := UninstallItem{ID: "svc:host", Category: UninstallService, Title: "常驻的 Alcove（alcove --host）", path: endpoint,
+			Description: "停掉它。正在它里面跑的任务和终端会话会中断，对话都已保存。"}
+		if e.HostAlive != nil && e.HostAlive(ctx) {
+			it.remove = func(ctx context.Context, e *UninstallEnv) (string, error) { return "", e.HostStop(ctx) }
+		} else {
+			it.Title, it.Description = "常驻的 Alcove 留下的连接记录", "它已经不在运行，这个文件没有用了。"
+			it.remove = func(ctx context.Context, e *UninstallEnv) (string, error) {
+				if e.HostAlive != nil && e.HostAlive(ctx) {
+					return "", errors.New("常驻的 Alcove 又启动了，重新扫描后再停掉它")
+				}
+				return "", removeIfThere(endpoint)
+			}
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
-func removeServiceTask(ctx context.Context, env UninstallEnv, item UninstallItem) error {
-	if env.RunCmd == nil {
-		return errors.New("无法调用系统计划任务命令")
-	}
-	out, err := env.RunCmd(ctx, "schtasks", "/Delete", "/TN", item.meta, "/F")
+var plistLabel = regexp.MustCompile(`<key>Label</key>\s*<string>([^<]+)</string>`)
+
+func stopLaunchAgent(ctx context.Context, e *UninstallEnv, p string) error {
+	b, err := os.ReadFile(p)
 	if err != nil {
-		return fmt.Errorf("移除计划任务失败：%v（%s）", err, strings.TrimSpace(string(out)))
+		return err
+	}
+	label := strings.TrimSuffix(filepath.Base(p), ".plist")
+	if m := plistLabel.FindSubmatch(b); m != nil {
+		label = string(m[1])
+	}
+	service := fmt.Sprintf("gui/%d/%s", e.UID, label)
+	if _, err := e.Run(ctx, "launchctl", "print", service); err != nil {
+		return nil // not loaded
+	}
+	if out, err := e.Run(ctx, "launchctl", "bootout", service); err != nil {
+		return commandError("停不掉登录启动项", out, err)
 	}
 	return nil
 }
 
-func removeFileIfExists(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+func stopSystemdUnit(ctx context.Context, e *UninstallEnv, p string) error {
+	if out, err := e.Run(ctx, "systemctl", "--user", "disable", "--now", filepath.Base(p)); err != nil {
+		return commandError("停不掉用户服务", out, err)
+	}
+	return nil
+}
+
+func commandError(what string, out []byte, err error) error {
+	if s := strings.TrimSpace(strings.ToValidUTF8(string(out), "")); s != "" {
+		return fmt.Errorf("%s：%s", what, truncateRunes(s, 200))
+	}
+	return fmt.Errorf("%s：%w", what, err)
+}
+
+// --- caches
+
+// cleanLogs are the logs that only say how Alcove ran. The other files
+// beside them are records of what the user approved.
+var cleanLogs = []string{"alcove.log", "alcove.log.1", "crash.log", "plugins.log"}
+
+func (e *UninstallEnv) cacheItems(ctx context.Context) []UninstallItem {
+	var out []UninstallItem
+	logs := filepath.Join(e.DataDir, "logs")
+	var size int64
+	for _, n := range cleanLogs {
+		if fi, err := os.Lstat(filepath.Join(logs, n)); err == nil && fi.Mode().IsRegular() {
+			size += fi.Size()
+		}
+	}
+	if size > 0 {
+		out = append(out, UninstallItem{ID: "cache:logs", Category: UninstallCache, Title: "运行日志和崩溃日志", SizeBytes: size,
+			Description: "清空后就不能再用它们反馈问题了。批准和拒绝的记录不在内，会保留。", path: logs,
+			remove: func(_ context.Context, e *UninstallEnv) (string, error) {
+				var errs []error
+				for _, n := range cleanLogs {
+					// Emptied, not deleted: the running Alcove has them open.
+					p := filepath.Join(logs, n)
+					if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+						continue
+					}
+					errs = append(errs, os.Truncate(p, 0))
+				}
+				return "", errors.Join(errs...)
+			}})
+	}
+	if stale := e.staleSouls(ctx); len(stale) > 0 {
+		var size int64
+		for _, p := range stale {
+			if fi, err := os.Lstat(p); err == nil {
+				size += fi.Size()
+			}
+		}
+		out = append(out, UninstallItem{ID: "cache:run", Category: UninstallCache, Title: "以前运行留下的临时文件", SizeBytes: size,
+			Description: fmt.Sprintf("%d 个没来得及清掉的临时文件，现在没有任务在用。", len(stale)), path: filepath.Join(e.DataDir, "run"),
+			remove: func(ctx context.Context, e *UninstallEnv) (string, error) {
+				var errs []error
+				for _, p := range e.staleSouls(ctx) {
+					errs = append(errs, removeIfThere(p))
+				}
+				return "", errors.Join(errs...)
+			}})
+	}
+	// What the system's web view keeps for this app; by the system's own
+	// rules an app's folder there can be emptied at any time.
+	if e.GOOS == "darwin" && e.CacheDir != "" {
+		dir := filepath.Join(e.CacheDir, "com.precinct.alcove")
+		if size := dirSize(dir); size > 0 {
+			out = append(out, UninstallItem{ID: "cache:web", Category: UninstallCache, Title: "网页缓存", SizeBytes: size,
+				Description: "内置浏览器下载过的图片和脚本，用到时会重新下载。网站的登录不受影响。", path: dir,
+				remove: func(context.Context, *UninstallEnv) (string, error) { return "", emptyDir(dir) }})
+		}
+	}
+	return out
+}
+
+// staleSouls are the persona files of runs before this one (runtimes read
+// one each, and it goes with them). While a resident host runs, they may be
+// its own.
+func (e *UninstallEnv) staleSouls(ctx context.Context) []string {
+	if e.HostAlive != nil && e.HostAlive(ctx) {
+		return nil
+	}
+	found, _ := filepath.Glob(filepath.Join(e.DataDir, "run", "soul-*.md"))
+	var out []string
+	for _, p := range found {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && fi.ModTime().Before(e.Started) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// --- files
+
+// setAside takes the file at p out of its place. A link is only deleted; a
+// file someone may have written goes to <data>/uninstall-backups.
+func (e *UninstallEnv) setAside(p string) (string, error) {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return "", err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return "", os.Remove(p)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", err
+	}
+	backup := unusedPath(filepath.Join(e.DataDir, "uninstall-backups", e.Now().Format("20060102-150405")+"-"+filepath.Base(p)))
+	if err := fsutil.WriteFile(backup, b, fi.Mode().Perm()); err != nil {
+		return "", fmt.Errorf("备份失败，没有删除：%w", err)
+	}
+	if err := os.Remove(p); err != nil {
+		return "", err
+	}
+	return "备份在 " + e.display(backup), nil
+}
+
+func unusedPath(want string) string {
+	p := want
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(p); err != nil {
+			return p
+		}
+		p = fmt.Sprintf("%s-%d", want, n)
+	}
+}
+
+func removeIfThere(p string) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-func clearDirectoryContents(dir string) error {
-	entries, err := os.ReadDir(dir)
+// emptyDir deletes what is in dir; dir itself must be a real folder, not a
+// link to one elsewhere.
+func emptyDir(dir string) error {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		return err
 	}
-	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-			return err
-		}
+	if !fi.IsDir() {
+		return errors.New("这里不是文件夹，没有动它")
 	}
-	return nil
+	list, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, f := range list {
+		errs = append(errs, os.RemoveAll(filepath.Join(dir, f.Name())))
+	}
+	return errors.Join(errs...)
 }
 
-func dirSizeAndFiles(dir string) (int64, int) {
-	var total int64
-	count := 0
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || path == dir {
-			return nil
-		}
-		count++
-		if !d.IsDir() {
-			if info, err := d.Info(); err == nil {
-				total += info.Size()
+func dirSize(dir string) int64 {
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return 0
+	}
+	var n int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
 			}
 		}
 		return nil
 	})
-	return total, count
+	return n
 }
 
-func collapseHome(path, home string) string {
-	if home == "" || path == "" {
-		return path
+// display writes a path with ~ for the home folder.
+func (e *UninstallEnv) display(p string) string {
+	if rest, ok := strings.CutPrefix(p, e.HomeDir); ok && e.HomeDir != "" && rest != "" && os.IsPathSeparator(rest[0]) {
+		return "~" + rest
 	}
-	cleanHome := filepath.Clean(home)
-	cleanPath := filepath.Clean(path)
-	if cleanPath == cleanHome {
-		return "~"
-	}
-	sep := string(filepath.Separator)
-	if strings.HasPrefix(cleanPath, cleanHome+sep) {
-		return "~" + cleanPath[len(cleanHome):]
-	}
-	return path
-}
-
-// FormatByteSize formats bytes into a human-readable Chinese-friendly size string.
-func FormatByteSize(n int64) string {
-	switch {
-	case n < 1024:
-		return fmt.Sprintf("%d B", n)
-	case n < 1024*1024:
-		return fmt.Sprintf("%.1f KB", float64(n)/1024)
-	case n < 1024*1024*1024:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
-	default:
-		return fmt.Sprintf("%.2f GB", float64(n)/(1024*1024*1024))
-	}
+	return p
 }

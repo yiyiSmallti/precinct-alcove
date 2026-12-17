@@ -1,16 +1,17 @@
 package shell
 
 import (
-	"context"
+	"log"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
-// guidanceState holds the UI state for onboarding, setup guide, contextual tips,
-// crash reports, in-app feedback, and uninstall cleanup. Embedded on one line in Shell.
+// guidanceState is the window's onboarding, setup guide, contextual tips,
+// crash reports, feedback and uninstall cleanup.
 type guidanceState struct {
 	onboarding onboardingUI
 	guide      setupGuideUI
@@ -20,43 +21,93 @@ type guidanceState struct {
 	cleanup    uninstallUI
 
 	startupChecked bool
-	notifEnabled   atomic.Bool
+	notifTried     bool // 发一条试试 was clicked
+	// notifOff mirrors this device's Settings.NotificationsEnabled for the
+	// notification hook, which runs off the UI thread.
+	notifOff atomic.Bool
 }
 
-// NotificationsEnabled reports whether desktop notifications are enabled.
-// Safe to call from any goroutine (e.g. main's notification callback).
-func (s *Shell) NotificationsEnabled() bool {
-	if !s.startupChecked {
-		return s.settings.NotificationsOn()
+// NotificationsEnabled reports whether this device shows desktop
+// notifications. Safe from any goroutine.
+func (s *Shell) NotificationsEnabled() bool { return !s.notifOff.Load() }
+
+// deviceSettings are this device's settings, also while the window shows
+// another one's.
+func (s *Shell) deviceSettings() *app.Settings {
+	if s.isRemote() && s.remote.local != nil {
+		return &s.remote.local.settings
 	}
-	return s.notifEnabled.Load()
+	return &s.settings
 }
 
-// CheckStartupFlows runs once after Load on desktop startup: checks for an
-// unacknowledged crash report first, then opens the first-launch onboarding
-// wizard on brand-new installations, and activates contextual tips.
+// updateDeviceSettings changes this device's settings: those the window
+// holds at once, the file in the background.
+func (s *Shell) updateDeviceSettings(change func(*app.Settings)) {
+	change(s.deviceSettings())
+	if !s.isRemote() {
+		s.saveSettings(s.settings)
+		return
+	}
+	s.saves.pending.Add(1)
+	go func() {
+		defer s.saves.pending.Done()
+		s.settingsSave.Lock()
+		defer s.settingsSave.Unlock()
+		st, err := s.App.Settings()
+		if err == nil {
+			change(&st)
+			err = s.App.SaveSettings(st)
+		}
+		if err != nil {
+			s.post(func() { s.notice = "无法保存设置：" + describe(err) })
+		}
+	}()
+}
+
+// CheckStartupFlows runs once, after Load: it shows the crash that ended the
+// last run, else the first-launch wizard on an installation nothing was done
+// with yet, and lets the tips show. It reads files; call it off the UI
+// thread.
 func (s *Shell) CheckStartupFlows() {
 	if s.App == nil {
 		return
 	}
-	go func() {
-		rep, _ := s.App.DetectPendingCrash()
-		s.post(func() {
-			s.startupChecked = true
-			s.notifEnabled.Store(s.settings.NotificationsOn())
-			s.tips.active = true
-			if rep != nil {
-				s.openCrashReportWith(rep)
-				return
-			}
-			if app.ShouldShowOnboarding(s.settings, len(s.projects()), len(s.creds)) {
-				s.openOnboarding()
-			}
-		})
-	}()
+	rep, err := s.App.StartupCrash(s.Version, time.Now())
+	if err != nil {
+		log.Printf("crash report: %v", err)
+	}
+	s.post(func() {
+		s.startupChecked, s.tips.active = true, true
+		if rep != nil {
+			s.openCrashReport(rep, true)
+			return
+		}
+		s.startOnboarding()
+	})
 }
 
-// guidanceOverlays renders the modals owned by guidance/feedback/maintenance.
+// startOnboarding opens the wizard when it is due. The window of a resident
+// host sets nothing up: the host was.
+func (s *Shell) startOnboarding() {
+	if s.isRemote() || s.App.HostWindow() ||
+		!app.ShouldShowOnboarding(s.settings, len(s.projects()), len(s.creds), s.taskTotal()) {
+		return
+	}
+	if !s.settings.Onboarding.Started {
+		s.updateDeviceSettings(func(st *app.Settings) { st.Onboarding.Started = true })
+	}
+	s.openOnboarding()
+}
+
+func (s *Shell) taskTotal() int {
+	n := 0
+	for _, list := range s.index {
+		n += len(list)
+	}
+	return n
+}
+
+// guidanceOverlays are the dialogs of this file's parts.
 func (s *Shell) guidanceOverlays(c *ui.Context, pal *palette) {
 	s.onboardingDialog(c, pal)
 	s.setupGuideDialog(c, pal)
@@ -64,195 +115,160 @@ func (s *Shell) guidanceOverlays(c *ui.Context, pal *palette) {
 	s.feedbackDialog(c, pal)
 }
 
-// hasBlockingGuidanceModal reports whether any guidance modal currently covers the window.
-func (s *Shell) hasBlockingGuidanceModal() bool {
+func (s *Shell) guidanceDialogOpen() bool {
 	return s.onboarding.open || s.guide.open || s.crash.open || s.feedback.open
 }
 
-// setNotificationsEnabled persists Settings.NotificationsEnabled.
 func (s *Shell) setNotificationsEnabled(on bool) {
-	s.notifEnabled.Store(on)
-	s.settings.NotificationsEnabled = app.BoolPtr(on)
-	s.saveSettings(s.settings)
+	s.notifOff.Store(!on)
+	s.updateDeviceSettings(func(st *app.Settings) { st.NotificationsEnabled = app.BoolPtr(on) })
 }
 
-// setTipsDisabled persists Settings.Tips.Disabled.
-func (s *Shell) setTipsDisabled(disabled bool) {
-	s.settings.Tips.Disabled = disabled
-	s.tips.stepIdx = 0
-	s.saveSettings(s.settings)
+func (s *Shell) setTipsDisabled(off bool) {
+	s.updateDeviceSettings(func(st *app.Settings) { st.Tips.Disabled = off })
 }
 
-// dismissTip records tipID in Settings.Tips.Dismissed and saves settings.
-func (s *Shell) dismissTip(tipID string) {
-	s.settings.Tips = s.settings.Tips.WithDismissed(tipID)
-	s.tips.stepIdx = 0
-	s.saveSettings(s.settings)
+func (s *Shell) dismissTip(id string) {
+	s.updateDeviceSettings(func(st *app.Settings) { st.Tips = st.Tips.WithDismissed(id) })
 }
 
-// resetDismissedTips clears all dismissed tips and re-enables contextual tips.
-func (s *Shell) resetDismissedTips() {
-	s.settings.Tips = app.TipsSettings{}
+// resetTips shows every tip again.
+func (s *Shell) resetTips() {
+	s.updateDeviceSettings(func(st *app.Settings) { st.Tips = app.TipsSettings{} })
 	s.tips.active = true
-	s.tips.stepIdx = 0
-	s.saveSettings(s.settings)
 }
 
-// guidanceSettings renders the 引导、通知与反馈 collapsible section in 设置 › 通用.
+// guidanceSettings is the 引导、通知与反馈 section of 设置 › 通用.
 func (s *Shell) guidanceSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	summary := "情境提示已开启"
-	if s.settings.Tips.Disabled {
+	st := s.deviceSettings()
+	summary := "情境提示已打开"
+	if st.Tips.Disabled {
 		summary = "情境提示已关闭"
 	}
 	s.collapsibleGroup(c, pal, "other:guidance", "引导、通知与反馈", summary, false, func() {
-		prefRow(c, pal, "桌面通知", "任务完成、需要确认或执行出错时提醒", func() {
-			on := s.settings.NotificationsOn()
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if toggle(c, &on).Label("启用桌面通知").Changed() {
-					s.setNotificationsEnabled(on)
-				}
-				if s.Notify != nil && on {
-					if smallButton(c, btnSecondary, "发送测试通知").Clicked() {
-						s.Notify("alcove", "Alcove 通知测试", "", "任务完成或需要确认时，你会在这里收到提醒。")
-					}
-				}
-			})
+		prefRow(c, pal, "桌面通知", "有新消息、有事等你确认时提醒", func() {
+			s.notificationControl(c)
 		})
-		prefRow(c, pal, "情境提示", "在页面顶部展示可关闭的功能引导与快捷键提示", func() {
-			on := !s.settings.Tips.Disabled
+		prefRow(c, pal, "情境提示", "第一次走到一个页面时，在顶上说一句它能做什么", func() {
+			on := !st.Tips.Disabled
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if toggle(c, &on).Label("显示情境提示").Changed() {
 					s.setTipsDisabled(!on)
-					if on {
-						s.tips.active = true
-					}
 				}
-				if len(s.settings.Tips.Dismissed) > 0 || s.settings.Tips.Disabled {
-					if smallButton(c, btnSecondary, "重置提示").Clicked() {
-						s.resetDismissedTips()
-					}
+				if len(st.Tips.Dismissed) > 0 && smallButton(c, btnSecondary, "重新显示看过的").Clicked() {
+					s.resetTips()
 				}
 			})
 		})
-		prefRow(c, pal, "新手引导与设置清单", "随时重新运行首次启动向导或查看设置完成进度", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				if smallButton(c, btnSecondary, "打开设置清单").Clicked() {
-					s.openSetupGuide()
-				}
-				if smallButton(c, btnSecondary, "重新运行新手引导").Clicked() {
-					s.openOnboarding()
-				}
-				if s.settings.Onboarding.GuideDismissed {
-					if smallButton(c, btnGhost, "在侧栏重新显示清单").Clicked() {
-						s.settings.Onboarding.GuideDismissed = false
-						s.saveSettings(s.settings)
+		if !s.isRemote() {
+			prefRow(c, pal, "新手引导", "", func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+					if smallButton(c, btnSecondary, "打开设置清单").Clicked() {
+						s.openSetupGuide()
 					}
-				}
+					if smallButton(c, btnSecondary, "重新走一遍引导").Clicked() {
+						s.openOnboarding()
+					}
+					if st.Onboarding.GuideDismissed && smallButton(c, btnGhost, "在侧栏显示清单").Clicked() {
+						s.updateDeviceSettings(func(st *app.Settings) { st.Onboarding.GuideDismissed = false })
+					}
+				})
 			})
-		})
-		prefRow(c, pal, "反馈与崩溃报告", "通过预填 GitHub Issue 反馈问题，或检查本地脱敏崩溃日志", func() {
+		}
+		prefRow(c, pal, "反馈", "写好后在浏览器里打开填好的 GitHub Issue，由你提交", func() {
 			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					if smallButton(c, btnSecondary, "发送反馈…").Clicked() {
-						s.openFeedbackDialog()
+						s.openFeedback()
 					}
-					if smallButton(c, btnSecondary, "查看崩溃报告").Clicked() {
-						s.openLatestCrashReport()
+					if smallUsableButton(c, btnSecondary, "查看上次崩溃", !s.crash.loading).Clicked() {
+						s.openLatestCrash()
 					}
 				})
-				if s.crash.emptyNotice != "" {
-					ui.Text(c, s.crash.emptyNotice).FontSize(12).TextColor(t.TextMuted)
+				if s.crash.none != "" {
+					ui.Text(c, s.crash.none).FontSize(12).TextColor(t.TextMuted)
 				}
 			})
 		})
 	})
 }
 
-// appendGuidanceCommands registers onboarding, setup guide, feedback, crash report,
-// and uninstall cleanup entries in the ⌘K command palette.
+// notificationControl turns desktop notifications on and off and sends one
+// to try.
+func (s *Shell) notificationControl(c *ui.Context) {
+	t := c.Theme()
+	if s.Notify == nil {
+		ui.Text(c, "这里发不了系统通知").FontSize(12.5).TextColor(t.TextMuted)
+		return
+	}
+	on := s.deviceSettings().NotificationsOn()
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		if toggle(c, &on).Label("显示桌面通知").Changed() {
+			s.setNotificationsEnabled(on)
+		}
+		if on && smallButton(c, btnSecondary, "发一条试试").Clicked() {
+			notify := s.Notify
+			go notify("alcove", "Alcove", "", "有新消息或有事等你确认时，会在这里提醒你。")
+			s.notifTried = true
+		}
+		if on && s.notifTried {
+			ui.Text(c, "没看到的话，在系统的通知设置里允许 Alcove。").FontSize(12).TextColor(t.TextMuted)
+		}
+	})
+}
+
+// appendGuidanceCommands puts this file's parts in the command palette.
 func (s *Shell) appendGuidanceCommands(add func(command)) {
-	add(command{
-		key:   "onboarding",
-		alias: "wizard welcome guide",
-		icon:  icSparkle,
-		title: "新手引导向导",
-		sub:   "配置执行者、模型、主题、通知与项目",
-		run:   s.openOnboarding,
-	})
-	add(command{
-		key:   "setup-guide",
-		alias: "checklist progress",
-		icon:  icCheck,
-		title: "设置清单与进度",
-		sub:   "查看并完成 Alcove 核心设置项",
-		run:   s.openSetupGuide,
-	})
+	if !s.isRemote() {
+		add(command{
+			key:   "onboarding",
+			alias: "wizard welcome guide",
+			icon:  icSparkle,
+			title: "新手引导",
+			sub:   "执行者、模型、主题、通知和项目",
+			run:   s.openOnboarding,
+		})
+		add(command{
+			key:   "setup-guide",
+			alias: "checklist progress",
+			icon:  icCheck,
+			title: "设置清单",
+			sub:   "看看还有什么没设好",
+			run:   s.openSetupGuide,
+		})
+	}
 	add(command{
 		key:   "feedback",
 		alias: "issue bug feature report",
 		icon:  icBulb,
 		title: "发送反馈",
-		sub:   "预填 GitHub Issue 反馈问题或建议",
-		run:   s.openFeedbackDialog,
+		sub:   "报告问题、提建议或提问",
+		run:   s.openFeedback,
 	})
 	add(command{
 		key:   "crash-report",
 		alias: "crash log panic",
 		icon:  icAlert,
-		title: "查看崩溃报告",
-		sub:   "查看脱敏崩溃日志并生成 Issue",
-		run:   s.openLatestCrashReport,
+		title: "查看上次崩溃",
+		sub:   "崩溃日志和报告",
+		run: func() {
+			s.openLatestCrash()
+			// Where it says so when there is none.
+			s.page, s.prefs.tab = PageSettings, tabOther
+			s.setSectionOpen("other:guidance", true)
+		},
 	})
 	add(command{
 		key:   "uninstall-cleanup",
 		alias: "uninstall cleanup hooks cli service cache",
 		icon:  icGear,
 		title: "设置 › 卸载与清理",
-		sub:   "逐项移除钩子、CLI、后台服务与缓存",
+		sub:   "逐项移除钩子、命令、后台服务和缓存",
 		run: func() {
 			s.page, s.prefs.tab = PageSettings, tabOther
 			s.setSectionOpen("other:uninstall", true)
 			s.scanUninstallPlan()
 		},
 	})
-}
-
-// openLatestCrashReport loads logs/crash.log (if any) and opens the crash report dialog.
-func (s *Shell) openLatestCrashReport() {
-	if s.App == nil {
-		return
-	}
-	s.crash.emptyNotice = ""
-	go func() {
-		rep, err := s.App.LatestCrashReport()
-		s.post(func() {
-			if err != nil {
-				s.crash.emptyNotice = "读取崩溃日志失败：" + describe(err)
-				return
-			}
-			if rep == nil {
-				s.crash.emptyNotice = "目前没有记录到崩溃日志。"
-				return
-			}
-			s.openCrashReportWith(rep)
-		})
-	}()
-}
-
-// scanUninstallPlan refreshes the uninstall inventory in the background.
-func (s *Shell) scanUninstallPlan() {
-	if s.App == nil || s.cleanup.scanning {
-		return
-	}
-	s.cleanup.scanning = true
-	s.cleanup.err = ""
-	go func() {
-		plan := s.App.BuildUninstallPlan(context.Background())
-		s.post(func() {
-			s.cleanup.scanning = false
-			s.cleanup.loaded = true
-			s.cleanup.plan = plan
-		})
-	}()
 }

@@ -1,410 +1,435 @@
 package shell
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
 
-func TestOnboardingWizardFlowAndSkip(t *testing.T) {
+// guidanceShell has looked for coding agents already: no test asks this
+// computer, or a registry, for them.
+func guidanceShell(t *testing.T, width, height int) (*Shell, *ui.Tester) {
+	t.Helper()
 	s, _ := newShell(t)
-	tt := ui.NewTester(s.View, 1100, 860)
-
-	// Startup flow auto-opens onboarding on a fresh install.
-	s.CheckStartupFlows()
-	until(t, tt, s, func() bool { return s.onboarding.open })
-	if !tt.HasText("欢迎使用 Alcove") || !tt.HasText("选择默认执行者") {
-		t.Fatalf("onboarding executor step not shown: %v", tt.Texts())
-	}
-
-	// Step 1 -> Step 2 (Model): add DeepSeek key inline.
-	if err := tt.Click("下一步"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("连接模型服务") {
-		t.Fatalf("model step not shown: %v", tt.Texts())
-	}
-	s.mu.Lock()
-	s.onboarding.labelInput = "测试 DeepSeek"
-	s.onboarding.keyInput = "sk-onboard-test-123456"
-	s.mu.Unlock()
-	tt.Frame()
-	if err := tt.Click("保存凭据"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { return len(s.creds) == 1 && s.settings.DefaultCredential != "" })
-
-	// Step 2 -> Step 3 (Theme): pick dark mode.
-	if err := tt.Click("下一步"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("深色"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.Appearance.Mode == "dark" })
-
-	// Step 3 -> Step 4 (Notifications): toggle notifications off.
-	if err := tt.Click("下一步"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("启用桌面通知"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !st.NotificationsOn() })
-	if s.NotificationsEnabled() {
-		t.Fatal("NotificationsEnabled should be false after toggling off")
-	}
-
-	// Step 4 -> Step 5 (Project): add a real folder via manual path.
-	if err := tt.Click("下一步"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	projDir := t.TempDir()
-	s.mu.Lock()
-	s.onboarding.manualDir = projDir
-	s.mu.Unlock()
-	tt.Frame()
-	if err := tt.Click("添加路径"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { return len(s.projects()) == 1 })
-
-	// Finish wizard.
-	if err := tt.Click("开始使用"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !s.onboarding.open && st.Onboarding.Completed })
-
-	// Skip confirmation flow when reopened.
-	s.mu.Lock()
-	s.openOnboarding()
-	s.mu.Unlock()
-	tt.Frame()
-	if err := tt.Click("跳过引导"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("确定要跳过新手引导吗？") {
-		t.Fatalf("skip confirmation not shown: %v", tt.Texts())
-	}
-	if err := tt.Click("确认跳过"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !s.onboarding.open && st.Onboarding.Skipped })
-}
-
-func TestSetupGuideProgressAndNavigation(t *testing.T) {
-	s, _ := newShell(t)
-	tt := ui.NewTester(s.View, 1100, 860)
-
-	s.mu.Lock()
-	s.startupChecked = true
-	s.page = PageTasks
-	s.mu.Unlock()
-	tt.Frame()
-
-	// Sidebar entry appears and opens the modal.
-	if err := tt.Click("设置清单"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !s.guide.open || !tt.HasText("选择默认执行者") {
-		t.Fatalf("setup guide modal did not open: %v", tt.Texts())
-	}
-
-	// Select model step and click its action -> navigates to tabModel.
-	if err := tt.Click("连接模型服务"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("配置模型服务"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if s.guide.open || s.page != PageSettings || s.prefs.tab != tabModel {
-		t.Fatalf("expected navigation to model settings, got open=%v page=%q tab=%d", s.guide.open, s.page, s.prefs.tab)
-	}
-
-	// Hide checklist from sidebar persists GuideDismissed.
-	s.mu.Lock()
-	s.openSetupGuide()
-	s.mu.Unlock()
-	tt.Frame()
-	if err := tt.Click("从侧栏隐藏"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.Onboarding.GuideDismissed })
-}
-
-func TestContextualTipsDisplayDismissAndDisable(t *testing.T) {
-	s, tt := newShell(t)
-	s.mu.Lock()
-	s.tips.active = true
-	s.page = PageTasks
-	s.mu.Unlock()
-	tt.Frame()
-
-	if !tt.HasText("全局任务看板") {
-		t.Fatalf("tasks contextual tip not shown: %v", tt.Texts())
-	}
-	if err := tt.Click("下一条"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("快捷命令面板") {
-		t.Fatalf("second step of tip not shown: %v", tt.Texts())
-	}
-	if err := tt.Click("知道了"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.Tips.IsDismissed("tip-tasks-board") })
-	if tt.HasText("全局任务看板") || tt.HasText("快捷命令面板") {
-		t.Fatal("dismissed tip still visible")
-	}
-
-	// Disable all tips globally from another screen.
-	s.mu.Lock()
-	s.page, s.prefs.tab = PageSettings, tabOther
-	s.mu.Unlock()
-	tt.Frame()
-	if !tt.HasText("可控的更新策略") {
-		t.Fatalf("settings tip not shown: %v", tt.Texts())
-	}
-	if err := tt.Click("关闭提示"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.Tips.Disabled })
-	if tt.HasText("可控的更新策略") {
-		t.Fatal("disabled tip still visible")
-	}
-}
-
-func TestCrashReportStartupDialogCopyAndIssue(t *testing.T) {
-	s, _ := newShell(t)
-	tt := ui.NewTester(s.View, 1100, 860)
-
-	if _, err := s.App.Creds.Add("DeepSeek", "deepseek-official", "", "sk-crash-secret-987654", ""); err != nil {
-		t.Fatal(err)
-	}
-	logsDir := s.App.Layout.Logs()
-	if err := os.MkdirAll(logsDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	crashText := "panic: boom in shell\nkey=sk-crash-secret-987654\n"
-	if err := os.WriteFile(filepath.Join(logsDir, "crash.log"), []byte(crashText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var copied string
-	s.CopyText = func(txt string) { copied = txt }
-	var opened string
-	oldOpen := openURL
-	openURL = func(raw string) { opened = raw }
-	t.Cleanup(func() { openURL = oldOpen })
-
-	s.CheckStartupFlows()
-	until(t, tt, s, func() bool { return s.crash.open })
-	if !tt.HasText("上次运行意外退出") || !tt.HasText("panic: boom in shell") {
-		t.Fatalf("crash dialog missing content: %v", tt.Texts())
-	}
-	for _, txt := range tt.Texts() {
-		if strings.Contains(txt, "sk-crash-secret-987654") {
-			t.Fatalf("secret leaked onto crash dialog UI: %q", txt)
+	var found []agents.Status
+	for _, a := range agents.Catalog {
+		if slices.Contains(featuredAgents, a.ID) {
+			found = append(found, agents.Status{Agent: a, HasManager: true})
 		}
 	}
+	found[0].Path, found[0].Version = "/somewhere/claude", "9.8.7"
+	s.mu.Lock()
+	s.agents.report = &agents.Report{Agents: found, At: time.Now()}
+	s.mu.Unlock()
+	return s, ui.NewTester(s.View, width, height)
+}
 
-	if err := tt.Click("复制报告"); err != nil {
-		t.Fatal(err)
+// hold changes the shell as the UI thread would, and draws it.
+func hold(tt *ui.Tester, s *Shell, change func()) {
+	s.mu.Lock()
+	change()
+	s.mu.Unlock()
+	tt.Frame()
+}
+
+func press(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatalf("%v\n%q", err, tt.Texts())
 	}
 	tt.Frame()
-	if !strings.Contains(copied, "panic: boom in shell") || strings.Contains(copied, "sk-crash-secret-987654") {
-		t.Fatalf("copied crash report invalid: %q", copied)
-	}
+}
 
-	if err := tt.Click("在浏览器打开 GitHub Issue"); err != nil {
+func saved(s *Shell) app.Settings { st, _ := s.App.Settings(); return st }
+
+// browser and clipboard stand-ins.
+func catchIssue(t *testing.T, s *Shell) (opened, copied *string) {
+	opened, copied = new(string), new(string)
+	kept := openURL
+	openURL = func(raw string) { *opened = raw }
+	t.Cleanup(func() { openURL = kept })
+	s.CopyText = func(text string) { *copied = text }
+	return
+}
+
+func TestOnboardingWizard(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 900)
+	s.Notify = func(_, _, _, _ string) {}
+	s.CheckStartupFlows()
+	until(t, tt, s, func() bool { return s.onboarding.open })
+	for _, want := range []string{"欢迎使用 Alcove", "新任务默认交给谁", "9.8.7", "安装"} {
+		if !tt.HasText(want) {
+			t.Fatalf("no %q: %q", want, tt.Texts())
+		}
+	}
+	shot(t, tt, "onboarding-executor")
+	press(t, tt, "下一步")
+	if !tt.HasText("连接模型服务") {
+		t.Fatalf("model step: %q", tt.Texts())
+	}
+	// An endpoint of this computer; saving asks nothing of it.
+	hold(tt, s, func() {
+		s.onboarding.providerIdx = len(onboardingProviders) - 1
+		s.onboarding.baseURL, s.onboarding.keyInput = "http://127.0.0.1:1/v1", "sk-onboard-test"
+	})
+	_ = tt.Click("保存") // no model named: not usable
+	tt.Frame()
+	if list, _ := s.App.Creds.List(); len(list) != 0 {
+		t.Fatalf("saved without a model: %+v", list)
+	}
+	hold(tt, s, func() { s.onboarding.modelInput = "local-model" })
+	press(t, tt, "保存")
+	until(t, tt, s, func() bool { return len(s.creds) == 1 && saved(s).DefaultCredential == s.creds[0].ID })
+	if s.onboarding.keyInput != "" {
+		t.Fatal("the key stays in the field")
+	}
+	press(t, tt, "下一步")
+	press(t, tt, "深色")
+	until(t, tt, s, func() bool { return saved(s).Appearance.Mode == "dark" })
+	press(t, tt, "下一步")
+	press(t, tt, "显示桌面通知")
+	until(t, tt, s, func() bool { return !saved(s).NotificationsOn() })
+	if s.NotificationsEnabled() {
+		t.Fatal("notifications still go out")
+	}
+	press(t, tt, "下一步")
+	dir := t.TempDir()
+	hold(tt, s, func() { s.onboarding.manualDir = dir })
+	press(t, tt, "添加路径")
+	until(t, tt, s, func() bool { return len(s.projects()) == 1 })
+	shot(t, tt, "onboarding-project")
+	press(t, tt, "开始使用")
+	until(t, tt, s, func() bool { return !s.onboarding.open && saved(s).Onboarding.Completed })
+
+	// Not again at the next start.
+	s.CheckStartupFlows()
+	tt.Frame()
+	if s.onboarding.open {
+		t.Fatal("the wizard opened again")
+	}
+}
+
+func TestOnboardingResumesAndSkips(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 900)
+	s.CheckStartupFlows()
+	until(t, tt, s, func() bool { return s.onboarding.open })
+	press(t, tt, "下一步")
+	until(t, tt, s, func() bool { o := saved(s).Onboarding; return o.Started && o.LastStep == obStepModel })
+	// Quit here; the next start goes on from the same step.
+	hold(tt, s, func() { s.onboarding = onboardingUI{} })
+	s.CheckStartupFlows()
+	until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == obStepModel })
+	// Esc asks before it skips the lot.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !s.onboarding.open || !tt.HasText("确定要跳过新手引导吗？") {
+		t.Fatalf("esc: %q", tt.Texts())
+	}
+	press(t, tt, "继续引导")
+	press(t, tt, "跳过引导")
+	press(t, tt, "确认跳过")
+	until(t, tt, s, func() bool { return !s.onboarding.open && saved(s).Onboarding.Skipped })
+	if st := saved(s); st.DefaultRuntime != "" || st.Onboarding.Completed {
+		t.Fatalf("skipping chose something: %+v", st.Onboarding)
+	}
+	s.CheckStartupFlows()
+	tt.Frame()
+	if s.onboarding.open {
+		t.Fatal("opened after it was skipped")
+	}
+}
+
+func TestSetupGuide(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 860)
+	hold(tt, s, func() { s.startupChecked, s.page = true, PageTasks })
+	if !tt.HasText("0/7") {
+		t.Fatalf("no progress: %q", tt.Texts())
+	}
+	press(t, tt, "设置清单")
+	if !s.guide.open {
+		t.Fatal("the list did not open")
+	}
+	shot(t, tt, "setup-guide")
+	press(t, tt, "个性化外观与主题")
+	press(t, tt, "保持现在这样")
+	until(t, tt, s, func() bool { return slices.Contains(saved(s).Onboarding.Reviewed, app.StepCustomizeAppearance) })
+	if p := s.setupGuideProgress(); p.DoneCount != 1 {
+		t.Fatalf("progress %+v", p)
+	}
+	press(t, tt, "连接模型服务")
+	press(t, tt, "配置模型服务")
+	if s.guide.open || s.page != PageSettings || s.prefs.tab != tabModel {
+		t.Fatalf("went to %q %d", s.page, s.prefs.tab)
+	}
+	hold(tt, s, func() { s.openSetupGuide() })
+	press(t, tt, "从侧栏隐藏")
+	until(t, tt, s, func() bool { return saved(s).Onboarding.GuideDismissed })
+	hold(tt, s, func() { s.page = PageTasks })
+	if tt.HasText("1/7") {
+		t.Fatal("still in the sidebar")
+	}
+}
+
+func TestContextualTipBanner(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 860)
+	hold(tt, s, func() { s.tips.active, s.page = true, PageTasks })
+	if !tt.HasText("全局任务看板") {
+		t.Fatalf("no tip: %q", tt.Texts())
+	}
+	press(t, tt, "下一条")
+	if !tt.HasText(keyHint("K", false)) || slices.ContainsFunc(tt.Texts(), func(x string) bool { return strings.Contains(x, "{K}") }) {
+		t.Fatalf("shortcut: %q", tt.Texts())
+	}
+	press(t, tt, "知道了")
+	until(t, tt, s, func() bool { return saved(s).Tips.IsDismissed("tip-tasks-board") })
+	if tt.HasText("快捷命令面板") || saved(s).Tips.Disabled {
+		t.Fatal("one tip dismissed is that one gone, the others not")
+	}
+	hold(tt, s, func() { s.page = PagePlugins })
+	press(t, tt, "不再提示")
+	until(t, tt, s, func() bool { return saved(s).Tips.Disabled })
+	if tt.HasText("按需扩展能力") {
+		t.Fatal("tips are off and one shows")
+	}
+	hold(tt, s, func() { s.resetTips(); s.page = PageTasks })
+	if !tt.HasText("全局任务看板") {
+		t.Fatal("reset does not bring it back")
+	}
+}
+
+func writeLog(t *testing.T, s *Shell, name, text string) {
+	t.Helper()
+	p := filepath.Join(s.App.Layout.Root, "logs", name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCrashReportAtStart(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 900)
+	if _, err := s.App.Creds.Add("DeepSeek", "deepseek-official", "", "hunter2-crash-secret", ""); err != nil {
+		t.Fatal(err)
+	}
+	writeLog(t, s, "crash.log", "panic: boom with hunter2-crash-secret\n\ngoroutine 1 [running]:\n")
+	writeLog(t, s, "alcove.log", "a line of the log\n")
+	opened, copied := catchIssue(t, s)
+	s.CheckStartupFlows()
+	until(t, tt, s, func() bool { return s.crash.open })
+	if s.onboarding.open || !tt.HasText("Alcove 上次意外退出了") || !tt.HasText("panic: boom") {
+		t.Fatalf("dialog: %q", tt.Texts())
+	}
+	shot(t, tt, "crash-report")
+	if *opened != "" || *copied != "" {
+		t.Fatal("something left before a click")
+	}
+	press(t, tt, "复制报告")
+	if !strings.Contains(*copied, "panic: boom") || strings.Contains(*copied, "hunter2") || strings.Contains(*copied, "a line of the log") {
+		t.Fatalf("copied %q", *copied)
+	}
+	// What is shown is what goes: the log only once it is asked for.
+	press(t, tt, "带上崩溃前后的运行日志")
+	if !tt.HasText("a line of the log") {
+		t.Fatalf("not in the preview: %q", tt.Texts())
+	}
+	press(t, tt, "在浏览器里打开")
+	u, err := url.Parse(*opened)
+	if err != nil || u.Host != "github.com" || !strings.Contains(u.Query().Get("body"), "a line of the log") || strings.Contains(*opened, "hunter2") {
+		t.Fatalf("link %q %v", *opened, err)
+	}
+	press(t, tt, "关闭崩溃报告")
+	if s.crash.open {
+		t.Fatal("still open")
+	}
+	s.CheckStartupFlows()
 	tt.Frame()
 	if s.crash.open {
-		t.Fatal("crash dialog should close after opening issue")
+		t.Fatal("asked about the same crash twice")
 	}
-	u, err := url.Parse(opened)
-	if err != nil || u.Host != "github.com" || !strings.Contains(u.Query().Get("title"), "panic: boom in shell") {
-		t.Fatalf("unexpected crash issue url: %q (err=%v)", opened, err)
-	}
-
-	// Next startup must not re-open the same acknowledged crash.
-	until(t, tt, s, func() bool {
-		rep, _ := s.App.DetectPendingCrash()
-		return rep == nil
-	})
+	hold(tt, s, func() { s.openLatestCrash() })
+	until(t, tt, s, func() bool { return s.crash.open })
 }
 
-func TestInAppFeedbackDialogPrefillIssue(t *testing.T) {
-	s, _ := newShell(t)
-	tt := ui.NewTester(s.View, 1100, 860)
-
-	var opened string
-	oldOpen := openURL
-	openURL = func(raw string) { opened = raw }
-	t.Cleanup(func() { openURL = oldOpen })
-
-	// Open via rail button.
-	if err := tt.Click("发送反馈"); err != nil {
+func TestFeedbackDialog(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 1000)
+	if _, err := s.App.Creds.Add("DeepSeek", "deepseek-official", "", "hunter2-log-secret", ""); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if !s.feedback.open || !tt.HasText("发送反馈") {
-		t.Fatalf("feedback dialog not opened: %v", tt.Texts())
+	writeLog(t, s, "alcove.log", "line with hunter2-log-secret end\n")
+	s.Version = "1.2.3"
+	opened, copied := catchIssue(t, s)
+	hold(tt, s, func() { s.page = PageTasks })
+	press(t, tt, "反馈")
+	press(t, tt, "提建议")
+	press(t, tt, "在浏览器里打开")
+	if *opened != "" || !tt.HasText("先写一点内容。") {
+		t.Fatalf("opened an empty one: %q", *opened)
 	}
-	if err := tt.Click("功能建议"); err != nil {
-		t.Fatal(err)
+	hold(tt, s, func() { s.feedback.description = "想要导出按钮" })
+	if !tt.HasText("1.2.3") || tt.HasText("line with") {
+		t.Fatalf("preview: %q", tt.Texts())
 	}
-	s.mu.Lock()
-	s.feedback.title = "增加导出日志按钮"
-	s.feedback.description = "希望在设置页可以一键导出脱敏日志。"
-	s.mu.Unlock()
-	tt.Frame()
-
-	if err := tt.Click("打开 GitHub Issue"); err != nil {
-		t.Fatal(err)
+	press(t, tt, "带上最近的运行日志")
+	until(t, tt, s, func() bool { return s.feedback.log != "" })
+	if !tt.HasText("line with") || tt.HasText("hunter2") {
+		t.Fatalf("log in the preview: %q", tt.Texts())
 	}
-	tt.Frame()
-	if s.feedback.open {
-		t.Fatal("feedback dialog should close after opening issue")
+	shot(t, tt, "feedback")
+	press(t, tt, "带上 Alcove 版本和系统")
+	press(t, tt, "复制内容")
+	if strings.Contains(*copied, "1.2.3") || !strings.Contains(*copied, "line with") {
+		t.Fatalf("copied %q", *copied)
 	}
-	u, err := url.Parse(opened)
-	if err != nil || u.Host != "github.com" {
-		t.Fatalf("unexpected feedback url: %q", opened)
+	press(t, tt, "在浏览器里打开")
+	u, err := url.Parse(*opened)
+	if err != nil || u.Query().Get("labels") != "enhancement" || !strings.Contains(u.Query().Get("body"), "想要导出按钮") {
+		t.Fatalf("link %q %v", *opened, err)
 	}
-	if u.Query().Get("labels") != "enhancement" || !strings.Contains(u.Query().Get("body"), "一键导出脱敏日志") {
-		t.Fatalf("feedback issue query mismatch: %s", u.RawQuery)
+	// A draft closed by mistake is there again, the log is not.
+	hold(tt, s, func() { s.feedback.open = false; s.openFeedback() })
+	if s.feedback.description == "" || s.feedback.addLog {
+		t.Fatalf("draft %+v", s.feedback)
 	}
 }
 
-func TestUpdatesChannelModeAndDelay(t *testing.T) {
-	s, _ := newShell(t)
-	tt := ui.NewTester(s.View, 1100, 2400)
-	baseNow := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
-	s.clock = func() time.Time { return baseNow }
-
+func TestUpdateChannelDelayAndModes(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 2600)
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	s.clock = func() time.Time { return now }
 	f := &fakeUpdater{}
 	s.Version, s.Updater = "0.1.0", f
-	s.mu.Lock()
-	s.page, s.prefs.tab = PageSettings, tabOther
-	s.mu.Unlock()
-
-	ctx, cancel := context.WithCancel(t.Context())
+	hold(tt, s, func() { s.page, s.prefs.tab = PageSettings, tabOther })
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartUpdates(ctx)
-	until(t, tt, s, func() bool { return !s.updates.checked.IsZero() })
+	until(t, tt, s, func() bool { return !s.updates.checked.IsZero() && !s.updates.checking })
 
-	// Switch to prerelease channel.
-	if err := tt.Click("预发布"); err != nil {
-		t.Fatal(err)
-	}
+	press(t, tt, "预发布")
 	until(t, tt, s, func() bool {
-		st, _ := s.App.Settings()
 		f.mu.Lock()
-		pre := f.prereleases
-		f.mu.Unlock()
-		return st.UpdateChannel == update.ChannelPrerelease && pre
+		defer f.mu.Unlock()
+		return f.prereleases && saved(s).UpdateChannel == update.ChannelPrerelease
 	})
-
-	// Set a 7-day update delay and publish a release dated 1 day ago: it should be delayed, not installed.
-	s.mu.Lock()
-	s.setUpdateDelayDays(7)
-	s.mu.Unlock()
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.UpdateDelayDays == 7 })
-
+	hold(tt, s, func() { s.setUpdateDelayDays(7) })
+	until(t, tt, s, func() bool { return saved(s).UpdateDelayDays == 7 && !s.updates.checking })
 	f.mu.Lock()
-	f.release = &update.Release{Version: "0.2.0-rc.1", Date: baseNow.Add(-24 * time.Hour)}
+	f.release = &update.Release{Version: "0.2.0-rc.1", Date: now.Add(-24 * time.Hour)}
 	f.mu.Unlock()
-	if err := tt.Click("检查更新"); err != nil {
-		t.Fatal(err)
+	press(t, tt, "检查更新")
+	until(t, tt, s, func() bool { return s.updates.delayed != nil })
+	if s.updates.installed != "" || s.updates.installing || s.updates.release != nil {
+		t.Fatal("downloaded within the delay")
 	}
-	until(t, tt, s, func() bool { return s.updates.delayed != nil && s.updates.delayed.Version == "0.2.0-rc.1" })
-	if s.updates.installed != "" || !tt.HasText("立即下载") {
-		t.Fatalf("delayed release should wait and offer 立即下载; installed=%q texts=%v", s.updates.installed, tt.Texts())
-	}
-
-	// Clicking 立即下载 bypasses delay and installs.
-	if err := tt.Click("立即下载"); err != nil {
-		t.Fatal(err)
-	}
+	press(t, tt, "立即下载")
 	until(t, tt, s, func() bool { return s.updates.installed == "0.2.0-rc.1" })
 
-	// Turning update mode to 关闭 hides delay row and saves mode="off".
-	if err := tt.Click("关闭"); err != nil {
-		t.Fatal(err)
+	// 仅提示: a later one shows in the sidebar and is not downloaded.
+	press(t, tt, "仅提示")
+	hold(tt, s, func() { s.setUpdateDelayDays(0) })
+	f.mu.Lock()
+	f.release, f.installed = &update.Release{Version: "0.3.0", Date: now}, false
+	f.mu.Unlock()
+	until(t, tt, s, func() bool { return !s.updates.checking })
+	press(t, tt, "检查更新")
+	until(t, tt, s, func() bool { return s.updates.release != nil && s.updates.release.Version == "0.3.0" })
+	f.mu.Lock()
+	if f.installed {
+		t.Error("downloaded in the 仅提示 mode")
 	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.UpdateMode == update.ModeOff })
+	f.mu.Unlock()
+
+	press(t, tt, "关闭")
+	until(t, tt, s, func() bool { return saved(s).UpdateMode == update.ModeOff })
 	if tt.HasText("更新延迟") {
-		t.Fatal("update delay row should be hidden when update mode is off")
+		t.Fatal("a delay with nothing to delay")
 	}
 }
 
-func TestUninstallCleanupPageTwoStepConfirm(t *testing.T) {
-	s, _ := newShell(t)
-	tt := ui.NewTester(s.View, 1100, 1800)
-
-	// Seed a hook script and log file inside this test shell's isolated data dir.
-	hookPath := filepath.Join(s.App.Layout.Root, "terminal", "hook.cjs")
-	if err := os.MkdirAll(filepath.Dir(hookPath), 0o700); err != nil {
-		t.Fatal(err)
+func TestUninstallCleanup(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 2600)
+	home := t.TempDir()
+	script := filepath.Join(home, "Alcove", "terminal", "hook.cjs")
+	talk := filepath.Join(home, "Alcove", "index", "c.json")
+	logFile := filepath.Join(home, "Alcove", "logs", "alcove.log")
+	for _, p := range []string{script, talk, logFile} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(hookPath, []byte("// alcove hook"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	s.mu.Lock()
-	s.page, s.prefs.tab = PageSettings, tabOther
-	s.setSectionOpen("other:uninstall", true)
-	s.cleanup.loaded = true
-	s.cleanup.plan = app.BuildUninstallPlanWithEnv(t.Context(), app.UninstallEnv{
-		GOOS:    "darwin",
-		DataDir: s.App.Layout.Root,
+	there := func(p string) bool { _, err := os.Stat(p); return err == nil }
+	hold(tt, s, func() {
+		s.cleanup.env = func() app.UninstallEnv {
+			return app.UninstallEnv{GOOS: "darwin", HomeDir: home, DataDir: filepath.Join(home, "Alcove"), Started: time.Now(), Now: time.Now,
+				Run: func(context.Context, string, ...string) ([]byte, error) { return nil, nil }}
+		}
+		s.page, s.prefs.tab = PageSettings, tabOther
+		s.setSectionOpen("other:uninstall", true)
 	})
-	s.mu.Unlock()
-	tt.Frame()
+	until(t, tt, s, func() bool { return s.cleanup.loaded })
+	if len(s.cleanup.plan.Items) != 2 || !tt.HasText("终端会话的钩子脚本") {
+		t.Fatalf("plan %+v", s.cleanup.plan.Items)
+	}
+	shot(t, tt, "uninstall")
+	press(t, tt, "移除") // the first: the script
+	if !there(script) || !tt.HasText("确认移除") {
+		t.Fatal("gone without a second click")
+	}
+	press(t, tt, "取消")
+	press(t, tt, "移除")
+	press(t, tt, "确认移除")
+	until(t, tt, s, func() bool { return s.cleanup.busyID == "" && !there(script) })
+	if b, _ := os.ReadFile(logFile); string(b) != "x" {
+		t.Fatal("removed more than the one")
+	}
+	press(t, tt, "全部移除（1 项）")
+	if b, _ := os.ReadFile(logFile); string(b) != "x" {
+		t.Fatal("all without a second click")
+	}
+	press(t, tt, "确认全部移除")
+	until(t, tt, s, func() bool { b, _ := os.ReadFile(logFile); return s.cleanup.busyID == "" && len(b) == 0 })
+	if !there(talk) {
+		t.Fatal("a conversation was deleted")
+	}
+}
 
-	if !tt.HasText("Alcove 终端钩子脚本") {
-		t.Fatalf("hook script item not listed: %v", tt.Texts())
-	}
-
-	// First click arms confirmation without deleting file.
-	if err := tt.Click("移除"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if _, err := os.Stat(hookPath); err != nil {
-		t.Fatalf("file was deleted before second confirmation click: %v", err)
-	}
-	if !tt.HasText("确认移除") {
-		t.Fatalf("confirmation button not shown: %v", tt.Texts())
-	}
-
-	// Second click removes file.
-	if err := tt.Click("确认移除"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, tt, s, func() bool {
-		_, err := os.Stat(hookPath)
-		return os.IsNotExist(err)
+func TestNotificationControl(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 2600)
+	var mu sync.Mutex
+	sent := 0
+	s.Notify = func(_, _, _, _ string) { mu.Lock(); sent++; mu.Unlock() }
+	hold(tt, s, func() {
+		s.page, s.prefs.tab = PageSettings, tabOther
+		s.setSectionOpen("other:guidance", true)
 	})
-	if !tt.HasText("已移除") {
-		t.Fatalf("removed state not shown: %v", tt.Texts())
+	if !s.NotificationsEnabled() {
+		t.Fatal("off by default")
 	}
+	press(t, tt, "发一条试试")
+	until(t, tt, s, func() bool { mu.Lock(); defer mu.Unlock(); return sent == 1 })
+	hold(tt, s, func() { s.setNotificationsEnabled(false) })
+	until(t, tt, s, func() bool { return !saved(s).NotificationsOn() })
+	if s.NotificationsEnabled() || tt.HasText("发一条试试") {
+		t.Fatal("still on")
+	}
+	// Another start reads it back.
+	s.notifOff.Store(false)
+	s.reload()
+	until(t, tt, s, func() bool { return !s.NotificationsEnabled() })
 }

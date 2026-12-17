@@ -516,6 +516,7 @@ func (s *Shell) reload() {
 	}
 	s.post(func() {
 		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
+		s.notifOff.Store(!st.NotificationsOn())
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false

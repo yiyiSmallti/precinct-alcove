@@ -338,6 +338,9 @@ type App struct {
 	// Screen manages on-demand direct-only Remote Desktop capture and input.
 	Screen *screen.Manager
 
+	// StopResident ends this process: set by a host without a window, which
+	// a window may ask to end (StopHost). Set it before ServeWindows.
+	StopResident func()
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
 	OnRuntimeExit func(k alrt.Key, runtimeID string, err error)

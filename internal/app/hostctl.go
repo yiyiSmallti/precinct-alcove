@@ -39,6 +39,8 @@ type hostEndpoint struct {
 type hostHello struct {
 	Protocol string `json:"protocol"`
 	Token    string `json:"token"`
+	// Stop asks the host to end (StopHost) instead of serving a window.
+	Stop bool `json:"stop,omitempty"`
 }
 
 type hostWelcome struct {
@@ -103,6 +105,15 @@ func (a *App) serveWindow(ctx context.Context, c net.Conn, token string) {
 		subtle.ConstantTimeCompare([]byte(hello.Token), []byte(token)) != 1 {
 		json.NewEncoder(c).Encode(hostWelcome{Error: "bad hello"})
 		c.Close()
+		return
+	}
+	if hello.Stop {
+		json.NewEncoder(c).Encode(hostWelcome{OK: a.StopResident != nil})
+		c.Close()
+		if a.StopResident != nil {
+			log.Printf("asked to stop")
+			a.StopResident()
+		}
 		return
 	}
 	json.NewEncoder(c).Encode(hostWelcome{OK: true, DeviceID: a.Identity.ID, DeviceName: a.Identity.Device})

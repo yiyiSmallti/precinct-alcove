@@ -92,6 +92,7 @@ func runHost() error {
 	a.Terminals = terms
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	a.StopResident = stop
 	// Keep the plugin channels live until Close has drained the terminals.
 	if err := a.Start(context.WithoutCancel(ctx)); err != nil {
 		a.Close()

@@ -14,36 +14,22 @@ type setupGuideUI struct {
 }
 
 func (s *Shell) openSetupGuide() {
-	prog := s.setupGuideProgress()
-	s.guide.open = true
-	if s.guide.selected == "" {
-		s.guide.selected = prog.NextStepID
-	}
+	s.guide = setupGuideUI{open: true, selected: s.setupGuideProgress().NextStepID}
 }
 
 func (s *Shell) setupGuideProgress() app.SetupGuideProgress {
-	taskCount := 0
-	for _, list := range s.index {
-		taskCount += len(list)
-	}
-	installedAgents := 0
-	if s.agents.report != nil {
-		installedAgents = len(s.agents.report.Installed())
-	}
 	return app.EvaluateSetupGuide(app.SetupGuideInput{
-		Settings:           s.settings,
-		CredentialCount:    len(s.creds),
-		ProjectCount:       len(s.projects()),
-		TaskCount:          taskCount,
-		InstalledAgents:    installedAgents,
-		NotificationsReady: s.onboarding.notifTested,
+		Settings:        s.settings,
+		CredentialCount: len(s.creds),
+		ProjectCount:    len(s.projects()),
+		TaskCount:       s.taskTotal(),
 	})
 }
 
 // setupGuideSidebarEntry renders a compact setup checklist progress card in the
 // sidebar footer until all items are completed or the user hides it.
 func (s *Shell) setupGuideSidebarEntry(c *ui.Context, pal *palette) {
-	if !s.startupChecked || s.settings.Onboarding.GuideDismissed || s.isRemote() {
+	if !s.startupChecked || s.isRemote() || s.App.HostWindow() || s.settings.Onboarding.GuideDismissed {
 		return
 	}
 	prog := s.setupGuideProgress()
@@ -74,8 +60,7 @@ func (s *Shell) setupGuideSidebarEntry(c *ui.Context, pal *palette) {
 		})
 	})
 	if dismissed {
-		s.settings.Onboarding.GuideDismissed = true
-		s.saveSettings(s.settings)
+		s.hideSetupGuide()
 		return
 	}
 	if card.Clicked() {
@@ -83,8 +68,21 @@ func (s *Shell) setupGuideSidebarEntry(c *ui.Context, pal *palette) {
 	}
 }
 
+func (s *Shell) hideSetupGuide() {
+	s.updateDeviceSettings(func(st *app.Settings) { st.Onboarding.GuideDismissed = true })
+}
+
+// reviewStep marks a step whose default suits the user as done.
+func (s *Shell) reviewStep(id app.SetupGuideStepID) {
+	s.updateDeviceSettings(func(st *app.Settings) { st.Onboarding = st.Onboarding.Review(id) })
+}
+
 func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 	if !s.guide.open {
+		return
+	}
+	if s.isRemote() {
+		s.guide.open = false // the list is of this device
 		return
 	}
 	t := c.Theme()
@@ -117,12 +115,11 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 					ui.Text(c, fmt.Sprintf("已完成 %d / %d（%d%%）", prog.DoneCount, prog.TotalCount, prog.Percent)).
 						FontSize(12).FontFeatures("tnum").TextColor(t.Accent)
 				})
-				ui.Text(c, "完成这些核心配置，充分发挥 Alcove 的多任务协作能力。").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, "每一项都可以以后再做。").FontSize(12).TextColor(t.TextMuted)
 			})
 			if !s.settings.Onboarding.GuideDismissed {
 				if smallButton(c, btnGhost, "从侧栏隐藏").Clicked() {
-					s.settings.Onboarding.GuideDismissed = true
-					s.saveSettings(s.settings)
+					s.hideSetupGuide()
 					s.guide.open = false
 				}
 			}
@@ -141,7 +138,7 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 		})
 
 		// Split master-detail body
-		ui.Row(c).Grow(1).MinHeight(0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			// Left checklist column
 			ui.Scroll(c).Width(260).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 				ui.Column(c).Padding(12, 8).Gap(4).Children(func() {
@@ -195,9 +192,12 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 					if button(c, btnPrimary, activeStep.ActionLabel).Clicked() {
 						s.runSetupGuideAction(activeStep.ID)
 					}
-					if button(c, btnSecondary, "重新运行完整向导").Clicked() {
-						s.guide.open = false
-						s.openOnboarding()
+					// What has a default that may be just right.
+					switch activeStep.ID {
+					case app.StepChooseExecutor, app.StepConfigureNotif, app.StepCustomizeAppearance:
+						if !activeStep.Done && button(c, btnSecondary, "保持现在这样").Clicked() {
+							s.reviewStep(activeStep.ID)
+						}
 					}
 				})
 			})

@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -12,9 +13,9 @@ import (
 type uninstallUI struct {
 	loaded   bool
 	scanning bool
-	busyID   string // item id currently being removed, or "all"
+	busyID   string // the item being removed, or "all"
 	plan     app.UninstallPlan
-	err      string
+	env      func() app.UninstallEnv // a test's computer; nil for this one
 }
 
 var uninstallCategories = []struct {
@@ -22,10 +23,34 @@ var uninstallCategories = []struct {
 	title string
 	empty string
 }{
-	{app.UninstallHooks, "执行者钩子", "未检测到 Alcove 写入的钩子脚本或代理配置条目"},
-	{app.UninstallCLI, "命令行入口（CLI）", "未检测到注册在 PATH 中的 alcove 命令"},
-	{app.UninstallService, "后台服务与常驻状态", "未检测到已注册的后台服务或自启项"},
-	{app.UninstallCache, "缓存与临时文件", "未检测到可清理的日志或缓存文件"},
+	{app.UninstallHooks, "执行者里的钩子", "没有找到 Alcove 的钩子"},
+	{app.UninstallCLI, "命令", "没有找到打开 Alcove 的命令"},
+	{app.UninstallService, "后台服务", "没有在后台常驻或开机启动的 Alcove"},
+	{app.UninstallCache, "缓存和日志", "没有可以清理的缓存或日志"},
+}
+
+// uninstallEnv is the computer to clean, with what only the window knows of
+// it.
+func (s *Shell) uninstallEnv() app.UninstallEnv {
+	if s.cleanup.env != nil {
+		return s.cleanup.env()
+	}
+	e := s.App.UninstallEnv()
+	e.Terminals = s.RunningTerminals
+	return e
+}
+
+// scanUninstallPlan looks for what can be cleaned, in the background.
+func (s *Shell) scanUninstallPlan() {
+	if s.App == nil || s.cleanup.scanning || s.cleanup.busyID != "" {
+		return
+	}
+	s.cleanup.scanning = true
+	go func() {
+		e := s.uninstallEnv()
+		plan := e.Plan(context.Background())
+		s.post(func() { s.cleanup.scanning, s.cleanup.loaded, s.cleanup.plan = false, true, plan })
+	}()
 }
 
 // uninstallSettings renders the 卸载与清理 collapsible section in 设置 › 通用.
@@ -33,7 +58,7 @@ var uninstallCategories = []struct {
 func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	un := &s.cleanup
-	summary := "逐项移除钩子、CLI、后台服务与缓存"
+	summary := "逐项移除钩子、命令、后台服务和缓存"
 	if un.loaded {
 		present := 0
 		for _, it := range un.plan.Items {
@@ -42,9 +67,9 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 			}
 		}
 		if present == 0 {
-			summary = "已全部清理"
+			summary = "没有要清理的"
 		} else {
-			summary = fmt.Sprintf("检测到 %d 项可清理内容", present)
+			summary = fmt.Sprintf("有 %d 项可以清理", present)
 		}
 	}
 
@@ -56,13 +81,13 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 		// Toolbar row
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, "逐项清理 Alcove 在系统里留下的钩子、CLI、后台服务和缓存").FontSize(12.5).FontWeight(500)
-				ui.Text(c, "修改外部代理配置前会自动备份并保留其它配置；不会删除你的模型凭据、工作区和历史任务。").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, "卸载 Alcove 之前，清理它在这台电脑上留下的东西").FontSize(12.5).FontWeight(500)
+				ui.Text(c, "对话、任务、工作区、凭据、bot 和批准记录都不会动。改别的程序的配置前先备份。").FontSize(12).TextColor(t.TextMuted)
 			})
 			if un.scanning {
 				ui.Spinner(c).Size(12, 12)
 			}
-			if smallUsableButton(c, btnSecondary, "重新扫描", !un.scanning && un.busyID == "").Clicked() && !un.scanning && un.busyID == "" {
+			if smallUsableButton(c, btnSecondary, "重新扫描", !un.scanning && un.busyID == "").Clicked() {
 				s.danger.close()
 				s.scanUninstallPlan()
 			}
@@ -71,7 +96,7 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 		if !un.loaded {
 			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c).Size(12, 12)
-				ui.Text(c, "正在扫描可清理项…").FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, "正在找可以清理的东西…").FontSize(12.5).TextColor(t.TextMuted)
 			})
 			return
 		}
@@ -105,17 +130,17 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					key := "uninstall:all"
 					if s.danger.waiting(key) {
-						ui.Text(c, fmt.Sprintf("确认清理以上全部 %d 项内容？", presentCount)).FontSize(12.5).TextColor(t.Danger).Grow(1)
+						ui.Text(c, fmt.Sprintf("移除上面全部 %d 项？", presentCount)).FontSize(12.5).TextColor(t.Danger).Grow(1)
 						if smallButton(c, btnGhost, "取消").Clicked() {
 							s.danger.close()
 						}
-						if removalButtonIf(c, "确认全部清理", un.busyID == "").Clicked() && un.busyID == "" {
+						if removalButtonIf(c, "确认全部移除", un.busyID == "").Clicked() && un.busyID == "" {
 							s.danger.close()
-							s.removeAllUninstallItems()
+							s.removeUninstallItems("all", func(app.UninstallItem) bool { return true })
 						}
 					} else {
 						ui.Spacer(c)
-						if removalButtonIf(c, fmt.Sprintf("清理全部（%d 项）", presentCount), un.busyID == "").Clicked() && un.busyID == "" {
+						if removalButtonIf(c, fmt.Sprintf("全部移除（%d 项）", presentCount), un.busyID == "").Clicked() && un.busyID == "" {
 							s.danger.press(key)
 						}
 					}
@@ -131,7 +156,7 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallItem) {
 	t := c.Theme()
 	un := &s.cleanup
-	busy := un.busyID == it.ID || un.busyID == "all"
+	busy := un.busyID == it.ID || un.busyID == "all" && it.State != app.UninstallRemoved
 	confirmKey := "uninstall:" + it.ID
 
 	ui.Column(c).Key("un-item:"+it.ID).Padding(8, 12).Gap(4).Radius(radL).Border(1, pal.hairline).Background(pal.content).Children(func() {
@@ -139,7 +164,7 @@ func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallIt
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				title := it.Title
 				if it.SizeBytes > 0 {
-					title += " · " + app.FormatByteSize(it.SizeBytes)
+					title += " · " + formatBytes(it.SizeBytes)
 				}
 				ui.Text(c, title).FontSize(12.5).FontWeight(500)
 				ui.Text(c, it.DisplayPath).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Selectable()
@@ -148,7 +173,7 @@ func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallIt
 			switch {
 			case busy:
 				ui.Spinner(c).Size(12, 12)
-				ui.Text(c, "清理中…").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, "正在移除…").FontSize(12).TextColor(t.TextMuted)
 			case it.State == app.UninstallRemoved:
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, icCheck).Size(13, 13).TextColor(pal.done)
@@ -160,7 +185,7 @@ func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallIt
 				}
 				if removalButton(c, "确认移除").Key("confirm:" + it.ID).Clicked() {
 					s.danger.close()
-					s.removeSingleUninstallItem(it)
+					s.removeUninstallItems(it.ID, func(o app.UninstallItem) bool { return o.ID == it.ID })
 				}
 			default:
 				lbl := "移除"
@@ -185,41 +210,23 @@ func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallIt
 	})
 }
 
-func (s *Shell) removeSingleUninstallItem(item app.UninstallItem) {
-	if s.App == nil {
+// removeUninstallItems removes the items of the plan want picks, one after
+// another in its order, showing each as it is done.
+func (s *Shell) removeUninstallItems(busy string, want func(app.UninstallItem) bool) {
+	if s.App == nil || s.cleanup.busyID != "" || s.cleanup.scanning {
 		return
 	}
-	s.cleanup.busyID = item.ID
+	items := slices.Clone(s.cleanup.plan.Items)
+	s.cleanup.busyID = busy
 	go func() {
-		updated := s.App.RemoveUninstallItem(context.Background(), item)
-		s.post(func() {
-			s.cleanup.busyID = ""
-			for i := range s.cleanup.plan.Items {
-				if s.cleanup.plan.Items[i].ID == updated.ID {
-					s.cleanup.plan.Items[i] = updated
-					break
-				}
-			}
-		})
-	}()
-}
-
-func (s *Shell) removeAllUninstallItems() {
-	if s.App == nil {
-		return
-	}
-	items := append([]app.UninstallItem(nil), s.cleanup.plan.Items...)
-	s.cleanup.busyID = "all"
-	go func() {
+		e := s.uninstallEnv()
 		for i, it := range items {
-			if it.State == app.UninstallRemoved {
+			if it.State == app.UninstallRemoved || !want(it) {
 				continue
 			}
-			items[i] = s.App.RemoveUninstallItem(context.Background(), it)
+			done := e.Remove(context.Background(), it)
+			s.post(func() { s.cleanup.plan.Items[i] = done })
 		}
-		s.post(func() {
-			s.cleanup.busyID = ""
-			s.cleanup.plan.Items = items
-		})
+		s.post(func() { s.cleanup.busyID = "" })
 	}()
 }

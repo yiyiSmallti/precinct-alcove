@@ -9,11 +9,25 @@ import (
 
 // OnboardingSettings persists first-launch wizard progress and setup-guide visibility.
 type OnboardingSettings struct {
+	// Started is set when the wizard opened by itself: quitting halfway
+	// resumes it at LastStep, whatever was set up by then.
+	Started        bool   `json:"started,omitempty"`
 	Completed      bool   `json:"completed,omitempty"`
 	Skipped        bool   `json:"skipped,omitempty"`
 	LastStep       int    `json:"lastStep,omitempty"`
 	CompletedAt    string `json:"completedAt,omitempty"`
 	GuideDismissed bool   `json:"guideDismissed,omitempty"`
+	// Reviewed are the checklist items the user looked at and left as they
+	// were: a default one is happy with is done too.
+	Reviewed []SetupGuideStepID `json:"reviewed,omitempty"`
+}
+
+// Review returns o with step marked as looked at.
+func (o OnboardingSettings) Review(step SetupGuideStepID) OnboardingSettings {
+	if !slices.Contains(o.Reviewed, step) {
+		o.Reviewed = append(slices.Clone(o.Reviewed), step)
+	}
+	return o
 }
 
 // TipsSettings persists contextual tip preferences.
@@ -60,13 +74,17 @@ func (st Settings) EffectiveUpdateDelayDays() int {
 	return update.NormalizeDelayDays(st.UpdateDelayDays)
 }
 
-// ShouldShowOnboarding reports whether the first-launch wizard should open automatically.
-// Existing installs that already configured a project or credential are not interrupted.
-func ShouldShowOnboarding(st Settings, projectCount, credCount int) bool {
-	if st.Onboarding.Completed || st.Onboarding.Skipped {
+// ShouldShowOnboarding reports whether the first-launch wizard opens by
+// itself: on an installation nothing was done with yet, or where it was
+// left halfway.
+func ShouldShowOnboarding(st Settings, projects, creds, tasks int) bool {
+	switch o := st.Onboarding; {
+	case o.Completed || o.Skipped:
 		return false
+	case o.Started:
+		return true
 	}
-	return projectCount == 0 && credCount == 0
+	return projects == 0 && creds == 0 && tasks == 0
 }
 
 // SetupGuideStepID identifies one checklist item in the setup guide.
@@ -94,12 +112,10 @@ type SetupGuideStep struct {
 
 // SetupGuideInput carries live state used to compute setup checklist progress.
 type SetupGuideInput struct {
-	Settings           Settings
-	CredentialCount    int
-	ProjectCount       int
-	TaskCount          int
-	InstalledAgents    int
-	NotificationsReady bool
+	Settings        Settings
+	CredentialCount int
+	ProjectCount    int
+	TaskCount       int
 }
 
 // SetupGuideProgress is the evaluated setup checklist and completion metrics.
@@ -114,17 +130,18 @@ type SetupGuideProgress struct {
 
 // EvaluateSetupGuide computes live setup checklist progress from real Alcove state.
 func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
-	ap := in.Settings.Appearance
-	appearanceCustomized := ap.Mode != "" || ap.Accent != "" || ap.Zoom != 0 || ap.CodeFont != ""
-	executorReady := strings.TrimSpace(in.Settings.DefaultRuntime) != "" || in.InstalledAgents > 0 || in.Settings.Onboarding.Completed
-	notifDone := in.Settings.NotificationsEnabled != nil || in.NotificationsReady
+	ap, o := in.Settings.Appearance, in.Settings.Onboarding
+	reviewed := func(id SetupGuideStepID) bool { return slices.Contains(o.Reviewed, id) }
+	appearanceCustomized := ap.Mode != "" || ap.Accent != "" || ap.Zoom != 0 || ap.CodeFont != "" || reviewed(StepCustomizeAppearance)
+	executorReady := strings.TrimSpace(in.Settings.DefaultRuntime) != "" || reviewed(StepChooseExecutor)
+	notifDone := in.Settings.NotificationsEnabled != nil || reviewed(StepConfigureNotif)
 
 	steps := []SetupGuideStep{
 		{
 			ID:          StepChooseExecutor,
 			Section:     "setup",
 			Title:       "选择默认执行者",
-			Description: "检测本机已安装的编码代理，或使用内置 Index 执行日常与开发任务。",
+			Description: "新任务默认交给谁做：内置的 Index，或这台电脑上已经就绪的其他执行者。",
 			ActionLabel: "前往执行者设置",
 			Done:        executorReady,
 		},
@@ -132,7 +149,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			ID:          StepConnectModel,
 			Section:     "setup",
 			Title:       "连接模型服务",
-			Description: "添加你的模型服务密钥或兼容网关，凭据会加密保存在本机系统钥匙串中。",
+			Description: "填一个模型服务的密钥，内置的 Index 就能干活。密钥存在这台电脑的系统凭据库里。",
 			ActionLabel: "配置模型服务",
 			Done:        in.CredentialCount > 0,
 		},
@@ -140,7 +157,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			ID:          StepAddProject,
 			Section:     "setup",
 			Title:       "添加第一个项目文件夹",
-			Description: "把常用代码仓库或工作目录添加到 Alcove，方便随时发起隔离任务。",
+			Description: "把常用的代码仓库或文件夹加进来，任务就在里面做。",
 			ActionLabel: "添加项目…",
 			Done:        in.ProjectCount > 0,
 		},
@@ -148,7 +165,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			ID:          StepConfigureNotif,
 			Section:     "setup",
 			Title:       "配置桌面通知",
-			Description: "任务完成、需要确认或出现异常时及时提醒，切走窗口也不会错过。",
+			Description: "有新消息、有事等你确认时用系统通知提醒你。",
 			ActionLabel: "管理通知设置",
 			Done:        notifDone,
 		},
@@ -156,7 +173,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			ID:          StepCustomizeAppearance,
 			Section:     "setup",
 			Title:       "个性化外观与主题",
-			Description: "选择浅色、深色或跟随系统，搭配你喜欢的主题色与界面缩放比例。",
+			Description: "浅色、深色或跟随系统，再挑一个主题色和合适的缩放。",
 			ActionLabel: "打开外观设置",
 			Done:        appearanceCustomized,
 		},
@@ -164,7 +181,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			ID:          StepStartTask,
 			Section:     "parallel",
 			Title:       "发起第一个任务",
-			Description: "在项目中描述目标，体验对话、工具执行、审批确认与改动审查完整流程。",
+			Description: "说清楚要做什么，看它一步步做，需要你点头的地方会停下来问。",
 			ActionLabel: "新建任务",
 			Done:        in.TaskCount > 0,
 		},
@@ -172,7 +189,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			ID:          StepMultiProject,
 			Section:     "parallel",
 			Title:       "并行推进多个项目或任务",
-			Description: "添加多个项目或在看板中同时跟进多个任务，高效切换不同工作流。",
+			Description: "再加一个项目或多开一个任务，在看板里一起跟进。",
 			ActionLabel: "查看任务看板",
 			Done:        in.ProjectCount >= 2 || in.TaskCount >= 2,
 		},
@@ -208,7 +225,9 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 // ContextualTipStep is one step in a contextual tip or mini-tour.
 type ContextualTipStep struct {
 	Title string
-	Body  string
+	// Body writes a shortcut as {K} or {⇧D}; the window fills in how this
+	// platform writes it.
+	Body string
 }
 
 // ContextualTip defines a dismissible, context-sensitive tip for a screen.
@@ -227,11 +246,11 @@ func ContextualTips() []ContextualTip {
 			Steps: []ContextualTipStep{
 				{
 					Title: "全局任务看板",
-					Body:  "在这里可以集中查看所有工作区的任务状态，右上角可在看板和列表视图间切换。",
+					Body:  "所有工作区的任务都在这里，等你处理的排在前面。",
 				},
 				{
 					Title: "快捷命令面板",
-					Body:  "按 ⌘K（Windows 为 Ctrl+K）可快速搜索任务、切换项目，或直达设置与引导清单。",
+					Body:  "按 {K} 可以搜索任务、切换项目，也能直接打开设置、引导和反馈。",
 				},
 			},
 		},
@@ -240,8 +259,8 @@ func ContextualTips() []ContextualTip {
 			Scope: "workspace-home",
 			Steps: []ContextualTipStep{
 				{
-					Title: "按任务灵活选择执行者与权限",
-					Body:  "输入框下方可以切换执行者、模型与权限级别；需要并行修改代码时，可为任务开启独立分支文件夹。",
+					Title: "每个任务自己选执行者和权限",
+					Body:  "输入框下方可以换执行者、模型和权限；想让几个任务同时改代码，就让任务在自己的独立副本里做。",
 				},
 			},
 		},
@@ -251,7 +270,7 @@ func ContextualTips() []ContextualTip {
 			Steps: []ContextualTipStep{
 				{
 					Title: "右侧辅助面板",
-					Body:  "使用快捷键可快速打开文件改动、内置终端与内置浏览器，边对话边验证结果。",
+					Body:  "{⇧D} 看改动，{J} 开终端，{⇧B} 开浏览器，边聊边检查结果。",
 				},
 			},
 		},
@@ -260,8 +279,8 @@ func ContextualTips() []ContextualTip {
 			Scope: "settings-other",
 			Steps: []ContextualTipStep{
 				{
-					Title: "可控的更新策略",
-					Body:  "可以在「更新」里切换稳定版或预发布渠道、选择自动下载或仅提示，并设置更新延迟天数。",
+					Title: "更新听你的",
+					Body:  "在「更新」里可以选稳定版或预发布、自动下载或只提示，还能等新版本发布几天后再装。",
 				},
 			},
 		},
@@ -271,7 +290,7 @@ func ContextualTips() []ContextualTip {
 			Steps: []ContextualTipStep{
 				{
 					Title: "按需扩展能力",
-					Body:  "插件可为执行者补充工具和界面面板，权限在安装时明确声明，也可以随时在设置中停用或卸载。",
+					Body:  "插件给执行者添工具、给界面添面板。安装前会列出它要的权限，之后随时可以停用或卸载。",
 				},
 			},
 		},

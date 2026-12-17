@@ -37,14 +37,18 @@ func (s *Shell) currentTipScope() string {
 	}
 }
 
-// contextualTipBanner renders a non-intrusive, dismissible contextual tip strip
-// at the top of the current sheet when tips are enabled and no modal covers the screen.
+// tipKeys writes the shortcuts in a tip's words as this platform does.
+var tipKeys = strings.NewReplacer("{K}", keyHint("K", false), "{J}", keyHint("J", false),
+	"{⇧D}", keyHint("D", true), "{⇧B}", keyHint("B", true))
+
+// contextualTipBanner is the tip of the page, over it, until the user has
+// seen it.
 func (s *Shell) contextualTipBanner(c *ui.Context, pal *palette) {
-	if !s.tips.active || s.settings.Tips.Disabled || s.hasBlockingGuidanceModal() || s.palette.open || s.diff != nil {
+	if !s.tips.active || s.guidanceDialogOpen() || s.palette.open || s.diff != nil {
 		return
 	}
 	scope := s.currentTipScope()
-	tip := app.MatchContextualTip(scope, s.settings.Tips)
+	tip := app.MatchContextualTip(scope, s.deviceSettings().Tips)
 	if tip == nil || len(tip.Steps) == 0 {
 		return
 	}
@@ -67,7 +71,7 @@ func (s *Shell) contextualTipBanner(c *ui.Context, pal *palette) {
 					ui.Text(c, fmt.Sprintf("%d/%d", idx+1, len(tip.Steps))).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted)
 				}
 			})
-			ui.Text(c, step.Body).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tipKeys.Replace(step.Body)).FontSize(12).TextColor(t.TextMuted)
 		})
 		if idx+1 < len(tip.Steps) {
 			if smallButton(c, btnSecondary, "下一条").Clicked() {
@@ -78,7 +82,7 @@ func (s *Shell) contextualTipBanner(c *ui.Context, pal *palette) {
 				s.dismissTip(tip.ID)
 			}
 		}
-		if smallButton(c, btnGhost, "关闭提示").Clicked() {
+		if smallButton(c, btnGhost, "不再提示").Tooltip("关掉所有情境提示，可以在 设置 › 通用 里再打开").Clicked() {
 			s.setTipsDisabled(true)
 		}
 	})

@@ -74,13 +74,16 @@ func NormalizeDelayDays(days int) int {
 	return days
 }
 
-// ReleaseDelayStatus reports whether rel is eligible to install at now under a
-// delay of delayDays days after rel.Date. Releases with zero Date or delayDays
-// <= 0 are immediately eligible.
+// ReleaseDelayStatus reports whether rel was published delayDays ago or
+// longer, and when it will have been. A release without a date is not known
+// to be old enough: it waits (availableAt is zero) until the user takes it.
 func ReleaseDelayStatus(rel *Release, delayDays int, now time.Time) (ready bool, availableAt time.Time) {
 	days := NormalizeDelayDays(delayDays)
-	if rel == nil || days == 0 || rel.Date.IsZero() {
+	if rel == nil || days == 0 {
 		return true, time.Time{}
+	}
+	if rel.Date.IsZero() {
+		return false, time.Time{}
 	}
 	availableAt = rel.Date.Add(time.Duration(days) * 24 * time.Hour)
 	return !now.Before(availableAt), availableAt
