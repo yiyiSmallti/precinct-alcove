@@ -129,14 +129,25 @@ func TestNetworkProxy(t *testing.T) {
 	pump(func() bool { return tt.HasText("通用") })
 	must(tt.Click("通用"))
 	tt.Frame()
-	must(tt.Click("高级与诊断"))
-	tt.Frame()
-	must(tt.Click("手动"))
-	tt.Frame()
-	must(tt.Click("代理地址"))
+	// The last group of a long page: scrolled to, as a person does.
+	reach := func(label string) {
+		t.Helper()
+		for range 40 {
+			if r, ok := tt.Find(label); ok && r.H > 0 && r.Y+r.H <= 1100 {
+				break
+			}
+			tt.Scroll(700, 500, 0, 80)
+			tt.Frame()
+		}
+		must(tt.Click(label))
+		tt.Frame()
+	}
+	reach("高级与诊断")
+	reach("手动")
+	reach("代理地址")
 	tt.Type(proxy.URL)
 	tt.Frame()
-	must(tt.Click("保存网络代理"))
+	reach("保存网络代理")
 	tt.Frame()
 	pump(func() bool {
 		s, _ := a.Settings()

@@ -84,6 +84,7 @@ type gitHistoryOverlayState struct {
 	items        []githistory.Commit
 	rows         []githistory.GraphRow
 	inProgressOp string
+	inSequencer  bool
 
 	// Selected commit & its loaded diff.
 	selectedID  string
@@ -237,12 +238,13 @@ func (s *Shell) reloadGitHistory(gh *gitHistoryOverlayState, appendPage bool) {
 		}
 		res, err := githistory.LoadDepth(ctx, dir, opts, depth)
 		inProg, opID := githistory.OperationIdentity(ctx, dir)
+		inSeq := githistory.SequencerInProgress(ctx, dir)
 		s.post(func() {
 			if s.gitHistory != gh || gh.gen != gen {
 				return
 			}
 			gh.loading, gh.loadingMore = false, false
-			gh.inProgressOp, gh.operationID = inProg, opID
+			gh.inProgressOp, gh.operationID, gh.inSequencer = inProg, opID, inSeq
 			if err != nil {
 				gh.seeking = false
 				if appendPage {
@@ -695,7 +697,11 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 			ui.Text(c, fmt.Sprintf("当前有进行中的 %s（可能存在未解决冲突）", gh.inProgressOp)).
 				FontSize(12.5).TextColor(t.Text).Grow(1).MinWidth(0)
 			if gh.abortConfirm {
-				ui.Text(c, "中止会丢弃冲突解决进度。").FontSize(12).TextColor(t.Danger)
+				abortNote := tx("中止会丢弃冲突解决进度。")
+				if gh.inSequencer {
+					abortNote = tx("中止会回到整个序列开始之前，已经落下的提交也会撤掉。")
+				}
+				ui.Text(c, abortNote).FontSize(12).TextColor(t.Danger)
 				if smallButton(c, btnDanger, "确认中止").Clicked() {
 					s.runGitHistorySequencer(gh, true)
 				}
