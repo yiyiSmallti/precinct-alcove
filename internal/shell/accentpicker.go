@@ -97,7 +97,7 @@ func (s *Shell) accentPicker(c *ui.Context, pal *palette) {
 		ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
 			// design-value: 圆点: 半径是边长的一半
 			ui.Box(c).Size(18, 18).Radius(9).Shrink(0).Background(s.prefs.custom)
-			f := textField(c, pal, &s.prefs.hex, btnS, true)
+			f := textField(c, pal, &s.prefs.hex, btnS, true).Grow(1).MinWidth(0).Label("颜色代码")
 			if f.Changed() {
 				if col, ok := parseHex(s.prefs.hex); ok {
 					s.pickAccent(col, hueOf(col))

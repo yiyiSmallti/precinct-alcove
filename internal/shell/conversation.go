@@ -1361,7 +1361,7 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			switch {
 			case calls == 0:
 				stepGutter(c, pal, gutterThink)
-			case failed > 0 && blocked == 0:
+			case blocked == 0 && stopped == 0 && (failed > 0 || anyExited(steps)):
 				stepGutter(c, pal, gutterNone)
 			default:
 				stepGutter(c, pal, groupGutter(blocked, stopped))
@@ -1529,6 +1529,18 @@ func turnCount(tk *taskView, blocks []turnBlock) stepCount {
 	return n
 }
 
+// anyExited reports whether a stretch holds a command that ended on a
+// non-zero exit the runtime did not mark failed (exitedNonZero): its line
+// wears no check of done either.
+func anyExited(steps []*events.Entry) bool {
+	for _, e := range steps {
+		if _, ok := exitedNonZero(e); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // blockingIn counts the steps of a stretch the work stopped on (blocking):
 // a failure a later step got past, or one a stop cut short, is not one.
 func (tk *taskView) blockingIn(steps []*events.Entry) int {
@@ -1598,8 +1610,14 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	if row.Hovered() {
 		row.Background(pal.hover)
 	}
+	mark := groupGutter(steps.failed, steps.stopped)
+	for _, b := range blocks {
+		if mark == gutterDone && anyExited(b.Steps) {
+			mark = gutterNone
+		}
+	}
 	row.Children(func() {
-		stepGutter(c, pal, groupGutter(steps.failed, steps.stopped))
+		stepGutter(c, pal, mark)
 		ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MinWidth(0)
 		if wrong {
 			s.turnModelMark(c, pal, v, answered)

@@ -784,7 +784,7 @@ func (s *Shell) marketInstalled(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, fmt.Sprintf("已安装的插件 %d", len(list)), func() {
 		for i, r := range list {
 			name := s.packageTitle(r.Name)
-			row := ui.Row(c).Key("installed:"+r.Name).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
+			row := ui.Row(c).Key("installed:"+r.Name).Padding(8, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
 			if i < len(list)-1 {
 				row.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 			}
@@ -866,7 +866,7 @@ func (s *Shell) pluginDanger(c *ui.Context, pal *palette, r host.Installed) {
 // linkRow is a row of a settings group that opens a page.
 func linkRow(c *ui.Context, pal *palette, key string, ic *ui.SVG, label string) bool {
 	t := c.Theme()
-	r := ui.Row(c).Key(key).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key(key).Padding(8, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	if r.Hovered() {
 		r.Background(pal.hover)
 	}
