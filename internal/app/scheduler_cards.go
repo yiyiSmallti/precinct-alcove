@@ -244,8 +244,8 @@ func (a *App) checkCardReport(c board.Card, u sidecar.CardUpdate) error {
 
 func (a *App) cardQueueLabels() map[string]string {
 	labels := map[string]string{}
-	db, err := a.Scheduler()
-	if err != nil {
+	db := a.savedScheduler()
+	if db == nil {
 		return labels
 	}
 	for _, e := range db.Queue() {
@@ -491,8 +491,8 @@ func (a *App) cardStalled(c board.Card) bool {
 	if board.Terminal(c.State) || c.State == board.Proposed || c.Pending {
 		return false
 	}
-	db, err := a.Scheduler()
-	if err != nil {
+	db := a.savedScheduler()
+	if db == nil {
 		return false
 	}
 	t, _ := db.Get(cardJob(c))

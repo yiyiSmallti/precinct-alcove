@@ -218,6 +218,8 @@ type Settings struct {
 	Remote RemoteSettings `json:"remote,omitempty"`
 	// Bots is this device's part in bots' work (ADR 0012 design 4).
 	Bots BotsSettings `json:"bots,omitzero"`
+	// Orchestration limits agents that start agents (orchestration.go).
+	Orchestration Orchestration `json:"orchestration,omitzero"`
 	// Voice configures local whisper.cpp or OpenAI-compatible dictation; off by default.
 	Voice speech.Settings `json:"voice,omitzero"`
 	// Notifications configures desktop notifications, sounds and Dock badge.
@@ -470,6 +472,10 @@ type App struct {
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands   handsState
 	botLive botLive
+	// orch is agents coordinating others (orchestration.go), control the
+	// alcove command's service (control.go).
+	orch    orchState
+	control controlState
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -695,6 +701,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	started.Wait()
 	a.startScheduler(ctx)
+	a.startControl(ctx)
 	go a.runBots(ctx)
 	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
@@ -730,6 +737,7 @@ func (a *App) Close() {
 	if a.Mesh != nil {
 		a.Mesh.Close()
 	}
+	a.closeControl()
 	a.queueClose()
 	a.waitsClose()
 	if terms != nil {
@@ -1147,6 +1155,8 @@ type runtimeCmd struct {
 	// on the default credential and its model.
 	botModel *BotModel
 	botBrain bool
+	// pick is the model the task was started with (modelpick.go).
+	pick *tasks.ModelPick
 	// projectEnv and projectTuning carry a workspace's project secrets into
 	// the launch and restart an idle runtime when those values change.
 	projectEnv    []string
@@ -1196,6 +1206,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provReadOnly = prov.ReadOnly
 		provPermissions = prov.Permissions
 		provTitle = prov.Title
+	}
+	if rc.kind == alrt.KindIndex && w.OwnerName() == workspace.Personal {
+		rc.usePick(a.UsablePick(modelPickFrom(ctx)))
 	}
 	lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
 	if wti != nil {
@@ -1627,12 +1640,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		soulCleanup()
 		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
 	}
+	if rc.pick != nil && rc.pick.Effort != "" {
+		s.SetEffortFor(cr.ID, model, rc.pick.Effort) // this launch's copy
+	}
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Workspace: rc.workspace,
 		Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
+		Pick:      rc.pickKey(),
 		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
@@ -1809,6 +1826,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	if spec.IdleTimeout == 0 {
 		spec.IdleTimeout = a.cfg.RuntimeIdle
 	}
+	spec.HostEnv = append(spec.HostEnv[:len(spec.HostEnv):len(spec.HostEnv)], a.CLIEnv()...)
 	return a.Runtimes.Ensure(ctx, spec)
 }
 

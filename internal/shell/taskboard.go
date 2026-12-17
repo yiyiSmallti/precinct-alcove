@@ -970,10 +970,11 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 					if !task.UpdatedAt.IsZero() {
 						ui.Text(c, tx("最后更新 ")+when(task.UpdatedAt)).FontSize(12)
 					}
-					if smallButton(c, btnSecondary, tx("查看来源")).Clicked() {
+					if task.Plugin != app.OrchestrationPlugin && smallButton(c, btnSecondary, tx("查看来源")).Clicked() {
 						s.page = pageInbox + task.Plugin
 					}
 				}
+				s.orchestrationControls(c, task)
 			}
 		})
 	})

@@ -88,6 +88,9 @@ type LaunchSpec struct {
 	ClearProxyEnv bool
 	// Provider and Model select the SDK route at initialize.
 	Provider, Model string
+	// Pick names the model when the tasks chose it themselves rather than
+	// follow the settings; "" follows them.
+	Pick string
 	// ReasoningEffort is optional.
 	ReasoningEffort string
 	// Owner records whose route this launch uses (the workspace owner, or

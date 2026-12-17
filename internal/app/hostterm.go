@@ -261,7 +261,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", fmt.Errorf("无法启动 %s：%w", program, err)
 	}
 	now := time.Now().UTC()
-	resume := meta != nil
+	resume := false
+	if meta != nil {
+		_, resume = h.a.Tasks.Get(wsID, meta.ID) // StartTerminal names a new one itself
+	}
 	if resume && meta.PendingWorktree != nil {
 		return "", errPendingCopy
 	}
@@ -283,6 +286,11 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	cwd, err := h.terminalWorkDir(wsID, w.Dir, worktreeTaskID, meta)
 	if err != nil {
 		return "", err
+	}
+	if wt, err := h.a.taskWorktree(wsID, meta); err != nil {
+		return "", err
+	} else if wt != nil {
+		cwd = wt.Dir()
 	}
 	w.Dir = cwd
 	id := meta.ID
@@ -345,8 +353,8 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	t.codexHooks = program == termsess.Codex && hookFile != ""
 	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, Options: options, Program: program, Dir: cwd, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
-		AgentSession: meta.Terminal.AgentSession,
-		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+		AgentSession: meta.Terminal.AgentSession, CLI: h.a.CLIEnv(),
+		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
 	if len(projectEnv) > 0 {
 		l.ExtraEnv = append(append([]string(nil), l.ExtraEnv...), projectEnv...)
 	}
@@ -1605,4 +1613,37 @@ func e2eDelay(name string) time.Duration {
 		return d
 	}
 	return 0
+}
+
+var _ TerminalDriver = (*HostTerminals)(nil)
+
+// StartTerminal implements TerminalDriver.
+func (h *HostTerminals) StartTerminal(ctx context.Context, start TerminalStart) error {
+	meta := NewTerminalTask(start)
+	_, err := h.launch(ctx, start.Workspace, start.Program, &meta, start.Options, "")
+	return err
+}
+
+// TerminalText implements TerminalDriver.
+func (h *HostTerminals) TerminalText(_, sessionID string) (string, bool) {
+	t := h.running(sessionID)
+	if t == nil {
+		return "", false
+	}
+	return t.term.Text(), true
+}
+
+// CloseTerminal implements TerminalDriver: hangs the program up, keeping
+// its screen.
+func (h *HostTerminals) CloseTerminal(_ context.Context, _, sessionID string) error {
+	t := h.running(sessionID)
+	if t == nil {
+		return nil
+	}
+	saveScreen(t)
+	h.mu.Lock()
+	t.byAlcove = true
+	h.mu.Unlock()
+	t.term.Close()
+	return nil
 }

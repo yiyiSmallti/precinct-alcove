@@ -695,7 +695,7 @@ func (s *Shell) programLaunch(ws, id, dir string, meta tasks.Terminal, inv agent
 		node, hookFile = "", ""
 	}
 	data := s.App.TerminalDir(id)
-	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, Options: options, Program: meta.Program, Dir: dir, ID: id, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, CLI: s.App.CLIEnv(), Options: options, Program: meta.Program, Dir: dir, ID: id, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(data, termsess.SettingsName), LogFile: filepath.Join(data, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
 	if err := s.App.BrowserCLI(ws, &l); err != nil {

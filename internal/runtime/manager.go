@@ -62,13 +62,16 @@ type Key struct {
 	// process of its own.
 	Permission string `json:",omitempty"`
 	BotMemory  bool   `json:",omitempty"`
+	// Pick is the model a task was started with (LaunchSpec.Pick); such a
+	// task's process is its own, as one at another tier is.
+	Pick string `json:",omitempty"`
 	// Session names the one task a process of its own was started for; ""
 	// is a process the workspace's tasks share.
 	Session string `json:",omitempty"`
 }
 
 func (spec LaunchSpec) Key() Key {
-	return Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission, BotMemory: spec.BotMemory.Enabled(), Session: spec.Session}.norm()
+	return Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission, BotMemory: spec.BotMemory.Enabled(), Pick: spec.Pick, Session: spec.Session}.norm()
 }
 
 func (k Key) norm() Key {

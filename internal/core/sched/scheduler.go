@@ -93,6 +93,10 @@ type Spec struct {
 	DependsOn                                []string
 	Concurrency, CardsPerDay, TokensPerCard  int
 	Timeout, WallTime                        time.Duration
+	// Record marks a durable fact or decision others may depend on (a
+	// mail, a gate, a node of a task graph), not work: it is never claimed,
+	// holds no capacity and is left out of Queue. Settle ends it.
+	Record bool `json:",omitempty"`
 }
 
 // Dispatch is a worker assignment. Lease is unique even across restarts.
@@ -345,7 +349,7 @@ func (s *Scheduler) Claim(key, id, worker string) (Task, error) {
 		if worker == "" {
 			return ErrInvalid
 		}
-		if t.State != Queued {
+		if t.State != Queued || t.Record {
 			return ErrState
 		}
 		if why := s.reason(*t, now); why != "" {
@@ -356,6 +360,26 @@ func (s *Scheduler) Claim(key, id, worker string) (Task, error) {
 		t.Runs = append(t.Runs, Run{Number: len(t.Runs) + 1, Started: now, Dispatch: Dispatch{Worker: worker, Lease: hex.EncodeToString(b[:]), Until: now.Add(s.opt.Lease)}})
 		t.State = Running
 		t.RetryAt = time.Time{}
+		return nil
+	})
+}
+
+// Settle ends a Record in one step, by whom and with what result. Success
+// lets its dependents go on and needs its own prerequisites done; Permanent
+// and Stopped keep them blocked.
+func (s *Scheduler) Settle(key, id, by string, failure Failure, result string) (Task, error) {
+	return s.change(key, "settle", id, []any{by, failure, result}, func(t *Task, now time.Time) error {
+		if !t.Record || t.State != Queued {
+			return ErrState
+		}
+		if by == "" || failure != Success && failure != Permanent && failure != Stopped {
+			return ErrInvalid
+		}
+		if why := s.dependency(*t); failure == Success && why != "" {
+			return fmt.Errorf("%w: %s", ErrNotReady, why)
+		}
+		t.Runs = append(t.Runs, Run{Number: 1, Started: now, Dispatch: Dispatch{Worker: by}})
+		s.end(t, now, failure, result)
 		return nil
 	})
 }

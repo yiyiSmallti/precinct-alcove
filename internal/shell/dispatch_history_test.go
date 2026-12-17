@@ -107,7 +107,9 @@ func TestDispatchHistorySidebar(t *testing.T) {
 }
 
 func TestDispatchHistoryIdentityAndActivity(t *testing.T) {
-	s, _ := newShell(t)
+	s, tt := newShell(t)
+	// Load still reads the contacts, which replaces the dispatchers set below.
+	until(t, tt, s, func() bool { return !s.bots.loading })
 	v := taskPage(t, s, t.TempDir())
 	runs := historyFixture(t, s, v)
 	board := func() []taskRow {
