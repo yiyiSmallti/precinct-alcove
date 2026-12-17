@@ -56,7 +56,7 @@ func (sec settingsSection) intro() bool {
 func (s *Shell) introPage(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, f *settingsForm, hero settingsSection) {
 	t := c.Theme()
 	ui.Column(c).Key(ct.ID).AlignItems(ui.Center).Padding(24, 0).Children(func() {
-		emptyState(c, icCloud, t.Accent, hero.Title, hero.Description, func() {
+		emptyState(c, pluginIcon(plugin), t.Accent, hero.Title, hero.Description, func() {
 			ui.Column(c).Width(480).MaxWidthPercent(100).Gap(24).Children(func() {
 				if f.err != "" {
 					ui.Text(c, f.err).FontSize(13).TextColor(t.Danger).Selectable()
@@ -87,34 +87,8 @@ func (s *Shell) introPage(c *ui.Context, pal *palette, plugin string, ct sidecar
 						}
 					})
 				}
-				s.orgFoldersNote(c, pal, plugin, ct.ID)
 			})
 		})
-	})
-}
-
-// orgFoldersNote is, on the organization's empty projects page, what the
-// organization's folders in the sidebar are: the page says 还没有项目 while
-// the sidebar lists 「季度报表」 under 组织项目, and the two are different
-// things — a folder the organization shares, where tasks run as anywhere,
-// and a project of Issues dealt to the members' bots.
-func (s *Shell) orgFoldersNote(c *ui.Context, pal *palette, plugin, id string) {
-	if plugin != cloisterPluginName || id != cloisterProjectsID {
-		return
-	}
-	var names []string
-	for _, w := range s.workspaces {
-		if w.OwnerName() == plugin && s.scope.includes(w) {
-			names = append(names, "「"+s.wsName(w)+"」")
-		}
-	}
-	if len(names) == 0 {
-		return
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Start).Padding(12, 12).Radius(radL).Background(pal.subtle.Alpha(0.06)).Children(func() {
-		ui.Icon(c, icCloud).Size(14, 14).TextColor(pal.subtle).Shrink(0).Margin(2, 0, 0)
-		ui.Text(c, "侧栏「组织项目」下的"+strings.Join(names, "、")+"是组织共享的文件夹，任务照常在那里开；这里新建的项目用来把 Issue 派给成员的 bot、评审交付。").
-			FontSize(12.5).LineHeight(1.5).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
 	})
 }
 

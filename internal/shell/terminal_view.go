@@ -505,7 +505,7 @@ func (s *Shell) terminalChanges(c *ui.Context, pal *palette, v *wsView, tk *task
 								mark, color = "删", t.Danger
 							}
 							markTag(c, pal, color, mark)
-							ui.Text(c, ch.path).FontSize(12).Font(pal.mono).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text(c, ch.path).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						})
 						if r.Clicked() {
 							if _, ok := ts.patches[ch.path]; ok {
@@ -605,20 +605,15 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	})
 }
 
-// The 新建 chevron's popover lists the terminal sessions itself (看板's
+// The 新建 chevron's popover lists the terminal tasks itself (看板's
 // newEntryButton): Claude Code, Codex or a terminal, each in its own worktree
-// where the workspace can grow one. The section is named for where the work
-// opens, a terminal: a unit of work is a 任务, and 会话 is only the CLI's
-// own session, which each item names.
+// where the workspace can grow one, under 新终端任务 — apart from 交给 above
+// it, whose rows are bots with their faces. A row there shows the program's
+// mark and name; a bot of the same name in 交给 is told apart by its face and
+// its section.
 //
-// Each item ends in 会话: a bot of the same name can sit in 交给 above it,
-// and two rows reading "Claude Code" leave the user guessing which one
-// starts a session.
-//
-// sessionItem is a program's name in 新终端: "Claude Code 会话", "终端会话".
+// sessionItem is a program's row in 新终端任务 as it is labeled for
+// assistive tech and tests: "新终端任务 · Claude Code".
 func sessionItem(program string) string {
-	if program == termsess.Shell {
-		return "终端会话"
-	}
-	return termsess.Title(program) + " 会话"
+	return "新终端任务 · " + termsess.Title(program)
 }

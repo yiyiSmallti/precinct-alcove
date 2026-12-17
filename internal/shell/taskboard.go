@@ -367,7 +367,7 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, "新任务", "新建")
 	main.Tooltip(withKey("在「"+name+"」里新建任务", "N"))
-	b.Tooltip("选择执行者或新建终端")
+	b.Tooltip("交给谁，或新建终端任务")
 	if main.Clicked() {
 		s.newTask(v.ws.ID)
 	}
@@ -386,8 +386,12 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 			panel.Right(shift)
 		}
 		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(240).Padding(4))
+		// Two kinds of start, each under its word: 交给 someone, by their
+		// face, or a new terminal task, by its program's mark.
+		panelHeading(c, pal, "交给")
 		if listRow(c, pal, "new:index", "交给 "+s.agentName(), false, func() {
-			ui.Text(c, "交给 "+s.agentName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			s.indexPicture(c, 18)
+			ui.Text(c, s.agentName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}) {
 			s.newMenuOpen = false
 			v.draftBot = ""
@@ -396,7 +400,8 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 		for _, ct := range s.otherContacts() {
 			ct := ct
 			if listRow(c, pal, "new:"+ct.Home+"/"+ct.ID, "交给 "+ct.Name, false, func() {
-				ui.Text(c, "交给 "+ct.Name).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				s.botFace(c, ct, 18)
+				ui.Text(c, ct.Name).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}) {
 				s.newMenuOpen = false
 				v.draftBot = ct.Home + "/" + ct.ID
@@ -408,7 +413,7 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 		// none from here.
 		if !s.isRemote() || s.showsHost() {
 			ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4)
-			panelHeading(c, pal, "新终端")
+			panelHeading(c, pal, "新终端任务")
 			programs := []string{}
 			for _, a := range s.sessionAgents() {
 				programs = append(programs, a.ID)
@@ -416,7 +421,14 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 			for _, p := range append(programs, termsess.Shell) {
 				p := p
 				if listRow(c, pal, "term:"+p, sessionItem(p), false, func() {
-					ui.Text(c, sessionItem(p)).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					if p == termsess.Shell {
+						ui.Row(c).Size(18, 18).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							ui.Icon(c, icTerminal).Size(15, 15).TextColor(c.Theme().TextMuted)
+						})
+					} else {
+						agentMark(c, p, 18)
+					}
+					ui.Text(c, termsess.Title(p)).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				}) {
 					s.newMenuOpen = false
 					s.newTerminal(v, p, s.newTaskWorktree(v), "")
@@ -727,7 +739,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 				selectFromTitle = true
 			}
 			if r.panel != nil && r.tk == nil {
-				ui.Text(c, "派单").FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
+				ui.Text(c, "来自 "+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
 			}
 			if r.series != nil {
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
@@ -967,11 +979,11 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 					s.panelChoices(c, pal, task)
 				case len(lines) == 0:
 					ui.Text(c, "暂无执行回报 · "+s.pluginTitle(task.Plugin)).FontSize(12.5).TextColor(pal.subtle)
-					ui.Text(c, "派单编号 "+task.ID).FontSize(12).Selectable()
+					ui.Text(c, "编号 "+task.ID).FontSize(12).Selectable()
 					if !task.UpdatedAt.IsZero() {
 						ui.Text(c, "最后更新 "+when(task.UpdatedAt)).FontSize(12)
 					}
-					if smallButton(c, btnSecondary, "查看派单来源").Clicked() {
+					if smallButton(c, btnSecondary, "查看来源").Clicked() {
 						s.page = pageInbox + task.Plugin
 					}
 				}

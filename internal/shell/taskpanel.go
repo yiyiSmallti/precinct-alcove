@@ -213,7 +213,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	}})
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, "还没有任务", "从右上角开始，或点项目旁的加号。", nil)
+			emptyState(c, icList, pal.done, "还没有任务", "从右上角开始，或点侧栏文件夹旁的加号。", nil)
 		})
 		return
 	}

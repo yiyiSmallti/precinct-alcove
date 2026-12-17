@@ -696,9 +696,9 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	fatal("点停止", tt.Click("停止"))
 	fatal("这一轮停下", wait("已停止", func() bool { return endedShort(tkA.session) != nil }))
 	shot("journey-14-stopped")
-	_, secondFoot := jFind(tt, "共 1 步")
-	rep.step("14 停止按钮停下一轮", jErr(!tt.HasText("你停下了这一轮") || !tt.HasText("中断了「逐月汇总后算平均客单价」") || !secondFoot),
-		"journey-14；「你停下了这一轮 · 中断了「逐月汇总后算平均客单价」」，被停下的那一步标「已中断」；第 2 轮也有「共 1 步」一行")
+	_, oneStepFold := jFind(tt, "共 1 步")
+	rep.step("14 停止按钮停下一轮", jErr(!tt.HasText("你停下了这一轮") || !tt.HasText("中断了「逐月汇总后算平均客单价」") || oneStepFold),
+		"journey-14；「你停下了这一轮 · 中断了「逐月汇总后算平均客单价」」，被停下的那一步标「已中断」；只有一步的轮直接显示那一步，没有「共 1 步」折叠行")
 
 	// 15. A turn that ends in a model error.
 	fatal("新任务", tt.Click("侧栏新任务"))

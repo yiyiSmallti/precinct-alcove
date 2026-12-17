@@ -294,7 +294,7 @@ func TestMobileTerminalSessions(t *testing.T) {
 			return "", err
 		}
 		tt.Frame()
-		if err := tt.Click("新终端"); err != nil {
+		if err := tt.Click("新终端任务"); err != nil {
 			return "", err
 		}
 		tt.Frame()
@@ -314,7 +314,7 @@ func TestMobileTerminalSessions(t *testing.T) {
 		return "", fmt.Errorf("timed out waiting for %s terminal session to become ready", programLabel)
 	}
 
-	claudeSID, err := openTerminal("Claude Code 会话")
+	claudeSID, err := openTerminal("新终端任务 · Claude Code")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -704,7 +704,7 @@ func TestMobileTerminalSessions(t *testing.T) {
 	r.step("9b. 已退出的终端会话可在手机上点「继续」重开，重开后可照常发消息", err, "")
 
 	// 10. Codex terminal session on mobile.
-	codexSID, err := openTerminal("Codex 会话")
+	codexSID, err := openTerminal("新终端任务 · Codex")
 	if err == nil {
 		var cOut termProbeOut
 		cOut, err = runTermProbe(ctx, bin, phoneState, "term-send", "--workspace", wsID, "--session", codexSID, "--text", "Codex手机测试")
@@ -803,9 +803,9 @@ func TestMobileTerminalSessions(t *testing.T) {
 	natTT.Frame()
 	_ = natTT.Click("新建")
 	natTT.Frame()
-	_ = natTT.Click("新终端")
+	_ = natTT.Click("新终端任务")
 	natTT.Frame()
-	_ = natTT.Click("Claude Code 会话")
+	_ = natTT.Click("新终端任务 · Claude Code")
 	var natSID string
 	deadline = time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {

@@ -401,14 +401,11 @@ func (s *Shell) railBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 		e := e
 		ui.Row(c).Key("bg:"+e.Key).Gap(8).AlignItems(ui.Center).Padding(2, 0).Children(func() {
 			ui.Spinner(c).Size(11, 11).TextColor(t.TextMuted)
-			brief, mono := stepBrief(e)
+			brief, _ := stepBrief(e)
 			if brief == "" {
 				brief = toolVerb(e.ToolName)
 			}
-			txt := ui.Text(c, brief).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if mono {
-				txt.Font(pal.mono)
-			}
+			ui.Text(c, brief).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if at, ok := tk.stepAt[e.Key]; ok {
 				ui.Text(c, clockWords(max(0, s.nowT().Sub(at)))).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 			}

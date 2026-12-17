@@ -999,7 +999,7 @@ var capNames = map[string]string{
 	"personal_history":    "读你在个人工作区里的对话，了解你的习惯，只在本机用",
 	"personal_context":    "改写个人工作区共用的「关于我」和全局技能",
 	"runtime_provider":    "在个人工作区里提供一个执行者",
-	"bots":                "当联系人里 bot 的大脑：替它们收发消息，接派给它们的卡片",
+	"bots":                "当联系人里 bot 的大脑：替它们收发消息，接交给它们的卡片",
 	"mesh":                "和你其他已完全信任的设备上的同一个插件互通消息",
 }
 

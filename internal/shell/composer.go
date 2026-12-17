@@ -36,7 +36,7 @@ const cardGutter float32 = 32
 // is room for them.
 type composerFit struct {
 	executor   bool    // the executor's name beside its mark; else its mark alone
-	directory  float32 // space for the new task’s directory name; 0 keeps just its icon
+	directory  float32 // space for the new task’s directory name, cut short with … but never gone
 	permission bool    // the run settings' summary in their chip; else their sign alone
 	effort     bool    // the effort's name in the model's chip
 	percent    bool    // the context's share beside its ring
@@ -204,10 +204,13 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	}
 	fit := composerFitAt(cardW)
 	if sp.newTask {
-		// Reserve room for both menus and the send button. Give up the
-		// directory name first, then the effort, before controls collide.
+		// Reserve room for both menus and the send button. The directory
+		// name shrinks first, then the effort goes, before controls
+		// collide; the name keeps a few characters and its …, for a bare
+		// mark does not say where the task will run.
+		fit.directory = 48
 		if cardW >= 640 {
-			fit.directory = min(124, cardW-592)
+			fit.directory = max(48, min(124, cardW-592))
 		}
 		fit.effort = cardW >= 560
 		fit.permission = cardW >= 450

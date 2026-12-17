@@ -153,7 +153,7 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 				if cm.To != cm.From {
 					where += "-" + strconv.Itoa(cm.To)
 				}
-				ui.Text(c, where).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, where).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 				ui.Text(c, cm.Text).FontSize(12.5).Grow(1).MinWidth(0).Selectable()
 				switch {
 				case cm.Resolved:

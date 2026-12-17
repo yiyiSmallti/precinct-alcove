@@ -180,7 +180,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			s.openAutomationsPage()
 		}
 		if s.cloisterMember.joined() {
-			if navRow(c, pal, PageCloister, icCloud, "连廊", s.page == PageCloister) {
+			if navRow(c, pal, PageCloister, icBoard, "连廊", s.page == PageCloister) {
 				s.openCloisterPage()
 			}
 		}
@@ -419,8 +419,8 @@ func sideHeading(c *ui.Context, name string) {
 func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.scope == scopeOrg && s.sidebarTarget() == nil {
-		ui.Text(c, "暂无可用的组织工作区").FontSize(12).TextColor(t.TextMuted).Padding(8)
-		if s.PickFolder != nil && (!s.isRemote() || s.showsHost()) && smallButton(c, btnSecondary, "选择团队本地目录…").Clicked() {
+		ui.Text(c, "还没有"+wsKinds[wsOrg].noun).FontSize(12).TextColor(t.TextMuted).Padding(8)
+		if s.PickFolder != nil && (!s.isRemote() || s.showsHost()) && smallButton(c, btnSecondary, addOrgFolder).Clicked() {
 			s.pickTeamFolder()
 		}
 		return
@@ -457,11 +457,11 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
 	}
 	if s.scratchID != "" && s.scope != scopeOrg {
-		s.wsGroup(c, pal, s.scratchID, scratchName, icHome)
+		s.wsGroup(c, pal, s.scratchID, scratchName, wsKinds[wsDefault].icon)
 	}
 	if len(org) > 0 && s.scope == scopeAll {
 		ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "组织项目").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
+			ui.Text(c, wsKinds[wsOrg].noun).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 		})
 	}
 	for _, w := range org {

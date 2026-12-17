@@ -313,8 +313,11 @@ func TestScreens(t *testing.T) {
 		s.settings.DefaultCredential = "c2"
 		s.runMenu = false
 		s.page = pageWS + v.ws.ID
+		// The workspace turns personal in its one record and its view
+		// alike, so the sidebar and the crumb draw the same mark.
 		owner := v.ws.Owner
 		v.ws.Owner = workspace.Personal
+		s.find(v.ws.ID).Owner = workspace.Personal
 		v.tasks["chat-report"].session.Context = 712400
 		s.mu.Unlock()
 		shot("task-run")
@@ -325,6 +328,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.runMenu = false
 		v.ws.Owner = owner
+		s.find(v.ws.ID).Owner = owner
 		s.mu.Unlock()
 		s.mu.Lock()
 		s.page = PageSettings

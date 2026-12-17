@@ -234,11 +234,11 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *
 	if dir != "" {
 		// The folder goes by the workspace's name, as the sidebar says it;
 		// its path is the tooltip.
-		name := filepath.Base(dir)
+		name, ic, noun := filepath.Base(dir), icFolder, "工作目录"
 		if dir == v.ws.Dir {
-			name = s.wsName(v.ws)
+			name, ic, noun = s.wsName(v.ws), s.wsIcon(v.ws), s.wsNoun(v.ws)
 		}
-		fact(icFolder, name, "工作目录", dir)
+		fact(ic, name, noun, dir)
 	}
 }
 
@@ -529,34 +529,55 @@ func (s *Shell) agentLink(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	}
 }
 
-func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	o := &tk.overview
+// shownAgent is the subagent the task's page shows, nil on the list of
+// them, with all of them.
+func shownAgent(tk *taskView) (*events.Entry, []*events.Entry) {
 	agents := subagents(tk)
-	var selected *events.Entry
 	for _, a := range agents {
-		if a.Agent == o.child {
-			selected = a
-			break
+		if a.Agent == tk.overview.child {
+			return a, agents
 		}
 	}
-	// Where this is, in the small words of a path rather than a second
-	// title under the title bar's: 主任务 › 子代理 › this one, each parent
-	// the way back to it, and the child's state beside its name.
-	ui.Row(c).Padding(12, 32, 4).AlignItems(ui.Center).Gap(4).Children(func() {
-		crumbLink(c, pal, "主任务", taskTitle(tk), func() { o.show("", false) })
-		sep := func() { ui.Text(c, "›").FontSize(13).TextColor(pal.subtle).Shrink(0) }
-		sep()
-		if selected != nil {
-			crumbLink(c, pal, "子代理", "全部子代理", func() { o.show("", true) })
+	return nil, agents
+}
+
+// agentHead is the task's header while it shows its subagents: the one
+// path, in the header's crumb — the folder, the main task, 子代理 — each
+// parent the way back to it, then the child's name and its own state, not
+// the main task's. The page under it has no second path.
+func (s *Shell) agentHead(c *ui.Context, pal *palette, v *wsView, tk *taskView, h *head) {
+	o := &tk.overview
+	if !o.list && o.child == "" {
+		return
+	}
+	selected, agents := shownAgent(tk)
+	sep := func() { ui.Text(c, "›").FontSize(13).TextColor(pal.subtle).Shrink(0) }
+	h.mark = func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			s.taskCrumb(c, pal, v)
+			crumbLink(c, pal, taskTitle(tk), "返回主任务", func() { o.show("", false) })
 			sep()
-			title := agentTitle(*selected)
-			ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
-			m, word := v.subagentState(selected)
-			statusTag(c, pal, m, word)
-		} else {
-			ui.Text(c, fmt.Sprintf("子代理 · %d", len(agents))).FontSize(13).FontWeight(600).SingleLine()
-		}
-	})
+			if selected != nil {
+				crumbLink(c, pal, "子代理", "全部子代理", func() { o.show("", true) })
+				sep()
+			}
+		})
+	}
+	if selected == nil {
+		h.title, h.tip, h.status = fmt.Sprintf("子代理 · %d", len(agents)), "", nil
+		return
+	}
+	h.title = agentTitle(*selected)
+	h.tip = h.title
+	h.status = func() {
+		m, word := v.subagentState(selected)
+		statusTag(c, pal, m, word)
+	}
+}
+
+func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	o := &tk.overview
+	selected, agents := shownAgent(tk)
 	if selected != nil && o.scroll.Y >= o.scroll.MaxY-1 {
 		o.scroll.Y = math.MaxFloat32
 	}
@@ -616,7 +637,8 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 		user(p)
 	}
 	last := ""
-	for _, e := range es {
+	for i := 0; i < len(es); i++ {
+		e := es[i]
 		switch e.Kind {
 		case events.User:
 			user(e.Text)
@@ -630,7 +652,19 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 		case events.Notice:
 			ui.Text(c, e.Text).FontSize(13).TextColor(c.Theme().TextMuted).Selectable()
 		case events.Tool:
-			agentToolRow(c, pal, tk, a, e)
+			// A run of calls stands together, as a stretch of the main
+			// task's steps does.
+			j := i
+			for j+1 < len(es) && es[j+1].Kind == events.Tool {
+				j++
+			}
+			run := es[i : j+1]
+			ui.Column(c).Key("child-steps:" + e.Key).Gap(2).Children(func() {
+				for _, e := range run {
+					agentToolRow(c, pal, tk, a, e)
+				}
+			})
+			i = j
 		}
 	}
 	if result := strings.TrimSpace(a.AgentResult); result != "" && result != last {
@@ -645,45 +679,72 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 }
 
+// agentToolRow is a child's call as the main task's stepRow draws one: the
+// chevron, the state in the gutter before the words, the words in the
+// muted ink (the one at work in the text's), 失败 once, and a click opens
+// what it was given and printed.
 func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry) {
+	t := c.Theme()
 	key := "child-tool:" + a.Key + ":" + e.Key
-	title := strings.TrimSpace(toolVerb(e.ToolName) + " " + entrySummary(*e))
-	open := tk.open[key]
-	if overviewRow(c, pal, key, title, false, func() {
-		agentArrow(c, pal, open)
-		ui.Icon(c, stepIcon(e.ToolName)).Size(14, 14).TextColor(pal.subtle).Shrink(0)
-		// The step's state follows its words, not the far edge of a wide
-		// page; a failed one says so in a word.
-		ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
-		switch {
-		case e.IsError:
-			stateMark(c, pal, markFail)
-			markTag(c, pal, c.Theme().Danger, "失败")
-		case e.Done:
-			stateMark(c, pal, markDone)
-		case a.AgentStatus == "running":
-			stateMark(c, pal, markRun)
-		default:
-			stateMark(c, pal, markRest)
-		}
-		ui.Spacer(c)
-	}) {
-		tk.open[key] = !open
+	brief, _ := stepBrief(e)
+	if brief == "" {
+		brief = toolVerb(e.ToolName)
+	}
+	open, seen := tk.open[key]
+	if !seen {
+		open = e.IsError
 	}
 	if open {
-		if e.Args != "" && e.Args != "{}" && toolVerb(e.ToolName) != "读取文件" {
-			codeBox(c, pal, e.Args, true)
-		}
-		out := e.Result
-		if out == "" {
-			out = e.Output
-		}
-		if out != "" {
-			codeBox(c, pal, out, true)
-		} else if !e.Done {
-			ui.Text(c, "暂无工具结果").FontSize(12).TextColor(pal.subtle)
-		}
+		brief = shownOutcome(e, brief)
 	}
+	busy := !e.Done && !e.IsError && a.AgentStatus == "running"
+	row := fadeBlock(timelineRow(c).Key(key).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade))
+	if row.Hovered() {
+		row.Background(pal.hover)
+	}
+	row.Children(func() {
+		stepChevron(c, pal, open)
+		switch {
+		case e.IsError:
+			stepGutter(c, pal, gutterFail)
+		case busy:
+			stepGutter(c, pal, gutterRun)
+		case e.Done:
+			stepGutter(c, pal, gutterDone)
+		default:
+			stepGutter(c, pal, gutterNone)
+		}
+		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(brief)
+		if busy {
+			txt.TextColor(t.Text).FontWeight(500)
+		}
+		if e.IsError && !(open && failedCommand(e)) {
+			markTag(c, pal, t.Danger, "失败")
+		}
+		ui.Spacer(c)
+	})
+	if row.Clicked() {
+		tk.open[key] = !open
+	}
+	if !open {
+		return
+	}
+	stepBody(c, func() {
+		ui.Column(c).Gap(8).Children(func() {
+			if e.Args != "" && e.Args != "{}" && toolVerb(e.ToolName) != "读取文件" {
+				codeBox(c, pal, e.Args, true)
+			}
+			out := e.Result
+			if out == "" {
+				out = e.Output
+			}
+			if out != "" {
+				codeBox(c, pal, out, true)
+			} else if !e.Done {
+				ui.Text(c, "暂无工具结果").FontSize(12).TextColor(pal.subtle)
+			}
+		})
+	})
 }
 
 // crumbLink is a parent on a path that goes back to it: small, in the faint

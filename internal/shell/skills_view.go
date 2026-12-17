@@ -485,7 +485,7 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 		}
 		// The path inside its scope, which is what names it; the whole one
 		// on hover (and 在 Finder 中显示 opens it).
-		ui.Text(c, s.skillRelPath(sk)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Selectable().Tooltip(sk.Dir)
+		ui.Text(c, s.skillRelPath(sk)).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").Selectable().Tooltip(sk.Dir)
 	})
 }
 
@@ -577,7 +577,7 @@ func (s *Shell) skillReader(c *ui.Context, pal *palette, sk app.Skill) {
 	st := &s.skills
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 		ui.Row(c).Height(32).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, st.file).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, st.file).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if smallIconButton(c, pal, icReload, "重新读取").Clicked() {
 				if st.file != "" {
 					s.readSkillFile(sk.Dir, st.file)

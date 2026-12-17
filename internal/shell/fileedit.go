@@ -54,7 +54,7 @@ func (s *Shell) editableFile(v *wsView, tk *taskView, meta filepreview.FileMeta)
 		return false, "只读：文件超过 2 MiB"
 	}
 	if v.ws.OwnerName() != workspace.Personal {
-		return false, "只读：组织托管的工作区不能在这里编辑文件"
+		return false, "只读：组织文件夹不能在这里编辑文件"
 	}
 	if tk != nil && s.readOnly(tk) {
 		return false, "只读：这个任务只能查看"

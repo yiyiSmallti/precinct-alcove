@@ -121,7 +121,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titl
 		list := s.askWorkspaces()
 		note := "会在你选的工作区里新建一个任务，用那个工作区的模型和权限运行；越界的操作照常问你，结果交回" + name + "。"
 		if len(list) == 0 {
-			note = "你还没有自己的项目工作区。先在侧栏添加一个项目文件夹，再回来选择；也可以拒绝。"
+			note = "你还没有自己的文件夹。先在侧栏添加一个，再回来选择；也可以拒绝。"
 		}
 		ui.Text(c, note).FontSize(12).TextColor(pal.subtle)
 		ui.Row(c).Gap(8).Wrap().Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {

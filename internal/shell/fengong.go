@@ -136,7 +136,7 @@ func (s *Shell) agentGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		// summary in the turn until the user asks for more.
 		open = active && !s.overviewDocked(c, v, &tk.overview)
 	}
-	title := fmt.Sprintf("派了 %d 个子代理", len(agents))
+	title := fmt.Sprintf("交给 %d 个子代理", len(agents))
 	if !open && len(agents) == 1 {
 		title = "子代理 · " + agentTitle(*agents[0])
 	}

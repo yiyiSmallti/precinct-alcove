@@ -44,7 +44,7 @@ var internalNames = []struct{ word, instead string }{
 	// in plain words now.
 	{"Index 已经不在了", "say what happened (没装好, or 已停止) and what to do"},
 	{"API key", "say API 密钥"},
-	{"能用的", "say 可派给"},
+	{"能用的", "say 可交给"},
 	{"才能开工", "say 才能开始"},
 	{"越界前先问你", "say 要动文件夹外的东西会先问你"},
 	{"点击后在原文件夹填入提示", "the suggestion itself names the next action"},

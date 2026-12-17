@@ -200,7 +200,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 				}
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icHome).Size(14, 14).TextColor(t.TextMuted)
+						ui.Icon(c, wsKinds[wsDefault].icon).Size(14, 14).TextColor(t.TextMuted)
 						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
 					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
