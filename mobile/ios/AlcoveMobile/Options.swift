@@ -89,8 +89,8 @@ struct OptionRow<Control: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizedStringKey(title)).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
-                    Text(LocalizedStringKey(detail)).font(.caption).foregroundStyle(Pc.ink3).lineLimit(2)
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
+                    Text(detail).font(.caption).foregroundStyle(Pc.ink3).lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 control
@@ -124,7 +124,7 @@ struct ConversationInfoSheet: View {
                     HStack(spacing: 12) {
                         if let task { ChatAvatar(workspace: c.workspace, task: task) }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(task?.title.isEmpty == false ? task!.title : String(localized: "新会话"))
+                            Text(task?.title.isEmpty == false ? task!.title : "新会话")
                                 .font(.headline).foregroundStyle(Pc.ink).lineLimit(2)
                             Text("\(task.map { model.agentTitle(c.workspace, $0) } ?? model.agentName) · \(model.place(c.workspace))")
                                 .font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
@@ -151,7 +151,7 @@ struct ConversationInfoSheet: View {
                             } label: {
                                 OptionRow(title: "运行方式", detail: "模型、思考强度和上下文", last: true) {
                                     HStack(spacing: 6) {
-                                        Text(model.currentModel.map { model.shortName($0) } ?? String(localized: "模型"))
+                                        Text(model.currentModel.map { model.shortName($0) } ?? "模型")
                                             .font(.subheadline).foregroundStyle(Pc.ink2).lineLimit(1).truncationMode(.middle)
                                         if !(model.currentModel?.efforts ?? []).isEmpty {
                                             EffortMeter(effort: model.runEffort, efforts: model.currentModel?.efforts ?? [])
@@ -182,7 +182,7 @@ struct ConversationInfoSheet: View {
                             .accessibilityIdentifier("info-review")
                         }
                         if let task {
-                            action(String(localized: "\(model.agentTitle(c.workspace, task)) 的其他会话"), "clock.arrow.circlepath") {
+                            action("\(model.agentTitle(c.workspace, task)) 的其他会话", "clock.arrow.circlepath") {
                                 dismiss()
                                 nav.push(.agent(agentKind(task)))
                             }
@@ -231,7 +231,7 @@ struct ConversationInfoSheet: View {
         Button(action: run) {
             HStack(spacing: 12) {
                 Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Pc.ink2).frame(width: 24)
-                Text(LocalizedStringKey(title)).font(.body).foregroundStyle(Pc.ink)
+                Text(title).font(.body).foregroundStyle(Pc.ink)
                 Spacer(minLength: 0)
                 Disclosure()
             }

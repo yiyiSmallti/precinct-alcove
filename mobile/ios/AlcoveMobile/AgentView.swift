@@ -158,7 +158,7 @@ private struct AgentThreadRow: View {
                         Text(agent.title).font(.body.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
                         Spacer(minLength: 4)
                         if let latest {
-                            Text(model.isRunning(latest.task.id) ? String(localized: "进行中") : When.ago(latest.task.updatedAt))
+                            Text(model.isRunning(latest.task.id) ? "进行中" : When.ago(latest.task.updatedAt))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(model.isRunning(latest.task.id) ? Pc.accent : Pc.ink3)
                         }
@@ -167,9 +167,9 @@ private struct AgentThreadRow: View {
                         Text(preview(latest)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
                         Spacer(minLength: 4)
                         if waiting > 0 {
-                            StatusChip(text: String(localized: "\(waiting) 待处理"), tone: .waiting)
+                            StatusChip(text: "\(waiting) 待处理", tone: .waiting)
                         } else if running > 1 {
-                            StatusChip(text: String(localized: "\(running) 个进行中"), tone: .running)
+                            StatusChip(text: "\(running) 个进行中", tone: .running)
                         } else if running == 1 {
                             StatusMark(tone: .running, size: 12)
                         }
@@ -199,12 +199,12 @@ private struct AgentThreadRow: View {
     private func preview(_ c: (workspace: String, task: TaskMeta)?) -> String {
         guard let c else {
             switch agent.kind {
-            case Permission.indexKind: return String(localized: "随时吩咐，在电脑上替你做事")
-            case "shell": return String(localized: "电脑终端里的会话")
-            default: return String(localized: "还没有会话，点开开始")
+            case Permission.indexKind: return "随时吩咐，在电脑上替你做事"
+            case "shell": return "电脑终端里的会话"
+            default: return "还没有会话，点开开始"
             }
         }
-        let title = c.task.title.isEmpty ? String(localized: "新会话") : c.task.title
+        let title = c.task.title.isEmpty ? "新会话" : c.task.title
         return c.workspace == model.scratchID ? title : "\(model.place(c.workspace)) · \(title)"
     }
 }
@@ -319,7 +319,7 @@ struct ConversationPage: View {
 
     private var title: String {
         if let t = model.task(conversation.workspace, conversation.session)?.title, !t.isEmpty { return t }
-        return String(localized: "新会话")
+        return "新会话"
     }
 }
 
@@ -398,7 +398,6 @@ struct MeSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 8)
 
-                    ComputerTools()
                     ListSection(title: "电脑")
                     ForEach(model.desktops) { d in
                         Button { model.select(d.id) } label: {
@@ -490,13 +489,13 @@ struct MeSheet: View {
     }
 
     private var linkLine: String {
-        var parts = [model.active?.deviceName ?? String(localized: "this.computer", defaultValue: "电脑")]
+        var parts = [model.active?.deviceName ?? "电脑"]
         switch model.link {
-        case .online(let t): parts.append(NSLocalizedString(t.label, comment: ""))
-        case .connecting: parts.append(String(localized: "连接中…"))
-        case .offline, .idle: parts.append(String(localized: "未连接"))
+        case .online(let t): parts.append(t.label)
+        case .connecting: parts.append("连接中…")
+        case .offline, .idle: parts.append("未连接")
         }
-        if model.readOnly { parts.append(String(localized: "只读")) }
+        if model.readOnly { parts.append("只读") }
         return parts.joined(separator: " · ")
     }
 }
@@ -592,7 +591,7 @@ private struct BotThreadRow: View {
         let preview: String = {
             if let t = last?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
             if let sig = bot.signature, !sig.isEmpty { return sig }
-            return String(localized: "电脑上的助手")
+            return "电脑上的助手"
         }()
         Button { nav.push(.bot(bot.id)) } label: {
             HStack(spacing: 12) {
@@ -609,7 +608,7 @@ private struct BotThreadRow: View {
                         Text(preview).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
                         Spacer(minLength: 4)
                         if bot.status == "busy" {
-                            StatusChip(text: bot.busy.map { String(localized: "\($0) 进行中") } ?? String(localized: "忙碌"), tone: .running)
+                            StatusChip(text: bot.busy.map { "\($0) 进行中" } ?? "忙碌", tone: .running)
                         } else if bot.status == "disabled" {
                             StatusChip(text: "已停用", tone: .quiet)
                         }
@@ -685,7 +684,7 @@ struct BotChatPage: View {
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField(bot?.status == "disabled" ? String(localized: "这个助手已停用") : String(localized: "给 \(bot?.name ?? String(localized: "助手")) 发消息…"), text: $draft, axis: .vertical)
+                    TextField(bot?.status == "disabled" ? "这个助手已停用" : "给 \(bot?.name ?? "助手") 发消息…", text: $draft, axis: .vertical)
                         .lineLimit(1...5)
                         .focused($focused)
                         .disabled(disabled)
@@ -731,7 +730,7 @@ private struct BotMessageBubble: View {
         HStack {
             if isMe { Spacer(minLength: 44) }
             VStack(alignment: isMe ? .trailing : .leading, spacing: 4) {
-                Text(text.isEmpty ? String(localized: "（卡片消息）") : text)
+                Text(text.isEmpty ? "（卡片消息）" : text)
                     .font(.body)
                     .foregroundStyle(isMe ? Pc.onAccent : Pc.ink)
                     .textSelection(.enabled)

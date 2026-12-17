@@ -137,14 +137,14 @@ public struct PunchFailure: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch kind {
-        case .unreachable: return String(localized: "打洞协调服务暂时连不上，只能试局域网和你填的地址")
+        case .unreachable: return "打洞协调服务暂时连不上，只能试局域网和你填的地址"
         case .offline:
-            let who = (deviceName ?? "").isEmpty ? String(localized: "this.computer", defaultValue: "电脑") : "「\(deviceName!)」"
-            return String(localized: "\(who)现在不在线，或者没有打开「通过 Alcove 服务从外网连接」")
-        case .symmetric: return String(localized: "你们俩的网络不允许直接互连（对称 NAT）")
-        case .blocked: return String(localized: "你这边的网络拦了直连需要的 UDP 流量")
-        case .noAnswer: return String(localized: "电脑那边的网络没有回应")
-        case .vpn: return String(localized: "手机上开着的 VPN/代理（比如 Shadowrocket、Clash）不让连接绕开它，打洞走不通。可以先关掉它再连，或者在它的设置里关掉「包含所有网络」")
+            let who = (deviceName ?? "").isEmpty ? "电脑" : "「\(deviceName!)」"
+            return "\(who)现在不在线，或者没有打开「通过 Alcove 服务从外网连接」"
+        case .symmetric: return "你们俩的网络不允许直接互连（对称 NAT）"
+        case .blocked: return "你这边的网络拦了直连需要的 UDP 流量"
+        case .noAnswer: return "电脑那边的网络没有回应"
+        case .vpn: return "手机上开着的 VPN/代理（比如 Shadowrocket、Clash）不让连接绕开它，打洞走不通。可以先关掉它再连，或者在它的设置里关掉「包含所有网络」"
         }
     }
 
@@ -275,7 +275,7 @@ enum Puncher {
     static func receive(_ ws: URLSessionWebSocketTask, until deadline: Date) async throws -> Signal.Msg {
         while true {
             let left = deadline.timeIntervalSinceNow
-            guard left > 0 else { throw AlcoveError.timeout(String(localized: "协调服务")) }
+            guard left > 0 else { throw AlcoveError.timeout("协调服务") }
             let msg = try await withTimeout(left) { try await ws.receive() }
             if case .string(let s) = msg, let m = try? JSONDecoder().decode(Signal.Msg.self, from: Data(s.utf8)) {
                 return m
@@ -370,7 +370,7 @@ func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ op: @escaping @Sendable
         g.addTask { try await op() }
         g.addTask {
             try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1e9))
-            throw AlcoveError.timeout(String(localized: "等待"))
+            throw AlcoveError.timeout("等待")
         }
         defer { g.cancelAll() }
         return try await g.next()!

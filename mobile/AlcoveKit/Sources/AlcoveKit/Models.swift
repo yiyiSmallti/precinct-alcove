@@ -89,7 +89,7 @@ public struct TerminalMeta: Codable, Sendable, Equatable {
         switch program {
         case "claude": return "Claude Code"
         case "codex": return "Codex"
-        default: return String(localized: "终端")
+        default: return "终端"
         }
     }
 }
@@ -169,7 +169,7 @@ public struct TerminalSessionInfo: Codable, Sendable, Equatable {
         switch program {
         case "claude": return "Claude Code"
         case "codex": return "Codex"
-        default: return String(localized: "终端")
+        default: return "终端"
         }
     }
 }
@@ -400,9 +400,9 @@ public struct ModelChoice: Codable, Sendable, Equatable {
     public func sizeName(_ n: Int) -> String {
         let m = max ?? 0
         switch true {
-        case n == 0: return String(localized: "自动（\(Self.tokens(window ?? 0))）")
-        case n > m: return String(localized: "\(Self.tokens(n))（大于窗口）")
-        case n == m: return String(localized: "\(Self.tokens(n))（最大）")
+        case n == 0: return "自动（\(Self.tokens(window ?? 0))）"
+        case n > m: return "\(Self.tokens(n))（大于窗口）"
+        case n == m: return "\(Self.tokens(n))（最大）"
         default: return Self.tokens(n)
         }
     }
@@ -509,7 +509,7 @@ public struct DesktopSettings: Sendable, Equatable {
     public static let thresholds = [50, 60, 70, 80, 90]
     /// The desktop's words for catalog.Efforts; "" is the service's default.
     public static func effortName(_ effort: String) -> String {
-        ["": String(localized: "默认"), "off": String(localized: "关闭"), "minimal": String(localized: "最少"), "low": String(localized: "低"), "medium": String(localized: "中"), "high": String(localized: "高"), "xhigh": String(localized: "超高"), "max": String(localized: "极限")][effort] ?? effort
+        ["": "默认", "off": "关闭", "minimal": "最少", "low": "低", "medium": "中", "high": "高", "xhigh": "超高", "max": "极限"][effort] ?? effort
     }
 }
 

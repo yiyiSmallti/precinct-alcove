@@ -104,8 +104,8 @@ struct ReplyVisual: View {
         case .chart(let series):
             if let title = series.title, !title.isEmpty { return title }
             let type = mode ?? series.type
-            return type == "pie" ? String(localized: "饼图") : type == "line" ? String(localized: "折线图") : String(localized: "柱状图")
-        case .flow: return String(localized: "流程图")
+            return type == "pie" ? "饼图" : type == "line" ? "折线图" : "柱状图"
+        case .flow: return "流程图"
         }
     }
 }
@@ -159,9 +159,9 @@ private struct SeriesView: View {
 
     private var modes: some View {
         HStack(spacing: 2) {
-            modeButton("bar", String(localized: "柱状"))
-            modeButton("line", String(localized: "折线"))
-            if canPie { modeButton("pie", String(localized: "占比")) }
+            modeButton("bar", "柱状")
+            modeButton("line", "折线")
+            if canPie { modeButton("pie", "占比") }
         }
         .padding(3)
         .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl))
@@ -447,7 +447,7 @@ struct VisualMenu: View {
     }
 
     private func chart(_ title: String, _ type: String) -> some View {
-        Button(LocalizedStringKey(title)) {
+        Button(title) {
             append(#"请用 chart 代码块绘制\#(title)，JSON 格式为 {"type":"\#(type)","title":"标题","labels":["项目"],"values":[1]}，请替换成实际数据。"#)
         }
     }

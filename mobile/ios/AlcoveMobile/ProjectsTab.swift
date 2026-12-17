@@ -124,9 +124,9 @@ struct ContactRow<Avatar: View, Trailing: View>: View {
         HStack(spacing: 12) {
             avatar
             VStack(alignment: .leading, spacing: 3) {
-                Text(LocalizedStringKey(title)).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
                 if !subtitle.isEmpty {
-                    Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
+                    Text(subtitle).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
@@ -152,13 +152,13 @@ private struct ProjectContactRow: View {
         let tasks = model.tasks(in: workspace)
         let waiting = tasks.filter { model.waiting($0.id) }.count
         let running = tasks.filter { model.isRunning($0.id) }.count
-        ContactRow(title: model.place(workspace), subtitle: tasks.isEmpty ? (model.workspace(workspace)?.dir ?? "") : String(localized: "\(tasks.count) 个会话 · \(When.ago(tasks.first?.updatedAt))")) {
+        ContactRow(title: model.place(workspace), subtitle: tasks.isEmpty ? (model.workspace(workspace)?.dir ?? "") : "\(tasks.count) 个会话 · \(When.ago(tasks.first?.updatedAt))") {
             ProjectAvatar(workspace: workspace, size: 46)
         } trailing: {
             if waiting > 0 {
-                StatusChip(text: String(localized: "\(waiting) 待处理"), tone: .waiting)
+                StatusChip(text: "\(waiting) 待处理", tone: .waiting)
             } else if running > 0 {
-                StatusChip(text: String(localized: "\(running) 进行中"), tone: .running)
+                StatusChip(text: "\(running) 进行中", tone: .running)
             }
         }
     }
@@ -277,10 +277,7 @@ struct ProjectPage: View {
                     showWhere: false, canStart: false, start: {}, open: nav.open,
                     emptyTitle: activityFilter == nil ? "还没有会话" : "没有匹配的会话") {
             ProjectAvatar(workspace: workspace, size: 72)
-        } actions: {
-            ProjectTools(workspace: workspace)
-            ProjectOverview(tasks: tasks, filter: $activityFilter)
-        }
+        } actions: { ProjectOverview(tasks: tasks, filter: $activityFilter) }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
                 Composer(mode: .new($target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }
@@ -347,12 +344,12 @@ struct AgentPage: View {
 
     private var detail: String {
         switch kind {
-        case Permission.indexKind: return String(localized: "你的助手，在电脑上替你做事")
-        case "shell": return String(localized: "电脑终端里的 Shell")
+        case Permission.indexKind: return "你的助手，在电脑上替你做事"
+        case "shell": return "电脑终端里的 Shell"
         default:
             let c = model.contact(for: kind)
-            if c.runtime == nil { return String(localized: "在电脑终端里运行") }
-            return model.providers.first { $0.kind == c.runtime }?.readOnly == true ? String(localized: "只读") : ""
+            if c.runtime == nil { return "在电脑终端里运行" }
+            return model.providers.first { $0.kind == c.runtime }?.readOnly == true ? "只读" : ""
         }
     }
 

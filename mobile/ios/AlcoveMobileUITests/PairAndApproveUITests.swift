@@ -44,102 +44,11 @@ final class PairAndApproveUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// The tests look for the app's Chinese words, whatever the simulator speaks.
-    private static func installed(language: String) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(\(language))"]
-        return app
-    }
-
-    /// Driven by e2e/mobile_pair_ui_test.go, which runs both computers.
-    func testPairSecondComputerKeepsTheFirstQueue() throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let first = env["ALCOVE_PAIR_FIRST"], let second = env["ALCOVE_PAIR_SECOND"],
-              let folder = env["ALCOVE_UI_OUT"] else {
-            throw XCTSkip("由 e2e/mobile_pair_ui_test.go 启动两台电脑并提供配对码")
-        }
-        let out = URL(fileURLWithPath: folder, isDirectory: true)
-        self.out = out
-        func ask(_ name: String) throws {
-            let file = out.appendingPathComponent(name)
-            try Data().write(to: file)
-            let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                !FileManager.default.fileExists(atPath: file.path)
-            }, object: nil)
-            wait(for: [gone], timeout: 60)
-        }
-        func text(_ part: String) -> XCUIElement {
-            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
-        }
-        func enter(_ code: String) {
-            let field = element("pair-code")
-            XCTAssertTrue(field.waitForExistence(timeout: 30))
-            app.buttons["改用配对码"].tap()
-            field.typeText(code)
-            element("pair-submit").tap()
-        }
-
-        app = Self.installed(language: "zh-Hans")
-        app.launch()
-        enter(first)
-        XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 30))
-        element("pair-confirm").tap()
-        XCTAssertTrue(element("composer").waitForExistence(timeout: 30))
-        XCTAssertTrue(element("agent-index").waitForExistence(timeout: 30))
-
-        // The first computer goes away; a message waits for it.
-        try ask("first-stop")
-        XCTAssertTrue(text("First-Mac").waitForExistence(timeout: 60))
-        element("composer").tap()
-        element("composer").typeText("queued-for-first")
-        element("composer-send").tap()
-        let waiting = app.buttons["待发 1"]
-        XCTAssertTrue(waiting.waitForExistence(timeout: 10))
-        shot("pair-1-queued")
-
-        // The safety check of the second one stays until it is answered.
-        element("open-me").tap()
-        element("me-add-desktop").tap()
-        enter(second)
-        XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 30))
-        sleep(2)
-        XCTAssertTrue(element("pair-confirm").isHittable, "切换电脑后核对页消失了")
-        XCTAssertFalse(element("me-done").exists)
-        shot("pair-2-safety")
-        element("pair-confirm").tap()
-        XCTAssertTrue(element("open-me").waitForExistence(timeout: 15))
-
-        // Back on the first one, its message goes out by itself.
-        try ask("first-start")
-        element("open-me").tap()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "First-Mac")).firstMatch.tap()
-        XCTAssertTrue(element("agent-index").waitForExistence(timeout: 60))
-        if waiting.waitForExistence(timeout: 5) {
-            let sent = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in
-                guard waiting.exists, waiting.isHittable else { return !waiting.exists }
-                waiting.tap()
-                defer { app!.swipeDown(velocity: .fast) }
-                // Without a runtime the computer turns it down.
-                return app!.buttons["重新发送"].waitForExistence(timeout: 3)
-            }, object: nil)
-            wait(for: [sent], timeout: 60)
-        }
-        shot("pair-3-sent")
-        app.terminate()
-
-        // The English interface says in English what is wrong.
-        try ask("first-stop")
-        app = Self.installed(language: "en")
-        app.launch()
-        XCTAssertTrue(text("Can't connect to First-Mac").waitForExistence(timeout: 60))
-        shot("pair-4-english")
-    }
-
     func testDemoNavigation() throws {
         guard ProcessInfo.processInfo.environment["ALCOVE_DEMO_UI"] == "1" else {
             throw XCTSkip("需要独立的未配对模拟器")
         }
-        app = Self.installed(language: "zh-Hans")
+        app = XCUIApplication()
         app.launch()
         XCTAssertTrue(element("pair-code").waitForExistence(timeout: 15))
         shot("pair")
@@ -175,7 +84,7 @@ final class PairAndApproveUITests: XCTestCase {
         guard ProcessInfo.processInfo.environment["ALCOVE_DEMO_UI"] == "1" else {
             throw XCTSkip("需要独立的演示模拟器")
         }
-        app = Self.installed(language: "zh-Hans")
+        app = XCUIApplication()
         app.launch()
         if element("pair-code").waitForExistence(timeout: 5) {
             app.buttons["改用配对码"].tap()
@@ -201,7 +110,7 @@ final class PairAndApproveUITests: XCTestCase {
             throw XCTSkip("需要独立的演示模拟器")
         }
         out = ProcessInfo.processInfo.environment["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        app = Self.installed(language: "zh-Hans")
+        app = XCUIApplication()
         app.launch()
         if element("pair-code").waitForExistence(timeout: 3) {
             app.buttons["改用配对码"].tap()
@@ -315,7 +224,7 @@ final class PairAndApproveUITests: XCTestCase {
         out = env["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         var observed: [String: Any] = [:]
 
-        app = Self.installed(language: "zh-Hans")
+        app = XCUIApplication()
         app.launch()
 
         // 1. Pair.

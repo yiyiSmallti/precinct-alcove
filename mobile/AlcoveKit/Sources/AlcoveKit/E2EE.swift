@@ -87,14 +87,14 @@ public enum E2EE {
         let sHelloBytes = try await readFrame(reader, max: maxHandshakeFrame)
         let sHello: Hello
         do { sHello = try JSONDecoder().decode(Hello.self, from: sHelloBytes) } catch {
-            throw AlcoveError.protocolError(String(localized: "对方的握手消息无法解析"))
+            throw AlcoveError.protocolError("对方的握手消息无法解析")
         }
         guard sHello.p == protocolVersion, sHello.n.count == 32 else {
-            throw AlcoveError.protocolError(String(localized: "对方的加密协议版本不兼容"))
+            throw AlcoveError.protocolError("对方的加密协议版本不兼容")
         }
         let serverEph: Curve25519.KeyAgreement.PublicKey
         do { serverEph = try .init(rawRepresentation: sHello.e) } catch {
-            throw AlcoveError.protocolError(String(localized: "对方的临时公钥无效"))
+            throw AlcoveError.protocolError("对方的临时公钥无效")
         }
         let shared = try eph.sharedSecretFromKeyAgreement(with: serverEph)
         let ikm = shared.withUnsafeBytes { SymmetricKey(data: Data($0)) }
@@ -108,20 +108,20 @@ public enum E2EE {
         let sAuthPlain = try openHandshake(hsS2C, seq: 1, sAuthEnc, aad: transcript)
         let sAuth: AuthPayload
         do { sAuth = try JSONDecoder().decode(AuthPayload.self, from: sAuthPlain) } catch {
-            throw AlcoveError.protocolError(String(localized: "对方的身份消息无法解析"))
+            throw AlcoveError.protocolError("对方的身份消息无法解析")
         }
         guard !sAuth.deviceId.isEmpty, sAuth.pubKey.count == 32, sAuth.sig.count == 64 else {
-            throw AlcoveError.protocolError(String(localized: "对方的身份消息不完整"))
+            throw AlcoveError.protocolError("对方的身份消息不完整")
         }
         let serverKey = try Curve25519.Signing.PublicKey(rawRepresentation: sAuth.pubKey)
         guard serverKey.isValidSignature(sAuth.sig, for: signInput("server", transcript)) else {
-            throw AlcoveError.protocolError(String(localized: "对方的签名校验失败"))
+            throw AlcoveError.protocolError("对方的签名校验失败")
         }
         guard sAuth.deviceId == expectID else {
-            throw AlcoveError.protocolError(String(localized: "连上的不是这台电脑（设备 ID 不符）"))
+            throw AlcoveError.protocolError("连上的不是这台电脑（设备 ID 不符）")
         }
         guard sAuth.pubKey == expectKey else {
-            throw AlcoveError.protocolError(String(localized: "电脑的公钥与配对时不符，可能被冒充，已断开"))
+            throw AlcoveError.protocolError("电脑的公钥与配对时不符，可能被冒充，已断开")
         }
 
         // ClientAuth.
@@ -138,19 +138,19 @@ public enum E2EE {
         let ackEnc = try await readFrame(reader, max: maxHandshakeFrame)
         let ackPlain = try openHandshake(hsS2C, seq: 2, ackEnc, aad: transcript)
         guard let ack = try? JSONDecoder().decode(Ack.self, from: ackPlain) else {
-            throw AlcoveError.protocolError(String(localized: "对方的确认消息无法解析"))
+            throw AlcoveError.protocolError("对方的确认消息无法解析")
         }
         guard ack.ok else {
             throw AlcoveError.rejected(describeRejection(ack.error))
         }
         guard ack.claimWanted != true else {
-            throw AlcoveError.protocolError(String(localized: "对方要求身份提供方的凭证，手机端不持有"))
+            throw AlcoveError.protocolError("对方要求身份提供方的凭证，手机端不持有")
         }
         // A desktop that accepted the phone on its account proof proves the
         // same secret back; a wrong proof means it is not the account's.
         if let account, let mac = ack.accountMac,
            mac != accountMAC(account.secret, role: "server", transcript: transcript) {
-            throw AlcoveError.protocolError(String(localized: "对方没能证明是同一账号的电脑，已断开"))
+            throw AlcoveError.protocolError("对方没能证明是同一账号的电脑，已断开")
         }
 
         let c2s = deriveBytes(ikm, transcript, "alcove-e2ee/1/app-c2s", 36)
@@ -170,15 +170,15 @@ public enum E2EE {
 
     static func describeRejection(_ msg: String?) -> String {
         switch msg ?? "" {
-        case "invalid or expired pairing token": return String(localized: "配对码已失效或已被使用，请在电脑上重新生成")
-        case "device is not trusted": return String(localized: "这台电脑已不信任这部手机，请重新配对")
-        case let m where m.contains("revoked"): return String(localized: "这部手机已被电脑移除，请重新配对")
-        case let m where m.contains("public key does not match"): return String(localized: "手机的密钥与电脑记录的不符，请重新配对")
+        case "invalid or expired pairing token": return "配对码已失效或已被使用，请在电脑上重新生成"
+        case "device is not trusted": return "这台电脑已不信任这部手机，请重新配对"
+        case let m where m.contains("revoked"): return "这部手机已被电脑移除，请重新配对"
+        case let m where m.contains("public key does not match"): return "手机的密钥与电脑记录的不符，请重新配对"
         case let m where m.contains("voucher from an untrusted"):
-            return String(localized: "这台电脑还不信任把账号交给这部手机的那台电脑：先让两台电脑互相信任，或扫这台电脑的配对码")
+            return "这台电脑还不信任把账号交给这部手机的那台电脑：先让两台电脑互相信任，或扫这台电脑的配对码"
         case let m where m.contains("account claim"):
-            return String(localized: "这台电脑没认可这部手机的账号：确认两台电脑登录的是同一账号、信任口令相同，且开着「同账号自动信任」")
-        case "": return String(localized: "未说明原因")
+            return "这台电脑没认可这部手机的账号：确认两台电脑登录的是同一账号、信任口令相同，且开着「同账号自动信任」"
+        case "": return "未说明原因"
         case let m: return m
         }
     }
@@ -219,12 +219,12 @@ public enum E2EE {
     }
 
     static func openHandshake(_ key: SymmetricKey, seq: UInt64, _ ct: Data, aad: Data) throws -> Data {
-        guard ct.count >= 16 else { throw AlcoveError.protocolError(String(localized: "握手消息过短")) }
+        guard ct.count >= 16 else { throw AlcoveError.protocolError("握手消息过短") }
         do {
             let box = try AES.GCM.SealedBox(nonce: handshakeNonce(seq), ciphertext: ct.prefix(ct.count - 16), tag: ct.suffix(16))
             return try AES.GCM.open(box, using: key, authenticating: aad)
         } catch {
-            throw AlcoveError.protocolError(String(localized: "握手消息解密失败"))
+            throw AlcoveError.protocolError("握手消息解密失败")
         }
     }
 
@@ -238,7 +238,7 @@ public enum E2EE {
     static func readFrame(_ r: StreamReader, max: Int) async throws -> Data {
         let hdr = try await r.readExact(4)
         let n = hdr.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.bigEndian
-        guard Int(n) <= max else { throw AlcoveError.protocolError(String(localized: "帧长度 \(n) 超出上限")) }
+        guard Int(n) <= max else { throw AlcoveError.protocolError("帧长度 \(n) 超出上限") }
         return try await r.readExact(Int(n))
     }
 
@@ -313,14 +313,14 @@ final class SecureChannel: MessageChannel, @unchecked Sendable {
     /// Reads and decrypts the next frame.
     func receive() async throws -> Data {
         let ct = try await E2EE.readFrame(reader, max: E2EE.maxDataFrame)
-        guard ct.count >= 16 else { throw AlcoveError.protocolError(String(localized: "数据帧过短")) }
+        guard ct.count >= 16 else { throw AlcoveError.protocolError("数据帧过短") }
         let n = try nonce(readSalt, readSeq)
         let plain: Data
         do {
             let box = try AES.GCM.SealedBox(nonce: n, ciphertext: ct.prefix(ct.count - 16), tag: ct.suffix(16))
             plain = try AES.GCM.open(box, using: readKey)
         } catch {
-            throw AlcoveError.protocolError(String(localized: "数据帧 \(readSeq) 解密失败"))
+            throw AlcoveError.protocolError("数据帧 \(readSeq) 解密失败")
         }
         readSeq += 1
         return plain

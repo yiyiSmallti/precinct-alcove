@@ -43,7 +43,7 @@ private struct ActivityBar: View {
                 Button { toggle(p.name) } label: {
                     HStack(spacing: 5) {
                         Circle().fill(p.color).frame(width: 8, height: 8)
-                        Text("\(NSLocalizedString(p.name, comment: "")) \(p.count)").font(.footnote.monospacedDigit())
+                        Text("\(p.name) \(p.count)").font(.footnote.monospacedDigit())
                     }
                     .foregroundStyle(active ? Pc.ink : Pc.ink2)
                     .padding(.horizontal, 9).frame(minHeight: 34)
@@ -78,11 +78,11 @@ struct TurnProgress: View {
                 ], selected: $filter)
                 if let filter {
                     let matches = activity.steps.filter { $0.stepState.rawValue == filter }
-                    if matches.isEmpty { Text("当前没有\(NSLocalizedString(filter, comment: ""))的步骤").font(.footnote).foregroundStyle(Pc.ink2) }
+                    if matches.isEmpty { Text("当前没有\(filter)的步骤").font(.footnote).foregroundStyle(Pc.ink2) }
                     ForEach(matches) { row in
                         let verb = ToolVerb.of(row.toolName)
                         HStack(alignment: .firstTextBaseline) {
-                            Label(row.agent.isEmpty ? verb.verb : String(localized: "子代理"), systemImage: verb.icon).foregroundStyle(Pc.ink)
+                            Label(row.agent.isEmpty ? verb.verb : "子代理", systemImage: verb.icon).foregroundStyle(Pc.ink)
                             Text(ToolArgs.summary(row.args, tool: row.toolName)).foregroundStyle(Pc.ink2).lineLimit(2)
                         }
                         .font(.footnote).accessibilityElement(children: .combine)
@@ -116,8 +116,8 @@ enum ProjectFilter: Equatable {
 
     var title: String {
         switch self {
-        case .status(let name): return NSLocalizedString(name, comment: "")
-        case .day(let day): return String(localized: "\(day.formatted(.dateTime.month().day())) 更新")
+        case .status(let name): return name
+        case .day(let day): return day.formatted(.dateTime.month().day()) + " 更新"
         }
     }
 }
@@ -204,7 +204,7 @@ struct ProjectOverview: View {
         let counts = Dictionary(grouping: tasks.compactMap(\.updatedAt)) { calendar.startOfDay(for: $0) }
         return (-6...0).compactMap { offset in
             guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { return nil }
-            return Day(date: day, day: offset == 0 ? String(localized: "今天") : "\(calendar.component(.month, from: day))/\(calendar.component(.day, from: day))",
+            return Day(date: day, day: offset == 0 ? "今天" : "\(calendar.component(.month, from: day))/\(calendar.component(.day, from: day))",
                        count: counts[day]?.count ?? 0)
         }
     }

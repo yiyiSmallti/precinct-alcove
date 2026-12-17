@@ -66,10 +66,8 @@ struct RootView: View {
             EmptyState(symbol: "key.slash", title: "无法启动", text: err) {}
                 .frame(maxHeight: .infinity)
                 .background(Pc.ground.ignoresSafeArea())
-        } else if model.desktops.isEmpty || model.onboarding || model.unverified != nil {
-            // The safety check replaces the tabs: switching to the new
-            // computer closes every sheet and stack it could sit in.
-            NavigationStack { PairView(onboarding: model.desktops.isEmpty || model.onboarding) }
+        } else if model.desktops.isEmpty || model.onboarding {
+            NavigationStack { PairView(onboarding: true) }
         } else {
             MainTabs()
         }
