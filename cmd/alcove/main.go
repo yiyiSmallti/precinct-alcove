@@ -342,6 +342,7 @@ func main() {
 				}
 			}
 			close(ready)
+			s.StartPorts(context.Background())
 			s.StartUpdates(context.Background())
 		}()
 	})

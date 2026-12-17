@@ -27,6 +27,7 @@ const Supported = runtime.GOOS == "darwin" || runtime.GOOS == "linux"
 type Conn struct {
 	launch   pty.Options
 	onReport func(Report)
+	onOutput func([]byte)
 
 	once    sync.Once
 	started chan struct{}
@@ -93,6 +94,13 @@ func (c *Conn) Read(b []byte) (int, error) {
 	}
 	n, err := c.p.Read(b)
 	if n > 0 {
+		c.mu.Lock()
+		onOutput := c.onOutput
+		c.mu.Unlock()
+		if onOutput != nil {
+			chunk := append([]byte(nil), b[:n]...)
+			onOutput(chunk)
+		}
 		for _, ev := range c.scan.Scan(b[:n]) {
 			switch {
 			case ev.Query:
@@ -113,6 +121,24 @@ func (c *Conn) Read(b []byte) (int, error) {
 		}
 	}
 	return n, err
+}
+
+// SetOnOutput calls fn with a copy of each chunk the program writes, on the
+// reading goroutine.
+func (c *Conn) SetOnOutput(fn func([]byte)) {
+	c.mu.Lock()
+	c.onOutput = fn
+	c.mu.Unlock()
+}
+
+// Pid is the program's process id, 0 before it started.
+func (c *Conn) Pid() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.p == nil {
+		return 0
+	}
+	return c.p.Pid()
 }
 
 // Write types into the program.

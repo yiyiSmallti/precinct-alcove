@@ -143,9 +143,10 @@ type termState struct {
 	exited     func() <-chan struct{}
 	code       func() int // the exit code once exited (with exited, or nil)
 	stop       chan struct{}
-	gen        int  // counts launches; callbacks of an earlier one are dropped
-	codexHooks bool // wait for a hook identity before discovering a new rollout
-	starts     int  // programs started, for the e2e's pid check
+	gen        int    // counts launches; callbacks of an earlier one are dropped
+	codexHooks bool   // wait for a hook identity before discovering a new rollout
+	starts     int    // programs started, for the e2e's pid check
+	ptyID      string // the running terminal's id in the port URL watcher
 
 	launching bool
 	// run is the gen of the program that runs (or last ran); gen moves on
@@ -558,6 +559,8 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if ts.gen != gen {
 		return
 	}
+	wsID, taskID := v.ws.ID, tk.meta.ID
+	ptyID := fmt.Sprintf("term:%s:%s:%d", wsID, taskID, gen)
 	ts.launching = false
 	// The login-shell lookup can finish after HangUpTerminals has already
 	// visited this task. Do not start a new process during shutdown.
@@ -698,6 +701,9 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	if conn != nil {
 		opts.Conn = conn
+		conn.SetOnOutput(func(chunk []byte) {
+			s.portTerminalOutput(wsID, taskID, ptyID, chunk)
+		})
 	}
 	term, err = vterm.New(opts)
 	if err != nil {
@@ -710,6 +716,19 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	ts.term, ts.hooks, ts.hist = term, server, nil
 	ts.byAlcove = false
+	ts.ptyID = ptyID
+	s.portBindTerminal(wsID, taskID, ptyID)
+	if conn != nil {
+		c := conn
+		go func() {
+			<-c.Exited()
+			if pid := c.Pid(); pid > 0 {
+				s.portNoteTerminalPID(wsID, taskID, ptyID, pid)
+			}
+		}()
+	} else {
+		go s.portWatchTerminalScreen(term, wsID, taskID, ptyID)
+	}
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).
 	ts.code = nil
@@ -1475,6 +1494,10 @@ func (s *Shell) endTerminalByAlcove(v *wsView, tk *taskView) {
 // its scrollback, and drops what waited on it.
 func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	ts := tk.term
+	if ts.ptyID != "" {
+		s.portReleaseTerminal(v.ws.ID, tk.meta.ID, ts.ptyID)
+		ts.ptyID = ""
+	}
 	term := ts.term
 	ts.term = nil
 	history := term.History()

@@ -37,6 +37,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.window(c, pal, ui.Row(c).Fill())
 		s.undoToast(c, pal)
 		s.taskAlertToast(c, pal)
+		s.portToast(c, pal)
 		s.planDialog(c, pal)
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
