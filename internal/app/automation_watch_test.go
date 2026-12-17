@@ -255,10 +255,10 @@ func TestAutomationTemplateEvents(t *testing.T) {
 
 func TestAutomationLiveProblems(t *testing.T) {
 	for said, want := range map[string]string{
-		`unknown command "webhook" for "gh"`:                "gh extension install",
-		"Error: Hook already exists on this repository":     "只允许一个",
+		`unknown command "webhook" for "gh"`:                 "gh extension install",
+		"Error: Hook already exists on this repository":      "只允许一个",
 		"HTTP 404: Not Found (https://api.github.com/repos)": "管理权限",
-		"error receiving json event":                        "稍后自动重连",
+		"error receiving json event":                         "稍后自动重连",
 	} {
 		if got := liveProblem(said).Error(); !strings.Contains(got, want) {
 			t.Errorf("%q: %q", said, got)
