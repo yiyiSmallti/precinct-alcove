@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/awake"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/cliusage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/identity"
@@ -349,6 +351,8 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
+	CLI          *cliusage.Store
+	Power        awake.Keeper
 	spaceUse     checkoutUse
 	computer     computerAccess
 	ChatLinks    externalChats
@@ -504,6 +508,7 @@ func New(cfg Config) (*App, error) {
 	speech.SweepRecordings(l.SpeechDir())
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	a.Vault = vault.New(filepath.Join(l.Root, "vault.bin"))
+	a.CLI = &cliusage.Store{Path: filepath.Join(l.Root, "cli-usage.json"), Secrets: cfg.Secrets}
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
 	a.initTask41()
 	a.Sandboxes = a.newSandboxes()
@@ -719,6 +724,7 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	a.Power.Set(false)
 	a.StopWebClient()
 	a.closeAutomations()
 	if a.ChatLinks.Manager != nil {
@@ -1479,10 +1485,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		if err != nil {
 			return nil, err
 		}
-		hostEnv, err := gitNativeLaunch(rc, extra)
+		hostEnv, generation, err := a.cliLaunch(rc.kind, owner, extra)
 		if err != nil {
 			return nil, err
 		}
+		gitEnv, err := gitNativeLaunch(rc, extra)
+		if err != nil {
+			return nil, err
+		}
+		hostEnv = append(hostEnv, gitEnv...)
+		rc.routeGeneration += generation
 		if skillDirs != "" {
 			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
 		}

@@ -43,7 +43,7 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
-	if sshPrompt() {
+	if runCodexAccount() || sshPrompt() {
 		return
 	}
 	if handled, err := app.RunGitNativeCLI(); handled {

@@ -117,6 +117,9 @@ type Shell struct {
 	schedulerUI
 	cliUI
 	usage usageState
+	cli   cliStatus
+	// StatusPorts returns cached local port labels without blocking the UI.
+	StatusPorts func() []string
 	waitingState
 	notifications notificationsUI
 	browserTabsState
@@ -236,10 +239,11 @@ type queuedMsg struct {
 type taskView struct {
 	// flush finishes the last save of meta, for a caller off the UI thread
 	// that needs it on disk; it does nothing once that is written.
-	flush  func()
-	mirror remoteMirror // a task of the shown device (remote_transcript.go)
-	branch *chatAction  // a rewind or fork under way (chat_branch.go)
-	chat   chatState
+	flush          func()
+	quotaContinued bool
+	mirror         remoteMirror // a task of the shown device (remote_transcript.go)
+	branch         *chatAction  // a rewind or fork under way (chat_branch.go)
+	chat           chatState
 	// Cache the ticket for the exact first message, not the current title.
 	ticketPrompt, ticketID string
 	vaultAsk               *vaultAsk
@@ -456,6 +460,7 @@ func (s *Shell) now(fn func()) {
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
+	s.loadCLI()
 	s.post(s.loadShortcuts)
 	if s.App != nil {
 		s.App.Terminals = s

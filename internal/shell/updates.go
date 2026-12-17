@@ -253,9 +253,13 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 		})
 		s.mailPref(c, pal)
 		prefRow(c, pal, tx("防止睡眠"), "", func() {
-			on := s.updates.keepAwake.Load()
+			on := s.KeepAwake() || s.cli.cfg.Awake == 1
 			if toggle(c, &on).Label(tx("有任务在跑时不睡眠")).Changed() {
-				s.setKeepAwake(on)
+				if !on {
+					s.selectAwake(0)
+				} else {
+					s.setKeepAwake(true)
+				}
 			}
 		})
 	})
@@ -263,8 +267,15 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 
 // setKeepAwake saves this device's Settings.KeepAwake.
 func (s *Shell) setKeepAwake(on bool) {
-	s.updates.keepAwake.Store(on)
-	s.updateDeviceSettings(func(st *app.Settings) { st.KeepAwake = on })
+	s.cacheKeepAwake(on)
+	go func() {
+		s.settingsSave.Lock()
+		err := s.App.SaveKeepAwake(on)
+		s.settingsSave.Unlock()
+		if err != nil {
+			s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
+		}
+	}()
 }
 
 // Updates are this device's: these save its settings even while the window
