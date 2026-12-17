@@ -27,6 +27,8 @@ type filePreviewState struct {
 	plugin bool
 	// edit is set while the file is being edited here.
 	edit *fileEdit
+	// pin is where a file opened from 查看改动 must stay, nil for others.
+	pin *filePin
 	// starting is set while a plugin's editor is starting for the file.
 	starting bool
 }
@@ -126,7 +128,13 @@ func (s *Shell) closeFilePreview(ws string) {
 
 // openFilePreview opens path in the workspace's right-hand file preview pane.
 // Directories fall back to opening with the system default file manager.
-func (s *Shell) openFilePreview(ws, path string) {
+func (s *Shell) openFilePreview(ws, path string, pin *filePin) {
+	if pin != nil {
+		if _, err := pin.stat(); err != nil {
+			s.post(func() { s.notice = "无法打开文件：" + describe(err) })
+			return
+		}
+	}
 	meta := filepreview.Inspect(path)
 	if meta.IsDir {
 		s.openDefault(path)
@@ -143,6 +151,7 @@ func (s *Shell) openFilePreview(ws, path string) {
 	s.mu.Unlock()
 
 	u := srv.URL(meta.Path, dark)
+	editing := false
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
@@ -150,6 +159,9 @@ func (s *Shell) openFilePreview(ws, path string) {
 		}
 		st := s.sideOf(v)
 		if st != nil {
+			if editing = st.keepEdit(meta.Path); editing {
+				return
+			}
 			tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
 			st.tab(tab)
 			st.ensurePreviews()
@@ -158,9 +170,13 @@ func (s *Shell) openFilePreview(ws, path string) {
 				meta: meta,
 				url:  u,
 				dark: dark,
+				pin:  pin,
 			}
 		}
 	})
+	if editing {
+		return
+	}
 
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
@@ -188,6 +204,22 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 	srv, err := s.ensurePreviewServer()
 	if err != nil {
 		return
+	}
+	s.mu.Lock()
+	var pin *filePin
+	if fp := s.previewOf(s.views[ws]); fp != nil && fp.path == path {
+		pin = fp.pin
+	}
+	s.mu.Unlock()
+	if pin != nil {
+		if _, err := pin.stat(); err != nil {
+			s.now(func() {
+				if fp := s.previewOf(s.views[ws]); fp != nil && fp.pin == pin {
+					fp.err = describe(err)
+				}
+			})
+			return
+		}
 	}
 	meta := filepreview.Inspect(path)
 	u := srv.URL(meta.Path, dark)
@@ -268,7 +300,9 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				path := fp.path
 				go s.openDefault(path)
 			}
-			if ok, why := s.editableFile(v, tk, fp.meta); ok {
+			if fp.starting {
+				// The plugin's editor is about to take this tab.
+			} else if ok, why := s.editableFile(v, tk, fp.meta); ok {
 				if smallButton(c, btnSecondary, "编辑").Tooltip("在预览里编辑这个文件").Clicked() {
 					s.beginEdit(v, tk)
 				}

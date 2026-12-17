@@ -69,15 +69,16 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 						v.openErr = ""
 						go func() {
 							path, err := v.index.OpenPath(row.file)
+							if err == nil {
+								err = s.openViewerFile(d.ws, v.index.Root(), path)
+							}
 							if err != nil {
 								s.post(func() {
 									if s.diff == d && d.browser == v {
 										v.openErr = "无法打开文件：" + err.Error()
 									}
 								})
-								return
 							}
-							s.openPath(d.ws, path)
 						}()
 					}
 				})
