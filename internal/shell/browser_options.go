@@ -30,9 +30,12 @@ var errAgentOff = errors.New("the user has turned off browser use for agents in 
 // browserPrefs is the options' state on Shell.
 type browserPrefs struct {
 	// options is read without s.mu: pages ask on the UI thread.
-	options   atomic.Pointer[app.BrowserOptions]
-	linkMods  atomic.Uint32 // the keys held, as last drawn
-	routedMD  map[*markdown.Options]*markdown.Options
+	options  atomic.Pointer[app.BrowserOptions]
+	linkMods atomic.Uint32 // the keys held, as last drawn
+	routedMD map[*markdown.Options]*markdown.Options
+	// sizedMD are the plain options with code at sizedCode (chatTheme).
+	sizedMD   map[*markdown.Options]*markdown.Options
+	sizedCode float32
 	saving    sync.Map // the paths downloads are being written to
 	asleep    map[string]*sleepingPage
 	browserUI browserSettingsState

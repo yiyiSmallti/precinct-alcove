@@ -74,12 +74,22 @@ func (s *Shell) chatTheme(pal *palette) {
 	pal.chat = chatLook{code: float32(p.CodeSize), modEnter: p.ModEnterSends, markdown: p.MarkdownInput,
 		width: map[string]float32{app.ChatNarrow: chatNarrowW, app.ChatWide: chatWideW, app.ChatFull: chatFullW}[p.Width]}
 	size := float32(p.CodeSize) / pal.chatSize
-	if pal.md.Theme.CodeSize != size {
+	if pal.md.Theme.CodeSize == size {
+		return
+	}
+	// Made once: what is drawn from a theme is kept by it.
+	if s.sizedMD == nil || s.sizedCode != size {
+		s.sizedMD, s.sizedCode = map[*markdown.Options]*markdown.Options{}, size
+	}
+	md := s.sizedMD[pal.md]
+	if md == nil {
 		th := *pal.md.Theme
 		th.CodeSize = size
 		// Another theme, so that the replies drawn with the last one follow.
-		pal.md = &markdown.Options{Theme: &th, Extensions: pal.md.Extensions, OnLink: pal.md.OnLink}
+		md = &markdown.Options{Theme: &th, Extensions: pal.md.Extensions, OnLink: pal.md.OnLink}
+		s.sizedMD[pal.md] = md
 	}
+	pal.md = md
 }
 
 // followUpSend sends what is typed while a turn runs, into it (steer) or after it.

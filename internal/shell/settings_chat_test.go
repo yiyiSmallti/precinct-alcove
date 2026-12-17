@@ -337,3 +337,17 @@ func TestChatAsksModelService(t *testing.T) {
 		t.Fatalf("renamed to %q", a.meta.Title)
 	}
 }
+
+func TestChatCodeSizeKeepsItsOptions(t *testing.T) {
+	s, tt := newShell(t)
+	saveChat(t, s, tt, func(o *app.ChatOptions) { o.CodeSize = 18 })
+	base := &markdown.Options{Theme: &markdown.Theme{}}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	one, two := &palette{chatSize: 14, md: base}, &palette{chatSize: 14, md: base}
+	s.chatTheme(one)
+	s.chatTheme(two)
+	if one.md != two.md || one.md == base {
+		t.Fatal("the options are made again in every frame")
+	}
+}
