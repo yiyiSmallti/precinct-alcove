@@ -395,16 +395,16 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, fil
 		}
 		r.Children(func() {
 			fileTypeIcon(c, pal, f.path, 13)
-			name := relTo(dir, f.path)
+			name, where := relTo(dir, f.path), ""
 			if f.outside {
-				name = workPath(f.path, dir)
+				name, where = placeOf(f.path, dir)
 			}
 			fileName(c, pal, f, name).FontSize(12.5).Grow(1)
 			fileTypeTag(c, pal, f.path)
 			if f.outside {
-				// Where it went is what the user allowed; its lines were
-				// written by a command and are not counted.
-				tagLabel(c, pal, "工作区外")
+				// Where it went is what the user allowed, said as a place;
+				// its lines were written by a command and are not counted.
+				ui.Text(c, where).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
 			} else {
 				changeStat(c, pal, pal.content, f.added, f.removed)
 				changeBar(c, pal, f)
@@ -1700,12 +1700,18 @@ func (s *Shell) turnModelMark(c *ui.Context, pal *palette, v *wsView, answered s
 	t := c.Theme()
 	asked := s.askedModel(v)
 	word := s.modelTitle(answered)
+	// Two releases of one model read alike by their friendly names: the
+	// mismatch keeps the releases, or it would name one model twice.
+	got, want := s.modelTitle(answered), s.modelTitle(asked)
+	if got == want {
+		got, want = s.modelRelease(answered), s.modelRelease(asked)
+	}
 	if asked != "" && !sameModel(answered, asked) {
-		word = "实际 " + s.modelTitle(answered) + "（选的 " + s.modelTitle(asked) + "）"
+		word = "实际 " + got + "（选的 " + want + "）"
 	}
 	e := ui.Text(c, word).FontSize(11.5).TextColor(pal.subtle).Shrink(0).SingleLine()
 	if asked != "" && !sameModel(answered, asked) {
-		e.TextColor(t.Danger).Tooltip("这一轮是 " + s.modelTitle(answered) + " 答的，不是芯片选的 " + s.modelTitle(asked))
+		e.TextColor(t.Danger).Tooltip("这一轮是 " + got + " 答的，不是芯片选的 " + want)
 	}
 }
 
@@ -1837,6 +1843,10 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		}
 		// The step at work stands out; the ones done step back.
 		txt := ui.Text(c, brief).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		path, isPath := stepBrief(e)
+		if isPath && mono && path != brief && v != nil {
+			txt.Tooltip(absIn(taskDir(v, tk), path))
+		}
 		if busy {
 			txt.TextColor(t.Text).FontWeight(500)
 		}
@@ -1862,8 +1872,8 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		// What the step touched, after its words: the file's type, and the
 		// lines it gained and lost. The row says all of it, so the diff
 		// under it goes straight to the lines.
-		if mono && toolVerb(e.ToolName) != "运行命令" {
-			fileTypeTag(c, pal, brief)
+		if isPath && mono && toolVerb(e.ToolName) != "运行命令" {
+			fileTypeTag(c, pal, path)
 		}
 		if st, ok := ch.steps[e.Key]; ok && !e.Streaming {
 			changeStat(c, pal, pal.content, st.added, st.removed)
@@ -1905,6 +1915,11 @@ func (s *Shell) stepLabel(v *wsView, tk *taskView, e *events.Entry) (string, boo
 	dir := ""
 	if v != nil {
 		dir = taskDir(v, tk)
+	}
+	// A file outside the task's folder is named as a place, not as a path
+	// out of it (placeOf); the row's tooltip has the path.
+	if name, where := placeOf(brief, dir); mono && where != "" {
+		return name + " · " + where, mono
 	}
 	return workPaths(brief, dir), mono
 }

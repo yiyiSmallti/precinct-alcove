@@ -22,9 +22,17 @@ type taskStatus struct {
 // approval, a question, a plan, a step in the terminal): the card under it
 // says which.
 //
-// 待处理 is another thing: 看板's view and badge of everything that needs
-// the user, the requests that wait (等你确认) and the runs that failed (出错)
-// together, which is why its count can be larger than the tasks that wait.
+// 待处理 (wordPending) is another thing: everything that needs the user, the
+// requests that wait (等你确认) and the runs that failed (出错) together,
+// which is why its count can be larger than the tasks that wait. It is
+// counted once (waitingWhere, over 待处理's entries) and every surface that
+// gives a number for what needs the user reads that count: 看板's badge in the
+// sidebar and the rail's dot, Index's line under her name, the board's 待处理
+// tab, the new-task page's line and a task's overview (its own share). It
+// has one colour, the waiting amber, whatever it holds: a failed run needs
+// the user as an approval does, so the count neither turns red when one is
+// among them nor flips colour as its items come and go. How bad each item
+// is, is its own row's mark (出错's ⊗ in red), never the count's.
 const (
 	// wordRunning is a task at work. A terminal session's program has a word
 	// of its own (wordTermRun): a program runs, a task makes progress.
@@ -55,6 +63,9 @@ const (
 // wordWaits is a task blocked on the user, the one word for it on every
 // surface; a bot's card that waits on the user says it too.
 const wordWaits = "等你确认"
+
+// wordPending is what needs the user, counted (待处理 · 3): see 待处理 above.
+const wordPending = "待处理"
 
 // wordAtWork is a bot's own work, at the end of its row in the sidebar and
 // over its page: how many of its cards run.

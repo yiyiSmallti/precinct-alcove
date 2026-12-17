@@ -236,7 +236,7 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *
 	// only while it actually owns the running task.
 	if tk.session.Running() && tk.runtimeID != "" && !s.isRemote() && s.App != nil && !tk.isTerminal() {
 		if p := s.App.Runtimes.ByID(tk.runtimeID); p != nil && p.Spec.Kind == tk.meta.RuntimeKind() && p.Spec.Mode != "native" {
-			fact(icModel, p.Spec.Model, "本轮请求模型", p.Spec.Model)
+			fact(icModel, s.modelTitle(p.Spec.Model), "本轮请求模型", p.Spec.Model)
 		}
 	}
 	if dir != "" {
@@ -355,10 +355,12 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 		if overviewRow(c, pal, "output:"+f.path, "查看输出 "+f.path, false, func() {
 			fileTypeIcon(c, pal, f.path, 14)
 			if f.outside {
-				// Where it went is what the user allowed, as the turn's
-				// card says it; a command wrote it, so no lines are counted.
-				overviewLine(c, workPath(f.path, dir)).Tooltip(f.path)
-				tagLabel(c, pal, "工作区外")
+				// Where it went is what the user allowed, said as a place as
+				// the turn's card says it; a command wrote it, so no lines
+				// are counted.
+				name, where := placeOf(f.path, dir)
+				overviewLine(c, name).Tooltip(f.path)
+				ui.Text(c, where).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
 			} else {
 				overviewLine(c, shortChangeName(files, f.path, dir)).Tooltip(relTo(dir, f.path))
 			}

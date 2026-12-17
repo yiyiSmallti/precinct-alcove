@@ -544,13 +544,14 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		for _, x := range tt.Texts() {
 			plumbing = plumbing || strings.Contains(x, "sleep 2") || strings.Contains(x, "002")
 		}
-		_, dest := tt.Find("../交付/季度数据汇总.csv")
+		_, dest := tt.Find("季度数据汇总.csv")
+		_, place := tt.Find("交付 文件夹 · 工作区外")
 		_, whole := tt.Find("完整命令")
 		_, stopShown := tt.Find("停止")
-		rep.step("08 写工作区外的批准卡", jErr(!tt.HasText("写到") || !dest || plumbing || whole),
-			"journey-08；标题说在工作区外，「写到 ../交付/季度数据汇总.csv」说一次去哪；命令摘要不带 sleep，整条显示时没有「完整命令」；⌘↵ 在允许上")
-		rep.step("08 等确认时侧栏和输入框说同一个状态", jErr(!tt.HasText(wordWaits+" · 1") || stopShown),
-			"journey-08；Index 一行是「"+wordWaits+" · 1」；输入框没有停止按钮（没有在跑的东西）")
+		rep.step("08 写工作区外的批准卡", jErr(!tt.HasText("写到") || !dest || !place || tt.HasText("写到 ../") || plumbing || whole),
+			"journey-08；标题说在工作区外，「写到 季度数据汇总.csv 交付 文件夹 · 工作区外」说一次去哪（不是 ../交付/…）；命令摘要不带 sleep，整条显示时没有「完整命令」；⌘↵ 在允许上")
+		rep.step("08 等确认时侧栏和输入框说同一个状态", jErr(!tt.HasText(wordPending+" · 1") || stopShown),
+			"journey-08；Index 一行是「"+wordPending+" · 1」，和看板的徽标同一个数；输入框没有停止按钮（没有在跑的东西）")
 	}
 
 	// 09. The same wait from the board, and the sidebar's mark.
@@ -613,10 +614,11 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	foot, okFoot := tt.Find(footText)
 	answer, okAnswer := jFind(tt, "汇总好了")
 	_, okMD := tt.Find("季度总结.md")
-	_, okCSV := tt.Find("../交付/季度数据汇总.csv")
+	_, okCSV := tt.Find("季度数据汇总.csv")
+	_, okPlace := tt.Find("交付 文件夹 · 工作区外")
 	folded := !tt.HasText("导出完成")
-	rep.step("11 步骤收成答案上方的一行，结果带改动的文件", jErr(!okFoot || !okAnswer || foot.Y > answer.Y || !folded || !okMD || !okCSV),
-		fmt.Sprintf("journey-11；「%s」y=%.0f 在答案 y=%.0f 上方，默认收起；改动的文件里有 季度总结.md 和 ../交付/季度数据汇总.csv", footText, foot.Y, answer.Y))
+	rep.step("11 步骤收成答案上方的一行，结果带改动的文件", jErr(!okFoot || !okAnswer || foot.Y > answer.Y || !folded || !okMD || !okCSV || !okPlace),
+		fmt.Sprintf("journey-11；「%s」y=%.0f 在答案 y=%.0f 上方，默认收起；改动的文件里有 季度总结.md 和 季度数据汇总.csv（交付 文件夹 · 工作区外）", footText, foot.Y, answer.Y))
 	shot("journey-11-turn-finished")
 	// Opened, the work is back in order: the choice is on the step it let
 	// through, one row, under the words that asked. What was allowed is the
@@ -739,7 +741,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		errFail = jErr(!toSettings || retry || !tt.HasText("这一轮没有开始"))
 	}
 	rep.step("15 一轮以模型错误结束", errFail, "journey-15；一句原因和后果，主按钮「去设置」，次按钮「换模型」，密钥无效不给「重试」")
-	rep.step("15 没有别的任务在跑时，Index 一行说密钥无效", jErr(!tt.HasText("API 密钥无效 · 去设置")), "journey-15；Index 一行「API 密钥无效 · 去设置」")
+	rep.step("15 没有别的任务在跑时，Index 一行说密钥无效", jErr(!tt.HasText(wordPending+" · 1 · API 密钥无效")), "journey-15；Index 一行「"+wordPending+" · 1 · API 密钥无效」，数和看板的徽标一样")
 
 	// 16. Plan mode from the composer: the plan waits for confirmation.
 	fatal("新任务", tt.Click("侧栏新任务"))
@@ -761,8 +763,8 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 			plans++
 		}
 	}
-	rep.step("16 计划模式：计划写好了等确认", jErr(errPlan != nil || !tt.HasText("按计划执行") || plans != 1 || !tt.HasText(wordWaits+" · 1")),
-		"journey-16；计划在「计划写好了，等你确认」的卡片里，只画一次；按计划执行带 ⌘↵；Index 一行「"+wordWaits+" · 1」")
+	rep.step("16 计划模式：计划写好了等确认", jErr(errPlan != nil || !tt.HasText("按计划执行") || plans != 1 || !tt.HasText(wordPending+" · 2")),
+		"journey-16；计划在「计划写好了，等你确认」的卡片里，只画一次；按计划执行带 ⌘↵；Index 一行「"+wordPending+" · 2」（计划和出错的那个任务），和看板的徽标同一个数")
 
 	// 17. After 按计划执行 the work runs.
 	fatal("按计划执行", tt.Click("按计划执行"))
@@ -779,9 +781,9 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 		_, bubble := jFindExact(tt, planGoText)
 		_, item := tt.Find("先读 data/ 下三个月的 csv，确认列名和行数一致")
 		errExec = jErr(bubble || !tt.HasText(wordPlanOK) || !tt.HasText("已切回「工作区内放行」") || !item ||
-			tt.HasText("API 密钥无效") || !tt.HasText(wordRunning+" · 1"))
+			tt.HasText("API 密钥无效") || !tt.HasText(wordPending+" · 1"))
 	}
-	rep.step("17 按计划执行后在跑", errExec, "journey-17；没有「按计划执行」的用户气泡；「计划已确认」下面计划还在，做到的一项亮着，「已切回「工作区内放行」」是下面一行小字；Index 一行「"+wordRunning+" · 1」，没有别的任务的密钥错误")
+	rep.step("17 按计划执行后在跑", errExec, "journey-17；没有「按计划执行」的用户气泡；「计划已确认」下面计划还在，做到的一项亮着，「已切回「工作区内放行」」是下面一行小字；Index 一行「"+wordPending+" · 1」（出错的那个任务），没有别的任务的密钥错误")
 
 	// Two more tasks so the board holds every state at once: one waits on
 	// an approval it never gets, one answered and done.

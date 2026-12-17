@@ -184,16 +184,17 @@ func (s *Shell) inboxTask(v *wsView, sid string) string {
 }
 
 // taskFace is the picture of whoever carries a task out: the user's own
-// agent when one runs it, Index's stone for her, else the executor's mark.
+// agent when one runs it, Index's stone for her, else the executor's one
+// picture (agentFace).
 func (s *Shell) taskFace(tk *taskView) func(c *ui.Context, size float32) {
 	if id := s.localAgent(tk); id != "" {
-		return func(c *ui.Context, size float32) { agentMark(c, id, size) }
+		return func(c *ui.Context, size float32) { s.agentFace(c, id, size) }
 	}
 	if onIndex(tk) || tk == nil {
 		return func(c *ui.Context, size float32) { s.indexPicture(c, size) }
 	}
 	kind := tk.meta.RuntimeKind()
-	return func(c *ui.Context, size float32) { agentMark(c, kind, size) }
+	return func(c *ui.Context, size float32) { s.agentFace(c, kind, size) }
 }
 
 // taskWho is the name of whoever carries a task out, as its face is its
