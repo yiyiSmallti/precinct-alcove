@@ -53,8 +53,12 @@ func (d Device) clipboard(ctx context.Context, text *string, paste bool) (string
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	d, err := d.pin(ctx)
+	if err != nil {
+		return "", err
+	}
 	var result string
-	err := d.withScrcpy(ctx, false, func(conn net.Conn) error {
+	err = d.withScrcpy(ctx, false, func(conn net.Conn) error {
 		var err error
 		result, err = transferClipboard(conn, text, paste)
 		return err
@@ -62,6 +66,7 @@ func (d Device) clipboard(ctx context.Context, text *string, paste bool) (string
 	return result, err
 }
 
+// withScrcpy expects a pinned device.
 func (d Device) withScrcpy(parent context.Context, video bool, use func(net.Conn) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -96,8 +101,8 @@ func (d Device) withScrcpy(parent context.Context, video bool, use func(net.Conn
 	}
 	number := strconv.Itoa(int(port))
 	defer cleanup("forward", "--remove", "tcp:"+number)
-	args := []string{"-s", d.ID, "shell", "CLASSPATH=" + remote, "app_process", "/", "com.genymobile.scrcpy.Server", version,
-		"scid=" + id, "tunnel_forward=true", "audio=false", "clipboard_autosync=false", "send_device_meta=false", "cleanup=false"}
+	args := d.target("shell", "CLASSPATH="+remote, "app_process", "/", "com.genymobile.scrcpy.Server", version,
+		"scid="+id, "tunnel_forward=true", "audio=false", "clipboard_autosync=false", "send_device_meta=false", "cleanup=false")
 	if video {
 		args = append(args, "control=false", "video_codec=h264", "send_frame_meta=false", "send_codec_meta=false", "max_fps=15")
 	} else {

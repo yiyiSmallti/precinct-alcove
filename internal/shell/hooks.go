@@ -24,6 +24,8 @@ type windowHooks struct {
 	PickFiles func() ([]string, error)
 	// SaveFile asks where to save a file named name; "" means cancelled.
 	SaveFile func(name string) (string, error)
+	// SaveImage asks where to save a PNG named name; "" means cancelled.
+	SaveImage func(name string) (string, error)
 	// SaveBotFile asks where to save an exported bot (.alcovebot); "" means cancelled.
 	SaveBotFile func(name string) (string, error)
 	// PickBotFile asks the user for an exported bot package (.alcovebot); "" means cancelled.

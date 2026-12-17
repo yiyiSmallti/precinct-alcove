@@ -754,7 +754,7 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if m.Item("新浏览器标签").Chosen() {
 				s.newBrowserTab(v)
 			}
-			if !s.isRemote() && m.Item("模拟器").Chosen() {
+			if s.emulatorHere() && m.Item("模拟器").Chosen() {
 				st.treeOn = false
 				s.sideOpen(v, sideTab{kind: tabEmulator, id: string(tabEmulator)})
 			}

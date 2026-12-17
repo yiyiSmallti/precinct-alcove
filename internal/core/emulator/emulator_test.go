@@ -56,6 +56,8 @@ func TestEmulatorADB(t *testing.T) {
 case "$*" in
 "devices -l") printf 'List of devices attached\nemulator-5554 device model:Pixel_X\nusb unauthorized\n';;
 "-s emulator-5554 emu avd name") printf 'Pixel\r\nOK\r\n';;
+"-s emulator-5554 shell dumpsys window displays") echo "  Display: mDisplayId=0"; echo "    init=1080x1920 420dpi cur=1080x1920 app=1080x1794";;
+"-s emulator-5554 shell sh") /bin/cat >> "$FIXTURE/script";;
 "-s emulator-5554 logcat "*) printf 'one\ntwo\nthree\n';;
 "-s emulator-5554 install "*) echo Success;;
 "-s emulator-5554 exec-out screencap -p") /bin/cat "$FIXTURE/s.png";;
@@ -101,10 +103,18 @@ esac`,
 		t.Fatal("accepted relative path")
 	}
 	trace, _ := os.ReadFile(filepath.Join(dir, "args"))
-	for _, want := range []string{"shell input tap 1079 960", "shell input swipe 540 960 0 1919 300", `shell input text 'a%s'\''%s;$()%'`, "shell input text 's'", "shell wm user-rotation lock 1", "shell wm user-rotation free", "install " + apk} {
+	for _, want := range []string{"shell input tap 1079 960", "shell input swipe 540 960 0 1919 300", "shell wm user-rotation lock 1", "shell wm user-rotation free", "install " + apk} {
 		if !strings.Contains(string(trace), "-s emulator-5554 "+want+"\n") {
 			t.Errorf("missing %q in %s", want, trace)
 		}
+	}
+	// Typed text can be a password, and adb's arguments are public here.
+	if strings.Contains(string(trace), "input text") {
+		t.Errorf("text in the arguments: %s", trace)
+	}
+	script, _ := os.ReadFile(filepath.Join(dir, "script"))
+	if want := `input text 'a%s'\''%s;$()%' </dev/null || exit 1` + "\ninput text 's' </dev/null || exit 1\nexit 0\n"; string(script) != want {
+		t.Errorf("typed %q, want %q", script, want)
 	}
 	var data bytes.Buffer
 	if err = png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 3, 4))); err != nil {
@@ -234,6 +244,7 @@ func TestEmulatorScrcpySession(t *testing.T) {
 		"scrcpy-server": "exit 0",
 		"adb": `echo "$*" >> "$FIXTURE/args"
  case "$*" in
+ "devices -l") echo "phone device";;
  *"forward tcp:0"*) echo "$PORT";;
  *app_process*) exec /bin/sleep 10;;
  esac`,
@@ -273,7 +284,8 @@ func TestEmulatorScrcpySession(t *testing.T) {
 
 func TestEmulatorScreenrecord(t *testing.T) {
 	dir := fakeTools(t, map[string]string{
-		"adb":    `[ "$1 $2 $3 $4" = "-s serial exec-out screenrecord" ] && echo video`,
+		"adb": `[ "$1" = devices ] && echo "serial device" && exit
+[ "$1 $2 $3 $4" = "-s serial exec-out screenrecord" ] && echo video`,
 		"scrcpy": "exit 1",
 		"ffmpeg": `read value
  [ "$value" = video ] && /bin/cat "$FIXTURE/picture"`,

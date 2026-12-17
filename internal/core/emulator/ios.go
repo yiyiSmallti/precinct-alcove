@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
 	"net"
 	"net/http"
 	"net/url"
@@ -20,12 +19,16 @@ type iosSession struct {
 }
 
 // simctl has no touch injection. Ask the locally installed serve-sim for
-// this UDID only. It reuses an existing helper and exits on simulator shutdown.
+// this UDID only. It reuses an existing helper. See Hold for when it stops.
 func (d Device) serve(ctx context.Context) (iosSession, error) {
 	if !d.Ready() || d.ID == "" || d.Platform != IOS {
 		return iosSession{}, errors.New("请先启动 iOS 模拟器")
 	}
-	b, err := run(ctx, 35*time.Second, "", "serve-sim", "--detach", "-q", d.ID)
+	var b []byte
+	err := iosHelperFor(d.ID).start(ctx, d.ID, func() (err error) {
+		b, err = run(ctx, 35*time.Second, "", "serve-sim", "--detach", "-q", d.ID)
+		return err
+	})
 	if err != nil {
 		return iosSession{}, err
 	}
@@ -78,6 +81,9 @@ func (d Device) iosTouch(ctx context.Context, a, b Point, duration time.Duration
 	if err != nil {
 		return err
 	}
+	if err = d.inputBlocked(ctx); err != nil {
+		return err
+	}
 	if duration == 0 {
 		duration = 50 * time.Millisecond
 	}
@@ -94,29 +100,6 @@ func (d Device) iosTouch(ctx context.Context, a, b Point, duration time.Duration
 		frames = append(frames, map[string]any{"type": phase, "x": a.X + (b.X-a.X)*t, "y": a.Y + (b.Y-a.Y)*t})
 	}
 	return sendFrames(ctx, endpoint.WSURL, 3, frames, duration/time.Duration(count))
-}
-
-func (d Device) iosType(ctx context.Context, text string, ascii bool) error {
-	endpoint, err := d.serve(ctx)
-	if err != nil {
-		return err
-	}
-	if ascii {
-		_, err = run(ctx, 20*time.Second, "", "serve-sim", "type", "-d", d.ID, "--", text)
-		return err
-	}
-	if _, err = run(ctx, 10*time.Second, text, "xcrun", "simctl", "pbcopy", d.ID); err != nil {
-		return err
-	}
-	data, err := run(ctx, 10*time.Second, "", "xcrun", "simctl", "pbpaste", d.ID)
-	if err != nil || string(data) != text {
-		return errors.New("无法验证模拟器剪贴板内容")
-	}
-	// HID keyboard usages for Command-V, in press/release order.
-	return sendFrames(ctx, endpoint.WSURL, 6, []any{
-		map[string]any{"type": "down", "usage": 227}, map[string]any{"type": "down", "usage": 25},
-		map[string]any{"type": "up", "usage": 25}, map[string]any{"type": "up", "usage": 227},
-	}, 16*time.Millisecond)
 }
 
 // RawPoint maps a position on an upright preview back to the helper's

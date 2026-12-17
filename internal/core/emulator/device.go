@@ -30,6 +30,10 @@ type Device struct {
 	Platform                 Platform
 	ID, Name, Runtime, State string
 	AVD                      string
+
+	// transport is adb's id of this one connection, hardware the serial
+	// number of a device reached by address. See pin.
+	transport, hardware string
 }
 
 func (d Device) Ready() bool {
@@ -129,7 +133,7 @@ func (d Device) adb(ctx context.Context, args ...string) ([]byte, error) {
 	if d.Platform != Android || !d.Ready() || d.ID == "" {
 		return nil, errors.New("Android 设备未连接或未授权")
 	}
-	return run(ctx, 15*time.Second, "", "adb", append([]string{"-s", d.ID}, args...)...)
+	return run(ctx, 15*time.Second, "", "adb", d.target(args...)...)
 }
 
 func List(ctx context.Context, p Platform) ([]Device, error) {
@@ -207,27 +211,12 @@ func connected(ctx context.Context) ([]Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	var devices []Device
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 || f[0] == "*" || strings.HasPrefix(line, "List of devices") {
-			continue
+	devices := androidRows(raw)
+	for i := range devices {
+		devices[i].identify(ctx)
+		if devices[i].AVD != "" {
+			devices[i].Name = devices[i].AVD
 		}
-		d := Device{Platform: Android, ID: f[0], Name: f[0], State: f[1]}
-		for _, field := range f[2:] {
-			if model, ok := strings.CutPrefix(field, "model:"); ok {
-				d.Name = strings.ReplaceAll(model, "_", " ")
-			}
-		}
-		if d.Ready() && strings.HasPrefix(d.ID, "emulator-") {
-			if b, e := d.adb(ctx, "emu", "avd", "name"); e == nil {
-				name, _, _ := strings.Cut(string(b), "\n")
-				if name = strings.TrimSpace(name); name != "" && name != "OK" && !strings.HasPrefix(name, "KO") {
-					d.Name, d.AVD = name, name
-				}
-			}
-		}
-		devices = append(devices, d)
 	}
 	return devices, nil
 }

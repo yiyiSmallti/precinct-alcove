@@ -15,6 +15,10 @@ import (
 
 // Screenshot returns a full resolution PNG from the selected device.
 func (d Device) Screenshot(ctx context.Context) ([]byte, error) {
+	d, err := d.pin(ctx)
+	if err != nil {
+		return nil, err
+	}
 	b, err := d.capture(ctx, false)
 	if err != nil {
 		return nil, err
@@ -48,8 +52,9 @@ type Frame struct {
 // Stream calls display serially until ctx is cancelled. Screenrecord is
 // time-limited. Restart it at EOF and use screenshots if decoding fails.
 func (d Device) Stream(ctx context.Context, display func(Frame)) error {
-	if d.ID == "" || !d.Ready() {
-		return errors.New("请先连接设备")
+	d, err := d.pin(ctx)
+	if err != nil {
+		return err
 	}
 	if d.Platform == IOS && tool("serve-sim") != "" {
 		if session, err := d.serve(ctx); err == nil {
@@ -97,7 +102,7 @@ func (d Device) Stream(ctx context.Context, display func(Frame)) error {
 func (d Device) record(parent context.Context, ffmpeg string, display func(Frame)) bool {
 	ctx, cancel := context.WithTimeout(parent, 185*time.Second)
 	defer cancel()
-	capture := command(ctx, tool("adb"), "-s", d.ID, "exec-out", "screenrecord", "--output-format=h264", "--bit-rate", "6000000", "-")
+	capture := command(ctx, tool("adb"), d.target("exec-out", "screenrecord", "--output-format=h264", "--bit-rate", "6000000", "-")...)
 	pipe, err := capture.StdoutPipe()
 	if err != nil {
 		return false

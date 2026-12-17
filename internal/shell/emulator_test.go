@@ -2,6 +2,7 @@ package shell
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/png"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/emulator"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 func TestEmulatorScreenPoint(t *testing.T) {
@@ -50,6 +53,7 @@ func TestEmulatorPanel(t *testing.T) {
 		"adb": `echo "$*" >> "$FIXTURE/args"
 case "$*" in
 "devices -l") echo "serial device model:TestPhone";;
+"-s serial shell wm size") echo "Physical size: 200x400";;
 "-s serial exec-out screencap -p") /bin/cat "$FIXTURE/frame";;
 "-s serial logcat "*) echo "log from test device";;
 esac`,
@@ -123,8 +127,30 @@ esac`,
 	tt.Frame()
 	wait(idle)
 	trace, _ := os.ReadFile(filepath.Join(dir, "args"))
-	if !strings.Contains(string(trace), "shell input tap 50 100") || !strings.Contains(string(trace), "shell input swipe 50 100") {
+	if !strings.Contains(string(trace), "shell input tap 100 200") || !strings.Contains(string(trace), "shell input swipe 100 200") {
 		t.Fatalf("touch failed: %s", trace)
+	}
+	// Video reuses one bitmap, also when the picture changes size.
+	s.mu.Lock()
+	picture := s.activeEmulator.picture
+	s.mu.Unlock()
+	var wide bytes.Buffer
+	if err := png.Encode(&wide, image.NewRGBA(image.Rect(0, 0, 200, 100))); err != nil {
+		t.Fatal(err)
+	}
+	next := filepath.Join(dir, "next")
+	for _, frame := range [][]byte{wide.Bytes(), data.Bytes()} {
+		want, _ := png.DecodeConfig(bytes.NewReader(frame))
+		if err := errors.Join(os.WriteFile(next, frame, 0600), os.Rename(next, filepath.Join(dir, "frame"))); err != nil {
+			t.Fatal(err)
+		}
+		wait(func(p *emulatorPane) bool {
+			if p.picture != picture {
+				t.Error("a frame made another bitmap")
+			}
+			w, _ := picture.Size()
+			return w == want.Width
+		})
 	}
 	click("截图加入对话")
 	wait(idle)
@@ -145,5 +171,89 @@ esac`,
 	click("关闭「模拟器」")
 	if ctx.Err() == nil || sideNow(t, s, v).emulator != nil {
 		t.Fatal("attached after close")
+	}
+}
+
+func TestEmulatorShotNeedsMessageBox(t *testing.T) {
+	s, _ := newShell(t)
+	v := openWorkspace(s, "emulator-shot")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	terminal := func(program string) *taskView {
+		return &taskView{meta: tasks.Task{ID: "t", Terminal: &tasks.Terminal{Program: program, View: viewTerminal}}, term: &termState{}}
+	}
+	plain := terminal(termsess.Shell)
+	before := len(s.pasted)
+	if s.emulatorShotBlocked(plain) == "" || s.attachEmulatorShot(v, plain, []byte("png")) == nil {
+		t.Fatal("a plain terminal took a picture it cannot send")
+	}
+	if len(plain.term.attach) != 0 || len(s.pasted) != before {
+		t.Fatal("left a picture behind")
+	}
+	unreadable := terminal(termsess.Claude)
+	unreadable.term.unreadable = "no transcript"
+	if s.emulatorShotBlocked(unreadable) == "" {
+		t.Fatal("a session without its conversation took a picture")
+	}
+	rich := terminal(termsess.Claude)
+	if err := s.attachEmulatorShot(v, rich, []byte("png")); err != nil || len(rich.term.attach) != 1 {
+		t.Fatal(err, rich.term.attach)
+	}
+	s.releaseImage(rich.term.attach[0])
+}
+
+// The resident host's tasks run on this computer, another device's do not.
+func TestEmulatorOnResidentHost(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := openWorkspace(s, "emulator-host")
+	s.mu.Lock()
+	s.hostID, s.remote.activeID = "host", "host"
+	if why := s.emulatorShotBlocked(nil); why != "" {
+		t.Error(why)
+	}
+	if err := s.attachEmulatorShot(v, nil, []byte("png")); err != nil {
+		t.Error(err)
+	}
+	// What the message then carries is a copy the host can read.
+	text, err := s.withAttachments(&v.draft, "看图")
+	if _, files := splitAttachments(text); err != nil || len(files) != 1 {
+		t.Error(text, err)
+	}
+	s.mu.Unlock()
+	t.Setenv("PATH", t.TempDir())
+	railOpen(t, tt, "模拟器")
+	tt.Frame()
+	s.mu.Lock()
+	if s.activeEmulator == nil {
+		t.Error("no emulator pane on the resident host")
+	}
+	s.activeEmulator.detach()
+	s.remote.activeID = "another"
+	if s.emulatorHere() || s.emulatorShotBlocked(nil) == "" {
+		t.Error("offered for another device")
+	}
+	s.mu.Unlock()
+}
+
+func TestEmulatorSaveScreenshot(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.png")
+	for _, data := range []string{"first picture", "second"} { // the dialog confirmed replacing it
+		if err := writeScreenshot(path, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(path); string(b) != data {
+			t.Fatalf("%q", b)
+		}
+	}
+	if writeScreenshot(filepath.Join(dir, "a"), []byte("x")) == nil {
+		t.Fatal("replaced a file nobody confirmed")
+	}
+	if err := writeScreenshot(filepath.Join(dir, "b"), []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "b.png")); err != nil {
+		t.Fatal(err)
 	}
 }

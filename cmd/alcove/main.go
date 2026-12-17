@@ -301,6 +301,10 @@ func main() {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出诊断包", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Zip", Extensions: []string{"zip"}}}})
 		}
+		s.SaveImage = func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "保存截图", DefaultPath: name,
+				Filters: []mygo.FileFilter{{Name: "PNG 图片", Extensions: []string{"png"}}}})
+		}
 		s.SaveBotFile = func(name string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出 Bot", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Alcove Bot", Extensions: []string{"alcovebot"}}}})

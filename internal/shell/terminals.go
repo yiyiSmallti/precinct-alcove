@@ -42,6 +42,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/emulator"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -1774,6 +1775,7 @@ func (s *Shell) HangUpTerminals() {
 		}
 	})
 	s.mu.Unlock()
+	emulator.Shutdown(5 * time.Second)
 	// Each follower reads its transcript a last time and exports the end of
 	// its session (counted in saves) before it returns; bounded, so a stuck
 	// read does not keep Alcove from quitting.

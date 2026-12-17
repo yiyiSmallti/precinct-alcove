@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/emulator"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 const tabEmulator tabKind = "emulator"
@@ -24,12 +27,14 @@ type emulatorPane struct {
 	device                emulator.Device
 	busy, notice, problem string
 	picture               *ui.Bitmap
+	next                  *emulator.Frame // arrived since the last redraw
 	rotation              int
 	source                string
 	paused, logs, install bool
 	text, path, lines     string
 	clipboard             *string
 	press                 emulator.Point
+	release               func() // lets go of the device's helper process
 	pressed               time.Time
 }
 
@@ -53,9 +58,17 @@ func (p *emulatorPane) detach() {
 	if p.cancel != nil {
 		p.cancel()
 	}
+	p.letGo()
 	p.ctx, p.cancel, p.clipboard = nil, nil, nil
 	p.busy, p.lines, p.text, p.path = "", "", "", ""
 	p.logs, p.install = false, false
+}
+
+func (p *emulatorPane) letGo() {
+	if p.release != nil {
+		p.release()
+		p.release = nil
+	}
 }
 
 func (p *emulatorPane) stopVideo() {
@@ -63,7 +76,7 @@ func (p *emulatorPane) stopVideo() {
 		p.stop()
 		p.stop = nil
 	}
-	p.picture, p.source, p.pressed = nil, "", time.Time{}
+	p.picture, p.next, p.source, p.pressed = nil, nil, "", time.Time{}
 }
 
 // Apply results only to the same pane lifetime. An old screenshot must
@@ -94,6 +107,7 @@ func (p *emulatorPane) work(s *Shell, label string, fn func(context.Context) err
 
 func (p *emulatorPane) refresh(s *Shell) {
 	p.stopVideo()
+	p.letGo()
 	p.devices, p.device, p.paused = nil, emulator.Device{}, false
 	p.logs, p.install, p.text, p.path, p.lines = false, false, "", "", ""
 	platform := p.platform
@@ -135,11 +149,13 @@ func (p *emulatorPane) video(s *Shell) {
 			default:
 				return
 			}
-			picture := ui.NewBitmap(f.Image)
+			// Update takes these pixels as they are, off the UI thread's time.
+			pixels := image.NewRGBA(image.Rectangle{Max: f.Bounds().Size()})
+			draw.Draw(pixels, pixels.Bounds(), f.Image, f.Bounds().Min, draw.Src)
 			s.post(func() {
 				defer func() { <-ready }()
 				if ctx.Err() == nil {
-					p.picture, p.source, p.rotation = picture, f.Source, f.Rotation
+					p.next = &emulator.Frame{Image: pixels, Source: f.Source, Rotation: f.Rotation}
 				}
 			})
 		})
@@ -155,8 +171,29 @@ func (p *emulatorPane) video(s *Shell) {
 	}()
 }
 
+// showNext puts the newest frame on screen. It runs in the view, as
+// Bitmap.Update asks. The video keeps one bitmap: each new one would hold a
+// texture of its own on the GPU for hundreds of frames.
+func (p *emulatorPane) showNext() {
+	f := p.next
+	if f == nil {
+		return
+	}
+	p.next = nil
+	if p.picture == nil {
+		p.picture = ui.NewBitmap(f.Image)
+	} else {
+		p.picture.Update(f.Image)
+	}
+	p.source, p.rotation = f.Source, f.Rotation
+}
+
+// emulatorHere reports whether the page's tasks run on this computer, where
+// the devices are: in this process or on its resident host.
+func (s *Shell) emulatorHere() bool { return !s.isRemote() || s.showsHost() }
+
 func (s *Shell) emulatorPanel(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
-	if s.isRemote() {
+	if !s.emulatorHere() {
 		ui.Text(c, "请在本机任务中连接模拟器").TextColor(pal.subtle)
 		return
 	}
@@ -173,6 +210,9 @@ func (s *Shell) emulatorPanel(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		if !p.device.Ready() {
 			p.refresh(s)
 		}
+	}
+	if p.release == nil && p.device.Ready() {
+		p.release = emulator.Hold(p.device)
 	}
 	if p.clipboard != nil {
 		c.WriteClipboard(*p.clipboard)
@@ -290,6 +330,7 @@ func (p *emulatorPane) controls(c *ui.Context, pal *palette, s *Shell, v *wsView
 		return
 	}
 	p.video(s)
+	p.showNext()
 	ui.Row(c).Gap(4).Wrap().Children(func() {
 		if smallUsableButton(c, btnSecondary, "旋转", free && p.picture != nil).Clicked() {
 			w, h := p.picture.Size()
@@ -307,20 +348,29 @@ func (p *emulatorPane) controls(c *ui.Context, pal *palette, s *Shell, v *wsView
 			p.stopVideo()
 			p.install = true
 		}
-		if smallUsableButton(c, btnSecondary, "截图加入对话", free && s.canAttach()).Clicked() {
+		blocked := s.emulatorShotBlocked(tk)
+		shot := smallUsableButton(c, btnSecondary, "截图加入对话", free && blocked == "")
+		if blocked != "" {
+			shot.Tooltip(blocked)
+		}
+		if shot.Clicked() {
 			var png []byte
+			device := s.remote.activeID
 			p.work(s, "正在截图…", func(ctx context.Context) error {
 				var err error
 				png, err = d.Screenshot(ctx)
 				return err
 			}, func() {
-				if v.tasks[v.current] != tk || s.isRemote() {
+				if v.tasks[v.current] != tk || s.remote.activeID != device {
 					return
 				}
 				if err := s.attachEmulatorShot(v, tk, png); err != nil {
 					p.problem = err.Error()
 				} else {
 					p.notice = "截图已加入输入框"
+					if tk != nil && (tk.hostScreenOn || tk.term != nil && termView(tk) == viewTerminal) {
+						p.notice = "截图已加入输入框，切到「客户端」后发送"
+					}
 				}
 			})
 		}
@@ -347,7 +397,27 @@ func (p *emulatorPane) controls(c *ui.Context, pal *palette, s *Shell, v *wsView
 	})
 }
 
+// emulatorShotBlocked says why tk's page has no message box to put a
+// picture in, or "".
+func (s *Shell) emulatorShotBlocked(tk *taskView) string {
+	switch {
+	case s.App == nil || !s.emulatorHere():
+		return "这里不能添加附件"
+	case tk == nil:
+		return ""
+	case tk.meta.HandedTo != "":
+		return "这个任务已经切换给别的 Agent，不再接收输入"
+	case tk.isTerminal() && (!termsess.Rich(tk.meta.Terminal.Program) || tk.term != nil && (tk.term.missing || tk.term.unreadable != "")):
+		return "这个终端会话没有对话输入框，可以用「更多 → 保存截图」"
+	}
+	return ""
+}
+
 func (s *Shell) attachEmulatorShot(v *wsView, tk *taskView, png []byte) error {
+	// The session can have changed while the device took the picture.
+	if why := s.emulatorShotBlocked(tk); why != "" {
+		return errors.New(why)
+	}
 	path, err := s.stageImage(png)
 	if err != nil {
 		return err
@@ -379,10 +449,26 @@ func (p *emulatorPane) loadLogs(s *Shell) {
 	})
 }
 
+// writeScreenshot writes to the path the save dialog returned. The dialog
+// asked before replacing that file, but not one the added suffix leads to.
+func writeScreenshot(path string, png []byte) error {
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if !strings.EqualFold(filepath.Ext(path), ".png") {
+		path += ".png"
+		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	}
+	f, err := os.OpenFile(path, flags, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(png)
+	return errors.Join(err, f.Close())
+}
+
 func (p *emulatorPane) menu(c *ui.Context, m *ui.Menu, s *Shell) {
 	d := p.device
-	if s.SaveFile != nil && m.Item("保存截图…").Chosen() {
-		save := s.SaveFile
+	if s.SaveImage != nil && m.Item("保存截图…").Chosen() {
+		save, saved := s.SaveImage, true
 		p.work(s, "正在保存截图…", func(ctx context.Context) error {
 			data, err := d.Screenshot(ctx)
 			if err != nil {
@@ -390,18 +476,18 @@ func (p *emulatorPane) menu(c *ui.Context, m *ui.Menu, s *Shell) {
 			}
 			path, err := save("模拟器-" + time.Now().Format("20060102-150405") + ".png")
 			if err != nil || path == "" {
+				saved = false
 				return err
 			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-			if err != nil {
-				return err
+			return writeScreenshot(path, data)
+		}, func() {
+			if saved {
+				p.notice = "截图已保存"
 			}
-			_, err = f.Write(data)
-			return errors.Join(err, f.Close())
-		}, nil)
+		})
 	}
 	if m.Item("主屏幕").Chosen() {
 		p.work(s, "正在返回主屏幕…", func(ctx context.Context) error { return d.Button(ctx, "home") }, nil)
