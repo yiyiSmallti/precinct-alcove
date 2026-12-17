@@ -157,11 +157,13 @@ func (p *paletteCache) messages(doc paletteChatDocument) []string {
 }
 
 // A non-git folder can be a home directory: cap its listing in count and time
-// so the palette stays useful instead of walking everything.
+// so the palette stays useful instead of walking everything. A repository's
+// git listing gets longer: a large tracked tree is searched whole.
 const (
 	maxListFiles   = 4000
 	maxListEntries = 20000
 	maxListTime    = 2 * time.Second
+	maxGitListTime = 15 * time.Second
 )
 
 func (p *paletteCache) list(ctx context.Context, dir string) ([]string, bool, error) {
@@ -192,7 +194,7 @@ func (p *paletteCache) list(ctx context.Context, dir string) ([]string, bool, er
 	go func() {
 		// Keep listing when one query is superseded, bounded by its own time
 		// and entry limits, so the next letter waits on the same walk.
-		lctx, cancel := context.WithTimeout(context.Background(), maxListTime)
+		lctx, cancel := context.WithTimeout(context.Background(), maxGitListTime)
 		defer cancel()
 		files, partial, err := listFiles(lctx, dir)
 		p.mu.Lock()
@@ -222,14 +224,17 @@ func (p *paletteCache) list(ctx context.Context, dir string) ([]string, bool, er
 // elsewhere everything but hidden files. Links and dependency trees are not
 // entered. A non-git folder too big to list in maxListTime or its caps is
 // returned in part with truncated set. A repository is never cut down before
-// matching, so a large tracked tree stays searchable.
+// matching, so a large tracked tree stays searchable; its git listing may
+// take up to maxGitListTime.
 func listFiles(ctx context.Context, dir string) ([]string, bool, error) {
 	return listFilesLimited(ctx, dir, maxListFiles, maxListEntries)
 }
 
 func listFilesLimited(ctx context.Context, dir string, maxFiles, maxEntries int) (files []string, truncated bool, err error) {
 	// The folder's own config must not get to run its file monitor.
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
+	gitCtx, cancelGit := context.WithTimeout(ctx, maxGitListTime)
+	defer cancelGit()
+	cmd := exec.CommandContext(gitCtx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
 	cmd.Dir = dir
 	if out, err := cmd.Output(); err == nil {
 		for _, rel := range strings.Split(string(out), "\x00") {
@@ -242,10 +247,15 @@ func listFilesLimited(ctx context.Context, dir string, maxFiles, maxEntries int)
 	if ctx.Err() != nil {
 		return nil, false, ctx.Err()
 	}
+	if gitCtx.Err() != nil {
+		return nil, false, gitCtx.Err()
+	}
+	walkCtx, cancelWalk := context.WithTimeout(ctx, maxListTime)
+	defer cancelWalk()
 	visited := 0
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if walkCtx.Err() != nil {
+			return walkCtx.Err()
 		}
 		if err != nil {
 			if path == dir {

@@ -285,6 +285,7 @@ func (s *Shell) commands() []command {
 				}})
 			}
 		}
+		add(command{key: "ports", icon: icPlug, title: tx("端口"), alias: "port ports 端口面板 监听端口", sub: tx("本机正在监听的端口与占用进程"), run: func() { s.openKind(v, v.tasks[v.current], tabPorts) }})
 		if !s.isRemote() && taskDir(v, v.tasks[v.current]) != "" {
 			add(command{key: "git-history", alias: tx("git history graph log 提交历史"), icon: icBranch, title: tx("Git 历史"), sub: tx("提交历史图、diff、检出与分支操作"), hint: keyHint("G", true), run: s.openGitHistoryForCurrent})
 		}
