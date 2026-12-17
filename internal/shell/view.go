@@ -56,6 +56,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.spaceDialog(c, pal)
 		s.worktreeDialog(c, pal)
 		s.teamFolderDialog(c, pal)
+		s.guidanceOverlays(c, pal)
 		s.botManagementDialog(c, pal)
 		s.botRemovalDialog(c, pal)
 		s.remoteChangeDialog(c, pal)
@@ -160,6 +161,7 @@ func (s *Shell) sheetBody(c *ui.Context, pal *palette, col ui.Element, page func
 	sheet(pal, col).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
+		s.contextualTipBanner(c, pal)
 		page()
 	})
 }
@@ -280,6 +282,8 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 		s.updateSourceRow(c, pal)
 		s.layerRows(c, pal)
 	})
+	s.guidanceSettings(c, pal)
+	s.uninstallSettings(c, pal)
 }
 
 func clip(s string, n int) string {

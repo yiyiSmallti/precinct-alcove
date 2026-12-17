@@ -221,8 +221,18 @@ type Settings struct {
 	Notifications NotificationSettings `json:"notifications,omitzero"`
 	// Editor holds preferences for the built-in file editor.
 	Editor EditorSettings `json:"editor,omitzero"`
-	// Files is the file tree and the editors files open in.
+	// Files is the file tree and the editors open in.
 	Files FilesSettings `json:"files,omitzero"`
+	// UpdateChannel ("stable" or "prerelease"), UpdateMode ("auto", "notify", "off"),
+	// and UpdateDelayDays control update feed and cadence.
+	UpdateChannel   string `json:"updateChannel,omitempty"`
+	UpdateMode      string `json:"updateMode,omitempty"`
+	UpdateDelayDays int    `json:"updateDelayDays,omitempty"`
+	// NotificationsEnabled controls desktop notifications; nil defaults to true.
+	NotificationsEnabled *bool `json:"notificationsEnabled,omitempty"`
+	// Onboarding and Tips hold first-run wizard, setup checklist, and contextual tips state.
+	Onboarding OnboardingSettings `json:"onboarding,omitzero"`
+	Tips       TipsSettings       `json:"tips,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -343,6 +353,9 @@ type App struct {
 	Screen *screen.Manager
 	speech speechHost
 
+	// StopResident ends this process: set by a host without a window, which
+	// a window may ask to end (StopHost). Set it before ServeWindows.
+	StopResident func()
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
 	OnRuntimeExit func(k alrt.Key, runtimeID string, err error)

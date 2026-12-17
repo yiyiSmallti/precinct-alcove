@@ -96,6 +96,7 @@ func runHost(parent context.Context, quiet, managed bool) error {
 	terms := app.NewHostTerminals(a)
 	terms.Recover() // what ran before this start ended with it
 	a.Terminals = terms
+	a.StopResident = stop
 	// Keep the plugin channels live until Close has drained the terminals.
 	if err := a.Start(context.WithoutCancel(ctx)); err != nil {
 		a.Close()
