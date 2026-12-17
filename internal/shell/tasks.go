@@ -1085,9 +1085,8 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		v.draftPermission = ""
 		v.work = workOptions{}
 		v.current = t.meta.ID
-		// Every new task gets its own worktree where the folder can grow
-		// one; follow-ups on the task keep running in it.
 		t.wantWorktree = s.newTaskWorktree(v)
+		t.wtDraft = v.wtOptions.take()
 	}
 	if t.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady {
 		t.err = s.legacyDSHMessage()
@@ -1117,7 +1116,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	rtKind := t.meta.RuntimeKind()
 	// Everything the goroutine needs of the task view is captured here:
 	// mutating t off the UI thread races with it.
-	wantWorktree := t.wantWorktree
+	wantWorktree, wtDraft := t.wantWorktree, t.wtDraft
 	t.wantWorktree = false
 	meta := t.meta
 	wsRec := v.ws
@@ -1125,7 +1124,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	go func() {
 		ctx := context.Background()
 		if wantWorktree {
-			wt, werr := s.App.PrepareWorktree(&wsRec, sid)
+			wt, werr := s.prepareDesktopCopy(&wsRec, sid, wtDraft)
 			if werr != nil {
 				s.post(func() {
 					if !steerWhileRunning {
@@ -1140,7 +1139,14 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					}
 					t.err = "创建独立副本失败：" + describe(werr)
 					t.sending = ""
-					t.wantWorktree = true // a resend retries the worktree
+					t.wantWorktree = wt == nil
+					if wt != nil {
+						t.meta.Worktree = wt
+						s.saveTask(v, t)
+					}
+					if !restoreOnErr && t.input == "" {
+						setDraft(&t.input, text)
+					}
 					restore()
 				})
 				return
@@ -1338,6 +1344,9 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 // seconds before it is deleted (as forget). A worktree task with unmerged
 // changes that cannot go comes back, with why and the way to discard them.
 func (s *Shell) removeTask(v *wsView, t *taskView) {
+	if s.askCopyRemoval(v, t, false) {
+		return
+	}
 	t.endWork("")
 	// A queued task goes at once: its queued prompt must be cancelled
 	// before it can start, not after the undo window.
@@ -1376,7 +1385,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 		gen := s.saves.next()
 		keys := []string{w.ID + "\x00" + m.ID, w.ID + "\x00" + m.ID + "\x00meta"}
 		go func() {
-			err := s.saves.remove(keys, gen, func() error { return s.App.DeleteTask(&w, &m, false) })
+			err := s.removeReviewed(keys, gen, &w, &m, false)
 			s.post(func() {
 				if err == nil {
 					delete(s.hiddenTasks, key)
@@ -1400,6 +1409,9 @@ func (s *Shell) forget(v *wsView, t *taskView) {
 }
 
 func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
+	if discard && s.askCopyRemoval(v, t, true) {
+		return
+	}
 	if s.isRemote() {
 		s.notice = "暂不支持在远程镜像视图中删除远程任务，请在该设备本机操作。"
 		return
@@ -1413,7 +1425,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	gen := s.saves.next()
 	keys := []string{w.ID + "\x00" + meta.ID, w.ID + "\x00" + meta.ID + "\x00meta"}
 	go func() {
-		done <- s.saves.remove(keys, gen, func() error { return s.App.DeleteTask(&w, &meta, discard) })
+		done <- s.removeReviewed(keys, gen, &w, &meta, discard)
 	}()
 	select {
 	case err := <-done:

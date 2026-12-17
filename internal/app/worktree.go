@@ -54,7 +54,7 @@ func worktreeWritableEnv(wt *worktree.Info, repoDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	g, err := worktree.GitWritable(wt.Path, common)
+	g, err := worktree.WritableForTask(wt, common)
 	if err != nil {
 		return "", err
 	}
@@ -192,6 +192,9 @@ func (a *App) removeTaskWorktree(w *workspace.Workspace, task *tasks.Task, force
 		}
 		return worktree.RemoveFiles(task.Worktree)
 	}
+	if err := a.archiveProject(root, task.Worktree); err != nil {
+		return err
+	}
 	return worktree.Remove(task.Worktree, root, force)
 }
 
@@ -220,7 +223,7 @@ func (a *App) removeWorkspaceWorktrees(w *workspace.Workspace) {
 		if err := a.stopWorktreeRuntimes(w, t.Worktree.Name); err != nil {
 			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: stopping runtimes in task worktree %s: %v", w.ID, t.Worktree.Path, err))
 		}
-		if err := worktree.Remove(t.Worktree, root, false); err != nil {
+		if err := a.removeTaskWorktree(w, t, false); err != nil {
 			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: removing task worktree %s: %v", w.ID, t.Worktree.Path, err))
 		}
 	}

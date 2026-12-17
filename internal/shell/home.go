@@ -102,6 +102,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
+					s.worktreeHint(c, pal, v)
 					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
 						if ct, ok := s.draftBot(v); ok {
 							s.handToBot(v, ct, text)

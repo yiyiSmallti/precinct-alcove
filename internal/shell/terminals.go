@@ -467,6 +467,10 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 		meta.Terminal.View = viewTerminal
 	}
 	tk := s.addTask(v, meta)
+	if worktree {
+		tk.wtDraft = v.wtOptions.take()
+		tk.wantWorktree = true
+	}
 	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}}
 	if from == "" {
 		tk.term.options = v.cliOptions(program, first)
@@ -497,6 +501,8 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 	ts.gen++
 	gen := ts.gen
 	wsRec, meta := v.ws, *tk.meta.Terminal
+	wtDraft := tk.wtDraft
+	worktree = worktree || tk.wantWorktree
 	id := tk.meta.ID
 	prevFollower := ts.followDone
 	go func() {
@@ -538,15 +544,18 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 			return
 		}
 		if worktree && wsRec.OwnerName() == workspace.Personal {
-			wt, err := s.App.PrepareWorktree(&wsRec, id)
+			wt, err := s.prepareDesktopCopy(&wsRec, id, wtDraft)
+			if wt != nil {
+				s.post(func() {
+					tk.wantWorktree = false
+					tk.meta.Worktree = wt
+					s.saveTask(v, tk)
+				})
+			}
 			if err != nil {
 				fail("创建独立副本失败：" + describe(err))
 				return
 			}
-			s.post(func() {
-				tk.meta.Worktree = wt
-				s.saveTask(v, tk)
-			})
 		}
 		s.post(func() { s.withLocalState(func() { s.startProgram(v, tk, gen, resume, first) }) })
 	}()

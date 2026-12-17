@@ -89,6 +89,7 @@ type Shell struct {
 	inboxSaves sync.WaitGroup
 
 	// Features' state, each declared in its own file.
+	worktreeUI
 	pluginsState
 	contribState
 	legacyState
@@ -168,6 +169,7 @@ type wsView struct {
 	draftPermission string
 	work            workOptions
 	cliDrafts       map[string]*cliDraft
+	wtOptions       projectOptions
 	wtChecked       bool   // worktree availability was probed
 	wtReason        string // why it cannot, "" when it can
 	err             string // why a new task did not start
@@ -205,6 +207,7 @@ type taskView struct {
 	runtimeID    string
 	// wantWorktree asks send to give this new task its own worktree.
 	wantWorktree bool
+	wtDraft      app.WorktreeDraft
 	session      *events.Session
 	input        string
 	work         workOptions
