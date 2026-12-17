@@ -544,6 +544,9 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 
 // HandleRemoteRequest serves full-mirror remote control RPCs over E2EE.
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	if out, ok, err := a.handleMobileRequest(ctx, peer, method, params); ok {
+		return out, err
+	}
 	if peer.Role != mesh.RoleFull && !mesh.IsReadOnlyMethod(method) {
 		return nil, errors.New("当前设备只有只读权限")
 	}
@@ -670,7 +673,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if strings.TrimSpace(req.Text) == "" {
+		if len(req.Attachments) == 0 && strings.TrimSpace(req.Text) == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "message text is required"}
 		}
 		ws, err := a.Workspaces.Find(req.WorkspaceID)
@@ -702,6 +705,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		if sid != "" {
 			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {
+				if len(req.Attachments) > 0 {
+					return nil, errors.New("终端不接受聊天附件")
+				}
 				if a.Terminals == nil {
 					return nil, errors.New("桌面端终端会话服务不可用")
 				}
@@ -713,6 +719,15 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 					SessionID:   sid,
 					RuntimeID:   "terminal:" + sid,
 				}, nil
+			}
+		}
+		if len(req.Attachments) > 0 {
+			if peer.Role != mesh.RoleFull {
+				return nil, errMobileRole
+			}
+			req.Text, err = a.mobileAttachments(req.Text, req.Attachments)
+			if err != nil {
+				return nil, err
 			}
 		}
 		rtKind := req.RuntimeKind

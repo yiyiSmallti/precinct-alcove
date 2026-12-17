@@ -79,7 +79,7 @@ struct ConversationItemView: View {
     var agent: String
     var phase: IndexMark.Phase
     /// What the turn waits on you for, beside its header while it waits.
-    var waitText = "等你确认"
+    var waitText = String(localized: "等你确认")
     /// The reply that closes a finished turn carries its actions.
     var actions = false
 
@@ -253,7 +253,7 @@ struct CodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(lang.isEmpty ? "代码" : lang).font(.caption.monospaced()).foregroundStyle(Pc.ink3)
+                Text(lang.isEmpty ? String(localized: "代码") : lang).font(.caption.monospaced()).foregroundStyle(Pc.ink3)
                 Spacer()
                 Button {
                     UIPasteboard.general.string = text
@@ -453,9 +453,9 @@ private struct StepRow: View {
                 }
                 .buttonStyle(.plain)
                 if open {
-                    if !row.args.isEmpty { TermBlock(title: "参数", text: ToolArgs.pretty(row.args)) }
+                    if !row.args.isEmpty { TermBlock(title: String(localized: "参数"), text: ToolArgs.pretty(row.args)) }
                     let out = row.result.isEmpty ? row.output : row.result
-                    if !out.isEmpty { TermBlock(title: row.isError ? "错误" : "结果", text: out) }
+                    if !out.isEmpty { TermBlock(title: row.isError ? String(localized: "错误") : String(localized: "结果"), text: out) }
                 } else if row.isError, !row.result.isEmpty {
                     Text(row.result)
                         .font(.footnote)

@@ -147,7 +147,7 @@ extension TrustStore {
             kSecValueData as String: data,
         ]
         let st = SecItemAdd(add as CFDictionary, nil)
-        guard st == errSecSuccess else { throw AlcoveError.protocolError("无法把账号存入钥匙串（\(st)）") }
+        guard st == errSecSuccess else { throw AlcoveError.protocolError(String(localized: "无法把账号存入钥匙串（\(st)）")) }
     }
 
     public static func deleteAccount() {
@@ -168,7 +168,7 @@ extension RemoteSession {
         do {
             return try await rpc.call("mesh.accountGrant", Empty(), as: AccountGrant.self, timeout: 10)
         } catch AlcoveError.rpc(code: -32601, message: _) {
-            return AccountGrant(granted: false, reason: "这台电脑的 Alcove 版本太旧，先更新")
+            return AccountGrant(granted: false, reason: String(localized: "这台电脑的 Alcove 版本太旧，先更新"))
         }
     }
 }
