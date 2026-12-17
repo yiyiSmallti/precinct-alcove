@@ -23,6 +23,7 @@ const pageMCP = "mcp"
 // mcpState is the MCP page's own state.
 type mcpState struct {
 	distribution *distribution
+	computer     *computerDialog
 
 	list    []app.MCPServer
 	loaded  bool
@@ -140,6 +141,7 @@ func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 		if button(c, btnSecondary, "从客户端导入").Clicked() {
 			s.openAgentMCP("")
 		}
+		s.computerButton(c)
 		if button(c, btnSecondary, "粘贴 JSON").Clicked() {
 			st.pasting, st.paste, st.pasteErr = true, "", ""
 		}
@@ -154,6 +156,7 @@ func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 	s.mcpFormDialog(c, pal)
 	s.mcpPasteDialog(c, pal)
 	s.mcpDistribution(c, pal)
+	s.computerPanel(c, pal)
 }
 
 // mcpList is the left column: the servers by who declared them, searched.

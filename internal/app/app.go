@@ -303,6 +303,7 @@ type Appearance struct {
 // these lines.
 type App struct {
 	spaceUse     checkoutUse
+	computer     computerAccess
 	Vault        *vault.Store
 	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
