@@ -15,7 +15,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
-func soon(t *testing.T, what string, ok func() bool) {
+func soonOrch(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
@@ -50,7 +50,7 @@ func TestCLISettings(t *testing.T) {
 	s.mu.Unlock()
 	idle := func() {
 		t.Helper()
-		soon(t, "read", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.cliRead && !s.cliBusy })
+		soonOrch(t, "read", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.cliRead && !s.cliBusy })
 		tt.Frame()
 	}
 	tt.Frame()
@@ -88,7 +88,7 @@ func TestCLISettings(t *testing.T) {
 	}
 	boardClick(t, tt, "同时工作的执行者上限")
 	boardClick(t, tt, "3")
-	soon(t, "the limit is saved", func() bool { return s.App.Orchestration() == app.Orchestration{Depth: 4, Workers: 3} })
+	soonOrch(t, "the limit is saved", func() bool { return s.App.Orchestration() == app.Orchestration{Depth: 4, Workers: 3} })
 }
 
 // A terminal the command opens is listed without taking the window from
@@ -113,7 +113,7 @@ func TestWindowDrivesTerminals(t *testing.T) {
 	if err := s.RemoteTerminalInput(w.ID, "term-cli", []byte("echo up-$((40+2))\r")); err != nil {
 		t.Fatal(err)
 	}
-	soon(t, "its screen", func() bool {
+	soonOrch(t, "its screen", func() bool {
 		text, ok := s.TerminalText(w.ID, "term-cli")
 		return ok && strings.Contains(text, "up-42")
 	})
@@ -137,7 +137,7 @@ func TestWindowDrivesTerminals(t *testing.T) {
 		t.Fatal("still runs")
 	}
 	s.TasksListed(w.ID, "term-cli")
-	soon(t, "its record goes", func() bool {
+	soonOrch(t, "its record goes", func() bool {
 		s.saves.pending.Wait()
 		_, there := s.App.Tasks.Get(w.ID, "term-cli")
 		return !there

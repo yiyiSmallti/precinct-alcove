@@ -63,6 +63,9 @@ func withTask(ctx context.Context, task *tasks.Task) context.Context {
 		return ctx
 	}
 	ctx = withModelPick(withPermission(ctx, task.Permission), task.Model)
+	if task.GitAction != "" {
+		ctx = context.WithValue(ctx, gitModelKey{}, BotModel{Credential: task.GitCredential, Model: task.GitModel})
+	}
 	if task.Source == dailyBrain || strings.HasPrefix(task.Source, "bot:") || strings.HasPrefix(task.Source, handPluginPrefix) {
 		ctx = context.WithValue(ctx, botExecutorKey{}, true)
 	}

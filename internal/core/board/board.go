@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -103,6 +102,9 @@ type Answer struct {
 
 // Card is one card.
 type Card struct {
+	DoneMeans string    `json:"doneMeans,omitempty"`
+	Comments  []Comment `json:"comments,omitempty"`
+
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	Body        string `json:"body,omitempty"`
@@ -270,7 +272,7 @@ func (s *Store) List() ([]Card, error) {
 	}
 	out := make([]Card, 0, len(s.cards))
 	for _, c := range s.cards {
-		out = append(out, *c)
+		out = append(out, c.clone())
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Order != out[j].Order {
@@ -292,7 +294,7 @@ func (s *Store) Get(id string) (Card, error) {
 	if !ok {
 		return Card{}, ErrNotFound
 	}
-	return *c, nil
+	return c.clone(), nil
 }
 
 // NewID makes a card id.
@@ -333,7 +335,7 @@ func (s *Store) Put(c Card) (Card, error) {
 	}
 	c.UpdatedAt = now
 	prev, had := s.cards[c.ID]
-	cp := c
+	cp := c.clone()
 	s.cards[c.ID] = &cp
 	if err := s.saveLocked(); err != nil {
 		if had {
@@ -357,15 +359,7 @@ func (s *Store) Update(id string, fn func(*Card) error) (Card, error) {
 	if !ok {
 		return Card{}, ErrNotFound
 	}
-	next := *c
-	// Cards handed out before share these: fn changes its own copies, so
-	// their readers see no change half made, nor one that is refused below.
-	next.Runs, next.Answers = slices.Clone(c.Runs), slices.Clone(c.Answers)
-	if c.Hand != nil {
-		h := *c.Hand
-		h.Executors = slices.Clone(h.Executors)
-		next.Hand = &h
-	}
+	next := c.clone()
 	if err := fn(&next); err != nil {
 		return Card{}, err
 	}
@@ -378,7 +372,7 @@ func (s *Store) Update(id string, fn func(*Card) error) (Card, error) {
 		s.cards[id] = c
 		return Card{}, err
 	}
-	return next, nil
+	return next.clone(), nil
 }
 
 // Delete removes a card.

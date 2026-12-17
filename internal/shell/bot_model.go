@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -49,7 +50,7 @@ func (s *Shell) draftReply(c *ui.Context, pal *palette, ct app.Contact, d *app.B
 		}
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c).Size(12, 12)
-			ui.Text(c, ct.Name+" 正在输入…").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, fmt.Sprintf(tx("%s 正在输入…"), ct.Name)).FontSize(12).TextColor(pal.subtle)
 		})
 	})
 }
@@ -68,16 +69,16 @@ func (s *Shell) picksModel(ct app.Contact) bool {
 func (s *Shell) botModelChip(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, fit composerFit) {
 	picked, activeCred, m, curModel := s.botActiveModel(ct, ch)
 	def := s.defaultModelName()
-	tip := ct.Name + " 用的模型：" + modelTitle(m)
+	tip := fmt.Sprintf(tx("%s 用的模型：%s"), ct.Name, modelTitle(m))
 	if len(m.Efforts) > 0 {
 		tip += " · " + effortName(s.runEffort(activeCred.ID, m))
 	}
 	if picked {
-		tip += "（只对它生效）"
+		tip += tx("（只对它生效）")
 	} else {
-		tip += "（跟随默认）"
+		tip += tx("（跟随默认）")
 	}
-	chip := composerChip(c, pal, "bot-model", "模型", ch.modelChip).Tooltip(tip).Shrink(1)
+	chip := composerChip(c, pal, "bot-model", tx("模型"), ch.modelChip).Tooltip(tip).Shrink(1)
 	chip.Children(func() {
 		s.modelChipBody(c, pal, activeCred, m, fit, ch.picking)
 	})
@@ -169,7 +170,7 @@ func (s *Shell) setBotModel(ct app.Contact, ch *botChat, m *app.BotModel) {
 		s.post(func() {
 			ch.picking = false
 			if err != nil {
-				ch.err = "没换成模型：" + err.Error()
+				ch.err = tx("没换成模型：") + err.Error()
 			}
 		})
 	}()

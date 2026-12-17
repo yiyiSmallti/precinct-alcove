@@ -394,7 +394,10 @@ const maxWordCells = 20000
 // of its words changed. A word is a run of letters and digits; every other
 // character, a CJK one included, is a word of its own.
 func wordSpans(x, y string) (xs, ys []Span) {
-	tx, ty := tokens(x), tokens(y)
+	return tokenSpans(x, y, tokens(x), tokens(y))
+}
+
+func tokenSpans(x, y string, tx, ty []string) ([]Span, []Span) {
 	if len(tx)*len(ty) > maxWordCells {
 		return []Span{{Text: x, Changed: true}}, []Span{{Text: y, Changed: true}}
 	}

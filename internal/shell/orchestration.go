@@ -216,7 +216,7 @@ func (s *Shell) pickedModelLabel(c *ui.Context, pal *palette, m catalog.Model, e
 // CLIModels are the models an installed agent offers (agent models).
 func (s *Shell) CLIModels(ctx context.Context, program string) []app.CLIModel {
 	var out []app.CLIModel
-	for _, m := range readCLIModels(ctx, program) {
+	for _, m := range s.readCLIModels(ctx, program) {
 		out = append(out, app.CLIModel{ID: m.id, Label: m.label, Efforts: m.efforts})
 	}
 	return out

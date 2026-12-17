@@ -16,6 +16,8 @@ type Tail struct {
 	Final bool
 	off   int64
 	part  []byte
+	// chunks is where the read of a chunk series is, when Path is one.
+	chunks *chunkTail
 }
 
 // maxRead bounds one Read, so a long transcript is taken in a few steps
@@ -24,11 +26,21 @@ const maxRead = 8 << 20
 
 // Offset is where the next complete line starts: the bytes of the lines
 // returned so far, each with its newline.
-func (t *Tail) Offset() int64 { return t.off - int64(len(t.part)) }
+func (t *Tail) Offset() int64 {
+	if t.chunks != nil {
+		return t.chunks.offset()
+	}
+	return t.off - int64(len(t.part))
+}
 
 // Consumed is how many bytes of the file were read so far, a line not yet
 // complete included: it grows with each Read that took anything.
-func (t *Tail) Consumed() int64 { return t.off }
+func (t *Tail) Consumed() int64 {
+	if t.chunks != nil {
+		return t.chunks.consumed()
+	}
+	return t.off
+}
 
 // Read returns the new complete lines. reset reports that the file was
 // rewritten: the lines are then from its start.
@@ -44,6 +56,12 @@ func (t *Tail) Read() (lines [][]byte, reset bool, err error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, false, err
+	}
+	if fi.IsDir() {
+		if t.chunks == nil {
+			t.chunks = &chunkTail{}
+		}
+		return t.chunks.read(t.Path, t.Final)
 	}
 	if fi.Size() < t.off {
 		t.off, t.part, reset = 0, nil, true

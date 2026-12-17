@@ -15,34 +15,53 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.releaseOpenUI()
-	pal := useTheme(c, s.settings.Appearance)
+	defer s.flushDrafts()
+	defer s.emulatorFrame()()
+	s.viewing, fadeBlocks = true, nil
+	asked := focusInput
+	defer func() {
+		s.viewing = false
+		if focusInput == asked {
+			focusInput = nil // its box does not show
+		}
+	}()
+	pal := s.extensionTheme(c)
 	s.faces.indexMoodOK = false
 	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
 		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
 	}
-	pal.reply = s.sharedReply
+	pal.reply, pal.voice = s.sharedReply, s
 	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
-	if s.vault == nil {
+	if s.vault == nil || s.vault.owner != nil {
 		s.shortcuts(c)
 	} else {
 		s.vault.visible = false
 	}
+	s.voiceFrame(c, s.vault == nil)
 	s.slipTarget = s.firstSlip()
 	root := ui.Box(c).Fill()
 	if !pal.vibrant {
 		root.Background(pal.canvas)
 	}
 	root.Children(func() {
-		s.window(c, pal, ui.Row(c).Fill())
+		s.extensionWindow(c, pal)
 		s.undoToast(c, pal)
 		s.taskAlertToast(c, pal)
+		s.voiceToast(c, pal)
+		s.portToast(c, pal)
 		s.planDialog(c, pal)
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
+		s.spaceDialog(c, pal)
+		s.worktreeDialog(c, pal)
 		s.teamFolderDialog(c, pal)
+		s.botManagementDialog(c, pal)
+		s.botRemovalDialog(c, pal)
+		s.remoteChangeDialog(c, pal)
+		s.fileDialogs(c, pal)
 		// A different conversation must never inherit an unfinished password field.
-		if f := s.vault; f != nil && !f.visible {
+		if f := s.vault; f != nil && f.owner == nil && !f.visible {
 			s.closeVault(false)
 		}
 	})
@@ -59,8 +78,16 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		if s.sidebarShown(c) {
 			ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
 		}
+		if g := s.gitReview; g != nil && !s.isRemote() {
+			s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })
+			return
+		}
 		if d := s.diff; d != nil {
 			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
+			return
+		}
+		if s.gitHistoryCurrent() {
+			s.onSheet(c, pal, func() { s.gitHistoryOverlay(c, pal) })
 			return
 		}
 		switch {
@@ -80,8 +107,14 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
 		case s.page == PageAutomations:
 			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
+		case s.page == PageIssues:
+			s.onSheet(c, pal, func() { s.issuesView(c, pal) })
 		case s.page == PageCloister:
 			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
+		case s.page == extensionTools:
+			s.onSheet(c, pal, func() { s.extensionToolsView(c, pal) })
+		case strings.HasPrefix(s.page, extensionPage):
+			s.onSheet(c, pal, func() { s.extensionPanel(c, pal) })
 		case s.page == PagePlugins:
 			s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
@@ -139,7 +172,7 @@ func (s *Shell) noticeBar(c *ui.Context, pal *palette) {
 	ui.Row(c).Padding(8, 12, 8, 16).Gap(8).AlignItems(ui.Center).Background(t.Danger.Alpha(0.08)).BorderWidth(0, 0, 1, 0).BorderColor(t.Danger.Alpha(0.16)).Children(func() {
 		ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
 		ui.Text(c, s.notice).FontSize(13).TextColor(t.Danger).Grow(1).Selectable()
-		if smallButton(c, btnSecondary, "关闭").Clicked() {
+		if smallButton(c, btnSecondary, tx("关闭")).Clicked() {
 			s.notice = ""
 		}
 	})
@@ -151,11 +184,11 @@ func (s *Shell) welcomeView(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		if s.preparing {
-			emptyState(c, icFolder, t.Accent, "正在准备", "第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。", nil)
+			emptyState(c, icFolder, t.Accent, tx("正在准备"), tx("第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。"), nil)
 			return
 		}
-		emptyState(c, icFolder, t.Accent, "先添加一个工作区", "工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。", func() {
-			if button(c, btnPrimary, "添加工作区…").Clicked() {
+		emptyState(c, icFolder, t.Accent, tx("先添加一个工作区"), tx("工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。"), func() {
+			if button(c, btnPrimary, tx("添加工作区…")).Clicked() {
 				s.createWorkspace()
 			}
 		})
@@ -178,30 +211,34 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.botMemorySettings(c, pal)
 	s.schedulerSettings(c, pal)
 	s.cliSettings(c, pal)
+	s.voiceSettings(c, pal)
+	s.chatLinkSettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
+	s.editorSettings(c, pal)
+	s.openWithSettings(c, pal)
 
-	soulSummary := "内置默认"
+	soulSummary := tx("内置默认")
 	if s.soul.Custom {
-		soulSummary = "已自定义"
+		soulSummary = tx("已自定义")
 	}
-	s.collapsibleGroup(c, pal, "other:soul", s.agentName()+" · 身份与气质", soulSummary, false, func() {
+	s.collapsibleGroup(c, pal, "other:soul", s.agentName()+tx(" · 身份与气质"), soulSummary, false, func() {
 		s.soulRows(c, pal)
 	})
 
-	proxySummary := "代理：跟随系统"
+	proxySummary := tx("代理：跟随系统")
 	switch s.settings.NetworkProxy.Mode {
 	case "manual":
-		proxySummary = "代理：手动"
+		proxySummary = tx("代理：手动")
 	case "off":
-		proxySummary = "代理：关闭"
+		proxySummary = tx("代理：关闭")
 	}
-	s.collapsibleGroup(c, pal, "other:advanced", "高级与诊断", proxySummary, s.diagBusy || s.diagStatus != "" || s.updates.sourceErr != "", func() {
+	s.collapsibleGroup(c, pal, "other:advanced", tx("高级与诊断"), proxySummary, s.diagBusy || s.diagStatus != "" || s.updates.sourceErr != "", func() {
 		s.networkProxyRows(c, pal)
-		prefRow(c, pal, "诊断包", "", func() {
+		prefRow(c, pal, tx("诊断包"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {
+					if usableButton(c, btnSecondary, tx("导出诊断包…"), !s.diagBusy).Clicked() && !s.diagBusy {
 						s.exportDiagnostics()
 					}
 					if s.diagBusy {
@@ -214,7 +251,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		if def := s.App.DefaultScratchDir(); def != "" {
-			prefRow(c, pal, "默认文件夹", "", func() {
+			prefRow(c, pal, tx("默认文件夹"), "", func() {
 				dir := s.settings.ScratchDir
 				if dir == "" {
 					dir = def
@@ -225,10 +262,10 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
 					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if usableButton(c, btnSecondary, "更改…", !s.scratchBusy).Clicked() && !s.scratchBusy {
+						if usableButton(c, btnSecondary, tx("更改…"), !s.scratchBusy).Clicked() && !s.scratchBusy {
 							s.pickScratchDir()
 						}
-						if s.settings.ScratchDir != "" && usableButton(c, btnSecondary, "恢复默认", !s.scratchBusy).Clicked() && !s.scratchBusy {
+						if s.settings.ScratchDir != "" && usableButton(c, btnSecondary, tx("恢复默认"), !s.scratchBusy).Clicked() && !s.scratchBusy {
 							s.setScratchDir("")
 						}
 						if s.scratchBusy {

@@ -102,7 +102,7 @@ func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
 	a.savePanel()
 	a.panelChanged()
 	if old != nil && t.ParentID == "" {
-		a.alert(taskTransition(old.State, t.State))
+		a.alertTransition(plugin, t.ID, old.State, t.State)
 	}
 	return nil
 }

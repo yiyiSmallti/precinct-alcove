@@ -97,7 +97,7 @@ func (s *Shell) accentPicker(c *ui.Context, pal *palette) {
 		ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
 			// design-value: 圆点: 半径是边长的一半
 			ui.Box(c).Size(18, 18).Radius(9).Shrink(0).Background(s.prefs.custom)
-			f := textField(c, pal, &s.prefs.hex, btnS, true).Grow(1).MinWidth(0).Label("颜色代码")
+			f := textField(c, pal, &s.prefs.hex, btnS, true).Grow(1).MinWidth(0).Label(tx("颜色代码"))
 			if f.Changed() {
 				if col, ok := parseHex(s.prefs.hex); ok {
 					s.pickAccent(col, hueOf(col))
@@ -112,7 +112,7 @@ func (s *Shell) accentPicker(c *ui.Context, pal *palette) {
 // its whole circle on the track, and stands where the color in hand is.
 func (s *Shell) hueBar(c *ui.Context, pal *palette) {
 	// design-value: 圆点: 半径是边长的一半
-	bar := ui.Box(c).Key("accent-hue").Height(20).Radius(10).Shrink(0).Cursor(ui.CursorPointer).Focusable().Label("色相")
+	bar := ui.Box(c).Key("accent-hue").Height(20).Radius(10).Shrink(0).Cursor(ui.CursorPointer).Focusable().Label(tx("色相"))
 	bar.Draw(func(p *ui.Painter, r ui.Rect) {
 		stops := make([]ui.GradientStop, 0, accentHue+1)
 		for i := 0; i <= accentHue; i++ {

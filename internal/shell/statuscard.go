@@ -80,9 +80,9 @@ func (s *Shell) statusCard(c *ui.Context, pal *palette, key string, sp statusCar
 				}
 			}
 			if sp.Raw != "" {
-				label := "详情"
+				label := tx("详情")
 				if fold {
-					label = "收起详情"
+					label = tx("收起详情")
 				}
 				if detailsButton(c, label, fold).Key(key + ":fold").Clicked() {
 					s.errFolds[key] = !fold

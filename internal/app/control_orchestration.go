@@ -123,7 +123,7 @@ func (a *App) dispatchInfo(v *orchView, d orchDispatch, infos map[string]mesh.Te
 		}
 	}
 	if !d.active() {
-		live := a.live(infos, job.Workspace, job.Session)
+		live := a.sessionState(infos, job.Workspace, job.Session)
 		switch {
 		case job.Agent == indexAgent || live.State == "exited":
 			out.Terminal = "released"
@@ -362,7 +362,7 @@ func init() {
 		if d.active() {
 			return nil, refuse("dispatch_active", "要停掉它用 worker-stop", "执行者还没结束")
 		}
-		live := q.a.live(q.a.terminalInfos(), d.Job.Workspace, d.Job.Session)
+		live := q.a.sessionState(q.a.terminalInfos(), d.Job.Workspace, d.Job.Session)
 		if d.Job.Agent == indexAgent || live.State == "exited" {
 			return map[string]any{"dispatch": d.ID, "terminal": "released", "already": true}, nil
 		}
@@ -814,7 +814,7 @@ func (a *App) recipients(v *orchView, c orchCaller, to, named string) ([]string,
 			switch group {
 			case "all":
 			case "idle":
-				if a.live(infos, d.Job.Workspace, d.Job.Session).State != "idle" {
+				if a.sessionState(infos, d.Job.Workspace, d.Job.Session).State != "idle" {
 					continue
 				}
 			default:

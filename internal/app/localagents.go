@@ -65,6 +65,11 @@ func (a *App) SyncLocalAgentBots(installed []agents.Agent) (bool, error) {
 		if _, ok := want[b.ID]; ok {
 			continue
 		}
+		// Disabling a CLI or changing its path is reversible. Keep its
+		// customized contact and history even when detection omits it.
+		if pref, err := a.AgentSettings().Read(b.ID); err != nil || pref.Disabled || pref.Path != "" {
+			continue
+		}
 		if err := a.Bots.Remove(b.ID, false); err != nil && !errors.Is(err, bots.ErrNotFound) {
 			a.pluginLog("host", "warn", fmt.Sprintf("remove uninstalled local agent bot %s: %v", b.ID, err))
 			continue
@@ -83,7 +88,9 @@ func (a *App) SyncLocalAgentBots(installed []agents.Agent) (bool, error) {
 func (a *App) detectLocalAgentBots(ctx context.Context) {
 	detect := a.cfg.LocalAgentDetector
 	if detect == nil {
-		detect = agents.DetectInstalled
+		detect = func(ctx context.Context) []agents.Agent {
+			return agents.ConfiguredInstalled(ctx, a.AgentSettings().List())
+		}
 	}
 	installed := detect(ctx)
 	if ctx.Err() != nil {

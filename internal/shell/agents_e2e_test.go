@@ -294,7 +294,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 	v.current = old.meta.ID
 	s.mu.Unlock()
 	shot("task-before-switch")
-	err = click("运行时 Index", "切换 Agent 继续", "Qwen Code（我的账号）")
+	err = click("运行时", "切换 Agent 继续", "Qwen Code（我的账号）")
 	var qwenTask *taskView
 	if err == nil {
 		err = wait("qwen takes over", func() bool {

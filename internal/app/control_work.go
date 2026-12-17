@@ -45,7 +45,7 @@ type sessionInfo struct {
 }
 
 func (a *App) sessionInfo(w *workspace.Workspace, t tasks.Task, infos map[string]mesh.TerminalSessionInfo) sessionInfo {
-	live := a.live(infos, w.ID, t.ID)
+	live := a.sessionState(infos, w.ID, t.ID)
 	out := sessionInfo{ID: t.ID, Title: t.Title, Agent: t.RuntimeKind(), State: live.State, Why: live.Why, Workspace: w.ID, WorkspaceName: w.Name, UpdatedAt: t.UpdatedAt}
 	if t.IsTerminal() {
 		out.Agent, out.Program = t.Terminal.Program, t.Terminal.Program
@@ -224,7 +224,7 @@ func (q *controlCall) rest(ctx context.Context, ws, sid string, enough func(sess
 	var live sessionLive
 	seen := 0
 	ok, err := q.poll(ctx, func() (bool, error) {
-		live = q.a.live(q.a.terminalInfos(), ws, sid)
+		live = q.a.sessionState(q.a.terminalInfos(), ws, sid)
 		if !enough(live) {
 			seen = 0
 			return false, nil

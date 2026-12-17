@@ -89,7 +89,7 @@ func (a *App) terminalInfos() map[string]mesh.TerminalSessionInfo {
 	return out
 }
 
-func (a *App) live(infos map[string]mesh.TerminalSessionInfo, ws, sid string) sessionLive {
+func (a *App) sessionState(infos map[string]mesh.TerminalSessionInfo, ws, sid string) sessionLive {
 	if meta, ok := a.Tasks.Get(ws, sid); ok && meta.IsTerminal() || strings.HasPrefix(sid, "term-") {
 		info, ok := infos[sid]
 		switch {
@@ -536,7 +536,7 @@ func (a *App) watchWorker(v *orchView, d orchDispatch, infos map[string]mesh.Ter
 		a.keepWatch(d.ID, w, isNew)
 		return nil
 	}
-	live := a.live(infos, d.Job.Workspace, d.Job.Session)
+	live := a.sessionState(infos, d.Job.Workspace, d.Job.Session)
 	if live.State != w.state {
 		w.state, w.since, w.told = live.State, now, false
 	}
@@ -766,7 +766,7 @@ func (a *App) releaseWorkers(ctx context.Context, v *orchView, infos map[string]
 		if _, open := infos[d.Job.Session]; !open {
 			continue
 		}
-		live, key := a.live(infos, d.Job.Workspace, d.Job.Session), "idle/"+d.ID
+		live, key := a.sessionState(infos, d.Job.Workspace, d.Job.Session), "idle/"+d.ID
 		if live.State == "exited" {
 			a.setWatch(key, nil)
 			continue
@@ -881,7 +881,7 @@ func (a *App) wakeReaders(ctx context.Context, v *orchView, infos map[string]mes
 	}
 	for _, sid := range order {
 		r := readers[sid]
-		live := a.live(infos, r.ws, r.sid)
+		live := a.sessionState(infos, r.ws, r.sid)
 		meta, ok := a.Tasks.Get(r.ws, r.sid)
 		if !ok || meta.IsTerminal() && meta.Terminal.Program == termsess.Shell {
 			continue

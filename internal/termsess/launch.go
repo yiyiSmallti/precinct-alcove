@@ -39,9 +39,12 @@ const permissionWait = 86400
 
 // Launch is how a terminal session's program starts.
 type Launch struct {
-	Options Options
-	Program string // Claude, Codex or Shell
-	Dir     string // its working directory
+	PluginLaunch
+	Executable          string
+	ExtraArgs, ExtraEnv []string
+	Options             Options
+	Program             string // Claude, Codex or Shell
+	Dir                 string // its working directory
 	// ID is Alcove's id of the session; Socket its hook socket.
 	ID, Socket string
 	// Node and HookFile run the hook script; "" leaves the hooks out.
@@ -62,6 +65,10 @@ type Launch struct {
 	Argv []string
 	// CLI are the variables that tell the program of the alcove command.
 	CLI []string
+	// ArgvHead is how many words of Argv ExtraArgs go after (the command
+	// and its subcommand); 0 is the command alone.
+	ArgvHead    int
+	BrowserArgs []string // host-provided MCP flags for this launch only
 }
 
 // EnvCLI names the alcove command (cli.EnvCommand).
@@ -103,7 +110,7 @@ func (l Launch) ClaudeSettings() []byte {
 			h["timeout"] = 15
 		}
 		matcher := ""
-		if ev == "PreToolUse" || ev == "PostToolUse" {
+		if (ev == "PreToolUse" || ev == "PostToolUse") && !l.AllTools {
 			matcher = TerminalTools
 		}
 		hooks[ev] = []any{map[string]any{"matcher": matcher, "hooks": []any{h}}}
@@ -128,6 +135,17 @@ func (l Launch) codexConfig() []string {
 // Args is the program's own command line.
 func (l Launch) Args() []string {
 	args := l.baseArgs()
+	if len(l.BrowserArgs) > 0 && (l.Program == Claude || l.Program == Codex) {
+		args = append(append([]string{args[0]}, l.BrowserArgs...), args[1:]...)
+	}
+	if len(args) > 0 && l.Executable != "" {
+		head := 1
+		if len(l.Argv) > 0 && !Rich(l.Program) {
+			head = min(max(l.ArgvHead, 1), len(args))
+		}
+		own := append([]string{l.Executable}, args[1:head]...)
+		args = append(append(own, l.ExtraArgs...), args[head:]...)
+	}
 	if !l.Resume && len(args) > 0 {
 		if flags := l.Options.flags(l.Program); len(flags) > 0 {
 			return append(append([]string{args[0]}, flags...), args[1:]...)
@@ -180,7 +198,7 @@ func (l Launch) Command() []string {
 	if sh == "" {
 		sh = LoginShell()
 	}
-	drop := Dropped(os.Environ())
+	drop := l.kept(Dropped(os.Environ()))
 	args := l.Args()
 	if runtime.GOOS == "windows" {
 		var b strings.Builder
@@ -189,6 +207,9 @@ func (l Launch) Command() []string {
 		}
 		if args == nil {
 			return []string{sh, "-NoLogo", "-NoExit", "-Command", b.String()}
+		}
+		if l.Raw != "" {
+			return []string{sh, "-NoLogo", "-Command", b.String() + l.Raw}
 		}
 		b.WriteString("& ")
 		for i, a := range args {
@@ -213,6 +234,10 @@ func (l Launch) Command() []string {
 	if args == nil {
 		// The login shell itself, as a terminal app starts it.
 		b.WriteString(" " + shQuote(sh) + " -l")
+	} else if l.Raw != "" {
+		// A plugin's line may be more than one command: a shell of its own
+		// runs it, whatever the login shell's language is.
+		b.WriteString(" /bin/sh -c " + shQuote(l.Raw))
 	} else {
 		for _, a := range args {
 			b.WriteString(" " + shQuote(a))
@@ -223,7 +248,8 @@ func (l Launch) Command() []string {
 
 // Env is what Alcove adds to the program's environment.
 func (l Launch) Env() []string {
-	return append([]string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}, l.CLI...)
+	env := append([]string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}, l.addedEnv()...)
+	return append(env, l.CLI...)
 }
 
 // Dropped are the variables of env a terminal session does not inherit:
@@ -322,12 +348,23 @@ func AgyHome() string {
 }
 
 // AgyTranscript is where Antigravity CLI writes conversation id's transcript:
-// brain/<id>/.system_generated/logs/transcript.jsonl.
+// brain/<id>/.system_generated/logs/transcript.jsonl, or the folder of the
+// chunk series a version that writes no such file leaves instead (Tail).
 func AgyTranscript(id string) string {
 	if id == "" {
 		return ""
 	}
-	return filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs", "transcript.jsonl")
+	logs := filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs")
+	whole := filepath.Join(logs, "transcript.jsonl")
+	if _, err := os.Stat(whole); err != nil {
+		for _, kind := range []string{"transcript_full", "transcript"} {
+			dir := filepath.Join(logs, "chunks", kind)
+			if n, err := TranscriptSize(dir); err == nil && n > 0 {
+				return dir
+			}
+		}
+	}
+	return whole
 }
 
 // FindAgyConversation scans an agy CLI --log-file and returns the latest

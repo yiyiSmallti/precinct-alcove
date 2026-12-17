@@ -316,7 +316,7 @@ func (a *App) dispatchState(_ *orchView, d orchDispatch, infos map[string]mesh.T
 		case w != nil && w.launching:
 			return "starting"
 		case infos != nil:
-			if s := a.live(infos, d.Job.Workspace, d.Job.Session).State; s != "launching" {
+			if s := a.sessionState(infos, d.Job.Workspace, d.Job.Session).State; s != "launching" {
 				return s
 			}
 			return "starting"
