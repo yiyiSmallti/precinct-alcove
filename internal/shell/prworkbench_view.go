@@ -148,6 +148,13 @@ func (s *Shell) prDiscussion(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	if pr.Body != "" {
 		ui.Text(c, pr.Body).FontSize(13).Selectable().LineHeight(1.45)
 	}
+	if n := len(prOpenComments(pr)); n > 1 && s.canPRFix(tk) {
+		ui.Row(c).Children(func() {
+			if smallButton(c, btnSecondary, fmt.Sprintf("把 %d 条未解决的评论交给代理", n)).Clicked() {
+				d.ask("fixComments", pr, forge.Comment{}, forge.Check{})
+			}
+		})
+	}
 	for i, cm := range pr.Comments {
 		well(c, pal).Key(fmt.Sprintf("pr-msg-%d", i)).Gap(8).Padding(12).Children(func() {
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -236,6 +243,19 @@ func (s *Shell) canPRFix(tk *taskView) bool {
 func (s *Shell) prChecks(c *ui.Context, pal *palette, v *wsView, tk *taskView, ready bool) {
 	d, pr := tk.pr.desk, tk.pr.pr
 	ui.Text(c, fmt.Sprintf("检查通过 %d / %d", pr.Passed(), len(pr.Checks))).FontSize(13)
+	failed := 0
+	for _, ck := range pr.Checks {
+		if ck.State == "failure" {
+			failed++
+		}
+	}
+	if failed > 1 && s.canPRFix(tk) {
+		ui.Row(c).Children(func() {
+			if smallButton(c, btnSecondary, fmt.Sprintf("把 %d 项失败的检查交给代理", failed)).Clicked() {
+				d.ask("fixChecks", pr, forge.Comment{}, forge.Check{})
+			}
+		})
+	}
 	for i, ck := range pr.Checks {
 		ui.Column(c).Key(fmt.Sprintf("pr-check-%d", i)).Gap(8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {

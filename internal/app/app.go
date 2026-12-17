@@ -625,6 +625,7 @@ func (a *App) Start(ctx context.Context) error {
 		go a.preinstall(ctx)
 	}
 	go a.resumeLayers(ctx)
+	go a.runPRWatches(ctx)
 	return nil
 }
 

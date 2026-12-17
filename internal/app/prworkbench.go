@@ -64,6 +64,10 @@ type PRWatch struct {
 	Enabled                              bool
 	URL, Review, Checks, Conflict, State string
 	Notices                              []PRNotice
+	// Whose watch it is, the folder its request is read from, and the turn
+	// its conversation was last seen at: what a read in the background needs.
+	Workspace, Task, Dir string
+	Turn                 int
 }
 
 func (w *PRWatch) observe(p *forge.PR, turn int) {
@@ -119,6 +123,10 @@ func (w *PRWatch) observe(p *forge.PR, turn int) {
 // UpdatePRWatch serializes reads and updates across windows. A failed or
 // incomplete lookup must not be mistaken for the withdrawal of a verdict.
 func (a *App) UpdatePRWatch(ws, id string, p *forge.PR, turn int, enable *bool) (PRWatch, error) {
+	return a.updatePRWatch(ws, id, "", p, turn, enable)
+}
+
+func (a *App) updatePRWatch(ws, id, dir string, p *forge.PR, turn int, enable *bool) (PRWatch, error) {
 	sessionPRsMu.Lock()
 	defer sessionPRsMu.Unlock()
 	path := filepath.Join(a.cfg.DataDir, fmt.Sprintf("pr-watch-%x.json", sha256.Sum256([]byte(ws+"\x00"+id))))
@@ -137,8 +145,13 @@ func (a *App) UpdatePRWatch(ws, id string, p *forge.PR, turn int, enable *bool) 
 	if !w.Enabled && enable == nil {
 		return w, nil
 	}
+	w.Workspace, w.Task = ws, id
+	if dir != "" {
+		w.Dir = dir
+	}
 	if w.Enabled && p != nil && p.Warning == "" {
 		w.observe(p, turn)
+		w.Turn = turn
 	}
 	data, err := json.Marshal(w)
 	if err != nil || string(data) == string(old) {
