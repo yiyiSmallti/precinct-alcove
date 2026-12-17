@@ -1,5 +1,6 @@
 package cloud.precinct.alcovego;
 
+import static cloud.precinct.alcovego.Strings.tr;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.io.*;
@@ -23,14 +24,48 @@ import org.json.*;
 // while the user is idle, so the desktop never waits for us to poll.
 final class Remote implements Closeable {
   static final String PREFIX = "alcove-pair:v1:", PROTOCOL = "alcove-e2ee/1";
+
+  // The desktop's answer to a request. Other exceptions from call() mean the
+  // connection is gone and the outcome unknown.
+  static final class RpcException extends IOException {
+    final int code;
+
+    RpcException(int code, String message) {
+      super(message);
+      this.code = code;
+    }
+
+    boolean methodNotFound() {
+      return code == -32601;
+    }
+  }
+
+  // The computer turned this phone down, or is not the one that was paired.
+  // Trying again by itself cannot help.
+  static final class RefusedException extends IOException {
+    RefusedException(String message) {
+      super(message);
+    }
+  }
+
+  private static void log(JSONObject target, String code, String detail) {
+    ConnectionLog.shared.add(target.optString("id"), target.optString("name"), code, detail);
+  }
+
+  private static String why(Exception e) {
+    String msg = e.getMessage();
+    return e.getClass().getSimpleName() + (msg == null ? "" : ": " + msg);
+  }
+
   private static final SecureRandom RANDOM = new SecureRandom();
   private final Socket socket;
   private final DataInputStream in;
   private final DataOutputStream out;
   private final byte[] sendKey, recvKey;
+  private final Object sendLock = new Object();
+  private final Map<Long, CompletableFuture<JSONObject>> pending = new ConcurrentHashMap<>();
   private long sent, received, request;
-  private final BlockingQueue<JSONObject> replies = new ArrayBlockingQueue<>(2);
-  private static final JSONObject CLOSED = new JSONObject();
+  private volatile long heard = System.nanoTime();
   private Demo demo;
 
   Remote(Demo demo) {
@@ -39,9 +74,9 @@ final class Remote implements Closeable {
     in = null;
     out = null;
     sendKey = recvKey = null;
-    safety = "本机模拟";
+    safety = tr("本机模拟");
     transport = "demo";
-    desktop = obj("name", "演示电脑", "id", "alcove-demo");
+    desktop = obj("name", tr("演示电脑"), "id", "alcove-demo");
   }
 
   final JSONObject desktop;
@@ -136,7 +171,7 @@ final class Remote implements Closeable {
 
   static JSONObject invite(String input) throws Exception {
     int start = input.indexOf(PREFIX);
-    if (start < 0 || input.length() > 65536) throw new IOException("请使用电脑生成的完整配对码");
+    if (start < 0 || input.length() > 65536) throw new IOException(tr("请使用电脑生成的完整配对码"));
     JSONObject code;
     try {
       String encoded = input.substring(start + PREFIX.length()).replaceAll("\\s", "");
@@ -147,11 +182,11 @@ final class Remote implements Closeable {
           || decode(code, "pub").length != 32) throw new IllegalArgumentException();
       String exp = code.optString("exp");
       if (!exp.isEmpty() && !exp.startsWith("0001-") && Instant.parse(exp).isBefore(Instant.now()))
-        throw new IOException("配对码已过期，请在电脑上重新生成");
+        throw new IOException(tr("配对码已过期，请在电脑上重新生成"));
     } catch (IOException e) {
       throw e;
     } catch (Exception e) {
-      throw new IOException("配对码无效，请重新扫码或完整粘贴");
+      throw new IOException(tr("配对码无效，请重新扫码或完整粘贴"));
     }
     return code;
   }
@@ -161,13 +196,27 @@ final class Remote implements Closeable {
   }
 
   static Remote connect(JSONObject code, JSONObject local, String name) throws Exception {
+    try {
+      Remote r = dial(code, local, name);
+      log(r.desktop, ConnectionLog.CONNECTED, r.transport);
+      return r;
+    } catch (RefusedException e) {
+      log(code, ConnectionLog.REFUSED, why(e));
+      throw e;
+    } catch (Exception e) {
+      log(code, ConnectionLog.FAILED, why(e));
+      throw e;
+    }
+  }
+
+  private static Remote dial(JSONObject code, JSONObject local, String name) throws Exception {
     JSONArray addrs = code.optJSONArray("addrs");
     if (addrs == null) addrs = new JSONArray();
     for (int i = 0; i < Math.min(24, addrs.length()); i++) {
       if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
       Socket socket = new Socket();
+      String addr = addrs.getString(i);
       try {
-        String addr = addrs.getString(i);
         int colon = addr.lastIndexOf(':');
         if (colon < 1) throw new IllegalArgumentException();
         String host = addr.substring(0, colon);
@@ -175,23 +224,29 @@ final class Remote implements Closeable {
         socket.connect(
             new InetSocketAddress(host, Integer.parseInt(addr.substring(colon + 1))), 1500);
       } catch (IOException | IllegalArgumentException e) {
+        log(code, ConnectionLog.DIRECT_FAILED, addr + " " + why(e));
         socket.close();
         continue;
       }
       try {
         socket.setSoTimeout(8000);
         socket.setTcpNoDelay(true);
-        Remote r = new Remote(socket, code, local, name, addrs.getString(i), "direct");
+        Remote r = new Remote(socket, code, local, name, addr, "direct");
         socket.setSoTimeout(0);
         return r;
       } catch (Exception e) {
+        log(code, ConnectionLog.HANDSHAKE_FAILED, addr + " " + why(e));
         socket.close();
         throw e;
       }
     }
     String signal = code.optString("sig"), relay = code.optString("relay");
     if (signal.isEmpty() && relay.isEmpty())
-      throw new IOException("无法直连电脑，请确认电脑在线，或在电脑上开启跨网连接后重新配对");
+      throw new IOException(tr("无法直连电脑，请确认电脑在线，或在电脑上开启跨网连接后重新配对"));
+    log(
+        code,
+        ConnectionLog.TRY_WIDE,
+        (signal.isEmpty() ? "" : "P2P ") + (relay.isEmpty() ? "" : "relay"));
     JSONObject result =
         Mesh.call(
             obj(
@@ -222,6 +277,7 @@ final class Remote implements Closeable {
     try {
       return new Remote(socket, code, local, name, null, socket.transport);
     } catch (Exception e) {
+      log(code, ConnectionLog.HANDSHAKE_FAILED, socket.transport + " " + why(e));
       socket.close();
       throw e;
     } finally {
@@ -257,7 +313,8 @@ final class Remote implements Closeable {
     if (!PROTOCOL.equals(server.getString("p"))
         || key.length != 32
         || decode(server, "n").length != 32
-        || !X25519.calculateAgreement(eph, 0, key, 0, shared, 0)) throw new IOException("加密协议不兼容");
+        || !X25519.calculateAgreement(eph, 0, key, 0, shared, 0))
+      throw new RefusedException(tr("加密协议不兼容"));
     byte[] transcript = hash(bytes(PROTOCOL), new byte[1], hello, new byte[1], reply);
     byte[] hs = derive(shared, transcript, "hs-s2c", 32);
     JSONObject peer = json(crypt(false, hs, 1, read(65536), transcript));
@@ -266,7 +323,7 @@ final class Remote implements Closeable {
         || !MessageDigest.isEqual(expected, decode(peer, "pubKey"))
         || signature.length != 64
         || !Ed25519.verify(signature, 0, expected, 0, signed, 0, signed.length))
-      throw new IOException("电脑身份校验失败，已断开");
+      throw new RefusedException(tr("电脑身份校验失败，已断开"));
 
     byte[] seed = decode(local, "seed"), phone = new byte[32], sig = new byte[64];
     Ed25519.generatePublicKey(seed, 0, phone, 0);
@@ -297,12 +354,12 @@ final class Remote implements Closeable {
             true, derive(shared, transcript, "hs-c2s", 32), 1, bytes(auth.toString()), transcript));
     JSONObject ack = json(crypt(false, hs, 2, read(65536), transcript));
     if (!ack.optBoolean("ok") || ack.optBoolean("claimWanted"))
-      throw new IOException("电脑未接受连接，请重新配对。" + ack.optString("error"));
+      throw new RefusedException(tr("电脑未接受连接，请重新配对。") + ack.optString("error"));
     if (grant != null
         && ack.has("accountMac")
         && !MessageDigest.isEqual(
             decode(ack, "accountMac"), accountMAC(decode(grant, "secret"), "server", transcript)))
-      throw new IOException("账号验证失败");
+      throw new RefusedException(tr("账号验证失败"));
     sendKey = derive(shared, transcript, "app-c2s", 36);
     recvKey = derive(shared, transcript, "app-s2c", 36);
     String number =
@@ -334,7 +391,7 @@ final class Remote implements Closeable {
     desktop =
         obj(
             "name",
-            peer.optString("deviceName", code.optString("name", "电脑")),
+            peer.optString("deviceName", code.optString("name", tr("电脑"))),
             "id",
             code.getString("id"),
             "pub",
@@ -359,6 +416,7 @@ final class Remote implements Closeable {
     try {
       while (!socket.isClosed()) {
         byte[] part = crypt(false, recvKey, received++, read(16 * 1024 * 1024), null);
+        heard = System.nanoTime();
         int start = 0;
         for (int i = 0; i < part.length; i++)
           if (part[i] == '\n') {
@@ -375,69 +433,137 @@ final class Remote implements Closeable {
                 if (!method.startsWith("remote.screen.") && !method.equals("remote.terminal.frame"))
                   changed.run();
               }
-            } else if (msg.has("id")) replies.add(msg);
+            } else if (msg.has("id")) {
+              CompletableFuture<JSONObject> waiter = pending.remove(msg.optLong("id", -1));
+              if (waiter != null) waiter.complete(msg);
+            }
           }
         line.write(part, start, part.length - start);
-        if (line.size() > 32 * 1024 * 1024) throw new IOException("消息过长");
+        if (line.size() > 32 * 1024 * 1024) throw new IOException(tr("消息过长"));
       }
-    } catch (Exception ignored) {
+    } catch (Exception e) {
       // No retry of a write whose outcome is unknown.
+      if (!closed) log(desktop, ConnectionLog.LOST, why(e));
     } finally {
       close();
-      replies.offer(CLOSED);
-      disconnected.run();
+      if (disconnected != null) disconnected.run();
     }
   }
 
-  synchronized JSONObject call(String method, JSONObject params) throws Exception {
-    if (demo != null) return demo.call(method, params);
-    long id = ++request;
-    byte[] data =
-        bytes(
-            obj(
-                    "jsonrpc",
-                    "2.0",
-                    "method",
-                    "mesh.accountGrant".equals(method) ? method : "remote." + method,
-                    "id",
-                    id,
-                    "params",
-                    params)
-                + "\n");
+  private static int timeout(String method) {
+    switch (method) {
+      case "task.send":
+      case "task.sendFiles":
+        return 120;
+      case "git.commit":
+      case "git.push":
+        return 100;
+      case "pr.list":
+      case "pr.merge":
+        return 130;
+      case "usage":
+        return 90;
+      default:
+        return 25;
+    }
+  }
+
+  JSONObject call(String method, JSONObject params) throws Exception {
+    if (demo != null)
+      synchronized (demo) {
+        return demo.call(method, params);
+      }
+    long id;
+    CompletableFuture<JSONObject> waiter = new CompletableFuture<>();
+    synchronized (sendLock) {
+      if (closed) throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
+      id = ++request;
+      byte[] data =
+          bytes(
+              obj(
+                      "jsonrpc",
+                      "2.0",
+                      "method",
+                      "mesh.accountGrant".equals(method) ? method : "remote." + method,
+                      "id",
+                      id,
+                      "params",
+                      params)
+                  + "\n");
+      pending.put(id, waiter);
+      try {
+        for (int off = 0; off < data.length; off += 32768)
+          write(
+              crypt(
+                  true,
+                  sendKey,
+                  sent++,
+                  Arrays.copyOfRange(data, off, Math.min(data.length, off + 32768)),
+                  null));
+      } catch (Exception e) {
+        pending.remove(id, waiter);
+        if (!closed) log(desktop, ConnectionLog.LOST, method + " " + why(e));
+        close();
+        throw e;
+      }
+    }
     JSONObject reply;
+    long asked = System.nanoTime();
     try {
-      for (int off = 0; off < data.length; off += 32768)
-        write(
-            crypt(
-                true,
-                sendKey,
-                sent++,
-                Arrays.copyOfRange(data, off, Math.min(data.length, off + 32768)),
-                null));
-      reply = replies.poll(method.equals("task.send") ? 120 : 25, TimeUnit.SECONDS);
-      if (reply == null || reply == CLOSED || reply.getLong("id") != id)
-        throw new IOException("连接已断开或超时，请重连后确认操作结果");
-    } catch (Exception e) {
-      close();
-      throw e;
+      reply = waiter.get(timeout(method), TimeUnit.SECONDS);
+    } catch (TimeoutException e) {
+      // A slow operation does not take the rest of the connection with it, but
+      // a computer that has said nothing since is gone.
+      pending.remove(id, waiter);
+      if (heard - asked < 0) {
+        if (!closed) log(desktop, ConnectionLog.LOST, method + " " + why(e));
+        close();
+      }
+      throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
+    } catch (InterruptedException e) {
+      pending.remove(id, waiter);
+      Thread.currentThread().interrupt();
+      throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof Exception) throw (Exception) cause;
+      throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"), cause);
     }
     JSONObject err = reply.optJSONObject("error");
-    if (err != null) throw new IOException(err.optString("message", "请求失败"));
+    if (err != null)
+      throw new RpcException(err.optInt("code"), err.optString("message", tr("请求失败")));
     return reply.optJSONObject("result") != null ? reply.optJSONObject("result") : new JSONObject();
+  }
+
+  private volatile boolean closed;
+
+  boolean alive() {
+    return !closed;
   }
 
   @Override
   public void close() {
-    if (socket == null) return;
-    try {
-      socket.close();
-    } catch (IOException ignored) {
+    boolean was;
+    synchronized (this) {
+      was = closed;
+      closed = true;
+    }
+    if (!was && socket != null) {
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+      }
+    }
+    IOException gone = new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
+    for (Long key : new ArrayList<>(pending.keySet())) {
+      CompletableFuture<JSONObject> waiter = pending.remove(key);
+      if (waiter != null) waiter.completeExceptionally(gone);
     }
   }
 
   private byte[] read(int max) throws IOException {
     int n = in.readInt();
-    if (n < 1 || n > max) throw new IOException("帧长度无效");
+    if (n < 1 || n > max) throw new IOException(tr("帧长度无效"));
     byte[] data = new byte[n];
     in.readFully(data);
     return data;

@@ -1,6 +1,7 @@
 package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.MainActivity.*;
+import static cloud.precinct.alcovego.Strings.tr;
 
 import android.graphics.*;
 import android.graphics.drawable.*;
@@ -115,7 +116,7 @@ final class Design {
   String agentName(String kind) {
     String k = key(kind);
     if (k.equals("index")) return "Index";
-    if (k.equals("shell") || k.equals("terminal")) return "终端";
+    if (k.equals("shell") || k.equals("terminal")) return tr("终端");
     for (JSONObject r : rows(a.state, "availableRuntimes"))
       if (key(r.optString("kind")).equals(k)) return r.optString("title", kind);
     if (k.equals("claude")) return "Claude Code";
@@ -179,9 +180,7 @@ final class Design {
   String time(String date) {
     try {
       long min = Math.max(0, Duration.between(Instant.parse(date), Instant.now()).toMinutes());
-      return min == 0
-          ? "刚刚"
-          : min < 60 ? min + "分钟前" : min < 1440 ? min / 60 + "小时前" : min / 1440 + "天前";
+      return Strings.ago(min);
     } catch (Exception e) {
       return "";
     }
@@ -194,7 +193,7 @@ final class Design {
     row.setBackgroundColor(tint(a.waitColor));
     row.addView(icon(R.drawable.ic_desktop, 15, a.MUTED));
     gap(row, 6);
-    row.addView(line("演示模式 · 本机模拟，没有连接真实电脑", 12, a.MUTED, true));
+    row.addView(line(tr("演示模式 · 本机模拟，没有连接真实电脑"), 12, a.MUTED, true));
     a.fill(a.root, row);
   }
 
@@ -228,7 +227,7 @@ final class Design {
       LinearLayout b = a.column();
       b.setGravity(Gravity.CENTER);
       b.addView(icon(icons[i], 26, color));
-      b.addView(center(TABS[i], 11, color, true));
+      b.addView(center(tr(TABS[i]), 11, color, true));
       cell.addView(b, -1, -1);
       if (i == 2 && pending > 0) {
         TextView count = center(pending > 99 ? "99+" : "" + pending, 12, Color.WHITE, true);
@@ -249,7 +248,7 @@ final class Design {
           });
       cell.setSelected(selected);
       if (selected) cell.setBackground(a.shape(a.dark ? a.line : 0xffeaebec, 32));
-      cell.setContentDescription(TABS[i] + (i == 2 && pending > 0 ? " " + pending : ""));
+      cell.setContentDescription(tr(TABS[i]) + (i == 2 && pending > 0 ? " " + pending : ""));
       nav.addView(cell, new LinearLayout.LayoutParams(0, dp(52), 1));
     }
     FrameLayout outer = new FrameLayout(a);
@@ -274,8 +273,8 @@ final class Design {
     row.setElevation(dp(1));
     row.addView(icon(R.drawable.ic_diamond, 13, a.waitColor));
     gap(row, 10);
-    a.grow(row, line(pending + " 件事等你处理", 15, a.INK, true));
-    row.addView(line("去待办", 13, a.subtle, false));
+    a.grow(row, line(tr("%d 件事等你处理", pending), 15, a.INK, true));
+    row.addView(line(tr("去待办"), 13, a.subtle, false));
     gap(row, 5);
     row.addView(icon(R.drawable.ic_chevron, 14, a.subtle));
     a.fill(a.body, row);
@@ -318,7 +317,7 @@ final class Design {
     LinearLayout end = a.column();
     end.setGravity(Gravity.END);
     if (running || !time.isEmpty())
-      end.addView(line(running ? "进行中" : time, 12, running ? a.BLUE : a.subtle, false), -2, -2);
+      end.addView(line(running ? tr("进行中") : time, 12, running ? a.BLUE : a.subtle, false), -2, -2);
     if (!badge.isEmpty()) {
       a.gap(end, 4);
       end.addView(badge(badge), -2, -2);
@@ -400,7 +399,7 @@ final class Design {
 
   void chatTitle(String wid, String sid, String caption) {
     String kind = agent(wid, sid);
-    a.header.addView(circle(R.drawable.ic_back, "返回", a::back));
+    a.header.addView(circle(R.drawable.ic_back, tr("返回"), a::back));
     LinearLayout title = a.column(), top = a.row();
     top.setGravity(Gravity.CENTER);
     top.addView(avatar(kind, 19));
@@ -414,7 +413,7 @@ final class Design {
     a.action(title, Color.TRANSPARENT, a.controls::chatOptions);
     a.grow(a.header, title);
     if (sid.isEmpty()) a.header.addView(new Space(a), dp(44), 1);
-    else a.header.addView(circle(R.drawable.ic_options, "会话信息", a.controls::chatOptions));
+    else a.header.addView(circle(R.drawable.ic_options, tr("会话信息"), a.controls::chatOptions));
   }
 
   void newChat(LinearLayout box, String wid) {
@@ -424,9 +423,9 @@ final class Design {
     a.gap(hero, 60);
     hero.addView(avatar(kind, 72));
     a.gap(hero, 12);
-    hero.addView(center("和 " + agentName(kind) + " 开始新会话", 21, a.INK, true));
+    hero.addView(center(tr("和 %s 开始新会话", agentName(kind)), 21, a.INK, true));
     a.gap(hero, 8);
-    hero.addView(center("在「" + a.name(wid) + "」里做", 15, a.subtle, false));
+    hero.addView(center(tr("在「%s」里做", a.name(wid)), 15, a.subtle, false));
     a.fill(box, hero);
   }
 
@@ -435,17 +434,28 @@ final class Design {
     wrap.setClipToPadding(false);
     wrap.setClipChildren(false);
     a.pad(wrap, 12, 7);
+    LinearLayout voiceBar = a.column(), strip = a.column(), queue = a.column();
+    boolean chat = field == a.input;
+    if (chat) a.fill(wrap, queue);
+    a.fill(wrap, voiceBar);
+    a.voice.bind(voiceBar);
+    if (chat) a.fill(wrap, strip);
     row.setBackground(surface(a.raised, 28));
     row.setElevation(dp(2));
     a.pad(row, 6, 5);
-    if (prefs != null) row.addView(control(R.drawable.ic_options, "这次怎么做", a.MUTED, prefs));
-    row.addView(control(R.drawable.ic_mode, "运行方式", a.MUTED, a.controls::settings));
+    if (prefs != null) row.addView(control(R.drawable.ic_options, tr("这次怎么做"), a.MUTED, prefs));
+    if (chat && a.offers(Capabilities.SEND_FILES, a.project))
+      row.addView(control(R.drawable.ic_attach, tr("添加附件"), a.MUTED, a.attachments::pick));
+    if (prefs == null)
+      row.addView(control(R.drawable.ic_mode, tr("运行方式"), a.MUTED, a.controls::settings));
     field.setBackground(null);
     a.pad(field, 4, 5);
     field.setMinHeight(dp(42));
     field.setHintTextColor(a.subtle);
     a.grow(row, field);
-    ImageView submit = control(R.drawable.ic_send, "发送", a.onAccent, send);
+    if (a.voice.available())
+      row.addView(control(R.drawable.ic_mic, tr("语音输入"), a.MUTED, () -> a.voice.toggle(field)));
+    ImageView submit = control(R.drawable.ic_send, tr("发送"), a.onAccent, send);
     submit.setLayoutParams(new LinearLayout.LayoutParams(dp(37), dp(37)));
     a.pad(submit, 8, 8);
     row.addView(submit);
@@ -454,11 +464,14 @@ final class Design {
     a.fill(a.bottom, wrap);
     Runnable update =
         () -> {
-          boolean typed = !field.getText().toString().trim().isEmpty();
-          boolean cancelling = !typed && stop != null && a.session != null && a.running(a.session);
+          boolean typed =
+              !field.getText().toString().trim().isEmpty()
+                  || chat && !a.attachments.list().isEmpty();
+          boolean cancelling =
+              !typed && stop != null && !a.offline && a.session != null && a.running(a.session);
           boolean enabled = field.isEnabled() && (typed || cancelling);
           submit.setImageResource(cancelling ? R.drawable.ic_stop : R.drawable.ic_send);
-          submit.setContentDescription(cancelling ? "停止本轮" : "发送");
+          submit.setContentDescription(cancelling ? tr("停止本轮") : tr("发送"));
           submit.setColorFilter(enabled ? a.onAccent : a.subtle);
           submit.setBackground(a.shape(!enabled ? a.well : cancelling ? a.INK : a.BLUE, 24));
           submit.setEnabled(enabled);
@@ -470,7 +483,11 @@ final class Design {
         };
     watch(field, s -> update.run());
     update.run();
-    if (field == a.input) a.updateSend = update;
+    if (chat) {
+      a.updateSend = update;
+      a.attachments.bind(strip);
+      a.mail.bind(queue);
+    }
     return wrap;
   }
 }

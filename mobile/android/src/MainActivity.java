@@ -1,6 +1,7 @@
 package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
 
 import android.Manifest;
 import android.app.*;
@@ -36,6 +37,8 @@ public final class MainActivity extends Activity {
       negative,
       onAccent;
   boolean dark;
+  private float fontScale;
+  private int densityDpi;
   final Design pc = new Design(this);
   static final String[] TABS = {"消息", "项目", "待办"};
 
@@ -62,7 +65,13 @@ public final class MainActivity extends Activity {
     negative = pc.tint(RED);
   }
 
-  final ExecutorService io = Executors.newSingleThreadExecutor();
+  final ExecutorService io = Executors.newCachedThreadPool();
+  // Keys reach the terminal in the order they were pressed.
+  private final ExecutorService typing = Executors.newSingleThreadExecutor();
+  // Writes on their way that do not hold up the others; the same one never goes twice.
+  private final Set<String> busy = new HashSet<>();
+  // Local files, so a slow connection never holds them up.
+  final ExecutorService disk = Executors.newSingleThreadExecutor();
   final Handler ui = new Handler(Looper.getMainLooper());
   private boolean scheduled;
   private final Runnable reload =
@@ -76,6 +85,12 @@ public final class MainActivity extends Activity {
   final Workspace workspace = new Workspace(this);
   final Mirror mirror = new Mirror(this);
   final Reader reader = new Reader(this);
+  final Attachments attachments = new Attachments(this);
+  final VoiceInput voice = new VoiceInput(this);
+  final TerminalSettings terminalSettings = new TerminalSettings(this);
+  final Diagnostics diagnostics = new Diagnostics(this);
+  Mailbox mail;
+  Capabilities can = new Capabilities();
 
   String phoneName() {
     return getSharedPreferences("options", 0).getString("name", "Android · " + Build.MODEL);
@@ -90,21 +105,29 @@ public final class MainActivity extends Activity {
       account = grant;
       return true;
     } catch (Exception e) {
-      toast("无法保存配对，请检查手机存储空间和密钥库");
+      toast(tr("无法保存配对，请检查手机存储空间和密钥库"));
       return false;
     }
   }
 
   void selectComputer(JSONObject target) {
-    disconnect("");
-    desktop = target;
-    connect(null);
+    Runnable go =
+        () -> {
+          disconnectNow("");
+          desktop = target;
+          connect(null);
+        };
+    if (!controls.leave(go)) go.run();
   }
 
   void addComputer() {
-    disconnect("");
-    desktop = null;
-    welcome("");
+    Runnable go =
+        () -> {
+          disconnectNow("");
+          desktop = null;
+          welcome("");
+        };
+    if (!controls.leave(go)) go.run();
   }
 
   void notifications(boolean on) {
@@ -114,10 +137,21 @@ public final class MainActivity extends Activity {
     controls.updateNotifications();
   }
 
+  // The paired key and the connection stay the ones the screen was opened on:
+  // changing computers closes every sheet.
   void query(String method, JSONObject params, Consumer<JSONObject> callback) {
+    query(method, params, callback, this::toast);
+  }
+
+  void query(
+      String method, JSONObject params, Consumer<JSONObject> callback, Consumer<String> failed) {
     Remote owner = remote;
-    if (owner == null) return;
-    io.execute(
+    if (owner == null) {
+      if (offline) failed.accept(tr("电脑离线，连上后再试"));
+      return;
+    }
+    (method.startsWith("terminal.") ? typing : io)
+        .execute(
         () -> {
           try {
             JSONObject result = owner.call(method, params);
@@ -128,10 +162,18 @@ public final class MainActivity extends Activity {
           } catch (Exception e) {
             ui.post(
                 () -> {
-                  if (remote == owner) toast(error(e));
+                  if (remote == owner || offline) failed.accept(failure(method, e));
                 });
           }
         });
+  }
+
+  // An older desktop: say so, and stop offering it.
+  private String failure(String method, Exception e) {
+    if (!(e instanceof Remote.RpcException)) return demo() ? error(e) : tr("连接已断开或超时，请重连后确认操作结果");
+    if (!((Remote.RpcException) e).methodNotFound()) return error(e);
+    can.missing(method);
+    return tr("这台电脑的 Alcove 版本较旧，还不支持这项操作");
   }
 
   void push(Remote owner, String method, JSONObject p) {
@@ -146,7 +188,7 @@ public final class MainActivity extends Activity {
               LinkService.alert(
                   this,
                   desktop.optString("name", "AlcoveGO"),
-                  p.optString("message", "有新的待处理事项"),
+                  p.optString("message", tr("有新的待处理事项")),
                   p.optString("id", method).hashCode());
           });
     }
@@ -161,6 +203,13 @@ public final class MainActivity extends Activity {
   Remote remote;
   private Future<?> dialing;
   private boolean visible, loading, dirty, writing, connecting;
+  // The connection dropped. The last state stays on screen while it is retried.
+  boolean offline, retrying;
+  private boolean fresh;
+  private int retries;
+  private final Runnable retry = this::reconnect;
+  private LinearLayout linkBar;
+  private boolean keeping;
   int generation, tab, limit = 50;
   String project, session, chatTitle, lastTranscript = "";
   LinearLayout root, body, header, bottom;
@@ -174,8 +223,13 @@ public final class MainActivity extends Activity {
   @Override
   protected void onCreate(Bundle saved) {
     super.onCreate(saved);
+    Strings.use(getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM));
     palette();
+    android.content.res.Configuration initial = getResources().getConfiguration();
+    fontScale = initial.fontScale;
+    densityDpi = initial.densityDpi;
     vault = new Vault(this);
+    mail = new Mailbox(this, vault);
     root = column();
     root.setBackgroundColor(BG);
     fitInsets(root);
@@ -188,7 +242,7 @@ public final class MainActivity extends Activity {
       if (record.optJSONObject("computers") != null) computers = record.optJSONObject("computers");
       if (desktop != null) computers.put(desktop.getString("id"), desktop);
     } catch (Exception e) {
-      toast("无法读取本机配对记录，请重新配对");
+      toast(tr("无法读取本机配对记录，请重新配对"));
     }
     welcome("");
     if (desktop != null) connect(null);
@@ -197,9 +251,15 @@ public final class MainActivity extends Activity {
   @Override
   public void onConfigurationChanged(android.content.res.Configuration cfg) {
     super.onConfigurationChanged(cfg);
-    boolean old = dark;
+    boolean old = dark, en = Strings.en;
+    float oldFont = fontScale;
+    int oldDensity = densityDpi;
+    fontScale = cfg.fontScale;
+    densityDpi = cfg.densityDpi;
     palette();
-    if (old == dark) return;
+    Strings.use(getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM));
+    if (old == dark && en == Strings.en && oldFont == fontScale && oldDensity == densityDpi)
+      return;
     getTheme().applyStyle(R.style.AppTheme, true);
     if (Build.VERSION.SDK_INT >= 30) {
       int light =
@@ -216,20 +276,26 @@ public final class MainActivity extends Activity {
                       | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     getWindow().setNavigationBarColor(BG);
     getWindow().setStatusBarColor(BG);
+    rebuild();
+  }
+
+  void rebuild() {
     if (connecting) return;
+    if (controls.leave(this::rebuildNow)) return;
+    rebuildNow();
+  }
+
+  private void rebuildNow() {
     controls.close();
     mirror.close();
-    if (remote == null) {
+    if (remote == null && !offline) {
       String raw = code == null ? "" : code.getText().toString(),
           name = deviceName == null ? phoneName() : deviceName.getText().toString();
       welcome("");
       code.setText(raw);
       deviceName.setText(name);
     } else if (session != null) {
-      String draft = input.getText().toString();
       chat(project, session, chatTitle);
-      input.setText(draft);
-      input.setSelection(draft.length());
       input.setEnabled(!writing);
       updateSend.run();
     } else home(true);
@@ -241,12 +307,20 @@ public final class MainActivity extends Activity {
     visible = true;
     if (remote != null && !connecting && !demo()) LinkService.start(this);
     if (remote != null && !connecting) refresh(false);
+    if (offline) {
+      retries = 0;
+      reconnect();
+    }
+    diagnostics.checkUpdate(false);
   }
 
   @Override
   protected void onStop() {
     visible = false;
     mirror.stopScreen();
+    voice.cancel();
+    mail.flush();
+    ui.removeCallbacks(retry);
     ui.removeCallbacks(reload);
     scheduled = false;
     super.onStop();
@@ -257,11 +331,16 @@ public final class MainActivity extends Activity {
     generation++;
     if (dialing != null) dialing.cancel(true);
     if (dialog != null) dialog.dismiss();
-    controls.close();
+    controls.discard();
     mirror.close();
     if (remote != null) remote.close();
     remote = null;
     io.shutdownNow();
+    typing.shutdownNow();
+    voice.cancel();
+    mail.flush();
+    disk.shutdown();
+    diagnostics.close();
     ui.removeCallbacksAndMessages(null);
     LinkService.stop(this);
     if (scanner != null) scanner.close();
@@ -388,7 +467,7 @@ public final class MainActivity extends Activity {
 
   String error(Exception e) {
     String msg = e.getMessage();
-    return msg == null || msg.isEmpty() ? "无法完成操作，请确认电脑在线后重试" : msg;
+    return msg == null || msg.isEmpty() ? tr("无法完成操作，请确认电脑在线后重试") : msg;
   }
 
   CameraBox scanner;
@@ -411,6 +490,7 @@ public final class MainActivity extends Activity {
   }
 
   private void page() {
+    voice.cancel();
     if (scanner != null) {
       scanner.close();
       scanner = null;
@@ -423,6 +503,9 @@ public final class MainActivity extends Activity {
     code = null;
     root.setBackgroundColor(remote == null ? BG : WHITE);
     if (demo()) pc.banner();
+    linkBar = column();
+    fill(root, linkBar);
+    updateLink();
     header = row();
     pad(header, 16, 7);
     fill(root, header);
@@ -466,7 +549,7 @@ public final class MainActivity extends Activity {
     gap(body, 14);
     body.addView(pc.avatar("index", 64));
     gap(body, 14);
-    TextView heading = text("连接你的电脑", 29, INK, true);
+    TextView heading = text(tr("连接你的电脑"), 29, INK, true);
     heading.setTypeface(Typeface.SERIF, Typeface.BOLD);
     fill(body, heading);
     gap(body, 14);
@@ -477,22 +560,26 @@ public final class MainActivity extends Activity {
     if (desktop != null) {
       LinearLayout saved = card(body);
       fill(saved, text(desktop.optString("name"), 19, INK, true));
-      label(saved, connecting ? "正在建立加密连接…" : "已配对的电脑");
+      label(saved, connecting ? tr("正在建立加密连接…") : tr("已配对的电脑"));
       gap(saved, 6);
       fill(
           saved,
           button(
-              connecting ? "取消连接" : "重新连接",
+              connecting ? tr("取消连接") : tr("重新连接"),
               BLUE,
               WHITE,
               () -> {
                 if (connecting) disconnect("");
                 else connect(null);
               }));
-      if (!connecting) fill(saved, button("忘记这台电脑", WHITE, RED, this::forget));
+      if (!connecting) fill(saved, button(tr("忘记这台电脑"), WHITE, RED, this::forget));
     }
     if (connecting) return;
     controls.computers(body);
+    if (!mail.box.queue.isEmpty())
+      controls.option(body, tr("待发送消息") + " · " + mail.box.queue.size(), mail::open);
+    if (!ConnectionLog.shared.list(false).isEmpty())
+      controls.option(body, tr("连接日志"), diagnostics::logs);
     LinearLayout info = row(), copy = column();
     info.setBackground(pc.surface(WHITE, 18));
     pad(info, 14, 10);
@@ -501,17 +588,17 @@ public final class MainActivity extends Activity {
     mac.setBackground(shape(TINT, 9));
     info.addView(mac);
     pc.gap(info, 12);
-    fill(copy, text("1 · 在电脑上打开 Alcove", 15, INK, true));
+    fill(copy, text(tr("1 · 在电脑上打开 Alcove"), 15, INK, true));
     gap(copy, 3);
-    fill(copy, text("设置 › 设备 › 生成配对码", 15, INK, false));
+    fill(copy, text(tr("设置 › 设备 › 生成配对码"), 15, INK, false));
     grow(info, copy);
     fill(body, info);
     gap(body, 12);
     LinearLayout qr = row();
-    grow(qr, text("2 · 用手机扫描二维码", 15, INK, true));
+    grow(qr, text(tr("2 · 用手机扫描二维码"), 15, INK, true));
     qr.addView(
         button(
-            "改用配对码",
+            tr("改用配对码"),
             Color.TRANSPARENT,
             BLUE,
             () -> {
@@ -524,7 +611,7 @@ public final class MainActivity extends Activity {
     preview.setBackground(shape(0xff121a1f, 18));
     preview.setClipToOutline(true);
     boolean camera = getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY);
-    TextView hint = pc.center(camera ? "扫描二维码" : "没有可用的相机", 17, 0xffe3e9ec, true);
+    TextView hint = pc.center(camera ? tr("扫描二维码") : tr("没有可用的相机"), 17, 0xffe3e9ec, true);
     Drawable icon = getDrawable(R.drawable.ic_camera);
     icon.setTint(0xffe3e9ec);
     icon.setBounds(0, 0, dp(34), dp(34));
@@ -543,7 +630,7 @@ public final class MainActivity extends Activity {
       lineView.setBackgroundColor(line);
       or.addView(lineView, new LinearLayout.LayoutParams(0, 1, 1));
       if (i == 0) {
-        TextView t = text("或者粘贴配对码", 13, subtle, false);
+        TextView t = text(tr("或者粘贴配对码"), 13, subtle, false);
         pad(t, 10, 0);
         or.addView(t);
       }
@@ -564,14 +651,14 @@ public final class MainActivity extends Activity {
           if (focus && scanner != null && scanning) {
             scanning = false;
             scanner.pause();
-            hint.setText("扫描二维码");
+            hint.setText(tr("扫描二维码"));
           }
         });
     LinearLayout paste = row();
     grow(paste, code);
     paste.addView(
         button(
-            "粘贴",
+            tr("粘贴"),
             Color.TRANSPARENT,
             BLUE,
             () -> {
@@ -580,12 +667,12 @@ public final class MainActivity extends Activity {
               if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getText() != null) {
                 code.requestFocus();
                 code.setText(clip.getItemAt(0).getText().toString().trim());
-              } else toast("剪贴板中没有配对码");
+              } else toast(tr("剪贴板中没有配对码"));
             }));
     fill(body, paste);
     gap(body, 9);
-    label(body, "手机名字");
-    deviceName = editor("我的手机");
+    label(body, tr("手机名字"));
+    deviceName = editor(tr("我的手机"));
     deviceName.setSingleLine();
     deviceName.setText(phoneName());
     Drawable device = getDrawable(R.drawable.ic_phone);
@@ -594,9 +681,10 @@ public final class MainActivity extends Activity {
     deviceName.setCompoundDrawablePadding(dp(9));
     fill(body, deviceName);
     gap(body, 6);
-    fill(body, button("本机演示 · 不连接电脑", Color.TRANSPARENT, BLUE, () -> connect(Demo.CODE)));
+    fill(body, button(tr("本机演示 · 不连接电脑"), Color.TRANSPARENT, BLUE, () -> connect(Demo.CODE)));
     pad(bottom, 20, 10);
-    TextView submit = button("使用配对码连接", BLUE, WHITE, () -> pair(code.getText().toString().trim()));
+    TextView submit =
+        button(tr("使用配对码连接"), BLUE, WHITE, () -> pair(code.getText().toString().trim()));
     submit.setEnabled(false);
     submit.setAlpha(.36f);
     submit.setMinHeight(dp(50));
@@ -639,17 +727,28 @@ public final class MainActivity extends Activity {
       notifications(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
       return;
     }
+    if (req == VoiceInput.PERMISSION) {
+      voice.permitted(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+      return;
+    }
     if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) scan();
-    else toast("相机权限未开启，仍可粘贴配对码");
+    else toast(tr("相机权限未开启，仍可粘贴配对码"));
+  }
+
+  @Override
+  protected void onActivityResult(int req, int result, Intent data) {
+    super.onActivityResult(req, result, data);
+    if (req == Attachments.PICK) attachments.picked(result, data);
   }
 
   void forget() {
     new AlertDialog.Builder(this)
-        .setTitle("忘记这台电脑？")
-        .setMessage("将删除手机上的配对记录。要撤销授权，请同时在电脑的设备列表中移除本机。")
-        .setNegativeButton("取消", null)
+        .setTitle(tr("忘记这台电脑？"))
+        .setMessage(
+            tr("将删除手机上的配对记录。要撤销授权，请同时在电脑的设备列表中移除本机。") + mail.holding(desktop.optString("id")))
+        .setNegativeButton(tr("取消"), null)
         .setPositiveButton(
-            "忘记",
+            tr("忘记"),
             (d, w) -> {
               String id = desktop.optString("id");
               computers.remove(id);
@@ -658,18 +757,28 @@ public final class MainActivity extends Activity {
                 vault.clear();
                 phone = desktop = null;
               } else if (!saveDevice(phone, null, computers, account)) return;
+              mail.forget(id);
               disconnect("");
             })
         .show();
   }
 
   void disconnect(String reason) {
+    if (controls.leave(() -> disconnectNow(reason))) return;
+    disconnectNow(reason);
+  }
+
+  private void disconnectNow(String reason) {
     controls.close();
     mirror.close();
     workspace.reset();
+    voice.cancel();
+    mail.flush();
     LinkService.stop(this);
     generation++;
     if (dialing != null) dialing.cancel(true);
+    offline = retrying = fresh = false;
+    ui.removeCallbacks(retry);
     ui.removeCallbacks(reload);
     scheduled = false;
     if (dialog != null) {
@@ -677,11 +786,14 @@ public final class MainActivity extends Activity {
       dialog = null;
     }
     if (demo()) {
+      mail.box.forget(computer());
       desktop = realDesktop;
       realDesktop = null;
     }
     if (remote != null) remote.close();
     remote = null;
+    can = new Capabilities();
+    attachments.reset();
     project = session = null;
     tab = 0;
     state = obj();
@@ -692,6 +804,7 @@ public final class MainActivity extends Activity {
     composer = null;
     jump = null;
     loading = dirty = writing = connecting = false;
+    busy.clear();
     welcome(reason);
   }
 
@@ -726,9 +839,9 @@ public final class MainActivity extends Activity {
     if (raw == null) welcome("");
     else {
       page();
-      title("正在连接");
-      label(body, "正在核验电脑身份…");
-      fill(body, button("取消", WHITE, BLUE, () -> disconnect("")));
+      title(tr("正在连接"));
+      label(body, tr("正在核验电脑身份…"));
+      fill(body, button(tr("取消"), WHITE, BLUE, () -> disconnect("")));
     }
     dialing =
         io.submit(
@@ -751,19 +864,23 @@ public final class MainActivity extends Activity {
                       gap(body, 38);
                       body.addView(pc.avatar("index", 64));
                       gap(body, 16);
-                      fill(body, text("核对安全码", 28, INK, true));
+                      fill(body, text(tr("核对安全码"), 28, INK, true));
                       gap(body, 12);
-                      label(body, "在电脑「设置 › 设备」中找到这部手机，确认两端显示的安全码完全一致。");
+                      label(body, tr("在电脑「设置 › 设备」中找到这部手机，确认两端显示的安全码完全一致。"));
                       LinearLayout card = card(body);
                       label(card, r.desktop.optString("name"));
                       TextView safety = text(r.safety, 22, INK, true);
                       safety.setTypeface(Typeface.MONOSPACE);
                       fill(card, safety);
                       pad(bottom, 20, 10);
-                      fill(bottom, button("一致，开始使用", BLUE, WHITE, () -> accepted(r, identity)));
+                      fill(bottom, button(tr("一致，开始使用"), BLUE, WHITE, () -> accepted(r, identity)));
                       fill(
                           bottom,
-                          button("不一致，取消配对", BG, RED, () -> disconnect("已断开，请在电脑的设备列表移除本次配对。")));
+                          button(
+                              tr("不一致，取消配对"),
+                              BG,
+                              RED,
+                              () -> disconnect(tr("已断开，请在电脑的设备列表移除本次配对。"))));
                     });
               } catch (Exception e) {
                 ui.post(
@@ -782,18 +899,24 @@ public final class MainActivity extends Activity {
       return;
     }
     if (!saveDevice(identity, r.desktop, computers, account)) {
-      disconnect("无法保存配对");
+      disconnect(tr("无法保存配对"));
       return;
     }
-    r.receive = (method, params) -> push(r, method, params);
-    if (visible) LinkService.start(this);
     dialog = null;
     connecting = false;
     phone = identity;
     desktop = r.desktop;
     page();
-    title("正在同步");
-    label(body, "正在获取项目和会话…");
+    title(tr("正在同步"));
+    label(body, tr("正在获取项目和会话…"));
+    listen(r);
+    refresh(true);
+  }
+
+  private void listen(Remote r) {
+    fresh = false;
+    r.receive = (method, params) -> push(r, method, params);
+    if (visible) LinkService.start(this);
     r.start(
         () ->
             ui.post(
@@ -806,9 +929,143 @@ public final class MainActivity extends Activity {
         () ->
             ui.post(
                 () -> {
-                  if (remote == r) disconnect("与电脑的连接已断开，请重连后确认任务状态。");
+                  if (remote == r) lost();
                 }));
-    refresh(true);
+  }
+
+  // Nothing on screen goes away: an unsent message or a half-edited file would
+  // go with it. Try again by itself while the app is in front.
+  private void lost() {
+    if (!state.has("role")) {
+      disconnect(tr("与电脑的连接已断开，请重连后确认任务状态。"));
+      return;
+    }
+    mirror.close();
+    LinkService.stop(this);
+    toast(writing || !busy.isEmpty() ? tr("连接中断，重连后请确认刚才的操作是否完成") : tr("与电脑的连接已断开，正在重连"));
+    remote.close();
+    remote = null;
+    offline = true;
+    fresh = loading = dirty = false;
+    if (writing) finishWrite();
+    busy.clear();
+    retries = 0;
+    updateLink();
+    if (updateSend != null) updateSend.run();
+    if (visible) ui.postDelayed(retry, 1500);
+  }
+
+  void reconnect() {
+    ui.removeCallbacks(retry);
+    if (!offline || retrying) return;
+    retrying = true;
+    updateLink();
+    int attempt = ++generation;
+    JSONObject target = desktop, identity = phone;
+    dialing =
+        io.submit(
+            () -> {
+              try {
+                Remote r = Remote.connect(target, identity, phoneName());
+                ui.post(
+                    () -> {
+                      if (attempt != generation || !offline) {
+                        r.close();
+                        return;
+                      }
+                      offline = retrying = false;
+                      try {
+                        computers.put(r.desktop.getString("id"), r.desktop);
+                      } catch (Exception ignored) {
+                      }
+                      saveDevice(identity, r.desktop, computers, account);
+                      remote = r;
+                      listen(r);
+                      updateLink();
+                      if (updateSend != null) updateSend.run();
+                      refresh(false);
+                    });
+              } catch (Exception e) {
+                ui.post(
+                    () -> {
+                      if (attempt != generation) return;
+                      retrying = false;
+                      if (e instanceof Remote.RefusedException) {
+                        disconnect(error(e));
+                        return;
+                      }
+                      updateLink();
+                      long[] wait = {3, 6, 12, 25, 45, 60};
+                      if (visible)
+                        ui.postDelayed(retry, wait[Math.min(retries++, wait.length - 1)] * 1000);
+                    });
+              }
+            });
+  }
+
+  private void updateLink() {
+    if (linkBar == null) return;
+    linkBar.removeAllViews();
+    if (!offline) return;
+    LinearLayout bar = row();
+    pad(bar, 16, 4);
+    bar.setBackgroundColor(pc.tint(waitColor));
+    grow(bar, pc.line(retrying ? tr("正在重新连接…") : tr("电脑离线 · 消息会留在手机，连上后发送"), 13, INK, true));
+    if (!retrying)
+      bar.addView(
+          button(
+              tr("重连"),
+              Color.TRANSPARENT,
+              BLUE,
+              () -> {
+                retries = 0;
+                reconnect();
+              }));
+    fill(linkBar, bar);
+  }
+
+  boolean synced() {
+    return fresh;
+  }
+
+  String computer() {
+    return desktop == null ? "" : desktop.optString("id");
+  }
+
+  String draftKey() {
+    return Outbox.key(computer(), project, session);
+  }
+
+  boolean offers(String method) {
+    return !demo() && can.supports(method);
+  }
+
+  // Files, Git, pull requests and terminals work in the user's own projects.
+  boolean offers(String method, String wid) {
+    if (!offers(method)) return false;
+    for (JSONObject w : rows(state, "workspaces"))
+      if (wid.equals(w.optString("id")))
+        return w.optString("owner").isEmpty() || w.optString("owner").equals("personal");
+    return false;
+  }
+
+  // Why a waiting message can no longer go where it was written.
+  String unavailable(Outbox.Item item) {
+    boolean found = false;
+    for (JSONObject w : rows(state, "workspaces"))
+      found |= item.workspace.equals(w.optString("id"));
+    if (!found) return tr("电脑上已没有这个项目");
+    if (item.session.isEmpty()) return null;
+    for (JSONObject task : tasks(item.workspace))
+      if (item.session.equals(task.optString("id")))
+        return locked(task) ? tr("会话已交给别处，不能再发送") : null;
+    return tr("电脑上已没有这个会话");
+  }
+
+  static boolean locked(JSONObject task) {
+    return task.optJSONObject("terminal") != null
+        || "terminal".equals(task.optString("runtime"))
+        || !task.optString("handedTo").isEmpty();
   }
 
   void refresh(boolean manual) {
@@ -824,6 +1081,11 @@ public final class MainActivity extends Activity {
         () -> {
           try {
             JSONObject snap = r.call("snapshot", null);
+            boolean mayWrite = "full".equals(snap.optString("role"));
+            Capabilities found =
+                r.transport.equals("demo") || fresh && mayWrite == full()
+                    ? null
+                    : Capabilities.probe(r::call, mayWrite);
             JSONObject history =
                 sid == null || sid.isEmpty()
                     ? null
@@ -833,12 +1095,16 @@ public final class MainActivity extends Activity {
                 () -> {
                   if (remote != r) return;
                   state = snap;
+                  if (found != null) can = found;
+                  fresh = true;
                   controls.updateSignal();
+                  diagnostics.seen(snap);
                   workspace.synced();
                   if (session == null) home(manual);
                   else if (Objects.equals(session, sid) && Objects.equals(project, wid))
                     conversation(history);
                   done();
+                  mail.drain();
                 });
           } catch (Exception e) {
             ui.post(
@@ -848,7 +1114,8 @@ public final class MainActivity extends Activity {
                     disconnect(error(e));
                     return;
                   }
-                  toast(error(e));
+                  // A dead connection reports itself through lost().
+                  if (e instanceof Remote.RpcException) toast(error(e));
                   done();
                 });
           }
@@ -863,12 +1130,40 @@ public final class MainActivity extends Activity {
     }
   }
 
+  // Long optional tools must not lock chat, approvals or the terminal.
+  private static boolean independent(String method) {
+    return method.startsWith("files.")
+        || method.startsWith("git.")
+        || method.startsWith("pr.")
+        || method.startsWith("automation.")
+        || method.startsWith("bot.")
+        || method.startsWith("terminal.")
+        || method.startsWith("review.")
+        || method.equals("task.action")
+        || method.equals("task.cancel")
+        || method.equals("runtime.stop")
+        || method.equals("approval.answer")
+        || method.equals("question.answer");
+  }
+
   void write(String method, JSONObject params, Consumer<JSONObject> success) {
-    if (writing || remote == null || !full()) return;
-    writing = true;
-    if (session != null) {
-      input.setEnabled(false);
-      updateSend.run();
+    if (!full()) return;
+    if (remote == null) {
+      if (offline) toast(tr("电脑离线，连上后再试"));
+      return;
+    }
+    boolean exclusive = !independent(method);
+    String key = method + params;
+    if (exclusive ? writing : !busy.add(key)) {
+      toast(tr("请等待操作完成"));
+      return;
+    }
+    if (exclusive) {
+      writing = true;
+      if (session != null) {
+        input.setEnabled(false);
+        updateSend.run();
+      }
     }
     Remote r = remote;
     io.execute(
@@ -893,7 +1188,8 @@ public final class MainActivity extends Activity {
             ui.post(
                 () -> {
                   if (remote != r) return;
-                  finishWrite();
+                  busy.remove(key);
+                  if (exclusive) finishWrite();
                   boolean pendingRefresh = loading;
                   success.accept(result);
                   if (pendingRefresh || !loading) refresh(false);
@@ -902,8 +1198,9 @@ public final class MainActivity extends Activity {
             ui.post(
                 () -> {
                   if (remote == r) {
-                    finishWrite();
-                    toast(error(e));
+                    busy.remove(key);
+                    if (exclusive) finishWrite();
+                    toast(failure(method, e));
                   }
                 });
           }
@@ -918,17 +1215,95 @@ public final class MainActivity extends Activity {
     }
   }
 
+  // Send now, or keep the message until the computer is back. Later messages to
+  // a conversation wait behind the ones already waiting for it.
+  void send(
+      String wid,
+      String sid,
+      String runtime,
+      String permission,
+      String content,
+      List<Attachments.Item> files,
+      Consumer<String> sent) {
+    if (content.isEmpty() && files.isEmpty()) {
+      toast(tr("请输入消息"));
+      return;
+    }
+    if (!full() || keeping) return;
+    String key = Outbox.key(computer(), wid, sid);
+    if (offline || !demo() && mail.box.holds(computer(), wid, sid)) {
+      JSONArray names = new JSONArray();
+      for (Attachments.Item f : files) names.put(f.name);
+      JSONObject settings = state.optJSONObject("settings");
+      if (settings == null) settings = obj();
+      // Defaults as they are now: they may be looser by the time this goes out.
+      String tier = permission == null ? settings.optString("defaultPermission") : permission,
+          kind = runtime == null ? settings.optString("defaultRuntime") : runtime;
+      Outbox.Item item =
+          new Outbox.Item(
+              UUID.randomUUID().toString(),
+              computer(),
+              desktop.optString("pub"),
+              wid,
+              sid,
+              kind,
+              tier.isEmpty() ? "workspace" : tier,
+              content,
+              names,
+              System.currentTimeMillis());
+      keeping = true;
+      mail.add(
+          item,
+          files,
+          kept -> {
+            keeping = false;
+            if (!kept) return;
+            attachments.sent(key, files);
+            mail.draft(key, "");
+            sent.accept(null);
+            toast(offline ? tr("已留在手机，连上电脑后发送") : tr("已排在前面的消息之后"));
+          });
+      return;
+    }
+    JSONObject params =
+        obj(
+            "workspaceId",
+            wid,
+            "sessionId",
+            sid.isEmpty() ? null : sid,
+            "runtimeKind",
+            sid.isEmpty() ? runtime : null,
+            "permission",
+            sid.isEmpty() ? permission : null,
+            "text",
+            content);
+    if (!files.isEmpty())
+      try {
+        params.put("attachments", Attachments.json(files));
+      } catch (JSONException e) {
+        throw new IllegalStateException(e);
+      }
+    write(
+        files.isEmpty() ? "task.send" : Capabilities.SEND_FILES,
+        params,
+        res -> {
+          String id = res.optString("sessionId");
+          if (id.isEmpty()) {
+            toast(tr("电脑没有返回会话，请刷新确认"));
+            return;
+          }
+          attachments.sent(key, files);
+          mail.draft(key, "");
+          sent.accept(id);
+        });
+  }
+
   boolean full() {
     return "full".equals(state.optString("role"));
   }
 
   static List<JSONObject> rows(JSONObject o, String field) {
-    List<JSONObject> list = new ArrayList<>();
-    JSONArray a = o == null ? null : o.optJSONArray(field);
-    if (a != null)
-      for (int i = 0; i < a.length(); i++)
-        if (a.optJSONObject(i) != null) list.add(a.optJSONObject(i));
-    return list;
+    return Rules.rows(o, field);
   }
 
   boolean running(String id) {
@@ -941,10 +1316,10 @@ public final class MainActivity extends Activity {
   }
 
   String name(String wid) {
-    if (!wid.isEmpty() && wid.equals(state.optString("scratchId"))) return "默认文件夹";
+    if (!wid.isEmpty() && wid.equals(state.optString("scratchId"))) return tr("默认文件夹");
     for (JSONObject w : rows(state, "workspaces"))
       if (wid.equals(w.optString("id"))) return w.optString("name");
-    return "默认文件夹";
+    return tr("默认文件夹");
   }
 
   List<JSONObject> tasks(String wid) {
@@ -953,7 +1328,7 @@ public final class MainActivity extends Activity {
 
   void back() {
     if (writing) {
-      toast("请等待操作完成");
+      toast(tr("请等待操作完成"));
       return;
     }
     if (workspace.searching && session == null && project == null) {
@@ -982,7 +1357,7 @@ public final class MainActivity extends Activity {
 
   void home(boolean reset) {
     int y = reset ? 0 : scroll.getScrollY();
-    if (!reset && (workspace.typing() || workspace.searching)) return;
+    if (!reset && (workspace.typing() || workspace.searching || voice.listening())) return;
     lastTranscript = "";
     input = code = null;
     historyView = waiting = null;
@@ -992,16 +1367,17 @@ public final class MainActivity extends Activity {
     page();
     int pending = workspace.pending();
     if (project != null) {
-      header.addView(pc.circle(R.drawable.ic_back, "返回", this::back));
+      header.addView(pc.circle(R.drawable.ic_back, tr("返回"), this::back));
       grow(header, new Space(this));
-      header.addView(pc.circle(R.drawable.ic_more, "项目操作", () -> controls.projectMenu(project)));
+      header.addView(
+          pc.circle(R.drawable.ic_more, tr("项目操作"), () -> controls.projectMenu(project)));
     } else {
-      ImageView me = pc.circle(R.drawable.ic_person, "我", controls::me);
+      ImageView me = pc.circle(R.drawable.ic_person, tr("我"), controls::me);
       pad(me, 8, 8);
       FrameLayout profile = new FrameLayout(this);
       profile.addView(me, dp(44), dp(44));
       View dot = new View(this);
-      dot.setBackground(shape(GREEN, 6));
+      dot.setBackground(shape(offline ? subtle : GREEN, 6));
       FrameLayout.LayoutParams lp =
           new FrameLayout.LayoutParams(dp(7), dp(7), Gravity.END | Gravity.BOTTOM);
       lp.setMargins(0, 0, dp(5), dp(5));
@@ -1013,7 +1389,7 @@ public final class MainActivity extends Activity {
         header.addView(
             pc.control(
                 R.drawable.ic_search,
-                tab == 1 ? "搜索项目" : "搜索会话",
+                tab == 1 ? tr("搜索项目") : tr("搜索会话"),
                 MUTED,
                 () -> {
                   workspace.searching = !workspace.searching;
@@ -1021,7 +1397,7 @@ public final class MainActivity extends Activity {
                 }));
         if (full()) {
           Runnable r = tab == 0 ? this::newChat : () -> controls.dirs(null);
-          TextView b = button(tab == 0 ? "新会话" : "新建项目", WHITE, BLUE, r);
+          TextView b = button(tab == 0 ? tr("新会话") : tr("新建项目"), WHITE, BLUE, r);
           pc.pill(b, r);
           header.addView(b);
         }
@@ -1031,7 +1407,8 @@ public final class MainActivity extends Activity {
       fill(body, title);
       gap(body, 14);
     }
-    if (!full()) label(body, "当前连接只有查看权限");
+    if (!full()) label(body, tr("当前连接只有查看权限"));
+    if (project == null) diagnostics.updateNotice(body);
     if (tab == 2) workspace.todo(pending);
     else if (tab == 1 && project == null) workspace.projects();
     else workspace.messages();
@@ -1046,16 +1423,16 @@ public final class MainActivity extends Activity {
     workspace.runtime = null;
     workspace.permission = null;
     if (project != null) {
-      chat(project, "", "新建会话");
+      chat(project, "", tr("新建会话"));
       return;
     }
     String id = workspace.defaultWorkspace();
     if (id.isEmpty()) {
-      toast("请先在电脑上创建项目");
+      toast(tr("请先在电脑上创建项目"));
       return;
     }
     workspace.runtime = "index";
-    chat(id, "", "新建会话");
+    chat(id, "", tr("新建会话"));
   }
 
   private int entriesLimit;
@@ -1075,9 +1452,11 @@ public final class MainActivity extends Activity {
     waiting = column();
     fill(body, waiting);
     if (sid.isEmpty()) pc.newChat(historyView, wid);
-    else label(historyView, "正在读取会话…");
-    input = editor(sid.isEmpty() ? "给 " + pc.agentName(pc.agent(wid, sid)) + " 发消息…" : "继续说…");
-    jump = pc.circle(R.drawable.ic_expand, "回到最新", () -> scroll.fullScroll(View.FOCUS_DOWN));
+    else label(historyView, tr("正在读取会话…"));
+    input = editor(sid.isEmpty() ? tr("给 %s 发消息…", pc.agentName(pc.agent(wid, sid))) : tr("继续说…"));
+    input.setText(mail.draft(draftKey()));
+    input.setSelection(input.length());
+    jump = pc.circle(R.drawable.ic_expand, tr("回到最新"), () -> scroll.fullScroll(View.FOCUS_DOWN));
     LinearLayout.LayoutParams jp = new LinearLayout.LayoutParams(dp(38), dp(38));
     jp.gravity = Gravity.END;
     jp.rightMargin = dp(16);
@@ -1094,40 +1473,28 @@ public final class MainActivity extends Activity {
             input,
             sid.isEmpty() ? controls::chatOptions : null,
             () -> {
-              String content = input.getText().toString().trim();
-              if (content.isEmpty()) {
-                toast("请输入消息");
-                return;
-              }
-              write(
-                  "task.send",
-                  obj(
-                      "workspaceId",
-                      project,
-                      "sessionId",
-                      session.isEmpty() ? null : session,
-                      "runtimeKind",
-                      session.isEmpty() ? workspace.runtime : null,
-                      "permission",
-                      session.isEmpty() ? workspace.permission : null,
-                      "text",
-                      content),
-                  res -> {
-                    String id = res.optString("sessionId");
-                    if (id.isEmpty()) {
-                      toast("电脑没有返回会话，请刷新确认");
-                      return;
-                    }
-                    input.setText("");
+              EditText field = input;
+              String content = field.getText().toString().trim();
+              send(
+                  wid,
+                  sid,
+                  workspace.runtime,
+                  workspace.permission,
+                  content,
+                  new ArrayList<>(attachments.list()),
+                  id -> {
+                    field.setText("");
+                    if (id == null || input != field) return;
                     if (session.isEmpty()) {
-                      chat(project, id, content);
+                      chat(project, id, content.isEmpty() ? tr("附件") : content);
                     } else {
-                      toast("已发送");
+                      toast(tr("已发送"));
                       scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
                     }
                   });
             },
             sid.isEmpty() ? null : this::cancelTurn);
+    pc.watch(input, s -> mail.draft(Outbox.key(computer(), wid, sid), s));
     composer.setVisibility(full() ? View.VISIBLE : View.GONE);
     if (!sid.isEmpty()) refresh(true);
     else if (full()) {
@@ -1145,7 +1512,7 @@ public final class MainActivity extends Activity {
   void cancelTurn() {
     if (session == null || session.isEmpty()) return;
     controls.confirm(
-        "停止当前任务？",
+        tr("停止当前任务？"),
         chatTitle,
         () ->
             write(
@@ -1153,17 +1520,14 @@ public final class MainActivity extends Activity {
                 obj("workspaceId", project, "sessionId", session),
                 res -> {
                   controls.close();
-                  toast(res.optBoolean("cancelled") ? "已停止" : "当前没有运行中的任务");
+                  toast(res.optBoolean("cancelled") ? tr("已停止") : tr("当前没有运行中的任务"));
                 }));
   }
 
   private void conversation(JSONObject history) {
     boolean writable = full();
     for (JSONObject task : tasks(project))
-      if (session.equals(task.optString("id"))
-          && (task.optJSONObject("terminal") != null
-              || "terminal".equals(task.optString("runtime"))
-              || !task.optString("handedTo").isEmpty())) writable = false;
+      if (session.equals(task.optString("id")) && locked(task)) writable = false;
     composer.setVisibility(writable ? View.VISIBLE : View.GONE);
     updateSend.run();
     if (session.isEmpty()) return;
@@ -1181,12 +1545,13 @@ public final class MainActivity extends Activity {
     requests(waiting);
     historyView.removeAllViews();
     List<JSONObject> all = rows(history, "entries");
-    if (all.isEmpty()) label(historyView, session.isEmpty() ? "发送消息以新建会话" : "暂无已保存的对话，稍后刷新查看。");
+    if (all.isEmpty())
+      label(historyView, session.isEmpty() ? tr("发送消息以新建会话") : tr("暂无已保存的对话，稍后刷新查看。"));
     if (all.size() > entriesLimit)
       fill(
           historyView,
           button(
-              "加载更早的消息",
+              tr("加载更早的消息"),
               TINT,
               BLUE,
               () -> {
@@ -1199,7 +1564,7 @@ public final class MainActivity extends Activity {
     reader.transcript(historyView, all.subList(Math.max(0, all.size() - entriesLimit), all.size()));
     workspace.stats(historyView, all);
     workspace.live(historyView);
-    if (!writable) label(waiting, "当前会话仅供查看");
+    if (!writable) label(waiting, tr("当前会话仅供查看"));
 
     ScrollView sc = scroll;
     sc.post(() -> sc.scrollTo(0, follow ? body.getHeight() : y));
@@ -1210,7 +1575,7 @@ public final class MainActivity extends Activity {
       boolean approval = field.equals("pendingApprovals");
       List<JSONObject> pendingList = rows(state, field);
       if (session == null && !pendingList.isEmpty())
-        pc.section(target, (approval ? "审批  " : "要你回答  ") + pendingList.size());
+        pc.section(target, (approval ? tr("审批  ") : tr("要你回答  ")) + pendingList.size());
       for (JSONObject pending : pendingList) {
         JSONObject req = pending.optJSONObject("request");
         if (req == null) continue;
@@ -1221,11 +1586,11 @@ public final class MainActivity extends Activity {
         LinearLayout box = card(target);
         box.setBackground(shape(pc.tint(waitColor), 18));
         LinearLayout head = row();
-        String tool = req.optString("toolName", "操作"), reason = req.optString("reason");
-        String verb = tool.equals("bash") || tool.equals("shell") ? "运行命令" : "执行 " + tool;
+        String tool = req.optString("toolName", tr("操作")), reason = req.optString("reason");
+        String verb = tool.equals("bash") || tool.equals("shell") ? tr("运行命令") : tr("执行 ") + tool;
         TextView title =
             text(
-                approval ? "等你确认 · " + pc.agentName(pc.agent(wid, sid)) + " 想" + verb : "等你回答",
+                approval ? tr("等你确认 · %s 想%s", pc.agentName(pc.agent(wid, sid)), verb) : tr("等你回答"),
                 15,
                 INK,
                 true);
@@ -1258,20 +1623,20 @@ public final class MainActivity extends Activity {
           gap(box, 12);
           if (!full()) continue;
           LinearLayout actions = row();
-          grow(actions, button("拒绝", pc.tint(subtle), INK, () -> answer(id, "rejected")));
+          grow(actions, button(tr("拒绝"), pc.tint(subtle), INK, () -> answer(id, "rejected")));
           pc.gap(actions, 8);
           grow(
               actions,
               button(
-                  "允许一次",
+                  tr("允许一次"),
                   BLUE,
                   WHITE,
                   () ->
                       new AlertDialog.Builder(this)
-                          .setTitle("允许一次 · " + tool)
+                          .setTitle(tr("允许一次 · ") + tool)
                           .setMessage(reason)
-                          .setNegativeButton("取消", null)
-                          .setPositiveButton("允许一次", (d, w) -> answer(id, "allowed-once"))
+                          .setNegativeButton(tr("取消"), null)
+                          .setPositiveButton(tr("允许一次"), (d, w) -> answer(id, "allowed-once"))
                           .show()));
           fill(box, actions);
         } else {
@@ -1303,7 +1668,7 @@ public final class MainActivity extends Activity {
                       write(
                           "question.answer",
                           obj("requestId", id, "answers", new JSONArray().put(answer)),
-                          r -> toast("已提交回答"));
+                          r -> toast(tr("已提交回答")));
                     });
                 pad(choice, 11, 8);
                 fill(choice, text(label, 15, INK, true));
@@ -1312,7 +1677,10 @@ public final class MainActivity extends Activity {
                 gap(box, 6);
                 fill(box, choice);
               }
-            fill(box, button(simple ? "其他回答…" : "回答问题", 0, MUTED, () -> questions(id, questions)));
+            fill(
+                box,
+                button(
+                    simple ? tr("其他回答…") : tr("回答问题"), 0, MUTED, () -> questions(id, questions)));
           }
         }
       }
@@ -1320,7 +1688,10 @@ public final class MainActivity extends Activity {
   }
 
   private void answer(String id, String outcome) {
-    write("approval.answer", obj("requestId", id, "outcome", outcome), result -> toast("已提交审批结果"));
+    write(
+        "approval.answer",
+        obj("requestId", id, "outcome", outcome),
+        result -> toast(tr("已提交审批结果")));
   }
 
   private void questions(String id, List<JSONObject> questions) {
@@ -1348,17 +1719,17 @@ public final class MainActivity extends Activity {
                 if (checked) for (CheckBox other : choices) if (other != b) other.setChecked(false);
               });
       }
-      EditText e = editor("填写回答");
+      EditText e = editor(tr("填写回答"));
       custom.add(e);
       fill(form, e);
       gap(form, 14);
     }
     dialog =
         new AlertDialog.Builder(this)
-            .setTitle("回答问题")
+            .setTitle(tr("回答问题"))
             .setView(list)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("提交", null)
+            .setNegativeButton(tr("取消"), null)
+            .setPositiveButton(tr("提交"), null)
             .show();
     AlertDialog current = dialog;
     current.setOnDismissListener(
@@ -1376,7 +1747,7 @@ public final class MainActivity extends Activity {
                   if (box.isChecked()) selected.put(box.getText().toString());
                 String reply = custom.get(i).getText().toString().trim();
                 if (selected.length() == 0 && reply.isEmpty()) {
-                  toast("请回答每个问题");
+                  toast(tr("请回答每个问题"));
                   return;
                 }
                 answers.put(
@@ -1393,7 +1764,7 @@ public final class MainActivity extends Activity {
                   obj("requestId", id, "answers", answers),
                   res -> {
                     current.dismiss();
-                    toast("已提交回答");
+                    toast(tr("已提交回答"));
                   });
             });
   }

@@ -2,6 +2,7 @@ package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.MainActivity.*;
 import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
 
 import android.app.*;
 import android.graphics.*;
@@ -59,7 +60,7 @@ final class Mirror {
         a.ui.post(
             () -> {
               if (player == current) {
-                a.toast(p.optString("error", "共享已结束"));
+                a.toast(p.optString("error", tr("共享已结束")));
                 stopScreen();
               }
             });
@@ -82,14 +83,55 @@ final class Mirror {
                 ? android.R.style.Theme_Material_NoActionBar
                 : android.R.style.Theme_Material_Light_NoActionBar);
     LinearLayout top = a.row();
+    a.pad(top, 8, 4);
     a.grow(top, a.text(title, 17, a.INK, true));
-    top.addView(a.button("返回", a.BG, a.BLUE, d::dismiss));
+    top.addView(a.button(tr("返回"), a.BG, a.BLUE, d::dismiss));
     a.fill(root, top);
     a.fitInsets(root);
     d.setContentView(root);
     window = d;
     d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     return d;
+  }
+
+  void start(String project) {
+    a.write(
+        Capabilities.TERMINAL,
+        obj("workspaceId", project, "program", "shell"),
+        r -> {
+          String id = r.optString("sessionId");
+          if (id.isEmpty()) {
+            a.toast(tr("电脑没有返回会话，请刷新确认"));
+            return;
+          }
+          a.controls.close();
+          a.chat(project, id, tr("终端"));
+          terminal();
+        });
+  }
+
+  void resizeText() {
+    if (term != null)
+      term.evaluateJavascript("setFontSize(" + a.terminalSettings.size() + ")", null);
+  }
+
+  private LinearLayout ownKeys;
+
+  void drawKeys() {
+    if (ownKeys == null) return;
+    ownKeys.removeAllViews();
+    for (TerminalPrefs.CustomKey k : a.terminalSettings.keys())
+      ownKeys.addView(
+          a.button(
+              k.label,
+              a.well,
+              a.INK,
+              () -> {
+                if (k.runs())
+                  a.controls.confirm(
+                      tr("在当前终端执行？"), TerminalPrefs.display(k.bytes), () -> input(k.payload()));
+                else input(k.payload());
+              }));
   }
 
   void terminal() {
@@ -99,7 +141,16 @@ final class Mirror {
     answered = false;
     early.clear();
     LinearLayout root = a.column();
-    Dialog d = window(root, "终端画面");
+    Dialog d = window(root, tr("终端画面"));
+    LinearLayout bar = (LinearLayout) root.getChildAt(0);
+    int at = bar.getChildCount() - 1;
+    for (int by : new int[] {-1, 1}) {
+      TextView b = a.button(by < 0 ? "A−" : "A+", a.BG, a.INK, () -> a.terminalSettings.resize(by));
+      b.setContentDescription(by < 0 ? tr("缩小字号") : tr("放大字号"));
+      bar.addView(b, at++);
+    }
+    bar.addView(
+        a.pc.control(R.drawable.ic_options, tr("终端设置"), a.MUTED, a.terminalSettings::open), at);
     JSONObject start = obj("workspaceId", wid, "sessionId", sid, "watch", true),
         stop = obj("workspaceId", wid, "sessionId", sid, "watch", false);
     term =
@@ -107,6 +158,7 @@ final class Mirror {
             new HashSet<>(Arrays.asList("xterm.js", "xterm.css")),
             () -> {
               if (window != d) return;
+              resizeText();
               a.query(
                   "terminal.watch",
                   start,
@@ -128,7 +180,9 @@ final class Mirror {
     if (a.full()) {
       HorizontalScrollView sc = new HorizontalScrollView(a);
       LinearLayout keys = a.row();
-      String[] labels = {"回车", "Esc", "Tab", "↑", "↓", "←", "→", "退格", "Ctrl+C", "继续运行"};
+      String[] labels = {
+        tr("回车"), "Esc", "Tab", "↑", "↓", "←", "→", tr("退格"), "Ctrl+C", tr("继续运行")
+      };
       String[] data = {"\r", "\033", "\t", "\033[A", "\033[B", "\033[D", "\033[C", "\177", "\003"};
       for (int i = 0; i < labels.length; i++) {
         int k = i;
@@ -143,17 +197,20 @@ final class Mirror {
                     a.query(
                         "terminal.resume",
                         obj("workspaceId", wid, "sessionId", sid),
-                        r -> a.toast("已请求继续"));
+                        r -> a.toast(tr("已请求继续")));
                 }));
       }
+      ownKeys = a.row();
+      keys.addView(ownKeys);
+      drawKeys();
       sc.addView(keys);
       a.fill(root, sc);
       LinearLayout row = a.row();
-      EditText value = a.editor("输入内容，回车单独发送");
+      EditText value = a.editor(tr("输入内容，回车单独发送"));
       a.grow(row, value);
       row.addView(
           a.button(
-              "发送",
+              tr("发送"),
               a.BLUE,
               a.WHITE,
               () -> {
@@ -168,13 +225,14 @@ final class Mirror {
             window = null;
             term.destroy();
             term = null;
+            ownKeys = null;
             early.clear();
             a.query("terminal.watch", stop, r -> {});
           }
         });
     d.show();
     try {
-      a.reader.terminalPage(term);
+      a.reader.terminalPage(term, a.terminalSettings.size());
     } catch (Exception e) {
       d.dismiss();
       a.toast(a.error(e));
@@ -205,7 +263,7 @@ final class Mirror {
 
   void screen() {
     if (a.remote == null || !Arrays.asList("direct", "punched").contains(a.remote.transport)) {
-      a.toast("远程桌面需局域网或跨网直连");
+      a.toast(tr("远程桌面需局域网或跨网直连"));
       return;
     }
     a.query(
@@ -213,7 +271,7 @@ final class Mirror {
         obj(),
         r -> {
           if (!r.optBoolean("supported")) {
-            a.toast(r.optString("reason", "此电脑不支持远程桌面"));
+            a.toast(r.optString("reason", tr("此电脑不支持远程桌面")));
             return;
           }
           List<JSONObject> screens = rows(r, "displays");
@@ -226,12 +284,12 @@ final class Mirror {
                     + " × "
                     + display.optInt("height"));
           a.controls.select(
-              "选择屏幕",
+              tr("选择屏幕"),
               labels,
               i ->
                   a.controls.select(
-                      "播放方式",
-                      Arrays.asList("屏幕和声音", "仅屏幕"),
+                      tr("播放方式"),
+                      Arrays.asList(tr("屏幕和声音"), tr("仅屏幕")),
                       j -> openScreen(screens.get(i), j == 0)));
         });
   }
@@ -259,31 +317,31 @@ final class Mirror {
       LinearLayout bar = a.row();
       bar.addView(
           a.button(
-              "键盘",
+              tr("键盘"),
               a.TINT,
               a.BLUE,
               () ->
                   a.controls.ask(
-                      "向电脑输入文字", "文字", "", s -> p.input(obj("kind", "text", "text", s)))));
-      bar.addView(a.button("右键", a.WHITE, a.BLUE, () -> p.click("right")));
+                      tr("向电脑输入文字"), tr("文字"), "", s -> p.input(obj("kind", "text", "text", s)))));
+      bar.addView(a.button(tr("右键"), a.WHITE, a.BLUE, () -> p.click("right")));
       bar.addView(
           a.button(
-              "触控板切换",
+              tr("触控板切换"),
               a.WHITE,
               a.BLUE,
               () -> {
                 p.trackpad = !p.trackpad;
-                a.toast(p.trackpad ? "触控板模式" : "直触模式");
+                a.toast(p.trackpad ? tr("触控板模式") : tr("直触模式"));
               }));
       for (int direction : new int[] {1, -1})
         bar.addView(
             a.button(
-                direction == 1 ? "上滚" : "下滚",
+                direction == 1 ? tr("上滚") : tr("下滚"),
                 a.WHITE,
                 a.BLUE,
                 () -> p.input(obj("kind", "scroll", "deltaY", direction * 120))));
       int[] keys = {36, 53, 51, 123, 124, 125, 126};
-      String[] names = {"回车", "Esc", "退格", "←", "→", "↓", "↑"};
+      String[] names = {tr("回车"), "Esc", tr("退格"), "←", "→", "↓", "↑"};
       for (int i = 0; i < keys.length; i++) {
         int code = keys[i];
         bar.addView(
@@ -321,7 +379,8 @@ final class Mirror {
                   if (player != p) return;
                   p.resize(view, r.optInt("width"), r.optInt("height"));
                   JSONObject perm = r.optJSONObject("permissions");
-                  if (perm != null && !perm.optBoolean("accessibility")) a.toast("电脑未开启辅助功能，仅可查看");
+                  if (perm != null && !perm.optBoolean("accessibility"))
+                    a.toast(tr("电脑未开启辅助功能，仅可查看"));
                   a.query("screen.keyframe", obj(), res -> {});
                 });
           }
@@ -507,7 +566,7 @@ final class Mirror {
               a.ui.post(
                   () -> {
                     if (player == this) {
-                      a.toast("设备无法解码当前共享内容");
+                      a.toast(tr("设备无法解码当前共享内容"));
                       stopScreen();
                     }
                   });

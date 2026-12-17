@@ -1,5 +1,6 @@
 package cloud.precinct.alcovego;
 
+import static cloud.precinct.alcovego.Strings.tr;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import android.content.*;
@@ -59,7 +60,26 @@ final class Vault {
         .edit()
         .putString("sealed", Base64.getEncoder().encodeToString(data))
         .putString("iv", Base64.getEncoder().encodeToString(c.getIV()))
-        .commit()) throw new java.io.IOException("无法保存配对信息");
+        .commit()) throw new java.io.IOException(tr("无法保存配对信息"));
+  }
+
+  // Drafts and waiting messages, under the same non-exportable key.
+  byte[] seal(byte[] data) throws Exception {
+    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+    c.init(Cipher.ENCRYPT_MODE, key());
+    byte[] body = c.doFinal(data), iv = c.getIV();
+    return java.nio.ByteBuffer.allocate(1 + iv.length + body.length)
+        .put((byte) iv.length)
+        .put(iv)
+        .put(body)
+        .array();
+  }
+
+  byte[] open(byte[] sealed) throws Exception {
+    int n = sealed[0];
+    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+    c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, sealed, 1, n));
+    return c.doFinal(sealed, 1 + n, sealed.length - 1 - n);
   }
 
   void clear() {

@@ -6,6 +6,7 @@ import org.json.JSONObject;
 
 public class Interop {
   public static void main(String[] args) throws Exception {
+    Strings.use(Strings.ZH);
     checkDemo();
     try {
       Remote.invite(args[1]);
@@ -24,6 +25,12 @@ public class Interop {
         JSONObject snap = remote.call("snapshot", null);
         if (!remote.safety.equals(snap.getString("number")) || notifications.get() != 1)
           throw new AssertionError("safety or notification");
+        try {
+          remote.call("files.list", null);
+          throw new AssertionError("older desktop");
+        } catch (Remote.RpcException e) {
+          if (!e.methodNotFound() || !remote.alive()) throw e;
+        }
         JSONObject response =
             remote.call("task.send", Remote.obj("workspaceId", "w", "text", text));
         if (!text.equals(response.getString("text"))) throw new AssertionError("framing");

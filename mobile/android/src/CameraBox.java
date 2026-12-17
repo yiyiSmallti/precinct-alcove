@@ -1,5 +1,7 @@
 package cloud.precinct.alcovego;
 
+import static cloud.precinct.alcovego.Strings.tr;
+
 import android.hardware.Camera;
 import android.view.*;
 import android.widget.*;
@@ -89,12 +91,12 @@ final class CameraBox extends TextureView implements TextureView.SurfaceTextureL
       setTransform(m);
       camera.setPreviewTexture(getSurfaceTexture());
       camera.startPreview();
-      hint.setText("对准电脑上的二维码");
+      hint.setText(tr("对准电脑上的二维码"));
       hint.setCompoundDrawables(null, null, null, null);
       camera.setOneShotPreviewCallback(this::scan);
     } catch (Exception e) {
       release();
-      hint.setText("无法打开相机，请粘贴配对码");
+      hint.setText(tr("无法打开相机，请粘贴配对码"));
     }
   }
 
