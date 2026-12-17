@@ -32,6 +32,7 @@ type pluginSession struct {
 	plugin, ws, id string
 	runtime        string
 	view           *events.Session
+	starting       int // prompt in flight before acknowledgement
 	waiting        bool
 	gen            int // prompts sent; a watcher waits again when it moved
 	queueSlots     []*queueSlot
@@ -40,6 +41,7 @@ type pluginSession struct {
 type runtimeGrant struct{ plugin, id string }
 
 type pluginSessions struct {
+	parents map[reviewKey]string // child -> parent, only while the child is live
 	handles map[runtimeGrant]*alrt.Process
 	mu      sync.Mutex
 	byID    map[string]*pluginSession // ws + "\x00" + session id
@@ -179,6 +181,10 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	// Only the acceptance is waited for, and not forever: callers may
 	// hold a card's or a task's lock meanwhile.
 	pctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
+	a.sessions.mu.Lock()
+	s.starting++
+	a.sessions.mu.Unlock()
+	defer func() { a.sessions.mu.Lock(); s.starting--; a.sessions.mu.Unlock() }()
 	msg, err := a.promptTask(pctx, p, wsID, sessionID, entry.prompt)
 	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
 	cancel()
@@ -219,12 +225,17 @@ func (a *App) livePluginRuntime(p *alrt.Process) bool {
 		return false
 	default:
 	}
-	return a.Runtimes.Get(alrt.Key{Profile: p.Spec.Profile, Cwd: p.Spec.Cwd, Kind: p.Spec.Kind, Permission: p.Spec.Permission}) == p
+	return a.Runtimes.Get(p.Spec.Key()) == p
 }
 
 func (a *App) forgetPluginRuntime(id string) {
 	a.sessions.mu.Lock()
 	defer a.sessions.mu.Unlock()
+	for child := range a.sessions.parents {
+		if child.runtime == id {
+			delete(a.sessions.parents, child)
+		}
+	}
 	for g := range a.sessions.handles {
 		if g.id == id {
 			delete(a.sessions.handles, g)
@@ -334,6 +345,9 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			ev["error"] = "the session did not finish: " + err.Error()
 		case failed != "":
 			ev["error"] = failed
+			if strings.HasPrefix(failed, events.StoppedByUser) {
+				ev["stopped"] = true
+			}
 		}
 		if s.ws == "" {
 			a.Sidecars.NotifyGranted(s.plugin, "background", "onSessionIdle", ev)

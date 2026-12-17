@@ -15,10 +15,12 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // RPC method names for alcove-remote/1 (over alcove-e2ee/1).
 const (
+	MethodPushRegister       = "remote.push.register"
 	MethodSnapshot           = "remote.snapshot"
 	MethodTranscriptGet      = "remote.transcript.get"
 	MethodWorkspaceCreate    = "remote.workspace.create"
@@ -26,6 +28,7 @@ const (
 	MethodWorkspaceRename    = "remote.workspace.rename"
 	MethodDirs               = "remote.fs.dirs"
 	MethodTaskSend           = "remote.task.send"
+	MethodTaskGTD            = "remote.task.gtd"
 	MethodTaskCancel         = "remote.task.cancel"
 	MethodApprovalAnswer     = "remote.approval.answer"
 	MethodQuestionAnswer     = "remote.question.answer"
@@ -44,8 +47,9 @@ const (
 	MethodPluginRestart        = "remote.plugin.restart"
 	MethodPluginUninstall      = "remote.plugin.uninstall"
 	// Bots and the board (ADR 0012): a message to a bot whose home is the
-	// called device, and cards made or changed there.
+	// called device, its conversation history, and cards made or changed there.
 	MethodBotSend    = "remote.bot.send"
+	MethodBotHistory = "remote.bot.history"
 	MethodCardCreate = "remote.card.create"
 	MethodCardUpdate = "remote.card.update"
 	// MethodBotAction is a click on a card in a bot's conversation (the
@@ -124,6 +128,14 @@ const (
 	// `/name` loads there.
 	MethodRuntimeCommands = "remote.runtime.commands"
 
+	// Remote Desktop (screen sharing + synced audio + mouse/keyboard control).
+	// Strictly direct/P2P only: relayed sessions are always rejected.
+	MethodScreenList     = "remote.screen.list"
+	MethodScreenStart    = "remote.screen.start"
+	MethodScreenStop     = "remote.screen.stop"
+	MethodScreenKeyframe = "remote.screen.keyframe"
+	MethodScreenInput    = "remote.screen.input"
+
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
 	NotifyRuntimeExit      = "remote.runtimeExit"
@@ -131,15 +143,30 @@ const (
 	NotifyApprovalResolved = "remote.approval.resolved"
 	NotifyQuestionNew      = "remote.question.new"
 	NotifyQuestionResolved = "remote.question.resolved"
+	NotifyTaskAlert        = "remote.taskAlert"
 	NotifyStateChanged     = "remote.stateChanged"
 	NotifyTerminalUpdate   = "remote.terminal.update"
 	NotifyTerminalFrame    = "remote.terminal.frame"
+	NotifyScreenVideo      = "remote.screen.video"
+	NotifyScreenAudio      = "remote.screen.audio"
+	NotifyScreenState      = "remote.screen.state"
 )
+
+// IsDirectOnlyMethod reports whether method requires a direct or P2P-punched
+// transport and must never run over a relay.
+func IsDirectOnlyMethod(method string) bool {
+	switch method {
+	case MethodScreenList, MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput:
+		return true
+	default:
+		return false
+	}
+}
 
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.
 func IsReadOnlyMethod(method string) bool {
 	switch method {
-	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList:
+	case MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory:
 		return true
 	default:
 		return false
@@ -330,6 +357,8 @@ type HostExec struct {
 	Worktree    string `json:"worktree,omitempty"`
 	Profile     string `json:"profile,omitempty"`
 	Cwd         string `json:"cwd,omitempty"`
+	Permission  string `json:"permission,omitempty"`
+	BotMemory   bool   `json:"botMemory,omitempty"`
 }
 
 // HandEndedRequest tells a card's home that its hand on the calling device
@@ -394,8 +423,10 @@ type Snapshot struct {
 	OrgID string `json:"orgId,omitempty"`
 	// OrgClaim is this device's member claim, with OrgID: the requester
 	// keeps the organisation's bots and cards only when it checks out.
-	OrgClaim   string    `json:"orgClaim,omitempty"`
-	CapturedAt time.Time `json:"capturedAt"`
+	OrgClaim      string      `json:"orgClaim,omitempty"`
+	PushAvailable bool        `json:"pushAvailable,omitempty"`
+	TaskAlerts    []TaskAlert `json:"taskAlerts,omitempty"`
+	CapturedAt    time.Time   `json:"capturedAt"`
 }
 
 // SnapshotRequest is remote.snapshot's optional parameter: the
@@ -494,6 +525,12 @@ type PanelTask struct {
 	sidecar.PanelTask
 	Plugin  string `json:"plugin"`
 	Offline bool   `json:"offline,omitempty"`
+}
+
+type TaskGTDRequest struct {
+	WorkspaceID string          `json:"workspaceId"`
+	TaskID      string          `json:"taskId"`
+	Status      tasks.GTDStatus `json:"status"`
 }
 
 // TaskActionRequest is a button of a panel task, or an edit, as the panel
@@ -623,8 +660,9 @@ type TerminalInputRequest struct {
 // TerminalStartRequest opens a terminal session running Program (claude,
 // codex, shell) in a workspace.
 type TerminalStartRequest struct {
-	WorkspaceID string `json:"workspaceId"`
-	Program     string `json:"program"`
+	Options     termsess.Options `json:"options,omitzero"`
+	WorkspaceID string           `json:"workspaceId"`
+	Program     string           `json:"program"`
 }
 
 // TaskPermissionRequest sets a task's tier (ADR 0018).
@@ -650,6 +688,20 @@ type BotSummary struct {
 	BusyOn []string `json:"busyOn,omitempty"`
 	// Assign is who it may propose cards for.
 	Assign []string `json:"assign,omitempty"`
+}
+
+// BotHistoryRequest fetches the conversation with a bot whose home is the
+// called device (remote.bot.history).
+type BotHistoryRequest struct {
+	BotID    string `json:"botId"`
+	OrgID    string `json:"orgId,omitempty"`
+	OrgClaim string `json:"orgClaim,omitempty"`
+}
+
+// BotHistoryResponse is the bot's conversation messages, oldest first.
+type BotHistoryResponse struct {
+	BotID    string         `json:"botId"`
+	Messages []bots.Message `json:"messages"`
 }
 
 // BotSendRequest is the owner's message to a bot whose home is the called
@@ -943,6 +995,29 @@ type RuntimeExitPush struct {
 type ResolvedPush struct {
 	RequestID string `json:"requestId"`
 }
+
+type TaskAlert struct {
+	ID      string `json:"id"`
+	At      int64  `json:"at"`
+	Message string `json:"message"`
+	// Kind is what happened, one of the Alert* kinds ("" for any other), so
+	// a window can give the alert its state's tone.
+	Kind string `json:"kind,omitempty"`
+	// Session is the session the alert is about, for this host's own window
+	// only: it never leaves the host.
+	Session string `json:"-"`
+}
+
+// Kinds of TaskAlert.
+const (
+	AlertStarted  = "started"
+	AlertFollowUp = "followUp"
+	AlertDone     = "done"
+	AlertFailed   = "failed"
+	AlertStopped  = "stopped"
+	AlertApproval = "approval"
+	AlertQuestion = "question"
+)
 
 // StateChangedPush notifies controllers to refresh their mirrored state.
 type StateChangedPush struct {

@@ -41,7 +41,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Until the phase-4 branches merge, use the same-named branch of a
-      # sibling repository when there is one, else its main.
+      # sibling repository when there is one, else the branch of the PR's
+      # base (a PR stacked on another uses that PR's siblings), else main.
       - name: Pick sibling branches (same-named branch, else main)
         id: refs
         env:
@@ -73,6 +74,10 @@ jobs:
           repository: yiyiSmallti/precinct-gatehouse
           ssh-key: ${{ secrets.GATEHOUSE_DEPLOY_KEY }}
           path: .deps/precinct-gatehouse
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-pstack
+          path: .deps/precinct-pstack
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -102,6 +107,7 @@ jobs:
           DOVETAIL_DIR: ${{ github.workspace }}/.deps/precinct-dovetail
           CLOISTER_DIR: ${{ github.workspace }}/.deps/precinct-cloister
           GATEHOUSE_DIR: ${{ github.workspace }}/.deps/precinct-gatehouse
+          PSTACK_DIR: ${{ github.workspace }}/.deps/precinct-pstack
           ALCOVE_E2E_SANDBOX: '1'
           CONTAINERD_ADDRESS: /run/containerd/containerd.sock
           CLOISTER_E2E_LOG_DIR: ${{ runner.temp }}/cloud-logs

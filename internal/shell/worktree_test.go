@@ -23,6 +23,7 @@ func TestNewWorktreeTaskIndexed(t *testing.T) {
 		t.Skip("no git")
 	}
 	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
 	dir := t.TempDir()
 	for _, args := range [][]string{{"init"}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "base"}} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
@@ -33,7 +34,6 @@ func TestNewWorktreeTaskIndexed(t *testing.T) {
 	s.mu.Lock()
 	s.workspaces = append(s.workspaces, w)
 	v := s.view(w.ID)
-	v.draftWorktree = true
 	s.send(v, nil, "改一下")
 	sid := v.current
 	s.mu.Unlock()
@@ -55,10 +55,86 @@ func TestNewWorktreeTaskIndexed(t *testing.T) {
 	}
 }
 
+// Every new task gets its own worktree without asking, and a follow-up
+// message on the task (a new requirement) runs in that same worktree, not
+// a second one.
+func TestEveryTaskOwnWorktreeFollowUpReuses(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init"}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "base"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	w := workspace.Workspace{ID: "w1", Name: "仓库", Dir: dir, Profile: "ws-w1"}
+	s.mu.Lock()
+	s.workspaces = append(s.workspaces, w)
+	v := s.view(w.ID)
+	s.send(v, nil, "第一个任务")
+	first := v.current
+	s.mu.Unlock()
+	idle := func(id string) func() bool {
+		return func() bool {
+			tk := v.tasks[id]
+			return tk != nil && tk.meta.Worktree != nil && !tk.starting
+		}
+	}
+	until(t, tt, s, idle(first))
+	s.mu.Lock()
+	tk := v.tasks[first]
+	path := tk.meta.Worktree.Path
+	s.send(v, tk, "再补充一个需求")
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return !v.tasks[first].starting })
+	s.mu.Lock()
+	if got := v.tasks[first].meta.Worktree; got == nil || got.Path != path {
+		t.Errorf("follow-up worktree %+v, want %s", got, path)
+	}
+	s.send(v, nil, "第二个任务")
+	second := v.current
+	s.mu.Unlock()
+	until(t, tt, s, idle(second))
+	s.mu.Lock()
+	if second == first || v.tasks[second].meta.Worktree.Path == path {
+		t.Errorf("second task shares the first's worktree %s", path)
+	}
+	s.mu.Unlock()
+	out, err := exec.Command("git", "-C", dir, "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(out), "worktree "); n != 3 {
+		t.Errorf("%d worktrees, want the folder and one per task:\n%s", n, out)
+	}
+}
+
+// A folder that is not a git repository cannot grow worktrees: the task
+// runs in the folder as before, and the composer says why.
+func TestNewTaskNoRepoNoWorktree(t *testing.T) {
+	s, _ := newShell(t)
+	defer s.ClosePreviewServer()
+	w := workspace.Workspace{ID: "w1", Name: "文件夹", Dir: t.TempDir(), Profile: "ws-w1"}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.workspaces = append(s.workspaces, w)
+	v := s.view(w.ID)
+	if s.newTaskWorktree(v) {
+		t.Fatal("a plain folder offers a worktree")
+	}
+	if v.wtReason == "" {
+		t.Error("no reason recorded for the missing worktree")
+	}
+}
+
 // Tool paths of a worktree task are relative to its checkout, not to the
 // workspace folder.
 func TestWorktreeTaskToolPaths(t *testing.T) {
 	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
 	var mu sync.Mutex
 	var opened []string
 	s.OpenPath = func(p string) error {
@@ -90,11 +166,9 @@ func TestWorktreeTaskToolPaths(t *testing.T) {
 	s.openTask(v, sid)
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("做完的 2 步"); err != nil {
-		t.Fatal(err)
-	}
+	clickLine(t, tt, "写了 hello.txt")
 	tt.Frame()
-	if err := tt.Click("写入文件"); err != nil {
+	if err := tt.Click("hello.txt"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -102,6 +176,25 @@ func TestWorktreeTaskToolPaths(t *testing.T) {
 		t.Fatalf("%v; texts: %v", err, tt.Texts())
 	}
 	want := filepath.Join(wt.Dir(), "hello.txt") // the tool names it relative
+	for i := 0; ; i++ {
+		s.mu.Lock()
+		fp := s.previewOf(v)
+		s.mu.Unlock()
+		if fp != nil {
+			if fp.path != want {
+				t.Fatalf("previewed %q, want %q", fp.path, want)
+			}
+			break
+		}
+		if i > 200 {
+			t.Fatal("nothing previewed")
+		}
+		tt.Frame()
+	}
+	tt.Frame()
+	if err := tt.Click("用默认程序打开"); err != nil {
+		t.Fatalf("%v; texts: %v", err, tt.Texts())
+	}
 	for i := 0; ; i++ {
 		mu.Lock()
 		got := append([]string(nil), opened...)

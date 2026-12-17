@@ -106,50 +106,59 @@ struct EffortMeter: View {
 
 /// Model, effort and context in one sheet over the composer.
 struct RunSheet: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if model.credentials.isEmpty {
-                        PaperGroup {
-                            ValueRow(title: "模型", icon: "cpu") { Text("未连接").foregroundStyle(Pc.ink3) }
-                        }
-                    } else {
-                        ForEach(model.credentials) { cr in
-                            SectionTitle(model.credentials.count > 1 ? cr.label : "模型")
-                            PaperGroup {
-                                let list = model.models.filter { $0.credential == cr.id }
-                                ForEach(Array(list.enumerated()), id: \.element.model) { i, m in
-                                    if i > 0 { GroupDivider() }
-                                    ModelOption(choice: m)
-                                }
-                            }
-                        }
-                    }
-                    if let cur = model.currentModel {
-                        SectionTitle("思考强度")
-                        EffortPicker(choice: cur)
-                        PaperGroup { ContextRow(choice: cur) }.padding(.top, 14)
+            RunSettingsForm()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { dismiss() }.accessibilityIdentifier("run-done")
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
-            }
-            .pcGround()
-            .navigationTitle("运行方式")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }.accessibilityIdentifier("run-done")
-                }
-            }
-            .disabled(!model.canTune)
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+}
+
+/// The models by credential, the effort and the context: RunSheet's page,
+/// and a page pushed inside a sheet that has its own navigation.
+struct RunSettingsForm: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if model.credentials.isEmpty {
+                    PaperGroup {
+                        ValueRow(title: "模型", icon: "cpu") { Text("未连接").foregroundStyle(Pc.ink3) }
+                    }
+                } else {
+                    ForEach(model.credentials) { cr in
+                        SectionTitle(model.credentials.count > 1 ? cr.label : "模型")
+                        PaperGroup {
+                            let list = model.models.filter { $0.credential == cr.id }
+                            ForEach(Array(list.enumerated()), id: \.element.model) { i, m in
+                                if i > 0 { GroupDivider() }
+                                ModelOption(choice: m)
+                            }
+                        }
+                    }
+                }
+                if let cur = model.currentModel {
+                    SectionTitle("思考强度")
+                    EffortPicker(choice: cur)
+                    PaperGroup { ContextRow(choice: cur) }.padding(.top, 14)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .pcGround()
+        .navigationTitle("运行方式")
+        .navigationBarTitleDisplayMode(.inline)
+        .disabled(!model.canTune)
     }
 }
 

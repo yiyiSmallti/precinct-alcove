@@ -23,6 +23,16 @@ public enum RemoteMethod {
     public static let reviewSend = "remote.review.send"
     public static let taskPermissionSet = "remote.task.permission.set"
     public static let terminalWatch = "remote.terminal.watch"
+    public static let terminalInput = "remote.terminal.input"
+    public static let terminalResume = "remote.terminal.resume"
+    public static let botSend = "remote.bot.send"
+    public static let botHistory = "remote.bot.history"
+    public static let botAction = "remote.bot.action"
+    public static let screenList = "remote.screen.list"
+    public static let screenStart = "remote.screen.start"
+    public static let screenStop = "remote.screen.stop"
+    public static let screenKeyframe = "remote.screen.keyframe"
+    public static let screenInput = "remote.screen.input"
 
     public static let notifyEvent = "remote.event"
     public static let notifyRuntimeExit = "remote.runtimeExit"
@@ -30,9 +40,13 @@ public enum RemoteMethod {
     public static let notifyApprovalResolved = "remote.approval.resolved"
     public static let notifyQuestionNew = "remote.question.new"
     public static let notifyQuestionResolved = "remote.question.resolved"
+    public static let notifyTaskAlert = "remote.taskAlert"
     public static let notifyStateChanged = "remote.stateChanged"
     public static let notifyTerminalUpdate = "remote.terminal.update"
     public static let notifyTerminalFrame = "remote.terminal.frame"
+    public static let notifyScreenVideo = "remote.screen.video"
+    public static let notifyScreenAudio = "remote.screen.audio"
+    public static let notifyScreenState = "remote.screen.state"
 }
 
 public struct DeviceInfo: Codable, Sendable, Equatable {
@@ -458,15 +472,15 @@ public struct DesktopSettings: Sendable, Equatable {
     public var reasoningEffort: String { raw["reasoningEffort"].string }
     /// The runtime kind of new conversations; "" is Index.
     public var defaultRuntime: String { raw["defaultRuntime"].string }
-    /// The tier new tasks get: its saved default, never 完全放行
-    /// (app.DefaultPermission).
-    public var defaultPermission: String {
-        let t = Permission.norm(raw["defaultPermission"].string)
-        return t == Permission.full ? Permission.workspace : t
-    }
+    /// The tier new tasks get: its saved default (app.DefaultPermission).
+    public var defaultPermission: String { Permission.norm(raw["defaultPermission"].string) }
     public var compactionOff: Bool { raw["compaction"]["off"].bool }
     /// Percent of the window; 0 is the desktop's default (80).
     public var compactionThreshold: Int { raw["compaction"]["threshold"].int }
+    /// 「通过 Alcove 服务从外网连接」 on the desktop (app.RemoteSettings.Punch).
+    public var punch: Bool { raw["remote"]["punch"].bool }
+    /// The signaling service it uses; "" is the default.
+    public var signalURL: String { raw["remote"]["signalUrl"].string }
 
     /// The settings with key set to value.
     public func setting(_ key: String, _ value: JSONValue) -> DesktopSettings {
@@ -499,8 +513,13 @@ public struct DesktopSettings: Sendable, Equatable {
     }
 }
 
-/// Mirrored state of the desktop (mesh.Snapshot). Plugins also arrive but
-/// the phone does not manage them.
+public struct TaskAlert: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let at: Int64
+    public let message: String
+}
+
+/// Mirrored state of the desktop (mesh.Snapshot).
 public struct RemoteSnapshot: Codable, Sendable, Equatable {
     public var device: DeviceInfo
     public var role: String
@@ -518,7 +537,11 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     /// The task panel's plugin rows: Index's tickets, their runs and
     /// questions, the start confirmation (ADR 0019).
     public var panelTasks: [PanelTask]
+    /// The bots whose home is this desktop (mesh.BotSummary, ADR 0012).
+    public var bots: [BotSummary]
     public var terminalSessions: [TerminalSessionInfo]?
+    public var pushAvailable: Bool = false
+    public var taskAlerts: [TaskAlert] = []
     public var capturedAt: Date?
 
     public var readOnly: Bool { role == "readonly" }
@@ -540,7 +563,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
-        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, terminalSessions, capturedAt
+        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, bots, terminalSessions, pushAvailable, taskAlerts, capturedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -559,7 +582,10 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         try c.encode(models, forKey: .models)
         try c.encode(settings.raw, forKey: .settings)
         try c.encode(panelTasks, forKey: .panelTasks)
+        try c.encode(bots, forKey: .bots)
         try c.encodeIfPresent(terminalSessions, forKey: .terminalSessions)
+        try c.encode(pushAvailable, forKey: .pushAvailable)
+        try c.encode(taskAlerts, forKey: .taskAlerts)
         try c.encodeIfPresent(capturedAt, forKey: .capturedAt)
     }
 
@@ -582,7 +608,10 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         models = (try? c.decodeIfPresent([ModelChoice].self, forKey: .models)) ?? []
         settings = DesktopSettings(raw: (try? c.decodeIfPresent(JSONValue.self, forKey: .settings)) ?? .null)
         panelTasks = (try? c.decodeIfPresent([PanelTask].self, forKey: .panelTasks)) ?? []
+        bots = (try? c.decodeIfPresent([BotSummary].self, forKey: .bots)) ?? []
         terminalSessions = try? c.decodeIfPresent([TerminalSessionInfo].self, forKey: .terminalSessions)
+        pushAvailable = try c.decodeIfPresent(Bool.self, forKey: .pushAvailable) ?? false
+        taskAlerts = try c.decodeIfPresent([TaskAlert].self, forKey: .taskAlerts) ?? []
         capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
     }
 }
@@ -653,14 +682,19 @@ public struct StateChangedPush: Codable, Sendable {
 /// What the desktop pushed, decoded.
 public enum RemoteNotification: Sendable {
     case event(RuntimeEventPush)
+    case botMessage(BotMessagePush)
     case runtimeExit(RuntimeExitPush)
     case approvalNew(PendingApproval)
     case approvalResolved(String)
     case questionNew(PendingQuestion)
     case questionResolved(String)
+    case taskAlert(TaskAlert)
     case stateChanged(String)
     case terminalUpdate(TerminalUpdatePush)
     case terminalFrame(TerminalFramePush)
+    case screenVideo(ScreenVideoPush)
+    case screenAudio(ScreenAudioPush)
+    case screenState(ScreenStatePush)
 
     /// Decodes one JSON-RPC notification line from the desktop.
     static func decode(method: String, line: Data) -> RemoteNotification? {
@@ -668,6 +702,9 @@ public enum RemoteNotification: Sendable {
         func params<T: Decodable>(_: T.Type) -> T? { try? GoJSON.decoder.decode(P<T>.self, from: line).params }
         switch method {
         case RemoteMethod.notifyEvent:
+            if let bp = params(BotEventEnvelope.self), let botId = bp.botId, !botId.isEmpty, let msg = bp.botMessage {
+                return .botMessage(BotMessagePush(botID: botId, home: bp.home ?? "", message: msg))
+            }
             guard let root = JSONValue.parse(line) else { return nil }
             let p = root["params"]
             let ev = p["event"]
@@ -684,12 +721,21 @@ public enum RemoteNotification: Sendable {
             return params(PendingQuestion.self).map { .questionNew($0) }
         case RemoteMethod.notifyQuestionResolved:
             return params(ResolvedPush.self).map { .questionResolved($0.requestId) }
+        case RemoteMethod.notifyTaskAlert:
+            guard let alert = params(TaskAlert.self), !alert.message.isEmpty, !alert.id.isEmpty else { return nil }
+            return .taskAlert(alert)
         case RemoteMethod.notifyStateChanged:
             return params(StateChangedPush.self).map { .stateChanged($0.reason) }
         case RemoteMethod.notifyTerminalUpdate:
             return params(TerminalUpdatePush.self).map { .terminalUpdate($0) }
         case RemoteMethod.notifyTerminalFrame:
             return params(TerminalFramePush.self).map { .terminalFrame($0) }
+        case RemoteMethod.notifyScreenVideo:
+            return params(ScreenVideoPush.self).map { .screenVideo($0) }
+        case RemoteMethod.notifyScreenAudio:
+            return params(ScreenAudioPush.self).map { .screenAudio($0) }
+        case RemoteMethod.notifyScreenState:
+            return params(ScreenStatePush.self).map { .screenState($0) }
         default:
             return nil
         }
@@ -773,4 +819,58 @@ public struct TaskDiff: Codable, Sendable, Equatable {
     public var files: [DiffFile]?
     public var baseShort: String?
     public var uncommitted: Bool?
+}
+
+/// A bot whose home is the desktop (mesh.BotSummary, ADR 0012).
+public struct BotSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var signature: String?
+    public var avatar: String?
+    public var source: String
+    public var home: String
+    public var homeName: String?
+    /// online | busy | disabled | offline
+    public var status: String
+    public var busy: Int?
+    public var busyOn: [String]?
+    public var assign: [String]?
+}
+
+/// One message in a bot's conversation (bots.Message).
+public struct BotMessage: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    /// "me" (the owner) or "bot".
+    public var from: String
+    public var kind: String?
+    public var text: String?
+    public var ts: Date?
+    public var status: String?
+
+    public init(id: String, from: String, kind: String? = "message", text: String? = nil, ts: Date? = Date(), status: String? = nil) {
+        self.id = id
+        self.from = from
+        self.kind = kind
+        self.text = text
+        self.ts = ts
+        self.status = status
+    }
+}
+
+public struct BotHistoryResponse: Codable, Sendable, Equatable {
+    public var botId: String
+    public var messages: [BotMessage]
+}
+
+/// A live bot message pushed over remote.event (mesh.EventPush.BotMessage).
+public struct BotMessagePush: Sendable, Equatable {
+    public var botID: String
+    public var home: String
+    public var message: BotMessage
+}
+
+private struct BotEventEnvelope: Decodable {
+    var botId: String?
+    var home: String?
+    var botMessage: BotMessage?
 }

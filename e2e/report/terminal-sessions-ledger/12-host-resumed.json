@@ -1,40 +1,54 @@
 {
   "events": [
     {
-      "at": "2026-12-09T14:29:23.288223Z",
+      "at": "2026-12-09T15:41:53.855424Z",
       "role": "user",
       "seq": 1,
       "text": "继续后一句",
       "type": "message"
     },
     {
-      "at": "2026-12-09T14:29:23.288223Z",
+      "at": "2026-12-09T15:41:53.855424Z",
       "role": "assistant",
       "seq": 2,
       "text": "收到：继续后一句",
       "type": "message"
+    },
+    {
+      "at": "2026-12-09T15:41:55.528546Z",
+      "role": "user",
+      "seq": 3,
+      "text": "压缩转录",
+      "type": "message"
+    },
+    {
+      "at": "2026-12-09T15:41:55.855827Z",
+      "role": "assistant",
+      "seq": 4,
+      "text": "收到：压缩转录",
+      "type": "message"
     }
   ],
-  "lastSeq": 2,
+  "lastSeq": 4,
   "manifest": {
     "agentSessions": [
-      "5c50d20a-8dbd-4bf2-ac09-eba0fa7e6e77"
+      "40585fec-6b3f-4653-bf75-6772ebbc7e87"
     ],
     "executor": "claude",
-    "id": "3672d1ca-a349-436d-b233-576c184f2a7e",
+    "id": "e9bf0459-d854-47f0-942f-c13f28ddead8",
     "kind": "terminal",
     "kinds": [
       "terminal"
     ],
     "mode": "local",
     "runtime": "claude",
-    "startedAt": "2026-12-09T14:29:21.787166Z",
+    "startedAt": "2026-12-09T15:41:52.353986Z",
     "status": "idle",
     "tasks": [
-      "term-ea390dd4787c4dbc"
+      "term-f4dbdf45af6a6f08"
     ],
     "title": "Claude Code",
-    "workspace": "24b06a073621"
+    "workspace": "e2ae209b3048"
   },
   "more": false,
   "redaction": {

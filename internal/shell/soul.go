@@ -19,6 +19,12 @@ func (s *Shell) agentName() string {
 }
 
 func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
+	settingsGroup(c, pal, "身份与气质", func() {
+		s.soulRows(c, pal)
+	})
+}
+
+func (s *Shell) soulRows(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	raw := s.soul.Raw
 	if raw == "" {
@@ -31,45 +37,42 @@ func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
 	}
 	dirty := strings.TrimSpace(s.prefs.soulDraft) != strings.TrimSpace(raw)
 
-	settingsGroup(c, pal, "身份与气质（SOUL.md）", func() {
-		ui.Column(c).Padding(14, 16).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "当前名字："+s.agentName()).FontSize(13).FontWeight(600)
-				if s.soul.Custom {
-					tag(c, pal, "已自定义")
-				} else {
-					tag(c, pal, "内置默认")
-				}
-			})
-			ui.Text(c, "所有个人工作区运行时（dsh、Index、Pi、Codex）启动时都会注入这份 SOUL.md。顶部的 name 字段决定它的名字；组织工作区只会使用名字，不会把自定义正文发往组织网关。修改后从下一次启动的运行时生效。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
-			s.soulPresetRow(c, pal)
-			if ui.TextArea(c, &s.prefs.soulDraft).Label("SOUL.md").Font(pal.mono).FontSize(12.5).Lines(14, 26).Disabled(s.prefs.soulSaving).Changed() {
-				s.prefs.soulSaved = false
+	ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "当前名字："+s.agentName()).FontSize(13).FontWeight(600)
+			if s.soul.Custom {
+				tag(c, pal, "已自定义")
+			} else {
+				tag(c, pal, "内置默认")
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				switch {
-				case s.prefs.soulErr != "":
-					ui.Text(c, s.prefs.soulErr).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
-				case s.prefs.soulSaved && !dirty:
-					ui.Text(c, "已保存").FontSize(12).TextColor(pal.done).Grow(1)
-				default:
-					ui.Spacer(c)
+		})
+		s.soulPresetRow(c, pal)
+		if areaField(c, pal, &s.prefs.soulDraft, btnM, !s.prefs.soulSaving).Label("SOUL.md").Font(pal.mono).Lines(10, 22).Changed() {
+			s.prefs.soulSaved = false
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			switch {
+			case s.prefs.soulErr != "":
+				ui.Text(c, s.prefs.soulErr).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+			case s.prefs.soulSaved && !dirty:
+				ui.Text(c, "已保存").FontSize(12).TextColor(pal.done).Grow(1)
+			default:
+				ui.Spacer(c)
+			}
+			if s.soul.Custom {
+				if usableButton(c, btnSecondary, "恢复默认", !s.prefs.soulSaving).Clicked() {
+					s.saveSoul("")
 				}
-				if s.soul.Custom {
-					if flatButton(c, "恢复默认").Disabled(s.prefs.soulSaving).Clicked() {
-						s.saveSoul("")
-					}
+			}
+			if dirty {
+				if usableButton(c, btnSecondary, "还原修改", !s.prefs.soulSaving).Clicked() {
+					s.prefs.soulDraft = raw
+					s.prefs.soulErr = ""
 				}
-				if dirty {
-					if flatButton(c, "还原修改").Disabled(s.prefs.soulSaving).Clicked() {
-						s.prefs.soulDraft = raw
-						s.prefs.soulErr = ""
-					}
-				}
-				if primaryButton(c, "保存", dirty && !s.prefs.soulSaving) {
-					s.saveSoul(s.prefs.soulDraft)
-				}
-			})
+			}
+			if usableButton(c, btnPrimary, "保存", dirty && !s.prefs.soulSaving).Clicked() {
+				s.saveSoul(s.prefs.soulDraft)
+			}
 		})
 	})
 }
@@ -86,10 +89,10 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 	if s.prefs.soulPreset == "" {
 		s.prefs.soulPreset = labels[0]
 	}
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Select(c, &s.prefs.soulPreset, labels).Label("从预设开始").Width(240)
-			if flatButton(c, "用这个开始").Disabled(s.prefs.soulSaving).Clicked() {
+			if usableButton(c, btnSecondary, "用这个开始", !s.prefs.soulSaving).Clicked() {
 				for i, l := range labels {
 					if l != s.prefs.soulPreset {
 						continue
@@ -105,7 +108,7 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 		})
 		for i, p := range personal.Presets {
 			if labels[i] == s.prefs.soulPreset {
-				ui.Text(c, p.Blurb+"。换上后正文整篇替换，学到的说话习惯和你自己起的名字保留，点保存才生效。").FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
+				ui.Text(c, p.Blurb).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
 			}
 		}
 	})

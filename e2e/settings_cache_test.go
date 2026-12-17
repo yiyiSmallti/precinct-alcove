@@ -85,6 +85,10 @@ func TestSettingsCache(t *testing.T) {
 
 	const proxyURL = "http://127.0.0.1:7897"
 	tt.Frame()
+	if err := tt.Click("高级与诊断"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("手动"); err != nil {
 		t.Fatal(err)
 	}

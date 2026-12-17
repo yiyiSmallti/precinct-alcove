@@ -101,6 +101,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -467,6 +468,17 @@ func TestOrgChain(t *testing.T) {
 		return
 	}
 
+	// An approved device can inspect its member catalog before it has
+	// any attached folder. The installed personal service must stay idle.
+	models, err := a.MemberModelCatalog(ctx)
+	if err == nil && (!slices.Contains(models, "auto") || !slices.Contains(models, "cloud/strong")) {
+		err = fmt.Errorf("unexpected member catalog: %v", models)
+	}
+	r.step("尚未关联工作区，获批成员能查看网关的默认路由和模型", err, strings.Join(models, ", "))
+	if err != nil {
+		return
+	}
+
 	// ADR 0008 决定 4: with daily_bot.default_primary left at its default
 	// (device), a member's first approved device registers as the bot's
 	// primary. The chain starts with the cloud bot, so the member then moves
@@ -714,7 +726,7 @@ func TestOrgChain(t *testing.T) {
 		err = fmt.Errorf("the answer in WeCom does not carry the original values: %q", local.Text)
 	}
 	if err == nil {
-		bot := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: filepath.Join(dataDir, "bot-org")})
+		bot := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: filepath.Join(dataDir, app.OrgBotDir), BotMemory: true})
 		if bot == nil || bot.Spec.Owner != cloisterPlugin {
 			err = errors.New("no Cloister-owned Index runtime for the organization bot")
 		}

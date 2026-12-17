@@ -31,11 +31,16 @@ func TestLiveScreens(t *testing.T) {
 		tt.SetSize(1280, 900)
 		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 		v := demo(t, s)
+		screenBots(t, s, tt)
 		suffix := map[bool]string{false: "light", true: "dark"}[dark]
 		shot := func(name string) {
+			// The pointer leaves the window: a shot shows no hover or
+			// tooltip left over from the last click.
+			tt.Move(-10, -10)
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
+			screenWords(t, name, tt)
 			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
 			if err != nil {
 				t.Fatal(err)
@@ -92,7 +97,7 @@ func TestLiveScreens(t *testing.T) {
 		tk := v.tasks["chat-live"]
 		for _, e := range tk.session.Entries {
 			if e.Kind == "reasoning" || e.Kind == "compaction" {
-				tk.open[e.Key] = true
+				tk.open["step:"+e.Key] = true
 			}
 		}
 		n := len(tk.session.Entries)

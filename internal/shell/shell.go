@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/egoist/mygo/ui/markdown"
+	"io/fs"
 	"os"
 	"strings"
 	"sync"
@@ -31,7 +33,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
-	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
 
 // Page ids in the sidebar. Workspaces use "ws:<id>".
@@ -40,138 +41,106 @@ const (
 	pageWS       = "ws:"
 )
 
+// scratchName is what the window calls the workspace of tasks outside a
+// project: one name everywhere (the sidebar's group, the home page, the
+// command palette), never 最近会话 or 无文件夹 as well.
+const scratchName = "默认文件夹"
+
 // Shell is the window's state and Alcove's UI services (approval answerer,
 // sidecar UI sink, inbox).
+//
+// Only state every screen shares lives in this body. A feature keeps its
+// state in a struct declared in its own file and embedded here on one line,
+// so parallel changes to features touch their own files, not these lines.
 type Shell struct {
-	// thumbs are decoded pictures: of an image file by its path, of a
-	// user message's images by its entry.
-	thumbs map[any][]ui.ImageSource
-	// slashes are the task composers' 「/」 commands, by composer.
-	slashes map[*string]*runtimeSlash
-	App     *app.App
-	// inboxSaves counts conversation views still being written, so tests can
-	// wait for them before their data directory goes.
-	inboxSaves sync.WaitGroup
-	// Post runs fn on the UI thread and redraws; nil runs fn under mu (tests).
-	Post func(fn func())
-	// PickFolder asks the user for a directory; "" means cancelled.
-	PickFolder func() (string, error)
-	// PickFile asks the user for a plugin package (.tgz); "" means cancelled.
-	PickFile func() (string, error)
-	// PickImages asks the user for images to attach (a terminal session's
-	// message); none means cancelled.
-	PickImages func() ([]string, error)
-	// PickFiles asks the user for files to attach to a message; none means
-	// cancelled.
-	PickFiles func() ([]string, error)
-	// SaveFile asks where to save a file named name; "" means cancelled.
-	SaveFile func(name string) (string, error)
-	// OpenPath opens a file with its default application; Reveal shows it
-	// in the file manager. Nil hides what needs them.
-	OpenPath func(path string) error
-	Reveal   func(path string)
-	// OnBackground is called (on the UI thread) when Alcove starts or stops
-	// having a plugin that runs in the background: the window then hides to
-	// the tray / menu bar on close instead of quitting (SPEC 3.2 常驻).
-	OnBackground func(on bool)
-	// Lang picks displayReason texts ("zh", "en").
-	Lang string
-	// Version is Alcove's version, shown in settings.
-	Version string
-	// Updater checks for and installs new versions; nil hides updates.
-	Updater update.Updater
-	// NewWebView makes a page for the browser; nil: no browser.
-	NewWebView func() (*mygo.WebView, error)
-	// Notify shows a system notification for a new item in plugin's
-	// conversation view; SetBadge shows the unread total on the app icon
-	// ("" clears it); Active reports whether the window is in front. Nil:
-	// none of these.
-	Notify   func(plugin, title, subtitle, body string)
-	SetBadge func(text string)
-	Active   func() bool
+	App *app.App
+	windowHooks
+	openUIViews map[*openUIBlock]bool
+	sharedReply *markdown.Options
 
 	mu            sync.Mutex
 	page          string
 	curWS         string                  // the workspace a new task goes to
 	curProj       string                  // the project last shown, open in the sidebar's tree
 	scratchID     string                  // the workspace of tasks outside a project (最近会话)
-	wsOpen        map[string]bool         // workspaces opened or folded in the sidebar's tree, by id
-	wsAll         map[string]bool         // workspaces listing all their tasks, by id
-	runMenu       bool                    // the run panel (model, effort, context) is open
-	ctxMenu       bool                    // the context panel (what the task's context holds) is open
-	filesMenu     bool                    // the list of the files the shown task changed is open
-	effortPos     float64                 // the effort control's position
-	effortClock   effortClock             // how far its particles have gone
-	ring          ringClock               // how far Index's ring at the foot has gone
 	index         map[string][]tasks.Task // tasks by workspace, as last read
 	workspaces    []workspace.Workspace
 	views         map[string]*wsView // by workspace id
 	byRuntime     map[string]string  // runtime id → workspace id
+	orgModels     map[string]*orgCatalog
 	creds         []credentials.Credential
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
 	settings      app.Settings
-	form          credForm
-	search        searchForm
-	searchGen     int                   // counts 搜索方式 switches; a 试一下 from before one is dropped
-	picks         map[string]*modelPick // credential id → its open model picker
-	modelLists    map[string]bool       // credential ids whose service is being asked for its models
-	notice        string                // one line shown at the top, e.g. an error
-	startErr      string                // why Alcove could not start; tasks are refused
-	preparing     bool                  // 最近会话's workspace is being added on first start
-	scratchBusy   bool                  // 最近会话 is moving to another folder
+	taskAlert     mesh.TaskAlert
+	alertHistory  bool
+	alertVersion  uint64
+	notice        string // one line shown at the top, e.g. an error
+	startErr      string // why Alcove could not start; tasks are refused
+	preparing     bool   // 最近会话's workspace is being added on first start
+	scratchBusy   bool   // 最近会话 is moving to another folder
 	diagBusy      bool
-	diagStatus    string
-	contribs      map[string]sidecar.Contribution
-	contribSeq    map[string]int   // when each was registered: the plugin's order
-	hostContribs  map[string]bool  // the keys of contribs the resident host registered (applyHostUI)
-	hostUISeq     map[string]int64 // per key, the Seq of the newest host UI change applied
-	hostUIEpoch   string           // the host run hostUISeq counts in
-	contribN      int
-	browsers      map[string]*browserTab // by workspace id
-	paneMu        sync.Mutex             // one paneChanged report at a time
-	updates       updatesState
-	// keepAwake is this device's Settings.KeepAwake, for the menu bar's
-	// keeper, which reads it off the UI thread.
-	keepAwake atomic.Bool
+	// confirmDefaultFull is set while making 完全放行 the default for new
+	// tasks waits for the user's confirmation.
+	confirmDefaultFull bool
+	diagStatus         string
+	// inboxSaves counts conversation views still being written, so tests can
+	// wait for them before their data directory goes.
+	inboxSaves sync.WaitGroup
 
-	legacyInstalling bool
-	legacyInstallErr string
-
+	// Features' state, each declared in its own file.
 	pluginsState
-	// bots are the contacts besides Index and their conversations.
-	bots         botsState
-	panels       panelState
-	panelDetails map[string]bool // expandable task details open in the task panel
-	panelFilter  string          // the task panel's filter: "" all, panelFilterTerminal
-	diff         *diffState      // the diff overlay, when open
-	runtimes     runtimesState
-	agents       agentsState
-	saves        transcriptSaves
-	ledger       ledgerQueue // terminal sessions' session-ledger writes, in order
-	// followers counts the terminal transcript followers; quitting makes
-	// post run at once, so their last read and the ledger's end of each
-	// session land before Alcove closes (HangUpTerminals).
-	followers sync.WaitGroup
-	quitting  atomic.Bool
-	prefs     prefsState
-	remote    remoteState
-	// AttachHost and hostID are set on a window of a resident host
-	// (UseHost): how to connect to it, and its device.
-	AttachHost   func(context.Context) (string, error)
-	hostID       string
-	sidecarCalls sidecarCalls // nil: App.Sidecars
+	contribState
+	legacyState
+	sidebarState
+	commandsUI
+	homeSuggestions homeSuggestions
+	modelsUI
+	searchUI
+	effortUI
+	faces faceUI
+	composeState
+	slashState
+	conversationUI
+	taskPanelUI
+	usage usageState
+	waitingState
+	browserTabsState
+	cloisterMember cloisterMembership
+	previewViewsState
+	terminalsLife
+	termWatchState
+	hostLink
 
-	palette      paletteState    // the command palette (⌘K)
-	slipTarget   any             // the slip ⌘↵ answers on the page shown: *approval or *question
-	pendingUndo  *undoState      // a removal that can still be undone
-	hiddenWS     map[string]bool // workspaces removed on screen, waiting on their undo
-	hiddenTasks  map[string]bool // tasks so removed, by workspace id + "\x00" + task id
-	termWatchMu  sync.Mutex      // guards termWatchers and termWatchTurns
-	termWatchers map[termWatcherKey]*termWatcher
-	// termWatchTurns is the latest watch or unwatch request of each key,
-	// so an earlier one still being answered does not undo it.
-	termWatchTurns map[termWatcherKey]termWatchTurn
+	skills skillsState
+	mcp    mcpState
+	vault  *vaultForm
+
+	// clock is the window's time: nil for the wall clock (a test sets one).
+	clock    func() time.Time
+	updates  updatesState
+	bots     botsState     // the contacts besides Index and their conversations
+	autos    automationsUI // the 自动化 page: the bots' schedule triggers
+	panels   panelState
+	diff     *diffState // the diff overlay, when open
+	runtimes runtimesState
+	danger   dangerConfirm // the dangerous button that asked once and waits
+	agents   agentsState
+	saves    transcriptSaves
+	// settingsSave keeps a settings write and the reload after it in order:
+	// two saves in a row (drag the effort, then another setting) would
+	// otherwise read the settings back at the same time, and the read taken
+	// before the second write could land after it, putting the older
+	// settings back in memory.
+	settingsSave sync.Mutex
+	// settingsSaved counts local settings saves: only the latest one reads
+	// the settings back, so an earlier save's read never puts the older
+	// settings over a change made while it was writing.
+	settingsSaved atomic.Uint64
+	prefs         prefsState
+	remote        remoteState
+	// errFolds is which error cards show their raw error (「详情」), by key.
+	errFolds map[string]bool
 }
 
 // wsView is one workspace: its tasks, the runtime they run in, and the
@@ -186,17 +155,28 @@ type wsView struct {
 	pendingCurrent string
 	draft          string // what is typed for a new task
 	draftRuntime   string // runtime chosen for a new task; "" uses default
-	draftWorktree  bool   // the new task gets its own git worktree
+	// draftBot is the bot a new task goes to ("home/id"); "" is Index,
+	// who runs it here on draftRuntime.
+	draftBot string
+	// overview is the project's overview docked beside its home page.
+	overview bool
+	// overviewFilter is the day or state the overview narrows its list to.
+	overviewFilter string
+	handing        bool // a card for draftBot is being made
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string
+	work            workOptions
+	cliDrafts       map[string]*cliDraft
 	wtChecked       bool   // worktree availability was probed
 	wtReason        string // why it cannot, "" when it can
 	err             string // why a new task did not start
 	approvals       []*approval
 	questions       []*question
 	layer           wsLayerState
-	browsing        bool // the browser pane shows
+	// homeSide is the right column's state on the new-task page; a task's
+	// is its own (taskView.side).
+	homeSide sideState
 	// previewing names the file whose preview is starting in the pane; ""
 	// when none is. previewSeq and previewCancel invalidate an in-flight
 	// openPreview when a newer preview or explicit pane action supersedes it.
@@ -213,6 +193,9 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
+	// Cache the ticket for the exact first message, not the current title.
+	ticketPrompt, ticketID string
+	vaultAsk               *vaultAsk
 	// hostScreen is the screen of a session the resident host runs, once
 	// shown; hostScreenOn shows it in place of an agent's conversation
 	// (always for a shell), as the host's dialogs need (ExitPlanMode).
@@ -224,9 +207,15 @@ type taskView struct {
 	wantWorktree bool
 	session      *events.Session
 	input        string
+	work         workOptions
+	run          *workRun
+	workNote     string
+	workStopped  bool
 	starting     bool
 	stopping     bool
 	err          string
+	// commandFeedback is derived from the task transcript, never persisted.
+	commandFeedback commandFeedbackCache
 	// queued holds user messages queued while a turn is running, drained FIFO
 	// when the turn completes normally.
 	queued []queuedMsg
@@ -236,6 +225,51 @@ type taskView struct {
 	// pendingImmediate holds a message waiting to be sent right after the
 	// running turn stops, for runtimes that do not support mid-turn steer.
 	pendingImmediate string
+	// confirmRestart is 现在重启 waiting for the user to know that it
+	// interrupts the tasks running on the runtime this task waits for.
+	confirmRestart bool
+	// confirmInsert is the queued message whose 插入 waits for the user to
+	// know that a message put in now cannot be taken back.
+	confirmInsert string
+	// turnAt is when the turn now running began, and turnTook how long each
+	// turn that ended took, by the key of the message that started it: what
+	// a turn's line says after what it did.
+	turnAt       time.Time
+	lastProgress time.Time // most recent visible event while running
+	turnTook     map[string]time.Duration
+	// sentAt is when the user sent the message a turn is starting with: its
+	// clocks count from there (turnBegan), not from when the runtime first
+	// says it runs, and the turn keeps it as its turnAt.
+	sentAt time.Time
+	// decided keeps the answers the user gave on the task's approvals, each
+	// with the turn it was given in; decidedN numbers them, so that two that
+	// read alike still have a key each.
+	decided  []decision
+	decidedN int
+	// cut are the steps a stop of the user's cut short, by entry key
+	// (markCut); stopWhat is what was on its way when the stop came, by the
+	// turn it stopped, for a call the runtime drops as never made.
+	cut      map[string]bool
+	stopWhat map[string]string
+	// side is the right column's state: the panels open, the tab in front,
+	// and whether the column is folded; prOpen opens its pull request's checks.
+	side   sideState
+	prOpen bool
+	// prPanel opens the pull request under its row in the 改动 list.
+	prPanel bool
+	// stepAt is when each running tool call started, by its entry key, for
+	// the rail's 后台, and when the thinking still coming in began.
+	stepAt map[string]time.Time
+	// stepTook is how long each call the window saw run took, by its entry
+	// key, for its row once it is done; and how long each stretch of
+	// thinking went on, for 思考 N 秒.
+	stepTook map[string]time.Duration
+	// stopOnStart is a stop pressed while the turn was still starting: it
+	// goes through once the prompt is in.
+	stopOnStart bool
+	// intents are what the words before a call said it would do, by the
+	// call's entry key: the row of a command that says nothing of itself.
+	intents map[string]string
 	// confirmDiscard is set after removing the task was refused for its
 	// unmerged worktree: the menu then offers to discard the changes.
 	confirmDiscard bool
@@ -248,12 +282,31 @@ type taskView struct {
 	undoing bool
 	undoErr string
 	open    map[string]bool // tool entries shown in full, by entry key
-	legacy  bool            // the conversation from before tasks; no transcript
+	// md draws the replies, its pictures loaded from mdDir; mdBase is the
+	// palette's options it was copied from (replyMarkdown).
+	md, liveMD, mdBase *markdown.Options
+	mdDir              string
+	legacy             bool // the conversation from before tasks; no transcript
+	botTurn            bool // a bot's turn (bot_steps.go): its steps send nothing back
+	overview           taskOverview
+	agentReveal        string // subagent entry to open and scroll to from a request
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
-	scroll ui.ScrollState
+	scroll         ui.ScrollState
+	readAt         int // entry count when the reader left the end of this conversation
+	readingHistory bool
+	// slipsPinned keeps the cards the task waits on pinned over the
+	// composer, once the conversation scrolled with them, until none waits.
+	slipsPinned bool
+	// sending is a message on its way, shown as the user's own from the
+	// moment it is sent until the transcript has it; sentUsers is how many
+	// of the user's messages the transcript held then.
+	sending   string
+	sentUsers int
 	// term is a terminal session's live state; nil for a task.
 	term *termState
+	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).
+	pr prState
 	// confirmFull is set while raising the task to 完全放行 waits for the
 	// user's confirmation (ADR 0018 决定 3).
 	confirmFull bool
@@ -298,12 +351,21 @@ type credForm struct {
 	provider                   string // the provider's Name
 	protocol                   string // a custom endpoint's protocol, by Name
 	err                        string
+	saving                     bool // the save is in flight
+	gen                        int  // which form this is, so a late save leaves a newer one alone
+	// zcode is a ZCode sign-in in flight or just failed on this form, for
+	// the GLM Coding gateway whose key ZCode mints (models_view).
+	zcode   *zcodeLoginUI
+	chatGPT *chatGPTLoginUI
 }
 
 // New returns a shell for a; call Load once a is started.
 func New(a *app.App) *Shell {
-	s := &Shell{App: a, Lang: "zh", views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{}, panelDetails: map[string]bool{},
-		contribs: map[string]sidecar.Contribution{}, browsers: map[string]*browserTab{},
+	s := &Shell{App: a, windowHooks: windowHooks{Lang: "zh"}, views: map[string]*wsView{}, byRuntime: map[string]string{}, index: map[string][]tasks.Task{},
+		taskPanelUI:       taskPanelUI{panelDetails: map[string]bool{}},
+		contribState:      contribState{contribs: map[string]sidecar.Contribution{}},
+		browserTabsState:  browserTabsState{browsers: map[string]*browserTab{}},
+		previewViewsState: previewViewsState{previewViews: map[string]*mygo.WebView{}},
 		pluginsState: pluginsState{sidecars: map[string]sidecar.Status{}, busy: map[string]bool{},
 			forms: map[string]*settingsForm{}, chats: map[string]*chat{}, cards: map[string]*contribCard{}}}
 	if a != nil {
@@ -342,20 +404,39 @@ func (s *Shell) now(fn func()) {
 func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
+		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
+			// Terminal prompts can originate inside View with s.mu already held.
+			// Without a window queue, post would try to take the same lock inline.
+			show := func() { s.showTaskAlert(alert) }
+			if s.Post == nil {
+				go s.post(show)
+				return
+			}
+			s.post(show)
+		})
 	}
 	if s.App != nil && s.App.Mesh != nil {
 		s.App.Mesh.OnPeersChanged = s.refreshPeers
 		s.App.Mesh.OnNotification = s.OnMeshNotification
 		s.App.Mesh.OnPeerConnected = s.OnMeshPeerConnected
-		s.App.Mesh.OnInboundClosed = s.stopTerminalWatchersForConn
+		s.App.Mesh.OnInboundClosed = func(deviceID string, conn uint64) {
+			s.stopTerminalWatchersForConn(deviceID, conn)
+			if s.App.Screen != nil {
+				s.App.Screen.OnPeerDisconnected(deviceID, conn)
+			}
+		}
 	}
 	if s.App != nil && s.App.OnBots == nil {
 		s.App.OnBots = s.refreshContacts
+	}
+	if s.App != nil && s.App.OnBotDraft == nil {
+		s.App.OnBotDraft = s.onBotDraft
 	}
 	s.reload()
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {
+		s.refreshCloisterStateLocked()
 		s.preparing = s.scratchID == ""
 		s.openFirst()
 		// The windows services state change with their deployments: ask
@@ -371,13 +452,13 @@ func (s *Shell) Load() {
 	s.post(func() {
 		s.preparing = false
 		if err != nil {
-			s.notice = "无法准备最近会话的文件夹：" + describe(err)
+			s.notice = "无法准备默认文件夹：" + describe(err)
 		}
 		s.openFirst()
 	})
 }
 
-// openFirst shows 最近会话 (else the first workspace), or the model
+// openFirst shows 默认文件夹 (else the first workspace), or the model
 // settings when there is none and none is being prepared. It keeps a page
 // the user has gone to.
 func (s *Shell) openFirst() {
@@ -434,6 +515,7 @@ func (s *Shell) reload() {
 	}
 	s.post(func() {
 		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
+		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
 		if err1 == nil {
@@ -498,6 +580,10 @@ func (s *Shell) TaskChanged(wsID, taskID string) {
 			}
 			if v := s.views[wsID]; v != nil {
 				if tk := v.tasks[taskID]; tk != nil {
+					if tk.meta.Permission != stored.Permission {
+						tk.work = workOptions{}
+						tk.endWork("")
+					}
 					tk.meta.Permission, tk.confirmFull = stored.Permission, false
 				}
 			}
@@ -508,6 +594,10 @@ func (s *Shell) TaskChanged(wsID, taskID string) {
 // OnEvent is App.OnEvent: it folds the event into the workspace whose
 // runtime sent it.
 func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
+	if bot, dir := s.App.BotBrain(runtimeID); bot != "" {
+		s.onBotEvent(bot, dir, runtimeID, e)
+		return
+	}
 	// A runtime a plugin started (the cloud bot's local tasks) is not yet
 	// the window's: adopt it by its workspace.
 	ws := s.App.RuntimeWorkspace(runtimeID)
@@ -528,6 +618,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 						s.staleFiles(v.ws.Dir) // a subagent's call may have written files
 					}
 					if applied {
+						tk.lastProgress = s.nowT()
 						if e.Method == "subagent.finished" {
 							s.saveTranscript(v, tk)
 						}
@@ -554,8 +645,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 				}
 				t = s.addTask(v, meta)
 			}
-			t.runtimeID = runtimeID
-			s.apply(v, t, e)
+			s.apply(v, t, runtimeID, e)
 		})
 	})
 }
@@ -564,6 +654,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 // runtime; a crash is shown.
 func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 	s.post(func() {
+		s.botBrainExited(runtimeID, err)
 		s.withLocalState(func() {
 			s.onExitLocal(k, runtimeID, err)
 		})
@@ -588,19 +679,13 @@ func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
 		if t.runtimeID != runtimeID && !(t.runtimeID == "" && t.meta.RuntimeKind() == exitedKind) {
 			continue
 		}
-		t.runtimeID = ""
-		stopped := t.session.Exited()
-		if t.session.Running() {
-			t.session.Status = "idle"
-			if err != nil {
-				t.err = "运行时退出：" + err.Error()
-			}
-			stopped = true
+		var why string
+		if err != nil {
+			why = err.Error()
 		}
-		if stopped {
+		if t.runtimeExited(why) {
 			s.saveTranscript(v, t)
 		}
-		t.recoverOnExit()
 	}
 	// Requests of the gone runtime can no longer be answered.
 	keptA := v.approvals[:0]
@@ -640,6 +725,14 @@ func (s *Shell) runtimeView(runtimeID, ws string) *wsView {
 	if ws == "" {
 		return nil
 	}
+	// A phone can create a project and start a task before the window has
+	// reloaded its list. Adopt the stored workspace on the first event so
+	// the transcript and approvals have a view from the very first turn.
+	if s.views[ws] == nil && s.find(ws) == nil && !s.hiddenWS[ws] && s.App != nil && s.App.Workspaces != nil {
+		if w, err := s.App.Workspaces.Find(ws); err == nil {
+			s.workspaces = append(s.workspaces, *w)
+		}
+	}
 	v := s.view(ws)
 	if v != nil {
 		s.byRuntime[runtimeID] = ws
@@ -662,6 +755,15 @@ func (s *Shell) view(id string) *wsView {
 		s.addIndexed(v)
 	}
 	return v
+}
+
+// wsName is a workspace's name as the window says it: the one holding the
+// tasks outside a project is 默认文件夹, whatever its record is called.
+func (s *Shell) wsName(w workspace.Workspace) string {
+	if w.ID != "" && w.ID == s.scratchID {
+		return scratchName
+	}
+	return w.Name
 }
 
 func (s *Shell) find(id string) *workspace.Workspace {
@@ -785,47 +887,118 @@ func (s *Shell) registerLocked(plugin string, c sidecar.Contribution) {
 		s.contribSeq[key] = s.contribN
 	}
 	s.contribs[key] = c
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
+	}
 }
 
 func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
 	if c, ok := s.contribs[plugin+"#"+id]; ok {
 		c.Raw = data
 		s.contribs[plugin+"#"+id] = c
+		if plugin == marketPlugin && id == "market" && s.pluginCheck.running() {
+			var page settingsPage
+			if json.Unmarshal(data, &page) != nil || len(page.Sections) == 0 {
+				s.pluginCheck.finish("插件市场返回了无效数据，请重试")
+			} else if !marketReading(page) {
+				s.pluginCheck.finish("")
+			}
+		}
+	}
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
 	}
 }
 
 func (s *Shell) unregisterLocked(plugin, id string) {
+	if plugin == marketPlugin && id == "market" {
+		s.pluginCheck.finish("")
+		s.pluginCheck = nil
+	}
 	delete(s.contribs, plugin+"#"+id)
 	// A new version registers its pages afresh, in its own order.
 	delete(s.contribSeq, plugin+"#"+id)
+	if plugin == cloisterPluginName {
+		s.refreshCloisterStateLocked()
+	}
 }
 
 // createWorkspace asks for a folder and adds it.
 func (s *Shell) createWorkspace() {
-	if s.isRemote() {
+	s.addWorkspaceFolder(true)
+}
+
+// The sidebar management button only registers the folder. Other entry
+// points can open it immediately as before.
+func (s *Shell) addWorkspaceFolder(open bool) {
+	if s.isRemote() && (!s.showsHost() || s.PickFolder == nil) {
+		s.remote.newWSFocus = open
 		s.remote.newWSOpen = true
 		s.remote.newWSErr = ""
 		return
 	}
 	if s.PickFolder == nil {
+		s.notice = "当前环境不支持选择文件夹"
 		return
 	}
+	pick, device, rc := s.PickFolder, s.remote.activeID, s.remote.activeClient
 	go func() {
-		dir, err := s.PickFolder()
-		if err != nil || dir == "" {
+		dir, err := pick()
+		if err != nil {
+			s.post(func() { s.notice = "无法选择文件夹：" + describe(err) })
+			return
+		}
+		if dir == "" {
+			return
+		}
+		if device != "" {
+			s.post(func() {
+				if s.remote.activeID == device && rc != nil && s.remote.activeClient == rc {
+					s.remoteCreateWorkspace("", dir, open)
+				} else {
+					s.notice = "设备连接已改变，请重新选择"
+				}
+			})
 			return
 		}
 		w, err := s.App.CreateWorkspace(context.Background(), "", dir)
-		s.reload()
+		if err == nil {
+			s.reload()
+		}
 		s.post(func() {
 			if err != nil {
 				s.notice = "无法添加工作区：" + describe(err)
 				return
 			}
 			s.notice = ""
-			s.page, s.curWS, s.curProj = pageWS+w.ID, w.ID, w.ID
+			if s.isRemote() {
+				return
+			}
+			if open {
+				s.openPersonalWorkspace(w.ID)
+			} else {
+				s.addedFolder = w.Name
+				time.AfterFunc(3*time.Second, func() {
+					s.post(func() {
+						if s.addedFolder == w.Name {
+							s.addedFolder = ""
+						}
+					})
+				})
+			}
 		})
 	}()
+}
+
+func (s *Shell) openPersonalWorkspace(id string) {
+	w := s.find(id)
+	if w == nil || w.OwnerName() != workspace.Personal {
+		return
+	}
+	if s.scope != scopeAll {
+		s.scope = scopePersonal
+	}
+	s.newTask(id)
 }
 
 // pickScratchDir asks for 最近会话's folder and moves it there.
@@ -872,6 +1045,9 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	}
 	if s.hiddenWS == nil {
 		s.hiddenWS = map[string]bool{}
+	}
+	for _, tk := range v.tasks {
+		tk.endWork("")
 	}
 	s.hiddenWS[id] = true
 	s.workspaces = s.shownWorkspaces(s.workspaces)
@@ -980,6 +1156,7 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		if err == nil {
 			// After reload: a plugin can no longer make a new page for it.
 			s.closeBrowser(id)
+			s.closeFilePreview(id)
 		}
 		s.post(func() {
 			if err != nil {
@@ -996,8 +1173,12 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 	}()
 }
 
-func (s *Shell) addCredential() {
+func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 	f := s.form
+	if auth != nil && s.isRemote() {
+		s.dropForm()
+		return
+	}
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -1016,11 +1197,20 @@ func (s *Shell) addCredential() {
 				Key:      f.key,
 			}, nil)
 			s.post(func() {
+				same := s.form.gen == f.gen
 				if err != nil {
-					s.form.err = describe(err)
+					if same {
+						s.form.saving = false
+						s.form.err = describe(err)
+					} else {
+						s.notice = "无法连接远程服务：" + describe(err)
+					}
 					return
 				}
-				s.form = credForm{}
+				if same {
+					s.dropForm()
+				}
+				s.litAddedLabel(f.label)
 				s.refreshActiveRemote()
 			})
 		}()
@@ -1029,7 +1219,10 @@ func (s *Shell) addCredential() {
 	go func() {
 		var c *credentials.Credential
 		var err error
-		if p, _ := providerNamed(f.provider); p.ID == credentials.Custom {
+		p, _ := providerNamed(f.provider)
+		if auth != nil {
+			c, err = s.App.Creds.AddChatGPT(f.label, *auth)
+		} else if p.ID == credentials.Custom {
 			c, err = s.App.Creds.AddCustom(f.label, strings.TrimSpace(f.baseURL), protocolNamed(f.protocol), f.key, f.model)
 		} else {
 			c, err = s.App.Creds.Add(f.label, p.ID, f.baseURL, f.key, f.model)
@@ -1043,15 +1236,54 @@ func (s *Shell) addCredential() {
 		}
 		s.reload()
 		s.post(func() {
+			same := s.form.gen == f.gen
 			if err != nil {
-				s.form.err = describe(err)
+				if same {
+					s.form.saving = false
+					s.form.err = describe(err)
+				} else {
+					s.notice = "无法连接服务：" + describe(err)
+				}
 				return
 			}
-			s.form = credForm{}
-			// Its models come next, from the service's own list.
-			s.openPick(*c)
+			if same {
+				s.dropForm()
+			}
+			s.litAddedCred(c.ID)
+			// A listed service's models come next, from its own list. A
+			// custom endpoint has one model and no list to fetch.
+			if p.ID == credentials.ChatGPT || (p.ID != credentials.Custom && credentials.CanList(*c)) {
+				s.openPick(*c)
+			}
 		})
 	}()
+}
+
+// litAddedCred marks the service just connected so its card is lit for a
+// moment, then clears the mark. The list order is by creation, so clearing
+// the mark does not move the card.
+func (s *Shell) litAddedCred(id string) {
+	s.prefs.addedCred = id
+	time.AfterFunc(2500*time.Millisecond, func() {
+		s.post(func() {
+			if s.prefs.addedCred == id {
+				s.prefs.addedCred = ""
+			}
+		})
+	})
+}
+
+// litAddedLabel is litAddedCred for a service a remote device adds, whose id
+// is known only once its snapshot arrives.
+func (s *Shell) litAddedLabel(label string) {
+	s.prefs.addedLabel = label
+	time.AfterFunc(4*time.Second, func() {
+		s.post(func() {
+			if s.prefs.addedLabel == label {
+				s.prefs.addedLabel = ""
+			}
+		})
+	})
 }
 
 func (s *Shell) removeCredential(id string) {
@@ -1119,10 +1351,15 @@ func (s *Shell) saveSettings(st app.Settings) {
 	// Counted with the other saves: quitting (and a test's cleanup) waits
 	// for the write instead of racing it.
 	s.saves.pending.Add(1)
+	n := s.settingsSaved.Add(1)
 	go func() {
 		defer s.saves.pending.Done()
+		s.settingsSave.Lock()
+		defer s.settingsSave.Unlock()
 		err := s.App.SaveSettings(st)
-		s.reload()
+		if n == s.settingsSaved.Load() {
+			s.reload()
+		}
 		if err != nil {
 			s.post(func() { s.notice = "无法保存设置：" + describe(err) })
 		}
@@ -1134,7 +1371,9 @@ func (s *Shell) saveSettings(st app.Settings) {
 type modelPick struct {
 	fetching bool
 	remote   []string
-	err      string
+	err      string   // the service could not list its models
+	saveErr  string   // the picked models could not be saved
+	edited   bool     // preserve changes while the list is loading
 	picked   []string // in the order ticked
 	filter   string
 	saving   bool
@@ -1150,6 +1389,7 @@ func (m *modelPick) has(model string) bool {
 }
 
 func (m *modelPick) toggle(model string) {
+	m.edited = true
 	for i, p := range m.picked {
 		if p == model {
 			m.picked = append(m.picked[:i], m.picked[i+1:]...)
@@ -1166,6 +1406,13 @@ func (s *Shell) openPick(cr credentials.Credential) {
 		s.picks = map[string]*modelPick{}
 	}
 	s.picks[cr.ID] = &modelPick{picked: append([]string(nil), credentials.EnabledModels(cr)...)}
+	if cr.Provider == credentials.ChatGPT {
+		m := s.picks[cr.ID]
+		m.remote = cr.ReportedModels
+		if len(m.remote) == 0 {
+			m.remote = s.App.Catalog.ModelIDs(cr.Provider)
+		}
+	}
 	s.fetchModels(cr)
 }
 
@@ -1175,10 +1422,19 @@ func (s *Shell) openPick(cr credentials.Credential) {
 // the model rows and the next runtime. One request per credential at a
 // time; a picker opened meanwhile takes the answer of the one out.
 func (s *Shell) fetchModels(cr credentials.Credential) {
-	if !credentials.CanList(cr) {
+	// Only query custom endpoints and subscription accounts on demand.
+	if (cr.Provider == credentials.Custom || cr.Provider == credentials.ChatGPT) && s.picks[cr.ID] == nil {
+		return
+	}
+	if cr.Provider == credentials.ChatGPT {
+		if s.isRemote() {
+			return
+		}
+	} else if !credentials.CanList(cr) {
 		return
 	}
 	if m := s.picks[cr.ID]; m != nil {
+		m.err = ""
 		m.fetching = true
 	}
 	if s.modelLists[cr.ID] {
@@ -1189,7 +1445,13 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 	}
 	s.modelLists[cr.ID] = true
 	go func() {
-		list, err := s.App.Creds.RemoteModels(context.Background(), cr.ID)
+		var list []string
+		var err error
+		if cr.Provider == credentials.ChatGPT {
+			list, err = s.App.ChatGPTModels(context.Background(), cr.ID)
+		} else {
+			list, err = s.App.Creds.RemoteModels(context.Background(), cr.ID)
+		}
 		var saved credentials.Credential
 		if err == nil {
 			saved, err = s.App.Creds.Get(cr.ID)
@@ -1199,7 +1461,9 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 			if err == nil {
 				for i := range s.creds {
 					if s.creds[i].ID == cr.ID {
+						s.creds[i].ReportedModels = saved.ReportedModels
 						s.creds[i].ReportedContext = saved.ReportedContext
+						s.creds[i].ReportedEfforts = saved.ReportedEfforts
 					}
 				}
 			}
@@ -1209,6 +1473,9 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 					m.err = describe(err)
 				} else {
 					m.remote = list
+					if cr.Provider == credentials.ChatGPT && !m.edited && !m.saving {
+						m.picked = append([]string(nil), credentials.EnabledModels(saved)...)
+					}
 				}
 			}
 		})
@@ -1219,7 +1486,7 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 // runs is no longer among them, it runs the first ticked one.
 func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 	picked := append([]string(nil), m.picked...)
-	m.saving, m.err = true, ""
+	m.saving, m.err, m.saveErr = true, "", ""
 	go func() {
 		err := s.App.Creds.SetModels(cr.ID, picked)
 		if err == nil && len(picked) > 0 {
@@ -1235,10 +1502,12 @@ func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 		s.post(func() {
 			m.saving = false
 			if err != nil {
-				m.err = describe(err)
+				m.saveErr = describe(err)
 				return
 			}
-			delete(s.picks, cr.ID)
+			if s.picks[cr.ID] == m {
+				delete(s.picks, cr.ID)
+			}
 		})
 	}()
 }
@@ -1292,6 +1561,18 @@ func (s *Shell) defaultCred() *credentials.Credential {
 	return nil
 }
 
+// runChoice is the service and the model tasks run with here: the default
+// service and the model chosen on it, both empty when there is none. The
+// settings page's check and the model panel's read this one place, so
+// the two never name different models.
+func (s *Shell) runChoice() (id, model string) {
+	def := s.defaultCred()
+	if def == nil {
+		return "", ""
+	}
+	return def.ID, credentials.ModelOf(*def)
+}
+
 func providerNamed(name string) (credentials.Provider, bool) {
 	for _, p := range credentials.Providers {
 		if p.Name == name {
@@ -1340,6 +1621,10 @@ func describe(err error) string {
 		return "请选择一个文件夹"
 	case errors.Is(err, alrt.ErrLocalDisabled):
 		return "本地执行已被策略关闭"
+	case errors.Is(err, fs.ErrNotExist):
+		return "它已被移动或删除"
+	case errors.Is(err, fs.ErrPermission):
+		return "Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权"
 	}
 	return fmt.Sprint(err)
 }

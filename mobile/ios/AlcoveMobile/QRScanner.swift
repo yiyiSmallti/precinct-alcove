@@ -1,8 +1,10 @@
+import AlcoveKit
 import AVFoundation
 import SwiftUI
 
 /// The camera box on the pairing page: asks for the camera, then hands
-/// over each new Alcove pairing QR code it sees while not paused.
+/// over each new Alcove pairing QR code (or the demo code) it sees while
+/// not paused.
 struct QRScanBox: View {
     /// Width over height.
     var ratio: CGFloat = 1
@@ -144,7 +146,7 @@ private final class ScannerView: UIView, AVCaptureMetadataOutputObjectsDelegate 
     }
 
     nonisolated func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
-        let code = objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }.first { $0.hasPrefix("alcove-pair:") }
+        let code = objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }.first { $0.hasPrefix("alcove-pair:") || DemoDesktop.isCode($0) }
         guard let code else { return }
         MainActor.assumeIsolated {
             guard !paused, code != last else { return }

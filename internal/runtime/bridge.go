@@ -24,6 +24,11 @@ import (
 // an audit log (PRD F3: every approval decision has a local record).
 type Bridge struct {
 	Answerer Answerer
+	// Review gives a delegated task's dispatcher first refusal. A zero result
+	// follows the normal local/remote path. Both paths share the audit log.
+	Review func(context.Context, string, string, *ApprovalRequest, *QuestionRequest) ReviewResult
+	// ChatGPTAccess resolves only the account bound to the authenticated Index process.
+	ChatGPTAccess func(runtimeID string) (string, error)
 	// AuditLog is a JSONL file; empty disables the record.
 	AuditLog string
 	// OnLive receives the bundle's session.live notifications (what a
@@ -47,6 +52,12 @@ type Bridge struct {
 	// (requests are served on goroutines, notifications in order).
 	early map[string]time.Time
 	logMu sync.Mutex
+}
+
+type ReviewResult struct {
+	By      string
+	Outcome string
+	Answers []Answer
 }
 
 // Approval outcomes the bundle accepts.
@@ -248,6 +259,15 @@ func (b *Bridge) OnAttach(a *hostipc.Attachment) {}
 
 func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
 	switch method {
+	case "model.chatgptAccess":
+		if b.ChatGPTAccess == nil {
+			return nil, errors.New("ChatGPT 登录不可用")
+		}
+		token, err := b.ChatGPTAccess(a.Target)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"access": token}, nil
 	case "approval.ask":
 		var req ApprovalRequest
 		if err := json.Unmarshal(params, &req); err != nil {
@@ -255,7 +275,15 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		}
 		ctx, done := b.track(ctx, a.Target, req.RequestID)
 		defer done()
-		outcome, err := b.Answerer.Approve(ctx, a.Target, req)
+		var review ReviewResult
+		if b.Review != nil {
+			review = b.Review(ctx, a.Target, req.SessionID, &req, nil)
+		}
+		outcome := review.Outcome
+		var err error
+		if review.By == "" && ctx.Err() == nil {
+			outcome, err = b.Answerer.Approve(ctx, a.Target, req)
+		}
 		if ctx.Err() != nil {
 			outcome, err = Cancelled, nil
 		}
@@ -268,6 +296,9 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		// No record, no grant (PRD F3): the bundle turns an error into
 		// "unavailable", which dsh treats as not allowed.
 		rec := map[string]any{"kind": "approval", "runtime": a.Target, "request": req, "outcome": outcome}
+		if review.By != "" {
+			rec["reviewedBy"] = review.By
+		}
 		if b.Annotate != nil {
 			for k, v := range b.Annotate(a.Target, req.SessionID) {
 				rec[k] = v
@@ -287,11 +318,25 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		}
 		ctx, done := b.track(ctx, a.Target, req.RequestID)
 		defer done()
-		answers, err := b.Answerer.AnswerQuestions(ctx, a.Target, req)
+		var review ReviewResult
+		if b.Review != nil {
+			review = b.Review(ctx, a.Target, req.SessionID, nil, &req)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		answers := review.Answers
+		var err error
+		if review.By == "" {
+			answers, err = b.Answerer.AnswerQuestions(ctx, a.Target, req)
+		}
 		if err != nil {
 			return nil, err
 		}
 		rec := map[string]any{"kind": "questions", "runtime": a.Target, "request": req, "answers": answers}
+		if review.By != "" {
+			rec["reviewedBy"] = review.By
+		}
 		if b.Annotate != nil {
 			for k, v := range b.Annotate(a.Target, req.SessionID) {
 				rec[k] = v

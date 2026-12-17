@@ -55,12 +55,7 @@ INV_COMPARE_LEN=5 go test -count=1 -run TestInvCompareIsTotalPreorder -timeout 3
 
 ## 反例测试
 
-```sh
-go test -race -tags invariants_cex -run TestCex -v ./internal/runtime/ ./internal/jsonrpc/ ./internal/hostipc/ \
-  ./internal/plugins/... ./internal/update/ ./internal/diag/
-```
-
-修复之后，已修好的反例测试移到同包的 `*_invariant_fixed_test.go`（不带 tag，`go test ./...` 就跑，应当通过）；
-仍带 `invariants_cex` tag 的只剩没修的（目前是 `internal/update` 的 CEX-UPD-1、CEX-UPD-2，见清单），它们按设计失败。
+已修好的反例测试在同包的 `*_invariant_fixed_test.go`（`go test ./...` 就跑，应当通过）。
+没修的 CEX-UPD-1、CEX-UPD-2 在上游 mygo，复现测试已从仓库删除（见 git 历史与清单）。
 pkg 的 semver 差分测试与反例需要 node 与 node-semver（默认 `/opt/node22/bin/node`、
 `/opt/node-tools/node_modules`，可用 `INV_NODE`、`INV_NODE_PATH` 改），缺失时跳过。

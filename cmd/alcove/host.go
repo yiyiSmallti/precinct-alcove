@@ -63,12 +63,13 @@ func runHost() error {
 	cfg := app.Config{
 		DataDir: data,
 		// No credential store to unlock without a desktop session.
-		Secrets:        credentials.FileSecrets{Dir: filepath.Join(data, "host", "secrets")},
-		AlcoveVersion:  strings.TrimSuffix(Version, "-dev"),
-		Node:           env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
-		IndexBin:       env("ALCOVE_INDEX", filepath.Join(rt, "index", "bin.js")),
-		RuntimeModules: env("ALCOVE_RUNTIME_MODULES", filepath.Join(rt, "node_modules")),
-		LayerFS:        env("ALCOVE_LAYERFS", filepath.Join(rt, "layerfs", "layerfs")),
+		Secrets:           credentials.FileSecrets{Dir: filepath.Join(data, "host", "secrets")},
+		AlcoveVersion:     strings.TrimSuffix(Version, "-dev"),
+		Node:              env("ALCOVE_NODE", filepath.Join(nodeDir, node)),
+		IndexBin:          env("ALCOVE_INDEX", filepath.Join(rt, "index", "bin.js")),
+		RuntimeModules:    env("ALCOVE_RUNTIME_MODULES", filepath.Join(rt, "node_modules")),
+		LayerFS:           env("ALCOVE_LAYERFS", filepath.Join(rt, "layerfs", "layerfs")),
+		DetectLocalAgents: true,
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		cfg.ScratchDir = filepath.Join(home, "Alcove")
@@ -89,10 +90,10 @@ func runHost() error {
 	terms := app.NewHostTerminals(a)
 	terms.Recover() // what ran before this start ended with it
 	a.Terminals = terms
-	defer terms.HangUp()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := a.Start(ctx); err != nil {
+	// Keep the plugin channels live until Close has drained the terminals.
+	if err := a.Start(context.WithoutCancel(ctx)); err != nil {
 		a.Close()
 		return fmt.Errorf("start: %w", err)
 	}

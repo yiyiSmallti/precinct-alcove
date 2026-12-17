@@ -218,23 +218,40 @@ func TestPreviewClick(t *testing.T) {
 		}
 		return false
 	}
-	err = see(func() bool { return tt.HasText("a.docx") && tt.HasText("notes.txt") }, 30*time.Second)
-	r.step("窗口打开在默认文件夹，「文件」里列出两个文件", err, "")
+	// The right column is folded away while it has nothing in it: the title
+	// bar's switch opens it on its tree.
+	if err = tt.Click("文件"); err != nil {
+		err = tt.Click("显示右栏")
+	}
+	if err == nil {
+		err = see(func() bool { return tt.HasText("a.docx") && tt.HasText("notes.txt") }, 30*time.Second)
+	}
+	r.step("窗口打开在默认文件夹，页头的右栏开关打开文件树，树里列出两个文件", err, "")
 	if err != nil {
 		return
 	}
 
 	err = tt.Click("notes.txt")
 	if err == nil {
-		err = see(func() bool { return wasOpened(txt) }, 5*time.Second)
+		err = see(func() bool { return shows("关闭预览") && shows("用默认程序打开") }, 5*time.Second)
 	}
 	if err == nil && len(a.RunningRuntimes()) != 0 {
 		err = errors.New("a runtime was started")
 	}
 	if err == nil && shows("正在启动预览") {
-		err = errors.New("the pane came up for a file nothing previews")
+		err = errors.New("plugin preview startup state appeared for built-in preview")
 	}
-	r.step("点没人预览的文件：默认程序打开，不拉运行时，窗格不动（B1）", err, "")
+	if err == nil {
+		err = tt.Click("用默认程序打开")
+	}
+	if err == nil {
+		err = see(func() bool { return wasOpened(txt) }, 5*time.Second)
+	}
+	if err == nil {
+		// The tree stays beside the preview now, so a.docx is still listed.
+		err = see(func() bool { return tt.HasText("a.docx") && tt.HasText("notes.txt") }, 5*time.Second)
+	}
+	r.step("点无插件预览的文件：右侧内置预览打开、不拉运行时，可切用默认程序，树与预览同屏（B1）", err, "")
 
 	t0 := time.Now()
 	err = tt.Click("a.docx")

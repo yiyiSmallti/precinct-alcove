@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,10 +20,7 @@ import (
 
 // defaultPermission is the tier new tasks get on this device.
 func (s *Shell) defaultPermission() string {
-	if t := permission.Norm(s.settings.DefaultPermission); t != permission.Full {
-		return t
-	}
-	return permission.Workspace
+	return permission.Norm(s.settings.DefaultPermission)
 }
 
 // taskPermission is a task's tier; a draft's when tk is nil.
@@ -55,56 +53,49 @@ func (s *Shell) indexTask(v *wsView, tk *taskView) bool {
 	return alrt.NormalizeKind(kind) == alrt.KindIndex
 }
 
-// permissionChip is the composer's tier picker. Raising a task to 完全放行
-// asks once more. Another executor's task takes a change from its next
-// turn, on a process of the tier's own; an Index task's session at once.
-func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	if tk != nil && tk.isTerminal() {
-		return // the user's own TUI: no tiers (ADR 0014)
+// showsPermission reports whether a composer offers the tier picker at all: a
+// terminal session, the user's own agent on their own account, has no tiers
+// (ADR 0014), and neither has one being started in such a session.
+func (s *Shell) showsPermission(v *wsView, tk *taskView) bool {
+	if tk != nil {
+		return !tk.isTerminal()
+	}
+	kind := v.draftRuntime
+	if kind == "" {
+		kind = s.settings.RuntimeFor("")
+	}
+	return !strings.HasPrefix(kind, draftTerminal)
+}
+
+// fullConfirm is the bar above the composer that asks once more before a
+// task goes to 完全放行: in its own row, the composer's foot keeps its room.
+func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	if tk == nil || !tk.confirmFull {
+		return
 	}
 	t := c.Theme()
-	cur := s.taskPermission(v, tk)
-	chip := ui.Row(c).Key("perm-pick").Height(26).Padding(0, 7, 0, 9).Gap(4).AlignItems(ui.Center).Radius(13).
-		Cursor(ui.CursorPointer).Focusable().Label("权限").Tooltip("执行者不经你确认就能做的事").Shrink(0).Transition(fade)
-	if chip.Hovered() {
-		chip.Background(pal.hover)
-	}
-	ink := t.Text
-	if cur == permission.Full {
-		ink = t.Danger
-		chip.Background(t.Danger.Alpha(0.1))
-	}
-	chip.Children(func() {
-		ui.Text(c, permission.Labels[cur]).FontSize(12).FontWeight(600).TextColor(ink).SingleLine()
-		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		def := s.defaultPermission()
-		tiers := permission.ExecutorTiers
-		if s.indexTask(v, tk) {
-			tiers = permission.IndexModes
+	ui.Row(c).Key("perm-full-bar").Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(radL).
+		Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, "切到「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
+			ui.Text(c, permission.Hints[permission.Full]+"，直到你调回来。").FontSize(12).TextColor(pal.subtle)
+		})
+		if button(c, btnSecondary, "取消").Key("perm-full-cancel").Clicked() {
+			tk.confirmFull = false
 		}
-		for _, tier := range tiers {
-			label := permission.Labels[tier]
-			if tier == def {
-				label += "（默认）"
-			}
-			if mn.Item(label).Radio(tier == cur).Chosen() {
-				s.setPermission(v, tk, tier)
-			}
-		}
-	})
-	if tk != nil && tk.confirmFull {
-		if ui.Button(c, "确认完全放行").Key("perm-full").Tooltip("执行者做什么都不再问你，直到你调回来").Clicked() {
+		if button(c, btnDanger, "确认完全放行").Key("perm-full").Clicked() {
 			tk.confirmFull = false
 			s.applyPermission(v, tk, permission.Full)
 		}
-	}
+	})
 }
 
 // setPermission picks a draft's tier, or changes a task's; raising a task
 // to 完全放行 waits for its confirmation.
 func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
+	if tier == permission.Plan && s.taskPermission(v, tk) != permission.Plan {
+		*v.workOptions(tk) = workOptions{beforePlan: s.taskPermission(v, tk)}
+	}
 	if tk == nil {
 		v.draftPermission = tier
 		if tier == s.defaultPermission() {
@@ -120,6 +111,9 @@ func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
 
 func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 	before := tk.meta.Permission
+	if permission.Norm(before) != tier && tk.run != nil {
+		tk.endWork("权限已更改，已停止自动执行")
+	}
 	tk.meta.Permission = tier
 	if tier == permission.Workspace {
 		tk.meta.Permission = ""
@@ -186,37 +180,82 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	if alrt.NormalizeKind(tk.meta.RuntimeKind()) == alrt.KindIndex {
 		if got := s.App.IndexMode(tk.runtimeID, want); got != want {
-			statusPill(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
+			statusTag(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
 			return
 		}
 	} else if got := s.App.RuntimePermission(tk.runtimeID); got != "" && got != want {
-		statusPill(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
+		statusTag(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
 		return
 	}
 	switch want {
 	case permission.Full:
-		statusPill(c, pal, markFail, "完全放行")
+		statusTag(c, pal, markFail, "完全放行")
 	case permission.ReadOnly, permission.Plan, permission.Ask, permission.AcceptEdits:
-		statusPill(c, pal, markRest, permission.Labels[want])
+		statusTag(c, pal, markRest, permission.Labels[want])
 	}
 }
 
 // permissionSettings is the 新任务的默认权限 row of the settings page.
+// Making 完全放行 the default asks once more, as raising a task to it does.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "权限", func() {
-		prefRow(c, pal, "新任务的默认权限", "执行者不经你确认就能做的事；每个任务可以在输入框旁单独调。「自动接受编辑」「计划模式」只有 Index 做得到，别的执行者按更严的一档跑。「完全放行」只能逐个任务选。", func() {
+		prefRow(c, pal, "新任务的默认权限", "", func() {
 			cur := s.defaultPermission()
-			ui.Row(c).Gap(6).Wrap().Children(func() {
-				for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace} {
-					b := flatButton(c, permission.Labels[tier])
-					if tier == cur {
-						b.Background(pal.code).Border(1, pal.hairline)
+			t := c.Theme()
+			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+				ui.Row(c).Gap(4).Wrap().Children(func() {
+					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace, permission.Full} {
+						b := button(c, btnGhost, permission.Labels[tier]).Key("perm-default-" + tier)
+						if tier == cur {
+							// The chosen tier reads at a glance.
+							tint := t.Accent
+							if tier == permission.Full {
+								tint = t.Danger
+							}
+							b.Background(tint.Alpha(0.14)).Border(1, tint.Alpha(0.5)).TextColor(tint)
+						}
+						if b.Clicked() && tier != cur {
+							s.confirmDefaultFull = tier == permission.Full
+							if !s.confirmDefaultFull {
+								s.saveDefaultPermission(tier)
+							}
+						}
 					}
-					if b.Clicked() && tier != cur {
-						s.saveDefaultPermission(tier)
-					}
+				})
+				if s.confirmDefaultFull {
+					ui.Row(c).Key("perm-default-full-bar").Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(radL).
+						Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, "新任务默认「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
+							ui.Text(c, "之后新建的任务"+permission.Hints[permission.Full]+"；插件发起的任务也能要这一档。").FontSize(12).TextColor(pal.subtle)
+						})
+						if button(c, btnSecondary, "取消").Key("perm-default-full-cancel").Clicked() {
+							s.confirmDefaultFull = false
+						}
+						if button(c, btnDanger, "确认").Key("perm-default-full").Clicked() {
+							s.confirmDefaultFull = false
+							s.saveDefaultPermission(permission.Full)
+						}
+					})
 				}
+				ui.Text(c, permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
 			})
+		})
+		prefRow(c, pal, "主 Bot 代审", "交给 Bot 的任务和子代理的常规操作与提问先交给主 Bot。越权或无法判断时再问你。", func() {
+			on := !s.settings.Bots.ManualReview
+			if toggle(c, &on).Label("主 Bot 代审").Changed() {
+				s.settings.Bots.ManualReview = !on
+				go func() {
+					st, err := s.App.Settings()
+					if err == nil {
+						st.Bots.ManualReview = !on
+						err = s.App.SaveSettings(st)
+					}
+					if err != nil {
+						s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+					}
+				}()
+			}
 		})
 	})
 }

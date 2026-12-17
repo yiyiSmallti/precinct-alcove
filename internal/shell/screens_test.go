@@ -20,7 +20,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -42,15 +41,20 @@ func TestScreens(t *testing.T) {
 		tt.SetSize(1280, 800)
 		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 		v := demo(t, s)
+		screenBots(t, s, tt)
 		suffix := "light"
 		if dark {
 			suffix = "dark"
 		}
 		shot := func(name string) {
 			// Let transitions (row highlights) finish.
+			// The pointer leaves the window: a shot shows no hover or
+			// tooltip left over from the last click.
+			tt.Move(-10, -10)
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
+			screenWords(t, name, tt)
 			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
 			if err != nil {
 				t.Fatal(err)
@@ -70,7 +74,7 @@ func TestScreens(t *testing.T) {
 		for _, e := range tk.session.Entries {
 			tk.open["fold:"+e.Key] = true
 			if e.ToolName == "edit" || e.ToolName == "read" || e.ToolName == "bash" && !e.Busy() {
-				tk.open[e.Key] = true
+				tk.open["step:"+e.Key] = true
 			}
 		}
 		s.mu.Unlock()
@@ -82,22 +86,25 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		tk.scroll.Y = math.MaxFloat32
 		tk.open = map[string]bool{}
-		s.filesMenu = true
+		tk.side.tab(sideTab{kind: tabChanges, id: "changes"})
 		s.mu.Unlock()
 		shot("task-files")
 		// The browser on its own sheet, beside the task.
 		s.mu.Lock()
-		s.filesMenu = false
-		v.browsing = true
+		tk.side = sideState{}
+		// The pane on its way to a page: the address it is going to shows in
+		// the bar, and one spinner in the body.
+		tk.side.tab(sideTab{kind: tabBrowser, id: tabIDBrowser(""), url: "https://example.com/q3-report"})
 		s.mu.Unlock()
 		shot("task-browser")
 		s.mu.Lock()
-		v.browsing = false
+		tk.side = sideState{}
 		v.current = ""
 		s.mu.Unlock()
 		shot("home")
 		s.mu.Lock()
 		s.panels.open = map[string]bool{filepath.Join(v.ws.Dir, "data"): true}
+		v.homeSide.treeOn = true
 		s.mu.Unlock()
 		shot("home-files")
 		time.Sleep(100 * time.Millisecond)
@@ -148,7 +155,7 @@ func TestScreens(t *testing.T) {
 		for _, e := range tk.session.Entries {
 			tk.open["fold:"+e.Key] = true
 			if e.ToolName == "edit" || e.ToolName == "read" {
-				tk.open[e.Key] = true
+				tk.open["step:"+e.Key] = true
 			}
 		}
 		tk.scroll.Y = 0
@@ -226,6 +233,8 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page, s.prefs.tab, s.prefs.picking = PageSettings, tabLook, true
 		s.prefs.custom = ui.Hex("#7c3aed")
+		s.prefs.hex = "#7c3aed"
+		s.settings.Appearance = app.Appearance{Accent: "#7c3aed"}
 		s.mu.Unlock()
 		shot("picker")
 		s.mu.Lock()
@@ -233,10 +242,21 @@ func TestScreens(t *testing.T) {
 		s.prefs.picking = false
 		s.mu.Unlock()
 		shot("settings-look")
-		// The looks of the effort control, at the foot of 外观.
-		tt.Scroll(700, 500, 0, 4000)
+		// The looks of the effort control, in 模型服务 › 高级设置.
+		s.mu.Lock()
+		s.prefs.tab = tabModel
+		if s.prefs.open == nil {
+			s.prefs.open = map[string]bool{}
+		}
+		s.prefs.open["model:advanced"] = true
+		s.mu.Unlock()
 		shot("settings-look-effort")
+		tt.Scroll(700, 500, 0, 4000)
+		shot("settings-look-effort-bottom")
 		tt.Scroll(700, 500, 0, -4000)
+		s.mu.Lock()
+		delete(s.prefs.open, "model:advanced")
+		s.mu.Unlock()
 		s.mu.Lock()
 		s.prefs.tab = tabOther
 		s.mu.Unlock()
@@ -247,22 +267,17 @@ func TestScreens(t *testing.T) {
 		shot("settings-runtimes")
 		s.mu.Lock()
 		s.prefs.tab = tabModel
-		s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek 个人", Provider: "deepseek-official"}, {ID: "c2", Label: "OpenAI 工作", Provider: "openai", Model: "gpt-6.1-sol", Context: map[string]int{"gpt-6.1-sol": 1050000}}}
-		s.settings.DefaultCredential = "c2"
 		s.settings.ReasoningEffort = "high"
 		// Model facts from the runtime's catalog, when one is given.
-		s.App.Catalog = catalog.FromModules(os.Getenv("ALCOVE_RUNTIME_MODULES"))
+		if modules := os.Getenv("ALCOVE_RUNTIME_MODULES"); modules != "" {
+			s.App.Catalog = catalog.FromModules(modules)
+		}
 
 		s.form = credForm{open: true, provider: "Kimi（月之暗面）", protocol: credentials.Protocols[0].Name}
 		s.mu.Unlock()
 		shot("settings-model")
 		s.mu.Lock()
 		s.form = credForm{}
-		for i := range s.creds {
-			if s.creds[i].ID == "c2" {
-				s.creds[i].Models = []string{"gpt-6.1-sol", "gpt-5.5", "o4-mini"}
-			}
-		}
 		s.picks = map[string]*modelPick{"c1": {remote: []string{"deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4-pro-thinking", "deepseek-v3.2", "deepseek-coder-v4"}, picked: []string{"deepseek-v4-flash", "deepseek-v4-pro"}}}
 		s.mu.Unlock()
 		shot("settings-model-pick")
@@ -273,18 +288,19 @@ func TestScreens(t *testing.T) {
 			sv.current = ""
 		}
 		s.mu.Unlock()
-		shot("new-model")
+		// A new task ready to run, then its model and effort open.
+		shot("new-run")
 		s.mu.Lock()
 		s.runMenu = true
 		s.mu.Unlock()
-		shot("new-run")
-		// DeepSeek's own route takes a reasoning effort: the slider.
+		shot("new-model")
+		// The same model, its thinking effort turned up: the slider.
 		s.mu.Lock()
-		s.settings.DefaultCredential = "c1"
+		s.settings.SetEffortFor("c2", "gpt-6.1-sol", "xhigh")
 		s.mu.Unlock()
 		shot("new-run-effort")
 		// The control's other looks (外观 › 思考强度).
-		for _, look := range []string{"stream", "embers"} {
+		for _, look := range []string{"orbit", "stream", "embers"} {
 			s.mu.Lock()
 			s.settings.Appearance.EffortStyle = look
 			s.mu.Unlock()
@@ -293,14 +309,25 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.settings.Appearance.EffortStyle = ""
 		s.mu.Unlock()
-		// A task on the personal credentials that took some context.
+		// A task on the personal credentials that took some context, at work
+		// in 默认文件夹, a folder of the user's own: an organization's folder
+		// runs with what the organization gives it (orgModelChip). No folder
+		// changes kind for the shot, so the sidebar keeps its order, its marks
+		// and its 组织文件夹 head whichever task is open.
 		s.mu.Lock()
 		s.settings.DefaultCredential = "c2"
 		s.runMenu = false
-		s.page = pageWS + v.ws.ID
-		owner := v.ws.Owner
-		v.ws.Owner = workspace.Personal
-		v.tasks["chat-report"].session.Context = 712400
+		dv := s.view(s.scratchID)
+		dv.runtimeID = "rt0"
+		s.byRuntime["rt0"] = s.scratchID
+		s.addTask(dv, tasks.Task{ID: "chat-run", Title: "读一遍合同，标出要改的条款", Runtime: "index"})
+		s.page, dv.current = pageWS+s.scratchID, "chat-run"
+		s.mu.Unlock()
+		run := &ev{sid: "chat-run", rt: "rt0"}
+		run.status(s, "running")
+		run.user(s, "读一遍 合同.docx，标出要改的条款，等我补充要求")
+		s.mu.Lock()
+		dv.tasks["chat-run"].session.Context = 712400
 		s.mu.Unlock()
 		shot("task-run")
 		s.mu.Lock()
@@ -309,7 +336,9 @@ func TestScreens(t *testing.T) {
 		shot("task-run-panel")
 		s.mu.Lock()
 		s.runMenu = false
-		v.ws.Owner = owner
+		delete(dv.tasks, "chat-run")
+		dv.current, dv.runtimeID = "", ""
+		delete(s.byRuntime, "rt0")
 		s.mu.Unlock()
 		s.mu.Lock()
 		s.page = PageSettings
@@ -330,9 +359,9 @@ func TestScreens(t *testing.T) {
 			{"fields":[
 				{"id":"index","type":"text","label":"索引地址","help":"3 个插件 · 11月3日 07:15 读取","placeholder":"https://…/index.json 或本机文件夹","value":"https://plugins.example.com/"},
 				{"id":"refresh","type":"button","label":"刷新"}]},
-			{"title":"dovetail","caption":"@precinct/dovetail\n最新 0.1.1 · 已安装 0.1.0","description":"插件市场：从签名索引浏览、安装和更新 Alcove 插件，也能从本机镜像文件夹离线导入","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/dovetail","type":"button","label":"更新","style":"primary"}]},
-			{"title":"cloister","caption":"@precinct/cloister\n最新 0.1.0-alpha.0","description":"组织功能：加入组织、策略、事件流、组织 bot 回合、组织工作区、同步与租约、云端任务","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/cloister","type":"button","label":"安装","style":"primary"}]},
-			{"title":"daily","caption":"@precinct/daily\n最新 0.1.0-alpha.0","description":"个人日常助手：对话视图、定时提醒和 daily 运行时","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/daily","type":"button","label":"安装","style":"primary"}]}]}`
+			{"title":"dovetail","caption":"@precinct/dovetail\n最新 0.1.1 · 已安装 0.1.0","description":"浏览、安装和更新插件，也能从离线包导入","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/dovetail","type":"button","label":"更新","style":"primary"}]},
+			{"title":"cloister","caption":"@precinct/cloister\n最新 0.1.0","description":"在组织里干活：加入组织、看策略和事件流、和组织里的 bot 一起做事、同步工作区","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/cloister","type":"button","label":"安装","style":"primary"}]},
+			{"title":"daily","caption":"@precinct/daily\n最新 0.1.0","description":"个人日常助手：在对话里跟你说事、定时提醒、管待办","display":"card","icon":"puzzle","fields":[{"id":"install:@precinct/daily","type":"button","label":"安装","style":"primary"}]}]}`
 		if draft := os.Getenv("ALCOVE_SCREENS_MARKET"); draft != "" {
 			data, err := os.ReadFile(draft)
 			if err != nil {
@@ -345,17 +374,23 @@ func TestScreens(t *testing.T) {
 		}
 		s.Register("@precinct/dovetail", sidecar.Contribution{ID: "market", Type: "settings_page", Raw: json.RawMessage(market)})
 		s.Register("@precinct/dovetail", sidecar.Contribution{ID: "market-nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"market-nav","type":"sidebar_item","title":"插件市场 · 1 个更新","icon":"puzzle","viewId":"market"}`)})
+		// The daily assistant is what she is from install: Index's
+		// assistant plugin, with her package's picture, so the rail carries
+		// no extra chat bubble on the plugin pages.
+		logo, _ := os.ReadFile("testdata/daily-avatar.png")
+		face, _ := ui.DecodeBitmap(logo)
 		s.mu.Lock()
 		s.plugins = []host.Installed{
 			{Name: "@precinct/dovetail", Version: "0.1.0", Sidecar: "bin/dovetail", Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}},
-			{Name: "@precinct/cloister", Version: "0.1.0-alpha.0", Sidecar: "bin/cloister", Capabilities: []string{"settings_page", "provider_endpoint", "workspace_hook"}},
-			{Name: "@precinct/daily", Version: "0.1.0-alpha.0", Sidecar: "bin/daily", Capabilities: []string{"inbox", "background"}},
+			{Name: "@precinct/cloister", Version: "0.1.0", Sidecar: "bin/cloister", Capabilities: []string{"settings_page", "provider_endpoint", "workspace_hook"}},
+			{Name: "@precinct/daily", Version: "0.1.0", Title: "日常助手", Assistant: true, Sidecar: "bin/daily", Capabilities: []string{"inbox", "background"}},
 		}
 		s.sidecars = map[string]sidecar.Status{
 			"@precinct/dovetail": {State: sidecar.Running},
 			"@precinct/cloister": {State: sidecar.Running},
 			"@precinct/daily":    {State: sidecar.Crashed, Crashes: 3, LastError: "exit status 2", Stderr: "panic: open bot/state.db: permission denied"},
 		}
+		s.avatars = map[string]*ui.Bitmap{"@precinct/daily": face}
 		s.mu.Unlock()
 		shot("plugins-list")
 		s.mu.Lock()
@@ -367,7 +402,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Unlock()
 		shot("plugin-market")
 		s.mu.Lock()
-		s.plan = &host.Plan{Package: &pkg.Package{Name: "@precinct/dovetail", Version: "0.1.1", Description: "插件市场：从签名索引浏览、安装和更新 Alcove 插件",
+		s.plan = &host.Plan{Package: &pkg.Package{Name: "@precinct/dovetail", Version: "0.1.1", Description: "浏览、安装和更新插件",
 			Alcove: &pkg.Alcove{Capabilities: []string{"settings_page", "sidebar_item", "plugin_install"}}},
 			Replaces: &host.Installed{Name: "@precinct/dovetail", Version: "0.1.0"}}
 		s.planFrom = "@precinct/dovetail"
@@ -380,10 +415,9 @@ func TestScreens(t *testing.T) {
 		shot("plugin-crashed")
 		// The daily assistant, Index's (alcove.assistant): its
 		// introduction, a workspace task request and its reminders page.
-		// Its package's own picture is the one the plugin list shows.
-		logo, _ := os.ReadFile("testdata/daily-avatar.png")
-		face, _ := ui.DecodeBitmap(logo)
-		intro := `{"id":"intro","type":"inbox_intro","title":"你好，我是日常助手","body":"我帮你记事、定提醒，每天早上给你一份简报。需要改文件或跑命令的事，我会先问你在哪个工作区里做，你同意了才开始。\n\n已经定好的提醒和我记住的事，随时可以在上方的「提醒与日程」「记忆」里查看和删除。","suggestions":[
+		// Her face is the one the plugin list shows too, whatever picture
+		// her package carries.
+		intro := `{"id":"intro","type":"inbox_intro","title":"你好，我是 Index","body":"我帮你记事、定提醒，每天早上给你一份简报。需要改文件或跑命令的事，我会先问你在哪个工作区里做，你同意了才开始。\n\n已经定好的提醒和我记住的事，随时可以在上方的「提醒与日程」「记忆」里查看和删除。","suggestions":[
 			{"label":"定个提醒","text":"明天早上 9 点提醒我交周报"},{"label":"每天重复","text":"每个工作日下午 6 点提醒我写日报"},
 			{"label":"记住一件事","text":"记住：我每周三下午固定开组会"},{"label":"今天有什么","text":"今天我有哪些提醒和要跟进的事？"},
 			{"label":"在项目里做事","text":"帮我把项目 README 里的待办事项整理成清单"}]}`
@@ -397,8 +431,8 @@ func TestScreens(t *testing.T) {
 		memory := `{"id":"memory","type":"settings_page","title":"记忆","submit":false,"sections":[]}`
 		todos := `{"id":"todos","type":"settings_page","title":"待办","submit":false,"sections":[
 			{"title":"添加待办","fields":[{"id":"text","type":"text","label":"待办","placeholder":"比如：周五前交报销单"},{"id":"add","type":"button","label":"添加","style":"primary"}]},
-			{"title":"周五前交报销单","description":"⚠️ 已逾期 · 截止 昨天 18:00","fields":[{"id":"done:t1","type":"button","label":"完成","style":"primary"},{"id":"remove:t1","type":"button","label":"删除","style":"danger"}]},
-			{"title":"✓ 买牛奶","description":"已完成 · 今天 09:12","fields":[{"id":"reopen:t2","type":"button","label":"重新打开"},{"id":"remove:t2","type":"button","label":"删除","style":"danger"}]}]}`
+			{"title":"周五前交报销单","status":"overdue","description":"截止 昨天 18:00","fields":[{"id":"done:t1","type":"button","label":"完成","display":"check"},{"id":"remove:t1","type":"button","label":"删除","style":"danger"}]},
+			{"title":"买牛奶","status":"done","description":"已完成 · 今天 09:12","fields":[{"id":"reopen:t2","type":"button","label":"重新打开","display":"check"},{"id":"remove:t2","type":"button","label":"删除","style":"danger"}]}]}`
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "intro", Type: "inbox_intro", Raw: json.RawMessage(intro)})
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "todos", Type: "settings_page", Raw: json.RawMessage(todos)})
 		s.Register("@precinct/daily", sidecar.Contribution{ID: "reminders", Type: "settings_page", Raw: json.RawMessage(reminders)})
@@ -412,7 +446,7 @@ func TestScreens(t *testing.T) {
 			s.Register("@precinct/daily", sidecar.Contribution{ID: pg[0], Type: "settings_page", Raw: json.RawMessage(`{"id":"` + pg[0] + `","type":"settings_page","title":"` + pg[1] + `","sections":[]}`)})
 		}
 		s.mu.Lock()
-		s.plugins[2] = host.Installed{Name: "@precinct/daily", Version: "0.1.0-alpha.2", Title: "日常助手", Assistant: true, Sidecar: "bin/daily", Capabilities: []string{"settings_page", "inbox", "background", "workspace_session", "workspace_task"}}
+		s.plugins[2] = host.Installed{Name: "@precinct/daily", Version: "0.1.1", Title: "日常助手", Assistant: true, Sidecar: "bin/daily", Capabilities: []string{"settings_page", "inbox", "background", "workspace_session", "workspace_task"}}
 		s.sidecars["@precinct/daily"] = sidecar.Status{State: sidecar.Running}
 		s.avatars = map[string]*ui.Bitmap{"@precinct/daily": face}
 		s.page = pageInbox + "@precinct/daily"
@@ -427,19 +461,34 @@ func TestScreens(t *testing.T) {
 		shot("daily-ask")
 		s.mu.Lock()
 		s.taskAsks = nil
-		ch.entries = append(ch.entries, &chatEntry{item: &inboxItem{ID: "r1", Kind: "card", Card: &card{Title: "⏰ 提醒", Body: "交周报",
+		ch.entries = append(ch.entries, &chatEntry{item: &inboxItem{ID: "r1", Kind: "card", Card: &card{Title: "提醒", Body: "交周报",
 			Actions: []cardAction{{ID: "done", Label: "完成", Style: "primary"}, {ID: "snooze:10m", Label: "10 分钟后"}, {ID: "snooze:1h", Label: "1 小时后"}, {ID: "snooze:tomorrow", Label: "明天早上"}}}}})
 		s.mu.Unlock()
 		shot("daily-reminder-card")
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}
 		s.mu.Unlock()
+		// A question the agent asks on a task at work, chosen on 待处理: the
+		// shot is of the question, not the approvals listed over it.
+		var ask []alrt.Question
+		if err := json.Unmarshal([]byte(`[{"id":"scope","question":"README 里的哪些部分要分析？","options":[
+			{"label":"全部","description":"从头到尾通读，给出整体评价"},
+			{"label":"只看安装和使用","description":"跳过背景介绍和贡献指南"}]}]`), &ask); err != nil {
+			t.Fatal(err)
+		}
+		askCtx, cancelAsk := context.WithCancel(context.Background())
+		go s.AnswerQuestions(askCtx, "rt1", alrt.QuestionRequest{RequestID: "q-ask", SessionID: "task-c", Questions: ask})
+		until(t, tt, s, func() bool { return len(v.questions) == 1 })
 		s.mu.Lock()
 		s.page = PageWaiting
+		s.inboxSel = "q:q-ask"
 		s.mu.Unlock()
 		shot("waiting-ask")
+		cancelAsk()
+		until(t, tt, s, func() bool { return len(v.questions) == 0 })
 		s.mu.Lock()
 		s.taskAsks = nil
+		s.inboxSel = ""
 		s.page = pageView + "@precinct/daily#reminders"
 		ch.unread = 3
 		s.mu.Unlock()
@@ -455,7 +504,14 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.page = pagePlugin + "@precinct/daily"
 		s.mu.Unlock()
+		// The pointer rests in the title bar: no row of the page is under it,
+		// so the shot shows the page and not a row's hover.
+		tt.Move(640, 8)
 		shot("daily-detail")
+		// The foot of a plugin's page: 卸载 on its own, in red.
+		tt.Scroll(900, 600, 0, 4000)
+		shot("daily-detail-bottom")
+		tt.Scroll(900, 600, 0, -4000)
 		// Index's tasks on the task panel. No sidecar runs here, so they
 		// show as 来源离线.
 		for i, tk := range [][2]string{{"整理 README 待办", "running"}, {"每周五提醒交周报", "done"}} {
@@ -477,7 +533,7 @@ func TestScreens(t *testing.T) {
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "u1", From: "me", Kind: "message", Text: "帮我给 precinct-alcove 的侧栏加上其它 bot", TS: now.Add(-3 * time.Minute), Status: "sent"})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b1", From: "bot", Kind: "message", Text: "好的。这是个编码任务，我先确认在哪台设备、哪个工作区做。", TS: now.Add(-2 * time.Minute)})
 		s.App.Chats.Upsert(home, "code", bots.Message{ID: "b2", From: "bot", Kind: "card", TS: now.Add(-time.Minute),
-			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个 worktree，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"退回"}]}`)})
+			Card: json.RawMessage(`{"title":"开工：侧栏列出其它 bot","body":"在 **precinct-alcove** 上开一个新分支，用 Claude Code 做，完成后开 PR。","actions":[{"id":"start","label":"开工","style":"primary"},{"id":"reject","label":"先不做","style":"secondary"}]}`)})
 		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: board.Running}); err != nil {
 			t.Fatal(err)
 		}
@@ -485,6 +541,16 @@ func TestScreens(t *testing.T) {
 		s.loadContacts()
 		s.mu.Unlock()
 		until(t, tt, s, func() bool { return len(s.otherContacts()) >= 2 && !s.bots.loading })
+		// One executor this device has (Codex) and one it has not (Claude
+		// Code): the panel shows a tick, and says what is missing and how to
+		// get it, on the card that asks for it.
+		s.mu.Lock()
+		s.availRuntimes = []alrt.ProviderInfo{
+			{Kind: alrt.KindIndex, Title: "Index", Builtin: true, Ready: true},
+			{Kind: "codex", Title: "Codex", Ready: true},
+		}
+		s.loadContacts()
+		s.mu.Unlock()
 		s.mu.Lock()
 		for _, ct := range s.bots.contacts {
 			if ct.ID == "code" {
@@ -529,9 +595,7 @@ func TestScreens(t *testing.T) {
 			Items: []bots.PermItem{{Key: "triggers", Label: "什么时候干活", Value: "每天 08:00（Asia/Shanghai）；你找它聊天时"}, {Key: "network", Label: "能上哪些网站", Value: "所有网站", Tick: bots.TickNetworkAll}, {Key: "send", Label: "能往外发什么", Value: "不往外发，结果发在和你的对话里"}},
 			Check: bots.CheckResult{OK: true}, Trial: &bots.TrialReport{Round: 1, Passed: 2, Cases: make([]bots.TrialCase, 2)}}}
 		s.mu.Unlock()
-		tt.SetSize(1280, 1100)
 		shot("bot-new")
-		tt.SetSize(1280, 800)
 		// An avatar the owner uploaded, on Mason.
 		if err := s.App.SetBotAvatar("code", "", "testdata/daily-avatar.png"); err != nil {
 			t.Fatal(err)
@@ -552,6 +616,7 @@ func TestScreens(t *testing.T) {
 		s.mu.Lock()
 		s.taskAsks = []*taskAsk{{plugin: "@precinct/daily", answer: make(chan string, 1), req: sidecar.TaskRequest{ID: "a1", Title: "整理 README 待办", Detail: "起因：帮我把项目 README 里的待办事项整理成清单"}}}
 		s.page = PageWaiting
+		s.inboxSel = ""
 		s.mu.Unlock()
 		tt.SetSize(1280, 1100)
 		shot("waiting-groups")
@@ -562,138 +627,3 @@ func TestScreens(t *testing.T) {
 		s.mu.Unlock()
 	}
 }
-
-type ev struct {
-	sid string
-	seq int
-}
-
-func (e *ev) emit(s *Shell, typ string, data any) {
-	e.seq++
-	d, _ := json.Marshal(data)
-	p := fmt.Sprintf(`{"sessionId":%q,"event":{"type":%q,"seq":%d,"data":%s}}`, e.sid, typ, e.seq, d)
-	s.OnEvent("rt1", alrt.Event{Method: "session.event", Params: json.RawMessage(p)})
-}
-
-func (e *ev) status(s *Shell, st string) {
-	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(fmt.Sprintf(`{"sessionId":%q,"status":%q}`, e.sid, st))})
-}
-
-func (e *ev) user(s *Shell, text string) {
-	e.emit(s, "user/message", map[string]any{"role": "user", "source": map[string]string{"kind": "user"}, "content": []map[string]string{{"type": "text", "text": text}}})
-}
-
-func (e *ev) say(s *Shell, turn, step int, text string) {
-	e.emit(s, "assistant/message", map[string]any{"turn": turn, "step": step, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}})
-}
-
-func (e *ev) tool(s *Shell, id, name, args, result string, done bool) {
-	e.emit(s, "tool/call", map[string]string{"callId": id, "name": name, "arguments": args})
-	if done {
-		e.emit(s, "tool/result", map[string]any{"message": map[string]any{"toolCallId": id, "content": []map[string]string{{"type": "text", "text": result}}}})
-	}
-}
-
-// demo fills the shell with a workspace of example tasks.
-func demo(t *testing.T, s *Shell) *wsView {
-	dir := filepath.Join(t.TempDir(), "quarterly")
-	for _, f := range []string{"data/2026-07.csv", "data/2026-08.csv", "data/2026-09.csv", "data/notes.md", "report/Q3.md", "summarize.py", "README.md"} {
-		os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755)
-		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644)
-	}
-	page := `{"id":"org","type":"settings_page","title":"组织","sections":[
-		{"title":"组织","description":"已加入组织 Precinct（liuliu），本设备已批准，已连接。","fields":[]},
-		{"title":"组织工作区","description":"内容同步到组织云端，可以派到云端运行。","fields":[
-			{"id":"sync","type":"button","label":"同步「季度报表」"},
-			{"id":"task","type":"text","label":"派到云端：要完成的任务","placeholder":"例如：把 data/ 下的报表汇总成季度报告"},
-			{"id":"run","type":"button","label":"派到云端","style":"primary"}]}]}`
-	s.Register("@precinct/cloister", sidecar.Contribution{ID: "org", Type: "settings_page", Raw: json.RawMessage(page)})
-	s.mu.Lock()
-	w := workspace.Workspace{ID: "w1", Name: "季度报表", Dir: dir, Profile: "ws-w1", Owner: "@precinct/cloister"}
-	s.workspaces = []workspace.Workspace{w, {ID: "w2", Name: "precinct-alcove", Dir: t.TempDir(), Profile: "ws-w2", Owner: "personal"},
-		{ID: "w0", Name: app.Scratch, Dir: "/Users/liuliu/Alcove", Profile: "ws-w0", Owner: "personal"}}
-	s.scratchID = "w0"
-	sv := s.view("w0")
-	for _, m := range []tasks.Task{
-		{ID: "chat-r1", Title: "翻译这段合同条款", UpdatedAt: time.Now().UTC().Add(-3 * time.Hour)},
-		{ID: "chat-r2", Title: "把截图里的表格转成 Excel", UpdatedAt: time.Now().UTC().Add(-26 * time.Hour)},
-	} {
-		s.addTask(sv, m)
-	}
-	v := s.view("w1")
-	v.runtimeID = "rt1"
-	s.byRuntime["rt1"] = "w1"
-	s.focus("w1")
-	now := time.Now().UTC()
-	for i, m := range []tasks.Task{
-		{ID: "chat-old1", Title: "整理 9 月的发票", UpdatedAt: now.Add(-50 * time.Hour)},
-		{ID: "chat-old2", Title: "修复 build.sh 在 macOS 上的路径问题", UpdatedAt: now.Add(-30 * time.Hour)},
-		{ID: "task-a2", Title: "总结 README", Source: "@precinct/cloister", UpdatedAt: now.Add(-2 * time.Hour)},
-		{ID: "chat-today", Title: "把会议纪要整理成待办清单", UpdatedAt: now.Add(-40 * time.Minute)},
-	} {
-		_ = i
-		s.addTask(v, m)
-	}
-	s.mu.Unlock()
-
-	r := &ev{sid: "chat-report"}
-	r.status(s, "running")
-	r.user(s, "把 data/ 下的报表汇总成季度报告，输出到 report/Q3.md，再转一份 docx 放桌面")
-	r.say(s, 1, 1, "好的。我先看一下 data/ 里有哪些报表，再按月份汇总。")
-	r.tool(s, "c1", "bash", `{"command":"ls data/","description":"列出报表"}`, "2026-07.csv\n2026-08.csv\n2026-09.csv\nnotes.md", true)
-	r.tool(s, "c2", "read", `{"file_path":"data/2026-07.csv"}`, "月份,收入,支出\n7,128400,96200", true)
-	r.tool(s, "c3", "write", `{"file_path":"report/Q3.md","content":"# 第三季度报告\n..."}`, "Created file", true)
-	r.say(s, 1, 2, "汇总好了：第三季度收入 **41.2 万**，比上季度多 8%。报告写在 `report/Q3.md`。\n\n接下来把它转成 docx。")
-	r.tool(s, "c5", "edit", `{"file_path":"summarize.py","old_string":"a","new_string":"b"}`, "ok", true)
-	r.tool(s, "c4", "bash", `{"command":"pandoc report/Q3.md -o ~/Desktop/Q3.docx"}`, "", false)
-	// Two subagents: one finished with its answer, one still at work.
-	agent := func(child, method, extra string) {
-		s.OnEvent("rt1", alrt.Event{Method: method, Params: json.RawMessage(`{"parentSessionId":"chat-report","childSessionId":"` + child + `"` + extra + `}`)})
-	}
-	agent("sub-2", "subagent.started", "")
-	r.tool(s, "c7", "subagent", `{"description":"核对 7 月的退款","prompt":"找出 data/2026-07.csv 里的退款"}`, "started subagent sub-2", true)
-	(&ev{sid: "sub-2"}).tool(s, "t1", "grep", `{"pattern":"退款","path":"data/2026-07.csv"}`, "3 matches", true)
-	agent("sub-2", "subagent.finished", `,"status":"ok","lastAssistantMessage":[{"type":"text","text":"7 月有 3 笔退款，共 4,820 元，已从收入里扣除。"}]`)
-	agent("sub-1", "subagent.started", "")
-	r.tool(s, "c6", "subagent", `{"description":"核对三个月的支出","prompt":"逐月核对 data/ 下的支出"}`, "started subagent sub-1", true)
-	sub := &ev{sid: "sub-1"}
-	sub.tool(s, "s1", "read", `{"file_path":"data/2026-08.csv"}`, "月份,收入,支出", true)
-	sub.tool(s, "s2", "bash", `{"command":"python3 summarize.py --check"}`, "", false)
-
-	b := &ev{sid: "task-c"}
-	b.status(s, "running")
-	b.user(s, "慢慢分析 README.md，等我补充要求")
-
-	d := &ev{sid: "chat-today"}
-	d.user(s, "把会议纪要整理成待办清单")
-	d.tool(s, "d1", "read", `{"file_path":"notes/meeting.md"}`, "# 周会纪要\n- 周五前交 Q3 报告\n- 下周一评审报销流程", true)
-	d.tool(s, "d2", "write", `{"file_path":"notes/todo.md","content":"- [ ] 周五前交 Q3 报告\n- [ ] 下周一评审报销流程"}`, "Created file", true)
-	d.say(s, 1, 1, "整理好了：5 条待办，写在 [notes/todo.md](notes/todo.md)。")
-
-	f := &ev{sid: "chat-old2"}
-	f.user(s, "修一下 build.sh：在 macOS 上找不到 dist 目录")
-	f.tool(s, "f1", "bash", `{"command":"./build.sh"}`, "readlink: illegal option -- f\nusage: readlink [-n] [file ...]\nexit status 1", true)
-	// As dsh gives them: a failure, and a stop of the user's.
-	f.emit(s, "turn/end", map[string]any{"turn": 1, "reason": map[string]any{"kind": "error",
-		"error": map[string]any{"message": "529 overloaded: the model provider is busy, retried 3 times", "code": "OVERLOADED", "status": 529}}})
-	o := &ev{sid: "chat-old1"}
-	o.user(s, "把 9 月的发票按部门汇总")
-	o.tool(s, "o1", "glob", `{"pattern":"invoices/2026-09/*.pdf"}`, "42 files", true)
-	o.say(s, 1, 1, "找到 42 张发票，先逐张读出金额和部门。")
-	o.emit(s, "turn/end", map[string]any{"turn": 1, "reason": map[string]any{"kind": "aborted", "reason": map[string]string{"kind": "user"}}})
-
-	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-report", ToolName: "bash", CallID: "c4",
-		Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外的 ~/Desktop/Q3.docx"}})
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		s.mu.Lock()
-		n := len(v.approvals)
-		s.mu.Unlock()
-		if n == 1 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	return v
-}
-
-var _ = ui.Transparent

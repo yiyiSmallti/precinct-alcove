@@ -4,7 +4,16 @@
 // prints one JSON object per command on stdout.
 //
 //   alcove-mobile-probe --state DIR [--name NAME] pair CODE
+//
+// --no-direct (any command) leaves out the desktop's direct addresses, so
+// the connection goes through the punch or the relay. ALCOVE_STUN_SERVER
+// (host:port) points the punch's STUN queries elsewhere; ALCOVE_RELAY_ONLY=1
+// skips the punch, so the signaling service's relay carries the connection.
 //   alcove-mobile-probe --state DIR snapshot
+//   alcove-mobile-probe --state DIR link CODE              (pair, no snapshot)
+//   alcove-mobile-probe --state DIR account                (fetch the account grant from the first desktop)
+//   alcove-mobile-probe --state DIR group                  (list the account's desktops online)
+//   alcove-mobile-probe --state DIR join --device ID       (connect to one of them on the account)
 //   alcove-mobile-probe --state DIR chat --workspace ID --text TEXT [--approve OUTCOME] [--timeout SECONDS]
 //   alcove-mobile-probe --state DIR interrupt --workspace ID --text TEXT [--timeout SECONDS]
 //   alcove-mobile-probe --state DIR dirs [--path PATH]
@@ -14,6 +23,9 @@
 //   alcove-mobile-probe --state DIR settings [--effort E] [--runtime KIND] [--compaction on|off] [--threshold N] [--each]
 //   alcove-mobile-probe --state DIR set-model --credential ID --model MODEL
 //   alcove-mobile-probe --state DIR set-context --credential ID --model MODEL --tokens N
+//   alcove-mobile-probe --state DIR term-input --workspace ID --session ID [--text T]... [--key K]... [--ctrl C]...
+//   alcove-mobile-probe --state DIR term-encode [--feed BYTES]... [--key K[+ctrl]]... [--char C[+alt]]... [--paste T]...
+//   alcove-mobile-probe --state DIR term-resume --workspace ID --session ID [--timeout SECONDS]
 import AlcoveKit
 import CryptoKit
 import Foundation
@@ -51,8 +63,48 @@ func option(_ name: String) -> String? {
     return v
 }
 
+/// Every value of a repeatable option, in the order given.
+func options(_ name: String) -> [String] {
+    var out: [String] = []
+    while let v = option(name) { out.append(v) }
+    return out
+}
+
+/// Holds the first error a callback reports.
+final class FailureBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var err: Error?
+    func set(_ e: Error) { lock.lock(); if err == nil { err = e }; lock.unlock() }
+    func get() -> Error? { lock.lock(); defer { lock.unlock() }; return err }
+}
+
 guard let stateDir = option("--state") else { fail(ProbeError(message: "--state is required")) }
 let name = option("--name") ?? "Probe iPhone"
+let noDirect: Bool = {
+    guard let i = args.firstIndex(of: "--no-direct") else { return false }
+    args.remove(at: i)
+    return true
+}()
+if let s = ProcessInfo.processInfo.environment["ALCOVE_STUN_SERVER"], let colon = s.lastIndex(of: ":"),
+   let port = UInt16(s[s.index(after: colon)...]) {
+    Signal.stunServer = (String(s[..<colon]), port)
+}
+if ProcessInfo.processInfo.environment["ALCOVE_RELAY_ONLY"] == "1" {
+    Signal.punchDisabled = true
+    Signal.relayAfter = 0
+}
+
+/// code without its direct addresses (--no-direct).
+func withoutAddrs(_ code: String) -> String {
+    guard noDirect, let r = code.range(of: PairingInvite.prefix) else { return code }
+    var b64 = String(code[r.upperBound...]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    while b64.count % 4 != 0 { b64.append("=") }
+    guard let raw = Data(base64Encoded: b64), var obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { return code }
+    obj["addrs"] = nil
+    let out = try! JSONSerialization.data(withJSONObject: obj).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    return PairingInvite.prefix + out
+}
 let stateURL = URL(fileURLWithPath: stateDir)
 try? FileManager.default.createDirectory(at: stateURL, withIntermediateDirectories: true)
 let identityURL = stateURL.appendingPathComponent("identity.json")
@@ -69,6 +121,15 @@ func loadIdentity() -> DeviceIdentity {
     return id
 }
 
+let accountURL = stateURL.appendingPathComponent("account.json")
+
+func loadAccount() throws -> PhoneAccount {
+    guard let d = try? Data(contentsOf: accountURL), let a = try? JSONDecoder().decode(PhoneAccount.self, from: d) else {
+        throw ProbeError(message: "no account: run account first")
+    }
+    return a
+}
+
 func loadDesktops() -> [TrustedDesktop] {
     guard let d = try? Data(contentsOf: desktopsURL) else { return [] }
     return (try? TrustStore.decode(d)) ?? []
@@ -80,7 +141,8 @@ func saveDesktops(_ list: [TrustedDesktop]) {
 
 func connectFirst(_ local: DeviceIdentity) async throws -> RemoteSession {
     var list = loadDesktops()
-    guard let desk = list.first else { throw ProbeError(message: "no paired desktop") }
+    guard var desk = list.first else { throw ProbeError(message: "no paired desktop") }
+    if noDirect { desk.directAddrs = [] }
     let (updated, session) = try await Connector.connect(desk, local: local)
     list[0] = updated
     saveDesktops(list)
@@ -91,6 +153,9 @@ func transportJSON(_ t: TransportKind) -> [String: Any] {
     switch t {
     case .direct(let a): return ["kind": "direct", "addr": a]
     case .relay(let a): return ["kind": "relay", "addr": a]
+    case .punched(let a): return ["kind": "punched", "addr": a]
+    case .alcoveRelay(let u): return ["kind": "alcove-relay", "addr": u]
+    case .demo: return ["kind": "demo"]
     }
 }
 
@@ -169,7 +234,7 @@ do {
     switch command {
     case "pair":
         guard let code = args.first else { throw ProbeError(message: "pair needs a code") }
-        let (desk, session) = try await Connector.pair(code: code, local: local)
+        let (desk, session) = try await Connector.pair(code: withoutAddrs(code), local: local)
         var list = loadDesktops().filter { $0.deviceID != desk.deviceID }
         list.append(desk)
         saveDesktops(list)
@@ -180,6 +245,45 @@ do {
               "transport": transportJSON(session.transport), "phoneId": local.deviceID,
               "phoneFingerprint": local.fingerprint, "role": snap.role,
               "workspaces": snap.workspaces.map { ["id": $0.id, "name": $0.name] }])
+
+    case "link":
+        guard let code = args.first else { throw ProbeError(message: "link needs a code") }
+        let (desk, session) = try await Connector.pair(code: withoutAddrs(code), local: local)
+        var list = loadDesktops().filter { $0.deviceID != desk.deviceID }
+        list.append(desk)
+        saveDesktops(list)
+        session.close()
+        emit(["ok": true, "deviceId": desk.deviceID, "phoneId": local.deviceID, "transport": transportJSON(session.transport)])
+
+    case "account":
+        let session = try await connectFirst(local)
+        let g = try await session.accountGrant()
+        session.close()
+        guard let desk = loadDesktops().first else { throw ProbeError(message: "no paired desktop") }
+        if let a = PhoneAccount(g, from: desk, local: local) {
+            try JSONEncoder().encode(a).write(to: accountURL)
+            emit(["ok": true, "granted": true, "account": a.label, "accountKey": a.accountKey])
+        } else {
+            try? FileManager.default.removeItem(at: accountURL)
+            emit(["ok": true, "granted": false, "reason": g.reason ?? ""])
+        }
+
+    case "group":
+        let a = try loadAccount()
+        let members = try await AccountGroup.list(signalURL: a.signalURL ?? "", secrets: a.groupSecrets)
+        emit(["ok": true, "members": members.map { ["deviceId": $0.deviceID, "name": $0.name] }])
+
+    case "join":
+        guard let id = option("--device") else { throw ProbeError(message: "join needs --device") }
+        let a = try loadAccount()
+        let members = try await AccountGroup.list(signalURL: a.signalURL ?? "", secrets: a.groupSecrets)
+        guard let m = members.first(where: { $0.deviceID == id }) else { throw ProbeError(message: "\(id) is not in the group") }
+        let (desk, session) = try await Connector.join(m, account: a, local: local)
+        session.close()
+        var list = loadDesktops().filter { $0.deviceID != desk.deviceID }
+        list.append(desk)
+        saveDesktops(list)
+        emit(["ok": true, "deviceId": desk.deviceID, "deviceName": desk.deviceName, "transport": transportJSON(session.transport)])
 
     case "snapshot":
         let session = try await connectFirst(local)
@@ -961,10 +1065,96 @@ do {
         let questionCode = await rpcCodeOf {
             try await session.answerQuestion(requestID: "term-q-fake", answers: [QuestionAnswer(id: "0", selected: ["x"])])
         }
+        let inputCode = await rpcCodeOf {
+            try await session.terminalInput(workspaceID: ws, sessionID: sid, data: TerminalKey.enter.bytes)
+        }
+        let resumeCode = await rpcCodeOf { try await session.resumeTerminal(workspaceID: ws, sessionID: sid) }
         session.close()
         emit(["ok": true, "role": snap.role, "transcriptFound": tr.found,
               "watchText": screen.plainText, "sendCode": sendCode,
-              "cancelCode": cancelCode, "approveCode": approveCode, "questionCode": questionCode])
+              "cancelCode": cancelCode, "approveCode": approveCode, "questionCode": questionCode,
+              "inputCode": inputCode, "resumeCode": resumeCode])
+
+    case "term-input":
+        // Types into a terminal session as the phone's terminal view does:
+        // --text (line breaks become Enter), then --key (escape, tab, enter,
+        // up, ...) and --ctrl (a letter), each repeatable in that order, all
+        // through one TerminalInputQueue so they arrive in order.
+        guard let ws = option("--workspace"), let sid = option("--session") else {
+            throw ProbeError(message: "term-input needs --workspace and --session")
+        }
+        var chunks: [Data] = options("--text").map { TerminalKey.text($0) }
+        for name in options("--key") {
+            guard let k = TerminalKey(rawValue: name) else { throw ProbeError(message: "unknown key \(name)") }
+            chunks.append(k.bytes)
+        }
+        for c in options("--ctrl") {
+            guard let ch = c.first, let d = TerminalKey.control(ch) else { throw ProbeError(message: "no Ctrl-\(c)") }
+            chunks.append(d)
+        }
+        let session = try await connectFirst(local)
+        let failed = FailureBox()
+        let queue = TerminalInputQueue(send: { data in
+            try await session.terminalInput(workspaceID: ws, sessionID: sid, data: data)
+        }, onError: { failed.set($0) })
+        for c in chunks { await queue.enqueue(c) }
+        await queue.flush()
+        session.close()
+        if let e = failed.get() { throw e }
+        emit(["ok": true, "chunks": chunks.count])
+
+    case "term-encode":
+        // Prints the bytes (hex) the phone sends for keys, under the modes
+        // a frame stream sets (--feed, escapes as \e): --key NAME[+ctrl+alt+shift],
+        // --char C[+ctrl+alt], --paste TEXT. No desktop needed.
+        let screen = TerminalScreen()
+        for f in options("--feed") { screen.feed(Data(f.replacingOccurrences(of: "\\e", with: "\u{1b}").utf8)) }
+        let modes = screen.keyModes
+        func mods(_ parts: ArraySlice<Substring>) -> TerminalModifiers {
+            var m: TerminalModifiers = []
+            for p in parts {
+                switch p { case "ctrl": m.insert(.ctrl); case "alt": m.insert(.alt); case "shift": m.insert(.shift); default: break }
+            }
+            return m
+        }
+        var out: [String] = []
+        for k in options("--key") {
+            let parts = k.split(separator: "+")
+            guard let key = TerminalKey(rawValue: String(parts[0])) else { throw ProbeError(message: "unknown key \(k)") }
+            out.append(key.encode(mods(parts.dropFirst()), modes).map { String(format: "%02x", $0) }.joined())
+        }
+        for c in options("--char") {
+            let parts = c.split(separator: "+")
+            guard let ch = parts.first?.first else { continue }
+            out.append(TerminalKey.character(ch, mods(parts.dropFirst()), modes).map { String(format: "%02x", $0) }.joined())
+        }
+        for t in options("--paste") {
+            out.append(TerminalKey.paste(t, modes).map { String(format: "%02x", $0) }.joined())
+        }
+        emit(["ok": true, "hex": out, "appCursorKeys": modes.appCursorKeys,
+              "bracketedPaste": modes.bracketedPaste, "kittyFlags": modes.kittyFlags])
+
+    case "term-resume":
+        // Opens again an exited terminal session, then waits (--timeout)
+        // for the snapshot to list it alive.
+        guard let ws = option("--workspace"), let sid = option("--session") else {
+            throw ProbeError(message: "term-resume needs --workspace and --session")
+        }
+        let timeout = Double(option("--timeout") ?? "20") ?? 20
+        let session = try await connectFirst(local)
+        try await session.resumeTerminal(workspaceID: ws, sessionID: sid)
+        var alive = false
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let snap = try await session.snapshot()
+            if snap.terminalSessions?.contains(where: { $0.sessionId == sid && $0.alive }) == true {
+                alive = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        session.close()
+        emit(["ok": true, "alive": alive])
 
     default:
         throw ProbeError(message: "unknown command \(command)")

@@ -1,0 +1,502 @@
+package cloud.precinct.alcovego;
+
+import static cloud.precinct.alcovego.MainActivity.*;
+import static cloud.precinct.alcovego.Remote.obj;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.text.*;
+import android.util.Base64;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.regex.*;
+import org.json.*;
+
+final class Reader {
+  final MainActivity a;
+
+  Reader(MainActivity a) {
+    this.a = a;
+  }
+
+  private static final String BASE = "https://alcove.invalid/";
+  private static final Pattern block =
+      Pattern.compile(
+          "(?ms)^\u0060\u0060\u0060([a-zA-Z0-9_-]*)[ \\t]*\\r?\\n(.*?)^\u0060\u0060\u0060[ \\t]*$");
+
+  private String asset(String path) throws Exception {
+    try (InputStream in = a.getAssets().open(path);
+        ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+      byte[] b = new byte[16384];
+      int n;
+      while ((n = in.read(b)) != -1) out.write(b, 0, n);
+      return path.endsWith(".gz")
+          ? Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+          : new String(out.toByteArray(), UTF_8);
+    }
+  }
+
+  void prompt() {
+    a.controls.select(
+        "可视化回复",
+        Arrays.asList("OpenUI 交互界面", "柱状图", "折线图", "饼图", "流程图", "交互页面"),
+        i -> {
+          String spec;
+          try {
+            spec =
+                i == 0
+                    ? asset("prompt.txt")
+                    : i <= 3
+                        ? "使用 chart 代码块，JSON 包含 type、title、labels、values，type 为 "
+                            + new String[] {"", "bar", "line", "pie"}[i]
+                        : i == 4
+                            ? "请使用 mermaid 代码块和 flowchart 语法绘制流程。"
+                            : "请使用 html 代码块给出自包含交互页面，内联样式和脚本，不依赖网络。";
+          } catch (Exception e) {
+            a.toast(a.error(e));
+            return;
+          }
+          a.input.append("\n" + spec);
+        });
+  }
+
+  void copy(String text) {
+    a.getSystemService(android.content.ClipboardManager.class)
+        .setPrimaryClip(ClipData.newPlainText("AlcoveGO", text));
+    a.toast("已复制");
+  }
+
+  private final List<WebView> embedded = new ArrayList<>();
+
+  void clear() {
+    for (WebView w : embedded) {
+      if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
+      w.destroy();
+    }
+    embedded.clear();
+  }
+
+  void transcript(LinearLayout v, List<JSONObject> entries) {
+    clear();
+    Design pc = a.pc;
+    String agent = pc.agent(a.project, a.session);
+    boolean start = true;
+    for (int i = 0; i < entries.size(); i++) {
+      JSONObject e = entries.get(i);
+      String kind = e.optString("kind"), text = e.optString("text");
+      if ("user".equals(kind)) {
+        if (text.isEmpty()) continue;
+        TextView bubble = a.text(text, 17, a.INK, false);
+        bubble.setLineSpacing(a.dp(4), 1);
+        bubble.setBackground(a.shape(a.well, 18));
+        bubble.setMaxWidth((int) (a.getResources().getDisplayMetrics().widthPixels * .76));
+        bubble.setOnLongClickListener(
+            x -> {
+              copy(text);
+              return true;
+            });
+        a.pad(bubble, 15, 11);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.gravity = Gravity.END;
+        lp.bottomMargin = a.dp(17);
+        lp.topMargin = a.dp(8);
+        v.addView(bubble, lp);
+        start = true;
+        continue;
+      }
+      if (start) {
+        LinearLayout head = a.row();
+        head.addView(pc.avatar(agent, 21));
+        pc.gap(head, 5);
+        head.addView(pc.line(pc.agentName(agent), 15, a.INK, true));
+        if (a.workspace.needs(a.session)) {
+          pc.gap(head, 6);
+          head.addView(pc.line("等你处理", 12, a.waitColor, true));
+        }
+        a.fill(v, head);
+        a.gap(v, 11);
+        start = false;
+      }
+      if ("tool".equals(kind)) {
+        int first = i;
+        boolean done = e.optBoolean("done");
+        while (i + 1 < entries.size() && "tool".equals(entries.get(i + 1).optString("kind")))
+          done &= entries.get(++i).optBoolean("done");
+        LinearLayout tools = a.column();
+        tools.setBackground(a.shape(a.well, 12));
+        a.pad(tools, 9, 4);
+        for (int j = first; j <= i; j++) tool(tools, entries.get(j));
+        if (done && i - first >= 3) {
+          tools.setVisibility(View.GONE);
+          TextView toggle =
+              a.button(
+                  "做了 " + (i - first + 1) + " 步",
+                  a.well,
+                  a.MUTED,
+                  () ->
+                      tools.setVisibility(
+                          tools.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
+          a.fill(v, toggle);
+        }
+        a.fill(v, tools);
+        a.gap(v, 13);
+      } else if (!text.isEmpty()) {
+        if ("assistant".equals(kind)) {
+          reply(v, text);
+          if (!a.running(a.session)
+              && (i + 1 == entries.size() || "user".equals(entries.get(i + 1).optString("kind")))) {
+            LinearLayout actions = a.row();
+            actions.addView(pc.control(R.drawable.ic_copy, "复制回复", a.subtle, () -> copy(text)));
+            actions.addView(
+                pc.control(R.drawable.ic_file, "排版阅读", a.subtle, () -> view("markdown", text)));
+            a.fill(v, actions);
+          }
+        } else {
+          TextView t = a.text(text, 14, e.optBoolean("isError") ? a.RED : a.MUTED, false);
+          t.setTextIsSelectable(true);
+          a.fill(v, t);
+        }
+        a.gap(v, 11);
+      }
+    }
+  }
+
+  void tool(LinearLayout box, JSONObject e) {
+    String name = e.optString("toolName", "工具"),
+        args = e.optString("args"),
+        result = e.optString("result");
+    String detail = args.replace('\n', ' ');
+    try {
+      JSONObject fields = new JSONObject(args);
+      detail =
+          fields.optString(
+              "path", fields.optString("file_path", fields.optString("command", detail)));
+    } catch (Exception ignored) {
+    }
+    LinearLayout row = a.row();
+    row.setMinimumHeight(a.dp(39));
+    boolean edit = name.toLowerCase(Locale.ROOT).matches(".*(edit|patch|write|修改).*");
+    ImageView icon = a.pc.icon(edit ? R.drawable.ic_edit : R.drawable.ic_file, 24, a.MUTED);
+    icon.setBackground(a.shape(a.WHITE, 16));
+    a.pad(icon, 5, 5);
+    row.addView(icon);
+    a.pc.gap(row, 9);
+    a.grow(
+        row,
+        a.pc.line(name + "   " + detail, 13, e.optBoolean("isError") ? a.RED : a.MUTED, false));
+    row.addView(a.pc.icon(R.drawable.ic_chevron, 15, a.subtle));
+    a.fill(box, row);
+    a.action(
+        row,
+        0,
+        () -> {
+          LinearLayout v = a.column();
+          if (!args.isEmpty()) code(v, "参数", args);
+          if (!result.isEmpty()) code(v, "结果", result);
+          a.controls.sheet(name, v);
+        });
+  }
+
+  void reply(LinearLayout v, String text) {
+    if (text.trim().startsWith("root = Card(")) {
+      visual(v, "openui", text);
+      return;
+    }
+    Matcher m = block.matcher(text);
+    int pos = 0, count = 0;
+    while (m.find() && count++ < 32) {
+      prose(v, text.substring(pos, m.start()));
+      String lang = m.group(1).toLowerCase(Locale.ROOT), content = m.group(2);
+      if (lang.matches("chart|mermaid|openui|openui-lang")) visual(v, lang, content);
+      else if (lang.equals("html"))
+        a.fill(v, a.button("预览 HTML · 隔离运行页面脚本", a.well, a.BLUE, () -> view(lang, content)));
+      else code(v, lang, content);
+      a.gap(v, 9);
+      pos = m.end();
+    }
+    prose(v, text.substring(pos));
+  }
+
+  void prose(LinearLayout box, String raw) {
+    String text = raw.trim();
+    if (text.isEmpty()) return;
+    TextView body = a.text(text, 17, a.INK, false);
+    if (text.length() <= 32768) {
+      String html =
+          TextUtils.htmlEncode(text)
+              .replaceAll("(?m)^#{1,6} (.+)$", "<big><b>$1</b></big>")
+              .replaceAll("(?m)^([ ]*)[-*+] ", "$1•　")
+              .replaceAll("(?m)^&gt; (.*)$", "┃　<i>$1</i>")
+              .replaceAll("\\*\\*([^*\\n]+)\\*\\*", "<b>$1</b>")
+              .replaceAll("\u0060([^\u0060\\n]+)\u0060", "<tt>$1</tt>")
+              .replace("\n", "<br>");
+      body.setText(Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT));
+    }
+    body.setLineSpacing(a.dp(5), 1);
+    body.setTextIsSelectable(true);
+    a.fill(box, body);
+    a.gap(box, 8);
+  }
+
+  void code(LinearLayout v, String lang, String source) {
+    LinearLayout box = a.column(), bar = a.row();
+    box.setBackground(a.shape(a.well, 9));
+    a.pad(box, 12, 7);
+    a.grow(bar, a.pc.line(lang.isEmpty() ? "代码" : lang, 13, a.subtle, true));
+    bar.addView(a.pc.control(R.drawable.ic_copy, "复制代码", a.MUTED, () -> copy(source)));
+    a.fill(box, bar);
+    TextView t = a.text(source, 14, a.INK, false);
+    t.setTextIsSelectable(true);
+    t.setTypeface(android.graphics.Typeface.MONOSPACE);
+    HorizontalScrollView sc = new HorizontalScrollView(a);
+    sc.addView(t);
+    a.fill(box, sc);
+    a.fill(v, box);
+  }
+
+  void visual(LinearLayout v, String lang, String source) {
+    boolean open = lang.startsWith("openui");
+    String title = open ? "交互界面" : lang.equals("chart") ? "图表" : "流程图";
+    LinearLayout box = a.column(), bar = a.row(), raw = a.column();
+    box.setBackground(a.pc.surface(a.WHITE, 13));
+    a.pad(box, 9, 6);
+    a.grow(bar, a.pc.line(title, 15, a.INK, true));
+    if (a.full())
+      bar.addView(
+          a.button(
+              "追问",
+              0,
+              a.BLUE,
+              () -> {
+                if (a.input != null) {
+                  a.input.append("请进一步解释上面的" + title + "。");
+                  a.input.requestFocus();
+                }
+              }));
+    TextView toggle = a.button("查看源码", 0, a.BLUE, () -> {});
+    bar.addView(toggle);
+    a.fill(box, bar);
+    View figure;
+    if (embedded.size() < 4 && source.getBytes(UTF_8).length <= (open ? 262144 : 32768)) {
+      WebView content = content(null, lang, source);
+      embedded.add(content);
+      figure = content;
+      box.addView(figure, -1, a.dp(open ? 345 : lang.equals("chart") ? 338 : 140));
+      load(content, null, lang, source);
+    } else {
+      figure = a.button("查看" + title, a.well, a.BLUE, () -> view(lang, source));
+      a.fill(box, figure);
+    }
+    raw.setVisibility(View.GONE);
+    a.fill(box, raw);
+    toggle.setOnClickListener(
+        x -> {
+          if (raw.getChildCount() == 0) code(raw, lang, source);
+          boolean show = raw.getVisibility() != View.VISIBLE;
+          raw.setVisibility(show ? View.VISIBLE : View.GONE);
+          figure.setVisibility(show ? View.GONE : View.VISIBLE);
+          toggle.setText(show ? "查看图形" : "查看源码");
+        });
+    if (figure instanceof WebView)
+      a.fill(box, a.button("全屏查看", 0, a.BLUE, () -> view(lang, source)));
+    a.fill(v, box);
+  }
+
+  // Only immutable packaged assets may load. The preview has no Java bridge,
+  // no files, content providers, cookies or network, and cannot navigate out.
+  WebView web(Set<String> assets, Runnable ready) {
+    WebView w = new WebView(a);
+    w.setBackgroundColor(a.WHITE);
+    WebSettings settings = w.getSettings();
+    settings.setAllowFileAccess(false);
+    settings.setAllowContentAccess(false);
+    settings.setBlockNetworkLoads(true);
+    settings.setJavaScriptEnabled(true);
+    settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+    settings.setDomStorageEnabled(false);
+    settings.setSupportMultipleWindows(true);
+    w.setWebViewClient(
+        new WebViewClient() {
+          @Override
+          public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+            return true;
+          }
+
+          @Override
+          public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+            String url = req.getUrl().toString();
+            if (url.startsWith(BASE) && assets.contains(url.substring(BASE.length())))
+              try {
+                return new WebResourceResponse(
+                    url.endsWith(".css") ? "text/css" : "application/javascript",
+                    "UTF-8",
+                    a.getAssets().open(url.substring(BASE.length())));
+              } catch (Exception ignored) {
+              }
+            return new WebResourceResponse(
+                "text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+          }
+
+          @Override
+          public void onPageFinished(WebView v, String url) {
+            ready.run();
+          }
+        });
+    return w;
+  }
+
+  void terminalPage(WebView w) throws Exception {
+    w.loadDataWithBaseURL(
+        BASE,
+        "<meta name='viewport' content='width=device-width'><link rel='stylesheet'"
+            + " href='xterm.css'><body style='background:#000;margin:0'><div"
+            + " id='term'></div><script src='xterm.js'></script><script>const t=new"
+            + " Terminal({fontSize:12,scrollback:500,disableStdin:true});t.open(document.getElementById('term'));function"
+            + " frame(c,r,data){if(t.cols!==c||t.rows!==r)t.resize(c,r);if(data)t.write(Uint8Array.from(atob(data),x=>x.charCodeAt(0)))}</script>",
+        "text/html",
+        "utf-8",
+        null);
+  }
+
+  void view(String kind, String content) {
+    boolean open = kind.startsWith("openui"), html = kind.equals("html");
+    if (content.getBytes(UTF_8).length
+        > (html ? 524288 : open ? 262144 : kind.equals("markdown") ? 1048576 : 32768)) {
+      a.toast("内容过长，请查看源码");
+      return;
+    }
+    Dialog d =
+        new Dialog(
+            a,
+            a.dark
+                ? android.R.style.Theme_Material_NoActionBar
+                : android.R.style.Theme_Material_Light_NoActionBar);
+    LinearLayout root = a.column(), bar = a.row();
+    a.fill(root, bar);
+    a.grow(bar, a.button("返回", a.BG, a.BLUE, d::dismiss));
+    a.grow(bar, a.button("复制源码", a.BG, a.BLUE, () -> copy(content)));
+    WebView w = content(d, kind, content);
+    a.fitInsets(root);
+    a.grow(root, w);
+    d.setContentView(root);
+    d.setOnDismissListener(
+        x -> {
+          a.controls.dialogs.remove(d);
+          w.destroy();
+        });
+    a.controls.dialogs.add(d);
+    d.show();
+    load(w, d, kind, content);
+  }
+
+  private WebView content(Dialog d, String kind, String content) {
+    boolean open = kind.startsWith("openui"), html = kind.equals("html");
+    String sid = a.session, wid = a.project;
+    Set<String> files = new HashSet<>();
+    if (!open && !html)
+      Collections.addAll(
+          files,
+          "reader.js",
+          "marked.min.js",
+          "purify.min.js",
+          "chart.umd.min.js",
+          "mermaid.min.js");
+    WebView[] ref = new WebView[1];
+    WebView w =
+        web(
+            files,
+            () -> {
+              if (!(d == null ? embedded.contains(ref[0]) : d.isShowing()) || html) return;
+              String script =
+                  open
+                      ? "window.alcoveRender("
+                          + obj(
+                              "code",
+                              content,
+                              "streaming",
+                              false,
+                              "writable",
+                              a.full(),
+                              "dark",
+                              a.dark)
+                          + ")"
+                      : "render(" + JSONObject.quote(kind) + "," + JSONObject.quote(content) + ")";
+              ref[0].evaluateJavascript(script, null);
+            });
+    ref[0] = w;
+    if (open)
+      w.setWebChromeClient(
+          new WebChromeClient() {
+            @Override
+            public void onReceivedTitle(WebView v, String title) {
+              if (title == null || !title.startsWith("alcove-openui-")) return;
+              v.evaluateJavascript(
+                  "JSON.parse(window.alcoveDrain())",
+                  raw -> {
+                    if (!(d == null ? embedded.contains(ref[0]) : d.isShowing())
+                        || !Objects.equals(sid, a.session)
+                        || !Objects.equals(wid, a.project)) return;
+                    try {
+                      JSONArray events = new JSONArray(raw);
+                      for (int i = 0; i < events.length(); i++) {
+                        JSONObject e = events.getJSONObject(i);
+                        String draft = e.optString("draft"), url = e.optString("link");
+                        if (!draft.isEmpty()
+                            && draft.length() <= 16384
+                            && a.full()
+                            && a.input != null) {
+                          a.input.append("\n" + draft);
+                          if (d != null) d.dismiss();
+                          return;
+                        }
+                        Uri uri = Uri.parse(url);
+                        if ("https".equals(uri.getScheme())
+                            && uri.getHost() != null
+                            && uri.getUserInfo() == null)
+                          a.controls.confirm(
+                              "打开链接？",
+                              url,
+                              () -> {
+                                try {
+                                  a.startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                                } catch (Exception error) {
+                                  a.toast("无法打开链接");
+                                }
+                              });
+                      }
+                    } catch (Exception ignored) {
+                    }
+                  });
+            }
+          });
+    return w;
+  }
+
+  private void load(WebView w, Dialog d, String kind, String content) {
+    boolean open = kind.startsWith("openui"), html = kind.equals("html");
+    try {
+      String page;
+      if (open) page = asset("index.html").replace("__RUNTIME_GZIP__", asset("runtime.gz"));
+      else if (html) {
+        page =
+            "<meta name='viewport' content='width=device-width'><meta"
+                + " http-equiv='Content-Security-Policy' content=\"default-src 'none'; frame-src"
+                + " 'self' about:; script-src 'unsafe-inline';style-src 'unsafe-inline';img-src"
+                + " data:;base-uri 'none';form-action 'none'\"><iframe"
+                + " style='position:fixed;inset:0;border:0;width:100%;height:100%'"
+                + " sandbox='allow-scripts' srcdoc=\""
+                + TextUtils.htmlEncode(content)
+                + "\"></iframe>";
+      } else page = asset("reader.html");
+      w.loadDataWithBaseURL(BASE, page, "text/html", "utf-8", null);
+    } catch (Exception e) {
+      if (d != null) d.dismiss();
+      a.toast(a.error(e));
+    }
+  }
+}

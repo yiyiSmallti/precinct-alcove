@@ -10,16 +10,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -29,6 +30,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/vault"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
@@ -38,6 +40,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
+	"github.com/yiyiSmallti/precinct-alcove/internal/screen"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
 )
 
@@ -72,7 +75,8 @@ type Config struct {
 	// ConfirmTask asks the user whether a plugin may run a task in one of
 	// their own workspaces (task.start) and returns the workspace they
 	// picked; false when they declined or ctx ended. nil declines all.
-	ConfirmTask func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool)
+	ConfirmTask  func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool)
+	ConfirmVault vault.Confirm // local desktop only, nil disables the tool
 	// PluginsChanged is called after plugins were installed or updated
 	// without the plugin page's own buttons (a market, a preinstall).
 	PluginsChanged func()
@@ -139,6 +143,11 @@ type Config struct {
 	// card may sit idle while that home is offline; zero is
 	// DefaultRemoteSandboxIdle.
 	RemoteSandboxIdle time.Duration
+	// DetectLocalAgents enables automatic discovery of installed local CLI
+	// agents on Start, registering them as bot contacts.
+	DetectLocalAgents bool
+	// LocalAgentDetector overrides agents.DetectInstalled when non-nil (for tests).
+	LocalAgentDetector func(context.Context) []agents.Agent
 	// TrialWait is how long a test-run case of 造 bot waits for the
 	// trial bot's answer; TrialQuiet ends the wait once answers stop
 	// coming. Zero is DefaultTrialWait, DefaultTrialQuiet.
@@ -148,11 +157,17 @@ type Config struct {
 
 // Settings are Alcove's own preferences (settings.json).
 type Settings struct {
-	NetworkProxy      netproxy.Settings `json:"networkProxy"`
-	DefaultCredential string            `json:"defaultCredential,omitempty"`
-	// ReasoningEffort is the effort tasks run at (catalog.Efforts); ""
-	// and one the model does not take leave the provider's default.
+	SidebarGTD         bool                         `json:"sidebarGTD,omitempty"`
+	OrganizationModels map[string]OrganizationModel `json:"organizationModels,omitempty"`
+	NetworkProxy       netproxy.Settings            `json:"networkProxy"`
+	DefaultCredential  string                       `json:"defaultCredential,omitempty"`
+	// ReasoningEffort is the legacy/global effort tasks run at (catalog.Efforts);
+	// "" and one the model does not take leave the provider's default.
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	// ModelEfforts remembers the chosen reasoning effort per credential/model
+	// ("<credID>/<model>"), so switching between models with different effort
+	// sets does not clobber each model's choice.
+	ModelEfforts map[string]string `json:"modelEfforts,omitempty"`
 	// Compaction is when a conversation nearing its window is compacted.
 	Compaction Compaction `json:"compaction"`
 	// UpdateSource is a mirror of the release files (an https directory);
@@ -165,7 +180,7 @@ type Settings struct {
 	// 0017 决定 6); off by default.
 	KeepAwake bool `json:"keepAwake,omitempty"`
 	// DefaultPermission is the tier new tasks get (ADR 0018); "" is
-	// permission.Workspace. Full is never a default.
+	// permission.Workspace.
 	DefaultPermission string `json:"defaultPermission,omitempty"`
 	// AcceptRemoteTasks lets other paired devices hand this one plugins'
 	// tasks (ADR 0019 决定 3); off by default.
@@ -175,6 +190,9 @@ type Settings struct {
 	ScratchDir string `json:"scratchDir,omitempty"`
 	// Appearance is how the window looks; zero is Alcove's default look.
 	Appearance Appearance `json:"appearance"`
+	// TaskView is how the 任务 page lists work: "board" or "list" ("和
+	// it was left). It is the page's own switch, kept across starts.
+	TaskView string `json:"taskView,omitempty"`
 	// ToolModel is what plugins' engines run background work on; zero is
 	// the model the runtime runs on.
 	ToolModel ToolModel `json:"toolModel"`
@@ -199,10 +217,29 @@ type Settings struct {
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
 // labels the owner gave it.
 type BotsSettings struct {
+	ManualReview bool `json:"manualReview,omitempty"`
 	// Allow is "on", "off" or "" (default: on for this device and
 	// same-account desktops, off for devices only paired).
 	Allow  string   `json:"allow,omitempty"`
 	Labels []string `json:"labels,omitempty"`
+	// Models are the models the owner picked for the bots whose home is
+	// this device, by bot id; a bot without one runs on the default
+	// credential and its model, as Index does.
+	Models map[string]BotModel `json:"models,omitempty"`
+	// Memory is how the bots' memory folders stand to each other:
+	// BotMemoryShared lets bots read each other's memory; anything else
+	// keeps each out of all but its own (the default).
+	Memory string `json:"memory,omitempty"`
+}
+
+// BotMemoryShared is BotsSettings.Memory for 互通.
+const BotMemoryShared = "shared"
+
+// BotModel is a bot's own model: one of a credential's models.
+type BotModel struct {
+	Credential string `json:"credential"`
+	// Model is one of the credential's models; "" is the one it is set to.
+	Model string `json:"model,omitempty"`
 }
 
 // ToolModel is a fast, cheap model plugins' engines do background work
@@ -248,31 +285,28 @@ type Appearance struct {
 	// Zoom scales the whole window; 0 is 1.
 	Zoom float32 `json:"zoom,omitempty"`
 	// EffortStyle is how the run panel draws the thinking effort: ""
-	// (星核, a knob of particles circling a core), "stream" (流光,
+	// (简洁, a plain slider with a solid knob), "orbit" (环绕, a knob of
+	// particles circling a core), "stream" (流光,
 	// particles flowing along the track into the knob) or "embers" (火星,
 	// the efforts as labeled segments, embers rising from the chosen one).
 	EffortStyle string `json:"effortStyle,omitempty"`
 }
 
 // App is one running Alcove.
+//
+// Only what every part of Alcove shares lives in this body. A feature keeps
+// its state in a struct declared in its own file and embedded or named here
+// on one line, so parallel changes to features touch their own files, not
+// these lines.
 type App struct {
-	// claims are the member claims the member's other devices last showed
-	// that checked out, by device (orgclaim.go).
-	memberClaimsMu sync.Mutex
-	memberClaims   map[string]string
-	// claims are runtimes of plugins' own profiles other plugins hold.
-	claims           claims
-	proxyNotice      sync.Once
-	proxyReadNotice  sync.Once
-	pluginVersionsMu sync.RWMutex // launch preparation must finish before version reclamation
-	// pluginChan is alcove-plugin/1, the host channel of plugins' MCP servers.
-	pluginChan pluginChannel
-
-	Layout     paths.Layout
-	Identity   *identity.Identity
-	Creds      *credentials.Store
-	Workspaces *workspace.Store
-	Tasks      *tasks.Store
+	Vault        *vault.Store
+	alerts       taskAlerts
+	deviceRelays sync.Map // channel -> context.CancelFunc
+	Layout       paths.Layout
+	Identity     *identity.Identity
+	Creds        *credentials.Store
+	Workspaces   *workspace.Store
+	Tasks        *tasks.Store
 	// Personal is the personal context (paths.Layout.PersonalHome).
 	Personal *personal.Store
 	Plugins  *host.Host
@@ -286,16 +320,13 @@ type App struct {
 	// Layers are the session layers of folders that are not git
 	// repositories (ADR 0015).
 	Layers *layers.Manager
-	// OnLayers is called after a session layer's state changed (the UI's
-	// redraw hook); set it before Start.
-	OnLayers func(wsID, sessionID string)
-	// OnLayerEvent is told each merge back's outcome (layerEventOut).
-	OnLayerEvent func(wsID, sessionID string, ev map[string]any)
-	// OnPurgeSessions hangs up an org workspace's sessions the runtime
-	// manager does not hold (terminal sessions) before its layers go.
-	OnPurgeSessions func(wsID string)
 	// Sandboxes opens bot sandboxes on this device (ADR 0012 §5).
 	Sandboxes *sandbox.Manager
+	// Terminals bridges live terminal sessions (owned by the UI shell) with
+	// remote-control RPCs and snapshots (ADR 0014 phase 3).
+	Terminals TerminalHost
+	// Screen manages on-demand direct-only Remote Desktop capture and input.
+	Screen *screen.Manager
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
@@ -305,42 +336,48 @@ type App struct {
 	OnEvent func(runtimeID string, e alrt.Event)
 	// OnSidecarState receives every sidecar state change (the UI's hook).
 	OnSidecarState func(name string, st sidecar.Status)
+	// OnPanelTasks is called after the panel's tasks changed (the UI's
+	// redraw hook); set it before Start.
+	OnPanelTasks func()
 
-	cfg Config
-	mu  sync.Mutex
+	cfg    Config
+	mu     sync.Mutex
+	cancel context.CancelFunc
 	// Workspace lifecycle (opened/closed), by runtime id: each started
 	// workspace runtime gets one opened and one closed, in that order.
 	lifeMu sync.Mutex
 	life   map[string]*lifecycle
-	// Export is the session repository ledger (ADR 0013); exp folds the
-	// conversations of plugin-owned workspaces into it.
-	Export *sessexport.Store
-	exp    exporter
-	held   holds
-	// OnSessionNotice, if set, hears that a workspace's upload notice
-	// changed (sessions.configure).
-	OnSessionNotice func(wsID string)
 	// ownMu serializes workspace.attach and workspace.detach, so an owner
 	// check and the change it allows cannot interleave with another.
 	ownMu   sync.Mutex
 	wsEpoch map[string]uint64
-	cancel  context.CancelFunc
+	// modeLocks holds a *sync.Mutex per task (taskModeLock).
+	modeLocks           sync.Map
+	proxyNotice         sync.Once
+	proxyReadNotice     sync.Once
+	pluginVersionsMu    sync.RWMutex // launch preparation must finish before version reclamation
+	botMemoryMu         sync.RWMutex
+	autoInstallRuntimes map[string]bool
+	autoInstallCall     func(ctx context.Context, plugin, pageID, action string, payload json.RawMessage) error
+
+	// Features' state, each declared in its own file.
+	layerHooks
+	exportState
+	grantState
+	remotePlanState
+	memberClaimState
+	botStores
+
+	// claims are runtimes of plugins' own profiles other plugins hold.
+	claims claims
+	// pluginChan is alcove-plugin/1, the host channel of plugins' MCP servers.
+	pluginChan pluginChannel
+	// mcpProbes are the last tests of the MCP servers (mcp.go).
+	mcpProbes mcpProbes
+	held      holds
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
-	// remotePlans are packages a window had the host check, by digest.
-	remotePlans struct {
-		sync.Mutex
-		m  map[string]*host.Plan
-		by map[string]string // device → the token of what it last had checked
-	}
 	dispatch dispatchState
-	// grants are the workspace tasks the user agreed to (task.start),
-	// loaded on first use.
-	grantsMu sync.Mutex
-	// wtMu serializes worktree lookup+creation+grant recording of
-	// task.start, so two concurrent same-name tasks share one worktree.
-	wtMu   sync.Mutex
-	grants []TaskGrant
 	// delivery is the coding tasks' commit/publish service (codedelivery.go).
 	delivery *codeDelivery
 	inbox    inboxFiles
@@ -350,46 +387,19 @@ type App struct {
 	panel panelState
 	// queues serialize worktree tasks that share a slot (taskqueue.go).
 	queues taskQueues
-	// OnPanelTasks is called after the panel's tasks changed (the UI's
-	// redraw hook); set it before Start.
-	OnPanelTasks func()
+	// waits holds prompts whose runtime must restart first (runtimewait.go).
+	waits runtimeWaits
 	// remote bridges local approvals/questions with connected remote controllers.
 	remote *remoteBroker
-
-	// Bots is the bot registry, Board the cards kept here, Chats the
-	// conversations with bots as this device shows them (ADR 0012).
-	Bots  *bots.Store
-	Board *board.Store
-	Chats *bots.Chats
-	bots  botsState
-	// Workshop is 造 bot's draft area; maker its interviews and trials
-	// (botmaker.go).
-	Workshop *bots.Workshop
-	maker    makerState
-	// OrgBots, OrgBoard and OrgChats are the organisation's bots, their
-	// cards and conversations, under bot-org/ (botshare.go); imports and
-	// orgIncoming are the packages waiting on the add-contact page.
-	OrgBots     *bots.Store
-	OrgBoard    *board.Store
-	OrgChats    *bots.Chats
-	imports     *bots.Workshop
-	orgIncoming *bots.Workshop
+	bots   botsState
+	maker  makerState
 	// handIdle is the coding cards' turn reports waiting for their home
 	// (codecards.go).
 	handIdle handIdleState
 	// hands are cards' hands: the ones this device runs (for its own cards
 	// or another device's) and the stops waiting for a device (hands.go).
-	hands handsState
-	// OnBots is called after contacts, conversations, cards or the banners
-	// of bots working on this device changed (the UI's redraw hook); set
-	// it before Start.
-	OnBots func()
-	// Terminals bridges live terminal sessions (owned by the UI shell) with
-	// remote-control RPCs and snapshots (ADR 0014 phase 3).
-	Terminals TerminalHost
-
-	// modeLocks holds a *sync.Mutex per task (taskModeLock).
-	modeLocks sync.Map
+	hands   handsState
+	botLive botLive
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -406,12 +416,16 @@ func New(cfg Config) (*App, error) {
 	}
 	if cfg.Secrets == nil {
 		cfg.Secrets = credentials.MygoSecrets{}
+		if testing.Testing() {
+			cfg.Secrets = &credentials.MemorySecrets{}
+		}
 	}
 	devKey, err := id.EnsureKey(l.Identity(), l.DeviceKey(), cfg.Secrets)
 	if err != nil {
 		return nil, err
 	}
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
+	a.Vault = vault.New(filepath.Join(l.Root, "vault.bin"))
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
 	a.Sandboxes = a.newSandboxes()
 	if err := a.migrateModel(); err != nil {
@@ -426,7 +440,7 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.reviewRequest, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
@@ -443,11 +457,16 @@ func New(cfg Config) (*App, error) {
 	}
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
+		if a.tapReviewEvent(id, e) {
+			return
+		}
 		a.tapEvent(id, e)
 		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)
 		a.exportEvent(id, e)
+		a.botLiveEvent(id, e)
 		a.broadcastEvent(id, e)
+		a.alertEvent(id, e)
 		if a.OnEvent != nil {
 			a.OnEvent(id, e)
 		}
@@ -476,10 +495,14 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.ConfigureNetwork(curSettings.Remote.Punch, curSettings.Remote.AccountLocalOnly, curSettings.Remote.SignalURL)
 	m.Handler = a
+	m.PluginMessages = a.pluginMessage
 	a.Mesh = m
+	a.Screen = screen.New(m)
 	a.initBots()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
+	a.Bridge.ChatGPTAccess = a.chatGPTAccess
 	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
 		OnState:         a.sidecarState,
@@ -503,7 +526,8 @@ func New(cfg Config) (*App, error) {
 		},
 		Services: sidecar.Services{
 			Workspaces:        workspace.Source{Store: a.Workspaces},
-			UI:                cfg.SidecarUI,
+			CreateWorkspace:   a.assistantWorkspace,
+			UI:                &runtimeAutoInstallSink{a: a, inner: cfg.SidecarUI},
 			Inbox:             cfg.Inbox,
 			EnsureRuntime:     a.ensureForPlugin,
 			PromptRuntime:     a.promptPluginRuntime,
@@ -528,6 +552,7 @@ func New(cfg Config) (*App, error) {
 			Layers:            a.layersCall,
 			Sessions:          a.sessionsCall,
 			Bots:              botsService{a},
+			Mesh:              pluginMesh{a},
 		},
 	}
 	a.pluginChan.a = a
@@ -593,6 +618,9 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	started.Wait()
 	go a.runBots(ctx)
+	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
+		go a.detectLocalAgentBots(ctx)
+	}
 	if len(a.cfg.Preinstall) > 0 {
 		go a.preinstall(ctx)
 	}
@@ -602,11 +630,26 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	if a.Vault != nil {
+		a.Vault.Lock()
+	}
+	a.deviceRelays.Range(func(_, v any) bool { v.(context.CancelFunc)(); return true })
 	ctx := context.Background()
+	terms, _ := a.Terminals.(*HostTerminals)
+	if terms != nil {
+		terms.stopAdmission()
+	}
+	if a.Screen != nil {
+		a.Screen.Close()
+	}
 	if a.Mesh != nil {
 		a.Mesh.Close()
 	}
 	a.queueClose()
+	a.waitsClose()
+	if terms != nil {
+		terms.HangUp()
+	}
 	a.Sidecars.StopAll(ctx)
 	a.Runtimes.StopAll()
 	a.Sandboxes.CloseAll()
@@ -633,6 +676,89 @@ func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace
 	}
 	a.Sidecars.WorkspaceEvent(ctx, "created", sidecarView(w))
 	return w, nil
+}
+
+// assistantWorkspace is workspace.create: Index making the project folder
+// a task of hers runs in. "~/" is the user's home; the folder is made
+// when missing and must be under home; one that already is a workspace
+// gives that workspace back, so she may ask twice.
+func (a *App) assistantWorkspace(ctx context.Context, _ string, name, dir string) (*sidecar.Workspace, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	if rest, ok := strings.CutPrefix(dir, "~"); ok && (rest == "" || rest[0] == '/' || rest[0] == filepath.Separator) {
+		dir = filepath.Join(home, rest)
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("项目文件夹要写绝对路径或 ~/ 开头：%s", dir)
+	}
+	dir = filepath.Clean(dir)
+	// Links count where they lead: ~/link → /etc must not make /etc/x.
+	realHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil, err
+	}
+	outside := fmt.Errorf("项目文件夹要在用户目录（%s）下面：%s", home, dir)
+	if !underDir(home, dir) {
+		return nil, outside
+	}
+	if real, err := realExisting(dir); err != nil {
+		return nil, err
+	} else if !underDir(realHome, real) {
+		return nil, outside
+	}
+	theirs := func(w *workspace.Workspace) (*sidecar.Workspace, error) {
+		if w.OwnerName() != workspace.Personal {
+			return nil, fmt.Errorf("「%s」是组织或插件的工作区，不能作为个人项目：%s", w.Name, w.Dir)
+		}
+		v := sidecarView(w)
+		return &v, nil
+	}
+	if w, err := a.Workspaces.ByDir(dir); err != nil {
+		return nil, err
+	} else if w != nil {
+		return theirs(w)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	w, err := a.CreateWorkspace(ctx, name, dir)
+	if errors.Is(err, workspace.ErrTaken) {
+		// Made meanwhile, by a call of hers for the same folder.
+		if w, err := a.Workspaces.ByDir(dir); err == nil && w != nil {
+			return theirs(w)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return theirs(w)
+}
+
+// underDir reports whether p is strictly inside dir.
+func underDir(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// realExisting is p with its links resolved: the deepest part of it that
+// exists, resolved, joined to the rest that does not exist yet.
+func realExisting(p string) (string, error) {
+	rest := ""
+	for {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest), nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return "", fmt.Errorf("找不到 %s 的上级目录", p)
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
 }
 
 // Scratch is the name of the workspace in ScratchDir, which holds every
@@ -800,9 +926,7 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
-	if task != nil {
-		ctx = withPermission(ctx, task.Permission)
-	}
+	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())
 	}
@@ -831,7 +955,7 @@ func (a *App) taskWorktree(wsID string, task *tasks.Task) (*worktree.Info, error
 	if root, err := worktree.Available(w.Dir); err == nil {
 		worktree.Prune(root)
 	}
-	return nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", wt.Path)
+	return nil, fmt.Errorf("任务的分支文件夹已不存在：%s", wt.Path)
 }
 
 func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Info) (*alrt.Process, error) {
@@ -847,6 +971,9 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 		if err != nil {
 			return nil, err
 		}
+		if err := a.checkBotWorkspace(ctx, w.Dir); err != nil {
+			return nil, err
+		}
 		// Attached workspaces may run any registered executor (ADR 0008
 		// 决定 8); the org rules are in openOnce.
 		p, err := a.openOnce(ctx, w, kind, wt)
@@ -856,11 +983,7 @@ func (a *App) openRuntime(ctx context.Context, id, kind string, wt *worktree.Inf
 			}
 			return nil, err
 		}
-		wtName := ""
-		if wt != nil {
-			wtName = wt.Name
-		}
-		k := alrt.Key{Profile: w.Profile, Cwd: w.Dir, Kind: kind, Worktree: wtName, Permission: p.Spec.Permission}
+		k := p.Spec.Key()
 		now, err := a.Workspaces.Find(id)
 		if err != nil {
 			a.Runtimes.Stop(k)
@@ -886,6 +1009,9 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
+	orgWorkspace    string
+	orgSelection    *OrganizationModel
+	orgEnv          []string
 	routeGeneration string
 	kind            string
 	command         string
@@ -897,6 +1023,10 @@ type runtimeCmd struct {
 	// permissionMax is the organization's cap an Index launch keeps its
 	// sessions' modes within; "" is none.
 	permissionMax string
+	// botModel is the model a bot's brain runs on (botmodel.go); nil runs
+	// on the default credential and its model.
+	botModel *BotModel
+	botBrain bool
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
@@ -963,6 +1093,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 			return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook did not answer", w.Name, owner)
 		}
 		ownerEnv := hooks.EnvBy[owner]
+		if owner == CloisterOwner && native {
+			return nil, fmt.Errorf("请使用支持组织模型路由的 Index、Codex 或 DSH 运行时")
+		}
 		if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
 			return nil, fmt.Errorf("workspace %s belongs to %s, and it is blocked: %s", w.Name, owner, why)
 		}
@@ -983,6 +1116,17 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 				// the gateway base, the renewing credentials file and
 				// the gatehouse header. A plain provider_endpoint route
 				// without a gateway passes through as is.
+				if owner == CloisterOwner {
+					st, e := a.Settings()
+					if e != nil {
+						return nil, e
+					}
+					choice := st.OrganizationModel(w.ID)
+					pr.Model = choice.Model
+					rc.orgWorkspace = w.ID
+					rc.orgSelection = &choice
+					rc.orgEnv = ownerEnv
+				}
 				customEnv = orgCustomEnv(ownerEnv, pr.Model)
 				route = &sidecar.Provider{Route: "custom", Model: pr.Model}
 			}
@@ -1041,6 +1185,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	if wti != nil {
 		wtName = wti.Name
 		dir = wti.Dir()
+		if err := a.checkBotWorkspace(ctx, dir); err != nil {
+			return nil, err
+		}
 		// Index draws their writable boundary at the session cwd
 		// and cannot be widened per path; other runtimes get the git
 		// paths a commit inside the worktree writes (the spike's set).
@@ -1069,9 +1216,11 @@ func (a *App) pluginInstalled(name string) bool {
 }
 
 type lifecycle struct {
-	key    alrt.Key
-	ws     sidecar.Workspace
-	closed bool
+	started  time.Time
+	alertSeq map[string]int64
+	key      alrt.Key
+	ws       sidecar.Workspace
+	closed   bool
 }
 
 // opened sends opened the first time a runtime is seen. A runtime that
@@ -1086,7 +1235,7 @@ func (a *App) opened(p *alrt.Process, k alrt.Key, ws sidecar.Workspace) {
 	if a.life[p.ID] != nil {
 		return
 	}
-	l := &lifecycle{key: k, ws: ws}
+	l := &lifecycle{started: p.Started, key: k, ws: ws}
 	a.life[p.ID] = l
 	a.Sidecars.WorkspaceEvent(context.Background(), "opened", ws)
 	select {
@@ -1102,6 +1251,7 @@ func (a *App) closeLocked(l *lifecycle) {
 		return
 	}
 	l.closed = true
+	l.alertSeq = nil
 	a.Sidecars.WorkspaceEvent(context.Background(), "closed", l.ws)
 }
 
@@ -1123,6 +1273,7 @@ func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 	defer a.prunePluginVersions()
 	a.forgetPluginRuntime(runtimeID)
 	a.exportRuntimeExited(runtimeID)
+	a.forgetLiveRuntime(runtimeID)
 	a.lifeMu.Lock()
 	// A runtime not seen yet exited before OpenWorkspace got it back;
 	// opened closes it then.
@@ -1137,12 +1288,15 @@ func (a *App) runtimeExited(k alrt.Key, runtimeID string, err error) {
 }
 
 func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, extra []string, route *sidecar.Provider, owner string, tool bool, wtName, dir string, native bool) (*alrt.Process, error) {
+	a.botMemoryMu.RLock()
+	defer a.botMemoryMu.RUnlock()
 	a.pluginVersionsMu.RLock()
 	defer a.pluginVersionsMu.RUnlock()
 	s, err := a.Settings()
 	if err != nil {
 		return nil, err
 	}
+	memory := a.botMemoryPolicy(ctx, s, cwd, rc.botBrain)
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
@@ -1155,7 +1309,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// It does get the skills of the plugins the workspace enables, which
 		// load only on the user's (or the coding bot's) `/name`, and may read
 		// their packages (Charter ADR 0011 决定 7: pstack for a coding task).
-		skillDirs, readDirs, err := a.pluginSkillRoots(prof)
+		skillDirs, readDirs, err := a.pluginSkillRoots(prof, codingTask(ctx))
 		if err != nil {
 			return nil, err
 		}
@@ -1166,6 +1320,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
+			BotMemory:  memory,
 			Owner:      owner,
 			ReadOnly:   rc.readOnly,
 			Permission: rc.permission,
@@ -1178,7 +1333,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return nil, err
 	}
 	hostEnv := []string{"ALCOVE_PLUGIN_PACKAGES=" + packages}
-	skillDirs, err := a.pluginSkillDirs(prof)
+	skillDirs, err := a.pluginSkillDirs(prof, codingTask(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1190,7 +1345,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if dir != "" {
 		mcpDir = dir
 	}
-	mcpConfig, err := a.pluginMCPConfig(prof, mcpDir, rc.readOnly)
+	mcpConfig, err := a.runtimeMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool)
 	if err != nil {
 		return nil, err
 	}
@@ -1225,10 +1380,26 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	}
 	if route != nil {
 		effort, tuning := a.tuning(s, credentials.Credential{Provider: route.Route}, route.Model, nil)
+		if choice := rc.orgSelection; choice != nil {
+			effort = choice.Effort
+			tuning = append(tuning, "ALCOVE_ORG_SOURCE="+choice.Source())
+			if choice.Credential != "" {
+				channel, cancel, e := a.startDevice(ctx, rc.orgWorkspace, rc.orgEnv, *choice)
+				if e != nil {
+					soulCleanup()
+					return nil, e
+				}
+				cleanup := soulCleanup
+				soulCleanup = func() { cancel(); cleanup() }
+				extra = withoutEnv(extra, "ALCOVE_CUSTOM_HEADERS")
+				extra = append(extra, "ALCOVE_CUSTOM_HEADERS="+`{"X-Gatehouse-Source":"alcove","X-Alcove-Device-Channel":"`+channel+`"}`)
+			}
+		}
 		return a.ensure(ctx, alrt.LaunchSpec{
 			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
-			Tuning:        effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
+			BotMemory:     memory,
+			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
 			Permission:    rc.permission,
@@ -1240,6 +1411,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		})
 	}
 	credID := s.DefaultCredential
+	if bm := a.usableBotModel(rc.botModel); bm != nil {
+		credID = bm.Credential
+	}
 	if credID == "" {
 		list, err := a.Creds.List()
 		if err != nil {
@@ -1262,6 +1436,22 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		soulCleanup()
 		return nil, err
 	}
+	if bm := a.usableBotModel(rc.botModel); bm != nil && bm.Credential == credID && bm.Model != "" {
+		model = bm.Model
+		if provider == credentials.Custom {
+			replaced := false
+			for i, kv := range env {
+				if strings.HasPrefix(kv, "ALCOVE_CUSTOM_MODEL=") {
+					env[i] = "ALCOVE_CUSTOM_MODEL=" + model
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				env = append(env, "ALCOVE_CUSTOM_MODEL="+model)
+			}
+		}
+	}
 	var tr *toolRoute
 	if tool {
 		var toolEnv []string
@@ -1269,18 +1459,30 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			env = append(env, toolEnv...)
 		}
 	}
+	var chatGPTCredential string
+	if cr.Provider == credentials.ChatGPT {
+		chatGPTCredential = cr.ID
+	} else if tr != nil && tr.cred.Provider == credentials.ChatGPT {
+		chatGPTCredential = tr.cred.ID
+	}
+	if chatGPTCredential != "" && alrt.NormalizeKind(rc.kind) != alrt.KindIndex {
+		soulCleanup()
+		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
+	}
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
+		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
-		Tuning:        effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
-		Credential:    credID,
-		Permission:    rc.permission,
-		PermissionMax: rc.permissionMax,
+		Tuning:            effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
+		Credential:        credID,
+		ChatGPTCredential: chatGPTCredential,
+		Permission:        rc.permission,
+		PermissionMax:     rc.permissionMax,
 		// Plugin variables first: the credentials always win.
 		Env:           append(append(append(append(append([]string(nil), extra...), soulEnv...), tuning...), search...), env...),
 		HostEnv:       hostEnv,
@@ -1325,8 +1527,8 @@ const PluginReadDirsEnv = "ALCOVE_PLUGIN_READ_DIRS"
 
 // pluginSkillRoots is pluginSkillDirs for a native executor, and the
 // package directories those skills live in.
-func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err error) {
-	skillDirs, err = a.pluginSkillDirs(prof)
+func (a *App) pluginSkillRoots(prof string, coding bool) (skillDirs, readDirs string, err error) {
+	skillDirs, err = a.pluginSkillDirs(prof, coding)
 	if err != nil || skillDirs == "" {
 		return "", "", err
 	}
@@ -1354,8 +1556,8 @@ func (a *App) pluginSkillRoots(prof string) (skillDirs, readDirs string, err err
 	return skillDirs, strings.Join(roots, string(filepath.ListSeparator)), nil
 }
 
-func (a *App) pluginSkillDirs(prof string) (string, error) {
-	dirs, err := a.pluginSkillDirList(prof, true)
+func (a *App) pluginSkillDirs(prof string, coding bool) (string, error) {
+	dirs, err := a.pluginSkillDirList(prof, true, coding)
 	if err != nil {
 		return "", err
 	}
@@ -1365,7 +1567,11 @@ func (a *App) pluginSkillDirs(prof string) (string, error) {
 // pluginSkillDirList are the skill folders of the plugins enabled for
 // profile prof, by plugin name; warn logs an entry that is unavailable
 // (a launch does, the 「/」 menu reading them each time it opens does not).
-func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
+// A coding task's executor also gets pstack's whatever the profile (ADR
+// 0011 决定 7): Mason's brief starts with its /poteto-mode, in an
+// organisation workspace too, while the organisation's other tasks keep
+// their own list.
+func (a *App) pluginSkillDirList(prof string, warn, coding bool) ([]string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
 		return nil, err
@@ -1376,7 +1582,7 @@ func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
 	}
 	var dirs []string
 	for _, rec := range recs {
-		if !pluginEnabled(rec, kind) {
+		if !pluginEnabled(rec, kind) && !(coding && rec.Name == pstackPlugin && !rec.Incomplete) {
 			continue
 		}
 		root := a.Plugins.PackageDir(rec)
@@ -1398,6 +1604,16 @@ func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
 				}
 				continue
 			}
+			dir, err = a.pluginSkillDirOn(rec.Name, dir)
+			if err != nil {
+				if warn {
+					a.pluginLog(rec.Name, "warn", fmt.Sprintf("profile %s: skills of %q: %v", prof, rel, err))
+				}
+				continue
+			}
+			if dir == "" {
+				continue // every skill of it is turned off
+			}
 			dirs = append(dirs, dir)
 		}
 	}
@@ -1410,7 +1626,13 @@ func (a *App) pluginSkillDirList(prof string, warn bool) ([]string, error) {
 // disk); a busy one keeps it until its sessions are done, and so does one
 // held for a page the pane shows (PaneShows), until the page goes.
 func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, error) {
-	if p := a.Runtimes.Get(alrt.Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree}); p != nil && p.Spec.Owner == spec.Owner &&
+	// The key carries the tier: a task at a tier of its own runs a process
+	// of its own (ADR 0018), and looking the runtime up without it missed
+	// exactly those, so the comparisons below never ran for them and a
+	// switch of model or credential kept the old process (and the old
+	// model) running.
+	k := spec.Key()
+	if p := a.Runtimes.Get(k); p != nil && p.Spec.Owner == spec.Owner &&
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
 		(p.Spec.Credential != spec.Credential || p.Spec.Provider != spec.Provider || p.Spec.Model != spec.Model || p.Spec.Tuning != spec.Tuning ||
 			envValue(p.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != envValue(spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") ||
@@ -1475,16 +1697,54 @@ func (t *toolRoute) fingerprint() string {
 }
 
 // ModelInfo is what a runtime on cr's route knows of model: the bundled
-// catalog's facts, with the window cr's service states in its model list
-// (ReportedContext) in place of the catalog's. A gateway may serve a model
-// id at another capacity than its maker; what it reports is also the
-// widest a cap can take it to.
+// catalog's facts, overlaid with the window and reasoning efforts cr's
+// service advertised (ReportedContext / ReportedEfforts) and any per-model
+// user override (Efforts).
 func (a *App) ModelInfo(cr credentials.Credential, model string) catalog.Model {
 	m, _ := a.Catalog.Lookup(cr.Provider, model)
 	if n := cr.ReportedContext[model]; n > 0 {
 		m.Context, m.Max = n, n
 	}
+	if eff, ok := cr.ReportedEfforts[model]; ok {
+		m.Efforts = catalog.NormalizeEfforts(eff)
+	}
+	if eff, ok := cr.Efforts[model]; ok {
+		m.Efforts = catalog.NormalizeEfforts(eff)
+	}
 	return m
+}
+
+func modelEffortKey(credID, model string) string {
+	if credID == "" {
+		return model
+	}
+	return credID + "/" + model
+}
+
+// EffortFor returns the remembered reasoning effort for (credID, model),
+// falling back to the legacy global ReasoningEffort when none is stored.
+func (s Settings) EffortFor(credID, model string) string {
+	if s.ModelEfforts != nil {
+		if v, ok := s.ModelEfforts[modelEffortKey(credID, model)]; ok {
+			return v
+		}
+	}
+	return s.ReasoningEffort
+}
+
+// SetEffortFor records effort for (credID, model) and updates the global
+// ReasoningEffort field for compatibility with older clients.
+func (s *Settings) SetEffortFor(credID, model, effort string) {
+	s.ReasoningEffort = effort
+	if model == "" {
+		return
+	}
+	next := make(map[string]string, len(s.ModelEfforts)+1)
+	for k, v := range s.ModelEfforts {
+		next[k] = v
+	}
+	next[modelEffortKey(credID, model)] = effort
+	s.ModelEfforts = next
 }
 
 // ContextCaps are the context sizes offered besides a model's own
@@ -1536,8 +1796,8 @@ func (a *App) served(cr credentials.Credential, model string) servedModel {
 func (a *App) tuning(s Settings, cr credentials.Credential, model string, tool *toolRoute) (effort string, env []string) {
 	route := cr.Provider
 	main := a.served(cr, model)
-	if main.model.Supports(s.ReasoningEffort) {
-		effort = s.ReasoningEffort
+	if want := s.EffortFor(cr.ID, model); main.model.Supports(want) {
+		effort = want
 	}
 	// A cap past the runtime's window, up to the widest a catalog states,
 	// widens it; one below scales the compaction ratios, so a conversation
@@ -1662,7 +1922,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() || !filepath.IsAbs(cwd) {
 		return handle, fmt.Errorf("runtime.ensure: %q is not an existing absolute directory", cwd)
 	}
-	rc := runtimeCmd{kind: kind, routeGeneration: generation}
+	rc := runtimeCmd{kind: kind, routeGeneration: generation, botBrain: true}
 	handle.Kind = kind
 	switch kind {
 	case alrt.KindIndex:
@@ -1675,7 +1935,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	case "dsh":
 		provider, ok := a.Runtimes.Provider(kind)
 		if !ok {
-			return handle, &jsonrpc.Error{Code: -32021, Message: "dsh 运行时未安装或尚未就绪"}
+			return handle, &jsonrpc.Error{Code: -32021, Message: "Index 未安装或尚未就绪"}
 		}
 		rc.command, rc.args = provider.Command, slices.Clone(provider.Args)
 		env = append(slices.Clone(provider.Env), env...)
@@ -1712,6 +1972,10 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		// workspace (ADR 0010 decision 4); a runtime an organisation holds
 		// never does, whatever the plugin asked.
 		env = append(env, PersonalHomeEnv+"="+a.Layout.PersonalHome())
+	}
+	if owner == "" {
+		// A bot's brain runs on the model its owner picked for it.
+		rc.botModel = a.botModelForDir(cwd)
 	}
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {
@@ -1825,6 +2089,7 @@ func (a *App) InstallPlugin(ctx context.Context, plan *host.Plan) (*host.Install
 	if err != nil {
 		return nil, err
 	}
+	a.markRuntimeAutoInstall(*rec)
 	if rec.Sidecar != "" {
 		a.Sidecars.Start(ctx, a.sidecarSpec(*rec))
 	}
@@ -1833,6 +2098,7 @@ func (a *App) InstallPlugin(ctx context.Context, plan *host.Plan) (*host.Install
 
 // UninstallPlugin stops its sidecar, then removes the package everywhere.
 func (a *App) UninstallPlugin(ctx context.Context, name string) error {
+	a.clearRuntimeAutoInstall(name)
 	a.Sidecars.Stop(ctx, name)
 	a.stopOwnRuntimes(name)
 	// Secrets go first: if the credential store refuses, the plugin stays
@@ -1916,11 +2182,29 @@ func (a *App) SaveSettings(s Settings) error {
 	if err := s.NetworkProxy.Validate(); err != nil {
 		return err
 	}
+	a.botMemoryMu.Lock()
 	a.mu.Lock()
 	err := fsutil.WriteJSON(a.Layout.Settings(), s, 0o600)
 	a.mu.Unlock()
+	if err == nil && a.Runtimes != nil {
+		shared := s.Bots.Memory == BotMemoryShared
+		var stopping sync.WaitGroup
+		for _, runtime := range a.Runtimes.List() {
+			if process := a.Runtimes.Get(runtime.Key); process != nil && process.Spec.BotMemory.Enabled() && process.Spec.BotMemory.Shared != shared {
+				stopping.Go(func() { _ = process.Stop(0) })
+			}
+		}
+		stopping.Wait()
+	}
+	a.botMemoryMu.Unlock()
+	if err == nil && s.Bots.ManualReview {
+		a.grantsMu.Lock()
+		a.choices = nil
+		a.grantsMu.Unlock()
+	}
 	if err == nil && a.Mesh != nil {
 		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
+		a.Mesh.ConfigureNetwork(s.Remote.Punch, s.Remote.AccountLocalOnly, s.Remote.SignalURL)
 	}
 	return err
 }

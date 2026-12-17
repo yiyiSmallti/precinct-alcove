@@ -22,3 +22,17 @@ func TestEnvForOwnerWins(t *testing.T) {
 		t.Fatalf("EnvFor(\"\") = %v", got)
 	}
 }
+
+func TestLinkPlugin(t *testing.T) {
+	for url, want := range map[string]string{
+		"alcove://plugin/@precinct/cloister/join?server=https://a.example.com/x": "@precinct/cloister",
+		"alcove://plugin/@precinct/cloister?x=1":                                 "@precinct/cloister",
+		"alcove://plugin/daily/open":                                             "daily",
+		"alcove://other/x":                                                       "",
+		"https://example.com":                                                    "",
+	} {
+		if got := LinkPlugin(url); got != want {
+			t.Errorf("LinkPlugin(%q) = %q, want %q", url, got, want)
+		}
+	}
+}

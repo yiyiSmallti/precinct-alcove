@@ -1,11 +1,13 @@
 {
   "id": "code",
-  "version": 3,
+  "version": 4,
   "name": "Mason",
   "signature": "写代码、改 bug、开 PR：仓库在哪台设备上就去哪台做",
   "source": "first-party",
   "brain": { "runtime": "index", "credential": "default", "model": "default" },
+  "skills": ["poteto-mode"],
   "tools": ["web_search", "web_fetch", "memory_*", "card_*", "code_task"],
+  "requires": { "plugins": ["@precinct/pstack"] },
   "triggers": [{ "kind": "chat" }, { "kind": "card" }],
   "hands": { "sandbox": false, "executors": ["claude-code", "codex"], "devices": "any", "workspaces": "ask", "concurrency": 1 },
   "permissions": { "assign": [] }

@@ -134,7 +134,7 @@ type layerNotes struct {
 }
 
 // ErrUndoing refuses a prompt while the session's last turn is being undone.
-var ErrUndoing = errors.New("正在撤销这个会话的上一轮，撤销完再发")
+var ErrUndoing = errors.New("正在撤销这个任务的上一轮，撤销完再发")
 
 var notes layerNotes
 
@@ -199,10 +199,13 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 			return a.OpenTaskRuntime(ctx, wsID, &task)
 		}
 		kind = task.RuntimeKind()
-		ctx = withPermission(ctx, task.Permission)
+		ctx = withTask(ctx, &task)
 	}
 	w, err := a.Workspaces.Find(wsID)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.checkBotWorkspace(ctx, w.Dir); err != nil {
 		return nil, err
 	}
 	use, why := a.layerPlan(w)
@@ -342,6 +345,20 @@ func (a *App) layerEvent(runtimeID string, e alrt.Event) {
 	}
 	if _, ok := a.Layers.Get(wsID, st.SessionID); ok {
 		go a.LayerTurnEnded(wsID, st.SessionID)
+	} else if a.Workspaces != nil && a.Sidecars != nil {
+		go func() {
+			if w, err := a.Workspaces.Find(wsID); err == nil {
+				a.notifyWorkspaceIdle(w)
+			}
+		}()
+	}
+}
+
+// Notify only the owner, without sending session text or identifiers.
+// Layered sessions must finish merging before the owner scans the folder.
+func (a *App) notifyWorkspaceIdle(w *workspace.Workspace) {
+	if owner := w.OwnerName(); owner != workspace.Personal && a.Sidecars != nil {
+		a.Sidecars.NotifyGranted(owner, "workspace_hook", "onWorkspaceEvent", map[string]any{"kind": "idle", "workspace": sidecarView(w)})
 	}
 }
 
@@ -383,6 +400,9 @@ func (a *App) layerTurnEnd(wsID, sid string) {
 	defer cancel()
 	s, err := a.Layers.TurnEnd(ctx, layerWorkspace(w), sid)
 	a.layerEventOut(wsID, sid, s, err)
+	if err == nil {
+		a.notifyWorkspaceIdle(w)
+	}
 }
 
 // layerEventOut records each merge outcome of a layered session (wsID, the
@@ -680,7 +700,7 @@ func (a *App) CompactLayers(ctx context.Context, wsID string) error {
 			continue
 		}
 		if p := a.Runtimes.Get(k); p != nil && p.Busy() {
-			return errors.New("这个工作区有会话正在跑，等它这一轮结束再清理")
+			return errors.New("这个工作区有任务正在跑，等它这一轮结束再清理")
 		}
 		stop = append(stop, k)
 	}
@@ -839,4 +859,16 @@ func (a *App) layerBusy(w *workspace.Workspace, sid string) bool {
 		}
 	}
 	return false
+}
+
+// layerHooks are the UI's hooks for session layers, kept on App.
+type layerHooks struct {
+	// OnLayers is called after a session layer's state changed (the UI's
+	// redraw hook); set it before Start.
+	OnLayers func(wsID, sessionID string)
+	// OnLayerEvent is told each merge back's outcome (layerEventOut).
+	OnLayerEvent func(wsID, sessionID string, ev map[string]any)
+	// OnPurgeSessions hangs up an org workspace's sessions the runtime
+	// manager does not hold (terminal sessions) before its layers go.
+	OnPurgeSessions func(wsID string)
 }

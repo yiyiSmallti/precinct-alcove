@@ -14,6 +14,7 @@ let package = Package(
     targets: [
         .target(name: "AlcoveKit"),
         .executableTarget(name: "alcove-mobile-probe", dependencies: ["AlcoveKit"]),
+        .testTarget(name: "AlcoveKitTests", dependencies: ["AlcoveKit"]),
     ],
     swiftLanguageModes: [.v5]
 )

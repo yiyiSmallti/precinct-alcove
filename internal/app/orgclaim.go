@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"sync"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/orgclaim"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -127,4 +128,12 @@ func (a *App) memberPeer(p mesh.TrustedPeer) bool {
 // claim's to prove.
 func orgDevice(p mesh.TrustedPeer) bool {
 	return p.Role == mesh.RoleFull && !p.ControllerOnly && sameAccount(&p)
+}
+
+// memberClaimState is the checked member claims kept on App.
+type memberClaimState struct {
+	// claims are the member claims the member's other devices last showed
+	// that checked out, by device (orgclaim.go).
+	memberClaimsMu sync.Mutex
+	memberClaims   map[string]string
 }

@@ -205,7 +205,7 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 	}
 	a.hands.mu.Unlock()
 	for _, ex := range req.Executors {
-		if !a.executorReady(ex) {
+		if !a.executorReady(home, req.BotID, ex) {
 			return mesh.SandboxOpenResponse{}, errCard("这台设备没有可用的执行者 %s", ex)
 		}
 	}
@@ -252,7 +252,7 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 	a.handLog(home, mesh.MethodSandboxOpen, req.HandRef, req.Reason)
 	a.botsChanged() // the banner
 	if home != a.Identity.ID && a.cfg.Notify != nil {
-		a.cfg.Notify("「"+req.BotName+"」在这台设备上干活", fmt.Sprintf("「%s」正在这台设备上做「%s」（住处：%s）", req.BotName, req.CardTitle, homeName))
+		a.cfg.Notify("「"+req.BotName+"」在这台设备上干活", fmt.Sprintf("「%s」正在这台设备上做「%s」（设备：%s）", req.BotName, req.CardTitle, homeName))
 	}
 	return mesh.SandboxOpenResponse{SandboxID: h.SandboxID, Platform: a.Sandboxes.Kind()}, nil
 }
@@ -279,10 +279,19 @@ func parseWallTime(s string) (time.Duration, error) {
 	return time.ParseDuration(s)
 }
 
-func (a *App) executorReady(kind string) bool {
-	kind = alrt.NormalizeKind(kind)
+// Index runs only for a local personal bot explicitly given that runtime.
+// An omitted executor must never select it through NormalizeKind.
+func (a *App) executorReady(home, botID, kind string) bool {
+	if kind == alrt.KindIndex {
+		if home != a.Identity.ID || isOrgBot(botID) {
+			return false
+		}
+		if b, ok := a.localBot(botID); !ok || b.Home != home || b.Source == bots.SourceOrg || !slices.Contains(b.Hands.Executors, kind) {
+			return false
+		}
+	}
 	for _, p := range a.AvailableRuntimes() {
-		if alrt.NormalizeKind(p.Kind) == kind && kind != alrt.KindIndex {
+		if p.Kind == kind {
 			return p.Ready
 		}
 	}
@@ -427,8 +436,8 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	if strings.TrimSpace(req.Brief) == "" {
 		return mesh.TaskStartResponse{}, errCard("执行者要一段说明（brief）")
 	}
-	kind := alrt.NormalizeKind(req.Executor)
-	if kind == alrt.KindIndex || !a.executorReady(kind) {
+	kind := req.Executor
+	if !a.executorReady(home, req.BotID, kind) {
 		return mesh.TaskStartResponse{}, errCard("这台设备没有可用的执行者 %s", req.Executor)
 	}
 	w, err := a.Workspaces.Find(req.WorkspaceID)
@@ -436,7 +445,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 		return mesh.TaskStartResponse{}, errCard("工作区 %s 不在这台设备上", req.WorkspaceID)
 	}
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
-		return mesh.TaskStartResponse{}, errCard("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+		return mesh.TaskStartResponse{}, errCard("分支名由小写字母、数字和连字符组成，不超过 64 字")
 	}
 	if req.TaskID != "" {
 		return a.hostCodeTaskStart(ctx, home, h, w, kind, req)
@@ -454,7 +463,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	wt, werr := a.PrepareWorktree(w, name)
 	if werr != nil {
 		if _, aerr := worktree.Available(w.Dir); aerr == nil {
-			return mesh.TaskStartResponse{}, errCard("建 worktree 失败：%v", werr)
+			return mesh.TaskStartResponse{}, errCard("建分支失败：%v", werr)
 		}
 		wt = nil // not a repository: the executor runs in the workspace itself
 	}
@@ -471,7 +480,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	if err != nil {
 		return mesh.TaskStartResponse{}, err
 	}
-	ex := mesh.HostExec{WorkspaceID: w.ID, SessionID: sid, Executor: kind, Profile: proc.Spec.Profile, Cwd: proc.Spec.Cwd, Worktree: proc.Spec.Worktree}
+	ex := mesh.HostExec{WorkspaceID: w.ID, SessionID: sid, Executor: proc.Spec.Kind, Profile: proc.Spec.Profile, Cwd: proc.Spec.Cwd, Worktree: proc.Spec.Worktree, Permission: proc.Spec.Key().Permission, BotMemory: proc.Spec.BotMemory.Enabled()}
 	a.hands.mu.Lock()
 	h.Executors = append(h.Executors, ex)
 	a.hands.mu.Unlock()
@@ -538,7 +547,16 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 	wait := a.handStopWait()
 	allStopped := true
 	for _, ex := range h.Executors {
-		k := alrt.Key{Profile: ex.Profile, Cwd: ex.Cwd, Kind: ex.Executor, Worktree: ex.Worktree}
+		k := alrt.Key{Profile: ex.Profile, Cwd: ex.Cwd, Kind: alrt.NormalizeKind(ex.Executor), Worktree: ex.Worktree, Permission: ex.Permission, BotMemory: ex.BotMemory}
+		a.sessions.mu.Lock()
+		var runtimeID string
+		if session := a.sessions.get(ex.WorkspaceID, ex.SessionID); session != nil {
+			runtimeID = session.runtime
+		}
+		a.sessions.mu.Unlock()
+		if process := a.Runtimes.ByID(runtimeID); process != nil && process.Spec.BotMemory.Enabled() {
+			k = process.Spec.Key()
+		}
 		st := mesh.ExecutorStopped{SessionID: ex.SessionID}
 		info, running := a.runtimeOf(k)
 		if running {
@@ -546,7 +564,7 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 			_ = a.CancelSession(cctx, info.ID, ex.SessionID)
 			cancel()
 		}
-		if running && ex.Worktree == "" {
+		if running && k.Worktree == "" {
 			// A runtime shared with the owner's own sessions: wait for this
 			// session's turn to end before ending the process.
 			deadline := time.Now().Add(wait)
@@ -571,7 +589,7 @@ func (a *App) hostStop(ctx context.Context, home, card string) (mesh.TaskCancelR
 		}
 		info, still := a.runtimeOf(k)
 		// Its own process must be gone; in a shared one, its turn must be.
-		st.Stopped = !still || (ex.Worktree == "" && !slices.Contains(info.Running, ex.SessionID))
+		st.Stopped = !still || (k.Worktree == "" && !slices.Contains(info.Running, ex.SessionID))
 		if st.Detail == "" {
 			if st.Stopped {
 				st.Detail = "已退出"
@@ -850,10 +868,10 @@ func (a *App) openHand(ctx context.Context, c board.Card, b bots.Bot, deviceID, 
 	if c.Device != "" && c.Device != "auto" && c.Origin == "me" {
 		a.setLastOwner(b.ID, c.Device)
 	}
-	text := fmt.Sprintf("这件事我在『%s』上做：%s。要换就点「换一台」。", pick.DeviceName, reason)
+	text := fmt.Sprintf("这件事我在『%s』上做：%s。要换就点「换一台」。", DeviceTitle(pick.DeviceName), reason)
 	if skip != "" {
-		text = fmt.Sprintf("已在『%s』上停下，改在『%s』上做：%s。在『%s』的 worktree 里做过的改动还留在那台上：要么从头来，要么等它回来再接着做。",
-			a.deviceName(skip), pick.DeviceName, reason, a.deviceName(skip))
+		text = fmt.Sprintf("已在『%s』上停下，改在『%s』上做：%s。在『%s』上做过的改动还留在那台设备：要么从头来，要么等它回来再接着做。",
+			DeviceTitle(a.deviceName(skip)), DeviceTitle(pick.DeviceName), reason, DeviceTitle(a.deviceName(skip)))
 	}
 	a.handSay(b.ID, c.ID, deviceID, text)
 	a.boardChanged()
@@ -1026,7 +1044,7 @@ func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTa
 	if err != nil {
 		return mesh.TaskStartResponse{}, err
 	}
-	if !slices.ContainsFunc(b.Hands.Executors, func(e string) bool { return alrt.NormalizeKind(e) == alrt.NormalizeKind(in.Executor) }) {
+	if in.Executor == "" || !slices.Contains(b.Hands.Executors, in.Executor) {
 		return mesh.TaskStartResponse{}, errCard("「%s」不能用执行者 %s（hands.executors 里没有）", b.SoulName, in.Executor)
 	}
 	// An executor runs only in the workspace the owner bound the card to.
@@ -1338,11 +1356,11 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 			if !board.Terminal(x.State) {
 				x.State = board.Waiting
 			}
-			x.Note = "『" + x.Hand.DeviceName + "』离线了"
+			x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』离线了"
 			changed = true
 		case reachable && hosted != nil && !hosted[x.ID]:
 			endRun(x, a.now(), "lost")
-			x.Note = "『" + x.Hand.DeviceName + "』上的手已经不在了（那台设备重启过或已停下）"
+			x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』上的手已经不在了（那台设备重启过或已停下）"
 			x.Hand = nil
 			if !board.Terminal(x.State) {
 				x.State = board.Waiting

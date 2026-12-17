@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
@@ -69,7 +70,7 @@ func (a *App) TaskDiff(ctx context.Context, req mesh.DiffRequest) (*worktree.Dif
 		}
 		wt := a.PanelTaskWorktree(req.Plugin, t.WorkspaceID, t.Worktree)
 		if wt == nil {
-			return nil, errors.New("这个任务没有独立 worktree，看不到 diff")
+			return nil, errors.New("这个任务没在独立副本里跑，没有改动可以对比")
 		}
 		return worktree.DiffWorktree(wt)
 	}
@@ -83,7 +84,7 @@ func (a *App) TaskDiff(ctx context.Context, req mesh.DiffRequest) (*worktree.Dif
 	if a.LayerStatus(req.WorkspaceID, req.TaskID).Layer != nil {
 		return a.LayerDiff(ctx, req.WorkspaceID, req.TaskID)
 	}
-	return nil, errors.New("这个任务没有独立 worktree，看不到 diff")
+	return nil, errors.New("这个任务没在独立副本里跑，没有改动可以对比")
 }
 
 // reviewList is a task's comments, the sent ones marked when their lines
@@ -239,11 +240,11 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
-		ht, ok := a.Terminals.(*HostTerminals)
+		tc, ok := a.Terminals.(TerminalController)
 		if !ok {
-			return nil, true, errors.New("这台设备的终端会话由窗口开")
+			return nil, true, errors.New("这台设备不能从别的设备打开终端会话")
 		}
-		if err := ht.Resume(ctx, req.WorkspaceID, req.SessionID); err != nil {
+		if err := tc.RemoteTerminalResume(ctx, req.WorkspaceID, req.SessionID); err != nil {
 			return nil, true, err
 		}
 		return map[string]bool{"ok": true}, true, nil
@@ -252,11 +253,17 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
-		ht, ok := a.Terminals.(*HostTerminals)
-		if !ok {
-			return nil, true, errors.New("这台设备的终端会话由窗口开")
+		if len(req.Data) == 0 {
+			return map[string]bool{"ok": true}, true, nil
 		}
-		return map[string]bool{"ok": true}, true, ht.Input(req.SessionID, req.Data)
+		if len(req.Data) > maxTerminalInput {
+			return bad(fmt.Errorf("一次输入不能超过 %d KB", maxTerminalInput>>10))
+		}
+		tc, ok := a.Terminals.(TerminalController)
+		if !ok {
+			return nil, true, errors.New("这台设备不能从别的设备输入终端")
+		}
+		return map[string]bool{"ok": true}, true, tc.RemoteTerminalInput(req.WorkspaceID, req.SessionID, req.Data)
 	case mesh.MethodTerminalStart:
 		var req mesh.TerminalStartRequest
 		if err := json.Unmarshal(params, &req); err != nil {
@@ -266,7 +273,7 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if !ok {
 			return nil, true, errors.New("这台设备的终端会话由窗口开")
 		}
-		id, err := ht.Start(ctx, req.WorkspaceID, req.Program)
+		id, err := ht.launch(ctx, req.WorkspaceID, req.Program, nil, req.Options)
 		if err != nil {
 			return nil, true, err
 		}
@@ -381,4 +388,14 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		return map[string]bool{"ok": true}, true, nil
 	}
 	return nil, false, nil
+}
+
+// remotePlanState is the packages windows had the host check, kept on App.
+type remotePlanState struct {
+	// remotePlans are packages a window had the host check, by digest.
+	remotePlans struct {
+		sync.Mutex
+		m  map[string]*host.Plan
+		by map[string]string // device → the token of what it last had checked
+	}
 }

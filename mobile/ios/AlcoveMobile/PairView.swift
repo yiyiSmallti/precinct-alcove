@@ -36,10 +36,18 @@ struct PairView: View {
     // MARK: the form
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 14) {
             hero
             DesktopPath()
-            QRScanBox(ratio: 1.2, paused: busy) { scanned in
+            HStack {
+                Text("2 · 用手机扫描二维码").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("改用配对码") { typing = true }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .disabled(busy)
+            }
+            QRScanBox(ratio: 1.2, paused: busy || typing) { scanned in
                 code = scanned
                 Task { await pair() }
             }
@@ -79,9 +87,6 @@ struct PairView: View {
                     .overlay(RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous).strokeBorder(Pc.line, lineWidth: 1))
                 }
             }
-            if let error {
-                Banner(tone: .failed, text: error) {}
-            }
         }
         .padding(.horizontal, 20)
         .padding(.top, onboarding ? 28 : 12)
@@ -92,11 +97,11 @@ struct PairView: View {
     private var hero: some View {
         if onboarding {
             VStack(alignment: .leading, spacing: 14) {
-                ZStack {
-                    MarkGlow(phase: .idle, size: 120)
-                    IndexMark(phase: .idle, size: 56)
-                }
-                .frame(width: 64, height: 64)
+                Image("index-avatar")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 64, height: 64)
+                    .clipShape(Circle())
                 .padding(.leading, -4)
                 Text("连接你的电脑").font(.pcGreeting).foregroundStyle(Pc.ink)
             }
@@ -108,6 +113,7 @@ struct PairView: View {
     @ViewBuilder
     private var bottomBar: some View {
         VStack(spacing: 4) {
+            if let error { Banner(tone: .failed, text: error) {} }
             if let paired {
                 Button("一致，开始使用") {
                     if !onboarding { dismiss() }
@@ -129,7 +135,7 @@ struct PairView: View {
                     if busy {
                         HStack(spacing: 8) { Spinner(size: 16, color: Pc.ink3); Text("正在建立加密连接…") }
                     } else {
-                        Text("配对")
+                        Text("使用配对码连接")
                     }
                 }
                 .buttonStyle(.pcPrimary)
@@ -169,9 +175,12 @@ private struct DesktopPath: View {
                 .foregroundStyle(Pc.accent)
                 .frame(width: 32, height: 32)
                 .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
-            Text("设置 › 设备 › 生成配对码")
-                .font(.subheadline)
-                .foregroundStyle(Pc.ink)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("1 · 在电脑上打开 Alcove").fontWeight(.semibold)
+                Text("设置 › 设备 › 生成配对码")
+            }
+            .font(.subheadline)
+            .foregroundStyle(Pc.ink)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
@@ -218,12 +227,33 @@ private struct SafetyCheck: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(desk.safetyNumber)
                 .accessibilityIdentifier("pair-safety")
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "desktopcomputer").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
-                    Text("电脑：设置 › 设备 › 已信任设备")
-                        .font(.footnote)
-                        .foregroundStyle(Pc.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if desk.isDemo {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "play.display").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Text("这是演示电脑：它在手机里模拟，没有连接任何真实电脑，安全码只作展示。不需要时，可以像其他电脑一样在设置里忘记它。")
+                            .font(.footnote)
+                            .foregroundStyle(Pc.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityIdentifier("pair-demo")
+                } else {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "desktopcomputer").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Text("电脑：设置 › 设备 › 已信任设备")
+                            .font(.footnote)
+                            .foregroundStyle(Pc.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: desk.reachableOutside ? "globe" : "wifi").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Text(desk.reachableOutside
+                             ? "\(desk.reachNote)。"
+                             : "这台电脑只开了局域网连接：手机离开这个网络后一般连不上。要在外面也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继，再重新配对。")
+                            .font(.footnote)
+                            .foregroundStyle(Pc.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityIdentifier("pair-reach")
                 }
                 Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
                 Button {

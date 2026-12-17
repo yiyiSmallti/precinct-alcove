@@ -128,7 +128,7 @@ func dailyInstalled(a *app.App) error {
 }
 
 func dailyMCP(a *app.App, cwd string) error {
-	p := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: cwd})
+	p := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: cwd, BotMemory: true})
 	if p == nil {
 		return fmt.Errorf("no daily Index runtime in %s", cwd)
 	}

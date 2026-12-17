@@ -29,13 +29,16 @@ const (
 
 // TrustedPeer is a paired device stored in mesh/peers.json.
 type TrustedPeer struct {
-	DeviceID     string    `json:"deviceId"`
-	DeviceName   string    `json:"deviceName"`
-	PublicKey    string    `json:"publicKey"` // base64 Ed25519 pubkey
-	Fingerprint  string    `json:"fingerprint"`
-	SafetyNumber string    `json:"safetyNumber"`
-	DirectAddrs  []string  `json:"directAddrs,omitempty"`
-	RelayAddr    string    `json:"relayAddr,omitempty"`
+	DeviceID     string   `json:"deviceId"`
+	DeviceName   string   `json:"deviceName"`
+	PublicKey    string   `json:"publicKey"` // base64 Ed25519 pubkey
+	Fingerprint  string   `json:"fingerprint"`
+	SafetyNumber string   `json:"safetyNumber"`
+	DirectAddrs  []string `json:"directAddrs,omitempty"`
+	RelayAddr    string   `json:"relayAddr,omitempty"`
+	// Signal is the signaling service the peer said (in its pairing code)
+	// it can be found through for hole punching; "" when it said none.
+	Signal       string    `json:"signal,omitempty"`
 	Role         string    `json:"role"` // RoleFull or RoleReadOnly
 	AuthProvider string    `json:"authProvider,omitempty"`
 	AccountLabel string    `json:"accountLabel,omitempty"`
@@ -45,6 +48,9 @@ type TrustedPeer struct {
 	// app): it dials in and never listens, so it is never dialed or offered
 	// as a device to switch to.
 	ControllerOnly bool `json:"controllerOnly,omitempty"`
+	// AccountGranted (phones only) records that the user handed this
+	// desktop's account to the phone; see AccountGrant.
+	AccountGranted bool `json:"accountGranted,omitempty"`
 }
 
 // PubKey decodes the peer's Ed25519 public key.
@@ -58,14 +64,17 @@ func (p TrustedPeer) PubKey() (ed25519.PublicKey, error) {
 
 // PairingInvite is encoded into a shareable one-time pairing string.
 type PairingInvite struct {
-	Version    int       `json:"v"`
-	DeviceID   string    `json:"id"`
-	DeviceName string    `json:"name"`
-	PublicKey  string    `json:"pub"`
-	Token      string    `json:"tok"`
-	Addrs      []string  `json:"addrs,omitempty"`
-	RelayAddr  string    `json:"relay,omitempty"`
-	ExpiresAt  time.Time `json:"exp"`
+	Version    int      `json:"v"`
+	DeviceID   string   `json:"id"`
+	DeviceName string   `json:"name"`
+	PublicKey  string   `json:"pub"`
+	Token      string   `json:"tok"`
+	Addrs      []string `json:"addrs,omitempty"`
+	RelayAddr  string   `json:"relay,omitempty"`
+	// Signal is the signaling service the device registers at for hole
+	// punching (docs/mesh-nat-traversal.md §8.0), when it is turned on.
+	Signal    string    `json:"sig,omitempty"`
+	ExpiresAt time.Time `json:"exp"`
 }
 
 const pairPrefix = "alcove-pair:v1:"
@@ -376,4 +385,54 @@ func newPairToken() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// SetAccountGranted records whether the user handed the account to the
+// trusted phone deviceID.
+func (s *PeerStore) SetAccountGranted(deviceID string, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	peers, err := s.listLocked()
+	if err != nil {
+		return err
+	}
+	for i := range peers {
+		if peers[i].DeviceID == deviceID {
+			peers[i].AccountGranted = on
+			return fsutil.WriteJSON(s.Path, peers, 0o600)
+		}
+	}
+	return errors.New("peer not found")
+}
+
+// saveAccountPeer never lifts a revocation or replaces an existing key or role.
+func (s *PeerStore) saveAccountPeer(p TrustedPeer) (TrustedPeer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	revoked, err := s.loadRevokedLocked()
+	if err != nil || revoked[p.DeviceID] {
+		return TrustedPeer{}, errNoLongerTrusted
+	}
+	peers, err := s.listLocked()
+	if err != nil {
+		return TrustedPeer{}, err
+	}
+	for i, old := range peers {
+		if old.DeviceID != p.DeviceID {
+			continue
+		}
+		if old.PublicKey != p.PublicKey || old.ControllerOnly != p.ControllerOnly {
+			return TrustedPeer{}, errNoLongerTrusted
+		}
+		if p.Signal != "" {
+			old.Signal = p.Signal
+		}
+		if len(p.DirectAddrs) > 0 {
+			old.DirectAddrs = p.DirectAddrs
+		}
+		old.LastSeen = p.LastSeen
+		peers[i] = old
+		return old, fsutil.WriteJSON(s.Path, peers, 0o600)
+	}
+	return p, fsutil.WriteJSON(s.Path, append(peers, p), 0o600)
 }

@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +34,14 @@ type Status struct {
 	// HasManager is set when Manager itself is on the PATH, so that the
 	// agent can be installed.
 	HasManager bool
+	// Latest is the newest version its package manager offers, "" when
+	// unknown (an install script's agent, or the registry did not answer).
+	Latest string
+}
+
+// Outdated reports whether Latest is newer than the installed Version.
+func (s Status) Outdated() bool {
+	return s.Version != "" && s.Latest != "" && CompareVersions(s.Latest, s.Version) > 0
 }
 
 // Installed reports whether the login shell finds the agent.
@@ -60,6 +71,30 @@ func (r Report) Installed() []Status {
 	for _, s := range r.Agents {
 		if s.Installed() {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// InstalledAgents returns the catalog definitions of the installed agents.
+func (r Report) InstalledAgents() []Agent {
+	var out []Agent
+	for _, s := range r.Agents {
+		if s.Installed() {
+			out = append(out, s.Agent)
+		}
+	}
+	return out
+}
+
+// DetectInstalled returns the catalog agents found on the user's login shell
+// PATH, without running version or package-manager registry checks.
+func DetectInstalled(ctx context.Context) []Agent {
+	path := LoginPATH(ctx)
+	var out []Agent
+	for _, a := range Catalog {
+		if LookPath(a.ID, path) != "" {
+			out = append(out, a)
 		}
 	}
 	return out
@@ -100,12 +135,22 @@ func Detect(ctx context.Context) Report {
 		if st.Path == "" {
 			continue
 		}
-		wg.Add(1)
+		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()
 			v := version(ctx, r.Agents[i].Path, path)
 			mu.Lock()
 			r.Agents[i].Version = v
+			mu.Unlock()
+		}(i)
+		go func(i int) {
+			defer wg.Done()
+			if !managers[a.Manager] {
+				return
+			}
+			v := latest(ctx, a, path)
+			mu.Lock()
+			r.Agents[i].Latest = v
 			mu.Unlock()
 		}(i)
 	}
@@ -117,6 +162,14 @@ func Detect(ctx context.Context) Report {
 	return r
 }
 
+// RestoreDesktopPATH runs once before the macOS window or headless host
+// launches plugins. Even an absolute npm CLI may need /usr/bin/env node.
+func RestoreDesktopPATH() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return os.Setenv("PATH", LoginPATH(ctx))
+}
+
 // LoginPATH is the PATH of the user's login shell, the one terminal
 // sessions run their programs with; Alcove's own when the shell does not
 // answer in time.
@@ -126,19 +179,25 @@ func LoginPATH(ctx context.Context) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	// env, not echo $PATH: every shell exports PATH joined with colons,
-	// while fish's own $PATH is a list.
-	out, err := exec.CommandContext(ctx, termsess.LoginShell(), "-l", "-c", "env").Output()
+	// Finder does not source .zshrc. Ask an interactive login shell for
+	// PATH alone, including version managers, without importing its secrets.
+	args := []string{"-l"}
+	sh := termsess.LoginShell()
+	switch filepath.Base(sh) {
+	case "zsh", "bash", "fish":
+		args = append(args, "-i")
+	}
+	// Use the exported value (fish's $PATH is a list). Profiles can write
+	// banners, so only accept output between our markers.
+	const marker = "__ALCOVE_PATH__"
+	const probe = "printf '" + marker + "'; /usr/bin/printenv PATH; printf '" + marker + "'"
+	cmd := exec.CommandContext(ctx, sh, append(args, "-c", probe)...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err == nil {
-		sc := bufio.NewScanner(strings.NewReader(string(out)))
-		sc.Buffer(make([]byte, 64*1024), 1<<20)
-		path := ""
-		for sc.Scan() {
-			if p, ok := strings.CutPrefix(sc.Text(), "PATH="); ok {
-				path = p // the last one: profiles may print before env
-			}
-		}
-		if path != "" {
+		_, rest, found := strings.Cut(string(out), marker)
+		path, _, complete := strings.Cut(rest, marker)
+		if path = strings.TrimRight(path, "\r\n"); found && complete && path != "" {
 			return path
 		}
 	}
@@ -214,6 +273,110 @@ func version(ctx context.Context, cmd, path string) string {
 		}
 	}
 	return ""
+}
+
+// latest asks a's package manager for the newest version of its package:
+// npm's registry (the user's, as npm is configured), brew's formula, PyPI
+// for uv's tools. "" when it does not answer in time.
+func latest(ctx context.Context, a Agent, path string) string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	switch a.Manager {
+	case NPM:
+		c := command(ctx, LookPath(NPM, path), "view", a.Package, "version")
+		c.Env = commandEnv(path)
+		out, err := c.Output()
+		if err != nil {
+			return ""
+		}
+		return versionRE.FindString(string(out))
+	case Brew:
+		c := command(ctx, LookPath(Brew, path), "info", "--json=v2", a.Package)
+		c.Env = append(commandEnv(path), "HOMEBREW_NO_AUTO_UPDATE=1")
+		out, err := c.Output()
+		if err != nil {
+			return ""
+		}
+		var v struct {
+			Formulae []struct {
+				Versions struct {
+					Stable string `json:"stable"`
+				} `json:"versions"`
+			} `json:"formulae"`
+		}
+		if json.Unmarshal(out, &v) != nil || len(v.Formulae) == 0 {
+			return ""
+		}
+		return v.Formulae[0].Versions.Stable
+	case UV:
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://pypi.org/pypi/"+url.PathEscape(a.Package)+"/json", nil)
+		if err != nil {
+			return ""
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return ""
+		}
+		defer resp.Body.Close()
+		var v struct {
+			Info struct {
+				Version string `json:"version"`
+			} `json:"info"`
+		}
+		if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&v) != nil {
+			return ""
+		}
+		return v.Info.Version
+	}
+	return ""
+}
+
+// CompareVersions orders two versions by their dotted numbers: -1, 0 or 1.
+// A version with a pre-release suffix comes before the same one without.
+func CompareVersions(a, b string) int {
+	na, pa := splitVersion(a)
+	nb, pb := splitVersion(b)
+	for i := 0; i < len(na) || i < len(nb); i++ {
+		var x, y int
+		if i < len(na) {
+			x = na[i]
+		}
+		if i < len(nb) {
+			y = nb[i]
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	switch {
+	case pa == pb:
+		return 0
+	case pa == "":
+		return 1
+	case pb == "":
+		return -1
+	case pa < pb:
+		return -1
+	}
+	return 1
+}
+
+func splitVersion(v string) (nums []int, pre string) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v, pre = v[:i], v[i+1:]
+	}
+	for _, p := range strings.Split(v, ".") {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			break
+		}
+		nums = append(nums, n)
+	}
+	return nums, pre
 }
 
 // command runs name with args. On Windows a .cmd or .bat (npm's, and the

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 
@@ -33,4 +34,11 @@ func shellCommand(cmd string) *exec.Cmd {
 	c := exec.Command("cmd.exe")
 	c.SysProcAttr = &syscall.SysProcAttr{CmdLine: "/d /s /c \"" + cmd + "\""}
 	return c
+}
+
+// detachTerminal lets go of the console (慢退出): its handles close.
+func detachTerminal() {
+	os.Stdin.Close()
+	os.Stdout.Close()
+	os.Stderr.Close()
 }

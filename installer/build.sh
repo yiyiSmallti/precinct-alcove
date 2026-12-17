@@ -9,6 +9,10 @@
 #   ALCOVE_MARKET=0 installer/build.sh       # keep the staged plugins
 #   ALCOVE_SIGN="Apple Development: …" installer/build.sh
 #                                            # sign with a fixed identity, not ad hoc
+#   ALCOVE_SIGN="Developer ID Application: …" ALCOVE_NOTARY_PROFILE=alcove-notary \
+#     installer/build.sh darwin-arm64        # also notarize the app and the .dmg
+#                                            # (installer/notarize.sh), so that
+#                                            # Gatekeeper opens them on any Mac
 #   ALCOVE_UPLOAD=1 installer/build.sh darwin-arm64 darwin-amd64
 #                                            # also upload to a draft release of
 #                                            # yiyiSmallti/precinct-alcove (publish it
@@ -31,6 +35,17 @@ cd "$(dirname "$0")/.."
 plats=("$@")
 [ ${#plats[@]} -eq 0 ] && plats=(darwin-arm64 darwin-amd64 windows-amd64)
 
+notarize=0
+if [ -n "${ALCOVE_NOTARY_PROFILE:-}${ALCOVE_NOTARY_APPLE_ID:-}" ]; then
+  case ${ALCOVE_SIGN:-} in
+    "Developer ID Application:"*) notarize=1 ;;
+    *) echo "build: notarizing needs ALCOVE_SIGN to be a Developer ID Application identity" >&2; exit 1 ;;
+  esac
+fi
+if [ "${ALCOVE_UPLOAD:-0}" != 0 ] && [ "$notarize" = 1 ]; then
+  # mygo makes and uploads the .dmg itself, before it could be notarized.
+  echo "build: ALCOVE_UPLOAD=1 cannot notarize; release through CI" >&2; exit 1
+fi
 targets=()
 for p in "${plats[@]}"; do
   staged=resources/$p/runtime
@@ -66,6 +81,31 @@ for p in "${plats[@]}"; do
   case $p in darwin-*) macs+=("$p") ;; esac
 done
 [ ${#upload[@]} -eq 0 ] && [ ${#macs[@]} -gt 0 ] && skipdmg=(-skip-dmg)
+# Google's desktop OAuth clients need the client secret at the token
+# exchange. mygo passes its own -ldflags to go build, which overrides any in
+# GOFLAGS, so it goes in through MYGO_LDFLAGS, which mygo appends to its own.
+if [ -n "${ALCOVE_GOOGLE_CLIENT_SECRET:-}" ]; then
+  export MYGO_LDFLAGS="${MYGO_LDFLAGS:+$MYGO_LDFLAGS }-X github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth.DefaultGoogleClientSecret=${ALCOVE_GOOGLE_CLIENT_SECRET}"
+fi
 go tool mygo build -platform "$(IFS=,; echo "${targets[*]}")" ${sign[@]+"${sign[@]}"} ${upload[@]+"${upload[@]}"} ${skipdmg[@]+"${skipdmg[@]}"}
-[ ${#skipdmg[@]} -eq 0 ] || installer/dmg/relayout.sh "${macs[@]}"
+# A build that dropped the secret signs nobody in with Google (HTTP 400 at
+# the token exchange), so check the Mac apps carry it.
+if [ -n "${ALCOVE_GOOGLE_CLIENT_SECRET:-}" ]; then
+  for p in ${macs[@]+"${macs[@]}"}; do
+    app=$(find "build/$p" -maxdepth 1 -name '*.app' -print -quit)
+    if ! grep -a -q -F -r -- "$ALCOVE_GOOGLE_CLIENT_SECRET" "$app/Contents/MacOS"; then
+      echo "build.sh: $app lacks the Google client secret" >&2
+      exit 1
+    fi
+  done
+fi
+# The app is notarized and stapled before its .dmg is made, and the .dmg
+# after (relayout.sh), so both open offline. The update archives mygo made
+# hold the same signed app, which Apple already knows by its hash.
+if [ "$notarize" = 1 ]; then
+  for p in ${macs[@]+"${macs[@]}"}; do
+    installer/notarize.sh "$(find "build/$p" -maxdepth 1 -name '*.app' -print -quit)"
+  done
+fi
+[ ${#skipdmg[@]} -eq 0 ] || ALCOVE_NOTARIZE=$notarize installer/dmg/relayout.sh "${macs[@]}"
 installer/check-no-dsh.sh

@@ -173,7 +173,7 @@ func (d *codeDelivery) orgPublish(ctx context.Context, plugin string, c board.Ca
 	}
 	prev, published := d.published(plugin, req.WorkspaceID, req.Worktree)
 	if req.Update && !published {
-		return finish(sidecar.PublishResult{Reason: "not_published", Detail: "这个 worktree 还没推过，先交付再跟进"})
+		return finish(sidecar.PublishResult{Reason: "not_published", Detail: "这个任务的分支还没推过，先交付再跟进"})
 	}
 	// Held across the push, as the personal path does: a commit landing
 	// meanwhile would move the head the record names.

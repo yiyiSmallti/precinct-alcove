@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 // View builds the window: the sidebar on the window's ground (the system's
@@ -13,9 +14,20 @@ import (
 func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.releaseOpenUI()
 	pal := useTheme(c, s.settings.Appearance)
+	s.faces.indexMoodOK = false
+	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
+		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
+	}
+	pal.reply = s.sharedReply
+	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
-	s.shortcuts(c)
+	if s.vault == nil {
+		s.shortcuts(c)
+	} else {
+		s.vault.visible = false
+	}
 	s.slipTarget = s.firstSlip()
 	root := ui.Box(c).Fill()
 	if !pal.vibrant {
@@ -24,15 +36,29 @@ func (s *Shell) View(c *ui.Context) {
 	root.Children(func() {
 		s.window(c, pal, ui.Row(c).Fill())
 		s.undoToast(c, pal)
+		s.taskAlertToast(c, pal)
+		s.planDialog(c, pal)
 		s.paletteView(c, pal)
+		s.workspaceFoldersDialog(c, pal)
+		s.teamFolderDialog(c, pal)
+		// A different conversation must never inherit an unfinished password field.
+		if f := s.vault; f != nil && !f.visible {
+			s.closeVault(false)
+		}
 	})
 }
 
 // window is the sidebar and the chosen page side by side, apart by the
 // gutters that show the window's ground.
 func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
+	if s.page != PageSettings {
+		s.fromSettings = s.page
+	}
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
+		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })
+		if s.sidebarShown(c) {
+			ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
+		}
 		if d := s.diff; d != nil {
 			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
 			return
@@ -48,11 +74,23 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.waitingView(c, pal) })
 		case s.page == PageTasks:
 			s.onSheet(c, pal, func() { s.tasksView(c, pal) })
+		case s.page == pageSkills:
+			s.onSheet(c, pal, func() { s.skillsView(c, pal) })
+		case s.page == pageMCP:
+			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
+		case s.page == PageAutomations:
+			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
+		case s.page == PageCloister:
+			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
+		case s.page == PagePlugins:
+			s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
 			s.onSheet(c, pal, func() { s.pluginView(c, pal, strings.TrimPrefix(s.page, pagePlugin)) })
 		case strings.HasPrefix(s.page, pageView):
 			plugin, id, _ := strings.Cut(strings.TrimPrefix(s.page, pageView), "#")
 			s.onSheet(c, pal, func() { s.pluginPageView(c, pal, plugin, id) })
+		case s.page == pageBotImport:
+			s.onSheet(c, pal, func() { s.botImportView(c, pal) })
 		case strings.HasPrefix(s.page, pageBot):
 			s.onSheet(c, pal, func() { s.botView(c, pal) })
 		case strings.HasPrefix(s.page, pageInbox):
@@ -68,6 +106,22 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 // one.
 func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
 	col := ui.Column(c).Grow(1).Basis(0).MinWidth(0)
+	// With the sidebar put away (by hand, by width, or on settings) the sheet
+	// stands right after the rail, which is narrower than the window's
+	// buttons: it starts below them, as the rail and the sidebar do, and the
+	// strip above it moves the window.
+	if bar := c.TitleBar(); bar.Height > gutter && bar.Left > railW+2*gutter && !s.sidebarShown(c) {
+		col.Children(func() {
+			ui.Row(c).Height(bar.Height - gutter).Shrink(0).DragWindow()
+			s.sheetBody(c, pal, ui.Column(c).Grow(1).MinHeight(0), page)
+		})
+		return
+	}
+	s.sheetBody(c, pal, col, page)
+}
+
+// sheetBody is the page on the sheet itself.
+func (s *Shell) sheetBody(c *ui.Context, pal *palette, col ui.Element, page func()) {
 	sheet(pal, col).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
@@ -85,7 +139,7 @@ func (s *Shell) noticeBar(c *ui.Context, pal *palette) {
 	ui.Row(c).Padding(8, 12, 8, 16).Gap(8).AlignItems(ui.Center).Background(t.Danger.Alpha(0.08)).BorderWidth(0, 0, 1, 0).BorderColor(t.Danger.Alpha(0.16)).Children(func() {
 		ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
 		ui.Text(c, s.notice).FontSize(13).TextColor(t.Danger).Grow(1).Selectable()
-		if flatButton(c, "关闭").Clicked() {
+		if smallButton(c, btnSecondary, "关闭").Clicked() {
 			s.notice = ""
 		}
 	})
@@ -101,7 +155,7 @@ func (s *Shell) welcomeView(c *ui.Context) {
 			return
 		}
 		emptyState(c, icFolder, t.Accent, "先添加一个工作区", "工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。", func() {
-			if ui.PrimaryButton(c, "添加工作区…").Clicked() {
+			if button(c, btnPrimary, "添加工作区…").Clicked() {
 				s.createWorkspace()
 			}
 		})
@@ -116,44 +170,36 @@ func hostOf(addr string) string {
 	return addr
 }
 
-// otherSettings is the settings tab of updates and diagnostics.
+// otherSettings is the 通用 settings tab: core preferences up front, with
+// assistant identity and advanced/diagnostic options collapsed.
 func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	s.networkProxySettings(c, pal)
-	if def := s.App.DefaultScratchDir(); def != "" {
-		settingsGroup(c, pal, "会话", func() {
-			prefRow(c, pal, "默认文件夹", "不属于任何工作区的会话在这里进行，侧栏的「最近会话」列出它们。换文件夹时会话记录跟着走，正在运行的会停下。", func() {
-				dir := s.settings.ScratchDir
-				if dir == "" {
-					dir = def
-				}
-				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icFolder).Size(14, 14).TextColor(t.TextMuted)
-						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
-					})
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if flatButton(c, "更改…").Disabled(s.scratchBusy).Clicked() && !s.scratchBusy {
-							s.pickScratchDir()
-						}
-						if s.settings.ScratchDir != "" && flatButton(c, "恢复默认").Disabled(s.scratchBusy).Clicked() && !s.scratchBusy {
-							s.setScratchDir("")
-						}
-						if s.scratchBusy {
-							ui.Spinner(c)
-						}
-					})
-				})
-			})
-		})
-	}
-	s.layerSettings(c, pal)
+	s.permissionSettings(c, pal)
+	s.botMemorySettings(c, pal)
 	s.updatesView(c, pal)
-	settingsGroup(c, pal, "诊断", func() {
-		prefRow(c, pal, "诊断包", "把日志和设置打包成 zip，发给支持人员。key、token 和对话内容都不会包含在内。", func() {
+	s.backgroundView(c, pal)
+
+	soulSummary := "内置默认"
+	if s.soul.Custom {
+		soulSummary = "已自定义"
+	}
+	s.collapsibleGroup(c, pal, "other:soul", s.agentName()+" · 身份与气质", soulSummary, false, func() {
+		s.soulRows(c, pal)
+	})
+
+	proxySummary := "代理：跟随系统"
+	switch s.settings.NetworkProxy.Mode {
+	case "manual":
+		proxySummary = "代理：手动"
+	case "off":
+		proxySummary = "代理：关闭"
+	}
+	s.collapsibleGroup(c, pal, "other:advanced", "高级与诊断", proxySummary, s.diagBusy || s.diagStatus != "" || s.updates.sourceErr != "", func() {
+		s.networkProxyRows(c, pal)
+		prefRow(c, pal, "诊断包", "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if flatButton(c, "导出诊断包…").Disabled(s.diagBusy).Clicked() && !s.diagBusy {
+					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {
 						s.exportDiagnostics()
 					}
 					if s.diagBusy {
@@ -165,9 +211,34 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
+		if def := s.App.DefaultScratchDir(); def != "" {
+			prefRow(c, pal, "默认文件夹", "", func() {
+				dir := s.settings.ScratchDir
+				if dir == "" {
+					dir = def
+				}
+				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, wsKinds[wsDefault].icon).Size(14, 14).TextColor(t.TextMuted)
+						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
+					})
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						if usableButton(c, btnSecondary, "更改…", !s.scratchBusy).Clicked() && !s.scratchBusy {
+							s.pickScratchDir()
+						}
+						if s.settings.ScratchDir != "" && usableButton(c, btnSecondary, "恢复默认", !s.scratchBusy).Clicked() && !s.scratchBusy {
+							s.setScratchDir("")
+						}
+						if s.scratchBusy {
+							ui.Spinner(c)
+						}
+					})
+				})
+			})
+		}
+		s.updateSourceRow(c, pal)
+		s.layerRows(c, pal)
 	})
-	s.permissionSettings(c, pal)
-	s.backgroundView(c, pal)
 }
 
 func clip(s string, n int) string {

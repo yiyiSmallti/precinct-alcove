@@ -43,7 +43,7 @@ func (s *Shell) shortcuts(c *ui.Context) {
 	case c.Shortcut(ui.Cmd, ui.KeyN):
 		s.newTaskHere()
 	case c.Shortcut(ui.Cmd, ui.Key1):
-		s.page = PageWaiting
+		s.showWaiting()
 	case c.Shortcut(ui.Cmd, ui.Key2):
 		s.page = PageTasks
 	case c.Shortcut(ui.Cmd, ui.KeyComma):
@@ -56,14 +56,19 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.answerTarget()
 	case s.pendingUndo != nil && c.Shortcut(ui.Cmd, ui.KeyZ):
 		s.undoNow()
+	case s.treeShortcut(c),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyD, tabChanges),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, tabBrowser),
+		s.sideShortcut(c, ui.Cmd, ui.KeyJ, tabTerminal),
+		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, tabBackground):
 	}
 }
 
 // newTaskHere opens the new-task page of the workspace new tasks go to,
 // as the sidebar's 新任务 does.
 func (s *Shell) newTaskHere() {
-	if v := s.view(s.curWS); v != nil {
-		s.newTask(v.ws.ID)
+	if w := s.sidebarTarget(); w != nil {
+		s.newTask(w.ID)
 	}
 }
 
@@ -77,24 +82,24 @@ func (s *Shell) pageView() *wsView {
 	return s.view(s.curWS)
 }
 
-// stepTask opens the task before (d < 0) or after the one shown in its
-// workspace's list, most recent first; from the new-task page, the first
-// or the last.
+// stepTask follows the expanded 按状态 groups or the current project's time order.
 func (s *Shell) stepTask(d int) {
-	v := s.pageView()
-	if v == nil {
-		return
-	}
-	list := ordered(v)
-	if len(list) == 0 {
-		return
+	var list []sidebarSession
+	if s.settings.SidebarGTD {
+		for _, row := range s.statusSessions() {
+			if !s.statusCollapsed(row.group()) {
+				list = append(list, row)
+			}
+		}
+	} else if w := s.sidebarTarget(); w != nil {
+		v := s.view(w.ID)
+		list = s.projectSessions(v)
 	}
 	i := -1
-	if s.page == pageWS+v.ws.ID {
-		for k, tk := range list {
-			if tk.meta.ID == v.current {
-				i = k
-			}
+	for k, row := range list {
+		if s.page == pageWS+row.v.ws.ID && row.current() {
+			i = k
+			break
 		}
 	}
 	j := i + d
@@ -107,7 +112,7 @@ func (s *Shell) stepTask(d int) {
 	if j < 0 || j >= len(list) {
 		return
 	}
-	s.openTask(v, list[j].meta.ID)
+	s.openTask(list[j].v, list[j].tk.meta.ID)
 }
 
 // firstSlip is the slip ⌘↵ answers on the page shown: the first approval
@@ -134,21 +139,22 @@ func (s *Shell) firstSlip() any {
 		if len(qs) > 0 {
 			return qs[0]
 		}
+		if tk != nil && s.planPending(v, tk) {
+			return planSlip{v, tk}
+		}
 	case s.page == PageWaiting:
-		for _, w := range s.workspaces {
-			v := s.views[w.ID]
-			if v == nil {
-				continue
+		// The slip of the entry the page shows, else the first it lists.
+		return s.inboxSlip()
+	case s.page == PageTasks:
+		// The first card the preview shows for the chosen task: the same
+		// card the task shows, answered by the same key.
+		if r, ok := s.selectedTaskRow(s.filterTaskRows(s.boardRows())); ok && r.v != nil && r.tk != nil {
+			as, qs := r.v.pending(r.tk)
+			if len(as) > 0 {
+				return as[0]
 			}
-			for _, a := range v.approvals {
-				if !a.answered {
-					return a
-				}
-			}
-			for _, q := range v.questions {
-				if !q.answered {
-					return q
-				}
+			if len(qs) > 0 {
+				return qs[0]
 			}
 		}
 	}
@@ -159,11 +165,60 @@ func (s *Shell) firstSlip() any {
 func (s *Shell) answerTarget() {
 	switch x := s.slipTarget.(type) {
 	case *approval:
+		// The line the conversation keeps of the choice, as its buttons do.
+		s.chooseApproval(x, "允许")
 		answer(x, alrt.AllowedOnce)
 	case *question:
+		if !answersReady(x) {
+			return
+		}
 		submitAnswers(x)
+	case planSlip:
+		s.confirmPlan(x.v, x.tk)
 	}
 	s.slipTarget = nil
+}
+
+// chooseApproval records the answer given on an approval away from its
+// buttons (⌘↵, the terminal's card), found by its session.
+func (s *Shell) chooseApproval(a *approval, choice string) {
+	v, tk := s.taskForSession(a.req.SessionID)
+	if tk == nil {
+		return
+	}
+	var cmd, what string
+	switch {
+	case a.term != nil:
+		// A terminal's request names no call of the session: what it runs is
+		// in the hook that asked.
+		args := string(a.term.input)
+		if c := firstString(args, "command", "cmd"); c != "" {
+			cmd = c
+		} else {
+			what = toolSummary(args)
+		}
+	default:
+		// The call by the id the runtime gave it, never by an entry's key.
+		if call := tk.session.Call(a.req.CallID); call != nil {
+			if c := firstString(call.Args, "command", "cmd"); c != "" {
+				cmd = c
+			} else {
+				what = toolSummary(call.Args)
+			}
+		}
+	}
+	s.decide(v, tk, a, choice, cmd, what)
+}
+
+// taskForSession finds the workspace's task for a session id: its own, or the
+// task whose subagent it is, as a slip's buttons find it.
+func (s *Shell) taskForSession(sid string) (*wsView, *taskView) {
+	for _, v := range s.views {
+		if tk, _, ok := v.owner(sid); ok {
+			return v, tk
+		}
+	}
+	return nil, nil
 }
 
 // keyTip is a slip button's tooltip: its label, with ⌘↵ on the slip the
@@ -175,19 +230,10 @@ func (s *Shell) keyTip(slip any, label string) string {
 	return label
 }
 
-// slipKeyHint says, quietly at the end of the slip's buttons, that ⌘↵
-// does what its first button does; only on the slip the key answers.
-func (s *Shell) slipKeyHint(c *ui.Context, pal *palette, slip any, verb string) {
-	if slip != s.slipTarget {
-		return
-	}
-	ui.Spacer(c)
-	ui.Text(c, keyHint("↵", false)+" "+verb).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Shrink(0)
-}
-
 // command is one line of the palette.
 type command struct {
 	key   string
+	alias string // searchable names or task ID not printed in the row
 	icon  *ui.SVG
 	title string
 	sub   string // where it is, or what it waits on
@@ -215,34 +261,47 @@ func (s *Shell) openPalette() {
 func (s *Shell) commands() []command {
 	var out []command
 	add := func(cmd command) { out = append(out, cmd) }
-	if v := s.view(s.curWS); v != nil {
-		name := v.ws.Name
-		if v.ws.ID == s.scratchID {
-			name = "默认文件夹"
-		}
+	if w := s.sidebarTarget(); w != nil {
+		name := s.wsName(*w)
 		add(command{key: "new", icon: icCompose, title: "新任务", sub: "在「" + name + "」里", hint: keyHint("N", false), run: s.newTaskHere})
 	}
 	if s.scratchID != "" && s.curWS != s.scratchID {
 		id := s.scratchID
-		add(command{key: "new-scratch", icon: icCompose, title: "新会话", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
+		add(command{key: "new-scratch", icon: icCompose, title: "新任务", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
 	}
 	waiting := ""
-	if n := s.waitingTotal(); n > 0 {
+	if n := s.waitingSummary("").n; n > 0 {
 		waiting = fmt.Sprintf("%d 件事", n)
 	}
-	add(command{key: "waiting", icon: icInbox, title: "等你处理", sub: waiting, hint: keyHint("1", false), run: func() { s.page = PageWaiting }})
-	add(command{key: "tasks", icon: icList, title: "任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	add(command{key: "waiting", icon: icInbox, title: "看板 · 待处理", alias: "等你处理", sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
+	add(command{key: "automations", icon: icClock, title: "自动化", run: s.openAutomationsPage})
+	if s.cloisterMember.joined() {
+		add(command{key: "cloister", icon: icBoard, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
+	}
 	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
-	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
-	add(command{key: "settings-agents", icon: icGear, title: "设置 › Agent", sub: "检测、安装与卸载本机的编程 Agent", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
-	add(command{key: "settings-plugins", icon: icPuzzle, title: "设置 › 插件", run: func() { s.page, s.prefs.tab = PageSettings, tabPlugins }})
+	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
+	add(command{key: "settings-agents", icon: icGear, title: "设置 › 执行者", sub: "检测、安装与卸载本机的执行者", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
+	add(command{key: "settings-plugins", icon: icPuzzle, title: "插件", sub: "已安装插件、插件市场与本地安装", run: s.openPlugins})
+	add(command{key: "skills", icon: icSparkle, title: "技能", sub: "技能列表与文件", run: s.openSkills})
+	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
-	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID && v.current == "" {
-		label := "收起文件"
-		if !s.homePanelShown(v) {
-			label = "显示文件"
+	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
+		label := "收起右栏"
+		if !s.sideShown(v) {
+			label = "显示右栏"
 		}
-		add(command{key: "files", icon: icPanel, title: label, run: func() { s.panels.folded = !s.panels.folded }})
+		add(command{key: "side", icon: icPanel, title: label, run: func() {
+			if st := s.sideOf(v); st != nil {
+				was := s.browsing(v)
+				if s.sideShown(v) {
+					st.hide()
+				} else {
+					s.sideAsk(v)
+				}
+				s.sideChanged(v, was)
+			}
+		}})
 	}
 	if v := s.updateReady(); v != "" {
 		add(command{key: "relaunch-update", icon: icReload, title: "重启更新到 " + v, sub: "新版本已下载好", run: s.Updater.Relaunch})
@@ -252,7 +311,7 @@ func (s *Shell) commands() []command {
 	}
 	for _, w := range s.projects() {
 		id := w.ID
-		add(command{key: "ws:" + id, icon: icFolder, title: w.Name, sub: "工作区 · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
+		add(command{key: "ws:" + id, icon: s.wsIcon(w), title: s.wsName(w), sub: s.wsNoun(w) + " · " + shortDir(w.Dir), run: func() { s.newTask(id) }})
 	}
 	var waitingTasks, rest []command
 	for _, w := range s.workspaces {
@@ -262,19 +321,14 @@ func (s *Shell) commands() []command {
 		}
 		where := w.Name
 		if w.ID == s.scratchID {
-			where = "最近会话"
+			where = scratchName
 		}
 		for _, tk := range ordered(v) {
 			v, id := v, tk.meta.ID
-			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), run: func() { s.openTask(v, id) }}
+			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), alias: id, run: func() { s.openTask(v, id) }}
 			m, word := markRest, when(tk.meta.UpdatedAt)
-			switch {
-			case v.waiting(tk):
-				m, word = markWait, "等你"+v.waitWord(tk)
-			case tk.session.Running() || tk.starting:
-				m, word = markRun, "运行中"
-			case tk.err != "":
-				m, word = markFail, "出错"
+			if st, ok := s.statusOf(v, tk); ok && (st.mark == markWait || st.mark == markRun || st.mark == markFail) {
+				m, word = st.mark, st.word
 			}
 			cmd.mark, cmd.sub = &m, where+" · "+word
 			if m == markWait {
@@ -300,12 +354,7 @@ func matchCommands(all []command, query string) []command {
 	}
 	var out []command
 	for _, cmd := range all {
-		hay := strings.ToLower(cmd.title + " " + cmd.sub)
-		ok := true
-		for _, w := range words {
-			ok = ok && strings.Contains(hay, w)
-		}
-		if ok {
+		if matchesWords(words, cmd.title+" "+cmd.sub+" "+cmd.alias) {
 			out = append(out, cmd)
 		}
 	}
@@ -313,6 +362,17 @@ func matchCommands(all []command, query string) []command {
 		out = out[:40]
 	}
 	return out
+}
+
+// The board and the command palette both accept words in any order.
+func matchesWords(words []string, text string) bool {
+	text = strings.ToLower(text)
+	for _, word := range words {
+		if !strings.Contains(text, word) {
+			return false
+		}
+	}
+	return true
 }
 
 // paletteView is the command palette over the window: a line to type in
@@ -326,13 +386,11 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 	s.palette.sel = max(0, min(s.palette.sel, len(list)-1))
 	var run func()
 	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.18)).Justify(ui.Start).Padding(96, 0, 0)
-		panel.Width(600).MaxWidthPercent(90).Radius(14).Background(t.Background).Border(1, t.Border).
-			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.3)).Clip().Label("指令")
-		ui.Row(c).Height(52).Padding(0, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		backdrop.Background(black.Alpha(0.18)).Justify(ui.Start).Padding(96, 0, 0)
+		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
+		ui.Row(c).Height(52).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := ui.TextInput(c, &s.palette.query).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").
-				Background(ui.Transparent).Border(0, ui.Transparent).Padding(0).FontSize(15).Grow(1).AutoFocus()
+			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
 			switch {
 			case in.Changed():
 				s.palette.sel, s.palette.reveal = 0, true
@@ -347,9 +405,9 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 		})
 		ui.Column(c).MaxHeight(380).Children(func() {
 			ui.Scroll(c).Children(func() {
-				ui.Column(c).Padding(6).Gap(1).Children(func() {
+				ui.Column(c).Padding(4).Gap(1).Children(func() {
 					if len(list) == 0 {
-						ui.Text(c, "没有匹配的任务、工作区或命令").FontSize(13).TextColor(t.TextMuted).Padding(14, 10)
+						ui.Text(c, "没有匹配的任务、工作区或命令").FontSize(13).TextColor(t.TextMuted).Padding(12, 8)
 					}
 					for i, cmd := range list {
 						sel := i == s.palette.sel
@@ -361,7 +419,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 				})
 			})
 		})
-		ui.Row(c).Height(32).Padding(0, 14).Gap(14).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(32).Padding(0, 12).Gap(12).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			for _, h := range []string{"↑↓ 选择", "↵ 打开", "Esc 关闭"} {
 				ui.Text(c, h).FontSize(11).TextColor(pal.subtle)
 			}
@@ -379,7 +437,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 // it reports a click.
 func paletteRow(c *ui.Context, pal *palette, cmd command, sel, reveal bool) bool {
 	t := c.Theme()
-	r := ui.Row(c).Key(cmd.key).Height(38).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(cmd.title).Transition(fade)
+	r := ui.Row(c).Key(cmd.key).Height(38).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(cmd.title).Transition(fade)
 	if reveal {
 		r.ScrollIntoView()
 	}
@@ -464,8 +522,7 @@ func (s *Shell) undoToast(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(10).Padding(10, 8, 10, 14).AlignItems(ui.Center).
-		Radius(12).Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, -6, ui.RGBA(0, 0, 0, 0.22)).
+	floatSurface(c, pal, ui.Row(c).Key("undo").Absolute().Right(gutter+16).Top(gutter+72).Width(360).Gap(8).Padding(8, 8, 8, 12).AlignItems(ui.Center)).
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 14}}).Children(func() {
 		ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done).Shrink(0)
 		ui.Text(c, u.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -490,4 +547,13 @@ func clipRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// commandsUI is the command palette's, slips' and undo's state kept on Shell.
+type commandsUI struct {
+	palette     paletteState    // the command palette (⌘K)
+	slipTarget  any             // the slip ⌘↵ answers on the page shown: *approval or *question
+	pendingUndo *undoState      // a removal that can still be undone
+	hiddenWS    map[string]bool // workspaces removed on screen, waiting on their undo
+	hiddenTasks map[string]bool // tasks so removed, by workspace id + "\x00" + task id
 }

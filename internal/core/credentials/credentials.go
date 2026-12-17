@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,13 +54,14 @@ type Provider struct {
 // credential.
 var Providers = []Provider{
 	{ID: "deepseek-official", Name: "DeepSeek", KeyEnv: "DEEPSEEK_API_KEY", BaseEnv: "DEEPSEEK_BASE_URL", Models: []string{"deepseek-v4-flash", "deepseek-v4-pro"}, Base: "https://api.deepseek.com", Listing: ListOpenAI},
+	{ID: ChatGPT, Name: "ChatGPT", Models: []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"}},
 	{ID: "openai", Name: "OpenAI", KeyEnv: "OPENAI_API_KEY", Models: []string{"gpt-5.5", "gpt-6.1-sol", "gpt-5.4-mini"}, Base: "https://api.openai.com/v1", Listing: ListOpenAI},
 	{ID: "anthropic", Name: "Anthropic Claude", KeyEnv: "ANTHROPIC_API_KEY", Models: []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"}, Base: "https://api.anthropic.com", Listing: ListAnthropic},
 	{ID: "google", Name: "Google Gemini", KeyEnv: "GEMINI_API_KEY", Models: []string{"gemini-pro-latest", "gemini-flash-latest"}, Base: "https://generativelanguage.googleapis.com/v1beta", Listing: ListGoogle},
 	{ID: "xai", Name: "xAI Grok", KeyEnv: "XAI_API_KEY", Models: []string{"grok-4.7", "grok-4.6"}, Base: "https://api.x.ai/v1", Listing: ListOpenAI},
 	{ID: "openrouter", Name: "OpenRouter", KeyEnv: "OPENROUTER_API_KEY", Models: []string{"~anthropic/claude-sonnet-latest", "~openai/gpt-sol-latest", "~google/gemini-pro-latest", "~deepseek/deepseek-pro-latest"}, Base: "https://openrouter.ai/api/v1", Listing: ListOpenAI},
 	{ID: "moonshotai-cn", Name: "Kimi（月之暗面）", KeyEnv: "MOONSHOT_API_KEY", Models: []string{"kimi-k3", "kimi-k3.1-pro", "kimi-k2.7-code"}, Base: "https://api.moonshot.cn/v1", Listing: ListOpenAI},
-	{ID: "zai-coding-cn", Name: "智谱 GLM（Coding 套餐）", KeyEnv: "ZAI_CODING_CN_API_KEY", Models: []string{"glm-5.3", "glm-5.3-flash"}, Base: "https://open.bigmodel.cn/api/coding/paas/v4", Listing: ListOpenAI},
+	{ID: ZaiCodingCN, Name: "智谱 GLM（Coding 套餐）", KeyEnv: "ZAI_CODING_CN_API_KEY", Models: []string{"glm-5.3", "glm-5.3-flash"}, Base: "https://open.bigmodel.cn/api/coding/paas/v4", Listing: ListOpenAI},
 	{ID: "qwen-token-plan-cn", Name: "阿里云百炼（Token Plan）", KeyEnv: "QWEN_TOKEN_PLAN_CN_API_KEY", Models: []string{"qwen3.8-max", "qwen3.8-flash", "qwen3.7-plus"}, Base: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", Listing: ListOpenAI},
 	{ID: "minimax-cn", Name: "MiniMax", KeyEnv: "MINIMAX_CN_API_KEY", Models: []string{"MiniMax-M3", "MiniMax-M3.1-Flash"}},
 	{ID: "xiaomi", Name: "小米 MiMo", KeyEnv: "XIAOMI_API_KEY", Models: []string{"mimo-v2.6-pro", "mimo-v2.6-flash"}, Base: "https://api.xiaomimimo.com/v1", Listing: ListOpenAI},
@@ -74,6 +76,10 @@ var Providers = []Provider{
 // ALCOVE_CUSTOM_BASE_URL set; its protocol and only model come from
 // ALCOVE_CUSTOM_API and ALCOVE_CUSTOM_MODEL.
 const Custom = "custom"
+
+// ZaiCodingCN is the route of BigModel's GLM Coding Plan, whose key a ZCode
+// sign-in mints (zcode.go's ZCodeLogins).
+const ZaiCodingCN = "zai-coding-cn"
 
 // Protocol is a wire protocol a custom endpoint may speak.
 type Protocol struct {
@@ -115,6 +121,9 @@ func ModelOf(c Credential) string {
 		return c.Model
 	}
 	if p, ok := ProviderOf(c.Provider); ok && len(p.Models) > 0 {
+		if c.Provider == ChatGPT && len(c.ReportedModels) > 0 && !slices.Contains(c.ReportedModels, p.Models[0]) {
+			return c.ReportedModels[0]
+		}
 		return p.Models[0]
 	}
 	return ""
@@ -130,6 +139,9 @@ type Credential struct {
 	// Models are the ones the user picked to switch between; none means
 	// the provider's suggestions (EnabledModels).
 	Models []string `json:"models,omitempty"`
+	// ReportedModels caches ChatGPT's visible account catalog independently
+	// of the models explicitly selected by the user.
+	ReportedModels []string `json:"reportedModels,omitempty"`
 	// Context is how much context a conversation of a model gets before
 	// it is compacted, in tokens by model: below the runtime's window it
 	// caps it, above it widens it (up to the widest a catalog states);
@@ -140,18 +152,44 @@ type Credential struct {
 	// the bundled catalog for this credential: a gateway can serve one
 	// model id at another capacity than the official service.
 	ReportedContext map[string]int `json:"reportedContext,omitempty"`
-	API             string         `json:"api,omitempty"` // a Custom endpoint's protocol
-	CreatedAt       time.Time      `json:"createdAt"`
+	// Efforts overrides the supported reasoning efforts for a model on this
+	// credential (empty slice means explicitly no effort control; missing key
+	// falls back to ReportedEfforts then the bundled catalog).
+	Efforts map[string][]string `json:"efforts,omitempty"`
+	// ReportedEfforts is the reasoning efforts the service last advertised
+	// in its model list, by exact model id (RemoteModels). Empty slice means
+	// the service explicitly reported no adjustable reasoning levels.
+	ReportedEfforts map[string][]string `json:"reportedEfforts,omitempty"`
+	API             string              `json:"api,omitempty"` // a Custom endpoint's protocol
+	CreatedAt       time.Time           `json:"createdAt"`
 }
 
 // Store keeps credential records in Path and keys in Secrets.
 type Store struct {
-	Path    string
-	Secrets SecretStore
-	mu      sync.Mutex
+	Path      string
+	Secrets   SecretStore
+	mu        sync.Mutex
+	refreshMu sync.Mutex
+	access    map[string]accessToken // guarded by mu
 }
 
 func secretKey(id string) string { return "credential/" + id }
+
+// noKey is what a custom endpoint saved without a key (a local gateway
+// that checks none) is given: SDKs refuse an empty key.
+const noKey = "alcove-no-key"
+
+// keyOf reads credential c's key. A custom endpoint may have none stored.
+func (s *Store) keyOf(c Credential) (string, error) {
+	v, err := s.Secrets.Get(secretKey(c.ID))
+	switch {
+	case errors.Is(err, ErrNotFound) && c.Provider == Custom:
+		return noKey, nil
+	case err != nil:
+		return "", fmt.Errorf("read key for %s: %w", c.Label, err)
+	}
+	return string(v), nil
+}
 
 // Add stores a new credential of a listed provider. The key goes to the
 // secret store first, so a record never points at a missing key.
@@ -160,6 +198,8 @@ func (s *Store) Add(label, provider, baseURL, key, model string) (*Credential, e
 	switch {
 	case !ok:
 		return nil, fmt.Errorf("unknown provider %q", provider)
+	case p.ID == ChatGPT:
+		return nil, errors.New("请在本机通过浏览器登录 ChatGPT")
 	case p.ID == Custom:
 		return nil, errors.New("a custom endpoint is added with AddCustom")
 	case baseURL != "" && p.BaseEnv == "":
@@ -184,7 +224,8 @@ func (s *Store) AddCustom(label, baseURL, api, key, model string) (*Credential, 
 }
 
 func (s *Store) add(c Credential, key string) (*Credential, error) {
-	if strings.TrimSpace(key) == "" {
+	key = strings.TrimSpace(key)
+	if key == "" && c.Provider != Custom {
 		return nil, errors.New("key is empty")
 	}
 	if c.BaseURL != "" {
@@ -202,8 +243,10 @@ func (s *Store) add(c Credential, key string) (*Credential, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Secrets.Set(secretKey(c.ID), []byte(key)); err != nil {
-		return nil, fmt.Errorf("store key: %w", err)
+	if key != "" {
+		if err := s.Secrets.Set(secretKey(c.ID), []byte(key)); err != nil {
+			return nil, fmt.Errorf("store key: %w", err)
+		}
 	}
 	all = append(all, c)
 	if err := fsutil.WriteJSON(s.Path, all, 0o600); err != nil {
@@ -240,6 +283,9 @@ func (s *Store) Keys() ([][]byte, error) {
 			return nil, fmt.Errorf("read the key of %s: %w", c.Label, err)
 		default:
 			out = append(out, v)
+		}
+		if token, ok := s.access[c.ID]; ok {
+			out = append(out, []byte(token.value))
 		}
 	}
 	for _, api := range SearchAPIs {
@@ -307,11 +353,11 @@ func (s *Store) SearchKey(api string) (string, error) {
 
 // Key is the key of credential id.
 func (s *Store) Key(id string) (string, error) {
-	v, err := s.Secrets.Get(secretKey(id))
+	c, err := s.Get(id)
 	if err != nil {
 		return "", err
 	}
-	return string(v), nil
+	return s.keyOf(c)
 }
 
 // SearchEndpoint is the Anthropic Messages address (with /v1; /messages
@@ -455,11 +501,46 @@ func (s *Store) SetContext(id, model string, tokens int) error {
 	return fmt.Errorf("no credential %s", id)
 }
 
+// SetEfforts sets the user override for model's supported reasoning efforts on
+// credential id. When clear is true, the override is removed so automatic
+// detection (ReportedEfforts / catalog) applies again.
+func (s *Store) SetEfforts(id, model string, efforts []string, clear bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		if all[i].ID != id {
+			continue
+		}
+		if clear {
+			delete(all[i].Efforts, model)
+			if len(all[i].Efforts) == 0 {
+				all[i].Efforts = nil
+			}
+		} else {
+			if all[i].Efforts == nil {
+				all[i].Efforts = map[string][]string{}
+			}
+			cp := make([]string, len(efforts))
+			copy(cp, efforts)
+			all[i].Efforts[model] = cp
+		}
+		return fsutil.WriteJSON(s.Path, all, 0o600)
+	}
+	return fmt.Errorf("no credential %s", id)
+}
+
 // EnabledModels are the models c switches between: the picked ones, else
 // its provider's suggestions (a Custom endpoint's own model), with the
 // model it runs always among them.
 func EnabledModels(c Credential) []string {
 	list := c.Models
+	if c.Provider == ChatGPT && len(list) == 0 {
+		list = c.ReportedModels
+	}
 	if len(list) == 0 {
 		if p, ok := ProviderOf(c.Provider); ok && p.ID != Custom {
 			list = p.Models
@@ -499,6 +580,7 @@ func (s *Store) Remove(id string) error {
 	if err := s.Secrets.Delete(secretKey(id)); err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("delete key: %w", err)
 	}
+	delete(s.access, id)
 	return fsutil.WriteJSON(s.Path, keep, 0o600)
 }
 
@@ -517,11 +599,15 @@ func (s *Store) LaunchEnv(id string) (provider, model string, env []string, err 
 			continue
 		}
 		p, _ := ProviderOf(c.Provider)
-		key, err := s.Secrets.Get(secretKey(id))
-		if err != nil {
-			return "", "", nil, fmt.Errorf("read key for %s: %w", c.Label, err)
+		// Index resolves ChatGPT credentials through the host bridge.
+		if p.ID == ChatGPT {
+			return p.ID, ModelOf(c), nil, nil
 		}
-		env = []string{p.KeyEnv + "=" + string(key)}
+		key, err := s.keyOf(c)
+		if err != nil {
+			return "", "", nil, err
+		}
+		env = []string{p.KeyEnv + "=" + key}
 		if c.BaseURL != "" {
 			env = append(env, p.BaseEnv+"="+c.BaseURL)
 		}

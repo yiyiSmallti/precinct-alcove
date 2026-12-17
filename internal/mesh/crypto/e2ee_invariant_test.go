@@ -362,11 +362,24 @@ func FuzzHandshakeServer(f *testing.F) {
 	f.Add([]byte{0, 0, 0, 2, '{', '}'})
 	f.Add([]byte{})
 	key := newKey(f)
+	// 带敲门字段 k 的 ClientHello（正确的 k 与错误的 k）。
+	eph, nonce := bytes.Repeat([]byte{9}, 32), bytes.Repeat([]byte{7}, 32)
+	knocked, _ := json.Marshal(helloWire{Protocol: ProtocolVersion, Ephemeral: eph, Nonce: nonce, Knock: KnockMAC(key.Public().(ed25519.PublicKey), eph, nonce)})
+	f.Add(joinFrames([][]byte{knocked, []byte("garbage")}))
+	badKnock, _ := json.Marshal(helloWire{Protocol: ProtocolVersion, Ephemeral: eph, Nonce: nonce, Knock: make([]byte, 32)})
+	f.Add(joinFrames([][]byte{badKnock}))
 	f.Fuzz(func(t *testing.T, in []byte) {
-		sc, err := HandshakeServer(&scriptedConn{r: bytes.NewReader(in)}, LocalPeer{DeviceID: "s", PrivateKey: key}, nil)
-		if err == nil {
-			// 不知道任何私钥的随机输入不可能通过 Ed25519 认证。
-			t.Fatalf("handshake accepted fuzz input: %+v", sc.Peer())
+		for _, require := range []bool{false, true} {
+			conn := &scriptedConn{r: bytes.NewReader(in)}
+			sc, err := HandshakeServer(conn, LocalPeer{DeviceID: "s", PrivateKey: key, RequireKnock: require}, nil)
+			if err == nil {
+				// 不知道任何私钥的随机输入不可能通过 Ed25519 认证。
+				t.Fatalf("handshake accepted fuzz input: %+v", sc.Peer())
+			}
+			// INV-N1：要求敲门时，被敲门拒绝的输入不得收到任何字节。
+			if errors.Is(err, ErrKnockRejected) && conn.w.Len() != 0 {
+				t.Fatalf("knock rejected after writing %d bytes", conn.w.Len())
+			}
 		}
 	})
 }

@@ -1,10 +1,18 @@
 import Foundation
 
+/// What RPCConnection reads and writes: the E2EE channel to a desktop, or
+/// the demo computer inside the app (Demo.swift).
+protocol MessageChannel: AnyObject, Sendable {
+    func receive() async throws -> Data
+    func send(_ p: Data) throws
+    func close()
+}
+
 /// Newline-delimited JSON-RPC 2.0 over an E2EE channel, as internal/jsonrpc
 /// frames it: one message per line; id+method is a request, id alone a
 /// response, method alone a notification.
 final class RPCConnection: @unchecked Sendable {
-    private let channel: SecureChannel
+    private let channel: any MessageChannel
     private let lock = NSLock()
     private var nextID: Int64 = 0
     private var pending: [Int64: Reply] = [:]
@@ -16,7 +24,7 @@ final class RPCConnection: @unchecked Sendable {
     /// Called once when the connection ends.
     var onClose: (@Sendable (Error?) -> Void)?
 
-    init(channel: SecureChannel) { self.channel = channel }
+    init(channel: any MessageChannel) { self.channel = channel }
 
     func start() {
         readTask = Task.detached { [weak self] in await self?.readLoop() }

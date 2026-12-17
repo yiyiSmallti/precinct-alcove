@@ -17,10 +17,17 @@ import (
 )
 
 const dovetailPlugin = "@precinct/dovetail"
-const officialMarketIndexJSON = `"https://yiyismallti.github.io/alcove-releases/plugins/index.json"`
+const officialMarketIndexJSON = `"https://market.precinct.cloud/plugins/index.json"`
+
+// legacyMarketIndex is where the official market was before it moved to
+// Cloudflare. GitHub Pages still serves it, but an address saved as this
+// (the market page saves what it shows when 刷新 is clicked) means "the
+// official market" and follows it to the new place.
+const legacyMarketIndex = "https://yiyismallti.github.io/alcove-releases/plugins"
 
 // The host supplies the default even for a Dovetail sidecar carried over from
-// an older installation. Saved addresses take precedence.
+// an older installation. Saved addresses take precedence, except the old
+// official one.
 func withDefaultMarketIndex(value json.RawMessage) json.RawMessage {
 	var settings map[string]json.RawMessage
 	if err := json.Unmarshal(value, &settings); err != nil {
@@ -28,7 +35,11 @@ func withDefaultMarketIndex(value json.RawMessage) json.RawMessage {
 	}
 	if raw := settings["index"]; len(raw) != 0 {
 		var index string
-		if err := json.Unmarshal(raw, &index); err != nil || strings.TrimSpace(index) != "" {
+		if err := json.Unmarshal(raw, &index); err != nil {
+			return value
+		}
+		index = strings.TrimSpace(index)
+		if index != "" && !isLegacyMarketIndex(index) {
 			return value
 		}
 	}
@@ -38,6 +49,13 @@ func withDefaultMarketIndex(value json.RawMessage) json.RawMessage {
 	settings["index"] = json.RawMessage(officialMarketIndexJSON)
 	effective, _ := json.Marshal(settings)
 	return effective
+}
+
+// isLegacyMarketIndex reports whether loc is the old official index, as the
+// file or as its folder.
+func isLegacyMarketIndex(loc string) bool {
+	loc = strings.TrimSuffix(strings.TrimSuffix(loc, "/index.json"), "/")
+	return strings.EqualFold(loc, legacyMarketIndex)
 }
 
 // market is the host side of a plugin market (plugin_install cap). The

@@ -232,7 +232,7 @@ func (s *Shell) attachments(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	ui.Row(c).Key("attachments").Gap(8).Children(func() {
 		for i, p := range ts.attach {
-			ui.Row(c).Key("att:"+p).Gap(6).Padding(4, 6, 4, 4).AlignItems(ui.Center).Radius(10).Border(1, pal.hairline).Background(pal.content).Children(func() {
+			chipButton(c, pal, "att:"+p, filepath.Base(p), false).Padding(4, 4, 4, 4).Children(func() {
 				if img := s.thumbFile(p); img != nil {
 					ui.Box(c).Size(36, 36).Radius(6).Clip().Shrink(0).Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(36, 36) })
 				} else {
@@ -240,6 +240,7 @@ func (s *Shell) attachments(c *ui.Context, pal *palette, tk *taskView) {
 				}
 				ui.Text(c, filepath.Base(p)).FontSize(12).SingleLine().Ellipsis("…").MaxWidth(160)
 				if smallIconButton(c, pal, icClose, "移除图片 "+filepath.Base(p)).Clicked() {
+					s.releaseImage(p)
 					ts.attach = append(ts.attach[:i:i], ts.attach[i+1:]...)
 				}
 			})
@@ -289,10 +290,10 @@ func (s *Shell) entryThumbs(c *ui.Context, e *events.Entry) {
 		}
 		s.thumbs[e] = imgs
 	}
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(4).Children(func() {
 		ui.Spacer(c)
 		for i, img := range imgs {
-			ui.Box(c).Key(i).Size(96, 96).Radius(10).Clip().Shrink(0).Label("图片").Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(96, 96) })
+			ui.Box(c).Key(i).Size(96, 96).Radius(radL).Clip().Shrink(0).Label("图片").Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(96, 96) })
 		}
 	})
 }
@@ -326,6 +327,9 @@ func (s *Shell) sendAttachments(tk *taskView) ([]string, error) {
 		// With the space a drop leaves after it.
 		parts = append(parts, dropEscape(dst)+" ")
 	}
+	for _, p := range ts.attach {
+		s.releaseImage(p)
+	}
 	ts.attach = nil
 	return parts, nil
 }
@@ -345,4 +349,12 @@ func dropEscape(p string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// composeState is the composers' state kept on Shell.
+type composeState struct {
+	// thumbs are decoded pictures: of an image file by its path, of a
+	// user message's images by its entry.
+	thumbs map[any][]ui.ImageSource
+	pasted map[string]bool
 }

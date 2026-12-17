@@ -1,0 +1,351 @@
+---
+import Base from '../layouts/Base.astro';
+
+import ShotGroup from '../components/ShotGroup.astro';
+import ShotViewer from '../components/ShotViewer.astro';
+import GuideIllustration from '../components/GuideIllustration.astro';
+
+const groups = new Map([[0, '开始使用'], [2, '配置与执行'], [6, '参考']]);
+const chapters = [
+  ['join', '加入组织'],
+  ['workspace', '准备工作区'],
+  ['model', '选择模型与运行时'],
+  ['cloud', '配置云环境'],
+  ['run', '派发与收回任务'],
+  ['issue', '通过 Issue 协作'],
+  ['settings', '常用设置速查'],
+  ['help', '常见问题'],
+];
+---
+<Base title="组织工作区指南" current="docs" description="在 Alcove 加入连廊，设置组织工作区、模型来源、思考强度和运行时。通过一个可复现的例子，学会创建云环境、派发任务和查看 Index 回执。">
+  <div class="guide" data-manual>
+    <div class="rail">
+      <button type="button" aria-expanded="false" aria-controls="chapters" id="toggle">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 5h16M2 10h12M2 15h16"/></svg>
+        目录 <span id="location">组织工作区指南</span>
+      </button>
+      <nav id="chapters" aria-label="本文目录">
+        <a class="overview" href="#overview">
+          <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M10 5Q6 2 1.5 4v12q5-2 8.5 1 4-3 8.5-1V4Q14 2 10 5v12"/></svg>
+          组织工作区指南
+        </a>
+        {chapters.map(([id, title], i) => (
+          <>
+            {groups.has(i) && <strong>{groups.get(i)}</strong>}
+            <a href={'#' + id}><span>0{i + 1}</span>{title}</a>
+          </>
+        ))}
+      </nav>
+    </div>
+    <article>
+      <header id="overview">
+        <div class="intro">
+          <p class="edition">Alcove 桌面端 <span>/</span> 连廊</p>
+          <h1>组织工作区指南</h1>
+          <p class="lead">在本机与 AI 协作，也可以把任务派到云端。两边共用你在工作区选择的运行时、模型和思考强度。</p>
+          <div class="links">
+            <a href="#join">加入组织 <span aria-hidden="true">→</span></a>
+            <a href="/docs/settings/">设置与配置手册 →</a>
+            <a href="#run">试跑云任务 <span aria-hidden="true">↓</span></a>
+          </div>
+        </div>
+        <div class="scene"><GuideIllustration /></div>
+      </header>
+      <section id="join">
+        <h2><a href="#join">加入组织</a></h2>
+        <p>先<a href="/download/">安装 Alcove</a>。已有客户端可打开「设置 → 通用 → 检查更新」。以下截图来自桌面端，使用示例数据。点击图片可放大，点击蓝色序号可跳到对应说明。</p>
+        <ShotGroup name="install-org" title="在插件列表找到「组织」" rows={[
+          ['plugin-check', '确认插件', '打开侧栏的「插件」，在未安装列表中找到「组织」。它在官网插件页的名称是 cloister。', 4.62, 33.82],
+          ['plugin-install', '安装或更新', '点「安装」，核对发布者、签名和权限后确认。如果已经安装，在已安装列表检查更新。', 29.89, 84.06],
+        ]} />
+        <p><a href="/plugins/">在官网查看插件信息 →</a></p>
+        <ShotGroup name="join" title="连廊 → 组织设置 → 加入组织" rows={[
+          ['invite-link', '用加入链接', '在「加入链接或组织地址」粘贴邀请消息或链接，确认地址后点「加入组织」。使用链接时可以跳过邀请码。', 24.0, 30.44],
+          ['invite-device', '确认设备名称', '如果要改名，展开「使用邀请码或修改设备名」。填入管理员能辨认的设备名称。', 24.25, 46.44],
+          ['invite-code', '用邀请码', '如果收到的是邀请码，在展开的表单中填写组织服务地址和一次性邀请码，点「用邀请码加入」。两种方式任选一种即可。', 24.25, 66.44],
+        ]} />
+        <p>提交后等管理员批准这台设备。看到「已批准」和「已连接」后，可以直接从侧栏打开连廊。组织网关会自动下发，无需复制个人密钥。</p>
+        <p>如果你已经在另一台电脑上加入组织，先配对设备，再由已加入的设备担保。不要重复使用一次性邀请码。</p>
+      </section>
+      <section id="workspace">
+        <h2><a href="#workspace">准备工作区</a></h2>
+        <p>已有「组织项目」可以直接打开。第一次试用，建议点侧栏「创建项目」，新建一个只放测试资料的文件夹。</p>
+        <aside><strong>转换前先确认文件范围</strong>设为组织工作区后，内容会同步到组织云端，无法直接改回个人工作区。退出组织、设备被撤销或离线超过组织允许的天数时，整个工作区文件夹会从本机删除。</aside>
+        <ShotGroup name="convert-org" title="在组织设置中转换文件夹" rows={[
+          ['check-device', '检查连接状态', '先核对组织、成员和本设备名称。若仍在等审批，联系管理员批准这台设备。', 17.23, 7.74],
+          ['check-folder', '核对文件夹', '找到要转换的项目，检查名称下方的完整路径。图中使用「季度报表」作为示例。', 17.33, 76.26],
+          ['choose-class', '选择资料级别', '展开「个人工作区」，按实际资料和组织策略选择内部、机密或公开。机密工作区只能使用组织网关。', 66.0, 88.05],
+          ['save-folder', '保存并同步', '点「保存」。转换后找到带有该项目名的「同步」按钮，完成首次同步。', 81.25, 85.02],
+        ]} />
+        <p>下面的云会话示例适用于普通组织工作区。绑定仓库的代码工作区和用于交付的文件工作区有各自的 <a href="#issue">Issue 流程</a>。</p>
+      </section>
+      <section id="model">
+        <h2><a href="#model">选择模型与运行时</a></h2>
+        <p>打开目标组织项目，在对话输入框下方设置。不同工作区可以选择不同的模型。</p>
+        <ShotGroup name="org-menu" title="在输入框下方选择运行时和模型" rows={[
+          ['runtime', '选择运行时', '新任务可以选择 Index、Codex 或 DSH。先到「设置 → 执行者」确认它已就绪。已有会话沿用创建时的运行时。', 14.15, 82.39],
+          ['model-picker', '打开模型菜单', '点输入框下方的模型名。图中的「组织网关 · auto · 默认」依次表示模型来源、模型和思考强度。', 59.43, 91.19],
+          ['org-model', '使用组织网关', '在「组织网关」里选 auto 让网关调度，或指定获准的模型。列表过期时点「刷新组织模型」。', 70.4, 61.22],
+          ['device-model', '使用个人模型', '如已连接自己的服务，在「个人模型 · 本机请求」中选择服务和模型。首次配置请看下图。', 87.26, 77.36],
+          ['reasoning', '选择思考强度', '展开「思考强度」，选择模型支持的档位。回到输入框核对选择，再发送消息或派单。', 87.5, 85.95],
+        ]} />
+        <ShotGroup name="custom" title="可选步骤 · 接入个人模型" rows={[
+          ['personal-service', '填写名称和接口', '在「设置 → 模型服务 → 添加服务」选择服务商。使用自定义兼容接口时，起一个容易识别的名称，填写服务方提供的 API 基础地址。', 2.85, 23.67],
+          ['personal-protocol', '核对协议', '组织工作区的个人接口需要支持 OpenAI 兼容（Chat Completions）。使用 HTTPS 或本机回环地址。', 2.85, 48.55],
+          ['personal-save', '保存并选用', '按服务要求填写 API key 和模型标识，点「保存」。回到组织工作区的模型菜单，明确选中刚连接的个人模型。', 2.85, 68.12],
+        ]} />
+        <figure>
+          <figcaption>任务在云端运行，谁来请求模型？</figcaption>
+          <div class="route"><b>组织模型</b><span>云端任务</span><i>→</i><span>组织网关</span><i>→</i><span>模型服务</span></div>
+          <div class="route"><b>个人模型</b><span>云端任务</span><i>→</i><span>组织脱敏</span><i>→</i><span>发起设备</span><i>→</i><span>模型服务</span></div>
+          <p>个人密钥留在发起设备上。使用个人模型时，请保持这台电脑联网、唤醒，并让 Alcove 持续运行。</p>
+        </figure>
+        <p>个人模型需要组织允许，仅适用于获准的公开或内部工作区，请求先由组织脱敏。机密工作区请使用组织网关。</p>
+      </section>
+      <section id="cloud">
+        <h2><a href="#cloud">配置云环境</a></h2>
+        <p>「连廊 → 组织设置 → 我的云环境」管理的是任务可用的 CPU 和内存。模型与运行时会在派单时从工作区读取。</p>
+        <div class="sizes">
+          <div><strong>标准</strong>1 核 · 2 GiB</div>
+          <div><strong>大</strong>4 核 · 8 GiB</div>
+          <div><strong>自定义上限</strong>10 核 · 16 GiB</div>
+        </div>
+        <ShotGroup name="org-cloud" title="创建「日常开发」云环境" rows={[
+          ['primary-host', '区分助手与任务', '「日常助手 → 主力环境」决定组织助手在哪台设备或云端接单。同一时间只有一个主力。试跑一次云任务无需切换主力环境。', 2.88, 32.26],
+          ['env-name', '命名环境', '展开「我的云环境」，填入「日常开发」。同名保存会更新已有规格，下次派发时生效。', 24.28, 50.43],
+          ['env-size', '分配资源', '示例选择 2 核、4 GiB。上限按单个环境计算，可以保存多种规格，在不同工作区并行运行。', 24.64, 62.82],
+          ['env-save', '保存云环境', '点「保存云环境」。保存后可在派发时选择它。右侧带环境名称和规格的「删除」按钮用于移除不再需要的环境。', 57.09, 75.85],
+        ]} />
+      </section>
+      <section id="run">
+        <h2><a href="#run">派发与收回任务</a></h2>
+        <ShotGroup name="org-dispatch" title="在组织设置中派发一次试算" rows={[
+          ['run-prompt', '输入任务', '回到目标组织项目，确认运行时、模型和思考强度。打开「连廊 → 组织设置」，在对应工作区的「派到云端：要完成的任务」中粘贴下方指令。', 3.0, 38.89],
+          ['run-size', '选择云环境', '展开「云环境」，选择刚才保存的「日常开发 · 2 核 4 GiB」。简单试算也可以直接使用标准环境。', 66.12, 68.22],
+          ['run-send', '核对项目并派发', '检查「同步」按钮里的项目名。确认无误后点「派到云端」。客户端会先同步，再把写入权交给云端，本机暂时只读。', 92.75, 48.67],
+        ]} />
+        <div class="example">
+          <div class="example-head"><strong>示例任务</strong><button type="button" id="copy" aria-live="polite" hidden>复制指令</button></div>
+          <p id="prompt">DOC092 只计算 37 × 23，只回复 DOC092- 加结果。不要调用工具，不要读写文件。</p>
+        </div>
+        <ShotGroup name="org-results" title="在 Index 中查看任务状态" rows={[
+          ['pause-cloud', '运行中', '如需提前接手，点「暂停并拉回本机」。等结果同步回来再编辑。', 4.12, 24.89],
+          ['continue-cloud', '已暂停', '如果还要在云端完成任务，点「继续在云端运行」。要留在本机处理则无需继续。', 4.12, 52.44],
+          ['check-result', '已完成', '在侧栏打开 Index，核对工作区名称和任务结果。这次试算应收到 DOC092-851。', 4.12, 72.67],
+        ]} />
+      </section>
+      <section id="issue">
+        <h2><a href="#issue">通过 Issue 协作</a></h2>
+        <p>个人试跑可以直接派到云端。需要团队讨论、分配和评审时，从连廊看板开始。</p>
+        <ShotGroup name="project" title="从连廊看板发起任务" rows={[
+          ['select-project', '选中项目', '确认左侧标题和项目选择框都显示目标项目。代码类任务先在「成员与设置」中绑定 Gitea 仓库。', 44.79, 18.7],
+          ['new-issue', '新建 Issue', '点右上角「新建 Issue」。先写清楚要解决的问题和验收标准，方便成员审核方案。', 92.19, 10.93],
+        ]} />
+        <ShotGroup name="issue" title="填写需求与交付要求" rows={[
+          ['issue-body', '标题与说明', '例如「汇总季度报告」。说明里写明数据范围、退款计算规则和预期结果。', 4.51, 17.9],
+          ['issue-owner', '负责人', '若有「待分配」选项，可以先听取总 Bot 的评论建议。已确定负责人并有分配权限时，也可以直接选择成员。', 4.51, 47.53],
+          ['issue-kind', '交付方式', '可选答复、文件或代码。代码类还要选择已绑定的 Gitea 仓库。', 4.51, 64.4],
+          ['issue-review', '交付后再评审', '这个开关控制答复和文件的交付审核。关闭它仍需审核开工方案。代码交付仍在 Gitea 评审。确认后点「创建 Issue」。', 4.51, 79.84],
+        ]} />
+        <ShotGroup name="org-assign" title="负责人在 Issue 详情中分配任务" rows={[
+          ['comment-issue', '讨论需求', '查看总 Bot 的建议和成员反馈。有补充信息时在「评论内容」中填写，点「提交评论」。', 60.86, 43.35],
+          ['assign-member', '选择成员', '有分配权限的负责人在「分配」中选择成员，点「分配」。成员会在自己的 Alcove 里收到 Index 的提醒和方案。', 60.86, 81.06],
+        ]} />
+        <ShotGroup name="org-plan" title="成员在 Index 审核方案" rows={[
+          ['read-plan', '核对方案', '对照验收标准检查处理范围、实现方法和验证步骤。这里的示例要求核对重复退款、汇总净额并补充测试。', 3.57, 20.86],
+          ['start-issue', '通过并开工', '确认无误后，点「通过并开工」让执行者开始任务。若需要换负责人，选择「退回待分派」。', 3.57, 47.39],
+        ]} />
+        <ShotGroup name="org-revise" title="需要改方案时，回到 Issue 详情" rows={[
+          ['plan-feedback', '填写修改意见', '在「方案审核」填写具体需要调整的地方，例如补充空数据时的验收用例。普通评论不会请求重拟。', 24.35, 45.21],
+          ['revise-plan', '让 Index 重拟方案', '点击后旧方案失效，收到新方案后再审核。', 24.35, 83.52],
+        ]} />
+        <ShotGroup name="org-review" title="核对代码交付" rows={[
+          ['delivery-state', '检查状态', '确认 Issue 已进入评审阶段，核对负责人和交付类型。', 5.38, 26.23],
+          ['delivery-pr', '核对仓库和 PR', '按交付记录中的仓库、分支和 PR 编号到 Gitea 查看差异、CI 结果和审核意见。图中 CI 仍在等待，检查通过并完成评审后再合并。', 5.21, 66.67],
+        ]} />
+      </section>
+      <section id="settings">
+        <h2><a href="#settings">常用设置速查</a></h2>
+        <p>打开侧栏底部的「设置」调整这台设备的使用偏好。<a href="/docs/settings/">查阅完整设置与配置手册 →</a></p>
+        <ShotGroup name="org-settings" title="在设置侧栏找到对应页面" rows={[
+          ['quick-agents', '执行者', '分别检查「新任务默认用」和「自动化默认用的执行者」。如果希望定时任务也使用同一个执行者，请核对这两个选项。', 17.08, 19.63],
+          ['quick-models', '模型服务', '从已连接的服务里找到「管理模型」或「调参」。在组织工作区使用个人模型时，还要回到输入框下方明确选中它。', 12.71, 25.74],
+          ['quick-devices', '设备', '用「快速配对」连接自己的其他设备，在「已信任设备」核对控制权限。只需要查看时可改为只读。加入组织本身不要求打开远程桌面。', 16.15, 38.52],
+          ['quick-appearance', '外观', '选择「跟随系统」「浅色」或「深色」，也可以自定义主题色，在「字体与动效」调整阅读体验。', 12.6, 51.85],
+          ['quick-general', '通用', '在「新任务的默认权限」选择授权范围。只查看材料可选「只读」，希望逐步确认可选「确认每一步」。在「后台运行」检查是否接受其他设备派来的任务，以及有任务时是否保持唤醒。', 17.29, 57.96],
+          ['quick-usage', '用量', '查看本月合计、按天的 token 和各项目用量。数据没有刷新时点「重新统计」。', 13.54, 70.93],
+        ]} />
+        <p>查看详细配置　<a href="/docs/settings/#agents">执行者</a> · <a href="/docs/settings/#models">模型服务</a> · <a href="/docs/settings/#devices">设备</a> · <a href="/docs/settings/#appearance">外观</a> · <a href="/docs/settings/#general">通用</a> · <a href="/docs/settings/#usage">用量</a></p>
+        <h3>侧栏里的其他工具</h3>
+        <ul class="bullets">
+          <li>「看板」可按编号或标题搜索任务。团队项目的 Issue 从「连廊」进入。</li>
+          <li><a href="/docs/settings/#owner">「自动化 → 新建」</a>依次设置交给谁、做什么、什么时候、在哪。核对工作区后再点「先试跑一次」，它会立即执行。确认结果后点「保存」。</li>
+          <li><a href="/docs/settings/#new-skill">「技能」</a>可搜索、导入或新建技能。<a href="/docs/settings/#mcp-type">「MCP → 添加」</a>可接入工具服务。确认来源、目标工作区和授权范围后再连接，可在服务详情测试或停用。</li>
+        </ul>
+      </section>
+      <section id="help">
+        <h2><a href="#help">常见问题</a></h2>
+        <details><summary>已加入组织，为什么还在等审批？</summary><p>成员加入和设备批准是两个状态。在<a href="#check-device">组织设置</a>核对本设备名称，请管理员批准对应设备。无需重新使用邀请码。</p></details>
+        <details><summary>为什么只看见「同步」，没有「派到云端」？</summary><p>确认是普通组织工作区，并查看本机是否有写入权。如果云任务仍在运行，先等它完成，或在任务卡片<a href="#pause-cloud">暂停并拉回本机</a>。</p></details>
+        <details><summary>个人模型选不了或云任务等不到回复怎么办？</summary><p>依次确认工作区级别、组织授权、接口协议和发起电脑的在线状态。设备离线不会自动改用组织模型。恢复连接后再试，或明确改选<a href="#org-model">组织网关</a>后重新派发。</p></details>
+        <details><summary>云端没使用我刚改的模型怎么办？</summary><p>检查派发的工作区和当前会话，在<a href="#model-picker">输入框下方核对设置</a>。修改不会替换已启动云任务的模型。等当前任务结束或暂停并同步回来，再按新设置派发。</p></details>
+      </section>
+      <footer>
+        <p>适用版本　Alcove 0.1.92 · 组织插件 0.1.0-alpha.20 · 连廊 0.1.42</p>
+        <a href="#overview">回到顶部 ↑</a>
+      </footer>
+    </article>
+  </div>
+  <ShotViewer />
+</Base>
+
+<script>
+  const toggle = document.querySelector<HTMLButtonElement>('#toggle')!;
+  const rail = toggle.parentElement!;
+  const label = document.querySelector('#location')!;
+  const links = [...rail.querySelectorAll<HTMLAnchorElement>('nav a')];
+  const targets = links.map(link => document.querySelector<HTMLElement>(link.hash)!);
+  const mobile = matchMedia('(max-width: 900px)');
+  let active = -1;
+  function track() {
+    const boundary = mobile.matches ? 148 : 112;
+    let next = 0;
+    targets.forEach((el, i) => {
+      if (el.getBoundingClientRect().top <= boundary) next = i;
+    });
+    if (scrollY + innerHeight >= document.documentElement.scrollHeight - 2) next = links.length - 1;
+    if (next === active) return;
+    links[active]?.removeAttribute('aria-current');
+    links[next].setAttribute('aria-current', 'location');
+    label.textContent = targets[next].querySelector('h1,h2')!.textContent;
+    active = next;
+  }
+  function closeMenu() { toggle.setAttribute('aria-expanded', 'false'); }
+  toggle.addEventListener('click', () => {
+    toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+  });
+  document.addEventListener('click', e => {
+    if (!toggle.contains(e.target as Node)) closeMenu();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
+      closeMenu();
+      toggle.focus();
+    }
+  });
+  rail.addEventListener('focusout', e => {
+    if (e.relatedTarget && !rail.contains(e.relatedTarget as Node)) closeMenu();
+  });
+  mobile.addEventListener('change', closeMenu);
+  rail.classList.add('enhanced');
+  window.addEventListener('scroll', track, {passive: true});
+  window.addEventListener('resize', track);
+  window.addEventListener('pageshow', track);
+  document.fonts.ready.then(track);
+  track();
+
+  const copy = document.querySelector<HTMLButtonElement>('#copy')!;
+  copy.hidden = false;
+  let reset: number;
+  copy.addEventListener('click', async () => {
+    const prompt = document.querySelector('#prompt')!;
+    try {
+      await navigator.clipboard.writeText(prompt.textContent!.trim());
+      copy.textContent = '已复制';
+    } catch {
+      window.getSelection()?.selectAllChildren(prompt);
+      copy.textContent = '请手动复制';
+    }
+    clearTimeout(reset);
+    reset = window.setTimeout(() => { copy.textContent = '复制指令'; }, 2500);
+  });
+</script>
+
+<style>
+  :global(.sheet:has(.guide)) { padding: 0; }
+  .guide { display: grid; grid-template-columns: 236px minmax(0,1fr); align-items: start; }
+  .rail { position: sticky; top: 64px; padding: 36px 16px; max-height: calc(100dvh - 64px); overflow: auto; }
+  nav { display: grid; gap: 3px; }
+  nav strong { margin: 22px 14px 6px; font-size: 12px; letter-spacing: .1em; color: var(--pc-ink-3); }
+  nav a { display: flex; align-items: center; gap: 12px; padding: 8px 14px; font-size: 14px; border-radius: 7px; text-decoration: none; color: var(--pc-ink-2); }
+  nav a span { font: 12px var(--pc-font-mono); color: var(--pc-ink-3); }
+  nav a:hover { background: var(--pc-hover); }
+  nav .overview { color: var(--pc-ink); font-weight: 600; font-size: 15px; }
+  nav a[aria-current] { background: var(--pc-accent-wash); color: var(--pc-accent); font-weight: 600; }
+  nav a[aria-current] span { color: inherit; }
+  #toggle { display: none; }
+  article { --shot-gap:12px; --shot-offset:64px; min-width: 0; padding: 44px clamp(32px,5vw,68px); border-left: 1px solid var(--pc-line); color: var(--pc-ink-2); font-size: 16px; line-height: 1.9; overflow-wrap: anywhere; counter-reset: chapter; }
+  header,section { scroll-margin-top: 88px; }
+  header { display: grid; grid-template-columns: minmax(0,1fr) 34%; gap: 16px; align-items: center; }
+  .edition { font-size: 13px; color: var(--pc-accent); font-weight: 600; }
+  .edition span { padding: 0 8px; color: var(--pc-line-strong); }
+  h1,h2,strong,figcaption,summary { color: var(--pc-ink); }
+  h1 { font-size: clamp(32px,3.6vw,46px); margin: 12px 0 16px; }
+  .links { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; }
+  .links a { font-weight: 600; text-decoration: none; font-size: 14px; }
+  .links a:first-child { border-radius: 8px; padding: 8px 16px; color: var(--pc-on-accent); background: var(--pc-accent); }
+  .links a:first-child:hover { background: var(--pc-accent-hover); }
+  .intro .lead, li, section p { text-wrap: pretty; }
+  .links a:last-child:hover, h2 a:hover { text-decoration: underline; }
+  .links span { margin-left: 6px; }
+  section { display: grid; gap: 16px; counter-increment: chapter; border-top: 1px solid var(--pc-line); margin-top: 44px; padding-top: 36px; }
+  h2 { display: flex; gap: 14px; align-items: center; font-size: clamp(23px,2.4vw,28px); margin-bottom: 6px; }
+  h2::before { content: counter(chapter,decimal-leading-zero); color: var(--pc-accent); font: 16px var(--pc-font-mono); border-right: 1px solid var(--pc-line-strong); padding-right: 14px; }
+  h2 a { color: inherit; text-decoration: none; }
+  h3 { margin-top: 12px; color: var(--pc-ink); }
+  aside { padding: 16px 20px; border-left: 3px solid var(--pc-wait); background: color-mix(in srgb,var(--pc-wait) 7%,transparent); border-radius: 0 8px 8px 0; }
+  aside strong, .sizes strong { display: block; }
+  figcaption,summary { font-weight: 600; }
+  figure,.example,.sizes { background: var(--pc-well); padding: 20px 24px; border-radius: 12px; }
+  .route { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; }
+  .route b { color: var(--pc-accent); margin-right: 8px; }
+  .route i { font-style: normal; color: var(--pc-ink-3); }
+  .route span { padding: 3px 8px; background: var(--pc-paper); border: 1px solid var(--pc-line); border-radius: 6px; }
+  figure p { font-size: 14px; margin-top: 18px; }
+  .sizes { display: flex; gap: 12px; justify-content: space-around; text-align: center; font-size: 15px; }
+  .example-head,footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  #copy { cursor: pointer; padding: 4px 12px; border: 1px solid var(--pc-line-strong); border-radius: 7px; color: var(--pc-accent); background: var(--pc-paper); font-size: 14px; }
+  #copy:hover { background: var(--pc-accent-wash); }
+  #prompt { margin: 14px 0; background: var(--pc-paper); padding: 14px; border-radius: 8px; color: var(--pc-ink); user-select: all; }
+  details { border-bottom: 1px solid var(--pc-line); padding-bottom: 15px; }
+  details p { margin-top: 12px; }
+  summary { cursor: pointer; }
+  summary::marker { color: var(--pc-accent); }
+  footer { font-size: 13px; margin-top: 36px; }
+  @media (max-width: 900px) {
+    .guide { display: block; }
+    article { border: 0; padding: 28px clamp(20px,5vw,42px); }
+    .rail { position: static; padding: 0; max-height: none; overflow: visible; }
+    .rail.enhanced { position: sticky; top: 64px; z-index: 5; background: var(--pc-paper); border-radius: 18px 18px 0 0; }
+    .enhanced #toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 12px 20px; font-size: 14px; border: none; border-bottom: 1px solid var(--pc-line); background: transparent; color: var(--pc-accent); cursor: pointer; }
+    #location { color: var(--pc-ink-2); margin-left: auto; font-size: 13px; }
+    #toggle::after { content: ''; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -4px 2px 0; }
+    #toggle[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 4px; }
+    nav { padding: 12px; }
+    nav strong { margin-top: 8px; }
+    .enhanced nav { position: absolute; inset: 100% 0 auto; max-height: calc(100dvh - 125px); overflow: auto; background: var(--pc-paper); border-radius: 0 0 14px 14px; box-shadow: var(--pc-shadow-2); }
+    .enhanced #toggle[aria-expanded=false] + nav { display: none; }
+    article { --shot-offset:124px; }
+    header,section { scroll-margin-top: 122px; }
+  }
+  @media (max-width: 720px), (min-width: 901px) and (max-width: 1020px) {
+    .route { display: grid; grid-template-columns: 1fr; gap: 0; text-align: center; }
+    .route b { margin: 0 0 5px; }
+    .route i { transform: rotate(90deg); line-height: 20px; }
+    figure { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 0 10px; }
+    figcaption,figure p { grid-column: 1 / -1; }
+  }
+  @media (max-width: 600px) {
+    article, .lead { font-size: 15px; }
+    header { display: block; position: relative; }
+    .scene { position: absolute; width: 76px; top: -4px; right: 0; pointer-events: none; }
+    h1 { font-size: clamp(24px,7vw,32px); margin: 8px 0 16px; }
+    .links { gap: 14px; margin-top: 16px; }
+    .links a:first-child { padding: 7px 11px; }
+    section { margin-top: 30px; padding-top: 26px; gap: 12px; }
+    figure,.example,.sizes { padding: 16px; }
+    .sizes { display: grid; gap: 8px; }
+    .sizes div { display: flex; justify-content: space-between; gap: 10px; }
+  }
+  @media (max-width: 374px) { .scene { display: none; } }
+</style>

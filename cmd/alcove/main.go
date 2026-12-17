@@ -29,9 +29,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
@@ -44,6 +46,11 @@ func main() {
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
+	}
+	if runtime.GOOS == "darwin" {
+		if err := agents.RestoreDesktopPATH(); err != nil {
+			log.Printf("setting the login PATH: %v", err)
+		}
 	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {
@@ -137,10 +144,12 @@ func main() {
 	cfg.TaskChanged = s.TaskChanged
 	cfg.SoulChanged = s.SoulChanged
 	cfg.ConfirmTask = s.ConfirmTask
+	cfg.ConfirmVault = s.ConfirmVault
 	// The plugin market ships with Alcove (installer/stage-market.sh).
 	// A window of a resident host runs no plugins of its own: the host's show.
 	if hostData == "" {
 		cfg.Preinstall, _ = filepath.Glob(filepath.Join(rt, "plugins", "*.tgz"))
+		cfg.DetectLocalAgents = true
 	}
 	a, err := app.New(cfg)
 	if err != nil {
@@ -194,6 +203,7 @@ func main() {
 		if !quitAgreed.Load() {
 			s.HangUpTerminals()
 		}
+		s.ClosePreviewServer()
 		a.Close()
 	})
 	// alcove:// links: the one Alcove was started with, and those of later
@@ -213,10 +223,13 @@ func main() {
 				if err != nil {
 					log.Printf("deep link %s to the resident host: %v", u, err)
 				}
-				return
-			}
-			if err := a.Sidecars.DeepLink(context.Background(), u); err != nil {
+			} else if err := a.Sidecars.DeepLink(context.Background(), u); err != nil {
 				log.Printf("deep link %s: %v", u, err)
+			}
+			// The link is for a plugin: show its page, where what the link
+			// asks for (an org join to confirm, a sign-in in progress) is.
+			if name := sidecar.LinkPlugin(u); name != "" {
+				s.OpenPlugin(name, bg.show)
 			}
 		}()
 	})
@@ -234,7 +247,8 @@ func main() {
 		}
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
-		a.OnPanelTasks = win.Invalidate
+		s.EnableOpenUI(win)
+		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
 		// the user's browsers and from Alcove's own.
@@ -245,6 +259,7 @@ func main() {
 		}
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
+		s.CopyText = mygo.Clipboard.WriteText
 		s.PickFolder = func() (string, error) {
 			dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择工作区文件夹", Directory: true, CreateDirectories: true})
 			if err != nil || len(dirs) == 0 {
@@ -285,6 +300,18 @@ func main() {
 		s.SaveFile = func(name string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出诊断包", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Zip", Extensions: []string{"zip"}}}})
+		}
+		s.SaveBotFile = func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出 Bot", DefaultPath: name,
+				Filters: []mygo.FileFilter{{Name: "Alcove Bot", Extensions: []string{"alcovebot"}}}})
+		}
+		s.PickBotFile = func() (string, error) {
+			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入 Bot",
+				Filters: []mygo.FileFilter{{Name: "Alcove Bot", Extensions: []string{"alcovebot"}}}})
+			if err != nil || len(files) == 0 {
+				return "", err
+			}
+			return files[0], nil
 		}
 		s.PickFile = func() (string, error) {
 			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择插件包",

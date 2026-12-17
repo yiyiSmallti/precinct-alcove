@@ -1,0 +1,33 @@
+name: email-auth
+
+# Tests for the email OTP Worker in services/email-auth-worker/
+# (auth.precinct.cloud). This workflow only tests: the Worker is deployed by
+# hand with `npx wrangler deploy`, and its secrets (SIGNING_*, RESEND_API_KEY
+# or BREVO_API_KEY, GROUP_KEY) live only in Cloudflare.
+on:
+  push:
+    branches: [main]
+    paths: ['services/email-auth-worker/**', '.github/workflows/email-auth.yml']
+  pull_request:
+    paths: ['services/email-auth-worker/**', '.github/workflows/email-auth.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/email-auth-worker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: services/email-auth-worker/.node-version
+          cache: npm
+          cache-dependency-path: services/email-auth-worker/package-lock.json
+      - run: npm ci
+      - run: npm test

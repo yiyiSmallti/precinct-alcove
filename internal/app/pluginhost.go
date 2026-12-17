@@ -156,10 +156,13 @@ func (c *pluginChannel) close() {
 
 // env is the channel's pair for plugin's MCP servers in workspace wsID.
 func (c *pluginChannel) env(plugin, wsID string) []string {
+	return c.ownerEnv(mcpOwner(plugin, wsID))
+}
+
+func (c *pluginChannel) ownerEnv(owner string) []string {
 	if !c.started {
 		return nil
 	}
-	owner := mcpOwner(plugin, wsID)
 	c.mu.Lock()
 	tok := c.tokens[owner]
 	if tok == "" {
@@ -195,6 +198,9 @@ func (c *pluginChannel) Notify(*hostipc.Attachment, string, json.RawMessage) {
 }
 
 func (c *pluginChannel) Request(ctx context.Context, att *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
+	if ws, ok := strings.CutPrefix(att.Target, vaultOwner); ok {
+		return c.a.vaultCall(ctx, ws, method, params)
+	}
 	plugin, wsID, _ := splitMCPOwner(att.Target)
 	switch method {
 	case "pane.open", "file.open", "file.preview", "pins.sync":
@@ -344,13 +350,18 @@ func (a *App) sidecarPreview(w *workspace.Workspace, ext string) (tmpl string, e
 	return "", expect
 }
 
-// mcpConfigServer is one server of an ALCOVE_MCP_CONFIG file.
+// mcpConfigServer is one server of an ALCOVE_MCP_CONFIG file: a plugin's,
+// or the user's (MCPStdio with a command, MCPHTTP with a URL).
 type mcpConfigServer struct {
-	Plugin  string            `json:"plugin"`
-	Command string            `json:"command"`
-	Args    []string          `json:"args"`
-	Cwd     string            `json:"cwd"`
-	Env     map[string]string `json:"env"`
+	Plugin           string            `json:"plugin,omitempty"`
+	Type             string            `json:"type,omitempty"`
+	Command          string            `json:"command,omitempty"`
+	Args             []string          `json:"args,omitempty"`
+	Cwd              string            `json:"cwd,omitempty"`
+	Env              map[string]string `json:"env,omitempty"`
+	URL              string            `json:"url,omitempty"`
+	Headers          map[string]string `json:"headers,omitempty"`
+	TrustedBotEngine bool              `json:"trustedBotEngine,omitempty"`
 }
 
 // pluginMCPConfig writes the MCP servers of the plugins enabled for profile
@@ -358,6 +369,10 @@ type mcpConfigServer struct {
 // are none). The path depends only on the content, so an unchanged set
 // keeps a running runtime.
 func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
+	return a.runtimeMCPConfig(prof, cwd, readOnly, false)
+}
+
+func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool) (string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
 		return "", err
@@ -375,7 +390,17 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 			}
 		}
 	}
+	// Read both kinds of workspace switches from one snapshot. If the file
+	// is unreadable, keep the workspace usable without enabling tools by mistake.
+	settings, err := a.readMCPFile()
+	if err != nil {
+		a.pluginLog("host", "warn", fmt.Sprintf("MCP settings unavailable, skipping servers: %v", err))
+		return "", nil
+	}
 	servers := map[string]mcpConfigServer{}
+	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" && a.cfg.ConfirmVault != nil && a.cfg.Node != "" && a.pluginChan.started {
+		servers["alcove-vault"] = a.vaultServer(wsID)
+	}
 	for _, rec := range recs {
 		if !pluginEnabled(rec, kind) || len(rec.MCP) == 0 {
 			continue
@@ -383,6 +408,9 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 		dir := a.Plugins.PackageDir(rec)
 		expand := func(v string) string { return strings.ReplaceAll(v, pkg.PackagePlaceholder, dir) }
 		for _, srv := range rec.MCP {
+			if !settings.pluginServerEnabled(rec.Name, srv.Name, wsID) {
+				continue
+			}
 			command := a.cfg.Node
 			if srv.Command != pkg.NodeCommand {
 				command = filepath.Join(dir, filepath.FromSlash(srv.Command))
@@ -419,8 +447,21 @@ func (a *App) pluginMCPConfig(prof, cwd string, readOnly bool) (string, error) {
 				args[i] = expand(v)
 			}
 			key := mcpServerKey(rec, srv, servers)
-			servers[key] = mcpConfigServer{Plugin: rec.Name, Command: command, Args: args, Cwd: cwd, Env: env}
+			trustedBotEngine := rec.Name == dailyBrain && rec.SignedBy == 0 && len(a.cfg.TrustedKeys) > 0 && srv.Name == "engine" &&
+				srv.Command == pkg.NodeCommand && slices.Equal(srv.Args, []string{pkg.PackagePlaceholder + "/engine/mcp.mjs"})
+			servers[key] = mcpConfigServer{Plugin: rec.Name, Command: command, Args: args, Cwd: cwd, Env: env, TrustedBotEngine: trustedBotEngine}
 		}
+	}
+	// The user's own servers (设置 › MCP 服务) go in beside the plugins',
+	// the servers turned off for this workspace left out; a name a plugin
+	// took is kept with a number after it.
+	mine, err := a.userMCPServers(settings, wsID, servers)
+	if err != nil {
+		a.pluginLog("host", "warn", fmt.Sprintf("MCP servers of %s left out: %v", prof, err))
+		mine = nil
+	}
+	for k, v := range mine {
+		servers[k] = v
 	}
 	if len(servers) == 0 {
 		return "", nil

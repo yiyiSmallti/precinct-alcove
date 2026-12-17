@@ -129,6 +129,8 @@ func TestNetworkProxy(t *testing.T) {
 	pump(func() bool { return tt.HasText("通用") })
 	must(tt.Click("通用"))
 	tt.Frame()
+	must(tt.Click("高级与诊断"))
+	tt.Frame()
 	must(tt.Click("手动"))
 	tt.Frame()
 	must(tt.Click("代理地址"))

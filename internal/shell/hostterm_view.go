@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // The screen of a terminal session the resident host runs, in a window
@@ -276,26 +278,46 @@ func (s *Shell) hostFrame(hs *hostScreen, cols, rows int, data []byte) {
 // hostTerminalView is a host session's screen in place of its conversation.
 func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	hs := s.hostScreenFor(v, tk)
-	titleBar(c, pal, func() {
-		ui.Text(c, tk.meta.Title).FontSize(14).Bold().SingleLine().MinWidth(0)
-	}, func() {
-		ui.Text(c, "在常驻宿主上运行").FontSize(12).TextColor(pal.subtle)
-	}, func() {
-		if tk.meta.Terminal != nil && tk.meta.Terminal.Exited && flatButton(c, "继续").Clicked() {
+	meta := tk.meta.Terminal
+	mark := func() { headIcon(c, icTerminal) }
+	if meta != nil && meta.Program != termsess.Shell {
+		mark = func() { s.agentFace(c, meta.Program, headFace) }
+	}
+	sub := s.wsName(v.ws) + " · 在常驻宿主上运行"
+	if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
+		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + " · 终端会话"
+	}
+	pageHeader(c, pal, head{mark: mark, title: tk.meta.Title, status: func() {
+		headMeta(c, pal, sub)
+		if n := s.prLink(v, tk); n > 0 {
+			tag(c, pal, fmt.Sprintf("PR #%d", n))
+		}
+	}, actions: func() {
+		if meta != nil && termsess.Rich(meta.Program) {
+			termViewSwitch(c, pal, true, func(toTerminal bool) {
+				if !toTerminal {
+					tk.hostScreenOn = false
+				}
+			})
+		}
+		s.switchAgentButton(c, pal, v, tk)
+		if meta != nil && meta.Exited && button(c, btnSecondary, "继续").Clicked() {
 			s.resumeHostTerminal(v, tk)
 		}
-		if tk.meta.Terminal != nil && tk.meta.Terminal.Program != "shell" && flatButton(c, "回到对话").Clicked() {
-			tk.hostScreenOn = false
+		s.sideToggleButton(c, pal, v)
+		more := iconButton(c, pal, icMore, "更多", false)
+		more.PopoverMenuButton(func(mn *ui.Menu) {
+			s.switchMenu(mn, v, tk)
+		})
+	}})
+	s.sideColumn(c, pal, v, tk, func() {
+		switch {
+		case hs.err != "":
+			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
+		case hs.term != nil:
+			ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
+				vterm.View(c, hs.term).Fill().AutoFocus()
+			})
 		}
-	})
-	if hs.err != "" {
-		ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
-		return
-	}
-	if hs.term == nil {
-		return
-	}
-	ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(6, 8).Children(func() {
-		vterm.View(c, hs.term).Fill().AutoFocus()
 	})
 }

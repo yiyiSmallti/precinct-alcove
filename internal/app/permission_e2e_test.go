@@ -106,7 +106,7 @@ func TestPermissionTiers(t *testing.T) {
 		t.Fatalf("read-only on plain: %v", err)
 	}
 	// 验收 2: a plugin's task asks for more than the default: refused.
-	if _, why := a.taskPermission(permission.Full); !strings.Contains(why, "不能比发起它的更宽") {
+	if _, why := a.taskPermission(permission.Full); !strings.Contains(why, "设置 › 权限") {
 		t.Fatalf("full under workspace default: %q", why)
 	}
 	st, _ := a.Settings()

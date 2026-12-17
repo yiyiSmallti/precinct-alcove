@@ -1,0 +1,290 @@
+package shell
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
+const dailySource = "@precinct/daily"
+
+type dispatchInfo struct {
+	Ticket            string `json:"ticket_id"`
+	Title, Assignment string
+	Trigger           struct{ Text string }
+}
+
+func (d dispatchInfo) requirement() string {
+	body := strings.TrimSpace(strings.TrimPrefix(d.Assignment, "Routing note (not the source request):"))
+	if body == "" {
+		body = d.Trigger.Text
+	}
+	return body
+}
+
+// Decode only the worker envelope the daily plugin sent as its first prompt.
+// A later user message containing JSON must retain its original presentation.
+func dispatchFor(t *taskView, e *events.Entry) (d dispatchInfo, ok bool) {
+	if t == nil || t.meta.Source != dailySource || t.session == nil || len(t.session.Entries) == 0 || t.session.Entries[0] != e || e.Kind != events.User || !strings.HasPrefix(e.Text, "你在替用户的助手（Index）执行一个任务。") {
+		return
+	}
+	_, raw, found := strings.Cut(e.Text, "```json\n")
+	if !found {
+		return
+	}
+	raw, found = strings.CutSuffix(strings.TrimSpace(raw), "\n```")
+	ok = found && json.Unmarshal([]byte(raw), &d) == nil && d.Ticket != "" && d.Title != "" && d.requirement() != ""
+	return
+}
+
+func dispatchTicket(t *taskView) string {
+	if t == nil || t.meta.Source != dailySource || t.session == nil || len(t.session.Entries) == 0 {
+		return ""
+	}
+	first := t.session.Entries[0]
+	if first == nil || first.Kind != events.User {
+		return ""
+	}
+	if first.Text != t.ticketPrompt {
+		t.ticketPrompt, t.ticketID = first.Text, ""
+		if d, ok := dispatchFor(t, first); ok {
+			t.ticketID = d.Ticket
+		}
+	}
+	return t.ticketID
+}
+
+// Each ticket may have several execution sessions, even after its panel
+// entry has expired. Only the original dispatch envelope identifies a ticket.
+type dispatchKey struct{ source, ws, ticket string }
+type dispatchGroups map[dispatchKey]*dispatchGroup
+type dispatchGroup struct {
+	runs          []dispatchRun // oldest first, so the displayed ordinal stays stable
+	primary       *taskView
+	ordinal       map[*taskView]int
+	unreadHistory bool
+}
+type dispatchRun struct {
+	tk     *taskView
+	word   string
+	active bool
+}
+
+func (g dispatchGroups) add(ws string, tk *taskView, m mark, word string) {
+	if ws == "" || tk == nil || tk.meta.Source != dailySource {
+		return
+	}
+	ticket := dispatchTicket(tk)
+	if ticket == "" {
+		return
+	}
+	key := dispatchKey{tk.meta.Source, ws, ticket}
+	set := g[key]
+	if set == nil {
+		set = &dispatchGroup{}
+		g[key] = set
+	}
+	active := m == markWait || m == markRun || tk.session.Running() || tk.session.AgentsRunning() > 0 || tk.starting || tk.run != nil || word == wordWaitRuntime
+	set.runs = append(set.runs, dispatchRun{tk, word, active})
+}
+
+// Keep every pending/running or explicitly pinned attempt reachable on
+// its own row. An old session updated by reading or renaming it must not
+// displace a newer execution.
+func (g dispatchGroups) resolve() map[*taskView]*dispatchGroup {
+	var index map[*taskView]*dispatchGroup
+	for _, set := range g {
+		sort.Slice(set.runs, func(i, j int) bool {
+			a, b := set.runs[i].tk.meta, set.runs[j].tk.meta
+			if !a.CreatedAt.Equal(b.CreatedAt) {
+				return a.CreatedAt.Before(b.CreatedAt)
+			}
+			return a.ID < b.ID
+		})
+		set.primary = set.runs[len(set.runs)-1].tk
+		if len(set.runs) < 2 {
+			continue
+		}
+		if index == nil {
+			index = make(map[*taskView]*dispatchGroup)
+		}
+		set.ordinal = make(map[*taskView]int, len(set.runs))
+		for i, run := range set.runs {
+			set.ordinal[run.tk] = i + 1
+			if run.active {
+				set.primary = run.tk
+			}
+			index[run.tk] = set
+		}
+		for _, run := range set.runs {
+			if run.tk.meta.Unread && !set.visible(run.tk) {
+				set.unreadHistory = true
+				break
+			}
+		}
+	}
+	return index
+}
+
+func (g *dispatchGroup) visible(tk *taskView) bool {
+	if g == nil || tk == g.primary || tk.meta.Pinned {
+		return true
+	}
+	n := g.ordinal[tk]
+	return n == 0 || g.runs[n-1].active
+}
+
+// An open history item belongs to the primary row for keyboard navigation.
+// It still opens its own transcript and retains its own draft and actions.
+func (g *dispatchGroup) contains(tk, current *taskView) bool {
+	return tk == current || g != nil && tk == g.primary && current != nil && !g.visible(current)
+}
+
+func (g *dispatchGroup) label(tk *taskView) string {
+	if tk == g.primary {
+		return fmt.Sprintf("%d 次", len(g.runs))
+	}
+	return fmt.Sprintf("第 %d 次", g.ordinal[tk])
+}
+
+func executionLabel(n int, r dispatchRun) string {
+	label := fmt.Sprintf("第 %d 次", n)
+	if at := r.tk.meta.CreatedAt; !at.IsZero() {
+		label += " · " + at.Local().Format("01/02 15:04")
+	}
+	if r.word != "" {
+		label += " · " + r.word
+	}
+	if r.tk.meta.Unread {
+		label += " · 未读"
+	}
+	return label
+}
+
+func (s *Shell) executionMenu(c *ui.Context, pal *palette, v *wsView, tk *taskView, g *dispatchGroup) {
+	if g == nil {
+		return
+	}
+	label := g.label(tk)
+	active := s.page == pageWS+v.ws.ID
+	if active && tk == g.primary && v.current != tk.meta.ID && g.contains(tk, v.tasks[v.current]) {
+		label = g.label(v.tasks[v.current])
+	}
+	b := ui.Row(c).Key("runs:"+tk.meta.ID).Height(24).Padding(0, 4).AlignItems(ui.Center).Gap(2).Shrink(0).Radius(radS).Cursor(ui.CursorPointer).Focusable().Label("查看" + fmt.Sprint(len(g.runs)) + "次执行").Tooltip("查看执行记录")
+	if b.Hovered() {
+		b.Background(pal.hover)
+	}
+	b.Children(func() {
+		ink := c.Theme().TextMuted
+		if tk == g.primary && g.unreadHistory {
+			ink = c.Theme().Accent
+			b.Tooltip("此前执行有未读消息")
+		}
+		ui.Text(c, label).FontSize(11.5).TextColor(ink).SingleLine()
+		ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
+	})
+	b.PopoverMenuButton(func(m *ui.Menu) {
+		for i := len(g.runs) - 1; i >= 0; i-- {
+			r := g.runs[i]
+			if m.Item(executionLabel(i+1, r)).Radio(active && v.current == r.tk.meta.ID).Chosen() {
+				s.openTask(v, r.tk.meta.ID)
+			}
+		}
+	})
+}
+
+func joinDispatches(rows []taskRow) []taskRow {
+	groups := dispatchGroups{}
+	for _, r := range rows {
+		groups.add(r.ws, r.tk, r.mark, r.state)
+	}
+	if len(groups) == 0 {
+		return rows
+	}
+	series := groups.resolve()
+	panels := map[*taskView]*app.PanelTask{}
+	for _, r := range rows {
+		if p := r.panel; p != nil && r.tk == nil && r.bot == nil {
+			if group := groups[dispatchKey{p.Plugin, p.WorkspaceID, p.ID}]; group != nil {
+				panels[group.primary] = p
+			}
+		}
+	}
+	out := rows[:0]
+	for _, r := range rows {
+		if p := r.panel; p != nil && r.tk == nil && r.bot == nil && groups[dispatchKey{p.Plugin, p.WorkspaceID, p.ID}] != nil {
+			continue
+		}
+		if p := panels[r.tk]; p != nil {
+			r.panel = p
+		}
+		r.series = series[r.tk]
+		if r.series.visible(r.tk) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail string, at time.Time) bool {
+	run, ok := strings.CutPrefix(id, "task-started-")
+	if !ok || run == "" || plugin != dailySource {
+		return false
+	}
+	sid := app.TaskSessionID(plugin, run)
+	v, tk := s.dispatchSession(plugin, sid)
+	if tk == nil {
+		cardBox(c, pal, cardPlain).Padding(12, 16).Gap(8).Children(func() {
+			title, _, _ := strings.Cut(detail, "。进展在那个工作区的任务里看")
+			if _, subject, found := strings.Cut(title, "」开始："); found {
+				ui.Text(c, subject).FontWeight(600).MaxLines(2).Ellipsis("…")
+			}
+			state := "已派发 · 暂无关联任务"
+			if !at.IsZero() {
+				state += " · " + when(at)
+			}
+			ui.Text(c, state).FontSize(12).TextColor(pal.subtle)
+			if smallButton(c, btnSecondary, "查看看板").Clicked() {
+				s.page = PageTasks
+			}
+		})
+		return true
+	}
+	m, word := s.sessionMark(v, tk, tk.isTerminal() && tk.term != nil)
+	if word == "" {
+		word = "已派发"
+	}
+	cardBox(c, pal, cardPlain).Padding(12, 16).Gap(8).Children(func() {
+		ui.Text(c, taskTitle(tk)).FontWeight(600).MaxLines(2).Ellipsis("…")
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			statusTag(c, pal, m, word)
+			ui.Text(c, s.taskWho(tk)+" · "+v.ws.Name).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if smallButton(c, btnSecondary, "打开任务").Clicked() {
+				s.openTask(v, sid)
+			}
+		})
+		if m == markWait {
+			return
+		}
+		if tk.session.Running() {
+			ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(12).TextColor(pal.subtle).MaxLines(2).Ellipsis("…")
+			return
+		}
+		if m == markDone {
+			if reply := lastTurn(tk.session).Reply; reply != "" {
+				ui.Text(c, clip(oneLine(reply), 180)).FontSize(12).TextColor(pal.subtle).MaxLines(2).Ellipsis("…")
+				return
+			}
+		}
+		if !tk.meta.UpdatedAt.IsZero() {
+			ui.Text(c, "最后更新 "+when(tk.meta.UpdatedAt)).FontSize(12).TextColor(pal.subtle)
+		}
+	})
+	return true
+}

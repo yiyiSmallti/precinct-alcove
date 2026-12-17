@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -35,11 +36,13 @@ const maxTaskGrants = 200
 
 // TaskGrant is one task the user let a plugin run in a workspace of theirs.
 type TaskGrant struct {
-	Plugin    string    `json:"plugin"`
-	Workspace string    `json:"workspace"`
-	Session   string    `json:"session"`
-	Runtime   string    `json:"runtime,omitempty"`
-	At        time.Time `json:"at"`
+	Bot        string    `json:"bot,omitempty"`
+	ReviewCard string    `json:"reviewCard,omitempty"`
+	Plugin     string    `json:"plugin"`
+	Workspace  string    `json:"workspace"`
+	Session    string    `json:"session"`
+	Runtime    string    `json:"runtime,omitempty"`
+	At         time.Time `json:"at"`
 	// Unstarted is set until the task's first prompt was taken: a start
 	// that failed is tried again when the plugin asks again, without
 	// asking the user again.
@@ -163,7 +166,7 @@ func pluginSlug(plugin string) string {
 // on a device a task is handed to.
 func checkTaskShape(req sidecar.TaskRequest) error {
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
-		return invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+		return invalidParams("分支名由小写字母、数字和连字符组成，不超过 64 字")
 	}
 	if req.Branch != "" && !issueBranch.MatchString(req.Branch) {
 		return invalidParams("branch 必须是 issue- 开头的分支名")
@@ -172,7 +175,7 @@ func checkTaskShape(req sidecar.TaskRequest) error {
 	case "", baseHead:
 	case baseRemoteDefault:
 		if req.Worktree == "" {
-			return invalidParams("base remote-default 要和 worktree 一起用")
+			return invalidParams("base remote-default 要和分支一起用")
 		}
 	default:
 		return invalidParams("base 只能是 head 或 remote-default")
@@ -196,7 +199,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	}
 	if req.CardID != "" {
 		if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
-			return sidecar.TaskStart{}, invalidParams("worktree 名字由小写字母、数字和连字符组成，不超过 64 字")
+			return sidecar.TaskStart{}, invalidParams("分支名由小写字母、数字和连字符组成，不超过 64 字")
 		}
 		return a.cardTaskStart(ctx, plugin, req) // on the device of the card's workspace (codecards.go)
 	}
@@ -248,12 +251,13 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			return sidecar.TaskStart{Reason: "workspaceId 不是这个插件的组织工作区"}, nil
 		}
 	}
-	// reuseOf: an accepted task of this plugin's, its workspace still
-	// there, lends its workspace without asking again (sub-Tickets reuse
-	// the first confirmation).
+	// reuseOf: a task of this plugin's the user let run, its workspace
+	// still there, lends its workspace without asking again (sub-Tickets
+	// reuse the first confirmation). One whose executor never started
+	// lends it too: the user agreed to the workspace, not to the executor.
 	if ws == "" && req.ReuseOf != "" {
-		if g2, ok := a.grantFor(plugin, TaskSessionID(plugin, req.ReuseOf)); ok && !g2.Unstarted {
-			if _, err := a.Workspaces.Find(g2.Workspace); err == nil {
+		if g2, ok := a.grantFor(plugin, TaskSessionID(plugin, req.ReuseOf)); ok {
+			if w, err := a.Workspaces.Find(g2.Workspace); err == nil && !w.Missing() {
 				ws = g2.Workspace
 			}
 		}
@@ -263,7 +267,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			return sidecar.TaskStart{Reason: "this Alcove cannot ask the user"}, nil
 		}
 		var ok bool
-		ws, ok = a.cfg.ConfirmTask(ctx, plugin, req)
+		ws, ok = a.confirmDispatch(ctx, plugin, req, rtKind, tier)
 		if !ok {
 			reason := "the user declined"
 			if ctx.Err() != nil {
@@ -287,6 +291,9 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 	}
 	now := time.Now().UTC()
 	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Worktree: req.Worktree, Permission: tier}
+	if !orgOwner && plugin == dailyBrain && req.Origin == "daily" && !strings.HasPrefix(req.ID, "from.") {
+		g.Bot, g.ReviewCard = req.Bot, req.ReviewCard
+	}
 	// wtMu covers lookup, creation and recording together: two concurrent
 	// task.starts of one (plugin, workspace, name) must not both miss in
 	// the grants and race for one branch.
@@ -428,16 +435,59 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue, base 
 	return info, nil
 }
 
+// runtimeTitle is the name users know a runtime kind by.
+func (a *App) runtimeTitle(kind string) string {
+	for _, p := range a.Runtimes.Providers() {
+		if p.Kind == kind && p.Title != "" {
+			return p.Title
+		}
+	}
+	return kind
+}
+
+// whyNotReady is err for the user: of an executor that never came up, what it
+// wrote last and how it ended.
+func whyNotReady(err error) string {
+	var nr *alrt.NotReady
+	if !errors.As(err, &nr) {
+		return err.Error()
+	}
+	why := strings.TrimSpace(nr.Stderr)
+	switch {
+	case nr.ExitCode < 0 && why == "":
+		return "一直没有响应"
+	case nr.ExitCode < 0:
+		return "一直没有响应，最后的输出是 " + why
+	case why == "":
+		return fmt.Sprintf("一启动就退出了（退出码 %d）", nr.ExitCode)
+	}
+	return fmt.Sprintf("%s（退出码 %d）", why, nr.ExitCode)
+}
+
 // firstPrompt sends a granted task its prompt and records that it started.
 func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (sidecar.TaskStart, error) {
 	// The plugin's request may end with the user's answer; the prompt is
 	// Alcove's to finish.
 	if _, err := a.promptForPlugin(context.WithoutCancel(ctx), g.Plugin, g.Workspace, g.Session, prompt); err != nil {
-		return sidecar.TaskStart{}, fmt.Errorf("starting the task: %w", err)
+		// The daily plugin shows this to the user, and leaves the executor
+		// named in 「」 out of those it offers instead.
+		return sidecar.TaskStart{}, fmt.Errorf("执行者「%s」没有启动：%s", a.runtimeTitle(g.Runtime), whyNotReady(err))
 	}
 	g.Unstarted = false
 	if err := a.addGrant(g); err != nil {
 		a.pluginLog(g.Plugin, "warn", "recording that task "+g.Session+" started: "+err.Error())
 	}
 	return grantStart(g, g.Session), nil
+}
+
+// grantState is the workspace task grants kept on App.
+type grantState struct {
+	// grants are the workspace tasks the user agreed to (task.start),
+	// loaded on first use.
+	grantsMu sync.Mutex
+	choices  map[dispatchGroup]*dispatchChoice
+	// wtMu serializes worktree lookup+creation+grant recording of
+	// task.start, so two concurrent same-name tasks share one worktree.
+	wtMu   sync.Mutex
+	grants []TaskGrant
 }

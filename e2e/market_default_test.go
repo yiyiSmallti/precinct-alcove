@@ -39,7 +39,7 @@ func TestMarketDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const index = "https://yiyismallti.github.io/alcove-releases/plugins/index.json"
+	const index = "https://market.precinct.cloud/plugins/index.json"
 	names := []string{"github", "gitlab", "feishu", "wecom", "tmeet", "dingtalk"}
 	ctx := t.Context()
 	work := shortTemp(t)

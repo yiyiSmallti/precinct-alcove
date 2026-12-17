@@ -34,5 +34,5 @@ go build ./... && go vet ./internal/shell/ && go test ./internal/shell/
 `TestKeyboardAndUndo` 用键盘走一遍：⌘K 搜到任务并打开、↓ 和 Esc、⌘1 / ⌘2 / ⌘, / ⌘N、⇧⌘] 和 ⇧⌘[、新任务页的等待入口、⌘↵ 允许确认卡后卡片立刻离开、移除任务后撤销再关闭通知直到磁盘上真的删掉、移除工作区后 ⌘Z 撤销。截图：
 
 ```bash
-ALCOVE_SCREENS=/tmp/shots go test ./internal/shell/ -run '^(TestScreens|TestKeyboardAndUndo)$' -count=1
+ALCOVE_SCREENS=/tmp/shots go test ./internal/shell/ -run '^TestKeyboardAndUndo$' -count=1
 ```

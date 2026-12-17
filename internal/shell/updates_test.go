@@ -74,6 +74,20 @@ func TestUpdates(t *testing.T) {
 	s.mu.Lock()
 	s.page, s.prefs.tab = PageSettings, tabOther
 	s.mu.Unlock()
+	// Settings puts the sidebar away: its offer is looked for on 看板, and
+	// the window goes back to settings after.
+	inSidebar := func(fn func()) {
+		t.Helper()
+		s.mu.Lock()
+		s.page = PageTasks
+		s.mu.Unlock()
+		tt.Frame()
+		fn()
+		s.mu.Lock()
+		s.page = PageSettings
+		s.mu.Unlock()
+		tt.Frame()
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -87,6 +101,11 @@ func TestUpdates(t *testing.T) {
 	if tt.HasText("重启更新到") || hasExact(tt, "重启更新") {
 		t.Fatalf("restart offered with nothing downloaded: %q", tt.Texts())
 	}
+	inSidebar(func() {
+		if tt.HasText("重启更新到") {
+			t.Fatalf("restart offered with nothing downloaded: %q", tt.Texts())
+		}
+	})
 
 	// A new version found is downloaded on its own; the sidebar and the
 	// settings then offer the restart.
@@ -97,13 +116,15 @@ func TestUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return s.updates.installed == "0.2.0" })
-	if !tt.HasText("修了托盘图标") || !tt.HasText("重启更新到 0.2.0") || !hasExact(tt, "重启更新") {
+	if !tt.HasText("修了托盘图标") || !hasExact(tt, "重启更新") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	shot(t, tt, "update-ready")
-	if err := tt.Click("重启更新到 0.2.0"); err != nil {
-		t.Fatal(err)
-	}
+	inSidebar(func() {
+		if err := tt.Click("重启更新到 0.2.0"); err != nil {
+			t.Fatal(err)
+		}
+	})
 	f.mu.Lock()
 	ok := f.installed && f.relaunched
 	f.installed, f.relaunched = false, false
@@ -127,13 +148,20 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("failure not shown: %q", tt.Texts())
 	}
 	// The 0.2.0 already downloaded stays restartable meanwhile.
-	if !tt.HasText("重启更新到 0.2.0") {
-		t.Fatalf("0.2.0 restart gone: %q", tt.Texts())
-	}
+	inSidebar(func() {
+		if !tt.HasText("重启更新到 0.2.0") {
+			t.Fatalf("0.2.0 restart gone: %q", tt.Texts())
+		}
+	})
 	until(t, tt, s, func() bool { return s.updates.installed == "0.3.0" })
-	if !tt.HasText("重启更新到 0.3.0") || tt.HasText("重新下载") {
+	if tt.HasText("重新下载") {
 		t.Fatalf("retry not done: %q", tt.Texts())
 	}
+	inSidebar(func() {
+		if !tt.HasText("重启更新到 0.3.0") {
+			t.Fatalf("retry not done: %q", tt.Texts())
+		}
+	})
 
 	// 自动下载更新 off: a new version waits for 下载, and the setting is
 	// saved; turned on again, the waiting version downloads.

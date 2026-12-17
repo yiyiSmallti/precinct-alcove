@@ -10,7 +10,8 @@ import (
 )
 
 // The run panel's thinking-effort control, in the look the user picks in
-// 外观 (app.Appearance.EffortStyle): 星核, a slider whose knob is a swirl
+// 外观 (app.Appearance.EffortStyle): 简洁, the default, a plain slider with
+// a solid knob and its two ends named; 环绕, a slider whose knob is a swirl
 // of particles; 流光, a slider whose track is a stream of them flowing
 // into the knob; 火星, the efforts as labeled segments, embers rising
 // from the chosen one. More thinking is more particles, moving faster;
@@ -22,13 +23,14 @@ import (
 // it shows, and holds still when the desktop asks for less motion.
 
 // effortStyle is a look of the control.
-type effortStyle struct{ id, name, about string }
+type effortStyle struct{ id, name string }
 
 // effortStyles are the looks to choose from, the default first.
 var effortStyles = []effortStyle{
-	{"", "星核", "旋钮是一团绕着核心转的粒子。"},
-	{"stream", "流光", "轨道是一条流向旋钮的粒子流。"},
-	{"embers", "火星", "档位写在按钮上，选中的往上冒火星。"},
+	{"", "简洁"},
+	{"orbit", "环绕"},
+	{"stream", "流光"},
+	{"embers", "火星"},
 }
 
 // effortStyleOf is the look an appearance draws effort in: the default
@@ -50,6 +52,8 @@ func effortHeight(style string) float32 {
 		return 30
 	case "embers":
 		return 46
+	case "":
+		return 40
 	}
 	return 36
 }
@@ -165,14 +169,14 @@ var effortTrail = [4]ui.Animation{
 // control, in the chosen look. Over a stop, the pointer marks it and the
 // name says it, muted. A stop reached saves at once; the next send
 // restarts an idle runtime with it.
-func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur int) {
+func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur int, onSet func(string)) {
 	t := c.Theme()
 	n := len(stops)
 	style := effortStyleOf(s.settings.Appearance)
 	named := style != "embers"
 	var name ui.Element
-	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Text(c, "思考强度").FontSize(12.5).FontWeight(600).Grow(1)
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, "思考强度").FontSize(11).FontWeight(600).TextColor(pal.subtle).Grow(1)
 		if named {
 			// Filled in below, once the control tells what the pointer is
 			// over in this frame.
@@ -193,7 +197,11 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 	sl.PaddingX(colW / 2)
 	if sl.Changed() {
 		if i := int(math.Round(s.effortPos)); i >= 0 && i < n && i != cur {
-			s.setEffort(stops[i])
+			if onSet != nil {
+				onSet(stops[i])
+			} else {
+				s.setEffort(stops[i])
+			}
 			cur = i
 			sl.Jump("pop", 1)
 		}
@@ -217,7 +225,7 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 	if named {
 		// The stop dragged to, or, muted, the one under the pointer; the
 		// default is no level, muted too.
-		at, ink := min(max(int(math.Round(s.effortPos)), 0), n-1), t.Accent
+		at, ink := min(max(int(math.Round(s.effortPos)), 0), n-1), t.Text
 		if fx.hover >= 0 && fx.hover != at {
 			at, ink = fx.hover, t.TextMuted
 		}
@@ -232,7 +240,7 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 	sl.Draw(func(p *ui.Painter, r ui.Rect) {
 		f := fx
 		f.t, f.phase = 2.4, s.effortClock.phase // a moment held, for less motion
-		if !still {
+		if !still && style != "" {
 			now := p.Now()
 			f.t = effortSeconds(now)
 			f.phase = s.effortClock.tick(now, effortRate(style, levelAt(f.levels, f.pos), f.pop))
@@ -251,9 +259,9 @@ var previewStops = []string{"", "off", "low", "high", "max"}
 func effortStyleCard(c *ui.Context, pal *palette, st effortStyle, sel bool) bool {
 	t := c.Theme()
 	still := c.Preferences().ReduceMotion
-	card := ui.Column(c).Key("effort-" + st.name).Width(218).Gap(6).Cursor(ui.CursorPointer).Focusable().Label(st.name)
+	card := ui.Column(c).Key("effort-" + st.name).Width(218).Gap(4).Cursor(ui.CursorPointer).Focusable().Label(st.name)
 	card.Children(func() {
-		frame := ui.Column(c).Height(66).Padding(0, 12).Justify(ui.Center).Radius(8).BorderWidth(2).Background(t.Background)
+		frame := ui.Column(c).Height(66).Padding(0, 12).Justify(ui.Center).Radius(radL).BorderWidth(2).Background(t.Background)
 		switch {
 		case sel:
 			frame.BorderColor(t.Accent)
@@ -274,14 +282,13 @@ func effortStyleCard(c *ui.Context, pal *palette, st effortStyle, sel bool) bool
 				paintEffort(st.id, p, r, &fx)
 			})
 		})
-		ui.Column(c).Gap(2).Padding(0, 2).Children(func() {
+		ui.Row(c).Padding(0, 2).Children(func() {
 			label := ui.Text(c, st.name).FontSize(12.5)
 			if sel {
 				label.FontWeight(600)
 			} else {
 				label.TextColor(t.TextMuted)
 			}
-			ui.Text(c, st.about).FontSize(11.5).TextColor(pal.subtle)
 		})
 	})
 	return card.Clicked()
@@ -314,7 +321,7 @@ func newEffortFx(t *ui.Theme, pal *palette, stops []string, cur int) effortFx {
 		fx.trail[i] = fx.pos
 	}
 	if pal.inkAccent && !t.Dark {
-		fx.glow = ui.RGBA(0, 0, 0, 0.45)
+		fx.glow = black.Alpha(0.45)
 	}
 	return fx
 }
@@ -322,6 +329,8 @@ func newEffortFx(t *ui.Theme, pal *palette, stops []string, cur int) effortFx {
 // paintEffort paints a frame of a look's control in r.
 func paintEffort(style string, p *ui.Painter, r ui.Rect, fx *effortFx) {
 	switch style {
+	case "":
+		fx.paintPlain(p, r)
 	case "stream":
 		fx.paintStream(p, r)
 	case "embers":
@@ -337,7 +346,41 @@ func (fx *effortFx) stopX(r ui.Rect, i float32) float32 {
 	return r.X + r.W/float32(len(fx.stops))*(i+0.5)
 }
 
-// paintOrb paints 星核: a thin track with a dot for each stop, lit up to
+// paintPlain paints 简洁: a track filled with the accent up to the knob, a
+// small dot for each stop past it, the knob a solid circle, and under the track
+// the names of the two ends. At the service's default the knob is muted.
+func (fx *effortFx) paintPlain(p *ui.Painter, r ui.Rect) {
+	n := len(fx.stops)
+	cy := r.Y + 11
+	x, x0, x1 := fx.stopX(r, fx.pos), fx.stopX(r, 0), fx.stopX(r, float32(n-1))
+	p.Fill(ui.Rect{X: x0, Y: cy - 1.5, W: x1 - x0, H: 3}, fx.text.Alpha(0.12), 1.5)
+	if x > x0+1 {
+		p.Fill(ui.Rect{X: x0, Y: cy - 1.5, W: x - x0, H: 3}, fx.accent, 1.5)
+	}
+	for i := range n {
+		if sx := fx.stopX(r, float32(i)); sx > x+1 {
+			fillDot(p, sx, cy, 1.6, fx.text.Alpha(0.25))
+		}
+	}
+	if fx.hover >= 0 && fx.hover != fx.cur {
+		p.Stroke(circle(fx.stopX(r, float32(fx.hover)), cy, 7), fx.accent.Alpha(0.4), 7, 1)
+	}
+	col := fx.accent
+	if fx.pos < 0.5 {
+		col = fx.subtle
+	}
+	fillDot(p, x, cy, 8.5, fx.ground)
+	fillDot(p, x, cy, 7, col)
+	for _, end := range [2]int{0, n - 1} {
+		sp := ui.Span{Text: effortName(fx.stops[end]), Size: 11, Color: fx.subtle}
+		w, _ := p.MeasureText(0, sp)
+		lx := fx.stopX(r, float32(end)) - w/2
+		lx = min(max(lx, r.X), r.X+r.W-w)
+		p.RichText(lx, cy+11, 0, sp)
+	}
+}
+
+// paintOrb paints 环绕: a thin track with a dot for each stop, lit up to
 // the chosen one, and the knob, a core with particles circling it on a
 // tilted ring, the far ones dim. Gliding, the particles follow in four
 // groups, each on its own spring, and stretch into a tail; at the most
@@ -587,3 +630,10 @@ func clamp01(x float32) float32    { return min(max(x, 0), 1) }
 func absf(x float32) float32       { return float32(math.Abs(float64(x))) }
 func sinf(x float32) float32       { return float32(math.Sin(float64(x))) }
 func cosf(x float32) float32       { return float32(math.Cos(float64(x))) }
+
+// effortUI is the effort control's and Index's ring's motion kept on Shell.
+type effortUI struct {
+	effortPos   float64     // the effort control's position
+	effortClock effortClock // how far its particles have gone
+	ring        ringClock   // how far Index's ring at the foot has gone
+}

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # sibling-ref.sh <output name> <owner/repo> [ssh key]
 # Picks which ref of a sibling repository CI checks out: the branch named like
-# this pull request's head when the sibling has one, else main. Writes
-# <output name>=<ref> to $GITHUB_OUTPUT.
+# this pull request's head when the sibling has one, else the branch named
+# like its base (a PR stacked on another tests with that PR's siblings), else
+# main. Writes <output name>=<ref> to $GITHUB_OUTPUT.
 #
 # One ls-remote instead of a checkout that is allowed to fail: a checkout of a
 # missing branch retries three times with 10–20 s waits, about 30 s per
@@ -25,12 +26,16 @@ if [ -n "$key" ]; then
 else
   url="https://github.com/$repo.git"
 fi
-rc=0
-git ls-remote --exit-code --heads "$url" "refs/heads/$head" >/dev/null || rc=$?
-case $rc in
-  0) ref=$head ;;
-  2) ref=main ;;
-  *) echo "ls-remote $repo failed ($rc)" >&2; exit "$rc" ;;
-esac
+ref=main
+for want in "$head" "${GITHUB_BASE_REF:-}"; do
+  [ -n "$want" ] && [ "$want" != main ] || continue
+  rc=0
+  git ls-remote --exit-code --heads "$url" "refs/heads/$want" >/dev/null || rc=$?
+  case $rc in
+    0) ref=$want; break ;;
+    2) ;;
+    *) echo "ls-remote $repo failed ($rc)" >&2; exit "$rc" ;;
+  esac
+done
 echo "$repo: $ref"
 echo "$out=$ref" >>"$GITHUB_OUTPUT"

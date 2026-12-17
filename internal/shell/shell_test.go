@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -60,16 +63,39 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 	if err := os.WriteFile(index, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	a, err := app.New(app.Config{DataDir: t.TempDir(), AlcoveVersion: "0.1.0", IndexBin: index, Secrets: &memSecrets{m: map[string][]byte{}}})
+	// The window's computer has a person's name, as a Mac's does (「小林的Mac
+	// mini」), not whatever the machine running the tests is called: the
+	// screens show it in the sidebar's foot and on every bot.
+	data := t.TempDir()
+	raw := make([]byte, 16)
+	rand.Read(raw)
+	id, _ := json.Marshal(map[string]any{"id": hex.EncodeToString(raw), "createdAt": time.Now().UTC(), "device": "小林的Mac mini"})
+	if err := os.WriteFile(filepath.Join(data, "identity.json"), id, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.New(app.Config{DataDir: data, AlcoveVersion: "0.1.0", IndexBin: index, Secrets: &memSecrets{m: map[string][]byte{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := New(a)
+	// The bots' faces hold still, each in its mood's pose: a screen comes
+	// out the same every run.
+	s.faces.still = true
 	// Runs before t.TempDir removes the data directory.
 	t.Cleanup(s.inboxSaves.Wait)
 	t.Cleanup(s.saves.pending.Wait)
 	s.Load()
 	return s, ui.NewTester(s.View, 1100, 760)
+}
+
+// offSettings leaves the settings a shell with no workspace opens on: they
+// put the sidebar away, and a test of the sidebar starts on 看板.
+func offSettings(s *Shell) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.page == PageSettings {
+		s.page = PageTasks
+	}
 }
 
 // until waits for cond, checked under the shell's lock, redrawing as it goes.
@@ -98,10 +124,12 @@ func TestSettingsAddCredential(t *testing.T) {
 	defer srv.Close()
 	s, tt := newShell(t)
 	tt.Frame()
-	tt.Click("模型")
+	tt.Click("模型服务")
 	tt.Frame()
-	if !tt.HasText("还没有连接模型服务。在下面选一个服务并填入 API key 后才能执行任务；key 只存在系统凭据库里。") {
-		t.Fatalf("no empty state; texts: %v", tt.Texts())
+	// No connected services yet: the page goes straight to the list of
+	// services to add (the empty-state sentence was dropped in c894b82).
+	if len(s.creds) != 0 || !tt.HasText("添加服务") {
+		t.Fatalf("no service list to add from; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("DeepSeek"); err != nil {
 		t.Fatal(err)
@@ -118,7 +146,7 @@ func TestSettingsAddCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return len(s.creds) == 1 && s.settings.DefaultCredential != "" })
-	if !tt.HasText("DeepSeek 个人") || !tt.HasText("使用中") {
+	if !tt.HasText("DeepSeek 个人") || !tt.HasText("正在使用") {
 		t.Errorf("credential not listed as in use: %v", tt.Texts())
 	}
 	s.mu.Lock()
@@ -132,13 +160,75 @@ func TestSettingsAddCredential(t *testing.T) {
 		m := s.picks[s.creds[0].ID]
 		return m != nil && !m.fetching
 	})
-	if !tt.HasText("服务提供 2 个模型，已选 2 个。勾选的模型会出现在对话框的模型菜单里。") {
+	if !tt.HasText("2 个可用 · 已选 2 个") {
 		t.Errorf("picker not filled from the listing: %v", tt.Texts())
 	}
 	// The window the listing states replaces the catalog's 1M for this
 	// credential; the model it does not state one for keeps the catalog's.
-	if !tt.HasText("上下文 96K（服务返回） · 可调思考强度") || !tt.HasText("上下文 1M · 可调思考强度") {
+	if !tt.HasText("96K · 思考：关闭/低/高/极限") || !tt.HasText("1M · 思考：关闭/低/高/极限") {
 		t.Errorf("reported window not shown: %v", tt.Texts())
+	}
+}
+
+// A local gateway that checks no key: the custom endpoint saves without
+// one, nothing goes to the keychain, and the runtime still gets a key.
+// A listed service keeps requiring its key, and the form says what is left.
+func TestSettingsAddKeylessGateway(t *testing.T) {
+	s, _ := newShell(t)
+	tt := ui.NewTester(s.View, 1100, 1100) // the custom form runs past 760
+	tt.Frame()
+	tt.Click("模型服务")
+	tt.Frame()
+	if err := tt.Click("DeepSeek"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	// A fresh form is not wrong yet: what is left shows once typing starts.
+	if tt.HasText("还要填：名称、API 密钥") {
+		t.Fatalf("an untouched form already lists what is missing: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	s.form.label = "DeepSeek 个人"
+	s.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("还要填：API 密钥") {
+		t.Fatalf("listed service does not ask for its key: %v", tt.Texts())
+	}
+	for _, label := range []string{"换服务商", "自定义（兼容接口）"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	s.mu.Lock()
+	s.form.label = "本地网关"
+	s.mu.Unlock()
+	tt.Frame()
+	// That a local gateway may leave the key empty is now the key field's
+	// placeholder, which the tester does not see; saving without a key is
+	// checked below.
+	if !tt.HasText("还要填：接口地址、模型") {
+		t.Fatalf("custom form does not say what is left: %v", tt.Texts())
+	}
+	s.mu.Lock()
+	s.form.label, s.form.baseURL, s.form.model = "本地网关", "http://127.0.0.1:3425/v1", "deepseek-flash"
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return len(s.creds) == 1 })
+	id := s.creds[0].ID
+	if _, err := s.App.Creds.Secrets.Get("credential/" + id); !errors.Is(err, credentials.ErrNotFound) {
+		t.Errorf("keychain entry for a keyless gateway: %v", err)
+	}
+	_, _, env, err := s.App.Creds.LaunchEnv(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := credentials.ProviderOf(credentials.Custom)
+	if !slices.Contains(env, p.KeyEnv+"=alcove-no-key") {
+		t.Errorf("runtime env has no key: %v", env)
 	}
 }
 
@@ -181,23 +271,25 @@ func TestConversationFromRuntimeEvents(t *testing.T) {
 	if tk == nil {
 		t.Fatalf("no task for the session; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("do it") { // the title, from the first message
-		t.Errorf("task not listed: %v", tt.Texts())
-	}
-	if err := tt.Click("do it"); err != nil {
-		t.Fatal(err)
-	}
+	// The sidebar no longer lists sessions (IA v2): the task's own page
+	// opens on it, named by the first message.
+	s.mu.Lock()
+	s.openTask(v, sid)
+	s.mu.Unlock()
 	tt.Frame()
-	// The two calls are over and the reply came after them: they fold into
-	// one line, which opens on a click.
-	if tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，运行了 echo step 1") {
+	if !tt.HasText("do it") {
+		t.Errorf("the task is not named by its first message: %v", tt.Texts())
+	}
+	// The two calls are over and the reply came after them: the turn's work
+	// stays open under one line over the reply until the next turn starts,
+	// the calls one line in it, which opens on a click; each step in it says
+	// what it did, the command in its own words.
+	if !tt.HasText("共 2 步") || tt.HasText("运行命令") || !tt.HasText("写了 hello.txt，step 1") {
 		t.Errorf("finished steps not folded; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("做完的 2 步"); err != nil {
-		t.Fatal(err)
-	}
+	clickLine(t, tt, "写了 hello.txt")
 	tt.Frame()
-	for _, want := range []string{"写入文件", "运行命令", "echo step 1", "done after 2 tool calls"} {
+	for _, want := range []string{"hello.txt", "step 1", "done after 2 tool calls"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q; texts: %v", want, tt.Texts())
 		}
@@ -257,7 +349,7 @@ func TestApprovalCard(t *testing.T) {
 	if !tt.HasText("要在工作区外写文件") {
 		t.Fatalf("card missing: %v", tt.Texts())
 	}
-	if err := tt.Click("允许这一次"); err != nil {
+	if err := tt.Click("允许"); err != nil {
 		t.Fatal(err)
 	}
 	if out := <-got; out != alrt.AllowedOnce {
@@ -348,7 +440,8 @@ func TestStartFailedRefusesTasks(t *testing.T) {
 }
 
 func TestExportDiagnostics(t *testing.T) {
-	s, tt := newShell(t)
+	s, _ := newShell(t)
+	tt := ui.NewTester(s.View, 1100, 1000)
 	out := filepath.Join(t.TempDir(), "diag.zip")
 	s.SaveFile = func(string) (string, error) { return out, nil }
 	if _, err := s.App.Creds.Add("k", "deepseek-official", "", "sk-shell-diag-123456", ""); err != nil {
@@ -357,6 +450,10 @@ func TestExportDiagnostics(t *testing.T) {
 	s.mu.Lock()
 	s.page, s.prefs.tab = PageSettings, tabOther
 	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("高级与诊断"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if err := tt.Click("导出诊断包…"); err != nil {
 		t.Fatal(err)
@@ -448,7 +545,7 @@ func TestRunPanelContextSize(t *testing.T) {
 	s.mu.Unlock()
 	openWorkspace(s, "rt1")
 	tt.Frame()
-	for _, step := range []string{"模型与思考强度", "上下文大小", "128K"} {
+	for _, step := range []string{"模型与思考强度", "上下文上限", "128K"} {
 		if err := tt.Click(step); err != nil {
 			t.Fatalf("click %s: %v", step, err)
 		}
@@ -487,15 +584,17 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	v.tasks[sid].meta.Runtime = alrt.KindIndex
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("初始任务"); err != nil {
-		t.Fatal(err)
-	}
+	s.mu.Lock()
+	s.openTask(v, sid)
+	s.mu.Unlock()
 	tt.Frame()
 
-	// Running composer exposes both 排队 and 立即发送.
-	for _, want := range []string{"排队", "立即发送"} {
-		if !tt.HasText(want) {
-			t.Fatalf("missing %q while running; texts: %v", want, tt.Texts())
+	// The running composer is the box and its send/stop alone: Enter queues,
+	// and the old 排队 and 立即发送 buttons are gone with the queue's own
+	// list above the box.
+	for _, gone := range []string{"排队", "立即发送"} {
+		if tt.HasText(gone) {
+			t.Fatalf("%q is still in the composer; texts: %v", gone, tt.Texts())
 		}
 	}
 
@@ -508,12 +607,9 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 
-	// Clicking 排队 queues a second message.
+	// Enter queues a second one the same way.
 	tt.Type("第二条排队")
-	tt.Frame()
-	if err := tt.Click("排队"); err != nil {
-		t.Fatal(err)
-	}
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 
 	s.mu.Lock()
@@ -531,8 +627,9 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 		t.Fatalf("queued messages not rendered; texts: %v", tt.Texts())
 	}
 
-	// Removing a queued message drops it from the queue.
-	if err := tt.Click("移除排队消息"); err != nil {
+	// 撤回编辑 puts the first back in the box: it leaves the queue there to
+	// be edited and sent again.
+	if err := tt.Click("撤回编辑"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -542,10 +639,30 @@ func TestRunningTaskQueueAndImmediateSend(t *testing.T) {
 	if qlen == 1 {
 		remaining = tk.queued[0].text
 	}
+	back := tk.input
+	tk.input = ""
 	s.mu.Unlock()
-	if qlen != 1 || remaining != "第二条排队" {
-		t.Fatalf("after remove: queued = %d (%q), want 1 (第二条排队)", qlen, remaining)
+	if qlen != 1 || remaining != "第二条排队" || back != "第一条排队" {
+		t.Fatalf("after 撤回编辑: queued = %d (%q), input %q; want 1 (第二条排队) and 第一条排队 back in the box", qlen, remaining, back)
 	}
+
+	// 插入 asks first, for a message put in cannot be taken back; the second
+	// 插入 hands the queued message to the running turn at once: with no
+	// workspace in App.Workspaces the async send fails and puts it back at
+	// the front of the queue rather than losing it.
+	if err := tt.Click("插入"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("插入"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool {
+		return tk.err != "" && len(tk.queued) == 1 && tk.queued[0].text == "第二条排队"
+	})
+	s.mu.Lock()
+	tk.err = ""
+	s.mu.Unlock()
 
 	// Cmd+Enter triggers immediate send (Index uses mid-turn steer); with no
 	// workspace in App.Workspaces the async send reports an error, clears

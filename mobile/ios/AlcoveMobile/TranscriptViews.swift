@@ -78,13 +78,15 @@ struct ConversationItemView: View {
     var item: ConversationItem
     var agent: String
     var phase: IndexMark.Phase
+    /// What the turn waits on you for, beside its header while it waits.
+    var waitText = "等你确认"
     /// The reply that closes a finished turn carries its actions.
     var actions = false
 
     var body: some View {
         switch item {
         case .header:
-            AgentHeader(name: agent, phase: phase)
+            AgentHeader(name: agent, phase: phase, waitText: waitText)
         case .steps(let rows):
             StepsBlock(rows: rows)
         case .row(let row):
@@ -128,17 +130,21 @@ struct ConversationItemView: View {
     }
 }
 
-/// The agent's name at the start of its turn, with Index's particle mark.
+/// The agent's name at the start of its turn, with its picture as the
+/// desktop shows it.
 private struct AgentHeader: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.chatAgent) private var chatAgent
     var name: String
     var phase: IndexMark.Phase
+    var waitText: String
 
     var body: some View {
         HStack(spacing: 4) {
-            IndexMark(phase: phase, size: 24).padding(.leading, -4)
+            AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 22)
             Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
             if phase == .waiting {
-                Text("等你确认").font(.caption).foregroundStyle(Pc.wait)
+                Text(waitText).font(.caption).foregroundStyle(Pc.wait)
             }
         }
         .padding(.top, 4)
@@ -172,7 +178,7 @@ struct AssistantText: View {
     var streaming: Bool
 
     var body: some View {
-        let blocks = Markdown.blocks(text)
+        let blocks = Markdown.replyBlocks(text, streaming: streaming)
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                 MarkdownBlockView(block: block, caret: streaming && i == blocks.count - 1)
@@ -213,8 +219,14 @@ private struct MarkdownBlockView: View {
             prose(s, font: .body, color: Pc.ink2)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Capsule().fill(Pc.lineStrong).frame(width: 3) }
-        case .code(let lang, let s):
-            CodeBlock(lang: lang, text: s)
+        case .code(let lang, let s, let closed):
+            if ["openui", "openui-lang"].contains(lang), (closed || caret), s.utf8.count <= 256 * 1024 {
+                OpenUIReply(code: s, streaming: !closed)
+            } else if closed, ["chart", "mermaid", "html"].contains(lang) {
+                ReplyVisual(language: lang, code: s)
+            } else {
+                CodeBlock(lang: lang, text: s)
+            }
             if caret { Text("▍").foregroundStyle(Pc.accent) }
         case .rule:
             Rectangle().fill(Pc.line).frame(height: 1).padding(.vertical, 4)
@@ -233,7 +245,7 @@ private struct MarkdownBlockView: View {
 }
 
 /// Fenced code: its language, a copy button, and the code on 笺.
-private struct CodeBlock: View {
+struct CodeBlock: View {
     var lang: String
     var text: String
     @State private var copied = false
@@ -469,7 +481,7 @@ private struct SubagentRow: View {
     var row: TranscriptRow
 
     var body: some View {
-        let tone: Tone = row.agentStatus == "running" ? .running : (row.isError || row.agentStatus == "failed") ? .failed : .done
+        let tone: Tone = row.busy ? .running : row.agentStatus == "stopped" ? .stopped : (row.isError || ["failed", "error"].contains(row.agentStatus)) ? .failed : .done
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 StatusMark(tone: tone)
@@ -569,8 +581,16 @@ enum Markdown {
         case heading(Int, String)
         case list([Item])
         case quote(String)
-        case code(String, String)
+        case code(String, String, closed: Bool)
         case rule
+    }
+
+    static func replyBlocks(_ text: String, streaming: Bool) -> [Block] {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.hasPrefix("root"), raw.range(of: #"^root\s*=\s*Card\("#, options: .regularExpression) != nil {
+            return [.code("openui", raw, closed: !streaming)]
+        }
+        return blocks(text)
     }
 
     static func blocks(_ s: String) -> [Block] {
@@ -591,7 +611,7 @@ enum Markdown {
             let t = line.trimmingCharacters(in: .whitespaces)
             if var c = code {
                 if t.hasPrefix("```") {
-                    out.append(.code(lang, c.joined(separator: "\n")))
+                    out.append(.code(lang, c.joined(separator: "\n"), closed: true))
                     code = nil
                 } else {
                     c.append(line)
@@ -627,7 +647,7 @@ enum Markdown {
             if !items.isEmpty || !quote.isEmpty { flush() }
             para.append(String(line))
         }
-        if let c = code { out.append(.code(lang, c.joined(separator: "\n"))) }
+        if let c = code { out.append(.code(lang, c.joined(separator: "\n"), closed: false)) }
         flush()
         return out
     }

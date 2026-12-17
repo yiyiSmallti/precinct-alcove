@@ -102,14 +102,17 @@ type Answer struct {
 
 // Card is one card.
 type Card struct {
-	ID          string       `json:"id"`
-	Title       string       `json:"title"`
-	Body        string       `json:"body,omitempty"`
-	Assignee    string       `json:"assignee"`
-	Home        string       `json:"home"` // the assignee's home device
-	Origin      string       `json:"origin"`
-	WorkspaceID string       `json:"workspaceId,omitempty"`
-	Worktree    string       `json:"worktree,omitempty"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Body        string `json:"body,omitempty"`
+	Assignee    string `json:"assignee"`
+	Home        string `json:"home"` // the assignee's home device
+	Origin      string `json:"origin"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	Worktree    string `json:"worktree,omitempty"`
+	// Automation is the schedule trigger the card came from (its trigger
+	// id), so the 自动化 page can show the runs of each one.
+	Automation  string       `json:"automation,omitempty"`
 	Device      string       `json:"device,omitempty"` // "auto" or a deviceId
 	State       string       `json:"state"`
 	Question    string       `json:"question,omitempty"`
@@ -122,6 +125,10 @@ type Card struct {
 	// Pending is set on a card made on this device for a bot whose home is
 	// offline: it waits here and goes there when the home comes back (待送达).
 	Pending bool `json:"pending,omitempty"`
+	// ReviewedChild marks only a handoff approved by the original dispatcher.
+	ReviewedChild bool `json:"reviewedChild,omitempty"`
+	// FromPeer prevents a remote origin id from selecting a local reviewer.
+	FromPeer bool `json:"fromPeer,omitempty"`
 	// Delivered is set once the bot's brain has the card (onCardAssigned);
 	// Answers are the owner's answers to its questions, each delivered
 	// once the brain has it.

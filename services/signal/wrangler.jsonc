@@ -1,0 +1,39 @@
+// Cloudflare Worker "alcove-signal": Alcove's optional outside access (off by
+// default in the app). It swaps address lists so a phone and a desktop can
+// punch through to each other, and when that fails pipes their end-to-end
+// encrypted stream between them; it never sees content.
+// Protocol: PROTOCOL.md. Deployed by .github/workflows/signal.yml.
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "alcove-signal",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"routes": [{ "pattern": "signal.precinct.cloud", "custom_domain": true }],
+	// Only the custom domain: workers.dev is unreachable from mainland China.
+	"workers_dev": false,
+	"preview_urls": false,
+	// No request logs, traces or Logpush: the service keeps no record of who
+	// connected (see the privacy policy on the site).
+	"observability": { "enabled": false },
+	"durable_objects": {
+		"bindings": [
+			{ "name": "RENDEZVOUS", "class_name": "Rendezvous" },
+			{ "name": "GROUP", "class_name": "Group" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["Rendezvous"] },
+		// Account groups (PROTOCOL.md §8): adds a class, touches nothing stored.
+		{ "tag": "v2", "new_sqlite_classes": ["Group"] }
+	],
+	// New WebSocket connections per client address (IPv6 by /64) and role,
+	// counted per Cloudflare location. Generous because carrier-grade NAT puts
+	// many users behind one IPv4 address.
+	"ratelimits": [
+		{
+			"name": "IP_LIMIT",
+			"namespace_id": "29443",
+			"simple": { "limit": 60, "period": 60 }
+		}
+	]
+}

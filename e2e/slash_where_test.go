@@ -181,7 +181,13 @@ func TestSlashMenuRemote(t *testing.T) {
 	r.step("被控机上的新任务输入「/」：列被控机的项目技能和个人技能，主控机的一个都不在", err, u.shot("09-remote-draft"))
 	u.clear()
 
+	u.tt.Key(ui.Cmd, ui.Key2)
+	u.tt.Frame()
 	err = u.tt.Click("被控机上的任务")
+	if err == nil {
+		u.tt.Frame()
+		err = u.tt.Click("打开")
+	}
 	if err == nil {
 		err = u.menu("/far-skill", theirsWant, mineAbsent)
 	}
@@ -257,6 +263,10 @@ func TestSlashMenuLayer(t *testing.T) {
 	err = u.see(func() bool { return u.tt.HasText("层里的任务") }, 10*time.Second)
 	if err == nil {
 		err = u.tt.Click("层里的任务")
+	}
+	if err == nil {
+		u.tt.Frame()
+		err = u.tt.Click("打开")
 	}
 	if err == nil {
 		err = u.menu("/layer-skill", []string{"/folder-skill", "文件夹里的技能 FOLDER-DESC", "层里新写的技能 LAYER-DESC"}, []string{"/compact"})

@@ -11,6 +11,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -31,11 +34,16 @@ func TestStepScreens(t *testing.T) {
 		tt.SetSize(1280, 900)
 		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 		v := demo(t, s)
+		screenBots(t, s, tt)
 		suffix := map[bool]string{false: "light", true: "dark"}[dark]
 		shot := func(name string) {
+			// The pointer leaves the window: a shot shows no hover or
+			// tooltip left over from the last click.
+			tt.Move(-10, -10)
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
+			screenWords(t, name, tt)
 			f, err := os.Create(filepath.Join(dir, name+"-"+suffix+".png"))
 			if err != nil {
 				t.Fatal(err)
@@ -78,22 +86,57 @@ func TestStepScreens(t *testing.T) {
 			t.Fatal("no chat-steps task")
 		}
 		shot("steps-fold")
+		shot("steps-fold")
+		// A run that worked, opened: the ordinary look of a turn's steps.
+		ok := &ev{sid: "chat-steps-ok"}
+		ok.status(s, "running")
+		ok.user(s, "把 README 里的版本号改成 0.2.0，然后跑一遍测试")
+		ok.say(s, 1, 1, "先看版本号写在哪，改完再跑测试。")
+		ok.tool(s, "o1", "bash", `{"command":"rg -n 'version' README.md package.json"}`, "README.md:7:当前版本 0.1.0\npackage.json:3:  \"version\": \"0.1.0\",", true)
+		ok.tool(s, "o2", "edit", `{"file_path":"README.md","old_string":"当前版本 0.1.0","new_string":"当前版本 0.2.0"}`, "Edited README.md", true)
+		ok.tool(s, "o3", "bash", `{"command":"go test ./internal/shell/"}`, "ok  \tinternal/shell\t12.418s", true)
+		ok.say(s, 1, 2, "版本号改成 0.2.0 了，测试全过：`ok internal/shell 12.4s`。")
+		// The turn answered, so the runtime went idle: the foot goes back
+		// to sending, and the group's line says what it did.
+		ok.status(s, "idle")
 		s.mu.Lock()
-		for _, e := range tk.session.Entries {
-			tk.open["fold:"+e.Key] = true
+		v.current = "chat-steps-ok"
+		okt := v.tasks["chat-steps-ok"]
+		s.mu.Unlock()
+		if okt == nil {
+			t.Fatal("no chat-steps-ok task")
+		}
+		s.mu.Lock()
+		for _, e := range okt.session.Entries {
+			okt.open["fold:"+e.Key] = true
+		}
+		// One step open in the middle of a run that worked: a command and
+		// what it printed, with no failure in sight.
+		for _, e := range okt.session.Entries {
+			if e.ToolName != "" {
+				okt.open["step:"+e.Key] = true
+			}
 		}
 		s.mu.Unlock()
 		shot("steps-open")
 		s.mu.Lock()
+		for _, e := range okt.session.Entries {
+			okt.open["step:"+e.Key] = true
+		}
+		s.mu.Unlock()
+		shot("steps-open-all")
+		// The run with a failure in it the work got past: the failed step
+		// open, red on its own row, its group neutral.
+		s.mu.Lock()
+		v.current = "chat-steps"
 		for _, e := range tk.session.Entries {
-			if e.IsError {
-				tk.open[e.Key] = true
-			}
+			tk.open["fold:"+e.Key] = true
 		}
 		s.mu.Unlock()
 		shot("steps-open-error")
 		s.mu.Lock()
 		tk.open = map[string]bool{}
+		okt.open = map[string]bool{}
 		s.mu.Unlock()
 
 		// Index at the foot: working on a command (above), thinking, and
@@ -125,6 +168,89 @@ func TestStepScreens(t *testing.T) {
 		v.current = "chat-steps"
 		s.mu.Unlock()
 		shot("index-wait")
+
+		// The bots' faces in each mood, on Loom's page (its face in the
+		// sidebar, its head and its intro): at rest it blinks, at work it
+		// reads across, waiting on the user it hops, failed it frowns and
+		// offline it sleeps, both still. Each comes of Loom's real state,
+		// its card on the board and its status; the faces' clock is pinned
+		// at each frame's moment, from just before the face moves.
+		home := s.App.Identity.ID
+		s.mu.Lock()
+		back := s.page
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "maker" {
+				s.page = botPage(ct.Home, ct.ID)
+			}
+		}
+		s.mu.Unlock()
+		loom := func() app.Contact {
+			for _, ct := range s.bots.contacts {
+				if ct.ID == "maker" {
+					return ct
+				}
+			}
+			t.Fatal("no Loom")
+			return app.Contact{}
+		}
+		seed := faceSeed("maker")
+		faceFrames := func(name string, m faceMood, n int, dt float64) {
+			until(t, tt, s, func() bool { return !s.bots.loading && s.botMood(loom()) == m })
+			t0 := 0.0
+			for ; t0 < 30; t0 += .01 {
+				if _, hold, _ := facePose(m, seed, t0, false); hold == 0 {
+					break
+				}
+			}
+			for i := 0; i < n; i++ {
+				s.mu.Lock()
+				s.faces = faceUI{clock: faceClock{pinned: true, t: t0 + float64(i-1)*dt}}
+				s.mu.Unlock()
+				tt.Move(-10, -10)
+				tt.Frame()
+				f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s-f%d-%s.png", name, i, suffix)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				png.Encode(f, tt.Image())
+				f.Close()
+			}
+		}
+		card := func(state string) {
+			if _, err := s.App.Board.Put(board.Card{ID: "faces-1", Title: "整理 12 月的周报素材", Assignee: "maker", Home: home, Origin: "me", State: state}); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			s.loadContacts()
+			s.mu.Unlock()
+		}
+		faceFrames("faces-idle", faceIdle, 8, .03)
+		card(board.Running)
+		faceFrames("faces-working", faceWork, 8, .05)
+		card(board.Waiting)
+		faceFrames("faces-waiting", faceWait, 8, .1)
+		card(board.Failed)
+		faceFrames("faces-error", faceFail, 2, 1)
+		until(t, tt, s, func() bool { return !s.bots.loading })
+		s.mu.Lock()
+		for i := range s.bots.contacts {
+			if s.bots.contacts[i].ID == "maker" {
+				s.bots.contacts[i].Status = "offline"
+			}
+		}
+		s.mu.Unlock()
+		faceFrames("faces-offline", faceAsleep, 2, 1)
+		s.mu.Lock()
+		s.faces = faceUI{still: true}
+		s.page = back
+		s.mu.Unlock()
+		if err := s.App.Board.Delete("faces-1"); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		s.loadContacts()
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { return !s.bots.loading })
 		// Reduced motion: the same, still.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		s.mu.Lock()

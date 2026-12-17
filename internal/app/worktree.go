@@ -19,7 +19,7 @@ func (a *App) WorktreeAvailable(wsID string) (string, error) {
 		return "", err
 	}
 	if w.OwnerName() != workspace.Personal {
-		return "", errors.New("挂载的工作区不能用独立 worktree")
+		return "", errors.New("挂载的工作区不能用独立副本")
 	}
 	return worktree.Available(w.Dir)
 }
@@ -28,7 +28,7 @@ func (a *App) WorktreeAvailable(wsID string) (string, error) {
 // the data directory) and returns it for the task record.
 func (a *App) PrepareWorktree(w *workspace.Workspace, taskID string) (*worktree.Info, error) {
 	if w.OwnerName() != workspace.Personal {
-		return nil, errors.New("挂载的工作区不能用独立 worktree")
+		return nil, errors.New("挂载的工作区不能用独立副本")
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
@@ -78,7 +78,7 @@ func (a *App) worktreeBusy(w *workspace.Workspace, name string) bool {
 // checked-out branch.
 func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 	if task.Worktree == nil {
-		return errors.New("这个任务没有独立 worktree")
+		return errors.New("这个任务没在独立副本里跑")
 	}
 	if a.worktreeBusy(w, task.Worktree.Name) {
 		return errors.New("任务还在运行，等它结束后再合并")
@@ -170,14 +170,14 @@ func (a *App) checkTaskWorktree(w *workspace.Workspace, task *tasks.Task, force 
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
-		return errors.New("这个任务的 worktree 有未合并的改动")
+		return errors.New("这个任务还有没合并的改动")
 	}
 	dirty, unmerged, err := worktree.Status(task.Worktree, root)
 	if err != nil {
 		return err
 	}
 	if dirty || unmerged != 0 {
-		return errors.New("这个任务的 worktree 有未合并的改动")
+		return errors.New("这个任务还有没合并的改动")
 	}
 	return nil
 }
@@ -188,7 +188,7 @@ func (a *App) removeTaskWorktree(w *workspace.Workspace, task *tasks.Task, force
 		// The workspace is no longer a usable repository: nothing to merge
 		// into, so the files on disk are all that is left.
 		if !force {
-			return errors.New("这个任务的 worktree 有未合并的改动")
+			return errors.New("这个任务还有没合并的改动")
 		}
 		return worktree.RemoveFiles(task.Worktree)
 	}

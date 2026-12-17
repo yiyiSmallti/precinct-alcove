@@ -153,6 +153,14 @@ case $plat in
     node_exe "node-v$NODE_VERSION-darwin-$cpu.tar.gz" "$out"
     modules darwin "$cpu" "$out"
     common "$out"
+    if [ "$(uname -s)" = Darwin ] && command -v swiftc >/dev/null 2>&1 && [ -f "$root/macos-helper/alcove-screen-helper/main.swift" ]; then
+      swift_arch=$cpu
+      [ "$swift_arch" = x64 ] && swift_arch=x86_64
+      swiftc -O -target "${swift_arch}-apple-macos13.0" \
+        "$root/macos-helper/alcove-screen-helper/main.swift" \
+        -o "$out/alcove-screen-helper"
+      chmod +x "$out/alcove-screen-helper"
+    fi
     echo "staged $out ($(du -sh "$out" | cut -f1))"
     ;;
   *) echo "unsupported platform $plat (darwin-arm64, darwin-amd64 or windows-amd64)" >&2; exit 2 ;;

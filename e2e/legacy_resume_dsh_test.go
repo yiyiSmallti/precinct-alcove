@@ -121,8 +121,8 @@ func TestPreinstallRemoveDSH(t *testing.T) {
 
 	openLegacyDSHTask(t, tt, a, seed)
 	awaitDSHView(t, tt, "read-only legacy task", func() bool {
-		return tt.HasText(seed.Reply) && tt.HasText("此任务只读") &&
-			tt.HasText("重新安装 dsh 运行时") && tt.HasText("新建任务")
+		return tt.HasText(seed.Reply) && tt.HasText("需要更新旧版 Index 才能继续") &&
+			tt.HasText("重新安装")
 	})
 	requests := len(model.Requests())
 	mustDSH(t, tt.Click("消息"))
@@ -137,10 +137,10 @@ func TestPreinstallRemoveDSH(t *testing.T) {
 		t.Fatal("read-only composer accepted input or sent a model request")
 	}
 
-	mustDSH(t, tt.Click("重新安装 dsh 运行时"))
+	mustDSH(t, tt.Click("重新安装"))
 	waitDSHPlugin(t, a)
 	awaitDSHView(t, tt, "restored legacy composer", func() bool {
-		return tt.HasText(seed.Reply) && !tt.HasText("此任务只读") && !tt.HasText("dsh 运行时正在准备")
+		return tt.HasText(seed.Reply) && !tt.HasText("需要更新旧版 Index 才能继续") && !tt.HasText("正在准备")
 	})
 	sendDSHTestMessage(t, tt, restoredPrompt)
 	awaitLegacyDSHTranscript(t, tt, a, seed, restoredPrompt, restoredReply)
@@ -338,6 +338,9 @@ func openLegacyDSHTask(t *testing.T, tt *ui.Tester, a *app.App, seed legacyDSHSe
 	if !ok || task.Runtime != "" {
 		t.Fatal("missing legacy task with an empty runtime")
 	}
+	// The sidebar lists no sessions (IA v2): the task is opened from 任务.
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Frame()
 	mustDSH(t, tt.Click(task.Title))
 	tt.Frame()
 }

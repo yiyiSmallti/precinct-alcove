@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 )
@@ -43,6 +43,20 @@ type diffState struct {
 	draft          string
 	reviewErr      string
 	reviewLoaded   bool
+	// shown holds what the reader opened in the diffs: the gaps between
+	// their hunks and the lines past a fold.
+	shown map[string]bool
+	// at is the file the overlay opens on, when the rail's 改动 sent it here.
+	at string
+}
+
+// expanded is what the reader opened in this overlay's diffs, made on the
+// first click in one.
+func (d *diffState) expanded() map[string]bool {
+	if d.shown == nil {
+		d.shown = map[string]bool{}
+	}
+	return d.shown
 }
 
 // diffStatusLabels are the file statuses in the file list.
@@ -67,7 +81,7 @@ func (s *Shell) openTaskDiff(wsID, taskID string) {
 	d := &diffState{ws: wsID, taskID: taskID, title: meta.Title}
 	s.diff = d
 	if meta.Worktree == nil {
-		d.err = "这个任务没有独立 worktree，看不到 diff"
+		d.err = "这个任务没在独立副本里跑，没有改动可以对比"
 		return
 	}
 	d.info = *meta.Worktree
@@ -153,23 +167,22 @@ func (s *Shell) mergeTaskByID(wsID, taskID string) error {
 // diffOverlay renders the diff viewer in place of the page.
 func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 	t := c.Theme()
-	topBar(c, pal, func() {
-		ui.Text(c, "改动 · "+d.title).FontSize(14).Bold().Grow(1).SingleLine().MinWidth(0)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBranch) }, parents: []crumb{{label: d.title}}, title: "改动", actions: func() {
 		if d.loading {
 			ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 		}
-		if flatButton(c, "刷新").Clicked() {
+		if button(c, btnSecondary, "刷新").Clicked() {
 			s.reloadDiff()
 		}
 		if d.ws != "" && !d.terminal {
-			if flatButton(c, "合并到工作区").Disabled(d.merging).Clicked() {
+			if usableButton(c, btnPrimary, "合并到工作区", !d.merging).Clicked() {
 				s.mergeDiff(d)
 			}
 		}
 		if iconButton(c, pal, icClose, "关闭", false).Clicked() {
 			s.diff = nil
 		}
-	})
+	}})
 	switch {
 	case d.err != "":
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -183,7 +196,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 		return
 	}
 	if d.mergeErr != "" {
-		ui.Row(c).Padding(6, 12).Children(func() {
+		ui.Row(c).Padding(4, 12).Children(func() {
 			ui.Text(c, d.mergeErr).FontSize(12).TextColor(t.Danger).Selectable()
 		})
 	}
@@ -192,7 +205,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 		uncommitted = "有未提交的改动"
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(16, 20, 24).Gap(14).Children(func() {
+		ui.Column(c).Padding(16, 20, 24).Gap(12).Children(func() {
 			s.reviewPanel(c, pal, d)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				tag(c, pal, d.info.Branch)
@@ -215,20 +228,26 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 						if f.OldPath != "" {
 							path = f.OldPath + " → " + f.Path
 						}
-						ui.Text(c, path).FontSize(12.5).Font(pal.mono).SingleLine().Grow(1).MinWidth(0)
-						ui.Text(c, fmt.Sprintf("+%d -%d", f.Added, f.Removed)).FontSize(11.5).TextColor(t.TextMuted)
+						ui.Text(c, path).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
+						changeStat(c, pal, pal.content, f.Added, f.Removed)
 					})
 				}
 			})
-			// Per-file diffs.
+			// Per-file diffs, each under the head naming its file.
 			for _, f := range d.res.Files {
 				f := f
-				ui.Column(c).Key("d:" + f.Path).Gap(4).Children(func() {
-					ui.Text(c, f.Path).FontSize(12.5).FontWeight(600).Font(pal.mono)
+				col := ui.Column(c).Key("d:" + f.Path).Gap(4)
+				if d.at == f.Path {
+					col.ScrollIntoView()
+					d.at = ""
+				}
+				col.Children(func() {
 					switch {
 					case f.Binary:
+						nameDiffFile(c, pal, f.Path)
 						ui.Text(c, "二进制文件").FontSize(12).TextColor(t.TextMuted)
 					case f.TooBig:
+						nameDiffFile(c, pal, f.Path)
 						ui.Text(c, "文件太大，未显示").FontSize(12).TextColor(t.TextMuted)
 					default:
 						s.diffText(c, pal, d, f.Path, f.Text)
@@ -239,49 +258,42 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 	})
 }
 
-// diffText renders one file's unified diff, added lines in the done tone
-// and removed in danger, headers muted. A click on a line picks it, a
-// second one in the same file the range to it, for a comment (ADR 0018);
-// picked and commented lines are tinted.
+// nameDiffFile names a file whose diff is not drawn.
+func nameDiffFile(c *ui.Context, pal *palette, path string) {
+	ui.Text(c, path).FontSize(12.5).FontWeight(600)
+}
+
+// diffText draws one file's diff the one way every diff is drawn, its
+// lines in two columns of numbers, the added on the done tone and the
+// removed on danger, the words that changed within them deeper still. A
+// click on a line picks it, a second one in the same file the range to it,
+// for a comment (ADR 0018); picked and commented lines are tinted, and the
+// box a comment is written in opens under the last of them.
 func (s *Shell) diffText(c *ui.Context, pal *palette, d *diffState, file, text string) {
 	t := c.Theme()
-	ui.Column(c).Gap(0).Radius(8).Background(pal.code).Padding(8, 10).Children(func() {
-		for i, l := range review.Lines(text) {
+	s.drawDiff(c, pal, diffDraw{
+		lines: linediff.Patch(text),
+		path:  file,
+		dir:   d.info.Path,
+		ws:    d.ws,
+		key:   "diff:" + file,
+		open:  d.expanded(),
+		pick:  func(l linediff.Line) { pickLine(d, file, l.Number()) },
+		label: func(l linediff.Line) string { return file + ":" + strconv.Itoa(l.Number()) },
+		ground: func(l linediff.Line) ui.Color {
 			n := l.Number()
-			row := ui.Row(c).Key(i).Padding(0, 4).Radius(3)
 			switch {
 			case n > 0 && d.selFile == file && n >= d.selFrom && n <= d.selTo:
-				row.Background(t.Accent.Alpha(0.18))
+				return t.Accent.Alpha(0.18)
 			case n > 0 && commented(d, file, n):
-				row.Background(pal.waiting.Alpha(0.14))
+				return pal.waiting.Alpha(0.14)
 			}
-			if n > 0 {
-				row.Cursor(ui.CursorPointer).Focusable().Label(file + ":" + strconv.Itoa(n))
-				if row.Clicked() {
-					pickLine(d, file, n)
-				}
-			}
-			row.Children(func() {
-				// A numbered line is picked with a click, so only the
-				// headers select as text.
-				txt := ui.Text(c, l.Text).FontSize(11.5).Font(pal.mono)
-				if n == 0 {
-					txt.Selectable()
-				}
-				switch {
-				case strings.HasPrefix(l.Text, "+") && !strings.HasPrefix(l.Text, "+++"):
-					txt.TextColor(pal.done)
-				case strings.HasPrefix(l.Text, "-") && !strings.HasPrefix(l.Text, "---"):
-					txt.TextColor(t.Danger)
-				case strings.HasPrefix(l.Text, "@@"):
-					txt.TextColor(t.Accent)
-				default:
-					txt.TextColor(t.TextMuted)
-				}
-			})
-			if d.selFile == file && n > 0 && n == d.selTo {
+			return ui.Transparent
+		},
+		afterAll: func() {
+			if d.selFile == file {
 				s.commentBox(c, pal, d, text)
 			}
-		}
+		},
 	})
 }

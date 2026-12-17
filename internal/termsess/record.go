@@ -28,6 +28,7 @@ const (
 	ConversationName = "conversation.json"
 	ManifestName     = "manifest.json"
 	DecisionsName    = "decisions.jsonl"
+	AgyLogName       = "agy.log"
 )
 
 // Manifest is the host's part of a terminal session's manifest in the

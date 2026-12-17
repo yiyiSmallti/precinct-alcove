@@ -241,8 +241,9 @@ func TestAgentsEndToEnd(t *testing.T) {
 	tt.Scroll(700, 500, 0, -4000)
 	r.step("检测", "设置 › Agent 列出登录 shell 找到的 claude、qwen，没有 gemini；npm 没列的不算可一键管理；每个 Agent 带图标", err, top, bottom, dark)
 
-	// 2. 安装 runs npm; the page sees the new command.
-	err = click("安装 Gemini CLI")
+	// 2. 安装 runs npm; the page sees the new command. Installable agents
+	// sit in a group that starts collapsed.
+	err = click("可以安装", "安装 Gemini CLI")
 	if err == nil {
 		err = wait("gemini installed", func() bool {
 			g := find("gemini")
@@ -279,7 +280,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 	if !strings.Contains(strings.Join(kinds, " "), draftTerminal+"qwen") || strings.Contains(strings.Join(kinds, " "), "gemini") {
 		err = fmt.Errorf("destinations %v", kinds)
 	}
-	r.step("调度", "新会话与切换菜单列出已装的 Agent（含 qwen，不含已卸载的 gemini）", err)
+	r.step("调度", "新终端与切换菜单列出已装的 Agent（含 qwen，不含已卸载的 gemini）", err)
 
 	// 5. A task midway goes on with qwen, from the runtime chip.
 	s.mu.Lock()

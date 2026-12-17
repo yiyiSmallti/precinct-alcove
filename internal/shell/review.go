@@ -94,20 +94,20 @@ func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState, diff strin
 	if reviewKey(d) == "" {
 		return
 	}
-	ui.Column(c).Key("comment-box").Gap(6).Padding(8).Margin(4, 0).Radius(8).Background(pal.content).Border(1, pal.hairline).Children(func() {
+	cardBox(c, pal, cardPlain).Key("comment-box").Gap(4).Padding(8).Margin(4, 0).Children(func() {
 		where := d.selFile + ":" + strconv.Itoa(d.selFrom)
 		if d.selTo != d.selFrom {
 			where += "-" + strconv.Itoa(d.selTo)
 		}
 		ui.Text(c, "评论 "+where).FontSize(12).FontWeight(600)
-		ui.TextArea(c, &d.draft).Placeholder("要 agent 怎么改这几行").Label("评论内容").Lines(2, 6).AutoFocus()
-		ui.Row(c).Gap(6).Children(func() {
+		areaField(c, pal, &d.draft, btnM, true).Placeholder("要 agent 怎么改这几行").Label("评论内容").Lines(2, 6).AutoFocus()
+		ui.Row(c).Gap(4).Children(func() {
 			ui.Spacer(c)
-			if flatButton(c, "取消").Clicked() {
+			if button(c, btnSecondary, "取消").Clicked() {
 				d.selFile, d.selFrom, d.selTo, d.draft = "", 0, 0, ""
 			}
 			text := strings.TrimSpace(d.draft)
-			if ui.PrimaryButton(c, "添加评论").Disabled(text == "").Clicked() && text != "" {
+			if usableButton(c, btnPrimary, "添加评论", text != "").Clicked() && text != "" {
 				var lines []string
 				for _, l := range review.Lines(diff) {
 					if n := l.Number(); n >= d.selFrom && n <= d.selTo {
@@ -134,7 +134,7 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 		return
 	}
 	unsent := 0
-	ui.Column(c).Key("review").Gap(6).Padding(10, 12).Radius(10).Background(pal.content).Border(1, pal.hairline).Children(func() {
+	cardBox(c, pal, cardPlain).Key("review").Gap(4).Padding(8, 12).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "评审").FontSize(13).FontWeight(600).Grow(1)
 			for _, cm := range d.comments {
@@ -142,7 +142,7 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 					unsent++
 				}
 			}
-			if ui.PrimaryButton(c, fmt.Sprintf("发给 agent（%d）", unsent)).Key("review-send").Disabled(unsent == 0).Clicked() && unsent > 0 {
+			if usableButton(c, btnPrimary, fmt.Sprintf("发给 agent（%d）", unsent), unsent > 0).Key("review-send").Clicked() && unsent > 0 {
 				s.sendReview(d)
 			}
 		})
@@ -153,7 +153,7 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 				if cm.To != cm.From {
 					where += "-" + strconv.Itoa(cm.To)
 				}
-				ui.Text(c, where).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, where).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 				ui.Text(c, cm.Text).FontSize(12.5).Grow(1).MinWidth(0).Selectable()
 				switch {
 				case cm.Resolved:
@@ -161,7 +161,11 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 				case cm.Sent():
 					tag(c, pal, "已发出")
 				default:
-					if flatButton(c, "删除").Key("del:" + cm.ID).Clicked() {
+					label := "删除"
+					if s.danger.waiting("cm:" + cm.ID) {
+						label = "确认删除"
+					}
+					if removalButton(c, label).Key("del:"+cm.ID).Clicked() && s.danger.press("cm:"+cm.ID) {
 						d.comments = append(d.comments[:i:i], d.comments[i+1:]...)
 						s.saveReview(d)
 					}

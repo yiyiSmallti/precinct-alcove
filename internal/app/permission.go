@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -36,6 +37,39 @@ func withPermission(ctx context.Context, tier string) context.Context {
 func permissionFrom(ctx context.Context) string {
 	t, _ := ctx.Value(permissionKey{}).(string)
 	return t
+}
+
+// pstackPlugin is the package of the method a coding task's executor
+// follows (ADR 0011).
+const pstackPlugin = "@precinct/pstack"
+
+type codingTaskKey struct{}
+
+// withCodingTask marks a launch as a coding task's executor's, which gets
+// pstack's skills whatever the workspace's profile.
+func withCodingTask(ctx context.Context) context.Context {
+	return context.WithValue(ctx, codingTaskKey{}, true)
+}
+
+func codingTask(ctx context.Context) bool {
+	v, _ := ctx.Value(codingTaskKey{}).(bool)
+	return v
+}
+
+// withTask carries a task's permission tier and coding-task flag onto the
+// runtime launch context.
+func withTask(ctx context.Context, task *tasks.Task) context.Context {
+	if task == nil {
+		return ctx
+	}
+	ctx = withPermission(ctx, task.Permission)
+	if task.Source == dailyBrain || strings.HasPrefix(task.Source, "bot:") || strings.HasPrefix(task.Source, handPluginPrefix) {
+		ctx = context.WithValue(ctx, botExecutorKey{}, true)
+	}
+	if strings.HasPrefix(task.Source, handPluginPrefix) || task.Source == "bot:code" {
+		ctx = withCodingTask(ctx)
+	}
+	return ctx
 }
 
 // effectivePermission is the tier a launch runs at: the one asked for,
@@ -178,14 +212,10 @@ func (a *App) taskModeLock(wsID, taskID string) *sync.Mutex {
 // permissionOfKey is k's tier.
 func permissionOfKey(k alrt.Key) string { return permission.Norm(k.Permission) }
 
-// DefaultPermission is the tier new tasks get: Settings.DefaultPermission,
-// never full (ADR 0018 决定 1).
+// DefaultPermission is the tier new tasks get: Settings.DefaultPermission.
 func (a *App) DefaultPermission() string {
 	st, _ := a.Settings()
-	if t := permission.Norm(st.DefaultPermission); t != permission.Full {
-		return t
-	}
-	return permission.Workspace
+	return permission.Norm(st.DefaultPermission)
 }
 
 // taskPermission is the tier of a plugin's task.start asking for want: the
@@ -200,7 +230,7 @@ func (a *App) taskPermission(want string) (tier, why string) {
 		return "", fmt.Sprintf("permission %q 不是 %s 之一", want, strings.Join(permission.Tiers, "、"))
 	}
 	if permission.Stricter(def, want) {
-		return "", fmt.Sprintf("子任务的权限不能比发起它的更宽：要「%s」，上限是「%s」", permission.Labels[want], permission.Labels[def])
+		return "", fmt.Sprintf("插件发起的任务不能比你的默认权限更宽：要「%s」，默认是「%s」。要放宽，到 设置 › 权限 调高「新任务的默认权限」后再试", permission.Labels[want], permission.Labels[def])
 	}
 	return want, ""
 }

@@ -39,6 +39,12 @@ type RemoteSettings struct {
 	ListenAddr string `json:"listenAddr,omitempty"`
 	// RelayAddr is an optional blind-forwarding relay address (e.g. "relay.example.com:9443").
 	RelayAddr string `json:"relayAddr,omitempty"`
+	// Punch is an explicit opt-in even without signing in. Signed-in
+	// devices discover each other outside the LAN unless opted out.
+	Punch            bool `json:"punch,omitempty"`
+	AccountLocalOnly bool `json:"accountLocalOnly,omitempty"`
+	// SignalURL is the signaling service; "" is mesh.DefaultSignalURL.
+	SignalURL string `json:"signalUrl,omitempty"`
 }
 
 // remoteBroker wraps the local UI Answerer so pending approvals and questions
@@ -150,6 +156,7 @@ func (b *remoteBroker) approve(ctx context.Context, runtimeID string, req alrt.A
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
 	}
+	b.a.alertAbout(mesh.AlertApproval, req.SessionID, "有操作等你审批")
 
 	if b.local == nil {
 		select {
@@ -216,6 +223,7 @@ func (b *remoteBroker) AnswerQuestions(ctx context.Context, runtimeID string, re
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
 	}
+	b.a.alertAbout(mesh.AlertQuestion, req.SessionID, "有问题等你回复")
 
 	if b.local == nil {
 		select {
@@ -335,6 +343,7 @@ func (a *App) TrackExternalApproval(wsID, runtimeID string, req alrt.ApprovalReq
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
 	}
+	b.a.alertAbout(mesh.AlertApproval, req.SessionID, "有操作等你审批")
 	var once sync.Once
 	var won RemoteApprovalAnswer
 	var remoteWon bool
@@ -378,6 +387,7 @@ func (a *App) TrackExternalQuestion(wsID, runtimeID string, req alrt.QuestionReq
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
 	}
+	b.a.alertAbout(mesh.AlertQuestion, req.SessionID, "有问题等你回复")
 	var once sync.Once
 	var won []alrt.Answer
 	var remoteWon bool
@@ -499,6 +509,8 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Cards:             a.localCards(),
 		PanelTasks:        a.remotePanelTasks(),
 		TerminalSessions:  termSessions,
+		PushAvailable:     role != mesh.RoleReadOnly && a.pushProvider().URL != "",
+		TaskAlerts:        a.RecentAlerts(),
 		CapturedAt:        time.Now().UTC(),
 	}, nil
 }
@@ -512,6 +524,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		return out, err
 	}
 	switch method {
+	case mesh.MethodPushRegister:
+		return a.registerPush(peer, params)
 	case mesh.MethodSnapshot:
 		snap, err := a.BuildSnapshot(peer.Role)
 		if err == nil && snap != nil {
@@ -705,6 +719,18 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			RuntimeID:   proc.ID,
 		}, nil
 
+	case mesh.MethodTaskGTD:
+		if peer.Role != mesh.RoleFull {
+			return nil, errors.New("需要设备控制权限")
+		}
+		var req mesh.TaskGTDRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Tasks.SetGTD(req.WorkspaceID, req.TaskID, req.Status); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
 	case mesh.MethodTaskCancel:
 		var req mesh.TaskCancelRequest
 		if err := json.Unmarshal(params, &req); err != nil {
@@ -774,6 +800,53 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, errors.New("remote approval broker unavailable")
 		}
 		if err := a.remote.AnswerApprovalAs(req.RequestID, req.Outcome, peer.DeviceName); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodScreenList:
+		if a.Screen == nil {
+			return mesh.ScreenListResponse{Supported: false, Reason: "屏幕共享未初始化"}, nil
+		}
+		return a.Screen.List(ctx)
+
+	case mesh.MethodScreenStart:
+		if a.Screen == nil {
+			return nil, errors.New("屏幕共享未初始化")
+		}
+		var req mesh.ScreenStartRequest
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+			}
+		}
+		order := jsonrpc.RequestOrder(ctx)
+		return a.Screen.Start(ctx, peer.DeviceID, order.Conn(), req)
+
+	case mesh.MethodScreenStop:
+		if a.Screen != nil {
+			a.Screen.Stop(peer.DeviceID)
+		}
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodScreenKeyframe:
+		if a.Screen == nil {
+			return nil, errors.New("屏幕共享未初始化")
+		}
+		if err := a.Screen.Keyframe(peer.DeviceID); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodScreenInput:
+		if a.Screen == nil {
+			return nil, errors.New("屏幕共享未初始化")
+		}
+		var req mesh.ScreenInputRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Screen.Input(peer.DeviceID, req); err != nil {
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, nil
@@ -850,6 +923,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
+			// Only the local user changes outside discovery.
+			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
+			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL
 		}
 		if err := a.SaveSettings(s); err != nil {
 			return nil, err
@@ -986,6 +1062,13 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		a.broadcastStateChanged("plugin.uninstalled")
 		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodBotHistory:
+		var req mesh.BotHistoryRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.history needs botId"}
+		}
+		return a.remoteBotHistory(peer.DeviceID, req)
 
 	case mesh.MethodBotSend:
 		var req mesh.BotSendRequest

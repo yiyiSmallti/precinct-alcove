@@ -39,6 +39,7 @@ const permissionWait = 86400
 
 // Launch is how a terminal session's program starts.
 type Launch struct {
+	Options Options
 	Program string // Claude, Codex or Shell
 	Dir     string // its working directory
 	// ID is Alcove's id of the session; Socket its hook socket.
@@ -47,6 +48,9 @@ type Launch struct {
 	Node, HookFile string
 	// SettingsFile is where claude's hook settings are written.
 	SettingsFile string
+	// LogFile is where agy writes its per-session CLI log (--log-file),
+	// used to discover its conversation id and transcript path.
+	LogFile string
 	// AgentSession is the agent's session id: the new one claude is to
 	// take (--session-id), or the one to resume.
 	AgentSession string
@@ -118,6 +122,16 @@ func (l Launch) codexConfig() []string {
 
 // Args is the program's own command line.
 func (l Launch) Args() []string {
+	args := l.baseArgs()
+	if !l.Resume && len(args) > 0 {
+		if flags := l.Options.flags(l.Program); len(flags) > 0 {
+			return append(append([]string{args[0]}, flags...), args[1:]...)
+		}
+	}
+	return args
+}
+
+func (l Launch) baseArgs() []string {
 	hooks := l.Node != "" && l.HookFile != ""
 	switch l.Program {
 	case Claude:
@@ -138,6 +152,15 @@ func (l Launch) Args() []string {
 		}
 		if l.Resume && l.AgentSession != "" {
 			args = append(args, "resume", l.AgentSession)
+		}
+		return args
+	case Agy:
+		args := []string{"agy"}
+		if l.LogFile != "" {
+			args = append(args, "--log-file", l.LogFile)
+		}
+		if l.Resume && l.AgentSession != "" {
+			args = append(args, "--resume", l.AgentSession)
 		}
 		return args
 	}
@@ -284,6 +307,56 @@ func CodexHome() string {
 	return filepath.Join(home, ".codex")
 }
 
+// AgyHome is Antigravity CLI's data directory.
+func AgyHome() string {
+	if d := os.Getenv("ANTIGRAVITY_CLI_HOME"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity-cli")
+}
+
+// AgyTranscript is where Antigravity CLI writes conversation id's transcript:
+// brain/<id>/.system_generated/logs/transcript.jsonl.
+func AgyTranscript(id string) string {
+	if id == "" {
+		return ""
+	}
+	return filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs", "transcript.jsonl")
+}
+
+// FindAgyConversation scans an agy CLI --log-file and returns the latest
+// conversation id it created or started streaming, or "" when none is logged yet.
+func FindAgyConversation(logPath string) string {
+	if logPath == "" {
+		return ""
+	}
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 32<<10), 2<<20)
+	latest := ""
+	for sc.Scan() {
+		line := sc.Text()
+		for _, marker := range []string{"Streaming conversation ", "Created conversation "} {
+			if _, rest, ok := strings.Cut(line, marker); ok {
+				id := strings.TrimSpace(rest)
+				if i := strings.IndexAny(id, " \t\r\n("); i >= 0 {
+					id = id[:i]
+				}
+				if id != "" {
+					latest = id
+				}
+				break
+			}
+		}
+	}
+	return latest
+}
+
 // ClaudeTranscript is where claude writes session id's transcript when it
 // runs in dir: projects/<dir, every other character than letters and
 // digits made '-'>/<id>.jsonl.
@@ -300,39 +373,67 @@ func ClaudeTranscript(dir, id string) string {
 	return filepath.Join(ClaudeHome(), "projects", string(enc), id+".jsonl")
 }
 
-// FindCodexTranscript is the rollout codex started in dir at or after
-// since, or "" (ADR 0014: when the session_start hook does not name it):
-// the newest rollout under sessions/ whose session_meta names dir and was
-// created then, and the session's id. Creation, not the file's last
-// write: an older session still running in dir writes to its own.
-func FindCodexTranscript(dir string, since time.Time) (path, id string) {
+// FindCodexTranscript returns the sole recent rollout in dir, or the
+// rollout of the agent session confirmed by a hook when its ID is known.
+func FindCodexTranscript(dir string, since time.Time, confirmedID ...string) (path, id string) {
 	want := dir
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		want = real
 	}
 	root := filepath.Join(CodexHome(), "sessions")
-	var best time.Time
-	for _, day := range []time.Time{since.Local(), since.UTC(), time.Now(), time.Now().UTC()} {
+	var confirmed string
+	if len(confirmedID) != 0 {
+		confirmed = confirmedID[0]
+	}
+	cutoff := since.Add(-2 * time.Second)
+	match := func(p string) string {
+		cwd, sid, created := codexMeta(p)
+		if sid == "" || confirmed != "" && sid != confirmed || confirmed == "" && created.Before(cutoff) {
+			return ""
+		}
+		if real, err := filepath.EvalSymlinks(cwd); err == nil {
+			cwd = real
+		}
+		if cwd == want {
+			return sid
+		}
+		return ""
+	}
+	seen := map[string]bool{}
+	now := time.Now()
+	for _, day := range []time.Time{since.Local(), since.UTC(), now, now.UTC()} {
 		d := filepath.Join(root, day.Format("2006"), day.Format("01"), day.Format("02"))
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
 		es, _ := os.ReadDir(d)
 		for _, e := range es {
 			if !strings.HasPrefix(e.Name(), "rollout-") || !strings.HasSuffix(e.Name(), ".jsonl") {
 				continue
 			}
 			fi, err := e.Info()
-			if err != nil || fi.ModTime().Before(since.Add(-2*time.Second)) {
+			if err != nil || confirmed == "" && fi.ModTime().Before(cutoff) {
 				continue
 			}
 			p := filepath.Join(d, e.Name())
-			cwd, sid, created := codexMeta(p)
-			if created.Before(since.Add(-2*time.Second)) || !created.After(best) {
-				continue
+			if sid := match(p); sid != "" {
+				if confirmed != "" {
+					return p, sid
+				}
+				if path != "" {
+					return "", "" // two rollouts in the same launch window
+				}
+				path, id = p, sid
 			}
-			if real, err := filepath.EvalSymlinks(cwd); err == nil {
-				cwd = real
-			}
-			if cwd == want && sid != "" {
-				path, id, best = p, sid, created
+		}
+	}
+	if confirmed != "" {
+		// A resumed session may have started in an older date partition.
+		files, _ := filepath.Glob(filepath.Join(root, "*", "*", "*", "rollout-*.jsonl"))
+		for _, p := range files {
+			if !seen[filepath.Dir(p)] && strings.HasSuffix(p, "-"+confirmed+".jsonl") && match(p) != "" {
+				return p, confirmed
 			}
 		}
 	}
@@ -353,12 +454,22 @@ func codexMeta(path string) (cwd, id string, created time.Time) {
 		var l struct {
 			Type    string `json:"type"`
 			Payload struct {
-				ID        string `json:"id"`
-				Cwd       string `json:"cwd"`
-				Timestamp string `json:"timestamp"`
+				ID        string          `json:"id"`
+				Cwd       string          `json:"cwd"`
+				Timestamp string          `json:"timestamp"`
+				Parent    string          `json:"parent_thread_id"`
+				Source    json.RawMessage `json:"source"`
+				Thread    string          `json:"thread_source"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Type == "session_meta" {
+			var source struct {
+				Subagent json.RawMessage `json:"subagent"`
+			}
+			_ = json.Unmarshal(l.Payload.Source, &source)
+			if l.Payload.Parent != "" || len(source.Subagent) > 0 || l.Payload.Thread == "guardian_review" {
+				return "", "", time.Time{}
+			}
 			created, _ = time.Parse(time.RFC3339Nano, l.Payload.Timestamp)
 			return l.Payload.Cwd, l.Payload.ID, created
 		}

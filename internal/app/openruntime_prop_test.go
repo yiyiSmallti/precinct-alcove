@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,12 +46,26 @@ func fakeRuntime() {
 		var req struct {
 			ID     *json.RawMessage `json:"id"`
 			Method string           `json:"method"`
+			Params json.RawMessage  `json:"params"`
 		}
 		if json.Unmarshal(in.Bytes(), &req) != nil || req.ID == nil {
 			continue
 		}
 		switch req.Method {
 		case "initialize":
+			// FAKE_INIT_DUMP records the route the runtime was started on:
+			// one line per launch, "provider<TAB>model".
+			if f := os.Getenv("FAKE_INIT_DUMP"); f != "" {
+				var init struct {
+					Provider string `json:"provider"`
+					Model    string `json:"model"`
+				}
+				json.Unmarshal(req.Params, &init)
+				if fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					fmt.Fprintf(fh, "%s\t%s\n", init.Provider, init.Model)
+					fh.Close()
+				}
+			}
 			time.Sleep(time.Duration(initMS) * time.Millisecond)
 			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"serverInfo": map[string]string{"name": "fake", "version": "0"}}})
 		case "shutdown":

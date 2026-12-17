@@ -253,7 +253,9 @@ func TestFix_ClientAcceptsLegacyServerAccountMAC(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = sc.Close()
-	if calls != 1 {
+	// Once before ClientAuth, once after the ack: the server's AuthClaim
+	// (none here) is only final then, see RemotePeer.AuthClaimPending.
+	if calls != 2 {
 		t.Fatalf("authorizer called %d times", calls)
 	}
 }
@@ -404,7 +406,9 @@ func TestFix_ProofClaimDeliveredToProvenServer(t *testing.T) {
 			if gotTok != tc.wantTok {
 				t.Fatalf("server saw token=%v, want %v", gotTok, tc.wantTok)
 			}
-			if tc.wantTok && (cerr != nil || r.err != nil || clientCalls != 2) {
+			// Client authorizer: before ClientAuth, after the interim ack's
+			// account proof, and after the final ack with the server's claim.
+			if tc.wantTok && (cerr != nil || r.err != nil || clientCalls != 3) {
 				t.Fatalf("pairing failed: client=%v server=%v clientAuthCalls=%d", cerr, r.err, clientCalls)
 			}
 			if !tc.wantTok && cerr == nil {

@@ -1,0 +1,5 @@
+# Existing design value violations, grandfathered by file, line content and
+# occurrence count (never by line number). New code must not add entries, and
+# the code must not hold more occurrences than recorded: fix the value, use a
+# token, or keep it with a // design-value: <reason> comment.
+# Regenerate with DESIGNLINT_UPDATE=1 go test ./internal/shell/

@@ -1,0 +1,1400 @@
+package cloud.precinct.alcovego;
+
+import static cloud.precinct.alcovego.Remote.obj;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.os.*;
+import android.text.*;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import org.json.*;
+
+public final class MainActivity extends Activity {
+  int INK,
+      MUTED,
+      BLUE,
+      TINT,
+      BG,
+      GREEN,
+      RED,
+      WHITE,
+      well,
+      line,
+      subtle,
+      waitColor,
+      raised,
+      positive,
+      negative,
+      onAccent;
+  boolean dark;
+  final Design pc = new Design(this);
+  static final String[] TABS = {"消息", "项目", "待办"};
+
+  void palette() {
+    dark =
+        (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    INK = dark ? 0xffe3e9ec : 0xff172027;
+    MUTED = dark ? 0xffa6b1b8 : 0xff4d5961;
+    subtle = dark ? 0xff7d8991 : 0xff69747b;
+    BG = dark ? 0xff0e1215 : 0xffecefef;
+    WHITE = dark ? 0xff161b1f : 0xfffcfdfd;
+    well = dark ? 0xff1c2227 : 0xfff2f5f5;
+    line = dark ? 0xff272f35 : 0xffdfe4e5;
+    raised = dark ? 0xff20272c : 0xffffffff;
+    BLUE = dark ? 0xff7aaee4 : 0xff1d5c99;
+    onAccent = dark ? 0xff0b1722 : Color.WHITE;
+    GREEN = dark ? 0xff5cc08e : 0xff1e7a52;
+    RED = dark ? 0xffff8b80 : 0xffc2361f;
+    waitColor = dark ? 0xffe4af4c : 0xff9a5b00;
+    TINT = pc.tint(BLUE);
+    positive = pc.tint(GREEN);
+    negative = pc.tint(RED);
+  }
+
+  final ExecutorService io = Executors.newSingleThreadExecutor();
+  final Handler ui = new Handler(Looper.getMainLooper());
+  private boolean scheduled;
+  private final Runnable reload =
+      () -> {
+        scheduled = false;
+        refresh(false);
+      };
+  private Vault vault;
+  JSONObject computers = obj(), account;
+  final Controls controls = new Controls(this);
+  final Workspace workspace = new Workspace(this);
+  final Mirror mirror = new Mirror(this);
+  final Reader reader = new Reader(this);
+
+  String phoneName() {
+    return getSharedPreferences("options", 0).getString("name", "Android · " + Build.MODEL);
+  }
+
+  boolean saveDevice(JSONObject identity, JSONObject selected, JSONObject all, JSONObject grant) {
+    try {
+      vault.store(identity, selected, all, grant);
+      phone = identity;
+      desktop = selected;
+      computers = all;
+      account = grant;
+      return true;
+    } catch (Exception e) {
+      toast("无法保存配对，请检查手机存储空间和密钥库");
+      return false;
+    }
+  }
+
+  void selectComputer(JSONObject target) {
+    disconnect("");
+    desktop = target;
+    connect(null);
+  }
+
+  void addComputer() {
+    disconnect("");
+    desktop = null;
+    welcome("");
+  }
+
+  void notifications(boolean on) {
+    getSharedPreferences("options", 0).edit().putBoolean("notify", on).apply();
+    if (on && !demo()) LinkService.start(this);
+    else LinkService.stop(this);
+    controls.updateNotifications();
+  }
+
+  void query(String method, JSONObject params, Consumer<JSONObject> callback) {
+    Remote owner = remote;
+    if (owner == null) return;
+    io.execute(
+        () -> {
+          try {
+            JSONObject result = owner.call(method, params);
+            ui.post(
+                () -> {
+                  if (remote == owner) callback.accept(result);
+                });
+          } catch (Exception e) {
+            ui.post(
+                () -> {
+                  if (remote == owner) toast(error(e));
+                });
+          }
+        });
+  }
+
+  void push(Remote owner, String method, JSONObject p) {
+    if (method.startsWith("remote.screen.") || method.equals("remote.terminal.frame")) {
+      mirror.frame(owner, method, p);
+      return;
+    }
+    if (method.equals("remote.taskAlert") || method.endsWith(".new")) {
+      ui.post(
+          () -> {
+            if (remote == owner && !visible)
+              LinkService.alert(
+                  this,
+                  desktop.optString("name", "AlcoveGO"),
+                  p.optString("message", "有新的待处理事项"),
+                  p.optString("id", method).hashCode());
+          });
+    }
+    if (method.equals("remote.event"))
+      ui.post(
+          () -> {
+            if (remote == owner) workspace.event(p);
+          });
+  }
+
+  JSONObject phone, desktop, state = obj();
+  Remote remote;
+  private Future<?> dialing;
+  private boolean visible, loading, dirty, writing, connecting;
+  int generation, tab, limit = 50;
+  String project, session, chatTitle, lastTranscript = "";
+  LinearLayout root, body, header, bottom;
+  ScrollView scroll;
+  EditText input, code;
+  Runnable updateSend;
+  LinearLayout composer;
+  ImageView jump;
+  private AlertDialog dialog;
+
+  @Override
+  protected void onCreate(Bundle saved) {
+    super.onCreate(saved);
+    palette();
+    vault = new Vault(this);
+    root = column();
+    root.setBackgroundColor(BG);
+    fitInsets(root);
+    setContentView(root);
+    try {
+      JSONObject record = vault.load();
+      phone = record.optJSONObject("phone");
+      desktop = record.optJSONObject("desktop");
+      account = record.optJSONObject("account");
+      if (record.optJSONObject("computers") != null) computers = record.optJSONObject("computers");
+      if (desktop != null) computers.put(desktop.getString("id"), desktop);
+    } catch (Exception e) {
+      toast("无法读取本机配对记录，请重新配对");
+    }
+    welcome("");
+    if (desktop != null) connect(null);
+  }
+
+  @Override
+  public void onConfigurationChanged(android.content.res.Configuration cfg) {
+    super.onConfigurationChanged(cfg);
+    boolean old = dark;
+    palette();
+    if (old == dark) return;
+    getTheme().applyStyle(R.style.AppTheme, true);
+    if (Build.VERSION.SDK_INT >= 30) {
+      int light =
+          WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+              | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+      getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : light, light);
+    } else
+      getWindow()
+          .getDecorView()
+          .setSystemUiVisibility(
+              dark
+                  ? 0
+                  : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                      | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    getWindow().setNavigationBarColor(BG);
+    getWindow().setStatusBarColor(BG);
+    if (connecting) return;
+    controls.close();
+    mirror.close();
+    if (remote == null) {
+      String raw = code == null ? "" : code.getText().toString(),
+          name = deviceName == null ? phoneName() : deviceName.getText().toString();
+      welcome("");
+      code.setText(raw);
+      deviceName.setText(name);
+    } else if (session != null) {
+      String draft = input.getText().toString();
+      chat(project, session, chatTitle);
+      input.setText(draft);
+      input.setSelection(draft.length());
+      input.setEnabled(!writing);
+      updateSend.run();
+    } else home(true);
+  }
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    visible = true;
+    if (remote != null && !connecting && !demo()) LinkService.start(this);
+    if (remote != null && !connecting) refresh(false);
+  }
+
+  @Override
+  protected void onStop() {
+    visible = false;
+    mirror.stopScreen();
+    ui.removeCallbacks(reload);
+    scheduled = false;
+    super.onStop();
+  }
+
+  @Override
+  protected void onDestroy() {
+    generation++;
+    if (dialing != null) dialing.cancel(true);
+    if (dialog != null) dialog.dismiss();
+    controls.close();
+    mirror.close();
+    if (remote != null) remote.close();
+    remote = null;
+    io.shutdownNow();
+    ui.removeCallbacksAndMessages(null);
+    LinkService.stop(this);
+    if (scanner != null) scanner.close();
+    reader.clear();
+    super.onDestroy();
+  }
+
+  @Override
+  public void onBackPressed() {
+    if (connecting) disconnect("");
+    else if (session != null || project != null || tab != 0 || workspace.searching) back();
+    else super.onBackPressed();
+  }
+
+  void fitInsets(View root) {
+    if (Build.VERSION.SDK_INT >= 35)
+      root.setOnApplyWindowInsetsListener(
+          (v, insets) -> {
+            Insets pad =
+                insets.getInsets(
+                    WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout()
+                        | WindowInsets.Type.ime());
+            v.setPadding(pad.left, pad.top, pad.right, pad.bottom);
+            return insets;
+          });
+  }
+
+  int dp(int n) {
+    return Math.round(n * getResources().getDisplayMetrics().density);
+  }
+
+  LinearLayout column() {
+    LinearLayout v = new LinearLayout(this);
+    v.setOrientation(LinearLayout.VERTICAL);
+    return v;
+  }
+
+  LinearLayout row() {
+    LinearLayout v = new LinearLayout(this);
+    v.setGravity(Gravity.CENTER_VERTICAL);
+    return v;
+  }
+
+  void pad(View v, int x, int y) {
+    v.setPadding(dp(x), dp(y), dp(x), dp(y));
+  }
+
+  void fill(LinearLayout parent, View v) {
+    parent.addView(v, -1, -2);
+  }
+
+  void grow(LinearLayout parent, View v) {
+    boolean horizontal = parent.getOrientation() == LinearLayout.HORIZONTAL;
+    parent.addView(v, new LinearLayout.LayoutParams(horizontal ? 0 : -1, horizontal ? -2 : 0, 1));
+  }
+
+  void gap(LinearLayout v, int height) {
+    v.addView(new Space(this), 1, dp(height));
+  }
+
+  GradientDrawable shape(int color, int radius) {
+    GradientDrawable d = new GradientDrawable();
+    d.setColor(color);
+    d.setCornerRadius(dp(radius));
+    return d;
+  }
+
+  TextView text(String s, int sp, int color, boolean bold) {
+    TextView t = new TextView(this);
+    t.setText(s);
+    t.setIncludeFontPadding(false);
+    t.setTextColor(color);
+    t.setTextSize(sp);
+    if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    t.setLineSpacing(dp(2), 1);
+    return t;
+  }
+
+  void action(View v, int bg, Runnable r) {
+    v.setBackground(
+        new RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x260a59af), shape(bg, 14), null));
+    v.setOnClickListener(x -> r.run());
+    v.setFocusable(true);
+  }
+
+  TextView button(String s, int bg, int fg, Runnable r) {
+    TextView t = text(s, 15, bg == BLUE && fg == WHITE ? onAccent : fg, true);
+    action(t, bg, r);
+    t.setGravity(Gravity.CENTER);
+    t.setMinHeight(dp(44));
+    pad(t, 13, 9);
+    t.setAccessibilityDelegate(
+        new View.AccessibilityDelegate() {
+          @Override
+          public void onInitializeAccessibilityNodeInfo(
+              View v, android.view.accessibility.AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(v, info);
+            info.setClassName(Button.class.getName());
+          }
+        });
+    return t;
+  }
+
+  EditText editor(String hint) {
+    EditText e = new EditText(this);
+    e.setBackground(pc.surface(WHITE, 12));
+    e.setHint(hint);
+    e.setHintTextColor(MUTED);
+    e.setTextColor(INK);
+    e.setTextSize(16);
+    e.setMinHeight(dp(44));
+    e.setMaxLines(5);
+    e.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+    e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+    pad(e, 14, 10);
+    return e;
+  }
+
+  void toast(String message) {
+    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+  }
+
+  String error(Exception e) {
+    String msg = e.getMessage();
+    return msg == null || msg.isEmpty() ? "无法完成操作，请确认电脑在线后重试" : msg;
+  }
+
+  CameraBox scanner;
+  EditText deviceName;
+  boolean scanning;
+
+  @Override
+  protected void onPause() {
+    if (scanner != null) scanner.pause();
+    super.onPause();
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    if (scanner != null
+        && scanning
+        && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+      scanner.resume();
+  }
+
+  private void page() {
+    if (scanner != null) {
+      scanner.close();
+      scanner = null;
+    }
+    scanning = false;
+    deviceName = null;
+    reader.clear();
+    getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+    root.removeAllViews();
+    code = null;
+    root.setBackgroundColor(remote == null ? BG : WHITE);
+    if (demo()) pc.banner();
+    header = row();
+    pad(header, 16, 7);
+    fill(root, header);
+    scroll = new ScrollView(this);
+    body = column();
+    pad(body, 18, 6);
+    scroll.addView(body, -1, -2);
+    grow(root, scroll);
+    bottom = column();
+    bottom.setClipChildren(false);
+    fill(root, bottom);
+  }
+
+  private void title(String s) {
+    TextView t = text(s, 23, INK, true);
+    t.setMaxLines(1);
+    t.setEllipsize(TextUtils.TruncateAt.END);
+    pad(t, 6, 8);
+    grow(header, t);
+  }
+
+  LinearLayout card(LinearLayout container) {
+    LinearLayout v = column();
+    v.setBackground(pc.surface(WHITE, 18));
+    pad(v, 17, 16);
+    fill(container, v);
+    gap(container, 10);
+    return v;
+  }
+
+  void label(LinearLayout parent, String message) {
+    TextView v = text(message, 14, MUTED, false);
+    pad(v, 0, 6);
+    fill(parent, v);
+  }
+
+  private void welcome(String reason) {
+    page();
+    header.setVisibility(View.GONE);
+    pad(body, 20, 14);
+    gap(body, 14);
+    body.addView(pc.avatar("index", 64));
+    gap(body, 14);
+    TextView heading = text("连接你的电脑", 29, INK, true);
+    heading.setTypeface(Typeface.SERIF, Typeface.BOLD);
+    fill(body, heading);
+    gap(body, 14);
+    if (!reason.isEmpty()) {
+      fill(body, text(reason, 15, RED, false));
+      gap(body, 14);
+    }
+    if (desktop != null) {
+      LinearLayout saved = card(body);
+      fill(saved, text(desktop.optString("name"), 19, INK, true));
+      label(saved, connecting ? "正在建立加密连接…" : "已配对的电脑");
+      gap(saved, 6);
+      fill(
+          saved,
+          button(
+              connecting ? "取消连接" : "重新连接",
+              BLUE,
+              WHITE,
+              () -> {
+                if (connecting) disconnect("");
+                else connect(null);
+              }));
+      if (!connecting) fill(saved, button("忘记这台电脑", WHITE, RED, this::forget));
+    }
+    if (connecting) return;
+    controls.computers(body);
+    LinearLayout info = row(), copy = column();
+    info.setBackground(pc.surface(WHITE, 18));
+    pad(info, 14, 10);
+    ImageView mac = pc.icon(R.drawable.ic_desktop, 34, BLUE);
+    pad(mac, 7, 7);
+    mac.setBackground(shape(TINT, 9));
+    info.addView(mac);
+    pc.gap(info, 12);
+    fill(copy, text("1 · 在电脑上打开 Alcove", 15, INK, true));
+    gap(copy, 3);
+    fill(copy, text("设置 › 设备 › 生成配对码", 15, INK, false));
+    grow(info, copy);
+    fill(body, info);
+    gap(body, 12);
+    LinearLayout qr = row();
+    grow(qr, text("2 · 用手机扫描二维码", 15, INK, true));
+    qr.addView(
+        button(
+            "改用配对码",
+            Color.TRANSPARENT,
+            BLUE,
+            () -> {
+              code.requestFocus();
+              getSystemService(InputMethodManager.class).showSoftInput(code, 0);
+            }));
+    fill(body, qr);
+    gap(body, 12);
+    FrameLayout preview = new FrameLayout(this);
+    preview.setBackground(shape(0xff121a1f, 18));
+    preview.setClipToOutline(true);
+    boolean camera = getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY);
+    TextView hint = pc.center(camera ? "扫描二维码" : "没有可用的相机", 17, 0xffe3e9ec, true);
+    Drawable icon = getDrawable(R.drawable.ic_camera);
+    icon.setTint(0xffe3e9ec);
+    icon.setBounds(0, 0, dp(34), dp(34));
+    hint.setCompoundDrawables(null, icon, null, null);
+    hint.setCompoundDrawablePadding(dp(9));
+    scanner = new CameraBox(this, hint);
+    preview.addView(scanner, -1, -1);
+    preview.addView(hint, -1, -2);
+    ((FrameLayout.LayoutParams) hint.getLayoutParams()).gravity = Gravity.CENTER;
+    body.addView(preview, -1, dp(120));
+    if (camera) preview.setOnClickListener(v -> scan());
+    gap(body, 14);
+    LinearLayout or = row();
+    for (int i = 0; i < 2; i++) {
+      View lineView = new View(this);
+      lineView.setBackgroundColor(line);
+      or.addView(lineView, new LinearLayout.LayoutParams(0, 1, 1));
+      if (i == 0) {
+        TextView t = text("或者粘贴配对码", 13, subtle, false);
+        pad(t, 10, 0);
+        or.addView(t);
+      }
+    }
+    fill(body, or);
+    gap(body, 12);
+    code = editor("alcove-pair:v1:…");
+    code.setSingleLine();
+    code.setTextSize(13);
+    code.setTypeface(Typeface.MONOSPACE);
+    code.setInputType(
+        InputType.TYPE_CLASS_TEXT
+            | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+    code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+    code.setOnFocusChangeListener(
+        (v, focus) -> {
+          if (focus && scanner != null && scanning) {
+            scanning = false;
+            scanner.pause();
+            hint.setText("扫描二维码");
+          }
+        });
+    LinearLayout paste = row();
+    grow(paste, code);
+    paste.addView(
+        button(
+            "粘贴",
+            Color.TRANSPARENT,
+            BLUE,
+            () -> {
+              android.content.ClipData clip =
+                  getSystemService(android.content.ClipboardManager.class).getPrimaryClip();
+              if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getText() != null) {
+                code.requestFocus();
+                code.setText(clip.getItemAt(0).getText().toString().trim());
+              } else toast("剪贴板中没有配对码");
+            }));
+    fill(body, paste);
+    gap(body, 9);
+    label(body, "手机名字");
+    deviceName = editor("我的手机");
+    deviceName.setSingleLine();
+    deviceName.setText(phoneName());
+    Drawable device = getDrawable(R.drawable.ic_phone);
+    device.setTint(subtle);
+    deviceName.setCompoundDrawablesWithIntrinsicBounds(device, null, null, null);
+    deviceName.setCompoundDrawablePadding(dp(9));
+    fill(body, deviceName);
+    gap(body, 6);
+    fill(body, button("本机演示 · 不连接电脑", Color.TRANSPARENT, BLUE, () -> connect(Demo.CODE)));
+    pad(bottom, 20, 10);
+    TextView submit = button("使用配对码连接", BLUE, WHITE, () -> pair(code.getText().toString().trim()));
+    submit.setEnabled(false);
+    submit.setAlpha(.36f);
+    submit.setMinHeight(dp(50));
+    fill(bottom, submit);
+    pc.watch(
+        code,
+        s -> {
+          boolean ready = !s.trim().isEmpty();
+          submit.setEnabled(ready);
+          submit.setAlpha(ready ? 1 : .36f);
+        });
+  }
+
+  void pair(String raw) {
+    if (deviceName != null) {
+      String name = deviceName.getText().toString().trim();
+      if (!name.isEmpty())
+        getSharedPreferences("options", 0).edit().putString("name", name).apply();
+    }
+    connect(raw);
+  }
+
+  private void scan() {
+    if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+      requestPermissions(new String[] {Manifest.permission.CAMERA}, 1);
+    else if (scanner != null) {
+      code.clearFocus();
+      getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+      scanning = true;
+      View box = (View) scanner.getParent();
+      box.getLayoutParams().height = Math.max(dp(160), box.getWidth() * 5 / 6);
+      box.requestLayout();
+      scanner.resume();
+    }
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int req, String[] permissions, int[] results) {
+    if (req == 2) {
+      notifications(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+      return;
+    }
+    if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) scan();
+    else toast("相机权限未开启，仍可粘贴配对码");
+  }
+
+  void forget() {
+    new AlertDialog.Builder(this)
+        .setTitle("忘记这台电脑？")
+        .setMessage("将删除手机上的配对记录。要撤销授权，请同时在电脑的设备列表中移除本机。")
+        .setNegativeButton("取消", null)
+        .setPositiveButton(
+            "忘记",
+            (d, w) -> {
+              String id = desktop.optString("id");
+              computers.remove(id);
+              if (account != null && id.equals(account.optString("by"))) account = null;
+              if (computers.length() == 0 && account == null) {
+                vault.clear();
+                phone = desktop = null;
+              } else if (!saveDevice(phone, null, computers, account)) return;
+              disconnect("");
+            })
+        .show();
+  }
+
+  void disconnect(String reason) {
+    controls.close();
+    mirror.close();
+    workspace.reset();
+    LinkService.stop(this);
+    generation++;
+    if (dialing != null) dialing.cancel(true);
+    ui.removeCallbacks(reload);
+    scheduled = false;
+    if (dialog != null) {
+      dialog.dismiss();
+      dialog = null;
+    }
+    if (demo()) {
+      desktop = realDesktop;
+      realDesktop = null;
+    }
+    if (remote != null) remote.close();
+    remote = null;
+    project = session = null;
+    tab = 0;
+    state = obj();
+    lastTranscript = "";
+    input = code = null;
+    historyView = waiting = null;
+    updateSend = null;
+    composer = null;
+    jump = null;
+    loading = dirty = writing = connecting = false;
+    welcome(reason);
+  }
+
+  boolean demo() {
+    return remote != null && remote.transport.equals("demo");
+  }
+
+  private JSONObject realDesktop;
+
+  void connect(String raw) {
+    if (raw != null && Demo.CODE.equals(raw.trim())) {
+      try {
+        realDesktop = desktop;
+        remote = new Remote(new Demo());
+        desktop = remote.desktop;
+        refresh(true);
+      } catch (Exception e) {
+        toast(error(e));
+      }
+      return;
+    }
+    if (connecting) return;
+    final JSONObject target, identity = phone == null ? Remote.identity() : phone;
+    try {
+      target = raw == null ? desktop : Remote.invite(raw);
+    } catch (Exception e) {
+      toast(error(e));
+      return;
+    }
+    connecting = true;
+    int attempt = ++generation;
+    if (raw == null) welcome("");
+    else {
+      page();
+      title("正在连接");
+      label(body, "正在核验电脑身份…");
+      fill(body, button("取消", WHITE, BLUE, () -> disconnect("")));
+    }
+    dialing =
+        io.submit(
+            () -> {
+              try {
+                Remote r = Remote.connect(target, identity, phoneName());
+                ui.post(
+                    () -> {
+                      if (attempt != generation) {
+                        r.close();
+                        return;
+                      }
+                      remote = r;
+                      if (raw == null) {
+                        accepted(r, identity);
+                        return;
+                      }
+                      page();
+                      root.setBackgroundColor(BG);
+                      gap(body, 38);
+                      body.addView(pc.avatar("index", 64));
+                      gap(body, 16);
+                      fill(body, text("核对安全码", 28, INK, true));
+                      gap(body, 12);
+                      label(body, "在电脑「设置 › 设备」中找到这部手机，确认两端显示的安全码完全一致。");
+                      LinearLayout card = card(body);
+                      label(card, r.desktop.optString("name"));
+                      TextView safety = text(r.safety, 22, INK, true);
+                      safety.setTypeface(Typeface.MONOSPACE);
+                      fill(card, safety);
+                      pad(bottom, 20, 10);
+                      fill(bottom, button("一致，开始使用", BLUE, WHITE, () -> accepted(r, identity)));
+                      fill(
+                          bottom,
+                          button("不一致，取消配对", BG, RED, () -> disconnect("已断开，请在电脑的设备列表移除本次配对。")));
+                    });
+              } catch (Exception e) {
+                ui.post(
+                    () -> {
+                      if (attempt == generation) disconnect(error(e));
+                    });
+              }
+            });
+  }
+
+  private void accepted(Remote r, JSONObject identity) {
+    try {
+      computers.put(r.desktop.getString("id"), r.desktop);
+    } catch (Exception e) {
+      disconnect(error(e));
+      return;
+    }
+    if (!saveDevice(identity, r.desktop, computers, account)) {
+      disconnect("无法保存配对");
+      return;
+    }
+    r.receive = (method, params) -> push(r, method, params);
+    if (visible) LinkService.start(this);
+    dialog = null;
+    connecting = false;
+    phone = identity;
+    desktop = r.desktop;
+    page();
+    title("正在同步");
+    label(body, "正在获取项目和会话…");
+    r.start(
+        () ->
+            ui.post(
+                () -> {
+                  if (remote == r && visible && !scheduled) {
+                    scheduled = true;
+                    ui.postDelayed(reload, 900);
+                  }
+                }),
+        () ->
+            ui.post(
+                () -> {
+                  if (remote == r) disconnect("与电脑的连接已断开，请重连后确认任务状态。");
+                }));
+    refresh(true);
+  }
+
+  void refresh(boolean manual) {
+    if (remote == null || connecting) return;
+    if (loading) {
+      dirty = true;
+      return;
+    }
+    loading = true;
+    Remote r = remote;
+    String wid = project, sid = session;
+    io.execute(
+        () -> {
+          try {
+            JSONObject snap = r.call("snapshot", null);
+            JSONObject history =
+                sid == null || sid.isEmpty()
+                    ? null
+                    : r.call("transcript.get", obj("workspaceId", wid, "taskId", sid))
+                        .optJSONObject("snapshot");
+            ui.post(
+                () -> {
+                  if (remote != r) return;
+                  state = snap;
+                  controls.updateSignal();
+                  workspace.synced();
+                  if (session == null) home(manual);
+                  else if (Objects.equals(session, sid) && Objects.equals(project, wid))
+                    conversation(history);
+                  done();
+                });
+          } catch (Exception e) {
+            ui.post(
+                () -> {
+                  if (remote != r) return;
+                  if (!state.has("role")) {
+                    disconnect(error(e));
+                    return;
+                  }
+                  toast(error(e));
+                  done();
+                });
+          }
+        });
+  }
+
+  private void done() {
+    loading = false;
+    if (dirty && visible) {
+      dirty = false;
+      refresh(false);
+    }
+  }
+
+  void write(String method, JSONObject params, Consumer<JSONObject> success) {
+    if (writing || remote == null || !full()) return;
+    writing = true;
+    if (session != null) {
+      input.setEnabled(false);
+      updateSend.run();
+    }
+    Remote r = remote;
+    io.execute(
+        () -> {
+          try {
+            JSONObject result;
+            if (method.equals("settings.save")) {
+              JSONObject settings = r.call("snapshot", null).getJSONObject("settings");
+              String k = params.getString("key");
+              JSONObject base = settings;
+              if (k.startsWith("compaction.")) {
+                base = settings.optJSONObject("compaction");
+                if (base == null) {
+                  base = obj();
+                  settings.put("compaction", base);
+                }
+                k = k.substring(11);
+              }
+              base.put(k, params.get("value"));
+              result = r.call(method, settings);
+            } else result = r.call(method, params);
+            ui.post(
+                () -> {
+                  if (remote != r) return;
+                  finishWrite();
+                  boolean pendingRefresh = loading;
+                  success.accept(result);
+                  if (pendingRefresh || !loading) refresh(false);
+                });
+          } catch (Exception e) {
+            ui.post(
+                () -> {
+                  if (remote == r) {
+                    finishWrite();
+                    toast(error(e));
+                  }
+                });
+          }
+        });
+  }
+
+  private void finishWrite() {
+    writing = false;
+    if (session != null) {
+      input.setEnabled(true);
+      updateSend.run();
+    }
+  }
+
+  boolean full() {
+    return "full".equals(state.optString("role"));
+  }
+
+  static List<JSONObject> rows(JSONObject o, String field) {
+    List<JSONObject> list = new ArrayList<>();
+    JSONArray a = o == null ? null : o.optJSONArray(field);
+    if (a != null)
+      for (int i = 0; i < a.length(); i++)
+        if (a.optJSONObject(i) != null) list.add(a.optJSONObject(i));
+    return list;
+  }
+
+  boolean running(String id) {
+    for (JSONObject runtime : rows(state, "runningRuntimes")) {
+      JSONArray a = runtime.optJSONArray("Running");
+      if (a != null)
+        for (int i = 0; i < a.length(); i++) if (id.equals(a.optString(i))) return true;
+    }
+    return false;
+  }
+
+  String name(String wid) {
+    if (!wid.isEmpty() && wid.equals(state.optString("scratchId"))) return "默认文件夹";
+    for (JSONObject w : rows(state, "workspaces"))
+      if (wid.equals(w.optString("id"))) return w.optString("name");
+    return "默认文件夹";
+  }
+
+  List<JSONObject> tasks(String wid) {
+    return rows(state.optJSONObject("tasks"), wid);
+  }
+
+  void back() {
+    if (writing) {
+      toast("请等待操作完成");
+      return;
+    }
+    if (workspace.searching && session == null && project == null) {
+      workspace.searching = false;
+      home(true);
+      return;
+    }
+    if (session != null) {
+      workspace.runtime = workspace.permission = null;
+      session = null;
+      if (tab != 1) project = null;
+    } else if (project != null) project = null;
+    else tab = 0;
+    limit = 50;
+    home(true);
+  }
+
+  void switchTab(int i) {
+    if (writing) return;
+    workspace.searching = false;
+    tab = i;
+    project = session = null;
+    limit = 50;
+    home(true);
+  }
+
+  void home(boolean reset) {
+    int y = reset ? 0 : scroll.getScrollY();
+    if (!reset && (workspace.typing() || workspace.searching)) return;
+    lastTranscript = "";
+    input = code = null;
+    historyView = waiting = null;
+    updateSend = null;
+    composer = null;
+    jump = null;
+    page();
+    int pending = workspace.pending();
+    if (project != null) {
+      header.addView(pc.circle(R.drawable.ic_back, "返回", this::back));
+      grow(header, new Space(this));
+      header.addView(pc.circle(R.drawable.ic_more, "项目操作", () -> controls.projectMenu(project)));
+    } else {
+      ImageView me = pc.circle(R.drawable.ic_person, "我", controls::me);
+      pad(me, 8, 8);
+      FrameLayout profile = new FrameLayout(this);
+      profile.addView(me, dp(44), dp(44));
+      View dot = new View(this);
+      dot.setBackground(shape(GREEN, 6));
+      FrameLayout.LayoutParams lp =
+          new FrameLayout.LayoutParams(dp(7), dp(7), Gravity.END | Gravity.BOTTOM);
+      lp.setMargins(0, 0, dp(5), dp(5));
+      dot.setTranslationZ(dp(3));
+      profile.addView(dot, lp);
+      header.addView(profile);
+      grow(header, new Space(this));
+      if (tab != 2) {
+        header.addView(
+            pc.control(
+                R.drawable.ic_search,
+                tab == 1 ? "搜索项目" : "搜索会话",
+                MUTED,
+                () -> {
+                  workspace.searching = !workspace.searching;
+                  home(true);
+                }));
+        if (full()) {
+          Runnable r = tab == 0 ? this::newChat : () -> controls.dirs(null);
+          TextView b = button(tab == 0 ? "新会话" : "新建项目", WHITE, BLUE, r);
+          pc.pill(b, r);
+          header.addView(b);
+        }
+      }
+      TextView title = pc.line(TABS[tab], 28, INK, true);
+      title.setTypeface(Typeface.DEFAULT_BOLD);
+      fill(body, title);
+      gap(body, 14);
+    }
+    if (!full()) label(body, "当前连接只有查看权限");
+    if (tab == 2) workspace.todo(pending);
+    else if (tab == 1 && project == null) workspace.projects();
+    else workspace.messages();
+    if (full() && (tab == 0 || tab == 1 && project != null) && !workspace.searching)
+      workspace.quick();
+    if (project == null) pc.navigation(pending);
+    ScrollView sc = scroll;
+    sc.post(() -> sc.scrollTo(0, y));
+  }
+
+  void newChat() {
+    workspace.runtime = null;
+    workspace.permission = null;
+    if (project != null) {
+      chat(project, "", "新建会话");
+      return;
+    }
+    String id = workspace.defaultWorkspace();
+    if (id.isEmpty()) {
+      toast("请先在电脑上创建项目");
+      return;
+    }
+    workspace.runtime = "index";
+    chat(id, "", "新建会话");
+  }
+
+  private int entriesLimit;
+  private LinearLayout historyView, waiting;
+
+  void chat(String wid, String sid, String caption) {
+    project = wid;
+    session = sid;
+    chatTitle = caption;
+    lastTranscript = "";
+    entriesLimit = 60;
+    page();
+    pc.chatTitle(wid, sid, caption);
+    workspace.editing = null;
+    historyView = column();
+    fill(body, historyView);
+    waiting = column();
+    fill(body, waiting);
+    if (sid.isEmpty()) pc.newChat(historyView, wid);
+    else label(historyView, "正在读取会话…");
+    input = editor(sid.isEmpty() ? "给 " + pc.agentName(pc.agent(wid, sid)) + " 发消息…" : "继续说…");
+    jump = pc.circle(R.drawable.ic_expand, "回到最新", () -> scroll.fullScroll(View.FOCUS_DOWN));
+    LinearLayout.LayoutParams jp = new LinearLayout.LayoutParams(dp(38), dp(38));
+    jp.gravity = Gravity.END;
+    jp.rightMargin = dp(16);
+    bottom.addView(jump, jp);
+    jump.setVisibility(View.GONE);
+    scroll.setOnScrollChangeListener(
+        (v, x, y, oldX, oldY) -> {
+          if (v == scroll && jump != null)
+            jump.setVisibility(
+                body.getHeight() - scroll.getHeight() - y > dp(110) ? View.VISIBLE : View.GONE);
+        });
+    composer =
+        pc.composer(
+            input,
+            sid.isEmpty() ? controls::chatOptions : null,
+            () -> {
+              String content = input.getText().toString().trim();
+              if (content.isEmpty()) {
+                toast("请输入消息");
+                return;
+              }
+              write(
+                  "task.send",
+                  obj(
+                      "workspaceId",
+                      project,
+                      "sessionId",
+                      session.isEmpty() ? null : session,
+                      "runtimeKind",
+                      session.isEmpty() ? workspace.runtime : null,
+                      "permission",
+                      session.isEmpty() ? workspace.permission : null,
+                      "text",
+                      content),
+                  res -> {
+                    String id = res.optString("sessionId");
+                    if (id.isEmpty()) {
+                      toast("电脑没有返回会话，请刷新确认");
+                      return;
+                    }
+                    input.setText("");
+                    if (session.isEmpty()) {
+                      chat(project, id, content);
+                    } else {
+                      toast("已发送");
+                      scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                    }
+                  });
+            },
+            sid.isEmpty() ? null : this::cancelTurn);
+    composer.setVisibility(full() ? View.VISIBLE : View.GONE);
+    if (!sid.isEmpty()) refresh(true);
+    else if (full()) {
+      EditText field = input;
+      field.requestFocus();
+      field.postDelayed(
+          () -> {
+            if (input == field && field.hasFocus() && controls.dialogs.isEmpty())
+              getSystemService(InputMethodManager.class).showSoftInput(field, 0);
+          },
+          180);
+    }
+  }
+
+  void cancelTurn() {
+    if (session == null || session.isEmpty()) return;
+    controls.confirm(
+        "停止当前任务？",
+        chatTitle,
+        () ->
+            write(
+                "task.cancel",
+                obj("workspaceId", project, "sessionId", session),
+                res -> {
+                  controls.close();
+                  toast(res.optBoolean("cancelled") ? "已停止" : "当前没有运行中的任务");
+                }));
+  }
+
+  private void conversation(JSONObject history) {
+    boolean writable = full();
+    for (JSONObject task : tasks(project))
+      if (session.equals(task.optString("id"))
+          && (task.optJSONObject("terminal") != null
+              || "terminal".equals(task.optString("runtime"))
+              || !task.optString("handedTo").isEmpty())) writable = false;
+    composer.setVisibility(writable ? View.VISIBLE : View.GONE);
+    updateSend.run();
+    if (session.isEmpty()) return;
+    String fingerprint =
+        (history == null ? "" : history.optLong("seq") + ":" + history.optJSONArray("entries"))
+            + state.optJSONArray("pendingApprovals")
+            + state.optJSONArray("pendingQuestions")
+            + writable
+            + running(session);
+    if (fingerprint.equals(lastTranscript)) return;
+    lastTranscript = fingerprint;
+    int y = scroll.getScrollY();
+    boolean follow = body.getHeight() - scroll.getHeight() - y < dp(90);
+    waiting.removeAllViews();
+    requests(waiting);
+    historyView.removeAllViews();
+    List<JSONObject> all = rows(history, "entries");
+    if (all.isEmpty()) label(historyView, session.isEmpty() ? "发送消息以新建会话" : "暂无已保存的对话，稍后刷新查看。");
+    if (all.size() > entriesLimit)
+      fill(
+          historyView,
+          button(
+              "加载更早的消息",
+              TINT,
+              BLUE,
+              () -> {
+                int previous = body.getHeight();
+                entriesLimit += 60;
+                lastTranscript = "";
+                conversation(history);
+                scroll.post(() -> scroll.scrollTo(0, body.getHeight() - previous));
+              }));
+    reader.transcript(historyView, all.subList(Math.max(0, all.size() - entriesLimit), all.size()));
+    workspace.stats(historyView, all);
+    workspace.live(historyView);
+    if (!writable) label(waiting, "当前会话仅供查看");
+
+    ScrollView sc = scroll;
+    sc.post(() -> sc.scrollTo(0, follow ? body.getHeight() : y));
+  }
+
+  void requests(LinearLayout target) {
+    for (String field : new String[] {"pendingApprovals", "pendingQuestions"}) {
+      boolean approval = field.equals("pendingApprovals");
+      List<JSONObject> pendingList = rows(state, field);
+      if (session == null && !pendingList.isEmpty())
+        pc.section(target, (approval ? "审批  " : "要你回答  ") + pendingList.size());
+      for (JSONObject pending : pendingList) {
+        JSONObject req = pending.optJSONObject("request");
+        if (req == null) continue;
+        String wid = pending.optString("workspaceId"),
+            sid = req.optString("sessionId"),
+            id = req.optString("requestId");
+        if (session != null && (!project.equals(wid) || !session.equals(sid))) continue;
+        LinearLayout box = card(target);
+        box.setBackground(shape(pc.tint(waitColor), 18));
+        LinearLayout head = row();
+        String tool = req.optString("toolName", "操作"), reason = req.optString("reason");
+        String verb = tool.equals("bash") || tool.equals("shell") ? "运行命令" : "执行 " + tool;
+        TextView title =
+            text(
+                approval ? "等你确认 · " + pc.agentName(pc.agent(wid, sid)) + " 想" + verb : "等你回答",
+                15,
+                INK,
+                true);
+        head.addView(pc.icon(R.drawable.ic_diamond, 12, waitColor));
+        pc.gap(head, 6);
+        grow(head, title);
+        if (session == null) {
+          String taskTitle = name(wid);
+          for (JSONObject task : tasks(wid))
+            if (sid.equals(task.optString("id"))) taskTitle = task.optString("title", taskTitle);
+          String caption = taskTitle;
+          TextView which = pc.line(name(wid) + " 〉", 12, subtle, false);
+          which.setMaxWidth(dp(94));
+          head.addView(which);
+          action(head, 0, () -> chat(wid, sid, caption));
+        }
+        fill(box, head);
+        gap(box, 7);
+        if (approval) {
+          int sep = reason.indexOf("：");
+          label(box, sep > 0 ? reason.substring(0, sep) : reason);
+          if (sep > 0) {
+            TextView command = text(reason.substring(sep + 1).trim(), 14, INK, false);
+            command.setTypeface(Typeface.MONOSPACE);
+            pad(command, 10, 9);
+            command.setBackground(shape(WHITE, 8));
+            command.setTextIsSelectable(true);
+            fill(box, command);
+          }
+          gap(box, 12);
+          if (!full()) continue;
+          LinearLayout actions = row();
+          grow(actions, button("拒绝", pc.tint(subtle), INK, () -> answer(id, "rejected")));
+          pc.gap(actions, 8);
+          grow(
+              actions,
+              button(
+                  "允许一次",
+                  BLUE,
+                  WHITE,
+                  () ->
+                      new AlertDialog.Builder(this)
+                          .setTitle("允许一次 · " + tool)
+                          .setMessage(reason)
+                          .setNegativeButton("取消", null)
+                          .setPositiveButton("允许一次", (d, w) -> answer(id, "allowed-once"))
+                          .show()));
+          fill(box, actions);
+        } else {
+          List<JSONObject> questions = rows(req, "questions");
+          for (JSONObject q : questions) fill(box, text(q.optString("question"), 16, INK, true));
+          if (full() && !questions.isEmpty()) {
+            JSONObject q = questions.get(0);
+            boolean simple =
+                questions.size() == 1
+                    && !q.optBoolean("multiSelect")
+                    && q.optString("detail").isEmpty()
+                    && !rows(q, "options").isEmpty();
+            if (simple)
+              for (JSONObject opt : rows(q, "options")) {
+                String label = opt.optString("label");
+                LinearLayout choice = column();
+                action(
+                    choice,
+                    WHITE,
+                    () -> {
+                      JSONObject answer =
+                          obj(
+                              "id",
+                              q.optString("id"),
+                              "selected",
+                              new JSONArray().put(label),
+                              "custom",
+                              "");
+                      write(
+                          "question.answer",
+                          obj("requestId", id, "answers", new JSONArray().put(answer)),
+                          r -> toast("已提交回答"));
+                    });
+                pad(choice, 11, 8);
+                fill(choice, text(label, 15, INK, true));
+                if (!opt.optString("description").isEmpty())
+                  fill(choice, text(opt.optString("description"), 13, subtle, false));
+                gap(box, 6);
+                fill(box, choice);
+              }
+            fill(box, button(simple ? "其他回答…" : "回答问题", 0, MUTED, () -> questions(id, questions)));
+          }
+        }
+      }
+    }
+  }
+
+  private void answer(String id, String outcome) {
+    write("approval.answer", obj("requestId", id, "outcome", outcome), result -> toast("已提交审批结果"));
+  }
+
+  private void questions(String id, List<JSONObject> questions) {
+    ScrollView list = new ScrollView(this);
+    LinearLayout form = column();
+    pad(form, 18, 14);
+    list.addView(form);
+    List<EditText> custom = new ArrayList<>();
+    List<List<CheckBox>> options = new ArrayList<>();
+    for (JSONObject q : questions) {
+      fill(form, text(q.optString("question"), 17, INK, true));
+      if (!q.optString("detail").isEmpty()) reader.prose(form, q.optString("detail"));
+      List<CheckBox> choices = new ArrayList<>();
+      options.add(choices);
+      for (JSONObject opt : rows(q, "options")) {
+        CheckBox box = new CheckBox(this);
+        box.setText(opt.optString("label"));
+        box.setMinHeight(dp(48));
+        choices.add(box);
+        fill(form, box);
+        if (!opt.optString("description").isEmpty()) label(form, opt.optString("description"));
+        if (!q.optBoolean("multiSelect"))
+          box.setOnCheckedChangeListener(
+              (b, checked) -> {
+                if (checked) for (CheckBox other : choices) if (other != b) other.setChecked(false);
+              });
+      }
+      EditText e = editor("填写回答");
+      custom.add(e);
+      fill(form, e);
+      gap(form, 14);
+    }
+    dialog =
+        new AlertDialog.Builder(this)
+            .setTitle("回答问题")
+            .setView(list)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("提交", null)
+            .show();
+    AlertDialog current = dialog;
+    current.setOnDismissListener(
+        d -> {
+          if (dialog == current) dialog = null;
+        });
+    current
+        .getButton(AlertDialog.BUTTON_POSITIVE)
+        .setOnClickListener(
+            v -> {
+              JSONArray answers = new JSONArray();
+              for (int i = 0; i < questions.size(); i++) {
+                JSONArray selected = new JSONArray();
+                for (CheckBox box : options.get(i))
+                  if (box.isChecked()) selected.put(box.getText().toString());
+                String reply = custom.get(i).getText().toString().trim();
+                if (selected.length() == 0 && reply.isEmpty()) {
+                  toast("请回答每个问题");
+                  return;
+                }
+                answers.put(
+                    obj(
+                        "id",
+                        questions.get(i).optString("id"),
+                        "selected",
+                        selected,
+                        "custom",
+                        reply));
+              }
+              write(
+                  "question.answer",
+                  obj("requestId", id, "answers", answers),
+                  res -> {
+                    current.dismiss();
+                    toast("已提交回答");
+                  });
+            });
+  }
+}

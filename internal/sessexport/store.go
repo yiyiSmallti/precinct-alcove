@@ -346,19 +346,60 @@ func (s *Store) Exported(ws, task string) int {
 	return 0
 }
 
+// entryMark keeps the entry checkpoint beside the event that commits it.
+type entryMark struct {
+	Task  string `json:"task"`
+	Index int    `json:"index"`
+	Hash  string `json:"hash"`
+}
+
+type logHeader struct {
+	Seq  int        `json:"seq"`
+	Ref  *int       `json:"ref"`
+	Mark *entryMark `json:"_entry"`
+}
+
+// prepareAppend reserves the session ID before its first event can reach disk.
+func (s *Store) prepareAppend(ws, task string, m Meta, now time.Time) (*index, *Record, error) {
+	idx, err := s.load(ws)
+	if err != nil {
+		return nil, nil, err
+	}
+	reserve := idx.Sessions[task] == nil
+	r := s.ensure(idx, ws, task, m, now)
+	if reserve {
+		if err := s.save(ws, idx); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := s.reconcile(ws, r); err != nil {
+		return nil, nil, err
+	}
+	return idx, r, nil
+}
+
+// commitAppend invalidates reconciliation if any part of the write fails.
+// The file may already contain complete events that are absent from the index.
+func (s *Store) commitAppend(ws string, idx *index, r *Record, lines []map[string]any, now time.Time) error {
+	err := s.appendLines(ws, r.SessionID, lines, now)
+	if err == nil {
+		err = s.save(ws, idx)
+	}
+	if err != nil {
+		delete(s.checked, ws+"\x00"+r.SessionID)
+	}
+	return err
+}
+
 // AppendEntries exports the transcript entries of task starting at entry
 // index base: new ones become events, ones already exported that changed
 // become revise events. It returns the record and how many events it added.
 func (s *Store) AppendEntries(ws, task string, base int, entries []events.Entry, m Meta, status string) (Record, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	idx, err := s.load(ws)
-	if err != nil {
-		return Record{}, 0, err
-	}
 	now := time.Now().UTC()
-	r := s.ensure(idx, ws, task, m, now)
-	if err := s.reconcile(ws, r); err != nil {
+	idx, r, err := s.prepareAppend(ws, task, m, now)
+	if err != nil {
 		return Record{}, 0, err
 	}
 	// The holder's entries are the record's marks; another task id adding
@@ -390,6 +431,7 @@ func (s *Store) AppendEntries(ws, task string, base int, entries []events.Entry,
 			lines = append(lines, ev)
 			mk.Hashes, mk.EntrySeq = append(mk.Hashes, h), append(mk.EntrySeq, r.Seq)
 		}
+		lines[len(lines)-1]["_entry"] = entryMark{Task: task, Index: at, Hash: h}
 	}
 	if holder {
 		r.Hashes, r.EntrySeq = mk.Hashes, mk.EntrySeq
@@ -405,39 +447,39 @@ func (s *Store) AppendEntries(ws, task string, base int, entries []events.Entry,
 		r.Status = status
 	}
 	r.UpdatedAt = now
-	if err := s.appendLines(ws, r.SessionID, lines, now); err != nil {
+	if err := s.commitAppend(ws, idx, r, lines, now); err != nil {
 		return Record{}, 0, err
 	}
-	return *r, len(lines), s.save(ws, idx)
+	return *r, len(lines), nil
 }
 
 // AppendEvent adds one event (approval, artifact) to task's ledger.
 func (s *Store) AppendEvent(ws, task string, ev map[string]any, m Meta) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	idx, err := s.load(ws)
-	if err != nil {
-		return Record{}, err
-	}
 	now := time.Now().UTC()
 	// An event without a session id (a diff, a layer merge) goes to the
 	// conversation task holds now, also after a terminal took it over.
 	if m.SessionID == "" {
+		idx, err := s.load(ws)
+		if err != nil {
+			return Record{}, err
+		}
 		if k := byTask(idx, task); k != "" {
 			task = k
 		}
 	}
-	r := s.ensure(idx, ws, task, m, now)
-	if err := s.reconcile(ws, r); err != nil {
+	idx, r, err := s.prepareAppend(ws, task, m, now)
+	if err != nil {
 		return Record{}, err
 	}
 	r.Seq++
 	ev["seq"] = r.Seq
 	r.UpdatedAt = now
-	if err := s.appendLines(ws, r.SessionID, []map[string]any{ev}, now); err != nil {
+	if err := s.commitAppend(ws, idx, r, []map[string]any{ev}, now); err != nil {
 		return Record{}, err
 	}
-	return *r, s.save(ws, idx)
+	return *r, nil
 }
 
 // Ensure returns task's record, making it (and its repository id) the
@@ -535,12 +577,19 @@ func (s *Store) Lookup(ws, task, sessionID string) (Record, bool) {
 		}
 		return Record{}, false
 	}
-	for _, r := range idx.Sessions {
-		if r.SessionID == sessionID {
-			return *r, true
-		}
+	if r := idx.bySessionID(sessionID); r != nil {
+		return *r, true
 	}
 	return Record{}, false
+}
+
+func (idx *index) bySessionID(sessionID string) *Record {
+	for _, r := range idx.Sessions {
+		if r.SessionID == sessionID {
+			return r
+		}
+	}
+	return nil
 }
 
 // List returns a workspace's conversations, those updated at or after
@@ -567,6 +616,30 @@ func (s *Store) List(ws string, since time.Time) ([]Record, error) {
 func (s *Store) Read(ws, sessionID string, from, limit, maxBytes int) ([]json.RawMessage, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.read(ws, sessionID, from, limit, maxBytes, -1)
+}
+
+// ReadPage returns the manifest and an event page from the same committed
+// index snapshot. A log tail whose index write failed is not yet visible.
+func (s *Store) ReadPage(ws, sessionID string, from, limit, maxBytes int) (Record, bool, []json.RawMessage, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, err := s.load(ws)
+	if err != nil {
+		return Record{}, false, nil, false, err
+	}
+	r := idx.bySessionID(sessionID)
+	if r == nil {
+		return Record{}, false, nil, false, nil
+	}
+	page, more, err := s.read(ws, sessionID, from, limit, maxBytes, r.Seq)
+	return *r, true, page, more, err
+}
+
+func (s *Store) read(ws, sessionID string, from, limit, maxBytes, lastSeq int) ([]json.RawMessage, bool, error) {
+	if lastSeq >= 0 && from > lastSeq {
+		return nil, false, nil
+	}
 	f, err := os.Open(filepath.Join(s.wsDir(ws), safe(sessionID)+".jsonl"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
@@ -581,11 +654,23 @@ func (s *Store) Read(ws, sessionID string, from, limit, maxBytes int) ([]json.Ra
 	size := 0
 	for sc.Scan() {
 		line := sc.Bytes()
-		var head struct {
-			Seq int `json:"seq"`
-		}
+		var head logHeader
 		if json.Unmarshal(line, &head) != nil || head.Seq < from {
 			continue
+		}
+		if lastSeq >= 0 && head.Seq > lastSeq {
+			break
+		}
+		if head.Mark != nil {
+			var event map[string]json.RawMessage
+			if err := json.Unmarshal(line, &event); err != nil {
+				return nil, false, err
+			}
+			delete(event, "_entry")
+			line, err = json.Marshal(event)
+			if err != nil {
+				return nil, false, err
+			}
 		}
 		if len(out) >= limit || (len(out) > 0 && size+len(line) > maxBytes) {
 			return out, true, nil
@@ -612,8 +697,8 @@ func (s *Store) Remove(ws string) error {
 // reconcile makes r's seq follow its ledger once per process: the ledger
 // is written before the index, so a crash between the two leaves events the
 // index does not count. Their seqs are taken over (never handed out twice);
-// a torn last line is cut off. The entries those events carried may be
-// exported again, as new events: a copy, never a lost or reused seq.
+// a torn last line is cut off. New events carry the entry checkpoints
+// needed to make retries idempotent, including revisions.
 func (s *Store) reconcile(ws string, r *Record) error {
 	key := ws + "\x00" + r.SessionID
 	if s.checked[key] {
@@ -633,11 +718,19 @@ func (s *Store) reconcile(ws string, r *Record) error {
 		if nl < 0 {
 			break // no newline: a torn write
 		}
-		var head struct {
-			Seq int `json:"seq"`
-		}
+		var head logHeader
 		if json.Unmarshal(b[off:off+nl], &head) == nil {
 			last = max(last, head.Seq)
+			if mark := head.Mark; head.Seq > r.Seq && mark != nil && mark.Task == r.Task && mark.Index >= 0 {
+				for len(r.Hashes) <= mark.Index {
+					r.Hashes, r.EntrySeq = append(r.Hashes, ""), append(r.EntrySeq, 0)
+				}
+				r.Hashes[mark.Index] = mark.Hash
+				r.EntrySeq[mark.Index] = head.Seq
+				if head.Ref != nil {
+					r.EntrySeq[mark.Index] = *head.Ref
+				}
+			}
 		}
 		// A whole line that does not parse is kept (Read skips it); only
 		// what follows the last newline is a torn write.

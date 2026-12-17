@@ -45,7 +45,7 @@ type searchChoice struct {
 // search (an Anthropic Messages or OpenAI Responses service), and each
 // search API.
 func (s *Shell) searchChoices() []searchChoice {
-	out := []searchChoice{{label: "不联网搜索（dsh 运行时用 DeepSeek 搜索）"}}
+	out := []searchChoice{{label: "不联网搜索"}}
 	for _, cr := range s.creds {
 		_, messages := credentials.SearchEndpoint(cr)
 		_, responses := credentials.ResponsesSearchEndpoint(cr)
@@ -74,21 +74,22 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	cur := s.settings.WebSearch
 	f := &s.search
-	settingsGroup(c, pal, "联网搜索", func() {
-		prefRow(c, pal, "搜索方式", "任务里的 web_search 用它。可以选一个自带联网搜索的模型：Anthropic 兼容（Messages）或 OpenAI Responses 的服务里支持 web_search 工具的模型，每次搜索调用它一次，按它的价格计费；也可以用搜索 API 和你自己的 key。修改从任务下次启动开始生效。", func() {
-			choices := s.searchChoices()
-			pick := ""
-			for _, ch := range choices {
-				if ch.ws.Key() == cur.Key() {
-					pick = ch.label
-				}
-			}
-			if pick == "" {
-				// The saved choice is gone (its service deleted or changed):
-				// show it as such, so picking DeepSeek's own is a change.
-				pick = "已失效的搜索方式"
-				choices = append([]searchChoice{{label: pick, ws: cur}}, choices...)
-			}
+	choices := s.searchChoices()
+	pick := ""
+	for _, ch := range choices {
+		if ch.ws.Key() == cur.Key() {
+			pick = ch.label
+		}
+	}
+	if pick == "" {
+		// The saved choice is gone (its service deleted or changed):
+		// show it as such, so picking DeepSeek's own is a change.
+		pick = "已失效的搜索方式"
+		choices = append([]searchChoice{{label: pick, ws: cur}}, choices...)
+	}
+	defOpen := f.problem != "" || f.err != "" || f.testing || f.result != ""
+	s.collapsibleGroup(c, pal, "model:websearch", "联网搜索", pick, defOpen, func() {
+		prefRow(c, pal, "搜索方式", "", func() {
 			var options []string
 			for _, ch := range choices {
 				options = append(options, ch.label)
@@ -137,9 +138,9 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					def = credentials.ModelOf(cr)
 				}
 			}
-			prefRow(c, pal, "搜索用的模型", "留空用这个服务连接时的模型。能不能联网搜索，用下面的「试一下」确认。", func() {
-				ui.TextInput(c, &f.model).Placeholder(def).Grow(1)
-				if strings.TrimSpace(f.model) != cur.Model && flatButton(c, "保存").Clicked() {
+			prefRow(c, pal, "搜索用的模型", "", func() {
+				textField(c, pal, &f.model, btnM, true).Placeholder(def).Grow(1)
+				if strings.TrimSpace(f.model) != cur.Model && button(c, btnSecondary, "保存").Clicked() {
 					st := s.settings
 					st.WebSearch.Model = strings.TrimSpace(f.model)
 					s.saveSettings(st)
@@ -147,9 +148,9 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 			})
 		case cur.Kind != "":
 			api, _ := credentials.SearchAPIOf(cur.Kind)
-			hint := "只存在系统凭据库里。在 " + api.Site + " 申请。"
+			hint := ""
 			if f.kept[api.ID] {
-				hint = "已保存。要换就填新的再保存。"
+				hint = "已保存"
 			}
 			setKey := func(key string) {
 				id := api.ID
@@ -157,23 +158,23 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					err := s.App.Creds.SetSearchKey(id, key)
 					s.reload()
 					if err != nil {
-						s.post(func() { s.notice = "无法保存搜索的 key：" + describe(err) })
+						s.post(func() { s.notice = "无法保存搜索的 API 密钥：" + describe(err) })
 					}
 				}()
 			}
-			prefRow(c, pal, "API key", hint, func() {
-				ui.TextInput(c, &f.key).Password().Placeholder(api.Name + " 的 API key").Grow(1)
-				if strings.TrimSpace(f.key) != "" && flatButton(c, "保存").Clicked() {
+			prefRow(c, pal, "API 密钥", hint, func() {
+				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + " 的 API 密钥").Grow(1)
+				if strings.TrimSpace(f.key) != "" && button(c, btnSecondary, "保存").Clicked() {
 					key := strings.TrimSpace(f.key)
 					f.key, f.confirmDrop = "", false
 					setKey(key)
 				}
 				if f.kept[api.ID] && strings.TrimSpace(f.key) == "" {
-					label := "删除"
+					b := removalButton(c, "删除")
 					if f.confirmDrop {
-						label = "确认删除"
+						b = smallButton(c, btnDanger, "确认删除")
 					}
-					if flatButton(c, label).Clicked() {
+					if b.Clicked() {
 						if f.confirmDrop {
 							f.confirmDrop = false
 							setKey("")
@@ -183,9 +184,9 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					}
 				}
 			})
-			prefRow(c, pal, "接口地址", "可选，留空用 "+api.Base+"。", func() {
-				ui.TextInput(c, &f.baseURL).Placeholder(api.Base).Grow(1)
-				if strings.TrimSpace(f.baseURL) != cur.BaseURL && flatButton(c, "保存").Clicked() {
+			prefRow(c, pal, "接口地址", "", func() {
+				textField(c, pal, &f.baseURL, btnM, true).Placeholder(api.Base).Grow(1)
+				if strings.TrimSpace(f.baseURL) != cur.BaseURL && button(c, btnSecondary, "保存").Clicked() {
 					st := s.settings
 					st.WebSearch.BaseURL = strings.TrimRight(strings.TrimSpace(f.baseURL), "/")
 					s.saveSettings(st)
@@ -195,19 +196,19 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
 			case f.problem != "":
-				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅 dsh 运行时可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅 Index 可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.err != "":
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.result != "":
 				ui.Text(c, f.result).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
 			default:
-				ui.Text(c, "「试一下」用现在的设置搜一次。").FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+				ui.Spacer(c)
 			}
 			label := "试一下"
 			if f.testing {
 				label = "正在搜…"
 			}
-			if primaryButton(c, label, cur.Kind != "" && f.problem == "" && !f.testing) {
+			if usableButton(c, btnPrimary, label, cur.Kind != "" && f.problem == "" && !f.testing).Clicked() {
 				f.testing, f.err, f.result = true, "", ""
 				ws, gen := cur, s.searchGen
 				go func() {
@@ -242,4 +243,10 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 			}
 		})
 	})
+}
+
+// searchUI is the web search settings' state kept on Shell.
+type searchUI struct {
+	search    searchForm
+	searchGen int // counts 搜索方式 switches; a 试一下 from before one is dropped
 }
