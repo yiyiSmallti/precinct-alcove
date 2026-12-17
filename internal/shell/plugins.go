@@ -434,6 +434,10 @@ func (s *Shell) OpenInbox(plugin string) {
 			s.page = PageWaiting
 			return
 		}
+		if plugin == trialNote {
+			s.openNotificationSettings()
+			return
+		}
 		if _, ok := s.installed(plugin); ok {
 			s.page = pageInbox + plugin
 		}

@@ -115,6 +115,9 @@ type LaunchSpec struct {
 	// route (reasoning effort, compaction, SOUL hash); Launch ignores it,
 	// callers compare it to restart a runtime the user retuned.
 	Tuning string
+	// Redact masks secrets in logs read back from this launch (stderr and
+	// launch errors). Nil means only proxy addresses are masked.
+	Redact func(string) string `json:"-"`
 	// Bridge, when set, lets the alcove-bridge bundle in this process connect
 	// back for approvals and questions.
 	Bridge       *Bridge `json:"-"`
@@ -318,7 +321,11 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	if err := p.conn.Call(rctx, "initialize", params, &res); err != nil {
 		p.kill()
 		<-p.exited
-		return nil, &NotReady{Cause: netproxy.Redact(err.Error()), ExitCode: cmd.ProcessState.ExitCode(), Stderr: p.Stderr(10)}
+		cause := netproxy.Redact(err.Error())
+		if spec.Redact != nil {
+			cause = spec.Redact(cause)
+		}
+		return nil, &NotReady{Cause: cause, ExitCode: cmd.ProcessState.ExitCode(), Stderr: p.Stderr(10)}
 	}
 	p.Started = time.Now()
 	p.touch()
@@ -413,7 +420,13 @@ func (p *Process) Exited() <-chan struct{} { return p.exited }
 func (p *Process) ExitErr() error { return p.exitErr }
 
 // Stderr returns the last lines the runtime wrote to stderr.
-func (p *Process) Stderr(lines int) string { return netproxy.Redact(p.stderr.Tail(lines)) }
+func (p *Process) Stderr(lines int) string {
+	out := netproxy.Redact(p.stderr.Tail(lines))
+	if p.Spec.Redact != nil {
+		return p.Spec.Redact(out)
+	}
+	return out
+}
 
 // Busy reports whether a session of the process is running.
 func (p *Process) Busy() bool {

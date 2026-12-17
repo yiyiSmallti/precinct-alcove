@@ -17,6 +17,7 @@ import (
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/artifacts"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -48,6 +49,9 @@ type HostTerminals struct {
 	closing  bool
 	launches sync.WaitGroup
 	hangUp   sync.Once
+	// archiveTails keeps each host terminal task's artifact archives in
+	// order while allowing different tasks to archive in parallel.
+	archiveTails map[string]chan struct{}
 }
 
 // hostWatch is one device's watch of a session's screen; gen tells a
@@ -244,6 +248,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	if why := h.a.TerminalCheck(ctx, wsID, program); why != "" {
 		return "", errors.New(why)
 	}
+	projectEnv, err := h.a.TerminalProjectEnv(ctx, wsID)
+	if err != nil {
+		return "", err
+	}
 	w, err := h.a.Workspaces.Find(wsID)
 	if err != nil {
 		return "", err
@@ -291,7 +299,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", err
 	}
 	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
-		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: cwd, since: time.Now(), ready: program == termsess.Shell,
+		rec: &termsess.Records{Dir: dir, Redact: h.a.RedactProjectSecrets}, stop: make(chan struct{}), dir: cwd, since: time.Now(), ready: program == termsess.Shell,
 		repoSession: meta.Terminal.RepoSession, transcript: meta.Terminal.Transcript, agent: meta.Terminal.AgentSession,
 		ledgerStatus: sessexport.StatusIdle, ledgerReady: true}
 	// The folder's HEAD now: a session the ledger cannot read leaves its
@@ -347,6 +355,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.Terminal.AgentSession, CLI: h.a.CLIEnv(),
 		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+	if len(projectEnv) > 0 {
+		l.ExtraEnv = append(append([]string(nil), l.ExtraEnv...), projectEnv...)
+	}
 	if err := h.a.BrowserCLI(wsID, &l); err != nil {
 		server.Close()
 		return "", err
@@ -548,6 +559,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		t.status, t.why = "idle", ""
 		// The turn's last lines may have been read while it still ran.
 		h.exportTurnLocked(t)
+		h.queueArchiveLocked(t)
 	case "Notification":
 		if hk.Field("notification_type") != "idle_prompt" {
 			wasWaiting := t.status == "waiting" && t.why == hk.Field("message")
@@ -776,6 +788,7 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 		t.status, t.why = "idle", ""
 		if turnEnded {
 			h.exportTurnLocked(t)
+			h.queueArchiveLocked(t)
 			alertKind, alertMessage = mesh.AlertDone, "终端里的这一轮处理已结束"
 		}
 	}
@@ -982,6 +995,7 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			diff := t.program == termsess.Shell || t.conv.Unreadable() || len(all) == 0
 			status := sessexport.EndStatus(t.program == termsess.Shell || t.byAlcove, t.exitCode)
 			h.ledgerWrite(t, func() { h.a.ExportTerminalEnd(t.ws, t.id, t.dir, nil, t.base, diff, true, status, m) })
+			h.queueArchiveLocked(t)
 			// The end is the last write: the queue takes nothing more, and
 			// ended waits for its drain.
 			t.ledger.mu.Lock()
@@ -1072,6 +1086,63 @@ func (h *HostTerminals) runningLocked(t *hostTerm) {
 	t.ledgerStatus = sessexport.StatusRunning
 	ws, id := t.ws, t.id
 	h.ledgerWrite(t, func() { h.a.ExportTerminalStatus(ws, id, sessexport.StatusRunning) })
+}
+
+// queueArchiveLocked archives the code blocks of a finished turn from a
+// resident-host terminal, using the same collection rules as a window's
+// session. It skips old entries when the workspace's full secret set was
+// not resolved, and orders archives of the same task. The caller holds h.mu.
+func (h *HostTerminals) queueArchiveLocked(t *hostTerm) {
+	if h.a == nil || h.a.Artifacts == nil || t == nil || t.program == termsess.Shell || t.conv == nil {
+		return
+	}
+	if len(t.conv.Entries) == 0 {
+		return
+	}
+	fallback := t.id
+	if meta, ok := h.a.Tasks.Get(t.ws, t.id); ok && strings.TrimSpace(meta.Title) != "" {
+		fallback = meta.Title
+	}
+	blocks := artifacts.CollectBlocks(t.conv.Entries, t.id, fallback)
+	if len(blocks) == 0 {
+		return
+	}
+	key := t.ws + "\x00" + t.id
+	if h.archiveTails == nil {
+		h.archiveTails = map[string]chan struct{}{}
+	}
+	prev := h.archiveTails[key]
+	next := make(chan struct{})
+	h.archiveTails[key] = next
+	ws, id := t.ws, t.id
+	go func() {
+		if prev != nil {
+			<-prev
+		}
+		defer func() {
+			close(next)
+			h.mu.Lock()
+			if h.archiveTails[key] == next {
+				delete(h.archiveTails, key)
+			}
+			h.mu.Unlock()
+		}()
+		// Asked here, without h.mu: it reads the keychain.
+		if !h.a.ProjectSecretsReadyForArchive(ws) {
+			return
+		}
+		for _, b := range blocks {
+			_, _, _ = h.a.ArchiveArtifact(artifacts.AddInput{
+				WorkspaceID: ws,
+				TaskID:      id,
+				SourceKey:   b.SourceKey,
+				Title:       b.Title,
+				Kind:        b.Kind,
+				Language:    b.Language,
+				Content:     []byte(b.Content),
+			})
+		}
+	}()
 }
 
 // exportTurnLocked hands the ledger t's finished entries between turns,

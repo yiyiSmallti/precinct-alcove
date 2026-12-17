@@ -6,7 +6,7 @@
 #   runtime/node_modules/@earendil-works/pi-ai  Alcove-owned model payload
 #   runtime/index/                           built-in Index runtime (@precinct/index)
 #
-# Usage: installer/stage-runtime.sh darwin-arm64|darwin-amd64|windows-amd64
+# Usage: installer/stage-runtime.sh darwin-arm64|darwin-amd64|windows-amd64|linux-amd64|linux-arm64
 #
 # Runs on macOS or Linux (curl, tar, unzip, npm). Native optional packages
 # are installed for the target, not for the build machine.
@@ -15,7 +15,7 @@ set -euo pipefail
 NODE_VERSION=${NODE_VERSION:-24.11.1}
 PI_AI_VERSION=1.8.0
 
-plat=${1:?usage: stage-runtime.sh darwin-arm64|darwin-amd64|windows-amd64}
+plat=${1:?usage: stage-runtime.sh darwin-arm64|darwin-amd64|windows-amd64|linux-amd64|linux-arm64}
 root=$(cd "$(dirname "$0")/.." && pwd)
 cache=${ALCOVE_STAGE_CACHE:-$HOME/.cache/alcove-stage}
 mkdir -p "$cache"
@@ -135,6 +135,15 @@ common() {
 }
 
 case $plat in
+  linux-amd64|linux-arm64)
+    cpu=${plat#linux-}
+    [ "$cpu" = amd64 ] && cpu=x64
+    out=${ALCOVE_HOST_RUNTIME:-$root/resources/$plat/runtime}
+    [ ! -e "$out" ] || { echo "runtime already exists: $out" >&2; exit 1; }
+    node_exe "node-v$NODE_VERSION-linux-$cpu.tar.gz" "$out"
+    modules linux "$cpu" "$out"
+    common "$out"
+    ;;
   windows-amd64)
     out=$root/resources/windows-amd64/runtime
     rm -rf "$out"
@@ -167,5 +176,5 @@ case $plat in
     fi
     echo "staged $out ($(du -sh "$out" | cut -f1))"
     ;;
-  *) echo "unsupported platform $plat (darwin-arm64, darwin-amd64 or windows-amd64)" >&2; exit 2 ;;
+  *) echo "unsupported platform $plat (darwin-arm64, darwin-amd64, windows-amd64, linux-amd64 or linux-arm64)" >&2; exit 2 ;;
 esac

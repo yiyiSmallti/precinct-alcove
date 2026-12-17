@@ -16,15 +16,22 @@ import (
 )
 
 type fakeUpdater struct {
-	mu         sync.Mutex
-	source     string
-	release    *update.Release
-	installed  bool
-	relaunched bool
-	fail       int // Install fails this many times first
+	mu          sync.Mutex
+	source      string
+	prereleases bool
+	release     *update.Release
+	installed   bool
+	relaunched  bool
+	fail        int // Install fails this many times first
 }
 
 func (f *fakeUpdater) Enabled() bool { return true }
+
+func (f *fakeUpdater) SetPrereleases(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prereleases = on
+}
 
 func (f *fakeUpdater) SetSource(base string) error {
 	if base != "" {
@@ -163,12 +170,12 @@ func TestUpdates(t *testing.T) {
 		}
 	})
 
-	// 自动下载更新 off: a new version waits for 下载, and the setting is
-	// saved; turned on again, the waiting version downloads.
-	if err := tt.Click("自动下载新版本"); err != nil {
+	// 更新方式 set to 仅提示: a new version waits for 下载, and the setting is
+	// saved; switched back to 自动下载, the waiting version downloads.
+	if err := tt.Click("仅提示"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.ManualUpdates })
+	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.ManualUpdates && st.UpdateMode == update.ModeNotify })
 	f.mu.Lock()
 	f.release = &update.Release{Version: "0.4.0"}
 	f.mu.Unlock()
@@ -180,11 +187,11 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("downloaded with 自动下载更新 off: %q", tt.Texts())
 	}
 	shot(t, tt, "update-manual")
-	if err := tt.Click("自动下载新版本"); err != nil {
+	if err := tt.Click("自动下载"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return s.updates.installed == "0.4.0" })
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !st.ManualUpdates })
+	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !st.ManualUpdates && st.UpdateMode == update.ModeAuto })
 
 	// 更新源: a bad URL is refused and not saved; a mirror is saved and used.
 	s.mu.Lock()

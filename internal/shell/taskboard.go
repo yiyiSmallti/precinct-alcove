@@ -276,12 +276,13 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 	if hasRows {
 		s.boardFilter(c, pal, rows)
 		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(withKey(tx("搜索编号、标题、文件夹、执行者或对话正文"), "F"))
-		if c.Shortcut(ui.Cmd, ui.KeyF) {
+			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(s.shortcutTip(tx("搜索编号、标题、文件夹、执行者或对话正文"), "find"))
+		if s.boardFocus {
 			field.Focus()
 		}
 		submitted = field.Submitted()
 	}
+	s.boardFocus = false
 	if v := s.view(s.curWS); v != nil {
 		s.newEntryButton(c, pal, v)
 	} else if !s.preparing && button(c, btnPrimary, tx("添加工作区…")).Clicked() {
@@ -384,7 +385,7 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, tx("新任务"), tx("新建"))
-	main.Tooltip(withKey(fmt.Sprintf(tx("在「%s」里新建任务"), name), "N"))
+	main.Tooltip(s.shortcutTip(fmt.Sprintf(tx("在「%s」里新建任务"), name), "new"))
 	b.Tooltip(tx("交给谁，或新建终端任务"))
 	if main.Clicked() {
 		s.newTask(v.ws.ID)
@@ -629,7 +630,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 					continue
 				}
 				folded := !filtering && s.taskFold[g.key]
-				head := ui.Row(c).Key("tg:"+g.key).Height(28).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(tx(g.title)).Transition(fade)
+				head := ui.Row(c).Key("tg:"+g.key).Height(pal.rowSmallH).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(tx(g.title)).Transition(fade)
 				if !filtering {
 					head.Cursor(ui.CursorPointer).Focusable()
 				}
@@ -704,7 +705,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	t := c.Theme()
 	width := cols.width
 	if r.tk != nil && s.renameOnBoard && s.renamingWS == r.v.ws.ID && s.renamingID == r.id {
-		ui.Row(c).Key("rename:"+r.key).Height(boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("rename:"+r.key).Height(pal.boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 			s.taskRenameField(c, r.v, r.tk)
 		})
 		return
@@ -712,7 +713,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	sel := s.taskSel == r.key
 	selectFromTitle := false
 	actionTaken := false
-	row := ui.Row(c).Key("tr:"+r.key).Height(boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key("tr:"+r.key).Height(pal.boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if r.loose {
 		row.Label(tx("处理：") + r.title)
 	} else {
@@ -881,7 +882,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	// cost in tokens is the task's overview's, not the head's. The new
 	// task's menu drops left of this pane, never over its title.
 	ui.Column(c).Shrink(0).Padding(8, 12, 12, 16).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(pal.rowSmallH).Gap(8).AlignItems(ui.Center).Children(func() {
 			stateMark(c, pal, r.mark)
 			ui.Text(c, tx(r.headWord())).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
 			ui.Spacer(c)

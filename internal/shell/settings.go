@@ -72,6 +72,7 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{tx("设备"), ""},
 		{tx("用量"), tx("在这台设备上，任务跑过的 token，按天、按工作区看。")},
 		{tx("通知"), ""},
+		{tx("快捷键"), ""},
 	}
 }
 
@@ -88,7 +89,7 @@ type settingsNavGroup struct {
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
 	{"设备与用量", []int{tabDevices, tabUsage}},
-	{"外观与通用", []int{tabLook, tabNotifications, tabOther}},
+	{"外观与通用", []int{tabLook, tabNotifications, tabOther, tabShortcuts}},
 }
 
 func (s *Shell) isSectionOpen(key string, def bool) bool {
@@ -119,6 +120,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	}, parents: []crumb{{label: tx("设置")}}, title: tab.label})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
+		s.beginSettingJump(c)
+		defer s.endSettingJump(c)
 		// The page starts a gutter after the directory, at reading width:
 		// centered in the room the directory leaves, it stood a column's
 		// width off it.
@@ -127,6 +130,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 				ui.Column(c).Padding(pagePadTop, 40, pagePadFoot, 32).AlignItems(ui.Start).Children(func() {
 					ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 						switch s.prefs.tab {
+						case tabShortcuts:
+							s.shortcutSettings(c, pal)
 						case tabLook:
 							s.appearanceSettings(c, pal)
 						case tabModel:
@@ -165,6 +170,9 @@ func (s *Shell) leaveSettings() {
 func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label, about string }) {
 	t := c.Theme()
 	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
+		if s.settingsSearch(c, pal) {
+			return
+		}
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(12, 8).Gap(2).FocusGroup(ui.Vertical).Children(func() {
 				for gi, g := range settingsNavGroups {
@@ -188,7 +196,7 @@ func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ la
 func (s *Shell) settingsDirRow(c *ui.Context, pal *palette, tab int, label string) bool {
 	t := c.Theme()
 	sel := s.prefs.tab == tab
-	r := ui.Row(c).Key(fmt.Sprintf("settings-tab:%d", tab)).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key(fmt.Sprintf("settings-tab:%d", tab)).Height(pal.rowH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case sel:
 		// In the dark the chosen page takes more of the accent: at the
@@ -269,12 +277,13 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ap := s.settings.Appearance
 	s.listFonts()
+	s.listAllFonts()
 
 	settingsGroup(c, pal, tx("主题"), func() {
 		prefRow(c, pal, tx("模式"), "", func() {
 			ui.Row(c).Gap(12).Children(func() {
 				for _, m := range []struct{ id, label string }{{"", tx("跟随系统")}, {"light", tx("浅色")}, {"dark", tx("深色")}} {
-					if modeCard(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
+					if s.modeCardThemes(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
 						ap.Mode = m.id
 						s.setAppearance(ap)
 					}
@@ -285,17 +294,19 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				row := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap()
 				row.Children(func() {
-					cur := institutionHex(ap)
+					cur, namedTheme, themeAccent := accentSwatchSelection(ap, s.settings.CustomThemes, t.Dark)
 					for i, in := range institutions {
 						d := derive(in.hex)
 						col := d.light
 						if t.Dark {
 							col = d.dark
 						}
-						if swatch(c, pal, "accent-"+in.hex, tx(in.name), col, cur == in.hex) {
-							// 石青 is the default, stored as "".
+						if swatch(c, pal, "accent-"+in.hex, tx(in.name), col, strings.EqualFold(cur, in.hex)) {
+							// 石青 is the default, stored as "". A named theme
+							// follows its own accent until the user picks one.
+							before := ap.Accent
 							ap.Accent = in.hex
-							if i == 0 {
+							if (i == 0 && !namedTheme) || (namedTheme && strings.EqualFold(in.hex, themeAccent) && !strings.EqualFold(before, in.hex)) {
 								ap.Accent = ""
 							}
 							s.setAppearance(ap)
@@ -314,6 +325,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
+		s.appearanceThemeRows(c, pal)
 	})
 
 	settingsGroup(c, pal, tx("显示"), func() {
@@ -337,11 +349,16 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				s.setAppearance(ap)
 			}
 		})
+		s.appearanceDisplayRows(c, pal)
+	})
+
+	settingsGroup(c, pal, tx("实时预览"), func() {
+		s.appearancePreview(c, pal)
 	})
 
 	lookSummary := orDefault(ap.CodeFont, tx(sysMono))
 	s.collapsibleGroup(c, pal, "look:more", tx("字体与动效"), lookSummary, false, func() {
-		prefRow(c, pal, tx("代码字体"), "", func() {
+		prefRow(c, pal, tx("代码字体"), tx("终端、diff 与代码区块"), func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
 				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, tx(sysMono))
 			}
@@ -354,22 +371,25 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				s.setAppearance(ap)
 			}
 		})
-		prefRow(c, pal, tx("预览"), "", func() {
-			well(c, pal).Gap(4).Padding(12, 12).Grow(1).Children(func() {
-				ui.Text(c, tx("汇总好了：第三季度收入 41.2 万，比上季度多 8%。"))
-				ui.Text(c, "pandoc report/Q3.md -o ~/Desktop/Q3.docx").FontSize(12).Font(pal.mono).TextColor(t.TextMuted)
-			})
-		})
+		s.appearanceFontRows(c, pal)
+		s.appearanceChatRows(c, pal)
+		s.appearanceEditorRows(c, pal)
 	})
 
 	s.terminalSettings(c, pal)
 
-	if ap != (app.Appearance{}) {
-		ui.Row(c).Children(func() {
-			if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {
-				s.prefs.custom = ui.Color{}
-				s.setAppearance(app.Appearance{})
-			}
+	if ap != (app.Appearance{}) || len(s.settings.CustomThemes) > 0 {
+		ui.Column(c).Gap(8).Children(func() {
+			ui.Row(c).Children(func() {
+				if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {
+					if len(s.settings.CustomThemes) > 0 {
+						s.appearanceUI.confirmReset = true
+					} else {
+						s.resetAppearance()
+					}
+				}
+			})
+			s.appearanceResetControls(c, pal)
 		})
 	}
 }
@@ -404,7 +424,7 @@ func fontField(c *ui.Context, pick *string, options []string, label string) bool
 func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 	ui.Column(c).Gap(8).Children(func() {
 		if title != "" {
-			ui.Text(c, title).FontSize(13).Bold().Padding(0, 2)
+			revealSetting(c, pal, ui.Text(c, title).FontSize(13).Bold().Padding(0, 2), title)
 		}
 		// The rows' bottom hairlines would double the box's own at the
 		// end: the last one is pushed under the clipped edge.
@@ -419,7 +439,8 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summary string, defOpen bool, rows func()) {
 	open := s.isSectionOpen(key, defOpen)
 	pageCard(cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip()).Children(func() {
-		head := ui.Row(c).Key("fold:"+key).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
+		head := ui.Row(c).Key("fold:"+key).Padding(pal.rowPadV, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
+		revealSetting(c, pal, head, key)
 		if head.Hovered() {
 			head.Background(pal.hover)
 		}
@@ -452,10 +473,17 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 // after them. It is the form row every page uses (formField): in a narrow
 // window the label sits over the control instead.
 func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
-	formField(c, label, hint, narrowForm(c), control).
-		Padding(12, 16).
+	prefRowKey(c, pal, label, label, hint, control)
+}
+
+// prefRowKey is prefRow with its own search target, for a label another row
+// on the same or another page also uses.
+func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) {
+	row := formField(c, label, hint, narrowForm(c), control).
+		Padding(pal.rowPadV, 16).
 		BorderWidth(0, 0, 1, 0).
 		BorderColor(pal.hairline)
+	revealSetting(c, pal, row, key)
 }
 
 // modeCard is a small picture of the window in a mode, to choose it.
