@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,7 +134,7 @@ func (a *App) mobileCall(ctx context.Context, method string, r mobileRequest) (a
 		}
 		return mobilePR(ctx, w.Dir, gh, env, method, r)
 	default:
-		return mobileGit(ctx, w.Dir, method, r)
+		return mobileGit(ctx, w.Dir, method, r, a.projectOptions(w.ID).GitConfig()...)
 	}
 }
 
@@ -352,12 +353,12 @@ func (a *App) mobileAttachments(text string, files []mesh.MobileAttachment) (str
 
 // Git porcelain -z has unquoted names. Disable renames so both sides of a
 // move remain independently addressable. Never pass a shell or a pathspec.
-func mobileGit(ctx context.Context, dir, method string, r mobileRequest) (any, error) {
+func mobileGit(ctx context.Context, dir, method string, r mobileRequest, config ...string) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var privateIndex string
 	command := func(args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs", "-c", "core.fsmonitor=false"}, args...)...)
+		cmd := exec.CommandContext(ctx, "git", slices.Concat([]string{"--literal-pathspecs", "-c", "core.fsmonitor=false"}, config, args)...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 		if privateIndex != "" {

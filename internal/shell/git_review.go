@@ -241,6 +241,7 @@ func (s *Shell) gitOperationBar(c *ui.Context, pal *palette, g *gitReview) {
 		}
 		if op != "" {
 			if smallUsableButton(c, btnPrimary, "继续"+op, len(st.Files) == 0).Clicked() {
+				st.Config = s.settings.Project(g.ws).GitConfig()
 				s.refreshGit(g, func(ctx context.Context) error { return st.FinishContext(ctx, false) })
 			}
 			label := "中止" + op

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -99,7 +100,18 @@ func gitEnv(extra []string) []string {
 	return out
 }
 
+type configKey struct{}
+
+// WithConfig puts options before every git command run with ctx, such as the
+// project's own commit author.
+func WithConfig(ctx context.Context, config []string) context.Context {
+	return context.WithValue(ctx, configKey{}, config)
+}
+
 func gitCommand(ctx context.Context, dir string, args []string, opts runOpts) *exec.Cmd {
+	if config, _ := ctx.Value(configKey{}).([]string); len(config) > 0 {
+		args = append(slices.Clone(config), args...)
+	}
 	cmd := exec.CommandContext(ctx, "git", gitArgs(args)...)
 	cmd.Dir = dir
 	cmd.Env = gitEnv(opts.extraEnv)

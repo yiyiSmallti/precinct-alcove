@@ -12,7 +12,7 @@ func (s *Shell) directoryChip(c *ui.Context, pal *palette, v *wsView, fit compos
 	chip := composerChip(c, pal, "directory", tx("选择目录"), false).
 		Tooltip(tx("选择目录：") + name + "\n" + shortDir(v.ws.Dir)).Shrink(1)
 	chip.Children(func() {
-		ui.Icon(c, s.wsIcon(v.ws)).Size(14, 14).TextColor(c.Theme().TextMuted)
+		ui.Icon(c, s.wsIcon(v.ws)).Size(14, 14).TextColor(s.wsTint(c, v.ws.ID, c.Theme().TextMuted))
 		if fit.directory > 0 {
 			ui.Text(c, name).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").MaxWidth(fit.directory).MinWidth(0)
 			if fit.chevron {
@@ -110,7 +110,7 @@ func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *task
 // (fullConfirm).
 func (s *Shell) permissionItems(mn *ui.Menu, v *wsView, tk *taskView) {
 	cur := s.taskPermission(v, tk)
-	def := s.defaultPermission()
+	def := s.settings.ProjectPermission(v.ws.ID)
 	tiers := permission.ExecutorTiers
 	if s.indexTask(v, tk) {
 		tiers = permission.IndexModes

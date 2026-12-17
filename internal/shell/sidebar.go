@@ -470,7 +470,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
 	}
 	if s.scratchID != "" && s.scope != scopeOrg {
-		s.wsGroup(c, pal, s.scratchID, tx(scratchName), wsKinds[wsDefault].icon)
+		s.wsGroup(c, pal, s.scratchID, tx(scratchName), s.wsIcon(workspace.Workspace{ID: s.scratchID}))
 	}
 	if len(org) > 0 && s.scope == scopeAll {
 		ui.Row(c).Height(pal.rowH).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
@@ -638,7 +638,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		head.Background(pal.hover)
 	}
 	head.Children(func() {
-		ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+		ui.Icon(c, ic).Size(14, 14).TextColor(s.wsTint(c, id, t.TextMuted)).Shrink(0)
 		ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if len(v.tasks) > 0 {
 			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
@@ -658,6 +658,13 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 			s.wsFolded = map[string]bool{}
 		}
 		s.wsFolded[id] = !folded
+	}
+	if v.ws.OwnerName() == workspace.Personal {
+		head.ContextMenu(func(m *ui.Menu) {
+			if m.Item(tx("项目设置")).Chosen() {
+				s.openProjectSettings(id)
+			}
+		})
 	}
 	if folded || len(v.tasks) == 0 {
 		return

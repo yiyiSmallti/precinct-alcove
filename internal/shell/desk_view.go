@@ -362,7 +362,9 @@ func (s *Shell) deskAdd(m *ui.Menu, v *wsView, n *tabs.Node) {
 		})
 	}
 	if m.Item("浏览器").Chosen() {
-		open(l.NewPage())
+		page := l.NewPage()
+		page.Resource += s.projectPage(v.ws.ID)
+		open(page)
 	}
 	if local && m.Item("文件").Chosen() {
 		open(tabs.Tab{Kind: tabs.Tree, TaskID: owner})

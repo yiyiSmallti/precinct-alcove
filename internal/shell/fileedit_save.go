@@ -185,7 +185,7 @@ func (s *Shell) saveFile(v *wsView, fp *filePreviewState, ask saveAsk) {
 	}
 	at := e.stamp()
 	job := saveJob{pin: e.pin, eol: at.eol, disk: e.disk, overwrite: ask.overwrite, aborted: &e.aborted}
-	prefs := s.ownSettings().Editor
+	prefs := s.ownSettings().ProjectEditor(v.ws.ID)
 	if e.web == nil || !e.web.bytes { // the event carries text
 		job.hook = s.saveHookFor(v, fp.path)
 	}

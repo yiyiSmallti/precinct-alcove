@@ -78,6 +78,7 @@ func (s *Shell) View(c *ui.Context) {
 func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 	if s.page != PageSettings {
 		s.fromSettings = s.page
+		s.project.leave()
 	}
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })

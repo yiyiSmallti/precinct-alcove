@@ -24,6 +24,12 @@ type WorktreeDefaults struct {
 	GitUser bool   `json:"gitUser"`
 	Prefix  string `json:"prefix"`
 	Base    string `json:"base"`
+	// SkipSetup makes new copies without the project's scripts, shared
+	// folders and copy rules. Setup and Archive are the user's own scripts,
+	// in place of the project's.
+	SkipSetup bool   `json:"skipSetup"`
+	Setup     string `json:"setup"`
+	Archive   string `json:"archive"`
 }
 
 type WorktreeDraft = worktree.Draft
@@ -48,7 +54,7 @@ func (a *App) projectFile(root string) string {
 }
 
 func (a *App) WorktreeDefaults(root string) (WorktreeDefaults, error) {
-	d := WorktreeDefaults{Auto: true, Prefix: "alcove/"}
+	d := DefaultWorktreeDefaults()
 	err := fsutil.ReadJSON(a.projectFile(root), &d)
 	return d, err
 }
@@ -107,8 +113,11 @@ func (*WorktreeReview) Error() string { return "需要先确认信任项目配�
 
 // A command may delegate to any file in the checkout (package scripts,
 // Makefiles, etc.). Trust the pinned commit, not just the command string.
-func (r *WorktreeReview) read() (*worktree.Project, error) {
+func (r *WorktreeReview) read(a *App) (*worktree.Project, error) {
 	p, err := worktree.ReadProjectAt(r.source, r.commit)
+	if err == nil {
+		p, err = a.withOwnScripts(r.Root, p)
+	}
 	if err != nil || p == nil || r.Archive && p.Scripts.Archive == "" {
 		return nil, err
 	}
@@ -131,7 +140,7 @@ func (r *WorktreeReview) read() (*worktree.Project, error) {
 type archiveApproval struct{ digest string }
 
 func (a *App) TrustWorktree(r *WorktreeReview) error {
-	p, err := r.read()
+	p, err := r.read(a)
 	if err != nil {
 		return err
 	}
@@ -156,7 +165,7 @@ func (a *App) EndWorktreeReview(r *WorktreeReview) {
 }
 
 func (a *App) reviewedProject(r *WorktreeReview) (*worktree.Project, error) {
-	p, err := r.read()
+	p, err := r.read(a)
 	if err != nil || p == nil {
 		return nil, err
 	}
@@ -182,6 +191,15 @@ func (a *App) reviewedProject(r *WorktreeReview) (*worktree.Project, error) {
 		return p, nil
 	}
 	return nil, r
+}
+
+// setupReview is the review of what a copy from ref, at commit, would run.
+func setupReview(root, ref, commit string) *WorktreeReview {
+	review := &WorktreeReview{Root: root, source: root, Base: ref + " · " + commit, revision: commit}
+	if ref != "HEAD" {
+		review.commit = commit
+	}
+	return review
 }
 
 // PrepareDesktopWorktree is deliberately separate from plugin, bot and remote
@@ -210,6 +228,7 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 		return nil, err
 	}
 	opts := draftOptions(d, def)
+	d.SkipSetup = d.SkipSetup || def.SkipSetup
 	var p *worktree.Project
 	if !d.SkipSetup {
 		ref := opts.Base
@@ -220,11 +239,7 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 		if err != nil {
 			return nil, err
 		}
-		review := &WorktreeReview{Root: root, source: root, Base: ref + " · " + opts.Base, revision: opts.Base}
-		if ref != "HEAD" {
-			review.commit = opts.Base
-		}
-		p, err = a.reviewedProject(review)
+		p, err = a.reviewedProject(setupReview(root, ref, opts.Base))
 		if err != nil {
 			return nil, err
 		}

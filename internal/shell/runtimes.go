@@ -78,7 +78,7 @@ func (s *Shell) nativeModel(v *wsView, tk *taskView) bool {
 	if tk != nil {
 		kind = tk.meta.RuntimeKind()
 	} else if kind == "" {
-		kind = s.settings.RuntimeFor("")
+		kind = s.settings.ProjectRuntime(v.ws.ID)
 	}
 	for _, r := range s.runtimeList() {
 		if r.Kind == kind {

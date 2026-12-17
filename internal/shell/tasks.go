@@ -1153,7 +1153,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	if t == nil {
 		v.err = ""
-		rtKind := s.settings.RuntimeFor("")
+		rtKind := s.settings.ProjectRuntime(v.ws.ID)
 		if v.draftRuntime != "" {
 			rtKind = alrt.NormalizeKind(v.draftRuntime)
 		}

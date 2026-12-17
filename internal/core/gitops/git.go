@@ -56,6 +56,7 @@ func (s *Snapshot) run(ctx context.Context, input string, args ...string) (strin
 			opts = append(opts, "-c", "core.hooksPath="+s.hooks)
 		}
 	}
+	opts = append(opts, s.Config...)
 	// Stash calls clean with its own magic pathspec. Restrict literal
 	// parsing to commands that actually receive user paths.
 	switch args[0] {

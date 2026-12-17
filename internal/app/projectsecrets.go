@@ -116,6 +116,10 @@ func (a *App) projectSecretLaunch(ctx context.Context, workspaceID string) (env 
 	if fp := res.Fingerprint(); fp != "" {
 		tuning = "\nproject-secrets:" + fp
 	}
+	if author := a.projectOptions(workspaceID).gitEnv(); len(author) > 0 {
+		env = append(env, author...)
+		tuning += "\ngit-author:" + strings.Join(author, "\n")
+	}
 	return env, tuning, nil
 }
 

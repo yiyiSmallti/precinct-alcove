@@ -36,6 +36,13 @@ func (a *App) DefaultRuntimeFor(origin string) string {
 	return st.RuntimeFor(origin)
 }
 
+// DefaultRuntimeIn is the executor a new conversation in workspace id starts
+// with.
+func (a *App) DefaultRuntimeIn(id string) string {
+	st, _ := a.Settings()
+	return st.ProjectRuntime(id)
+}
+
 // RuntimeFor resolves the configured runtime for origin on Settings.
 func (s Settings) RuntimeFor(origin string) string {
 	switch origin {

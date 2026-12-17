@@ -43,8 +43,13 @@ func (s *Shell) wsKind(w workspace.Workspace) wsKind {
 }
 
 // wsIcon is a workspace's one mark, the same in the sidebar, page headers,
-// pickers and lists.
-func (s *Shell) wsIcon(w workspace.Workspace) *ui.SVG { return wsKinds[s.wsKind(w)].icon }
+// pickers and lists: the one chosen for the project, else its kind's.
+func (s *Shell) wsIcon(w workspace.Workspace) *ui.SVG {
+	if ic := projectIcon(s.settings.Project(w.ID).Icon); ic != nil {
+		return ic
+	}
+	return wsKinds[s.wsKind(w)].icon
+}
 
 // wsNoun is what kind of place the workspace is, in a word.
 func (s *Shell) wsNoun(w workspace.Workspace) string { return tx(wsKinds[s.wsKind(w)].noun) }

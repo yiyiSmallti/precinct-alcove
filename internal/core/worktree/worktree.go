@@ -420,8 +420,9 @@ func commitEnvArgs(repoRoot string) []string {
 }
 
 // Merge commits the worktree's changes if needed and merges its branch into
-// the repository's checked-out branch.
-func Merge(info *Info, repoRoot, title string) error {
+// the repository's checked-out branch. config are options for git before its
+// command, such as the project's own author.
+func Merge(info *Info, repoRoot, title string, config ...string) error {
 	unlock, err := beginReviewWrite(repoRoot)
 	if err != nil {
 		return err
@@ -441,7 +442,7 @@ func Merge(info *Info, repoRoot, title string) error {
 	if err != nil {
 		return err
 	}
-	identity := commitEnvArgs(repoRoot)
+	identity := slices.Clip(append(commitEnvArgs(repoRoot), config...))
 	if dirty {
 		// HEAD lives in the worktree's admin directory, which what ran
 		// inside can rewrite: commit only onto the task's own branch.

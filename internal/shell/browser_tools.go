@@ -308,6 +308,11 @@ func (s *Shell) readRecords(t *browserTab, clear bool) {
 }
 
 func browserScope(ws, id string) string {
+	// A page opened in the project's profile has its own number before it
+	// (projectPage); numbered pages have nothing after theirs.
+	if own, profile, ok := strings.Cut(strings.TrimPrefix(id, "web:"), ":"); ok && (strings.HasPrefix(own, "main-") || strings.HasPrefix(own, "tab-")) {
+		id = tabIDBrowser(profile)
+	}
 	if id == tabIDBrowser("workspace") {
 		return "workspace:" + ws
 	}

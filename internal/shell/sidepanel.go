@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -485,8 +486,17 @@ func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 		return sideTab{kind: tabPorts, id: "ports"}, true
 	case tabBrowser:
 		if st := s.sideOf(v); st != nil {
+			own := s.projectPage(v.ws.ID)
+			for _, t := range st.tabs {
+				if own != "" && t.kind == tabBrowser && strings.HasSuffix(t.id, own) {
+					return t, true
+				}
+			}
 			if t := st.find("web"); t != nil {
 				return *t, true
+			}
+			if own != "" {
+				return sideTab{kind: tabBrowser, id: tabIDBrowser("tab-1") + own}, true
 			}
 		}
 		return sideTab{kind: tabBrowser, id: "web"}, true
@@ -800,6 +810,14 @@ func (s *Shell) tabBadge(c *ui.Context, pal *palette, v *wsView, tk *taskView, t
 func (s *Shell) newBrowserTab(v *wsView) {
 	st := s.sideOf(v)
 	if st == nil {
+		return
+	}
+	if own := s.projectPage(v.ws.ID); own != "" {
+		id := tabIDBrowser("tab-1") + own
+		for n := 2; st.find(id) != nil; n++ {
+			id = tabIDBrowser(fmt.Sprintf("tab-%d", n)) + own
+		}
+		s.sideOpen(v, sideTab{kind: tabBrowser, id: id})
 		return
 	}
 	n := 1
