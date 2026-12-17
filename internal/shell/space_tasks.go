@@ -126,7 +126,7 @@ func spaceLaunching(t *taskView) bool {
 }
 
 func spaceStillRunning(t *taskView) bool {
-	return spaceLaunching(t) || t.stopping || t.session.Running() || t.term != nil && t.term.term != nil
+	return spaceLaunching(t) || t.stopping || t.session.Running() || t.term != nil && t.term.alive()
 }
 
 func (s *Shell) drawSpaceSleep(c *ui.Context, d *spaceSheet) {

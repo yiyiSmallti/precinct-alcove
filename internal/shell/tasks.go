@@ -809,7 +809,7 @@ func (v *wsView) waiting(t *taskView) bool {
 	if t.vaultAsk != nil {
 		return true
 	}
-	if t.term != nil && t.term.needsTerminal {
+	if t.term != nil && (t.term.needsTerminal || t.term.acp != nil && len(t.term.acp.asks) > 0) {
 		return true
 	}
 	for _, a := range v.approvals {

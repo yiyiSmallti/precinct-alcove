@@ -713,6 +713,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 				s.remoteAttachments(v, tk, input, text, next)
 				return
 			}
+			if tk == nil && s.sendFirstACPFiles(v, input, text) {
+				return
+			}
 			full, err := s.withAttachments(input, text)
 			if err != nil {
 				setDraft(input, text)

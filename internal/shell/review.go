@@ -223,6 +223,15 @@ func (s *Shell) sendReview(d *diffState) {
 		return
 	}
 	if tk.isTerminal() {
+		if tk.isACP() {
+			if err := acpBlocked(tk); err != nil {
+				d.reviewErr = "没发出去：" + describe(err)
+				return
+			}
+			s.sendACP(v, tk, msg, nil)
+			mark()
+			return
+		}
 		// Into the TUI's input as a bracketed paste (ADR 0014 决定 4).
 		if tk.term == nil || tk.term.term == nil || !tk.term.sessionStarted {
 			d.reviewErr = tx("没发出去：终端会话里的程序没在跑")

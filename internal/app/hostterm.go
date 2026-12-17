@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -189,6 +190,9 @@ func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) erro
 	if !ok || meta.Terminal == nil {
 		return errors.New("找不到终端会话")
 	}
+	if meta.Terminal.View == "acp" {
+		return errors.New("请在本机窗口恢复原生对话")
+	}
 	_, err := h.launch(ctx, wsID, meta.Terminal.Program, &meta, termsess.Options{})
 	return err
 }
@@ -241,8 +245,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	if err != nil {
 		return "", err
 	}
-	if program != termsess.Shell && termsess.Find(ctx, program) == "" {
-		return "", errors.New("登录 shell 里找不到 " + program)
+	inv, err := h.a.AgentSettings().Resolve(ctx, program, false)
+	if err != nil {
+		return "", fmt.Errorf("无法启动 %s：%w", program, err)
 	}
 	now := time.Now().UTC()
 	resume := meta != nil
@@ -320,7 +325,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	}
 	node, hookFile, _ := h.a.TerminalHook()
 	t.codexHooks = program == termsess.Codex && hookFile != ""
-	l := termsess.Launch{Options: options, Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, Options: options, Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.Terminal.AgentSession,
 		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
@@ -332,7 +337,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		_ = os.Remove(l.LogFile)
 	}
 	if a, ok := agents.Get(program); ok && !termsess.Rich(program) {
-		l.Argv = a.Argv("")
+		l.Argv, l.ArgvHead = a.Argv(""), a.ArgvHead("")
 	}
 	if program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
@@ -442,6 +447,13 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 	// the same hooks: they are not this session's.
 	if cwd := hk.Field("cwd"); cwd != "" && !sameFolder(cwd, t.dir) {
 		hk.Abstain()
+		return
+	}
+	if r, ok := termsess.HookReport(t.program, hk); ok {
+		hk.Abstain()
+		if r != nil {
+			h.report(t, *r)
+		}
 		return
 	}
 	// Admitted while the session runs, and then counted in ended: the end
