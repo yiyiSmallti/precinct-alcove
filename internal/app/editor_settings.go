@@ -27,6 +27,7 @@ type EditorSettings struct {
 	InsertFinalNewline bool   `json:"insertFinalNewline,omitempty"` // add trailing newline on save
 	FontSize           int    `json:"fontSize,omitempty"`           // 0 means default (13)
 	MarkdownSplit      bool   `json:"markdownSplit,omitempty"`      // open Markdown editing with side-by-side preview
+	NoLanguageServers  bool   `json:"noLanguageServers,omitempty"`  // look code up by name only
 }
 
 // EffectiveAutoSaveDelay returns the clamped auto-save delay.

@@ -55,6 +55,7 @@ const scratchName = "默认文件夹"
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
 	space     spaceUI
+	codeNav   codeNav
 	deskFrame *deskWindow // nil in the main window, scoped to a locked frame
 	deskSaves map[string]*deskSave
 	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
