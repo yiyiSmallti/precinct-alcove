@@ -1,1 +1,0 @@
-- 「设置 › 通用」里的 bot 记忆互通改为只读。强制隔离时，各 bot 只能访问自己的记忆。互通时可以查看其他 bot 的记忆，修改权仍归各 bot 自己，内部工具凭据也保持私有。Codex、Claude Code 等 bot 执行者在 macOS 和装有 bubblewrap 的 Linux 上也受此限制。缺少系统沙盒时，bot 可以继续使用内置 Index。
