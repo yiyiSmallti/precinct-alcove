@@ -114,7 +114,7 @@ type LaunchSpec struct {
 	Tuning string
 	// Redact masks secrets in logs read back from this launch (stderr and
 	// launch errors). Nil means only proxy addresses are masked.
-	Redact func(string) string
+	Redact func(string) string `json:"-"`
 	// Bridge, when set, lets the alcove-bridge bundle in this process connect
 	// back for approvals and questions.
 	Bridge       *Bridge `json:"-"`

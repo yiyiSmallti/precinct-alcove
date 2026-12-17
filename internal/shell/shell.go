@@ -970,7 +970,7 @@ func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
 		if plugin == marketPlugin && id == "market" && s.pluginCheck.running() {
 			var page settingsPage
 			if json.Unmarshal(data, &page) != nil || len(page.Sections) == 0 {
-				s.pluginCheck.finish("插件市场返回了无效数据，请重试")
+				s.pluginCheck.finish(tx("插件市场返回了无效数据，请重试"))
 			} else if !marketReading(page) {
 				s.pluginCheck.finish("")
 			}
@@ -1112,7 +1112,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	if !s.isRemote() {
 		for _, t := range v.tasks {
 			if t.copyCancel != nil {
-				s.notice = "正在创建独立副本，请先停止任务再移除工作区"
+				s.notice = tx("正在创建独立副本，请先停止任务再移除工作区")
 				return
 			}
 		}

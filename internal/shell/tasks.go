@@ -874,7 +874,7 @@ func (s *Shell) focus(id string) {
 // openTask shows one task.
 func (s *Shell) openTask(v *wsView, id string) {
 	if !s.isRemote() && s.space.cleaning[tasks.Ref{Workspace: v.ws.ID, ID: id}] {
-		s.notice = "正在清理该副本"
+		s.notice = tx("正在清理该副本")
 		return
 	}
 	s.visitSpaceTask(v, id)
@@ -1069,7 +1069,7 @@ func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, rest
 
 func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool, run *workRun) {
 	if t != nil && s.space.cleaning[spaceRef(v, t)] {
-		t.err = "正在清理该副本"
+		t.err = tx("正在清理该副本")
 		if mode == "steer" {
 			t.dropSteering(text)
 		}
@@ -1234,7 +1234,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					t.err = tx("创建独立副本失败：") + describe(werr)
 					t.sending = ""
 					if errors.Is(werr, context.Canceled) {
-						t.err = "已停止创建独立副本"
+						t.err = tx("已停止创建独立副本")
 					}
 					s.finishCopyRemoval(v, t)
 					if !restoreOnErr && t.input == "" {
@@ -1444,7 +1444,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 		return
 	}
 	if t.starting || t.term != nil && t.term.launching {
-		s.notice = "任务正在启动，请先停止再移除"
+		s.notice = tx("任务正在启动，请先停止再移除")
 		return
 	}
 	if s.holdsEdits(v, t) {

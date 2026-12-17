@@ -622,7 +622,7 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 			}
 		}
 		if err != nil && (err != os.ErrNotExist || meta.View == viewACP) {
-			fail("无法启动 " + termsess.Title(meta.Program) + "，请检查 Agent 设置和安装路径：" + describe(err))
+			fail(fmt.Sprintf(tx("无法启动 %s，请检查 Agent 设置和安装路径：%s"), termsess.Title(meta.Program), describe(err)))
 			return
 		}
 		if err != nil {
@@ -640,7 +640,7 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 		}
 		if m := s.daemon.manager; m != nil && (meta.View != viewACP || note != "") {
 			if _, err := m.Ensure(); err != nil {
-				fail("终端守护进程启动失败：" + describe(err))
+				fail(tx("终端守护进程启动失败：") + describe(err))
 				return
 			}
 		}
@@ -698,12 +698,12 @@ func (s *Shell) programLaunch(ws, id, dir string, meta tasks.Terminal, inv agent
 		SettingsFile: filepath.Join(data, termsess.SettingsName), LogFile: filepath.Join(data, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
 	if err := s.App.BrowserCLI(ws, &l); err != nil {
-		return l, first, errors.New("无法准备浏览器工具：" + describe(err))
+		return l, first, errors.New(tx("无法准备浏览器工具：") + describe(err))
 	}
 	if resume && meta.AgentSession != "" && !termsess.Rich(meta.Program) {
 		l.Argv = historyResumeArgs(meta.Program, meta.AgentSession)
 		if l.Argv == nil {
-			return l, first, errors.New("无法恢复此会话，请核对会话编号")
+			return l, first, errors.New(tx("无法恢复此会话，请核对会话编号"))
 		}
 		if a, ok := agents.Get(meta.Program); ok {
 			l.ArgvHead = a.ArgvHead("") // the user's own arguments go after a subcommand
@@ -1580,7 +1580,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 		ta.hook.Answer(termsess.PermissionAnswer(true, ""))
 		d.Outcome, d.AnsweredIn = "allow", "alcove"
 	case alrt.Rejected:
-		ta.hook.Answer(termsess.PermissionAnswer(false, "用户在 Alcove 里拒绝了这一步"))
+		ta.hook.Answer(termsess.PermissionAnswer(false, tx("用户在 Alcove 里拒绝了这一步")))
 		d.Outcome, d.AnsweredIn = "deny", "alcove"
 	default:
 		// In the terminal (or the program went away): no answer, and the
@@ -1730,7 +1730,7 @@ func (s *Shell) terminalExited(v *wsView, tk *taskView, gen int, code int) {
 		s.detachTerminal(v, tk)
 		ts.link = nil
 		ts.rejoining, ts.launching = true, true
-		ts.err = "与后台终端失去连接，正在重试"
+		ts.err = tx("与后台终端失去连接，正在重试")
 		s.openMirror(v, tk)
 		return
 	}

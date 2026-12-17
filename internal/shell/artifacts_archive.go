@@ -269,9 +269,9 @@ func artifactBlockTitle(kind, language, content, fallback string) string {
 		title = fallback
 	}
 	if kind == artifacts.KindChart {
-		suffix := "图表"
+		suffix := tx("图表")
 		if language == artifacts.LangMermaid {
-			suffix = "Mermaid 图"
+			suffix = tx("Mermaid 图")
 		}
 		if title == "" {
 			title = suffix
@@ -280,7 +280,7 @@ func artifactBlockTitle(kind, language, content, fallback string) string {
 		}
 	}
 	if title == "" {
-		title = "未命名成果"
+		title = tx("未命名成果")
 	}
 	if r := []rune(title); len(r) > 120 {
 		title = string(r[:120])
@@ -330,7 +330,7 @@ func collectArtifactFiles(entries []*events.Entry, workspaceID, taskID, dir stri
 		base := filepath.Base(rel)
 		title := strings.TrimSuffix(base, filepath.Ext(base))
 		if strings.TrimSpace(title) == "" {
-			title = "未命名成果"
+			title = tx("未命名成果")
 		}
 		out = append(out, archivedFile{
 			sourceKey: "task:" + taskID + ":file:" + slashRel,
