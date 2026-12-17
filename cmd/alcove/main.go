@@ -152,6 +152,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s := shell.New(nil)
+	s.LoadLanguage(data)
 	s.Version, s.Updater = Version, &update.MyGo{}
 	cfg.Answerer, cfg.SidecarUI, cfg.Inbox, cfg.Browser, cfg.Pane = s, s, s.Inbox, s, s
 	cfg.ConfirmInstall, cfg.PluginsChanged = s.ConfirmInstall, s.PluginsChanged

@@ -40,7 +40,7 @@ func (s *Shell) botManagerButton(c *ui.Context, pal *palette) {
 	if s.App == nil || s.App.Bots == nil || s.isRemote() {
 		return
 	}
-	if smallButton(c, btnGhost, "管理").Key("bots:manage").Label("管理 Bot").Tooltip("模板库、导入目录和群聊").Clicked() {
+	if smallButton(c, btnGhost, tx("管理")).Key("bots:manage").Label(tx("管理 Bot")).Tooltip(tx("模板库、导入目录和群聊")).Clicked() {
 		d := &botDialog{title: "管理 Bot", section: "模板库"}
 		s.bots.dialog = d
 		go func() {
@@ -97,9 +97,9 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
-		panel.Key("bot-management").Width(640).MaxWidthPercent(94).MaxHeightPercent(88).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip().Label(d.title)
+		panel.Key("bot-management").Width(640).MaxWidthPercent(94).MaxHeightPercent(88).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip().Label(tx(d.title))
 		ui.Row(c).Padding(16, 20, 12).AlignItems(ui.Center).Children(func() {
-			heading(c, d.title, headingCard)
+			heading(c, tx(d.title), headingCard)
 			ui.Spacer(c)
 			if iconButton(c, pal, icClose, "关闭 Bot 管理", false).Clicked() {
 				open = false

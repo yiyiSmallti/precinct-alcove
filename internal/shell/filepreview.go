@@ -288,28 +288,28 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				tag(c, pal, fp.meta.KindLabel)
 			}
 			ui.Spacer(c)
-			if iconButton(c, pal, icReload, "刷新预览", false).Clicked() {
+			if iconButton(c, pal, icReload, tx("刷新预览"), false).Clicked() {
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
 			}
-			if s.Reveal != nil && iconButton(c, pal, icFolder, "在文件夹中显示", false).Clicked() {
+			if s.Reveal != nil && iconButton(c, pal, icFolder, tx("在文件夹中显示"), false).Clicked() {
 				path := fp.path
 				go s.Reveal(path)
 			}
-			if s.OpenPath != nil && iconButton(c, pal, icOpen, "用默认程序打开", false).Clicked() {
+			if s.OpenPath != nil && iconButton(c, pal, icOpen, tx("用默认程序打开"), false).Clicked() {
 				path := fp.path
 				go s.openDefault(path)
 			}
 			if fp.starting {
 				// The plugin's editor is about to take this tab.
 			} else if ok, why := s.editableFile(v, tk, fp.meta); ok {
-				if smallButton(c, btnSecondary, "编辑").Tooltip("在预览里编辑这个文件").Clicked() {
+				if smallButton(c, btnSecondary, tx("编辑")).Tooltip(tx("在预览里编辑这个文件")).Clicked() {
 					s.beginEdit(v, tk)
 				}
 			} else if why != "" {
-				ui.Text(c, "只读").FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(why)
+				ui.Text(c, tx("只读")).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(why)
 			}
-			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭预览"), false).Clicked() {
 				if !s.askCloseUnsaved(v) {
 					if st := s.sideOf(v); st != nil {
 						if t := st.front(); t != nil {
@@ -329,14 +329,14 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			case fp.starting:
 				ui.Column(c).Key("preview-starting").Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Spinner(c).Size(18, 18)
-					ui.Text(c, "正在启动预览").FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tx("正在启动预览")).FontSize(13).TextColor(t.TextMuted)
 					ui.Text(c, fp.meta.Name).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(80)
 				})
 			case fp.err != "":
 				ui.Column(c).Grow(1).Padding(32, 24).Gap(12).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Icon(c, icAlert).Size(24, 24).TextColor(t.Danger)
-					ui.Text(c, "无法加载预览："+fp.err).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(360)
-					if s.OpenPath != nil && button(c, btnPrimary, "用默认程序打开").Clicked() {
+					ui.Text(c, tx("无法加载预览：")+fp.err).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(360)
+					if s.OpenPath != nil && button(c, btnPrimary, tx("用默认程序打开")).Clicked() {
 						path := fp.path
 						go s.openDefault(path)
 					}
@@ -348,7 +348,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 					ui.Icon(c, icFile).Size(24, 24).TextColor(t.TextMuted)
 					heading(c, fp.meta.Name, headingCard)
 					ui.Text(c, fp.meta.KindLabel+" · "+rel).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(380)
-					if s.OpenPath != nil && button(c, btnGhost, "用默认程序打开").Clicked() {
+					if s.OpenPath != nil && button(c, btnGhost, tx("用默认程序打开")).Clicked() {
 						path := fp.path
 						go s.openDefault(path)
 					}
@@ -362,11 +362,11 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 // way to Quire, in the plugin market, to install it or to enable it.
 func (s *Shell) officeBar(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
-	label := "用 Quire 插件编辑"
-	note := "安装 Quire 插件后可以在这里直接编辑这份文档"
+	label := tx("用 Quire 插件编辑")
+	note := tx("安装 Quire 插件后可以在这里直接编辑这份文档")
 	if rec, ok := s.installed("@precinct/quire"); ok && !rec.Incomplete && !quEnabled(rec, v.ws.OwnerName()) {
-		label = "启用 Quire 插件"
-		note = "Quire 插件已停用，启用后可以在这里直接编辑这份文档"
+		label = tx("启用 Quire 插件")
+		note = tx("Quire 插件已停用，启用后可以在这里直接编辑这份文档")
 	}
 	ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {

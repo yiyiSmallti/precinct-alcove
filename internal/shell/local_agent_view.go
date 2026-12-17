@@ -32,9 +32,9 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 	remoteBlocked := !s.canControlDesktop()
 	pageHeader(c, pal, head{mark: func() { s.botFace(c, ct, headFace) }, title: ct.Name, status: func() {
 		if remoteBlocked {
-			status(c, pal, markRest, "无法启动")
+			status(c, pal, markRest, tx("无法启动"))
 		} else {
-			status(c, pal, markDone, "本机 CLI")
+			status(c, pal, markDone, tx("本机 CLI"))
 		}
 	}})
 
@@ -57,12 +57,12 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 					if ct.Signature != "" {
 						openingBody(c, ct.Signature)
 					}
-					ui.Text(c, fmt.Sprintf("选择工作目录，后台启动本机 %s CLI 并直接渲染到 Alcove 页面中。", ct.ID)).
+					ui.Text(c, fmt.Sprintf(tx("选择工作目录，后台启动本机 %s CLI 并直接渲染到 Alcove 页面中。"), ct.ID)).
 						FontSize(13).TextColor(pal.subtle).LineHeight(1.5)
 				})
 
 				if remoteBlocked {
-					errorNote(c, "打开终端需要完全控制权限和有效连接")
+					errorNote(c, tx("打开终端需要完全控制权限和有效连接"))
 				} else if s.bots.localErr != "" {
 					errorNote(c, s.bots.localErr)
 				}
@@ -70,11 +70,11 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 				// Directory picker section
 				ui.Column(c).Key("local-agent-dirs").Gap(8).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, "选择目录启动").FontSize(13).FontWeight(600).Grow(1)
+						ui.Text(c, tx("选择目录启动")).FontSize(13).FontWeight(600).Grow(1)
 						if s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
-							label := "选择文件夹…"
+							label := tx("选择文件夹…")
 							if s.bots.localLaunching {
-								label = "启动中…"
+								label = tx("启动中…")
 							}
 							b := button(c, btnPrimary, label).Disabled(remoteBlocked || s.bots.localLaunching)
 							if b.Clicked() {
@@ -95,7 +95,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 						})
 					} else {
 						cardBox(c, pal, cardPlain).Padding(16, 16).Children(func() {
-							ui.Text(c, "还没有添加文件夹。点击右上角「选择文件夹…」选一个即可启动。").
+							ui.Text(c, tx("还没有添加文件夹。点击右上角「选择文件夹…」选一个即可启动。")).
 								FontSize(13).TextColor(t.TextMuted).LineHeight(1.5)
 						})
 					}
@@ -105,7 +105,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 				if len(sessions) > 0 {
 					ui.Column(c).Key("local-agent-sessions").Gap(8).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-							ui.Text(c, "已有会话").FontSize(13).FontWeight(600)
+							ui.Text(c, tx("已有会话")).FontSize(13).FontWeight(600)
 							ui.Text(c, fmt.Sprint(len(sessions))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
 						})
 						cardBox(c, pal, cardPlain).Clip().Children(func() {
@@ -128,7 +128,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 func (s *Shell) localAgentDirRow(c *ui.Context, pal *palette, program string, w workspace.Workspace, disabled bool) {
 	t := c.Theme()
 	row := ui.Row(c).Key("dir:"+w.ID).Padding(12, 16).Gap(12).AlignItems(ui.Center).
-		Focusable().Label("在 " + s.wsName(w) + " 中启动")
+		Focusable().Label(fmt.Sprintf(tx("在 %s 中启动"), s.wsName(w)))
 	if !disabled && !s.bots.localLaunching {
 		row.Cursor(ui.CursorPointer)
 		if row.Hovered() {
@@ -141,7 +141,7 @@ func (s *Shell) localAgentDirRow(c *ui.Context, pal *palette, program string, w 
 			ui.Text(c, s.wsName(w)).FontSize(13.5).FontWeight(550).SingleLine().Ellipsis("…")
 			ui.Text(c, shortDir(w.Dir)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
-		ui.Text(c, "启动").FontSize(12).FontWeight(550).TextColor(t.Accent).Shrink(0)
+		ui.Text(c, tx("启动")).FontSize(12).FontWeight(550).TextColor(t.Accent).Shrink(0)
 	})
 	if !disabled && !s.bots.localLaunching && row.Clicked() {
 		s.launchLocalAgentInWorkspace(program, w.ID)
@@ -161,7 +161,7 @@ func (s *Shell) localAgentSessionRow(c *ui.Context, pal *palette, sess localAgen
 			ui.Text(c, taskTitle(sess.tk)).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…")
 			ui.Text(c, s.wsName(sess.v.ws)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		})
-		ui.Text(c, sess.word).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, tx(sess.word)).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 	})
 	if row.Clicked() {
 		s.openTask(sess.v, sess.tk.meta.ID)
@@ -186,7 +186,7 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 				m, word = s.termStatus(v, tk)
 				running = tk.term.term != nil || tk.term.launching
 			} else if tk.meta.Terminal.Exited {
-				m, word = markStop, "已退出"
+				m, word = markStop, tx("已退出")
 			} else {
 				m, word = markRun, wordTermRun
 				running = true
@@ -208,12 +208,12 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 
 func (s *Shell) launchLocalAgentInWorkspace(program, wsID string) {
 	if !s.canControlDesktop() {
-		s.bots.localErr = remoteTerminalErr
+		s.bots.localErr = tx(remoteTerminalErr)
 		return
 	}
 	v := s.view(wsID)
 	if v == nil {
-		s.bots.localErr = "找不到该目录对应的工作区"
+		s.bots.localErr = tx("找不到该目录对应的工作区")
 		return
 	}
 	s.bots.localErr = ""
@@ -222,11 +222,11 @@ func (s *Shell) launchLocalAgentInWorkspace(program, wsID string) {
 
 func (s *Shell) pickAndLaunchLocalAgent(program string) {
 	if s.isRemote() && !s.showsHost() {
-		s.bots.localErr = remoteTerminalErr
+		s.bots.localErr = tx(remoteTerminalErr)
 		return
 	}
 	if s.PickFolder == nil {
-		s.bots.localErr = "当前环境不支持选择文件夹"
+		s.bots.localErr = tx("当前环境不支持选择文件夹")
 		return
 	}
 	s.bots.localErr = ""
@@ -239,7 +239,7 @@ func (s *Shell) pickAndLaunchLocalAgent(program string) {
 			s.post(func() {
 				s.bots.localLaunching = false
 				if err != nil {
-					s.bots.localErr = "选择目录失败：" + describe(err)
+					s.bots.localErr = tx("选择目录失败：") + describe(err)
 				}
 			})
 			return
@@ -285,7 +285,7 @@ func (s *Shell) pickAndLaunchLocalAgent(program string) {
 			s.post(func() {
 				s.bots.localLaunching = false
 				if err != nil {
-					s.bots.localErr = "启动失败：" + describe(err)
+					s.bots.localErr = tx("启动失败：") + describe(err)
 					return
 				}
 				s.remote.pendingFocusWS = w.ID
@@ -298,7 +298,7 @@ func (s *Shell) pickAndLaunchLocalAgent(program string) {
 		if err != nil {
 			s.post(func() {
 				s.bots.localLaunching = false
-				s.bots.localErr = "无法添加目录：" + describe(err)
+				s.bots.localErr = tx("无法添加目录：") + describe(err)
 			})
 			return
 		}

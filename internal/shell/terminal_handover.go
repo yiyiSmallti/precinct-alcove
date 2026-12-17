@@ -34,6 +34,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -103,15 +104,15 @@ func (s *Shell) convertBlocked(v *wsView, tk *taskView) string {
 	kind := nativeKind(meta.Program)
 	switch {
 	case ts.launching:
-		return "程序正在启动"
+		return tx("程序正在启动")
 	case meta.AgentSession == "":
-		return "会话还没开始，先发一句话"
+		return tx("会话还没开始，先发一句话")
 	case tk.session.Running():
-		return "正在回复，等这一轮结束或先停止"
+		return tx("正在回复，等这一轮结束或先停止")
 	case ts.needsTerminal || s.termAsking(v, tk):
-		return "终端里有事等你处理，处理完再转"
+		return tx("终端里有事等你处理，处理完再转")
 	case !s.isRuntimeReady(kind):
-		return "没有可用的本机执行者「" + s.runtimeTitle(kind) + "」：在「设置 › 运行时」里装好再转"
+		return fmt.Sprintf(tx("没有可用的本机执行者「%s」：在「设置 › 运行时」里装好再转"), s.runtimeTitle(kind))
 	}
 	return ""
 }
@@ -132,7 +133,7 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	if tk.meta.Worktree == nil && s.App.UsesLayers(v.ws.ID) {
 		// The task would run in a session layer, not in the folder the
 		// terminal worked in.
-		ts.err = "这个工作区的任务在会话层里跑，终端会话还不能转成任务"
+		ts.err = tx("这个工作区的任务在会话层里跑，终端会话还不能转成任务")
 		return
 	}
 	if k == nil {
@@ -173,7 +174,7 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 			select {
 			case <-term.Done():
 			case <-time.After(10 * time.Second):
-				err = errors.New("终端里的程序还没退出，等它退出后在任务上再试")
+				err = errors.New(tx("终端里的程序还没退出，等它退出后在任务上再试"))
 			}
 		}
 		ctx := context.Background()
@@ -188,15 +189,15 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 		switch {
 		case err != nil:
 		case got == "":
-			err = errors.New("这个版本的本机执行者不支持接手会话，请在「设置 › 运行时」里更新运行时插件；终端会话已挂断，可以在那里「在终端里打开」接着用")
+			err = errors.New(tx("这个版本的本机执行者不支持接手会话，请在「设置 › 运行时」里更新运行时插件；终端会话已挂断，可以在那里「在终端里打开」接着用"))
 		case got != agent:
-			err = errors.New("本机执行者没有接上同一个会话（" + got + "）")
+			err = errors.New(fmt.Sprintf(tx("本机执行者没有接上同一个会话（%s）"), got))
 		}
 		s.post(func() {
 			s.withLocalState(func() {
 				k.starting = false
 				if err != nil {
-					k.err = "转成任务没有完成：" + describe(err)
+					k.err = tx("转成任务没有完成：") + describe(err)
 					return
 				}
 				k.runtimeID = p.ID
@@ -231,9 +232,9 @@ func (s *Shell) handoverBlocked(v *wsView, k *taskView) string {
 	}
 	switch {
 	case k.session.Running() || k.starting || k.stopping:
-		return "正在执行，等这一轮结束或先停止"
+		return tx("正在执行，等这一轮结束或先停止")
 	case v.waiting(k):
-		return "有确认或提问在等你，处理完再接手"
+		return tx("有确认或提问在等你，处理完再接手")
 	}
 	return ""
 }
@@ -254,7 +255,7 @@ func (s *Shell) openInTerminal(v *wsView, k *taskView) {
 	if k.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, k.meta.ID).Layer != nil {
 		// Its files are in the layer's mount, not the folder a terminal
 		// would open in.
-		k.err = "这个任务在会话层里跑，暂不支持在终端里接手"
+		k.err = tx("这个任务在会话层里跑，暂不支持在终端里接手")
 		return
 	}
 	program := programOfKind(k.meta.RuntimeKind())
@@ -281,7 +282,7 @@ func (s *Shell) openInTerminal(v *wsView, k *taskView) {
 			agent = known
 		}
 		if err == nil && agent == "" {
-			err = errors.New("本机执行者没有告诉 Alcove 它的会话 id（需要更新运行时插件），没法在终端里接手")
+			err = errors.New(tx("本机执行者没有告诉 Alcove 它的会话 id（需要更新运行时插件），没法在终端里接手"))
 		}
 		if err == nil {
 			err = p.Release(ctx, kmeta.ID)
@@ -296,7 +297,7 @@ func (s *Shell) openInTerminal(v *wsView, k *taskView) {
 				k.starting = false
 				if err != nil {
 					s.App.SetHeld(wsID, k.meta.ID, "")
-					k.err = "没能在终端里打开：" + describe(err)
+					k.err = tx("没能在终端里打开：") + describe(err)
 					return
 				}
 				s.handOver(v, k, program, agent)
@@ -397,7 +398,7 @@ func (s *Shell) stopIdleRuntime(p *alrt.Process, except string) error {
 		}
 	})
 	if busy {
-		return errors.New("这个执行者进程里还有别的任务在跑，而它的版本不能单独放开一个会话：等那些任务结束再接手，或更新运行时插件")
+		return errors.New(tx("这个执行者进程里还有别的任务在跑，而它的版本不能单独放开一个会话：等那些任务结束再接手，或更新运行时插件"))
 	}
 	return p.Stop(0)
 }

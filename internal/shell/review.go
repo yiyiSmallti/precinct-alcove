@@ -45,7 +45,7 @@ func (s *Shell) loadReview(d *diffState) {
 	if !d.reviewLoaded {
 		cs, err := s.reviews().List(key)
 		if err != nil {
-			d.reviewErr = "读不出评论：" + describe(err)
+			d.reviewErr = tx("读不出评论：") + describe(err)
 		}
 		d.comments, d.reviewLoaded = cs, true
 	}
@@ -58,7 +58,7 @@ func (s *Shell) saveReview(d *diffState) {
 	key, cs := reviewKey(d), append([]review.Comment(nil), d.comments...)
 	go func() {
 		if err := s.reviews().Save(key, cs); err != nil {
-			s.post(func() { d.reviewErr = "保存评论失败：" + describe(err) })
+			s.post(func() { d.reviewErr = tx("保存评论失败：") + describe(err) })
 		}
 	}()
 }
@@ -96,21 +96,21 @@ func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState) {
 			where += "-" + strconv.Itoa(d.selTo)
 		}
 		if d.selOld {
-			where += "（改动前）"
+			where += tx("（改动前）")
 		}
-		ui.Text(c, "评论 "+where).FontSize(12).FontWeight(600)
-		areaField(c, pal, &d.draft, btnM, true).Placeholder("要 agent 怎么改这几行").Label("评论内容").Lines(2, 6).AutoFocus()
+		ui.Text(c, tx("评论 ")+where).FontSize(12).FontWeight(600)
+		areaField(c, pal, &d.draft, btnM, true).Placeholder(tx("要 agent 怎么改这几行")).Label(tx("评论内容")).Lines(2, 6).AutoFocus()
 		ui.Row(c).Gap(4).Children(func() {
 			ui.Spacer(c)
-			if button(c, btnSecondary, "取消").Clicked() {
+			if button(c, btnSecondary, tx("取消")).Clicked() {
 				d.clearDiffSelection()
 				d.draft = ""
 			}
 			text := strings.TrimSpace(d.draft)
-			if usableButton(c, btnPrimary, "添加评论", text != "").Clicked() && text != "" {
+			if usableButton(c, btnPrimary, tx("添加评论"), text != "").Clicked() && text != "" {
 				lines := d.browser.quote(d)
 				if len(lines) == 0 {
-					d.browser.selectionErr = "选区有折叠或截短的内容，请展开后再试，或重新选行"
+					d.browser.selectionErr = tx("选区有折叠或截短的内容，请展开后再试，或重新选行")
 					return
 				}
 				d.comments = append(d.comments, review.Comment{ID: newID()[:12], File: d.selFile, From: d.selFrom, To: d.selTo,
@@ -129,20 +129,20 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 	t := c.Theme()
 	if reviewKey(d) == "" || len(d.comments) == 0 && d.reviewErr == "" {
 		if reviewKey(d) != "" && d.res != nil && len(d.res.Files) > 0 {
-			ui.Text(c, "点击或拖选多行写评论，攒好后一起发给 agent。").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tx("点击或拖选多行写评论，攒好后一起发给 agent。")).FontSize(12).TextColor(t.TextMuted)
 		}
 		return
 	}
 	unsent := 0
 	cardBox(c, pal, cardPlain).Key("review").Gap(4).Padding(8, 12).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "评审").FontSize(13).FontWeight(600).Grow(1)
+			ui.Text(c, tx("评审")).FontSize(13).FontWeight(600).Grow(1)
 			for _, cm := range d.comments {
 				if !cm.Sent() {
 					unsent++
 				}
 			}
-			if usableButton(c, btnPrimary, fmt.Sprintf("发给 agent（%d）", unsent), unsent > 0).Key("review-send").Clicked() && unsent > 0 {
+			if usableButton(c, btnPrimary, fmt.Sprintf(tx("发给 agent（%d）"), unsent), unsent > 0).Key("review-send").Clicked() && unsent > 0 {
 				s.sendReview(d)
 			}
 		})
@@ -157,13 +157,13 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 				ui.Text(c, cm.Text).FontSize(12.5).Grow(1).MinWidth(0).Selectable()
 				switch {
 				case cm.Resolved:
-					tag(c, pal, "可能已处理")
+					tag(c, pal, tx("可能已处理"))
 				case cm.Sent():
-					tag(c, pal, "已发出")
+					tag(c, pal, tx("已发出"))
 				default:
-					label := "删除"
+					label := tx("删除")
 					if s.danger.waiting("cm:" + cm.ID) {
-						label = "确认删除"
+						label = tx("确认删除")
 					}
 					if removalButton(c, label).Key("del:"+cm.ID).Clicked() && s.danger.press("cm:"+cm.ID) {
 						d.comments = append(d.comments[:i:i], d.comments[i+1:]...)
@@ -201,7 +201,7 @@ func (s *Shell) sendReview(d *diffState) {
 			err := s.App.EditPanelTask(context.Background(), plugin, id, map[string]any{"review": msg})
 			s.post(func() {
 				if err != nil {
-					d.reviewErr = "没发出去：" + describe(err)
+					d.reviewErr = tx("没发出去：") + describe(err)
 					return
 				}
 				mark()
@@ -219,13 +219,13 @@ func (s *Shell) sendReview(d *diffState) {
 		tk = v.tasks[id]
 	}
 	if tk == nil {
-		d.reviewErr = "没发出去：" + describe(errors.New("这个任务不在这台设备的任务列表里"))
+		d.reviewErr = tx("没发出去：") + describe(errors.New(tx("这个任务不在这台设备的任务列表里")))
 		return
 	}
 	if tk.isTerminal() {
 		// Into the TUI's input as a bracketed paste (ADR 0014 决定 4).
 		if tk.term == nil || tk.term.term == nil || !tk.term.sessionStarted {
-			d.reviewErr = "没发出去：终端会话里的程序没在跑"
+			d.reviewErr = tx("没发出去：终端会话里的程序没在跑")
 			return
 		}
 		s.terminalSend(v, tk, msg)

@@ -116,18 +116,18 @@ func (s *Shell) voiceSummary() string {
 	cfg := s.voice.cfg.Normalized()
 	switch {
 	case !cfg.Enabled:
-		return "已关闭"
+		return tx("已关闭")
 	case cfg.Engine == speech.EngineOpenAI:
-		return "已开启 · 使用接口 " + hostOf(cfg.Cloud.BaseURL)
+		return tx("已开启 · 使用接口 ") + hostOf(cfg.Cloud.BaseURL)
 	}
-	return "已开启 · 在本机识别"
+	return tx("已开启 · 在本机识别")
 }
 
 func (s *Shell) voiceSettings(c *ui.Context, pal *palette) {
 	if s.App == nil {
 		return
 	}
-	s.collapsibleGroup(c, pal, voiceSection, "语音输入", s.voiceSummary(), false, func() { s.voiceRows(c, pal) })
+	s.collapsibleGroup(c, pal, voiceSection, tx("语音输入"), s.voiceSummary(), false, func() { s.voiceRows(c, pal) })
 }
 
 // voiceChoice is a setting with a few values, saved as it is picked.
@@ -162,7 +162,7 @@ func (s *Shell) voiceToggle(c *ui.Context, pal *palette, label, hint string, on 
 
 func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 	cfg := s.voice.cfg.Normalized()
-	s.voiceToggle(c, pal, "语音输入", "开启后，输入框里会多一个麦克风按钮。只有你按下它或快捷键时才会录音。", cfg.Enabled,
+	s.voiceToggle(c, pal, tx("语音输入"), tx("开启后，输入框里会多一个麦克风按钮。只有你按下它或快捷键时才会录音。"), cfg.Enabled,
 		func(v *speech.Settings, on bool) { v.Enabled = on })
 	if !cfg.Enabled {
 		return

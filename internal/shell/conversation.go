@@ -104,7 +104,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	s.agentHead(c, pal, v, tk, &h)
 	h.actions = func() {
 		if ct, ok := s.dispatchContact(tk); ok {
-			if smallButton(c, btnGhost, "返回 "+ct.Name).MaxWidth(144).Tooltip(ct.Name).Clicked() {
+			if smallButton(c, btnGhost, tx("返回 ")+ct.Name).MaxWidth(144).Tooltip(ct.Name).Clicked() {
 				if ct.ID == bots.IndexID {
 					s.openIndex()
 				} else {
@@ -124,15 +124,15 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		s.overviewButton(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
-		more := iconButton(c, pal, icMore, "更多操作", false)
+		more := iconButton(c, pal, icMore, tx("更多操作"), false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			s.deskEntry(m, v)
 			if tk.isTerminal() && s.isRemote() {
 				if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
-					if m.Item("继续").Disabled(!s.canControlDesktop()).Chosen() {
+					if m.Item(tx("继续")).Disabled(!s.canControlDesktop()).Chosen() {
 						s.resumeHostTerminal(v, tk)
 					}
-				} else if m.Item("终端画面").Chosen() {
+				} else if m.Item(tx("终端画面")).Chosen() {
 					v.desk.showHostScreen(tk)
 				}
 			}
@@ -140,34 +140,34 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			// agent session; the task takes no input meanwhile.
 			switch why := s.handoverBlocked(v, tk); why {
 			case "":
-				if m.Item("在终端里打开").Chosen() {
+				if m.Item(tx("在终端里打开")).Chosen() {
 					s.openInTerminal(v, tk)
 				}
 			case "-":
 			default:
-				m.Item("在终端里打开").Disabled(true)
+				m.Item(tx("在终端里打开")).Disabled(true)
 			}
 			s.switchMenu(m, v, tk)
 			s.gitMenu(m, v, tk)
 			if tk.meta.Worktree == nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
-				if m.Item("查看改动").Chosen() {
+				if m.Item(tx("查看改动")).Chosen() {
 					s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
 				}
 			}
 			if tk.meta.Worktree != nil {
-				if m.Item("查看改动").Chosen() {
+				if m.Item(tx("查看改动")).Chosen() {
 					s.openTaskDiff(v.ws.ID, tk.meta.ID)
 				}
 				busy := sess.Running() || tk.merging
-				if m.Item("合并到工作区").Disabled(busy).Chosen() {
+				if m.Item(tx("合并到工作区")).Disabled(busy).Chosen() {
 					s.mergeTask(v, tk)
 				}
 			}
-			if m.Item("从列表移除").Disabled(sess.Running()).Chosen() {
+			if m.Item(tx("从列表移除")).Disabled(sess.Running()).Chosen() {
 				s.removeTask(v, tk)
 			}
 			if tk.confirmDiscard {
-				if m.Item("丢弃改动并删除").Disabled(sess.Running()).Chosen() {
+				if m.Item(tx("丢弃改动并删除")).Disabled(sess.Running()).Chosen() {
 					tk.confirmDiscard = false
 					s.forgetDiscard(v, tk, true)
 				}
@@ -207,12 +207,12 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			ui.Column(c).Padding(28, 32, 16).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 					if len(sess.Entries) == 0 && !running {
-						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
+						msg := tx("在下面输入，Alcove 会在这个文件夹里执行。")
 						if tk.legacy {
-							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
+							msg = tx("这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。")
 						}
 						if readOnly {
-							msg = "此任务没有保存在 Alcove 中的转录。"
+							msg = tx("此任务没有保存在 Alcove 中的转录。")
 						}
 						ui.Text(c, msg).TextColor(t.TextMuted)
 					}
@@ -244,7 +244,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					// The composer knows this task's executor is gone: it is
 					// disabled, and its placeholder says what it waits for.
 					s.composer(c, pal, v, tk, &tk.input, "task:"+tk.meta.ID,
-						"装好前不能发消息", 1, false, func(string) {}, nil)
+						tx("装好前不能发消息"), 1, false, func(string) {}, nil)
 					return
 				}
 				s.vaultCard(c, pal, v, tk)
@@ -256,7 +256,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				s.handedNotes(c, pal, v, tk)
 				held := tk.meta.HeldBy != "" || tk.meta.HandedTo != ""
 				if tk.meta.HeldBy != "" {
-					noteBar(c, pal, icTerminal, "你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。", "去终端", func() {
+					noteBar(c, pal, icTerminal, tx("你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。"), tx("去终端"), func() {
 						s.openTask(v, tk.meta.HeldBy)
 					})
 				}
@@ -324,12 +324,12 @@ func (s *Shell) taskState(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	}
 	began := tk.turnBegan()
 	if st.mark != markRun || began.IsZero() || !tk.session.Running() && !tk.starting {
-		statusTag(c, pal, st.mark, st.word)
+		statusTag(c, pal, st.mark, tx(st.word))
 		return
 	}
 	d := max(0, s.nowT().Sub(began))
 	c.After(time.Second - d%time.Second)
-	clockTag(c, pal, st.mark, st.word, clockWords(d))
+	clockTag(c, pal, st.mark, tx(st.word), clockWords(d))
 }
 
 // clockTag is statusTag with the turn's clock after its word, from the
@@ -340,11 +340,11 @@ func clockTag(c *ui.Context, pal *palette, m mark, word, clock string) {
 	t := c.Theme()
 	col := markColor(c, pal, m)
 	ink := tagInk(t, pal, col)
-	slot, _ := c.MeasureText(0, ui.Span{Text: "00 秒", Size: 12, Weight: 500})
+	slot, _ := c.MeasureText(0, ui.Span{Text: tx("00 秒"), Size: 12, Weight: 500})
 	ui.Row(c).Key("state-clock").Height(tagH).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(radM).
 		Background(col.Alpha(0.12)).Shrink(0).Children(func() {
 		stateMark(c, pal, m)
-		ui.Text(c, word+" ·").FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(c, tx(word)+" ·").FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
 		ui.Text(c, clock).Key("clock").FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(ink).SingleLine().MinWidth(slot)
 	})
 }
@@ -376,10 +376,10 @@ const (
 func followUpHint(v *wsView, tk *taskView) string {
 	running := tk.session.Running() || tk.starting
 	if running && waitingOnUser(v, tk) {
-		return waitFollowUp
+		return tx(waitFollowUp)
 	}
 	if running {
-		return followUp
+		return tx(followUp)
 	}
 	var f *failure
 	if tk.err != "" {
@@ -388,9 +388,9 @@ func followUpHint(v *wsView, tk *taskView) string {
 	} else if e := endedShort(tk.session); e != nil {
 		if !e.IsError {
 			if stoppedByUser(e) {
-				return stopFollowUp
+				return tx(stopFollowUp)
 			}
-			return followUp
+			return tx(followUp)
 		}
 		ff := noticeFailure(noticeParts(e.Text))
 		f = &ff
@@ -398,11 +398,11 @@ func followUpHint(v *wsView, tk *taskView) string {
 	switch {
 	case f == nil:
 	case f.Action == actKey:
-		return keyFollowUp
+		return tx(keyFollowUp)
 	case f.Action == actRetry:
-		return retryFollowUp
+		return tx(retryFollowUp)
 	}
-	return followUp
+	return tx(followUp)
 }
 
 // waitCards are the cards a task waits on the user for: its approvals, then
@@ -429,7 +429,7 @@ func (s *Shell) pinnedCards(c *ui.Context, pal *palette, v *wsView, as []*approv
 func (s *Shell) allChangesRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	t := c.Theme()
 	r := ui.Row(c).Key("all").Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).
-		Cursor(ui.CursorPointer).Focusable().Label("查看全部改动").Transition(fade)
+		Cursor(ui.CursorPointer).Focusable().Label(tx("查看全部改动")).Transition(fade)
 	if r.Hovered() {
 		r.Background(pal.hover)
 	}
@@ -437,7 +437,7 @@ func (s *Shell) allChangesRow(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		ui.Icon(c, icList).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
 		// The title bar carries the count of files and lines; the way in says
 		// what it opens and no figures twice.
-		ui.Text(c, "查看全部改动").FontSize(12.5).Grow(1).MinWidth(0)
+		ui.Text(c, tx("查看全部改动")).FontSize(12.5).Grow(1).MinWidth(0)
 	})
 	if r.Clicked() {
 		s.filesMenu = false
@@ -452,7 +452,7 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, fil
 	t := c.Theme()
 	for _, f := range files {
 		abs := absIn(dir, f.path)
-		r := ui.Row(c).Key(f.path).Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(f.path).Tooltip("打开 " + abs).Transition(fade)
+		r := ui.Row(c).Key(f.path).Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(f.path).Tooltip(tx("打开 ") + abs).Transition(fade)
 		hot := r.Hovered()
 		if hot {
 			r.Background(pal.hover)
@@ -493,9 +493,9 @@ func fileName(c *ui.Context, pal *palette, f fileChange, name string) ui.Element
 	txt := ui.Text(c, name).SingleLine().Ellipsis("…").MinWidth(0)
 	switch {
 	case f.deleted:
-		txt.TextColor(t.Danger).Strikethrough().DecorationColor(t.Danger).Tooltip("已删除")
+		txt.TextColor(t.Danger).Strikethrough().DecorationColor(t.Danger).Tooltip(tx("已删除"))
 	case f.created:
-		txt.TextColor(pal.link).Tooltip("新文件")
+		txt.TextColor(pal.link).Tooltip(tx("新文件"))
 	default:
 		txt.TextColor(pal.link)
 	}
@@ -538,22 +538,22 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	ui.Column(c).Key("queue").Gap(4).Children(func() {
 		for i, st := range tk.steering {
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
-				markTag(c, pal, t.Accent, "即将插入")
+				markTag(c, pal, t.Accent, tx("即将插入"))
 				ui.Text(c, singleLinePreview(st)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		if tk.pendingImmediate != "" {
 			ui.Row(c).Key("pending-immediate").Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
-				markTag(c, pal, t.Accent, "即将发送")
+				markTag(c, pal, t.Accent, tx("即将发送"))
 				ui.Text(c, singleLinePreview(tk.pendingImmediate)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		for _, q := range tk.queued {
 			q := q
 			ui.Row(c).Key("q:"+q.id).Gap(8).AlignItems(ui.Center).Padding(4, 8, 4, 12).Radius(radL).Border(1, pal.edge).Background(pal.code).Children(func() {
-				tag(c, pal, "排队")
+				tag(c, pal, tx("排队"))
 				ui.Text(c, singleLinePreview(q.text)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				if smallButton(c, btnGhost, "撤回编辑").Key("recall:" + q.id).Clicked() {
+				if smallButton(c, btnGhost, tx("撤回编辑")).Key("recall:" + q.id).Clicked() {
 					s.recallQueued(tk, input, q.id)
 					return
 				}
@@ -561,17 +561,17 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					// Put in at once, it cannot be taken back: the runtime
 					// takes it with no way to drop it again, so the button
 					// asks first.
-					ui.Text(c, "插入后不能撤回").FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
-					if smallButton(c, btnPrimary, "插入").Key("insert-yes:" + q.id).Clicked() {
+					ui.Text(c, tx("插入后不能撤回")).FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
+					if smallButton(c, btnPrimary, tx("插入")).Key("insert-yes:" + q.id).Clicked() {
 						tk.confirmInsert = ""
 						s.promoteQueued(v, tk, q.id)
 					}
-					if smallButton(c, btnGhost, "取消").Key("insert-no:" + q.id).Clicked() {
+					if smallButton(c, btnGhost, tx("取消")).Key("insert-no:" + q.id).Clicked() {
 						tk.confirmInsert = ""
 					}
 					return
 				}
-				if smallButton(c, btnSecondary, "插入").Key("insert:" + q.id).Clicked() {
+				if smallButton(c, btnSecondary, tx("插入")).Key("insert:" + q.id).Clicked() {
 					tk.confirmInsert = q.id
 				}
 			})
@@ -616,7 +616,7 @@ func (s *Shell) waitBar(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	ui.Row(c).Key("runwait:"+tk.meta.ID).Height(28).Gap(4).Padding(0, 4).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, icClock).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, "等当前任务结束后开始").FontSize(12.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
+		ui.Text(c, tx("等当前任务结束后开始")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
 		for i, sid := range w.Occupants {
 			sid := sid
 			name := sid
@@ -629,17 +629,17 @@ func (s *Shell) waitBar(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		}
 		ui.Spacer(c)
 		if tk.confirmRestart {
-			ui.Text(c, "会中断正在跑的任务").FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
-			if smallButton(c, btnDanger, "现在重启").Key("runwait-yes:" + tk.meta.ID).Clicked() {
+			ui.Text(c, tx("会中断正在跑的任务")).FontSize(12).TextColor(t.Danger).Shrink(0).SingleLine()
+			if smallButton(c, btnDanger, tx("现在重启")).Key("runwait-yes:" + tk.meta.ID).Clicked() {
 				tk.confirmRestart = false
 				s.App.RestartForWaiting(v.ws.ID, tk.meta.ID)
 			}
-			if smallButton(c, btnGhost, "取消").Key("runwait-no:" + tk.meta.ID).Clicked() {
+			if smallButton(c, btnGhost, tx("取消")).Key("runwait-no:" + tk.meta.ID).Clicked() {
 				tk.confirmRestart = false
 			}
 			return
 		}
-		if smallButton(c, btnSecondary, "现在重启").Key("runwait-ask:" + tk.meta.ID).Clicked() {
+		if smallButton(c, btnSecondary, tx("现在重启")).Key("runwait-ask:" + tk.meta.ID).Clicked() {
 			tk.confirmRestart = true
 		}
 	})
@@ -668,7 +668,7 @@ func (s *Shell) recallQueued(tk *taskView, input *string, id string) {
 
 func singleLinePreview(s string) string {
 	if body, files := splitAttachments(s); len(files) > 0 {
-		s = fmt.Sprintf("%s（%d 个附件）", body, len(files))
+		s = fmt.Sprintf(tx("%s（%d 个附件）"), body, len(files))
 	}
 	return strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", " "), "\n", " "))
 }
@@ -813,11 +813,11 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 				s.entryThumbs(c, e)
 				text, files := splitAttachments(e.Text)
 				if d, ok := dispatchFor(tk, e); ok {
-					ui.Text(c, s.dispatchSource(v, tk)+" 派发 · "+d.Title).FontSize(13).FontWeight(600)
+					ui.Text(c, s.dispatchSource(v, tk)+tx(" 派发 · ")+d.Title).FontSize(13).FontWeight(600)
 					ui.Text(c, d.requirement()).FontSize(14).Selectable().LineHeight(1.5)
 					if d.Trigger.Text != "" && d.Trigger.Text != d.requirement() {
 						k := "original:" + e.Key
-						if smallButton(c, btnGhost, map[bool]string{true: "收起原始请求", false: "查看原始请求"}[tk.open[k]]).Clicked() {
+						if smallButton(c, btnGhost, map[bool]string{true: tx("收起原始请求"), false: tx("查看原始请求")}[tk.open[k]]).Clicked() {
 							tk.open[k] = !tk.open[k]
 						}
 						if tk.open[k] {
@@ -882,7 +882,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		c.After(time.Minute - quiet%time.Minute)
 		if quiet >= time.Minute {
 			elapsed := now.Sub(tk.turnAt).Truncate(time.Minute)
-			line := fmt.Sprintf("已运行 %s · 过去 %s没有新输出", tookWords(elapsed), tookWords(quiet.Truncate(time.Minute)))
+			line := fmt.Sprintf(tx("已运行 %s · 过去 %s没有新输出"), tookWords(elapsed), tookWords(quiet.Truncate(time.Minute)))
 			ui.Text(c, line).Key("turn-quiet").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		}
 	}
@@ -972,8 +972,8 @@ func decisionMark(c *ui.Context, pal *palette, d decision) {
 	if d.choice != "允许" {
 		col = pal.stopped
 	}
-	ui.Text(c, "已"+d.choice).FontSize(10.5).FontWeight(600).Padding(1, 4).Radius(radS).Shrink(0).SingleLine().
-		TextColor(tagInk(t, pal, col)).Background(col.Alpha(0.12)).Tooltip(d.text)
+	ui.Text(c, d.answerLabel()).FontSize(10.5).FontWeight(600).Padding(1, 4).Radius(radS).Shrink(0).SingleLine().
+		TextColor(tagInk(t, pal, col)).Background(col.Alpha(0.12)).Tooltip(d.answerText())
 }
 
 // decisionTag is, on a folded stretch's line, the answer given on one of its
@@ -996,7 +996,7 @@ func (s *Shell) decidedLine(c *ui.Context, pal *palette, tk *taskView, d decisio
 	key := fmt.Sprintf("decided:%d", d.n)
 	open := tk.open[key]
 	ui.Column(c).Key(key).Gap(2).Children(func() {
-		row := fadeBlock(timelineRow(c).Label("展开你" + d.choice + "的内容").Cursor(ui.CursorPointer).Focusable().Transition(fade))
+		row := fadeBlock(timelineRow(c).Label(d.expandLabel()).Cursor(ui.CursorPointer).Focusable().Transition(fade))
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}
@@ -1004,7 +1004,7 @@ func (s *Shell) decidedLine(c *ui.Context, pal *palette, tk *taskView, d decisio
 			ui.Row(c).Size(slotW, slotW).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Icon(c, icShield).Size(12, 12).TextColor(pal.subtle)
 			})
-			ui.Text(c, d.text).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, d.answerText()).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			stepChevron(c, pal, open)
 			ui.Spacer(c)
 		})
@@ -1403,7 +1403,7 @@ func (s *Shell) turnOld(c *ui.Context, pal *palette, tk *taskView, key string, n
 	t := c.Theme()
 	k := "turnold:" + key
 	fold := tk.open[k]
-	label := fmt.Sprintf("前面还有 %d 段 · 展开", n)
+	label := txn("前面还有 %d 段 · 展开", n)
 	row := timelineRow(c).Key(k).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if row.Hovered() {
 		row.Background(pal.hover)
@@ -1486,13 +1486,13 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	// the stop's row under it says what was cut.
 	parts := []string{what}
 	if stopped > 0 && calls > 1 {
-		parts = append(parts, fmt.Sprintf("%d 个已停止", stopped))
+		parts = append(parts, fmt.Sprintf(tx("%d 个已停止"), stopped))
 	}
 	failWords := ""
 	// An open group shows its failed steps, each already saying 失败 once:
 	// the count belongs to the folded line alone.
 	if failed > 0 && !open {
-		failWords = fmt.Sprintf("%d 条失败", failed)
+		failWords = fmt.Sprintf(tx("%d 条失败"), failed)
 	}
 	label := strings.Join(parts, " · ")
 	if failWords != "" {
@@ -1570,9 +1570,9 @@ func (s *Shell) liveSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	ui.Column(c).Key(key).Gap(2).Children(func() {
 		if len(rows) > 3 {
 			all := "all:" + key
-			label := fmt.Sprintf("最近 3 条 · 展开全部 %d 条", len(rows))
+			label := fmt.Sprintf(tx("最近 3 条 · 展开全部 %d 条"), len(rows))
 			if tk.open[all] {
-				label = "只看最近 3 条"
+				label = tx("只看最近 3 条")
 			}
 			if smallButton(c, btnGhost, label).AlignSelf(ui.Start).Clicked() {
 				tk.open[all] = !tk.open[all]
@@ -1731,18 +1731,18 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	t := c.Theme()
 	answered, wrong := s.answeredBy(v, blocks)
 	steps := turnCount(tk, blocks)
-	parts := []string{fmt.Sprintf("共 %d 步", steps.total)}
+	parts := []string{txn("共 %d 步", steps.total)}
 	if took := tk.turnTook[turn]; took >= 2*time.Second {
 		parts = append(parts, tookWords(took))
 	}
 	label := strings.Join(parts, " · ")
-	act := "展开步骤"
+	act := tx("展开步骤")
 	if open {
-		act = "收起步骤"
+		act = tx("收起步骤")
 	}
 	tip := act
 	if answered != "" {
-		tip += " · 由 " + s.modelTitle(answered) + " 回答"
+		tip += fmt.Sprintf(tx(" · 由 %s 回答"), s.modelTitle(answered))
 	}
 	row := fadeBlock(timelineRow(c).Key("foot:" + key).Label(label + " " + act).Tooltip(tip).
 		Cursor(ui.CursorPointer).Focusable().Transition(fade))
@@ -1898,11 +1898,11 @@ func (s *Shell) turnModelMark(c *ui.Context, pal *palette, v *wsView, answered s
 		got, want = s.modelRelease(answered), s.modelRelease(asked)
 	}
 	if asked != "" && !sameModel(answered, asked) {
-		word = "实际 " + got + "（选的 " + want + "）"
+		word = tx("实际 ") + got + tx("（选的 ") + want + tx("）")
 	}
 	e := ui.Text(c, word).FontSize(11.5).TextColor(pal.subtle).Shrink(0).SingleLine()
 	if asked != "" && !sameModel(answered, asked) {
-		e.TextColor(t.Danger).Tooltip("这一轮是 " + got + " 答的，不是芯片选的 " + want)
+		e.TextColor(t.Danger).Tooltip(tx("这一轮是 ") + got + tx(" 答的，不是芯片选的 ") + want)
 	}
 }
 
@@ -1915,12 +1915,12 @@ func (s *Shell) idleTurnLine(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	key := "idle:" + tk.meta.ID
 	timelineRow(c).Key(key).Height(28).Children(func() {
 		stepGutter(c, pal, gutterFail)
-		ui.Text(c, wordIdle).FontSize(13).TextColor(t.Danger).SingleLine()
-		ui.Text(c, "没有调用任何工具").FontSize(12).TextColor(pal.subtle).Shrink(0)
+		ui.Text(c, tx(wordIdle)).FontSize(13).TextColor(t.Danger).SingleLine()
+		ui.Text(c, tx("没有调用任何工具")).FontSize(12).TextColor(pal.subtle).Shrink(0)
 		if answered != "" {
 			s.turnModelMark(c, pal, v, answered)
 		}
-		if smallButton(c, btnSecondary, "继续").Key(key + ":go").Clicked() {
+		if smallButton(c, btnSecondary, tx("继续")).Key(key + ":go").Clicked() {
 			s.send(v, tk, "继续")
 		}
 		ui.Spacer(c)
@@ -1941,7 +1941,7 @@ func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			case events.Compaction:
 				timelineRow(c).Key(e.Key).Children(func() {
 					stepGutter(c, pal, gutterNone)
-					ui.Text(c, "压缩了上下文").FontSize(12.5).TextColor(pal.subtle)
+					ui.Text(c, tx("压缩了上下文")).FontSize(12.5).TextColor(pal.subtle)
 				})
 			default:
 				s.stepRow(c, pal, v, tk, e, ch)
@@ -2059,9 +2059,9 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		case decided:
 			decisionMark(c, pal, d)
 		case note != "":
-			markTag(c, pal, pal.subtle, note)
+			markTag(c, pal, pal.subtle, tx(note))
 		case e.IsError && !cut && !(open && failedCommand(e)):
-			markTag(c, pal, t.Danger, "失败")
+			markTag(c, pal, t.Danger, tx("失败"))
 		}
 		// What the step touched, after its words: the file's type, and the
 		// lines it gained and lost. The row says all of it, so the diff
@@ -2095,16 +2095,16 @@ func (s *Shell) stepLabel(v *wsView, tk *taskView, e *events.Entry) (string, boo
 		brief += commandOutcome(e)
 	}
 	if brief == "" {
-		brief = toolVerb(e.ToolName)
+		brief = tx(toolVerb(e.ToolName))
 	}
-	if strings.HasPrefix(brief, "运行命令") && tk != nil {
+	if strings.HasPrefix(brief, tx("运行命令")) && tk != nil {
 		if said := tk.intents[e.Key]; said != "" {
-			brief, mono = said+strings.TrimPrefix(brief, "运行命令"), false
+			brief, mono = said+strings.TrimPrefix(brief, tx("运行命令")), false
 		}
 	}
 	// A file the user attached is in Alcove's data: by its name.
 	if s.App != nil && mono && strings.HasPrefix(brief, filepath.Join(s.App.Layout.Root, "attachments")+string(filepath.Separator)) {
-		return "附件 " + filepath.Base(brief), false
+		return tx("附件 ") + filepath.Base(brief), false
 	}
 	dir := ""
 	if v != nil {
@@ -2198,7 +2198,7 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 	}
 	if d := strings.TrimSpace(jsonString(e.Args, "description")); d != "" {
 		if sensitiveTerminalLine.MatchString(d) {
-			return "运行命令", false
+			return tx("运行命令"), false
 		}
 		return oneLine(d), false
 	}
@@ -2207,7 +2207,7 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 		if w := commandWords(firstString(e.Args, "command", "cmd")); w != "" {
 			return w, false
 		}
-		return "运行命令", false
+		return tx("运行命令"), false
 	case "读取文件", "写入文件", "修改文件", "查看目录":
 		// The user's home is ~ in a step, as in any path the window shows.
 		return shortDir(oneLine(argPath(e.Args))), true
@@ -2223,7 +2223,7 @@ func stepDoing(e *events.Entry) string {
 	if w := botToolWords(e); w != "" {
 		return w
 	}
-	verb := toolVerb(e.ToolName)
+	verb := tx(toolVerb(e.ToolName))
 	if commandTool(e.ToolName) {
 		if d := strings.TrimSpace(jsonString(e.Args, "description")); d != "" && !sensitiveTerminalLine.MatchString(d) {
 			return clip(oneLine(d), 60)
@@ -2251,13 +2251,13 @@ func commandOutcome(e *events.Entry) string {
 		return ""
 	}
 	if strings.Contains(e.Result, "command not found:") || strings.Contains(e.Result, ": command not found") {
-		return " · 未找到命令"
+		return tx(" · 未找到命令")
 	}
 	if code, ok := commandExit(e); e.IsError && ok {
-		return " · 命令失败（代码 " + code + "）"
+		return tx(" · 命令失败（代码 ") + code + "）"
 	}
 	if code, ok := exitedNonZero(e); ok {
-		return " · 命令失败（代码 " + code + "）"
+		return tx(" · 命令失败（代码 ") + code + "）"
 	}
 	return ""
 }
@@ -2290,7 +2290,7 @@ func commandWords(cmd string) string {
 	// as ~ before the line is checked for one.
 	head := shortHomePaths(shortDir(commandHead(innerCommand(cmd))))
 	if sensitiveTerminalLine.MatchString(head) {
-		return "运行命令"
+		return tx("运行命令")
 	}
 	words := strings.Fields(head)
 	if len(words) == 0 {
@@ -2311,7 +2311,7 @@ func commandWords(cmd string) string {
 		keep = append(keep, w)
 		break
 	}
-	return "运行 " + strings.Join(keep, " ")
+	return tx("运行 ") + strings.Join(keep, " ")
 }
 
 // commandHead is the first of a command's parts: what stands before the
@@ -2330,11 +2330,11 @@ func commandHead(cmd string) string {
 func tookWords(d time.Duration) string {
 	switch {
 	case d < time.Minute:
-		return fmt.Sprintf("%d 秒", max(1, int(d.Round(time.Second)/time.Second)))
+		return fmt.Sprintf(tx("%d 秒"), max(1, int(d.Round(time.Second)/time.Second)))
 	case d < time.Hour:
-		return fmt.Sprintf("%d 分钟", int(d.Round(time.Minute)/time.Minute))
+		return fmt.Sprintf(tx("%d 分钟"), int(d.Round(time.Minute)/time.Minute))
 	}
-	return fmt.Sprintf("%d 小时 %d 分钟", int(d/time.Hour), int(d/time.Minute)%60)
+	return fmt.Sprintf(tx("%d 小时 %d 分钟"), int(d/time.Hour), int(d/time.Minute)%60)
 }
 
 // liveHere reports whether the conversation itself says what a task at work
@@ -2384,14 +2384,14 @@ func (s *Shell) thinkLabel(c *ui.Context, tk *taskView, es []*events.Entry) stri
 	for _, e := range es {
 		d, ok := s.thinkTime(tk, e)
 		if !ok {
-			return "思考"
+			return tx("思考")
 		}
 		if _, live := tk.stepAt[e.Key]; live {
 			c.After(time.Second - d%time.Second)
 		}
 		took += d
 	}
-	return "思考 " + clockWords(took)
+	return tx("思考 ") + clockWords(took)
 }
 
 // thinkTime is how long a stretch of thinking has gone on while it still
@@ -2445,13 +2445,13 @@ func (s *Shell) replyHead(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				// A card the turn waits on says what for, right under it.
 			default:
 				dot()
-				ui.Text(c, wordThinking).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
+				ui.Text(c, tx(wordThinking)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
 				if began := tk.turnBegan(); !began.IsZero() {
 					dot()
 					d := max(0, s.nowT().Sub(began))
 					c.After(time.Second - d%time.Second)
 					ui.Text(c, clockWords(d)).Key("turn-clock").FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).
-						Tooltip("这一轮已运行的时间").SingleLine().Shrink(0)
+						Tooltip(tx("这一轮已运行的时间")).SingleLine().Shrink(0)
 				}
 			}
 			ui.Spacer(c)
@@ -2550,7 +2550,7 @@ func (s *Shell) turnClock(c *ui.Context, pal *palette, tk *taskView) {
 	d := max(0, s.nowT().Sub(tk.turnAt))
 	c.After(time.Second - d%time.Second)
 	ui.Text(c, clockWords(d)).Key("turn-clock").FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).
-		Tooltip("这一轮已运行的时间").SingleLine().Shrink(0)
+		Tooltip(tx("这一轮已运行的时间")).SingleLine().Shrink(0)
 }
 
 // clockWords is a running turn's or step's time to the second. Both clocks
@@ -2560,11 +2560,11 @@ func clockWords(d time.Duration) string {
 	n := max(1, int(d/time.Second))
 	switch {
 	case n < 60:
-		return fmt.Sprintf("%d 秒", n)
+		return fmt.Sprintf(tx("%d 秒"), n)
 	case n < 3600:
-		return fmt.Sprintf("%d 分 %02d 秒", n/60, n%60)
+		return fmt.Sprintf(tx("%d 分 %02d 秒"), n/60, n%60)
 	}
-	return fmt.Sprintf("%d 小时 %02d 分", n/3600, n/60%60)
+	return fmt.Sprintf(tx("%d 小时 %02d 分"), n/3600, n/60%60)
 }
 
 // noticeRow is how a turn that did not complete ended, on its own line,
@@ -2623,7 +2623,7 @@ func (s *Shell) stopRow(c *ui.Context, pal *palette, e *events.Entry, what strin
 	switch {
 	case marked:
 	case what != "":
-		line = "中断了「" + clip(what, 60) + "」"
+		line = tx("中断了「") + clip(what, 60) + "」"
 	case why != "":
 		line = why
 	}
@@ -2638,7 +2638,7 @@ func (s *Shell) stopRow(c *ui.Context, pal *palette, e *events.Entry, what strin
 			ui.Text(c, "· "+line).FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Selectable().Shrink(1).MinWidth(0)
 		}
 		if resume != nil {
-			if smallButton(c, btnSecondary, "继续").Key("stop:"+e.Key+":go").Margin(0, 0, 0, 8).Tooltip("从停下的地方接着做").Shrink(0).Clicked() {
+			if smallButton(c, btnSecondary, tx("继续")).Key("stop:"+e.Key+":go").Margin(0, 0, 0, 8).Tooltip(tx("从停下的地方接着做")).Shrink(0).Clicked() {
 				resume()
 			}
 		}
@@ -2683,7 +2683,7 @@ func (s *Shell) turnFiles(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	cardBox(c, pal, cardPlain).Key("files:" + turn).Children(func() {
 		ui.Row(c).Padding(8, 12, 1).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icPencil).Size(13, 13).TextColor(pal.subtle).Shrink(0)
-			ui.Text(c, "改动的文件").FontSize(12.5).FontWeight(600).SingleLine().Shrink(0)
+			ui.Text(c, tx("改动的文件")).FontSize(12.5).FontWeight(600).SingleLine().Shrink(0)
 			ui.Spacer(c)
 			changeSummary(c, pal, pal.content, len(files), ch.added, ch.removed)
 		})
@@ -2809,17 +2809,17 @@ func foldPhrase(verb string, n int, what string) string {
 		case "读取文件", "写入文件", "修改文件":
 			what = filepath.Base(what)
 		case "子代理":
-			return "派子代理" + what
+			return tx("派子代理") + what
 		}
 		if known {
-			return w[0] + " " + what
+			return tx(w[0]) + " " + what
 		}
-		return verb + " " + what
+		return tx(verb) + " " + what
 	}
 	if known {
-		return fmt.Sprintf("%s %d %s", w[0], n, w[1])
+		return fmt.Sprintf("%s %d %s", tx(w[0]), n, tx(w[1]))
 	}
-	return fmt.Sprintf("%s %d 次", verb, n)
+	return fmt.Sprintf(tx("%s %d 次"), tx(verb), n)
 }
 
 func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, quiet bool) {
@@ -2865,10 +2865,10 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			if e.IsError && !quiet {
 				exit = exitWord(e.Result)
 				if e.ExitCode != nil {
-					exit = fmt.Sprintf("命令失败（代码 %d）", *e.ExitCode)
+					exit = fmt.Sprintf(tx("命令失败（代码 %d）"), *e.ExitCode)
 				}
 			} else if quiet && e.ExitCode != nil {
-				out = strings.TrimRight(out, "\n") + fmt.Sprintf("\n退出状态 %d", *e.ExitCode)
+				out = strings.TrimRight(out, "\n") + fmt.Sprintf(tx("\n退出状态 %d"), *e.ExitCode)
 			}
 			terminal(c, pal, shortHomePaths(shortDir(str("command", "cmd"))), out, exit)
 			if e.IsError && !quiet {
@@ -2924,7 +2924,7 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		default:
 			// An argument alone is on the step's line already.
 			if e.Args != "" && (!complete || len(args) > 1) {
-				label("参数")
+				label(tx("参数"))
 				if e.Streaming {
 					liveCodeBox(c, pal, "…"+events.Tail(e.Args, 2000))
 				} else {
@@ -2932,11 +2932,11 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 				}
 			}
 			if e.Result == "" && e.Output != "" {
-				label("输出（运行中）")
+				label(tx("输出（运行中）"))
 				codeBox(c, pal, tailLines(e.Output, 40), true)
 			}
 			if e.Result != "" {
-				label("输出")
+				label(tx("输出"))
 				box := codeBox(c, pal, clip(e.Result, 4000), true)
 				if e.IsError {
 					box.TextColor(t.Danger)
@@ -2956,10 +2956,10 @@ func (s *Shell) stepOut(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		return
 	}
 	ui.Row(c).Key("redo:" + e.Key).Gap(8).AlignItems(ui.Center).Children(func() {
-		if smallButton(c, btnSecondary, "再跑一次").Clicked() {
+		if smallButton(c, btnSecondary, tx("再跑一次")).Clicked() {
 			s.send(v, tk, "再跑一次："+oneLine(cmd))
 		}
-		if smallButton(c, btnSecondary, "换个做法").Clicked() {
+		if smallButton(c, btnSecondary, tx("换个做法")).Clicked() {
 			s.send(v, tk, "刚才那条命令失败了，换个做法接着做。")
 		}
 	})
@@ -3007,7 +3007,7 @@ func (s *Shell) openAction(c *ui.Context, v *wsView, dir, p string) {
 	}
 	abs := absIn(dir, p)
 	ui.Row(c).Justify(ui.End).Children(func() {
-		if smallButton(c, btnGhost, "打开").Clicked() {
+		if smallButton(c, btnGhost, tx("打开")).Clicked() {
 			s.openPath(v.ws.ID, abs)
 		}
 	})
@@ -3023,7 +3023,7 @@ func (s *Shell) pathLine(c *ui.Context, pal *palette, v *wsView, dir, p string) 
 		fileTypeIcon(c, pal, p, 13)
 		ui.Text(c, relTo(dir, p)).FontSize(12.5).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
 		fileTypeTag(c, pal, p)
-		if s.OpenPath != nil && smallButton(c, btnGhost, "打开").Clicked() {
+		if s.OpenPath != nil && smallButton(c, btnGhost, tx("打开")).Clicked() {
 			s.openPath(v.ws.ID, abs)
 		}
 	})
@@ -3068,9 +3068,9 @@ func liveCodeBox(c *ui.Context, pal *palette, text string) {
 // a result that does not say one still says the command failed.
 func exitWord(result string) string {
 	if code, ok := exitStatus(result); ok {
-		return "命令失败（代码 " + code + "）"
+		return tx("命令失败（代码 ") + code + "）"
 	}
-	return "这条命令失败了"
+	return tx("这条命令失败了")
 }
 
 // exitLine is a line of a result that only names its exit code, the same
@@ -3097,7 +3097,7 @@ func dropExitLine(out string) string {
 // "Exit code: 2"), if it reports one.
 func exitStatus(result string) (string, bool) {
 	low := strings.ToLower(result)
-	for _, p := range []string{"exit status ", "exit code ", "exit code: ", "退出码 "} {
+	for _, p := range []string{"exit status ", "exit code ", "exit code: ", tx("退出码 ")} {
 		if i := strings.Index(low, p); i >= 0 {
 			rest := result[i+len(p):]
 			n := 0
@@ -3150,7 +3150,7 @@ func limitLines(text string, n int) []string {
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	if len(lines) > n {
 		more := len(lines) - n
-		lines = append(lines[:n], fmt.Sprintf("…（还有 %d 行）", more))
+		lines = append(lines[:n], txn("…（还有 %d 行）", more))
 	}
 	return lines
 }
@@ -3507,7 +3507,7 @@ func (s *Shell) sessionNotice(c *ui.Context, v *wsView) {
 		return
 	}
 	if pending > 0 {
-		text += fmt.Sprintf(" · 待上传 %d 条", pending)
+		text += fmt.Sprintf(tx(" · 待上传 %d 条"), pending)
 	}
 	ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
 }
@@ -3521,7 +3521,7 @@ type conversationUI struct {
 // on its own after this turn otherwise.
 func workStopTip(tk *taskView) string {
 	if tk != nil && tk.run != nil {
-		return "停止这一轮，并结束自动执行"
+		return tx("停止这一轮，并结束自动执行")
 	}
 	return ""
 }
@@ -3535,12 +3535,12 @@ func jumpToLatest(c *ui.Context, tk *taskView) {
 	if !tk.readingHistory || n < tk.readAt {
 		tk.readAt, tk.readingHistory = n, true
 	}
-	label := "回到最新"
+	label := tx("回到最新")
 	if n > tk.readAt {
-		label += fmt.Sprintf(" · %d 条新进展", n-tk.readAt)
+		label += txn(" · %d 条新进展", n-tk.readAt)
 	}
 	ui.Row(c).Justify(ui.Center).Children(func() {
-		if smallButton(c, btnSecondary, label).Label("回到最新").Clicked() {
+		if smallButton(c, btnSecondary, label).Label(tx("回到最新")).Clicked() {
 			tk.readingHistory = false
 			tk.scroll.Y = math.MaxFloat32
 		}

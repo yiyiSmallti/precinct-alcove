@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -267,39 +266,39 @@ func (s *Shell) commands() []command {
 	add := func(cmd command) { out = append(out, cmd) }
 	if w := s.sidebarTarget(); w != nil {
 		name := s.wsName(*w)
-		add(command{key: "new", icon: icCompose, title: "新任务", sub: "在「" + name + "」里", hint: keyHint("N", false), run: s.newTaskHere})
+		add(command{key: "new", icon: icCompose, title: tx("新任务"), sub: tx("在「") + name + tx("」里"), hint: keyHint("N", false), run: s.newTaskHere})
 	}
 	if s.scratchID != "" && s.curWS != s.scratchID {
 		id := s.scratchID
-		add(command{key: "new-scratch", icon: icCompose, title: "新任务", sub: "在默认文件夹里", run: func() { s.newTask(id) }})
+		add(command{key: "new-scratch", icon: icCompose, title: tx("新任务"), sub: tx("在默认文件夹里"), run: func() { s.newTask(id) }})
 	}
 	waiting := ""
 	if n := s.waitingSummary("").n; n > 0 {
-		waiting = fmt.Sprintf("%d 件事", n)
+		waiting = txn("%d 件事", n)
 	}
-	add(command{key: "tasks", icon: icList, title: "看板 · 任务", sub: "所有工作区的任务", hint: keyHint("2", false), run: func() { s.page = PageTasks }})
-	add(command{key: "waiting", icon: icInbox, title: "看板 · 待处理", alias: "等你处理", sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
-	add(command{key: "automations", icon: icClock, title: "自动化", run: s.openAutomationsPage})
-	add(command{key: "issues", icon: icIssue, title: "Issue", sub: "多平台 Issue 与 GitHub Projects 看板", run: s.openIssuesPage})
+	add(command{key: "tasks", icon: icList, title: tx("看板 · 任务"), sub: tx("所有工作区的任务"), hint: keyHint("2", false), run: func() { s.page = PageTasks }})
+	add(command{key: "waiting", icon: icInbox, title: tx("看板 · 待处理"), alias: tx("等你处理"), sub: waiting, hint: keyHint("1", false), run: s.showWaiting})
+	add(command{key: "automations", icon: icClock, title: tx("自动化"), run: s.openAutomationsPage})
+	add(command{key: "issues", icon: icIssue, title: "Issue", sub: tx("多平台 Issue 与 GitHub Projects 看板"), run: s.openIssuesPage})
 	if s.cloisterMember.joined() {
-		add(command{key: "cloister", icon: icBoard, title: "连廊", sub: "在 Alcove 内打开连廊项目看板", run: s.openCloisterPage})
+		add(command{key: "cloister", icon: icBoard, title: tx("连廊"), sub: tx("在 Alcove 内打开连廊项目看板"), run: s.openCloisterPage})
 	}
-	add(command{key: "settings", icon: icGear, title: "设置", hint: keyHint(",", false), run: func() { s.page = PageSettings }})
-	add(command{key: "settings-model", icon: icGear, title: "设置 › 模型服务", sub: "模型凭据和默认模型", run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
-	add(command{key: "settings-agents", icon: icGear, title: "设置 › 执行者", sub: "检测、安装与卸载本机的执行者", run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
-	add(command{key: "settings-plugins", icon: icPuzzle, title: "插件", sub: "已安装插件、插件市场与本地安装", run: s.openPlugins})
+	add(command{key: "settings", icon: icGear, title: tx("设置"), hint: keyHint(",", false), run: func() { s.page = PageSettings }})
+	add(command{key: "settings-model", icon: icGear, title: tx("设置 › 模型服务"), sub: tx("模型凭据和默认模型"), run: func() { s.page, s.prefs.tab = PageSettings, tabModel }})
+	add(command{key: "settings-agents", icon: icGear, title: tx("设置 › 执行者"), sub: tx("检测、安装与卸载本机的执行者"), run: func() { s.page, s.prefs.tab = PageSettings, tabAgents }})
+	add(command{key: "settings-plugins", icon: icPuzzle, title: tx("插件"), sub: tx("已安装插件、插件市场与本地安装"), run: s.openPlugins})
 	s.voiceCommands(add)
-	add(command{key: "skills", icon: icSparkle, title: "技能", sub: "技能列表与文件", run: s.openSkills})
-	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
-	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
+	add(command{key: "skills", icon: icSparkle, title: tx("技能"), sub: tx("技能列表与文件"), run: s.openSkills})
+	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: tx("插件声明的和自加的 MCP 服务"), run: s.openMCP})
+	add(command{key: "add-ws", icon: icFolder, title: tx("添加工作区…"), run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
 		s.deskCommands(v, add)
 		if !s.isRemote() {
-			add(command{key: "source-control", icon: icBranch, title: "源代码管理", alias: "Git 分支 提交 暂存", run: func() { s.openKind(v, v.tasks[v.current], tabSource) }})
+			add(command{key: "source-control", icon: icBranch, title: tx("源代码管理"), alias: tx("Git 分支 提交 暂存"), run: func() { s.openKind(v, v.tasks[v.current], tabSource) }})
 		}
-		label := "收起右栏"
+		label := tx("收起右栏")
 		if !s.sideShown(v) {
-			label = "显示右栏"
+			label = tx("显示右栏")
 		}
 		add(command{key: "side", icon: icPanel, title: label, run: func() {
 			if st := s.sideOf(v); st != nil {
@@ -314,10 +313,10 @@ func (s *Shell) commands() []command {
 		}})
 	}
 	if v := s.updateReady(); v != "" {
-		add(command{key: "relaunch-update", icon: icReload, title: "重启更新到 " + v, sub: "新版本已下载好", run: s.Updater.Relaunch})
+		add(command{key: "relaunch-update", icon: icReload, title: tx("重启更新到 ") + v, sub: tx("新版本已下载好"), run: s.Updater.Relaunch})
 	}
 	if s.pendingUndo != nil {
-		add(command{key: "undo", icon: icBack, title: "撤销：" + s.pendingUndo.text, hint: keyHint("Z", false), run: s.undoNow})
+		add(command{key: "undo", icon: icBack, title: tx("撤销：") + s.pendingUndo.text, hint: keyHint("Z", false), run: s.undoNow})
 	}
 	for _, w := range s.projects() {
 		id := w.ID
@@ -331,14 +330,14 @@ func (s *Shell) commands() []command {
 		}
 		where := w.Name
 		if w.ID == s.scratchID {
-			where = scratchName
+			where = tx(scratchName)
 		}
 		for _, tk := range ordered(v) {
 			v, id := v, tk.meta.ID
 			cmd := command{key: "task:" + w.ID + id, title: taskTitle(tk), alias: id, run: func() { s.openTask(v, id) }}
 			m, word := markRest, when(tk.meta.UpdatedAt)
 			if st, ok := s.statusOf(v, tk); ok && (st.mark == markWait || st.mark == markRun || st.mark == markFail) {
-				m, word = st.mark, st.word
+				m, word = st.mark, tx(st.word)
 			}
 			cmd.mark, cmd.sub = &m, where+" · "+word
 			if m == markWait {
@@ -397,10 +396,10 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 	var run func()
 	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.18)).Justify(ui.Start).Padding(96, 0, 0)
-		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
+		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label(tx("指令"))
 		ui.Row(c).Height(52).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
+			in := bareField(c, &s.palette.query, 15).Placeholder(tx("搜索任务、工作区或命令…")).Label(tx("搜索指令")).Grow(1).AutoFocus()
 			switch {
 			case in.Changed():
 				s.palette.sel, s.palette.reveal = 0, true
@@ -417,7 +416,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 			ui.Scroll(c).Children(func() {
 				ui.Column(c).Padding(4).Gap(1).Children(func() {
 					if len(list) == 0 {
-						ui.Text(c, "没有匹配的任务、工作区或命令").FontSize(13).TextColor(t.TextMuted).Padding(12, 8)
+						ui.Text(c, tx("没有匹配的任务、工作区或命令")).FontSize(13).TextColor(t.TextMuted).Padding(12, 8)
 					}
 					for i, cmd := range list {
 						sel := i == s.palette.sel
@@ -430,11 +429,11 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 			})
 		})
 		ui.Row(c).Height(32).Padding(0, 12).Gap(12).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			for _, h := range []string{"↑↓ 选择", "↵ 打开", "Esc 关闭"} {
+			for _, h := range []string{tx("↑↓ 选择"), tx("↵ 打开"), tx("Esc 关闭")} {
 				ui.Text(c, h).FontSize(11).TextColor(pal.subtle)
 			}
 			ui.Spacer(c)
-			ui.Text(c, "随时按 "+keyHint("K", false)+" 打开").FontSize(11).TextColor(pal.subtle)
+			ui.Text(c, tx("随时按 ")+keyHint("K", false)+tx(" 打开")).FontSize(11).TextColor(pal.subtle)
 		})
 	})
 	if run != nil {
@@ -536,15 +535,15 @@ func (s *Shell) undoToast(c *ui.Context, pal *palette) {
 		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: 14}}).Children(func() {
 		ui.Icon(c, icCheck).Size(15, 15).TextColor(pal.done).Shrink(0)
 		ui.Text(c, u.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		b := ui.Row(c).Height(28).Padding(0, 8).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("撤销").Tooltip(withKey("撤销", "Z")).Transition(fade)
+		b := ui.Row(c).Height(28).Padding(0, 8).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("撤销")).Tooltip(withKey(tx("撤销"), "Z")).Transition(fade)
 		if b.Hovered() {
 			b.Background(t.Accent.Alpha(0.1))
 		}
-		b.Children(func() { ui.Text(c, "撤销").FontSize(12.5).FontWeight(600).TextColor(pal.link) })
+		b.Children(func() { ui.Text(c, tx("撤销")).FontSize(12.5).FontWeight(600).TextColor(pal.link) })
 		if b.Clicked() {
 			s.undoNow()
 		}
-		if smallIconButton(c, pal, icClose, "关闭").Clicked() {
+		if smallIconButton(c, pal, icClose, tx("关闭")).Clicked() {
 			s.commitUndo()
 		}
 	})

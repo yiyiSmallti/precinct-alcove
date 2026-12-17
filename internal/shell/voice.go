@@ -410,9 +410,9 @@ func (vc *voiceComposer) button(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s, draft := vc.s, vc.sp.draft
 	rec := vc.busy() && vc.st.Phase.Recording()
-	label := "语音输入"
+	label := tx("语音输入")
 	if rec {
-		label = "结束语音输入"
+		label = tx("结束语音输入")
 	}
 	tip := label
 	if k, ok := voiceShortcutOf(s.voice.cfg.Normalized().Shortcut); ok {
@@ -598,7 +598,7 @@ func (s *Shell) voiceCommands(add func(command)) {
 	if s.App == nil {
 		return
 	}
-	add(command{key: "settings-voice", icon: icMic, title: "设置 › 语音输入", sub: "用说话代替打字", run: s.openVoiceSettings})
+	add(command{key: "settings-voice", icon: icMic, title: tx("设置 › 语音输入"), sub: tx("用说话代替打字"), run: s.openVoiceSettings})
 	if !s.voiceOn() {
 		return
 	}
@@ -607,8 +607,8 @@ func (s *Shell) voiceCommands(add func(command)) {
 		hint = k.label()
 	}
 	if s.voiceState().Phase.Recording() {
-		add(command{key: "voice", icon: icMic, title: "结束语音输入", hint: hint, run: func() { s.dictation().Stop() }})
+		add(command{key: "voice", icon: icMic, title: tx("结束语音输入"), hint: hint, run: func() { s.dictation().Stop() }})
 	} else if target := s.voiceTarget(); target != "" {
-		add(command{key: "voice", icon: icMic, title: "开始语音输入", hint: hint, run: func() { s.startVoice(target, false) }})
+		add(command{key: "voice", icon: icMic, title: tx("开始语音输入"), hint: hint, run: func() { s.startVoice(target, false) }})
 	}
 }

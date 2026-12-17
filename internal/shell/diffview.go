@@ -2,7 +2,7 @@ package shell
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"github.com/egoist/mygo/ui"
 
@@ -69,7 +69,7 @@ func (s *Shell) openTaskDiff(wsID, taskID string) {
 	d := &diffState{ws: wsID, taskID: taskID, title: meta.Title}
 	s.diff = d
 	if meta.Worktree == nil {
-		d.err = "这个任务没在独立副本里跑，没有改动可以对比"
+		d.err = tx("这个任务没在独立副本里跑，没有改动可以对比")
 		return
 	}
 	d.info = *meta.Worktree
@@ -165,7 +165,7 @@ func (s *Shell) mergeDiff(d *diffState) {
 func (s *Shell) mergeTaskByID(wsID, taskID string) error {
 	meta, ok := s.App.Tasks.Get(wsID, taskID)
 	if !ok {
-		return fmt.Errorf("任务记录不存在")
+		return errors.New(tx("任务记录不存在"))
 	}
 	w, err := s.App.Workspaces.Find(wsID)
 	if err != nil {
@@ -177,26 +177,26 @@ func (s *Shell) mergeTaskByID(wsID, taskID string) error {
 // diffOverlay renders the diff viewer in place of the page.
 func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 	t := c.Theme()
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icBranch) }, parents: []crumb{{label: d.title}}, title: "改动", actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBranch) }, parents: []crumb{{label: d.title}}, title: tx("改动"), actions: func() {
 		if d.loading {
 			ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 		}
-		if button(c, btnSecondary, "刷新").Clicked() {
+		if button(c, btnSecondary, tx("刷新")).Clicked() {
 			s.reloadDiff()
 		}
 		if d.ws != "" && !d.terminal && d.plugin == "" {
-			if usableButton(c, btnPrimary, "合并到工作区", !d.merging).Clicked() {
+			if usableButton(c, btnPrimary, tx("合并到工作区"), !d.merging).Clicked() {
 				s.mergeDiff(d)
 			}
 		}
-		if iconButton(c, pal, icClose, "关闭", false).Clicked() {
+		if iconButton(c, pal, icClose, tx("关闭"), false).Clicked() {
 			s.diff = nil
 		}
 	}})
 	switch {
 	case d.err != "":
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icAlert, t.Danger, "看不到改动", d.err, nil)
+			emptyState(c, icAlert, t.Danger, tx("看不到改动"), d.err, nil)
 		})
 		return
 	case d.res == nil:
@@ -210,9 +210,9 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 			ui.Text(c, d.mergeErr).FontSize(12).TextColor(t.Danger).Selectable()
 		})
 	}
-	uncommitted := "没有未提交的改动"
+	uncommitted := tx("没有未提交的改动")
 	if d.res.Uncommitted {
-		uncommitted = "有未提交的改动"
+		uncommitted = tx("有未提交的改动")
 	}
 	s.diffBrowserView(c, pal, d, uncommitted)
 }

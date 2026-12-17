@@ -77,13 +77,13 @@ func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	ui.Row(c).Key("perm-full-bar").Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(radL).
 		Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, "切到「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
-			ui.Text(c, permission.Hints[permission.Full]+"，直到你调回来。").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("切到「完全放行」？")).FontSize(13).FontWeight(600).TextColor(t.Danger)
+			ui.Text(c, tx(permission.Hints[permission.Full])+tx("，直到你调回来。")).FontSize(12).TextColor(pal.subtle)
 		})
-		if button(c, btnSecondary, "取消").Key("perm-full-cancel").Clicked() {
+		if button(c, btnSecondary, tx("取消")).Key("perm-full-cancel").Clicked() {
 			tk.confirmFull = false
 		}
-		if button(c, btnDanger, "确认完全放行").Key("perm-full").Clicked() {
+		if button(c, btnDanger, tx("确认完全放行")).Key("perm-full").Clicked() {
 			tk.confirmFull = false
 			s.applyPermission(v, tk, permission.Full)
 		}
@@ -112,7 +112,7 @@ func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
 func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 	before := tk.meta.Permission
 	if permission.Norm(before) != tier && tk.run != nil {
-		tk.endWork("权限已更改，已停止自动执行")
+		tk.endWork(tx("权限已更改，已停止自动执行"))
 	}
 	tk.meta.Permission = tier
 	if tier == permission.Workspace {
@@ -123,7 +123,7 @@ func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 		// switches its running session.
 		rc := s.remote.activeClient
 		if rc == nil {
-			tk.meta.Permission, s.notice = before, "远程连接已断开"
+			tk.meta.Permission, s.notice = before, tx("远程连接已断开")
 			return
 		}
 		wsID, id := v.ws.ID, tk.meta.ID
@@ -134,7 +134,7 @@ func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 			if permission.Norm(tk.meta.Permission) == mode {
 				tk.meta.Permission = before
 			}
-			tk.err = "切换模式失败：" + describe(err)
+			tk.err = tx("切换模式失败：") + describe(err)
 		})
 		return
 	}
@@ -151,7 +151,7 @@ func (s *Shell) pushSessionMode(tk *taskView, rt, sid string) {
 	s.pushMode(tk, func(ctx context.Context, mode string) error {
 		return s.App.SetSessionMode(ctx, rt, sid, mode)
 	}, func(_ string, err error) {
-		tk.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(err)
+		tk.err = tx("切换模式没送到正在跑的会话，下一条消息时生效：") + describe(err)
 	})
 }
 
@@ -180,32 +180,32 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	if alrt.NormalizeKind(tk.meta.RuntimeKind()) == alrt.KindIndex {
 		if got := s.App.IndexMode(tk.runtimeID, want); got != want {
-			statusTag(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
+			statusTag(c, pal, markWait, tx("组织上限是「")+tx(permission.Labels[got])+tx("」，按「")+tx(permission.Labels[got])+tx("」运行"))
 			return
 		}
 	} else if got := s.App.RuntimePermission(tk.runtimeID); got != "" && got != want {
-		statusTag(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
+		statusTag(c, pal, markWait, tx("执行者做不到「")+tx(permission.Labels[want])+tx("」，按「")+tx(permission.Labels[got])+tx("」运行"))
 		return
 	}
 	switch want {
 	case permission.Full:
-		statusTag(c, pal, markFail, "完全放行")
+		statusTag(c, pal, markFail, tx("完全放行"))
 	case permission.ReadOnly, permission.Plan, permission.Ask, permission.AcceptEdits:
-		statusTag(c, pal, markRest, permission.Labels[want])
+		statusTag(c, pal, markRest, tx(permission.Labels[want]))
 	}
 }
 
 // permissionSettings is the 新任务的默认权限 row of the settings page.
 // Making 完全放行 the default asks once more, as raising a task to it does.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, "权限", func() {
-		prefRow(c, pal, "新任务的默认权限", "", func() {
+	settingsGroup(c, pal, tx("权限"), func() {
+		prefRow(c, pal, tx("新任务的默认权限"), "", func() {
 			cur := s.defaultPermission()
 			t := c.Theme()
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(4).Wrap().Children(func() {
 					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace, permission.Full} {
-						b := button(c, btnGhost, permission.Labels[tier]).Key("perm-default-" + tier)
+						b := button(c, btnGhost, tx(permission.Labels[tier])).Key("perm-default-" + tier)
 						if tier == cur {
 							// The chosen tier reads at a glance.
 							tint := t.Accent
@@ -226,24 +226,24 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 					ui.Row(c).Key("perm-default-full-bar").Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(radL).
 						Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, "新任务默认「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
-							ui.Text(c, "之后新建的任务"+permission.Hints[permission.Full]+"；插件发起的任务也能要这一档。").FontSize(12).TextColor(pal.subtle)
+							ui.Text(c, tx("新任务默认「完全放行」？")).FontSize(13).FontWeight(600).TextColor(t.Danger)
+							ui.Text(c, tx("之后新建的任务")+tx(permission.Hints[permission.Full])+tx("；插件发起的任务也能要这一档。")).FontSize(12).TextColor(pal.subtle)
 						})
-						if button(c, btnSecondary, "取消").Key("perm-default-full-cancel").Clicked() {
+						if button(c, btnSecondary, tx("取消")).Key("perm-default-full-cancel").Clicked() {
 							s.confirmDefaultFull = false
 						}
-						if button(c, btnDanger, "确认").Key("perm-default-full").Clicked() {
+						if button(c, btnDanger, tx("确认")).Key("perm-default-full").Clicked() {
 							s.confirmDefaultFull = false
 							s.saveDefaultPermission(permission.Full)
 						}
 					})
 				}
-				ui.Text(c, permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, tx(permission.Hints[cur])).FontSize(12).TextColor(pal.subtle)
 			})
 		})
-		prefRow(c, pal, "主 Bot 代审", "交给 Bot 的任务和子代理的常规操作与提问先交给主 Bot。越权或无法判断时再问你。", func() {
+		prefRow(c, pal, tx("主 Bot 代审"), tx("交给 Bot 的任务和子代理的常规操作与提问先交给主 Bot。越权或无法判断时再问你。"), func() {
 			on := !s.settings.Bots.ManualReview
-			if toggle(c, &on).Label("主 Bot 代审").Changed() {
+			if toggle(c, &on).Label(tx("主 Bot 代审")).Changed() {
 				s.settings.Bots.ManualReview = !on
 				go func() {
 					st, err := s.App.Settings()
@@ -252,7 +252,7 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 						err = s.App.SaveSettings(st)
 					}
 					if err != nil {
-						s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+						s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
 					}
 				}()
 			}
@@ -273,7 +273,7 @@ func (s *Shell) saveDefaultPermission(tier string) {
 			err = s.App.SaveSettings(st)
 		}
 		if err != nil {
-			s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+			s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
 		}
 	}()
 }

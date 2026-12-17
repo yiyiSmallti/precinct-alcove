@@ -317,21 +317,21 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 	case tabSource:
 		return "源代码管理"
 	case tabChanges:
-		return "改动"
+		return tx("改动")
 	case tabTerminal:
 		if tk := v.tasks[t.task]; tk != nil {
 			return taskTitle(tk)
 		}
-		return "终端"
+		return tx("终端")
 	case tabBrowser:
 		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.title != "" {
 			return bt.title
 		}
-		return "浏览器"
+		return tx("浏览器")
 	case tabEmulator:
-		return "模拟器"
+		return tx("模拟器")
 	case tabBackground:
-		return "后台任务"
+		return tx("后台任务")
 	}
 	return string(t.kind)
 }
@@ -571,9 +571,9 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	shown := s.sideShown(v)
-	label := "显示右栏"
+	label := tx("显示右栏")
 	if shown {
-		label = "收起右栏"
+		label = tx("收起右栏")
 	}
 	b := iconButton(c, pal, icPanel, label, shown)
 	if v.desk.layout == nil {
@@ -717,11 +717,11 @@ func (s *Shell) sideContent(c *ui.Context, pal *palette, v *wsView, tk *taskView
 // each labelled; the menu of what can be opened; and the close that folds
 // the column away.
 func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
-	treeTip := "展开文件树"
+	treeTip := tx("展开文件树")
 	if st.treeOn {
-		treeTip = "收起文件树"
+		treeTip = tx("收起文件树")
 	}
-	tabs := []paneTab{{key: "tree", label: "文件", tip: treeTip, icon: icFolder, on: st.treeOn, pick: func() { st.treeOn = !st.treeOn }}}
+	tabs := []paneTab{{key: "tree", label: tx("文件"), tip: treeTip, icon: icFolder, on: st.treeOn, pick: func() { st.treeOn = !st.treeOn }}}
 	for _, tab := range st.tabs {
 		tab := tab
 		title := s.tabTitle(tab, v)
@@ -743,54 +743,54 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				}
 				s.sideChanged(v, was)
 			},
-			closeLabel: "关闭「" + title + "」",
+			closeLabel: tx("关闭「") + title + "」",
 			after: func() {
 				s.tabBadge(c, pal, v, tk, tab)
 				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.buf.Modified() {
 					// design-value: 圆点: 半径是边长的一半
-					ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip("未保存")
+					ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip(tx("未保存"))
 				}
 			},
 		})
 	}
-	paneHead(c, pal, paneSpec{tabs: tabs, closeLabel: "收起右栏", close: func() {
+	paneHead(c, pal, paneSpec{tabs: tabs, closeLabel: tx("收起右栏"), close: func() {
 		was := s.browsing(v)
 		st.hide()
 		s.sideChanged(v, was)
 	}, actions: func() {
-		iconButton(c, pal, icPlus, "打开", false).PopoverMenuButton(func(m *ui.Menu) {
-			m.Item("打开文件…").Chosen() // the tree is the way to files
-			if !s.isRemote() && m.Item("源代码管理").Chosen() {
+		iconButton(c, pal, icPlus, tx("打开"), false).PopoverMenuButton(func(m *ui.Menu) {
+			m.Item(tx("打开文件…")).Chosen() // the tree is the way to files
+			if !s.isRemote() && m.Item(tx("源代码管理")).Chosen() {
 				s.openKind(v, tk, tabSource)
 			}
-			if m.Item("改动").Chosen() {
+			if m.Item(tx("改动")).Chosen() {
 				s.openKind(v, tk, tabChanges)
 			}
 			m.Separator()
 			sessions := terminalSessions(v, tk)
 			if s.isRemote() {
-				if m.Item("新终端").Disabled(!s.canControlDesktop()).Chosen() {
+				if m.Item(tx("新终端")).Disabled(!s.canControlDesktop()).Chosen() {
 					s.newTerminal(v, termsess.Shell, false, "")
 				}
 			} else if len(sessions) == 0 {
-				m.Item("新终端").Disabled(true)
+				m.Item(tx("新终端")).Disabled(true)
 			}
 			for _, sess := range sessions {
 				sess := sess
-				if m.Item("终端 · " + taskTitle(sess)).Chosen() {
+				if m.Item(tx("终端 · ") + taskTitle(sess)).Chosen() {
 					s.sideOpen(v, sideTab{kind: tabTerminal, id: tabIDTerminal(sess.meta.ID), task: sess.meta.ID})
 				}
 			}
-			if m.Item("新浏览器标签").Chosen() {
+			if m.Item(tx("新浏览器标签")).Chosen() {
 				s.newBrowserTab(v)
 			}
-			if s.emulatorHere() && m.Item("模拟器").Chosen() {
+			if s.emulatorHere() && m.Item(tx("模拟器")).Chosen() {
 				st.treeOn = false
 				s.sideOpen(v, sideTab{kind: tabEmulator, id: string(tabEmulator)})
 			}
-			item := "后台任务"
+			item := tx("后台任务")
 			if n := s.railRunning(v, tk); n > 0 {
-				item = fmt.Sprintf("后台任务 · %d 个运行中", n)
+				item = fmt.Sprintf(tx("后台任务 · %d 个运行中"), n)
 			}
 			if m.Item(item).Chosen() {
 				s.openKind(v, tk, tabBackground)
@@ -900,7 +900,7 @@ func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			return
 		}
 		if tk == nil {
-			ui.Text(c, "还没有改动").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("还没有改动")).FontSize(12).TextColor(pal.subtle)
 			return
 		}
 		s.railChanges(c, pal, v, tk)
@@ -923,26 +923,26 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 	ui.Column(c).Key("side-terminal").Grow(1).MinHeight(0).Children(func() {
 		switch {
 		case v.desk.terminalVisible(taskID):
-			if smallButton(c, btnSecondary, "前往终端标签").Clicked() {
+			if smallButton(c, btnSecondary, tx("前往终端标签")).Clicked() {
 				v.desk.focusTerminal(taskID)
 			}
 		case !tk.isTerminal() || (tk.term == nil && !s.isRemote()):
-			ui.Text(c, "这个终端没有连接").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
+			ui.Text(c, tx("这个终端没有连接")).FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
 		case tk.term != nil && termView(tk) != viewTerminal:
 			s.terminalPane(c, pal, v, tk)
 		case s.isRemote() && !v.desk.screenVisible(tk) && (v.current != taskID || !tk.hostScreenOn && termsess.Rich(tk.meta.Terminal.Program)):
 			hs := s.hostScreenFor(v, tk)
 			switch {
 			case hs.err != "":
-				ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
+				ui.Text(c, tx("看不到宿主上的终端：")+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 			case hs.term != nil:
 				ui.Column(c).Key("side-hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
 					vterm.View(c, hs.term).Fill()
 				})
 			}
 		default:
-			ui.Text(c, "终端正在页面上显示").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
-			if !s.isRemote() && smallButton(c, btnSecondary, "切到终端视图").Clicked() {
+			ui.Text(c, tx("终端正在页面上显示")).FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
+			if !s.isRemote() && smallButton(c, btnSecondary, tx("切到终端视图")).Clicked() {
 				s.setTermView(v, tk, viewTerminal)
 			}
 		}

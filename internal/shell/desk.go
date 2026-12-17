@@ -169,12 +169,24 @@ var deskStarts = []struct {
 	{"启用主区标签", tabs.Center}, {"左右分屏", tabs.Right}, {"上下分屏", tabs.Down},
 }
 
+func deskStartTitle(edge tabs.Edge) string {
+	switch edge {
+	case tabs.Center:
+		return tx("启用主区标签")
+	case tabs.Right:
+		return tx("左右分屏")
+	case tabs.Down:
+		return tx("上下分屏")
+	}
+	return ""
+}
+
 func (s *Shell) deskEntry(m *ui.Menu, v *wsView) {
 	if v.desk.layout != nil {
 		return
 	}
 	for _, item := range deskStarts {
-		if m.Item(item.title).Chosen() {
+		if m.Item(deskStartTitle(item.edge)).Chosen() {
 			s.deskStart(v, item.edge)
 		}
 	}
@@ -186,7 +198,7 @@ func (s *Shell) deskCommands(v *wsView, add func(command)) {
 		if item.edge == tabs.Center && v.desk.layout != nil {
 			continue
 		}
-		add(command{key: "desk-" + string(item.edge), title: item.title, icon: icPanel, alias: "分屏 标签", run: func() { s.deskStart(v, item.edge) }})
+		add(command{key: "desk-" + string(item.edge), title: deskStartTitle(item.edge), icon: icPanel, alias: tx("分屏 标签"), run: func() { s.deskStart(v, item.edge) }})
 	}
 }
 

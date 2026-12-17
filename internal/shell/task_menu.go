@@ -9,71 +9,71 @@ import (
 func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard bool) {
 	sess := tk.session
 	s.spaceTaskMenu(m, v, tk)
-	if m.Item("重命名").Chosen() {
+	if m.Item(tx("重命名")).Chosen() {
 		s.renamingWS, s.renamingID = v.ws.ID, tk.meta.ID
 		s.renameOnBoard = fromBoard
 		s.renameDraft = taskTitle(tk)
 		s.renameFocus = true
 	}
-	pinLabel := "置顶"
+	pinLabel := tx("置顶")
 	if tk.meta.Pinned {
-		pinLabel = "取消置顶"
+		pinLabel = tx("取消置顶")
 	}
 	if m.Item(pinLabel).Chosen() {
 		s.setTaskPinned(v, tk, !tk.meta.Pinned)
 	}
-	unreadLabel := "标记为未读"
+	unreadLabel := tx("标记为未读")
 	if tk.meta.Unread {
-		unreadLabel = "标记为已读"
+		unreadLabel = tx("标记为已读")
 	}
 	if m.Item(unreadLabel).Chosen() {
 		s.setTaskUnread(v, tk, !tk.meta.Unread)
 	}
 
 	m.Separator()
-	if (s.page != pageWS+v.ws.ID || v.current != tk.meta.ID) && m.Item("打开任务").Chosen() {
+	if (s.page != pageWS+v.ws.ID || v.current != tk.meta.ID) && m.Item(tx("打开任务")).Chosen() {
 		s.openTask(v, tk.meta.ID)
 	}
-	if tk.copyCancel != nil && !tk.stopping && m.Item("停止初始化").Chosen() {
+	if tk.copyCancel != nil && !tk.stopping && m.Item(tx("停止初始化")).Chosen() {
 		if tk.isTerminal() {
 			s.terminalStop(tk)
 		} else {
 			s.stop(v, tk)
 		}
 	}
-	if !tk.isTerminal() && sess.Running() && !tk.stopping && m.Item("停止任务").Chosen() {
+	if !tk.isTerminal() && sess.Running() && !tk.stopping && m.Item(tx("停止任务")).Chosen() {
 		s.stop(v, tk)
 	}
 	if tk.meta.Worktree != nil {
-		if m.Item("查看改动").Chosen() {
+		if m.Item(tx("查看改动")).Chosen() {
 			s.openTaskDiff(v.ws.ID, tk.meta.ID)
 		}
 		if !tk.isTerminal() {
 			busy := sess.Running() || tk.merging
-			if m.Item("合并到工作区").Disabled(busy).Chosen() {
+			if m.Item(tx("合并到工作区")).Disabled(busy).Chosen() {
 				s.mergeTask(v, tk)
 			}
 		}
 	} else if !tk.isTerminal() && s.App != nil && s.App.LayerStatus(v.ws.ID, tk.meta.ID).Layer != nil {
-		if m.Item("查看改动").Chosen() {
+		if m.Item(tx("查看改动")).Chosen() {
 			s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
 		}
 	}
-	if s.handoverBlocked(v, tk) == "" && m.Item("在终端里打开").Chosen() {
+	if s.handoverBlocked(v, tk) == "" && m.Item(tx("在终端里打开")).Chosen() {
 		s.openInTerminal(v, tk)
 	}
 	dir := taskDir(v, tk)
-	if s.Reveal != nil && dir != "" && m.Item("在文件夹中显示").Chosen() {
+	if s.Reveal != nil && dir != "" && m.Item(tx("在文件夹中显示")).Chosen() {
 		go s.Reveal(dir)
 	}
-	m.Submenu("复制", func(sub *ui.Menu) {
-		if sub.Item("复制标题").Chosen() {
+	m.Submenu(tx("复制"), func(sub *ui.Menu) {
+		if sub.Item(tx("复制标题")).Chosen() {
 			s.copyText(taskTitle(tk))
 		}
-		if sub.Item("复制任务 ID").Chosen() {
+		if sub.Item(tx("复制任务 ID")).Chosen() {
 			s.copyText(tk.meta.ID)
 		}
-		if dir != "" && sub.Item("复制目录路径").Chosen() {
+		if dir != "" && sub.Item(tx("复制目录路径")).Chosen() {
 			s.copyText(dir)
 		}
 	})
@@ -83,11 +83,11 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 	if tk.isTerminal() && tk.term != nil {
 		removeDisabled = tk.term.term != nil
 	}
-	if m.Item("从列表移除").Disabled(removeDisabled).Chosen() {
+	if m.Item(tx("从列表移除")).Disabled(removeDisabled).Chosen() {
 		s.removeTask(v, tk)
 	}
 	if tk.confirmDiscard {
-		if m.Item("丢弃改动并删除").Disabled(sess.Running()).Chosen() {
+		if m.Item(tx("丢弃改动并删除")).Disabled(sess.Running()).Chosen() {
 			tk.confirmDiscard = false
 			s.forgetDiscard(v, tk, true)
 		}
@@ -97,7 +97,7 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 // taskRenameField is a row's title being renamed in place: the field takes
 // Enter to keep the name and Esc to leave it as it was.
 func (s *Shell) taskRenameField(c *ui.Context, v *wsView, tk *taskView) {
-	in := ui.TextInput(c, &s.renameDraft).Height(24).Grow(1).MinWidth(0).Label("重命名任务")
+	in := ui.TextInput(c, &s.renameDraft).Height(24).Grow(1).MinWidth(0).Label(tx("重命名任务"))
 	if s.renameFocus {
 		in.Focus().SetTextSelection(0, len([]rune(s.renameDraft)))
 		s.renameFocus = false

@@ -83,9 +83,9 @@ func (s *Shell) notePanelTasks() {
 		key := t.Plugin + "\x00" + t.ID + "\x00" + t.State + "\x00" + t.Actions[0].ID
 		now[key] = true
 		if !s.panelSeen[key] {
-			what := "等你确认开工"
+			what := tx("等你确认开工")
 			if t.State == "waiting" {
-				what = "等你做个决定"
+				what = tx("等你做个决定")
 			}
 			// The title is read under s.mu: plugins and the SOUL change under it.
 			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200)})
@@ -166,20 +166,20 @@ func (s *Shell) eachWorkspace(fn func(v *wsView)) {
 // makes names the task it was given, after the task that started it.
 func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqID string) {
 	t := c.Theme()
-	title := "当前任务"
+	title := tx("当前任务")
 	extra := ""
 	tk, agent, ok := v.owner(sid)
 	if ok {
 		title = taskTitle(tk)
 		if agent != nil {
-			title += " · 子代理 " + agentTask(*agent)
+			title += tx(" · 子代理 ") + agentTask(*agent)
 		}
 		extra = s.waitingLabels(v, tk.meta.ID)
 	}
 	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(4).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
 		ui.Icon(c, s.wsIcon(v.ws)).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, s.wsName(v.ws)+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		if tk != nil && smallButton(c, btnGhost, "打开任务").Clicked() {
+		if tk != nil && smallButton(c, btnGhost, tx("打开任务")).Clicked() {
 			s.openTask(v, tk.meta.ID)
 		}
 	})
@@ -239,14 +239,14 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 	row.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icPuzzle).Size(12, 12).TextColor(th.TextMuted)
-			src := "来自 " + s.pluginTitle(task.Plugin)
+			src := tx("来自 ") + s.pluginTitle(task.Plugin)
 			if v := s.views[task.WorkspaceID]; v != nil {
 				src += " · " + v.ws.Name
 			}
 			ui.Text(c, src).FontSize(11.5).TextColor(th.TextMuted).Grow(1).SingleLine()
-			what := "等你确认开工"
+			what := tx("等你确认开工")
 			if task.State == "waiting" {
-				what = "等你做个决定"
+				what = tx("等你做个决定")
 			}
 			statusTag(c, pal, markWait, what)
 		})
@@ -263,11 +263,11 @@ func (s *Shell) panelChoices(c *ui.Context, pal *palette, task *app.PanelTask) {
 	th := c.Theme()
 	switch {
 	case task.EditRefused != "":
-		ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
+		ui.Text(c, tx("没被采纳：")+task.EditRefused).FontSize(12).TextColor(th.Danger)
 	case task.EditTimedOut:
-		ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
+		ui.Text(c, tx("插件还没确认这个选择，过一会儿再看看")).FontSize(12).TextColor(th.Danger)
 	case task.PendingEdit:
-		ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
+		ui.Text(c, tx("已提交，等插件处理")).FontSize(12).TextColor(pal.waiting)
 	}
 	ui.Row(c).Gap(4).Wrap().Children(func() {
 		for _, a := range task.Actions {

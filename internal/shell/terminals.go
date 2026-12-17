@@ -320,7 +320,7 @@ func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
 			took := tail.Consumed()
 			lines, _, err := tail.Read()
 			if err != nil {
-				s.post(func() { ts.unreadable = "读不了这个会话的转录：" + describe(err) })
+				s.post(func() { ts.unreadable = tx("读不了这个会话的转录：") + describe(err) })
 				return
 			}
 			if len(lines) == 0 && tail.Consumed() == took {
@@ -351,7 +351,7 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 	}
 	tk.session.Entries = ts.conv.Entries
 	if ts.conv.Unreadable() && ts.unreadable == "" {
-		ts.unreadable = fmt.Sprintf("这个 %s 版本的转录格式 Alcove 读不懂，已换成终端视图；终端照常可用。", termsess.Title(tk.meta.Terminal.Program))
+		ts.unreadable = fmt.Sprintf(tx("这个 %s 版本的转录格式 Alcove 读不懂，已换成终端视图；终端照常可用。"), termsess.Title(tk.meta.Terminal.Program))
 	}
 	if (ts.conv.Program == termsess.Codex || ts.conv.Program == termsess.Agy) && ts.term != nil {
 		if ts.conv.Running {
@@ -395,7 +395,7 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 }
 func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options) {
 	if !s.canControlDesktop() {
-		v.err = "打开终端需要完全控制权限和有效连接"
+		v.err = tx("打开终端需要完全控制权限和有效连接")
 		return
 	}
 	wsID, hostID := v.ws.ID, s.remote.activeID
@@ -424,7 +424,7 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 			}
 			if err != nil {
 				if vv := s.views[wsID]; vv != nil {
-					vv.err = "打开远端终端失败：" + describe(err)
+					vv.err = tx("打开远端终端失败：") + describe(err)
 					if vv.draft == "" && started.SessionID == "" {
 						setDraft(&vv.draft, first)
 					}
@@ -453,7 +453,7 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 // Agent 继续): in from's worktree when it has one, titled as from.
 func (s *Shell) newTerminalIn(v *wsView, program string, wt *worktree.Info, title, from, first string) *taskView {
 	if s.isRemote() {
-		v.err = remoteTerminalErr
+		v.err = tx(remoteTerminalErr)
 		return nil
 	}
 	return s.startTerminal(v, program, false, wt, title, from, first)
@@ -502,7 +502,7 @@ func (s *Shell) startDeviceTerminal(v *wsView, program string, worktree bool, wt
 // finds the program first; a new session in its own worktree gets it.
 func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, first string) {
 	if s.isRemote() {
-		tk.term.err = remoteTerminalErr
+		tk.term.err = tx(remoteTerminalErr)
 		return
 	}
 	s.launchDeviceTerminal(v, tk, resume, worktree, first)
@@ -577,7 +577,7 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 			wt, err := s.prepareDesktopCopy(copyCtx, &wsRec, id, *pending)
 			err = s.finishCopy(v, tk, copyCtx, wt, err)
 			if err != nil {
-				fail("创建独立副本失败：" + describe(err))
+				fail(tx("创建独立副本失败：") + describe(err))
 				return
 			}
 		}
@@ -639,14 +639,14 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	ts.dir = terminalDir(v, tk)
 	dir := s.App.TerminalDir(tk.meta.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		ts.err = "无法准备会话目录：" + describe(err)
+		ts.err = tx("无法准备会话目录：") + describe(err)
 		return
 	}
 	server, err := termsess.Listen(dir, func(h *termsess.Hook) {
 		s.post(func() { s.withLocalState(func() { s.terminalHook(v, tk, gen, h) }) })
 	})
 	if err != nil {
-		ts.err = "无法打开 hook 套接字：" + describe(err)
+		ts.err = tx("无法打开 hook 套接字：") + describe(err)
 		return
 	}
 	node, hookFile, err := s.App.TerminalHook()
@@ -677,7 +677,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if meta.Program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
-			ts.err = "无法写入 hook 设置：" + describe(err)
+			ts.err = tx("无法写入 hook 设置：") + describe(err)
 			return
 		}
 	}
@@ -695,7 +695,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		})
 		if err != nil {
 			server.Close()
-			ts.err = "无法打开终端：" + describe(err)
+			ts.err = tx("无法打开终端：") + describe(err)
 			return
 		}
 	}
@@ -743,7 +743,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			conn.Close()
 		}
 		server.Close()
-		ts.err = "无法打开终端：" + describe(err)
+		ts.err = tx("无法打开终端：") + describe(err)
 		return
 	}
 	ts.term, ts.hooks, ts.hist = term, server, nil
@@ -813,7 +813,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			s.followTranscript(v, tk, gen, ts.stop)
 		}()
 		go func(stop chan struct{}) {
-			startup := fmt.Sprintf("%s 还没准备好：可能要先登录，或确认信任这个文件夹、Alcove 的 hooks。请在终端里完成，完成后切回对话。", termsess.Title(meta.Program))
+			startup := fmt.Sprintf(terminalStartup, termsess.Title(meta.Program))
 			grace := time.After(startupGrace)
 			var readySince time.Time // codex's input up, no dialog over it
 			tick := time.NewTicker(500 * time.Millisecond)
@@ -903,7 +903,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			}
 			s.post(func() {
 				setDraft(&tk.input, first)
-				ts.err = "程序没有在 30 秒内准备好，第一句话留在了输入框里。"
+				ts.err = tx("程序没有在 30 秒内准备好，第一句话留在了输入框里。")
 			})
 		}(ts.stop)
 	}

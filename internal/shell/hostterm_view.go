@@ -173,7 +173,7 @@ func (s *Shell) resumeHostTerminal(v *wsView, tk *taskView) {
 			}
 			if err != nil {
 				if vv := s.views[wsID]; vv != nil {
-					vv.err = "在宿主上继续终端会话失败：" + describe(err)
+					vv.err = tx("在宿主上继续终端会话失败：") + describe(err)
 				}
 				return
 			}
@@ -300,7 +300,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	sub := s.wsName(v.ws) + " · " + s.remote.activeName
 	if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
-		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + " · 终端会话"
+		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + tx(" · 终端会话")
 	}
 	pageHeader(c, pal, head{mark: mark, title: tk.meta.Title, status: func() {
 		headMeta(c, pal, sub)
@@ -316,11 +316,11 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			})
 		}
 		s.switchAgentButton(c, pal, v, tk)
-		if meta != nil && meta.Exited && s.canControlDesktop() && button(c, btnSecondary, "继续").Clicked() {
+		if meta != nil && meta.Exited && s.canControlDesktop() && button(c, btnSecondary, tx("继续")).Clicked() {
 			s.resumeHostTerminal(v, tk)
 		}
 		s.sideToggleButton(c, pal, v)
-		more := iconButton(c, pal, icMore, "更多", false)
+		more := iconButton(c, pal, icMore, tx("更多"), false)
 		more.PopoverMenuButton(func(mn *ui.Menu) {
 			s.switchMenu(mn, v, tk)
 		})
@@ -328,7 +328,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	s.sideColumn(c, pal, v, tk, func() {
 		switch {
 		case hs.err != "":
-			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
+			ui.Text(c, tx("看不到宿主上的终端：")+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 		case hs.term != nil:
 			ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
 				v.desk.focusScreen(vterm.View(c, hs.term).Fill(), tk.meta.ID)
