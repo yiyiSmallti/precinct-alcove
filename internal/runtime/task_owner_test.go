@@ -227,6 +227,27 @@ func (h *ownedHost) window() *ownedWindow {
 	return w
 }
 
+// leave is the window quitting, until the host has seen it go: the next one is
+// turned away before that, and Alcove tries again a second later.
+func (w *ownedWindow) leave() {
+	w.host.t.Helper()
+	w.DetachTasks()
+	o := w.host.owner
+	w.host.await("let go", func() bool {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		for _, t := range o.jobs {
+			t.mu.Lock()
+			held := t.viewer != nil
+			t.mu.Unlock()
+			if held {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 func (w *ownedWindow) events() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -275,7 +296,7 @@ func TestRestoreKeepsTaskUntilAdopted(t *testing.T) {
 	first := h.window()
 	p := first.start("wait")
 	h.await("running", func() bool { return len(first.events()) == 2 })
-	first.DetachTasks()
+	first.leave()
 	h.touch("go")
 	h.await("finished without a window", h.finished)
 
@@ -312,7 +333,7 @@ func TestRestoreEndsObsoleteTask(t *testing.T) {
 	h := newOwnedHost(t)
 	first := h.window()
 	first.start("wait")
-	first.DetachTasks()
+	first.leave()
 	next := h.window()
 	next.Adopt = func(context.Context, *Process) error { return fmt.Errorf("%w: gone", ErrTaskObsolete) }
 	if err := next.RestoreTasks(t.Context()); err != nil {
@@ -331,7 +352,7 @@ func TestEnsureTakesRunningTaskBack(t *testing.T) {
 	h := newOwnedHost(t)
 	first := h.window()
 	p := first.start("wait")
-	first.DetachTasks()
+	first.leave()
 	next := h.window()
 	blocked := errors.New("hook not answered")
 	next.Adopt = func(context.Context, *Process) error { return blocked }
@@ -418,7 +439,7 @@ func TestOpenApprovalOutlivesWindow(t *testing.T) {
 			card := <-first.asks
 			next := first
 			if lost == "quit" {
-				first.DetachTasks()
+				first.leave()
 				next = h.window()
 			} else {
 				h.cut(false)
@@ -453,7 +474,7 @@ func TestWithdrawnApprovalIsNotAskedAgain(t *testing.T) {
 	first := h.window()
 	first.start("withdraw")
 	<-first.asks
-	first.DetachTasks()
+	first.leave()
 	h.touch("go")
 	h.await("finished", h.finished)
 	next := h.window()
@@ -495,7 +516,7 @@ func TestChatGPTTaskGoesOnWithoutWindow(t *testing.T) {
 	if p.NeedsWindow() {
 		t.Fatal("holds the window although the token is good for days")
 	}
-	first.DetachTasks()
+	first.leave()
 	h.touch("go")
 	h.await("finished without a window", h.finished)
 	next := h.window()
@@ -522,7 +543,7 @@ func TestOpenFileWithoutWindow(t *testing.T) {
 	h := newOwnedHost(t)
 	first := h.window()
 	first.start("open")
-	first.DetachTasks()
+	first.leave()
 	h.touch("go")
 	h.await("finished", h.finished)
 }
