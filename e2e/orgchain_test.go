@@ -1314,10 +1314,11 @@ func TestOrgChain(t *testing.T) {
 const (
 	remindIn   = 30 * time.Second
 	remindWhat = "交周报"
-	// Long enough for the next step (a whole device turn, then its 20 s
-	// reminder) to finish before it is due: a device turn takes about 90 s
-	// on CI.
-	handOverIn   = 180 * time.Second
+	// Long enough for the next steps (a device turn, its 20 s reminder, the
+	// switch back to the cloud) to finish before it is due: they take about
+	// 22 s on CI (a device turn about 0.5 s). Each second here is a second
+	// of CI waiting; the test says so when it is too short.
+	handOverIn   = 60 * time.Second
 	handOverWhat = "开周会"
 	// Set after that one and due before the switch, while the device's
 	// engine is not running (it exits PRECINCT_DAILY_IDLE_AFTER after
