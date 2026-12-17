@@ -88,7 +88,8 @@ type Trigger struct {
 	// Workspace is the workspace the run works in ("" lets the bot pick).
 	Workspace string `json:"workspace,omitempty"`
 	// Paused keeps the schedule from firing until the owner turns it on.
-	Paused bool `json:"paused,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
+	LocalRule string `json:"localRule,omitempty"` // device-local automation revision, never a command or secret
 }
 
 // Hands is where and with what the bot may act.
@@ -183,7 +184,7 @@ func Validate(d Def) error {
 				return fmt.Errorf("bot %s: a file trigger needs extensions", d.ID)
 			}
 		case "schedule":
-			if _, err := ParseCron(tr.Cron, tr.TZ); err != nil {
+			if _, err := ParseCron(tr.Cron, tr.TZ); err != nil && (tr.LocalRule == "" || tr.Cron != "") {
 				return fmt.Errorf("bot %s: %w", d.ID, err)
 			}
 			if strings.TrimSpace(tr.Card) == "" {

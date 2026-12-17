@@ -36,7 +36,8 @@ const BoardPlugin = "alcove/board"
 const DefaultBotRetry = 15 * time.Second
 
 type botsState struct {
-	mu sync.Mutex
+	auto automationState
+	mu   sync.Mutex
 	// peers is what each other device last reported (snapshot).
 	peers map[string]*peerBots
 	// online is whether a home device answered last time.
@@ -280,7 +281,7 @@ func (a *App) pumpBots(ctx context.Context) {
 	a.flushHandIdle(ctx)
 	a.deliverHandIdleIn()
 	a.syncOrgBots()
-	a.fireSchedules()
+	a.fireSchedules(ctx)
 	a.deliverLocal(ctx)
 	a.syncPeers(ctx)
 	a.flushOutbox(ctx)
@@ -1567,6 +1568,7 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		if req.Action == "assign" {
 			why = whyReassigned
 		}
+		a.stopAutomation(out.ID)
 		a.handsOnCardEnd(ctx, out, why)
 	}
 	bg := context.WithoutCancel(ctx)
@@ -1647,6 +1649,9 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	}
 	if board.Terminal(out.State) {
 		a.handsOnCardEnd(context.Background(), out, "卡片已结束")
+		if out.Origin == "schedule" {
+			a.kickBots()
+		}
 	}
 	return out, nil
 }
@@ -1848,7 +1853,7 @@ func (s botsService) ListCards(_ context.Context, assignee string) (any, error) 
 // Alcove was closed fire once. The organisation's bots fire too, as org:<id>
 // (their cards go to the organisation's board); the member's own bots the
 // policy turned off do not.
-func (a *App) fireSchedules() {
+func (a *App) fireSchedules(ctx context.Context) {
 	own, _ := a.Bots.List()
 	pol := a.botPolicy()
 	var list []bots.Bot
@@ -1866,11 +1871,12 @@ func (a *App) fireSchedules() {
 	if trs := a.indexTriggers(); len(trs) > 0 {
 		list = append(list, bots.Bot{Def: bots.Def{ID: bots.IndexID, Triggers: trs}})
 	}
+	a.pumpAutomations(ctx, list)
 	now := a.now()
 	changed := false
 	for _, b := range list {
 		for i, tr := range b.Triggers {
-			if tr.Kind != "schedule" {
+			if tr.Kind != "schedule" || tr.LocalRule != "" {
 				continue
 			}
 			key := fmt.Sprintf("%s#%d#%s#%s", b.ID, i, tr.Cron, tr.TZ)

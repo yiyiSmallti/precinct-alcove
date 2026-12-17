@@ -1,0 +1,306 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/proctree"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+)
+
+type autoRouteKey struct{}
+
+func (a *App) checkAutoModel(r localRule) error {
+	if r.Model == "" && r.Effort == "" {
+		return nil
+	}
+	if r.Credential == "" {
+		return errors.New("指定思考强度前请选择模型")
+	}
+	cr, err := a.Creds.Get(r.Credential)
+	if err != nil || !slices.Contains(BotModelChoices(cr), r.Model) {
+		return errors.New("所选模型未启用")
+	}
+	if r.Effort != "" && !a.ModelInfo(cr, r.Model).Supports(r.Effort) {
+		return errors.New("所选模型没有这个思考强度")
+	}
+	return nil
+}
+
+// Override only this launch, never the workspace or bot's saved defaults.
+func (a *App) applyAutomationRoute(ctx context.Context, rc *runtimeCmd, s *Settings, owner string, native bool) error {
+	r, ok := ctx.Value(autoRouteKey{}).(localRule)
+	if !ok {
+		return nil
+	}
+	if owner != "" {
+		return errors.New("工作区归属已改变，已停止自动化")
+	}
+	if r.Model == "" {
+		return nil
+	}
+	if native {
+		return errors.New("此执行者自行选择模型，请使用默认模型")
+	}
+	if err := a.checkAutoModel(r); err != nil {
+		return err
+	}
+	rc.botModel = &BotModel{Credential: r.Credential, Model: r.Model}
+	if r.Effort != "" {
+		s.SetEffortFor(r.Credential, r.Model, r.Effort)
+	}
+	return nil
+}
+
+func (a *App) stopAutomation(id string) {
+	st := &a.bots.auto
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if cancel := st.cancel[id]; cancel != nil {
+		cancel()
+	}
+}
+
+func (a *App) closeAutomations() {
+	st := &a.bots.auto
+	st.mu.Lock()
+	st.closed = true
+	for _, cancel := range st.cancel {
+		cancel()
+	}
+	server := st.server
+	st.mu.Unlock()
+	if server != nil {
+		_ = server.Close()
+	}
+}
+
+func (a *App) startAutomation(ctx context.Context, r localRule, c board.Card, scheduled bool) (board.Card, error) {
+	if err := board.CheckText(c.Title, c.Body); err != nil {
+		return c, err
+	}
+	check := scheduled && r.Precheck != ""
+	local := check || r.direct()
+	st := &a.bots.auto
+	st.mu.Lock()
+	if st.closed {
+		st.mu.Unlock()
+		return c, context.Canceled
+	}
+	if err := a.trackDeliveryLocked(c.ID, autoDelivery{Bot: r.Bot, Results: r.Results, URLKey: r.URLKey, Local: local}); err != nil {
+		st.mu.Unlock()
+		return c, err
+	}
+	if local {
+		c.State, c.Delivered = board.Planning, true
+		c.Runs = []board.Run{{Device: a.Identity.Device, Started: a.now(), Reason: "自动化准备"}}
+		if st.cancel == nil {
+			st.cancel = map[string]context.CancelFunc{}
+		}
+		ctx, st.cancel[c.ID] = context.WithCancel(ctx)
+	}
+	st.mu.Unlock()
+	out, err := a.storeCard(ctx, c)
+	if err != nil {
+		a.untrackDelivery(c.ID)
+		a.releaseAutomation(c.ID)
+		return out, err
+	}
+	if local {
+		go a.executeAutomation(ctx, r, out, check)
+	}
+	return out, nil
+}
+
+func (a *App) releaseAutomation(id string) {
+	st := &a.bots.auto
+	st.mu.Lock()
+	if cancel := st.cancel[id]; cancel != nil {
+		cancel()
+		delete(st.cancel, id)
+	}
+	st.mu.Unlock()
+	a.kickBots()
+}
+
+func (a *App) executeAutomation(ctx context.Context, r localRule, c board.Card, check bool) {
+	defer a.releaseAutomation(c.ID)
+	if check {
+		err := a.autoPrecheck(ctx, r)
+		if err != nil {
+			a.finishAutomation(c, board.Cancelled, "前置检查未通过，已跳过："+err.Error(), 0, "skipped_precheck")
+			return
+		}
+	}
+	state := board.Running
+	if !r.direct() {
+		state = board.Queued
+	}
+	out, err := a.Board.Update(c.ID, func(x *board.Card) error {
+		if ctx.Err() != nil || x.State != board.Planning || x.Assignee != c.Assignee {
+			return context.Canceled
+		}
+		x.State, x.Delivered = state, r.direct()
+		x.Runs = nil
+		if r.direct() {
+			x.Runs = []board.Run{{Device: a.Identity.Device, Started: a.now(), Reason: "执行者"}}
+		}
+		return nil
+	})
+	if err != nil {
+		return
+	}
+	a.boardChanged()
+	if !r.direct() {
+		a.deliverCard(ctx, out)
+		return
+	}
+	answer, tokens, err := a.autoSession(ctx, r, out)
+	if err != nil {
+		state, answer = board.Failed, err.Error()
+	} else {
+		state = board.Done
+	}
+	a.finishAutomation(c, state, answer, tokens, state)
+}
+
+func (a *App) finishAutomation(c board.Card, state, note string, tokens int, result string) {
+	_, err := a.Board.Update(c.ID, func(x *board.Card) error {
+		if board.Terminal(x.State) || x.Assignee != c.Assignee {
+			return context.Canceled
+		}
+		x.State, x.Note = state, note
+		run := board.Run{Device: a.Identity.Device, Started: c.CreatedAt}
+		if len(x.Runs) > 0 {
+			run = x.Runs[0]
+		}
+		run.Ended, run.Tokens, run.Result = a.now(), tokens, result
+		x.Runs = []board.Run{run}
+		return nil
+	})
+	if err == nil {
+		a.boardChanged()
+	}
+}
+
+func (a *App) autoPrecheck(parent context.Context, r localRule) error {
+	w, err := a.autoFolder(r.Trigger.Workspace)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Duration(r.TimeoutSeconds)*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", r.Precheck)
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "cmd.exe", "/D", "/S", "/C", r.Precheck)
+	}
+	cmd.Dir = w.Dir
+	proctree.OwnProcessGroup(cmd)
+	cmd.Cancel = func() error { return proctree.KillTree(cmd) }
+	if err = cmd.Start(); err != nil {
+		return errors.New("无法启动检查命令")
+	}
+	proctree.Contain(cmd)
+	err = cmd.Wait()
+	_ = proctree.KillTree(cmd)
+	if ctx.Err() != nil {
+		return errors.New("超时或取消")
+	}
+	if err != nil {
+		return fmt.Errorf("退出码 %d", cmd.ProcessState.ExitCode())
+	}
+	return nil
+}
+
+func (a *App) autoSession(ctx context.Context, r localRule, c board.Card) (string, int, error) {
+	w, err := a.autoFolder(c.WorkspaceID)
+	if err != nil {
+		return "", 0, err
+	}
+	kind := r.Runtime
+	if kind == "" {
+		kind = a.DefaultRuntimeFor("schedule")
+	}
+	t := tasks.Task{ID: "task-auto-" + c.ID, Source: "bot:" + r.Bot, Title: c.Title, Runtime: kind, CreatedAt: a.now(), UpdatedAt: a.now()}
+	ctx = context.WithValue(withTask(ctx, &t), autoRouteKey{}, r)
+	if err = a.checkBotWorkspace(ctx, w.Dir); err != nil {
+		return "", 0, err
+	}
+	if r.Worktree {
+		t.Worktree, err = a.PrepareWorktree(w, t.ID)
+		if err != nil {
+			return "", 0, err
+		}
+	}
+	if err = a.Tasks.Put(w.ID, t); err != nil {
+		return "", 0, err
+	}
+	if a.cfg.TaskChanged != nil {
+		a.cfg.TaskChanged(w.ID, t.ID)
+		defer a.cfg.TaskChanged(w.ID, t.ID)
+	}
+	p, err := a.openRuntime(ctx, w.ID, kind, t.Worktree)
+	if err != nil {
+		return "", 0, err
+	}
+	if p.Spec.Owner != "" || r.Model != "" && (p.Spec.Model != r.Model || p.Spec.Credential != r.Credential || r.Effort != "" && p.Spec.ReasoningEffort != r.Effort) {
+		return "", 0, errors.New("运行时正在使用其他模型，未发送任务")
+	}
+	return a.runAutoTurn(ctx, p, w.ID, t.ID, c.Body)
+}
+
+func (a *App) runAutoTurn(ctx context.Context, p *alrt.Process, ws, sid, body string) (string, int, error) {
+	s := &pluginSession{ws: ws, id: sid, runtime: p.ID, view: events.NewSession(sid)}
+	a.sessions.mu.Lock()
+	a.sessions.get(ws, sid)
+	a.sessions.byID[ws+"\x00"+sid] = s
+	a.sessions.mu.Unlock()
+	defer func() {
+		a.sessions.mu.Lock()
+		delete(a.sessions.byID, ws+"\x00"+sid)
+		a.sessions.mu.Unlock()
+	}()
+	if ctx.Err() != nil {
+		return "", 0, ctx.Err()
+	}
+	_, err := a.promptTask(ctx, p, ws, sid, body)
+	if err == nil {
+		err = p.Wait(ctx, sid)
+	}
+	if ctx.Err() != nil {
+		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = a.CancelSession(stop, p.ID, sid)
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	a.settle(p, s)
+	a.sessions.mu.Lock()
+	text, failed := lastAnswer(s.view)
+	snap := s.view.Snapshot()
+	tokens := 0
+	for _, entry := range s.view.UsageLog {
+		tokens += entry.Usage.Total()
+	}
+	a.sessions.mu.Unlock()
+	if err = a.Tasks.SaveTranscript(ws, sid, snap); err != nil {
+		return text, tokens, err
+	}
+	if failed != "" {
+		return text, tokens, errors.New(failed)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", tokens, errors.New("执行者没有返回结果")
+	}
+	return text, tokens, nil
+}

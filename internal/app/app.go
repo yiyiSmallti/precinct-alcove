@@ -630,6 +630,7 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	a.closeAutomations()
 	if a.Vault != nil {
 		a.Vault.Lock()
 	}
@@ -1294,6 +1295,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	defer a.pluginVersionsMu.RUnlock()
 	s, err := a.Settings()
 	if err != nil {
+		return nil, err
+	}
+	if err := a.applyAutomationRoute(ctx, &rc, &s, owner, native); err != nil {
 		return nil, err
 	}
 	memory := a.botMemoryPolicy(ctx, s, cwd, rc.botBrain)
