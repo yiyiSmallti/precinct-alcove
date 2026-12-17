@@ -93,7 +93,11 @@ func (s *Shell) imageFiles(count func() int, limit int, add func(string, int64))
 }
 
 func (s *Shell) stageImage(img []byte) (string, error) {
-	f, err := os.CreateTemp("", "粘贴-*.png")
+	dir := filepath.Join(s.App.Layout.Root, "draft-images")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, "粘贴-*.png")
 	if err != nil {
 		return "", err
 	}
@@ -110,6 +114,19 @@ func (s *Shell) stageImage(img []byte) (string, error) {
 	}
 	s.pasted[f.Name()] = true
 	return f.Name(), nil
+}
+
+// Only our private staging directory contains disposable screenshots.
+// A file selected from a user's folder never becomes ours on restore.
+func (s *Shell) restoreImages(files []string) {
+	for _, path := range files {
+		if filepath.Dir(path) == filepath.Join(s.App.Layout.Root, "draft-images") && strings.HasPrefix(filepath.Base(path), "粘贴-") && filepath.Ext(path) == ".png" {
+			if s.pasted == nil {
+				s.pasted = make(map[string]bool)
+			}
+			s.pasted[path] = true
+		}
+	}
 }
 
 func (s *Shell) releaseImage(path string) {

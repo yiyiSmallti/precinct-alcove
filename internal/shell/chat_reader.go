@@ -63,6 +63,7 @@ type chatReader struct {
 	selection, quote                string
 	indexed                         []chatLine
 	matches                         []chatHit
+	anchor                          ui.Rect
 }
 
 type chatHit struct {
@@ -238,6 +239,9 @@ func (r *chatReader) directory(c *ui.Context, pal *palette, lines []chatLine) {
 
 func (r *chatReader) mark(c *ui.Context, row ui.Element, id string) ui.Element {
 	if id != "" && r.target == id {
+		if _, ok := r.activeHit(id); ok {
+			return row
+		}
 		row.Background(c.Theme().Accent.Alpha(0.1))
 		if r.reveal {
 			row.ScrollIntoView()

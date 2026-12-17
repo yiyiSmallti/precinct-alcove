@@ -78,7 +78,7 @@ type idleCompact struct {
 }
 
 func (s *Shell) idleRoute(v *wsView, t *taskView) string {
-	if !s.chatTools.idle.Enabled || s.settings.Compaction.Off || s.isRemote() || !s.indexTask(v, t) ||
+	if !s.chatTools.idle.Enabled || s.settings.Compaction.Off || s.isRemote() || s.hiddenWS[v.ws.ID] || !s.indexTask(v, t) ||
 		v.ws.OwnerName() != workspace.Personal || t.isTerminal() || t.botTurn || t.meta.Source != "" ||
 		t.session.Context < 200000 || t.session.Running() || !t.session.TurnEnded() || endedShort(t.session) != nil ||
 		t.run != nil || s.workBlocked(v, t) {
@@ -113,17 +113,48 @@ func (t *taskView) cancelIdleCompact() {
 	}
 }
 
+// cancelIdleCompacts drops the timers of a workspace that is going away, so
+// none of them keeps its tasks alive for the rest of the idle period.
+func (v *wsView) cancelIdleCompacts() {
+	for _, t := range v.tasks {
+		t.cancelIdleCompact()
+	}
+}
+
+// drafting reports an unsent message in either of the task's boxes. Someone
+// about to reply must not find a turn they did not ask for in the way.
+func (s *Shell) drafting(v *wsView, t *taskView) bool {
+	if t.input != "" || len(composerAttach[&t.input]) > 0 {
+		return true
+	}
+	in := s.previewDrafts["t:"+v.ws.ID+"/"+t.meta.ID]
+	return in != nil && (*in != "" || len(composerAttach[in]) > 0)
+}
+
+// compactSent clears the compacting mark when an automatic /compact never
+// ran. A compaction that did run clears it as its turn ends.
+func (s *Shell) compactSent(t *taskView) func(error) {
+	return func(err error) {
+		if err != nil {
+			s.post(func() { t.chat.compacting = false })
+		}
+	}
+}
+
 func (s *Shell) fireIdleCompact(v *wsView, t *taskView, a *idleCompact) {
 	if t.chat.idle != a {
 		return
 	}
 	t.cancelIdleCompact()
 	elapsed := s.nowT().Sub(a.since)
-	if elapsed < 54*time.Minute || elapsed > 58*time.Minute || t.starting || s.idleRoute(v, t) != a.route || lastTurnKey(t.session.Entries) != a.key {
+	if elapsed < 54*time.Minute || elapsed > 58*time.Minute || t.starting || s.drafting(v, t) || s.idleRoute(v, t) != a.route || lastTurnKey(t.session.Entries) != a.key {
 		return
 	}
 	t.chat.compacted, t.chat.compacting = a.key, true
 	s.sendLocalWithMode(v, t, "/compact", "", false, nil)
+	if !t.starting {
+		t.chat.compacting = false // refused before it started
+	}
 }
 
 func (s *Shell) contextWarning(c *ui.Context, pal *palette, v *wsView, t *taskView) {

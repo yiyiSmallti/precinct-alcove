@@ -66,6 +66,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			tag(c, pal, fmt.Sprintf("分支 PR #%d", n))
 		}
 	}, actions: func() {
+		if overview {
+			tk.chat.reader.buttons(c, pal)
+		}
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {
 			termViewSwitch(c, pal, view == viewTerminal, func(toTerminal bool) {
 				if toTerminal {
@@ -260,6 +263,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	ts := tk.term
 	meta := tk.meta.Terminal
 	as, qs := v.pending(tk)
+	tk.chat.reader.bar(c, pal, func() []chatLine { return taskLines(tk) })
 	if tk.scroll.Y >= tk.scroll.MaxY-1 {
 		tk.scroll.Y = math.MaxFloat32
 	}
@@ -321,6 +325,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case linked != nil && linked.meta.HeldBy == tk.meta.ID:
 				noteBar(c, pal, icTerminal, fmt.Sprintf("你在终端里接手了任务「%s」：期间它不接收别的输入。结束或「转成任务」后交还给它。", taskTitle(linked)), "", nil)
 			}
+			tk.chat.reader.quoteBar(c, pal, &tk.input)
 			s.slashMenu(c, pal, &tk.input, func() ([]termsess.Command, string) {
 				if ts.cmdLoading {
 					return s.termCommands(tk), "正在读取命令…"
@@ -359,7 +364,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle).Shrink(0)
 					ui.Text(c, termsess.Title(meta.Program)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 				})
-			}, nil, paused, files)
+			}, nil, paused, files, s.taskEditor(v, tk))
 		})
 	})
 }

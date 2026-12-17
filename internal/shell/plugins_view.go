@@ -1717,6 +1717,9 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 							s.cardView(c, pal, name, e.item, i)
 						default:
 							ch.reader.mark(c, ui.Column(c).Key(i), "in:"+e.item.ID).Children(func() {
+								if ch.reader.markdownHit(c, "in:"+e.item.ID, pal.reply) {
+									return
+								}
 								at, _ := time.Parse(time.RFC3339, e.item.TS)
 								if !s.dispatchReceipt(c, pal, name, e.item.ID, e.item.Text, at) {
 									ch.reader.capture(markdown.View(c, e.item.Text, pal.reply))
@@ -1977,7 +1980,7 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 	bubble := reader.mark(c, ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Selectable(), "out:"+o.id)
 	reader.capture(bubble)
 	bubble.Children(func() {
-		if o.text != "" {
+		if o.text != "" && !reader.showHit(c, "out:"+o.id) {
 			// design-value: 气泡: 圆角按气泡的高度取
 			ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
 		}
@@ -2029,7 +2032,9 @@ func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxIt
 		ch.reader.mark(c, box, "in:"+it.ID)
 	}
 	box.Children(func() {
-		if it.Card.Title != "" {
+		ch := s.chats[plugin]
+		hit := ch != nil && ch.reader.showHit(c, "in:"+it.ID)
+		if !hit && it.Card.Title != "" {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				if it.Card.reminder() {
 					// The way to put it off is the card's own: the clock it
@@ -2039,7 +2044,7 @@ func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxIt
 				ui.Text(c, it.Card.Title).FontSize(13.5).Bold()
 			})
 		}
-		if it.Card.Body != "" {
+		if !hit && it.Card.Body != "" {
 			markdown.View(c, it.Card.Body, pal.md)
 		}
 		if len(it.Card.Actions) > 0 {

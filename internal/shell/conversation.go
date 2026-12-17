@@ -530,6 +530,7 @@ func changeBar(c *ui.Context, pal *palette, f fileChange) {
 // queueList is what waits behind the running turn, over the box: each
 // message can go back into the box to be edited, or in at once.
 func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
+	defer s.resumeEditedQueue(v, tk)
 	if len(tk.queued) == 0 && len(tk.steering) == 0 && tk.pendingImmediate == "" {
 		return
 	}
@@ -772,9 +773,10 @@ func (s *Shell) composerFlies(v *wsView, tk *taskView) bool {
 // messageBox is the rounded input with its send (and stop) button, shared by
 // plugin conversations and terminals; lead and trail, if any, stand left and
 // right of its foot.
-func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool, files composerFiles) {
+func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool, files composerFiles, editor editorHook) {
 	composerCard(c, pal, composerSpec{
-		input: input, draft: draft, placeholder: placeholder, lines: lines,
+		editor: editor,
+		input:  input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy, disabled: disabled, send: send, stop: stop,
 		lead: lead, trail: trail, files: files,
 	})
@@ -820,6 +822,9 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 					}
 				}
 				s.entryThumbs(c, e)
+				if tk.chat.reader.showHit(c, e.Key) {
+					return
+				}
 				text, files := splitAttachments(e.Text)
 				if d, ok := dispatchFor(tk, e); ok {
 					ui.Text(c, s.dispatchSource(v, tk)+" 派发 · "+d.Title).FontSize(13).FontWeight(600)
@@ -1137,7 +1142,9 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	var hide *events.Entry
 	if plan && concl >= 0 {
 		hide = blocks[concl].Texts[len(blocks[concl].Texts)-1]
-		if b := blocks[0]; len(blocks) == 1 && len(b.Texts) == 1 && len(b.Steps)+len(b.Agents) == 0 && b.Notice == nil {
+		if _, hit := tk.chat.reader.activeHit(hide.Key); hit {
+			hide = nil // reveal even a plan behind a confirmation line
+		} else if b := blocks[0]; len(blocks) == 1 && len(b.Texts) == 1 && len(b.Steps)+len(b.Agents) == 0 && b.Notice == nil {
 			headOnly()
 			return
 		}
@@ -1182,6 +1189,9 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			para := tk.chat.reader.mark(c, fadeBlock(ui.Column(c).Key(e.Key)).Selectable(), e.Key)
 			tk.chat.reader.capture(para)
 			para.Children(func() {
+				if tk.chat.reader.markdownHit(c, e.Key, md) {
+					return
+				}
 				reply, _ := workMarker(e.Text)
 				msg := openUIMessage(reply, e.Streaming)
 				switch {
@@ -1270,10 +1280,11 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 		}
 	}
+	targeted := false
 	if id := tk.chat.reader.target; id != "" {
 		for _, line := range all {
 			if line.Key == id {
-				open = true
+				open, targeted = true, true
 				tk.open["turnold:"+key] = true
 				break
 			}
@@ -1285,6 +1296,9 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		shown = 1
 	}
 	shown = col.Animate("open", shown, foldTime)
+	if targeted {
+		shown = 1 // the find anchor needs the full height on its first frame
+	}
 	col.Children(func() {
 		if think != nil {
 			s.replyHead(c, pal, v, tk, think)

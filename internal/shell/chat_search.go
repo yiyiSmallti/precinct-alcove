@@ -18,14 +18,10 @@ type chatTools struct {
 // Local, disposable bigram index. A missing bit rules out the document.
 // Verify candidates against the folded text, so collisions never add hits.
 // Keep no second permanent copy when a conversation is deleted.
-type chatDocument struct {
-	grams          [64]uint64
-	lines          []chatLine
-	folded         []string
-	count          int
-	tail           *events.Entry
-	last           string
-	query, snippet string
+type chatIndex struct {
+	grams  [64]uint64
+	lines  []chatLine
+	folded []string
 }
 
 func gram(a, b rune) (int, uint64) {
@@ -33,31 +29,10 @@ func gram(a, b rune) (int, uint64) {
 	return int(v>>6) & 63, 1 << (v & 63)
 }
 
-func indexLines(lines []chatLine) *chatDocument {
-	d := &chatDocument{lines: lines}
-	for _, l := range lines {
-		f := strings.ToLower(l.text)
-		d.folded = append(d.folded, f)
-		var prev rune
-		for i, r := range f {
-			if i != 0 {
-				slot, bit := gram(prev, r)
-				d.grams[slot] |= bit
-			}
-			prev = r
-		}
-	}
-	return d
-}
-
-func (d *chatDocument) match(q string) string {
+func (d *chatIndex) match(q string) string {
 	if d == nil || q == "" {
 		return ""
 	}
-	if d.query == q {
-		return d.snippet
-	}
-	d.query, d.snippet = q, ""
 	var prev rune
 	for i, r := range q {
 		if i != 0 {
@@ -72,26 +47,10 @@ func (d *chatDocument) match(q string) string {
 		if at := strings.Index(text, q); at >= 0 {
 			from := utf8.RuneCountInString(text[:at])
 			rs := []rune(d.lines[i].text)
-			d.snippet = singleLinePreview(string(rs[max(0, from-12):min(len(rs), from+utf8.RuneCountInString(q)+38)]))
-			return d.snippet
+			return singleLinePreview(string(rs[max(0, from-12):min(len(rs), from+utf8.RuneCountInString(q)+38)]))
 		}
 	}
 	return ""
-}
-
-func (t *taskView) document() *chatDocument {
-	es := displayEntries(t)
-	if len(es) == 0 {
-		return nil
-	}
-	tail := es[len(es)-1]
-	d := t.chat.search
-	if d == nil || d.count != len(es) || d.tail != tail || d.last != tail.Text {
-		d = indexLines(taskLines(t))
-		d.count, d.tail, d.last = len(es), tail, tail.Text
-		t.chat.search = d
-	}
-	return d
 }
 
 func (ch *chat) lines() []chatLine {
@@ -127,36 +86,33 @@ func (s *Shell) searchChats(query string) []chatResult {
 		s.chatTools.cold = map[string]*chatDocument{}
 	}
 	cache := s.chatTools.cold
-	type request struct {
-		key  string
-		read func() []chatLine
-	}
-	var batch []request
+	var batch []indexJob
 	active := make(map[string]bool)
-	cold := func(key string, read func() []chatLine) *chatDocument {
+	cold := func(key string, read func() []chatLine) string {
 		active[key] = true
-		if _, ok := cache[key]; !ok {
-			cache[key] = nil
-			batch = append(batch, request{key, read})
+		if cache[key] == nil {
+			cache[key] = &chatDocument{}
 		}
-		return cache[key]
+		return cache[key].lookup(q, read, &batch)
 	}
 	var out []chatResult
 	for _, w := range s.workspaces {
 		v := s.views[w.ID]
 		for _, meta := range s.index[w.ID] {
 			key := "t:" + w.ID + "/" + meta.ID
-			var d *chatDocument
+			var snippet string
 			title := meta.Title
 			if v != nil && v.tasks[meta.ID] != nil {
 				tk := v.tasks[meta.ID]
-				d = tk.document()
+				snippet = tk.document().lookup(q, func() []chatLine { return s.indexTaskLines(tk) }, &batch)
 				title = taskTitle(tk)
 				delete(cache, key)
 			} else if !s.isRemote() && s.App != nil && s.App.Tasks != nil {
-				d = cold(key, func() []chatLine {
+				snippet = cold(key, func() []chatLine {
 					var snap events.Snapshot
-					if s.App.Tasks.LoadTranscript(w.ID, meta.ID, &snap) != nil {
+					if meta.Terminal != nil {
+						snap, _ = s.App.LoadTerminalConversation(meta.ID)
+					} else if s.App.Tasks.LoadTranscript(w.ID, meta.ID, &snap) != nil {
 						return nil
 					}
 					tk := &taskView{meta: meta, session: events.NewSession(meta.ID)}
@@ -164,7 +120,7 @@ func (s *Shell) searchChats(query string) []chatResult {
 					return taskLines(tk)
 				})
 			}
-			if snippet := d.match(q); snippet != "" {
+			if snippet != "" {
 				out = append(out, chatResult{key, title, s.wsName(w), snippet, w.ID, meta.ID, meta.UpdatedAt, func() {
 					if v := s.view(w.ID); v != nil && s.indexed(w.ID, meta.ID) {
 						if v.tasks[meta.ID] == nil {
@@ -174,7 +130,13 @@ func (s *Shell) searchChats(query string) []chatResult {
 							s.addTask(v, meta)
 						}
 						s.openTask(v, meta.ID)
-						v.tasks[meta.ID].chat.reader.openFind(q)
+						tk := v.tasks[meta.ID]
+						if tk.term != nil && tk.isTerminal() && termView(tk) == viewTerminal {
+							// Navigation is not an acknowledgement of a trust/login prompt.
+							tk.meta.Terminal.View = viewConversation
+							s.saveTask(v, tk)
+						}
+						tk.chat.reader.openFind(q)
 					}
 				}})
 			}
@@ -193,37 +155,45 @@ func (s *Shell) searchChats(query string) []chatResult {
 				stamp = ct.Last.TS
 				version += ct.Last.ID + stamp.String()
 			}
-			var d *chatDocument
+			var snippet string
 			if cv, ok := s.bots.convs[page]; ok && (ct.Last == nil || cv.Last() != nil && cv.Last().ID == ct.Last.ID) {
 				ch := s.botChatState(page)
-				if ch.doc == nil || ch.docVersion != version || len(ch.doc.lines) != len(cv.Messages) {
-					ch.doc, ch.docVersion = indexLines(botLines(cv)), version
+				if ch.doc == nil || ch.docVersion != version || ch.doc.count != len(cv.Messages) {
+					ch.doc, ch.docVersion = &chatDocument{count: len(cv.Messages)}, version
 				}
-				d = ch.doc
+				snippet = ch.doc.lookup(q, func() []chatLine {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return botLines(cv)
+				}, &batch)
 			} else if s.App != nil && s.App.Chats != nil {
-				d = cold(version, func() []chatLine { cv, _ := s.App.BotConversation(ct.Home, ct.ID); return botLines(cv) })
+				snippet = cold(version, func() []chatLine { cv, _ := s.App.BotConversation(ct.Home, ct.ID); return botLines(cv) })
 			}
-			if snippet := d.match(q); snippet != "" {
+			if snippet != "" {
 				out = append(out, chatResult{key, ct.Name, "联系人", snippet, "", ct.ID, stamp, func() { s.openBot(ct); s.botChatState(page).reader.openFind(q) }})
 			}
 		}
 		for _, plugin := range s.plugins {
 			name := plugin.Name
 			key := "plugin:" + name
-			var doc *chatDocument
+			var snippet string
 			if ch := s.chats[name]; ch != nil {
-				if ch.doc == nil || len(ch.doc.lines) != len(ch.entries) {
-					ch.doc = indexLines(ch.lines())
+				if ch.doc == nil || ch.doc.count != len(ch.entries) {
+					ch.doc = &chatDocument{count: len(ch.entries)}
 				}
-				doc = ch.doc
+				snippet = ch.doc.lookup(q, func() []chatLine {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return ch.lines()
+				}, &batch)
 			} else if s.App != nil {
-				doc = cold(key, func() []chatLine {
+				snippet = cold(key, func() []chatLine {
 					ch := chat{byID: map[string]*chatEntry{}}
 					ch.restore(s.App.LoadInbox(name))
 					return ch.lines()
 				})
 			}
-			if snippet := doc.match(q); snippet != "" {
+			if snippet != "" {
 				out = append(out, chatResult{key, s.pluginTitle(name), "插件", snippet, "", name, time.Time{}, func() { s.page = pageInbox + name; s.chat(name).reader.openFind(q) }})
 			}
 		}
@@ -234,16 +204,7 @@ func (s *Shell) searchChats(query string) []chatResult {
 		}
 	}
 	if len(batch) > 0 {
-		go func() {
-			for _, req := range batch {
-				doc := indexLines(req.read())
-				s.post(func() {
-					if old, ok := cache[req.key]; ok && old == nil {
-						cache[req.key] = doc
-					}
-				})
-			}
-		}()
+		go s.indexBatch(q, batch)
 	}
 	return out
 }

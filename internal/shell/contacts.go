@@ -1098,7 +1098,9 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		for i, row := range rows {
 			if row.steps == nil && botLineID(msgs[row.msg], row.msg) == ch.reader.target {
 				ch.list.ScrollIntoView(i + msgStart)
-				ch.reader.reveal = false
+				if !ch.reader.finding {
+					ch.reader.reveal = false
+				}
 				break
 			}
 		}
@@ -1128,6 +1130,10 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 							// The owner's last word still counts as on its way
 							// only while the bot has said nothing after it.
 							answered = botAnswered(msgs, mi)
+						}
+						id := botLineID(msgs[mi], mi)
+						if msgs[mi].From == "me" && ch.reader.showHit(rc, id) || msgs[mi].From != "me" && ch.reader.markdownHit(rc, id, pal.reply) {
+							return
 						}
 						s.botMessage(rc, pal, ct, ch, msgs[mi], rowKey(i), answered)
 					case i < draftStart:

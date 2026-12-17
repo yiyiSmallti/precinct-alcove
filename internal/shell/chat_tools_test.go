@@ -117,6 +117,8 @@ func TestChatToolsSearchBody(t *testing.T) {
 	r := ev{sid: a.meta.ID, seq: 1}
 	r.say(s, 1, 1, "这条回复包含 UniqueNeedle，标题没有。")
 	tt.Frame()
+	// The first lookup schedules indexing without blocking the frame.
+	until(t, tt, s, func() bool { return len(s.chatCommands(nil, "uniqueneedle")) > 0 })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	results := s.chatCommands(nil, "uniqueneedle")

@@ -261,6 +261,7 @@ func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
 	if s.App != nil {
 		if saved, ok := s.App.LoadTerminalConversation(tk.meta.ID); ok && saved.Seq > 0 {
 			ts.convSeq = saved.Seq
+			tk.session.Restore(saved)
 		}
 	}
 	tk.term = ts
@@ -1760,6 +1761,9 @@ func (s *Shell) HangUpTerminals() {
 	// the followers post runs at once instead of queueing behind it.
 	s.quitting.Store(true)
 	s.stopAllTerminalWatchers()
+	if s.App != nil {
+		s.App.FinishRuntimeWaits()
+	}
 	s.mu.Lock()
 	s.flushDrafts()
 	s.dropForm()
@@ -1785,6 +1789,11 @@ func (s *Shell) HangUpTerminals() {
 	case <-time.After(10 * time.Second):
 	}
 	s.saves.pending.Wait()
+	// A write still pending at the initial flush may itself have failed.
+	s.mu.Lock()
+	s.flushDrafts()
+	s.mu.Unlock()
+	s.saves.pending.Wait()
 }
 
 // termWrite writes a session record off the UI thread, counted in the
@@ -1809,6 +1818,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 	if v == nil {
 		return
 	}
+	v.cancelIdleCompacts()
 	for _, tk := range v.tasks {
 		if tk.term != nil && tk.term.term != nil {
 			s.endTerminalByAlcove(v, tk)

@@ -1057,6 +1057,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	for _, tk := range v.tasks {
 		tk.endWork("")
 	}
+	v.cancelIdleCompacts()
 	s.hiddenWS[id] = true
 	s.workspaces = s.shownWorkspaces(s.workspaces)
 	if s.curWS == id {
