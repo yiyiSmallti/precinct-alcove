@@ -523,7 +523,7 @@ func TestPRReviewers(t *testing.T) {
 			}
 		})
 	}
-	if _, err := (&client{Repository: Repository{Provider: "gitlab"}}).create(t.Context(), Request{Repo: Repository{Branch: "b"}, Title: "t", Base: "main", Reviewers: []string{"lee"}}); err == nil {
+	if _, err := (&client{Repository: Repository{Provider: "gitlab"}}).create(t.Context(), Options{}, Request{Repo: Repository{Branch: "b"}, Title: "t", Base: "main", Reviewers: []string{"lee"}}); err == nil {
 		t.Fatal("took a name for a GitLab id")
 	}
 }

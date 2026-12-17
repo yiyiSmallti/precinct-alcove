@@ -23,6 +23,7 @@ func TestPRWorkbenchPage(t *testing.T) {
 	app.LookupPR = func(context.Context, string, string, forge.Options) (*forge.PR, error) {
 		return &forge.PR{URL: "https://github.com/team/project/pull/5", Forge: "github", Title: "校验分支", Number: 5, Branch: "feature", Base: "main", Head: "abc", State: "open", Checks: []forge.Check{{Name: "unit", State: "failure", Job: "33"}}, Comments: []forge.Comment{{ID: "2", Body: "请修正空指针", Author: "lee", Thread: "t1", Resolvable: true}}}, nil
 	}
+	standInTargets(t, forge.Result{Targets: []forge.Target{{Web: "https://github.com/team/project", Name: "team/project", Base: "main"}}})
 	s, tt := newShell(t)
 	tt.SetSize(1280, 860)
 	v := taskPage(t, s, dir)

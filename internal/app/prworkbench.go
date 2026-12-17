@@ -137,6 +137,28 @@ func (w *PRWatch) observe(p *forge.PR, turn int) {
 	}
 }
 
+// tellPR puts what Alcove did with a request into its session's conversation,
+// whether or not the session watches it.
+func (a *App) tellPR(m PRMerge, number int, text string) {
+	sessionPRsMu.Lock()
+	defer sessionPRsMu.Unlock()
+	path := a.prWatchFile(m.Workspace, m.Task)
+	var w PRWatch
+	if old, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(old, &w) != nil {
+			return
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	w.Workspace, w.Task, w.Listed = m.Workspace, m.Task, w.Listed || m.Listed
+	w.Notices = append(w.Notices, PRNotice{max(w.Turn, m.Turn), time.Now(), fmt.Sprintf("PR #%d · %s", number, text)})
+	w.Notices = w.Notices[max(0, len(w.Notices)-100):]
+	if data, err := json.Marshal(w); err == nil {
+		writeFileAtomic(path, data)
+	}
+}
+
 // UpdatePRWatch serializes reads and updates across windows. A failed or
 // incomplete lookup must not be mistaken for the withdrawal of a verdict.
 func (a *App) UpdatePRWatch(ws, id string, p *forge.PR, turn int, enable *bool) (PRWatch, error) {
@@ -178,4 +200,10 @@ func (a *App) updatePRWatch(ws, id, dir string, p *forge.PR, turn int, enable *b
 		return w, err
 	}
 	return w, writeFileAtomic(path, data)
+}
+
+// ReadPRTargets reads where a new request of dir's branch can go; tests
+// stand in for it.
+var ReadPRTargets = func(a *App, ctx context.Context, ws, dir string, repo forge.Repository) (forge.Result, error) {
+	return a.RunPRAction(ctx, ws, dir, forge.Request{Repo: repo, Action: "targets"})
 }
