@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -168,7 +169,34 @@ func extract() (catalog, error) {
 
 var format = regexp.MustCompile(`%%|%[-+#0]*[0-9]*(?:\.[0-9]+)?[a-zA-Z]`)
 
-func check(source, translated catalog, complete bool) error {
+// spoken returns every Chinese string literal of the product's code. Text that
+// is put in a variable and translated when shown (an error, a state, a name
+// from a table) is not found by extract; a catalog may translate it as long as
+// the code still has it.
+func spoken() (catalog, error) {
+	said := catalog{}
+	err := filepath.WalkDir("internal", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if l, ok := n.(*ast.BasicLit); ok {
+				if s := literal(l); s != "" {
+					said[s] = s
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	return said, err
+}
+
+func check(source, said, translated catalog, complete bool) error {
 	for k, s := range source {
 		v, ok := translated[k]
 		if !ok && !complete {
@@ -182,8 +210,15 @@ func check(source, translated catalog, complete bool) error {
 		}
 	}
 	for k := range translated {
-		if _, ok := source[k]; !ok {
+		if _, ok := source[k]; ok {
+			continue
+		}
+		s, ok := said[k]
+		if !ok {
 			return fmt.Errorf("unknown key %q", k)
+		}
+		if v := translated[k]; strings.TrimSpace(v) == "" || !slices.Equal(format.FindAllString(s, -1), format.FindAllString(v, -1)) {
+			return fmt.Errorf("bad translation %q: %q", k, v)
 		}
 	}
 	return nil
@@ -214,6 +249,10 @@ func run(mode string) error {
 	if !bytes.Equal(data, zh) {
 		return fmt.Errorf("stale %s: run extract", path)
 	}
+	said, err := spoken()
+	if err != nil {
+		return err
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
 		return err
@@ -233,7 +272,7 @@ func run(mode string) error {
 		if words == nil {
 			return fmt.Errorf("%s: expected JSON object", p)
 		}
-		if err = check(keys, words, filepath.Base(p) == "en.json"); err != nil {
+		if err = check(keys, said, words, filepath.Base(p) == "en.json"); err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
 	}
