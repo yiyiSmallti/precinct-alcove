@@ -26,3 +26,21 @@ func TestResolverRedactionShortValuesRespectWordBoundaries(t *testing.T) {
 		t.Errorf("long redaction = %q", long)
 	}
 }
+
+func TestRememberDistinctSkipsShortAndCommonSecretValues(t *testing.T) {
+	r := NewResolver(Options{})
+	for name, value := range map[string]string{
+		"ENV": "test", "PORT": "3000", "FLAG": "true", "MODE": "dev", "TINY": "abc12", "NUM": "123456",
+	} {
+		r.RememberDistinct(name, value)
+	}
+	for _, text := range []string{"latest test build on port 3000 with flag true in dev", "true false 3000 123456"} {
+		if got := r.Redact(text); got != text {
+			t.Errorf("common secret value corrupted text: %q -> %q", text, got)
+		}
+	}
+	r.RememberDistinct("API_TOKEN", "unique-secret-9482")
+	if got := r.Redact("token unique-secret-9482"); !strings.Contains(got, "«secret:API_TOKEN»") {
+		t.Errorf("distinct secret was not masked: %q", got)
+	}
+}

@@ -55,6 +55,12 @@ type Publication struct {
 	Region      string `json:"region,omitempty"`
 	AccessKeyID string `json:"accessKeyId,omitempty"`
 	APIBaseURL  string `json:"apiBaseUrl,omitempty"`
+	// Gist account and token identity at publish time. A 404 for another
+	// GitHub account (after changing the token) does not mean the old Gist
+	// was withdrawn, so retraction checks these before treating it as gone.
+	GistAccountID int64  `json:"gistAccountId,omitempty"`
+	GistAccount   string `json:"gistAccount,omitempty"`
+	GistTokenHash string `json:"gistTokenHash,omitempty"`
 }
 
 // Tombstone remembers a deleted artifact version so re-scanning a transcript

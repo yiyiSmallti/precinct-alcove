@@ -890,8 +890,21 @@ func (s *Shell) artifactPublications(c *ui.Context, pal *palette, a artifacts.Ar
 func (s *Shell) artifactDeleteAction(c *ui.Context, pal *palette, a artifacts.Artifact) {
 	st := &s.artifacts
 	key := "artifact-del:" + a.ID
+	localKey := "artifact-del-local:" + a.ID
+	hasRemote := len(a.Publications) > 0
+	if s.danger.waiting(localKey) {
+		ui.Text(c, tx("只删除本机成果和版本。线上发布不会撤回，线上地址仍可访问；删除后无法再从 Alcove 撤回。")).FontSize(11.5).TextColor(pal.subtle).LineHeight(1.5).Shrink(0)
+		if removalButton(c, tx("确认只删本地")).Key("artifact-del-local-confirm:"+a.ID).Clicked() && s.danger.press(localKey) {
+			st.deleteBusy = true
+			st.deleteErr = ""
+			s.deleteArtifactLocalOnly(a.ID)
+		}
+		if smallButton(c, btnGhost, tx("取消")).Clicked() {
+			s.danger.close()
+		}
+		return
+	}
 	if s.danger.waiting(key) {
-		hasRemote := len(a.Publications) > 0
 		confirmLabel := tx("确认删除")
 		if hasRemote {
 			confirmLabel = tx("确认撤回并删除")
@@ -902,6 +915,10 @@ func (s *Shell) artifactDeleteAction(c *ui.Context, pal *palette, a artifacts.Ar
 			st.deleteErr = ""
 			s.deleteArtifact(a.ID)
 		}
+		if hasRemote && smallButton(c, btnGhost, tx("只删本地，线上保留")).Key("artifact-del-local:"+a.ID).Clicked() {
+			s.danger.close()
+			s.danger.press(localKey)
+		}
 		if smallButton(c, btnGhost, tx("取消")).Clicked() {
 			s.danger.close()
 		}
@@ -909,6 +926,11 @@ func (s *Shell) artifactDeleteAction(c *ui.Context, pal *palette, a artifacts.Ar
 	}
 	if st.deleteBusy {
 		ui.Spinner(c)
+		return
+	}
+	if hasRemote && st.deleteErr != "" &&
+		smallButton(c, btnSecondary, tx("只删本地，线上保留")).Key("artifact-del-local-retry:"+a.ID).Clicked() {
+		s.danger.press(localKey)
 		return
 	}
 	if removalButton(c, tx("删除")).Key("artifact-del:" + a.ID).Clicked() {
@@ -1170,6 +1192,14 @@ func (s *Shell) retractArtifact(id, target string) {
 }
 
 func (s *Shell) deleteArtifact(id string) {
+	s.deleteArtifactWith(id, func(id string) error { return s.App.DeleteArtifact(id) })
+}
+
+func (s *Shell) deleteArtifactLocalOnly(id string) {
+	s.deleteArtifactWith(id, func(id string) error { return s.App.DeleteArtifactLocalOnly(id) })
+}
+
+func (s *Shell) deleteArtifactWith(id string, del func(string) error) {
 	st := &s.artifacts
 	if s.App == nil || s.App.Artifacts == nil {
 		st.deleteBusy = false
@@ -1179,7 +1209,7 @@ func (s *Shell) deleteArtifact(id string) {
 	st.deleteBusy = true
 	st.deleteErr = ""
 	go func() {
-		err := s.App.DeleteArtifact(id)
+		err := del(id)
 		s.post(func() {
 			st.deleteBusy = false
 			if err != nil {

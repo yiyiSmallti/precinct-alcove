@@ -1,13 +1,11 @@
 package shell
 
 import (
-	"encoding/json"
-	"html"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/artifacts"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -59,243 +57,55 @@ func (s *Shell) archiveTaskOutputs(v *wsView, t *taskView) {
 	if len(batch.blocks) == 0 && len(batch.files) == 0 {
 		return
 	}
-	go s.runTaskArtifactBatch(batch)
+	s.artifactQueue.enqueue(t.meta.ID, func() { s.runTaskArtifactBatch(batch) })
+}
+
+// taskArchiveQueue runs one task's archive batches in submission order, so
+// versions of the same artifact are appended in turn order rather than
+// racing on separate goroutines. Different tasks can archive in parallel.
+type taskArchiveQueue struct {
+	mu    sync.Mutex
+	tails map[string]chan struct{}
+}
+
+func (q *taskArchiveQueue) enqueue(taskID string, work func()) {
+	q.mu.Lock()
+	if q.tails == nil {
+		q.tails = map[string]chan struct{}{}
+	}
+	prev := q.tails[taskID]
+	next := make(chan struct{})
+	q.tails[taskID] = next
+	q.mu.Unlock()
+	go func() {
+		if prev != nil {
+			<-prev
+		}
+		defer func() {
+			close(next)
+			q.mu.Lock()
+			if q.tails[taskID] == next {
+				delete(q.tails, taskID)
+			}
+			q.mu.Unlock()
+		}()
+		work()
+	}()
 }
 
 func collectArtifactBlocks(entries []*events.Entry, taskID, fallback string) []archivedBlock {
-	var out []archivedBlock
-	var walk func(list []*events.Entry, prefix string, depth int)
-	walk = func(list []*events.Entry, prefix string, depth int) {
-		if depth > 8 || len(out) >= 64 {
-			return
-		}
-		for i, e := range list {
-			if e == nil {
-				continue
-			}
-			key := e.UID
-			if key == "" {
-				key = e.Key
-			}
-			if key == "" {
-				key = "entry-" + itoa(i)
-			}
-			if prefix != "" {
-				key = prefix + "/" + key
-			}
-			if e.Kind == events.Assistant && !e.Streaming {
-				for _, b := range parseArtifactFences(e.Text) {
-					if len(out) >= 64 {
-						return
-					}
-					out = append(out, archivedBlock{
-						sourceKey: "task:" + taskID + ":block:" + key + ":" + itoa(b.index) + ":" + b.lang,
-						title:     artifactBlockTitle(b.kind, b.language, b.content, fallback),
-						kind:      b.kind,
-						language:  b.language,
-						content:   b.content,
-					})
-				}
-			}
-			if len(e.AgentEntries) > 0 {
-				walk(e.AgentEntries, key+"/agent", depth+1)
-			}
-		}
-	}
-	walk(entries, "", 0)
-	return out
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [24]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
-}
-
-type parsedArtifactBlock struct {
-	index    int
-	lang     string
-	kind     string
-	language string
-	content  string
-}
-
-func parseArtifactFences(text string) []parsedArtifactBlock {
-	if !strings.Contains(text, "```") && !strings.Contains(text, "~~~") {
-		return nil
-	}
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	var out []parsedArtifactBlock
-	blockIndex := 0
-	for i := 0; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
-		ch, n, info, ok := fenceOpen(trimmed)
-		if !ok {
-			continue
-		}
-		lang := strings.ToLower(strings.TrimSpace(info))
-		if j := strings.IndexAny(lang, " \t"); j >= 0 {
-			lang = lang[:j]
-		}
-		var body []string
-		for i++; i < len(lines); i++ {
-			if fenceCloses(strings.TrimSpace(lines[i]), ch, n) {
-				break
-			}
-			body = append(body, lines[i])
-		}
-		idx := blockIndex
-		blockIndex++
-		kind, language, wanted := artifactBlockKind(lang)
-		if !wanted {
-			continue
-		}
-		content := strings.Join(body, "\n")
-		if strings.TrimSpace(content) == "" || len(content) > artifacts.MaxContentBytes {
-			continue
-		}
-		out = append(out, parsedArtifactBlock{index: idx, lang: lang, kind: kind, language: language, content: content})
+	collected := artifacts.CollectBlocks(entries, taskID, fallback)
+	out := make([]archivedBlock, 0, len(collected))
+	for _, b := range collected {
+		out = append(out, archivedBlock{
+			sourceKey: b.SourceKey,
+			title:     b.Title,
+			kind:      b.Kind,
+			language:  b.Language,
+			content:   b.Content,
+		})
 	}
 	return out
-}
-
-func fenceOpen(trimmed string) (byte, int, string, bool) {
-	if len(trimmed) < 3 {
-		return 0, 0, "", false
-	}
-	ch := trimmed[0]
-	if ch != '`' && ch != '~' {
-		return 0, 0, "", false
-	}
-	n := 0
-	for n < len(trimmed) && trimmed[n] == ch {
-		n++
-	}
-	if n < 3 {
-		return 0, 0, "", false
-	}
-	info := trimmed[n:]
-	if ch == '`' && strings.ContainsRune(info, '`') {
-		return 0, 0, "", false
-	}
-	return ch, n, info, true
-}
-
-func fenceCloses(trimmed string, ch byte, n int) bool {
-	if len(trimmed) < n || trimmed[0] != ch {
-		return false
-	}
-	i := 0
-	for i < len(trimmed) && trimmed[i] == ch {
-		i++
-	}
-	if i < n {
-		return false
-	}
-	return strings.TrimSpace(trimmed[i:]) == ""
-}
-
-func artifactBlockKind(lang string) (kind, language string, ok bool) {
-	switch lang {
-	case "html":
-		return artifacts.KindHTML, "html", true
-	case "markdown", "md":
-		return artifacts.KindMarkdown, "markdown", true
-	case "chart":
-		return artifacts.KindChart, artifacts.LangChart, true
-	case "mermaid":
-		return artifacts.KindChart, artifacts.LangMermaid, true
-	}
-	return "", "", false
-}
-
-var (
-	artifactTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
-	artifactH1Re    = regexp.MustCompile(`(?is)<h1[^>]*>(.*?)</h1>`)
-	artifactTagRe   = regexp.MustCompile(`(?s)<[^>]*>`)
-)
-
-func artifactBlockTitle(kind, language, content, fallback string) string {
-	fallback = strings.TrimSpace(fallback)
-	var title string
-	switch kind {
-	case artifacts.KindMarkdown:
-		for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
-			t := strings.TrimSpace(line)
-			if strings.HasPrefix(t, "#") {
-				rest := strings.TrimLeft(t, "#")
-				if strings.TrimSpace(rest) != "" && (len(t) > len(rest)) && (t[len(rest)-1] == ' ' || t[len(rest)-1] == '\t') {
-					title = strings.TrimSpace(rest)
-					break
-				}
-			}
-		}
-	case artifacts.KindHTML:
-		if m := artifactTitleRe.FindStringSubmatch(content); m != nil {
-			title = cleanHTMLTitle(m[1])
-		}
-		if title == "" {
-			if m := artifactH1Re.FindStringSubmatch(content); m != nil {
-				title = cleanHTMLTitle(m[1])
-			}
-		}
-	case artifacts.KindChart:
-		if language != artifacts.LangMermaid {
-			var chart struct {
-				Title string `json:"title"`
-			}
-			if json.Unmarshal([]byte(content), &chart) == nil {
-				title = strings.TrimSpace(chart.Title)
-			}
-		}
-	}
-	if title == "" {
-		title = fallback
-	}
-	if kind == artifacts.KindChart {
-		suffix := tx("图表")
-		if language == artifacts.LangMermaid {
-			suffix = tx("Mermaid 图")
-		}
-		if title == "" {
-			title = suffix
-		} else {
-			title += " · " + suffix
-		}
-	}
-	if title == "" {
-		title = tx("未命名成果")
-	}
-	if r := []rune(title); len(r) > 120 {
-		title = string(r[:120])
-	}
-	return title
-}
-
-func cleanHTMLTitle(s string) string {
-	s = artifactTagRe.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > 120 {
-		s = string(r[:120])
-	}
-	return s
 }
 
 func collectArtifactFiles(entries []*events.Entry, workspaceID, taskID, dir string) []archivedFile {
@@ -365,6 +175,14 @@ func safeTaskRel(dir, p string) (string, bool) {
 }
 
 func (s *Shell) runTaskArtifactBatch(b taskArtifactBatch) {
+	// If this process has not resolved every project secret of the
+	// workspace, a transcript recovered after a restart may contain values
+	// from 1Password/AWS/host env that are not in memory to mask. Do not
+	// archive those old entries; resolving secrets at launch enables it.
+	// Asked here, off the window's thread: it reads the keychain.
+	if !s.App.ProjectSecretsReadyForArchive(b.workspaceID) {
+		return
+	}
 	changed := false
 	for _, blk := range b.blocks {
 		_, did, err := s.App.ArchiveArtifact(artifacts.AddInput{

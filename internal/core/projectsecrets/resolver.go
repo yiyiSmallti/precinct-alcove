@@ -107,6 +107,12 @@ type Resolver struct {
 	cache    map[string]cacheEntry
 	inflight map[string]*flight
 	known    map[string]knownSecret
+	// resolvedAll marks workspaces whose active secrets all resolved in
+	// this process. After a restart it is empty: providers such as
+	// 1Password, AWS and host environment variables have not been read, so
+	// old transcripts recovered from disk must not be auto-archived until
+	// they are resolved (their values cannot be masked yet).
+	resolvedAll map[string]bool
 }
 
 // NewResolver returns a resolver with default OS/env/CLI behavior.
@@ -126,7 +132,7 @@ func NewResolver(opts Options) *Resolver {
 	if opts.CacheTTL == 0 {
 		opts.CacheTTL = defaultCacheTTL
 	}
-	return &Resolver{opts: opts, gens: map[string]uint64{}, cache: map[string]cacheEntry{}, inflight: map[string]*flight{}, known: map[string]knownSecret{}}
+	return &Resolver{opts: opts, gens: map[string]uint64{}, cache: map[string]cacheEntry{}, inflight: map[string]*flight{}, known: map[string]knownSecret{}, resolvedAll: map[string]bool{}}
 }
 
 func (r *Resolver) generation(workspaceID string) string {
@@ -142,9 +148,11 @@ func (r *Resolver) Invalidate(workspaceID string) {
 		r.gens = map[string]uint64{}
 		r.cache = map[string]cacheEntry{}
 		r.inflight = map[string]*flight{}
+		r.resolvedAll = map[string]bool{}
 		return
 	}
 	r.gens[workspaceID]++
+	delete(r.resolvedAll, workspaceID)
 	prefix := workspaceID + "\x00"
 	for key := range r.cache {
 		if strings.HasPrefix(key, prefix) {
@@ -163,12 +171,70 @@ func (r *Resolver) Remember(name, value string) {
 	if len(value) < 4 || name == "" {
 		return
 	}
+	r.remember(name, value)
+}
+
+// RememberDistinct records a resolved or stored project secret for masking
+// only when its value is distinctive enough to replace safely. Very short
+// or common values (test, 3000, true, dev, ...) occur in ordinary prose and
+// generated HTML/Markdown; masking them would corrupt records and archived
+// artifacts. They stay usable as environment variables but are not redacted.
+func (r *Resolver) RememberDistinct(name, value string) {
+	if name == "" || !redactableSecretValue(value) {
+		return
+	}
+	r.remember(name, value)
+}
+
+func (r *Resolver) remember(name, value string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.known == nil {
 		r.known = map[string]knownSecret{}
 	}
 	r.known[value] = knownSecret{name: name, value: value}
+}
+
+// commonSecretValues are ordinary words, booleans and service ports that
+// appear constantly in code, logs and prose. Treating them as redaction
+// patterns would turn normal text into «secret:...» markers.
+var commonSecretValues = map[string]bool{
+	"test": true, "tests": true, "testing": true,
+	"dev": true, "development": true, "local": true, "localhost": true,
+	"prod": true, "production": true, "stage": true, "staging": true,
+	"true": true, "false": true, "yes": true, "no": true,
+	"null": true, "none": true, "nil": true, "undefined": true,
+	"ok": true, "success": true, "error": true, "default": true,
+	"admin": true, "root": true, "user": true, "password": true,
+	"secret": true, "token": true, "example": true, "sample": true, "demo": true,
+	"3000": true, "3001": true, "5000": true, "5173": true, "8000": true, "8080": true,
+	"5432": true, "3306": true, "6379": true, "27017": true,
+}
+
+func redactableSecretValue(value string) bool {
+	if utf8.RuneCountInString(value) < 6 {
+		return false
+	}
+	trimmed := strings.TrimSpace(value)
+	if commonSecretValues[strings.ToLower(trimmed)] {
+		return false
+	}
+	if allDigits(trimmed) && len(trimmed) <= 6 {
+		return false
+	}
+	return true
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Redact masks every remembered project secret in text. Longer values are
@@ -235,7 +301,10 @@ func isWordRune(r rune) bool {
 
 // indexSecret finds value in text. Short values only match on word
 // boundaries so a value like "test" cannot corrupt "latest" or "user" cannot
-// corrupt "username"; longer values still match as substrings.
+// corrupt "username"; longer values still match as substrings. Even with
+// boundaries, common short values are filtered out before they reach here
+// (RememberDistinct) because they would still corrupt ordinary standalone
+// words in prose and generated artifacts.
 func indexSecret(text, value string) int {
 	if value == "" {
 		return -1
@@ -346,16 +415,14 @@ func (r *Resolver) Resolve(ctx context.Context, workspaceID, stage, cacheSalt st
 
 	result := r.resolveUncached(ctx, workspaceID, active)
 	err := readinessError(result)
-	allResolved := len(result.Entries) > 0
+	allResolved := true
 	for _, e := range result.Entries {
 		if e.Status != "resolved" {
 			allResolved = false
 		}
 	}
-	if allResolved {
-		// Empty workspaces carry no secrets and need no cache entry.
-		allResolved = true
-	}
+	// Empty workspaces carry no secrets and need no cache entry.
+	cacheable := allResolved && len(result.Entries) > 0
 
 	r.mu.Lock()
 	f.result, f.err = result.clone(), err
@@ -363,11 +430,23 @@ func (r *Resolver) Resolve(ctx context.Context, workspaceID, stage, cacheSalt st
 	if r.inflight[runKey] == f {
 		delete(r.inflight, runKey)
 	}
-	if allResolved && r.generation(workspaceID) == startGen {
+	if r.resolvedAll == nil {
+		r.resolvedAll = map[string]bool{}
+	}
+	r.resolvedAll[workspaceID] = allResolved
+	if cacheable && r.generation(workspaceID) == startGen {
 		r.cache[key] = cacheEntry{result: result.clone(), expiresAt: r.opts.Now().Add(r.opts.CacheTTL)}
 	}
 	r.mu.Unlock()
 	return result, err
+}
+
+// ResolvedAll reports whether every active secret of workspaceID resolved
+// in this process. A workspace with no entries counts as resolved.
+func (r *Resolver) ResolvedAll(workspaceID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.resolvedAll[workspaceID]
 }
 
 func requiredSignature(entries []Entry) string {
@@ -483,7 +562,7 @@ func (r *Resolver) resolveUncached(ctx context.Context, workspaceID string, acti
 		} else {
 			check.Status = "resolved"
 			result.Env[e.Name] = values[e.Name]
-			r.Remember(e.Name, values[e.Name])
+			r.RememberDistinct(e.Name, values[e.Name])
 		}
 		result.Entries = append(result.Entries, check)
 	}

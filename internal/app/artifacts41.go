@@ -73,6 +73,22 @@ func (a *App) DeleteArtifact(id string) error {
 	return a.Artifacts.Delete(id)
 }
 
+// DeleteArtifactLocalOnly removes the local artifact while keeping any
+// remote copies published (for example after S3 credentials changed and the
+// old object can no longer be retracted). The UI confirms this explicitly
+// and tells the user the online address stays reachable.
+func (a *App) DeleteArtifactLocalOnly(id string) error {
+	a2, ok, err := a.Artifacts.Get(id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return &artifacts.Error{Msg: "成果不存在"}
+	}
+	a.rememberProjectSecrets(a2.WorkspaceID)
+	return a.Artifacts.DeleteLocalOnly(id)
+}
+
 // ArtifactPublishConfig reads the publishing target without credentials.
 func (a *App) ArtifactPublishConfig() (artifacts.PublishConfig, error) {
 	return a.Artifacts.PublishConfig()
