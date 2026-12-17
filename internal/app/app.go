@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -368,6 +369,7 @@ type App struct {
 	computer     computerAccess
 	loginEnv     loginEnv
 	ChatLinks    externalChats
+	SkillLinks   http.RoundTripper // reads share links in tests; nil is the guarded network
 	Vault        *vault.Store
 	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
@@ -419,6 +421,10 @@ type App struct {
 	// OnPanelTasks is called after the panel's tasks changed (the UI's
 	// redraw hook); set it before Start.
 	OnPanelTasks func()
+	// TrashItem moves a file or folder to the system's trash, for another
+	// device that deletes one here (remote_tree.go); nil uses moveToTrash.
+	TrashItem func(path string) error
+	trees     treeState
 
 	cfg    Config
 	mu     sync.Mutex
@@ -733,6 +739,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	go a.resumeLayers(ctx)
 	go a.runPRWatches(ctx)
+	go a.runPRMerges(ctx)
 	return nil
 }
 

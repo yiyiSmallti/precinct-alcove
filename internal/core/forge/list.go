@@ -109,7 +109,7 @@ func (c *client) list(ctx context.Context, q Request) (Result, error) {
 			if c.Provider != "gitlab" && c.Provider != "azure" {
 				label += fmt.Sprintf("  +%d −%d", v.Additions+v.Added, v.Deletions+v.Removed)
 			}
-			item := Item{Label: label, Path: name, Detail: first(v.Patch, v.Diff, patches[name])}
+			item := Item{Label: label, Path: name, OldPath: first(v.OldPath, v.Old.Path), Detail: first(v.Patch, v.Diff, patches[name])}
 			if c.Provider == "azure" {
 				item.Old, item.New = v.Item.OriginalObjectID, v.Item.ObjectID
 				if strings.Contains(v.ChangeType, "delete") {

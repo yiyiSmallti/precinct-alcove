@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -330,11 +331,11 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 		}
 		return tx("终端")
 	case tabBrowser:
-		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.title != "" {
-			return bt.title
+		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.name() != "" {
+			return bt.name()
 		}
-		if p := s.asleep[webKey(v.ws.ID, t.id)]; p != nil && p.title != "" {
-			return p.title
+		if p := s.asleep[webKey(v.ws.ID, t.id)]; p != nil && p.title+p.label != "" {
+			return cmp.Or(p.label, p.title)
 		}
 		return tx("浏览器")
 	case tabEmulator:
@@ -759,7 +760,7 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		s.sideChanged(v, was)
 	}, actions: func() {
 		iconButton(c, pal, icPlus, tx("打开"), false).PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(tx("打开文件…")).Disabled(!s.localFiles()).Shortcut(ui.Cmd, ui.KeyP).Chosen() {
+			if m.Item(tx("打开文件…")).Disabled(!s.localFiles() && s.remoteFilesWhy(v) != "").Shortcut(ui.Cmd, ui.KeyP).Chosen() {
 				s.openQuick()
 			}
 			if !s.isRemote() && m.Item(tx("源代码管理")).Chosen() {

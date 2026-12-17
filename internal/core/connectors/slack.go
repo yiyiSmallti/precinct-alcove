@@ -22,16 +22,16 @@ type slackEnvelope struct {
 }
 
 type slackEvent struct {
-	Type    string            `json:"type"`
-	Subtype string            `json:"subtype"`
-	Channel string            `json:"channel"`
-	Kind    string            `json:"channel_type"`
-	User    string            `json:"user"`
-	Bot     string            `json:"bot_id"`
-	Text    string            `json:"text"`
-	TS      string            `json:"ts"`
-	Root    string            `json:"thread_ts"`
-	Files   []json.RawMessage `json:"files"`
+	Type    string      `json:"type"`
+	Subtype string      `json:"subtype"`
+	Channel string      `json:"channel"`
+	Kind    string      `json:"channel_type"`
+	User    string      `json:"user"`
+	Bot     string      `json:"bot_id"`
+	Text    string      `json:"text"`
+	TS      string      `json:"ts"`
+	Root    string      `json:"thread_ts"`
+	Files   []slackFile `json:"files"`
 }
 
 // call is a Web API call. Slack answers 200 and says no in the body.
@@ -40,6 +40,10 @@ func (s *slack) call(ctx context.Context, method, token string, in, out any) err
 	if err := s.api(ctx, "POST", "/"+method, "Bearer "+token, in, &raw); err != nil {
 		return err
 	}
+	return slackAnswer(raw, out)
+}
+
+func slackAnswer(raw json.RawMessage, out any) error {
 	var res struct {
 		OK     bool   `json:"ok"`
 		Error  string `json:"error"`
@@ -188,7 +192,7 @@ func (s *slack) route(e slackEvent) {
 		return
 	}
 	tag := "<@" + s.self + ">"
-	m := message{Account: s.team + "/" + s.self, ID: e.TS, Sender: e.User, Chat: e.Channel, Thread: e.Root, Files: len(e.Files) > 0,
+	m := message{Account: s.team + "/" + s.self, ID: e.TS, Sender: e.User, Chat: e.Channel, Thread: e.Root, Files: len(e.Files) > 0, At: slackTime(e.TS), attach: slackAttachments(e.TS, e.Files),
 		Direct: e.Kind == "im" || strings.HasPrefix(e.Channel, "D")}
 	text := strings.ReplaceAll(e.Text, tag, "")
 	m.Text = strings.TrimSpace(strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(text))
@@ -196,7 +200,8 @@ func (s *slack) route(e slackEvent) {
 		s.receive(m)
 		return
 	}
-	if e.Type != "app_mention" && text == e.Text {
+	m.called = e.Type == "app_mention" || text != e.Text
+	if !m.called {
 		toOther := strings.HasPrefix(strings.TrimSpace(text), "<@")
 		if s.bound(m.Account, m.Chat, e.Root) == "" || toOther || !s.allowed(m.Sender) {
 			return

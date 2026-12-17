@@ -2,7 +2,6 @@ package app
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +21,9 @@ type AgentMCP struct {
 	Target                 AgentTarget
 	Name, Summary, Problem string
 	Published              bool
-	Stale                  bool // Alcove's own entry, from before Alcove moved
+	Stale                  bool     // Alcove's own entry, from before Alcove moved
+	Vars                   []string // the environment variables and headers it sets
+	Project                string   // the workspace whose own file has it, "" for the user's
 	fingerprint            [32]byte
 }
 
@@ -98,27 +99,7 @@ func (a *App) ScanAgentMCP(name string) ([]AgentMCP, error) {
 			rows = append(rows, row)
 			continue
 		}
-		var names []string
-		for n := range c.servers {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		for _, n := range names {
-			v, err := c.server(t, n)
-			if errors.Is(err, errOwnBridge) {
-				continue
-			}
-			r := AgentMCP{Target: t, Name: n, fingerprint: sha256.Sum256(c.raw)}
-			if err != nil {
-				r.Problem = err.Error()
-			} else {
-				r.Summary = maskSecrets(strings.TrimSpace(v.Command + " " + strings.Join(v.Args, " ")))
-				if v.URL != "" {
-					r.Summary = maskSecrets(v.URL)
-				}
-			}
-			rows = append(rows, r)
-		}
+		rows = append(rows, c.rows(t)...)
 	}
 	return rows, nil
 }
@@ -262,34 +243,38 @@ func agentServer(client, name string, raw any) (MCPServer, error) {
 	return v, nil
 }
 
+// ImportAgentMCP copies a client's server here; a project's is on in its own
+// workspace alone.
 func (a *App) ImportAgentMCP(row AgentMCP) (string, error) {
+	if row.Project != "" {
+		v, err := a.importProjectServer(row)
+		if err != nil {
+			return "", err
+		}
+		return a.addImported(v)
+	}
 	c, err := readAgentConfig(row.Target)
 	if err != nil {
 		return "", err
 	}
-	if sha256.Sum256(c.raw) != row.fingerprint {
+	if c.print(row.Name) != row.fingerprint {
 		return "", errAgentChange
 	}
 	v, err := c.server(row.Target, row.Name)
 	if err != nil {
 		return "", err
 	}
+	return a.addImported(v)
+}
+
+// addImported adds v, with a number after a name that is taken.
+func (a *App) addImported(v MCPServer) (string, error) {
 	f, err := a.readMCPFile()
 	if err != nil {
 		return "", err
 	}
 	base := v.Name
-	for n := 2; ; n++ {
-		taken := false
-		for _, s := range f.Servers {
-			if s.Name == v.Name {
-				taken = true
-				break
-			}
-		}
-		if !taken {
-			break
-		}
+	for n := 2; slices.ContainsFunc(f.Servers, func(s MCPServer) bool { return s.Name == v.Name }); n++ {
 		suffix := fmt.Sprintf("-%d", n)
 		v.Name = base[:min(32-len(suffix), len(base))] + suffix
 	}

@@ -21,6 +21,7 @@ const pageSkills = "skills"
 // skillsState is the skills page's own state.
 type skillsState struct {
 	distribution *distribution
+	share        *skillShareUI // 分享, while its dialog is open
 
 	list    []app.Skill
 	loaded  bool
@@ -256,9 +257,10 @@ func (s *Shell) skillsView(c *ui.Context, pal *palette) {
 		if button(c, btnSecondary, "分发与 Git").Clicked() {
 			s.openSkillDistribution(nil)
 		}
-		if s.PickFolder != nil || s.PickFiles != nil {
-			s.importButton(c, pal, scope)
+		if button(c, btnSecondary, tx("分享")).Label(tx("分享技能")).Clicked() {
+			s.openSkillShare(shareTabSend, nil)
 		}
+		s.importButton(c, pal, scope)
 		if button(c, btnPrimary, "新建").Clicked() && !st.newBusy {
 			st.creating, st.newErr = true, ""
 		}
@@ -269,6 +271,7 @@ func (s *Shell) skillsView(c *ui.Context, pal *palette) {
 	})
 	s.skillCreateDialog(c, pal)
 	s.skillDistribution(c, pal)
+	s.skillShareDialog(c, pal)
 }
 
 // skillsList is the left column: the skills by scope, searched.
@@ -463,6 +466,9 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
 				if smallButton(c, btnSecondary, "安装或导出").Clicked() {
 					s.openSkillDistribution(&sk)
+				}
+				if sk.Scope != app.SkillPlugin && smallButton(c, btnSecondary, tx("分享")).Label(fmt.Sprintf(tx("分享技能 %s"), sk.Name)).Clicked() {
+					s.openSkillShare(shareTabSend, &sk)
 				}
 				on := sk.Enabled
 				sw := toggle(c, &on).Label(map[bool]string{true: "停用", false: "启用"}[on] + "技能 " + sk.Name)
@@ -714,7 +720,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 	}
 }
 
-// importButton is 导入: a folder with a skill, or a .zip of one.
+// importButton is 导入: a folder with a skill, a .zip of one, or a link.
 func (s *Shell) importButton(c *ui.Context, pal *palette, scope string) {
 	t := c.Theme()
 	btn := ui.Row(c).Key("skill-import").Height(btnS.h).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
@@ -742,5 +748,8 @@ func (s *Shell) skillImportMenu(m *ui.Menu, scope string) {
 			}
 			return paths[0], nil
 		})
+	}
+	if m.Item(tx("从分享链接安装…")).Chosen() {
+		s.openSkillShare(shareTabReceive, nil)
 	}
 }

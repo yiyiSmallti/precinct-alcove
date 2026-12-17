@@ -222,26 +222,31 @@ func (s *Shell) sendReview(d *diffState) {
 		d.reviewErr = tx("没发出去：") + describe(errors.New(tx("这个任务不在这台设备的任务列表里")))
 		return
 	}
+	if err := s.sendToTask(v, tk, msg); err != nil {
+		d.reviewErr = tx("没发出去：") + describe(err)
+		return
+	}
+	mark()
+}
+
+// sendToTask sends msg to the task's agent, as its box would.
+func (s *Shell) sendToTask(v *wsView, tk *taskView, msg string) error {
 	if tk.isTerminal() {
 		if tk.isACP() {
 			if err := acpBlocked(tk); err != nil {
-				d.reviewErr = "没发出去：" + describe(err)
-				return
+				return err
 			}
 			s.sendACP(v, tk, msg, nil)
-			mark()
-			return
+			return nil
 		}
 		// Into the TUI's input as a bracketed paste (ADR 0014 决定 4).
 		if tk.term == nil || tk.term.term == nil || !tk.term.sessionStarted {
-			d.reviewErr = tx("没发出去：终端会话里的程序没在跑")
-			return
+			return errors.New(tx("终端会话里的程序没在跑"))
 		}
 		s.terminalSend(v, tk, msg)
-		mark()
-		return
+		return nil
 	}
 	// Running, it queues for the next turn; idle, it starts one (send).
 	s.send(v, tk, msg)
-	mark()
+	return nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/browser"
+	"github.com/yiyiSmallti/precinct-alcove/internal/webnative"
 )
 
 //go:embed browser_records.js
@@ -28,6 +29,10 @@ type browserTools struct {
 	// askUser and touched stand in for the dialog and the page in tests.
 	askUser func(mygo.MessageOptions) bool
 	touched func(*browserTab) time.Time
+	// readClip and writeClip are the clipboard's, nil for the system's.
+	readClip  func() string
+	writeClip func(string)
+	cookieSeams
 	browserPrefs
 }
 
@@ -42,6 +47,11 @@ type webProfile struct {
 type webDownload struct {
 	path, name, status string
 	done               bool
+	// transfer is how to pause it, nil when it cannot be or is over.
+	transfer webnative.Transfer
+	paused   bool
+	busy     bool  // it is being paused, resumed or canceled
+	got, all int64 // bytes, all is 0 when it is not known
 }
 
 type webTools struct {
@@ -67,6 +77,7 @@ type webTools struct {
 	busy             bool
 	drawing          bool
 	preview          bool
+	net              networkPanel
 }
 
 // EnableBrowser keeps the browser's inspector and page instrumentation out
@@ -162,7 +173,12 @@ func (s *Shell) syncBrowserRoute(t *browserTab, current string) {
 }
 
 func (t *browserTab) resetTools() {
+	panel, net := t.panel, t.net
 	t.resetPanel()
+	if panel == "network" {
+		// Reloading is how to see a page's requests from its first on.
+		t.panel, t.net = panel, networkPanel{on: net.on, plain: net.plain, fresh: net.on}
+	}
 	t.noteVersion++
 	t.note = ""
 	t.drawing, t.designStarted = false, false
@@ -177,6 +193,7 @@ func (t *browserTab) resetPanel() {
 	t.matches = mygo.FindResult{}
 	t.busy = false
 	t.refresh = time.Time{}
+	t.net = networkPanel{}
 }
 
 func (t *browserTab) navigate(v *wsView, raw string) {
@@ -194,27 +211,11 @@ func (s *Shell) wireBrowserTools(tab *browserTab) {
 	page := tab.view.Page()
 	page.OnWillDownload(func(e *mygo.DownloadEvent) { s.startDownload(tab, e) })
 	page.OnDownloadDone(func(d *mygo.Download) {
-		s.saving.Delete(d.Path)
-		if tab.downloads.finish(d.Path, d.Err) {
-			return
+		if !webnative.OnlyPaused(tab.view, d.Path, d.Err) {
+			s.downloadEnded(tab, d.Path, d.Err)
 		}
-		s.post(func() {
-			for i := range tab.profile.downloads {
-				item := &tab.profile.downloads[i]
-				if item.path != d.Path || item.status != "正在下载" {
-					continue
-				}
-				if d.Err != nil {
-					item.status = "下载失败：" + describe(d.Err)
-				} else {
-					item.done = true
-					item.status = "已完成"
-				}
-				s.notice = item.name + " · " + item.status
-				break
-			}
-		})
 	})
+	_ = webnative.WatchDownloads(tab.view, func(path string, err error) { s.downloadEnded(tab, path, err) })
 	page.SetPermissionHandler(func(req mygo.PermissionRequest) bool {
 		return s.permitSite(tab, req)
 	})
@@ -228,8 +229,9 @@ func (t *browserTab) settleDownload(part, path string, err error) {
 		return
 	}
 	item.path, item.done, item.status = path, err == nil, "已完成"
+	item.over()
 	if err != nil {
-		item.status = "下载失败：" + describe(err)
+		item.status = downloadFailed(err)
 	}
 }
 

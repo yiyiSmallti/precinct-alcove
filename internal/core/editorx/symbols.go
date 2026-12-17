@@ -56,6 +56,12 @@ func (s Symbol) KindLabel() string {
 		return "变量"
 	case "heading":
 		return "标题"
+	case "field":
+		return "字段"
+	case "enum":
+		return "枚举"
+	case "module":
+		return "模块"
 	default:
 		return "符号"
 	}

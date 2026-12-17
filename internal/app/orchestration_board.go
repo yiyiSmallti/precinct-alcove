@@ -89,7 +89,12 @@ func (a *App) orchestrationRows(v *orchView) []PanelTask {
 				session = d.Job.Session
 			}
 		}
-		out = append(out, PanelTask{Plugin: OrchestrationPlugin, Session: session, PanelTask: t, UpdatedAt: at})
+		var deps *OrchDeps
+		if s := v.byTask[t.ID]; s != nil {
+			d := v.depsOf(s)
+			deps = &d
+		}
+		out = append(out, PanelTask{Plugin: OrchestrationPlugin, Session: session, PanelTask: t, UpdatedAt: at, Deps: deps})
 	}
 	for _, r := range v.runs {
 		at, busy := r.t.Updated, false
@@ -161,6 +166,9 @@ func (a *App) orchestrationTaskRows(v *orchView, s *orchTaskState, order int, re
 		if last.t.State == sched.Queued {
 			t.State = board.Queued
 			why := cmp.Or(reasons[last.ID], "马上开始")
+			if why == "马上开始" && len(v.blockedBy(s)) > 0 {
+				why = "等待前置任务完成"
+			}
 			if len(s.openGates()) > 0 {
 				why = waitsForGate
 			}

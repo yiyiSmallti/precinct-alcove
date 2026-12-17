@@ -171,7 +171,8 @@ func IsDirectOnlyMethod(method string) bool {
 func IsReadOnlyMethod(method string) bool {
 	switch method {
 	case MethodFilesList, MethodFilesRead, MethodFilesSearch, MethodGitStatus, MethodPRList, MethodAutomationList, MethodUsage,
-		MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory:
+		MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory,
+		MethodTreeRead:
 		return true
 	default:
 		return false
@@ -406,12 +407,14 @@ type PluginSnapshot struct {
 // Sensitive secrets (API keys, private keys) are NEVER included.
 type Snapshot struct {
 	// DesktopEpoch advertises desktop RPCs and scopes prompt retries to this host process.
-	DesktopEpoch string                  `json:"desktopEpoch,omitempty"`
-	Device       DeviceInfo              `json:"device"`
-	Role         string                  `json:"role"` // RoleFull or RoleReadOnly
-	ScratchID    string                  `json:"scratchId"`
-	Workspaces   []workspace.Workspace   `json:"workspaces"`
-	Tasks        map[string][]tasks.Task `json:"tasks"` // workspaceID -> tasks
+	DesktopEpoch string     `json:"desktopEpoch,omitempty"`
+	Device       DeviceInfo `json:"device"`
+	Role         string     `json:"role"` // RoleFull or RoleReadOnly
+	// Trees says the device answers MethodTreeRead and MethodTreeWrite.
+	Trees      bool                    `json:"trees,omitempty"`
+	ScratchID  string                  `json:"scratchId"`
+	Workspaces []workspace.Workspace   `json:"workspaces"`
+	Tasks      map[string][]tasks.Task `json:"tasks"` // workspaceID -> tasks
 	// WorkspacesUnreadable says Workspaces could not be read; its emptiness
 	// does not mean the workspaces are gone.
 	WorkspacesUnreadable bool `json:"workspacesUnreadable,omitempty"`
@@ -560,6 +563,31 @@ type TaskGTDRequest struct {
 	WorkspaceID string          `json:"workspaceId"`
 	TaskID      string          `json:"taskId"`
 	Status      tasks.GTDStatus `json:"status"`
+}
+
+// MethodTaskChat rewinds or forks a task's conversation on the called
+// device (回到这里, 从这条回复分叉): it runs the task, so it does the cut.
+const MethodTaskChat = "remote.task.chat"
+
+// TaskChatRequest names the row of a task's conversation to rewind to
+// (a message of the user's) or fork from (a reply): its kind and text, and
+// how many rows of the same kind and text come before it.
+type TaskChatRequest struct {
+	WorkspaceID string      `json:"workspaceId"`
+	SessionID   string      `json:"sessionId"`
+	Kind        events.Kind `json:"kind"`
+	Text        string      `json:"text"`
+	Nth         int         `json:"nth,omitempty"`
+}
+
+// TaskChatResponse is the task that took the conversation on: in place of
+// the old one for a rewind. Rebuilt says its executor could not fork its
+// session, and it was started anew with the conversation in its first
+// message.
+type TaskChatResponse struct {
+	SessionID string `json:"sessionId"`
+	Rewind    bool   `json:"rewind,omitempty"`
+	Rebuilt   bool   `json:"rebuilt,omitempty"`
 }
 
 // TaskActionRequest is a button of a panel task, or an edit, as the panel
@@ -1089,6 +1117,9 @@ type TaskAlert struct {
 	// Session is the task or session the alert is about, so a click on the
 	// notification can open it on the device that sent the alert.
 	Session string `json:"session,omitempty"`
+	// NeedsUser marks an alert without a kind that still waits for the
+	// user, so a phone files it with approvals and questions.
+	NeedsUser bool `json:"needsUser,omitempty"`
 }
 
 // Kinds of TaskAlert.

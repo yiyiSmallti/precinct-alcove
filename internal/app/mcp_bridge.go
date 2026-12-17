@@ -34,7 +34,7 @@ func (a *App) bridgeKey(v MCPServer) string {
 }
 
 func bridgeDigest(v MCPServer) []byte {
-	v.Off = nil
+	v.Off, v.On = nil, nil
 	b, _ := json.Marshal(v)
 	sum := sha256.Sum256(b)
 	return sum[:]

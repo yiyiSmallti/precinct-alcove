@@ -14,6 +14,7 @@ import (
 // sleepingPage is what is kept of such a page, in memory only.
 type sleepingPage struct {
 	url, title    string
+	label         string
 	state         []byte
 	zoom          int
 	width, height int
@@ -35,7 +36,7 @@ func (s *Shell) wakeWeb(key string, tab *browserTab, p *sleepingPage) {
 		tab.zoom = s.browserOpts().PageZoom()
 		return
 	}
-	tab.url, tab.address, tab.title = p.url, shownURL(p.url), p.title
+	tab.url, tab.address, tab.title, tab.label = p.url, shownURL(p.url), p.title, p.label
 	tab.zoom, tab.width, tab.height = p.zoom, p.width, p.height
 }
 
@@ -149,7 +150,7 @@ func (s *Shell) sleepPage(p idlePage, state []byte) bool {
 		s.asleep = map[string]*sleepingPage{}
 	}
 	t := p.tab
-	s.asleep[webKey(p.ws, p.id)] = &sleepingPage{url: t.url, title: t.title, state: state, zoom: t.zoom, width: t.width, height: t.height}
+	s.asleep[webKey(p.ws, p.id)] = &sleepingPage{url: t.url, title: t.title, label: t.label, state: state, zoom: t.zoom, width: t.width, height: t.height}
 	if p.id == "web" {
 		delete(s.browsers, p.ws)
 	} else {

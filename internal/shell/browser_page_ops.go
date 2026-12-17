@@ -270,6 +270,7 @@ func (s *Shell) downloadFrom(ctx context.Context, tab *browserTab, c browserctl.
 		}
 	})
 	defer offDone()
+	defer tab.downloads.listen(part, done)()
 	click := c
 	click.Op, click.Path = "click", ""
 	if _, err := browserctl.Run(ctx, page, click, approved); err != nil {
@@ -330,6 +331,8 @@ var browserVerbs = map[string]string{
 	"storage_session_get": "读取网页存储", "storage_session_set": "写入网页存储", "storage_session_clear": "清空网页存储",
 	"capture_start": "开始记录页面", "capture_stop": "停止记录页面", "console": "查看控制台", "network": "查看网络请求",
 	"tab_list": "查看标签页", "tab_current": "查看标签页", "tab_show": "查看标签页", "tab_switch": "切换标签页", "tab_close": "关闭标签页",
+	"tab_label": "给标签页起名", "dialog": "应答网页提示", "viewport": "调整网页尺寸",
+	"clipboard_read": "读取剪贴板", "clipboard_write": "写入剪贴板",
 }
 
 // browserSummary is the line of a browser call: what it acted on. Values
@@ -343,7 +346,7 @@ func browserSummary(e events.Entry) (string, bool) {
 	if json.Unmarshal([]byte(e.Args), &c) != nil {
 		return "", true
 	}
-	for _, s := range []string{c.URL, c.Element, c.Selector, c.From, c.Key, c.Name, c.Expression, c.Page} {
+	for _, s := range []string{c.URL, c.Element, c.Selector, c.From, c.Key, c.Name, c.Expression, c.Label, c.Page} {
 		if s != "" {
 			return oneLine(s), true
 		}

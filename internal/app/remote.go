@@ -518,6 +518,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 			Placement:     a.placementFacts(),
 		},
 		Role:                 role,
+		Trees:                true,
 		ScratchID:            scratchID,
 		Workspaces:           wss,
 		Tasks:                taskMap,
@@ -554,6 +555,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		return out, err
 	}
 	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
+		return out, err
+	}
+	if out, ok, err := a.handleTree(ctx, peer, method, params); ok {
 		return out, err
 	}
 	if out, ok, err := a.handleDispatch(ctx, peer, method, params); ok {
@@ -776,9 +780,11 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if req.Mode == "steer" || req.Mode == "queue" {
 			promptOpts.Mode = req.Mode
 		}
-		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": req.Text}}, promptOpts); err != nil {
+		prompt, rebuiltSent := a.RebuiltPrompt(ws.ID, sid, req.Text)
+		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, promptOpts); err != nil {
 			return nil, err
 		}
+		rebuiltSent()
 		return mesh.TaskSendResponse{
 			WorkspaceID: ws.ID,
 			SessionID:   sid,
@@ -797,6 +803,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, nil
+	case mesh.MethodTaskChat:
+		return a.serveChat(ctx, peer.Role, params)
 	case mesh.MethodTaskCancel:
 		var req mesh.TaskCancelRequest
 		if err := json.Unmarshal(params, &req); err != nil {

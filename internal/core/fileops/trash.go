@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	// Where the disk cannot clone, only items this small are copied for undo.
+	// Where the disk cannot clone, only items this small are copied for undo,
+	// and all those of one Root together.
 	maxBackupBytes   = 64 << 20
 	maxBackupEntries = 2000
 )
@@ -31,7 +32,7 @@ func (r *Root) Trash(path string, trash func(string) error) (Change, error) {
 	if _, err := os.Lstat(src); err != nil {
 		return Change{}, err
 	}
-	backup := backupItem(src)
+	backup := r.backupItem(src)
 	forget := func() {
 		if backup != "" {
 			_ = os.RemoveAll(filepath.Dir(backup))
@@ -77,7 +78,7 @@ func (r *Root) Trash(path string, trash func(string) error) (Change, error) {
 
 // backupItem copies the item at src to a folder only the user can read and
 // returns the copy, or "" when it could not.
-func backupItem(src string) string {
+func (r *Root) backupItem(src string) string {
 	dir, err := os.MkdirTemp("", "alcove-undo-")
 	if err != nil {
 		return ""
@@ -86,7 +87,7 @@ func backupItem(src string) string {
 	if err := clone(src, dst); err == nil {
 		return dst
 	}
-	if !smallItem(src) {
+	if !r.smallItem(src) {
 		_ = os.RemoveAll(dir)
 		return ""
 	}
@@ -97,9 +98,10 @@ func backupItem(src string) string {
 	return dst
 }
 
-func smallItem(path string) bool {
-	var bytes int64
-	entries := 0
+// smallItem reports whether the item at path may still be copied, and counts
+// it when it may.
+func (r *Root) smallItem(path string) bool {
+	bytes, entries := r.keptBytes, r.keptEntries
 	small := true
 	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -118,6 +120,9 @@ func smallItem(path string) bool {
 		}
 		return nil
 	})
+	if small {
+		r.keptBytes, r.keptEntries = bytes, entries
+	}
 	return small
 }
 

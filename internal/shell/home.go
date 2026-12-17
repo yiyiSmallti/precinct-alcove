@@ -499,6 +499,9 @@ func (s *Shell) openFileNow(ws, path string, pin *filePin, line int) {
 		s.openDefault(path)
 		return
 	}
+	if s.openRemoteLink(ws, path, line) {
+		return
+	}
 	if s.previews(ws, path) {
 		s.openPluginFile(ws, path, pin, line)
 		return

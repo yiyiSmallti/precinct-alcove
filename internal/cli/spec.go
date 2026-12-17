@@ -354,10 +354,15 @@ func orchestrationCommands() []Command {
 			Flag{Name: "title", Value: "标题", Help: "不写就从说明取"}, Flag{Name: "deps", Value: "任务 ID,…", Help: "要等哪些任务完成，逗号分隔或 JSON 数组"},
 			Flag{Name: "parent", Value: "任务 ID", Help: "在看板上归到哪个任务下"}, fRun, fWorkspace, fFrom),
 		cmd("orchestration task-list", "列出任务和状态").flags(Flag{Name: "ready", Help: "只看可以派发的"}, Flag{Name: "status", Value: "状态", Help: "pending、ready、dispatched、blocked、completed、failed、cancelled"},
-			Flag{Name: "brief", Help: "不带任务说明"}, fRun, fFrom).rows("tasks", "id=ID", "status=状态", "deps=前置", "dispatch=派发", "title=标题"),
+			Flag{Name: "brief", Help: "不带任务说明"}, fRun, fFrom).rows("tasks", "id=ID", "status=状态", "deps=前置", "blockedBy=被挡住", "dispatch=派发", "title=标题"),
 		cmd("orchestration task-update", "改任务状态，或留一句进度").flags(task, Flag{Name: "status", Value: "状态", Help: "ready、pending、blocked、failed 或 completed"},
 			Flag{Name: "note", Value: "文字", Help: "进度，最多 500 字"}, Flag{Name: "result", Value: "文字", Help: "结果，会写给依赖它的任务", File: true}, fFrom).
 			note("执行者只能留进度，结果用 worker_done 汇报。", "连续 3 次中途断掉的任务按失败处理，设回 ready 才能再派。"),
+		cmd("orchestration task-depend", "让任务等另一些任务完成").flags(task, Flag{Name: "on", Value: "任务 ID,…", Help: "要等的任务，逗号分隔或 JSON 数组", Required: true}, fFrom).
+			note("会成环的不加，返回 dependency_cycle。", "已经排队的派发也会等；执行者已经开工的任务不能再加。"),
+		cmd("orchestration task-undepend", "不再让任务等某些任务").flags(task, Flag{Name: "on", Value: "任务 ID,…", Help: "不再等的任务，逗号分隔或 JSON 数组", Required: true}, fFrom).
+			note("前置失败或取消时，去掉它就能接着做。决策门要答复，不能去掉。"),
+		cmd("orchestration task-graph", "看任务的依赖图").flags(fRun, fFrom).prints("text"),
 
 		cmd("orchestration worker-start", "派一个执行者做任务").flags(
 			Flag{Name: "task", Value: "任务 ID", Help: "做哪个任务"}, Flag{Name: "spec", Value: "文字", Help: "直接写任务说明，会自动建任务；没有运行时也一起建", File: true},

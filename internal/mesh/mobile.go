@@ -18,6 +18,9 @@ const (
 	MethodBotList         = "remote.bot.list"
 	MethodBotSave         = "remote.bot.save"
 	MethodUsage           = "remote.usage"
+	// Voice input recognized on the computer, as its own voice settings say.
+	MethodVoiceStatus     = "remote.voice.status"
+	MethodVoiceTranscribe = "remote.voice.transcribe"
 )
 
 type MobileAttachment struct {

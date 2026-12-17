@@ -24,6 +24,8 @@ import (
 
 type SkillOrigin struct {
 	Repo, Subdir, Commit, Digest string
+	// Share marks a skill from a share link: Repo is the link.
+	Share bool `json:",omitempty"`
 }
 
 type AgentSkill struct {
@@ -378,7 +380,7 @@ func CheckSkillUpdates(ctx context.Context, rows []AgentSkill) (map[string]*Skil
 	found := map[string]*SkillBundle{}
 	repos := map[string][]AgentSkill{}
 	for _, row := range rows {
-		if row.Origin.Repo != "" {
+		if row.Origin.Repo != "" && !row.Origin.Share {
 			repos[row.Origin.Repo] = append(repos[row.Origin.Repo], row)
 		}
 	}

@@ -303,7 +303,7 @@ func (s *Shell) settingCommands() []command {
 	}
 	if !s.isRemote() && s.App != nil && s.App.ChatLinks.Manager != nil {
 		add(tabOther, "other:chatLinks", "other:chatLinks", tx("外部聊天"), "外部聊天 外部对话 Telegram Slack Discord 飞书 Webhook 聊天机器人 external chat connectors")
-		row(tabOther, "other:chatLinks", tx("连接"), "外部聊天 添加连接 chat connection")
+		row(tabOther, "other:chatLinks", tx("连接"), "外部聊天 添加连接 读图片和文件 附件 PDF 群聊上文 chat connection attachments files group context")
 	}
 	row(tabOther, "", tx("当前版本"), "检查更新 版本 check update version")
 	if s.Updater != nil && s.Updater.Enabled() {
@@ -329,9 +329,13 @@ func (s *Shell) settingCommands() []command {
 	row(tabOther, "other:editor", tx("缩进宽度"), "编辑器 缩进 宽度 tab size indent")
 	row(tabOther, "other:editor", tx("自动换行"), "编辑器 换行 word wrap")
 	row(tabOther, "other:editor", tx("行尾符"), "编辑器 换行 LF CRLF EOL")
+	row(tabOther, "other:editor", tx("语言服务"), "编辑器 跳转 定义 引用 大纲 LSP language server gopls pyright")
 	row(tabOther, "other:editor", tx("末尾补齐换行"), "编辑器 换行 final newline")
 	row(tabOther, "other:editor", tx("编辑器字号"), "编辑器 字号 字体大小 font size")
 	row(tabOther, "other:editor", tx("Markdown 并排预览"), "编辑器 Markdown 预览 并排 preview split")
+	for _, x := range editorPlusRows() {
+		row(tabOther, "other:editor", x.label, x.words)
+	}
 	if s.localFiles() {
 		add(tabOther, "other:editors", "other:editors", tx("用…打开"), "用…打开 编辑器 外部编辑器 默认编辑器 open with editor VS Code")
 	}

@@ -29,6 +29,7 @@ var tables = map[string]string{
 	"shell/command_feedback.go":       "noMatches missingPath recoveredCommand",
 	"shell/legacy.go":                 "legacyDSHPreparingTitle legacyDSHPreparingNote legacyDSHGoneNote",
 	"shell/effort.go":                 "effortStyles",
+	"shell/prworkbench.go":            "prActionNames prMethods",
 	"shell/models_view.go":            "providerGroups effortNames",
 	"core/credentials/credentials.go": "Providers Protocols",
 	"core/credentials/zcode.go":       "ZCodeLogins",
@@ -154,7 +155,7 @@ func extract() (catalog, error) {
 						}
 					case *ast.SelectorExpr:
 						// Task alerts travel untranslated between devices.
-						if base == "app" && (fun.Sel.Name == "alert" || fun.Sel.Name == "alertAbout") {
+						if base == "app" && (fun.Sel.Name == "alert" || fun.Sel.Name == "alertAbout" || fun.Sel.Name == "alertWaiting") {
 							add(literal(x.Args[len(x.Args)-1]))
 						}
 					}

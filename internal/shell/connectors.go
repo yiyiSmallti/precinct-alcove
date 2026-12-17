@@ -258,6 +258,26 @@ func (s *Shell) chatLinkEditor(c *ui.Context, pal *palette, f *chatLinkForm, ids
 			})
 		})
 	}
+	chatLinkField(c, pal, tx("读图片和文件"), tx("把消息里的图片、PDF 和文本文件交给 Bot，每个最大 20 MB。图片只在你本人的私聊里看。会多用模型用量。"), func() {
+		toggle(c, &f.cfg.ReadFiles).Label(tx("读消息里的图片和文件")).Disabled(f.busy)
+	})
+	chatLinkField(c, pal, tx("群聊上文"), tx("群里有人 @ 机器人时，把之前的几条聊天一起交给 Bot。")+chatContextHint(f.cfg.Platform), func() {
+		label := tx("不带")
+		if f.cfg.Context > 0 {
+			label = fmt.Sprintf(tx("前 %d 条"), f.cfg.Context)
+		}
+		button(c, btnSecondary, label).Disabled(f.busy).PopoverMenuButton(func(m *ui.Menu) {
+			for _, n := range []int{0, 5, 10, 20, 50} {
+				item := tx("不带")
+				if n > 0 {
+					item = fmt.Sprintf(tx("前 %d 条"), n)
+				}
+				if m.Item(item).Radio(n == f.cfg.Context).Chosen() {
+					f.cfg.Context = n
+				}
+			}
+		})
+	})
 	chatLinkField(c, pal, tx("敏感内容不外发"), tx("回复、提问和审批里有密钥、密码这类内容时，整条拦下不发。群里的回复群成员都看得到。"), func() {
 		toggle(c, &f.block).Label(tx("敏感内容不外发")).Disabled(f.busy)
 	})
@@ -413,4 +433,22 @@ func (s *Shell) applyChatLink(f *chatLinkForm, action string) {
 			}
 		})
 	}()
+}
+
+// chatContextHint says what a platform needs before a bot can see what was
+// said before it was called.
+func chatContextHint(platform string) string {
+	switch platform {
+	case connectors.Telegram:
+		return tx("要在 @BotFather 里用 /setprivacy 关掉隐私模式，只算 Alcove 打开时收到的。")
+	case connectors.Slack:
+		return tx("需要权限 channels:history，私有频道还要 groups:history。")
+	case connectors.Discord:
+		return tx("机器人需要「读取消息历史」权限，并开启 Message Content Intent。")
+	case connectors.Feishu:
+		return tx("应用要开通「获取群组中所有消息」权限。")
+	case connectors.Webhook:
+		return tx(`由网关在请求里带上，例如 "context":[{"sender":"u2","text":"…"}]。附件放在 "files":[{"name":"a.pdf","data":"base64 内容"}]。`)
+	}
+	return ""
 }

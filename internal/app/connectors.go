@@ -327,11 +327,18 @@ func (a *App) connectorPrompt(ctx context.Context, p *alrt.Process, b chatBot, t
 	agent := map[string]any{}
 	if t.Owner {
 		tools = b.tools
+		if t.Mixed {
+			tools = mixedTools(tools)
+		}
 		brain := a.Sidecars.HasBotsBrain()
 		if brain {
 			tools = append(slices.Clone(tools), chatTaskTool, chatAnswerTool)
 		}
-		agent["systemPrompt"] = b.prompt(true, brain)
+		system := b.prompt(true, brain)
+		if t.Mixed {
+			system += mixedNote
+		}
+		agent["systemPrompt"] = system
 		if about := a.chatTaskContext(t); about != "" {
 			agent["context"] = about
 		}
@@ -343,6 +350,7 @@ func (a *App) connectorPrompt(ctx context.Context, p *alrt.Process, b chatBot, t
 		agent["systemPrompt"] = b.prompt(false, false)
 		text = "［" + who + "］\n" + text
 	}
+	text = chatMaterial(t, text, chatFilesDir(filepath.Join(b.dir, ".alcove-chats"), t.Session), slices.Contains(tools, "read"))
 	agent["tools"] = tools
 	raw, _ := json.Marshal(agent)
 	opts := alrt.PromptOptions{MessageID: t.MessageID, Agent: raw, PermissionMode: permission.Ask}

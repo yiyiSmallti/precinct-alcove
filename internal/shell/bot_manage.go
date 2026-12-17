@@ -22,6 +22,7 @@ type botDialog struct {
 	page                app.BotSettingsPage
 	draft               bots.DirectoryBot
 	template            bots.Template
+	event               botEventDraft
 	homes               []string // where OpenClaw and Hermes live here
 	path, filter        string
 	note                string
@@ -34,6 +35,7 @@ type botDialog struct {
 	input, criteria     string
 	card                app.BoardItem
 	scroll              ui.ScrollState
+	patrolSrc           patrolSourceState
 }
 
 func (s *Shell) botManagerButton(c *ui.Context, pal *palette) {

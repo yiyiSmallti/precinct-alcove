@@ -31,6 +31,7 @@ func prNotice(c *ui.Context, pal *palette, n app.PRNotice) {
 }
 
 type prWorkbench struct {
+	prChoices
 	open, busy                       bool
 	dir, tab, err, note              string
 	repo                             forge.Repository
@@ -99,6 +100,7 @@ func (d *prWorkbench) ask(action string, pr *forge.PR, cm forge.Comment, ck forg
 	switch action {
 	case "create":
 		q.Title, q.Base, q.Draft, q.Body = d.title, d.base, d.draft, d.description
+		q.Target, q.Maintainers = d.target, d.target != "" && d.maintainers
 		for _, who := range d.asked {
 			q.Reviewers = append(q.Reviewers, who.ID)
 		}
@@ -174,6 +176,7 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 	ws, id, dir := v.ws.ID, tk.meta.ID, d.dir
 	turn := userMessages(tk.session.Entries)
 	enable := !p.watch.Enabled
+	approval := !d.noApproval
 	access := forge.Access{Provider: d.provider, Token: strings.TrimSpace(d.token), User: strings.TrimSpace(d.user)}
 	d.token = ""
 	go func() {
@@ -202,9 +205,13 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 				err = s.App.LinkSessionPR(ws, id, link, num)
 			}
 		default:
+			if q.PR != nil && q.PR.Forge == "bitbucket" && (q.Action == "auto" || q.Action == "cancelAuto") {
+				err = s.App.SetPRMerge(ctx, ws, id, dir, turn, approval, q)
+				break
+			}
 			out, err = s.App.RunPRAction(ctx, ws, dir, q)
 			if out.Created > 0 {
-				if e := s.App.LinkSessionPR(ws, id, q.Repo.Link(out.Created), out.Created); e != nil {
+				if e := s.App.LinkSessionPR(ws, id, out.URL, out.Created); e != nil {
 					err = fmt.Errorf("已创建 #%d，但保存关联失败：%w", out.Created, e)
 				}
 			}
@@ -221,6 +228,10 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 					d.page = q.Page
 					d.logJob = q.Check.Job
 					d.loaded = prListKey(q.Action, q.PR)
+				}
+			case "branches", "labels":
+				if err == nil {
+					d.took(q, out)
 				}
 			case "file":
 				// The list may have been read again meanwhile.
@@ -253,17 +264,23 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 				}
 			default:
 				if out.Created > 0 {
-					p.linkRead, p.linkNum, p.linkURL, p.pr = true, out.Created, q.Repo.Link(out.Created), nil
+					p.linkRead, p.linkNum, p.linkURL, p.pr = true, out.Created, out.URL, nil
 					d.tab, d.title, d.description, d.draft, d.asked = "", "", d.template, s.settings.Git.PRDraft, nil
 				}
 				if err == nil {
-					d.note = prActionNames[q.Action] + "成功"
+					d.note = fmt.Sprintf(tx("%s成功"), tx(prActionNames[q.Action]))
 					if q.Action == "reply" || q.Action == "approve" || q.Action == "changes" || q.Action == "comment" {
 						d.body = ""
 						d.reply = forge.Comment{}
 					}
 					if q.Action == "invite" || q.Action == "uninvite" {
 						d.found, d.seek, d.sought = nil, "", ""
+					}
+					switch q.Action {
+					case "edit":
+						d.edited, d.tab = nil, ""
+					case "lineComment":
+						d.lineFile, d.lineBody = "", ""
 					}
 				}
 				p.at = time.Time{}
@@ -277,6 +294,7 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 var prActionNames = map[string]string{
 	"create": "创建请求", "lookup": "关联请求", "comment": "发表评论", "reply": "回复讨论", "resolve": "解决讨论", "unresolve": "重新打开讨论",
 	"approve": "批准", "changes": "请求修改", "close": "关闭请求", "reopen": "重新打开请求", "merge": "合并", "auto": "开启自动合并", "cancelAuto": "取消自动合并", "ready": "标记为可评审",
+	"draft": "转为草稿", "edit": "保存修改", "label": "添加标签", "unlabel": "移除标签", "lineComment": "评论这一行",
 	"invite": "邀请审阅", "uninvite": "移除审阅人",
 	"rerun": "重跑检查", "access": "保存令牌", "fix": "填入当前对话",
 }
@@ -359,6 +377,14 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 				if pr.Auto {
 					hint("已开启自动合并")
 				}
+				if prEditable(pr) && d.tab != prEditTab && smallUsableButton(c, btnGhost, tx(prEditTab), ready).Clicked() {
+					// Words typed before are still there.
+					if d.edited != nil && d.edited.URL == pr.URL {
+						d.tab = prEditTab
+					} else {
+						d.startEdit(pr)
+					}
+				}
 				if smallButton(c, btnGhost, "在浏览器里打开").Clicked() {
 					s.followLink(nil, pr.URL)
 				}
@@ -372,6 +398,13 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 					}
 				}
 			})
+			if len(pr.Labels) > 0 {
+				names := make([]string, len(pr.Labels))
+				for i, l := range pr.Labels {
+					names[i] = l.Name
+				}
+				hint(tx("标签：") + strings.Join(names, "、"))
+			}
 			if p.watch.err != nil {
 				hint("无法读取跟踪记录：" + describe(p.watch.err))
 			}
@@ -451,7 +484,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 					}
 					if d.expanded == itemKey && item.Detail != "" {
 						if d.tab == "文件" {
-							s.diffOfPatch(c, pal, v, tk, d.dir, item.Path, "pr:"+d.loaded+":"+itemKey, item.Detail, true)
+							s.prFileDiff(c, pal, v, tk, item, fmt.Sprintf("pr:%s:%d:%s", d.loaded, d.page, itemKey), ready)
 						} else {
 							liveBox(c, pal, item.Detail, false, true)
 						}
@@ -470,6 +503,8 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 						railLine(c, pal, cm.Author, label, false)
 					}
 				}
+			case prEditTab:
+				s.prEdit(c, pal, v, tk, ready)
 			case "合并与状态":
 				d.prMerge(c, pal, pr, ready)
 			}

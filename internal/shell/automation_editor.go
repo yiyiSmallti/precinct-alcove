@@ -22,7 +22,7 @@ type autoChoice struct{ id, label string }
 
 var autoTimes = []autoChoice{{"daily", "每天"}, {"weekly", "每周"}, {"weekdays", "工作日"}, {"hourly", "每小时"}, {"cron", "Cron"}, {"once", "一次性"}, {"event", "事件"}}
 var autoSources = []autoChoice{
-	{"github.pr_opened", "GitHub 新 PR"}, {"github.watch", "盯 PR"}, {"github.review", "GitHub 评审"}, {"github.ci_failed", "GitHub CI 失败"}, {"github.comment", "GitHub 评论"}, {"github.tag", "GitHub 推送标签"}, {"github.issue_opened", "GitHub 新 Issue"},
+	{"github.pr_opened", "GitHub 新 PR"}, {"github.pr_merged", "GitHub PR 合并"}, {"github.watch", "盯 PR"}, {"github.review", "GitHub 评审"}, {"github.ci_failed", "GitHub CI 失败"}, {"github.comment", "GitHub 评论"}, {"github.tag", "GitHub 推送标签"}, {"github.issue_opened", "GitHub 新 Issue"},
 	{"linear.issue_created", "Linear 新问题"}, {"linear.issue_moved", "Linear 状态变更"}, {"linear.assigned", "Linear 指派给我"}, {"linear.mentioned", "Linear 提及我"}, {"webhook", "本机 Webhook"}, {"file", "文件变化"},
 }
 
@@ -142,6 +142,9 @@ func (s *Shell) automationInput(f *autoForm) (app.AutomationInput, error) {
 	if o.Event != "github.pr_opened" && !strings.HasPrefix(o.Event, "linear.") {
 		o.IncludeSelf = false
 	}
+	if !strings.HasPrefix(o.Event, "github.") {
+		o.Realtime = false
+	}
 	if f.mode == "event" {
 		o.Precheck = ""
 	}
@@ -208,6 +211,13 @@ func autoTemplates(c *ui.Context, f *autoForm) {
 			if m.Item(v.name).Chosen() {
 				f.name, f.prompt, f.mode, f.at, f.grace = v.name, v.prompt, v.mode, v.clock, v.grace
 				f.minute, f.day = "15", 4
+			}
+		}
+		for _, e := range eventTemplates() {
+			if m.Item(tx(e.When) + " · " + tx(e.Task)).Chosen() {
+				f.name, f.prompt, f.mode, f.once, f.grace, f.token, f.filters = e.Task, e.Prompt, "event", "", "720", "", false
+				f.opts.Event, f.opts.Place, f.opts.Subject, f.opts.Contains, f.opts.From, f.opts.Except, f.opts.Project = e.Event, "", "", "", "", "", ""
+				f.opts.IncludeSelf, f.opts.Realtime = false, false
 			}
 		}
 	})
@@ -288,7 +298,7 @@ func (s *Shell) autoSource(c *ui.Context, pal *palette, f *autoForm) {
 		for _, v := range autoSources {
 			if m.Item(v.label).Radio(v.id == o.Event).Chosen() && v.id != o.Event {
 				o.Event, o.Place, o.Subject, o.From, o.Except, o.Project = v.id, "", "", "", "", ""
-				o.IncludeSelf = false
+				o.IncludeSelf, o.Realtime = false, false
 				f.once, f.token, f.filters = "", "", false
 			}
 		}
@@ -301,6 +311,8 @@ func (s *Shell) autoSource(c *ui.Context, pal *palette, f *autoForm) {
 		hint = "相对路径，如 src/*.go 或 **/*.go"
 	case o.Event == "github.watch":
 		hint = "owner/repo#编号 或 PR 链接"
+	case o.Event == "linear.mentioned":
+		hint = "团队代号，留空为全部团队"
 	case strings.HasPrefix(o.Event, "linear."):
 		hint = "团队代号，如 ENG"
 	}
@@ -373,6 +385,7 @@ func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 			ui.Text(c, "评审、评论、全部检查结束、冲突、合并或关闭时运行一次，默认两小时后兜底。").FontSize(11.5).TextColor(pal.subtle)
 			textField(c, pal, &f.once, btnS, true).Label("截止时间").Placeholder("可选截止时间，年-月-日 时:分")
 		}
+		autoChecking(c, pal, o)
 	})
 }
 

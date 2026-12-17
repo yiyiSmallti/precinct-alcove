@@ -181,6 +181,7 @@ func (a *App) sweepRules() {
 		st.mu.Lock()
 		delete(st.problems, r.Revision)
 		delete(st.next, r.Revision)
+		delete(st.watch, r.Revision)
 		st.mu.Unlock()
 	}
 	runs := filepath.Join(a.Layout.Root, "board", "automation", "history")

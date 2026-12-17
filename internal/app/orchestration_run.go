@@ -218,7 +218,9 @@ func (a *App) dispatchWorkers(ctx context.Context, v *orchView) error {
 		if e.Kind != workerKind || e.State != sched.Queued || e.Reason != "" || workersBusy(v.db, e.Parent) >= limit {
 			continue
 		}
-		if s := v.byTask[read[workerJob](e.Task).Task]; s != nil && len(s.openGates()) > 0 {
+		// The task's own edges hold it too: one added after a restart put
+		// the dispatch back is on the task only.
+		if s := v.byTask[read[workerJob](e.Task).Task]; s != nil && (len(s.openGates()) > 0 || len(v.blockedBy(s)) > 0) {
 			continue
 		}
 		t, err := v.db.Claim(queuedMsgID(), e.ID, a.Identity.ID)

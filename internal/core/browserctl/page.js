@@ -72,7 +72,7 @@ async (op, q, files, expectedURL) => {
     nodes = nodes.filter(visible)
     target = q.value
     op = q.action
-    q = {value: q.text}
+    q = {value: q.text, aim: q.aim}
     if (op === 'text') { op = 'get'; q = {what: 'text'} }
   }
   const el = nodes[0]
@@ -215,6 +215,7 @@ async (op, q, files, expectedURL) => {
     window.scrollBy({left:({left:-n,right:n})[q.direction] || 0, top:({up:-n,down:n})[q.direction] || 0, behavior:'instant'})
     return {x:scrollX,y:scrollY}
   }
+  if (q.aim && /^(mouse_|key|type|insert|drag)/.test(op)) return aim()
   if (op.startsWith('mouse_')) return mouse()
   if (op === 'drag') return drag()
   if (op === 'highlight') {
@@ -229,6 +230,7 @@ async (op, q, files, expectedURL) => {
     if (op !== 'upload' && !visible(el)) throw Error('元素不可见')
     el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
   }
+  if (q.aim) return aim()
   const inputEvents = e => {
     e.dispatchEvent(new Event('input',{bubbles:true,composed:true}))
     e.dispatchEvent(new Event('change',{bubbles:true}))
@@ -290,6 +292,71 @@ async (op, q, files, expectedURL) => {
       fire('pointerup',i); fire('mouseup',i); fire('click',i)
     }
     if (op === 'dblclick') fire('dblclick',2)
+  }
+  // Where real input for this command goes, or why it has to be a script's.
+  function aim () {
+    const off = why => ({native:false, op, why})
+    // These open a window of the system's under a real click or key.
+    const picker = e => !!e?.closest?.('select,input[type=file],input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week],input[type=color]')
+    const draggable = e => !!e?.closest?.('[draggable=true],a[href],img')
+    const drawn = (x, y) => {
+      const v = window.visualViewport
+      return v ? [(x - v.offsetLeft) * v.scale, (y - v.offsetTop) * v.scale] : [x, y]
+    }
+    const go = (x, y, e) => { const [a, b] = drawn(x, y); return {native:true, op, x:a, y:b, frame:/^I?FRAME$/.test(e?.tagName)} }
+    const deep = (x, y) => { try { return at(x, y) } catch { return null } }
+    if (/^(key|type|insert)/.test(op)) {
+      let e = document.activeElement
+      while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+      if (picker(e)) return off('picker')
+      const field = e && (e.isContentEditable || /^(INPUT|TEXTAREA|I?FRAME)$/.test(e.tagName) && !e.readOnly && !disabled(e))
+      if (op === 'inserttext' && !field) return off('field')
+      return {native:true, op, frame:/^I?FRAME$/.test(e?.tagName)}
+    }
+    if (op.startsWith('mouse_')) {
+      const held = state.mouse ??= {x:innerWidth/2, y:innerHeight/2, buttons:0, down:null}
+      if (held.buttons && !held.native) return off('held')
+      const x = q.x ?? held.x, y = q.y ?? held.y
+      const e = at(x, y)
+      const press = op === 'mouse_down' || op === 'mouse_click'
+      if (press && q.button !== 'right' && picker(e)) return off('picker')
+      if (op === 'mouse_down' && draggable(e)) return off('drag')
+      held.x = x; held.y = y
+      const mask = {left:1,right:2,middle:4,back:8,forward:16}[q.button || 'left']
+      if (op === 'mouse_down') { held.buttons |= mask; held.native = true }
+      if (op === 'mouse_up') { held.buttons &= ~mask; held.native = !!held.buttons }
+      return go(x, y, e)
+    }
+    const owns = (e, hit) => {
+      for (let n = hit; n; n = n.parentNode || n.host) if (n === e) return true
+      return e.control ? e.control === hit : !!hit?.closest?.('label') && hit.closest('label').control === e
+    }
+    // The middle of the element, or another point of it that nothing covers.
+    const spot = e => {
+      for (const r of [e.getBoundingClientRect(), ...[...e.getClientRects()].slice(0, 5)]) {
+        for (const [fx, fy] of [[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75],[.1,.1],[.9,.9]]) {
+          const x = r.x + r.width * fx, y = r.y + r.height * fy
+          if (owns(e, deep(x, y))) return [x, y]
+        }
+      }
+      return null
+    }
+    if (op === 'drag') {
+      const [from, to] = [q.from, q.to].map(s => { const e = lookup(s)[0]; if (!visible(e)) throw Error('没有找到可见的拖放元素'); return e })
+      if (draggable(from)) return off('drag')
+      from.scrollIntoView({block:'nearest',behavior:'instant'})
+      const a = spot(from), b = spot(to)
+      if (!a || !b) return off('covered')
+      const start = go(...a, from), end = go(...b, to)
+      return {...start, toX:end.x, toY:end.y}
+    }
+    if (op === 'check' || op === 'uncheck') {
+      if (!el.matches('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]')) throw Error('需要复选框或单选按钮')
+      if ((el.checked ?? (el.getAttribute('aria-checked') === 'true')) === (op === 'check')) return {native:true, op, skip:true}
+    }
+    if (op !== 'hover' && picker(el.control || el)) return off('picker')
+    const p = spot(el)
+    return p ? go(...p, el) : off('covered')
   }
   // One event of the mouse at a viewport point, on the element there.
   function pointer (e, type, x, y, extra) {

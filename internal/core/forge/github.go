@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const ghFields = "id,body,reviewRequests,autoMergeRequest,number,title,url,state,isDraft,mergeable,reviewDecision,headRefName,baseRefName,headRefOid,mergedAt,closedAt,statusCheckRollup,comments,reviews"
+const ghFields = "id,body,labels,reviewRequests,autoMergeRequest,number,title,url,state,isDraft,mergeable,reviewDecision,headRefName,baseRefName,headRefOid,mergedAt,closedAt,statusCheckRollup,comments,reviews"
 
 // githubLookup reads the pull request through gh, as the user's agent
 // opens it.
@@ -50,6 +50,7 @@ func parseGHView(raw []byte) (*PR, error) {
 	var v struct {
 		ID, Body         string
 		AutoMergeRequest *struct{}
+		Labels           []struct{ Name string }
 		ReviewRequests   []struct{ Login, Slug, Name string }
 
 		Number         int    `json:"number"`
@@ -97,6 +98,9 @@ func parseGHView(raw []byte) (*PR, error) {
 	out := &PR{Forge: "github", URL: v.URL, Number: v.Number, Title: v.Title, Draft: v.IsDraft, Branch: v.HeadRefName, Base: v.BaseRefName,
 		Head: v.HeadRefOid, MergedAt: parseTime(v.MergedAt), ClosedAt: parseTime(v.ClosedAt), Checks: []Check{}, Comments: []Comment{}}
 	out.Body, out.Auto, out.NodeID = v.Body, v.AutoMergeRequest != nil, v.ID
+	for _, l := range v.Labels {
+		out.Labels = append(out.Labels, Label{Name: l.Name})
+	}
 	for _, u := range v.ReviewRequests {
 		id := u.Login
 		if id == "" { // a team: org/team

@@ -1273,6 +1273,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		ch.md = &markdown.Options{Theme: pal.md.Theme, OnLink: pal.md.OnLink, Code: s.replyBlocks(pal, func() *string { return &ch.input }, false)}
 	}
 	md := ch.md
+	md.Block = pal.md.Block
 	if len(msg.Card) == 0 {
 		ui.Column(c).Key(key).Children(func() {
 			if s.localReceipt(ct, msg) && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -973,7 +974,8 @@ func (s *Shell) userEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if tk.chat.reader.showHit(c, e.Key) {
 			return
 		}
-		text, files := splitAttachments(e.Text)
+		// A rebuilt session's first message shows only what the user wrote.
+		text, files := splitAttachments(agents.StripRebuild(e.Text))
 		if d, ok := dispatchFor(tk, e); ok {
 			ui.Text(c, s.dispatchSource(v, tk)+tx(" 派发 · ")+d.Title).FontSize(13).FontWeight(600)
 			chatStyle(ui.Text(c, d.requirement()).Selectable(), pal, true)
@@ -2636,6 +2638,7 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 		tk.md, tk.liveMD = options(false), options(true)
 		tk.mdBase, tk.mdDir = pal.md, dir
 	}
+	tk.md.Block, tk.liveMD.Block = pal.md.Block, pal.md.Block
 	return tk.md
 }
 
