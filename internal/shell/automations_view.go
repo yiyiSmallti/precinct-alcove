@@ -399,6 +399,9 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 				if at.WorkspaceName != "" {
 					ui.Text(c, "· "+at.WorkspaceName).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				}
+				if words := autoCheckWords(at.Check); words != "" {
+					ui.Text(c, "· "+words).FontSize(11.5).TextColor(pal.subtle).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
+				}
 			})
 		})
 		runBars(c, pal, at.Runs)
