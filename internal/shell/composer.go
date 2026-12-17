@@ -212,7 +212,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		if cardW >= 640 {
 			fit.directory = max(48, min(124, cardW-592))
 		}
-		fit.effort = cardW >= 560
+		fit.effort = cardW >= 640
 		fit.permission = cardW >= 450
 		fit.executor = cardW >= 320
 	}
