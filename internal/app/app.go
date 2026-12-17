@@ -982,6 +982,7 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 	// they do not stay once the workspace is gone (ADR 0013 §5).
 	a.exportRemove(id)
 	a.Sidecars.WorkspaceEvent(ctx, "removed", sidecarView(w))
+	a.wakeBackgroundTasks()
 	return nil
 }
 

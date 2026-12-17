@@ -42,11 +42,14 @@ func (s *Shell) pruneDesktop(snap *mesh.Snapshot) {
 	}
 	for ws, list := range s.index {
 		v := s.views[ws]
-		if v == nil {
+		// A workspace the host could not read has no list here: nothing is
+		// known of its tasks, so they stay.
+		snapTasks, ok := snap.Tasks[ws]
+		if v == nil || !ok {
 			continue
 		}
-		current := make(map[string]bool, len(snap.Tasks[ws]))
-		for _, meta := range snap.Tasks[ws] {
+		current := make(map[string]bool, len(snapTasks))
+		for _, meta := range snapTasks {
 			current[meta.ID] = true
 		}
 		for _, meta := range list {

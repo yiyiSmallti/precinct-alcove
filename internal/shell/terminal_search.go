@@ -193,6 +193,9 @@ func (a *terminalTools) cleared(term *vterm.Terminal) {
 		return
 	}
 	a.cancelWork()
+	if a.mark > 0 {
+		a.query = ""
+	}
 	switch {
 	case a.mark > 0:
 		a.forgetCommand()

@@ -236,10 +236,47 @@ func (s *Shell) reloadEdit(v *wsView, tk *taskView, fp *filePreviewState) {
 	})
 }
 
+// webFlushTimeout is how long a page gets to hand over edits it still holds.
+const webFlushTimeout = 2 * time.Second
+
+// flushWebEdit asks a plugin's page for the edits it still holds, off the UI
+// thread, then runs done on the UI thread if fp still edits with e.
+func (s *Shell) flushWebEdit(fp *filePreviewState, done func()) {
+	e := fp.edit
+	if e == nil || e.web == nil {
+		done()
+		return
+	}
+	sess := e.web.sess
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), webFlushTimeout)
+		_ = sess.Flush(ctx)
+		cancel()
+		s.post(func() {
+			if fp.edit != e || e.closed {
+				return
+			}
+			done()
+		})
+	}()
+}
+
 // afterUnsaved runs next at once when fp has nothing unsaved, or once it is
 // saved or dropped: 自动保存 saves it, else the editor comes to the front and
-// asks.
+// asks. A plugin's page is asked for what it still holds first.
 func (s *Shell) afterUnsaved(v *wsView, fp *filePreviewState, next func()) {
+	if fp == nil || fp.edit == nil {
+		next()
+		return
+	}
+	if fp.edit.web != nil {
+		s.flushWebEdit(fp, func() { s.afterUnsavedNow(v, fp, next) })
+		return
+	}
+	s.afterUnsavedNow(v, fp, next)
+}
+
+func (s *Shell) afterUnsavedNow(v *wsView, fp *filePreviewState, next func()) {
 	if fp == nil || fp.edit == nil || !fp.edit.dirty() {
 		next()
 		return

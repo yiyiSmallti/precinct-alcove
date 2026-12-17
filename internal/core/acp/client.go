@@ -39,7 +39,8 @@ type Client struct {
 	id           string
 	turn         context.Context
 	loaded       bool
-	prompted     bool // a turn was sent on this connection
+	prompted     bool      // a turn was sent on this connection
+	replay       time.Time // when the agent last said something of the loaded session
 	history      map[string][]Update
 	capabilities PromptCapabilities
 }
@@ -175,7 +176,7 @@ chooseAuth:
 	if c.id == "" || result.SessionID != "" && result.SessionID != c.id {
 		return s, errors.New("Agent 返回了无效的会话标识")
 	}
-	c.loaded = true
+	c.loaded, c.replay = true, time.Now()
 	s = Session{SessionID: c.id, Options: result.Options, Prompt: c.capabilities, History: c.history[c.id]}
 	for _, update := range s.History {
 		s.Options.Apply(update)
@@ -239,6 +240,9 @@ func (c *Client) Notify(method string, raw json.RawMessage) {
 	// Older agents go on replaying a loaded session after they answered:
 	// that is history the task already shows, not a turn.
 	late := c.config.Resume != "" && !c.prompted && n.Update.replayed()
+	if late {
+		c.replay = time.Now()
+	}
 	c.mu.Unlock()
 	if late {
 		return
@@ -272,6 +276,26 @@ func (c *Client) Request(_ context.Context, method string, raw json.RawMessage) 
 	return object{"outcome": outcome}, nil
 }
 
+// awaitReplay waits until an agent that goes on replaying a loaded session is
+// quiet: once a turn was sent, its history cannot be told from the answer.
+func (c *Client) awaitReplay(ctx context.Context) {
+	const quiet = 150 * time.Millisecond
+	limit := time.Now().Add(time.Second)
+	for time.Now().Before(limit) {
+		c.mu.Lock()
+		rest := quiet - time.Since(c.replay)
+		c.mu.Unlock()
+		if rest <= 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(rest):
+		}
+	}
+}
+
 // Prompt waits for the agent's final reply, including after cancellation.
 // Discard an unresponsive connection rather than interleave two turns.
 func (c *Client) Prompt(ctx context.Context, blocks []Block) (string, error) {
@@ -284,9 +308,16 @@ func (c *Client) Prompt(ctx context.Context, blocks []Block) (string, error) {
 		return "", errors.New("上一轮还未结束")
 	}
 	turn, end := context.WithCancel(ctx)
-	c.turn, c.prompted = turn, true
+	c.turn = turn
+	first := c.config.Resume != "" && !c.prompted
 	c.mu.Unlock()
 	defer func() { end(); c.mu.Lock(); c.turn = nil; c.mu.Unlock() }()
+	if first {
+		c.awaitReplay(ctx)
+	}
+	c.mu.Lock()
+	c.prompted = true
+	c.mu.Unlock()
 	var result struct{ StopReason string }
 	done := make(chan error, 1)
 	go func() {
