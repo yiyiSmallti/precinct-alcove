@@ -112,7 +112,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
-		if railButton(c, pal, icBulb, "反馈", s.feedback.open).Clicked() {
+		if railButton(c, pal, icBulb, tx("反馈"), s.feedback.open).Clicked() {
 			s.openFeedback()
 		}
 		b := railButton(c, pal, icGear, withKey(s.extensionText("settings", tx("设置")), ","), s.page == PageSettings)

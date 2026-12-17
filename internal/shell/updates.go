@@ -366,7 +366,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 						case u.release != nil:
 							ui.Text(c, tx("有新版本 ")+u.release.Version).FontSize(12).TextColor(t.Accent)
 						case u.delayed != nil:
-							ui.Text(c, "新版本 "+u.delayed.Version+" 还在延迟期").FontSize(12).TextColor(t.TextMuted)
+							ui.Text(c, fmt.Sprintf(tx("新版本 %s 还在延迟期"), u.delayed.Version)).FontSize(12).TextColor(t.TextMuted)
 						case !u.checked.IsZero():
 							ui.Text(c, tx("已是最新")).FontSize(12).TextColor(t.TextMuted)
 						}
@@ -382,13 +382,13 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 			})
 			if d := u.delayed; d != nil {
 				ui.Row(c).Gap(8).Padding(12, 16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-					line := "Alcove " + d.Version + " 没有写明发布日期，不会自动提供。"
+					line := fmt.Sprintf(tx("Alcove %s 没有写明发布日期，不会自动提供。"), d.Version)
 					if !u.delayedUntil.IsZero() {
-						line = fmt.Sprintf("Alcove %s 已经发布，按你设的延迟，%s 起提供。", d.Version, u.delayedUntil.Local().Format("2006-01-02"))
+						line = fmt.Sprintf(tx("Alcove %s 已经发布，按你设的延迟，%s 起提供。"), d.Version, u.delayedUntil.Local().Format("2006-01-02"))
 					}
 					ui.Text(c, line).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 					busy := u.checking || u.installing
-					if smallUsableButton(c, btnSecondary, "立即下载", !busy).Clicked() {
+					if smallUsableButton(c, btnSecondary, tx("立即下载"), !busy).Clicked() {
 						s.takeDelayed()
 					}
 				})
@@ -444,34 +444,34 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 
 func updateDelayLabel(days int) string {
 	if days <= 0 {
-		return "不延迟"
+		return tx("不延迟")
 	}
-	return fmt.Sprintf("%d 天", days)
+	return fmt.Sprintf(tx("%d 天"), days)
 }
 
 func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
 	st := s.deviceSettings()
 	mode := st.EffectiveUpdateMode()
 
-	prefRow(c, pal, "更新渠道", "", func() {
+	prefRow(c, pal, tx("更新渠道"), "", func() {
 		cur := 0
 		if st.EffectiveUpdateChannel() == update.ChannelPrerelease {
 			cur = 1
 		}
-		if segmentPick(c, pal, "update-channel", "更新渠道", &cur, "稳定版", "预发布") {
+		if segmentPick(c, pal, "update-channel", tx("更新渠道"), &cur, tx("稳定版"), tx("预发布")) {
 			s.setUpdateChannel([]string{update.ChannelStable, update.ChannelPrerelease}[cur])
 		}
 	})
 
 	modes := []string{update.ModeAuto, update.ModeNotify, update.ModeOff}
 	hint := map[string]string{
-		update.ModeAuto:   "在后台检查并下载，重启后生效",
-		update.ModeNotify: "在后台检查，有新版本时在侧栏提示",
-		update.ModeOff:    "不在后台检查，随时可以手动检查",
+		update.ModeAuto:   tx("在后台检查并下载，重启后生效"),
+		update.ModeNotify: tx("在后台检查，有新版本时在侧栏提示"),
+		update.ModeOff:    tx("不在后台检查，随时可以手动检查"),
 	}[mode]
-	prefRow(c, pal, "更新方式", hint, func() {
+	prefRow(c, pal, tx("更新方式"), hint, func() {
 		cur := max(slices.Index(modes, mode), 0)
-		if segmentPick(c, pal, "update-mode", "更新方式", &cur, "自动下载", "仅提示", "关闭") {
+		if segmentPick(c, pal, "update-mode", tx("更新方式"), &cur, tx("自动下载"), tx("仅提示"), tx("关闭")) {
 			s.setUpdateMode(modes[cur])
 		}
 	})
@@ -479,11 +479,11 @@ func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
 	if mode == update.ModeOff {
 		return
 	}
-	delayHint := "新版本发布满这些天才提供给你"
+	delayHint := tx("新版本发布满这些天才提供给你")
 	if st.UpdateSource != "" {
-		delayHint += "。镜像上只有最新一版，发版频繁时可能一直等不满，要用就点「立即下载」"
+		delayHint += tx("。镜像上只有最新一版，发版频繁时可能一直等不满，要用就点「立即下载」")
 	}
-	prefRow(c, pal, "更新延迟", delayHint, func() {
+	prefRow(c, pal, tx("更新延迟"), delayHint, func() {
 		days := st.EffectiveUpdateDelayDays()
 		opts := slices.Clone(update.DelayDayOptions)
 		if !slices.Contains(opts, days) {
@@ -495,7 +495,7 @@ func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
 			labels[i] = updateDelayLabel(d)
 		}
 		pick := updateDelayLabel(days)
-		if ui.Select(c, &pick, labels).Label("更新延迟").Width(160).Changed() {
+		if ui.Select(c, &pick, labels).Label(tx("更新延迟")).Width(160).Changed() {
 			s.setUpdateDelayDays(opts[slices.Index(labels, pick)])
 		}
 	})
@@ -556,7 +556,7 @@ func (s *Shell) newVersionButton(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Padding(2, 0, 4).Children(func() {
-		if button(c, btnSecondary, "有新版本 "+u.release.Version).Key("new-version").Grow(1).Clicked() {
+		if button(c, btnSecondary, tx("有新版本 ")+u.release.Version).Key("new-version").Grow(1).Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabOther
 		}
 	})

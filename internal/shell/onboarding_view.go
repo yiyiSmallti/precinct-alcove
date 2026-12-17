@@ -75,7 +75,7 @@ var onboardingProviders = []obProviderOption{
 
 func (s *Shell) openOnboarding() {
 	if s.isRemote() {
-		s.notice = "新手引导设置的是这台电脑，先切回本机。"
+		s.notice = tx("新手引导设置的是这台电脑，先切回本机。")
 		return
 	}
 	o := s.settings.Onboarding
@@ -154,11 +154,11 @@ func (s *Shell) onboardingDialog(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(16, 20, 12).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			alcoveMark(c, pal, 24)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				heading(c, "欢迎使用 Alcove", headingCard)
-				ui.Text(c, "几步就能设好，以后都能在设置里改。").FontSize(12).TextColor(t.TextMuted)
+				heading(c, tx("欢迎使用 Alcove"), headingCard)
+				ui.Text(c, tx("几步就能设好，以后都能在设置里改。")).FontSize(12).TextColor(t.TextMuted)
 			})
 			if !ob.skipConfirm {
-				if smallButton(c, btnGhost, "跳过引导").Clicked() {
+				if smallButton(c, btnGhost, tx("跳过引导")).Clicked() {
 					ob.skipConfirm = true
 				}
 			}
@@ -167,7 +167,8 @@ func (s *Shell) onboardingDialog(c *ui.Context, pal *palette) {
 		// Stepper bar
 		ui.Row(c).Padding(12, 20).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			prog := s.setupGuideProgress()
-			for i, title := range onboardingStepTitles {
+			for i, rawTitle := range onboardingStepTitles {
+				title := tx(rawTitle)
 				active := i == ob.step
 				// Set up, not merely gone past.
 				done := !active && slices.ContainsFunc(prog.Steps, func(st app.SetupGuideStep) bool { return st.ID == onboardingStepIDs[i] && st.Done })
@@ -235,20 +236,20 @@ func (s *Shell) onboardingDialog(c *ui.Context, pal *palette) {
 		if !ob.skipConfirm {
 			ui.Row(c).Padding(12, 20).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 				if ob.step > 0 {
-					if button(c, btnSecondary, "上一步").Clicked() {
+					if button(c, btnSecondary, tx("上一步")).Clicked() {
 						s.goOnboardingStep(ob.step - 1)
 					}
 				}
 				ui.Spacer(c)
 				if ob.step < obStepCount-1 {
-					if button(c, btnGhost, "跳过此步").Clicked() {
+					if button(c, btnGhost, tx("跳过此步")).Clicked() {
 						s.goOnboardingStep(ob.step + 1)
 					}
-					if button(c, btnPrimary, "下一步").Clicked() {
+					if button(c, btnPrimary, tx("下一步")).Clicked() {
 						s.nextOnboardingStep()
 					}
 				} else {
-					if button(c, btnPrimary, "开始使用").Clicked() {
+					if button(c, btnPrimary, tx("开始使用")).Clicked() {
 						s.closeOnboarding(false)
 					}
 				}
@@ -264,13 +265,13 @@ func (s *Shell) onboardingDialog(c *ui.Context, pal *palette) {
 func (s *Shell) onboardingSkipConfirmBody(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	cardBox(c, pal, cardPlain).Padding(16).Gap(12).Children(func() {
-		heading(c, "确定要跳过新手引导吗？", headingCard)
-		ui.Text(c, "以后可以在 设置 › 通用 里再打开，或者按 "+keyHint("K", false)+" 搜「新手引导」。已经选好的会保留。").FontSize(13).TextColor(t.TextMuted)
+		heading(c, tx("确定要跳过新手引导吗？"), headingCard)
+		ui.Text(c, fmt.Sprintf(tx("以后可以在 设置 › 通用 里再打开，或者按 %s 搜「新手引导」。已经选好的会保留。"), keyHint("K", false))).FontSize(13).TextColor(t.TextMuted)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if button(c, btnPrimary, "继续引导").Clicked() {
+			if button(c, btnPrimary, tx("继续引导")).Clicked() {
 				s.onboarding.skipConfirm = false
 			}
-			if button(c, btnSecondary, "确认跳过").Clicked() {
+			if button(c, btnSecondary, tx("确认跳过")).Clicked() {
 				s.closeOnboarding(true)
 			}
 		})
@@ -284,15 +285,15 @@ func (s *Shell) onboardingExecutorStep(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	st := &s.agents
 	ui.Column(c).Gap(4).Children(func() {
-		heading(c, "新任务默认交给谁", headingCard)
-		ui.Text(c, "内置的 Index 随时可用。这里列出的都已经就绪，每个任务也可以单独换。").FontSize(13).TextColor(t.TextMuted)
+		heading(c, tx("新任务默认交给谁"), headingCard)
+		ui.Text(c, tx("内置的 Index 随时可用。这里列出的都已经就绪，每个任务也可以单独换。")).FontSize(13).TextColor(t.TextMuted)
 	})
 	cur := s.settings.RuntimeFor("")
 	ui.Column(c).Gap(8).Children(func() {
 		for _, r := range s.readyRuntimes() {
 			sel := r.Kind == cur
 			title := s.runtimeTitle(r.Kind)
-			card := cardBox(c, pal, cardClick).Key("ob-exec:"+r.Kind).Padding(12, 16).Label("默认执行者 " + title)
+			card := cardBox(c, pal, cardClick).Key("ob-exec:"+r.Kind).Padding(12, 16).Label(fmt.Sprintf(tx("默认执行者 %s"), title))
 			if sel {
 				card.Border(1, t.Accent).Background(t.Accent.Alpha(0.08).Over(pal.card))
 			}
@@ -313,11 +314,11 @@ func (s *Shell) onboardingExecutorStep(c *ui.Context, pal *palette) {
 	})
 
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "这台电脑上的编码代理").FontSize(13).FontWeight(600)
+		ui.Text(c, tx("这台电脑上的编码代理")).FontSize(13).FontWeight(600)
 		ui.Spacer(c)
 		if st.detecting {
 			s.detectProgress(c, pal)
-		} else if smallButton(c, btnSecondary, "重新检测").Clicked() {
+		} else if smallButton(c, btnSecondary, tx("重新检测")).Clicked() {
 			s.detectAgents()
 		}
 	})
@@ -350,13 +351,13 @@ func (s *Shell) onboardingAgentRow(c *ui.Context, pal *palette, a agents.Status,
 				line := ""
 				switch {
 				case a.Installed() && s.runtimeKindReady(runtimeKindOf(a.ID)):
-					line = "可以设为默认"
+					line = tx("可以设为默认")
 				case a.Installed():
-					line = "可以在终端会话里用；设为默认前，要在 设置 › 执行者 里装好它的运行时"
+					line = tx("可以在终端会话里用；设为默认前，要在 设置 › 执行者 里装好它的运行时")
 				case !a.Supported():
-					line = "这个系统上不能一键安装"
+					line = tx("这个系统上不能一键安装")
 				case !a.HasManager:
-					line = "安装它需要先有 " + a.Needs()
+					line = fmt.Sprintf(tx("安装它需要先有 %s"), a.Needs())
 				}
 				if line != "" {
 					ui.Text(c, line).FontSize(12).TextColor(t.TextMuted)
@@ -364,17 +365,17 @@ func (s *Shell) onboardingAgentRow(c *ui.Context, pal *palette, a agents.Status,
 			})
 			switch {
 			case op != nil && op.running:
-				status(c, pal, markRun, "正在"+op.verb)
+				status(c, pal, markRun, tx("正在")+tx(op.verb))
 			case a.Installed():
 				status(c, pal, markDone, agentVersionLine(a))
 			case a.Supported() && a.HasManager:
-				if smallUsableButton(c, btnSecondary, "安装", !busy).Label("安装 "+a.Title).Clicked() && !busy {
+				if smallUsableButton(c, btnSecondary, tx("安装"), !busy).Label(tx("安装 ")+a.Title).Clicked() && !busy {
 					s.agentOp(a, "安装", a.InstallCommand())
 				}
 			}
 		})
 		if op != nil && op.err != "" {
-			ui.Text(c, op.verb+"失败："+op.err).FontSize(12).TextColor(t.Danger).Selectable()
+			ui.Text(c, fmt.Sprintf(tx("%s失败："), tx(op.verb))+op.err).FontSize(12).TextColor(t.Danger).Selectable()
 		}
 	})
 }
@@ -383,26 +384,26 @@ func (s *Shell) onboardingModelStep(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ob := &s.onboarding
 	ui.Column(c).Gap(4).Children(func() {
-		heading(c, "连接模型服务", headingCard)
-		ui.Text(c, "内置的 Index 需要一个模型服务。密钥只存在这台电脑的系统凭据库里，用时直接发给这个服务。").FontSize(13).TextColor(t.TextMuted)
+		heading(c, tx("连接模型服务"), headingCard)
+		ui.Text(c, tx("内置的 Index 需要一个模型服务。密钥只存在这台电脑的系统凭据库里，用时直接发给这个服务。")).FontSize(13).TextColor(t.TextMuted)
 	})
 
 	if len(s.creds) > 0 {
 		cardBox(c, pal, cardPlain).Padding(12, 16).Gap(8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icCheck).Size(14, 14).TextColor(pal.done)
-				ui.Text(c, fmt.Sprintf("已添加 %d 个模型服务", len(s.creds))).FontSize(13).FontWeight(600)
+				ui.Text(c, txn("已添加 %d 个模型服务", len(s.creds))).FontSize(13).FontWeight(600)
 			})
 			for _, cr := range s.creds {
 				cur := cr.ID == s.settings.DefaultCredential
-				row := ui.Row(c).Key("ob-cred:"+cr.ID).Padding(4, 8).Radius(radM).AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer).Focusable().Label(cr.Label)
+				row := ui.Row(c).Key("ob-cred:"+cr.ID).Padding(4, 8).Radius(radM).AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer).Focusable().Label(tx(cr.Label))
 				if cur {
 					row.Background(pal.selected)
 				}
 				row.Children(func() {
-					ui.Text(c, cr.Label).FontSize(13).Grow(1)
+					ui.Text(c, tx(cr.Label)).FontSize(13).Grow(1)
 					if cur {
-						ui.Text(c, "默认").FontSize(12).TextColor(t.Accent)
+						ui.Text(c, tx("默认")).FontSize(12).TextColor(t.Accent)
 					}
 				})
 				if row.Clicked() && !cur {
@@ -414,20 +415,20 @@ func (s *Shell) onboardingModelStep(c *ui.Context, pal *palette) {
 
 	// Quick-connect inline form
 	cardBox(c, pal, cardPlain).Padding(16).Gap(12).Children(func() {
-		ui.Text(c, "添加一个服务").FontSize(13).FontWeight(600)
+		ui.Text(c, tx("添加一个服务")).FontSize(13).FontWeight(600)
 		labels := make([]string, len(onboardingProviders))
 		for i, p := range onboardingProviders {
-			labels[i] = p.name
+			labels[i] = tx(p.name)
 		}
-		segmentPick(c, pal, "ob-provider", "模型服务商", &ob.providerIdx, labels...)
+		segmentPick(c, pal, "ob-provider", tx("模型服务商"), &ob.providerIdx, labels...)
 		prov := onboardingProviders[min(max(ob.providerIdx, 0), len(onboardingProviders)-1)]
 
 		ui.Column(c).Gap(8).Children(func() {
 			if prov.needURL {
-				textField(c, pal, &ob.baseURL, btnM, !ob.savingCred).Label("接口地址").Placeholder("接口地址，如 https://api.example.com/v1")
-				textField(c, pal, &ob.modelInput, btnM, !ob.savingCred).Label("模型名称").Placeholder("模型名称")
+				textField(c, pal, &ob.baseURL, btnM, !ob.savingCred).Label(tx("接口地址")).Placeholder(tx("接口地址，如 https://api.example.com/v1"))
+				textField(c, pal, &ob.modelInput, btnM, !ob.savingCred).Label(tx("模型名称")).Placeholder(tx("模型名称"))
 			}
-			textField(c, pal, &ob.keyInput, btnM, !ob.savingCred).Label("密钥").Password().Placeholder(prov.hint)
+			textField(c, pal, &ob.keyInput, btnM, !ob.savingCred).Label(tx("密钥")).Password().Placeholder(tx(prov.hint))
 		})
 
 		if ob.credErr != "" {
@@ -442,7 +443,7 @@ func (s *Shell) onboardingModelStep(c *ui.Context, pal *palette) {
 			canSave = !ob.savingCred && strings.TrimSpace(ob.baseURL) != "" && strings.TrimSpace(ob.modelInput) != ""
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if usableButton(c, btnSecondary, "保存", canSave).Clicked() && canSave {
+			if usableButton(c, btnSecondary, tx("保存"), canSave).Clicked() && canSave {
 				s.saveOnboardingCredential(prov)
 			}
 			if ob.savingCred {
@@ -450,7 +451,7 @@ func (s *Shell) onboardingModelStep(c *ui.Context, pal *palette) {
 			}
 			ui.Spacer(c)
 			// Closed but not finished: the next start goes on from here.
-			if button(c, btnGhost, "在设置里添加其它服务").Clicked() {
+			if button(c, btnGhost, tx("在设置里添加其它服务")).Clicked() {
 				s.updateDeviceSettings(func(st *app.Settings) { st.Onboarding.LastStep = obStepModel })
 				ob.open = false
 				s.page, s.prefs.tab = PageSettings, tabModel
@@ -477,11 +478,11 @@ func (s *Shell) saveOnboardingCredential(prov obProviderOption) {
 		s.post(func() {
 			ob.savingCred = false
 			if err != nil {
-				ob.credErr = "没有保存：" + describe(err)
+				ob.credErr = tx("没有保存：") + describe(err)
 				return
 			}
 			ob.keyInput, ob.baseURL, ob.modelInput = "", "", ""
-			ob.credSaved = "已保存 " + cr.Label + " 的设置，第一次用它时才会连接。"
+			ob.credSaved = fmt.Sprintf(tx("已保存 %s 的设置，第一次用它时才会连接。"), tx(cr.Label))
 			if s.settings.DefaultCredential == "" {
 				s.updateDeviceSettings(func(st *app.Settings) { st.DefaultCredential = cr.ID })
 			}
@@ -493,15 +494,15 @@ func (s *Shell) onboardingThemeStep(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ap := s.settings.Appearance
 	ui.Column(c).Gap(4).Children(func() {
-		heading(c, "选择外观主题", headingCard)
-		ui.Text(c, "选了马上生效。更多选项在 设置 › 外观。").FontSize(13).TextColor(t.TextMuted)
+		heading(c, tx("选择外观主题"), headingCard)
+		ui.Text(c, tx("选了马上生效。更多选项在 设置 › 外观。")).FontSize(13).TextColor(t.TextMuted)
 	})
 
 	cardBox(c, pal, cardPlain).Padding(16).Gap(16).Children(func() {
 		ui.Column(c).Gap(8).Children(func() {
-			ui.Text(c, "外观模式").FontSize(13).FontWeight(600)
+			ui.Text(c, tx("外观模式")).FontSize(13).FontWeight(600)
 			ui.Row(c).Gap(12).Children(func() {
-				for _, m := range []struct{ id, label string }{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}} {
+				for _, m := range []struct{ id, label string }{{"", tx("跟随系统")}, {"light", tx("浅色")}, {"dark", tx("深色")}} {
 					if modeCard(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
 						ap.Mode = m.id
 						s.setAppearance(ap)
@@ -510,7 +511,7 @@ func (s *Shell) onboardingThemeStep(c *ui.Context, pal *palette) {
 			})
 		})
 		ui.Column(c).Gap(8).Children(func() {
-			ui.Text(c, "主题色").FontSize(13).FontWeight(600)
+			ui.Text(c, tx("主题色")).FontSize(13).FontWeight(600)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				cur := institutionHex(ap)
 				for i, in := range institutions {
@@ -519,7 +520,7 @@ func (s *Shell) onboardingThemeStep(c *ui.Context, pal *palette) {
 					if t.Dark {
 						col = d.dark
 					}
-					if swatch(c, pal, "ob-accent-"+in.hex, in.name, col, cur == in.hex) {
+					if swatch(c, pal, "ob-accent-"+in.hex, tx(in.name), col, cur == in.hex) {
 						ap.Accent = in.hex
 						if i == 0 {
 							ap.Accent = ""
@@ -535,8 +536,8 @@ func (s *Shell) onboardingThemeStep(c *ui.Context, pal *palette) {
 func (s *Shell) onboardingNotificationsStep(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ui.Column(c).Gap(4).Children(func() {
-		heading(c, "桌面通知", headingCard)
-		ui.Text(c, "Alcove 不在最前面时，有新消息或有事等你确认就用系统通知提醒你。第一次发送时系统可能会问你是否允许。").FontSize(13).TextColor(t.TextMuted)
+		heading(c, tx("桌面通知"), headingCard)
+		ui.Text(c, tx("Alcove 不在最前面时，有新消息或有事等你确认就用系统通知提醒你。第一次发送时系统可能会问你是否允许。")).FontSize(13).TextColor(t.TextMuted)
 	})
 	cardBox(c, pal, cardPlain).Padding(16).Children(func() {
 		s.notificationControl(c)
@@ -547,13 +548,13 @@ func (s *Shell) onboardingProjectStep(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ob := &s.onboarding
 	ui.Column(c).Gap(4).Children(func() {
-		heading(c, "添加第一个项目", headingCard)
-		ui.Text(c, "选一个代码仓库或文件夹，任务就在里面做。也可以以后再加。").FontSize(13).TextColor(t.TextMuted)
+		heading(c, tx("添加第一个项目"), headingCard)
+		ui.Text(c, tx("选一个代码仓库或文件夹，任务就在里面做。也可以以后再加。")).FontSize(13).TextColor(t.TextMuted)
 	})
 
 	if ps := s.projects(); len(ps) > 0 {
 		cardBox(c, pal, cardPlain).Padding(12, 16).Gap(8).Children(func() {
-			ui.Text(c, fmt.Sprintf("已添加 %d 个项目", len(ps))).FontSize(13).FontWeight(600)
+			ui.Text(c, txn("已添加 %d 个项目", len(ps))).FontSize(13).FontWeight(600)
 			for _, w := range ps {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, icFolder).Size(14, 14).TextColor(t.Accent)
@@ -567,7 +568,7 @@ func (s *Shell) onboardingProjectStep(c *ui.Context, pal *palette) {
 	cardBox(c, pal, cardPlain).Padding(16).Gap(12).Children(func() {
 		if s.PickFolder != nil {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if usableButton(c, btnPrimary, "选择项目文件夹…", !ob.projBusy).Clicked() && !ob.projBusy {
+				if usableButton(c, btnPrimary, tx("选择项目文件夹…"), !ob.projBusy).Clicked() && !ob.projBusy {
 					s.pickOnboardingProject()
 				}
 				if ob.projBusy {
@@ -576,11 +577,11 @@ func (s *Shell) onboardingProjectStep(c *ui.Context, pal *palette) {
 			})
 		}
 		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, "或直接输入文件夹路径").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tx("或直接输入文件夹路径")).FontSize(12).TextColor(t.TextMuted)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				in := textField(c, pal, &ob.manualDir, btnM, !ob.projBusy).Label("文件夹路径").Placeholder("完整路径").Grow(1)
+				in := textField(c, pal, &ob.manualDir, btnM, !ob.projBusy).Label(tx("文件夹路径")).Placeholder(tx("完整路径")).Grow(1)
 				canAdd := !ob.projBusy && strings.TrimSpace(ob.manualDir) != ""
-				if (usableButton(c, btnSecondary, "添加路径", canAdd).Clicked() || in.Submitted()) && canAdd {
+				if (usableButton(c, btnSecondary, tx("添加路径"), canAdd).Clicked() || in.Submitted()) && canAdd {
 					s.addOnboardingProjectDir(strings.TrimSpace(ob.manualDir))
 				}
 			})
@@ -603,7 +604,7 @@ func (s *Shell) pickOnboardingProject() {
 		if err != nil {
 			s.post(func() {
 				s.onboarding.projBusy = false
-				s.onboarding.projErr = "选择文件夹失败：" + describe(err)
+				s.onboarding.projErr = tx("选择文件夹失败：") + describe(err)
 			})
 			return
 		}
@@ -629,7 +630,7 @@ func (s *Shell) finishAddOnboardingProjectDir(dir string) {
 	s.post(func() {
 		s.onboarding.projBusy = false
 		if err != nil {
-			s.onboarding.projErr = "添加项目失败：" + describe(err)
+			s.onboarding.projErr = tx("添加项目失败：") + describe(err)
 			return
 		}
 		s.onboarding.manualDir = ""

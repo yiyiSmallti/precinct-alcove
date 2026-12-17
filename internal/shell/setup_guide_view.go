@@ -38,7 +38,7 @@ func (s *Shell) setupGuideSidebarEntry(c *ui.Context, pal *palette) {
 	}
 	t := c.Theme()
 	card := ui.Column(c).Key("setup-guide-sidebar").Padding(8, 12).Gap(4).Radius(radL).
-		Background(pal.content.Alpha(0.7)).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("设置清单")
+		Background(pal.content.Alpha(0.7)).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(tx("设置清单"))
 	if card.Hovered() {
 		card.Background(pal.hover)
 	}
@@ -46,9 +46,9 @@ func (s *Shell) setupGuideSidebarEntry(c *ui.Context, pal *palette) {
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icCheck).Size(13, 13).TextColor(t.Accent).Shrink(0)
-			ui.Text(c, "设置清单").FontSize(12).FontWeight(600).Grow(1)
+			ui.Text(c, tx("设置清单")).FontSize(12).FontWeight(600).Grow(1)
 			ui.Text(c, fmt.Sprintf("%d/%d", prog.DoneCount, prog.TotalCount)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted)
-			if smallIconButton(c, pal, icClose, "隐藏设置清单").Clicked() {
+			if smallIconButton(c, pal, icClose, tx("隐藏设置清单")).Clicked() {
 				dismissed = true
 			}
 		})
@@ -111,19 +111,19 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(16, 20, 12).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					heading(c, "设置清单", headingCard)
-					ui.Text(c, fmt.Sprintf("已完成 %d / %d（%d%%）", prog.DoneCount, prog.TotalCount, prog.Percent)).
+					heading(c, tx("设置清单"), headingCard)
+					ui.Text(c, fmt.Sprintf(tx("已完成 %d / %d（%d%%）"), prog.DoneCount, prog.TotalCount, prog.Percent)).
 						FontSize(12).FontFeatures("tnum").TextColor(t.Accent)
 				})
-				ui.Text(c, "每一项都可以以后再做。").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, tx("每一项都可以以后再做。")).FontSize(12).TextColor(t.TextMuted)
 			})
 			if !s.settings.Onboarding.GuideDismissed {
-				if smallButton(c, btnGhost, "从侧栏隐藏").Clicked() {
+				if smallButton(c, btnGhost, tx("从侧栏隐藏")).Clicked() {
 					s.hideSetupGuide()
 					s.guide.open = false
 				}
 			}
-			if iconButton(c, pal, icClose, "关闭设置清单", false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭设置清单"), false).Clicked() {
 				s.guide.open = false
 			}
 		})
@@ -145,7 +145,7 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 					for i, st := range prog.Steps {
 						sel := st.ID == activeStep.ID
 						row := ui.Row(c).Key("guide-step:"+string(st.ID)).Padding(8, 8).Gap(8).Radius(radM).AlignItems(ui.Center).
-							Cursor(ui.CursorPointer).Focusable().Label(st.Title)
+							Cursor(ui.CursorPointer).Focusable().Label(tx(st.Title))
 						switch {
 						case sel:
 							row.Background(pal.selected)
@@ -164,7 +164,7 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 									ui.Text(c, fmt.Sprint(i+1)).FontSize(11).TextColor(t.TextMuted)
 								})
 							}
-							lbl := ui.Text(c, st.Title).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							lbl := ui.Text(c, tx(st.Title)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							if sel {
 								lbl.FontWeight(600)
 							}
@@ -179,23 +179,23 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 			// Right detail pane
 			ui.Column(c).Grow(1).MinWidth(0).Padding(20).Gap(12).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					heading(c, activeStep.Title, headingCard)
+					heading(c, tx(activeStep.Title), headingCard)
 					if activeStep.Done {
-						ui.Text(c, "已完成").FontSize(12).FontWeight(600).TextColor(pal.done)
+						ui.Text(c, tx("已完成")).FontSize(12).FontWeight(600).TextColor(pal.done)
 					} else {
-						ui.Text(c, "待完成").FontSize(12).TextColor(pal.waiting)
+						ui.Text(c, tx("待完成")).FontSize(12).TextColor(pal.waiting)
 					}
 				})
-				ui.Text(c, activeStep.Description).FontSize(13).TextColor(t.TextMuted)
+				ui.Text(c, tx(activeStep.Description)).FontSize(13).TextColor(t.TextMuted)
 				ui.Spacer(c)
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if button(c, btnPrimary, activeStep.ActionLabel).Clicked() {
+					if button(c, btnPrimary, tx(activeStep.ActionLabel)).Clicked() {
 						s.runSetupGuideAction(activeStep.ID)
 					}
 					// What has a default that may be just right.
 					switch activeStep.ID {
 					case app.StepChooseExecutor, app.StepConfigureNotif, app.StepCustomizeAppearance:
-						if !activeStep.Done && button(c, btnSecondary, "保持现在这样").Clicked() {
+						if !activeStep.Done && button(c, btnSecondary, tx("保持现在这样")).Clicked() {
 							s.reviewStep(activeStep.ID)
 						}
 					}

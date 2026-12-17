@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -54,10 +55,10 @@ func (s *Shell) loadFeedbackLog() {
 			switch {
 			case err != nil:
 				fb.addLog = false
-				fb.logNote = "读不到系统凭据库或日志，没法确认日志里有没有密钥，所以不能带上：" + describe(err)
+				fb.logNote = tx("读不到系统凭据库或日志，没法确认日志里有没有密钥，所以不能带上：") + describe(err)
 			case text == "":
 				fb.addLog = false
-				fb.logNote = "还没有运行日志。"
+				fb.logNote = tx("还没有运行日志。")
 			}
 		})
 	}()
@@ -78,7 +79,7 @@ func (fb *feedbackUI) issue() app.Issue {
 func (fb *feedbackUI) ready() bool {
 	fb.err = ""
 	if strings.TrimSpace(fb.description) == "" {
-		fb.err = "先写一点内容。"
+		fb.err = tx("先写一点内容。")
 	}
 	return fb.err == ""
 }
@@ -96,10 +97,10 @@ func (s *Shell) feedbackDialog(c *ui.Context, pal *palette) {
 
 		ui.Row(c).Padding(16, 20, 12).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				heading(c, "发送反馈", headingCard)
-				ui.Text(c, "在浏览器里打开填好的 GitHub Issue，由你提交。需要一个 GitHub 账号。").FontSize(12).TextColor(t.TextMuted)
+				heading(c, tx("发送反馈"), headingCard)
+				ui.Text(c, tx("在浏览器里打开填好的 GitHub Issue，由你提交。需要一个 GitHub 账号。")).FontSize(12).TextColor(t.TextMuted)
 			})
-			if iconButton(c, pal, icClose, "关闭反馈", false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭反馈"), false).Clicked() {
 				fb.open = false
 			}
 		})
@@ -109,25 +110,25 @@ func (s *Shell) feedbackDialog(c *ui.Context, pal *palette) {
 				if v := s.newerVersion(); v != "" {
 					well(c, pal).Padding(8, 12).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "有新版本 "+v+"，你遇到的问题也许已经修好了。").FontSize(12.5).Grow(1).MinWidth(0)
-							if smallButton(c, btnSecondary, "去更新").Clicked() {
+							ui.Text(c, fmt.Sprintf(tx("有新版本 %s，你遇到的问题也许已经修好了。"), v)).FontSize(12.5).Grow(1).MinWidth(0)
+							if smallButton(c, btnSecondary, tx("去更新")).Clicked() {
 								fb.open = false
 								s.page, s.prefs.tab = PageSettings, tabOther
 							}
 						})
 					})
 				}
-				segmentPick(c, pal, "feedback-kind", "反馈类型", &fb.cat, "遇到问题", "提建议", "想问问")
-				textField(c, pal, &fb.title, btnM, true).Label("标题").Placeholder("标题（可选）")
-				areaField(c, pal, &fb.description, btnM, true).Label("反馈内容").Placeholder("发生了什么？怎样能再遇到？你希望它怎么样？").Lines(4, 10)
-				issueOption(c, &fb.addEnv, "带上 Alcove 版本和系统")
-				if issueOption(c, &fb.addLog, "带上最近的运行日志").Changed() && fb.addLog {
+				segmentPick(c, pal, "feedback-kind", tx("反馈类型"), &fb.cat, tx("遇到问题"), tx("提建议"), tx("想问问"))
+				textField(c, pal, &fb.title, btnM, true).Label(tx("标题")).Placeholder(tx("标题（可选）"))
+				areaField(c, pal, &fb.description, btnM, true).Label(tx("反馈内容")).Placeholder(tx("发生了什么？怎样能再遇到？你希望它怎么样？")).Lines(4, 10)
+				issueOption(c, &fb.addEnv, tx("带上 Alcove 版本和系统"))
+				if issueOption(c, &fb.addLog, tx("带上最近的运行日志")).Changed() && fb.addLog {
 					s.loadFeedbackLog()
 				}
 				if fb.logLoading {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Spinner(c).Size(12, 12)
-						ui.Text(c, "正在读取日志并脱敏…").FontSize(12).TextColor(t.TextMuted)
+						ui.Text(c, tx("正在读取日志并脱敏…")).FontSize(12).TextColor(t.TextMuted)
 					})
 				}
 				if fb.logNote != "" {
@@ -144,18 +145,18 @@ func (s *Shell) feedbackDialog(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(12, 20).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			// Until the log is in the preview, neither button has all of it.
 			idle := !fb.logLoading
-			if usableButton(c, btnSecondary, "复制内容", idle).Clicked() && idle && fb.ready() {
+			if usableButton(c, btnSecondary, tx("复制内容"), idle).Clicked() && idle && fb.ready() {
 				s.copyIssue(fb.issue(), &fb.sent)
 			}
 			ui.Spacer(c)
 			if fb.sent.opened {
-				if button(c, btnGhost, "完成").Clicked() {
+				if button(c, btnGhost, tx("完成")).Clicked() {
 					*fb = feedbackUI{}
 				}
-			} else if button(c, btnGhost, "取消").Clicked() {
+			} else if button(c, btnGhost, tx("取消")).Clicked() {
 				fb.open = false
 			}
-			if usableButton(c, btnPrimary, "在浏览器里打开", idle).Clicked() && idle && fb.ready() {
+			if usableButton(c, btnPrimary, tx("在浏览器里打开"), idle).Clicked() && idle && fb.ready() {
 				s.openIssue(fb.issue(), &fb.sent)
 			}
 		})

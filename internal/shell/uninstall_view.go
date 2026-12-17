@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -58,7 +60,7 @@ func (s *Shell) scanUninstallPlan() {
 func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	un := &s.cleanup
-	summary := "逐项移除钩子、命令、后台服务和缓存"
+	summary := tx("逐项移除钩子、命令、后台服务和缓存")
 	if un.loaded {
 		present := 0
 		for _, it := range un.plan.Items {
@@ -67,13 +69,13 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 			}
 		}
 		if present == 0 {
-			summary = "没有要清理的"
+			summary = tx("没有要清理的")
 		} else {
-			summary = fmt.Sprintf("有 %d 项可以清理", present)
+			summary = txn("有 %d 项可以清理", present)
 		}
 	}
 
-	s.collapsibleGroup(c, pal, "other:uninstall", "卸载与清理", summary, false, func() {
+	s.collapsibleGroup(c, pal, "other:uninstall", tx("卸载与清理"), summary, false, func() {
 		if !un.loaded && !un.scanning {
 			s.scanUninstallPlan()
 		}
@@ -81,13 +83,13 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 		// Toolbar row
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, "卸载 Alcove 之前，清理它在这台电脑上留下的东西").FontSize(12.5).FontWeight(500)
-				ui.Text(c, "对话、任务、工作区、凭据、bot 和批准记录都不会动。改别的程序的配置前先备份。").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, tx("卸载 Alcove 之前，清理它在这台电脑上留下的东西")).FontSize(12.5).FontWeight(500)
+				ui.Text(c, tx("对话、任务、工作区、凭据、bot 和批准记录都不会动。改别的程序的配置前先备份。")).FontSize(12).TextColor(t.TextMuted)
 			})
 			if un.scanning {
 				ui.Spinner(c).Size(12, 12)
 			}
-			if smallUsableButton(c, btnSecondary, "重新扫描", !un.scanning && un.busyID == "").Clicked() {
+			if smallUsableButton(c, btnSecondary, tx("重新扫描"), !un.scanning && un.busyID == "").Clicked() {
 				s.danger.close()
 				s.scanUninstallPlan()
 			}
@@ -96,7 +98,7 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 		if !un.loaded {
 			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c).Size(12, 12)
-				ui.Text(c, "正在找可以清理的东西…").FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tx("正在找可以清理的东西…")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 			return
 		}
@@ -113,9 +115,9 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 				}
 			}
 			ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				ui.Text(c, cat.title).FontSize(12.5).FontWeight(600)
+				ui.Text(c, tx(cat.title)).FontSize(12.5).FontWeight(600)
 				if len(items) == 0 {
-					ui.Text(c, cat.empty).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, tx(cat.empty)).FontSize(12).TextColor(t.TextMuted)
 					return
 				}
 				for _, it := range items {
@@ -130,27 +132,69 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					key := "uninstall:all"
 					if s.danger.waiting(key) {
-						ui.Text(c, fmt.Sprintf("移除上面全部 %d 项？", presentCount)).FontSize(12.5).TextColor(t.Danger).Grow(1)
-						if smallButton(c, btnGhost, "取消").Clicked() {
+						ui.Text(c, txn("移除上面全部 %d 项？", presentCount)).FontSize(12.5).TextColor(t.Danger).Grow(1)
+						if smallButton(c, btnGhost, tx("取消")).Clicked() {
 							s.danger.close()
 						}
-						if removalButtonIf(c, "确认全部移除", un.busyID == "").Clicked() && un.busyID == "" {
+						if removalButtonIf(c, tx("确认全部移除"), un.busyID == "").Clicked() && un.busyID == "" {
 							s.danger.close()
 							s.removeUninstallItems("all", func(app.UninstallItem) bool { return true })
 						}
 					} else {
 						ui.Spacer(c)
-						if removalButtonIf(c, fmt.Sprintf("全部移除（%d 项）", presentCount), un.busyID == "").Clicked() && un.busyID == "" {
+						if removalButtonIf(c, txn("全部移除（%d 项）", presentCount), un.busyID == "").Clicked() && un.busyID == "" {
 							s.danger.press(key)
 						}
 					}
 				})
 			}
 			if un.plan.RemoveHint != "" {
-				ui.Text(c, un.plan.RemoveHint).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, tx(un.plan.RemoveHint)).FontSize(12).TextColor(t.TextMuted)
 			}
 		})
 	})
+}
+
+// uninstallTitle shows an item's title in the UI language, including titles
+// that carry a name built in app.UninstallEnv.Plan.
+func uninstallTitle(title string) string {
+	for _, prefix := range []string{
+		tx("登录启动项"), tx("开机启动项"), tx("用户服务"),
+		tx("命令"), tx("计划任务"),
+	} {
+		if rest, ok := strings.CutPrefix(title, prefix+" "); ok {
+			return prefix + " " + rest
+		}
+	}
+	if rest, ok := strings.CutSuffix(title, " 里的 Alcove 钩子"); ok {
+		return fmt.Sprintf(tx("%s 里的 Alcove 钩子"), rest)
+	}
+	return tx(title)
+}
+
+// uninstallDescription shows an item's description in the UI language.
+func uninstallDescription(text string) string {
+	const left = " 个没来得及清掉的临时文件，现在没有任务在用。"
+	if rest, ok := strings.CutSuffix(text, left); ok {
+		if n, err := strconv.Atoi(rest); err == nil {
+			return fmt.Sprintf(tx("%d 个没来得及清掉的临时文件，现在没有任务在用。"), n)
+		}
+	}
+	return tx(text)
+}
+
+// uninstallDetail shows what removing an item said in the UI language.
+func uninstallDetail(detail string) string {
+	const own = "现在这个 Alcove 就是它启动的，所以没有停掉；注销或重启电脑后就不再自动启动。"
+	if rest, ok := strings.CutSuffix(detail, "。"+own); ok {
+		return tx("备份在 ") + rest + tx("。") + tx(own)
+	}
+	for _, prefix := range []string{tx("备份在 "), tx("原来的配置备份在 ")} {
+		if rest, ok := strings.CutPrefix(detail, prefix); ok {
+			return prefix + rest
+		}
+	}
+	return tx(detail)
 }
 
 func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallItem) {
@@ -162,7 +206,7 @@ func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallIt
 	ui.Column(c).Key("un-item:"+it.ID).Padding(8, 12).Gap(4).Radius(radL).Border(1, pal.hairline).Background(pal.content).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				title := it.Title
+				title := uninstallTitle(it.Title)
 				if it.SizeBytes > 0 {
 					title += " · " + formatBytes(it.SizeBytes)
 				}
@@ -173,24 +217,24 @@ func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallIt
 			switch {
 			case busy:
 				ui.Spinner(c).Size(12, 12)
-				ui.Text(c, "正在移除…").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, tx("正在移除…")).FontSize(12).TextColor(t.TextMuted)
 			case it.State == app.UninstallRemoved:
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, icCheck).Size(13, 13).TextColor(pal.done)
-					ui.Text(c, "已移除").FontSize(12).TextColor(pal.done)
+					ui.Text(c, tx("已移除")).FontSize(12).TextColor(pal.done)
 				})
 			case s.danger.waiting(confirmKey):
-				if smallButton(c, btnGhost, "取消").Clicked() {
+				if smallButton(c, btnGhost, tx("取消")).Clicked() {
 					s.danger.close()
 				}
-				if removalButton(c, "确认移除").Key("confirm:" + it.ID).Clicked() {
+				if removalButton(c, tx("确认移除")).Key("confirm:" + it.ID).Clicked() {
 					s.danger.close()
 					s.removeUninstallItems(it.ID, func(o app.UninstallItem) bool { return o.ID == it.ID })
 				}
 			default:
-				lbl := "移除"
+				lbl := tx("移除")
 				if it.State == app.UninstallError {
-					lbl = "重试"
+					lbl = tx("重试")
 				}
 				if removalButtonIf(c, lbl, un.busyID == "").Key("remove:"+it.ID).Clicked() && un.busyID == "" {
 					s.danger.press(confirmKey)
@@ -198,14 +242,14 @@ func (s *Shell) uninstallItemRow(c *ui.Context, pal *palette, it app.UninstallIt
 			}
 		})
 		if it.Description != "" && it.State != app.UninstallRemoved {
-			ui.Text(c, it.Description).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, uninstallDescription(it.Description)).FontSize(11.5).TextColor(t.TextMuted)
 		}
 		if it.Detail != "" {
 			col := t.TextMuted
 			if it.State == app.UninstallError {
 				col = t.Danger
 			}
-			ui.Text(c, it.Detail).FontSize(11.5).TextColor(col).Selectable()
+			ui.Text(c, uninstallDetail(it.Detail)).FontSize(11.5).TextColor(col).Selectable()
 		}
 	})
 }

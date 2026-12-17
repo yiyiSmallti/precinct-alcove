@@ -18,13 +18,13 @@ type issueSend struct {
 func issuePreview(c *ui.Context, pal *palette, is app.Issue) {
 	t := c.Theme()
 	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, "会带上的全部内容").FontSize(12.5).FontWeight(500)
+		ui.Text(c, tx("会带上的全部内容")).FontSize(12.5).FontWeight(500)
 		well(c, pal).Clip().Children(func() {
-			ui.Scroll(c).MaxHeight(220).Label("会带上的全部内容").Children(func() {
+			ui.Scroll(c).MaxHeight(220).Label(tx("会带上的全部内容")).Children(func() {
 				ui.Text(c, is.Text()).Key("issue-text").FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).Selectable().Padding(12)
 			})
 		})
-		ui.Text(c, "日志里的密钥、路径、网址、名字和引号里的话已经去掉。自动脱敏不保证没有遗漏，打开前请看一遍；提交后所有人都能看到。").
+		ui.Text(c, tx("日志里的密钥、路径、网址、名字和引号里的话已经去掉。自动脱敏不保证没有遗漏，打开前请看一遍；提交后所有人都能看到。")).
 			FontSize(12).TextColor(t.TextMuted)
 	})
 }
@@ -52,11 +52,11 @@ func issueResult(c *ui.Context, pal *palette, sent issueSend) {
 	line := ""
 	switch {
 	case sent.cut:
-		line = "已在浏览器里打开。内容太长，链接只带了开头；全文在剪贴板里，粘贴到网页上再提交。"
+		line = tx("已在浏览器里打开。内容太长，链接只带了开头；全文在剪贴板里，粘贴到网页上再提交。")
 	case sent.opened:
-		line = "已在浏览器里打开填好的 Issue，在网页上确认后提交。"
+		line = tx("已在浏览器里打开填好的 Issue，在网页上确认后提交。")
 	case sent.copied:
-		line = "已复制。"
+		line = tx("已复制。")
 	default:
 		return
 	}

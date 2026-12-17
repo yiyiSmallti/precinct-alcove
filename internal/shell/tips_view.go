@@ -66,23 +66,23 @@ func (s *Shell) contextualTipBanner(c *ui.Context, pal *palette) {
 		ui.Icon(c, icBulb).Size(15, 15).TextColor(t.Accent).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, step.Title).FontSize(12.5).FontWeight(600).TextColor(t.Text)
+				ui.Text(c, tx(step.Title)).FontSize(12.5).FontWeight(600).TextColor(t.Text)
 				if len(tip.Steps) > 1 {
 					ui.Text(c, fmt.Sprintf("%d/%d", idx+1, len(tip.Steps))).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted)
 				}
 			})
-			ui.Text(c, tipKeys.Replace(step.Body)).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tipKeys.Replace(tx(step.Body))).FontSize(12).TextColor(t.TextMuted)
 		})
 		if idx+1 < len(tip.Steps) {
-			if smallButton(c, btnSecondary, "下一条").Clicked() {
+			if smallButton(c, btnSecondary, tx("下一条")).Clicked() {
 				s.tips.stepIdx = idx + 1
 			}
 		} else {
-			if smallButton(c, btnSecondary, "知道了").Clicked() {
+			if smallButton(c, btnSecondary, tx("知道了")).Clicked() {
 				s.dismissTip(tip.ID)
 			}
 		}
-		if smallButton(c, btnGhost, "不再提示").Tooltip("关掉所有情境提示，可以在 设置 › 通用 里再打开").Clicked() {
+		if smallButton(c, btnGhost, tx("不再提示")).Tooltip(tx("关掉所有情境提示，可以在 设置 › 通用 里再打开")).Clicked() {
 			s.setTipsDisabled(true)
 		}
 	})
