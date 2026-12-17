@@ -362,3 +362,16 @@ func TestHistoryAntigravityPath(t *testing.T) {
 		}
 	}
 }
+
+// A Claude log that later names another folder still belongs to the first
+// folder it named.
+func TestClaudeKeepsFirstCwd(t *testing.T) {
+	sc := &Scanner{Home: t.TempDir()}
+	fixture(t, sc.Home, ".claude/projects/p/c.jsonl", `{"type":"user","message":{"content":"hello"}}
+{"type":"user","cwd":"/one","message":{"content":"one"}}
+{"type":"assistant","cwd":"/two","message":{"content":"two"}}`)
+	got := scanAll(t, sc)
+	if len(got) != 1 || got[0].Dir != localDir("/one") {
+		t.Fatalf("%+v", got)
+	}
+}

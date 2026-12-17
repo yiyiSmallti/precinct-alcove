@@ -384,8 +384,13 @@ func (a *App) connectorReview(ctx context.Context, rt, sid string, ap *alrt.Appr
 			return result
 		}
 		p := connectors.Prompt{Title: "需要你审批（" + ap.ToolName + "）", Text: reason, Approval: true}
-		if ap.ToolName == chatTaskTool || ap.ToolName == chatAnswerTool {
+		switch {
+		case ap.ToolName == chatTaskTool || ap.ToolName == chatAnswerTool:
 			if p, ok = a.chatTaskApproval(ctx, rt, ap); !ok {
+				return result
+			}
+		case strings.EqualFold(ap.ToolName, "write") || strings.EqualFold(ap.ToolName, "edit"):
+			if p, ok = a.chatToolApproval(ctx, rt, ap); !ok {
 				return result
 			}
 		}

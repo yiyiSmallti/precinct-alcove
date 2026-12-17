@@ -2089,6 +2089,7 @@ func (s *Shell) finishTerminals(keep bool) {
 	// From here the window's UI thread may be the one waiting below: what
 	// the followers post runs at once instead of queueing behind it.
 	s.quitting.Store(true)
+	stopNotificationSoundPlayers()
 	s.stopAllTerminalWatchers()
 	if s.App != nil {
 		s.App.FinishRuntimeWaits()
