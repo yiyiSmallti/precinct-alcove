@@ -31,6 +31,8 @@ type agentsState struct {
 	detectAt    time.Time
 	ticking     bool                // a repaint is scheduled while the look is going
 	ops         map[string]*agentOp // by agent id
+	autoTried   map[string]autoTry  // the last automatic update, by agent id
+	autoTimer   bool                // the next look for updates is scheduled
 	confirm     string              // the agent whose uninstall waits for a second click
 	openRuntime map[string]bool     // runtime plugins whose settings are expanded inline, by plugin name
 }

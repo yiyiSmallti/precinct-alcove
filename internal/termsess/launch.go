@@ -63,6 +63,9 @@ type Launch struct {
 	// Argv is the command line of another agent than Claude Code and
 	// Codex (the agent page's), its first message on it when it takes one.
 	Argv []string
+	// ArgvHead is how many words of Argv ExtraArgs go after (the command
+	// and its subcommand); 0 is the command alone.
+	ArgvHead int
 }
 
 // LoginShell is the user's login shell: $SHELL, else the platform's.
@@ -127,7 +130,12 @@ func (l Launch) codexConfig() []string {
 func (l Launch) Args() []string {
 	args := l.baseArgs()
 	if len(args) > 0 && l.Executable != "" {
-		args = append(append([]string{l.Executable}, l.ExtraArgs...), args[1:]...)
+		head := 1
+		if len(l.Argv) > 0 && !Rich(l.Program) {
+			head = min(max(l.ArgvHead, 1), len(args))
+		}
+		own := append([]string{l.Executable}, args[1:head]...)
+		args = append(append(own, l.ExtraArgs...), args[head:]...)
 	}
 	if !l.Resume && len(args) > 0 {
 		if flags := l.Options.flags(l.Program); len(flags) > 0 {

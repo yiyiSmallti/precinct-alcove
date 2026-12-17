@@ -323,7 +323,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		_ = os.Remove(l.LogFile)
 	}
 	if a, ok := agents.Get(program); ok && !termsess.Rich(program) {
-		l.Argv = a.Argv("")
+		l.Argv, l.ArgvHead = a.Argv(""), a.ArgvHead("")
 	}
 	if program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
@@ -435,9 +435,11 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		hk.Abstain()
 		return
 	}
-	if r, ok := termsess.StatusReport(t.program, hk.Event); ok {
+	if r, ok := termsess.HookReport(t.program, hk); ok {
 		hk.Abstain()
-		h.report(t, r)
+		if r != nil {
+			h.report(t, *r)
+		}
 		return
 	}
 	// Admitted while the session runs, and then counted in ended: the end

@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -27,53 +26,13 @@ func (s *Shell) acpComposer(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		if !tk.meta.Terminal.Exited && smallButton(c, btnSecondary, "重试").Clicked() {
 			s.launchTerminal(v, tk, tk.meta.Terminal.AgentSession != "", false, "")
 		}
+		if canRetryInTerminal(tk) && smallButton(c, btnSecondary, "改用终端").Clicked() {
+			s.retryInTerminal(v, tk)
+		}
 		return
 	}
 	if len(a.asks) > 0 {
-		ask := a.asks[0]
-		req := ask.req
-		cardBox(c, pal, cardPlain).Padding(12).Gap(8).Children(func() {
-			title := req.ToolCall.Title
-			if title == "" {
-				title = req.ToolCall.Kind
-			}
-			ui.Text(c, "请求权限 · "+title).FontSize(13).Bold()
-			if len(req.ToolCall.RawInput) > 0 {
-				codeBox(c, pal, string(req.ToolCall.RawInput), true)
-			}
-			for _, l := range req.ToolCall.Locations {
-				ui.Text(c, l.Path).FontSize(12).Selectable()
-			}
-			answer := func(id, decision string) {
-				if ask.ctx.Err() != nil || len(a.asks) == 0 || a.asks[0] != ask {
-					return
-				}
-				a.asks = a.asks[1:]
-				ask.answer <- id
-				s.termDecide(v, tk, termsess.Decision{WorkspaceID: v.ws.ID, SessionID: tk.meta.Terminal.RepoSession, RequestID: req.ToolCall.ToolCallID, Tool: title, Input: req.ToolCall.RawInput, Device: s.localDevice(), AnsweredIn: "alcove", Outcome: decision})
-			}
-			ui.Row(c).Wrap().Gap(8).Children(func() {
-				for _, o := range req.Options {
-					label := map[string]string{"allow_once": "允许一次", "allow_always": "始终允许", "reject_once": "拒绝一次", "reject_always": "始终拒绝"}[o.Kind]
-					if label == "" {
-						continue
-					}
-					if o.Name != "" && o.Name != label {
-						label += " · " + o.Name
-					}
-					if smallButton(c, btnSecondary, label).Key(o.OptionID).Clicked() {
-						decision := "deny"
-						if strings.HasPrefix(o.Kind, "allow_") {
-							decision = "allow"
-						}
-						answer(o.OptionID, decision)
-					}
-				}
-				if smallButton(c, btnGhost, "取消请求").Clicked() {
-					answer("", "deny")
-				}
-			})
-		})
+		s.acpAskCard(c, pal, v, tk, a, a.asks[0])
 	}
 	s.pendingAttachments(c, pal, &tk.input)
 	var stop func()

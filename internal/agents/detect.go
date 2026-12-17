@@ -141,7 +141,7 @@ func DetectWith(ctx context.Context, prefs map[string]Preferences) Report {
 		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()
-			v := version(ctx, r.Agents[i].Path, path)
+			v := version(ctx, r.Agents[i].Path, commandEnv(path))
 			mu.Lock()
 			r.Agents[i].Version = v
 			mu.Unlock()
@@ -264,13 +264,16 @@ func commandEnv(path string) []string {
 
 var versionRE = regexp.MustCompile(`\d+\.\d+(\.\d+)?([-+.][0-9A-Za-z.-]+)?`)
 
-// version runs `<cmd> --version` and takes the version from its first
-// lines.
-func version(ctx context.Context, cmd, path string) string {
+// version runs `<cmd> --version` (or args) with env and takes the version
+// from its first lines.
+func version(ctx context.Context, cmd string, env []string, args ...string) string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	c := command(ctx, cmd, "--version")
-	c.Env = commandEnv(path)
+	if len(args) == 0 {
+		args = []string{"--version"}
+	}
+	c := command(ctx, cmd, args...)
+	c.Env = env
 	c.Stdin = nil
 	out, _ := c.CombinedOutput()
 	for _, l := range strings.Split(string(out), "\n") {

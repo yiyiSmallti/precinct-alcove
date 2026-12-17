@@ -100,6 +100,10 @@ func TestPeer(t *testing.T) {
 			os.Exit(12)
 		}
 		send(object{"id": frame.ID, "result": result})
+		if frame.Method == "session/load" && os.Getenv("TEST_ACP_LATE") != "" {
+			update(object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": "迟到的历史"}})
+			update(object{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+		}
 	}
 	os.Exit(0)
 }
@@ -172,5 +176,59 @@ func TestAttachments(t *testing.T) {
 	b, e := (PromptCapabilities{EmbeddedContext: true}).Blocks("prompt", []string{path})
 	if e != nil || len(b) != 2 || b[1].Resource["text"] != "hello" {
 		t.Fatal(e, b)
+	}
+}
+
+// The session is put in the mode that asks before it is used; an agent
+// without that mode is not used. What an older agent still replays after a
+// load is no new message.
+func TestAskMode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	exe, _ := os.Executable()
+	seen := make(chan Update, 8)
+	start := func(mode, config, resume string) (*Client, Session, error) {
+		return Start(ctx, Config{Command: exe, AuthMethods: []string{"cached_token"}, Dir: t.TempDir(), Args: []string{"-test.run=^TestPeer$"},
+			Env: append(os.Environ(), "TEST_ACP_CHILD=yes", "TEST_ACP_LATE=yes"), Resume: resume, AskMode: mode, AskConfig: config,
+			Update: func(u Update) { seen <- u }, Permission: func(context.Context, Permission) string { return "yes" }})
+	}
+	for _, c := range []struct {
+		mode, config, want string
+		fails              bool
+	}{
+		{"ask", "", "ask", false}, {"plan", "", "plan", false}, {"approve", "", "", true},
+		{"max", "m", "max", false}, {"off", "allow_all", "ask", false}, {"off", "m", "", true},
+	} {
+		cl, s, err := start(c.mode, c.config, "")
+		if (err != nil) != c.fails {
+			t.Fatal(c, err)
+		}
+		if err != nil {
+			continue
+		}
+		sel, _ := s.selector("")
+		if c.config == "m" {
+			sel, _ = s.selector("m")
+		}
+		if sel.Current != c.want {
+			t.Error(c, sel.Current)
+		}
+		cl.Close()
+	}
+	cl, _, err := start("", "", "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	if _, err := cl.Prompt(ctx, []Block{{Type: "text", Text: "hello"}}); err != nil {
+		t.Fatal(err)
+	}
+	// The mode may come in with the loaded session or after it.
+	u := <-seen
+	if u.SessionUpdate == "current_mode_update" {
+		u = <-seen
+	}
+	if u.Text() != "开始" {
+		t.Fatal("把迟到的历史当成新消息", u.Text())
 	}
 }

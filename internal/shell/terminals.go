@@ -540,6 +540,13 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 			return
 		}
 		inv, err := s.App.AgentSettings().Resolve(ctx, meta.Program, meta.View == viewACP)
+		note := ""
+		if err == nil && meta.View == viewACP {
+			if inv, note, err = s.acpOrTerminal(ctx, meta.Program, inv, resume); err != nil {
+				fail(describe(err))
+				return
+			}
+		}
 		if err != nil && (err != os.ErrNotExist || meta.View == viewACP) {
 			fail("无法启动 " + termsess.Title(meta.Program) + "，请检查 Agent 设置和安装路径：" + describe(err))
 			return
@@ -567,7 +574,11 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 			s.withLocalState(func() {
 				if ts.gen == gen && s.views[wsRec.ID] == v && v.tasks[id] == tk {
 					ts.inv = inv
+					if note != "" {
+						first = s.acpToTerminal(v, tk, first)
+					}
 					s.startProgram(v, tk, gen, resume, first)
+					ts.fallbackNote(meta.Program, note)
 				}
 			})
 		})
@@ -659,9 +670,9 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		// command line when it takes one there, else in a paste once its
 		// screen settles.
 		if a.InlinePrompt(first) {
-			l.Argv, first = a.Argv(first), ""
+			l.Argv, l.ArgvHead, first = a.Argv(first), a.ArgvHead(first), ""
 		} else {
-			l.Argv = a.Argv("")
+			l.Argv, l.ArgvHead = a.Argv(""), a.ArgvHead("")
 		}
 	}
 	if meta.Program == termsess.Claude && hookFile != "" {
@@ -1169,10 +1180,12 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		h.Abstain()
 		return
 	}
-	if r, ok := termsess.StatusReport(meta.Program, h.Event); ok {
+	if r, ok := termsess.HookReport(meta.Program, h); ok {
 		h.Abstain()
-		s.terminalStatus(v, tk, gen, r)
-		s.notifyTerminalRemote(v, tk, false)
+		if r != nil {
+			s.terminalStatus(v, tk, gen, *r)
+			s.notifyTerminalRemote(v, tk, false)
+		}
 		return
 	}
 	if meta.Program == termsess.Codex || h.Event == "SessionStart" || meta.AgentSession == "" && meta.Transcript == "" {

@@ -101,7 +101,7 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 		}
 		flag("停用此 Agent 的本机命令", &f.pref.Disabled)
 		if a.Managed || f.pref.AutoUpdate {
-			flag("检测到新版本时自动更新命令行工具", &f.pref.AutoUpdate)
+			flag("每小时检查，有新版本且没在使用时自动更新命令行工具", &f.pref.AutoUpdate)
 		}
 		if path := termsess.StatusPath(a.ID); path != "" {
 			hint("终端状态钩子只报告运行、等待和结束。更改前自动备份 " + path)
@@ -165,42 +165,4 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 			}
 		})
 	})
-}
-
-// Reuse the page's serialized package operations. A failed update or an
-// unchanged version must never trigger a detect/update loop.
-func (s *Shell) autoUpdateAgent() {
-	st := &s.agents
-	if s.quitting.Load() || s.isRemote() || st.report == nil {
-		return
-	}
-	for _, op := range st.ops {
-		if op.running {
-			return
-		}
-	}
-	for _, a := range st.report.Agents {
-		if !canAutoUpdate(a) || st.ops[a.ID] != nil {
-			continue
-		}
-		if s.agentInUse(a.ID) {
-			continue
-		}
-		s.agentOp(a, "更新", a.InstallCommand())
-		return
-	}
-}
-func (s *Shell) agentInUse(id string) bool {
-	for _, v := range s.views {
-		for _, tk := range v.tasks {
-			if tk.isTerminal() && tk.meta.Terminal.Program == id && tk.term != nil && (tk.term.alive() || tk.term.launching) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func canAutoUpdate(a agents.Status) bool {
-	return a.Pref.AutoUpdate && !a.Pref.Disabled && a.Pref.Path == "" && a.Managed && a.HasManager && a.Installed() && a.Outdated() && a.Supported() && a.Manager != agents.Script && a.InstallCommand() != a.VendorInstall()
 }

@@ -19,7 +19,8 @@ import (
 )
 
 // Only launch metadata is public. Both flags and environment values can
-// contain credentials. Alternate slots keep the previous backup usable.
+// contain credentials. Saves alternate between two slots, so that the one
+// in force stays whole until its replacement is recorded.
 type Preferences struct {
 	Path       string `json:"path"`
 	Disabled   bool   `json:"disabled"`
@@ -71,6 +72,9 @@ func (s Settings) Load(id string) (o LaunchOptions, err error) {
 		return o, errors.New("无法访问凭据存储")
 	}
 	b, err := s.Secrets.Get(key(id, o.Slot))
+	if errors.Is(err, credentials.ErrNotFound) {
+		return o, errors.New("附加参数和环境变量已不在凭据存储里，请在启动设置里重新填写并保存")
+	}
 	if err != nil {
 		return o, err
 	}
@@ -146,7 +150,30 @@ func (s Settings) Save(id string, o LaunchOptions) error {
 	if err = json.Unmarshal(b, &fields); err != nil {
 		return err
 	}
-	return fsutil.WriteJSON(path, fields, 0600)
+	if err = fsutil.WriteJSON(path, fields, 0600); err != nil {
+		return err
+	}
+	return s.dropSecrets(id, o.Slot)
+}
+
+// dropSecrets removes the values of earlier saves once keep (0 for none) is
+// the one in force: what the user took out of the form is gone.
+func (s Settings) dropSecrets(id string, keep int) error {
+	if s.Secrets == nil {
+		return nil
+	}
+	for slot := 1; slot <= 2; slot++ {
+		if slot == keep {
+			continue
+		}
+		if _, err := s.Secrets.Get(key(id, slot)); err != nil {
+			continue // none there
+		}
+		if err := s.Secrets.Delete(key(id, slot)); err != nil && !errors.Is(err, credentials.ErrNotFound) {
+			return fmt.Errorf("设置已保存，但之前的参数和环境变量没能从凭据存储里删除，请再保存一次：%w", err)
+		}
+	}
+	return nil
 }
 
 func (s Settings) List() map[string]Preferences {
@@ -165,6 +192,24 @@ type Invocation struct {
 	Command     string
 	Args, Env   []string
 	AuthMethods []string
+	// AskMode and AskConfig are an ACP launch's (ACPLaunch).
+	AskMode, AskConfig string
+}
+
+// TooOld runs the command of inv, agent id's ACP launch, for its version:
+// when its ACP needs a newer one, the version it has and the one it needs.
+// A command that does not say its version is taken as new enough.
+func (inv Invocation) TooOld(ctx context.Context, id string) (has, need string) {
+	a, ok := Get(id)
+	if !ok {
+		return "", ""
+	}
+	spec, _ := a.ACP()
+	if len(spec.MinVersions) == 0 {
+		return "", ""
+	}
+	has = version(ctx, inv.Command, inv.Env, spec.VersionArgs...)
+	return has, spec.Needs(has)
 }
 
 func (s Settings) Resolve(ctx context.Context, id string, chat bool) (Invocation, error) {
@@ -193,6 +238,7 @@ func (s Settings) Resolve(ctx context.Context, id string, chat bool) (Invocation
 			inv.Command = LookPath(spec.Command, path)
 		}
 		inv.Args = append(append([]string{}, spec.Args...), o.Args...)
+		inv.AskMode, inv.AskConfig = spec.AskMode, spec.AskConfig
 		env := commandEnv(path)
 		if a.ID == "copilot" {
 			// Inherited assisted approval can abort ACP at startup. Do not let

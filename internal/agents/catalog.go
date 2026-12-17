@@ -67,8 +67,10 @@ var Catalog = append([]Agent{
 		Manager: NPM, Package: "@charmland/crush", Windows: true},
 	{ID: "amp", Title: "Amp", Vendor: "Sourcegraph", Home: "https://ampcode.com",
 		Manager: NPM, Package: "@sourcegraph/amp", Windows: true},
+	{ID: "iflow", Title: "iFlow CLI", Vendor: "iFlow", Home: "https://github.com/iflow-ai/iflow-cli",
+		Manager: NPM, Package: "@iflow-ai/iflow-cli", Windows: true},
 	{ID: "kimi", Aliases: []string{"kimi-code"}, Title: "Kimi CLI", Vendor: "Moonshot AI", Home: "https://github.com/MoonshotAI/kimi-cli",
-		Manager: Script, Package: "https://code.kimi.com/kimi-code/install.sh"},
+		Manager: UV, Package: "kimi-cli", Windows: true},
 	{ID: "aider", Title: "Aider", Vendor: "Aider", Home: "https://aider.chat",
 		Manager: UV, Package: "aider-chat", Windows: true},
 	{ID: "goose", Title: "Goose", Vendor: "Block", Home: "https://block.github.io/goose",
@@ -119,6 +121,17 @@ func (a Agent) Argv(first string) []string {
 		argv = append(argv, p)
 	}
 	return argv
+}
+
+// ArgvHead is how many words of Argv(first) name what runs: the command
+// and its subcommand with its flags. The user's own arguments go after
+// them, as they are that subcommand's (kiro-cli chat's, acli rovodev
+// run's), and before the message.
+func (a Agent) ArgvHead(first string) int {
+	if a.ID == "hermes" && a.InlinePrompt(first) {
+		return 2
+	}
+	return 1 + len(a.Run)
 }
 
 // TakesPrompt reports whether a's first message goes on its command line.

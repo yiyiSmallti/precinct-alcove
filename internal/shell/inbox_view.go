@@ -128,6 +128,9 @@ func (s *Shell) inboxEntries() []inboxEntry {
 			if s.planPending(v, tk) {
 				add(&approvals, s.planEntry(v, tk))
 			}
+			for _, e := range s.acpEntries(v, tk) {
+				add(&approvals, e)
+			}
 			if tk.term == nil || !tk.term.needsTerminal {
 				continue
 			}

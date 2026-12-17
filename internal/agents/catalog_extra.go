@@ -95,9 +95,42 @@ func (a Agent) Resolve(path, override string) string {
 	return ""
 }
 
+// ACPLaunch is how an agent serves ACP over stdio.
 type ACPLaunch struct {
 	Command   string
 	Args, Env []string
+	// MinVersions are the oldest releases whose ACP works, one for each
+	// release line; none when any will do.
+	MinVersions []string
+	// VersionArgs replace --version's lone use where it goes elsewhere.
+	VersionArgs []string
+	// AskMode is the session mode that asks before what changes things. An
+	// agent whose own default may not ask is put in it at each start;
+	// AskConfig is the option that holds it when that is not its mode, and
+	// may be missing from older releases, which ask anyway.
+	AskMode, AskConfig string
+}
+
+// Needs is the version l wants of a command that says it is version, ""
+// when that one will do or is not known.
+func (l ACPLaunch) Needs(version string) string {
+	nums, _ := splitVersion(version)
+	if len(nums) == 0 || len(l.MinVersions) == 0 {
+		return ""
+	}
+	// Dated releases (2026.10.21) and numbered ones are lines of their own.
+	dated := func(major int) bool { return major >= 2000 }
+	need := l.MinVersions[0]
+	for _, m := range l.MinVersions[1:] {
+		line, _ := splitVersion(m)
+		if dated(line[0]) == dated(nums[0]) && line[0] <= nums[0] {
+			need = m
+		}
+	}
+	if CompareVersions(version, need) >= 0 {
+		return ""
+	}
+	return need
 }
 
 func (a Agent) ACP() (ACPLaunch, bool) {
@@ -109,24 +142,24 @@ func (a Agent) ACP() (ACPLaunch, bool) {
 }
 
 var acpLaunches = map[string]ACPLaunch{
-	"gemini":       {Args: []string{"--acp", "--approval-mode", "default"}, Env: []string{"NO_BROWSER=true"}},
-	"opencode":     {Args: []string{"acp"}, Env: []string{"OPENCODE_CLIENT=acp", "OPENCODE_ENABLE_QUESTION_TOOL=false"}},
-	"opencode2":    {Args: []string{"acp"}, Env: []string{"OPENCODE_CLIENT=acp", "OPENCODE_ENABLE_QUESTION_TOOL=false"}},
-	"goose":        {Args: []string{"acp"}},
-	"kimi":         {Args: []string{"acp"}, Env: []string{"KIMI_CODE_NO_AUTO_UPDATE=1"}},
-	"qwen":         {Args: []string{"--acp"}},
-	"cline":        {Args: []string{"--acp"}, Env: []string{"CLINE_SESSION_BACKEND_MODE=local"}},
-	"copilot":      {Args: []string{"--acp"}},
-	"cursor-agent": {Args: []string{"--disable-auto-update", "acp"}},
-	"agy":          {Args: []string{"acp"}, Env: []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}},
-	"aug":          {Args: []string{"--acp"}},
-	"codebuddy":    {Args: []string{"--acp"}},
-	"devin":        {Args: []string{"acp", "--process-model", "in-process"}},
-	"droid":        {Args: []string{"exec", "--output-format", "acp"}, Env: []string{"DROID_DISABLE_AUTO_UPDATE=true", "FACTORY_DROID_AUTO_UPDATE_ENABLED=false"}},
-	"dsh":          {Command: "dsh", Args: []string{"--profile", "acp"}},
-	"hermes":       {Args: []string{"acp"}},
+	"gemini":       {Args: []string{"--acp", "--approval-mode", "default"}, Env: []string{"NO_BROWSER=true"}, MinVersions: []string{"0.68.0"}},
+	"opencode":     {Args: []string{"acp"}, Env: []string{"OPENCODE_CLIENT=acp", "OPENCODE_ENABLE_QUESTION_TOOL=false"}, MinVersions: []string{"1.18.31", "2.0.14"}},
+	"opencode2":    {Args: []string{"acp"}, Env: []string{"OPENCODE_CLIENT=acp", "OPENCODE_ENABLE_QUESTION_TOOL=false"}, MinVersions: []string{"2.0.14"}},
+	"goose":        {Args: []string{"acp"}, MinVersions: []string{"1.42.0"}, AskMode: "approve"},
+	"kimi":         {Args: []string{"acp"}, Env: []string{"KIMI_CODE_NO_AUTO_UPDATE=1"}, MinVersions: []string{"2.5.0"}, AskMode: "default"},
+	"qwen":         {Args: []string{"--acp"}, MinVersions: []string{"0.16.0"}, AskMode: "default"},
+	"cline":        {Args: []string{"--acp"}, Env: []string{"CLINE_SESSION_BACKEND_MODE=local"}, MinVersions: []string{"3.0.66"}},
+	"copilot":      {Args: []string{"--acp"}, MinVersions: []string{"1.0.88"}, AskMode: "off", AskConfig: "allow_all"},
+	"cursor-agent": {Args: []string{"--disable-auto-update", "acp"}, MinVersions: []string{"2.0.13", "2026.10.21"}},
+	"agy":          {Args: []string{"acp"}, Env: []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}, MinVersions: []string{"1.5.5"}, AskMode: "default"},
+	"aug":          {Args: []string{"--acp"}, MinVersions: []string{"1.2.0"}},
+	"codebuddy":    {Args: []string{"--acp"}, MinVersions: []string{"2.121.0"}, AskMode: "default"},
+	"devin":        {Args: []string{"acp", "--process-model", "in-process"}, MinVersions: []string{"3000.14.30821"}, AskMode: "ask"},
+	"droid":        {Args: []string{"exec", "--output-format", "acp"}, Env: []string{"DROID_DISABLE_AUTO_UPDATE=true", "FACTORY_DROID_AUTO_UPDATE_ENABLED=false"}, MinVersions: []string{"0.236.0"}, AskMode: "normal"},
+	"dsh":          {Command: "dsh", Args: []string{"--profile", "acp"}, MinVersions: []string{"0.2.0"}},
+	"hermes":       {Args: []string{"acp"}, MinVersions: []string{"0.23.0"}, VersionArgs: []string{"acp", "--version"}, AskMode: "ask"},
 	"kilo":         {Args: []string{"acp"}, Env: []string{"KILO_ENABLE_QUESTION_TOOL=false"}},
-	"kiro":         {Args: []string{"acp", "--agent-engine", "v3", "--auth-method", "cli"}},
+	"kiro":         {Args: []string{"acp", "--agent-engine", "v3", "--auth-method", "cli"}, MinVersions: []string{"3.1.0"}},
 	"mimo-code":    {Args: []string{"acp"}, Env: []string{"MIMOCODE_ENABLE_QUESTION_TOOL=false"}},
 	"qoder-cn":     {Args: []string{"--acp"}},
 	"grok":         {Args: []string{"agent", "stdio"}},
@@ -170,6 +203,8 @@ func (a Agent) VendorInstall() string {
 		return "curl -fsSL https://claude.ai/install.sh | bash"
 	case "codex":
 		return "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+	case "kimi":
+		return "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"
 	case "goose":
 		return "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash"
 	case "opencode":

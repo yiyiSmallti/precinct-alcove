@@ -270,6 +270,8 @@ package.json
 ### 3.5 Agent 管理与切换 Agent 继续
 
 - 目录（`internal/agents.Catalog`）：Claude Code、Codex、Gemini CLI、Qwen Code、GitHub Copilot CLI、OpenCode、Crush、Amp、iFlow CLI（npm）；Kimi CLI、Aider（uv tool）；Goose（brew）；Cursor Agent、Droid（官方安装脚本，Windows 上不提供）。`ID` 就是命令名，也是终端会话的 `Program`。
+- 目录现有 48 种（`catalog_extra.go` 补上其余的）。支持 ACP 的（`Agent.ACP`）默认用原生对话（`View == "acp"`，`internal/core/acp`）：低于 `MinVersions` 的新会话改用终端并说明原因；启动时把会话设成会先询问的权限模式（`AskMode`），设不成就不启动；授权请求同时出现在会话页、「待处理」和手机上，先答者胜，手机只有允许一次与拒绝。ACP 会话只在开着的应用里跑，不交给常驻宿主。
+- 状态钩子（`termsess.ChangeStatusHooks`）：用户点两次才写进各工具自己的配置，写前备份、保留别的内容，只报告运行、等待和结束。
 - 检测：先跑一次登录 shell 的 `env` 取 PATH（fish 的 `$PATH` 是列表，`env` 里各 shell 都是冒号串），在其中找每个命令；找到的并行跑 `<命令> --version`（10 秒超时）取版本；同时问 `npm ls -g --depth=0 --json`、`uv tool list`、`brew list --formula -1` 装了哪些包。包管理器列出了它的包才算「可一键管理」，才给「更新」「卸载」；别处装的（官方脚本、手工）只显示路径和提示，Alcove 不删。子进程的环境同终端会话：去掉 `ALCOVE_*` 与 `*_API_KEY`。
 - 安装、更新、卸载：在登录 shell 里跑包管理器命令（`npm install -g <包>@latest`、`npm uninstall -g <包>` 等），加 `CI=1`、`npm_config_yes=true`、`HOMEBREW_NO_AUTO_UPDATE=1`、`NONINTERACTIVE=1` 不让它停下来问；同一时刻只跑一个；页面显示最后 12 行输出与失败原因，结束后重新检测。卸载要点两次。
 - 调度：新建任务的运行时菜单与工作区的「新会话」列出检测到的 Agent（检测没完成前先列 Claude Code 与 Codex）。Claude Code、Codex 照旧有对话视图（转录与 hooks）；其余 Agent（`termsess.Rich` 为假）只有终端视图，不读转录、不挂 hooks，组织工作区只读期间不拉起。首条消息：目录给了 `Prompt` 的放上命令行（如 `gemini -i <消息>`、`opencode --prompt <消息>`），没给的等屏幕画出来且 1.5 秒不变后粘贴。

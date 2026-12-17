@@ -23,12 +23,8 @@ func (ts *termState) alive() bool {
 	return ts != nil && (ts.term != nil || ts.acp != nil && ts.acp.client != nil)
 }
 
-type acpAsk struct {
-	req    acp.Permission
-	answer chan string
-	ctx    context.Context
-}
 type acpState struct {
+	pushing   bool // an update for other devices is on its way (acpPushSoon)
 	first     string
 	client    *acp.Client
 	session   acp.Session
@@ -63,7 +59,7 @@ func (s *Shell) openACP(v *wsView, tk *taskView, inv agents.Invocation, first st
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	a := &acpState{cancel: cancel, first: first}
 	ts.acp, ts.launching = a, true
-	cfg := acp.Config{Command: inv.Command, Args: inv.Args, Env: inv.Env, AuthMethods: inv.AuthMethods, Dir: ts.dir, Resume: m.AgentSession}
+	cfg := acp.Config{Command: inv.Command, Args: inv.Args, Env: inv.Env, AuthMethods: inv.AuthMethods, AskMode: inv.AskMode, AskConfig: inv.AskConfig, Dir: ts.dir, Resume: m.AgentSession}
 	post := func(f func()) {
 		s.post(func() {
 			s.withLocalState(func() {
@@ -73,12 +69,12 @@ func (s *Shell) openACP(v *wsView, tk *taskView, inv agents.Invocation, first st
 			})
 		})
 	}
-	cfg.Update = func(u acp.Update) { post(func() { a.apply(tk, u) }) }
+	cfg.Update = func(u acp.Update) { post(func() { a.apply(tk, u); s.acpPushSoon(v, tk, a) }) }
 	cfg.Permission = func(ctx context.Context, req acp.Permission) string {
 		ask := &acpAsk{req: req, ctx: ctx, answer: make(chan string, 1)}
 		post(func() {
 			if ctx.Err() == nil {
-				a.asks = append(a.asks, ask)
+				s.acpAsked(v, tk, a, ask)
 			}
 		})
 		select {
@@ -88,6 +84,7 @@ func (s *Shell) openACP(v *wsView, tk *taskView, inv agents.Invocation, first st
 			return id
 		}
 	}
+	s.notifyTerminalRemote(v, tk, false) // connecting
 	s.followers.Add(1)
 	go func() {
 		defer s.followers.Done()
@@ -112,6 +109,7 @@ func (s *Shell) openACP(v *wsView, tk *taskView, inv agents.Invocation, first st
 						setDraft(&tk.input, first)
 					}
 					s.saveTask(v, tk)
+					s.acpPush(v, tk)
 					return
 				}
 				a.first = ""
@@ -139,6 +137,7 @@ func (s *Shell) openACP(v *wsView, tk *taskView, inv agents.Invocation, first st
 				s.saveTerminalManifest(v, tk)
 				s.exportTerminalStart(v, tk)
 				s.saveTerminalConversation(tk)
+				s.acpPush(v, tk)
 				if first != "" {
 					paths := composerAttach[&tk.input]
 					delete(composerAttach, &tk.input)
@@ -162,7 +161,8 @@ func (a *acpState) finish(tk *taskView) {
 			}
 		}
 	}
-	a.asks, a.tools, a.plan = nil, nil, nil
+	a.dropAsks()
+	a.tools, a.plan = nil, nil
 	tk.session.Status = "idle"
 }
 
@@ -200,6 +200,10 @@ func (s *Shell) closeACP(v *wsView, tk *taskView, byUser bool) {
 	s.saveTerminalManifest(v, tk)
 	if a.client != nil {
 		s.exportTerminalEnd(v, tk)
+	}
+	s.acpPush(v, tk)
+	if s.App != nil {
+		s.App.BroadcastTerminalStateChanged("terminal.exited")
 	}
 }
 
@@ -310,6 +314,7 @@ func (s *Shell) sendACP(v *wsView, tk *taskView, text string, paths []string) {
 						setDraft(&tk.input, text)
 					}
 					composerAttach[&tk.input] = append(paths, composerAttach[&tk.input]...)
+					s.acpPush(v, tk)
 					return
 				}
 				for _, p := range paths {
@@ -320,7 +325,6 @@ func (s *Shell) sendACP(v *wsView, tk *taskView, text string, paths []string) {
 					shown += "\n附件 · " + filepath.Base(p)
 				}
 				a.add(tk, events.User, shown)
-				ts.convSeq++
 				if len(ts.conv.Entries) == 1 && tk.meta.HandedFrom == "" {
 					tk.meta.Title = titleFrom(shown)
 				}
@@ -328,6 +332,7 @@ func (s *Shell) sendACP(v *wsView, tk *taskView, text string, paths []string) {
 				s.saveTask(v, tk)
 				s.saveTerminalConversation(tk)
 				s.exportTerminalRunning(v, tk)
+				s.acpPush(v, tk)
 				go func() {
 					reason, err := a.client.Prompt(ctx, blocks)
 					cancel()
@@ -347,12 +352,12 @@ func (s *Shell) sendACP(v *wsView, tk *taskView, text string, paths []string) {
 							case reason != "" && reason != "end_turn":
 								a.add(tk, events.Notice, "本轮结束 · "+reason)
 							}
-							ts.convSeq++
 							tk.meta.UpdatedAt = time.Now().UTC()
 							s.saveTask(v, tk)
 							s.saveTerminalConversation(tk)
 							s.exportTerminal(v, tk)
 							s.staleFiles(ts.dir)
+							s.acpPush(v, tk)
 						})
 					})
 				}()

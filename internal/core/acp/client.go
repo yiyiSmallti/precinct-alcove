@@ -24,6 +24,10 @@ type Config struct {
 	Update               func(Update)
 	Permission           func(context.Context, Permission) string
 	AuthMethods          []string
+	// AskMode, when set, is the mode the session is put in before it is
+	// used, so that the agent asks before it acts whatever its own default
+	// is. AskConfig names the option that holds it; "" is the session's mode.
+	AskMode, AskConfig string
 }
 
 type Client struct {
@@ -35,6 +39,7 @@ type Client struct {
 	id           string
 	turn         context.Context
 	loaded       bool
+	prompted     bool // a turn was sent on this connection
 	history      map[string][]Update
 	capabilities PromptCapabilities
 }
@@ -95,6 +100,9 @@ func Start(ctx context.Context, cfg Config) (*Client, Session, error) {
 		close(c.exited)
 	}()
 	session, err := c.open(ctx)
+	if err == nil {
+		err = c.ask(ctx, &session)
+	}
 	if err != nil {
 		c.Close()
 		return nil, empty, fmt.Errorf("ACP 会话启动失败，请检查命令、版本和登录状态：%w", err)
@@ -176,6 +184,37 @@ chooseAuth:
 	return s, nil
 }
 
+// ask puts the session in the mode that asks first. An agent that does not
+// offer or confirm it is not used: it might act without asking.
+func (c *Client) ask(ctx context.Context, s *Session) error {
+	want := c.config.AskMode
+	if want == "" {
+		return nil
+	}
+	sel, ok := s.selector(c.config.AskConfig)
+	if !ok && c.config.AskConfig != "" {
+		return nil
+	}
+	if !ok || !sel.offers(want) {
+		return fmt.Errorf("Agent 没有提供会先询问的权限模式（%s）", want)
+	}
+	if sel.Current == want {
+		return nil
+	}
+	u, err := c.Select(ctx, sel, want)
+	if err != nil {
+		return fmt.Errorf("设置权限模式失败：%w", err)
+	}
+	s.Options.Apply(u)
+	if now, ok := s.selector(c.config.AskConfig); u.ConfigOptions != nil && (!ok || now.Current != want) {
+		return errors.New("Agent 没有确认权限模式")
+	}
+	if u.ConfigOptions == nil && sel.ConfigID != "" {
+		s.Options.set(sel.ConfigID, want)
+	}
+	return nil
+}
+
 func (c *Client) Notify(method string, raw json.RawMessage) {
 	if method != "session/update" {
 		return
@@ -197,7 +236,13 @@ func (c *Client) Notify(method string, raw json.RawMessage) {
 		c.mu.Unlock()
 		return
 	}
+	// Older agents go on replaying a loaded session after they answered:
+	// that is history the task already shows, not a turn.
+	late := c.config.Resume != "" && !c.prompted && n.Update.replayed()
 	c.mu.Unlock()
+	if late {
+		return
+	}
 	if c.config.Update != nil {
 		c.config.Update(n.Update)
 	}
@@ -239,7 +284,7 @@ func (c *Client) Prompt(ctx context.Context, blocks []Block) (string, error) {
 		return "", errors.New("上一轮还未结束")
 	}
 	turn, end := context.WithCancel(ctx)
-	c.turn = turn
+	c.turn, c.prompted = turn, true
 	c.mu.Unlock()
 	defer func() { end(); c.mu.Lock(); c.turn = nil; c.mu.Unlock() }()
 	var result struct{ StopReason string }

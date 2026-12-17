@@ -35,6 +35,16 @@ type Update struct {
 	Entries []struct{ Content, Status, Priority string }
 }
 
+// replayed reports whether u is part of a conversation, as an agent plays
+// one back, rather than the session's state.
+func (u Update) replayed() bool {
+	switch u.SessionUpdate {
+	case "user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan":
+		return true
+	}
+	return false
+}
+
 func (u Update) Text() string {
 	var block Block
 	if json.Unmarshal(u.Content, &block) == nil {

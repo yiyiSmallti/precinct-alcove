@@ -11,7 +11,7 @@ import (
 )
 
 func TestCatalogCoverage(t *testing.T) {
-	if len(Catalog) != 47 {
+	if len(Catalog) != 48 {
 		t.Fatal(len(Catalog))
 	}
 	ids := map[string]bool{}
