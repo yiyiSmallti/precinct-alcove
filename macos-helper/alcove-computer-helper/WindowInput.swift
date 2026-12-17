@@ -87,37 +87,118 @@ func safeChord(_ code: CGKeyCode, _ flags: CGEventFlags) -> Bool {
   return true
 }
 
+// What an insertion needs from a text element. Tests implement it over
+// AppKit's own accessibility methods, without querying the desktop.
+protocol EditableText {
+  func value(_ key: String) -> CFTypeRef?
+  func writable(_ key: String) -> Bool
+  func attributed(_ range: CFRange) -> NSAttributedString?
+  func write(_ key: String, _ value: CFTypeRef) -> Bool
+}
+
+extension AXUIElement: EditableText {
+  func value(_ key: String) -> CFTypeRef? { read(self, key) }
+  func writable(_ key: String) -> Bool {
+    var result = DarwinBoolean(false)
+    return AXUIElementIsAttributeSettable(self, key as CFString, &result) == .success
+      && result.boolValue
+  }
+  func attributed(_ range: CFRange) -> NSAttributedString? {
+    var range = range
+    var result: CFTypeRef?
+    guard let parameter = AXValueCreate(.cfRange, &range),
+      AXUIElementCopyParameterizedAttributeValue(
+        self, "AXAttributedStringForRange" as CFString, parameter, &result) == .success
+    else { return nil }
+    return result as? NSAttributedString
+  }
+  func write(_ key: String, _ value: CFTypeRef) -> Bool {
+    AXUIElementSetAttributeValue(self, key as CFString, value) == .success
+  }
+}
+
+func selectedRange(_ field: EditableText) throws -> CFRange? {
+  guard let raw = field.value("AXSelectedTextRange") else { return nil }
+  var range = CFRange()
+  guard CFGetTypeID(raw) == AXValueGetTypeID(), AXValueGetValue(raw as! AXValue, .cfRange, &range)
+  else { throw stale }
+  return range
+}
+
+// Replacing a whole value flattens styles and drops links and images. Only a
+// single-line field without any of those can be rewritten. A text area may
+// carry formatting that accessibility does not report, so it never qualifies.
+func replaceable(_ field: EditableText, _ current: String) -> Bool {
+  guard let role = field.value("AXRole") as? String,
+    ["AXTextField", "AXComboBox", "AXSearchField"].contains(role),
+    field.writable("AXValue"), !current.contains("\u{FFFC}")
+  else { return false }
+  let length = current.utf16.count
+  guard length > 0, let styled = field.attributed(CFRange(location: 0, length: length)) else {
+    return true
+  }
+  let decorations = [
+    "AXLink", "AXAttachment", "AXUnderline", "AXStrikethrough", "AXSuperscript", "AXShadow",
+  ]
+  let uniform = ["AXFont", "AXForegroundColor", "AXBackgroundColor"]
+  var first: NSDictionary?
+  var plain = true
+  styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { all, _, stop in
+    let names = Dictionary(uniqueKeysWithValues: all.map { ($0.key.rawValue, $0.value) })
+    let style = names.filter { uniform.contains($0.key) } as NSDictionary
+    if decorations.contains(where: { names[$0] != nil }) || first.map({ $0 != style }) == true {
+      plain = false
+      stop.pointee = true
+    }
+    first = style
+  }
+  return plain
+}
+
+let unsupported = Failure("此文本框不支持按引用插入，未写入任何内容。请先点击文本框定位光标，再不带 ref 输入")
+
+func insertText(_ input: String, into field: EditableText, check: () throws -> Void) throws {
+  guard let role = field.value("AXRole") as? String,
+    ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(role),
+    let current = field.value("AXValue") as? String
+  else { throw unsupported }
+  let selected = try selectedRange(field)
+  var (next, caret) = try textEdit(current, selection: selected, inserting: input)
+  // Prefer an edit at the selection: it leaves the rest of a document alone.
+  let inPlace = selected != nil && field.writable("AXSelectedText")
+  guard inPlace || replaceable(field, current) else { throw unsupported }
+  try check()
+  let latest = try selectedRange(field)
+  guard field.value("AXValue") as? String == current, latest?.location == selected?.location,
+    latest?.length == selected?.length
+  else { throw stale }
+  let unconfirmed = Failure("无法确认文字是否写入，请重新读取状态后再操作")
+  // Never follow a failed or unconfirmed write with another kind of write.
+  guard
+    field.write(inPlace ? "AXSelectedText" : "AXValue", (inPlace ? input : next) as CFString)
+  else { throw unconfirmed }
+  // Out-of-process trees can report the old value for a moment.
+  var after = field.value("AXValue") as? String
+  for _ in 0..<10 where after == current && next != current {
+    usleep(50000)
+    after = field.value("AXValue") as? String
+  }
+  if after == current && next != current { throw unconfirmed }
+  if !inPlace, after == next, let value = AXValueCreate(.cfRange, &caret) {
+    _ = field.write("AXSelectedTextRange", value)
+  }
+}
+
 extension Target {
   // Address the element directly. Never set focus or retry an ambiguous
   // write by typing into whichever field happens to be active.
   func insert(_ input: String, into node: AXUIElement) throws {
     try check(node)
-    let unsupported = Failure("此文本框不支持后台插入，请检查元素或使用 set_value 替换完整内容")
     var names: CFArray?
-    var writable = DarwinBoolean(false)
-    guard
-      ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(text(node, "AXRole")),
-      AXUIElementCopyAttributeNames(node, &names) == .success,
-      let attributes = names as? [String], !attributes.contains("ChromeAXNodeId"),
-      AXUIElementIsAttributeSettable(node, "AXValue" as CFString, &writable) == .success,
-      writable.boolValue, let current = read(node, "AXValue") as? String
+    guard AXUIElementCopyAttributeNames(node, &names) == .success,
+      let attributes = names as? [String], !attributes.contains("ChromeAXNodeId")
     else { throw unsupported }
-    var selected: CFRange?
-    if let raw = read(node, "AXSelectedTextRange") {
-      var range = CFRange()
-      guard CFGetTypeID(raw) == AXValueGetTypeID(),
-        AXValueGetValue(raw as! AXValue, .cfRange, &range)
-      else { throw stale }
-      selected = range
-    }
-    var (next, caret) = try textEdit(current, selection: selected, inserting: input)
-    try check(node)
-    guard read(node, "AXValue") as? String == current else { throw stale }
-    guard AXUIElementSetAttributeValue(node, "AXValue" as CFString, next as CFString) == .success
-    else { throw Failure("无法确认文字是否写入，请重新读取状态后再操作") }
-    if read(node, "AXValue") as? String == next, let value = AXValueCreate(.cfRange, &caret) {
-      _ = AXUIElementSetAttributeValue(node, "AXSelectedTextRange" as CFString, value)
-    }
+    try insertText(input, into: node) { try check(node) }
   }
 
   // A covered window is reachable through its own AX application, not

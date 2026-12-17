@@ -52,7 +52,7 @@ var specs = []spec{
 	{"press_key", "发送单键或应用内快捷键，禁止粘贴剪贴板内容", "app key", ""},
 	{"scroll", "在 ref 或 x、y 处滚动，默认一页", "app direction", "ref x y pages"},
 	{"drag", "在同一窗口内拖动，指定 fromRef、toRef 或两组坐标", "app", "fromRef toRef fromX fromY toX toY"},
-	{"set_value", "替换可写元素的值", "app ref value", ""},
+	{"set_value", "替换可写元素的完整值，富文本原有的格式、链接和图片会丢失。只插入文字请用 type_text", "app ref value", ""},
 }
 
 func isAction(name string) bool {

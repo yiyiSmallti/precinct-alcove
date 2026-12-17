@@ -233,6 +233,20 @@ public class AlcoveDesktop {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr w,string text,uint flags,uint timeout,out UIntPtr result);
 
+    const string noInsert = "此文本框不支持按引用插入，未写入任何内容。请先点击文本框定位光标，再不带 ref 输入";
+    // Links and images are embedded children; other formatting shows up as
+    // an attribute that varies across the text.
+    static bool Rich(TextPatternRange all) {
+        if (all.GetChildren().Length>0) return true;
+        foreach (var style in new AutomationTextAttribute[] {
+            TextPattern.FontNameAttribute,TextPattern.FontSizeAttribute,TextPattern.FontWeightAttribute,
+            TextPattern.IsItalicAttribute,TextPattern.ForegroundColorAttribute,TextPattern.BackgroundColorAttribute,
+            TextPattern.UnderlineStyleAttribute,TextPattern.StrikethroughStyleAttribute,
+            TextPattern.IsSubscriptAttribute,TextPattern.IsSuperscriptAttribute})
+            if (all.GetAttributeValue(style)==TextPattern.MixedAttributeValue) return true;
+        return false;
+    }
+
     // Do not move focus, even as a fallback: a reference names exactly one
     // field and a timed-out insertion might already have taken effect.
     void InsertText(AutomationElement field) {
@@ -242,7 +256,7 @@ public class AlcoveDesktop {
         IntPtr h=new IntPtr(c.NativeWindowHandle);
         var cls=new StringBuilder(256);
         if (h!=IntPtr.Zero && GetClassName(h,cls,cls.Capacity)>0 &&
-            Regex.IsMatch(cls.ToString(),@"^(Edit|RichEdit[0-9]*[AW]?|WindowsForms[0-9.]+\.EDIT\..*)$",RegexOptions.IgnoreCase)) {
+            Regex.IsMatch(cls.ToString(),@"^(Edit|RichEdit[0-9]*[AW]?|RichEditD2DPT|WindowsForms[0-9.]+\.EDIT\..*)$",RegexOptions.IgnoreCase)) {
             // ES_PASSWORD or ES_READONLY. EM_REPLACESEL preserves the caret
             // and undo history without using the clipboard or keyboard.
             int style=GetWindowLong(h,-16);
@@ -255,15 +269,18 @@ public class AlcoveDesktop {
             return;
         }
         object pattern;
-        if (c.FrameworkId=="Chrome" || !field.TryGetCurrentPattern(ValuePattern.Pattern,out pattern))
-            throw new Refused("此文本框不支持后台插入，请检查元素或使用 set_value 替换完整内容");
+        // SetValue replaces everything, so a document is never eligible.
+        if (c.FrameworkId=="Chrome" || c.ControlType!=ControlType.Edit || !field.TryGetCurrentPattern(ValuePattern.Pattern,out pattern))
+            throw new Refused(noInsert);
         var value=(ValuePattern)pattern;
         if (value.Current.IsReadOnly) throw new Refused("文本框只读");
-        string before=value.Current.Value;
+        string before=value.Current.Value ?? "";
+        if (before.IndexOf('\uFFFC')>=0) throw new Refused(noInsert);
         string prefix=before, selection="";
         TextPattern text=null;
         if (field.TryGetCurrentPattern(TextPattern.Pattern,out pattern)) {
             text=(TextPattern)pattern;
+            if (Rich(text.DocumentRange)) throw new Refused(noInsert);
             var ranges=text.GetSelection();
             if (ranges.Length>1) throw new Refused("请只选择一段文字");
             if (ranges.Length==1) {
