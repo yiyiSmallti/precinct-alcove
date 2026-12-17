@@ -413,7 +413,8 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 		}
 	}
 	gen := s.saves.next()
-	s.saves.background(ws+"\x00"+meta.ID+"\x00meta", gen, func() {
+	key := ws + "\x00" + meta.ID + "\x00meta"
+	write := func() {
 		before, _ := s.App.Tasks.Get(ws, meta.ID)
 		if err := s.App.Tasks.Put(ws, meta); err != nil {
 			s.post(func() { t.err = tx("无法保存任务：") + describe(err) })
@@ -424,7 +425,9 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 		if before.Permission != meta.Permission {
 			s.App.TasksChanged("task.permission")
 		}
-	})
+	}
+	t.flush = func() { s.saves.write(key, gen, write) }
+	s.saves.background(key, gen, write)
 }
 
 // saveTranscript writes what the task shows, for after a restart. Writes
