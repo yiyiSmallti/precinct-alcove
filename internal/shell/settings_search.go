@@ -218,6 +218,10 @@ func (s *Shell) settingCommands() []command {
 	add(tabAgents, "agents:task-defaults", "agents:task-defaults", tx("自动化默认用的执行者"), "自动化默认用 自动化 定时任务 默认执行者 automation default executor")
 	row(tabAgents, "agents:task-defaults", s.agentName()+tx(" 派的任务"), "自动化默认执行者")
 	row(tabAgents, "agents:task-defaults", tx("定时任务"), "自动化默认执行者 定时 schedule")
+	if s.recovery.store != nil && !s.isRemote() {
+		row(tabAgents, "", tx("中断后自动继续"), "回合恢复 中断 崩溃 断网 续跑 resume recovery")
+		row(tabAgents, "", tx("用量重置后自动继续"), "回合恢复 用量 限额 重置 resume usage limit reset")
+	}
 	running := 0
 	if s.isRemote() {
 		running = len(s.remote.remoteRuntimes)

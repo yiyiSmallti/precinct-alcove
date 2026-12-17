@@ -24,6 +24,7 @@ func TestSettingsSearchCoversEverySetting(t *testing.T) {
 			s.settings.Editor.FormatOnSave = true
 			s.settings.Notifications.Sound = app.NotificationSoundTwoTone
 			s.Updater = &fakeUpdater{}
+			s.recovery.store = &app.RecoveryStore{}
 			s.links.targets = []hostlink.Target{{Kind: "ssh", Name: "example"}}
 			s.links.selected = s.links.targets[0]
 		})
