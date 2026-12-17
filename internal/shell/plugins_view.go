@@ -636,14 +636,33 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		// What the plugin is for comes first: its name and state, one line on
 		// what it does, the pages it brings and what it may do. Its settings
 		// wait below, or on the pages themselves.
+		// The update the market offers, if any, and the build it brings:
+		// the version line says it once (0.1.0 → 0.1.1), so the facts line
+		// under the card (最新 … · 已安装 …) does not say it again.
+		facts, offer := "", ""
+		if marketForm != nil {
+			facts, offer = pluginUpdateOffer(marketForm.page, name, s.pluginCheck != nil)
+		}
+		latest := ""
+		if m := latestVersion.FindStringSubmatch(facts); offer != "" && m != nil && m[1] != r.Version {
+			latest = m[1]
+		}
 		settingsGroup(c, pal, "", func() {
 			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 				s.pluginMark(c, name, 36)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-						heading(c, s.packageTitle(name), headingCard).SingleLine()
-						if r.Version != "" {
-							ui.Text(c, r.Version).FontSize(12).TextColor(pal.subtle)
+						// The header's last crumb names the plugin; the card
+						// names it again only where the crumb does not (the
+						// market's own detail, which ends on 详情).
+						if title != s.packageTitle(name) {
+							heading(c, s.packageTitle(name), headingCard).SingleLine()
+						}
+						switch {
+						case latest != "":
+							ui.Text(c, r.Version+" → "+latest+" 可更新").FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+						case r.Version != "":
+							ui.Text(c, r.Version).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle)
 						}
 						ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 0, 0, 4).Children(func() {
 							stateMark(c, pal, stateMarkOf(r, st, known))
@@ -654,10 +673,6 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				// The one update control sits beside the version it acts
 				// on: 更新 while the market offers a newer build, 检查更新
 				// while it does not say so.
-				offer := ""
-				if marketForm != nil {
-					_, offer = pluginUpdateOffer(marketForm.page, name, s.pluginCheck != nil)
-				}
 				if offer != "" {
 					enabled := !marketForm.busy && !s.planBusy && s.plan == nil && !s.busy[name]
 					if usableButton(c, btnPrimary, "更新", enabled).Clicked() && enabled {
@@ -670,7 +685,9 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 			if about := s.pluginAbout(name); about != "" {
 				ui.Text(c, about).FontSize(13).LineHeight(1.6).TextColor(t.TextMuted).Selectable().Padding(0, 16, 12)
 			}
-			s.pluginCheckResult(c, marketForm, name, false)
+			if latest == "" {
+				s.pluginCheckResult(c, marketForm, name, false)
+			}
 			if known && st.State != sidecar.Running && (st.LastError != "" || st.Stderr != "") {
 				ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 					if st.LastError != "" {
@@ -722,6 +739,12 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 				})
 			})
 		}
+		// The market's own work is the plugins it installed and keeps up to
+		// date: they are listed with their builds, each a click from its
+		// page, rather than an empty sheet under the permissions.
+		if name == marketPlugin {
+			s.marketInstalled(c, pal)
+		}
 		// Its settings come after that, where it has any of its own. The
 		// market's page is the market: one click from 页面, not repeated here.
 		if name != marketPlugin {
@@ -741,6 +764,45 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 			}
 		}
 		s.pluginDanger(c, pal, r)
+	})
+}
+
+// marketInstalled is 插件市场's detail's list of the plugins installed on
+// this machine besides it: each one's mark, name and build, opening its
+// page.
+func (s *Shell) marketInstalled(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	var list []host.Installed
+	for _, r := range s.installedPlugins() {
+		if r.Name != marketPlugin {
+			list = append(list, r)
+		}
+	}
+	if len(list) == 0 {
+		return
+	}
+	settingsGroup(c, pal, fmt.Sprintf("已安装的插件 %d", len(list)), func() {
+		for i, r := range list {
+			name := s.packageTitle(r.Name)
+			row := ui.Row(c).Key("installed:"+r.Name).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
+			if i < len(list)-1 {
+				row.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+			}
+			if row.Hovered() {
+				row.Background(pal.hover)
+			}
+			row.Children(func() {
+				s.pluginMark(c, r.Name, 18)
+				ui.Text(c, name).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if r.Version != "" {
+					ui.Text(c, r.Version).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0)
+				}
+				ui.Icon(c, icForward).Size(14, 14).TextColor(pal.subtle)
+			})
+			if row.Clicked() {
+				s.page = pagePlugin + r.Name
+			}
+		}
 	})
 }
 

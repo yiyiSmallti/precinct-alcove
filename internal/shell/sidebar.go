@@ -171,9 +171,13 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				waiting = b.Clicked()
 			}
 		})
-		if waiting {
+		// 看板 opens where the work for the user is: on 待处理 while
+		// anything waits (the badge's count), else on its tasks. Being on
+		// 看板 already, the row keeps the view the user chose.
+		switch {
+		case waiting || board && n > 0 && s.page != PageTasks && s.page != PageWaiting:
 			s.showWaiting()
-		} else if board {
+		case board && s.page != PageWaiting:
 			s.page = PageTasks
 		}
 		if navRow(c, pal, "automations", icClock, "自动化", s.page == PageAutomations) {

@@ -125,7 +125,8 @@ func TestStepScreens(t *testing.T) {
 		}
 		s.mu.Unlock()
 		shot("steps-open-all")
-		// The run with a failure in it: the failed step open, with its way out.
+		// The run with a failure in it the work got past: the failed step
+		// open, red on its own row, its group neutral.
 		s.mu.Lock()
 		v.current = "chat-steps"
 		for _, e := range tk.session.Entries {

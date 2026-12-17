@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -147,6 +148,10 @@ func (s *Shell) pluginCheckResult(c *ui.Context, f *settingsForm, name string, w
 		}
 	})
 }
+
+// latestVersion is the build a market card's facts say is the newest
+// (最新 0.1.1 · 已安装 0.1.0).
+var latestVersion = regexp.MustCompile(`最新\s*v?([0-9][0-9A-Za-z.+-]*)`)
 
 // Reuse the market's own update action and the existing install confirmation.
 // A plugin installed from a file may have no matching market entry.

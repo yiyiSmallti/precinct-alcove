@@ -207,6 +207,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		previewW = min(400, listW*0.54)
 		listW -= previewW
 	}
+	s.boardDetailW = previewW
 	var submitted bool
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: "看板", actions: func() {
 		submitted = s.boardHeader(c, pal, rows, hasRows)
@@ -621,6 +622,7 @@ type taskPanelUI struct {
 	botFilter     string             // narrow to one bot, by name; "" all
 	boardWS       string             // narrow the board to one project, by workspace ID; "" all
 	boardSearch   string             // words in a task's title, ID, workspace or assignee
+	boardDetailW  float32            // the width of 看板's open detail, which 新任务's menu keeps clear of
 	taskSel       string             // the row the preview shows, by key
 	previewDrafts map[string]*string // the preview's boxes, their words by row key
 	taskFold      map[string]bool    // folded status groups on the task page

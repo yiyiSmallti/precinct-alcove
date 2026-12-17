@@ -450,7 +450,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 			ui.Column(c).Key("form:" + p.ID).Children(func() {
 				ui.Row(c).Padding(12, 16, 4).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "连接 "+p.Name).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					if smallButton(c, btnGhost, "换服务商").Disabled(f.saving).Clicked() && !f.saving {
+					if smallUsableButton(c, btnSecondary, "换服务商", !f.saving).Clicked() && !f.saving {
 						s.dropForm()
 					}
 				})

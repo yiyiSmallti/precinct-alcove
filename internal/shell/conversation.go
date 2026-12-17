@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1289,6 +1290,10 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			stopped++
 		}
 	}
+	// A failure the work went on past (a later step of the turn worked)
+	// is not where it stopped: it keeps its red on its own row, and the
+	// group's line stays neutral, saying 1 条失败 in the muted ink.
+	blocked := tk.blockingIn(steps)
 	open, seen := tk.open[key]
 	if !seen {
 		// A stretch of work with a failure in it opens itself: the failed
@@ -1350,20 +1355,25 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			row.Background(pal.hover)
 		}
 		row.Children(func() {
-			// A stretch with a failed step in it never reads as done, and
-			// its mark is the failed step's own, one colour for one failure.
-			if calls > 0 {
-				stepGutter(c, pal, groupGutter(failed, stopped))
-			} else {
+			// A stretch the work stopped in never reads as done, and its
+			// mark is the failed step's own, one colour for one failure; a
+			// stretch it got past has no mark of done nor of failure.
+			switch {
+			case calls == 0:
 				stepGutter(c, pal, gutterThink)
+			case failed > 0 && blocked == 0:
+				stepGutter(c, pal, gutterNone)
+			default:
+				stepGutter(c, pal, groupGutter(blocked, stopped))
 			}
-			ink := t.TextMuted
-			if failed > 0 {
+			ink, failInk := t.TextMuted, pal.subtle
+			if blocked > 0 {
 				ink = inkOn(t, t.Danger, pal.content)
+				failInk = ink
 			}
 			ui.Text(c, strings.Join(parts, " · ")).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if failWords != "" {
-				ui.Text(c, "· "+failWords).FontSize(12.5).TextColor(inkOn(t, t.Danger, pal.content)).SingleLine().Shrink(0)
+				ui.Text(c, "· "+failWords).FontSize(12.5).TextColor(failInk).SingleLine().Shrink(0)
 			}
 			if timed {
 				ui.Text(c, clockWords(took)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
@@ -1490,7 +1500,8 @@ func recentSteps(steps []*events.Entry, n int) []*events.Entry {
 }
 
 // stepCount counts a turn's steps (its calls and its subagents): how many,
-// how many failed and how many the user's stop cut short.
+// how many failed with the work stopping there (blocking) and how many the
+// user's stop cut short.
 type stepCount struct{ total, failed, stopped int }
 
 func turnCount(tk *taskView, blocks []turnBlock) stepCount {
@@ -1510,9 +1521,21 @@ func turnCount(tk *taskView, blocks []turnBlock) stepCount {
 			switch {
 			case tk.cut[e.Key]:
 				n.stopped++
-			case tk.unresolved(e) || e.AgentStatus == "error":
+			case tk.blocking(e) || e.AgentStatus == "error":
 				n.failed++
 			}
+		}
+	}
+	return n
+}
+
+// blockingIn counts the steps of a stretch the work stopped on (blocking):
+// a failure a later step got past, or one a stop cut short, is not one.
+func (tk *taskView) blockingIn(steps []*events.Entry) int {
+	n := 0
+	for _, e := range steps {
+		if e.Kind == events.Tool && !tk.cut[e.Key] && (tk.blocking(e) || e.AgentStatus == "error") {
+			n++
 		}
 	}
 	return n
@@ -1813,6 +1836,7 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		brief = shownOutcome(e, brief)
 	}
 	busy := e.Busy() && !cut
+	_, exited := exitedNonZero(e)
 	row := fadeBlock(timelineRow(c).Key(key).Label(brief).Cursor(ui.CursorPointer).Focusable().Transition(fade))
 	if row.Hovered() {
 		row.Background(pal.hover)
@@ -1832,6 +1856,8 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 			stepGutter(c, pal, gutterNone)
 		case e.IsError:
 			stepGutter(c, pal, gutterFail)
+		case exited:
+			stepGutter(c, pal, gutterNone)
 		default:
 			stepGutter(c, pal, gutterDone)
 		}
@@ -2047,7 +2073,29 @@ func commandOutcome(e *events.Entry) string {
 	if code, ok := commandExit(e); e.IsError && ok {
 		return " · 命令失败（代码 " + code + "）"
 	}
+	if code, ok := exitedNonZero(e); ok {
+		return " · 命令失败（代码 " + code + "）"
+	}
 	return ""
+}
+
+// exitedNonZero is a command the runtime did not mark failed whose result
+// still ends on a non-zero exit (dsh's 「exit status 1」, or its exit code):
+// its row says how it ended and wears no check of done.
+func exitedNonZero(e *events.Entry) (string, bool) {
+	if e.IsError || !e.Done || !commandTool(e.ToolName) {
+		return "", false
+	}
+	if e.ExitCode != nil {
+		return strconv.Itoa(*e.ExitCode), *e.ExitCode != 0
+	}
+	out := strings.TrimRight(e.Result, "\n")
+	last := out[strings.LastIndex(out, "\n")+1:]
+	if !exitLine.MatchString(last) {
+		return "", false
+	}
+	code, ok := exitStatus(last)
+	return code, ok && strings.Trim(code, "0") != ""
 }
 
 // commandWords is a command in a person's words: 运行 and what it runs, the
@@ -2182,9 +2230,10 @@ func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Column(c).Key("live").Children(func() { s.liveLine(c, pal, v, tk) })
 }
 
-// liveLine is what a turn at work is doing now in one line, with how long
-// the turn has run once that is more than a moment; its mark stands where
-// the steps' do.
+// liveLine is what a turn at work is doing now in one line; its mark stands
+// where the steps' do. How long the turn has run is said once: a task's
+// header chip counts it (taskState), so the line under it does not; a bot's
+// turn, with no such header, counts it here once it is more than a moment.
 func (s *Shell) liveLine(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	t := c.Theme()
 	asking := waitingOnUser(v, tk)
@@ -2197,7 +2246,7 @@ func (s *Shell) liveLine(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			stepGutter(c, pal, gutterRun)
 		}
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		if !asking && !tk.turnAt.IsZero() {
+		if !asking && tk.botTurn && !tk.turnAt.IsZero() {
 			if d := s.nowT().Sub(tk.turnAt); d < liveClockAfter {
 				c.After(liveClockAfter - d)
 			} else {
@@ -2599,14 +2648,15 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 // what actually retries the work.
 func (s *Shell) stepOut(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry) {
 	cmd := firstString(e.Args, "command", "cmd")
-	if tk == nil || cmd == "" || s.readOnly(tk) {
+	// The work went on past it: to run it again, or another way, is moot.
+	if tk == nil || cmd == "" || s.readOnly(tk) || tk.gotPast(e) {
 		return
 	}
 	ui.Row(c).Key("redo:" + e.Key).Gap(8).AlignItems(ui.Center).Children(func() {
 		if smallButton(c, btnSecondary, "再跑一次").Clicked() {
 			s.send(v, tk, "再跑一次："+oneLine(cmd))
 		}
-		if smallButton(c, btnGhost, "换个做法").Clicked() {
+		if smallButton(c, btnSecondary, "换个做法").Clicked() {
 			s.send(v, tk, "刚才那条命令失败了，换个做法接着做。")
 		}
 	})
