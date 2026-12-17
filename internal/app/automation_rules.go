@@ -19,6 +19,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Options live outside bot.json. Importing a bot must never install a shell
@@ -33,6 +34,8 @@ type AutomationOptions struct {
 	Results                                       string
 	Event, Place, Subject, Contains, From, Except string
 	Project                                       string
+	// IncludeSelf takes the PRs the signed-in GitHub account opens itself.
+	IncludeSelf bool
 }
 
 func (o AutomationOptions) direct() bool {
@@ -44,6 +47,8 @@ type localRule struct {
 	Bot, Revision, TokenKey, URLKey string
 	Trigger                         bots.Trigger
 	Created                         time.Time
+	// Dir is the workspace's folder when the rule was saved (ruleFolder).
+	Dir string
 }
 
 type automationState struct {
@@ -57,6 +62,9 @@ type automationState struct {
 	closed   bool
 	pending  map[string]autoDelivery
 	sending  map[string]bool
+	// lanes are the processes automations' tasks run on, by task.
+	lanes map[string]*alrt.Process
+	swept sync.Once
 }
 
 func (a *App) autoPath(group, id string) string {
@@ -104,6 +112,11 @@ func (a *App) describeRule(at *Automation, tr bots.Trigger) {
 	st.mu.Lock()
 	at.Problem = st.problems[r.Revision]
 	st.mu.Unlock()
+	if r.needsFolder() {
+		if _, err := a.ruleFolder(r); err != nil {
+			at.Problem = err.Error()
+		}
+	}
 }
 
 var repoName = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$`)
@@ -196,7 +209,7 @@ func (o *AutomationOptions) validate(now time.Time, tr bots.Trigger, trial bool)
 		if !repoName.MatchString(o.Place) || ((o.Subject != "" || o.Event == "github.watch") && !autoPRNumber.MatchString(o.Subject)) {
 			return errors.New("请填写 owner/repo，盯 PR 时需附上 #编号或粘贴 PR 链接")
 		}
-	case "linear.issue_created", "linear.issue_moved", "linear.assigned":
+	case "linear.issue_created", "linear.issue_moved", "linear.assigned", "linear.mentioned":
 		if o.Place == "" {
 			return errors.New("请填写 Linear 团队代号")
 		}
@@ -222,10 +235,15 @@ func (a *App) prepareRule(in AutomationInput, tr, old bots.Trigger, trial bool) 
 	if err := r.validate(r.Created, tr, trial); err != nil {
 		return r, err
 	}
-	if r.direct() || r.Event == "file" || r.Precheck != "" {
-		if _, err := a.autoFolder(tr.Workspace); err != nil {
+	if r.needsFolder() {
+		w, err := a.autoFolder(tr.Workspace)
+		if err != nil {
 			return r, err
 		}
+		if in.Folder != "" && in.Folder != w.Dir {
+			return r, errors.New("工作区文件夹刚刚更换，请重新确认后保存")
+		}
+		r.Dir = w.Dir
 	}
 	if r.Worktree {
 		if _, err := a.WorktreeAvailable(tr.Workspace); err != nil {
@@ -241,6 +259,7 @@ func (a *App) prepareRule(in AutomationInput, tr, old bots.Trigger, trial bool) 
 	if prev.Event == r.Event || strings.HasPrefix(prev.Event, "linear.") && strings.HasPrefix(r.Event, "linear.") {
 		r.TokenKey = prev.TokenKey
 	}
+	secrets := map[string]string{}
 	if r.Results == "webhook" {
 		r.URLKey = prev.URLKey
 		if in.ResultURL != "" {
@@ -253,33 +272,37 @@ func (a *App) prepareRule(in AutomationInput, tr, old bots.Trigger, trial bool) 
 				prefix = "automation-trial-"
 			}
 			r.URLKey = prefix + shortRandHex(16)
-			if err = a.Creds.Secrets.Set(r.URLKey, []byte(u.String())); err != nil {
-				return r, err
-			}
+			secrets[r.URLKey] = u.String()
 		}
 		if r.URLKey == "" {
 			return r, errors.New("请填写结果 Webhook 地址")
 		}
 	}
-	if trial {
-		return r, nil
-	}
-	if r.Event == "webhook" || strings.HasPrefix(r.Event, "linear.") {
-		if in.Token != "" {
-			if r.Event == "webhook" && len(in.Token) < 16 {
-				return r, errors.New("签名密钥至少 16 字节")
+	if !trial {
+		if r.Event == "webhook" || strings.HasPrefix(r.Event, "linear.") {
+			if in.Token != "" {
+				if r.Event == "webhook" && len(in.Token) < 16 {
+					return r, errors.New("签名密钥至少 16 字节")
+				}
+				r.TokenKey = "automation-event-" + shortRandHex(16)
+				secrets[r.TokenKey] = in.Token
 			}
-			r.TokenKey = "automation-event-" + shortRandHex(16)
-			if err := a.Creds.Secrets.Set(r.TokenKey, []byte(in.Token)); err != nil {
-				return r, err
+			if r.TokenKey == "" {
+				return r, errors.New("请先填写事件密钥")
 			}
 		}
-		if r.TokenKey == "" {
-			return r, errors.New("请先填写事件密钥")
+		r.Trigger.LocalRule = r.Revision
+		// Before the secrets: sweepRules finds them through the rule.
+		if err := fsutil.WriteJSON(a.autoPath("rules", r.Revision), r, 0600); err != nil {
+			return r, err
 		}
 	}
-	r.Trigger.LocalRule = r.Revision
-	return r, fsutil.WriteJSON(a.autoPath("rules", r.Revision), r, 0600)
+	for key, value := range secrets {
+		if err := a.Creds.Secrets.Set(key, []byte(value)); err != nil {
+			return r, err
+		}
+	}
+	return r, nil
 }
 
 func (a *App) autoFolder(ws string) (*workspace.Workspace, error) {

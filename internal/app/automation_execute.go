@@ -18,6 +18,56 @@ import (
 )
 
 type autoRouteKey struct{}
+type autoLaneKey struct{}
+
+// autoLane is the task a launch is for when it is an automation's. A runtime
+// serves every task of its key on the model it started with, and a busy one is
+// handed out as it is: sharing one would send a run to the model of whatever
+// else runs there, or an ordinary task to the automation's.
+func autoLane(ctx context.Context) string {
+	id, _ := ctx.Value(autoLaneKey{}).(string)
+	return id
+}
+
+// autoProcess is the process an automation's task is running on, so a message
+// the owner adds meanwhile goes to it rather than to a second process.
+func (a *App) autoProcess(task string) *alrt.Process {
+	st := &a.bots.auto
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if p := st.lanes[task]; p != nil && !p.Stopping() {
+		return p
+	}
+	return nil
+}
+
+func (a *App) openAutoLane(task string, p *alrt.Process) {
+	st := &a.bots.auto
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.lanes == nil {
+		st.lanes = map[string]*alrt.Process{}
+	}
+	st.lanes[task] = p
+}
+
+// closeAutoLane ends the process once nothing runs on it: later messages of
+// the task run on the workspace's own runtime.
+func (a *App) closeAutoLane(task string, p *alrt.Process) {
+	for p.Busy() {
+		select {
+		case <-p.Exited():
+		case <-time.After(time.Second):
+			continue
+		}
+		break
+	}
+	_ = p.Stop(0)
+	st := &a.bots.auto
+	st.mu.Lock()
+	delete(st.lanes, task)
+	st.mu.Unlock()
+}
 
 func (a *App) checkAutoModel(r localRule) error {
 	if r.Model == "" && r.Effort == "" {
@@ -90,6 +140,9 @@ func (a *App) startAutomation(ctx context.Context, r localRule, c board.Card, sc
 	}
 	check := scheduled && r.Precheck != ""
 	local := check || r.direct()
+	if err := a.saveAutoRun(r, c); err != nil {
+		return c, err
+	}
 	st := &a.bots.auto
 	st.mu.Lock()
 	if st.closed {
@@ -193,7 +246,7 @@ func (a *App) finishAutomation(c board.Card, state, note string, tokens int, res
 }
 
 func (a *App) autoPrecheck(parent context.Context, r localRule) error {
-	w, err := a.autoFolder(r.Trigger.Workspace)
+	w, err := a.ruleFolder(r)
 	if err != nil {
 		return err
 	}
@@ -222,7 +275,7 @@ func (a *App) autoPrecheck(parent context.Context, r localRule) error {
 }
 
 func (a *App) autoSession(ctx context.Context, r localRule, c board.Card) (string, int, error) {
-	w, err := a.autoFolder(c.WorkspaceID)
+	w, err := a.ruleFolder(r)
 	if err != nil {
 		return "", 0, err
 	}
@@ -231,7 +284,7 @@ func (a *App) autoSession(ctx context.Context, r localRule, c board.Card) (strin
 		kind = a.DefaultRuntimeFor("schedule")
 	}
 	t := tasks.Task{ID: "task-auto-" + c.ID, Source: "bot:" + r.Bot, Title: c.Title, Runtime: kind, CreatedAt: a.now(), UpdatedAt: a.now()}
-	ctx = context.WithValue(withTask(ctx, &t), autoRouteKey{}, r)
+	ctx = context.WithValue(context.WithValue(withTask(ctx, &t), autoRouteKey{}, r), autoLaneKey{}, t.ID)
 	if err = a.checkBotWorkspace(ctx, w.Dir); err != nil {
 		return "", 0, err
 	}
@@ -252,6 +305,8 @@ func (a *App) autoSession(ctx context.Context, r localRule, c board.Card) (strin
 	if err != nil {
 		return "", 0, err
 	}
+	a.openAutoLane(t.ID, p)
+	defer func() { go a.closeAutoLane(t.ID, p) }()
 	if p.Spec.Owner != "" || r.Model != "" && (p.Spec.Model != r.Model || p.Spec.Credential != r.Credential || r.Effort != "" && p.Spec.ReasoningEffort != r.Effort) {
 		return "", 0, errors.New("运行时正在使用其他模型，未发送任务")
 	}

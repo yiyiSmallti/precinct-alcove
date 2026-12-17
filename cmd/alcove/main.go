@@ -143,6 +143,7 @@ func main() {
 	cfg.RuntimesChanged = s.RuntimesChanged
 	cfg.TaskChanged = s.TaskChanged
 	cfg.SoulChanged = s.SoulChanged
+	connectNotices(&cfg, s)
 	cfg.ConfirmTask = s.ConfirmTask
 	cfg.ConfirmVault = s.ConfirmVault
 	// The plugin market ships with Alcove (installer/stage-market.sh).
@@ -284,7 +285,7 @@ func main() {
 		// New conversation items: a notification (needs a built app) and
 		// the unread total on the Dock icon. A click opens the conversation.
 		if mygo.NotificationsSupported() {
-			s.Notify = func(plugin, title, subtitle, body string) {
+			s.SetNotify(func(plugin, title, subtitle, body string) {
 				n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Subtitle: subtitle, Body: body, Group: plugin})
 				n.OnClick(func() {
 					bg.show()
@@ -293,7 +294,7 @@ func main() {
 				if err := n.Show(); err != nil && err != mygo.ErrNotificationsDenied {
 					log.Printf("notification: %v", err)
 				}
-			}
+			})
 		}
 		s.SetBadge = mygo.App.Dock.SetBadge
 		s.Active = mygo.App.IsActive

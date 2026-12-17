@@ -15,6 +15,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 )
 
 func automationRun(c board.Card) AutoRun {
@@ -67,6 +68,10 @@ func (a *App) AutomationHistory(bot, id, cursor string, limit int) ([]AutoRun, s
 }
 
 func (a *App) AutomationAction(ctx context.Context, bot, id, cardID string, rerun bool) error {
+	if rerun {
+		a.bots.auto.edit.Lock()
+		defer a.bots.auto.edit.Unlock()
+	}
 	tr, ok := a.findRuleTrigger(bot, id)
 	c, err := a.Board.Get(cardID)
 	if !ok || err != nil || c.Assignee != bot || !cardOfTrigger(c, id, tr.Card) {
@@ -82,16 +87,14 @@ func (a *App) AutomationAction(ctx context.Context, bot, id, cardID string, reru
 	if !board.Terminal(c.State) {
 		return errors.New("运行尚未结束")
 	}
-	r := localRule{Bot: bot, Trigger: tr}
-	if tr.LocalRule != "" {
-		r, err = a.loadRule(bot, tr)
-		if err != nil {
-			return err
-		}
+	// The same work in the same place: the automation may have been given
+	// other work, another folder or another destination since.
+	r, err := a.autoRunRule(c)
+	if err != nil {
+		return err
 	}
-	next := scheduleCard(bot, tr, "重跑")
-	next.Automation = id
-	next.Body = c.Body
+	next := scheduleCard(bot, r.Trigger, "")
+	next.Automation, next.Title, next.Body, next.WorkspaceID = id, c.Title, c.Body, c.WorkspaceID
 	_, err = a.startAutomation(ctx, r, next, false)
 	return err
 }
@@ -182,11 +185,28 @@ func (a *App) pumpAutoResults(ctx context.Context) {
 			}
 			a.forgetAutoTrial(d.URLKey)
 			a.untrackDelivery(id)
+			if d.URLKey != "" {
+				a.sweepAutomations() // the address may have been replaced meanwhile
+			}
 		}()
 	}
 }
 
 var autoHTTP = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// indexInbox is the plugin whose conversation is Index's while her assistant
+// plugin is installed: her name opens that page, and her bot conversation is
+// shown nowhere.
+func (a *App) indexInbox(bot string) string {
+	if bot != bots.IndexID || a.cfg.Inbox == nil {
+		return ""
+	}
+	list, err := a.Plugins.List()
+	if err != nil {
+		return ""
+	}
+	return host.Assistant(list)
+}
 
 func (a *App) sendAutoResult(ctx context.Context, d autoDelivery, c board.Card) error {
 	run := automationRun(c)
@@ -196,7 +216,7 @@ func (a *App) sendAutoResult(ctx context.Context, d autoDelivery, c board.Card) 
 	}
 	switch d.Results {
 	case "notify":
-		if a.cfg.Notify == nil {
+		if a.cfg.Notify == nil || a.cfg.CanNotify != nil && !a.cfg.CanNotify() {
 			return errors.New("本机通知不可用")
 		}
 		a.cfg.Notify(c.Title, body)
@@ -221,6 +241,10 @@ func (a *App) sendAutoResult(ctx context.Context, d autoDelivery, c board.Card) 
 			return fmt.Errorf("Webhook 返回 %d", resp.StatusCode)
 		}
 	case "chat":
+		if plugin := a.indexInbox(c.Assignee); plugin != "" {
+			item, _ := json.Marshal(map[string]string{"id": "automation-" + c.ID, "kind": "message", "text": c.Title + "\n\n" + body, "ts": a.now().Format(time.RFC3339)})
+			return a.cfg.Inbox(plugin, item)
+		}
 		m := bots.Message{ID: "automation-" + c.ID, Kind: "text", From: "bot", Text: c.Title + "\n" + body, TS: a.now()}
 		fresh, err := a.upsertMessage(a.Identity.ID, c.Assignee, m)
 		if err != nil {

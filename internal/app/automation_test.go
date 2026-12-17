@@ -240,7 +240,7 @@ func TestAutomationEventSources(t *testing.T) {
 		io.WriteString(w, `{"data":{"viewer":{"id":"me"},"issues":{"nodes":[{"id":"x","identifier":"OPS-4","project":{"id":"demo","name":"Pilot"},"title":"bug","assignee":{"id":"me","name":"Kai"}}]}}}`)
 	}))
 	defer srv.Close()
-	ev, err = linearEvents(ctx, localRule{AutomationOptions: AutomationOptions{Event: "linear.assigned", Place: "OPS", Project: "Pilot"}}, "linear-test", srv.URL)
+	ev, err = linearEvents(ctx, localRule{AutomationOptions: AutomationOptions{Event: "linear.assigned", Place: "OPS", Project: "Pilot"}}, "linear-test", time.Time{}, srv.URL)
 	if err != nil || len(ev) != 1 || ev[0].Subject != "OPS-4" || ev[0].Actor != "Kai" {
 		t.Fatal(ev, err)
 	}

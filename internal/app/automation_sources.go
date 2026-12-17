@@ -3,12 +3,13 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +43,29 @@ func (a *App) autoGitHub(ctx context.Context, ws string) ghQuery {
 	}
 }
 
+// ownedGitHubEvents marks the events of the account gh is signed in to. A
+// run works as that account, so its own comment or review would start the
+// next run, and that one another. Without knowing whose account it is,
+// nothing is read.
+func ownedGitHubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error) {
+	if r.Event == "github.tag" || r.Event == "github.ci_failed" {
+		return githubEvents(ctx, r, gh) // how the repository stands, whoever pushed
+	}
+	raw, err := gh(ctx, "api", "user")
+	if err != nil {
+		return nil, err
+	}
+	var me struct{ Login string }
+	if json.Unmarshal(raw, &me) != nil || me.Login == "" {
+		return nil, errors.New("无法确认 GitHub 当前账号，已停止读取事件")
+	}
+	list, err := githubEvents(ctx, r, gh)
+	for i := range list {
+		list[i].Self = strings.EqualFold(list[i].Actor, me.Login)
+	}
+	return list, err
+}
+
 type githubItem struct {
 	ID                                   int64
 	Number                               int
@@ -71,7 +95,11 @@ func githubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, er
 	}
 	var out []autoEvent
 	for _, ep := range endpoints[r.Event] {
-		data, err := gh(ctx, "api", "repos/"+r.Place+"/"+ep)
+		args := []string{"api", "repos/" + r.Place + "/" + ep}
+		if r.Event == "github.tag" {
+			args = append(args, "--paginate") // listed by name: a new one may be on any page
+		}
+		data, err := gh(ctx, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -83,7 +111,15 @@ func githubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, er
 			err = json.Unmarshal(data, &res)
 			list = res.Runs
 		} else {
-			err = json.Unmarshal(data, &list)
+			// Every page is an array of its own.
+			for dec := json.NewDecoder(bytes.NewReader(data)); err == nil; {
+				var page []githubItem
+				err = dec.Decode(&page)
+				list = append(list, page...)
+			}
+			if err == io.EOF {
+				err = nil
+			}
 		}
 		if err != nil {
 			return nil, errors.New("无法读取 GitHub 事件")
@@ -128,6 +164,41 @@ type prActivity struct {
 	StatusCheckRollup []struct{ Name, Status, Conclusion, State, Context, DetailsURL, CompletedAt string }
 }
 
+// states is where the PR stands: its merge state, and its checks, which are
+// news only once every one of them has finished. The states in between are
+// remembered, so a conflict or a result that comes again is new again.
+func (pr prActivity) states() []autoEvent {
+	n := strconv.Itoa(pr.Number)
+	var out []autoEvent
+	ended, conflict := pr.State == "MERGED" || pr.State == "CLOSED", pr.Mergeable == "CONFLICTING"
+	switch {
+	case ended:
+		out = append(out, autoEvent{Key: "status", Version: pr.State, Subject: n, Text: pr.State, URL: pr.URL})
+	case pr.Mergeable != "" && pr.Mergeable != "UNKNOWN": // GitHub is still working that out
+		out = append(out, autoEvent{Key: "status", Version: pr.State + pr.Mergeable, Subject: n, Text: pr.State + " " + pr.Mergeable, URL: pr.URL, Quiet: !conflict})
+	}
+	if len(pr.StatusCheckRollup) == 0 {
+		return out
+	}
+	checks := autoEvent{Key: "checks", Subject: n, URL: pr.URL}
+	var results, words []string
+	for _, ch := range pr.StatusCheckRollup {
+		if ch.Status != "COMPLETED" && (ch.State == "" || ch.State == "PENDING" || ch.State == "EXPECTED") {
+			checks.Version, checks.Quiet = "pending", true
+			return append(out, checks)
+		}
+		results = append(results, ch.Name+ch.Context+ch.DetailsURL+" "+ch.Conclusion+ch.State+ch.CompletedAt)
+		words = append(words, ch.Name+ch.Context+" "+ch.Conclusion+ch.State)
+		if at, err := time.Parse(time.RFC3339, ch.CompletedAt); err == nil && at.After(checks.When) {
+			checks.When = at
+		}
+	}
+	slices.Sort(results)
+	checks.Version = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(results, "\n"))))
+	checks.Text = "CI 全部结束：" + strings.Join(words, "，")
+	return append(out, checks)
+}
+
 func prEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error) {
 	fields := "number,url,reviews"
 	if r.Event == "github.watch" {
@@ -169,15 +240,7 @@ func prEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error)
 		if r.Event != "github.watch" {
 			continue
 		}
-		if pr.State == "MERGED" || pr.State == "CLOSED" || pr.Mergeable == "CONFLICTING" {
-			out = append(out, autoEvent{Key: "status", Version: pr.State + pr.Mergeable, Subject: n, Text: pr.State + " " + pr.Mergeable, URL: pr.URL})
-		}
-		for _, ch := range pr.StatusCheckRollup {
-			if ch.Status != "COMPLETED" && (ch.State == "" || ch.State == "PENDING" || ch.State == "EXPECTED") {
-				continue
-			}
-			out = append(out, autoEvent{Key: ch.Name + ch.Context + ch.DetailsURL, Version: ch.Conclusion + ch.State + ch.CompletedAt, Subject: n, Text: "CI " + ch.Name + ch.Context + " " + ch.Conclusion + ch.State, URL: pr.URL})
-		}
+		out = append(out, pr.states()...)
 		raw, err := gh(ctx, "api", "repos/"+r.Place+"/pulls/"+n+"/comments?sort=created&direction=desc&per_page=100")
 		if err != nil {
 			return nil, err
@@ -191,67 +254,4 @@ func prEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error)
 		}
 	}
 	return out, nil
-}
-
-func linearEvents(ctx context.Context, r localRule, key, endpoint string) ([]autoEvent, error) {
-	const query = `query Automation($team: String!) { viewer { id } issues(first: 100, orderBy: updatedAt, filter: {team: {key: {eq: $team}}}) { nodes { id identifier createdAt title description url project { id name } creator { name } assignee { id name } state { id name } } } }`
-	b, _ := json.Marshal(map[string]any{"query": query, "variables": map[string]string{"team": r.Place}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", key)
-	res, err := autoHTTP.Do(req)
-	if err != nil {
-		return nil, errors.New("无法连接 Linear")
-	}
-	defer res.Body.Close()
-	var resp struct {
-		Errors []json.RawMessage
-		Data   struct {
-			Viewer struct{ ID string }
-			Issues struct {
-				Nodes []struct {
-					ID, Identifier, Title, Description, URL string
-					CreatedAt                               time.Time
-					Creator, Assignee, State, Project       struct{ ID, Name string }
-				}
-			}
-		}
-	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&resp) != nil || len(resp.Errors) > 0 || resp.Data.Viewer.ID == "" {
-		return nil, errors.New("Linear 查询失败，请检查令牌和团队权限")
-	}
-	var events []autoEvent
-	for _, issue := range resp.Data.Issues.Nodes {
-		if r.Project != "" {
-			matches := false
-			for _, name := range strings.Split(r.Project, ",") {
-				name = strings.TrimSpace(name)
-				if strings.EqualFold(name, issue.Project.Name) || strings.EqualFold(name, issue.Project.ID) {
-					matches = true
-					break
-				}
-			}
-			if !matches {
-				continue
-			}
-		}
-		e := autoEvent{Key: issue.ID, Version: "1", Actor: issue.Creator.Name, Text: issue.Title + " " + issue.Description, Subject: issue.Identifier, URL: issue.URL, At: issue.CreatedAt}
-		switch r.Event {
-		case "linear.issue_moved":
-			e.Version = issue.State.ID
-			e.Text = issue.State.Name + " " + e.Text
-			e.Actor = ""
-		case "linear.assigned":
-			e.Version = issue.Assignee.ID
-			e.Actor = ""
-			if issue.Assignee.ID == resp.Data.Viewer.ID {
-				e.Actor = issue.Assignee.Name
-			}
-		}
-		events = append(events, e)
-	}
-	return events, nil
 }

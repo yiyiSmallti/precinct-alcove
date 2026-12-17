@@ -71,6 +71,8 @@ type LaunchSpec struct {
 	// Worktree is the task worktree name; "" is the workspace itself.
 	Worktree  string
 	BotMemory BotMemoryPolicy
+	// Session gives one task a process of its own (Key.Session).
+	Session string
 	// Env holds KEY=VALUE pairs injected into this process only: API keys
 	// resolved from the keychain, bridge endpoint and token, and whatever
 	// launch hooks add. Never written to disk.

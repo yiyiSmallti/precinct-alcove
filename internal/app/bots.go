@@ -467,6 +467,7 @@ func (a *App) RemoveBot(id string, withMemory bool) error {
 	if err := a.Bots.Remove(id, withMemory); err != nil {
 		return err
 	}
+	a.sweepAutomations()
 	a.registryChanged()
 	return nil
 }

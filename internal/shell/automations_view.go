@@ -553,7 +553,7 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 					s.tryAutomation(f)
 				}
 				ui.Text(c, "试跑会跳过前置检查，按当前设置投递结果。").FontSize(11.5).TextColor(pal.subtle).Grow(1)
-				key := f.opts.Precheck + "\x00" + f.ws
+				key := f.opts.Precheck + "\x00" + f.ws + "\x00" + s.autoDir(f.ws)
 				confirm := f.opts.Precheck != "" && f.mode != "event"
 				label := "保存"
 				if confirm && f.confirm.waiting(key) {

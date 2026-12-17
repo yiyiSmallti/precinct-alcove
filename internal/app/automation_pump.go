@@ -6,27 +6,25 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
-
-type autoCursor struct {
-	Last    time.Time
-	Done    bool
-	Seen    map[string]string
-	Expired bool `json:"-"`
-}
 
 type autoEvent struct {
 	Key, Version              string
 	Subject, Actor, Text, URL string
 	At                        time.Time
+	// When is the best guess at the time of an event whose source gives
+	// none; it decides only whether the event came within the grace.
+	When time.Time
+	// Quiet is a state worth remembering that starts nothing.
+	Quiet bool
+	// Self is an event the signed-in account made itself.
+	Self bool
 }
 
 func (r localRule) matches(e autoEvent) bool {
@@ -50,6 +48,7 @@ func eventNote(r localRule, e autoEvent) string {
 
 func (a *App) pumpAutomations(ctx context.Context, list []bots.Bot) {
 	a.pumpAutoResults(ctx)
+	a.bots.auto.swept.Do(a.sweepAutomations)
 	hooks := false
 	for _, b := range list {
 		if isOrgBot(b.ID) {
@@ -110,7 +109,9 @@ func (a *App) tickAuto(ctx context.Context, r localRule) {
 		a.recordAutoProblem(r.Revision, err)
 		return
 	}
-	if cur.Done {
+	if cur.Done || len(cur.Queue) > 0 {
+		// Left by an exit or by a start that failed.
+		a.recordAutoProblem(r.Revision, a.updateAuto(ctx, r, nil))
 		return
 	}
 	if !r.Once.IsZero() && !r.Once.After(now) {
@@ -118,7 +119,11 @@ func (a *App) tickAuto(ctx context.Context, r localRule) {
 		if r.Event != "" {
 			note = "已到截止时间，请重新检查 " + r.Place + "#" + r.Subject
 		}
-		a.recordAutoProblem(r.Revision, a.commitAuto(ctx, r, cur, []string{note}, true))
+		a.recordAutoProblem(r.Revision, a.updateAuto(ctx, r, func(cur *autoCursor) (bool, error) {
+			cur.queue(autoQueued{Note: note, Scheduled: true})
+			cur.Done = true
+			return true, nil
+		}))
 		return
 	}
 	if r.Event == "webhook" {
@@ -135,20 +140,25 @@ func (a *App) tickAuto(ctx context.Context, r localRule) {
 		}
 		// Only the latest missed slot may be recovered, even across long sleeps.
 		cutoff := now.Add(-time.Duration(r.GraceMinutes) * time.Minute)
+		q := autoQueued{Missed: true, Note: "原定 " + next.Format(time.RFC3339) + "，超出宽限时间"}
 		if next.Before(cutoff) {
 			next = cr.Next(cutoff.Add(-time.Nanosecond))
 		}
-		cur.Last = now
-		var notes []string
 		if !next.IsZero() && !next.After(now) {
 			for n := cr.Next(next); !n.IsZero() && !n.After(now); n = cr.Next(n) {
 				next = n
 			}
-			notes = []string{"原定 " + next.Format(time.RFC3339)}
-		} else {
-			cur.Expired = true
+			q = autoQueued{Note: "原定 " + next.Format(time.RFC3339), Due: next, Scheduled: true}
 		}
-		a.recordAutoProblem(r.Revision, a.commitAuto(ctx, r, cur, notes, true))
+		last := cur.Last
+		a.recordAutoProblem(r.Revision, a.updateAuto(ctx, r, func(cur *autoCursor) (bool, error) {
+			if !cur.Last.Equal(last) {
+				return false, nil // another tick took this slot
+			}
+			cur.Last = now
+			cur.queue(q)
+			return true, nil
+		}))
 		return
 	}
 	// Never hold up the board/peer pump on a filesystem walk or network call.
@@ -181,138 +191,22 @@ func (a *App) tickAuto(ctx context.Context, r localRule) {
 	}()
 }
 
-func (a *App) acceptEvents(ctx context.Context, r localRule, cur autoCursor, events []autoEvent) error {
-	seen := map[string]string{}
-	var notes []string
-	for _, e := range events {
-		version, found := cur.Seen[e.Key]
-		seen[e.Key] = e.Version
-		if found && version == e.Version || !found && !e.At.IsZero() && !e.At.After(cur.Last) || cur.Seen == nil && e.At.IsZero() {
-			continue
-		}
-		if r.Event == "linear.issue_moved" && !found {
-			continue
-		}
-		if r.Event == "linear.assigned" && e.Actor == "" {
-			continue
-		}
-		if r.matches(e) {
-			notes = append(notes, eventNote(r, e))
-		}
-	}
-	if r.Event == "file" {
-		for name := range cur.Seen {
-			if _, ok := seen[name]; !ok {
-				e := autoEvent{Subject: name, Text: "删除 " + name}
-				if r.matches(e) {
-					notes = append(notes, eventNote(r, e))
-				}
-			}
-		}
-		// A checkout may touch thousands of files at once. One prompt per poll.
-		if len(notes) > 0 {
-			notes = []string{strings.Join(notes[:min(10, len(notes))], "\n") + fmt.Sprintf("\n共 %d 个文件变化", len(notes))}
-		}
-	}
-	if cur.Seen != nil && maps.Equal(cur.Seen, seen) {
-		return nil
-	}
-	cur.Seen = seen
-	return a.commitAuto(ctx, r, cur, notes, false)
-}
-
-// Re-check the revision under the edit lock: a poll may finish after a
-// pause, edit, removal, deadline or another matching webhook.
-func (a *App) commitAuto(ctx context.Context, r localRule, cur autoCursor, notes []string, scheduled bool) error {
-	st := &a.bots.auto
-	st.edit.Lock()
-	defer st.edit.Unlock()
-	tr, ok := a.findRuleTrigger(r.Bot, r.Trigger.ID)
-	if !ok || tr.Paused || tr.LocalRule != r.Revision {
-		return ErrNoSuchAutomation
-	}
-	if r.Bot != bots.IndexID {
-		if _, ok := a.localBot(r.Bot); !ok {
-			return ErrNoSuchAutomation
-		}
-	}
-	prev, err := a.cursor(r)
-	if err != nil {
-		return err
-	}
-	if prev.Done {
-		return nil
-	}
-	if r.Event == "" && !cur.Last.After(prev.Last) && r.Once.IsZero() {
-		return nil
-	}
-	if r.Event != "" && r.Event != "webhook" && !scheduled && prev.Seen != nil && maps.Equal(prev.Seen, cur.Seen) {
-		return nil
-	}
-	if r.Event == "webhook" && !scheduled {
-		if prev.Seen == nil {
-			prev.Seen = map[string]string{}
-		}
-		for k, v := range cur.Seen {
-			if _, ok := prev.Seen[k]; ok {
-				return errors.New("重复请求")
-			}
-			prev.Seen[k] = v
-		}
-		for k, v := range prev.Seen {
-			if v < a.now().UTC().Add(-6*time.Minute).Format(time.RFC3339) {
-				delete(prev.Seen, k)
-			}
-		}
-		cur = prev
-	}
-	if cur.Expired {
-		now := a.now()
-		c := scheduleCard(r.Bot, r.Trigger, "超出宽限时间")
-		c.State, c.Note = board.Cancelled, "超过宽限时间，已跳过"
-		c.Runs = []board.Run{{Result: "skipped_grace", Started: now, Ended: now}}
-
-		if _, err := a.storeCard(ctx, c); err != nil {
-			return err
-		}
-	}
-	for _, note := range notes {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		c := scheduleCard(r.Bot, tr, note)
-		if len(c.Body) > board.MaxBody {
-			c.Body = strings.ToValidUTF8(c.Body[:board.MaxBody-4], "") + "…"
-		}
-		if _, err := a.startAutomation(ctx, r, c, scheduled); err != nil {
-			return err
-		}
-		if !r.Once.IsZero() {
-			cur.Done = true
-			break
-		}
-	}
-	if err := fsutil.WriteJSON(a.autoPath("events", r.cursorID()), cur, 0600); err != nil {
-		return err
-	}
-	if cur.Done {
-		return a.pauseAutomation(r.Bot, tr.ID, true)
-	}
-	return nil
-}
-
 func (a *App) pollAuto(ctx context.Context, r localRule) ([]autoEvent, error) {
 	switch {
 	case strings.HasPrefix(r.Event, "github."):
-		return githubEvents(ctx, r, a.autoGitHub(ctx, r.Trigger.Workspace))
+		return ownedGitHubEvents(ctx, r, a.autoGitHub(ctx, r.Trigger.Workspace))
 	case strings.HasPrefix(r.Event, "linear."):
 		key, err := a.Creds.Secrets.Get(r.TokenKey)
 		if err != nil {
 			return nil, errors.New("无法读取 Linear 令牌")
 		}
-		return linearEvents(ctx, r, string(key), "https://api.linear.app/graphql")
+		cur, err := a.cursor(r)
+		if err != nil {
+			return nil, err
+		}
+		return linearEvents(ctx, r, string(key), cur.since(), linearEndpoint)
 	}
-	w, err := a.autoFolder(r.Trigger.Workspace)
+	w, err := a.ruleFolder(r)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +240,7 @@ func (a *App) pollAuto(ctx context.Context, r localRule) ([]autoEvent, error) {
 		if err != nil {
 			return err
 		}
-		events = append(events, autoEvent{Key: rel, Subject: rel, Version: fmt.Sprint(info.ModTime().UnixNano(), "/", info.Size()), Text: "新增或修改 " + rel})
+		events = append(events, autoEvent{Key: rel, Subject: rel, Version: fmt.Sprint(info.ModTime().UnixNano(), "/", info.Size()), Text: "新增或修改 " + rel, When: info.ModTime()})
 		return nil
 	})
 	return events, err

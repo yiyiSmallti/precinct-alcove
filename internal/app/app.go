@@ -132,6 +132,8 @@ type Config struct {
 	// Notify shows a system notification (a bot started working on this
 	// device for another one); nil shows none.
 	Notify func(title, body string)
+	// CanNotify reports whether Notify reaches the system; nil: it does.
+	CanNotify func() bool
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
@@ -927,6 +929,11 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	if task != nil {
+		if p := a.autoProcess(task.ID); p != nil {
+			return p, nil
+		}
+	}
 	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())
@@ -1635,6 +1642,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	// exactly those, so the comparisons below never ran for them and a
 	// switch of model or credential kept the old process (and the old
 	// model) running.
+	spec.Session = autoLane(ctx)
 	k := spec.Key()
 	if p := a.Runtimes.Get(k); p != nil && p.Spec.Owner == spec.Owner &&
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&

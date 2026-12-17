@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -119,9 +121,34 @@ func (a *App) autoHook(ctx context.Context) http.Handler {
 			w.WriteHeader(204)
 			return
 		}
-		cur := autoCursor{Seen: map[string]string{hex.EncodeToString(sig): time.Unix(sec, 0).UTC().Format(time.RFC3339)}}
-		if err := a.commitAuto(ctx, r, cur, []string{eventNote(r, e)}, false); err != nil {
+		err = a.updateAuto(ctx, r, func(cur *autoCursor) (bool, error) {
+			now, id := a.now().UTC(), hex.EncodeToString(sig)
+			if _, ok := cur.Seen[id]; ok {
+				return false, errAutoRepeat
+			}
+			stale := now.Add(-6 * time.Minute).Format(time.RFC3339)
+			maps.DeleteFunc(cur.Seen, func(_, at string) bool { return at < stale })
+			if cur.Seen == nil {
+				cur.Seen = map[string]string{}
+			}
+			cur.Seen[id] = time.Unix(sec, 0).UTC().Format(time.RFC3339)
+			cur.queue(autoQueued{Note: eventNote(r, e), Due: now})
+			return true, nil
+		})
+		var start errAutoStart
+		switch {
+		case errors.As(err, &start):
+			// The call is saved and starts at a later tick: the caller must
+			// not send it again.
+			a.recordAutoProblem(r.Revision, err)
+		case errors.Is(err, errAutoRepeat):
 			w.WriteHeader(409)
+			return
+		case errors.Is(err, ErrNoSuchAutomation):
+			http.NotFound(w, req)
+			return
+		case err != nil:
+			w.WriteHeader(503)
 			return
 		}
 		w.WriteHeader(202)

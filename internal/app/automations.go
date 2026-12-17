@@ -76,6 +76,8 @@ type AutoRun struct {
 type AutomationInput struct {
 	Options          AutomationOptions
 	Token, ResultURL string `json:"-"`
+	// Folder is the workspace folder the owner agreed to run a command in.
+	Folder string
 	// ID is the trigger being edited; "" makes a new one.
 	ID        string
 	Bot       string
@@ -346,6 +348,7 @@ func (a *App) SaveAutomation(in AutomationInput) (Automation, error) {
 		}
 		trs = append(trs, next)
 	}
+	defer a.sweepRules()
 	rule, err := a.prepareRule(in, next, old, false)
 	if err != nil {
 		return Automation{}, err
@@ -431,6 +434,7 @@ func (a *App) pauseAutomation(bot, id string, paused bool) error {
 	if err != nil {
 		return err
 	}
+	defer a.sweepRules()
 	before := slices.Clone(trs)
 	changed := false
 	for i, tr := range trs {
@@ -495,6 +499,7 @@ func (a *App) RemoveAutomation(bot, id string) error {
 	if err := a.setBotTriggers(bot, trs, out); err != nil {
 		return err
 	}
+	a.sweepRules()
 	a.kickBots()
 	a.botsChanged()
 	return nil
@@ -524,6 +529,8 @@ func (a *App) TryAutomation(ctx context.Context, in AutomationInput) (board.Card
 	if err := a.checkWorkspace(in.Workspace); err != nil {
 		return board.Card{}, err
 	}
+	a.bots.auto.edit.Lock()
+	defer a.bots.auto.edit.Unlock()
 	tr := bots.Trigger{Kind: "schedule", ID: in.ID, Cron: in.Cron, TZ: in.TZ, Card: in.Name, Prompt: in.Prompt, Workspace: in.Workspace}
 	old, _ := a.findRuleTrigger(in.Bot, in.ID)
 	rule, err := a.prepareRule(in, tr, old, true)

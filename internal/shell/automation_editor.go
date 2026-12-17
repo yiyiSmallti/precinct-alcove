@@ -23,7 +23,7 @@ type autoChoice struct{ id, label string }
 var autoTimes = []autoChoice{{"daily", "每天"}, {"weekly", "每周"}, {"weekdays", "工作日"}, {"hourly", "每小时"}, {"cron", "Cron"}, {"once", "一次性"}, {"event", "事件"}}
 var autoSources = []autoChoice{
 	{"github.pr_opened", "GitHub 新 PR"}, {"github.watch", "盯 PR"}, {"github.review", "GitHub 评审"}, {"github.ci_failed", "GitHub CI 失败"}, {"github.comment", "GitHub 评论"}, {"github.tag", "GitHub 推送标签"}, {"github.issue_opened", "GitHub 新 Issue"},
-	{"linear.issue_created", "Linear 新问题"}, {"linear.issue_moved", "Linear 状态变更"}, {"linear.assigned", "Linear 指派给我"}, {"webhook", "本机 Webhook"}, {"file", "文件变化"},
+	{"linear.issue_created", "Linear 新问题"}, {"linear.issue_moved", "Linear 状态变更"}, {"linear.assigned", "Linear 指派给我"}, {"linear.mentioned", "Linear 提及我"}, {"webhook", "本机 Webhook"}, {"file", "文件变化"},
 }
 
 func newAutoEditor() autoEditor {
@@ -113,6 +113,22 @@ func autoSubject(n string) string {
 	return " · " + n
 }
 
+// hasGrace is whether the form asks how late a run may still start. A webhook
+// call comes only while Alcove runs, and a one-time run is never too late.
+func (f *autoForm) hasGrace() bool {
+	return f.mode != "once" && !(f.mode == "event" && f.opts.Event == "webhook")
+}
+
+// autoDir is the folder of a workspace as the form shows it.
+func (s *Shell) autoDir(ws string) string {
+	for _, w := range s.workspaces {
+		if w.ID == ws {
+			return w.Dir
+		}
+	}
+	return ""
+}
+
 func (s *Shell) automationInput(f *autoForm) (app.AutomationInput, error) {
 	in := app.AutomationInput{ID: f.id, Bot: f.bot, Name: f.name, Prompt: f.prompt, Workspace: f.ws, TZ: strings.TrimSpace(f.zone), Paused: f.paused, Options: f.opts, Token: f.token, ResultURL: f.resultURL}
 	if in.TZ == "" {
@@ -123,16 +139,20 @@ func (s *Shell) automationInput(f *autoForm) (app.AutomationInput, error) {
 	if f.mode != "event" {
 		o.Event, o.Place, o.Subject, o.Contains, o.From, o.Except, o.Project = "", "", "", "", "", "", ""
 	}
+	if o.Event != "github.pr_opened" {
+		o.IncludeSelf = false
+	}
 	if f.mode == "event" {
 		o.Precheck = ""
 	}
 	var err error
-	if f.mode != "once" && f.mode != "event" {
+	if f.hasGrace() {
 		if o.GraceMinutes, err = strconv.Atoi(f.grace); err != nil || o.GraceMinutes < 1 {
 			return in, fmt.Errorf("宽限时间请填正整数分钟")
 		}
 	}
 	if o.Precheck != "" {
+		in.Folder = s.autoDir(f.ws)
 		if o.TimeoutSeconds, err = strconv.Atoi(f.timeout); err != nil || o.TimeoutSeconds < 1 {
 			return in, fmt.Errorf("超时请填正整数秒")
 		}
@@ -268,6 +288,7 @@ func (s *Shell) autoSource(c *ui.Context, pal *palette, f *autoForm) {
 		for _, v := range autoSources {
 			if m.Item(v.label).Radio(v.id == o.Event).Chosen() && v.id != o.Event {
 				o.Event, o.Place, o.Subject, o.From, o.Except, o.Project = v.id, "", "", "", "", ""
+				o.IncludeSelf = false
 				f.once, f.token, f.filters = "", "", false
 			}
 		}
@@ -314,7 +335,7 @@ func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 				textField(c, pal, &o.Subject, btnS, true).Label("事件对象").Placeholder("PR 编号或问题标识").Width(160)
 			}
 			textField(c, pal, &o.Contains, btnS, true).Label("包含文本").Placeholder("包含文本，不区分大小写").Grow(1)
-			if o.Event != "file" && o.Event != "github.tag" && o.Event != "linear.issue_moved" {
+			if o.Event != "file" && o.Event != "github.tag" {
 				if smallButton(c, btnGhost, "人员筛选").Clicked() {
 					f.filters = !f.filters
 				}
@@ -329,8 +350,17 @@ func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 				textField(c, pal, &o.Except, btnS, true).Label("排除").Placeholder("排除，逗号分隔").Grow(1)
 			})
 		}
+		switch o.Event {
+		case "github.pr_opened":
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				toggle(c, &o.IncludeSelf).Label("包括我自己新建的 PR")
+				ui.Text(c, "包括我自己（gh 登录的账号）新建的 PR").FontSize(12).TextColor(pal.subtle)
+			})
+		case "github.comment", "github.review", "github.issue_opened", "github.watch":
+			ui.Text(c, "gh 登录的账号自己的操作不会触发，避免任务回复后再次启动自己。").FontSize(11.5).TextColor(pal.subtle)
+		}
 		if o.Event == "github.watch" {
-			ui.Text(c, "评审、评论、检查结束、冲突、合并或关闭时运行一次，默认两小时后兜底。").FontSize(11.5).TextColor(pal.subtle)
+			ui.Text(c, "评审、评论、全部检查结束、冲突、合并或关闭时运行一次，默认两小时后兜底。").FontSize(11.5).TextColor(pal.subtle)
 			textField(c, pal, &f.once, btnS, true).Label("截止时间").Placeholder("可选截止时间，年-月-日 时:分")
 		}
 	})
@@ -341,7 +371,9 @@ func (s *Shell) autoSettings(c *ui.Context, pal *palette, f *autoForm) {
 	s.formRow(c, pal, "运行设置", func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			label := "执行者、环境与结果"
-			if f.mode != "event" {
+			if f.mode == "event" && f.hasGrace() {
+				label = "宽限、执行者、环境与结果"
+			} else if f.mode != "event" {
 				label = "时区、宽限、前置检查与执行设置"
 			}
 			if f.advanced {
@@ -391,6 +423,15 @@ func (s *Shell) autoSettings(c *ui.Context, pal *palette, f *autoForm) {
 			})
 		})
 	}
+	if f.mode == "event" && f.hasGrace() {
+		s.formRow(c, pal, "错过宽限", func() {
+			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "发生后").FontSize(12)
+				textField(c, pal, &f.grace, btnS, true).Label("宽限分钟").Width(72)
+				ui.Text(c, "分钟内仍会处理，更早的只记入历史").FontSize(12)
+			})
+		})
+	}
 	if f.mode != "event" {
 		s.formRow(c, pal, "前置检查", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -399,7 +440,10 @@ func (s *Shell) autoSettings(c *ui.Context, pal *palette, f *autoForm) {
 				ui.Text(c, "秒超时").FontSize(12)
 			})
 			if o.Precheck != "" {
-				ui.Text(c, "命令会在原文件夹以本机权限自动执行，请只填写可信命令，不要写入密钥。").FontSize(12).TextColor(c.Theme().Danger)
+				ui.Text(c, "命令会在原文件夹以本机权限自动执行，请只填写可信命令，不要写入密钥。文件夹更换后需重新保存确认。").FontSize(12).TextColor(c.Theme().Danger)
+				if dir := s.autoDir(f.ws); dir != "" {
+					ui.Text(c, "执行位置："+dir).FontSize(12).TextColor(pal.subtle).Selectable()
+				}
 			}
 		})
 	}
