@@ -44,10 +44,44 @@ func (k chord) validate() error {
 		}
 		return fmt.Errorf("请同时按住 %s，或使用 F1 至 F12", mods)
 	}
-	if k.mods == ui.Cmd && slices.Contains([]ui.Key{ui.KeyF, ui.KeyS, ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyA, ui.KeyQ, ui.KeyW}, k.key) {
+	if k.mods & ^ui.Shift == ui.Alt && k.key == ui.KeyF4 {
+		return fmt.Errorf("Alt+F4 用于关闭窗口，请换一个组合键")
+	}
+	if k.mods == ui.Cmd && slices.Contains([]ui.Key{ui.KeyS, ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyA, ui.KeyQ, ui.KeyW}, k.key) {
 		return fmt.Errorf("该组合键已用于编辑、搜索或窗口操作")
 	}
+	if k.takenByInput() {
+		return fmt.Errorf("该组合键在输入框中会先被文本编辑使用")
+	}
 	return nil
+}
+
+// takenByInput reports keys mygo text inputs take before window shortcuts, so
+// a recorded chord must not promise to work while the cursor is in a field.
+func (k chord) takenByInput() bool {
+	m := k.mods & ^ui.Shift
+	switch k.key {
+	case ui.KeyBackspace, ui.KeyLeft, ui.KeyRight, ui.KeyHome, ui.KeyEnd, ui.KeyDelete,
+		ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown:
+		return true
+	}
+	if m == ui.Cmd && slices.Contains([]ui.Key{ui.KeyA, ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyY}, k.key) {
+		return true
+	}
+	if ui.Cmd == ui.Super && m == ui.Ctrl && slices.Contains([]ui.Key{ui.KeyA, ui.KeyB, ui.KeyD, ui.KeyE, ui.KeyF, ui.KeyH, ui.KeyK, ui.KeyN, ui.KeyP}, k.key) {
+		return true
+	}
+	if ui.Cmd == ui.Super && m == ui.Alt {
+		switch k.key {
+		case ui.KeyEnter, ui.KeyTab, ui.KeyEscape:
+			return false
+		}
+		if k.key >= ui.KeyF1 && k.key <= ui.KeyF12 {
+			return false
+		}
+		return keyNames[k.key] != ""
+	}
+	return false
 }
 
 func parseChord(str string) (chord, error) {
@@ -129,6 +163,7 @@ var windowShortcuts = []shortcutDef{
 	{"new", "新任务", chord{ui.Cmd, ui.KeyN}, (*Shell).newTaskHere},
 	{"waiting", "看板 · 待处理", chord{ui.Cmd, ui.Key1}, (*Shell).showWaiting},
 	{"tasks", "看板 · 任务", chord{ui.Cmd, ui.Key2}, func(s *Shell) { s.page = PageTasks }},
+	{"find", "看板 · 搜索任务", chord{ui.Cmd, ui.KeyF}, (*Shell).focusBoardSearch},
 	{"settings", "设置", chord{ui.Cmd, ui.KeyComma}, func(s *Shell) { s.page = PageSettings }},
 	{"previous", "上一个任务", chord{ui.Cmd | ui.Shift, ui.KeyBracketLeft}, func(s *Shell) { s.stepTask(-1) }},
 	{"next", "下一个任务", chord{ui.Cmd | ui.Shift, ui.KeyBracketRight}, func(s *Shell) { s.stepTask(1) }},
@@ -139,6 +174,12 @@ var windowShortcuts = []shortcutDef{
 	{"browser", "切换浏览器", chord{ui.Cmd | ui.Shift, ui.KeyB}, toggleSide(tabBrowser)},
 	{"terminal", "切换终端", chord{ui.Cmd, ui.KeyJ}, toggleSide(tabTerminal)},
 	{"background", "切换后台任务", chord{ui.Cmd | ui.Shift, ui.KeyK}, toggleSide(tabBackground)},
+}
+
+func (s *Shell) focusBoardSearch() {
+	if s.page == PageTasks {
+		s.boardFocus = true
+	}
 }
 
 func toggleSide(kind tabKind) func(*Shell) {
@@ -153,26 +194,19 @@ type shortcutState struct {
 	file           *keybindings.File
 	overrides      map[string][]chord
 	query, problem string
+	fileProblem    string // unreadable entries still in the file
 	failed         string // the command problem is about, "" for the whole file
 	filter         int    // shortcutFilters
 	recorder       *shortcutRecorder
 }
 
-func (s *Shell) loadShortcuts() {
-	if s.App == nil {
-		return
-	}
-	st := shortcutState{overrides: make(map[string][]chord), query: s.keys.query, filter: s.keys.filter}
-	defer func() { s.keys = st }()
-	file, err := keybindings.Load(s.App.Layout.Root)
-	if err != nil {
-		st.problem = err.Error()
-		return
-	}
-	st.file = file
+// parse rereads the loaded file's entries, so a save of one command keeps
+// the warnings for any other entry still wrong in the file.
+func (st *shortcutState) parse() {
+	st.overrides = make(map[string][]chord)
 	var problems []string
 	for _, d := range windowShortcuts {
-		vals, err := file.Get(d.id)
+		vals, err := st.file.Get(d.id)
 		if vals == nil && err == nil {
 			continue
 		}
@@ -193,7 +227,23 @@ func (s *Shell) loadShortcuts() {
 			problems = append(problems, d.title+"："+err.Error()+"，暂用默认按键")
 		}
 	}
-	st.problem = strings.Join(problems, "\n")
+	st.fileProblem = strings.Join(problems, "\n")
+}
+
+func (s *Shell) loadShortcuts() {
+	if s.App == nil {
+		return
+	}
+	st := shortcutState{overrides: make(map[string][]chord), query: s.keys.query, filter: s.keys.filter}
+	defer func() { s.keys = st }()
+	file, err := keybindings.Load(s.App.Layout.Root)
+	if err != nil {
+		st.problem, st.fileProblem = err.Error(), err.Error()
+		return
+	}
+	st.file = file
+	st.parse()
+	st.problem = st.fileProblem
 }
 
 func (st *shortcutState) bindings(d shortcutDef) []chord {
@@ -242,11 +292,8 @@ func (st *shortcutState) save(d shortcutDef, keys []chord) error {
 	if err := st.file.Set(d.id, vals); err != nil {
 		return err
 	}
-	if keys == nil {
-		delete(st.overrides, d.id)
-	} else {
-		st.overrides[d.id] = keys
-	}
+	st.parse()
+	st.problem, st.failed = st.fileProblem, ""
 	return nil
 }
 

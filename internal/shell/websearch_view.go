@@ -89,7 +89,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 	}
 	defOpen := f.problem != "" || f.err != "" || f.testing || f.result != ""
 	s.collapsibleGroup(c, pal, "model:websearch", "联网搜索", pick, defOpen, func() {
-		prefRow(c, pal, "搜索方式", "", func() {
+		prefRowKey(c, pal, "model:websearch:kind", "搜索方式", "", func() {
 			var options []string
 			for _, ch := range choices {
 				options = append(options, ch.label)
@@ -138,7 +138,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					def = credentials.ModelOf(cr)
 				}
 			}
-			prefRow(c, pal, "搜索用的模型", "", func() {
+			prefRowKey(c, pal, "model:websearch:model", "搜索用的模型", "", func() {
 				textField(c, pal, &f.model, btnM, true).Placeholder(def).Grow(1)
 				if strings.TrimSpace(f.model) != cur.Model && button(c, btnSecondary, "保存").Clicked() {
 					st := s.settings
@@ -162,7 +162,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					}
 				}()
 			}
-			prefRow(c, pal, "API 密钥", hint, func() {
+			prefRowKey(c, pal, "model:websearch:key", "API 密钥", hint, func() {
 				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + " 的 API 密钥").Grow(1)
 				if strings.TrimSpace(f.key) != "" && button(c, btnSecondary, "保存").Clicked() {
 					key := strings.TrimSpace(f.key)
@@ -184,7 +184,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					}
 				}
 			})
-			prefRow(c, pal, "接口地址", "", func() {
+			prefRowKey(c, pal, "model:websearch:url", "接口地址", "", func() {
 				textField(c, pal, &f.baseURL, btnM, true).Placeholder(api.Base).Grow(1)
 				if strings.TrimSpace(f.baseURL) != cur.BaseURL && button(c, btnSecondary, "保存").Clicked() {
 					st := s.settings

@@ -16,7 +16,7 @@ func TestShortcutBindings(t *testing.T) {
 			t.Fatalf("%s %v %v", d.id, k, err)
 		}
 	}
-	for _, bad := range []string{"Q", "Shift+P", "Mod+Mod+U", "Mod+Escape", "Ctrl+NotAKey", "Mod+F"} {
+	for _, bad := range []string{"Q", "Shift+P", "Mod+Mod+U", "Mod+Escape", "Ctrl+NotAKey", "Mod+Left", "Mod+Backspace", "Alt+Up", "Mod+Shift+C", "Alt+F4"} {
 		if _, err := parseChord(bad); err == nil {
 			t.Errorf("accepted %s", bad)
 		}

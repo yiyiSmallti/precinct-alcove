@@ -109,13 +109,22 @@ func (s *Shell) lookupPalette() []command {
 // paletteCache keeps what one opening of the palette read from disk, so each
 // letter typed doesn't read it again. A nil one keeps nothing.
 type paletteCache struct {
-	mu    sync.Mutex
-	texts map[string][]string // a saved conversation's messages, by document
-	files map[string][]string // a folder's files, relative and slashed
+	mu      sync.Mutex
+	texts   map[string][]string // a saved conversation's messages, by document
+	files   map[string][]string // a folder's files, relative and slashed
+	pending map[string]*fileListJob
+}
+
+// fileListJob is one folder listing shared by the queries typed while it runs:
+// a canceled query doesn't restart a big folder's walk for the next letter.
+type fileListJob struct {
+	done  chan struct{}
+	files []string
+	err   error
 }
 
 func newPaletteCache() *paletteCache {
-	return &paletteCache{texts: map[string][]string{}, files: map[string][]string{}}
+	return &paletteCache{texts: map[string][]string{}, files: map[string][]string{}, pending: map[string]*fileListJob{}}
 }
 
 func (p *paletteCache) messages(doc chatDocument) []string {
@@ -134,28 +143,69 @@ func (p *paletteCache) messages(doc chatDocument) []string {
 	return texts
 }
 
+// A non-git folder can be a home directory: cap its listing in count and time
+// so the palette stays useful instead of walking everything.
+const (
+	maxListFiles   = 4000
+	maxListEntries = 20000
+	maxListTime    = 2 * time.Second
+)
+
 func (p *paletteCache) list(ctx context.Context, dir string) ([]string, error) {
-	if p != nil {
-		p.mu.Lock()
-		files, ok := p.files[dir]
+	if p == nil {
+		return listFiles(ctx, dir)
+	}
+	p.mu.Lock()
+	if files, ok := p.files[dir]; ok {
 		p.mu.Unlock()
-		if ok {
-			return files, nil
+		return files, nil
+	}
+	if job := p.pending[dir]; job != nil {
+		p.mu.Unlock()
+		select {
+		case <-job.done:
+			return job.files, job.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
-	files, err := listFiles(ctx, dir)
-	if err == nil && p != nil {
-		p.mu.Lock()
-		p.files[dir] = files
-		p.mu.Unlock()
+	if p.pending == nil {
+		p.pending = map[string]*fileListJob{}
 	}
-	return files, err
+	job := &fileListJob{done: make(chan struct{})}
+	p.pending[dir] = job
+	p.mu.Unlock()
+	go func() {
+		// Keep listing when one query is superseded, bounded by its own time
+		// and entry limits, so the next letter waits on the same walk.
+		lctx, cancel := context.WithTimeout(context.Background(), maxListTime)
+		defer cancel()
+		files, err := listFiles(lctx, dir)
+		p.mu.Lock()
+		if err == nil {
+			p.files[dir] = files
+		}
+		job.files, job.err = files, err
+		delete(p.pending, dir)
+		p.mu.Unlock()
+		close(job.done)
+	}()
+	select {
+	case <-job.done:
+		return job.files, job.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // listFiles lists a folder's files: what git doesn't ignore in a repository,
 // elsewhere everything but hidden files. Links and dependency trees are not
-// entered.
+// entered. A folder too big to list in maxListTime is returned in part.
 func listFiles(ctx context.Context, dir string) ([]string, error) {
+	return listFilesLimited(ctx, dir, maxListFiles, maxListEntries)
+}
+
+func listFilesLimited(ctx context.Context, dir string, maxFiles, maxEntries int) ([]string, error) {
 	// The folder's own config must not get to run its file monitor.
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
 	cmd.Dir = dir
@@ -164,11 +214,15 @@ func listFiles(ctx context.Context, dir string) ([]string, error) {
 		for _, rel := range strings.Split(string(out), "\x00") {
 			if rel != "" && !strings.Contains("/"+rel, "/node_modules/") {
 				files = append(files, rel)
+				if len(files) >= maxFiles {
+					break
+				}
 			}
 		}
-		return files, ctx.Err()
+		return files, nil
 	}
 	var files []string
+	visited := 0
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -181,6 +235,10 @@ func listFiles(ctx context.Context, dir string) ([]string, error) {
 		}
 		if path == dir {
 			return nil
+		}
+		visited++
+		if visited > maxEntries || len(files) >= maxFiles {
+			return fs.SkipAll
 		}
 		if d.IsDir() {
 			if strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" {
@@ -196,6 +254,9 @@ func listFiles(ctx context.Context, dir string) ([]string, error) {
 		}
 		return nil
 	})
+	if err == context.DeadlineExceeded {
+		return files, nil
+	}
 	return files, err
 }
 

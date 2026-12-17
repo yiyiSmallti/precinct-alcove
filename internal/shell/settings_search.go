@@ -135,14 +135,14 @@ func (s *Shell) settingCommands() []command {
 		row(tabModel, "", "已连接的服务", "默认模型 凭据")
 		row(tabModel, "model:advanced", "后台活用的模型", "工具模型 高级设置")
 	}
-	row(tabModel, "model:websearch", "搜索方式", "联网搜索 搜索用的模型 API 密钥 接口地址 web search")
+	add(tabModel, "model:websearch", "model:websearch:kind", "搜索方式", "联网搜索 搜索用的模型 API 密钥 接口地址 web search")
 	switch s.settings.WebSearch.Kind {
 	case app.SearchModel:
-		row(tabModel, "model:websearch", "搜索用的模型", "联网搜索")
+		add(tabModel, "model:websearch", "model:websearch:model", "搜索用的模型", "联网搜索")
 	case "":
 	default:
-		row(tabModel, "model:websearch", "API 密钥", "联网搜索 key")
-		row(tabModel, "model:websearch", "接口地址", "联网搜索 API")
+		add(tabModel, "model:websearch", "model:websearch:key", "API 密钥", "联网搜索 key")
+		add(tabModel, "model:websearch", "model:websearch:url", "接口地址", "联网搜索 API")
 	}
 	row(tabModel, "model:advanced", "自动压缩", "高级设置 上下文 context compact")
 	row(tabModel, "model:advanced", "压缩时机", "高级设置 上下文 阈值 threshold")
@@ -150,6 +150,15 @@ func (s *Shell) settingCommands() []command {
 	row(tabAgents, "", "新任务默认用", "默认执行者 agent runtime")
 	row(tabAgents, "agents:task-defaults", s.agentName()+" 派的任务", "自动化默认执行者")
 	row(tabAgents, "agents:task-defaults", "定时任务", "自动化默认执行者")
+	running := 0
+	if s.isRemote() {
+		running = len(s.remote.remoteRuntimes)
+	} else if s.App != nil {
+		running = len(s.App.RunningRuntimes())
+	}
+	if running > 0 {
+		add(tabAgents, "agents:running", "agents:running", "正在运行的执行者", "执行者 运行中 停止 runtime")
+	}
 	if !s.isRemote() {
 		installable := s.agents.report == nil
 		if report := s.agents.report; report != nil {
@@ -181,6 +190,9 @@ func (s *Shell) settingCommands() []command {
 	row(tabOther, "other:advanced", "诊断包", "高级与诊断 导出日志 diagnostics")
 	if s.App != nil && s.App.DefaultScratchDir() != "" {
 		row(tabOther, "other:advanced", "默认文件夹", "目录 scratch")
+	}
+	for _, v := range s.activeLayerViews() {
+		add(tabOther, "other:advanced", "layer:"+v.ws.ID, "会话层 · "+s.wsName(v.ws), "会话层 占用 清理 空间 layers")
 	}
 	if s.Updater != nil && s.Updater.Enabled() {
 		row(tabOther, "", "自动下载更新", "update")

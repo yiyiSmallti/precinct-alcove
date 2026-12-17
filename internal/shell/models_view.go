@@ -516,7 +516,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	// The GLM Coding gateway's key is one a ZCode sign-in mints: the
 	// browser signs in, and the key lands here on its own.
 	zcode := p.ID == credentials.ZaiCodingCN
-	prefRow(c, pal, "名称", "", func() {
+	prefRowKey(c, pal, "model:add:name", "名称", "", func() {
 		name := p.Name + " 个人"
 		if custom {
 			name = "公司网关"
@@ -528,10 +528,10 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		return
 	}
 	if custom {
-		prefRow(c, pal, "接口地址", "", func() {
+		prefRowKey(c, pal, "model:add:url", "接口地址", "", func() {
 			textField(c, pal, &f.baseURL, btnM, usable).Placeholder("https://api.example.com/v1").Grow(1)
 		})
-		prefRow(c, pal, "协议", "", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260).Disabled(f.saving) })
+		prefRowKey(c, pal, "model:add:protocol", "协议", "", func() { ui.Select(c, &f.protocol, protocolNames()).Width(260).Disabled(f.saving) })
 	}
 	keyPlaceholder := "粘贴 " + p.Name + " 的 API 密钥"
 	if custom {
@@ -541,7 +541,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	if zcode {
 		keyHint = "或用 ZCode 登录拿到"
 	}
-	prefRow(c, pal, "API 密钥", keyHint, func() {
+	prefRowKey(c, pal, "model:add:key", "API 密钥", keyHint, func() {
 		in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
 		if keyPlaceholder != "" {
 			in.Placeholder(keyPlaceholder)
@@ -563,11 +563,11 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		}
 	})
 	if custom {
-		prefRow(c, pal, "模型", "", func() {
+		prefRowKey(c, pal, "model:add:model", "模型", "", func() {
 			textField(c, pal, &f.model, btnM, usable).Placeholder("例如：qwen3-coder").Grow(1)
 		})
 	} else if p.BaseEnv != "" {
-		prefRow(c, pal, "接口地址", "", func() {
+		prefRowKey(c, pal, "model:add:url", "接口地址", "", func() {
 			textField(c, pal, &f.baseURL, btnM, usable).Placeholder("可选，默认地址").Grow(1)
 		})
 	}

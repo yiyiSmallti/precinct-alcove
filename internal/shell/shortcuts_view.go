@@ -39,7 +39,6 @@ func (s *Shell) shortcutDialog(c *ui.Context, pal *palette) {
 				r.problem = err.Error()
 			} else {
 				s.keys.recorder = nil
-				s.keys.problem, s.keys.failed = "", ""
 				c.Invalidate()
 				return
 			}
@@ -153,7 +152,6 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 			revealSetting(c, pal, row, "shortcut:"+d.id)
 			row.Children(func() {
 				update := func(next []chord) {
-					st.problem, st.failed = "", ""
 					if err := st.save(d, next); err != nil {
 						st.problem, st.failed = err.Error(), d.id
 					}

@@ -260,12 +260,13 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 	if hasRows {
 		s.boardFilter(c, pal, rows)
 		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-			Label("搜索编号或标题").Placeholder("搜索任务").Tooltip(withKey("搜索编号、标题、文件夹或执行者", "F"))
-		if c.Shortcut(ui.Cmd, ui.KeyF) {
+			Label("搜索编号或标题").Placeholder("搜索任务").Tooltip(s.shortcutTip("搜索编号、标题、文件夹或执行者", "find"))
+		if s.boardFocus {
 			field.Focus()
 		}
 		submitted = field.Submitted()
 	}
+	s.boardFocus = false
 	if v := s.view(s.curWS); v != nil {
 		s.newEntryButton(c, pal, v)
 	} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {

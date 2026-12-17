@@ -447,11 +447,17 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 // after them. It is the form row every page uses (formField): in a narrow
 // window the label sits over the control instead.
 func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
+	prefRowKey(c, pal, label, label, hint, control)
+}
+
+// prefRowKey is prefRow with its own search target, for a label another row
+// on the same or another page also uses.
+func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) {
 	row := formField(c, label, hint, narrowForm(c), control).
 		Padding(12, 16).
 		BorderWidth(0, 0, 1, 0).
 		BorderColor(pal.hairline)
-	revealSetting(c, pal, row, label)
+	revealSetting(c, pal, row, key)
 }
 
 // modeCard is a small picture of the window in a mode, to choose it.

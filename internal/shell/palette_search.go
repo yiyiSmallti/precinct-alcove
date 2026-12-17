@@ -136,6 +136,10 @@ func (s *Shell) paletteActions() []command {
 	v := s.pageView()
 	for _, d := range windowShortcuts {
 		switch d.id {
+		case "find":
+			if s.page != PageTasks {
+				continue
+			}
 		case "previous", "next":
 			if v == nil || len(v.tasks) == 0 {
 				continue
