@@ -29,6 +29,10 @@ func cardJob(c board.Card) string {
 }
 
 func (a *App) deliverCard(_ context.Context, c board.Card) {
+	defer a.useBot(c.Assignee)()
+	if !a.cardStillDue(c) {
+		return
+	}
 	db, err := a.Scheduler()
 	if err != nil {
 		a.scheduleError(err)
@@ -83,6 +87,7 @@ func (a *App) cancelCardJob(id string) {
 }
 
 func (a *App) dispatchCard(db *sched.Scheduler, t sched.Task) {
+	defer a.useBot(t.Bot)()
 	c, err := a.homeCardGet(t.Card)
 	if err != nil || cardJob(c) != t.ID || c.Assignee != t.Bot || c.Home != a.Identity.ID || c.Pending || board.Terminal(c.State) || c.State == board.Proposed {
 		a.cancelCardJob(t.ID)
@@ -95,13 +100,13 @@ func (a *App) dispatchCard(db *sched.Scheduler, t sched.Task) {
 	payload := struct {
 		board.Card
 		Lease string `json:"lease"`
-	}{c, lease}
+	}{c.Assignment(), lease}
 	if err = a.Sidecars.CardAssigned(ctx, payload); err != nil {
 		a.failCardDispatch(db, t, sched.Transient, "Bot 未接收卡片")
 		return
 	}
 	stale := false
-	_, err = a.homeCardUpdate(c.ID, func(x *board.Card) error {
+	now, err := a.homeCardUpdate(c.ID, func(x *board.Card) error {
 		current, _ := db.Get(t.ID)
 		if cardJob(*x) == t.ID && x.Assignee == c.Assignee && !board.Terminal(x.State) && current.Active().Lease == lease {
 			x.Delivered = true
@@ -113,6 +118,8 @@ func (a *App) dispatchCard(db *sched.Scheduler, t sched.Task) {
 	if stale || err != nil {
 		_ = a.Sidecars.CardStopped(ctx, c.ID, c.Assignee, "卡片已改派或停止")
 		a.scheduleError(err)
+	} else {
+		a.tellMissed(ctx, c, now)
 	}
 }
 

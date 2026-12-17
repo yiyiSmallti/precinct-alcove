@@ -45,6 +45,7 @@ func (a *App) BotRoute(id string) (credentials.Credential, string, error) {
 // the default. An idle brain restarts on it at once, a busy one before the
 // owner's next message (refreshBotRuntime).
 func (a *App) SetBotModel(id string, m *BotModel) error {
+	defer a.useBot(id)()
 	if isOrgBot(id) {
 		return errors.New("组织的 bot 用组织指定的模型")
 	}

@@ -125,7 +125,14 @@ func (a *App) ExportTerminalEnd(wsID, task, dir string, wt *worktree.Info, base 
 			if info == nil {
 				info = &worktree.Info{Path: dir, Base: base}
 			}
-			if d, err := worktree.DiffWorktree(info); err != nil {
+			var d *worktree.Diff
+			var err error
+			if wt != nil {
+				d, err = a.WorkspaceDiff(wsID, wt)
+			} else {
+				d, err = worktree.DiffWorktree(info)
+			}
+			if err != nil {
 				a.pluginLog("host", "warn", "session export diff: "+err.Error())
 			} else if len(d.Files) == 0 {
 				// The folder did not change: no artifact, no notice.

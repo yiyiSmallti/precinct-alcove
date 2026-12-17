@@ -9,34 +9,67 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termdaemon"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // What the user typed into an agent's terminal and did not send: mail that
 // arrives by itself waits for it (RemoteTerminalSend).
 
+// tappedMarked lets d see input written through a MarkedConn without
+// replacing the marks it keeps.
+type tappedMarked struct {
+	*app.MarkedConn
+	in *termsess.Draft
+}
+
+func (t tappedMarked) Write(p []byte) (int, error) {
+	t.in.Write(p)
+	return t.MarkedConn.Write(p)
+}
+
+// tappedLink lets d see input written through the daemon's Link without
+// losing its resize and theme methods.
+type tappedLink struct {
+	*termdaemon.Link
+	in *termsess.Draft
+}
+
+func (t tappedLink) Write(p []byte) (int, error) {
+	t.in.Write(p)
+	return t.Link.Write(p)
+}
+
 // watchDraft has d follow what reaches the program. Where Alcove runs the
-// pseudo-terminal all of it passes conn; MyGo's own, on Windows, shows only
-// the keys and the pastes: text an input method commits is not seen there.
-func watchDraft(opts *vterm.Options, conn *progstatus.Conn, d *termsess.Draft) {
-	if conn != nil {
-		opts.Conn = progstatus.Tapped{Conn: conn, In: d}
+// pseudo-terminal or the daemon holds it, all of it passes opts.Conn; MyGo's
+// own, on Windows, shows only the keys and the pastes: text an input method
+// commits is not seen there.
+func watchDraft(opts *vterm.Options, conn terminalConn, d *termsess.Draft) {
+	if conn == nil {
+		opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
+			d.Write(keyBytes(mods, key))
+			return false
+		}
+		opts.OnPaste = func(transfer.Data) bool {
+			d.Write([]byte("\x1b[200~.\x1b[201~"))
+			return false
+		}
 		return
 	}
-	opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
-		d.Write(keyBytes(mods, key))
-		return false
-	}
-	opts.OnPaste = func(transfer.Data) bool {
-		d.Write([]byte("\x1b[200~.\x1b[201~"))
-		return false
+	switch c := opts.Conn.(type) {
+	case *app.MarkedConn:
+		opts.Conn = tappedMarked{MarkedConn: c, in: d}
+	case *termdaemon.Link:
+		opts.Conn = tappedLink{Link: c, in: d}
+	case *progstatus.Conn:
+		opts.Conn = progstatus.Tapped{Conn: c, In: d}
 	}
 }
 
 // sentApart tells d of input sent without the view's keys, where no conn
-// shows it.
-func sentApart(d *termsess.Draft, data []byte) {
-	if !progstatus.Supported {
+// shows it (seen says whether opts.Conn carries the program's input).
+func sentApart(d *termsess.Draft, data []byte, seen bool) {
+	if !seen {
 		d.Write(data)
 	}
 }

@@ -86,6 +86,7 @@ func (m market) Install(ctx context.Context, plugin, path string) (sidecar.Insta
 	if err != nil {
 		return sidecar.InstallResult{}, err
 	}
+	plan.Source = host.MarketSource
 	if !plan.OK() {
 		a.Plugins.Discard(plan)
 		var msgs []string
@@ -180,6 +181,9 @@ func (a *App) ReinstallBundledPlugin(ctx context.Context, name string) (*host.In
 			}
 			return nil, errors.New(strings.Join(messages, "; "))
 		}
+		if !a.approveBundledUpdate(ctx, plan) {
+			return nil, errors.New("未同意新的插件权限")
+		}
 		rec, err := a.InstallPlugin(ctx, plan)
 		if a.cfg.PluginsChanged != nil {
 			a.cfg.PluginsChanged()
@@ -229,6 +233,10 @@ func (a *App) preinstallOne(ctx context.Context, path string) (bool, error) {
 	if !plan.OK() {
 		a.Plugins.Discard(plan)
 		return false, fmt.Errorf("%s", plan.Problems[0])
+	}
+	if !a.approveBundledUpdate(ctx, plan) {
+		a.Plugins.Discard(plan)
+		return false, fmt.Errorf("%s 权限或插件动作有变更，请在插件页确认更新", p.Name)
 	}
 	if _, err := a.InstallPlugin(ctx, plan); err != nil {
 		return false, err

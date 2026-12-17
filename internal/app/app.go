@@ -42,6 +42,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/screen"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
+	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 )
 
 // Config is what the entry point knows before anything is loaded.
@@ -132,6 +133,8 @@ type Config struct {
 	// Notify shows a system notification (a bot started working on this
 	// device for another one); nil shows none.
 	Notify func(title, body string)
+	// CanNotify reports whether Notify reaches the system; nil: it does.
+	CanNotify func() bool
 	// HandStopWait is how long an executor of a card gets to stop before
 	// its process is ended; zero is DefaultHandStopWait.
 	HandStopWait time.Duration
@@ -212,6 +215,14 @@ type Settings struct {
 	Remote RemoteSettings `json:"remote,omitempty"`
 	// Bots is this device's part in bots' work (ADR 0012 design 4).
 	Bots BotsSettings `json:"bots,omitzero"`
+	// Voice configures local whisper.cpp or OpenAI-compatible dictation; off by default.
+	Voice speech.Settings `json:"voice,omitzero"`
+	// Notifications configures desktop notifications, sounds and Dock badge.
+	Notifications NotificationSettings `json:"notifications,omitzero"`
+	// Editor holds preferences for the built-in file editor.
+	Editor EditorSettings `json:"editor,omitzero"`
+	// Files is the file tree and the editors files open in.
+	Files FilesSettings `json:"files,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -299,6 +310,9 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
+	spaceUse     checkoutUse
+	computer     computerAccess
+	ChatLinks    externalChats
 	Vault        *vault.Store
 	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
@@ -327,10 +341,16 @@ type App struct {
 	Terminals TerminalHost
 	// Screen manages on-demand direct-only Remote Desktop capture and input.
 	Screen *screen.Manager
+	speech speechHost
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
 	OnRuntimeExit func(k alrt.Key, runtimeID string, err error)
+	// OnBackgroundNote says why these tasks that went on in the background
+	// are not back yet, or were ended; "" once they are. Set it before
+	// Start.
+	OnBackgroundNote func(wsID string, tasks []string, note string)
+	background       backgroundTasks
 	// OnEvent receives every runtime notification (the UI's hook); set it
 	// before Start.
 	OnEvent func(runtimeID string, e alrt.Event)
@@ -364,9 +384,11 @@ type App struct {
 	layerHooks
 	exportState
 	grantState
+	archiveApprovals sync.Map // checkout path -> one-use archiveApproval
 	remotePlanState
 	memberClaimState
 	botStores
+	issuesState
 
 	// claims are runtimes of plugins' own profiles other plugins hold.
 	claims claims
@@ -394,6 +416,10 @@ type App struct {
 	remote *remoteBroker
 	bots   botsState
 	maker  makerState
+	// desktop owns transient controller state, never persisted in settings.
+	desktop desktopService
+	// live is the running tasks' conversations, for other devices.
+	live liveTasks
 	// handIdle is the coding cards' turn reports waiting for their home
 	// (codecards.go).
 	handIdle handIdleState
@@ -425,6 +451,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	speech.SweepRecordings(l.SpeechDir())
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	a.Vault = vault.New(filepath.Join(l.Root, "vault.bin"))
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
@@ -441,7 +468,7 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.reviewRequest, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.connectorReview, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
@@ -454,8 +481,11 @@ func New(cfg Config) (*App, error) {
 				cfg.RuntimesChanged()
 			}
 			a.Sidecars.ProvidersChanged(a.runtimeProviders())
+			a.wakeBackgroundTasks()
 		},
+		Adopt: a.adoptTask,
 	}
+	a.background.wake = make(chan struct{}, 1)
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		if a.tapReviewEvent(id, e) {
@@ -503,6 +533,7 @@ func New(cfg Config) (*App, error) {
 	a.Mesh = m
 	a.Screen = screen.New(m)
 	a.initBots()
+	a.initConnectors()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.Bridge.ChatGPTAccess = a.chatGPTAccess
 	a.delivery = &codeDelivery{a: a}
@@ -622,6 +653,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.startScheduler(ctx)
 	a.startMail(ctx)
 	go a.runBots(ctx)
+	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
 		go a.detectLocalAgentBots(ctx)
 	}
@@ -629,11 +661,17 @@ func (a *App) Start(ctx context.Context) error {
 		go a.preinstall(ctx)
 	}
 	go a.resumeLayers(ctx)
+	go a.runPRWatches(ctx)
 	return nil
 }
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	a.StopWebClient()
+	a.closeAutomations()
+	if a.ChatLinks.Manager != nil {
+		a.ChatLinks.Close()
+	}
 	if a.Vault != nil {
 		a.Vault.Lock()
 	}
@@ -675,11 +713,21 @@ func (a *App) sidecarSpec(r host.Installed) sidecar.Spec {
 }
 
 func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace.Workspace, error) {
+	// Alcove's own folder for tasks outside a project is not the plugins' to
+	// refuse: without it there is nowhere to start.
+	if name != Scratch {
+		var err error
+		if name, err = a.hookNewWorkspace(ctx, name, dir); err != nil {
+			return nil, err
+		}
+	}
 	w, err := a.Workspaces.Create(name, dir)
 	if err != nil {
 		return nil, err
 	}
 	a.Sidecars.WorkspaceEvent(ctx, "created", sidecarView(w))
+	a.NotifyPluginHook("workspace.create.after", w.OwnerName(), HookPayload{}.set("workspaceId", w.ID).
+		set("kind", "folder").set("path", w.Dir).set("name", w.Name).set("branch", ""))
 	return w, nil
 }
 
@@ -869,29 +917,25 @@ func sidecarView(w *workspace.Workspace) sidecar.Workspace {
 // protected settings namespace. Absent means enabled; a policy that cannot
 // be read or parsed disables local execution rather than ignoring it.
 func (a *App) localEnabled() bool {
-	raw, err := a.Sidecars.Settings.Read(sidecar.PolicyNS)
-	if err != nil {
-		return false
-	}
-	var pol struct {
-		Executors struct {
-			Local struct {
-				Enabled *bool `json:"enabled"`
-			} `json:"local"`
-		} `json:"executors"`
-	}
-	if string(raw) != "null" && len(raw) > 0 {
-		if err := json.Unmarshal(raw, &pol); err != nil {
-			return false
-		}
-	}
-	return pol.Executors.Local.Enabled == nil || *pol.Executors.Local.Enabled
+	enabled, err := a.localPolicy()
+	return err == nil && enabled
 }
 
 // RemoveWorkspace stops its runtime, deletes its profile and forgets it.
 // The folder and its files are left alone.
 func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
+	return a.RemoveWorkspaceReviewed(ctx, id, nil)
+}
+
+// RemoveWorkspaceReviewed also deletes the reviewed checkouts that are still
+// as they were seen. It returns a *WorktreeReview, with nothing changed, when
+// an archive script has yet to be approved.
+func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed []SpaceRow) error {
 	w, err := a.Workspaces.Find(id)
+	if err != nil {
+		return err
+	}
+	copies, err := a.planCopyRemoval(w, reviewed)
 	if err != nil {
 		return err
 	}
@@ -902,11 +946,15 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 		ht.HangUpWorkspace(id)
 	}
 	a.closeWorkspace(w.Profile, w.Dir)
-	a.removeWorkspaceWorktrees(w)
+	if err := a.removeWorkspaceWorktrees(w, copies); err != nil {
+		return err
+	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}
 	a.Tasks.RemoveWorkspace(id)
+	a.live.drop(id, "")
+	a.clearChatFiles(w.Dir, w.Dir)
 	// Conversations of an organization workspace are organization data:
 	// they do not stay once the workspace is gone (ADR 0013 §5).
 	a.exportRemove(id)
@@ -931,6 +979,21 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	if task != nil && task.PendingWorktree != nil {
+		return nil, errPendingCopy
+	}
+	if task != nil && task.Worktree != nil {
+		release, err := a.spaceUse.acquire(task.Worktree.Path, false)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+	if task != nil {
+		if p := a.autoProcess(task.ID); p != nil {
+			return p, nil
+		}
+	}
 	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())
@@ -1014,6 +1077,7 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
+	workspace       string
 	orgWorkspace    string
 	orgSelection    *OrganizationModel
 	orgEnv          []string
@@ -1204,6 +1268,17 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 			}
 		}
 	}
+	pick, err := a.gitModel(ctx, owner, native)
+	if err != nil {
+		return nil, err
+	}
+	rc.botModel = pick
+	if pick != nil {
+		rc.routeGeneration += "git:" + pick.Credential + ":" + pick.Model
+	}
+	if !botExecutor(ctx) {
+		rc.workspace = w.ID
+	}
 	return a.launchWith(ctx, rc, w.Profile, w.Dir, env, route, owner, false, wtName, dir, native)
 }
 
@@ -1301,6 +1376,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if err != nil {
 		return nil, err
 	}
+	if err := a.applyAutomationRoute(ctx, &rc, &s, owner, native); err != nil {
+		return nil, err
+	}
 	memory := a.botMemoryPolicy(ctx, s, cwd, rc.botBrain)
 	// The launch profile owns this value, never a provider or launch hook.
 	extra = slices.DeleteFunc(append([]string(nil), extra...), func(kv string) bool {
@@ -1318,12 +1396,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		if err != nil {
 			return nil, err
 		}
-		var hostEnv []string
+		hostEnv, err := gitNativeLaunch(rc, extra)
+		if err != nil {
+			return nil, err
+		}
 		if skillDirs != "" {
 			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
 		}
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+			Workspace: rc.workspace,
+			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
 			BotMemory:  memory,
 			Owner:      owner,
@@ -1401,7 +1483,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			}
 		}
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+			Workspace: rc.workspace,
+			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			BotMemory:     memory,
 			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
@@ -1477,7 +1560,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
-		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+		Workspace: rc.workspace,
+		Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
 		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:
@@ -1636,6 +1720,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	// exactly those, so the comparisons below never ran for them and a
 	// switch of model or credential kept the old process (and the old
 	// model) running.
+	spec.Session = autoLane(ctx)
 	k := spec.Key()
 	if p := a.Runtimes.Get(k); p != nil && p.Spec.Owner == spec.Owner &&
 		p.Spec.RouteGeneration == spec.RouteGeneration && p.Spec.ReadOnly == spec.ReadOnly &&
@@ -2208,6 +2293,9 @@ func (a *App) SaveSettings(s Settings) error {
 		a.grantsMu.Unlock()
 	}
 	if err == nil && a.Mesh != nil {
+		if s.Remote.Disabled {
+			a.StopWebClient()
+		}
 		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
 		a.Mesh.ConfigureNetwork(s.Remote.Punch, s.Remote.AccountLocalOnly, s.Remote.SignalURL)
 	}

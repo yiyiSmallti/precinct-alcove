@@ -43,19 +43,19 @@ func terminalProgress(screen string) []string {
 func terminalFallback(c *ui.Context, pal *palette, tk *taskView) {
 	ts := tk.term
 	if ts == nil || ts.term == nil {
-		ui.Text(c, "暂无对话记录 · 打开终端查看历史").TextColor(pal.subtle)
+		ui.Text(c, tx("暂无对话记录 · 打开终端查看历史")).TextColor(pal.subtle)
 		return
 	}
-	label := "正在同步记录 · 可切到终端查看"
+	label := tx("正在同步记录 · 可切到终端查看")
 	if ts.unreadable != "" {
-		label = "记录暂不可用 · 可切到终端查看"
+		label = tx("记录暂不可用 · 可切到终端查看")
 	}
 	ui.Text(c, label).FontSize(12).TextColor(pal.subtle)
 	if ts.needsTerminal || tk.meta.Terminal == nil || tk.meta.Terminal.Program != "codex" {
 		return
 	}
 	if lines := terminalProgress(ts.term.Text()); len(lines) > 0 {
-		ui.Text(c, "终端最近进展").FontSize(12).FontWeight(600)
+		ui.Text(c, tx("终端最近进展")).FontSize(12).FontWeight(600)
 		for _, line := range lines {
 			ui.Text(c, line).Selectable().LineHeight(1.5)
 		}

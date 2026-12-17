@@ -30,6 +30,7 @@ type runtimeWait struct {
 	kind              string
 	runtimeID         int
 	busy              runtimeBusy
+	done              func(error)
 }
 
 // occupants are the sessions still running on the runtime waited for.
@@ -55,6 +56,12 @@ type RuntimeWait struct {
 // can run it, and reports whether it was queued: from then on the prompt goes
 // in by itself when the runtime is done with the other tasks.
 func (a *App) WaitForRuntime(wsID, sessionID, text, kind string, runtimeID int, busy runtimeBusy) bool {
+	return a.WaitForRuntimeWithResult(wsID, sessionID, text, kind, runtimeID, busy, nil)
+}
+
+// WaitForRuntimeWithResult reports the actual submission result, never the
+// admission to the wait list. Undispatched waits have no result on shutdown.
+func (a *App) WaitForRuntimeWithResult(wsID, sessionID, text, kind string, runtimeID int, busy runtimeBusy, done func(error)) bool {
 	if busy == nil {
 		return false
 	}
@@ -64,7 +71,7 @@ func (a *App) WaitForRuntime(wsID, sessionID, text, kind string, runtimeID int, 
 		return false
 	}
 	a.waits.order = append(a.waits.order, runtimeWait{
-		ws: wsID, session: sessionID, text: text, kind: kind, runtimeID: runtimeID, busy: busy,
+		ws: wsID, session: sessionID, text: text, kind: kind, runtimeID: runtimeID, busy: busy, done: done,
 	})
 	if a.waits.watching == nil {
 		a.waits.watching = map[runtimeBusy]struct{}{}
@@ -93,16 +100,21 @@ func (a *App) awaitRuntime(busy runtimeBusy) {
 	}
 	a.waits.order = kept
 	delete(a.waits.watching, busy)
-	closed := a.waits.closed
-	a.waits.mu.Unlock()
-	if closed {
+	if a.waits.closed {
+		a.waits.mu.Unlock()
 		return
 	}
+	// Fence dispatches before shutdown can begin waiting for their results.
+	a.waits.running.Add(len(due))
+	a.waits.mu.Unlock()
 	for _, w := range due {
-		a.waits.running.Add(1)
 		go func(w runtimeWait) {
 			defer a.waits.running.Done()
-			if err := a.sendWaited(w); err != nil {
+			err := a.sendWaited(w)
+			if w.done != nil {
+				w.done(err)
+			}
+			if err != nil {
 				// task.start long returned: the surface learns it here.
 				a.notifySessionIdle("", map[string]any{
 					"workspaceId": w.ws, "sessionId": w.session, "text": "",
@@ -167,6 +179,10 @@ func (a *App) RestartForWaiting(wsID, sessionID string) bool {
 	go func() { _ = busy.Stop(0) }()
 	return true
 }
+
+// FinishRuntimeWaits fences callbacks before the desktop takes its final
+// composer snapshot. Close also calls waitsClose for headless hosts.
+func (a *App) FinishRuntimeWaits() { a.waitsClose() }
 
 // waitsClose drops what waits and waits for the sends in flight, so stopping
 // the runtimes afterwards catches every process they started.

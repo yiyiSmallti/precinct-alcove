@@ -198,11 +198,20 @@ func (c *pluginChannel) Notify(*hostipc.Attachment, string, json.RawMessage) {
 }
 
 func (c *pluginChannel) Request(ctx context.Context, att *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
+	if scope, ok := strings.CutPrefix(att.Target, browserOwner); ok {
+		return c.a.browserCall(ctx, scope, method, params)
+	}
+	if strings.HasPrefix(att.Target, computerOwner) {
+		return c.a.computerCall(ctx, att, method, params)
+	}
 	if ws, ok := strings.CutPrefix(att.Target, vaultOwner); ok {
 		return c.a.vaultCall(ctx, ws, method, params)
 	}
 	if ws, ok := strings.CutPrefix(att.Target, mailOwner); ok {
 		return c.a.mailCall(ctx, ws, method, params)
+	}
+	if bot, ok := strings.CutPrefix(att.Target, chatBotOwner); ok {
+		return c.a.connectorCall(ctx, bot, method, params)
 	}
 	plugin, wsID, _ := splitMCPOwner(att.Target)
 	switch method {
@@ -406,12 +415,32 @@ func (a *App) buildMCPConfig(prof, cwd string, readOnly, interactiveIndex, mail 
 		a.pluginLog("host", "warn", fmt.Sprintf("MCP settings unavailable, skipping servers: %v", err))
 		return "", nil
 	}
+	if strings.HasPrefix(prof, discussionProfile) {
+		return "", nil
+	}
+	if err = a.filterBotMCP(cwd, wsID, &settings); err != nil {
+		return "", err
+	}
 	servers := map[string]mcpConfigServer{}
+	if !readOnly {
+		if srv, ok := a.browserServer(wsID, cwd, ""); ok {
+			servers["alcove-browser"] = srv
+		}
+	}
+	var computer string
+	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" {
+		computer = a.addComputerServer(wsID, servers)
+	}
 	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" && a.cfg.ConfirmVault != nil && a.cfg.Node != "" && a.pluginChan.started {
 		servers["alcove-vault"] = a.vaultServer(wsID)
 	}
 	if mail && !readOnly && kind == workspace.Personal && wsID != "" && a.mailTools() {
 		servers["alcove-mail"] = a.mailServer(wsID)
+	}
+	if prof == connectorProfile {
+		if srv, ok := a.connectorServer(cwd); ok {
+			servers["alcove-bot"] = srv
+		}
 	}
 	for _, rec := range recs {
 		if !pluginEnabled(rec, kind) || len(rec.MCP) == 0 {
@@ -488,6 +517,9 @@ func (a *App) buildMCPConfig(prof, cwd string, readOnly, interactiveIndex, mail 
 		return "", err
 	}
 	path := filepath.Join(dir, hex.EncodeToString(sum[:12])+".json")
+	if computer != "" {
+		a.bindComputerConfig(wsID, computer, path)
+	}
 	if existing, err := os.ReadFile(path); err == nil && string(existing) == string(data) {
 		return path, nil
 	}

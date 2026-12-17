@@ -18,17 +18,45 @@ import (
 // the workspace's browser tab so previewing files never disturbs the user's
 // or Agent's browsing session.
 type filePreviewState struct {
+	custom   *extensionPreview
+	original bool
+
 	path string
 	meta filepreview.FileMeta
 	url  string
 	dark bool
-	err  string
+	// blame is set while the preview shows each line's commit.
+	blame bool
+	err   string
 	// plugin is set while the file is shown through a plugin's editor.
 	plugin bool
 	// edit is set while the file is being edited here.
 	edit *fileEdit
+	// pin is where a file opened from 查看改动 must stay, nil for others.
+	pin *filePin
 	// starting is set while a plugin's editor is starting for the file.
 	starting bool
+	// line is the line the file was opened at, from 1, or 0.
+	line int
+	// col is the column on that line, from 1 in characters, or 0.
+	col int
+	// opening is set while the file is being read for editing.
+	opening bool
+	// pdfFind is the search in a PDF.
+	pdfFind *pdfFindState
+}
+
+// end ends what the tab has running.
+func (fp *filePreviewState) end() {
+	if fp == nil {
+		return
+	}
+	if fp.edit != nil {
+		fp.edit.cleanup()
+	}
+	if fp.pdfFind != nil {
+		fp.pdfFind.end()
+	}
 }
 
 func (s *Shell) ensurePreviewServer() (*filepreview.Server, error) {
@@ -95,9 +123,10 @@ func (s *Shell) previewWebView(ws string, create bool) (*mygo.WebView, error) {
 	s.previewViews[ws] = v
 	s.mu.Unlock()
 	page := v.Page()
+	editing := s.confineWebEdits(page)
 	// External links clicked inside Markdown/HTML previews open externally.
 	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if web(req.URL) && s.OpenPath != nil {
+		if !editing() && web(req.URL) && s.OpenPath != nil {
 			go func() { _ = s.OpenPath(req.URL) }()
 		}
 		return nil
@@ -114,7 +143,13 @@ func (s *Shell) closeFilePreview(ws string) {
 	delete(s.previewViews, ws)
 	if v := s.views[ws]; v != nil {
 		for _, tk := range v.tasks {
+			for _, fp := range tk.side.previews {
+				fp.end()
+			}
 			tk.side.previews = nil
+		}
+		for _, fp := range v.homeSide.previews {
+			fp.end()
 		}
 		v.homeSide.previews = nil
 	}
@@ -124,9 +159,16 @@ func (s *Shell) closeFilePreview(ws string) {
 	}
 }
 
-// openFilePreview opens path in the workspace's right-hand file preview pane.
+// openFilePreview opens path in the workspace's right-hand file preview pane,
+// at a line from 1 unless it is 0.
 // Directories fall back to opening with the system default file manager.
-func (s *Shell) openFilePreview(ws, path string) {
+func (s *Shell) openFilePreview(ws, path string, pin *filePin, line int) {
+	if pin != nil {
+		if _, err := pin.stat(); err != nil {
+			s.post(func() { s.notice = "无法打开文件：" + describe(err) })
+			return
+		}
+	}
 	meta := filepreview.Inspect(path)
 	if meta.IsDir {
 		s.openDefault(path)
@@ -142,7 +184,8 @@ func (s *Shell) openFilePreview(ws, path string) {
 	dark := s.lastDark
 	s.mu.Unlock()
 
-	u := srv.URL(meta.Path, dark)
+	u := srv.URL(meta.Path, dark) + filepreview.LineFragment(line)
+	editing := false
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
@@ -150,18 +193,27 @@ func (s *Shell) openFilePreview(ws, path string) {
 		}
 		st := s.sideOf(v)
 		if st != nil {
+			if editing = st.keepEdit(meta.Path); editing {
+				st.preview(fileTabID(meta.Path)).edit.goTo(line)
+				return
+			}
 			tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
 			st.tab(tab)
 			st.ensurePreviews()
+			st.previews[tab.id].end()
 			st.previews[tab.id] = &filePreviewState{
 				path: meta.Path,
 				meta: meta,
 				url:  u,
 				dark: dark,
+				pin:  pin,
+				line: line,
 			}
 		}
 	})
-
+	if editing {
+		return
+	}
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {
@@ -189,19 +241,40 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 	if err != nil {
 		return
 	}
+	s.mu.Lock()
+	var pin *filePin
+	if fp := s.previewOf(s.views[ws]); fp != nil && fp.path == path {
+		pin = fp.pin
+	}
+	s.mu.Unlock()
+	if pin != nil {
+		if _, err := pin.stat(); err != nil {
+			s.now(func() {
+				if fp := s.previewOf(s.views[ws]); fp != nil && fp.pin == pin {
+					fp.err = describe(err)
+				}
+			})
+			return
+		}
+	}
 	meta := filepreview.Inspect(path)
-	u := srv.URL(meta.Path, dark)
+	var u string
 	s.now(func() {
 		v := s.views[ws]
 		fp := s.previewOf(v)
-		if v == nil || fp == nil || fp.path != path {
+		if v == nil || fp == nil || fp.path != path || fp.plugin || fp.edit != nil {
 			return
 		}
+		u = srv.URLWithBlame(meta.Path, dark, fp.blame)
 		fp.meta = meta
+		fp.custom = nil
 		fp.url = u
 		fp.dark = dark
 		fp.err = ""
 	})
+	if u == "" {
+		return // the view is another file's by now
+	}
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {
@@ -250,38 +323,44 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			r.DragWindow()
 		}
 		r.Children(func() {
-			ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
-			if fp.meta.KindLabel != "" {
-				tag(c, pal, fp.meta.KindLabel)
+			// Beside the tree there is little room: what the file is gives way
+			// to the buttons.
+			ui.Row(c).Gap(4).Grow(1).Shrink(1).Basis(0).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, pal.fileIcon(fp.path)).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
+				if fp.meta.KindLabel != "" {
+					tag(c, pal, fp.meta.KindLabel)
+				}
+			})
+			if fp.meta.Kind == filepreview.KindPDF {
+				pdfOpen := fp.pdfFind != nil && fp.pdfFind.open
+				if iconButton(c, pal, icSearch, withKey(tx("在 PDF 中查找"), "F"), pdfOpen).Clicked() {
+					fp.togglePDFFind()
+				}
 			}
-			ui.Spacer(c)
-			if iconButton(c, pal, icReload, "刷新预览", false).Clicked() {
+			if iconButton(c, pal, icReload, tx("刷新预览"), false).Clicked() {
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
 			}
-			if s.Reveal != nil && iconButton(c, pal, icFolder, "在文件夹中显示", false).Clicked() {
-				path := fp.path
-				go s.Reveal(path)
-			}
-			if s.OpenPath != nil && iconButton(c, pal, icOpen, "用默认程序打开", false).Clicked() {
+			iconButton(c, pal, icFolder, tx("用…打开"), false).PopoverMenuButton(func(m *ui.Menu) { s.previewOpenMenu(m, fp) })
+			if s.OpenPath != nil && iconButton(c, pal, icOpen, tx("用默认程序打开"), false).Clicked() {
 				path := fp.path
 				go s.openDefault(path)
 			}
-			if ok, why := s.editableFile(v, tk, fp.meta); ok {
-				if smallButton(c, btnSecondary, "编辑").Tooltip("在预览里编辑这个文件").Clicked() {
+			s.toggleExtensionPreview(c, v, fp)
+			if fp.starting {
+				// The plugin's editor is about to take this tab.
+			} else if ok, why := s.editableFile(v, tk, fp.meta); ok {
+				if smallButton(c, btnSecondary, s.extensionText("edit", tx("编辑"))).Tooltip(tx("在预览里编辑这个文件")).Clicked() {
 					s.beginEdit(v, tk)
 				}
 			} else if why != "" {
-				ui.Text(c, "只读").FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(why)
+				ui.Text(c, tx("只读")).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(why)
 			}
-			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
-				if !s.askCloseUnsaved(v) {
-					if st := s.sideOf(v); st != nil {
-						if t := st.front(); t != nil {
-							st.closeTab(t.id)
-						}
-					}
+			s.webEditorButton(c, v, tk, fp)
+			if iconButton(c, pal, icClose, tx("关闭预览"), false).Clicked() {
+				if st := s.sideOf(v); st != nil && st.front() != nil {
+					s.closeFileTab(v, st, st.front().id)
 				}
 			}
 		})
@@ -289,24 +368,31 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 		if !fp.plugin && !fp.starting && officeKind(fp.meta.Kind) {
 			s.officeBar(c, pal, v)
 		}
+		if !fp.plugin && !fp.starting && fp.meta.Kind == filepreview.KindPDF {
+			s.pdfFindBar(c, pal, v, fp)
+		}
+		if s.extensionPreviewEditor(v, fp) == nil {
+			s.blameBar(c, pal, v, fp)
+		}
 		body := ui.Column(c).Grow(1).MinHeight(0)
 		body.Children(func() {
 			switch {
 			case fp.starting:
 				ui.Column(c).Key("preview-starting").Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Spinner(c).Size(18, 18)
-					ui.Text(c, "正在启动预览").FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tx("正在启动预览")).FontSize(13).TextColor(t.TextMuted)
 					ui.Text(c, fp.meta.Name).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(80)
 				})
 			case fp.err != "":
 				ui.Column(c).Grow(1).Padding(32, 24).Gap(12).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Icon(c, icAlert).Size(24, 24).TextColor(t.Danger)
-					ui.Text(c, "无法加载预览："+fp.err).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(360)
-					if s.OpenPath != nil && button(c, btnPrimary, "用默认程序打开").Clicked() {
+					ui.Text(c, tx("无法加载预览：")+fp.err).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(360)
+					if s.OpenPath != nil && button(c, btnPrimary, tx("用默认程序打开")).Clicked() {
 						path := fp.path
 						go s.openDefault(path)
 					}
 				})
+			case s.extensionPreviewBody(c, pal, v, fp):
 			case view != nil:
 				ui.WebView(c, view).Grow(1)
 			default:
@@ -314,7 +400,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 					ui.Icon(c, icFile).Size(24, 24).TextColor(t.TextMuted)
 					heading(c, fp.meta.Name, headingCard)
 					ui.Text(c, fp.meta.KindLabel+" · "+rel).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(380)
-					if s.OpenPath != nil && button(c, btnGhost, "用默认程序打开").Clicked() {
+					if s.OpenPath != nil && button(c, btnGhost, tx("用默认程序打开")).Clicked() {
 						path := fp.path
 						go s.openDefault(path)
 					}
@@ -328,11 +414,11 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 // way to Quire, in the plugin market, to install it or to enable it.
 func (s *Shell) officeBar(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
-	label := "用 Quire 插件编辑"
-	note := "安装 Quire 插件后可以在这里直接编辑这份文档"
+	label := tx("用 Quire 插件编辑")
+	note := tx("安装 Quire 插件后可以在这里直接编辑这份文档")
 	if rec, ok := s.installed("@precinct/quire"); ok && !rec.Incomplete && !quEnabled(rec, v.ws.OwnerName()) {
-		label = "启用 Quire 插件"
-		note = "Quire 插件已停用，启用后可以在这里直接编辑这份文档"
+		label = tx("启用 Quire 插件")
+		note = tx("Quire 插件已停用，启用后可以在这里直接编辑这份文档")
 	}
 	ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -350,6 +436,8 @@ type previewViewsState struct {
 	previewSrvMu sync.Mutex
 	previewSrv   *filepreview.Server
 	lastDark     bool
+	// formatDraft is the formatter's command being typed in the settings.
+	formatDraft *string
 	// loaded is the address each workspace's preview WebView shows, so a
 	// switch of task reloads the shared view with the task's own file.
 	loaded map[string]string
