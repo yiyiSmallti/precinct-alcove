@@ -166,8 +166,6 @@ func TestWorktreeTaskToolPaths(t *testing.T) {
 	s.openTask(v, sid)
 	s.mu.Unlock()
 	tt.Frame()
-	clickLine(t, tt, "共 2 步")
-	tt.Frame()
 	clickLine(t, tt, "写了 hello.txt")
 	tt.Frame()
 	if err := tt.Click("hello.txt"); err != nil {

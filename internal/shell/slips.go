@@ -205,9 +205,16 @@ func approvalWhy(reason string, call *events.Entry, shown string) string {
 		}
 	}
 	if head != "" {
-		return head
+		return workspaceWords(head)
 	}
 	return oneLine(desc)
+}
+
+// workspaceWords is the runtime's words for where a step runs as the window
+// says it: what it calls the sandbox is the workspace (工作区外, never 沙盒外),
+// the word the card's title, the mode and the box all use.
+func workspaceWords(s string) string {
+	return strings.NewReplacer("工作区沙盒", "工作区", "沙盒", "工作区").Replace(s)
 }
 
 // namesShown reports whether the end of a reason names what the card shows
@@ -693,7 +700,7 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 	}
 	tk.decidedN++
 	tk.decided = append(tk.decided, decision{turn: decisionTurn(tk, a.req.CallID), call: a.req.CallID,
-		choice: choice, doing: doing, command: cmd != "", text: "已" + choice + " · " + clip(about, 80), n: tk.decidedN})
+		choice: choice, doing: doing, command: cmd != "", text: "你" + choice + "了：" + clip(about, 80), n: tk.decidedN})
 }
 
 // decision is one answer the user gave on an approval, the turn it belongs

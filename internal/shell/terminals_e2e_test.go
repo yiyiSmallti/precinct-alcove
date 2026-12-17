@@ -294,18 +294,18 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 		}
 	}
 	r.step("1", "对话视图依次为用户消息、命令一步和输出、README.md 的改动、回复；状态回到「空闲」", err, shot("claude-idle"), snap("claude-turn1", ctk))
-	// The steps fold into one line: open it, then the edit.
+	// The steps are one line under the turn's: open it, then the edit.
 	var diffShot string
 	if err == nil {
-		// The finished turn folds under one 「共 N 步 · 时长」 row.
+		// The finished turn stands under one 「共 N 步 · 时长」 row, its work
+		// open under it until the next turn starts.
 		err = fmt.Errorf("no 共 N 步 row: %v", tt.Texts())
 		for _, l := range tt.Texts() {
 			if strings.HasPrefix(l, "共 ") && strings.Contains(l, " 步") {
-				err = tt.Click(l)
+				err = nil
 				break
 			}
 		}
-		tt.Frame()
 		if err == nil {
 			err = tt.Click("运行了 echo hi from claude，改了 README.md")
 			tt.Frame()

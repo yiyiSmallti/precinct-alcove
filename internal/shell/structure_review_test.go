@@ -161,7 +161,7 @@ func TestReviewAnswerOnTheCallKeepsItsTurn(t *testing.T) {
 	if len(ds) != 1 || ds[0].choice != "允许" || ds[0].doing != "echo hi" {
 		t.Fatalf("the answer does not carry the command ⌘↵ ran: %+v", ds)
 	}
-	line, okLine := tt.Find("已允许")
+	line, okLine := tt.Find(ds[0].text)
 	said, okSaid := tt.Find("顺便说一句")
 	if !okLine || !okSaid || line.Y > said.Y {
 		t.Fatalf("the answer is not in the turn of its call; texts: %v", tt.Texts())

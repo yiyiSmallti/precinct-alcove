@@ -1131,7 +1131,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 		sid = t.meta.ID
 		rtKind = t.meta.RuntimeKind()
 		if !steerWhileRunning {
-			t.starting = true
+			t.startTurn(s.nowT())
 		}
 		t.err = ""
 	} else {

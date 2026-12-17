@@ -135,7 +135,9 @@ func TestCommandFeedbackTimeline(t *testing.T) {
 	r.say(s, 1, 4, "检查完成。")
 	r.status(s, "idle")
 	tt.Frame()
-	if !tt.HasText("共 3 步") || tt.HasText("original diagnostics") || tt.HasText("运行了 3 条命令") {
+	// The turn stays open under its line until the next one starts; the
+	// failure it got past stays behind its recovered step.
+	if !tt.HasText("共 3 步") || tt.HasText("original diagnostics") || !tt.HasText("运行了 3 条命令") {
 		t.Fatal(tt.Texts())
 	}
 }
