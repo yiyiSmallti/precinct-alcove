@@ -10,12 +10,14 @@ import (
 func (s *Shell) directoryChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
 	name := s.wsName(v.ws)
 	chip := composerChip(c, pal, "directory", "选择目录", false).
-		Tooltip("选择目录：" + name + "\n" + shortDir(v.ws.Dir)).Shrink(0)
+		Tooltip("选择目录：" + name + "\n" + shortDir(v.ws.Dir)).Shrink(1)
 	chip.Children(func() {
 		ui.Icon(c, s.wsIcon(v.ws)).Size(14, 14).TextColor(c.Theme().TextMuted)
 		if fit.directory > 0 {
-			ui.Text(c, name).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").MaxWidth(fit.directory)
-			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
+			ui.Text(c, name).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").MaxWidth(fit.directory).MinWidth(0)
+			if fit.chevron {
+				ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
+			}
 		}
 	})
 	chip.PopoverMenuButton(func(m *ui.Menu) { s.workspaceChoices(m, v.ws.ID) })

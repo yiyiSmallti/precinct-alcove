@@ -74,7 +74,7 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	if !tt.HasText(wordWaits + " 1 · 进行中 1") {
 		t.Fatalf("waiting child was counted as running: %v", tt.Texts())
 	}
-	clickLine(t, tt, "派了 2 个子代理")
+	clickLine(t, tt, "交给 2 个子代理")
 	tt.Frame()
 	if tt.HasText("子代理 sub-b") {
 		t.Fatalf("manual fold did not hide child: %v", tt.Texts())

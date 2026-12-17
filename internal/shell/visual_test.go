@@ -98,7 +98,7 @@ func TestVisualConversation(t *testing.T) {
 	boardClick(t, tt, "切换为柱状图")
 	v.current = ""
 	tt.Frame()
-	if err := tt.Click("项目概览"); err != nil {
+	if err := tt.Click("显示概览"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	tt.Frame()

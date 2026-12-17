@@ -45,7 +45,7 @@ func TestBotPageTicksExecutors(t *testing.T) {
 	}
 	const add = "添加 Bot 或运行时"
 	click(add)
-	if !tt.HasText("可派给") || !tt.HasText("可派卡的 Bot") || tt.HasText("Pi") || !tt.HasText("Codex · 本机") {
+	if !tt.HasText("可交给") || !tt.HasText("可交给的 Bot") || tt.HasText("Pi") || !tt.HasText("Codex · 本机") {
 		t.Fatalf("wrong choices: %v", tt.Texts())
 	}
 	shot(t, tt, "bot-add")

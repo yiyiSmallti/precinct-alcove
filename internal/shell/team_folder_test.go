@@ -43,7 +43,7 @@ func TestTeamFolderConfirmation(t *testing.T) {
 	choose := func() {
 		tt.Frame()
 		boardClick(t, tt, "选择目录")
-		boardClick(t, tt, "选择团队本地目录…")
+		boardClick(t, tt, addOrgFolder)
 		until(t, tt, s, func() bool { return s.teamFolder != nil })
 		tt.Frame()
 	}

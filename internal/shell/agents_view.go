@@ -271,7 +271,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	extra := s.pluginOnlyRuntimes()
 	ui.Column(c).Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-			ui.Text(c, fmt.Sprintf("已安装的执行者 · %d", len(installed)+len(extra))).FontSize(13).Bold()
+			ui.Text(c, fmt.Sprintf("已安装的执行者 · %d", 1+len(installed)+len(extra))).FontSize(13).Bold()
 			ui.Spacer(c)
 			if st.detecting {
 				s.detectProgress(c, pal)
@@ -282,9 +282,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 		})
 		cardBox(c, pal, cardPlain).Clip().Children(func() {
 			ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
-				if len(installed)+len(extra) == 0 {
-					ui.Text(c, "暂无").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16)
-				}
+				s.indexRuntimeRow(c, pal)
 				for _, a := range installed {
 					s.agentRow(c, pal, a)
 				}
@@ -301,6 +299,21 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			}
 		})
 	}
+}
+
+// indexRuntimeRow is Index in the list of executors, first and marked 内置:
+// the one 新任务默认用 offers above is in the list it is picked from.
+func (s *Shell) indexRuntimeRow(c *ui.Context, pal *palette) {
+	ui.Row(c).Key("agent:index").Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		s.indexPicture(c, 32)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, s.agentName()).FontSize(13.5).FontWeight(600)
+				tag(c, pal, "内置")
+			})
+			status(c, pal, markDone, "随 Alcove 安装和更新")
+		})
+	})
 }
 
 // runtimeOnlyRow is a runtime plugin with no agent in the catalog.

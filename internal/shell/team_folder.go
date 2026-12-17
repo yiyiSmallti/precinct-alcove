@@ -79,7 +79,7 @@ func (s *Shell) pickTeamFolder() {
 					continue
 				}
 				if w.ID == s.scratchID || w.OwnerName() != workspace.Personal {
-					s.notice = "请选择专用的本地目录，不能使用默认文件夹或已托管的工作区"
+					s.notice = "请选择专用的本地目录，不能使用默认文件夹或已有的组织文件夹"
 					return
 				}
 				choice.existing = w.ID

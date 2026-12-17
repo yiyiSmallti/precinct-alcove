@@ -439,6 +439,7 @@ var (
 	icCheck    = icon(`<path d="m5 12 4.5 4.5L19 7"/>`)
 	icX        = icon(`<path d="M6 6l12 12M18 6 6 18"/>`)
 	icCloud    = icon(`<path d="M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 9.5z"/>`)
+	icBoard    = icon(`<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M10 4v16M15 4v10"/>`)
 	icChat     = icon(`<path d="M5 18.5V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8.5z"/>`)
 	icMore     = icon(`<circle cx="6" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="18" cy="12" r="1" fill="currentColor"/>`)
 	icList     = icon(`<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/>`)

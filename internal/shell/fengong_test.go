@@ -58,7 +58,7 @@ func TestTaskShowsItsDivisionOfWork(t *testing.T) {
 	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(`{"sessionId":"chat-fg","status":"idle"}`)})
 	tt.Frame()
 	// The turn is not over while its children run: its work stays open.
-	for _, want := range []string{"派了 3 个子代理", "进行中 2 · 已完成 1", "1 步 · 读取文件 data.csv", "1 步 · 做好了一份。"} {
+	for _, want := range []string{"交给 3 个子代理", "进行中 2 · 已完成 1", "1 步 · 读取文件 data.csv", "1 步 · 做好了一份。"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q after parent stopped: %v", want, tt.Texts())
 		}
@@ -95,7 +95,7 @@ func TestConversationLineOpensItsCard(t *testing.T) {
 	if !tt.HasText("已完成 2") || tt.HasText("子代理 sub-a") {
 		t.Fatalf("finished group did not fold: %v", tt.Texts())
 	}
-	clickLine(t, tt, "派了 2 个子代理")
+	clickLine(t, tt, "交给 2 个子代理")
 	tt.Frame()
 
 	// The conversation line says the call's description; clicking it opens
@@ -189,7 +189,7 @@ func TestSubagentsAcrossStepGroups(t *testing.T) {
 		r.tool(s, fmt.Sprintf("read-%d", i), "read", fmt.Sprintf(`{"path":"report-%d.csv"}`, i), "ok", true)
 	}
 	tt.Frame()
-	for _, want := range []string{"派了 4 个子代理", "出错 1 · 进行中 1 · 已停止 1 · 已完成 1", "核对七月退款", "核对八月退款", "核对九月退款", "复查汇总公式", "report-4.csv"} {
+	for _, want := range []string{"交给 4 个子代理", "出错 1 · 进行中 1 · 已停止 1 · 已完成 1", "核对七月退款", "核对八月退款", "核对九月退款", "复查汇总公式", "report-4.csv"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q: %v", want, tt.Texts())
 		}
@@ -238,8 +238,6 @@ func TestSingleSubagentHistory(t *testing.T) {
 	r.say(s, 1, 1, "检查结束。")
 	r.status(s, "idle")
 	tt.Frame()
-	clickLine(t, tt, "共 1 步")
-	tt.Frame()
 	if !tt.HasText("子代理 · 检查测试覆盖率") || tt.HasText("没有遗漏。") {
 		t.Fatalf("folded history lost the assignment or leaked its reply: %v", tt.Texts())
 	}
@@ -254,7 +252,7 @@ func TestSingleSubagentHistory(t *testing.T) {
 	finishChild(s, r.sid, "second", "error", "构建失败。")
 	r.status(s, "idle")
 	tt.Frame()
-	if !hasExact(tt, "检查测试覆盖率") || !hasExact(tt, "重跑测试") || !tt.HasText("构建失败。") || tt.HasText("派了 2 个子代理") {
+	if !hasExact(tt, "检查测试覆盖率") || !hasExact(tt, "重跑测试") || !tt.HasText("构建失败。") || tt.HasText("交给 2 个子代理") {
 		t.Fatalf("turns merged or failure folded: %v", tt.Texts())
 	}
 }

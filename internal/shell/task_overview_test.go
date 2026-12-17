@@ -59,7 +59,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
 	timelineShot(t, tt, "overview")
-	for _, name := range []string{"Git 状态", "reports", "3 个文件未提交", "本任务改动", "2 个文件 +2", "运行位置", "工作目录", "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
+	for _, name := range []string{"Git 状态", "reports", "3 个文件未提交", "本任务改动", "2 个文件 +2", "运行位置", wsKinds[wsFolder].noun, "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
 		if !tt.HasText(name) {
 			t.Fatalf("missing %q in %v", name, tt.Texts())
 		}
@@ -91,7 +91,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	if !tt.HasText("先按订单编号") || tt.HasText("汇总公式一致。") {
 		t.Fatalf("child has wrong history: %v", tt.Texts())
 	}
-	click("读取文件 data/07.csv")
+	click("data/07.csv")
 	if !tt.HasText("七月退款 4,820 元") {
 		t.Fatalf("tool result missing: %v", tt.Texts())
 	}

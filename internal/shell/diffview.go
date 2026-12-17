@@ -228,7 +228,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 						if f.OldPath != "" {
 							path = f.OldPath + " → " + f.Path
 						}
-						ui.Text(c, path).FontSize(12.5).Font(pal.mono).SingleLine().Grow(1).MinWidth(0)
+						ui.Text(c, path).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
 						changeStat(c, pal, pal.content, f.Added, f.Removed)
 					})
 				}
@@ -260,7 +260,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 
 // nameDiffFile names a file whose diff is not drawn.
 func nameDiffFile(c *ui.Context, pal *palette, path string) {
-	ui.Text(c, path).FontSize(12.5).FontWeight(600).Font(pal.mono)
+	ui.Text(c, path).FontSize(12.5).FontWeight(600)
 }
 
 // diffText draws one file's diff the one way every diff is drawn, its

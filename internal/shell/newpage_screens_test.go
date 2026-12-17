@@ -231,9 +231,9 @@ func TestNewPageScreens(t *testing.T) {
 		v.current = ""
 		s.mu.Unlock()
 		tt.Frame()
-		click("项目概览")
+		click("显示概览")
 		shot("project-overview", "近 7 天活动")
-		click("收起项目概览")
+		click("收起概览")
 
 		// 看板: a card with Mason, a request waiting, one task previewed and
 		// the 新建 menu open on who to hand a new task to.

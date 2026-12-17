@@ -45,9 +45,6 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
 	}}
-	if v.ws.OwnerName() != workspace.Personal {
-		h.status = func() { tag(c, pal, "组织") }
-	}
 	pageHeader(c, pal, h)
 	s.sideColumn(c, pal, v, nil, func() {
 		body := func() { s.homeBody(c, pal, v, s.wsName(v.ws), as, qs) }
@@ -155,6 +152,7 @@ func (s *Shell) homeRecent(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	ui.Column(c).Key("recent").Gap(4).Padding(12, 0, 0).Children(func() {
 		ui.Text(c, "最近的任务").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(0, 4)
+		var times whenColumn
 		for _, tk := range list {
 			row := s.sidebarSession(v, tk)
 			title := taskTitle(tk)
@@ -166,13 +164,27 @@ func (s *Shell) homeRecent(c *ui.Context, pal *palette, v *wsView) {
 			r.Children(func() {
 				stateMarkTip(c, pal, row.status.mark, row.status.word)
 				ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				ui.Text(c, when(touched(tk))).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
+				ui.Text(c, times.next(touched(tk))).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 			})
 			if r.Clicked() {
 				s.openTask(v, tk.meta.ID)
 			}
 		}
 	})
+}
+
+// whenColumn is a list's column of times, each said once: a row whose time
+// reads as the row's above leaves it blank, so a column of 刚刚 says it at
+// its head and not on every row.
+type whenColumn string
+
+func (w *whenColumn) next(at time.Time) string {
+	word := when(at)
+	if word == string(*w) {
+		return ""
+	}
+	*w = whenColumn(word)
+	return word
 }
 
 func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
@@ -620,13 +632,13 @@ func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
 		}
 		if group.scope == scopePersonal && (s.PickFolder != nil || s.isRemote()) {
 			showGroup()
-			if m.Item("添加个人文件夹…").Chosen() {
+			if m.Item("添加" + wsKinds[wsFolder].noun + "…").Chosen() {
 				s.createWorkspace()
 			}
 		}
 		if group.scope == scopeOrg && s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
 			showGroup()
-			if m.Item("选择团队本地目录…").Chosen() {
+			if m.Item(addOrgFolder).Chosen() {
 				s.pickTeamFolder()
 			}
 		}
