@@ -42,6 +42,9 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
+	if sshPrompt() {
+		return
+	}
 	if handled, err := app.RunGitNativeCLI(); handled {
 		if err != nil {
 			log.Fatal(err)
@@ -78,7 +81,8 @@ func main() {
 	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {
-		if err := runHost(); err != nil {
+		attachConsole()
+		if err := hostCommand(os.Args[1:]); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -377,6 +381,7 @@ func main() {
 		}, s.KeepAwake)
 		bg.start()
 		s.OnBackground = bg.set
+		watchNetwork(s.WakeHostLinks)
 		mygo.App.OnSecondInstance(func([]string, string) { bg.show() })
 		// The Dock icon brings back a window closed into the menu bar.
 		mygo.App.OnActivate(func(visible bool) {
@@ -439,6 +444,7 @@ func main() {
 					log.Printf("attach to the resident host: %v", err)
 				}
 			}
+			s.RestoreHostLinks()
 			close(ready)
 			s.StartPorts(context.Background())
 			s.StartUpdates(context.Background())

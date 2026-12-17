@@ -12,6 +12,10 @@ import (
 // transportLabel names how a session is carried.
 func transportLabel(t string) string {
 	switch t {
+	case "ssh":
+		return "SSH"
+	case "wsl":
+		return "WSL"
 	case mesh.TransportRelay:
 		return tx("中继")
 	case mesh.TransportPunched:

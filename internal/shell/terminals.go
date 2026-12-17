@@ -2102,6 +2102,9 @@ func (s *Shell) finishTerminals(keep bool) {
 		s.App.FinishRuntimeWaits()
 	}
 	s.mu.Lock()
+	for _, link := range s.links.sessions {
+		link.cancel()
+	}
 	s.flushDrafts()
 	for p := range s.emulators {
 		p.detach()
