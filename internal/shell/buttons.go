@@ -88,8 +88,8 @@ func removalButtonIf(c *ui.Context, label string, usable bool) ui.Element {
 
 // buttonStyle is the style a schema's button is drawn in. 危险 is for what
 // removes (删除, 卸载); a plugin that marks a refusal (拒绝) danger gets
-// 次要, the face 拒绝 has everywhere else, since turning a request down
-// removes nothing.
+// 次要 in a refusal's outline, the face 拒绝 has everywhere else
+// (refusal), since turning a request down removes nothing.
 func buttonStyle(style, label string) string {
 	if style == "danger" && (label == "拒绝" || label == "驳回") {
 		return ""
@@ -186,7 +186,17 @@ func dangerInk(t *ui.Theme) ui.Color {
 	return ink
 }
 
+// refusal reports whether a button's words turn a request down (拒绝,
+// 驳回). Drawn 次要, such a button takes 朱砂's outline and words, with no
+// fill: on an approval, a question of a plugin's or a review, the one way
+// to say no reads the same, apart from the main action beside it and from
+// 危险's wash, which is for what removes.
+func refusal(label string) bool { return label == "拒绝" || label == "驳回" }
+
 func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable bool, tint btnTint) ui.Element {
+	if level == btnSecondary && refusal(label) {
+		tint = tintDanger
+	}
 	return pushButtonBody(c, level, sz, label, usable, tint, func() {
 		ui.Text(c, label).FontSize(sz.font).SingleLine()
 	})
@@ -209,6 +219,11 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		bg, fg, hover, press, hoverFg = f.bg, f.fg, f.hover, f.press, f.fg
 	case btnSecondary:
 		edge, hover, press = t.Border, t.Surface, t.SurfacePressed
+		if tint == tintDanger {
+			ink := dangerInk(t)
+			edge, fg, hoverFg = t.Danger.Alpha(0.5), ink, ink
+			hover, press = t.Danger.Alpha(0.08), t.Danger.Alpha(0.14)
+		}
 	case btnGhost:
 		fg, hover, press, hoverFg = t.TextMuted, t.Surface, t.SurfacePressed, t.Text
 		if tint == tintDanger {
@@ -219,16 +234,15 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		bg, edge, fg = t.Danger.Alpha(dangerRest), t.Danger.Alpha(0.4), ink
 		hover, press, hoverFg = t.Danger.Alpha(dangerHover), t.Danger.Alpha(dangerPress), ink
 	case btnDisabled:
-		// Painted over what is behind it, then dimmed to half by the
-		// framework for taking no press: a stronger ink keeps it readable,
-		// and its edge keeps the shape of a button. In the dark the words
-		// take white and the ground the lightest wash, so half of them still
-		// reads at 4.5:1 on paper and on a card.
-		bg, fg, hoverFg, edge = t.SurfacePressed, t.Text, t.Text, t.Border
+		// A flat wash with no edge, dimmed to half by the framework for
+		// taking no press: told at a glance from 次要's outline beside it
+		// and from 主要's fill, and lighter than either, so what cannot be
+		// pressed never draws more weight than what can. Its words keep
+		// the text's ink (the muted one in the dark, where white at half
+		// still read as a live button) so they stay readable.
+		bg, fg, hoverFg = t.SurfacePressed, t.Text, t.Text
 		if t.Dark {
-			// The dark's own edge halves to nothing: the muted ink's edge
-			// keeps the button's outline readable at half.
-			bg, fg, hoverFg, edge = t.SurfaceHover, white, white, t.TextMuted
+			bg, fg, hoverFg = t.SurfaceHover, t.TextMuted, t.TextMuted
 		}
 		b.Disabled(true)
 	}
@@ -250,6 +264,20 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 	b.TextColor(fg)
 	b.Children(body)
 	return b
+}
+
+// detailsButton is a disclosure beside a card's main action: 次要's
+// outline at the main action's size, its words carrying the chevron, so the
+// second way out of a card is a button and not a stray line of text.
+func detailsButton(c *ui.Context, label string, open bool) ui.Element {
+	rot := float32(-90)
+	if open {
+		rot = 0
+	}
+	return pushButtonBody(c, btnSecondary, btnM, label, true, tintNone, func() {
+		ui.Text(c, label).FontSize(btnM.font).SingleLine()
+		ui.Icon(c, icChevron).Size(12, 12).Rotate(rot).TextColor(c.Theme().TextMuted).Shrink(0)
+	})
 }
 
 // disclosureButton is a small 幽灵 button whose words carry a chevron: it

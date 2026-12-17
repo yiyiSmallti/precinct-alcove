@@ -50,6 +50,10 @@ const (
 	wordThinking = "正在思考"
 	// wordPlanOK is a plan the user confirmed, where its card stood.
 	wordPlanOK = "计划已确认"
+	// wordNeedsUpdate is a task whose own executor is gone from this
+	// machine (an older Index): nothing failed, it waits to be updated, so
+	// its header, row and card say so in the neutral ink, never 出错's red.
+	wordNeedsUpdate = "需要更新"
 )
 
 // wordWaits is a task blocked on the user, the one word for it on every
@@ -267,8 +271,8 @@ func stoppedByUser(e *events.Entry) bool {
 }
 
 // statusOf is a built-in task's status, most pressing first: waiting on
-// the user (a plan to confirm among it), then failed, running, stopped and
-// done. It is the one reading of a task's state: its row, its header, 看板's
+// the user (a plan to confirm among it), then a failure its gone executor
+// accounts for (需要更新), failed, running, stopped and done. It is the one reading of a task's state: its row, its header, 看板's
 // groups and 待处理, Index's line in the sidebar and the window's alerts all
 // take it from here.
 func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
@@ -278,6 +282,10 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	switch {
 	case len(as)+len(qs) > 0 || v.waiting(tk) || s.planPending(v, tk):
 		return taskStatus{markWait, wordWaits}, true
+	case (tk.err != "" || short != nil && short.IsError) && s.envOf(tk) == envGone:
+		// What stopped it is its executor gone from this machine, as the
+		// one card under it says: nothing to fix, an update to make.
+		return taskStatus{markRest, wordNeedsUpdate}, true
 	case tk.err != "":
 		return taskStatus{markFail, wordFailed}, true
 	case sess.Running() || tk.starting:

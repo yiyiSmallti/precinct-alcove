@@ -556,28 +556,16 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 			"journey-08；Index 一行是「"+wordWaits+" · 1」；输入框没有停止按钮（没有在跑的东西）")
 	}
 
-	// 09. The same wait from the board, and the sidebar's mark.
-	tt.Key(ui.Cmd, ui.Key2)
-	fatal("看板打开", wait("看板页", func() bool { return s.page == PageTasks }))
-	fatal("看板上有等你的任务", wait("等你行", func() bool {
-		for _, r := range s.taskRows() {
-			if r.group == groupWait {
-				return true
-			}
-		}
-		return false
-	}))
-	var titleA string
-	s.mu.Lock()
-	titleA = tkA.meta.Title
-	s.mu.Unlock()
-	fatal("选中等你的任务", tt.Click("任务："+titleA))
-	fatal("预览里有批准", wait("预览显示批准", func() bool { return s.taskSel != "" }))
+	// 09. The same wait from the board, and the sidebar's mark: 看板 in the
+	// sidebar opens on 待处理 while something waits, the approval in it.
+	fatal("点侧栏看板", tt.Click("看板"))
+	fatal("看板打开在待处理", wait("待处理页", func() bool { return s.page == PageWaiting }))
+	fatal("待处理里有批准", wait("预览显示批准", func() bool { return tt.HasText("允许") }))
 	shot("journey-09-board-waiting")
-	rep.step("09 同一个等待在看板和侧栏标上", jErr(!tt.HasText("允许")), "journey-09；行有「去处理」，预览里是批准卡")
+	rep.step("09 同一个等待在看板和侧栏标上", jErr(!tt.HasText("允许") || !tt.HasText("打开任务")), "journey-09；侧栏点「看板」直接到「待处理」，预览里是批准卡")
 
 	// 10. After 允许 the run goes on.
-	fatal("回到任务", tt.Click("打开"))
+	fatal("回到任务", tt.Click("打开任务"))
 	fatal("任务页打开", wait("回到任务页", func() bool { return s.page == pageWS+ws.ID && v.current == tkA.meta.ID }))
 	// The user's path: a click on the card's 允许.
 	fatal("点允许", tt.Click("允许"))

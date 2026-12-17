@@ -169,6 +169,9 @@ func (s *Shell) answerTarget() {
 		s.chooseApproval(x, "允许")
 		answer(x, alrt.AllowedOnce)
 	case *question:
+		if !answersReady(x) {
+			return
+		}
 		submitAnswers(x)
 	case planSlip:
 		s.confirmPlan(x.v, x.tk)

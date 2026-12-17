@@ -325,7 +325,7 @@ func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botCha
 							stateMark(c, pal, j.state)
 							ui.Text(c, j.word).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							s.executionMenu(c, pal, j.v, j.task, j.series)
-							if smallButton(c, btnGhost, "详情").Clicked() {
+							if smallButton(c, btnSecondary, "详情").Clicked() {
 								s.openTask(j.v, j.task.meta.ID)
 							}
 						})

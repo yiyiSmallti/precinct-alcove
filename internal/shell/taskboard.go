@@ -260,7 +260,7 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 	if hasRows {
 		s.boardFilter(c, pal, rows)
 		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-			Label("搜索编号或标题").Placeholder("搜索任务、文件夹或执行者…").Tooltip(withKey("搜索编号、标题、文件夹或执行者", "F"))
+			Label("搜索编号或标题").Placeholder("搜索任务").Tooltip(withKey("搜索编号、标题、文件夹或执行者", "F"))
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			field.Focus()
 		}
@@ -362,8 +362,9 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 // chevron half the menu of who takes it — or a terminal session. Start in
 // the named workspace; only an explicit choice in the menu changes the
 // assignee of an existing draft. The menu drops under the button, its end
-// at the button's: on 看板 with a task's detail open it lies over the
-// detail's head, never over the list, whose columns it covered and cut.
+// at the button's; on 看板 with a task's detail open it moves left by the
+// detail's width, so it ends at the list's edge and never covers the
+// detail's title (it cut it mid-word when it hung over it).
 func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, "新任务", "新建")
@@ -377,6 +378,9 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	}
 	ui.PopoverBase(c, b, &s.newMenuOpen, func(panel ui.Element) {
 		panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd)
+		if s.page == PageTasks && s.boardDetailW > 0 {
+			panel.Right(s.boardDetailW)
+		}
 		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(240).Padding(4))
 		// Two kinds of start, each under its word: 交给 someone, by their
 		// face, or a new terminal task, by its program's mark.
@@ -563,8 +567,8 @@ func (s *Shell) openPending(key string) {
 // as a group of five: a row with no head over it read as one more row of
 // the group above, so 出错 under 等你 made 等你's count look wrong. What of
 // a row waits in 待处理 is its own button's count (去处理 2), not the
-// head's. The rows keep to a reading width: a wide window does not spread a
-// row's six columns across it.
+// head's. The rows take the list's whole width, so every row's time ends
+// on the one right edge, the list's.
 func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width float32) {
 	t := c.Theme()
 	if len(rows) == 0 {
@@ -582,7 +586,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 		per[r.group]++
 	}
 	cols := boardColumns{
-		width: min(width, boardListW),
+		width: width,
 		// A column that says the same on every row says nothing: the
 		// executor shows only when the rows have more than one between them,
 		// the project only when they come from more than one.
@@ -632,9 +636,6 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 	})
 }
 
-// boardListW is the widest the list's rows get.
-const boardListW float32 = 880
-
 // boardRowH is the height of a row of the list.
 const boardRowH float32 = 34
 
@@ -643,7 +644,7 @@ const boardRowH float32 = 34
 // the last column, right-aligned to the list's edge. A cell a row has
 // nothing for stays empty at its width, so nothing after it moves.
 const (
-	colStatus   float32 = 72
+	colStatus   float32 = 16
 	colProject  float32 = 104
 	colExecutor float32 = 112
 	colAction   float32 = 72
@@ -698,12 +699,11 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	}
 	row.Children(func() {
 		// Every row says its state the one way, in the one column: the
-		// mark, and its group's word in the mark's color.
-		ui.Row(c).Width(colStatus).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				stateMarkTip(c, pal, r.mark, r.state)
-			})
-			ui.Text(c, taskGroups[r.group].title).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).SingleLine()
+		// mark alone. The group's head over it says the word; a row says a
+		// word of its own only where it is not the head's (子代理在跑 under
+		// 进行中, 需要更新 under 已停止), after its title.
+		ui.Row(c).Width(colStatus).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			stateMarkTip(c, pal, r.mark, r.state)
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)
@@ -723,6 +723,9 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 			}
 			if r.panel != nil && r.tk == nil {
 				ui.Text(c, "来自 "+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
+			}
+			if w := r.state; w != "" && w != taskGroups[r.group].title && !(r.term && w == wordTermRun) {
+				ui.Text(c, w).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).SingleLine().Shrink(0)
 			}
 			if r.series != nil {
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
@@ -746,11 +749,11 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		}
 		// The row's one action, a small button in its own column: what of
 		// it waits in 待处理, else, for a task with its own worktree or
-		// session layer, its diff. The row whose detail is open shows what
-		// waits right there, so it needs no button for it.
+		// session layer, its diff. The row keeps it when its detail is open:
+		// a row's action does not come and go with the selection.
 		ui.Row(c).Width(colAction).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			switch {
-			case r.pending > 0 && !(sel && s.previewHasPending(r)):
+			case r.pending > 0:
 				label := "去处理"
 				if r.pending > 1 {
 					label = fmt.Sprintf("去处理 %d", r.pending)
