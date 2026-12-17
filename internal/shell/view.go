@@ -80,6 +80,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
 		case s.page == PageAutomations:
 			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
+		case s.page == PageIssues:
+			s.onSheet(c, pal, func() { s.issuesView(c, pal) })
 		case s.page == PageCloister:
 			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
 		case s.page == PagePlugins:

@@ -121,6 +121,7 @@ type Shell struct {
 	updates  updatesState
 	bots     botsState     // the contacts besides Index and their conversations
 	autos    automationsUI // the 自动化 page: the bots' schedule triggers
+	issues   issuesUI      // the Issue page: multi-provider issues and GitHub Projects
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
 	runtimes runtimesState
