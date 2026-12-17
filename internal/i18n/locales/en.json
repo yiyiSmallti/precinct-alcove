@@ -2160,7 +2160,6 @@
   "保存并重新估算": "Save and re-estimate",
   "全部 CLI 用量": "All CLI usage",
   "其他服务额度": "Other service quotas",
-  "切到同服务可用账号，中断任务续发一次": "Switch to an available account for the same service and resend the interrupted task once",
   "切回本机后可查看和结束本机任务进程。": "Switch back to this device to view and end local task processes.",
   "切换": "Switch",
   "切换账号后，原有任务保留上下文并改用新账号。在 config.toml 自定义模型服务下建立的任务例外，会继续使用原服务。": "After switching accounts, existing tasks keep their context and use the new account. Tasks created with a custom model service in config.toml are an exception and keep using that service.",
@@ -2206,7 +2205,6 @@
   "用量设置未更新：": "Usage settings were not updated: ",
   "留空自动读取 ChatGPT Account ID": "Leave blank to read the ChatGPT Account ID automatically",
   "登录 %s 账号": "Sign in to %s account",
-  "窗口重置后，在本次运行中续发一次": "After the window resets, resend once in this run",
   "端口 %d_one": "%d port",
   "端口 %d_other": "%d ports",
   "等待浏览器授权，完成后会保存到系统凭据库。": "Waiting for browser authorization. The account will be saved to the system credential store when done.",
@@ -2249,7 +2247,6 @@
   "远程 · %s": "Remote · %s",
   "重新登录": "Sign in again",
   "重新读取": "Read again",
-  "重置后继续": "Resume after reset",
   "重置时间未知": "Reset time unknown",
   "防睡眠": "Prevent sleep",
   "防睡眠关": "Sleep allowed",
@@ -3251,5 +3248,8 @@
   "任务的运行时不在了": "The task runtime is gone",
   "这台 Alcove 没有多设备通道": "This Alcove has no multi-device channel",
   "工作区没有 git 远程地址，另一台设备认不出是哪个仓库": "The workspace has no git remote, so another device cannot identify the repository",
-  "那台设备没有接下：": "That device did not accept it: "
+  "那台设备没有接下：": "That device did not accept it: ",
+  "切到同服务可用账号，中断任务续发一次。等重置后继续在「执行者 › 回合恢复」里设置。": "Switches to another account of the same service and continues the interrupted task once. To continue after a reset instead, see Executors › Turn recovery.",
+  "已切换到可用账号，请核对后继续": "Switched to an available account. Check the conversation, then continue",
+  "已切换到可用账号，有任务等你确认继续": "Switched to an available account; a task is waiting for you to continue"
 }

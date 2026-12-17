@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/cliusage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
@@ -109,6 +110,9 @@ func (s *Shell) jumpSetting(tab int, fold, target string) {
 	s.page, s.prefs.tab = PageSettings, tab
 	if fold != "" {
 		s.setSectionOpen(fold, true)
+	}
+	if tab == tabUsage {
+		s.cli.page = 0 // where the rows below are
 	}
 	if tab == tabShortcuts {
 		s.keys.query, s.keys.filter = "", 0
@@ -411,6 +415,19 @@ func (s *Shell) settingCommands() []command {
 		if len(s.usage.report.Workspaces) > 0 {
 			row(tabUsage, "", tx("按工作区排行"), "用量 工作区 usage")
 		}
+	}
+	if s.App != nil && s.App.CLI != nil && !s.isRemote() {
+		sub := func(page int, title, keywords string) {
+			row(tabUsage, "", title, keywords)
+			jump := out[len(out)-1].run
+			out[len(out)-1].run = func() { jump(); s.cliOpen(page) }
+		}
+		for _, p := range []string{cliusage.Claude, cliusage.Codex} {
+			sub(usageAccounts, p, "账号与额度 账号 登录 切换 限额 重置 account login quota limit "+p)
+		}
+		sub(usageAccounts, tx("自动换号"), "账号与额度 达到限额时 限额 切换账号 switch account limit")
+		sub(usageBar, tx("底部状态栏"), "状态栏 显示 隐藏 额度 远程 任务数 status bar")
+		sub(usageBar, tx("本机防睡眠"), "防睡眠 不睡眠 始终 sleep keep awake")
 	}
 
 	// 通知

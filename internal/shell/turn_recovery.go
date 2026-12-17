@@ -461,11 +461,16 @@ func (s *Shell) openForResume(v *wsView, t *taskView, w *turnWatch, manual bool)
 	w.from = len(t.session.Entries)
 	ctx, cancel := context.WithTimeout(s.recovery.ctx, 90*time.Second)
 	w.cancel = cancel
-	r, slots := w.record, s.recovery.slots
+	r, slots, flush := w.record, s.recovery.slots, t.flush
 	s.recovery.workers.Add(1)
 	go func() {
 		defer s.recovery.workers.Done()
 		defer cancel()
+		// ReopenTurn reads the task from disk: a permission changed a moment
+		// ago must be there.
+		if flush != nil {
+			flush()
+		}
 		var p *alrt.Process
 		var err error
 		select {

@@ -237,6 +237,9 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
+	// flush finishes the last save of meta, for a caller off the UI thread
+	// that needs it on disk; it does nothing once that is written.
+	flush          func()
 	quotaContinued bool
 	mirror         remoteMirror // a task of the shown device (remote_transcript.go)
 	branch         *chatAction  // a rewind or fork under way (chat_branch.go)
