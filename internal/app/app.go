@@ -398,6 +398,7 @@ type App struct {
 	// mcpProbes are the last tests of the MCP servers (mcp.go).
 	mcpProbes mcpProbes
 	held      holds
+	restoring restoreDirs
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
 	dispatch dispatchState
