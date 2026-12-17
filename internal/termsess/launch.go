@@ -40,7 +40,10 @@ const permissionWait = 86400
 // Launch is how a terminal session's program starts.
 type Launch struct {
 	PluginLaunch
-	Executable          string
+	Executable string
+	// ExtraArgs replace the agent's own arguments; ExtraEnv are variables
+	// added for this session (the agent's own and the workspace's project
+	// secrets), kept by the login-shell environment cleanup.
 	ExtraArgs, ExtraEnv []string
 	Options             Options
 	Program             string // Claude, Codex or Shell

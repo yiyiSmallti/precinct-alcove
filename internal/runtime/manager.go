@@ -124,7 +124,9 @@ type Manager struct {
 	restoreMu sync.Mutex
 	// Ledger records the runtime processes running, for the next start to
 	// end the ones a crash left behind; nil keeps none.
-	Ledger         *Ledger
+	Ledger *Ledger
+	// ending counts the processes whose end the ledger has yet to record.
+	ending         sync.WaitGroup
 	Node           string
 	DataDir        string
 	IndexBin       string
@@ -447,7 +449,8 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 				}
 				if pid := p.Pid(); pid > 0 && p.remote == nil {
-					go func() { <-p.Exited(); m.Ledger.Ended(pid) }()
+					m.ending.Add(1)
+					go func() { defer m.ending.Done(); <-p.Exited(); m.Ledger.Ended(pid) }()
 				}
 				if !revoked && !stopped {
 					m.procs[k] = p
@@ -666,6 +669,14 @@ func (m *Manager) StopAll() {
 		go func(k Key) { defer wg.Done(); m.Stop(k) }(k)
 	}
 	wg.Wait()
+	// The ledger is written after a process exits: quitting before that
+	// leaves the ended one in it. Bounded, as a process may refuse to end.
+	done := make(chan struct{})
+	go func() { m.ending.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 // String is for logs and UI keys.

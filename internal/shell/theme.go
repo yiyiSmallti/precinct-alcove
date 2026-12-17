@@ -67,6 +67,18 @@ type palette struct {
 
 	mono    string // the code font
 	vibrant bool   // the side columns show the window's material
+	editor  codeLook
+
+	uiFont, chatFont, editorFont string
+	chatSize                     float32 // reply prose
+	userSize                     float32 // the user's bubbles
+	chatLead                     float32 // reply prose line height
+	userLead                     float32 // user bubble line height
+	rowH                         float32
+	rowSmallH                    float32
+	boardRowH                    float32
+	rowPadV                      float32
+	reduceMotion                 bool
 }
 
 // displayFont is the serif of page titles, the new-task question, empty
@@ -297,7 +309,11 @@ func onAccent(c ui.Color) ui.Color {
 	if contrast(ui.RGB(255, 255, 255), c) >= 4.5 {
 		return ui.RGB(255, 255, 255)
 	}
-	return ui.Hex("#0B1722")
+	ink := ui.Hex("#0B1722")
+	if contrast(ink, c) >= 4.5 {
+		return ink
+	}
+	return black
 }
 
 type look struct {
@@ -310,83 +326,7 @@ var looks sync.Map // look key → *look
 // lookFor builds (once) the theme and palette of an appearance in light
 // or dark.
 func lookFor(ap app.Appearance, dark bool) *look {
-	inst := institutionHex(ap)
-	key := fmt.Sprintf("%s|%s|%v", inst, ap.CodeFont, dark)
-	if l, ok := looks.Load(key); ok {
-		return l.(*look)
-	}
-	hx := ui.Hex
-	d := derive(inst)
-	n, t := lightNeutrals, ui.LightTheme()
-	acc, on := d.light, d.onLight
-	ink := hx(n.ink)
-	if dark {
-		n, t = darkNeutrals, ui.DarkTheme()
-		acc, on = d.dark, d.onDark
-		ink = hx(n.ink)
-	}
-	text := hx(n.ink)
-	card, edge := hx(n.paper), hx(n.line)
-	if dark {
-		// In the dark a card needs a face of its own: the same paper as the
-		// page reads as no card at all, and its edge has to hold the step.
-		card, edge = hx(n.card), hx(n.lineStrong)
-	}
-	p := palette{
-		content: hx(n.paper), card: card, edge: edge, canvas: hx(n.ground), sidebar: hx(n.ground),
-		selected: text.Alpha(0.075), hover: text.Alpha(0.045),
-		userMsg: hx(n.well), code: hx(n.well), hairline: hx(n.line),
-		subtle: hx(n.ink3), avatar: hx(n.well),
-		running: acc, waiting: hx(n.wait), done: hx(n.done), stopped: hx(n.stop),
-		shadow: text.Alpha(0.09), lift: ui.RGBA(0, 0, 0, 0.18), term: hx(n.term), termText: hx(n.termInk),
-		termEdge: edge,
-		link:     acc, inkAccent: d.ink,
-		btn: ink.Alpha(0.06), btnHover: ink.Alpha(0.095), btnPress: ink.Alpha(0.14),
-		bevelHi: white.Alpha(0.95), bevelLo: text.Alpha(0.2),
-		mono: ap.CodeFont,
-	}
-	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = p.content, p.btn, p.btnHover, p.btnPress
-	t.Border, t.Text, t.TextMuted = hx(n.lineStrong), text, hx(n.ink2)
-	t.Accent, t.AccentText = acc, on
-	t.AccentHover, t.AccentPressed = acc.Mix(black, 0.14), acc.Mix(black, 0.26)
-	t.Warning, t.Success, t.Danger = p.waiting, p.done, hx(n.danger)
-	p.waitEdge, p.waitFill = p.waiting.Alpha(0.45), p.waiting.Alpha(0.08)
-	if dark {
-		t.AccentHover, t.AccentPressed = acc.Mix(white, 0.14), acc.Mix(black, 0.1)
-		// The chosen row has to hold against the dark ground at a glance.
-		p.selected, p.hover = text.Alpha(0.14), text.Alpha(0.06)
-		p.btn, p.btnHover, p.btnPress = ink.Alpha(0.08), ink.Alpha(0.115), ink.Alpha(0.16)
-		t.Surface, t.SurfaceHover, t.SurfacePressed = p.btn, p.btnHover, p.btnPress
-		p.shadow, p.lift = ui.RGBA(0, 0, 0, 0.42), ui.RGBA(0, 0, 0, 0.55)
-		// Over the dark paper 藤黄 is bright already: the edge takes a little
-		// more of it than in the light, enough to read as amber without
-		// glaring round the slip.
-		p.waitEdge, p.waitFill = p.waiting.Alpha(0.55), p.waiting.Alpha(0.1)
-		// Thin, quiet thumbs: the dark theme's own are a heavy grey bar.
-		t.Scrollbar, t.ScrollbarWidth = white.Alpha(0.2), 5
-		p.bevelHi, p.bevelLo = white.Alpha(0.32), white.Alpha(0.04)
-	}
-	// What is at work is lit in the institution's color: a task's spinner,
-	// a device online, the accent the user picked, so a custom color is the
-	// window's color everywhere and not only on its buttons. Ink has no hue
-	// to light anything with: an ink accent's work, links and ring take 石青.
-	ring := acc
-	if d.ink {
-		stone := derive(defaultInstitution)
-		p.running = stone.light
-		if dark {
-			p.running = stone.dark
-		}
-		p.link, ring = p.running, p.running
-	}
-	t.Selection, t.Focus = ring.Alpha(0.22), ring.Alpha(0.5)
-	t.Radius, t.FontSize, t.Font = 8, 13, ""
-	p.md = &markdown.Options{Theme: &markdown.Theme{Link: p.link, CodeBlockBorder: p.edge}}
-	if p.mono == "" {
-		p.mono = "monospace"
-	}
-	l, _ := looks.LoadOrStore(key, &look{theme: t, pal: p})
-	return l.(*look)
+	return lookForThemes(ap, nil, dark)
 }
 
 // isDark reports whether an appearance shows dark, given the system's.
@@ -405,24 +345,7 @@ func isDark(ap app.Appearance, system bool) bool {
 // stays clear, so the sidebar shows it, while the look's mode is the
 // system's (the material follows the system).
 func useTheme(c *ui.Context, ap app.Appearance) *palette {
-	system := c.Theme().Dark
-	dark := isDark(ap, system)
-	stonesDark = dark
-	l := lookFor(ap, dark)
-	c.SetTheme(l.theme)
-	z := ap.Zoom
-	if z == 0 {
-		z = 1
-	}
-	if c.Zoom() != z {
-		c.SetZoom(z)
-	}
-	pal := l.pal
-	pal.vibrant = c.Vibrancy() && dark == system
-	if pal.vibrant {
-		c.Root().Background(ui.Transparent)
-	}
-	return &pal
+	return useThemeThemes(c, ap, nil)
 }
 
 func icon(shapes string) *ui.SVG {

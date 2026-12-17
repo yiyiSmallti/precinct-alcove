@@ -86,7 +86,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		if railButton(c, pal, icSearch, withKey(tx("搜索"), "K"), false).Clicked() {
+		if railButton(c, pal, icSearch, s.shortcutTip(tx("搜索"), "palette"), false).Clicked() {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
@@ -112,7 +112,10 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
-		b := railButton(c, pal, icGear, withKey(s.extensionText("settings", tx("设置")), ","), s.page == PageSettings)
+		if railButton(c, pal, icBulb, tx("反馈"), s.feedback.open).Clicked() {
+			s.openFeedback()
+		}
+		b := railButton(c, pal, icGear, s.shortcutTip(s.extensionText("settings", tx("设置")), "settings"), s.page == PageSettings)
 		if b.Clicked() {
 			s.page = PageSettings
 		}
@@ -161,13 +164,13 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		sum := s.waitingSummary("")
 		n, tone := sum.n, sum.tone(c, pal)
 		waiting := false
-		board := hintRow(c, pal, PageTasks, tx("看板"), "2", s.page == PageTasks || s.page == PageWaiting, func() {
+		board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting, func() {
 			// The badge says there is something; the icon stays the page's.
 			ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, tx("看板")).FontSize(13).Grow(1)
 			if n > 0 {
 				b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
-					Cursor(ui.CursorPointer).Focusable().Label(txn("查看 %d 件待处理事项", n)).Tooltip(withKey(tx("待处理"), "1"))
+					Cursor(ui.CursorPointer).Focusable().Label(txn("查看 %d 件待处理事项", n)).Tooltip(s.shortcutTip(tx("待处理"), "waiting"))
 				b.Children(func() { countTag(c, tone, n) })
 				waiting = b.Clicked()
 			}
@@ -216,6 +219,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		s.setupGuideSidebarEntry(c, pal)
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
 		bar := ui.Row(c).Height(38).AlignItems(ui.Center).Radius(radL).Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
@@ -346,7 +350,7 @@ func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 	w := s.sidebarTarget()
 	tip := tx("请先添加可用文件夹")
 	if w != nil {
-		tip = withKey(fmt.Sprintf(tx("在「%s」里新建任务"), s.wsName(*w)), "N")
+		tip = s.shortcutTip(fmt.Sprintf(tx("在「%s」里新建任务"), s.wsName(*w)), "new")
 	} else if s.scope == scopeOrg {
 		tip = tx("暂无可用的组织工作区")
 	}
@@ -469,7 +473,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		s.wsGroup(c, pal, s.scratchID, tx(scratchName), wsKinds[wsDefault].icon)
 	}
 	if len(org) > 0 && s.scope == scopeAll {
-		ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(pal.rowH).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx(wsKinds[wsOrg].noun)).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 		})
 	}
@@ -627,7 +631,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 	folded := s.wsFolded[id]
 	// A project with no task is its head alone, the plus beside its name
 	// the way to start one: no fold arrow over nothing, no line saying so.
-	head := ui.Row(c).Key("ws:"+id).Height(30).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
+	head := ui.Row(c).Key("ws:"+id).Height(pal.rowH).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
 	s.sideRowSeen(head)
 	if head.Hovered() {
@@ -707,7 +711,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		return
 	}
 	title := taskTitle(tk)
-	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
+	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(pal.rowH).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
 	s.sideRowSeen(r)
 	if s.settings.SidebarGTD {
@@ -957,6 +961,7 @@ func (s *Shell) morePages() []morePage {
 	out := []morePage{
 		{key: pageSkills, title: tx("技能"), ic: icSparkle, page: pageSkills, open: s.openSkills},
 		{key: pageMCP, title: "MCP", ic: icPlug, page: pageMCP, open: s.openMCP},
+		{key: PageArtifacts, title: tx("成果"), ic: icArtifact, page: PageArtifacts, open: s.openArtifacts},
 	}
 	for _, n := range s.pluginNav() {
 		n := n

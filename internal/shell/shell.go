@@ -113,6 +113,7 @@ type Shell struct {
 	slashState
 	conversationUI
 	taskPanelUI
+	schedulerUI
 	usage usageState
 	waitingState
 	notifications notificationsUI
@@ -125,6 +126,7 @@ type Shell struct {
 	terminalsLife
 	termWatchState
 	hostLink
+	guidanceState
 	ports portsState
 
 	skills skillsState
@@ -135,19 +137,22 @@ type Shell struct {
 	gitPrefs  *gitRecipeEditor
 
 	// clock is the window's time: nil for the wall clock (a test sets one).
-	clock    func() time.Time
-	updates  updatesState
-	bots     botsState     // the contacts besides Index and their conversations
-	autos    automationsUI // the 自动化 page: the bots' schedule triggers
-	issues   issuesUI      // the Issue page: multi-provider issues and GitHub Projects
-	panels   panelState
-	diff     *diffState // the diff overlay, when open
-	diffSave diffPrefWrites
-	runtimes runtimesState
-	danger   dangerConfirm // the dangerous button that asked once and waits
-	agents   agentsState
-	history  aiHistory
-	saves    transcriptSaves
+	clock         func() time.Time
+	updates       updatesState
+	bots          botsState     // the contacts besides Index and their conversations
+	autos         automationsUI // the 自动化 page: the bots' schedule triggers
+	issues        issuesUI      // the Issue page: multi-provider issues and GitHub Projects
+	panels        panelState
+	diff          *diffState // the diff overlay, when open
+	diffSave      diffPrefWrites
+	runtimes      runtimesState
+	projSecrets   projectSecretsUI
+	artifacts     artifactsUI
+	artifactQueue taskArchiveQueue
+	danger        dangerConfirm // the dangerous button that asked once and waits
+	agents        agentsState
+	history       aiHistory
+	saves         transcriptSaves
 	// settingsSave keeps a settings write and the reload after it in order:
 	// two saves in a row (drag the effort, then another setting) would
 	// otherwise read the settings back at the same time, and the read taken
@@ -159,7 +164,9 @@ type Shell struct {
 	// settings over a change made while it was writing.
 	settingsSaved atomic.Uint64
 	prefs         prefsState
-	remote        remoteState
+	appearanceUI
+	remote remoteState
+	links  hostLinks
 	// viewing is set while View builds the window (UI thread).
 	viewing bool
 	// mdEntry is the entry whose reply is being drawn, and mdBlocks the
@@ -443,6 +450,7 @@ func (s *Shell) now(fn func()) {
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
+	s.post(s.loadShortcuts)
 	if s.App != nil {
 		s.App.Terminals = s
 		s.loadIdlePreference()
@@ -565,6 +573,7 @@ func (s *Shell) reloadAt(generation uint64) {
 		}
 	}
 	s.postLocalWindow(func() {
+		s.notifOff.Store(!st.NotificationsOn())
 		// Voice input is this computer's, whichever device the window shows.
 		if generation == s.settingsSaved.Load() {
 			s.voiceLoaded(st.Voice)
@@ -968,7 +977,7 @@ func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
 		if plugin == marketPlugin && id == "market" && s.pluginCheck.running() {
 			var page settingsPage
 			if json.Unmarshal(data, &page) != nil || len(page.Sections) == 0 {
-				s.pluginCheck.finish("插件市场返回了无效数据，请重试")
+				s.pluginCheck.finish(tx("插件市场返回了无效数据，请重试"))
 			} else if !marketReading(page) {
 				s.pluginCheck.finish("")
 			}
@@ -1110,7 +1119,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	if !s.isRemote() {
 		for _, t := range v.tasks {
 			if t.copyCancel != nil {
-				s.notice = "正在创建独立副本，请先停止任务再移除工作区"
+				s.notice = tx("正在创建独立副本，请先停止任务再移除工作区")
 				return
 			}
 		}

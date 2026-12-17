@@ -499,6 +499,9 @@ func (a *App) knownSecrets() []sessexport.Secret {
 	for val, name := range a.exp.secrets {
 		out = append(out, sessexport.Secret{Name: name, Value: val})
 	}
+	for _, p := range a.projectSecretPairs() {
+		out = append(out, sessexport.Secret{Name: p.Name, Value: p.Value})
+	}
 	return out
 }
 

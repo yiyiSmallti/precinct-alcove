@@ -46,7 +46,10 @@ const (
 
 // Entry is one item of the conversation.
 type Entry struct {
-	Key  string `json:"-"` // stable across updates, for list keys
+	Key string `json:"-"` // stable across updates, for list keys
+	// UID is the persisted stable identity of the entry across restarts,
+	// removals and snapshot renumbering. Artifact source keys use it.
+	UID  string `json:"uid,omitempty"`
 	Kind Kind   `json:"kind"`
 	Text string `json:"text,omitempty"`
 	// WorkRound labels a desktop task's automatic messages in history.
@@ -676,8 +679,15 @@ func (s *Session) finishStreams() {
 }
 
 func (s *Session) add(en *Entry) {
-	s.next++
-	en.Key = s.ID + "#" + strconv.Itoa(s.next)
+	if en.UID == "" {
+		s.next++
+		en.UID = s.ID + "#" + strconv.Itoa(s.next)
+	} else if p := s.ID + "#"; strings.HasPrefix(en.UID, p) {
+		if n, err := strconv.Atoi(strings.TrimPrefix(en.UID, p)); err == nil && n > s.next {
+			s.next = n
+		}
+	}
+	en.Key = en.UID
 	s.Entries = append(s.Entries, en)
 }
 
@@ -1225,7 +1235,14 @@ func (s *Session) restoreCall(e *Entry) {
 			items := make([]*Entry, len(e.AgentEntries))
 			for i, en := range e.AgentEntries {
 				copy := *en
-				copy.Key = e.Agent + "#" + strconv.Itoa(i+1)
+				if copy.UID == "" {
+					base := e.UID
+					if base == "" {
+						base = e.Agent
+					}
+					copy.UID = base + "/agent/" + strconv.Itoa(i+1)
+				}
+				copy.Key = copy.UID
 				items[i] = &copy
 			}
 			e.AgentEntries = items

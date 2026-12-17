@@ -133,7 +133,11 @@ func (s *Shell) reserveNotificationCooldown(key string, now time.Time) bool {
 }
 
 func (s *Shell) notificationSettings() app.ResolvedNotificationSettings {
-	return s.localNotifications().Resolve()
+	cfg := s.localNotifications().Resolve()
+	if !s.NotificationsEnabled() {
+		cfg.Enabled = false
+	}
+	return cfg
 }
 
 func (s *Shell) localNotifications() *app.NotificationSettings {
@@ -146,6 +150,11 @@ func (s *Shell) localNotifications() *app.NotificationSettings {
 func (s *Shell) updateNotificationSettings(fn func(*app.NotificationSettings)) {
 	prefs := s.localNotifications()
 	fn(prefs)
+	if prefs.Enabled != nil {
+		st := s.deviceSettings()
+		st.NotificationsEnabled = app.BoolPtr(*prefs.Enabled)
+		s.notifOff.Store(!*prefs.Enabled)
+	}
 	s.syncDockBadge(false)
 	if s.App == nil {
 		return

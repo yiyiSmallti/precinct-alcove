@@ -3,6 +3,11 @@
 #
 #   installer/stage-plugins.sh darwin-arm64 [platform...]
 #
+# A linux-* platform gets the same plugins with a sidecar for its CPU instead
+# of the macOS and Windows ones (installer/build-linux-host.sh).
+#
+#   ALCOVE_HOST_RUNTIME     where a linux-* platform's runtime is staged
+#                           (default resources/<platform>/runtime)
 #   DOVETAIL_DIR            precinct-dovetail checkout (default ../precinct-dovetail)
 #   RUNTIMES_DIR            precinct-runtimes checkout (default ../precinct-runtimes)
 #   PSTACK_DIR              precinct-pstack checkout (default ../precinct-pstack)
@@ -95,6 +100,16 @@ if [ -n "$devid" ]; then
 fi
 
 for p in "$@"; do
+  case $p in
+    linux-*)
+      dest=${ALCOVE_HOST_RUNTIME:-resources/$p/runtime}/plugins
+      rm -rf "$dest"
+      DOVETAIL_DIR=$dovetail RUNTIMES_DIR=$runtimes installer/linux-plugins.sh "${p#linux-}" "$tmp/out" "$dest"
+      for tgz in "$dest"/*.tgz; do
+        "$tmp/dovetail" sign "$tgz" -key "$key" >/dev/null
+      done
+      continue ;;
+  esac
   dest=resources/$p/runtime/plugins
   rm -rf "$dest" && mkdir -p "$dest"
   cp "$tmp"/out/*.tgz "$tmp"/out/*.tgz.sig "$dest/"

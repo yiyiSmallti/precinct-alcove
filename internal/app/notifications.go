@@ -243,6 +243,13 @@ func (a *App) SaveNotificationSettings(n NotificationSettings) error {
 	if err != nil {
 		return err
 	}
+	// Keep the legacy top-level switch in step with the detailed setting.
+	if n.Enabled != nil {
+		doc["notificationsEnabled"], err = json.Marshal(*n.Enabled)
+		if err != nil {
+			return err
+		}
+	}
 	if len(old) > 0 {
 		if err := fsutil.WriteFile(path+".notifications.bak", old, 0600); err != nil {
 			return fmt.Errorf("备份设置失败：%w", err)

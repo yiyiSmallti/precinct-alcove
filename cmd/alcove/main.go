@@ -42,6 +42,9 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
+	if sshPrompt() {
+		return
+	}
 	if handled, err := app.RunGitNativeCLI(); handled {
 		if err != nil {
 			log.Fatal(err)
@@ -51,6 +54,13 @@ func main() {
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
+	}
+	if queueWanted(os.Args) {
+		if err := runQueue(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if terminalDaemonMain() {
 		return
@@ -71,7 +81,8 @@ func main() {
 	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {
-		if err := runHost(); err != nil {
+		attachConsole()
+		if err := hostCommand(os.Args[1:]); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -330,17 +341,26 @@ func main() {
 		// The window's ground is the system's material, as the Precinct
 		// design system has it: Liquid Glass on the Mac, with the sidebar
 		// on it and the traffic lights over it; Mica on Windows 11.
+		material := mygo.VibrancyNone
 		switch runtime.GOOS {
 		case "darwin":
 			opts.TitleBarStyle = mygo.TitleBarHidden
-			opts.Vibrancy = mygo.VibrancySidebar
+			material = mygo.VibrancySidebar
 		case "windows":
-			opts.Vibrancy = mygo.VibrancyMica
+			material = mygo.VibrancyMica
 		}
+		opts.Vibrancy = material
 		win := mygo.NewWindow(opts)
 		s.MainWindow = win
 		s.Post = win.Update
 		s.EnableOpenUI(win)
+		s.SetWindowMaterial = func(on bool) {
+			if on {
+				win.SetVibrancy(material)
+				return
+			}
+			win.SetVibrancy(mygo.VibrancyNone)
+		}
 		s.EnableBrowser(win)
 		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
@@ -351,6 +371,7 @@ func main() {
 			return win.NewWebView(mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
 				Page: mygo.PageOptions{Session: browsing, SwipeNavigation: true, PinchZoom: true}})
 		}
+		s.ClearWebCache = func() error { return browsing.ClearData(mygo.SiteDataCaches) }
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
 		s.CopyText = mygo.Clipboard.WriteText
@@ -370,6 +391,7 @@ func main() {
 		}, s.KeepAwake)
 		bg.start()
 		s.OnBackground = bg.set
+		watchNetwork(s.WakeHostLinks)
 		mygo.App.OnSecondInstance(func([]string, string) { bg.show() })
 		// The Dock icon brings back a window closed into the menu bar.
 		mygo.App.OnActivate(func(visible bool) {
@@ -406,6 +428,18 @@ func main() {
 			}
 			return files[0], nil
 		}
+		s.PickThemeFile = func() (string, error) {
+			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入主题",
+				Filters: []mygo.FileFilter{{Name: "主题文件", Extensions: []string{"json", "jsonc", "yaml", "yml"}}}})
+			if err != nil || len(files) == 0 {
+				return "", err
+			}
+			return files[0], nil
+		}
+		s.SaveThemeFile = func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出主题", DefaultPath: name,
+				Filters: []mygo.FileFilter{{Name: "Alcove 主题", Extensions: []string{"json"}}}})
+		}
 		s.PickImages = func() ([]string, error) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择图片", Multiple: true,
 				Filters: []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "gif", "webp"}}}})
@@ -422,6 +456,7 @@ func main() {
 				s.StartFailed(err)
 			}
 			s.Load()
+			s.CheckStartupFlows()
 			if hostData == "" {
 				go a.RestoreBackgroundTasks(taskCtx)
 			}
@@ -432,6 +467,7 @@ func main() {
 					log.Printf("attach to the resident host: %v", err)
 				}
 			}
+			s.RestoreHostLinks()
 			close(ready)
 			s.StartPorts(context.Background())
 			s.StartUpdates(context.Background())

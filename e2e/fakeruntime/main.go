@@ -153,7 +153,7 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 			h.mu.Unlock()
 			h.conn.Notify(context.Background(), "session.event", map[string]any{"sessionId": req.SessionID, "event": map[string]any{
 				"type": "assistant/message", "seq": turn,
-				"data": map[string]any{"turn": turn, "step": 0, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": reply}}}},
+				"data": map[string]any{"turn": turn, "step": 0, "usage": map[string]int{"outputTokens": envInt("FAKE_RUNTIME_TOKENS")}, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": reply}}}},
 			}})
 		}
 		if os.Getenv("FAKE_RUNTIME_STATUS") != "" {
@@ -230,6 +230,11 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 		return map[string]any{"cwd": req.Path}, nil
 	}
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: method}
+}
+
+func envInt(name string) int {
+	n, _ := strconv.Atoi(os.Getenv(name))
+	return n
 }
 
 func (*handler) Notify(string, json.RawMessage) {}

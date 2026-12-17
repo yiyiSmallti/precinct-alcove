@@ -448,36 +448,6 @@ func (s *Shell) terminalSessions(v *wsView, tk *taskView) []*taskView {
 	return out
 }
 
-// shortKey is the shortcut that opens a tab of a kind, "" for none.
-func shortKey(k tabKind) (key string, shift bool) {
-	switch k {
-	case tabChanges:
-		return "D", true
-	case tabTerminal:
-		return "J", false
-	case tabBrowser:
-		return "B", true
-	case tabBackground:
-		return "K", true
-	}
-	return "", false
-}
-
-// sideShortcut brings the tab of kind k to the front, or folds the column
-// when it is there already. It works anywhere on a workspace's page.
-func (s *Shell) sideShortcut(c *ui.Context, mods ui.Modifiers, key ui.Key, k tabKind) bool {
-	if !c.Shortcut(mods, key) {
-		return false
-	}
-	v := s.pageView()
-	if v == nil || s.page != pageWS+v.ws.ID {
-		return true
-	}
-	tk := v.tasks[v.current]
-	s.openKind(v, tk, k)
-	return true
-}
-
 // openKind opens the tab of kind k the page offers, or folds the column when
 // that tab is in front.
 func (s *Shell) openKind(v *wsView, tk *taskView, k tabKind) {
@@ -546,18 +516,14 @@ func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 	return sideTab{}, false
 }
 
-// treeShortcut shows the file tree beside the tab in front, or hides it.
-func (s *Shell) treeShortcut(c *ui.Context) bool {
-	if !c.Shortcut(ui.Cmd|ui.Shift, ui.KeyF) {
-		return false
-	}
+func (s *Shell) toggleTree() {
 	v := s.pageView()
 	if v == nil || s.page != pageWS+v.ws.ID {
-		return true
+		return
 	}
 	st := s.sideOf(v)
 	if st == nil {
-		return true
+		return
 	}
 	was := s.browsing(v)
 	st.treeOn = !st.treeOn
@@ -568,7 +534,6 @@ func (s *Shell) treeShortcut(c *ui.Context) bool {
 		}
 	}
 	s.sideChanged(v, was)
-	return true
 }
 
 // sideToggleButton is the title bar's switch for the whole column.

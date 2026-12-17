@@ -29,7 +29,8 @@ name: release
 #
 # Secrets:
 #   MYGO_UPDATER_PRIVATE_KEY  the update key of `go tool mygo keygen`; without
-#                             it installed apps cannot verify the update
+#                             it installed apps cannot verify the update. It
+#                             signs the Linux host packages too
 #   PRECINCT_SIGNING_KEY      the first-party plugin key (the key file's
 #                             content), which signs the preinstalled plugins
 #   ALCOVE_SIGN_P12           the Developer ID Application certificate and
@@ -124,6 +125,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Apple's notarization usually takes minutes, now and then much longer.
     timeout-minutes: 90
+    # A release goes out without a Linux host package that failed to build,
+    # rather than hold the desktop's back; a dry run fails.
+    continue-on-error: ${{ github.event_name == 'push' && startsWith(matrix.target, 'linux-') }}
     permissions:
       contents: write
     strategy:
@@ -132,6 +136,8 @@ jobs:
           - { target: darwin-arm64, os: macos-15 }
           - { target: darwin-amd64, os: macos-15 }
           - { target: windows-amd64, os: ubuntu-latest }
+          - { target: linux-amd64, os: ubuntu-latest }
+          - { target: linux-arm64, os: ubuntu-latest }
     env:
       PRECINCT_INDEX_DIR: ${{ github.workspace }}/.deps/precinct-index
       DOVETAIL_DIR: ${{ github.workspace }}/.deps/precinct-dovetail
@@ -206,9 +212,25 @@ jobs:
           echo "ALCOVE_NOTARY_TEAM_ID=$team" >> "$GITHUB_ENV"
           echo "ALCOVE_SIGN=$identity" >> "$GITHUB_ENV"
       - name: Install NSIS
-        if: runner.os == 'Linux'
+        if: matrix.target == 'windows-amd64'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
+      - name: Build Linux host
+        if: startsWith(matrix.target, 'linux-')
+        timeout-minutes: 40
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          : "${MYGO_UPDATER_PRIVATE_KEY:?Missing the MYGO_UPDATER_PRIVATE_KEY secret}"
+          : "${SIGNING_KEY:?Missing the PRECINCT_SIGNING_KEY secret}"
+          export PRECINCT_SIGNING_KEY="$RUNNER_TEMP/precinct-first-party.key"
+          printf '%s\n' "$SIGNING_KEY" > "$PRECINCT_SIGNING_KEY"
+          installer/build-linux-host.sh "$TARGET"
+          rm -f "$PRECINCT_SIGNING_KEY"
       - name: Build ${{ matrix.target }}
+        if: "!startsWith(matrix.target, 'linux-')"
         env:
           # mygo finds the published versions to make delta updates from.
           GH_TOKEN: ${{ github.token }}
@@ -245,7 +267,10 @@ jobs:
           set -euo pipefail
           shared=$RUNNER_TEMP/shared
           mkdir -p "$shared"
-          cp build/SHA256SUMS build/"$TARGET"/update-*.json "$shared/"
+          cp build/SHA256SUMS "$shared/"
+          if [[ "$TARGET" != linux-* ]]; then
+            cp build/"$TARGET"/update-*.json "$shared/"
+          fi
           own=()
           while read -r sum name; do
             f=build/$TARGET/$name
@@ -311,6 +336,16 @@ jobs:
           done
           for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe"; do
             awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "$name" || { echo "::error::No build made $name"; exit 1; }
+          done
+          # A Linux build that failed is left out whole.
+          for target in linux-amd64 linux-arm64; do
+            if [ ! -d "$builds/release-$target" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::warning::v$VERSION goes out without the $target host package: its build failed"
+              continue
+            fi
+            for name in "alcove-host-$VERSION-$target.tar.gz" "alcove-host-$VERSION-$target.tar.gz.sig"; do
+              awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "$name" || { echo "::error::No build made $name"; exit 1; }
+            done
           done
           for name in update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
             [ -f "$out/$name" ] || { echo "::error::No build made $name"; exit 1; }

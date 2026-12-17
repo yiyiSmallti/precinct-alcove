@@ -3,11 +3,16 @@
 package e2e
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
 func testConfig(t *testing.T, work string, opts app.Config) app.Config {
@@ -54,4 +59,41 @@ func testApp(t *testing.T, work string, opts app.Config) *app.App {
 		t.Fatal(err)
 	}
 	return a
+}
+
+// startFakeBrain runs the e2e fake plugin with the bots capability so cards
+// are really assigned by the scheduler instead of staying queued.
+func startFakeBrain(t *testing.T, ctx context.Context, a *app.App, work string) {
+	t.Helper()
+	bin := filepath.Join(work, "fakebrain")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	if err := os.WriteFile(bin, buildFakePlugin(t, work), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sidecars.Start(ctx, sidecar.Spec{Name: "@precinct/alcove-e2e", Version: "1.0.0", Exe: bin, Dir: work, Caps: []string{"bots"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Sidecars.HasBotsBrain() {
+		t.Fatal("the fake brain did not start")
+	}
+}
+
+// waitCardAssigned waits until the scheduler has claimed the card's job and
+// its brain accepted the handoff (the job is Running by then).
+func waitCardAssigned(t *testing.T, a *app.App, id string) board.Card {
+	t.Helper()
+	var c board.Card
+	if err := waitFor(func() bool {
+		got, err := a.Board.Get(id)
+		if err != nil {
+			return false
+		}
+		c = got
+		return c.Delivered
+	}, 30*time.Second); err != nil {
+		t.Fatalf("card %s was not assigned by the scheduler: %v", id, err)
+	}
+	return c
 }

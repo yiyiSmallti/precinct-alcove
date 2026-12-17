@@ -223,6 +223,8 @@ type termState struct {
 	ledgerFrom  int
 	ledgerUntil int64
 	ledgerReady bool
+	// projectEnv are the workspace's project secret variables for this run.
+	projectEnv []string
 }
 
 type termPending struct {
@@ -269,7 +271,7 @@ func termView(tk *taskView) string {
 // attachTerminal gives a terminal session's view its state, from what was
 // saved. Look for a live PTY before closing a previous run's record.
 func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
-	ts := &termState{dir: terminalDir(v, tk), rec: &termsess.Records{Dir: s.App.TerminalDir(tk.meta.ID)}, patches: map[string]string{}}
+	ts := &termState{dir: terminalDir(v, tk), rec: &termsess.Records{Dir: s.App.TerminalDir(tk.meta.ID), Redact: s.App.RedactProjectSecrets}, patches: map[string]string{}}
 	if s.App != nil {
 		if saved, ok := s.App.LoadTerminalConversation(tk.meta.ID); ok {
 			ts.convSeq = saved.Seq
@@ -365,6 +367,7 @@ func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
 				}
 				ts.conv, ts.tail = conv, tail
 				s.showConversation(v, tk)
+				s.archiveTaskOutputs(v, tk)
 			})
 		})
 	}()
@@ -389,6 +392,7 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 			tk.session.Status = "running"
 		} else if tk.session.Status == "running" && ts.conv.Known > 0 {
 			tk.session.Status = "idle"
+			s.archiveTaskOutputs(v, tk)
 		}
 	}
 	title := ts.conv.Title
@@ -516,7 +520,7 @@ func (s *Shell) startDeviceTerminal(v *wsView, program string, worktree bool, wt
 		meta.PendingWorktree = v.wtOptions.pending()
 	}
 	tk := s.addTask(v, meta)
-	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}}
+	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id), Redact: s.App.RedactProjectSecrets}, patches: map[string]string{}}
 	if from == "" {
 		tk.term.options = v.cliOptions(program, first)
 	}
@@ -605,6 +609,11 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 			fail(why)
 			return
 		}
+		projectEnv, err := s.App.TerminalProjectEnv(ctx, wsRec.ID)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
 		inv, err := s.App.AgentSettings().Resolve(ctx, meta.Program, meta.View == viewACP)
 		note := ""
 		if err == nil && meta.View == viewACP {
@@ -614,7 +623,7 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 			}
 		}
 		if err != nil && (err != os.ErrNotExist || meta.View == viewACP) {
-			fail("无法启动 " + termsess.Title(meta.Program) + "，请检查 Agent 设置和安装路径：" + describe(err))
+			fail(fmt.Sprintf(tx("无法启动 %s，请检查 Agent 设置和安装路径：%s"), termsess.Title(meta.Program), describe(err)))
 			return
 		}
 		if err != nil {
@@ -632,7 +641,7 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 		}
 		if m := s.daemon.manager; m != nil && (meta.View != viewACP || note != "") {
 			if _, err := m.Ensure(); err != nil {
-				fail("终端守护进程启动失败：" + describe(err))
+				fail(tx("终端守护进程启动失败：") + describe(err))
 				return
 			}
 		}
@@ -663,6 +672,7 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 		s.post(func() {
 			s.withLocalState(func() {
 				if ts.gen == gen && s.views[wsRec.ID] == v && v.tasks[id] == tk {
+					ts.projectEnv = projectEnv
 					ts.inv, ts.plugin = h.inv, h.plugin
 					s.startProgram(v, tk, gen, resume, h.first)
 					ts.fallbackNote(meta.Program, note)
@@ -689,12 +699,12 @@ func (s *Shell) programLaunch(ws, id, dir string, meta tasks.Terminal, inv agent
 		SettingsFile: filepath.Join(data, termsess.SettingsName), LogFile: filepath.Join(data, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
 	if err := s.App.BrowserCLI(ws, &l); err != nil {
-		return l, first, errors.New("无法准备浏览器工具：" + describe(err))
+		return l, first, errors.New(tx("无法准备浏览器工具：") + describe(err))
 	}
 	if resume && meta.AgentSession != "" && !termsess.Rich(meta.Program) {
 		l.Argv = historyResumeArgs(meta.Program, meta.AgentSession)
 		if l.Argv == nil {
-			return l, first, errors.New("无法恢复此会话，请核对会话编号")
+			return l, first, errors.New(tx("无法恢复此会话，请核对会话编号"))
 		}
 		if a, ok := agents.Get(meta.Program); ok {
 			l.ArgvHead = a.ArgvHead("") // the user's own arguments go after a subcommand
@@ -799,6 +809,8 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		server.Close()
 		ts.err = describe(err)
 		return
+	} else if len(ts.projectEnv) > 0 {
+		l.ExtraEnv = append(append([]string(nil), l.ExtraEnv...), ts.projectEnv...)
 	}
 	l.Socket, l.PluginLaunch = server.Addr, ts.plugin
 	ts.plugin = termsess.PluginLaunch{}
@@ -1449,6 +1461,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		tk.meta.UpdatedAt = time.Now().UTC()
 		s.saveTask(v, tk)
 		s.exportTerminal(v, tk)
+		s.archiveTaskOutputs(v, tk)
 		s.staleFiles(ts.dir)
 		ts.changesAt = time.Time{}
 		s.notifyTerminalRemote(v, tk, false)
@@ -1568,7 +1581,7 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 		ta.hook.Answer(termsess.PermissionAnswer(true, ""))
 		d.Outcome, d.AnsweredIn = "allow", "alcove"
 	case alrt.Rejected:
-		ta.hook.Answer(termsess.PermissionAnswer(false, "用户在 Alcove 里拒绝了这一步"))
+		ta.hook.Answer(termsess.PermissionAnswer(false, tx("用户在 Alcove 里拒绝了这一步")))
 		d.Outcome, d.AnsweredIn = "deny", "alcove"
 	default:
 		// In the terminal (or the program went away): no answer, and the
@@ -1704,6 +1717,7 @@ func (s *Shell) terminalStatus(v *wsView, tk *taskView, gen int, r progstatus.Re
 			// The turn's last lines may have been read while it still ran:
 			// the ledger takes the turn now, not at the next change.
 			s.exportTerminal(v, tk)
+			s.archiveTaskOutputs(v, tk)
 		}
 	}
 }
@@ -1718,7 +1732,7 @@ func (s *Shell) terminalExited(v *wsView, tk *taskView, gen int, code int) {
 		s.detachTerminal(v, tk)
 		ts.link = nil
 		ts.rejoining, ts.launching = true, true
-		ts.err = "与后台终端失去连接，正在重试"
+		ts.err = tx("与后台终端失去连接，正在重试")
 		s.openMirror(v, tk)
 		return
 	}
@@ -1851,6 +1865,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	s.saveTask(v, tk)
 	s.saveTerminalManifest(v, tk)
 	s.saveTerminalConversation(tk)
+	s.archiveTaskOutputs(v, tk)
 	s.notifyTerminalRemote(v, tk, true)
 	if s.App != nil {
 		s.App.BroadcastTerminalStateChanged("terminal.exited")
@@ -2089,6 +2104,9 @@ func (s *Shell) finishTerminals(keep bool) {
 		s.App.FinishRuntimeWaits()
 	}
 	s.mu.Lock()
+	for _, link := range s.links.sessions {
+		link.cancel()
+	}
 	s.flushDrafts()
 	for p := range s.emulators {
 		p.detach()

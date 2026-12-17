@@ -109,8 +109,8 @@ func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text
 	return a.promptPluginSession(ctx, entry, nil)
 }
 
-func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *queueSlot) (string, error) {
-	defer func() { a.queueRelease(slot) }()
+func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *queueSlot) (message string, startErr error) {
+	defer func() { a.queueRelease(slot, startErr, "") }()
 	plugin, wsID, sessionID := entry.plugin, entry.ws, entry.session
 	// A task another device runs takes its follow-ups there (ADR 0019).
 	if msg, ok, err := a.dispatchedPrompt(ctx, plugin, wsID, sessionID, entry.prompt); ok {
@@ -128,14 +128,14 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// queued (ADR 0011「在终端里接手」).
 		return "", err
 	}
-	layered := false
+	key, layered := a.queueKey(plugin, wsID, sessionID)
 	if slot == nil {
-		var key string
-		if key, layered = a.queueKey(plugin, wsID, sessionID); key != "" {
-			slot = a.queueAcquire(key, entry)
-			if slot == nil {
-				return queuedMsgID(), nil
-			}
+		slot, err = a.queueAcquire(key, entry, rtKind)
+		if err != nil {
+			return "", err
+		}
+		if slot == nil {
+			return queuedMsgID(), nil
 		}
 	}
 	var p *alrt.Process
@@ -150,12 +150,17 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		p, err = a.OpenSessionRuntime(ctx, wsID, sessionID, rtKind)
 	}
 	if err != nil {
+		a.runtimeFailed(slot)
 		return "", err
 	}
 	if layered && a.LayerStatus(wsID, sessionID).Fallback != "" {
 		// The layer did not open: the session shares the folder, so it
 		// waits its turn there as before layers.
-		if slot = a.queueAcquire(nongitKey(wsID), entry); slot == nil {
+		slot, err = a.queueFallback(slot)
+		if err != nil {
+			return "", err
+		}
+		if slot == nil {
 			return queuedMsgID(), nil
 		}
 	}
@@ -173,6 +178,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		a.sessions.byID[wsID+"\x00"+sessionID] = s
 	}
 	a.sessions.mu.Unlock()
+	a.hostedStarted(wsID, sessionID, p)
 	if fresh {
 		// A session persisted by an earlier runtime continues; a new one is
 		// created by the prompt.
@@ -190,6 +196,10 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	s.starting++
 	a.sessions.mu.Unlock()
 	defer func() { a.sessions.mu.Lock(); s.starting--; a.sessions.mu.Unlock() }()
+	if err := a.queueSend(slot); err != nil {
+		cancel()
+		return "", err
+	}
 	msg, err := a.promptTask(pctx, p, wsID, sessionID, prompt)
 	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
 	cancel()
@@ -339,6 +349,9 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 		s.queueSlots = nil
 		text, failed := lastAnswer(s.view)
 		a.sessions.mu.Unlock()
+		if why := a.timedOut(slots); why != "" {
+			failed, err = why, nil
+		}
 		ev := map[string]any{"sessionId": s.id, "text": text}
 		if s.ws == "" {
 			ev["runtimeId"] = s.runtime
@@ -360,7 +373,7 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			a.notifySessionIdle(s.plugin, ev)
 		}
 		for _, slot := range slots {
-			a.queueRelease(slot)
+			a.queueRelease(slot, err, failed)
 		}
 		return
 	}

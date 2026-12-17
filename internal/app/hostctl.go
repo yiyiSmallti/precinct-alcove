@@ -37,11 +37,16 @@ type hostEndpoint struct {
 }
 
 type hostHello struct {
+	Action   string `json:"action,omitempty"`
+	Peer     string `json:"peer,omitempty"`
 	Protocol string `json:"protocol"`
 	Token    string `json:"token"`
+	// Stop asks the host to end (StopHost) instead of serving a window.
+	Stop bool `json:"stop,omitempty"`
 }
 
 type hostWelcome struct {
+	Result     string `json:"result,omitempty"`
 	OK         bool   `json:"ok"`
 	Error      string `json:"error,omitempty"`
 	DeviceID   string `json:"deviceId,omitempty"`
@@ -105,6 +110,25 @@ func (a *App) serveWindow(ctx context.Context, c net.Conn, token string) {
 		c.Close()
 		return
 	}
+	if hello.Stop {
+		json.NewEncoder(c).Encode(hostWelcome{OK: a.StopResident != nil})
+		c.Close()
+		if a.StopResident != nil {
+			log.Printf("asked to stop")
+			a.StopResident()
+		}
+		return
+	}
+	if hello.Action != "" {
+		defer c.Close()
+		result, err := a.hostControl(hello.Action, hello.Peer)
+		if err != nil {
+			json.NewEncoder(c).Encode(hostWelcome{Error: err.Error()})
+		} else {
+			json.NewEncoder(c).Encode(hostWelcome{OK: true, Result: result})
+		}
+		return
+	}
 	json.NewEncoder(c).Encode(hostWelcome{OK: true, DeviceID: a.Identity.ID, DeviceName: a.Identity.Device})
 	log.Printf("a window of this computer connected")
 	peer := mesh.TrustedPeer{DeviceID: "window-" + shortRandHex(4), DeviceName: "本机窗口", Role: mesh.RoleFull, ControllerOnly: true}
@@ -141,8 +165,15 @@ func (a *App) AttachHost(ctx context.Context, data string) (string, error) {
 }
 
 func dialHost(ctx context.Context, data string) (io.ReadWriteCloser, string, string, error) {
+	return hostHandshake(ctx, data, hostHello{})
+}
+
+func hostHandshake(ctx context.Context, data string, hello hostHello) (io.ReadWriteCloser, string, string, error) {
 	var ep hostEndpoint
 	if err := fsutil.ReadJSON(endpointFile(data), &ep); err != nil || ep.Socket == "" {
+		if hello.Action != "" {
+			return nil, "", "", errors.New("宿主没有运行")
+		}
 		return nil, "", "", errors.New("no resident host runs on this data directory")
 	}
 	var d net.Dialer
@@ -156,7 +187,8 @@ func dialHost(ctx context.Context, data string) (io.ReadWriteCloser, string, str
 	}
 	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Now()) })
 	defer func() { stop(); c.SetDeadline(time.Time{}) }()
-	if err := json.NewEncoder(c).Encode(hostHello{Protocol: HostProtocol, Token: ep.Token}); err != nil {
+	hello.Protocol, hello.Token = HostProtocol, ep.Token
+	if err := json.NewEncoder(c).Encode(hello); err != nil {
 		c.Close()
 		return nil, "", "", err
 	}
@@ -165,7 +197,17 @@ func dialHost(ctx context.Context, data string) (io.ReadWriteCloser, string, str
 	var w hostWelcome
 	if err != nil || json.Unmarshal(line, &w) != nil || !w.OK {
 		c.Close()
+		if hello.Action != "" && w.Error != "" {
+			return nil, "", "", errors.New(w.Error)
+		}
 		return nil, "", "", errors.New("the resident host refused the window: " + w.Error)
+	}
+	if hello.Action != "" {
+		c.Close()
+		if w.Result == "" {
+			return nil, "", "", errors.New("请先更新正在运行的宿主")
+		}
+		return nil, w.Result, "", nil
 	}
 	return struct {
 		io.Reader

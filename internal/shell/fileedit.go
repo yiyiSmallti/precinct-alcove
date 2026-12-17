@@ -532,6 +532,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			return
 		}
 		e.st.Font.Family = pal.mono // a plugin's font is the window's alone
+		s.applyEditorLook(e, pal)
 		if e.csvEdit != nil {
 			s.csvToolbar(c, pal, fp, e)
 			if e.csvEdit.tableMode {

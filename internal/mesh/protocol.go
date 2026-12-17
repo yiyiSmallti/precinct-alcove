@@ -323,10 +323,13 @@ type HandIdleRequest struct {
 	SessionID   string `json:"sessionId"`
 	Text        string `json:"text"`
 	Error       string `json:"error,omitempty"`
+	// Tokens is all the session used so far (HostExec.Tokens).
+	Tokens int `json:"tokens,omitempty"`
 }
 
 // ExecutorStopped is how one executor of a card stopped.
 type ExecutorStopped struct {
+	Tokens    int    `json:"tokens,omitempty"` // as HostExec.Tokens
 	SessionID string `json:"sessionId"`
 	Stopped   bool   `json:"stopped"`
 	Detail    string `json:"detail,omitempty"`
@@ -363,6 +366,10 @@ type HostExec struct {
 	Cwd         string `json:"cwd,omitempty"`
 	Permission  string `json:"permission,omitempty"`
 	BotMemory   bool   `json:"botMemory,omitempty"`
+	// Tokens is all the session used so far, for the card's budget at its
+	// home; UsageSeq is the last reply counted.
+	Tokens   int   `json:"tokens,omitempty"`
+	UsageSeq int64 `json:"usageSeq,omitempty"`
 }
 
 // HandEndedRequest tells a card's home that its hand on the calling device

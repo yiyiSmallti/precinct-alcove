@@ -1260,7 +1260,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		ch.reader.capture(bubble)
 		bubble.Children(func() {
 			// design-value: 气泡: 圆角按气泡的高度取
-			ui.Text(c, msg.Text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
+			chatText(c, pal, msg.Text, true).Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
 			// Only a message the bot has not answered is still on its way;
 			// a reply under it settles the line.
 			if msg.Status == "queued" && !answered {

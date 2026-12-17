@@ -510,7 +510,9 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 	for _, o := range st.ops {
 		anyBusy = anyBusy || o.running
 	}
-	ui.Column(c).Key("agent:"+a.ID).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	row := ui.Column(c).Key("agent:"+a.ID).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	revealSetting(c, pal, row, "agent:"+a.ID)
+	row.Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.agentFace(c, a.ID, 32)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
