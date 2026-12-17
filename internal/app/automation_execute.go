@@ -125,6 +125,11 @@ func (a *App) closeAutomations() {
 	for _, cancel := range st.cancel {
 		cancel()
 	}
+	for _, l := range st.live {
+		if l.cancel != nil {
+			l.cancel()
+		}
+	}
 	server := st.server
 	st.mu.Unlock()
 	if server != nil {

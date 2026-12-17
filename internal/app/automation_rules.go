@@ -37,6 +37,8 @@ type AutomationOptions struct {
 	// IncludeSelf takes the signed-in account's own events: new PRs on
 	// GitHub, and issue activity on Linear.
 	IncludeSelf bool
+	// Realtime has GitHub say when to look (automation_live.go).
+	Realtime bool
 }
 
 func (o AutomationOptions) direct() bool {
@@ -67,6 +69,10 @@ type automationState struct {
 	// lanes are the processes automations' tasks run on, by task.
 	lanes map[string]*alrt.Process
 	swept sync.Once
+	// watch is what each polled rule's source last said, by revision; live
+	// are the connections GitHub tells of changes on, by repository.
+	watch map[string]*autoWatch
+	live  map[string]*autoLive
 }
 
 func (a *App) autoPath(group, id string) string {
@@ -113,6 +119,9 @@ func (a *App) describeRule(at *Automation, tr bots.Trigger) {
 	st := &a.bots.auto
 	st.mu.Lock()
 	at.Problem = st.problems[r.Revision]
+	if !at.Paused {
+		at.Check = st.checkLocked(r)
+	}
 	st.mu.Unlock()
 	if r.needsFolder() {
 		if _, err := a.ruleFolder(r); err != nil {
@@ -192,6 +201,9 @@ func (o *AutomationOptions) validate(now time.Time, tr bots.Trigger, trial bool)
 	if o.Project != "" && !strings.HasPrefix(o.Event, "linear.") {
 		return errors.New("项目筛选仅用于 Linear")
 	}
+	if o.Realtime && liveEvents[o.Event] == nil {
+		return errors.New("实时接收仅用于 GitHub 事件")
+	}
 	switch o.Event {
 	case "":
 		if !trial && tr.Cron == "" && o.Once.IsZero() {
@@ -230,6 +242,15 @@ func (o *AutomationOptions) validate(now time.Time, tr bots.Trigger, trial bool)
 		return errors.New("请选择事件类型")
 	}
 	return board.CheckText(tr.Card, tr.Prompt)
+}
+
+// CheckEventInput checks what can be checked of a new event automation before
+// there is a bot to give it to.
+func CheckEventInput(in AutomationInput) error {
+	if strings.TrimSpace(in.Token) == "" && strings.HasPrefix(in.Options.Event, "linear.") {
+		return errors.New("请先填写事件密钥")
+	}
+	return in.Options.validate(time.Now(), bots.Trigger{Card: in.Name, Prompt: in.Prompt, Workspace: in.Workspace}, false)
 }
 
 func (a *App) prepareRule(in AutomationInput, tr, old bots.Trigger, trial bool) (localRule, error) {

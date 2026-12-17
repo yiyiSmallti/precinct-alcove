@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,6 +33,7 @@ type linearRef struct{ ID, Name string }
 type linearIssue struct {
 	ID, Identifier, Title, Description, URL string
 	CreatedAt                               time.Time
+	UpdatedAt                               string
 	Creator, Assignee, State, Project       linearRef
 	Team                                    struct{ Key string }
 	History                                 struct {
@@ -57,6 +59,10 @@ const linearCreated = `query Automation($team: String!, $since: DateTimeOrDurati
 // Linear itself decides what is a mention, in an issue's description or in a
 // comment, and notifies the person: their notifications are the mentions.
 const linearMentions = `query Automation($since: DateTimeOrDuration!, $after: String) { viewer { id } notifications(first: 25, after: $after, includeArchived: true, filter: {createdAt: {gte: $since}}) { pageInfo { hasNextPage endCursor } nodes { id type createdAt actor { id name } ... on IssueNotification { issue { ` + linearIssueFields + ` } comment { body url } } } } }`
+
+const linearLatestIssue = `query Latest($team: String!) { viewer { id } issues(first: 1, orderBy: updatedAt, filter: {team: {key: {eq: $team}}}) { nodes { id updatedAt } } }`
+const linearLatestCreated = `query Latest($team: String!) { viewer { id } issues(first: 1, orderBy: createdAt, filter: {team: {key: {eq: $team}}}) { nodes { id } } }`
+const linearLatestNotice = `query Latest { viewer { id } notifications(first: 1, includeArchived: true) { nodes { id } } }`
 
 type linearPageInfo struct {
 	HasNextPage bool
@@ -98,10 +104,43 @@ func linearQuery(ctx context.Context, endpoint, key, query string, vars map[stri
 		return resp.Data, errors.New("无法连接 Linear")
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&resp) != nil || len(resp.Errors) > 0 || resp.Data.Viewer.ID == "" {
+	err = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&resp)
+	if res.StatusCode == http.StatusTooManyRequests || slices.ContainsFunc(resp.Errors, func(e json.RawMessage) bool { return bytes.Contains(e, []byte("RATELIMITED")) }) {
+		until := time.Now().Add(10 * time.Minute)
+		if ms, err := strconv.ParseInt(res.Header.Get("X-RateLimit-Requests-Reset"), 10, 64); err == nil && ms > 0 {
+			until = time.UnixMilli(ms)
+		}
+		return resp.Data, errAutoLimited{"Linear", until}
+	}
+	if res.StatusCode != 200 || err != nil || len(resp.Errors) > 0 || resp.Data.Viewer.ID == "" {
 		return resp.Data, errors.New("Linear 查询失败，请检查令牌和团队权限")
 	}
 	return resp.Data, nil
+}
+
+// linearLatest is the latest change of what r's rule reads, which costs a
+// small part of reading the changes themselves.
+func linearLatest(ctx context.Context, r localRule, key, endpoint string) (string, error) {
+	query, vars := linearLatestIssue, map[string]any{"team": r.Place}
+	switch r.Event {
+	case "linear.issue_created":
+		query = linearLatestCreated
+	case "linear.mentioned":
+		query = linearLatestNotice
+		delete(vars, "team")
+	}
+	data, err := linearQuery(ctx, endpoint, key, query, vars)
+	if err != nil {
+		return "", err
+	}
+	latest := r.Event
+	for _, issue := range data.Issues.Nodes {
+		latest += " " + issue.ID + " " + issue.UpdatedAt
+	}
+	for _, n := range data.Notifications.Nodes {
+		latest += " " + n.ID
+	}
+	return latest, nil
 }
 
 func linearEvents(ctx context.Context, r localRule, key string, since time.Time, endpoint string) ([]autoEvent, error) {

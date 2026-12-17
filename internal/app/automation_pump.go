@@ -50,6 +50,7 @@ func (a *App) pumpAutomations(ctx context.Context, list []bots.Bot) {
 	a.pumpAutoResults(ctx)
 	a.bots.auto.swept.Do(a.sweepAutomations)
 	hooks := false
+	var rules []localRule
 	for _, b := range list {
 		if isOrgBot(b.ID) {
 			continue
@@ -66,9 +67,11 @@ func (a *App) pumpAutomations(ctx context.Context, list []bots.Bot) {
 				hooks = true
 				a.listenAutoHooks(ctx, r)
 			}
+			rules = append(rules, r)
 			a.tickAuto(ctx, r)
 		}
 	}
+	a.syncAutoLive(ctx, rules)
 	if !hooks {
 		a.stopAutoHooks()
 	}
@@ -172,34 +175,58 @@ func (a *App) tickAuto(ctx context.Context, r localRule) {
 	if st.busy == nil {
 		st.busy = map[string]bool{}
 		st.next = map[string]time.Time{}
+		st.watch = map[string]*autoWatch{}
 	}
 	if st.closed || st.busy[r.Revision] || now.Before(st.next[r.Revision]) {
 		st.mu.Unlock()
 		return
 	}
-	interval := time.Minute
-	if r.Event == "file" {
-		interval = a.botRetry()
-	}
 	st.busy[r.Revision] = true
-	st.next[r.Revision] = now.Add(interval)
+	st.next[r.Revision] = now.Add(a.botRetry())
+	var watch *autoWatch
+	var p *autoPoll
+	if r.polled() {
+		if watch = st.watch[r.Revision]; watch == nil {
+			watch = &autoWatch{}
+			st.watch[r.Revision] = watch
+		}
+		watch.woken = false
+		p = watch.begin(now)
+	}
 	st.mu.Unlock()
 	go func() {
-		defer func() { st.mu.Lock(); delete(st.busy, r.Revision); st.mu.Unlock() }()
 		poll, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		events, err := a.pollAuto(poll, r)
-		if err == nil && poll.Err() == nil {
+		events, err := a.pollAuto(poll, r, p)
+		if err == nil {
+			err = poll.Err()
+		}
+		if err == nil {
 			err = a.acceptEvents(ctx, r, cur, events)
 		}
 		a.recordAutoProblem(r.Revision, err)
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		delete(st.busy, r.Revision)
+		if watch != nil && st.watch[r.Revision] == watch {
+			l := st.live[liveKey(r.Place)]
+			watch.end(p, err, r.Realtime && l != nil && l.up)
+			// A second less, so that the tick that falls due then is not
+			// taken for early.
+			st.next[r.Revision] = now.Add(watch.every - time.Second)
+			if watch.woken {
+				delete(st.next, r.Revision)
+			}
+		}
 	}()
 }
 
-func (a *App) pollAuto(ctx context.Context, r localRule) ([]autoEvent, error) {
+// pollAuto reads r's source; p, when there is one, leaves out what has not
+// changed since the last poll.
+func (a *App) pollAuto(ctx context.Context, r localRule, p *autoPoll) ([]autoEvent, error) {
 	switch {
 	case strings.HasPrefix(r.Event, "github."):
-		return ownedGitHubEvents(ctx, r, a.autoGitHub(ctx, r.Trigger.Workspace))
+		return ownedGitHubEvents(ctx, r, a.autoGitHub(ctx, r.Trigger.Workspace, p))
 	case strings.HasPrefix(r.Event, "linear."):
 		key, err := a.Creds.Secrets.Get(r.TokenKey)
 		if err != nil {
@@ -208,6 +235,15 @@ func (a *App) pollAuto(ctx context.Context, r localRule) ([]autoEvent, error) {
 		cur, err := a.cursor(r)
 		if err != nil {
 			return nil, err
+		}
+		if p != nil {
+			latest, err := linearLatest(ctx, r, string(key), linearEndpoint)
+			if err != nil {
+				return nil, err
+			}
+			if p.same("linear", autoMark{etag: latest}) && !p.whole {
+				return nil, nil
+			}
 		}
 		return linearEvents(ctx, r, string(key), cur.since(), linearEndpoint)
 	}

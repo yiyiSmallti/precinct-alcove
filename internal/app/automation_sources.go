@@ -21,9 +21,24 @@ type ghQuery func(context.Context, ...string) ([]byte, error)
 
 // Use the same credentials and CLI as the session PR panel. Launch hooks
 // are resolved once for a poll, even when it takes several API calls.
-func (a *App) autoGitHub(ctx context.Context, ws string) ghQuery {
-	var bin, dir string
-	var env []string
+func (a *App) autoGitHub(ctx context.Context, ws string, p *autoPoll) ghQuery {
+	bin, dir, env := a.autoGH(ctx, ws)
+	if bin == "" {
+		return func(context.Context, ...string) ([]byte, error) {
+			return nil, errors.New("未找到 GitHub CLI，请安装 gh")
+		}
+	}
+	if p == nil {
+		p = (&autoWatch{}).begin(a.now())
+	}
+	return p.watchGitHub(func(ctx context.Context, args ...string) (string, error) {
+		return runGH(ctx, bin, dir, env, args...)
+	})
+}
+
+// autoGH is the GitHub CLI for a workspace, and the folder and environment it
+// runs in.
+func (a *App) autoGH(ctx context.Context, ws string) (bin, dir string, env []string) {
 	if w, err := a.autoFolder(ws); err == nil {
 		dir = w.Dir
 		bin, env = a.delivery.githubCLI(ctx, w, &worktree.Info{})
@@ -31,25 +46,20 @@ func (a *App) autoGitHub(ctx context.Context, ws string) ghQuery {
 	if bin == "" {
 		bin = userGH(ctx)
 	}
-	return func(ctx context.Context, args ...string) ([]byte, error) {
-		if bin == "" {
-			return nil, errors.New("未找到 GitHub CLI，请安装 gh")
-		}
-		out, err := runCLI(ctx, bin, append(env, "GH_NO_UPDATE_NOTIFIER=1"), dir, args...)
-		if err != nil {
-			return nil, errors.New("GitHub 轮询失败，请检查 gh 登录状态和仓库权限")
-		}
-		return []byte(out), nil
-	}
+	return bin, dir, env
 }
 
 // ownedGitHubEvents marks the events of the account gh is signed in to. A
 // run works as that account, so its own comment or review would start the
-// next run, and that one another. Without knowing whose account it is,
-// nothing is read.
+// next run, and that one another. Without knowing whose account it is, no
+// event is taken.
 func ownedGitHubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error) {
 	if r.Event == "github.tag" || r.Event == "github.ci_failed" {
 		return githubEvents(ctx, r, gh) // how the repository stands, whoever pushed
+	}
+	list, err := githubEvents(ctx, r, gh)
+	if err != nil || len(list) == 0 {
+		return nil, err
 	}
 	raw, err := gh(ctx, "api", "user")
 	if err != nil {
@@ -59,11 +69,10 @@ func ownedGitHubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEven
 	if json.Unmarshal(raw, &me) != nil || me.Login == "" {
 		return nil, errors.New("无法确认 GitHub 当前账号，已停止读取事件")
 	}
-	list, err := githubEvents(ctx, r, gh)
 	for i := range list {
 		list[i].Self = strings.EqualFold(list[i].Actor, me.Login)
 	}
-	return list, err
+	return list, nil
 }
 
 type githubItem struct {
@@ -100,6 +109,9 @@ func githubEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, er
 			args = append(args, "--paginate") // listed by name: a new one may be on any page
 		}
 		data, err := gh(ctx, args...)
+		if errors.Is(err, errUnchanged) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -207,6 +219,9 @@ func prEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error)
 	var list []prActivity
 	if r.Subject == "" {
 		raw, err := gh(ctx, "pr", "list", "-R", r.Place, "--state", "all", "--limit", "50", "--search", "sort:updated-desc", "--json", fields)
+		if errors.Is(err, errUnchanged) {
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -215,11 +230,13 @@ func prEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error)
 		}
 	} else {
 		raw, err := gh(ctx, "pr", "view", r.Subject, "-R", r.Place, "--json", fields)
-		if err != nil {
-			return nil, err
-		}
 		var pr prActivity
-		if err = json.Unmarshal(raw, &pr); err != nil {
+		switch {
+		case errors.Is(err, errUnchanged):
+			pr.Number, _ = strconv.Atoi(r.Subject) // its inline comments are asked below
+		case err != nil:
+			return nil, err
+		case json.Unmarshal(raw, &pr) != nil:
 			return nil, errors.New("无法读取 PR")
 		}
 		list = []prActivity{pr}
@@ -242,6 +259,9 @@ func prEvents(ctx context.Context, r localRule, gh ghQuery) ([]autoEvent, error)
 		}
 		out = append(out, pr.states()...)
 		raw, err := gh(ctx, "api", "repos/"+r.Place+"/pulls/"+n+"/comments?sort=created&direction=desc&per_page=100")
+		if errors.Is(err, errUnchanged) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -27,10 +27,13 @@ func (s *Shell) botLibrary(c *ui.Context, pal *palette, d *botDialog) {
 				ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, t.Name).FontSize(13).FontWeight(600)
 					botHint(c, t.Purpose)
+					if e, ok := t.EventRule(); ok {
+						botHint(c, fmt.Sprintf(tx("可按事件运行：%s"), tx(e.When)))
+					}
 				})
 				if smallButton(c, btnSecondary, "使用模板").Label("使用" + t.Name).Clicked() {
 					d.draft = bots.DirectoryBot{Name: t.Name, Soul: t.Soul()}
-					d.template = t
+					d.template, d.event = t, botEventDraft{}
 					d.section = "确认创建"
 					d.scroll = ui.ScrollState{}
 				}
@@ -96,6 +99,7 @@ func (s *Shell) botLibrary(c *ui.Context, pal *palette, d *botDialog) {
 			}
 			botHint(c, "到点自动派发「"+d.template.Task+"」，默认不开启，之后可在触发里修改。")
 		}
+		s.templateEvent(c, pal, d)
 		if src.Imported {
 			botHint(c, "请核对来源，移除凭据及不可信指令。确认后会创建独立副本，原目录不变。")
 			for i := range src.Notes {
@@ -121,11 +125,7 @@ func (s *Shell) botLibrary(c *ui.Context, pal *palette, d *botDialog) {
 				}
 			}
 			if button(c, btnPrimary, "确认创建").Clicked() {
-				draft := *src
-				s.botOperation(d, func() (func(), error) {
-					b, err := s.App.NewContact(draft)
-					return func() { s.bots.dialog = nil; s.page = botPage(b.Home, b.ID); s.loadContacts() }, err
-				})
+				s.createFromDraft(d)
 			}
 		})
 	}
