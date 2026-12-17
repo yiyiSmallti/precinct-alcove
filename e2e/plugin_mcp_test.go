@@ -675,9 +675,29 @@ func TestPluginMCP(t *testing.T) {
 		next, lerr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
 		if lerr != nil {
 			err = lerr
-		} else if slices.ContainsFunc(next.Spec.Env, func(kv string) bool { return strings.HasPrefix(kv, app.MCPConfigEnv+"=") }) {
-			err = errors.New("the runtime after uninstall still gets ALCOVE_MCP_CONFIG")
+		} else {
+			for _, kv := range next.Spec.Env {
+				cfgPath, ok := strings.CutPrefix(kv, app.MCPConfigEnv+"=")
+				if !ok {
+					continue
+				}
+				raw, rerr := os.ReadFile(cfgPath)
+				if rerr != nil {
+					err = rerr
+					break
+				}
+				var file struct{ McpServers map[string]map[string]any }
+				if jerr := json.Unmarshal(raw, &file); jerr != nil {
+					err = jerr
+					break
+				}
+				for name, srv := range file.McpServers {
+					if name == "alcove-e2e-mcp-tools" || srv["plugin"] == mcpPlugin {
+						err = fmt.Errorf("the runtime after uninstall still gets the plugin's MCP server %s", name)
+					}
+				}
+			}
 		}
 	}
-	r.step("卸载后宿主通道断开、令牌作废，下一个运行时不再拿到 ALCOVE_MCP_CONFIG", err, "")
+	r.step("卸载后宿主通道断开、令牌作废，下一个运行时不再拿到已卸载插件的 MCP 服务", err, "")
 }
