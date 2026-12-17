@@ -18,23 +18,23 @@ func (s *Shell) workspaceFoldersDialog(c *ui.Context, pal *palette) {
 		panel.Key("workspace-folders").Width(504).MaxWidthPercent(92).MaxHeightPercent(80).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip()
 		ui.Row(c).Padding(12, 20, 8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				heading(c, "工作区目录", headingCard)
+				heading(c, tx("工作区目录"), headingCard)
 				device := s.activeDeviceLabel()
-				ui.Text(c, fmt.Sprintf("%s · %d 个目录", device, len(s.workspaces))).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(device)
+				ui.Text(c, fmt.Sprintf(tx("%s · %d 个目录"), device, len(s.workspaces))).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(device)
 			})
-			if iconButton(c, pal, icClose, "关闭目录列表", false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭目录列表"), false).Clicked() {
 				s.foldersOpen = false
 			}
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 16).Gap(4).Children(func() {
 				if len(s.workspaces) == 0 {
-					ui.Text(c, "当前设备还没有可用目录").FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tx("当前设备还没有可用目录")).FontSize(13).TextColor(t.TextMuted)
 				}
 				for _, group := range []struct {
 					scope sidebarScope
 					title string
-				}{{scopePersonal, "个人"}, {scopeOrg, "组织"}} {
+				}{{scopePersonal, tx("个人")}, {scopeOrg, tx("组织")}} {
 					count := 0
 					for _, w := range s.workspaces {
 						if group.scope.includes(w) {
@@ -56,7 +56,7 @@ func (s *Shell) workspaceFoldersDialog(c *ui.Context, pal *palette) {
 								ui.Text(c, w.Dir).FontSize(12).TextColor(t.TextMuted).Selectable()
 							})
 							if w.ID == s.curWS {
-								ui.Text(c, "当前").FontSize(12).TextColor(t.Accent).Shrink(0)
+								ui.Text(c, tx("当前")).FontSize(12).TextColor(t.Accent).Shrink(0)
 							}
 						})
 					}
@@ -65,11 +65,11 @@ func (s *Shell) workspaceFoldersDialog(c *ui.Context, pal *palette) {
 		})
 		ui.Row(c).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Padding(12, 20).Children(func() {
 			if s.isRemote() && s.remote.activeRole == mesh.RoleReadOnly {
-				ui.Text(c, "当前设备为只读").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, tx("当前设备为只读")).FontSize(12).TextColor(t.TextMuted)
 				return
 			}
 			ui.Spacer(c)
-			if button(c, btnPrimary, "添加文件夹").Clicked() {
+			if button(c, btnPrimary, tx("添加文件夹")).Clicked() {
 				s.foldersOpen = false
 				s.addWorkspaceFolder(false)
 			}

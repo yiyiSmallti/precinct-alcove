@@ -83,9 +83,9 @@ func (s *Shell) detectProgress(c *ui.Context, pal *palette) {
 	if st.detectAt.IsZero() || elapsed < detectTimeout {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 			ui.Spinner(c).Size(10, 10).TextColor(t.TextMuted)
-			line := "正在检测执行者…"
+			line := tx("正在检测执行者…")
 			if secs := int(elapsed.Seconds()); secs >= 2 {
-				line += fmt.Sprintf(" 已经 %d 秒", secs)
+				line += fmt.Sprintf(tx(" 已经 %d 秒"), secs)
 			}
 			ui.Text(c, line).FontSize(12).TextColor(t.TextMuted)
 			if !st.ticking {
@@ -97,8 +97,8 @@ func (s *Shell) detectProgress(c *ui.Context, pal *palette) {
 	}
 	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Padding(0, 2).Children(func() {
 		ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger).Shrink(0)
-		ui.Text(c, fmt.Sprintf("看了 %d 秒还没有回应，可能有一个执行者卡住了。", int(elapsed.Seconds()))).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-		if usableButton(c, btnSecondary, "重新看一次", true).Clicked() {
+		ui.Text(c, fmt.Sprintf(tx("看了 %d 秒还没有回应，可能有一个执行者卡住了。"), int(elapsed.Seconds()))).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+		if usableButton(c, btnSecondary, tx("重新看一次"), true).Clicked() {
 			s.agents.detecting = false
 			st.detectAt = time.Time{}
 			s.detectAgents()
@@ -221,7 +221,7 @@ func (s *Shell) pluginOnlyRuntimes() []host.Installed {
 func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.isRemote() {
-		ui.Text(c, "Agent 管理只管这台电脑上装的 Agent。先切回本机。").FontSize(12.5).TextColor(t.TextMuted).Padding(0, 2)
+		ui.Text(c, tx("Agent 管理只管这台电脑上装的 Agent。先切回本机。")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 2)
 		return
 	}
 	s.ensureAgents()
@@ -233,7 +233,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			// between two cards.
 			ui.Column(c).Gap(8).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-					ui.Text(c, "已安装的执行者").FontSize(13).Bold().Shrink(0)
+					ui.Text(c, tx("已安装的执行者")).FontSize(13).Bold().Shrink(0)
 					ui.Spacer(c)
 					s.detectProgress(c, pal)
 				})
@@ -271,12 +271,12 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	extra := s.pluginOnlyRuntimes()
 	ui.Column(c).Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-			ui.Text(c, fmt.Sprintf("已安装的执行者 · %d", 1+len(installed)+len(extra))).FontSize(13).Bold()
+			ui.Text(c, fmt.Sprintf(tx("已安装的执行者 · %d"), 1+len(installed)+len(extra))).FontSize(13).Bold()
 			ui.Spacer(c)
 			if st.detecting {
 				s.detectProgress(c, pal)
 			}
-			if smallUsableButton(c, btnSecondary, "重新检测", !st.detecting).Clicked() {
+			if smallUsableButton(c, btnSecondary, tx("重新检测"), !st.detecting).Clicked() {
 				s.detectAgents()
 			}
 		})
@@ -293,7 +293,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 		})
 	})
 	if len(others) > 0 {
-		s.collapsibleGroup(c, pal, "agents:installable", "可以安装", fmt.Sprintf("%d 个可选", len(others)), otherBusy, func() {
+		s.collapsibleGroup(c, pal, "agents:installable", tx("可以安装"), fmt.Sprintf(tx("%d 个可选"), len(others)), otherBusy, func() {
 			for _, a := range others {
 				s.agentRow(c, pal, a)
 			}
@@ -309,9 +309,9 @@ func (s *Shell) indexRuntimeRow(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.agentName()).FontSize(13.5).FontWeight(600)
-				tag(c, pal, "内置")
+				tag(c, pal, tx("内置"))
 			})
-			status(c, pal, markDone, "随 Alcove 安装和更新")
+			status(c, pal, markDone, tx("随 Alcove 安装和更新"))
 		})
 	})
 }
@@ -324,7 +324,7 @@ func (s *Shell) runtimeOnlyRow(c *ui.Context, pal *palette, r host.Installed) {
 			s.pluginMark(c, r.Name, 32)
 			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.runtimeTitle(kind)).FontSize(13.5).FontWeight(600)
-				tag(c, pal, "运行时")
+				tag(c, pal, tx("运行时"))
 			})
 		})
 		s.runtimeLine(c, pal, kind)
@@ -419,50 +419,50 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 	expanded := len(pages) > 0 && s.agents.openRuntime[r.Name]
 	ui.Row(c).Padding(0, 0, 0, 44).Gap(8).AlignItems(ui.Center).Children(func() {
 		if len(ready) > 0 {
-			status(c, pal, markDone, "运行时已就绪")
+			status(c, pal, markDone, tx("运行时已就绪"))
 			if isDefault {
-				tag(c, pal, "默认")
+				tag(c, pal, tx("默认"))
 			} else if len(ready) > 1 {
-				ui.Text(c, "可在上方选作默认运行时").FontSize(11.5).TextColor(t.TextMuted)
+				ui.Text(c, tx("可在上方选作默认运行时")).FontSize(11.5).TextColor(t.TextMuted)
 			}
 		} else if installing {
-			status(c, pal, markRun, "正在安装运行时")
+			status(c, pal, markRun, tx("正在安装运行时"))
 			if pageProgress != "" {
 				ui.Text(c, pageProgress).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 			}
 		} else if errMsg != "" {
-			status(c, pal, markFail, "安装失败")
+			status(c, pal, markFail, tx("安装失败"))
 			if hasInstall {
-				ui.Text(c, "可重试安装，或展开设置改为复用本机命令").FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+				ui.Text(c, tx("可重试安装，或展开设置改为复用本机命令")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 			}
 		} else {
-			status(c, pal, markRest, "运行时未就绪")
-			msg := "在运行时设置里安装，或改为复用本机命令"
+			status(c, pal, markRest, tx("运行时未就绪"))
+			msg := tx("在运行时设置里安装，或改为复用本机命令")
 			if hasInstall {
-				msg = "点击安装运行时，或展开设置改为复用本机命令"
+				msg = tx("点击安装运行时，或展开设置改为复用本机命令")
 			} else if len(pages) > 0 {
-				msg = "展开设置以安装，或改为复用本机命令"
+				msg = tx("展开设置以安装，或改为复用本机命令")
 			}
 			ui.Text(c, msg).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 		}
 		ui.Spacer(c)
 		if len(ready) == 0 && hasInstall && !installing {
-			if smallUsableButton(c, btnPrimary, "安装运行时", true).Label("安装 " + s.runtimeTitle(kind) + " 运行时").Clicked() {
+			if smallUsableButton(c, btnPrimary, tx("安装运行时"), true).Label(tx("安装 ") + s.runtimeTitle(kind) + tx(" 运行时")).Clicked() {
 				s.submitWithTimeout(r.Name, installPageID, installForm, installBtnID, runtimeInstallTimeout)
 			}
 		}
 		if len(ready) == 1 && !isDefault {
-			if smallUsableButton(c, btnSecondary, "设为默认", true).Label("将 " + s.runtimeTitle(ready[0].Kind) + " 设为默认运行时").Clicked() {
+			if smallUsableButton(c, btnSecondary, tx("设为默认"), true).Label(tx("将 ") + s.runtimeTitle(ready[0].Kind) + tx(" 设为默认运行时")).Clicked() {
 				st := s.settings
 				st.DefaultRuntime = ready[0].Kind
 				s.saveSettings(st)
 			}
 		}
-		btnLabel := "运行时设置"
+		btnLabel := tx("运行时设置")
 		if expanded {
-			btnLabel = "收起设置"
+			btnLabel = tx("收起设置")
 		}
-		if smallUsableButton(c, btnSecondary, btnLabel, true).Label(s.runtimeTitle(kind) + " 运行时设置").Clicked() {
+		if smallUsableButton(c, btnSecondary, btnLabel, true).Label(s.runtimeTitle(kind) + tx(" 运行时设置")).Clicked() {
 			if len(pages) > 0 {
 				if s.agents.openRuntime == nil {
 					s.agents.openRuntime = map[string]bool{}
@@ -485,7 +485,7 @@ func (s *Shell) runtimeLine(c *ui.Context, pal *palette, kind string) {
 			}
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
-				if smallUsableButton(c, btnGhost, "插件详情…", true).Label(s.runtimeTitle(kind) + " 插件详情").Clicked() {
+				if smallUsableButton(c, btnGhost, tx("插件详情…"), true).Label(s.runtimeTitle(kind) + tx(" 插件详情")).Clicked() {
 					s.openPluginFrom(r.Name, PageSettings, tabAgents, "Agent")
 				}
 			})
@@ -511,7 +511,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 					tag(c, pal, a.Vendor)
 				})
 				if !a.Installed() && !a.Supported() {
-					ui.Text(c, "当前系统不支持一键安装").FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, tx("当前系统不支持一键安装")).FontSize(11.5).TextColor(t.TextMuted)
 				}
 				if a.Installed() {
 					status(c, pal, markDone, agentVersionLine(a))
@@ -519,11 +519,11 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 			})
 			switch {
 			case busy:
-				status(c, pal, markRun, "正在"+op.verb)
+				status(c, pal, markRun, tx("正在")+tx(op.verb))
 			case !a.Installed():
-				b := smallUsableButton(c, btnSecondary, "安装", !(anyBusy || !a.Supported() || !a.HasManager)).Label("安装 " + a.Title)
+				b := smallUsableButton(c, btnSecondary, tx("安装"), !(anyBusy || !a.Supported() || !a.HasManager)).Label(tx("安装 ") + a.Title)
 				if !a.HasManager && a.Supported() {
-					b.Tooltip("登录 shell 的 PATH 里没有 " + a.Needs())
+					b.Tooltip(tx("登录 shell 的 PATH 里没有 ") + a.Needs())
 				}
 				if b.Clicked() && !anyBusy {
 					s.agentOp(a, "安装", a.InstallCommand())
@@ -531,19 +531,19 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 			default:
 				// Already the newest the registry offers: nothing to update.
 				if a.Managed && (a.Latest == "" || a.Outdated()) {
-					label := "更新"
+					label := tx("更新")
 					if a.Outdated() {
-						label = "更新到 " + a.Latest
+						label = tx("更新到 ") + a.Latest
 					}
-					if smallUsableButton(c, btnSecondary, label, !anyBusy).Label("更新 "+a.Title).Clicked() && !anyBusy {
+					if smallUsableButton(c, btnSecondary, label, !anyBusy).Label(tx("更新 ")+a.Title).Clicked() && !anyBusy {
 						s.agentOp(a, "更新", a.InstallCommand())
 					}
 				}
 				if a.Managed {
-					label := "卸载"
+					label := tx("卸载")
 					b := removalButtonIf(c, label, !anyBusy)
 					if st.confirm == a.ID {
-						label = "确认卸载"
+						label = tx("确认卸载")
 						b = smallUsableButton(c, btnDanger, label, !anyBusy)
 					}
 					if b.Label(label+" "+a.Title).Clicked() && !anyBusy {
@@ -561,20 +561,20 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 		// What goes under the row lines up with its text, past the logo.
 		ui.Column(c).Padding(0, 0, 0, 44).Gap(4).Children(func() {
 			if !a.Installed() && a.Supported() && !a.HasManager {
-				ui.Text(c, "需要先装 "+a.Needs()).FontSize(11.5).TextColor(t.TextMuted)
+				ui.Text(c, tx("需要先装 ")+a.Needs()).FontSize(11.5).TextColor(t.TextMuted)
 			}
 			// An install or update that went through says so, with the
 			// version it left; else a click seems to do nothing.
 			if op != nil && !op.running && op.err == "" && op.verb != "卸载" && a.Installed() && !st.detecting {
-				msg := op.verb + "完成"
+				msg := fmt.Sprintf(tx("%s完成"), tx(op.verb))
 				if a.Version != "" {
-					msg += "，当前版本 " + a.Version
+					msg += tx("，当前版本 ") + a.Version
 				}
 				ui.Text(c, msg).FontSize(11.5).TextColor(t.Success)
 			}
 			if op != nil && (op.running || op.err != "") {
 				if op.err != "" {
-					ui.Text(c, op.verb+"失败："+op.err).FontSize(11.5).TextColor(t.Danger).Selectable()
+					ui.Text(c, fmt.Sprintf(tx("%s失败："), tx(op.verb))+op.err).FontSize(11.5).TextColor(t.Danger).Selectable()
 				}
 				if len(op.log) > 0 {
 					codeBox(c, pal, strings.Join(op.log, "\n"), true)
@@ -587,17 +587,17 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 // agentVersionLine is an installed agent's version and the newest one its
 // package manager offers; a version it cannot read goes unsaid.
 func agentVersionLine(a agents.Status) string {
-	cur := "已安装"
+	cur := tx("已安装")
 	if a.Version != "" {
-		cur = "当前 " + a.Version
+		cur = tx("当前 ") + a.Version
 	}
 	switch {
 	case a.Latest == "":
 		return cur
 	case a.Version != "" && !a.Outdated():
-		return cur + " · 已是最新"
+		return cur + tx(" · 已是最新")
 	}
-	return cur + " · 最新 " + a.Latest
+	return cur + tx(" · 最新 ") + a.Latest
 }
 
 // agentOp runs an install, update or uninstall of a, keeping the last

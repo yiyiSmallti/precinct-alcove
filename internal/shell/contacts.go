@@ -274,15 +274,15 @@ func contactPresence(ct app.Contact) (mark, string) {
 			for i, d := range ct.BusyOn {
 				on[i] = deviceTitle(d)
 			}
-			return markRun, fmt.Sprintf("%d 个任务进行中 · %s", ct.Busy, strings.Join(on, "、"))
+			return markRun, txn("%d 个任务进行中 · %s", ct.Busy, strings.Join(on, "、"))
 		}
-		return markRun, fmt.Sprintf("%d 个任务进行中", ct.Busy)
+		return markRun, txn("%d 个任务进行中", ct.Busy)
 	case "offline":
-		return markRest, "离线 · 消息等它上线后送达"
+		return markRest, tx("离线 · 消息等它上线后送达")
 	case "disabled":
-		return markFail, "已被组织停用"
+		return markFail, tx("已被组织停用")
 	}
-	return markDone, "在线"
+	return markDone, tx("在线")
 }
 
 // contactRow is a contact in the sidebar's 助手: its picture with its state
@@ -303,7 +303,7 @@ func (s *Shell) contactRow(c *ui.Context, pal *palette, ct app.Contact) {
 		})
 		ui.Text(c, ct.Name).FontSize(13).SingleLine().Grow(1).MinWidth(0)
 		if ct.Source == bots.SourceOrg || strings.HasPrefix(ct.ID, "org:") {
-			tag(c, pal, "组织")
+			tag(c, pal, tx("组织"))
 		}
 		workTag(c, pal, len(running), len(waiting))
 		unreadTag(c, pal, ct.Unread)
@@ -348,9 +348,9 @@ func (s *Shell) botQueued(ct app.Contact) []app.BoardItem {
 func workTag(c *ui.Context, pal *palette, running, waiting int) {
 	switch {
 	case waiting > 0:
-		ui.Text(c, wordWaits).FontSize(11).FontWeight(500).TextColor(markColor(c, pal, markWait)).Shrink(0)
+		ui.Text(c, tx(wordWaits)).FontSize(11).FontWeight(500).TextColor(markColor(c, pal, markWait)).Shrink(0)
 	case running > 0:
-		ui.Text(c, fmt.Sprintf("%d %s", running, wordAtWork)).FontSize(11).FontWeight(500).
+		ui.Text(c, fmt.Sprintf("%d %s", running, tx(wordAtWork))).FontSize(11).FontWeight(500).
 			FontFeatures("tnum").TextColor(markColor(c, pal, markRun)).Shrink(0)
 	}
 }

@@ -43,7 +43,7 @@ func (s *Shell) sourceLabel(w workspace.Workspace, source string) string {
 		return s.agentName()
 	}
 	if source == w.OwnerName() {
-		return "云端 bot"
+		return tx("云端 bot")
 	}
 	return s.pluginTitle(source)
 }
@@ -144,7 +144,7 @@ func (t *taskView) turnBegan() time.Time {
 func (t *taskView) runtimeExited(why string) bool {
 	// Clean idle eviction between rounds can resume on the next prompt.
 	if t.run != nil && (why != "" || t.run.timer == nil) {
-		t.endWork("运行中断，已停止自动执行")
+		t.endWork(tx("运行中断，已停止自动执行"))
 	}
 	t.runtimeID = ""
 	changed := t.session.Exited()
@@ -391,7 +391,7 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 	s.saves.background(ws+"\x00"+meta.ID+"\x00meta", gen, func() {
 		before, _ := s.App.Tasks.Get(ws, meta.ID)
 		if err := s.App.Tasks.Put(ws, meta); err != nil {
-			s.post(func() { t.err = "无法保存任务：" + describe(err) })
+			s.post(func() { t.err = tx("无法保存任务：") + describe(err) })
 			return
 		}
 		// A phone shows the task's mode: tell it when the window, or a
@@ -686,11 +686,11 @@ func taskTitle(t *taskView) string {
 	case t.meta.Title != "":
 		return t.meta.Title
 	case t.legacy:
-		return "之前的对话"
+		return tx("之前的对话")
 	case t.meta.Source != "":
-		return "云端任务"
+		return tx("云端任务")
 	}
-	return "新任务"
+	return tx("新任务")
 }
 
 // ordered lists a workspace's tasks for the sidebar: pinned first, then the
@@ -915,7 +915,7 @@ func (s *Shell) queueMessage(v *wsView, t *taskView, text string) {
 		return
 	}
 	if t.meta.HeldBy != "" {
-		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
+		t.err = tx("这个任务正在终端里人工接手，期间不接收输入。")
 		setDraft(&t.input, text)
 		return
 	}
@@ -936,7 +936,7 @@ func (s *Shell) sendImmediatelyOpts(v *wsView, t *taskView, text string, restore
 		return
 	}
 	if t.meta.HeldBy != "" {
-		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
+		t.err = tx("这个任务正在终端里人工接手，期间不接收输入。")
 		if restoreOnErr {
 			t.prependQueued(text)
 		} else {
@@ -959,7 +959,7 @@ func (s *Shell) sendImmediatelyOpts(v *wsView, t *taskView, text string, restore
 		return
 	}
 	if s.isRemote() && s.remote.activeClient == nil {
-		s.notice = "远程连接已断开"
+		s.notice = tx("远程连接已断开")
 		t.prependQueued(text)
 		return
 	}
@@ -1023,7 +1023,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		}
 	}
 	if s.startErr != "" {
-		msg := "Alcove 没有正常启动，暂时不能执行任务：" + s.startErr
+		msg := tx("Alcove 没有正常启动，暂时不能执行任务：") + s.startErr
 		if t == nil {
 			v.err = msg
 		} else {
@@ -1045,7 +1045,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		return
 	}
 	if t != nil && t.meta.HandedTo != "" {
-		t.err = "这个任务已经切换给别的 Agent，不再接收输入。"
+		t.err = tx("这个任务已经切换给别的 Agent，不再接收输入。")
 		if mode == "steer" {
 			t.dropSteering(text)
 		}
@@ -1055,7 +1055,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		return
 	}
 	if t != nil && t.meta.HeldBy != "" {
-		t.err = "这个任务正在终端里人工接手，期间不接收输入。"
+		t.err = tx("这个任务正在终端里人工接手，期间不接收输入。")
 		if mode == "steer" {
 			t.dropSteering(text)
 		}
@@ -1073,7 +1073,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			rtKind = alrt.NormalizeKind(v.draftRuntime)
 		}
 		if !s.isRuntimeReady(rtKind) {
-			v.err = s.runtimeTitle(rtKind) + " 运行时未安装或未就绪，请安装该运行时或显式选择其它运行时。"
+			v.err = s.runtimeTitle(rtKind) + tx(" 运行时未安装或未就绪，请安装该运行时或显式选择其它运行时。")
 			return
 		}
 		perm := s.taskPermission(v, nil)
@@ -1138,7 +1138,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					if t.run == run {
 						t.endWork("")
 					}
-					t.err = "创建独立副本失败：" + describe(werr)
+					t.err = tx("创建独立副本失败：") + describe(werr)
 					t.sending = ""
 					t.wantWorktree = true // a resend retries the worktree
 					restore()
@@ -1303,7 +1303,7 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 			err := rc.Call(ctx, mesh.MethodTaskCancel, mesh.TaskCancelRequest{WorkspaceID: wsID, SessionID: sid}, nil)
 			s.post(func() {
 				if err != nil {
-					t.stopping, t.err = false, "停不下来："+describe(err)
+					t.stopping, t.err = false, tx("停不下来：")+describe(err)
 					if t.pendingImmediate != "" {
 						t.queued = append([]queuedMsg{{id: newID()[:8], text: t.pendingImmediate}}, t.queued...)
 						t.pendingImmediate = ""
@@ -1324,7 +1324,7 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 		cancel()
 		s.post(func() {
 			if err != nil {
-				t.stopping, t.err = false, "停不下来："+describe(err)
+				t.stopping, t.err = false, tx("停不下来：")+describe(err)
 				if t.pendingImmediate != "" {
 					t.queued = append([]queuedMsg{{id: newID()[:8], text: t.pendingImmediate}}, t.queued...)
 					t.pendingImmediate = ""
@@ -1371,7 +1371,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 			s.index[v.ws.ID] = append(idx[:at:at], append([]tasks.Task{meta}, idx[at:]...)...)
 		}
 	}
-	s.offerUndo("已移除「"+clipRunes(title, 30)+"」", restore, func() {
+	s.offerUndo(tx("已移除「")+clipRunes(title, 30)+"」", restore, func() {
 		w, m := v.ws, t.meta
 		gen := s.saves.next()
 		keys := []string{w.ID + "\x00" + m.ID, w.ID + "\x00" + m.ID + "\x00meta"}
@@ -1387,7 +1387,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 				s.withLocalState(restore)
 				t.err = describe(err)
 				t.confirmDiscard = true
-				s.notice = "没能移除「" + clipRunes(title, 30) + "」：" + describe(err)
+				s.notice = tx("没能移除「") + clipRunes(title, 30) + "」：" + describe(err)
 			})
 		}()
 	})
@@ -1401,7 +1401,7 @@ func (s *Shell) forget(v *wsView, t *taskView) {
 
 func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	if s.isRemote() {
-		s.notice = "暂不支持在远程镜像视图中删除远程任务，请在该设备本机操作。"
+		s.notice = tx("暂不支持在远程镜像视图中删除远程任务，请在该设备本机操作。")
 		return
 	}
 	if t.session.Running() {
@@ -1458,7 +1458,7 @@ func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 // mergeTask merges the task's worktree branch into the workspace.
 func (s *Shell) mergeTask(v *wsView, t *taskView) {
 	if s.isRemote() {
-		s.notice = "远程设备的视图里还不能合并分支，请在那台设备上操作。"
+		s.notice = tx("远程设备的视图里还不能合并分支，请在那台设备上操作。")
 		return
 	}
 	t.endWork("")

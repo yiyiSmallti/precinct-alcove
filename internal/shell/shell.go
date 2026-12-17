@@ -452,7 +452,7 @@ func (s *Shell) Load() {
 	s.post(func() {
 		s.preparing = false
 		if err != nil {
-			s.notice = "无法准备默认文件夹：" + describe(err)
+			s.notice = tx("无法准备默认文件夹：") + describe(err)
 		}
 		s.openFirst()
 	})
@@ -493,7 +493,7 @@ func (s *Shell) projects() []workspace.Workspace {
 func (s *Shell) StartFailed(err error) {
 	s.post(func() {
 		s.startErr = describe(err)
-		s.notice = "Alcove 没有正常启动：" + s.startErr
+		s.notice = tx("Alcove 没有正常启动：") + s.startErr
 	})
 }
 
@@ -761,7 +761,7 @@ func (s *Shell) view(id string) *wsView {
 // tasks outside a project is 默认文件夹, whatever its record is called.
 func (s *Shell) wsName(w workspace.Workspace) string {
 	if w.ID != "" && w.ID == s.scratchID {
-		return scratchName
+		return tx(scratchName)
 	}
 	return w.Name
 }
@@ -938,14 +938,14 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 		return
 	}
 	if s.PickFolder == nil {
-		s.notice = "当前环境不支持选择文件夹"
+		s.notice = tx("当前环境不支持选择文件夹")
 		return
 	}
 	pick, device, rc := s.PickFolder, s.remote.activeID, s.remote.activeClient
 	go func() {
 		dir, err := pick()
 		if err != nil {
-			s.post(func() { s.notice = "无法选择文件夹：" + describe(err) })
+			s.post(func() { s.notice = tx("无法选择文件夹：") + describe(err) })
 			return
 		}
 		if dir == "" {
@@ -956,7 +956,7 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 				if s.remote.activeID == device && rc != nil && s.remote.activeClient == rc {
 					s.remoteCreateWorkspace("", dir, open)
 				} else {
-					s.notice = "设备连接已改变，请重新选择"
+					s.notice = tx("设备连接已改变，请重新选择")
 				}
 			})
 			return
@@ -967,7 +967,7 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 		}
 		s.post(func() {
 			if err != nil {
-				s.notice = "无法添加工作区：" + describe(err)
+				s.notice = tx("无法添加工作区：") + describe(err)
 				return
 			}
 			s.notice = ""
@@ -1024,7 +1024,7 @@ func (s *Shell) setScratchDir(dir string) {
 		s.post(func() {
 			s.scratchBusy = false
 			if err != nil {
-				s.notice = "无法更换默认文件夹：" + describe(err)
+				s.notice = tx("无法更换默认文件夹：") + describe(err)
 			}
 		})
 	}()
@@ -1071,12 +1071,12 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 			s.workspaces = append(s.workspaces[:at:at], append([]workspace.Workspace{v.ws}, s.workspaces[at:]...)...)
 		}
 	}
-	s.offerUndo("已移除工作区「"+clipRunes(name, 30)+"」", restore, func() {
+	s.offerUndo(tx("已移除工作区「")+clipRunes(name, 30)+"」", restore, func() {
 		delete(s.hiddenWS, id)
 		// Only on the device it was removed from: removeWorkspace acts on
 		// whichever device the window shows when it runs.
 		if s.isRemote() != remote || remote && s.remote.activeClient != rc {
-			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
+			s.notice = tx("已切换设备，工作区「") + clipRunes(name, 30) + tx("」没有移除。")
 			return
 		}
 		s.removeWorkspace(id, func() {
@@ -1136,7 +1136,7 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 			err := rc.Call(ctx, mesh.MethodWorkspaceRemove, mesh.WorkspaceIDRequest{ID: id}, nil)
 			s.post(func() {
 				if err != nil {
-					s.notice = "无法移除远程工作区：" + describe(err)
+					s.notice = tx("无法移除远程工作区：") + describe(err)
 					failed()
 					return
 				}
@@ -1160,7 +1160,7 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		}
 		s.post(func() {
 			if err != nil {
-				s.notice = "无法移除工作区：" + describe(err)
+				s.notice = tx("无法移除工作区：") + describe(err)
 				return
 			}
 			s.hangUpWorkspace(s.views[id])
@@ -1203,7 +1203,7 @@ func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 						s.form.saving = false
 						s.form.err = describe(err)
 					} else {
-						s.notice = "无法连接远程服务：" + describe(err)
+						s.notice = tx("无法连接远程服务：") + describe(err)
 					}
 					return
 				}
@@ -1242,7 +1242,7 @@ func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 					s.form.saving = false
 					s.form.err = describe(err)
 				} else {
-					s.notice = "无法连接服务：" + describe(err)
+					s.notice = tx("无法连接服务：") + describe(err)
 				}
 				return
 			}
@@ -1298,7 +1298,7 @@ func (s *Shell) removeCredential(id string) {
 			err := rc.Call(ctx, mesh.MethodCredentialRemove, mesh.CredentialIDRequest{ID: id}, nil)
 			s.post(func() {
 				if err != nil {
-					s.notice = "无法删除远程凭据：" + describe(err)
+					s.notice = tx("无法删除远程凭据：") + describe(err)
 					return
 				}
 				s.refreshActiveRemote()
@@ -1322,7 +1322,7 @@ func (s *Shell) removeCredential(id string) {
 		}
 		s.reload()
 		if err != nil {
-			s.post(func() { s.notice = "无法删除凭据：" + describe(err) })
+			s.post(func() { s.notice = tx("无法删除凭据：") + describe(err) })
 		}
 	}()
 }
@@ -1339,7 +1339,7 @@ func (s *Shell) saveSettings(st app.Settings) {
 			err := rc.Call(ctx, mesh.MethodSettingsSave, st, nil)
 			s.post(func() {
 				if err != nil {
-					s.notice = "无法保存远程设置：" + describe(err)
+					s.notice = tx("无法保存远程设置：") + describe(err)
 					return
 				}
 				s.settings = st
@@ -1361,7 +1361,7 @@ func (s *Shell) saveSettings(st app.Settings) {
 			s.reload()
 		}
 		if err != nil {
-			s.post(func() { s.notice = "无法保存设置：" + describe(err) })
+			s.post(func() { s.notice = tx("无法保存设置：") + describe(err) })
 		}
 	}()
 }
@@ -1524,7 +1524,7 @@ func (s *Shell) switchModel(id, model string) {
 			defer cancel()
 			err := rc.Call(ctx, mesh.MethodCredentialSetModel, mesh.CredentialSetModelRequest{ID: id, Model: model}, nil)
 			if err != nil {
-				s.post(func() { s.notice = "无法切换远程模型：" + describe(err) })
+				s.post(func() { s.notice = tx("无法切换远程模型：") + describe(err) })
 				return
 			}
 			s.refreshActiveRemote()
@@ -1542,7 +1542,7 @@ func (s *Shell) switchModel(id, model string) {
 		}
 		s.reload()
 		if err != nil {
-			s.post(func() { s.notice = "无法切换模型：" + describe(err) })
+			s.post(func() { s.notice = tx("无法切换模型：") + describe(err) })
 		}
 	}()
 }
@@ -1614,17 +1614,17 @@ func providerName(id string) string {
 func describe(err error) string {
 	switch {
 	case errors.Is(err, workspace.ErrTaken):
-		return "这个文件夹已经是工作区了"
+		return tx("这个文件夹已经是工作区了")
 	case errors.Is(err, workspace.ErrInData):
-		return "不能用 Alcove 数据目录里的文件夹"
+		return tx("不能用 Alcove 数据目录里的文件夹")
 	case errors.Is(err, workspace.ErrNotDir):
-		return "请选择一个文件夹"
+		return tx("请选择一个文件夹")
 	case errors.Is(err, alrt.ErrLocalDisabled):
-		return "本地执行已被策略关闭"
+		return tx("本地执行已被策略关闭")
 	case errors.Is(err, fs.ErrNotExist):
-		return "它已被移动或删除"
+		return tx("它已被移动或删除")
 	case errors.Is(err, fs.ErrPermission):
-		return "Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权"
+		return tx("Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权")
 	}
 	return fmt.Sprint(err)
 }
@@ -1645,10 +1645,10 @@ func (s *Shell) exportDiagnostics() {
 		s.post(func() {
 			s.diagBusy = false
 			if err != nil {
-				s.diagStatus = "导出失败：" + describe(err)
+				s.diagStatus = tx("导出失败：") + describe(err)
 				return
 			}
-			s.diagStatus = "已导出到 " + path
+			s.diagStatus = tx("已导出到 ") + path
 		})
 	}()
 }

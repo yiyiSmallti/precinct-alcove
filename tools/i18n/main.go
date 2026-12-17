@@ -1,0 +1,214 @@
+// Command i18n extracts Simplified Chinese UI copy and checks embedded catalogs.
+// Run from the repository root: go run ./tools/i18n extract (or check).
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+const dir = "internal/i18n/locales"
+
+type catalog map[string]string
+
+// These tables and stable identifiers are translated at their point of
+// display. Keep comparisons, persisted choices and protocol values unchanged.
+var tables = map[string]string{
+	"shell/command_feedback.go":       "noMatches missingPath recoveredCommand",
+	"shell/legacy.go":                 "legacyDSHPreparingTitle legacyDSHPreparingNote legacyDSHGoneNote",
+	"shell/effort.go":                 "effortStyles",
+	"shell/models_view.go":            "providerGroups effortNames",
+	"core/credentials/credentials.go": "Providers Protocols",
+	"core/credentials/zcode.go":       "ZCodeLogins",
+	"mesh/signal_client.go":           "PunchConsentText",
+	"shell/settings.go":               "settingsNavGroups zooms sysMono",
+	"shell/theme.go":                  "institutions",
+	"shell/wskind.go":                 "wsKinds addOrgFolder",
+	"shell/shell.go":                  "scratchName",
+	"shell/sidebar.go":                "toBoard",
+	"shell/layers.go":                 "layerKinds",
+	"shell/bot_memory.go":             "botMemoryChoices",
+	"shell/work_modes.go":             "workGoal workLoop workPlan",
+	"shell/task_overview.go":          "noGitRepo",
+	"shell/conversation.go":           "followUp waitFollowUp stopFollowUp keyFollowUp retryFollowUp foldWords toolVerb",
+	"core/permission/permission.go":   "Hints Labels",
+	"plugins/sidecar/api.go":          "PanelTaskStates",
+	"app/alerts.go":                   "taskTransition",
+}
+
+func literal(e ast.Expr) string {
+	if l, ok := e.(*ast.BasicLit); ok && l.Kind == token.STRING {
+		s, _ := strconv.Unquote(l.Value)
+		return s
+	}
+	return ""
+}
+
+func extract() (catalog, error) {
+	keys := catalog{}
+	add := func(s string) {
+		if strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+			keys[s] = s
+		}
+	}
+	for _, base := range []string{"shell", "app", "core/permission", "plugins/sidecar", "core/credentials", "mesh"} {
+		paths, err := filepath.Glob(filepath.Join("internal", base, "*.go"))
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			name := base + "/" + filepath.Base(path)
+			f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return nil, err
+			}
+			table := strings.Fields(tables[name])
+			ast.Inspect(f, func(n ast.Node) bool {
+				var id string
+				switch x := n.(type) {
+				case *ast.FuncDecl:
+					id = x.Name.Name
+				case *ast.ValueSpec:
+					id = x.Names[0].Name
+				case *ast.CallExpr:
+					if len(x.Args) == 0 {
+						break
+					}
+					switch fun := x.Fun.(type) {
+					case *ast.Ident:
+						key := literal(x.Args[0])
+						switch fun.Name {
+						case "tx":
+							add(key)
+						case "txn":
+							if key != "" {
+								add(key + "_one")
+								add(key + "_other")
+							}
+						}
+					case *ast.SelectorExpr:
+						// Task alerts travel untranslated between devices.
+						if base == "app" && (fun.Sel.Name == "alert" || fun.Sel.Name == "alertAbout") {
+							add(literal(x.Args[len(x.Args)-1]))
+						}
+					}
+				}
+				if slices.Contains(table, id) || name == "shell/status.go" && strings.HasPrefix(id, "word") {
+					ast.Inspect(n, func(sub ast.Node) bool {
+						if l, ok := sub.(*ast.BasicLit); ok {
+							add(literal(l))
+						}
+						return true
+					})
+					return false
+				}
+				return true
+			})
+		}
+	}
+	for k := range keys {
+		if strings.HasSuffix(k, "_one") || strings.HasSuffix(k, "_other") {
+			keys[k] = k[:strings.LastIndexByte(k, '_')]
+		}
+	}
+	return keys, nil
+}
+
+var format = regexp.MustCompile(`%%|%[-+#0]*[0-9]*(?:\.[0-9]+)?[a-zA-Z]`)
+
+func check(source, translated catalog, complete bool) error {
+	for k, s := range source {
+		v, ok := translated[k]
+		if !ok && !complete {
+			continue
+		}
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("missing translation %q", k)
+		}
+		if !slices.Equal(format.FindAllString(s, -1), format.FindAllString(v, -1)) {
+			return fmt.Errorf("placeholder mismatch %q: %q", k, v)
+		}
+	}
+	for k := range translated {
+		if _, ok := source[k]; !ok {
+			return fmt.Errorf("unknown key %q", k)
+		}
+	}
+	return nil
+}
+
+func run(mode string) error {
+	keys, err := extract()
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(keys, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(dir, "zh.json")
+	switch mode {
+	case "extract":
+		return os.WriteFile(path, data, 0644)
+	case "check":
+	default:
+		return fmt.Errorf("usage: go run ./tools/i18n [extract|check]")
+	}
+	zh, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(data, zh) {
+		return fmt.Errorf("stale %s: run extract", path)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		return err
+	}
+	if _, err = os.Stat(filepath.Join(dir, "en.json")); err != nil {
+		return err
+	}
+	for _, p := range files {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		var words catalog
+		if err = json.Unmarshal(b, &words); err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		if words == nil {
+			return fmt.Errorf("%s: expected JSON object", p)
+		}
+		if err = check(keys, words, filepath.Base(p) == "en.json"); err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+	}
+	fmt.Printf("%d source keys, %d catalogs OK\n", len(keys), len(files))
+	return nil
+}
+func main() {
+	mode := "check"
+	if len(os.Args) > 1 {
+		mode = os.Args[1]
+	}
+	if err := run(mode); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

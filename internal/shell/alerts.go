@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"runtime"
 	"time"
@@ -30,7 +31,7 @@ func (s *Shell) showTaskAlert(alert mesh.TaskAlert) {
 		})
 	})
 	if s.Post != nil {
-		go desktopAlert(alert.Message)
+		go desktopAlert(tx(alert.Message))
 	}
 }
 
@@ -73,7 +74,7 @@ func (s *Shell) taskAlertNow() (text string, m mark, v *wsView, tk *taskView, ok
 			s.taskAlert = mesh.TaskAlert{}
 			return "", 0, nil, nil, false
 		}
-		return "「" + clipRunes(taskTitle(tk), 24) + "」" + st.word, st.mark, v, tk, true
+		return fmt.Sprintf(tx("「%s」%s"), clipRunes(taskTitle(tk), 24), tx(st.word)), st.mark, v, tk, true
 	}
 	if !typed {
 		want = markRest
@@ -82,7 +83,7 @@ func (s *Shell) taskAlertNow() (text string, m mark, v *wsView, tk *taskView, ok
 		s.taskAlert = mesh.TaskAlert{}
 		return "", 0, nil, nil, false
 	}
-	return a.Message, want, nil, nil, true
+	return tx(a.Message), want, nil, nil, true
 }
 
 // taskAlertToast is an alert over the page, under the title bar at the top
@@ -107,11 +108,11 @@ func (s *Shell) taskAlertToast(c *ui.Context, pal *palette) {
 			stateMark(c, pal, m)
 		}
 		ui.Text(c, text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(text)
-		if tk != nil && smallButton(c, btnGhost, "查看").Clicked() {
+		if tk != nil && smallButton(c, btnGhost, tx("查看")).Clicked() {
 			s.taskAlert = mesh.TaskAlert{}
 			s.openTask(v, tk.meta.ID)
 		}
-		if smallIconButton(c, pal, icClose, "关闭").Clicked() {
+		if smallIconButton(c, pal, icClose, tx("关闭")).Clicked() {
 			s.taskAlert = mesh.TaskAlert{}
 		}
 	})

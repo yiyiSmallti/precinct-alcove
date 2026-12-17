@@ -40,15 +40,15 @@ const (
 func (k inboxKind) word() string {
 	switch k {
 	case kindApproval, kindAsk:
-		return "审批"
+		return tx("审批")
 	case kindQuestion:
-		return "提问"
+		return tx("提问")
 	case kindFail:
-		return "失败"
+		return tx("失败")
 	case kindPlan:
-		return "计划"
+		return tx("计划")
 	}
-	return "通知"
+	return tx("通知")
 }
 
 // group is the filter the kind answers to, in the same words the row's tag
@@ -177,7 +177,7 @@ func (s *Shell) inboxTask(v *wsView, sid string) string {
 	if ok {
 		name += " · " + taskTitle(tk)
 		if agent != nil {
-			name += " · 子代理 " + agentTask(*agent)
+			name += tx(" · 子代理 ") + agentTask(*agent)
 		}
 	}
 	return name
@@ -200,10 +200,10 @@ func (s *Shell) taskFace(tk *taskView) func(c *ui.Context, size float32) {
 // picture: the user's own agent, Index, or the executor.
 func (s *Shell) taskWho(tk *taskView) string {
 	if tk.isTerminal() {
-		return termsess.Title(tk.meta.Terminal.Program) + " · 终端"
+		return termsess.Title(tk.meta.Terminal.Program) + tx(" · 终端")
 	}
 	if id := s.localAgent(tk); id != "" {
-		return termsess.Title(id) + " · 本机"
+		return termsess.Title(id) + tx(" · 本机")
 	}
 	if tk == nil || onIndex(tk) {
 		return s.agentName()
@@ -272,7 +272,7 @@ func (s *Shell) approvalEntry(v *wsView, a *approval) inboxEntry {
 // questionEntry is what the agent asks before going on.
 func (s *Shell) questionEntry(v *wsView, q *question) inboxEntry {
 	tk, _, _ := v.owner(q.req.SessionID)
-	title, sum := "想先问你", ""
+	title, sum := tx("想先问你"), ""
 	if len(q.req.Questions) > 0 {
 		title = q.req.Questions[0].Question
 		sum = q.req.Questions[0].Detail
@@ -322,7 +322,7 @@ func (s *Shell) failEntry(v *wsView, tk *taskView) (inboxEntry, bool) {
 	}
 	why := tk.err
 	if why == "" {
-		why = "这次运行出错了"
+		why = tx("这次运行出错了")
 	}
 	e := inboxEntry{
 		key:     key,
@@ -360,16 +360,16 @@ func (s *Shell) planEntry(v *wsView, tk *taskView) inboxEntry {
 		branch:  s.waitingBranch(v, tk.meta.ID),
 		at:      tk.meta.UpdatedAt,
 		title:   taskTitle(tk),
-		sum:     "计划写好了，等你确认",
+		sum:     tx("计划写好了，等你确认"),
 		open:    func() { s.openTask(v, tk.meta.ID) },
 		body: func(c *ui.Context, pal *palette) {
 			waitCard(c, pal, "plan:"+key).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					stateMark(c, pal, markWait)
-					ui.Text(c, "计划写好了，等你确认").FontSize(13).FontWeight(500).Grow(1)
+					ui.Text(c, tx("计划写好了，等你确认")).FontSize(13).FontWeight(500).Grow(1)
 				})
 				ui.Text(c, clip(plan, 800)).FontSize(13).LineHeight(1.55).TextColor(c.Theme().TextMuted).Selectable()
-				if button(c, btnPrimary, "按计划执行").Clicked() {
+				if button(c, btnPrimary, tx("按计划执行")).Clicked() {
 					s.confirmPlan(v, tk)
 				}
 			})
@@ -382,7 +382,7 @@ func (s *Shell) planEntry(v *wsView, tk *taskView) inboxEntry {
 func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
 	why := tk.term.why
 	if why == "" {
-		why = "这一步要在终端里操作"
+		why = tx("这一步要在终端里操作")
 	}
 	id := tk.meta.ID
 	return inboxEntry{
@@ -395,11 +395,11 @@ func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
 		labels:  s.waitingLabels(v, tk.meta.ID),
 		branch:  s.waitingBranch(v, tk.meta.ID),
 		at:      tk.meta.UpdatedAt,
-		title:   "需要在终端里操作",
+		title:   tx("需要在终端里操作"),
 		sum:     oneLine(why),
 		open:    func() { s.openTask(v, id) },
 		body: func(c *ui.Context, pal *palette) {
-			noteBar(c, pal, icTerminal, clip(why, 400), "去终端", func() {
+			noteBar(c, pal, icTerminal, clip(why, 400), tx("去终端"), func() {
 				s.openTask(v, id)
 				s.setTermView(v, tk, viewTerminal)
 			})
@@ -452,8 +452,8 @@ func (s *Shell) draftEntry(i int) inboxEntry {
 		kind:  kindDraft,
 		face:  func(c *ui.Context, size float32) { s.botFace(c, face, size) },
 		who:   pg.Name,
-		task:  "造 bot",
-		title: "加为联系人：" + pg.Name,
+		task:  tx("造 bot"),
+		title: tx("加为联系人：") + pg.Name,
 		sum:   oneLine(pg.Signature),
 		body:  func(c *ui.Context, pal *palette) { s.draftPage(c, pal, pg) },
 	}
@@ -461,7 +461,7 @@ func (s *Shell) draftEntry(i int) inboxEntry {
 
 // cardEntry is a plugin's card that still has buttons.
 func (s *Shell) cardEntry(wc waitingCard) inboxEntry {
-	title, sum := "等你点一下", ""
+	title, sum := tx("等你点一下"), ""
 	if wc.item.Card != nil {
 		title, sum = wc.item.Card.Title, wc.item.Card.Body
 	}
@@ -551,11 +551,11 @@ func (s *Shell) inboxSlip() any {
 func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: "看板", actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: tx("看板"), actions: func() {
 		s.boardTabs(c, pal)
-		label := "通知历史"
+		label := tx("通知历史")
 		if s.alertHistory {
-			label = "返回待处理"
+			label = tx("返回待处理")
 		}
 		if button(c, btnSecondary, label).Clicked() {
 			s.alertHistory = !s.alertHistory
@@ -572,12 +572,12 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Gap(12).Padding(16).Children(func() {
 				if len(alerts) == 0 {
-					ui.Text(c, "还没有通知").TextColor(t.TextMuted)
+					ui.Text(c, tx("还没有通知")).TextColor(t.TextMuted)
 				}
 				for _, item := range alerts {
 					ui.Row(c).Gap(12).Children(func() {
 						ui.Text(c, time.UnixMilli(item.At).Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
-						ui.Text(c, item.Message).FontSize(14).Grow(1)
+						ui.Text(c, tx(item.Message)).FontSize(14).Grow(1)
 					})
 				}
 			})
@@ -586,7 +586,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	}
 	if len(items) == 0 {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icCheck, pal.done, "没有要你处理的事", "审批、提问和失败的运行都会到这里。", nil)
+			emptyState(c, icCheck, pal.done, tx("没有要你处理的事"), tx("审批、提问和失败的运行都会到这里。"), nil)
 		})
 		return
 	}
@@ -595,8 +595,8 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	if !ok {
 		// A filter with nothing under it: the list says so.
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icInbox, pal.subtle, "这一类里没有事", "换一个筛选看看。", func() {
-				if button(c, btnSecondary, "看全部").Clicked() {
+			emptyState(c, icInbox, pal.subtle, tx("这一类里没有事"), tx("换一个筛选看看。"), func() {
+				if button(c, btnSecondary, tx("看全部")).Clicked() {
 					s.inboxFilter = ""
 				}
 			})
@@ -624,7 +624,7 @@ func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
 	t := c.Theme()
 	ui.Row(c).Padding(8, 8, 8).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		for _, f := range []struct{ key, label string }{
-			{"", "全部"}, {"approval", "审批"}, {"question", "提问"}, {"notice", "通知"}, {"fail", "失败"},
+			{"", tx("全部")}, {"approval", tx("审批")}, {"question", tx("提问")}, {"notice", tx("通知")}, {"fail", tx("失败")},
 		} {
 			label := f.label
 			chip := chipButton(c, pal, "ib:"+f.key, label, s.inboxFilter == f.key)
@@ -702,7 +702,7 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 				ui.Text(c, e.title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				ui.Spacer(c)
 				if e.open != nil {
-					if smallButton(c, btnSecondary, "打开任务").Clicked() {
+					if smallButton(c, btnSecondary, tx("打开任务")).Clicked() {
 						e.open()
 					}
 				}
@@ -764,7 +764,7 @@ func (s *Shell) inboxContext(c *ui.Context, pal *palette, e inboxEntry) {
 		return
 	}
 	ui.Column(c).Key("ib-context:"+e.key).Gap(12).Padding(12, 0, 0).Margin(8, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Text(c, "最近进展").FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx("最近进展")).FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted)
 		s.previewTranscript(c, pal, r, lines)
 	})
 }
@@ -782,7 +782,7 @@ func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, key, why str
 		if s.inboxSeen == nil {
 			s.inboxSeen = map[string]bool{}
 		}
-		if smallButton(c, btnGhost, "知道了").Clicked() {
+		if smallButton(c, btnGhost, tx("知道了")).Clicked() {
 			s.inboxSeen[key] = true
 		}
 	})
@@ -793,8 +793,8 @@ func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, key, why str
 // request stays where it is until it is answered.
 func (s *Shell) opinionField(c *ui.Context, pal *palette, v *wsView, tk *taskView, key string) {
 	draft := s.inboxText("opinion:" + key)
-	in := fieldLook(c, pal, ui.TextInput(c, draft), btnM, fieldRest).Label("一行意见").
-		Placeholder("或写一句意见，回车发回任务")
+	in := fieldLook(c, pal, ui.TextInput(c, draft), btnM, fieldRest).Label(tx("一行意见")).
+		Placeholder(tx("或写一句意见，回车发回任务"))
 	if !in.Submitted() {
 		return
 	}

@@ -139,7 +139,7 @@ func (s *Shell) noticeBar(c *ui.Context, pal *palette) {
 	ui.Row(c).Padding(8, 12, 8, 16).Gap(8).AlignItems(ui.Center).Background(t.Danger.Alpha(0.08)).BorderWidth(0, 0, 1, 0).BorderColor(t.Danger.Alpha(0.16)).Children(func() {
 		ui.Icon(c, icAlert).Size(15, 15).TextColor(t.Danger)
 		ui.Text(c, s.notice).FontSize(13).TextColor(t.Danger).Grow(1).Selectable()
-		if smallButton(c, btnSecondary, "关闭").Clicked() {
+		if smallButton(c, btnSecondary, tx("关闭")).Clicked() {
 			s.notice = ""
 		}
 	})
@@ -151,11 +151,11 @@ func (s *Shell) welcomeView(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		if s.preparing {
-			emptyState(c, icFolder, t.Accent, "正在准备", "第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。", nil)
+			emptyState(c, icFolder, t.Accent, tx("正在准备"), tx("第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。"), nil)
 			return
 		}
-		emptyState(c, icFolder, t.Accent, "先添加一个工作区", "工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。", func() {
-			if button(c, btnPrimary, "添加工作区…").Clicked() {
+		emptyState(c, icFolder, t.Accent, tx("先添加一个工作区"), tx("工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。"), func() {
+			if button(c, btnPrimary, tx("添加工作区…")).Clicked() {
 				s.createWorkspace()
 			}
 		})
@@ -179,27 +179,27 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 
-	soulSummary := "内置默认"
+	soulSummary := tx("内置默认")
 	if s.soul.Custom {
-		soulSummary = "已自定义"
+		soulSummary = tx("已自定义")
 	}
-	s.collapsibleGroup(c, pal, "other:soul", s.agentName()+" · 身份与气质", soulSummary, false, func() {
+	s.collapsibleGroup(c, pal, "other:soul", s.agentName()+tx(" · 身份与气质"), soulSummary, false, func() {
 		s.soulRows(c, pal)
 	})
 
-	proxySummary := "代理：跟随系统"
+	proxySummary := tx("代理：跟随系统")
 	switch s.settings.NetworkProxy.Mode {
 	case "manual":
-		proxySummary = "代理：手动"
+		proxySummary = tx("代理：手动")
 	case "off":
-		proxySummary = "代理：关闭"
+		proxySummary = tx("代理：关闭")
 	}
-	s.collapsibleGroup(c, pal, "other:advanced", "高级与诊断", proxySummary, s.diagBusy || s.diagStatus != "" || s.updates.sourceErr != "", func() {
+	s.collapsibleGroup(c, pal, "other:advanced", tx("高级与诊断"), proxySummary, s.diagBusy || s.diagStatus != "" || s.updates.sourceErr != "", func() {
 		s.networkProxyRows(c, pal)
-		prefRow(c, pal, "诊断包", "", func() {
+		prefRow(c, pal, tx("诊断包"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if usableButton(c, btnSecondary, "导出诊断包…", !s.diagBusy).Clicked() && !s.diagBusy {
+					if usableButton(c, btnSecondary, tx("导出诊断包…"), !s.diagBusy).Clicked() && !s.diagBusy {
 						s.exportDiagnostics()
 					}
 					if s.diagBusy {
@@ -212,7 +212,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		if def := s.App.DefaultScratchDir(); def != "" {
-			prefRow(c, pal, "默认文件夹", "", func() {
+			prefRow(c, pal, tx("默认文件夹"), "", func() {
 				dir := s.settings.ScratchDir
 				if dir == "" {
 					dir = def
@@ -223,10 +223,10 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 						ui.Text(c, shortDir(dir)).FontSize(13).SingleLine().MinWidth(0).Selectable()
 					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if usableButton(c, btnSecondary, "更改…", !s.scratchBusy).Clicked() && !s.scratchBusy {
+						if usableButton(c, btnSecondary, tx("更改…"), !s.scratchBusy).Clicked() && !s.scratchBusy {
 							s.pickScratchDir()
 						}
-						if s.settings.ScratchDir != "" && usableButton(c, btnSecondary, "恢复默认", !s.scratchBusy).Clicked() && !s.scratchBusy {
+						if s.settings.ScratchDir != "" && usableButton(c, btnSecondary, tx("恢复默认"), !s.scratchBusy).Clicked() && !s.scratchBusy {
 							s.setScratchDir("")
 						}
 						if s.scratchBusy {

@@ -278,7 +278,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 					w, _ := c.MeasureText(0, ui.Span{Text: t, Size: composerFont})
 					return w
 				})).
-				Label("消息").Disabled(sp.disabled)
+				Label(tx("消息")).Disabled(sp.disabled)
 			if refocus {
 				area.Focus()
 			}
@@ -365,7 +365,7 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 			return
 		}
 	}
-	if roundButton(c, pal, icSend, "发送", true, off) && !off {
+	if roundButton(c, pal, icSend, tx("发送"), true, off) && !off {
 		setDraft(sp.input, "")
 		sp.send(text)
 	}
@@ -378,13 +378,13 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 // black disc on paper or a white one in the dark.
 func stopButton(c *ui.Context, pal *palette, tip string) bool {
 	if tip == "" {
-		tip = "停止这一轮"
+		tip = tx("停止这一轮")
 	}
 	t := c.Theme()
 	bg, ink := pal.btnPress, t.Text
 	// design-value: 圆形按钮: 半径是边长的一半
 	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.edge).
-		Label("停止").Tooltip(tip).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+		Label(tx("停止")).Tooltip(tip).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if b.Hovered() {
 		bg, ink = pal.btnPress.Over(pal.btnHover), t.Text
 	}
@@ -451,7 +451,7 @@ func lockedRun(c *ui.Context, pal *palette, fit composerFit, name, tip string, m
 	ui.Row(c).Key("rt-locked").Height(composerCtlH).Padding(0, t.Space(1.5)).Gap(4).AlignItems(ui.Center).Shrink(0).Tooltip(tip).Children(func() {
 		mark()
 		if fit.executor && name != "" {
-			ui.Text(c, "交给 "+name).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
+			ui.Text(c, tx("交给 ")+name).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 		}
 	})
 }

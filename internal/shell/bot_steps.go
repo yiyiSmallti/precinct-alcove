@@ -367,7 +367,7 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 	if !seen {
 		open = mk == markRun
 	}
-	title := "子代理"
+	title := tx("子代理")
 	if d := agentTitle(*e); d != "" {
 		title += " · " + d
 	}
@@ -389,7 +389,7 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 			}
 			ui.Text(c, title).FontSize(12.5).TextColor(c.Theme().Text.Alpha(0.8)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
 			if e.AgentSteps > 0 {
-				ui.Text(c, fmt.Sprintf("%d 步", e.AgentSteps)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
+				ui.Text(c, txn("%d 步", e.AgentSteps)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 			}
 			if d, ok := s.stepTime(tk, e); ok {
 				ui.Text(c, clockWords(d)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
@@ -424,8 +424,8 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 			if res := strings.TrimSpace(e.AgentResult); res != "" && mk != markRun {
 				full := "answer:" + e.Key
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "子代理的回答").FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
-					if len(res) > 600 && smallButton(c, btnGhost, map[bool]string{true: "收起全文", false: "展开全文"}[tk.open[full]]).Clicked() {
+					ui.Text(c, tx("子代理的回答")).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
+					if len(res) > 600 && smallButton(c, btnGhost, map[bool]string{true: tx("收起全文"), false: tx("展开全文")}[tk.open[full]]).Clicked() {
 						tk.open[full] = !tk.open[full]
 					}
 				})
@@ -486,57 +486,57 @@ func botToolWords(e *events.Entry) string {
 	case "bot_make":
 		switch jsonString(e.Args, "op") {
 		case "ask":
-			return "准备要问你的问题"
+			return tx("准备要问你的问题")
 		case "tools":
-			return "查看有哪些现成能力可用"
+			return tx("查看有哪些现成能力可用")
 		case "spec":
-			return "写 bot 的设定"
+			return tx("写 bot 的设定")
 		case "open":
-			return "打开要改的 bot"
+			return tx("打开要改的 bot")
 		case "generate":
-			return "生成 bot 并试跑"
+			return tx("生成 bot 并试跑")
 		case "status":
-			return "查看制作进度"
+			return tx("查看制作进度")
 		}
-		return "造 bot"
+		return tx("造 bot")
 	case "orchestrator_reply":
-		return "写回复"
+		return tx("写回复")
 	case "orchestrator_route", "orchestrator_ack":
-		return "收尾"
+		return tx("收尾")
 	case "orchestrator_read":
-		return "查看任务和消息"
+		return tx("查看任务和消息")
 	case "orchestrator_ticket_retry": // ui-word: the engine's tool name
-		return "重试任务"
+		return tx("重试任务")
 	case "orchestrator_ask":
-		return "准备要问你的问题"
+		return tx("准备要问你的问题")
 	case "history_search":
-		return with("翻之前的对话", "query")
+		return with(tx("翻之前的对话"), "query")
 	case "history_read":
-		return "读之前的对话"
+		return tx("读之前的对话")
 	case "memory_read":
-		return with("查记忆", "query")
+		return with(tx("查记忆"), "query")
 	case "memory_write", "profile_note":
-		return "记下来"
+		return tx("记下来")
 	case "memory_forget":
-		return "忘掉一条记忆"
+		return tx("忘掉一条记忆")
 	case "card_create":
-		return with("建任务卡", "title")
+		return with(tx("建任务卡"), "title")
 	case "workspace_list":
-		return "查看有哪些项目"
+		return tx("查看有哪些项目")
 	case "workspace_create":
-		return with("建项目", "name")
+		return with(tx("建项目"), "name")
 	case "todo_add", "todo_set":
-		return "更新待办"
+		return tx("更新待办")
 	case "todo_list":
-		return "查看待办"
+		return tx("查看待办")
 	case "schedule_create":
-		return "设置定时"
+		return tx("设置定时")
 	case "schedule_list":
-		return "查看定时"
+		return tx("查看定时")
 	case "schedule_cancel":
-		return "取消定时"
+		return tx("取消定时")
 	case "skill":
-		return with("读技能", "name")
+		return with(tx("读技能"), "name")
 	}
 	return ""
 }

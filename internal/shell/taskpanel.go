@@ -47,7 +47,7 @@ func (s *Shell) panelExecutorLabel(kind string) string {
 func (s *Shell) PanelActionClick(plugin, id, action string) {
 	go func() {
 		if err := s.App.EditPanelTask(context.Background(), plugin, id, map[string]any{"action": action}); err != nil {
-			s.post(func() { s.notice = "没送到插件：" + describe(err) })
+			s.post(func() { s.notice = tx("没送到插件：") + describe(err) })
 		}
 	}()
 }
@@ -133,7 +133,7 @@ func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 			} else if s.layerUnmerged(w.ID, meta.ID) {
 				// Marked as a worktree's branch is: changes not yet in the
 				// folder (ADR 0015 「界面」).
-				row.branch = "会话层未合回"
+				row.branch = tx("会话层未合回")
 			}
 			if v != nil {
 				if tk := v.tasks[meta.ID]; tk != nil {
@@ -209,12 +209,12 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	}
 	s.boardDetailW = previewW
 	var submitted bool
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: "看板", actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: tx("看板"), actions: func() {
 		submitted = s.boardHeader(c, pal, rows, hasRows)
 	}})
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, "还没有任务", "从右上角开始，或点侧栏文件夹旁的加号。", nil)
+			emptyState(c, icList, pal.done, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
 		})
 		return
 	}
@@ -252,14 +252,14 @@ func boardExecutors(rows []taskRow) bool {
 func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
 	segmentTrack(c, pal, "board-tabs", func() {
 		// The same count as the sidebar's badge on 看板: one number for one thing.
-		text := "待处理"
+		text := tx("待处理")
 		if n := s.waitingSummary("").n; n > 0 {
-			text = fmt.Sprintf("待处理 %d", n)
+			text = fmt.Sprintf(tx("待处理 %d"), n)
 		}
-		if segment(c, pal, "board:waiting", "看板 · 待处理", text, s.page == PageWaiting) {
+		if segment(c, pal, "board:waiting", tx("看板 · 待处理"), text, s.page == PageWaiting) {
 			s.page = PageWaiting
 		}
-		if segment(c, pal, "board:tasks", "看板 · 任务", "任务", s.page == PageTasks) {
+		if segment(c, pal, "board:tasks", tx("看板 · 任务"), tx("任务"), s.page == PageTasks) {
 			s.page = PageTasks
 		}
 	})
@@ -371,7 +371,7 @@ func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
 	row.Children(func() {
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, it.Title).FontSize(13).FontWeight(500).SingleLine()
-			meta := "交给 " + it.AssigneeName
+			meta := tx("交给 ") + it.AssigneeName
 			if it.DeviceLabel != "" {
 				meta += " · " + it.DeviceLabel
 			}
@@ -423,21 +423,21 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			}
 			meta := row.wsName + " · " + s.panelExecutorLabel(row.runtime) + " · " + when(row.updated)
 			if row.term {
-				meta = row.wsName + " · 终端会话 · " + termsess.Title(row.program) + " · " + when(row.updated)
+				meta = row.wsName + tx(" · 终端会话 · ") + termsess.Title(row.program) + " · " + when(row.updated)
 			}
 			if row.branch != "" {
 				meta += " · " + row.branch
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		if row.branch != "" && smallButton(c, btnGhost, "查看改动").Clicked() {
+		if row.branch != "" && smallButton(c, btnGhost, tx("查看改动")).Clicked() {
 			s.openTaskDiff(row.ws, row.id)
 		}
 		// The group the row sits in already says how it is going, with the
 		// row's own state mark beside it; only 只读 is said here, because the
 		// task keeps the state it ended in.
 		if row.readOnly {
-			tag(c, pal, wordReadOnly)
+			tag(c, pal, tx(wordReadOnly))
 		}
 	})
 	if !renaming {
@@ -481,15 +481,15 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 				}
 			})
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
-				if smallButton(c, btnGhost, "查看改动").Clicked() {
+				if smallButton(c, btnGhost, tx("查看改动")).Clicked() {
 					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
 				}
 			}
 		})
 		if task.Offline || task.Restored {
-			label := "来源离线"
+			label := tx("来源离线")
 			if task.Restored {
-				label = "等待插件确认"
+				label = tx("等待插件确认")
 			}
 			ui.Row(c).Children(func() {
 				ui.Text(c, label).FontSize(11.5).TextColor(th.TextMuted)
@@ -497,23 +497,23 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 		}
 		if task.PendingEdit {
 			ui.Row(c).Children(func() {
-				ui.Text(c, "已提交，等待采纳").FontSize(11.5).TextColor(pal.waiting)
+				ui.Text(c, tx("已提交，等待采纳")).FontSize(11.5).TextColor(pal.waiting)
 			})
 		}
 		if task.EditTimedOut {
 			ui.Row(c).Children(func() {
-				ui.Text(c, "引擎尚未确认这项改动").FontSize(11.5).TextColor(th.Danger)
+				ui.Text(c, tx("引擎尚未确认这项改动")).FontSize(11.5).TextColor(th.Danger)
 			})
 		}
 		if task.EditRefused != "" {
 			ui.Row(c).Children(func() {
-				ui.Text(c, "未采纳："+task.EditRefused).FontSize(11.5).TextColor(th.Danger)
+				ui.Text(c, tx("未采纳：")+task.EditRefused).FontSize(11.5).TextColor(th.Danger)
 			})
 		}
 		if task.Deliverable != nil {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, task.Deliverable.Summary).FontSize(12).TextColor(th.Text).Grow(1).MinWidth(0)
-				if task.Deliverable.URL != "" && smallButton(c, btnGhost, "打开链接").Clicked() {
+				if task.Deliverable.URL != "" && smallButton(c, btnGhost, tx("打开链接")).Clicked() {
 					openURL(task.Deliverable.URL)
 				}
 			})
@@ -538,7 +538,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 		if task.Detail != "" {
 			key := "dt:" + task.Plugin + task.ID
 			open := s.panelDetails[key]
-			if disclosureButton(c, "详情", open).Clicked() {
+			if disclosureButton(c, tx("详情"), open).Clicked() {
 				s.panelDetails[key] = !open
 			}
 			if open {
@@ -553,9 +553,9 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTask) {
 	th := c.Theme()
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "执行者").FontSize(11.5).TextColor(th.TextMuted)
+		ui.Text(c, tx("执行者")).FontSize(11.5).TextColor(th.TextMuted)
 		cur := task.Executor
-		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, "执行者", false)
+		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, tx("执行者"), false)
 		chip.Children(func() {
 			ui.Text(c, s.panelExecutorLabel(cur)).FontSize(11.5).FontWeight(500).TextColor(th.Text).SingleLine()
 			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
@@ -568,13 +568,13 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 				}
 			}
 		})
-		if smallButton(c, btnSecondary, "取消").Clicked() {
+		if smallButton(c, btnSecondary, tx("取消")).Clicked() {
 			s.PanelCancelClick(task.Plugin, task.ID)
 		}
-		if smallButton(c, btnGhost, "上移").Clicked() {
+		if smallButton(c, btnGhost, tx("上移")).Clicked() {
 			s.PanelMoveClick(task, -1)
 		}
-		if smallButton(c, btnGhost, "下移").Clicked() {
+		if smallButton(c, btnGhost, tx("下移")).Clicked() {
 			s.PanelMoveClick(task, +1)
 		}
 	})

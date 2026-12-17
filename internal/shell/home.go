@@ -40,7 +40,7 @@ type dirListing struct {
 func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
-	h := head{title: "新任务", actions: func() {
+	h := head{title: tx("新任务"), actions: func() {
 		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
@@ -78,13 +78,12 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 				ui.Box(c).Grow(1)
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
 					ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
-						serifTitle(c, "要做什么？", titleHero)
-						where := "在「" + name + "」里"
-						who := "Alcove 会"
+						serifTitle(c, tx("要做什么？"), titleHero)
+						description := fmt.Sprintf(tx("描述一个任务，Alcove 会在「%s」里完成；要动文件夹外的东西会先问你。"), name)
 						if ct, ok := s.draftBot(v); ok {
-							who = "「" + ct.Name + "」会"
+							description = fmt.Sprintf(tx("描述一个任务，「%s」会在「%s」里完成；要动文件夹外的东西会先问你。"), ct.Name, name)
 						}
-						openingBody(c, "描述一个任务，"+who+where+"完成；要动文件夹外的东西会先问你。").MaxWidth(600).TextAlign(ui.Center)
+						openingBody(c, description).MaxWidth(600).TextAlign(ui.Center)
 						s.waitingHere(c, pal, v)
 					})
 					s.homeLayerCompactCard(c, pal, v)
@@ -102,7 +101,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
-					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
+					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, tx("例如：把 data/ 下的报表汇总成季度报告"), 3, v.handing, func(text string) {
 						if ct, ok := s.draftBot(v); ok {
 							s.handToBot(v, ct, text)
 							return
@@ -151,18 +150,18 @@ func (s *Shell) homeRecent(c *ui.Context, pal *palette, v *wsView) {
 	list = list[:min(len(list), homeRecentN)]
 	t := c.Theme()
 	ui.Column(c).Key("recent").Gap(4).Padding(12, 0, 0).Children(func() {
-		ui.Text(c, "最近的任务").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(0, 4)
+		ui.Text(c, tx("最近的任务")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(0, 4)
 		var times whenColumn
 		for _, tk := range list {
 			row := s.sidebarSession(v, tk)
 			title := taskTitle(tk)
 			r := ui.Row(c).Key("recent:"+tk.meta.ID).Height(32).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).
-				Cursor(ui.CursorPointer).Focusable().Label("打开「" + title + "」").Transition(fade)
+				Cursor(ui.CursorPointer).Focusable().Label(tx("打开「") + title + "」").Transition(fade)
 			if r.Hovered() {
 				r.Background(pal.hover)
 			}
 			r.Children(func() {
-				stateMarkTip(c, pal, row.status.mark, row.status.word)
+				stateMarkTip(c, pal, row.status.mark, tx(row.status.word))
 				ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				ui.Text(c, times.next(touched(tk))).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 			})
@@ -194,7 +193,7 @@ func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
 	}
 	t := c.Theme()
 	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "你可能想做").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+		ui.Text(c, tx("你可能想做")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
 			for _, item := range starts {
 				b := chipButton(c, pal, "start:"+item.ws+":"+item.label, item.label, false).Height(btnM.h).Padding(0, 12)
@@ -260,7 +259,7 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 		s.post(func() {
 			v.handing = false
 			if err != nil {
-				v.err = "没交给「" + ct.Name + "」：" + err.Error()
+				v.err = tx("没交给「") + ct.Name + "」：" + err.Error()
 				if v.draft == "" {
 					setDraft(&v.draft, text)
 				}
@@ -281,13 +280,13 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if sum.n == 0 || first == nil {
 		return
 	}
-	word := "待处理"
+	word := tx("待处理")
 	if st, ok := s.statusOf(v, first); ok && (st.mark == markWait || st.mark == markFail) {
-		word = st.word
+		word = tx(st.word)
 	}
 	label := "「" + clipRunes(taskTitle(first), 24) + "」" + word
 	if sum.n > 1 {
-		label = fmt.Sprintf("待处理 %d 件，先看「%s」", sum.n, clipRunes(taskTitle(first), 18))
+		label = fmt.Sprintf(tx("待处理 %d 件，先看「%s」"), sum.n, clipRunes(taskTitle(first), 18))
 	}
 	fill, edge := pal.waitFill, pal.waitEdge
 	if sum.failed {
@@ -325,22 +324,22 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	if len(pages) == 0 && !hasLayers && !removable {
 		return
 	}
-	iconButton(c, pal, icMore, "更多", false).PopoverMenuButton(func(m *ui.Menu) {
+	iconButton(c, pal, icMore, tx("更多"), false).PopoverMenuButton(func(m *ui.Menu) {
 		for _, ct := range pages {
 			var pg struct {
 				Title string `json:"title"`
 			}
 			if json.Unmarshal(ct.Raw, &pg) != nil || pg.Title == "" {
-				pg.Title = "设置"
+				pg.Title = tx("设置")
 			}
 			if m.Item(s.packageTitle(owner) + " · " + pg.Title).Chosen() {
 				s.page = pageView + owner + "#" + ct.ID
 			}
 		}
 		if hasLayers {
-			label := "清理会话层…"
+			label := tx("清理会话层…")
 			if v.layer.spaceLoaded {
-				label = "清理会话层（占用 " + formatBytes(v.layer.space) + "）…"
+				label = tx("清理会话层（占用 ") + formatBytes(v.layer.space) + "）…"
 			}
 			if m.Item(label).Disabled(v.layer.compacting).Chosen() {
 				v.layer.confirm = true
@@ -348,7 +347,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 				v.layer.compactNote = ""
 			}
 		}
-		if removable && m.Item("移除工作区").Chosen() {
+		if removable && m.Item(tx("移除工作区")).Chosen() {
 			s.removeWorkspaceUndoable(v)
 		}
 	})
@@ -360,10 +359,10 @@ func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 	cardBox(c, pal, cardPlain).Gap(12).Padding(12, 12).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
 		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Accent)
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
-			ui.Text(c, "添加一个模型 API 密钥后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx("还没有模型凭据")).FontSize(13).FontWeight(600)
+			ui.Text(c, tx("添加一个模型 API 密钥后才能执行任务。")).FontSize(12.5).TextColor(t.TextMuted)
 		})
-		if button(c, btnSecondary, "去添加").Clicked() {
+		if button(c, btnSecondary, tx("去添加")).Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel
 		}
 	})
@@ -381,7 +380,7 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 		ui.Text(c, l.err).FontSize(12).TextColor(t.Danger).Padding(4, indent)
 		return
 	case len(l.entries) == 0 && depth == 0:
-		ui.Text(c, "文件夹是空的。").FontSize(12.5).TextColor(t.TextMuted).Padding(8, 8)
+		ui.Text(c, tx("文件夹是空的。")).FontSize(12.5).TextColor(t.TextMuted).Padding(8, 8)
 		return
 	}
 	for _, e := range l.entries {
@@ -474,7 +473,7 @@ func (s *Shell) listing(dir string) *dirListing {
 		s.post(func() {
 			l.loading, l.reading, l.entries, l.err = false, false, keep, ""
 			if err != nil {
-				l.err = "读不了这个文件夹：" + describe(err)
+				l.err = tx("读不了这个文件夹：") + describe(err)
 			}
 		})
 	}()
@@ -584,7 +583,7 @@ func (s *Shell) openDefault(path string) {
 		return
 	}
 	if err := s.OpenPath(path); err != nil {
-		s.post(func() { s.notice = "打不开 " + path + "：" + describe(err) })
+		s.post(func() { s.notice = tx("打不开 ") + path + "：" + describe(err) })
 	}
 }
 
@@ -598,7 +597,7 @@ func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
 	for _, group := range []struct {
 		scope sidebarScope
 		label string
-	}{{scopePersonal, "个人"}, {scopeOrg, "组织"}} {
+	}{{scopePersonal, tx("个人")}, {scopeOrg, tx("组织")}} {
 		first := true
 		showGroup := func() {
 			if !first {
@@ -632,13 +631,13 @@ func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
 		}
 		if group.scope == scopePersonal && (s.PickFolder != nil || s.isRemote()) {
 			showGroup()
-			if m.Item("添加" + wsKinds[wsFolder].noun + "…").Chosen() {
+			if m.Item(tx("添加") + tx(wsKinds[wsFolder].noun) + "…").Chosen() {
 				s.createWorkspace()
 			}
 		}
 		if group.scope == scopeOrg && s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
 			showGroup()
-			if m.Item(addOrgFolder).Chosen() {
+			if m.Item(tx(addOrgFolder)).Chosen() {
 				s.pickTeamFolder()
 			}
 		}
