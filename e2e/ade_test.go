@@ -20,6 +20,9 @@
 //  6. The diff of a sub-Ticket's worktree misses the executor's file.
 //  7. Each sub-Ticket, or the relaunch, asks for a workspace again instead of
 //     reusing the one confirmed for the Ticket.
+//  8. The Ticket is split while the person still chooses the workspace: the
+//     question is withdrawn and asked again, or the Ticket's first Worker
+//     starts beside the children and does the work twice.
 //
 // Approvals of out-of-scope writes by native executors are covered with the
 // real Codex and Claude Code adapters in precinct-runtimes (fake runtimes do
@@ -37,6 +40,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -109,7 +113,9 @@ func (m *adeModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 		if ticket == "" {
 			return nil, "没拿到工单"
 		}
-		return &fakemodel.ToolCall{Name: "orchestrator_ticket_split", Input: map[string]any{"ticket_id": ticket, "children": []any{
+		// The person merges the two branches, so the parent settles from its
+		// children without a Worker of its own (ADR 0016).
+		return &fakemodel.ToolCall{Name: "orchestrator_ticket_split", Input: map[string]any{"ticket_id": ticket, "integrator": "person", "children": []any{
 			map[string]any{"title": "写 A 说明", "scope": "在 a.md 写 A 的说明", "executor": "fakea", "worktree_name": "part-a"},
 			map[string]any{"title": "写 B 说明", "scope": "在 b.md 写 B 的说明", "executor": "fakeb", "worktree_name": "part-b"},
 		}}}, ""
@@ -158,14 +164,20 @@ func TestADE(t *testing.T) {
 	cfg.TrustedKeys = []ed25519.PublicKey{pub}
 	cfg.SidecarUI = rec
 	cfg.Inbox = view.post
+	var a *app.App
+	// The person takes longer to choose than the model to split: the answer
+	// comes once the children are on the panel.
 	cfg.ConfirmTask = func(ctx context.Context, plugin string, req sidecar.TaskRequest) (string, bool) {
 		confirmMu.Lock()
 		confirms++
 		asked = append(asked, req.Title+"/"+req.ReuseOf)
 		confirmMu.Unlock()
-		return wsID, true
+		err := waitFor(func() bool {
+			return ctx.Err() != nil || slices.ContainsFunc(a.PanelTasks(), func(p app.PanelTask) bool { return p.ParentID != "" })
+		}, 60*time.Second)
+		return wsID, err == nil && ctx.Err() == nil
 	}
-	a := testApp(t, work, cfg)
+	a = testApp(t, work, cfg)
 	defer a.Close()
 	err = a.Start(ctx)
 	r.step("启动 Alcove 核心", err, "")
@@ -353,6 +365,13 @@ func TestADE(t *testing.T) {
 		err = fmt.Errorf("diff files %v", files)
 	}
 	r.step("worktree 的 diff 列出执行者写的文件", err, strings.Join(files, ", "))
+	err = nil
+	for _, text := range view.texts() {
+		if strings.Contains(text, "开始：写 A 和 B 两份说明") {
+			err = fmt.Errorf("the parent's own Worker ran: %s", text)
+		}
+	}
+	r.step("还在选文件夹时就拆分：父 Ticket 自己的执行者不再开工，不和子 Ticket 重复干活", err, "")
 	confirmMu.Lock()
 	var cerr error
 	if confirms != 1 {

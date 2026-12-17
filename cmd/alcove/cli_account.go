@@ -24,6 +24,17 @@ func codexAccountCommand(bin string, args []string) (*exec.Cmd, error) {
 		"-c", `model_provider="openai"`,
 		// A relay configured for API keys must not receive the account token.
 		"-c", `openai_base_url="https://chatgpt.com/backend-api/codex"`)
+	// A Git action can select a native model at the same time as a saved
+	// account. Keep that model when this account wrapper runs instead of the
+	// native-model wrapper.
+	if os.Getenv("ALCOVE_GIT_NATIVE_KIND") == "codex-native" {
+		if model := os.Getenv("ALCOVE_GIT_NATIVE_MODEL"); model != "" {
+			if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:@+\[\]-]{0,199}$`).MatchString(model) {
+				return nil, errors.New("本机模型 ID 无效")
+			}
+			args = append(args, "-c", `model="`+model+`"`)
+		}
+	}
 	// Npm's Windows command shim points to a JS entry point. Invoke Node
 	// directly so no command processor interprets CLI arguments.
 	if ext := strings.ToLower(filepath.Ext(bin)); ext == ".cmd" || ext == ".bat" {
@@ -47,7 +58,8 @@ func codexAccountCommand(bin string, args []string) (*exec.Cmd, error) {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(k) {
-		case "ALCOVE_CODEX_PROGRAM", "ALCOVE_CODEX_ACCOUNT", "ALCOVE_CODEX_TOKEN", "PRECINCT_RUNTIME_BIN", "CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL":
+		case "ALCOVE_CODEX_PROGRAM", "ALCOVE_CODEX_ACCOUNT", "ALCOVE_CODEX_TOKEN", "PRECINCT_RUNTIME_BIN", "CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+			"ALCOVE_GIT_NATIVE_BIN", "ALCOVE_GIT_NATIVE_KIND", "ALCOVE_GIT_NATIVE_MODEL":
 		default:
 			cmd.Env = append(cmd.Env, kv)
 		}

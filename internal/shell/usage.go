@@ -38,29 +38,29 @@ func (s *Shell) usageSettings(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c).Size(14, 14).TextColor(t.TextMuted)
-				ui.Text(c, "正在统计用量…").FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tx("正在统计用量…")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 		})
 		return
 	}
 	rep := s.usage.report
 	if rep.Total.Total == 0 {
-		emptyState(c, icList, pal.done, "还没有用量记录", "任务跑过、模型回复之后，这里按天记下用掉的 token，按工作区排行。", nil)
+		emptyState(c, icList, pal.done, tx("还没有用量记录"), tx("任务跑过、模型回复之后，这里按天记下用掉的 token，按工作区排行。"), nil)
 		return
 	}
 	s.usageHead(c, pal, rep)
 	if len(rep.Days) > 0 {
-		settingsGroup(c, pal, "按天的 token", func() {
+		settingsGroup(c, pal, tx("按天的 token"), func() {
 			usageTrend(c, pal, rep.Days)
 		})
 	}
 	if len(rep.Workspaces) > 0 {
-		settingsGroup(c, pal, "按工作区排行", func() {
+		settingsGroup(c, pal, tx("按工作区排行"), func() {
 			usageRanking(c, pal, rep)
 		})
 	}
 	ui.Row(c).Padding(4, 2).Children(func() {
-		if smallButton(c, btnGhost, "重新统计").Clicked() {
+		if smallButton(c, btnGhost, tx("重新统计")).Clicked() {
 			s.usage.loaded = false
 			s.refreshUsage()
 		}
@@ -77,11 +77,11 @@ func (s *Shell) usageHead(c *ui.Context, pal *palette, rep app.UsageReport) {
 			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
 	}
-	settingsGroup(c, pal, "本月合计", func() {
+	settingsGroup(c, pal, tx("本月合计"), func() {
 		ui.Row(c).Padding(12, 16).Gap(32).Wrap().AlignItems(ui.Start).Children(func() {
-			num("这个月", tokens(rep.Month.Total)+" tokens", fmt.Sprintf("%d 次回复", rep.Month.Replies))
+			num(tx("这个月"), tokens(rep.Month.Total)+" tokens", txn("%d 次回复", rep.Month.Replies))
 			ui.Box(c).Width(1).Height(54).Background(pal.hairline).Shrink(0)
-			num("全部", tokens(rep.Total.Total)+" tokens", fmt.Sprintf("%d 次回复", rep.Total.Replies))
+			num(tx("全部"), tokens(rep.Total.Total)+" tokens", txn("%d 次回复", rep.Total.Replies))
 		})
 	})
 }
@@ -159,7 +159,7 @@ func usageRanking(c *ui.Context, pal *palette, rep app.UsageReport) {
 			})
 			ui.Column(c).Shrink(0).AlignItems(ui.End).Children(func() {
 				ui.Text(c, tokens(w.Total)).FontSize(13).FontWeight(600).FontFeatures("tnum")
-				ui.Text(c, fmt.Sprintf("%d 次", w.Replies)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
+				ui.Text(c, txn("%d 次回复", w.Replies)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
 			})
 		})
 	}

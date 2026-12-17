@@ -22,6 +22,7 @@ import (
 
 // Status is what the page knows of one agent on this computer.
 type Status struct {
+	Pref Preferences
 	Agent
 	// Path is the command the login shell finds, "" for none.
 	Path string
@@ -69,7 +70,7 @@ func (r Report) Find(id string) (Status, bool) {
 func (r Report) Installed() []Status {
 	var out []Status
 	for _, s := range r.Agents {
-		if s.Installed() {
+		if s.Installed() && !s.Pref.Disabled {
 			out = append(out, s)
 		}
 	}
@@ -80,7 +81,7 @@ func (r Report) Installed() []Status {
 func (r Report) InstalledAgents() []Agent {
 	var out []Agent
 	for _, s := range r.Agents {
-		if s.Installed() {
+		if s.Installed() && !s.Pref.Disabled {
 			out = append(out, s.Agent)
 		}
 	}
@@ -89,11 +90,12 @@ func (r Report) InstalledAgents() []Agent {
 
 // DetectInstalled returns the catalog agents found on the user's login shell
 // PATH, without running version or package-manager registry checks.
-func DetectInstalled(ctx context.Context) []Agent {
+func DetectInstalled(ctx context.Context) []Agent { return ConfiguredInstalled(ctx, nil) }
+func ConfiguredInstalled(ctx context.Context, prefs map[string]Preferences) []Agent {
 	path := LoginPATH(ctx)
 	var out []Agent
 	for _, a := range Catalog {
-		if LookPath(a.ID, path) != "" {
+		if p := prefs[a.ID]; !p.Disabled && a.Resolve(path, p.Path) != "" {
 			out = append(out, a)
 		}
 	}
@@ -104,12 +106,13 @@ func DetectInstalled(ctx context.Context) []Agent {
 // does, asks each one found for its version and the package managers which
 // of them they installed. It takes a few seconds (one login shell, the
 // version calls side by side); callers run it off the UI thread.
-func Detect(ctx context.Context) Report {
+func Detect(ctx context.Context) Report { return DetectWith(ctx, nil) }
+func DetectWith(ctx context.Context, prefs map[string]Preferences) Report {
 	path := LoginPATH(ctx)
 	r := Report{PATH: path, At: time.Now()}
 	r.Agents = make([]Status, len(Catalog))
 	managers := map[string]bool{}
-	for _, m := range []string{NPM, UV, Brew, "curl"} {
+	for _, m := range []string{NPM, UV, Brew, "curl", "powershell.exe"} {
 		managers[m] = LookPath(m, path) != ""
 	}
 	var wg sync.WaitGroup
@@ -129,16 +132,16 @@ func Detect(ctx context.Context) Report {
 		}(m)
 	}
 	for i, a := range Catalog {
-		st := Status{Agent: a, HasManager: managers[a.Needs()]}
-		st.Path = LookPath(a.ID, path)
+		st := Status{Agent: a, Pref: prefs[a.ID], HasManager: managers[a.Needs()]}
+		st.Path = a.Resolve(path, st.Pref.Path)
 		r.Agents[i] = st
-		if st.Path == "" {
+		if st.Path == "" || st.Pref.Disabled {
 			continue
 		}
 		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()
-			v := version(ctx, r.Agents[i].Path, path)
+			v := version(ctx, r.Agents[i].Path, commandEnv(path))
 			mu.Lock()
 			r.Agents[i].Version = v
 			mu.Unlock()
@@ -157,7 +160,7 @@ func Detect(ctx context.Context) Report {
 	wg.Wait()
 	for i := range r.Agents {
 		a := &r.Agents[i]
-		a.Managed = a.Installed() && listed[a.Manager][a.Package]
+		a.Managed = a.Pref.Path == "" && a.Installed() && listed[a.Manager][a.Package]
 	}
 	return r
 }
@@ -210,6 +213,9 @@ func LookPath(name, path string) string {
 	exts := []string{""}
 	if runtime.GOOS == "windows" {
 		exts = nil
+		if filepath.Ext(name) != "" {
+			exts = []string{""}
+		}
 		for _, e := range strings.Split(os.Getenv("PATHEXT"), ";") {
 			if e != "" {
 				exts = append(exts, strings.ToLower(e))
@@ -220,7 +226,7 @@ func LookPath(name, path string) string {
 		}
 	}
 	for _, dir := range filepath.SplitList(path) {
-		if dir == "" {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
 		for _, e := range exts {
@@ -258,13 +264,16 @@ func commandEnv(path string) []string {
 
 var versionRE = regexp.MustCompile(`\d+\.\d+(\.\d+)?([-+.][0-9A-Za-z.-]+)?`)
 
-// version runs `<cmd> --version` and takes the version from its first
-// lines.
-func version(ctx context.Context, cmd, path string) string {
+// version runs `<cmd> --version` (or args) with env and takes the version
+// from its first lines.
+func version(ctx context.Context, cmd string, env []string, args ...string) string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	c := command(ctx, cmd, "--version")
-	c.Env = commandEnv(path)
+	if len(args) == 0 {
+		args = []string{"--version"}
+	}
+	c := command(ctx, cmd, args...)
+	c.Env = env
 	c.Stdin = nil
 	out, _ := c.CombinedOutput()
 	for _, l := range strings.Split(string(out), "\n") {

@@ -148,21 +148,21 @@ func (g *dispatchGroup) contains(tk, current *taskView) bool {
 
 func (g *dispatchGroup) label(tk *taskView) string {
 	if tk == g.primary {
-		return fmt.Sprintf("%d 次", len(g.runs))
+		return txn("%d 次", len(g.runs))
 	}
-	return fmt.Sprintf("第 %d 次", g.ordinal[tk])
+	return fmt.Sprintf(tx("第 %d 次"), g.ordinal[tk])
 }
 
 func executionLabel(n int, r dispatchRun) string {
-	label := fmt.Sprintf("第 %d 次", n)
+	label := fmt.Sprintf(tx("第 %d 次"), n)
 	if at := r.tk.meta.CreatedAt; !at.IsZero() {
 		label += " · " + at.Local().Format("01/02 15:04")
 	}
 	if r.word != "" {
-		label += " · " + r.word
+		label += " · " + tx(r.word)
 	}
 	if r.tk.meta.Unread {
-		label += " · 未读"
+		label += tx(" · 未读")
 	}
 	return label
 }
@@ -176,7 +176,7 @@ func (s *Shell) executionMenu(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 	if active && tk == g.primary && v.current != tk.meta.ID && g.contains(tk, v.tasks[v.current]) {
 		label = g.label(v.tasks[v.current])
 	}
-	b := ui.Row(c).Key("runs:"+tk.meta.ID).Height(24).Padding(0, 4).AlignItems(ui.Center).Gap(2).Shrink(0).Radius(radS).Cursor(ui.CursorPointer).Focusable().Label("查看" + fmt.Sprint(len(g.runs)) + "次执行").Tooltip("查看执行记录")
+	b := ui.Row(c).Key("runs:"+tk.meta.ID).Height(24).Padding(0, 4).AlignItems(ui.Center).Gap(2).Shrink(0).Radius(radS).Cursor(ui.CursorPointer).Focusable().Label(txn("查看%d次执行", len(g.runs))).Tooltip(tx("查看执行记录"))
 	if b.Hovered() {
 		b.Background(pal.hover)
 	}
@@ -184,7 +184,7 @@ func (s *Shell) executionMenu(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		ink := c.Theme().TextMuted
 		if tk == g.primary && g.unreadHistory {
 			ink = c.Theme().Accent
-			b.Tooltip("此前执行有未读消息")
+			b.Tooltip(tx("此前执行有未读消息"))
 		}
 		ui.Text(c, label).FontSize(11.5).TextColor(ink).SingleLine()
 		ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
@@ -245,12 +245,12 @@ func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail 
 			if _, subject, found := strings.Cut(title, "」开始："); found {
 				ui.Text(c, subject).FontWeight(600).MaxLines(2).Ellipsis("…")
 			}
-			state := "已派发 · 暂无关联任务"
+			state := tx("已派发 · 暂无关联任务")
 			if !at.IsZero() {
 				state += " · " + when(at)
 			}
 			ui.Text(c, state).FontSize(12).TextColor(pal.subtle)
-			if smallButton(c, btnSecondary, "查看看板").Clicked() {
+			if smallButton(c, btnSecondary, tx("查看看板")).Clicked() {
 				s.page = PageTasks
 			}
 		})
@@ -258,14 +258,14 @@ func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail 
 	}
 	m, word := s.sessionMark(v, tk, tk.isTerminal() && tk.term != nil)
 	if word == "" {
-		word = "已派发"
+		word = tx("已派发")
 	}
 	cardBox(c, pal, cardPlain).Padding(12, 16).Gap(8).Children(func() {
 		ui.Text(c, taskTitle(tk)).FontWeight(600).MaxLines(2).Ellipsis("…")
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			statusTag(c, pal, m, word)
 			ui.Text(c, s.taskWho(tk)+" · "+v.ws.Name).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if smallButton(c, btnSecondary, "打开任务").Clicked() {
+			if smallButton(c, btnSecondary, tx("打开任务")).Clicked() {
 				s.openTask(v, sid)
 			}
 		})
@@ -283,7 +283,7 @@ func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail 
 			}
 		}
 		if !tk.meta.UpdatedAt.IsZero() {
-			ui.Text(c, "最后更新 "+when(tk.meta.UpdatedAt)).FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("最后更新 ")+when(tk.meta.UpdatedAt)).FontSize(12).TextColor(pal.subtle)
 		}
 	})
 	return true

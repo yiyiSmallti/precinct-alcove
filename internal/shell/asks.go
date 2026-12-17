@@ -53,10 +53,8 @@ func (s *Shell) ConfirmTask(ctx context.Context, plugin string, req sidecar.Task
 // choose a folder. A click opens the plugin's conversation, where its card is.
 func (s *Shell) noteAsk(ask *taskAsk) {
 	shown := s.page == pageInbox+ask.plugin || s.page == PageWaiting
-	if s.Notify == nil || shown && (s.Active == nil || s.Active()) {
-		return
-	}
-	go s.Notify(ask.plugin, s.pluginTitle(ask.plugin), "等你选文件夹，选好才开始", plainText(ask.req.Title, 200))
+	s.syncDockBadge(false)
+	s.deliverPluginNotification(notifCategoryWaiting, ask.plugin, s.pluginTitle(ask.plugin), tx("等你选文件夹，选好才开始"), plainText(ask.req.Title, 200), shown)
 }
 
 func (s *Shell) dropAsk(ask *taskAsk) {
@@ -123,8 +121,8 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titl
 			if titled {
 				s.speakerMark(c, ask.plugin, 26)
 			}
-			ui.Text(c, "需要你确认").FontSize(13.5).Bold()
-			ui.Text(c, name+" 想在工作区里运行任务").FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, tx("需要你确认")).FontSize(13.5).Bold()
+			ui.Text(c, name+tx(" 想在工作区里运行任务")).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 		})
 		if titled {
 			ui.Text(c, ask.req.Title).FontSize(14).FontWeight(600).Selectable()
@@ -133,14 +131,14 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titl
 			ui.Text(c, ask.req.Detail).FontSize(13).TextColor(t.TextMuted).Selectable().MaxLines(6).Ellipsis("…")
 		}
 		list := s.askWorkspaces()
-		note := "会在你选的工作区里新建一个任务，用那个工作区的模型和权限运行；越界的操作照常问你，结果交回" + name + "。"
+		note := tx("会在你选的工作区里新建一个任务，用那个工作区的模型和权限运行；越界的操作照常问你，结果交回") + name + "。"
 		if len(list) == 0 {
-			note = "你还没有自己的文件夹。先在侧栏添加一个，再回来选择；也可以拒绝。"
+			note = tx("你还没有自己的文件夹。先在侧栏添加一个，再回来选择；也可以拒绝。")
 		}
 		ui.Text(c, note).FontSize(12).TextColor(pal.subtle)
 		ui.Row(c).Gap(8).Wrap().Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
 			for i, w := range list {
-				label := fmt.Sprintf("在「%s」里运行", s.wsName(w))
+				label := fmt.Sprintf(tx("在「%s」里运行"), s.wsName(w))
 				var b ui.Element
 				if i == 0 {
 					b = button(c, btnPrimary, label)
@@ -151,7 +149,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titl
 					s.answerAsk(ask, w.ID)
 				}
 			}
-			if button(c, btnSecondary, "拒绝").Key("decline").Clicked() {
+			if button(c, btnSecondary, tx("拒绝")).Key("decline").Clicked() {
 				s.answerAsk(ask, "")
 			}
 		})

@@ -24,6 +24,8 @@ import (
 // mode, the institution's color, the code font, the effort control's look
 // and the window's zoom.
 type palette struct {
+	pluginIcons map[string]string
+
 	content  ui.Color // 纸: the sheet's paper
 	card     ui.Color // a card on the sheet: paper in the light, a step over it in the dark
 	edge     ui.Color // the line around a card or a block: a hairline, stronger in the dark
@@ -60,6 +62,7 @@ type palette struct {
 	// agent at work in the browser, a glow under a button) takes 石青 then.
 	inkAccent bool
 	md        *markdown.Options // ordinary Markdown
+	voice     *Shell            // the window composers take dictation for; nil outside one
 	reply     *markdown.Options // conversation figures without a workspace file loader
 
 	mono    string // the code font
@@ -429,10 +432,12 @@ func icon(shapes string) *ui.SVG {
 // Icons, drawn in the text color.
 var (
 	icPlus     = icon(`<path d="M12 5v14M5 12h14"/>`)
+	icMinus    = icon(`<path d="M5 12h14"/>`)
 	icFolder   = icon(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`)
 	icChevron  = icon(`<path d="m7 10 5 5 5-5"/>`)
 	icGear     = icon(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>`)
 	icPuzzle   = icon(`<path d="M10 4a2 2 0 1 1 4 0v1h3a1 1 0 0 1 1 1v3h1a2 2 0 1 1 0 4h-1v4a1 1 0 0 1-1 1h-4v-1a2 2 0 1 0-4 0v1H5a1 1 0 0 1-1-1v-4h1a2 2 0 1 0 0-4H4V6a1 1 0 0 1 1-1h5z"/>`)
+	icMic      = icon(`<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>`)
 	icStop     = icon(`<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>`)
 	icSend     = icon(`<path d="M12 18V6M7 11l5-5 5 5"/>`)
 	icClip     = icon(`<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>`)
