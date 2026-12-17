@@ -8,6 +8,7 @@ import (
 // visible twice, or its sidebar group may be folded.
 func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard bool) {
 	sess := tk.session
+	s.spaceTaskMenu(m, v, tk)
 	if m.Item("重命名").Chosen() {
 		s.renamingWS, s.renamingID = v.ws.ID, tk.meta.ID
 		s.renameOnBoard = fromBoard

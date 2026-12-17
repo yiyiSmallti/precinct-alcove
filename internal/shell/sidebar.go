@@ -505,6 +505,9 @@ func (s *Shell) projectSessions(v *wsView) []sidebarSession {
 	rows := make([]sidebarSession, 0, len(tasks))
 	groups := dispatchGroups{}
 	for _, tk := range tasks {
+		if tk.meta.Placement.Sleeping && !tk.session.Running() && v.current != tk.meta.ID {
+			continue
+		}
 		row := s.sidebarSession(v, tk)
 		rows = append(rows, row)
 		groups.add(v.ws.ID, tk, row.status.mark, row.status.word)
@@ -715,6 +718,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if tk.meta.Unread {
 			txt.FontWeight(600)
 		}
+		s.spaceTaskBadge(c, pal, tk)
 		s.executionMenu(c, pal, v, tk, row.series)
 		// Signs at the row's end in one column: the pin, then the mark of
 		// how it is going when that needs a look (running, 等你, 出错,

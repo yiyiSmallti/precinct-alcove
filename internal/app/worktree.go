@@ -195,33 +195,32 @@ func (a *App) removeTaskWorktree(w *workspace.Workspace, task *tasks.Task, force
 	return worktree.Remove(task.Worktree, root, force)
 }
 
-// removeWorkspaceWorktrees drops the clean, merged worktrees of the
-// workspace's tasks; the rest stay on disk, their paths logged.
-func (a *App) removeWorkspaceWorktrees(w *workspace.Workspace) {
-	list, err := a.Tasks.List(w.ID)
+// Only a reviewed, still identical checkout can go. Remote callers without
+// a review and tasks created during the undo window keep all their files.
+func (a *App) removeWorkspaceWorktrees(w *workspace.Workspace, reviewed []SpaceRow) {
+	a.wtMu.Lock()
+	defer a.wtMu.Unlock()
+	inv, err := a.spaceInventory()
 	if err != nil {
 		return
 	}
-	root, rootErr := worktree.Available(w.Dir)
-	for i := range list {
-		t := &list[i]
+	approved := make(map[tasks.Ref]SpaceRow)
+	for _, row := range reviewed {
+		if row.DropWithWorkspace() {
+			approved[row.Ref] = row
+		}
+	}
+	for _, t := range inv.lists[w.ID] {
 		if t.Worktree == nil {
 			continue
 		}
-		if rootErr != nil {
-			a.pluginLog("host", "info", fmt.Sprintf("workspace %s: keeping task worktree %s (workspace is no longer a git repository)", w.ID, t.Worktree.Path))
+		row, ok := approved[tasks.Ref{Workspace: w.ID, ID: t.ID}]
+		if !ok {
+			a.pluginLog("host", "info", fmt.Sprintf("workspace %s: keeping task worktree %s", w.ID, t.Worktree.Path))
 			continue
 		}
-		dirty, unmerged, err := worktree.Status(t.Worktree, root)
-		if err != nil || dirty || unmerged != 0 {
-			a.pluginLog("host", "info", fmt.Sprintf("workspace %s: keeping task worktree %s (unmerged or unclean)", w.ID, t.Worktree.Path))
-			continue
-		}
-		if err := a.stopWorktreeRuntimes(w, t.Worktree.Name); err != nil {
-			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: stopping runtimes in task worktree %s: %v", w.ID, t.Worktree.Path, err))
-		}
-		if err := worktree.Remove(t.Worktree, root, false); err != nil {
-			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: removing task worktree %s: %v", w.ID, t.Worktree.Path, err))
+		if err := a.dropReviewedCheckout(inv, w, t, row); err != nil {
+			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: keeping task worktree %s: %v", w.ID, t.Worktree.Path, err))
 		}
 	}
 }

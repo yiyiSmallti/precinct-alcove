@@ -24,6 +24,9 @@ import (
 
 // Task is one conversation of a workspace.
 type Task struct {
+	// Placement is user-managed independently of runtime updates.
+	Placement Placement `json:"placement,omitzero"`
+
 	ID      string `json:"id"` // the runtime session id
 	Title   string `json:"title"`
 	Source  string `json:"source,omitempty"`  // "" for the user, else the plugin that started it
@@ -311,6 +314,7 @@ func (s *Store) Put(ws string, t Task) error {
 			if all[i].ID == t.ID {
 				// Runtime updates can carry an older copy of the user’s GTD choice.
 				t.GTD = all[i].GTD
+				t.Placement = all[i].Placement
 				if t.Worktree == nil {
 					t.Worktree = all[i].Worktree
 				}
@@ -369,6 +373,7 @@ func (s *Store) Touch(ws, id string, at time.Time) error {
 // Remove forgets one task. The conversation stays with dsh.
 func (s *Store) Remove(ws, id string) error {
 	return s.edit(func(f *file) {
+		detachChildren(f, Ref{ws, id})
 		all := f.Workspaces[ws]
 		for i := range all {
 			if all[i].ID == id {
@@ -385,6 +390,7 @@ func (s *Store) Remove(ws, id string) error {
 // RemoveWorkspace forgets all of a workspace's tasks.
 func (s *Store) RemoveWorkspace(ws string) error {
 	return s.edit(func(f *file) {
+		detachChildren(f, Ref{Workspace: ws})
 		delete(f.Workspaces, ws)
 		delete(f.Migrated, ws)
 		if s.Dir != "" {

@@ -299,6 +299,7 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
+	spaceUse     checkoutUse
 	Vault        *vault.Store
 	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
@@ -886,6 +887,10 @@ func (a *App) localEnabled() bool {
 // RemoveWorkspace stops its runtime, deletes its profile and forgets it.
 // The folder and its files are left alone.
 func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
+	return a.RemoveWorkspaceReviewed(ctx, id, nil)
+}
+
+func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed []SpaceRow) error {
 	w, err := a.Workspaces.Find(id)
 	if err != nil {
 		return err
@@ -897,7 +902,7 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 		ht.HangUpWorkspace(id)
 	}
 	a.closeWorkspace(w.Profile, w.Dir)
-	a.removeWorkspaceWorktrees(w)
+	a.removeWorkspaceWorktrees(w, reviewed)
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}
@@ -926,6 +931,14 @@ func (a *App) OpenWorkspaceRuntime(ctx context.Context, id, kind string) (*alrt.
 // OpenTaskRuntime opens the runtime a task runs on: in its own worktree
 // when the task has one, else the workspace's shared runtime.
 func (a *App) OpenTaskRuntime(ctx context.Context, id string, task *tasks.Task) (*alrt.Process, error) {
+	if task != nil && task.Worktree != nil {
+		release, err := a.spaceUse.acquire(task.Worktree.Path, false)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+
 	ctx = withTask(ctx, task)
 	if task != nil && task.Worktree == nil {
 		return a.OpenSessionRuntime(ctx, id, task.ID, task.RuntimeKind())

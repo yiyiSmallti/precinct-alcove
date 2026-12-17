@@ -26,6 +26,7 @@ func (s *Shell) workspaceFoldersDialog(c *ui.Context, pal *palette) {
 				s.foldersOpen = false
 			}
 		})
+		s.spaceEntry(c)
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 16).Gap(4).Children(func() {
 				if len(s.workspaces) == 0 {

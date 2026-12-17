@@ -100,8 +100,8 @@ func (s *Shell) openTerminalDiff(v *wsView, tk *taskView) {
 	s.reloadDiff()
 }
 
-func (s *Shell) openPanelDiff(title string, wt *worktree.Info, plugin, id string) {
-	s.diff = &diffState{title: title, info: *wt, plugin: plugin, panelID: id}
+func (s *Shell) openPanelDiff(ws, title string, wt *worktree.Info, plugin, id string) {
+	s.diff = &diffState{ws: ws, title: title, info: *wt, plugin: plugin, panelID: id}
 	s.reloadDiff()
 }
 
@@ -112,11 +112,17 @@ func (s *Shell) reloadDiff() {
 		return
 	}
 	d.loading, d.err = true, ""
+	// An in-place HEAD comparison reads the workspace itself. Only the
+	// exact host-side directory qualifies, never a checkout alias.
+	w := s.find(d.ws)
+	inPlace := w != nil && w.Dir == d.info.Path && d.info.Base == "HEAD"
 	go func() {
 		var res *worktree.Diff
 		var err error
 		if d.layerSession != "" {
 			res, err = s.App.LayerDiff(context.Background(), d.layerWS, d.layerSession)
+		} else if !d.terminal && !inPlace {
+			res, err = s.App.WorkspaceDiff(d.ws, &d.info)
 		} else {
 			res, err = worktree.DiffWorktree(&d.info)
 		}
@@ -174,7 +180,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 		if button(c, btnSecondary, "刷新").Clicked() {
 			s.reloadDiff()
 		}
-		if d.ws != "" && !d.terminal {
+		if d.ws != "" && !d.terminal && d.plugin == "" {
 			if usableButton(c, btnPrimary, "合并到工作区", !d.merging).Clicked() {
 				s.mergeDiff(d)
 			}

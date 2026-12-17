@@ -828,6 +828,11 @@ func (s *Shell) focus(id string) {
 
 // openTask shows one task.
 func (s *Shell) openTask(v *wsView, id string) {
+	if !s.isRemote() && s.space.cleaning[tasks.Ref{Workspace: v.ws.ID, ID: id}] {
+		s.notice = "正在清理该副本"
+		return
+	}
+	s.visitSpaceTask(v, id)
 	was := s.browsing(v)
 	v.current = id
 	s.focus(v.ws.ID)
@@ -1014,6 +1019,10 @@ func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, rest
 }
 
 func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool, run *workRun) {
+	if t != nil && s.space.cleaning[spaceRef(v, t)] {
+		t.err = "正在清理该副本"
+		return
+	}
 	if t != nil {
 		t.endWork("")
 	}
@@ -1338,6 +1347,9 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 // seconds before it is deleted (as forget). A worktree task with unmerged
 // changes that cannot go comes back, with why and the way to discard them.
 func (s *Shell) removeTask(v *wsView, t *taskView) {
+	if s.reviewSpaceRemoval(v, t, false) {
+		return
+	}
 	t.endWork("")
 	// A queued task goes at once: its queued prompt must be cancelled
 	// before it can start, not after the undo window.
@@ -1380,6 +1392,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 			s.post(func() {
 				if err == nil {
 					delete(s.hiddenTasks, key)
+					s.withLocalState(func() { s.detachSpaceChildren(spaceRef(v, t)) })
 					return
 				}
 				// On the local device's state, even if the window has since
@@ -1400,6 +1413,9 @@ func (s *Shell) forget(v *wsView, t *taskView) {
 }
 
 func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
+	if discard && s.reviewSpaceRemoval(v, t, true) {
+		return
+	}
 	if s.isRemote() {
 		s.notice = "暂不支持在远程镜像视图中删除远程任务，请在该设备本机操作。"
 		return
@@ -1409,6 +1425,12 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	}
 	w := v.ws
 	meta := t.meta
+	removed := func() {
+		s.withLocalState(func() {
+			s.removeTaskView(v, t)
+			s.detachSpaceChildren(spaceRef(v, t))
+		})
+	}
 	done := make(chan error, 1)
 	gen := s.saves.next()
 	keys := []string{w.ID + "\x00" + meta.ID, w.ID + "\x00" + meta.ID + "\x00meta"}
@@ -1433,11 +1455,11 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 				})
 				return
 			}
-			s.post(func() { s.removeTaskView(v, t) })
+			s.post(removed)
 		}()
 		return
 	}
-	s.removeTaskView(v, t)
+	removed()
 }
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
