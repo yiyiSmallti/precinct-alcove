@@ -33,6 +33,7 @@ const (
 
 // prefsState is the settings page's own state.
 type prefsState struct {
+	chatLink   chatLinkForm
 	tab        int
 	open       map[string]bool // collapsible section open overrides, by key
 	monos      []string        // monospaced font families, once listed

@@ -299,6 +299,7 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
+	ChatLinks    externalChats
 	Vault        *vault.Store
 	alerts       taskAlerts
 	deviceRelays sync.Map // channel -> context.CancelFunc
@@ -440,7 +441,7 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.reviewRequest, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.connectorReview, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
@@ -501,6 +502,7 @@ func New(cfg Config) (*App, error) {
 	a.Mesh = m
 	a.Screen = screen.New(m)
 	a.initBots()
+	a.initConnectors()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.Bridge.ChatGPTAccess = a.chatGPTAccess
 	a.delivery = &codeDelivery{a: a}
@@ -618,6 +620,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	started.Wait()
 	go a.runBots(ctx)
+	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
 		go a.detectLocalAgentBots(ctx)
 	}
@@ -630,6 +633,9 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	if a.ChatLinks.Manager != nil {
+		a.ChatLinks.Close()
+	}
 	if a.Vault != nil {
 		a.Vault.Lock()
 	}
