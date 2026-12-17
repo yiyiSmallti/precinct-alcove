@@ -464,7 +464,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		s.wsGroup(c, pal, s.scratchID, scratchName, wsKinds[wsDefault].icon)
 	}
 	if len(org) > 0 && s.scope == scopeAll {
-		ui.Row(c).Height(30).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(pal.rowH).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, wsKinds[wsOrg].noun).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 		})
 	}
@@ -619,7 +619,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 	folded := s.wsFolded[id]
 	// A project with no task is its head alone, the plus beside its name
 	// the way to start one: no fold arrow over nothing, no line saying so.
-	head := ui.Row(c).Key("ws:"+id).Height(30).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
+	head := ui.Row(c).Key("ws:"+id).Height(pal.rowH).Margin(8, 0, 0, 0).Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(name).Transition(fade)
 	s.sideRowSeen(head)
 	if head.Hovered() {
@@ -699,7 +699,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		return
 	}
 	title := taskTitle(tk)
-	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(30).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
+	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(pal.rowH).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
 	s.sideRowSeen(r)
 	if s.settings.SidebarGTD {

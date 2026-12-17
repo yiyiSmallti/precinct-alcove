@@ -388,7 +388,7 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) 
 		path := filepath.Join(dir, e.Name())
 		isDir := e.IsDir()
 		open := s.panels.open[path]
-		r := ui.Row(c).Key(path).Height(28).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
+		r := ui.Row(c).Key(path).Height(pal.rowSmallH).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
 		switch {
 		case s.selectedFile(ws) == path:
 			r.Background(pal.selected)

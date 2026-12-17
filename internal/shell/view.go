@@ -15,7 +15,8 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.releaseOpenUI()
-	pal := useTheme(c, s.settings.Appearance)
+	s.syncWindowMaterial(s.settings.Appearance)
+	pal := useThemeThemes(c, s.settings.Appearance, s.settings.CustomThemes)
 	s.faces.indexMoodOK = false
 	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
 		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}

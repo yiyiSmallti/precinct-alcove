@@ -238,16 +238,25 @@ func main() {
 		// The window's ground is the system's material, as the Precinct
 		// design system has it: Liquid Glass on the Mac, with the sidebar
 		// on it and the traffic lights over it; Mica on Windows 11.
+		material := mygo.VibrancyNone
 		switch runtime.GOOS {
 		case "darwin":
 			opts.TitleBarStyle = mygo.TitleBarHidden
-			opts.Vibrancy = mygo.VibrancySidebar
+			material = mygo.VibrancySidebar
 		case "windows":
-			opts.Vibrancy = mygo.VibrancyMica
+			material = mygo.VibrancyMica
 		}
+		opts.Vibrancy = material
 		win := mygo.NewWindow(opts)
 		s.Post = win.Update
 		s.EnableOpenUI(win)
+		s.SetWindowMaterial = func(on bool) {
+			if on {
+				win.SetVibrancy(material)
+				return
+			}
+			win.SetVibrancy(mygo.VibrancyNone)
+		}
 		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
@@ -320,6 +329,18 @@ func main() {
 				return "", err
 			}
 			return files[0], nil
+		}
+		s.PickThemeFile = func() (string, error) {
+			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入主题",
+				Filters: []mygo.FileFilter{{Name: "主题文件", Extensions: []string{"json", "jsonc", "yaml", "yml"}}}})
+			if err != nil || len(files) == 0 {
+				return "", err
+			}
+			return files[0], nil
+		}
+		s.SaveThemeFile = func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出主题", DefaultPath: name,
+				Filters: []mygo.FileFilter{{Name: "Alcove 主题", Extensions: []string{"json"}}}})
 		}
 		s.PickImages = func() ([]string, error) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择图片", Multiple: true,

@@ -138,7 +138,8 @@ type Shell struct {
 	// settings over a change made while it was writing.
 	settingsSaved atomic.Uint64
 	prefs         prefsState
-	remote        remoteState
+	appearanceUI
+	remote remoteState
 	// errFolds is which error cards show their raw error (「详情」), by key.
 	errFolds map[string]bool
 }

@@ -45,7 +45,7 @@ func sheet(pal *palette, e ui.Element) ui.Element {
 // listRow is a clickable row of a side list, highlighted when chosen or
 // under the pointer; it reports a click.
 func listRow(c *ui.Context, pal *palette, key, label string, sel bool, fn func()) bool {
-	r := ui.Row(c).Key(key).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key(key).Height(pal.rowH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case sel:
 		r.Background(pal.selected)
@@ -59,7 +59,7 @@ func listRow(c *ui.Context, pal *palette, key, label string, sel bool, fn func()
 // hintRow is a listRow whose page has a shortcut (⌘ and key): the
 // tooltip says it.
 func hintRow(c *ui.Context, pal *palette, key, label, shortcut string, sel bool, fn func()) bool {
-	r := ui.Row(c).Key(key).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(withKey(label, shortcut)).Transition(fade)
+	r := ui.Row(c).Key(key).Height(pal.rowH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(withKey(label, shortcut)).Transition(fade)
 	switch {
 	case sel:
 		r.Background(pal.selected)
@@ -191,7 +191,7 @@ func sectionLabel(c *ui.Context, title string) {
 // reports a click on the action.
 func sectionHead(c *ui.Context, pal *palette, title string, ic *ui.SVG, action string) bool {
 	clicked := false
-	ui.Row(c).Height(30).Padding(12, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Height(pal.rowH).Padding(12, 4, 0, 8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).Grow(1)
 		if action != "" {
 			clicked = smallIconButton(c, pal, ic, action).Clicked()

@@ -302,6 +302,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			})
 		}
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+			s.applyEditorLook(e, pal)
 			el := editor.View(c, e.st).Grow(1)
 			if e.autofocus {
 				el.AutoFocus()

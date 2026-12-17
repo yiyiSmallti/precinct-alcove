@@ -320,7 +320,7 @@ func (s *Shell) botSteps(c *ui.Context, pal *palette, g *botStepGroup) {
 			switch {
 			case e.Kind == events.Assistant:
 				flush(false)
-				ui.Text(c, oneLine(e.Text)).Key(e.Key).FontSize(13).LineHeight(1.55).Selectable()
+				chatText(c, pal, oneLine(e.Text), false).Key(e.Key)
 			case e.Kind == events.Notice:
 				flush(false)
 				s.noticeRow(c, pal, t.v, nil, e, "", nil)

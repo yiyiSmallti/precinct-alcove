@@ -222,7 +222,7 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *
 		if value == "" {
 			return
 		}
-		ui.Row(c).Height(28).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(pal.rowSmallH).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, ic).Size(14, 14).TextColor(pal.subtle).Shrink(0)
 			overviewLine(c, value).Tooltip(hint)
 			if name != value {
@@ -650,7 +650,7 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 	user := func(text string) {
 		ui.Row(c).Children(func() {
 			ui.Spacer(c)
-			ui.Text(c, text).FontSize(14).LineHeight(1.5).Selectable().Padding(8, 16).Radius(radXL).Background(pal.userMsg).MaxWidthPercent(90)
+			chatText(c, pal, text, true).Padding(8, 16).Radius(radXL).Background(pal.userMsg).MaxWidthPercent(90)
 		})
 	}
 	if p := strings.TrimSpace(agentPrompt(a)); p != "" && (len(es) == 0 || es[0].Kind != events.User) {
