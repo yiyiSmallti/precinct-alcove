@@ -384,6 +384,7 @@
   "保存前使用本机格式化工具（gofmt、prettier、biome、ruff 等）": "Runs a local formatter before saving (gofmt, prettier, biome, ruff and others)",
   "保存后，Index 只收到凭证名称。每次使用都需要你确认。": "After saving, Index receives only the credential name. Each use needs your approval.",
   "保存命令": "Save command",
+  "没有保存：": "Not saved: ",
   "保存失败：": "Save failed: ",
   "保存并启用": "Save and enable",
   "保存并插入": "Save and insert",

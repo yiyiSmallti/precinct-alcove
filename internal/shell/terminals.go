@@ -28,6 +28,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -126,8 +127,9 @@ type termState struct {
 	inv     agents.Invocation
 	acp     *acpState
 	options termsess.Options
-	term    *vterm.Terminal // the running program; nil once it ended
-	hist    *vterm.Terminal // the scrollback of a session that ended
+	plugin  termsess.PluginLaunch // what plugins made of this start
+	term    *vterm.Terminal       // the running program; nil once it ended
+	hist    *vterm.Terminal       // the scrollback of a session that ended
 	// exitHistory is the scrollback taken when the program last ended, the
 	// same history.vt gets: remote controllers read it while the save is
 	// still under way.
@@ -430,7 +432,7 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 		}
 		// The host holds the message until the program is up.
 		if !inline && err == nil && strings.TrimSpace(first) != "" {
-			err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: wsID, SessionID: started.SessionID, Text: first}, nil)
+			err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: wsID, SessionID: started.SessionID, Text: first, InputKind: "launch"}, nil)
 		}
 		s.post(func() {
 			if s.remote.activeID != hostID || s.views[wsID] != v {
@@ -611,19 +613,72 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 				return
 			}
 		}
+		if note != "" {
+			// The plugins are asked about the terminal it now is.
+			s.now(func() {
+				s.withLocalState(func() {
+					if ts.gen == gen && v.tasks[id] == tk {
+						first = s.acpToTerminal(v, tk, first)
+						meta.View = tk.meta.Terminal.View
+					}
+				})
+			})
+		}
+		h, err := s.hookTerminal(v, tk, wsRec, meta, gen, resume, first, inv)
+		if err != nil {
+			fail(describe(err))
+			return
+		}
 		s.post(func() {
 			s.withLocalState(func() {
 				if ts.gen == gen && s.views[wsRec.ID] == v && v.tasks[id] == tk {
-					ts.inv = inv
-					if note != "" {
-						first = s.acpToTerminal(v, tk, first)
-					}
-					s.startProgram(v, tk, gen, resume, first)
+					ts.inv, ts.plugin = h.inv, h.plugin
+					s.startProgram(v, tk, gen, resume, h.first)
 					ts.fallbackNote(meta.Program, note)
+					if h.refused != "" {
+						// The program starts without the refused message.
+						keep()
+						ts.err = h.refused
+					}
 				}
 			})
 		})
 	}()
+}
+
+// programLaunch is how the program of terminal session id starts, its hook
+// socket aside, and what of first is left to paste once it is up.
+func (s *Shell) programLaunch(ws, id, dir string, meta tasks.Terminal, inv agents.Invocation, options termsess.Options, resume bool, first string) (termsess.Launch, string, error) {
+	node, hookFile, err := s.App.TerminalHook()
+	if err != nil {
+		node, hookFile = "", ""
+	}
+	data := s.App.TerminalDir(id)
+	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, Options: options, Program: meta.Program, Dir: dir, ID: id, Node: node, HookFile: hookFile,
+		SettingsFile: filepath.Join(data, termsess.SettingsName), LogFile: filepath.Join(data, termsess.AgyLogName),
+		AgentSession: meta.AgentSession, Resume: resume}
+	if err := s.App.BrowserCLI(ws, &l); err != nil {
+		return l, first, errors.New("无法准备浏览器工具：" + describe(err))
+	}
+	if resume && meta.AgentSession != "" && !termsess.Rich(meta.Program) {
+		l.Argv = historyResumeArgs(meta.Program, meta.AgentSession)
+		if l.Argv == nil {
+			return l, first, errors.New("无法恢复此会话，请核对会话编号")
+		}
+		if a, ok := agents.Get(meta.Program); ok {
+			l.ArgvHead = a.ArgvHead("") // the user's own arguments go after a subcommand
+		}
+	} else if a, ok := agents.Get(meta.Program); ok && !termsess.Rich(meta.Program) {
+		// Another agent of the agent page: its first message goes on its
+		// command line when it takes one there, else in a paste once its
+		// screen settles.
+		if a.InlinePrompt(first) {
+			l.Argv, l.ArgvHead, first = a.Argv(first), a.ArgvHead(first), ""
+		} else {
+			l.Argv, l.ArgvHead = a.Argv(""), a.ArgvHead("")
+		}
+	}
+	return l, first, nil
 }
 
 // startProgram makes the pseudo-terminal and the hook socket (UI thread).
@@ -689,49 +744,29 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.err = tx("无法准备会话目录：") + describe(err)
 		return
 	}
+	wsID, program := v.ws.ID, meta.Program
 	server, err := termsess.Listen(dir, func(h *termsess.Hook) {
+		if s.App.AgentToolHook(wsID, tk.meta.ID, program, h) {
+			return
+		}
 		s.post(func() { s.withLocalState(func() { s.terminalHook(v, tk, gen, h) }) })
 	})
 	if err != nil {
 		ts.err = tx("无法打开 hook 套接字：") + describe(err)
 		return
 	}
-	node, hookFile, err := s.App.TerminalHook()
+	l, first, err := s.programLaunch(v.ws.ID, tk.meta.ID, ts.dir, *meta, inv, ts.options, resume, first)
 	if err != nil {
-		node, hookFile = "", ""
-	}
-	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
-		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
-		AgentSession: meta.AgentSession, Resume: resume}
-	if err := s.App.BrowserCLI(v.ws.ID, &l); err != nil {
 		server.Close()
-		ts.err = "无法准备浏览器工具：" + describe(err)
+		ts.err = describe(err)
 		return
 	}
+	l.Socket, l.PluginLaunch = server.Addr, ts.plugin
+	ts.plugin = termsess.PluginLaunch{}
 	if meta.Program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}
-	if resume && meta.AgentSession != "" && !termsess.Rich(meta.Program) {
-		l.Argv = historyResumeArgs(meta.Program, meta.AgentSession)
-		if l.Argv == nil {
-			server.Close()
-			ts.err = "无法恢复此会话，请核对会话编号"
-			return
-		}
-		if a, ok := agents.Get(meta.Program); ok {
-			l.ArgvHead = a.ArgvHead("") // the user's own arguments go after a subcommand
-		}
-	} else if a, ok := agents.Get(meta.Program); ok && !termsess.Rich(meta.Program) {
-		// Another agent of the agent page: its first message goes on its
-		// command line when it takes one there, else in a paste once its
-		// screen settles.
-		if a.InlinePrompt(first) {
-			l.Argv, l.ArgvHead, first = a.Argv(first), a.ArgvHead(first), ""
-		} else {
-			l.Argv, l.ArgvHead = a.Argv(""), a.ArgvHead("")
-		}
-	}
-	if meta.Program == termsess.Claude && hookFile != "" {
+	if meta.Program == termsess.Claude && l.HookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
 			ts.err = tx("无法写入 hook 设置：") + describe(err)
@@ -820,7 +855,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	ts.starts++
 	ts.screenEntries = nil
-	ts.codexHooks = meta.Program == termsess.Codex && hookFile != ""
+	ts.codexHooks = meta.Program == termsess.Codex && l.HookFile != ""
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
 	// The folder's HEAD now: a session the ledger cannot read leaves its

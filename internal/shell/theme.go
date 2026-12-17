@@ -24,6 +24,8 @@ import (
 // mode, the institution's color, the code font, the effort control's look
 // and the window's zoom.
 type palette struct {
+	pluginIcons map[string]string
+
 	content  ui.Color // 纸: the sheet's paper
 	card     ui.Color // a card on the sheet: paper in the light, a step over it in the dark
 	edge     ui.Color // the line around a card or a block: a hairline, stronger in the dark

@@ -89,6 +89,10 @@ func (s *Shell) setPluginSecret(plugin, name string, value []byte) (string, erro
 // hostPreparePlugin has the resident host check the package at path; the
 // token names the snapshot it keeps.
 func (s *Shell) hostPreparePlugin(path string) (*host.Plan, string, error) {
+	return s.hostPrepare(mesh.PluginPrepareRequest{Path: path})
+}
+
+func (s *Shell) hostPrepare(req mesh.PluginPrepareRequest) (*host.Plan, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	rc, err := s.App.Mesh.Connect(ctx, s.HostID())
@@ -96,7 +100,7 @@ func (s *Shell) hostPreparePlugin(path string) (*host.Plan, string, error) {
 		return nil, "", err
 	}
 	var res mesh.PluginPrepared
-	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": path}, &res); err != nil {
+	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, req, &res); err != nil {
 		return nil, "", err
 	}
 	return &res.Plan, res.Token, nil
@@ -111,6 +115,7 @@ func (s *Shell) calls() sidecarCalls {
 
 // pluginsState is the plugin part of the shell's state.
 type pluginsState struct {
+	ext      extensionState
 	plugins  []host.Installed
 	sidecars map[string]sidecar.Status
 	plan     *host.Plan // checked package waiting for the user's yes
@@ -652,18 +657,21 @@ func (s *Shell) dropPlan() {
 		s.planAnswer <- false
 	case s.plan != nil && s.planHost != "":
 		// The host keeps the snapshot it checked: it lets it go.
-		token, hostID := s.planToken, s.planHost
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
-				rc.Call(ctx, mesh.MethodPluginDiscard, map[string]string{"token": token}, nil)
-			}
-		}()
+		s.discardHostPlan(s.planHost, s.planToken)
 	case s.plan != nil:
 		s.App.DiscardPlugin(s.plan)
 	}
 	s.plan, s.planFrom, s.planAnswer, s.planHost, s.planToken = nil, "", nil, "", ""
+}
+
+func (s *Shell) discardHostPlan(hostID, token string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
+			rc.Call(ctx, mesh.MethodPluginDiscard, map[string]string{"token": token}, nil)
+		}
+	}()
 }
 
 // ConfirmInstall shows a package a plugin market asks to install or update
@@ -1039,7 +1047,7 @@ var navIcons = map[string]*ui.SVG{
 // contributions, and a conversation view for each plugin holding inbox that
 // has no sidebar_item leading there.
 func (s *Shell) pluginNav() []navItem {
-	var out []navItem
+	out := s.extensionNav()
 	seen := map[string]bool{}
 	for _, r := range s.plugins {
 		toInbox := false

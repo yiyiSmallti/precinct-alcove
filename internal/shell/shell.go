@@ -542,6 +542,7 @@ func (s *Shell) reload() {
 func (s *Shell) reloadAt(generation uint64) {
 	notifVer := s.notifications.saveVersion.Load()
 	notifSaved := s.notifications.savedVersion.Load()
+	s.loadExtensionChoices()
 	s.reloadPlugins()
 	wss, err1 := s.App.Workspaces.All()
 	creds, err2 := s.App.Creds.List()
@@ -578,6 +579,7 @@ func (s *Shell) reloadAt(generation uint64) {
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
+		s.ext.listed = s.ext.listed || err1 == nil
 		if err1 == nil {
 			s.index = s.shownTasks(idx)
 		}
@@ -1161,6 +1163,10 @@ func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
 			s.notice = tx("已切换设备，工作区「") + clipRunes(name, 30) + tx("」没有移除。")
 			return
 		}
+		if s.ext.removing == nil {
+			s.ext.removing = map[string]bool{}
+		}
+		s.ext.removing[id] = true
 		s.removeWorkspace(id, reviewed, func() {
 			// Not removed: back in the sidebar, if the window still shows
 			// that device, and the device asked again for what it holds.

@@ -46,6 +46,9 @@ type fileEdit struct {
 	// next is what a click asked for while there were unsaved changes: it
 	// runs once they are saved or dropped.
 	next func()
+	// web is set while a plugin's own page edits the file: buf is unused
+	// then, and st nil.
+	web *webEdit
 	saveState
 	editExtras
 }
@@ -120,6 +123,7 @@ func (s *Shell) beginEditAt(v *wsView, tk *taskView, fp *filePreviewState, pos *
 			e.st.GoTo(*pos)
 		}
 		fp.edit = e
+		s.extensionEvent("editor.open", v.ws.OwnerName())
 	})
 }
 
@@ -173,7 +177,7 @@ func (s *Shell) newEdit(v *wsView, tk *taskView, fp *filePreviewState, l editLoa
 		}
 	}
 	if !e.long {
-		buf.SetLanguage(editor.LanguageFor(fp.path))
+		buf.SetLanguage(s.extensionLanguage(v.ws.OwnerName(), fp.path))
 	}
 	e.disk, e.savedEOL = l.disk, buf.LineEnding()
 	s.initEditExtras(v, fp, e, l)
@@ -209,6 +213,10 @@ func (s *Shell) stalePreview(ws string, fp *filePreviewState) {
 // reloadEdit throws the changes away for the file as it is on disk now.
 func (s *Shell) reloadEdit(v *wsView, tk *taskView, fp *filePreviewState) {
 	old := fp.edit
+	if old.web != nil {
+		s.reloadWebEdit(fp, old)
+		return
+	}
 	var l editLoad
 	var err error
 	s.aside(func() { l, err = loadEdit(fp.path, old.pin, fp.meta.Kind) }, func() {
@@ -427,10 +435,13 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			if e.dirty() {
 				ui.Text(c, tx("未保存")).FontSize(11.5).TextColor(pal.waiting).Shrink(0)
 			}
-			if smallButton(c, btnPrimary, tx("保存")).Tooltip(withKey(tx("保存到磁盘"), "S")).Clicked() {
+			if e.asking {
+				ui.Spinner(c).Size(14, 14)
+			}
+			if (e.web == nil || !e.web.readOnly) && smallButton(c, btnPrimary, tx("保存")).Tooltip(withKey(tx("保存到磁盘"), "S")).Clicked() {
 				s.saveFile(v, fp, saveAsk{})
 			}
-			if smallButton(c, btnGhost, tx("完成")).Tooltip(tx("回到渲染的预览")).Clicked() {
+			if smallButton(c, btnGhost, s.extensionText("done", tx("完成"))).Tooltip(tx("回到渲染的预览")).Clicked() {
 				s.afterUnsaved(v, fp, func() { s.endEdit(v, fp) })
 			}
 		})
@@ -471,6 +482,11 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			return // saved, or dropped, by a button above
 		}
 		s.scheduleAutoSave(v, fp)
+		if e.web != nil {
+			s.webEditView(c, v, e)
+			return
+		}
+		e.st.Font.Family = pal.mono // a plugin's font is the window's alone
 		if e.csvEdit != nil {
 			s.csvToolbar(c, pal, fp, e)
 			if e.csvEdit.tableMode {
@@ -486,6 +502,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			}
 		}
 		s.editorToolsRow(c, pal, v, fp, e)
+		s.extensionEditorBar(c, v, fp)
 		if fp.meta.Kind == filepreview.KindMarkdown && !e.tight {
 			s.markdownFormatToolbar(c, pal, e)
 		}

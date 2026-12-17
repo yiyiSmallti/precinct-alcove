@@ -663,7 +663,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				if a.Terminals == nil {
 					return nil, errors.New("桌面端终端会话服务不可用")
 				}
-				if err := a.Terminals.RemoteTerminalSend(ctx, ws.ID, sid, req.Text); err != nil {
+				if err := a.sendTerminal(ctx, ws, saved, req); err != nil {
 					return nil, err
 				}
 				return mesh.TaskSendResponse{

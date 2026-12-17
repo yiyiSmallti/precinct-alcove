@@ -119,7 +119,8 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 }
 
 func (s *Shell) palFor(c *ui.Context) *palette {
-	return &lookFor(s.settings.Appearance, c.Theme().Dark).pal
+	ap, _ := s.extensionAppearance()
+	return &lookFor(ap, c.Theme().Dark).pal
 }
 
 func (e *fileEdit) setStatus(msg string) {

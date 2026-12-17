@@ -37,6 +37,7 @@ type saveState struct {
 	// that the buffer does not know as saved.
 	unsynced bool
 	saving   bool
+	asking   bool     // the save waits for plugins, or for a plugin's page
 	again    *saveAsk // a save asked for while another was on its way
 	closed   bool     // the edit ended
 	// conflict is set when the file changed on disk since the edit began:
@@ -57,6 +58,10 @@ type editStamp struct {
 }
 
 func (e *fileEdit) stamp() editStamp {
+	if e.web != nil {
+		_, rev := e.web.sess.Content()
+		return editStamp{version: rev}
+	}
 	st := editStamp{version: e.buf.Version(), eol: e.buf.LineEnding()}
 	if e.nbEdit != nil {
 		st.rev = e.nbEdit.rev
@@ -69,12 +74,15 @@ func (e *fileEdit) stamp() editStamp {
 
 // dirty reports whether the edit has what its file does not.
 func (e *fileEdit) dirty() bool {
+	if e.web != nil {
+		return e.web.sess.Dirty()
+	}
 	return e.unsynced || e.buf.Modified() || e.buf.LineEnding() != e.savedEOL ||
 		e.nbEdit != nil && e.nbEdit.rev != e.savedRev || e.csvEdit != nil && e.csvEdit.drafting
 }
 
 // cleanup ends what an edit has running: timers, searches, a notebook's
-// Python.
+// Python, the server of a plugin's page.
 func (e *fileEdit) cleanup() {
 	e.closed = true
 	e.stopAutoSave()
@@ -83,6 +91,9 @@ func (e *fileEdit) cleanup() {
 	}
 	if e.nbEdit != nil {
 		e.nbEdit.close()
+	}
+	if e.web != nil {
+		go e.web.sess.Close()
 	}
 }
 
@@ -130,6 +141,8 @@ type saveJob struct {
 	pin          *filePin
 	text, eol    string
 	nb           *editorx.Notebook // written in place of text
+	web          *webEdit          // its page's document is written in place of text
+	hook         *saveHook         // the plugins to ask about what is written
 	disk         diskMark
 	overwrite    bool
 	format       *editorx.FormatRequest
@@ -142,14 +155,17 @@ type saveResult struct {
 	tool           string
 	formatErr      error
 	conflict, gone bool
+	refused        bool // err is why it was not to be saved
 	err            error
+	webRev         uint64 // the edit of the page's that was written
+	webNew         []byte // what plugins made of it
 }
 
 // saveFile writes fp's edit over its file, unless the file changed on disk
 // since the edit began: then it asks.
 func (s *Shell) saveFile(v *wsView, fp *filePreviewState, ask saveAsk) {
 	e := fp.edit
-	if e == nil {
+	if e == nil || e.web != nil && e.web.readOnly {
 		return
 	}
 	if e.saving {
@@ -166,7 +182,12 @@ func (s *Shell) saveFile(v *wsView, fp *filePreviewState, ask saveAsk) {
 	at := e.stamp()
 	job := saveJob{pin: e.pin, eol: at.eol, disk: e.disk, overwrite: ask.overwrite}
 	prefs := s.ownSettings().Editor
-	if ns := e.nbEdit; ns != nil && !ns.sourceMode {
+	if e.web == nil || !e.web.bytes { // the event carries text
+		job.hook = s.saveHookFor(v, fp.path)
+	}
+	if e.web != nil {
+		job.web = e.web
+	} else if ns := e.nbEdit; ns != nil && !ns.sourceMode {
 		ns.pull()
 		at = e.stamp()
 		job.nb = ns.nb.Clone()
@@ -179,21 +200,21 @@ func (s *Shell) saveFile(v *wsView, fp *filePreviewState, ask saveAsk) {
 		job.text = e.buf.String()
 		job.finalNewline = prefs.InsertFinalNewline
 	}
-	if prefs.FormatOnSave && formatsOnSave(fp.meta.Kind) {
+	if prefs.FormatOnSave && e.web == nil && formatsOnSave(fp.meta.Kind) {
 		job.format = &editorx.FormatRequest{File: fp.path, Root: e.root, Text: job.text, Command: prefs.FormatCommand}
 	}
-	e.saving = true
+	e.saving, e.asking = true, job.hook != nil || job.web != nil
 	var r saveResult
 	done := func() { s.saved(v, fp, e, ask, at, job, r) }
-	if s.Post == nil && job.format == nil {
-		r = job.run()
+	if s.Post == nil && job.format == nil && !e.asking {
+		r = job.run(s)
 		done()
 		return
 	}
 	s.saves.pending.Add(1)
 	go func() {
 		defer s.saves.pending.Done()
-		r = job.run()
+		r = job.run(s)
 		s.post(done)
 	}()
 }
@@ -202,22 +223,15 @@ func formatsOnSave(k filepreview.Kind) bool {
 	return k == filepreview.KindCode || k == filepreview.KindMarkdown || k == filepreview.KindJSON
 }
 
-func (j saveJob) run() (r saveResult) {
+func (j saveJob) run(s *Shell) (r saveResult) {
+	if j.web != nil {
+		return j.runWeb(s)
+	}
 	r.text = j.text
 	if j.nb != nil {
 		r.text = j.nb.Text()
 	}
-	still := func() error {
-		if j.overwrite {
-			return nil
-		}
-		now, err := j.pin.read(editorx.MaxNotebookBytes)
-		r.gone = errors.Is(err, fs.ErrNotExist)
-		if r.conflict = r.gone || errors.Is(err, errTooLarge) || err == nil && markOf(now) != j.disk; r.conflict {
-			return errors.New("文件已被修改")
-		}
-		return err
-	}
+	still := j.still(&r, editorx.MaxNotebookBytes)
 	if r.err = still(); r.err != nil {
 		return r
 	}
@@ -234,6 +248,17 @@ func (j saveJob) run() (r saveResult) {
 	if j.finalNewline {
 		r.text = editorx.EnsureFinalNewline(r.text)
 	}
+	if j.hook != nil {
+		// Last, so that the plugins see what is written.
+		text, err := j.hook.ask(s, r.text)
+		if err != nil {
+			r.refused, r.err = true, err
+			return r
+		}
+		if text != r.text {
+			r.text = editor.NewBuffer(text).String() // with our line endings
+		}
+	}
 	data := r.text
 	if j.eol == "\r\n" {
 		data = strings.ReplaceAll(data, "\n", "\r\n")
@@ -243,11 +268,33 @@ func (j saveJob) run() (r saveResult) {
 	return r
 }
 
+// still is the check that the file is as the edit knows it, or that the user
+// chose to write over it.
+func (j saveJob) still(r *saveResult, limit int) func() error {
+	return func() error {
+		if j.overwrite {
+			return nil
+		}
+		now, err := j.pin.read(limit)
+		r.gone = errors.Is(err, fs.ErrNotExist)
+		if r.conflict = r.gone || errors.Is(err, errTooLarge) || err == nil && markOf(now) != j.disk; r.conflict {
+			return errors.New("文件已被修改")
+		}
+		return err
+	}
+}
+
 // saved takes the end of a save on the UI thread.
 func (s *Shell) saved(v *wsView, fp *filePreviewState, e *fileEdit, ask saveAsk, at editStamp, job saveJob, r saveResult) {
-	e.saving = false
+	e.saving, e.asking = false, false
 	again := e.again
 	e.again = nil
+	if e.web != nil {
+		at.version = r.webRev // with what the page still held
+	}
+	if r.err == nil {
+		s.extensionEvent("editor.save.after", v.ws.OwnerName())
+	}
 	if e.closed {
 		if r.err != nil {
 			s.notice = "「" + fp.meta.Name + "」没有保存：" + describe(r.err)
@@ -265,14 +312,22 @@ func (s *Shell) saved(v *wsView, fp *filePreviewState, e *fileEdit, ask saveAsk,
 	}
 	if r.err != nil {
 		e.autoStuck = at
+		if r.refused {
+			s.notice = tx("没有保存：") + describe(r.err)
+			return
+		}
 		s.notice = tx("保存失败：") + describe(r.err)
 		return
 	}
 	e.disk, e.savedEOL, e.savedRev = r.disk, at.eol, at.rev
 	e.conflict, e.gone = false, false
-	if e.stamp() == at {
+	if e.web != nil {
+		e.web.saved(r)
+	} else if e.stamp() == at {
 		if job.nb == nil {
 			applyText(e.buf, r.text)
+		} else if r.text != job.nb.Text() {
+			e.nbEdit.take(e, r.text) // a plugin rewrote it
 		}
 		e.buf.MarkSaved()
 		e.unsynced = false
@@ -307,7 +362,7 @@ func (s *Shell) saved(v *wsView, fp *filePreviewState, e *fileEdit, ask saveAsk,
 		return
 	}
 	// A Markdown edit goes back to its rendered view.
-	if !ask.auto && !e.dirty() && !e.mdSplit && fp.meta.Kind == filepreview.KindMarkdown {
+	if !ask.auto && !e.dirty() && e.web == nil && !e.mdSplit && fp.meta.Kind == filepreview.KindMarkdown {
 		s.endEdit(v, fp)
 	}
 }

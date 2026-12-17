@@ -190,7 +190,7 @@ func (s *Shell) deskWindowView(c *ui.Context, v *wsView, w *deskWindow) {
 	// The normal event pump invalidates the main window. Refresh this
 	// secondary view as well while its task receives runtime events.
 	c.After(150 * time.Millisecond)
-	pal := useTheme(c, s.settings.Appearance)
+	pal := s.extensionTheme(c)
 	pal.reply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
 	ui.Column(c).Fill().Background(pal.content).Children(func() {
 		ui.Row(c).Height(paneHeadH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Children(func() {

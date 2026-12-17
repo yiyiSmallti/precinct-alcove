@@ -315,7 +315,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	server, err := termsess.Listen(dir, func(hk *termsess.Hook) {
 		<-launched
 		if started {
-			h.hook(t, hk)
+			if !h.a.AgentToolHook(wsID, id, program, hk) {
+				h.hook(t, hk)
+			}
 		} else {
 			hk.Abstain()
 		}
@@ -338,6 +340,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	}
 	if a, ok := agents.Get(program); ok && !termsess.Rich(program) {
 		l.Argv, l.ArgvHead = a.Argv(""), a.ArgvHead("")
+	}
+	if err := h.a.HookLaunch(ctx, w, &l); err != nil {
+		server.Close()
+		return "", err
 	}
 	if program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {

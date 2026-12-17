@@ -25,7 +25,7 @@ func (s *Shell) View(c *ui.Context) {
 			focusInput = nil // its box does not show
 		}
 	}()
-	pal := useTheme(c, s.settings.Appearance)
+	pal := s.extensionTheme(c)
 	s.faces.indexMoodOK = false
 	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
 		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
@@ -45,7 +45,7 @@ func (s *Shell) View(c *ui.Context) {
 		root.Background(pal.canvas)
 	}
 	root.Children(func() {
-		s.window(c, pal, ui.Row(c).Fill())
+		s.extensionWindow(c, pal)
 		s.undoToast(c, pal)
 		s.taskAlertToast(c, pal)
 		s.voiceToast(c, pal)
@@ -104,6 +104,10 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.issuesView(c, pal) })
 		case s.page == PageCloister:
 			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
+		case s.page == extensionTools:
+			s.onSheet(c, pal, func() { s.extensionToolsView(c, pal) })
+		case strings.HasPrefix(s.page, extensionPage):
+			s.onSheet(c, pal, func() { s.extensionPanel(c, pal) })
 		case s.page == PagePlugins:
 			s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
 		case strings.HasPrefix(s.page, pagePlugin):
