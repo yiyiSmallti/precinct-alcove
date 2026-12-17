@@ -291,8 +291,9 @@ func (s *Shell) botMood(ct app.Contact) faceMood {
 }
 
 // indexMoodNow is Index's mood: asleep while her runtime is not there or
-// not ready; else her own work as her sidebar line reads it (indexWork):
-// waiting on the user, at work, a failed run, in that order.
+// not ready; else as her sidebar line reads (indexState): troubled when the
+// line names a failure of hers, waiting while 待处理 holds anything
+// (waitSum), else at work while her own work runs (indexWork).
 func (s *Shell) indexMoodNow() faceMood {
 	if s.faces.indexMoodOK {
 		return s.faces.indexMood
@@ -301,13 +302,13 @@ func (s *Shell) indexMoodNow() faceMood {
 	if s.indexRuntime() != indexReady {
 		m = faceAsleep
 	} else {
-		switch w := s.indexWork(); {
-		case w.waiting > 0:
+		switch sum, w := s.waitingSummary(""), s.indexWork(); {
+		case w.failNamed(sum) != "":
+			m = faceFail
+		case sum.n > 0:
 			m = faceWait
 		case w.running > 0:
 			m = faceWork
-		case w.failed > 0:
-			m = faceFail
 		}
 	}
 	s.faces.indexMood, s.faces.indexMoodOK = m, true

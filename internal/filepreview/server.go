@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/editorx"
 )
 
 // Server serves local file previews on a loopback-only HTTP port.
@@ -134,6 +136,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.servePreview(w, r, id, filePath)
 	case sub == "raw":
 		s.serveRaw(w, r, filePath)
+	case sub == "blame":
+		s.serveBlame(w, r, filePath)
 	case strings.HasPrefix(sub, "asset/"):
 		s.serveAsset(w, r, filePath, strings.TrimPrefix(sub, "asset/"))
 	case strings.HasPrefix(sub, "office-media/"):
@@ -145,6 +149,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePath string) {
 	dark := r.URL.Query().Get("theme") == "dark"
+	blameOn := r.URL.Query().Get("blame") == "1"
 	meta := Inspect(filePath)
 	if meta.Err != "" || meta.IsDir {
 		writeHTML(w, renderFallbackPage(meta, "", dark))
@@ -153,8 +158,19 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 
 	basePrefix := fmt.Sprintf("/p/%s/%s", s.token, id)
 	rawURL := basePrefix + "/raw"
+	blameURL := basePrefix + "/blame"
 	if v := r.URL.Query().Get("v"); v != "" {
 		rawURL += "?v=" + url.QueryEscape(v)
+	}
+
+	if blameOn && SupportsBlame(meta.Kind) {
+		raw, truncated, err := readLimited(filePath, maxTextBytes)
+		if err != nil {
+			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
+			return
+		}
+		writeHTML(w, renderCodePageWithBlame(meta, string(raw), truncated, dark, blameURL+"?snapshot="+blameDigest(raw), true))
+		return
 	}
 
 	switch meta.Kind {
@@ -229,6 +245,13 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 			return
 		}
 		writeHTML(w, renderZipPage(meta, entries, truncated, dark))
+	case KindNotebook:
+		raw, truncated, err := readLimited(filePath, editorx.MaxNotebookBytes)
+		if err != nil {
+			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
+			return
+		}
+		writeHTML(w, renderNotebookPage(meta, string(raw), basePrefix+"/asset/", truncated, dark))
 	case KindCode:
 		raw, truncated, err := readLimited(filePath, maxTextBytes)
 		if err != nil {
@@ -266,7 +289,7 @@ func (s *Server) serveRaw(w http.ResponseWriter, r *http.Request, filePath strin
 
 func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, filePath, rel string) {
 	meta := Inspect(filePath)
-	if meta.Kind != KindMarkdown && meta.Kind != KindHTML {
+	if meta.Kind != KindMarkdown && meta.Kind != KindHTML && meta.Kind != KindNotebook {
 		http.NotFound(w, r)
 		return
 	}

@@ -988,6 +988,7 @@ func (m *Manager) SetPeerRole(deviceID, role string) error {
 		s.peer.Role = role
 	}
 	m.mu.Unlock()
+	m.NotifyPeer(deviceID, NotifyStateChanged, StateChangedPush{Reason: "peer.role"})
 	m.notifyPeersChanged()
 	return nil
 }

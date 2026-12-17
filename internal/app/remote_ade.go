@@ -72,14 +72,14 @@ func (a *App) TaskDiff(ctx context.Context, req mesh.DiffRequest) (*worktree.Dif
 		if wt == nil {
 			return nil, errors.New("这个任务没在独立副本里跑，没有改动可以对比")
 		}
-		return worktree.DiffWorktree(wt)
+		return a.WorkspaceDiff(t.WorkspaceID, wt)
 	}
 	meta, ok := a.Tasks.Get(req.WorkspaceID, req.TaskID)
 	if !ok {
 		return nil, errors.New("任务记录不存在")
 	}
 	if meta.Worktree != nil {
-		return worktree.DiffWorktree(meta.Worktree)
+		return a.WorkspaceDiff(req.WorkspaceID, meta.Worktree)
 	}
 	if a.LayerStatus(req.WorkspaceID, req.TaskID).Layer != nil {
 		return a.LayerDiff(ctx, req.WorkspaceID, req.TaskID)
@@ -253,6 +253,15 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
+		if req.Clear {
+			tc, ok := a.Terminals.(interface {
+				RemoteTerminalClear(wsID, sessionID string) error
+			})
+			if !ok {
+				return nil, true, errors.New("这台设备不能从别的设备清空终端")
+			}
+			return map[string]bool{"ok": true}, true, tc.RemoteTerminalClear(req.WorkspaceID, req.SessionID)
+		}
 		if len(req.Data) == 0 {
 			return map[string]bool{"ok": true}, true, nil
 		}
@@ -264,10 +273,22 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 			return nil, true, errors.New("这台设备不能从别的设备输入终端")
 		}
 		return map[string]bool{"ok": true}, true, tc.RemoteTerminalInput(req.WorkspaceID, req.SessionID, req.Data)
+	case mesh.MethodTerminalPorts:
+		ht, ok := a.Terminals.(*HostTerminals)
+		if !ok {
+			return nil, true, errors.New("这台设备的终端会话由窗口开")
+		}
+		return ht.TerminalPorts(), true, nil
 	case mesh.MethodTerminalStart:
 		var req mesh.TerminalStartRequest
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
+		}
+		if starter, ok := a.Terminals.(interface {
+			RemoteTerminalStart(context.Context, mesh.TerminalStartRequest) (string, error)
+		}); ok {
+			id, err := starter.RemoteTerminalStart(ctx, req)
+			return map[string]string{"sessionId": id}, true, err
 		}
 		if window, ok := a.Terminals.(interface{ RemoteStartShell(string) (string, error) }); ok && req.Program == "shell" {
 			id, err := window.RemoteStartShell(req.WorkspaceID)
@@ -277,11 +298,22 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if !ok {
 			return nil, true, errors.New("这台设备的终端会话由窗口开")
 		}
-		id, err := ht.launch(ctx, req.WorkspaceID, req.Program, nil, req.Options)
+		id, err := ht.launch(ctx, req.WorkspaceID, req.Program, nil, req.Options, req.WorktreeTaskID)
 		if err != nil {
 			return nil, true, err
 		}
-		return map[string]string{"sessionId": id}, true, nil
+		if req.First != "" {
+			w, ferr := a.Workspaces.Find(req.WorkspaceID)
+			if ferr != nil {
+				return nil, true, ferr
+			}
+			t, ok := a.Tasks.Get(w.ID, id)
+			if !ok {
+				return nil, true, errors.New("找不到刚打开的终端会话")
+			}
+			err = a.sendTerminal(ctx, w, t, mesh.TaskSendRequest{WorkspaceID: w.ID, SessionID: id, Text: req.First, InputKind: "launch"})
+		}
+		return map[string]string{"sessionId": id}, true, err
 	case mesh.MethodPluginSecretSet:
 		var req mesh.PluginSecretRequest
 		if err := json.Unmarshal(params, &req); err != nil {
@@ -290,13 +322,11 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		ref, err := a.SetPluginSecret(req.Plugin, req.Name, req.Value)
 		return map[string]string{"ref": ref}, true, err
 	case mesh.MethodPluginPrepareFile:
-		var req struct {
-			Path string `json:"path"`
-		}
+		var req mesh.PluginPrepareRequest
 		if err := json.Unmarshal(params, &req); err != nil || req.Path == "" {
 			return bad(errors.New("remote.plugin.prepareFile needs path"))
 		}
-		plan, err := a.PreparePlugin(ctx, req.Path)
+		plan, err := a.PreparePluginSource(ctx, req)
 		if err != nil {
 			return nil, true, err
 		}
@@ -366,6 +396,13 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 			return bad(err)
 		}
 		return map[string]bool{"ok": true}, true, a.Sidecars.UIAction(ctx, req.Plugin, req.Contribution, req.Action, req.Payload)
+	case mesh.MethodPluginSaveHook:
+		var req mesh.PluginSaveHookRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return bad(err)
+		}
+		res, err := a.PluginEditorSave(ctx, req)
+		return res, true, err
 	case mesh.MethodPluginInbox:
 		var req mesh.PluginInboxRequest
 		if err := json.Unmarshal(params, &req); err != nil {

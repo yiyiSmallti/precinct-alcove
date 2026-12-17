@@ -91,6 +91,7 @@ func stateMarkTip(c *ui.Context, pal *palette, m mark, word string) {
 	if word == "" {
 		word = markWord(m)
 	}
+	word = tx(word)
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Label(word).Tooltip(word).Children(func() {
 		stateMark(c, pal, m)
 	})
@@ -100,6 +101,6 @@ func stateMarkTip(c *ui.Context, pal *palette, m mark, word string) {
 func status(c *ui.Context, pal *palette, m mark, text string) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 		stateMark(c, pal, m)
-		ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx(text)).FontSize(12).TextColor(c.Theme().TextMuted)
 	})
 }

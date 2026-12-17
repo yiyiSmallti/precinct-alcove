@@ -31,6 +31,7 @@ const (
 
 // paneTab is one of the things a pane holds, labelled in its head.
 type paneTab struct {
+	configure       func(ui.Element)
 	key, label, tip string
 	icon            *ui.SVG
 	// on is set while it shows in the pane.
@@ -108,6 +109,9 @@ func paneTabCell(c *ui.Context, pal *palette, tb paneTab, alone bool) {
 		tip = tb.label
 	}
 	tab := segmentCell(c, pal, "pane-tab:"+tb.key, tb.label, tb.on).Tooltip(tip).Shrink(1).MinWidth(0)
+	if tb.configure != nil {
+		tb.configure(tab)
+	}
 	if tb.close != nil {
 		tab.Padding(0, 2, 0, 8)
 	}

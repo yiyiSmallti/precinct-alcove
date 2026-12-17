@@ -483,6 +483,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		termSessions = a.Terminals.RemoteTerminalInfos()
 	}
 	return &mesh.Snapshot{
+		DesktopEpoch: a.desktop.generation(),
 		Device: mesh.DeviceInfo{
 			DeviceID:      a.Identity.ID,
 			DeviceName:    a.Identity.Device,
@@ -520,6 +521,12 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 	if out, ok, err := a.handleMobileRequest(ctx, peer, method, params); ok {
 		return out, err
 	}
+	if peer.Role != mesh.RoleFull && !mesh.IsReadOnlyMethod(method) {
+		return nil, errors.New("当前设备只有只读权限")
+	}
+	if out, ok, err := a.desktopRequest(ctx, peer, method, params); ok {
+		return out, err
+	}
 	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
 		return out, err
 	}
@@ -551,6 +558,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
 			}
 			return mesh.TranscriptResponse{Found: false}, nil
+		}
+		if req.Live {
+			return a.liveTranscript(req.WorkspaceID, req.TaskID), nil
 		}
 		var snap events.Snapshot
 		if err := a.Tasks.LoadTranscript(req.WorkspaceID, req.TaskID, &snap); err != nil {
@@ -659,7 +669,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				if a.Terminals == nil {
 					return nil, errors.New("桌面端终端会话服务不可用")
 				}
-				if err := a.Terminals.RemoteTerminalSend(ctx, ws.ID, sid, req.Text); err != nil {
+				if err := a.sendTerminal(ctx, ws, saved, req); err != nil {
 					return nil, err
 				}
 				return mesh.TaskSendResponse{
@@ -938,6 +948,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
+			// So is where this device's microphone recordings go.
+			s.Voice = cur.Voice
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL
@@ -1263,29 +1275,33 @@ func dirCrumbs(dir, home string) []mesh.DirEntry {
 }
 
 func (a *App) broadcastEvent(runtimeID string, e alrt.Event) {
+	wsID := a.RuntimeWorkspace(runtimeID)
+	n := a.live.fold(a, wsID, runtimeID, e)
 	if a.Mesh == nil {
 		return
 	}
-	wsID := a.RuntimeWorkspace(runtimeID)
 	a.Mesh.BroadcastNotification(mesh.NotifyEvent, mesh.EventPush{
 		WorkspaceID: wsID,
 		RuntimeID:   runtimeID,
 		Event:       e,
+		N:           n,
 	})
 }
 
 func (a *App) broadcastRuntimeExit(k alrt.Key, runtimeID string, err error) {
-	if a.Mesh == nil {
-		return
-	}
 	errStr := ""
 	if err != nil {
 		errStr = err.Error()
+	}
+	n := a.live.exited(a, runtimeID, errStr)
+	if a.Mesh == nil {
+		return
 	}
 	a.Mesh.BroadcastNotification(mesh.NotifyRuntimeExit, mesh.RuntimeExitPush{
 		Key:       k,
 		RuntimeID: runtimeID,
 		Error:     errStr,
+		N:         n,
 	})
 }
 
@@ -1343,6 +1359,7 @@ func restoreURLSecret(incoming, current string) string {
 }
 
 func redactSettingsSecrets(s Settings) Settings {
+	s.Notifications = NotificationSettings{} // Desktop preferences and file paths stay local.
 	s.NetworkProxy.URL = redactURLSecret(s.NetworkProxy.URL)
 	s.UpdateSource = redactURLSecret(s.UpdateSource)
 	s.WebSearch.BaseURL = redactURLSecret(s.WebSearch.BaseURL)
@@ -1358,6 +1375,7 @@ func redactSettingsSecrets(s Settings) Settings {
 }
 
 func restoreSettingsSecrets(s, cur Settings) Settings {
+	s.Notifications = cur.Notifications
 	s.NetworkProxy.URL = restoreURLSecret(s.NetworkProxy.URL, cur.NetworkProxy.URL)
 	s.UpdateSource = restoreURLSecret(s.UpdateSource, cur.UpdateSource)
 	s.WebSearch.BaseURL = restoreURLSecret(s.WebSearch.BaseURL, cur.WebSearch.BaseURL)

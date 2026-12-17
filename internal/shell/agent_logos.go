@@ -154,8 +154,9 @@ func stoneWash(c color.RGBA, t float32) ui.Color { return ui.RGBA(c.R, c.G, c.B,
 
 // agentMark draws agent id's mark, size wide and tall: round, like a bot's
 // stone and a person's picture, on the same pale ground, in the window's
-// ink. A logo is not shown in its brand's colours anywhere, so that a row of
-// executors reads as one set of pictures.
+// ink. It is the badge on the agent's stone (botFace); the agent itself is
+// pictured by its stone everywhere (agentFace). A logo is not shown in its
+// brand's colours anywhere.
 //
 // The ground is 花岗灰 washed toward white, which is how a stone gets its
 // own: the tile shows around the mark instead of the mark filling it, so a
@@ -209,6 +210,12 @@ func (s *Shell) localAgent(tk *taskView) string {
 	if !native && !strings.HasSuffix(kind, "-native") {
 		return ""
 	}
+	return agentOf(kind)
+}
+
+// agentOf is the catalog agent a runtime kind or a terminal program names,
+// "" for none: claude-code, in either mode, is Claude Code's.
+func agentOf(kind string) string {
 	base := strings.TrimSuffix(alrt.NormalizeKind(kind), "-native")
 	if base == "claude-code" {
 		base = termsess.Claude

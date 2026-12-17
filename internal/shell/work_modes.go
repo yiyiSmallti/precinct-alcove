@@ -155,19 +155,19 @@ func (r *workRun) outcome(sess *events.Session) (note string, done bool) {
 		}
 		switch last {
 		case "【目标达成】":
-			return "目标达成", true
+			return tx("目标达成"), true
 		case "【需要协助】":
-			return "目标需要你协助", false
+			return tx("目标需要你协助"), false
 		case "【继续推进】":
 		default:
-			return "未收到明确进度，已停止自动推进", false
+			return tx("未收到明确进度，已停止自动推进"), false
 		}
 	}
 	if r.round >= r.limit {
 		if r.mode == workGoal {
-			return "目标未确认达成，已到轮数上限", false
+			return tx("目标未确认达成，已到轮数上限"), false
 		}
-		return fmt.Sprintf("循环已跑完 %d 轮", r.round), true
+		return fmt.Sprintf(tx("循环已跑完 %d 轮"), r.round), true
 	}
 	return "", false
 }
@@ -186,7 +186,7 @@ func (s *Shell) workIdle(v *wsView, t *taskView) {
 		return
 	}
 	if !r.received || !t.session.TurnEnded() || endedShort(t.session) != nil || s.workBlocked(v, t) {
-		t.endWork("已停止自动执行")
+		t.endWork(tx("已停止自动执行"))
 		return
 	}
 	if note, done := r.outcome(t.session); note != "" {
@@ -212,7 +212,7 @@ func (s *Shell) nextWorkRound(v *wsView, t *taskView, r *workRun) {
 		return
 	}
 	if t.starting || t.session.Running() || s.workBlocked(v, t) {
-		t.endWork("已停止自动执行")
+		t.endWork(tx("已停止自动执行"))
 		return
 	}
 	next := &workRun{workOptions: r.workOptions, text: r.text, round: r.round + 1}

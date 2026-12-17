@@ -13,8 +13,8 @@
 //  2. node_modules is copied instead of linked (or the link is followed on
 //     removal, deleting the real dependency directory), .env is missing or
 //     linked rather than copied, or the symlinks dirty git status;
-//  3. A merge conflict leaves MERGE_HEAD behind or a dirty workspace, or
-//     does not name the conflicted file;
+//  3. A merge conflict loses MERGE_HEAD before review, omits the path,
+//     or an explicit abort fails to restore the workspace;
 //  4. Deleting a merged task leaves the worktree or its branch behind, or
 //     deleting an unmerged one succeeds without discard;
 //  5. A non-git workspace silently gets a worktree task;
@@ -39,6 +39,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -333,8 +334,14 @@ func TestWorktree(t *testing.T) {
 		err = nil
 	}
 	if err == nil {
-		if _, e := os.Stat(filepath.Join(wsDir, ".git", "MERGE_HEAD")); !os.IsNotExist(e) {
-			err = errors.New("MERGE_HEAD left behind")
+		state, e := worktree.InspectConflicts(wsDir, nil)
+		switch {
+		case e != nil:
+			err = e
+		case state.Operation != "merge" || len(state.Files) != 1 || state.Files[0].Path != "file.txt":
+			err = fmt.Errorf("missing paused merge: %+v", state)
+		default:
+			err = state.Finish(true)
 		}
 	}
 	if err == nil {
@@ -343,7 +350,7 @@ func TestWorktree(t *testing.T) {
 			err = fmt.Errorf("workspace not clean after abort: %q", out)
 		}
 	}
-	r.step("任务 2 冲突：拒绝并点名 file.txt，无 MERGE_HEAD，工作区干净", err, "")
+	r.step("任务 2 冲突：列出 file.txt 并保留合并现场，手动中止后工作区干净", err, "")
 	if err != nil {
 		return
 	}

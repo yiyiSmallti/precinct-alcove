@@ -31,6 +31,7 @@ const (
 	KindPptx     Kind = "pptx"
 	KindArchive  Kind = "archive"
 	KindCode     Kind = "code"
+	KindNotebook Kind = "notebook"
 	KindBinary   Kind = "binary"
 )
 
@@ -175,6 +176,8 @@ func classifyByName(name, ext string) (Kind, string) {
 			return KindCSV, "TSV"
 		}
 		return KindCSV, "CSV"
+	case ext == ".ipynb":
+		return KindNotebook, "Jupyter"
 	case ext == ".docx":
 		return KindDocx, ""
 	case ext == ".xlsx":
@@ -218,6 +221,8 @@ func kindLabel(kind Kind, ext, lang string) string {
 			return "TSV 表格"
 		}
 		return "CSV 表格"
+	case KindNotebook:
+		return "Jupyter 笔记本"
 	case KindDocx:
 		return "Word 文档"
 	case KindXlsx:

@@ -42,20 +42,20 @@ func failureOf(raw string) failure {
 	}
 	switch {
 	case containsAny(low, "529", "503", "overloaded", "service unavailable"):
-		return known("模型服务现在很忙，这一轮没跑完", "已经做完的步骤都在，稍等一会儿重试，会从这里接着做。", actRetry)
+		return known(tx("模型服务现在很忙，这一轮没跑完"), tx("已经做完的步骤都在，稍等一会儿重试，会从这里接着做。"), actRetry)
 	case containsAny(low, "429", "rate limit", "rate_limit", "too many requests"):
-		return known("请求太频繁，被模型服务限流了", "这一轮停在这里，已经做完的步骤都在；过一会儿重试就行。", actRetry)
+		return known(tx("请求太频繁，被模型服务限流了"), tx("这一轮停在这里，已经做完的步骤都在；过一会儿重试就行。"), actRetry)
 	case containsAny(low, "401", "403", "invalid api key", "invalid_api_key", "unauthorized", "authentication"):
-		return known("模型服务的 API 密钥无效", "服务没有接受这个密钥，这一轮没有开始；在设置里换好密钥，再发一次就行。", actKey)
+		return known(tx("模型服务的 API 密钥无效"), tx("服务没有接受这个密钥，这一轮没有开始；在设置里换好密钥，再发一次就行。"), actKey)
 	case containsAny(low, "context length", "context_length", "context window", "too long", "maximum context"):
-		return known("对话超出了这个模型的上下文上限", "这个任务没法再往下接；换一个上下文更大的模型，或者开个新任务接着做。", actNone)
+		return known(tx("对话超出了这个模型的上下文上限"), tx("这个任务没法再往下接；换一个上下文更大的模型，或者开个新任务接着做。"), actNone)
 	case containsAny(low, "econnrefused", "enotfound", "etimedout", "timeout", "timed out", "fetch failed", "socket hang up", "connection refused"):
-		return known("连不上模型服务", "这一轮没跑完，已经做完的步骤都在；检查网络或服务地址后重试。", actRetry)
-	case strings.Contains(raw, "未安装") || strings.Contains(raw, "未就绪"):
-		return failure{Reason: raw, Note: "装好之前这个任务没法继续。", Action: actInstall}
+		return known(tx("连不上模型服务"), tx("这一轮没跑完，已经做完的步骤都在；检查网络或服务地址后重试。"), actRetry)
+	case strings.Contains(raw, " runtime unavailable."), strings.Contains(raw, "未安装") || strings.Contains(raw, "未就绪"):
+		return failure{Reason: raw, Note: tx("装好之前这个任务没法继续。"), Action: actInstall}
 	}
 	// Nothing known: the message itself is the reason, in one line.
-	return failure{Reason: oneLine(raw), Note: "这一轮停在了这里，已经做完的步骤都在。", Action: actRetry}
+	return failure{Reason: oneLine(raw), Note: tx("这一轮停在了这里，已经做完的步骤都在。"), Action: actRetry}
 }
 
 func containsAny(s string, subs ...string) bool {
@@ -73,7 +73,7 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 	t := c.Theme()
 	if f.Action == actKey {
 		if name := s.serviceName(); name != "" {
-			f.Reason = name + " 的 API 密钥无效"
+			f.Reason = name + tx(" 的 API 密钥无效")
 		}
 	}
 	// One sentence of what happened and what it cost under the reason, on
@@ -87,24 +87,24 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 	switch f.Action {
 	case actRetry:
 		if retry != nil {
-			sp.Main, sp.MainOn, sp.MainUsable = "重试", retry, true
-			sp.Second, sp.SecondOn = "换模型", changeModel
+			sp.Main, sp.MainOn, sp.MainUsable = tx("重试"), retry, true
+			sp.Second, sp.SecondOn = tx("换模型"), changeModel
 		} else {
-			sp.Main, sp.MainOn, sp.MainUsable = "换模型", changeModel, true
+			sp.Main, sp.MainOn, sp.MainUsable = tx("换模型"), changeModel, true
 		}
 	case actModel, actNone:
-		sp.Main, sp.MainOn, sp.MainUsable = "换模型", changeModel, true
+		sp.Main, sp.MainOn, sp.MainUsable = tx("换模型"), changeModel, true
 	case actInstall:
-		sp.Main, sp.MainUsable = "重新安装", true
+		sp.Main, sp.MainUsable = tx("重新安装"), true
 		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabRuntimes }
 	case actKey:
 		// The key is what to fix, in settings; 重试 sends the message again
 		// once it is, and another model is the way round it.
-		sp.Main, sp.MainUsable = "去设置", true
+		sp.Main, sp.MainUsable = tx("去设置"), true
 		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabModel }
-		sp.Second, sp.SecondOn = "换模型", changeModel
+		sp.Second, sp.SecondOn = tx("换模型"), changeModel
 		if retry != nil {
-			sp.Second, sp.SecondOn, sp.Third, sp.ThirdOn = "重试", retry, "换模型", changeModel
+			sp.Second, sp.SecondOn, sp.Third, sp.ThirdOn = tx("重试"), retry, tx("换模型"), changeModel
 		}
 	}
 	s.statusCard(c, pal, key, sp)
@@ -161,9 +161,9 @@ func (s *Shell) quietFailure(c *ui.Context, pal *palette, key string, f failure)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, f.Reason).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if f.Raw != "" {
-				label := "详情"
+				label := tx("详情")
 				if fold {
-					label = "收起详情"
+					label = tx("收起详情")
 				}
 				if disclosureButton(c, label, fold).Key(key + ":fold").Clicked() {
 					s.errFolds[key] = !fold
