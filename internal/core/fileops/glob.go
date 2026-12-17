@@ -1,6 +1,6 @@
 // Package fileops implements workspace file search and replace, Quick Open
 // fuzzy file and symbol matching, file tree operations with undoable trash,
-// Git status inspection, directory watching, and external editor launching.
+// Git status inspection, and external editor launching.
 package fileops
 
 import (
@@ -79,24 +79,6 @@ func NormalizeGlob(p string) string {
 		p = "/" + strings.TrimPrefix(p, "./")
 	}
 	return p
-}
-
-// EscapeRGGlob escapes glob metacharacters so a literal directory path can be
-// passed to ripgrep --glob.
-func EscapeRGGlob(relPath string) string {
-	relPath = strings.ReplaceAll(relPath, "\\", "/")
-	var b strings.Builder
-	for i, r := range relPath {
-		if i == 0 && (r == '#' || r == '!') {
-			b.WriteByte('\\')
-		}
-		switch r {
-		case '*', '?', '[', ']', '{', '}':
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 // RGIncludeGlobs converts a comma-separated include pattern into ripgrep --glob

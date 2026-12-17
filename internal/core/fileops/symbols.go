@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	maxSymbolFileBytes = 512 << 10 // 512 KiB per file
+	maxSymbolFileBytes = 2 << 20
 	symbolConcurrency  = 6
+	maxSymbolFiles     = 80
 )
 
 // SymbolMatch is a code or document symbol found in a file.
@@ -83,10 +84,13 @@ func SearchSymbols(ctx context.Context, root, activeFile, query string, limit in
 		addFileSymbols(activeFile, true)
 	}
 
-	// For workspace symbol search: if query is non-empty (or no active file),
-	// gather candidate files via text prefilter (when query >= 2) or workspace file list.
-	if root != "" && (len(query) >= 1 || activeFile == "") {
-		candidates := gatherSymbolCandidateFiles(ctx, root, query, 24)
+	// The rest of the workspace is looked through only for a name: the files
+	// with the text of the query in them.
+	if root != "" && query != "" {
+		candidates, err := symbolFiles(ctx, root, query)
+		if err != nil {
+			return nil, err
+		}
 		type fileSyms struct {
 			path string
 			syms []SymbolMatch
@@ -148,64 +152,45 @@ func SearchSymbols(ctx context.Context, root, activeFile, query string, limit in
 	return all, nil
 }
 
-func gatherSymbolCandidateFiles(ctx context.Context, root, query string, maxCandidates int) []string {
-	if len(query) >= 2 {
-		res, err := Search(ctx, SearchOptions{
-			Root:       root,
-			Query:      query,
-			MaxResults: 160,
-		})
-		if err == nil && len(res.Files) > 0 {
-			type rankedFile struct {
-				path  string
-				score int
-			}
-			var ranked []rankedFile
-			for _, f := range res.Files {
-				ext := strings.ToLower(filepath.Ext(f.Path))
-				if !codeSymbolExts[ext] {
-					continue
-				}
-				sc := 0
-				for _, m := range f.Matches {
-					if looksLikeDeclLine(m.LineText) {
-						sc += 100
-						break
-					}
-				}
-				if isTestLikePath(f.RelPath) {
-					sc -= 25
-				}
-				ranked = append(ranked, rankedFile{path: f.Path, score: sc})
-			}
-			sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
-			if len(ranked) > maxCandidates {
-				ranked = ranked[:maxCandidates]
-			}
-			out := make([]string, 0, len(ranked))
-			for _, r := range ranked {
-				out = append(out, r.path)
-			}
-			return out
-		}
+// symbolFiles returns the files most likely to declare query, which may name
+// a method with its type.
+func symbolFiles(ctx context.Context, root, query string) ([]string, error) {
+	if i := strings.LastIndex(query, "."); i >= 0 && i+1 < len(query) {
+		query = query[i+1:]
 	}
-
-	files, _, err := ListWorkspaceFiles(ctx, root, 400)
+	globs := make([]string, 0, len(codeSymbolExts))
+	for ext := range codeSymbolExts {
+		globs = append(globs, "*"+ext)
+	}
+	sort.Strings(globs)
+	res, err := Search(ctx, SearchOptions{Root: root, Query: query, Include: strings.Join(globs, ","), MaxResults: 5000})
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	var out []string
-	for _, rel := range files {
-		ext := strings.ToLower(filepath.Ext(rel))
-		if !codeSymbolExts[ext] {
-			continue
-		}
-		out = append(out, filepath.Join(root, filepath.FromSlash(rel)))
-		if len(out) >= maxCandidates {
-			break
-		}
+	type ranked struct {
+		path  string
+		score int
 	}
-	return out
+	files := make([]ranked, 0, len(res.Files))
+	for _, f := range res.Files {
+		r := ranked{path: f.Path}
+		for _, m := range f.Matches {
+			if looksLikeDeclLine(m.Before + m.Text) {
+				r.score = 100
+				break
+			}
+		}
+		if isTestLikePath(f.RelPath) {
+			r.score -= 25
+		}
+		files = append(files, r)
+	}
+	sort.SliceStable(files, func(i, j int) bool { return files[i].score > files[j].score })
+	out := make([]string, 0, maxSymbolFiles)
+	for _, f := range files[:min(len(files), maxSymbolFiles)] {
+		out = append(out, f.path)
+	}
+	return out, nil
 }
 
 func looksLikeDeclLine(line string) bool {
@@ -233,9 +218,21 @@ func isTestLikePath(rel string) bool {
 		strings.Contains(l, "/fixture")
 }
 
-// scoreSymbolMatch scores a symbol name against query (higher = better),
-// following Orca's scoreWorkspaceSymbolMatch tiers plus an active-file boost.
+// scoreSymbolMatch scores name, and the method's own name in "Type.Method",
+// and takes the better.
 func scoreSymbolMatch(name, relPath, query string, inCurrent bool) (int, bool) {
+	score, ok := scoreSymbolName(name, relPath, query, inCurrent)
+	if i := strings.LastIndex(name, "."); i >= 0 && !strings.Contains(query, ".") {
+		if s, yes := scoreSymbolName(name[i+1:], relPath, query, inCurrent); yes && (!ok || s > score) {
+			return s, true
+		}
+	}
+	return score, ok
+}
+
+// scoreSymbolName scores a symbol name against query (higher = better),
+// following Orca's scoreWorkspaceSymbolMatch tiers plus an active-file boost.
+func scoreSymbolName(name, relPath, query string, inCurrent bool) (int, bool) {
 	if query == "" {
 		return 100, true
 	}
@@ -313,7 +310,7 @@ func fuzzySubseqMatch(target, query string) bool {
 // languages use fast, language-specific line patterns.
 func ExtractFileSymbols(root, absPath string) []SymbolMatch {
 	info, err := os.Stat(absPath)
-	if err != nil || info.IsDir() || info.Size() > maxSymbolFileBytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSymbolFileBytes {
 		return nil
 	}
 	data, err := os.ReadFile(absPath)

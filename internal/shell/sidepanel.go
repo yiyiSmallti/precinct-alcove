@@ -727,7 +727,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		s.sideChanged(v, was)
 	}, actions: func() {
 		iconButton(c, pal, icPlus, "打开", false).PopoverMenuButton(func(m *ui.Menu) {
-			m.Item("打开文件…").Chosen() // the tree is the way to files
+			if m.Item("打开文件…").Disabled(!s.localFiles()).Shortcut(ui.Cmd, ui.KeyP).Chosen() {
+				s.openQuick()
+			}
 			if m.Item("改动").Chosen() {
 				s.openKind(v, tk, tabChanges)
 			}
@@ -802,11 +804,7 @@ func (s *Shell) sideBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, s
 		dir = taskDir(v, tk)
 	}
 	tree := func() {
-		ui.Column(c).Key("side-tree").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Padding(4, 4, paneInset).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
-			})
-		})
+		ui.Column(c).Key("side-tree").Grow(1).MinHeight(0).Background(pal.content).Children(func() { s.filesColumn(c, pal, v, tk, dir) })
 	}
 	body := func() {
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() {

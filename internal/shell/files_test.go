@@ -1,0 +1,623 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+)
+
+// The file tree, its changes, the search and Quick Open, as they are used.
+
+// treeWS shows the file tree of a workspace with files, and a trash of the
+// test's own.
+func treeWS(t *testing.T, files map[string]string) (*Shell, *ui.Tester, *wsView, string) {
+	t.Helper()
+	s, tt := newShell(t)
+	t.Cleanup(s.ClosePreviewServer)
+	t.Cleanup(s.CloseFiles)
+	bin, n := t.TempDir(), atomic.Int32{}
+	s.Trash = func(p string) error { return os.Rename(p, filepath.Join(bin, fmt.Sprint(n.Add(1)))) }
+	tt.SetSize(1280, 860)
+	v, dir := editWS(t, s, tt, files)
+	openRailFiles(t, tt)
+	return s, tt, v, dir
+}
+
+// see waits for text on the screen.
+func see(t *testing.T, tt *ui.Tester, text string) {
+	t.Helper()
+	waitFor(t, tt, "「"+text+"」 on screen", func() bool { _, ok := tt.Find(text); return ok })
+}
+
+func waitFor(t *testing.T, tt *ui.Tester, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+		tt.Frame()
+		if ok() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s; texts: %v", what, tt.Texts())
+		}
+	}
+}
+
+func click(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	see(t, tt, label)
+	if err := tt.Click(label); err != nil {
+		t.Fatalf("%v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+}
+
+// menu right-clicks the item named label and chooses from its menu.
+func menu(t *testing.T, tt *ui.Tester, label string, path ...string) {
+	t.Helper()
+	see(t, tt, label)
+	if err := tt.RightClick(label); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem(path...); err != nil {
+		t.Fatalf("%v; menu: %v", err, tt.Menu())
+	}
+	tt.Frame()
+}
+
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+func content(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func (s *Shell) locked(f func()) { s.mu.Lock(); defer s.mu.Unlock(); f() }
+
+func TestTreeShowsEverything(t *testing.T) {
+	files := map[string]string{".env": "x"}
+	for i := range 700 {
+		files[fmt.Sprintf("f%d.txt", i)] = ""
+	}
+	deep := "d0"
+	for i := 1; i < 12; i++ {
+		deep += fmt.Sprintf("/d%d", i)
+	}
+	files[deep+"/deepest.txt"] = ""
+	s, tt, _, dir := treeWS(t, files)
+	see(t, tt, "f2.txt")
+	s.locked(func() {
+		if n := len(s.files.tree.rows); n != 701 {
+			t.Errorf("%d rows, want every one of 701", n)
+		}
+	})
+	if tt.HasText(".env") {
+		t.Error("a dot file shows unasked")
+	}
+	click(t, tt, "显示点文件")
+	see(t, tt, ".env")
+	waitFor(t, tt, "saved setting", func() bool { st, _ := s.App.Settings(); return st.Files.ShowHidden })
+	s.locked(func() {
+		s.panels.open = map[string]bool{}
+		p := dir
+		for i := range 12 {
+			p = filepath.Join(p, fmt.Sprintf("d%d", i))
+			s.panels.open[p] = true
+		}
+	})
+	see(t, tt, "deepest.txt")
+	click(t, tt, "全部折叠")
+	waitFor(t, tt, "folded tree", func() bool { return !tt.HasText("deepest.txt") })
+}
+
+func TestTreeNewRenameAndUndo(t *testing.T) {
+	_, tt, _, dir := treeWS(t, map[string]string{"a.txt": "a", "sub/b.txt": "b"})
+	click(t, tt, "新建文件夹")
+	tt.Type("new")
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, "folder", func() bool { return exists(filepath.Join(dir, "new")) })
+	see(t, tt, "new")
+
+	menu(t, tt, "sub", "新建文件…")
+	tt.Type("b.txt")
+	tt.Key(0, ui.KeyEnter)
+	see(t, tt, "没能新建：这里已经有「b.txt」了")
+	if content(t, filepath.Join(dir, "sub", "b.txt")) != "b" {
+		t.Fatal("a new file replaced one")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	menu(t, tt, "a.txt", "重命名…")
+	tt.Type("z") // over the name, its extension kept
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, "renamed file", func() bool { return exists(filepath.Join(dir, "z.txt")) })
+	see(t, tt, "已改名为「z.txt」")
+	click(t, tt, "撤销")
+	waitFor(t, tt, "old name", func() bool { return exists(filepath.Join(dir, "a.txt")) && !exists(filepath.Join(dir, "z.txt")) })
+}
+
+func TestTreeTrashAsksAndUndoes(t *testing.T) {
+	s, tt, v, dir := treeWS(t, map[string]string{"d/a.txt": "a", "keep.txt": "k"})
+	d := filepath.Join(dir, "d")
+	item := "移到" + trashName()
+	menu(t, tt, "d", item+"…")
+	see(t, tt, "把「d」移到"+trashName()+"？")
+	// ↵ is on 取消, and Esc gives up too.
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, "closed question", func() bool { return !tt.HasText(item) })
+	menu(t, tt, "d", item+"…")
+	tt.Key(0, ui.KeyEscape)
+	waitFor(t, tt, "closed question", func() bool { return !tt.HasText(item) })
+	if !exists(d) {
+		t.Fatal("deleted without a yes")
+	}
+	menu(t, tt, "d", item+"…")
+	click(t, tt, item)
+	waitFor(t, tt, "deleted folder", func() bool { return !exists(d) })
+	see(t, tt, "已把「d」移到"+trashName())
+	// The notice goes; ⌘Z in the tree still takes it back.
+	s.locked(func() { s.commitUndo(); s.files.tree.focus = true })
+	tt.Frame()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyZ)
+	waitFor(t, tt, "folder put back", func() bool { return exists(filepath.Join(d, "a.txt")) })
+
+	// What has unsaved edits is not deleted, from any task's column, even
+	// when it was edited after the question.
+	click(t, tt, "d")
+	openTreeFile(t, tt, "a.txt")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil })
+	menu(t, tt, "d", item+"…")
+	s.locked(func() {
+		s.beginEdit(v, nil)
+		s.previewOf(v).edit.st.Insert("unsaved")
+	})
+	click(t, tt, item)
+	see(t, tt, "「d」有没保存的修改，先保存或放弃再删除")
+	if !exists(d) {
+		t.Fatal("deleted a file with unsaved edits")
+	}
+}
+
+func TestTreeFollowsMoves(t *testing.T) {
+	s, tt, v, dir := treeWS(t, map[string]string{"d/a.txt": "a", "to/x.txt": "x"})
+	click(t, tt, "d")
+	openTreeFile(t, tt, "a.txt")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil })
+	menu(t, tt, "d", "剪切")
+	menu(t, tt, "to", "粘贴")
+	moved := filepath.Join(dir, "to", "d", "a.txt")
+	waitFor(t, tt, "moved folder", func() bool { return exists(moved) })
+	until(t, tt, s, func() bool {
+		return s.previewOf(v) != nil && s.previewOf(v).path == moved && s.sideOf(v).front().path == moved
+	})
+	// Deleting it closes the tab.
+	menu(t, tt, "d", "移到"+trashName()+"…")
+	click(t, tt, "移到"+trashName())
+	until(t, tt, s, func() bool { return len(s.sideOf(v).tabs) == 0 })
+}
+
+func TestTreeCopyAndDrag(t *testing.T) {
+	s, tt, _, dir := treeWS(t, map[string]string{"a.txt": "a", "sub/x.txt": "x"})
+	menu(t, tt, "a.txt", "创建副本")
+	waitFor(t, tt, "copy", func() bool { return exists(filepath.Join(dir, "a copy.txt")) })
+	until(t, tt, s, func() bool { return !s.files.busy })
+	see(t, tt, "a copy.txt")
+	from, _ := tt.Find("a.txt")
+	to, _ := tt.Find("sub")
+	tt.Press(from.X+from.W/2, from.Y+from.H/2)
+	for i := range 6 {
+		k := float32(i+1) / 6
+		tt.Move(from.X+from.W/2, from.Y+from.H/2+(to.Y-from.Y)*k)
+		tt.Frame()
+	}
+	tt.Release(from.X+from.W/2, to.Y+to.H/2)
+	waitFor(t, tt, "dragged file", func() bool { return exists(filepath.Join(dir, "sub", "a.txt")) && !exists(filepath.Join(dir, "a.txt")) })
+}
+
+func TestTreeStaysInTheWorkspace(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("s"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, tt, _, dir := treeWS(t, map[string]string{"a.txt": "a", "~/home.txt": "h"})
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Skip(err)
+	}
+	s.locked(func() { s.staleFiles(dir) })
+	click(t, tt, "link")
+	menu(t, tt, "secret.txt", "移到"+trashName()+"…")
+	click(t, tt, "移到"+trashName())
+	see(t, tt, "没能删除："+fileops.ErrOutside.Error())
+	menu(t, tt, "link", "新建文件…")
+	tt.Type("n.txt")
+	tt.Key(0, ui.KeyEnter)
+	see(t, tt, "没能新建："+fileops.ErrOutside.Error())
+	if content(t, secret) != "s" || exists(filepath.Join(outside, "n.txt")) {
+		t.Error("changed a file outside")
+	}
+	tt.Key(0, ui.KeyEscape)
+	// A folder named ~ is only that.
+	click(t, tt, "~")
+	menu(t, tt, "~", "移到"+trashName()+"…")
+	click(t, tt, "移到"+trashName())
+	waitFor(t, tt, "deleted folder", func() bool { return !exists(filepath.Join(dir, "~")) })
+}
+
+func TestTreeReadOnly(t *testing.T) {
+	s, tt, v, _ := treeWS(t, map[string]string{"a.txt": "a"})
+	see(t, tt, "a.txt")
+	s.locked(func() { v.ws.Owner = "@org/plugin" })
+	if v.ws.OwnerName() == workspace.Personal {
+		t.Fatal("still a personal workspace")
+	}
+	tt.Frame()
+	if _, ok := tt.Find("新建文件"); ok {
+		t.Error("an organization's folder offers a new file")
+	}
+	if err := tt.RightClick("a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []string{"重命名…", "移到" + trashName() + "…", "剪切", "粘贴", "创建副本", "新建文件…"} {
+		if tt.ChooseMenuItem(item) == nil {
+			t.Errorf("%s can be chosen", item)
+		}
+	}
+	tt.CloseMenu()
+	s.locked(func() { s.files.tree.sel, s.files.tree.focus = filepath.Join(v.ws.Dir, "a.txt"), true })
+	tt.Frame()
+	tt.Frame()
+	tt.Key(0, ui.KeyF2)
+	tt.Key(0, ui.KeyDelete)
+	tt.Frame()
+	s.locked(func() {
+		if s.files.tree.edit != nil || s.files.confirm != nil {
+			t.Error("the keys change a read-only folder")
+		}
+	})
+}
+
+func TestTreeOfAnotherDevice(t *testing.T) {
+	s, tt, _, _ := treeWS(t, map[string]string{"a.txt": "a"})
+	see(t, tt, "a.txt")
+	s.locked(func() { s.remote.activeID = "other" })
+	defer s.locked(func() { s.remote.activeID = "" })
+	tt.Frame()
+	if tt.HasText("a.txt") || !tt.HasText("这些文件在另一台设备上，要到那台设备上查看。") {
+		t.Errorf("texts: %v", tt.Texts())
+	}
+}
+
+// The folder is watched while its tree shows, and only then.
+func TestTreeWatch(t *testing.T) {
+	s, tt, _, dir := treeWS(t, map[string]string{"a.txt": "a"})
+	see(t, tt, "a.txt")
+	s.locked(s.unwatchFiles)
+	var running atomic.Int32
+	change := make(chan []string)
+	s.locked(func() {
+		s.WatchDir = func(ctx context.Context, d string, changed func([]string)) error {
+			running.Add(1)
+			defer running.Add(-1)
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case dirs := <-change:
+					changed(dirs)
+				}
+			}
+		}
+	})
+	waitFor(t, tt, "watch", func() bool { return running.Load() == 1 })
+	if err := os.WriteFile(filepath.Join(dir, "by-agent.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	change <- []string{dir}
+	see(t, tt, "by-agent.txt")
+	s.locked(func() { s.page = PageSettings })
+	waitFor(t, tt, "stopped watch", func() bool { return running.Load() == 0 })
+	s.locked(func() { s.page = pageWS + "w1" })
+	waitFor(t, tt, "watch again", func() bool { return running.Load() == 1 })
+	s.CloseFiles()
+	waitFor(t, tt, "stopped watch at quit", func() bool { return running.Load() == 0 })
+}
+
+func TestSearchAndReplace(t *testing.T) {
+	s, tt, v, dir := treeWS(t, map[string]string{"a.txt": "one\ntwo old\n", "sub/b.txt": "old old\n", "c.txt": "old\n", "d.txt": "old\n"})
+	click(t, tt, "搜索内容")
+	tt.Type("old")
+	see(t, tt, "4 个文件里有 5 处")
+	click(t, tt, "a.txt:2")
+	a := filepath.Join(dir, "a.txt")
+	until(t, tt, s, func() bool {
+		return s.previewOf(v) != nil && s.previewOf(v).path == a && strings.HasSuffix(s.previewOf(v).url, "#L2")
+	})
+	// Open a.txt in the editor without changes, and c.txt with some.
+	s.locked(func() {
+		s.beginEdit(v, nil)
+		if got := s.previewOf(v).edit.st.CursorPos().Line; got != 1 {
+			t.Errorf("the editor opened at line %d", got+1)
+		}
+	})
+	click(t, tt, "c.txt:1")
+	c := filepath.Join(dir, "c.txt")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).path == c })
+	s.locked(func() {
+		s.beginEdit(v, nil)
+		s.previewOf(v).edit.st.Insert("mine ")
+	})
+
+	click(t, tt, "替换")
+	click(t, tt, "替换为")
+	tt.Type("new")
+	click(t, tt, "全部替换…")
+	see(t, tt, "替换 4 个文件里的 5 处？")
+	tt.Key(0, ui.KeyEnter) // 取消 has the keyboard
+	tt.Frame()
+	if content(t, a) != "one\ntwo old\n" {
+		t.Fatal("replaced without a yes")
+	}
+	click(t, tt, "全部替换…")
+	see(t, tt, "替换 4 个文件里的 5 处？")
+	d := filepath.Join(dir, "d.txt")
+	if err := os.WriteFile(d, []byte("old, saved just now\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.locked(func() { s.files.confirm.run(); s.files.confirm = nil })
+	until(t, tt, s, func() bool { return s.files.search.note != "" })
+	if content(t, a) != "one\ntwo new\n" || content(t, filepath.Join(dir, "sub", "b.txt")) != "new new\n" {
+		t.Error("not replaced:", content(t, a))
+	}
+	if content(t, c) != "old\n" || content(t, d) != "old, saved just now\n" {
+		t.Error("overwrote what the user has:", content(t, c), content(t, d))
+	}
+	s.locked(func() {
+		if n := s.files.search.note; !strings.Contains(n, "已替换 2 个文件里的 3 处") || !strings.Contains(n, "c.txt（有没保存的修改）") || !strings.Contains(n, "d.txt（搜索之后文件又改过）") {
+			t.Error(n)
+		}
+		e := s.sideOf(v).previewByPath(a).edit
+		if e.buf.String() != "one\ntwo new\n" || e.buf.Modified() {
+			t.Errorf("the open editor has %q", e.buf.String())
+		}
+	})
+}
+
+func TestSearchOptionsAndFolder(t *testing.T) {
+	s, tt, _, _ := treeWS(t, map[string]string{"a.txt": "Word words\n", "sub/b.md": "word\n"})
+	menu(t, tt, "sub", "在这里搜索…")
+	tt.Type("word")
+	see(t, tt, "1 个文件里有 1 处")
+	click(t, tt, "搜索整个文件夹")
+	see(t, tt, "2 个文件里有 3 处")
+	click(t, tt, "全词匹配")
+	see(t, tt, "2 个文件里有 2 处")
+	click(t, tt, "区分大小写")
+	see(t, tt, "1 个文件里有 1 处")
+	click(t, tt, "包含与排除")
+	click(t, tt, "排除的文件")
+	tt.Type("*.md")
+	see(t, tt, "没有找到")
+	s.locked(func() {
+		s.files.search.query, s.files.search.regex = "(", true
+		s.runSearch(0)
+	})
+	until(t, tt, s, func() bool { return strings.Contains(s.files.search.err, "正则表达式写得不对") })
+}
+
+func TestQuickOpen(t *testing.T) {
+	s, tt, v, dir := treeWS(t, map[string]string{"main.go": "package main\n\nfunc start() {}\n", "sub/other.go": "package sub\n\nfunc stop() {}\n"})
+	quick := func(q string) {
+		t.Helper()
+		tt.Key(ui.Cmd, ui.KeyP)
+		tt.Frame()
+		tt.Type(q)
+		until(t, tt, s, func() bool { return s.files.quick.listed && !s.files.quick.running && s.files.quick.query == q })
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+	}
+	at := func(name string, line int) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		until(t, tt, s, func() bool {
+			fp := s.previewOf(v)
+			return !s.files.quick.open && fp != nil && fp.path == p && strings.HasSuffix(fp.url, fmt.Sprintf("#L%d", line))
+		})
+	}
+	quick("other:3")
+	at("sub/other.go", 3)
+	quick("@start")
+	at("main.go", 3)
+	quick(":2")
+	at("main.go", 2)
+	tt.Key(ui.Cmd, ui.KeyP)
+	tt.Frame()
+	tt.Type("nothing-like-it")
+	see(t, tt, "没有匹配的文件")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	s.locked(func() {
+		if s.files.quick.open || s.files.quick.cancel != nil || s.files.quick.stop != nil {
+			t.Error("Quick Open goes on after it closed")
+		}
+	})
+}
+
+func TestFileCommandsAndMenus(t *testing.T) {
+	s, tt, _, _ := treeWS(t, map[string]string{"a.txt": "a"})
+	var got []string
+	s.locked(func() {
+		for _, c := range s.commands() {
+			got = append(got, c.title)
+		}
+	})
+	if !slices.Contains(got, "打开文件…") || !slices.Contains(got, "搜索文件内容") {
+		t.Error(got)
+	}
+	click(t, tt, "打开")
+	click(t, tt, "打开文件…")
+	s.locked(func() {
+		if !s.files.quick.open {
+			t.Error("＋ › 打开文件… opens nothing")
+		}
+	})
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Alt, ui.KeyF)
+	tt.Frame()
+	s.locked(func() {
+		if !s.files.search.on {
+			t.Error("⌥⌘F shows no search")
+		}
+	})
+}
+
+func TestOpenWith(t *testing.T) {
+	s, tt, _, dir := treeWS(t, map[string]string{"a.txt": "x\nneedle\n"})
+	type opened struct {
+		ed     string
+		target fileops.LaunchTarget
+	}
+	ch := make(chan opened, 4)
+	fail := atomic.Bool{}
+	s.locked(func() {
+		s.LaunchEditor = func(ed fileops.ExternalEditor, to fileops.LaunchTarget) error {
+			ch <- opened{ed.ID, to}
+			if fail.Load() {
+				return errors.New("没有找到「Zed」")
+			}
+			return nil
+		}
+	})
+	a := filepath.Join(dir, "a.txt")
+	menu(t, tt, "a.txt", "用 VS Code 打开")
+	if o := <-ch; o != (opened{"vscode", fileops.LaunchTarget{Path: a}}) {
+		t.Errorf("%+v", o)
+	}
+	click(t, tt, "搜索内容")
+	tt.Type("needle")
+	see(t, tt, "a.txt:2")
+	menu(t, tt, "a.txt:2", "用…打开", "Cursor")
+	if o := <-ch; o != (opened{"cursor", fileops.LaunchTarget{Path: a, Line: 2}}) {
+		t.Errorf("%+v", o)
+	}
+	// From the preview, at the line it was opened at.
+	click(t, tt, "a.txt:2")
+	click(t, tt, "用…打开")
+	click(t, tt, "Cursor")
+	if o := <-ch; o != (opened{"cursor", fileops.LaunchTarget{Path: a, Line: 2}}) {
+		t.Errorf("%+v", o)
+	}
+	fail.Store(true)
+	menu(t, tt, "a.txt:2", "用…打开", "Zed")
+	<-ch
+	see(t, tt, "没有找到「Zed」")
+}
+
+func TestEditorSettings(t *testing.T) {
+	s, tt, _, _ := treeWS(t, map[string]string{"a.txt": ""})
+	s.locked(func() { s.page, s.prefs.tab = PageSettings, tabOther })
+	tt.SetSize(1280, 2400)
+	click(t, tt, "用…打开")
+	click(t, tt, "把 Zed 设为默认")
+	click(t, tt, "移除 Cursor")
+	click(t, tt, "添加编辑器")
+	tt.Type("我的")
+	click(t, tt, "编辑器命令")
+	tt.Type("vim")
+	click(t, tt, "保存编辑器")
+	see(t, tt, "这是在终端里用的编辑器，不能从这里打开；请填有窗口的编辑器")
+	s.locked(func() { s.files.editors.command = "my-ed {file} +{line}" })
+	click(t, tt, "保存编辑器")
+	waitFor(t, tt, "saved editors", func() bool {
+		st, _ := s.App.Settings()
+		f := st.Files
+		return f.DefaultEditor == "zed" && len(f.Editors) == 3 && f.Editors[2].Command == "my-ed {file} +{line}" && f.Editors[2].Label == "我的"
+	})
+	see(t, tt, "没有找到")
+}
+
+func TestWatchDirHook(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip()
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	got, done := make(chan []string, 64), make(chan error, 1)
+	go func() { done <- WatchDir(ctx, dir, func(d []string) { got <- d }) }()
+	deadline := time.After(time.Minute)
+	for n, ok := 0, false; !ok; n++ {
+		if err := os.WriteFile(filepath.Join(dir, "sub", fmt.Sprint(n)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case d := <-got:
+			ok = len(d) > 0 && pathWithin(d[0], dir)
+		case err := <-done:
+			t.Fatal(err)
+		case <-time.After(300 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("a new file was not noticed")
+		}
+	}
+	cancel()
+	<-done
+}
+
+func TestTreeGitStatus(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip(err)
+	}
+	s, tt, _, dir := treeWS(t, map[string]string{"new.txt": ""})
+	if out, err := exec.Command(git, "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	click(t, tt, "刷新文件树")
+	see(t, tt, fileops.GitUntracked.Badge())
+	s.locked(func() {
+		if st := s.files.git.of(dir, filepath.Join(dir, "new.txt"), false); st != fileops.GitUntracked {
+			t.Error(st)
+		}
+	})
+}
+
+// ⌘Z never takes back what was done in a workspace that is not shown.
+func TestTreeUndoIsOfTheFolderShown(t *testing.T) {
+	s, _, v, dir := treeWS(t, map[string]string{"a.txt": ""})
+	undone := make(chan string, 2)
+	kept := func(p string) *treeChange {
+		return &treeChange{to: p, ch: fileops.Change{Undo: func() error { undone <- p; return nil }}}
+	}
+	here, there := filepath.Join(dir, "here"), filepath.Join(t.TempDir(), "there")
+	s.locked(func() {
+		s.files.tree.dir = dir
+		s.files.history = []*treeChange{kept(here), kept(there)}
+		s.undoFile(v)
+	})
+	if p := <-undone; p != here {
+		t.Error("took back", p)
+	}
+}

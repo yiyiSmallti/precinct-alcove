@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -29,7 +30,7 @@ type panelState struct {
 }
 
 type dirListing struct {
-	entries []os.DirEntry
+	entries []fileops.Entry
 	err     string
 	loading bool // read for the first time: nothing to show yet
 	reading bool // being read, the first time or again
@@ -369,76 +370,8 @@ func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 	})
 }
 
-func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) {
-	t := c.Theme()
-	l := s.listing(dir)
-	indent := float32(8 + depth*16)
-	switch {
-	case l.loading:
-		ui.Row(c).Padding(4, indent).Children(func() { ui.Spinner(c).Size(12, 12) })
-		return
-	case l.err != "":
-		ui.Text(c, l.err).FontSize(12).TextColor(t.Danger).Padding(4, indent)
-		return
-	case len(l.entries) == 0 && depth == 0:
-		ui.Text(c, "文件夹是空的。").FontSize(12.5).TextColor(t.TextMuted).Padding(8, 8)
-		return
-	}
-	for _, e := range l.entries {
-		path := filepath.Join(dir, e.Name())
-		isDir := e.IsDir()
-		open := s.panels.open[path]
-		r := ui.Row(c).Key(path).Height(28).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
-		switch {
-		case s.selectedFile(ws) == path:
-			r.Background(pal.selected)
-		case r.Hovered():
-			r.Background(pal.hover)
-		}
-		r.Children(func() {
-			ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
-				if isDir {
-					arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
-					target := float32(-90)
-					if open {
-						target = 0
-					}
-					arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-				}
-			})
-			if isDir {
-				ui.Icon(c, icFolder).Size(14, 14).TextColor(t.Accent.Alpha(0.8))
-			} else {
-				fileTypeIcon(c, pal, path, 14)
-			}
-			ui.Text(c, e.Name()).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-		})
-		if r.Clicked() {
-			if isDir {
-				if s.panels.open == nil {
-					s.panels.open = map[string]bool{}
-				}
-				s.panels.open[path] = !open
-			} else {
-				mv := s.views[ws]
-				if mv != nil && s.askUnsaved(mv, path) {
-					return
-				}
-				if mv != nil && s.switchToFile(mv, path) {
-					return
-				}
-				s.openPath(ws, path)
-			}
-		}
-		if isDir && open && depth < 8 {
-			s.dirRows(c, pal, ws, path, depth+1)
-		}
-	}
-}
-
 // listing returns a folder's entries, reading them in the background the
-// first time and again once staleFiles marked them: folders first, hidden
-// files and .git left out.
+// first time and again once staleFiles marked them.
 func (s *Shell) listing(dir string) *dirListing {
 	if s.panels.dirs == nil {
 		s.panels.dirs = map[string]*dirListing{}
@@ -455,24 +388,10 @@ func (s *Shell) listing(dir string) *dirListing {
 	}
 	l.reading = true
 	go func() {
-		all, err := os.ReadDir(dir)
-		var keep []os.DirEntry
-		for _, e := range all {
-			if !strings.HasPrefix(e.Name(), ".") {
-				keep = append(keep, e)
-			}
-		}
-		sort.SliceStable(keep, func(i, j int) bool {
-			if keep[i].IsDir() != keep[j].IsDir() {
-				return keep[i].IsDir()
-			}
-			return strings.ToLower(keep[i].Name()) < strings.ToLower(keep[j].Name())
-		})
-		if len(keep) > 500 {
-			keep = keep[:500]
-		}
+		all, err := fileops.ReadDir(dir)
 		s.post(func() {
-			l.loading, l.reading, l.entries, l.err = false, false, keep, ""
+			l.loading, l.reading, l.entries, l.err = false, false, all, ""
+			s.files.tree.gen++
 			if err != nil {
 				l.err = "读不了这个文件夹：" + describe(err)
 			}
@@ -494,6 +413,7 @@ func (s *Shell) staleFiles(dir string) {
 			l.stale = true
 		}
 	}
+	s.filesStale(dir)
 }
 
 // changedFiles lists the files a task's tool calls wrote or edited, in the

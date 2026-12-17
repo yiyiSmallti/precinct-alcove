@@ -4,4 +4,6 @@ package fileops
 
 import "os/exec"
 
-func hideConsoleWindow(cmd *exec.Cmd) {}
+func hideConsoleWindow(*exec.Cmd) {}
+
+func setCommandLine(*exec.Cmd, string) {}

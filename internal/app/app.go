@@ -212,6 +212,8 @@ type Settings struct {
 	Remote RemoteSettings `json:"remote,omitempty"`
 	// Bots is this device's part in bots' work (ADR 0012 design 4).
 	Bots BotsSettings `json:"bots,omitzero"`
+	// Files is the file tree and the editors files open in.
+	Files FilesSettings `json:"files,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the

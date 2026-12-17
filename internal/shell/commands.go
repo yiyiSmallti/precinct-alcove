@@ -40,6 +40,7 @@ func (s *Shell) shortcuts(c *ui.Context) {
 	switch {
 	case c.Shortcut(ui.Cmd, ui.KeyK):
 		s.openPalette()
+	case s.fileShortcuts(c):
 	case c.Shortcut(ui.Cmd, ui.KeyN):
 		s.newTaskHere()
 	case c.Shortcut(ui.Cmd, ui.Key1):
@@ -302,6 +303,9 @@ func (s *Shell) commands() []command {
 				s.sideChanged(v, was)
 			}
 		}})
+	}
+	for _, cmd := range s.fileCommands() {
+		add(cmd)
 	}
 	if v := s.updateReady(); v != "" {
 		add(command{key: "relaunch-update", icon: icReload, title: "重启更新到 " + v, sub: "新版本已下载好", run: s.Updater.Relaunch})

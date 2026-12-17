@@ -1,23 +1,19 @@
 package fileops
 
 import (
-	"bufio"
 	"context"
-	"io"
-	"io/fs"
-	"os/exec"
 	"path"
-	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
-	QuickOpenMaxListFiles = 20000
-	QuickOpenResultLimit  = 50
+	QuickOpenResultLimit = 50
 )
 
 // QuickOpenMode indicates how the Quick Open input is interpreted.
@@ -66,8 +62,9 @@ func ParseQuickOpenQuery(raw string) QuickOpenQuery {
 	}
 	if m := lineSuffixRe.FindStringSubmatch(trimmed); m != nil {
 		prefix := m[1]
-		// Guard against empty prefix, single-letter Windows drive (C:12), or "foo::10".
-		if prefix != "" && !strings.HasSuffix(prefix, ":") && !(len(prefix) == 1 && isASCIILetter(prefix[0])) {
+		// "C:12" is a drive on Windows, and "foo::10" no place in a file.
+		// ":10" alone is a line of the file being shown.
+		if !strings.HasSuffix(prefix, ":") && !(len(prefix) == 1 && isASCIILetter(prefix[0])) {
 			line, err := strconv.Atoi(m[2])
 			if err == nil && line >= 1 {
 				q.PathQuery = prefix
@@ -87,142 +84,6 @@ func isASCIILetter(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-// hiddenDirBlocklist matches Orca's Quick Open excluded directories while
-// deliberately keeping user dotfiles like .env, .github, .config.
-var hiddenDirBlocklist = map[string]bool{
-	".git":        true,
-	".jj":         true,
-	".next":       true,
-	".nuxt":       true,
-	".cache":      true,
-	".stably":     true,
-	".vscode":     true,
-	".idea":       true,
-	".yarn":       true,
-	".pnpm-store": true,
-	".terraform":  true,
-	".docker":     true,
-	".husky":      true,
-	".npm":        true,
-	".npm-global": true,
-	".gvfs":       true,
-	".venv":       true,
-	"__pycache__": true,
-	"node_modules": true,
-}
-
-// ListWorkspaceFiles returns slash-separated relative paths of files under
-// root, preferring `rg --files` and falling back to filepath.WalkDir.
-func ListWorkspaceFiles(ctx context.Context, root string, maxFiles int) ([]string, bool, error) {
-	if maxFiles <= 0 {
-		maxFiles = QuickOpenMaxListFiles
-	}
-	if rgPath := FindRipgrep(); rgPath != "" {
-		files, trunc, err := listFilesWithRG(ctx, rgPath, root, maxFiles)
-		if err == nil {
-			return files, trunc, nil
-		}
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-	}
-	return listFilesWithGo(ctx, root, maxFiles)
-}
-
-func listFilesWithRG(ctx context.Context, rgPath, root string, maxFiles int) ([]string, bool, error) {
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	args := []string{"--files", "--no-config", "--null", "--hidden", "--path-separator", "/"}
-	for dir := range hiddenDirBlocklist {
-		args = append(args, "--glob", "!"+dir, "--glob", "!"+dir+"/**")
-	}
-	cmd := exec.CommandContext(runCtx, rgPath, args...)
-	cmd.Dir = root
-	hideConsoleWindow(cmd)
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, false, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, false, err
-	}
-
-	var files []string
-	truncated := false
-	reader := bufio.NewReaderSize(stdout, 64*1024)
-	for {
-		entry, rerr := reader.ReadString(0)
-		if len(entry) > 0 {
-			entry = strings.TrimSuffix(entry, "\x00")
-			entry = strings.TrimPrefix(filepath.ToSlash(entry), "./")
-			if entry != "" {
-				if len(files) >= maxFiles {
-					truncated = true
-					cancel()
-					break
-				}
-				files = append(files, entry)
-			}
-		}
-		if rerr != nil {
-			break
-		}
-	}
-	if truncated {
-		_, _ = io.Copy(io.Discard, reader)
-	}
-	waitErr := cmd.Wait()
-	if !truncated && waitErr != nil && len(files) == 0 {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-		// Exit code 1 means empty directory / no files; treat as empty list.
-		if exitErr, ok := waitErr.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 {
-			return nil, false, waitErr
-		}
-	}
-	return files, truncated, nil
-}
-
-func listFilesWithGo(ctx context.Context, root string, maxFiles int) ([]string, bool, error) {
-	var files []string
-	truncated := false
-	errStop := io.EOF
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if werr != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if p != root && hiddenDirBlocklist[d.Name()] {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		rel, rerr := filepath.Rel(root, p)
-		if rerr != nil {
-			return nil
-		}
-		if len(files) >= maxFiles {
-			truncated = true
-			return errStop
-		}
-		files = append(files, filepath.ToSlash(rel))
-		return nil
-	})
-	if err != nil && err != errStop {
-		return nil, false, err
-	}
-	return files, truncated, nil
-}
-
 // FileMatch is one ranked result from FuzzyMatchFiles.
 type FileMatch struct {
 	RelPath string
@@ -232,76 +93,77 @@ type FileMatch struct {
 	Recent  bool
 }
 
-// FuzzyMatchFiles ranks files against query (lower score = better), placing
-// matching recent files ahead of non-recent results in strict recency order
-// (matching Orca's quick-open-history-ranking and quick-open-path-search).
-func FuzzyMatchFiles(files []string, query string, recent []string, limit int) []FileMatch {
+// FuzzyMatchFiles returns the best limit of files for query, a lower score
+// being better, with the matching ones of recent before all others in their
+// order. It gives up when ctx is done.
+func FuzzyMatchFiles(ctx context.Context, files []string, query string, recent []string, limit int) []FileMatch {
 	if limit <= 0 {
 		limit = QuickOpenResultLimit
 	}
-	norm := normalizeQuickOpenQuery(query)
-	terms := parseQuickOpenTerms(norm)
+	terms := parseQuickOpenTerms(normalizeQuickOpenQuery(query))
 
-	// Build a set of listed files so recent history only surfaces files that exist.
-	listed := make(map[string]bool, len(files))
-	for _, f := range files {
-		listed[f] = true
+	// Only files that are still there show as recent.
+	order := make(map[string]int, len(recent))
+	for _, f := range recent {
+		if _, ok := order[f]; !ok {
+			order[f] = len(order)
+		}
 	}
-
-	var recentMatches []FileMatch
-	seen := make(map[string]bool, len(recent))
-	for _, rf := range recent {
-		rf = strings.TrimPrefix(filepath.ToSlash(rf), "./")
-		if rf == "" || seen[rf] || !listed[rf] {
+	first := make([]*FileMatch, len(order))
+	var best []FileMatch
+	for i, f := range files {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil
+		}
+		at, isRecent := order[f]
+		if !isRecent && len(terms) == 0 && len(best) == limit {
 			continue
 		}
-		if len(terms) == 0 {
-			seen[rf] = true
-			recentMatches = append(recentMatches, makeFileMatch(rf, 0, true))
+		score, ok := scorePathTerms(f, terms)
+		if !ok {
 			continue
 		}
-		if sc, ok := scorePathTerms(rf, terms); ok {
-			seen[rf] = true
-			recentMatches = append(recentMatches, makeFileMatch(rf, sc, true))
-		}
-	}
-
-	if len(recentMatches) >= limit {
-		return recentMatches[:limit]
-	}
-
-	var rest []FileMatch
-	for _, f := range files {
-		if seen[f] {
+		if isRecent {
+			m := makeFileMatch(f, score, true)
+			first[at] = &m
 			continue
 		}
-		if len(terms) == 0 {
-			rest = append(rest, makeFileMatch(f, 0, false))
-			if len(recentMatches)+len(rest) >= limit*4 {
-				break
-			}
+		// Only the best are kept, so one letter matching every file does not
+		// sort them all.
+		if len(best) == limit && score > best[limit-1].Score {
 			continue
 		}
-		if sc, ok := scorePathTerms(f, terms); ok {
-			rest = append(rest, makeFileMatch(f, sc, false))
+		m := makeFileMatch(f, score, false)
+		at = len(best)
+		if len(terms) > 0 {
+			at = sort.Search(len(best), func(i int) bool { return betterMatch(m, best[i]) })
+		}
+		if at == limit {
+			continue
+		}
+		if len(best) == limit {
+			best = best[:limit-1]
+		}
+		best = slices.Insert(best, at, m)
+	}
+	var out []FileMatch
+	for _, m := range first {
+		if m != nil {
+			out = append(out, *m)
 		}
 	}
+	out = append(out, best...)
+	return out[:min(len(out), limit)]
+}
 
-	sort.SliceStable(rest, func(i, j int) bool {
-		if rest[i].Score != rest[j].Score {
-			return rest[i].Score < rest[j].Score
-		}
-		if cmp := CompareFileNames(rest[i].Name, rest[j].Name); cmp != 0 {
-			return cmp < 0
-		}
-		return rest[i].RelPath < rest[j].RelPath
-	})
-
-	out := append(recentMatches, rest...)
-	if len(out) > limit {
-		out = out[:limit]
+func betterMatch(a, b FileMatch) bool {
+	if a.Score != b.Score {
+		return a.Score < b.Score
 	}
-	return out
+	if c := CompareFileNames(a.Name, b.Name); c != 0 {
+		return c < 0
+	}
+	return a.RelPath < b.RelPath
 }
 
 func makeFileMatch(rel string, score int, recent bool) FileMatch {
@@ -373,34 +235,25 @@ func scoreSingleTerm(lowerPath, lowerBase, origPath, term string) (int, bool) {
 }
 
 func fuzzyScoreLiteral(lowerPath, lowerBase, term string) (int, bool) {
-	pRunes := []rune(lowerPath)
-	tRunes := []rune(term)
-	if len(tRunes) == 0 {
+	if term == "" {
 		return 0, true
 	}
+	// Places are in bytes, which spares turning every path into runes.
 	score := 0
-	lastIdx := -1
-	pi := 0
-	for _, tr := range tRunes {
-		found := -1
-		for pi < len(pRunes) {
-			if pRunes[pi] == tr {
-				found = pi
-				pi++
-				break
-			}
-			pi++
-		}
-		if found < 0 {
+	next := 0
+	for n, r := range term {
+		i := strings.IndexRune(lowerPath[next:], r)
+		if i < 0 {
 			return 0, false
 		}
-		if lastIdx >= 0 {
-			score += found - lastIdx - 1
+		if n > 0 {
+			score += i
 		}
-		if found == 0 || isPathBoundary(pRunes[found-1]) {
+		found := next + i
+		if found == 0 || isPathBoundary(rune(lowerPath[found-1])) {
 			score -= 5
 		}
-		lastIdx = found
+		next = found + utf8.RuneLen(r)
 	}
 
 	if strings.Contains(lowerBase, term) {

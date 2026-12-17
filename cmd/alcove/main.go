@@ -204,6 +204,7 @@ func main() {
 			s.HangUpTerminals()
 		}
 		s.ClosePreviewServer()
+		s.CloseFiles()
 		a.Close()
 	})
 	// alcove:// links: the one Alcove was started with, and those of later
@@ -260,6 +261,8 @@ func main() {
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
 		s.CopyText = mygo.Clipboard.WriteText
+		s.Trash = mygo.Shell.TrashItem
+		s.WatchDir = shell.WatchDir
 		s.PickFolder = func() (string, error) {
 			dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择工作区文件夹", Directory: true, CreateDirectories: true})
 			if err != nil || len(dirs) == 0 {

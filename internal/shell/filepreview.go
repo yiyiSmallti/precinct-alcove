@@ -29,6 +29,8 @@ type filePreviewState struct {
 	edit *fileEdit
 	// starting is set while a plugin's editor is starting for the file.
 	starting bool
+	// line is the line the file was opened at, from 1, or 0.
+	line int
 }
 
 func (s *Shell) ensurePreviewServer() (*filepreview.Server, error) {
@@ -140,9 +142,10 @@ func (s *Shell) openFilePreview(ws, path string) {
 
 	s.mu.Lock()
 	dark := s.lastDark
+	line := s.takeJump(meta.Path)
 	s.mu.Unlock()
 
-	u := srv.URL(meta.Path, dark)
+	u := srv.URL(meta.Path, dark) + filepreview.LineFragment(line)
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
@@ -158,6 +161,7 @@ func (s *Shell) openFilePreview(ws, path string) {
 				meta: meta,
 				url:  u,
 				dark: dark,
+				line: line,
 			}
 		}
 	})
@@ -250,20 +254,20 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			r.DragWindow()
 		}
 		r.Children(func() {
-			ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
-			if fp.meta.KindLabel != "" {
-				tag(c, pal, fp.meta.KindLabel)
-			}
-			ui.Spacer(c)
+			// Beside the tree there is little room: what the file is gives way
+			// to the buttons.
+			ui.Row(c).Gap(4).Grow(1).Shrink(1).Basis(0).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
+				if fp.meta.KindLabel != "" {
+					tag(c, pal, fp.meta.KindLabel)
+				}
+			})
 			if iconButton(c, pal, icReload, "刷新预览", false).Clicked() {
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
 			}
-			if s.Reveal != nil && iconButton(c, pal, icFolder, "在文件夹中显示", false).Clicked() {
-				path := fp.path
-				go s.Reveal(path)
-			}
+			iconButton(c, pal, icFolder, "用…打开", false).PopoverMenuButton(func(m *ui.Menu) { s.previewOpenMenu(m, fp) })
 			if s.OpenPath != nil && iconButton(c, pal, icOpen, "用默认程序打开", false).Clicked() {
 				path := fp.path
 				go s.openDefault(path)

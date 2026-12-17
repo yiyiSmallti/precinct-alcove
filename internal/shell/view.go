@@ -41,6 +41,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
 		s.teamFolderDialog(c, pal)
+		s.fileDialogs(c, pal)
 		// A different conversation must never inherit an unfinished password field.
 		if f := s.vault; f != nil && !f.visible {
 			s.closeVault(false)
@@ -178,6 +179,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.botMemorySettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
+	s.editorSettings(c, pal)
 
 	soulSummary := "内置默认"
 	if s.soul.Custom {

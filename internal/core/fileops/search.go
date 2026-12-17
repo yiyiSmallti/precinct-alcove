@@ -4,91 +4,71 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 const (
-	DefaultMaxSearchResults = 2000
-	DefaultMaxSearchBytes   = 5 << 20 // 5 MiB, matching Orca
-	MaxSearchInputBytes     = 8192
-	maxContextRunes         = 500
+	maxSearchResults = 2000
+	maxSearchBytes   = 5 << 20 // per file, as Orca
+	maxSearchInput   = 8192
+	// What a result shows of a long line, in bytes around the match.
+	previewBefore = 80
+	previewAfter  = 240
+	// At most this many matches are looked at in one line, which a file
+	// without line ends could have millions of.
+	maxLineMatches = 20000
 )
 
-// SearchOptions configures a workspace full-text search or replace.
+// SearchOptions is what to find, and where.
 type SearchOptions struct {
 	Root          string
+	Within        string // a file or folder below Root, with slashes, or ""
 	Query         string
 	Regex         bool
 	CaseSensitive bool
 	WholeWord     bool
-	Include       string // comma-separated include globs
-	Exclude       string // comma-separated exclude globs
-	MaxResults    int    // default DefaultMaxSearchResults
-	MaxFileSize   int64  // default DefaultMaxSearchBytes
-	UseFallback   bool   // force pure-Go engine (mainly for testing)
+	Include       string // globs apart by commas
+	Exclude       string
+	MaxResults    int
+	// noRipgrep uses the search written in Go even where rg is installed.
+	noRipgrep bool
 }
 
-// SearchMatch is a single match inside a file.
+// SearchMatch is one match.
 type SearchMatch struct {
-	Line       int    // 1-based line number
-	Column     int    // 1-based byte column within the original line
-	MatchLen   int    // matched byte length
-	LineText   string // line preview (trimmed/clamped for long lines)
-	MatchText  string // exact matched substring
-	PreviewCol int    // 0-based byte offset of MatchText within LineText
+	Line, Column int // from 1, the column in bytes
+	// The line around the match, shortened when it is long.
+	Before, Text, After string
 }
 
-// SearchFileResult groups all matches within one file.
-type SearchFileResult struct {
-	Path    string // absolute path
-	RelPath string // slash-separated path relative to Root
+// SearchFile is the matches in one file.
+type SearchFile struct {
+	Path    string // absolute
+	RelPath string // from Root, with slashes
 	Matches []SearchMatch
 }
 
-// SearchResult is the outcome of a workspace text search.
+// SearchResult is what a search found, by path.
 type SearchResult struct {
-	Files        []SearchFileResult
-	TotalMatches int
-	Truncated    bool
-	Engine       string // "rg" or "go"
-}
-
-// ReplacePreview summarizes what ReplaceAll or ReplaceInFile will modify,
-// shown to the user before confirming replacement.
-type ReplacePreview struct {
-	Files       int
-	Matches     int
-	Truncated   bool
-	FileSummary []ReplaceFileSummary
-}
-
-// ReplaceFileSummary is one file's match count in a replace preview.
-type ReplaceFileSummary struct {
-	Path    string
-	RelPath string
-	Matches int
-}
-
-// ReplaceOutcome reports what was written to disk.
-type ReplaceOutcome struct {
-	FilesChanged    int
-	MatchesReplaced int
-	ChangedPaths    []string
+	Files     []SearchFile
+	Total     int
+	Truncated bool
+	Engine    string // "rg" or "go"
 }
 
 // FindRipgrep returns the path to the ripgrep executable, or "" if unavailable.
@@ -134,57 +114,53 @@ func FindRipgrep() string {
 	return ""
 }
 
-// Search runs a full-text search under opts.Root, preferring ripgrep when
-// available and falling back to a pure-Go scanner otherwise.
+// Search finds opts.Query in the files under opts.Root, with ripgrep where it
+// is installed. Files Git ignores are left out.
 func Search(ctx context.Context, opts SearchOptions) (SearchResult, error) {
-	if err := validateSearchOpts(&opts); err != nil {
+	m, err := prepareSearch(&opts)
+	if err != nil {
 		return SearchResult{}, err
 	}
-	if !opts.UseFallback {
-		if rgPath := FindRipgrep(); rgPath != "" {
-			res, err := searchWithRG(ctx, rgPath, opts)
-			if err == nil {
-				return res, nil
-			}
-			// If regex syntax failed in rg, return the regex error directly rather
-			// than silently hiding it behind a fallback.
-			if opts.Regex && isRegexErr(err) {
-				return SearchResult{}, err
-			}
-			// If context was canceled, propagate cancellation.
-			if ctx.Err() != nil {
-				return SearchResult{}, ctx.Err()
+	if !opts.noRipgrep {
+		if rg := FindRipgrep(); rg != "" {
+			res, err := searchWithRG(ctx, rg, opts)
+			if !errors.Is(err, errNoRipgrep) {
+				return res, err
 			}
 		}
 	}
-	return searchWithGo(ctx, opts)
+	if m == nil {
+		return SearchResult{}, errors.New("正则表达式写得不对")
+	}
+	return searchWithGo(ctx, opts, m)
 }
 
-func validateSearchOpts(opts *SearchOptions) error {
+// prepareSearch checks opts and compiles the query. Ripgrep takes some
+// expressions Go does not, so the matcher is nil for those.
+func prepareSearch(opts *SearchOptions) (*matcher, error) {
 	if opts.Root == "" {
-		return errors.New("未指定搜索目录")
+		return nil, errors.New("没有可以搜索的文件夹")
 	}
 	if opts.Query == "" {
-		return errors.New("搜索词不能为空")
+		return nil, errors.New("搜索词不能为空")
 	}
-	if len(opts.Query) > MaxSearchInputBytes || len(opts.Include) > MaxSearchInputBytes || len(opts.Exclude) > MaxSearchInputBytes {
-		return errors.New("搜索条件过长（最多 8 KiB）")
+	if len(opts.Query) > maxSearchInput || len(opts.Include) > maxSearchInput || len(opts.Exclude) > maxSearchInput {
+		return nil, errors.New("搜索条件太长了")
+	}
+	if strings.ContainsAny(opts.Query, "\n\r") {
+		return nil, errors.New("搜索词只能有一行")
+	}
+	if opts.Within != "" && (!filepath.IsLocal(filepath.FromSlash(opts.Within))) {
+		return nil, ErrOutside
 	}
 	if opts.MaxResults <= 0 {
-		opts.MaxResults = DefaultMaxSearchResults
+		opts.MaxResults = maxSearchResults
 	}
-	if opts.MaxFileSize <= 0 {
-		opts.MaxFileSize = DefaultMaxSearchBytes
+	m, err := newMatcher(*opts)
+	if err != nil && (opts.noRipgrep || FindRipgrep() == "") {
+		return nil, err
 	}
-	return nil
-}
-
-func isRegexErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "regex") || strings.Contains(msg, "syntax") || strings.Contains(msg, "unclosed")
+	return m, nil
 }
 
 // shouldUseRGCRLF matches Orca's CRLF regex rule: add --crlf when a regex
@@ -201,18 +177,10 @@ func shouldUseRGCRLF(query string) bool {
 	return true
 }
 
-func buildRGSearchArgs(opts SearchOptions) []string {
-	args := []string{
-		"--no-config",
-		"--json",
-		"--hidden",
-		"--max-filesize", fmt.Sprintf("%d", opts.MaxFileSize),
-	}
+func rgSearchArgs(opts SearchOptions) []string {
+	args := []string{"--no-config", "--json", "--hidden", "--max-filesize", fmt.Sprint(maxSearchBytes)}
 	if !opts.CaseSensitive {
 		args = append(args, "--ignore-case")
-	}
-	if opts.WholeWord {
-		args = append(args, "--word-regexp")
 	}
 	if !opts.Regex {
 		args = append(args, "--fixed-strings")
@@ -225,152 +193,141 @@ func buildRGSearchArgs(opts SearchOptions) []string {
 	for _, g := range RGExcludeGlobs(opts.Exclude) {
 		args = append(args, "--glob", g)
 	}
-	// Always exclude VCS metadata last so broad includes cannot re-include it.
+	// Last, so no include brings them back.
 	args = append(args, "--glob", "!{.git,.jj}")
-	args = append(args, "--", opts.Query, ".")
-	return args
+	return append(args, "--", opts.Query, "./"+opts.Within)
+}
+
+// rgText is text in ripgrep's output: in base64 when it is not UTF-8.
+type rgText struct {
+	Text  *string `json:"text"`
+	Bytes string  `json:"bytes"`
+}
+
+func (t rgText) String() string {
+	if t.Text != nil {
+		return *t.Text
+	}
+	b, _ := base64.StdEncoding.DecodeString(t.Bytes)
+	return string(b)
 }
 
 type rgEvent struct {
-	Type string          `json:"type"`
-	Data json.RawMessage `json:"data"`
+	Type string `json:"type"`
+	Data struct {
+		Path       rgText `json:"path"`
+		Lines      rgText `json:"lines"`
+		LineNumber int    `json:"line_number"`
+		Submatches []struct {
+			Start int `json:"start"`
+			End   int `json:"end"`
+		} `json:"submatches"`
+	} `json:"data"`
 }
 
-type rgMatchData struct {
-	Path struct {
-		Text string `json:"text"`
-	} `json:"path"`
-	Lines struct {
-		Text string `json:"text"`
-	} `json:"lines"`
-	LineNumber int `json:"line_number"`
-	Submatches []struct {
-		Match struct {
-			Text string `json:"text"`
-		} `json:"match"`
-		Start int `json:"start"`
-		End   int `json:"end"`
-	} `json:"submatches"`
-}
+// errNoRipgrep is that ripgrep itself would not run.
+var errNoRipgrep = errors.New("ripgrep did not run")
 
-func searchWithRG(ctx context.Context, rgPath string, opts SearchOptions) (SearchResult, error) {
-	runCtx, cancel := context.WithCancel(ctx)
+func searchWithRG(ctx context.Context, rg string, opts SearchOptions) (SearchResult, error) {
+	run, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	cmd := exec.CommandContext(runCtx, rgPath, buildRGSearchArgs(opts)...)
+	cmd := exec.CommandContext(run, rg, rgSearchArgs(opts)...)
 	cmd.Dir = opts.Root
+	cmd.WaitDelay = time.Second
 	hideConsoleWindow(cmd)
-
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return SearchResult{}, err
+		return SearchResult{}, errNoRipgrep
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
+	stderr := &headBuffer{}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
-		return SearchResult{}, err
+		return SearchResult{}, errNoRipgrep
 	}
 
-	byRel := map[string]*SearchFileResult{}
-	total := 0
-	truncated := false
-
-	reader := bufio.NewReaderSize(stdout, 64*1024)
-	for {
+	byRel := map[string]*SearchFile{}
+	res := SearchResult{Engine: "rg"}
+	reader := bufio.NewReaderSize(stdout, 64<<10)
+	for !res.Truncated {
 		line, rerr := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			var ev rgEvent
-			if json.Unmarshal(line, &ev) == nil && ev.Type == "match" {
-				var md rgMatchData
-				if json.Unmarshal(ev.Data, &md) == nil && md.Path.Text != "" {
-					rel := filepath.ToSlash(filepath.Clean(md.Path.Text))
-					rel = strings.TrimPrefix(rel, "./")
-					if rel == "" || rel == "." {
-						continue
-					}
-					rawLine := strings.TrimRight(md.Lines.Text, "\r\n")
-					fr := byRel[rel]
-					if fr == nil {
-						fr = &SearchFileResult{
-							Path:    filepath.Join(opts.Root, filepath.FromSlash(rel)),
-							RelPath: rel,
-						}
-						byRel[rel] = fr
-					}
-					for _, sm := range md.Submatches {
-						if total >= opts.MaxResults {
-							truncated = true
-							cancel()
-							break
-						}
-						preview, pCol := clampLineContext(rawLine, sm.Start, sm.End)
-						fr.Matches = append(fr.Matches, SearchMatch{
-							Line:       md.LineNumber,
-							Column:     sm.Start + 1,
-							MatchLen:   max(0, sm.End-sm.Start),
-							LineText:   preview,
-							MatchText:  sm.Match.Text,
-							PreviewCol: pCol,
-						})
-						total++
-					}
+		var ev rgEvent
+		if len(line) > 0 && json.Unmarshal(line, &ev) == nil && ev.Type == "match" {
+			rel := path.Clean(filepath.ToSlash(ev.Data.Path.String()))
+			text := strings.TrimRight(ev.Data.Lines.String(), "\r\n")
+			for _, sm := range ev.Data.Submatches {
+				if sm.Start < 0 || sm.End > len(text) || sm.End <= sm.Start || opts.WholeWord && !isWhole(text, sm.Start, sm.End) {
+					continue
 				}
+				if res.Total >= opts.MaxResults {
+					res.Truncated = true
+					break
+				}
+				f := byRel[rel]
+				if f == nil {
+					f = &SearchFile{Path: filepath.Join(opts.Root, filepath.FromSlash(rel)), RelPath: rel}
+					byRel[rel] = f
+				}
+				f.Matches = append(f.Matches, newMatch(text, ev.Data.LineNumber, sm.Start, sm.End))
+				res.Total++
 			}
-		}
-		if truncated {
-			_, _ = io.Copy(io.Discard, reader)
-			break
 		}
 		if rerr != nil {
 			break
 		}
 	}
-
-	waitErr := cmd.Wait()
-	if !truncated && waitErr != nil {
-		if ctx.Err() != nil {
-			return SearchResult{}, ctx.Err()
-		}
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			code := exitErr.ExitCode()
-			switch code {
-			case 1:
-				// No matches found.
-			case 2:
-				// Tolerate per-path permission/missing errors if stderr has no syntax error.
-				msg := strings.TrimSpace(stderr.String())
-				if strings.Contains(strings.ToLower(msg), "regex") {
-					return SearchResult{}, fmt.Errorf("正则表达式无效：%s", firstLine(msg))
-				}
-				if total == 0 && msg != "" && !isTolerableRGStderr(msg) {
-					return SearchResult{}, errors.New(firstLine(msg))
-				}
-			default:
-				if total == 0 {
-					return SearchResult{}, waitErr
-				}
-				truncated = true
+	if res.Truncated {
+		cancel()
+		_, _ = io.Copy(io.Discard, reader)
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return SearchResult{}, ctx.Err()
+	}
+	if err != nil && !res.Truncated {
+		var exit *exec.ExitError
+		switch {
+		case errors.As(err, &exit) && exit.ExitCode() == 1: // nothing found
+		case errors.As(err, &exit) && exit.ExitCode() == 2:
+			// Files it could not read are no failure; a condition it could
+			// not make out is.
+			if msg := strings.TrimSpace(stderr.String()); res.Total == 0 && !isTolerableRGStderr(msg) {
+				return SearchResult{}, rgConditionError(msg)
 			}
-		} else if total == 0 {
-			return SearchResult{}, waitErr
+		case res.Total == 0:
+			return SearchResult{}, errNoRipgrep
+		default:
+			res.Truncated = true
 		}
 	}
-
-	files := make([]SearchFileResult, 0, len(byRel))
-	for _, fr := range byRel {
-		files = append(files, *fr)
+	for _, f := range byRel {
+		res.Files = append(res.Files, *f)
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].RelPath < files[j].RelPath })
-
-	return SearchResult{
-		Files:        files,
-		TotalMatches: total,
-		Truncated:    truncated,
-		Engine:       "rg",
-	}, nil
+	sort.Slice(res.Files, func(i, j int) bool { return res.Files[i].RelPath < res.Files[j].RelPath })
+	return res, nil
 }
+
+func rgConditionError(msg string) error {
+	if strings.Contains(strings.ToLower(msg), "glob") {
+		return errors.New("包含或排除的写法不对：" + firstLine(strings.TrimPrefix(msg, "rg: ")))
+	}
+	if strings.Contains(strings.ToLower(msg), "regex") {
+		lines := strings.Split(msg, "\n")
+		return errors.New("正则表达式写得不对：" + strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "error: "))
+	}
+	return errors.New("搜索没有完成：" + firstLine(strings.TrimPrefix(msg, "rg: ")))
+}
+
+// headBuffer keeps the first 8 KB written to it.
+type headBuffer struct{ b bytes.Buffer }
+
+func (h *headBuffer) Write(p []byte) (int, error) {
+	if room := 8<<10 - h.b.Len(); room > 0 {
+		h.b.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+func (h *headBuffer) String() string { return h.b.String() }
 
 func isTolerableRGStderr(stderr string) bool {
 	for _, line := range strings.Split(stderr, "\n") {
@@ -395,201 +352,210 @@ func isTolerableRGStderr(stderr string) bool {
 	return true
 }
 
-func compileSearchRegexp(opts SearchOptions) (*regexp.Regexp, error) {
+// matcher finds a query in lines.
+type matcher struct {
+	re    *regexp.Regexp
+	whole bool
+}
+
+func newMatcher(opts SearchOptions) (*matcher, error) {
 	pat := opts.Query
 	if !opts.Regex {
 		pat = regexp.QuoteMeta(pat)
-	}
-	if opts.WholeWord {
-		// Apply word boundaries around the expression.
-		pat = `\b(?:` + pat + `)\b`
 	}
 	if !opts.CaseSensitive {
 		pat = "(?i)" + pat
 	}
 	re, err := regexp.Compile(pat)
 	if err != nil {
-		return nil, fmt.Errorf("正则表达式无效：%w", err)
+		return nil, fmt.Errorf("正则表达式写得不对：%w", err)
 	}
-	return re, nil
+	return &matcher{re: re, whole: opts.WholeWord}, nil
 }
 
-func searchWithGo(ctx context.Context, opts SearchOptions) (SearchResult, error) {
-	re, err := compileSearchRegexp(opts)
+// find returns up to limit matches in line, each with its groups, and whether
+// there are more. An empty match is none.
+func (m *matcher) find(line []byte, limit int) (locs [][]int, more bool) {
+	all := m.re.FindAllSubmatchIndex(line, maxLineMatches)
+	more = len(all) == maxLineMatches
+	for _, l := range all {
+		if l[1] == l[0] || m.whole && !isWhole(line, l[0], l[1]) {
+			continue
+		}
+		if len(locs) == limit {
+			return locs, true
+		}
+		locs = append(locs, l)
+	}
+	return locs, more
+}
+
+// isWhole reports whether the match at [start, end) is not part of a longer
+// word. Letters of every script make words, unlike with \b, which knows only
+// ASCII in Go.
+func isWhole[T string | []byte](line T, start, end int) bool {
+	before := string(line[max(0, start-utf8.UTFMax):start])
+	after := string(line[end:min(len(line), end+utf8.UTFMax)])
+	match := line[start:end]
+	first, _ := utf8.DecodeRuneInString(string(match[:min(len(match), utf8.UTFMax)]))
+	last, _ := utf8.DecodeLastRuneInString(string(match[max(0, len(match)-utf8.UTFMax):]))
+	prev, n := utf8.DecodeLastRuneInString(before)
+	next, k := utf8.DecodeRuneInString(after)
+	return !(n > 0 && isWord(prev) && isWord(first)) && !(k > 0 && isWord(last) && isWord(next))
+}
+
+func isWord(r rune) bool {
+	return r == '_' || r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
+}
+
+func searchWithGo(ctx context.Context, opts SearchOptions, m *matcher) (SearchResult, error) {
+	files, cut, err := listFiles(ctx, opts.Root, maxListedFiles, false)
 	if err != nil {
 		return SearchResult{}, err
 	}
+	sort.Strings(files)
+	res := SearchResult{Engine: "go", Truncated: cut}
+	include, exclude := len(SplitGlobs(opts.Include)) > 0, len(SplitGlobs(opts.Exclude)) > 0
+	for _, rel := range files {
+		if err := ctx.Err(); err != nil {
+			return SearchResult{}, err
+		}
+		if opts.Within != "" && rel != opts.Within && !strings.HasPrefix(rel, opts.Within+"/") {
+			continue
+		}
+		if include && !MatchGlobs(opts.Include, rel) || exclude && MatchGlobs(opts.Exclude, rel) {
+			continue
+		}
+		p := filepath.Join(opts.Root, filepath.FromSlash(rel))
+		data, _, err := readText(p)
+		if err != nil {
+			continue // unreadable, too large or not text
+		}
+		matches, more, err := matchData(ctx, data, m, opts.MaxResults-res.Total)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		if len(matches) > 0 {
+			res.Files = append(res.Files, SearchFile{Path: p, RelPath: rel, Matches: matches})
+			res.Total += len(matches)
+		}
+		if more {
+			res.Truncated = true
+			break
+		}
+	}
+	return res, nil
+}
 
-	var files []SearchFileResult
-	total := 0
-	truncated := false
-	hasInclude := len(SplitGlobs(opts.Include)) > 0
-	hasExclude := len(SplitGlobs(opts.Exclude)) > 0
+var errNotText = errors.New("不是文本文件")
 
-	errStop := errors.New("stop")
-	walkErr := filepath.WalkDir(opts.Root, func(p string, d fs.DirEntry, werr error) error {
-		if ctx.Err() != nil {
+// readText reads a regular file that a search looks into.
+func readText(p string) ([]byte, os.FileInfo, error) {
+	info, err := os.Lstat(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, errNotText
+	}
+	if info.Size() > maxSearchBytes {
+		return nil, nil, errors.New("文件太大")
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	if isBinaryData(data) {
+		return nil, nil, errNotText
+	}
+	return data, info, nil
+}
+
+// eachLine calls f with every line of data, its number and its line end.
+func eachLine(data []byte, f func(n int, line, end []byte) error) error {
+	for n := 1; len(data) > 0; n++ {
+		line, end := data, data[len(data):]
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			line, end, data = data[:i], data[i:i+1], data[i+1:]
+			if i > 0 && line[i-1] == '\r' {
+				line, end = line[:i-1], []byte("\r\n")
+			}
+		} else {
+			data = nil
+		}
+		if err := f(n, line, end); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var errStop = errors.New("stop")
+
+func matchData(ctx context.Context, data []byte, m *matcher, limit int) (out []SearchMatch, more bool, err error) {
+	err = eachLine(data, func(n int, line, _ []byte) error {
+		if n%1024 == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if werr != nil {
-			return nil // tolerate unreadable subtrees
+		if len(line) == 0 {
+			return nil
 		}
-		name := d.Name()
-		if d.IsDir() {
-			if p != opts.Root && (name == ".git" || name == ".jj" || name == "node_modules") {
-				return filepath.SkipDir
+		locs, cut := m.find(line, limit-len(out))
+		if len(locs) > 0 {
+			text := string(line)
+			for _, l := range locs {
+				out = append(out, newMatch(text, n, l[0], l[1]))
 			}
-			return nil
 		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		rel, err := filepath.Rel(opts.Root, p)
-		if err != nil {
-			return nil
-		}
-		relSlash := filepath.ToSlash(rel)
-		if hasInclude && !MatchGlobs(opts.Include, relSlash) {
-			return nil
-		}
-		if hasExclude && MatchGlobs(opts.Exclude, relSlash) {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil || info.Size() > opts.MaxFileSize {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil || isBinaryData(data) {
-			return nil
-		}
-
-		matches, hitLimit := scanBytesMatches(data, re, opts.MaxResults-total)
-		if len(matches) > 0 {
-			files = append(files, SearchFileResult{
-				Path:    p,
-				RelPath: relSlash,
-				Matches: matches,
-			})
-			total += len(matches)
-		}
-		if hitLimit || total >= opts.MaxResults {
-			truncated = true
+		if cut {
+			more = true
 			return errStop
 		}
 		return nil
 	})
-	if walkErr != nil && !errors.Is(walkErr, errStop) {
-		return SearchResult{}, walkErr
+	if errors.Is(err, errStop) {
+		err = nil
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].RelPath < files[j].RelPath })
-	return SearchResult{
-		Files:        files,
-		TotalMatches: total,
-		Truncated:    truncated,
-		Engine:       "go",
-	}, nil
+	return out, more, err
 }
 
-func scanBytesMatches(data []byte, re *regexp.Regexp, budget int) ([]SearchMatch, bool) {
-	if budget <= 0 {
-		return nil, true
+// newMatch is the match at [start, end) of line. It costs the same however
+// long the line is, and keeps none of it alive.
+func newMatch(line string, n, start, end int) SearchMatch {
+	before, text, after := line[:start], line[start:end], line[end:]
+	head, tail := "", ""
+	if len(before) > previewBefore {
+		i := len(before) - previewBefore
+		for i < len(before) && !utf8.RuneStart(before[i]) {
+			i++
+		}
+		before, head = before[i:], "…"
 	}
-	var out []SearchMatch
-	lineNum := 0
-	offset := 0
-	for offset <= len(data) {
-		lineNum++
-		nl := bytes.IndexByte(data[offset:], '\n')
-		var lineBytes []byte
-		if nl < 0 {
-			lineBytes = data[offset:]
-			offset = len(data) + 1
-		} else {
-			lineBytes = data[offset : offset+nl]
-			offset += nl + 1
-		}
-		lineBytes = bytes.TrimSuffix(lineBytes, []byte{'\r'})
-		if len(lineBytes) == 0 {
-			continue
-		}
-		locs := re.FindAllIndex(lineBytes, -1)
-		if len(locs) == 0 {
-			continue
-		}
-		lineStr := string(lineBytes)
-		for _, loc := range locs {
-			if len(out) >= budget {
-				return out, true
-			}
-			preview, pCol := clampLineContext(lineStr, loc[0], loc[1])
-			out = append(out, SearchMatch{
-				Line:       lineNum,
-				Column:     loc[0] + 1,
-				MatchLen:   loc[1] - loc[0],
-				LineText:   preview,
-				MatchText:  lineStr[loc[0]:loc[1]],
-				PreviewCol: pCol,
-			})
-		}
+	if len(text) > previewAfter {
+		text, after, tail = cutText(text, previewAfter), "", "…"
 	}
-	return out, false
+	if len(after) > previewAfter {
+		after, tail = cutText(after, previewAfter), "…"
+	}
+	if head == "" {
+		before = strings.TrimLeft(before, " \t")
+	}
+	return SearchMatch{Line: n, Column: start + 1, Before: head + clean(before), Text: clean(text), After: clean(after) + tail}
 }
 
-// isBinaryData reports whether data appears to be binary (contains a NUL byte
-// within its first 8 KiB).
-func isBinaryData(data []byte) bool {
-	n := len(data)
-	if n > 8192 {
-		n = 8192
+// cutText returns about the first n bytes of s, whole runes of them.
+func cutText(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return bytes.IndexByte(data[:n], 0) >= 0
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
-// clampLineContext returns a preview of line centered around [start, end)
-// capped to maxContextRunes so minified files stay readable.
-func clampLineContext(line string, start, end int) (string, int) {
-	if start < 0 {
-		start = 0
-	}
-	if end < start {
-		end = start
-	}
-	if end > len(line) {
-		end = len(line)
-	}
-	if utf8.RuneCountInString(line) <= maxContextRunes {
-		trimmed := strings.TrimLeftFunc(line, unicode.IsSpace)
-		leadBytes := len(line) - len(trimmed)
-		pCol := start - leadBytes
-		if pCol < 0 {
-			pCol = 0
-		}
-		return trimmed, pCol
-	}
-
-	// Find rune window around match.
-	ctxBefore := 80
-	ctxAfter := maxContextRunes - ctxBefore
-	bStart := start
-	for i := 0; i < ctxBefore && bStart > 0; i++ {
-		_, sz := utf8.DecodeLastRuneInString(line[:bStart])
-		bStart -= sz
-	}
-	bEnd := end
-	for i := 0; i < ctxAfter && bEnd < len(line); i++ {
-		_, sz := utf8.DecodeRuneInString(line[bEnd:])
-		bEnd += sz
-	}
-	prefix := ""
-	if bStart > 0 {
-		prefix = "…"
-	}
-	suffix := ""
-	if bEnd < len(line) {
-		suffix = "…"
-	}
-	return prefix + line[bStart:bEnd] + suffix, len(prefix) + (start - bStart)
+func clean(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(strings.Clone(s), "\uFFFD"), "\t", " ")
 }
 
 func firstLine(s string) string {
@@ -597,137 +563,4 @@ func firstLine(s string) string {
 		return strings.TrimSpace(s[:i])
 	}
 	return strings.TrimSpace(s)
-}
-
-// PreviewReplace computes the exact files and match counts that ReplaceAll
-// would affect, for user confirmation before mutating disk.
-func PreviewReplace(ctx context.Context, opts SearchOptions) (ReplacePreview, error) {
-	res, err := Search(ctx, opts)
-	if err != nil {
-		return ReplacePreview{}, err
-	}
-	p := ReplacePreview{
-		Files:       len(res.Files),
-		Matches:     res.TotalMatches,
-		Truncated:   res.Truncated,
-		FileSummary: make([]ReplaceFileSummary, 0, len(res.Files)),
-	}
-	for _, f := range res.Files {
-		p.FileSummary = append(p.FileSummary, ReplaceFileSummary{
-			Path:    f.Path,
-			RelPath: f.RelPath,
-			Matches: len(f.Matches),
-		})
-	}
-	return p, nil
-}
-
-// ReplaceAll replaces all matching occurrences across files found by opts,
-// writing each modified file atomically and preserving file mode & symlinks.
-func ReplaceAll(ctx context.Context, opts SearchOptions, replacement string) (ReplaceOutcome, error) {
-	re, err := compileSearchRegexp(opts)
-	if err != nil {
-		return ReplaceOutcome{}, err
-	}
-	res, err := Search(ctx, opts)
-	if err != nil {
-		return ReplaceOutcome{}, err
-	}
-	var out ReplaceOutcome
-	for _, f := range res.Files {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
-		}
-		if !withinRoot(opts.Root, f.Path) {
-			continue
-		}
-		n, err := replaceInPath(f.Path, re, opts.Regex, replacement)
-		if err != nil {
-			return out, fmt.Errorf("替换 %s 失败：%w", f.RelPath, err)
-		}
-		if n > 0 {
-			out.FilesChanged++
-			out.MatchesReplaced += n
-			out.ChangedPaths = append(out.ChangedPaths, f.Path)
-		}
-	}
-	return out, nil
-}
-
-// ReplaceInFile replaces all matches of opts inside a single file under opts.Root.
-func ReplaceInFile(opts SearchOptions, absPath, replacement string) (int, error) {
-	if err := validateSearchOpts(&opts); err != nil {
-		return 0, err
-	}
-	if !withinRoot(opts.Root, absPath) {
-		return 0, errors.New("目标文件不在工作区目录内")
-	}
-	re, err := compileSearchRegexp(opts)
-	if err != nil {
-		return 0, err
-	}
-	return replaceInPath(absPath, re, opts.Regex, replacement)
-}
-
-func replaceInPath(path string, re *regexp.Regexp, regexMode bool, replacement string) (int, error) {
-	target := path
-	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != "" {
-		target = resolved
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		return 0, err
-	}
-	data, err := os.ReadFile(target)
-	if err != nil {
-		return 0, err
-	}
-	if isBinaryData(data) {
-		return 0, nil
-	}
-
-	// Replace line by line so regex anchors (^/$) behave consistently with search.
-	var out bytes.Buffer
-	out.Grow(len(data))
-	count := 0
-	offset := 0
-	for offset < len(data) {
-		nl := bytes.IndexByte(data[offset:], '\n')
-		var line []byte
-		var eol []byte
-		if nl < 0 {
-			line = data[offset:]
-			offset = len(data)
-		} else {
-			line = data[offset : offset+nl]
-			eol = []byte{'\n'}
-			offset += nl + 1
-		}
-		if bytes.HasSuffix(line, []byte{'\r'}) {
-			line = line[:len(line)-1]
-			eol = append([]byte{'\r'}, eol...)
-		}
-		locs := re.FindAllIndex(line, -1)
-		if len(locs) == 0 {
-			out.Write(line)
-			out.Write(eol)
-			continue
-		}
-		count += len(locs)
-		var replaced []byte
-		if regexMode {
-			replaced = re.ReplaceAll(line, []byte(replacement))
-		} else {
-			replaced = re.ReplaceAllLiteral(line, []byte(replacement))
-		}
-		out.Write(replaced)
-		out.Write(eol)
-	}
-	if count == 0 {
-		return 0, nil
-	}
-	if err := fsutil.WriteFile(target, out.Bytes(), info.Mode().Perm()); err != nil {
-		return 0, err
-	}
-	return count, nil
 }

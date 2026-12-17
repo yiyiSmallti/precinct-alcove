@@ -93,6 +93,7 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 		return false
 	}
 	fp.edit = e
+	e.goTo(fp.line)
 }
 
 // saveEdit writes the buffer over the file, unless it changed on disk since

@@ -3,6 +3,7 @@ package fileops
 import (
 	"bytes"
 	"context"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -61,104 +62,73 @@ func gitStatusPriority(s GitFileStatus) int {
 	}
 }
 
-// GitStatusMap holds per-file and propagated ancestor-directory Git statuses
-// keyed by cleaned absolute path.
+// GitStatusMap is what Git says of the files under a folder, by their paths
+// from the top of the repository.
 type GitStatusMap struct {
-	Root      string
-	AliasRoot string // non-symlink-resolved root when caller dir differs from git's realpath (e.g. /var vs /private/var on macOS)
-	Files     map[string]GitFileStatus
-	Folders   map[string]GitFileStatus
-	Ignored   map[string]bool
+	dir     string // the folder asked about
+	prefix  string // dir from the top of the repository, "" or ending in "/"
+	files   map[string]GitFileStatus
+	folders map[string]GitFileStatus
 }
 
-// StatusOf returns the Git status for an absolute file or directory path.
-func (m *GitStatusMap) StatusOf(absPath string, isDir bool) (GitFileStatus, bool) {
+// StatusOf returns the status of the item at absPath. What is in an ignored
+// or untracked folder has the folder's.
+func (m *GitStatusMap) StatusOf(absPath string, isDir bool) GitFileStatus {
 	if m == nil {
-		return GitNone, false
+		return GitNone
 	}
-	clean := filepath.Clean(absPath)
-	st, ign := m.lookup(clean, isDir)
-	if st != GitNone || ign {
-		return st, ign
+	rel, err := filepath.Rel(m.dir, absPath)
+	if err != nil || !filepath.IsLocal(rel) {
+		return GitNone
 	}
-	if m.AliasRoot != "" && m.AliasRoot != m.Root {
-		if rel, err := filepath.Rel(m.AliasRoot, clean); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			mapped := filepath.Clean(filepath.Join(m.Root, rel))
-			return m.lookup(mapped, isDir)
+	p := path.Join(m.prefix, filepath.ToSlash(rel))
+	if isDir {
+		if s := m.folders[p]; s != GitNone {
+			return s
 		}
 	}
-	return GitNone, false
-}
-
-func (m *GitStatusMap) lookup(clean string, isDir bool) (GitFileStatus, bool) {
-	ignored := m.Ignored[clean]
-	if isDir {
-		return m.Folders[clean], ignored
+	if s := m.files[p]; s != GitNone {
+		return s
 	}
-	return m.Files[clean], ignored
+	for p = path.Dir(p); p != "." && p != "/"; p = path.Dir(p) {
+		if s := m.files[p]; s == GitIgnored || s == GitUntracked {
+			return s
+		}
+	}
+	return GitNone
 }
 
-// ReadGitStatus runs `git status --porcelain=v1 -z -uall --ignored=matching`
-// inside dir and computes file statuses and folder propagation (matching Orca:
-// `deleted` does not propagate to ancestor folders).
+// ReadGitStatus returns the status of the files under dir, or nil when it is
+// not in a repository.
 func ReadGitStatus(ctx context.Context, dir string) (*GitStatusMap, error) {
-	if dir == "" {
-		return nil, nil
-	}
-	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-
-	// Find git repo top-level so paths returned by git status (always relative
-	// to repo root) resolve accurately even when dir is a subdirectory.
-	topCmd := exec.CommandContext(tctx, "git", "-C", dir, "rev-parse", "--show-toplevel")
-	hideConsoleWindow(topCmd)
-	topOut, err := topCmd.Output()
-	if err != nil {
-		return nil, nil // not a git repo or git unavailable
+	run := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		// Looking must not take the lock a git command of the user's needs.
+		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+		cmd.WaitDelay = time.Second
+		hideConsoleWindow(cmd)
+		return cmd.Output()
 	}
-	repoRoot := strings.TrimSpace(string(topOut))
-	if repoRoot == "" {
+	prefix, err := run("rev-parse", "--show-prefix")
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, nil
 	}
-	repoRoot = filepath.Clean(repoRoot)
-
-	cmd := exec.CommandContext(tctx, "git", "-C", repoRoot, "status", "--porcelain=v1", "-z", "-uall", "--ignored=matching")
-	hideConsoleWindow(cmd)
-	out, err := cmd.Output()
+	out, err := run("-c", "core.longpaths=true", "status", "--porcelain=v1", "-z", "-uall", "--ignored=matching", "--", ".")
 	if err != nil {
 		return nil, err
 	}
-
-	m := ParseGitStatusPorcelainZ(repoRoot, out)
-	cleanDir := filepath.Clean(dir)
-	if evalDir, err := filepath.EvalSymlinks(cleanDir); err == nil {
-		evalDir = filepath.Clean(evalDir)
-		if evalDir == repoRoot && cleanDir != repoRoot {
-			m.AliasRoot = cleanDir
-		} else if rel, rerr := filepath.Rel(repoRoot, evalDir); rerr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			// dir is a subdir of repoRoot via a symlinked prefix: strip rel from cleanDir.
-			suffix := string(filepath.Separator) + rel
-			if strings.HasSuffix(cleanDir, suffix) {
-				m.AliasRoot = filepath.Clean(strings.TrimSuffix(cleanDir, suffix))
-			}
-		}
-	}
-	return m, nil
+	return parseGitStatus(dir, strings.TrimRight(string(prefix), "\r\n"), out), nil
 }
 
-// ParseGitStatusPorcelainZ parses NUL-delimited `git status --porcelain=v1 -z`
-// output into a GitStatusMap with ancestor directory propagation.
-func ParseGitStatusPorcelainZ(repoRoot string, raw []byte) *GitStatusMap {
-	m := &GitStatusMap{
-		Root:    filepath.Clean(repoRoot),
-		Files:   map[string]GitFileStatus{},
-		Folders: map[string]GitFileStatus{},
-		Ignored: map[string]bool{},
-	}
-	if len(raw) == 0 {
-		return m
-	}
-
+// parseGitStatus reads `git status --porcelain=v1 -z`.
+func parseGitStatus(dir, prefix string, raw []byte) *GitStatusMap {
+	m := &GitStatusMap{dir: filepath.Clean(dir), prefix: prefix, files: map[string]GitFileStatus{}, folders: map[string]GitFileStatus{}}
 	parts := bytes.Split(raw, []byte{0})
 	for i := 0; i < len(parts); i++ {
 		rec := parts[i]
@@ -166,50 +136,39 @@ func ParseGitStatusPorcelainZ(repoRoot string, raw []byte) *GitStatusMap {
 			continue
 		}
 		x, y := rec[0], rec[1]
-		relSlash := strings.TrimSuffix(string(rec[3:]), "/")
-		// Rename/copy entries are followed by an extra NUL-terminated original path.
+		p := strings.TrimSuffix(string(rec[3:]), "/")
+		// The path it was renamed or copied from follows.
 		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
 			i++
 		}
-		if relSlash == "" {
-			continue
-		}
-		absPath := filepath.Clean(filepath.Join(m.Root, filepath.FromSlash(relSlash)))
-		if x == '!' && y == '!' {
-			m.Ignored[absPath] = true
-			continue
-		}
-
 		st := classifyXY(x, y)
-		if st == GitNone {
+		if st == GitNone || p == "" {
 			continue
 		}
-		if prev := m.Files[absPath]; gitStatusPriority(st) > gitStatusPriority(prev) {
-			m.Files[absPath] = st
+		if gitStatusPriority(st) >= gitStatusPriority(m.files[p]) {
+			m.files[p] = st
 		}
-
-		// Propagate to ancestor folders except deleted (matching Orca).
-		if st != GitDeleted {
-			dirRel := path.Dir(relSlash)
-			for dirRel != "" && dirRel != "." && dirRel != "/" {
-				absDir := filepath.Clean(filepath.Join(m.Root, filepath.FromSlash(dirRel)))
-				if prev := m.Folders[absDir]; gitStatusPriority(st) > gitStatusPriority(prev) {
-					m.Folders[absDir] = st
-				}
-				next := path.Dir(dirRel)
-				if next == dirRel {
-					break
-				}
-				dirRel = next
+		// The folders around a change show it, but for a file gone, which is
+		// not in the tree to be found, and for ignored ones.
+		if st == GitDeleted || st == GitIgnored {
+			continue
+		}
+		for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
+			if gitStatusPriority(st) <= gitStatusPriority(m.folders[d]) {
+				break // and so do those above
 			}
+			m.folders[d] = st
 		}
 	}
 	return m
 }
 
 func classifyXY(x, y byte) GitFileStatus {
-	if x == '?' && y == '?' {
+	switch {
+	case x == '?' && y == '?':
 		return GitUntracked
+	case x == '!' && y == '!':
+		return GitIgnored
 	}
 	var best GitFileStatus
 	for _, c := range []byte{x, y} {

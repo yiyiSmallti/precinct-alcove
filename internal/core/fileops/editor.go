@@ -9,19 +9,22 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
+// MaxExternalEditors is how many editors "用…打开" lists, as in Orca.
 const MaxExternalEditors = 8
 
-// ExternalEditor is a user-configurable external editor entry ("用…打开").
+// ExternalEditor is an editor files open in. Command is a program, by name or
+// path, and any arguments for it; {file}, {line} and {col} in them stand for
+// what is opened.
 type ExternalEditor struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
 	Command string `json:"command"`
 }
 
-// LaunchTarget specifies a file or directory to open in an external editor,
-// with optional 1-based line and column numbers.
+// LaunchTarget is a file, at a line from 1 if not 0, or a folder to open.
 type LaunchTarget struct {
 	Path   string
 	Line   int
@@ -29,8 +32,7 @@ type LaunchTarget struct {
 	IsDir  bool
 }
 
-// BuiltinEditors returns the built-in editor presets (default VS Code, plus
-// Cursor and Zed).
+// BuiltinEditors are the editors there are until the user changes them.
 func BuiltinEditors() []ExternalEditor {
 	return []ExternalEditor{
 		{ID: "vscode", Label: "VS Code", Command: "code"},
@@ -39,24 +41,18 @@ func BuiltinEditors() []ExternalEditor {
 	}
 }
 
-// EffectiveEditors returns the configured external editors, falling back to
-// BuiltinEditors when none are saved yet.
+// EffectiveEditors returns the editors of configured that can be used, or the
+// builtin ones when there are none.
 func EffectiveEditors(configured []ExternalEditor) []ExternalEditor {
-	if len(configured) == 0 {
-		return BuiltinEditors()
-	}
-	out := make([]ExternalEditor, 0, len(configured))
+	var out []ExternalEditor
 	seen := map[string]bool{}
 	for _, ed := range configured {
-		ed.ID = strings.TrimSpace(ed.ID)
-		ed.Label = strings.TrimSpace(ed.Label)
-		ed.Command = strings.TrimSpace(ed.Command)
-		if ed.ID == "" || ed.Label == "" || ed.Command == "" || seen[ed.ID] {
+		ed.Label, ed.Command = strings.TrimSpace(ed.Label), strings.TrimSpace(ed.Command)
+		if ed.ID == "" || ed.Label == "" || seen[ed.ID] || ValidateEditorCommand(ed.Command) != nil {
 			continue
 		}
 		seen[ed.ID] = true
-		out = append(out, ed)
-		if len(out) >= MaxExternalEditors {
+		if out = append(out, ed); len(out) == MaxExternalEditors {
 			break
 		}
 	}
@@ -66,95 +62,114 @@ func EffectiveEditors(configured []ExternalEditor) []ExternalEditor {
 	return out
 }
 
-// ResolveDefaultEditor selects the default editor from configured editors
-// (defaulting to VS Code / first configured editor).
-func ResolveDefaultEditor(configured []ExternalEditor, defaultID string) ExternalEditor {
+// DefaultEditor returns the editor of configured with id, or the first.
+func DefaultEditor(configured []ExternalEditor, id string) ExternalEditor {
 	list := EffectiveEditors(configured)
-	if defaultID != "" {
-		for _, ed := range list {
-			if ed.ID == defaultID {
-				return ed
-			}
-		}
-	}
 	for _, ed := range list {
-		if ed.ID == "vscode" {
+		if ed.ID == id {
 			return ed
 		}
 	}
 	return list[0]
 }
 
-// EditorKind classifies an editor command into a known CLI argument convention.
-func EditorKind(ed ExternalEditor) string {
-	id := strings.ToLower(strings.TrimSpace(ed.ID))
-	cmd := strings.ToLower(strings.TrimSpace(ed.Command))
-	base := strings.ToLower(filepath.Base(strings.Trim(cmd, `"`)))
-	base = strings.TrimSuffix(base, ".exe")
-	base = strings.TrimSuffix(base, ".cmd")
-	base = strings.TrimSuffix(base, ".bat")
+// ValidateEditorCommand reports why command cannot open files.
+func ValidateEditorCommand(command string) error {
+	if strings.ContainsAny(command, "\n\r\x00") {
+		return errors.New("命令只能有一行")
+	}
+	exe, _, err := parseEditorCommand(command)
+	if err != nil {
+		return err
+	}
+	if editorKind(exe) == "terminal" {
+		return errors.New("这是在终端里用的编辑器，不能从这里打开；请填有窗口的编辑器")
+	}
+	return nil
+}
 
-	switch {
-	case id == "vscode" || base == "code" || base == "code-insiders":
-		return "vscode"
-	case id == "cursor" || base == "cursor":
-		return "cursor"
-	case id == "zed" || base == "zed" || base == "zeditor":
-		return "zed"
-	case base == "subl" || base == "sublime_text":
-		return "sublime"
-	case base == "nvim" || base == "vim" || base == "vi":
-		return "vim"
-	case base == "idea" || base == "goland" || base == "webstorm" || base == "pycharm" || base == "clion" || base == "rider" || base == "rustrover" || base == "phpstorm" || base == "rubymine" || base == "datagrip":
+// parseEditorCommand splits command into its program and arguments. A command
+// that is the path of a program as a whole, spaces and all, is only that.
+func parseEditorCommand(command string) (exe string, args []string, err error) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return "", nil, errors.New("没有填编辑器命令")
+	}
+	if whole := expandHome(stripMatchingQuotes(command)); strings.ContainsAny(whole, `/\`) && isFile(whole) {
+		return whole, nil, nil
+	}
+	words, err := splitWords(command)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(words) == 0 || words[0] == "" {
+		return "", nil, errors.New("没有填编辑器命令")
+	}
+	return expandHome(words[0]), words[1:], nil
+}
+
+// expandHome makes "~/" at the start of the user's command their home folder.
+func expandHome(p string) string {
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, rest)
+		}
+	}
+	return p
+}
+
+// editorKind tells how the program at exe is given a line.
+func editorKind(exe string) string {
+	slashed := strings.ToLower(strings.ReplaceAll(exe, `\`, "/"))
+	base := slashed[strings.LastIndex(slashed, "/")+1:]
+	for _, ext := range []string{".exe", ".cmd", ".bat"} {
+		base = strings.TrimSuffix(base, ext)
+	}
+	switch base {
+	case "code", "code-insiders", "codium", "vscodium", "cursor", "windsurf":
+		return "goto"
+	case "zed", "zeditor", "subl", "sublime_text":
+		return "suffix"
+	case "cli":
+		if strings.Contains(slashed, "/zed") {
+			return "suffix"
+		}
+	case "idea", "idea64", "goland", "goland64", "webstorm", "webstorm64", "pycharm", "pycharm64", "clion", "clion64", "rider", "rider64", "rustrover", "rustrover64", "phpstorm", "phpstorm64", "rubymine", "rubymine64", "datagrip", "datagrip64":
 		return "jetbrains"
-	default:
-		return "custom"
+	case "vi", "vim", "nvim", "nano", "emacsclient", "hx", "micro":
+		return "terminal"
 	}
+	return ""
 }
 
-// DetectEditor resolves an editor's command to an executable path on the
-// current platform (scanning PATH, common CLI directories, and macOS/Windows
-// bundled app locations). Returns ("", false) if not found.
+// DetectEditor returns the program command runs, as it is found on this
+// computer.
 func DetectEditor(command string) (string, bool) {
-	return detectEditorForOS(runtime.GOOS, command)
+	exe, _, err := parseEditorCommand(command)
+	if err != nil {
+		return "", false
+	}
+	return findProgram(runtime.GOOS, exe)
 }
 
-func detectEditorForOS(goos, command string) (string, bool) {
-	cmd := strings.TrimSpace(command)
-	if cmd == "" {
-		return "", false
+func findProgram(goos, exe string) (string, bool) {
+	if strings.ContainsAny(exe, `/\`) {
+		return exe, filepath.IsAbs(exe) && isFile(exe)
 	}
-	unquoted := stripMatchingQuotes(cmd)
-
-	// Explicit path (absolute or containing separator).
-	if filepath.IsAbs(unquoted) || strings.ContainsAny(unquoted, `/\`) {
-		if info, err := os.Stat(unquoted); err == nil && !info.IsDir() {
-			return unquoted, true
-		}
-		return "", false
-	}
-
-	// Compound command containing spaces: check the first token.
-	if fields := strings.Fields(unquoted); len(fields) > 1 {
-		if _, ok := detectEditorForOS(goos, fields[0]); ok {
-			return cmd, true
-		}
-		return "", false
-	}
-
-	// 1. Check PATH.
-	if p, err := exec.LookPath(unquoted); err == nil && p != "" {
+	if p, err := exec.LookPath(exe); err == nil && filepath.IsAbs(p) {
 		return p, true
 	}
-
-	// 2. Check fallback CLI directories and bundled editor CLI paths.
-	for _, cand := range bundledEditorCandidates(goos, unquoted) {
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-			return cand, true
+	for _, p := range bundledEditorCandidates(goos, exe) {
+		if isFile(p) {
+			return p, true
 		}
 	}
-
 	return "", false
+}
+
+func isFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir()
 }
 
 func bundledEditorCandidates(goos, cmd string) []string {
@@ -238,254 +253,166 @@ func bundledEditorCandidates(goos, cmd string) []string {
 	return out
 }
 
-// FormatLocation formats path with optional 1-based line and column as
-// path, path:line, or path:line:col.
-func FormatLocation(target LaunchTarget) string {
-	if target.IsDir || target.Line <= 0 {
-		return target.Path
-	}
-	if target.Column > 0 {
-		return fmt.Sprintf("%s:%d:%d", target.Path, target.Line, target.Column)
-	}
-	return fmt.Sprintf("%s:%d", target.Path, target.Line)
+// Invocation is a program to start. RawArgs is the rest of the command line
+// on Windows where the usual quoting does not do.
+type Invocation struct {
+	Exe     string
+	Args    []string
+	RawArgs string
 }
 
-// BuildLaunchCommand constructs the executable and arguments to open target
-// in ed (passing line and column numbers according to the editor's CLI rules).
-func BuildLaunchCommand(goos string, ed ExternalEditor, resolvedExe string, target LaunchTarget) (exe string, args []string, err error) {
-	if strings.TrimSpace(target.Path) == "" {
-		return "", nil, errors.New("未指定要打开的路径")
+// BuildLaunch works out how ed, whose program is at found, opens target.
+func BuildLaunch(goos string, ed ExternalEditor, found string, target LaunchTarget) (Invocation, error) {
+	if target.Path == "" {
+		return Invocation{}, errors.New("没有要打开的文件")
 	}
-	cmdStr := strings.TrimSpace(ed.Command)
-	if cmdStr == "" {
-		return "", nil, errors.New("未配置编辑器命令")
+	exe, rest, err := parseEditorCommand(ed.Command)
+	if err != nil {
+		return Invocation{}, err
 	}
+	inv := Invocation{Exe: found}
+	if strings.Contains(strings.Join(rest, " "), "{file}") {
+		r := strings.NewReplacer("{file}", target.Path, "{line}", strconv.Itoa(max(target.Line, 1)), "{col}", strconv.Itoa(max(target.Column, 1)))
+		for _, a := range rest {
+			inv.Args = append(inv.Args, r.Replace(a))
+		}
+	} else {
+		inv.Args = append(rest[:len(rest):len(rest)], placeArgs(editorKind(exe), target)...)
+	}
+	if goos != "windows" {
+		return inv, nil
+	}
+	if low := strings.ToLower(found); !strings.HasSuffix(low, ".cmd") && !strings.HasSuffix(low, ".bat") {
+		return inv, nil
+	}
+	// A batch file runs in cmd.exe, where a file named "a&b" would be a
+	// command were it not in quotes. Nothing keeps % from being a variable.
+	line := `"` + found + `"`
+	for _, a := range inv.Args {
+		if strings.ContainsAny(a, "%\"\r\n") {
+			return Invocation{}, errors.New("路径里有 % 或引号，不能这样打开；请在设置里把编辑器命令换成它的 .exe")
+		}
+		line += ` "` + a + `"`
+	}
+	return Invocation{Exe: "cmd.exe", RawArgs: `/d /v:off /s /c "` + line + `"`}, nil
+}
 
-	// Custom placeholder template: e.g. `my-editor --file {file} --line {line}`
-	if strings.Contains(cmdStr, "{file}") {
-		lineStr := "1"
-		if target.Line > 0 {
-			lineStr = strconv.Itoa(target.Line)
-		}
-		colStr := "1"
-		if target.Column > 0 {
-			colStr = strconv.Itoa(target.Column)
-		}
-		parts := splitShellWords(cmdStr)
-		if len(parts) == 0 {
-			return "", nil, errors.New("无效的编辑器命令")
-		}
-		repl := strings.NewReplacer(
-			"{file}", target.Path,
-			"{line}", lineStr,
-			"{col}", colStr,
-		)
-		exe = parts[0]
-		if resolvedExe != "" && !strings.Contains(resolvedExe, " ") {
-			exe = resolvedExe
-		}
-		for _, p := range parts[1:] {
-			args = append(args, repl.Replace(p))
-		}
-		return exe, args, nil
+func placeArgs(kind string, t LaunchTarget) []string {
+	if t.IsDir || t.Line <= 0 {
+		return []string{t.Path}
 	}
-
-	// Compound command without placeholders (e.g. "open -a Sublime\\ Text").
-	if !isDirectExecutable(cmdStr) && strings.ContainsAny(cmdStr, " \t") {
-		parts := splitShellWords(cmdStr)
-		if len(parts) == 0 {
-			return "", nil, errors.New("无效的编辑器命令")
-		}
-		exe = parts[0]
-		args = append(parts[1:], FormatLocation(target))
-		return exe, args, nil
+	at := fmt.Sprintf("%s:%d", t.Path, t.Line)
+	if t.Column > 0 {
+		at += ":" + strconv.Itoa(t.Column)
 	}
-
-	exe = resolvedExe
-	if exe == "" {
-		exe = stripMatchingQuotes(cmdStr)
-	}
-
-	kind := EditorKind(ed)
-	loc := FormatLocation(target)
 	switch kind {
-	case "vscode":
-		if !target.IsDir && target.Line > 0 {
-			args = []string{"--goto", loc}
-		} else {
-			args = []string{target.Path}
-		}
-	case "cursor":
-		if !target.IsDir && target.Line > 0 {
-			args = []string{"--goto", loc}
-		} else if target.IsDir {
-			args = []string{"--new-window", target.Path}
-		} else {
-			args = []string{target.Path}
-		}
-	case "zed":
-		args = []string{loc}
-	case "sublime":
-		args = []string{loc}
-	case "vim":
-		if !target.IsDir && target.Line > 0 {
-			args = []string{"+" + strconv.Itoa(target.Line), target.Path}
-		} else {
-			args = []string{target.Path}
-		}
+	case "goto":
+		return []string{"--goto", at}
+	case "suffix":
+		return []string{at}
 	case "jetbrains":
-		if !target.IsDir && target.Line > 0 {
-			args = []string{"--line", strconv.Itoa(target.Line), target.Path}
-		} else {
-			args = []string{target.Path}
-		}
-	default:
-		if !target.IsDir && target.Line > 0 {
-			args = []string{loc}
-		} else {
-			args = []string{target.Path}
-		}
+		return []string{"--line", strconv.Itoa(t.Line), t.Path}
 	}
-
-	// Windows .cmd/.bat shims must be invoked via cmd.exe /c with hidden window.
-	if goos == "windows" {
-		lowerExe := strings.ToLower(exe)
-		if strings.HasSuffix(lowerExe, ".cmd") || strings.HasSuffix(lowerExe, ".bat") {
-			cmdArgs := append([]string{"/d", "/c", exe}, args...)
-			return "cmd.exe", cmdArgs, nil
-		}
-	}
-	return exe, args, nil
+	// An editor not known gets no line rather than a file name it would not
+	// find; {line} in its command gives it one.
+	return []string{t.Path}
 }
 
-// Launch starts ed detached to open target (with line/column if given).
+// Launch opens target in ed. It waits a moment for an editor that fails at
+// once, so call it off the UI thread.
 func Launch(ed ExternalEditor, target LaunchTarget) error {
-	resolved, found := DetectEditor(ed.Command)
-	if !found {
-		// On macOS, fall back to `/usr/bin/open -a <AppName> --args ...` when
-		// the GUI bundle exists even if its CLI symlink is missing.
-		if runtime.GOOS == "darwin" {
-			if appPath := macOSAppBundle(ed); appPath != "" {
-				return launchMacOSApp(appPath, ed, target)
-			}
-		}
-		return fmt.Errorf("未找到编辑器「%s」（命令：%s），请检查是否已安装或在设置中修改路径", ed.Label, ed.Command)
+	if err := ValidateEditorCommand(ed.Command); err != nil {
+		return err
 	}
-
-	exe, args, err := BuildLaunchCommand(runtime.GOOS, ed, resolved, target)
+	found, ok := DetectEditor(ed.Command)
+	if !ok {
+		return fmt.Errorf("没有找到「%s」（%s）。装好它，或者到设置里改它的命令", ed.Label, ed.Command)
+	}
+	if direct := windowsProgram(found); direct != "" {
+		found = direct
+	}
+	inv, err := BuildLaunch(runtime.GOOS, ed, found, target)
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, args...)
-	if EditorKind(ed) != "vim" {
-		hideConsoleWindow(cmd)
-	}
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
+	cmd := exec.Command(inv.Exe, inv.Args...)
+	setCommandLine(cmd, inv.RawArgs)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动「%s」失败：%w", ed.Label, err)
+		return fmt.Errorf("没能打开「%s」：%w", ed.Label, err)
 	}
-	_ = cmd.Process.Release()
+	// It is waited for until it ends, which for an editor that is its own
+	// program is when the user quits it.
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("「%s」没有打开：%w", ed.Label, err)
+		}
+	case <-time.After(1500 * time.Millisecond):
+	}
 	return nil
 }
 
-func macOSAppBundle(ed ExternalEditor) string {
-	var names []string
-	switch EditorKind(ed) {
-	case "vscode":
-		names = []string{"Visual Studio Code.app", "Visual Studio Code - Insiders.app"}
-	case "cursor":
-		names = []string{"Cursor.app"}
-	case "zed":
-		names = []string{"Zed.app", "Zed Preview.app", "Zed Nightly.app"}
+// windowsProgram returns the editor a VS Code or Cursor command script on
+// Windows starts, which takes the same arguments without cmd.exe between.
+func windowsProgram(script string) string {
+	dir, name := filepath.Split(script)
+	var p string
+	switch strings.ToLower(name) {
+	case "code.cmd":
+		p = filepath.Join(dir, "..", "Code.exe")
+	case "code-insiders.cmd":
+		p = filepath.Join(dir, "..", "Code - Insiders.exe")
+	case "cursor.cmd":
+		p = filepath.Join(dir, "..", "..", "..", "Cursor.exe")
 	default:
 		return ""
 	}
-	home, _ := os.UserHomeDir()
-	dirs := []string{"/Applications"}
-	if home != "" {
-		dirs = append(dirs, filepath.Join(home, "Applications"))
+	if !isFile(p) {
+		return ""
 	}
-	for _, d := range dirs {
-		for _, n := range names {
-			p := filepath.Join(d, n)
-			if info, err := os.Stat(p); err == nil && info.IsDir() {
-				return p
-			}
-		}
-	}
-	return ""
-}
-
-func launchMacOSApp(appPath string, ed ExternalEditor, target LaunchTarget) error {
-	args := []string{"-a", appPath}
-	if !target.IsDir && target.Line > 0 {
-		loc := FormatLocation(target)
-		switch EditorKind(ed) {
-		case "vscode", "cursor":
-			args = append(args, "--args", "--goto", loc)
-		default:
-			args = append(args, "--args", loc)
-		}
-	} else {
-		args = append(args, target.Path)
-	}
-	cmd := exec.Command("/usr/bin/open", args...)
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动「%s」失败：%w", ed.Label, err)
-	}
-	_ = cmd.Process.Release()
-	return nil
+	return p
 }
 
 func stripMatchingQuotes(s string) string {
-	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
 		return s[1 : len(s)-1]
 	}
 	return s
 }
 
-func isDirectExecutable(s string) bool {
-	u := stripMatchingQuotes(s)
-	if info, err := os.Stat(u); err == nil && !info.IsDir() {
-		return true
-	}
-	return false
-}
-
-func splitShellWords(s string) []string {
+// splitWords splits s at spaces outside quotes. A backslash is only itself,
+// as in paths on Windows.
+func splitWords(s string) ([]string, error) {
 	var out []string
 	var cur strings.Builder
-	var quote byte
-	inWord := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-				continue
-			}
-			cur.WriteByte(c)
-			continue
-		}
-		switch c {
-		case '"', '\'':
-			quote = c
-			inWord = true
-		case ' ', '\t':
-			if inWord {
+	var quote rune
+	word := false
+	for _, c := range s {
+		switch {
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != 0:
+			cur.WriteRune(c)
+		case c == '"' || c == '\'':
+			quote, word = c, true
+		case c == ' ' || c == '\t':
+			if word {
 				out = append(out, cur.String())
 				cur.Reset()
-				inWord = false
+				word = false
 			}
 		default:
-			cur.WriteByte(c)
-			inWord = true
+			cur.WriteRune(c)
+			word = true
 		}
 	}
-	if inWord {
+	if quote != 0 {
+		return nil, errors.New("命令里的引号没有成对")
+	}
+	if word {
 		out = append(out, cur.String())
 	}
-	return out
+	return out, nil
 }
