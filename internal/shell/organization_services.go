@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -13,9 +12,9 @@ func (s *Shell) organizationServices(c *ui.Context, pal *palette) {
 	if s.isRemote() || !s.cloisterMember.joined() {
 		return
 	}
-	settingsGroup(c, pal, "组织模型", func() {
+	settingsGroup(c, pal, tx("组织模型"), func() {
 		if s.cloisterMember.State != "approved" {
-			ui.Text(c, "设备正在等待组织批准，获批后会自动加载模型。").Padding(12, 16).FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("设备正在等待组织批准，获批后会自动加载模型。")).Padding(12, 16).FontSize(12).TextColor(c.Theme().TextMuted)
 			return
 		}
 		found := false
@@ -37,23 +36,23 @@ func (s *Shell) organizationServices(c *ui.Context, pal *palette) {
 func (s *Shell) memberModelPreview(c *ui.Context, pal *palette) {
 	entry := s.orgCatalogFor(memberPreviewID, false)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "成员预览 · 内部级").FontSize(13).Bold().Grow(1)
+		ui.Text(c, tx("成员预览 · 内部级")).FontSize(13).Bold().Grow(1)
 		s.refreshCatalogButton(c, pal, memberPreviewID, entry)
 	})
 	if catalogReady(c, entry) {
 		if len(entry.models) == 0 {
-			ui.Text(c, "当前成员在此级别没有可用模型。").FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("当前成员在此级别没有可用模型。")).FontSize(12).TextColor(c.Theme().TextMuted)
 		} else {
 			modelList(c, pal, entry, entry.models, func(id, label string) {
 				if id == "auto" {
-					label = "自动（默认）"
+					label = tx("自动（默认）")
 				}
 				ui.Text(c, label).FontSize(12).Padding(4, 8).Radius(radS).Background(pal.hover).Selectable()
 			})
 		}
 	}
-	ui.Text(c, "关联团队目录后即可在组织工作区选择模型。可用范围取决于工作区权限和数据分级。").FontSize(12).TextColor(c.Theme().TextMuted)
-	if s.PickFolder != nil && s.backupOrg() != "" && smallButton(c, btnSecondary, "选择团队本地目录…").Clicked() {
+	ui.Text(c, tx("关联团队目录后即可在组织工作区选择模型。可用范围取决于工作区权限和数据分级。")).FontSize(12).TextColor(c.Theme().TextMuted)
+	if s.PickFolder != nil && s.backupOrg() != "" && smallButton(c, btnSecondary, tx("选择团队本地目录…")).Clicked() {
 		s.pickTeamFolder()
 	}
 }
@@ -62,7 +61,7 @@ func (s *Shell) refreshCatalogButton(c *ui.Context, pal *palette, id string, ent
 	if entry.loading {
 		ui.Spinner(c)
 	}
-	if usableButton(c, btnSecondary, "刷新模型", !entry.loading).Clicked() {
+	if usableButton(c, btnSecondary, tx("刷新模型"), !entry.loading).Clicked() {
 		s.orgCatalogFor(id, true)
 	}
 }
@@ -72,7 +71,7 @@ func catalogReady(c *ui.Context, entry *orgCatalog) bool {
 		ui.Text(c, entry.problem).FontSize(12).TextColor(c.Theme().Danger)
 	}
 	if entry.models == nil && entry.loading {
-		ui.Text(c, "正在加载组织模型…").FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx("正在加载组织模型…")).FontSize(12).TextColor(c.Theme().TextMuted)
 	}
 	return entry.models != nil
 }
@@ -82,15 +81,15 @@ func (s *Shell) organizationService(c *ui.Context, pal *palette, w workspace.Wor
 	choice := s.settings.OrganizationModel(w.ID)
 	current := choice.Model
 	if current == "" || current == "auto" {
-		current = "自动"
+		current = tx("自动")
 	}
 	if choice.Credential != "" {
-		current = "个人模型 · " + s.modelTitle(choice.Model)
+		current = tx("个人模型 · ") + s.modelTitle(choice.Model)
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, s.wsName(w)).FontSize(13).Bold().SingleLine().Ellipsis("…")
-			ui.Text(c, "仅此工作区 · 当前使用 "+current).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
+			ui.Text(c, tx("仅此工作区 · 当前使用 ")+current).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
 		})
 		s.refreshCatalogButton(c, pal, w.ID, entry)
 	})
@@ -107,7 +106,7 @@ func (s *Shell) organizationService(c *ui.Context, pal *palette, w workspace.Wor
 
 func modelList(c *ui.Context, pal *palette, entry *orgCatalog, models []string, item func(id, label string)) {
 	if len(entry.models) > 6 || entry.filter != "" {
-		textField(c, pal, &entry.filter, btnM, true).Placeholder(fmt.Sprintf("搜索 %d 个组织模型", len(entry.models)))
+		textField(c, pal, &entry.filter, btnM, true).Placeholder(txn("搜索 %d 个组织模型", len(entry.models)))
 	}
 	query := strings.ToLower(strings.TrimSpace(entry.filter))
 	shown, total := 0, 0
@@ -115,7 +114,7 @@ func modelList(c *ui.Context, pal *palette, entry *orgCatalog, models []string, 
 		for _, id := range models {
 			label := id
 			if id == "auto" {
-				label = "自动"
+				label = tx("自动")
 			}
 			if !strings.Contains(strings.ToLower(label+" "+id), query) {
 				continue
@@ -129,16 +128,16 @@ func modelList(c *ui.Context, pal *palette, entry *orgCatalog, models []string, 
 		}
 	})
 	if total == 0 {
-		ui.Text(c, "没有匹配的组织模型").FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx("没有匹配的组织模型")).FontSize(12).TextColor(c.Theme().TextMuted)
 	} else if total > shown {
-		if smallButton(c, btnGhost, fmt.Sprintf("展开其余 %d 个模型", total-shown)).Clicked() {
+		if smallButton(c, btnGhost, txn("展开其余 %d 个模型", total-shown)).Clicked() {
 			entry.expanded = true
 		}
 	} else if entry.expanded && total > 12 {
-		if smallButton(c, btnGhost, "收起列表").Clicked() {
+		if smallButton(c, btnGhost, tx("收起列表")).Clicked() {
 			entry.expanded = false
 		}
 	} else if len(entry.models) == 0 {
-		ui.Text(c, "组织当前仅提供自动选择。").FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx("组织当前仅提供自动选择。")).FontSize(12).TextColor(c.Theme().TextMuted)
 	}
 }

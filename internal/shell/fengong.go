@@ -58,7 +58,7 @@ func agentTask(e events.Entry) string {
 	if d := oneLine(jsonString(e.Args, "description")); d != "" {
 		return d
 	}
-	return "子代理"
+	return tx("子代理")
 }
 
 // agentSource links an approval or question to its row in the conversation.
@@ -68,7 +68,7 @@ func (s *Shell) agentSource(c *ui.Context, pal *palette, v *wsView, sid string) 
 		return
 	}
 	t := c.Theme()
-	label := "子代理 · " + agentTask(*agent)
+	label := tx("子代理 · ") + agentTask(*agent)
 	row := ui.Row(c).Key("from:" + agent.Key).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
 	row.Children(func() {
 		ui.Icon(c, icBranch).Size(12, 12).TextColor(t.TextMuted)
@@ -103,7 +103,7 @@ func agentSummary(states []taskStatus) (string, bool) {
 		{markStop, wordStopped}, {markDone, wordDone},
 	} {
 		if n := counts[st.mark]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", st.word, n))
+			parts = append(parts, fmt.Sprintf("%s %d", tx(st.word), n))
 		}
 	}
 	return strings.Join(parts, " · "), counts[markWait]+counts[markFail]+counts[markRun] > 0
@@ -136,9 +136,9 @@ func (s *Shell) agentGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		// summary in the turn until the user asks for more.
 		open = active && !s.overviewDocked(c, v, &tk.overview)
 	}
-	title := fmt.Sprintf("交给 %d 个子代理", len(agents))
+	title := txn("交给 %d 个子代理", len(agents))
 	if !open && len(agents) == 1 {
-		title = "子代理 · " + agentTitle(*agents[0])
+		title = tx("子代理 · ") + agentTitle(*agents[0])
 	}
 	cardBox(c, pal, cardPlain).Key(key).Padding(4).Children(func() {
 		head := ui.Row(c).Gap(8).Padding(8).Radius(radM).AlignItems(ui.Center).Wrap().
@@ -172,7 +172,7 @@ func (s *Shell) agentGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 func agentActivity(e *events.Entry, st taskStatus) string {
 	var parts []string
 	if e.AgentSteps > 0 {
-		parts = append(parts, fmt.Sprintf("%d 步", e.AgentSteps))
+		parts = append(parts, txn("%d 步", e.AgentSteps))
 	}
 	if st.mark == markRun && e.AgentTool != "" {
 		what := shortHomePaths(toolSummary(e.AgentArgs))
@@ -209,7 +209,7 @@ func (s *Shell) subagentRow(c *ui.Context, pal *palette, tk *taskView, group str
 		})
 		// A quiet mark and word: a subagent's state is a detail of the task
 		// it serves, not a capsule louder than the task's own.
-		status(c, pal, st.mark, st.word)
+		status(c, pal, st.mark, tx(st.word))
 	})
 	if row.Clicked() {
 		open = !open
@@ -222,7 +222,7 @@ func (s *Shell) subagentRow(c *ui.Context, pal *palette, tk *taskView, group str
 	}
 	if open {
 		ui.Column(c).Key("detail:"+e.Key).Padding(0, 8, 8, 28).Gap(8).Children(func() {
-			railLink(c, pal, "查看子代理", false, func() { tk.overview.show(e.Agent, false) })
+			railLink(c, pal, tx("查看子代理"), false, func() { tk.overview.show(e.Agent, false) })
 			s.agentDetail(c, pal, tk, e, st)
 		})
 	}
@@ -235,9 +235,9 @@ func (s *Shell) agentDetail(c *ui.Context, pal *palette, tk *taskView, e *events
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, name).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
 			if len(text) > previewBytes {
-				label := "展开全文"
+				label := tx("展开全文")
 				if tk.open[key] {
-					label = "收起全文"
+					label = tx("收起全文")
 				}
 				button := smallButton(c, btnSecondary, label).Key(key)
 				if button.Clicked() {
@@ -259,11 +259,11 @@ func (s *Shell) agentDetail(c *ui.Context, pal *palette, tk *taskView, e *events
 	if p == "" {
 		p = agentTitle(*e)
 	}
-	section("交给子代理的任务", p, false)
+	section(tx("交给子代理的任务"), p, false)
 	if result := strings.TrimSpace(e.AgentResult); result != "" {
-		label := "子代理的回答"
+		label := tx("子代理的回答")
 		if st.mark == markFail {
-			label = "出错信息"
+			label = tx("出错信息")
 		}
 		section(label, result, true)
 	}

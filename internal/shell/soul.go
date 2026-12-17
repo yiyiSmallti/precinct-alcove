@@ -19,7 +19,7 @@ func (s *Shell) agentName() string {
 }
 
 func (s *Shell) soulSettings(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, "身份与气质", func() {
+	settingsGroup(c, pal, tx("身份与气质"), func() {
 		s.soulRows(c, pal)
 	})
 }
@@ -39,11 +39,11 @@ func (s *Shell) soulRows(c *ui.Context, pal *palette) {
 
 	ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "当前名字："+s.agentName()).FontSize(13).FontWeight(600)
+			ui.Text(c, tx("当前名字：")+s.agentName()).FontSize(13).FontWeight(600)
 			if s.soul.Custom {
-				tag(c, pal, "已自定义")
+				tag(c, pal, tx("已自定义"))
 			} else {
-				tag(c, pal, "内置默认")
+				tag(c, pal, tx("内置默认"))
 			}
 		})
 		s.soulPresetRow(c, pal)
@@ -55,22 +55,22 @@ func (s *Shell) soulRows(c *ui.Context, pal *palette) {
 			case s.prefs.soulErr != "":
 				ui.Text(c, s.prefs.soulErr).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case s.prefs.soulSaved && !dirty:
-				ui.Text(c, "已保存").FontSize(12).TextColor(pal.done).Grow(1)
+				ui.Text(c, tx("已保存")).FontSize(12).TextColor(pal.done).Grow(1)
 			default:
 				ui.Spacer(c)
 			}
 			if s.soul.Custom {
-				if usableButton(c, btnSecondary, "恢复默认", !s.prefs.soulSaving).Clicked() {
+				if usableButton(c, btnSecondary, tx("恢复默认"), !s.prefs.soulSaving).Clicked() {
 					s.saveSoul("")
 				}
 			}
 			if dirty {
-				if usableButton(c, btnSecondary, "还原修改", !s.prefs.soulSaving).Clicked() {
+				if usableButton(c, btnSecondary, tx("还原修改"), !s.prefs.soulSaving).Clicked() {
 					s.prefs.soulDraft = raw
 					s.prefs.soulErr = ""
 				}
 			}
-			if usableButton(c, btnPrimary, "保存", dirty && !s.prefs.soulSaving).Clicked() {
+			if usableButton(c, btnPrimary, tx("保存"), dirty && !s.prefs.soulSaving).Clicked() {
 				s.saveSoul(s.prefs.soulDraft)
 			}
 		})
@@ -91,8 +91,8 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 	}
 	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Select(c, &s.prefs.soulPreset, labels).Label("从预设开始").Width(240)
-			if usableButton(c, btnSecondary, "用这个开始", !s.prefs.soulSaving).Clicked() {
+			ui.Select(c, &s.prefs.soulPreset, labels).Label(tx("从预设开始")).Width(240)
+			if usableButton(c, btnSecondary, tx("用这个开始"), !s.prefs.soulSaving).Clicked() {
 				for i, l := range labels {
 					if l != s.prefs.soulPreset {
 						continue

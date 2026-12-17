@@ -66,7 +66,8 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 			// it.
 			switch {
 			case to != "":
-				targetLine(c, pal, workPath(to, dir), to)
+				name, where := placeOf(to, dir)
+				targetLine(c, pal, name, where, absIn(dir, to))
 			case why != "":
 				ui.Text(c, why).FontSize(13).LineHeight(1.5).TextColor(t.Text).MaxLines(3).Ellipsis("…").Tooltip(why)
 			}
@@ -90,9 +91,9 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 				codeBoxPreview(c, pal, what, true)
 			}
 			if long {
-				label := "完整命令"
+				label := tx("完整命令")
 				if a.expanded {
-					label = "收起命令"
+					label = tx("收起命令")
 				}
 				if disclosureButton(c, label, a.expanded).Key("cmd-toggle").AlignSelf(ui.Start).Clicked() {
 					a.expanded = !a.expanded
@@ -109,7 +110,12 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		if foot != nil {
 			foot(c, pal)
 		}
-		s.approvalButtons(c, pal, a, func(choice string) { s.decide(v, tk, a, choice, cmd, what) }, nil)
+		s.approvalButtons(c, pal, a, func(choice string) {
+			s.decide(v, tk, a, choice, cmd, what)
+			if tk != nil {
+				focusInput = &tk.input
+			}
+		}, nil)
 	})
 }
 
@@ -144,13 +150,13 @@ func approvalHead(c *ui.Context, pal *palette, tool, title string, end func()) {
 // button it began on.
 func (s *Shell) approvalButtons(c *ui.Context, pal *palette, a *approval, decided func(string), more func()) {
 	ui.Row(c).Key("answers").Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-		if s.slipButton(c, pal, a, "允许").Clicked() {
+		if s.slipButton(c, pal, a, tx("允许")).Clicked() {
 			decided("允许")
 			answer(a, alrt.AllowedOnce)
 		}
 		// 拒绝 is the outlined one: one main action on a card, and the
 		// refusal told from it by its 朱砂 edge, not by a second fill.
-		if button(c, btnSecondary, "拒绝").Clicked() {
+		if button(c, btnSecondary, tx("拒绝")).Clicked() {
 			decided("拒绝")
 			answer(a, alrt.Rejected)
 		}
@@ -172,11 +178,11 @@ func (s *Shell) slipButton(c *ui.Context, pal *palette, slip any, label string) 
 // approvalTitle is what an approval is about in one sentence: the kind of
 // step it is, and that it goes past the workspace when its reason says so.
 func approvalTitle(tool, reason string) string {
-	verb := toolVerb(tool)
+	verb := tx(toolVerb(tool))
 	if strings.Contains(reason, "工作区外") || strings.Contains(reason, "沙盒外") {
-		return "要在工作区外" + verb
+		return tx("要在工作区外") + verb
 	}
-	return "要" + verb
+	return tx("要") + verb
 }
 
 // approvalWhy is why a step asks, in a person's words: the model's own
@@ -229,13 +235,18 @@ func namesShown(tail, shown string) bool {
 }
 
 // targetLine says where a command writes, as a person names the place
-// (workPath), in the words' own face, wrapping rather than cut; the whole
-// path is its tooltip.
-func targetLine(c *ui.Context, pal *palette, shown, full string) {
+// (placeOf): the file, then where it is in the muted ink when that is
+// outside the task's folder, in the words' own face, wrapping rather than
+// cut; the whole path is its tooltip.
+func targetLine(c *ui.Context, pal *palette, name, where, full string) {
 	t := c.Theme()
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Tooltip(full).Children(func() {
-		ui.Text(c, "写到").FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, shown).FontSize(13).LineHeight(1.5).TextColor(t.Text).Selectable().Grow(1).MinWidth(0)
+		ui.Text(c, tx("写到")).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, name).FontSize(13).LineHeight(1.5).TextColor(t.Text).Selectable().Shrink(1).MinWidth(0)
+		if where != "" {
+			ui.Text(c, where).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted).Shrink(0)
+		}
+		ui.Spacer(c)
 	})
 }
 
@@ -325,6 +336,45 @@ func workPath(p, dir string) string {
 		return "/" + parts[0] + "/…/" + strings.Join(parts[len(parts)-3:], "/")
 	}
 	return p
+}
+
+// placeOf is a file as the window names it to the user, in a changed file's
+// row, an approval's 写到 and a step's words: inside the task's folder (dir)
+// by its path from there; anywhere else by its name, where it is said as a
+// place (交付 文件夹 · 工作区外), never as a path climbing out of the folder
+// (../交付/…). The whole path stays in the tooltip of whatever shows it.
+func placeOf(p, dir string) (name, where string) {
+	abs := absIn(dir, p)
+	if dir == "" || !filepath.IsAbs(abs) {
+		return workPath(p, dir), ""
+	}
+	if r, ok := pathUnder(dir, abs); ok {
+		return r, ""
+	}
+	return filepath.Base(abs), folderPlace(filepath.Dir(abs)) + " · " + tx("工作区外")
+}
+
+// placeText is placeOf in one line: the name, then where it is.
+func placeText(p, dir string) string {
+	name, where := placeOf(p, dir)
+	if where == "" {
+		return name
+	}
+	return name + " · " + where
+}
+
+// homeFolders are the folders of a Mac's home by the names Finder gives
+// them.
+var homeFolders = map[string]string{"Desktop": "桌面", "Downloads": "下载", "Documents": "文稿"}
+
+// folderPlace names a folder as a place: its name and 文件夹 (交付 文件夹),
+// a home folder's Desktop by Finder's name for it (桌面 文件夹).
+func folderPlace(d string) string {
+	name := filepath.Base(d)
+	if zh, ok := homeFolders[name]; ok && shortDir(d) == "~/"+name {
+		name = zh
+	}
+	return name + tx(" 文件夹")
 }
 
 // pathUnder is p from inside base, when it is there. The Mac's /tmp and
@@ -685,14 +735,14 @@ func (s *Shell) decide(v *wsView, tk *taskView, a *approval, choice, cmd, what s
 		doing = strings.TrimSpace(what)
 	}
 	if doing == "" {
-		doing = toolVerb(a.req.ToolName)
+		doing = tx(toolVerb(a.req.ToolName))
 	}
 	// The line says what was let through: where it writes, when the command
 	// names that, else why it asked; the command itself is behind its click.
 	dir := taskDir(v, tk)
 	about := ""
 	if to := writeTarget(cmd); to != "" {
-		about = "写到 " + workPath(to, dir)
+		about = tx("写到 ") + placeText(to, dir)
 	}
 	if about == "" {
 		about = oneLine(why)
@@ -790,7 +840,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 		s.agentSource(c, pal, v, q.req.SessionID)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().TextColor(sign) })
-			ui.Text(c, "想先问你").FontSize(13.5).Bold()
+			ui.Text(c, tx("想先问你")).FontSize(13.5).Bold()
 		})
 		for i, qq := range q.req.Questions {
 			ui.Column(c).Key(i).Gap(8).Children(func() {
@@ -803,7 +853,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 					ui.Column(c).Key("detail").Children(func() { markdown.View(c, qq.Detail, pal.md) })
 				}
 				if len(qq.Options) == 0 {
-					textField(c, pal, &q.custom[i], btnM, true).Placeholder("写下你的答案")
+					textField(c, pal, &q.custom[i], btnM, true).Placeholder(tx("写下你的答案"))
 					return
 				}
 				for j, o := range qq.Options {
@@ -820,7 +870,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 					}
 				}
 				own := ownAnswer(q, i)
-				if optionRow(c, pal, len(qq.Options), "自己写一个答案", "", own, qq.MultiSelect) {
+				if optionRow(c, pal, len(qq.Options), tx("自己写一个答案"), "", own, qq.MultiSelect) {
 					if qq.MultiSelect {
 						q.multi[i] = append(q.multi[i][:len(qq.Options)], !own)
 					} else {
@@ -828,7 +878,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 					}
 				}
 				if own {
-					textField(c, pal, &q.custom[i], btnM, true).Placeholder("写下你的答案").Label("你的答案")
+					textField(c, pal, &q.custom[i], btnM, true).Placeholder(tx("写下你的答案")).Label(tx("你的答案"))
 				}
 			})
 		}
@@ -840,7 +890,7 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 				// A terminal session's: its own dialog can take it instead.
 				defer func() {
 					ui.Spacer(c)
-					if button(c, btnSecondary, "在终端里回答").Clicked() {
+					if button(c, btnSecondary, tx("在终端里回答")).Clicked() {
 						select {
 						case q.answer <- nil:
 							q.answered = true
@@ -850,9 +900,12 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 				}()
 			}
 			if !answersReady(q) {
-				usableButton(c, btnPrimary, "提交", false)
-			} else if s.slipButton(c, pal, q, "提交").Clicked() {
+				usableButton(c, btnPrimary, tx("提交"), false)
+			} else if s.slipButton(c, pal, q, tx("提交")).Clicked() {
 				submitAnswers(q)
+				if _, tk := s.taskForSession(q.req.SessionID); tk != nil {
+					focusInput = &tk.input
+				}
 			}
 		})
 	})

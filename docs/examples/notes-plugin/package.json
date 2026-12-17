@@ -1,0 +1,32 @@
+{
+  "name": "notes-helper",
+  "version": "0.1.0",
+  "description": "给 .notes 清单增加进度预览、关键字高亮和插入按钮。",
+  "alcove": {
+    "protocol": 1,
+    "host": "*",
+    "title": "清单助手",
+    "contributes": {
+      "commands": [
+        {"id":"open","title":"查看清单帮助","action":"panel.open","target":"help"},
+        {"id":"board","title":"打开任务看板","action":"tasks.open"},
+        {"id":"saved","title":"标记保存状态","action":"status.update","target":"progress","text":"已保存文件"}
+      ],
+      "keybindings": [{"command":"open","key":"Mod+Shift+L"}],
+      "panels": [
+        {"id":"help","title":"清单帮助","items":[
+          {"text":"在文件栏打开 .notes 文件，点编辑后可以插入清单项。"},
+          {"text":"前往看板","command":"board"}
+        ]}
+      ],
+      "statusBarItems": [{"id":"progress","text":"清单助手","tooltip":"查看用法","command":"open"}],
+      "themes": [{"id":"forest","title":"松林","mode":"dark","accent":"#388568"}],
+      "iconThemes": [{"id":"pages","title":"文稿","icons":{".notes":"text",".csv":"data"}}],
+      "fonts": [{"family":"monospace"}],
+      "languagePacks": [{"locale":"en","displayName":"English","strings":{"tasks":"Task board","plugins":"Plugins","edit":"Edit","done":"Done","settings":"Settings"}}],
+      "syntaxes": [{"id":"notes","title":"清单语法","extensions":[".notes"],"keywords":["NEXT","DONE"],"lineComment":"//"}],
+      "customEditors": [{"id":"list","title":"清单进度","extensions":[".notes"],"preview":"checklist","snippets":[{"title":"插入待办","text":"- [ ] NEXT \n"}]}],
+      "hooks": [{"event":"editor.save.after","command":"saved"}]
+    }
+  }
+}

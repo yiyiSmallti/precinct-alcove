@@ -191,7 +191,9 @@ func dangerInk(t *ui.Theme) ui.Color {
 // fill: on an approval, a question of a plugin's or a review, the one way
 // to say no reads the same, apart from the main action beside it and from
 // 危险's wash, which is for what removes.
-func refusal(label string) bool { return label == "拒绝" || label == "驳回" }
+func refusal(label string) bool {
+	return label == "拒绝" || label == tx("拒绝") || label == "驳回"
+}
 
 func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable bool, tint btnTint) ui.Element {
 	if level == btnSecondary && refusal(label) {

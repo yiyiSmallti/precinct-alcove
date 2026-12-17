@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -43,9 +44,9 @@ func (s *Shell) legacyDSHState() legacyRuntimeState {
 // words a user can act on: the environment is gone, or it is coming back.
 func (s *Shell) legacyDSHMessage() string {
 	if s.legacyDSHState() == legacyPreparing {
-		return s.legacyEnvName() + " " + legacyDSHPreparingTitle + "，" + legacyDSHPreparingNote
+		return s.legacyEnvName() + " " + tx(legacyDSHPreparingTitle) + "，" + tx(legacyDSHPreparingNote)
 	}
-	return s.legacyEnvName() + " " + s.legacyDSHGone() + "。" + legacyDSHGoneNote
+	return s.legacyEnvName() + " " + tx(s.legacyDSHGone()) + "。" + tx(legacyDSHGoneNote)
 }
 
 // What a task with no executor says, in the two parts the one card shows:
@@ -70,14 +71,14 @@ func (s *Shell) legacyDSHGone() string {
 			return "已停止"
 		}
 	}
-	return "没装好"
+	return tx("没装好")
 }
 
 // legacyEnvName is the runtime a legacy task runs on, as the card names it:
 // the older Index, a plugin of its own, so that a card saying it is gone is
 // not read as Index herself being gone while the sidebar says she is fine.
 func (s *Shell) legacyEnvName() string {
-	return "旧版 " + s.runtimeTitle("dsh")
+	return tx("旧版 ") + s.runtimeTitle("dsh")
 }
 
 // legacyTaskNotice is the one card a task with no executor shows: what
@@ -96,15 +97,15 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *f
 	case legacyPreparing:
 		// On its way back: nothing is wrong, so no warning ink and nothing
 		// to do but wait.
-		sp = statusCardSpec{Icon: icClock, Ink: t.TextMuted, Title: name + " " + legacyDSHPreparingTitle, Note: legacyDSHPreparingNote}
+		sp = statusCardSpec{Icon: icClock, Ink: t.TextMuted, Title: name + " " + tx(legacyDSHPreparingTitle), Note: tx(legacyDSHPreparingNote)}
 	case legacyUnavailable:
 		// The title names what is to be updated, in the header's word;
 		// the note says how, so the button stays one verb.
-		sp.Title = wordNeedsUpdate + name + " 才能继续"
+		sp.Title = fmt.Sprintf(tx("需要更新%s 才能继续"), name)
 		if s.legacyDSHGone() == "已停止" {
-			sp.Title = "这个任务用的" + name + " 已停止"
+			sp.Title = tx("这个任务用的") + name + tx(" 已停止")
 		}
-		sp.Note = legacyDSHGoneNote
+		sp.Note = tx(legacyDSHGoneNote)
 		if last != nil {
 			// The card speaks for the one thing that blocks: the executor.
 			// The turn that did not finish first keeps its own words behind
@@ -116,11 +117,11 @@ func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *f
 		}
 		switch {
 		case s.isRemote():
-			sp.Note = "请在这台设备上重新安装 " + name + "。"
+			sp.Note = tx("请在这台设备上重新安装 ") + name + "。"
 		case s.legacyInstalling:
-			sp.Main, sp.MainUsable = "正在重新安装…", false
+			sp.Main, sp.MainUsable = tx("正在重新安装…"), false
 		default:
-			sp.Main, sp.MainUsable = "重新安装", true
+			sp.Main, sp.MainUsable = tx("重新安装"), true
 			sp.MainOn = s.reinstallLegacyDSH
 		}
 	}
@@ -138,7 +139,7 @@ func (s *Shell) reinstallLegacyDSH() {
 		s.post(func() {
 			s.legacyInstalling = false
 			if err != nil {
-				s.legacyInstallErr = "重新安装失败：" + describeInstall(err)
+				s.legacyInstallErr = tx("重新安装失败：") + describeInstall(err)
 			}
 		})
 	}()
