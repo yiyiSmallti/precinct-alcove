@@ -89,6 +89,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		case strings.HasPrefix(s.page, pageView):
 			plugin, id, _ := strings.Cut(strings.TrimPrefix(s.page, pageView), "#")
 			s.onSheet(c, pal, func() { s.pluginPageView(c, pal, plugin, id) })
+		case s.page == pageBotImport:
+			s.onSheet(c, pal, func() { s.botImportView(c, pal) })
 		case strings.HasPrefix(s.page, pageBot):
 			s.onSheet(c, pal, func() { s.botView(c, pal) })
 		case strings.HasPrefix(s.page, pageInbox):
