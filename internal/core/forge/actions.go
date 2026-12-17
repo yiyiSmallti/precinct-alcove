@@ -21,13 +21,19 @@ type Request struct {
 	Reviewers                         []string
 	Comment                           Comment
 	Check                             Check
+	Person                            Person
+	Item                              Item
 }
 
-type Item struct{ Label, Detail string }
+// Item is a commit or a file of a pull request. A file whose forge gives no
+// diff has Old and New instead, what the "file" action reads its diff from.
+type Item struct{ Label, Detail, Path, Old, New string }
 type Result struct {
 	Created int
 	Items   []Item
+	People  []Person
 	Log     string
+	Note    string
 	More    bool
 }
 
@@ -72,17 +78,38 @@ func Execute(ctx context.Context, dir string, o Options, q Request) (Result, err
 		}
 		return c.create(ctx, q)
 	}
+	if q.Action == "people" && q.PR == nil { // for a request yet to be made
+		found, err := c.people(ctx, q.Title)
+		return Result{People: found}, err
+	}
 	p := q.PR
-	if p == nil || p.Number < 1 || !strings.EqualFold(strings.TrimSuffix(p.URL, "/"), repo.Link(p.Number)) || repo.Provider != p.Forge {
+	if p == nil || p.Number < 1 || p.Number != NumberOf(p.URL) || repo.Provider != p.Forge {
 		return Result{}, errors.New("此请求与当前 origin 不匹配")
 	}
+	if c, err = c.at(ctx, p.URL, o); err != nil {
+		return Result{}, err
+	}
 	switch q.Action {
+	case "people":
+		found, err := c.people(ctx, q.Title)
+		return Result{People: found}, err
+	case "invite", "uninvite":
+		if p.State != "open" {
+			return Result{}, errors.New("只能调整开放中的请求的审阅人")
+		}
+		return Result{}, c.invite(ctx, p, q.Person, q.Action == "invite")
+	case "file":
+		if c.Provider != "azure" {
+			return Result{}, unsupported
+		}
+		patch, err := c.azureDiff(ctx, q.Item)
+		return Result{Log: patch}, err
 	case "files", "commits":
 		return c.list(ctx, q)
 	case "log", "rerun":
 		return c.job(ctx, q)
 	case "comment", "reply", "changes":
-		if strings.TrimSpace(q.Body) == "" && !(q.Action == "changes" && c.Provider == "azure") {
+		if strings.TrimSpace(q.Body) == "" && (q.Action != "changes" || c.Provider == "github" || c.Provider == Gitea) {
 			return Result{}, errors.New("请填写评论内容")
 		}
 	case "merge", "auto":
@@ -103,7 +130,9 @@ func (c *client) create(ctx context.Context, q Request) (Result, error) {
 	if title == "" || head == "" || base == "" || base == head {
 		return Result{}, errors.New("请填写标题，并选择不同的源分支和目标分支")
 	}
-	var reviewers []fields
+	if err := checkPeople(c.Provider, q.Reviewers); err != nil {
+		return Result{}, err
+	}
 	var payload fields
 	switch c.Provider {
 	case "github", "gitea":
@@ -118,26 +147,16 @@ func (c *client) create(ctx context.Context, q Request) (Result, error) {
 			title = "Draft: " + title
 		}
 		payload = fields{"source_branch": head, "target_branch": base, "title": title, "description": q.Body}
-		var ids []int
-		for _, id := range q.Reviewers {
-			n, e := strconv.Atoi(id)
-			if e != nil || n < 1 {
-				return Result{}, errors.New("GitLab 审阅人须填写数字用户 ID")
-			}
-			ids = append(ids, n)
-		}
-		if len(ids) > 0 {
-			payload["reviewer_ids"] = ids
+		if len(q.Reviewers) > 0 {
+			payload["reviewer_ids"] = gitlabPeople(q.Reviewers)
 		}
 	case "bitbucket":
-		for _, id := range q.Reviewers {
-			reviewers = append(reviewers, fields{"uuid": "{" + strings.Trim(id, "{}") + "}"})
-		}
 		payload = fields{"title": title, "description": q.Body, "source": fields{"branch": fields{"name": head}}, "destination": fields{"branch": fields{"name": base}}, "draft": q.Draft}
-		if len(reviewers) > 0 {
-			payload["reviewers"] = reviewers
+		if len(q.Reviewers) > 0 {
+			payload["reviewers"] = bitbucketPeople(q.Reviewers)
 		}
 	case "azure":
+		var reviewers []fields
 		for _, id := range q.Reviewers {
 			reviewers = append(reviewers, fields{"id": id})
 		}
@@ -166,7 +185,7 @@ func (c *client) create(ctx context.Context, q Request) (Result, error) {
 	}
 	result := Result{Created: n}
 	if (c.Provider == "github" || c.Provider == "gitea") && len(q.Reviewers) > 0 {
-		if err := c.call(ctx, "POST", c.pull(n)+"/requested_reviewers", fields{"reviewers": q.Reviewers}, nil); err != nil {
+		if err := c.call(ctx, "POST", c.pull(n)+"/requested_reviewers", reviewerFields(q.Reviewers), nil); err != nil {
 			return result, fmt.Errorf("已创建 #%d，但邀请审阅人失败：%w", n, err)
 		}
 	}
@@ -174,6 +193,18 @@ func (c *client) create(ctx context.Context, q Request) (Result, error) {
 }
 
 func (c *client) mutate(ctx context.Context, q Request) error {
+	// These take a verdict without words: the words go as a comment.
+	if (q.Action == "approve" || q.Action == "changes") && strings.TrimSpace(q.Body) != "" && (c.Provider == "gitlab" || c.Provider == "bitbucket" || c.Provider == "azure") {
+		words := q
+		words.Action, q.Body = "comment", ""
+		if err := c.mutate(ctx, q); err != nil {
+			return err
+		}
+		if err := c.mutate(ctx, words); err != nil {
+			return fmt.Errorf("评审结论已提交，但意见没有发出：%w", err)
+		}
+		return nil
+	}
 	p, cm := q.PR, q.Comment
 	path := c.pull(p.Number)
 	post := func(sub string, data fields) error { return c.call(ctx, "POST", path+sub, data, nil) }
@@ -193,10 +224,21 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 			return c.call(ctx, "POST", fmt.Sprintf("/issues/%d/comments", p.Number), fields{"body": q.Body}, nil)
 		case "approve", "changes":
 			event := "APPROVE"
+			if c.Provider == Gitea {
+				event = "APPROVED"
+			}
 			if q.Action == "changes" {
 				event = "REQUEST_CHANGES"
 			}
-			return post("/reviews", fields{"body": q.Body, "event": event, "commit_id": p.Head})
+			var answer struct{ State string }
+			if err := c.call(ctx, "POST", path+"/reviews", fields{"body": q.Body, "event": event, "commit_id": p.Head}, &answer); err != nil {
+				return err
+			}
+			// Gitea keeps a verdict it does not know as an unsubmitted draft.
+			if c.Provider == Gitea && answer.State != event {
+				return fmt.Errorf("Gitea 没有记下这次评审（状态为 %s），请在浏览器里核对", first(answer.State, "空"))
+			}
+			return nil
 		case "close", "reopen":
 			return patch("", fields{"state": state("closed", "open")})
 		case "merge":
@@ -215,8 +257,8 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 			}
 			return nil
 		}
-		if c.Provider != "github" {
-			return unsupported
+		if c.Provider == Gitea {
+			return c.giteaAction(ctx, q)
 		}
 		switch q.Action {
 		case "reply":
@@ -253,10 +295,26 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 			return post("/approve", fields{"sha": p.Head})
 		case "close", "reopen":
 			return put("", fields{"state_event": q.Action})
+		case "changes":
+			return c.gitlabChanges(ctx, p)
 		case "merge", "auto":
-			return put("/merge", fields{"sha": p.Head, "squash": q.Method == "squash", "auto_merge": q.Action == "auto"})
+			data := fields{"sha": p.Head, "squash": q.Method == "squash"}
+			if q.Action == "auto" {
+				// Before 17.11 only the second name is known, and a server
+				// that knows neither would merge at once.
+				data["auto_merge"], data["merge_when_pipeline_succeeds"] = true, true
+			}
+			return put("/merge", data)
 		case "cancelAuto":
-			return post("/cancel_merge_when_pipeline_succeeds", nil)
+			// Refused with a success status: the answer says so.
+			var answer struct{ Status, Message string }
+			if err := c.call(ctx, "POST", path+"/cancel_merge_when_pipeline_succeeds", nil, &answer); err != nil {
+				return err
+			}
+			if answer.Status == "error" {
+				return fmt.Errorf("没能取消自动合并：%s", answer.Message)
+			}
+			return nil
 		}
 	case "bitbucket":
 		switch q.Action {
@@ -275,6 +333,8 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 			return c.call(ctx, method, path+"/comments/"+cm.Thread+"/resolve", nil, nil)
 		case "approve":
 			return post("/approve", nil)
+		case "changes":
+			return post("/request-changes", nil)
 		case "close":
 			return post("/decline", nil)
 		case "merge":
@@ -309,7 +369,7 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 		case "ready":
 			return patch("", fields{"isDraft": false})
 		case "cancelAuto":
-			return patch("", fields{"autoCompleteSetBy": nil})
+			return patch("", fields{"autoCompleteSetBy": fields{"id": nobody}})
 		case "merge", "auto", "approve", "changes":
 			data := fields{"lastMergeSourceCommit": fields{"commitId": p.Head}, "completionOptions": fields{"mergeStrategy": map[string]string{"merge": "noFastForward", "rebase": "rebase", "squash": "squash"}[q.Method], "deleteSourceBranch": false}}
 			if q.Action == "merge" {
@@ -317,7 +377,7 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 				return patch("", data)
 			}
 			var identity struct{ AuthenticatedUser struct{ ID string } }
-			if err := c.get(ctx, "/_apis/connectionData", &identity); err != nil {
+			if err := c.get(ctx, c.root+"/"+c.organization()+"/_apis/connectionData", &identity); err != nil {
 				return err
 			}
 			id := identity.AuthenticatedUser.ID
@@ -336,50 +396,4 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 		}
 	}
 	return unsupported
-}
-
-func (c *client) job(ctx context.Context, q Request) (Result, error) {
-	var out Result
-	job := q.Check.Job
-	if !jobID.MatchString(job) || !slices.Contains(q.PR.Checks, q.Check) {
-		return out, errors.New("找不到检查任务")
-	}
-	switch c.Provider {
-	case "github":
-		endpoint := "/actions/jobs/" + job + "/rerun"
-		args := []string{"run", "view", "--repo", c.Web, "--log-failed"}
-		if q.Check.Workflow {
-			endpoint = "/actions/runs/" + job + "/rerun-failed-jobs"
-			args = append(args, job)
-		} else {
-			args = append(args, "--job", job)
-		}
-		if q.Action == "rerun" {
-			return out, c.call(ctx, "POST", endpoint, nil, nil)
-		}
-		if c.gh == "" {
-			return out, errNoCLI
-		}
-		log, e := runGH(ctx, c.gh, c.env, c.dir, args...)
-		if e != nil {
-			return out, e
-		}
-		out.Log = log
-	case "gitlab":
-		if q.Action == "rerun" {
-			return out, c.call(ctx, "POST", "/jobs/"+job+"/retry", nil, nil)
-		}
-		if e := c.get(ctx, "/jobs/"+job+"/trace", &out.Log); e != nil {
-			return out, e
-		}
-	default:
-		return out, unsupported
-	}
-	if len(out.Log) > 32000 {
-		out.Log = "…（仅显示末尾）\n" + strings.ToValidUTF8(out.Log[len(out.Log)-32000:], "")
-	}
-	if strings.TrimSpace(out.Log) == "" {
-		return out, errors.New("没有可读的失败日志")
-	}
-	return out, nil
 }

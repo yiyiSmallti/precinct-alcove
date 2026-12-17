@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -68,16 +67,31 @@ type PRWatch struct {
 	// its conversation was last seen at: what a read in the background needs.
 	Workspace, Task, Dir string
 	Turn                 int
+	// Listed is set once the session was seen in this Alcove's own task
+	// list: one gone from there since was deleted, and its watch goes too. A
+	// session of the resident host never is.
+	Listed bool
 }
 
+// observe records what changed since the last read. What could not be read in
+// full (Warning) is no change: the verdict and the checks stay as they were
+// known, while the request's state and conflicts are still told.
 func (w *PRWatch) observe(p *forge.PR, turn int) {
 	changed := []string{}
 	same := w.URL == p.URL && p.URL != ""
+	if !same {
+		w.Review, w.Checks = "", ""
+	}
+	// Until one read was whole there is nothing to compare the next with.
+	whole, known := p.Warning == "", w.Review != ""
 	review := map[string]string{"approved": "已批准", "changes_requested": "要求修改"}[p.Review]
 	if review == "" {
 		review = "待评审"
 	}
-	if same && w.Review != review {
+	if !whole {
+		review = w.Review
+	}
+	if known && w.Review != review {
 		changed = append(changed, review)
 	}
 	if p.Mergeable != "" {
@@ -105,7 +119,10 @@ func (w *PRWatch) observe(p *forge.PR, turn int) {
 		names := []rune(strings.Join(failed, "、"))
 		checks += " · " + string(names[:min(160, len(names))])
 	}
-	if same && checks != "" && w.Checks != checks {
+	if !whole {
+		checks = w.Checks
+	}
+	if known && checks != "" && w.Checks != checks {
 		changed = append(changed, checks)
 	}
 	if same && w.State != p.State {
@@ -129,7 +146,7 @@ func (a *App) UpdatePRWatch(ws, id string, p *forge.PR, turn int, enable *bool) 
 func (a *App) updatePRWatch(ws, id, dir string, p *forge.PR, turn int, enable *bool) (PRWatch, error) {
 	sessionPRsMu.Lock()
 	defer sessionPRsMu.Unlock()
-	path := filepath.Join(a.cfg.DataDir, fmt.Sprintf("pr-watch-%x.json", sha256.Sum256([]byte(ws+"\x00"+id))))
+	path := a.prWatchFile(ws, id)
 	var w PRWatch
 	old, err := os.ReadFile(path)
 	if err == nil {
@@ -149,7 +166,10 @@ func (a *App) updatePRWatch(ws, id, dir string, p *forge.PR, turn int, enable *b
 	if dir != "" {
 		w.Dir = dir
 	}
-	if w.Enabled && p != nil && p.Warning == "" {
+	if listed, err := a.sessionListed(ws, id); err == nil && listed {
+		w.Listed = true
+	}
+	if w.Enabled && p != nil {
 		w.observe(p, turn)
 		w.Turn = turn
 	}

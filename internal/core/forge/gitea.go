@@ -35,8 +35,9 @@ var (
 )
 
 type giteaProbe struct {
-	is bool
-	at time.Time
+	is  bool
+	at  time.Time
+	api string // where /version answered, once redirects were followed
 }
 
 const probeTTL = 10 * time.Minute
@@ -55,7 +56,7 @@ func giteaFor(ctx context.Context, dir string, r remote) (*gitea, error) {
 		if err != nil {
 			return nil, err
 		}
-		p = giteaProbe{is: is, at: time.Now()}
+		p = giteaProbe{is: is, at: time.Now(), api: g.api}
 		giteaMu.Lock()
 		giteaBases[r.base] = p
 		giteaMu.Unlock()
@@ -63,16 +64,19 @@ func giteaFor(ctx context.Context, dir string, r remote) (*gitea, error) {
 	if !p.is {
 		return nil, nil
 	}
+	g.api = p.api
 	return g, nil
 }
 
-// probe asks /version: Gitea and Forgejo answer {"version": "..."}.
+// probe asks /version: Gitea and Forgejo answer {"version": "..."}. A server
+// that sends the origin's address on to another of its own (http to https)
+// is spoken to there from then on: a write is never sent through a redirect.
 func (g *gitea) probe(ctx context.Context) (bool, error) {
 	req, err := g.request(ctx, "/version")
 	if err != nil {
 		return false, err
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := following(g.trusts).Do(req)
 	if err != nil {
 		return false, fmt.Errorf("连不上 %s：%w", g.host, err)
 	}
@@ -85,6 +89,11 @@ func (g *gitea) probe(ctx context.Context) (bool, error) {
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&v) != nil || v.Version == "" {
 		return false, nil
+	}
+	if final := resp.Request.URL; g.trusts(final) && final.RawQuery == "" {
+		if api, ok := strings.CutSuffix(final.String(), "/version"); ok {
+			g.api = api
+		}
 	}
 	return true, nil
 }
@@ -140,7 +149,7 @@ func (g *gitea) get(ctx context.Context, path string, v any) error {
 	if err != nil {
 		return err
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := following(g.trusts).Do(req)
 	if err != nil {
 		return fmt.Errorf("连不上 %s：%w", g.host, err)
 	}
@@ -159,9 +168,9 @@ func (g *gitea) get(ctx context.Context, path string, v any) error {
 			msg = http.StatusText(resp.StatusCode)
 		}
 		if g.pass == "" && g.token == "" && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404) {
-			return fmt.Errorf("git 里没有 %s 的凭据，读不到 %s/%s 的 PR（Gitea %d：%s）", g.host, g.owner, g.name, resp.StatusCode, msg)
+			return &statusError{status: resp.StatusCode, text: fmt.Sprintf("git 里没有 %s 的凭据，读不到 %s/%s 的 PR（Gitea %d：%s）", g.host, g.owner, g.name, resp.StatusCode, msg)}
 		}
-		return fmt.Errorf("Gitea %s 答 %d：%s", path, resp.StatusCode, msg)
+		return &statusError{status: resp.StatusCode, text: fmt.Sprintf("Gitea %s 答 %d：%s", path, resp.StatusCode, msg)}
 	}
 	if err := json.Unmarshal(body, v); err != nil {
 		return fmt.Errorf("Gitea %s 答的不是 JSON：%w", path, err)
@@ -202,8 +211,9 @@ type giteaUser struct {
 }
 
 // lookup reads the pull request numbered in known, or else the one whose
-// head is branch in this repository: an open one before closed ones.
-func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
+// head is branch in the repository from (owner/name): an open one before
+// closed ones.
+func (g *gitea) lookup(ctx context.Context, branch, known, from string) (*PR, error) {
 	var p giteaPull
 	if known != "" {
 		n := NumberOf(known)
@@ -219,8 +229,8 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 		// closed one of the same branch.
 		var found bool
 		var err error
-		if p, found, err = g.find(ctx, "open", branch); err == nil && !found {
-			p, found, err = g.find(ctx, "closed", branch)
+		if p, found, err = g.find(ctx, "open", branch, from); err == nil && !found {
+			p, found, err = g.find(ctx, "closed", branch, from)
 		}
 		if err != nil {
 			return nil, err
@@ -245,7 +255,7 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 	}
 	out.Body = p.Body
 	for _, u := range p.Requested {
-		out.Reviewers = append(out.Reviewers, u.Login)
+		out.review(Person{ID: u.Login, Name: u.Login})
 	}
 	out.Draft = p.Draft || wip(p.Title)
 	if p.Head.SHA != "" {
@@ -260,7 +270,11 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 			return nil, err
 		}
 		for _, s := range st.Statuses {
-			out.Checks = append(out.Checks, Check{Name: s.Context, State: giteaCheck(s.Status), URL: s.TargetURL})
+			ck := Check{Name: s.Context, State: giteaCheck(s.Status), URL: absolute(p.HTMLURL, s.TargetURL)}
+			if m := giteaJob.FindStringSubmatch(ck.URL); m != nil && strings.EqualFold(m[1], g.owner+"/"+g.name) {
+				ck.Run, ck.Job = m[2], m[3]
+			}
+			out.Checks = append(out.Checks, ck)
 		}
 	}
 	var comments []struct {
@@ -304,6 +318,13 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 		}
 	}
 	latest := map[string]string{} // each reviewer's latest verdict
+	// A discussion is the comments on one line, whichever review each came
+	// with; its first one says whether it is resolved.
+	type discussion struct {
+		review, comment int64
+		resolved        bool
+	}
+	discussions := map[string]discussion{}
 	for _, r := range reviews {
 		verdict := ""
 		switch r.State {
@@ -332,6 +353,7 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 			Position         int       `json:"position"`
 			OriginalPosition int       `json:"original_position"`
 			CreatedAt        string    `json:"created_at"`
+			Resolver         *giteaUser
 		}
 		if err := g.get(ctx, fmt.Sprintf("%s/pulls/%d/reviews/%d/comments", g.repoPath(), p.Number, r.ID), &lines); err != nil {
 			return nil, err
@@ -347,7 +369,14 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 			if path != "" && line > 0 {
 				path = fmt.Sprintf("%s:%d", path, line)
 			}
-			out.Comments = append(out.Comments, Comment{ID: "rc" + strconv.FormatInt(l.ID, 10), Author: l.User.Login, Body: l.Body, Path: path, At: parseTime(l.CreatedAt)})
+			key := fmt.Sprint(l.Path, "\x00", l.Position, "\x00", l.OriginalPosition)
+			d, ok := discussions[key]
+			if !ok {
+				d = discussion{r.ID, l.ID, l.Resolver != nil}
+				discussions[key] = d
+			}
+			out.Comments = append(out.Comments, Comment{ID: "rc" + strconv.FormatInt(l.ID, 10), Author: l.User.Login, Body: l.Body, Path: path, At: parseTime(l.CreatedAt),
+				Thread: strconv.FormatInt(d.review, 10), Root: strconv.FormatInt(d.comment, 10), Resolvable: true, Resolved: d.resolved})
 		}
 	}
 	for _, v := range latest {
@@ -362,9 +391,9 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 }
 
 // find is the most recently updated pull request in state whose head is
-// branch of this repository, reading page after page to an empty one.
-func (g *gitea) find(ctx context.Context, state, branch string) (giteaPull, bool, error) {
-	full := strings.ToLower(g.owner + "/" + g.name)
+// branch of the repository from, reading page after page to an empty one.
+func (g *gitea) find(ctx context.Context, state, branch, from string) (giteaPull, bool, error) {
+	own := strings.EqualFold(from, g.owner+"/"+g.name)
 	for page := 1; page <= 100; page++ {
 		var list []giteaPull
 		if err := g.get(ctx, fmt.Sprintf("%s/pulls?state=%s&sort=recentupdate&limit=50&page=%d", g.repoPath(), state, page), &list); err != nil {
@@ -374,7 +403,7 @@ func (g *gitea) find(ctx context.Context, state, branch string) (giteaPull, bool
 			return giteaPull{}, false, nil
 		}
 		for _, x := range list {
-			if x.Head.Ref == branch && (x.Head.Repo == nil || strings.ToLower(x.Head.Repo.FullName) == full) {
+			if x.Head.Ref == branch && (x.Head.Repo == nil && own || x.Head.Repo != nil && strings.EqualFold(x.Head.Repo.FullName, from)) {
 				return x, true, nil
 			}
 		}

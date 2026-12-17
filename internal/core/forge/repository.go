@@ -17,6 +17,9 @@ import (
 type Repository struct {
 	Provider, Web, Branch, Base string
 	api, project, collection    string
+	// root is the server the repository's page is on; base also has the
+	// path a Gitea is served under.
+	root, base string
 }
 type Access struct{ Provider, User, Token string }
 
@@ -68,7 +71,7 @@ func identify(r remote, o Options) (Repository, Access, error) {
 	}
 	slug := strings.Join(parts, "/")
 	root := r.scheme + "://" + host
-	repo.Web = root + "/" + slug
+	repo.Web, repo.root, repo.base = root+"/"+slug, root, r.base
 	repo.collection = "/pulls"
 	switch {
 	case host == "github.com":
@@ -76,14 +79,16 @@ func identify(r remote, o Options) (Repository, Access, error) {
 			return repo, a, invalid
 		}
 		repo.Provider = "github"
-		repo.Web = "https://github.com/" + slug
+		repo.root = "https://github.com"
+		repo.Web = repo.root + "/" + slug
 		repo.api = "repos/" + slug
 	case host == "bitbucket.org":
 		if len(parts) != 2 {
 			return repo, a, invalid
 		}
 		repo.Provider = "bitbucket"
-		repo.Web = "https://bitbucket.org/" + slug
+		repo.root = "https://bitbucket.org"
+		repo.Web = repo.root + "/" + slug
 		repo.api = "https://api.bitbucket.org/2.0/repositories/" + slug
 		repo.collection = "/pullrequests"
 	case host == "dev.azure.com" || host == "ssh.dev.azure.com" || strings.HasSuffix(host, ".visualstudio.com"):
@@ -100,7 +105,8 @@ func identify(r remote, o Options) (Repository, Access, error) {
 			return repo, a, invalid
 		}
 		repo.Provider = "azure"
-		repo.project = "https://dev.azure.com/" + parts[0] + "/" + parts[1]
+		repo.root = "https://dev.azure.com"
+		repo.project = repo.root + "/" + parts[0] + "/" + parts[1]
 		repo.Web = repo.project + "/_git/" + parts[3]
 		repo.api = repo.project + "/_apis/git/repositories/" + parts[3]
 		repo.collection = "/pullrequests"
@@ -158,6 +164,7 @@ func connect(ctx context.Context, dir string, r remote, o Options) (*client, err
 	case "gitea":
 		if a.Token != "" {
 			c.g = &gitea{api: r.base + "/api/v1", host: r.host, owner: r.owner, name: r.name, token: a.Token}
+			c.api = c.g.api + c.g.repoPath()
 		} else {
 			g, e := giteaFor(ctx, dir, r)
 			if e != nil || g == nil {
@@ -177,12 +184,21 @@ func connect(ctx context.Context, dir string, r remote, o Options) (*client, err
 	return c, nil
 }
 
+// organization is the Azure organization the repository is in.
+func (c *client) organization() string {
+	org, _, _ := strings.Cut(strings.TrimPrefix(c.project, c.root+"/"), "/")
+	return org
+}
+
 type fields = map[string]any
 
 func (c *client) pull(n int) string { return c.collection + "/" + strconv.Itoa(n) }
 func (c *client) get(ctx context.Context, path string, out any) error {
 	return c.call(ctx, "GET", path, nil, out)
 }
+
+// call asks the forge's API for path: one in the repository, or a whole
+// address on the same service that c itself made.
 func (c *client) call(ctx context.Context, method, path string, data fields, out any) error {
 	var input []byte
 	var err error
@@ -212,20 +228,27 @@ func (c *client) call(ctx context.Context, method, path string, data fields, out
 		raw = []byte(v)
 	} else {
 		endpoint := c.api + path
+		if path != "" && path[0] != '/' && path[0] != '?' && path[0] != '.' {
+			endpoint = path
+		}
+		preview := ""
+	again:
+		target := endpoint
 		if c.Provider == "azure" {
-			if strings.HasPrefix(path, "/_apis/") {
-				org, _, _ := strings.Cut(strings.TrimPrefix(c.project, "https://dev.azure.com/"), "/")
-				endpoint = "https://dev.azure.com/" + org + path
-			}
 			sep := "?"
-			if strings.Contains(endpoint, "?") {
+			if strings.Contains(target, "?") {
 				sep = "&"
 			}
-			endpoint += sep + "api-version=7.1"
+			target += sep + "api-version=7.1" + preview
 		}
-		req, e := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(input))
+		req, e := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(input))
 		if e != nil {
 			return e
+		}
+		if _, text := out.(*string); text {
+			req.Header.Set("Accept", "text/plain, */*;q=0.5")
+		} else {
+			req.Header.Set("Accept", "application/json")
 		}
 		if data != nil {
 			req.Header.Set("Content-Type", "application/json")
@@ -245,25 +268,29 @@ func (c *client) call(ctx context.Context, method, path string, data fields, out
 			req.Header.Set("Authorization", "Bearer "+c.access.Token)
 		}
 		transport := httpClient
-		// Bitbucket serves PR diffstats through a repository-local redirect.
-		// Never forward a token to a redirect outside that repository.
-		if c.Provider == "bitbucket" && method == "GET" {
-			local := *httpClient
-			local.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-				if len(via) > 3 || next.URL.User != nil || !strings.HasPrefix(next.URL.String(), c.api+"/") {
-					return http.ErrUseLastResponse
-				}
-				return nil
-			}
-			transport = &local
+		// Bitbucket serves diffs through a redirect within its API, and the
+		// log of a finished step from a storage that gets no token of ours.
+		// Any service may keep its logs in such a storage.
+		if c.Provider == "bitbucket" || strings.HasSuffix(path, "/log") || strings.HasSuffix(path, "/logs") || strings.HasSuffix(path, "/trace") {
+			transport = following(func(u *url.URL) bool { return strings.HasPrefix(u.String(), c.api+"/") })
+		}
+		if c.Provider == Gitea && c.g != nil {
+			transport = following(c.g.trusts)
 		}
 		resp, e := transport.Do(req)
 		if e != nil {
-			return e
+			return fmt.Errorf("连不上 %s：%w", ProviderName(c.Provider), e)
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
-			return fmt.Errorf("%s 请求失败（HTTP %d），请检查令牌、权限及分支状态", c.Provider, resp.StatusCode)
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+			// Azure refuses a resource still in preview unless the version
+			// says so; nothing was done yet, so any request may be repeated.
+			if c.Provider == "azure" && resp.StatusCode == 400 && preview == "" && bytes.Contains(body, []byte("VssInvalidPreviewVersionException")) {
+				preview = "-preview"
+				goto again
+			}
+			return &statusError{provider: c.Provider, status: resp.StatusCode, message: refusal(body)}
 		}
 		if out == nil {
 			return nil
@@ -284,6 +311,33 @@ func (c *client) call(ctx context.Context, method, path string, data fields, out
 		return fmt.Errorf("%s 返回数据无效：%w", c.Provider, err)
 	}
 	return nil
+}
+
+// refusal is the reason in a refused request's answer, "" when it gives none.
+func refusal(body []byte) string {
+	var v struct {
+		Message json.RawMessage
+		Error   json.RawMessage
+	}
+	if json.Unmarshal(body, &v) != nil {
+		return ""
+	}
+	for _, raw := range []json.RawMessage{v.Message, v.Error} {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			var nested struct{ Message string }
+			if json.Unmarshal(raw, &nested); nested.Message != "" {
+				s = nested.Message
+			} else {
+				s = string(raw) // GitLab names each field that is wrong
+			}
+		}
+		if s = strings.TrimSpace(s); s != "" && s != "null" {
+			r := []rune(s)
+			return string(r[:min(len(r), 300)])
+		}
+	}
+	return ""
 }
 
 // Gitea is also the initial selection on an unrecognized self-hosted origin.

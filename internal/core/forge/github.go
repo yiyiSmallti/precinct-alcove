@@ -40,7 +40,7 @@ func (c *client) githubLookup(ctx context.Context, branch, known string) (*PR, e
 		return nil, err
 	}
 	if err := c.githubThreads(ctx, out); err != nil {
-		out.Warning = "读取评审讨论失败：" + err.Error()
+		out.Note = "读取评审讨论失败：" + err.Error()
 	}
 	sortComments(out.Comments)
 	return out, nil
@@ -98,7 +98,14 @@ func parseGHView(raw []byte) (*PR, error) {
 		Head: v.HeadRefOid, MergedAt: parseTime(v.MergedAt), ClosedAt: parseTime(v.ClosedAt), Checks: []Check{}, Comments: []Comment{}}
 	out.Body, out.Auto, out.NodeID = v.Body, v.AutoMergeRequest != nil, v.ID
 	for _, u := range v.ReviewRequests {
-		out.Reviewers = append(out.Reviewers, first(u.Login, u.Slug, u.Name))
+		id := u.Login
+		if id == "" { // a team: org/team
+			id = first(u.Slug, u.Name)
+			if parts := strings.Split(v.URL, "/"); !strings.Contains(id, "/") && len(parts) > 3 {
+				id = parts[3] + "/" + id
+			}
+		}
+		out.review(Person{ID: id, Name: id})
 	}
 	switch strings.ToUpper(v.State) {
 	case "MERGED":
@@ -250,7 +257,7 @@ func (c *client) githubThreads(ctx context.Context, p *PR) error {
 				path += ":" + strconv.Itoa(t.Line)
 			}
 			if t.Comments.TotalCount > len(t.Comments.Nodes) {
-				p.Warning = "长讨论仅显示前 100 条回复"
+				p.Note = "长讨论仅显示前 100 条回复"
 			}
 			for _, n := range t.Comments.Nodes {
 				p.Comments = append(p.Comments, Comment{ID: fmt.Sprint("rc", n.DatabaseID), Thread: t.ID, Root: fmt.Sprint(t.Comments.Nodes[0].DatabaseID), Path: path, Author: n.Author.Login, Body: n.Body, At: parseTime(n.CreatedAt), Resolved: t.IsResolved, Resolvable: t.ViewerCanResolve || t.ViewerCanUnresolve})

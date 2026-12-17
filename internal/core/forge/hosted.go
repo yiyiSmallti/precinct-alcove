@@ -9,20 +9,29 @@ import (
 	"strings"
 )
 
-func first(vs ...string) string {
+func first[T comparable](vs ...T) T {
+	var zero T
 	for _, v := range vs {
-		if v != "" {
+		if v != zero {
 			return v
 		}
 	}
-	return ""
+	return zero
 }
 
 type member struct {
 	Username, Name, Login, DisplayName string
 	Display                            string `json:"display_name"`
+	Nickname, UUID                     string
 	Vote                               int
+	ID                                 any // a number on GitLab, a GUID on Azure
 }
+
+// key is what the forge's API names the user by.
+func (u member) key() string { return first(strings.Trim(u.UUID, "{}"), idOf(u.ID)) }
+
+// nobody is the Azure identity that takes an auto-complete back.
+const nobody = "00000000-0000-0000-0000-000000000000"
 
 func (u member) label() string { return first(u.Username, u.Login, u.Display, u.DisplayName, u.Name) }
 
@@ -52,9 +61,10 @@ type hostedPull struct {
 	Closed       string `json:"closed_at"`
 	Auto         bool   `json:"merge_when_pipeline_succeeds"`
 	Pipeline     struct {
-		ID     int
-		Status string
-		URL    string `json:"web_url"`
+		ID      int
+		Project int `json:"project_id"`
+		Status  string
+		URL     string `json:"web_url"`
 	} `json:"head_pipeline"`
 
 	Source, Destination bitRef
@@ -66,7 +76,8 @@ type hostedPull struct {
 	SourceRefName, TargetRefName, MergeStatus, ClosedDate string
 	LastMergeSourceCommit                                 struct{ CommitID string }
 	AutoCompleteSetBy                                     *member
-	ForkSource                                            *struct{}
+	ForkSource                                            *struct{ Repository struct{ ID string } }
+	Repository                                            struct{ Project struct{ ID string } }
 }
 
 func (c *client) mapPull(h hostedPull) *PR {
@@ -84,7 +95,7 @@ func (c *client) mapPull(h hostedPull) *PR {
 		}
 	}
 	for _, u := range h.Reviewers {
-		p.Reviewers = append(p.Reviewers, u.label())
+		p.review(Person{ID: u.key(), Name: u.label()})
 		if u.Vote < 0 {
 			p.Review = "changes_requested"
 		} else if u.Vote > 0 && p.Review == "" {
@@ -107,7 +118,7 @@ func (c *client) mapPull(h hostedPull) *PR {
 			}
 		}
 	case "azure":
-		p.Number, p.Branch, p.Base, p.Head, p.Auto = h.PullRequestID, strings.TrimPrefix(h.SourceRefName, "refs/heads/"), strings.TrimPrefix(h.TargetRefName, "refs/heads/"), h.LastMergeSourceCommit.CommitID, h.AutoCompleteSetBy != nil
+		p.Number, p.Branch, p.Base, p.Head, p.Auto = h.PullRequestID, strings.TrimPrefix(h.SourceRefName, "refs/heads/"), strings.TrimPrefix(h.TargetRefName, "refs/heads/"), h.LastMergeSourceCommit.CommitID, h.AutoCompleteSetBy != nil && h.AutoCompleteSetBy.key() != nobody
 	}
 	if h.Conflict || h.GitStatus == "conflict" || h.MergeStatus == "conflicts" {
 		p.Mergeable = "conflicting"
@@ -118,7 +129,13 @@ func (c *client) mapPull(h hostedPull) *PR {
 	return p
 }
 
-func (c *client) find(ctx context.Context, branch string) (int, error) {
+// find is the number of the branch's request: from this repository, or from
+// its fork from.
+func (c *client) find(ctx context.Context, branch string, from *source) (int, error) {
+	home := source{full: strings.TrimPrefix(c.Web, c.root+"/")}
+	if from != nil {
+		home = *from
+	}
 	// Query active requests first so a reused branch cannot hide its open review.
 	for _, open := range []bool{true, false} {
 		var list []hostedPull
@@ -128,6 +145,7 @@ func (c *client) find(ctx context.Context, branch string) (int, error) {
 			q.Set("source_branch", branch)
 			q.Set("scope", "all")
 			q.Set("order_by", "updated_at")
+			q.Set("per_page", "100")
 			q.Set("state", "all")
 			if open {
 				q.Set("state", "opened")
@@ -136,7 +154,7 @@ func (c *client) find(ctx context.Context, branch string) (int, error) {
 				return 0, err
 			}
 		case "bitbucket":
-			q.Set("q", "source.branch.name="+strconv.Quote(branch))
+			q.Set("q", "source.branch.name="+strconv.Quote(branch)+" AND source.repository.full_name="+strconv.Quote(home.full))
 			q.Set("sort", "-updated_on")
 			if open {
 				q.Set("state", "OPEN")
@@ -151,6 +169,9 @@ func (c *client) find(ctx context.Context, branch string) (int, error) {
 			list = page.Values
 		case "azure":
 			q.Set("searchCriteria.sourceRefName", "refs/heads/"+branch)
+			if from != nil {
+				q.Set("searchCriteria.sourceRepositoryId", from.id)
+			}
 			q.Set("searchCriteria.status", "all")
 			if open {
 				q.Set("searchCriteria.status", "active")
@@ -163,10 +184,17 @@ func (c *client) find(ctx context.Context, branch string) (int, error) {
 		}
 		for _, v := range list {
 			p := c.mapPull(v)
-			if p.Branch != branch || p.Number <= 0 || v.ForkSource != nil || v.SourceID != 0 && v.TargetID != 0 && v.SourceID != v.TargetID {
+			if p.Branch != branch || p.Number <= 0 {
 				continue
 			}
-			if n := v.Source.Repository.Full; n != "" && !strings.EqualFold(n, strings.TrimPrefix(c.Web, "https://bitbucket.org/")) {
+			if from == nil && (v.ForkSource != nil || v.SourceID != 0 && v.TargetID != 0 && v.SourceID != v.TargetID) {
+				continue
+			}
+			if from != nil && (c.Provider == "gitlab" && strconv.Itoa(v.SourceID) != from.id ||
+				c.Provider == "azure" && (v.ForkSource == nil || !strings.EqualFold(v.ForkSource.Repository.ID, from.id))) {
+				continue
+			}
+			if n := v.Source.Repository.Full; c.Provider == "bitbucket" && (n != "" || from != nil) && !strings.EqualFold(n, home.full) {
 				continue
 			}
 			if p.State != "open" {
@@ -183,10 +211,10 @@ func (c *client) find(ctx context.Context, branch string) (int, error) {
 	return 0, nil
 }
 
-func (c *client) lookup(ctx context.Context, branch string, n int) (*PR, error) {
+func (c *client) lookup(ctx context.Context, branch string, n int, from *source) (*PR, error) {
 	if n == 0 {
 		var err error
-		n, err = c.find(ctx, branch)
+		n, err = c.find(ctx, branch, from)
 		if err != nil || n == 0 {
 			return nil, err
 		}
@@ -205,7 +233,7 @@ func (c *client) lookup(ctx context.Context, branch string, n int) (*PR, error) 
 	case "bitbucket":
 		c.bitbucketInfo(ctx, p)
 	case "azure":
-		c.azureInfo(ctx, p)
+		c.azureInfo(ctx, p, h.Repository.Project.ID)
 	}
 	sortComments(p.Comments)
 	return p, nil
@@ -222,27 +250,81 @@ func checkState(s string) string {
 	}
 	return "pending"
 }
-func (p *PR) warn(label string, err error) bool {
+
+// warn records that the verdict or the checks could not be read, note that
+// something else could not.
+func (p *PR) warn(label string, err error) bool { return addLine(&p.Warning, label, err) }
+func (p *PR) note(label string, err error) bool { return addLine(&p.Note, label, err) }
+
+func addLine(to *string, label string, err error) bool {
 	if err == nil {
 		return false
 	}
-	p.Warning += label + "：" + err.Error() + "\n"
+	*to += label + "：" + err.Error() + "\n"
 	return true
 }
+
+// pagesMax bounds how much of a list is read: a thousand entries.
+const pagesMax = 10
+
+// pages reads a list page after page; whole is false when it goes on after
+// the last one read.
+func pages[T any](ctx context.Context, c *client, path string) (all []T, whole bool, err error) {
+	for page := 1; page <= pagesMax; page++ {
+		if c.Provider == "bitbucket" {
+			var one struct {
+				Next   string
+				Values []T
+			}
+			if err := c.get(ctx, fmt.Sprintf("%s?pagelen=100&page=%d", path, page), &one); err != nil {
+				return all, false, err
+			}
+			if all = append(all, one.Values...); one.Next == "" {
+				return all, true, nil
+			}
+			continue
+		}
+		var one []T
+		if err := c.get(ctx, fmt.Sprintf("%s?per_page=100&page=%d", path, page), &one); err != nil {
+			return all, false, err
+		}
+		if all = append(all, one...); len(one) < 100 {
+			return all, true, nil
+		}
+	}
+	return all, false, nil
+}
+
 func (c *client) gitlabInfo(ctx context.Context, p *PR, h hostedPull) {
 	path := c.pull(p.Number)
 	var approvals struct{ Approved bool }
 	if !p.warn("审批", c.get(ctx, path+"/approvals", &approvals)) && approvals.Approved && p.Review == "" {
 		p.Review = "approved"
 	}
+	// Who asked for changes: the approvals do not say.
+	var reviewers []struct{ State string }
+	if !p.warn("审阅人", c.get(ctx, path+"/reviewers?per_page=100", &reviewers)) {
+		for _, r := range reviewers {
+			if r.State == "requested_changes" {
+				p.Review = "changes_requested"
+			}
+		}
+	}
 	if h.Pipeline.ID > 0 {
-		var jobs []struct {
+		type job struct {
 			ID           int
 			Name, Status string
 			Web          string `json:"web_url"`
 			Allow        bool   `json:"allow_failure"`
 		}
-		if p.warn("流水线", c.get(ctx, fmt.Sprintf("/pipelines/%d/jobs?per_page=100", h.Pipeline.ID), &jobs)) || len(jobs) == 0 {
+		pipeline, project := fmt.Sprintf("/pipelines/%d/jobs", h.Pipeline.ID), ""
+		if h.Pipeline.Project > 0 && h.TargetID > 0 && h.Pipeline.Project != h.TargetID {
+			// It ran in the fork the request came from.
+			project = strconv.Itoa(h.Pipeline.Project)
+			pipeline = c.root + "/api/v4/projects/" + project + pipeline
+		}
+		jobs, whole, err := pages[job](ctx, c, pipeline)
+		if p.warn("流水线", err) || len(jobs) == 0 {
 			p.Checks = append(p.Checks, Check{Name: "流水线", State: checkState(h.Pipeline.Status), URL: h.Pipeline.URL})
 		} else {
 			for _, j := range jobs {
@@ -250,14 +332,14 @@ func (c *client) gitlabInfo(ctx context.Context, p *PR, h hostedPull) {
 				if j.Allow && (state == "failure" || j.Status == "manual") {
 					state = "skipped"
 				}
-				p.Checks = append(p.Checks, Check{Name: j.Name, State: state, URL: j.Web, Job: strconv.Itoa(j.ID)})
+				p.Checks = append(p.Checks, Check{Name: j.Name, State: state, URL: j.Web, Job: strconv.Itoa(j.ID), Run: project})
 			}
-			if len(jobs) == 100 {
-				p.Warning += "仅显示前 100 项检查\n"
+			if !whole {
+				p.Note += fmt.Sprintf("仅显示前 %d 项检查\n", len(jobs))
 			}
 		}
 	}
-	var discussions []struct {
+	type discussion struct {
 		ID    string
 		Notes []struct {
 			ID                           int
@@ -271,11 +353,12 @@ func (c *client) gitlabInfo(ctx context.Context, p *PR, h hostedPull) {
 			}
 		}
 	}
-	if p.warn("讨论", c.get(ctx, path+"/discussions?per_page=100", &discussions)) {
+	discussions, whole, err := pages[discussion](ctx, c, path+"/discussions")
+	if p.note("讨论", err) {
 		return
 	}
-	if len(discussions) == 100 {
-		p.Warning += "仅显示前 100 个讨论\n"
+	if !whole {
+		p.Note += fmt.Sprintf("仅显示前 %d 个讨论\n", len(discussions))
 	}
 	for _, d := range discussions {
 		for _, n := range d.Notes {
@@ -292,40 +375,40 @@ func (c *client) gitlabInfo(ctx context.Context, p *PR, h hostedPull) {
 }
 
 func (c *client) bitbucketInfo(ctx context.Context, p *PR) {
-	var checks struct {
-		Next   string
-		Values []struct{ Name, Key, State, URL string }
-	}
-	if p.Head != "" && !p.warn("检查", c.get(ctx, "/commit/"+url.PathEscape(p.Head)+"/statuses?pagelen=100", &checks)) {
-		for _, s := range checks.Values {
-			p.Checks = append(p.Checks, Check{Name: first(s.Name, s.Key), URL: s.URL, State: checkState(s.State)})
+	type status struct{ Name, Key, State, URL string }
+	if p.Head != "" {
+		checks, whole, err := pages[status](ctx, c, "/commit/"+url.PathEscape(p.Head)+"/statuses")
+		if !p.warn("检查", err) && !whole {
+			p.Note += fmt.Sprintf("仅显示前 %d 项检查\n", len(checks))
 		}
-		if checks.Next != "" {
-			p.Warning += "仅显示前 100 项检查\n"
-		}
-	}
-	var comments struct {
-		Next   string
-		Values []struct {
-			ID      int
-			Deleted bool
-			User    member
-			Content struct{ Raw string }
-			Created string `json:"created_on"`
-			Inline  struct {
-				Path string
-				To   int
+		for _, s := range checks {
+			ck := Check{Name: first(s.Name, s.Key), URL: s.URL, State: checkState(s.State)}
+			if m := bitbucketRun.FindStringSubmatch(s.URL); m != nil && strings.EqualFold(c.root+"/"+m[1], c.Web) {
+				ck.Job = m[2]
 			}
-			Resolution *struct{}
+			p.Checks = append(p.Checks, ck)
 		}
 	}
-	if p.warn("评论", c.get(ctx, c.pull(p.Number)+"/comments?pagelen=100", &comments)) {
+	type comment struct {
+		ID      int
+		Deleted bool
+		User    member
+		Content struct{ Raw string }
+		Created string `json:"created_on"`
+		Inline  struct {
+			Path string
+			To   int
+		}
+		Resolution *struct{}
+	}
+	comments, whole, err := pages[comment](ctx, c, c.pull(p.Number)+"/comments")
+	if p.note("评论", err) {
 		return
 	}
-	if comments.Next != "" {
-		p.Warning += "仅显示前 100 条评论\n"
+	if !whole {
+		p.Note += fmt.Sprintf("仅显示前 %d 条评论\n", len(comments))
 	}
-	for _, n := range comments.Values {
+	for _, n := range comments {
 		if n.Deleted {
 			continue
 		}
@@ -334,7 +417,7 @@ func (c *client) bitbucketInfo(ctx context.Context, p *PR) {
 	}
 }
 
-func (c *client) azureInfo(ctx context.Context, p *PR) {
+func (c *client) azureInfo(ctx context.Context, p *PR, project string) {
 	path := c.pull(p.Number)
 	var checks struct {
 		Value []struct {
@@ -354,8 +437,13 @@ func (c *client) azureInfo(ctx context.Context, p *PR) {
 			continue
 		}
 		seen[name] = true
-		p.Checks = append(p.Checks, Check{Name: name, URL: s.TargetURL, State: checkState(s.State)})
+		ck := Check{Name: name, URL: s.TargetURL, State: checkState(s.State)}
+		if m := azureRun.FindStringSubmatch(s.TargetURL); m != nil && strings.EqualFold(m[1], c.project) {
+			ck.Job = m[2]
+		}
+		p.Checks = append(p.Checks, ck)
 	}
+	c.azureBuilds(ctx, p, project)
 	var threads struct {
 		Value []struct {
 			ID            int
@@ -369,7 +457,7 @@ func (c *client) azureInfo(ctx context.Context, p *PR) {
 			}
 		}
 	}
-	if p.warn("讨论", c.get(ctx, path+"/threads", &threads)) {
+	if p.note("讨论", c.get(ctx, path+"/threads", &threads)) {
 		return
 	}
 	for _, t := range threads.Value {
@@ -379,5 +467,49 @@ func (c *client) azureInfo(ctx context.Context, p *PR) {
 			}
 			p.Comments = append(p.Comments, Comment{ID: fmt.Sprintf("%d-%d", t.ID, n.ID), Thread: strconv.Itoa(t.ID), Root: strconv.Itoa(t.Comments[0].ID), Author: n.Author.label(), Body: n.Content, At: parseTime(n.PublishedDate), Path: t.ThreadContext.FilePath, Resolvable: t.Status != "", Resolved: t.Status != "" && t.Status != "active" && t.Status != "pending"})
 		}
+	}
+}
+
+// azureBuilds adds the builds a branch policy runs for the request: Azure
+// keeps them with the policy, apart from the statuses others report.
+func (c *client) azureBuilds(ctx context.Context, p *PR, project string) {
+	if project == "" || p.State != "open" {
+		return
+	}
+	var list struct {
+		Value []struct {
+			EvaluationID, Status string
+			Configuration        struct {
+				Type     struct{ DisplayName string }
+				Settings struct{ DisplayName string }
+			}
+			Context struct {
+				BuildID             int
+				BuildDefinitionName string
+				IsExpired           bool
+			}
+		}
+	}
+	artifact := fmt.Sprintf("vstfs:///CodeReview/CodeReviewId/%s/%d", project, p.Number)
+	if p.warn("构建策略", c.get(ctx, c.project+"/_apis/policy/evaluations?artifactId="+url.QueryEscape(artifact), &list)) {
+		return
+	}
+	for _, v := range list.Value {
+		if v.Configuration.Type.DisplayName != "Build" || v.Status == "notApplicable" {
+			continue
+		}
+		ck := Check{Name: first(v.Configuration.Settings.DisplayName, v.Context.BuildDefinitionName, "构建"), Run: v.EvaluationID, State: "pending"}
+		switch {
+		case v.Context.IsExpired: // the target moved on: it has to run again
+		case v.Status == "approved":
+			ck.State = "success"
+		case v.Status == "rejected", v.Status == "broken":
+			ck.State = "failure"
+		}
+		if v.Context.BuildID > 0 {
+			ck.Job = strconv.Itoa(v.Context.BuildID)
+			ck.URL = c.project + "/_build/results?buildId=" + ck.Job
+		}
+		p.Checks = append(p.Checks, ck)
 	}
 }

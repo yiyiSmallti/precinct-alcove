@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,6 +35,9 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			ready = false
 		}
 	}
+	if q.Person.ID != "" {
+		line(first(q.Person.Name, q.Person.ID) + " · " + q.Person.ID)
+	}
 	switch q.Action {
 	case "access":
 		line("将为此仓库保存或替换 " + forge.ProviderName(d.provider) + " 访问令牌。")
@@ -41,7 +45,8 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if q.Title == "" {
 			line("按当前分支查找并替换本会话的关联。")
 		} else {
-			line("将此会话关联到 " + q.Repo.Link(mustPRNumber(q.Title)))
+			link, _ := prLinkOf(q.Repo, q.Title)
+			line("将此会话关联到 " + link)
 		}
 	case "create":
 		title := q.Title
@@ -49,13 +54,27 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			title = "草稿 · " + title
 		}
 		line(title + " · " + q.Repo.Branch + " → " + q.Base)
-		if len(q.Reviewers) > 0 {
-			line("邀请 " + strings.Join(q.Reviewers, "、"))
+		if len(d.asked) > 0 {
+			var names []string
+			for _, who := range d.asked {
+				names = append(names, who.Name)
+			}
+			line("邀请 " + strings.Join(names, "、"))
 		}
 	case "fix":
 		line("以下内容会追加到输入框。请检查是否含有敏感信息，再发送给代理。")
 	case "auto":
-		line("条件满足后，平台可直接合并此请求。")
+		line("条件满足后，平台可直接合并此请求。没有需要等待的检查时，会立刻合并。")
+	case "changes":
+		line("此操作会更新远端仓库。")
+		if q.PR.Forge == "gitlab" {
+			line("你在 GitLab 上还没提交的评审草稿会一起发出。")
+		}
+	case "rerun":
+		line("此操作会更新远端仓库。")
+		if q.PR.Forge == "bitbucket" {
+			line("Bitbucket 会按同一目标新开一条流水线。")
+		}
 	default:
 		line("此操作会更新远端仓库。")
 	}
@@ -76,7 +95,19 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	})
 }
 
-func mustPRNumber(v string) int { n, _ := strconv.Atoi(strings.TrimSpace(v)); return n }
+// prLinkOf reads what the user linked a request by, its number in the
+// repository or its whole address: one in the repository origin was forked
+// from has no number here.
+func prLinkOf(repo forge.Repository, text string) (string, int) {
+	text = strings.TrimSpace(text)
+	if n, err := strconv.Atoi(strings.TrimPrefix(text, "#")); err == nil && n > 0 {
+		return repo.Link(n), n
+	}
+	if n := forge.NumberOf(text); n > 0 && (strings.HasPrefix(text, "https://") || strings.HasPrefix(text, "http://")) {
+		return text, n
+	}
+	return "", 0
+}
 
 func (s *Shell) prForm(c *ui.Context, pal *palette, v *wsView, tk *taskView, ready bool) {
 	d := tk.pr.desk
@@ -115,9 +146,10 @@ func (s *Shell) prForm(c *ui.Context, pal *palette, v *wsView, tk *taskView, rea
 			d.ask("access", nil, forge.Comment{}, forge.Check{})
 		}
 	case "关联":
-		hint("填写此仓库的 PR 或 MR 编号。留空时重新查找当前分支。")
-		field(&d.number, "请求编号")
-		if smallUsableButton(c, btnPrimary, "关联请求", ready && (d.number == "" || mustPRNumber(d.number) > 0)).Clicked() {
+		hint("填写此仓库的 PR 或 MR 编号。请求在上游仓库时，粘贴它的完整链接。留空时重新查找当前分支。")
+		field(&d.number, "请求编号或链接")
+		link, _ := prLinkOf(d.repo, d.number)
+		if smallUsableButton(c, btnPrimary, "关联请求", ready && (strings.TrimSpace(d.number) == "" || link != "")).Clicked() {
 			d.ask("lookup", nil, forge.Comment{}, forge.Check{})
 			d.pending.Title = strings.TrimSpace(d.number)
 		}
@@ -130,8 +162,20 @@ func (s *Shell) prForm(c *ui.Context, pal *palette, v *wsView, tk *taskView, rea
 		field(&d.title, "标题")
 		field(&d.base, "目标分支")
 		well(c, pal).Padding(8).Children(func() { bareArea(c.Key("pr-description"), &d.description, 13, 4).Placeholder("说明（可选）") })
-		how := map[string]string{"gitlab": "数字用户 ID", "azure": "身份 GUID", "bitbucket": "用户 UUID", "github": "登录名", forge.Gitea: "登录名"}
-		field(&d.reviewers, "审阅人"+how[d.repo.Provider]+"（可选，逗号分隔）")
+		for i, who := range d.asked {
+			ui.Row(c).Key("asked:" + who.ID).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "审阅人 "+who.Name).FontSize(13).Selectable()
+				if smallButton(c, btnGhost, "移除").Clicked() {
+					d.asked = append(d.asked[:i:i], d.asked[i+1:]...)
+				}
+			})
+		}
+		s.prSeek(c, pal, v, tk, nil, ready, func(who forge.Person) {
+			if !slices.ContainsFunc(d.asked, func(p forge.Person) bool { return p.ID == who.ID }) {
+				d.asked = append(d.asked, who)
+			}
+			d.found, d.seek, d.sought = nil, "", ""
+		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() { toggle(c, &d.draft).Label("草稿"); ui.Text(c, "草稿").FontSize(13) })
 		if smallUsableButton(c, btnPrimary, "创建请求", ready && strings.TrimSpace(d.title) != "" && strings.TrimSpace(d.base) != "" && d.base != d.repo.Branch).Clicked() {
 			d.ask("create", nil, forge.Comment{}, forge.Check{})
@@ -220,14 +264,9 @@ func (s *Shell) prDiscussion(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		if d.reply.ID != "" || pr.State != "open" {
 			return
 		}
-		if pr.Forge == "github" || pr.Forge == forge.Gitea {
-			if smallUsableButton(c, btnSecondary, "请求修改", ready && strings.TrimSpace(d.body) != "").Clicked() {
-				d.ask("changes", pr, forge.Comment{}, forge.Check{})
-			}
-		} else if d.body != "" {
-			return
-		}
-		if pr.Forge == "azure" && smallUsableButton(c, btnSecondary, "请求修改", ready).Clicked() {
+		// GitHub and Gitea take no request for changes without its reason.
+		reason := strings.TrimSpace(d.body) != "" || pr.Forge != "github" && pr.Forge != forge.Gitea
+		if smallUsableButton(c, btnSecondary, "请求修改", ready && reason).Clicked() {
 			d.ask("changes", pr, forge.Comment{}, forge.Check{})
 		}
 		if smallUsableButton(c, btnSecondary, "批准", ready).Clicked() {
@@ -324,14 +363,87 @@ func (d *prWorkbench) prMerge(c *ui.Context, pal *palette, pr *forge.PR, ready b
 		})
 		ui.Row(c).Wrap().Gap(8).Children(func() {
 			action("merge", pr.Head != "" && pr.Mergeable != "conflicting")
-			if pr.Forge == "github" || pr.Forge == "gitlab" || pr.Forge == "azure" {
-				if pr.Auto {
-					action("cancelAuto", true)
-				} else {
-					action("auto", pr.Head != "")
-				}
+			switch {
+			case pr.Forge == "bitbucket":
+			case pr.Forge == forge.Gitea: // does not say whether it is on
+				action("auto", pr.Head != "")
+				action("cancelAuto", true)
+			case pr.Auto:
+				action("cancelAuto", true)
+			default:
+				action("auto", pr.Head != "")
+			}
+		})
+		if pr.Forge == "bitbucket" {
+			ui.Text(c, "Bitbucket 没有开放自动合并的接口").FontSize(13).TextColor(pal.subtle)
+		}
+	}
+	action("close", true)
+}
+
+// prReviewers is who is asked to review, with the way to take one off and to
+// ask another while the request is open.
+func (s *Shell) prReviewers(c *ui.Context, pal *palette, v *wsView, tk *taskView, ready bool) {
+	d, pr := tk.pr.desk, tk.pr.pr
+	ask := func(action string, who forge.Person) {
+		d.ask(action, pr, forge.Comment{}, forge.Check{})
+		d.pending.Person = who
+	}
+	if len(pr.Reviewers) == 0 {
+		ui.Text(c, "暂无指派的审阅人").FontSize(13).TextColor(pal.subtle)
+	}
+	for i, name := range pr.Reviewers {
+		ui.Row(c).Key(fmt.Sprintf("reviewer:%d", i)).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, name).FontSize(13).Selectable()
+			if pr.State == "open" && i < len(pr.People) && pr.People[i].ID != "" && smallUsableButton(c, btnGhost, "移除", ready).Label("移除 "+name).Clicked() {
+				ask("uninvite", pr.People[i])
 			}
 		})
 	}
-	action("close", true)
+	if pr.State == "open" {
+		s.prSeek(c, pal, v, tk, pr, ready, func(who forge.Person) { ask("invite", who) })
+	}
+}
+
+// prSeek finds a reviewer by name: pick takes the one chosen, or what was
+// typed when the forge can be asked for it as it is.
+func (s *Shell) prSeek(c *ui.Context, pal *palette, v *wsView, tk *taskView, pr *forge.PR, ready bool, pick func(forge.Person)) {
+	d := tk.pr.desk
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		textField(c.Key("pr-seek"), pal, &d.seek, btnM, true).Label("查找审阅人").Placeholder("审阅人的姓名或账号").Grow(1).MinWidth(0)
+		text := strings.TrimSpace(d.seek)
+		if smallUsableButton(c, btnSecondary, "查找", ready && text != "").Clicked() {
+			s.runWorkbench(v, tk, forge.Request{Repo: d.repo, PR: pr, Action: "people", Title: text})
+		}
+	})
+	row := func(who forge.Person, label string) {
+		ui.Row(c).Key("found:" + who.ID).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(13).Selectable()
+			if smallUsableButton(c, btnGhost, "选择", ready).Label("选择 " + who.Name).Clicked() {
+				pick(who)
+			}
+		})
+	}
+	listed := false
+	typed := forge.PersonID(d.repo.Provider, d.seek)
+	for _, who := range d.found {
+		listed = listed || who.ID == typed
+		row(who, who.Name)
+	}
+	if d.sought != "" && len(d.found) == 0 {
+		ui.Text(c, "没有找到「"+d.sought+"」").FontSize(13).TextColor(pal.subtle)
+	}
+	// A team, or someone the search does not list: by id.
+	if typed != "" && !listed {
+		row(forge.Person{ID: typed, Name: typed}, "直接使用 "+typed)
+	}
+}
+
+func first(vs ...string) string {
+	for _, v := range vs {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

@@ -55,7 +55,8 @@ func TestPRWorkbenchSecret(t *testing.T) {
 		}
 	}
 	a := &App{cfg: Config{DataDir: data, Secrets: &credentials.MemorySecrets{}}}
-	access := forge.Access{Token: "{{SECRET_4ju3sn5t}}", Provider: "gitlab"}
+	const sample = "fixture"
+	access := forge.Access{Token: sample, Provider: "gitlab"}
 	web := "https://code.example/org/proj"
 	if e := a.SavePRAccess(t.Context(), dir, web, access); e != nil {
 		t.Fatal(e)

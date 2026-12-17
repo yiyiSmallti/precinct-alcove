@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 )
 
 type prWatchView struct {
@@ -30,18 +32,22 @@ func prNotices(c *ui.Context, pal *palette, tk *taskView, turn int, last bool) {
 }
 
 type prWorkbench struct {
-	open, busy                                  bool
-	dir, tab, err, note                         string
-	repo                                        forge.Repository
-	token, user, provider                       string
-	title, base, reviewers, description, number string
-	draft                                       bool
-	method, body                                string
-	reply                                       forge.Comment
-	pending                                     *forge.Request
-	page                                        int
-	result                                      forge.Result
-	logJob, expanded, loaded                    string
+	open, busy                       bool
+	dir, tab, err, note              string
+	repo                             forge.Repository
+	token, user, provider            string
+	title, base, description, number string
+	seek                             string         // the reviewer looked for
+	sought                           string         // what found answers; "" before a search
+	found                            []forge.Person // whom the search found
+	asked                            []forge.Person // whom a new request will ask
+	draft                            bool
+	method, body                     string
+	reply                            forge.Comment
+	pending                          *forge.Request
+	page                             int
+	result                           forge.Result
+	logJob, expanded, loaded         string
 }
 
 func (s *Shell) prWorkbenchLink(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
@@ -84,7 +90,9 @@ func (d *prWorkbench) ask(action string, pr *forge.PR, cm forge.Comment, ck forg
 	switch action {
 	case "create":
 		q.Title, q.Base, q.Draft, q.Body = d.title, d.base, d.draft, d.description
-		q.Reviewers = strings.FieldsFunc(d.reviewers, func(r rune) bool { return strings.ContainsRune(",， \n\t", r) })
+		for _, who := range d.asked {
+			q.Reviewers = append(q.Reviewers, who.ID)
+		}
 	case "reply", "comment", "changes", "approve":
 		q.Body = strings.TrimSpace(d.body)
 		if action == "comment" && cm.ID != "" {
@@ -172,11 +180,7 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 		case "watch":
 			watch, err = s.App.WatchPR(ws, id, dir, q.PR, turn, enable)
 		case "lookup":
-			n, _ := strconv.Atoi(q.Title)
-			known := ""
-			if n > 0 {
-				known = q.Repo.Link(n)
-			}
+			known, n := prLinkOf(q.Repo, q.Title)
 			linked, err = s.App.SessionPullRequest(ctx, ws, dir, known)
 			if err == nil && linked == nil && known != "" {
 				err = fmt.Errorf("没有找到 #%d", n)
@@ -209,6 +213,15 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 					d.logJob = q.Check.Job
 					d.loaded = prListKey(q.Action, q.PR)
 				}
+			case "file":
+				// The list may have been read again meanwhile.
+				if i := slices.IndexFunc(d.result.Items, func(it forge.Item) bool { return it == q.Item }); err == nil && i >= 0 {
+					d.result.Items[i].Detail = out.Log
+				}
+			case "people":
+				if err == nil {
+					d.found, d.sought = out.People, q.Title
+				}
 			case "watch":
 				if err == nil {
 					p.watch = prWatchView{watch, nil}
@@ -232,13 +245,16 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 			default:
 				if out.Created > 0 {
 					p.linkRead, p.linkNum, p.linkURL, p.pr = true, out.Created, q.Repo.Link(out.Created), nil
-					d.tab, d.title, d.description, d.reviewers, d.draft = "", "", "", "", false
+					d.tab, d.title, d.description, d.draft, d.asked = "", "", "", false, nil
 				}
 				if err == nil {
 					d.note = prActionNames[q.Action] + "成功"
 					if q.Action == "reply" || q.Action == "approve" || q.Action == "changes" || q.Action == "comment" {
 						d.body = ""
 						d.reply = forge.Comment{}
+					}
+					if q.Action == "invite" || q.Action == "uninvite" {
+						d.found, d.seek, d.sought = nil, "", ""
 					}
 				}
 				p.at = time.Time{}
@@ -252,6 +268,7 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 var prActionNames = map[string]string{
 	"create": "创建请求", "lookup": "关联请求", "comment": "发表评论", "reply": "回复讨论", "resolve": "解决讨论", "unresolve": "重新打开讨论",
 	"approve": "批准", "changes": "请求修改", "close": "关闭请求", "reopen": "重新打开请求", "merge": "合并", "auto": "开启自动合并", "cancelAuto": "取消自动合并", "ready": "标记为可评审",
+	"invite": "邀请审阅", "uninvite": "移除审阅人",
 	"rerun": "重跑检查", "access": "保存令牌", "fix": "填入当前对话",
 }
 var prMethods = map[string]string{"merge": "合并提交", "squash": "压缩合并", "rebase": "变基合并", "fast_forward": "快进合并"}
@@ -280,6 +297,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 					if smallUsableButton(c, btnSecondary, tab, ready).Clicked() {
 						d.tab = tab
 						d.note, d.err, d.token = "", "", ""
+						d.found, d.seek, d.sought = nil, "", ""
 					}
 				}
 				if smallUsableButton(c, btnGhost, "刷新", ready).Clicked() {
@@ -349,7 +367,13 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 				hint("无法读取跟踪记录：" + describe(p.watch.err))
 			}
 			if pr.Warning != "" {
-				hint(pr.Warning)
+				hint(strings.TrimSpace(pr.Warning))
+				if p.watch.Enabled {
+					hint("评审或检查没有读全，这两项的变化暂不写入对话。")
+				}
+			}
+			if pr.Note != "" {
+				hint(strings.TrimSpace(pr.Note))
 			}
 			if d.tab == "" {
 				d.tab = "对话"
@@ -362,6 +386,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 					}
 					if smallButton(c, level, tab).Clicked() {
 						d.tab, d.expanded, d.note, d.err = tab, "", "", ""
+						d.found, d.seek, d.sought = nil, "", ""
 					}
 				}
 			})
@@ -376,6 +401,9 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 						s.runWorkbench(v, tk, forge.Request{Action: action, PR: pr, Repo: d.repo})
 					}
 					return
+				}
+				if d.result.Note != "" {
+					hint(d.result.Note)
 				}
 				if len(d.result.Items) == 0 {
 					hint("暂无" + d.tab)
@@ -397,7 +425,8 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 				}
 				for i, item := range d.result.Items {
 					itemKey := strconv.Itoa(i)
-					if item.Detail == "" {
+					later := item.Detail == "" && (item.Old != "" || item.New != "")
+					if item.Detail == "" && !later {
 						ui.Text(c, item.Label).FontSize(13).Selectable()
 						continue
 					}
@@ -406,12 +435,14 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 							d.expanded = ""
 						} else {
 							d.expanded = itemKey
+							if later && ready {
+								s.runWorkbench(v, tk, forge.Request{Action: "file", PR: pr, Repo: d.repo, Item: item})
+							}
 						}
 					}
-					if d.expanded == itemKey {
+					if d.expanded == itemKey && item.Detail != "" {
 						if d.tab == "文件" {
-							name, _, _ := strings.Cut(item.Label, "  ")
-							s.diffOfPatch(c, pal, v, tk, d.dir, name, "pr:"+d.loaded+":"+itemKey, item.Detail, true)
+							s.diffOfPatch(c, pal, v, tk, d.dir, item.Path, "pr:"+d.loaded+":"+itemKey, item.Detail, true)
 						} else {
 							liveBox(c, pal, item.Detail, false, true)
 						}
@@ -420,12 +451,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 			case "检查":
 				s.prChecks(c, pal, v, tk, ready)
 			case "审阅人":
-				if len(pr.Reviewers) == 0 {
-					hint("暂无指派的审阅人")
-				}
-				for _, u := range pr.Reviewers {
-					railLine(c, pal, u, "审阅人", false)
-				}
+				s.prReviewers(c, pal, v, tk, ready)
 				for _, cm := range pr.Comments {
 					if cm.Review != "" {
 						label := "已批准"
@@ -440,4 +466,16 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 			}
 		})
 	})
+}
+
+// keepPRWatches drops the watches of sessions the resident host has deleted.
+// The caller holds s.mu.
+func (s *Shell) keepPRWatches(listed map[string][]tasks.Task) {
+	have := map[string]bool{}
+	for ws, list := range listed {
+		for _, t := range list {
+			have[ws+"\x00"+t.ID] = true
+		}
+	}
+	go s.App.KeepPRWatches(have)
 }

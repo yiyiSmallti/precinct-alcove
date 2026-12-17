@@ -46,7 +46,13 @@ type PR struct {
 	Reviewers []string
 	Auto      bool
 	NodeID    string
-	Warning   string
+	// People are the Reviewers with the ids their forge removes them by; an
+	// id it did not give is "".
+	People []Person
+	// Warning says why the verdict or the checks could not be read in full;
+	// Note what else the page leaves out (a long list, a discussion).
+	Warning string
+	Note    string
 }
 
 // Check is one status or check run of the head commit: State is pending,
@@ -54,9 +60,13 @@ type PR struct {
 type Check struct {
 	Job      string
 	Workflow bool // Job identifies the workflow run when GitHub has no job link.
-	Name     string
-	State    string
-	URL      string
+	// Run is the rest of the job's address where a number alone does not
+	// name it: the GitLab project or the Gitea run it is in, or the Azure
+	// policy evaluation that queues it.
+	Run   string
+	Name  string
+	State string
+	URL   string
 }
 
 // Comment is a comment on the pull request, a review's summary, or a
@@ -141,16 +151,13 @@ func Lookup(ctx context.Context, dir, known string, o Options) (*PR, error) {
 	if err != nil || c == nil {
 		return nil, err
 	}
-	if known != "" && (NumberOf(known) == 0 || !strings.EqualFold(strings.TrimSuffix(known, "/"), c.Link(NumberOf(known)))) {
-		return nil, errors.New("关联请求与 origin 不匹配，请按编号重新关联")
+	if known == "" {
+		return c.byBranch(ctx, branch, o)
 	}
-	switch c.Provider {
-	case "github":
-		return c.githubLookup(ctx, branch, known)
-	case "gitea":
-		return c.g.lookup(ctx, branch, known)
+	if c, err = c.at(ctx, known, o); err != nil {
+		return nil, err
 	}
-	return c.lookup(ctx, branch, NumberOf(known))
+	return c.read(ctx, "", known, nil)
 }
 
 // remote is an origin URL taken apart: the web base the repository's path

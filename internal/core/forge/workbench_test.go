@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -30,6 +31,9 @@ type localTransport struct{ server *url.URL }
 
 func (rt localTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
+	if r.Host == "" { // a redirect's
+		r.Host = r.URL.Host
+	}
 	r.URL.Scheme = rt.server.Scheme
 	r.URL.Host = rt.server.Host
 	return http.DefaultTransport.RoundTrip(r)
@@ -41,14 +45,21 @@ func standIn(t *testing.T, f http.HandlerFunc) {
 	local := *previous
 	local.Transport = localTransport{u}
 	httpClient = &local
+	// What other tests learned of servers by the same name is not true here.
+	for _, m := range []*sync.Map{&upstreams, &verified} {
+		m.Clear()
+	}
+	giteaMu.Lock()
+	clear(giteaBases)
+	giteaMu.Unlock()
 	t.Cleanup(func() { httpClient = previous; server.Close() })
 }
 
 func TestPRWorkbenchHosted(t *testing.T) {
 	for _, tc := range []struct{ kind, origin, route, detail, number, reviewer, field string }{
 		{"gitlab", "git@gitlab.com:group/sub/repo.git", "/api/v4/projects/group%2Fsub%2Frepo/merge_requests", `{"id":899,"iid":7,"title":"change","state":"opened","source_branch":"feat/item","target_branch":"main","sha":"abc","has_conflicts":true,"head_pipeline":{"id":5},"reviewers":[{"username":"Lee"}]}`, `{"iid":7,"id":899}`, "45", "reviewer_ids"},
-		{"bitbucket", "https://bitbucket.org/team/repo.git", "/2.0/repositories/team/repo/pullrequests", `{"id":7,"state":"OPEN","source":{"branch":{"name":"feat/item"},"commit":{"hash":"abc"}},"destination":{"branch":{"name":"main"}},"reviewers":[{"display_name":"Lee"}]}`, `{"id":7}`, "abc-123", "reviewers"},
-		{"azure", "git@ssh.dev.azure.com:v3/team/Test%20Project/repo", "/team/Test%20Project/_apis/git/repositories/repo/pullrequests", `{"pullRequestId":7,"status":"active","sourceRefName":"refs/heads/feat/item","targetRefName":"refs/heads/main","lastMergeSourceCommit":{"commitId":"abc"},"reviewers":[{"displayName":"Lee","vote":10}]}`, `{"pullRequestId":7}`, "abc-123", "reviewers"},
+		{"bitbucket", "https://bitbucket.org/team/repo.git", "/2.0/repositories/team/repo/pullrequests", `{"id":7,"state":"OPEN","source":{"branch":{"name":"feat/item"},"commit":{"hash":"abc"}},"destination":{"branch":{"name":"main"}},"reviewers":[{"display_name":"Lee"}]}`, `{"id":7}`, "11111111-2222-3333-4444-555555555555", "reviewers"},
+		{"azure", "git@ssh.dev.azure.com:v3/team/Test%20Project/repo", "/team/Test%20Project/_apis/git/repositories/repo/pullrequests", `{"pullRequestId":7,"status":"active","sourceRefName":"refs/heads/feat/item","targetRefName":"refs/heads/main","lastMergeSourceCommit":{"commitId":"abc"},"reviewers":[{"displayName":"Lee","vote":10}]}`, `{"pullRequestId":7}`, "11111111-2222-3333-4444-555555555555", "reviewers"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			dir := checkout(t, tc.origin)
@@ -101,6 +112,8 @@ func TestPRWorkbenchHosted(t *testing.T) {
 					}
 				case strings.HasSuffix(path, "/approvals"):
 					fmt.Fprint(w, `{"approved":false}`)
+				case strings.HasSuffix(path, "/merge_requests/7/reviewers"):
+					fmt.Fprint(w, `[{"user":{"id":45},"state":"unreviewed"}]`)
 				case strings.HasSuffix(path, "/pipelines/5/jobs"):
 					fmt.Fprint(w, `[{"id":123,"name":"ci","status":"failed"}]`)
 				case strings.HasSuffix(path, "/discussions"):
@@ -191,9 +204,11 @@ esac
 	}
 }
 
+const giteaSample = "sample"
+
 func TestPRWorkbenchGitea(t *testing.T) {
 	dir := checkout(t, "https://code.example/git/team/app.git")
-	opts := Options{Credentials: func(web string) (Access, error) { return Access{Provider: Gitea, Token: "{{SECRET_30etpt7t}}"}, nil }}
+	opts := Options{Credentials: func(web string) (Access, error) { return Access{Provider: Gitea, Token: giteaSample}, nil }}
 	ctx := t.Context()
 	repo, err := Identify(ctx, dir, opts)
 	if err != nil {
@@ -201,7 +216,7 @@ func TestPRWorkbenchGitea(t *testing.T) {
 	}
 	standIn(t, func(w http.ResponseWriter, r *http.Request) {
 		const root = "/git/api/v1/repos/team/app"
-		if r.Header.Get("Authorization") != "token sample" || !strings.HasPrefix(r.URL.Path, root) {
+		if r.Header.Get("Authorization") != "token "+giteaSample || !strings.HasPrefix(r.URL.Path, root) {
 			t.Error("incorrect Gitea credentials or path")
 		}
 		body, _ := io.ReadAll(r.Body)
@@ -221,8 +236,10 @@ func TestPRWorkbenchGitea(t *testing.T) {
 			fmt.Fprint(w, `{"statuses":[]}`)
 		case "GET /issues/9/comments", "GET /pulls/9/reviews":
 			fmt.Fprint(w, `[]`)
-		case "GET /pulls/9/files":
-			fmt.Fprint(w, `[{"filename":"test.go","patch":"+x","additions":1}]`)
+		case "GET /pulls/9/files": // as Gitea answers: no patch with it
+			fmt.Fprint(w, `[{"filename":"test.go","status":"changed","additions":1}]`)
+		case "GET /pulls/9.diff":
+			fmt.Fprint(w, "diff --git a/test.go b/test.go\n--- a/test.go\n+++ b/test.go\n@@ -0,0 +1 @@\n+x\n")
 		case "GET /pulls/9/commits":
 			fmt.Fprint(w, `[{"sha":"aaabbb","commit":{"message":"fix bug"}}]`)
 		case "POST /pulls/9/merge":
