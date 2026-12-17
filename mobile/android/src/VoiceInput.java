@@ -21,6 +21,9 @@ final class VoiceInput {
   private LinearLayout bar;
   private TextView status;
   private boolean noLocal;
+  // Set from the first listen until the last word is in.
+  private Dictation run;
+  private final Runnable next = this::listen;
 
   VoiceInput(MainActivity a) {
     this.a = a;
@@ -31,7 +34,7 @@ final class VoiceInput {
   }
 
   boolean listening() {
-    return recognizer != null;
+    return run != null;
   }
 
   void bind(LinearLayout box) {
@@ -40,19 +43,37 @@ final class VoiceInput {
   }
 
   void toggle(EditText target) {
-    if (recognizer != null) {
+    if (run != null) {
       finish();
       return;
     }
+    start(target, false);
+  }
+
+  // The button held down: listens until release().
+  void press(EditText target) {
+    if (run == null) start(target, true);
+  }
+
+  void release() {
+    finish();
+  }
+
+  private void start(EditText target, boolean hold) {
     field = target;
     if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-        == PackageManager.PERMISSION_GRANTED) listen();
-    else a.requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, PERMISSION);
+        == PackageManager.PERMISSION_GRANTED) {
+      run = new Dictation(hold, a.prefs.voiceStops());
+      open();
+      listen();
+    } else a.requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, PERMISSION);
   }
 
   void permitted(boolean yes) {
     if (!yes) a.toast(tr("麦克风权限未开启，无法语音输入"));
-    else if (field != null && field.isAttachedToWindow()) listen();
+    // The finger is off the button by now.
+    else if (a.prefs.voiceHold()) a.toast(tr("已允许使用麦克风，按住麦克风按钮说话"));
+    else if (field != null && field.isAttachedToWindow()) start(field, false);
   }
 
   private void listen() {
@@ -78,22 +99,32 @@ final class VoiceInput {
 
           public void onResults(Bundle b) {
             if (recognizer != r) return;
-            insert(field.getText(), field.getSelectionStart(), field.getSelectionEnd(), first(b));
-            cancel();
+            String heard = first(b);
+            insert(field.getText(), field.getSelectionStart(), field.getSelectionEnd(), heard);
+            if (run.again(!heard.isEmpty())) later();
+            else cancel();
           }
 
           public void onError(int error) {
             if (recognizer != r) return;
-            cancel();
             // On-device recognition without this language: ask the phone's service.
             if (local
                 && (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
                     || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)) {
               noLocal = true;
-              listen();
+              later();
               return;
             }
-            a.toast(reason(error));
+            boolean quiet =
+                error == SpeechRecognizer.ERROR_NO_MATCH
+                    || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+            if (quiet && run.again(false)) {
+              later();
+              return;
+            }
+            boolean heard = run.heard();
+            cancel();
+            if (!quiet || !heard) a.toast(reason(error));
           }
 
           public void onEndOfSpeech() {
@@ -112,6 +143,23 @@ final class VoiceInput {
             if (recognizer == r && status != null) status.setText(text);
           }
         });
+    r.startListening(
+        new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, a.prefs.heardIn(Strings.en))
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true));
+  }
+
+  // A recognizer just told it is done refuses to start again at once.
+  private void later() {
+    recognizer.destroy();
+    recognizer = null;
+    a.ui.postDelayed(next, 150);
+  }
+
+  private void open() {
     LinearLayout row = a.row();
     a.pad(row, 12, 2);
     row.addView(a.pc.icon(R.drawable.ic_mic, 18, a.BLUE));
@@ -122,13 +170,6 @@ final class VoiceInput {
     row.addView(a.button(tr("说完了"), android.graphics.Color.TRANSPARENT, a.BLUE, this::finish));
     bar.removeAllViews();
     a.fill(bar, row);
-    r.startListening(
-        new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Strings.en ? "en-US" : "zh-CN")
-            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true));
   }
 
   private static String first(Bundle b) {
@@ -152,7 +193,12 @@ final class VoiceInput {
   }
 
   private void finish() {
-    if (recognizer == null) return;
+    if (run == null) return;
+    run.finish();
+    if (recognizer == null) {
+      cancel();
+      return;
+    }
     status.setText(tr("正在识别…"));
     recognizer.stopListening();
   }
@@ -160,7 +206,9 @@ final class VoiceInput {
   void cancel() {
     SpeechRecognizer r = recognizer;
     recognizer = null;
+    run = null;
     status = null;
+    a.ui.removeCallbacks(next);
     if (bar != null) bar.removeAllViews();
     if (r != null) r.destroy();
   }

@@ -240,7 +240,7 @@ final class GitSheet {
     LinearLayout actions = a.row();
     actions.setGravity(Gravity.START);
     actions.addView(
-        a.button(tr("在浏览器中查看"), a.well, a.BLUE, () -> a.diagnostics.open(pr.optString("url"))));
+        a.button(tr("在浏览器中查看"), a.well, a.BLUE, () -> a.links.open(pr.optString("url"))));
     if (a.full()
         && checksBase
         && !pr.optBoolean("isDraft")

@@ -44,9 +44,10 @@ public final class MainActivity extends Activity {
 
   void palette() {
     dark =
-        (getResources().getConfiguration().uiMode
-                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        prefs.dark(
+            (getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES);
     INK = dark ? 0xffe3e9ec : 0xff172027;
     MUTED = dark ? 0xffa6b1b8 : 0xff4d5961;
     subtle = dark ? 0xff7d8991 : 0xff69747b;
@@ -87,9 +88,13 @@ public final class MainActivity extends Activity {
   final Reader reader = new Reader(this);
   final Attachments attachments = new Attachments(this);
   final VoiceInput voice = new VoiceInput(this);
+  final Links links = new Links(this);
+  final Settings settings = new Settings(this);
   final TerminalSettings terminalSettings = new TerminalSettings(this);
   final Diagnostics diagnostics = new Diagnostics(this);
+  Prefs prefs;
   Mailbox mail;
+  private OfflineCache cache;
   Capabilities can = new Capabilities();
 
   String phoneName() {
@@ -132,8 +137,8 @@ public final class MainActivity extends Activity {
 
   void notifications(boolean on) {
     getSharedPreferences("options", 0).edit().putBoolean("notify", on).apply();
-    if (on && !demo()) LinkService.start(this);
-    else LinkService.stop(this);
+    if (!on) LinkService.stop(this);
+    else if (remote != null && !demo()) LinkService.start(this);
     controls.updateNotifications();
   }
 
@@ -184,12 +189,17 @@ public final class MainActivity extends Activity {
     if (method.equals("remote.taskAlert") || method.endsWith(".new")) {
       ui.post(
           () -> {
-            if (remote == owner && !visible)
-              LinkService.alert(
-                  this,
-                  desktop.optString("name", "AlcoveGO"),
-                  p.optString("message", tr("有新的待处理事项")),
-                  p.optString("id", method).hashCode());
+            String type = Prefs.alert(method, p.optString("kind"));
+            if (remote != owner || visible || !prefs.alerts(type)) return;
+            // A request comes both as itself and as an alert. Once is enough.
+            JSONObject request = p.optJSONObject("request");
+            String session =
+                request == null ? p.optString("session") : request.optString("sessionId");
+            LinkService.alert(
+                this,
+                desktop.optString("name", "AlcoveGO"),
+                p.optString("message", tr("有新的待处理事项")),
+                (session.isEmpty() ? p.optString("id", method) : type + session).hashCode());
           });
     }
     if (method.equals("remote.event"))
@@ -223,17 +233,20 @@ public final class MainActivity extends Activity {
   @Override
   protected void onCreate(Bundle saved) {
     super.onCreate(saved);
-    Strings.use(getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM));
+    prefs = new Prefs(getSharedPreferences("options", 0));
+    Strings.use(prefs.language());
     palette();
+    getTheme().applyStyle(dark ? R.style.Dark : R.style.Light, true);
     android.content.res.Configuration initial = getResources().getConfiguration();
     fontScale = initial.fontScale;
     densityDpi = initial.densityDpi;
     vault = new Vault(this);
     mail = new Mailbox(this, vault);
+    cache = new OfflineCache(new java.io.File(getFilesDir(), "offline"), vault::seal, vault::open);
     root = column();
-    root.setBackgroundColor(BG);
     fitInsets(root);
     setContentView(root);
+    dress();
     try {
       JSONObject record = vault.load();
       phone = record.optJSONObject("phone");
@@ -257,10 +270,25 @@ public final class MainActivity extends Activity {
     fontScale = cfg.fontScale;
     densityDpi = cfg.densityDpi;
     palette();
-    Strings.use(getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM));
+    Strings.use(prefs.language());
     if (old == dark && en == Strings.en && oldFont == fontScale && oldDensity == densityDpi)
       return;
-    getTheme().applyStyle(R.style.AppTheme, true);
+    dress();
+    rebuild(null);
+  }
+
+  // A new look or language, then what was open over the page.
+  void restyle(Runnable then) {
+    Strings.use(prefs.language());
+    palette();
+    dress();
+    rebuild(then);
+  }
+
+  // The system's own pieces, such as dialogs, switches and the bars.
+  private void dress() {
+    getTheme().applyStyle(dark ? R.style.Dark : R.style.Light, true);
+    root.setBackgroundColor(remote == null && !offline ? BG : WHITE);
     if (Build.VERSION.SDK_INT >= 30) {
       int light =
           WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -276,18 +304,33 @@ public final class MainActivity extends Activity {
                       | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     getWindow().setNavigationBarColor(BG);
     getWindow().setStatusBarColor(BG);
-    rebuild();
   }
 
-  void rebuild() {
+  private void rebuild(Runnable then) {
     if (connecting) return;
-    if (controls.leave(this::rebuildNow)) return;
-    rebuildNow();
+    Runnable now =
+        () -> {
+          controls.close();
+          mirror.close();
+          show();
+          if (then != null) then.run();
+        };
+    if (!controls.leave(now)) now.run();
   }
 
-  private void rebuildNow() {
-    controls.close();
-    mirror.close();
+  // The message box as it is set now. What was typed is kept as a draft.
+  void redrawComposer() {
+    if (remote != null || offline) show();
+  }
+
+  // The conversation as it is set now.
+  void redraw() {
+    if (session == null || transcript == null) return;
+    lastTranscript = "";
+    conversation(transcript);
+  }
+
+  private void show() {
     if (remote == null && !offline) {
       String raw = code == null ? "" : code.getText().toString(),
           name = deviceName == null ? phoneName() : deviceName.getText().toString();
@@ -501,7 +544,7 @@ public final class MainActivity extends Activity {
     getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
     root.removeAllViews();
     code = null;
-    root.setBackgroundColor(remote == null ? BG : WHITE);
+    root.setBackgroundColor(remote == null && !offline ? BG : WHITE);
     if (demo()) pc.banner();
     linkBar = column();
     fill(root, linkBar);
@@ -576,10 +619,11 @@ public final class MainActivity extends Activity {
     }
     if (connecting) return;
     controls.computers(body);
+    controls.option(body, tr("设置"), settings::open);
     if (!mail.box.queue.isEmpty())
       controls.option(body, tr("待发送消息") + " · " + mail.box.queue.size(), mail::open);
     if (!ConnectionLog.shared.list(false).isEmpty())
-      controls.option(body, tr("连接日志"), diagnostics::logs);
+      controls.option(body, tr("连接与诊断"), settings::connection);
     LinearLayout info = row(), copy = column();
     info.setBackground(pc.surface(WHITE, 18));
     pad(info, 14, 10);
@@ -724,7 +768,13 @@ public final class MainActivity extends Activity {
   @Override
   public void onRequestPermissionsResult(int req, String[] permissions, int[] results) {
     if (req == 2) {
-      notifications(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+      boolean allowed = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+      notifications(allowed);
+      if (!allowed) settings.tested(false);
+      return;
+    }
+    if (req == Settings.TEST) {
+      settings.tested(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
       return;
     }
     if (req == VoiceInput.PERMISSION) {
@@ -758,6 +808,7 @@ public final class MainActivity extends Activity {
                 phone = desktop = null;
               } else if (!saveDevice(phone, null, computers, account)) return;
               mail.forget(id);
+              disk.execute(() -> cache.forget(id));
               disconnect("");
             })
         .show();
@@ -827,6 +878,18 @@ public final class MainActivity extends Activity {
       return;
     }
     if (connecting) return;
+    JSONObject saved = raw == null && desktop != null ? cache.load(desktop) : null;
+    if (saved != null) {
+      // The projects are known, so writing can start while the computer is called.
+      generation++;
+      state = saved;
+      offline = true;
+      retrying = fresh = false;
+      retries = 0;
+      home(true);
+      reconnect();
+      return;
+    }
     final JSONObject target, identity = phone == null ? Remote.identity() : phone;
     try {
       target = raw == null ? desktop : Remote.invite(raw);
@@ -1004,6 +1067,7 @@ public final class MainActivity extends Activity {
   }
 
   private void updateLink() {
+    settings.linked();
     if (linkBar == null) return;
     linkBar.removeAllViews();
     if (!offline) return;
@@ -1097,6 +1161,7 @@ public final class MainActivity extends Activity {
                   state = snap;
                   if (found != null) can = found;
                   fresh = true;
+                  remember(snap);
                   controls.updateSignal();
                   diagnostics.seen(snap);
                   workspace.synced();
@@ -1120,6 +1185,25 @@ public final class MainActivity extends Activity {
                 });
           }
         });
+  }
+
+  // What the next start without the computer needs.
+  private void remember(JSONObject snap) {
+    if (demo()) return;
+    JSONObject computer = desktop, kept = OfflineCache.keep(snap);
+    disk.execute(
+        () -> {
+          try {
+            cache.save(computer, kept, System.currentTimeMillis());
+          } catch (Exception ignored) {
+            // Only the offline list goes stale. Messages have their own warning.
+          }
+        });
+  }
+
+  // The state on screen is a saved project list, not yet the computer's own.
+  boolean cached() {
+    return state.has(OfflineCache.AT);
   }
 
   private void done() {
@@ -1408,6 +1492,14 @@ public final class MainActivity extends Activity {
       gap(body, 14);
     }
     if (!full()) label(body, tr("当前连接只有查看权限"));
+    if (cached())
+      label(
+          body,
+          tr(
+              "离线数据 · 项目列表来自%s的连接",
+              Strings.ago(
+                  Math.max(0, System.currentTimeMillis() - state.optLong(OfflineCache.AT))
+                      / 60000)));
     if (project == null) diagnostics.updateNotice(body);
     if (tab == 2) workspace.todo(pending);
     else if (tab == 1 && project == null) workspace.projects();
@@ -1438,7 +1530,14 @@ public final class MainActivity extends Activity {
   private int entriesLimit;
   private LinearLayout historyView, waiting;
 
+  // A conversation picked from a list, shown the way its kind is set to open.
+  void openSession(String wid, String sid, String caption) {
+    chat(wid, sid, caption);
+    if (prefs.opensTerminal(workspace.terminal(sid), remote != null)) mirror.terminal();
+  }
+
   void chat(String wid, String sid, String caption) {
+    transcript = null;
     project = wid;
     session = sid;
     chatTitle = caption;
@@ -1524,7 +1623,10 @@ public final class MainActivity extends Activity {
                 }));
   }
 
+  private JSONObject transcript;
+
   private void conversation(JSONObject history) {
+    transcript = history;
     boolean writable = full();
     for (JSONObject task : tasks(project))
       if (session.equals(task.optString("id")) && locked(task)) writable = false;
@@ -1605,7 +1707,7 @@ public final class MainActivity extends Activity {
           TextView which = pc.line(name(wid) + " 〉", 12, subtle, false);
           which.setMaxWidth(dp(94));
           head.addView(which);
-          action(head, 0, () -> chat(wid, sid, caption));
+          action(head, 0, () -> openSession(wid, sid, caption));
         }
         fill(box, head);
         gap(box, 7);
