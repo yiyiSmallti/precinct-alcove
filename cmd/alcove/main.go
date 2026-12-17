@@ -43,6 +43,9 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
+	if runCodexAccount() {
+		return
+	}
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)

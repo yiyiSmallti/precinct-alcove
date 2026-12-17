@@ -288,6 +288,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 			s.staleFiles(v.ws.Dir)
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
+			s.quotaStopped(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
 		}
 	}
@@ -1102,6 +1103,12 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		t.run = run
 		text = run.prompt()
 	}
+	s.cancelQuotaRetry(t)
+	quotaFollow := mode == quotaContinueMode
+	t.quotaContinued = quotaFollow
+	if quotaFollow {
+		mode = ""
+	}
 	steerWhileRunning := mode == "steer" && t.session.Running()
 	if !steerWhileRunning {
 		t.startTurn(s.nowT())
@@ -1191,7 +1198,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			prompt := text
 			commitPins, abortPins := func() {}, func() {}
 			// Automatic follow-ups must not take pins from a new draft.
-			if run == nil || run.round == 1 {
+			if !quotaFollow && (run == nil || run.round == 1) {
 				var prefix string
 				var n int
 				prefix, n, commitPins, abortPins = s.App.StageWorkspacePins(id)

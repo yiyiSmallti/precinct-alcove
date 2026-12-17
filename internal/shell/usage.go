@@ -29,6 +29,9 @@ const usageEvery = 30 * time.Second
 
 // usageSettings is the 用量 tab.
 func (s *Shell) usageSettings(c *ui.Context, pal *palette) {
+	if s.usageTabs(c, pal) {
+		return
+	}
 	s.refreshUsage()
 	t := c.Theme()
 	if !s.usage.loaded {

@@ -172,9 +172,13 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 			}
 		})
 		prefRow(c, pal, "防止睡眠", "", func() {
-			on := s.updates.keepAwake.Load()
+			on := s.KeepAwake() || s.cli.cfg.Awake == 1
 			if toggle(c, &on).Label("有任务在跑时不睡眠").Changed() {
-				s.setKeepAwake(on)
+				if !on {
+					s.selectAwake(0)
+				} else {
+					s.setKeepAwake(true)
+				}
 			}
 		})
 	})
@@ -182,14 +186,9 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 
 // setKeepAwake saves this device's Settings.KeepAwake.
 func (s *Shell) setKeepAwake(on bool) {
-	s.updates.keepAwake.Store(on)
+	s.cacheKeepAwake(on)
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil {
-			st.KeepAwake = on
-			err = s.App.SaveSettings(st)
-		}
-		if err != nil {
+		if err := s.App.SaveKeepAwake(on); err != nil {
 			s.post(func() { s.notice = "保存设置失败：" + describe(err) })
 		}
 	}()

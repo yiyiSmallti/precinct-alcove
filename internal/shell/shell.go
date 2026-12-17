@@ -104,6 +104,9 @@ type Shell struct {
 	conversationUI
 	taskPanelUI
 	usage usageState
+	cli   cliStatus
+	// StatusPorts returns cached local port labels without blocking the UI.
+	StatusPorts func() []string
 	waitingState
 	browserTabsState
 	cloisterMember cloisterMembership
@@ -193,6 +196,7 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
+	quotaContinued bool
 	// Cache the ticket for the exact first message, not the current title.
 	ticketPrompt, ticketID string
 	vaultAsk               *vaultAsk
@@ -402,6 +406,7 @@ func (s *Shell) now(fn func()) {
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
+	s.loadCLI()
 	if s.App != nil {
 		s.App.Terminals = s
 		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {

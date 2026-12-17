@@ -124,6 +124,9 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
+	pid      func() int
+	sampleID string
+
 	options termsess.Options
 	term    *vterm.Terminal // the running program; nil once it ended
 	hist    *vterm.Terminal // the scrollback of a session that ended
@@ -699,6 +702,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if conn != nil {
 		opts.Conn = conn
 	}
+	ts.sampleID = app.MarkTerminal(opts.Command)
 	term, err = vterm.New(opts)
 	if err != nil {
 		if conn != nil {
@@ -714,6 +718,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	// where Alcove runs it, else MyGo's terminal (Windows).
 	ts.code = nil
 	if conn != nil {
+		ts.pid = conn.PID
 		ts.exited, ts.code = conn.Exited, conn.ExitCode
 	} else {
 		ts.exited = term.Done

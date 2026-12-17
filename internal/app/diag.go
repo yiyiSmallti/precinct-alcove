@@ -80,6 +80,11 @@ func (a *App) secretValues() ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	cli, err := a.cliSecrets()
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, cli...)
 	a.mu.Lock()
 	idx := map[string][]string{}
 	err = fsutil.ReadJSON(a.pluginSecretsIndex(), &idx)

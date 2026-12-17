@@ -34,7 +34,10 @@ func (s *Shell) View(c *ui.Context) {
 		root.Background(pal.canvas)
 	}
 	root.Children(func() {
-		s.window(c, pal, ui.Row(c).Fill())
+		ui.Column(c).Fill().Children(func() {
+			s.window(c, pal, ui.Row(c).Grow(1).Basis(0).MinHeight(0))
+			s.cliBar(c, pal)
+		})
 		s.undoToast(c, pal)
 		s.taskAlertToast(c, pal)
 		s.planDialog(c, pal)
