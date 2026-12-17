@@ -639,6 +639,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	l := termsess.Launch{Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
+	if err := s.App.BrowserCLI(v.ws.ID, &l); err != nil {
+		server.Close()
+		ts.err = "无法准备浏览器工具：" + describe(err)
+		return
+	}
 	if meta.Program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}

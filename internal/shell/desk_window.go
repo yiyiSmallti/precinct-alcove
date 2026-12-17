@@ -125,6 +125,7 @@ func (s *Shell) moveToWindow(v *wsView, n *tabs.Node, t tabs.Tab) {
 					e.PreventDefault()
 					s.post(func() { s.requestBrowserReturn(v, w) })
 				})
+				s.inherit(ws, page, original)
 				s.extraWeb[ws+"|"+t.Resource] = page
 				go original.view.Destroy()
 			}

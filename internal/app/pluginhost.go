@@ -198,6 +198,9 @@ func (c *pluginChannel) Notify(*hostipc.Attachment, string, json.RawMessage) {
 }
 
 func (c *pluginChannel) Request(ctx context.Context, att *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
+	if scope, ok := strings.CutPrefix(att.Target, browserOwner); ok {
+		return c.a.browserCall(ctx, scope, method, params)
+	}
 	if ws, ok := strings.CutPrefix(att.Target, vaultOwner); ok {
 		return c.a.vaultCall(ctx, ws, method, params)
 	}
@@ -404,6 +407,11 @@ func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool
 		return "", err
 	}
 	servers := map[string]mcpConfigServer{}
+	if !readOnly {
+		if srv, ok := a.browserServer(wsID, cwd, ""); ok {
+			servers["alcove-browser"] = srv
+		}
+	}
 	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" && a.cfg.ConfirmVault != nil && a.cfg.Node != "" && a.pluginChan.started {
 		servers["alcove-vault"] = a.vaultServer(wsID)
 	}

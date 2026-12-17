@@ -148,5 +148,10 @@ func (s *Shell) detachStrayWeb() []*browserTab {
 			retired = append(retired, s.detachBrowser(ws)...)
 		}
 	}
+	for ws := range s.browserQueues {
+		if _, known := s.webOwner(ws); !known {
+			s.dropBrowserQueue(ws)
+		}
+	}
 	return retired
 }

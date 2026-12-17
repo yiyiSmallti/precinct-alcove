@@ -59,7 +59,8 @@ type Launch struct {
 	LoginShell string
 	// Argv is the command line of another agent than Claude Code and
 	// Codex (the agent page's), its first message on it when it takes one.
-	Argv []string
+	Argv        []string
+	BrowserArgs []string // host-provided MCP flags for this launch only
 }
 
 // LoginShell is the user's login shell: $SHELL, else the platform's.
@@ -123,6 +124,9 @@ func (l Launch) codexConfig() []string {
 // Args is the program's own command line.
 func (l Launch) Args() []string {
 	args := l.baseArgs()
+	if len(l.BrowserArgs) > 0 && (l.Program == Claude || l.Program == Codex) {
+		args = append(append([]string{args[0]}, l.BrowserArgs...), args[1:]...)
+	}
 	if !l.Resume && len(args) > 0 {
 		if flags := l.Options.flags(l.Program); len(flags) > 0 {
 			return append(append([]string{args[0]}, flags...), args[1:]...)

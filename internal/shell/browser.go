@@ -43,7 +43,9 @@ type browserTab struct {
 	agentAt time.Time    // when a plugin last acted on the page
 	// held: the user took the page over; plugins' calls are refused until
 	// they hand it back.
-	held bool
+	held        bool
+	recording   bool     // the Agent records the page's console and network
+	lastCapture [32]byte // the Agent's last screenshot, to say it is unchanged
 }
 
 // errHeld is what a plugin hears while the user holds the page. It goes
@@ -105,7 +107,7 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 		view.Destroy()
 		return prev, nil
 	}
-	tab = &browserTab{view: view, webTools: webTools{profile: s.profileFor(""), zoom: 100}}
+	tab = &browserTab{view: view, held: s.browserHeld(ws), webTools: webTools{profile: s.profileFor(""), zoom: 100}}
 	s.browsers[ws] = tab
 	s.mu.Unlock()
 	s.wireBrowser(ws, tab)
@@ -115,6 +117,7 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 // wireBrowser gives a page the callbacks the pane and the Agent's tools read.
 func (s *Shell) wireBrowser(ws string, tab *browserTab) {
 	page := tab.view.Page()
+	page.OnDOMReady(func() { go s.resumeBrowserLog(ws, tab) })
 	page.OnDidNavigate(func(u string) {
 		s.post(func() {
 			tab.resetTools()
@@ -182,7 +185,7 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 	if s.extraWeb == nil {
 		s.extraWeb = map[string]*browserTab{}
 	}
-	tab = &browserTab{view: view, webTools: webTools{profile: s.profileFor(scope), scope: scope, zoom: 100}}
+	tab = &browserTab{view: view, held: s.browserHeld(ws), webTools: webTools{profile: s.profileFor(scope), scope: scope, zoom: 100}}
 	s.extraWeb[key] = tab
 	s.mu.Unlock()
 	s.wireBrowser(ws, tab)
@@ -214,6 +217,14 @@ func shownURL(u string) string {
 
 // Browse is the sidecars' browser (sidecar.Browser).
 func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.BrowserOp) (any, error) {
+	if op.Op != "state" {
+		s.mu.Lock()
+		held := s.browserHeld(ws)
+		s.mu.Unlock()
+		if held {
+			return nil, errHeld
+		}
+	}
 	switch op.Op {
 	case "state":
 		tab, err := s.browserTab(ws, false)
@@ -228,7 +239,7 @@ func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.Browse
 		}
 		if tab != nil {
 			s.mu.Lock()
-			held := tab.held
+			held := s.browserHeld(ws)
 			s.mu.Unlock()
 			if held {
 				return nil, errHeld // the user's page until they hand it back
@@ -245,7 +256,7 @@ func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.Browse
 		return nil, err
 	}
 	s.mu.Lock()
-	held := tab.held
+	held := s.browserHeld(ws)
 	s.mu.Unlock()
 	if held {
 		return nil, errHeld
@@ -361,6 +372,9 @@ func runningTask(v *wsView) *taskView {
 // main tabs and windows of their own stay; disposeDesk retires those.
 func (s *Shell) closeBrowser(ws string) {
 	s.mu.Lock()
+	if s.find(ws) == nil && !s.isRemote() {
+		s.dropBrowserQueue(ws)
+	}
 	if v := s.views[ws]; v != nil {
 		v.cancelPendingPreview()
 		// No task of the workspace shows a browser once its pages are gone.
@@ -443,7 +457,7 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 				return
 			}
 		}
-		if refused = tab.held && !user; refused {
+		if refused = s.browserHeld(ws) && !user; refused {
 			return
 		}
 		if reqSeq == 0 && v != nil {
@@ -483,8 +497,9 @@ func describePreview(err error) string {
 func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, wanted string) {
 	t := c.Theme()
 	tab := s.webTabOf(v.ws.ID, id)
-	agent := tab != nil && time.Since(tab.agentAt) < agentShown
-	lately := tab != nil && time.Since(tab.agentAt) < agentLately
+	held := s.browserHeld(v.ws.ID)
+	agent := !held && tab != nil && time.Since(tab.agentAt) < agentShown
+	lately := tab != nil && s.browserActiveRecently(v.ws.ID)
 	// The agent's hand on the page is the accent, or the blue of work in
 	// progress when the accent is the ink: a black ring would read as a
 	// frame, not as someone at work.
@@ -561,9 +576,9 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				s.webMenu(c, pal, v, tab)
 			}
 			switch {
-			case tab != nil && tab.held:
+			case tab != nil && held:
 				if smallButton(c, btnSecondary, "交还给 Agent").Tooltip("让 Agent 继续使用浏览器").Clicked() {
-					tab.held = false
+					s.holdBrowser(v.ws.ID, tab, false)
 				}
 			case lately:
 				if agent {
@@ -573,11 +588,11 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 					})
 				}
 				if smallButton(c, btnPrimary, "接手").Tooltip("暂停 Agent 使用浏览器，由你来操作").Clicked() {
-					tab.held, tab.agentAt = true, time.Time{}
+					s.holdBrowser(v.ws.ID, tab, true)
 				}
 			}
 		})
-		if tab != nil && tab.held {
+		if tab != nil && held {
 			ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).Background(pal.hover).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Text(c, "你在操作浏览器，Agent 暂时不能用它；需要它继续时点“交还给 Agent”。").FontSize(12).TextColor(t.TextMuted).Grow(1)
 			})
@@ -640,6 +655,8 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 // browserTabsState is the browser pane's state kept on Shell.
 type browserTabsState struct {
 	browserTools
+	browserQueues map[string]*browserQueue // by workspace id: the Agent's commands, one at a time
+
 	browsers map[string]*browserTab // by workspace id: the workspace's own page
 	extraWeb map[string]*browserTab // by workspace id + "|" + tab id: the browser's other tabs
 	heldWeb  map[*taskView]string   // removed tasks that can still be undone, with their workspace: their pages stay

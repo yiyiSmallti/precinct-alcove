@@ -169,11 +169,13 @@ func (t *browserTab) navigate(v *wsView, raw string) {
 func (s *Shell) wireBrowserTools(tab *browserTab) {
 	page := tab.view.Page()
 	page.OnWillDownload(func(e *mygo.DownloadEvent) {
-		item := webDownload{path: e.Path, name: filepath.Base(e.SuggestedName), status: "正在下载"}
-		if e.Path == "" {
-			item.status = "无法保存"
-		}
 		s.post(func() {
+			// Read once every listener had its say: the Agent's download
+			// chooses its own path after this one (downloadFrom).
+			item := webDownload{path: e.Path, name: filepath.Base(e.SuggestedName), status: "正在下载"}
+			if e.Path == "" {
+				item.status = "无法保存"
+			}
 			p := tab.profile
 			p.downloads = append([]webDownload{item}, p.downloads[:min(99, len(p.downloads))]...)
 			s.notice = "下载：" + item.name + " · " + item.status
@@ -206,6 +208,22 @@ func (s *Shell) wireBrowserTools(tab *browserTab) {
 			Detail: "仅在信任该站点时允许。网页和操作此页的 Agent 都可能使用此权限。", Buttons: []string{"拒绝", "允许"}, DefaultButton: 0, CancelButton: 0})
 		return err == nil && result.Button == 1
 	})
+}
+
+// settleDownload gives the Agent's download in the list the place it was
+// kept at, or says that it was not: part is a temporary file, gone by now.
+func (t *browserTab) settleDownload(part, path string, err error) {
+	for i := range t.profile.downloads {
+		item := &t.profile.downloads[i]
+		if item.path != part {
+			continue
+		}
+		item.path, item.done, item.status = path, err == nil, "已完成"
+		if err != nil {
+			item.status = "下载失败：" + describe(err)
+		}
+		return
+	}
 }
 
 func browserPermission(req mygo.PermissionRequest) string {
