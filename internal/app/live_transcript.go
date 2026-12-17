@@ -41,6 +41,10 @@ type liveTask struct {
 // saved transcript has those let go.
 const maxIdleLive = 32
 
+// fileTimeStep is how far a file's time may lag the clock: Linux stamps files
+// with the last timer tick, so one written after an event can look older.
+const fileTimeStep = 20 * time.Millisecond
+
 func liveSession(id string) bool {
 	return strings.HasPrefix(id, "chat-") || strings.HasPrefix(id, "task-") || strings.HasPrefix(id, "main-")
 }
@@ -52,14 +56,18 @@ func (t *liveTask) busy() bool { return t.session.Running() || t.session.AgentsR
 // a terminal's turns in as it saves; what it saved is then the better one.
 func (t *liveTask) savedSince(a *App) (events.Snapshot, bool) {
 	var snap events.Snapshot
-	if at, err := a.Tasks.TranscriptTime(t.ws, t.id); err != nil || !at.After(t.at) {
+	at, err := a.Tasks.TranscriptTime(t.ws, t.id)
+	if err != nil || t.at.Sub(at) > fileTimeStep {
 		return snap, false
 	}
 	if err := a.Tasks.LoadTranscript(t.ws, t.id, &snap); err != nil {
 		return snap, false
 	}
 	have := t.session.Snapshot()
-	return snap, snap.SeqSource != have.SeqSource || snap.Seq >= have.Seq
+	if snap.SeqSource != have.SeqSource {
+		return snap, at.After(t.at)
+	}
+	return snap, snap.Seq >= have.Seq
 }
 
 func (t *liveTask) save(a *App) {
@@ -222,7 +230,9 @@ func (l *liveTasks) trim(a *App) {
 		i.t.mu.Unlock()
 		if saved {
 			delete(l.tasks, i.key)
-			return
+			if len(l.tasks) < maxIdleLive {
+				return
+			}
 		}
 	}
 }
