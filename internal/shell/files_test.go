@@ -743,3 +743,81 @@ func TestPluginPreviewKeepsTheLine(t *testing.T) {
 		return fp != nil && !fp.plugin && !fp.starting && strings.HasSuffix(fp.url, "#L5")
 	})
 }
+
+// Beside the tree the editor is narrow: its buttons and the answers to its
+// questions are still whole, and inside it.
+func TestEditButtonsFitBesideTheTree(t *testing.T) {
+	for _, name := range []string{"a.go", "a.ts", "a_rather_long_file_name.json"} {
+		t.Run(name, func(t *testing.T) {
+			s, tt, v, dir := treeWS(t, map[string]string{name: "x\n", "b.go": "b\n"})
+			s.locked(func() { s.openAt(v, filepath.Join(dir, name), 0) })
+			click(t, tt, "编辑")
+			s.locked(func() {
+				e := s.previewOf(v).edit
+				e.st.Insert("edited\n")
+				e.conflict = true
+				s.openAt(v, filepath.Join(dir, "b.go"), 0)
+			})
+			for _, w := range []int{1280, 1500, 1800} {
+				tt.SetSize(w, 860)
+				tt.Frame()
+				pane, ok := tt.Find("Code editor")
+				if !ok {
+					t.Fatal("no editor; texts:", tt.Texts())
+				}
+				for _, label := range []string{"保存", "完成", "重新载入", "覆盖", "保存并继续", "放弃修改", "取消"} {
+					r, ok := tt.Find(label)
+					// A two-character button is about 40 wide.
+					if !ok || r.W < 36 || r.X < pane.X || r.X+r.W > pane.X+pane.W || r.Y+r.H > pane.Y {
+						t.Errorf("at %d: %s is at %v, the editor at %v", w, label, r, pane)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A save that fails goes no further: the tab stays, with the changes and the
+// question, until it can be saved.
+func TestUnsavedStaysWhenSaveFails(t *testing.T) {
+	for _, next := range []string{"close", "open"} {
+		t.Run(next, func(t *testing.T) {
+			s, tt, v, dir := treeWS(t, map[string]string{"d/a.go": "package a\n", "b.go": "package b\n"})
+			d, a, b := filepath.Join(dir, "d"), filepath.Join(dir, "d", "a.go"), filepath.Join(dir, "b.go")
+			s.locked(func() { s.openAt(v, a, 0) })
+			click(t, tt, "编辑")
+			s.locked(func() { s.previewOf(v).edit.st.Insert("// edited\n") })
+			// With its folder gone, there is nowhere to write it.
+			away := filepath.Join(t.TempDir(), "d")
+			if err := os.Rename(d, away); err != nil {
+				t.Fatal(err)
+			}
+			if next == "close" {
+				click(t, tt, "完成")
+			} else {
+				s.locked(func() { s.openAt(v, b, 0) })
+			}
+			click(t, tt, "保存并继续")
+			s.locked(func() {
+				fp := s.previewOf(v)
+				if fp == nil || fp.path != a || fp.edit == nil || !strings.Contains(fp.edit.buf.String(), "edited") {
+					t.Fatalf("the changes are gone: %+v", fp)
+				}
+				if !strings.HasPrefix(s.notice, "保存失败") {
+					t.Errorf("notice %q", s.notice)
+				}
+			})
+			if err := os.Rename(away, d); err != nil {
+				t.Fatal(err)
+			}
+			click(t, tt, "保存并继续")
+			until(t, tt, s, func() bool {
+				fp := s.previewOf(v)
+				return next == "close" && fp == nil || next == "open" && fp != nil && fp.path == b
+			})
+			if !strings.Contains(content(t, a), "edited") {
+				t.Errorf("a.go: %q", content(t, a))
+			}
+		})
+	}
+}

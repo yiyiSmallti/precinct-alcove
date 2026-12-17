@@ -99,20 +99,20 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 }
 
 // saveEdit writes the buffer over the file, unless it changed on disk since
-// the edit began: then it asks.
-func (s *Shell) saveEdit(v *wsView) {
+// the edit began: then it asks. It reports whether the buffer is on disk now.
+func (s *Shell) saveEdit(v *wsView) bool {
 	fp := s.previewOf(v)
 	if fp == nil || fp.edit == nil {
-		return
+		return false
 	}
 	e := fp.edit
 	if st, err := os.Stat(fp.path); err == nil && st.ModTime().After(e.mtime) {
 		e.conflict = true
-		return
+		return false
 	}
 	if err := writeAtomic(fp.path, e.buf); err != nil {
 		s.notice = "保存失败：" + describe(err)
-		return
+		return false
 	}
 	e.buf.MarkSaved()
 	if st, err := os.Stat(fp.path); err == nil {
@@ -120,6 +120,7 @@ func (s *Shell) saveEdit(v *wsView) {
 	}
 	e.conflict = false
 	s.afterSaved(v, fp)
+	return true
 }
 
 // afterSaved leaves a Markdown edit for its rendered view; a source file
@@ -253,11 +254,14 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	}
 	ui.Column(c).Key("file-edit").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
 		ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Icon(c, icPencil).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, fp.meta.Name).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(rel)
-			if fp.meta.KindLabel != "" {
-				tag(c, pal, fp.meta.KindLabel)
-			}
+			// As in the preview, what the file is gives way to the buttons.
+			ui.Row(c).Gap(8).Grow(1).Shrink(1).Basis(0).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icPencil).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, fp.meta.Name).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
+				if fp.meta.KindLabel != "" {
+					tag(c, pal, fp.meta.KindLabel)
+				}
+			})
 			if e.buf.Modified() {
 				ui.Text(c, "未保存").FontSize(11.5).TextColor(pal.waiting).Shrink(0)
 			}
@@ -270,12 +274,14 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				}
 			}
 		})
+		// Beside the tree the editor can be narrower than a bar's buttons, so
+		// the bars wrap.
 		if e.conflict {
-			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
+			ui.Row(c).Wrap().Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
 				ui.Icon(c, icAlert).Size(14, 14).TextColor(pal.waiting).Shrink(0)
 				ui.Text(c, "文件已被修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
-				ui.Text(c, "保存会覆盖它").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine().Ellipsis("…")
+				ui.Text(c, "保存会覆盖它").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
 				if smallButton(c, btnSecondary, "重新载入").Clicked() {
 					s.reloadEdit(v)
 				}
@@ -285,15 +291,15 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			})
 		}
 		if e.pending != "" || e.close {
-			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
+			ui.Row(c).Wrap().Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
 				ui.Text(c, "有未保存的修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
 				ui.Text(c, "要先保存吗").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
 				if smallButton(c, btnPrimary, "保存并继续").Clicked() {
 					// Capture the target before a Markdown save clears the editor.
 					pending, line, isClose := e.pending, e.pendingLine, e.close
-					s.saveEdit(v)
-					if fp.edit == nil || !fp.edit.conflict {
+					// Not saved: the changes stay here, and the question with them.
+					if s.saveEdit(v) {
 						s.finishPending(v, pending, line, isClose, true)
 					}
 				}
