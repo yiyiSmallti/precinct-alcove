@@ -52,6 +52,7 @@ type Def struct {
 	Home        string      `json:"home"`
 	Brain       Brain       `json:"brain"`
 	Skills      []string    `json:"skills,omitempty"`
+	MCPOff      []string    `json:"mcpOff,omitempty"`
 	Tools       []string    `json:"tools,omitempty"`
 	Requires    Requires    `json:"requires,omitempty"`
 	Triggers    []Trigger   `json:"triggers,omitempty"`
@@ -286,19 +287,7 @@ func (s *Store) Put(d Def, soul string) (Bot, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	dir := s.dir(d.ID)
-	if err := os.MkdirAll(filepath.Join(dir, "memory"), 0o700); err != nil {
-		return Bot{}, err
-	}
-	if soul != "" {
-		if err := fsutil.WriteFile(filepath.Join(dir, "SOUL.md"), []byte(soul), 0o600); err != nil {
-			return Bot{}, err
-		}
-	}
-	if err := fsutil.WriteJSON(filepath.Join(dir, "bot.json"), d, 0o600); err != nil {
-		return Bot{}, err
-	}
-	return s.Get(d.ID)
+	return s.putLocked(d, soul)
 }
 
 // SetSoul replaces a bot's SOUL.md.

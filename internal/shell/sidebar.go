@@ -974,6 +974,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	}
 	ui.Row(c).Height(26).Padding(4, 0, 0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
 		sideHeading(c, "Bot")
+		s.botManagerButton(c, pal)
 		if pendingImports > 0 {
 			label := fmt.Sprintf("待确认 %d", pendingImports)
 			b := ui.Row(c).Key("bots:pending-import").Padding(1, 4).Radius(radS).AlignItems(ui.Center).

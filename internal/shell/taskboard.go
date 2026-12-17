@@ -918,6 +918,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 				ui.Text(c, "还没有进展").FontSize(12.5).TextColor(pal.subtle)
 			}
 			s.previewTranscript(c, pal, r, lines)
+			s.openCardDiscussion(c, r)
 			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
 			if task := r.panel; task != nil {
