@@ -516,21 +516,6 @@ func (s *Shell) reconnectLinked() {
 	s.page, s.prefs.tab = PageSettings, tabDevices
 }
 
-func (s *Shell) restoreLinkedTranscript(tk *taskView, resp app.HostTranscript) {
-	current := tk.session.Snapshot()
-	if current.SeqSource == resp.Snapshot.SeqSource && current.Seq > resp.Snapshot.Seq {
-		return
-	}
-	tk.starting = false
-	if resp.Running {
-		tk.session.RestoreLive(resp.Snapshot)
-		tk.session.Status = "running"
-	} else {
-		tk.session.Restore(resp.Snapshot)
-		tk.session.Status = "idle"
-	}
-}
-
 type sshQuestion struct {
 	hostlink.Prompt
 	value string

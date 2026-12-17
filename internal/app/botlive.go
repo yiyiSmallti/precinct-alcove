@@ -121,6 +121,9 @@ func (a *App) BotBrain(id string) (bot, dir string) {
 	if p == nil {
 		return bot, ""
 	}
+	if p.Spec.Profile == connectorProfile {
+		return "", "" // an external chat, not the bot's conversation here
+	}
 	dir = filepath.Clean(p.Spec.Cwd)
 	if bot == "" && p.Spec.Worktree == "" && dir == filepath.Join(a.Layout.Root, "bot") {
 		bot = bots.IndexID

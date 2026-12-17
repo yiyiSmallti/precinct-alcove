@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -29,7 +30,7 @@ type panelState struct {
 }
 
 type dirListing struct {
-	entries []os.DirEntry
+	entries []fileops.Entry
 	err     string
 	loading bool // read for the first time: nothing to show yet
 	reading bool // being read, the first time or again
@@ -40,7 +41,7 @@ type dirListing struct {
 func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
-	h := head{title: "新任务", actions: func() {
+	h := head{title: tx("新任务"), actions: func() {
 		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
@@ -78,13 +79,12 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 				ui.Box(c).Grow(1)
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
 					ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
-						serifTitle(c, "要做什么？", titleHero)
-						where := "在「" + name + "」里"
-						who := "Alcove 会"
+						serifTitle(c, tx("要做什么？"), titleHero)
+						description := fmt.Sprintf(tx("描述一个任务，Alcove 会在「%s」里完成；要动文件夹外的东西会先问你。"), name)
 						if ct, ok := s.draftBot(v); ok {
-							who = "「" + ct.Name + "」会"
+							description = fmt.Sprintf(tx("描述一个任务，「%s」会在「%s」里完成；要动文件夹外的东西会先问你。"), ct.Name, name)
 						}
-						openingBody(c, "描述一个任务，"+who+where+"完成；要动文件夹外的东西会先问你。").MaxWidth(600).TextAlign(ui.Center)
+						openingBody(c, description).MaxWidth(600).TextAlign(ui.Center)
 						s.waitingHere(c, pal, v)
 					})
 					s.homeLayerCompactCard(c, pal, v)
@@ -102,7 +102,8 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 					}
 					s.layerFirstOpenHint(c, v)
 					s.sessionNotice(c, v)
-					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
+					s.worktreeHint(c, pal, v)
+					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, tx("例如：把 data/ 下的报表汇总成季度报告"), 3, v.handing, func(text string) {
 						if ct, ok := s.draftBot(v); ok {
 							s.handToBot(v, ct, text)
 							return
@@ -151,18 +152,18 @@ func (s *Shell) homeRecent(c *ui.Context, pal *palette, v *wsView) {
 	list = list[:min(len(list), homeRecentN)]
 	t := c.Theme()
 	ui.Column(c).Key("recent").Gap(4).Padding(12, 0, 0).Children(func() {
-		ui.Text(c, "最近的任务").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(0, 4)
+		ui.Text(c, tx("最近的任务")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(0, 4)
 		var times whenColumn
 		for _, tk := range list {
 			row := s.sidebarSession(v, tk)
 			title := taskTitle(tk)
 			r := ui.Row(c).Key("recent:"+tk.meta.ID).Height(32).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).
-				Cursor(ui.CursorPointer).Focusable().Label("打开「" + title + "」").Transition(fade)
+				Cursor(ui.CursorPointer).Focusable().Label(tx("打开「") + title + "」").Transition(fade)
 			if r.Hovered() {
 				r.Background(pal.hover)
 			}
 			r.Children(func() {
-				stateMarkTip(c, pal, row.status.mark, row.status.word)
+				stateMarkTip(c, pal, row.status.mark, tx(row.status.word))
 				ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				ui.Text(c, times.next(touched(tk))).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 			})
@@ -194,7 +195,7 @@ func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
 	}
 	t := c.Theme()
 	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "你可能想做").FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+		ui.Text(c, tx("你可能想做")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
 			for _, item := range starts {
 				b := chipButton(c, pal, "start:"+item.ws+":"+item.label, item.label, false).Height(btnM.h).Padding(0, 12)
@@ -260,7 +261,7 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 		s.post(func() {
 			v.handing = false
 			if err != nil {
-				v.err = "没交给「" + ct.Name + "」：" + err.Error()
+				v.err = tx("没交给「") + ct.Name + "」：" + err.Error()
 				if v.draft == "" {
 					setDraft(&v.draft, text)
 				}
@@ -274,30 +275,24 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 // waitingHere is, on the new-task page, what of the workspace waits on the
 // user, as one line that opens the most pressing: what is here to pick up
 // before starting anew. It counts as 看板's badge counts (waitSum), only
-// this workspace's part of it, in the same color rule.
+// this workspace's part of it, in its one colour: a task that waits on the
+// user's answer is named with its word; anything else, a failed run among
+// it, is 待处理's count, and the row it opens says how bad it is.
 func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	sum := s.waitingSummary(v.ws.ID)
 	first := sum.first.session
 	if sum.n == 0 || first == nil {
 		return
 	}
-	word := "待处理"
-	if st, ok := s.statusOf(v, first); ok && (st.mark == markWait || st.mark == markFail) {
-		word = st.word
-	}
-	label := "「" + clipRunes(taskTitle(first), 24) + "」" + word
-	if sum.n > 1 {
-		label = fmt.Sprintf("待处理 %d 件，先看「%s」", sum.n, clipRunes(taskTitle(first), 18))
+	label := fmt.Sprintf(tx("待处理 %d 件，先看「%s」"), sum.n, clipRunes(taskTitle(first), 18))
+	if st, ok := s.statusOf(v, first); ok && sum.n == 1 && st.mark == markWait {
+		label = "「" + clipRunes(taskTitle(first), 24) + "」" + tx(st.word)
 	}
 	fill, edge := pal.waitFill, pal.waitEdge
-	if sum.failed {
-		red := c.Theme().Danger
-		fill, edge = red.Alpha(0.06), red.Alpha(0.35)
-	}
 	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(fill).Border(1, edge)
 	b.Gap(8)
 	b.Children(func() {
-		stateMark(c, pal, sum.mark())
+		stateMark(c, pal, markWait)
 		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
 		ui.Icon(c, icForward).Size(12, 12).TextColor(c.Theme().TextMuted)
 	})
@@ -322,25 +317,29 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	}
 	hasLayers := v.layer.checked && v.layer.info.Eligible && v.layer.info.Initialized
 	removable := v.ws.ID != s.scratchID
-	if len(pages) == 0 && !hasLayers && !removable {
+	hasDir := !s.isRemote() && v.ws.Dir != ""
+	if len(pages) == 0 && !hasLayers && !removable && !hasDir {
 		return
 	}
-	iconButton(c, pal, icMore, "更多", false).PopoverMenuButton(func(m *ui.Menu) {
+	iconButton(c, pal, icMore, tx("更多"), false).PopoverMenuButton(func(m *ui.Menu) {
+		if hasDir && m.Item(tx("Git 历史")).Chosen() {
+			s.openGitHistory(v, nil)
+		}
 		for _, ct := range pages {
 			var pg struct {
 				Title string `json:"title"`
 			}
 			if json.Unmarshal(ct.Raw, &pg) != nil || pg.Title == "" {
-				pg.Title = "设置"
+				pg.Title = tx("设置")
 			}
 			if m.Item(s.packageTitle(owner) + " · " + pg.Title).Chosen() {
 				s.page = pageView + owner + "#" + ct.ID
 			}
 		}
 		if hasLayers {
-			label := "清理会话层…"
+			label := tx("清理会话层…")
 			if v.layer.spaceLoaded {
-				label = "清理会话层（占用 " + formatBytes(v.layer.space) + "）…"
+				label = tx("清理会话层（占用 ") + formatBytes(v.layer.space) + "）…"
 			}
 			if m.Item(label).Disabled(v.layer.compacting).Chosen() {
 				v.layer.confirm = true
@@ -348,7 +347,8 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 				v.layer.compactNote = ""
 			}
 		}
-		if removable && m.Item("移除工作区").Chosen() {
+		s.gitMenu(m, v, nil)
+		if removable && m.Item(tx("移除工作区")).Chosen() {
 			s.removeWorkspaceUndoable(v)
 		}
 	})
@@ -360,85 +360,17 @@ func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 	cardBox(c, pal, cardPlain).Gap(12).Padding(12, 12).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
 		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Accent)
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
-			ui.Text(c, "添加一个模型 API 密钥后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx("还没有模型凭据")).FontSize(13).FontWeight(600)
+			ui.Text(c, tx("添加一个模型 API 密钥后才能执行任务。")).FontSize(12.5).TextColor(t.TextMuted)
 		})
-		if button(c, btnSecondary, "去添加").Clicked() {
+		if button(c, btnSecondary, tx("去添加")).Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel
 		}
 	})
 }
 
-func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) {
-	t := c.Theme()
-	l := s.listing(dir)
-	indent := float32(8 + depth*16)
-	switch {
-	case l.loading:
-		ui.Row(c).Padding(4, indent).Children(func() { ui.Spinner(c).Size(12, 12) })
-		return
-	case l.err != "":
-		ui.Text(c, l.err).FontSize(12).TextColor(t.Danger).Padding(4, indent)
-		return
-	case len(l.entries) == 0 && depth == 0:
-		ui.Text(c, "文件夹是空的。").FontSize(12.5).TextColor(t.TextMuted).Padding(8, 8)
-		return
-	}
-	for _, e := range l.entries {
-		path := filepath.Join(dir, e.Name())
-		isDir := e.IsDir()
-		open := s.panels.open[path]
-		r := ui.Row(c).Key(path).Height(28).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
-		switch {
-		case s.selectedFile(ws) == path:
-			r.Background(pal.selected)
-		case r.Hovered():
-			r.Background(pal.hover)
-		}
-		r.Children(func() {
-			ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
-				if isDir {
-					arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
-					target := float32(-90)
-					if open {
-						target = 0
-					}
-					arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-				}
-			})
-			if isDir {
-				ui.Icon(c, icFolder).Size(14, 14).TextColor(t.Accent.Alpha(0.8))
-			} else {
-				fileTypeIcon(c, pal, path, 14)
-			}
-			ui.Text(c, e.Name()).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-		})
-		if r.Clicked() {
-			if isDir {
-				if s.panels.open == nil {
-					s.panels.open = map[string]bool{}
-				}
-				s.panels.open[path] = !open
-			} else {
-				mv := s.views[ws]
-				if mv != nil && s.askUnsaved(mv, path) {
-					return
-				}
-				if mv != nil && s.switchToFile(mv, path) {
-					return
-				}
-				s.openPath(ws, path)
-			}
-		}
-		if isDir && open && depth < 8 {
-			s.dirRows(c, pal, ws, path, depth+1)
-		}
-	}
-}
-
 // listing returns a folder's entries, reading them in the background the
-// first time and again once staleFiles marked them: folders first, hidden
-// files and .git left out.
+// first time and again once staleFiles marked them.
 func (s *Shell) listing(dir string) *dirListing {
 	if s.panels.dirs == nil {
 		s.panels.dirs = map[string]*dirListing{}
@@ -455,26 +387,12 @@ func (s *Shell) listing(dir string) *dirListing {
 	}
 	l.reading = true
 	go func() {
-		all, err := os.ReadDir(dir)
-		var keep []os.DirEntry
-		for _, e := range all {
-			if !strings.HasPrefix(e.Name(), ".") {
-				keep = append(keep, e)
-			}
-		}
-		sort.SliceStable(keep, func(i, j int) bool {
-			if keep[i].IsDir() != keep[j].IsDir() {
-				return keep[i].IsDir()
-			}
-			return strings.ToLower(keep[i].Name()) < strings.ToLower(keep[j].Name())
-		})
-		if len(keep) > 500 {
-			keep = keep[:500]
-		}
+		all, err := fileops.ReadDir(dir)
 		s.post(func() {
-			l.loading, l.reading, l.entries, l.err = false, false, keep, ""
+			l.loading, l.reading, l.entries, l.err = false, false, all, ""
+			s.files.tree.gen++
 			if err != nil {
-				l.err = "读不了这个文件夹：" + describe(err)
+				l.err = tx("读不了这个文件夹：") + describe(err)
 			}
 		})
 	}()
@@ -494,6 +412,7 @@ func (s *Shell) staleFiles(dir string) {
 			l.stale = true
 		}
 	}
+	s.filesStale(dir)
 }
 
 // changedFiles lists the files a task's tool calls wrote or edited, in the
@@ -555,19 +474,32 @@ func absIn(dir, p string) string {
 // clicked (the files card, a task's changed files, a call's path): in the
 // pane through a plugin when one previews its kind (openPreview), else in
 // the built-in right-hand file preview pane (openFilePreview).
-func (s *Shell) openPath(ws, path string) {
-	go func() {
-		if ws == "" {
-			// A bot's step names a file of no workspace.
-			s.openDefault(path)
-			return
-		}
-		if s.previews(ws, path) {
-			s.openPluginFile(ws, path)
-			return
-		}
-		s.openFilePreview(ws, path)
-	}()
+func (s *Shell) openPath(ws, path string) { s.openPathAt(ws, path, 0) }
+
+// openPathAt is openPath at a line from 1, unless it is 0.
+func (s *Shell) openPathAt(ws, path string, line int) { s.openFile(ws, path, nil, line) }
+
+// openPinned is openPath for a file that must stay where pin found it.
+func (s *Shell) openPinned(ws, path string, pin *filePin) { s.openFile(ws, path, pin, 0) }
+
+// openFile opens path, at line unless it is 0; a nil pin follows the path.
+func (s *Shell) openFile(ws, path string, pin *filePin, line int) {
+	go s.openFileNow(ws, path, pin, line)
+}
+
+// openFileNow is openFile, returning once the file's tab is there. Not on the
+// UI thread.
+func (s *Shell) openFileNow(ws, path string, pin *filePin, line int) {
+	if ws == "" {
+		// A bot's step names a file of no workspace.
+		s.openDefault(path)
+		return
+	}
+	if s.previews(ws, path) {
+		s.openPluginFile(ws, path, pin, line)
+		return
+	}
+	s.openFilePreview(ws, path, pin, line)
 }
 
 // previews reports whether a plugin previews a workspace file.
@@ -584,7 +516,7 @@ func (s *Shell) openDefault(path string) {
 		return
 	}
 	if err := s.OpenPath(path); err != nil {
-		s.post(func() { s.notice = "打不开 " + path + "：" + describe(err) })
+		s.post(func() { s.notice = tx("打不开 ") + path + "：" + describe(err) })
 	}
 }
 
@@ -599,7 +531,7 @@ func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
 	for _, group := range []struct {
 		scope sidebarScope
 		label string
-	}{{scopePersonal, "个人"}, {scopeOrg, "组织"}} {
+	}{{scopePersonal, tx("个人")}, {scopeOrg, tx("组织")}} {
 		first := true
 		showGroup := func() {
 			if !first {
@@ -633,13 +565,13 @@ func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
 		}
 		if group.scope == scopePersonal && (s.PickFolder != nil || s.isRemote()) {
 			showGroup()
-			if m.Item("添加" + wsKinds[wsFolder].noun + "…").Chosen() {
+			if m.Item(tx("添加") + tx(wsKinds[wsFolder].noun) + "…").Chosen() {
 				s.createWorkspace()
 			}
 		}
 		if group.scope == scopeOrg && s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
 			showGroup()
-			if m.Item(addOrgFolder).Chosen() {
+			if m.Item(tx(addOrgFolder)).Chosen() {
 				s.pickTeamFolder()
 			}
 		}

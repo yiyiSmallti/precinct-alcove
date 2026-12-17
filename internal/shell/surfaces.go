@@ -208,7 +208,7 @@ func statusTag(c *ui.Context, pal *palette, m mark, text string) {
 	ui.Row(c).Height(tagH).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(radM).
 		Background(col.Alpha(0.12)).Shrink(0).Children(func() {
 		stateMark(c, pal, m)
-		ui.Text(c, text).FontSize(12).FontWeight(500).TextColor(tagInk(t, pal, col)).SingleLine()
+		ui.Text(c, tx(text)).FontSize(12).FontWeight(500).TextColor(tagInk(t, pal, col)).SingleLine()
 	})
 }
 

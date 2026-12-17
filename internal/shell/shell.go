@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +54,12 @@ const scratchName = "默认文件夹"
 // state in a struct declared in its own file and embedded here on one line,
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
+	space     spaceUI
+	deskFrame *deskWindow // nil in the main window, scoped to a locked frame
+	deskSaves map[string]*deskSave
+	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
+	chatTools chatTools
+
 	App *app.App
 	windowHooks
 	openUIViews map[*openUIBlock]bool
@@ -72,6 +79,7 @@ type Shell struct {
 	availRuntimes []alrt.ProviderInfo
 	soul          personal.Soul
 	settings      app.Settings
+	terminalPrefs terminalPreferences
 	taskAlert     mesh.TaskAlert
 	alertHistory  bool
 	alertVersion  uint64
@@ -89,11 +97,13 @@ type Shell struct {
 	inboxSaves sync.WaitGroup
 
 	// Features' state, each declared in its own file.
+	worktreeUI
 	pluginsState
 	contribState
 	legacyState
 	sidebarState
 	commandsUI
+	voice           voiceUI
 	homeSuggestions homeSuggestions
 	modelsUI
 	searchUI
@@ -105,27 +115,38 @@ type Shell struct {
 	taskPanelUI
 	usage usageState
 	waitingState
+	notifications notificationsUI
 	browserTabsState
+	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)
 	cloisterMember cloisterMembership
 	previewViewsState
+	gitHistoryState
+	filesUI
 	terminalsLife
 	termWatchState
 	hostLink
+	ports portsState
 
 	skills skillsState
 	mcp    mcpState
 	vault  *vaultForm
+
+	gitReview *gitReview
+	gitPrefs  *gitRecipeEditor
 
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock    func() time.Time
 	updates  updatesState
 	bots     botsState     // the contacts besides Index and their conversations
 	autos    automationsUI // the 自动化 page: the bots' schedule triggers
+	issues   issuesUI      // the Issue page: multi-provider issues and GitHub Projects
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
+	diffSave diffPrefWrites
 	runtimes runtimesState
 	danger   dangerConfirm // the dangerous button that asked once and waits
 	agents   agentsState
+	history  aiHistory
 	saves    transcriptSaves
 	// settingsSave keeps a settings write and the reload after it in order:
 	// two saves in a row (drag the effort, then another setting) would
@@ -140,6 +161,12 @@ type Shell struct {
 	prefs         prefsState
 	remote        remoteState
 	links         hostLinks
+	// viewing is set while View builds the window (UI thread).
+	viewing bool
+	// mdEntry is the entry whose reply is being drawn, and mdBlocks the
+	// state of the figures and forms in the replies (blockState).
+	mdEntry  string
+	mdBlocks map[string]any
 	// errFolds is which error cards show their raw error (「详情」), by key.
 	errFolds map[string]bool
 }
@@ -147,10 +174,13 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
-	ws        workspace.Workspace
-	runtimeID string
-	tasks     map[string]*taskView // by session id
-	current   string               // the task shown; "" is a new task
+	savedDraft draftSnapshot
+	editor     chatEditor
+	desk       workspaceDesk
+	ws         workspace.Workspace
+	runtimeID  string
+	tasks      map[string]*taskView // by session id
+	current    string               // the task shown; "" is a new task
 	// pendingCurrent is a session opened on the shown device (the resident
 	// host), current once its state lists it.
 	pendingCurrent string
@@ -169,6 +199,7 @@ type wsView struct {
 	draftPermission string
 	work            workOptions
 	cliDrafts       map[string]*cliDraft
+	wtOptions       projectOptions
 	wtChecked       bool   // worktree availability was probed
 	wtReason        string // why it cannot, "" when it can
 	err             string // why a new task did not start
@@ -194,6 +225,9 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
+	mirror remoteMirror // a task of the shown device (remote_transcript.go)
+	branch *chatAction  // a rewind or fork under way (chat_branch.go)
+	chat   chatState
 	// Cache the ticket for the exact first message, not the current title.
 	ticketPrompt, ticketID string
 	vaultAsk               *vaultAsk
@@ -204,8 +238,9 @@ type taskView struct {
 	hostScreenOn bool
 	meta         tasks.Task
 	runtimeID    string
-	// wantWorktree asks send to give this new task its own worktree.
-	wantWorktree bool
+	// Only an in-flight checkout can be cancelled before sending.
+	copyCancel   context.CancelFunc
+	removeOnStop bool
 	session      *events.Session
 	input        string
 	work         workOptions
@@ -296,6 +331,8 @@ type taskView struct {
 	scroll         ui.ScrollState
 	readAt         int // entry count when the reader left the end of this conversation
 	readingHistory bool
+	thread         threadList
+	changed        changesCache
 	// slipsPinned keeps the cards the task waits on pinned over the
 	// composer, once the conversation scrolled with them, until none waits.
 	slipsPinned bool
@@ -305,7 +342,11 @@ type taskView struct {
 	sending   string
 	sentUsers int
 	// term is a terminal session's live state; nil for a task.
-	term *termState
+	term      *termState
+	termTools terminalTools
+	// remoteWait is why a terminal session on the shown remote device waits
+	// for the user in its own terminal (terminal updates and snapshots).
+	remoteWait string
 	// pr is the side panel's 拉取请求 of a terminal session (prpanel.go).
 	pr prState
 	// confirmFull is set while raising the task to 完全放行 waits for the
@@ -405,6 +446,7 @@ func (s *Shell) now(fn func()) {
 func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
+		s.loadIdlePreference()
 		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
 			// Terminal prompts can originate inside View with s.mu already held.
 			// Without a window queue, post would try to take the same lock inline.
@@ -434,6 +476,8 @@ func (s *Shell) Load() {
 		s.App.OnBotDraft = s.onBotDraft
 	}
 	s.reload()
+	s.loadSpace()
+	s.restoreTerminals()
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {
@@ -453,7 +497,7 @@ func (s *Shell) Load() {
 	s.post(func() {
 		s.preparing = false
 		if err != nil {
-			s.notice = "无法准备默认文件夹：" + describe(err)
+			s.notice = tx("无法准备默认文件夹：") + describe(err)
 		}
 		s.openFirst()
 	})
@@ -494,11 +538,18 @@ func (s *Shell) projects() []workspace.Workspace {
 func (s *Shell) StartFailed(err error) {
 	s.post(func() {
 		s.startErr = describe(err)
-		s.notice = "Alcove 没有正常启动：" + s.startErr
+		s.notice = tx("Alcove 没有正常启动：") + s.startErr
 	})
 }
 
 func (s *Shell) reload() {
+	s.reloadAt(s.settingsSaved.Load())
+}
+
+func (s *Shell) reloadAt(generation uint64) {
+	notifVer := s.notifications.saveVersion.Load()
+	notifSaved := s.notifications.savedVersion.Load()
+	s.loadExtensionChoices()
 	s.reloadPlugins()
 	wss, err1 := s.App.Workspaces.All()
 	creds, err2 := s.App.Creds.List()
@@ -514,11 +565,28 @@ func (s *Shell) reload() {
 			idx[w.ID], _ = s.App.Tasks.List(w.ID)
 		}
 	}
-	s.post(func() {
-		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
+	s.postLocalWindow(func() {
+		// Voice input is this computer's, whichever device the window shows.
+		if generation == s.settingsSaved.Load() {
+			s.voiceLoaded(st.Voice)
+		}
+		if s.isRemote() {
+			return // nothing was put aside for this device to update
+		}
+		ver, saved := s.notifications.saveVersion.Load(), s.notifications.savedVersion.Load()
+		if ver != notifVer || saved != notifSaved || ver != saved {
+			// A notification change landed (or is still being written) while
+			// the settings file was read: keep the newer in-memory prefs.
+			st.Notifications = *s.localNotifications()
+		}
+		s.workspaces, s.creds = s.shownWorkspaces(wss), creds
+		if generation == s.settingsSaved.Load() {
+			s.settings = st
+		}
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
+		s.ext.listed = s.ext.listed || err1 == nil
 		if err1 == nil {
 			s.index = s.shownTasks(idx)
 		}
@@ -753,6 +821,7 @@ func (s *Shell) view(id string) *wsView {
 		}
 		v = &wsView{ws: *w, tasks: map[string]*taskView{}}
 		s.views[id] = v
+		s.restoreComposer(id, "", &v.draft, nil, &v.savedDraft)
 		s.addIndexed(v)
 	}
 	return v
@@ -762,7 +831,7 @@ func (s *Shell) view(id string) *wsView {
 // tasks outside a project is 默认文件夹, whatever its record is called.
 func (s *Shell) wsName(w workspace.Workspace) string {
 	if w.ID != "" && w.ID == s.scratchID {
-		return scratchName
+		return tx(scratchName)
 	}
 	return w.Name
 }
@@ -939,14 +1008,14 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 		return
 	}
 	if s.PickFolder == nil {
-		s.notice = "当前环境不支持选择文件夹"
+		s.notice = tx("当前环境不支持选择文件夹")
 		return
 	}
 	pick, device, rc := s.PickFolder, s.remote.activeID, s.remote.activeClient
 	go func() {
 		dir, err := pick()
 		if err != nil {
-			s.post(func() { s.notice = "无法选择文件夹：" + describe(err) })
+			s.post(func() { s.notice = tx("无法选择文件夹：") + describe(err) })
 			return
 		}
 		if dir == "" {
@@ -957,7 +1026,7 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 				if s.remote.activeID == device && rc != nil && s.remote.activeClient == rc {
 					s.remoteCreateWorkspace("", dir, open)
 				} else {
-					s.notice = "设备连接已改变，请重新选择"
+					s.notice = tx("设备连接已改变，请重新选择")
 				}
 			})
 			return
@@ -968,7 +1037,7 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 		}
 		s.post(func() {
 			if err != nil {
-				s.notice = "无法添加工作区：" + describe(err)
+				s.notice = tx("无法添加工作区：") + describe(err)
 				return
 			}
 			s.notice = ""
@@ -1025,7 +1094,7 @@ func (s *Shell) setScratchDir(dir string) {
 		s.post(func() {
 			s.scratchBusy = false
 			if err != nil {
-				s.notice = "无法更换默认文件夹：" + describe(err)
+				s.notice = tx("无法更换默认文件夹：") + describe(err)
 			}
 		})
 	}()
@@ -1036,6 +1105,26 @@ func (s *Shell) setScratchDir(dir string) {
 // task records go, its folder stays): the design system's undo in place
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	if s.unsavedHoldWorkspace(v) {
+		return
+	}
+	if !s.isRemote() {
+		for _, t := range v.tasks {
+			if t.copyCancel != nil {
+				s.notice = "正在创建独立副本，请先停止任务再移除工作区"
+				return
+			}
+		}
+	}
+	if !s.reviewWorkspaceRemoval(v) {
+		s.removeReviewedWorkspace(v, nil)
+	}
+}
+
+func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
+	if s.unsavedHoldWorkspace(v) {
+		return // a cell's output came in during the review
+	}
 	id, name := v.ws.ID, v.ws.Name
 	remote, rc := s.isRemote(), s.remote.activeClient
 	at := -1
@@ -1050,6 +1139,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	for _, tk := range v.tasks {
 		tk.endWork("")
 	}
+	v.cancelIdleCompacts()
 	s.hiddenWS[id] = true
 	s.workspaces = s.shownWorkspaces(s.workspaces)
 	if s.curWS == id {
@@ -1072,15 +1162,19 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 			s.workspaces = append(s.workspaces[:at:at], append([]workspace.Workspace{v.ws}, s.workspaces[at:]...)...)
 		}
 	}
-	s.offerUndo("已移除工作区「"+clipRunes(name, 30)+"」", restore, func() {
+	s.offerUndo(tx("已移除工作区「")+clipRunes(name, 30)+"」", restore, func() {
 		delete(s.hiddenWS, id)
 		// Only on the device it was removed from: removeWorkspace acts on
 		// whichever device the window shows when it runs.
 		if s.isRemote() != remote || remote && s.remote.activeClient != rc {
-			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
+			s.notice = tx("已切换设备，工作区「") + clipRunes(name, 30) + tx("」没有移除。")
 			return
 		}
-		s.removeWorkspace(id, func() {
+		if s.ext.removing == nil {
+			s.ext.removing = map[string]bool{}
+		}
+		s.ext.removing[id] = true
+		s.removeWorkspace(id, reviewed, func() {
 			// Not removed: back in the sidebar, if the window still shows
 			// that device, and the device asked again for what it holds.
 			if s.isRemote() == remote && s.remote.activeClient == rc {
@@ -1125,7 +1219,7 @@ func (s *Shell) shownTasks(idx map[string][]tasks.Task) map[string][]tasks.Task 
 // removeWorkspace removes a workspace from Alcove on the device shown (its
 // task records go, its folder stays); failed runs on the UI thread when a
 // remote device could not remove it (a local failure reloads instead).
-func (s *Shell) removeWorkspace(id string, failed func()) {
+func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func()) {
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -1137,9 +1231,13 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 			err := rc.Call(ctx, mesh.MethodWorkspaceRemove, mesh.WorkspaceIDRequest{ID: id}, nil)
 			s.post(func() {
 				if err != nil {
-					s.notice = "无法移除远程工作区：" + describe(err)
+					s.notice = tx("无法移除远程工作区：") + describe(err)
 					failed()
 					return
+				}
+				s.disposeDesk(id)
+				if tab := s.detachMainWeb(id); tab != nil {
+					go tab.destroy()
 				}
 				delete(s.views, id)
 				if s.page == pageWS+id {
@@ -1152,7 +1250,8 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		return
 	}
 	go func() {
-		err := s.App.RemoveWorkspace(context.Background(), id)
+		ctx := context.Background()
+		err := s.withCopyTrust(ctx, func() error { return s.App.RemoveWorkspaceReviewed(ctx, id, reviewed) })
 		s.reload()
 		if err == nil {
 			// After reload: a plugin can no longer make a new page for it.
@@ -1161,12 +1260,18 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		}
 		s.post(func() {
 			if err != nil {
-				s.notice = "无法移除工作区：" + describe(err)
+				s.notice = tx("无法移除工作区：") + describe(err)
 				return
 			}
-			s.hangUpWorkspace(s.views[id])
-			delete(s.views, id)
-			if s.page == pageWS+id {
+			s.withLocalState(func() {
+				s.hangUpWorkspace(s.views[id])
+				s.disposeDesk(id) // before the view goes, it finds the pages and windows there
+				delete(s.views, id)
+				delete(s.index, id)
+				s.detachSpaceChildren(tasks.Ref{Workspace: id})
+				s.workspaces = slices.DeleteFunc(s.workspaces, func(w workspace.Workspace) bool { return w.ID == id })
+			})
+			if !s.isRemote() && s.page == pageWS+id {
 				s.page = ""
 				s.openFirst()
 			}
@@ -1204,7 +1309,7 @@ func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 						s.form.saving = false
 						s.form.err = describe(err)
 					} else {
-						s.notice = "无法连接远程服务：" + describe(err)
+						s.notice = tx("无法连接远程服务：") + describe(err)
 					}
 					return
 				}
@@ -1229,11 +1334,15 @@ func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 			c, err = s.App.Creds.Add(f.label, p.ID, f.baseURL, f.key, f.model)
 		}
 		if err == nil {
-			st, _ := s.App.Settings()
-			if st.DefaultCredential == "" {
+			// Read and write under the settings save lock; only set a
+			// default when none was configured yet.
+			s.settingsSave.Lock()
+			st, e := s.App.Settings()
+			if e == nil && st.DefaultCredential == "" {
 				st.DefaultCredential = c.ID
 				err = s.App.SaveSettings(st)
 			}
+			s.settingsSave.Unlock()
 		}
 		s.reload()
 		s.post(func() {
@@ -1243,7 +1352,7 @@ func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 					s.form.saving = false
 					s.form.err = describe(err)
 				} else {
-					s.notice = "无法连接服务：" + describe(err)
+					s.notice = tx("无法连接服务：") + describe(err)
 				}
 				return
 			}
@@ -1299,7 +1408,7 @@ func (s *Shell) removeCredential(id string) {
 			err := rc.Call(ctx, mesh.MethodCredentialRemove, mesh.CredentialIDRequest{ID: id}, nil)
 			s.post(func() {
 				if err != nil {
-					s.notice = "无法删除远程凭据：" + describe(err)
+					s.notice = tx("无法删除远程凭据：") + describe(err)
 					return
 				}
 				s.refreshActiveRemote()
@@ -1309,21 +1418,21 @@ func (s *Shell) removeCredential(id string) {
 	}
 	go func() {
 		err := s.App.Creds.Remove(id)
-		st, _ := s.App.Settings()
-		if err == nil && (st.DefaultCredential == id || st.WebSearch.Credential == id) {
-			if st.DefaultCredential == id {
-				st.DefaultCredential = ""
-			}
-			if st.WebSearch.Credential == id {
-				// Its searching model goes with it, back to dsh's own.
-				delete(st.WebSearchEarlier, st.WebSearch.Key())
-				st.WebSearch = app.WebSearch{}
-			}
-			err = s.App.SaveSettings(st)
+		if err == nil {
+			err = s.editLocalSettings(func(st *app.Settings) {
+				if st.DefaultCredential == id {
+					st.DefaultCredential = ""
+				}
+				if st.WebSearch.Credential == id {
+					// Its searching model goes with it, back to dsh's own.
+					delete(st.WebSearchEarlier, st.WebSearch.Key())
+					st.WebSearch = app.WebSearch{}
+				}
+			})
 		}
 		s.reload()
 		if err != nil {
-			s.post(func() { s.notice = "无法删除凭据：" + describe(err) })
+			s.post(func() { s.notice = tx("无法删除凭据：") + describe(err) })
 		}
 	}()
 }
@@ -1340,7 +1449,7 @@ func (s *Shell) saveSettings(st app.Settings) {
 			err := rc.Call(ctx, mesh.MethodSettingsSave, st, nil)
 			s.post(func() {
 				if err != nil {
-					s.notice = "无法保存远程设置：" + describe(err)
+					s.notice = tx("无法保存远程设置：") + describe(err)
 					return
 				}
 				s.settings = st
@@ -1349,6 +1458,7 @@ func (s *Shell) saveSettings(st app.Settings) {
 		}()
 		return
 	}
+	st.Voice = s.voice.cfg
 	// Counted with the other saves: quitting (and a test's cleanup) waits
 	// for the write instead of racing it.
 	s.saves.pending.Add(1)
@@ -1357,12 +1467,20 @@ func (s *Shell) saveSettings(st app.Settings) {
 		defer s.saves.pending.Done()
 		s.settingsSave.Lock()
 		defer s.settingsSave.Unlock()
+		if n != s.settingsSaved.Load() {
+			return
+		}
+		// Notification preferences have their own save path; keep whatever
+		// they hold on disk now so this snapshot cannot write an older one.
+		if cur, err := s.App.Settings(); err == nil {
+			st.Notifications = cur.Notifications
+		}
 		err := s.App.SaveSettings(st)
 		if n == s.settingsSaved.Load() {
-			s.reload()
+			s.reloadAt(n)
 		}
 		if err != nil {
-			s.post(func() { s.notice = "无法保存设置：" + describe(err) })
+			s.post(func() { s.notice = tx("无法保存设置：") + describe(err) })
 		}
 	}()
 }
@@ -1525,7 +1643,7 @@ func (s *Shell) switchModel(id, model string) {
 			defer cancel()
 			err := rc.Call(ctx, mesh.MethodCredentialSetModel, mesh.CredentialSetModelRequest{ID: id, Model: model}, nil)
 			if err != nil {
-				s.post(func() { s.notice = "无法切换远程模型：" + describe(err) })
+				s.post(func() { s.notice = tx("无法切换远程模型：") + describe(err) })
 				return
 			}
 			s.refreshActiveRemote()
@@ -1533,17 +1651,17 @@ func (s *Shell) switchModel(id, model string) {
 		return
 	}
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil && st.DefaultCredential != id {
-			st.DefaultCredential = id
-			err = s.App.SaveSettings(st)
-		}
+		err := s.editLocalSettings(func(st *app.Settings) {
+			if st.DefaultCredential != id {
+				st.DefaultCredential = id
+			}
+		})
 		if err == nil {
 			err = s.App.Creds.SetModel(id, model)
 		}
 		s.reload()
 		if err != nil {
-			s.post(func() { s.notice = "无法切换模型：" + describe(err) })
+			s.post(func() { s.notice = tx("无法切换模型：") + describe(err) })
 		}
 	}()
 }
@@ -1615,17 +1733,17 @@ func providerName(id string) string {
 func describe(err error) string {
 	switch {
 	case errors.Is(err, workspace.ErrTaken):
-		return "这个文件夹已经是工作区了"
+		return tx("这个文件夹已经是工作区了")
 	case errors.Is(err, workspace.ErrInData):
-		return "不能用 Alcove 数据目录里的文件夹"
+		return tx("不能用 Alcove 数据目录里的文件夹")
 	case errors.Is(err, workspace.ErrNotDir):
-		return "请选择一个文件夹"
+		return tx("请选择一个文件夹")
 	case errors.Is(err, alrt.ErrLocalDisabled):
-		return "本地执行已被策略关闭"
+		return tx("本地执行已被策略关闭")
 	case errors.Is(err, fs.ErrNotExist):
-		return "它已被移动或删除"
+		return tx("它已被移动或删除")
 	case errors.Is(err, fs.ErrPermission):
-		return "Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权"
+		return tx("Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权")
 	}
 	return fmt.Sprint(err)
 }
@@ -1646,10 +1764,10 @@ func (s *Shell) exportDiagnostics() {
 		s.post(func() {
 			s.diagBusy = false
 			if err != nil {
-				s.diagStatus = "导出失败：" + describe(err)
+				s.diagStatus = tx("导出失败：") + describe(err)
 				return
 			}
-			s.diagStatus = "已导出到 " + path
+			s.diagStatus = tx("已导出到 ") + path
 		})
 	}()
 }

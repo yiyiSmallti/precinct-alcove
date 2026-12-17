@@ -75,10 +75,17 @@ func (s *Shell) speakerMark(c *ui.Context, name string, size float32) {
 	s.pluginMark(c, name, size)
 }
 
-// pluginMark is a plugin's own picture beside its package name: its
-// package avatar, its brand PNG (market CLI or coding agent logo), its
-// first-party SVG mark, a CLI icon for -cli packages, or a tinted monogram.
+// pluginMark is a plugin's own picture beside its package name: Index's
+// face for her assistant (installed, or the first-party one in the market),
+// whatever picture its package carries, so she has one mark everywhere; else
+// its package avatar, its brand PNG (market CLI), a coding agent's one face,
+// its first-party SVG mark, a CLI icon for -cli packages, or a tinted
+// monogram.
 func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
+	if name != "" && (name == s.assistantPlugin() || name == dailySource) {
+		s.indexPicture(c, size)
+		return
+	}
 	if b := s.avatars[name]; b != nil {
 		avatar(c, b, size)
 		return
@@ -88,7 +95,7 @@ func (s *Shell) pluginMark(c *ui.Context, name string, size float32) {
 		return
 	}
 	if id := pluginAgentLogoID(name); id != "" {
-		agentMark(c, id, size)
+		s.agentFace(c, id, size)
 		return
 	}
 	if spec, ok := pluginBrandIcons[name]; ok {
@@ -220,6 +227,9 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 			ui.Spinner(c)
 		}
 		s.pluginCheckButton(c, marketForm)
+		if s.localExtensions() && smallButton(c, btnSecondary, "来源与开发").Clicked() {
+			s.page = extensionTools
+		}
 		if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
 			s.pickPlugin()
 		}
@@ -442,6 +452,8 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 	if r := plan.Replaces; r != nil {
 		verb, title = "更新", "更新 "+s.packageTitle(p.Name)+"？"
 	}
+	// A bundled install may itself be waiting for this answer.
+	canAnswer := !s.planBusy || s.planAnswer != nil
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
@@ -467,6 +479,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Gap(12).Padding(0, 20, 16).Children(func() {
+				s.extensionReview(c, plan)
 				if p.Description != "" {
 					ui.Text(c, p.Description).FontSize(13)
 				}
@@ -484,15 +497,15 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 			})
 		})
 		ui.Row(c).Gap(8).Padding(12, 20).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			if usableButton(c, btnSecondary, "取消", !s.planBusy).Clicked() && !s.planBusy {
+			if usableButton(c, btnSecondary, "取消", canAnswer).Clicked() && canAnswer {
 				s.cancelPlan()
 			}
-			if usableButton(c, btnPrimary, verb, plan.OK() && !s.planBusy).Clicked() {
+			if usableButton(c, btnPrimary, verb, plan.OK() && canAnswer).Clicked() {
 				s.installPlan()
 			}
 		})
 	})
-	if !open && !s.planBusy && s.plan == plan {
+	if !open && canAnswer && s.plan == plan {
 		s.cancelPlan()
 	}
 }
@@ -633,6 +646,10 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	// have: at a narrower one its few cards floated half-width in an empty
 	// sheet.
 	columnPage(c, pal, colW, func() {
+		if r.Source != "" {
+			ui.Text(c, "来源 · "+r.Source).FontSize(12).Selectable()
+		}
+		s.extensionOptions(c, pal, r)
 		// What the plugin is for comes first: its name and state, one line on
 		// what it does, the pages it brings and what it may do. Its settings
 		// wait below, or on the pages themselves.
@@ -1673,13 +1690,10 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	ch := s.chat(name)
 	s.markRead(name)
 	st, known := s.sidecars[name]
-	// Her page carries the one name she goes by everywhere: her own, and
-	// the assistant she is (assistantTitle).
+	// Her page carries the one name she goes by everywhere: her own.
 	title := s.pluginTitle(name)
-	if name == s.assistantPlugin() {
-		title = s.assistantTitle()
-	}
 	h := head{mark: func() { s.speakerMark(c, name, headFace) }, title: title, actions: func() {
+		ch.reader.buttons(c, pal)
 		// The plugin's own pages (reminders, memory…) are a click away.
 		s.pageLinkBar(c, pal, name, s.pageLinks(name), "", "插件设置")
 	}}
@@ -1688,6 +1702,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	}
 	intro := s.inboxIntro(name)
 	messages := func() {
+		ch.reader.bar(c, pal, true, ch.lines)
 		fadingPage(c, pal, func() {
 			ui.Column(c).Padding(pagePadTop, 32, pagePadFoot).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
@@ -1714,10 +1729,13 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 						case e.item.Kind == "card":
 							s.cardView(c, pal, name, e.item, i)
 						default:
-							ui.Column(c).Key(i).Children(func() {
+							ch.reader.mark(c, ui.Column(c).Key(i), "in:"+e.item.ID).Children(func() {
+								if ch.reader.markdownHit(c, "in:"+e.item.ID, pal.reply) {
+									return
+								}
 								at, _ := time.Parse(time.RFC3339, e.item.TS)
 								if !s.dispatchReceipt(c, pal, name, e.item.ID, e.item.Text, at) {
-									markdown.View(c, e.item.Text, pal.reply)
+									ch.reader.capture(markdown.View(c, e.item.Text, pal.reply))
 								}
 							})
 						}
@@ -1789,9 +1807,12 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					func() { s.speakerMark(c, name, 16) })
 			}
 		}
-		messageBox(c, pal, &ch.input, "plugin:"+name, "发给 "+s.pluginTitle(name)+"…", 1, false, func(text string) {
-			s.sendInbox(name, ch, text)
-		}, nil, lead, nil, false, files)
+		ch.reader.quoteBar(c, pal, &ch.input)
+		composerCard(c, pal, composerSpec{
+			input: &ch.input, draft: "plugin:" + name, placeholder: fmt.Sprintf(tx("发给 %s…"), s.pluginTitle(name)), lines: 1,
+			send: func(text string) { s.sendInbox(name, ch, text) }, lead: lead, files: files,
+			editor: s.chatEditor(nil, nil, &ch.editor, ch.lines),
+		})
 	}
 	if name == dailySource && name == s.assistantPlugin() && s.App != nil && !s.isRemote() {
 		ct := s.indexContact()
@@ -1968,8 +1989,11 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 
 func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outgoing, key int) {
 	t := c.Theme()
-	ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
-		if o.text != "" {
+	reader := &s.chat(plugin).reader
+	bubble := reader.mark(c, ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Selectable(), "out:"+o.id)
+	reader.capture(bubble)
+	bubble.Children(func() {
+		if o.text != "" && !reader.showHit(c, "out:"+o.id) {
 			// design-value: 气泡: 圆角按气泡的高度取
 			ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
 		}
@@ -2016,8 +2040,14 @@ func (s *Shell) fileChip(c *ui.Context, pal *palette, file sidecar.InboxFile, ke
 
 func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxItem, key any) {
 	t := c.Theme()
-	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
-		if it.Card.Title != "" {
+	box := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16)
+	if ch := s.chats[plugin]; ch != nil {
+		ch.reader.mark(c, box, "in:"+it.ID)
+	}
+	box.Children(func() {
+		ch := s.chats[plugin]
+		hit := ch != nil && ch.reader.showHit(c, "in:"+it.ID)
+		if !hit && it.Card.Title != "" {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				if it.Card.reminder() {
 					// The way to put it off is the card's own: the clock it
@@ -2027,7 +2057,7 @@ func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxIt
 				ui.Text(c, it.Card.Title).FontSize(13.5).Bold()
 			})
 		}
-		if it.Card.Body != "" {
+		if !hit && it.Card.Body != "" {
 			markdown.View(c, it.Card.Body, pal.md)
 		}
 		if len(it.Card.Actions) > 0 {

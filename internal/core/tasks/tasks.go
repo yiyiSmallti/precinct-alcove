@@ -24,12 +24,24 @@ import (
 
 // Task is one conversation of a workspace.
 type Task struct {
+	// Placement is user-managed independently of runtime updates.
+	Placement Placement `json:"placement,omitzero"`
+
 	ID      string `json:"id"` // the runtime session id
 	Title   string `json:"title"`
 	Source  string `json:"source,omitempty"`  // "" for the user, else the plugin that started it
 	Runtime string `json:"runtime,omitempty"` // "" means "dsh"
+	// Git actions pin a model for this conversation without changing defaults.
+	GitAction     string `json:"gitAction,omitempty"`
+	GitCredential string `json:"gitCredential,omitempty"`
+	GitModel      string `json:"gitModel,omitempty"`
 	// Worktree is the task's own git worktree; nil runs in the workspace.
-	Worktree *worktree.Info `json:"worktree,omitempty"`
+	// A pending checkout must never fall back to the workspace.
+	PendingWorktree *worktree.Draft `json:"pendingWorktree,omitempty"`
+	Worktree        *worktree.Info  `json:"worktree,omitempty"`
+	// Checkout is the id of the task Worktree was made for, when this one
+	// took it over with the conversation (PublishChat); "" is ID.
+	Checkout string `json:"checkout,omitempty"`
 	// Terminal is set on a terminal session (ADR 0014): the user's own
 	// claude, codex or login shell in a pseudo-terminal, listed with the
 	// tasks but run by no executor. Its Runtime is RuntimeTerminal.
@@ -43,14 +55,21 @@ type Task struct {
 	// while the user works on it in the terminal (ADR 0011「在终端里接手」):
 	// meanwhile nothing is sent to the task.
 	HeldBy string `json:"heldBy,omitempty"`
+	// AgentSession is the agent's own session a native executor's task
+	// works on, once its runtime told it; a terminal session's is in
+	// Terminal.
+	AgentSession string `json:"agentSession,omitempty"`
 	// Permission is the tier the task's executor runs at (ADR 0018): one of
 	// permission.Tiers; "" is permission.Workspace, what tasks did before.
 	Permission string `json:"permission,omitempty"`
 	// HandedTo is the task another agent took this one over in (切换
 	// Agent 继续): the task takes no more input, the new one goes on in
 	// the same folder or worktree. HandedFrom is the other way round.
-	HandedTo   string    `json:"handedTo,omitempty"`
-	HandedFrom string    `json:"handedFrom,omitempty"`
+	HandedTo   string `json:"handedTo,omitempty"`
+	HandedFrom string `json:"handedFrom,omitempty"`
+	// ForkedFrom is the task whose conversation this one began with a copy
+	// of (PublishChat); both go on.
+	ForkedFrom string    `json:"forkedFrom,omitempty"`
 	GTD        GTDStatus `json:"gtd,omitempty"`
 	Pinned     bool      `json:"pinned,omitempty"`
 	Unread     bool      `json:"unread,omitempty"`
@@ -65,6 +84,9 @@ const RuntimeTerminal = "terminal"
 type Terminal struct {
 	// Program is "claude", "codex" or "shell" (the login shell).
 	Program string `json:"program"`
+	// Shell is "cmd" for a login-shell session running Windows' cmd, which
+	// joins commands its own way; "" for any other.
+	Shell string `json:"shell,omitempty"`
 	// AgentSession is the agent's own session id: the one Alcove gave
 	// claude (--session-id), or the one codex reported; "" for a shell or
 	// before codex reported it.
@@ -311,8 +333,14 @@ func (s *Store) Put(ws string, t Task) error {
 			if all[i].ID == t.ID {
 				// Runtime updates can carry an older copy of the user’s GTD choice.
 				t.GTD = all[i].GTD
+				t.Placement = all[i].Placement
 				if t.Worktree == nil {
 					t.Worktree = all[i].Worktree
+				}
+				if t.Worktree != nil {
+					t.PendingWorktree = nil
+				} else if t.PendingWorktree == nil {
+					t.PendingWorktree = all[i].PendingWorktree
 				}
 				all[i] = t
 				return
@@ -369,6 +397,7 @@ func (s *Store) Touch(ws, id string, at time.Time) error {
 // Remove forgets one task. The conversation stays with dsh.
 func (s *Store) Remove(ws, id string) error {
 	return s.edit(func(f *file) {
+		detachChildren(f, Ref{ws, id})
 		all := f.Workspaces[ws]
 		for i := range all {
 			if all[i].ID == id {
@@ -378,6 +407,7 @@ func (s *Store) Remove(ws, id string) error {
 		}
 		if s.Dir != "" {
 			os.Remove(s.transcript(ws, id))
+			os.Remove(s.composerPath(ws, id))
 		}
 	})
 }
@@ -385,6 +415,7 @@ func (s *Store) Remove(ws, id string) error {
 // RemoveWorkspace forgets all of a workspace's tasks.
 func (s *Store) RemoveWorkspace(ws string) error {
 	return s.edit(func(f *file) {
+		detachChildren(f, Ref{Workspace: ws})
 		delete(f.Workspaces, ws)
 		delete(f.Migrated, ws)
 		if s.Dir != "" {

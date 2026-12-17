@@ -2,12 +2,10 @@ package shell
 
 import (
 	"context"
-	"fmt"
-	"strconv"
+	"errors"
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/review"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 )
@@ -43,20 +41,10 @@ type diffState struct {
 	draft          string
 	reviewErr      string
 	reviewLoaded   bool
-	// shown holds what the reader opened in the diffs: the gaps between
-	// their hunks and the lines past a fold.
-	shown map[string]bool
+	browser        *diffBrowser
+	selOld         bool
 	// at is the file the overlay opens on, when the rail's 改动 sent it here.
 	at string
-}
-
-// expanded is what the reader opened in this overlay's diffs, made on the
-// first click in one.
-func (d *diffState) expanded() map[string]bool {
-	if d.shown == nil {
-		d.shown = map[string]bool{}
-	}
-	return d.shown
 }
 
 // diffStatusLabels are the file statuses in the file list.
@@ -81,7 +69,7 @@ func (s *Shell) openTaskDiff(wsID, taskID string) {
 	d := &diffState{ws: wsID, taskID: taskID, title: meta.Title}
 	s.diff = d
 	if meta.Worktree == nil {
-		d.err = "这个任务没在独立副本里跑，没有改动可以对比"
+		d.err = tx("这个任务没在独立副本里跑，没有改动可以对比")
 		return
 	}
 	d.info = *meta.Worktree
@@ -100,8 +88,8 @@ func (s *Shell) openTerminalDiff(v *wsView, tk *taskView) {
 	s.reloadDiff()
 }
 
-func (s *Shell) openPanelDiff(title string, wt *worktree.Info, plugin, id string) {
-	s.diff = &diffState{title: title, info: *wt, plugin: plugin, panelID: id}
+func (s *Shell) openPanelDiff(ws, title string, wt *worktree.Info, plugin, id string) {
+	s.diff = &diffState{ws: ws, title: title, info: *wt, plugin: plugin, panelID: id}
 	s.reloadDiff()
 }
 
@@ -112,22 +100,40 @@ func (s *Shell) reloadDiff() {
 		return
 	}
 	d.loading, d.err = true, ""
+	// An in-place HEAD comparison reads the workspace itself. Only the
+	// exact host-side directory qualifies, never a checkout alias.
+	w := s.find(d.ws)
+	inPlace := w != nil && w.Dir == d.info.Path && d.info.Base == "HEAD"
+	at := d.at
+	if d.browser != nil {
+		at = d.browser.activePath()
+	}
 	go func() {
-		var res *worktree.Diff
+		var index *worktree.Viewer
 		var err error
 		if d.layerSession != "" {
-			res, err = s.App.LayerDiff(context.Background(), d.layerWS, d.layerSession)
+			index, err = s.App.LayerViewer(context.Background(), d.layerWS, d.layerSession)
+		} else if !d.terminal && !inPlace {
+			index, err = s.App.WorkspaceViewer(d.ws, d.info)
 		} else {
-			res, err = worktree.DiffWorktree(&d.info)
+			index, err = worktree.OpenViewer(d.info)
+		}
+		var browser *diffBrowser
+		if err == nil {
+			browser = s.newDiffBrowser(index, at)
 		}
 		s.post(func() {
 			if s.diff != d {
 				return
 			}
-			d.loading, d.res = false, res
+			d.clearDiffSelection()
+			d.loading, d.browser, d.res = false, browser, nil
 			if err != nil {
 				d.err = err.Error()
+				return
 			}
+			d.res = &index.Diff
+			d.at = ""
 			s.loadReview(d)
 		})
 	}()
@@ -141,8 +147,12 @@ func (s *Shell) mergeDiff(d *diffState) {
 	go func() {
 		err := s.mergeTaskByID(wsID, taskID)
 		s.post(func() {
-			if s.diff != nil {
+			if s.diff == d {
 				s.diff.merging = false
+				if s.reviewMergeError(wsID, taskID, err) {
+					s.diff = nil
+					return
+				}
 				if err != nil {
 					s.diff.mergeErr = err.Error()
 				}
@@ -155,7 +165,7 @@ func (s *Shell) mergeDiff(d *diffState) {
 func (s *Shell) mergeTaskByID(wsID, taskID string) error {
 	meta, ok := s.App.Tasks.Get(wsID, taskID)
 	if !ok {
-		return fmt.Errorf("任务记录不存在")
+		return errors.New(tx("任务记录不存在"))
 	}
 	w, err := s.App.Workspaces.Find(wsID)
 	if err != nil {
@@ -167,26 +177,26 @@ func (s *Shell) mergeTaskByID(wsID, taskID string) error {
 // diffOverlay renders the diff viewer in place of the page.
 func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 	t := c.Theme()
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icBranch) }, parents: []crumb{{label: d.title}}, title: "改动", actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBranch) }, parents: []crumb{{label: d.title}}, title: tx("改动"), actions: func() {
 		if d.loading {
 			ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 		}
-		if button(c, btnSecondary, "刷新").Clicked() {
+		if button(c, btnSecondary, tx("刷新")).Clicked() {
 			s.reloadDiff()
 		}
-		if d.ws != "" && !d.terminal {
-			if usableButton(c, btnPrimary, "合并到工作区", !d.merging).Clicked() {
+		if d.ws != "" && !d.terminal && d.plugin == "" {
+			if usableButton(c, btnPrimary, tx("合并到工作区"), !d.merging).Clicked() {
 				s.mergeDiff(d)
 			}
 		}
-		if iconButton(c, pal, icClose, "关闭", false).Clicked() {
+		if iconButton(c, pal, icClose, tx("关闭"), false).Clicked() {
 			s.diff = nil
 		}
 	}})
 	switch {
 	case d.err != "":
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icAlert, t.Danger, "看不到改动", d.err, nil)
+			emptyState(c, icAlert, t.Danger, tx("看不到改动"), d.err, nil)
 		})
 		return
 	case d.res == nil:
@@ -200,100 +210,9 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 			ui.Text(c, d.mergeErr).FontSize(12).TextColor(t.Danger).Selectable()
 		})
 	}
-	uncommitted := "没有未提交的改动"
+	uncommitted := tx("没有未提交的改动")
 	if d.res.Uncommitted {
-		uncommitted = "有未提交的改动"
+		uncommitted = tx("有未提交的改动")
 	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(16, 20, 24).Gap(12).Children(func() {
-			s.reviewPanel(c, pal, d)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				tag(c, pal, d.info.Branch)
-				ui.Text(c, "基线 "+d.res.BaseShort+" · "+uncommitted).FontSize(12).TextColor(t.TextMuted)
-			})
-			if len(d.res.Files) == 0 {
-				ui.Text(c, "没有改动").FontSize(13).TextColor(t.TextMuted)
-			}
-			// The file list.
-			ui.Column(c).Gap(2).Children(func() {
-				for _, f := range d.res.Files {
-					f := f
-					ui.Row(c).Key("f:" + f.Path).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
-						label := diffStatusLabels[f.Status]
-						if label == "" {
-							label = f.Status
-						}
-						tag(c, pal, label)
-						path := f.Path
-						if f.OldPath != "" {
-							path = f.OldPath + " → " + f.Path
-						}
-						ui.Text(c, path).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-						changeStat(c, pal, pal.content, f.Added, f.Removed)
-					})
-				}
-			})
-			// Per-file diffs, each under the head naming its file.
-			for _, f := range d.res.Files {
-				f := f
-				col := ui.Column(c).Key("d:" + f.Path).Gap(4)
-				if d.at == f.Path {
-					col.ScrollIntoView()
-					d.at = ""
-				}
-				col.Children(func() {
-					switch {
-					case f.Binary:
-						nameDiffFile(c, pal, f.Path)
-						ui.Text(c, "二进制文件").FontSize(12).TextColor(t.TextMuted)
-					case f.TooBig:
-						nameDiffFile(c, pal, f.Path)
-						ui.Text(c, "文件太大，未显示").FontSize(12).TextColor(t.TextMuted)
-					default:
-						s.diffText(c, pal, d, f.Path, f.Text)
-					}
-				})
-			}
-		})
-	})
-}
-
-// nameDiffFile names a file whose diff is not drawn.
-func nameDiffFile(c *ui.Context, pal *palette, path string) {
-	ui.Text(c, path).FontSize(12.5).FontWeight(600)
-}
-
-// diffText draws one file's diff the one way every diff is drawn, its
-// lines in two columns of numbers, the added on the done tone and the
-// removed on danger, the words that changed within them deeper still. A
-// click on a line picks it, a second one in the same file the range to it,
-// for a comment (ADR 0018); picked and commented lines are tinted, and the
-// box a comment is written in opens under the last of them.
-func (s *Shell) diffText(c *ui.Context, pal *palette, d *diffState, file, text string) {
-	t := c.Theme()
-	s.drawDiff(c, pal, diffDraw{
-		lines: linediff.Patch(text),
-		path:  file,
-		dir:   d.info.Path,
-		ws:    d.ws,
-		key:   "diff:" + file,
-		open:  d.expanded(),
-		pick:  func(l linediff.Line) { pickLine(d, file, l.Number()) },
-		label: func(l linediff.Line) string { return file + ":" + strconv.Itoa(l.Number()) },
-		ground: func(l linediff.Line) ui.Color {
-			n := l.Number()
-			switch {
-			case n > 0 && d.selFile == file && n >= d.selFrom && n <= d.selTo:
-				return t.Accent.Alpha(0.18)
-			case n > 0 && commented(d, file, n):
-				return pal.waiting.Alpha(0.14)
-			}
-			return ui.Transparent
-		},
-		afterAll: func() {
-			if d.selFile == file {
-				s.commentBox(c, pal, d, text)
-			}
-		},
-	})
+	s.diffBrowserView(c, pal, d, uncommitted)
 }

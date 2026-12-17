@@ -178,6 +178,11 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
+	// Asked as it goes out, so that a queued prompt is asked about once.
+	prompt, err := a.hookPrompt(ctx, wsID, sessionID, alrt.NormalizeKind(p.Spec.Kind), "orchestration", entry.prompt)
+	if err != nil {
+		return "", err
+	}
 	// Only the acceptance is waited for, and not forever: callers may
 	// hold a card's or a task's lock meanwhile.
 	pctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
@@ -185,7 +190,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	s.starting++
 	a.sessions.mu.Unlock()
 	defer func() { a.sessions.mu.Lock(); s.starting--; a.sessions.mu.Unlock() }()
-	msg, err := a.promptTask(pctx, p, wsID, sessionID, entry.prompt)
+	msg, err := a.promptTask(pctx, p, wsID, sessionID, prompt)
 	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
 	cancel()
 	if timedOut {

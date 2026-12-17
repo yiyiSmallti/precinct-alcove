@@ -76,30 +76,34 @@ func (s *Shell) notePanelTasks() {
 	if s.panelSeen == nil {
 		s.panelSeen = map[string]bool{}
 	}
-	type note struct{ title, what, body string }
+	type note struct{ title, what, body, key string }
 	var fresh []note
 	now := map[string]bool{}
 	for _, t := range s.waitingPanel() {
 		key := t.Plugin + "\x00" + t.ID + "\x00" + t.State + "\x00" + t.Actions[0].ID
 		now[key] = true
 		if !s.panelSeen[key] {
-			what := "等你确认开工"
+			what := tx("等你确认开工")
 			if t.State == "waiting" {
-				what = "等你做个决定"
+				what = tx("等你做个决定")
 			}
 			// The title is read under s.mu: plugins and the SOUL change under it.
-			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200)})
+			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200), s.panelEntry(&t).key})
 		}
 	}
 	s.panelSeen = now
-	notify, active := s.Notify, s.Active
+	s.syncDockBadge(false)
+	active, d := s.Active, s.desktopDelivery()
 	s.mu.Unlock()
-	if notify == nil || active != nil && active() {
+	if len(fresh) == 0 {
+		return
+	}
+	if ok, _ := shouldDeliverDesktopNotification(d.cfg, notifCategoryWaiting, active != nil && active()); !ok {
 		return
 	}
 	for _, n := range fresh {
-		// A click opens 等你处理, where its buttons are (OpenInbox).
-		go notify(waitingNote, n.title, n.what, n.body)
+		// Select this request, even if another request is more recent.
+		d.dispatch(DesktopNotification{Group: waitingNote, Title: n.title, Subtitle: n.what, Body: n.body, OnClick: func() { s.post(func() { s.openPending(n.key) }) }})
 	}
 }
 
@@ -107,25 +111,34 @@ func (s *Shell) notePanelTasks() {
 const waitingNote = "alcove:waiting"
 
 // waitSum is what 待处理 holds, as every surface that speaks of it reads
-// it: 看板's badge in the sidebar, the board's 待处理 N, the rail's dot, the
-// home page's line, the palette, the dock's count and the alerts. Index's
-// line counts her tasks instead (indexWork): a failed run is in 待处理 but
-// waits on nobody. One count (every entry of 待处理) and one color rule, so no
-// two of them can disagree: amber while anything waits for the user's
-// answer, red only when all that waits is runs that failed.
+// it: 看板's badge in the sidebar, the board's 待处理 N, the rail's dot,
+// Index's line, the home page's line, a task's overview, the palette, the
+// dock's count and the alerts. One count (every entry of 待处理, waitingWhere)
+// in one colour (status.go's 待处理), so no two of them can disagree.
 type waitSum struct {
 	n      int
-	failed bool       // all of it is runs that failed
+	failed bool       // all of it is runs that failed: a line can say why
 	first  inboxEntry // the most pressing, for a line that opens it
 }
 
 // waitingSummary is what waits on the user, in one workspace or, for "",
 // everywhere.
 func (s *Shell) waitingSummary(ws string) waitSum {
+	return s.waitingWhere(func(e inboxEntry) bool { return ws == "" || e.ws == ws })
+}
+
+// taskWaiting is the share of 待处理 one task carries: its requests and its
+// subagents', its failed run, its plan.
+func (s *Shell) taskWaiting(tk *taskView) waitSum {
+	return s.waitingWhere(func(e inboxEntry) bool { return e.session == tk })
+}
+
+// waitingWhere is the one count of 待处理: of its entries, the ones in keeps.
+func (s *Shell) waitingWhere(in func(inboxEntry) bool) waitSum {
 	var w waitSum
 	fails := 0
 	for _, e := range s.inboxEntries() {
-		if ws != "" && e.ws != ws {
+		if !in(e) {
 			continue
 		}
 		if w.n == 0 {
@@ -140,16 +153,8 @@ func (s *Shell) waitingSummary(ws string) waitSum {
 	return w
 }
 
-// mark is the state the count stands for: 出错 when only failures wait.
-func (w waitSum) mark() mark {
-	if w.failed {
-		return markFail
-	}
-	return markWait
-}
-
-// tone is the count's color, by its mark: amber or red, never the other way.
-func (w waitSum) tone(c *ui.Context, pal *palette) ui.Color { return markColor(c, pal, w.mark()) }
+// tone is the count's colour: the waiting amber, whatever it holds.
+func (w waitSum) tone(c *ui.Context, pal *palette) ui.Color { return markColor(c, pal, markWait) }
 
 // eachWorkspace runs fn on each workspace's view, in the sidebar's order.
 func (s *Shell) eachWorkspace(fn func(v *wsView)) {
@@ -165,20 +170,20 @@ func (s *Shell) eachWorkspace(fn func(v *wsView)) {
 // makes names the task it was given, after the task that started it.
 func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqID string) {
 	t := c.Theme()
-	title := "当前任务"
+	title := tx("当前任务")
 	extra := ""
 	tk, agent, ok := v.owner(sid)
 	if ok {
 		title = taskTitle(tk)
 		if agent != nil {
-			title += " · 子代理 " + agentTask(*agent)
+			title += tx(" · 子代理 ") + agentTask(*agent)
 		}
 		extra = s.waitingLabels(v, tk.meta.ID)
 	}
 	ui.Row(c).Key(fmt.Sprint("ctx:", v.ws.ID, sid, reqID, len(title))).Gap(4).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
 		ui.Icon(c, s.wsIcon(v.ws)).Size(13, 13).TextColor(t.TextMuted)
 		ui.Text(c, s.wsName(v.ws)+" · "+title+extra).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		if tk != nil && smallButton(c, btnGhost, "打开任务").Clicked() {
+		if tk != nil && smallButton(c, btnGhost, tx("打开任务")).Clicked() {
 			s.openTask(v, tk.meta.ID)
 		}
 	})
@@ -238,14 +243,14 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 	row.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icPuzzle).Size(12, 12).TextColor(th.TextMuted)
-			src := "来自 " + s.pluginTitle(task.Plugin)
+			src := tx("来自 ") + s.pluginTitle(task.Plugin)
 			if v := s.views[task.WorkspaceID]; v != nil {
 				src += " · " + v.ws.Name
 			}
 			ui.Text(c, src).FontSize(11.5).TextColor(th.TextMuted).Grow(1).SingleLine()
-			what := "等你确认开工"
+			what := tx("等你确认开工")
 			if task.State == "waiting" {
-				what = "等你做个决定"
+				what = tx("等你做个决定")
 			}
 			statusTag(c, pal, markWait, what)
 		})
@@ -262,11 +267,11 @@ func (s *Shell) panelChoices(c *ui.Context, pal *palette, task *app.PanelTask) {
 	th := c.Theme()
 	switch {
 	case task.EditRefused != "":
-		ui.Text(c, "没被采纳："+task.EditRefused).FontSize(12).TextColor(th.Danger)
+		ui.Text(c, tx("没被采纳：")+task.EditRefused).FontSize(12).TextColor(th.Danger)
 	case task.EditTimedOut:
-		ui.Text(c, "插件还没确认这个选择，过一会儿再看看").FontSize(12).TextColor(th.Danger)
+		ui.Text(c, tx("插件还没确认这个选择，过一会儿再看看")).FontSize(12).TextColor(th.Danger)
 	case task.PendingEdit:
-		ui.Text(c, "已提交，等插件处理").FontSize(12).TextColor(pal.waiting)
+		ui.Text(c, tx("已提交，等插件处理")).FontSize(12).TextColor(pal.waiting)
 	}
 	ui.Row(c).Gap(4).Wrap().Children(func() {
 		for _, a := range task.Actions {

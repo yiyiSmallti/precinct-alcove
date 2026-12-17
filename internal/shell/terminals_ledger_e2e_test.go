@@ -467,7 +467,7 @@ func TestTerminalSessionsLedgerEndToEnd(t *testing.T) {
 	stop(err)
 
 	// ── 4. 在终端里打开, 拒绝 answered in the terminal ────────────────────
-	err = tt.Click("在终端里打开")
+	err = clickOpenInTerminal(tt)
 	if err == nil {
 		err = wait("the terminal again", func() bool {
 			return ctk.term.term != nil && ctk.term.sessionStarted && k.meta.HeldBy == termID && v.current == termID
