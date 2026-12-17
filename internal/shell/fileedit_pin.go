@@ -3,11 +3,8 @@ package shell
 import (
 	"crypto/rand"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
-
-	"github.com/egoist/mygo/ui/editor"
 )
 
 // errFileMoved is what reading or saving says when the path no longer leads
@@ -136,46 +133,47 @@ func regularIn(r *os.Root, name string) (os.FileInfo, error) {
 	return st, err
 }
 
-// read is the pinned file's text, and its description when it was read.
-func (p *filePin) read() ([]byte, os.FileInfo, error) {
+// read is the pinned file's content, of at most limit bytes.
+func (p *filePin) read(limit int) ([]byte, error) {
 	r, name, err := p.open()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer r.Close()
 	want, err := regularIn(r, name)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	f, err := r.Open(name)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !os.SameFile(want, st) {
-		return nil, nil, errFileMoved
+		return nil, errFileMoved
 	}
-	data, err := io.ReadAll(f)
-	return data, st, err
+	return readLimited(f, limit)
 }
 
-// write puts buf's text in the pinned file through a temporary file in the
-// same folder, renamed into place, so a half-written file is never read. It
-// writes with the buffer's line ending (a CRLF file stays CRLF) and syncs
-// before the rename. The rename replaces the name itself: a link put there
-// meanwhile is never followed.
-func (p *filePin) write(buf *editor.Buffer) error {
+// write puts data in the pinned file through a temporary file in the same
+// folder, synced and renamed into place, so a half-written file is never
+// read. It asks still once more right before the rename, which replaces the
+// name itself: a link put there meanwhile is never followed.
+func (p *filePin) write(data []byte, still func() error) error {
 	r, name, err := p.open()
 	if err != nil {
 		return err
 	}
 	defer r.Close()
+	mode := os.FileMode(0o644)
 	old, err := regularIn(r, name)
-	if err != nil && !os.IsNotExist(err) {
+	if err == nil {
+		mode = old.Mode()
+	} else if !os.IsNotExist(err) {
 		return err
 	}
 	tmp := ".alcove-" + rand.Text()
@@ -183,15 +181,11 @@ func (p *filePin) write(buf *editor.Buffer) error {
 	if err != nil {
 		return err
 	}
-	_, err = buf.WriteTo(f)
+	_, err = f.Write(data)
+	err = errors.Join(err, f.Sync(), f.Close())
 	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil && old != nil {
-		_ = r.Chmod(tmp, old.Mode())
+		_ = r.Chmod(tmp, mode)
+		err = still()
 	}
 	if err == nil {
 		err = r.Rename(tmp, name)

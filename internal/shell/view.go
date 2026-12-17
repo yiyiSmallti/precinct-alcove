@@ -200,6 +200,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.voiceSettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
+	s.editorSettings(c, pal)
 
 	soulSummary := tx("内置默认")
 	if s.soul.Custom {

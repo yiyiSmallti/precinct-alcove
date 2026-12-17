@@ -10,7 +10,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 // showViewer puts 查看改动 of dir's added file name on screen.
@@ -134,9 +137,10 @@ func TestViewerEditSwappedForLink(t *testing.T) {
 		tt.Frame()
 		s.mu.Lock()
 		notice := s.notice
-		s.overwriteEdit(v)
-		s.reloadEdit(v)
-		e.close = true
+		fp := s.previewOf(v)
+		s.saveFile(v, fp, saveAsk{overwrite: true})
+		s.reloadEdit(v, nil, fp)
+		e.next = func() { t.Error("a save that failed went on") }
 		s.mu.Unlock()
 		if !strings.Contains(notice, "保存失败") {
 			t.Errorf("parent %v: the save did not say it failed: %q", parent, notice)
@@ -233,7 +237,7 @@ func TestFilePin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pin.write(e.buf); err != nil {
+	if err := pin.write([]byte(e.buf.String()), func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(target); string(got) != e.buf.String() {
@@ -249,13 +253,18 @@ func TestFilePin(t *testing.T) {
 		t.Errorf("left over: %v", names)
 	}
 
-	// A file deleted during the edit is written again in its folder.
+	// A file deleted during the edit is written again in its folder once the
+	// user says so.
 	gone := filepath.Join(dir, "gone.txt")
 	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(ui.Cmd, ui.KeyS)
 	tt.Frame()
+	if !e.gone {
+		t.Error("saving a deleted file did not ask")
+	}
+	diffClick(t, tt, "覆盖")
 	if got, _ := os.ReadFile(gone); !strings.Contains(string(got), "MINE") {
 		t.Errorf("the deleted file was not written again: %q", got)
 	}
@@ -265,5 +274,29 @@ func TestFilePin(t *testing.T) {
 	}
 	if _, err := pinFileIn(filepath.Dir(link), target); err == nil {
 		t.Error("a file outside the root was accepted")
+	}
+}
+
+// TestUnsavedHoldsCleanupAndPrune: 空间清理 skips a task with an unsaved file
+// in its worktree, and a task the host dropped leaves its files behind.
+func TestUnsavedHoldsCleanupAndPrune(t *testing.T) {
+	s, tt := editorShell(t, app.EditorSettings{})
+	v, dir := editWS(t, s, tt, map[string]string{"a.txt": "a\n"})
+	fp := editFile(t, s, tt, v, dir, "a.txt")
+	put(s, fp, "a1\n")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := fileTabID(fp.path)
+	tk := s.addTask(v, tasks.Task{ID: "chat-x", Worktree: &worktree.Info{}})
+	tk.side.previews = map[string]*filePreviewState{id: fp}
+	v.homeSide = sideState{}
+	if why := s.spaceBlock(app.SpaceRow{Ref: spaceRef(v, tk)}); why != "有未保存的文件" {
+		t.Fatalf("cleanup goes on: %q", why)
+	}
+	tk.meta.Worktree = nil
+	s.index[v.ws.ID] = []tasks.Task{{ID: "chat-x"}}
+	s.pruneDesktop(&mesh.Snapshot{Tasks: map[string][]tasks.Task{}})
+	if v.tasks["chat-x"] != nil || v.homeSide.preview(id) != fp || fp.edit.closed {
+		t.Fatal("the unsaved file went with the task")
 	}
 }

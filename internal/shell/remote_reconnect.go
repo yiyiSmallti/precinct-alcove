@@ -54,6 +54,7 @@ func (s *Shell) pruneDesktop(snap *mesh.Snapshot) {
 				continue
 			}
 			if tk := v.tasks[meta.ID]; tk != nil && !tk.starting {
+				s.keepTaskEdits(v, tk)
 				delete(v.tasks, meta.ID)
 				if v.current == meta.ID {
 					v.current = ""

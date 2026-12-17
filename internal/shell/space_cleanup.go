@@ -55,6 +55,11 @@ func (s *Shell) spaceBlock(row app.SpaceRow) string {
 			return "当前打开的任务"
 		}
 		if t := v.tasks[ref.ID]; t != nil {
+			for _, fp := range t.side.previews {
+				if taskEditLost(v, t, fp) {
+					return "有未保存的文件"
+				}
+			}
 			if spaceLaunching(t) || t.stopping || t.merging || t.run != nil || len(t.queued) > 0 || t.session.Running() || v.waiting(t) || t.term != nil && t.term.alive() {
 				return "任务正在使用中"
 			}

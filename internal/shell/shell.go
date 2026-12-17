@@ -1088,6 +1088,9 @@ func (s *Shell) setScratchDir(dir string) {
 // task records go, its folder stays): the design system's undo in place
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	if s.unsavedHoldWorkspace(v) {
+		return
+	}
 	if !s.isRemote() {
 		for _, t := range v.tasks {
 			if t.copyCancel != nil {
@@ -1102,6 +1105,9 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 }
 
 func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
+	if s.unsavedHoldWorkspace(v) {
+		return // a cell's output came in during the review
+	}
 	id, name := v.ws.ID, v.ws.Name
 	remote, rc := s.isRemote(), s.remote.activeClient
 	at := -1

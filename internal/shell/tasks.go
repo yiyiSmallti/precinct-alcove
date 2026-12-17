@@ -1388,6 +1388,12 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 		s.notice = "任务正在启动，请先停止再移除"
 		return
 	}
+	if s.holdsEdits(v, t) {
+		if d := s.space.sheet; d != nil {
+			d.approved = false // asked again once the files are saved
+		}
+		return
+	}
 	if s.reviewSpaceRemoval(v, t, false) {
 		return
 	}
@@ -1507,6 +1513,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 }
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
+	s.keepTaskEdits(v, t)
 	delete(v.tasks, t.meta.ID)
 	s.releaseUnusedWeb(v)
 	s.markLayerSpaceStale(v.ws.ID)

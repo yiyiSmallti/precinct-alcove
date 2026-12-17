@@ -217,6 +217,8 @@ type Settings struct {
 	Voice speech.Settings `json:"voice,omitzero"`
 	// Notifications configures desktop notifications, sounds and Dock badge.
 	Notifications NotificationSettings `json:"notifications,omitzero"`
+	// Editor holds preferences for the built-in file editor.
+	Editor EditorSettings `json:"editor,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
