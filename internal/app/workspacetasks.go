@@ -420,7 +420,15 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue, base 
 			return previous, err
 		}
 	}
-	info, err := worktree.CreateAt(root, filepath.Join(a.Layout.Worktrees(), w.ID), pathName, branch, at)
+	settings, err := a.Settings()
+	if err != nil {
+		return nil, err
+	}
+	parent, err := a.worktreeParent(root, settings.Git)
+	if err != nil {
+		return nil, err
+	}
+	info, err := worktree.CreateAt(root, filepath.Join(parent, w.ID), pathName, branch, at)
 	if err != nil {
 		return nil, fmt.Errorf("creating worktree %s: %w", name, err)
 	}

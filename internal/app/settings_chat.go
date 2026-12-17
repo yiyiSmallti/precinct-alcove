@@ -238,7 +238,7 @@ func (a *App) quickAsk(ctx context.Context, prompt string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取「%s」的密钥失败", svc.Label)
 	}
-	out, err := speech.Ask(ctx, speech.CleanupEndpoint{ServiceID: svc.ServiceID, Protocol: svc.protocol, BaseURL: svc.base, Model: svc.Model, APIKey: key}, prompt, a.speechClient())
+	out, err := speech.Complete(ctx, speech.CleanupEndpoint{ServiceID: svc.ServiceID, Protocol: svc.protocol, BaseURL: svc.base, Model: svc.Model, APIKey: key}, prompt, a.speechClient())
 	if err != nil {
 		return "", err
 	}

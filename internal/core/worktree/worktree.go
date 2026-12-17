@@ -29,6 +29,9 @@ type Info struct {
 	Links         []string `json:"links,omitempty"`
 	PrivateCopies []string `json:"privateCopies,omitempty"`
 	ProjectSetup  bool     `json:"projectSetup,omitempty"`
+	// Placed is set on a task's checkout Alcove made in a folder the settings
+	// chose, rather than straight under the data directory's own.
+	Placed bool `json:"placed,omitempty"`
 }
 
 // Dir is the directory the task process runs in.

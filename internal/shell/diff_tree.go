@@ -161,7 +161,11 @@ func (s *Shell) diffBrowserView(c *ui.Context, pal *palette, d *diffState, uncom
 		if d.info.Branch != "" {
 			tag(c, pal, d.info.Branch)
 		}
-		ui.Text(c, "基线 "+d.res.BaseShort+" · "+uncommitted).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().MinWidth(0).Grow(1)
+		from := "基线 "
+		if d.since != "" {
+			from = fmt.Sprintf(tx("上游 %s · "), d.since)
+		}
+		ui.Text(c, from+d.res.BaseShort+" · "+uncommitted).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().MinWidth(0).Grow(1)
 		if len(d.comments) > 0 {
 			if smallButton(c, btnSecondary, fmt.Sprintf("评审（%d）", len(d.comments))).Clicked() {
 				v.reviewOpen = !v.reviewOpen

@@ -523,7 +523,7 @@ func (s *Shell) startDeviceTerminal(v *wsView, program string, worktree bool, wt
 	}
 	meta.Terminal.View = s.initialAgentView(program)
 	if worktree {
-		meta.PendingWorktree = v.wtOptions.pending()
+		meta.PendingWorktree = s.pendingCopy(v, first)
 	}
 	tk := s.addTask(v, meta)
 	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id), Redact: s.App.RedactProjectSecrets}, patches: map[string]string{}}
@@ -570,7 +570,7 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 	gen := ts.gen
 	wsRec, meta := v.ws, *tk.meta.Terminal
 	if worktree && tk.meta.Worktree == nil && tk.meta.PendingWorktree == nil {
-		tk.meta.PendingWorktree = v.wtOptions.pending()
+		tk.meta.PendingWorktree = s.pendingCopy(v, first)
 		s.saveTask(v, tk)
 	}
 	pending := tk.meta.PendingWorktree

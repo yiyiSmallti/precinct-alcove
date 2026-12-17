@@ -214,7 +214,8 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 	if every == 0 {
 		every = prEveryNone
 	}
-	if p.busy || (p.desk != nil && p.desk.busy) || (!p.at.IsZero() && time.Since(p.at) < every) {
+	every = s.settings.Git.PREvery(every)
+	if p.busy || (p.desk != nil && p.desk.busy) || (!p.at.IsZero() && (every == 0 || time.Since(p.at) < every)) {
 		return
 	}
 	p.busy = true
@@ -266,7 +267,9 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 			if p.wake != nil {
 				p.wake.Stop()
 			}
-			p.wake = time.AfterFunc(p.every+time.Second, func() { s.post(func() {}) })
+			if next := s.settings.Git.PREvery(p.every); next > 0 {
+				p.wake = time.AfterFunc(next+time.Second, func() { s.post(func() {}) })
+			}
 		})
 	}()
 }

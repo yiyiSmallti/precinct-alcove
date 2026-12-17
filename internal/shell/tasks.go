@@ -1170,7 +1170,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		}
 		meta := tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm}
 		if s.newTaskWorktree(v) {
-			meta.PendingWorktree = v.wtOptions.pending()
+			meta.PendingWorktree = s.pendingCopy(v, text)
 		}
 		t = s.addTask(v, meta)
 		t.work.beforePlan = v.work.beforePlan

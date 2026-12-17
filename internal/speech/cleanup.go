@@ -89,14 +89,18 @@ func CleanupTranscript(ctx context.Context, ep CleanupEndpoint, text string, cfg
 	if strings.TrimSpace(ep.BaseURL) == "" || strings.TrimSpace(ep.Model) == "" {
 		return "", errors.New("未配置可用于 AI 润色的模型服务")
 	}
+	return Complete(ctx, ep, BuildCleanupPrompt(text, cfg, terms), client)
+}
+
+// Complete asks ep one question and returns its whole answer, within
+// DefaultCleanupTimeout.
+func Complete(ctx context.Context, ep CleanupEndpoint, prompt string, client *http.Client) (string, error) {
 	if _, err := serviceURL(ep.BaseURL); err != nil {
 		return "", err
 	}
 	client = guarded(client)
 	tctx, cancel := context.WithTimeout(ctx, DefaultCleanupTimeout)
 	defer cancel()
-
-	prompt := BuildCleanupPrompt(text, cfg, terms)
 	call := callOpenAICleanup
 	if ep.Protocol == "anthropic-messages" {
 		call = callAnthropicCleanup
@@ -115,18 +119,6 @@ func CleanupTranscript(ctx context.Context, ep CleanupEndpoint, text string, cfg
 		return "", errors.New("模型没有返回文字")
 	}
 	return out, nil
-}
-
-// Ask puts one prompt to ep and returns the answer as it came.
-func Ask(ctx context.Context, ep CleanupEndpoint, prompt string, client *http.Client) (string, error) {
-	if _, err := serviceURL(ep.BaseURL); err != nil {
-		return "", err
-	}
-	call := callOpenAICleanup
-	if ep.Protocol == "anthropic-messages" {
-		call = callAnthropicCleanup
-	}
-	return call(ctx, guarded(client), ep, prompt)
 }
 
 // errCutShort is a reply that ran out of tokens: landing it would lose the

@@ -17,6 +17,8 @@ const PageIssues = "issues"
 // the issue open beside it, and the GitHub Projects of a GitHub source.
 type issuesUI struct {
 	loaded     bool // the sources have been read once
+	listed     bool // or only for the settings (listIssueSources)
+	listErr    string
 	sources    []issues.SourceConfig
 	detected   []issues.DetectedRepo
 	cliStatus  map[issues.Provider]issues.CLIStatus
@@ -199,6 +201,15 @@ func (s *Shell) loadIssueSources(refresh bool) {
 			}
 		}
 	})
+	s.probeIssueSetup()
+}
+
+// probeIssueSetup looks for what a new source's form can fill in by itself.
+func (s *Shell) probeIssueSetup() {
+	u := &s.issues
+	if s.App == nil {
+		return
+	}
 	s.runIssueJob(&u.probeJob, issueReadLimit, func(ctx context.Context) func() {
 		repos := s.App.DetectWorkspaceIssueTargets(ctx)
 		st := map[issues.Provider]issues.CLIStatus{
@@ -206,6 +217,26 @@ func (s *Shell) loadIssueSources(refresh bool) {
 			issues.ProviderGitLab: s.App.ProbeIssueCLI(ctx, issues.ProviderGitLab, ""),
 		}
 		return func() { u.detected, u.cliStatus = repos, st }
+	})
+}
+
+// listIssueSources reads the sources for the settings page, nothing of what is
+// in them. The Issue page still reads its own when it opens.
+func (s *Shell) listIssueSources() {
+	u := &s.issues
+	if s.App == nil || u.loaded || u.listed || u.sourcesJob.running() {
+		return
+	}
+	u.listed = true
+	s.runIssueJob(&u.sourcesJob, issueReadLimit, func(context.Context) func() {
+		srcs, err := s.App.IssueSources()
+		return func() {
+			if err != nil {
+				u.listErr = err.Error()
+				return
+			}
+			u.sources = srcs
+		}
 	})
 }
 

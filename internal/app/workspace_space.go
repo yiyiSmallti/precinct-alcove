@@ -88,7 +88,7 @@ func (a *App) spaceRow(inv spaceInventory, w workspace.Workspace, t tasks.Task) 
 		row.Block = "已置顶"
 	case a.TaskQueued(w.ID, t.ID):
 		row.Block = "正在排队"
-	case !filepath.IsLocal(t.ID) || filepath.Base(t.ID) != t.ID || !ownCheckoutName(wt.Name, cmp.Or(t.Checkout, t.ID)) || wt.Branch == "" || !workspace.SamePath(wt.Path, filepath.Join(a.Layout.Worktrees(), wt.Name)):
+	case !filepath.IsLocal(t.ID) || filepath.Base(t.ID) != t.ID || !ownCheckoutName(wt.Name, cmp.Or(t.Checkout, t.ID)) || wt.Branch == "" || !a.ownCheckoutPath(wt):
 		row.Block = "非独立任务副本"
 	}
 	if last, err := a.Tasks.TranscriptTime(w.ID, t.ID); err == nil && last.After(row.Active) {
