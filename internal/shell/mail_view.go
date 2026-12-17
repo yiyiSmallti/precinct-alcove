@@ -34,6 +34,9 @@ type mailView struct {
 // after a moment.
 func (s *Shell) mailNow() *mailView {
 	m := &s.mail
+	if s.App == nil {
+		return m
+	}
 	select {
 	case <-m.changed:
 	default:
@@ -325,10 +328,10 @@ func (s *Shell) mailStuck(c *ui.Context, pal *palette) {
 
 // mailPref is the switch of the agents' mail.
 func (s *Shell) mailPref(c *ui.Context, pal *palette) {
-	prefRow(c, pal, "agent 互发消息", "在跑的 agent 可以互相提问、交接和等待，新启动的会话生效。", func() {
+	prefRow(c, pal, tx("agent 互发消息"), tx("在跑的 agent 可以互相提问、交接和等待，新启动的会话生效。"), func() {
 		on := s.App.MailOn()
-		if toggle(c, &on).Label("让 agent 之间互相发消息").Changed() {
-			s.mailDo("保存设置失败", func() error { return s.App.SetMailOn(on) })
+		if toggle(c, &on).Label(tx("让 agent 之间互相发消息")).Changed() {
+			s.mailDo(tx("保存设置失败"), func() error { return s.App.SetMailOn(on) })
 		}
 	})
 }
