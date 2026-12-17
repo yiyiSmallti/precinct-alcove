@@ -1213,6 +1213,7 @@
   "本机执行者没有接上同一个会话（%s）": "The local executor did not resume the same session (%s)",
   "本机模型 ID": "Local model ID",
   "本机模型 ID，留空跟随 CLI 配置": "Local model ID; leave empty to follow the CLI configuration",
+  "本机正在监听的端口与占用进程": "Listening ports and processes on this computer",
   "本机端口": "Local port",
   "本机设备": "This device",
   "本轮处理已结束": "Turn complete",

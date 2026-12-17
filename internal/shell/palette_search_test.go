@@ -268,3 +268,33 @@ func TestPaletteNonGitListingReportsTruncation(t *testing.T) {
 		t.Fatalf("partial search hint with results missing: %v", tt.Texts())
 	}
 }
+
+func TestPaletteOpensPortsPanel(t *testing.T) {
+	s, _ := newShell(t)
+	s.mu.Lock()
+	if list := matchCommands(s.commands(), "端口"); len(list) != 0 {
+		s.mu.Unlock()
+		t.Fatalf("ports command without a workspace: %v", list)
+	}
+	s.mu.Unlock()
+	v := taskPage(t, s, t.TempDir())
+	openPage(s, v, "chat-ports")
+	s.mu.Lock()
+	for _, q := range []string{"端口", "port"} {
+		list := matchCommands(s.commands(), q)
+		if len(list) == 0 || list[0].key != "ports" {
+			s.mu.Unlock()
+			t.Fatalf("%s: got %v", q, list)
+		}
+	}
+	matchCommands(s.commands(), "端口")[0].run()
+	st := s.sideOf(v)
+	title := ""
+	if front := st.front(); front != nil {
+		title = s.tabTitle(*front, v)
+	}
+	s.mu.Unlock()
+	if title != "端口" {
+		t.Fatalf("ports panel did not open: front = %q", title)
+	}
+}
