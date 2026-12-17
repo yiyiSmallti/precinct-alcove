@@ -47,11 +47,11 @@ func (s *Shell) wsKind(w workspace.Workspace) wsKind {
 func (s *Shell) wsIcon(w workspace.Workspace) *ui.SVG { return wsKinds[s.wsKind(w)].icon }
 
 // wsNoun is what kind of place the workspace is, in a word.
-func (s *Shell) wsNoun(w workspace.Workspace) string { return wsKinds[s.wsKind(w)].noun }
+func (s *Shell) wsNoun(w workspace.Workspace) string { return tx(wsKinds[s.wsKind(w)].noun) }
 
 // addOrgFolder is the way to give the organization's work a folder on this
 // computer, wherever it is offered.
-var addOrgFolder = "添加" + wsKinds[wsOrg].noun + "…"
+const addOrgFolder = "添加组织文件夹…"
 
 // pluginIcon is the mark of a plugin's own page where it has no picture of
 // its own: the organization's projects are a board of Issues, never the

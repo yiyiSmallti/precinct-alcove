@@ -40,16 +40,16 @@ func (st *figureState) header(c *ui.Context, pal *palette) {
 				})
 				if i > 0 && st.mode != "pie" {
 					diff := strings.TrimSpace(figureSigned(f.Values[i]-f.Values[i-1]) + " " + unit)
-					ui.Text(c, diff).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pal.running).Padding(2, 8).Margin(0, 0, 4).Background(pal.running.Alpha(.10)).Radius(radM).Tooltip("相比 " + f.Labels[i-1]).SingleLine()
+					ui.Text(c, diff).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(pal.running).Padding(2, 8).Margin(0, 0, 4).Background(pal.running.Alpha(.10)).Radius(radM).Tooltip(tx("相比 ") + f.Labels[i-1]).SingleLine()
 				}
 			})
 		})
 		segmentTrack(c, pal, "figure-mode", func() {
-			for _, item := range []struct{ mode, label string }{{"bar", "柱状"}, {"line", "折线"}, {"pie", "占比"}} {
+			for _, item := range []struct{ mode, label string }{{"bar", tx("柱状")}, {"line", tx("折线")}, {"pie", tx("占比")}} {
 				if item.mode == "pie" && !f.canPie() {
 					continue
 				}
-				if segment(c, pal, "mode:"+item.mode, "切换为"+item.label+"图", item.label, st.mode == item.mode) {
+				if segment(c, pal, "mode:"+item.mode, fmt.Sprintf(tx("切换为%s图"), item.label), item.label, st.mode == item.mode) {
 					st.mode = item.mode
 				}
 			}
@@ -78,7 +78,7 @@ func (st *figureState) plot(c *ui.Context, pal *palette) {
 	if unit := figureUnit(f.Title); unit != "" {
 		// The axis's values carry no unit each: one caption over the axis
 		// says it once.
-		ui.Text(c, "单位："+unit).FontSize(11).TextColor(pal.subtle).Padding(4, 0, 0)
+		ui.Text(c, tx("单位：")+unit).FontSize(11).TextColor(pal.subtle).Padding(4, 0, 0)
 	}
 	sc := ui.ScrollHorizontal(c).Height(184)
 	sc.Children(func() {
@@ -176,7 +176,7 @@ func (st *figureState) pie(c *ui.Context, pal *palette) {
 	}
 	percent := func(i int) string { return fmt.Sprintf("%.1f%%", 100*f.Values[i]/total) }
 	ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
-		ring := ui.Column(c).Size(168, 168).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Label("选择扇区")
+		ring := ui.Column(c).Size(168, 168).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Label(tx("选择扇区"))
 		if px, py, over := ring.PointerPosition(); over && ring.Clicked() {
 			if i, ok := chart.SliceAt(slices, px-84, py-84, 50, 84); ok && f.Values[i] > 0 {
 				st.selected = i
@@ -200,7 +200,7 @@ func (st *figureState) pie(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).MinWidth(168).Gap(2).Children(func() {
 			for i, name := range f.Labels {
 				ink := color(i)
-				b := ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(8).Radius(radM).Focusable().Label("选择占比 " + name).Cursor(ui.CursorPointer)
+				b := ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(8).Radius(radM).Focusable().Label(tx("选择占比 ") + name).Cursor(ui.CursorPointer)
 				if active == i {
 					b.Background(ink.Alpha(.11))
 				} else if b.Hovered() {

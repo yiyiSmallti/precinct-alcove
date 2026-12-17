@@ -29,6 +29,12 @@ func (v *wsView) cliOptions(program, first string) termsess.Options {
 }
 
 func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, fit composerFit) {
+	if !s.isRemote() && s.agents.report != nil {
+		if st, ok := s.agents.report.Find(program); ok && usesACP(st.Agent, st.Pref) {
+			tag(c, pal, "原生对话")
+			return
+		}
+	}
 	controls := termsess.StartupControls(program)
 	if !controls.Model {
 		return
@@ -46,7 +52,7 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 		summary = m.label
 	}
 	if summary == "" {
-		summary = "默认模型"
+		summary = tx("默认模型")
 	}
 	for _, m := range controls.Modes {
 		if d.Mode == m.Value {
@@ -57,9 +63,9 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 		summary += " · " + cliEffortName(d.Effort)
 	}
 	if d.Sandbox {
-		summary += " · 沙箱"
+		summary += tx(" · 沙箱")
 	}
-	title := termsess.Title(program) + " 启动设置"
+	title := termsess.Title(program) + tx(" 启动设置")
 	chip := composerChip(c, pal, "cli-options", title, d.open).Tooltip(title + " · " + summary).Shrink(1)
 	chip.Children(func() {
 		ui.Icon(c, icGear).Size(14, 14).TextColor(c.Theme().TextMuted)
@@ -82,21 +88,21 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).FontSize(13).Bold()
 			ui.Spacer(c)
-			if discover && !d.loading && smallButton(c, btnGhost, "刷新").Clicked() {
+			if discover && !d.loading && smallButton(c, btnGhost, tx("刷新")).Clicked() {
 				s.loadCLIModels(d, program)
 			}
 		})
 		if d.loading {
-			ui.Text(c, "正在读取模型…").FontSize(11)
+			ui.Text(c, tx("正在读取模型…")).FontSize(11)
 		} else if d.failed {
-			ui.Text(c, "读取失败，可刷新重试或输入模型 ID").FontSize(11)
+			ui.Text(c, tx("读取失败，可刷新重试或输入模型 ID")).FontSize(11)
 		}
 		selectOne := func(label string, value *string, choices []termsess.Choice) {
-			names := []string{"跟随 CLI"}
-			if m := d.selected(); label == "思考强度" && m != nil && m.variants != nil {
+			names := []string{tx("跟随 CLI")}
+			if m := d.selected(); value == &d.Effort && m != nil && m.variants != nil {
 				names = nil
 			}
-			pick := "跟随 CLI"
+			pick := tx("跟随 CLI")
 			for _, item := range choices {
 				names = append(names, item.Label)
 				if item.Value == *value {
@@ -106,7 +112,7 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, label).FontSize(12)
 				ui.Spacer(c)
-				if ui.Select(c, &pick, names).Label("选择" + label).Width(182).Changed() {
+				if ui.Select(c, &pick, names).Label(tx("选择") + label).Width(182).Changed() {
 					*value = ""
 					for _, item := range choices {
 						if item.Label == pick {
@@ -122,13 +128,13 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 				choices = append(choices, termsess.Choice{Value: m.id, Label: m.label})
 			}
 			const custom = "\x00custom"
-			choices = append(choices, termsess.Choice{Value: custom, Label: "自定义模型…"})
+			choices = append(choices, termsess.Choice{Value: custom, Label: tx("自定义模型…")})
 			pick := d.Model
 			if d.custom || (pick != "" && d.selected() == nil) {
 				pick = custom
 			}
 			before := pick
-			selectOne("模型", &pick, choices)
+			selectOne(tx("模型"), &pick, choices)
 			if pick != before {
 				d.custom = pick == custom
 				d.Model = pick
@@ -139,7 +145,7 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 			}
 		}
 		if len(d.models) == 0 || d.custom || (d.Model != "" && d.selected() == nil) {
-			textField(c, pal, &d.Model, btnM, true).Label("模型 ID").Placeholder("模型 ID，留空跟随 CLI").Width(260)
+			textField(c, pal, &d.Model, btnM, true).Label(tx("模型 ID")).Placeholder(tx("模型 ID，留空跟随 CLI")).Width(260)
 		}
 		if m := d.selected(); m != nil {
 			controls.Efforts = m.efforts
@@ -151,9 +157,9 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 			}
 		}
 		if len(controls.Modes) > 0 {
-			label := "权限模式"
+			label := tx("权限模式")
 			if program == termsess.Codex {
-				label = "沙箱权限"
+				label = tx("沙箱权限")
 			}
 			selectOne(label, &d.Mode, controls.Modes)
 		}
@@ -162,23 +168,23 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 			for _, e := range controls.Efforts {
 				choices = append(choices, termsess.Choice{Value: e, Label: cliEffortName(e) + " (" + e + ")"})
 			}
-			selectOne("思考强度", &d.Effort, choices)
+			selectOne(tx("思考强度"), &d.Effort, choices)
 		}
 		if program == termsess.Agy {
 			sandbox := ""
 			if d.Sandbox {
 				sandbox = "on"
 			}
-			selectOne("终端沙箱", &sandbox, []termsess.Choice{{Value: "on", Label: "开启"}})
+			selectOne(tx("终端沙箱"), &sandbox, []termsess.Choice{{Value: "on", Label: tx("开启")}})
 			d.Sandbox = sandbox == "on"
 		}
-		ui.Text(c, "仅用于此工作区新建的 CLI 会话").FontSize(11).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx("仅用于此工作区新建的 CLI 会话")).FontSize(11).TextColor(c.Theme().TextMuted)
 	})
 }
 
 func cliEffortName(e string) string {
 	if e == "none" {
-		return "关闭"
+		return tx("关闭")
 	}
 	return effortName(e)
 }

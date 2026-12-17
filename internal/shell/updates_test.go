@@ -135,7 +135,7 @@ func TestUpdates(t *testing.T) {
 
 	// A download that fails says why, offers to try again, and tries again
 	// by itself after RetryAfter.
-	RetryAfter = 50 * time.Millisecond
+	RetryAfter = 2 * time.Second // long enough to see the failure first, on a busy machine too
 	defer func() { RetryAfter = 30 * time.Minute }()
 	f.mu.Lock()
 	f.release, f.fail = &update.Release{Version: "0.3.0"}, 1

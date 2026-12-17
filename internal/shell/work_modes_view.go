@@ -39,19 +39,19 @@ func (s *Shell) workHead(c *ui.Context, pal *palette, v *wsView, t *taskView, pl
 	mode := s.workMode(v, t)
 	if t != nil && t.run != nil {
 		r := t.run
-		h := &composerHead{icon: icWorkMode, mode: r.mode, tip: r.text, action: "停止自动执行",
-			parts: []string{fmt.Sprintf("第 %d/%d 轮", r.round, r.limit)}}
+		h := &composerHead{icon: icWorkMode, mode: tx(r.mode), tip: r.text, action: tx("停止自动执行"),
+			parts: []string{fmt.Sprintf(tx("第 %d/%d 轮"), r.round, r.limit)}}
 		switch {
 		case r.timer != nil:
-			h.parts = append(h.parts, "下一轮 "+r.next.Format("15:04"))
-			h.note = "发新消息会停止自动执行"
+			h.parts = append(h.parts, tx("下一轮 ")+r.next.Format("15:04"))
+			h.note = tx("发新消息会停止自动执行")
 		case t.session.Running():
-			h.parts = append(h.parts, "这一轮进行中")
+			h.parts = append(h.parts, tx("这一轮进行中"))
 		}
 		// While a round runs the stop ends it and the run with it, the
 		// same as the composer's stop; between rounds nothing runs, and
 		// this ends the run.
-		h.onAct = func() { t.endWork("已停止自动执行") }
+		h.onAct = func() { t.endWork(tx("已停止自动执行")) }
 		if t.session.Running() {
 			h.onAct = stop
 		}
@@ -60,7 +60,7 @@ func (s *Shell) workHead(c *ui.Context, pal *palette, v *wsView, t *taskView, pl
 	switch mode {
 	case "":
 		if t != nil && t.workNote != "" {
-			return &composerHead{icon: icWorkMode, mode: t.workNote, action: "知道了", close: true,
+			return &composerHead{icon: icWorkMode, mode: t.workNote, action: tx("知道了"), close: true,
 				onAct: func() { t.workNote = "" }}, placeholder
 		}
 		return nil, placeholder
@@ -71,25 +71,25 @@ func (s *Shell) workHead(c *ui.Context, pal *palette, v *wsView, t *taskView, pl
 		switch {
 		case t != nil && s.planPending(v, t):
 			// The plan waits on its card: what is written here changes it.
-			placeholder = "要改计划，直接在这里说"
+			placeholder = tx("要改计划，直接在这里说")
 		case t == nil || !t.session.Running():
-			placeholder = "描述需求，先出计划给你看"
+			placeholder = tx("描述需求，先出计划给你看")
 		}
 		return nil, placeholder
 	}
-	h := &composerHead{icon: icWorkMode, mode: mode, action: "退出模式", close: true,
+	h := &composerHead{icon: icWorkMode, mode: tx(mode), action: tx("退出模式"), close: true,
 		onAct: func() { s.chooseWorkMode(v, t, "") }}
 	if mode == workLoop {
-		placeholder = "输入每轮重复执行的任务，发送后立即开始"
+		placeholder = tx("输入每轮重复执行的任务，发送后立即开始")
 	} else {
-		placeholder = "描述目标和验收条件，遇到阻碍时会停下来"
+		placeholder = tx("描述目标和验收条件，遇到阻碍时会停下来")
 	}
 	h.extras = func() {
 		ui.Text(c, "·").FontSize(12).TextColor(pal.subtle).Shrink(0)
-		limit := smallButton(c, btnGhost, fmt.Sprintf("最多 %d 轮", o.limit)).Label("轮数上限").Tooltip("包含首轮，退出 Alcove 后停止")
+		limit := smallButton(c, btnGhost, fmt.Sprintf(tx("最多 %d 轮"), o.limit)).Label(tx("轮数上限")).Tooltip(tx("包含首轮，退出 Alcove 后停止"))
 		limit.PopoverMenuButton(func(m *ui.Menu) {
 			for _, n := range []int{2, 3, 5, 10, 20} {
-				if m.Item(fmt.Sprintf("%d 轮", n)).Radio(o.limit == n).Chosen() {
+				if m.Item(txn("%d 轮", n)).Radio(o.limit == n).Chosen() {
 					o.limit = n
 				}
 			}
@@ -98,11 +98,11 @@ func (s *Shell) workHead(c *ui.Context, pal *palette, v *wsView, t *taskView, pl
 			return
 		}
 		ui.Text(c, "·").FontSize(12).TextColor(pal.subtle).Shrink(0)
-		delay := smallButton(c, btnGhost, fmt.Sprintf("间隔 %d 分钟", int(o.interval.Minutes()))).Label("循环间隔").Tooltip("从上一轮结束时开始计时")
+		delay := smallButton(c, btnGhost, txn("间隔 %d 分钟", int(o.interval.Minutes()))).Label(tx("循环间隔")).Tooltip(tx("从上一轮结束时开始计时"))
 		delay.PopoverMenuButton(func(m *ui.Menu) {
 			for _, n := range []int{1, 5, 15, 30, 60} {
 				d := time.Duration(n) * time.Minute
-				if m.Item(fmt.Sprintf("%d 分钟", n)).Radio(o.interval == d).Chosen() {
+				if m.Item(fmt.Sprintf(tx("%d 分钟"), n)).Radio(o.interval == d).Chosen() {
 					o.interval = d
 				}
 			}
@@ -136,16 +136,16 @@ func (s *Shell) planActions(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	waitCard(c, pal, "plan-actions").Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			stateMark(c, pal, markWait)
-			ui.Text(c, "计划写好了，等你确认").FontSize(13).FontWeight(500).TextColor(t.Text).Grow(1)
+			ui.Text(c, tx("计划写好了，等你确认")).FontSize(13).FontWeight(500).TextColor(t.Text).Grow(1)
 		})
 		ui.Column(c).Key("plan").Padding(2, 0, 4, slotW+slotGap).Children(func() {
 			s.planBody(c, pal, v, tk, plan, -1, false)
 		})
 		ui.Row(c).Key("answers").Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			if s.slipButton(c, pal, planSlip{v, tk}, "按计划执行").Clicked() {
+			if s.slipButton(c, pal, planSlip{v, tk}, tx("按计划执行")).Clicked() {
 				s.confirmPlan(v, tk)
 			}
-			if button(c, btnSecondary, "修改计划").Tooltip("在输入框里说要改哪里").Clicked() {
+			if button(c, btnSecondary, tx("修改计划")).Tooltip(tx("在输入框里说要改哪里")).Clicked() {
 				refocusInput = &tk.input
 			}
 		})
@@ -222,15 +222,15 @@ func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, k
 		done = len(items)
 	}
 	done = min(done, len(items))
-	parts := []string{wordPlanOK}
+	parts := []string{tx(wordPlanOK)}
 	if n := len(items); n > 0 {
 		switch {
 		case done == n:
-			parts = append(parts, fmt.Sprintf("%d 项都完成了", n))
+			parts = append(parts, fmt.Sprintf(tx("%d 项都完成了"), n))
 		case running:
-			parts = append(parts, fmt.Sprintf("做到第 %d/%d 项", done+1, n))
+			parts = append(parts, fmt.Sprintf(tx("做到第 %d/%d 项"), done+1, n))
 		default:
-			parts = append(parts, fmt.Sprintf("完成 %d/%d 项", done, n))
+			parts = append(parts, fmt.Sprintf(tx("完成 %d/%d 项"), done, n))
 		}
 	}
 	label := strings.Join(parts, " · ")
@@ -341,7 +341,7 @@ func roundDivider(c *ui.Context, pal *palette, e *events.Entry, rest []*events.E
 	}
 	row.Children(func() {
 		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
-		ui.Text(c, fmt.Sprintf("第 %d 轮", e.WorkRound)).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, fmt.Sprintf(tx("第 %d 轮"), e.WorkRound)).FontSize(12).FontWeight(600).TextColor(t.TextMuted).SingleLine()
 		if result != "" {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(radS).Background(ink)
@@ -363,21 +363,21 @@ func roundResult(c *ui.Context, pal *palette, rest []*events.Entry) (string, ui.
 		}
 		switch {
 		case x.Kind == events.Notice && stoppedByUser(x):
-			result, ink = "已停止", pal.stopped
+			result, ink = tx("已停止"), pal.stopped
 		case x.Kind == events.Notice:
-			result, ink = "出错", t.Danger
+			result, ink = tx("出错"), t.Danger
 		case x.Kind == events.Assistant && !x.Streaming:
 			switch _, m := workMarker(x.Text); m {
 			case "【目标达成】":
-				result, ink = "目标达成", pal.done
+				result, ink = tx("目标达成"), pal.done
 			case "【需要协助】":
-				result, ink = "需要你协助", pal.waiting
+				result, ink = tx("需要你协助"), pal.waiting
 			case "【继续推进】":
-				result, ink = "未达成，继续", pal.waiting
+				result, ink = tx("未达成，继续"), pal.waiting
 			case "【正常】":
-				result, ink = "正常", pal.done
+				result, ink = tx("正常"), pal.done
 			case "【异常】":
-				result, ink = "异常", t.Danger
+				result, ink = tx("异常"), t.Danger
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -30,6 +31,7 @@ type hostScreen struct {
 	rows      int
 	err       string
 	client    *mesh.RemoteClient // the connection the watch is on
+	marks     termmarks.Set      // the commands the host's shell ran
 	closed    bool               // discarded: a watch answered after is cancelled
 	// early holds frames of a watch whose answer has not come yet: the host
 	// streams before it answers, and frames build on each other.
@@ -70,6 +72,7 @@ func closeHostScreens(views map[string]*wsView) {
 func (s *Shell) hostFramePush(hs *hostScreen, p mesh.TerminalFramePush) {
 	switch {
 	case p.Watch == 0 || p.Watch == hs.watch:
+		hs.mark(p.Commands)
 		s.hostFrame(hs, p.Cols, p.Rows, p.Data)
 	case p.Watch > hs.watch:
 		if hs.early == nil {
@@ -152,7 +155,10 @@ func (c *frameConn) Close() error {
 // resumeHostTerminal opens again a session the resident host ran: claude
 // and codex go on with their agent session (UI thread).
 func (s *Shell) resumeHostTerminal(v *wsView, tk *taskView) {
-	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	if !s.canControlDesktop() {
+		return
+	}
+	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.remote.activeID
 	if tk.hostScreen != nil {
 		tk.hostScreen.close()
 		tk.hostScreen = nil
@@ -165,9 +171,12 @@ func (s *Shell) resumeHostTerminal(v *wsView, tk *taskView) {
 			err = rc.Call(ctx, mesh.MethodTerminalResume, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid}, nil)
 		}
 		s.post(func() {
+			if s.remote.activeID != hostID || s.views[wsID] != v {
+				return
+			}
 			if err != nil {
 				if vv := s.views[wsID]; vv != nil {
-					vv.err = "在宿主上继续终端会话失败：" + describe(err)
+					vv.err = tx("在宿主上继续终端会话失败：") + describe(err)
 				}
 				return
 			}
@@ -200,19 +209,37 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 		}
 		return hs
 	}
-	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	wsID, sid, rc := v.ws.ID, tk.meta.ID, s.remote.activeClient
+	control := s.canControlDesktop()
 	conn := newFrameConn(func(b []byte) {
+		if !control || !clientAlive(rc) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
-			rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil)
+		if err := rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil); err != nil {
+			s.post(func() {
+				if s.remote.activeClient == rc {
+					s.notice = "终端输入失败：" + describe(err)
+				}
+			})
 		}
 	})
 	hs := &hostScreen{conn: conn, wsID: wsID, sid: sid}
-	term, err := vterm.New(vterm.Options{Conn: conn, ResizeByConn: true})
+	opts := vterm.Options{Conn: conn, ResizeByConn: true}
+	started := s.configureTerminal(&opts)
+	opts.OpenLink = func(link string) bool { return s.terminalLink(v, tk, hs.term, link) }
+	opts.OnClear = func(vterm.Clear) bool {
+		if control {
+			s.clearHostTerminal(tk, hs)
+		}
+		return true // the host clears its terminal; its frames show that
+	}
+	term, err := vterm.New(opts)
 	if err != nil {
 		hs.err = err.Error()
 	}
+	started(term)
 	hs.term = term
 	tk.hostScreen = hs
 	s.watchHost(v, tk, hs)
@@ -222,16 +249,17 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 // watchHost asks the host for the session's screen on the current
 // connection. The caller holds s.mu.
 func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
-	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
-	hs.client = s.remote.activeClient
+	wsID, sid, rc := v.ws.ID, tk.meta.ID, s.remote.activeClient
+	hs.client = rc
+	if rc == nil {
+		hs.err = "正在重新连接"
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		rc, err := s.App.Mesh.Connect(ctx, hostID)
 		var resp mesh.TerminalWatchResponse
-		if err == nil {
-			err = rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: wsID, SessionID: sid, Watch: true}, &resp)
-		}
+		err := rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: wsID, SessionID: sid, Watch: true}, &resp)
 		s.post(func() {
 			if err != nil {
 				hs.err = describe(err)
@@ -247,9 +275,11 @@ func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
 				}()
 				return
 			}
-			hs.watch, hs.err = resp.Watch, ""
+			hs.watch, hs.err, hs.marks = resp.Watch, "", termmarks.Set{}
+			hs.mark(resp.Commands)
 			s.hostFrame(hs, resp.Cols, resp.Rows, resp.Data)
 			for _, p := range hs.early[resp.Watch] {
+				hs.mark(p.Commands)
 				s.hostFrame(hs, p.Cols, p.Rows, p.Data)
 			}
 			for w := range hs.early {
@@ -257,6 +287,37 @@ func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
 					delete(hs.early, w)
 				}
 			}
+		})
+	}()
+}
+
+// mark takes the host's command marks, nil when they stayed as they were
+// (UI thread).
+func (hs *hostScreen) mark(set *termmarks.Set) {
+	if set != nil {
+		hs.marks = *set
+	}
+}
+
+// clearHostTerminal has the host clear the session's terminal. Clearing only
+// the mirror here would bring everything back with the next watch. The caller
+// holds s.mu.
+func (s *Shell) clearHostTerminal(tk *taskView, hs *hostScreen) {
+	rc := hs.client
+	if !clientAlive(rc) {
+		s.notice = "清空终端失败：连接已断开"
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: hs.wsID, SessionID: hs.sid, Clear: true}, nil)
+		s.post(func() {
+			if err != nil {
+				s.notice = "清空终端失败：" + describe(err)
+				return
+			}
+			tk.termTools.cleared(hs.term)
 		})
 	}()
 }
@@ -281,11 +342,11 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	meta := tk.meta.Terminal
 	mark := func() { headIcon(c, icTerminal) }
 	if meta != nil && meta.Program != termsess.Shell {
-		mark = func() { agentMark(c, meta.Program, headFace) }
+		mark = func() { s.agentFace(c, meta.Program, headFace) }
 	}
-	sub := s.wsName(v.ws) + " · 在常驻宿主上运行"
+	sub := s.wsName(v.ws) + " · " + s.remote.activeName
 	if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
-		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + " · 终端会话"
+		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + tx(" · 终端会话")
 	}
 	pageHeader(c, pal, head{mark: mark, title: tk.meta.Title, status: func() {
 		headMeta(c, pal, sub)
@@ -301,22 +362,24 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			})
 		}
 		s.switchAgentButton(c, pal, v, tk)
-		if meta != nil && meta.Exited && button(c, btnSecondary, "继续").Clicked() {
+		if meta != nil && meta.Exited && s.canControlDesktop() && button(c, btnSecondary, tx("继续")).Clicked() {
 			s.resumeHostTerminal(v, tk)
 		}
 		s.sideToggleButton(c, pal, v)
-		more := iconButton(c, pal, icMore, "更多", false)
+		more := iconButton(c, pal, icMore, tx("更多"), false)
 		more.PopoverMenuButton(func(mn *ui.Menu) {
 			s.switchMenu(mn, v, tk)
 		})
 	}})
 	s.sideColumn(c, pal, v, tk, func() {
 		switch {
+		case s.terminalInSide(v, tk):
+			s.terminalOverview(c, pal, v, tk)
 		case hs.err != "":
-			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
+			ui.Text(c, tx("看不到宿主上的终端：")+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 		case hs.term != nil:
 			ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
-				vterm.View(c, hs.term).Fill().AutoFocus()
+				s.terminalGrid(c, pal, v, tk, hs.term, meta != nil && !meta.Exited && s.canControlDesktop(), true)
 			})
 		}
 	})
