@@ -29,7 +29,7 @@ func activityBar(c *ui.Context, pal *palette, parts []activityPart, selected *st
 	ui.Row(c).Height(8).Gap(2).Radius(radS).Clip().Children(func() {
 		for _, p := range parts {
 			if p.count > 0 {
-				if ui.Box(c).Height(8).Basis(0).Grow(float32(p.count)).Background(p.color).Cursor(ui.CursorPointer).Focusable().Label("筛选" + p.name).Tooltip(fmt.Sprintf("%s %d", p.name, p.count)).Clicked() {
+				if ui.Box(c).Height(8).Basis(0).Grow(float32(p.count)).Background(p.color).Cursor(ui.CursorPointer).Focusable().Label(tx("筛选") + tx(p.name)).Tooltip(fmt.Sprintf("%s %d", tx(p.name), p.count)).Clicked() {
 					toggle(p)
 				}
 			}
@@ -43,7 +43,7 @@ func activityBar(c *ui.Context, pal *palette, parts []activityPart, selected *st
 			if p.count == 0 {
 				continue
 			}
-			b := ui.Row(c).Key(p.name).AlignItems(ui.Center).Gap(4).Padding(4, 8).Radius(radM).Label("筛选" + p.name).Focusable().Cursor(ui.CursorPointer)
+			b := ui.Row(c).Key(p.name).AlignItems(ui.Center).Gap(4).Padding(4, 8).Radius(radM).Label(tx("筛选") + tx(p.name)).Focusable().Cursor(ui.CursorPointer)
 			if *selected == p.name {
 				b.Background(p.color.Alpha(.15))
 			} else if b.Hovered() {
@@ -53,7 +53,7 @@ func activityBar(c *ui.Context, pal *palette, parts []activityPart, selected *st
 			}
 			b.Children(func() {
 				ui.Box(c).Size(8, 8).Radius(radS).Background(p.color)
-				ui.Text(c, fmt.Sprintf("%s %d", p.name, p.count)).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum")
+				ui.Text(c, fmt.Sprintf("%s %d", tx(p.name), p.count)).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum")
 			})
 			if b.Clicked() {
 				toggle(p)
@@ -131,46 +131,52 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	anchor := ui.Column(c).Key("activity:" + key)
 	filter := ui.Local(anchor, "filter", func() string { return "" })
-	waiting := v.waiting(tk)
+	// Whether it waits is statusOf's reading, as its header and its row say
+	// it, and how much of 待处理 it carries is that one count's (waitSum).
+	st, _ := s.statusOf(v, tk)
+	waiting := st.mark == markWait
 	active := waiting || tk.starting || tk.session.Running() || a.running > 0 || tk.session.AgentsRunning() > 0
-	summary := fmt.Sprintf("完成 %d/%d 步", a.done, n)
+	summary := fmt.Sprintf(tx("完成 %d/%d 步"), a.done, n)
 	if active {
 		state := wordRunning
 		if waiting {
 			state = wordWaits
+			if w := s.taskWaiting(tk); w.n > 1 {
+				state = fmt.Sprintf("%s %d 件", wordWaits, w.n)
+			}
 		} else if tk.session.AgentsRunning() > 0 && !tk.session.Running() {
 			state = wordAgents
 		} else if last := es[len(es)-1]; last.Kind == events.Assistant && last.Streaming {
-			state = "正在写回复"
+			state = tx("正在写回复")
 		}
-		summary = fmt.Sprintf("%s · 已执行 %d 步", state, n)
+		summary = fmt.Sprintf(tx("%s · 已执行 %d 步"), tx(state), n)
 	}
 	interrupted := false
 	if !active {
 		short := endedShort(tk.session)
 		switch {
 		case tk.err != "" || short != nil && short.IsError:
-			summary = fmt.Sprintf("执行失败 · 已执行 %d 步", n)
+			summary = fmt.Sprintf(tx("执行失败 · 已执行 %d 步"), n)
 			interrupted = true
 		case short != nil || tk.workStopped:
-			summary = fmt.Sprintf("已停止 · 已执行 %d 步", n)
+			summary = fmt.Sprintf(tx("已停止 · 已执行 %d 步"), n)
 			interrupted = true
 		}
 	}
 	if !active && !interrupted && a.stopped > 0 {
-		summary += fmt.Sprintf(" · 停止 %d", a.stopped)
+		summary += fmt.Sprintf(tx(" · 停止 %d"), a.stopped)
 	}
 	if !active && !interrupted && a.failed > 0 {
-		summary += fmt.Sprintf(" · 出错 %d", a.failed)
+		summary += fmt.Sprintf(tx(" · 出错 %d"), a.failed)
 	}
 	if a.agents > 0 {
-		summary += fmt.Sprintf(" · 含 %d 个子代理", a.agents)
+		summary += fmt.Sprintf(tx(" · 含 %d 个子代理"), a.agents)
 	}
 	if planWait {
-		summary = "计划等你确认"
+		summary = tx("计划等你确认")
 	}
-	overviewHeading(c, pal, "本轮执行", func() {
-		if *filter != "" && smallButton(c, btnGhost, "收起步骤").Clicked() {
+	overviewHeading(c, pal, tx("本轮执行"), func() {
+		if *filter != "" && smallButton(c, btnGhost, tx("收起步骤")).Clicked() {
 			*filter = ""
 			return
 		}
@@ -187,7 +193,7 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 		// Work already observed is not a prediction of the remaining work.
 		ui.Row(c).Wrap().Gap(4).Children(func() {
 			for _, p := range parts {
-				if p.count > 0 && smallButton(c, btnGhost, fmt.Sprintf("%s %d", p.name, p.count)).Label("筛选"+p.name).Clicked() {
+				if p.count > 0 && smallButton(c, btnGhost, fmt.Sprintf("%s %d", tx(p.name), p.count)).Label(tx("筛选")+tx(p.name)).Clicked() {
 					if *filter == p.name {
 						*filter = ""
 					} else {
@@ -213,7 +219,7 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 				}
 				text := toolVerb(e.ToolName)
 				if e.Agent != "" {
-					text = "子代理"
+					text = tx("子代理")
 				}
 				if brief != "" && brief != text {
 					text += " · " + brief
@@ -259,24 +265,24 @@ func drawWorkRounds(c *ui.Context, pal *palette, tk *taskView) bool {
 	last := es[rounds[len(rounds)-1]]
 	// The composer head already names the mode and when the next round
 	// runs; here the rounds alone.
-	title := fmt.Sprintf("共 %d 轮", last.WorkRound)
+	title := txn("共 %d 轮", last.WorkRound)
 	limit := last.WorkRound
 	if r := tk.run; r != nil {
 		limit = max(limit, r.limit)
-		title = fmt.Sprintf("第 %d/%d 轮", last.WorkRound, r.limit)
+		title = fmt.Sprintf(tx("第 %d/%d 轮"), last.WorkRound, r.limit)
 	}
 	overviewHeading(c, pal, title, nil)
 	ui.Row(c).Height(8).Gap(2).Radius(radS).Clip().Children(func() {
 		for i, at := range rounds {
 			result, ink := roundResult(c, pal, es[at+1:])
 			if result == "" {
-				result, ink = "没有结论", pal.subtle
+				result, ink = tx("没有结论"), pal.subtle
 				if i == len(rounds)-1 && tk.session.Running() {
-					result, ink = wordRunning, pal.running
+					result, ink = tx(wordRunning), pal.running
 				}
 			}
 			ui.Box(c).Key(fmt.Sprint("round:", i)).Height(8).Basis(0).Grow(1).Background(ink).
-				Tooltip(fmt.Sprintf("第 %d 轮 · %s", es[at].WorkRound, result))
+				Tooltip(fmt.Sprintf(tx("第 %d 轮 · %s"), es[at].WorkRound, result))
 		}
 		for range limit - last.WorkRound {
 			ui.Box(c).Height(8).Basis(0).Grow(1).Background(pal.hairline)
@@ -333,9 +339,9 @@ func (s *Shell) projectActivity(v *wsView, now time.Time) projectActivity {
 // the right of the home page where the sheet has room for it beside the
 // page, over the page under this button where it has not.
 func (s *Shell) projectOverview(c *ui.Context, pal *palette, v *wsView) {
-	label := "显示概览"
+	label := tx("显示概览")
 	if v.overview {
-		label = "收起概览"
+		label = tx("收起概览")
 	}
 	b := iconButton(c, pal, icList, label, v.overview)
 	if b.Clicked() {
@@ -364,7 +370,7 @@ func (s *Shell) projectOverviewDocked(c *ui.Context, v *wsView) bool {
 func (s *Shell) projectOverviewPane(c *ui.Context, pal *palette, v *wsView) {
 	// The pane is named for the place, by its mark and name as the
 	// sidebar and the crumb draw it.
-	paneHead(c, pal, paneSpec{title: s.wsName(v.ws), icon: s.wsIcon(v.ws), closeLabel: "收起概览", close: func() { v.overview = false }})
+	paneHead(c, pal, paneSpec{title: s.wsName(v.ws), icon: s.wsIcon(v.ws), closeLabel: tx("收起概览"), close: func() { v.overview = false }})
 	paneBody(c, "project-overview-body", 8, func() { s.projectOverviewBody(c, pal, v) })
 }
 
@@ -379,16 +385,16 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 	a := s.projectActivity(v, now)
 	// The count is this project's tasks only; 看板 counts every
 	// project's, so the pane's title names whose these are.
-	overviewHeading(c, pal, "任务分布", func() {
-		ui.Text(c, fmt.Sprintf("%d 个", len(rows))).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum")
+	overviewHeading(c, pal, tx("任务分布"), func() {
+		ui.Text(c, fmt.Sprintf(tx("%d 个"), len(rows))).FontSize(12).TextColor(c.Theme().TextMuted).FontFeatures("tnum")
 	})
 	if len(rows) == 0 {
-		ui.Text(c, "这里还没有任务").TextColor(pal.subtle)
+		ui.Text(c, tx("这里还没有任务")).TextColor(pal.subtle)
 		return
 	}
 	activityBar(c, pal, a.parts(c, pal), filter, true)
 	ui.Box(c).Height(1).Background(pal.hairline)
-	overviewHeading(c, pal, "近 7 天活动", nil)
+	overviewHeading(c, pal, tx("近 7 天活动"), nil)
 	peak := 1
 	for _, n := range a.days {
 		peak = max(peak, n)
@@ -409,9 +415,9 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 			key := date.Format(time.DateOnly)
 			day := date.Format("1/2")
 			if i == 6 {
-				day = "今天"
+				day = tx("今天")
 			}
-			d := ui.Column(c).Grow(1).Basis(0).Height(124).Justify(ui.End).MinWidth(0).AlignItems(ui.Center).Padding(4, 2).Radius(radM).Gap(4).Focusable().Label("筛选" + day).Cursor(ui.CursorPointer)
+			d := ui.Column(c).Grow(1).Basis(0).Height(124).Justify(ui.End).MinWidth(0).AlignItems(ui.Center).Padding(4, 2).Radius(radM).Gap(4).Focusable().Label(tx("筛选") + day).Cursor(ui.CursorPointer)
 			if *filter == key {
 				d.Background(pal.running.Alpha(.12))
 			} else if d.Hovered() {
@@ -442,9 +448,9 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 	})
 	if *filter != "" {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, *filter).FontSize(12).FontWeight(600)
+			ui.Text(c, tx(*filter)).FontSize(12).FontWeight(600)
 			ui.Spacer(c)
-			if smallButton(c, btnGhost, "清除筛选").Clicked() {
+			if smallButton(c, btnGhost, tx("清除筛选")).Clicked() {
 				*filter = ""
 			}
 		})
@@ -456,7 +462,7 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 				}
 				count++
 				r := r
-				if overviewRow(c, pal, "activity:"+r.key, "打开任务 "+r.title, false, func() {
+				if overviewRow(c, pal, "activity:"+r.key, tx("打开任务 ")+r.title, false, func() {
 					ui.Icon(c, icChat).Size(14, 14).TextColor(pal.subtle)
 					overviewLine(c, r.title)
 					ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
@@ -471,7 +477,7 @@ func (s *Shell) projectOverviewBody(c *ui.Context, pal *palette, v *wsView) {
 				}
 			}
 			if count == 0 {
-				ui.Text(c, "没有匹配的任务").FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, tx("没有匹配的任务")).FontSize(12).TextColor(pal.subtle)
 			}
 		})
 	}

@@ -127,7 +127,7 @@ func uploadedFaces(list []app.Contact) map[string]*ui.Bitmap {
 // home is here, and not the organisation's, takes one.
 func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	// design-value: 圆形头像: 半径是边长的一半
-	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label("换头像").Tooltip("换头像").Radius(headFace / 2)
+	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label(tx("换头像")).Tooltip(tx("换头像")).Radius(headFace / 2)
 	b.Children(func() { s.botFace(c, ct, headFace) })
 	if s.App == nil || ct.Home != s.App.Identity.ID || strings.HasPrefix(ct.ID, "org:") {
 		return
@@ -135,14 +135,14 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		cur := botFaceOf(ct)
 		stone := ct.AvatarFile == ""
-		m.Submenu("形状", func(m *ui.Menu) {
+		m.Submenu(tx("形状"), func(m *ui.Menu) {
 			for _, sh := range stoneface.Shapes {
 				if m.Item(sh.Name).Radio(stone && cur.Shape == sh.ID).Chosen() {
 					s.setAvatar(ct, stoneface.Face{Shape: sh.ID, Colour: cur.Colour}.String(), "")
 				}
 			}
 		})
-		m.Submenu("颜色", func(m *ui.Menu) {
+		m.Submenu(tx("颜色"), func(m *ui.Menu) {
 			for _, co := range stoneface.Colours {
 				if m.Item(co.Name).Radio(stone && cur.Colour == co.ID).Chosen() {
 					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: co.ID}.String(), "")
@@ -150,7 +150,7 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 			}
 		})
 		m.Separator()
-		if s.PickImages != nil && m.Item("上传图片…").Chosen() {
+		if s.PickImages != nil && m.Item(tx("上传图片…")).Chosen() {
 			go func() {
 				files, err := s.PickImages()
 				if err != nil || len(files) == 0 {
@@ -159,7 +159,7 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 				s.post(func() { s.setAvatar(ct, "", files[0]) })
 			}()
 		}
-		if m.Item("恢复默认").Chosen() {
+		if m.Item(tx("恢复默认")).Chosen() {
 			def := ""
 			if ct.Source == bots.SourceLocalAgent {
 				def = app.LocalAgentAvatarPrefix + ct.ID
@@ -175,7 +175,7 @@ func (s *Shell) setAvatar(ct app.Contact, face, file string) {
 		err := s.App.SetBotAvatar(ct.ID, face, file)
 		s.post(func() {
 			if err != nil {
-				s.notice = "没换成头像：" + err.Error()
+				s.notice = tx("没换成头像：") + err.Error()
 			}
 			s.loadContacts()
 		})

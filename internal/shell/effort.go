@@ -176,7 +176,7 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 	named := style != "embers"
 	var name ui.Element
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, "思考强度").FontSize(11).FontWeight(600).TextColor(pal.subtle).Grow(1)
+		ui.Text(c, tx("思考强度")).FontSize(11).FontWeight(600).TextColor(pal.subtle).Grow(1)
 		if named {
 			// Filled in below, once the control tells what the pointer is
 			// over in this frame.
@@ -184,7 +184,7 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 		}
 	})
 	sl := ui.SliderBase(c, &s.effortPos, 0, float64(n-1)).Step(1).Height(effortHeight(style)).
-		Label("调整思考强度").Cursor(ui.CursorPointer)
+		Label(tx("调整思考强度")).Cursor(ui.CursorPointer)
 	// Each stop owns a column, the stop in its middle: half a column of
 	// padding at either end puts the slider's stops, and where it snaps
 	// between them, on the columns. The width is the last frame's; the
@@ -259,7 +259,7 @@ var previewStops = []string{"", "off", "low", "high", "max"}
 func effortStyleCard(c *ui.Context, pal *palette, st effortStyle, sel bool) bool {
 	t := c.Theme()
 	still := c.Preferences().ReduceMotion
-	card := ui.Column(c).Key("effort-" + st.name).Width(218).Gap(4).Cursor(ui.CursorPointer).Focusable().Label(st.name)
+	card := ui.Column(c).Key("effort-" + st.name).Width(218).Gap(4).Cursor(ui.CursorPointer).Focusable().Label(tx(st.name))
 	card.Children(func() {
 		frame := ui.Column(c).Height(66).Padding(0, 12).Justify(ui.Center).Radius(radL).BorderWidth(2).Background(t.Background)
 		switch {
@@ -283,7 +283,7 @@ func effortStyleCard(c *ui.Context, pal *palette, st effortStyle, sel bool) bool
 			})
 		})
 		ui.Row(c).Padding(0, 2).Children(func() {
-			label := ui.Text(c, st.name).FontSize(12.5)
+			label := ui.Text(c, tx(st.name)).FontSize(12.5)
 			if sel {
 				label.FontWeight(600)
 			} else {

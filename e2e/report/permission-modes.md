@@ -1,6 +1,6 @@
 # Index 任务模式和权限模式的端到端验证
 
-darwin/arm64 · 2026-12-14T16:09:37Z
+darwin/arm64 · 2026-12-17T10:09:37Z
 
 复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestPermissionModesEndToEnd$' -count=1 -v`（三个路径写绝对路径；Index 用 stage-runtime.sh 打好的）。真实 Index 运行时，模型是按「第 N 轮」脚本作答的假模型；窗口由 ui.Tester 驱动，确认卡片和问题卡片都由窗口自己回答。
 
@@ -20,4 +20,4 @@ darwin/arm64 · 2026-12-14T16:09:37Z
 | 正在看另一台设备时，手机改了本机任务的模式：改到本机任务上，镜像设备的同名任务不动 | PASS | 镜像设备有同 id 的任务（计划模式）；SetTaskPermission(ask) 后本机任务和侧栏是确认每一步 |
 | 改另一台设备上任务的模式（完全放行→工作区内放行）没送到：芯片退回完全放行 | PASS | 真实配对的另一台设备上没有这个任务，remote.task.permission.set 失败；切换模式失败：jsonrpc -32603: 任务记录不存在 |
 | 目标模式 | PASS | 新任务首轮请求继续，第二轮确认达成，提前停止。 |
-| Loop 模式 | PASS | 在已有任务中执行两轮，到达上限后停止。测试间隔缩短到 500 毫秒。 |
+| 循环模式 | PASS | 在已有任务中执行两轮，到达上限后停止。测试间隔缩短到 500 毫秒。 |

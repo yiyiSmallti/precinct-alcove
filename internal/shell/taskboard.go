@@ -27,6 +27,7 @@ import (
 // taskRow is one task of the page: what it is, how it is going, who does it,
 // and a way to open it and to preview it.
 type taskRow struct {
+	match        string
 	series       *dispatchGroup
 	pending      int
 	firstPending string
@@ -213,6 +214,7 @@ func cardNote(it app.BoardItem) string {
 // filterTaskRows narrows the rows to the page's filters, in group and then
 // most recent order.
 func (s *Shell) filterTaskRows(rows []taskRow) []taskRow {
+	rows = s.boardMatches(rows)
 	words := strings.Fields(strings.ToLower(s.boardSearch))
 	var out []taskRow
 	for _, r := range rows {
@@ -229,7 +231,7 @@ func (s *Shell) filterTaskRows(rows []taskRow) []taskRow {
 		if s.botFilter != "" && r.botKey() != s.botFilter {
 			continue
 		}
-		if len(words) > 0 && !matchesWords(words, r.title+" "+r.id+" "+r.wsName+" "+r.botName) {
+		if len(words) > 0 && r.match == "" && !matchesWords(words, r.title+" "+r.id+" "+r.wsName+" "+r.botName+" "+r.body) {
 			continue
 		}
 		out = append(out, r)
@@ -260,7 +262,7 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 	if hasRows {
 		s.boardFilter(c, pal, rows)
 		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-			Label("搜索编号或标题").Placeholder("搜索任务").Tooltip(withKey("搜索编号、标题、文件夹或执行者", "F"))
+			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(withKey(tx("搜索编号、标题、文件夹、执行者或对话正文"), "F"))
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			field.Focus()
 		}
@@ -268,7 +270,7 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 	}
 	if v := s.view(s.curWS); v != nil {
 		s.newEntryButton(c, pal, v)
-	} else if !s.preparing && button(c, btnPrimary, "添加工作区…").Clicked() {
+	} else if !s.preparing && button(c, btnPrimary, tx("添加工作区…")).Clicked() {
 		s.createWorkspace()
 	}
 	return submitted
@@ -287,17 +289,17 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 	n := countRows(rows)
 	counts := map[string]int{"": n.all, panelFilterTerminal: n.term}
 	type choice struct{ key, label string }
-	states := []choice{{"", "全部状态"}}
+	states := []choice{{"", tx("全部状态")}}
 	for i, g := range taskGroups {
 		counts[g.key] = n.group[i]
 		if n.group[i] > 0 || s.panelFilter == g.key {
-			states = append(states, choice{g.key, g.title})
+			states = append(states, choice{g.key, tx(g.title)})
 		}
 	}
 	if n.term > 0 || s.panelFilter == panelFilterTerminal {
-		states = append(states, choice{panelFilterTerminal, "终端会话"})
+		states = append(states, choice{panelFilterTerminal, tx("终端会话")})
 	}
-	parts := []string{"全部文件夹"}
+	parts := []string{tx("全部文件夹")}
 	if w := s.find(s.boardWS); w != nil {
 		parts[0] = s.wsName(*w)
 	}
@@ -311,15 +313,15 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 	}
 	text := strings.Join(parts, " · ")
 	on := s.boardWS != "" || s.panelFilter != "" || s.botFilter != ""
-	b := chipButton(c, pal, "board-filter", "筛选看板", on).Height(btnM.h).Shrink(1).MinWidth(0).MaxWidth(240).
-		Tooltip("按文件夹、状态或执行者筛选")
+	b := chipButton(c, pal, "board-filter", tx("筛选看板"), on).Height(btnM.h).Shrink(1).MinWidth(0).MaxWidth(240).
+		Tooltip(tx("按文件夹、状态或执行者筛选"))
 	b.Children(func() {
 		ui.Icon(c, icFolder).Size(13, 13).TextColor(pal.subtle).Shrink(0)
 		ui.Text(c, text).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 	})
 	b.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("全部文件夹").Radio(s.boardWS == "").Chosen() {
+		if m.Item(tx("全部文件夹")).Radio(s.boardWS == "").Chosen() {
 			s.boardWS = ""
 		}
 		for _, w := range s.workspaces {
@@ -341,7 +343,7 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 			return
 		}
 		m.Separator()
-		if m.Item("全部执行者").Radio(s.botFilter == "").Chosen() {
+		if m.Item(tx("全部执行者")).Radio(s.botFilter == "").Chosen() {
 			s.botFilter = ""
 		}
 		seen := map[string]bool{}
@@ -351,7 +353,7 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 				continue
 			}
 			seen[name] = true
-			if m.Item("只看 " + name).Radio(s.botFilter == name).Chosen() {
+			if m.Item(tx("只看 ") + name).Radio(s.botFilter == name).Chosen() {
 				s.botFilter = name
 			}
 		}
@@ -367,9 +369,9 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 // detail's title (it cut it mid-word when it hung over it).
 func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
-	main, b := splitButton(c, "新任务", "新建")
-	main.Tooltip(withKey("在「"+name+"」里新建任务", "N"))
-	b.Tooltip("交给谁，或新建终端任务")
+	main, b := splitButton(c, tx("新任务"), tx("新建"))
+	main.Tooltip(withKey(fmt.Sprintf(tx("在「%s」里新建任务"), name), "N"))
+	b.Tooltip(tx("交给谁，或新建终端任务"))
 	if main.Clicked() {
 		s.newTask(v.ws.ID)
 	}
@@ -382,10 +384,13 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 			panel.Right(s.boardDetailW)
 		}
 		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(240).Padding(4))
-		// Two kinds of start, each under its word: 交给 someone, by their
-		// face, or a new terminal task, by its program's mark.
-		panelHeading(c, pal, "交给")
-		if listRow(c, pal, "new:index", "交给 "+s.agentName(), false, func() {
+		// Two kinds of start, each under its word: 交给 someone, who does the
+		// task, or a new terminal task, where the user works the program
+		// themselves. Each name is in the one list of who can take it; a
+		// terminal row says what it is (终端 · Claude Code) and how it
+		// differs (在终端里自己操作), the picture the program's one face.
+		panelHeading(c, pal, tx("交给"))
+		if listRow(c, pal, "new:index", tx("交给 ")+s.agentName(), false, func() {
 			s.indexPicture(c, 18)
 			ui.Text(c, s.agentName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}) {
@@ -395,7 +400,7 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 		}
 		for _, ct := range s.otherContacts() {
 			ct := ct
-			if listRow(c, pal, "new:"+ct.Home+"/"+ct.ID, "交给 "+ct.Name, false, func() {
+			if listRow(c, pal, "new:"+ct.Home+"/"+ct.ID, tx("交给 ")+ct.Name, false, func() {
 				s.botFace(c, ct, 18)
 				ui.Text(c, ct.Name).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}) {
@@ -404,28 +409,38 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 				s.newTask(v.ws.ID)
 			}
 		}
-		// Terminal sessions start on this device, or on this computer's
-		// resident host the window shows; another device's workspace gets
-		// none from here.
-		if !s.isRemote() || s.showsHost() {
+		if s.canControlDesktop() {
 			ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4)
-			panelHeading(c, pal, "新终端任务")
+			panelHeading(c, pal, tx("新终端任务"))
 			programs := []string{}
 			for _, a := range s.sessionAgents() {
 				programs = append(programs, a.ID)
 			}
 			for _, p := range append(programs, termsess.Shell) {
 				p := p
-				if listRow(c, pal, "term:"+p, sessionItem(p), false, func() {
+				title, sub := "终端 · "+termsess.Title(p), "在终端里自己操作"
+				if p == termsess.Shell {
+					title, sub = termsess.Title(p), "空的命令行，自己输命令"
+				}
+				r := ui.Row(c).Key("term:"+p).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).
+					Focusable().Label(sessionItem(p)).Tooltip(title + " · " + sub).Transition(fade)
+				if r.Hovered() {
+					r.Background(pal.hover)
+				}
+				r.Children(func() {
 					if p == termsess.Shell {
 						ui.Row(c).Size(18, 18).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 							ui.Icon(c, icTerminal).Size(15, 15).TextColor(c.Theme().TextMuted)
 						})
 					} else {
-						agentMark(c, p, 18)
+						s.agentFace(c, p, 18)
 					}
-					ui.Text(c, termsess.Title(p)).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				}) {
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+						ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…")
+						ui.Text(c, sub).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+					})
+				})
+				if r.Clicked() {
 					s.newMenuOpen = false
 					s.newTerminal(v, p, s.newTaskWorktree(v), "")
 				}
@@ -573,8 +588,8 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 	t := c.Theme()
 	if len(rows) == 0 {
 		ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Text(c, "没有符合的任务。").FontSize(13).TextColor(t.TextMuted)
-			if s.taskFiltersActive() && button(c, btnSecondary, "清除全部筛选").Clicked() {
+			ui.Text(c, tx("没有符合的任务。")).FontSize(13).TextColor(t.TextMuted)
+			if s.taskFiltersActive() && button(c, btnSecondary, tx("清除全部筛选")).Clicked() {
 				s.panelFilter, s.botFilter, s.boardWS, s.boardSearch = "", "", "", ""
 			}
 		})
@@ -600,7 +615,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 					continue
 				}
 				folded := !filtering && s.taskFold[g.key]
-				head := ui.Row(c).Key("tg:"+g.key).Height(28).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(g.title).Transition(fade)
+				head := ui.Row(c).Key("tg:"+g.key).Height(28).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(tx(g.title)).Transition(fade)
 				if !filtering {
 					head.Cursor(ui.CursorPointer).Focusable()
 				}
@@ -608,7 +623,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 					head.Background(pal.hover)
 				}
 				head.Children(func() {
-					ui.Text(c, g.title).FontSize(12.5).FontWeight(600).Shrink(0)
+					ui.Text(c, tx(g.title)).FontSize(12.5).FontWeight(600).Shrink(0)
 					ui.Text(c, fmt.Sprint(per[gi])).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 					if !filtering {
 						ic := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
@@ -685,11 +700,11 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	actionTaken := false
 	row := ui.Row(c).Key("tr:"+r.key).Height(boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if r.loose {
-		row.Label("处理：" + r.title)
+		row.Label(tx("处理：") + r.title)
 	} else {
 		// The sidebar lists the same task by its bare title; the row's
 		// name says it is a task so the two stay distinct.
-		row.Label("任务：" + r.title)
+		row.Label(tx("任务：") + r.title)
 	}
 	switch {
 	case sel:
@@ -703,7 +718,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		// word of its own only where it is not the head's (子代理在跑 under
 		// 进行中, 需要更新 under 已停止), after its title.
 		ui.Row(c).Width(colStatus).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			stateMarkTip(c, pal, r.mark, r.state)
+			stateMarkTip(c, pal, r.mark, tx(r.state))
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)
@@ -713,7 +728,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 						s.taskContextMenu(m, r.v, r.tk, true)
 						return
 					}
-					if m.Item("打开任务").Chosen() {
+					if m.Item(tx("打开任务")).Chosen() {
 						r.open()
 					}
 				})
@@ -722,10 +737,10 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 				selectFromTitle = true
 			}
 			if r.panel != nil && r.tk == nil {
-				ui.Text(c, "来自 "+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
+				ui.Text(c, tx("来自 ")+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
 			}
 			if w := r.state; w != "" && w != taskGroups[r.group].title && !(r.term && w == wordTermRun) {
-				ui.Text(c, w).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).SingleLine().Shrink(0)
+				ui.Text(c, tx(w)).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).SingleLine().Shrink(0)
 			}
 			if r.series != nil {
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
@@ -754,18 +769,18 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		ui.Row(c).Width(colAction).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			switch {
 			case r.pending > 0:
-				label := "去处理"
+				label := tx("去处理")
 				if r.pending > 1 {
-					label = fmt.Sprintf("去处理 %d", r.pending)
+					label = fmt.Sprintf(tx("去处理 %d"), r.pending)
 				}
-				b := smallButton(c, btnSecondary, label).Label("处理：" + r.title).Tooltip("打开待处理事项")
+				b := smallButton(c, btnSecondary, label).Label(tx("处理：") + r.title).Tooltip(tx("打开待处理事项"))
 				if b.Clicked() {
 					actionTaken = true
 					s.openPending(r.firstPending)
 				}
 			case r.pending == 0 && width >= 560 && r.v != nil && r.tk != nil && s.canShowChanges(r.v, r.tk):
 				ws, id := r.v.ws.ID, r.tk.meta.ID
-				if smallButton(c, btnGhost, "查看改动").Clicked() {
+				if smallButton(c, btnGhost, tx("查看改动")).Clicked() {
 					actionTaken = true
 					s.openTaskDiff(ws, id)
 				}
@@ -821,6 +836,11 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	// selected row names the task, and the preview says it once, in the
 	// message's own bubble.
 	lines := s.previewLines(r)
+	if r.match != "" && r.open != nil {
+		if smallButton(c, btnGhost, tx("定位对话 · ")+clipRunes(r.match, 36)).MaxWidthPercent(100).Clicked() {
+			r.open()
+		}
+	}
 	// Following the foot, the preview starts at a whole line: while what it
 	// holds runs past the top, the oldest line goes, one a frame, rather
 	// than a pale half of it showing under the head.
@@ -849,21 +869,21 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	ui.Column(c).Shrink(0).Padding(8, 12, 12, 16).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
 			stateMark(c, pal, r.mark)
-			ui.Text(c, r.headWord()).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
+			ui.Text(c, tx(r.headWord())).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
 			ui.Spacer(c)
 			// A task whose detail has its box stops from the box's own
 			// stop; one that takes no text keeps the way to stop it here.
 			if !r.term && r.v != nil && r.tk != nil && r.tk.session.Running() && !s.previewTakesText(r) {
-				if smallButton(c, btnGhost, "停止").Clicked() {
+				if smallButton(c, btnGhost, tx("停止")).Clicked() {
 					s.stop(r.v, r.tk)
 				}
 			}
 			if r.open != nil {
-				if smallButton(c, btnSecondary, "打开").Clicked() {
+				if smallButton(c, btnSecondary, tx("打开")).Clicked() {
 					r.open()
 				}
 			}
-			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭预览"), false).Clicked() {
 				s.taskSel = ""
 			}
 		})
@@ -898,43 +918,44 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 				ui.Text(c, r.handoff).FontSize(12).TextColor(pal.subtle)
 			}
 			if r.tk != nil && r.tk.meta.Source != "" {
-				ui.Text(c, "由 "+s.dispatchSource(r.v, r.tk)+" 派发").FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, fmt.Sprintf(tx("由 %s 派发"), s.dispatchSource(r.v, r.tk))).FontSize(12).TextColor(pal.subtle)
 			}
 			if r.term {
 				if len(lines) == 0 {
 					terminalFallback(c, pal, r.tk)
 				}
-				ui.Text(c, "终端会话 · 打开后可输入或停止本轮").FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, tx("终端会话 · 打开后可输入或停止本轮")).FontSize(12).TextColor(pal.subtle)
 			}
 			if r.series != nil {
 				for i := len(r.series.runs) - 1; i >= 0; i-- {
 					old := r.series.runs[i]
-					if old.tk != r.tk && smallButton(c, btnGhost, "查看"+executionLabel(i+1, old)).Key("attempt:"+old.tk.meta.ID).Clicked() {
+					if old.tk != r.tk && smallButton(c, btnGhost, fmt.Sprintf(tx("查看%s"), executionLabel(i+1, old))).Key("attempt:"+old.tk.meta.ID).Clicked() {
 						s.openTask(r.v, old.tk.meta.ID)
 					}
 				}
 			}
 			if !r.term && len(lines) == 0 && r.panel == nil && !s.previewHasPending(r) {
-				ui.Text(c, "还没有进展").FontSize(12.5).TextColor(pal.subtle)
+				ui.Text(c, tx("还没有进展")).FontSize(12.5).TextColor(pal.subtle)
 			}
 			s.previewTranscript(c, pal, r, lines)
+			s.openCardDiscussion(c, r)
 			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
 			if task := r.panel; task != nil {
 				switch {
 				case task.Offline:
-					ui.Text(c, "来源离线").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, tx("来源离线")).FontSize(12).TextColor(t.TextMuted)
 				case task.Restored:
-					ui.Text(c, "等待插件确认").FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, tx("等待插件确认")).FontSize(12).TextColor(t.TextMuted)
 				case taskWaitsForChoice(task):
 					s.panelChoices(c, pal, task)
 				case len(lines) == 0:
-					ui.Text(c, "暂无执行回报 · "+s.pluginTitle(task.Plugin)).FontSize(12.5).TextColor(pal.subtle)
-					ui.Text(c, "编号 "+task.ID).FontSize(12).Selectable()
+					ui.Text(c, tx("暂无执行回报 · ")+s.pluginTitle(task.Plugin)).FontSize(12.5).TextColor(pal.subtle)
+					ui.Text(c, tx("编号 ")+task.ID).FontSize(12).Selectable()
 					if !task.UpdatedAt.IsZero() {
-						ui.Text(c, "最后更新 "+when(task.UpdatedAt)).FontSize(12)
+						ui.Text(c, tx("最后更新 ")+when(task.UpdatedAt)).FontSize(12)
 					}
-					if smallButton(c, btnSecondary, "查看来源").Clicked() {
+					if smallButton(c, btnSecondary, tx("查看来源")).Clicked() {
 						s.page = pageInbox + task.Plugin
 					}
 				}
@@ -957,7 +978,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	// in the box of the next one shown.
 	ui.Column(c).Shrink(0).Padding(8, 12, 12).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		if chat != nil {
-			s.botComposer(c, pal, *r.bot, chat, in, "preview:"+r.key, "追问，发给 "+r.botName, true)
+			s.botComposer(c, pal, *r.bot, chat, in, "preview:"+r.key, tx("追问，发给 ")+r.botName, true)
 			return
 		}
 		v, tk := r.v, r.tk
@@ -965,7 +986,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		if tk.session.Running() && !tk.stopping {
 			stop = func() { s.stop(v, tk) }
 		}
-		placeholder := "追问，发给 " + r.botName
+		placeholder := tx("追问，发给 ") + r.botName
 		if tk.session.Running() {
 			placeholder = followUpHint(v, tk)
 		}
@@ -981,7 +1002,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 func (s *Shell) previewTranscript(c *ui.Context, pal *palette, r taskRow, lines []previewLine) {
 	var ch changes
 	if r.tk != nil {
-		ch = changesIn(r.tk.session.Entries)
+		ch = r.tk.changes()
 	}
 	for i := 0; i < len(lines); i++ {
 		ln := lines[i]
@@ -1065,6 +1086,9 @@ func (s *Shell) previewTakesText(r taskRow) bool {
 // previewDraft is the preview's box for a row: each row keeps its own words,
 // so a message written for one task is not left in the box of the next.
 func (s *Shell) previewDraft(key string) *string {
+	if s.isRemote() {
+		key = s.remote.activeID + "\x00" + key
+	}
 	if s.previewDrafts == nil {
 		s.previewDrafts = map[string]*string{}
 	}

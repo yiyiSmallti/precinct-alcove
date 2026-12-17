@@ -386,7 +386,7 @@ func (a *App) exportDiff(w *workspace.Workspace, task *tasks.Task, why string) {
 	if _, ok := a.Export.Lookup(w.ID, task.ID, ""); !ok {
 		return
 	}
-	d, err := worktree.DiffWorktree(task.Worktree)
+	d, err := a.WorkspaceDiff(w.ID, task.Worktree)
 	if err != nil {
 		a.pluginLog("host", "warn", "session export diff: "+err.Error())
 		return
