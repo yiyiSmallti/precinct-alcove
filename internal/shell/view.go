@@ -199,6 +199,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
 	s.voiceSettings(c, pal)
+	s.chatLinkSettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 	s.editorSettings(c, pal)
