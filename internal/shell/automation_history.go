@@ -45,6 +45,9 @@ func (s *Shell) autoRunDetails(c *ui.Context, pal *palette, at app.Automation) {
 	if at.Problem != "" {
 		ui.Text(c, at.Problem).Padding(4, 12).FontSize(12).TextColor(c.Theme().Danger).Selectable()
 	}
+	if at.Check.LiveProblem != "" {
+		ui.Text(c, at.Check.LiveProblem).Padding(4, 12).FontSize(12).TextColor(pal.subtle).Selectable()
+	}
 	if at.HookURL != "" {
 		ui.Text(c, at.HookURL).Padding(4, 12).FontSize(12).TextColor(pal.subtle).Selectable()
 	}

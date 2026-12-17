@@ -55,10 +55,12 @@ const scratchName = "默认文件夹"
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
 	space     spaceUI
+	codeNav   codeNav
 	deskFrame *deskWindow // nil in the main window, scoped to a locked frame
 	deskSaves map[string]*deskSave
 	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
 	chatTools chatTools
+	writing   writingAids
 
 	App *app.App
 	windowHooks
@@ -117,6 +119,7 @@ type Shell struct {
 	taskPanelUI
 	schedulerUI
 	cliUI
+	moreUI
 	usage usageState
 	cli   cliStatus
 	// StatusPorts returns cached local port labels without blocking the UI.
@@ -202,6 +205,9 @@ type wsView struct {
 	// draftBot is the bot a new task goes to ("home/id"); "" is Index,
 	// who runs it here on draftRuntime.
 	draftBot string
+	// pendingDraft goes in the composer of pendingCurrent: a message the
+	// device took back when it rewound the task (chat_remote.go).
+	pendingDraft string
 	// overview is the project's overview docked beside its home page.
 	overview bool
 	// overviewFilter is the day or state the overview narrows its list to.
@@ -495,6 +501,7 @@ func (s *Shell) Load() {
 		s.App.OnBotDraft = s.onBotDraft
 	}
 	s.reload()
+	s.post(func() { s.armDeviceWatch(watchFirst) })
 	s.loadSpace()
 	s.restoreTerminals()
 	s.refreshPeers()

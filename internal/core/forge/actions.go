@@ -23,18 +23,31 @@ type Request struct {
 	Check                             Check
 	Person                            Person
 	Item                              Item
+	// Target is the repository a new request goes to, by its page: origin
+	// when empty, else one origin was forked from. Maintainers lets the people
+	// there push to its branch.
+	Target      string
+	Maintainers bool
+	Label       Label
+	Spot        Spot
 }
 
 // Item is a commit or a file of a pull request. A file whose forge gives no
 // diff has Old and New instead, what the "file" action reads its diff from.
-type Item struct{ Label, Detail, Path, Old, New string }
+// OldPath is the name a renamed file had.
+type Item struct{ Label, Detail, Path, OldPath, Old, New string }
 type Result struct {
 	Created int
+	URL     string // of the request created
 	Items   []Item
 	People  []Person
 	Log     string
 	Note    string
 	More    bool
+
+	Targets  []Target
+	Branches []string
+	Labels   []Label
 }
 
 func (r Repository) Methods() []string {
@@ -76,10 +89,20 @@ func Execute(ctx context.Context, dir string, o Options, q Request) (Result, err
 		if err != nil || branch != q.Repo.Branch {
 			return Result{}, errors.New("当前分支已变化，请重新打开工作台")
 		}
-		return c.create(ctx, q)
+		return c.create(ctx, o, q)
 	}
-	if q.Action == "people" && q.PR == nil { // for a request yet to be made
-		found, err := c.people(ctx, q.Title)
+	if q.Action == "targets" {
+		return c.targets(ctx, o)
+	}
+	if q.PR == nil && (q.Action == "people" || q.Action == "branches") { // for a request yet to be made
+		d, _, err := c.toward(ctx, o, q.Target)
+		if err != nil {
+			return Result{}, err
+		}
+		if q.Action == "branches" {
+			return d.branches(ctx)
+		}
+		found, err := d.people(ctx, q.Title)
 		return Result{People: found}, err
 	}
 	p := q.PR
@@ -98,6 +121,18 @@ func Execute(ctx context.Context, dir string, o Options, q Request) (Result, err
 			return Result{}, errors.New("只能调整开放中的请求的审阅人")
 		}
 		return Result{}, c.invite(ctx, p, q.Person, q.Action == "invite")
+	case "branches":
+		return c.branches(ctx)
+	case "labels":
+		return c.labels(ctx)
+	case "label", "unlabel":
+		return Result{}, c.setLabel(ctx, p, q.Label, q.Action == "label")
+	case "edit":
+		return Result{}, c.edit(ctx, q)
+	case "ready", "draft":
+		return Result{}, c.setDraft(ctx, p, q.Action == "draft")
+	case "lineComment":
+		return Result{}, c.lineComment(ctx, q)
 	case "file":
 		if c.Provider != "azure" {
 			return Result{}, unsupported
@@ -125,10 +160,17 @@ func Execute(ctx context.Context, dir string, o Options, q Request) (Result, err
 	return Result{}, c.mutate(ctx, q)
 }
 
-func (c *client) create(ctx context.Context, q Request) (Result, error) {
+func (c *client) create(ctx context.Context, o Options, q Request) (Result, error) {
 	title, base, head := strings.TrimSpace(q.Title), strings.TrimSpace(q.Base), q.Repo.Branch
-	if title == "" || head == "" || base == "" || base == head {
-		return Result{}, errors.New("请填写标题，并选择不同的源分支和目标分支")
+	if title == "" || head == "" || base == "" {
+		return Result{}, errors.New("请填写标题和目标分支")
+	}
+	d, from, err := c.toward(ctx, o, q.Target)
+	if err != nil {
+		return Result{}, err
+	}
+	if from == nil && base == head {
+		return Result{}, errors.New("请选择不同的源分支和目标分支")
 	}
 	if err := checkPeople(c.Provider, q.Reviewers); err != nil {
 		return Result{}, err
@@ -167,8 +209,14 @@ func (c *client) create(ctx context.Context, q Request) (Result, error) {
 	default:
 		return Result{}, unsupported
 	}
+	via := c
+	if from != nil {
+		if via, err = c.crossing(ctx, d, from, payload, q); err != nil {
+			return Result{}, err
+		}
+	}
 	var response struct{ Number, ID, IID, PullRequestID int }
-	if err := c.call(ctx, "POST", c.collection, payload, &response); err != nil {
+	if err := via.call(ctx, "POST", via.collection, payload, &response); err != nil {
 		return Result{}, err
 	}
 	n := response.Number
@@ -183,9 +231,9 @@ func (c *client) create(ctx context.Context, q Request) (Result, error) {
 	if n <= 0 {
 		return Result{}, errors.New("服务未返回编号，请刷新分支确认创建结果")
 	}
-	result := Result{Created: n}
+	result := Result{Created: n, URL: d.Link(n)}
 	if (c.Provider == "github" || c.Provider == "gitea") && len(q.Reviewers) > 0 {
-		if err := c.call(ctx, "POST", c.pull(n)+"/requested_reviewers", reviewerFields(q.Reviewers), nil); err != nil {
+		if err := d.call(ctx, "POST", d.pull(n)+"/requested_reviewers", reviewerFields(q.Reviewers), nil); err != nil {
 			return result, fmt.Errorf("已创建 #%d，但邀请审阅人失败：%w", n, err)
 		}
 	}
@@ -280,8 +328,6 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 				vars["method"], vars["head"] = strings.ToUpper(q.Method), p.Head
 			}
 			return c.call(ctx, "POST", "graphql", fields{"query": query, "variables": vars}, nil)
-		case "ready":
-			return c.call(ctx, "POST", "graphql", fields{"query": "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){clientMutationId}}", "variables": fields{"id": p.NodeID}}, nil)
 		}
 	case "gitlab":
 		switch q.Action {
@@ -366,8 +412,6 @@ func (c *client) mutate(ctx context.Context, q Request) error {
 			return patch("/threads/"+cm.Thread, fields{"status": status})
 		case "close", "reopen":
 			return patch("", fields{"status": state("abandoned", "active")})
-		case "ready":
-			return patch("", fields{"isDraft": false})
 		case "cancelAuto":
 			return patch("", fields{"autoCompleteSetBy": fields{"id": nobody}})
 		case "merge", "auto", "approve", "changes":

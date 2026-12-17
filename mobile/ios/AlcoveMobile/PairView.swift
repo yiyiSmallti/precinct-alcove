@@ -309,7 +309,7 @@ private struct MismatchButton: View {
             .confirmationDialog("取消和「\(desk.deviceName)」的配对？", isPresented: $asking, titleVisibility: .visible) {
                 Button("取消配对", role: .destructive, action: cancel)
             } message: {
-                Text("这会删除手机上与这台电脑相关的所有草稿、待发送消息和附件，无法恢复。请同时在电脑上撤销这部手机。")
+                Text("这会删除手机上与这台电脑相关的项目列表、草稿、待发送消息和附件，无法恢复。请同时在电脑上撤销这部手机。")
             }
     }
 }

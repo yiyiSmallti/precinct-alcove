@@ -176,6 +176,13 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 
+		prefRow(c, pal, tx("语言服务"), tx("用电脑上已装的 gopls、pyright 等查定义、引用和说明；每个项目第一次用时会先问你"), func() {
+			on := !ed.NoLanguageServers
+			if toggle(c, &on).Label(tx("语言服务")).Changed() {
+				s.setLanguageServers(on)
+			}
+		})
+
 		prefRow(c, pal, tx("末尾补齐换行"), tx("保存非空文本文件时确保以换行符结尾"), func() {
 			on := ed.InsertFinalNewline
 			if toggle(c, &on).Label(tx("末尾补齐换行")).Changed() {
@@ -209,6 +216,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 				s.saveEditorSettings(ed)
 			}
 		})
+		s.editorPlusSettings(c, pal, ed)
 	})
 }
 
@@ -261,6 +269,7 @@ func (s *Shell) applyEditorPrefs(e *fileEdit) {
 	}
 	own := s.ownSettings()
 	ed := own.Editor
+	e.editPlus.prefsChanged(e.st, ed)
 	if !e.wrapOverridden {
 		e.st.SoftWrap = ed.EffectiveWordWrap() && !e.long
 	}

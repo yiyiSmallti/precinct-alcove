@@ -11,6 +11,8 @@
 //     can be answered.
 //  2. The first computer's message is still held back once it returns.
 //  3. The English interface shows connection trouble in Chinese.
+//  4. Opened while its computer is away, the app has no projects to start
+//     a conversation in, or what was written there does not go out later.
 package e2e
 
 import (

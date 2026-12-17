@@ -203,3 +203,59 @@ func TestSpeechKeyIsRedacted(t *testing.T) {
 		t.Fatalf("another address's key: %v", err)
 	}
 }
+
+// A phone's recording is recognized as this computer's voice settings say,
+// and only for a phone with full control.
+func TestMobileVoice(t *testing.T) {
+	a := speechApp(t)
+	svc := newSpeechService(t)
+	full := mesh.TrustedPeer{DeviceID: "phone", Role: mesh.RoleFull}
+	status := func() (out struct {
+		Ready, Cloud bool
+		Reason       string
+	}) {
+		t.Helper()
+		res, err := a.HandleRemoteRequest(t.Context(), full, mesh.MethodVoiceStatus, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(res)
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if st := status(); st.Ready || st.Reason == "" {
+		t.Fatalf("voice input is off: %+v", st)
+	}
+	cloud, err := a.SaveSpeechService(t.Context(), svc.URL+"/v1", "", "sk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SaveVoice(speech.Settings{Enabled: true, Engine: speech.EngineOpenAI, Cloud: cloud}); err != nil {
+		t.Fatal(err)
+	}
+	if st := status(); !st.Ready || !st.Cloud {
+		t.Fatalf("voice input is set up: %+v", st)
+	}
+	var audio []byte
+	for _, s := range sound() {
+		audio = append(audio, byte(s), byte(s>>8))
+	}
+	params, _ := json.Marshal(map[string]any{"audio": audio})
+	res, err := a.HandleRemoteRequest(t.Context(), full, mesh.MethodVoiceTranscribe, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := json.Marshal(res); string(raw) != `{"text":"明天开会"}` {
+		t.Fatalf("text = %s", raw)
+	}
+	reader := mesh.TrustedPeer{DeviceID: "phone", Role: mesh.RoleReadOnly}
+	if _, err := a.HandleRemoteRequest(t.Context(), reader, mesh.MethodVoiceTranscribe, params); err == nil {
+		t.Fatal("a read-only phone used the computer's speech service")
+	}
+	params, _ = json.Marshal(map[string]any{"audio": make([]byte, mobileAudioLimit+1)})
+	if _, err := a.HandleRemoteRequest(t.Context(), full, mesh.MethodVoiceTranscribe, params); err == nil {
+		t.Fatal("took a recording over the limit")
+	}
+}

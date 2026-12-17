@@ -137,10 +137,12 @@ func TestChatBranchGuards(t *testing.T) {
 	if s.sideQuestion(v, tk, "/sideways") || len(s.chatCommands(v, tk, nil)) != 2 {
 		t.Fatal("slash parsing")
 	}
+	// Other executors rewind and fork too (their session forked, or
+	// rebuilt); /side and /btw stay Index's.
 	for _, kind := range []string{"dsh", "pi", "codex", "claude-code", "terminal"} {
 		tk.meta.Runtime = kind
-		if s.chatSupported(v, tk) || len(s.chatCommands(v, tk, nil)) != 0 || s.sideQuestion(v, tk, "/btw question") {
-			t.Fatalf("offered for %s", kind)
+		if s.chatSupported(v, tk) != (kind != "terminal") || len(s.chatCommands(v, tk, nil)) != 0 || s.sideQuestion(v, tk, "/btw question") {
+			t.Fatalf("wrong offer for %s", kind)
 		}
 	}
 }

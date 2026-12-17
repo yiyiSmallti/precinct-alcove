@@ -25,6 +25,7 @@ type aiHistory struct {
 	warning, problem string
 	filter, last     aivault.Filter
 	days, limit      int
+	daysRead         bool // days has the user's default
 	cancel           context.CancelFunc
 	hits             []aivault.Hit
 	selected         *aivault.Hit
@@ -89,6 +90,10 @@ func (s *Shell) scanHistory() {
 		}
 		h.scanner = &aivault.Scanner{Home: home, Env: os.Getenv, DataDir: s.App.Layout.Root}
 	}
+	if !h.daysRead {
+		h.daysRead, h.days = true, s.more().HistoryDays
+	}
+	h.scanner.Skip = slices.Clone(s.more().HistorySkip)
 	h.busy = true
 	h.selected = nil
 	h.warning, h.problem = "", ""

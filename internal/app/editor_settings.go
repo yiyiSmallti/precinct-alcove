@@ -27,6 +27,10 @@ type EditorSettings struct {
 	InsertFinalNewline bool   `json:"insertFinalNewline,omitempty"` // add trailing newline on save
 	FontSize           int    `json:"fontSize,omitempty"`           // 0 means default (13)
 	MarkdownSplit      bool   `json:"markdownSplit,omitempty"`      // open Markdown editing with side-by-side preview
+	NoLanguageServers  bool   `json:"noLanguageServers,omitempty"`  // look code up by name only
+	Minimap            bool   `json:"minimap,omitempty"`            // the whole file small beside the text
+	SpellCheck         bool   `json:"spellCheck,omitempty"`         // in Markdown being edited and the chat box
+	LinkPreviews       bool   `json:"linkPreviews,omitempty"`       // resting on a link asks its page what it is
 }
 
 // EffectiveAutoSaveDelay returns the clamped auto-save delay.

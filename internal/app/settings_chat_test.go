@@ -20,11 +20,11 @@ func TestChatOptionsSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := ChatOptions{SteerFollowUps: true, ModEnterSends: true, MarkNew: true, Width: ChatFull, CodeSize: 16, IdleStopMinutes: IdleNever, ShellEnv: ShellEnvSome, ShellEnvNames: []string{"GITHUB_TOKEN"}}
-	if err := a.SaveSettings(Settings{Chat: want, Interface: InterfaceOptions{CloseQuits: true}}); err != nil {
+	if err := a.SaveSettings(Settings{Chat: want, Interface: InterfaceOptions{CloseQuits: true}, More: MoreOptions{ComputerOff: true, PublishOff: true}}); err != nil {
 		t.Fatal(err)
 	}
 	// Another device sets the idle limit here and nothing else of these.
-	raw, _ := json.Marshal(Settings{Chat: ChatOptions{IdleStopMinutes: 30, ShellEnv: ShellEnvAll, ModelTitles: true}})
+	raw, _ := json.Marshal(Settings{Chat: ChatOptions{IdleStopMinutes: 30, ShellEnv: ShellEnvAll, ModelTitles: true}, More: MoreOptions{PairAddress: "203.0.113.5:1"}, Orchestration: Orchestration{Approve: true}})
 	if _, err := a.HandleRemoteRequest(t.Context(), mesh.TrustedPeer{DeviceID: "p", Role: mesh.RoleFull}, mesh.MethodSettingsSave, raw); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,8 @@ func TestChatOptionsSurviveReopen(t *testing.T) {
 	}
 	defer a.Close()
 	want.IdleStopMinutes = 30
-	if got, err := a.Settings(); err != nil || !reflect.DeepEqual(got.Chat, want) || !got.Interface.CloseQuits {
+	if got, err := a.Settings(); err != nil || !reflect.DeepEqual(got.Chat, want) || !got.Interface.CloseQuits ||
+		!got.More.ComputerOff || !got.More.PublishOff || got.More.PairAddress != "" || got.Orchestration.Approve {
 		t.Fatalf("got %+v, want %+v (%v)", got, want, err)
 	}
 }

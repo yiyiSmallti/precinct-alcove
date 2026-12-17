@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/net/websocket"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 )
 
 type object = map[string]any
@@ -95,7 +97,7 @@ func (l *link) refreshClient() {
 	old := l.http.Swap(&http.Client{
 		Transport: &http.Transport{
 			Proxy:               func(r *http.Request) (*url.URL, error) { return proxy(r.URL) },
-			ForceAttemptHTTP2:   true,
+			ForceAttemptHTTP2:   !netproxy.HTTP1(),
 			TLSHandshakeTimeout: 10 * time.Second,
 			IdleConnTimeout:     90 * time.Second,
 		},

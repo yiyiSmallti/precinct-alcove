@@ -63,6 +63,9 @@ func (s *Shell) fetchSkills(d *distribution, update *app.AgentSkill) {
 	repo := d.repo
 	ctx, cancel := context.WithCancel(context.Background())
 	d.busy, d.cancel, d.problem, d.note = true, cancel, "", "正在读取 Git 仓库…"
+	if update != nil && update.Origin.Share {
+		d.note = tx("正在读取分享链接…")
+	}
 	go func() {
 		defer cancel()
 		var b *app.SkillBundle
@@ -72,7 +75,7 @@ func (s *Shell) fetchSkills(d *distribution, update *app.AgentSkill) {
 		if update == nil {
 			list, note, err = app.GitSkillBundles(ctx, repo)
 		} else {
-			b, err = app.CheckSkillUpdate(ctx, *update)
+			b, err = s.App.CheckAgentSkillUpdate(ctx, *update)
 		}
 		s.post(func() {
 			d.busy, d.cancel, d.note = false, nil, ""
@@ -99,7 +102,7 @@ func (s *Shell) checkSkillUpdates(d *distribution) {
 	d.busy, d.cancel, d.problem, d.note = true, cancel, "", "正在检查更新…"
 	go func() {
 		defer cancel()
-		found, err := app.CheckSkillUpdates(ctx, rows)
+		found, err := s.App.CheckAgentSkillUpdates(ctx, rows)
 		s.post(func() {
 			d.busy, d.cancel, d.updates = false, nil, found
 			d.note = fmt.Sprintf("%d 个技能有更新", len(found))

@@ -330,6 +330,7 @@ func (s *Shell) cleanSpace(d *spaceSheet, rows []app.SpaceRow) {
 			}
 			key := ref.Workspace + "\x00" + ref.ID
 			var warning string
+			s.stopServers(row.Info.Path)
 			err := s.withCopyTrust(context.Background(), func() (err error) {
 				warning, err = s.App.CleanSpaceWithSave(row, d == nil, func(del func() error) error {
 					if s.quitting.Load() {

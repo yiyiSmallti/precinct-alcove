@@ -203,7 +203,6 @@ final class Strings {
     put("自动化", "Automations");
     put("助手设置", "Assistant settings");
     put("用量", "Usage");
-    put("模型、自动压缩、项目、手机名字和加密", "Models, compaction, projects, phone name and encryption");
     put("退出演示", "Exit demo");
     put("远程桌面", "Remote desktop");
     put("断开连接", "Disconnect");
@@ -249,7 +248,6 @@ final class Strings {
     put("运行时已停止", "Runtime stopped");
     put("停止 %s 的 %s", "Stop %s: %s");
     put("已同步到电脑", "Synced to computer");
-    put("●  已连接 ", "●  Connected to ");
     put(" 个在运行", " running");
     put("通知", "Alerts");
     put("后台提醒", "Background alerts");
@@ -271,12 +269,10 @@ final class Strings {
     put("自动压缩", "Auto compaction");
     put("压缩时机 · ", "Compaction threshold · ");
     put("上下文使用比例", "Context usage threshold");
-    put("这个应用", "This app");
     put("跟随系统", "Follow system");
     put("简体中文", "简体中文");
     put("界面语言", "Language");
     put("终端设置", "Terminal settings");
-    put("字号、自定义键和快捷命令", "Text size, custom keys and quick commands");
     put("检查更新", "Check for updates");
     put("项目", "Projects");
     put("设备与账号", "Device & account");
@@ -420,6 +416,9 @@ final class Strings {
     put("忽略", "Dismiss");
     put("链接无效", "Invalid link");
     put("手机上没有可用的浏览器", "No browser on this phone");
+    put(
+        "网页没有打开。检查网络，或改用手机浏览器打开。",
+        "The page did not open. Check the network, or use the phone's browser.");
     put("搜索文件名和内容", "Search names and contents");
     put("正在读取…", "Loading…");
     put("正在搜索…", "Searching…");
@@ -628,7 +627,6 @@ final class Strings {
     put("内容过长，请查看源码", "Too long to render. View the source instead.");
     put("复制源码", "Copy source");
     put("打开链接？", "Open link?");
-    put("无法打开链接", "Cannot open the link");
     put("本机模拟", "Simulated on this phone");
     put("演示电脑", "Demo computer");
     put("请使用电脑生成的完整配对码", "Use the full pairing code from your computer");
@@ -734,5 +732,163 @@ final class Strings {
     put("%d分钟前", "%dm ago");
     put("%d小时前", "%dh ago");
     put("%d天前", "%dd ago");
+    put("手机没有联网", "The phone is offline");
+    put("电脑没开或 Alcove 没在运行", "The computer is off or Alcove is not running");
+    put("手机和电脑不在同一个网络", "The phone and computer are on different networks");
+    put("手机开着 VPN", "A VPN is on");
+    put("电脑的防火墙拦住了连接", "The computer's firewall blocks the connection");
+    put("电脑不再认识这部手机", "The computer no longer knows this phone");
+    put("收不到通知", "Alerts do not arrive");
+    put("打开 Wi-Fi 或移动数据后再试。", "Turn on Wi-Fi or mobile data and try again.");
+    put("确认电脑已开机、没有睡眠。", "Check that the computer is on and awake.");
+    put("在电脑上打开 Alcove，保持运行。", "Open Alcove on the computer and keep it running.");
+    put("电脑刚换过网络时，重启一次 Alcove。", "If the computer just changed networks, restart Alcove.");
+    put(
+        "让手机和电脑连上同一个 Wi-Fi 或路由器。访客网络通常互不相通。",
+        "Connect both to the same Wi-Fi or router. Guest networks usually keep devices apart.");
+    put(
+        "不在一起时，在电脑的「设置 › 设备」里开启跨网连接，然后重新配对。",
+        "When they are apart, turn on connections across networks in Settings › Devices on the"
+            + " computer, then pair again.");
+    put(
+        "先关掉 VPN 再试，或在 VPN 里允许访问局域网。",
+        "Turn the VPN off and try again, or let it reach the local network.");
+    put(
+        "macOS：在「系统设置 › 网络 › 防火墙」里允许 Alcove。",
+        "macOS: allow Alcove in System Settings › Network › Firewall.");
+    put(
+        "Windows：在「允许应用通过防火墙」里勾选 Alcove 的专用网络。",
+        "Windows: tick Alcove for private networks in Allow an app through firewall.");
+    put(
+        "公司或学校的网络可能禁止设备互连，可以换手机热点试试。",
+        "Work and school networks may keep devices apart. Try a phone hotspot.");
+    put("在电脑的「设置 › 设备」里查看这部手机还在不在。", "Look for this phone in Settings › Devices on the computer.");
+    put("不在的话，重新生成配对码并配对。", "If it is gone, generate a new pairing code and pair again.");
+    put(
+        "在「设置 › 通知」里打开后台提醒，再发一条测试通知。",
+        "Turn on background alerts in Settings › Alerts, then send a test.");
+    put(
+        "在系统设置里允许 AlcoveGO 发通知，并关闭勿扰模式。",
+        "Allow AlcoveGO notifications in system settings and turn off Do Not Disturb.");
+    put(
+        "在系统的电池设置里允许 AlcoveGO 在后台运行。",
+        "Let AlcoveGO run in the background in the system's battery settings.");
+    put(
+        "强制退出应用后收不到提醒，需要重新打开。",
+        "After a force stop no alerts arrive until you open the app again.");
+    put("外观、聊天、通知、语音、终端和电脑", "Appearance, chat, notifications, voice, terminal and computer");
+    put("上次检查 %s", "Last checked %s");
+    put("手机网络", "Phone network");
+    put("没有联网", "Offline");
+    put("移动数据", "Mobile data");
+    put("还没有，先在电脑上生成配对码", "None yet. Generate a pairing code on the computer first.");
+    put("正在排查…", "Checking…");
+    put("重新排查", "Check again");
+    put("没有发现问题。", "No problems found.");
+    put("可以按顺序试试：", "Things to try, in order:");
+    put("用浏览器打开", "Open in browser");
+    put("连接与诊断", "Connection & help");
+    put("离线数据 · 项目列表来自%s的连接", "Offline data · Project list from the connection %s");
+    put("外观", "Appearance");
+    put("聊天", "Chat");
+    put("语音", "Voice");
+    put("链接", "Links");
+    put("应用内", "In the app");
+    put("浏览器", "Browser");
+    put("已开启", "On");
+    put("已关闭", "Off");
+    put("关于", "About");
+    put("模型等电脑上的设置要连上后才能改。", "Connect to change the model and other settings on the computer.");
+    put("模型、自动压缩和项目", "Model, auto compaction and projects");
+    put("手机名字、账号和指纹", "Phone name, account and fingerprint");
+    put("主题", "Theme");
+    put("改好了，**两个测试**都已通过。\n接下来要提交吗？", "Fixed, and **both tests** pass.\nShall I commit it?");
+    put("预览", "Preview");
+    put("聊天字号", "Chat text size");
+    put("代码字号", "Code text size");
+    put("缩小代码字号", "Smaller code");
+    put("放大代码字号", "Larger code");
+    put("行距", "Line spacing");
+    put("紧凑", "Compact");
+    put("适中", "Normal");
+    put("宽松", "Relaxed");
+    put("使用方式", "Behavior");
+    put("打开终端会话时先看", "Open terminal sessions in");
+    put("回车键", "Return key");
+    put("换行", "New line");
+    put(
+        "选「发送」时，外接键盘按 Shift+回车换行。",
+        "With Send, press Shift+Return on a real keyboard for a new line.");
+    put(
+        "系统设置里关掉了 AlcoveGO 的通知，现在收不到提醒。",
+        "AlcoveGO notifications are off in system settings, so no alerts can arrive.");
+    put("提醒哪些事", "Alert me about");
+    put("等你审批", "Approvals");
+    put("向你提问", "Questions");
+    put("任务完成", "Finished tasks");
+    put("任务失败或停止", "Failed or stopped tasks");
+    put("任务开始和补充", "Started and continued tasks");
+    put("其他消息", "Other messages");
+    put("发送测试通知", "Send a test notification");
+    put("系统通知设置", "System notification settings");
+    put("系统没有允许通知", "Notifications are not allowed");
+    put(
+        "在系统设置里允许 AlcoveGO 发通知后再试。",
+        "Allow AlcoveGO notifications in system settings and try again.");
+    put("这是一条测试通知。看到它就说明通知可用。", "This is a test. If you can see it, notifications work.");
+    put("已发送，请下拉通知栏查看", "Sent. Pull down the notification shade to see it.");
+    put(
+        "手机上没有语音识别服务，聊天里不会显示麦克风按钮。",
+        "This phone has no speech service, so chats show no microphone button.");
+    put("跟随界面语言", "Same as the app");
+    put("普通话", "Mandarin");
+    put("国语（台湾）", "Mandarin (Taiwan)");
+    put("粤语", "Cantonese");
+    put("英语", "English");
+    put("日语", "Japanese");
+    put("韩语", "Korean");
+    put("说话的语言", "Spoken language");
+    put("麦克风按钮", "Microphone button");
+    put("点一下开始", "Tap to talk");
+    put("按住说话", "Hold to talk");
+    put("没声音时停止", "Stop when quiet");
+    put("关掉后会一直听，直到你点「说完了」。", "When off, it keeps listening until you tap Done.");
+    put(
+        "使用手机系统的语音识别，声音不会发给电脑。能识别哪些语言由手机决定。",
+        "Uses the phone's speech service. Audio never goes to the computer. The phone decides which"
+            + " languages work.");
+    put("打开链接用", "Open links in");
+    put("手机浏览器", "Phone browser");
+    put("清除网页数据", "Clear website data");
+    put("登录状态和缓存", "Sign-ins and cache");
+    put("清除网页数据？", "Clear website data?");
+    put("在应用内打开过的网站需要重新登录。", "Websites opened in the app will ask you to sign in again.");
+    put("已清除", "Cleared");
+    put(
+        "对聊天、PR 里的链接生效。未加密的网页和下载总是用手机浏览器打开。",
+        "Applies to links in chats and PRs. Unencrypted pages and downloads always use the phone's"
+            + " browser.");
+    put("没有连接电脑", "No computer connected");
+    put("开始排查", "Run a check");
+    put("常见问题", "Common issues");
+    put("版本 %s", "Version %s");
+    put("官网", "Website");
+    put("开源许可", "Open source licenses");
+    put("字体", "Font");
+    put("打字机", "Typewriter");
+    put("等宽", "Monospace");
+    put("光标", "Cursor");
+    put("空心", "Outline");
+    put("方块", "Block");
+    put("竖线", "Bar");
+    put("下划线", "Underline");
+    put("光标闪烁", "Blinking cursor");
+    put("往回看的行数", "Scrollback lines");
+    put("已允许使用麦克风，按住麦克风按钮说话", "Microphone allowed. Hold the button to talk.");
+    put(
+        "会话要连上电脑后才会显示。现在可以先写新会话，连上后自动发送。",
+        "Chats appear once the computer is connected. You can start a new one now and it sends"
+            + " then.");
+    put("连上电脑后才能看到待办。", "The inbox appears once the computer is connected.");
   }
 }

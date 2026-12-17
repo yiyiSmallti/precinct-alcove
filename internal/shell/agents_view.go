@@ -152,6 +152,7 @@ func (s *Shell) installedAgents() []agents.Agent {
 func (s *Shell) agentsAndRuntimesSettings(c *ui.Context, pal *palette) {
 	s.primaryRuntimeSettings(c, pal)
 	s.agentSettings(c, pal)
+	s.allAgentsSettings(c, pal)
 	s.runtimeAdvancedSettings(c, pal)
 	s.gitActionSettings(c, pal)
 }

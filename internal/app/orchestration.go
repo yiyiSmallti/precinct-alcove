@@ -177,6 +177,7 @@ type orchView struct {
 	bound      map[string]string // address -> run
 	leader     map[string]string // run -> address
 	kept       map[string]bool
+	keepAll    bool // the user has finished workers stay open
 }
 
 func read[T any](t sched.Task) (v T) {
@@ -206,6 +207,7 @@ func (a *App) orchestrated() (*orchView, error) {
 	if len(v.runs) == 0 {
 		return v, nil
 	}
+	v.keepAll = a.orchLimits().KeepWorkers
 	for _, t := range db.List(orchBindKind) {
 		if b := read[orchBind](t); t.State == sched.Queued {
 			v.bound[b.Address], v.leader[b.Run] = b.Run, b.Address
@@ -726,6 +728,11 @@ type Orchestration struct {
 	// are 1. Workers is how many may work at once. Zero is the default.
 	Depth   int `json:"depth,omitempty"`
 	Workers int `json:"workers,omitempty"`
+	// KeepWorkers leaves finished workers' terminals open.
+	KeepWorkers bool `json:"keepWorkers,omitempty"`
+	// Approve lets a coordinator allow what its workers ask the user to
+	// approve, one request at a time.
+	Approve bool `json:"approve,omitempty"`
 }
 
 func (o Orchestration) norm() Orchestration {

@@ -28,12 +28,22 @@ final class AppModel {
     private var connectionIssue: ConnectionIssue?
     private(set) var link: Link = .idle {
         didSet {
+            if case .offline = link { stale = true }
             guard oldValue != link, let desk = active else { return }
             connectionEvents.append(ConnectionEvent(desktop: desk.deviceName, link: link, issue: connectionIssue))
             if connectionEvents.count > 150 { connectionEvents.removeFirst() }
         }
     }
     private(set) var snapshot: RemoteSnapshot?
+    /// The snapshot came over the present link. Until it has, new messages
+    /// wait in the outbox, for the projects shown may be gone.
+    private(set) var synced = false
+    /// The computer could not be reached since the snapshot was taken.
+    private(set) var stale = false
+    /// The snapshot is what the phone saved: projects and titles only.
+    private(set) var partial = false
+    private(set) var snapshotAt: Date?
+    private let saved = DesktopCache(folder: URL.applicationSupportDirectory.appending(path: "Desktops"))
     private(set) var pending = PendingRequests()
     var approvals: [PendingApproval] { pending.approvals }
     /// Panel tasks waiting on the user: a start to confirm, a question to answer (ADR 0019).
@@ -73,6 +83,10 @@ final class AppModel {
     private var pushSync: Task<Void, Never>?
     private var pushSyncDirty = false
     private var pushRevocations = Set<String>()
+    private(set) var mutedAlerts = AlertCategory.muted()
+    /// Computers too old to leave out the muted categories.
+    private var unfiltered = Set<String>()
+    @ObservationIgnored private var foregroundAlerts = ForegroundAlerts()
     private static let globalPushKey = "alcove.pushEnabled"
     private static let pushRevocationsKey = "alcove.pushRevocations"
 
@@ -122,6 +136,42 @@ final class AppModel {
         }
     }
 
+    func setAlerts(_ category: AlertCategory, on: Bool) {
+        if on { mutedAlerts.remove(category) } else { mutedAlerts.insert(category) }
+        AlertCategory.mute(mutedAlerts)
+        if pushEnabled { schedulePushSync() }
+    }
+
+    /// Paired computers that push every category whatever is chosen here.
+    var unfilteredNames: [String] { desktops.filter { unfiltered.contains($0.id) }.map(\.deviceName) }
+
+    private var quietInApp: Bool { defaults.bool(forKey: PhoneSetting.quietInApp) }
+
+    /// Whether a push that arrived with the app open shows.
+    func showsPush(_ message: String) -> Bool { foregroundAlerts.showPush(message, quiet: quietInApp) }
+
+    /// Something new waits on the user.
+    private func nudge() {
+        guard !quietInApp, !mutedAlerts.contains(.needsYou) else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+    }
+
+    /// Sends this phone a notification of its own; returns why it cannot.
+    func testAlert() async -> String? {
+        let center = UNUserNotificationCenter.current()
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else {
+            return String(localized: "请在 iPhone 的系统设置中允许 AlcoveGO 发送通知。")
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "AlcoveGO"
+        content.body = String(localized: "这是一条测试通知")
+        content.sound = .default
+        do {
+            try await center.add(UNNotificationRequest(identifier: PushDelegate.testID, content: content, trigger: nil))
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
     private func requestPushToken() {
         guard foreground, pushEnabled, !pushRequested, pushToken == nil else { return }
         pushRequested = true
@@ -168,7 +218,8 @@ final class AppModel {
                     guard foreground, pushEnabled == enable else { break }
                     guard desktops.contains(where: { $0.id == desk.id }) else { continue }
                     // The desktop enforces full trust and a configured provider.
-                    try await connection.registerPush(token: token)
+                    let filters = try await connection.registerPush(token: token, muted: mutedAlerts)
+                    if enable, !filters { unfiltered.insert(desk.id) } else { unfiltered.remove(desk.id) }
                     if enable && !desktops.contains(where: { $0.id == desk.id }) {
                         try? await connection.registerPush(token: "")
                         continue
@@ -243,6 +294,8 @@ final class AppModel {
         onboarding = desktops.isEmpty
         account = TrustStore.loadAccount()
         loadPushPreferences()
+        if !desktops.isEmpty { saved.keep(only: desktops.map(\.id)) }
+        loadSaved()
         networkMonitor.start(
             onSnapshot: { [weak self] snap in
                 DispatchQueue.main.async {
@@ -269,7 +322,31 @@ final class AppModel {
     func finishPairing() {
         onboarding = false
         pairingReview.finish()
-        if snapshot != nil { mail.drain(self) }
+        saveSnapshot()
+        mail.drain(self)
+    }
+
+    // MARK: what is kept for offline
+
+    /// Shows what the phone saved of the desktop in front, until it answers.
+    private func loadSaved() {
+        guard snapshot == nil, let desk = active, !pairingReview.holds(desk.id), let kept = saved.load(desk) else { return }
+        snapshot = kept.snapshot(of: desk)
+        snapshotAt = kept.savedAt
+        partial = true
+        stale = true
+    }
+
+    private func saveSnapshot() {
+        guard synced, let snapshot, let desk = active, !pairingReview.holds(desk.id) else { return }
+        saved.save(snapshot, of: desk)
+    }
+
+    /// Whether a new conversation can be written now, to go out at once or
+    /// when the computer is back.
+    var canCompose: Bool {
+        guard let active, snapshot != nil, !readOnly else { return false }
+        return synced || (mail.ready && !active.isDemo)
     }
 
     // MARK: identity and trust
@@ -358,6 +435,8 @@ final class AppModel {
     func forget(_ id: String) {
         pairingReview.forget(id)
         mail.forget(id)
+        saved.forget(id)
+        unfiltered.remove(id)
         let forgotten = desktops.first { $0.id == id }
         if let forgotten, !forgotten.isDemo, let identity, pushEnabled || pushRevocations.contains(id) {
             Task {
@@ -386,6 +465,9 @@ final class AppModel {
         activeID = id
         defaults.set(id, forKey: Self.activeKey)
         snapshot = nil
+        snapshotAt = nil
+        partial = false
+        stale = false
         pending = PendingRequests()
         statuses = SessionStatuses()
         transcripts = [:]
@@ -396,6 +478,7 @@ final class AppModel {
         buffers = [:]
         botMessages = [:]
         botLoading = []
+        loadSaved()
         if connect { self.connect() }
     }
 
@@ -444,6 +527,7 @@ final class AppModel {
         refreshing?.cancel()
         session?.close()
         session = nil
+        synced = false
         link = .idle
     }
 
@@ -452,6 +536,7 @@ final class AppModel {
         foreground = on
         if on {
             mail.load()
+            loadSaved() // It could not be read if the phone was locked.
             if !online, link != .connecting { connect() }
             if pushEnabled { requestPushToken() }
             else if !pushRevocations.isEmpty { UIApplication.shared.unregisterForRemoteNotifications() }
@@ -619,6 +704,7 @@ final class AppModel {
         guard gen == generation else { return }
         connectionIssue = ConnectionIssue(err, phase: .connected, transport: session?.transport)
         session = nil
+        synced = false
         link = .offline(err?.localizedDescription ?? String(localized: "连接已断开"), rejected: false)
         generation += 1
         scheduleRetry(generation)
@@ -638,6 +724,11 @@ final class AppModel {
             let ids = Set(snap.taskAlerts.map(\.id))
             snap.taskAlerts = Array((arrivals.filter { !ids.contains($0.id) } + snap.taskAlerts).prefix(50))
             snapshot = snap
+            snapshotAt = Date()
+            synced = true
+            stale = false
+            partial = false
+            saveSnapshot()
             mail.drain(self)
             // Hole punching follows the desktop's switch, which comes with
             // every snapshot.
@@ -673,14 +764,16 @@ final class AppModel {
             }
         } catch {
             report(error)
+            // Until one arrives nothing can be sent.
+            if s === session, !synced { scheduleRefresh(after: .seconds(8)) }
         }
     }
 
     /// Coalesces refreshes asked for by a burst of notifications.
-    private func scheduleRefresh() {
+    private func scheduleRefresh(after delay: Duration = .milliseconds(400)) {
         refreshing?.cancel()
         refreshing = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             await self?.refresh()
         }
@@ -801,15 +894,16 @@ final class AppModel {
             // snapshot no longer lists them running (refresh settles them).
             scheduleRefresh()
         case .approvalNew(let a):
-            if pending.opened(a) { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+            if pending.opened(a) { nudge() }
         case .approvalResolved(let id), .questionResolved(let id):
             pending.resolved(id)
         case .questionNew(let q):
-            if pending.opened(q) { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+            if pending.opened(q) { nudge() }
         case .taskAlert(let alert):
             guard snapshot?.taskAlerts.contains(where: { $0.id == alert.id }) != true else { return }
             snapshot?.taskAlerts.insert(alert, at: 0)
             if (snapshot?.taskAlerts.count ?? 0) > 50 { snapshot?.taskAlerts.removeLast() }
+            guard foregroundAlerts.show(alert, muted: mutedAlerts, quiet: quietInApp) else { return }
             let message = String(alert.message.prefix(100))
             alertTimer?.cancel()
             taskAlert = message
@@ -829,7 +923,7 @@ final class AppModel {
             terminalInfos[u.sessionId] = u.info
             statuses.note(u.sessionId, u.info.status)
             if u.info.needsTerminal == true && !wasNeeds {
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                nudge()
             }
             // Desktop resumed an exited session with the same sessionId (继续):
             // the previous Mirror watcher ended on exit, so re-subscribe now.

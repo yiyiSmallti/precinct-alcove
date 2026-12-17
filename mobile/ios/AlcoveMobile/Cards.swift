@@ -4,6 +4,7 @@ import SwiftUI
 /// Where the phone navigates besides the agent: settings and pairing.
 enum Route: Hashable {
     case settings
+    case settingsPage(SettingsPage)
     case pair
     case conversation(OpenConversation)
     /// A project's page, by its workspace id.

@@ -276,7 +276,7 @@ func TestAutomationFileBaseline(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		events, err := a.pollAuto(ctx, r)
+		events, err := a.pollAuto(ctx, r, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"sort"
@@ -50,6 +51,7 @@ type hostedPull struct {
 	Title, Description, State, Status, SHA string
 	Draft, IsDraft                         bool
 	Reviewers                              []member
+	Labels                                 json.RawMessage
 
 	SourceBranch string `json:"source_branch"`
 	TargetBranch string `json:"target_branch"`
@@ -125,6 +127,7 @@ func (c *client) mapPull(h hostedPull) *PR {
 	} else if h.GitStatus == "mergeable" || h.MergeStatus == "succeeded" {
 		p.Mergeable = "mergeable"
 	}
+	p.Labels = labelsOf(h.Labels)
 	p.URL = c.Link(p.Number)
 	return p
 }

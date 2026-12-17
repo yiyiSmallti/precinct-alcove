@@ -617,9 +617,14 @@ func formField(c *ui.Context, label, hint string, narrow bool, control func()) u
 	e = ui.Row(c).Gap(16).AlignItems(ui.Start)
 	e.Children(func() {
 		ui.Column(c).Width(formLabelW).Shrink(0).Gap(2).Padding(4, 0, 0).Children(func() {
-			nameAndHint(c, t, label, hint)
+			nameAndHint(c, t, label, "")
 		})
-		ui.Row(c).Grow(1).MinWidth(0).Children(control)
+		// The hint goes under the control: beside it, in the name's narrow
+		// column, a sentence would break every few words.
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Row(c).MinWidth(0).Children(control)
+			nameAndHint(c, t, "", hint)
+		})
 	})
 	return e
 }

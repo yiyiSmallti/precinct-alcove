@@ -379,6 +379,8 @@ func orchestrationCommands() []Command {
 		cmd("orchestration worker-show", "查看一个执行者").flags(fDispatch).alias("orchestration dispatch-show"),
 		cmd("orchestration worker-read", "读执行者的会话").flags(fDispatch, Flag{Name: "limit", Value: "条数", Help: "最近多少条，默认 20"}, Flag{Name: "tools", Help: "连工具调用一起显示"}).prints("text"),
 		cmd("orchestration worker-stop", "停掉执行者和它派出的执行者").flags(fDispatch).note("之后它的汇报不再算数，任务回到就绪。工作树和对话都留着。"),
+		cmd("orchestration worker-approve", "允许执行者正在等审批的一次操作").flags(fDispatch, Flag{Name: "request", Value: "请求 ID", Help: "消息里给的那个", Required: true},
+			Flag{Name: "reason", Value: "文字", Help: "为什么可以，用户会看到", Required: true}).note("用户在设置里打开「主控可以替执行者审批」后才能用，只管这一次。"),
 		cmd("orchestration worker-abandon", "不再认这次派发，但不碰它的程序").flags(fDispatch),
 		cmd("orchestration worker-release", "马上关掉已结束执行者的终端").flags(fDispatch),
 		cmd("orchestration worker-keep-open", "执行者做完也不自动关").flags(fDispatch, Flag{Name: "off", Help: "改回自动关"}).alias("orchestration worker-retain"),

@@ -60,6 +60,11 @@ func (s *Shell) shortcutDialog(c *ui.Context, pal *palette) {
 		}).Children(func() {
 			ui.Text(c, tx("按下新的组合键即可保存，Esc 取消")).FontSize(13)
 		})
+		hint := tx("也可以连按两次 ⌘、⌃、⌥ 或 ⇧。按了没有反应，多半是被系统占用了。")
+		if ui.Cmd == ui.Ctrl {
+			hint = tx("也可以连按两次 Ctrl、Alt 或 Shift。按了没有反应，多半是被系统或其他应用占用了。")
+		}
+		ui.Text(c, hint).FontSize(12).TextColor(pal.subtle)
 		if r.problem != "" {
 			ui.Text(c, r.problem).FontSize(13).TextColor(pal.waiting)
 		}
@@ -82,7 +87,7 @@ var shortcutFilters = [...]struct {
 	}},
 	{"已禁用", func(st *shortcutState, d shortcutDef) bool { return len(st.bindings(d)) == 0 }},
 	{"有冲突", func(st *shortcutState, d shortcutDef) bool {
-		return slices.ContainsFunc(st.bindings(d), func(k chord) bool { return st.conflict(d.id, k) != "" })
+		return slices.ContainsFunc(st.bindings(d), func(k chord) bool { return st.conflict(d.id, k) != "" || st.systemConflict(k) != "" })
 	}},
 }
 
@@ -103,6 +108,7 @@ func (s *Shell) showShortcutFile(show func(string)) {
 
 func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 	st := &s.keys
+	s.checkSystemKeys()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.SearchField(c.Key("keys-search"), &st.query).Label(tx("筛选快捷键")).Placeholder(tx("查找命令或按键")).Grow(1).MinWidth(0)
 		if iconButton(c, pal, icReload, tx("重新读取快捷键文件"), false).Clicked() {
@@ -179,7 +185,7 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 					if len(keys) > 0 && smallButton(c, btnGhost, tx("禁用")).Label(tx("禁用")+tx(d.title)).Clicked() {
 						update([]chord{})
 					}
-					if _, ok := st.overrides[d.id]; ok && smallButton(c, btnGhost, tx("重置")).Label(tx("重置")+tx(d.title)).Tooltip(tx("恢复 ")+d.defaultKey.format(true)).Clicked() {
+					if !slices.Equal(keys, []chord{d.defaultKey}) && smallButton(c, btnGhost, tx("重置")).Label(tx("重置")+tx(d.title)).Tooltip(tx("恢复 ")+d.defaultKey.format(true)).Clicked() {
 						update(nil)
 					}
 				})
@@ -187,8 +193,10 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 					ui.Text(c, st.problem).FontSize(12).TextColor(pal.waiting).Selectable()
 				}
 				for _, k := range keys {
-					if msg := st.conflict(d.id, k); msg != "" {
-						ui.Text(c, msg).FontSize(12).TextColor(pal.waiting)
+					for _, msg := range []string{st.conflict(d.id, k), st.systemConflict(k)} {
+						if msg != "" {
+							ui.Text(c, msg).FontSize(12).TextColor(pal.waiting)
+						}
 					}
 				}
 			})
@@ -197,5 +205,5 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 			ui.Text(c, tx("没有匹配的快捷键")).FontSize(13).Padding(12).TextColor(pal.subtle)
 		}
 	})
-	ui.Text(c, tx("点击按键重新录制。更改会保存在数据目录的 keybindings.json 中；直接改文件后，点上方的重新读取生效。")).FontSize(12).TextColor(pal.subtle)
+	ui.Text(c, tx("点击按键重新录制。更改只用于当前系统，保存在数据目录的 keybindings.json 中，其他系统的按键写在 platforms 里。直接改文件后，点上方的重新读取生效。")).FontSize(12).TextColor(pal.subtle)
 }

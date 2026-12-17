@@ -44,7 +44,7 @@ ALCOVE orchestration check
 
 - `worker_done`：做完了。核对结果再往下走，需要时用 `worker-read --dispatch <ID>` 看过程。`outcome: failed` 是它做不下去。
 - `decision_gate`：它在问你。能定就答复，定不了先问用户：`ALCOVE orchestration reply --id <消息 ID> --body "<答复>"`。
-- `escalation`：它卡住、停下没汇报，或程序退出了。看 `worker-show` 再决定发消息让它继续、停掉还是再派。写着「等用户处理」的，只有用户能在 Alcove 里点。
+- `escalation`：它卡住、停下没汇报，或程序退出了。看 `worker-show` 再决定发消息让它继续、停掉还是再派。写着「等用户处理」的，只有用户能在 Alcove 里点；消息里给了 `worker-approve` 时，你确认它安全、在任务范围内，才可以允许这一次。
 
 你不是从 Alcove 里启动的（例如外面的终端）就叫不醒，要自己等：`ALCOVE orchestration check --wait --timeout-ms 600000`。
 

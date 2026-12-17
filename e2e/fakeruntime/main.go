@@ -21,7 +21,9 @@
 // session/release lets it go; both are noted in FAKE_RUNTIME_LOG. A
 // prompt to a session with an agent session runs FAKE_RUNTIME_AGENT
 // -p --resume <agent session> <text> in the working directory, as the
-// claude-code adapter runs claude.
+// claude-code adapter runs claude. With FAKE_RUNTIME_FORK set it answers
+// session/fork too, noting "fork <old> <new> <keep> <drop>"; without, the
+// method is not found, as for an executor that cannot fork.
 package main
 
 import (
@@ -199,6 +201,28 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 			return map[string]any{"sessionId": req.SessionID}, nil
 		}
 		return map[string]any{"sessionId": req.SessionID, "agentSessionId": got}, nil
+	case "session/fork":
+		// Only with FAKE_RUNTIME_FORK: an executor whose agent can fork a
+		// session at a turn (Claude's forkSession, Codex's thread/fork).
+		if os.Getenv("FAKE_RUNTIME_FORK") == "" {
+			break
+		}
+		var req struct {
+			SessionID    string `json:"sessionId"`
+			NewSessionID string `json:"newSessionId"`
+			KeepTurns    int    `json:"keepTurns"`
+			DropTurns    int    `json:"dropTurns"`
+		}
+		json.Unmarshal(params, &req)
+		agent := "agent-" + req.NewSessionID
+		h.mu.Lock()
+		if h.agent == nil {
+			h.agent = map[string]string{}
+		}
+		h.agent[req.NewSessionID] = agent
+		h.mu.Unlock()
+		h.log(fmt.Sprintf("fork %s %s %d %d", req.SessionID, req.NewSessionID, req.KeepTurns, req.DropTurns))
+		return map[string]any{"sessionId": req.NewSessionID, "agentSessionId": agent}, nil
 	case "session/release":
 		var req struct {
 			SessionID string `json:"sessionId"`

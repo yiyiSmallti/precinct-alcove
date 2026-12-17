@@ -308,6 +308,7 @@ func TestPinnedTabAsks(t *testing.T) {
 
 func TestRemoveTaskAndWorkspaceAsk(t *testing.T) {
 	s, v, tt := testDesk(t)
+	t.Cleanup(s.saves.pending.Wait) // the settings are still being written
 	s.mu.Lock()
 	a, b := v.tasks["chat-a"], v.tasks["chat-b"]
 	s.askRemoveTask(v, a)
@@ -330,7 +331,6 @@ func TestRemoveTaskAndWorkspaceAsk(t *testing.T) {
 	}
 	tt.Frame()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if v.tasks["chat-b"] != nil || s.confirms().AskRemoveTask || !s.confirms().AskRemoveWorkspace {
 		t.Fatalf("after 移除: %+v", s.confirms())
 	}
@@ -342,6 +342,9 @@ func TestRemoveTaskAndWorkspaceAsk(t *testing.T) {
 	if !s.hiddenWS["w"] {
 		t.Fatal("the workspace is still there")
 	}
+	s.mu.Unlock()
+	// The removed tasks are deleted in the background.
+	until(t, tt, s, func() bool { return len(s.hiddenTasks) == 0 })
 }
 
 // A copy with nothing to lose goes without the review when asked so; one with

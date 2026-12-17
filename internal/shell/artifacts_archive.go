@@ -42,7 +42,7 @@ type taskArtifactBatch struct {
 // Parsing the transcript is cheap and happens here; file reads and writes
 // happen on a background goroutine so the window never waits on disk.
 func (s *Shell) archiveTaskOutputs(v *wsView, t *taskView) {
-	if s.App == nil || s.App.Artifacts == nil || v == nil || t == nil || t.session == nil {
+	if s.App == nil || s.App.Artifacts == nil || s.more().ArchiveOff || v == nil || t == nil || t.session == nil {
 		return
 	}
 	entries := append([]*events.Entry(nil), t.session.Entries...)

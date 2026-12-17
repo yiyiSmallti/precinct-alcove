@@ -122,7 +122,7 @@ func (s *Shell) newAutomation(bot string) {
 		ws = v.ws.ID
 	}
 	s.autos.err = ""
-	s.autos.editing = &autoForm{autoEditor: newAutoEditor(), bot: bot, ws: ws, at: "09:00", day: 1}
+	s.autos.editing = &autoForm{autoEditor: s.newAutoDefaults(), bot: bot, ws: ws, at: "09:00", day: 1}
 }
 
 // editAutomation opens the form on an automation the list shows.
@@ -398,6 +398,9 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 				ui.Text(c, at.BotName).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				if at.WorkspaceName != "" {
 					ui.Text(c, "· "+at.WorkspaceName).FontSize(11.5).TextColor(pal.subtle).SingleLine()
+				}
+				if words := autoCheckWords(at.Check); words != "" {
+					ui.Text(c, "· "+words).FontSize(11.5).TextColor(pal.subtle).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
 				}
 			})
 		})
