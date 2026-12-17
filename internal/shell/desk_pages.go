@@ -78,7 +78,10 @@ func (s *Shell) deskPreview(dir, rel string, dark bool, line int, win *mygo.Wind
 	page := view.Page()
 	page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
-	if err = page.LoadURL(srv.URL(path, dark) + filepreview.LineFragment(line)); err != nil {
+	s.mu.Lock()
+	u := s.previewPage(srv, path, dark, s.blameByDefault(filepreview.Inspect(path).Kind))
+	s.mu.Unlock()
+	if err = page.LoadURL(u + filepreview.LineFragment(line)); err != nil {
 		view.Destroy()
 		return nil, err
 	}

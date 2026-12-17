@@ -67,6 +67,7 @@ type sideState struct {
 	previews      map[string]*filePreviewState
 	previewSeq    uint64
 	previewCancel func()
+	glance        glanceTab
 }
 
 // The column's width at rest and the widest it drags to; the least room the
@@ -100,7 +101,9 @@ func (st *sideState) open(t sideTab) {
 			return
 		}
 	}
-	st.tabs = append(st.tabs, t)
+	if !st.openGlance(t) {
+		st.tabs = append(st.tabs, t)
+	}
 }
 
 // find is the tab with id, nil when none.
@@ -140,6 +143,7 @@ func (st *sideState) closeTab(id string) {
 	}
 	st.previews[id].end()
 	delete(st.previews, id)
+	st.glance.drop(id)
 	st.tabs = append(st.tabs[:i], st.tabs[i+1:]...)
 	if st.cur != id {
 		return
@@ -710,7 +714,13 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		title := s.tabTitle(tab, v)
 		tabs = append(tabs, paneTab{
 			key: tab.id, label: title, icon: tabIcon(tab.kind), on: tab.id == st.cur,
-			configure: func(e ui.Element) { s.deskSource(e, v, tk, st, tab) },
+			loose: tab.id == st.glance.id,
+			configure: func(e ui.Element) {
+				s.deskSource(e, v, tk, st, tab)
+				if e.DoubleClicked() {
+					st.glance.drop(tab.id)
+				}
+			},
 			pick: func() {
 				if st.cur != tab.id {
 					was := s.browsing(v)

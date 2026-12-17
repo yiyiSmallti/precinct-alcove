@@ -14,6 +14,9 @@ type diffPrefs struct {
 	Wrap   bool
 	Fold   bool
 	Tree   bool
+	// Encoding is how text that is not UTF-8 is read: a textenc name, or
+	// "" for not at all.
+	Encoding string
 }
 
 func (s *Shell) diffPrefsPath() string { return filepath.Join(s.App.Layout.Root, "diff-view.json") }
@@ -38,5 +41,6 @@ func writeDiffPrefs(name string, p diffPrefs) error {
 	for k, v := range map[string]bool{"Tree": p.Tree, "Split": p.Split, "Spaces": p.Spaces, "Wrap": p.Wrap, "Fold": p.Fold} {
 		obj[k], _ = json.Marshal(v)
 	}
+	obj["Encoding"], _ = json.Marshal(p.Encoding)
 	return fsutil.WriteJSON(name, obj, 0600)
 }

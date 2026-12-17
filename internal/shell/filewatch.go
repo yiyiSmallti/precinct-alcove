@@ -290,7 +290,7 @@ func (s *Shell) previewURL(fp *filePreviewState, line int) string {
 	if s.previewSrv == nil {
 		return ""
 	}
-	return s.previewSrv.URLWithBlame(fp.path, fp.dark, fp.blame) + filepreview.LineFragment(line)
+	return s.previewPage(s.previewSrv, fp.path, fp.dark, fp.blame) + filepreview.LineFragment(line)
 }
 
 // goTo puts the editor's caret at a line from 1.

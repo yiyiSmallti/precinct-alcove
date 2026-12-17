@@ -38,6 +38,9 @@ func (s *Server) URLWithBlame(path string, dark, blame bool) string {
 	return u
 }
 
+// MarkdownSource makes a preview's URL open a Markdown file on its source.
+func MarkdownSource(u string) string { return u + "&view=source" }
+
 func blameDigest(content []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(content))
 }

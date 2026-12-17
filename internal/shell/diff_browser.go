@@ -45,7 +45,7 @@ func (s *Shell) newDiffBrowser(index *worktree.Viewer, at string) *diffBrowser {
 	// sections are requested as the virtual list brings them into view.
 	if len(v.parts) > 0 && !v.deferred(v.target) {
 		p := &v.parts[v.target]
-		p.data = loadDiffContent(index, v.target, false)
+		p.data = loadDiffContent(index, v.target, false, v.prefs.Encoding)
 		p.large = p.data == nil
 	}
 	v.rebuild()
@@ -88,6 +88,25 @@ func (v *diffBrowser) rebuild() {
 	}
 }
 
+// prefsChanged lays the files out again once prefs are no longer prev.
+func (v *diffBrowser) prefsChanged(prev diffPrefs) {
+	if prev == v.prefs {
+		return
+	}
+	v.dirty = true
+	v.chosen.Clear()
+	for i := range v.parts {
+		p := &v.parts[i]
+		if prev.Fold != v.prefs.Fold || prev.Spaces != v.prefs.Spaces {
+			p.open = nil
+		}
+		if prev.Encoding != v.prefs.Encoding && p.data != nil && p.data.foreign {
+			p.data, p.open = nil, nil
+		}
+	}
+	v.prefErr = ""
+}
+
 func (s *Shell) loadDiffPart(d *diffState, v *diffBrowser, i int, force bool) {
 	p := &v.parts[i]
 	if p.loading || p.collapsed || p.data != nil && !force || !force && (v.deferred(i) || v.inflight >= 3) {
@@ -95,14 +114,19 @@ func (s *Shell) loadDiffPart(d *diffState, v *diffBrowser, i int, force bool) {
 	}
 	p.loading = true
 	v.inflight++
+	enc := v.prefs.Encoding
 	go func() {
-		data := loadDiffContent(v.index, i, force)
+		data := loadDiffContent(v.index, i, force, enc)
 		s.post(func() {
 			if s.diff != d || d.browser != v {
 				return
 			}
-			p.data, p.loading, p.large = data, false, data == nil
+			p.loading = false
 			v.inflight--
+			if v.prefs.Encoding != enc {
+				return // read again as it is drawn
+			}
+			p.data, p.large = data, data == nil
 			v.dirty = true
 			v.markReviews(d.comments)
 		})

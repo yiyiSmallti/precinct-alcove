@@ -257,7 +257,7 @@ func (s *Shell) openEditAt(v *wsView, path string, line, col int) {
 		st.ensurePreviews()
 		fp := st.previews[tab.id]
 		if fp == nil {
-			fp = &filePreviewState{path: meta.Path, meta: meta, dark: !s.lastDark}
+			fp = &filePreviewState{path: meta.Path, meta: meta, dark: !s.lastDark, blame: s.blameByDefault(meta.Kind)}
 			st.previews[tab.id] = fp
 		}
 		s.beginEditAt(v, tk, fp, &pos)

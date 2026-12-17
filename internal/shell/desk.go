@@ -28,6 +28,7 @@ type workspaceDesk struct {
 	pages                    map[string]*deskPage
 	windows                  map[string]*deskWindow
 	returnURLs               map[string]string
+	glance                   string // the key of the file page the next one clicked replaces
 }
 
 func deskTask(id string) tabs.Tab { return tabs.Tab{Kind: tabs.Task, TaskID: id} }
