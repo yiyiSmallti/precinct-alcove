@@ -102,22 +102,12 @@ func TestProjectSettingsApply(t *testing.T) {
 	flip := func(label string, on func(app.ProjectOptions) bool) {
 		t.Helper()
 		tt.Frame()
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatal(label, tt.Texts())
+		flipSwitch(t, s, tt, label)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !on(s.settings.Project(one.ID)) {
+			t.Fatal("another switch is beside", label)
 		}
-		// The switch is somewhere right of the label, which has its name too.
-		for x := r.X + r.W; x < 1080; x += 12 {
-			tt.ClickAt(x, r.Y+r.H/2)
-			tt.Frame()
-			s.mu.Lock()
-			done := on(s.settings.Project(one.ID))
-			s.mu.Unlock()
-			if done {
-				return
-			}
-		}
-		t.Fatal("no switch beside", label)
 	}
 	flip("运行 Git 钩子", func(o app.ProjectOptions) bool { return o.SkipHooks })
 	flip("不自动清理副本", func(o app.ProjectOptions) bool { return o.KeepCopies })

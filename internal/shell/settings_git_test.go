@@ -32,16 +32,8 @@ func gitPage(t *testing.T, s *Shell, tt *ui.Tester) {
 func TestGitSettingsPageSaves(t *testing.T) {
 	s, tt := newShell(t)
 	gitPage(t, s, tt)
-	// The row's label comes first by that name: its switch is level with it,
-	// in the column the other controls start at.
-	col, _ := tt.Find("alcove/")
 	for _, label := range []string{"按项目分文件夹", "新建前更新主分支", "新任务自动创建副本", "按工作内容给分支取名", "默认创建为草稿", "填入仓库的说明模板"} {
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatal(label)
-		}
-		tt.ClickAt(col.X+12, r.Y+r.H/2)
-		tt.Frame()
+		flipSwitch(t, s, tt, label)
 	}
 	for _, label := range []string{"Git 用户名", "PROJ-123", "未暂存在前", "列表", "上游分支", "较少"} {
 		gitClick(t, tt, label)
