@@ -461,6 +461,7 @@ func New(cfg Config) (*App, error) {
 			return
 		}
 		a.tapEvent(id, e)
+		a.scheduleUsage(id, e)
 		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)
 		a.exportEvent(id, e)
@@ -570,6 +571,9 @@ func New(cfg Config) (*App, error) {
 // does not stop Alcove.
 func (a *App) Start(ctx context.Context) error {
 	ctx, a.cancel = context.WithCancel(ctx)
+	if _, err := a.Scheduler(); err != nil {
+		return err
+	}
 	// A short name: the endpoint lands in the temp dir (macOS caps socket
 	// paths at 104 bytes) or becomes \\.\pipe\<name> on Windows.
 	a.clearMCPConfigs()
@@ -617,6 +621,7 @@ func (a *App) Start(ctx context.Context) error {
 		}
 	}
 	started.Wait()
+	a.startScheduler(ctx)
 	go a.runBots(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
 		go a.detectLocalAgentBots(ctx)

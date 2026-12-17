@@ -811,6 +811,9 @@ func (a *App) openHand(ctx context.Context, c board.Card, b bots.Bot, deviceID, 
 		}
 		return board.Card{}, errCard("没有这台设备：%s", deviceID)
 	}
+	if err := a.placeCard(c, deviceID, ""); err != nil {
+		return board.Card{}, err
+	}
 	if strings.TrimSpace(reason) == "" {
 		reason = pick.Reason
 	}
@@ -1054,6 +1057,9 @@ func (a *App) CardTaskStart(ctx context.Context, botID, cardID string, in CardTa
 	if in.WorkspaceID != "" && in.WorkspaceID != c.WorkspaceID {
 		return mesh.TaskStartResponse{}, errCard("执行者只能在卡片绑定的工作区里跑")
 	}
+	if err := a.placeCard(c, "", in.Executor); err != nil {
+		return mesh.TaskStartResponse{}, err
+	}
 	in.WorkspaceID = c.WorkspaceID
 	req := mesh.TaskStartRequest{HandRef: mesh.HandRef{BotID: botID, CardID: cardID}, WorkspaceID: in.WorkspaceID, Executor: in.Executor, Worktree: in.Worktree, Title: in.Title, Brief: in.Brief,
 		TaskID: in.TaskID, Base: in.Base}
@@ -1184,6 +1190,7 @@ func (a *App) handAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	bg := context.WithoutCancel(ctx)
 	switch req.Action {
 	case "stop":
+		a.cancelCardJob(cardJob(c))
 		go a.stopHand(bg, c.ID, "主人点了停止")
 		return c, nil
 	case "switch":
@@ -1298,7 +1305,7 @@ func (a *App) pumpHands(ctx context.Context) {
 		}
 	}
 	// Hands here live as long as this process: after a restart they are
-	// gone, and their cards go back to 等你.
+	// gone. Leased cards retry, legacy cards go back to 等你.
 	if len(local) > 0 {
 		a.hands.mu.Lock()
 		a.handsLoad()
@@ -1345,7 +1352,7 @@ func (a *App) listHosted(ctx context.Context, dev string) (map[string]bool, bool
 func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reachable bool) {
 	unlock := a.lockCard(c.ID)
 	defer unlock()
-	changed := false
+	changed, lost := false, false
 	_, _ = a.homeCardUpdate(c.ID, func(x *board.Card) error {
 		if x.Hand == nil || x.Hand.Device != dev || x.Hand.State == board.HandStopping {
 			return nil
@@ -1359,6 +1366,7 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 			x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』离线了"
 			changed = true
 		case reachable && hosted != nil && !hosted[x.ID]:
+			lost = true
 			endRun(x, a.now(), "lost")
 			x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』上的手已经不在了（那台设备重启过或已停下）"
 			x.Hand = nil
@@ -1373,6 +1381,9 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 		}
 		return nil
 	})
+	if lost {
+		a.lostCardHand(c)
+	}
 	if changed {
 		a.boardChanged()
 	}

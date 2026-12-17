@@ -1,0 +1,450 @@
+// Package sched is the single-writer task journal and admission controller.
+// A host owns one Scheduler. Producers namespace both task IDs and request
+// keys (e.g. "mail/<peer>/<message>"). Mutations are serialized, synced and
+// only then published. Repeating a committed key with identical arguments
+// returns the original snapshot, not permission to repeat external effects.
+//
+// Submit -> [AddDependency] -> Ready -> Claim -> Heartbeat -> Finish.
+// Workers must keep the lease returned by Claim; never fetch a newer one
+// to submit an old result. The host periodically calls Reap. A restart
+// retains live leases until renewed or expired. External work is at-least-once:
+// use the stable task ID for deduplication at the destination.
+package sched
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"sync"
+	"time"
+)
+
+type State string
+
+const (
+	Queued    State = "queued" // includes dependency, capacity and retry waits
+	Running   State = "running"
+	Succeeded State = "succeeded"
+	Failed    State = "failed"
+	Cancelled State = "cancelled"
+	Human     State = "human" // terminal; explicit intervention requires a new ID
+)
+
+type Failure string
+
+const (
+	Success   Failure = ""
+	Transient Failure = "transient"
+	Lost      Failure = "lost"
+	Timeout   Failure = "timeout"
+	Permanent Failure = "permanent"
+	Budget    Failure = "budget"
+	Stopped   Failure = "cancelled"
+)
+
+var (
+	ErrConflict = errors.New("调度请求键已用于其他操作")
+	ErrState    = errors.New("任务状态不允许此操作")
+	ErrNotReady = errors.New("任务尚未就绪")
+	ErrLease    = errors.New("运行租约已失效")
+	ErrCycle    = errors.New("任务依赖形成环路")
+	ErrInvalid  = errors.New("调度参数无效")
+)
+
+// Limits apply independently to each nonempty dimension. Zero means
+// unlimited. Reducing a limit never interrupts an existing worker.
+type Limits struct{ Global, Device, Workspace, Executor, Bot int }
+
+// Spec describes one logical job. Payload is opaque, local and durable;
+// store references, never credentials. Kind routes work to a consumer.
+// Folder is an optional strict FIFO mutex. A nonempty Card charges one
+// distinct card per bot per local calendar day. Timeout is per attempt.
+// ParentLease lets a nested executor use the running parent card's slot
+// for shared dimensions, without exempting its own executor or folder.
+type Spec struct {
+	ID, Kind, Payload, Session               string
+	Device, Workspace, Executor, Bot, Folder string
+	Card, ParentLease                        string
+	Priority                                 int
+	DependsOn                                []string
+	Concurrency, CardsPerDay, TokensPerCard  int
+	Timeout                                  time.Duration
+}
+
+// Dispatch is a worker assignment. Lease is unique even across restarts.
+type Dispatch struct {
+	Worker, Lease string
+	Until         time.Time
+}
+
+// Run is an immutable attempt after Ended is set.
+type Run struct {
+	Dispatch
+	Started, Ended time.Time
+	Number         int
+	Failure        Failure
+	Result         string
+	Tokens         int
+}
+
+// Task snapshots are caller-owned. Runs are ordered oldest first.
+type Task struct {
+	Spec
+	State            State
+	Created, RetryAt time.Time
+	Sequence         uint64
+	Runs             []Run
+	Tokens           int
+}
+
+func (t Task) clone() Task {
+	t.Runs = slices.Clone(t.Runs)
+	t.DependsOn = slices.Clone(t.DependsOn)
+	return t
+}
+
+// Active returns the current assignment, or zero when not running.
+func (t Task) Active() Dispatch {
+	if t.State != Running {
+		return Dispatch{}
+	}
+	return t.Runs[len(t.Runs)-1].Dispatch
+}
+
+type Options struct {
+	Now            func() time.Time // defaults to time.Now
+	Lease, Backoff time.Duration    // defaults: 1 minute, 1 second
+}
+
+// Scheduler is safe for concurrent use. Use Open, never copy it.
+type Scheduler struct {
+	mu          sync.Mutex
+	opt         Options
+	log         *os.File
+	err         error
+	tasks       map[string]Task
+	active      map[string]bool // bounded by pending + running, independent of history
+	charges     map[dayKey]map[string]bool
+	receipts    map[string]receipt
+	seq         uint64
+	limits      Limits
+	pressure    string
+	subscribers map[chan Event]bool
+	last        map[string]uint64
+}
+
+func (s *Scheduler) Get(id string) (Task, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	return t.clone(), ok
+}
+
+// List returns tasks of kind (empty selects all) in submission order.
+func (s *Scheduler) List(kind string) []Task {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Task
+	for _, t := range s.tasks {
+		if kind == "" || t.Kind == kind {
+			out = append(out, t.clone())
+		}
+	}
+	slices.SortFunc(out, bySeq)
+	return out
+}
+
+// SessionQueued is a cheap UI lookup. It avoids ranking all candidates
+// and parsing stored prompt bodies for each visible workspace row.
+func (s *Scheduler) SessionQueued(kind, workspace, session string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range s.active {
+		t := s.tasks[id]
+		if t.State == Queued && t.Kind == kind && t.Workspace == workspace && t.Session == session {
+			return true
+		}
+	}
+	return false
+}
+
+// RunningTasks is the live subset for host reconciliation, independent
+// of the number of historic tasks. Empty kind selects every consumer.
+func (s *Scheduler) RunningTasks(kind string) []Task {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Task
+	for id := range s.active {
+		t := s.tasks[id]
+		if t.State == Running && (kind == "" || t.Kind == kind) {
+			out = append(out, t.clone())
+		}
+	}
+	slices.SortFunc(out, bySeq)
+	return out
+}
+
+// CheckLease validates worker authority without extending the deadline.
+// Mutations still recheck it under the writer lock.
+func (s *Scheduler) CheckLease(id, lease string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	return check(s.tasks[id], lease, s.opt.Now())
+}
+
+func (s *Scheduler) Limits() Limits {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.limits
+}
+
+// Configure persists limits alongside receipts, leaving prior settings
+// intact in the journal. It does not modify the user's settings JSON.
+func (s *Scheduler) Configure(key string, limits Limits) error {
+	if min(limits.Global, limits.Device, limits.Workspace, limits.Executor, limits.Bot) < 0 {
+		return ErrInvalid
+	}
+	_, err := s.write(key, "configure", limits, func(now time.Time, r *record) error { r.Limits = &limits; return nil })
+	return err
+}
+
+// SetPressure is a transient host observation, never restored at boot.
+// An empty reason resumes admission. Running tasks are unaffected.
+func (s *Scheduler) SetPressure(reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if reason != s.pressure {
+		s.pressure = reason
+		s.emit(Event{Seq: s.seq, Op: "pressure", Reason: reason})
+	}
+}
+
+func (s *Scheduler) Submit(key string, spec Spec) (Task, error) {
+	return s.write(key, "submit", spec, func(now time.Time, r *record) error {
+		if spec.ID == "" || spec.Timeout < 0 || min(spec.Concurrency, spec.CardsPerDay, spec.TokensPerCard) < 0 {
+			return ErrInvalid
+		}
+		if _, ok := s.tasks[spec.ID]; ok {
+			return ErrState
+		}
+		for _, id := range spec.DependsOn {
+			if id == spec.ID {
+				return ErrCycle
+			}
+			if _, ok := s.tasks[id]; !ok {
+				return ErrInvalid
+			}
+		}
+		t := Task{Spec: spec, State: Queued, Created: now, Sequence: s.seq + 1}
+		r.Task = t.clone()
+		return nil
+	})
+}
+
+// AddDependency requires both tasks to exist and the dependent to be
+// unstarted. Failed/cancelled prerequisites keep dependents visibly
+// blocked (including transitive ones), never implicitly successful.
+func (s *Scheduler) AddDependency(key, id, prerequisite string) (Task, error) {
+	return s.change(key, "depend", id, prerequisite, func(t *Task, now time.Time) error {
+		if t.State != Queued || len(t.Runs) > 0 {
+			return ErrState
+		}
+		if _, ok := s.tasks[prerequisite]; !ok {
+			return ErrInvalid
+		}
+		seen := map[string]bool{}
+		todo := []string{prerequisite}
+		for len(todo) > 0 {
+			n := todo[len(todo)-1]
+			todo = todo[:len(todo)-1]
+			if n == id {
+				return ErrCycle
+			}
+			if !seen[n] {
+				seen[n] = true
+				dep := s.tasks[n]
+				todo = append(todo, dep.DependsOn...)
+				// Folder FIFO also creates implicit predecessor edges.
+				if dep.Folder != "" && dep.State == Queued {
+					for candidate := range s.active {
+						prev := s.tasks[candidate]
+						if prev.Folder == dep.Folder && prev.Sequence < dep.Sequence {
+							todo = append(todo, candidate)
+						}
+					}
+				}
+			}
+		}
+		if !slices.Contains(t.DependsOn, prerequisite) {
+			t.DependsOn = append(t.DependsOn, prerequisite)
+		}
+		return nil
+	})
+}
+
+// Claim atomically rechecks admission. Callers consume Ready in order;
+// a stale read never overrides capacity, dependency or folder constraints.
+func (s *Scheduler) Claim(key, id, worker string) (Task, error) {
+	return s.change(key, "claim", id, worker, func(t *Task, now time.Time) error {
+		if worker == "" {
+			return ErrInvalid
+		}
+		if t.State != Queued {
+			return ErrState
+		}
+		if why := s.reason(*t, now); why != "" {
+			return fmt.Errorf("%w: %s", ErrNotReady, why)
+		}
+		var b [16]byte
+		rand.Read(b[:])
+		t.Runs = append(t.Runs, Run{Number: len(t.Runs) + 1, Started: now, Dispatch: Dispatch{Worker: worker, Lease: hex.EncodeToString(b[:]), Until: now.Add(s.opt.Lease)}})
+		t.State = Running
+		t.RetryAt = time.Time{}
+		return nil
+	})
+}
+
+func expired(t Task, now time.Time) Failure {
+	r := t.Runs[len(t.Runs)-1]
+	if t.Timeout > 0 && !now.Before(r.Started.Add(t.Timeout)) {
+		return Timeout
+	}
+	if !now.Before(r.Until) {
+		return Lost
+	}
+	return Success
+}
+
+func check(t Task, lease string, now time.Time) error {
+	if t.State != Running || lease == "" || t.Active().Lease != lease || expired(t, now) != Success {
+		return ErrLease
+	}
+	return nil
+}
+
+// Heartbeat charges a nonnegative usage delta exactly once per key.
+// When the budget is exhausted the returned task is Human; the host must
+// stop the worker. Use zero tokens for a pure renewal.
+func (s *Scheduler) Heartbeat(key, id, lease string, tokens int) (Task, error) {
+	return s.change(key, "heartbeat", id, []any{lease, tokens}, func(t *Task, now time.Time) error {
+		if err := check(*t, lease, now); err != nil {
+			return err
+		}
+		if tokens < 0 || t.Tokens+tokens < t.Tokens {
+			return ErrInvalid
+		}
+		t.Tokens += tokens
+		run := &t.Runs[len(t.Runs)-1]
+		run.Tokens += tokens
+		run.Until = now.Add(s.opt.Lease)
+		if t.TokensPerCard > 0 && t.Tokens >= t.TokensPerCard {
+			s.end(t, now, Budget, "已达到每卡 token 上限")
+		}
+		return nil
+	})
+}
+
+// Finish settles the current lease. Only transient errors, timeouts and
+// lost workers retry, after Backoff then 2*Backoff. Three failures trip.
+func (s *Scheduler) Finish(key, id, lease string, failure Failure, result string) (Task, error) {
+	return s.change(key, "finish", id, []any{lease, failure, result}, func(t *Task, now time.Time) error {
+		if err := check(*t, lease, now); err != nil {
+			return err
+		}
+		switch failure {
+		case Success, Transient, Timeout, Lost, Budget, Permanent, Stopped:
+		default:
+			return ErrInvalid
+		}
+		s.end(t, now, failure, result)
+		return nil
+	})
+}
+
+func (s *Scheduler) end(t *Task, now time.Time, f Failure, result string) {
+	run := &t.Runs[len(t.Runs)-1]
+	run.Ended, run.Failure, run.Result = now, f, result
+	switch f {
+	case Success:
+		t.State = Succeeded
+	case Stopped:
+		t.State = Cancelled
+	case Budget:
+		t.State = Human
+	case Permanent:
+		t.State = Failed
+	default:
+		if len(t.Runs) >= 3 {
+			t.State = Human
+		} else {
+			t.State = Queued
+			t.RetryAt = now.Add(s.opt.Backoff << (len(t.Runs) - 1))
+		}
+	}
+}
+
+// Cancel is the owner's operation, not a worker result. It invalidates
+// the current lease immediately and prevents any subsequent claim.
+func (s *Scheduler) Cancel(key, id string) (Task, error) {
+	return s.change(key, "cancel", id, nil, func(t *Task, now time.Time) error {
+		switch t.State {
+		case Queued:
+			t.State = Cancelled
+		case Running:
+			s.end(t, now, Stopped, "已取消")
+		default:
+			return ErrState
+		}
+		return nil
+	})
+}
+
+// Reap is conditional on the supplied lease still being expired. It
+// returns ErrNotReady before expiry and ErrLease for a different attempt.
+func (s *Scheduler) Reap(key, id, lease string) (Task, error) {
+	return s.change(key, "reap", id, lease, func(t *Task, now time.Time) error {
+		if t.State != Running || t.Active().Lease != lease {
+			return ErrLease
+		}
+		f := expired(*t, now)
+		if f == Success {
+			return ErrNotReady
+		}
+		reason := "执行者失联"
+		if f == Timeout {
+			reason = "运行超时"
+		}
+		s.end(t, now, f, reason)
+		return nil
+	})
+}
+
+// BindFolder resolves a provisional claim before the first prompt is
+// sent. If a private layer fell back to a shared directory, relinquish
+// the provisional assignment and rejoin FIFO atomically. No work ran.
+func (s *Scheduler) BindFolder(key, id, lease, folder string) (Task, error) {
+	return s.change(key, "folder", id, []string{lease, folder}, func(t *Task, now time.Time) error {
+		if err := check(*t, lease, now); err != nil {
+			return err
+		}
+		if folder == "" || t.Folder != "" || t.Runs[len(t.Runs)-1].Tokens != 0 {
+			return ErrState
+		}
+		t.Folder = folder
+		for candidate := range s.active {
+			v := s.tasks[candidate]
+			if v.Folder == folder && (v.State == Running || v.State == Queued && v.Sequence < t.Sequence) {
+				t.State = Queued
+				t.Runs = t.Runs[:len(t.Runs)-1]
+				break
+			}
+		}
+		return nil
+	})
+}

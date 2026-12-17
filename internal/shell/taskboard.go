@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -81,6 +82,9 @@ func (s *Shell) taskRows() []taskRow {
 			title = taskTitle(tk)
 		}
 		ws, id := row.ws, row.id
+		if row.queued {
+			word = s.App.TaskQueueLabel(ws, id)
+		}
 		out = append(out, taskRow{
 			key: "t:" + ws + "/" + id, id: id, ws: ws, title: title, wsName: row.wsName,
 			handoff: s.dispatchBy(tk), botName: s.taskWho(tk), face: s.taskFace(tk),
@@ -114,6 +118,10 @@ func (s *Shell) taskRows() []taskRow {
 			face = func(c *ui.Context, size float32) { s.botFace(c, ct, size) }
 		}
 		m := panelTaskMark(it.State)
+		word := panelStateWord(it.State)
+		if it.QueueLabel != "" {
+			word = it.QueueLabel
+		}
 		var open func()
 		var recipient *app.Contact
 		if found {
@@ -125,7 +133,7 @@ func (s *Shell) taskRows() []taskRow {
 		cards[it.ID] = len(out)
 		out = append(out, taskRow{
 			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: it.WorkspaceID, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(it.WorkspaceID),
-			mark: m, state: panelStateWord(it.State), updated: it.UpdatedAt,
+			mark: m, state: word, updated: it.UpdatedAt,
 			group: groupOf(m, panelStateWord(it.State)), body: cardNote(it), open: open,
 		})
 	}
@@ -198,6 +206,12 @@ func taskTokens(tk *taskView) int {
 // cardNote is a bot's card's latest word: what it is doing, or the question
 // it waits on the user for.
 func cardNote(it app.BoardItem) string {
+	if it.QueueLabel != "" {
+		return it.QueueLabel
+	}
+	if it.State == board.Waiting && it.Question == "" && it.Note != "" {
+		return it.Note
+	}
 	if it.Question != "" {
 		return it.Question
 	}

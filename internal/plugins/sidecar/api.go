@@ -169,6 +169,11 @@ type CardInput struct {
 // CardUpdate is a brain's change of a card: the state its Ticket is in, an
 // open question (nil leaves it, "" clears it) and what it delivered.
 type CardUpdate struct {
+	// Lease echoes onCardAssigned for workers supporting fenced updates.
+	Lease string `json:"lease,omitempty"`
+	// TokenDelta is charged once per UsageID (e.g. a remote model reply).
+	TokenDelta  int             `json:"tokenDelta,omitempty"`
+	UsageID     string          `json:"usageId,omitempty"`
 	ID          string          `json:"id"`
 	State       string          `json:"state,omitempty"`
 	Question    *string         `json:"question,omitempty"`
