@@ -377,7 +377,6 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 			row.Background(pal.hover)
 		}
 		row.Children(func() {
-			stepChevron(c, pal, open)
 			switch mk {
 			case markRun:
 				stepGutter(c, pal, gutterRun)
@@ -398,6 +397,7 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 			if mk == markFail || mk == markStop {
 				ui.Text(c, word).FontSize(12).TextColor(pal.subtle).Shrink(0)
 			}
+			stepChevron(c, pal, open)
 			ui.Spacer(c)
 		})
 		if row.Clicked() {
@@ -406,7 +406,7 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 		if !open {
 			return
 		}
-		ui.Column(c).Key("kid:"+e.Key).Margin(0, 0, 0, 8).Padding(0, 0, 0, 12).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Gap(4).Children(func() {
+		ui.Column(c).Key("kid:"+e.Key).Margin(0, 0, 0, slotW/2-1).Padding(0, 0, 0, slotW/2+slotGap).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Gap(4).Children(func() {
 			var steps []*events.Entry
 			for _, k := range kid.session.Entries {
 				if k.Kind == events.Tool || k.Kind == events.Reasoning && strings.TrimSpace(k.Text) != "" {

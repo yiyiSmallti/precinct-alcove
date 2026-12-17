@@ -71,7 +71,7 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	if !tt.HasText("子代理 · 写更新说明") {
 		t.Fatalf("the card does not name its subagent; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("等你 1 · 进行中 1") {
+	if !tt.HasText(wordWaits + " 1 · 进行中 1") {
 		t.Fatalf("waiting child was counted as running: %v", tt.Texts())
 	}
 	clickLine(t, tt, "派了 2 个子代理")

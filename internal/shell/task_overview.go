@@ -154,7 +154,15 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 		if s.drawTurnActivity(c, pal, v, tk) {
 			rule()
 		}
-		if files := taskOutputs(tk, dir); len(files) > 0 || len(ch.files) > 0 || tk.term != nil {
+		// A task's files are the list its turns' 改动的文件 read
+		// (filesChanged), those written outside the workspace among them;
+		// a terminal session's are what its transcript wrote.
+		files := taskOutputs(tk, dir)
+		if tk.term == nil {
+			ch = filesChanged(tk, tk.session.Entries, dir)
+			files = ch.files
+		}
+		if len(files) > 0 || len(ch.files) > 0 || tk.term != nil {
 			s.overviewOutputs(c, pal, v, tk, dir, files, ch)
 			rule()
 		}
@@ -311,7 +319,9 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 	o := &tk.overview
 	counts := map[string]fileChange{}
 	for _, f := range ch.files {
-		counts[filepath.Clean(relTo(dir, f.path))] = f
+		if !f.outside {
+			counts[filepath.Clean(relTo(dir, f.path))] = f
+		}
 	}
 	title := "本任务改动"
 	if tk.isTerminal() {
@@ -344,14 +354,23 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 		if overviewRow(c, pal, "output:"+f.path, "查看输出 "+f.path, false, func() {
 			fileTypeIcon(c, pal, f.path, 14)
-			overviewLine(c, shortChangeName(files, f.path, dir)).Tooltip(relTo(dir, f.path))
-			if n, ok := counts[f.path]; ok {
+			if f.outside {
+				// Where it went is what the user allowed, as the turn's
+				// card says it; a command wrote it, so no lines are counted.
+				overviewLine(c, workPath(f.path, dir)).Tooltip(f.path)
+				tagLabel(c, pal, "工作区外")
+			} else {
+				overviewLine(c, shortChangeName(files, f.path, dir)).Tooltip(relTo(dir, f.path))
+			}
+			if n, ok := counts[filepath.Clean(relTo(dir, f.path))]; ok {
 				changeStat(c, pal, pal.content, n.added, n.removed)
 			}
 			ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		}) {
 			s.overviewPicked(c, o)
-			if s.prLocal(tk) {
+			if f.outside {
+				s.openPath(v.ws.ID, f.path)
+			} else if s.prLocal(tk) {
 				s.openPath(v.ws.ID, absIn(dir, f.path))
 			} else {
 				s.openKind(v, tk, tabChanges)

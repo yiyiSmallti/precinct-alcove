@@ -645,7 +645,7 @@ const boardListW float32 = 880
 // the last column, right-aligned to the list's edge. A cell a row has
 // nothing for stays empty at its width, so nothing after it moves.
 const (
-	colStatus   float32 = 64
+	colStatus   float32 = 72
 	colProject  float32 = 104
 	colExecutor float32 = 112
 	colAction   float32 = 72
@@ -1004,7 +1004,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		}
 		placeholder := "追问，发给 " + r.botName
 		if tk.session.Running() {
-			placeholder = followUp
+			placeholder = followUpHint(v, tk)
 		}
 		s.composerRunning(c, pal, v, tk, in, "preview:"+r.key, placeholder, 1, false,
 			func(text string) { s.queueMessage(v, tk, text) }, nil, stop, true)

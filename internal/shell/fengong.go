@@ -24,8 +24,8 @@ func subagents(tk *taskView) []*events.Entry {
 // subagentState is how a subagent is doing, in the window's one vocabulary
 // of state: a subagent whose own session asks the user waits with the task.
 func (v *wsView) subagentState(e *events.Entry) (mark, string) {
-	if w := v.asks(e.Agent); w != "" {
-		return markWait, w
+	if v.asks(e.Agent) {
+		return markWait, wordWaits
 	}
 	switch e.AgentStatus {
 	case "running":

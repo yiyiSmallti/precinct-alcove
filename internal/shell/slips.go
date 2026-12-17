@@ -76,7 +76,15 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 				if a.expanded {
 					shown = cmd
 				}
-				long = approvalLong(c, pal, shown, approvalCommand(c, pal, shown, a.expanded)) || short != cmd
+				// 完整命令 is there while the box cuts the command short;
+				// one it shows whole but for its plumbing (a sleep) and its
+				// paths said from the task's folder has the whole of it in
+				// its tooltip, not behind a link that would show the same.
+				box := approvalCommand(c, pal, shown, a.expanded)
+				long = approvalLong(c, pal, shown, box) || a.expanded
+				if short != cmd && !a.expanded {
+					box.Tooltip(cmd)
+				}
 			case what != "":
 				codeBoxPreview(c, pal, what, true)
 			}

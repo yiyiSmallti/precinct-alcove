@@ -197,10 +197,12 @@ func planBefore(es []*events.Entry) string {
 }
 
 // planLine is a plan the user confirmed, where its card stood: one row of
-// the timeline that says so, the mode the task went back to, and how far
-// the work after it has come; it opens to the plan, its items ticked as the
-// steps after it finish, in their order. after is the transcript after the
-// confirmation (nil while it is on its way).
+// the timeline that says so and how far the work after it has come, the plan
+// under it as a checklist — its items ticked as the steps after it finish,
+// in their order, the one at work lit, the rest to come — and the mode the
+// task went back to in a small line under that. The checklist stays open
+// while the work goes on and folds once every item is done. after is the
+// transcript after the confirmation (nil while it is on its way).
 func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, key, plan string, after []*events.Entry) {
 	t := c.Theme()
 	items := planItems(plan)
@@ -225,9 +227,6 @@ func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, k
 	}
 	done = min(done, len(items))
 	parts := []string{wordPlanOK}
-	if latest && tk.planBack != "" {
-		parts = append(parts, "已切回「"+tk.planBack+"」")
-	}
 	if n := len(items); n > 0 {
 		switch {
 		case done == n:
@@ -240,16 +239,19 @@ func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, k
 	}
 	label := strings.Join(parts, " · ")
 	k := "plan:" + key
-	open := tk.open[k]
+	open, seen := tk.open[k]
+	if !seen {
+		open = done < len(items) || len(items) == 0 && running
+	}
 	ui.Column(c).Key(k).Gap(2).Children(func() {
 		row := fadeBlock(timelineRow(c).Label(label).Cursor(ui.CursorPointer).Focusable().Transition(fade))
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}
 		row.Children(func() {
-			stepChevron(c, pal, open)
 			stepGutter(c, pal, gutterDone)
 			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			stepChevron(c, pal, open)
 			ui.Spacer(c)
 		})
 		if row.Clicked() {
@@ -257,6 +259,9 @@ func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, k
 		}
 		if open {
 			stepBody(c, func() { s.planBody(c, pal, v, tk, plan, done, running) })
+		}
+		if latest && tk.planBack != "" {
+			ui.Text(c, "已切回「"+tk.planBack+"」").FontSize(11.5).TextColor(pal.subtle).SingleLine().Padding(0, 0, 0, slotW+slotGap)
 		}
 	})
 }
@@ -314,8 +319,13 @@ func (s *Shell) planBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, p
 							stateMark(c, pal, markRest)
 						}
 					})
+					// Done and to come step back; the item at work is lit.
 					txt := ui.Text(c, plainInline(m[1])).FontSize(13).LineHeight(1.5).Selectable().Grow(1).MinWidth(0)
-					if done >= 0 && at < done {
+					switch {
+					case done < 0:
+					case at == done && running:
+						txt.FontWeight(500)
+					default:
 						txt.TextColor(t.TextMuted)
 					}
 				})

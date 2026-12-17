@@ -135,9 +135,9 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 	active := waiting || tk.starting || tk.session.Running() || a.running > 0 || tk.session.AgentsRunning() > 0
 	summary := fmt.Sprintf("完成 %d/%d 步", a.done, n)
 	if active {
-		state := "进行中"
+		state := wordRunning
 		if waiting {
-			state = "等你" + v.waitWord(tk)
+			state = wordWaits
 		} else if tk.session.AgentsRunning() > 0 && !tk.session.Running() {
 			state = wordAgents
 		} else if last := es[len(es)-1]; last.Kind == events.Assistant && last.Streaming {

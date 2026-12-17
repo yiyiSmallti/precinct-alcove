@@ -95,7 +95,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	if i := headerIndex(texts, "看板 · 任务"); i >= 0 {
 		texts = texts[i:]
 	}
-	heads := []string{"进行中", "等你", "出错", "已完成"}
+	heads := []string{"进行中", wordWaits, "出错", "已完成"}
 	for _, h := range heads {
 		if headerIndex(texts, h) < 0 {
 			t.Fatalf("no %q group head; texts: %v", h, texts)
@@ -103,7 +103,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	}
 	cases := []struct{ head, title string }{
 		{"进行中", "跑着的活"},
-		{"等你", "改问候"},
+		{wordWaits, "改问候"},
 		{"出错", "出错的活"},
 		{"已完成", "做完的活"},
 	}

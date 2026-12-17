@@ -8,7 +8,7 @@ import (
 )
 
 // Index's moods: how the task is going (ready for one, at work, waiting on
-// the user, done, or stuck), the word for each and what is going on now.
+// the user, done, or stuck) and what is going on now.
 // The foot of a conversation shows them beside her ring.
 type mood string
 
@@ -19,20 +19,6 @@ const (
 	moodDone    mood = "done"
 	moodOops    mood = "oops"
 )
-
-// moodNames are the words for each mood, after Index's name.
-var moodNames = map[mood]string{
-	moodIdle: "待命", moodWorking: "工作中", moodAsking: "等你确认", moodDone: "完成了", moodOops: "出错了",
-}
-
-// moodWord is the word for how a task is going: waiting on the user says
-// for what, an approval or an answer.
-func moodWord(v *wsView, tk *taskView, m mood) string {
-	if m == moodAsking && tk != nil {
-		return "等你" + v.waitWord(tk)
-	}
-	return moodNames[m]
-}
 
 // moodOf is how a task is going, as its header says; no task is the
 // workspace's home.
@@ -74,7 +60,7 @@ func nowLine(v *wsView, tk *taskView, m mood) string {
 		if len(as) > 0 {
 			// The step group says how many steps ran already; this says
 			// what it waits for, in the words a person uses.
-			return "等你批准" + toolVerb(as[0].req.ToolName)
+			return wordWaits + toolVerb(as[0].req.ToolName)
 		}
 		return "有个问题要你回答"
 	case moodWorking:

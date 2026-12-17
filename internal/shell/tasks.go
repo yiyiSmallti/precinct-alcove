@@ -304,12 +304,16 @@ func (s *Shell) noteStop(v *wsView, t *taskView) {
 }
 
 // trackSteps keeps the start time of running tools for the background tab.
+// A call the turn ended without (a stop cut it short, and its result never
+// came) is not at work any more: its clock stops with the turn, so its row,
+// 看板's preview and every other place read the one time it ran.
 func (s *Shell) trackSteps(t *taskView, now time.Time) {
 	busy := map[string]time.Time{}
 	started := false
+	running := t.session.Running()
 	for _, en := range t.session.Entries {
 		at, ok := t.stepAt[en.Key]
-		if en.Busy() {
+		if en.Busy() && (running || en.Done) {
 			if !ok {
 				at, started = now, true
 			}
@@ -705,20 +709,20 @@ func (v *wsView) owns(t *taskView, sid string) bool {
 	return ok && tk == t
 }
 
-// asks is what a session waits on the user for, "" when it waits on nothing:
-// its own approval (等你确认) or question (等你回答).
-func (v *wsView) asks(sid string) string {
+// asks reports whether a session waits on the user: its own approval or
+// question.
+func (v *wsView) asks(sid string) bool {
 	for _, a := range v.approvals {
 		if !a.answered && a.req.SessionID == sid {
-			return "等你确认"
+			return true
 		}
 	}
 	for _, q := range v.questions {
 		if !q.answered && q.req.SessionID == sid {
-			return "等你回答"
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
 // pending lists what a task waits on the user for: its own requests, and
@@ -764,21 +768,6 @@ func (v *wsView) waiting(t *taskView) bool {
 		}
 	}
 	return false
-}
-
-// waitWord is what a task waiting on the user waits for: 确认, an approval,
-// or 回答, questions alone.
-func (v *wsView) waitWord(t *taskView) string {
-	if t.vaultAsk != nil {
-		return "确认"
-	}
-	if as, _ := v.pending(t); len(as) > 0 {
-		return "确认"
-	}
-	if t.term != nil && t.term.needsTerminal {
-		return "操作"
-	}
-	return "回答"
 }
 
 // newTask shows the new-task page of workspace id.
