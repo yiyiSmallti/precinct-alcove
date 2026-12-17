@@ -167,6 +167,7 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 			rule()
 		}
 		s.overviewGit(c, pal, tk, dir, rule)
+		s.prWorkbenchLink(c, pal, v, tk)
 		if prShown(tk) {
 			title := "拉取请求"
 			if pr := tk.pr.pr; pr != nil {

@@ -776,6 +776,7 @@ var (
 // steps. A turn still at work is one line of what is going on now.
 func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	es := displayEntries(tk)
+	prTurn := 0
 	turn := ""
 	// The answers already drawn where their card stood, by number.
 	placed := map[int]bool{}
@@ -783,6 +784,10 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 	going := s.planGoing(v, tk)
 	for i := 0; i < len(es); {
 		e := es[i]
+		if e.Kind == events.User {
+			prNotices(c, pal, tk, prTurn, false)
+			prTurn++
+		}
 		if planConfirm(e) {
 			// The plan the user confirmed: no message of theirs, the
 			// card's line in its place, the plan behind it.
@@ -842,6 +847,7 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		}
 		i = j
 	}
+	prNotices(c, pal, tk, prTurn, true)
 	// The message on its way stands where the transcript will put it, in
 	// the user's own bubble, from the moment it is sent.
 	echo := s.sendingShown(v, tk)

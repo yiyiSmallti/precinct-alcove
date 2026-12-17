@@ -20,6 +20,7 @@ import (
 // gitea reads one repository's pull requests over Gitea's REST API, as
 // the member: with the git credential they push to that host with.
 type gitea struct {
+	token       string
 	api         string // base + "/api/v1"
 	owner, name string
 	user, pass  string // "" reads anonymously
@@ -40,7 +41,7 @@ type giteaProbe struct {
 
 const probeTTL = 10 * time.Minute
 
-var httpClient = &http.Client{Timeout: 20 * time.Second}
+var httpClient = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // giteaFor is the Gitea client of r, nil when r's host is not Gitea.
 func giteaFor(ctx context.Context, dir string, r remote) (*gitea, error) {
@@ -126,7 +127,9 @@ func (g *gitea) request(ctx context.Context, path string) (*http.Request, error)
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if g.pass != "" {
+	if g.token != "" {
+		req.Header.Set("Authorization", "token "+g.token)
+	} else if g.pass != "" {
 		req.SetBasicAuth(g.user, g.pass)
 	}
 	return req, nil
@@ -155,7 +158,7 @@ func (g *gitea) get(ctx context.Context, path string, v any) error {
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
-		if g.pass == "" && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404) {
+		if g.pass == "" && g.token == "" && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404) {
 			return fmt.Errorf("git 里没有 %s 的凭据，读不到 %s/%s 的 PR（Gitea %d：%s）", g.host, g.owner, g.name, resp.StatusCode, msg)
 		}
 		return fmt.Errorf("Gitea %s 答 %d：%s", path, resp.StatusCode, msg)
@@ -171,15 +174,17 @@ func (g *gitea) repoPath() string {
 }
 
 type giteaPull struct {
-	Number    int    `json:"number"`
-	Title     string `json:"title"`
-	HTMLURL   string `json:"html_url"`
-	State     string `json:"state"`
-	Draft     bool   `json:"draft"`
-	Merged    bool   `json:"merged"`
-	Mergeable bool   `json:"mergeable"`
-	MergedAt  string `json:"merged_at"`
-	ClosedAt  string `json:"closed_at"`
+	Body      string
+	Requested []giteaUser `json:"requested_reviewers"`
+	Number    int         `json:"number"`
+	Title     string      `json:"title"`
+	HTMLURL   string      `json:"html_url"`
+	State     string      `json:"state"`
+	Draft     bool        `json:"draft"`
+	Merged    bool        `json:"merged"`
+	Mergeable bool        `json:"mergeable"`
+	MergedAt  string      `json:"merged_at"`
+	ClosedAt  string      `json:"closed_at"`
 	Head      struct {
 		Ref  string `json:"ref"`
 		SHA  string `json:"sha"`
@@ -237,6 +242,10 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 		if p.Mergeable {
 			out.Mergeable = "mergeable"
 		}
+	}
+	out.Body = p.Body
+	for _, u := range p.Requested {
+		out.Reviewers = append(out.Reviewers, u.Login)
 	}
 	out.Draft = p.Draft || wip(p.Title)
 	if p.Head.SHA != "" {
