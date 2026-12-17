@@ -152,7 +152,7 @@ func (s *Shell) settingCommands() []command {
 		"terminal shell",
 		"chat conversation composer",
 		"browser web",
-		"workspace worktree git project issue",
+		"workspace branch git project issue",
 	}
 	for i, t := range tabs {
 		add(i, "", "", t.label, strings.TrimSpace(t.about+" "+pageAliases[i]))
