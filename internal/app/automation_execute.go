@@ -130,6 +130,13 @@ func (a *App) closeAutomations() {
 	if server != nil {
 		_ = server.Close()
 	}
+	// What was cut off still writes how it ended.
+	ended := make(chan struct{})
+	go func() { st.runs.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+	}
 }
 
 func (a *App) startAutomation(ctx context.Context, r localRule, c board.Card, scheduled bool) (board.Card, error) {
@@ -172,7 +179,18 @@ func (a *App) startAutomation(ctx context.Context, r localRule, c board.Card, sc
 		}
 	}
 	if local {
-		go a.executeAutomation(ctx, r, out, check)
+		st.mu.Lock()
+		closed := st.closed
+		if !closed {
+			st.runs.Add(1)
+		}
+		st.mu.Unlock()
+		go func() {
+			if !closed {
+				defer st.runs.Done()
+			}
+			a.executeAutomation(ctx, r, out, check)
+		}()
 	}
 	return out, nil
 }

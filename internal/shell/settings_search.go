@@ -116,40 +116,40 @@ func (s *Shell) settingCommands() []command {
 	var out []command
 	add := func(tab int, fold, target, title, keywords string) {
 		page := tabs[tab].label
-		out = append(out, command{key: "pref:" + page + ":" + target, source: "setting", icon: settingsTabIcon(tab), title: title, alias: keywords, sub: "设置 › " + page, run: func() { s.jumpSetting(tab, fold, target) }})
+		out = append(out, command{key: "pref:" + page + ":" + target, source: "setting", icon: settingsTabIcon(tab), title: title, alias: keywords, sub: tx("设置") + " › " + page, run: func() { s.jumpSetting(tab, fold, target) }})
 	}
 	for i, t := range tabs {
 		add(i, "", "", t.label, t.about)
 	}
 	row := func(tab int, fold, title, keywords string) { add(tab, fold, title, title, keywords) }
-	row(tabLook, "", "模式", "主题 跟随系统 深色 浅色 暗色 dark light theme")
-	row(tabLook, "", "主题色", "强调色 自定义 颜色 accent color")
-	row(tabLook, "", "界面大小", "显示 缩放 字号 zoom")
-	row(tabLook, "look:more", "代码字体", "字体与动效 等宽 font mono")
-	row(tabLook, "look:more", "预览", "字体与动效 字体预览")
-	add(tabModel, "model:add", "model:add", "添加服务", "服务商 模型凭据 API 密钥 接口地址 协议 自定义 key provider")
+	row(tabLook, "", tx("模式"), "主题 跟随系统 深色 浅色 暗色 dark light theme")
+	row(tabLook, "", tx("主题色"), "强调色 自定义 颜色 accent color")
+	row(tabLook, "", tx("界面大小"), "显示 缩放 字号 zoom")
+	row(tabLook, "look:more", tx("代码字体"), "字体与动效 等宽 font mono")
+	row(tabLook, "look:more", tx("预览"), "字体与动效 字体预览")
+	add(tabModel, "model:add", "model:add", tx("添加服务"), "服务商 模型凭据 API 密钥 接口地址 协议 自定义 key provider")
 	if !s.isRemote() && s.cloisterMember.joined() {
-		row(tabModel, "", "组织模型", "内部级 组织服务")
+		row(tabModel, "", tx("组织模型"), "内部级 组织服务")
 	}
 	if len(s.creds) > 0 {
-		row(tabModel, "", "已连接的服务", "默认模型 凭据")
-		row(tabModel, "model:advanced", "后台活用的模型", "工具模型 高级设置")
+		row(tabModel, "", tx("已连接的服务"), "默认模型 凭据")
+		row(tabModel, "model:advanced", tx("后台活用的模型"), "工具模型 高级设置")
 	}
-	add(tabModel, "model:websearch", "model:websearch:kind", "搜索方式", "联网搜索 搜索用的模型 API 密钥 接口地址 web search")
+	add(tabModel, "model:websearch", "model:websearch:kind", tx("搜索方式"), "联网搜索 搜索用的模型 API 密钥 接口地址 web search")
 	switch s.settings.WebSearch.Kind {
 	case app.SearchModel:
-		add(tabModel, "model:websearch", "model:websearch:model", "搜索用的模型", "联网搜索")
+		add(tabModel, "model:websearch", "model:websearch:model", tx("搜索用的模型"), "联网搜索")
 	case "":
 	default:
-		add(tabModel, "model:websearch", "model:websearch:key", "API 密钥", "联网搜索 key")
-		add(tabModel, "model:websearch", "model:websearch:url", "接口地址", "联网搜索 API")
+		add(tabModel, "model:websearch", "model:websearch:key", tx("API 密钥"), "联网搜索 key")
+		add(tabModel, "model:websearch", "model:websearch:url", tx("接口地址"), "联网搜索 API")
 	}
-	row(tabModel, "model:advanced", "自动压缩", "高级设置 上下文 context compact")
-	row(tabModel, "model:advanced", "压缩时机", "高级设置 上下文 阈值 threshold")
-	row(tabModel, "model:advanced", "思考强度样式", "高级设置 推理 环绕 流光 火星 effort")
-	row(tabAgents, "", "新任务默认用", "默认执行者 agent runtime")
-	row(tabAgents, "agents:task-defaults", s.agentName()+" 派的任务", "自动化默认执行者")
-	row(tabAgents, "agents:task-defaults", "定时任务", "自动化默认执行者")
+	row(tabModel, "model:advanced", tx("自动压缩"), "高级设置 上下文 context compact")
+	row(tabModel, "model:advanced", tx("压缩时机"), "高级设置 上下文 阈值 threshold")
+	row(tabModel, "model:advanced", tx("思考强度样式"), "高级设置 推理 环绕 流光 火星 effort")
+	row(tabAgents, "", tx("新任务默认用"), "默认执行者 agent runtime")
+	row(tabAgents, "agents:task-defaults", s.agentName()+tx(" 派的任务"), "自动化默认执行者")
+	row(tabAgents, "agents:task-defaults", tx("定时任务"), "自动化默认执行者")
 	running := 0
 	if s.isRemote() {
 		running = len(s.remote.remoteRuntimes)
@@ -157,7 +157,7 @@ func (s *Shell) settingCommands() []command {
 		running = len(s.App.RunningRuntimes())
 	}
 	if running > 0 {
-		add(tabAgents, "agents:running", "agents:running", "正在运行的执行者", "执行者 运行中 停止 runtime")
+		add(tabAgents, "agents:running", "agents:running", tx("正在运行的执行者"), "执行者 运行中 停止 runtime")
 	}
 	if !s.isRemote() {
 		installable := s.agents.report == nil
@@ -172,60 +172,60 @@ func (s *Shell) settingCommands() []command {
 			}
 		}
 		if installable {
-			add(tabAgents, "agents:installable", "agents:installable", "可以安装", "执行者 检测 安装 卸载 CLI agent")
+			add(tabAgents, "agents:installable", "agents:installable", tx("可以安装"), "执行者 检测 安装 卸载 CLI agent")
 		}
 	}
-	row(tabOther, "", "新任务的默认权限", "权限 审批 完全放行 permission")
-	row(tabOther, "", "主 Bot 代审", "授权 子代理 审批")
-	row(tabOther, "", "记忆", "bot memory 隔离 互通 只读")
-	row(tabOther, "", "当前版本", "检查更新 update version")
-	row(tabOther, "", "接受派来的任务", "后台运行 远程设备")
-	row(tabOther, "", "防止睡眠", "后台运行 不睡眠 sleep")
-	add(tabOther, "other:soul", "other:soul", "身份与气质", "助手 性格 SOUL.md "+s.agentName())
-	row(tabOther, "other:advanced", "网络代理", "高级与诊断 HTTP 代理 不走代理 proxy")
+	row(tabOther, "", tx("新任务的默认权限"), "权限 审批 完全放行 permission")
+	row(tabOther, "", tx("主 Bot 代审"), "授权 子代理 审批")
+	row(tabOther, "", tx("记忆"), "bot memory 隔离 互通 只读")
+	row(tabOther, "", tx("当前版本"), "检查更新 update version")
+	row(tabOther, "", tx("接受派来的任务"), "后台运行 远程设备")
+	row(tabOther, "", tx("防止睡眠"), "后台运行 不睡眠 sleep")
+	add(tabOther, "other:soul", "other:soul", tx("身份与气质"), "助手 性格 SOUL.md "+s.agentName())
+	row(tabOther, "other:advanced", tx("网络代理"), "高级与诊断 HTTP 代理 不走代理 proxy")
 	if s.prefs.proxyDraft.mode == 1 || !s.prefs.proxyDraft.loaded && s.settings.NetworkProxy.Mode == "manual" {
-		row(tabOther, "other:advanced", "HTTP 代理", "代理地址")
-		row(tabOther, "other:advanced", "不走代理", "no proxy")
+		row(tabOther, "other:advanced", tx("HTTP 代理"), "代理地址")
+		row(tabOther, "other:advanced", tx("不走代理"), "no proxy")
 	}
-	row(tabOther, "other:advanced", "诊断包", "高级与诊断 导出日志 diagnostics")
+	row(tabOther, "other:advanced", tx("诊断包"), "高级与诊断 导出日志 diagnostics")
 	if s.App != nil && s.App.DefaultScratchDir() != "" {
-		row(tabOther, "other:advanced", "默认文件夹", "目录 scratch")
+		row(tabOther, "other:advanced", tx("默认文件夹"), "目录 scratch")
 	}
 	for _, v := range s.activeLayerViews() {
-		add(tabOther, "other:advanced", "layer:"+v.ws.ID, "会话层 · "+s.wsName(v.ws), "会话层 占用 清理 空间 layers")
+		add(tabOther, "other:advanced", "layer:"+v.ws.ID, tx("会话层 · ")+s.wsName(v.ws), "会话层 占用 清理 空间 layers")
 	}
 	if s.Updater != nil && s.Updater.Enabled() {
-		row(tabOther, "", "自动下载更新", "update")
-		row(tabOther, "other:advanced", "更新源", "下载镜像")
+		row(tabOther, "", tx("自动下载更新"), "update")
+		row(tabOther, "other:advanced", tx("更新源"), "下载镜像")
 	}
 	if s.App != nil && s.App.Mesh != nil && s.hostID == "" {
-		row(tabDevices, "", "设备名称", "本机设备")
-		row(tabDevices, "", "允许远程控制本机", "远程桌面 remote")
+		row(tabDevices, "", tx("设备名称"), "本机设备")
+		row(tabDevices, "", tx("允许远程控制本机"), "远程桌面 remote")
 		if runtime.GOOS == "darwin" {
-			row(tabDevices, "", "屏幕录制", "远程桌面权限")
-			row(tabDevices, "", "辅助功能", "远程桌面权限")
+			row(tabDevices, "", tx("屏幕录制"), "远程桌面权限")
+			row(tabDevices, "", tx("辅助功能"), "远程桌面权限")
 		}
-		row(tabDevices, "", "已信任设备", "移除设备")
-		row(tabDevices, "", "通过 Alcove 服务从外网连接", "外网连接 打洞")
-		row(tabDevices, "devices:pair", "生成本机配对码", "快速配对")
-		row(tabDevices, "devices:pair", "配对另一台设备", "快速配对 输入配对码")
-		add(tabDevices, "devices:auth", "devices:auth", "账号绑定", "登录 账户")
-		row(tabDevices, "devices:network", "中继地址", "网络高级设置 relay")
+		row(tabDevices, "", tx("已信任设备"), "移除设备")
+		row(tabDevices, "", tx("通过 Alcove 服务从外网连接"), "外网连接 打洞")
+		row(tabDevices, "devices:pair", tx("生成本机配对码"), "快速配对")
+		row(tabDevices, "devices:pair", tx("配对另一台设备"), "快速配对 输入配对码")
+		add(tabDevices, "devices:auth", "devices:auth", tx("账号绑定"), "登录 账户")
+		row(tabDevices, "devices:network", tx("中继地址"), "网络高级设置 relay")
 		if s.App.Mesh.PunchEnabled() {
-			row(tabDevices, "devices:network", "协调服务地址", "网络高级设置 打洞")
+			row(tabDevices, "devices:network", tx("协调服务地址"), "网络高级设置 打洞")
 		}
 	}
 	if s.usage.loaded && s.usage.report.Total.Total > 0 {
-		row(tabUsage, "", "本月合计", "token")
+		row(tabUsage, "", tx("本月合计"), "token")
 		if len(s.usage.report.Days) > 0 {
-			row(tabUsage, "", "按天的 token", "用量")
+			row(tabUsage, "", tx("按天的 token"), "用量")
 		}
 		if len(s.usage.report.Workspaces) > 0 {
-			row(tabUsage, "", "按工作区排行", "用量")
+			row(tabUsage, "", tx("按工作区排行"), "用量")
 		}
 	}
 	for _, d := range windowShortcuts {
-		add(tabShortcuts, "", "shortcut:"+d.id, d.title, "按键 录制 禁用 重置 shortcut keybinding "+d.id+" "+s.shortcutHint(d.id))
+		add(tabShortcuts, "", "shortcut:"+d.id, tx(d.title), "按键 录制 禁用 重置 shortcut keybinding "+d.id+" "+s.shortcutHint(d.id))
 	}
 	return out
 }
@@ -234,7 +234,7 @@ func (s *Shell) settingsSearch(c *ui.Context, pal *palette) bool {
 	f := &s.finder
 	var field ui.Element
 	ui.Column(c).Padding(12, 8, 0).Children(func() {
-		field = ui.SearchField(c.Key("settings-search"), &f.query).Placeholder("搜索设置").Label("搜索设置")
+		field = ui.SearchField(c.Key("settings-search"), &f.query).Placeholder(tx("搜索设置")).Label(tx("搜索设置"))
 	})
 	if strings.TrimSpace(f.query) == "" {
 		return false
@@ -260,10 +260,10 @@ func (s *Shell) settingsSearch(c *ui.Context, pal *palette) bool {
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(8).Gap(2).Children(func() {
 			if len(list) == 0 {
-				ui.Text(c, "没有匹配的设置").FontSize(13).TextColor(pal.subtle).Padding(8)
+				ui.Text(c, tx("没有匹配的设置")).FontSize(13).TextColor(pal.subtle).Padding(8)
 			}
 			for i, item := range list {
-				r := ui.Column(c).Key(item.key).Padding(8).Gap(4).Radius(radS).Focusable().Cursor(ui.CursorPointer).Label("跳转到" + item.title)
+				r := ui.Column(c).Key(item.key).Padding(8).Gap(4).Radius(radS).Focusable().Cursor(ui.CursorPointer).Label(tx("跳转到") + item.title)
 				if i == f.selected {
 					r.Background(pal.selected)
 					if move {

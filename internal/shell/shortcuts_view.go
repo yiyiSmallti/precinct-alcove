@@ -33,7 +33,7 @@ func (s *Shell) shortcutDialog(c *ui.Context, pal *palette) {
 		}
 		switch {
 		case slices.Index(keys, r.key) != r.index || slices.Contains(keys[r.index+1:], r.key):
-			r.problem = "这个命令已使用该组合键"
+			r.problem = tx("这个命令已使用该组合键")
 		default:
 			if err := s.keys.save(r.def, keys); err != nil {
 				r.problem = err.Error()
@@ -46,8 +46,8 @@ func (s *Shell) shortcutDialog(c *ui.Context, pal *palette) {
 	}
 	ui.DialogBase(c, &open, func(back, panel ui.Element) {
 		back.Background(black.Alpha(0.18))
-		floatSurface(c, pal, panel.Width(380).MaxWidthPercent(90)).Padding(20).Gap(12).Label("录制快捷键")
-		ui.Text(c, "录制 · "+r.def.title).FontSize(15).Bold()
+		floatSurface(c, pal, panel.Width(380).MaxWidthPercent(90)).Padding(20).Gap(12).Label(tx("录制快捷键"))
+		ui.Text(c, tx("录制 · ")+tx(r.def.title)).FontSize(15).Bold()
 		well(c, pal).Padding(16).Focusable().AutoFocus().HandleInput(func(ev ui.InputEvent) bool {
 			if ev.Kind != ui.InputKeyDown || ev.Key == ui.KeyEscape {
 				return false
@@ -58,12 +58,12 @@ func (s *Shell) shortcutDialog(c *ui.Context, pal *palette) {
 			}
 			return true
 		}).Children(func() {
-			ui.Text(c, "按下新的组合键即可保存，Esc 取消").FontSize(13)
+			ui.Text(c, tx("按下新的组合键即可保存，Esc 取消")).FontSize(13)
 		})
 		if r.problem != "" {
 			ui.Text(c, r.problem).FontSize(13).TextColor(pal.waiting)
 		}
-		if smallButton(c, btnSecondary, "取消").Clicked() {
+		if smallButton(c, btnSecondary, tx("取消")).Clicked() {
 			open = false
 		}
 	})
@@ -104,14 +104,14 @@ func (s *Shell) showShortcutFile(show func(string)) {
 func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 	st := &s.keys
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.SearchField(c.Key("keys-search"), &st.query).Label("筛选快捷键").Placeholder("查找命令或按键").Grow(1).MinWidth(0)
-		if iconButton(c, pal, icReload, "重新读取快捷键文件", false).Clicked() {
+		ui.SearchField(c.Key("keys-search"), &st.query).Label(tx("筛选快捷键")).Placeholder(tx("查找命令或按键")).Grow(1).MinWidth(0)
+		if iconButton(c, pal, icReload, tx("重新读取快捷键文件"), false).Clicked() {
 			s.loadShortcuts()
 		}
-		if s.OpenPath != nil && iconButton(c, pal, icOpen, "用默认程序打开快捷键文件", false).Clicked() {
+		if s.OpenPath != nil && iconButton(c, pal, icOpen, tx("用默认程序打开快捷键文件"), false).Clicked() {
 			s.showShortcutFile(s.openDefault)
 		}
-		if s.Reveal != nil && iconButton(c, pal, icFolder, "在文件夹中显示快捷键文件", false).Clicked() {
+		if s.Reveal != nil && iconButton(c, pal, icFolder, tx("在文件夹中显示快捷键文件"), false).Clicked() {
 			s.showShortcutFile(s.Reveal)
 		}
 	})
@@ -140,12 +140,12 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 	}
 	segmentTrack(c, pal, "keys-filter", func() {
 		for i, f := range shortcutFilters {
-			if segment(c, pal, i, "只看"+f.label, fmt.Sprintf("%s %d", f.label, counts[i]), i == st.filter) {
+			if segment(c, pal, i, fmt.Sprintf(tx("只看%s"), tx(f.label)), fmt.Sprintf("%s %d", tx(f.label), counts[i]), i == st.filter) {
 				st.filter = i
 			}
 		}
 	})
-	settingsGroup(c, pal, "窗口快捷键", func() {
+	settingsGroup(c, pal, tx("窗口快捷键"), func() {
 		for _, d := range rows {
 			keys := st.bindings(d)
 			row := ui.Column(c).Key("shortcut:"+d.id).Gap(4).Padding(8, 12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
@@ -157,29 +157,29 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 					}
 				}
 				ui.Row(c).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, d.title).FontSize(13).FontWeight(500).Grow(1)
+					ui.Text(c, tx(d.title)).FontSize(13).FontWeight(500).Grow(1)
 					if len(keys) == 0 {
-						ui.Text(c, "已禁用").FontSize(12).TextColor(pal.subtle)
+						ui.Text(c, tx("已禁用")).FontSize(12).TextColor(pal.subtle)
 					}
 					for i, k := range keys {
-						if smallButton(c, btnSecondary, k.format(true)).Key(k.format(false)).Label("录制" + d.title).Tooltip("重新录制").Clicked() {
+						if smallButton(c, btnSecondary, k.format(true)).Key(k.format(false)).Label(tx("录制") + tx(d.title)).Tooltip(tx("重新录制")).Clicked() {
 							st.recorder = &shortcutRecorder{def: d, index: i}
 						}
-						if len(keys) > 1 && smallIconButton(c, pal, icClose, "移除"+k.format(true)).Clicked() {
+						if len(keys) > 1 && smallIconButton(c, pal, icClose, tx("移除")+k.format(true)).Clicked() {
 							update(slices.Delete(slices.Clone(keys), i, i+1))
 						}
 					}
-					label := "添加"
+					label := tx("添加")
 					if len(keys) == 0 {
-						label = "录制"
+						label = tx("录制")
 					}
-					if smallButton(c, btnGhost, label).Label(label + d.title).Clicked() {
+					if smallButton(c, btnGhost, label).Label(label + tx(d.title)).Clicked() {
 						st.recorder = &shortcutRecorder{def: d, index: len(keys)}
 					}
-					if len(keys) > 0 && smallButton(c, btnGhost, "禁用").Label("禁用"+d.title).Clicked() {
+					if len(keys) > 0 && smallButton(c, btnGhost, tx("禁用")).Label(tx("禁用")+tx(d.title)).Clicked() {
 						update([]chord{})
 					}
-					if _, ok := st.overrides[d.id]; ok && smallButton(c, btnGhost, "重置").Label("重置"+d.title).Tooltip("恢复 "+d.defaultKey.format(true)).Clicked() {
+					if _, ok := st.overrides[d.id]; ok && smallButton(c, btnGhost, tx("重置")).Label(tx("重置")+tx(d.title)).Tooltip(tx("恢复 ")+d.defaultKey.format(true)).Clicked() {
 						update(nil)
 					}
 				})
@@ -194,8 +194,8 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 			})
 		}
 		if len(rows) == 0 {
-			ui.Text(c, "没有匹配的快捷键").FontSize(13).Padding(12).TextColor(pal.subtle)
+			ui.Text(c, tx("没有匹配的快捷键")).FontSize(13).Padding(12).TextColor(pal.subtle)
 		}
 	})
-	ui.Text(c, "点击按键重新录制。更改会保存在数据目录的 keybindings.json 中；直接改文件后，点上方的重新读取生效。").FontSize(12).TextColor(pal.subtle)
+	ui.Text(c, tx("点击按键重新录制。更改会保存在数据目录的 keybindings.json 中；直接改文件后，点上方的重新读取生效。")).FontSize(12).TextColor(pal.subtle)
 }

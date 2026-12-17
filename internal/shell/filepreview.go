@@ -18,6 +18,8 @@ import (
 // the workspace's browser tab so previewing files never disturbs the user's
 // or Agent's browsing session.
 type filePreviewState struct {
+	tight    bool // narrow: the bar keeps to what matters most
+	drawn    bool // laid out at least once
 	custom   *extensionPreview
 	original bool
 
@@ -289,6 +291,10 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 	}
 }
 
+// tightPreviewW is the width under which the bar of a preview drops the
+// file's name and kind.
+const tightPreviewW float32 = 340
+
 // filePreviewBody renders the workspace's built-in file preview in the
 // right column's 文件 panel.
 func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, fp *filePreviewState) {
@@ -317,15 +323,29 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 		rel = filepath.ToSlash(r)
 	}
 
-	ui.Column(c).Key("file-preview-pane").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
+	pane := ui.Column(c).Key("file-preview-pane").Grow(1).MinHeight(0).Background(pal.content)
+	if w := pane.Bounds().W; w == 0 && !fp.drawn {
+		fp.drawn = true
+		c.After(0) // its width is known once it has been laid out
+	} else if w > 0 && fp.tight != (w < tightPreviewW) {
+		fp.tight = !fp.tight
+		c.After(0) // what was built before this is of the old width
+	}
+	pane.Children(func() {
 		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		if fp.tight {
+			r.Padding(0, 4, 0, 4).Gap(2)
+		}
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
 		}
 		r.Children(func() {
-			// Beside the tree there is little room: what the file is gives way
-			// to the buttons.
+			// Beside the tree there is only room for what is done to the
+			// file; its tab says which one it is.
 			ui.Row(c).Gap(4).Grow(1).Shrink(1).Basis(0).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+				if fp.tight {
+					return
+				}
 				ui.Icon(c, pal.fileIcon(fp.path)).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 				ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
 				if fp.meta.KindLabel != "" {

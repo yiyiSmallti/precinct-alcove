@@ -132,7 +132,7 @@ func (p *paletteState) chooseResult(in ui.Element, list []command) {
 }
 
 func (s *Shell) paletteActions() []command {
-	out := []command{{key: "shortcuts", title: "键盘快捷键", alias: "快捷键一览 shortcut keybindings", icon: icGear, run: func() { s.jumpSetting(tabShortcuts, "", "") }}}
+	out := []command{{key: "shortcuts", title: tx("键盘快捷键"), alias: "快捷键一览 shortcut keybindings", icon: icGear, run: func() { s.jumpSetting(tabShortcuts, "", "") }}}
 	v := s.pageView()
 	for _, d := range windowShortcuts {
 		switch d.id {
@@ -169,7 +169,7 @@ func (s *Shell) paletteDestinations() []command {
 		if ct.ID == bots.IndexID {
 			open = s.openIndex
 		}
-		out = append(out, command{source: "bot", key: botPage(ct.Home, ct.ID), title: ct.Name, sub: "Bot · " + ct.HomeName, alias: ct.ID + " " + ct.Signature, icon: icAgent, run: open})
+		out = append(out, command{source: "bot", key: botPage(ct.Home, ct.ID), title: ct.Name, sub: "Bot · " + deviceTitle(ct.HomeName), alias: ct.ID + " " + ct.Signature, icon: icAgent, run: open})
 	}
 	for _, it := range s.bots.board {
 		p := it.Project
@@ -206,11 +206,11 @@ func (s *Shell) paletteDestinations() []command {
 					if u, err := url.Parse(raw); err == nil {
 						alias = u.Host + u.Path
 						if u.Port() != "" {
-							out = append(out, command{source: "port", key: "port:" + key, title: u.Host, sub: "端口 · " + name, alias: "port " + u.Port(), icon: icGlobe, run: open})
+							out = append(out, command{source: "port", key: "port:" + key, title: u.Host, sub: tx("端口 · ") + name, alias: "port " + u.Port(), icon: icGlobe, run: open})
 						}
 					}
 				}
-				out = append(out, command{source: "tab", key: key, title: s.tabTitle(tab, v), sub: "标签页 · " + name, alias: "tab " + alias, icon: tabIcon(tab.kind), run: open})
+				out = append(out, command{source: "tab", key: key, title: s.tabTitle(tab, v), sub: tx("标签页 · ") + name, alias: "tab " + alias, icon: tabIcon(tab.kind), run: open})
 			}
 		}
 		tabs(&v.homeSide, "", s.wsName(w))

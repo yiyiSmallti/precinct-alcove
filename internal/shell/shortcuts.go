@@ -35,23 +35,23 @@ var keyNames = func() map[ui.Key]string {
 
 func (k chord) validate() error {
 	if keyNames[k.key] == "" || k.mods & ^(ui.Shift|ui.Alt|ui.Cmd|ui.Ctrl) != 0 {
-		return fmt.Errorf("不支持这个按键")
+		return fmt.Errorf("%s", tx("不支持这个按键"))
 	}
 	if k.mods & ^ui.Shift == 0 && (k.key < ui.KeyF1 || k.key > ui.KeyF12) {
-		mods := "Ctrl 或 Alt"
+		mods := tx("Ctrl 或 Alt")
 		if ui.Cmd == ui.Super {
-			mods = "⌘、⌃ 或 ⌥"
+			mods = tx("⌘、⌃ 或 ⌥")
 		}
-		return fmt.Errorf("请同时按住 %s，或使用 F1 至 F12", mods)
+		return fmt.Errorf(tx("请同时按住 %s，或使用 F1 至 F12"), mods)
 	}
 	if k.mods & ^ui.Shift == ui.Alt && k.key == ui.KeyF4 {
-		return fmt.Errorf("Alt+F4 用于关闭窗口，请换一个组合键")
+		return fmt.Errorf("%s", tx("Alt+F4 用于关闭窗口，请换一个组合键"))
 	}
 	if k.mods == ui.Cmd && slices.Contains([]ui.Key{ui.KeyS, ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyA, ui.KeyQ, ui.KeyW}, k.key) {
-		return fmt.Errorf("该组合键已用于编辑、搜索或窗口操作")
+		return fmt.Errorf("%s", tx("该组合键已用于编辑、搜索或窗口操作"))
 	}
 	if k.takenByInput() {
-		return fmt.Errorf("该组合键在输入框中会先被文本编辑使用")
+		return fmt.Errorf("%s", tx("该组合键在输入框中会先被文本编辑使用"))
 	}
 	return nil
 }
@@ -100,7 +100,7 @@ func parseChord(str string) (chord, error) {
 			mod = ui.Shift
 		}
 		if mod == 0 || k.mods&mod != 0 {
-			return chord{}, fmt.Errorf("无效的修饰键 %q", part)
+			return chord{}, fmt.Errorf(tx("无效的修饰键 %q"), part)
 		}
 		k.mods |= mod
 	}
@@ -225,7 +225,7 @@ func (st *shortcutState) parse() {
 		if err != nil {
 			// A line that can't be read leaves the command on its default.
 			delete(st.overrides, d.id)
-			problems = append(problems, d.title+"："+err.Error()+"，暂用默认按键")
+			problems = append(problems, tx(d.title)+"："+err.Error()+tx("，暂用默认按键"))
 		}
 	}
 	st.fileProblem = strings.Join(problems, "\n")
@@ -257,7 +257,7 @@ func (st *shortcutState) bindings(d shortcutDef) []chord {
 func (st *shortcutState) conflict(id string, k chord) string {
 	for _, other := range windowShortcuts {
 		if id != other.id && slices.Contains(st.bindings(other), k) {
-			return k.format(true) + " 与「" + other.title + "」冲突"
+			return fmt.Sprintf(tx("%s 与「%s」冲突"), k.format(true), tx(other.title))
 		}
 	}
 	return ""
@@ -265,7 +265,7 @@ func (st *shortcutState) conflict(id string, k chord) string {
 
 func (st *shortcutState) save(d shortcutDef, keys []chord) error {
 	if st.file == nil {
-		return fmt.Errorf("无法读取快捷键文件，请重新加载")
+		return fmt.Errorf("%s", tx("无法读取快捷键文件，请重新加载"))
 	}
 	var vals []string
 	if keys != nil {

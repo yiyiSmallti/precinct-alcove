@@ -135,7 +135,16 @@ func (p *transcript) consume(r object) {
 	}
 	typ := str(r, "type")
 	p.touch(r["timestamp"], r["created_at"], r["updatedAt"], r["lastUpdated"], r["startTime"])
-	p.Dir = first(str(r, "cwd", "workingDirectory", "working_dir", "workingDirectoryPath", "workDir"), p.Dir)
+	cwd := str(r, "cwd", "workingDirectory", "working_dir", "workingDirectoryPath", "workDir")
+	if p.Agent == "claude" {
+		// A Claude log can name another folder later (added directories
+		// and the like); its session belongs to the first one it names.
+		if p.Dir == "" {
+			p.Dir = cwd
+		}
+	} else {
+		p.Dir = first(cwd, p.Dir)
+	}
 	p.ID = first(str(r, "sessionId", "session_id"), p.ID)
 	m := obj(r["message"])
 	role := first(str(r, "role"), str(m, "role"))

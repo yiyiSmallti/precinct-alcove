@@ -54,7 +54,7 @@ func (s *Shell) lookupPalette() []command {
 	ctx, cancel := context.WithCancel(context.Background())
 	search := &paletteLookup{query: q, ws: ws, dir: dir, cancel: cancel}
 	p.lookup = search
-	start := func(label string, fn PaletteSource) {
+	start := func(id, label string, fn PaletteSource) {
 		if fn == nil {
 			return
 		}
@@ -79,7 +79,7 @@ func (s *Shell) lookupPalette() []command {
 					if errors.As(err, &partial) {
 						search.notice = partial.notice
 					} else {
-						search.notice = label + "搜索失败"
+						search.notice = label + tx("搜索失败")
 					}
 				}
 				for _, hit := range hits[:min(40, len(hits))] {
@@ -87,27 +87,27 @@ func (s *Shell) lookupPalette() []command {
 						continue
 					}
 					icon := icSearch
-					switch label {
-					case "文件":
+					switch id {
+					case "file":
 						icon = icFile
-					case "Issue":
+					case "issue":
 						icon = icBoard
-					case "端口":
+					case "port":
 						icon = icGlobe
-					case "聊天", "聊天内容":
+					case "chat", "chat-content":
 						icon = icAgent
 					}
-					search.rows = append(search.rows, command{source: label, key: "lookup:" + label + ":" + hit.ID, title: hit.Title, sub: label + " · " + hit.Detail, alias: q, icon: icon, run: hit.Open})
+					search.rows = append(search.rows, command{source: id, key: "lookup:" + id + ":" + hit.ID, title: hit.Title, sub: label + " · " + hit.Detail, alias: q, icon: icon, run: hit.Open})
 				}
 			})
 		}()
 	}
-	start("聊天", s.chatSource())
-	start("聊天内容", s.PaletteSources.Chats)
-	start("Issue", s.PaletteSources.Issues)
-	start("端口", s.PaletteSources.Ports)
+	start("chat", tx("聊天"), s.chatSource())
+	start("chat-content", tx("聊天内容"), s.PaletteSources.Chats)
+	start("issue", "Issue", s.PaletteSources.Issues)
+	start("port", tx("端口"), s.PaletteSources.Ports)
 	if filepath.IsAbs(dir) && filepath.Dir(dir) != dir {
-		start("文件", s.fileSource(dir))
+		start("file", tx("文件"), s.fileSource(dir))
 	}
 	return nil
 }
@@ -298,7 +298,7 @@ func (s *Shell) fileSource(dir string) PaletteSource {
 		}
 		var notice error
 		if partial {
-			notice = &palettePartial{notice: "目录较大，文件列表已截断，只搜索了部分文件"}
+			notice = &palettePartial{notice: tx("目录较大，文件列表已截断，只搜索了部分文件")}
 		}
 		var tiers [4][]string
 		for i, rel := range files {

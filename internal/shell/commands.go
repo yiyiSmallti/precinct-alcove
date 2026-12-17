@@ -239,7 +239,7 @@ func (s *Shell) commands() []command {
 	add := func(cmd command) {
 		if d, ok := shortcutByID(cmd.key); ok {
 			if cmd.title == "" {
-				cmd.title = d.title
+				cmd.title = tx(d.title)
 			}
 			cmd.hint = s.shortcutHint(cmd.key)
 			cmd.run = func() { d.run(s) }

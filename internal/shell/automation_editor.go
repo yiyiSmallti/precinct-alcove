@@ -139,7 +139,7 @@ func (s *Shell) automationInput(f *autoForm) (app.AutomationInput, error) {
 	if f.mode != "event" {
 		o.Event, o.Place, o.Subject, o.Contains, o.From, o.Except, o.Project = "", "", "", "", "", "", ""
 	}
-	if o.Event != "github.pr_opened" {
+	if o.Event != "github.pr_opened" && !strings.HasPrefix(o.Event, "linear.") {
 		o.IncludeSelf = false
 	}
 	if f.mode == "event" {
@@ -356,12 +356,17 @@ func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 				toggle(c, &o.IncludeSelf).Label("包括我自己新建的 PR")
 				ui.Text(c, "包括我自己（gh 登录的账号）新建的 PR").FontSize(12).TextColor(pal.subtle)
 			})
+		case "linear.issue_created", "linear.issue_moved", "linear.assigned", "linear.mentioned":
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				toggle(c, &o.IncludeSelf).Label(tx("包括我自己"))
+				ui.Text(c, tx("包括我自己（Linear 令牌对应的账号）做的操作")).FontSize(12).TextColor(pal.subtle)
+			})
 		case "github.comment", "github.review", "github.issue_opened", "github.watch":
 			ui.Text(c, "gh 登录的账号自己的操作不会触发，避免任务回复后再次启动自己。").FontSize(11.5).TextColor(pal.subtle)
 		case "file":
 			ui.Text(c, "任务运行期间不会再次启动；运行结束时产生的新改动会并入基线，不会再次触发。").FontSize(11.5).TextColor(pal.subtle)
 		}
-		if strings.HasPrefix(o.Event, "linear.") {
+		if strings.HasPrefix(o.Event, "linear.") && !o.IncludeSelf {
 			ui.Text(c, "Linear 里你自己账号做的改动不会触发，避免任务修改问题后再次启动自己。").FontSize(11.5).TextColor(pal.subtle)
 		}
 		if o.Event == "github.watch" {
