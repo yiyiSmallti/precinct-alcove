@@ -9,8 +9,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/editorx"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/lsp"
 	"github.com/yiyiSmallti/precinct-alcove/internal/filepreview"
 )
 
@@ -34,6 +36,14 @@ type editExtras struct {
 	outlineSyms []editorx.Symbol
 	outlineList ui.ListState
 
+	// What the project's language server adds (fileedit_lsp.go).
+	lang            navTarget
+	outlineByServer bool
+	outlineAsking   bool
+	hoverCancel     func()
+	hoverMD         *markdown.Options
+	overText        bool // the pointer was over the text in the last frame
+
 	nav     navResults
 	navList ui.ListState
 
@@ -48,12 +58,15 @@ type editExtras struct {
 
 // navResults is a search for a name in the workspace.
 type navResults struct {
-	open   bool
-	busy   bool
-	title  string
-	note   string
-	items  []navResultItem
-	cancel func()
+	open  bool
+	busy  bool
+	title string
+	note  string
+	// install is the command that gets the server a search would rather
+	// have asked.
+	install string
+	items   []navResultItem
+	cancel  func()
 }
 
 type navResultItem struct {
@@ -76,6 +89,8 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 		renderEditorGoToLine(c, s.palFor(c), bar, g)
 	}
 	e.st.OnDefinition = func(offset int) { s.lookUp(v, fp, offset, false) }
+	e.st.OnHover = func(r editor.HoverRequest) { s.navHover(fp, e, r) }
+	s.findNav(v, fp, e)
 	e.st.ContextMenu = func(m *ui.Menu) {
 		m.Separator()
 		if m.Item("跳到定义").Chosen() {
@@ -83,6 +98,9 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 		}
 		if m.Item("查找引用").Chosen() {
 			s.lookUp(v, fp, e.st.Cursor(), true)
+		}
+		if e.lang.ready() && m.Item(tx("查看说明")).Chosen() {
+			e.st.Run(editor.ShowHover)
 		}
 		if m.Item("转到行…").Chosen() {
 			e.st.Run(editor.GoToLine)
@@ -160,8 +178,9 @@ func (s *Shell) formatEdit(fp *filePreviewState) {
 	})
 }
 
-// lookUp searches the workspace for the name at offset: where it is defined,
-// or all its uses.
+// lookUp searches for the name at offset: where it is defined, or all its
+// uses. The project's language server is asked first, the workspace's files
+// are read for the name when it cannot tell.
 func (s *Shell) lookUp(v *wsView, fp *filePreviewState, offset int, uses bool) {
 	e := fp.edit
 	if e == nil {
@@ -182,14 +201,12 @@ func (s *Shell) lookUp(v *wsView, fp *filePreviewState, offset int, uses bool) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.nav = navResults{open: true, busy: true, title: kind + "：" + word, cancel: cancel}
-	var found editorx.Lookup
-	s.aside(func() {
-		if uses {
-			found = editorx.FindReferences(ctx, e.root, fp.path, text, word, navResultsMax)
-		} else {
-			found = editorx.FindDefinitions(ctx, e.root, fp.path, text, word)
-		}
-	}, func() {
+	search := navSearch{
+		look: s.navLook(v, e, fp.path), servers: s.languageServers(), docs: s.navDocs(fp.path, e),
+		text: text, offset: offset, word: word, uses: uses,
+	}
+	var found navFound
+	s.aside(func() { found = search.run(ctx) }, func() {
 		stopped := ctx.Err() != nil
 		cancel()
 		if stopped || e.closed {
@@ -197,6 +214,19 @@ func (s *Shell) lookUp(v *wsView, fp *filePreviewState, offset int, uses bool) {
 		}
 		n := &e.nav
 		n.busy, n.cancel = false, nil
+		e.lang = found.target
+		s.askServer(e, found.target, func() {
+			if s.previewOf(v) == fp && !e.closed && e.buf.Version() == search.docs[0].Version {
+				s.lookUp(v, fp, offset, uses)
+			}
+		})
+		if !uses && found.byServer && len(found.References) == 1 {
+			if d := found.References[0]; s.previewOf(v) == fp {
+				n.open = false
+				s.navOpen(v, e, d.File, d.Line, d.Col)
+				return
+			}
+		}
 		if !uses && len(found.Symbols) == 1 {
 			// Only where the user still is: a search can take a while.
 			if d := found.Symbols[0]; s.previewOf(v) == fp {
@@ -224,6 +254,16 @@ func (s *Shell) lookUp(v *wsView, fp *filePreviewState, offset int, uses bool) {
 				n.note = "文件或结果太多"
 			}
 			n.note += "，只查了一部分"
+		}
+		st, _ := s.languageServers().State(found.target.Target)
+		if why := found.byName(st == lsp.Indexing); why != "" && len(n.items) > 0 {
+			if n.note != "" {
+				why += "；" + n.note
+			}
+			n.note = why
+		}
+		if found.target.Server != nil && found.target.Bin == "" {
+			n.install = found.target.Server.Install()
 		}
 	})
 }
@@ -352,6 +392,10 @@ func (s *Shell) editorToolsMenus(c *ui.Context, v *wsView, fp *filePreviewState,
 		if m.Item("格式化文档").Chosen() {
 			s.formatEdit(fp)
 		}
+		if e.lang.Server != nil {
+			m.Separator()
+			s.navMenu(m, v, fp, e)
+		}
 		m.Separator()
 		if fp.meta.Kind == filepreview.KindMarkdown && m.Item("实时预览").Checked(e.mdSplit).Chosen() {
 			e.mdSplit, e.autofocus = !e.mdSplit, true
@@ -371,15 +415,7 @@ func (s *Shell) editorOutlineSidebar(c *ui.Context, pal *palette, v *wsView, fp 
 	if !e.outlineOpen {
 		return
 	}
-	// Read again after each change, one reading at a time.
-	if at := e.buf.Version() + 1; e.outlineAt != at && !e.outlineBusy {
-		e.outlineBusy = true
-		text := e.buf.String()
-		var syms []editorx.Symbol
-		s.aside(func() { syms = editorx.Outline(fp.path, text) }, func() {
-			e.outlineBusy, e.outlineAt, e.outlineSyms = false, at, syms
-		})
-	}
+	s.readOutline(fp, e)
 	t := c.Theme()
 	side := ui.Column(c).Key("editor-outline").Shrink(0).MinHeight(0).Background(pal.card).BorderColor(pal.hairline)
 	if e.tight {
@@ -449,6 +485,15 @@ func (s *Shell) editorNavResultsPanel(c *ui.Context, pal *palette, v *wsView, e 
 		if n.note != "" {
 			ui.Text(c, n.note).FontSize(12).TextColor(t.TextMuted).Padding(4, 12)
 		}
+		if n.install != "" {
+			ui.Row(c).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx("在终端安装：")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, n.install).FontSize(12).Font(pal.mono).Selectable().SingleLine().Ellipsis("…").MinWidth(0)
+				if smallButton(c, btnGhost, tx("复制命令")).Clicked() {
+					s.copyText(n.install)
+				}
+			})
+		}
 		ui.List(c, &e.navList, len(n.items), func(i int) {
 			item := n.items[i]
 			row := ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable()
@@ -460,7 +505,7 @@ func (s *Shell) editorNavResultsPanel(c *ui.Context, pal *palette, v *wsView, e 
 				ui.Text(c, item.Preview).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 			if row.Clicked() {
-				s.openEditAt(v, item.File, item.Line, item.Col)
+				s.navOpen(v, e, item.File, item.Line, item.Col)
 			}
 		}).Grow(1).MinHeight(0).Padding(4, 8)
 	})
@@ -468,7 +513,7 @@ func (s *Shell) editorNavResultsPanel(c *ui.Context, pal *palette, v *wsView, e 
 
 // editorStatusBar renders the bottom status strip with cursor position,
 // indentation, line ending, word wrap toggles, and auto-save status.
-func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, e *fileEdit) {
+func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, v *wsView, fp *filePreviewState, e *fileEdit) {
 	t := c.Theme()
 	pos := e.st.CursorPos()
 	eolLabel := "LF"
@@ -552,6 +597,7 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, e *fileEdit) {
 			e.wrapOverridden, e.autofocus = true, true
 			e.st.SoftWrap = !e.st.SoftWrap
 		}
+		s.navStatus(c, pal, v, fp, e)
 
 		ui.Spacer(c)
 

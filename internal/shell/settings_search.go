@@ -320,6 +320,7 @@ func (s *Shell) settingCommands() []command {
 	row(tabOther, "other:editor", tx("缩进宽度"), "编辑器 缩进 宽度 tab size indent")
 	row(tabOther, "other:editor", tx("自动换行"), "编辑器 换行 word wrap")
 	row(tabOther, "other:editor", tx("行尾符"), "编辑器 换行 LF CRLF EOL")
+	row(tabOther, "other:editor", tx("语言服务"), "编辑器 跳转 定义 引用 大纲 LSP language server gopls pyright")
 	row(tabOther, "other:editor", tx("末尾补齐换行"), "编辑器 换行 final newline")
 	row(tabOther, "other:editor", tx("编辑器字号"), "编辑器 字号 字体大小 font size")
 	row(tabOther, "other:editor", tx("Markdown 并排预览"), "编辑器 Markdown 预览 并排 preview split")

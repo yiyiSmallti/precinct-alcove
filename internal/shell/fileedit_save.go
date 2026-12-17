@@ -92,6 +92,9 @@ func (e *fileEdit) cleanup() {
 	if e.nav.cancel != nil {
 		e.nav.cancel()
 	}
+	if e.hoverCancel != nil {
+		e.hoverCancel()
+	}
 	if e.nbEdit != nil {
 		e.nbEdit.close()
 	}
@@ -468,7 +471,7 @@ func (s *Shell) EditsAside() bool {
 	return s.elsewhere()
 }
 
-// CloseEdits ends the notebooks' Pythons before Alcove quits.
+// CloseEdits ends the notebooks' Pythons and the language servers before Alcove quits.
 func (s *Shell) CloseEdits() {
 	var kernels []*editorx.Kernel
 	s.mu.Lock()
@@ -481,4 +484,5 @@ func (s *Shell) CloseEdits() {
 	for _, k := range kernels {
 		k.Close()
 	}
+	s.closeServers()
 }
