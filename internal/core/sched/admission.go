@@ -40,6 +40,8 @@ func (s *Scheduler) Queue() []Entry {
 	for id := range s.active {
 		t := s.tasks[id]
 		switch {
+		case t.Record:
+			continue
 		case t.State == Queued:
 			out = append(out, Entry{Task: t.clone(), Reason: s.reason(t, now), Orphaned: !s.parentLive(t, now)})
 		case t.Want != nil:

@@ -60,7 +60,12 @@ type Launch struct {
 	// Argv is the command line of another agent than Claude Code and
 	// Codex (the agent page's), its first message on it when it takes one.
 	Argv []string
+	// CLI are the variables that tell the program of the alcove command.
+	CLI []string
 }
+
+// EnvCLI names the alcove command (cli.EnvCommand).
+const EnvCLI = "ALCOVE_CLI_COMMAND"
 
 // LoginShell is the user's login shell: $SHELL, else the platform's.
 func LoginShell() string {
@@ -218,16 +223,16 @@ func (l Launch) Command() []string {
 
 // Env is what Alcove adds to the program's environment.
 func (l Launch) Env() []string {
-	return []string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}
+	return append([]string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}, l.CLI...)
 }
 
 // Dropped are the variables of env a terminal session does not inherit:
-// Alcove's own (ALCOVE_*, but the two it gives) and API keys (*_API_KEY).
+// Alcove's own (ALCOVE_*, but those it gives) and API keys (*_API_KEY).
 func Dropped(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == EnvSession || k == EnvSocket || !validName(k) {
+		if k == EnvSession || k == EnvSocket || k == EnvCLI || !validName(k) {
 			continue
 		}
 		if strings.HasPrefix(k, "ALCOVE_") || strings.HasSuffix(k, "_API_KEY") {

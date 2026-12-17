@@ -212,6 +212,8 @@ type Settings struct {
 	Remote RemoteSettings `json:"remote,omitempty"`
 	// Bots is this device's part in bots' work (ADR 0012 design 4).
 	Bots BotsSettings `json:"bots,omitzero"`
+	// Orchestration limits agents that start agents (orchestration.go).
+	Orchestration Orchestration `json:"orchestration,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -400,6 +402,10 @@ type App struct {
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands   handsState
 	botLive botLive
+	// orch is agents coordinating others (orchestration.go), control the
+	// alcove command's service (control.go).
+	orch    orchState
+	control controlState
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -619,6 +625,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	started.Wait()
 	a.startScheduler(ctx)
+	a.startControl(ctx)
 	go a.runBots(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
 		go a.detectLocalAgentBots(ctx)
@@ -647,6 +654,7 @@ func (a *App) Close() {
 	if a.Mesh != nil {
 		a.Mesh.Close()
 	}
+	a.closeControl()
 	a.queueClose()
 	a.waitsClose()
 	if terms != nil {
@@ -1650,6 +1658,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	if spec.IdleTimeout == 0 {
 		spec.IdleTimeout = a.cfg.RuntimeIdle
 	}
+	spec.HostEnv = append(spec.HostEnv[:len(spec.HostEnv):len(spec.HostEnv)], a.CLIEnv()...)
 	return a.Runtimes.Ensure(ctx, spec)
 }
 

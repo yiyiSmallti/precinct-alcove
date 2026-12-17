@@ -245,7 +245,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", errors.New("登录 shell 里找不到 " + program)
 	}
 	now := time.Now().UTC()
-	resume := meta != nil
+	resume := false
+	if meta != nil {
+		_, resume = h.a.Tasks.Get(wsID, meta.ID) // StartTerminal names a new one itself
+	}
 	if meta == nil {
 		id := "term-" + shortRandHex(8)
 		meta = &tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
@@ -255,17 +258,23 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		}
 	}
 	id := meta.ID
+	folder := w.Dir
+	if wt, err := h.a.taskWorktree(wsID, meta); err != nil {
+		return "", err
+	} else if wt != nil {
+		folder = wt.Dir()
+	}
 	dir := h.a.TerminalDir(id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
-		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: w.Dir, since: time.Now(), ready: program == termsess.Shell,
+		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: folder, since: time.Now(), ready: program == termsess.Shell,
 		repoSession: meta.Terminal.RepoSession, transcript: meta.Terminal.Transcript, agent: meta.Terminal.AgentSession,
 		ledgerStatus: sessexport.StatusIdle, ledgerReady: true}
 	// The folder's HEAD now: a session the ledger cannot read leaves its
 	// diff since then, commits it made included.
-	if head, err := worktree.Head(&worktree.Info{Path: w.Dir}); err == nil {
+	if head, err := worktree.Head(&worktree.Info{Path: folder}); err == nil {
 		t.base = head
 	}
 	// Run again: the ledger's record of the last run is closed (ended when
@@ -310,10 +319,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	}
 	node, hookFile, _ := h.a.TerminalHook()
 	t.codexHooks = program == termsess.Codex && hookFile != ""
-	l := termsess.Launch{Options: options, Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Options: options, Program: program, Dir: folder, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
-		AgentSession: meta.Terminal.AgentSession,
-		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+		AgentSession: meta.Terminal.AgentSession, CLI: h.a.CLIEnv(),
+		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
 	if program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}
@@ -329,10 +338,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	// The program's status reports (OSC 7501) are read on the way from its
 	// pseudo-terminal where Alcove has its own (macOS, Linux); on Windows
 	// MyGo's pseudo-console runs it, without them.
-	opts := vterm.Options{Command: l.Command(), Dir: w.Dir, Env: l.Env()}
+	opts := vterm.Options{Command: l.Command(), Dir: folder, Env: l.Env()}
 	var conn *progstatus.Conn
 	if progstatus.Supported {
-		if conn, err = progstatus.NewConn(l.Command(), w.Dir, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
+		if conn, err = progstatus.NewConn(l.Command(), folder, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
 			server.Close()
 			return "", err
 		}
@@ -376,7 +385,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		last := m
 		last.SessionID = lastRun
 		h.ledgerWrite(t, func() {
-			h.a.ExportTerminalEnd(wsID, id, w.Dir, nil, "", false, true, lastStatus, last)
+			h.a.ExportTerminalEnd(wsID, id, folder, nil, "", false, true, lastStatus, last)
 		})
 	}
 	h.ledgerWrite(t, func() { h.a.ExportTerminalStart(wsID, id, m) })
@@ -1431,4 +1440,37 @@ func e2eDelay(name string) time.Duration {
 		return d
 	}
 	return 0
+}
+
+var _ TerminalDriver = (*HostTerminals)(nil)
+
+// StartTerminal implements TerminalDriver.
+func (h *HostTerminals) StartTerminal(ctx context.Context, start TerminalStart) error {
+	meta := NewTerminalTask(start)
+	_, err := h.launch(ctx, start.Workspace, start.Program, &meta, start.Options)
+	return err
+}
+
+// TerminalText implements TerminalDriver.
+func (h *HostTerminals) TerminalText(_, sessionID string) (string, bool) {
+	t := h.running(sessionID)
+	if t == nil {
+		return "", false
+	}
+	return t.term.Text(), true
+}
+
+// CloseTerminal implements TerminalDriver: hangs the program up, keeping
+// its screen.
+func (h *HostTerminals) CloseTerminal(_ context.Context, _, sessionID string) error {
+	t := h.running(sessionID)
+	if t == nil {
+		return nil
+	}
+	saveScreen(t)
+	h.mu.Lock()
+	t.byAlcove = true
+	h.mu.Unlock()
+	t.term.Close()
+	return nil
 }

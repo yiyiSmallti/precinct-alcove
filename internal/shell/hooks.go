@@ -31,6 +31,8 @@ type windowHooks struct {
 	// OpenPath opens a file with its default application; Reveal shows it
 	// in the file manager; CopyText writes text to the clipboard. Nil hides what needs them.
 	OpenPath func(path string) error
+	// Raise brings the window up (alcove open).
+	Raise    func()
 	Reveal   func(path string)
 	CopyText func(text string)
 	// OnBackground is called (on the UI thread) when Alcove starts or stops

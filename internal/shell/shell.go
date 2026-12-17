@@ -104,6 +104,7 @@ type Shell struct {
 	conversationUI
 	taskPanelUI
 	schedulerUI
+	cliUI
 	usage usageState
 	waitingState
 	browserTabsState

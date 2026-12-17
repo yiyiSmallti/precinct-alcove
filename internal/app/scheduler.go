@@ -153,6 +153,7 @@ func (a *App) startScheduler(ctx context.Context) {
 	q.mu.Lock()
 	ctx, q.stop = context.WithCancel(ctx)
 	q.mu.Unlock()
+	a.startOrchestration(ctx)
 	if _, err := a.Scheduler(); err != nil {
 		// The rest of Alcove works without it.
 		a.scheduleError(err)

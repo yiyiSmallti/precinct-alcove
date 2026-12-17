@@ -1,0 +1,325 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
+)
+
+// What the alcove command and orchestration ask of the window: terminal
+// sessions nobody clicked for, and showing a session or a file.
+
+var (
+	_ app.TerminalDriver = (*Shell)(nil)
+	_ app.WindowDriver   = (*Shell)(nil)
+)
+
+func init() { knownPluginNames[app.OrchestrationPlugin] = "编排" }
+
+// local runs fn on this computer's state, also while another device is
+// shown, and returns once it ran.
+func (s *Shell) local(fn func()) {
+	s.now(func() { s.withLocalState(fn) })
+}
+
+// localView is the view of one of this computer's workspaces, taken from
+// the store when the window has not listed it yet.
+func (s *Shell) localView(ws string) *wsView {
+	if s.find(ws) == nil && !s.hiddenWS[ws] {
+		if w, err := s.App.Workspaces.Find(ws); err == nil {
+			s.workspaces = append(s.workspaces, *w)
+		}
+	}
+	return s.view(ws)
+}
+
+func (s *Shell) localTerm(ws, id string) *taskView {
+	if v := s.views[ws]; v != nil {
+		if tk := v.tasks[id]; tk != nil && tk.term != nil {
+			return tk
+		}
+	}
+	return nil
+}
+
+// StartTerminal implements app.TerminalDriver: the session is listed like
+// any other, but the window stays where the user is.
+func (s *Shell) StartTerminal(ctx context.Context, start app.TerminalStart) error {
+	var ts *termState
+	s.local(func() {
+		v := s.localView(start.Workspace)
+		if v == nil {
+			return
+		}
+		meta := app.NewTerminalTask(start)
+		meta.Terminal.View = viewConversation
+		if !termsess.Rich(start.Program) {
+			meta.Terminal.View = viewTerminal
+		}
+		tk := s.addTask(v, meta)
+		ts = &termState{options: start.Options, conv: termsess.NewConversation(start.Program),
+			rec: &termsess.Records{Dir: s.App.TerminalDir(meta.ID)}, patches: map[string]string{}}
+		tk.term = ts
+		if s.isRemote() {
+			// launchTerminal refuses while another device is shown, for
+			// what the user starts there; this one is this computer's.
+			s.launchLocal(v, tk)
+			return
+		}
+		s.launchTerminal(v, tk, false, false, "")
+	})
+	if ts == nil {
+		return errors.New("找不到工作区")
+	}
+	s.App.BroadcastTerminalStateChanged("terminal.created")
+	for {
+		up, why := false, ""
+		s.local(func() {
+			switch {
+			case ts.term != nil:
+				up = true
+			case ts.launching:
+			case ts.missing:
+				why = "登录 shell 里找不到 " + start.Program
+			case ts.err != "":
+				why = ts.err
+			case ts.starts > 0:
+				up = true // it ran and ended already
+			}
+		})
+		if up {
+			return nil
+		}
+		if why != "" {
+			return errors.New(why)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// launchLocal is launchTerminal for a new session while another device is
+// shown.
+func (s *Shell) launchLocal(v *wsView, tk *taskView) {
+	ts := tk.term
+	ts.launching = true
+	ts.gen++
+	gen, ws, program := ts.gen, v.ws.ID, tk.meta.Terminal.Program
+	go func() {
+		why := s.App.TerminalCheck(context.Background(), ws, program)
+		missing := why == "" && program != termsess.Shell && termsess.Find(context.Background(), program) == ""
+		s.post(func() {
+			s.withLocalState(func() {
+				if why != "" || missing {
+					ts.launching, ts.err, ts.missing = false, why, missing
+					return
+				}
+				s.startProgram(v, tk, gen, false, "")
+			})
+		})
+	}()
+}
+
+// TerminalText implements app.TerminalDriver.
+func (s *Shell) TerminalText(ws, id string) (text string, ok bool) {
+	s.local(func() {
+		if tk := s.localTerm(ws, id); tk != nil && tk.term.term != nil {
+			text, ok = tk.term.term.Text(), true
+		}
+	})
+	return text, ok
+}
+
+// CloseTerminal implements app.TerminalDriver.
+func (s *Shell) CloseTerminal(_ context.Context, ws, id string) error {
+	s.local(func() {
+		if tk := s.localTerm(ws, id); tk != nil {
+			if tk.term.term == nil && tk.term.launching {
+				tk.term.gen++ // what is starting must not come up
+				tk.term.launching, tk.term.err = false, "已停止"
+				return
+			}
+			s.hangUp(s.views[ws], tk)
+		}
+	})
+	return nil
+}
+
+// CLIModels are the models an installed agent offers (agent models).
+func (s *Shell) CLIModels(ctx context.Context, program string) []app.CLIModel {
+	var out []app.CLIModel
+	for _, m := range readCLIModels(ctx, program) {
+		out = append(out, app.CLIModel{ID: m.id, Label: m.label, Efforts: m.efforts})
+	}
+	return out
+}
+
+// TasksListed has the window take up what the alcove command or a worker
+// changed in the lists: workspace ws, its new sessions, and those gone.
+func (s *Shell) TasksListed(ws string, gone ...string) {
+	w, err := s.App.Workspaces.Find(ws)
+	var list []tasks.Task
+	if err == nil {
+		list, _ = s.App.Tasks.List(ws)
+	}
+	s.post(func() {
+		s.withLocalState(func() {
+			if err != nil {
+				s.dropWorkspace(ws)
+				return
+			}
+			v := s.localView(ws)
+			if v == nil {
+				return // removed on screen, waiting on its undo
+			}
+			v.ws = *w
+			for i := range s.workspaces {
+				if s.workspaces[i].ID == ws {
+					s.workspaces[i] = *w
+				}
+			}
+			for _, t := range list {
+				if v.tasks[t.ID] == nil && !s.hiddenTasks[ws+"\x00"+t.ID] {
+					if !s.indexed(ws, t.ID) {
+						s.index[ws] = append(s.index[ws], t)
+					}
+					s.addTask(v, t)
+				}
+			}
+			for _, id := range gone {
+				tk := v.tasks[id]
+				if tk == nil {
+					continue
+				}
+				// A save of it still on its way must not bring it back.
+				keys, gen := []string{ws + "\x00" + id, ws + "\x00" + id + "\x00meta"}, s.saves.next()
+				go s.saves.remove(keys, gen, func() error { return s.App.Tasks.Remove(ws, id) })
+				s.removeTaskView(v, tk)
+			}
+		})
+	})
+}
+
+// dropWorkspace forgets a workspace that was removed outside the window.
+func (s *Shell) dropWorkspace(ws string) {
+	if v := s.views[ws]; v != nil {
+		s.hangUpWorkspace(v)
+	}
+	delete(s.views, ws)
+	delete(s.index, ws)
+	for i := range s.workspaces {
+		if s.workspaces[i].ID == ws {
+			s.workspaces = append(s.workspaces[:i:i], s.workspaces[i+1:]...)
+			break
+		}
+	}
+	if s.isRemote() {
+		return // what is shown is another device's
+	}
+	if s.curWS == ws {
+		s.curWS = s.scratchID
+	}
+	if s.curProj == ws {
+		s.curProj = ""
+		if ps := s.projects(); len(ps) > 0 {
+			s.curProj = ps[0].ID
+		}
+	}
+	if s.page == pageWS+ws {
+		s.page = ""
+		s.openFirst()
+	}
+}
+
+// ShowSession implements app.WindowDriver: "" for both only brings the
+// window up.
+func (s *Shell) ShowSession(ws, id string) error {
+	var err error
+	s.now(func() {
+		if ws == "" {
+			return
+		}
+		if s.isRemote() {
+			err = errors.New("窗口正在看另一台设备，先切回本机")
+			return
+		}
+		v := s.localView(ws)
+		switch {
+		case v == nil:
+			err = errors.New("找不到工作区")
+		case id == "":
+			v.current = ""
+			s.focus(ws)
+		case v.tasks[id] == nil:
+			err = errors.New("窗口里没有这个会话")
+		default:
+			s.openTask(v, id)
+		}
+	})
+	if err == nil {
+		s.raise()
+	}
+	return err
+}
+
+// ShowFile implements app.WindowDriver.
+func (s *Shell) ShowFile(ws, path string) error {
+	if ws == "" {
+		s.openDefault(path)
+		return nil
+	}
+	if err := s.ShowSession(ws, ""); err != nil {
+		return err
+	}
+	s.openPath(ws, path)
+	return nil
+}
+
+func (s *Shell) raise() {
+	if s.Raise != nil && s.Post != nil {
+		s.Post(s.Raise)
+	}
+}
+
+// orchestrationControls are what the user can do with a run or a task of
+// orchestration: open the conversation its worker has, and its buttons.
+// Those that end something ask once more. A decision's options are drawn
+// with every other choice of the user's (panelChoices).
+func (s *Shell) orchestrationControls(c *ui.Context, task *app.PanelTask) {
+	if task.Plugin != app.OrchestrationPlugin || taskWaitsForChoice(task) {
+		return
+	}
+	var v *wsView
+	if task.Session != "" && !s.isRemote() {
+		if v = s.view(task.WorkspaceID); v != nil && v.tasks[task.Session] == nil {
+			v = nil
+		}
+	}
+	if v == nil && len(task.Actions) == 0 {
+		return
+	}
+	ui.Row(c).Gap(8).Wrap().Children(func() {
+		if v != nil && smallButton(c, btnSecondary, "打开执行者会话").Clicked() {
+			s.openTask(v, task.Session)
+		}
+		for _, a := range task.Actions {
+			key, label := "orch:"+task.ID+":"+a.ID, a.Label
+			ends := a.Style == "danger"
+			if ends && s.danger.waiting(key) {
+				label = "确认" + label
+			}
+			if rowButton(c, a.Style, label, true).Key(key).Clicked() && (!ends || s.danger.press(key)) {
+				s.PanelActionClick(task.Plugin, task.ID, a.ID)
+			}
+		}
+	})
+}
