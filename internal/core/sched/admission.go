@@ -128,7 +128,7 @@ func (s *Scheduler) reason(t Task, now time.Time) string {
 	for id := range s.active {
 		other := s.tasks[id]
 		if id != t.ID && t.Folder != "" && t.Folder == other.Folder && (other.State == Running || other.State == Queued && other.Sequence < t.Sequence) {
-			return "同一文件夹或工作树正在排队"
+			return "同一文件夹或分支正在排队"
 		}
 	}
 	if t.Card != "" && t.CardsPerDay > 0 && !daily[t.Card] && len(t.Runs) == 0 && len(daily) >= t.CardsPerDay {
