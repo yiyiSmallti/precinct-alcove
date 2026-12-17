@@ -27,6 +27,7 @@ const (
 	notifCategoryWaiting
 	notifCategoryBell
 	notifCategoryTest
+	notifCategoryDevice // has switches of its own, asked before
 )
 
 // notificationsUI holds notification settings view state, Dock badge dedupe,
@@ -335,6 +336,9 @@ func (s *Shell) notifyTerminalTurn(tk *taskView, waiting bool) {
 	kind, message := mesh.AlertDone, "本轮处理已结束"
 	if waiting {
 		kind, message = mesh.AlertQuestion, "终端里的任务等你处理"
+	}
+	if !waiting {
+		s.turnEnded(tk)
 	}
 	s.notifyTaskAlert(mesh.TaskAlert{Session: tk.meta.ID, Kind: kind, Message: message})
 }

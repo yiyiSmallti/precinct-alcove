@@ -46,7 +46,7 @@ func (s *Shell) autoUpdateAgent() {
 		}
 	}
 	now := time.Now()
-	for _, a := range st.report.Agents {
+	for _, a := range s.agentReport(st.report).Agents {
 		if !canAutoUpdate(a) || !st.autoTried[a.ID].due(a.Latest, now) || s.agentInUse(a.ID) {
 			continue
 		}
@@ -63,7 +63,7 @@ func (s *Shell) autoUpdateAgent() {
 // by itself.
 func (s *Shell) armAutoUpdate() {
 	st := &s.agents
-	if st.autoTimer || !wantsAutoUpdate(st.report) {
+	if st.autoTimer || !wantsAutoUpdate(s.agentReport(st.report)) {
 		return
 	}
 	st.autoTimer = true

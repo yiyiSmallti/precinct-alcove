@@ -122,7 +122,7 @@ func (s *Shell) newAutomation(bot string) {
 		ws = v.ws.ID
 	}
 	s.autos.err = ""
-	s.autos.editing = &autoForm{autoEditor: newAutoEditor(), bot: bot, ws: ws, at: "09:00", day: 1}
+	s.autos.editing = &autoForm{autoEditor: s.newAutoDefaults(), bot: bot, ws: ws, at: "09:00", day: 1}
 }
 
 // editAutomation opens the form on an automation the list shows.

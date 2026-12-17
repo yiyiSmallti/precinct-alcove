@@ -81,6 +81,11 @@ type NotificationSettings struct {
 	CustomSoundPath     string `json:"customSoundPath,omitempty"`
 	Volume              *int   `json:"volume,omitempty"`
 	DockWaitingBadge    *bool  `json:"dockWaitingBadge,omitempty"`
+	// News about this computer and the user's other devices.
+	DiskLow      *bool `json:"diskLow,omitempty"`
+	ChatLarge    *bool `json:"chatLarge,omitempty"`
+	HiddenTabs   *bool `json:"hiddenTabs,omitempty"`
+	DeviceStatus *bool `json:"deviceStatus,omitempty"`
 }
 
 // ResolvedNotificationSettings holds NotificationSettings with all defaults applied.
@@ -94,6 +99,10 @@ type ResolvedNotificationSettings struct {
 	CustomSoundPath     string
 	Volume              int
 	DockWaitingBadge    bool
+	DiskLow             bool
+	ChatLarge           bool
+	HiddenTabs          bool
+	DeviceStatus        bool
 }
 
 // BoolPtr returns a pointer to v.
@@ -137,6 +146,10 @@ func (n NotificationSettings) Resolve() ResolvedNotificationSettings {
 		CustomSoundPath:     customPath,
 		Volume:              vol,
 		DockWaitingBadge:    boolOr(n.DockWaitingBadge, false),
+		DiskLow:             boolOr(n.DiskLow, false),
+		ChatLarge:           boolOr(n.ChatLarge, false),
+		HiddenTabs:          boolOr(n.HiddenTabs, false),
+		DeviceStatus:        boolOr(n.DeviceStatus, false),
 	}
 }
 

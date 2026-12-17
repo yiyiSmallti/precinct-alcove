@@ -309,6 +309,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
 			s.quotaStopped(v, t)
+			s.turnEnded(t)
 			s.archiveTaskOutputs(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
 			if dispatchNext == "" {

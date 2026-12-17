@@ -117,6 +117,7 @@ type Shell struct {
 	taskPanelUI
 	schedulerUI
 	cliUI
+	moreUI
 	usage usageState
 	cli   cliStatus
 	// StatusPorts returns cached local port labels without blocking the UI.
@@ -495,6 +496,7 @@ func (s *Shell) Load() {
 		s.App.OnBotDraft = s.onBotDraft
 	}
 	s.reload()
+	s.post(func() { s.armDeviceWatch(watchFirst) })
 	s.loadSpace()
 	s.restoreTerminals()
 	s.refreshPeers()

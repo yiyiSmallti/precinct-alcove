@@ -119,6 +119,14 @@ func (s *Shell) cliSettings(c *ui.Context, pal *palette) {
 		}
 		s.orchestrationLimit(c, pal, tx("同时工作的执行者"), tx("超过的排队，前面的做完再开始"), &s.cliLimits.Workers, []int{1, 2, 3, 4, 6, 8, 12, 16, 24})
 		s.orchestrationLimit(c, pal, tx("执行者嵌套层数"), tx("主控派的是第 1 层，设为 1 执行者就不能再派"), &s.cliLimits.Depth, []int{1, 2, 3, 4, 5, 6})
+		settingToggle(c, pal, tx("做完后自动关闭终端"), tx("做完后自动关闭终端"), tx("执行者做完约 2 分钟后关掉它的终端，对话会保留。在独立副本里的一直留着。"), !s.cliLimits.KeepWorkers, func(on bool) {
+			s.cliLimits.KeepWorkers = !on
+			s.saveOrchestration()
+		})
+		settingToggle(c, pal, tx("主控可以替执行者审批"), tx("主控可以替执行者审批"), tx("派任务的 Agent 可以允许执行者的单次操作，不再等你点。每次都会通知你理由。只在信任它们时打开。"), s.cliLimits.Approve, func(on bool) {
+			s.cliLimits.Approve = on
+			s.saveOrchestration()
+		})
 	})
 }
 
@@ -226,14 +234,16 @@ func (s *Shell) orchestrationLimit(c *ui.Context, pal *palette, label, hint stri
 			for _, n := range choices {
 				if m.Item(strconv.Itoa(n)).Radio(n == *value).Chosen() && *value != n {
 					*value = n
-					limits := s.cliLimits
-					go func() {
-						if err := s.App.SetOrchestration(limits); err != nil {
-							s.post(func() { s.notice = tx("保存编排上限失败：") + describe(err) })
-						}
-					}()
+					s.saveOrchestration()
 				}
 			}
 		})
 	})
+}
+
+// saveOrchestration saves them where the window's own copy of the settings
+// has them too: what it saves next must not undo this.
+func (s *Shell) saveOrchestration() {
+	limits := s.cliLimits
+	s.updateDeviceSettings(func(st *app.Settings) { st.Orchestration = limits })
 }

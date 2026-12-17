@@ -572,6 +572,7 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 	curSettings, _ := a.Settings()
+	startMore(curSettings.More)
 	listenAddr := cfg.MeshListenAddr
 	if listenAddr == "" {
 		listenAddr = curSettings.Remote.ListenAddr
@@ -596,9 +597,10 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	m.ConfigureNetwork(curSettings.Remote.Punch, curSettings.Remote.AccountLocalOnly, curSettings.Remote.SignalURL)
+	a.Mesh = m
+	a.applyMore(curSettings.More)
 	m.Handler = a
 	m.PluginMessages = a.pluginMessage
-	a.Mesh = m
 	a.Screen = screen.New(m)
 	a.initBots()
 	a.initConnectors()
@@ -738,6 +740,7 @@ func (a *App) Start(ctx context.Context) error {
 func (a *App) Close() {
 	a.Power.Set(false)
 	a.StopWebClient()
+	speech.UnloadModel()
 	a.closeAutomations()
 	if a.ChatLinks.Manager != nil {
 		a.ChatLinks.Close()
@@ -2420,6 +2423,12 @@ func (a *App) SaveSettings(s Settings) error {
 		a.grantsMu.Lock()
 		a.choices = nil
 		a.grantsMu.Unlock()
+	}
+	if err == nil {
+		a.applyMore(s.More)
+		if v := s.Voice.Normalized(); !v.Enabled || v.Engine != speech.EngineLocal || v.KeepModelMinutes == 0 {
+			speech.UnloadModel()
+		}
 	}
 	if err == nil && a.Mesh != nil {
 		if s.Remote.Disabled {

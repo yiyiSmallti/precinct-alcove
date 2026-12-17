@@ -1005,6 +1005,10 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s.Interface = cur.Interface
 			// And this device's browser, which its own window sets.
 			s.Browser = cur.Browser
+			// Who may approve for the user, what may be published and where
+			// pairing codes point are set on the device itself only.
+			s.More = cur.More
+			s.Orchestration = cur.Orchestration
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL
