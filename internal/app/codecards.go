@@ -206,6 +206,12 @@ func (a *App) addHostedExec(h *mesh.HostedHand, ex mesh.HostExec) {
 	defer a.hands.mu.Unlock()
 	for i, e := range h.Executors {
 		if e.SessionID == ex.SessionID {
+			ex.Tokens, ex.UsageSeq = e.Tokens, e.UsageSeq
+			if ex.Cwd == "" {
+				// Queued, so its runtime was not known to the caller; it
+				// may have started since (hostedStarted).
+				ex = e
+			}
 			h.Executors[i] = ex
 			return
 		}
@@ -249,6 +255,7 @@ func (a *App) notifySessionIdle(plugin string, ev map[string]any) {
 	req := mesh.HandIdleRequest{HandRef: ref, WorkspaceID: ws, SessionID: sid}
 	req.Text, _ = ev["text"].(string)
 	req.Error, _ = ev["error"].(string)
+	req.Tokens = a.hostedTokens(ref.CardID, sid)
 	if home == a.Identity.ID {
 		if err := a.handIdleHome(home, req); err != nil {
 			a.pluginLog("host", "warn", "a coding card's turn: "+err.Error())
@@ -358,6 +365,7 @@ func (a *App) handIdleHome(device string, req mesh.HandIdleRequest) error {
 	if err != nil || c.Assignee != req.BotID || c.Hand == nil || c.Hand.Device != device {
 		return errCard("卡片 %s 的手不在这台设备上", req.CardID)
 	}
+	a.chargeHand(req.CardID, device, req.SessionID, req.Tokens)
 	// The executor itself may not be on the card yet: its first turn can end
 	// before remote.task.start's answer is recorded here. The device holds
 	// the card's hand, and it ran the executor for this card.

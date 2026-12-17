@@ -492,6 +492,7 @@ func New(cfg Config) (*App, error) {
 			return
 		}
 		a.tapEvent(id, e)
+		a.scheduleUsage(id, e)
 		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)
 		a.exportEvent(id, e)
@@ -649,6 +650,7 @@ func (a *App) Start(ctx context.Context) error {
 		}
 	}
 	started.Wait()
+	a.startScheduler(ctx)
 	go a.runBots(ctx)
 	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {

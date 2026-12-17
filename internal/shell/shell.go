@@ -113,6 +113,7 @@ type Shell struct {
 	slashState
 	conversationUI
 	taskPanelUI
+	schedulerUI
 	usage usageState
 	waitingState
 	notifications notificationsUI

@@ -132,6 +132,8 @@ type Card struct {
 	ReviewedChild bool `json:"reviewedChild,omitempty"`
 	// FromPeer prevents a remote origin id from selecting a local reviewer.
 	FromPeer bool `json:"fromPeer,omitempty"`
+	// Incremented on reassignment, including when sent back to an earlier Bot.
+	ScheduleGeneration uint64 `json:"scheduleGeneration,omitempty"`
 	// Delivered is set once the bot's brain has the card (onCardAssigned);
 	// Answers are the owner's answers to its questions, each delivered
 	// once the brain has it.
@@ -193,6 +195,9 @@ type HandExec struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId"`
 	Executor    string `json:"executor"`
+	// Tokens is what the card's budget was charged for this session so
+	// far, when it runs on another device.
+	Tokens int `json:"tokens,omitempty"`
 }
 
 // Candidate is one device as the placement saw it: OK ones could take the
