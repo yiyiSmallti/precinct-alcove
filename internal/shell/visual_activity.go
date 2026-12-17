@@ -64,20 +64,20 @@ func activityBar(c *ui.Context, pal *palette, parts []activityPart, selected *st
 
 type turnActivity struct{ done, running, failed, stopped, agents, childSteps int }
 
-func stepStatus(e *events.Entry) string {
+func (tk *taskView) stepStatus(e *events.Entry) string {
 	switch {
 	case e.Busy():
 		return wordRunning
-	case e.AgentStatus == "stopped":
+	case e.AgentStatus == "stopped" || tk.cut[e.Key]:
 		return wordStopped
-	case e.IsError || e.AgentStatus == "error" || e.AgentStatus == "failed":
+	case tk.unresolved(e) || e.AgentStatus == "error" || e.AgentStatus == "failed":
 		return wordFailed
 	default:
 		return wordDone
 	}
 }
 
-func latestActivity(es []*events.Entry) turnActivity {
+func (tk *taskView) latestActivity(es []*events.Entry) turnActivity {
 	var a turnActivity
 	for i := len(es) - 1; i >= 0; i-- {
 		e := es[i]
@@ -91,7 +91,7 @@ func latestActivity(es []*events.Entry) turnActivity {
 			a.agents++
 			a.childSteps += e.AgentSteps
 		}
-		switch stepStatus(e) {
+		switch tk.stepStatus(e) {
 		case wordRunning:
 			a.running++
 		case wordStopped:
@@ -113,7 +113,7 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 		return true
 	}
 	es := displayEntries(tk)
-	a := latestActivity(es)
+	a := tk.latestActivity(es)
 	n := a.done + a.running + a.failed + a.stopped
 	if n == 0 {
 		return false
@@ -203,11 +203,14 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 		ui.Scroll(c).MaxHeight(164).Padding(4, 0, 0).Children(func() {
 			count := 0
 			for _, e := range es[start+1:] {
-				if e.Kind != events.Tool || stepStatus(e) != *filter {
+				if e.Kind != events.Tool || tk.stepStatus(e) != *filter {
 					continue
 				}
 				count++
-				brief, _ := stepBrief(e)
+				brief, _ := s.stepLabel(v, tk, e)
+				if note := tk.commandNote(e); note != "" {
+					brief += " · " + note
+				}
 				text := toolVerb(e.ToolName)
 				if e.Agent != "" {
 					text = "子代理"

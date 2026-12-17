@@ -121,7 +121,7 @@ func TestVisualConversation(t *testing.T) {
 }
 
 func TestLatestActivity(t *testing.T) {
-	a := latestActivity([]*events.Entry{
+	a := (&taskView{}).latestActivity([]*events.Entry{
 		{Kind: events.Tool, Done: true}, {Kind: events.User}, {Kind: events.Tool, Done: true},
 		{Kind: events.Tool, Done: true, Agent: "a", AgentSteps: 3, AgentStatus: "running"},
 		{Kind: events.Tool, Done: true, IsError: true}, {Kind: events.Tool, Done: true, Agent: "b", AgentStatus: "stopped"},
