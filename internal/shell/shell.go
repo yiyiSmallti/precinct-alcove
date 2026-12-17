@@ -1735,7 +1735,11 @@ func providerName(id string) string {
 func describe(err error) string {
 	var launch *alrt.LaunchError
 	if errors.As(err, &launch) {
-		return launch.Error()
+		hint, cause := tx(launch.Hint), ""
+		if launch.Cause != nil {
+			cause = tx(launch.Cause.Error())
+		}
+		return fmt.Sprintf(tx("%s（%s）"), hint, cause)
 	}
 	switch {
 	case errors.Is(err, workspace.ErrTaken):
@@ -1750,6 +1754,9 @@ func describe(err error) string {
 		return tx("它已被移动或删除")
 	case errors.Is(err, fs.ErrPermission):
 		return tx("Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权")
+	}
+	if text := tx(err.Error()); text != err.Error() {
+		return text
 	}
 	return fmt.Sprint(err)
 }

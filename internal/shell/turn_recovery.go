@@ -72,14 +72,14 @@ func (s *Shell) StartRecovery() {
 	offline := !app.NetworkUp()
 	s.post(func() {
 		if err != nil {
-			s.notice = "无法读取回合恢复记录：" + describe(err)
+			s.notice = tx("无法读取回合恢复记录：") + describe(err)
 			return
 		}
 		if s.startErr != "" || s.recovery.store != nil || s.quitting.Load() {
 			return
 		}
 		if store.Damaged != "" {
-			s.notice = store.Damaged
+			s.notice = damagedText(store.Damaged)
 		}
 		ctx, quit := context.WithCancel(context.Background())
 		s.recovery = recoveryState{ctx: ctx, quit: quit, store: store, offline: offline, turns: map[*taskView]*turnWatch{}, slots: make(chan struct{}, 3), lastBeat: s.nowT()}
@@ -159,7 +159,7 @@ func (s *Shell) autoAllowed(w *turnWatch) bool {
 
 func (s *Shell) persistTurn(r app.RecoveryTurn, keep bool) bool {
 	if err := s.recovery.store.Record(r, keep); err != nil {
-		s.notice = "无法保存回合恢复记录：" + describe(err)
+		s.notice = tx("无法保存回合恢复记录：") + describe(err)
 		return false
 	}
 	return true
@@ -319,7 +319,7 @@ func (s *Shell) lostTurn(v *wsView, t *taskView, id string, err error) {
 	w.due = s.nowT().Add(crash.Delay)
 	if crash.Delay == 0 {
 		if w.idleOnly {
-			s.notice = w.note
+			s.notice = recoveryNoteText(w.note)
 			s.forgetTurn(t)
 			return
 		}
@@ -500,7 +500,7 @@ func (s *Shell) openForResume(v *wsView, t *taskView, w *turnWatch, manual bool)
 						w.note += "（" + describe(err) + "）"
 					}
 					if w.idleOnly {
-						s.notice = w.note
+						s.notice = recoveryNoteText(w.note)
 						s.forgetTurn(t)
 					}
 					return
