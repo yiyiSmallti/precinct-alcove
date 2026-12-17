@@ -106,6 +106,22 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 // one.
 func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
 	col := ui.Column(c).Grow(1).Basis(0).MinWidth(0)
+	// With the sidebar put away (by hand, by width, or on settings) the sheet
+	// stands right after the rail, which is narrower than the window's
+	// buttons: it starts below them, as the rail and the sidebar do, and the
+	// strip above it moves the window.
+	if bar := c.TitleBar(); bar.Height > gutter && bar.Left > railW+2*gutter && !s.sidebarShown(c) {
+		col.Children(func() {
+			ui.Row(c).Height(bar.Height - gutter).Shrink(0).DragWindow()
+			s.sheetBody(c, pal, ui.Column(c).Grow(1).MinHeight(0), page)
+		})
+		return
+	}
+	s.sheetBody(c, pal, col, page)
+}
+
+// sheetBody is the page on the sheet itself.
+func (s *Shell) sheetBody(c *ui.Context, pal *palette, col ui.Element, page func()) {
 	sheet(pal, col).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
