@@ -113,19 +113,41 @@ func gitInput(t *taskView, id string) *app.GitInput {
 	return in
 }
 
+func gitActionTitle(a app.GitAction) string {
+	switch a.ID {
+	case "commitMessage":
+		return tx("生成提交信息")
+	case "pullRequest":
+		return tx("生成 PR 标题和正文")
+	case "branchName":
+		return tx("生成分支名")
+	case "fixCommitFailure":
+		return tx("修复提交失败")
+	case "fixPushFailure":
+		return tx("修复推送失败")
+	case "fixChecks":
+		return tx("修复 CI 检查")
+	case "resolveConflicts":
+		return tx("解决冲突")
+	case "resolveComments":
+		return tx("处理 PR 评论")
+	}
+	return a.Label
+}
+
 func gitActionPicker(c *ui.Context, id string, enabled bool) app.GitAction {
 	a := app.GitActions[0]
 	var labels []string
 	for _, candidate := range app.GitActions {
-		labels = append(labels, candidate.Label)
+		labels = append(labels, gitActionTitle(candidate))
 		if candidate.ID == id {
 			a = candidate
 		}
 	}
-	value := a.Label
-	if ui.Select(c, &value, labels).Width(240).Label("Git 动作").Disabled(!enabled).Changed() {
+	value := gitActionTitle(a)
+	if ui.Select(c, &value, labels).Width(240).Label(tx("Git 动作")).Disabled(!enabled).Changed() {
 		for _, candidate := range app.GitActions {
-			if value == candidate.Label {
+			if value == gitActionTitle(candidate) {
 				return candidate
 			}
 		}

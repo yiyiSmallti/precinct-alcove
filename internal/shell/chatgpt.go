@@ -17,22 +17,22 @@ type chatGPTLoginUI struct {
 func (s *Shell) chatGPTForm(c *ui.Context, pal *palette) {
 	f := &s.form
 	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-		msg, ink := "用 ChatGPT 账号连接内置 Index，无需 API 密钥。名称可留空。", pal.subtle
+		msg, ink := tx("用 ChatGPT 账号连接内置 Index，无需 API 密钥。名称可留空。"), pal.subtle
 		switch {
 		case s.isRemote():
-			msg = "请在运行 Alcove 的电脑上登录 ChatGPT。"
+			msg = tx("请在运行 Alcove 的电脑上登录 ChatGPT。")
 		case f.err != "":
 			msg, ink = f.err, c.Theme().Danger
 		case f.saving:
-			msg = "正在保存 ChatGPT 连接…"
+			msg = tx("正在保存 ChatGPT 连接…")
 		case f.chatGPT != nil:
-			msg = "请在浏览器中完成授权，返回后会自动连接。"
+			msg = tx("请在浏览器中完成授权，返回后会自动连接。")
 		}
 		ui.Text(c, msg).FontSize(12.5).TextColor(ink).Grow(1).MinWidth(0).Selectable()
 		if f.saving || f.chatGPT != nil {
 			ui.Spinner(c)
 		}
-		if usableButton(c, btnSecondary, "取消", !f.saving).Clicked() {
+		if usableButton(c, btnSecondary, tx("取消"), !f.saving).Clicked() {
 			s.dropForm()
 			return
 		}
@@ -40,10 +40,10 @@ func (s *Shell) chatGPTForm(c *ui.Context, pal *palette) {
 			return
 		}
 		if run := f.chatGPT; run != nil {
-			if run.url != "" && button(c, btnSecondary, "重新打开浏览器").Clicked() {
+			if run.url != "" && button(c, btnSecondary, tx("重新打开浏览器")).Clicked() {
 				openURL(run.url)
 			}
-		} else if button(c, btnPrimary, "使用 ChatGPT 登录").Clicked() {
+		} else if button(c, btnPrimary, tx("使用 ChatGPT 登录")).Clicked() {
 			s.startChatGPT()
 		}
 	})

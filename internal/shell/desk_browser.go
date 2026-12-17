@@ -93,6 +93,7 @@ func (s *Shell) finishBrowserReturn(v *wsView, w *deskWindow, page *browserTab, 
 		page.url = w.browser.url
 	}
 	page.address = shownURL(page.url)
+	s.inherit(v.ws.ID, page, w.browser)
 	s.extraWeb[v.ws.ID+"|"+w.tab.Resource] = page
 	w.browser = nil
 	s.returnDesk(v, w)

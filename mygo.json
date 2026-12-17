@@ -19,7 +19,7 @@
     "infoPlist": {
       "LSApplicationCategoryType": "public.app-category.productivity",
       "NSCameraUsageDescription": "允许内置浏览器中经你授权的网站使用相机。",
-      "NSMicrophoneUsageDescription": "允许内置浏览器中经你授权的网站使用麦克风。"
+      "NSMicrophoneUsageDescription": "Alcove 只在你按下语音输入时录音，用来把你说的话转成文字；内置浏览器中经你授权的网站也会使用麦克风。"
     }
   },
   "windows": {

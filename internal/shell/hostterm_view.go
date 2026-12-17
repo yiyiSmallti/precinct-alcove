@@ -152,7 +152,10 @@ func (c *frameConn) Close() error {
 // resumeHostTerminal opens again a session the resident host ran: claude
 // and codex go on with their agent session (UI thread).
 func (s *Shell) resumeHostTerminal(v *wsView, tk *taskView) {
-	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	if !s.canControlDesktop() {
+		return
+	}
+	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.remote.activeID
 	if tk.hostScreen != nil {
 		tk.hostScreen.close()
 		tk.hostScreen = nil
@@ -165,9 +168,12 @@ func (s *Shell) resumeHostTerminal(v *wsView, tk *taskView) {
 			err = rc.Call(ctx, mesh.MethodTerminalResume, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid}, nil)
 		}
 		s.post(func() {
+			if s.remote.activeID != hostID || s.views[wsID] != v {
+				return
+			}
 			if err != nil {
 				if vv := s.views[wsID]; vv != nil {
-					vv.err = "在宿主上继续终端会话失败：" + describe(err)
+					vv.err = tx("在宿主上继续终端会话失败：") + describe(err)
 				}
 				return
 			}
@@ -200,12 +206,20 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 		}
 		return hs
 	}
-	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
+	wsID, sid, rc := v.ws.ID, tk.meta.ID, s.remote.activeClient
+	control := s.canControlDesktop()
 	conn := newFrameConn(func(b []byte) {
+		if !control || !clientAlive(rc) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
-			rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil)
+		if err := rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: wsID, SessionID: sid, Data: b}, nil); err != nil {
+			s.post(func() {
+				if s.remote.activeClient == rc {
+					s.notice = "终端输入失败：" + describe(err)
+				}
+			})
 		}
 	})
 	hs := &hostScreen{conn: conn, wsID: wsID, sid: sid}
@@ -222,16 +236,17 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 // watchHost asks the host for the session's screen on the current
 // connection. The caller holds s.mu.
 func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
-	wsID, sid, hostID := v.ws.ID, tk.meta.ID, s.hostID
-	hs.client = s.remote.activeClient
+	wsID, sid, rc := v.ws.ID, tk.meta.ID, s.remote.activeClient
+	hs.client = rc
+	if rc == nil {
+		hs.err = "正在重新连接"
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		rc, err := s.App.Mesh.Connect(ctx, hostID)
 		var resp mesh.TerminalWatchResponse
-		if err == nil {
-			err = rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: wsID, SessionID: sid, Watch: true}, &resp)
-		}
+		err := rc.Call(ctx, mesh.MethodTerminalWatch, mesh.TerminalWatchRequest{WorkspaceID: wsID, SessionID: sid, Watch: true}, &resp)
 		s.post(func() {
 			if err != nil {
 				hs.err = describe(err)
@@ -283,9 +298,9 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	if meta != nil && meta.Program != termsess.Shell {
 		mark = func() { s.agentFace(c, meta.Program, headFace) }
 	}
-	sub := s.wsName(v.ws) + " · 在常驻宿主上运行"
+	sub := s.wsName(v.ws) + " · " + s.remote.activeName
 	if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
-		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + " · 终端会话"
+		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + tx(" · 终端会话")
 	}
 	pageHeader(c, pal, head{mark: mark, title: tk.meta.Title, status: func() {
 		headMeta(c, pal, sub)
@@ -301,11 +316,11 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			})
 		}
 		s.switchAgentButton(c, pal, v, tk)
-		if meta != nil && meta.Exited && button(c, btnSecondary, "继续").Clicked() {
+		if meta != nil && meta.Exited && s.canControlDesktop() && button(c, btnSecondary, tx("继续")).Clicked() {
 			s.resumeHostTerminal(v, tk)
 		}
 		s.sideToggleButton(c, pal, v)
-		more := iconButton(c, pal, icMore, "更多", false)
+		more := iconButton(c, pal, icMore, tx("更多"), false)
 		more.PopoverMenuButton(func(mn *ui.Menu) {
 			s.switchMenu(mn, v, tk)
 		})
@@ -313,7 +328,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	s.sideColumn(c, pal, v, tk, func() {
 		switch {
 		case hs.err != "":
-			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
+			ui.Text(c, tx("看不到宿主上的终端：")+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 		case hs.term != nil:
 			ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
 				v.desk.focusScreen(vterm.View(c, hs.term).Fill(), tk.meta.ID)

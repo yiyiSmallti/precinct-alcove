@@ -17,6 +17,7 @@ package events
 
 import (
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -1153,6 +1154,8 @@ type Snapshot struct {
 	Usage     *Usage       `json:"usage,omitempty"`
 	UsageLog  []UsageEntry `json:"usageLog,omitempty"`
 	Entries   []Entry      `json:"entries"`
+	// Live is set by LiveSnapshot only.
+	Live *LiveState `json:"live,omitempty"`
 }
 
 // Snapshot returns the finished part of s: entries still streaming are
@@ -1196,11 +1199,19 @@ func (s *Session) RestoreLive(snap Snapshot) {
 		s.Usage = *snap.Usage
 	}
 	s.UsageLog = append([]UsageEntry(nil), snap.UsageLog...)
-	for i := range snap.Entries {
-		e := snap.Entries[i]
+	if snap.Live != nil {
+		maps.Copy(s.attempts, snap.Live.Attempts)
+		for _, prefix := range snap.Live.Settled {
+			s.settled[prefix] = true
+		}
+	}
+	snap.eachEntry(func(e Entry, l *LiveEntry) {
 		s.add(&e)
 		s.restoreCall(&e)
-	}
+		if l != nil {
+			s.restoreStream(&e, l)
+		}
+	})
 }
 
 // restoreCall finds a restored tool call by its id again, as Call does for

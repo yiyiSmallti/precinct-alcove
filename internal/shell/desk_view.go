@@ -352,7 +352,7 @@ func (s *Shell) deskAdd(m *ui.Menu, v *wsView, n *tabs.Node) {
 		}
 	}).Disabled(len(v.tasks) == 0)
 	local := !s.isRemote() || s.showsHost()
-	if local && m.Item("新终端").Chosen() {
+	if m.Item("新终端").Disabled(!s.canControlDesktop()).Chosen() {
 		d.edit(func() {
 			l.Select(n, n.Active)
 			if tk := s.newTerminal(v, termsess.Shell, false, ""); tk != nil {

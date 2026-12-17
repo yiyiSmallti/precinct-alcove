@@ -43,7 +43,10 @@ type browserTab struct {
 	agentAt time.Time    // when a plugin last acted on the page
 	// held: the user took the page over; plugins' calls are refused until
 	// they hand it back.
-	held bool
+	held        bool
+	recording   bool     // the Agent records the page's console and network
+	lastCapture [32]byte // the Agent's last screenshot, to say it is unchanged
+	downloads   downloadGuard
 }
 
 // errHeld is what a plugin hears while the user holds the page. It goes
@@ -105,7 +108,7 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 		view.Destroy()
 		return prev, nil
 	}
-	tab = &browserTab{view: view, webTools: webTools{profile: s.profileFor(""), zoom: 100}}
+	tab = &browserTab{view: view, held: s.browserHeld(ws), webTools: webTools{profile: s.profileFor(""), zoom: 100}}
 	s.browsers[ws] = tab
 	s.mu.Unlock()
 	s.wireBrowser(ws, tab)
@@ -115,6 +118,7 @@ func (s *Shell) browserTab(ws string, create bool) (*browserTab, error) {
 // wireBrowser gives a page the callbacks the pane and the Agent's tools read.
 func (s *Shell) wireBrowser(ws string, tab *browserTab) {
 	page := tab.view.Page()
+	page.OnDOMReady(func() { go s.resumeBrowserLog(ws, tab) })
 	page.OnDidNavigate(func(u string) {
 		s.post(func() {
 			tab.resetTools()
@@ -182,7 +186,7 @@ func (s *Shell) webTab(ws, id string, create bool) (*browserTab, error) {
 	if s.extraWeb == nil {
 		s.extraWeb = map[string]*browserTab{}
 	}
-	tab = &browserTab{view: view, webTools: webTools{profile: s.profileFor(scope), scope: scope, zoom: 100}}
+	tab = &browserTab{view: view, held: s.browserHeld(ws), webTools: webTools{profile: s.profileFor(scope), scope: scope, zoom: 100}}
 	s.extraWeb[key] = tab
 	s.mu.Unlock()
 	s.wireBrowser(ws, tab)
@@ -214,6 +218,14 @@ func shownURL(u string) string {
 
 // Browse is the sidecars' browser (sidecar.Browser).
 func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.BrowserOp) (any, error) {
+	if op.Op != "state" {
+		s.mu.Lock()
+		held := s.browserHeld(ws)
+		s.mu.Unlock()
+		if held {
+			return nil, errHeld
+		}
+	}
 	switch op.Op {
 	case "state":
 		tab, err := s.browserTab(ws, false)
@@ -228,7 +240,7 @@ func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.Browse
 		}
 		if tab != nil {
 			s.mu.Lock()
-			held := tab.held
+			held := s.browserHeld(ws)
 			s.mu.Unlock()
 			if held {
 				return nil, errHeld // the user's page until they hand it back
@@ -245,12 +257,15 @@ func (s *Shell) Browse(ctx context.Context, plugin, ws string, op sidecar.Browse
 		return nil, err
 	}
 	s.mu.Lock()
-	held := tab.held
+	held := s.browserHeld(ws)
 	s.mu.Unlock()
 	if held {
 		return nil, errHeld
 	}
 	s.agentActed(ws, tab)
+	if op.Op != "capture" {
+		defer tab.downloads.acts()()
+	}
 	page := tab.view.Page()
 	switch op.Op {
 	case "eval":
@@ -361,6 +376,9 @@ func runningTask(v *wsView) *taskView {
 // main tabs and windows of their own stay; disposeDesk retires those.
 func (s *Shell) closeBrowser(ws string) {
 	s.mu.Lock()
+	if s.find(ws) == nil && !s.isRemote() {
+		s.dropBrowserQueue(ws)
+	}
 	if v := s.views[ws]; v != nil {
 		v.cancelPendingPreview()
 		// No task of the workspace shows a browser once its pages are gone.
@@ -443,13 +461,14 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 				return
 			}
 		}
-		if refused = tab.held && !user; refused {
+		if refused = s.browserHeld(ws) && !user; refused {
 			return
 		}
 		if reqSeq == 0 && v != nil {
 			v.cancelPendingPreview()
 		}
 		tab.preview = true
+		tab.downloads.release()
 		tab.address, tab.failed, tab.url, tab.agentAt = shownURL(addr), "", addr, time.Time{}
 		if v != nil {
 			s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser("")})
@@ -469,9 +488,9 @@ func (s *Shell) showPageForPreview(ws, addr string, user bool, reqSeq uint64) er
 func describePreview(err error) string {
 	switch {
 	case errors.Is(err, app.ErrPreviewNotReady):
-		return "预览插件在运行时就绪后迟迟没有准备好页面"
+		return tx("预览插件在运行时就绪后迟迟没有准备好页面")
 	case errors.Is(err, app.ErrPreviewStopped):
-		return "运行时在预览准备好之前退出了"
+		return tx("运行时在预览准备好之前退出了")
 	}
 	return describe(err)
 }
@@ -483,8 +502,9 @@ func describePreview(err error) string {
 func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, wanted string) {
 	t := c.Theme()
 	tab := s.webTabOf(v.ws.ID, id)
-	agent := tab != nil && time.Since(tab.agentAt) < agentShown
-	lately := tab != nil && time.Since(tab.agentAt) < agentLately
+	held := s.browserHeld(v.ws.ID)
+	agent := !held && tab != nil && time.Since(tab.agentAt) < agentShown
+	lately := tab != nil && s.browserActiveRecently(v.ws.ID)
 	// The agent's hand on the page is the accent, or the blue of work in
 	// progress when the accent is the ink: a black ring would read as a
 	// frame, not as someone at work.
@@ -518,13 +538,13 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 					go fn(page)
 				}
 			}
-			nav(icBack, "后退", page != nil && page.CanGoBack(), (*mygo.Page).GoBack)
-			nav(icForward, "前进", page != nil && page.CanGoForward(), (*mygo.Page).GoForward)
+			nav(icBack, tx("后退"), page != nil && page.CanGoBack(), (*mygo.Page).GoBack)
+			nav(icForward, tx("前进"), page != nil && page.CanGoForward(), (*mygo.Page).GoForward)
 			loading := page != nil && page.IsLoading()
 			if loading {
-				nav(icClose, "停止加载", true, (*mygo.Page).Stop)
+				nav(icClose, tx("停止加载"), true, (*mygo.Page).Stop)
 			} else {
-				nav(icReload, "重新加载", page != nil, (*mygo.Page).Reload)
+				nav(icReload, tx("重新加载"), page != nil, (*mygo.Page).Reload)
 			}
 			if tab == nil {
 				// The page is being made: the bar stands as it will be, and
@@ -537,13 +557,13 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				ui.Row(c).Key("browser-opening").Height(btnM.h).Grow(1).MinWidth(0).Margin(0, 4, 0, 4).Padding(0, 8).
 					AlignItems(ui.Center).Radius(radM).Border(1, pal.hairline).Background(pal.code).Children(func() {
 					if address == "" {
-						ui.Text(c, "输入网址或搜索").FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).Label("网址")
+						ui.Text(c, tx("输入网址或搜索")).FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).Label(tx("网址"))
 						return
 					}
-					ui.Text(c, address).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).Label("网址")
+					ui.Text(c, address).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).Label(tx("网址"))
 				})
 			} else {
-				in := textField(c, pal, &tab.address, btnM, true).Placeholder("输入网址或搜索").Grow(1).MinWidth(0).Margin(0, 4, 0, 4).Label("网址")
+				in := textField(c, pal, &tab.address, btnM, true).Placeholder(tx("输入网址或搜索")).Grow(1).MinWidth(0).Margin(0, 4, 0, 4).Label(tx("网址"))
 				if in.Submitted() && strings.TrimSpace(tab.address) != "" {
 					if addr := browser.Address(tab.address, tab.profile.Engine); addr != "" {
 						tab.navigate(v, addr)
@@ -556,36 +576,36 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 			if page != nil {
 				external = page.URL()
 			}
-			nav(icOpen, "在系统浏览器中打开", strings.HasPrefix(external, "http"), func(*mygo.Page) { openURL(external) })
+			nav(icOpen, tx("在系统浏览器中打开"), strings.HasPrefix(external, "http"), func(*mygo.Page) { openURL(external) })
 			if tab != nil {
 				s.webMenu(c, pal, v, tab)
 			}
 			switch {
-			case tab != nil && tab.held:
-				if smallButton(c, btnSecondary, "交还给 Agent").Tooltip("让 Agent 继续使用浏览器").Clicked() {
-					tab.held = false
+			case tab != nil && held:
+				if smallButton(c, btnSecondary, tx("交还给 Agent")).Tooltip(tx("让 Agent 继续使用浏览器")).Clicked() {
+					s.holdBrowser(v.ws.ID, tab, false)
 				}
 			case lately:
 				if agent {
 					ui.Row(c).Height(btnS.h).Padding(0, 8).Gap(4).AlignItems(ui.Center).Radius(radM).Background(hand.Alpha(0.14)).Shrink(0).Children(func() {
 						ui.Row(c).Size(7, 7).Radius(4).Background(hand)
-						ui.Text(c, "Agent 正在操作").FontSize(12).FontWeight(600).TextColor(tagInk(t, pal, hand))
+						ui.Text(c, tx("Agent 正在操作")).FontSize(12).FontWeight(600).TextColor(tagInk(t, pal, hand))
 					})
 				}
-				if smallButton(c, btnPrimary, "接手").Tooltip("暂停 Agent 使用浏览器，由你来操作").Clicked() {
-					tab.held, tab.agentAt = true, time.Time{}
+				if smallButton(c, btnPrimary, tx("接手")).Tooltip(tx("暂停 Agent 使用浏览器，由你来操作")).Clicked() {
+					s.holdBrowser(v.ws.ID, tab, true)
 				}
 			}
 		})
-		if tab != nil && tab.held {
+		if tab != nil && held {
 			ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).Background(pal.hover).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				ui.Text(c, "你在操作浏览器，Agent 暂时不能用它；需要它继续时点“交还给 Agent”。").FontSize(12).TextColor(t.TextMuted).Grow(1)
+				ui.Text(c, tx("你在操作浏览器，Agent 暂时不能用它；需要它继续时点“交还给 Agent”。")).FontSize(12).TextColor(t.TextMuted).Grow(1)
 			})
 		}
 		if tab != nil && tab.failed != "" {
 			ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Icon(c, icAlert).Size(14, 14).TextColor(t.Danger)
-				ui.Text(c, "打不开这个页面："+tab.failed).FontSize(12).TextColor(t.Danger).Grow(1).Selectable()
+				ui.Text(c, tx("打不开这个页面：")+tab.failed).FontSize(12).TextColor(t.Danger).Grow(1).Selectable()
 			})
 		}
 		if tab != nil && v.previewing == "" {
@@ -609,7 +629,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				// its page up, before there is anything to show.
 				ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Spinner(c).Size(18, 18)
-					ui.Text(c, "正在启动预览").FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tx("正在启动预览")).FontSize(13).TextColor(t.TextMuted)
 					ui.Text(c, v.previewing).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(80)
 				})
 			case tab != nil:
@@ -624,10 +644,10 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 				}
 				ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Padding(0, 16).Children(func() {
 					ui.Spinner(c).Size(18, 18)
-					ui.Text(c, "正在打开页面").FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tx("正在打开页面")).FontSize(13).TextColor(t.TextMuted)
 					if host != "" {
 						ui.Text(c, host).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MaxWidthPercent(90).Tooltip(wanted)
-						if smallButton(c, btnSecondary, "在系统浏览器中打开").Margin(4, 0, 0).Clicked() {
+						if smallButton(c, btnSecondary, tx("在系统浏览器中打开")).Margin(4, 0, 0).Clicked() {
 							openURL(wanted)
 						}
 					}
@@ -640,6 +660,8 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 // browserTabsState is the browser pane's state kept on Shell.
 type browserTabsState struct {
 	browserTools
+	browserQueues map[string]*browserQueue // by workspace id: the Agent's commands, one at a time
+
 	browsers map[string]*browserTab // by workspace id: the workspace's own page
 	extraWeb map[string]*browserTab // by workspace id + "|" + tab id: the browser's other tabs
 	heldWeb  map[*taskView]string   // removed tasks that can still be undone, with their workspace: their pages stay

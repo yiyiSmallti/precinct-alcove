@@ -483,6 +483,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		termSessions = a.Terminals.RemoteTerminalInfos()
 	}
 	return &mesh.Snapshot{
+		DesktopEpoch: a.desktop.generation(),
 		Device: mesh.DeviceInfo{
 			DeviceID:      a.Identity.ID,
 			DeviceName:    a.Identity.Device,
@@ -517,6 +518,12 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 
 // HandleRemoteRequest serves full-mirror remote control RPCs over E2EE.
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	if peer.Role != mesh.RoleFull && !mesh.IsReadOnlyMethod(method) {
+		return nil, errors.New("当前设备只有只读权限")
+	}
+	if out, ok, err := a.desktopRequest(ctx, peer, method, params); ok {
+		return out, err
+	}
 	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
 		return out, err
 	}
@@ -548,6 +555,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
 			}
 			return mesh.TranscriptResponse{Found: false}, nil
+		}
+		if req.Live {
+			return a.liveTranscript(req.WorkspaceID, req.TaskID), nil
 		}
 		var snap events.Snapshot
 		if err := a.Tasks.LoadTranscript(req.WorkspaceID, req.TaskID, &snap); err != nil {
@@ -923,6 +933,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
+			// So is where this device's microphone recordings go.
+			s.Voice = cur.Voice
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL
@@ -1248,29 +1260,33 @@ func dirCrumbs(dir, home string) []mesh.DirEntry {
 }
 
 func (a *App) broadcastEvent(runtimeID string, e alrt.Event) {
+	wsID := a.RuntimeWorkspace(runtimeID)
+	n := a.live.fold(a, wsID, runtimeID, e)
 	if a.Mesh == nil {
 		return
 	}
-	wsID := a.RuntimeWorkspace(runtimeID)
 	a.Mesh.BroadcastNotification(mesh.NotifyEvent, mesh.EventPush{
 		WorkspaceID: wsID,
 		RuntimeID:   runtimeID,
 		Event:       e,
+		N:           n,
 	})
 }
 
 func (a *App) broadcastRuntimeExit(k alrt.Key, runtimeID string, err error) {
-	if a.Mesh == nil {
-		return
-	}
 	errStr := ""
 	if err != nil {
 		errStr = err.Error()
+	}
+	n := a.live.exited(a, runtimeID, errStr)
+	if a.Mesh == nil {
+		return
 	}
 	a.Mesh.BroadcastNotification(mesh.NotifyRuntimeExit, mesh.RuntimeExitPush{
 		Key:       k,
 		RuntimeID: runtimeID,
 		Error:     errStr,
+		N:         n,
 	})
 }
 

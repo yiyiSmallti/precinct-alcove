@@ -125,6 +125,7 @@ func (s *Shell) moveToWindow(v *wsView, n *tabs.Node, t tabs.Tab) {
 					e.PreventDefault()
 					s.post(func() { s.requestBrowserReturn(v, w) })
 				})
+				s.inherit(ws, page, original)
 				s.extraWeb[ws+"|"+t.Resource] = page
 				go original.view.Destroy()
 			}
@@ -180,6 +181,7 @@ func (s *Shell) deskWindowView(c *ui.Context, v *wsView, w *deskWindow) {
 		return
 	}
 	defer s.beginDeskFrame(w)()
+	defer s.emulatorFrame()()
 	// The conversation's rows take the state themselves when they are built
 	// outside a view (thread); in this one it is already held.
 	s.viewing = true
@@ -229,6 +231,7 @@ func (s *Shell) beginDeskFrame(w *deskWindow) func() {
 
 func (s *Shell) closeDeskFrame(w *deskWindow) {
 	s.sweepOpenUI(w, true)
+	s.closeEmulators(w)
 	if f := s.vault; f != nil && f.owner == w {
 		s.closeVault(false)
 	}

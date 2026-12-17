@@ -28,6 +28,20 @@ func (d *workspaceDesk) terminalVisible(id string) bool {
 	return g != nil && g.Active == key && (!d.layout.Zoom || d.layout.Focus == g.ID)
 }
 
+// screenVisible reports whether a split or a window of its own draws the
+// session's remote screen as a task tab: one terminal is never drawn twice.
+func (d *workspaceDesk) screenVisible(tk *taskView) bool {
+	if d.layout == nil || !tk.isTerminal() || termsess.Rich(tk.meta.Terminal.Program) && !tk.hostScreenOn {
+		return false
+	}
+	key := deskTask(tk.meta.ID).Key()
+	if d.windows[key] != nil {
+		return true
+	}
+	g, _ := d.layout.Find(key)
+	return g != nil && g.Active == key && (!d.layout.Zoom || d.layout.Focus == g.ID)
+}
+
 func (d *workspaceDesk) focusTerminal(id string) {
 	key := tabs.Tab{Kind: tabs.Terminal, TaskID: id}.Key()
 	if w := d.windows[key]; w != nil {
@@ -43,7 +57,7 @@ func (s *Shell) deskTerminalPane(c *ui.Context, pal *palette, v *wsView, tk *tas
 	switch {
 	case tk.isTerminal() && tk.term != nil:
 		s.terminalPane(c, pal, v, tk)
-	case tk.isTerminal() && s.showsHost():
+	case tk.isTerminal() && s.isRemote():
 		hs := s.hostScreenFor(v, tk)
 		if hs.err != "" {
 			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(13).TextColor(c.Theme().Danger)

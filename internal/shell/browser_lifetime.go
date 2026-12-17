@@ -40,6 +40,7 @@ func (v *wsView) sideUsesWeb(id string) bool {
 // destroy ends a retired page, along with the window it was moved to: that
 // window has nothing else to show, and could not move a dead page back.
 func (t *browserTab) destroy() {
+	t.downloads.close()
 	if t.view != nil {
 		t.view.Destroy()
 	}
@@ -146,6 +147,11 @@ func (s *Shell) detachStrayWeb() []*browserTab {
 	for ws := range s.browsers {
 		if _, known := s.webOwner(ws); !known {
 			retired = append(retired, s.detachBrowser(ws)...)
+		}
+	}
+	for ws := range s.browserQueues {
+		if _, known := s.webOwner(ws); !known {
+			s.dropBrowserQueue(ws)
 		}
 	}
 	return retired

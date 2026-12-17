@@ -324,6 +324,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.Terminal.AgentSession,
 		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+	if err := h.a.BrowserCLI(wsID, &l); err != nil {
+		server.Close()
+		return "", err
+	}
 	if program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}

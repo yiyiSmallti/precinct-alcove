@@ -482,7 +482,7 @@ func TestSessionPRPanelResidentHostEndToEnd(t *testing.T) {
 		return tk.pr.pr != nil || tk.pr.err != ""
 	})
 	if err == nil {
-		for _, w := range []string{"拉取请求 #7", "给问候加上名字", "已批准，可合并", "检查 1/1 通过", "在常驻宿主上运行", "PR #7"} {
+		for _, w := range []string{"拉取请求 #7", "给问候加上名字", "已批准，可合并", "检查 1/1 通过", "宿主项目 · " + s.remote.activeName, "PR #7"} {
 			if !tt.HasText(w) {
 				err = fmt.Errorf("%q is not on screen; panel error %q", w, s.views[ws.ID].tasks[id].pr.err)
 				break

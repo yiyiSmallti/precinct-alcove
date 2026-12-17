@@ -158,7 +158,7 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 			ui.Scroll(c).Children(func() {
 				ui.Column(c).Padding(4).Children(func() {
 					if len(shown) == 0 {
-						msg := "没有匹配的命令"
+						msg := tx("没有匹配的命令")
 						if note != "" {
 							msg = note
 						}
@@ -181,11 +181,11 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 							ui.Text(c, cmd.Description).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							switch {
 							case cmd.Skill:
-								tag(c, pal, "技能")
+								tag(c, pal, tx("技能"))
 							case cmd.Custom:
-								tag(c, pal, "自定义")
+								tag(c, pal, tx("自定义"))
 							case cmd.Terminal:
-								tag(c, pal, "在终端里打开")
+								tag(c, pal, tx("在终端里打开"))
 							}
 						})
 						if r.Clicked() {
@@ -197,7 +197,7 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 			})
 		})
 		if len(shown) > 0 {
-			ui.Text(c, "↑↓ 选择 · Tab 或 ↵ 填入 · Esc 关闭").FontSize(11).TextColor(pal.subtle).Padding(4, 16, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
+			ui.Text(c, tx("↑↓ 选择 · Tab 或 ↵ 填入 · Esc 关闭")).FontSize(11).TextColor(pal.subtle).Padding(4, 16, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
 		}
 	})
 }
@@ -286,7 +286,7 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	s.slashMenu(c, pal, input, func() ([]termsess.Command, string) {
 		if st.loading {
-			return st.list, "正在读取命令…"
+			return st.list, tx("正在读取命令…")
 		}
 		return st.list, st.err
 	})
@@ -301,9 +301,9 @@ func remoteCommands(rc *mesh.RemoteClient, wsID, sid, kind string) (list []terms
 	err := rc.Call(ctx, mesh.MethodRuntimeCommands, mesh.RuntimeCommandsRequest{WorkspaceID: wsID, SessionID: sid, RuntimeKind: kind}, &resp)
 	switch {
 	case notSupported(err):
-		return nil, "这台设备上的 Alcove 较旧，列不出命令"
+		return nil, tx("这台设备上的 Alcove 较旧，列不出命令")
 	case err != nil:
-		return nil, "读不到命令：" + describe(err)
+		return nil, tx("读不到命令：") + describe(err)
 	}
 	for _, c := range resp.Commands {
 		list = append(list, termsess.Command{Name: c.Name, Description: c.Description, Skill: c.Skill})

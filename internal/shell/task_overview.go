@@ -64,9 +64,9 @@ func (s *Shell) overviewPicked(c *ui.Context, o *taskOverview) {
 func (s *Shell) overviewButton(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	o := &tk.overview
 	shown := s.overviewShown(c, v, o)
-	label := "显示任务概览"
+	label := tx("显示任务概览")
 	if shown {
-		label = "收起任务概览"
+		label = tx("收起任务概览")
 	}
 	b := iconButton(c, pal, icList, label, shown)
 	if b.Clicked() {
@@ -136,7 +136,7 @@ func overviewLine(c *ui.Context, text string) ui.Element {
 // what the task did, where it runs and what it holds open.
 func (s *Shell) overviewPane(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	o := &tk.overview
-	paneHead(c, pal, paneSpec{title: "任务概览", icon: icList, closeLabel: "收起任务概览", close: func() {
+	paneHead(c, pal, paneSpec{title: tx("任务概览"), icon: icList, closeLabel: tx("收起任务概览"), close: func() {
 		o.hidden, o.asked = true, false
 	}})
 	s.overviewContent(c, pal, v, tk, ch)
@@ -168,15 +168,15 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 		s.overviewGit(c, pal, tk, dir, rule)
 		if prShown(tk) {
-			title := "拉取请求"
+			title := tx("拉取请求")
 			if pr := tk.pr.pr; pr != nil {
-				title = fmt.Sprintf("拉取请求 #%d", pr.Number)
+				title = fmt.Sprintf(tx("拉取请求 #%d"), pr.Number)
 				if tk.isTerminal() {
-					title = fmt.Sprintf("分支 PR #%d", pr.Number)
+					title = fmt.Sprintf(tx("分支 PR #%d"), pr.Number)
 				}
 			}
 			overviewHeading(c, pal, title, func() {
-				if smallIconButton(c, pal, icReload, "刷新拉取请求").Clicked() {
+				if smallIconButton(c, pal, icReload, tx("刷新拉取请求")).Clicked() {
 					tk.pr.at = time.Time{}
 				}
 			})
@@ -184,8 +184,8 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 			rule()
 		}
 		if len(agents) > 0 {
-			overviewHeading(c, pal, "子代理", func() {
-				railLink(c, pal, fmt.Sprintf("全部 · %d", len(agents)), false, func() {
+			overviewHeading(c, pal, tx("子代理"), func() {
+				railLink(c, pal, fmt.Sprintf(tx("全部 · %d"), len(agents)), false, func() {
 					o.show("", true)
 					s.overviewPicked(c, o)
 				})
@@ -196,10 +196,10 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 			rule()
 		}
 		if n := s.railRunning(v, tk); n > 0 {
-			if overviewRow(c, pal, "overview:bg", "查看后台任务", false, func() {
+			if overviewRow(c, pal, "overview:bg", tx("查看后台任务"), false, func() {
 				ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle)
-				overviewLine(c, "后台任务")
-				ui.Text(c, fmt.Sprintf("%d 个运行中", n)).FontSize(12).TextColor(c.Theme().TextMuted)
+				overviewLine(c, tx("后台任务"))
+				ui.Text(c, fmt.Sprintf(tx("%d 个运行中"), n)).FontSize(12).TextColor(c.Theme().TextMuted)
 				ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle)
 			}) {
 				s.overviewPicked(c, o)
@@ -212,12 +212,12 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 }
 
 func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir string) {
-	device, label := s.localDeviceName(), "本机"
+	device, label := s.localDeviceName(), tx("本机")
 	if s.isRemote() && !s.showsHost() {
-		device, label = s.remote.activeName, "远程设备"
+		device, label = s.remote.activeName, tx("远程设备")
 	}
 	executor := s.taskWho(tk)
-	overviewHeading(c, pal, "运行位置", nil)
+	overviewHeading(c, pal, tx("运行位置"), nil)
 	fact := func(ic *ui.SVG, value, name, hint string) {
 		if value == "" {
 			return
@@ -231,18 +231,18 @@ func (s *Shell) overviewEnvironment(c *ui.Context, pal *palette, v *wsView, tk *
 		})
 	}
 	fact(icDevice, device, label, device)
-	fact(icAgent, executor, "执行者", executor)
+	fact(icAgent, executor, tx("执行者"), executor)
 	// The default can change mid-turn. Report the model of this process
 	// only while it actually owns the running task.
 	if tk.session.Running() && tk.runtimeID != "" && !s.isRemote() && s.App != nil && !tk.isTerminal() {
 		if p := s.App.Runtimes.ByID(tk.runtimeID); p != nil && p.Spec.Kind == tk.meta.RuntimeKind() && p.Spec.Mode != "native" {
-			fact(icModel, s.modelTitle(p.Spec.Model), "本轮请求模型", p.Spec.Model)
+			fact(icModel, s.modelTitle(p.Spec.Model), tx("本轮请求模型"), p.Spec.Model)
 		}
 	}
 	if dir != "" {
 		// The folder goes by the workspace's name, as the sidebar says it;
 		// its path is the tooltip.
-		name, ic, noun := filepath.Base(dir), icFolder, "工作目录"
+		name, ic, noun := filepath.Base(dir), icFolder, tx("工作目录")
 		if dir == v.ws.Dir {
 			name, ic, noun = s.wsName(v.ws), s.wsIcon(v.ws), s.wsNoun(v.ws)
 		}
@@ -323,15 +323,15 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 			counts[filepath.Clean(relTo(dir, f.path))] = f
 		}
 	}
-	title := "本任务改动"
+	title := tx("本任务改动")
 	if tk.isTerminal() {
-		title = "终端目录改动"
+		title = tx("终端目录改动")
 	}
 	overviewHeading(c, pal, title, func() {
 		// The total uses exactly the counts in the Changes tab, even
 		// outside a repository.
 		r := ui.Row(c).Key("overview:changes").Gap(4).AlignItems(ui.Center).Padding(2, 4).Radius(radM).
-			Cursor(ui.CursorPointer).Focusable().Label("查看任务改动").Tooltip("查看文件差异").Transition(fade)
+			Cursor(ui.CursorPointer).Focusable().Label(tx("查看任务改动")).Tooltip(tx("查看文件差异")).Transition(fade)
 		if r.Hovered() {
 			r.Background(pal.hover)
 		}
@@ -339,7 +339,7 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 			if len(ch.files) > 0 {
 				changeSummary(c, pal, pal.content, len(ch.files), ch.added, ch.removed)
 			} else {
-				ui.Text(c, "查看文件差异").FontSize(12).TextColor(c.Theme().Accent).SingleLine()
+				ui.Text(c, tx("查看文件差异")).FontSize(12).TextColor(c.Theme().Accent).SingleLine()
 			}
 			ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		})
@@ -352,7 +352,7 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 		if i >= 3 && !o.moreFiles {
 			break
 		}
-		if overviewRow(c, pal, "output:"+f.path, "查看输出 "+f.path, false, func() {
+		if overviewRow(c, pal, "output:"+f.path, tx("查看输出 ")+f.path, false, func() {
 			fileTypeIcon(c, pal, f.path, 14)
 			if f.outside {
 				// Where it went is what the user allowed, said as a place as
@@ -380,9 +380,9 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 	}
 	if len(files) > 3 {
-		label := fmt.Sprintf("显示全部 %d 个", len(files))
+		label := fmt.Sprintf(tx("显示全部 %d 个"), len(files))
 		if o.moreFiles {
-			label = "收起"
+			label = tx("收起")
 		}
 		ui.Row(c).Padding(2, 4).Children(func() {
 			railLink(c, pal, label, false, func() { o.moreFiles = !o.moreFiles })
@@ -410,7 +410,7 @@ func readTaskGit(dir string) overviewGit {
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		g.note = "无法读取 Git 状态"
+		g.note = tx("无法读取 Git 状态")
 		if exit, ok := err.(*exec.ExitError); ok && strings.Contains(string(exit.Stderr), "not a git repository") {
 			g.note = noGitRepo
 		}
@@ -419,7 +419,7 @@ func readTaskGit(dir string) overviewGit {
 	head, body, _ := strings.Cut(string(out), "\x00")
 	g.branch = strings.TrimPrefix(strings.TrimPrefix(head, "## "), "No commits yet on ")
 	if strings.HasPrefix(g.branch, "HEAD (") {
-		g.branch = "HEAD（分离）"
+		g.branch = tx("HEAD（分离）")
 	}
 	g.files = parseStatusZ(body)
 	// Porcelain reports repo-relative paths. Both the overview and
@@ -427,7 +427,7 @@ func readTaskGit(dir string) overviewGit {
 	if len(g.files) > 0 {
 		pre, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-prefix").Output()
 		if err != nil {
-			return overviewGit{dir: dir, note: "无法读取 Git 状态"}
+			return overviewGit{dir: dir, note: tx("无法读取 Git 状态")}
 		}
 		prefix := strings.TrimSuffix(string(pre), "\n")
 		for i := range g.files {
@@ -454,15 +454,15 @@ func (s *Shell) overviewGit(c *ui.Context, pal *palette, tk *taskView, dir strin
 		return
 	}
 	defer rule()
-	overviewHeading(c, pal, "工作区 Git 状态", func() {
-		if local && smallIconButton(c, pal, icReload, "刷新 Git 状态").Clicked() {
+	overviewHeading(c, pal, tx("工作区 Git 状态"), func() {
+		if local && smallIconButton(c, pal, icReload, tx("刷新 Git 状态")).Clicked() {
 			o.git.at = time.Time{}
 		}
 	})
 	if local {
 		s.overviewGitStatus(c, pal, tk)
 	} else {
-		railLine(c, pal, tk.meta.Worktree.Branch, "分支", true)
+		railLine(c, pal, tk.meta.Worktree.Branch, tx("分支"), true)
 	}
 }
 
@@ -494,7 +494,7 @@ func (s *Shell) overviewGitStatus(c *ui.Context, pal *palette, tk *taskView) {
 	o := &tk.overview
 	g := &o.git
 	if g.branch == "" {
-		ui.Text(c, g.note).FontSize(12.5).TextColor(pal.subtle).Padding(4, 4)
+		ui.Text(c, tx(g.note)).FontSize(12.5).TextColor(pal.subtle).Padding(4, 4)
 		return
 	}
 	branch := func() {
@@ -505,13 +505,13 @@ func (s *Shell) overviewGitStatus(c *ui.Context, pal *palette, tk *taskView) {
 	if len(g.files) == 0 {
 		ui.Row(c).Padding(8, 4).Gap(8).AlignItems(ui.Center).Children(func() {
 			branch()
-			ui.Text(c, "工作区干净").FontSize(12).TextColor(pal.done).Shrink(0)
+			ui.Text(c, tx("工作区干净")).FontSize(12).TextColor(pal.done).Shrink(0)
 		})
 		return
 	}
-	if overviewRow(c, pal, "overview:git", "查看 Git 状态", false, func() {
+	if overviewRow(c, pal, "overview:git", tx("查看 Git 状态"), false, func() {
 		branch()
-		ui.Text(c, fmt.Sprintf("%d 个文件未提交", len(g.files))).FontSize(12).TextColor(c.Theme().TextMuted).Shrink(0)
+		ui.Text(c, txn("%d 个文件未提交", len(g.files))).FontSize(12).TextColor(c.Theme().TextMuted).Shrink(0)
 		agentArrow(c, pal, o.gitOpen)
 	}) {
 		o.gitOpen = !o.gitOpen
@@ -532,7 +532,7 @@ func (s *Shell) agentLink(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	o := &tk.overview
 	m, word := v.subagentState(e)
 	title := agentTitle(*e)
-	if overviewRow(c, pal, "session:"+e.Key, "打开子代理 "+title, o.child == e.Agent, func() {
+	if overviewRow(c, pal, "session:"+e.Key, tx("打开子代理 ")+title, o.child == e.Agent, func() {
 		stateMark(c, pal, m)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Tooltip(title)
@@ -542,7 +542,7 @@ func (s *Shell) agentLink(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				}
 			}
 		})
-		ui.Text(c, word).FontSize(11.5).TextColor(c.Theme().TextMuted).Shrink(0)
+		ui.Text(c, tx(word)).FontSize(11.5).TextColor(c.Theme().TextMuted).Shrink(0)
 		ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 	}) {
 		o.show(e.Agent, false)
@@ -576,16 +576,16 @@ func (s *Shell) agentHead(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	h.mark = func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			s.taskCrumb(c, pal, v)
-			crumbLink(c, pal, taskTitle(tk), "返回主任务", func() { o.show("", false) })
+			crumbLink(c, pal, taskTitle(tk), tx("返回主任务"), func() { o.show("", false) })
 			sep()
 			if selected != nil {
-				crumbLink(c, pal, "子代理", "全部子代理", func() { o.show("", true) })
+				crumbLink(c, pal, tx("子代理"), tx("全部子代理"), func() { o.show("", true) })
 				sep()
 			}
 		})
 	}
 	if selected == nil {
-		h.title, h.tip, h.status = fmt.Sprintf("子代理 · %d", len(agents)), "", nil
+		h.title, h.tip, h.status = fmt.Sprintf(tx("子代理 · %d"), len(agents)), "", nil
 		return
 	}
 	h.title = agentTitle(*selected)
@@ -634,8 +634,8 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	ui.Row(c).Key("agent:readonly").Shrink(0).Padding(12, 32, 16).Justify(ui.Center).Children(func() {
 		ui.Row(c).Width(colW).MaxWidthPercent(100).Gap(12).AlignItems(ui.Center).Padding(8, 16).Radius(radL).Background(pal.code).Children(func() {
 			ui.Icon(c, icAgent).Size(14, 14).TextColor(pal.subtle).Shrink(0)
-			ui.Text(c, "子代理只听主任务的安排，不能直接对话。要补充要求，回到主任务说。").FontSize(12.5).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
-			if smallButton(c, btnSecondary, "回到主任务").Label("返回主任务").Clicked() {
+			ui.Text(c, tx("子代理只听主任务的安排，不能直接对话。要补充要求，回到主任务说。")).FontSize(12.5).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
+			if smallButton(c, btnSecondary, tx("回到主任务")).Label(tx("返回主任务")).Clicked() {
 				o.show("", false)
 			}
 		})
@@ -692,9 +692,9 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 		markdown.View(c, result, md)
 	}
 	if len(es) == 0 {
-		note := "这个任务没有记录中间消息。"
+		note := tx("这个任务没有记录中间消息。")
 		if a.AgentStatus == "running" {
-			note = "正在等待子代理返回消息…"
+			note = tx("正在等待子代理返回消息…")
 		}
 		ui.Text(c, note).FontSize(12).TextColor(pal.subtle)
 	}
@@ -709,7 +709,7 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry,
 	key := "child-tool:" + a.Key + ":" + e.Key
 	brief, _ := stepBrief(e)
 	if brief == "" {
-		brief = toolVerb(e.ToolName)
+		brief = tx(toolVerb(e.ToolName))
 	}
 	open, seen := tk.open[key]
 	failed := e.IsError && note == ""
@@ -743,7 +743,7 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry,
 		case note != "":
 			markTag(c, pal, pal.subtle, note)
 		case failed && !(open && failedCommand(e)):
-			markTag(c, pal, t.Danger, "失败")
+			markTag(c, pal, t.Danger, tx("失败"))
 		}
 		stepChevron(c, pal, open)
 		ui.Spacer(c)
@@ -766,7 +766,7 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry,
 			if out != "" {
 				codeBox(c, pal, out, true)
 			} else if !e.Done {
-				ui.Text(c, "暂无工具结果").FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, tx("暂无工具结果")).FontSize(12).TextColor(pal.subtle)
 			}
 		})
 	})

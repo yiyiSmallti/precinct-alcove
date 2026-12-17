@@ -180,7 +180,7 @@ func (s *Shell) linkPR(v *wsView, tk *taskView, dir, url string, num int) {
 	ws, id := v.ws.ID, tk.meta.ID
 	go func() {
 		if err := s.App.LinkSessionPR(ws, id, url, num); err != nil {
-			s.post(func() { p.err = "无法保存任务和 PR 的关联：" + describe(err) })
+			s.post(func() { p.err = tx("无法保存任务和 PR 的关联：") + describe(err) })
 		}
 	}()
 }
@@ -245,7 +245,7 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 			}
 			if linked {
 				if linkErr != nil {
-					p.err = "无法保存任务和 PR 的关联：" + describe(linkErr)
+					p.err = tx("无法保存任务和 PR 的关联：") + describe(linkErr)
 				} else {
 					p.linkURL, p.linkNum = pr.URL, pr.Number
 				}
@@ -271,25 +271,25 @@ func prShown(tk *taskView) bool {
 func prStateWord(pr *forge.PR) (mark, string) {
 	switch {
 	case pr.State == "merged":
-		return markDone, "已合并"
+		return markDone, tx("已合并")
 	case pr.State == "closed":
-		return markRest, "已关闭"
+		return markRest, tx("已关闭")
 	case pr.Draft:
-		return markRest, "草稿"
+		return markRest, tx("草稿")
 	case pr.Mergeable == "conflicting":
-		return markFail, "有冲突"
+		return markFail, tx("有冲突")
 	case pr.Review == "changes_requested":
-		return markWait, "要求修改"
+		return markWait, tx("要求修改")
 	case pr.ChecksState() == "failure":
-		return markFail, "检查未通过"
+		return markFail, tx("检查未通过")
 	case pr.ChecksState() == "pending":
-		return markRun, "检查中"
+		return markRun, tx("检查中")
 	case pr.Review == "approved":
-		return markDone, "已批准，可合并"
+		return markDone, tx("已批准，可合并")
 	case pr.Mergeable == "mergeable":
-		return markDone, "可以合并"
+		return markDone, tx("可以合并")
 	}
-	return markRun, "待评审"
+	return markRun, tx("待评审")
 }
 
 func checkMark(state string) mark {
@@ -315,18 +315,18 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		return
 	}
 	t := c.Theme()
-	title := "拉取请求"
+	title := tx("拉取请求")
 	if pr != nil && pr.Number > 0 {
-		title = fmt.Sprintf("拉取请求 #%d", pr.Number)
+		title = fmt.Sprintf(tx("拉取请求 #%d"), pr.Number)
 	}
 	// The heading keeps its whole words, the number with them, in a column
 	// narrowed by the file tree.
 	ui.Column(c).Padding(12, 12, 0).Children(func() {
 		overviewHeading(c, pal, title, func() {
-			if smallIconButton(c, pal, icReload, "刷新拉取请求").Clicked() && !p.busy {
+			if smallIconButton(c, pal, icReload, tx("刷新拉取请求")).Clicked() && !p.busy {
 				p.at = time.Time{}
 			}
-			if pr != nil && pr.URL != "" && smallIconButton(c, pal, icOpen, "在浏览器打开").Clicked() {
+			if pr != nil && pr.URL != "" && smallIconButton(c, pal, icOpen, tx("在浏览器打开")).Clicked() {
 				go openURL(pr.URL)
 			}
 		})
@@ -334,7 +334,7 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	// The pane it stands in scrolls: the card takes the height it needs.
 	ui.Column(c).Key("pr-card").Padding(8, 12, 12).Gap(8).Children(func() {
 		if p.err != "" {
-			ui.Text(c, "读取失败："+p.err).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()
+			ui.Text(c, tx("读取失败：")+p.err).FontSize(12).TextColor(t.Danger).LineHeight(1.45).Selectable()
 		}
 		if pr == nil {
 			return
@@ -351,13 +351,13 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		})
 		switch {
 		case pr.State == "merged" && !pr.MergedAt.IsZero():
-			ui.Text(c, "合并于 "+when(pr.MergedAt)).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tx("合并于 ")+when(pr.MergedAt)).FontSize(12).TextColor(t.TextMuted)
 		case pr.State == "closed" && !pr.ClosedAt.IsZero():
-			ui.Text(c, "关闭于 "+when(pr.ClosedAt)+"，没有合并").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf(tx("关闭于 %s，没有合并"), when(pr.ClosedAt))).FontSize(12).TextColor(t.TextMuted)
 		}
 		s.gitPRButtons(c, v, tk)
 		if len(pr.Checks) > 0 {
-			ui.Text(c, fmt.Sprintf("检查 %d/%d 通过", pr.Passed(), len(pr.Checks))).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
+			ui.Text(c, fmt.Sprintf(tx("检查 %d/%d 通过"), pr.Passed(), len(pr.Checks))).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
 			ui.Column(c).Gap(2).Children(func() {
 				for i, ck := range pr.Checks {
 					r := ui.Row(c).Key(fmt.Sprintf("check:%d", i)).Height(24).Gap(8).Padding(0, 4).AlignItems(ui.Center).Radius(6).Label(ck.Name)
@@ -377,9 +377,9 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 			})
 		}
-		ui.Text(c, fmt.Sprintf("评论（%d）", len(pr.Comments))).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
+		ui.Text(c, fmt.Sprintf(tx("评论（%d）"), len(pr.Comments))).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
 		if len(pr.Comments) == 0 {
-			ui.Text(c, "还没有评论").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("还没有评论")).FontSize(12).TextColor(pal.subtle)
 		}
 		for _, cm := range pr.Comments {
 			ui.Column(c).Key("comment:"+cm.ID).Gap(2).Padding(8, 8).Radius(8).Background(pal.selected).Children(func() {
@@ -387,9 +387,9 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 					ui.Text(c, cm.Author).FontSize(12).FontWeight(600).SingleLine().Shrink(0)
 					switch cm.Review {
 					case "approved":
-						markTag(c, pal, pal.done, "批准")
+						markTag(c, pal, pal.done, tx("批准"))
 					case "changes_requested":
-						markTag(c, pal, pal.waiting, "要求修改")
+						markTag(c, pal, pal.waiting, tx("要求修改"))
 					}
 					if cm.Path != "" {
 						ui.Text(c, cm.Path).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
