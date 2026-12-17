@@ -106,6 +106,7 @@ func (a *App) KeepPRWatches(have map[string]bool) {
 // list could not be read: their watches are kept even though their tasks are
 // not in have.
 func (a *App) KeepPRWatchesUnreadable(have map[string]bool, unreadable map[string]bool) {
+	a.keepPRMerges(have, unreadable)
 	for f, w := range a.prWatches() {
 		if !w.Listed && !have[w.Workspace+"\x00"+w.Task] && !unreadable[w.Workspace] {
 			a.dropPRWatch(f)

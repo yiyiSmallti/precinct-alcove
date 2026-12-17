@@ -735,6 +735,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	go a.resumeLayers(ctx)
 	go a.runPRWatches(ctx)
+	go a.runPRMerges(ctx)
 	return nil
 }
 
