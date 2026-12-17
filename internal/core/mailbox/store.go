@@ -199,6 +199,9 @@ func (s *Store) load() error {
 	return s.update(func(t *tx) error {
 		for _, peer := range slices.Sorted(maps.Keys(s.links)) {
 			t.renumber(peer, 0)
+			if err := t.recover(peer); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -376,19 +379,35 @@ func (t *tx) send(peer, kind, id string, body any) error {
 	return nil
 }
 
-// renumber starts a new epoch, newer than atLeast, with what still waits.
-// It comes first in its change: items sent before it in the same one would
-// keep their old numbers.
+// renumber starts a new epoch, newer than atLeast, with what still waits,
+// after this device lost part of its journal: any of it may have left.
 func (t *tx) renumber(peer string, atLeast int64) {
+	t.requeue(peer, atLeast, nil)
+	l := t.link(peer)
+	l.Tried = l.Next
+	t.putLink(l)
+}
+
+// requeue starts a new epoch without the items drop takes, and without
+// voids: only there can a number go. It comes first in its change: items
+// sent before it in the same one would keep their old numbers.
+func (t *tx) requeue(peer string, atLeast int64, drop func(Item) bool) {
 	l := t.link(peer)
 	var queue []Item
+	tried := uint64(0)
 	if old := t.s.links[peer]; old != nil {
-		queue = old.queue
+		for _, it := range old.queue {
+			if it.Kind == itemVoid || drop != nil && drop(it) {
+				continue
+			}
+			queue = append(queue, it)
+			if it.Seq <= l.Tried {
+				tried++
+			}
+		}
 	}
 	l.Epoch = max(time.Now().UnixNano(), l.Epoch+1, atLeast+1)
-	l.Acked, l.Next = 0, uint64(len(queue))
-	// Any of it may have left under its old number.
-	l.Tried = l.Next
+	l.Acked, l.Next, l.Tried = 0, uint64(len(queue)), tried
 	t.putLink(l)
 	for i, it := range queue {
 		it.Seq = uint64(i + 1)
@@ -604,9 +623,24 @@ func (s *Store) Waits() []Wait {
 	return out
 }
 
+// Waited is when owner was last told that ref ended: what ref reported
+// until then is no news. Zero when it never waited for ref.
+func (s *Store) Waited(owner, ref string) time.Time {
+	s.view.RLock()
+	defer s.view.RUnlock()
+	var at time.Time
+	for _, w := range s.waits {
+		if w.Owner == owner && w.Ended.After(at) && slices.Contains(w.Tasks, ref) {
+			at = w.Ended
+		}
+	}
+	return at
+}
+
 // PeerLoad is what a link still has to do.
 type PeerLoad struct {
 	Queued   int // items the peer has not confirmed
+	Ops      int // those of them that are work
 	Awaiting int // ops without an outcome
 }
 
@@ -616,7 +650,13 @@ func (s *Store) Peers() map[string]PeerLoad {
 	defer s.view.RUnlock()
 	out := map[string]PeerLoad{}
 	for p, l := range s.links {
-		out[p] = PeerLoad{Queued: len(l.queue)}
+		load := PeerLoad{Queued: len(l.queue)}
+		for _, it := range l.queue {
+			if it.Kind == itemOp {
+				load.Ops++
+			}
+		}
+		out[p] = load
 	}
 	for _, o := range s.ops {
 		if !o.In && o.State != OpDone {

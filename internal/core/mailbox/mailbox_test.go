@@ -217,7 +217,8 @@ func TestLostJournal(t *testing.T) {
 	exchange(t, a, b)
 	get(t, b, "new")
 	get(t, a, "back")
-	if got := len(a.Messages(nil)); got != 2 {
+	// "back" and "new", and what B sent before: nobody at A had read it.
+	if got := len(a.Messages(nil)); got != 7 {
 		t.Fatalf("A has %d messages", got)
 	}
 	// And the receiving side losing it: the rest still comes.
@@ -400,7 +401,7 @@ func TestDirect(t *testing.T) {
 	if ok, _ := a.Direct("o"); ok {
 		t.Fatal("taken twice")
 	}
-	if f, _ := a.Outgoing("B"); len(f.Items) != 1 || f.Items[0].Kind != itemVoid {
+	if f, _ := a.Outgoing("B"); len(f.Items) != 0 {
 		t.Fatalf("still on the link: %v", f)
 	}
 	must(t, a.FinishDirect("o", nil, 0, ""))

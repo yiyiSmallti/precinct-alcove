@@ -9,7 +9,7 @@ const tool = (name, description, properties, required = []) => ({ name, descript
 const tools = [
   tool('alcove_mail_peers', 'List the agents, bots and cards that can receive mail, with their addresses and whether they are busy. Set devices to include the user’s other paired computers.', { devices: { type: 'boolean' } }),
   tool('alcove_mail_send', 'Send a message to another agent. It is stored, delivered once the recipient is idle and wakes it; a computer that is offline gets it when it is back. Report finished work with type worker_done. Do not send mail the recipient has no use for.', {
-    to: str('An address from alcove_mail_peers, "user" for the owner, or a group on this computer: @all, @idle, @claude, @codex'),
+    to: str('An address from alcove_mail_peers, "user" for the owner, or a group of the agents running on this computer: @all, @idle, @claude, @codex'),
     type: { type: 'string', enum: ['status', 'handoff', 'worker_done', 'merge_ready', 'escalation'], description: 'escalation interrupts like urgent. Default status.' },
     priority, subject: str('One line'), body: str('The message')
   }, ['to', 'body']),
@@ -21,7 +21,7 @@ const tools = [
   }, ['question']),
   tool('alcove_mail_withdraw', 'Take back a question you asked; what it held goes on.', { id: str('Message id of the question') }, ['id']),
   tool('alcove_mail_wait', 'Be told by mail once other work has ended: all of it, or any of it. Returns at once; end your turn instead of polling.', {
-    tasks: list('card:<id>, session:<workspace>/<session> (ends when it sends you worker_done), or "children" with card'), any: { type: 'boolean', description: 'true: the first one is enough' }, card: str('card:<id> that must not go on before')
+    tasks: list('card:<id>, session:<workspace>/<session> (ends when it sends you worker_done, or if it has since you last wrote to it), or "children" with card'), any: { type: 'boolean', description: 'true: the first one is enough' }, card: str('card:<id> that must not go on before')
   }, ['tasks'])
 ]
 const pending = new Map()

@@ -81,7 +81,7 @@ func (a *App) SetMailOn(on bool) error {
 // and the cards under way.
 func (a *App) MailContacts(ws string) []mesh.MailContact {
 	out := []mesh.MailContact{}
-	busy := a.busySessions()
+	busy, live := a.workingSessions()
 	terms := a.terminalStates()
 	all, _ := a.Workspaces.All()
 	for _, w := range all {
@@ -99,8 +99,10 @@ func (a *App) MailContacts(ws string) []mesh.MailContact {
 				break
 			}
 			c := mesh.MailContact{Address: mailbox.SessionAddr(w.ID, t.ID), Title: t.Title, Agent: t.RuntimeKind(), Workspace: w.Name, Busy: busy[t.ID]}
+			c.Live = live[t.ID] || a.TaskQueued(w.ID, t.ID)
 			if t.IsTerminal() {
-				c.Agent, c.Busy = t.Terminal.Program, terms[w.ID+"/"+t.ID].Status != "idle"
+				info := terms[w.ID+"/"+t.ID]
+				c.Agent, c.Busy, c.Live = t.Terminal.Program, info.Status != "idle" || info.Draft, true
 			}
 			out = append(out, c)
 		}
@@ -122,23 +124,23 @@ func (a *App) MailContacts(ws string) []mesh.MailContact {
 }
 
 func (a *App) busySessions() map[string]bool {
-	out := map[string]bool{}
-	for _, info := range a.RunningRuntimes() {
-		for _, sid := range info.Running {
-			out[sid] = true
-		}
-	}
-	return out
+	busy, _ := a.workingSessions()
+	return busy
 }
 
-func (a *App) terminalStates() map[string]mesh.TerminalSessionInfo {
-	out := map[string]mesh.TerminalSessionInfo{}
-	if a.Terminals != nil {
-		for _, t := range a.Terminals.RemoteTerminalInfos() {
-			out[t.WorkspaceID+"/"+t.SessionID] = t
+// workingSessions are the sessions whose turn runs, and those whose agent
+// is still there since a turn.
+func (a *App) workingSessions() (busy, live map[string]bool) {
+	busy, live = map[string]bool{}, map[string]bool{}
+	for _, info := range a.RunningRuntimes() {
+		for _, sid := range info.Running {
+			busy[sid] = true
+		}
+		for _, sid := range info.Worked {
+			live[sid] = true
 		}
 	}
-	return out
+	return busy, live
 }
 
 // MailName is how an address is shown.
@@ -191,7 +193,8 @@ func (a *App) MailRecipient(m mailbox.Message) string { return a.mailNamed(m.To,
 // ---- sending
 
 // MailInput is a message to send. To may be a group on this device: @all,
-// @idle, or @<executor> such as @claude.
+// @idle, or @<executor> such as @claude, of the agents that run now. One
+// that only has a conversation kept is woken by its own address alone.
 type MailInput struct {
 	ID, From, To, ReplyTo string
 	Type, Priority        string
@@ -239,7 +242,7 @@ func (a *App) SendMail(in MailInput) ([]mailbox.Message, error) {
 		return out, nil
 	}
 	if in.ReplyTo == "" {
-		if err := a.reachable(in.To); err != nil {
+		if err := a.reachable(in.To, a.terminalStates); err != nil {
 			return nil, err
 		}
 		m.ToName = a.remoteName(in.To)
@@ -267,7 +270,7 @@ func (a *App) SendMail(in MailInput) ([]mailbox.Message, error) {
 }
 
 // reachable refuses at once what can never arrive.
-func (a *App) reachable(addr string) error {
+func (a *App) reachable(addr string, terms func() TerminalStates) error {
 	at, err := mailbox.ParseAddr(addr)
 	if err != nil {
 		return err
@@ -281,7 +284,7 @@ func (a *App) reachable(addr string) error {
 		}
 		return nil
 	}
-	_, _, why := a.mailTarget(at)
+	_, _, why := a.mailTarget(at, terms)
 	if why != "" {
 		return errors.New(why)
 	}
@@ -308,7 +311,7 @@ func (a *App) mailGroupOf(group, from string) []string {
 	}
 	var out []string
 	for _, c := range a.MailContacts(ws) {
-		if c.Address == from || !strings.HasPrefix(c.Address, mailbox.KindSession) || len(out) == mailGroup {
+		if c.Address == from || !c.Live || !strings.HasPrefix(c.Address, mailbox.KindSession) || len(out) == mailGroup {
 			continue
 		}
 		if group == "all" || group == "idle" && !c.Busy || strings.EqualFold(group, c.Agent) {
@@ -368,15 +371,23 @@ func (a *App) ReadMail(ids ...string) error {
 	return db.MarkRead(ids...)
 }
 
-// MailQuestions are the questions only the owner can settle: asked of
-// them, or holding work while nobody can answer. Oldest first.
+// gatePatience is how long a question may hold work before the owner is
+// shown it, whomever it was asked.
+const gatePatience = 10 * time.Minute
+
+// MailQuestions are the questions for the owner to settle: asked of them,
+// or holding work while an answer is not to be expected: it did not arrive,
+// whom it was asked stopped without one, mail is off, or it takes long.
+// Oldest first.
 func (a *App) MailQuestions() []mailbox.Message {
 	db := a.openMail()
 	if db == nil {
 		return nil
 	}
+	off, now := !a.MailOn(), a.now()
 	return db.Messages(func(m mailbox.Message) bool {
-		return m.Asks() && m.Answered.IsZero() && m.Closed.IsZero() && (m.To == mailbox.User || m.Task != "" && m.Error != "")
+		return m.Asks() && m.Answered.IsZero() && m.Closed.IsZero() && (m.To == mailbox.User ||
+			m.Task != "" && (off || m.Error != "" || !m.Read.IsZero() || now.Sub(m.Created) > gatePatience))
 	})
 }
 
@@ -398,11 +409,13 @@ const (
 	mailIdle = "idle"
 	mailBusy = "busy"
 	mailHold = "hold" // cannot take anything now
+	// mailDraft is an idle terminal whose user has typed and not sent.
+	mailDraft = "draft"
 )
 
 // mailTarget finds a recipient here: the session it means (a task handed
 // to another agent is that one's), its state, and why it never can.
-func (a *App) mailTarget(at mailbox.Addr) (sid, state, never string) {
+func (a *App) mailTarget(at mailbox.Addr, terms func() TerminalStates) (sid, state, never string) {
 	switch at.Kind {
 	case mailbox.User:
 		return "", mailIdle, ""
@@ -445,9 +458,13 @@ func (a *App) mailTarget(at mailbox.Addr) (sid, state, never string) {
 		if t.Terminal.Program == "shell" {
 			return "", "", "那是一个普通终端，里面没有 agent"
 		}
-		info := a.terminalStates()[w.ID+"/"+t.ID]
+		info := terms()[w.ID+"/"+t.ID]
 		switch {
 		case !info.Alive || !info.Ready:
+			return t.ID, mailHold, ""
+		case info.Draft && info.Status == "idle":
+			return t.ID, mailDraft, ""
+		case info.Draft:
 			return t.ID, mailHold, ""
 		case info.Status == "idle":
 			return t.ID, mailIdle, ""
@@ -487,6 +504,7 @@ func (a *App) deliverMail(ctx context.Context, db *mailbox.Store) {
 	a.alertMail(db)
 	a.tellFailed(db)
 	a.readMail(db)
+	terms := sync.OnceValue(a.terminalStates)
 	waiting := map[string][]mailbox.Message{}
 	var order []string
 	for _, m := range db.Waiting() {
@@ -503,7 +521,7 @@ func (a *App) deliverMail(ctx context.Context, db *mailbox.Store) {
 	for _, to := range order {
 		list := waiting[to]
 		at, _ := mailbox.ParseAddr(to)
-		sid, state, never := a.mailTarget(at)
+		sid, state, never := a.mailTarget(at, terms)
 		if never != "" {
 			for _, m := range list {
 				a.scheduleError(nilUnlessStorage(db.Fail(m.ID, never)))
@@ -513,7 +531,7 @@ func (a *App) deliverMail(ctx context.Context, db *mailbox.Store) {
 		if state == mailBusy {
 			list = slices.DeleteFunc(list, func(m mailbox.Message) bool { return !m.Interrupts() })
 		}
-		if state == mailHold || len(list) == 0 {
+		if state == mailHold || state == mailDraft || len(list) == 0 {
 			continue
 		}
 		slices.SortStableFunc(list, func(x, y mailbox.Message) int { return mailRank(x) - mailRank(y) })
@@ -641,7 +659,7 @@ func (a *App) promptMail(ctx context.Context, ws, sid, text string, steer bool, 
 	}
 	cctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
 	defer cancel()
-	_, err = a.HandleRemoteRequest(cctx, mesh.TrustedPeer{DeviceID: a.Identity.ID, DeviceName: a.Identity.Device, Role: mesh.RoleFull}, mesh.MethodTaskSend, raw)
+	_, err = a.HandleRemoteRequest(Unattended(cctx), mesh.TrustedPeer{DeviceID: a.Identity.ID, DeviceName: a.Identity.Device, Role: mesh.RoleFull}, mesh.MethodTaskSend, raw)
 	return err
 }
 
@@ -683,7 +701,7 @@ func (a *App) mailText(to mailbox.Addr, list []mailbox.Message) string {
 // readMail: a session that has its messages and stopped working has dealt
 // with them.
 func (a *App) readMail(db *mailbox.Store) {
-	now := a.now()
+	now, terms := a.now(), sync.OnceValue(a.terminalStates)
 	var ids []string
 	for _, m := range db.Messages(func(m mailbox.Message) bool {
 		return !m.Delivered.IsZero() && m.Read.IsZero() && m.Error == "" && now.Sub(m.Delivered) > 3*time.Second
@@ -692,7 +710,7 @@ func (a *App) readMail(db *mailbox.Store) {
 		if err != nil || at.Device != "" || at.Kind != mailbox.KindSession {
 			continue
 		}
-		if _, state, never := a.mailTarget(at); state == mailIdle || never != "" {
+		if _, state, never := a.mailTarget(at, terms); state == mailIdle || state == mailDraft || never != "" {
 			ids = append(ids, m.ID)
 		}
 	}
@@ -740,7 +758,11 @@ func (a *App) alertMail(db *mailbox.Store) {
 }
 
 // MailWhy is why a message has not arrived yet, "" when it has.
-func (a *App) MailWhy(m mailbox.Message) string {
+func (a *App) MailWhy(m mailbox.Message) string { return a.MailIn(a.terminalStates).Why(m) }
+
+// Why is App.MailWhy.
+func (in MailIn) Why(m mailbox.Message) string {
+	a := in.a
 	if m.Error != "" {
 		return "送不到：" + m.Error
 	}
@@ -765,7 +787,9 @@ func (a *App) MailWhy(m mailbox.Message) string {
 	if try.why != "" {
 		return "稍后再送：" + try.why
 	}
-	switch _, state, _ := a.mailTarget(at); state {
+	switch _, state, _ := a.mailTarget(at, in.terms); state {
+	case mailDraft:
+		return "等终端的输入框空下来：里面有没发出的内容"
 	case mailBusy:
 		return "对方在忙，等它这一轮结束"
 	case mailHold:
@@ -902,7 +926,7 @@ func (a *App) mailHolds(card string) bool {
 
 // WaitMail has owner told once one of tasks ended (any), or all of them.
 // Each is card:<id>, session:<ws>/<id> (ended once it reports worker_done
-// to owner) or a scheduler task; "children" are the cards card handed out.
+// to owner, or if it has since owner last wrote to it) or a scheduler task; "children" are the cards card handed out.
 // card, if given, does not go on before.
 func (a *App) WaitMail(owner, card string, refs []string, anyOf bool) (mailbox.Wait, error) {
 	db, err := a.Mail()
@@ -979,7 +1003,7 @@ func (a *App) waitable(ref, owner string) error {
 		return nil
 	}
 	if strings.HasPrefix(ref, mailbox.KindSession+":") {
-		return a.reachable(ref)
+		return a.reachable(ref, a.terminalStates)
 	}
 	q, err := a.Scheduler()
 	if err != nil {
@@ -994,7 +1018,7 @@ func (a *App) waitable(ref, owner string) error {
 var cardEnds = map[string]string{board.Done: "已完成", board.Failed: "失败了", board.Cancelled: "已取消"}
 
 // waitEnded reports whether what a wait is for ended, and how.
-func (a *App) waitEnded(db *mailbox.Store, w mailbox.Wait, ref string) (string, bool) {
+func (a *App) waitEnded(db *mailbox.Store, w mailbox.Wait, ref string, terms func() TerminalStates) (string, bool) {
 	if id, ok := strings.CutPrefix(ref, mailbox.KindCard+":"); ok {
 		c, err := a.homeCardGet(id)
 		if err != nil {
@@ -1007,13 +1031,10 @@ func (a *App) waitEnded(db *mailbox.Store, w mailbox.Wait, ref string) (string, 
 		return how, board.Terminal(c.State)
 	}
 	if strings.HasPrefix(ref, mailbox.KindSession+":") {
-		done := db.Messages(func(m mailbox.Message) bool {
-			return m.From == ref && m.To == w.Owner && m.Type == mailbox.Done && !m.Created.Before(w.Created)
-		})
-		if len(done) > 0 {
-			return cmpOr(done[0].Subject, "报告完成") + "（消息 " + done[0].ID + "）", true
+		if done, ok := reportFor(db, w, ref); ok {
+			return cmpOr(done.Subject, "报告完成") + "（消息 " + done.ID + "）", true
 		}
-		return "对话已经不在了", a.reachable(ref) != nil
+		return "对话已经不在了", a.reachable(ref, terms) != nil
 	}
 	q, err := a.Scheduler()
 	if err != nil {
@@ -1033,11 +1054,32 @@ func (a *App) waitEnded(db *mailbox.Store, w mailbox.Wait, ref string) (string, 
 	return "", false
 }
 
+// reportFor is the worker_done of session ref that ends w: one since w
+// began, or one that was quicker than w. An older one is of earlier work
+// when owner wrote to ref after it, or was already told of it.
+func reportFor(db *mailbox.Store, w mailbox.Wait, ref string) (mailbox.Message, bool) {
+	list := db.Messages(func(m mailbox.Message) bool { return m.From == ref && m.To == w.Owner && m.Type == mailbox.Done })
+	if len(list) == 0 {
+		return mailbox.Message{}, false
+	}
+	done := list[len(list)-1]
+	if !done.Created.Before(w.Created) {
+		return done, true
+	}
+	if !done.Created.After(db.Waited(w.Owner, ref)) {
+		return done, false
+	}
+	return done, len(db.Messages(func(m mailbox.Message) bool {
+		return m.From == w.Owner && m.To == ref && m.Seq > done.Seq && m.ReplyTo == "" && !m.Asks() && m.Created.Before(w.Created)
+	})) == 0
+}
+
 func (a *App) settleWaits(db *mailbox.Store) {
+	terms := sync.OnceValue(a.terminalStates)
 	for _, w := range db.Waits() {
 		var lines []string
 		for _, ref := range w.Tasks {
-			if how, ended := a.waitEnded(db, w, ref); ended {
+			if how, ended := a.waitEnded(db, w, ref, terms); ended {
 				lines = append(lines, "· "+a.waitName(ref)+"（"+ref+"）："+how)
 			}
 		}
@@ -1080,8 +1122,9 @@ type MailWaitTask struct {
 	How   string
 }
 
-// WaitsOf are the open waits of the addresses, or that hold them.
-func (a *App) WaitsOf(addrs ...string) []MailWait {
+// Waits are the open waits of the addresses, or that hold them.
+func (in MailIn) Waits(addrs ...string) []MailWait {
+	a := in.a
 	db := a.openMail()
 	if db == nil {
 		return nil
@@ -1093,7 +1136,7 @@ func (a *App) WaitsOf(addrs ...string) []MailWait {
 		}
 		v := MailWait{ID: w.ID, Owner: a.MailName(w.Owner), Any: w.Any}
 		for _, ref := range w.Tasks {
-			how, ended := a.waitEnded(db, w, ref)
+			how, ended := a.waitEnded(db, w, ref, in.terms)
 			if !ended {
 				how = "还在做"
 			}

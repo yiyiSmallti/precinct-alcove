@@ -19,6 +19,9 @@ type MailContact struct {
 	Agent     string `json:"agent,omitempty"` // the executor, or "bot"
 	Workspace string `json:"workspace,omitempty"`
 	Busy      bool   `json:"busy,omitempty"`
+	// Live is a session that runs now, not one only kept: groups reach
+	// these alone.
+	Live bool `json:"live,omitempty"`
 }
 
 // WorkFact is how busy a device's scheduler is.

@@ -123,7 +123,7 @@ func (s *Shell) mailQuestion(c *ui.Context, pal *palette, m mailbox.Message) {
 		ui.Text(c, s.App.MailSender(m)+" 想问你").FontSize(13.5).Bold()
 		markdown.View(c, m.Body, pal.md)
 		if m.To != mailbox.User {
-			ui.Text(c, "本来是问 "+s.App.MailRecipient(m)+" 的，没有送到："+m.Error).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, s.mailAsked(m)).FontSize(12).TextColor(t.TextMuted)
 		}
 		if m.Task != "" {
 			ui.Text(c, "「"+s.App.MailName(m.Task)+"」在等这个回答").FontSize(12).TextColor(t.TextMuted)
@@ -155,6 +155,21 @@ func (s *Shell) mailQuestion(c *ui.Context, pal *palette, m mailbox.Message) {
 			answer(text)
 		}
 	})
+}
+
+// mailAsked says whom a question that holds work was asked, and why the
+// user sees it.
+func (s *Shell) mailAsked(m mailbox.Message) string {
+	who := "本来是问 " + s.App.MailRecipient(m) + " 的，"
+	switch {
+	case m.Error != "":
+		return who + "没有送到：" + m.Error
+	case !s.App.MailOn():
+		return who + "但 agent 互发消息已经关掉，它回答不了"
+	case !m.Read.IsZero():
+		return who + "它看过了，没有回答"
+	}
+	return who + "等了很久还没有回答"
 }
 
 // mailNews is a message to the user, with a line to write back.
@@ -218,7 +233,7 @@ func (s *Shell) rowMail(c *ui.Context, pal *palette, r taskRow) {
 		return
 	}
 	if now.of != addr {
-		now.of, now.mail, now.waits = addr, s.App.MailOf(addr), s.App.WaitsOf(addr)
+		now.of, now.mail, now.waits = addr, s.App.MailOf(addr), s.App.MailIn(s.mailTerms).Waits(addr)
 	}
 	t := c.Theme()
 	for _, w := range now.waits {
@@ -258,6 +273,14 @@ func (s *Shell) rowMail(c *ui.Context, pal *palette, r taskRow) {
 				ui.Text(c, mailWords[m.Type]+" · "+line+" · "+when(m.Created)).FontSize(12).TextColor(t.TextMuted).MaxLines(2).Ellipsis("…")
 				ui.Text(c, mailTitle(m)).FontSize(12.5).MaxLines(3).Ellipsis("…").Tooltip(clip(m.Body, 600))
 				ui.Text(c, s.mailState(m)).FontSize(12).TextColor(pal.subtle).MaxLines(2).Ellipsis("…")
+				// Whoever was asked may never answer: the owner always can.
+				if m.Task != "" && m.Asks() && m.Answered.IsZero() && m.Closed.IsZero() {
+					ui.Row(c).Key("release").Children(func() {
+						if smallButton(c, btnGhost, "不等回答，放行").Tooltip("「" + s.App.MailName(m.Task) + "」接着往下做").Clicked() {
+							s.mailDo("没能放行", func() error { return s.App.DismissMail(m.ID) })
+						}
+					})
+				}
 			})
 		}
 	})
@@ -271,10 +294,13 @@ func (s *Shell) mailState(m mailbox.Message) string {
 	case !m.Closed.IsZero():
 		return "已撤回"
 	}
-	if why := s.App.MailWhy(m); why != "" {
+	if why := s.App.MailIn(s.mailTerms).Why(m); why != "" {
 		return why
 	}
 	if m.Open() {
+		if !m.Read.IsZero() {
+			return "对方看过了，还没有回答"
+		}
 		return "已送达，等回答"
 	}
 	if !m.Read.IsZero() {

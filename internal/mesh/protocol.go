@@ -472,6 +472,7 @@ type TerminalSessionInfo struct {
 	Alive         bool   `json:"alive"`
 	Ready         bool   `json:"ready"`
 	NeedsTerminal bool   `json:"needsTerminal,omitempty"`
+	Draft         bool   `json:"draft,omitempty"` // text typed into it waits for its Enter
 	Why           string `json:"why,omitempty"`
 	Unreadable    string `json:"unreadable,omitempty"`
 	Cols          int    `json:"cols,omitempty"`

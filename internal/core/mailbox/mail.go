@@ -384,7 +384,15 @@ func (t *tx) receiveMail(peer string, it Item) error {
 		if old.From != m.From || old.Body != m.Body {
 			return refuse(ErrConflict.Error())
 		}
-		// Sent again after its sender lost track: say where it stands.
+		// Sent again after its sender lost track: say where it stands, and
+		// what was answered.
+		if answer, ok := t.msg(old.AnswerID); ok && local(answer.From) {
+			if by, _ := ParseAddr(answer.To); by.Device == peer {
+				if err := t.send(peer, itemMail, answer.ID, answer.wire(by)); err != nil {
+					return err
+				}
+			}
+		}
 		if !old.Delivered.IsZero() || old.Error != "" {
 			return t.send(peer, itemReceipt, m.ID, receipt{Delivered: old.Delivered, Read: old.Read, Error: old.Error})
 		}

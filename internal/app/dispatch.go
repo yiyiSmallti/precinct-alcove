@@ -113,6 +113,9 @@ func (a *App) dispatchStart(ctx context.Context, plugin string, req sidecar.Task
 		// It is away: the task waits here and goes there once it is back.
 		// A refusal then ends the task's turn (dispatchOutcome).
 		a.setDispatched(sid, d)
+		if ctx.Err() != nil {
+			return sidecar.TaskStart{Accepted: true, WorkspaceID: ws, SessionID: sid, Reason: "任务已经交给那台设备，还没有等到回话"}, nil
+		}
 		return sidecar.TaskStart{Accepted: true, WorkspaceID: ws, SessionID: sid, Reason: "那台设备现在连不上" + a.peerWhy(req.Device) + "，任务已经排队，连上后自动开始"}, nil
 	}
 	if err := opError(o); err != nil {

@@ -240,8 +240,11 @@ func (a *App) mailPeers(ctx context.Context, self string, devices bool) string {
 				continue
 			}
 			state := "空闲"
-			if c.Busy {
+			switch {
+			case c.Busy:
 				state = "在忙"
+			case !c.Live && strings.HasPrefix(c.Address, mailbox.KindSession+":"):
+				state = "没在运行，写给它会唤醒"
 			}
 			fmt.Fprintf(&b, "%s  %s  %s  %s\n", c.Address, c.Agent, state, strings.TrimSpace(c.Workspace+" "+truncateTitle(c.Title)))
 		}

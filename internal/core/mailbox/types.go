@@ -123,7 +123,7 @@ const (
 // Codes of an Op's Error besides the ones the method itself gives.
 const (
 	CodeWithdrawn   = -32060 // taken back before it ran
-	CodeInterrupted = -32061 // the device restarted under it: unknown how far it got
+	CodeInterrupted = -32061 // restarted under it, or lost its record: unknown how far it got
 	CodeUnpaired    = -32062
 )
 
@@ -167,7 +167,8 @@ const (
 	itemOp      = "op"
 	itemCancel  = "cancel"
 	itemResult  = "result"
-	itemVoid    = "void" // withdrawn: keeps its number
+	itemQuery   = "query" // asks for the outcome of an op the peer took
+	itemVoid    = "void"  // withdrawn: keeps its number
 )
 
 // Frame is what crosses: the next items after Base, and how far the items

@@ -73,8 +73,12 @@ type mailPeer struct {
 	wait    time.Duration
 	failing time.Time // since when it does not answer
 	legacy  time.Time // it has no mailbox; asked again then
-	asked   time.Time // last exchange
-	why     string
+	// A direct call is about to take its op off the link: no frame leaves
+	// meanwhile. redial is when one that could not connect tries again.
+	direct int
+	redial time.Time
+	asked  time.Time // last exchange
+	why    string
 }
 
 // Mail is this host's mailbox. Like the scheduler's journal, one that
@@ -189,14 +193,15 @@ func (a *App) pumpMail(ctx context.Context, db *mailbox.Store) {
 }
 
 // restoreMail settles what the last run left under way. Work that can be
-// repeated without doing it twice runs again: a start is known by its task
-// ID, an executor's input meets a hand that went with the process. A
-// prompt may already have been taken, so its sender hears that instead.
+// repeated without doing it twice runs again. What came in met a hand that
+// went with this process, or is known by its task ID. What was called
+// directly met a device that did not restart: see mailRecallable. Who
+// asked for anything else hears that it is unknown.
 func (a *App) restoreMail(_ context.Context, db *mailbox.Store) {
 	for _, o := range db.Ops(func(o mailbox.Op) bool { return o.State == mailbox.OpRunning }) {
 		var err error
 		switch {
-		case !o.In && mailRepeatable(o.Method):
+		case !o.In && mailRecallable(o):
 			err = db.Redirect(o.ID)
 		case !o.In:
 			err = db.FinishDirect(o.ID, nil, mailbox.CodeInterrupted, "Alcove 重启了，不知道那台设备有没有收到")
@@ -212,6 +217,19 @@ func (a *App) restoreMail(_ context.Context, db *mailbox.Store) {
 }
 
 func mailRepeatable(method string) bool { return method != mesh.MethodDispatchPrompt }
+
+// mailRecallable reports whether a direct call that may have arrived can be
+// made again: a plugin's task is known there by its ID, and waiting or
+// stopping twice is as once. An executor would start, or be told, twice.
+func mailRecallable(o mailbox.Op) bool {
+	switch o.Method {
+	case mesh.MethodDispatchStart, mesh.MethodDispatchWait, mesh.MethodDispatchCancel:
+		return true
+	case mesh.MethodTaskInput:
+		return noteOf(o).Cancel
+	}
+	return false
+}
 
 // ---- the link
 
@@ -246,10 +264,10 @@ func (a *App) syncMailPeers(ctx context.Context, db *mailbox.Store) {
 			m.peers[id] = p
 		}
 		if online && !p.online {
-			p.next, p.wait = time.Time{}, 0 // it is back
+			p.next, p.wait, p.redial = time.Time{}, 0, time.Time{} // it is back
 		}
 		p.online = online
-		due := !p.syncing && !now.Before(p.next) && (load.Queued > 0 || online && load.Awaiting > 0 && now.Sub(p.asked) >= mailPoll || p.asked.IsZero())
+		due := !p.syncing && p.direct == 0 && !now.Before(p.next) && (load.Queued > 0 || online && load.Awaiting > 0 && now.Sub(p.asked) >= mailPoll || p.asked.IsZero())
 		p.syncing = p.syncing || due
 		m.mu.Unlock()
 		if due && !a.mailGo(func() { a.syncMailPeer(ctx, db, id, st.Peer) }) {
@@ -270,7 +288,8 @@ func (a *App) syncMailPeer(ctx context.Context, db *mailbox.Store, id string, pe
 	var rpc *jsonrpc.Error
 	legacy := errors.As(err, &rpc) && rpc.Code == jsonrpc.CodeMethodNotFound
 	if legacy {
-		err = errors.New("那台设备的 Alcove 版本还没有信箱，更新后自动送达")
+		err = errMailLegacy
+		a.scheduleError(nilUnlessStorage(db.Refused(id)))
 	}
 	m := &a.mail
 	m.mu.Lock()
@@ -294,6 +313,8 @@ func (a *App) syncMailPeer(ctx context.Context, db *mailbox.Store, id string, pe
 	a.kickMail()
 	a.scheduleError(nilUnlessStorage(err))
 }
+
+var errMailLegacy = errors.New("那台设备的 Alcove 版本还没有信箱，更新后自动送达")
 
 func nilUnlessStorage(err error) error {
 	if errors.Is(err, mailbox.ErrStorage) {
@@ -473,12 +494,16 @@ func (a *App) MailLinks() []MailLink {
 		return nil
 	}
 	var out []MailLink
-	awaiting := a.pendingOps(db)
-	for _, id := range slices.Sorted(maps.Keys(db.Peers())) {
-		l := MailLink{Device: id, Name: DeviceTitle(a.deviceName(id)), Queued: db.Peers()[id].Queued, Awaiting: awaiting[id]}
+	awaiting, peers := a.pendingOps(db), db.Peers()
+	for _, id := range slices.Sorted(maps.Keys(peers)) {
+		l := MailLink{Device: id, Name: DeviceTitle(a.deviceName(id)), Queued: peers[id].Queued, Awaiting: awaiting[id]}
 		a.mail.mu.Lock()
 		if p := a.mail.peers[id]; p != nil {
 			l.Online, l.Why = p.online, p.why
+			if time.Now().Before(p.legacy) && p.failing.IsZero() {
+				// Its work goes by direct calls; only mail waits.
+				l.Queued, l.Awaiting = l.Queued-peers[id].Ops, 0
+			}
 		}
 		a.mail.mu.Unlock()
 		if l.Queued+l.Awaiting > 0 {
@@ -525,7 +550,7 @@ func (a *App) peerWhy(device string) string {
 func (a *App) RetryMail(device string) {
 	a.mail.mu.Lock()
 	if p := a.mail.peers[device]; p != nil {
-		p.next, p.wait, p.asked, p.failing = time.Time{}, 0, time.Time{}, time.Time{}
+		p.next, p.wait, p.asked, p.failing, p.redial = time.Time{}, 0, time.Time{}, time.Time{}, time.Time{}
 	}
 	a.mail.mu.Unlock()
 	a.kickMail()

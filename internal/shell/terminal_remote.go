@@ -89,6 +89,7 @@ func (s *Shell) termRemoteInfo(v *wsView, tk *taskView) mesh.TerminalSessionInfo
 	info.Why = ts.why
 	info.Unreadable = ts.unreadable
 	info.Ready = ts.term != nil && ts.sessionStarted && !ts.needsTerminal
+	info.Draft = ts.term != nil && ts.draft.Held()
 	if ts.term != nil {
 		info.Cols, info.Rows = ts.term.Size()
 	} else if len(ts.exitHistory) > 0 {
@@ -198,7 +199,7 @@ func (s *Shell) RemoteTerminalSnapshot(wsID, sessionID string) (events.Snapshot,
 
 // RemoteTerminalSend implements app.TerminalHost: pastes text + Enter into a
 // live terminal session's TUI, obeying the same guards as desktop's composer.
-func (s *Shell) RemoteTerminalSend(_ context.Context, wsID, sessionID, text string) error {
+func (s *Shell) RemoteTerminalSend(ctx context.Context, wsID, sessionID, text string) error {
 	var err error
 	s.now(func() {
 		s.withLocalState(func() {
@@ -231,6 +232,9 @@ func (s *Shell) RemoteTerminalSend(_ context.Context, wsID, sessionID, text stri
 			case !ts.sessionStarted:
 				err = fmt.Errorf("%s 正在启动，准备好就能发", termsess.Title(tk.meta.Terminal.Program))
 				return
+			case app.IsUnattended(ctx) && ts.draft.Held():
+				err = app.ErrTerminalDraft
+				return
 			}
 			// Paste remote text directly without touching desktop draft
 			// attachments or input state.
@@ -248,8 +252,9 @@ var _ app.TerminalController = (*Shell)(nil)
 // TUI or drive a shell.
 func (s *Shell) RemoteTerminalInput(wsID, sessionID string, data []byte) error {
 	var (
-		err  error
-		term *vterm.Terminal
+		err   error
+		term  *vterm.Terminal
+		draft *termsess.Draft
 	)
 	s.now(func() {
 		s.withLocalState(func() {
@@ -267,13 +272,14 @@ func (s *Shell) RemoteTerminalInput(wsID, sessionID string, data []byte) error {
 				err = errors.New("终端会话已退出")
 				return
 			}
-			term = tk.term.term
+			term, draft = tk.term.term, tk.term.draft
 		})
 	})
 	if err != nil {
 		return err
 	}
 	term.Send(data)
+	sentApart(draft, data)
 	return nil
 }
 

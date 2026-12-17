@@ -164,6 +164,8 @@ type termState struct {
 	// nextSend is when a message may be pasted: after the Enter of the
 	// one before.
 	nextSend time.Time
+	// draft is what the user typed into the terminal and did not send.
+	draft *termsess.Draft
 	// needsTerminal is set while the TUI waits on the user for something
 	// the conversation cannot draw; why says what, as far as Alcove knows.
 	needsTerminal bool
@@ -696,9 +698,8 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			return true
 		},
 	}
-	if conn != nil {
-		opts.Conn = conn
-	}
+	draft := &termsess.Draft{}
+	watchDraft(&opts, conn, draft)
 	term, err = vterm.New(opts)
 	if err != nil {
 		if conn != nil {
@@ -708,7 +709,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.err = "无法打开终端：" + describe(err)
 		return
 	}
-	ts.term, ts.hooks, ts.hist = term, server, nil
+	ts.term, ts.hooks, ts.hist, ts.draft = term, server, nil, draft
 	ts.byAlcove = false
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).
@@ -1671,7 +1672,8 @@ func (s *Shell) terminalPaste(v *wsView, tk *taskView, pastes []string, switchIf
 	}
 	enterAt := at + 80*time.Millisecond + time.Duration(len(pastes)-1)*40*time.Millisecond
 	ts.nextSend = now.Add(enterAt + 70*time.Millisecond)
-	time.AfterFunc(enterAt, func() { term.Send([]byte("\r")) })
+	draft := ts.draft
+	time.AfterFunc(enterAt, func() { term.Send([]byte("\r")); sentApart(draft, []byte("\r")) })
 	tk.meta.UpdatedAt = time.Now().UTC()
 }
 

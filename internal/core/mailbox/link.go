@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -50,9 +51,13 @@ func (s *Store) Receive(peer string, f Frame) (int, error) {
 	err := s.update(func(t *tx) error {
 		moved = 0
 		l := t.link(peer)
-		if f.AckEpoch > l.Epoch {
-			// The peer knows an epoch of ours that we lost.
+		if f.AckEpoch > l.Epoch || f.Epoch == l.InEpoch && f.Base > l.Through {
+			// The peer knows an epoch of ours, or a confirmation, that we
+			// lost. The new epoch tells it to ask after what it gave us.
 			t.renumber(peer, f.AckEpoch)
+			if err := t.recover(peer); err != nil {
+				return err
+			}
 			l = t.link(peer)
 		}
 		changed := false
@@ -69,7 +74,16 @@ func (s *Store) Receive(peer string, f Frame) (int, error) {
 			}
 		}
 		if f.Epoch > l.InEpoch {
+			again := l.InEpoch != 0
 			l.InEpoch, l.Through, changed = f.Epoch, f.Base, true
+			if again {
+				// The peer may have lost what it confirmed.
+				t.putLink(l)
+				if err := t.recover(peer); err != nil {
+					return err
+				}
+				l = t.link(peer)
+			}
 		}
 		if f.Epoch == l.InEpoch {
 			// Confirmed once but lost here since: it will not come again.
@@ -113,6 +127,15 @@ func (t *tx) receive(peer string, it Item) error {
 			o.Error, o.Code = errWithdrawn, CodeWithdrawn
 			return t.finishIn(o)
 		}
+	case itemQuery:
+		o, ok := t.op(true, peer, it.ID)
+		switch {
+		case !ok:
+			// It may have run before its record was lost: not again.
+			return t.send(peer, itemResult, it.ID, result{Error: errLost, Code: CodeInterrupted})
+		case o.State == OpDone:
+			return t.sendResult(o)
+		}
 	case itemResult:
 		var r result
 		o, ok := t.op(false, "", it.ID)
@@ -129,7 +152,43 @@ func (t *tx) receive(peer string, it Item) error {
 	return nil // a kind of a later version is skipped
 }
 
-const errWithdrawn = "已经撤回，没有执行"
+const (
+	errWithdrawn = "已经撤回，没有执行"
+	errLost      = "那台设备的记录丢了，不知道有没有做过"
+)
+
+// recover settles with peer what either side confirmed and may have lost
+// since: it asks after the work the peer took, and sends again the mail
+// nobody read there. Both count by ID, so what was not lost does no harm.
+func (t *tx) recover(peer string) error {
+	type key struct{ kind, id string }
+	waits := map[key]bool{}
+	if l := t.s.links[peer]; l != nil {
+		for _, it := range l.queue {
+			waits[key{it.Kind, it.ID}] = true
+		}
+	}
+	for _, o := range t.s.Ops(func(o Op) bool { return !o.In && o.Peer == peer && o.State == OpQueued }) {
+		if waits[key{itemOp, o.ID}] || waits[key{itemQuery, o.ID}] {
+			continue
+		}
+		if err := t.send(peer, itemQuery, o.ID, nil); err != nil {
+			return err
+		}
+	}
+	for _, m := range t.s.Messages(func(m Message) bool {
+		return m.Error == "" && m.Closed.IsZero() && (m.Delivered.IsZero() || m.Open()) && local(m.From)
+	}) {
+		to, _ := ParseAddr(m.To)
+		if to.Device != peer || waits[key{itemMail, m.ID}] {
+			continue
+		}
+		if err := t.send(peer, itemMail, m.ID, m.wire(to)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (t *tx) receiveOp(peer string, it Item) error {
 	if o, ok := t.op(true, peer, it.ID); ok {
@@ -202,20 +261,45 @@ func (s *Store) WithdrawOp(id string) (withdrawn bool, err error) {
 			withdrawn = o.Code == CodeWithdrawn
 			return nil
 		}
-		if l := t.s.links[o.Peer]; l != nil {
-			for _, it := range l.queue {
-				if it.Kind == itemOp && it.ID == id && it.Seq > l.Tried {
-					t.void(o.Peer, it)
-					o.State, o.Ended, o.Error, o.Code = OpDone, t.now, errWithdrawn, CodeWithdrawn
-					t.putOp(o)
-					withdrawn = true
-					return nil
-				}
-			}
+		if withdrawn = t.takeBack(o); withdrawn {
+			return nil
 		}
 		return t.send(o.Peer, itemCancel, id, nil)
 	})
 	return withdrawn, err
+}
+
+// TakeBack is WithdrawOp for an op that has not left this device; one that
+// may have is left to run.
+func (s *Store) TakeBack(id string) (bool, error) {
+	taken := false
+	err := s.update(func(t *tx) error {
+		if o, ok := t.op(false, "", id); ok && o.State == OpQueued {
+			taken = t.takeBack(o)
+		}
+		return nil
+	})
+	return taken && err == nil, err
+}
+
+func (t *tx) takeBack(o Op) bool {
+	l := t.s.links[o.Peer]
+	if l == nil {
+		return false
+	}
+	for _, it := range l.queue {
+		if it.Kind == itemOp && it.ID == o.ID && it.Seq > l.Tried {
+			t.void(o.Peer, it)
+			t.withdrawn(o)
+			return true
+		}
+	}
+	return false
+}
+
+func (t *tx) withdrawn(o Op) {
+	o.State, o.Ended, o.Error, o.Code = OpDone, t.now, errWithdrawn, CodeWithdrawn
+	t.putOp(o)
 }
 
 // void empties an item and keeps its number, so the others stay in order.
@@ -291,7 +375,8 @@ func (s *Store) Finish(peer, id string, res json.RawMessage, code int, why strin
 
 // Direct takes an op off the link because the device has no mailbox: the
 // host makes the call itself, at most once, and gives the outcome to
-// FinishDirect. It answers false for one already taken or ended.
+// FinishDirect. It answers false for one already taken, ended or withdrawn,
+// and for one the device took when it still had a mailbox.
 func (s *Store) Direct(id string) (bool, error) {
 	taken := false
 	err := s.update(func(t *tx) error {
@@ -299,16 +384,48 @@ func (s *Store) Direct(id string) (bool, error) {
 		if !ok || o.State != OpQueued {
 			return nil
 		}
-		for _, it := range t.s.links[o.Peer].queue {
-			if it.Kind == itemOp && it.ID == id {
-				t.void(o.Peer, it)
-			}
+		l := t.s.links[o.Peer]
+		if l == nil || !slices.ContainsFunc(l.queue, func(it Item) bool { return it.Kind == itemOp && it.ID == id }) {
+			return nil
+		}
+		// Nobody there confirms anything: the item leaves the queue here.
+		t.requeue(o.Peer, 0, func(it Item) bool { return it.ID == id && (it.Kind == itemOp || it.Kind == itemCancel) })
+		if slices.ContainsFunc(l.queue, func(it Item) bool { return it.Kind == itemCancel && it.ID == id }) {
+			t.withdrawn(o)
+			return nil
 		}
 		o.State, taken = OpRunning, true
 		t.putOp(o)
 		return nil
 	})
 	return taken, err
+}
+
+// Refused notes that peer answered it has no mailbox. What only a mailbox
+// could confirm leaves the queue, and if it never had one, nothing sent to
+// it so far arrived.
+func (s *Store) Refused(peer string) error {
+	return s.update(func(t *tx) error {
+		old := t.s.links[peer]
+		if old == nil {
+			return nil
+		}
+		useless := func(it Item) bool {
+			if it.Kind == itemCancel {
+				o, ok := t.op(false, "", it.ID)
+				return !ok || o.State != OpQueued
+			}
+			return it.Kind == itemVoid
+		}
+		if slices.ContainsFunc(old.queue, useless) {
+			t.requeue(peer, 0, useless)
+		}
+		if l := t.link(peer); l.InEpoch == 0 && l.Acked == 0 && l.Tried > 0 {
+			l.Tried = 0
+			t.putLink(l)
+		}
+		return nil
+	})
 }
 
 // Redirect puts a Direct op a restart cut short back, to be taken again.

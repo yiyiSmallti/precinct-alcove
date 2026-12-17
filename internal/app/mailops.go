@@ -53,9 +53,10 @@ func opError(o mailbox.Op) error {
 }
 
 // askPeer has device do one thing and waits for how it went. queued is
-// true when the device does not answer: the work stays in line, and
-// settleMailOps acts on the outcome. A call repeated with a key joins the
-// one still open, or takes the outcome nobody took.
+// true when the device does not answer, or ctx ended after the work left:
+// it stays in line, and settleMailOps acts on the outcome. An error means
+// that it does not run. A call repeated with a key joins the one still
+// open, or takes the outcome nobody took.
 func (a *App) askPeer(ctx context.Context, device, method, lane string, params any, note opNote) (o mailbox.Op, queued bool, err error) {
 	db, err := a.Mail()
 	if err != nil {
@@ -75,7 +76,8 @@ func (a *App) askPeer(ctx context.Context, device, method, lane string, params a
 			id, raw = x.ID, x.Params
 		}
 	}
-	if id == "" {
+	joined := id != ""
+	if !joined {
 		id = "op-" + shortRandHex(10)
 	}
 	m.callers[id]++ // before it exists: its outcome is this caller's
@@ -106,7 +108,18 @@ func (a *App) askPeer(ctx context.Context, device, method, lane string, params a
 		}
 		select {
 		case <-ctx.Done():
-			return o, false, ctx.Err()
+			if joined {
+				return o, true, nil // an earlier call was told it runs
+			}
+			gone, err := db.TakeBack(id)
+			a.scheduleError(nilUnlessStorage(err))
+			if gone {
+				return o, false, ctx.Err()
+			}
+			if o, _ = db.Op(id); o.State == mailbox.OpDone {
+				return o, false, db.Settle(id)
+			}
+			return o, true, nil
 		case <-tick.C:
 		case <-changed:
 			if m.closed() {
@@ -142,44 +155,79 @@ func (a *App) directOps(ctx context.Context, db *mailbox.Store) {
 		m := &a.mail
 		m.mu.Lock()
 		p := m.peers[o.Peer]
-		skip := p == nil || !now.Before(p.legacy) || m.lanes[lane]
+		skip := p == nil || p.syncing || !now.Before(p.legacy) || now.Before(p.redial) || m.lanes[lane]
 		if !skip {
 			m.lanes[lane] = true
+			p.direct++
 		}
 		m.mu.Unlock()
 		if skip {
 			continue
 		}
-		taken, err := db.Direct(o.ID)
-		if err != nil || !taken {
-			a.freeLane(lane)
-			a.scheduleError(nilUnlessStorage(err))
-			continue
-		}
 		if !a.mailGo(func() {
-			a.directOp(ctx, db, o)
+			done := a.directOp(ctx, db, o)
 			a.freeLane(lane)
-			a.kickMail()
+			if done {
+				a.kickMail() // else the next tick tries again
+			}
 		}) {
 			return
 		}
 	}
 }
 
-func (a *App) directOp(ctx context.Context, db *mailbox.Store, o mailbox.Op) {
+// dialDirect connects to a device without a mailbox. While it cannot, its
+// ops stay on the link as they are, and tries grow rarer.
+func (a *App) dialDirect(ctx context.Context, device string) (*mesh.RemoteClient, error) {
+	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	rc, err := a.Mesh.Connect(dctx, device)
+	a.mail.mu.Lock()
+	defer a.mail.mu.Unlock()
+	p := a.mail.peers[device]
+	switch {
+	case p == nil || ctx.Err() != nil:
+	case err == nil:
+		p.failing, p.redial, p.wait, p.why = time.Time{}, time.Time{}, 0, errMailLegacy.Error()
+	case time.Now().Before(p.redial): // another op counted this failure
+	default:
+		p.wait = min(max(2*p.wait, mailRetry), mailRetryMax)
+		p.redial, p.why = time.Now().Add(p.wait), err.Error()
+		if p.failing.IsZero() {
+			p.failing = time.Now()
+		}
+	}
+	return rc, err
+}
+
+// directOp makes one call. It answers false when the op was left as it was.
+func (a *App) directOp(ctx context.Context, db *mailbox.Store, o mailbox.Op) bool {
+	rc, err := a.dialDirect(ctx, o.Peer)
+	taken := false
+	if err == nil {
+		taken, err = db.Direct(o.ID)
+		a.scheduleError(nilUnlessStorage(err))
+	}
+	a.mail.mu.Lock()
+	if p := a.mail.peers[o.Peer]; p != nil {
+		p.direct--
+	}
+	a.mail.mu.Unlock()
+	if !taken {
+		return false
+	}
 	params := o.Params
 	if o.Method != mesh.MethodDispatchStart && strings.HasPrefix(o.Method, "remote.dispatch.") {
 		params = a.dispatchParams(o) // queued before the workspace there was known
 	}
 	for try := 1; ; try++ {
-		dctx, dcancel := context.WithTimeout(ctx, 20*time.Second)
-		rc, err := a.Mesh.Connect(dctx, o.Peer)
-		dcancel()
-		if err != nil {
-			if ctx.Err() == nil {
-				a.scheduleError(db.Redirect(o.ID)) // it never left
+		if try > 1 {
+			if rc, err = a.dialDirect(ctx, o.Peer); err != nil {
+				if ctx.Err() == nil {
+					a.scheduleError(db.Redirect(o.ID)) // in line until it is back
+				}
+				return true
 			}
-			return
 		}
 		limit := 10 * time.Minute
 		if o.Method == mesh.MethodDispatchWait {
@@ -190,7 +238,7 @@ func (a *App) directOp(ctx context.Context, db *mailbox.Store, o mailbox.Op) {
 		err = rc.Call(cctx, o.Method, params, &res)
 		cancel()
 		if ctx.Err() != nil {
-			return // restoreMail decides
+			return true // restoreMail decides
 		}
 		var rpc *jsonrpc.Error
 		switch {
@@ -198,10 +246,10 @@ func (a *App) directOp(ctx context.Context, db *mailbox.Store, o mailbox.Op) {
 			err = db.FinishDirect(o.ID, res, 0, "")
 		case errors.As(err, &rpc):
 			err = db.FinishDirect(o.ID, nil, rpc.Code, rpc.Message)
-		case try < 3 && (o.Method == mesh.MethodDispatchStart || o.Method == mesh.MethodDispatchWait || o.Method == mesh.MethodDispatchCancel):
+		case try < 3 && mailRecallable(o):
 			select {
 			case <-ctx.Done():
-				return
+				return true
 			case <-time.After(5 * time.Second):
 			}
 			continue
@@ -209,7 +257,7 @@ func (a *App) directOp(ctx context.Context, db *mailbox.Store, o mailbox.Op) {
 			err = db.FinishDirect(o.ID, nil, mailbox.CodeInterrupted, "连接断开了，不知道那台设备有没有收到："+err.Error())
 		}
 		a.scheduleError(err)
-		return
+		return true
 	}
 }
 
@@ -235,7 +283,11 @@ func (a *App) settleMailOps(ctx context.Context, db *mailbox.Store) {
 			a.handStartOutcome(db, o, n)
 			done = o.Failed()
 		case o.Method == mesh.MethodTaskInput && o.Failed() && !n.Cancel:
-			a.handInputFailed(n, o.Error)
+			why := "这条输入没有送到执行者：" + o.Error
+			if o.Code == mailbox.CodeInterrupted {
+				why = "不知道这条输入有没有送到执行者，没有自动重发：" + o.Error
+			}
+			a.handInputFailed(n, why)
 		}
 		if done {
 			a.scheduleError(nilUnlessStorage(db.Settle(o.ID)))
@@ -265,6 +317,8 @@ func (a *App) handAsk(ctx context.Context, c board.Card, method string, params a
 	}
 	name, why := DeviceTitle(c.Hand.DeviceName), a.peerWhy(c.Hand.Device)
 	switch {
+	case method == mesh.MethodTaskStart && ctx.Err() != nil:
+		return nil, fmt.Errorf("『%s』还没有回话，执行者已经交给它启动，有结果会通知你；不要换个名字再派一次", name)
 	case method == mesh.MethodTaskStart:
 		return nil, fmt.Errorf("『%s』现在连不上%s，执行者已经排队，它一连上就会启动并通知你；不要换个名字再派一次", name, why)
 	case note.Cancel:
@@ -317,6 +371,8 @@ func (a *App) handStartOutcome(db *mailbox.Store, o mailbox.Op, n opNote) {
 		text = fmt.Sprintf("排队的执行者 %s 已经在『%s』上启动，会话是 %s（工作区 %s）。", n.Executor, where, res.SessionID, res.WorkspaceID)
 	} else if o.Code == mailbox.CodeWithdrawn {
 		return
+	} else if o.Code == mailbox.CodeInterrupted {
+		text = fmt.Sprintf("执行者 %s 交给『%s』启动后断了联系，不知道有没有启动（%s）。没有自动再派：它可能已经在做。要重派，先用 sandbox_close 停下这只手再开，免得两个一起做。", n.Executor, where, o.Error)
 	}
 	_, err := db.Post(mailbox.Message{ID: "told-" + o.ID, From: mailbox.Host, To: mailbox.KindCard + ":" + n.Card, Type: mailbox.Status, Body: text})
 	a.scheduleError(nilUnlessStorage(err))
@@ -329,7 +385,7 @@ func (a *App) handInputFailed(n opNote, why string) {
 	}
 	a.handIdle.mu.Lock()
 	a.loadHandIdleInLocked()
-	a.queueEndedTurnLocked(n.Workspace, n.Session, "这条输入没有送到执行者："+why)
+	a.queueEndedTurnLocked(n.Workspace, n.Session, why)
 	if err := a.saveHandIdleInLocked(); err != nil {
 		a.pluginLog("host", "warn", "saving the coding cards' reports: "+err.Error())
 	}
@@ -412,12 +468,18 @@ func (a *App) dispatchOutcome(o mailbox.Op, n opNote) bool {
 			return true
 		}
 		why = "那台设备没有接下：" + cmpOr(o.Error, res.Reason)
+		if o.Code == mailbox.CodeInterrupted {
+			why = "不知道那台设备有没有开始做：" + o.Error
+		}
 	case mesh.MethodDispatchPrompt:
 		if !o.Failed() {
 			a.dispatchWatch(n.Session, d)
 			return true
 		}
 		why = "这条消息没有送到那台设备：" + o.Error
+		if o.Code == mailbox.CodeInterrupted {
+			why = "不知道这条消息有没有送到那台设备，没有自动重发：" + o.Error
+		}
 	case mesh.MethodDispatchWait:
 		var res mesh.DispatchWaitResponse
 		if !o.Failed() {
