@@ -766,6 +766,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if m.Item(tx("改动")).Chosen() {
 				s.openKind(v, tk, tabChanges)
 			}
+			if !s.isRemote() && taskDir(v, tk) != "" && m.Item(tx("Git 历史")).Chosen() {
+				s.openGitHistory(v, tk)
+			}
 			m.Separator()
 			sessions := s.terminalSessions(v, tk)
 			if m.Item(tx("新终端")).Disabled(!s.canControlDesktop()).Chosen() {

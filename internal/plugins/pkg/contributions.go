@@ -174,7 +174,7 @@ func (c *Contributions) Check(sidecar bool, files map[string]bool) error {
 	keys := map[string]bool{}
 	for _, v := range c.Keybindings {
 		cmd, ok := cmds[v.Command]
-		if !ok || scope(cmd.When) != scope(v.When) || !chordPattern.MatchString(v.Key) || keys[v.Key] || slices.Contains([]string{"Mod+Shift+F", "Mod+Shift+D", "Mod+Shift+B", "Mod+Shift+K", "Mod+Shift+Z"}, v.Key) {
+		if !ok || scope(cmd.When) != scope(v.When) || !chordPattern.MatchString(v.Key) || keys[v.Key] || slices.Contains([]string{"Mod+Shift+F", "Mod+Shift+G", "Mod+Shift+D", "Mod+Shift+B", "Mod+Shift+K", "Mod+Shift+Z"}, v.Key) {
 			return fmt.Errorf("快捷键无效、冲突或范围不匹配：%s", v.Key)
 		}
 		keys[v.Key] = true

@@ -185,16 +185,22 @@ func renderExtensionFile(path, mode string) (string, error) {
 	return out.String(), nil
 }
 
-func (s *Shell) extensionPreviewBody(c *ui.Context, pal *palette, v *wsView, fp *filePreviewState) bool {
+// extensionPreviewEditor is the extension whose preview stands in for fp's
+// page, nil when the page itself shows.
+func (s *Shell) extensionPreviewEditor(v *wsView, fp *filePreviewState) *pkg.CustomEditor {
 	if fp.plugin || fp.original || fp.meta.Size > 256<<10 {
-		return false
+		return nil
 	}
 	switch fp.meta.Kind {
 	case filepreview.KindCode, filepreview.KindJSON, filepreview.KindMarkdown, filepreview.KindCSV:
+		return s.extensionEditor(v.ws.OwnerName(), fp.path)
 	default:
-		return false
+		return nil
 	}
-	ed := s.extensionEditor(v.ws.OwnerName(), fp.path)
+}
+
+func (s *Shell) extensionPreviewBody(c *ui.Context, pal *palette, v *wsView, fp *filePreviewState) bool {
+	ed := s.extensionPreviewEditor(v, fp)
 	if ed == nil {
 		return false
 	}

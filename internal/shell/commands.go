@@ -60,6 +60,8 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.answerTarget()
 	case s.pendingUndo != nil && c.Shortcut(ui.Cmd, ui.KeyZ):
 		s.undoNow()
+	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG):
+		s.toggleGitHistory()
 	case s.treeShortcut(c),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyD, tabChanges),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, tabBrowser),
@@ -139,8 +141,8 @@ func (s *Shell) stepTask(d int) {
 // (else question) of the task or new-task page shown, or of 等你处理, in
 // the order the page lists them. nil when there is none.
 func (s *Shell) firstSlip() any {
-	if s.diff != nil || s.gitReview != nil && !s.isRemote() {
-		return nil // the diff overlay or the conflict page covers the page and its slips
+	if s.diff != nil || s.gitReview != nil && !s.isRemote() || s.gitHistory != nil {
+		return nil // the diff overlay, the conflict page or the git history covers the page and its slips
 	}
 	switch {
 	case strings.HasPrefix(s.page, pageWS):
@@ -322,6 +324,9 @@ func (s *Shell) commands() []command {
 					s.sideOpen(v, sideTab{kind: tabEmulator, id: string(tabEmulator)})
 				}})
 			}
+		}
+		if !s.isRemote() && taskDir(v, v.tasks[v.current]) != "" {
+			add(command{key: "git-history", alias: tx("git history graph log 提交历史"), icon: icBranch, title: tx("Git 历史"), sub: tx("提交历史图、diff、检出与分支操作"), hint: keyHint("G", true), run: s.openGitHistoryForCurrent})
 		}
 		label := tx("收起右栏")
 		if !s.sideShown(v) {

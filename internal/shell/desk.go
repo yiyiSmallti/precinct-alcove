@@ -203,7 +203,7 @@ func (s *Shell) deskCommands(v *wsView, add func(command)) {
 }
 
 func (s *Shell) deskShortcut(c *ui.Context) bool {
-	if s.diff != nil || s.gitReview != nil && !s.isRemote() || s.palette.open || !strings.HasPrefix(s.page, pageWS) {
+	if s.diff != nil || s.gitReview != nil && !s.isRemote() || s.gitHistory != nil || s.palette.open || !strings.HasPrefix(s.page, pageWS) {
 		return false
 	}
 	v := s.pageView()

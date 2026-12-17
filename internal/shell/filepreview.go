@@ -25,7 +25,9 @@ type filePreviewState struct {
 	meta filepreview.FileMeta
 	url  string
 	dark bool
-	err  string
+	// blame is set while the preview shows each line's commit.
+	blame bool
+	err   string
 	// plugin is set while the file is shown through a plugin's editor.
 	plugin bool
 	// edit is set while the file is being edited here.
@@ -249,19 +251,23 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 		}
 	}
 	meta := filepreview.Inspect(path)
-	u := srv.URL(meta.Path, dark)
+	var u string
 	s.now(func() {
 		v := s.views[ws]
 		fp := s.previewOf(v)
-		if v == nil || fp == nil || fp.path != path {
+		if v == nil || fp == nil || fp.path != path || fp.plugin || fp.edit != nil {
 			return
 		}
+		u = srv.URLWithBlame(meta.Path, dark, fp.blame)
 		fp.meta = meta
 		fp.custom = nil
 		fp.url = u
 		fp.dark = dark
 		fp.err = ""
 	})
+	if u == "" {
+		return
+	}
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {
@@ -357,6 +363,9 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 		if !fp.plugin && !fp.starting && fp.meta.Kind == filepreview.KindPDF {
 			s.pdfFindBar(c, pal, v, fp)
+		}
+		if s.extensionPreviewEditor(v, fp) == nil {
+			s.blameBar(c, pal, v, fp)
 		}
 		body := ui.Column(c).Grow(1).MinHeight(0)
 		body.Children(func() {

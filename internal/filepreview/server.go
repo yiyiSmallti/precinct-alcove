@@ -136,6 +136,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.servePreview(w, r, id, filePath)
 	case sub == "raw":
 		s.serveRaw(w, r, filePath)
+	case sub == "blame":
+		s.serveBlame(w, r, filePath)
 	case strings.HasPrefix(sub, "asset/"):
 		s.serveAsset(w, r, filePath, strings.TrimPrefix(sub, "asset/"))
 	case strings.HasPrefix(sub, "office-media/"):
@@ -147,6 +149,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePath string) {
 	dark := r.URL.Query().Get("theme") == "dark"
+	blameOn := r.URL.Query().Get("blame") == "1"
 	meta := Inspect(filePath)
 	if meta.Err != "" || meta.IsDir {
 		writeHTML(w, renderFallbackPage(meta, "", dark))
@@ -155,8 +158,19 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 
 	basePrefix := fmt.Sprintf("/p/%s/%s", s.token, id)
 	rawURL := basePrefix + "/raw"
+	blameURL := basePrefix + "/blame"
 	if v := r.URL.Query().Get("v"); v != "" {
 		rawURL += "?v=" + url.QueryEscape(v)
+	}
+
+	if blameOn && SupportsBlame(meta.Kind) {
+		raw, truncated, err := readLimited(filePath, maxTextBytes)
+		if err != nil {
+			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
+			return
+		}
+		writeHTML(w, renderCodePageWithBlame(meta, string(raw), truncated, dark, blameURL+"?snapshot="+blameDigest(raw), true))
+		return
 	}
 
 	switch meta.Kind {

@@ -218,6 +218,7 @@ func (s *Shell) OpenTaskSessionOn(deviceID, sessionID string) {
 // holds s.mu.
 func (s *Shell) openTaskSessionLocked(sessionID string) {
 	s.diff = nil
+	s.closeGitHistory()
 	if v, tk := s.alertTask(sessionID); tk != nil {
 		s.openTask(v, tk.meta.ID)
 		return
