@@ -49,6 +49,9 @@ type PanelTask struct {
 	// the board's time column says it; a push that changes none of them
 	// keeps it.
 	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	// Deps are an orchestration task's dependencies, for this device's
+	// board only.
+	Deps *OrchDeps `json:"-"`
 }
 
 type panelState struct {

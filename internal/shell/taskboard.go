@@ -976,6 +976,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 					}
 				}
 				s.orchestrationControls(c, task)
+				s.orchestrationDeps(c, pal, task)
 			}
 		})
 	})

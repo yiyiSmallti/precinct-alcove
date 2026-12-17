@@ -348,6 +348,22 @@ func (s *Scheduler) AddDependency(key, id, prerequisite string) (Task, error) {
 	})
 }
 
+// RemoveDependency takes back a prerequisite of a task that still waits,
+// whatever became of the prerequisite. A question stays until it is answered.
+func (s *Scheduler) RemoveDependency(key, id, prerequisite string) (Task, error) {
+	return s.change(key, "undepend", id, prerequisite, func(t *Task, now time.Time) error {
+		if t.State != Queued || s.tasks[prerequisite].Gate {
+			return ErrState
+		}
+		i := slices.Index(t.DependsOn, prerequisite)
+		if i < 0 {
+			return ErrInvalid
+		}
+		t.DependsOn = slices.Delete(slices.Clone(t.DependsOn), i, i+1)
+		return nil
+	})
+}
+
 // Claim atomically rechecks admission. Callers consume Ready in order;
 // a stale read never overrides capacity, dependency or folder constraints.
 func (s *Scheduler) Claim(key, id, worker string) (Task, error) {

@@ -28,6 +28,7 @@ type taskInfo struct {
 	orchTask
 	Status   string          `json:"status"`
 	Deps     []string        `json:"deps"`
+	Blocked  []string        `json:"blockedBy"`
 	Gates    []orchGateState `json:"openGates,omitempty"`
 	Dispatch string          `json:"dispatch,omitempty"`
 	Note     string          `json:"note,omitempty"`
@@ -79,11 +80,8 @@ func (v *orchView) runInfo(r orchRunState) runInfo {
 
 func (v *orchView) taskInfo(s *orchTaskState, brief bool) taskInfo {
 	out := taskInfo{orchTask: s.orchTask, Status: v.status(s), Deps: []string{}, Gates: s.openGates(), Result: s.result}
-	for _, id := range s.t.DependsOn {
-		if v.byTask[id] != nil {
-			out.Deps = append(out.Deps, id)
-		}
-	}
+	out.Deps = append(out.Deps, v.taskDeps(s)...)
+	out.Blocked = append([]string{}, v.blockedBy(s)...)
 	if d, ok := s.last(); ok {
 		out.Dispatch = d.ID
 		if out.Result == "" {
@@ -117,6 +115,8 @@ func (a *App) dispatchInfo(v *orchView, d orchDispatch, infos map[string]mesh.Te
 		}
 		if s := v.byTask[job.Task]; s != nil && len(s.openGates()) > 0 {
 			out.Reason = waitsForGate
+		} else if s != nil && out.Reason == "" && len(v.blockedBy(s)) > 0 {
+			out.Reason = "等待前置任务完成"
 		}
 		if out.Reason == "" && workersBusy(v.db, d.t.Parent) >= a.orchLimits().Workers {
 			out.Reason = "同时工作的执行者已达到上限"
