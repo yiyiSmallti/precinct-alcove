@@ -137,6 +137,17 @@ func (b *Book) Clear() {
 	}
 }
 
+// Replace takes the marks of the terminal this one mirrors.
+func (b *Book) Replace(s Set) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.set = Set{slices.Clone(s.Salt), slices.Clone(s.Marks)}
+	b.version++
+}
+
 // Set returns a copy of the marks, and a number that changes with them.
 func (b *Book) Set() (Set, uint64) {
 	if b == nil {

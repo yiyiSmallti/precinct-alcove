@@ -252,6 +252,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				if s.chatActionCard(c, pal, v, tk) {
 					return
 				}
+				s.backgroundNote(c, v, tk)
 				s.vaultCard(c, pal, v, tk)
 				s.layerSlips(c, pal, v, tk)
 				if !inline {

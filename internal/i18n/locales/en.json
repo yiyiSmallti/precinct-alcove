@@ -1373,6 +1373,7 @@
   "正在处理…": "Working…",
   "正在安装运行时": "Installing runtime",
   "正在思考": "Thinking",
+  "正在接回": "Reconnecting",
   "正在打开 %s…": "Opening %s…",
   "正在打开 ZCode 的登录页，完成授权后这里自动保存。": "Opening ZCode in your browser. Settings will be saved after authorization.",
   "正在打开终端…": "Opening terminal…",

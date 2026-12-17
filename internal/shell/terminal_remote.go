@@ -305,6 +305,12 @@ func (s *Shell) RemoteTerminalClear(wsID, sessionID string) error {
 				return
 			}
 			err = nil
+			if link := tk.term.link; link != nil {
+				// The daemon's terminal clears; this one shows its frames.
+				link.Clear(vterm.ClearScreen)
+				tk.termTools.cleared(tk.term.term)
+				return
+			}
 			if tk.term.term.ClearScreen() {
 				tk.term.marks.Clear()
 				tk.termTools.cleared(tk.term.term)

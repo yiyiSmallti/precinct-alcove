@@ -19,6 +19,8 @@ import (
 func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 	ts := tk.term
 	switch {
+	case ts.rejoining:
+		return markRun, tx("正在接回")
 	case ts.launching:
 		return markRun, tx("启动中")
 	case !ts.alive() && tk.meta.Terminal.Exited:
@@ -251,7 +253,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	ui.Column(c).Key("term:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
 		s.terminalGrid(c, pal, v, tk, term, ts.term != nil, ts.term != nil)
 	})
-	if ts.term == nil {
+	if ts.term == nil && !ts.launching {
 		ui.Text(c, tx("程序已退出，上面是它最后的终端内容。")).FontSize(12).TextColor(pal.subtle).Padding(4, 16, 8)
 	}
 }

@@ -101,7 +101,7 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 			s.saveTask(v, t)
 		}
 	}
-	if meta.HeldBy != "" && saved && s.App != nil {
+	if meta.HeldBy != "" && saved && s.App != nil && !s.daemonHolds(v.ws.ID, meta.HeldBy) {
 		// Read back after a restart: no terminal runs to hold it.
 		s.dropStaleHold(v, t)
 	}

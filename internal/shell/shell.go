@@ -475,6 +475,7 @@ func (s *Shell) Load() {
 	}
 	s.reload()
 	s.loadSpace()
+	s.restoreTerminals()
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {

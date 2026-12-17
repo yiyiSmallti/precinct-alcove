@@ -152,7 +152,11 @@ func pluginEnabled(rec host.Installed, kind string) bool {
 func (a *App) prunePluginVersions() {
 	a.pluginVersionsMu.Lock()
 	defer a.pluginVersionsMu.Unlock()
+	unknown := a.backgroundUnknown()
 	if err := a.Plugins.PruneVersions(func(dir string) bool {
+		if unknown {
+			return true
+		}
 		for _, key := range a.Runtimes.Keys() {
 			proc := a.Runtimes.Get(key)
 			if proc == nil {

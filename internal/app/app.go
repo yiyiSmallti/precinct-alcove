@@ -346,6 +346,11 @@ type App struct {
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
 	OnRuntimeExit func(k alrt.Key, runtimeID string, err error)
+	// OnBackgroundNote says why these tasks that went on in the background
+	// are not back yet, or were ended; "" once they are. Set it before
+	// Start.
+	OnBackgroundNote func(wsID string, tasks []string, note string)
+	background       backgroundTasks
 	// OnEvent receives every runtime notification (the UI's hook); set it
 	// before Start.
 	OnEvent func(runtimeID string, e alrt.Event)
@@ -475,8 +480,11 @@ func New(cfg Config) (*App, error) {
 				cfg.RuntimesChanged()
 			}
 			a.Sidecars.ProvidersChanged(a.runtimeProviders())
+			a.wakeBackgroundTasks()
 		},
+		Adopt: a.adoptTask,
 	}
+	a.background.wake = make(chan struct{}, 1)
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		if a.tapReviewEvent(id, e) {
@@ -904,23 +912,8 @@ func sidecarView(w *workspace.Workspace) sidecar.Workspace {
 // protected settings namespace. Absent means enabled; a policy that cannot
 // be read or parsed disables local execution rather than ignoring it.
 func (a *App) localEnabled() bool {
-	raw, err := a.Sidecars.Settings.Read(sidecar.PolicyNS)
-	if err != nil {
-		return false
-	}
-	var pol struct {
-		Executors struct {
-			Local struct {
-				Enabled *bool `json:"enabled"`
-			} `json:"local"`
-		} `json:"executors"`
-	}
-	if string(raw) != "null" && len(raw) > 0 {
-		if err := json.Unmarshal(raw, &pol); err != nil {
-			return false
-		}
-	}
-	return pol.Executors.Local.Enabled == nil || *pol.Executors.Local.Enabled
+	enabled, err := a.localPolicy()
+	return err == nil && enabled
 }
 
 // RemoveWorkspace stops its runtime, deletes its profile and forgets it.
@@ -1079,6 +1072,7 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
+	workspace       string
 	orgWorkspace    string
 	orgSelection    *OrganizationModel
 	orgEnv          []string
@@ -1277,6 +1271,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	if pick != nil {
 		rc.routeGeneration += "git:" + pick.Credential + ":" + pick.Model
 	}
+	if !botExecutor(ctx) {
+		rc.workspace = w.ID
+	}
 	return a.launchWith(ctx, rc, w.Profile, w.Dir, env, route, owner, false, wtName, dir, native)
 }
 
@@ -1402,7 +1399,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
 		}
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+			Workspace: rc.workspace,
+			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
 			BotMemory:  memory,
 			Owner:      owner,
@@ -1480,7 +1478,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			}
 		}
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+			Workspace: rc.workspace,
+			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			BotMemory:     memory,
 			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
@@ -1556,7 +1555,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
-		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+		Workspace: rc.workspace,
+		Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
 		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:
