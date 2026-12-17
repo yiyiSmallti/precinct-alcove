@@ -72,7 +72,7 @@ func (l *link) deliver(session string, m message, text string) {
 	text, _ = l.guard(text)
 	l.mu.Lock()
 	delete(l.st.Open, digest(session, m.ID))
-	m.Text = "" // only where the answer goes matters now
+	m = m.address()
 	l.st.Outbox = append(l.st.Outbox, &delivery{ID: digest("reply", session, m.ID), To: m, Text: text})
 	l.persist()
 	l.mu.Unlock()
