@@ -49,12 +49,8 @@ func (s *Shell) loadReview(d *diffState) {
 		}
 		d.comments, d.reviewLoaded = cs, true
 	}
-	if d.res != nil {
-		files := map[string]string{}
-		for _, f := range d.res.Files {
-			files[f.Path] = f.Text
-		}
-		review.Mark(d.comments, files)
+	if d.browser != nil {
+		d.browser.markReviews(d.comments)
 	}
 }
 
@@ -90,7 +86,7 @@ func pickLine(d *diffState, file string, n int) {
 }
 
 // commentBox writes a comment on the picked lines, under the last of them.
-func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState, diff string) {
+func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState) {
 	if reviewKey(d) == "" {
 		return
 	}
@@ -98,6 +94,9 @@ func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState, diff strin
 		where := d.selFile + ":" + strconv.Itoa(d.selFrom)
 		if d.selTo != d.selFrom {
 			where += "-" + strconv.Itoa(d.selTo)
+		}
+		if d.selOld {
+			where += "（改动前）"
 		}
 		ui.Text(c, "评论 "+where).FontSize(12).FontWeight(600)
 		areaField(c, pal, &d.draft, btnM, true).Placeholder("要 agent 怎么改这几行").Label("评论内容").Lines(2, 6).AutoFocus()
@@ -108,12 +107,7 @@ func (s *Shell) commentBox(c *ui.Context, pal *palette, d *diffState, diff strin
 			}
 			text := strings.TrimSpace(d.draft)
 			if usableButton(c, btnPrimary, "添加评论", text != "").Clicked() && text != "" {
-				var lines []string
-				for _, l := range review.Lines(diff) {
-					if n := l.Number(); n >= d.selFrom && n <= d.selTo {
-						lines = append(lines, l.Text)
-					}
-				}
+				lines := d.browser.quote(d)
 				d.comments = append(d.comments, review.Comment{ID: newID()[:12], File: d.selFile, From: d.selFrom, To: d.selTo,
 					Lines: lines, Text: text, At: time.Now().UTC()})
 				d.selFile, d.selFrom, d.selTo, d.draft = "", 0, 0, ""
@@ -129,7 +123,7 @@ func (s *Shell) reviewPanel(c *ui.Context, pal *palette, d *diffState) {
 	t := c.Theme()
 	if reviewKey(d) == "" || len(d.comments) == 0 && d.reviewErr == "" {
 		if reviewKey(d) != "" && d.res != nil && len(d.res.Files) > 0 {
-			ui.Text(c, "点改动里的行（再点一行选到那里）写评论，攒好后一起发给 agent。").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "点击或拖选多行写评论，攒好后一起发给 agent。").FontSize(12).TextColor(t.TextMuted)
 		}
 		return
 	}
