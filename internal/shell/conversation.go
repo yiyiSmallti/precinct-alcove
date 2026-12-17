@@ -241,6 +241,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						"装好前不能发消息", 1, false, func(string) {}, nil)
 					return
 				}
+				s.backgroundNote(c, v, tk)
 				s.vaultCard(c, pal, v, tk)
 				s.layerSlips(c, pal, v, tk)
 				if !inline {

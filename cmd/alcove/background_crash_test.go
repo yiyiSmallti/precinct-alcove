@@ -30,6 +30,13 @@ func TestBackgroundTaskCrashHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &alrt.Manager{Background: taskDaemon(data).TaskConnection}
+	card := os.Getenv("ALCOVE_TEST_CRASH_CARD") == "1"
+	if card {
+		m.Bridge = &alrt.Bridge{Answerer: crashOnCard{}}
+		if err := m.Bridge.Start(t.Context(), "alcove-test-"+rand.Text()[:10]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	p, err := m.Ensure(t.Context(), alrt.LaunchSpec{Workspace: "ws", Cwd: data, Command: exe, Args: []string{"-test.run=^TestBackgroundTaskBridgeHelper$"}, Env: []string{"ALCOVE_TEST_APPROVAL_HELPER=1"}})
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +44,25 @@ func TestBackgroundTaskCrashHelper(t *testing.T) {
 	if _, err = p.PromptText(t.Context(), "chat-test", "start"); err != nil {
 		t.Fatal(err)
 	}
+	if card {
+		if err := os.WriteFile(filepath.Join(data, "after-crash"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-t.Context().Done():
+		case <-time.After(20 * time.Second):
+		}
+		os.Exit(6)
+	}
 	os.Exit(0)
+}
+
+// crashOnCard is a window that dies while its approval card is open.
+type crashOnCard struct{ alrt.Answerer }
+
+func (crashOnCard) Approve(context.Context, string, alrt.ApprovalRequest) (string, error) {
+	os.Exit(0)
+	return "", nil
 }
 
 type approvalRuntime struct{ rpc *jsonrpc.Conn }
@@ -99,7 +124,12 @@ func (r rejectTask) Approve(_ context.Context, id string, req alrt.ApprovalReque
 	return alrt.Rejected, nil
 }
 
-func TestBackgroundTaskCrashAndApproval(t *testing.T) {
+func TestBackgroundTaskCrashAndApproval(t *testing.T) { testCrashAndApproval(t, "0") }
+
+// The card was already open when the window died.
+func TestBackgroundTaskCrashWithOpenApproval(t *testing.T) { testCrashAndApproval(t, "1") }
+
+func testCrashAndApproval(t *testing.T, card string) {
 	data := t.TempDir()
 	owner := taskDaemon(data)
 	defer owner.Stop()
@@ -110,7 +140,7 @@ func TestBackgroundTaskCrashAndApproval(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestBackgroundTaskCrashHelper$")
-	cmd.Env = append(os.Environ(), "ALCOVE_TEST_CRASH_DATA="+data)
+	cmd.Env = append(os.Environ(), "ALCOVE_TEST_CRASH_DATA="+data, "ALCOVE_TEST_CRASH_CARD="+card)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -142,7 +172,8 @@ func TestBackgroundTaskCrashAndApproval(t *testing.T) {
 	next := &alrt.Manager{Background: owner.TaskConnection, Bridge: bridge}
 	defer next.StopAll()
 	var id string
-	if err := next.RestoreTasks(ctx, func(p *alrt.Process) bool { id = p.ID; return true }); err != nil {
+	next.Adopt = func(_ context.Context, p *alrt.Process) error { id = p.ID; return nil }
+	if err := next.RestoreTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
 	select {

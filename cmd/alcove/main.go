@@ -167,6 +167,7 @@ func main() {
 	}
 	a.Terminals = s
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
+	a.OnBackgroundNote = s.BackgroundNote
 	a.OnSessionNotice = func(string) {
 		if p := s.Post; p != nil {
 			p(func() {})

@@ -331,6 +331,11 @@ type App struct {
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
 	OnRuntimeExit func(k alrt.Key, runtimeID string, err error)
+	// OnBackgroundNote says why these tasks that went on in the background
+	// are not back yet, or were ended; "" once they are. Set it before
+	// Start.
+	OnBackgroundNote func(wsID string, tasks []string, note string)
+	background       backgroundTasks
 	// OnEvent receives every runtime notification (the UI's hook); set it
 	// before Start.
 	OnEvent func(runtimeID string, e alrt.Event)
@@ -453,8 +458,11 @@ func New(cfg Config) (*App, error) {
 				cfg.RuntimesChanged()
 			}
 			a.Sidecars.ProvidersChanged(a.runtimeProviders())
+			a.wakeBackgroundTasks()
 		},
+		Adopt: a.adoptTask,
 	}
+	a.background.wake = make(chan struct{}, 1)
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
 		if a.tapReviewEvent(id, e) {
@@ -864,23 +872,8 @@ func sidecarView(w *workspace.Workspace) sidecar.Workspace {
 // protected settings namespace. Absent means enabled; a policy that cannot
 // be read or parsed disables local execution rather than ignoring it.
 func (a *App) localEnabled() bool {
-	raw, err := a.Sidecars.Settings.Read(sidecar.PolicyNS)
-	if err != nil {
-		return false
-	}
-	var pol struct {
-		Executors struct {
-			Local struct {
-				Enabled *bool `json:"enabled"`
-			} `json:"local"`
-		} `json:"executors"`
-	}
-	if string(raw) != "null" && len(raw) > 0 {
-		if err := json.Unmarshal(raw, &pol); err != nil {
-			return false
-		}
-	}
-	return pol.Executors.Local.Enabled == nil || *pol.Executors.Local.Enabled
+	enabled, err := a.localPolicy()
+	return err == nil && enabled
 }
 
 // RemoveWorkspace stops its runtime, deletes its profile and forgets it.

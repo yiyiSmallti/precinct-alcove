@@ -54,6 +54,7 @@ type LaunchSpec struct {
 	Workspace       string // desktop task owner, empty for local-only launches
 	RouteGeneration string // optional plugin route generation for runtime.ensure
 	Kind            string // "" defaults to Index; other kinds are plugin providers
+	Plugin          string // what registered Kind, "" for the built-in runtime
 	Profile         string
 	Node            string // host-owned Node executable
 	DataDir         string // host-owned Alcove data directory
@@ -510,7 +511,7 @@ func (p *Process) PromptWith(ctx context.Context, sessionID string, blocks []any
 		PromptOptions
 	}{sessionID, blocks, opts}
 	var res PromptResult
-	err := p.conn.Call(ctx, "session/prompt", params, &res)
+	err := p.link().Call(ctx, "session/prompt", params, &res)
 	p.mu.Lock()
 	p.prompting--
 	p.inflight--
@@ -629,7 +630,7 @@ func (p *Process) shutdown(grace time.Duration) error {
 	if p.remote != nil {
 		method = "task.stop"
 	}
-	_ = p.conn.Call(ctx, method, nil, nil)
+	_ = p.link().Call(ctx, method, nil, nil)
 	select {
 	case <-p.exited:
 		return nil
@@ -673,7 +674,7 @@ func (p *Process) call(ctx context.Context, method string, params, out any) erro
 	p.inflight++
 	p.touchLocked()
 	p.mu.Unlock()
-	err := p.conn.Call(ctx, method, params, out)
+	err := p.link().Call(ctx, method, params, out)
 	p.mu.Lock()
 	p.inflight--
 	p.touchLocked()
@@ -686,7 +687,7 @@ func (p *Process) call(ctx context.Context, method string, params, out any) erro
 // activity, so p serves the caller for at least an idle period.
 func (p *Process) reuse() bool {
 	select {
-	case <-p.conn.Done():
+	case <-p.link().Done():
 		return false
 	default:
 	}
@@ -702,7 +703,7 @@ func (p *Process) reuse() bool {
 // alive reports whether p is neither stopping nor cut off.
 func (p *Process) alive() bool {
 	select {
-	case <-p.conn.Done():
+	case <-p.link().Done():
 		return false
 	default:
 	}

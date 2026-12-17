@@ -88,9 +88,14 @@ func TestBackgroundTaskContinuesWithoutWindow(t *testing.T) {
 		}
 	}
 	events := make(chan alrt.Event, 10)
-	next := &alrt.Manager{Background: owner.TaskConnection, OnEvent: func(_ string, e alrt.Event) { events <- e }}
+	next := &alrt.Manager{Background: owner.TaskConnection, Adopt: func(_ context.Context, restored *alrt.Process) error {
+		if restored.Pid() != p.Pid() || restored.ID != p.ID {
+			return alrt.ErrTaskObsolete
+		}
+		return nil
+	}, OnEvent: func(_ string, e alrt.Event) { events <- e }}
 	defer next.StopAll()
-	if err = next.RestoreTasks(ctx, func(restored *alrt.Process) bool { return restored.Pid() == p.Pid() && restored.ID == p.ID }); err != nil {
+	if err = next.RestoreTasks(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if restored := next.Get(spec.Key()); restored == nil || restored.Pid() != p.Pid() {

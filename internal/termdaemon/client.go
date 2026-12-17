@@ -61,7 +61,9 @@ func (m *Manager) connectHandler(handler jsonrpc.Handler) (*client, error) {
 		return nil, err
 	}
 	c := &client{nc, jsonrpc.New(nc, nc, handler)}
-	go c.rpc.Serve(context.Background())
+	// What the peer asked ends with the connection it asked on.
+	served, gone := context.WithCancel(context.Background())
+	go func() { c.rpc.Serve(served); gone() }()
 	err = c.rpc.Call(ctx, "host.hello", hostipc.Hello{Protocol: protocol + "/" + major, Token: ep.Token, PID: os.Getpid()}, nil)
 	if err != nil {
 		nc.Close()

@@ -233,7 +233,7 @@ func (b *Bridge) launchEnv(runtimeID string) []string {
 // Call sends runtimeID's bundle a request (e.g. session.cancel).
 func (b *Bridge) Call(ctx context.Context, runtimeID, method string, params, out any) error {
 	if v, ok := b.remote.Load(runtimeID); ok {
-		return v.(*taskClient).rpc.Call(ctx, "bridge."+method, params, out)
+		return v.(*taskClient).link().Call(ctx, "bridge."+method, params, out)
 	}
 	a := b.srv.Attachment(runtimeID)
 	if a == nil {
@@ -245,7 +245,7 @@ func (b *Bridge) Call(ctx context.Context, runtimeID, method string, params, out
 // SendNotify sends runtimeID's bundle a notification (e.g. pins.clear).
 func (b *Bridge) SendNotify(ctx context.Context, runtimeID, method string, params any) error {
 	if v, ok := b.remote.Load(runtimeID); ok {
-		return v.(*taskClient).rpc.Notify(ctx, "bridge."+method, params)
+		return v.(*taskClient).link().Notify(ctx, "bridge."+method, params)
 	}
 	a := b.srv.Attachment(runtimeID)
 	if a == nil {
@@ -260,7 +260,7 @@ func (b *Bridge) Endpoint() string { return b.srv.Endpoint() }
 // Attached reports whether runtimeID's bundle is connected.
 func (b *Bridge) Attached(runtimeID string) bool {
 	if v, ok := b.remote.Load(runtimeID); ok {
-		return v.(*taskClient).attached.Load()
+		return v.(*taskClient).attached.Load() == bundleAttached
 	}
 	return b.srv.Attachment(runtimeID) != nil
 }
@@ -285,6 +285,7 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
+		link := ctx
 		ctx, done := b.track(ctx, a.Target, req.RequestID)
 		defer done()
 		var review ReviewResult
@@ -295,6 +296,12 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		var err error
 		if review.By == "" && ctx.Err() == nil {
 			outcome, err = b.Answerer.Approve(ctx, a.Target, req)
+		}
+		if a.Conn == nil && link.Err() != nil {
+			// Only this window's connection to the background task is gone.
+			// The request is still open there and is asked again: nothing
+			// was decided, so nothing is recorded.
+			return nil, link.Err()
 		}
 		if ctx.Err() != nil {
 			outcome, err = Cancelled, nil
@@ -453,6 +460,7 @@ func (b *Bridge) OnDetach(a *hostipc.Attachment) {
 type pendingReq struct {
 	runtime string
 	cancel  context.CancelFunc
+	ctx     context.Context // which ask this is: an id may be asked again
 }
 
 func (b *Bridge) track(ctx context.Context, runtime, id string) (context.Context, func()) {
@@ -461,7 +469,7 @@ func (b *Bridge) track(ctx context.Context, runtime, id string) (context.Context
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	b.mu.Lock()
-	b.cancels[id] = pendingReq{runtime: runtime, cancel: cancel}
+	b.cancels[id] = pendingReq{runtime: runtime, cancel: cancel, ctx: ctx}
 	if _, ok := b.early[id]; ok {
 		delete(b.early, id)
 		cancel() // withdrawn before it got here
@@ -469,7 +477,9 @@ func (b *Bridge) track(ctx context.Context, runtime, id string) (context.Context
 	b.mu.Unlock()
 	return ctx, func() {
 		b.mu.Lock()
-		delete(b.cancels, id)
+		if b.cancels[id].ctx == ctx {
+			delete(b.cancels, id)
+		}
 		b.mu.Unlock()
 		cancel()
 	}

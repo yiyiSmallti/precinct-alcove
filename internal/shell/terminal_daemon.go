@@ -22,6 +22,33 @@ type daemonState struct {
 	err           string
 	confirm       string
 	busy, ticking bool
+	notes         map[string]string // by task: see BackgroundNote
+}
+
+// BackgroundNote is App.OnBackgroundNote.
+func (s *Shell) BackgroundNote(ws string, ids []string, note string) {
+	s.post(func() {
+		if s.daemon.notes == nil {
+			s.daemon.notes = map[string]string{}
+		}
+		for _, id := range ids {
+			if note == "" {
+				delete(s.daemon.notes, ws+"/"+id)
+			} else {
+				s.daemon.notes[ws+"/"+id] = note
+			}
+		}
+	})
+}
+
+// backgroundNote shows it above the task's composer until the task runs
+// here again.
+func (s *Shell) backgroundNote(c *ui.Context, v *wsView, tk *taskView) {
+	note := s.daemon.notes[v.ws.ID+"/"+tk.meta.ID]
+	if note == "" || tk.session.Running() || s.isRemote() {
+		return
+	}
+	ui.Text(c, note).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
 }
 
 // EnableTerminalDaemon is called before Load for the ordinary desktop.
@@ -166,7 +193,7 @@ func (s *Shell) WindowBoundTasks() int {
 					continue
 				}
 				p := s.App.Runtimes.ByID(tk.runtimeID)
-				if tk.starting || p == nil || !p.Background() {
+				if tk.starting || p == nil || p.NeedsWindow() {
 					n++
 				}
 			}

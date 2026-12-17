@@ -9,13 +9,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/hostipc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 )
 
 type TaskOwner struct {
@@ -37,15 +40,45 @@ type ownedTask struct {
 	bytes     int
 	delivered uint64
 	ended     bool
+	asked     taskRequests
+	access    accessToken
+}
+
+// Answers the window tells apart; the text is for the user.
+const (
+	codeTaskRunning = -32030 // this key has a process nobody has taken back
+	codeTaskGone    = -32031 // the process to attach to is no longer there
+)
+
+func rpcCode(err error) int {
+	var e *jsonrpc.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return 0
 }
 
 type taskInfo struct {
-	ID       string
-	PID      int
-	Started  time.Time
-	Running  []string
-	Attached bool
-	Spec     LaunchSpec
+	ID      string
+	PID     int
+	Started time.Time
+	Running []string
+	// Undelivered are the sessions with events no window has taken.
+	Undelivered []string
+	Attached    bool
+	// Ended: only its last events are left to take.
+	Ended bool
+	// Access is when the ChatGPT token kept for the process expires.
+	Access int64
+	Spec   LaunchSpec
+}
+
+// taskAttach names the process to attach to. Seen is the last event this
+// same window has handled, after its connection broke; a new window leaves
+// it out and gets the unfinished turns from their start.
+type taskAttach struct {
+	ID   string
+	Seen *uint64
 }
 
 func (o *TaskOwner) OnAttach(*hostipc.Attachment) {}
@@ -56,11 +89,10 @@ func (o *TaskOwner) OnDetach(a *hostipc.Attachment) {
 		t.mu.Lock()
 		if t.viewer == a {
 			t.viewer = nil
-			t.rewind()
 			t.signal()
 			if t.process != nil {
 				t.process.Pin(false)
-				if t.ended && len(t.queue) == 0 {
+				if t.drained() {
 					delete(o.jobs, k)
 				}
 			}
@@ -83,8 +115,27 @@ func (o *TaskOwner) StopAll() {
 	wg.Wait()
 }
 
+// drained reports that the process ended and nothing is left to deliver.
+func (t *ownedTask) drained() bool { return t.ended && len(t.queue) == 0 && len(t.turns) == 0 }
+
 func (t *ownedTask) signal() { close(t.changed); t.changed = make(chan struct{}) }
 
+// undelivered reads only the status events: every turn has them.
+func (t *ownedTask) undelivered() []string {
+	seen := map[string]bool{}
+	for id := range t.turns {
+		seen[id] = true
+	}
+	for _, e := range t.queue {
+		var p struct{ SessionID string }
+		if e.Method == "session.status" && json.Unmarshal(e.Params, &p) == nil && p.SessionID != "" {
+			seen[p.SessionID] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// info is called with t.mu held.
 func (t *ownedTask) info() taskInfo {
 	p := t.process
 	// No environment or command line in discovery responses.
@@ -93,7 +144,8 @@ func (t *ownedTask) info() taskInfo {
 	if packages := hostPluginPackages(p.Spec.HostEnv); packages != "" {
 		spec.HostEnv = []string{"ALCOVE_PLUGIN_PACKAGES=" + packages}
 	}
-	return taskInfo{p.ID, p.Pid(), p.Started, p.Running(), t.bridge.Attached(p.ID), spec}
+	return taskInfo{ID: p.ID, PID: p.Pid(), Started: p.Started, Running: p.Running(), Undelivered: t.undelivered(), Attached: t.bridge.Attached(p.ID),
+		Ended: t.ended, Access: t.access.expires, Spec: spec}
 }
 
 func (o *TaskOwner) launch(ctx context.Context, a *hostipc.Attachment, spec LaunchSpec) (taskInfo, error) {
@@ -104,14 +156,18 @@ func (o *TaskOwner) launch(ctx context.Context, a *hostipc.Attachment, spec Laun
 	}
 	if old := o.jobs[k]; old != nil {
 		old.mu.Lock()
-		if old.ended && len(old.queue) == 0 {
+		if old.drained() {
 			delete(o.jobs, k)
 		}
 		old.mu.Unlock()
 	}
-	if o.stopping || o.jobs[k] != nil {
+	if o.stopping {
 		o.mu.Unlock()
-		return taskInfo{}, errors.New("后台执行者仍在运行或正在停止，请重新连接")
+		return taskInfo{}, errors.New("后台执行者正在停止，请稍后重试")
+	}
+	if o.jobs[k] != nil {
+		o.mu.Unlock()
+		return taskInfo{}, &jsonrpc.Error{Code: codeTaskRunning, Message: "后台执行者仍在运行"}
 	}
 	t := &ownedTask{viewer: a, changed: make(chan struct{})}
 	o.jobs[k] = t
@@ -140,9 +196,10 @@ func (o *TaskOwner) launch(ctx context.Context, a *hostipc.Attachment, spec Laun
 	t.mu.Lock()
 	t.process = p
 	p.Pin(t.viewer != nil)
+	info := t.info()
 	t.mu.Unlock()
 	go t.collect()
-	return t.info(), nil
+	return info, nil
 }
 
 // Drain stdout even while nobody is viewing. Live chunks are superseded
@@ -266,6 +323,36 @@ func (t *ownedTask) next(ctx context.Context, a *hostipc.Attachment, ack uint64)
 	return taskFrame{}, errors.New("执行者已断开")
 }
 
+// kill ends a process and drops what it left: whoever kills it has given up
+// on its last words, and its key must be free for the next start.
+func (o *TaskOwner) kill(id string) error {
+	o.mu.Lock()
+	var t *ownedTask
+	for _, x := range o.jobs {
+		if x.process != nil && x.process.ID == id {
+			t = x
+		}
+	}
+	o.mu.Unlock()
+	if t == nil {
+		return nil
+	}
+	t.process.kill()
+	select {
+	case <-t.process.Exited():
+	case <-time.After(2500 * time.Millisecond):
+		return errors.New("后台执行者没有退出")
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for k, x := range o.jobs {
+		if x == t {
+			delete(o.jobs, k)
+		}
+	}
+	return nil
+}
+
 func (o *TaskOwner) find(a *hostipc.Attachment) *ownedTask {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -291,19 +378,21 @@ func (o *TaskOwner) Request(ctx context.Context, a *hostipc.Attachment, method s
 		var list []taskInfo
 		for _, t := range o.jobs {
 			if t.process != nil {
+				t.mu.Lock()
 				list = append(list, t.info())
+				t.mu.Unlock()
 			}
 		}
 		return list, nil
 	case "task.attach":
-		var id string
-		if err := json.Unmarshal(b, &id); err != nil {
+		var r taskAttach
+		if err := json.Unmarshal(b, &r); err != nil {
 			return nil, err
 		}
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		for _, t := range o.jobs {
-			if t.process == nil || t.process.ID != id {
+			if t.process == nil || t.process.ID != r.ID {
 				continue
 			}
 			t.mu.Lock()
@@ -311,12 +400,24 @@ func (o *TaskOwner) Request(ctx context.Context, a *hostipc.Attachment, method s
 			if t.viewer != nil || o.stopping {
 				return nil, errors.New("另一个窗口正在使用后台执行者")
 			}
+			// The answer to the last event may have been lost with the
+			// connection, so the window can be one ahead.
+			if r.Seen == nil || *r.Seen != t.delivered && !(*r.Seen == t.delivered+1 && len(t.queue) > 0) {
+				t.rewind()
+			}
 			t.viewer = a
 			t.process.Pin(true)
 			t.signal()
 			return t.info(), nil
 		}
-		return nil, errors.New("后台执行者已结束")
+		return nil, &jsonrpc.Error{Code: codeTaskGone, Message: "后台执行者已结束"}
+	case "task.kill":
+		// By id: the window's own connection to the process may be broken.
+		var id string
+		if err := json.Unmarshal(b, &id); err != nil {
+			return nil, err
+		}
+		return true, o.kill(id)
 	}
 	t := o.find(a)
 	if t == nil {
@@ -334,8 +435,15 @@ func (o *TaskOwner) Request(ctx context.Context, a *hostipc.Attachment, method s
 	case method == "task.stop":
 		// Only this launch. The control connection reserves shutdown for all.
 		return true, t.process.Stop(0)
-	case method == "task.kill":
-		t.process.kill()
+	case method == "task.end":
+		// The window has taken the end: the process can be forgotten.
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		for k, x := range o.jobs {
+			if x == t && t.ended {
+				delete(o.jobs, k)
+			}
+		}
 		return true, nil
 	case strings.HasPrefix(method, "bridge."):
 		err = t.bridge.Call(ctx, t.process.ID, strings.TrimPrefix(method, "bridge."), b, &result)
@@ -350,32 +458,15 @@ func (o *TaskOwner) Notify(a *hostipc.Attachment, method string, b json.RawMessa
 	}
 }
 
-// Bridge callbacks go to the currently authenticated window. A missing
-// window can never approve an action. Wait for it to return or cancellation.
-func (t *ownedTask) Request(ctx context.Context, a *hostipc.Attachment, method string, b json.RawMessage) (any, error) {
-	for {
-		t.mu.Lock()
-		viewer, wake := t.viewer, t.changed
-		t.mu.Unlock()
-		if viewer != nil {
-			var result json.RawMessage
-			err := viewer.Conn.Call(ctx, method, taskCallback{a.Target, b}, &result)
-			return result, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-wake:
-		}
-	}
-}
-
 type taskCallback struct {
 	ID   string
 	Body json.RawMessage
 }
 
 func (t *ownedTask) Notify(a *hostipc.Attachment, method string, b json.RawMessage) {
+	if method == "request.cancel" {
+		t.asked.withdraw(requestID(b))
+	}
 	t.mu.Lock()
 	viewer := t.viewer
 	t.mu.Unlock()
