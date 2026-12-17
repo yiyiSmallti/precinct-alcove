@@ -333,6 +333,9 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	pane.Children(func() {
 		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		if fp.tight {
+			r.Padding(0, 4, 0, 6).Gap(2)
+		}
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
 		}
@@ -359,10 +362,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
 			}
-			// The tree's own menu has these too.
-			if !fp.tight {
-				iconButton(c, pal, icFolder, tx("用…打开"), false).PopoverMenuButton(func(m *ui.Menu) { s.previewOpenMenu(m, fp) })
-			}
+			iconButton(c, pal, icFolder, tx("用…打开"), false).PopoverMenuButton(func(m *ui.Menu) { s.previewOpenMenu(m, fp) })
 			if s.OpenPath != nil && iconButton(c, pal, icOpen, tx("用默认程序打开"), false).Clicked() {
 				path := fp.path
 				go s.openDefault(path)
