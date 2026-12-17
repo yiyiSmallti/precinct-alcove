@@ -34,9 +34,11 @@ const (
 var fade = ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}
 
 // sheet lays a page on paper: opaque, rounded, edged by a hairline and
-// lifted off the window's ground by a soft shadow.
+// lifted off the window's ground by a soft shadow. The edge is a card's: in
+// the dark the paper sits a small step over the ground, and a divider's
+// hairline left the sheet's edge to the shadow alone.
 func sheet(pal *palette, e ui.Element) ui.Element {
-	e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.hairline)
+	e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.edge)
 	return castShadow(e, pal, shadowRest)
 }
 

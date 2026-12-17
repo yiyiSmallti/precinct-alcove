@@ -362,7 +362,8 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 // chevron half the menu of who takes it — or a terminal session. Start in
 // the named workspace; only an explicit choice in the menu changes the
 // assignee of an existing draft. The menu drops under the button, its end
-// at the button's, or at the edge of 看板's detail when one is open.
+// at the button's: on 看板 with a task's detail open it lies over the
+// detail's head, never over the list, whose columns it covered and cut.
 func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, "新任务", "新建")
@@ -374,18 +375,9 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	if b.Clicked() {
 		s.newMenuOpen = !s.newMenuOpen
 	}
-	// On 看板 with a task's detail open, the menu drops to the left of the
-	// detail, over the list, so the title of the task shown stays in sight.
-	shift := float32(0)
-	if bb := b.LayoutBounds(); (s.page == PageTasks) && s.previewX > 0 && bb.W > 0 {
-		shift = max(0, bb.X+bb.W-s.previewX+8)
-	}
 	ui.PopoverBase(c, b, &s.newMenuOpen, func(panel ui.Element) {
 		panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorTopEnd)
-		if shift > 0 {
-			panel.Right(shift)
-		}
-		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(240).Padding(4))
+		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(208).Padding(4))
 		if listRow(c, pal, "new:index", "交给 "+s.agentName(), false, func() {
 			ui.Text(c, "交给 "+s.agentName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}) {
@@ -452,9 +444,9 @@ func splitButton(c *ui.Context, label, more string) (main, menu ui.Element) {
 
 // boardRows is every row 看板 lists: the tasks, each marked with what of it
 // waits in 待处理, and, as rows of 等你 of their own, the requests no task
-// carries. The chips, the group heads and the project overview all count
-// this one list (countRows), so no number can name a set the list does not
-// show.
+// carries. The chips and the project overview count this one list
+// (countRows), and the group heads the rows of it they list, so no number
+// can name a set the list does not show.
 func (s *Shell) boardRows() []taskRow {
 	rows := s.taskRows()
 	return append(rows, markBoardPending(rows, s.inboxEntries())...)
@@ -521,8 +513,8 @@ type rowCounts struct {
 	group     [groupDone + 1]int
 }
 
-// countRows is the one count of a list of rows: the board's chips and group
-// heads and the project overview's bar all read it. 等你 counts the pending
+// countRows is the one count of a list of rows: the board's chips and the
+// project overview's bar read it. 等你 counts the pending
 // things the rows carry, not the rows: one task can wait on two answers.
 // A failed run is in 待处理 too, but its row is 出错's and is counted there
 // once: with 等你 the two make the sidebar's badge and the 待处理 tab's
@@ -554,13 +546,13 @@ func (s *Shell) openPending(key string) {
 }
 
 // taskList is the left column: the rows in the order of taskGroups, most
-// urgent first. A group of two rows or more gets a head (its word and how
-// many, folding while no filter narrows the view); a group of one is its row
-// alone, with the state's word in the row's own status column, since a head
-// over one row only says the row's state a second time. A head counts what
-// it lists, as the chips count the same rows — 等你 in things pending, the
-// rest in rows (countRows). The rows keep to a reading width: a wide window
-// does not spread a row's six columns across it.
+// urgent first. Every group gets a head (its word and how many rows it
+// lists, folding while no filter narrows the view), a group of one as much
+// as a group of five: a row with no head over it read as one more row of
+// the group above, so 出错 under 等你 made 等你's count look wrong. What of
+// a row waits in 待处理 is its own button's count (去处理 2), not the
+// head's. The rows keep to a reading width: a wide window does not spread a
+// row's six columns across it.
 func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width float32) {
 	t := c.Theme()
 	if len(rows) == 0 {
@@ -573,7 +565,6 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 		return
 	}
 	filtering := s.taskFiltersActive()
-	counts := countRows(rows)
 	per := [groupDone + 1]int{}
 	for _, r := range rows {
 		per[r.group]++
@@ -592,16 +583,8 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 				if per[gi] == 0 {
 					continue
 				}
-				if per[gi] == 1 {
-					for _, r := range rows {
-						if r.group == gi {
-							s.taskRowView(c, pal, r, cols, true)
-						}
-					}
-					continue
-				}
 				folded := !filtering && s.taskFold[g.key]
-				head := ui.Row(c).Key("tg:"+g.key).Height(32).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(g.title).Transition(fade)
+				head := ui.Row(c).Key("tg:"+g.key).Height(28).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(g.title).Transition(fade)
 				if !filtering {
 					head.Cursor(ui.CursorPointer).Focusable()
 				}
@@ -610,7 +593,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 				}
 				head.Children(func() {
 					ui.Text(c, g.title).FontSize(12.5).FontWeight(600).Shrink(0)
-					ui.Text(c, fmt.Sprint(counts.group[gi])).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
+					ui.Text(c, fmt.Sprint(per[gi])).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 					if !filtering {
 						ic := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
 						if folded {
@@ -629,7 +612,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 				}
 				for _, r := range rows {
 					if r.group == gi {
-						s.taskRowView(c, pal, r, cols, false)
+						s.taskRowView(c, pal, r, cols)
 					}
 				}
 			}
@@ -639,6 +622,9 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 
 // boardListW is the widest the list's rows get.
 const boardListW float32 = 880
+
+// boardRowH is the height of a row of the list.
+const boardRowH float32 = 34
 
 // The list's columns, the same on every row: the state, the title, the
 // project, the executor, one action (去处理 or 查看改动), then the time —
@@ -672,12 +658,11 @@ func boardProjects(rows []taskRow) bool {
 // taskRowView is one row on the list's columns. A click anywhere on the row
 // selects it for the preview (a request with no task opens in 待处理); the
 // task's own menu is on the row and its title, and 打开 is in the preview.
-// A row alone in its group (alone) says its state's word beside its mark.
-func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardColumns, alone bool) {
+func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardColumns) {
 	t := c.Theme()
 	width := cols.width
 	if r.tk != nil && s.renameOnBoard && s.renamingWS == r.v.ws.ID && s.renamingID == r.id {
-		ui.Row(c).Key("rename:"+r.key).Height(40).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("rename:"+r.key).Height(boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 			s.taskRenameField(c, r.v, r.tk)
 		})
 		return
@@ -685,7 +670,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	sel := s.taskSel == r.key
 	selectFromTitle := false
 	actionTaken := false
-	row := ui.Row(c).Key("tr:"+r.key).Height(40).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key("tr:"+r.key).Height(boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if r.loose {
 		row.Label("处理：" + r.title)
 	} else {
@@ -700,15 +685,13 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
-		// The mark says the state on hover and to a screen reader; a row
-		// with no head over it says it in its word too, in the mark's color.
+		// Every row says its state the one way, in the one column: the
+		// mark, and its group's word in the mark's color.
 		ui.Row(c).Width(colStatus).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				stateMarkTip(c, pal, r.mark, r.state)
 			})
-			if alone {
-				ui.Text(c, taskGroups[r.group].title).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).SingleLine()
-			}
+			ui.Text(c, taskGroups[r.group].title).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).SingleLine()
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)
@@ -919,42 +902,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			if !r.term && len(lines) == 0 && r.panel == nil && !s.previewHasPending(r) {
 				ui.Text(c, "还没有进展").FontSize(12.5).TextColor(pal.subtle)
 			}
-			// The words render as the conversation renders them: Markdown,
-			// not its source; the user's own in their bubble.
-			// The steps are the task page's own rows (stepRow), a run of
-			// them one block as in its conversation, so the two read alike.
-			var ch changes
-			if r.tk != nil {
-				ch = changesIn(r.tk.session.Entries)
-			}
-			for i := 0; i < len(lines); i++ {
-				ln := lines[i]
-				if ln.step != nil {
-					j := i
-					for j < len(lines) && lines[j].step != nil {
-						j++
-					}
-					run := lines[i:j]
-					ui.Column(c).Key(fmt.Sprintf("preview-steps:%d", i)).Gap(1).Margin(0, 0, 0, -4).Children(func() {
-						for _, st := range run {
-							s.stepRow(c, pal, r.v, r.tk, st.step, ch, false)
-						}
-					})
-					i = j - 1
-					continue
-				}
-				if ln.user {
-					ui.Row(c).Key(fmt.Sprintf("preview:%d", i)).Justify(ui.End).Children(func() {
-						fadeBlock(ui.Column(c).MaxWidthPercent(85).Padding(8, 12).Radius(radL).Background(pal.hover)).Children(func() {
-							markdown.View(c, ln.text, pal.md)
-						})
-					})
-					continue
-				}
-				fadeBlock(ui.Column(c).Key(fmt.Sprintf("preview:%d", i))).Children(func() {
-					markdown.View(c, ln.text, pal.md)
-				})
-			}
+			s.previewTranscript(c, pal, r, lines)
 			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
 			if task := r.panel; task != nil {
@@ -1009,6 +957,45 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		s.composerRunning(c, pal, v, tk, in, "preview:"+r.key, placeholder, 1, false,
 			func(text string) { s.queueMessage(v, tk, text) }, nil, stop, true)
 	})
+}
+
+// previewTranscript is a row's latest lines (previewLines) as its task's
+// conversation draws them: the words in Markdown, not its source, the
+// user's own in their bubble, and a run of steps one block of the task
+// page's own rows (stepRow), so the two read alike.
+func (s *Shell) previewTranscript(c *ui.Context, pal *palette, r taskRow, lines []previewLine) {
+	var ch changes
+	if r.tk != nil {
+		ch = changesIn(r.tk.session.Entries)
+	}
+	for i := 0; i < len(lines); i++ {
+		ln := lines[i]
+		if ln.step != nil {
+			j := i
+			for j < len(lines) && lines[j].step != nil {
+				j++
+			}
+			run := lines[i:j]
+			ui.Column(c).Key(fmt.Sprintf("preview-steps:%d", i)).Gap(1).Margin(0, 0, 0, -4).Children(func() {
+				for _, st := range run {
+					s.stepRow(c, pal, r.v, r.tk, st.step, ch, false)
+				}
+			})
+			i = j - 1
+			continue
+		}
+		if ln.user {
+			ui.Row(c).Key(fmt.Sprintf("preview:%d", i)).Justify(ui.End).Children(func() {
+				fadeBlock(ui.Column(c).MaxWidthPercent(85).Padding(8, 12).Radius(radL).Background(pal.hover)).Children(func() {
+					markdown.View(c, ln.text, pal.md)
+				})
+			})
+			continue
+		}
+		fadeBlock(ui.Column(c).Key(fmt.Sprintf("preview:%d", i))).Children(func() {
+			markdown.View(c, ln.text, pal.md)
+		})
+	}
 }
 
 // headWord is the state a row's detail says over it: the group's word, and

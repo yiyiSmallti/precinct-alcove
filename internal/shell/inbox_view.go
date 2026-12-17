@@ -605,7 +605,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		return
 	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
 			s.inboxFilters(c, pal, items)
 			ui.Scroll(c).Grow(1).Children(func() {
 				ui.Column(c).Padding(4, 8, 12).Gap(2).Children(func() {
@@ -689,7 +689,10 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 }
 
 // inboxPreview is the chosen thing, whole, with its own buttons: answered
-// or refused here, or opened as its task.
+// or refused here, or opened as its task. Under it, a thing of a task has
+// the task's latest lines as its board detail shows them, so the pane says
+// what led up to the request rather than holding one card in an empty
+// sheet.
 func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
@@ -745,9 +748,29 @@ func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 					if e.reply != nil {
 						e.reply(c, pal)
 					}
+					s.inboxContext(c, pal, e)
 				})
 			})
 		})
+	})
+}
+
+// inboxContext is the latest of the task a thing waits in: its last words
+// and steps (previewLines), under a quiet head; the pane's own head names
+// the task already.
+func (s *Shell) inboxContext(c *ui.Context, pal *palette, e inboxEntry) {
+	v := s.view(e.ws)
+	if e.session == nil || v == nil {
+		return
+	}
+	r := taskRow{v: v, tk: e.session, title: taskTitle(e.session)}
+	lines := s.previewLines(r)
+	if len(lines) == 0 {
+		return
+	}
+	ui.Column(c).Key("ib-context:"+e.key).Gap(12).Padding(12, 0, 0).Margin(8, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Text(c, "最近进展").FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted)
+		s.previewTranscript(c, pal, r, lines)
 	})
 }
 

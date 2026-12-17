@@ -294,8 +294,7 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 		t.Fatalf("waiting task preview should expose inline approval action; texts: %v", tt.Texts())
 	}
 
-	// A group of two rows or more folds under its head; a group of one is
-	// its row alone, its state's word in the row, with no head to fold.
+	// Every group folds under its head, which counts the rows it lists.
 	s.mu.Lock()
 	s.taskSel = ""
 	per := map[int][]string{}
