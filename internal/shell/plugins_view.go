@@ -220,6 +220,9 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 			ui.Spinner(c)
 		}
 		s.pluginCheckButton(c, marketForm)
+		if s.localExtensions() && smallButton(c, btnSecondary, "来源与开发").Clicked() {
+			s.page = extensionTools
+		}
 		if usableButton(c, btnSecondary, "从文件安装…", !s.planBusy).Clicked() && !s.planBusy {
 			s.pickPlugin()
 		}
@@ -442,6 +445,8 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 	if r := plan.Replaces; r != nil {
 		verb, title = "更新", "更新 "+s.packageTitle(p.Name)+"？"
 	}
+	// A bundled install may itself be waiting for this answer.
+	canAnswer := !s.planBusy || s.planAnswer != nil
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
@@ -467,6 +472,7 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Gap(12).Padding(0, 20, 16).Children(func() {
+				s.extensionReview(c, plan)
 				if p.Description != "" {
 					ui.Text(c, p.Description).FontSize(13)
 				}
@@ -484,15 +490,15 @@ func (s *Shell) planDialog(c *ui.Context, pal *palette) {
 			})
 		})
 		ui.Row(c).Gap(8).Padding(12, 20).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			if usableButton(c, btnSecondary, "取消", !s.planBusy).Clicked() && !s.planBusy {
+			if usableButton(c, btnSecondary, "取消", canAnswer).Clicked() && canAnswer {
 				s.cancelPlan()
 			}
-			if usableButton(c, btnPrimary, verb, plan.OK() && !s.planBusy).Clicked() {
+			if usableButton(c, btnPrimary, verb, plan.OK() && canAnswer).Clicked() {
 				s.installPlan()
 			}
 		})
 	})
-	if !open && !s.planBusy && s.plan == plan {
+	if !open && canAnswer && s.plan == plan {
 		s.cancelPlan()
 	}
 }
@@ -633,6 +639,10 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 	// have: at a narrower one its few cards floated half-width in an empty
 	// sheet.
 	columnPage(c, pal, colW, func() {
+		if r.Source != "" {
+			ui.Text(c, "来源 · "+r.Source).FontSize(12).Selectable()
+		}
+		s.extensionOptions(c, pal, r)
 		// What the plugin is for comes first: its name and state, one line on
 		// what it does, the pages it brings and what it may do. Its settings
 		// wait below, or on the pages themselves.

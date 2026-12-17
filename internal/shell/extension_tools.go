@@ -1,0 +1,206 @@
+package shell
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/development"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/pkg"
+)
+
+func describeContributions(x *pkg.Contributions) string {
+	if x == nil {
+		return ""
+	}
+	var lines []string
+	for _, cmd := range x.Commands {
+		line := fmt.Sprintf("命令 · %s (%s) → %s %s", cmd.Title, cmd.ID, cmd.Action, cmd.Target)
+		if cmd.Text != "" {
+			line += " · " + cmd.Text
+		}
+		lines = append(lines, line)
+	}
+	for _, b := range x.Keybindings {
+		lines = append(lines, "快捷键 · "+b.Key+" → "+b.Command)
+	}
+	for _, h := range x.Hooks {
+		lines = append(lines, "事件 · "+h.Event+" → "+h.Command)
+	}
+	for _, v := range x.Panels {
+		lines = append(lines, "面板 · "+v.Title)
+	}
+	for _, v := range x.Status {
+		lines = append(lines, "状态栏 · "+v.Text)
+	}
+	for _, v := range x.Editors {
+		lines = append(lines, "编辑器 · "+v.Title+" · "+strings.Join(slices.Concat(v.Extensions, v.Filenames), ", "))
+	}
+	for _, v := range x.Syntaxes {
+		lines = append(lines, "语法 · "+v.Title)
+	}
+	for _, v := range x.Themes {
+		lines = append(lines, "主题 · "+v.Title)
+	}
+	for _, v := range x.Icons {
+		lines = append(lines, "图标 · "+v.Title)
+	}
+	for _, v := range x.Fonts {
+		lines = append(lines, "字体 · "+v.Family)
+	}
+	for _, v := range x.Languages {
+		lines = append(lines, "语言 · "+v.DisplayName)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (s *Shell) extensionReview(c *ui.Context, p *host.Plan) {
+	if p.Source != "" {
+		ui.Text(c, "来源 · "+p.Source).Selectable()
+	}
+	if p.Package.Alcove == nil {
+		return
+	}
+	a := p.Package.Alcove
+	if p.NeedsReview() {
+		ui.Text(c, "权限或插件动作已变化，更新即重新授权").TextColor(c.Theme().Danger)
+		ui.Text(c, "原权限 · "+strings.Join(p.Replaces.Capabilities, "、")).FontSize(12)
+	}
+	if a.Contributes != nil || p.NeedsReview() || p.Source != "" {
+		ui.Text(c, fmt.Sprintf("%s@%s · SHA-256 %s", p.Package.Name, p.Package.Version, p.SHA256)).FontSize(12).Selectable()
+		if len(a.Sidecar) > 0 || len(a.MCP) > 0 {
+			ui.Text(c, "含本机可执行代码，确认信任来源后再安装").TextColor(c.Theme().Danger)
+		}
+		if len(a.MCP) > 0 || len(a.Profiles) > 0 || len(a.SkillDirs) > 0 || len(a.Previews) > 0 {
+			ui.Text(c, fmt.Sprintf("启用范围 %v · 技能 %v · 预览 %v · MCP 服务 %d", a.Profiles, a.SkillDirs, a.Previews, len(a.MCP))).FontSize(12)
+		}
+		if summary := describeContributions(a.Contributes); summary != "" {
+			ui.Text(c, summary).FontSize(12).Selectable()
+		}
+	}
+}
+
+func (s *Shell) prepareSource(path string, git bool) {
+	if s.planBusy || !s.localExtensions() || s.hostID != "" || s.App == nil {
+		return
+	}
+	s.planBusy, s.planErr = true, ""
+	go func() {
+		plan, err := development.PrepareSource(context.Background(), s.App.Plugins, path, git)
+		s.post(func() {
+			s.planBusy = false
+			if err != nil {
+				s.planErr = describeInstall(err)
+				s.extensionLog(s.planErr)
+				return
+			}
+			if !s.localExtensions() || s.hostID != "" || s.plan != nil {
+				s.App.DiscardPlugin(plan)
+				return
+			}
+			s.plan, s.planSource = plan, path
+		})
+	}()
+}
+
+func (s *Shell) pickExtensionDir(dev bool) {
+	if s.PickFolder == nil {
+		return
+	}
+	go func() {
+		path, err := s.PickFolder()
+		s.post(func() {
+			if err != nil {
+				s.planErr = describe(err)
+				return
+			}
+			if path == "" {
+				return
+			}
+			if dev {
+				s.watchDevelopment(path)
+			} else {
+				s.prepareSource(path, false)
+			}
+		})
+	}()
+}
+
+func (s *Shell) extensionToolsView(c *ui.Context, pal *palette) {
+	if !s.localExtensions() {
+		s.openPlugins()
+		return
+	}
+	pageHeader(c, pal, head{title: "来源与开发", parents: []crumb{{label: "插件", open: s.openPlugins}}})
+	columnPage(c, pal, colW, func() {
+		if s.planErr != "" {
+			errorNote(c, s.planErr)
+		}
+		heading(c, "安装已签名插件", headingCard)
+		if s.hostID == "" {
+			ui.Text(c, "目录或仓库根目录需包含 plugin.tgz 和 plugin.tgz.sig，或源码与 alcove.sig。仅访问公开 HTTPS 仓库。").FontSize(13)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if usableButton(c, btnSecondary, "选择本地文件夹…", !s.planBusy && s.PickFolder != nil).Clicked() {
+					s.pickExtensionDir(false)
+				}
+				textField(c, pal, &s.ext.git, btnM, !s.planBusy).Placeholder("https://…/插件.git").Label("Git 地址").Grow(1).MinWidth(0)
+				if usableButton(c, btnSecondary, "检查 Git 来源", !s.planBusy && s.ext.git != "").Clicked() {
+					s.prepareSource(strings.TrimSpace(s.ext.git), true)
+				}
+				if s.planBusy {
+					ui.Spinner(c)
+				}
+			})
+		} else {
+			ui.Text(c, "常驻宿主窗口请在插件页从已签名的 .tgz 文件安装。")
+		}
+		heading(c, "本机开发者模式", headingCard)
+		ui.Text(c, "仅当前窗口有效。加载未签名的声明式插件后，会自动重读 package.json。命令、快捷键或事件变化时暂停，重新同意后生效。").FontSize(13)
+		if !s.ext.developer {
+			if button(c, btnSecondary, "开启开发者模式").Clicked() {
+				s.ext.developer = true
+				s.extensionLog("已开启本机开发者模式")
+			}
+		} else {
+			ui.Row(c).Gap(8).Children(func() {
+				if usableButton(c, btnSecondary, "加载开发目录…", s.PickFolder != nil).Clicked() {
+					s.pickExtensionDir(true)
+				}
+				if button(c, btnSecondary, "关闭并卸载开发插件").Clicked() {
+					s.ext.developer = false
+					s.stopDevelopment()
+					s.extensionLog("已关闭开发者模式")
+				}
+			})
+			if w := s.ext.watch; w != nil {
+				ui.Text(c, "未签名 · "+w.dir).Selectable()
+				if w.problem != "" {
+					errorNote(c, w.problem)
+				}
+				if p := w.pending; p != nil {
+					ui.Text(c, "请求加载 "+p.Name+"@"+p.Version+" · "+p.Revision[:10]).FontWeight(600)
+					ui.Text(c, describeContributions(p.Contributions)).FontSize(13).Selectable()
+					ui.Row(c).Gap(8).Children(func() {
+						if button(c, btnPrimary, "同意并加载").Clicked() {
+							w.active, w.pending = p, nil
+							s.extensionLog(p.Name + " · 已同意并加载")
+						}
+						if button(c, btnSecondary, "拒绝").Clicked() {
+							s.stopDevelopment()
+						}
+					})
+				} else if p := w.active; p != nil {
+					ui.Text(c, p.Name+"@"+p.Version+" · 已加载 · "+p.Revision[:10])
+					s.extensionOptions(c, pal, host.Installed{Name: p.Name, SignedBy: -1, Contributes: p.Contributions})
+				}
+			}
+		}
+		heading(c, "开发日志", headingCard)
+		for i := len(s.ext.log) - 1; i >= 0; i-- {
+			ui.Text(c, s.ext.log[i]).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
+		}
+	})
+}

@@ -55,6 +55,9 @@ type MCPServer struct {
 
 // Installed is one install record.
 type Installed struct {
+	Source      string             `json:"source,omitempty"`
+	Contributes *pkg.Contributions `json:"contributes,omitempty"`
+
 	Name                 string   `json:"name"`
 	Version              string   `json:"version"`
 	SHA256               string   `json:"sha256"`
@@ -81,6 +84,7 @@ type Installed struct {
 
 // Plan is what the install dialog shows before the user confirms.
 type Plan struct {
+	Source   string
 	Path     string
 	Package  *pkg.Package
 	SHA256   string
@@ -354,6 +358,7 @@ func (h *Host) record(plan *Plan, stored string) (*Installed, error) {
 		rec.InstalledAt = r.InstalledAt
 	}
 	if p.Alcove != nil {
+		rec.Source, rec.Contributes = plan.Source, p.Alcove.Contributes
 		rec.Capabilities = p.Alcove.Capabilities
 		if rel, node, ok := p.Alcove.SidecarFor(h.GOOS); ok {
 			rec.Sidecar, rec.SidecarNode = rel, node

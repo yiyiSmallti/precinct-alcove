@@ -18,6 +18,9 @@ import (
 // the workspace's browser tab so previewing files never disturbs the user's
 // or Agent's browsing session.
 type filePreviewState struct {
+	custom   *extensionPreview
+	original bool
+
 	path string
 	meta filepreview.FileMeta
 	url  string
@@ -198,6 +201,7 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 			return
 		}
 		fp.meta = meta
+		fp.custom = nil
 		fp.url = u
 		fp.dark = dark
 		fp.err = ""
@@ -250,7 +254,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			r.DragWindow()
 		}
 		r.Children(func() {
-			ui.Icon(c, icFile).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+			ui.Icon(c, pal.fileIcon(fp.path)).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
 			ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
 			if fp.meta.KindLabel != "" {
 				tag(c, pal, fp.meta.KindLabel)
@@ -268,8 +272,9 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				path := fp.path
 				go s.openDefault(path)
 			}
+			s.toggleExtensionPreview(c, fp)
 			if ok, why := s.editableFile(v, tk, fp.meta); ok {
-				if smallButton(c, btnSecondary, "编辑").Tooltip("在预览里编辑这个文件").Clicked() {
+				if smallButton(c, btnSecondary, s.extensionText("edit", "编辑")).Tooltip("在预览里编辑这个文件").Clicked() {
 					s.beginEdit(v, tk)
 				}
 			} else if why != "" {
@@ -307,6 +312,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 						go s.openDefault(path)
 					}
 				})
+			case s.extensionPreviewBody(c, pal, fp):
 			case view != nil:
 				ui.WebView(c, view).Grow(1)
 			default:

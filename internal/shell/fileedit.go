@@ -77,7 +77,7 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 		return
 	}
 	buf := editor.NewBuffer(string(data))
-	buf.SetLanguage(editor.LanguageFor(fp.path))
+	buf.SetLanguage(s.extensionLanguage(fp.path))
 	st := &editor.State{Buffer: buf, LineNumbers: editor.LineNumbersOn}
 	mtime := fp.meta.ModTime
 	if info, err := os.Stat(fp.path); err == nil {
@@ -93,6 +93,7 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 		return false
 	}
 	fp.edit = e
+	s.extensionEvent("editor.open")
 }
 
 // saveEdit writes the buffer over the file, unless it changed on disk since
@@ -107,6 +108,7 @@ func (s *Shell) saveEdit(v *wsView) {
 		e.conflict = true
 		return
 	}
+	s.extensionEvent("editor.save.before")
 	if err := writeAtomic(fp.path, e.buf); err != nil {
 		s.notice = "保存失败：" + describe(err)
 		return
@@ -122,6 +124,7 @@ func (s *Shell) saveEdit(v *wsView) {
 // afterSaved leaves a Markdown edit for its rendered view; a source file
 // keeps its editor open.
 func (s *Shell) afterSaved(v *wsView, fp *filePreviewState) {
+	s.extensionEvent("editor.save.after")
 	if fp.meta.Kind == filepreview.KindMarkdown {
 		s.endEdit(v)
 	}
@@ -168,6 +171,7 @@ func (s *Shell) overwriteEdit(v *wsView) {
 		return
 	}
 	e := fp.edit
+	s.extensionEvent("editor.save.before")
 	if err := writeAtomic(fp.path, e.buf); err != nil {
 		s.notice = "保存失败：" + describe(err)
 		return
@@ -260,12 +264,13 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			if smallButton(c, btnPrimary, "保存").Tooltip("保存到磁盘（⌘S）").Clicked() {
 				s.saveEdit(v)
 			}
-			if smallButton(c, btnGhost, "完成").Tooltip("回到渲染的预览").Clicked() {
+			if smallButton(c, btnGhost, s.extensionText("done", "完成")).Tooltip("回到渲染的预览").Clicked() {
 				if !s.askCloseUnsaved(v) {
 					s.endEdit(v)
 				}
 			}
 		})
+		s.extensionEditorBar(c, fp)
 		if e.conflict {
 			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
@@ -302,6 +307,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			})
 		}
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+			e.st.Font.Family = pal.mono
 			el := editor.View(c, e.st).Grow(1)
 			if e.autofocus {
 				el.AutoFocus()

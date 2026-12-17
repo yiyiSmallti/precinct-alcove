@@ -89,7 +89,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
 		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
-			b := railButton(c, pal, icPuzzle, "插件", s.underPlugins())
+			b := railButton(c, pal, icPuzzle, s.extensionText("plugins", "插件"), s.underPlugins())
 			if s.pluginUpdatesAvailable() {
 				b.Tooltip("插件有更新")
 				// An update is news, not a failure: red is only for what failed.
@@ -110,7 +110,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
-		b := railButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
+		b := railButton(c, pal, icGear, withKey(s.extensionText("settings", "设置"), ","), s.page == PageSettings)
 		if b.Clicked() {
 			s.page = PageSettings
 		}

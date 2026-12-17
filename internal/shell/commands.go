@@ -61,6 +61,8 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, tabBrowser),
 		s.sideShortcut(c, ui.Cmd, ui.KeyJ, tabTerminal),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, tabBackground):
+	default:
+		s.extensionShortcut(c)
 	}
 }
 
@@ -338,6 +340,7 @@ func (s *Shell) commands() []command {
 			}
 		}
 	}
+	out = s.addExtensionCommands(out)
 	out = append(waitingTasks, out...)
 	return append(out, rest...)
 }

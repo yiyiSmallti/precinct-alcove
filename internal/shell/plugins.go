@@ -111,6 +111,7 @@ func (s *Shell) calls() sidecarCalls {
 
 // pluginsState is the plugin part of the shell's state.
 type pluginsState struct {
+	ext      extensionState
 	plugins  []host.Installed
 	sidecars map[string]sidecar.Status
 	plan     *host.Plan // checked package waiting for the user's yes
@@ -1065,7 +1066,7 @@ var navIcons = map[string]*ui.SVG{
 // contributions, and a conversation view for each plugin holding inbox that
 // has no sidebar_item leading there.
 func (s *Shell) pluginNav() []navItem {
-	var out []navItem
+	out := s.extensionNav()
 	seen := map[string]bool{}
 	for _, r := range s.plugins {
 		toInbox := false

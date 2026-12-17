@@ -48,6 +48,7 @@ type Package struct {
 
 // Alcove is the host-side declaration (SPEC 3.2).
 type Alcove struct {
+	Contributes  *Contributions    `json:"contributes,omitempty"`
 	Protocol     int               `json:"protocol"`
 	Host         string            `json:"host"`
 	Requires     []string          `json:"requires"`
@@ -325,6 +326,9 @@ func (p *Package) Check(env Env) []Problem {
 	if a == nil {
 		add("not-alcove", "package.json has no alcove field")
 		return out
+	}
+	if err := a.Contributes.Check(len(a.Sidecar) > 0, p.files); err != nil {
+		add("contributes", "%s", err)
 	}
 	if a.Protocol != Protocol {
 		add("protocol", "alcove.protocol %d, this Alcove speaks %d", a.Protocol, Protocol)
