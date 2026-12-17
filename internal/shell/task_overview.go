@@ -627,6 +627,7 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *taskView, a *events.Entry) {
 	md := s.replyMarkdown(pal, v, tk)
 	es := a.AgentEntries
+	notes := commandNotes(es)
 	user := func(text string) {
 		ui.Row(c).Children(func() {
 			ui.Spacer(c)
@@ -661,7 +662,7 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 			run := es[i : j+1]
 			ui.Column(c).Key("child-steps:" + e.Key).Gap(2).Children(func() {
 				for _, e := range run {
-					agentToolRow(c, pal, tk, a, e)
+					agentToolRow(c, pal, tk, a, e, notes[e])
 				}
 			})
 			i = j
@@ -683,7 +684,7 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 // chevron, the state in the gutter before the words, the words in the
 // muted ink (the one at work in the text's), 失败 once, and a click opens
 // what it was given and printed.
-func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry) {
+func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry, note string) {
 	t := c.Theme()
 	key := "child-tool:" + a.Key + ":" + e.Key
 	brief, _ := stepBrief(e)
@@ -691,8 +692,9 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 		brief = toolVerb(e.ToolName)
 	}
 	open, seen := tk.open[key]
+	failed := e.IsError && note == ""
 	if !seen {
-		open = e.IsError
+		open = failed
 	}
 	if open {
 		brief = shownOutcome(e, brief)
@@ -705,7 +707,7 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 	row.Children(func() {
 		stepChevron(c, pal, open)
 		switch {
-		case e.IsError:
+		case failed:
 			stepGutter(c, pal, gutterFail)
 		case busy:
 			stepGutter(c, pal, gutterRun)
@@ -718,7 +720,10 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 		if busy {
 			txt.TextColor(t.Text).FontWeight(500)
 		}
-		if e.IsError && !(open && failedCommand(e)) {
+		switch {
+		case note != "":
+			markTag(c, pal, pal.subtle, note)
+		case failed && !(open && failedCommand(e)):
 			markTag(c, pal, t.Danger, "失败")
 		}
 		ui.Spacer(c)

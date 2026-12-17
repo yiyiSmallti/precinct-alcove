@@ -186,3 +186,26 @@ func TestTurnEndNotice(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandExitCodeSnapshot(t *testing.T) {
+	s := NewSession("x")
+	s.Apply(ev("x", "tool/call", 1, `{"callId":"a","name":"bash","arguments":"{}"}`))
+	s.Apply(ev("x", "tool/result", 2, `{"message":{"toolCallId":"a","isError":true,"exitCode":128,"content":[{"type":"text","text":"fatal: Needed a single revision"}]}}`))
+	data, err := json.Marshal(s.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap Snapshot
+	if err = json.Unmarshal(data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	restored := NewSession("x")
+	restored.Restore(snap)
+	if len(restored.Entries) != 1 {
+		t.Fatal(kinds(restored))
+	}
+	e := restored.Entries[0]
+	if !e.IsError || e.ExitCode == nil || *e.ExitCode != 128 || e.Result != "fatal: Needed a single revision" {
+		t.Fatalf("lost result: %+v", e)
+	}
+}

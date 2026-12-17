@@ -212,7 +212,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		if cardW >= 640 {
 			fit.directory = max(48, min(124, cardW-592))
 		}
-		fit.effort = cardW >= 640
+		fit.effort = cardW >= 560
 		fit.permission = cardW >= 450
 		fit.executor = cardW >= 320
 	}
@@ -302,8 +302,11 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		}
 		dim(ui.Row(c).Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
 			if sp.lead != nil && !stack {
-				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.lead(fit) })
+				ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() { sp.lead(fit) })
 			}
+			// The groups never touch: with wide type the folder's name, the
+			// one part that gives, is cut shorter instead.
+			ui.Box(c).Width(gap).Height(1).Shrink(0)
 			ui.Spacer(c)
 			if sp.trail != nil {
 				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.trail(fit) })

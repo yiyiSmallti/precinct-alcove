@@ -10,7 +10,7 @@ import (
 func (s *Shell) directoryChip(c *ui.Context, pal *palette, v *wsView, fit composerFit) {
 	name := s.wsName(v.ws)
 	chip := composerChip(c, pal, "directory", "选择目录", false).
-		Tooltip("选择目录：" + name + "\n" + shortDir(v.ws.Dir)).Shrink(0)
+		Tooltip("选择目录：" + name + "\n" + shortDir(v.ws.Dir)).Shrink(1)
 	chip.Children(func() {
 		ui.Icon(c, s.wsIcon(v.ws)).Size(14, 14).TextColor(c.Theme().TextMuted)
 		if fit.directory > 0 {

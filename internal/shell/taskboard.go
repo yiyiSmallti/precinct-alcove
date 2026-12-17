@@ -990,7 +990,7 @@ func (s *Shell) previewTranscript(c *ui.Context, pal *palette, r taskRow, lines 
 			run := lines[i:j]
 			ui.Column(c).Key(fmt.Sprintf("preview-steps:%d", i)).Gap(1).Margin(0, 0, 0, -4).Children(func() {
 				for _, st := range run {
-					s.stepRow(c, pal, r.v, r.tk, st.step, ch, false)
+					s.stepRow(c, pal, r.v, r.tk, st.step, ch)
 				}
 			})
 			i = j - 1

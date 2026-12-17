@@ -157,6 +157,7 @@ func hostOf(addr string) string {
 func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.permissionSettings(c, pal)
+	s.botMemorySettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 

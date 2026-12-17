@@ -214,6 +214,8 @@ type taskView struct {
 	starting     bool
 	stopping     bool
 	err          string
+	// commandFeedback is derived from the task transcript, never persisted.
+	commandFeedback commandFeedbackCache
 	// queued holds user messages queued while a turn is running, drained FIFO
 	// when the turn completes normally.
 	queued []queuedMsg
