@@ -1198,7 +1198,7 @@ func TestBotsB6(t *testing.T) {
 		err = waitFor(func() bool {
 			devC.PumpBots(ctx)
 			refused, _ = devC.OrgBoard.Get(queued.ID)
-			return refused.State == board.Failed && strings.HasPrefix(refused.Note, "住处拒收")
+			return refused.State == board.Failed && strings.HasPrefix(refused.Note, "设备拒收")
 		}, 90*time.Second)
 		if err != nil {
 			err = fmt.Errorf("%w: %+v", err, refused)
