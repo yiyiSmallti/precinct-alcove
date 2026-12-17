@@ -44,6 +44,7 @@ type sideTab struct {
 
 // sideState is what a task remembers of the column.
 type sideState struct {
+	source *sourcePanel
 	tabs   []sideTab
 	cur    string // the id of the tab in front
 	folded bool   // the column is folded away
@@ -305,6 +306,8 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 	switch t.kind {
 	case tabFile, tabOffice:
 		return filepath.Base(t.path)
+	case tabSource:
+		return "源代码管理"
 	case tabChanges:
 		return "改动"
 	case tabTerminal:
@@ -330,6 +333,8 @@ func tabIcon(k tabKind) *ui.SVG {
 		return icFile
 	case tabOffice:
 		return icRead
+	case tabSource:
+		return icBranch
 	case tabChanges:
 		return icPencil
 	case tabTerminal:
@@ -480,6 +485,8 @@ func (s *Shell) openKind(v *wsView, tk *taskView, k tabKind) {
 // kindTab is the tab of kind k the page would open now.
 func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 	switch k {
+	case tabSource:
+		return sideTab{kind: tabSource, id: string(tabSource)}, !s.isRemote()
 	case tabChanges:
 		return sideTab{kind: tabChanges, id: "changes"}, true
 	case tabBackground:
@@ -728,6 +735,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	}, actions: func() {
 		iconButton(c, pal, icPlus, "打开", false).PopoverMenuButton(func(m *ui.Menu) {
 			m.Item("打开文件…").Chosen() // the tree is the way to files
+			if !s.isRemote() && m.Item("源代码管理").Chosen() {
+				s.openKind(v, tk, tabSource)
+			}
 			if m.Item("改动").Chosen() {
 				s.openKind(v, tk, tabChanges)
 			}
@@ -833,6 +843,8 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 	switch tab.kind {
 	case tabFile, tabOffice:
 		s.filePreviewBody(c, pal, v, tk, st.preview(tab.id))
+	case tabSource:
+		s.sourceControl(c, pal, v, tk, st)
 	case tabChanges:
 		s.sideChanges(c, pal, v, tk)
 	case tabBrowser:

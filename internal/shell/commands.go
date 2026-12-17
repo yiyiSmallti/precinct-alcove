@@ -287,6 +287,9 @@ func (s *Shell) commands() []command {
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
+		if !s.isRemote() {
+			add(command{key: "source-control", icon: icBranch, title: "源代码管理", alias: "Git 分支 提交 暂存", run: func() { s.openKind(v, v.tasks[v.current], tabSource) }})
+		}
 		label := "收起右栏"
 		if !s.sideShown(v) {
 			label = "显示右栏"
