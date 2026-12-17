@@ -53,6 +53,8 @@ const scratchName = "默认文件夹"
 // state in a struct declared in its own file and embedded here on one line,
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
+	space spaceUI
+
 	App *app.App
 	windowHooks
 	openUIViews map[*openUIBlock]bool
@@ -433,6 +435,7 @@ func (s *Shell) Load() {
 		s.App.OnBotDraft = s.onBotDraft
 	}
 	s.reload()
+	s.loadSpace()
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {
