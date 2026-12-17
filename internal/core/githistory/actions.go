@@ -36,6 +36,23 @@ func pathExists(p string) bool {
 	return err == nil
 }
 
+// SequencerInProgress reports whether a multi-commit cherry-pick or revert
+// sequence is in progress. Git's --git-path finds it in a linked worktree too.
+func SequencerInProgress(ctx context.Context, dir string) bool {
+	out, _, err := runGit(ctx, dir, []string{"rev-parse", "--git-path", "sequencer"}, runOpts{})
+	if err != nil {
+		return false
+	}
+	p := strings.TrimSpace(string(out))
+	if p == "" {
+		return false
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	return pathExists(filepath.Clean(p))
+}
+
 // InProgressOperation reports any ongoing merge, rebase, cherry-pick, revert, or am operation.
 func InProgressOperation(ctx context.Context, dir string) string {
 	gd, err := resolveGitDir(ctx, dir)
@@ -47,7 +64,7 @@ func InProgressOperation(ctx context.Context, dir string) string {
 		return "cherry-pick"
 	case pathExists(filepath.Join(gd, "REVERT_HEAD")):
 		return "revert"
-	case pathExists(filepath.Join(gd, "sequencer")):
+	case SequencerInProgress(ctx, dir):
 		return "多提交序列"
 	case pathExists(filepath.Join(gd, "MERGE_HEAD")):
 		return "merge"
@@ -239,8 +256,7 @@ func applyCommit(ctx context.Context, dir, op, commitID string) (ActionResult, e
 
 func finishEmptySequencer(ctx context.Context, dir, op, failureText string) (ActionResult, bool) {
 	inProg := InProgressOperation(ctx, dir)
-	gd, gdErr := resolveGitDir(ctx, dir)
-	if gdErr != nil || pathExists(filepath.Join(gd, "sequencer")) || !nothingToCommitRe.MatchString(failureText) {
+	if SequencerInProgress(ctx, dir) || !nothingToCommitRe.MatchString(failureText) {
 		return ActionResult{}, false
 	}
 	emptyWithoutState := inProg == ""

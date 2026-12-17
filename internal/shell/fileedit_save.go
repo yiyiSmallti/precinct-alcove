@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui/editor"
@@ -37,9 +38,10 @@ type saveState struct {
 	// that the buffer does not know as saved.
 	unsynced bool
 	saving   bool
-	asking   bool     // the save waits for plugins, or for a plugin's page
-	again    *saveAsk // a save asked for while another was on its way
-	closed   bool     // the edit ended
+	asking   bool        // the save waits for plugins, or for a plugin's page
+	again    *saveAsk    // a save asked for while another was on its way
+	closed   bool        // the edit ended
+	aborted  atomic.Bool // the edit was discarded or closed: no save may write
 	// conflict is set when the file changed on disk since the edit began:
 	// saving asks to reload or overwrite. gone says it was deleted.
 	conflict, gone bool
@@ -85,6 +87,7 @@ func (e *fileEdit) dirty() bool {
 // Python, the server of a plugin's page.
 func (e *fileEdit) cleanup() {
 	e.closed = true
+	e.aborted.Store(true)
 	e.stopAutoSave()
 	if e.nav.cancel != nil {
 		e.nav.cancel()
@@ -147,6 +150,7 @@ type saveJob struct {
 	overwrite    bool
 	format       *editorx.FormatRequest
 	finalNewline bool
+	aborted      *atomic.Bool
 }
 
 type saveResult struct {
@@ -180,7 +184,7 @@ func (s *Shell) saveFile(v *wsView, fp *filePreviewState, ask saveAsk) {
 		e.csvEdit.commit(e.buf)
 	}
 	at := e.stamp()
-	job := saveJob{pin: e.pin, eol: at.eol, disk: e.disk, overwrite: ask.overwrite}
+	job := saveJob{pin: e.pin, eol: at.eol, disk: e.disk, overwrite: ask.overwrite, aborted: &e.aborted}
 	prefs := s.ownSettings().Editor
 	if e.web == nil || !e.web.bytes { // the event carries text
 		job.hook = s.saveHookFor(v, fp.path)
@@ -223,6 +227,10 @@ func formatsOnSave(k filepreview.Kind) bool {
 	return k == filepreview.KindCode || k == filepreview.KindMarkdown || k == filepreview.KindJSON
 }
 
+func (j saveJob) canceled() bool {
+	return j.aborted != nil && j.aborted.Load()
+}
+
 func (j saveJob) run(s *Shell) (r saveResult) {
 	if j.web != nil {
 		return j.runWeb(s)
@@ -233,6 +241,10 @@ func (j saveJob) run(s *Shell) (r saveResult) {
 	}
 	still := j.still(&r, editorx.MaxNotebookBytes)
 	if r.err = still(); r.err != nil {
+		return r
+	}
+	if j.canceled() {
+		r.err = errSaveCanceled
 		return r
 	}
 	if j.format != nil {
@@ -248,6 +260,10 @@ func (j saveJob) run(s *Shell) (r saveResult) {
 	if j.finalNewline {
 		r.text = editorx.EnsureFinalNewline(r.text)
 	}
+	if j.canceled() {
+		r.err = errSaveCanceled
+		return r
+	}
 	if j.hook != nil {
 		// Last, so that the plugins see what is written.
 		text, err := j.hook.ask(s, r.text)
@@ -258,6 +274,10 @@ func (j saveJob) run(s *Shell) (r saveResult) {
 		if text != r.text {
 			r.text = editor.NewBuffer(text).String() // with our line endings
 		}
+	}
+	if j.canceled() {
+		r.err = errSaveCanceled
+		return r
 	}
 	data := r.text
 	if j.eol == "\r\n" {
@@ -272,6 +292,9 @@ func (j saveJob) run(s *Shell) (r saveResult) {
 // chose to write over it.
 func (j saveJob) still(r *saveResult, limit int) func() error {
 	return func() error {
+		if j.canceled() {
+			return errSaveCanceled
+		}
 		if j.overwrite {
 			return nil
 		}
@@ -296,7 +319,7 @@ func (s *Shell) saved(v *wsView, fp *filePreviewState, e *fileEdit, ask saveAsk,
 		s.extensionEvent("editor.save.after", v.ws.OwnerName())
 	}
 	if e.closed {
-		if r.err != nil {
+		if r.err != nil && !errors.Is(r.err, errSaveCanceled) {
 			s.notice = "「" + fp.meta.Name + "」没有保存：" + describe(r.err)
 		}
 		return
@@ -378,6 +401,9 @@ func applyText(buf *editor.Buffer, text string) {
 
 // errTooLarge is a file larger than the editor takes.
 var errTooLarge = errors.New("文件太大")
+
+// errSaveCanceled is a save whose edit was discarded or closed meanwhile.
+var errSaveCanceled = errors.New("保存已作废")
 
 func readUpTo(path string, limit int) ([]byte, error) {
 	f, err := os.Open(path)

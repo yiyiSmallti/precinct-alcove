@@ -87,8 +87,15 @@ func (a *App) dropPRWatch(file string) {
 // task joined by a NUL. Its window holds the watches, so the host's own
 // delete does not reach them.
 func (a *App) KeepPRWatches(have map[string]bool) {
+	a.KeepPRWatchesUnreadable(have, nil)
+}
+
+// KeepPRWatchesUnreadable is KeepPRWatches with the workspaces whose task
+// list could not be read: their watches are kept even though their tasks are
+// not in have.
+func (a *App) KeepPRWatchesUnreadable(have map[string]bool, unreadable map[string]bool) {
 	for f, w := range a.prWatches() {
-		if !w.Listed && !have[w.Workspace+"\x00"+w.Task] {
+		if !w.Listed && !have[w.Workspace+"\x00"+w.Task] && !unreadable[w.Workspace] {
 			a.dropPRWatch(f)
 		}
 	}
