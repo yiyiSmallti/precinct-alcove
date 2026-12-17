@@ -302,6 +302,7 @@ func main() {
 		if !quitAgreed.Load() {
 			s.DetachTerminals()
 		}
+		s.StopRecovery()
 		s.CloseEdits()
 		cancelTasks()
 		a.Runtimes.DetachTasks()
@@ -458,6 +459,7 @@ func main() {
 			s.Load()
 			s.CheckStartupFlows()
 			if hostData == "" {
+				s.StartRecovery()
 				go a.RestoreBackgroundTasks(taskCtx)
 			}
 			if hostData != "" {

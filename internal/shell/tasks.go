@@ -256,6 +256,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 	if !applied {
 		return
 	}
+	s.observeTurn(v, t, e, wasRunning, prevEntries)
 	// document observes appended entries and tail text itself. A final
 	// event can also replace an earlier live entry behind a tool call.
 	if d := t.chat.search; d != nil && e.Method == "session.event" {
@@ -1192,6 +1193,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	steerWhileRunning := mode == "steer" && t.session.Running()
 	if !steerWhileRunning {
+		s.forgetTurn(t)
 		t.startTurn(s.nowT())
 		if run == nil {
 			// What the user wrote is theirs on the page at once, before the
@@ -1380,6 +1382,7 @@ func (s *Shell) startEnded(v *wsView, t *taskView, sent bool) {
 // stop cancels a task's running turn. A turn still starting here has no
 // session to cancel yet: it is stopped as soon as its prompt is in (send).
 func (s *Shell) stop(v *wsView, t *taskView) {
+	s.forgetTurn(t)
 	t.endWork("")
 	t.pendingImmediate = ""
 	s.noteStop(v, t)
@@ -1579,6 +1582,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 }
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
+	s.forgetTurn(t)
 	s.keepTaskEdits(v, t)
 	// An undone removal does not arm it again: the idle period is over.
 	t.cancelIdleCompact()

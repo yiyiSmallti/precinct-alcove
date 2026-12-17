@@ -259,6 +259,7 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 			})
 		}
 	})
+	s.recoverySettings(c, pal)
 }
 
 func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {

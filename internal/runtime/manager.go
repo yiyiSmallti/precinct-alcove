@@ -144,6 +144,7 @@ type Manager struct {
 	OnProvidersChanged func()
 
 	mu        sync.Mutex
+	crashes   map[Key][]time.Time
 	procs     map[Key]*Process
 	starting  map[Key]*startState
 	pinned    map[Key]bool
@@ -533,22 +534,30 @@ func (m *Manager) watch(k Key, p *Process) {
 	}
 	<-p.Exited()
 	m.mu.Lock()
-	if m.procs[k] == p {
+	current := m.procs[k] == p
+	if current {
 		delete(m.procs, k)
 	}
-	m.mu.Unlock()
 	if p.remote != nil && p.remote.isDetached() {
+		m.mu.Unlock()
 		return
 	}
 	p.mu.Lock()
 	cut, asked := len(p.busy), p.stopping
 	p.mu.Unlock()
+	err := p.ExitErr()
+	if current && !asked && p.Spec.Mode != "native" && m.OnExit != nil {
+		crash := m.crashLocked(k, time.Now(), err)
+		crash.Detail = exitDetail(err, p.Stderr(20))
+		err = crash
+	}
+	m.mu.Unlock()
 	if cut > 0 || p.ExitErr() != nil && !asked {
 		// Whatever cut a turn off must be found afterwards.
 		log.Printf("runtime %s (%s) exited: %v; asked to: %t; turns cut off: %d; stderr: %s", k.Kind, k.Cwd, p.ExitErr(), asked, cut, p.Stderr(10))
 	}
 	if m.OnExit != nil {
-		m.OnExit(k, p.ID, p.ExitErr())
+		m.OnExit(k, p.ID, err)
 	}
 }
 

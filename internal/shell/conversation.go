@@ -267,6 +267,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						s.openTask(v, tk.meta.HeldBy)
 					})
 				}
+				s.recoveryBar(c, pal, v, tk)
 				if !held && !readOnly {
 					tk.chat.reader.quoteBar(c, pal, &tk.input)
 				}

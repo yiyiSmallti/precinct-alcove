@@ -1155,7 +1155,7 @@ type runtimeCmd struct {
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
 	if w.Missing() {
-		return nil, fmt.Errorf("workspace folder %s is gone", w.Dir)
+		return nil, fmt.Errorf("工作区目录已不可用，请恢复目录或重新选择工作区（%s）", w.Dir)
 	}
 	projectEnv, projectTuning, err := a.projectSecretLaunch(ctx, w.ID)
 	if err != nil {
@@ -1177,10 +1177,10 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
 		provTitle = "Index"
 		if a.cfg.IndexBin == "" {
-			return nil, errors.New("内置 Index 运行时未配置")
+			return nil, errors.New("内置 Index 运行时未配置，请更新或重新安装 Alcove")
 		}
 		if _, err := os.Stat(a.cfg.IndexBin); err != nil {
-			return nil, fmt.Errorf("内置 Index 运行时未就绪：%w", err)
+			return nil, &alrt.LaunchError{Hint: "内置 Index 运行时未就绪，请检查文件权限或重新安装 Alcove", Cause: err}
 		}
 		rc.command = a.cfg.Node
 		rc.args = []string{a.cfg.IndexBin, "--home", a.Layout.IndexHome()}
