@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -85,4 +86,17 @@ func (d decision) answerText() string {
 		return tx("你拒绝了：") + rest
 	}
 	return d.text
+}
+
+// terminalStartup is why a session waits while its program is not ready.
+const terminalStartup = "%s 还没准备好：可能要先登录，或确认信任这个文件夹、Alcove 的 hooks。请在终端里完成，完成后切回对话。"
+
+// terminalWhy is a session's wait in the UI language. The reason itself stays
+// in the source language: paired devices read it, and startup compares it.
+func terminalWhy(why string) string {
+	before, after, _ := strings.Cut(terminalStartup, "%s")
+	if program, ok := strings.CutSuffix(why, after); ok && before == "" {
+		return fmt.Sprintf(tx(terminalStartup), program)
+	}
+	return tx(why)
 }

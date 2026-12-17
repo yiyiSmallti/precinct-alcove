@@ -62,7 +62,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 				})
 
 				if remoteBlocked {
-					errorNote(c, remoteTerminalErr)
+					errorNote(c, tx(remoteTerminalErr))
 				} else if s.bots.localErr != "" {
 					errorNote(c, s.bots.localErr)
 				}
@@ -208,7 +208,7 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 
 func (s *Shell) launchLocalAgentInWorkspace(program, wsID string) {
 	if s.isRemote() && !s.showsHost() {
-		s.bots.localErr = remoteTerminalErr
+		s.bots.localErr = tx(remoteTerminalErr)
 		return
 	}
 	v := s.view(wsID)
@@ -222,7 +222,7 @@ func (s *Shell) launchLocalAgentInWorkspace(program, wsID string) {
 
 func (s *Shell) pickAndLaunchLocalAgent(program string) {
 	if s.isRemote() && !s.showsHost() {
-		s.bots.localErr = remoteTerminalErr
+		s.bots.localErr = tx(remoteTerminalErr)
 		return
 	}
 	if s.PickFolder == nil {

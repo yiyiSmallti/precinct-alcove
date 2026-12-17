@@ -233,18 +233,18 @@ func (s *Shell) openUI(c *ui.Context, pal *palette, cb *markdown.CodeBlockView, 
 			ui.Icon(c, icBranch).Size(16, 16).TextColor(pal.running)
 			ui.Text(c, "OpenUI").FontSize(13).FontWeight(600).Grow(1)
 			if b.failed {
-				ui.Text(c, "加载失败").FontSize(12).TextColor(pal.subtle)
-				if smallButton(c, btnGhost, "重试").Clicked() {
+				ui.Text(c, tx("加载失败")).FontSize(12).TextColor(pal.subtle)
+				if smallButton(c, btnGhost, tx("重试")).Clicked() {
 					b.failed = false
 					b.source = false
 				}
 			} else {
 				if cb.Open {
-					ui.Text(c, "生成中").FontSize(12).TextColor(pal.subtle)
+					ui.Text(c, tx("生成中")).FontSize(12).TextColor(pal.subtle)
 				}
-				label, ic := "查看源码", icCode
+				label, ic := tx("查看源码"), icCode
 				if b.source {
-					label, ic = "查看界面", icImage
+					label, ic = tx("查看界面"), icImage
 				}
 				if iconButton(c, pal, ic, label, false).Clicked() {
 					b.source = !b.source
@@ -258,11 +258,11 @@ func (s *Shell) openUI(c *ui.Context, pal *palette, cb *markdown.CodeBlockView, 
 		if b.link != "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 12).Children(func() {
 				ui.Text(c, b.link).MinWidth(0).Grow(1).SingleLine().Ellipsis("…").Tooltip(b.link).FontSize(12)
-				if smallButton(c, btnSecondary, "打开链接").Clicked() {
+				if smallButton(c, btnSecondary, tx("打开链接")).Clicked() {
 					_ = mygo.Shell.OpenExternal(b.link)
 					b.link = ""
 				}
-				if smallButton(c, btnGhost, "取消").Clicked() {
+				if smallButton(c, btnGhost, tx("取消")).Clicked() {
 					b.link = ""
 				}
 			})

@@ -338,7 +338,7 @@ func clockTag(c *ui.Context, pal *palette, m mark, word, clock string) {
 	ui.Row(c).Key("state-clock").Height(tagH).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(radM).
 		Background(col.Alpha(0.12)).Shrink(0).Children(func() {
 		stateMark(c, pal, m)
-		ui.Text(c, word+" ·").FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(c, tx(word)+" ·").FontSize(12).FontWeight(500).TextColor(ink).SingleLine()
 		ui.Text(c, clock).Key("clock").FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(ink).SingleLine().MinWidth(slot)
 	})
 }
@@ -1732,7 +1732,7 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	}
 	tip := act
 	if answered != "" {
-		tip += tx(" · 由 ") + s.modelTitle(answered) + " 回答"
+		tip += fmt.Sprintf(tx(" · 由 %s 回答"), s.modelTitle(answered))
 	}
 	row := fadeBlock(timelineRow(c).Key("foot:" + key).Label(label + " " + act).Tooltip(tip).
 		Cursor(ui.CursorPointer).Focusable().Transition(fade))

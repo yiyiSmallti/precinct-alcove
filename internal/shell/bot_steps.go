@@ -395,7 +395,7 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 				ui.Text(c, clockWords(d)).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 			}
 			if mk == markFail || mk == markStop {
-				ui.Text(c, word).FontSize(12).TextColor(pal.subtle).Shrink(0)
+				ui.Text(c, tx(word)).FontSize(12).TextColor(pal.subtle).Shrink(0)
 			}
 			stepChevron(c, pal, open)
 			ui.Spacer(c)

@@ -408,7 +408,7 @@ func readTaskGit(dir string) overviewGit {
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		g.note = "无法读取 Git 状态"
+		g.note = tx("无法读取 Git 状态")
 		if exit, ok := err.(*exec.ExitError); ok && strings.Contains(string(exit.Stderr), "not a git repository") {
 			g.note = noGitRepo
 		}
@@ -425,7 +425,7 @@ func readTaskGit(dir string) overviewGit {
 	if len(g.files) > 0 {
 		pre, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-prefix").Output()
 		if err != nil {
-			return overviewGit{dir: dir, note: "无法读取 Git 状态"}
+			return overviewGit{dir: dir, note: tx("无法读取 Git 状态")}
 		}
 		prefix := strings.TrimSuffix(string(pre), "\n")
 		for i := range g.files {
@@ -540,7 +540,7 @@ func (s *Shell) agentLink(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				}
 			}
 		})
-		ui.Text(c, word).FontSize(11.5).TextColor(c.Theme().TextMuted).Shrink(0)
+		ui.Text(c, tx(word)).FontSize(11.5).TextColor(c.Theme().TextMuted).Shrink(0)
 		ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 	}) {
 		o.show(e.Agent, false)

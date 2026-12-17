@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -48,16 +49,16 @@ func (s *Shell) editableFile(v *wsView, tk *taskView, meta filepreview.FileMeta)
 	switch meta.Kind {
 	case filepreview.KindCode, filepreview.KindMarkdown, filepreview.KindJSON, filepreview.KindCSV:
 	default:
-		return false, "只读：这类文件用预览查看，不能在 Alcove 里编辑"
+		return false, tx("只读：这类文件用预览查看，不能在 Alcove 里编辑")
 	}
 	if meta.Size > maxEditBytes {
-		return false, "只读：文件超过 2 MiB"
+		return false, tx("只读：文件超过 2 MiB")
 	}
 	if v.ws.OwnerName() != workspace.Personal {
-		return false, "只读：组织文件夹不能在这里编辑文件"
+		return false, tx("只读：组织文件夹不能在这里编辑文件")
 	}
 	if tk != nil && s.readOnly(tk) {
-		return false, "只读：这个任务只能查看"
+		return false, tx("只读：这个任务只能查看")
 	}
 	return true, ""
 }
@@ -73,7 +74,7 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 	}
 	data, err := os.ReadFile(fp.path)
 	if err != nil {
-		s.notice = "读不了这个文件：" + describe(err)
+		s.notice = tx("读不了这个文件：") + describe(err)
 		return
 	}
 	buf := editor.NewBuffer(string(data))
@@ -108,7 +109,7 @@ func (s *Shell) saveEdit(v *wsView) {
 		return
 	}
 	if err := writeAtomic(fp.path, e.buf); err != nil {
-		s.notice = "保存失败：" + describe(err)
+		s.notice = tx("保存失败：") + describe(err)
 		return
 	}
 	e.buf.MarkSaved()
@@ -148,7 +149,7 @@ func (s *Shell) reloadEdit(v *wsView) {
 	}
 	data, err := os.ReadFile(fp.path)
 	if err != nil {
-		s.notice = "读不了这个文件：" + describe(err)
+		s.notice = tx("读不了这个文件：") + describe(err)
 		return
 	}
 	e := fp.edit
@@ -169,7 +170,7 @@ func (s *Shell) overwriteEdit(v *wsView) {
 	}
 	e := fp.edit
 	if err := writeAtomic(fp.path, e.buf); err != nil {
-		s.notice = "保存失败：" + describe(err)
+		s.notice = tx("保存失败：") + describe(err)
 		return
 	}
 	e.buf.MarkSaved()
@@ -255,12 +256,12 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				tag(c, pal, fp.meta.KindLabel)
 			}
 			if e.buf.Modified() {
-				ui.Text(c, "未保存").FontSize(11.5).TextColor(pal.waiting).Shrink(0)
+				ui.Text(c, tx("未保存")).FontSize(11.5).TextColor(pal.waiting).Shrink(0)
 			}
-			if smallButton(c, btnPrimary, "保存").Tooltip("保存到磁盘（⌘S）").Clicked() {
+			if smallButton(c, btnPrimary, tx("保存")).Tooltip(tx("保存到磁盘（⌘S）")).Clicked() {
 				s.saveEdit(v)
 			}
-			if smallButton(c, btnGhost, "完成").Tooltip("回到渲染的预览").Clicked() {
+			if smallButton(c, btnGhost, tx("完成")).Tooltip(tx("回到渲染的预览")).Clicked() {
 				if !s.askCloseUnsaved(v) {
 					s.endEdit(v)
 				}
@@ -270,12 +271,12 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
 				ui.Icon(c, icAlert).Size(14, 14).TextColor(pal.waiting).Shrink(0)
-				ui.Text(c, "文件已被修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
-				ui.Text(c, "保存会覆盖它").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine().Ellipsis("…")
-				if smallButton(c, btnSecondary, "重新载入").Clicked() {
+				ui.Text(c, tx("文件已被修改")).FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
+				ui.Text(c, tx("保存会覆盖它")).FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine().Ellipsis("…")
+				if smallButton(c, btnSecondary, tx("重新载入")).Clicked() {
 					s.reloadEdit(v)
 				}
-				if smallButton(c, btnPrimary, "覆盖").Clicked() {
+				if smallButton(c, btnPrimary, tx("覆盖")).Clicked() {
 					s.overwriteEdit(v)
 				}
 			})
@@ -283,9 +284,9 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		if e.pending != "" || e.close {
 			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
-				ui.Text(c, "有未保存的修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
-				ui.Text(c, "要先保存吗").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
-				if smallButton(c, btnPrimary, "保存并继续").Clicked() {
+				ui.Text(c, tx("有未保存的修改")).FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
+				ui.Text(c, tx("要先保存吗")).FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
+				if smallButton(c, btnPrimary, tx("保存并继续")).Clicked() {
 					// Capture the target before a Markdown save clears the editor.
 					pending, isClose := e.pending, e.close
 					s.saveEdit(v)
@@ -293,10 +294,10 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 						s.finishPending(v, pending, isClose, true)
 					}
 				}
-				if smallButton(c, btnSecondary, "放弃修改").Clicked() {
+				if smallButton(c, btnSecondary, tx("放弃修改")).Clicked() {
 					s.finishPending(v, e.pending, e.close, false)
 				}
-				if smallButton(c, btnGhost, "取消").Clicked() {
+				if smallButton(c, btnGhost, tx("取消")).Clicked() {
 					fp.edit.pending, fp.edit.close = "", false
 				}
 			})
@@ -439,7 +440,7 @@ func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, 
 	default:
 		name := meta.Name
 		s.post(func() {
-			s.notice = "预览没有打开：" + describePreview(err) + "。已改用默认程序打开 " + name
+			s.notice = fmt.Sprintf(tx("预览没有打开：%s。已改用默认程序打开 %s"), describePreview(err), name)
 		})
 		s.openDefault(meta.Path)
 	}

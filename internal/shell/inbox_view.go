@@ -380,7 +380,7 @@ func (s *Shell) planEntry(v *wsView, tk *taskView) inboxEntry {
 
 // termEntry is a step that needs the user's own terminal.
 func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
-	why := tk.term.why
+	why := terminalWhy(tk.term.why)
 	if why == "" {
 		why = tx("这一步要在终端里操作")
 	}

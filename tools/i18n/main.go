@@ -45,7 +45,14 @@ var tables = map[string]string{
 	"core/permission/permission.go":   "Hints Labels",
 	"plugins/sidecar/api.go":          "PanelTaskStates",
 	"app/alerts.go":                   "taskTransition",
+	"shell/contacts.go":               "tipExecutor tipDelegates",
+	"shell/diffview.go":               "diffStatusLabels",
+	"shell/language.go":               "terminalStartup",
+	"shell/terminals.go":              "remoteTerminalErr codexWaits agyWaits",
 }
+
+// promptTables hold {label, prompt} rows: only the label is UI copy.
+var promptTables = map[string]string{"shell/visual_reply.go": "visualPrompts"}
 
 func literal(e ast.Expr) string {
 	if l, ok := e.(*ast.BasicLit); ok && l.Kind == token.STRING {
@@ -53,6 +60,17 @@ func literal(e ast.Expr) string {
 		return s
 	}
 	return ""
+}
+
+// isWhy reports an assignment to a why variable or field.
+func isWhy(e ast.Expr) bool {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name == "why"
+	case *ast.SelectorExpr:
+		return x.Sel.Name == "why"
+	}
+	return false
 }
 
 func extract() (catalog, error) {
@@ -84,6 +102,26 @@ func extract() (catalog, error) {
 					id = x.Name.Name
 				case *ast.ValueSpec:
 					id = x.Names[0].Name
+					if id == promptTables[name] && len(x.Values) == 1 {
+						for _, row := range x.Values[0].(*ast.CompositeLit).Elts {
+							add(literal(row.(*ast.CompositeLit).Elts[0]))
+						}
+						return false
+					}
+				case *ast.AssignStmt:
+					// Why a terminal waits is kept in Chinese for paired
+					// devices and translated by terminalWhy.
+					if strings.HasPrefix(name, "shell/terminal") && name != "shell/terminal_remote.go" && slices.ContainsFunc(x.Lhs, isWhy) {
+						for _, v := range x.Rhs {
+							ast.Inspect(v, func(sub ast.Node) bool {
+								if l, ok := sub.(*ast.BasicLit); ok {
+									add(literal(l))
+								}
+								return true
+							})
+						}
+						return false
+					}
 				case *ast.CallExpr:
 					if len(x.Args) == 0 {
 						break
