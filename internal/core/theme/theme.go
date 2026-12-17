@@ -119,6 +119,104 @@ func NormalizeHex(value string) (string, bool) {
 	return "#" + strings.ToLower(s), true
 }
 
+// parseHexRGBA reads the same forms as NormalizeHex but keeps the alpha
+// channel: #rgb, #rgba, #rrggbb, #rrggbbaa (with or without a leading hash or
+// 0x). alpha is 0..1.
+func parseHexRGBA(value string) (r, g, b uint8, alpha float64, ok bool) {
+	s := strings.TrimSpace(value)
+	s = strings.TrimPrefix(s, "#")
+	s = strings.TrimPrefix(s, "0x")
+	nibble := func(c byte) (byte, bool) {
+		switch {
+		case c >= '0' && c <= '9':
+			return c - '0', true
+		case c >= 'a' && c <= 'f':
+			return c - 'a' + 10, true
+		case c >= 'A' && c <= 'F':
+			return c - 'A' + 10, true
+		default:
+			return 0, false
+		}
+	}
+	doubled := func(c byte) (uint8, bool) {
+		v, good := nibble(c)
+		if !good {
+			return 0, false
+		}
+		return v * 17, true
+	}
+	switch len(s) {
+	case 3, 4:
+		var channels [3]uint8
+		for i := 0; i < 3; i++ {
+			v, good := doubled(s[i])
+			if !good {
+				return 0, 0, 0, 0, false
+			}
+			channels[i] = v
+		}
+		alpha = 1
+		if len(s) == 4 {
+			v, good := doubled(s[3])
+			if !good {
+				return 0, 0, 0, 0, false
+			}
+			alpha = float64(v) / 255
+		}
+		return channels[0], channels[1], channels[2], alpha, true
+	case 6, 8:
+		var channels [3]uint8
+		for i := 0; i < 3; i++ {
+			hi, good := nibble(s[i*2])
+			if !good {
+				return 0, 0, 0, 0, false
+			}
+			lo, good := nibble(s[i*2+1])
+			if !good {
+				return 0, 0, 0, 0, false
+			}
+			channels[i] = hi*16 + lo
+		}
+		alpha = 1
+		if len(s) == 8 {
+			hi, good := nibble(s[6])
+			if !good {
+				return 0, 0, 0, 0, false
+			}
+			lo, good := nibble(s[7])
+			if !good {
+				return 0, 0, 0, 0, false
+			}
+			alpha = float64(hi*16+lo) / 255
+		}
+		return channels[0], channels[1], channels[2], alpha, true
+	}
+	return 0, 0, 0, 0, false
+}
+
+// compositeOver blends fg over an opaque bg using fg's alpha channel and
+// returns an opaque #rrggbb color. A fully transparent fg yields bg itself.
+func compositeOver(fg, bg string) (string, bool) {
+	fr, fgGreen, fb, alpha, ok := parseHexRGBA(fg)
+	if !ok {
+		return "", false
+	}
+	br, bgGreen, bb, ok := rgb(bg)
+	if !ok {
+		return "", false
+	}
+	if alpha >= 1 {
+		return hexOf(fr, fgGreen, fb), true
+	}
+	if alpha <= 0 {
+		return hexOf(br, bgGreen, bb), true
+	}
+	blend := func(f, b uint8) uint8 {
+		return uint8(math.Round(float64(b) + (float64(f)-float64(b))*alpha))
+	}
+	return hexOf(blend(fr, br), blend(fgGreen, bgGreen), blend(fb, bb)), true
+}
+
 func rgb(hex string) (r, g, b uint8, ok bool) {
 	h, ok := NormalizeHex(hex)
 	if !ok {
@@ -604,6 +702,8 @@ func overlayTokens(base, over TokenColors) TokenColors {
 func ensureCodeContrast(c CodeColors) CodeColors {
 	bg := c.Background
 	c.Text = FitContrast(c.Text, bg, 4.5)
+	c.Selection = fitSurfaceForText(c.Selection, c.Text, bg, 4.5)
+	c.ActiveLine = fitSurfaceForText(c.ActiveLine, c.Text, bg, 4.5)
 	c.LineNumber = FitContrast(c.LineNumber, bg, 4.5)
 	c.ActiveLineNumber = FitContrast(c.ActiveLineNumber, bg, 4.5)
 	c.Cursor = FitContrast(c.Cursor, bg, 4.5)
@@ -625,6 +725,27 @@ func ensureCodeContrast(c CodeColors) CodeColors {
 		*field = FitContrast(*field, bg, 4.5)
 	}
 	return c
+}
+
+// fitSurfaceForText moves a background surface toward the editor background
+// until text reads on it at min:1, leaving it alone when it already does.
+func fitSurfaceForText(surface, text, bg string, min float64) string {
+	s, ok := NormalizeHex(surface)
+	if !ok {
+		return surface
+	}
+	t, okText := NormalizeHex(text)
+	b, okBG := NormalizeHex(bg)
+	if !okText || !okBG || Contrast(t, s) >= min {
+		return s
+	}
+	for i := 1; i <= 50; i++ {
+		next := Mix(s, b, float64(i)/50)
+		if Contrast(t, next) >= min {
+			return next
+		}
+	}
+	return b
 }
 
 // Validate checks a complete theme and its contrast. Prepare repairs
@@ -662,6 +783,8 @@ func validateMode(name string, c Colors, code CodeColors, dark bool) error {
 		{"terminal ink / terminal", c.TermInk, c.Term, 4.5},
 		{"accent text / accent", OnColor(c.Accent), c.Accent, 4.5},
 		{"editor text / editor background", code.Text, code.Background, 4.5},
+		{"editor text / editor selection", code.Text, code.Selection, 4.5},
+		{"editor text / editor active line", code.Text, code.ActiveLine, 4.5},
 		{"editor line number / editor background", code.LineNumber, code.Background, 4.5},
 		{"editor added / editor background", code.Added, code.Background, 4.5},
 		{"editor deleted / editor background", code.Deleted, code.Background, 4.5},

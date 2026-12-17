@@ -241,14 +241,32 @@ func parseVSCode(clean []byte, hint string) (ThemeDef, error) {
 }
 
 // applyVSCodeEditorColors maps the editor's own surface colors that VS Code
-// names separately from the global palette.
+// names separately from the global palette. Selection and active-line
+// backgrounds often carry an alpha channel (#rrggbbaa); they are composited
+// over the editor background into opaque colors because the editor paints
+// them as solid fills. If the blended surface no longer gives the text
+// enough contrast, the derived color stays in place instead.
 func applyVSCodeEditorColors(code *CodeColors, colors map[string]string) {
-	if v, ok := firstColor(colors, "editor.selectionBackground"); ok {
-		code.Selection = v
+	text := code.Text
+	if v, ok := NormalizeHex(text); ok {
+		text = FitContrast(v, code.Background, 4.5)
 	}
-	if v, ok := firstColor(colors, "editor.lineHighlightBackground"); ok {
-		code.ActiveLine = v
+	applySurface := func(key string, dst *string) {
+		raw, ok := colors[key]
+		if !ok {
+			return
+		}
+		blended, ok := compositeOver(raw, code.Background)
+		if !ok {
+			return
+		}
+		if Contrast(text, blended) < 4.5 {
+			return
+		}
+		*dst = blended
 	}
+	applySurface("editor.selectionBackground", &code.Selection)
+	applySurface("editor.lineHighlightBackground", &code.ActiveLine)
 	if v, ok := firstColor(colors, "editorCursor.foreground"); ok {
 		code.Cursor = v
 	}
