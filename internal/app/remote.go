@@ -518,6 +518,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 			Placement:     a.placementFacts(),
 		},
 		Role:                 role,
+		Trees:                true,
 		ScratchID:            scratchID,
 		Workspaces:           wss,
 		Tasks:                taskMap,
@@ -554,6 +555,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		return out, err
 	}
 	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
+		return out, err
+	}
+	if out, ok, err := a.handleTree(ctx, peer, method, params); ok {
 		return out, err
 	}
 	if out, ok, err := a.handleDispatch(ctx, peer, method, params); ok {

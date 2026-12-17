@@ -415,6 +415,10 @@ type App struct {
 	// OnPanelTasks is called after the panel's tasks changed (the UI's
 	// redraw hook); set it before Start.
 	OnPanelTasks func()
+	// TrashItem moves a file or folder to the system's trash, for another
+	// device that deletes one here (remote_tree.go); nil uses moveToTrash.
+	TrashItem func(path string) error
+	trees     treeState
 
 	cfg    Config
 	mu     sync.Mutex

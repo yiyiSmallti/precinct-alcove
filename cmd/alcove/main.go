@@ -381,6 +381,7 @@ func main() {
 		s.Reveal = mygo.Shell.ShowItemInFolder
 		s.CopyText = mygo.Clipboard.WriteText
 		s.Trash = mygo.Shell.TrashItem
+		a.TrashItem = mygo.Shell.TrashItem
 		s.WatchDir = shell.WatchDir
 		s.PickFolder = func() (string, error) {
 			dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择工作区文件夹", Directory: true, CreateDirectories: true})
