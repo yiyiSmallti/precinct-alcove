@@ -369,6 +369,7 @@ type App struct {
 	remotePlanState
 	memberClaimState
 	botStores
+	issuesState
 
 	// claims are runtimes of plugins' own profiles other plugins hold.
 	claims claims
