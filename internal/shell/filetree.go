@@ -61,8 +61,12 @@ type treeKey struct {
 	dir        string
 	gen        uint64
 	hidden     bool
+	noLinks    bool
 	dirs, open int
 	edit       *treeEdit
+	// git is set while what git ignores is left out: its answer then
+	// decides the rows.
+	git *fileops.GitStatusMap
 }
 
 // treeRow is a line of the tree: an item, a note in a folder's place (being
@@ -71,10 +75,12 @@ type treeRow struct {
 	path, name string
 	depth      int
 	dir, link  bool
-	open       bool
-	loading    bool
-	note       string
-	field      bool
+	// shut is a link to a folder that the tree is set not to open.
+	shut    bool
+	open    bool
+	loading bool
+	note    string
+	field   bool
 }
 
 // treeEdit is a name being typed in the tree: of a new item in dir, or
@@ -184,7 +190,10 @@ func barButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool, p
 // changed: a workspace may have tens of thousands open.
 func (s *Shell) treeRows(dir string) []treeRow {
 	t := &s.files.tree
-	key := treeKey{dir, t.gen, s.settings.Files.ShowHidden, len(s.panels.dirs), len(s.panels.open), t.edit}
+	key := treeKey{dir: dir, gen: t.gen, hidden: s.settings.Files.ShowHidden, noLinks: s.settings.Files.NoFollowLinks, dirs: len(s.panels.dirs), open: len(s.panels.open), edit: t.edit}
+	if s.settings.Files.HideIgnored && s.files.git.dir == dir {
+		key.git = s.files.git.files
+	}
 	if t.rows != nil && key == t.rowsKey {
 		return t.rows
 	}
@@ -208,9 +217,16 @@ func (s *Shell) treeRows(dir string) []treeRow {
 			if !key.hidden && strings.HasPrefix(e.Name, ".") {
 				continue
 			}
-			shown++
 			p := filepath.Join(dir, e.Name)
-			r := treeRow{path: p, name: e.Name, depth: depth, dir: e.Dir, link: e.Link, open: e.Dir && s.panels.open[p]}
+			if key.git.StatusOf(p, e.Dir) == fileops.GitIgnored {
+				continue
+			}
+			shown++
+			r := treeRow{path: p, name: e.Name, depth: depth, dir: e.Dir, link: e.Link}
+			if r.dir && r.link && key.noLinks {
+				r.dir, r.shut = false, true
+			}
+			r.open = r.dir && s.panels.open[p]
 			r.field = t.edit != nil && t.edit.path == p
 			rows = append(rows, r)
 			if r.open {
@@ -221,6 +237,9 @@ func (s *Shell) treeRows(dir string) []treeRow {
 			note := "文件夹是空的。"
 			if len(l.entries) > 0 {
 				note = "这里只有点文件，点上面的「显示点文件」可以看到。"
+				if key.git != nil {
+					note = tx("这里的文件都没有显示。在设置的「外观 › 界面」里可以显示被 Git 忽略的文件。")
+				}
 			}
 			rows = append(rows, treeRow{path: filepath.Join(dir, "\x00empty"), note: note})
 		}
@@ -396,12 +415,17 @@ func (s *Shell) pickRow(v *wsView, r treeRow) {
 		s.openFolder(r.path, !r.open)
 		return
 	}
-	s.openPicked(v, r.path, 0)
+	if r.shut {
+		s.openDefault(r.path)
+		return
+	}
+	s.openGlance(v, r.path)
 }
 
 // openPicked opens a file chosen in the tree or the search: in a split beside
 // the tree when that is in one, else in the side column.
 func (s *Shell) openPicked(v *wsView, path string, line int) {
+	s.keepGlance(v, path)
 	if v.desk.openTreeFile(v, s.files.desk, path, line) {
 		s.noteRecent(v.ws.ID, path)
 		return
@@ -470,7 +494,7 @@ func (s *Shell) treeRow(c *ui.Context, pal *palette, v *wsView, dir string, row 
 				arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 			}
 		})
-		if row.dir {
+		if row.dir || row.shut {
 			ui.Icon(c, icFolder).Size(14, 14).TextColor(t.Accent.Alpha(0.8)).Shrink(0)
 		} else {
 			fileTypeIcon(c, pal, row.path, 14)
@@ -500,6 +524,9 @@ func (s *Shell) treeRow(c *ui.Context, pal *palette, v *wsView, dir string, row 
 	if r.Clicked() {
 		tree.sel, tree.focus = row.path, true
 		s.pickRow(v, row)
+	}
+	if r.DoubleClicked() && !row.dir && !row.shut {
+		s.keepGlance(v, row.path)
 	}
 }
 
@@ -537,7 +564,11 @@ func (s *Shell) treeMenu(m *ui.Menu, v *wsView, root string, row treeRow, readOn
 		to = filepath.Dir(row.path)
 	}
 	if !row.dir && m.Item("打开").Chosen() {
-		s.openPicked(v, row.path, 0)
+		if row.shut {
+			s.openDefault(row.path)
+		} else {
+			s.openPicked(v, row.path, 0)
+		}
 	}
 	s.openWithMenu(m, row.path, 0, row.dir)
 	m.Separator()

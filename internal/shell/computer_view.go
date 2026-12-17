@@ -18,7 +18,7 @@ type computerDialog struct {
 }
 
 func (s *Shell) computerButton(c *ui.Context) {
-	if !computeruse.Supported || s.App == nil || s.isRemote() {
+	if !computeruse.Supported || s.App == nil || s.isRemote() || s.more().ComputerOff {
 		return
 	}
 	w := s.find(s.curWS)

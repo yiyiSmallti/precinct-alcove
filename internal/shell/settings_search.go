@@ -24,6 +24,11 @@ func traceSetting(event, key, label string) {
 
 const tabShortcuts = 7
 
+// settingIndex adds one row or group of a settings page to the search: fold
+// is the collapsible group it is in ("" for none), target what the jump
+// highlights (a group's key, or a row's label).
+type settingIndex func(fold, target, title, keywords string)
+
 type settingsFinder struct {
 	query    string
 	selected int
@@ -144,6 +149,10 @@ func (s *Shell) settingCommands() []command {
 		"usage tokens",
 		"notifications alerts",
 		"shortcuts keybindings keyboard",
+		"terminal shell",
+		"chat conversation composer",
+		"browser web",
+		"workspace branch git project issue",
 	}
 	for i, t := range tabs {
 		add(i, "", "", t.label, strings.TrimSpace(t.about+" "+pageAliases[i]))
@@ -171,24 +180,6 @@ func (s *Shell) settingCommands() []command {
 	row(tabLook, "look:more", tx("聊天行高"), "字体与动效 行高 聊天 line height chat")
 	row(tabLook, "look:more", tx("编辑器主题（浅色）"), "字体与动效 编辑器 主题 浅色 editor theme light")
 	row(tabLook, "look:more", tx("编辑器主题（深色）"), "字体与动效 编辑器 主题 深色 editor theme dark")
-	add(tabLook, "look:terminal", "look:terminal", tx("终端"), "终端 主题 字体 光标 Shell terminal")
-	row(tabLook, "look:terminal", tx("终端主题"), "终端 主题 配色 terminal theme")
-	row(tabLook, "look:terminal", tx("配色预览"), "终端 预览 配色 preview")
-	row(tabLook, "look:terminal", tx("逐色覆盖"), "终端 颜色 覆盖 配色 color override")
-	if s.terminalPrefs.pick != nil {
-		row(tabLook, "look:terminal", tx("导入配置或主题"), "终端 导入 配置 主题 Ghostty Kitty Warp import theme")
-	}
-	row(tabLook, "look:terminal", tx("终端字体"), "终端 字体 font")
-	row(tabLook, "look:terminal", tx("终端字号"), "终端 字号 字体大小 font size")
-	row(tabLook, "look:terminal", tx("行高"), "终端 行高 line height")
-	row(tabLook, "look:terminal", tx("回滚行数"), "终端 回滚 行数 scrollback")
-	row(tabLook, "look:terminal", tx("光标"), "终端 光标 cursor")
-	row(tabLook, "look:terminal", tx("光标闪烁"), "终端 光标 闪烁 blink")
-	row(tabLook, "look:terminal", tx("选中即复制"), "终端 复制 选中 copy")
-	if runtime.GOOS == "darwin" {
-		row(tabLook, "look:terminal", tx("Option 作 Alt"), "终端 Option Alt 按键 key")
-	}
-	row(tabLook, "look:terminal", tx("默认 Shell"), "终端 Shell 命令 shell")
 
 	// 模型服务
 	add(tabModel, "model:add", "model:add", tx("添加服务"), "服务商 模型凭据 API 密钥 接口地址 协议 自定义 key provider")
@@ -235,6 +226,10 @@ func (s *Shell) settingCommands() []command {
 	if running > 0 {
 		add(tabAgents, "agents:running", "agents:running", tx("正在运行的执行者"), "执行者 运行中 停止 runtime")
 	}
+	if !s.isRemote() && s.App != nil {
+		row(tabAgents, "", tx("新会话打开为"), "执行者 默认 对话 终端 chat terminal default")
+		row(tabAgents, "", tx("自动更新执行者"), "执行者 自动更新 auto update agents")
+	}
 	if !s.isRemote() {
 		if s.daemon.manager != nil {
 			add(tabAgents, "agents:terminal-daemon", "agents:terminal-daemon", tx("终端守护进程"), "终端 守护进程 后台终端 daemon terminal")
@@ -247,7 +242,7 @@ func (s *Shell) settingCommands() []command {
 					fold = "agents:installable"
 					installable = true
 				}
-				add(tabAgents, fold, "agent:"+a.ID, a.Title, "执行者 "+a.Vendor+" "+a.ID+" agent runtime")
+				add(tabAgents, fold, "agent:"+a.ID, tx(a.Title), "执行者 "+a.Vendor+" "+a.ID+" agent runtime")
 			}
 		}
 		if installable {
@@ -277,6 +272,8 @@ func (s *Shell) settingCommands() []command {
 	if !s.showsHost() && s.cliLimits.Workers != 0 {
 		row(tabOther, "other:cli", tx("同时工作的执行者"), "编排 并发 上限 workers limit")
 		row(tabOther, "other:cli", tx("执行者嵌套层数"), "编排 主控 层数 depth nesting")
+		row(tabOther, "other:cli", tx("做完后自动关闭终端"), "编排 执行者 释放 关闭 auto release workers")
+		row(tabOther, "other:cli", tx("主控可以替执行者审批"), "编排 主控 审批 权限 coordinator approve")
 	}
 	add(tabOther, "other:project-secrets", "other:project-secrets", tx("项目密钥"), "密钥 项目 环境变量 钥匙串 secret secrets project env keychain")
 	row(tabOther, "other:project-secrets", tx("工作区"), "项目密钥 工作区 secret workspace")
@@ -292,6 +289,9 @@ func (s *Shell) settingCommands() []command {
 			row(tabOther, "other:voice", tx("识别程序"), "语音 识别 程序 whisper.cpp whisper")
 			row(tabOther, "other:voice", tx("识别模型"), "语音 识别 模型 model")
 			row(tabOther, "other:voice", tx("使用显卡加速"), "语音 显卡 GPU 加速 acceleration")
+			if speech.WhisperServer(s.voice.form.engine) != "" {
+				row(tabOther, "other:voice", tx("识别模型留在内存里"), "语音 模型 常驻 加载 内存 keep model loaded")
+			}
 		}
 		row(tabOther, "other:voice", tx("说话的语言"), "语音 语言 language")
 		row(tabOther, "other:voice", tx("麦克风"), "语音 麦克风 输入 microphone")
@@ -341,6 +341,9 @@ func (s *Shell) settingCommands() []command {
 	if s.prefs.proxyDraft.mode == 1 || !s.prefs.proxyDraft.loaded && s.settings.NetworkProxy.Mode == "manual" {
 		row(tabOther, "other:advanced", tx("HTTP 代理"), "代理地址 proxy")
 		row(tabOther, "other:advanced", tx("不走代理"), "no proxy")
+	}
+	if !s.isRemote() {
+		row(tabOther, "other:advanced", tx("只用 HTTP/1.1"), "高级与诊断 网络 兼容 代理 http2 http/1.1 compatibility")
 	}
 	row(tabOther, "other:advanced", tx("诊断包"), "高级与诊断 导出日志 diagnostics")
 	if s.App != nil && s.App.DefaultScratchDir() != "" {
@@ -394,6 +397,8 @@ func (s *Shell) settingCommands() []command {
 		row(tabDevices, "", tx("已信任设备"), "移除设备 信任设备 trusted devices")
 		add(tabDevices, "devices:pair", "devices:pair", tx("快速配对"), "快速配对 配对码 pair")
 		row(tabDevices, "devices:pair", tx("生成本机配对码"), "快速配对 配对码")
+		row(tabDevices, "devices:pair", tx("配对码里的网络"), "快速配对 网络接口 网卡 局域网 network interface")
+		row(tabDevices, "devices:pair", tx("自定义地址"), "快速配对 公网 域名 端口转发 custom address")
 		row(tabDevices, "devices:pair", tx("配对另一台设备"), "快速配对 输入配对码")
 		add(tabDevices, "devices:auth", "devices:auth", tx("账号绑定"), "登录 账户 账号 account login")
 		if s.App.Mesh.AccountBinding() != nil {
@@ -427,6 +432,7 @@ func (s *Shell) settingCommands() []command {
 		}
 		sub(usageAccounts, tx("自动换号"), "账号与额度 达到限额时 限额 切换账号 switch account limit")
 		sub(usageBar, tx("底部状态栏"), "状态栏 显示 隐藏 额度 远程 任务数 status bar")
+		sub(usageBar, tx("Claude 缓存倒计时"), "提示缓存 缓存 计时 过期 prompt cache timer")
 		sub(usageBar, tx("本机防睡眠"), "防睡眠 不睡眠 始终 sleep keep awake")
 	}
 
@@ -442,6 +448,13 @@ func (s *Shell) settingCommands() []command {
 	if runtime.GOOS == "darwin" {
 		add(tabNotifications, "", "Dock 角标计入等你处理", tx("系统通知、提示音与 Dock 角标"), "通知 Dock 角标 未读 等你处理 dock badge")
 	}
+	row(tabNotifications, "", tx("电脑与设备"), "通知 电脑 设备 computer devices")
+	row(tabNotifications, "", tx("磁盘快满"), "通知 磁盘 空间 disk space low")
+	row(tabNotifications, "", tx("后台浏览器标签过多"), "通知 浏览器 标签 内存 hidden browser tabs")
+	if s.hostID == "" {
+		row(tabNotifications, "", tx("聊天记录过大"), "通知 聊天记录 占用 空间 chat history size")
+		row(tabNotifications, "", tx("设备上线和离线"), "通知 设备 上线 下线 离线 断开 device online offline")
+	}
 	add(tabNotifications, "", "声音与测试", tx("声音与测试"), "通知 声音 提示音 测试 sound test")
 	row(tabNotifications, "", tx("提示音"), "通知 声音 提示音 sound")
 	if app.UsesCustomNotificationSound(cfg.Sound) {
@@ -453,6 +466,22 @@ func (s *Shell) settingCommands() []command {
 	add(tabShortcuts, "", "窗口快捷键", tx("窗口快捷键"), "快捷键 键盘 shortcut keybinding")
 	for _, d := range windowShortcuts {
 		add(tabShortcuts, "", "shortcut:"+d.id, tx(d.title), "按键 录制 禁用 重置 shortcut keybinding "+d.id+" "+s.shortcutHint(d.id))
+	}
+	// Pages and sections that index themselves, each in its own file.
+	for _, x := range []struct {
+		tab  int
+		rows func(*Shell, settingIndex)
+	}{
+		{tabTerminalPage, (*Shell).terminalSettingRows},
+		{tabChatPage, (*Shell).chatSettingRows},
+		{tabBrowserPage, (*Shell).browserSettingRows},
+		{tabGitPage, (*Shell).gitSettingRows},
+		{tabGitPage, (*Shell).projectSettingRows},
+		{tabLook, (*Shell).interfaceSettingRows},
+		{tabOther, (*Shell).editorExtraSettingRows},
+		{tabOther, (*Shell).moreSettingRows},
+	} {
+		x.rows(s, func(fold, target, title, keywords string) { add(x.tab, fold, target, title, keywords) })
 	}
 	return out
 }

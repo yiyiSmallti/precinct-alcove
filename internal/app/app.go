@@ -240,6 +240,17 @@ type Settings struct {
 	// Onboarding and Tips hold first-run wizard, setup checklist, and contextual tips state.
 	Onboarding OnboardingSettings `json:"onboarding,omitzero"`
 	Tips       TipsSettings       `json:"tips,omitzero"`
+	// Each is declared in its own settings_*.go.
+	Chat      ChatOptions      `json:"chatOptions,omitzero"`
+	Browser   BrowserOptions   `json:"browserOptions,omitzero"`
+	Git       GitOptions       `json:"gitOptions,omitzero"`
+	Interface InterfaceOptions `json:"interfaceOptions,omitzero"`
+	Diff      DiffOptions      `json:"diffOptions,omitzero"`
+	More      MoreOptions      `json:"moreOptions,omitzero"`
+	// Projects are the projects' own choices by workspace id
+	// (settings_project.go). nil is left out, an empty map is not: a device
+	// that does not know the field must not clear it here.
+	Projects map[string]ProjectOptions `json:"projects,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -355,6 +366,7 @@ type App struct {
 	Power        awake.Keeper
 	spaceUse     checkoutUse
 	computer     computerAccess
+	loginEnv     loginEnv
 	ChatLinks    externalChats
 	Vault        *vault.Store
 	alerts       taskAlerts
@@ -560,6 +572,7 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 	curSettings, _ := a.Settings()
+	startMore(curSettings.More)
 	listenAddr := cfg.MeshListenAddr
 	if listenAddr == "" {
 		listenAddr = curSettings.Remote.ListenAddr
@@ -584,9 +597,10 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	m.ConfigureNetwork(curSettings.Remote.Punch, curSettings.Remote.AccountLocalOnly, curSettings.Remote.SignalURL)
+	a.Mesh = m
+	a.applyMore(curSettings.More)
 	m.Handler = a
 	m.PluginMessages = a.pluginMessage
-	a.Mesh = m
 	a.Screen = screen.New(m)
 	a.initBots()
 	a.initConnectors()
@@ -726,6 +740,7 @@ func (a *App) Start(ctx context.Context) error {
 func (a *App) Close() {
 	a.Power.Set(false)
 	a.StopWebClient()
+	speech.UnloadModel()
 	a.closeAutomations()
 	if a.ChatLinks.Manager != nil {
 		a.ChatLinks.Close()
@@ -1018,6 +1033,9 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
+	}
+	if err := a.forgetProject(w); err != nil {
+		a.pluginLog("host", "warn", "forgetting a removed project's settings: "+err.Error())
 	}
 	a.Tasks.RemoveWorkspace(id)
 	a.live.drop(id, "")
@@ -1838,9 +1856,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 		// runtime it starts): busy or not, it may not go on on the old one.
 		p.Stop(0)
 	}
-	if spec.IdleTimeout == 0 {
-		spec.IdleTimeout = a.cfg.RuntimeIdle
-	}
+	a.chatLaunch(ctx, &spec)
 	spec.HostEnv = append(spec.HostEnv[:len(spec.HostEnv):len(spec.HostEnv)], a.CLIEnv()...)
 	return a.Runtimes.Ensure(ctx, spec)
 }
@@ -2400,12 +2416,19 @@ func (a *App) SaveSettings(s Settings) error {
 			}
 		}
 		stopping.Wait()
+		a.applyIdleStop(s.Chat)
 	}
 	a.botMemoryMu.Unlock()
 	if err == nil && s.Bots.ManualReview {
 		a.grantsMu.Lock()
 		a.choices = nil
 		a.grantsMu.Unlock()
+	}
+	if err == nil {
+		a.applyMore(s.More)
+		if v := s.Voice.Normalized(); !v.Enabled || v.Engine != speech.EngineLocal || v.KeepModelMinutes == 0 {
+			speech.UnloadModel()
+		}
 	}
 	if err == nil && a.Mesh != nil {
 		if s.Remote.Disabled {

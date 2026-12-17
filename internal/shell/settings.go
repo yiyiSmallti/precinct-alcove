@@ -25,6 +25,11 @@ const (
 	tabUsage   = 5
 
 	tabNotifications = 6
+	// tabShortcuts is 7 (settings_search.go).
+	tabTerminalPage = 8
+	tabChatPage     = 9
+	tabBrowserPage  = 10
+	tabGitPage      = 11
 
 	// Legacy tab aliases kept for menu/command/test entry points after
 	// consolidating 8 tabs into 5.
@@ -36,6 +41,9 @@ const (
 // prefsState is the settings page's own state.
 type prefsState struct {
 	chatLinks  chatLinks
+	shellNames string // the variable names being typed on the 聊天 page
+	shellSaved string // what the field was last filled from
+	chatAskErr string // why the last title or suggestion was not got
 	tab        int
 	open       map[string]bool // collapsible section open overrides, by key
 	monos      []string        // monospaced font families, once listed
@@ -56,6 +64,7 @@ type prefsState struct {
 	proxyDraft appProxyDraft
 	addedCred  string // the service just connected, lit for a moment
 	addedLabel string // its label, when a remote device adds it by name
+	git        gitPrefs
 }
 
 var zooms = []struct {
@@ -73,6 +82,10 @@ func (s *Shell) settingsTabs() []struct{ label, about string } {
 		{tx("用量"), tx("在这台设备上，任务跑过的 token，按天、按工作区看。")},
 		{tx("通知"), ""},
 		{tx("快捷键"), ""},
+		{tx("终端"), ""},
+		{tx("聊天"), ""},
+		{tx("浏览器"), ""},
+		{tx("工作区与 Git"), ""},
 	}
 }
 
@@ -88,6 +101,7 @@ type settingsNavGroup struct {
 
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
+	{"功能", []int{tabChatPage, tabTerminalPage, tabBrowserPage, tabGitPage}},
 	{"设备与用量", []int{tabDevices, tabUsage}},
 	{"外观与通用", []int{tabLook, tabNotifications, tabOther, tabShortcuts}},
 }
@@ -134,6 +148,7 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 							s.shortcutSettings(c, pal)
 						case tabLook:
 							s.appearanceSettings(c, pal)
+							s.interfaceSettings(c, pal)
 						case tabModel:
 							s.modelSettings(c, pal)
 						case tabAgents:
@@ -144,6 +159,14 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 							s.usageSettings(c, pal)
 						case tabNotifications:
 							s.notificationsSettings(c, pal)
+						case tabTerminalPage:
+							s.terminalPageSettings(c, pal)
+						case tabChatPage:
+							s.chatSettings(c, pal)
+						case tabBrowserPage:
+							s.browserSettings(c, pal)
+						case tabGitPage:
+							s.gitSettings(c, pal)
 						default:
 							s.otherSettings(c, pal)
 						}
@@ -238,6 +261,14 @@ func settingsTabIcon(tab int) *ui.SVG {
 		return icList
 	case tabNotifications:
 		return icBell
+	case tabTerminalPage:
+		return icTerminal
+	case tabChatPage:
+		return icChat
+	case tabBrowserPage:
+		return icGlobe
+	case tabGitPage:
+		return icBranch
 	}
 	return icGear
 }
@@ -375,8 +406,6 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		s.appearanceChatRows(c, pal)
 		s.appearanceEditorRows(c, pal)
 	})
-
-	s.terminalSettings(c, pal)
 
 	if ap != (app.Appearance{}) || len(s.settings.CustomThemes) > 0 {
 		ui.Column(c).Gap(8).Children(func() {

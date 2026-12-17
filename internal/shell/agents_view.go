@@ -152,6 +152,7 @@ func (s *Shell) installedAgents() []agents.Agent {
 func (s *Shell) agentsAndRuntimesSettings(c *ui.Context, pal *palette) {
 	s.primaryRuntimeSettings(c, pal)
 	s.agentSettings(c, pal)
+	s.allAgentsSettings(c, pal)
 	s.runtimeAdvancedSettings(c, pal)
 	s.gitActionSettings(c, pal)
 }
@@ -517,7 +518,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 			s.agentFace(c, a.ID, 32)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, a.Title).FontSize(13.5).FontWeight(600)
+					ui.Text(c, tx(a.Title)).FontSize(13.5).FontWeight(600)
 					tag(c, pal, a.Vendor)
 					if a.Pref.Disabled {
 						tag(c, pal, "已停用")

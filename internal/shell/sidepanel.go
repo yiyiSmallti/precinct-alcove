@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -55,6 +56,8 @@ type sideState struct {
 	// is asked for; a press outside it or Escape folds it away.
 	float  bool
 	narrow bool
+	// met is set once the task was shown (sideFirstShown).
+	met bool
 	// width is the column's width (0: sidePanelW), within sidePanelW and
 	// sideColMax; treeW the file tree's width (0: sideTreeW); treeOn shows
 	// the tree beside the tab in front.
@@ -67,6 +70,7 @@ type sideState struct {
 	previews      map[string]*filePreviewState
 	previewSeq    uint64
 	previewCancel func()
+	glance        glanceTab
 }
 
 // The column's width at rest and the widest it drags to; the least room the
@@ -100,7 +104,9 @@ func (st *sideState) open(t sideTab) {
 			return
 		}
 	}
-	st.tabs = append(st.tabs, t)
+	if !st.openGlance(t) {
+		st.tabs = append(st.tabs, t)
+	}
 }
 
 // find is the tab with id, nil when none.
@@ -140,6 +146,7 @@ func (st *sideState) closeTab(id string) {
 	}
 	st.previews[id].end()
 	delete(st.previews, id)
+	st.glance.drop(id)
 	st.tabs = append(st.tabs[:i], st.tabs[i+1:]...)
 	if st.cur != id {
 		return
@@ -264,8 +271,7 @@ func (s *Shell) sideOpen(v *wsView, t sideTab) {
 	was := s.browsing(v)
 	st.tab(t)
 	if t.kind == tabBrowser {
-		ws, id := v.ws.ID, t.id
-		go func() { _, _ = s.webTab(ws, id, true) }()
+		s.startWeb(v.ws.ID, t)
 	}
 	s.sideChanged(v, was)
 }
@@ -326,6 +332,9 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 	case tabBrowser:
 		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.title != "" {
 			return bt.title
+		}
+		if p := s.asleep[webKey(v.ws.ID, t.id)]; p != nil && p.title != "" {
+			return p.title
 		}
 		return tx("浏览器")
 	case tabEmulator:
@@ -465,8 +474,7 @@ func (s *Shell) openKind(v *wsView, tk *taskView, k tabKind) {
 	} else {
 		st.tab(t)
 		if t.kind == tabBrowser {
-			ws, id := v.ws.ID, t.id
-			go func() { _, _ = s.webTab(ws, id, true) }()
+			s.startWeb(v.ws.ID, t)
 		}
 	}
 	s.sideChanged(v, was)
@@ -485,11 +493,20 @@ func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 		return sideTab{kind: tabPorts, id: "ports"}, true
 	case tabBrowser:
 		if st := s.sideOf(v); st != nil {
+			// The project's own profile comes before the shared page.
+			if own := s.newWebScope(v.ws.ID); own != "" && s.settings.Project(v.ws.ID).BrowserPage != "" {
+				for _, t := range st.tabs {
+					if t.kind == tabBrowser && browserScope(v.ws.ID, t.id) == browserScope(v.ws.ID, own) {
+						return t, true
+					}
+				}
+				return sideTab{kind: tabBrowser, id: own}, true
+			}
 			if t := st.find("web"); t != nil {
 				return *t, true
 			}
 		}
-		return sideTab{kind: tabBrowser, id: "web"}, true
+		return sideTab{kind: tabBrowser, id: s.firstWebID(v)}, true
 	case tabTerminal:
 		sessions := s.terminalSessions(v, tk)
 		if len(sessions) == 0 {
@@ -601,7 +618,7 @@ func (s *Shell) sheetW(c *ui.Context) float32 {
 	w, _ := c.Size()
 	w -= 2*gutter + railW + gutter
 	if s.sidebarShown(c) {
-		w -= sideW + gutter
+		w -= s.sidebarWidth() + gutter
 	}
 	return w
 }
@@ -643,6 +660,7 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		}
 	}()
 	st.narrow = v.desk.layout != nil || !s.sideRoom(c)
+	s.sideFirstShown(tk, st)
 	// The pull request is the title bar's business as much as the column's,
 	// and the column is folded away while it has nothing in it.
 	if tk != nil {
@@ -710,7 +728,13 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		title := s.tabTitle(tab, v)
 		tabs = append(tabs, paneTab{
 			key: tab.id, label: title, icon: tabIcon(tab.kind), on: tab.id == st.cur,
-			configure: func(e ui.Element) { s.deskSource(e, v, tk, st, tab) },
+			loose: tab.id == st.glance.id,
+			configure: func(e ui.Element) {
+				s.deskSource(e, v, tk, st, tab)
+				if e.DoubleClicked() {
+					st.glance.drop(tab.id)
+				}
+			},
 			pick: func() {
 				if st.cur != tab.id {
 					was := s.browsing(v)
@@ -802,17 +826,11 @@ func (s *Shell) newBrowserTab(v *wsView) {
 	if st == nil {
 		return
 	}
-	n := 1
-	for _, t := range st.tabs {
-		if t.kind == tabBrowser {
-			n++
-		}
+	id := s.firstWebID(v)
+	if slices.ContainsFunc(st.tabs, func(t sideTab) bool { return t.kind == tabBrowser }) {
+		id = s.freeWebID(v)
 	}
-	page := ""
-	if n > 1 {
-		page = fmt.Sprintf("%d", n)
-	}
-	s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser(page)})
+	s.sideOpen(v, sideTab{kind: tabBrowser, id: id})
 }
 
 // sideBody is the tab in front, with the tree beside it while it is on; with

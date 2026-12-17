@@ -33,10 +33,15 @@ func (a *App) PrepareWorktree(w *workspace.Workspace, taskID string) (*worktree.
 	if err != nil {
 		return nil, err
 	}
-	info, err := worktree.Create(root, a.Layout.Worktrees(), taskID, "alcove/"+taskID)
+	parent, err := a.prepareWorktreeParent(w, root)
 	if err != nil {
 		return nil, err
 	}
+	info, err := worktree.Create(root, parent, taskID, "alcove/"+taskID)
+	if err != nil {
+		return nil, err
+	}
+	info.Placed = a.placed(parent)
 	rel, err := worktree.Rel(root, w.Dir)
 	if err != nil {
 		return nil, err
@@ -87,7 +92,7 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 	if err != nil {
 		return err
 	}
-	return worktree.Merge(task.Worktree, root, task.Title)
+	return worktree.Merge(task.Worktree, root, task.Title, a.projectOptions(w.ID).GitConfig()...)
 }
 
 // DeleteTask forgets the task. Keep a shared checkout and its processes

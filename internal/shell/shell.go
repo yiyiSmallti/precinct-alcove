@@ -99,6 +99,7 @@ type Shell struct {
 	// Features' state, each declared in its own file.
 	recovery recoveryState
 	worktreeUI
+	project projectSettingsUI // the 项目设置 part of 工作区与 Git
 	pluginsState
 	contribState
 	legacyState
@@ -116,6 +117,7 @@ type Shell struct {
 	taskPanelUI
 	schedulerUI
 	cliUI
+	moreUI
 	usage usageState
 	cli   cliStatus
 	// StatusPorts returns cached local port labels without blocking the UI.
@@ -494,6 +496,7 @@ func (s *Shell) Load() {
 		s.App.OnBotDraft = s.onBotDraft
 	}
 	s.reload()
+	s.post(func() { s.armDeviceWatch(watchFirst) })
 	s.loadSpace()
 	s.restoreTerminals()
 	s.refreshPeers()
@@ -585,6 +588,9 @@ func (s *Shell) reloadAt(generation uint64) {
 	}
 	s.postLocalWindow(func() {
 		s.notifOff.Store(!st.NotificationsOn())
+		if s.ApplyPresence != nil && generation == s.settingsSaved.Load() {
+			s.ApplyPresence(st.Interface.Presence())
+		}
 		// Voice input is this computer's, whichever device the window shows.
 		if generation == s.settingsSaved.Load() {
 			s.voiceLoaded(st.Voice)
@@ -1289,6 +1295,7 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 				s.disposeDesk(id) // before the view goes, it finds the pages and windows there
 				delete(s.views, id)
 				delete(s.index, id)
+				s.settings.SetProject(id, app.ProjectOptions{})
 				s.detachSpaceChildren(tasks.Ref{Workspace: id})
 				s.workspaces = slices.DeleteFunc(s.workspaces, func(w workspace.Workspace) bool { return w.ID == id })
 			})
@@ -1495,6 +1502,7 @@ func (s *Shell) saveSettings(st app.Settings) {
 		// they hold on disk now so this snapshot cannot write an older one.
 		if cur, err := s.App.Settings(); err == nil {
 			st.Notifications = cur.Notifications
+			st.Browser = cur.Browser
 		}
 		err := s.App.SaveSettings(st)
 		if n == s.settingsSaved.Load() {

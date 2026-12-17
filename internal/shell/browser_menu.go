@@ -163,6 +163,7 @@ func (s *Shell) webBody(c *ui.Context, pal *palette, v *wsView, t *browserTab) {
 		})
 		return
 	}
+	t.shown = s.nowTime()
 	if t.width == 0 {
 		ui.WebView(c, t.view).Grow(1)
 		return

@@ -50,7 +50,8 @@ func (s *Shell) loadProjectOptions(v *wsView, root string) {
 	v.wtOptions.root = root
 	v.wtOptions.auto = true
 	if s.App != nil {
-		def, err := s.App.WorktreeDefaults(root)
+		// The settings as shown: a change may still be on its way to the disk.
+		def, err := s.App.WorktreeDefaultsUnder(root, s.settings.Git)
 		if err == nil {
 			v.wtOptions.auto, v.wtOptions.defaultBase = def.Auto, def.Base
 		}
@@ -244,7 +245,11 @@ func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 						})
 					}
 					field("新分支", "留空自动命名，手填时不加前缀", &f.draft.Branch)
-					field("稀疏检出", "相对目录，用逗号分隔，留空完整检出", &f.draft.Sparse)
+					sparse := "相对目录，用逗号分隔，留空完整检出"
+					if strings.TrimSpace(s.settings.Git.Sparse) != "" {
+						sparse = tx("留空用设置里的默认目录，填 / 完整检出")
+					}
+					field("稀疏检出", sparse, &f.draft.Sparse)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						toggle(c, &f.draft.SkipSetup).Label("跳过项目配置").Disabled(f.busy)
 						ui.Text(c, "跳过项目脚本、共享目录和复制规则").FontSize(13)

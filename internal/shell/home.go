@@ -318,7 +318,8 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	hasLayers := v.layer.checked && v.layer.info.Eligible && v.layer.info.Initialized
 	removable := v.ws.ID != s.scratchID
 	hasDir := !s.isRemote() && v.ws.Dir != ""
-	if len(pages) == 0 && !hasLayers && !removable && !hasDir {
+	own := owner == workspace.Personal
+	if len(pages) == 0 && !hasLayers && !removable && !hasDir && !own {
 		return
 	}
 	iconButton(c, pal, icMore, tx("更多"), false).PopoverMenuButton(func(m *ui.Menu) {
@@ -348,8 +349,11 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 			}
 		}
 		s.gitMenu(m, v, nil)
+		if own && m.Item(tx("项目设置")).Chosen() {
+			s.openProjectSettings(v.ws.ID)
+		}
 		if removable && m.Item(tx("移除工作区")).Chosen() {
-			s.removeWorkspaceUndoable(v)
+			s.askRemoveWorkspace(v)
 		}
 	})
 }

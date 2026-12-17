@@ -9,7 +9,8 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/cliusage"
 )
 
-func quotaText(r cliusage.Reading) string {
+func (s *Shell) quotaText(r cliusage.Reading) string {
+	left := s.deviceSettings().Interface.UsageLeft
 	if r.Problem != "" {
 		if rest, ok := strings.CutPrefix(r.Problem, "无法读取额度（HTTP "); ok {
 			return tx("无法读取额度（HTTP ") + rest
@@ -30,6 +31,10 @@ func quotaText(r cliusage.Reading) string {
 		reset := tx("重置时间未知")
 		if !w.Reset.IsZero() {
 			reset = fmt.Sprintf(tx("%s 重置"), w.Reset.Local().Format("01-02 15:04"))
+		}
+		if left {
+			lines = append(lines, fmt.Sprintf(tx("%s · 剩余 %.1f%% · %s"), quotaLabel(w.Label), max(0, 100-w.Used), reset))
+			continue
 		}
 		lines = append(lines, fmt.Sprintf(tx("%s · 已用 %.1f%% · %s"), quotaLabel(w.Label), w.Used, reset))
 	}
@@ -87,7 +92,7 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 					if full, _ := r.Exhausted(time.Now()); full {
 						ink = c.Theme().Danger
 					}
-					ui.Text(c, quotaText(r)).FontSize(12).TextColor(ink)
+					ui.Text(c, s.quotaText(r)).FontSize(12).TextColor(ink)
 				}
 			})
 			for _, a := range u.cfg.Accounts {
@@ -127,7 +132,7 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 					if full, _ := r.Exhausted(time.Now()); full {
 						ink = c.Theme().Danger
 					}
-					ui.Text(c, quotaText(r)).FontSize(12).TextColor(ink)
+					ui.Text(c, s.quotaText(r)).FontSize(12).TextColor(ink)
 					s.accountRenewal(c, pal, a, r.Problem != "" && !r.Offline)
 				})
 			}
@@ -271,7 +276,7 @@ func (s *Shell) meterSettings(c *ui.Context, pal *palette) {
 			ui.Row(c).Key(a.ID).Padding(12, 16).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Text(c, a.Provider+" · "+a.Label).FontSize(13).FontWeight(600)
-					ui.Text(c, quotaText(u.readings[a.ID])).FontSize(12).TextColor(pal.subtle)
+					ui.Text(c, s.quotaText(u.readings[a.ID])).FontSize(12).TextColor(pal.subtle)
 				})
 				s.confirmCLI(c, "remove-"+a.ID, tx("移除"), func() { s.cliChange(func() error { return s.App.CLI.Remove(a) }) })
 			})

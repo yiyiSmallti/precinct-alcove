@@ -429,6 +429,31 @@ final class Design {
     a.fill(box, hero);
   }
 
+  // Return on the phone's or a real keyboard sends, when chosen. Shift+Return is a
+  // new line either way.
+  void enterSends(EditText field, Runnable send) {
+    if (!a.prefs.enterSends()) return;
+    field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+    field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+    // Still several lines tall: a single-line input type is what brings the key.
+    field.setSingleLine(false);
+    field.setHorizontallyScrolling(false);
+    field.setMaxLines(5);
+    field.setOnEditorActionListener(
+        (v, action, e) -> {
+          if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEND) return false;
+          send.run();
+          return true;
+        });
+    field.setOnKeyListener(
+        (v, code, e) -> {
+          if (code != KeyEvent.KEYCODE_ENTER && code != KeyEvent.KEYCODE_NUMPAD_ENTER
+              || e.isShiftPressed()) return false;
+          if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) send.run();
+          return true;
+        });
+  }
+
   LinearLayout composer(EditText field, Runnable prefs, Runnable send, Runnable stop) {
     LinearLayout wrap = a.column(), row = a.row();
     wrap.setClipToPadding(false);
@@ -436,7 +461,7 @@ final class Design {
     a.pad(wrap, 12, 7);
     LinearLayout voiceBar = a.column(), strip = a.column(), queue = a.column();
     boolean chat = field == a.input;
-    if (chat) a.fill(wrap, queue);
+    a.fill(wrap, queue);
     a.fill(wrap, voiceBar);
     a.voice.bind(voiceBar);
     if (chat) a.fill(wrap, strip);
@@ -453,8 +478,19 @@ final class Design {
     field.setMinHeight(dp(42));
     field.setHintTextColor(a.subtle);
     a.grow(row, field);
-    if (a.voice.available())
-      row.addView(control(R.drawable.ic_mic, tr("语音输入"), a.MUTED, () -> a.voice.toggle(field)));
+    if (a.voice.available()) {
+      ImageView mic = control(R.drawable.ic_mic, tr("语音输入"), a.MUTED, () -> a.voice.toggle(field));
+      // TalkBack clicks rather than touches, so it still turns listening on and off.
+      mic.setOnTouchListener(
+          (v, e) -> {
+            if (!a.prefs.voiceHold()) return false;
+            if (e.getAction() == MotionEvent.ACTION_DOWN) a.voice.press(field);
+            else if (e.getAction() == MotionEvent.ACTION_UP
+                || e.getAction() == MotionEvent.ACTION_CANCEL) a.voice.release();
+            return true;
+          });
+      row.addView(mic);
+    }
     ImageView submit = control(R.drawable.ic_send, tr("发送"), a.onAccent, send);
     submit.setLayoutParams(new LinearLayout.LayoutParams(dp(37), dp(37)));
     a.pad(submit, 8, 8);
@@ -483,11 +519,17 @@ final class Design {
         };
     watch(field, s -> update.run());
     update.run();
+    enterSends(
+        field,
+        () -> {
+          // Return never stops a turn, which the same button does when the box is empty.
+          if (submit.isEnabled() && !field.getText().toString().trim().isEmpty()) send.run();
+        });
     if (chat) {
       a.updateSend = update;
       a.attachments.bind(strip);
-      a.mail.bind(queue);
     }
+    a.mail.bind(queue);
     return wrap;
   }
 }

@@ -24,6 +24,7 @@ type Tab struct {
 	Resource string // browser page ID or path relative to the task directory
 	Name     string
 	Color    int
+	Pinned   bool `json:",omitempty"`
 }
 
 func (t Tab) Key() string { return string(t.Kind) + "\x00" + t.TaskID + "\x00" + t.Resource }

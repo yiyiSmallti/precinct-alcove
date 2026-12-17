@@ -34,14 +34,26 @@ func (a *App) WatchPR(ws, id, dir string, p *forge.PR, turn int, on bool) (PRWat
 func (a *App) runPRWatches(ctx context.Context) {
 	t := time.NewTicker(prWatchEvery)
 	defer t.Stop()
+	var last time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			a.pollPRWatches(ctx)
+		case now := <-t.C:
+			if a.prWatchDue(last, now) {
+				last = now
+				a.pollPRWatches(ctx)
+			}
 		}
 	}
+}
+
+// prWatchDue reports whether the settings have the watched requests read now.
+func (a *App) prWatchDue(last, now time.Time) bool {
+	s, _ := a.Settings()
+	every := s.Git.PREvery(prWatchEvery)
+	// The ticker is not exact: half of its own step is not another round.
+	return every > 0 && now.Sub(last) > every-prWatchEvery/2
 }
 
 // prClosedRead is when each closed request was last read, by its watch's file.

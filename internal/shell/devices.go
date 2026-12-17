@@ -201,6 +201,7 @@ func (s *Shell) refreshPeers() {
 		}
 		s.post(func() {
 			s.remote.peers = list
+			s.peersChanged()
 			if !s.remote.relayLoaded {
 				s.remote.relayInput = m.RelayAddr()
 				s.remote.relayLoaded = true
@@ -1286,7 +1287,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 	} else {
 		v.err = ""
 		if rtKind == "" {
-			rtKind = s.settings.RuntimeFor("")
+			rtKind = s.settings.ProjectRuntime(v.ws.ID)
 		}
 		if !s.isRuntimeReady(rtKind) {
 			v.err = s.runtimeTitle(rtKind) + tx(" 运行时未安装或未就绪，请安装该运行时或显式选择其它运行时。")
@@ -1746,6 +1747,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				ui.Text(c, pairReachNote(m)).FontSize(12).TextColor(t.TextMuted).Selectable()
 			})
 		})
+		s.pairingAddressRows(c, pal, m)
 		prefRow(c, pal, tx("配对另一台设备"), tx("同账号电脑可自动互连。其他设备可在这里输入配对码。"), func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

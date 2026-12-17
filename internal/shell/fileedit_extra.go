@@ -88,7 +88,7 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 			e.st.Run(editor.GoToLine)
 		}
 		if m.Item("格式化文档").Chosen() {
-			s.formatEdit(fp)
+			s.formatEdit(v, fp)
 		}
 	}
 	e.st.OnInput = func(ev ui.InputEvent) bool {
@@ -97,7 +97,7 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 		}
 		switch {
 		case ev.Mods == ui.Shift|ui.Alt && ev.Key == ui.KeyF:
-			s.formatEdit(fp)
+			s.formatEdit(v, fp)
 		case ev.Mods == ui.Cmd|ui.Shift && ev.Key == ui.KeyO:
 			e.outlineOpen = !e.outlineOpen
 		case ev.Mods == ui.Shift && ev.Key == ui.KeyF12:
@@ -128,14 +128,14 @@ func (e *fileEdit) setStatus(msg string) {
 }
 
 // formatEdit formats the text with the local tool for its kind.
-func (s *Shell) formatEdit(fp *filePreviewState) {
+func (s *Shell) formatEdit(v *wsView, fp *filePreviewState) {
 	e := fp.edit
 	if e == nil || e.formatting {
 		return
 	}
 	e.formatting = true
 	at := e.buf.Version()
-	req := editorx.FormatRequest{File: fp.path, Root: e.root, Text: e.buf.String(), Command: s.ownSettings().Editor.FormatCommand}
+	req := editorx.FormatRequest{File: fp.path, Root: e.root, Text: e.buf.String(), Command: s.ownSettings().ProjectEditor(v.ws.ID).FormatCommand}
 	var out editorx.FormatResult
 	var err error
 	s.aside(func() {
@@ -257,7 +257,7 @@ func (s *Shell) openEditAt(v *wsView, path string, line, col int) {
 		st.ensurePreviews()
 		fp := st.previews[tab.id]
 		if fp == nil {
-			fp = &filePreviewState{path: meta.Path, meta: meta, dark: !s.lastDark}
+			fp = &filePreviewState{path: meta.Path, meta: meta, dark: !s.lastDark, blame: s.blameByDefault(meta.Kind)}
 			st.previews[tab.id] = fp
 		}
 		s.beginEditAt(v, tk, fp, &pos)
@@ -296,7 +296,7 @@ func (s *Shell) editorToolsRow(c *ui.Context, pal *palette, v *wsView, fp *fileP
 			s.lookUp(v, fp, e.st.Cursor(), true)
 		}
 		if smallButton(c, btnGhost, "格式化").Tooltip("使用本机格式化工具整理代码").Clicked() {
-			s.formatEdit(fp)
+			s.formatEdit(v, fp)
 		}
 		if fp.meta.Kind == filepreview.KindMarkdown {
 			splitLvl := btnGhost
@@ -350,7 +350,7 @@ func (s *Shell) editorToolsMenus(c *ui.Context, v *wsView, fp *filePreviewState,
 			s.lookUp(v, fp, e.st.Cursor(), true)
 		}
 		if m.Item("格式化文档").Chosen() {
-			s.formatEdit(fp)
+			s.formatEdit(v, fp)
 		}
 		m.Separator()
 		if fp.meta.Kind == filepreview.KindMarkdown && m.Item("实时预览").Checked(e.mdSplit).Chosen() {

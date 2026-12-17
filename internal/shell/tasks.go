@@ -309,12 +309,16 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
 			s.quotaStopped(v, t)
+			s.turnEnded(t)
 			s.archiveTaskOutputs(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
 			if dispatchNext == "" {
 				s.armIdleCompact(v, t)
 			}
 			t.chat.compacting = false
+			if dispatchNext == "" {
+				s.askAfterTurn(v, t)
+			}
 		}
 	}
 	if changed {
@@ -1153,7 +1157,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	if t == nil {
 		v.err = ""
-		rtKind := s.settings.RuntimeFor("")
+		rtKind := s.settings.ProjectRuntime(v.ws.ID)
 		if v.draftRuntime != "" {
 			rtKind = alrt.NormalizeKind(v.draftRuntime)
 		}
@@ -1167,7 +1171,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		}
 		meta := tasks.Task{ID: "chat-" + newID()[:16], Title: titleFrom(text), Runtime: rtKind, Permission: perm}
 		if s.newTaskWorktree(v) {
-			meta.PendingWorktree = v.wtOptions.pending()
+			meta.PendingWorktree = s.pendingCopy(v, text)
 		}
 		t = s.addTask(v, meta)
 		t.work.beforePlan = v.work.beforePlan

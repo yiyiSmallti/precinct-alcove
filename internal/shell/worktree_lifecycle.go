@@ -28,6 +28,15 @@ func (ts *transcriptSaves) lockAvailable(keys []string) {
 	}
 }
 
+// pendingCopy is the copy a new task of v is to get, text its first message.
+func (s *Shell) pendingCopy(v *wsView, text string) *app.WorktreeDraft {
+	d := v.wtOptions.pending()
+	if s.settings.Git.NameBranches && d.Branch == "" {
+		d.Topic = app.BranchTopic(text)
+	}
+	return d
+}
+
 func (o *projectOptions) pending() *app.WorktreeDraft {
 	d := o.take()
 	if d.Base == "" {

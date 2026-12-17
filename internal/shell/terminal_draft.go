@@ -54,7 +54,11 @@ func (t tappedLink) Write(p []byte) (int, error) {
 // commits is not seen there.
 func watchDraft(opts *vterm.Options, conn terminalConn, d *termsess.Draft) {
 	if conn == nil {
+		typed := opts.OnKey
 		opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
+			if typed != nil && typed(mods, key) {
+				return true
+			}
 			d.Write(keyBytes(mods, key))
 			return false
 		}

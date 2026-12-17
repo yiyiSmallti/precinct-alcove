@@ -6,6 +6,7 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/i18n"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -116,6 +117,10 @@ func TestLanguageNoSourceCopy(t *testing.T) {
 			&events.Entry{Kind: events.Assistant, Text: "Done"})
 	}
 	s.addTask(v, tasks.Task{ID: "chat-term", Title: "Terminal", Terminal: &tasks.Terminal{Program: termsess.Claude, Exited: true}})
+	s.agents.report = &agents.Report{} // not this computer's, which comes when it comes
+	for _, a := range agents.Catalog {
+		s.agents.report.Agents = append(s.agents.report.Agents, agents.Status{Agent: a})
+	}
 	s.mu.Unlock()
 	i18n.Set("en")
 	han := func(where string) {

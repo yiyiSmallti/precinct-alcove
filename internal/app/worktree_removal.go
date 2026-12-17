@@ -13,11 +13,14 @@ import (
 
 // hasArchive reports whether removing the checkout has to ask about an
 // archive script first. An unreadable configuration counts as one.
-func hasArchive(root string, info *worktree.Info) bool {
+func (a *App) hasArchive(root string, info *worktree.Info) bool {
 	if !info.ProjectSetup {
 		return false
 	}
 	p, err := worktree.ReadProject(archiveSource(root, info))
+	if err == nil {
+		p, err = a.withOwnScripts(root, p)
+	}
 	return err != nil || p != nil && p.Scripts.Archive != ""
 }
 
@@ -36,7 +39,7 @@ func archiveSource(root string, info *worktree.Info) string {
 // changed before it ran, or that it left with work in, is kept. The caller
 // holds the checkout exclusively, and not wtMu: a script can take minutes.
 func (a *App) archiveReviewed(root string, row SpaceRow) (worktree.Space, error) {
-	if !hasArchive(root, &row.Info) {
+	if !a.hasArchive(root, &row.Info) {
 		return row.Git, nil
 	}
 	now, err := worktree.InspectSpace(&row.Info, root)

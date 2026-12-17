@@ -247,7 +247,7 @@ func (a *App) place(dir string) (*workspace.Workspace, *tasks.Task) {
 	if err != nil {
 		return nil, nil
 	}
-	if within(dir, resolvedPath(a.Layout.Worktrees())) {
+	if within(dir, resolvedPath(a.Layout.Worktrees())) || inLinkedCheckout(dir) {
 		for i := range all {
 			list, _ := a.Tasks.List(all[i].ID)
 			for j := range list {
@@ -279,6 +279,14 @@ func (q *controlCall) workspace() (*workspace.Workspace, error) {
 		return nil, refuse("workspace_required", "用 --workspace 指明，或先 workspace create 添加这个文件夹", "当前目录不在任何工作区里")
 	}
 	return q.namedWorkspace(want)
+}
+
+// workspaceID is the workspace the command is about, "" when it names none.
+func (q *controlCall) workspaceID() string {
+	if w, err := q.workspace(); err == nil {
+		return w.ID
+	}
+	return ""
 }
 
 func (q *controlCall) namedWorkspace(want string) (*workspace.Workspace, error) {
@@ -435,15 +443,18 @@ func (a *App) agentSession(dir string) string {
 	dir = resolvedPath(dir)
 	found := ""
 	for _, info := range a.RunningRuntimes() {
+		p := a.Runtimes.ByID(info.ID)
+		if p == nil {
+			continue
+		}
 		cwd := info.Cwd
 		if info.Worktree != "" {
 			cwd = filepath.Join(a.Layout.Worktrees(), info.Worktree)
+			if _, err := os.Stat(cwd); err != nil {
+				cwd = p.Spec.Dir // in a folder the settings chose
+			}
 		}
 		if cwd == "" || !within(dir, resolvedPath(cwd)) {
-			continue
-		}
-		p := a.Runtimes.ByID(info.ID)
-		if p == nil {
 			continue
 		}
 		for _, sid := range p.Running() {

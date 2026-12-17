@@ -1055,7 +1055,7 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		chip.PopoverMenuButton(func(mn *ui.Menu) { s.switchMenu(mn, v, tk) })
 		return
 	}
-	defKind := s.settings.RuntimeFor("")
+	defKind := s.settings.ProjectRuntime(v.ws.ID)
 	curKind := v.draftRuntime
 	if curKind == "" {
 		curKind = defKind

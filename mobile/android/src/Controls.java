@@ -80,15 +80,25 @@ final class Controls {
   }
 
   Dialog page(String title, LinearLayout v, Runnable leave, BooleanSupplier changed) {
-    return sheet(title, v, true, leave, changed);
+    return sheet(title, v, true, leave, changed, null);
+  }
+
+  // A page of the settings: full height, with a way back at the top left.
+  Dialog screen(String title, LinearLayout v, Runnable closed) {
+    return sheet(title, v, true, null, null, closed == null ? () -> {} : closed);
   }
 
   private Dialog sheet(String title, LinearLayout v, boolean tall, Runnable leave) {
-    return sheet(title, v, tall, leave, null);
+    return sheet(title, v, tall, leave, null, null);
   }
 
   private Dialog sheet(
-      String title, LinearLayout v, boolean tall, Runnable leave, BooleanSupplier changed) {
+      String title,
+      LinearLayout v,
+      boolean tall,
+      Runnable leave,
+      BooleanSupplier changed,
+      Runnable closed) {
     Dialog d =
         new Dialog(a) {
           @Override
@@ -100,9 +110,9 @@ final class Controls {
     Runnable close = leave == null ? d::dismiss : leave;
     d.requestWindowFeature(Window.FEATURE_NO_TITLE);
     boolean isMe = title.equals(tr("我"));
-    boolean isSettings = title.equals(tr("设置"));
+    boolean isSettings = closed != null;
     boolean isSessionInfo = title.equals(tr("会话信息"));
-    boolean full = tall || isMe || isSettings;
+    boolean full = tall || isMe;
     LinearLayout root = a.column();
     root.setBackground(a.shape(isSettings ? a.BG : a.WHITE, 30));
     root.setPadding(0, a.dp(7), 0, a.dp(15));
@@ -151,6 +161,7 @@ final class Controls {
         x -> {
           dialogs.remove(d);
           changes.remove(d);
+          if (closed != null) closed.run();
         });
     d.show();
     return d;
@@ -273,8 +284,11 @@ final class Controls {
   }
 
   String transport() {
-    if (a.remote == null) return tr("离线");
-    switch (a.remote.transport) {
+    return a.remote == null ? tr("离线") : transport(a.remote.transport);
+  }
+
+  static String transport(String kind) {
+    switch (kind) {
       case "direct":
         return tr("直连");
       case "punched":
@@ -313,10 +327,11 @@ final class Controls {
     }
   }
 
-  Switch notification;
+  // Redraws the notification page after the system's question is answered.
+  Runnable notification;
 
   void updateNotifications() {
-    if (notification != null) notification.setChecked(LinkService.enabled(a));
+    if (notification != null) notification.run();
   }
 
   void toggleAlerts() {
@@ -409,17 +424,16 @@ final class Controls {
     if (!a.demo()) {
       int queued = a.mail.box.queue.size();
       option(v, tr("待发送消息") + (queued > 0 ? " · " + queued : ""), a.mail::open);
-      option(v, tr("连接日志"), a.diagnostics::logs);
     }
     pc.listRow(
         v,
         pc.icon(R.drawable.ic_options, 28, a.MUTED),
         tr("设置"),
-        tr("模型、自动压缩、项目、手机名字和加密"),
+        tr("外观、聊天、通知、语音、终端和电脑"),
         "〉",
         "",
         false,
-        () -> settings(true));
+        a.settings::open);
     if (a.demo()) option(v, tr("退出演示"), () -> a.disconnect(""));
     else {
       option(
@@ -756,6 +770,7 @@ final class Controls {
     settings(false);
   }
 
+  // For this conversation's sheet, or all of it as a page of the settings.
   void settings(boolean phoneSettings) {
     LinearLayout v = a.column();
     JSONObject s = a.state.optJSONObject("settings");
@@ -768,7 +783,7 @@ final class Controls {
       a.gap(hero, 9);
       hero.addView(a.pc.center("Index", 24, a.INK, true));
       a.gap(hero, 6);
-      hero.addView(a.pc.center(tr("●  已连接 ") + connection(), 13, a.MUTED, false));
+      hero.addView(a.pc.center("●  " + connection(), 13, a.MUTED, false));
       if (!rows(a.state, "runningRuntimes").isEmpty()) {
         a.gap(hero, 7);
         TextView count =
@@ -777,20 +792,6 @@ final class Controls {
         a.pad(count, 8, 4);
         hero.addView(count, -2, -2);
       }
-      a.pc.section(page, tr("通知"));
-      LinearLayout box = a.card(page), line = a.row();
-      a.grow(line, a.pc.line(tr("后台提醒"), 16, a.INK, true));
-      notification = new Switch(a);
-      notification.setContentDescription(tr("后台提醒"));
-      updateNotifications();
-      notification.setOnClickListener(
-          view -> {
-            updateNotifications();
-            toggleAlerts();
-          });
-      line.addView(notification);
-      a.fill(box, line);
-      a.label(page, tr("保持与电脑的连接以接收提醒。断开连接或结束应用进程后停止提醒。"));
       a.pc.section(page, tr("电脑上的设置"));
       v = a.card(page);
     } else a.label(v, tr("改动同步到电脑，对后续任务生效。"));
@@ -865,36 +866,6 @@ final class Controls {
                   i -> patch("compaction.threshold", 50 + i * 10)));
     }
     if (phoneSettings) {
-      a.pc.section(page, tr("这个应用"));
-      LinearLayout app = a.card(page);
-      List<String> langs = Arrays.asList(Strings.SYSTEM, Strings.ZH, Strings.EN),
-          names = Arrays.asList(tr("跟随系统"), tr("简体中文"), "English");
-      String lang = a.getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM);
-      row(
-          app,
-          tr("界面语言"),
-          "",
-          names.get(Math.max(0, langs.indexOf(lang))),
-          () ->
-              select(
-                  tr("界面语言"),
-                  names,
-                  i -> {
-                    a.getSharedPreferences("options", 0)
-                        .edit()
-                        .putString("lang", langs.get(i))
-                        .apply();
-                    Strings.use(langs.get(i));
-                    a.rebuild();
-                  }));
-      row(
-          app,
-          tr("终端设置"),
-          tr("字号、自定义键和快捷命令"),
-          a.terminalSettings.size() + " px",
-          a.terminalSettings::open);
-      row(app, tr("检查更新"), "", a.diagnostics.version(), () -> a.diagnostics.checkUpdate(true));
-
       a.pc.section(page, tr("项目"));
       LinearLayout projects = a.card(page);
       for (JSONObject ws : rows(a.state, "workspaces")) {
@@ -916,12 +887,10 @@ final class Controls {
               dirs(null);
             });
       runtimeRows(page, tr("正在运行"));
-      if (!a.demo()) {
-        a.pc.section(page, tr("设备与账号"));
-        device(a.card(page));
-      }
+      screen(tr("电脑上的设置"), page, null);
+      return;
     }
-    sheet(phoneSettings ? tr("设置") : tr("运行方式"), page);
+    sheet(tr("运行方式"), page);
   }
 
   void agents(Consumer<String> cb) {

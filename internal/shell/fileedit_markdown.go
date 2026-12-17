@@ -80,7 +80,9 @@ func (s *Shell) markdownOptions(pal *palette, root, dir string) *markdown.Option
 		LoadImage: imagesWithin(root, dir),
 		WrapCode:  true,
 		OnLink: func(u string) {
-			if web(u) && s.OpenPath != nil {
+			if isWebPage(u) && s.linkRoutes() {
+				s.followLink(nil, u)
+			} else if web(u) && s.OpenPath != nil {
 				go func() { _ = s.OpenPath(u) }()
 			}
 		},

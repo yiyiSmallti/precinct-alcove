@@ -34,9 +34,6 @@ func TestTerminalLinkPosition(t *testing.T) {
 func TestTerminalPreferencesRoundTrip(t *testing.T) {
 	s, tt := newShell(t)
 	until(t, tt, s, func() bool { return s.page == PageSettings })
-	tt.Click("外观")
-	tt.Frame()
-	reveal(t, tt, "终端")
 	if err := tt.Click("终端"); err != nil {
 		t.Fatal(err)
 	}
@@ -46,14 +43,9 @@ func TestTerminalPreferencesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	reveal(t, tt, "保存终端设置")
-	if err := tt.Click("保存终端设置"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
 	p, err := s.App.TerminalPreferences()
 	if err != nil || !p.Copy {
-		t.Fatal("did not save", p, err, s.terminalPrefs.draft.err, s.terminalPrefs.draft.notice)
+		t.Fatal("did not save", p, err, s.terminalPrefs.draft.err)
 	}
 	d := quickEditor(termconfig.Command{Label: "测试", Text: "echo 1", Project: "ws"})
 	s.mu.Lock()

@@ -397,7 +397,7 @@ func (a *App) startSession(ctx context.Context, w *workspace.Workspace, start Te
 	if err != nil {
 		return err
 	}
-	meta := tasks.Task{ID: start.Session, Title: start.Title, Runtime: indexAgent, Model: pick, Worktree: start.Worktree, Permission: tier, CreatedAt: now, UpdatedAt: now}
+	meta := tasks.Task{ID: start.Session, Title: start.Title, Runtime: indexAgent, Model: pick, Worktree: start.Worktree, Permission: a.projectTier(w.ID, tier), CreatedAt: now, UpdatedAt: now}
 	if err := a.Tasks.Put(w.ID, meta); err != nil {
 		return err
 	}
@@ -493,12 +493,17 @@ func (a *App) newWorktree(w *workspace.Workspace, session, name, base string) (*
 	if base == "" {
 		base = "HEAD"
 	}
-	a.wtMu.Lock()
-	defer a.wtMu.Unlock()
-	info, err := worktree.CreateAt(root, a.Layout.Worktrees(), session, "alcove/"+branch, base)
+	parent, err := a.prepareWorktreeParent(w, root)
 	if err != nil {
 		return nil, err
 	}
+	a.wtMu.Lock()
+	defer a.wtMu.Unlock()
+	info, err := worktree.CreateAt(root, parent, session, "alcove/"+branch, base)
+	if err != nil {
+		return nil, err
+	}
+	info.Placed = a.placed(parent)
 	info.Rel = rel
 	return info, nil
 }
@@ -590,6 +595,10 @@ func (a *App) reportPause(v *orchView, d orchDispatch, live sessionLive, now tim
 	if live.State == "waiting" {
 		m.Subject = "执行者在等用户处理：" + d.Job.Title
 		m.Body = live.Why + "\n只有用户能在 Alcove 里处理。"
+		if ask, ok := a.workerAsks(d); ok && a.orchLimits().Approve {
+			m.Body = askWords(ask) + "\n用户能在 Alcove 里处理，你也可以在确认它安全、在任务范围内后允许这一次：\nworker-approve --dispatch " + d.ID +
+				" --request " + ask.RequestID + " --reason \"<为什么可以>\"\n拿不准就等用户。"
+		}
 	} else {
 		m.Body = "它的最后一句话：\n" + clipText(a.lastWords(d.Job.Workspace, d.Job.Session), 2000) +
 			"\n\n用 send --to dispatch:" + d.ID + " 让它接着做，或用 worker-stop 停掉。"
@@ -739,7 +748,7 @@ func (v *orchView) keptOpen(d orchDispatch) bool {
 	if keep, said := v.kept[d.ID]; said {
 		return keep
 	}
-	return d.Job.KeepOpen || d.Job.New
+	return d.Job.KeepOpen || d.Job.New || v.keepAll
 }
 
 // releaseAt is when a finished worker's terminal closes by itself; zero

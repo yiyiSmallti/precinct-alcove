@@ -263,6 +263,9 @@ func (s *Shell) commands() []command {
 	add(command{key: "automations", icon: icClock, title: tx("自动化"), run: s.openAutomationsPage})
 	add(command{key: "artifacts", icon: icArtifact, title: tx("成果"), sub: tx("查看 HTML、Markdown 和图表"), run: s.openArtifacts})
 	add(command{key: "issues", icon: icIssue, title: "Issue", sub: tx("多平台 Issue 与 GitHub Projects 看板"), run: s.openIssuesPage})
+	if v := s.historyHome(); v != nil {
+		add(command{key: "history", icon: icClock, title: tx("历史"), sub: tx("以前的会话记录"), alias: "history", run: func() { s.openHistory(v) }})
+	}
 	if s.cloisterMember.joined() {
 		add(command{key: "cloister", icon: icBoard, title: tx("连廊"), sub: tx("在 Alcove 内打开连廊项目看板"), run: s.openCloisterPage})
 	}
@@ -566,6 +569,8 @@ type commandsUI struct {
 	PaletteSources PaletteSources
 	keys           shortcutState
 	finder         settingsFinder
+	ask            *askBox // the question before something is removed or closed
+	iconPreviews   map[string]*ui.Bitmap
 	palette        paletteState    // the command palette (⌘K)
 	slipTarget     any             // the slip ⌘↵ answers on the page shown: *approval or *question
 	pendingUndo    *undoState      // a removal that can still be undone

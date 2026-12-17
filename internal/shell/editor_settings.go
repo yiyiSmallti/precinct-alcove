@@ -278,6 +278,9 @@ func (s *Shell) applyEditorPrefs(e *fileEdit) {
 	if sz := ed.EffectiveFontSize(); sz > 0 {
 		e.st.Font.Size = sz
 	}
+	e.st.LineHeight = own.Diff.EffectiveLineHeight()
+	e.st.Font.Weight = own.Diff.EffectiveFontWeight()
+	e.st.Font.Features = own.Diff.FontFeatures()
 	if own.Appearance.CodeFont != "" {
 		e.st.Font.Family = own.Appearance.CodeFont
 	}

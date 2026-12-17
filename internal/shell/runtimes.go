@@ -78,7 +78,7 @@ func (s *Shell) nativeModel(v *wsView, tk *taskView) bool {
 	if tk != nil {
 		kind = tk.meta.RuntimeKind()
 	} else if kind == "" {
-		kind = s.settings.RuntimeFor("")
+		kind = s.settings.ProjectRuntime(v.ws.ID)
 	}
 	for _, r := range s.runtimeList() {
 		if r.Kind == kind {
@@ -133,7 +133,7 @@ func (s *Shell) runtimeTitle(kind string) string {
 	// Claude Code), never by the kind the code passes around.
 	for _, a := range agents.Catalog {
 		if runtimeKindOf(a.ID) == kind {
-			return a.Title
+			return tx(a.Title)
 		}
 	}
 	if p, ok := strings.CutPrefix(kind, draftTerminal); ok {
@@ -359,7 +359,7 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 			label, level = tx("确认停止"), btnDanger
 		}
 		if b := smallUsableButton(c, level, label, !stopping); b.Clicked() && !stopping {
-			if info.Busy && st.confirm != key {
+			if info.Busy && st.confirm != key && !s.confirms().SkipEndSession {
 				st.confirm = key
 				return
 			}

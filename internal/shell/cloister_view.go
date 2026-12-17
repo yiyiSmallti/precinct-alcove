@@ -96,7 +96,7 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 	w, _ := c.Size()
 	w -= railW + 3*gutter
 	if s.sidebarShown(c) {
-		w -= sideW + gutter
+		w -= s.sidebarWidth() + gutter
 	}
 	narrow := w < 820
 	ui.Scroll(c).Key("cloister-projects").Grow(1).Children(func() {

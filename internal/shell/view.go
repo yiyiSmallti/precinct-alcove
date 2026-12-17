@@ -29,7 +29,7 @@ func (s *Shell) View(c *ui.Context) {
 	pal := s.extensionTheme(c)
 	s.faces.indexMoodOK = false
 	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
-		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
+		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, OnLink: pal.md.OnLink, Code: s.replyBlocks(pal, nil, false)}
 	}
 	pal.reply, pal.voice = s.sharedReply, s
 	s.lastDark = c.Theme().Dark
@@ -65,6 +65,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.botManagementDialog(c, pal)
 		s.botRemovalDialog(c, pal)
 		s.remoteChangeDialog(c, pal)
+		s.askDialog(c, pal)
 		s.fileDialogs(c, pal)
 		// A different conversation must never inherit an unfinished password field.
 		if f := s.vault; f != nil && f.owner == nil && !f.visible {
@@ -78,11 +79,12 @@ func (s *Shell) View(c *ui.Context) {
 func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 	if s.page != PageSettings {
 		s.fromSettings = s.page
+		s.project.leave()
 	}
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })
 		if s.sidebarShown(c) {
-			ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
+			ui.Column(c).Width(s.sidebarWidth()).Shrink(0).Children(func() { s.sidebar(c, pal) })
 		}
 		if g := s.gitReview; g != nil && !s.isRemote() {
 			s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })
@@ -226,7 +228,9 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 	s.editorSettings(c, pal)
+	s.editorExtraSettings(c, pal)
 	s.openWithSettings(c, pal)
+	s.moreSettings(c, pal)
 
 	soulSummary := tx("内置默认")
 	if s.soul.Custom {

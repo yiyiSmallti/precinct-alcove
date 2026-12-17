@@ -33,6 +33,8 @@ var tables = map[string]string{
 	"core/credentials/credentials.go": "Providers Protocols",
 	"core/credentials/zcode.go":       "ZCodeLogins",
 	"mesh/signal_client.go":           "PunchConsentText",
+	"shell/settings_project.go":       "projectIcons projectColors",
+	"app/settings_project.go":         "CheckCommitAuthor",
 	"shell/settings.go":               "settingsNavGroups zooms sysMono",
 	"shell/theme.go":                  "institutions",
 	"shell/wskind.go":                 "wsKinds addOrgFolder",

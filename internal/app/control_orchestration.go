@@ -490,7 +490,7 @@ func (q *controlCall) newTask(v *orchView, c orchCaller) (orchTask, error) {
 func (q *controlCall) launchChoice(ctx context.Context) (agent, model, effort string, err error) {
 	agent, model, effort = q.str("agent"), q.str("model"), q.str("effort")
 	if agent == "" {
-		agent = q.a.defaultAgent(q.Caller.Session)
+		agent = q.a.defaultAgent(q.Caller.Session, q.workspaceID())
 	}
 	if agent == "dsh" || agent == "native" {
 		agent = indexAgent
@@ -527,12 +527,13 @@ func (q *controlCall) launchChoice(ctx context.Context) (agent, model, effort st
 	return agent, model, effort, nil
 }
 
-// defaultAgent is the caller's own kind, else the user's default executor.
-func (a *App) defaultAgent(session string) string {
+// defaultAgent is the caller's own kind, else the one new tasks in workspace
+// id start with.
+func (a *App) defaultAgent(session, id string) string {
 	if _, t, ok := a.findSession(session); ok && t.IsTerminal() && t.Terminal.Program != termsess.Shell {
 		return t.Terminal.Program
 	}
-	if kind := a.DefaultRuntimeFor(""); kind != indexAgent {
+	if kind := a.DefaultRuntimeIn(id); kind != indexAgent {
 		if _, ok := agents.Get(kind); ok {
 			return kind
 		}

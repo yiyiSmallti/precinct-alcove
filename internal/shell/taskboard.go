@@ -1008,7 +1008,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			placeholder = followUpHint(v, tk)
 		}
 		s.composerRunning(c, pal, v, tk, in, "preview:"+r.key, placeholder, 1, false,
-			func(text string) { s.queueMessage(v, tk, text) }, nil, stop, true)
+			func(text string) { s.followUpSend(v, tk, text, s.chatPrefs().SteerFollowUps) }, nil, stop, true)
 	})
 }
 

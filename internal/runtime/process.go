@@ -791,6 +791,20 @@ func (p *Process) touchLocked() {
 	p.idle = time.AfterFunc(p.Spec.IdleTimeout, func() { p.idleStop(gen) })
 }
 
+// SetIdleTimeout changes how long p may sit idle (0 the default, below 0
+// forever), counted anew from now if the limit is another one.
+func (p *Process) SetIdleTimeout(d time.Duration) {
+	if d == 0 {
+		d = DefaultIdleTimeout
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Spec.IdleTimeout != d {
+		p.Spec.IdleTimeout = d
+		p.touchLocked()
+	}
+}
+
 // idleStop is the idle timer firing: it stops p only if nothing reset or
 // dropped the timer since (Stop on a timer that already fired cannot hold
 // it back), deciding under p.mu as reuse does.

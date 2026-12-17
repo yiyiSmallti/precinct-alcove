@@ -161,7 +161,11 @@ func (s *Shell) diffBrowserView(c *ui.Context, pal *palette, d *diffState, uncom
 		if d.info.Branch != "" {
 			tag(c, pal, d.info.Branch)
 		}
-		ui.Text(c, "基线 "+d.res.BaseShort+" · "+uncommitted).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().MinWidth(0).Grow(1)
+		from := "基线 "
+		if d.since != "" {
+			from = fmt.Sprintf(tx("上游 %s · "), d.since)
+		}
+		ui.Text(c, from+d.res.BaseShort+" · "+uncommitted).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().MinWidth(0).Grow(1)
 		if len(d.comments) > 0 {
 			if smallButton(c, btnSecondary, fmt.Sprintf("评审（%d）", len(d.comments))).Clicked() {
 				v.reviewOpen = !v.reviewOpen
@@ -193,6 +197,13 @@ func (s *Shell) diffBrowserView(c *ui.Context, pal *palette, d *diffState, uncom
 		v.prefs.Spaces = !ignore
 		diffOption(c, "自动换行", &v.prefs.Wrap)
 		diffOption(c, "折叠未改动", &v.prefs.Fold)
+		smallButton(c, btnGhost, fmt.Sprintf(tx("编码：%s"), diffEncodingName(v.prefs.Encoding))).Tooltip(tx("怎么读不是 UTF-8 的文件")).PopoverMenuButton(func(m *ui.Menu) {
+			for _, e := range diffEncodings {
+				if m.Item(tx(e.name)).Radio(e.id == v.prefs.Encoding).Chosen() {
+					v.prefs.Encoding = e.id
+				}
+			}
+		})
 		if smallButton(c, btnGhost, "上一处").Tooltip("上一处改动（Shift+F7）").Clicked() || c.Shortcut(ui.Shift, ui.KeyF7) {
 			v.step(-1)
 		}
@@ -201,15 +212,11 @@ func (s *Shell) diffBrowserView(c *ui.Context, pal *palette, d *diffState, uncom
 		}
 	})
 	if prev != v.prefs {
-		v.dirty = true
-		v.chosen.Clear()
-		if prev.Fold != v.prefs.Fold || prev.Spaces != v.prefs.Spaces {
-			for i := range v.parts {
-				v.parts[i].open = nil
-			}
+		v.prefsChanged(prev)
+		if prev.Encoding != v.prefs.Encoding {
+			d.clearDiffSelection()
 		}
-		v.prefErr = ""
-		s.saveDiffPrefs(v)
+		s.saveDiffPrefs(v.prefs)
 	}
 	for _, msg := range []string{v.prefErr, v.openErr, v.selectionErr} {
 		if msg != "" {

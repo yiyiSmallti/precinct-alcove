@@ -272,9 +272,11 @@ func TestPaletteNonGitListingReportsTruncation(t *testing.T) {
 func TestPaletteOpensPortsPanel(t *testing.T) {
 	s, _ := newShell(t)
 	s.mu.Lock()
-	if list := matchCommands(s.commands(), "端口"); len(list) != 0 {
-		s.mu.Unlock()
-		t.Fatalf("ports command without a workspace: %v", list)
+	for _, cmd := range matchCommands(s.commands(), "端口") {
+		if cmd.key == "ports" {
+			s.mu.Unlock()
+			t.Fatal("ports command without a workspace")
+		}
 	}
 	s.mu.Unlock()
 	v := taskPage(t, s, t.TempDir())

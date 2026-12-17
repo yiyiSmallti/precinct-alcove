@@ -162,6 +162,9 @@ func (s *Shell) barPage(c *ui.Context, pal *palette) {
 			})
 		}
 	})
+	if !s.isRemote() {
+		settingsGroup(c, pal, tx("提示缓存"), func() { s.cacheTimerRow(c, pal) })
+	}
 	settingsGroup(c, pal, tx("本机防睡眠"), func() {
 		prefRow(c, pal, tx("防睡眠"), "", func() {
 			cur := s.awakeMode()
@@ -220,7 +223,8 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 	if !hidden["端口"] && s.StatusPorts != nil {
 		ports = s.StatusPorts()
 	}
-	if hidden["额度"] && hidden["任务数"] && hidden["远程"] && hidden["防睡眠"] && len(ports) == 0 {
+	cache, caching := s.cacheBarLabel()
+	if hidden["额度"] && hidden["任务数"] && hidden["远程"] && hidden["防睡眠"] && len(ports) == 0 && !caching {
 		return
 	}
 	ui.Row(c).Shrink(0).Padding(0, 12, 4).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -232,6 +236,12 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 		}
 		if len(ports) > 0 {
 			ui.Text(c, txn("端口 %d", len(ports))).FontSize(12).TextColor(pal.subtle).Tooltip(strings.Join(ports, "\n"))
+		}
+		if caching {
+			ui.Text(c, cache).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).Tooltip(tx("Claude 的提示缓存还能用多久，过期后下一条消息会多用额度"))
+			if left, _ := s.cacheLeft(); left > 0 {
+				c.After(time.Second)
+			}
 		}
 		ui.Spacer(c)
 		if !hidden["远程"] {
@@ -301,15 +311,18 @@ func (s *Shell) quotaSummary() (string, string) {
 		label := provider + " —"
 		if hasPeak {
 			label = fmt.Sprintf("%s %.0f%%", provider, peak)
+			if s.deviceSettings().Interface.UsageLeft {
+				label = fmt.Sprintf(tx("%s 剩 %.0f%%"), provider, max(0, 100-peak))
+			}
 		}
 		labels = append(labels, label)
-		tips = append(tips, provider+" · "+labelName+"\n"+quotaText(r))
+		tips = append(tips, provider+" · "+labelName+"\n"+s.quotaText(r))
 	}
 	for _, a := range s.cli.cfg.Accounts {
 		if a.Provider == cliusage.Claude || a.Provider == cliusage.Codex {
 			continue
 		}
-		tips = append(tips, a.Provider+" · "+a.Label+"\n"+quotaText(s.cli.readings[a.ID]))
+		tips = append(tips, a.Provider+" · "+a.Label+"\n"+s.quotaText(s.cli.readings[a.ID]))
 	}
 	if len(labels) == 0 && len(tips) > 0 {
 		labels = append(labels, tx("额度"))

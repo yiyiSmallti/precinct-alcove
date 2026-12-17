@@ -17,12 +17,16 @@ type Draft struct {
 	Sparse    string `json:"sparse,omitempty"`
 	SkipSetup bool   `json:"skipSetup,omitempty"`
 	Once      bool   `json:"once,omitempty"`
+	// Topic is the work in the user's words, for a branch named after it.
+	Topic string `json:"topic,omitempty"`
 }
 
 type Options struct {
 	Base, Branch, Prefix string
-	Sparse               []string
-	GitUser              bool
+	// Name is the branch under the prefix; "" is the checkout's own name.
+	Name    string
+	Sparse  []string
+	GitUser bool
 }
 
 func validBranch(root, branch string) error {
@@ -60,6 +64,11 @@ func CreateTask(root, parent, name, rel string, o Options) (*Info, error) {
 		return nil, errors.New("副本名无效")
 	}
 	branch := o.branchName(root, name)
+	if o.Name != "" {
+		if named := o.branchName(root, o.Name); validBranch(root, named) == nil {
+			branch = named
+		}
+	}
 	if err := validBranch(root, branch); err != nil {
 		return nil, err
 	}

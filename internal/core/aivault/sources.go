@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -24,6 +25,9 @@ func parent(path string, n int) string {
 	}
 	return path
 }
+
+// Agents are those whose sessions are found.
+var Agents = []string{"claude", "codex", "gemini", "qwen", "copilot", "droid", "cursor-agent", "kimi", "amp", "goose", "opencode", "agy"}
 
 func (x *scan) discover() {
 	data := x.root("XDG_DATA_HOME", ".local/share")
@@ -91,12 +95,18 @@ func (x *scan) discover() {
 			}
 		})
 	}
-	x.kimi(x.root("KIMI_CODE_HOME", ".kimi-code"))
-	x.antigravity(x.root("ANTIGRAVITY_CLI_HOME", ".gemini/antigravity-cli"), false)
-	for _, name := range []string{"antigravity", "antigravity-ide", "antigravity-acp"} {
-		x.antigravity(filepath.Join(x.Home, ".gemini", name), true)
+	if !slices.Contains(x.Skip, "kimi") {
+		x.kimi(x.root("KIMI_CODE_HOME", ".kimi-code"))
 	}
-	x.openCodeJSON(filepath.Join(data, "opencode", "storage"))
+	if !slices.Contains(x.Skip, "agy") {
+		x.antigravity(x.root("ANTIGRAVITY_CLI_HOME", ".gemini/antigravity-cli"), false)
+		for _, name := range []string{"antigravity", "antigravity-ide", "antigravity-acp"} {
+			x.antigravity(filepath.Join(x.Home, ".gemini", name), true)
+		}
+	}
+	if !slices.Contains(x.Skip, "opencode") {
+		x.openCodeJSON(filepath.Join(data, "opencode", "storage"))
+	}
 }
 
 func (x *scan) small(path string) []byte {

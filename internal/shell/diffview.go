@@ -43,6 +43,9 @@ type diffState struct {
 	reviewLoaded   bool
 	browser        *diffBrowser
 	selOld         bool
+	// since is the upstream branch the changes are shown against, "" when it
+	// is the task's baseline.
+	since string
 	// at is the file the overlay opens on, when the rail's 改动 sent it here.
 	at string
 }
@@ -104,6 +107,8 @@ func (s *Shell) reloadDiff() {
 	// exact host-side directory qualifies, never a checkout alias.
 	w := s.find(d.ws)
 	inPlace := w != nil && w.Dir == d.info.Path && d.info.Base == "HEAD"
+	upstream := w != nil && s.settings.Git.CompareUpstream
+	since := ""
 	at := d.at
 	if d.browser != nil {
 		at = d.browser.activePath()
@@ -114,7 +119,14 @@ func (s *Shell) reloadDiff() {
 		if d.layerSession != "" {
 			index, err = s.App.LayerViewer(context.Background(), d.layerWS, d.layerSession)
 		} else if !d.terminal && !inPlace {
-			index, err = s.App.WorkspaceViewer(d.ws, d.info)
+			info := d.info
+			if upstream {
+				// A branch nobody pushed has none: its baseline stays.
+				if base, name, e := worktree.UpstreamBase(&info, w.Dir); e == nil {
+					info.Base, since = base, name
+				}
+			}
+			index, err = s.App.WorkspaceViewer(d.ws, info)
 		} else {
 			index, err = worktree.OpenViewer(d.info)
 		}
@@ -132,7 +144,7 @@ func (s *Shell) reloadDiff() {
 				d.err = err.Error()
 				return
 			}
-			d.res = &index.Diff
+			d.res, d.since = &index.Diff, since
 			d.at = ""
 			s.loadReview(d)
 		})

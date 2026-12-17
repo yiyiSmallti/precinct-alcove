@@ -439,7 +439,7 @@ table.code.wrap td.src { white-space: pre-wrap; word-break: break-word; }
 	return pageShell(meta.Name, dark, css, body, js)
 }
 
-func renderMarkdownPage(meta FileMeta, content string, assetPrefix string, truncated bool, dark bool) string {
+func renderMarkdownPage(meta FileMeta, content string, assetPrefix string, truncated, dark, source bool) string {
 	css := `
 .md { max-width: 780px; margin: 0 auto; padding: 24px 28px 56px; font-size: 14px; line-height: 1.72; }
 .md h1,.md h2,.md h3,.md h4 { margin: 1.4em 0 0.55em; line-height: 1.3; font-weight: 650; }
@@ -584,6 +584,7 @@ pre.raw-view { margin: 0; padding: 16px 20px 48px; font-family: var(--mono); fon
   var bR = document.getElementById('btnRender'), bRaw = document.getElementById('btnRaw');
   bR.onclick = function(){ bR.classList.add('active'); bRaw.classList.remove('active'); mdEl.style.display=''; rawEl.style.display='none'; };
   bRaw.onclick = function(){ bRaw.classList.add('active'); bR.classList.remove('active'); mdEl.style.display='none'; rawEl.style.display='block'; };
+  if (` + safeJSON(source) + `) bRaw.onclick();
 })();`
 	return pageShell(meta.Name, dark, css, body, js)
 }

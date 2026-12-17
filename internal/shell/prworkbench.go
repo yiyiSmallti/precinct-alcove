@@ -41,6 +41,7 @@ type prWorkbench struct {
 	found                            []forge.Person // whom the search found
 	asked                            []forge.Person // whom a new request will ask
 	draft                            bool
+	template                         string // what a new request's description starts with
 	method, body                     string
 	reply                            forge.Comment
 	pending                          *forge.Request
@@ -65,15 +66,24 @@ func (s *Shell) prWorkbenchLink(c *ui.Context, pal *palette, v *wsView, tk *task
 			p.desk.open = true
 			return
 		}
-		d := &prWorkbench{open: true, busy: true, dir: dir, method: "merge"}
+		d := &prWorkbench{open: true, busy: true, dir: dir, method: "merge", draft: s.settings.Git.PRDraft}
+		useTemplate := s.settings.Git.PRTemplate
 		p.desk = d
 		p.at = time.Time{}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			repo, err := s.App.PRRepository(ctx, dir)
+			template, templateErr := "", error(nil)
+			if useTemplate && err == nil {
+				template, templateErr = forge.Template(ctx, dir)
+			}
 			s.post(func() {
 				d.busy = false
+				d.template, d.description = template, template
+				if templateErr != nil {
+					d.note = tx("说明模板没有读出来：") + describe(templateErr)
+				}
 				if err != nil {
 					d.err = describe(err)
 					return
@@ -244,7 +254,7 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 			default:
 				if out.Created > 0 {
 					p.linkRead, p.linkNum, p.linkURL, p.pr = true, out.Created, q.Repo.Link(out.Created), nil
-					d.tab, d.title, d.description, d.draft, d.asked = "", "", "", false, nil
+					d.tab, d.title, d.description, d.draft, d.asked = "", "", d.template, s.settings.Git.PRDraft, nil
 				}
 				if err == nil {
 					d.note = prActionNames[q.Action] + "成功"
@@ -350,7 +360,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 					hint("已开启自动合并")
 				}
 				if smallButton(c, btnGhost, "在浏览器里打开").Clicked() {
-					go openURL(pr.URL)
+					s.followLink(nil, pr.URL)
 				}
 				if !tk.isTerminal() {
 					label := "将状态变化写入对话"

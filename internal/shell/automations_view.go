@@ -122,7 +122,7 @@ func (s *Shell) newAutomation(bot string) {
 		ws = v.ws.ID
 	}
 	s.autos.err = ""
-	s.autos.editing = &autoForm{autoEditor: newAutoEditor(), bot: bot, ws: ws, at: "09:00", day: 1}
+	s.autos.editing = &autoForm{autoEditor: s.newAutoDefaults(), bot: bot, ws: ws, at: "09:00", day: 1}
 }
 
 // editAutomation opens the form on an automation the list shows.
@@ -495,6 +495,9 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 			ui.Text(c, title).FontSize(13).FontWeight(600).Grow(1)
 			if f.id == "" {
 				autoTemplates(c, f)
+			}
+			if f.id != "" && smallUsableButton(c, btnDanger, tx("删除"), !f.busy).Label(tx("删除这条自动化")).Clicked() && !f.busy {
+				s.askDeleteAutomation(f)
 			}
 			if smallButton(c, btnGhost, "关闭").Tooltip("关闭表单").Clicked() {
 				s.autos.editing = nil

@@ -82,6 +82,7 @@ final class Mirror {
             a.dark
                 ? android.R.style.Theme_Material_NoActionBar
                 : android.R.style.Theme_Material_Light_NoActionBar);
+    root.setBackgroundColor(a.BG);
     LinearLayout top = a.row();
     a.pad(top, 8, 4);
     a.grow(top, a.text(title, 17, a.INK, true));
@@ -110,9 +111,9 @@ final class Mirror {
         });
   }
 
-  void resizeText() {
+  void restyle() {
     if (term != null)
-      term.evaluateJavascript("setFontSize(" + a.terminalSettings.size() + ")", null);
+      term.evaluateJavascript("look(" + a.prefs.terminal(a.terminalSettings.size()) + ")", null);
   }
 
   private LinearLayout ownKeys;
@@ -158,7 +159,7 @@ final class Mirror {
             new HashSet<>(Arrays.asList("xterm.js", "xterm.css")),
             () -> {
               if (window != d) return;
-              resizeText();
+              restyle();
               a.query(
                   "terminal.watch",
                   start,
@@ -232,7 +233,7 @@ final class Mirror {
         });
     d.show();
     try {
-      a.reader.terminalPage(term, a.terminalSettings.size());
+      a.reader.terminalPage(term, a.prefs.terminal(a.terminalSettings.size()));
     } catch (Exception e) {
       d.dismiss();
       a.toast(a.error(e));

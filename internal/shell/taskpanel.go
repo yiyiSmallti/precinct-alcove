@@ -515,7 +515,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, task.Deliverable.Summary).FontSize(12).TextColor(th.Text).Grow(1).MinWidth(0)
 				if task.Deliverable.URL != "" && smallButton(c, btnGhost, tx("打开链接")).Clicked() {
-					openURL(task.Deliverable.URL)
+					s.followLink(nil, task.Deliverable.URL)
 				}
 			})
 		}

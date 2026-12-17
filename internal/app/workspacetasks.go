@@ -289,6 +289,9 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 	if !orgOwner && w.OwnerName() != workspace.Personal {
 		return sidecar.TaskStart{}, errors.New("tasks run only in the user's own workspaces")
 	}
+	if !orgOwner {
+		tier = a.projectTier(ws, tier)
+	}
 	now := time.Now().UTC()
 	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Worktree: req.Worktree, Permission: tier}
 	if !orgOwner && plugin == dailyBrain && req.Origin == "daily" && !strings.HasPrefix(req.ID, "from.") {
@@ -420,7 +423,15 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue, base 
 			return previous, err
 		}
 	}
-	info, err := worktree.CreateAt(root, filepath.Join(a.Layout.Worktrees(), w.ID), pathName, branch, at)
+	settings, err := a.Settings()
+	if err != nil {
+		return nil, err
+	}
+	parent, err := a.worktreeParent(root, settings.Git)
+	if err != nil {
+		return nil, err
+	}
+	info, err := worktree.CreateAt(root, filepath.Join(parent, w.ID), pathName, branch, at)
 	if err != nil {
 		return nil, fmt.Errorf("creating worktree %s: %w", name, err)
 	}

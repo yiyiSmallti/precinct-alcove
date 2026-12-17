@@ -466,9 +466,9 @@ func (s *Shell) runGitHistoryAction(gh *gitHistoryOverlayState) {
 	gh.actionBusy = true
 	gh.statusMsg, gh.outsideID = "", ""
 	dir := gh.dir
-	expected := gh.currentRef
+	expected, config := gh.currentRef, s.settings.Project(gh.wsID).GitConfig()
 	go func() {
-		ctx := context.Background()
+		ctx := githistory.WithConfig(context.Background(), config)
 		var res githistory.ActionResult
 		var err error
 		if p.kind != ghActionCreateBranch && !githistory.HeadMatches(ctx, dir, expected) {
@@ -529,10 +529,10 @@ func (s *Shell) runGitHistorySequencer(gh *gitHistoryOverlayState, abort bool) {
 	}
 	gh.abortConfirm = false
 	op, opID := gh.inProgressOp, gh.operationID
-	dir := gh.dir
+	dir, config := gh.dir, s.settings.Project(gh.wsID).GitConfig()
 	gh.actionBusy = true
 	go func() {
-		ctx := context.Background()
+		ctx := githistory.WithConfig(context.Background(), config)
 		var msg, level string
 		if live, id := githistory.OperationIdentity(ctx, dir); live != op || id == "" || id != opID {
 			level, msg = "err", "当前 Git 操作已变化，请刷新后重新确认"

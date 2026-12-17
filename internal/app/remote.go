@@ -544,6 +544,9 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 
 // HandleRemoteRequest serves full-mirror remote control RPCs over E2EE.
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	if out, ok, err := a.handleMobileRequest(ctx, peer, method, params); ok {
+		return out, err
+	}
 	if peer.Role != mesh.RoleFull && !mesh.IsReadOnlyMethod(method) {
 		return nil, errors.New("当前设备只有只读权限")
 	}
@@ -659,10 +662,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if err := a.Workspaces.Rename(req.ID, req.Name); err != nil {
+		if err := a.RenameWorkspace(req.ID, req.Name); err != nil {
 			return nil, err
 		}
-		a.broadcastStateChanged("workspace.renamed")
 		return map[string]bool{"ok": true}, nil
 
 	case mesh.MethodTaskSend:
@@ -670,7 +672,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if strings.TrimSpace(req.Text) == "" {
+		if len(req.Attachments) == 0 && strings.TrimSpace(req.Text) == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "message text is required"}
 		}
 		ws, err := a.Workspaces.Find(req.WorkspaceID)
@@ -702,6 +704,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		if sid != "" {
 			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {
+				if len(req.Attachments) > 0 {
+					return nil, errors.New("终端不接受聊天附件")
+				}
 				if a.Terminals == nil {
 					return nil, errors.New("桌面端终端会话服务不可用")
 				}
@@ -715,14 +720,23 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				}, nil
 			}
 		}
+		if len(req.Attachments) > 0 {
+			if peer.Role != mesh.RoleFull {
+				return nil, errMobileRole
+			}
+			req.Text, err = a.mobileAttachments(req.Text, req.Attachments)
+			if err != nil {
+				return nil, err
+			}
+		}
 		rtKind := req.RuntimeKind
 		if rtKind == "" {
-			rtKind = a.DefaultRuntimeFor("")
+			rtKind = a.DefaultRuntimeIn(ws.ID)
 		}
 		// A new task gets the mode the phone picked, else this device's
 		// default, as one started in the window does (ADR 0018 决定 1); an
 		// executor other than Index takes it at launch.
-		perm := a.DefaultPermission()
+		perm := a.DefaultPermissionIn(ws.ID)
 		if req.Permission != "" {
 			if req.Permission != permission.Norm(req.Permission) {
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
@@ -975,8 +989,26 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
+			// A device from before projects had settings sends none.
+			if s.Projects == nil {
+				s.Projects = cur.Projects
+			}
 			// So is where this device's microphone recordings go.
 			s.Voice = cur.Voice
+			// What conversations send to a model service, and the shell's
+			// variables, are the device's own choice; only the idle limit is
+			// set from afar.
+			idle := s.Chat.IdleStopMinutes
+			s.Chat = cur.Chat
+			s.Chat.IdleStopMinutes = idle
+			// What the device's own window shows and asks is its user's.
+			s.Interface = cur.Interface
+			// And this device's browser, which its own window sets.
+			s.Browser = cur.Browser
+			// Who may approve for the user, what may be published and where
+			// pairing codes point are set on the device itself only.
+			s.More = cur.More
+			s.Orchestration = cur.Orchestration
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL

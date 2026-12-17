@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -58,6 +59,41 @@ func TestAppearanceSaved(t *testing.T) {
 
 // reveal scrolls the page under the pointer until the element showing s is
 // whole in the window (1100 by 760, as newShell makes it).
+// flipSwitch turns the switch of the settings row named label, and fails when
+// no setting changes by it. How many lines the name takes, and so where the
+// switch is beside it, depends on the system's fonts.
+func flipSwitch(t *testing.T, s *Shell, tt *ui.Tester, label string) {
+	t.Helper()
+	read := func() string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		b, err := json.Marshal(s.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	was := read()
+	var r ui.Rect
+	for range 2 {
+		var ok bool
+		if r, ok = tt.Find(label); !ok {
+			t.Fatalf("no row %q: %v", label, tt.Texts())
+		}
+		for y := float32(4); y <= 28; y += 4 {
+			tt.ClickAt(r.X+formLabelW+24, r.Y+y)
+			tt.Frame()
+			if read() != was {
+				return
+			}
+		}
+		// Only the name's top was in view, at the bottom of the page.
+		tt.Scroll(700, 400, 0, 80)
+		tt.Frame()
+	}
+	t.Fatalf("no switch beside %q at %+v", label, r)
+}
+
 func reveal(t *testing.T, tt *ui.Tester, s string) {
 	t.Helper()
 	for range 30 {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/issues"
 )
 
@@ -17,6 +18,8 @@ const PageIssues = "issues"
 // the issue open beside it, and the GitHub Projects of a GitHub source.
 type issuesUI struct {
 	loaded     bool // the sources have been read once
+	listed     bool // or only for the settings (listIssueSources)
+	listErr    string
 	sources    []issues.SourceConfig
 	detected   []issues.DetectedRepo
 	cliStatus  map[issues.Provider]issues.CLIStatus
@@ -49,6 +52,9 @@ type issuesUI struct {
 	changeErr     string
 	busy          map[issueRef]bool // a change to it is on its way
 	comments      map[issueRef]*string
+
+	openedFrom string             // the workspace the page was last opened from
+	want       app.ProjectOptions // the project's issues, to show once the sources are read
 
 	create  *issueCreateForm
 	launch  *issueLaunch
@@ -156,9 +162,16 @@ const (
 	issueWriteLimit = 45 * time.Second
 )
 
-// openIssuesPage shows the page, with what it shows read again.
+// openIssuesPage shows the page, with what it shows read again: the project's
+// own issues when it is opened from another project than before.
 func (s *Shell) openIssuesPage() {
 	s.page = PageIssues
+	if u := &s.issues; !s.isRemote() && u.openedFrom != s.curWS {
+		u.openedFrom = s.curWS
+		if u.create == nil {
+			u.want = s.settings.Project(s.curWS)
+		}
+	}
 	s.loadIssueSources(true)
 }
 
@@ -188,7 +201,14 @@ func (s *Shell) loadIssueSources(refresh bool) {
 				return
 			}
 			u.sources = srcs
-			if _, ok := s.activeIssueSource(); !ok {
+			want := u.want
+			u.want = app.ProjectOptions{}
+			if slices.ContainsFunc(srcs, func(x issues.SourceConfig) bool { return x.ID == want.IssueSource }) {
+				s.selectIssueSource(want.IssueSource)
+				if want.IssueTarget != "" {
+					s.setIssueTarget(want.IssueTarget)
+				}
+			} else if _, ok := s.activeIssueSource(); !ok {
 				id := ""
 				if len(srcs) > 0 {
 					id = srcs[0].ID
@@ -199,6 +219,15 @@ func (s *Shell) loadIssueSources(refresh bool) {
 			}
 		}
 	})
+	s.probeIssueSetup()
+}
+
+// probeIssueSetup looks for what a new source's form can fill in by itself.
+func (s *Shell) probeIssueSetup() {
+	u := &s.issues
+	if s.App == nil {
+		return
+	}
 	s.runIssueJob(&u.probeJob, issueReadLimit, func(ctx context.Context) func() {
 		repos := s.App.DetectWorkspaceIssueTargets(ctx)
 		st := map[issues.Provider]issues.CLIStatus{
@@ -206,6 +235,26 @@ func (s *Shell) loadIssueSources(refresh bool) {
 			issues.ProviderGitLab: s.App.ProbeIssueCLI(ctx, issues.ProviderGitLab, ""),
 		}
 		return func() { u.detected, u.cliStatus = repos, st }
+	})
+}
+
+// listIssueSources reads the sources for the settings page, nothing of what is
+// in them. The Issue page still reads its own when it opens.
+func (s *Shell) listIssueSources() {
+	u := &s.issues
+	if s.App == nil || u.loaded || u.listed || u.sourcesJob.running() {
+		return
+	}
+	u.listed = true
+	s.runIssueJob(&u.sourcesJob, issueReadLimit, func(context.Context) func() {
+		srcs, err := s.App.IssueSources()
+		return func() {
+			if err != nil {
+				u.listErr = err.Error()
+				return
+			}
+			u.sources = srcs
+		}
 	})
 }
 
@@ -655,9 +704,32 @@ func (s *Shell) startIssueTask(iss issues.Issue, item *issues.ProjectItem, proje
 	}
 }
 
-// issueWorkspace is the workspace that is a checkout of repo, "" unless it is
-// the only one.
+// issueWorkspace is the workspace whose issues repo's are (项目设置), else the
+// one that is a checkout of repo; "" unless it is the only one.
 func (s *Shell) issueWorkspace(src issues.SourceConfig, repo string) string {
+	target := repo
+	if target == "" {
+		target = s.issues.filter.target
+	}
+	var exact, whole []string
+	for id, o := range s.ownSettings().Projects {
+		switch {
+		case o.IssueSource != src.ID || s.find(id) == nil:
+		case o.IssueTarget == "":
+			whole = append(whole, id)
+		case strings.EqualFold(o.IssueTarget, target):
+			exact = append(exact, id)
+		}
+	}
+	if len(exact) == 0 {
+		exact = whole
+	}
+	if len(exact) > 0 {
+		if len(exact) == 1 {
+			return exact[0]
+		}
+		return ""
+	}
 	ids := slices.DeleteFunc(issues.MatchWorkspaces(s.issues.detected, src, repo), func(id string) bool { return s.find(id) == nil })
 	if len(ids) == 1 {
 		return ids[0]

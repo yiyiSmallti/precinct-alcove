@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -195,6 +196,11 @@ func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 		s.voiceModelRow(c, pal, cfg)
 		s.voiceToggle(c, pal, "使用显卡加速", "识别出错或结果异常时可以关掉。", cfg.GPUEnabled(),
 			func(v *speech.Settings, on bool) { v.UseGPU = &on })
+		if speech.WhisperServer(f.engine) != "" {
+			s.voiceSelect(c, pal, tx("识别模型留在内存里"), tx("说完后不马上卸载，下一次识别更快，但会多占内存。"), strconv.Itoa(cfg.KeepModelMinutes),
+				[]string{"0", "5", "30", "-1"}, []string{tx("用完就卸载"), tx("5 分钟"), tx("30 分钟"), tx("直到退出 Alcove")},
+				func(v *speech.Settings, id string) { v.KeepModelMinutes, _ = strconv.Atoi(id) })
+		}
 	}
 
 	ids, names = nil, nil

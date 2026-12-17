@@ -24,6 +24,12 @@ type WorktreeDefaults struct {
 	GitUser bool   `json:"gitUser"`
 	Prefix  string `json:"prefix"`
 	Base    string `json:"base"`
+	// SkipSetup makes new copies without the project's scripts, shared
+	// folders and copy rules. Setup and Archive are the user's own scripts,
+	// in place of the project's.
+	SkipSetup bool   `json:"skipSetup"`
+	Setup     string `json:"setup"`
+	Archive   string `json:"archive"`
 }
 
 type WorktreeDraft = worktree.Draft
@@ -35,7 +41,16 @@ func draftOptions(d WorktreeDraft, def WorktreeDefaults) worktree.Options {
 	if base == "" {
 		base = def.Base
 	}
-	return worktree.Options{Base: base, Branch: strings.TrimSpace(d.Branch), Prefix: def.Prefix, GitUser: def.GitUser, Sparse: strings.FieldsFunc(d.Sparse, func(r rune) bool { return r == ',' || r == '，' || r == '\n' })}
+	return worktree.Options{Base: base, Branch: strings.TrimSpace(d.Branch), Prefix: def.Prefix, GitUser: def.GitUser, Sparse: sparseDirs(d.Sparse)}
+}
+
+// sparseDirs are the directories list names; "/" is the whole repository, as
+// none is.
+func sparseDirs(list string) []string {
+	if strings.TrimSpace(list) == "/" {
+		return nil
+	}
+	return strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == '，' || r == '\n' })
 }
 
 var projectWrite sync.Mutex
@@ -47,8 +62,29 @@ func (a *App) projectFile(root string) string {
 	return filepath.Join(a.Layout.Root, "worktree-projects", fmt.Sprintf("%x.json", sha256.Sum256([]byte(filepath.Clean(root)))))
 }
 
+// WorktreeDefaults is how tasks of the project at root get their copies: the
+// settings' defaults, under what the project was set to on its own.
 func (a *App) WorktreeDefaults(root string) (WorktreeDefaults, error) {
-	d := WorktreeDefaults{Auto: true, Prefix: "alcove/"}
+	s, err := a.Settings()
+	if err != nil {
+		return DefaultWorktreeDefaults(), err
+	}
+	return a.WorktreeDefaultsUnder(root, s.Git)
+}
+
+// WorktreeDefaultsUnder is WorktreeDefaults with g for the settings.
+func (a *App) WorktreeDefaultsUnder(root string, g GitOptions) (WorktreeDefaults, error) {
+	d := g.worktreeDefaults()
+	var own struct{ Base *string }
+	if err := fsutil.ReadJSON(a.projectFile(root), &own); err != nil {
+		return d, err
+	}
+	if own.Base == nil && d.Base != "" {
+		// One default for every repository: not all of them have it.
+		if _, err := worktree.ResolveBase(root, d.Base); err != nil {
+			d.Base = ""
+		}
+	}
 	err := fsutil.ReadJSON(a.projectFile(root), &d)
 	return d, err
 }
@@ -89,7 +125,25 @@ func (a *App) SaveWorktreeDefaults(root string, d WorktreeDefaults, draft Worktr
 			}
 		}
 	}
-	return a.updateProject(root, map[string]any{"base": d.Base, "prefix": d.Prefix, "auto": d.Auto, "gitUser": d.GitUser})
+	// What is as it was stays the settings' to change.
+	old, err := a.WorktreeDefaults(root)
+	if err != nil {
+		return err
+	}
+	own := map[string]any{}
+	if d.Base != old.Base {
+		own["base"] = d.Base
+	}
+	if d.Auto != old.Auto {
+		own["auto"] = d.Auto
+	}
+	if d.Prefix != old.Prefix || d.GitUser != old.GitUser {
+		own["prefix"], own["gitUser"] = d.Prefix, d.GitUser
+	}
+	if len(own) == 0 {
+		return nil
+	}
+	return a.updateProject(root, own)
 }
 
 // A review is returned before creation or removal. The UI retries the operation
@@ -107,8 +161,11 @@ func (*WorktreeReview) Error() string { return "需要先确认信任项目配�
 
 // A command may delegate to any file in the checkout (package scripts,
 // Makefiles, etc.). Trust the pinned commit, not just the command string.
-func (r *WorktreeReview) read() (*worktree.Project, error) {
+func (r *WorktreeReview) read(a *App) (*worktree.Project, error) {
 	p, err := worktree.ReadProjectAt(r.source, r.commit)
+	if err == nil {
+		p, err = a.withOwnScripts(r.Root, p)
+	}
 	if err != nil || p == nil || r.Archive && p.Scripts.Archive == "" {
 		return nil, err
 	}
@@ -131,7 +188,7 @@ func (r *WorktreeReview) read() (*worktree.Project, error) {
 type archiveApproval struct{ digest string }
 
 func (a *App) TrustWorktree(r *WorktreeReview) error {
-	p, err := r.read()
+	p, err := r.read(a)
 	if err != nil {
 		return err
 	}
@@ -156,7 +213,7 @@ func (a *App) EndWorktreeReview(r *WorktreeReview) {
 }
 
 func (a *App) reviewedProject(r *WorktreeReview) (*worktree.Project, error) {
-	p, err := r.read()
+	p, err := r.read(a)
 	if err != nil || p == nil {
 		return nil, err
 	}
@@ -184,6 +241,15 @@ func (a *App) reviewedProject(r *WorktreeReview) (*worktree.Project, error) {
 	return nil, r
 }
 
+// setupReview is the review of what a copy from ref, at commit, would run.
+func setupReview(root, ref, commit string) *WorktreeReview {
+	review := &WorktreeReview{Root: root, source: root, Base: ref + " · " + commit, revision: commit}
+	if ref != "HEAD" {
+		review.commit = commit
+	}
+	return review
+}
+
 // PrepareDesktopWorktree is deliberately separate from plugin, bot and remote
 // creation. Only a local user can opt into repository-authored host scripts.
 func (a *App) PrepareDesktopWorktree(w *workspace.Workspace, id string, d WorktreeDraft) (*worktree.Info, error) {
@@ -209,7 +275,24 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 	if err != nil {
 		return nil, err
 	}
+	settings, err := a.Settings()
+	if err != nil {
+		return nil, err
+	}
+	parent, err := a.worktreeParent(root, settings.Git)
+	if err != nil {
+		return nil, err
+	}
+	a.updateMain(ctx, w, root, settings.Git)
 	opts := draftOptions(d, def)
+	if strings.TrimSpace(d.Sparse) == "" && strings.TrimSpace(settings.Git.Sparse) != "" {
+		ref := opts.Base
+		if ref == "" {
+			ref = "HEAD"
+		}
+		opts.Sparse = worktree.DirsIn(root, ref, sparseDirs(settings.Git.Sparse))
+	}
+	d.SkipSetup = d.SkipSetup || def.SkipSetup
 	var p *worktree.Project
 	if !d.SkipSetup {
 		ref := opts.Base
@@ -220,11 +303,7 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 		if err != nil {
 			return nil, err
 		}
-		review := &WorktreeReview{Root: root, source: root, Base: ref + " · " + opts.Base, revision: opts.Base}
-		if ref != "HEAD" {
-			review.commit = opts.Base
-		}
-		p, err = a.reviewedProject(review)
+		p, err = a.reviewedProject(setupReview(root, ref, opts.Base))
 		if err != nil {
 			return nil, err
 		}
@@ -232,10 +311,17 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	info, err := worktree.CreateTask(root, a.Layout.Worktrees(), id, rel, opts)
+	if settings.Git.NameBranches && opts.Branch == "" && d.Topic != "" {
+		opts.Name = a.branchFor(ctx, d.Topic, settings)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info, err := worktree.CreateTask(root, parent, id, rel, opts)
 	if err != nil {
 		return nil, err
 	}
+	info.Placed = a.placed(parent)
 	info.ProjectSetup = !d.SkipSetup
 	if err := ctx.Err(); err != nil {
 		return info, err

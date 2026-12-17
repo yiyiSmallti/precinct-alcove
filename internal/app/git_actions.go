@@ -211,7 +211,7 @@ func (a *App) PrepareGitAction(ws, id string, wt *worktree.Info, state *worktree
 		if err != nil {
 			return task, "", err
 		}
-		r.Runtime = settings.RuntimeFor("")
+		r.Runtime = settings.ProjectRuntime(ws)
 	}
 	tier := permission.Ask
 	if action.Text {

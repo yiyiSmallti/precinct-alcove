@@ -22,7 +22,7 @@ type sourcePanel struct {
 	at                                               sourceLocation
 	managed                                          map[string]bool
 	shell                                            *Shell
-	dir                                              string
+	ws, dir                                          string
 	parent                                           *sourcePanel
 	repo                                             *gitops.Snapshot
 	readOnly                                         bool
@@ -39,8 +39,9 @@ type sourcePanel struct {
 	expanded                                         map[string]bool
 }
 
-func newSource(s *Shell, dir string) *sourcePanel {
-	return &sourcePanel{shell: s, dir: dir, collapsed: map[string]bool{}, more: map[string]int{}}
+// newSource is the panel of a checkout of workspace ws's.
+func newSource(s *Shell, ws, dir string) *sourcePanel {
+	return &sourcePanel{shell: s, ws: ws, dir: dir, collapsed: map[string]bool{}, more: map[string]int{}}
 }
 
 func (s *Shell) sourceControl(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
@@ -55,7 +56,7 @@ func (s *Shell) sourceControl(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		root = root.parent
 	}
 	if root == nil || root.dir != dir || root.at != at {
-		p = newSource(s, dir)
+		p = newSource(s, v.ws.ID, dir)
 		p.at = at
 		st.source = p
 	}
@@ -155,6 +156,9 @@ func (p *sourcePanel) refresh(q *gitops.Request) {
 	if q != nil {
 		p.busy = sourceLabels[q.Action]
 		p.failure, p.notice = "", ""
+		if repo != nil {
+			repo.Config = p.shell.settings.Project(p.ws).GitConfig()
+		}
 	}
 	go func() {
 		var opErr error

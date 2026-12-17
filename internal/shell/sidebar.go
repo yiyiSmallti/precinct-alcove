@@ -70,7 +70,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			b := railButton(c, pal, icSidebar, label, false)
 			sum := s.waitingSummary("")
 			s.setDockBadge(sum.n, false)
-			if !shown && sum.n > 0 {
+			if (!shown || s.navHidden(navBoard)) && sum.n > 0 {
 				tip := fmt.Sprintf(tx("待处理 %d 件"), sum.n)
 				b.Tooltip(label + " · " + tip)
 				ui.Box(c).Size(8, 8).Radius(radS).Background(sum.tone(c, pal)).Absolute().Right(2).Top(2).Label(tip)
@@ -90,18 +90,23 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
-		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
-			b := railButton(c, pal, icPuzzle, s.extensionText("plugins", tx("插件")), s.underPlugins())
-			if s.pluginUpdatesAvailable() {
-				b.Tooltip(tx("插件有更新"))
-				// An update is news, not a failure: red is only for what failed.
-				ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Absolute().Right(2).Top(2).Label(tx("插件有更新"))
-			}
-			if b.Clicked() {
-				s.openPlugins()
-			}
-		})
+		if !s.navHidden(navPlugins) {
+			ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
+				b := railButton(c, pal, icPuzzle, s.extensionText("plugins", tx("插件")), s.underPlugins())
+				if s.pluginUpdatesAvailable() {
+					b.Tooltip(tx("插件有更新"))
+					// An update is news, not a failure: red is only for what failed.
+					ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Absolute().Right(2).Top(2).Label(tx("插件有更新"))
+				}
+				if b.Clicked() {
+					s.openPlugins()
+				}
+			})
+		}
 		for _, m := range s.morePages() {
+			if s.navHidden(m.key) {
+				continue
+			}
 			ic := m.ic
 			if ic == nil {
 				ic = icChat
@@ -112,7 +117,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
-		if railButton(c, pal, icBulb, tx("反馈"), s.feedback.open).Clicked() {
+		if !s.navHidden(navFeedback) && railButton(c, pal, icBulb, tx("反馈"), s.feedback.open).Clicked() {
 			s.openFeedback()
 		}
 		b := railButton(c, pal, icGear, s.shortcutTip(s.extensionText("settings", tx("设置")), "settings"), s.page == PageSettings)
@@ -159,43 +164,23 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		ui.Box(c).Height(4)
 		s.indexRow(c, pal)
 		ui.Box(c).Height(4)
-		// 看板 holds what waits on the user too: its count is 待处理's, in
-		// its one colour (waitSum), whatever it holds.
-		sum := s.waitingSummary("")
-		n, tone := sum.n, sum.tone(c, pal)
-		waiting := false
-		board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting, func() {
-			// The badge says there is something; the icon stays the page's.
-			ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, tx("看板")).FontSize(13).Grow(1)
-			if n > 0 {
-				b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
-					Cursor(ui.CursorPointer).Focusable().Label(txn("查看 %d 件待处理事项", n)).Tooltip(s.shortcutTip(tx("待处理"), "waiting"))
-				b.Children(func() { countTag(c, tone, n) })
-				waiting = b.Clicked()
-			}
-		})
-		// 看板 opens where the work for the user is: on 待处理 while
-		// anything waits (the badge's count), else on its tasks. Being on
-		// 看板 already, the row keeps the view the user chose.
-		switch {
-		case waiting || board && n > 0 && s.page != PageTasks && s.page != PageWaiting:
-			s.showWaiting()
-		case board && s.page != PageWaiting:
-			s.page = PageTasks
+		if !s.navHidden(navBoard) {
+			s.boardNav(c, pal)
 		}
-		if navRow(c, pal, "automations", icClock, tx("自动化"), s.page == PageAutomations) {
+		if !s.navHidden(navAutomations) && navRow(c, pal, "automations", icClock, tx("自动化"), s.page == PageAutomations) {
 			s.openAutomationsPage()
 		}
-		if navRow(c, pal, PageIssues, icIssue, "Issue", s.page == PageIssues) {
+		if !s.navHidden(PageIssues) && navRow(c, pal, PageIssues, icIssue, "Issue", s.page == PageIssues) {
 			s.openIssuesPage()
 		}
-		if s.cloisterMember.joined() {
+		if s.cloisterMember.joined() && !s.navHidden(PageCloister) {
 			if navRow(c, pal, PageCloister, icBoard, tx("连廊"), s.page == PageCloister) {
 				s.openCloisterPage()
 			}
 		}
-		s.historyNav(c, pal)
+		if !s.navHidden(navHistory) {
+			s.historyNav(c, pal)
+		}
 		s.botSection(c, pal)
 	})
 	// Keep the view menu reachable even at the end of a long list.
@@ -252,6 +237,36 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			}
 		})
 	})
+}
+
+// boardNav is 看板's row, with the count of what waits on the user.
+func (s *Shell) boardNav(c *ui.Context, pal *palette) {
+	t := c.Theme()
+	// 看板 holds what waits on the user too: its count is 待处理's, in
+	// its one colour (waitSum), whatever it holds.
+	sum := s.waitingSummary("")
+	n, tone := sum.n, sum.tone(c, pal)
+	waiting := false
+	board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting, func() {
+		// The badge says there is something; the icon stays the page's.
+		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
+		ui.Text(c, tx("看板")).FontSize(13).Grow(1)
+		if n > 0 {
+			b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
+				Cursor(ui.CursorPointer).Focusable().Label(txn("查看 %d 件待处理事项", n)).Tooltip(s.shortcutTip(tx("待处理"), "waiting"))
+			b.Children(func() { countTag(c, tone, n) })
+			waiting = b.Clicked()
+		}
+	})
+	// 看板 opens where the work for the user is: on 待处理 while
+	// anything waits (the badge's count), else on its tasks. Being on
+	// 看板 already, the row keeps the view the user chose.
+	switch {
+	case waiting || board && n > 0 && s.page != PageTasks && s.page != PageWaiting:
+		s.showWaiting()
+	case board && s.page != PageWaiting:
+		s.page = PageTasks
+	}
 }
 
 // sideFadeH is the sidebar list's fade over the device bar: taller than a
@@ -470,7 +485,7 @@ func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 		s.wsGroup(c, pal, w.ID, w.Name, s.wsIcon(w))
 	}
 	if s.scratchID != "" && s.scope != scopeOrg {
-		s.wsGroup(c, pal, s.scratchID, tx(scratchName), wsKinds[wsDefault].icon)
+		s.wsGroup(c, pal, s.scratchID, tx(scratchName), s.wsIcon(workspace.Workspace{ID: s.scratchID}))
 	}
 	if len(org) > 0 && s.scope == scopeAll {
 		ui.Row(c).Height(pal.rowH).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
@@ -638,7 +653,7 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		head.Background(pal.hover)
 	}
 	head.Children(func() {
-		ui.Icon(c, ic).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+		ui.Icon(c, ic).Size(14, 14).TextColor(s.wsTint(c, id, t.TextMuted)).Shrink(0)
 		ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if len(v.tasks) > 0 {
 			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
@@ -658,6 +673,13 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 			s.wsFolded = map[string]bool{}
 		}
 		s.wsFolded[id] = !folded
+	}
+	if v.ws.OwnerName() == workspace.Personal {
+		head.ContextMenu(func(m *ui.Menu) {
+			if m.Item(tx("项目设置")).Chosen() {
+				s.openProjectSettings(id)
+			}
+		})
 	}
 	if folded || len(v.tasks) == 0 {
 		return
@@ -711,7 +733,12 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		return
 	}
 	title := taskTitle(tk)
-	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(pal.rowH).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
+	detail := s.deviceSettings().Interface.TaskDetail
+	rowH := pal.rowH
+	if detail {
+		rowH += 16
+	}
+	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(rowH).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
 	s.sideRowSeen(r)
 	if s.settings.SidebarGTD {
@@ -724,9 +751,20 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		txt := ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if tk.meta.Unread {
-			txt.FontWeight(600)
+		name := func() ui.Element {
+			txt := ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").MinWidth(0)
+			if tk.meta.Unread {
+				txt.FontWeight(600)
+			}
+			return txt
+		}
+		if detail {
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				name()
+				ui.Text(c, taskDetail(tk, row.status)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+			})
+		} else {
+			name().Grow(1)
 		}
 		s.spaceTaskBadge(c, pal, tk)
 		s.executionMenu(c, pal, v, tk, row.series)
