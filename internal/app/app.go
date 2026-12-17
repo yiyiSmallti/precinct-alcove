@@ -241,7 +241,6 @@ type Settings struct {
 	Onboarding OnboardingSettings `json:"onboarding,omitzero"`
 	Tips       TipsSettings       `json:"tips,omitzero"`
 	// Each is declared in its own settings_*.go.
-	Terminal  TerminalOptions  `json:"terminalOptions,omitzero"`
 	Chat      ChatOptions      `json:"chatOptions,omitzero"`
 	Browser   BrowserOptions   `json:"browserOptions,omitzero"`
 	Git       GitOptions       `json:"gitOptions,omitzero"`

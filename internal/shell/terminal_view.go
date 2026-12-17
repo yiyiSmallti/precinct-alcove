@@ -107,7 +107,11 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			}
 		case ts.term != nil:
 			if button(c, btnSecondary, tx("结束终端")).Label(tx("结束终端")).Tooltip(tx("结束整个终端会话")).Clicked() {
-				s.hangUp(v, tk)
+				if s.termPrefs().active.ConfirmClose && ts.alive() {
+					ts.ending = true
+				} else {
+					s.hangUp(v, tk)
+				}
 			}
 		case meta.Exited && !ts.launching && tk.meta.HandedTo != "":
 			if to := tk.meta.HandedTo; to != "-" && button(c, btnPrimary, tx("去接手的会话")).Clicked() {
@@ -139,6 +143,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			}
 		})
 	}})
+	if ts.ending {
+		s.endTerminalDialog(c, pal, v, tk)
+	}
 	s.sideColumn(c, pal, v, tk, func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			switch {
@@ -155,6 +162,30 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			}
 		})
 	})
+}
+
+// endTerminalDialog asks before the program in tk is ended.
+func (s *Shell) endTerminalDialog(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	ts := tk.term
+	open := ts.alive()
+	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
+		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
+		panel.Key("terminal-end").Width(400).MaxWidthPercent(92).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip().Label(tx("结束这个终端？"))
+		ui.Column(c).Padding(20).Gap(12).Children(func() {
+			heading(c, tx("结束这个终端？"), headingCard)
+			ui.Text(c, tx("里面的程序还在运行，结束后会停止。")).FontSize(13).TextColor(pal.subtle)
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				if button(c, btnGhost, tx("取消")).Clicked() {
+					open = false
+				}
+				if button(c, btnDanger, tx("确认结束")).Clicked() {
+					open = false
+					s.hangUp(v, tk)
+				}
+			})
+		})
+	})
+	ts.ending = open
 }
 
 // termViewSwitch draws the segmented 「客户端 / 终端」 switch in a rich

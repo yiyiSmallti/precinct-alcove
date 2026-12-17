@@ -44,6 +44,20 @@ func (d *workspaceDesk) screenVisible(tk *taskView) bool {
 	return g != nil && g.Active == key && (!d.layout.Zoom || d.layout.Focus == g.ID)
 }
 
+// inactiveScreen reports whether the session's screen is in a split other
+// than the one in use.
+func (d *workspaceDesk) inactiveScreen(id string) bool {
+	if d.layout == nil || d.secondary {
+		return false
+	}
+	for _, t := range []tabs.Tab{{Kind: tabs.Terminal, TaskID: id}, deskTask(id)} {
+		if g, _ := d.layout.Find(t.Key()); g != nil && g.Active == t.Key() {
+			return g.ID != d.layout.Focus
+		}
+	}
+	return false
+}
+
 func (d *workspaceDesk) focusTerminal(id string) {
 	d.focusKey(tabs.Tab{Kind: tabs.Terminal, TaskID: id}.Key())
 }

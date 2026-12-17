@@ -3,9 +3,12 @@
 package termconfig
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +30,26 @@ type Config struct {
 	Colors   Colors
 	Themes   map[string]Colors
 	Commands []Command
+
+	// What Default sets applies to a file written before a field was.
+	Weight     int // 100 to 900
+	Ligatures  bool
+	PadX, PadY float32
+	Scroll     float32 // multiplies the wheel and the touchpad
+	Contrast   float32 // WCAG ratio, 1 leaves colors alone
+	// CursorOpacity and InactiveOpacity are shares of 1; the second is of a
+	// terminal in a split that is not the active one.
+	CursorOpacity, InactiveOpacity float32
+
+	RightPaste     bool // a secondary click pastes
+	HoverFocus     bool
+	HideMouse      bool // while typing
+	ClipboardWrite bool // programs may write the clipboard (OSC 52)
+	TrimCopy       bool // drop the indent all copied lines share
+	ConfirmClose   bool
+	ScopeHistory   bool // one shell history per folder
+
+	root string
 }
 
 type Colors map[string]string
@@ -71,7 +94,8 @@ func (q Command) Input(cmd bool) string {
 }
 
 func Default() Config {
-	return Config{Size: 14, Height: 1, Cursor: "block", Blink: true, Rows: 5000, Colors: Colors{}, Themes: map[string]Colors{}}
+	return Config{Size: 14, Height: 1, Cursor: "block", Blink: true, Rows: 5000, Colors: Colors{}, Themes: map[string]Colors{},
+		Weight: 400, Ligatures: true, PadX: 6, PadY: 4, Scroll: 1, Contrast: 1, CursorOpacity: 1, InactiveOpacity: 1, ClipboardWrite: true}
 }
 
 func (p Config) Validate() error {
@@ -93,6 +117,21 @@ func (p Config) Validate() error {
 	case "", "left", "right":
 	default:
 		return errors.New("未知 Option 键设置")
+	}
+	if p.Weight < 100 || p.Weight > 900 {
+		return errors.New("字重范围为 100 至 900")
+	}
+	if !(p.PadX >= 0 && p.PadX <= 64 && p.PadY >= 0 && p.PadY <= 64) {
+		return errors.New("内边距范围为 0 至 64")
+	}
+	if !(p.Scroll >= 0.25 && p.Scroll <= 5) {
+		return errors.New("滚动速度范围为 0.25 至 5 倍")
+	}
+	if !(p.Contrast >= 1 && p.Contrast <= 21) {
+		return errors.New("对比度范围为 1 至 21")
+	}
+	if !(p.CursorOpacity >= 0 && p.CursorOpacity <= 1 && p.InactiveOpacity >= 0.1 && p.InactiveOpacity <= 1) {
+		return errors.New("不透明度超出范围")
 	}
 	for _, v := range p.Colors {
 		if Hex(v) == "" {
@@ -121,7 +160,47 @@ func Read(root string) (Config, error) {
 	if p.Themes == nil {
 		p.Themes = map[string]Colors{}
 	}
+	p.root = root
 	return p, nil
+}
+
+// Clone is p sharing nothing with it that may be changed in place.
+func (p Config) Clone() Config {
+	p.Colors, p.Themes = maps.Clone(p.Colors), maps.Clone(p.Themes)
+	return p
+}
+
+// HistoryDir is the folder that keeps the shell history of the terminals
+// opened in dir, made when missing; "" keeps the shell's own.
+func (p Config) HistoryDir(dir string) string {
+	if !p.ScopeHistory || p.root == "" || dir == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(dir)))
+	folder, err := filepath.Abs(filepath.Join(p.root, "terminal-history", hex.EncodeToString(sum[:8])))
+	if err != nil || os.MkdirAll(folder, 0o700) != nil {
+		return ""
+	}
+	return folder
+}
+
+// TrimIndent drops the spaces every line of text that is not blank begins
+// with: the margin an agent draws its output behind.
+func TrimIndent(text string) string {
+	lines := strings.Split(text, "\n")
+	indent := -1
+	for _, line := range lines {
+		if rest := strings.TrimLeft(line, " "); rest != "" && rest != "\r" && (indent < 0 || len(line)-len(rest) < indent) {
+			indent = len(line) - len(rest)
+		}
+	}
+	if indent <= 0 {
+		return text
+	}
+	for i, line := range lines {
+		lines[i] = line[min(indent, len(line)-len(strings.TrimLeft(line, " "))):]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Keep future fields on the file and on surviving command records.

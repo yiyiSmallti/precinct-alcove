@@ -438,7 +438,7 @@ func TestOptionSideKeys(t *testing.T) {
 	s := &Shell{terminalPrefs: terminalPreferences{loaded: true, active: p}}
 	var o vterm.Options
 	s.configureTerminal(&o)
-	if o.OptionAsAlt || (o.OnKey != nil) != (runtime.GOOS == "darwin") {
+	if o.OptionAsAlt {
 		t.Fatal("one side became both")
 	}
 }

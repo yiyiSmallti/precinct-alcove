@@ -137,3 +137,29 @@ func TestTerminalOptionSideImport(t *testing.T) {
 		t.Fatal("an unknown side was accepted")
 	}
 }
+
+func TestTrimIndent(t *testing.T) {
+	for in, want := range map[string]string{
+		"  a\n    b\n\n  c": "a\n  b\n\nc",
+		"a\n  b":            "a\n  b",
+		"  a\r\n\r\n  b\r":  "a\r\n\r\nb\r",
+		"  \n ":             "  \n ",
+	} {
+		if got := TrimIndent(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A file from before a field was keeps what terminals did then.
+func TestOldFileKeepsDefaults(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "terminal.json"), []byte(`{"Size":18}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Read(root)
+	d := Default()
+	if err != nil || p.Size != 18 || p.Weight != d.Weight || !p.Ligatures || p.PadX != d.PadX || p.Scroll != 1 || !p.ClipboardWrite || p.InactiveOpacity != 1 {
+		t.Fatalf("%+v %v", p, err)
+	}
+}

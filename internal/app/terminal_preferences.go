@@ -27,7 +27,7 @@ func TerminalCommand(l termsess.Launch, p termconfig.Config) []string {
 			}
 		} else {
 			l.LoginShell = p.Shell
-			instrumentShell(&l)
+			instrumentShell(&l, p.HistoryDir(l.Dir))
 		}
 	}
 	return l.Command()
@@ -70,15 +70,27 @@ func windowsShell(choice, dir string) []string {
 // Shell startup is scoped to one interactive PTY. The login process still
 // goes through Launch.Command (including its env -u list). No user startup
 // file is edited. Bash 4.4+ expands PS0 immediately before each command.
-func instrumentShell(l *termsess.Launch) {
+//
+// history, when set, is the folder the shell keeps its history in instead
+// of the user's own file. bash and fish take it from the environment; zsh
+// after the user's startup files, which commonly set HISTFILE.
+func instrumentShell(l *termsess.Launch, history string) {
 	sh := l.LoginShell
 	if sh == "" {
 		sh = termsess.LoginShell()
 	}
+	var env []string
 	switch filepath.Base(sh) {
 	case "bash":
 		if _, set := os.LookupEnv("PS0"); !set {
-			l.Argv = []string{"/usr/bin/env", "PS0=\x1b]133;C\x07", sh, "-l"}
+			env = append(env, "PS0=\x1b]133;C\x07")
+		}
+		if history != "" {
+			env = append(env, "HISTFILE="+filepath.Join(history, "bash_history"))
+		}
+	case "fish":
+		if history != "" {
+			env = append(env, "fish_history=alcove_"+filepath.Base(history))
 		}
 	case "zsh":
 		if l.SettingsFile == "" || !filepath.IsAbs(l.SettingsFile) {
@@ -88,11 +100,16 @@ func instrumentShell(l *termsess.Launch) {
 		if err := fsutil.WriteFile(filepath.Join(dir, ".zshenv"), []byte(terminalZshEnv), 0600); err != nil {
 			return
 		}
-		args := []string{"/usr/bin/env", "ZDOTDIR=" + dir}
+		env = append(env, "ZDOTDIR="+dir)
 		if original, ok := os.LookupEnv("ZDOTDIR"); ok {
-			args = append(args, "ALCOVE_ORIGINAL_ZDOTDIR="+original)
+			env = append(env, "ALCOVE_ORIGINAL_ZDOTDIR="+original)
 		}
-		l.Argv = append(args, sh, "-l")
+		if history != "" {
+			env = append(env, "ALCOVE_HISTFILE="+filepath.Join(history, "zsh_history"))
+		}
+	}
+	if len(env) > 0 {
+		l.Argv = append(append([]string{"/usr/bin/env"}, env...), sh, "-l")
 	}
 }
 
@@ -119,5 +136,15 @@ if [[ -o interactive ]]; then
   }
   preexec_functions+=(__alcove_before_command)
   precmd_functions+=(__alcove_before_prompt)
+  if [[ -n "${ALCOVE_HISTFILE-}" ]]; then
+    typeset -g __alcove_histfile="$ALCOVE_HISTFILE"
+    __alcove_scope_history() {
+      precmd_functions=(${precmd_functions:#__alcove_scope_history})
+      builtin fc -p "$__alcove_histfile"
+      unset __alcove_histfile
+    }
+    precmd_functions+=(__alcove_scope_history)
+  fi
 fi
+unset ALCOVE_HISTFILE
 `
