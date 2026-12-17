@@ -9,7 +9,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
-	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 type recoveryState struct {
@@ -20,7 +19,22 @@ type recoveryState struct {
 	lastBeat, settleUntil time.Time
 	offline               bool
 	slots                 chan struct{}
+	// ctx ends when Alcove quits (StopRecovery), quit ends it.
+	ctx  context.Context
+	quit context.CancelFunc
 }
+
+const (
+	// maxRepeats is how many continuations in a row may end the same way
+	// before the user is asked.
+	maxRepeats = 3
+	// maxLimitRepeats is the same for a usage limit that had not lifted.
+	maxLimitRepeats = 4
+	// workedLongEnough is a continuation that got somewhere before it
+	// ended: what came before it no longer counts.
+	workedLongEnough = 10 * time.Minute
+	maxOpens         = 3
+)
 
 type recoveryPhase uint8
 
@@ -42,6 +56,9 @@ type turnWatch struct {
 	child                    string
 	stalled, retry, idleOnly bool
 	cancel                   context.CancelFunc
+	from                     int       // the turn's first entry in the session
+	began                    time.Time // when the turn was seen running
+	opens                    int       // failed attempts to reopen the session
 }
 
 func turnRecord(v *wsView, t *taskView) app.RecoveryTurn {
@@ -61,7 +78,11 @@ func (s *Shell) StartRecovery() {
 		if s.startErr != "" || s.recovery.store != nil || s.quitting.Load() {
 			return
 		}
-		s.recovery = recoveryState{store: store, offline: offline, turns: map[*taskView]*turnWatch{}, slots: make(chan struct{}, 3), lastBeat: s.nowT()}
+		if store.Damaged != "" {
+			s.notice = store.Damaged
+		}
+		ctx, quit := context.WithCancel(context.Background())
+		s.recovery = recoveryState{ctx: ctx, quit: quit, store: store, offline: offline, turns: map[*taskView]*turnWatch{}, slots: make(chan struct{}, 3), lastBeat: s.nowT()}
 		s.withLocalState(func() {
 			for _, r := range store.Turns {
 				v := s.view(r.Workspace)
@@ -69,7 +90,9 @@ func (s *Shell) StartRecovery() {
 					continue
 				}
 				t := v.tasks[r.Session]
-				if t == nil || t.session.Running() || t.starting || !r.Matches(turnRecord(v, t)) || !s.App.ManagedTask(t.meta) {
+				// An executor's plugin may register long after the window is up,
+				// or on its third try: until then nothing is known to be wrong.
+				if t == nil || t.session.Running() || t.starting || !s.App.ManagedTask(t.meta) && !s.App.AwaitsProvider(t.meta) {
 					s.persistTurn(r, false)
 					continue
 				}
@@ -82,6 +105,7 @@ func (s *Shell) StartRecovery() {
 				if !w.due.IsZero() {
 					s.scheduleTurn(v, t, w)
 				}
+				s.freshRecord(v, t, w)
 			}
 		})
 		s.scheduleBeat()
@@ -95,8 +119,14 @@ func (s *Shell) StopRecovery() {
 	if s.recovery.beat != nil {
 		s.recovery.beat.Stop()
 	}
-	for _, w := range s.recovery.turns {
+	for t, w := range s.recovery.turns {
 		w.detach()
+		if v := s.views[w.record.Workspace]; v != nil && w.phase == observing && t.session.Running() {
+			s.noteUnsettled(v, t, w)
+		}
+	}
+	if s.recovery.quit != nil {
+		s.recovery.quit()
 	}
 	s.mu.Unlock()
 	s.recovery.workers.Wait()
@@ -115,13 +145,16 @@ func (w *turnWatch) detach() {
 
 func (s *Shell) autoAllowed(w *turnWatch) bool {
 	store := s.recovery.store
+	if w.record.Approved {
+		return true
+	}
 	if w.record.Confirm {
 		return false
 	}
 	if !w.record.Reset.IsZero() {
-		return !store.ManualLimit
+		return !store.ManualLimit && w.record.LimitFailures <= maxLimitRepeats
 	}
-	return !store.ManualResume && w.record.NetworkFailures <= 3
+	return !store.ManualResume && w.record.NetworkFailures <= maxRepeats && w.record.Crashes <= maxRepeats
 }
 
 func (s *Shell) persistTurn(r app.RecoveryTurn, keep bool) bool {
@@ -163,16 +196,16 @@ func (s *Shell) observeTurn(v *wsView, t *taskView, e alrt.Event, wasRunning boo
 		r := turnRecord(v, t)
 		if w != nil {
 			if w.phase == submittingResume {
-				r.NetworkFailures = w.record.NetworkFailures
+				r.NetworkFailures, r.LimitFailures, r.Crashes = w.record.NetworkFailures, w.record.LimitFailures, w.record.Crashes
 			}
 			if w.timer != nil {
 				w.timer.Stop()
 			}
 		}
-		r.Confirm = v.waiting(t) || t.run != nil
-		w = &turnWatch{record: r}
+		w = &turnWatch{record: r, from: prev, began: s.nowT()}
+		w.record.Confirm = s.unsettled(v, t, w)
 		s.recovery.turns[t] = w
-		s.persistTurn(r, true)
+		s.persistTurn(w.record, true)
 		s.saveTranscript(v, t)
 	}
 	if w == nil {
@@ -190,16 +223,11 @@ func (s *Shell) observeTurn(v *wsView, t *taskView, e alrt.Event, wasRunning boo
 	if w.phase == observing {
 		w.stalled = false
 	}
-	if (t.session.Running() || w.phase == openingSession) && !w.record.Confirm {
-		for _, item := range t.session.Entries[min(prev, len(t.session.Entries)):] {
-			if item.Kind == events.Tool {
-				s.requireConsent(t)
-				break
-			}
-		}
-		if t.session.AgentsRunning() > 0 || v.waiting(t) {
-			s.requireConsent(t)
-		}
+	// Saved as soon as a step may have an effect, for Alcove itself may be
+	// the next to go; that it is over is saved with the next beat.
+	if w.phase == observing && !w.record.Confirm && t.session.Running() && !t.session.TurnEnded() &&
+		(e.Method != "session.live" || len(t.session.Entries) != prev) && s.unsettled(v, t, w) {
+		s.requireConsent(t)
 	}
 	// A cold resume may deliver the end that was written just before the
 	// desktop crashed. Do not continue an already settled turn.
@@ -211,23 +239,38 @@ func (s *Shell) observeTurn(v *wsView, t *taskView, e alrt.Event, wasRunning boo
 	}
 	if t.session.TurnEnded() && e.Method == "session.event" && w.phase == observing {
 		reset, network := app.TurnFailure(e.Params, s.nowT())
+		if reset.IsZero() && !network {
+			s.forgetTurn(t)
+			return
+		}
+		// The turn ended by itself: the session holds every result that
+		// came, and only a step without one is in doubt.
+		w.record.Confirm = s.unsettled(v, t, w)
+		s.forgiveOld(w)
 		switch {
 		case !reset.IsZero():
-			w.record.NetworkFailures = 0
+			w.record.LimitFailures++
 			w.record.Reset, w.due = reset, reset
+			// The limit had not lifted when its own time came: ask the
+			// service less and less often.
+			if n := w.record.LimitFailures; n > 1 {
+				if at := s.nowT().Round(0).Add(time.Minute << min(n-2, 5)); at.After(reset) {
+					w.record.Reset, w.due = at, at
+				}
+			}
 		case network:
 			w.record.NetworkFailures++
 			w.due = s.nowT().Add(10 * time.Second << min(w.record.NetworkFailures-1, 3))
 			w.note = "模型连接中断，等待重新连接"
-		default:
-			s.forgetTurn(t)
-			return
 		}
 		w.phase = pendingResume
 		if !s.autoAllowed(w) {
 			w.phase = awaitingConsent
 		}
-		if w.record.NetworkFailures > 3 {
+		switch {
+		case !reset.IsZero() && w.record.LimitFailures > maxLimitRepeats:
+			w.note = "多次到点后仍受限额限制，已暂停自动继续"
+		case reset.IsZero() && w.record.NetworkFailures > maxRepeats:
 			w.note = "多次重连失败，请检查网络和模型服务地址"
 		}
 		s.persistTurn(w.record, true)
@@ -262,8 +305,13 @@ func (s *Shell) lostTurn(v *wsView, t *taskView, id string, err error) {
 	} else if !w.record.Reset.IsZero() || w.phase == awaitingConsent {
 		return
 	}
-	if w.phase == submittingResume {
+	switch {
+	case w.phase == submittingResume:
 		w.record.Confirm = true
+	case w.phase == observing && !w.idleOnly:
+		w.record.Confirm = s.unsettled(v, t, w)
+		s.forgiveOld(w)
+		w.record.Crashes++
 	}
 	w.detach()
 	w.note = crash.Error()
@@ -278,14 +326,19 @@ func (s *Shell) lostTurn(v *wsView, t *taskView, id string, err error) {
 		w.record.Confirm = true
 		s.persistTurn(w.record, true)
 		w.phase = awaitingConsent
-	} else if !w.idleOnly && !s.autoAllowed(w) {
-		w.phase = awaitingConsent
+	} else if !w.idleOnly {
+		if !s.autoAllowed(w) {
+			w.phase = awaitingConsent
+		}
+		s.persistTurn(w.record, true)
 	}
 	s.scheduleTurn(v, t, w)
 }
 
 func (s *Shell) scheduleTurn(v *wsView, t *taskView, w *turnWatch) {
-	if w.phase != pendingResume {
+	// A turn that needs the user's word says so when its limit lifts.
+	waits := w.phase == awaitingConsent && !w.record.Reset.IsZero() && w.due.After(s.nowT())
+	if w.phase != pendingResume && !waits {
 		return
 	}
 	if w.timer != nil {
@@ -299,8 +352,49 @@ func (s *Shell) scheduleTurn(v *wsView, t *taskView, w *turnWatch) {
 func (s *Shell) canResume(v *wsView, t *taskView, w *turnWatch) bool {
 	return !s.quitting.Load() && s.views[v.ws.ID] == v && v.tasks[t.meta.ID] == t &&
 		s.recovery.turns[t] == w && !t.starting && !t.stopping && !t.session.Running() &&
-		!t.merging && !v.waiting(t) && !s.readOnly(t) && !s.waitingFor(v, t) &&
-		t.meta.HandedTo == "" && t.meta.HeldBy == "" && w.record.Matches(turnRecord(v, t))
+		!v.waiting(t) && s.resumeBlocked(v, t) == ""
+}
+
+// resumeBlocked is why a turn cannot go on now, in the user's words.
+func (s *Shell) resumeBlocked(v *wsView, t *taskView) string {
+	switch {
+	case s.App.AwaitsProvider(t.meta):
+		return "等待执行者就绪，可在插件设置里查看它的状态"
+	case t.merging:
+		return "正在合并改动"
+	case s.readOnly(t) || t.meta.HandedTo != "" || t.meta.HeldBy != "":
+		return "这个对话现在由别处使用"
+	case s.waitingFor(v, t):
+		return "已有消息在等待运行时"
+	}
+	return ""
+}
+
+// freshRecord takes up a permission tier, executor or folder changed since
+// the turn was cut off. It then goes on under the new ones, which the user
+// confirms; false says so.
+func (s *Shell) freshRecord(v *wsView, t *taskView, w *turnWatch) bool {
+	now := turnRecord(v, t)
+	if w.record.Matches(now) {
+		return true
+	}
+	w.record = w.record.Rebase(now)
+	if w.idleOnly {
+		return true
+	}
+	if w.phase == pendingResume || w.phase == awaitingConsent {
+		w.record.Confirm, w.record.Approved = true, false
+		w.phase, w.note = awaitingConsent, "权限或执行者已更改，将按新的设置继续"
+	}
+	s.persistTurn(w.record, true)
+	return w.phase == observing
+}
+
+// forgiveOld starts the counts over when the turn worked for a while.
+func (s *Shell) forgiveOld(w *turnWatch) {
+	if !w.began.IsZero() && s.nowT().Sub(w.began) >= workedLongEnough {
+		w.record.NetworkFailures, w.record.LimitFailures, w.record.Crashes = 0, 0, 0
+	}
 }
 
 // A local executor can work without a network interface. Delay only
@@ -310,7 +404,19 @@ func (s *Shell) waitingForNetwork(w *turnWatch) bool {
 }
 
 func (s *Shell) resumeDue(v *wsView, t *taskView, w *turnWatch) {
-	if w.phase != pendingResume || !s.canResume(v, t, w) {
+	if w.phase == awaitingConsent && s.recovery.turns[t] == w && !w.record.Reset.IsZero() && !w.due.IsZero() && !s.nowT().Before(w.due) {
+		w.due = time.Time{}
+		if t.meta.ID != v.current || s.page != pageWS+v.ws.ID {
+			t.meta.Unread = true
+		}
+		go s.App.RecoveryAlert(t.meta.ID, "用量已重置，有任务等你确认继续")
+		return
+	}
+	if w.phase != pendingResume || !s.canResume(v, t, w) || !s.freshRecord(v, t, w) {
+		return
+	}
+	if !s.App.ManagedTask(t.meta) {
+		s.forgetTurn(t) // its executor came back as a native one
 		return
 	}
 	now := s.nowT()
@@ -324,13 +430,33 @@ func (s *Shell) resumeDue(v *wsView, t *taskView, w *turnWatch) {
 	s.openForResume(v, t, w, false)
 }
 
+// confirmResume is the user's word to go on: at once, or when the limit has
+// lifted, for asking sooner only runs into it again.
+func (s *Shell) confirmResume(v *wsView, t *taskView, w *turnWatch) {
+	if s.recovery.turns[t] != w || w.phase != awaitingConsent && w.phase != pendingResume {
+		return
+	}
+	s.freshRecord(v, t, w)
+	w.opens = 0
+	w.record.NetworkFailures, w.record.LimitFailures, w.record.Crashes = 0, 0, 0
+	if w.record.Reset.After(s.nowT()) {
+		w.record.Confirm, w.record.Approved = false, true
+		w.phase, w.note, w.due = pendingResume, "", w.record.Reset
+		s.persistTurn(w.record, true)
+		s.scheduleTurn(v, t, w)
+		return
+	}
+	s.openForResume(v, t, w, true)
+}
+
 func (s *Shell) openForResume(v *wsView, t *taskView, w *turnWatch, manual bool) {
 	if !s.canResume(v, t, w) {
 		return
 	}
 	w.detach()
 	w.phase = openingSession
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	w.from = len(t.session.Entries)
+	ctx, cancel := context.WithTimeout(s.recovery.ctx, 90*time.Second)
 	w.cancel = cancel
 	r, slots := w.record, s.recovery.slots
 	s.recovery.workers.Add(1)
@@ -357,8 +483,16 @@ func (s *Shell) openForResume(v *wsView, t *taskView, w *turnWatch, manual bool)
 					return
 				}
 				w.cancel = nil
+				if s.quitting.Load() {
+					return
+				}
+				if !r.Matches(turnRecord(v, t)) {
+					w.phase = awaitingConsent
+					s.freshRecord(v, t, w)
+					return
+				}
 				if err != nil || !s.canResume(v, t, w) || p.Stopping() || s.App.Runtimes.ByID(p.ID) != p {
-					if s.quitting.Load() {
+					if s.reopenLater(v, t, w, err, manual) {
 						return
 					}
 					w.phase, w.note = awaitingConsent, "无法恢复原会话，请检查执行者后重试"
@@ -380,8 +514,19 @@ func (s *Shell) openForResume(v *wsView, t *taskView, w *turnWatch, manual bool)
 					s.forgetTurn(t)
 					return
 				}
-				if !manual && (!s.autoAllowed(w) || s.waitingForNetwork(w) || s.nowT().Before(s.recovery.settleUntil)) || !r.Confirm && w.record.Confirm {
+				// The replay may show a step the last run never saw the end of.
+				if !r.Confirm && s.unsettled(v, t, w) {
+					s.requireConsent(t)
+				}
+				if !r.Confirm && w.record.Confirm {
 					w.phase = awaitingConsent
+					return
+				}
+				if !manual && (!s.autoAllowed(w) || s.waitingForNetwork(w) || s.nowT().Before(s.recovery.settleUntil)) {
+					w.phase = pendingResume
+					if !s.autoAllowed(w) {
+						w.phase = awaitingConsent
+					}
 					return
 				}
 				s.submitResume(v, t, w, p)
@@ -390,16 +535,32 @@ func (s *Shell) openForResume(v *wsView, t *taskView, w *turnWatch, manual bool)
 	}()
 }
 
+// reopenLater tries a session that could not be reopened again, a few times:
+// the executor's first start after an update or a wake often fails.
+func (s *Shell) reopenLater(v *wsView, t *taskView, w *turnWatch, err error, manual bool) bool {
+	if err == nil || manual || errors.Is(err, app.ErrTurnChanged) || errors.Is(err, alrt.ErrLocalDisabled) {
+		return false
+	}
+	if w.opens++; w.opens > maxOpens {
+		return false
+	}
+	w.phase, w.due = pendingResume, s.nowT().Add(5*time.Second<<(w.opens-1))
+	w.note = "启动失败，稍后重试（" + describe(err) + "）"
+	s.scheduleTurn(v, t, w)
+	return true
+}
+
 // Persist the claim before writing. A crash between the write and its
 // acknowledgement is ambiguous and must never result in a second send.
 func (s *Shell) submitResume(v *wsView, t *taskView, w *turnWatch, p *alrt.Process) {
 	claim := w.record
-	claim.Confirm = true
+	claim.Confirm, claim.Approved = true, false
 	if !s.persistTurn(claim, true) {
 		w.phase = awaitingConsent
 		return
 	}
 	w.phase = submittingResume
+	w.record.Approved = false
 	t.startTurn(s.nowT())
 	t.err = ""
 	sid := t.meta.ID
@@ -408,8 +569,10 @@ func (s *Shell) submitResume(v *wsView, t *taskView, w *turnWatch, p *alrt.Proce
 		opts.PermissionMode = permission.Norm(t.meta.Permission)
 	}
 	s.recovery.workers.Add(1)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	w.cancel = cancel
+	// Not w.cancel: the request is out. A stop pressed meanwhile waits for
+	// its answer (startEnded) and then cancels the turn; giving up on the
+	// answer would leave the turn running.
+	ctx, cancel := context.WithTimeout(s.recovery.ctx, time.Minute)
 	go func() {
 		defer s.recovery.workers.Done()
 		defer cancel()
@@ -420,11 +583,19 @@ func (s *Shell) submitResume(v *wsView, t *taskView, w *turnWatch, p *alrt.Proce
 					return
 				}
 				t.starting = false
+				if err != nil && t.stopOnStart {
+					// It may have arrived all the same: stop it without
+					// waiting for a turn that may never report its end.
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+						defer cancel()
+						_ = s.App.CancelSession(ctx, p.ID, sid)
+					}()
+				}
 				s.startEnded(v, t, err == nil)
 				if s.recovery.turns[t] != w || w.phase != submittingResume {
 					return
 				}
-				w.cancel = nil
 				if err == nil {
 					w.timer = time.AfterFunc(time.Minute, func() {
 						s.post(func() {

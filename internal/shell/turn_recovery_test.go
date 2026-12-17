@@ -30,6 +30,22 @@ func TestRecoveryChild(t *testing.T) {
 		if json.Unmarshal(scanner.Bytes(), &req) != nil {
 			os.Exit(4)
 		}
+		if mode == "nostart" {
+			f, _ := os.OpenFile("starts", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+			fmt.Fprintln(f, "x")
+			f.Close()
+			os.Exit(5)
+		}
+		if mode == "slowack" && req.Method == "session/prompt" {
+			// The prompt is in, its answer is not.
+			os.WriteFile("got-prompt", nil, 0600)
+			for i := 0; i < 2000; i++ {
+				if _, err := os.Stat("ack"); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
 		fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":{}}`+"\n", req.ID)
 		switch req.Method {
 		case "shutdown":

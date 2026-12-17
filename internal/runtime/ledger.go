@@ -160,7 +160,7 @@ type member struct {
 
 // groupMembers are the live processes of process group pgid.
 func groupMembers(pgid int) []member {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,pgid=,lstart=").Output()
+	out, err := psCommand(context.Background(), "-A", "-o", "pid=,pgid=,lstart=").Output()
 	if err != nil {
 		return nil
 	}
@@ -183,9 +183,17 @@ func groupMembers(pgid int) []member {
 	return ms
 }
 
+// psCommand runs ps in the C locale: in another, such as zh_CN, a start time
+// has other words and another number of columns.
+func psCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "ps", args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	return cmd
+}
+
 // startTime is ps's start time of pid, "" when it does not run.
 func startTime(pid int) string {
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	out, err := psCommand(context.Background(), "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return ""
 	}

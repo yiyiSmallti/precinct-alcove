@@ -4,7 +4,6 @@ package runtime
 
 import (
 	"context"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -18,12 +17,16 @@ type processRow struct {
 func processTable() []processRow {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,pgid=,lstart=,time=").Output()
+	b, err := psCommand(ctx, "-A", "-o", "pid=,ppid=,pgid=,lstart=,time=").Output()
 	if err != nil {
 		return nil
 	}
+	return parseProcessTable(string(b))
+}
+
+func parseProcessTable(out string) []processRow {
 	var rows []processRow
-	for _, line := range strings.Split(string(b), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) != 9 {
 			continue
@@ -70,40 +73,99 @@ func descendants(rows []processRow, leaders []int) map[int][]processRow {
 	return result
 }
 
-// A sleeping child alone is not evidence of progress.
-func ChildActivity(leaders []int) map[int]string {
-	if len(leaders) == 0 {
+// sampleProcesses describes what the children of each process have done so
+// far. A sleeping child alone is not evidence of progress. It also keeps the
+// identities of children outside the process's own group: once the runtime
+// has crashed, nothing else leads back to them.
+func sampleProcesses(ps []*Process) map[string]string {
+	rows := processTable()
+	if len(ps) == 0 || len(rows) == 0 {
 		return nil
 	}
-	out := map[int]string{}
-	for leader, rows := range descendants(processTable(), leaders) {
+	leaders := make([]int, len(ps))
+	for i, p := range ps {
+		leaders[i] = p.Pid()
+	}
+	found := descendants(rows, leaders)
+	out := make(map[string]string, len(ps))
+	for i, p := range ps {
 		var sample strings.Builder
-		for _, row := range rows {
+		for _, row := range found[leaders[i]] {
 			sample.WriteString(strconv.Itoa(row.pid) + ":" + row.cpu + ";")
 		}
-		out[leader] = sample.String()
+		out[p.ID] = sample.String()
+		p.noteDetached(rows, found[leaders[i]])
 	}
 	return out
 }
 
-// Save identities before shutdown: once the leader is gone, a detached
-// child no longer has a parent chain back to the runtime. Never signal a
-// reused PID, or an entire group that we did not create.
-func collectDetached(pid int) func() {
-	detached := map[int]string{}
-	for _, row := range descendants(processTable(), []int{pid})[pid] {
+// noteDetached remembers p's descendants outside its group. One seen before
+// stays known after the shell that started it has gone, and so do its own
+// children, until it ends itself.
+func (p *Process) noteDetached(rows, found []processRow) {
+	pid := p.Pid()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	select {
+	case <-p.exited:
+		return
+	default:
+	}
+	known := map[int]string{}
+	for _, row := range found {
 		if row.group != pid {
-			detached[row.pid] = row.start
+			known[row.pid] = row.start
 		}
 	}
-	return func() {
-		if len(detached) == 0 {
-			return
+	for _, row := range rows {
+		if p.detached[row.pid] == row.start {
+			known[row.pid] = row.start
 		}
-		for _, row := range processTable() {
-			if detached[row.pid] == row.start {
-				_ = kill(row.pid)
+	}
+	for grew := true; grew; {
+		grew = false
+		for _, row := range rows {
+			if _, ok := known[row.pid]; !ok && known[row.parent] != "" && row.group != pid {
+				known[row.pid], grew = row.start, true
 			}
 		}
 	}
+	p.detached = known
+}
+
+// endDetached ends the descendants outside p's group. Never signal a reused
+// PID, or an entire group that we did not create.
+func (p *Process) endDetached() {
+	p.mu.Lock()
+	known := p.detached
+	p.detached = nil
+	p.mu.Unlock()
+	killKnown(known)
+}
+
+// captureDetached takes a last look while the runtime still leads to its
+// children; endDetached ends them once it is gone.
+func (p *Process) captureDetached() { sampleProcesses([]*Process{p}) }
+
+func killKnown(known map[int]string) {
+	if len(known) == 0 {
+		return
+	}
+	for _, row := range processTable() {
+		if start, ok := known[row.pid]; ok && start == row.start {
+			_ = kill(row.pid)
+		}
+	}
+}
+
+// collectDetached is the same for an orphan of an earlier Alcove, which has
+// no Process. Call it before the leader is ended.
+func collectDetached(pid int) func() {
+	known := map[int]string{}
+	for _, row := range descendants(processTable(), []int{pid})[pid] {
+		if row.group != pid {
+			known[row.pid] = row.start
+		}
+	}
+	return func() { killKnown(known) }
 }

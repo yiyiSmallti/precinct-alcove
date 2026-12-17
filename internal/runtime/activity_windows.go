@@ -7,9 +7,25 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ChildActivity includes grandchildren and notices short-lived process
+// sampleProcesses describes what the children of each process have done.
+func sampleProcesses(ps []*Process) map[string]string {
+	leaders := make([]int, len(ps))
+	for i, p := range ps {
+		leaders[i] = p.Pid()
+	}
+	found := childActivity(leaders)
+	out := make(map[string]string, len(ps))
+	for i, p := range ps {
+		if value, ok := found[leaders[i]]; ok {
+			out[p.ID] = value
+		}
+	}
+	return out
+}
+
+// childActivity includes grandchildren and notices short-lived process
 // replacements as well as CPU progress in a long-running command.
-func ChildActivity(leaders []int) map[int]string {
+func childActivity(leaders []int) map[int]string {
 	out := make(map[int]string, len(leaders))
 	if len(leaders) == 0 {
 		return out
@@ -47,5 +63,8 @@ func ChildActivity(leaders []int) map[int]string {
 	return out
 }
 
-// All descendants, including new process groups, belong to the same job.
-func collectDetached(int) func() { return func() {} }
+// All descendants, including new process groups, belong to the runtime's job,
+// which ends with it.
+func collectDetached(int) func()    { return func() {} }
+func (p *Process) captureDetached() {}
+func (p *Process) endDetached()     {}

@@ -506,7 +506,9 @@ func (m *Manager) watch(k Key, p *Process) {
 	if m.procs[k] == p {
 		delete(m.procs, k)
 		if !asked && p.Spec.Mode != "native" && m.OnExit != nil {
-			err = m.crashLocked(k, time.Now(), err)
+			crash := m.crashLocked(k, time.Now(), err)
+			crash.Detail = exitDetail(err, p.Stderr(20))
+			err = crash
 		}
 	}
 	m.mu.Unlock()

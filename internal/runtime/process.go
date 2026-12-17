@@ -156,6 +156,7 @@ type Process struct {
 	idleGen   int       // bumps whenever the idle timer is reset or dropped
 	idleExit  time.Time // when the idle timer fires
 	stopping  bool
+	detached  map[int]string // descendants outside the process group, pid to start time
 	exited    chan struct{}
 	exitErr   error
 
@@ -293,6 +294,7 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		// End what the runtime left running (tool subprocesses), and on Windows
 		// release its job object.
 		p.endTree()
+		p.endDetached()
 		// Drain final records before OnExit. Bound the wait even when an
 		// escaped child inherited the pipe or the consumer stopped reading.
 		select {
@@ -644,7 +646,7 @@ func (p *Process) shutdown(grace time.Duration) error {
 		return nil
 	default:
 	}
-	defer collectDetached(p.Pid())()
+	p.captureDetached()
 	ctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
 	_ = p.conn.Call(ctx, "shutdown", nil, nil)

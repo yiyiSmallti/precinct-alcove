@@ -73,14 +73,26 @@ func (s *Shell) recoveryBar(c *ui.Context, pal *palette, v *wsView, t *taskView)
 				msg += "。部分步骤可能已执行，请核对后确认是否继续。"
 			}
 			label(msg)
-			if smallUsableButton(c, btnPrimary, "确认继续", s.canResume(v, t, w)).Clicked() {
-				w.record.NetworkFailures = 0
-				s.openForResume(v, t, w, true)
+			word, tip := "确认继续", s.resumeBlocked(v, t)
+			if w.record.Reset.After(s.nowT()) {
+				word = "到点继续"
+				if tip == "" {
+					tip = "用量重置后自动继续这一轮"
+				}
+			}
+			resume := smallUsableButton(c, btnPrimary, word, s.canResume(v, t, w))
+			if tip != "" {
+				resume = resume.Tooltip(tip)
+			}
+			if resume.Clicked() {
+				s.confirmResume(v, t, w)
 			}
 			if smallButton(c, btnGhost, "不继续").Clicked() {
 				s.forgetTurn(t)
 			}
 			return
+		case s.resumeBlocked(v, t) != "":
+			msg += "，" + s.resumeBlocked(v, t)
 		case s.waitingForNetwork(w):
 			msg += "，等待网络恢复"
 		case s.nowT().Before(s.recovery.settleUntil):

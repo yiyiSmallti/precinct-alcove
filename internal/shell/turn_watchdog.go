@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 const (
@@ -18,24 +17,7 @@ func (s *Shell) scheduleBeat() {
 		if s.quitting.Load() {
 			return
 		}
-		ids := map[string]int{}
-		var leaders []int
-		for _, rt := range s.App.Runtimes.List() {
-			if !rt.Busy {
-				continue
-			}
-			if p := s.App.Runtimes.ByID(rt.ID); p != nil {
-				ids[rt.ID] = p.Pid()
-				leaders = append(leaders, p.Pid())
-			}
-		}
-		samples := alrt.ChildActivity(leaders)
-		activity := map[string]string{}
-		for id, pid := range ids {
-			if value, ok := samples[pid]; ok {
-				activity[id] = value
-			}
-		}
+		activity := s.App.Runtimes.SampleActivity()
 		online := app.NetworkUp()
 		s.post(func() {
 			if s.quitting.Load() {
@@ -66,6 +48,11 @@ func (s *Shell) watchTurns(now time.Time, online bool, activity map[string]strin
 			s.forgetTurn(t)
 			continue
 		}
+		if w.phase == awaitingConsent {
+			s.freshRecord(v, t, w)
+			s.resumeDue(v, t, w)
+			continue
+		}
 		if w.phase == pendingResume {
 			if reconnect && w.record.NetworkFailures > 0 && w.record.Reset.IsZero() {
 				w.due = now
@@ -76,6 +63,8 @@ func (s *Shell) watchTurns(now time.Time, online bool, activity map[string]strin
 		if w.phase != observing || !t.session.Running() {
 			continue
 		}
+		s.freshRecord(v, t, w)
+		s.noteUnsettled(v, t, w)
 		if wake && gap > 3*watchInterval {
 			correct := func(at time.Time) time.Time {
 				if at.IsZero() || at.After(now.Add(-gap)) {
@@ -110,6 +99,7 @@ func (s *Shell) stopStall(v *wsView, t *taskView, w *turnWatch, retry bool) {
 	if p == nil {
 		return
 	}
+	w.record.Confirm = s.unsettled(v, t, w)
 	w.retry, w.phase = retry, stoppingStall
 	t.stopping = true
 	t.endWork("")

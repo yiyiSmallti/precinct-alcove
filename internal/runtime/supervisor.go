@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -15,14 +16,71 @@ import (
 type Crash struct {
 	Cause error
 	Delay time.Duration // zero pauses retries until an explicit start
+	// Detail is how the process ended and the last it said, for the user.
+	Detail string
 }
 
 func (e *Crash) Unwrap() error { return e.Cause }
 func (e *Crash) Error() string {
 	if e.Delay == 0 {
-		return "运行时在 5 分钟内意外退出 3 次，已暂停自动重启。请检查执行者安装和模型配置后重试"
+		detail := ""
+		if e.Detail != "" {
+			detail = "（最近一次：" + e.Detail + "）"
+		}
+		return "运行时在 5 分钟内意外退出 3 次，已暂停自动重启" + detail + "。请检查执行者安装和模型配置后重试"
+	}
+	if e.Detail != "" {
+		return "运行时意外退出：" + e.Detail
 	}
 	return "运行时意外退出"
+}
+
+// exitDetail says how a process ended, and why as far as its stderr tells: a
+// known cause first, else its last line.
+func exitDetail(err error, stderr string) string {
+	how := "退出码 0"
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit) && exit.ExitCode() >= 0:
+		how = "退出码 " + strconv.Itoa(exit.ExitCode())
+	case err != nil:
+		how = strings.TrimPrefix(err.Error(), "signal: ")
+	}
+	why := knownCause(stderr)
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	for i := len(lines) - 1; i >= 0 && why == ""; i-- {
+		line := strings.TrimSpace(lines[i])
+		// The last line of a Node crash is only its version.
+		if line == "" || strings.HasPrefix(line, "Node.js v") || strings.HasPrefix(line, "at ") || strings.Trim(line, "{}") == "" {
+			continue
+		}
+		if r := []rune(line); len(r) > 160 {
+			line = string(r[:160]) + "…"
+		}
+		why = line
+	}
+	if why != "" {
+		return how + "，" + why
+	}
+	return how
+}
+
+// SampleActivity says, by process ID, what the children of each runtime with
+// a running turn have done so far: a value that stays the same means no
+// progress. A process it could not look at is absent.
+func (m *Manager) SampleActivity() map[string]string {
+	m.mu.Lock()
+	var ps []*Process
+	for _, p := range m.procs {
+		if p.Busy() {
+			ps = append(ps, p)
+		}
+	}
+	m.mu.Unlock()
+	if len(ps) == 0 {
+		return nil
+	}
+	return sampleProcesses(ps)
 }
 
 func (m *Manager) crashLocked(k Key, now time.Time, cause error) *Crash {
@@ -89,16 +147,32 @@ func launchFailure(dir string, err error) error {
 }
 
 func (e *NotReady) Hint() string {
-	low := strings.ToLower(e.Cause + " " + e.Stderr)
+	text := e.Cause + " " + e.Stderr
+	if why := knownCause(text); why != "" {
+		return why
+	}
+	low := strings.ToLower(text)
 	switch {
-	case strings.Contains(low, "module_not_found"), strings.Contains(low, "cannot find module"):
-		return "运行时缺少依赖，请重新安装执行者或更新 Alcove"
 	case strings.Contains(low, "deadline exceeded"):
 		return "运行时初始化超时，请检查安全软件是否拦截，稍后重试"
 	case strings.Contains(low, "permission denied"), strings.Contains(low, "eacces"):
 		return "运行时无法访问文件，请检查工作区和数据目录权限"
-	case strings.Contains(low, "enospc"):
-		return "磁盘空间不足，请清理空间后重试"
 	}
 	return "运行时初始化失败，请检查执行者版本和启动日志"
+}
+
+// knownCause recognizes what ends a runtime from its own words, "" when
+// unknown. A refused file is not among them: a tool may have said so long
+// before the end.
+func knownCause(text string) string {
+	low := strings.ToLower(text)
+	switch {
+	case strings.Contains(low, "module_not_found"), strings.Contains(low, "cannot find module"):
+		return "运行时缺少依赖，请重新安装执行者或更新 Alcove"
+	case strings.Contains(low, "enospc"):
+		return "磁盘空间不足，请清理空间后重试"
+	case strings.Contains(low, "heap out of memory"):
+		return "运行时内存不足，请关闭其他任务后重试"
+	}
+	return ""
 }
