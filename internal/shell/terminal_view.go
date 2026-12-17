@@ -30,8 +30,7 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 	case ts.term == nil:
 		return markRest, "未启动"
 	case v.waiting(tk):
-		st := v.waitingStatus(tk)
-		return st.mark, st.word
+		return markWait, wordWaits
 	case tk.session.Running():
 		return markRun, wordTermRun
 	}

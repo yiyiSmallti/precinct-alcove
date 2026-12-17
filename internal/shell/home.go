@@ -281,13 +281,13 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if sum.n == 0 || first == nil {
 		return
 	}
-	word := wordWaits + "处理"
+	word := "待处理"
 	if st, ok := s.statusOf(v, first); ok && (st.mark == markWait || st.mark == markFail) {
 		word = st.word
 	}
 	label := "「" + clipRunes(taskTitle(first), 24) + "」" + word
 	if sum.n > 1 {
-		label = fmt.Sprintf("%d 件等你处理，先看「%s」", sum.n, clipRunes(taskTitle(first), 18))
+		label = fmt.Sprintf("待处理 %d 件，先看「%s」", sum.n, clipRunes(taskTitle(first), 18))
 	}
 	fill, edge := pal.waitFill, pal.waitEdge
 	if sum.failed {

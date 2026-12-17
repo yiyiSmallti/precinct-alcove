@@ -238,10 +238,7 @@ func (s *Shell) botAttention(c *ui.Context, pal *palette, ch *botChat, w botWork
 		return
 	}
 	r := w.requests[0]
-	word := "等你审批"
-	if _, ok := r.ask.(*question); ok {
-		word = "等你回答"
-	}
+	word := wordWaits
 	if len(w.requests) > 1 {
 		word += fmt.Sprintf(" · 共 %d 项", len(w.requests))
 	}

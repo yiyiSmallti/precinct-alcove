@@ -129,7 +129,8 @@ func TestReviewKeyboardAnswerKeepsItsLine(t *testing.T) {
 	s.mu.Unlock()
 	s.answerTarget()
 	tt.Frame()
-	if ds := answers(s, v.tasks["chat-key"]); len(ds) != 1 || ds[0].choice != "允许" || ds[0].doing != "echo hi" || !tt.HasText(ds[0].text) {
+	// The step it let through carries the answer in its own row.
+	if ds := answers(s, v.tasks["chat-key"]); len(ds) != 1 || ds[0].choice != "允许" || ds[0].doing != "echo hi" || countText(tt, "已允许") != 1 {
 		t.Fatalf("the line ⌘↵ keeps is not the one the button keeps: %+v; texts: %v", ds, tt.Texts())
 	}
 }
@@ -160,7 +161,7 @@ func TestReviewAnswerOnTheCallKeepsItsTurn(t *testing.T) {
 	if len(ds) != 1 || ds[0].choice != "允许" || ds[0].doing != "echo hi" {
 		t.Fatalf("the answer does not carry the command ⌘↵ ran: %+v", ds)
 	}
-	line, okLine := tt.Find(ds[0].text)
+	line, okLine := tt.Find("已允许")
 	said, okSaid := tt.Find("顺便说一句")
 	if !okLine || !okSaid || line.Y > said.Y {
 		t.Fatalf("the answer is not in the turn of its call; texts: %v", tt.Texts())
@@ -220,8 +221,8 @@ func TestReviewAnswerTwiceInATurn(t *testing.T) {
 	if len(ds) != 2 || ds[0].text != ds[1].text {
 		t.Fatalf("want two answers reading alike: %+v", ds)
 	}
-	if n := countText(tt, ds[0].text); n != 2 {
-		t.Fatalf("%d lines of the same answer, want 2; texts: %v", n, tt.Texts())
+	if n := countText(tt, "已允许"); n != 2 {
+		t.Fatalf("%d steps carry the same answer, want 2; texts: %v", n, tt.Texts())
 	}
 }
 
@@ -246,7 +247,7 @@ func TestReviewAnswerBeforeAnyMessage(t *testing.T) {
 	if len(ds) != 1 || ds[0].choice != "允许" || ds[0].doing != "echo hi" {
 		t.Fatalf("the answer does not say what it let through: %+v", ds)
 	}
-	if n := countText(tt, ds[0].text); n != 1 {
+	if n := countText(tt, "已允许"); n != 1 {
 		t.Fatalf("%d lines of the answer, want 1; texts: %v", n, tt.Texts())
 	}
 }
@@ -761,7 +762,7 @@ func TestReviewAnswerAfterRestore(t *testing.T) {
 	s.mu.Unlock()
 	s.answerTarget()
 	tt.Frame()
-	if ds := answers(s, tk); len(ds) != 1 || ds[0].doing != "echo restored" || !tt.HasText(ds[0].text) {
+	if ds := answers(s, tk); len(ds) != 1 || ds[0].doing != "echo restored" || countText(tt, "已允许") != 1 {
 		t.Fatalf("the line lost its command after a restore: %+v; texts: %v", ds, tt.Texts())
 	}
 }

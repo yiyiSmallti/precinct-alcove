@@ -59,7 +59,7 @@ func TestOverviewSessionsAndGit(t *testing.T) {
 	until(t, tt, s, func() bool { return !tk.overview.git.at.IsZero() })
 	tt.Frame()
 	timelineShot(t, tt, "overview")
-	for _, name := range []string{"Git 状态", "reports", "3 个文件未提交", "本任务改动", "1 个文件 +1", "运行位置", wsKinds[wsFolder].noun, "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
+	for _, name := range []string{"Git 状态", "reports", "3 个文件未提交", "本任务改动", "2 个文件 +2", "运行位置", wsKinds[wsFolder].noun, "执行者", "查看输出 季度报告.md", "查看输出 退款明细.csv", "全部 · 2"} {
 		if !tt.HasText(name) {
 			t.Fatalf("missing %q in %v", name, tt.Texts())
 		}

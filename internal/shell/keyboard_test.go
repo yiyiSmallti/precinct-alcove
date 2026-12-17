@@ -131,7 +131,7 @@ func TestKeyboardAndUndo(t *testing.T) {
 		wait := ""
 		state(func() {
 			tk := v.tasks["chat-report"]
-			wait = "「" + clipRunes(taskTitle(tk), 24) + "」等你" + v.waitWord(tk)
+			wait = "「" + clipRunes(taskTitle(tk), 24) + "」" + wordWaits
 		})
 		if err := tt.Click(wait); err != nil {
 			t.Fatalf("no waiting line on the home: %v; texts %v", err, tt.Texts())

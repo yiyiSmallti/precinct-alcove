@@ -98,7 +98,7 @@ type composerSpec struct {
 	immediate   func(string) // Cmd+Enter: sent into the turn running now (nil: none)
 	stop        func()
 	stopTip     string                // the stop's tooltip when it ends more than the turn
-	stopQuiet   bool                  // the turn waits on a card above: the stop steps back
+	stopQuiet   bool                  // the turn waits on a card above: no stop in the box
 	head        *composerHead         // the mode the task runs in, as a bar over the words (nil: none)
 	lead        func(fit composerFit) // ＋, who runs it, what it may do
 	trail       func(fit composerFit) // the model, the context
@@ -335,8 +335,11 @@ func composerCardW(c *ui.Context, box ui.Element) float32 {
 func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 	text := strings.TrimSpace(*sp.input)
 	off := !sp.canSend(text)
-	if sp.stop != nil {
-		if stopButton(c, pal, sp.stopTip, sp.stopQuiet) {
+	// While the turn waits on a card above, nothing runs: the box shows no
+	// stop, which would read as work going on, but its send, for words that
+	// go after the turn (the card answers; 停止任务 is in the task's menu).
+	if sp.stop != nil && !sp.stopQuiet {
+		if stopButton(c, pal, sp.stopTip) {
 			sp.stop()
 		}
 		if off {
@@ -353,9 +356,8 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 // pressed button's ground under an edge, with the square of a stop in the
 // words' ink. It is the one filled thing in the foot, so it reads as the
 // way to end the turn and not as a send that is off, without the glare of a
-// black disc on paper or a white one in the dark. While the turn waits on a
-// card above (quiet), the card is what to answer: the stop steps back.
-func stopButton(c *ui.Context, pal *palette, tip string, quiet bool) bool {
+// black disc on paper or a white one in the dark.
+func stopButton(c *ui.Context, pal *palette, tip string) bool {
 	if tip == "" {
 		tip = "停止这一轮"
 	}
@@ -364,9 +366,6 @@ func stopButton(c *ui.Context, pal *palette, tip string, quiet bool) bool {
 	// design-value: 圆形按钮: 半径是边长的一半
 	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.edge).
 		Label("停止").Tooltip(tip).Cursor(ui.CursorPointer).Focusable().Transition(fade)
-	if quiet {
-		bg, ink = pal.btn, t.TextMuted
-	}
 	if b.Hovered() {
 		bg, ink = pal.btnPress.Over(pal.btnHover), t.Text
 	}

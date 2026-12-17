@@ -106,10 +106,11 @@ func (s *Shell) notePanelTasks() {
 // waitingNote is the "plugin" of the notifications that open 等你处理.
 const waitingNote = "alcove:waiting"
 
-// waitSum is what waits on the user, as every surface that speaks of it
-// reads it: 看板's badge in the sidebar, the board's 待处理 N, Index's line,
-// the rail's dot, the home page's line, the palette, the dock's count and
-// the alerts. One count (every entry of 待处理) and one color rule, so no
+// waitSum is what 待处理 holds, as every surface that speaks of it reads
+// it: 看板's badge in the sidebar, the board's 待处理 N, the rail's dot, the
+// home page's line, the palette, the dock's count and the alerts. Index's
+// line counts her tasks instead (indexWork): a failed run is in 待处理 but
+// waits on nobody. One count (every entry of 待处理) and one color rule, so no
 // two of them can disagree: amber while anything waits for the user's
 // answer, red only when all that waits is runs that failed.
 type waitSum struct {
@@ -149,27 +150,6 @@ func (w waitSum) mark() mark {
 
 // tone is the count's color, by its mark: amber or red, never the other way.
 func (w waitSum) tone(c *ui.Context, pal *palette) ui.Color { return markColor(c, pal, w.mark()) }
-
-// waitingInView reports whether the page in front already shows what waits:
-// 看板 lists it, a project's home has its line, and an open task its card.
-// A line elsewhere (Index's) then says nothing more of it, so one wait is
-// not said three times on one screen.
-func (s *Shell) waitingInView(sum waitSum) bool {
-	if sum.n == 0 || s.page == PageTasks || s.page == PageWaiting {
-		return true
-	}
-	ws, ok := strings.CutPrefix(s.page, pageWS)
-	v := s.views[ws]
-	if !ok || v == nil {
-		return false
-	}
-	for _, e := range s.inboxEntries() {
-		if e.ws == ws && (v.current == "" || e.session != nil && e.session.meta.ID == v.current) {
-			return true
-		}
-	}
-	return false
-}
 
 // eachWorkspace runs fn on each workspace's view, in the sidebar's order.
 func (s *Shell) eachWorkspace(fn func(v *wsView)) {

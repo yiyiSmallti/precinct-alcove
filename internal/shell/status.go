@@ -16,9 +16,15 @@ type taskStatus struct {
 }
 
 // Words of state: one word for each state, the same on the board's group
-// heads and filters, in a task's header, in the sidebar (by time and 按状态), in
-// the overviews and in 待处理. Waiting says for what in a task's own header:
-// 等你确认, 等你回答, 等你操作; everywhere it is grouped or counted it is 等你.
+// heads, rows and filters, in a task's header, in the sidebar (by time, 按状态
+// and Index's line), in the overviews and on the cards. A task blocked on the
+// user says wordWaits wherever it stands, whatever it waits for (an
+// approval, a question, a plan, a step in the terminal): the card under it
+// says which.
+//
+// 待处理 is another thing: 看板's view and badge of everything that needs
+// the user, the requests that wait (等你确认) and the runs that failed (出错)
+// together, which is why its count can be larger than the tasks that wait.
 const (
 	// wordRunning is a task at work. A terminal session's program has a word
 	// of its own (wordTermRun): a program runs, a task makes progress.
@@ -42,25 +48,24 @@ const (
 	// and getting the next step ready read alike, so the row never changes
 	// its words while nothing the user can see has changed.
 	wordThinking = "正在思考"
-	// wordCut is a step the user's stop interrupted: neither failed nor done.
-	wordCut = "已中断"
 	// wordPlanOK is a plan the user confirmed, where its card stood.
 	wordPlanOK = "计划已确认"
 )
 
-// Words of a bot's own work, at the end of its row in the sidebar and over
-// its page: how many of its cards run, and that one waits on the user.
-const (
-	wordAtWork = "在跑"
-	wordWaits  = "等你"
-)
+// wordWaits is a task blocked on the user, the one word for it on every
+// surface; a bot's card that waits on the user says it too.
+const wordWaits = "等你确认"
+
+// wordAtWork is a bot's own work, at the end of its row in the sidebar and
+// over its page: how many of its cards run.
+const wordAtWork = "在跑"
 
 // taskGroups are the six states a task is in, each said once: its key, its
 // word and its mark (and so its color, markColor). This is the one table of
 // state: the board's groups and filters, the sidebar's 按状态 heads, the task
 // and project overviews and the subagent summaries all read their words
 // from it, so no surface can name a state its own way (完成 beside 已完成,
-// 未运行 beside 未开始, 待处理 beside 等你). The order is the board's, most
+// 未运行 beside 未开始, 等你 beside 等你确认). The order is the board's, most
 // urgent first: what waits on the user and what failed lead, then the work
 // going on, and what is done comes last.
 var taskGroups = []struct {
@@ -116,11 +121,6 @@ func groupOf(m mark, state string) int {
 		return groupStop
 	}
 	return groupDone
-}
-
-// waiting is the status of a task that waits on the user.
-func (v *wsView) waitingStatus(tk *taskView) taskStatus {
-	return taskStatus{markWait, "等你" + v.waitWord(tk)}
 }
 
 // turnShape is one turn as the shell sees it end: whether the user asked for
@@ -276,10 +276,8 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 	short := endedShort(sess)
 	as, qs := v.pending(tk)
 	switch {
-	case len(as)+len(qs) > 0 || v.waiting(tk):
-		return v.waitingStatus(tk), true
-	case s.planPending(v, tk):
-		return taskStatus{markWait, wordWaits + "确认"}, true
+	case len(as)+len(qs) > 0 || v.waiting(tk) || s.planPending(v, tk):
+		return taskStatus{markWait, wordWaits}, true
 	case tk.err != "":
 		return taskStatus{markFail, wordFailed}, true
 	case sess.Running() || tk.starting:
