@@ -1104,7 +1104,7 @@ func (s *Shell) assigneeMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName s
 	if !s.isRemote() && s.App != nil && s.App.Identity != nil {
 		device = s.App.Identity.ID
 	}
-	if !s.isRemote() || s.showsHost() {
+	if s.canControlDesktop() {
 		sessions = s.sessionAgents()
 	}
 	for _, ct := range s.otherContacts() {
@@ -1188,6 +1188,9 @@ func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 // worktreeReason is why the workspace cannot grow task worktrees, "" when
 // it can; probed once per view.
 func (s *Shell) worktreeReason(v *wsView) string {
+	if s.isRemote() {
+		return "在目标设备的工作区中运行"
+	}
 	if !v.wtChecked {
 		v.wtChecked = true
 		v.wtReason = ""

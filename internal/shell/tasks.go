@@ -1025,7 +1025,7 @@ func (s *Shell) sendWithMode(v *wsView, t *taskView, text, mode string) {
 func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, restoreOnErr bool) {
 	// A terminal destination picked for a new task opens on the resident
 	// host the window shows (ADR 0017 第 2 期).
-	if s.isRemote() && t == nil && s.showsHost() && strings.HasPrefix(v.draftRuntime, draftTerminal) {
+	if s.isRemote() && t == nil && strings.HasPrefix(v.draftRuntime, draftTerminal) {
 		v.err = ""
 		s.newTerminal(v, strings.TrimPrefix(v.draftRuntime, draftTerminal), false, text)
 		return
@@ -1457,7 +1457,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 		return
 	}
 	if s.isRemote() {
-		s.notice = "暂不支持在远程镜像视图中删除远程任务，请在该设备本机操作。"
+		s.askRemoteChange(v, t, true, discard)
 		return
 	}
 	if t.session.Running() {
@@ -1521,7 +1521,7 @@ func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 // mergeTask merges the task's worktree branch into the workspace.
 func (s *Shell) mergeTask(v *wsView, t *taskView) {
 	if s.isRemote() {
-		s.notice = "远程设备的视图里还不能合并分支，请在那台设备上操作。"
+		s.askRemoteChange(v, t, false, false)
 		return
 	}
 	t.endWork("")

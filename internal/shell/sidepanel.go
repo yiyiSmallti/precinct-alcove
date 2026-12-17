@@ -428,11 +428,11 @@ func sideChangeStats(v *wsView, tk *taskView) (files, added, removed int) {
 // terminalSessions is the workspace's terminal sessions, the task's first.
 func terminalSessions(v *wsView, tk *taskView) []*taskView {
 	var out []*taskView
-	if tk != nil && tk.isTerminal() && tk.term != nil {
+	if tk.isTerminal() {
 		out = append(out, tk)
 	}
 	for _, other := range ordered(v) {
-		if other == tk || !other.isTerminal() || other.term == nil {
+		if other == tk || !other.isTerminal() {
 			continue
 		}
 		out = append(out, other)
@@ -768,7 +768,11 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			}
 			m.Separator()
 			sessions := terminalSessions(v, tk)
-			if len(sessions) == 0 {
+			if s.isRemote() {
+				if m.Item("新终端").Disabled(!s.canControlDesktop()).Chosen() {
+					s.newTerminal(v, termsess.Shell, false, "")
+				}
+			} else if len(sessions) == 0 {
 				m.Item("新终端").Disabled(true)
 			}
 			for _, sess := range sessions {
@@ -922,11 +926,11 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 			if smallButton(c, btnSecondary, "前往终端标签").Clicked() {
 				v.desk.focusTerminal(taskID)
 			}
-		case tk == nil || tk.term == nil:
+		case !tk.isTerminal() || (tk.term == nil && !s.isRemote()):
 			ui.Text(c, "这个终端没有连接").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
 		case tk.term != nil && termView(tk) != viewTerminal:
 			s.terminalPane(c, pal, v, tk)
-		case s.showsHost() && tk.meta.Terminal != nil && !tk.hostScreenOn && termsess.Rich(tk.meta.Terminal.Program):
+		case s.isRemote() && !v.desk.screenVisible(tk) && (v.current != taskID || !tk.hostScreenOn && termsess.Rich(tk.meta.Terminal.Program)):
 			hs := s.hostScreenFor(v, tk)
 			switch {
 			case hs.err != "":
@@ -938,7 +942,7 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 			}
 		default:
 			ui.Text(c, "终端正在页面上显示").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
-			if smallButton(c, btnSecondary, "切到终端视图").Clicked() {
+			if !s.isRemote() && smallButton(c, btnSecondary, "切到终端视图").Clicked() {
 				s.setTermView(v, tk, viewTerminal)
 			}
 		}

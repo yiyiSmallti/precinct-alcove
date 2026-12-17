@@ -280,11 +280,12 @@ func (s *Shell) RemoteTerminalInput(wsID, sessionID string, data []byte) error {
 // RemoteTerminalResume implements app.TerminalController: opens again a
 // session whose program ended, as its 继续 button does. A session that runs
 // or is starting is left alone.
-func (s *Shell) RemoteTerminalResume(_ context.Context, wsID, sessionID string) error {
+func (s *Shell) RemoteTerminalResume(ctx context.Context, wsID, sessionID string) error {
 	var err error
+	var resumed *taskView
 	s.now(func() {
 		s.withLocalState(func() {
-			v := s.views[wsID]
+			v := s.view(wsID)
 			if v == nil {
 				err = errors.New("找不到工作区")
 				return
@@ -310,9 +311,13 @@ func (s *Shell) RemoteTerminalResume(_ context.Context, wsID, sessionID string) 
 				err = errors.New("这个会话已转成任务，请在电脑上从任务里打开")
 				return
 			}
-			s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
+			resumed = tk
+			s.launchDeviceTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
 		})
 	})
+	if resumed != nil {
+		_, err = s.waitDesktopTerminal(ctx, wsID, resumed)
+	}
 	return err
 }
 

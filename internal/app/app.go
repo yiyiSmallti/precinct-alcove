@@ -401,6 +401,10 @@ type App struct {
 	remote *remoteBroker
 	bots   botsState
 	maker  makerState
+	// desktop owns transient controller state, never persisted in settings.
+	desktop desktopService
+	// live is the running tasks' conversations, for other devices.
+	live liveTasks
 	// handIdle is the coding cards' turn reports waiting for their home
 	// (codecards.go).
 	handIdle handIdleState
@@ -638,6 +642,7 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	a.StopWebClient()
 	if a.Vault != nil {
 		a.Vault.Lock()
 	}
@@ -923,6 +928,7 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 		return err
 	}
 	a.Tasks.RemoveWorkspace(id)
+	a.live.drop(id, "")
 	// Conversations of an organization workspace are organization data:
 	// they do not stay once the workspace is gone (ADR 0013 §5).
 	a.exportRemove(id)
@@ -2245,6 +2251,9 @@ func (a *App) SaveSettings(s Settings) error {
 		a.grantsMu.Unlock()
 	}
 	if err == nil && a.Mesh != nil {
+		if s.Remote.Disabled {
+			a.StopWebClient()
+		}
 		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
 		a.Mesh.ConfigureNetwork(s.Remote.Punch, s.Remote.AccountLocalOnly, s.Remote.SignalURL)
 	}
