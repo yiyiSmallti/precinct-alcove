@@ -2,66 +2,91 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"debug/buildinfo"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
+	"log"
 	"os"
-	"path/filepath"
+	"os/signal"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
 )
 
-const hostUsage = "用法：alcove --host [status | pair | revoke <设备 ID> --yes | service install [--dry-run] | update <新可执行文件> <SHA256> --yes]"
+const hostUsage = `用法：alcove --host [子命令]
+  （无子命令）                       在前台运行宿主，启动时打印配对码
+  status                             查看运行状态和已配对设备
+  pair                               生成十分钟内有效的配对码
+  revoke <设备 ID> --yes             撤销一台设备的配对
+  stop [--dry-run | --force] --yes   停止宿主；有任务在运行时需要 --force
+  update [--yes]                     查看或安装最新的 Linux 宿主包
+  update <新可执行文件> <SHA256> --yes
+                                     用本机文件替换程序
+  service install [--dry-run]        安装成开机自启的后台服务
+  service status                     查看后台服务
+  service uninstall --yes            停止并移除后台服务，保留数据`
 
 func hostCommand(args []string) error {
 	args = args[slices.Index(args, "--host")+1:]
 	parent := context.Background()
 	if len(args) == 0 {
-		return runHost(parent, false, false)
+		return startHost(parent, false, false)
 	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "--managed":
-			return runHost(parent, true, true)
+			return startHost(parent, true, true)
 		case "--quiet":
-			return runHost(parent, true, false)
+			return startHost(parent, true, false)
 		case "--service":
 			return runHostService()
-		case "--help", "help":
+		case "--help", "-h", "help":
 			fmt.Println(hostUsage)
 			return nil
 		}
 	}
-	if args[0] == "service" {
-		args = args[1:]
-	}
-	if len(args) == 0 {
-		return errors.New(hostUsage)
-	}
-	if args[0] == "install" || args[0] == "update" {
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		if args[0] == "install" && (len(args) == 1 || len(args) == 2 && args[1] == "--dry-run") {
-			return installHostService(exe, len(args) == 2)
-		}
-		if args[0] == "update" && len(args) == 4 && args[3] == "--yes" {
-			return updateHost(exe, args[1], args[2])
-		}
-		return errors.New(hostUsage)
+	switch args[0] {
+	case "service":
+		return hostServiceCommand(args[1:])
+	case "update":
+		return hostUpdateCommand(parent, args[1:])
 	}
 	data, err := hostCommandData()
 	if err != nil {
 		return err
+	}
+	if args[0] == "stop" {
+		action, yes := "stop", false
+		for _, a := range args[1:] {
+			switch a {
+			case "--yes":
+				yes = true
+			case "--force":
+				action = "stop-force"
+			case "--dry-run":
+				action, yes = "stop-check", true
+			default:
+				return errors.New(hostUsage)
+			}
+		}
+		if !yes {
+			return errors.New("停止宿主会断开所有设备，加 --yes 确认")
+		}
+		if err = stopHost(parent, data, action); err != nil {
+			return err
+		}
+		if action == "stop-check" {
+			fmt.Println("没有任务在运行，可以停止")
+		} else if installed, _ := hostServiceState(); installed {
+			fmt.Println("已停止。后台服务会重新启动它，要停用请执行 alcove --host service uninstall --yes")
+		} else {
+			fmt.Println("已停止")
+		}
+		return nil
 	}
 	timeout := 10 * time.Second
 	if args[0] == "attach" {
@@ -88,6 +113,61 @@ func hostCommand(args []string) error {
 	return nil
 }
 
+// startHost runs the host. Started over ssh or by systemd it has a bare PATH:
+// take the login shell's, where the user's command line tools are (main did
+// on macOS).
+func startHost(ctx context.Context, quiet, managed bool) error {
+	if runtime.GOOS == "linux" {
+		if err := agents.RestoreDesktopPATH(); err != nil {
+			log.Printf("setting the login PATH: %v", err)
+		}
+	}
+	return runHost(ctx, quiet, managed)
+}
+
+func hostServiceCommand(args []string) error {
+	switch {
+	case slices.Equal(args, []string{"install"}), slices.Equal(args, []string{"install", "--dry-run"}):
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return installHostService(exe, len(args) == 2)
+	case slices.Equal(args, []string{"status"}):
+		installed, state := hostServiceState()
+		if !installed {
+			return errors.New("没有安装后台服务")
+		}
+		fmt.Println("已安装 · " + state)
+		return nil
+	case slices.Equal(args, []string{"uninstall", "--yes"}):
+		if err := uninstallHostService(); err != nil {
+			return err
+		}
+		fmt.Println("已停止并移除后台服务，宿主的数据还在")
+		return nil
+	case slices.Equal(args, []string{"uninstall"}):
+		return errors.New("移除服务会中断正在运行的任务，加 --yes 确认")
+	}
+	return errors.New(hostUsage)
+}
+
+func hostUpdateCommand(parent context.Context, args []string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if len(args) == 3 && args[2] == "--yes" {
+		return updateHost(exe, args[0], args[1])
+	}
+	if len(args) == 0 || slices.Equal(args, []string{"--yes"}) {
+		ctx, stop := signal.NotifyContext(parent, os.Interrupt)
+		defer stop()
+		return updateFromRelease(ctx, exe, len(args) == 1)
+	}
+	return errors.New(hostUsage)
+}
+
 func hostCommandData() (string, error) {
 	data, err := paths.DataDir()
 	if err != nil {
@@ -99,73 +179,4 @@ func hostCommandData() (string, error) {
 		}
 	}
 	return data, nil
-}
-
-// Stage a verified replacement beside the executable. Never restart a host
-// with work in flight. The previous executable remains available for rollback.
-func updateHost(exe, src, want string) error {
-	if hash, err := hex.DecodeString(want); err != nil || len(hash) != sha256.Size {
-		return errors.New("请输入新可执行文件的 SHA256")
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	f, err := os.CreateTemp(filepath.Dir(exe), ".alcove-update-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), in)
-	if err != nil {
-		return err
-	}
-	if n == 0 || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want) {
-		return errors.New("SHA256 校验失败，保留原版本")
-	}
-	if err = f.Chmod(0755); err != nil {
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if err = checkHostBuild(f.Name()); err != nil {
-		return err
-	}
-	return replaceHost(exe, f.Name())
-}
-
-func replaceHost(exe, stage string) error {
-	backup := fmt.Sprintf("%s.bak-%d", exe, time.Now().UnixNano())
-	if err := os.Rename(exe, backup); err != nil {
-		return err
-	}
-	if err := os.Rename(stage, exe); err != nil {
-		return errors.Join(err, os.Rename(backup, exe))
-	}
-	fmt.Printf("已更新，下次启动生效。原文件备份在 %s\n", backup)
-	return nil
-}
-
-// A checksum for the release archive is not a checksum for an executable.
-// Reject an archive, unrelated program or wrong platform before replacement.
-func checkHostBuild(path string) error {
-	info, err := buildinfo.ReadFile(path)
-	if err != nil || info.Path != "github.com/yiyiSmallti/precinct-alcove/cmd/alcove" {
-		return errors.New("请选择解压后的 Alcove 可执行文件")
-	}
-	settings := map[string]string{}
-	for _, kv := range info.Settings {
-		settings[kv.Key] = kv.Value
-	}
-	if settings["GOOS"] != runtime.GOOS || settings["GOARCH"] != runtime.GOARCH {
-		return fmt.Errorf("当前主机需要 %s-%s 版本", runtime.GOOS, runtime.GOARCH)
-	}
-	return nil
 }

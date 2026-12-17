@@ -14,6 +14,7 @@ import (
 type hostHistory struct {
 	mu    sync.Mutex
 	views map[[2]string]*hostView
+	stop  func() // ends the host process
 }
 type hostView struct {
 	session *events.Session
@@ -25,8 +26,10 @@ type HostTranscript struct {
 	Running bool `json:"running,omitempty"`
 }
 
-func (a *App) EnableHostHistory() {
-	h := &hostHistory{views: make(map[[2]string]*hostView)}
+// EnableHostHistory is for a host without a window; stop ends its process, for
+// `alcove --host stop`. Call it before ServeWindows.
+func (a *App) EnableHostHistory(stop func()) {
+	h := &hostHistory{views: make(map[[2]string]*hostView), stop: stop}
 	a.hostHistory = h
 	a.OnEvent = func(id string, e alrt.Event) {
 		ws := a.RuntimeWorkspace(id)

@@ -95,7 +95,7 @@ git tag v<版本> origin/main && git push origin v<版本>
 
 `.github/scripts/auto-release-test.sh` 在临时的仓库副本里把这些情况各跑一遍（只读查本仓库的 Release 和 PR 标题，只推到临时副本）；改了 `auto-release.sh` 就跑它。手动运行 `release.yml`（`gh workflow run release.yml --ref <分支>`）会打印现在合并会发什么，再照常试打包，不碰 `main` 和 Release。
 
-`.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用 Developer ID 签名、公证，打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、Developer ID 签名证书 `ALCOVE_SIGN_P12` 与其密码、公证用的 `ALCOVE_NOTARY_APPLE_ID` 与 App 专用密码 `ALCOVE_NOTARY_PASSWORD`、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
+`.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用 Developer ID 签名、公证，打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；在 Linux 上用 `installer/build-linux-host.sh` 打 amd64、arm64 两个无窗口宿主包（用法见 `docs/host.md`）；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、Developer ID 签名证书 `ALCOVE_SIGN_P12` 与其密码、公证用的 `ALCOVE_NOTARY_APPLE_ID` 与 App 专用密码 `ALCOVE_NOTARY_PASSWORD`、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
 
 手机端不跟桌面版本走：改了 `mobile/` 的合并由 `.github/workflows/testflight.yml` 发到 TestFlight，见 `mobile/README.md`「发 TestFlight」。
 

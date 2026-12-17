@@ -41,10 +41,51 @@ func (a *App) hostControl(action, id string) (string, error) {
 			return "", errors.New("找不到该配对设备")
 		}
 		return "已撤销配对", a.Mesh.RevokePeer(id)
+	case "stop", "stop-check", "stop-force":
+		n := a.hostActivity()
+		if n > 0 && action != "stop-force" {
+			return "", fmt.Errorf("有 %d 个任务在运行，等它们结束后再停止", n)
+		}
+		if action == "stop-check" {
+			return "没有任务在运行", nil
+		}
+		if a.hostHistory == nil || a.hostHistory.stop == nil {
+			return "", errors.New("这个宿主不能这样停止")
+		}
+		// Once the answer is on its way.
+		time.AfterFunc(200*time.Millisecond, a.hostHistory.stop)
+		return "正在停止", nil
 	}
 	return "", errors.New("不支持的宿主操作")
 }
 
+// hostActivity counts the conversations a stop would interrupt: turns under
+// way and open terminal sessions.
+func (a *App) hostActivity() int {
+	n := 0
+	if h := a.hostHistory; h != nil {
+		h.mu.Lock()
+		for _, v := range h.views {
+			if v.session.Running() {
+				n++
+			}
+		}
+		h.mu.Unlock()
+	}
+	if h, ok := a.Terminals.(*HostTerminals); ok {
+		h.mu.Lock()
+		for _, t := range h.sessions {
+			if !t.exited {
+				n++
+			}
+		}
+		h.mu.Unlock()
+	}
+	return n
+}
+
+// HostControl asks the host running on data to do one administrative action:
+// status, pair, revoke (with the device id), stop-check, stop or stop-force.
 func HostControl(ctx context.Context, data, action, id string) (string, error) {
 	if action == "" {
 		return "", errors.New("缺少宿主操作")

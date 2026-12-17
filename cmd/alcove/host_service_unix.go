@@ -43,7 +43,7 @@ After=network.target
 [Service]
 Environment=%s
 ExecStart=%s --host --quiet
-Restart=on-failure
+Restart=always
 RestartSec=10
 UMask=0077
 [Install]
@@ -53,20 +53,42 @@ WantedBy=default.target
 	return "", "", errors.New("此平台不支持宿主服务")
 }
 
-func installHostService(exe string, dry bool) error {
+func hostUnitPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return "", err
 	}
+	name, _, err := hostUnit(runtime.GOOS, "", "")
+	return filepath.Join(home, name), err
+}
+
+// runManager runs launchctl or systemctl; tests replace it.
+var runManager = func(bin string, args ...string) (string, error) {
+	out, err := exec.Command(bin, args...).CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		return text, fmt.Errorf("%s %s：%w\n%s", bin, strings.Join(args, " "), err, text)
+	}
+	return text, nil
+}
+
+func launchTarget() string { return fmt.Sprintf("gui/%d/com.precinct.alcove.host", os.Getuid()) }
+
+const systemdUnit = "alcove-host.service"
+
+func installHostService(exe string, dry bool) error {
 	data, err := paths.DataDir()
 	if err != nil {
 		return err
 	}
-	name, body, err := hostUnit(runtime.GOOS, exe, data)
+	_, body, err := hostUnit(runtime.GOOS, exe, data)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(home, name)
+	path, err := hostUnitPath()
+	if err != nil {
+		return err
+	}
 	if dry {
 		fmt.Println(path)
 		fmt.Print(body)
@@ -79,7 +101,7 @@ func installHostService(exe string, dry bool) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, os.ErrExist) {
 		if b, e := os.ReadFile(path); e != nil || string(b) != body {
-			return fmt.Errorf("保留已有服务配置，请检查 %s", path)
+			return fmt.Errorf("已有不同的服务配置 %s。先检查它，或执行 alcove --host service uninstall --yes 后重装", path)
 		}
 	} else if err != nil {
 		return err
@@ -89,17 +111,79 @@ func installHostService(exe string, dry bool) error {
 			return err
 		}
 	}
-	run := func(bin string, args ...string) error {
-		c := exec.Command(bin, args...)
-		c.Stdout = os.Stdout
-		c.Stderr = os.Stderr
-		return c.Run()
-	}
 	if runtime.GOOS == "darwin" {
-		return run("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), path)
+		if _, err = runManager("launchctl", "print", launchTarget()); err != nil {
+			if _, err = runManager("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), path); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("已安装并启动 %s\n", path)
+		return nil
 	}
-	if err = run("systemctl", "--user", "daemon-reload"); err != nil {
+	if _, err = runManager("systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	return run("systemctl", "--user", "enable", "--now", filepath.Base(path))
+	if _, err = runManager("systemctl", "--user", "enable", "--now", systemdUnit); err != nil {
+		return err
+	}
+	fmt.Printf("已安装并启动 %s\n", path)
+	// Without lingering systemd ends the user's services at logout.
+	if out, err := runManager("loginctl", "show-user", strconv.Itoa(os.Getuid()), "--property=Linger", "--value"); err != nil || out != "yes" {
+		fmt.Println("退出登录后服务会停止。要让它一直运行，请执行 loginctl enable-linger")
+	}
+	return nil
+}
+
+// hostServiceState reports whether the service is installed, and what its
+// manager says about it.
+func hostServiceState() (bool, string) {
+	path, err := hostUnitPath()
+	if err != nil {
+		return false, ""
+	}
+	if _, err = os.Stat(path); err != nil {
+		return false, ""
+	}
+	if runtime.GOOS == "darwin" {
+		out, err := runManager("launchctl", "print", launchTarget())
+		if err != nil {
+			return true, "没有加载"
+		}
+		if strings.Contains(out, "state = running") {
+			return true, "正在运行"
+		}
+		return true, "已加载，没有在运行"
+	}
+	if out, err := runManager("systemctl", "--user", "is-active", systemdUnit); err == nil && out == "active" {
+		return true, "正在运行"
+	}
+	return true, "没有在运行"
+}
+
+// uninstallHostService stops the service and removes its unit; the host's
+// data stays.
+func uninstallHostService() error {
+	path, err := hostUnitPath()
+	if err != nil {
+		return err
+	}
+	if _, err = os.Stat(path); err != nil {
+		return errors.New("没有安装后台服务")
+	}
+	if runtime.GOOS == "darwin" {
+		if _, err = runManager("launchctl", "print", launchTarget()); err == nil {
+			if _, err = runManager("launchctl", "bootout", launchTarget()); err != nil {
+				return err
+			}
+		}
+		return os.Remove(path)
+	}
+	if _, err = runManager("systemctl", "--user", "disable", "--now", systemdUnit); err != nil {
+		return err
+	}
+	if err = os.Remove(path); err != nil {
+		return err
+	}
+	_, err = runManager("systemctl", "--user", "daemon-reload")
+	return err
 }

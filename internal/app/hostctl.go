@@ -160,6 +160,9 @@ func dialHost(ctx context.Context, data string) (io.ReadWriteCloser, string, str
 func hostHandshake(ctx context.Context, data string, hello hostHello) (io.ReadWriteCloser, string, string, error) {
 	var ep hostEndpoint
 	if err := fsutil.ReadJSON(endpointFile(data), &ep); err != nil || ep.Socket == "" {
+		if hello.Action != "" {
+			return nil, "", "", errors.New("宿主没有运行")
+		}
 		return nil, "", "", errors.New("no resident host runs on this data directory")
 	}
 	var d net.Dialer
@@ -183,6 +186,9 @@ func hostHandshake(ctx context.Context, data string, hello hostHello) (io.ReadWr
 	var w hostWelcome
 	if err != nil || json.Unmarshal(line, &w) != nil || !w.OK {
 		c.Close()
+		if hello.Action != "" && w.Error != "" {
+			return nil, "", "", errors.New(w.Error)
+		}
 		return nil, "", "", errors.New("the resident host refused the window: " + w.Error)
 	}
 	if hello.Action != "" {

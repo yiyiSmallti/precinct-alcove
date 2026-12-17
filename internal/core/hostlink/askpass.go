@@ -19,10 +19,17 @@ import (
 // OpenSSH invokes the executable again for each password, PIN, MFA step or
 // hardware key notice. Its stdin is reserved for the host protocol. Secrets
 // only travel over the authenticated loopback connection and SSH's own pipe.
+//
+// Mode is OpenSSH's SSH_ASKPASS_PROMPT: "confirm" for a yes or no, "none" for
+// a notice such as touching a key, "" for a secret. HostKey is ours: the
+// first contact's fingerprint question, answered yes or no.
 type Prompt struct {
 	Text string
 	Mode string
 }
+
+const HostKey = "hostkey"
+
 type Ask func(context.Context, Prompt) (string, bool)
 type challenge struct {
 	Token string
@@ -62,7 +69,14 @@ func answer(c net.Conn, req challenge, out io.Writer) error {
 }
 
 func askpass(ctx context.Context, cmd *exec.Cmd, ask Ask) error {
-	if ask == nil || os.Getenv("SSH_ASKPASS") != "" {
+	if ask == nil {
+		return nil
+	}
+	if os.Getenv("SSH_ASKPASS") != "" {
+		// The user's own helper; a window has no terminal to fall back on.
+		if os.Getenv("SSH_ASKPASS_REQUIRE") == "" {
+			cmd.Env = append(os.Environ(), "SSH_ASKPASS_REQUIRE=force")
+		}
 		return nil
 	}
 	exe, err := os.Executable()
@@ -92,6 +106,9 @@ func askpass(ctx context.Context, cmd *exec.Cmd, ask Ask) error {
 					return
 				}
 				c.SetDeadline(time.Now().Add(125 * time.Second))
+				if req.Mode == "" && strings.Contains(req.Text, "(yes/no") {
+					req.Mode = HostKey
+				}
 				promptCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 				defer cancel()
 				if value, ok := ask(promptCtx, req.Prompt); ok {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,7 +36,8 @@ func TestHostLinkAdminAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.EnableHostHistory()
+	stopped := make(chan struct{})
+	a.EnableHostHistory(sync.OnceFunc(func() { close(stopped) }))
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer a.Close()
 	defer cancel()
@@ -108,6 +110,9 @@ func TestHostLinkAdminAndRecovery(t *testing.T) {
 		a.recordHostEvent(ws.ID, "r", alrt.Event{Method: method, Params: json.RawMessage(data)})
 	}
 	event("session.status", `{"sessionId":"chat-test","status":"running"}`)
+	if _, err = HostControl(ctx, data, "stop", ""); err == nil || !strings.Contains(err.Error(), "1 个任务在运行") {
+		t.Fatal("stopped a busy host", err)
+	}
 	u.Client.Close()
 	if drop := next(); drop.Retry == 0 {
 		t.Fatal("no reconnect", drop.Err)
@@ -125,5 +130,21 @@ func TestHostLinkAdminAndRecovery(t *testing.T) {
 	var saved events.Snapshot
 	if err = a.Tasks.LoadTranscript(ws.ID, "chat-test", &saved); err != nil || len(saved.Entries) != 1 {
 		t.Fatal(saved, err)
+	}
+	if _, err = HostControl(ctx, data, "stop-check", ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped:
+		t.Fatal("a check stopped the host")
+	default:
+	}
+	if _, err = HostControl(ctx, data, "stop", ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("not stopped")
 	}
 }

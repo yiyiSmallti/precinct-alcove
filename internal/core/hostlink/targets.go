@@ -144,24 +144,46 @@ func SSHConfig(home string) ([]Target, error) {
 	return out, err
 }
 
-func WSL(ctx context.Context) ([]Target, error) {
-	b, err := exec.CommandContext(ctx, "wsl.exe", "--list", "--quiet").Output()
+// WSL lists the distributions; running keeps only those already started,
+// which connecting to does not wake.
+func WSL(ctx context.Context, running bool) ([]Target, error) {
+	args := []string{"--list", "--quiet"}
+	if running {
+		args = append(args, "--running")
+	}
+	b, err := wslCommand(ctx, args...).Output()
 	if err != nil {
 		return nil, err
 	}
 	return distros(b), nil
 }
 
-func distros(b []byte) []Target {
+func wslCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, wslBinary(), args...)
+	hideWindow(cmd)
+	cmd.Env = append(os.Environ(), "WSL_UTF8=1")
+	// A deleted working directory must not look like a missing WSL.
+	if home, err := os.UserHomeDir(); err == nil {
+		cmd.Dir = home
+	}
+	return cmd
+}
+
+// decode reads wsl.exe's own output, UTF-16LE unless WSL_UTF8 is honoured.
+func decode(b []byte) string {
 	if bytes.HasPrefix(b, []byte{0xff, 0xfe}) || bytes.IndexByte(b, 0) >= 0 {
 		u := make([]uint16, len(b)/2)
 		for i := range u {
 			u[i] = binary.LittleEndian.Uint16(b[i*2:])
 		}
-		b = []byte(string(utf16.Decode(u)))
+		return string(utf16.Decode(u))
 	}
+	return string(b)
+}
+
+func distros(b []byte) []Target {
 	var out []Target
-	for line := range strings.SplitSeq(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimPrefix(decode(b), "\ufeff"), "\n") {
 		name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "*"))
 		t := Target{"wsl", name}
 		if t.valid() && !slices.Contains(out, t) {
@@ -171,10 +193,35 @@ func distros(b []byte) []Target {
 	return out
 }
 
-// Forwards are comma or whitespace separated L:listen:destination:port and
-// R:listen:destination:port. Never open a wildcard listener by default.
-func forwardArgs(spec string) ([]string, error) {
-	var args []string
+// Forward is one port forward: Remote listens on the host and leads here,
+// else the port is on this computer and leads to what the host sees.
+type Forward struct {
+	Remote bool
+	Listen string
+	Dest   string // host:port
+}
+
+func (f Forward) String() string {
+	dir := "L"
+	if f.Remote {
+		dir = "R"
+	}
+	return dir + ":" + f.Listen + ":" + f.Dest
+}
+
+// JoinForwards is the spec of a list of forwards, as ParseForwards reads it.
+func JoinForwards(list []Forward) string {
+	var out []string
+	for _, f := range list {
+		out = append(out, f.String())
+	}
+	return strings.Join(out, ", ")
+}
+
+// ParseForwards reads comma or whitespace separated L:listen:host:port and
+// R:listen:host:port.
+func ParseForwards(spec string) ([]Forward, error) {
+	var list []Forward
 	seen := map[string]bool{}
 	for _, item := range strings.Fields(strings.ReplaceAll(spec, ",", " ")) {
 		dir, rest, _ := strings.Cut(item, ":")
@@ -193,7 +240,24 @@ func forwardArgs(spec string) ([]string, error) {
 			return nil, fmt.Errorf("重复监听端口 %s", port)
 		}
 		seen[dir+port] = true
-		args = append(args, "-"+dir, "127.0.0.1:"+port+":"+net.JoinHostPort(host, to))
+		list = append(list, Forward{Remote: dir == "R", Listen: port, Dest: net.JoinHostPort(host, to)})
+	}
+	return list, nil
+}
+
+// forwardArgs never opens a wildcard listener.
+func forwardArgs(spec string) ([]string, error) {
+	list, err := ParseForwards(spec)
+	if err != nil {
+		return nil, err
+	}
+	var args []string
+	for _, f := range list {
+		dir := "-L"
+		if f.Remote {
+			dir = "-R"
+		}
+		args = append(args, dir, "127.0.0.1:"+f.Listen+":"+f.Dest)
 	}
 	return args, nil
 }
@@ -214,6 +278,7 @@ func (s Store) Load(t Target) (string, error) {
 	}
 	return "", nil
 }
+
 func (s Store) Save(t Target, spec string) error {
 	if !t.valid() || t.Kind != "ssh" {
 		return errors.New("请选择 SSH 主机")
@@ -221,12 +286,61 @@ func (s Store) Save(t Target, spec string) error {
 	if _, err := forwardArgs(spec); err != nil {
 		return err
 	}
+	return s.edit(func(doc map[string]json.RawMessage) { doc[t.ID()], _ = json.Marshal(spec) })
+}
+
+// connectedKey lists the hosts to connect again at the next start: those the
+// user connected and has not disconnected. No target has a name without ":".
+const connectedKey = "connected"
+
+func (s Store) Connected() ([]Target, error) {
+	var doc map[string]json.RawMessage
+	if err := fsutil.ReadJSON(string(s), &doc); err != nil {
+		return nil, err
+	}
+	return connected(doc), nil
+}
+
+func connected(doc map[string]json.RawMessage) []Target {
+	var ids []string
+	if json.Unmarshal(doc[connectedKey], &ids) != nil {
+		return nil
+	}
+	var out []Target
+	for _, id := range ids {
+		kind, name, _ := strings.Cut(id, ":")
+		if t := (Target{kind, name}); t.valid() && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (s Store) SetConnected(t Target, on bool) error {
+	if list, err := s.Connected(); err == nil && slices.Contains(list, t) == on {
+		return nil
+	}
+	return s.edit(func(doc map[string]json.RawMessage) {
+		ids := []string{}
+		for _, other := range connected(doc) {
+			if other != t {
+				ids = append(ids, other.ID())
+			}
+		}
+		if on {
+			ids = append(ids, t.ID())
+		}
+		doc[connectedKey], _ = json.Marshal(ids)
+	})
+}
+
+func (s Store) edit(change func(map[string]json.RawMessage)) error {
 	doc := map[string]json.RawMessage{}
 	path := string(s)
 	b, err := os.ReadFile(path)
 	if err == nil {
 		if err = json.Unmarshal(b, &doc); err != nil || doc == nil {
-			return fmt.Errorf("无法读取转发配置 %s", path)
+			return fmt.Errorf("无法读取主机配置 %s", path)
 		}
 		if err = fsutil.WriteFile(path+".bak", b, 0600); err != nil {
 			return err
@@ -234,6 +348,6 @@ func (s Store) Save(t Target, spec string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	doc[t.ID()], _ = json.Marshal(spec)
+	change(doc)
 	return fsutil.WriteJSON(path, doc, 0600)
 }

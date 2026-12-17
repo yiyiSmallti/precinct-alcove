@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -88,7 +89,7 @@ func fakeSSH(t *testing.T, script string) string {
 		t.Skip("POSIX fake ssh")
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nset -eu\n"+script), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nset -eu\nif [ \"$1\" = -G ]; then echo \"stricthostkeychecking ${STRICT:-ask}\"; exit 0; fi\n"+script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -126,7 +127,7 @@ echo "$msg"`)
 		t.Fatal(count, err)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "args"))
-	for _, flag := range []string{"StrictHostKeyChecking=yes", "UpdateHostKeys=no", "ServerAliveInterval=15", "-R\n127.0.0.1:99:localhost:22", "--\ndev\n"} {
+	for _, flag := range []string{"StrictHostKeyChecking=ask", "ExitOnForwardFailure=no", "UpdateHostKeys=no", "ServerAliveInterval=15", "-R\n127.0.0.1:99:localhost:22", "--\ndev\n"} {
 		if strings.Count(string(b), flag) != 2 {
 			t.Error(flag)
 		}
@@ -137,6 +138,14 @@ func TestSSHRejectChangedKey(t *testing.T) {
 exit 255`)
 	err := (Link{Target: Target{"ssh", "dev"}}).Follow(t.Context(), nil, func(error, time.Duration) { t.Fatal("retried") })
 	if err == nil || !strings.Contains(err.Error(), "verification failed") {
+		t.Fatal(err)
+	}
+	fakeSSH(t, `echo '@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @
+Offending ED25519 key in /home/me/.ssh/known_hosts:7
+Host key verification failed.' >&2
+exit 255`)
+	err = (Link{Target: Target{"ssh", "dev"}}).Follow(t.Context(), nil, func(error, time.Duration) { t.Fatal("retried") })
+	if err == nil || !strings.Contains(err.Error(), "/home/me/.ssh/known_hosts:7") {
 		t.Fatal(err)
 	}
 }
@@ -161,6 +170,9 @@ exec sh -c "$last"`)
 	if err := os.WriteFile(filepath.Join(stage, "alcove"), []byte(`#!/bin/sh
 case "$2" in
  status) test -f "$HOME/started" ;;
+ stop)
+  if [ -f "$HOME/busy" ]; then echo '有 1 个任务在运行' >&2; exit 1; fi
+  if [ "$3" = --yes ]; then echo stopped >> "$HOME/stopped"; rm "$HOME/started"; fi ;;
  --managed) echo started >> "$HOME/started" ;;
  attach) echo 'ALCOVE-READY deployed'; cat ;;
 esac
@@ -171,13 +183,16 @@ esac
 	if out, err := exec.Command("tar", "-czf", path, "-C", stage, "alcove").CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	link := Link{Target: Target{"ssh", "dev"}, Package: path}
 	for range 2 {
 		conn, id, err := link.Dial(ctx)
 		if err != nil || id != "deployed" {
 			t.Fatal(id, err)
+		}
+		if !InfoOf(conn).Managed {
+			t.Fatal("deployed host not known as ours")
 		}
 		if _, err := io.WriteString(conn, "ping\n"); err != nil {
 			t.Fatal(err)
@@ -198,6 +213,37 @@ esac
 	if b, err := os.ReadFile(filepath.Join(dir, "started")); err != nil || string(b) != "started\n" {
 		t.Fatal(err, string(b))
 	}
+
+	// An update waits for running tasks, and changes nothing until then.
+	current := func() string {
+		t.Helper()
+		p, err := os.Readlink(filepath.Join(dir, ".alcove-host", "current"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first := current()
+	link.Package, link.Update = path, true
+	if err := os.WriteFile(filepath.Join(dir, "busy"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := link.Dial(ctx)
+	if stop := (permanent{}); err == nil || !errors.As(err, &stop) || !strings.Contains(err.Error(), "任务在运行") || current() != first {
+		t.Fatal("updated a busy host", err, current())
+	}
+	os.Remove(filepath.Join(dir, "busy"))
+	conn, _, err := link.Dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if previous, err := os.Readlink(filepath.Join(dir, ".alcove-host", "previous")); err != nil || previous != first || current() == first {
+		t.Fatal("not switched", previous, current(), err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "stopped")); string(b) != "stopped\n" {
+		t.Fatalf("stops: %q", b)
+	}
 }
 
 func TestSSHAskpass(t *testing.T) {
@@ -205,7 +251,12 @@ func TestSSHAskpass(t *testing.T) {
 	cmd := exec.Command("ssh")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := askpass(ctx, cmd, func(_ context.Context, p Prompt) (string, bool) { return "once", p.Text == "OTP" }); err != nil {
+	if err := askpass(ctx, cmd, func(_ context.Context, p Prompt) (string, bool) {
+		if p.Mode == HostKey {
+			return "yes", true
+		}
+		return "once", p.Text == "OTP"
+	}); err != nil {
 		t.Fatal(err)
 	}
 	vars := map[string]string{}
@@ -213,6 +264,15 @@ func TestSSHAskpass(t *testing.T) {
 		k, s, _ := strings.Cut(v, "=")
 		vars[k] = s
 	}
+	c, err := net.DialTimeout("tcp", vars[helperAddr], time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var known strings.Builder
+	if err = answer(c, challenge{vars[helperToken], Prompt{Text: "Are you sure you want to continue connecting (yes/no/[fingerprint])? "}}, &known); err != nil || known.String() != "yes\n" {
+		t.Fatal("first contact not recognised", err)
+	}
+	c.Close()
 	for _, token := range []string{"wrong", vars[helperToken]} {
 		c, err := net.DialTimeout("tcp", vars[helperAddr], time.Second)
 		if err != nil {
@@ -247,7 +307,7 @@ case "$1" in
  --distribution)
   test "$2" = "Ubuntu Dev"
   test "$3 $4 $5" = "--exec sh -c"
-  test "$6" != ""
+  case "$6" in 'eval "$(echo '*' | base64 -d)"') ;; *) exit 1 ;; esac
   echo 'ALCOVE-READY wsl-test'
   read -r msg
   echo "$msg"
@@ -259,7 +319,7 @@ esac
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	targets, err := WSL(ctx)
+	targets, err := WSL(ctx, false)
 	if err != nil || !slices.Equal(targets, []Target{{"wsl", "Ubuntu Dev"}}) {
 		t.Fatal(targets, err)
 	}
@@ -274,5 +334,56 @@ esac
 	reply, err := io.ReadAll(conn)
 	if err != nil || id != "wsl-test" || string(reply) != "hello\n" {
 		t.Fatal(id, string(reply), err)
+	}
+}
+
+// The user's own policy stays, except that a changed key is never let by.
+func TestHostKeyPolicy(t *testing.T) {
+	fakeSSH(t, "exit 1")
+	for strict, want := range map[string]string{"ask": "ask", "true": "yes", "yes": "yes", "accept-new": "accept-new", "false": "accept-new", "no": "accept-new", "odd": "ask"} {
+		t.Setenv("STRICT", strict)
+		if got := hostKeyOption(t.Context(), "dev"); got != want {
+			t.Errorf("%s: %s, want %s", strict, got, want)
+		}
+	}
+}
+
+// A port in use costs that forward and says so; the host still connects.
+func TestForwardWarning(t *testing.T) {
+	fakeSSH(t, `echo 'Welcome to dev' >&2
+echo 'bind [127.0.0.1]:8080: Address already in use' >&2
+sleep 0.2
+echo 'ALCOVE-READY testhost'
+cat`)
+	conn, _, err := (Link{Target: Target{"ssh", "dev"}, Forwards: "L:8080:localhost:80"}).Dial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if w := InfoOf(conn).Warning; !strings.Contains(w, "8080") || strings.Contains(w, "Welcome") {
+		t.Fatal(w)
+	}
+}
+
+func TestConnectedHosts(t *testing.T) {
+	store := Store(filepath.Join(t.TempDir(), "forwards.json"))
+	dev, ubuntu := Target{"ssh", "dev"}, Target{"wsl", "Ubuntu"}
+	if err := store.Save(dev, "L:8080:localhost:80"); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		t    Target
+		on   bool
+		want []Target
+	}{{dev, true, []Target{dev}}, {ubuntu, true, []Target{dev, ubuntu}}, {dev, true, []Target{dev, ubuntu}}, {dev, false, []Target{ubuntu}}} {
+		if err := store.SetConnected(step.t, step.on); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := store.Connected(); err != nil || !slices.Equal(got, step.want) {
+			t.Fatal(got, err)
+		}
+	}
+	if spec, err := store.Load(dev); err != nil || spec != "L:8080:localhost:80" {
+		t.Fatal(spec, err)
 	}
 }

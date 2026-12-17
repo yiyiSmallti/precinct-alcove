@@ -89,13 +89,15 @@ func runHost(parent context.Context, quiet, managed bool) error {
 		return fmt.Errorf("%w（--host 的密钥存在 <数据目录>/host/secrets；一个用过窗口版的数据目录请换一个 ALCOVE_DATA_DIR）", err)
 	}
 	ui.App = a
-	a.EnableHostHistory()
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	a.EnableHostHistory(cancel)
 	// Terminal sessions live in the host (ADR 0017 决定 4).
 	terms := app.NewHostTerminals(a)
 	terms.Recover() // what ran before this start ended with it
 	a.Terminals = terms
-	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	// Keep the plugin channels live until Close has drained the terminals.
 	if err := a.Start(context.WithoutCancel(ctx)); err != nil {
 		a.Close()

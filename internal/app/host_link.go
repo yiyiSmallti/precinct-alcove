@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/hostlink"
@@ -29,6 +30,7 @@ func (p linkPush) Notify(method string, params json.RawMessage) {
 type LinkUpdate struct {
 	Client   *mesh.RemoteClient
 	Snapshot *mesh.Snapshot
+	Info     hostlink.Info
 	Retry    time.Duration
 	Err      error
 }
@@ -45,7 +47,7 @@ func FollowHost(ctx context.Context, link hostlink.Link, notify func(mesh.Remote
 		if snap.Device.DeviceID != id {
 			return errors.New("宿主身份与快照不符")
 		}
-		update(LinkUpdate{Client: rc, Snapshot: snap})
+		update(LinkUpdate{Client: rc, Snapshot: snap, Info: hostlink.InfoOf(c)})
 		select {
 		case <-rc.Done():
 		case <-ctx.Done():
@@ -62,3 +64,22 @@ func LinkSnapshot(ctx context.Context, rc *mesh.RemoteClient) (*mesh.Snapshot, e
 	err := rc.Call(ctx, mesh.MethodSnapshot, nil, &snap)
 	return &snap, err
 }
+
+// HostPackage downloads the Linux host package of this version of Alcove,
+// for a host that has none.
+func (a *App) HostPackage(ctx context.Context, platform string) (string, error) {
+	st, err := a.Settings()
+	if err != nil {
+		return "", err
+	}
+	version := a.cfg.AlcoveVersion
+	rel := hostlink.VersionReleases(st.UpdateSource, version, filepath.Join(a.Layout.HostState(), "packages"))
+	asset, err := rel.Find(ctx, platform, version)
+	if err != nil {
+		return "", err
+	}
+	return rel.Download(ctx, asset)
+}
+
+// Version is the version this Alcove deploys and compares hosts with.
+func (a *App) Version() string { return a.cfg.AlcoveVersion }

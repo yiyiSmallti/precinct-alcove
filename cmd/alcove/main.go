@@ -344,6 +344,7 @@ func main() {
 					log.Printf("attach to the resident host: %v", err)
 				}
 			}
+			s.RestoreHostLinks()
 			close(ready)
 			s.StartUpdates(context.Background())
 		}()
