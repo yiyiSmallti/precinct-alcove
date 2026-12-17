@@ -397,6 +397,12 @@ func (a *App) runtimeMCPConfig(prof, cwd string, readOnly, interactiveIndex bool
 		a.pluginLog("host", "warn", fmt.Sprintf("MCP settings unavailable, skipping servers: %v", err))
 		return "", nil
 	}
+	if strings.HasPrefix(prof, discussionProfile) {
+		return "", nil
+	}
+	if err = a.filterBotMCP(cwd, wsID, &settings); err != nil {
+		return "", err
+	}
 	servers := map[string]mcpConfigServer{}
 	if interactiveIndex && !readOnly && kind == workspace.Personal && wsID != "" && a.cfg.ConfirmVault != nil && a.cfg.Node != "" && a.pluginChan.started {
 		servers["alcove-vault"] = a.vaultServer(wsID)
