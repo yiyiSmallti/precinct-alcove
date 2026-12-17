@@ -131,6 +131,11 @@ func (s *Shell) inboxEntries() []inboxEntry {
 			for _, e := range s.acpEntries(v, tk) {
 				add(&approvals, e)
 			}
+			// The approval or question card already says the task waits on
+			// the user; the terminal needs their hand for the same step.
+			if as, qs := v.pending(tk); len(as)+len(qs) > 0 {
+				continue
+			}
 			if tk.term != nil {
 				if !tk.term.needsTerminal {
 					continue

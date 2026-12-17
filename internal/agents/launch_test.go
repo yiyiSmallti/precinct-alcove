@@ -52,6 +52,7 @@ func TestACPMinimumVersion(t *testing.T) {
 		{"opencode", "1.18.30", "1.18.31"}, {"opencode", "1.19.0", ""}, {"opencode", "2.0.1", "2.0.14"},
 		{"cursor", "2026.10.20", "2026.10.21"}, {"cursor", "2026.11.2", ""}, {"cursor", "2.0.12", "2.0.13"}, {"cursor", "2.1.0", ""},
 		{"grok", "0.0.1", ""},
+		{"omp", "17.0.4", "17.0.5"}, {"omp", "17.0.5", ""}, {"omp", "17.1.0", ""},
 	} {
 		a, _ := Get(c.id)
 		spec, _ := a.ACP()
@@ -68,6 +69,14 @@ func TestACPMinimumVersion(t *testing.T) {
 	}
 	inv := Invocation{Command: cmd, Env: append(os.Environ(), "V=0.40.1")}
 	if has, need := inv.TooOld(t.Context(), "gemini"); has != "0.40.1" || need != "0.68.0" {
+		t.Fatal(has, need)
+	}
+	omp := filepath.Join(t.TempDir(), "omp")
+	if err := os.WriteFile(omp, []byte("#!/bin/sh\necho \"omp 17.0.4\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inv = Invocation{Command: omp, Env: os.Environ()}
+	if has, need := inv.TooOld(t.Context(), "omp"); has != "17.0.4" || need != "17.0.5" {
 		t.Fatal(has, need)
 	}
 }

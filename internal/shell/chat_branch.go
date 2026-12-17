@@ -40,20 +40,52 @@ func (s *Shell) chatReady(v *wsView, t *taskView) bool {
 		!t.undoing && !t.merging && t.run == nil && len(t.queued) == 0 && len(t.steering) == 0 && t.pendingImmediate == "" && !v.waiting(t) && !s.waitingFor(v, t)
 }
 
+func (s *Shell) viewsWith(v *wsView) []*wsView {
+	views := make([]*wsView, 0, len(s.views)+1)
+	if v != nil {
+		views = append(views, v)
+	}
+	for _, vv := range s.views {
+		if vv != v {
+			views = append(views, vv)
+		}
+	}
+	return views
+}
+
 func (s *Shell) chatWorkspaceBusy(v *wsView, t *taskView) bool {
-	for _, other := range v.tasks {
-		if other != t && taskDir(v, other) == taskDir(v, t) && (other.starting || other.session.Running() || other.session.AgentsRunning() > 0 || other.undoing || other.merging || other.branch != nil && other.branch.saving) {
-			return true
+	dir := taskDir(v, t)
+	for _, vv := range s.viewsWith(v) {
+		for _, other := range vv.tasks {
+			if other == t {
+				continue
+			}
+			busy := other.starting || other.session.Running() || other.session.AgentsRunning() > 0 || other.undoing || other.merging || other.branch != nil && other.branch.saving
+			if busy && app.DirsOverlap(taskDir(vv, other), dir) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 func (s *Shell) chatRestoring(v *wsView, t *taskView) bool {
-	for _, other := range v.tasks {
-		b := other.branch
-		if b != nil && b.saving && b.plan.Rewind && (t == other || b.restore && taskDir(v, other) == taskDir(v, t)) {
-			return true
+	dir := ""
+	if v != nil {
+		dir = taskDir(v, t)
+	}
+	if s.App != nil && dir != "" && s.App.RestoringFiles(dir) {
+		return true
+	}
+	for _, vv := range s.viewsWith(v) {
+		for _, other := range vv.tasks {
+			b := other.branch
+			if b == nil || !b.saving || b.plan == nil || !b.plan.Rewind {
+				continue
+			}
+			if other == t || b.restore && v != nil && app.DirsOverlap(taskDir(vv, other), dir) {
+				return true
+			}
 		}
 	}
 	return false
@@ -325,6 +357,9 @@ func (s *Shell) chatActionCard(c *ui.Context, pal *palette, v *wsView, t *taskVi
 				ui.Text(c, tx("文件和发送前一致，没有要还原的。")).FontSize(13)
 			} else if b.files != nil {
 				ui.Text(c, fmt.Sprintf(tx("将还原 %d 个文件，删除 %d 个新增文件，可能包含其他任务或手动修改。操作前会备份。"), b.files.Changed()-b.files.Deleted, b.files.Deleted)).FontSize(13)
+				if b.files.SkippedLarge {
+					ui.Text(c, tx("超过 50 MB 的文件不会还原")).FontSize(12).TextColor(pal.subtle)
+				}
 				if b.files.Changed() > 0 {
 					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 						last := b.files.Changed() - 1
@@ -397,8 +432,20 @@ func (s *Shell) publishChat(v *wsView, t *taskView, b *chatAction) {
 		keys = []string{draftKey(ws, old), key, key + "\x00meta", key + "\x00placement", key + "\x00title"}
 	}
 	gen := s.saves.next()
+	var endRestore func()
+	if b.files != nil {
+		endRestore = s.App.BeginFileRestore(taskDir(v, t))
+	}
+	s.saves.pending.Add(1)
 	go func() {
+		defer s.saves.pending.Done()
+		if endRestore != nil {
+			defer endRestore()
+		}
 		err := s.saves.remove(keys, gen, func() error { return s.App.PublishChat(b.plan, next, b.files) })
+		if endRestore != nil {
+			endRestore()
+		}
 		s.post(func() {
 			s.withLocalState(func() {
 				if err != nil {
