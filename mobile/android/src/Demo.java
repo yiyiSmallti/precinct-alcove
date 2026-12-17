@@ -1,6 +1,7 @@
 package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -25,9 +26,9 @@ final class Demo {
   private long seq = 1;
 
   Demo() throws Exception {
-    spaces.put(obj("id", "sample", "dir", "/Users/demo/Projects/sample-app", "name", "示例项目"));
-    spaces.put(obj("id", "home", "dir", "/Users/demo", "name", "默认文件夹"));
-    spaces.put(obj("id", "site", "dir", "/Users/demo/Projects/my-site", "name", "个人网站"));
+    spaces.put(obj("id", "sample", "dir", "/Users/demo/Projects/sample-app", "name", tr("示例项目")));
+    spaces.put(obj("id", "home", "dir", "/Users/demo", "name", tr("默认文件夹")));
+    spaces.put(obj("id", "site", "dir", "/Users/demo/Projects/my-site", "name", tr("个人网站")));
     tasks.put("home", new JSONArray());
     tasks.put("site", new JSONArray());
     tasks.put("sample", new JSONArray());
@@ -48,37 +49,38 @@ final class Demo {
     add(
         "sample",
         "chart",
-        "查看访问量和发布流程",
-        "近四周访问量逐周增加。\n\n"
+        tr("查看访问量和发布流程"),
+        tr("近四周访问量逐周增加。\n\n")
             + "\u0060\u0060\u0060chart\n"
-            + "{\"type\":\"line\",\"title\":\"每周访问量\",\"labels\":[\"第一周\",\"第二周\",\"第三周\",\"第四周\"],\"values\":[120,145,160,215]}\n"
+            + tr(
+                "{\"type\":\"line\",\"title\":\"每周访问量\",\"labels\":[\"第一周\",\"第二周\",\"第三周\",\"第四周\"],\"values\":[120,145,160,215]}\n")
             + "\u0060\u0060\u0060\n\n"
             + "\u0060\u0060\u0060mermaid\n"
             + "flowchart LR\n"
-            + "A[提交] --> B[测试] --> C[发布]\n"
+            + tr("A[提交] --> B[测试] --> C[发布]\n")
             + "\u0060\u0060\u0060");
     add(
         "sample",
         "ui",
-        "OpenUI 交互报告",
+        tr("OpenUI 交互报告"),
         "root = Card([head, chart])\n"
-            + "head = CardHeader(\"每周访问量\", \"近四周\")\n"
-            + "chart = BarChart([\"一\",\"二\",\"三\",\"四\"], [Series(\"访问量\",[120,145,160,215])],"
+            + tr("head = CardHeader(\"每周访问量\", \"近四周\")\n")
+            + tr("chart = BarChart([\"一\",\"二\",\"三\",\"四\"], [Series(\"访问量\",[120,145,160,215])],")
             + " \"grouped\", null, null, 180)");
-    add("home", "intro", "这台演示电脑能做什么", "在这里可以体验**会话、审批、待办、终端和图表**。所有操作都在手机本地完成。");
-    add("site", "blog", "写一篇周末徒步的博客草稿", "**周末，去山里走走**\n\n周六早上七点，闹钟还没响我就醒了。");
-    add("site", "palette", "给个人网站换一套配色", "现在是很基础的蓝白配色。动手之前想先确认一下你的偏好。");
-    add("sample", "docs", "整理 README 的安装步骤", "## 安装步骤\n\n- 准备环境\n- 安装依赖\n- 配置\n- 启动");
-    add("sample", "terminal", "终端", "选择会话信息中的终端画面，输入 help 体验演示终端。");
-    add("sample", "login", "修复登录页的邮箱校验", "我先看看现在的校验逻辑。");
+    add("home", "intro", tr("这台演示电脑能做什么"), tr("在这里可以体验**会话、审批、待办、终端和图表**。所有操作都在手机本地完成。"));
+    add("site", "blog", tr("写一篇周末徒步的博客草稿"), tr("**周末，去山里走走**\n\n周六早上七点，闹钟还没响我就醒了。"));
+    add("site", "palette", tr("给个人网站换一套配色"), tr("现在是很基础的蓝白配色。动手之前想先确认一下你的偏好。"));
+    add("sample", "docs", tr("整理 README 的安装步骤"), tr("## 安装步骤\n\n- 准备环境\n- 安装依赖\n- 配置\n- 启动"));
+    add("sample", "terminal", tr("终端"), tr("选择会话信息中的终端画面，输入 help 体验演示终端。"));
+    add("sample", "login", tr("修复登录页的邮箱校验"), tr("我先看看现在的校验逻辑。"));
     JSONArray login = history.getJSONArray("login");
-    login.getJSONObject(0).put("text", "登录页输入 a@b 这种邮箱也能通过校验，帮我修一下。");
+    login.getJSONObject(0).put("text", tr("登录页输入 a@b 这种邮箱也能通过校验，帮我修一下。"));
     login.put(
         obj(
             "kind",
             "tool",
             "toolName",
-            "读取文件",
+            tr("读取文件"),
             "done",
             true,
             "args",
@@ -90,14 +92,15 @@ final class Demo {
             "kind",
             "tool",
             "toolName",
-            "修改文件",
+            tr("修改文件"),
             "done",
             true,
             "args",
             "src/login.ts",
             "result",
-            "已修改 src/login.ts（+4 −1）"));
-    login.put(obj("kind", "assistant", "text", "改好了：现在要求 @ 前后都有内容，并且域名里有点号。我想运行一下测试，确认没有影响别的功能。"));
+            tr("已修改 src/login.ts（+4 −1）")));
+    login.put(
+        obj("kind", "assistant", "text", tr("改好了：现在要求 @ 前后都有内容，并且域名里有点号。我想运行一下测试，确认没有影响别的功能。")));
     for (String wid : new String[] {"sample", "home", "site"}) {
       JSONArray list = tasks.getJSONArray(wid);
       for (int i = 0; i < list.length(); i++) {
@@ -134,12 +137,12 @@ final class Demo {
                 "toolName",
                 "bash",
                 "reason",
-                "运行测试，确认修改没有影响别的功能：npm test")));
+                tr("运行测试，确认修改没有影响别的功能：npm test"))));
     JSONArray choices =
         new JSONArray()
-            .put(obj("label", "深色", "description", "深灰背景，亮色文字，适合夜间阅读"))
-            .put(obj("label", "浅色", "description", "米白背景，柔和的强调色"))
-            .put(obj("label", "跟随系统", "description", "两套都做，按系统设置切换"));
+            .put(obj("label", tr("深色"), "description", tr("深灰背景，亮色文字，适合夜间阅读")))
+            .put(obj("label", tr("浅色"), "description", tr("米白背景，柔和的强调色")))
+            .put(obj("label", tr("跟随系统"), "description", tr("两套都做，按系统设置切换")));
     questions.put(
         obj(
             "workspaceId",
@@ -152,7 +155,7 @@ final class Demo {
                 "palette",
                 "questions",
                 new JSONArray()
-                    .put(obj("id", "palette", "question", "你想要哪种配色？", "options", choices)))));
+                    .put(obj("id", "palette", "question", tr("你想要哪种配色？"), "options", choices)))));
   }
 
   JSONArray running() {
@@ -230,7 +233,7 @@ final class Demo {
             "models",
             models,
             "credentials",
-            new JSONArray().put(obj("id", "demo", "label", "演示模型")),
+            new JSONArray().put(obj("id", "demo", "label", tr("演示模型"))),
             "availableRuntimes",
             new JSONArray()
                 .put(obj("kind", "index", "title", "Index", "ready", true))
@@ -241,7 +244,7 @@ final class Demo {
       case "task.send":
         if (sid.isEmpty()) {
           sid = UUID.randomUUID().toString();
-          add(wid, sid, text, "演示电脑已收到消息。");
+          add(wid, sid, text, tr("演示电脑已收到消息。"));
           JSONArray sessions = tasks.getJSONArray(wid);
           JSONObject task = sessions.getJSONObject(sessions.length() - 1);
           if (p.has("runtimeKind")) task.put("runtime", p.getString("runtimeKind"));
@@ -250,7 +253,7 @@ final class Demo {
           history
               .getJSONArray(sid)
               .put(obj("kind", "user", "text", text))
-              .put(obj("kind", "assistant", "text", "演示电脑已收到追问。"));
+              .put(obj("kind", "assistant", "text", tr("演示电脑已收到追问。")));
         return obj("sessionId", sid);
       case "terminal.watch":
         return obj(
@@ -295,7 +298,9 @@ final class Demo {
         return obj("cancelled", true);
       case "question.answer":
         questions.remove(0);
-        history.getJSONArray("palette").put(obj("kind", "assistant", "text", "好的，已按你选择的配色更新示例。"));
+        history
+            .getJSONArray("palette")
+            .put(obj("kind", "assistant", "text", tr("好的，已按你选择的配色更新示例。")));
         break;
       case "approval.answer":
         pending.remove(0);
@@ -306,7 +311,9 @@ final class Demo {
                     "kind",
                     "assistant",
                     "text",
-                    "allowed-once".equals(p.optString("outcome")) ? "测试通过。" : "好的，这次先不运行测试。"));
+                    "allowed-once".equals(p.optString("outcome"))
+                        ? tr("测试通过。")
+                        : tr("好的，这次先不运行测试。")));
         break;
       case "settings.save":
         settings = p;
@@ -356,7 +363,7 @@ final class Demo {
       case "review.send":
         break;
       default:
-        throw new java.io.IOException("请连接真实电脑使用此功能");
+        throw new java.io.IOException(tr("请连接真实电脑使用此功能"));
     }
     return obj();
   }

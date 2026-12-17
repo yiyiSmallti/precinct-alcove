@@ -32,6 +32,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	coretheme "github.com/yiyiSmallti/precinct-alcove/internal/core/theme"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/vault"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -195,6 +196,8 @@ type Settings struct {
 	ScratchDir string `json:"scratchDir,omitempty"`
 	// Appearance is how the window looks; zero is Alcove's default look.
 	Appearance Appearance `json:"appearance"`
+	// CustomThemes are the appearance themes the user imported.
+	CustomThemes []coretheme.ThemeDef `json:"customThemes,omitempty"`
 	// TaskView is how the 任务 page lists work: "board" or "list" ("和
 	// it was left). It is the page's own switch, kept across starts.
 	TaskView string `json:"taskView,omitempty"`
@@ -217,14 +220,26 @@ type Settings struct {
 	Remote RemoteSettings `json:"remote,omitempty"`
 	// Bots is this device's part in bots' work (ADR 0012 design 4).
 	Bots BotsSettings `json:"bots,omitzero"`
+	// Orchestration limits agents that start agents (orchestration.go).
+	Orchestration Orchestration `json:"orchestration,omitzero"`
 	// Voice configures local whisper.cpp or OpenAI-compatible dictation; off by default.
 	Voice speech.Settings `json:"voice,omitzero"`
 	// Notifications configures desktop notifications, sounds and Dock badge.
 	Notifications NotificationSettings `json:"notifications,omitzero"`
 	// Editor holds preferences for the built-in file editor.
 	Editor EditorSettings `json:"editor,omitzero"`
-	// Files is the file tree and the editors files open in.
+	// Files is the file tree and the editors open in.
 	Files FilesSettings `json:"files,omitzero"`
+	// UpdateChannel ("stable" or "prerelease"), UpdateMode ("auto", "notify", "off"),
+	// and UpdateDelayDays control update feed and cadence.
+	UpdateChannel   string `json:"updateChannel,omitempty"`
+	UpdateMode      string `json:"updateMode,omitempty"`
+	UpdateDelayDays int    `json:"updateDelayDays,omitempty"`
+	// NotificationsEnabled controls desktop notifications; nil defaults to true.
+	NotificationsEnabled *bool `json:"notificationsEnabled,omitempty"`
+	// Onboarding and Tips hold first-run wizard, setup checklist, and contextual tips state.
+	Onboarding OnboardingSettings `json:"onboarding,omitzero"`
+	Tips       TipsSettings       `json:"tips,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -292,8 +307,8 @@ type Appearance struct {
 	// running tasks and links take, made fit for light and dark paper; ""
 	// (and a preset name older versions kept) is 石青.
 	Accent string `json:"accent,omitempty"`
-	// CodeFont is the font family of code and commands; "" is the system's
-	// monospace. The interface takes the system's font.
+	// CodeFont is the font family of code, commands and the terminal; ""
+	// is the system's monospace.
 	CodeFont string `json:"codeFont,omitempty"`
 	// Zoom scales the whole window; 0 is 1.
 	Zoom float32 `json:"zoom,omitempty"`
@@ -303,6 +318,30 @@ type Appearance struct {
 	// particles flowing along the track into the knob) or "embers" (火星,
 	// the efforts as labeled segments, embers rising from the chosen one).
 	EffortStyle string `json:"effortStyle,omitempty"`
+	// LightTheme and DarkTheme are ids from the built-in theme library or
+	// Settings.CustomThemes; "" is 石青.
+	LightTheme string `json:"lightTheme,omitempty"`
+	DarkTheme  string `json:"darkTheme,omitempty"`
+	// EditorLightTheme and EditorDarkTheme choose the editor and diff
+	// highlight theme in each mode; "" follows the interface theme.
+	EditorLightTheme string `json:"editorLightTheme,omitempty"`
+	EditorDarkTheme  string `json:"editorDarkTheme,omitempty"`
+	// UIFont is the interface font; "" is the system's. ChatFont is the
+	// conversation font; "" uses the interface font. EditorFont is the
+	// file editor's font; "" uses CodeFont.
+	UIFont     string `json:"uiFont,omitempty"`
+	ChatFont   string `json:"chatFont,omitempty"`
+	EditorFont string `json:"editorFont,omitempty"`
+	// ChatFontSize is conversation text size in DIPs; 0 is 13.
+	ChatFontSize int `json:"chatFontSize,omitempty"`
+	// ChatLineHeight is conversation line height; 0 is 1.5.
+	ChatLineHeight float32 `json:"chatLineHeight,omitempty"`
+	// Density is "", "compact" or "roomy".
+	Density string `json:"density,omitempty"`
+	// WindowMaterial is "" (the platform's material) or "off".
+	WindowMaterial string `json:"windowMaterial,omitempty"`
+	// ReduceMotion keeps the window's own motion still.
+	ReduceMotion bool `json:"reduceMotion,omitempty"`
 }
 
 // App is one running Alcove.
@@ -347,6 +386,9 @@ type App struct {
 	Screen *screen.Manager
 	speech speechHost
 
+	// StopResident ends this process: set by a host without a window, which
+	// a window may ask to end (StopHost). Set it before ServeWindows.
+	StopResident func()
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
 	OnRuntimeExit func(k alrt.Key, runtimeID string, err error)
@@ -358,6 +400,8 @@ type App struct {
 	// OnEvent receives every runtime notification (the UI's hook); set it
 	// before Start.
 	OnEvent func(runtimeID string, e alrt.Event)
+	// Only a headless host folds events here while windows are disconnected.
+	hostHistory *hostHistory
 	// OnSidecarState receives every sidecar state change (the UI's hook).
 	OnSidecarState func(name string, st sidecar.Status)
 	// OnPanelTasks is called after the panel's tasks changed (the UI's
@@ -392,6 +436,7 @@ type App struct {
 	remotePlanState
 	memberClaimState
 	botStores
+	task41State
 	issuesState
 
 	// claims are runtimes of plugins' own profiles other plugins hold.
@@ -405,6 +450,7 @@ type App struct {
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
 	dispatch dispatchState
+	mail     mailState // mail.go
 	// delivery is the coding tasks' commit/publish service (codedelivery.go).
 	delivery *codeDelivery
 	inbox    inboxFiles
@@ -431,6 +477,10 @@ type App struct {
 	// or another device's) and the stops waiting for a device (hands.go).
 	hands   handsState
 	botLive botLive
+	// orch is agents coordinating others (orchestration.go), control the
+	// alcove command's service (control.go).
+	orch    orchState
+	control controlState
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
@@ -460,6 +510,7 @@ func New(cfg Config) (*App, error) {
 	a.Vault = vault.New(filepath.Join(l.Root, "vault.bin"))
 	a.CLI = &cliusage.Store{Path: filepath.Join(l.Root, "cli-usage.json"), Secrets: cfg.Secrets}
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
+	a.initTask41()
 	a.Sandboxes = a.newSandboxes()
 	if err := a.migrateModel(); err != nil {
 		a.pluginLog("host", "warn", fmt.Sprintf("moving the saved model onto its credential: %v", err))
@@ -473,7 +524,7 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.connectorReview, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.connectorReview, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}, Redact: a.RedactProjectSecrets,
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
@@ -497,6 +548,7 @@ func New(cfg Config) (*App, error) {
 			return
 		}
 		a.tapEvent(id, e)
+		a.scheduleUsage(id, e)
 		a.taskModeEvent(id, e)
 		a.layerEvent(id, e)
 		a.exportEvent(id, e)
@@ -654,6 +706,9 @@ func (a *App) Start(ctx context.Context) error {
 		}
 	}
 	started.Wait()
+	a.startScheduler(ctx)
+	a.startControl(ctx)
+	a.startMail(ctx)
 	go a.runBots(ctx)
 	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
@@ -690,6 +745,8 @@ func (a *App) Close() {
 	if a.Mesh != nil {
 		a.Mesh.Close()
 	}
+	a.closeControl()
+	a.mailClose()
 	a.queueClose()
 	a.waitsClose()
 	if terms != nil {
@@ -951,6 +1008,14 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 	if err := a.removeWorkspaceWorktrees(w, copies); err != nil {
 		return err
 	}
+	if a.ProjectSecrets != nil {
+		if err := a.ProjectSecrets.DeleteWorkspace(id); err != nil {
+			return err
+		}
+	}
+	if a.SecretResolver != nil {
+		a.SecretResolver.Invalidate(id)
+	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}
@@ -1099,13 +1164,28 @@ type runtimeCmd struct {
 	// on the default credential and its model.
 	botModel *BotModel
 	botBrain bool
+	// pick is the model the task was started with (modelpick.go).
+	pick *tasks.ModelPick
+	// projectEnv and projectTuning carry a workspace's project secrets into
+	// the launch and restart an idle runtime when those values change.
+	projectEnv    []string
+	projectTuning string
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
 	if w.Missing() {
-		return nil, fmt.Errorf("workspace folder %s is gone", w.Dir)
+		return nil, fmt.Errorf("工作区目录已不可用，请恢复目录或重新选择工作区（%s）", w.Dir)
+	}
+	projectEnv, projectTuning, err := a.projectSecretLaunch(ctx, w.ID)
+	if err != nil {
+		if env, tuning, ok := a.runningProjectLaunch(w, kind, wti); ok {
+			projectEnv, projectTuning, err = env, tuning, nil
+		} else {
+			return nil, err
+		}
 	}
 	rc := runtimeCmd{kind: alrt.NormalizeKind(kind)}
+	rc.projectEnv, rc.projectTuning = projectEnv, projectTuning
 	var provEnv []string
 	native := false
 	provReadOnly := false
@@ -1116,10 +1196,10 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
 		provTitle = "Index"
 		if a.cfg.IndexBin == "" {
-			return nil, errors.New("内置 Index 运行时未配置")
+			return nil, errors.New("内置 Index 运行时未配置，请更新或重新安装 Alcove")
 		}
 		if _, err := os.Stat(a.cfg.IndexBin); err != nil {
-			return nil, fmt.Errorf("内置 Index 运行时未就绪：%w", err)
+			return nil, &alrt.LaunchError{Hint: "内置 Index 运行时未就绪，请检查文件权限或重新安装 Alcove", Cause: err}
 		}
 		rc.command = a.cfg.Node
 		rc.args = []string{a.cfg.IndexBin, "--home", a.Layout.IndexHome()}
@@ -1135,6 +1215,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		provReadOnly = prov.ReadOnly
 		provPermissions = prov.Permissions
 		provTitle = prov.Title
+	}
+	if rc.kind == alrt.KindIndex && w.OwnerName() == workspace.Personal {
+		rc.usePick(a.UsablePick(modelPickFrom(ctx)))
 	}
 	lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
 	if wti != nil {
@@ -1389,6 +1472,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") ||
 			strings.EqualFold(key, PluginReadDirsEnv) || strings.EqualFold(key, MCPConfigEnv)
 	})
+	if len(rc.projectEnv) > 0 {
+		extra = append(extra, rc.projectEnv...)
+	}
 	if native {
 		// Native mode: no SOUL, no credential, no tuning or route env,
 		// no provider/model in initialize — the executor works as itself.
@@ -1420,6 +1506,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Owner:      owner,
 			ReadOnly:   rc.readOnly,
 			Permission: rc.permission,
+			Tuning:     rc.projectTuning,
+			Redact:     a.RedactProjectSecrets,
 			Env:        append([]string(nil), extra...),
 			HostEnv:    hostEnv,
 		})
@@ -1441,7 +1529,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if dir != "" {
 		mcpDir = dir
 	}
-	mcpConfig, err := a.runtimeMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool)
+	mcpConfig, err := a.buildMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool, !tool)
 	if err != nil {
 		return nil, err
 	}
@@ -1496,7 +1584,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			BotMemory:     memory,
-			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
+			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint() + rc.projectTuning,
+			Redact:        a.RedactProjectSecrets,
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
 			Permission:    rc.permission,
@@ -1566,17 +1655,22 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		soulCleanup()
 		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
 	}
+	if rc.pick != nil && rc.pick.Effort != "" {
+		s.SetEffortFor(cr.ID, model, rc.pick.Effort) // this launch's copy
+	}
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
 		Workspace: rc.workspace,
 		Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
+		Pick:      rc.pickKey(),
 		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
-		Tuning:            effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
+		Tuning:            effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint() + rc.projectTuning,
+		Redact:            a.RedactProjectSecrets,
 		Credential:        credID,
 		ChatGPTCredential: chatGPTCredential,
 		Permission:        rc.permission,
@@ -1747,6 +1841,7 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 	if spec.IdleTimeout == 0 {
 		spec.IdleTimeout = a.cfg.RuntimeIdle
 	}
+	spec.HostEnv = append(spec.HostEnv[:len(spec.HostEnv):len(spec.HostEnv)], a.CLIEnv()...)
 	return a.Runtimes.Ensure(ctx, spec)
 }
 
@@ -2076,6 +2171,17 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		// A bot's brain runs on the model its owner picked for it.
 		rc.botModel = a.botModelForDir(cwd)
 	}
+	if w, werr := a.Workspaces.ByDir(cwd); werr == nil && w != nil {
+		projectEnv, tuning, serr := a.projectSecretLaunch(ctx, w.ID)
+		if serr != nil {
+			if env, oldTuning, ok := a.runningProjectLaunch(w, kind, nil); ok {
+				projectEnv, tuning, serr = env, oldTuning, nil
+			} else {
+				return handle, serr
+			}
+		}
+		rc.projectEnv, rc.projectTuning = projectEnv, tuning
+	}
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {
 		return handle, err
@@ -2319,7 +2425,7 @@ func (a *App) pluginLog(plugin, level, msg string) {
 		return
 	}
 	defer f.Close()
-	b, _ := json.Marshal(map[string]string{"plugin": plugin, "level": level, "msg": netproxy.Redact(msg)})
+	b, _ := json.Marshal(map[string]string{"plugin": plugin, "level": level, "msg": netproxy.Redact(a.RedactProjectSecrets(msg))})
 	f.Write(append(b, '\n'))
 }
 

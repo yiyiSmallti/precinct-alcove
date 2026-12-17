@@ -97,6 +97,7 @@ type Shell struct {
 	inboxSaves sync.WaitGroup
 
 	// Features' state, each declared in its own file.
+	recovery recoveryState
 	worktreeUI
 	pluginsState
 	contribState
@@ -113,6 +114,8 @@ type Shell struct {
 	slashState
 	conversationUI
 	taskPanelUI
+	schedulerUI
+	cliUI
 	usage usageState
 	cli   cliStatus
 	// StatusPorts returns cached local port labels without blocking the UI.
@@ -128,6 +131,7 @@ type Shell struct {
 	terminalsLife
 	termWatchState
 	hostLink
+	guidanceState
 	ports portsState
 
 	skills skillsState
@@ -138,19 +142,23 @@ type Shell struct {
 	gitPrefs  *gitRecipeEditor
 
 	// clock is the window's time: nil for the wall clock (a test sets one).
-	clock    func() time.Time
-	updates  updatesState
-	bots     botsState     // the contacts besides Index and their conversations
-	autos    automationsUI // the 自动化 page: the bots' schedule triggers
-	issues   issuesUI      // the Issue page: multi-provider issues and GitHub Projects
-	panels   panelState
-	diff     *diffState // the diff overlay, when open
-	diffSave diffPrefWrites
-	runtimes runtimesState
-	danger   dangerConfirm // the dangerous button that asked once and waits
-	agents   agentsState
-	history  aiHistory
-	saves    transcriptSaves
+	clock         func() time.Time
+	updates       updatesState
+	mail          mailView      // mail_view.go
+	bots          botsState     // the contacts besides Index and their conversations
+	autos         automationsUI // the 自动化 page: the bots' schedule triggers
+	issues        issuesUI      // the Issue page: multi-provider issues and GitHub Projects
+	panels        panelState
+	diff          *diffState // the diff overlay, when open
+	diffSave      diffPrefWrites
+	runtimes      runtimesState
+	projSecrets   projectSecretsUI
+	artifacts     artifactsUI
+	artifactQueue taskArchiveQueue
+	danger        dangerConfirm // the dangerous button that asked once and waits
+	agents        agentsState
+	history       aiHistory
+	saves         transcriptSaves
 	// settingsSave keeps a settings write and the reload after it in order:
 	// two saves in a row (drag the effort, then another setting) would
 	// otherwise read the settings back at the same time, and the read taken
@@ -162,7 +170,9 @@ type Shell struct {
 	// settings over a change made while it was writing.
 	settingsSaved atomic.Uint64
 	prefs         prefsState
-	remote        remoteState
+	appearanceUI
+	remote remoteState
+	links  hostLinks
 	// viewing is set while View builds the window (UI thread).
 	viewing bool
 	// mdEntry is the entry whose reply is being drawn, and mdBlocks the
@@ -448,6 +458,7 @@ func (s *Shell) now(fn func()) {
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
 	s.loadCLI()
+	s.post(s.loadShortcuts)
 	if s.App != nil {
 		s.App.Terminals = s
 		s.loadIdlePreference()
@@ -570,6 +581,7 @@ func (s *Shell) reloadAt(generation uint64) {
 		}
 	}
 	s.postLocalWindow(func() {
+		s.notifOff.Store(!st.NotificationsOn())
 		// Voice input is this computer's, whichever device the window shows.
 		if generation == s.settingsSaved.Load() {
 			s.voiceLoaded(st.Voice)
@@ -723,8 +735,7 @@ func (s *Shell) OnEvent(runtimeID string, e alrt.Event) {
 	})
 }
 
-// OnExit is App.OnRuntimeExit: the workspace's next message starts a new
-// runtime; a crash is shown.
+// OnExit settles the old incarnation before any continuation.
 func (s *Shell) OnExit(k alrt.Key, runtimeID string, err error) {
 	s.post(func() {
 		s.botBrainExited(runtimeID, err)
@@ -756,6 +767,7 @@ func (s *Shell) onExitLocal(k alrt.Key, runtimeID string, err error) {
 		if err != nil {
 			why = err.Error()
 		}
+		s.lostTurn(v, t, runtimeID, err)
 		if t.runtimeExited(why) {
 			s.saveTranscript(v, t)
 		}
@@ -858,6 +870,7 @@ func (s *Shell) Approve(ctx context.Context, runtimeID string, req alrt.Approval
 	s.now(func() {
 		s.withLocalState(func() {
 			if v := s.runtimeView(runtimeID, ws); v != nil {
+				s.requireConsent(v.tasks[req.SessionID])
 				v.approvals = append(v.approvals, a)
 				ok = true
 			}
@@ -903,6 +916,7 @@ func (s *Shell) AnswerQuestions(ctx context.Context, runtimeID string, req alrt.
 	s.now(func() {
 		s.withLocalState(func() {
 			if v := s.runtimeView(runtimeID, ws); v != nil {
+				s.requireConsent(v.tasks[req.SessionID])
 				v.questions = append(v.questions, q)
 				ok = true
 			}
@@ -973,7 +987,7 @@ func (s *Shell) updateLocked(plugin, id string, data json.RawMessage) {
 		if plugin == marketPlugin && id == "market" && s.pluginCheck.running() {
 			var page settingsPage
 			if json.Unmarshal(data, &page) != nil || len(page.Sections) == 0 {
-				s.pluginCheck.finish("插件市场返回了无效数据，请重试")
+				s.pluginCheck.finish(tx("插件市场返回了无效数据，请重试"))
 			} else if !marketReading(page) {
 				s.pluginCheck.finish("")
 			}
@@ -1115,7 +1129,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	if !s.isRemote() {
 		for _, t := range v.tasks {
 			if t.copyCancel != nil {
-				s.notice = "正在创建独立副本，请先停止任务再移除工作区"
+				s.notice = tx("正在创建独立副本，请先停止任务再移除工作区")
 				return
 			}
 		}
@@ -1735,6 +1749,14 @@ func providerName(id string) string {
 
 // describe turns an error into the line the user sees.
 func describe(err error) string {
+	var launch *alrt.LaunchError
+	if errors.As(err, &launch) {
+		hint, cause := tx(launch.Hint), ""
+		if launch.Cause != nil {
+			cause = tx(launch.Cause.Error())
+		}
+		return fmt.Sprintf(tx("%s（%s）"), hint, cause)
+	}
 	switch {
 	case errors.Is(err, workspace.ErrTaken):
 		return tx("这个文件夹已经是工作区了")
@@ -1748,6 +1770,9 @@ func describe(err error) string {
 		return tx("它已被移动或删除")
 	case errors.Is(err, fs.ErrPermission):
 		return tx("Alcove 没有访问权限，可以在系统设置的「隐私与安全性」里授权")
+	}
+	if text := tx(err.Error()); text != err.Error() {
+		return text
 	}
 	return fmt.Sprint(err)
 }

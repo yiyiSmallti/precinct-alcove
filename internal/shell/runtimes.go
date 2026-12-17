@@ -218,7 +218,9 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 				s.saveSettings(st)
 			})
 		})
+		traceSetting("group", "agents:task-defaults", tx("自动化默认用的执行者"))
 		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(tx("自动化默认用的执行者"))
+		revealSetting(c, pal, head, "agents:task-defaults")
 		if head.Hovered() {
 			head.Background(pal.hover)
 		}
@@ -257,6 +259,7 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 			})
 		}
 	})
+	s.recoverySettings(c, pal)
 }
 
 func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {

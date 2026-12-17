@@ -523,7 +523,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	// The GLM Coding gateway's key is one a ZCode sign-in mints: the
 	// browser signs in, and the key lands here on its own.
 	zcode := p.ID == credentials.ZaiCodingCN
-	prefRow(c, pal, tx("名称"), "", func() {
+	prefRowKey(c, pal, "model:add:name", tx("名称"), "", func() {
 		name := tx(p.Name) + tx(" 个人")
 		if custom {
 			name = tx("公司网关")
@@ -535,10 +535,10 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		return
 	}
 	if custom {
-		prefRow(c, pal, tx("接口地址"), "", func() {
+		prefRowKey(c, pal, "model:add:url", tx("接口地址"), "", func() {
 			textField(c, pal, &f.baseURL, btnM, usable).Placeholder("https://api.example.com/v1").Grow(1)
 		})
-		prefRow(c, pal, tx("协议"), "", func() { languageSelect(c, &f.protocol, protocolNames(), f.saving) })
+		prefRowKey(c, pal, "model:add:protocol", tx("协议"), "", func() { languageSelect(c, &f.protocol, protocolNames(), f.saving) })
 	}
 	keyPlaceholder := tx("粘贴 ") + tx(p.Name) + tx(" 的 API 密钥")
 	if custom {
@@ -548,7 +548,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	if zcode {
 		keyHint = tx("或用 ZCode 登录拿到")
 	}
-	prefRow(c, pal, tx("API 密钥"), keyHint, func() {
+	prefRowKey(c, pal, "model:add:key", tx("API 密钥"), keyHint, func() {
 		in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
 		if keyPlaceholder != "" {
 			in.Placeholder(keyPlaceholder)
@@ -570,11 +570,11 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		}
 	})
 	if custom {
-		prefRow(c, pal, tx("模型"), "", func() {
+		prefRowKey(c, pal, "model:add:model", tx("模型"), "", func() {
 			textField(c, pal, &f.model, btnM, usable).Placeholder(tx("例如：qwen3-coder")).Grow(1)
 		})
 	} else if p.BaseEnv != "" {
-		prefRow(c, pal, tx("接口地址"), "", func() {
+		prefRowKey(c, pal, "model:add:url", tx("接口地址"), "", func() {
 			textField(c, pal, &f.baseURL, btnM, usable).Placeholder(tx("可选，默认地址")).Grow(1)
 		})
 	}
@@ -966,6 +966,11 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 	if v.ws.OwnerName() == cloisterPluginName && !s.isRemote() {
 		s.orgModelChip(c, pal, v, tk, fit)
 		meter(0)
+		return
+	}
+	if picked, effort, ok := s.pickedModel(tk); ok && def != nil {
+		s.pickedModelLabel(c, pal, picked, effort)
+		meter(picked.Context)
 		return
 	}
 	if def == nil {

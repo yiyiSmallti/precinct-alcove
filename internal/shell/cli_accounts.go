@@ -169,22 +169,12 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 		})
 	}
 	settingsGroup(c, pal, tx("达到限额时"), func() {
-		for i, label := range []string{"自动换号", "重置后继续"} {
-			label := tx(label)
-			prefRow(c, pal, label, "", func() {
-				cfg := u.cfg
-				on := &cfg.AutoSwitch
-				hint := tx("切到同服务可用账号，中断任务续发一次")
-				if i == 1 {
-					on = &cfg.Resume
-					hint = tx("窗口重置后，在本次运行中续发一次")
-				}
-				if toggle(c, on).Label(label).Disabled(u.saving).Changed() {
-					s.saveCLI(cfg)
-				}
-				ui.Text(c, hint).FontSize(12).TextColor(pal.subtle).MinWidth(0).Padding(0, 8)
-			})
-		}
+		prefRow(c, pal, tx("自动换号"), tx("切到同服务可用账号，中断任务续发一次。等重置后继续在「执行者 › 回合恢复」里设置。"), func() {
+			cfg := u.cfg
+			if toggle(c, &cfg.AutoSwitch).Label(tx("自动换号")).Disabled(u.saving).Changed() {
+				s.saveCLI(cfg)
+			}
+		})
 		for tk, retry := range u.recoveries {
 			label := tx("等待额度查询")
 			if retry.timer != nil {

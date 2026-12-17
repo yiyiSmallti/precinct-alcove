@@ -107,7 +107,9 @@ func TestDispatchHistorySidebar(t *testing.T) {
 }
 
 func TestDispatchHistoryIdentityAndActivity(t *testing.T) {
-	s, _ := newShell(t)
+	s, tt := newShell(t)
+	// Load still reads the contacts, which replaces the dispatchers set below.
+	until(t, tt, s, func() bool { return !s.bots.loading })
 	v := taskPage(t, s, t.TempDir())
 	runs := historyFixture(t, s, v)
 	board := func() []taskRow {
@@ -140,7 +142,22 @@ func TestDispatchHistoryIdentityAndActivity(t *testing.T) {
 	}
 	runs[0].err = ""
 	runs[0].meta.Unread = false
+	// Load reads contacts in the background; let it finish before installing
+	// the synthetic dispatcher list, or the read replaces it.
+	for {
+		s.mu.Lock()
+		done := !s.bots.loading && !s.bots.again
+		s.mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	ct := app.Contact{ID: "code", Home: s.App.Identity.ID, DispatchRuns: []string{"attempt-1", "attempt-2", "attempt-3"}}
+	// As a frame holds it: the contacts loading in the background would put
+	// their own dispatchers back.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.bots.dispatchers = dispatchers([]app.Contact{ct})
 	if jobs := s.collaboration(ct).jobs; len(jobs) != 1 || jobs[0].task != runs[2] {
 		t.Fatal("duplicate progress")

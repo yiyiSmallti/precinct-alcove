@@ -1995,7 +1995,7 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 	bubble.Children(func() {
 		if o.text != "" && !reader.showHit(c, "out:"+o.id) {
 			// design-value: 气泡: 圆角按气泡的高度取
-			ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
+			chatText(c, pal, o.text, true).Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
 		}
 		if len(o.files) > 0 {
 			ui.Row(c).Gap(4).Wrap().Justify(ui.End).MaxWidth(540).Children(func() {

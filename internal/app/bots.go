@@ -1179,35 +1179,6 @@ func (a *App) deliverLocal(ctx context.Context) {
 	}
 }
 
-func (a *App) deliverCard(ctx context.Context, c board.Card) {
-	defer a.useBot(c.Assignee)()
-	if !a.cardStillDue(c) {
-		return
-	}
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := a.Sidecars.CardAssigned(cctx, c.Assignment()); err != nil {
-		return
-	}
-	// The owner may have cancelled or reassigned the card while it was on its
-	// way: its cancel or reassign saw it undelivered and sent no stop, so the
-	// brain that now has it is told to stop here.
-	stale := false
-	now, err := a.boardFor(c.Assignee).Update(c.ID, func(x *board.Card) error {
-		if x.Assignee == c.Assignee && !board.Terminal(x.State) {
-			x.Delivered = true
-		} else {
-			stale = true
-		}
-		return nil
-	})
-	if stale {
-		_ = a.Sidecars.CardStopped(cctx, c.ID, c.Assignee, "卡片已改派或取消")
-	} else if err == nil {
-		a.tellMissed(ctx, c, now)
-	}
-}
-
 func (a *App) deliverAnswer(ctx context.Context, cardID string, an board.Answer) {
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -1411,7 +1382,7 @@ func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
 		a.alertTransition(BoardPlugin, out.ID, "", out.State)
 	}
 	if out.State == board.Queued {
-		go a.deliverCard(context.WithoutCancel(ctx), out)
+		a.deliverCard(ctx, out)
 	}
 	return out, nil
 }
@@ -1526,7 +1497,7 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		return a.handAction(ctx, req)
 	}
 	var stop, deliver bool
-	var oldAssignee string
+	var oldAssignee, oldJob string
 	var answer *board.Answer
 	// The assignee is resolved before the board's lock: findContact reads the
 	// board (localSummaries) and would wait on the lock Update holds.
@@ -1560,6 +1531,8 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 			if board.Terminal(c.State) {
 				return errCard("卡片已经结束")
 			}
+			oldJob = cardJob(*c)
+			c.ScheduleGeneration++
 			oldAssignee, stop = c.Assignee, c.Delivered
 			c.ReviewedChild = false
 			c.Assignee, c.Delivered, c.Question = to.ID, false, ""
@@ -1592,10 +1565,21 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 			an := board.Answer{ID: id, Text: req.Text, At: a.now()}
 			c.Answers = append(c.Answers, an)
 			answer = &an
+			if a.cardStalled(*c) {
+				reopenCard(c)
+				deliver = true
+			}
+		case "retry":
+			if !a.cardStalled(*c) {
+				return errCard("这张卡片没有暂停，不用重试")
+			}
+			reopenCard(c)
+			deliver = true
 		case "cancel":
 			if board.Terminal(c.State) {
 				return nil
 			}
+			oldJob = cardJob(*c)
 			stop, oldAssignee = c.Delivered, c.Assignee
 			c.State, c.Question = board.Cancelled, ""
 		default:
@@ -1609,6 +1593,9 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
 		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
+	}
+	if oldJob != "" {
+		a.cancelCardJob(oldJob)
 	}
 	if req.Action == "cancel" || req.Action == "assign" {
 		why := "卡片已取消"
@@ -1660,6 +1647,9 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	var previous string
 	out, err := store.Update(u.ID, func(c *board.Card) error {
 		previous = c.State
+		if err := a.checkCardReport(*c, u); err != nil {
+			return err
+		}
 		if c.Home != a.Identity.ID && c.Home != "" {
 			return errCard("卡片 %s 不在本机", c.ID)
 		}
@@ -1698,6 +1688,7 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
 	}
 	if board.Terminal(out.State) {
+		a.settleCard(out)
 		a.handsOnCardEnd(context.Background(), out, "卡片已结束")
 		if out.Origin == "schedule" {
 			a.kickBots()
@@ -1757,6 +1748,7 @@ func cardDeliverable(raw json.RawMessage) (*board.Deliverable, error) {
 
 // BoardItem is one card on the board view, with its column.
 type BoardItem struct {
+	QueueLabel string `json:"queueLabel,omitempty"`
 	board.Card
 	Column       string `json:"column"`
 	AssigneeName string `json:"assigneeName"`
@@ -1804,10 +1796,12 @@ func (a *App) BoardView() []BoardItem {
 		return c.Assignee
 	}
 	var out []BoardItem
+	queues := a.cardQueueLabels()
 	seen := map[string]bool{}
 	for _, c := range a.allLocalCards() {
 		seen[c.ID] = true
 		it := boardItem(c, name(c))
+		it.QueueLabel = queues[cardJob(c)]
 		if c.Assignee == OrgCodeID {
 			// The coding bot's organisation instance: no contact, its
 			// profile card read-only (design 8).
@@ -1851,7 +1845,8 @@ func (a *App) boardPanelTasks() []PanelTask {
 	cards, _ := a.Board.List()
 	var out []PanelTask
 	for _, c := range cards {
-		if c.WorkspaceID == "" {
+		stalled := a.cardStalled(c)
+		if c.WorkspaceID == "" && !stalled {
 			continue
 		}
 		t := PanelTask{Plugin: BoardPlugin, PanelTask: sidecar.PanelTask{
@@ -1866,6 +1861,10 @@ func (a *App) boardPanelTasks() []PanelTask {
 			t.Actions = []sidecar.PanelAction{{ID: "dispatch", Label: "派出", Style: "primary"}, {ID: "cancel", Label: "取消"}}
 		case board.Queued, board.Planning, board.Running, board.Waiting, board.AwaitingStart:
 			t.Actions = []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}}
+		}
+		if stalled {
+			t.Detail = c.Note
+			t.Actions = append([]sidecar.PanelAction{{ID: "retry", Label: "重试", Style: "primary"}}, t.Actions...)
 		}
 		out = append(out, t)
 	}
@@ -1959,6 +1958,7 @@ func (a *App) fireSchedules(ctx context.Context) {
 				continue
 			}
 			c := scheduleCard(b.ID, tr, "原定 "+next.Format(time.RFC3339))
+			c.ID = scheduleOccurrence(key, next)
 			if _, err := a.storeCard(context.Background(), c); err != nil {
 				a.pluginLog("host", "warn", "schedule card of "+b.ID+": "+err.Error())
 				continue

@@ -40,13 +40,16 @@ func (s *Shell) waitingCards() []waitingCard {
 }
 
 func (s *Shell) panelTaskList() []app.PanelTask {
+	var list []app.PanelTask
 	if s.panelTasks != nil {
-		return s.panelTasks()
+		list = s.panelTasks()
+	} else if s.App != nil {
+		list = s.App.PanelTasks()
 	}
-	if s.App == nil {
-		return nil
+	for i := range list {
+		list[i] = panelTaskForDisplay(list[i])
 	}
-	return s.App.PanelTasks()
+	return list
 }
 
 // waitingPanel lists the panel's tasks that wait on a click of the user's:

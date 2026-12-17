@@ -212,6 +212,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: tx("看板"), actions: func() {
 		submitted = s.boardHeader(c, pal, rows, hasRows)
 	}})
+	s.mailStuck(c, pal)
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			emptyState(c, icList, pal.done, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
@@ -622,6 +623,7 @@ type taskPanelUI struct {
 	botFilter     string             // narrow to one bot, by name; "" all
 	boardWS       string             // narrow the board to one project, by workspace ID; "" all
 	boardSearch   string             // words in a task's title, ID, workspace or assignee
+	boardFocus    bool               // the next board frame gives the search focus
 	boardDetailW  float32            // the width of 看板's open detail, which 新任务's menu keeps clear of
 	taskSel       string             // the row the preview shows, by key
 	previewDrafts map[string]*string // the preview's boxes, their words by row key

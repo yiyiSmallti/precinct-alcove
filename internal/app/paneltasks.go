@@ -29,6 +29,8 @@ const DefaultTaskEditTimeout = 30 * time.Second
 type PanelTask struct {
 	sidecar.PanelTask
 	Plugin string `json:"plugin"`
+	// Session is the conversation an orchestration worker does the task in.
+	Session string `json:"session,omitempty"`
 	// Offline is set while the pushing sidecar is not running; the panel
 	// greys the task and labels it 来源离线.
 	Offline bool `json:"offline"`
@@ -206,7 +208,7 @@ func (a *App) PanelTasks() []PanelTask {
 		out[i].Offline = !ok || st.State != sidecar.Running
 	}
 	// Workspace cards are kept by the host itself (ADR 0012 design 3).
-	return append(out, a.boardPanelTasks()...)
+	return append(append(out, a.boardPanelTasks()...), a.orchestrationPanelTasks()...)
 }
 
 func (a *App) panelChanged() {
@@ -226,6 +228,9 @@ func (a *App) EditPanelTask(ctx context.Context, plugin, id string, change map[s
 		text, _ := change["text"].(string)
 		_, err := a.CardAction(ctx, mesh.CardUpdateRequest{ID: id, Action: action, Text: text})
 		return err
+	}
+	if plugin == OrchestrationPlugin {
+		return a.editOrchestration(id, change)
 	}
 	a.panel.mu.Lock()
 	t := a.panel.byPlug[plugin][id]

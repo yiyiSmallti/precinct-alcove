@@ -49,7 +49,18 @@ var tables = map[string]string{
 	"shell/contacts.go":               "tipExecutor tipDelegates",
 	"shell/diffview.go":               "diffStatusLabels",
 	"shell/language.go":               "terminalStartup",
+	"shell/appearance.go":             "sysUIFont sysChatFont sysEditorFont followAppTheme",
+	"core/theme/builtin.go":           "builtinSpecs",
+	"shell/shortcuts.go":              "windowShortcuts",
+	"shell/shortcuts_view.go":         "shortcutFilters",
 	"shell/terminals.go":              "remoteTerminalErr codexWaits agyWaits",
+	"shell/plugins.go":                "knownPluginNames",
+	"shell/artifacts_view.go":         "artifactKinds artifactTargets",
+	"shell/projectsecrets_view.go":    "projectSecretProviders",
+	"shell/onboarding_view.go":        "onboardingStepTitles onboardingProviders",
+	"shell/uninstall_view.go":         "uninstallCategories",
+	"app/guidance.go":                 "EvaluateSetupGuide ContextualTips",
+	"shell/mail_view.go":              "mailWords",
 }
 
 // promptTables hold {label, prompt} rows: only the label is UI copy.
@@ -81,7 +92,7 @@ func extract() (catalog, error) {
 			keys[s] = s
 		}
 	}
-	for _, base := range []string{"shell", "app", "core/permission", "plugins/sidecar", "core/credentials", "mesh"} {
+	for _, base := range []string{"shell", "app", "core/permission", "plugins/sidecar", "core/credentials", "core/theme", "mesh"} {
 		paths, err := filepath.Glob(filepath.Join("internal", base, "*.go"))
 		if err != nil {
 			return nil, err

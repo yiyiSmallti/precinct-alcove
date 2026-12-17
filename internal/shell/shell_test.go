@@ -84,7 +84,34 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 	// Runs before t.TempDir removes the data directory.
 	t.Cleanup(s.inboxSaves.Wait)
 	t.Cleanup(s.saves.pending.Wait)
+	t.Cleanup(func() {
+		// Loading the contacts opens the scheduler's log, in the background:
+		// a short test would end while its folder is being made. Bounded, as
+		// a test's own Post may never run what ends the loading.
+		for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			s.mu.Lock()
+			loading := s.bots.loading
+			s.mu.Unlock()
+			if !loading {
+				return
+			}
+		}
+	})
 	s.Load()
+	// loadContacts reads the board in the background, which opens the
+	// scheduler's journal: let it finish before t.TempDir removes the data
+	// directory, or RemoveAll races the write and fails.
+	t.Cleanup(func() {
+		for {
+			s.mu.Lock()
+			done := !s.bots.loading && !s.bots.again
+			s.mu.Unlock()
+			if done {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
 	return s, ui.NewTester(s.View, 1100, 760)
 }
 

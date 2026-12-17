@@ -157,7 +157,8 @@ func (s *Shell) desktopGone(rc *mesh.RemoteClient) {
 	s.remote.activeClient = nil
 	closeHostScreens(s.views)
 	s.notice = "与远程设备「" + s.remote.activeName + "」" + desktopGoneNotice
-	if rc.Done() != nil {
+	// An ssh/WSL host reconnects through its own link, forwards included.
+	if rc.Done() != nil && !linkedTransport(s.remote.activeTransport) {
 		s.retryDesktop()
 	}
 }

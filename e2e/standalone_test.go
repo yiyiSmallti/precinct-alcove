@@ -155,9 +155,26 @@ func TestStandalone(t *testing.T) {
 	check("old dsh task never silently falls back", err != nil && strings.Contains(err.Error(), "dsh"), fmt.Sprint(err))
 	calls, _ := os.ReadFile(starts)
 	lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
-	check("no dsh process spawned", len(lines) == 1 && strings.HasPrefix(lines[0], index+" --home "), "only Node entry: Index bin.js --home")
+	var indexLaunches, mailLaunches, otherLaunches []string
+	for _, line := range lines {
+		switch nodeLaunchKind(line, index) {
+		case "index":
+			indexLaunches = append(indexLaunches, line)
+		case "mail":
+			mailLaunches = append(mailLaunches, line)
+		default:
+			otherLaunches = append(otherLaunches, line)
+		}
+	}
+	check("no dsh process spawned", len(indexLaunches) == 1 && len(mailLaunches) == 1 && len(otherLaunches) == 0,
+		fmt.Sprintf("only Index bin.js --home and the built-in mail adapter: %q", lines))
 	moduleEnv, _ := os.ReadFile(starts + ".modules")
-	check("configured modules injected", strings.TrimSpace(string(moduleEnv)) == modules, "inherited wrong-modules overridden by Config.RuntimeModules")
+	moduleLines := strings.Split(strings.TrimSpace(string(moduleEnv)), "\n")
+	modulesOK := len(moduleLines) == len(lines)
+	for _, line := range moduleLines {
+		modulesOK = modulesOK && line == modules
+	}
+	check("configured modules injected", modulesOK, fmt.Sprintf("every Node launch gets %s: %q", modules, moduleLines))
 	_, err = os.Stat(pnpmLog)
 	check("no pnpm process spawned", os.IsNotExist(err), "pnpm trap never called")
 }
@@ -165,7 +182,9 @@ func TestStandalone(t *testing.T) {
 func standaloneNode(t *testing.T, work, node string) (string, string) {
 	t.Helper()
 	wrapper, log := filepath.Join(work, "node-recorder"), filepath.Join(work, "node-starts")
-	body := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nprintf '%%s\\n' \"$ALCOVE_RUNTIME_MODULES\" >> %q\nexec %q \"$@\"\n", log, log+".modules", node)
+	// Keep one recorded line per launch: Node MCP adapters carry their script
+	// in an argument, newlines and all.
+	body := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" | tr '\\n' ' ' >> %q\nprintf '\\n' >> %q\nprintf '%%s\\n' \"$ALCOVE_RUNTIME_MODULES\" >> %q\nexec %q \"$@\"\n", log, log, log+".modules", node)
 	if err := os.WriteFile(wrapper, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}

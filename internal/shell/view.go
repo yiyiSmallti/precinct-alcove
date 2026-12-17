@@ -15,6 +15,7 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.releaseOpenUI()
+	s.syncWindowMaterial(s.settings.Appearance)
 	defer s.flushDrafts()
 	defer s.emulatorFrame()()
 	s.viewing, fadeBlocks = true, nil
@@ -59,6 +60,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.spaceDialog(c, pal)
 		s.worktreeDialog(c, pal)
 		s.teamFolderDialog(c, pal)
+		s.guidanceOverlays(c, pal)
 		s.botManagementDialog(c, pal)
 		s.botRemovalDialog(c, pal)
 		s.remoteChangeDialog(c, pal)
@@ -114,6 +116,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.issuesView(c, pal) })
 		case s.page == PageCloister:
 			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
+		case s.page == PageArtifacts:
+			s.onSheet(c, pal, func() { s.artifactsView(c, pal) })
 		case s.page == extensionTools:
 			s.onSheet(c, pal, func() { s.extensionToolsView(c, pal) })
 		case strings.HasPrefix(s.page, extensionPage):
@@ -161,6 +165,7 @@ func (s *Shell) sheetBody(c *ui.Context, pal *palette, col ui.Element, page func
 	sheet(pal, col).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
+		s.contextualTipBanner(c, pal)
 		page()
 	})
 }
@@ -212,6 +217,9 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
+	s.schedulerSettings(c, pal)
+	s.cliSettings(c, pal)
+	s.projectSecretsSettings(c, pal)
 	s.voiceSettings(c, pal)
 	s.chatLinkSettings(c, pal)
 	s.updatesView(c, pal)
@@ -279,6 +287,8 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 		s.updateSourceRow(c, pal)
 		s.layerRows(c, pal)
 	})
+	s.guidanceSettings(c, pal)
+	s.uninstallSettings(c, pal)
 }
 
 func clip(s string, n int) string {

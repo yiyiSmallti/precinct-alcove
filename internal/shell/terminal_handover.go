@@ -327,7 +327,7 @@ func (s *Shell) handOver(v *wsView, k *taskView, program, agent string, view ...
 		meta := tasks.Task{ID: "term-" + newID()[:16], Title: taskTitle(k), Runtime: tasks.RuntimeTerminal, Worktree: k.meta.Worktree,
 			Terminal: &tasks.Terminal{Program: program, AgentSession: agent, RepoSession: s.repoSessionOf(v, k), View: viewConversation, Task: k.meta.ID}}
 		t = s.addTask(v, meta)
-		t.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(meta.ID)}, patches: map[string]string{}}
+		t.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(meta.ID), Redact: s.App.RedactProjectSecrets}, patches: map[string]string{}}
 		t.term.conv = termsess.NewConversation(program)
 	} else {
 		t.meta.Terminal.AgentSession = agent

@@ -51,24 +51,43 @@ type Updater interface {
 type MyGo struct {
 	mu   sync.Mutex
 	last *mygo.Update
+	// mirror is set while updates come from an organization's mirror.
+	mirror bool
+	// checking keeps SetSource and the checks apart: a delayed check puts a
+	// source of its own in place while it runs.
+	checking sync.Mutex
 }
 
 func (m *MyGo) Enabled() bool { return mygo.Updater.Enabled() }
 
 func (m *MyGo) SetSource(base string) error {
-	if base == "" {
+	var src *Mirror
+	if base != "" {
+		var err error
+		if src, err = NewMirror(base); err != nil {
+			return err
+		}
+	}
+	m.checking.Lock()
+	defer m.checking.Unlock()
+	m.mu.Lock()
+	m.mirror = src != nil
+	m.mu.Unlock()
+	if src == nil {
 		mygo.Updater.SetSource(nil)
-		return nil
+	} else {
+		mygo.Updater.SetSource(src)
 	}
-	src, err := NewMirror(base)
-	if err != nil {
-		return err
-	}
-	mygo.Updater.SetSource(src)
 	return nil
 }
 
 func (m *MyGo) Check(ctx context.Context) (*Release, error) {
+	m.checking.Lock()
+	defer m.checking.Unlock()
+	return m.check(ctx)
+}
+
+func (m *MyGo) check(ctx context.Context) (*Release, error) {
 	up, err := mygo.Updater.Check(ctx)
 	if err != nil || up == nil {
 		return nil, err

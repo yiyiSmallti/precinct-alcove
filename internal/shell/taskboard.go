@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -82,6 +83,9 @@ func (s *Shell) taskRows() []taskRow {
 			title = taskTitle(tk)
 		}
 		ws, id := row.ws, row.id
+		if row.queued {
+			word = queueText(s.App.TaskQueueLabel(ws, id))
+		}
 		out = append(out, taskRow{
 			key: "t:" + ws + "/" + id, id: id, ws: ws, title: title, wsName: row.wsName,
 			handoff: s.dispatchBy(tk), botName: s.taskWho(tk), face: s.taskFace(tk),
@@ -115,6 +119,10 @@ func (s *Shell) taskRows() []taskRow {
 			face = func(c *ui.Context, size float32) { s.botFace(c, ct, size) }
 		}
 		m := panelTaskMark(it.State)
+		word := panelStateWord(it.State)
+		if it.QueueLabel != "" {
+			word = queueText(it.QueueLabel)
+		}
 		var open func()
 		var recipient *app.Contact
 		if found {
@@ -126,7 +134,7 @@ func (s *Shell) taskRows() []taskRow {
 		cards[it.ID] = len(out)
 		out = append(out, taskRow{
 			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: it.WorkspaceID, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(it.WorkspaceID),
-			mark: m, state: panelStateWord(it.State), updated: it.UpdatedAt,
+			mark: m, state: word, updated: it.UpdatedAt,
 			group: groupOf(m, panelStateWord(it.State)), body: cardNote(it), open: open,
 		})
 	}
@@ -199,6 +207,12 @@ func taskTokens(tk *taskView) int {
 // cardNote is a bot's card's latest word: what it is doing, or the question
 // it waits on the user for.
 func cardNote(it app.BoardItem) string {
+	if it.QueueLabel != "" {
+		return queueText(it.QueueLabel)
+	}
+	if it.State == board.Waiting && it.Question == "" && it.Note != "" {
+		return schedulerNote(it.Note)
+	}
 	if it.Question != "" {
 		return it.Question
 	}
@@ -262,12 +276,13 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 	if hasRows {
 		s.boardFilter(c, pal, rows)
 		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(withKey(tx("搜索编号、标题、文件夹、执行者或对话正文"), "F"))
-		if c.Shortcut(ui.Cmd, ui.KeyF) {
+			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(s.shortcutTip(tx("搜索编号、标题、文件夹、执行者或对话正文"), "find"))
+		if s.boardFocus {
 			field.Focus()
 		}
 		submitted = field.Submitted()
 	}
+	s.boardFocus = false
 	if v := s.view(s.curWS); v != nil {
 		s.newEntryButton(c, pal, v)
 	} else if !s.preparing && button(c, btnPrimary, tx("添加工作区…")).Clicked() {
@@ -370,7 +385,7 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, tx("新任务"), tx("新建"))
-	main.Tooltip(withKey(fmt.Sprintf(tx("在「%s」里新建任务"), name), "N"))
+	main.Tooltip(s.shortcutTip(fmt.Sprintf(tx("在「%s」里新建任务"), name), "new"))
 	b.Tooltip(tx("交给谁，或新建终端任务"))
 	if main.Clicked() {
 		s.newTask(v.ws.ID)
@@ -615,7 +630,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 					continue
 				}
 				folded := !filtering && s.taskFold[g.key]
-				head := ui.Row(c).Key("tg:"+g.key).Height(28).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(tx(g.title)).Transition(fade)
+				head := ui.Row(c).Key("tg:"+g.key).Height(pal.rowSmallH).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(tx(g.title)).Transition(fade)
 				if !filtering {
 					head.Cursor(ui.CursorPointer).Focusable()
 				}
@@ -690,7 +705,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	t := c.Theme()
 	width := cols.width
 	if r.tk != nil && s.renameOnBoard && s.renamingWS == r.v.ws.ID && s.renamingID == r.id {
-		ui.Row(c).Key("rename:"+r.key).Height(boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("rename:"+r.key).Height(pal.boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 			s.taskRenameField(c, r.v, r.tk)
 		})
 		return
@@ -698,7 +713,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	sel := s.taskSel == r.key
 	selectFromTitle := false
 	actionTaken := false
-	row := ui.Row(c).Key("tr:"+r.key).Height(boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key("tr:"+r.key).Height(pal.boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if r.loose {
 		row.Label(tx("处理：") + r.title)
 	} else {
@@ -740,7 +755,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 				ui.Text(c, tx("来自 ")+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
 			}
 			if w := r.state; w != "" && w != taskGroups[r.group].title && !(r.term && w == wordTermRun) {
-				ui.Text(c, tx(w)).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).SingleLine().Shrink(0)
+				ui.Text(c, tx(w)).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).SingleLine().Shrink(0).MaxWidth(max(96, width*0.35)).Ellipsis("…").Tooltip(tx(w))
 			}
 			if r.series != nil {
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
@@ -867,7 +882,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	// cost in tokens is the task's overview's, not the head's. The new
 	// task's menu drops left of this pane, never over its title.
 	ui.Column(c).Shrink(0).Padding(8, 12, 12, 16).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(pal.rowSmallH).Gap(8).AlignItems(ui.Center).Children(func() {
 			stateMark(c, pal, r.mark)
 			ui.Text(c, tx(r.headWord())).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
 			ui.Spacer(c)
@@ -941,6 +956,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			s.openCardDiscussion(c, r)
 			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
+			s.rowMail(c, pal, r)
 			if task := r.panel; task != nil {
 				switch {
 				case task.Offline:
@@ -955,10 +971,11 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 					if !task.UpdatedAt.IsZero() {
 						ui.Text(c, tx("最后更新 ")+when(task.UpdatedAt)).FontSize(12)
 					}
-					if smallButton(c, btnSecondary, tx("查看来源")).Clicked() {
+					if task.Plugin != app.OrchestrationPlugin && smallButton(c, btnSecondary, tx("查看来源")).Clicked() {
 						s.page = pageInbox + task.Plugin
 					}
 				}
+				s.orchestrationControls(c, task)
 			}
 		})
 	})

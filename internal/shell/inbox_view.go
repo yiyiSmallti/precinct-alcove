@@ -146,6 +146,8 @@ func (s *Shell) inboxEntries() []inboxEntry {
 			add(&rest, s.termEntry(v, tk))
 		}
 	})
+	asked, news := s.mailEntries()
+	questions, rest = append(questions, asked...), append(rest, news...)
 	for _, task := range s.waitingPanel() {
 		rest = append(rest, s.panelEntry(&task))
 	}
@@ -381,7 +383,7 @@ func (s *Shell) planEntry(v *wsView, tk *taskView) inboxEntry {
 					stateMark(c, pal, markWait)
 					ui.Text(c, tx("计划写好了，等你确认")).FontSize(13).FontWeight(500).Grow(1)
 				})
-				ui.Text(c, clip(plan, 800)).FontSize(13).LineHeight(1.55).TextColor(c.Theme().TextMuted).Selectable()
+				chatStyle(ui.Text(c, clip(plan, 800)).TextColor(c.Theme().TextMuted).Selectable(), pal, false)
 				if button(c, btnPrimary, tx("按计划执行")).Clicked() {
 					s.confirmPlan(v, tk)
 				}

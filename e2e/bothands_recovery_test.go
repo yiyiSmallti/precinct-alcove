@@ -72,6 +72,7 @@ func TestBotHandsRecovery(t *testing.T) {
 	}
 	devA := start("住处A", "a")
 	defer devA.Close()
+	startFakeBrain(t, ctx, devA, work)
 	devB := start("设备B", "b")
 	bClosed := false
 	defer func() {
@@ -137,6 +138,7 @@ func TestBotHandsRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, devA, card1.ID)
 	needCodex := app.HandNeeds{Executors: []string{"codex"}}
 	_, err = devA.SandboxOpen(ctx, "coder", card1.ID, A, "本机有工作区", needCodex)
 	type startRes struct {
@@ -196,6 +198,7 @@ func TestBotHandsRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, devA, card2.ID)
 	_, err = devA.SandboxOpen(ctx, "runner", card2.ID, B, "B 有沙盒", app.HandNeeds{})
 	var home string
 	if err == nil {

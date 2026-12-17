@@ -222,7 +222,7 @@ func (s *Shell) activeLayerViews() []*wsView {
 func (s *Shell) renderLayerRows(c *ui.Context, pal *palette, active []*wsView) {
 	t := c.Theme()
 	for _, v := range active {
-		prefRow(c, pal, tx("会话层 · ")+s.wsName(v.ws), "", func() {
+		prefRowKey(c, pal, "layer:"+v.ws.ID, tx("会话层 · ")+s.wsName(v.ws), "", func() {
 			ui.Column(c).Key("settings-layer:" + v.ws.ID).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				label := tx("会话层占用 计算中…")
 				if v.layer.spaceLoaded {

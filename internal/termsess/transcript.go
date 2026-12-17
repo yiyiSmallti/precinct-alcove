@@ -8,10 +8,13 @@
 package termsess
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -95,6 +98,7 @@ type Conversation struct {
 	children      map[string]*Conversation // Claude sidechains keyed by parent tool use
 	agyPending    []*events.Entry          // agy tool calls awaiting their GENERIC result steps
 	n             int
+	uidCounts     map[string]int
 }
 
 // NewConversation returns an empty conversation of program's transcript.
@@ -133,6 +137,18 @@ func (c *Conversation) PermissionOutcome(id string) string {
 func (c *Conversation) add(e *events.Entry) *events.Entry {
 	c.n++
 	e.Key = fmt.Sprintf("t%d", c.n)
+	if e.UID == "" {
+		// Derive identity from the parsed record, not its position, so
+		// re-reading a rotated or extended transcript keeps source keys.
+		h := sha256.Sum256([]byte(c.Program + "\x00" + string(e.Kind) + "\x00" + e.CallID + "\x00" + e.ToolName + "\x00" + e.Args + "\x00" + e.Text))
+		base := hex.EncodeToString(h[:8])
+		if c.uidCounts == nil {
+			c.uidCounts = map[string]int{}
+		}
+		idx := c.uidCounts[base]
+		c.uidCounts[base] = idx + 1
+		e.UID = "term:" + base + ":" + strconv.Itoa(idx)
+	}
 	c.Entries = append(c.Entries, e)
 	return e
 }

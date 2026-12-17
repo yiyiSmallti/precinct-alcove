@@ -28,6 +28,35 @@ type quotaRetry struct {
 	warned  bool
 }
 
+// quotaResumes reports whether t's account is watched for the reset here.
+// Turn recovery (turn_recovery.go) keeps, across restarts too, a turn whose
+// error named the reset, and continues it once; a second watch would continue
+// it twice. What is left is an error without a time, under the same setting.
+func (s *Shell) quotaResumes(t *taskView) bool {
+	if s.recovery.store == nil {
+		return s.cli.cfg.Resume
+	}
+	if w := s.recovery.turns[t]; w != nil && !w.record.Reset.IsZero() {
+		return false
+	}
+	return !s.recovery.store.ManualLimit
+}
+
+// quotaUnsettled reports whether the turn that just ended left a step whose
+// outcome nobody knows. Turn recovery asks the user about the ones it keeps.
+func (s *Shell) quotaUnsettled(v *wsView, t *taskView) bool {
+	if s.recovery.store == nil || s.recovery.turns[t] != nil {
+		return false
+	}
+	from := 0
+	for i, e := range t.session.Entries {
+		if e.Kind == events.User {
+			from = i
+		}
+	}
+	return s.unsettled(v, t, &turnWatch{from: from})
+}
+
 func (s *Shell) cancelQuotaRetry(t *taskView) {
 	if r := s.cli.recoveries[t]; r != nil && r.timer != nil {
 		r.timer.Stop()
@@ -146,7 +175,7 @@ func (s *Shell) quotaStopped(v *wsView, t *taskView) {
 	if proc == nil || proc.Spec.Owner != "" || !cliRouteMatches(proc.Spec.RouteGeneration, expected) {
 		return
 	}
-	if (u.cfg.AutoSwitch || u.cfg.Resume) && !t.quotaContinued {
+	if (u.cfg.AutoSwitch || s.quotaResumes(t)) && !t.quotaContinued && !s.quotaUnsettled(v, t) {
 		if u.recoveries == nil {
 			u.recoveries = map[*taskView]*quotaRetry{}
 		}
@@ -229,13 +258,18 @@ func (s *Shell) resolveQuota() {
 					u.saving = false
 					if err != nil {
 						s.notice = tx("自动换号失败：") + describe(err)
-						if !u.cfg.Resume {
-							for task, pending := range u.recoveries {
-								if pending.account.ID == a.ID {
-									s.cancelQuotaRetry(task)
-								}
+						retry := false
+						for task, pending := range u.recoveries {
+							if pending.account.ID != a.ID {
+								continue
 							}
-						} else {
+							if s.quotaResumes(task) {
+								retry = true
+							} else {
+								s.cancelQuotaRetry(task)
+							}
+						}
+						if retry || len(u.recoveries) == 0 && u.cfg.Resume {
 							s.wakeQuota(time.Now().Add(quotaRetryWait))
 						}
 						return
@@ -258,16 +292,16 @@ func (s *Shell) resolveQuota() {
 	}
 	needRetry := false
 	for t, r := range u.recoveries {
-		a := r.account
+		a, resumes := r.account, s.quotaResumes(t)
 		if !s.validQuotaRetry(t, r) || !u.cfg.IsActive(a) {
 			s.cancelQuotaRetry(t)
 			continue
 		}
-		if !u.cfg.AutoSwitch && !u.cfg.Resume {
+		if !u.cfg.AutoSwitch && !resumes {
 			s.cancelQuotaRetry(t)
 			continue
 		}
-		if !u.cfg.Resume && r.timer != nil {
+		if !resumes && r.timer != nil {
 			s.cancelQuotaRetry(t)
 			continue
 		}
@@ -288,7 +322,7 @@ func (s *Shell) resolveQuota() {
 			// have reset. Use the earliest future reset to wait, not drop.
 			reset = reading.NextReset(now)
 			if reset.IsZero() {
-				if u.cfg.Resume {
+				if resumes {
 					s.continueQuota(t, r)
 					continue
 				}
@@ -298,7 +332,7 @@ func (s *Shell) resolveQuota() {
 				continue
 			}
 		}
-		if !u.cfg.Resume {
+		if !resumes {
 			// Auto-switch only waits for a usable alternative, never
 			// continues on the exhausted account at reset by itself.
 			if !r.warned {
@@ -332,7 +366,7 @@ func (s *Shell) resolveQuota() {
 					if u.recoveries[t] != r {
 						return
 					}
-					if !u.cfg.Resume || u.saving || !u.cfg.IsActive(a) {
+					if !s.quotaResumes(t) || u.saving || !u.cfg.IsActive(a) {
 						s.cancelQuotaRetry(t)
 						return
 					}
@@ -351,6 +385,19 @@ func (s *Shell) resolveQuota() {
 func (s *Shell) continueQuota(t *taskView, r *quotaRetry) {
 	valid := s.validQuotaRetry(t, r)
 	s.cancelQuotaRetry(t)
+	if w := s.recovery.turns[t]; valid && w != nil && w.record.Confirm && !w.record.Approved {
+		// Another account can go on now, but a step may be half done: the
+		// user has the word, without waiting for the old account's reset.
+		w.detach()
+		w.record.Reset, w.due = time.Time{}, time.Time{}
+		w.phase, w.note = awaitingConsent, "已切换到可用账号，请核对后继续"
+		s.persistTurn(w.record, true)
+		if t.meta.ID != r.view.current || s.page != pageWS+r.view.ws.ID {
+			t.meta.Unread = true
+		}
+		go s.App.RecoveryAlert(t.meta.ID, "已切换到可用账号，有任务等你确认继续")
+		return
+	}
 	if valid {
 		s.sendLocalWithMode(r.view, t, tx("请从上次因额度中断的位置继续，先核对已有进展，避免重复执行已完成的操作。"), quotaContinueMode, false, nil)
 	}

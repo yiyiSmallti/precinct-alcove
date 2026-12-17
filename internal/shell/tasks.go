@@ -256,6 +256,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 	if !applied {
 		return
 	}
+	s.observeTurn(v, t, e, wasRunning, prevEntries)
 	// document observes appended entries and tail text itself. A final
 	// event can also replace an earlier live entry behind a tool call.
 	if d := t.chat.search; d != nil && e.Method == "session.event" {
@@ -308,6 +309,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
 			s.quotaStopped(v, t)
+			s.archiveTaskOutputs(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
 			if dispatchNext == "" {
 				s.armIdleCompact(v, t)
@@ -430,7 +432,10 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 // run in the background, one at a time, and a snapshot older than one
 // already written is dropped, so the file never goes back in time.
 func (s *Shell) saveTranscript(v *wsView, t *taskView) {
-	snap := t.session.Snapshot()
+	var snap any = t.session.Snapshot()
+	if s.App != nil {
+		snap = s.App.RedactForStorage(snap)
+	}
 	ws, id := v.ws.ID, t.meta.ID
 	gen := s.saves.next()
 	s.saves.background(ws+"\x00"+id, gen, func() { s.App.Tasks.SaveTranscript(ws, id, snap) })
@@ -871,7 +876,7 @@ func (s *Shell) focus(id string) {
 // openTask shows one task.
 func (s *Shell) openTask(v *wsView, id string) {
 	if !s.isRemote() && s.space.cleaning[tasks.Ref{Workspace: v.ws.ID, ID: id}] {
-		s.notice = "正在清理该副本"
+		s.notice = tx("正在清理该副本")
 		return
 	}
 	s.visitSpaceTask(v, id)
@@ -1066,7 +1071,7 @@ func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, rest
 
 func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool, run *workRun) {
 	if t != nil && s.space.cleaning[spaceRef(v, t)] {
-		t.err = "正在清理该副本"
+		t.err = tx("正在清理该副本")
 		if mode == "steer" {
 			t.dropSteering(text)
 		}
@@ -1195,6 +1200,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	}
 	steerWhileRunning := mode == "steer" && t.session.Running()
 	if !steerWhileRunning {
+		s.forgetTurn(t)
 		t.startTurn(s.nowT())
 		if run == nil {
 			// What the user wrote is theirs on the page at once, before the
@@ -1237,7 +1243,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 					t.err = tx("创建独立副本失败：") + describe(werr)
 					t.sending = ""
 					if errors.Is(werr, context.Canceled) {
-						t.err = "已停止创建独立副本"
+						t.err = tx("已停止创建独立副本")
 					}
 					s.finishCopyRemoval(v, t)
 					if !restoreOnErr && t.input == "" {
@@ -1383,6 +1389,7 @@ func (s *Shell) startEnded(v *wsView, t *taskView, sent bool) {
 // stop cancels a task's running turn. A turn still starting here has no
 // session to cancel yet: it is stopped as soon as its prompt is in (send).
 func (s *Shell) stop(v *wsView, t *taskView) {
+	s.forgetTurn(t)
 	t.endWork("")
 	t.pendingImmediate = ""
 	s.noteStop(v, t)
@@ -1447,7 +1454,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 		return
 	}
 	if t.starting || t.term != nil && t.term.launching {
-		s.notice = "任务正在启动，请先停止再移除"
+		s.notice = tx("任务正在启动，请先停止再移除")
 		return
 	}
 	if s.holdsEdits(v, t) {
@@ -1582,6 +1589,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 }
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
+	s.forgetTurn(t)
 	s.keepTaskEdits(v, t)
 	// An undone removal does not arm it again: the idle period is over.
 	t.cancelIdleCompact()

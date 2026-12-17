@@ -86,6 +86,7 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 		row := formField(c, label, hint, narrowForm(c), func() {
 			changed = toggle(c, &on).Label(fmt.Sprintf(tx("%s开关"), label)).Disabled(locked).Changed()
 		}).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		revealSetting(c, pal, row, label)
 		if !locked && (row.Cursor(ui.CursorPointer).Clicked() || changed) {
 			s.updateNotificationSettings(change)
 		}

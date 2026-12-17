@@ -32,9 +32,17 @@ type windowHooks struct {
 	SaveBotFile func(name string) (string, error)
 	// PickBotFile asks the user for an exported bot package (.alcovebot); "" means cancelled.
 	PickBotFile func() (string, error)
+	// PickThemeFile asks the user for an appearance theme file; "" means cancelled.
+	PickThemeFile func() (string, error)
+	// SaveThemeFile asks where to save an exported appearance theme; "" means cancelled.
+	SaveThemeFile func(name string) (string, error)
+	// SetWindowMaterial turns the platform's window material on or off.
+	SetWindowMaterial func(on bool)
 	// OpenPath opens a file with its default application; Reveal shows it
 	// in the file manager; CopyText writes text to the clipboard. Nil hides what needs them.
 	OpenPath func(path string) error
+	// Raise brings the window up (alcove open).
+	Raise    func()
 	Reveal   func(path string)
 	CopyText func(text string)
 	// Trash moves a file or folder to the system's trash; nil: nothing can

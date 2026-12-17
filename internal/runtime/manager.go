@@ -62,13 +62,16 @@ type Key struct {
 	// process of its own.
 	Permission string `json:",omitempty"`
 	BotMemory  bool   `json:",omitempty"`
+	// Pick is the model a task was started with (LaunchSpec.Pick); such a
+	// task's process is its own, as one at another tier is.
+	Pick string `json:",omitempty"`
 	// Session names the one task a process of its own was started for; ""
 	// is a process the workspace's tasks share.
 	Session string `json:",omitempty"`
 }
 
 func (spec LaunchSpec) Key() Key {
-	return Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission, BotMemory: spec.BotMemory.Enabled(), Session: spec.Session}.norm()
+	return Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission, BotMemory: spec.BotMemory.Enabled(), Pick: spec.Pick, Session: spec.Session}.norm()
 }
 
 func (k Key) norm() Key {
@@ -124,7 +127,9 @@ type Manager struct {
 	restoreMu sync.Mutex
 	// Ledger records the runtime processes running, for the next start to
 	// end the ones a crash left behind; nil keeps none.
-	Ledger         *Ledger
+	Ledger *Ledger
+	// ending counts the processes whose end the ledger has yet to record.
+	ending         sync.WaitGroup
 	Node           string
 	DataDir        string
 	IndexBin       string
@@ -142,6 +147,7 @@ type Manager struct {
 	OnProvidersChanged func()
 
 	mu        sync.Mutex
+	crashes   map[Key][]time.Time
 	procs     map[Key]*Process
 	starting  map[Key]*startState
 	pinned    map[Key]bool
@@ -162,6 +168,8 @@ type Info struct {
 	// Running lists the sessions (subagents' included) that are running,
 	// so a client that missed their status can tell which have stopped.
 	Running []string `json:",omitempty"`
+	// Worked lists those that ran a turn in it, running or not.
+	Worked []string `json:"-"`
 	// IdleExit is when the runtime exits if left idle; zero while it is
 	// pinned, held or busy.
 	IdleExit time.Time
@@ -447,7 +455,8 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 				}
 				if pid := p.Pid(); pid > 0 && p.remote == nil {
-					go func() { <-p.Exited(); m.Ledger.Ended(pid) }()
+					m.ending.Add(1)
+					go func() { defer m.ending.Done(); <-p.Exited(); m.Ledger.Ended(pid) }()
 				}
 				if !revoked && !stopped {
 					m.procs[k] = p
@@ -530,22 +539,30 @@ func (m *Manager) watch(k Key, p *Process) {
 	}
 	<-p.Exited()
 	m.mu.Lock()
-	if m.procs[k] == p {
+	current := m.procs[k] == p
+	if current {
 		delete(m.procs, k)
 	}
-	m.mu.Unlock()
 	if p.remote != nil && p.remote.isDetached() {
+		m.mu.Unlock()
 		return
 	}
 	p.mu.Lock()
 	cut, asked := len(p.busy), p.stopping
 	p.mu.Unlock()
+	err := p.ExitErr()
+	if current && !asked && p.Spec.Mode != "native" && m.OnExit != nil {
+		crash := m.crashLocked(k, time.Now(), err)
+		crash.Detail = exitDetail(err, p.Stderr(20))
+		err = crash
+	}
+	m.mu.Unlock()
 	if cut > 0 || p.ExitErr() != nil && !asked {
 		// Whatever cut a turn off must be found afterwards.
 		log.Printf("runtime %s (%s) exited: %v; asked to: %t; turns cut off: %d; stderr: %s", k.Kind, k.Cwd, p.ExitErr(), asked, cut, p.Stderr(10))
 	}
 	if m.OnExit != nil {
-		m.OnExit(k, p.ID, p.ExitErr())
+		m.OnExit(k, p.ID, err)
 	}
 }
 
@@ -563,7 +580,7 @@ func (m *Manager) List() []Info {
 	defer m.mu.Unlock()
 	out := make([]Info, 0, len(m.procs))
 	for k, p := range m.procs {
-		out = append(out, Info{Key: k, ID: p.ID, Started: p.Started, Pinned: p.Pinned(), Held: p.Held(), Busy: p.Busy(), Running: p.Running(), IdleExit: p.IdleExit()})
+		out = append(out, Info{Key: k, ID: p.ID, Started: p.Started, Pinned: p.Pinned(), Held: p.Held(), Busy: p.Busy(), Running: p.Running(), Worked: p.Worked(), IdleExit: p.IdleExit()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Profile != out[j].Profile {
@@ -666,6 +683,14 @@ func (m *Manager) StopAll() {
 		go func(k Key) { defer wg.Done(); m.Stop(k) }(k)
 	}
 	wg.Wait()
+	// The ledger is written after a process exits: quitting before that
+	// leaves the ended one in it. Bounded, as a process may refuse to end.
+	done := make(chan struct{})
+	go func() { m.ending.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 // String is for logs and UI keys.
