@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -192,6 +193,7 @@ func TestAppearanceImportExport(t *testing.T) {
 	}
 	s.PickThemeFile = func() (string, error) { return bad, nil }
 	s.importTheme()
+	until(t, tt, s, func() bool { return !s.appearanceUI.importing && s.appearanceUI.notice != "" })
 	if !s.appearanceUI.noticeBad || !strings.Contains(s.appearanceUI.notice, "无法导入") {
 		t.Fatalf("invalid import notice = %q (bad=%v)", s.appearanceUI.notice, s.appearanceUI.noticeBad)
 	}
@@ -219,11 +221,14 @@ func TestAppearanceImportExport(t *testing.T) {
 	if err := os.WriteFile(vscode, []byte(input), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	s.mu.Lock()
+	s.appearanceUI.notice = ""
+	s.mu.Unlock()
 	s.PickThemeFile = func() (string, error) { return vscode, nil }
 	s.importTheme()
 	until(t, tt, s, func() bool {
 		st, err := s.App.Settings()
-		return err == nil && len(st.CustomThemes) == 1 && len(s.settings.CustomThemes) == 1
+		return err == nil && len(st.CustomThemes) == 1 && len(s.settings.CustomThemes) == 1 && !s.appearanceUI.importing
 	})
 	s.mu.Lock()
 	saved := s.settings.CustomThemes[0]
@@ -237,7 +242,7 @@ func TestAppearanceImportExport(t *testing.T) {
 	s.importTheme()
 	until(t, tt, s, func() bool {
 		st, err := s.App.Settings()
-		return err == nil && len(st.CustomThemes) == 2 && len(s.settings.CustomThemes) == 2
+		return err == nil && len(st.CustomThemes) == 2 && len(s.settings.CustomThemes) == 2 && !s.appearanceUI.importing
 	})
 	s.mu.Lock()
 	second := s.settings.CustomThemes[1]
@@ -261,7 +266,13 @@ func TestAppearanceImportExport(t *testing.T) {
 		}
 		return lightOut, nil
 	}
+	s.mu.Lock()
+	s.appearanceUI.notice = ""
+	s.mu.Unlock()
 	s.exportTheme(false)
+	until(t, tt, s, func() bool {
+		return !s.appearanceUI.exporting && strings.Contains(s.appearanceUI.notice, "已导出主题")
+	})
 	data, err := os.ReadFile(lightOut)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +290,13 @@ func TestAppearanceImportExport(t *testing.T) {
 
 	darkOut := filepath.Join(dir, "dark.json")
 	s.SaveThemeFile = func(string) (string, error) { return darkOut, nil }
+	s.mu.Lock()
+	s.appearanceUI.notice = ""
+	s.mu.Unlock()
 	s.exportTheme(true)
+	until(t, tt, s, func() bool {
+		return !s.appearanceUI.exporting && strings.Contains(s.appearanceUI.notice, "已导出主题")
+	})
 	data, err = os.ReadFile(darkOut)
 	if err != nil {
 		t.Fatal(err)
@@ -297,13 +314,19 @@ func TestAppearanceImportExport(t *testing.T) {
 
 	// Cancelling leaves everything as it was.
 	s.SaveThemeFile = func(string) (string, error) { return "", nil }
+	s.mu.Lock()
 	s.appearanceUI.notice = ""
+	s.mu.Unlock()
 	s.exportTheme(false)
+	until(t, tt, s, func() bool { return !s.appearanceUI.exporting })
+	tt.Frame()
 	if s.appearanceUI.notice != "" {
 		t.Fatalf("cancel changed notice: %q", s.appearanceUI.notice)
 	}
 	s.PickThemeFile = func() (string, error) { return "", errors.New("no dialog") }
 	s.importTheme()
+	until(t, tt, s, func() bool { return !s.appearanceUI.importing && s.appearanceUI.noticeBad })
+	tt.Frame()
 	if !s.appearanceUI.noticeBad {
 		t.Fatal("dialog error was not shown")
 	}
@@ -440,5 +463,152 @@ func TestAppearancePageControls(t *testing.T) {
 	until(t, tt, s, func() bool {
 		st, err := s.App.Settings()
 		return err == nil && st.Appearance.ReduceMotion && s.settings.Appearance.ReduceMotion
+	})
+}
+
+func TestAppearanceImportExportOffUIThread(t *testing.T) {
+	s, _ := newShell(t)
+	dir := t.TempDir()
+	themePath := filepath.Join(dir, "exported.json")
+	data, err := coretheme.ExportJSON(coretheme.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(themePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out.json")
+
+	// The window's UI thread runs posted work; a dialog blocks in native
+	// code while that work drains. Calling the file picker under s.mu would
+	// deadlock the whole app, so both entry points must leave the lock free.
+	s.Post = func(fn func()) { go fn() }
+	s.mu.Lock()
+	s.PickThemeFile = func() (string, error) {
+		done := make(chan struct{})
+		s.post(func() { close(done) })
+		select {
+		case <-done:
+			return themePath, nil
+		case <-time.After(2 * time.Second):
+			return "", errors.New("event loop blocked")
+		}
+	}
+	s.SaveThemeFile = func(name string) (string, error) {
+		done := make(chan struct{})
+		s.post(func() { close(done) })
+		select {
+		case <-done:
+			return out, nil
+		case <-time.After(2 * time.Second):
+			return "", errors.New("event loop blocked")
+		}
+	}
+	s.importTheme()
+	s.exportTheme(false)
+	s.mu.Unlock()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		done := !s.appearanceUI.importing && !s.appearanceUI.exporting &&
+			len(s.settings.CustomThemes) == 1 && s.appearanceUI.notice != ""
+		bad := s.appearanceUI.noticeBad
+		notice := s.appearanceUI.notice
+		s.mu.Unlock()
+		if done && !bad {
+			if _, err := os.Stat(out); err == nil {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("import/export did not finish off the UI thread: notice=%q bad=%v", notice, bad)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestAppearanceDeleteImportedTheme(t *testing.T) {
+	s, tt := newShell(t)
+	custom := customTheme(t)
+	s.mu.Lock()
+	s.settings.CustomThemes = []coretheme.ThemeDef{custom}
+	ap := s.settings.Appearance
+	ap.LightTheme, ap.DarkTheme, ap.EditorLightTheme = custom.ID, custom.ID, custom.ID
+	s.settings.Appearance = ap
+	st := s.settings
+	s.mu.Unlock()
+	if err := s.App.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return s.page == PageSettings })
+	if err := tt.Click("外观"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	reveal(t, tt, "导入与导出")
+	tt.Frame()
+	label := "删除主题 " + custom.Name
+	reveal(t, tt, label)
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	if len(s.settings.CustomThemes) != 1 {
+		s.mu.Unlock()
+		t.Fatal("theme was deleted without confirmation")
+	}
+	s.mu.Unlock()
+	reveal(t, tt, "确认删除")
+	if err := tt.Click("确认删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	until(t, tt, s, func() bool {
+		st, err := s.App.Settings()
+		return err == nil && len(st.CustomThemes) == 0 && len(s.settings.CustomThemes) == 0 &&
+			st.Appearance.LightTheme == "" && st.Appearance.DarkTheme == "" && st.Appearance.EditorLightTheme == ""
+	})
+}
+
+func TestAppearanceResetClearsCustomThemes(t *testing.T) {
+	s, tt := newShell(t)
+	custom := customTheme(t)
+	s.mu.Lock()
+	s.settings.CustomThemes = []coretheme.ThemeDef{custom}
+	ap := s.settings.Appearance
+	ap.LightTheme, ap.DarkTheme = custom.ID, custom.ID
+	s.settings.Appearance = ap
+	st := s.settings
+	s.mu.Unlock()
+	if err := s.App.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool { return s.page == PageSettings })
+	if err := tt.Click("外观"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	reveal(t, tt, "恢复默认外观")
+	if err := tt.Click("恢复默认外观"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	if len(s.settings.CustomThemes) != 1 || !s.appearanceUI.confirmReset {
+		s.mu.Unlock()
+		t.Fatal("reset cleared themes without confirmation")
+	}
+	s.mu.Unlock()
+	reveal(t, tt, "确认恢复")
+	if err := tt.Click("确认恢复"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	until(t, tt, s, func() bool {
+		st, err := s.App.Settings()
+		return err == nil && len(st.CustomThemes) == 0 && len(s.settings.CustomThemes) == 0 &&
+			st.Appearance == (app.Appearance{})
 	})
 }

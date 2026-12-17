@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -227,14 +228,33 @@ func parseVSCode(clean []byte, hint string) (ThemeDef, error) {
 		def.EditorDark = derivedCodeColors(c, true, TokenColors{})
 		def.EditorDark.Background = bg
 		def.EditorDark.Text = fg
+		applyVSCodeEditorColors(&def.EditorDark, colors)
 		applyVSCodeTokens(&def.EditorDark, raw.TokenColors, raw.Semantic)
 	} else {
 		def.EditorLight = derivedCodeColors(c, false, TokenColors{})
 		def.EditorLight.Background = bg
 		def.EditorLight.Text = fg
+		applyVSCodeEditorColors(&def.EditorLight, colors)
 		applyVSCodeTokens(&def.EditorLight, raw.TokenColors, raw.Semantic)
 	}
 	return Prepare(def, hint)
+}
+
+// applyVSCodeEditorColors maps the editor's own surface colors that VS Code
+// names separately from the global palette.
+func applyVSCodeEditorColors(code *CodeColors, colors map[string]string) {
+	if v, ok := firstColor(colors, "editor.selectionBackground"); ok {
+		code.Selection = v
+	}
+	if v, ok := firstColor(colors, "editor.lineHighlightBackground"); ok {
+		code.ActiveLine = v
+	}
+	if v, ok := firstColor(colors, "editorCursor.foreground"); ok {
+		code.Cursor = v
+	}
+	if v, ok := firstColor(colors, "editorLineNumber.activeForeground"); ok {
+		code.ActiveLineNumber = v
+	}
 }
 
 func applyVSCodeTokens(code *CodeColors, tokens []struct {
@@ -253,7 +273,15 @@ func applyVSCodeTokens(code *CodeColors, tokens []struct {
 			mapTokenScope(&code.Tokens, scope, color)
 		}
 	}
-	for scope, value := range semantic {
+	// Go map iteration is random; walk the semantic selectors in sorted order
+	// so importing the same theme twice always lands on the same colors.
+	scopes := make([]string, 0, len(semantic))
+	for scope := range semantic {
+		scopes = append(scopes, scope)
+	}
+	sort.Strings(scopes)
+	for _, scope := range scopes {
+		value := semantic[scope]
 		var color string
 		switch v := value.(type) {
 		case string:
@@ -264,7 +292,9 @@ func applyVSCodeTokens(code *CodeColors, tokens []struct {
 			}
 		}
 		if color != "" {
-			mapTokenScope(&code.Tokens, scope, color)
+			for _, part := range scopesOf(scope) {
+				mapTokenScope(&code.Tokens, part, color)
+			}
 		}
 	}
 	code.Tokens = overlayTokens(code.Tokens, code.Tokens)
@@ -272,21 +302,29 @@ func applyVSCodeTokens(code *CodeColors, tokens []struct {
 }
 
 func scopesOf(v any) []string {
+	var raw []string
 	switch s := v.(type) {
 	case string:
-		return []string{s}
+		raw = []string{s}
 	case []any:
-		out := make([]string, 0, len(s))
+		raw = make([]string, 0, len(s))
 		for _, item := range s {
 			if str, ok := item.(string); ok {
-				out = append(out, str)
+				raw = append(raw, str)
 			}
 		}
-		return out
 	case []string:
-		return s
+		raw = s
 	}
-	return nil
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		for _, part := range strings.Split(item, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
 }
 
 func mapTokenScope(t *TokenColors, scope, color string) {
@@ -310,8 +348,9 @@ func mapTokenScope(t *TokenColors, scope, color string) {
 		{"function", &t.Function}, {"method", &t.Function},
 		{"support.type", &t.Type}, {"entity.name.type", &t.Type}, {"storage.type", &t.Type},
 		{"class", &t.Type}, {"struct", &t.Type}, {"interface", &t.Type}, {"enum", &t.Type}, {"type", &t.Type},
+		{"keyword.operator", &t.Operator}, {"operator", &t.Operator},
 		{"keyword", &t.Keyword}, {"storage", &t.Keyword}, {"control", &t.Keyword},
-		{"operator", &t.Operator}, {"punctuation", &t.Punctuation},
+		{"punctuation", &t.Punctuation},
 		{"variable", &t.Variable}, {"meta", &t.Meta}, {"annotation", &t.Meta}, {"decorator", &t.Meta},
 		{"link", &t.Link}, {"code", &t.Code},
 	}

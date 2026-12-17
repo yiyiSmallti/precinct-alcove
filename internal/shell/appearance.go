@@ -32,17 +32,21 @@ const (
 
 // appearanceUI is the look page's own state.
 type appearanceUI struct {
-	allFonts     []string
-	fontsListing bool
-	fontsReady   bool
-	materialSet  bool
-	materialOn   bool
-	chatSize     float64
-	chatLead     float64
-	chatSizeSync int
-	chatLeadSync float32
-	notice       string
-	noticeBad    bool
+	allFonts      []string
+	fontsListing  bool
+	fontsReady    bool
+	materialSet   bool
+	materialOn    bool
+	chatSize      float64
+	chatLead      float64
+	chatSizeSync  int
+	chatLeadSync  float32
+	notice        string
+	noticeBad     bool
+	importing     bool
+	exporting     bool
+	confirmDelete string
+	confirmReset  bool
 }
 
 // listAllFonts asks the system for its font families once, off the UI
@@ -221,13 +225,13 @@ func (s *Shell) appearanceThemeFileRow(c *ui.Context, pal *palette) {
 	prefRow(c, pal, "导入与导出", "Alcove JSON、VS Code JSONC、Warp YAML/JSON", func() {
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				if smallButton(c, btnSecondary, "导入主题").Clicked() {
+				if smallUsableButton(c, btnSecondary, "导入主题", !s.appearanceUI.importing).Clicked() {
 					s.importTheme()
 				}
-				if smallButton(c, btnSecondary, "导出浅色主题").Clicked() {
+				if smallUsableButton(c, btnSecondary, "导出浅色主题", !s.appearanceUI.exporting).Clicked() {
 					s.exportTheme(false)
 				}
-				if smallButton(c, btnSecondary, "导出深色主题").Clicked() {
+				if smallUsableButton(c, btnSecondary, "导出深色主题", !s.appearanceUI.exporting).Clicked() {
 					s.exportTheme(true)
 				}
 			})
@@ -238,58 +242,187 @@ func (s *Shell) appearanceThemeFileRow(c *ui.Context, pal *palette) {
 				}
 				ui.Text(c, s.appearanceUI.notice).FontSize(12).TextColor(col).SingleLine().Ellipsis("…")
 			}
+			s.appearanceCustomThemeList(c, pal)
 		})
 	})
+}
+
+// appearanceCustomThemeList lists the user's imported themes so they can be
+// removed from the library, with a second click confirming the removal.
+func (s *Shell) appearanceCustomThemeList(c *ui.Context, pal *palette) {
+	if len(s.settings.CustomThemes) == 0 {
+		return
+	}
+	ui.Column(c).Key("custom-themes").Gap(4).Children(func() {
+		ui.Text(c, "已导入主题").FontSize(12).TextColor(pal.subtle).SingleLine()
+		for _, raw := range s.settings.CustomThemes {
+			def, err := coretheme.Prepare(raw, raw.Name)
+			if err != nil {
+				continue
+			}
+			id, name := def.ID, def.Name
+			ui.Row(c).Key("custom-theme-" + id).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if s.appearanceUI.confirmDelete == id {
+					if smallButton(c, btnDanger, "确认删除").Clicked() {
+						s.deleteCustomTheme(id)
+					}
+					if smallButton(c, btnSecondary, "取消").Clicked() {
+						s.appearanceUI.confirmDelete = ""
+					}
+					return
+				}
+				if smallButton(c, btnGhost, "删除").Label("删除主题 " + name).Clicked() {
+					s.appearanceUI.confirmDelete = id
+				}
+			})
+		}
+	})
+}
+
+// deleteCustomTheme removes an imported theme and clears any slot that used
+// it, so the look falls back to the default theme instead of dangling.
+func (s *Shell) deleteCustomTheme(id string) {
+	name := ""
+	kept := make([]coretheme.ThemeDef, 0, len(s.settings.CustomThemes))
+	for _, raw := range s.settings.CustomThemes {
+		defID := coretheme.NormalizeID(orDefault(raw.ID, raw.Name))
+		if defID == id {
+			if name == "" {
+				name = raw.Name
+			}
+			if name == "" {
+				name = defID
+			}
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	s.appearanceUI.confirmDelete = ""
+	if len(kept) == len(s.settings.CustomThemes) {
+		return
+	}
+	s.settings.CustomThemes = kept
+	ap := s.settings.Appearance
+	if ap.LightTheme == id {
+		ap.LightTheme = ""
+	}
+	if ap.DarkTheme == id {
+		ap.DarkTheme = ""
+	}
+	if ap.EditorLightTheme == id {
+		ap.EditorLightTheme = ""
+	}
+	if ap.EditorDarkTheme == id {
+		ap.EditorDarkTheme = ""
+	}
+	s.setAppearance(ap)
+	s.setThemeNotice("已删除主题："+name, false)
+}
+
+// appearanceResetControls asks before 恢复默认外观 also removes the user's
+// imported themes.
+func (s *Shell) appearanceResetControls(c *ui.Context, pal *palette) {
+	if !s.appearanceUI.confirmReset {
+		return
+	}
+	ui.Column(c).Key("reset-appearance-confirm").Gap(8).Padding(8).Radius(radL).Border(1, pal.hairline).Children(func() {
+		ui.Text(c, "恢复默认外观会同时清除已导入的主题，且无法撤销。").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if smallButton(c, btnDanger, "确认恢复").Clicked() {
+				s.resetAppearance()
+			}
+			if smallButton(c, btnSecondary, "取消").Clicked() {
+				s.appearanceUI.confirmReset = false
+			}
+		})
+	})
+}
+
+func (s *Shell) resetAppearance() {
+	s.prefs.custom = ui.Color{}
+	s.appearanceUI.notice = ""
+	s.appearanceUI.confirmReset = false
+	s.appearanceUI.confirmDelete = ""
+	s.settings.CustomThemes = nil
+	s.setWindowMaterial(true)
+	s.setAppearance(app.Appearance{})
 }
 
 func (s *Shell) setThemeNotice(text string, bad bool) {
 	s.appearanceUI.notice, s.appearanceUI.noticeBad = text, bad
 }
 
-// importTheme reads an Alcove, VS Code or Warp theme from disk and saves it
-// in the user's theme library.
+// importTheme asks for an Alcove, VS Code or Warp theme file off the UI
+// thread, reads and parses it there, and saves it in the theme library on
+// the UI thread. The dialog pumps the window's event loop, so it must never
+// run while View holds the shell's lock.
 func (s *Shell) importTheme() {
-	if s.PickThemeFile == nil {
+	pick := s.PickThemeFile
+	if pick == nil {
 		s.setThemeNotice("当前窗口不能选择主题文件", true)
 		return
 	}
-	path, err := s.PickThemeFile()
-	if err != nil {
-		s.setThemeNotice("无法选择主题文件："+describe(err), true)
+	if s.appearanceUI.importing {
 		return
 	}
-	if path == "" {
-		return
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		s.setThemeNotice("主题文件读取失败："+describe(err), true)
-		return
-	}
-	def, err := coretheme.Parse(data, filepath.Base(path))
-	if err != nil {
-		s.setThemeNotice("主题文件无法导入："+err.Error(), true)
-		return
-	}
-	def.ID = coretheme.UniqueID(def.ID, s.settings.CustomThemes)
-	def, err = coretheme.Prepare(def, def.Name)
-	if err == nil {
-		err = coretheme.Validate(def)
-	}
-	if err != nil {
-		s.setThemeNotice("主题文件无法导入："+err.Error(), true)
-		return
-	}
-	s.settings.CustomThemes = append(append([]coretheme.ThemeDef(nil), s.settings.CustomThemes...), def)
-	s.saveSettings(s.settings)
-	s.setThemeNotice("已导入主题："+def.Name, false)
+	s.appearanceUI.importing = true
+	go func() {
+		path, err := pick()
+		if err == nil && path == "" {
+			s.post(func() { s.appearanceUI.importing = false })
+			return
+		}
+		if err != nil {
+			s.post(func() {
+				s.appearanceUI.importing = false
+				s.setThemeNotice("无法选择主题文件："+describe(err), true)
+			})
+			return
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			s.post(func() {
+				s.appearanceUI.importing = false
+				s.setThemeNotice("主题文件读取失败："+describe(readErr), true)
+			})
+			return
+		}
+		def, parseErr := coretheme.Parse(data, filepath.Base(path))
+		if parseErr == nil {
+			def, parseErr = coretheme.Prepare(def, def.Name)
+		}
+		if parseErr == nil {
+			parseErr = coretheme.Validate(def)
+		}
+		if parseErr != nil {
+			msg := parseErr.Error()
+			s.post(func() {
+				s.appearanceUI.importing = false
+				s.setThemeNotice("主题文件无法导入："+msg, true)
+			})
+			return
+		}
+		s.post(func() {
+			s.appearanceUI.importing = false
+			def.ID = coretheme.UniqueID(def.ID, s.settings.CustomThemes)
+			s.settings.CustomThemes = append(append([]coretheme.ThemeDef(nil), s.settings.CustomThemes...), def)
+			s.saveSettings(s.settings)
+			s.setThemeNotice("已导入主题："+def.Name, false)
+		})
+	}()
 }
 
 // exportTheme writes the active theme definition for light or dark mode as
-// an Alcove JSON file that can be imported again.
+// an Alcove JSON file that can be imported again. The save dialog and the
+// write run off the UI thread for the same reason as importTheme.
 func (s *Shell) exportTheme(dark bool) {
-	if s.SaveThemeFile == nil {
+	save := s.SaveThemeFile
+	if save == nil {
 		s.setThemeNotice("当前窗口不能保存主题文件", true)
+		return
+	}
+	if s.appearanceUI.exporting {
 		return
 	}
 	ap := s.settings.Appearance
@@ -298,24 +431,40 @@ func (s *Shell) exportTheme(dark bool) {
 		id = ap.DarkTheme
 	}
 	def, _ := resolveAppearanceTheme(id, s.settings.CustomThemes)
-	data, err := coretheme.ExportJSON(def)
-	if err != nil {
-		s.setThemeNotice("主题导出失败："+err.Error(), true)
-		return
-	}
-	path, err := s.SaveThemeFile(coretheme.NormalizeID(def.Name) + ".json")
-	if err != nil {
-		s.setThemeNotice("无法保存主题文件："+describe(err), true)
-		return
-	}
-	if path == "" {
-		return
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		s.setThemeNotice("主题导出失败："+describe(err), true)
-		return
-	}
-	s.setThemeNotice("已导出主题："+def.Name, false)
+	s.appearanceUI.exporting = true
+	go func() {
+		data, err := coretheme.ExportJSON(def)
+		if err != nil {
+			s.post(func() {
+				s.appearanceUI.exporting = false
+				s.setThemeNotice("主题导出失败："+err.Error(), true)
+			})
+			return
+		}
+		path, err := save(coretheme.NormalizeID(def.Name) + ".json")
+		if err != nil {
+			s.post(func() {
+				s.appearanceUI.exporting = false
+				s.setThemeNotice("无法保存主题文件："+describe(err), true)
+			})
+			return
+		}
+		if path == "" {
+			s.post(func() { s.appearanceUI.exporting = false })
+			return
+		}
+		if writeErr := os.WriteFile(path, data, 0o600); writeErr != nil {
+			s.post(func() {
+				s.appearanceUI.exporting = false
+				s.setThemeNotice("主题导出失败："+describe(writeErr), true)
+			})
+			return
+		}
+		s.post(func() {
+			s.appearanceUI.exporting = false
+			s.setThemeNotice("已导出主题："+def.Name, false)
+		})
+	}()
 }
 
 // appearanceDisplayRows are density, window material and reduced motion,

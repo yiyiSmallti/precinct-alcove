@@ -195,12 +195,17 @@ func FitContrast(fg, bg string, min float64) string {
 	return best
 }
 
-// OnColor returns the text color that reads on a filled surface.
+// OnColor returns the text color that reads on a filled surface. White is
+// preferred, then the dark ink; a mid-tone surface where neither reaches
+// 4.5:1 falls back to black, which always clears white's opposite extreme.
 func OnColor(bg string) string {
 	if Contrast("#ffffff", bg) >= 4.5 {
 		return "#ffffff"
 	}
-	return "#0b1722"
+	if Contrast("#0b1722", bg) >= 4.5 {
+		return "#0b1722"
+	}
+	return "#000000"
 }
 
 // IsDark reports whether a background reads as a dark surface.
@@ -416,21 +421,76 @@ func completeColors(c Colors, dark bool, fallback Colors) Colors {
 	if !ok {
 		return fallback
 	}
-	for _, bg := range []string{c.Paper, c.Card, c.Well, c.Ground} {
-		c.Ink = FitContrast(c.Ink, bg, 4.5)
-	}
-	for _, bg := range []string{c.Paper, c.Card, c.Well} {
-		c.InkMuted = FitContrast(c.InkMuted, bg, 4.5)
-		c.InkSubtle = FitContrast(c.InkSubtle, bg, 4.5)
-		c.Done = FitContrast(c.Done, bg, 4.5)
-		c.Waiting = FitContrast(c.Waiting, bg, 4.5)
-		c.Danger = FitContrast(c.Danger, bg, 4.5)
-		c.Stopped = FitContrast(c.Stopped, bg, 4.5)
-	}
-	c.Accent = FitContrast(c.Accent, c.Paper, 4.5)
-	c.Accent = FitContrast(c.Accent, c.Card, 4.5)
+	// Ink is the text of the main reading surface (Paper), so fit it there
+	// first. A theme may have a card, well or sidebar from the opposite
+	// mode (a light editor with a dark sidebar is legal in VS Code); one
+	// ink cannot read on both, so pull those surfaces back toward Paper
+	// until Ink is readable on them instead of washing Ink out on Paper.
+	c.Ink = FitContrast(c.Ink, c.Paper, 4.5)
+	c.Card = fitSurfaceToward(c.Card, c.Ink, c.Paper, 4.5)
+	c.Well = fitSurfaceToward(c.Well, c.Ink, c.Paper, 4.5)
+	c.Ground = fitSurfaceToward(c.Ground, c.Ink, c.Paper, 4.5)
+	c.InkMuted = fitContrastAll(c.InkMuted, []string{c.Paper, c.Card, c.Well}, 4.5)
+	c.InkSubtle = fitContrastAll(c.InkSubtle, []string{c.Paper, c.Card, c.Well}, 4.5)
+	c.Done = fitContrastAll(c.Done, []string{c.Paper, c.Card, c.Well}, 4.5)
+	c.Waiting = fitContrastAll(c.Waiting, []string{c.Paper, c.Card, c.Well}, 4.5)
+	c.Danger = fitContrastAll(c.Danger, []string{c.Paper, c.Card, c.Well}, 4.5)
+	c.Stopped = fitContrastAll(c.Stopped, []string{c.Paper, c.Card, c.Well}, 4.5)
+	c.Accent = fitContrastAll(c.Accent, []string{c.Paper, c.Card}, 4.5)
 	c.TermInk = FitContrast(c.TermInk, c.Term, 4.5)
 	return c
+}
+
+// fitContrastAll moves fg toward black or white until it reads against every
+// background at min:1, keeping the smallest move that does. Fitting each
+// background in turn can undo an earlier fit when the surfaces are close to
+// the light/dark boundary.
+func fitContrastAll(fg string, bgs []string, min float64) string {
+	f, ok := NormalizeHex(fg)
+	if !ok {
+		return fg
+	}
+	minRatio := func(c string) float64 {
+		r := math.Inf(1)
+		for _, bg := range bgs {
+			if v := Contrast(c, bg); v < r {
+				r = v
+			}
+		}
+		return r
+	}
+	if minRatio(f) >= min {
+		return f
+	}
+	best, bestRatio := f, minRatio(f)
+	for _, target := range []string{"#000000", "#ffffff"} {
+		for i := 1; i <= 100; i++ {
+			next := Mix(f, target, float64(i)/100)
+			r := minRatio(next)
+			if r > bestRatio {
+				best, bestRatio = next, r
+			}
+			if r >= min {
+				return next
+			}
+		}
+	}
+	return best
+}
+
+// fitSurfaceToward moves surface toward toward until ink reads on it at min,
+// leaving it alone when it already does. toward must already pass ink.
+func fitSurfaceToward(surface, ink, toward string, min float64) string {
+	if Contrast(ink, surface) >= min {
+		return surface
+	}
+	for i := 1; i <= 50; i++ {
+		next := Mix(surface, toward, float64(i)/50)
+		if Contrast(ink, next) >= min {
+			return next
+		}
+	}
+	return toward
 }
 
 func derivedCodeColors(c Colors, dark bool, seed TokenColors) CodeColors {

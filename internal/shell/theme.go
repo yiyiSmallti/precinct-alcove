@@ -306,7 +306,11 @@ func onAccent(c ui.Color) ui.Color {
 	if contrast(ui.RGB(255, 255, 255), c) >= 4.5 {
 		return ui.RGB(255, 255, 255)
 	}
-	return ui.Hex("#0B1722")
+	ink := ui.Hex("#0B1722")
+	if contrast(ink, c) >= 4.5 {
+		return ink
+	}
+	return black
 }
 
 type look struct {

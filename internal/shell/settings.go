@@ -356,14 +356,18 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		s.appearanceEditorRows(c, pal)
 	})
 
-	if ap != (app.Appearance{}) {
-		ui.Row(c).Children(func() {
-			if button(c, btnSecondary, "恢复默认外观").Clicked() {
-				s.prefs.custom = ui.Color{}
-				s.appearanceUI.notice = ""
-				s.setWindowMaterial(true)
-				s.setAppearance(app.Appearance{})
-			}
+	if ap != (app.Appearance{}) || len(s.settings.CustomThemes) > 0 {
+		ui.Column(c).Gap(8).Children(func() {
+			ui.Row(c).Children(func() {
+				if button(c, btnSecondary, "恢复默认外观").Clicked() {
+					if len(s.settings.CustomThemes) > 0 {
+						s.appearanceUI.confirmReset = true
+					} else {
+						s.resetAppearance()
+					}
+				}
+			})
+			s.appearanceResetControls(c, pal)
 		})
 	}
 }
