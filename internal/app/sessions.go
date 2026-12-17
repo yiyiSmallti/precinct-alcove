@@ -345,6 +345,9 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			ev["error"] = "the session did not finish: " + err.Error()
 		case failed != "":
 			ev["error"] = failed
+			if strings.HasPrefix(failed, events.StoppedByUser) {
+				ev["stopped"] = true
+			}
 		}
 		if s.ws == "" {
 			a.Sidecars.NotifyGranted(s.plugin, "background", "onSessionIdle", ev)

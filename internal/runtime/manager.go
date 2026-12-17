@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -501,6 +502,13 @@ func (m *Manager) watch(k Key, p *Process) {
 		delete(m.procs, k)
 	}
 	m.mu.Unlock()
+	p.mu.Lock()
+	cut, asked := len(p.busy), p.stopping
+	p.mu.Unlock()
+	if cut > 0 || p.ExitErr() != nil && !asked {
+		// Whatever cut a turn off must be found afterwards.
+		log.Printf("runtime %s (%s) exited: %v; asked to: %t; turns cut off: %d; stderr: %s", k.Kind, k.Cwd, p.ExitErr(), asked, cut, p.Stderr(10))
+	}
 	if m.OnExit != nil {
 		m.OnExit(k, p.ID, p.ExitErr())
 	}
