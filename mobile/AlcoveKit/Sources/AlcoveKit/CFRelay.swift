@@ -13,16 +13,16 @@ public struct RelayClosed: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch code {
-        case "rate_limited", "too_large": return String(localized: "经 Alcove 中继的连接传得太快，被服务断开了（中继只适合终端这类小流量）")
-        case "quota": return String(localized: "经 Alcove 中继的连接已经传了 256 MB，到了单次上限，被服务断开了；重新连接即可")
-        case "idle": return String(localized: "经 Alcove 中继的连接 15 分钟没有动静，被服务断开了")
-        case "expired": return String(localized: "经 Alcove 中继的连接已经连了 12 小时，到了上限；重新连接即可")
-        case "stale": return String(localized: "经 Alcove 中继的连接有一边失联了")
-        case "peer_closed": return String(localized: "电脑断开了经 Alcove 中继的连接")
-        case "timeout": return String(localized: "电脑没有及时加入 Alcove 中继")
-        case "busy": return String(localized: "这台电脑同时经 Alcove 中继的连接已经满了（最多 2 个）")
-        case "no_relay": return String(localized: "电脑上的 Alcove 还不支持中继，请把它更新到最新版")
-        default: return String(localized: "经 Alcove 中继的连接断了（\(code)）")
+        case "rate_limited", "too_large": return "经 Alcove 中继的连接传得太快，被服务断开了（中继只适合终端这类小流量）"
+        case "quota": return "经 Alcove 中继的连接已经传了 256 MB，到了单次上限，被服务断开了；重新连接即可"
+        case "idle": return "经 Alcove 中继的连接 15 分钟没有动静，被服务断开了"
+        case "expired": return "经 Alcove 中继的连接已经连了 12 小时，到了上限；重新连接即可"
+        case "stale": return "经 Alcove 中继的连接有一边失联了"
+        case "peer_closed": return "电脑断开了经 Alcove 中继的连接"
+        case "timeout": return "电脑没有及时加入 Alcove 中继"
+        case "busy": return "这台电脑同时经 Alcove 中继的连接已经满了（最多 2 个）"
+        case "no_relay": return "电脑上的 Alcove 还不支持中继，请把它更新到最新版"
+        default: return "经 Alcove 中继的连接断了（\(code)）"
         }
     }
 }
@@ -329,7 +329,7 @@ enum RelayDialer {
     static func receiveObject(_ ws: URLSessionWebSocketTask, until deadline: Date) async throws -> [String: Any] {
         while true {
             let left = deadline.timeIntervalSinceNow
-            guard left > 0 else { throw AlcoveError.timeout(String(localized: "协调服务")) }
+            guard left > 0 else { throw AlcoveError.timeout("协调服务") }
             let msg = try await withTimeout(left) { try await ws.receive() }
             if case .string(let s) = msg,
                let o = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any], o["t"] is String {

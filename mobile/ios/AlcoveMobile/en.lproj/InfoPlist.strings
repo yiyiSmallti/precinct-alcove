@@ -1,4 +1,0 @@
-"NSMicrophoneUsageDescription" = "Use your microphone to dictate messages.";
-"NSSpeechRecognitionUsageDescription" = "Turn speech into a draft using on-device speech recognition.";
-"NSCameraUsageDescription" = "Scan the pairing code shown by Alcove on your computer.";
-"NSLocalNetworkUsageDescription" = "Connect directly to Alcove on your local network.";

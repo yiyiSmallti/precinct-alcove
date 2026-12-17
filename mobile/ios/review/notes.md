@@ -16,4 +16,4 @@ What to try. A banner at the top of every tab reads 演示模式 · 本机模拟
 - 项目 (Projects): the sample projects 示例项目 and 个人网站. In 示例项目, open 终端 (Terminal) and type commands such as help, ls or git status. The terminal is simulated and runs nothing.
 - In the conversation 整理 README 的安装步骤, tap the conversation's title at the top and choose 查看改动并评论 (View changes and comment) to see a diff and leave review comments.
 
-To remove the demo computer, tap the person icon at the top left, open 设置 (Settings) → 已配对的电脑 (Paired computers), tap the … next to 演示电脑 and choose 忘记这台电脑 (Forget this computer).
+To remove the demo computer, tap the person icon at the top left, open 设置 (Settings), tap the … next to 演示电脑 and choose 忘记这台电脑 (Forget this computer).

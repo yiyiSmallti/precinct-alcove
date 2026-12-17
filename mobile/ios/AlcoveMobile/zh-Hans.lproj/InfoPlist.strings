@@ -1,4 +1,0 @@
-"NSMicrophoneUsageDescription" = "录入语音消息并转成文字";
-"NSSpeechRecognitionUsageDescription" = "使用设备端语音识别，将听写内容填入草稿";
-"NSCameraUsageDescription" = "扫描电脑上 Alcove 显示的配对二维码";
-"NSLocalNetworkUsageDescription" = "在同一局域网内直接连接你电脑上的 Alcove";

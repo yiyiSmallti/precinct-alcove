@@ -183,7 +183,7 @@ final class RPCConnection: @unchecked Sendable {
             self.lock.lock()
             let r = self.pending.removeValue(forKey: id)
             self.lock.unlock()
-            r?.settle(.failure(AlcoveError.timeout(String(localized: "请求 \(method) "))))
+            r?.settle(.failure(AlcoveError.timeout("请求 \(method) ")))
         }
         return reply
     }
@@ -195,7 +195,7 @@ final class RPCConnection: @unchecked Sendable {
         do {
             return try GoJSON.decoder.decode(ResultEnvelope<R>.self, from: line).result
         } catch {
-            throw AlcoveError.protocolError(String(localized: "\(method) 的返回无法解析：\(error)"))
+            throw AlcoveError.protocolError("\(method) 的返回无法解析：\(error)")
         }
     }
 

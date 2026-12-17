@@ -23,11 +23,6 @@ public struct TerminalStyle: Equatable, Sendable, Hashable {
     public init() {}
 }
 
-/// How the terminal's cursor is drawn on the phone.
-public enum TerminalCursor: String, CaseIterable, Sendable {
-    case hidden, block, underline
-}
-
 /// A contiguous run of text sharing one TerminalStyle on a row.
 public struct TerminalSpan: Equatable, Sendable {
     public var text: String
@@ -158,19 +153,6 @@ public final class TerminalScreen {
     public var lines: [TerminalLine] {
         let rawRows = inAltScreen ? grid : (scrollback + grid)
         return rawRows.map { Self.renderLine($0) }
-    }
-
-    /// The same with the cursor drawn where the program has it, unless the
-    /// program hid it.
-    public func lines(cursor: TerminalCursor) -> [TerminalLine] {
-        var out = lines
-        guard cursor != .hidden, cursorVisible, cursorRow < grid.count else { return out }
-        var row = grid[cursorRow]
-        var x = min(cursorCol, row.count - 1)
-        if x > 0, row[x].continuation { x -= 1 }
-        if cursor == .block { row[x].style.inverse.toggle() } else { row[x].style.underline = true }
-        out[out.count - grid.count + cursorRow] = Self.renderLine(row)
-        return out
     }
 
     /// Active screen lines only (without scrollback).

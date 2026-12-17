@@ -148,7 +148,6 @@
 			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				en,
 				"zh-Hans",
 				Base,
 			);
@@ -271,8 +270,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "录入语音消息并转成文字";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "使用设备端语音识别，将听写内容填入草稿";
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描电脑上 Alcove 显示的配对二维码";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "在同一局域网内直接连接你电脑上的 Alcove";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -306,8 +303,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "录入语音消息并转成文字";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "使用设备端语音识别，将听写内容填入草稿";
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描电脑上 Alcove 显示的配对二维码";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "在同一局域网内直接连接你电脑上的 Alcove";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

@@ -79,7 +79,7 @@ struct ConversationItemView: View {
     var agent: String
     var phase: IndexMark.Phase
     /// What the turn waits on you for, beside its header while it waits.
-    var waitText = String(localized: "等你确认")
+    var waitText = "等你确认"
     /// The reply that closes a finished turn carries its actions.
     var actions = false
 
@@ -153,18 +153,15 @@ private struct AgentHeader: View {
 }
 
 private struct UserBubble: View {
-    let text: String
-    private let style = ChatStyle()
-
-    init(text: String) { self.text = text }
+    var text: String
 
     var body: some View {
         HStack {
             Spacer(minLength: 48)
             Text(text)
-                .font(style.body)
+                .font(.body)
                 .foregroundStyle(Pc.ink)
-                .lineSpacing(style.bubbleLine)
+                .lineSpacing(3)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 10)
                 .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous))
@@ -177,15 +174,12 @@ private struct UserBubble: View {
 }
 
 struct AssistantText: View {
-    let text: String
-    let streaming: Bool
-    private let style = ChatStyle()
-
-    init(text: String, streaming: Bool) { self.text = text; self.streaming = streaming }
+    var text: String
+    var streaming: Bool
 
     var body: some View {
         let blocks = Markdown.replyBlocks(text, streaming: streaming)
-        VStack(alignment: .leading, spacing: style.spacing.block) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                 MarkdownBlockView(block: block, caret: streaming && i == blocks.count - 1)
             }
@@ -198,34 +192,31 @@ struct AssistantText: View {
 }
 
 private struct MarkdownBlockView: View {
-    let block: Markdown.Block
-    let caret: Bool
-    private let style = ChatStyle()
-
-    init(block: Markdown.Block, caret: Bool) { self.block = block; self.caret = caret }
+    var block: Markdown.Block
+    var caret: Bool
 
     var body: some View {
         switch block {
         case .paragraph(let s):
-            prose(s, font: style.body)
+            prose(s, font: .body)
         case .heading(let level, let s):
-            prose(s, font: style.heading(level))
+            prose(s, font: level <= 2 ? .title3.weight(.semibold) : .headline)
                 .padding(.top, 4)
         case .list(let items):
-            VStack(alignment: .leading, spacing: style.listGap) {
+            VStack(alignment: .leading, spacing: 7) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(item.marker)
-                            .font(item.marker == "•" ? style.body.weight(.bold) : style.body.monospacedDigit())
+                            .font(item.marker == "•" ? .body.weight(.bold) : .body.monospacedDigit())
                             .foregroundStyle(Pc.ink3)
                             .frame(minWidth: 14, alignment: .trailing)
-                        prose(item.text, font: style.body, caretHere: caret && i == items.count - 1)
+                        prose(item.text, font: .body, caretHere: caret && i == items.count - 1)
                     }
                     .padding(.leading, CGFloat(item.level) * 18)
                 }
             }
         case .quote(let s):
-            prose(s, font: style.body, color: Pc.ink2)
+            prose(s, font: .body, color: Pc.ink2)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Capsule().fill(Pc.lineStrong).frame(width: 3) }
         case .code(let lang, let s, let closed):
@@ -247,7 +238,7 @@ private struct MarkdownBlockView: View {
         return Text("\(Text(Markdown.inline(s)))\(showCaret ? Text(" ▍").foregroundStyle(Pc.accent) : Text(""))")
             .font(font)
             .foregroundStyle(color)
-            .lineSpacing(style.spacing.line)
+            .lineSpacing(5)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -258,12 +249,11 @@ struct CodeBlock: View {
     var lang: String
     var text: String
     @State private var copied = false
-    @AppStorage(PhoneSetting.chatCodeSize) private var size = ChatText.defaultCodeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(lang.isEmpty ? String(localized: "代码") : lang).font(.caption.monospaced()).foregroundStyle(Pc.ink3)
+                Text(lang.isEmpty ? "代码" : lang).font(.caption.monospaced()).foregroundStyle(Pc.ink3)
                 Spacer()
                 Button {
                     UIPasteboard.general.string = text
@@ -281,7 +271,7 @@ struct CodeBlock: View {
             Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(text)
-                    .font(.system(size: size, design: .monospaced))
+                    .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(Pc.ink)
                     .lineSpacing(3)
                     .textSelection(.enabled)
@@ -463,9 +453,9 @@ private struct StepRow: View {
                 }
                 .buttonStyle(.plain)
                 if open {
-                    if !row.args.isEmpty { TermBlock(title: String(localized: "参数"), text: ToolArgs.pretty(row.args)) }
+                    if !row.args.isEmpty { TermBlock(title: "参数", text: ToolArgs.pretty(row.args)) }
                     let out = row.result.isEmpty ? row.output : row.result
-                    if !out.isEmpty { TermBlock(title: row.isError ? String(localized: "错误") : String(localized: "结果"), text: out) }
+                    if !out.isEmpty { TermBlock(title: row.isError ? "错误" : "结果", text: out) }
                 } else if row.isError, !row.result.isEmpty {
                     Text(row.result)
                         .font(.footnote)

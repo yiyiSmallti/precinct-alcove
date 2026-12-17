@@ -20,26 +20,26 @@ public struct PairingInvite: Codable, Sendable, Equatable {
     public static func decode(_ code: String, now: Date = Date()) throws -> PairingInvite {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let start = trimmed.range(of: prefix) else {
-            throw AlcoveError.invalidInvite(String(localized: "配对码格式无效（应以 alcove-pair:v1: 开头）"))
+            throw AlcoveError.invalidInvite("配对码格式无效（应以 alcove-pair:v1: 开头）")
         }
         var b64 = String(trimmed[start.upperBound...]).filter { !$0.isWhitespace }
         b64 = b64.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while b64.count % 4 != 0 { b64.append("=") }
         guard let raw = Data(base64Encoded: b64) else {
-            throw AlcoveError.invalidInvite(String(localized: "配对码解码失败，请完整复制"))
+            throw AlcoveError.invalidInvite("配对码解码失败，请完整复制")
         }
         let inv: PairingInvite
         do { inv = try GoJSON.decoder.decode(PairingInvite.self, from: raw) } catch {
-            throw AlcoveError.invalidInvite(String(localized: "配对码内容无效"))
+            throw AlcoveError.invalidInvite("配对码内容无效")
         }
         guard inv.v == 1, !inv.id.isEmpty, !inv.pub.isEmpty, !inv.tok.isEmpty else {
-            throw AlcoveError.invalidInvite(String(localized: "配对码缺少必要字段"))
+            throw AlcoveError.invalidInvite("配对码缺少必要字段")
         }
         if let exp = inv.exp, !exp.isGoZero, now > exp {
-            throw AlcoveError.invalidInvite(String(localized: "配对码已过期，请在电脑上重新生成"))
+            throw AlcoveError.invalidInvite("配对码已过期，请在电脑上重新生成")
         }
         guard let key = Data(base64Encoded: inv.pub), key.count == 32 else {
-            throw AlcoveError.invalidInvite(String(localized: "配对码中的设备公钥无效"))
+            throw AlcoveError.invalidInvite("配对码中的设备公钥无效")
         }
         return inv
     }
@@ -66,7 +66,7 @@ public struct TrustedDesktop: Codable, Sendable, Identifiable, Equatable {
 
     /// Why a desktop paired for the local network only did not answer, and
     /// how to reach it from outside (the pairing gate of 2026-12-10).
-    public static let lanOnlyHint = String(localized: "电脑的地址都没有回应：电脑没开着，或者手机不在电脑所在的局域网里。要在外面（比如 4G/5G）也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继。")
+    public static let lanOnlyHint = "电脑的地址都没有回应：电脑没开着，或者手机不在电脑所在的局域网里。要在外面（比如 4G/5G）也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继。"
 
     /// How this phone reaches the desktop from outside its network.
     public var reachNote: String {
@@ -212,14 +212,9 @@ public final class RemoteSession: @unchecked Sendable {
 
     // MARK: alcove-remote/1 calls
 
-    /// Returns whether the desktop leaves out the muted categories; an
-    /// older one pushes everything.
-    @discardableResult
-    public func registerPush(token: String, muted: Set<AlertCategory> = []) async throws -> Bool {
-        struct Registration: Encodable { var token: String; var mute: [String] }
-        struct Reply: Decodable { var filters: Bool? }
-        let mute = AlertCategory.allCases.filter(muted.contains).map(\.rawValue)
-        return try await rpc.call("remote.push.register", Registration(token: token, mute: mute), as: Reply.self).filters == true
+    public func registerPush(token: String) async throws {
+        struct Registration: Encodable { var token: String }
+        _ = try await rpc.call("remote.push.register", Registration(token: token), as: RPCConnection.Empty.self)
     }
 
     public func snapshot() async throws -> RemoteSnapshot {
@@ -450,7 +445,7 @@ public enum Connector {
 
     /// Connects to a desktop paired earlier. The returned record carries the
     /// addresses the desktop advertised this time.
-    public static func connect(_ desk: TrustedDesktop, local: DeviceIdentity, onFailure: ((ConnectionIssue) -> Void)? = nil) async throws -> (TrustedDesktop, RemoteSession) {
+    public static func connect(_ desk: TrustedDesktop, local: DeviceIdentity) async throws -> (TrustedDesktop, RemoteSession) {
         if desk.isDemo {
             var updated = desk
             updated.lastSeen = Date()
@@ -458,7 +453,7 @@ public enum Connector {
         }
         let session = try await open(
             local: local, deviceID: desk.deviceID, deviceName: desk.deviceName, publicKey: desk.publicKey,
-            directAddrs: desk.directAddrs, relayAddr: desk.relayAddr, signalURL: desk.signalURL, pairToken: nil, onFailure: onFailure)
+            directAddrs: desk.directAddrs, relayAddr: desk.relayAddr, signalURL: desk.signalURL, pairToken: nil)
         var updated = desk
         if !session.peer.directAddrs.isEmpty { updated.directAddrs = session.peer.directAddrs }
         if !session.peer.deviceName.isEmpty { updated.deviceName = session.peer.deviceName }
@@ -484,11 +479,8 @@ public enum Connector {
 
     static func open(local: DeviceIdentity, deviceID: String, deviceName: String? = nil, publicKey: Data,
                      directAddrs: [String], relayAddr: String?, signalURL: String? = nil,
-                     pairToken: String?, account: PhoneAccount? = nil, allowRelay: Bool = true,
-                     onFailure: ((ConnectionIssue) -> Void)? = nil) async throws -> RemoteSession {
-        var lastIssue: ConnectionIssue?
-        var punchIssue: ConnectionIssue?
-        var lastErr: Error = AlcoveError.refused(String(localized: "没有可用的直连地址"))
+                     pairToken: String?, account: PhoneAccount? = nil, allowRelay: Bool = true) async throws -> RemoteSession {
+        var lastErr: Error = AlcoveError.refused("没有可用的直连地址")
         let addrs = orderedAddrs(directAddrs)
         let signal = signalURL?.trimmingCharacters(in: .whitespaces) ?? ""
         let relay = allowRelay ? (relayAddr?.trimmingCharacters(in: .whitespaces) ?? "") : ""
@@ -513,12 +505,7 @@ public enum Connector {
             switch result {
             case .failure(let e):
                 lastErr = e
-                if e is PunchFailure || e is RelayClosed {
-                    punchError = e
-                    punchIssue = ConnectionIssue(e, phase: .dial)
-                } else {
-                    lastIssue = ConnectionIssue(e, phase: .dial, transport: .direct(""))
-                }
+                if e is PunchFailure || e is RelayClosed { punchError = e }
             case .success(let (kind, stream)):
                 do {
                     let timeout: TimeInterval
@@ -530,30 +517,20 @@ public enum Connector {
                     let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, account: account, timeout: timeout)
                     return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
                 } catch let e as AlcoveError {
-                    lastIssue = ConnectionIssue(e, phase: .handshake, transport: kind)
                     lastErr = e
                     // A desktop that answered and said no will say no again.
-                    if case .rejected = e { onFailure?(ConnectionIssue(e, phase: .handshake, transport: kind)); throw e }
+                    if case .rejected = e { throw e }
                 } catch {
-                    lastIssue = ConnectionIssue(error, phase: .handshake, transport: kind)
                     lastErr = error
                 }
             }
         }
         if !relay.isEmpty {
-            var phase = ConnectionIssue.Phase.dial
-            do {
-                let (stream, reader) = try await dialRelay(relay, from: local, target: deviceID)
-                phase = .handshake
-                let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, account: account, timeout: 15)
-                return RemoteSession(peer: ch.peer, transport: .relay(relay), rpc: RPCConnection(channel: ch))
-            } catch {
-                onFailure?(ConnectionIssue(error, phase: phase, transport: .relay(relay)))
-                throw error
-            }
+            let (stream, reader) = try await dialRelay(relay, from: local, target: deviceID)
+            let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, account: account, timeout: 15)
+            return RemoteSession(peer: ch.peer, transport: .relay(relay), rpc: RPCConnection(channel: ch))
         }
         // Without a relay, why the punch failed says the most.
-        if let issue = punchIssue ?? lastIssue { onFailure?(issue) }
         throw punchError ?? lastErr
     }
 
@@ -618,12 +595,12 @@ public enum Connector {
                                               pairToken: pairToken, expectID: deviceID, expectKey: key, account: account)
             var won = false
             gate.run { won = true }
-            if !won { throw AlcoveError.timeout(String(localized: "加密握手")) }
+            if !won { throw AlcoveError.timeout("加密握手") }
             return ch
         } catch {
             gate.run {}
             stream.close()
-            if timedOut, !(error is AlcoveError && isRejection(error)) { throw AlcoveError.timeout(String(localized: "加密握手")) }
+            if timedOut, !(error is AlcoveError && isRejection(error)) { throw AlcoveError.timeout("加密握手") }
             throw error
         }
     }
@@ -656,15 +633,15 @@ public enum Connector {
         let line: Data
         do { line = try await reader.readLine(max: 64 * 1024) } catch {
             stream.close()
-            throw AlcoveError.refused(String(localized: "中继没有回应"))
+            throw AlcoveError.refused("中继没有回应")
         }
         guard let ack = try? JSONDecoder().decode(RelayMsg.self, from: line), ack.ok == true else {
             stream.close()
             let why = (try? JSONDecoder().decode(RelayMsg.self, from: line))?.error ?? ""
             switch why {
-            case "target device offline": throw AlcoveError.refused(String(localized: "电脑不在线（中继上找不到它）"))
-            case "target did not accept in time": throw AlcoveError.refused(String(localized: "电脑没有及时接受中继连接"))
-            default: throw AlcoveError.refused(String(localized: "中继拒绝：\(why)"))
+            case "target device offline": throw AlcoveError.refused("电脑不在线（中继上找不到它）")
+            case "target did not accept in time": throw AlcoveError.refused("电脑没有及时接受中继连接")
+            default: throw AlcoveError.refused("中继拒绝：\(why)")
             }
         }
         return (stream, reader)
