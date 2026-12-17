@@ -56,6 +56,8 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.answerTarget()
 	case s.pendingUndo != nil && c.Shortcut(ui.Cmd, ui.KeyZ):
 		s.undoNow()
+	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG):
+		s.toggleGitHistory()
 	case s.treeShortcut(c),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyD, tabChanges),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, tabBrowser),
@@ -119,8 +121,8 @@ func (s *Shell) stepTask(d int) {
 // (else question) of the task or new-task page shown, or of 等你处理, in
 // the order the page lists them. nil when there is none.
 func (s *Shell) firstSlip() any {
-	if s.diff != nil {
-		return nil // the diff overlay covers the page and its slips
+	if s.diff != nil || s.gitHistory != nil {
+		return nil // the diff or git history overlay covers the page and its slips
 	}
 	switch {
 	case strings.HasPrefix(s.page, pageWS):
@@ -287,6 +289,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
+		add(command{key: "git-history", alias: "git history graph log 提交历史", icon: icBranch, title: "Git 历史", sub: "提交历史图、diff、检出与分支操作", hint: keyHint("G", true), run: s.openGitHistoryForCurrent})
 		label := "收起右栏"
 		if !s.sideShown(v) {
 			label = "显示右栏"

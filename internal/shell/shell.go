@@ -108,6 +108,7 @@ type Shell struct {
 	browserTabsState
 	cloisterMember cloisterMembership
 	previewViewsState
+	gitHistoryState
 	terminalsLife
 	termWatchState
 	hostLink

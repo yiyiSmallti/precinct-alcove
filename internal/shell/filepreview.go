@@ -18,11 +18,12 @@ import (
 // the workspace's browser tab so previewing files never disturbs the user's
 // or Agent's browsing session.
 type filePreviewState struct {
-	path string
-	meta filepreview.FileMeta
-	url  string
-	dark bool
-	err  string
+	path  string
+	meta  filepreview.FileMeta
+	url   string
+	dark  bool
+	blame bool
+	err   string
 	// plugin is set while the file is shown through a plugin's editor.
 	plugin bool
 	// edit is set while the file is being edited here.
@@ -185,12 +186,24 @@ func (s *Shell) openFilePreview(ws, path string) {
 // reloadFilePreview re-inspects the currently previewed file and reloads it
 // with the requested theme.
 func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
+	s.mu.Lock()
+	blame := false
+	if v := s.views[ws]; v != nil {
+		if fp := s.previewOf(v); fp != nil && fp.path == path {
+			blame = fp.blame
+		}
+	}
+	s.mu.Unlock()
+	s.reloadFilePreviewOpts(ws, path, dark, blame)
+}
+
+func (s *Shell) reloadFilePreviewOpts(ws, path string, dark, blame bool) {
 	srv, err := s.ensurePreviewServer()
 	if err != nil {
 		return
 	}
 	meta := filepreview.Inspect(path)
-	u := srv.URL(meta.Path, dark)
+	u := srv.URLWithBlame(meta.Path, dark, blame)
 	s.now(func() {
 		v := s.views[ws]
 		fp := s.previewOf(v)
@@ -200,6 +213,7 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 		fp.meta = meta
 		fp.url = u
 		fp.dark = dark
+		fp.blame = blame
 		fp.err = ""
 	})
 	view, err := s.previewWebView(ws, true)
@@ -267,6 +281,19 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			if s.OpenPath != nil && iconButton(c, pal, icOpen, "用默认程序打开", false).Clicked() {
 				path := fp.path
 				go s.openDefault(path)
+			}
+			if !fp.plugin && !fp.starting && filepreview.SupportsBlame(fp.meta.Kind) {
+				lvl := btnSecondary
+				tip := "在预览里显示行内 Git Blame"
+				if fp.blame {
+					lvl = btnPrimary
+					tip = "隐藏行内 Git Blame"
+				}
+				if smallButton(c, lvl, "Blame").Tooltip(tip).Clicked() {
+					fp.blame = !fp.blame
+					wsID, path, dark, blame := v.ws.ID, fp.path, t.Dark, fp.blame
+					go s.reloadFilePreviewOpts(wsID, path, dark, blame)
+				}
 			}
 			if ok, why := s.editableFile(v, tk, fp.meta); ok {
 				if smallButton(c, btnSecondary, "编辑").Tooltip("在预览里编辑这个文件").Clicked() {

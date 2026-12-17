@@ -322,10 +322,14 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	}
 	hasLayers := v.layer.checked && v.layer.info.Eligible && v.layer.info.Initialized
 	removable := v.ws.ID != s.scratchID
-	if len(pages) == 0 && !hasLayers && !removable {
+	hasDir := v.ws.Dir != ""
+	if len(pages) == 0 && !hasLayers && !removable && !hasDir {
 		return
 	}
 	iconButton(c, pal, icMore, "更多", false).PopoverMenuButton(func(m *ui.Menu) {
+		if hasDir && m.Item("Git 历史").Chosen() {
+			s.openGitHistory(v, nil)
+		}
 		for _, ct := range pages {
 			var pg struct {
 				Title string `json:"title"`
