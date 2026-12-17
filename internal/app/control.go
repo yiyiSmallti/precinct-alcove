@@ -281,6 +281,14 @@ func (q *controlCall) workspace() (*workspace.Workspace, error) {
 	return q.namedWorkspace(want)
 }
 
+// workspaceID is the workspace the command is about, "" when it names none.
+func (q *controlCall) workspaceID() string {
+	if w, err := q.workspace(); err == nil {
+		return w.ID
+	}
+	return ""
+}
+
 func (q *controlCall) namedWorkspace(want string) (*workspace.Workspace, error) {
 	if w, err := q.a.Workspaces.Find(want); err == nil {
 		return w, nil

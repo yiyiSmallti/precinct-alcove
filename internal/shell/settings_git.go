@@ -337,7 +337,7 @@ func (s *Shell) issueSourceSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		}
-		prefRow(c, pal, tx("添加来源"), tx("可以连接 GitHub、GitLab、Gitea、Jira 和 Linear"), func() {
+		prefRow(c, pal, tx("添加来源"), tx("可以连接 GitHub、GitLab、Gitea、Jira 和 Linear"), func() { // ui-word: 平台名
 			if smallButton(c, btnSecondary, tx("添加…")).Clicked() {
 				s.probeIssueSetup()
 				s.openNewSourceForm(issues.ProviderGitHub, issues.AuthToken)
@@ -422,13 +422,13 @@ func (s *Shell) readGitUsage() {
 // gitSettingRows indexes what gitSettings draws.
 func (s *Shell) gitSettingRows(add settingIndex) {
 	row := func(title, keywords string) { add("", title, title, keywords) }
-	row(tx("存放位置"), "独立副本 工作树 目录 文件夹 worktree directory folder location")
-	row(tx("按项目分文件夹"), "独立副本 工作树 目录 worktree nest project folder")
-	row(tx("新建前更新主分支"), "独立副本 工作树 main master 拉取 快进 fetch fast-forward up to date")
+	row(tx("存放位置"), "独立副本 工作树 目录 文件夹 worktree directory folder location")           // ui-word: 搜索词
+	row(tx("按项目分文件夹"), "独立副本 工作树 目录 worktree nest project folder")                  // ui-word: 搜索词
+	row(tx("新建前更新主分支"), "独立副本 工作树 main master 拉取 快进 fetch fast-forward up to date") // ui-word: 搜索词
 	if s.isRemote() {
 		return
 	}
-	row(tx("新任务自动创建副本"), "独立副本 工作树 worktree automatic")
+	row(tx("新任务自动创建副本"), "独立副本 工作树 worktree automatic") // ui-word: 搜索词
 	row(tx("默认基线"), "独立副本 分支 base ref origin/main")
 	row(tx("分支前缀"), "独立副本 Git 用户名 自定义 branch prefix username")
 	row(tx("稀疏检出"), "独立副本 目录 sparse checkout")
@@ -437,7 +437,7 @@ func (s *Shell) gitSettingRows(add settingIndex) {
 		row(tx("Jira 编号大小写"), "分支 Issue jira key case")
 	}
 	if s.App != nil {
-		row(tx("自动清理"), "副本 清理 删除 空间 规则 cleanup worktree automatic")
+		row(tx("自动清理"), "副本 清理 删除 空间 规则 cleanup worktree automatic") // ui-word: 搜索词
 		row(tx("占用空间"), "副本 清理 磁盘 大小 disk space cleanup")
 	}
 	row(tx("分组顺序"), "源代码管理 暂存 未暂存 staged changes order source control")
@@ -451,7 +451,7 @@ func (s *Shell) gitSettingRows(add settingIndex) {
 	row(tx("填入仓库的说明模板"), "拉取请求 PR 模板 template pull request")
 	if s.App != nil {
 		if s.issues.form == nil {
-			row(tx("添加来源"), "Issue 来源 GitHub GitLab Gitea Jira Linear tracker source")
+			row(tx("添加来源"), "Issue 来源 GitHub GitLab Gitea Jira Linear tracker source") // ui-word: 搜索词
 		}
 		row(tx("GitHub 与 GitLab"), "接口用量 限额 API rate limit usage")
 	}

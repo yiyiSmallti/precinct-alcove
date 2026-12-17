@@ -241,7 +241,7 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 	if tk != nil {
 		kind, sid = tk.meta.RuntimeKind(), tk.meta.ID
 	} else {
-		kind = s.settings.RuntimeFor("")
+		kind = s.settings.ProjectRuntime(v.ws.ID)
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}

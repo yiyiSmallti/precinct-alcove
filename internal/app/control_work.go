@@ -458,7 +458,7 @@ func init() {
 					return nil, refuse("worktree_failed", "", "建独立工作树失败：%v", err)
 				}
 				now := time.Now().UTC()
-				t = tasks.Task{ID: sid, Title: q.str("name"), Runtime: indexAgent, Worktree: tree, Permission: q.a.DefaultPermission(), CreatedAt: now, UpdatedAt: now}
+				t = tasks.Task{ID: sid, Title: q.str("name"), Runtime: indexAgent, Worktree: tree, Permission: q.a.projectTier(w.ID, q.a.DefaultPermission()), CreatedAt: now, UpdatedAt: now}
 				if err := q.a.Tasks.Put(w.ID, t); err != nil {
 					return nil, err
 				}
@@ -732,7 +732,7 @@ func init() {
 			Kind    string `json:"kind"`
 			Default bool   `json:"default,omitempty"`
 		}
-		def := q.a.defaultAgent(q.Caller.Session)
+		def := q.a.defaultAgent(q.Caller.Session, q.workspaceID())
 		out := []agent{{indexAgent, "Index", "conversation", def == indexAgent}}
 		for _, g := range agents.DetectInstalled(ctx) {
 			out = append(out, agent{g.ID, g.Title, "terminal", def == g.ID})

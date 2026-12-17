@@ -28,14 +28,16 @@ type SpaceRow struct {
 	Block, Problem string
 	Linked         bool
 	// Archive is set when removal first asks about a project script.
-	Archive  bool
+	Archive bool
+	// Keep is set when the project is left out of automatic cleaning.
+	Keep     bool
 	parent   tasks.Ref
 	children []tasks.Ref
 }
 
 func (row SpaceRow) Automatic(r SpaceRules, now time.Time) bool {
 	age := now.Sub(row.Active)
-	if row.Block != "" || row.Problem != "" || row.Linked || row.Archive || row.Active.IsZero() || age < time.Hour || row.Git.Head == "" || row.Git.Dirty || row.Git.Ignored || row.Git.Unpushed != 0 {
+	if row.Keep || row.Block != "" || row.Problem != "" || row.Linked || row.Archive || row.Active.IsZero() || age < time.Hour || row.Git.Head == "" || row.Git.Dirty || row.Git.Ignored || row.Git.Unpushed != 0 {
 		return false
 	}
 	elapsed := func(n int) bool { return n >= 1 && n <= 3650 && age >= time.Duration(n)*24*time.Hour }
@@ -47,12 +49,16 @@ type spaceInventory struct {
 	lists    map[string][]tasks.Task
 	refs     map[string]int
 	children map[tasks.Ref][]tasks.Ref
+	options  Settings
 }
 
 func (a *App) spaceInventory() (spaceInventory, error) {
 	ws, err := a.Workspaces.All()
 	inv := spaceInventory{projects: ws, refs: map[string]int{}, children: map[tasks.Ref][]tasks.Ref{}}
 	if err != nil {
+		return inv, err
+	}
+	if inv.options, err = a.Settings(); err != nil {
 		return inv, err
 	}
 	inv.lists, err = a.Tasks.SpaceIndex()
@@ -76,6 +82,7 @@ func (a *App) spaceRow(inv spaceInventory, w workspace.Workspace, t tasks.Task) 
 	wt := t.Worktree
 	ref := tasks.Ref{Workspace: w.ID, ID: t.ID}
 	row := SpaceRow{Ref: ref, Project: w.Name, Title: t.Title, Info: *wt, Active: t.UpdatedAt, parent: t.Placement.Parent, children: inv.children[ref]}
+	row.Keep = inv.options.Project(w.ID).KeepCopies
 	row.Linked = len(row.children) != 0 || row.parent.ID != ""
 	switch {
 	case w.OwnerName() != workspace.Personal || t.Source != "":
@@ -142,7 +149,7 @@ func (a *App) WorkspaceSpaceFor(ctx context.Context, wsID string) ([]SpaceRow, e
 			root, e := worktree.Available(w.Dir)
 			if e == nil {
 				row.Git, e = worktree.InspectSpace(t.Worktree, root)
-				row.Archive = hasArchive(root, t.Worktree)
+				row.Archive = a.hasArchive(root, t.Worktree)
 			}
 			if e != nil {
 				row.Problem = e.Error()
@@ -203,7 +210,7 @@ func (a *App) cleanSpace(row SpaceRow, automatic bool) (string, error) {
 		if e != nil {
 			return "", e
 		}
-		if !row.Automatic(o.SpaceRules, time.Now()) {
+		if a.projectOptions(w.ID).KeepCopies || !row.Automatic(o.SpaceRules, time.Now()) {
 			return "", errors.New("已不符合自动清理条件")
 		}
 	}
@@ -212,7 +219,7 @@ func (a *App) cleanSpace(row SpaceRow, automatic bool) (string, error) {
 		return "", err
 	}
 	git := row.Git
-	if hasArchive(root, t.Worktree) {
+	if a.hasArchive(root, t.Worktree) {
 		if automatic {
 			return "", errors.New("项目有归档脚本，请手动清理并确认脚本")
 		}
@@ -295,7 +302,7 @@ func (a *App) AttachRepository(parent tasks.Ref, wsID string) (tasks.Task, error
 	if err != nil {
 		return child, err
 	}
-	tier := permission.Min(permission.Norm(st.DefaultPermission), permission.Norm(t.Permission))
+	tier := permission.Min(st.ProjectPermission(w.ID), permission.Norm(t.Permission))
 	id := "chat-" + shortRandHex(8)
 	wt, err := a.PrepareWorktree(w, id)
 	if err != nil {

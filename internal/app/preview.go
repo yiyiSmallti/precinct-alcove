@@ -262,7 +262,7 @@ func (a *App) OpenPreview(ctx context.Context, wsID, path string) (string, error
 	}
 	kind := alrt.KindIndex
 	if w.OwnerName() == workspace.Personal {
-		kind = a.DefaultRuntimeFor("")
+		kind = a.DefaultRuntimeIn(w.ID)
 	}
 	p, err := a.OpenWorkspaceRuntime(ctx, wsID, kind)
 	if err != nil {

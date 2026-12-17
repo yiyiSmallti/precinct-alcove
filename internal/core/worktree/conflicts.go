@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,8 @@ type ConflictState struct {
 	repo, admin, common     string
 	run                     string
 	index                   [32]byte
+	// Config are options for git when the operation goes on.
+	Config []string
 }
 
 func (s *ConflictState) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -212,7 +215,7 @@ func (s *ConflictState) FinishContext(parent context.Context, abort bool) error 
 	} else if len(s.Files) > 0 {
 		return errors.New("请先解决并暂存全部冲突")
 	}
-	args := append(commitEnvArgs(s.repo), s.Operation, action)
+	args := slices.Concat(commitEnvArgs(s.repo), s.Config, []string{s.Operation, action})
 	if s.Operation == "rebase" {
 		if abort {
 			err = s.checkAbort()

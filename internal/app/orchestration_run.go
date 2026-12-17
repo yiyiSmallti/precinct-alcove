@@ -397,7 +397,7 @@ func (a *App) startSession(ctx context.Context, w *workspace.Workspace, start Te
 	if err != nil {
 		return err
 	}
-	meta := tasks.Task{ID: start.Session, Title: start.Title, Runtime: indexAgent, Model: pick, Worktree: start.Worktree, Permission: tier, CreatedAt: now, UpdatedAt: now}
+	meta := tasks.Task{ID: start.Session, Title: start.Title, Runtime: indexAgent, Model: pick, Worktree: start.Worktree, Permission: a.projectTier(w.ID, tier), CreatedAt: now, UpdatedAt: now}
 	if err := a.Tasks.Put(w.ID, meta); err != nil {
 		return err
 	}

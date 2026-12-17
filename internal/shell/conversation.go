@@ -317,7 +317,7 @@ func (s *Shell) taskCrumb(c *ui.Context, pal *palette, v *wsView) {
 			ink = t.Text
 		}
 		r.Children(func() {
-			ui.Icon(c, s.wsIcon(v.ws)).Size(14, 14).TextColor(ink).Shrink(0)
+			ui.Icon(c, s.wsIcon(v.ws)).Size(14, 14).TextColor(s.wsTint(c, v.ws.ID, ink)).Shrink(0)
 			ui.Text(c, name).FontSize(13).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 		if r.Clicked() {
@@ -714,7 +714,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 	disabled, unavailable := false, false
 	if _, toBot := s.draftBot(v); tk == nil && !toBot {
-		kind := s.settings.RuntimeFor("")
+		kind := s.settings.ProjectRuntime(v.ws.ID)
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}

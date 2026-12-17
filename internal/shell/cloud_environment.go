@@ -18,7 +18,7 @@ func (s *Shell) cloudSettings(plugin, id, action string, values map[string]any) 
 		return nil
 	}
 	ws := strings.TrimPrefix(action, "dispatch:")
-	kind := s.settings.RuntimeFor("")
+	kind := s.settings.ProjectRuntime(ws)
 	if v := s.views[strings.TrimPrefix(action, "dispatch:")]; v != nil {
 		if task := v.tasks[v.current]; task != nil {
 			kind = task.meta.RuntimeKind()

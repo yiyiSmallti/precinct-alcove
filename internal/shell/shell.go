@@ -99,6 +99,7 @@ type Shell struct {
 	// Features' state, each declared in its own file.
 	recovery recoveryState
 	worktreeUI
+	project projectSettingsUI // the 项目设置 part of 工作区与 Git
 	pluginsState
 	contribState
 	legacyState
@@ -1292,6 +1293,7 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 				s.disposeDesk(id) // before the view goes, it finds the pages and windows there
 				delete(s.views, id)
 				delete(s.index, id)
+				s.settings.SetProject(id, app.ProjectOptions{})
 				s.detachSpaceChildren(tasks.Ref{Workspace: id})
 				s.workspaces = slices.DeleteFunc(s.workspaces, func(w workspace.Workspace) bool { return w.ID == id })
 			})

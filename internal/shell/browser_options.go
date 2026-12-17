@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -132,13 +133,27 @@ func homeAddress(text string) string {
 
 func webKey(ws, id string) string { return ws + "|" + id }
 
-// newWebScope is the id a new tab starts from: that of its profile.
-func (s *Shell) newWebScope() string {
+// newWebScope is the id a new tab of workspace ws starts from: that of its
+// profile, which the project's settings choose before the browser's.
+func (s *Shell) newWebScope(ws string) string {
+	if s.factory == nil {
+		return ""
+	}
+	if !s.isRemote() {
+		switch page := s.settings.Project(ws).BrowserPage; {
+		case page == projectSharedPage:
+			return ""
+		case page == "workspace":
+			return tabIDBrowser(page)
+		case strings.HasPrefix(page, "profile:") && slices.Contains(s.profileFor("").Profiles, strings.TrimPrefix(page, "profile:")):
+			return tabIDBrowser(page)
+		}
+	}
 	o := s.browserOpts()
-	if name, ok := strings.CutPrefix(o.NewTabs, app.BrowserTabsNamed); ok && name != "" && s.factory != nil {
+	if name, ok := strings.CutPrefix(o.NewTabs, app.BrowserTabsNamed); ok && name != "" {
 		return tabIDBrowser("profile:" + name)
 	}
-	if o.NewTabs == app.BrowserTabsIsolated && s.factory != nil {
+	if o.NewTabs == app.BrowserTabsIsolated {
 		return tabIDBrowser("workspace")
 	}
 	return ""
@@ -146,8 +161,8 @@ func (s *Shell) newWebScope() string {
 
 // firstWebID is the tab 浏览器 opens where none is open: the workspace's own,
 // or the first of the profile new tabs use.
-func (s *Shell) firstWebID(*wsView) string {
-	if id := s.newWebScope(); id != "" {
+func (s *Shell) firstWebID(v *wsView) string {
+	if id := s.newWebScope(v.ws.ID); id != "" {
 		return id
 	}
 	return tabIDBrowser("")
@@ -155,7 +170,7 @@ func (s *Shell) firstWebID(*wsView) string {
 
 // freeWebID is the id of one more tab, in the profile new tabs use.
 func (s *Shell) freeWebID(v *wsView) string {
-	scope := s.newWebScope()
+	scope := s.newWebScope(v.ws.ID)
 	if scope != "" && s.webIDFree(v, v.ws.ID, scope) {
 		return scope
 	}

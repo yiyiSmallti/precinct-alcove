@@ -1286,7 +1286,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 	} else {
 		v.err = ""
 		if rtKind == "" {
-			rtKind = s.settings.RuntimeFor("")
+			rtKind = s.settings.ProjectRuntime(v.ws.ID)
 		}
 		if !s.isRuntimeReady(rtKind) {
 			v.err = s.runtimeTitle(rtKind) + tx(" 运行时未安装或未就绪，请安装该运行时或显式选择其它运行时。")

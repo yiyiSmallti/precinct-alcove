@@ -19,7 +19,8 @@ import (
 // modes like Claude Code's (permission.IndexModes), and a change reaches a
 // running turn at its next tool call.
 
-// defaultPermission is the tier new tasks get on this device.
+// defaultPermission is the tier new tasks get on this device; a project may
+// have its own (app.Settings.ProjectPermission).
 func (s *Shell) defaultPermission() string {
 	return permission.Norm(s.settings.DefaultPermission)
 }
@@ -32,7 +33,7 @@ func (s *Shell) taskPermission(v *wsView, tk *taskView) string {
 	if v.draftPermission != "" {
 		return v.draftPermission
 	}
-	return s.defaultPermission()
+	return s.settings.ProjectPermission(v.ws.ID)
 }
 
 // permissionNow is tk's tier as the window has it, read off the UI thread.
@@ -49,7 +50,7 @@ func (s *Shell) indexTask(v *wsView, tk *taskView) bool {
 	}
 	kind := v.draftRuntime
 	if kind == "" {
-		kind = s.settings.RuntimeFor("")
+		kind = s.settings.ProjectRuntime(v.ws.ID)
 	}
 	return alrt.NormalizeKind(kind) == alrt.KindIndex
 }
@@ -63,7 +64,7 @@ func (s *Shell) showsPermission(v *wsView, tk *taskView) bool {
 	}
 	kind := v.draftRuntime
 	if kind == "" {
-		kind = s.settings.RuntimeFor("")
+		kind = s.settings.ProjectRuntime(v.ws.ID)
 	}
 	return !strings.HasPrefix(kind, draftTerminal)
 }
@@ -99,7 +100,7 @@ func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
 	}
 	if tk == nil {
 		v.draftPermission = tier
-		if tier == s.defaultPermission() {
+		if tier == s.settings.ProjectPermission(v.ws.ID) {
 			v.draftPermission = ""
 		}
 		return

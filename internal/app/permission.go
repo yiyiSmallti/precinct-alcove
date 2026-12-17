@@ -221,6 +221,12 @@ func (a *App) DefaultPermission() string {
 	return permission.Norm(st.DefaultPermission)
 }
 
+// DefaultPermissionIn is the tier a new task in workspace id gets.
+func (a *App) DefaultPermissionIn(id string) string {
+	st, _ := a.Settings()
+	return st.ProjectPermission(id)
+}
+
 // taskPermission is the tier of a plugin's task.start asking for want: the
 // default when it names none; why it is refused when it asks for more than
 // the default, the tier of the user's own conversations it came from.

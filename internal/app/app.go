@@ -247,6 +247,10 @@ type Settings struct {
 	Interface InterfaceOptions `json:"interfaceOptions,omitzero"`
 	Diff      DiffOptions      `json:"diffOptions,omitzero"`
 	More      MoreOptions      `json:"moreOptions,omitzero"`
+	// Projects are the projects' own choices by workspace id
+	// (settings_project.go). nil is left out, an empty map is not: a device
+	// that does not know the field must not clear it here.
+	Projects map[string]ProjectOptions `json:"projects,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -1026,6 +1030,9 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
+	}
+	if err := a.forgetProject(w); err != nil {
+		a.pluginLog("host", "warn", "forgetting a removed project's settings: "+err.Error())
 	}
 	a.Tasks.RemoveWorkspace(id)
 	a.live.drop(id, "")

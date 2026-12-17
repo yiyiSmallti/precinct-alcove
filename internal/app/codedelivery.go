@@ -161,7 +161,7 @@ func (d *codeDelivery) Commit(_ context.Context, plugin string, req sidecar.Comm
 	}
 	d.a.wtMu.Lock()
 	defer d.a.wtMu.Unlock()
-	committed, sha, err := worktree.Commit(info, root, req.Message)
+	committed, sha, err := worktree.Commit(info, root, req.Message, d.a.projectOptions(req.WorkspaceID).GitConfig()...)
 	if err != nil {
 		return sidecar.CommitResult{}, err
 	}

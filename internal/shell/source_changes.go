@@ -225,7 +225,7 @@ func (p *sourcePanel) enter(st *sideState, f gitops.Change) {
 			if st.source != p {
 				return
 			}
-			child := newSource(p.shell, sub.Root)
+			child := newSource(p.shell, p.ws, sub.Root)
 			child.parent, child.repo = p, sub
 			st.source = child
 		})

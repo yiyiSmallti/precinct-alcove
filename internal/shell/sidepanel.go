@@ -493,6 +493,15 @@ func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 		return sideTab{kind: tabPorts, id: "ports"}, true
 	case tabBrowser:
 		if st := s.sideOf(v); st != nil {
+			// The project's own profile comes before the shared page.
+			if own := s.newWebScope(v.ws.ID); own != "" && s.settings.Project(v.ws.ID).BrowserPage != "" {
+				for _, t := range st.tabs {
+					if t.kind == tabBrowser && browserScope(v.ws.ID, t.id) == browserScope(v.ws.ID, own) {
+						return t, true
+					}
+				}
+				return sideTab{kind: tabBrowser, id: own}, true
+			}
 			if t := st.find("web"); t != nil {
 				return *t, true
 			}

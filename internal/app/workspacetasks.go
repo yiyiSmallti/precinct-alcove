@@ -289,6 +289,9 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 	if !orgOwner && w.OwnerName() != workspace.Personal {
 		return sidecar.TaskStart{}, errors.New("tasks run only in the user's own workspaces")
 	}
+	if !orgOwner {
+		tier = a.projectTier(ws, tier)
+	}
 	now := time.Now().UTC()
 	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Worktree: req.Worktree, Permission: tier}
 	if !orgOwner && plugin == dailyBrain && req.Origin == "daily" && !strings.HasPrefix(req.ID, "from.") {

@@ -47,6 +47,9 @@ type Snapshot struct {
 	tips                                                map[string]string
 	configID                                            [32]byte
 	operationID                                         int64
+	// Config are options for git before every command Execute runs, such as
+	// the project's own commit author.
+	Config []string
 }
 
 func (s *Snapshot) git(ctx context.Context, args ...string) (string, error) {

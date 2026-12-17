@@ -191,7 +191,15 @@ func (s *Shell) projectSecretsRows(c *ui.Context, pal *palette) {
 				}
 			}
 		})
+		s.projectSecretList(c, pal, wsID)
+	})
+}
 
+// projectSecretList is the secrets of workspace wsID, which projSecrets
+// holds, with the ways to add, try and change them.
+func (s *Shell) projectSecretList(c *ui.Context, pal *palette, wsID string) {
+	t := c.Theme()
+	ui.Column(c).Gap(0).Children(func() {
 		if s.projSecrets.err != "" {
 			ui.Text(c, tx(s.projSecrets.err)).FontSize(12).TextColor(t.Danger).Padding(8, 16).Selectable()
 		}

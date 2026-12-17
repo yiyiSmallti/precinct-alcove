@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -78,7 +79,7 @@ func Head(info *Info) (string, error) { return git(info.Path, "rev-parse", "HEAD
 // Nothing to commit is (false, HEAD, nil). The identity rule is the
 // merge's: Alcove's only when user.email is empty, passed with -c, never
 // written to git config.
-func Commit(info *Info, repoRoot, message string) (committed bool, sha string, err error) {
+func Commit(info *Info, repoRoot, message string, config ...string) (committed bool, sha string, err error) {
 	if err := onBranch(info); err != nil {
 		return false, "", err
 	}
@@ -99,7 +100,7 @@ func Commit(info *Info, repoRoot, message string) (committed bool, sha string, e
 			return false, "", err
 		}
 		if _, err := git(info.Path, "diff", "--cached", "--quiet"); err != nil {
-			if _, err := git(info.Path, append(commitEnvArgs(repoRoot), "commit", "--no-verify", "-m", message)...); err != nil {
+			if _, err := git(info.Path, slices.Concat(commitEnvArgs(repoRoot), config, []string{"commit", "--no-verify", "-m", message})...); err != nil {
 				return false, "", err
 			}
 			committed = true

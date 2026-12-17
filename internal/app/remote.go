@@ -662,10 +662,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if err := a.Workspaces.Rename(req.ID, req.Name); err != nil {
+		if err := a.RenameWorkspace(req.ID, req.Name); err != nil {
 			return nil, err
 		}
-		a.broadcastStateChanged("workspace.renamed")
 		return map[string]bool{"ok": true}, nil
 
 	case mesh.MethodTaskSend:
@@ -732,12 +731,12 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		rtKind := req.RuntimeKind
 		if rtKind == "" {
-			rtKind = a.DefaultRuntimeFor("")
+			rtKind = a.DefaultRuntimeIn(ws.ID)
 		}
 		// A new task gets the mode the phone picked, else this device's
 		// default, as one started in the window does (ADR 0018 决定 1); an
 		// executor other than Index takes it at launch.
-		perm := a.DefaultPermission()
+		perm := a.DefaultPermissionIn(ws.ID)
 		if req.Permission != "" {
 			if req.Permission != permission.Norm(req.Permission) {
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
@@ -990,6 +989,10 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
+			// A device from before projects had settings sends none.
+			if s.Projects == nil {
+				s.Projects = cur.Projects
+			}
 			// So is where this device's microphone recordings go.
 			s.Voice = cur.Voice
 			// What conversations send to a model service, and the shell's
