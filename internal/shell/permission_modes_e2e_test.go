@@ -419,8 +419,11 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		}
 		tt.Frame()
 		got := strings.Join(tt.Texts(), "、")
-		tt.Key(0, ui.KeyEscape)
-		tt.Frame()
+		// Escape closes one level: the submenu, then the menu.
+		for range 2 {
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+		}
 		for _, l := range []string{"确认每一步", "自动接受编辑", "计划模式", "工作区内放行（默认）", "完全放行"} {
 			if !strings.Contains(got, l) {
 				return fmt.Errorf("菜单缺「%s」：%s", l, got)
@@ -820,8 +823,8 @@ func TestPermissionModesEndToEnd(t *testing.T) {
 		note, why := tk.workNote, tk.err
 		s.mu.Unlock()
 		var check error
-		if tt.HasText(wordIdle) || !tt.HasText("自动开始第 2 轮") || note != test.want || why != "" || len(prompts) != 2 || prompts[0] != test.prompt || prompts[1] != test.prompt {
-			check = fmt.Errorf("%s: note=%q error=%q prompts=%q", test.mode, note, why, prompts)
+		if tt.HasText(wordIdle) || !hasExact(tt, "第 1 轮") || !hasExact(tt, "第 2 轮") || note != test.want || why != "" || len(prompts) != 2 || prompts[0] != test.prompt || prompts[1] != test.prompt {
+			check = fmt.Errorf("%s: note=%q error=%q prompts=%q；界面：%v", test.mode, note, why, prompts, tt.Texts())
 		}
 		rep.step(test.mode, check, test.detail)
 		shot(test.mode + "-done")

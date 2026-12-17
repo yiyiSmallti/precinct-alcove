@@ -34,6 +34,8 @@ type standInForge struct {
 	for_   string
 	asked  []string
 	opened bool
+	check  string // the head's CI, pending until set
+	review string // the forge's review verdict
 }
 
 func (f *standInForge) lookup(ctx context.Context, dir, known string, o forge.Options) (*forge.PR, error) {
@@ -43,15 +45,25 @@ func (f *standInForge) lookup(ctx context.Context, dir, known string, o forge.Op
 	if known == "" && (!f.opened || dir != f.for_) {
 		return nil, nil
 	}
+	check := f.check
+	if check == "" {
+		check = "pending"
+	}
 	return &forge.PR{Forge: "gitea", URL: "https://gitea.test/acme/app/pulls/7", Number: 7,
-		Title: "给问候加上名字", State: "open", Branch: "feat/greet", Base: "main",
-		Checks: []forge.Check{{Name: "ci / test", State: "pending"}}}, nil
+		Title: "给问候加上名字", State: "open", Branch: "feat/greet", Base: "main", Review: f.review,
+		Checks: []forge.Check{{Name: "ci / test", State: check}}}, nil
 }
 
 func (f *standInForge) dirs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.asked...)
+}
+
+func (f *standInForge) set(check, review string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.check, f.review = check, review
 }
 
 func (f *standInForge) setOpened() {
@@ -141,6 +153,21 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 	}
 	if got := f.dirs(); len(got) == 0 || got[len(got)-1] != f.for_ {
 		t.Fatalf("the panel read %v, want the task's folder %q", got, f.for_)
+	}
+
+	// CI passes but a reviewer asks for changes: the one word says what is
+	// left to do, not that the checks passed.
+	f.set("success", "changes_requested")
+	if err := tt.Click("刷新拉取请求"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool {
+		tk := v.tasks["chat-pr"]
+		return !tk.pr.busy && tk.pr.pr != nil && tk.pr.pr.Review == "changes_requested"
+	})
+	tt.Frame()
+	if !tt.HasText("要求修改") || tt.HasText("检查通过") {
+		t.Fatalf("a review asking for changes reads as passed checks; texts: %v", tt.Texts())
 	}
 }
 

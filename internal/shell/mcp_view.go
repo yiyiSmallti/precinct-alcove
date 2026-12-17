@@ -22,6 +22,9 @@ const pageMCP = "mcp"
 
 // mcpState is the MCP page's own state.
 type mcpState struct {
+	distribution *distribution
+	computer     *computerDialog
+
 	list    []app.MCPServer
 	loaded  bool
 	loading bool
@@ -129,6 +132,16 @@ func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 	s.ensureMCP()
 	st := &s.mcp
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icPlug) }, title: "MCP", actions: func() {
+		if len(st.list) > 0 {
+			busy := len(st.testing) > 0
+			if usableButton(c, btnSecondary, "全部测试", !busy).Clicked() && !busy {
+				s.testAllMCP()
+			}
+		}
+		if button(c, btnSecondary, "从客户端导入").Clicked() {
+			s.openAgentMCP("")
+		}
+		s.computerButton(c)
 		if button(c, btnSecondary, "粘贴 JSON").Clicked() {
 			st.pasting, st.paste, st.pasteErr = true, "", ""
 		}
@@ -142,6 +155,8 @@ func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 	})
 	s.mcpFormDialog(c, pal)
 	s.mcpPasteDialog(c, pal)
+	s.mcpDistribution(c, pal)
+	s.computerPanel(c, pal)
 }
 
 // mcpList is the left column: the servers by who declared them, searched.
@@ -313,6 +328,7 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 		s.mcpHeader(c, pal, *v)
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(20, 24, 40).MaxWidth(colW).Gap(16).Children(func() {
+				s.distributionActions(c, pal, *v)
 				// How it went the last time it was tried.
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					switch {
@@ -585,6 +601,12 @@ func (s *Shell) mcpFormDialog(c *ui.Context, pal *palette) {
 			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(title)
 		ui.Row(c).Padding(16, 20, 12).Children(func() {
 			heading(c, title, headingCard)
+			if f.editing == "" {
+				ui.Spacer(c)
+				if button(c, btnSecondary, "常用服务").Clicked() {
+					s.openMCPCatalog()
+				}
+			}
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 12).Gap(12).Children(func() {
@@ -726,14 +748,20 @@ func (s *Shell) saveMCPForm() {
 	}
 	f.busy, f.err = true, ""
 	go func() {
-		err := s.App.SaveMCPServer(v)
+		var err error
+		if f.editing == "" {
+			err = s.App.AddMCPServer(v)
+		} else {
+			err = s.App.SaveMCPServer(v)
+		}
 		s.post(func() {
 			f.busy = false
 			if err != nil {
 				f.err = mcpSaveError(err)
 				return
 			}
-			s.mcp.form, s.mcp.sel = nil, v.Name
+			s.mcp.form, s.mcp.sel = nil, strings.ToLower(v.Name)
+			delete(s.mcp.results, s.mcp.sel)
 			s.refreshMCP()
 		})
 	}()

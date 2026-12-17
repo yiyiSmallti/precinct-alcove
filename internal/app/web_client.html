@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alcove · 网页客户端</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui;color:#24332d;background:#f4f6f4}
+header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{padding:14px 4vw;background:#fff;border-bottom:1px solid #dce3df}
+strong{font-size:19px}small{color:#586960}header small{margin-right:auto}
+button,input,select,textarea{font:inherit;border:1px solid #d6ded9;padding:8px 13px;border-radius:9px;background:white;color:inherit;max-width:100%}
+button{cursor:pointer}button:hover{border-color:#428567}button.primary{background:#20674e;color:white}button:disabled{opacity:.5}
+main{display:grid;grid-template-columns:minmax(230px,27%) minmax(0,1fr);gap:16px;max-width:1280px;margin:20px auto;padding:0 16px}
+section,aside,#login{border:1px solid #dce3df;border-radius:16px;padding:18px;background:white;min-width:0}
+#login{max-width:400px;margin:12vh auto}input,select,textarea,#login button{width:100%}textarea{resize:vertical}h2{font-size:17px;margin:0 0 10px}
+#tasks{overflow:auto;max-height:60vh}#tasks button{display:block;text-align:left;border:none;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tasks button.active,.user{background:#e5f2eb}#tasks button:hover{background:#f1f5f3}
+#thread{max-height:53vh;overflow:auto;margin:12px 0}article{padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;margin-bottom:8px}
+.user{margin-left:10%}.tool{background:#f4f6f4;font:13px/1.5 monospace}#alerts article{background:#fff4dc}fieldset{border:0;padding:0;margin:10px 0 0;white-space:normal}legend{font-weight:600;padding:0}fieldset p{margin:4px 0}fieldset label{display:block;padding:4px 0}fieldset input[type=radio],fieldset input[type=checkbox]{width:auto}
+#screen{font:14px/1.45 ui-monospace,monospace;color:#daeee1;background:#14251e;padding:16px;overflow:auto;max-height:55vh;border-radius:10px;min-height:10em}
+#status{text-align:center;color:#a54322}#status:empty{display:none}.row{margin:10px 0}.right{justify-content:flex-end}[hidden]{display:none!important}
+@media(max-width:680px){main{grid-template-columns:minmax(0,1fr);margin-top:10px;padding:0 8px;gap:8px}#tasks{max-height:150px}section,aside{padding:12px}button,input,select,textarea{font-size:16px}#login{margin:10vh 12px}}
+</style>
+<header><strong>Alcove</strong><small id="role">网页客户端</small><button id="quit" hidden>退出登录</button></header>
+<p id="status" role="alert"></p>
+<form id="login"><h2>连接这台电脑</h2><p>在 Alcove 的「设置 → 设备 → 网页客户端」查看一次性配对码。</p>
+<input id="code" placeholder="输入配对码" autocomplete="off" autocapitalize="off" required><p><button class="primary">配对登录</button></p></form>
+<main hidden id="app">
+<aside><h2>工作区</h2><select id="spaces" aria-label="工作区"></select>
+<div class="row" id="create"><button id="new">新对话</button><button id="start">打开终端</button></div>
+<h2>任务</h2><div id="tasks"></div></aside>
+<section><div id="alerts"></div><h2 id="title"></h2><div id="thread"></div>
+<pre id="screen" hidden tabindex="0" aria-label="终端画面"></pre>
+<small id="keyboard" hidden>点按终端画面可直接输入按键，下方也可以整行发送命令。</small><div id="control"><div id="keys" class="row"></div><form id="compose"><textarea rows="3" id="message" aria-label="消息"></textarea>
+<div class="row right"><button type="button" id="cancel">停止</button><button class="primary" id="send">发送</button></div></form></div>
+</section></main>
+<script>
+const $=id=>document.getElementById(id)
+let token=sessionStorage.getItem('alcove')||'',ws='',task='',full=false,terminal=false,alive=false,running=false,revision=0,timer
+const drafts=new Map()
+const show=(id,on)=>$(id).hidden=!on
+const error=e=>$('status').textContent=e.message
+const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b}
+// Keys and lines go to exactly one terminal, in the order typed, one request
+// at a time. Never retry them after a network error: the command may have
+// already run.
+let inputs=[],flying=null,flushing=false
+const controlKeys={Enter:'\r',Backspace:'\x7f',Escape:'\x1b',Tab:'\t',ArrowUp:'\x1b[A',ArrowDown:'\x1b[B',ArrowLeft:'\x1b[D',ArrowRight:'\x1b[C',Delete:'\x1b[3~',Home:'\x1b[H',End:'\x1b[F'}
+$('screen').onkeydown=e=>{
+ if(!full||!terminal||!alive||!task||!token||e.isComposing||e.metaKey||e.altKey||e.shiftKey&&e.key==='Tab')return
+ const key=e.ctrlKey?(/^[a-z]$/i.test(e.key)?String.fromCharCode(e.key.toUpperCase().charCodeAt(0)-64):''):controlKeys[e.key]||(e.key.length===1?e.key:'')
+ if(!key)return
+ e.preventDefault()
+ type(key)
+}
+function type(text,line){
+ const last=inputs[inputs.length-1]
+ if(last&&!line&&!last.line&&last.task===task)last.text+=text
+ else inputs.push({text,line,workspace:ws,task})
+ flushKeys()
+}
+async function flushKeys(){
+ if(flushing)return
+ flushing=true
+ try{
+ while(inputs.length&&token&&full){
+ const {text,line,...to}=flying=inputs.shift()
+ await api('input',{...to,text})
+ if(line)sent(to,line)
+ }
+ }catch(e){inputs=[];error(e)}
+ finally{flying=null;flushing=false}
+}
+function lock(){
+ inputs=[];drafts.clear();waiting.clear();$('message').value=''
+ for(const card of cards.values())card.remove()
+ cards.clear()
+ token='';sessionStorage.removeItem('alcove');clearTimeout(timer);revision++
+ show('login',true);show('app',false);show('quit',false);$('role').textContent='网页客户端'
+}
+async function api(action,data={}){
+ const res=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+ body:JSON.stringify({action,workspace:ws,task,...data}),signal:AbortSignal.timeout(75000)})
+ if(!res.ok){if(res.status===401)lock();throw new Error(await res.text())}
+ return res.json()
+}
+function select(w,id){
+ drafts.set(ws+'/'+task,$('message').value);ws=w;task=id;shown=[];revision++
+ $('message').value=drafts.get(w+'/'+id)||'';$('thread').textContent='';delete $('thread').dataset.content;$('screen').textContent=''
+ show('control',false);refresh()
+}
+// The message went out: take it out of where it was written, unless it was
+// changed since.
+function sent(to,text){
+ if(to.workspace===ws&&to.task===task){if($('message').value===text)$('message').value=''}
+ else if(drafts.get(to.workspace+'/'+to.task)===text)drafts.delete(to.workspace+'/'+to.task)
+}
+// What was sent and has not shown up in the conversation yet.
+const waiting=new Map()
+let shown=[]
+const said=list=>list.filter(e=>e.kind==='user').length
+// One request of a kind at a time; different ones do not wait for each
+// other, so that a slow start never holds up an approval or a stop.
+const pending=new Set(),unfinished='上一次操作还没有完成，请稍候'
+async function act(action,data={}){
+ const to={workspace:ws,task}
+ const key=action+'/'+(data.requestID||ws+(action==='start'?'':'/'+task))
+ if(pending.has(key)){$('status').textContent=unfinished;return false}
+ pending.add(key);$('status').textContent='';buttons()
+ const before=task?said(shown):0
+ try{
+ const result=await api(action,{...to,...data})
+ if(action==='send'){
+ sent(to,data.text)
+ const list=waiting.get(result.sessionId)||[]
+ list.push({text:data.text,after:before+list.length,until:Date.now()+120000})
+ waiting.set(result.sessionId,list)
+ }
+ // Show what was started, unless the user went elsewhere meanwhile.
+ if(result.sessionId&&task!==result.sessionId&&ws===to.workspace&&task===to.task)select(ws,result.sessionId)
+ return true
+ }catch(e){error(e);return false}
+ finally{pending.delete(key);if($('status').textContent===unfinished)$('status').textContent='';buttons();refresh()}
+}
+function buttons(){
+ $('start').disabled=pending.has('start/'+ws)
+ $('send').disabled=pending.has('send/'+ws+'/'+task)
+ $('cancel').disabled=pending.has('cancel/'+ws+'/'+task)
+}
+// Each card keeps its element while its request is pending, so that a poll
+// or another request arriving never clears a half-filled answer.
+const cards=new Map()
+function renderAlerts(state,spaces){
+ const pending=new Map()
+ for(const p of state.approvals||[])pending.set('a:'+p.request.requestId+full,[p,approvalCard])
+ for(const p of state.questions||[])pending.set('q:'+p.request.requestId+full,[p,questionCard])
+ for(const [key,card] of cards)if(!pending.has(key)){card.remove();cards.delete(key)}
+ for(const [key,[p,make]] of pending){
+ if(cards.has(key))continue
+ const w=spaces.find(x=>x.ID===p.workspaceId),t=w?.Tasks?.find(x=>x.ID===p.request.sessionId)
+ const card=make(p.request,(w?.Name||'')+' / '+(t?.Title||p.request.sessionId))
+ cards.set(key,card);$('alerts').append(card)
+ }
+}
+function approvalCard(r,where){
+ const a=document.createElement('article')
+ a.textContent='待审批 · '+where+'\n'+r.toolName+'\n'+(r.displayReason?.['zh-CN']||r.displayReason?.zh||r.reason)
+ if(full){const row=document.createElement('div');row.className='row'
+ for(const [label,outcome] of [['拒绝','rejected'],['允许一次','allowed-once']])row.append(button(label,()=>act('approve',{requestID:r.requestId,outcome})))
+ a.append(row)}
+ return a
+}
+function questionCard(r,where){
+ const a=document.createElement('article')
+ a.textContent='等你回答 · '+where
+ const fields=(r.questions||[]).map((q,n)=>{
+ const box=document.createElement('fieldset'),legend=document.createElement('legend')
+ legend.textContent=q.question;box.append(legend)
+ if(q.detail){const d=document.createElement('p');d.textContent=q.detail;box.append(d)}
+ const picks=(q.options||[]).map(o=>{
+ const l=document.createElement('label'),i=document.createElement('input')
+ i.type=q.multiSelect?'checkbox':'radio';i.name=r.requestId+'/'+n;i.disabled=!full
+ l.append(i,' '+o.label+(o.description?' · '+o.description:''));box.append(l)
+ return [i,o.label]})
+ const custom=document.createElement('input')
+ custom.placeholder='其他回答';custom.setAttribute('aria-label','其他回答');if(full)box.append(custom)
+ a.append(box)
+ return ()=>({id:q.id,selected:picks.filter(([i])=>i.checked).map(([,label])=>label),custom:custom.value.trim()})
+ })
+ if(full){const row=document.createElement('div');row.className='row right'
+ row.append(button('提交回答',()=>{
+ const answers=fields.map(f=>f())
+ if(answers.some(x=>!x.selected.length&&!x.custom)){$('status').textContent='请先回答每个问题';return}
+ act('answer',{requestID:r.requestId,answers})}))
+ a.append(row)}
+ return a
+}
+function render(state){
+ full=state.role==='full'
+ $('role').textContent=full?'完全控制':'只读'
+ show('login',false);show('app',true);show('quit',true)
+ const spaces=state.workspaces||[],space=spaces.find(w=>w.ID===ws)||spaces[0]
+ if(space?.ID!==ws){ws=space?.ID||'';task='';$('message').value=''}
+ const list=space?.Tasks||[],item=list.find(t=>t.ID===task)
+ if(task&&!item){task='';$('message').value=''}
+ const menu=$('spaces')
+ const signature=JSON.stringify(spaces.map(w=>[w.ID,w.Name]))
+ if(menu.dataset.signature!==signature){menu.replaceChildren(...spaces.map(w=>new Option(w.Name,w.ID)));menu.dataset.signature=signature}
+ menu.value=ws;show('create',full&&!!ws)
+ const tasks=$('tasks')
+ const key=JSON.stringify([list,task])
+ if(tasks.dataset.key!==key){
+ tasks.replaceChildren(...list.map(t=>{let b=button((t.Terminal?'▸ ':t.Running?'● ':'')+(t.Title||t.ID)+(t.Running&&!t.Terminal?' · 运行中':''),()=>select(ws,t.ID));if(t===item)b.className='active';return b}))
+ tasks.dataset.key=key
+ }
+ renderAlerts(state,spaces)
+ terminal=!!item?.Terminal;alive=!!state.alive;running=!!item?.Running&&!terminal
+ $('title').textContent=(item?.Title||(!ws?'暂无工作区':full?'新对话':'请选择任务'))+(running?' · 运行中':'')
+ shown=state.entries||[]
+ const thread=$('thread'),entries=[...shown],left=(waiting.get(task)||[]).filter(w=>said(shown)<=w.after&&Date.now()<w.until)
+ if(left.length)waiting.set(task,left);else waiting.delete(task)
+ for(const w of left)entries.push({kind:'user',text:w.text,note:'已发送，等待处理'})
+ const content=JSON.stringify(entries)
+ if(thread.dataset.content!==content){
+ const follow=thread.scrollTop+thread.clientHeight>=thread.scrollHeight-32
+ thread.replaceChildren(...entries.map(e=>{
+ const a=document.createElement('article');a.className=e.kind
+ const names={user:'我',assistant:'助手',tool:e.toolName,reasoning:'思考',notice:'提示',compaction:'上下文摘要',mode:'模式'}
+ a.textContent=[names[e.kind]+(e.note?' · '+e.note:''),e.text,e.args,e.result||e.output].filter(Boolean).join('\n');return a}))
+ thread.dataset.content=content;if(follow)thread.scrollTop=thread.scrollHeight
+ }
+ show('screen',terminal)
+ show('keyboard',full&&terminal&&alive)
+ const screen=state.screen||(alive?'':'终端已退出')
+ if($('screen').textContent!==screen)$('screen').textContent=screen
+ show('control',full&&!!ws);show('keys',terminal);show('compose',!terminal||alive);show('cancel',running);buttons()
+ $('message').placeholder=terminal?'输入命令，发送时附加回车':'输入消息'
+ $('send').textContent=terminal?'发送并回车':'发送'
+ const keys=$('keys')
+ if(keys.dataset.mode!==String(alive)){
+ keys.dataset.mode=String(alive);keys.replaceChildren()
+ if(alive){for(const [label,text] of [['Ctrl+C','\x03'],['Esc','\x1b'],['Tab','\t'],['↑','\x1b[A'],['↓','\x1b[B'],['回车','\r']])keys.append(button(label,()=>type(text)))}
+ else keys.append(button('继续终端',()=>act('resume')))
+ }
+}
+async function refresh(){
+ clearTimeout(timer)
+ if(!token)return
+ const rev=++revision
+ try{const state=await api('state');if(rev===revision){render(state);if($('status').textContent==='连接中断，正在重连…')$('status').textContent=''}}
+ catch(e){if(token && rev===revision)$('status').textContent='连接中断，正在重连…'}
+ if(token&&rev===revision)timer=setTimeout(refresh,terminal&&alive?800:running||waiting.has(task)?1200:2500)
+}
+$('login').onsubmit=async e=>{
+ e.preventDefault()
+ try{const result=await api('pair',{code:$('code').value});token=result.token;sessionStorage.setItem('alcove',token);$('code').value='';$('status').textContent='';refresh()}
+ catch(e){error(e)}
+}
+$('quit').onclick=async()=>{try{await api('logout')}finally{lock();location.reload()}}
+$('spaces').onchange=e=>select(e.target.value,'')
+$('new').onclick=()=>select(ws,'')
+$('start').onclick=()=>act('start')
+$('cancel').onclick=()=>act('cancel')
+$('compose').onsubmit=e=>{
+ e.preventDefault()
+ const text=$('message').value
+ if(terminal){if(flying?.line!==text&&!inputs.some(i=>i.line===text))type(text+'\r',text)}
+ else if(text.trim())act('send',{text})
+}
+refresh()
+</script>
+</html>
