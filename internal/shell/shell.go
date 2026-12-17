@@ -101,6 +101,7 @@ type Shell struct {
 	legacyState
 	sidebarState
 	commandsUI
+	voice           voiceUI
 	homeSuggestions homeSuggestions
 	modelsUI
 	searchUI
@@ -534,6 +535,10 @@ func (s *Shell) reloadAt(generation uint64) {
 		}
 	}
 	s.post(func() {
+		// Voice input is this computer's, whichever device the window shows.
+		if generation == s.settingsSaved.Load() {
+			s.voiceLoaded(st.Voice)
+		}
 		if s.isRemote() {
 			return
 		}
@@ -1399,6 +1404,7 @@ func (s *Shell) saveSettings(st app.Settings) {
 		}()
 		return
 	}
+	st.Voice = s.voice.cfg
 	// Counted with the other saves: quitting (and a test's cleanup) waits
 	// for the write instead of racing it.
 	s.saves.pending.Add(1)

@@ -192,6 +192,7 @@ var composerMove = ui.ElementTransition{Duration: fade.Duration + 100*time.Milli
 // wide enough for a line too long to follow.
 func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	t := c.Theme()
+	voice := composerVoice(pal, &sp)
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away. The card keeps colW and
 	// centers itself in the page, which can be wider than that.
@@ -221,6 +222,8 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	if sp.compact {
 		cardW = min(cardW, 376)
 	}
+	wordsW := cardW - 2*t.Space(3) - 2
+	cardW -= voice.room()
 	fit := composerFitAt(cardW)
 	if sp.newTask {
 		// Reserve room for both menus and the send button. The directory
@@ -254,6 +257,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		if sp.head != nil {
 			composerHeadBar(c, pal, *sp.head)
 		}
+		voice.strip(c, pal)
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
@@ -274,7 +278,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		}
 		dim(ui.Column(c).Key(composerEditor{draft: sp.draft, gen: composerGen[sp.input]}).MinHeight(0)).Children(func() {
 			area := bareArea(c, sp.input, composerFont, sp.lines).
-				Placeholder(composerPlaceholder(sp.placeholder, cardW-2*t.Space(3)-2, func(t string) float32 {
+				Placeholder(composerPlaceholder(sp.placeholder, wordsW, func(t string) float32 {
 					w, _ := c.MeasureText(0, ui.Span{Text: t, Size: composerFont})
 					return w
 				})).
@@ -282,12 +286,16 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			if refocus {
 				area.Focus()
 			}
+			voice.area(area)
 			if !sp.disabled && sp.files.paste != nil {
 				services := c.Services()
 				area.OnPaste(func(string) bool { return sp.files.paste(services) })
 			}
 			area.OnTextKey(func(k ui.TextKey) bool {
 				if slashKey(sp.input, k) {
+					return true
+				}
+				if voice.takesKey(k) {
 					return true
 				}
 				if k.Key != ui.KeyEnter {
@@ -319,7 +327,9 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		if stack {
 			dim(ui.Row(c).Height(composerFootH).Gap(gap).AlignItems(ui.Center)).Children(func() { sp.lead(fit) })
 		}
-		dim(ui.Row(c).Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
+		// Keyed: a bar showing up over the words must not take the press
+		// from a button held in the foot.
+		dim(ui.Row(c).Key("composer-foot").Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
 			if sp.lead != nil && !stack {
 				ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() { sp.lead(fit) })
 			}
@@ -331,6 +341,10 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 				ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() { sp.trail(fit) })
 			}
 			ui.Box(c).Width(gap).Height(1).Shrink(0)
+			if voice != nil {
+				voice.button(c, pal)
+				ui.Box(c).Width(gap).Height(1).Shrink(0)
+			}
 			composerSend(c, pal, sp)
 		})
 	})

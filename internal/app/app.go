@@ -42,6 +42,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/screen"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
+	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 )
 
 // Config is what the entry point knows before anything is loaded.
@@ -212,6 +213,8 @@ type Settings struct {
 	Remote RemoteSettings `json:"remote,omitempty"`
 	// Bots is this device's part in bots' work (ADR 0012 design 4).
 	Bots BotsSettings `json:"bots,omitzero"`
+	// Voice configures local whisper.cpp or OpenAI-compatible dictation; off by default.
+	Voice speech.Settings `json:"voice,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the
@@ -328,6 +331,7 @@ type App struct {
 	Terminals TerminalHost
 	// Screen manages on-demand direct-only Remote Desktop capture and input.
 	Screen *screen.Manager
+	speech speechHost
 
 	// OnRuntimeExit is called after a runtime exits (the UI's hook); set it
 	// before Start.
