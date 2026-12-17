@@ -33,9 +33,7 @@ type filesState struct {
 	busy    bool
 	history []*treeChange // what ⌘Z in the tree takes back, the latest last
 	clip    fileClip
-	// jumps is the line to open a file at, by path, until it opens.
-	jumps  map[string]int
-	recent map[string][]string // files opened, by workspace, the latest first
+	recent  map[string][]string // files opened, by workspace, the latest first
 	// drawn is set by the tree as it is drawn: without it in a frame, the
 	// folder is not watched any more.
 	drawn  bool

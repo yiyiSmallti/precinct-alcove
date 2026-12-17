@@ -112,6 +112,67 @@ func TestSearchLeavesOutIgnoredFiles(t *testing.T) {
 	}
 }
 
+// An include narrows the search; it never brings back what Git ignores, in a
+// search or a replacement.
+func TestSearchIncludeLeavesOutIgnoredFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip()
+	}
+	dir := t.TempDir()
+	cmd := exec.Command("git", "init", "-q")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %s", out)
+	}
+	write(t, dir, ".gitignore", "gen.js\n.env.js\ndist/\nnode_modules/\n*.log\n!keep.log\n")
+	for _, f := range []string{
+		"a.js", "gen.js", ".env.js", "dist/b.js", "node_modules/m/i.js", "keep.log", "x.log",
+		"src/c.js", "src/d.ts", "pkg/src/e.js", ".github/w.js", "#n.md",
+	} {
+		write(t, dir, f, "needle")
+	}
+	bothEngines(t, func(t *testing.T, no bool) {
+		for _, c := range []struct{ include, exclude, within, want string }{
+			{"*.js", "", "", ".github/w.js|a.js|pkg/src/e.js|src/c.js"},
+			{"*", "", "", "#n.md|.github/w.js|a.js|keep.log|pkg/src/e.js|src/c.js|src/d.ts"},
+			{"dist", "", "", ""},
+			{"dist/", "", "", ""},
+			{"gen.js, .env.js", "", "", ""},
+			{"*.log", "", "", "keep.log"},
+			{"src", "", "", "pkg/src/e.js|src/c.js|src/d.ts"},
+			{"src/", "", "", "pkg/src/e.js|src/c.js|src/d.ts"},
+			{"./src", "", "", "src/c.js|src/d.ts"},
+			{"src/*.js", "", "", "src/c.js"},
+			{"src/*.{js,ts}", "*.ts", "", "src/c.js"},
+			{"src", "src/", "", ""},
+			{"*.js", "", "src", "src/c.js"},
+			{"/src/*.js", "", "src", "src/c.js"},
+			{"*.ts", "", "src/c.js", ""},
+			{"#n.md", "", "", "#n.md"},
+			{"/", "", "", ""},
+		} {
+			o := SearchOptions{Root: dir, Query: "needle", Include: c.include, Exclude: c.exclude, Within: c.within, noRipgrep: no}
+			var got []string
+			for _, f := range find(t, o).Files {
+				got = append(got, f.RelPath)
+			}
+			if s := strings.Join(got, "|"); s != c.want {
+				t.Errorf("include %q, exclude %q in %q: %s, want %s", c.include, c.exclude, c.within, s, c.want)
+			}
+			if p := plan(t, o, "thread"); len(p.Files) != len(got) {
+				t.Errorf("include %q: a replacement of %d files, the search has %d", c.include, len(p.Files), len(got))
+			}
+		}
+	})
+	if FindRipgrep() == "" {
+		return
+	}
+	_, err := Search(context.Background(), SearchOptions{Root: dir, Query: "needle", Include: "[a"})
+	if err == nil || !strings.Contains(err.Error(), "包含或排除的写法不对") || strings.Contains(err.Error(), "alcove-search") {
+		t.Errorf("a bad include: %v", err)
+	}
+}
+
 func TestSearchLongLine(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "min.js", strings.Repeat("ab文", 800000))

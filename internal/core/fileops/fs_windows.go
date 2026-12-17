@@ -12,6 +12,10 @@ import (
 
 const hasRecycleBin = true
 
+// errOtherDisk is the system's error for a rename from one disk to another.
+// Windows has an error of its own for it, which syscall.EXDEV is not.
+const errOtherDisk = windows.ERROR_NOT_SAME_DEVICE
+
 // restoreRecycled puts back the item deleted from path at or after began,
 // out of the Recycle Bin of its drive.
 func restoreRecycled(path string, began time.Time) error {

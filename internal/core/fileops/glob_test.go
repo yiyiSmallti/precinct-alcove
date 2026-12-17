@@ -28,6 +28,12 @@ func TestGlobSplitAndMatch(t *testing.T) {
 		{"vendor", "vendor/pkg/a.go", true},
 		{"*.min.js, dist/", "dist/bundle.js", true},
 		{"*.min.js, dist/", "src/main.js", false},
+		{"dist/", "pkg/dist/a.js", true},
+		{"src/*.ts", "pkg/src/a.ts", false}, // a slash starts it at the root
+		{"**/src/*.ts", "pkg/src/a.ts", true},
+		{"[!a]*.ts", "b.ts", true},
+		{"[!a]*.ts", "a.ts", false},
+		{"*.{ts}", "a.ts", true},
 	}
 	for _, tc := range cases {
 		if got := MatchGlobs(tc.pat, tc.path); got != tc.want {

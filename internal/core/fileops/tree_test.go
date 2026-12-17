@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -325,5 +326,20 @@ func TestRecycledItem(t *testing.T) {
 	}
 	for n := range b {
 		recycledItem(b[:n]) // cut short, it must not panic
+	}
+}
+
+// A move to another disk says so, by each system's own error for it.
+func TestMoveToAnotherDiskSaysSo(t *testing.T) {
+	code := syscall.EXDEV
+	if runtime.GOOS == "windows" {
+		code = 17 // ERROR_NOT_SAME_DEVICE
+	}
+	err := renameErr(&os.LinkError{Op: "rename", Old: "a", New: "b", Err: code}, "b")
+	if err == nil || !strings.Contains(err.Error(), "不在同一个磁盘上") {
+		t.Errorf("%v", err)
+	}
+	if renameErr(nil, "b") != nil {
+		t.Error("a rename that went well failed")
 	}
 }

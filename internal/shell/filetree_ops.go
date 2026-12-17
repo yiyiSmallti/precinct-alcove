@@ -377,8 +377,12 @@ func (s *Shell) pathMoved(from, to string) {
 		return to + p[len(from):], true
 	}
 	s.eachSide(func(v *wsView, st *sideState) {
-		for i := range st.tabs {
-			t := &st.tabs[i]
+		// Tabs close on the way, so it goes by a copy.
+		for _, old := range slices.Clone(st.tabs) {
+			t := st.find(old.id)
+			if t == nil {
+				continue
+			}
 			if t.kind != tabFile && t.kind != tabOffice {
 				continue
 			}

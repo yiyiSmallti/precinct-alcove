@@ -110,6 +110,9 @@ func RGIncludeGlobs(raw string) []string {
 			if trimmed == "" {
 				continue
 			}
+			if !strings.Contains(trimmed, "/") {
+				trimmed = "**/" + trimmed
+			}
 			out = append(out, esc(trimmed+"/**"))
 			continue
 		}
@@ -144,7 +147,11 @@ func RGExcludeGlobs(raw string) []string {
 			continue
 		}
 		if strings.HasSuffix(p, "/") {
-			out = append(out, "!"+strings.TrimRight(p, "/")+"/**")
+			trimmed := strings.TrimRight(p, "/")
+			if !strings.Contains(trimmed, "/") {
+				trimmed = "**/" + trimmed
+			}
+			out = append(out, "!"+trimmed+"/**")
 			continue
 		}
 		if !strings.Contains(p, "/") {
@@ -177,52 +184,26 @@ func matchSingleGlob(rawPat, relSlash string) bool {
 	if p == "" || p == "/" {
 		return false
 	}
-	anchored := strings.HasPrefix(p, "/")
-	if anchored {
-		p = strings.TrimPrefix(p, "/")
-	}
 	dirOnly := strings.HasSuffix(p, "/")
 	if dirOnly {
 		p = strings.TrimRight(p, "/")
 	}
+	// As for ripgrep, a pattern with a slash starts at the root and a bare
+	// name is looked for in every folder.
+	if strings.Contains(p, "/") {
+		p = strings.TrimPrefix(p, "/")
+	} else if p != "" {
+		p = "**/" + p
+	}
 	if p == "" {
 		return false
 	}
-
-	expanded := expandBraces(p)
-	for _, pat := range expanded {
-		if matchExpandedGlob(pat, relSlash, anchored, dirOnly) {
+	for _, pat := range expandBraces(p) {
+		if !dirOnly && matchDoublestar(pat, relSlash) || matchDoublestar(pat+"/**", relSlash) {
 			return true
 		}
 	}
 	return false
-}
-
-func matchExpandedGlob(pat, relSlash string, anchored, dirOnly bool) bool {
-	if dirOnly {
-		if anchored {
-			return matchDoublestar(pat+"/**", relSlash)
-		}
-		if strings.Contains(pat, "/") {
-			return matchDoublestar(pat+"/**", relSlash) || matchDoublestar("**/"+pat+"/**", relSlash)
-		}
-		return matchDoublestar("**/"+pat+"/**", relSlash)
-	}
-	if anchored {
-		return matchDoublestar(pat, relSlash) || matchDoublestar(pat+"/**", relSlash)
-	}
-	if !strings.Contains(pat, "/") {
-		// Bare pattern like "*.go" or "vendor" matches basename or any path segment / dir.
-		base := path.Base(relSlash)
-		if matchSegment(pat, base) {
-			return true
-		}
-		return matchDoublestar("**/"+pat+"/**", relSlash)
-	}
-	return matchDoublestar(pat, relSlash) ||
-		matchDoublestar(pat+"/**", relSlash) ||
-		matchDoublestar("**/"+pat, relSlash) ||
-		matchDoublestar("**/"+pat+"/**", relSlash)
 }
 
 // expandBraces expands top-level and nested {a,b} alternatives (capped to avoid
@@ -248,9 +229,6 @@ func expandBraces(p string) []string {
 				suffix := p[i+1:]
 				body := p[start+1 : i]
 				alts := splitTopLevelCommas(body)
-				if len(alts) <= 1 {
-					return []string{p}
-				}
 				var out []string
 				for _, alt := range alts {
 					for _, sub := range expandBraces(prefix + alt + suffix) {
@@ -339,6 +317,7 @@ func matchSegs(p, t []string) bool {
 }
 
 func matchSegment(pat, name string) bool {
+	pat = strings.ReplaceAll(pat, "[!", "[^") // path.Match knows only the latter
 	ok, err := path.Match(pat, name)
 	if err != nil {
 		return pat == name

@@ -10,6 +10,9 @@ import (
 
 const hasRecycleBin = false
 
+// errOtherDisk is the system's error for a rename from one disk to another.
+const errOtherDisk = unix.EXDEV
+
 func restoreRecycled(string, time.Time) error { return errors.ErrUnsupported }
 
 // clone copies src, a file or a whole folder, without copying its data; dst

@@ -177,7 +177,31 @@ func shouldUseRGCRLF(query string) bool {
 	return true
 }
 
-func rgSearchArgs(opts SearchOptions) []string {
+// rgIncludeFile writes the include globs as an ignore file of everything else,
+// "" when there are none. Ripgrep lets a --glob bring back what .gitignore
+// leaves out; an ignore file it is told of gives way to .gitignore instead.
+func rgIncludeFile(include string) (string, error) {
+	globs := RGIncludeGlobs(include)
+	if len(globs) == 0 {
+		return "", nil
+	}
+	f, err := os.CreateTemp("", "alcove-search-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString("*\n!*/\n!" + strings.Join(globs, "\n!") + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// rgSearchArgs is the command line for opts; includeFile is rgIncludeFile's.
+func rgSearchArgs(opts SearchOptions, includeFile string) []string {
 	args := []string{"--no-config", "--json", "--hidden", "--max-filesize", fmt.Sprint(maxSearchBytes)}
 	if !opts.CaseSensitive {
 		args = append(args, "--ignore-case")
@@ -187,13 +211,12 @@ func rgSearchArgs(opts SearchOptions) []string {
 	} else if shouldUseRGCRLF(opts.Query) {
 		args = append(args, "--crlf")
 	}
-	for _, g := range RGIncludeGlobs(opts.Include) {
-		args = append(args, "--glob", g)
+	if includeFile != "" {
+		args = append(args, "--ignore-file", includeFile)
 	}
 	for _, g := range RGExcludeGlobs(opts.Exclude) {
 		args = append(args, "--glob", g)
 	}
-	// Last, so no include brings them back.
 	args = append(args, "--glob", "!{.git,.jj}")
 	return append(args, "--", opts.Query, "./"+opts.Within)
 }
@@ -229,9 +252,16 @@ type rgEvent struct {
 var errNoRipgrep = errors.New("ripgrep did not run")
 
 func searchWithRG(ctx context.Context, rg string, opts SearchOptions) (SearchResult, error) {
+	includeFile, err := rgIncludeFile(opts.Include)
+	if err != nil {
+		return SearchResult{}, errNoRipgrep
+	}
+	if includeFile != "" {
+		defer os.Remove(includeFile)
+	}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(run, rg, rgSearchArgs(opts)...)
+	cmd := exec.CommandContext(run, rg, rgSearchArgs(opts, includeFile)...)
 	cmd.Dir = opts.Root
 	cmd.WaitDelay = time.Second
 	hideConsoleWindow(cmd)
@@ -253,6 +283,11 @@ func searchWithRG(ctx context.Context, rg string, opts SearchOptions) (SearchRes
 		var ev rgEvent
 		if len(line) > 0 && json.Unmarshal(line, &ev) == nil && ev.Type == "match" {
 			rel := path.Clean(filepath.ToSlash(ev.Data.Path.String()))
+			// A "!name" in .gitignore has ripgrep pass over the include, and
+			// so does naming the file to search in.
+			if includeFile != "" && !MatchGlobs(opts.Include, rel) {
+				continue
+			}
 			text := strings.TrimRight(ev.Data.Lines.String(), "\r\n")
 			for _, sm := range ev.Data.Submatches {
 				if sm.Start < 0 || sm.End > len(text) || sm.End <= sm.Start || opts.WholeWord && !isWhole(text, sm.Start, sm.End) {
@@ -283,6 +318,10 @@ func searchWithRG(ctx context.Context, rg string, opts SearchOptions) (SearchRes
 	if ctx.Err() != nil {
 		return SearchResult{}, ctx.Err()
 	}
+	// A bad include is only a warning to ripgrep.
+	if msg := stderr.String(); res.Total == 0 && strings.Contains(msg, badGlob) {
+		return SearchResult{}, rgConditionError(msg)
+	}
 	if err != nil && !res.Truncated {
 		var exit *exec.ExitError
 		switch {
@@ -306,7 +345,13 @@ func searchWithRG(ctx context.Context, rg string, opts SearchOptions) (SearchRes
 	return res, nil
 }
 
+const badGlob = "error parsing glob"
+
 func rgConditionError(msg string) error {
+	// Without the name of the include file.
+	if i := strings.Index(msg, badGlob); i >= 0 {
+		msg = msg[i:]
+	}
 	if strings.Contains(strings.ToLower(msg), "glob") {
 		return errors.New("包含或排除的写法不对：" + firstLine(strings.TrimPrefix(msg, "rg: ")))
 	}

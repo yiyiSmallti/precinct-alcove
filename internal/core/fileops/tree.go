@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"unicode"
 )
 
@@ -375,11 +374,15 @@ func rename(src, dst string) error {
 			return os.Rename(src, dst)
 		}
 	}
-	err := renameNoReplace(src, dst)
-	if errors.Is(err, syscall.EXDEV) {
+	return renameErr(renameNoReplace(src, dst), filepath.Base(dst))
+}
+
+// renameErr says why an item could not be renamed to name.
+func renameErr(err error, name string) error {
+	if errors.Is(err, errOtherDisk) {
 		return errors.New("两个文件夹不在同一个磁盘上，不能直接移动；可以先复制过去再删除")
 	}
-	return existsErr(err, filepath.Base(dst))
+	return existsErr(err, name)
 }
 
 // renameChecked is renameNoReplace where the system has no call for it.

@@ -126,9 +126,10 @@ func (s *Shell) closeFilePreview(ws string) {
 	}
 }
 
-// openFilePreview opens path in the workspace's right-hand file preview pane.
+// openFilePreview opens path in the workspace's right-hand file preview pane,
+// at a line from 1 unless it is 0.
 // Directories fall back to opening with the system default file manager.
-func (s *Shell) openFilePreview(ws, path string) {
+func (s *Shell) openFilePreview(ws, path string, line int) {
 	meta := filepreview.Inspect(path)
 	if meta.IsDir {
 		s.openDefault(path)
@@ -142,7 +143,6 @@ func (s *Shell) openFilePreview(ws, path string) {
 
 	s.mu.Lock()
 	dark := s.lastDark
-	line := s.takeJump(meta.Path)
 	s.mu.Unlock()
 
 	u := srv.URL(meta.Path, dark) + filepreview.LineFragment(line)
@@ -195,17 +195,22 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 	}
 	meta := filepreview.Inspect(path)
 	u := srv.URL(meta.Path, dark)
+	front := false
 	s.now(func() {
 		v := s.views[ws]
 		fp := s.previewOf(v)
 		if v == nil || fp == nil || fp.path != path {
 			return
 		}
+		front = true
 		fp.meta = meta
 		fp.url = u
 		fp.dark = dark
 		fp.err = ""
 	})
+	if !front {
+		return // the view is another file's by now
+	}
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {

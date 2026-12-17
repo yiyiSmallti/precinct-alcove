@@ -37,6 +37,8 @@ type fileEdit struct {
 	// changes; close asks to close the preview instead.
 	pending string
 	close   bool
+	// pendingLine is the line to open pending at, from 1, or 0.
+	pendingLine int
 }
 
 // editableFile reports whether the file can be edited here, and why not when
@@ -215,13 +217,14 @@ func writeAtomic(path string, buf *editor.Buffer) error {
 }
 
 // askUnsaved keeps the editor in front when a click asked for another file
-// while the buffer has unsaved changes, and shows the prompt.
-func (s *Shell) askUnsaved(v *wsView, next string) bool {
+// while the buffer has unsaved changes, and shows the prompt. line is where to
+// open the other file, or 0.
+func (s *Shell) askUnsaved(v *wsView, next string, line int) bool {
 	fp := s.previewOf(v)
 	if fp == nil || fp.edit == nil || !fp.edit.buf.Modified() || fp.path == next {
 		return false
 	}
-	fp.edit.pending, fp.edit.close = next, false
+	fp.edit.pending, fp.edit.pendingLine, fp.edit.close = next, line, false
 	return true
 }
 
@@ -288,14 +291,14 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				ui.Text(c, "要先保存吗").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
 				if smallButton(c, btnPrimary, "保存并继续").Clicked() {
 					// Capture the target before a Markdown save clears the editor.
-					pending, isClose := e.pending, e.close
+					pending, line, isClose := e.pending, e.pendingLine, e.close
 					s.saveEdit(v)
 					if fp.edit == nil || !fp.edit.conflict {
-						s.finishPending(v, pending, isClose, true)
+						s.finishPending(v, pending, line, isClose, true)
 					}
 				}
 				if smallButton(c, btnSecondary, "放弃修改").Clicked() {
-					s.finishPending(v, e.pending, e.close, false)
+					s.finishPending(v, e.pending, e.pendingLine, e.close, false)
 				}
 				if smallButton(c, btnGhost, "取消").Clicked() {
 					fp.edit.pending, fp.edit.close = "", false
@@ -313,8 +316,8 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 }
 
 // finishPending carries out a click that waited on unsaved changes: a file
-// to open, or closing the preview. saved says the buffer was just saved.
-func (s *Shell) finishPending(v *wsView, pending string, close, saved bool) {
+// to open, at line unless it is 0, or closing the preview. saved says the buffer was just saved.
+func (s *Shell) finishPending(v *wsView, pending string, line int, close, saved bool) {
 	if close {
 		if st := s.sideOf(v); st != nil {
 			if t := st.front(); t != nil && (t.kind == tabFile || t.kind == tabOffice) {
@@ -331,13 +334,18 @@ func (s *Shell) finishPending(v *wsView, pending string, close, saved bool) {
 		// so the next file opens clean.
 		s.reloadEdit(v)
 	}
-	s.openPath(v.ws.ID, pending)
+	if fp := s.previewOf(v); fp != nil && fp.edit != nil {
+		// Answered: coming back to the tab does not ask again.
+		fp.edit.pending, fp.edit.pendingLine = "", 0
+	}
+	s.showAt(v, pending, line)
 }
 
 // openPluginFile opens a file through the plugin that previews its kind, in
 // the 文件 panel's preview position (not the browser). When no plugin does,
-// the built-in read-only preview shows the way to install or enable it.
-func (s *Shell) openPluginFile(ws, path string) {
+// the built-in read-only preview shows the way to install or enable it, at
+// line unless it is 0.
+func (s *Shell) openPluginFile(ws, path string, line int) {
 	meta := filepreview.Inspect(path)
 	if meta.IsDir {
 		s.openDefault(path)
@@ -366,7 +374,7 @@ func (s *Shell) openPluginFile(ws, path string) {
 		tab := sideTab{kind: tabOffice, id: fileTabID(meta.Path), path: meta.Path}
 		st.tab(tab)
 		st.ensurePreviews()
-		st.previews[tab.id] = &filePreviewState{path: meta.Path, meta: meta, starting: true}
+		st.previews[tab.id] = &filePreviewState{path: meta.Path, meta: meta, starting: true, line: line}
 		ok = true
 	})
 	if !ok {
@@ -383,6 +391,7 @@ func (s *Shell) openPluginFile(ws, path string) {
 		s.pluginPreviewFailed(ws, path, meta, seq, verr)
 		return
 	}
+	shown := false
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
@@ -393,13 +402,16 @@ func (s *Shell) openPluginFile(ws, path string) {
 			return // a newer open superseded this one
 		}
 		st.previewCancel = nil
-		st.ensurePreviews()
-		st.previews[fileTabID(meta.Path)] = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark}
+		if fp := st.previewByPath(meta.Path); fp == nil || !fp.starting {
+			return // closed, or the file was moved, while it started
+		}
+		shown = true
+		st.previews[fileTabID(meta.Path)] = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark, line: line}
 		// Loaded below, outside mu: a page's methods wait for the UI
 		// thread, which takes mu to draw.
 		s.markLoaded(ws, addr)
 	})
-	if view != nil {
+	if shown && view != nil {
 		_ = view.Page().LoadURL(addr)
 	}
 }
@@ -409,7 +421,7 @@ func (s *Shell) openPluginFile(ws, path string) {
 // plugin that failed to start opens with its default application and the
 // notice says why, and a superseded request says nothing.
 func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, seq uint64, err error) {
-	ours := false
+	ours, line := false, 0
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
@@ -424,6 +436,7 @@ func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, 
 		if fp == nil || !fp.starting {
 			return
 		}
+		line = fp.line
 		st.closeTab(fileTabID(meta.Path))
 		ours = true
 	})
@@ -434,7 +447,7 @@ func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, 
 	case err == nil || errors.Is(err, app.ErrNoPreview):
 		// No plugin edits this kind here: the built-in preview, and the way
 		// to install or enable the plugin.
-		s.openFilePreview(ws, path)
+		s.openFilePreview(ws, path, line)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		// A newer open or the user's own action superseded it: nothing to say.
 	default:

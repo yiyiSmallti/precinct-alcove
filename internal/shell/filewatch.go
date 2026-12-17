@@ -231,19 +231,16 @@ func (s *Shell) settleFiles() {
 	s.files.drawn = false
 }
 
-// takeJump is the line path was asked to open at, once.
-func (s *Shell) takeJump(path string) int {
-	line := s.files.jumps[path]
-	delete(s.files.jumps, path)
-	return line
-}
-
 // openAt opens a file of the workspace in the column, at a line from 1 unless
 // it is 0: in the tab it has already, or a new one.
 func (s *Shell) openAt(v *wsView, path string, line int) {
-	if s.askUnsaved(v, path) {
-		return
+	if !s.askUnsaved(v, path, line) {
+		s.showAt(v, path, line)
 	}
+}
+
+// showAt is openAt whatever is unsaved in the tab in front.
+func (s *Shell) showAt(v *wsView, path string, line int) {
 	s.noteRecent(v.ws.ID, path)
 	if s.switchToFile(v, path) {
 		fp := s.previewOf(v)
@@ -260,15 +257,7 @@ func (s *Shell) openAt(v *wsView, path string, line int) {
 		}
 		return
 	}
-	if line > 0 {
-		if s.files.jumps == nil {
-			s.files.jumps = map[string]int{}
-		}
-		s.files.jumps[path] = line
-	} else {
-		delete(s.files.jumps, path)
-	}
-	s.openPath(v.ws.ID, path)
+	s.openPathAt(v.ws.ID, path, line)
 }
 
 // previewURL is the address of a file's built-in preview, "" before the first

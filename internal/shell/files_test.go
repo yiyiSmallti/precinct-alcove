@@ -621,3 +621,125 @@ func TestTreeUndoIsOfTheFolderShown(t *testing.T) {
 		t.Error("took back", p)
 	}
 }
+
+// A plugin's page has its file by the old name, so its tab closes as the file
+// moves, and the tabs around it stay.
+func TestTreeMovesFileOfPlugin(t *testing.T) {
+	for _, state := range []string{"shown", "starting"} {
+		t.Run(state, func(t *testing.T) {
+			s, tt, v, dir := treeWS(t, map[string]string{"d/a.docx": "PK", "d/b.txt": "b", "to/x.txt": "x"})
+			wait := make(chan struct{})
+			if state == "shown" {
+				close(wait)
+			}
+			ended := make(chan struct{})
+			s.locked(func() {
+				s.Previews = func(_, path string) bool { return filepath.Ext(path) == ".docx" }
+				s.OpenPreview = func(context.Context, string, string) (string, error) {
+					defer close(ended)
+					<-wait
+					return "https://plugin.test/doc", nil
+				}
+			})
+			click(t, tt, "d")
+			openTreeFile(t, tt, "a.docx")
+			until(t, tt, s, func() bool {
+				fp := s.previewOf(v)
+				return fp != nil && fp.starting == (state == "starting") && fp.plugin == (state == "shown")
+			})
+			click(t, tt, "b.txt")
+			b := filepath.Join(dir, "d", "b.txt")
+			until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).path == b })
+			s.locked(func() {
+				// Another after it, the last to be gone through.
+				s.sideOf(v).open(sideTab{kind: tabChanges, id: "changes"})
+			})
+			menu(t, tt, "d", "剪切")
+			menu(t, tt, "to", "粘贴")
+			moved := filepath.Join(dir, "to", "d", "b.txt")
+			until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).path == moved })
+			if state == "starting" {
+				close(wait) // the page comes up for a file that is elsewhere
+			}
+			<-ended
+			s.post(func() {})
+			for range 20 {
+				tt.Frame()
+				time.Sleep(5 * time.Millisecond)
+			}
+			s.locked(func() {
+				st := s.sideOf(v)
+				if len(st.tabs) != 2 || st.tabs[0].path != moved || st.tabs[1].id != "changes" || len(st.previews) != 1 {
+					t.Errorf("tabs %+v, previews %v", st.tabs, st.previews)
+				}
+			})
+		})
+	}
+}
+
+// Answering for unsaved changes goes on to the line that was asked for.
+func TestUnsavedKeepsTheLine(t *testing.T) {
+	for _, answer := range []string{"保存并继续", "放弃修改"} {
+		t.Run(answer, func(t *testing.T) {
+			s, tt, v, dir := treeWS(t, map[string]string{"a.go": "package a\n", "b.go": "package b\n\n\nfunc B() {}\n"})
+			a, b := filepath.Join(dir, "a.go"), filepath.Join(dir, "b.go")
+			// b.go has a tab already the second time.
+			for i, line := range []int{4, 2} {
+				s.locked(func() { s.openAt(v, a, 0) })
+				until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).path == a })
+				s.locked(func() {
+					if e := s.previewOf(v).edit; e != nil && e.pending != "" {
+						t.Error("the tab still asks")
+					}
+				})
+				if i == 0 {
+					click(t, tt, "编辑")
+				}
+				s.locked(func() { s.previewOf(v).edit.st.Insert("// edited\n") })
+				s.locked(func() { s.openAt(v, b, line) })
+				click(t, tt, answer)
+				until(t, tt, s, func() bool {
+					fp := s.previewOf(v)
+					return fp != nil && fp.path == b && fp.line == line && strings.HasSuffix(fp.url, fmt.Sprintf("#L%d", line))
+				})
+			}
+			if edited := strings.Contains(content(t, a), "edited"); edited != (answer == "保存并继续") {
+				t.Errorf("a.go: %q", content(t, a))
+			}
+		})
+	}
+}
+
+// The line goes along to a plugin, and to the built-in preview where no plugin
+// takes the file after all; opening it again without one starts at the top.
+func TestPluginPreviewKeepsTheLine(t *testing.T) {
+	s, tt, v, dir := treeWS(t, map[string]string{"a.docx": "PK"})
+	a := filepath.Join(dir, "a.docx")
+	plugin, none := atomic.Bool{}, atomic.Bool{}
+	plugin.Store(true)
+	s.locked(func() {
+		s.Previews = func(string, string) bool { return plugin.Load() }
+		s.OpenPreview = func(context.Context, string, string) (string, error) {
+			if none.Load() {
+				return "", nil
+			}
+			return "https://plugin.test/doc", nil
+		}
+	})
+	s.locked(func() { s.openAt(v, a, 3) })
+	until(t, tt, s, func() bool { fp := s.previewOf(v); return fp != nil && fp.plugin && fp.line == 3 })
+	plugin.Store(false)
+	s.openPath(v.ws.ID, a)
+	until(t, tt, s, func() bool {
+		fp := s.previewOf(v)
+		return fp != nil && !fp.plugin && fp.line == 0 && !strings.Contains(fp.url, "#L")
+	})
+	s.locked(func() { s.sideOf(v).closeTab(fileTabID(a)) })
+	plugin.Store(true)
+	none.Store(true)
+	s.locked(func() { s.openAt(v, a, 5) })
+	until(t, tt, s, func() bool {
+		fp := s.previewOf(v)
+		return fp != nil && !fp.plugin && !fp.starting && strings.HasSuffix(fp.url, "#L5")
+	})
+}
