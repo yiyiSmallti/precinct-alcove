@@ -133,7 +133,7 @@ func (s *Shell) runtimeTitle(kind string) string {
 	// Claude Code), never by the kind the code passes around.
 	for _, a := range agents.Catalog {
 		if runtimeKindOf(a.ID) == kind {
-			return a.Title
+			return tx(a.Title)
 		}
 	}
 	if p, ok := strings.CutPrefix(kind, draftTerminal); ok {
