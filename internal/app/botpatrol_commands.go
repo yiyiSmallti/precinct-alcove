@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/proctree"
 )
 
 // A patrol runs only commands the owner listed, and only those this file can
@@ -179,7 +181,8 @@ func runReadOnly(ctx context.Context, dir string, words []string) (string, error
 		args = append(safe, args[at+1:]...)
 	}
 	cmd := exec.CommandContext(ctx, words[0], args...)
-	cmd.Dir = dir
+	proctree.NoWindow(cmd)
+	cmd.Dir, cmd.WaitDelay = dir, time.Second
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "PAGER=cat", "NO_COLOR=1", "CLICOLOR=0")
 	var out capped
 	cmd.Stdout, cmd.Stderr = &out, &out

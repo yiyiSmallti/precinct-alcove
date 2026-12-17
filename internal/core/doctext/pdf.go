@@ -11,8 +11,10 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -22,12 +24,19 @@ import (
 var (
 	ErrEncrypted = errors.New("PDF 有密码保护，读不了")
 	ErrNotPDF    = errors.New("不是 PDF 文件")
+	ErrBroken    = errors.New("PDF 损坏或太复杂，读不了")
 )
 
 const (
 	maxObjects  = 200000
 	maxInflated = 64 << 20 // of all streams together
 	maxDepth    = 4        // forms inside forms
+	maxLetters  = 1 << 20  // codes of all fonts together
+	maxText     = 4 << 20  // bytes of text, before it is cut to size
+	maxFilters  = 8        // of one stream
+
+	// Strangers send these files: one made to take forever is given up.
+	readingTime = 10 * time.Second
 )
 
 // IsPDF reports whether data starts as a PDF does.
@@ -38,11 +47,16 @@ func IsPDF(data []byte) bool {
 
 // PDF returns the text of a PDF, page by page, at most limit runes. A PDF
 // whose pages are pictures gives "".
-func PDF(data []byte, limit int) (string, error) {
+func PDF(data []byte, limit int) (text string, err error) {
 	if !IsPDF(data) {
 		return "", ErrNotPDF
 	}
-	d := &doc{raw: data, objs: map[int]any{}, budget: maxInflated, fonts: map[int]*font{}}
+	defer func() {
+		if recover() != nil { // no file may take the app down
+			text, err = "", ErrBroken
+		}
+	}()
+	d := &doc{raw: data, objs: map[int]any{}, budget: maxInflated, letters: maxLetters, fonts: map[int]*font{}, until: time.Now().Add(readingTime)}
 	d.scan()
 	if d.encrypted {
 		return "", ErrEncrypted
@@ -53,11 +67,14 @@ func PDF(data []byte, limit int) (string, error) {
 			out.WriteString("\n\n")
 		}
 		d.content(&out, d.contents(page), d.resources(page), 0)
-		if utf8.RuneCountInString(out.String()) > limit {
+		if utf8.RuneCountInString(out.String()) > limit || d.late() {
 			break
 		}
 	}
-	text := tidy(out.String())
+	text = tidy(out.String())
+	if text == "" && d.late() {
+		return "", ErrBroken
+	}
 	if r := []rune(text); len(r) > limit {
 		text = string(r[:limit])
 	}
@@ -97,9 +114,13 @@ type doc struct {
 	raw       []byte
 	objs      map[int]any
 	budget    int
+	letters   int
+	until     time.Time
 	encrypted bool
 	fonts     map[int]*font
 }
+
+func (d *doc) late() bool { return time.Now().After(d.until) }
 
 var objHead = regexp.MustCompile(`(\d+)[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+obj\b`)
 
@@ -107,7 +128,14 @@ var objHead = regexp.MustCompile(`(\d+)[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+obj\
 // an updated file means.
 func (d *doc) scan() {
 	var streams []stream
+	end := 0
 	for _, at := range objHead.FindAllSubmatchIndex(d.raw, maxObjects) {
+		if at[0] < end { // inside the object before it
+			continue
+		}
+		if d.late() {
+			return
+		}
 		num, _ := strconv.Atoi(string(d.raw[at[2]:at[3]]))
 		lx := &lexer{b: d.raw, i: at[1]}
 		v := lx.object()
@@ -122,19 +150,24 @@ func (d *doc) scan() {
 				d.encrypted = true
 			}
 		}
-		d.objs[num] = v
+		d.objs[num], end = v, lx.i
 	}
 	for _, s := range streams {
 		d.unpack(s)
 	}
 	// The classic trailer.
+	end = 0
 	for _, at := range regexp.MustCompile(`trailer[\x00\t\n\f\r ]*<<`).FindAllIndex(d.raw, -1) {
+		if at[0] < end {
+			continue
+		}
 		lx := &lexer{b: d.raw, i: at[1] - 2}
 		if dc, ok := lx.object().(dict); ok {
 			if _, ok := dc["Encrypt"]; ok {
 				d.encrypted = true
 			}
 		}
+		end = lx.i
 	}
 }
 
@@ -149,11 +182,13 @@ func (d *doc) unpack(s stream) {
 	for range min(n, maxObjects) {
 		id, ok1 := lx.object().(float64)
 		off, ok2 := lx.object().(float64)
-		if !ok1 || !ok2 || first+int(off) >= len(data) || off < 0 {
+		if !ok1 || !ok2 || !(off >= 0 && off < float64(len(data)-first)) || d.budget < 0 || d.late() {
 			return
 		}
 		if _, there := d.objs[int(id)]; !there {
-			d.objs[int(id)] = (&lexer{b: data, i: first + int(off)}).object()
+			in := &lexer{b: data, i: first + int(off)}
+			d.objs[int(id)] = in.object()
+			d.budget -= in.i - first - int(off) // many may point at one long object
 		}
 	}
 }
@@ -201,6 +236,9 @@ func (d *doc) decode(s stream) []byte {
 		filters = []any{f}
 	case []any:
 		filters = f
+	}
+	if len(filters) > maxFilters || d.late() {
+		return nil
 	}
 	for _, f := range filters {
 		var err error
@@ -252,7 +290,14 @@ func (d *doc) decode(s stream) []byte {
 func (d *doc) pages() []dict {
 	var out []dict
 	var walk func(v any, depth int)
+	seen := map[int]bool{}
 	walk = func(v any, depth int) {
+		if r, ok := v.(ref); ok {
+			if seen[r.num] { // a tree that leads back into itself
+				return
+			}
+			seen[r.num] = true
+		}
 		dc := d.dictOf(v)
 		if dc == nil || depth > 32 || len(out) > 5000 {
 			return
@@ -280,21 +325,13 @@ func (d *doc) pages() []dict {
 	for k := range d.objs {
 		nums = append(nums, k)
 	}
-	sortInts(nums)
+	slices.Sort(nums)
 	for _, k := range nums {
 		if dc, ok := d.objs[k].(dict); ok && nm(get(dc, "Type")) == "Page" {
 			out = append(out, dc)
 		}
 	}
 	return out
-}
-
-func sortInts(a []int) {
-	for i := 1; i < len(a); i++ {
-		for j := i; j > 0 && a[j] < a[j-1]; j-- {
-			a[j], a[j-1] = a[j-1], a[j]
-		}
-	}
 }
 
 // resources are a page's own, or those it inherits.
@@ -348,7 +385,7 @@ func (d *doc) font(v any) *font {
 		}
 		if s, ok := d.resolve(dc["ToUnicode"]).(stream); ok {
 			if data := d.decode(s); data != nil {
-				f.cmap, f.width = parseCMap(data, f.width)
+				f.cmap, f.width = parseCMap(data, f.width, &d.letters)
 			}
 		}
 	}
@@ -376,7 +413,7 @@ func (f *font) text(s []byte) string {
 		}
 		return b.String()
 	}
-	for i := 0; i+f.width <= len(s); i += f.width {
+	for i := 0; i+f.width <= len(s) && b.Len() < maxText; i += f.width {
 		if t, ok := f.cmap[string(s[i:i+f.width])]; ok {
 			b.WriteString(t)
 		} else if f.width == 1 && !f.wide {
@@ -387,7 +424,7 @@ func (f *font) text(s []byte) string {
 }
 
 // parseCMap reads a ToUnicode CMap: codes to UTF-16 text.
-func parseCMap(data []byte, width int) (map[string]string, int) {
+func parseCMap(data []byte, width int, room *int) (map[string]string, int) {
 	out := map[string]string{}
 	lx := &lexer{b: data}
 	var stack []any
@@ -416,7 +453,8 @@ func parseCMap(data []byte, width int) (map[string]string, int) {
 			for i := 0; i+1 < len(stack); i += 2 {
 				src, ok1 := stack[i].(pdfStr)
 				dst, ok2 := stack[i+1].(pdfStr)
-				if ok1 && ok2 {
+				if ok1 && ok2 && *room > 0 {
+					*room--
 					out[string(src)] = utf16Text(dst)
 				}
 			}
@@ -432,7 +470,8 @@ func parseCMap(data []byte, width int) (map[string]string, int) {
 				if z < a || z-a > 65535 {
 					continue
 				}
-				for c := a; c <= z; c++ {
+				for c := a; c <= z && *room > 0; c++ {
+					*room--
 					key := codeBytes(c, len(lo))
 					switch dst := stack[i+2].(type) {
 					case pdfStr:
@@ -482,6 +521,7 @@ func codeBytes(n, width int) string {
 }
 
 func utf16Text(b []byte) string {
+	b = b[:min(len(b), 32)] // a code stands for a few letters at most
 	if len(b)%2 == 1 {
 		return string(b)
 	}
@@ -494,7 +534,7 @@ func utf16Text(b []byte) string {
 
 // content writes the text a content stream shows.
 func (d *doc) content(out *strings.Builder, data []byte, res dict, depth int) {
-	if depth > maxDepth || out.Len() > 4<<20 {
+	if depth > maxDepth {
 		return
 	}
 	fonts := d.dictOf(res["Font"])
@@ -512,6 +552,9 @@ func (d *doc) content(out *strings.Builder, data []byte, res dict, depth int) {
 			out.WriteString(cur.text(x))
 		case []any:
 			for _, part := range x {
+				if out.Len() >= maxText {
+					return
+				}
 				switch p := part.(type) {
 				case pdfStr:
 					out.WriteString(cur.text(p))
@@ -523,7 +566,10 @@ func (d *doc) content(out *strings.Builder, data []byte, res dict, depth int) {
 			}
 		}
 	}
-	for n := 0; n < 1<<22; n++ {
+	for n := 0; n < 1<<22 && out.Len() < maxText; n++ {
+		if n%1024 == 0 && d.late() {
+			return
+		}
 		v := lx.object()
 		if v == nil && lx.i >= len(lx.b) {
 			break
@@ -816,7 +862,7 @@ func (l *lexer) stream(dc dict) (stream, bool) {
 		l.i++
 	}
 	start := l.i
-	if n, ok := dc["Length"].(float64); ok && n >= 0 && start+int(n) <= len(l.b) {
+	if n, ok := dc["Length"].(float64); ok && n >= 0 && n <= float64(len(l.b)-start) {
 		rest := l.b[start+int(n):]
 		trimmed := bytes.TrimLeft(rest, "\r\n\t ")
 		if bytes.HasPrefix(trimmed, []byte("endstream")) {
@@ -825,7 +871,8 @@ func (l *lexer) stream(dc dict) (stream, bool) {
 		}
 	}
 	end := bytes.Index(l.b[start:], []byte("endstream"))
-	if end < 0 {
+	if end < 0 { // cut off: nothing whole comes after
+		l.i = len(l.b)
 		return stream{}, false
 	}
 	data := bytes.TrimRight(l.b[start:start+end], "\r\n")
