@@ -139,6 +139,7 @@ type Shell struct {
 	settingsSaved atomic.Uint64
 	prefs         prefsState
 	remote        remoteState
+	links         hostLinks
 	// errFolds is which error cards show their raw error (「详情」), by key.
 	errFolds map[string]bool
 }

@@ -590,6 +590,7 @@ func (s *Shell) openDefault(path string) {
 
 // The new-session composer groups all workspaces regardless of the sidebar filter.
 func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
+	s.hostChoices(m)
 	names := map[string]int{}
 	for _, w := range s.workspaces {
 		names[s.wsName(w)]++

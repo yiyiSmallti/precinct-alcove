@@ -549,6 +549,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			}
 			return mesh.TranscriptResponse{Found: false}, nil
 		}
+		if live, ok := a.hostHistory.transcript(req.WorkspaceID, req.TaskID); ok {
+			return live, nil
+		}
 		var snap events.Snapshot
 		if err := a.Tasks.LoadTranscript(req.WorkspaceID, req.TaskID, &snap); err != nil {
 			return mesh.TranscriptResponse{Found: false}, nil

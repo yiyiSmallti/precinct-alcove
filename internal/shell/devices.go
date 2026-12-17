@@ -495,6 +495,9 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		s.remote.activeName = deviceTitle(rc.DeviceName)
 	}
 	s.remote.activeTransport = rc.Transport
+	if linkedTransport(rc.Transport) {
+		s.remote.activeName = rc.DeviceName
+	}
 	s.remote.activeRole = snap.Role
 	s.remote.activeSafety = rc.SafetyNumber
 	s.remote.activeClient = rc
@@ -1078,19 +1081,21 @@ func (s *Shell) fetchRemoteTranscript(wsID, taskID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var resp mesh.TranscriptResponse
+		var resp app.HostTranscript
 		if err := rc.Call(ctx, mesh.MethodTranscriptGet, mesh.TranscriptRequest{WorkspaceID: wsID, TaskID: taskID}, &resp); err != nil || !resp.Found {
 			return
 		}
 		s.post(func() {
-			if s.remote.activeID != rc.DeviceID {
+			if s.remote.activeID != rc.DeviceID || s.remote.activeClient != rc {
 				return
 			}
 			if v := s.views[wsID]; v != nil {
 				if tk := v.tasks[taskID]; tk != nil {
 					// Do not overwrite live events that have already streamed in
 					// while the asynchronous transcript fetch was in flight.
-					if len(tk.session.Entries) == 0 && !tk.session.Running() {
+					if linkedTransport(rc.Transport) {
+						s.restoreLinkedTranscript(tk, resp)
+					} else if len(tk.session.Entries) == 0 && !tk.session.Running() {
 						tk.session.Restore(resp.Snapshot)
 					}
 				}
@@ -1273,6 +1278,9 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	subtitle := "本机"
 	if s.isRemote() && !s.showsHost() {
 		subtitle = "远程 · E2EE · " + transportLabel(s.remote.activeTransport)
+		if linkedTransport(s.remote.activeTransport) {
+			subtitle = transportLabel(s.remote.activeTransport)
+		}
 	}
 
 	b := ui.Row(c).Key("device-switcher").Grow(1).MinWidth(0).Height(36).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
@@ -1319,6 +1327,14 @@ func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
 					tagLabel(c, pal, "本机")
 				}) {
 					s.switchToDeviceLocked("")
+				}
+				for _, target := range s.linkTargets() {
+					rc := s.links.sessions[target].client
+					if clientAlive(rc) && listRow(c, pal, "dev:"+target.ID(), target.Label(), s.remote.activeID == rc.DeviceID, func() {
+						ui.Text(c, target.Label()).FontSize(12.5).SingleLine().Ellipsis("…")
+					}) {
+						s.openLinked(rc)
+					}
 				}
 				for _, ps := range s.remote.peers {
 					p := ps.Peer
@@ -1385,7 +1401,9 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 			info := fmt.Sprintf("远程控制「%s」 · %s · %s", s.remote.activeName, tr, roleLabel)
 			ui.Text(c, info).FontSize(12.5).FontWeight(500).TextColor(t.Text).Grow(1).SingleLine().Ellipsis("…")
 			if button(c, btnSecondary, "刷新").Clicked() {
-				if s.remote.activeClient == nil && s.remote.activeID != "" {
+				if s.remote.activeClient == nil && linkedTransport(s.remote.activeTransport) {
+					s.reconnectLinked()
+				} else if s.remote.activeClient == nil && s.remote.activeID != "" {
 					s.switchToDeviceLocked(s.remote.activeID)
 				} else {
 					s.refreshActiveRemote()
@@ -1424,10 +1442,11 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		ui.Text(c, "多设备模块未初始化。").FontSize(13).TextColor(t.TextMuted)
 		return
 	}
+	s.linkedSettings(c, pal)
 	// A window of a resident host: devices are the host's, managed where it
 	// runs (alcove --host prints its pairing codes, a new one on SIGUSR1).
 	if s.hostID != "" {
-		ui.Text(c, "这个窗口连着本机的常驻宿主（alcove --host）。配对与设备管理在宿主上：它启动时打印配对码，向它发 SIGUSR1 再打印一个。").FontSize(13).TextColor(t.TextMuted).Selectable()
+		ui.Text(c, "这个窗口连着本机的常驻宿主（alcove --host）。在宿主上运行 alcove --host pair 可生成配对码，运行 alcove --host status 可查看设备。").FontSize(13).TextColor(t.TextMuted).Selectable()
 		return
 	}
 	m := s.App.Mesh

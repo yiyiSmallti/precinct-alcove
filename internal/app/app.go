@@ -334,6 +334,8 @@ type App struct {
 	// OnEvent receives every runtime notification (the UI's hook); set it
 	// before Start.
 	OnEvent func(runtimeID string, e alrt.Event)
+	// Only a headless host folds events here while windows are disconnected.
+	hostHistory *hostHistory
 	// OnSidecarState receives every sidecar state change (the UI's hook).
 	OnSidecarState func(name string, st sidecar.Status)
 	// OnPanelTasks is called after the panel's tasks changed (the UI's

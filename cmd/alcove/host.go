@@ -33,7 +33,7 @@ import (
 // Its runtime is runtime/ beside the executable unless ALCOVE_NODE,
 // ALCOVE_INDEX and ALCOVE_RUNTIME_MODULES say otherwise. It holds the data
 // directory's host lock; a window started meanwhile says so and exits.
-func runHost() error {
+func runHost(parent context.Context, quiet, managed bool) error {
 	data, err := paths.DataDir()
 	if err != nil {
 		return err
@@ -71,6 +71,9 @@ func runHost() error {
 		LayerFS:           env("ALCOVE_LAYERFS", filepath.Join(rt, "layerfs", "layerfs")),
 		DetectLocalAgents: true,
 	}
+	if managed {
+		cfg.MeshListenAddr = "-"
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		cfg.ScratchDir = filepath.Join(home, "Alcove")
 	}
@@ -86,11 +89,12 @@ func runHost() error {
 		return fmt.Errorf("%w（--host 的密钥存在 <数据目录>/host/secrets；一个用过窗口版的数据目录请换一个 ALCOVE_DATA_DIR）", err)
 	}
 	ui.App = a
+	a.EnableHostHistory()
 	// Terminal sessions live in the host (ADR 0017 决定 4).
 	terms := app.NewHostTerminals(a)
 	terms.Recover() // what ran before this start ended with it
 	a.Terminals = terms
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Keep the plugin channels live until Close has drained the terminals.
 	if err := a.Start(context.WithoutCancel(ctx)); err != nil {
@@ -104,6 +108,10 @@ func runHost() error {
 	log.Printf("alcove host ready; device %s (%s)", a.Identity.Device, a.Identity.ID)
 	// This computer's windows connect here (ADR 0017 第 2 期).
 	if err := a.ServeWindows(ctx); err != nil {
+		if quiet {
+			a.Close()
+			return fmt.Errorf("无法启动宿主控制通道: %w", err)
+		}
 		log.Printf("window endpoint: %v", err)
 	}
 	// Pairing: a code at start, and a new one on each pairing signal
@@ -117,10 +125,14 @@ func runHost() error {
 			log.Printf("pairing code: %v", err)
 			return
 		}
-		log.Printf("配对码（%s 前有效，在手机或另一台电脑的「添加电脑」里粘贴）：\n%s", exp.Local().Format("15:04"), code)
+		fmt.Fprintf(os.Stderr, "配对码（%s 前有效，在手机或另一台电脑的「添加电脑」里粘贴）：\n%s\n", exp.Local().Format("15:04"), code)
 	}
-	pair()
-	for again := pairSignal(); ; {
+	var again <-chan os.Signal
+	if !quiet {
+		pair()
+		again = pairSignal()
+	}
+	for {
 		select {
 		case <-ctx.Done():
 			log.Printf("alcove host stopping")

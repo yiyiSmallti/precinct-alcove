@@ -43,6 +43,9 @@ import (
 var Version = "0.1.0-dev"
 
 func main() {
+	if sshPrompt() {
+		return
+	}
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
@@ -54,7 +57,7 @@ func main() {
 	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {
-		if err := runHost(); err != nil {
+		if err := hostCommand(os.Args[1:]); err != nil {
 			log.Fatal(err)
 		}
 		return
