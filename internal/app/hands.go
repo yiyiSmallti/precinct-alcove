@@ -1190,7 +1190,6 @@ func (a *App) handAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	bg := context.WithoutCancel(ctx)
 	switch req.Action {
 	case "stop":
-		a.cancelCardJob(cardJob(c))
 		go a.stopHand(bg, c.ID, "主人点了停止")
 		return c, nil
 	case "switch":
@@ -1382,7 +1381,7 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 		return nil
 	})
 	if lost {
-		a.lostCardHand(c)
+		a.lostCardHand(c, dev)
 	}
 	if changed {
 		a.boardChanged()

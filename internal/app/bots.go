@@ -1523,6 +1523,16 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 			an := board.Answer{ID: id, Text: req.Text, At: a.now()}
 			c.Answers = append(c.Answers, an)
 			answer = &an
+			if a.cardStalled(*c) {
+				reopenCard(c)
+				deliver = true
+			}
+		case "retry":
+			if !a.cardStalled(*c) {
+				return errCard("这张卡片没有暂停，不用重试")
+			}
+			reopenCard(c)
+			deliver = true
 		case "cancel":
 			if board.Terminal(c.State) {
 				return nil
@@ -1786,7 +1796,8 @@ func (a *App) boardPanelTasks() []PanelTask {
 	cards, _ := a.Board.List()
 	var out []PanelTask
 	for _, c := range cards {
-		if c.WorkspaceID == "" {
+		stalled := a.cardStalled(c)
+		if c.WorkspaceID == "" && !stalled {
 			continue
 		}
 		t := PanelTask{Plugin: BoardPlugin, PanelTask: sidecar.PanelTask{
@@ -1801,6 +1812,10 @@ func (a *App) boardPanelTasks() []PanelTask {
 			t.Actions = []sidecar.PanelAction{{ID: "dispatch", Label: "派出", Style: "primary"}, {ID: "cancel", Label: "取消"}}
 		case board.Queued, board.Planning, board.Running, board.Waiting, board.AwaitingStart:
 			t.Actions = []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}}
+		}
+		if stalled {
+			t.Detail = c.Note
+			t.Actions = append([]sidecar.PanelAction{{ID: "retry", Label: "重试", Style: "primary"}}, t.Actions...)
 		}
 		out = append(out, t)
 	}

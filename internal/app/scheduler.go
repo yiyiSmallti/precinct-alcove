@@ -25,6 +25,8 @@ type schedulerState struct {
 	db   *sched.Scheduler
 	err  error
 	stop context.CancelFunc
+	// salvaged names the backup of a damaged journal replaced at start.
+	salvaged string
 }
 
 // Scheduler returns this host's shared durable scheduler. The App owns
@@ -37,9 +39,42 @@ func (a *App) Scheduler() (*sched.Scheduler, error) {
 			q.err = errors.New("调度数据目录未设置")
 			return
 		}
-		q.db, q.err = sched.Open(filepath.Join(a.Layout.Root, "scheduler", "tasks.log"), sched.Options{Now: a.cfg.Clock})
+		path, opt := SchedulerLog(a.Layout.Root), sched.Options{Now: a.cfg.Clock}
+		if q.db, q.err = sched.Open(path, opt); errors.Is(q.err, sched.ErrCorrupt) {
+			// One bad block must not keep Alcove from starting.
+			backup, err := sched.Salvage(path)
+			if err != nil {
+				q.err = errors.Join(q.err, err)
+				return
+			}
+			q.salvaged = backup
+			q.db, q.err = sched.Open(path, opt)
+		}
 	})
 	return q.db, q.err
+}
+
+// SchedulerLog is the scheduling journal in a data directory.
+func SchedulerLog(data string) string { return filepath.Join(data, "scheduler", "tasks.log") }
+
+// SchedulerSalvaged is where a damaged journal was kept at this start, or "".
+func (a *App) SchedulerSalvaged() string {
+	a.Scheduler()
+	return a.queues.salvaged
+}
+
+// holdLease confirms that lease is still the task's current one. The host
+// itself sees that this worker is alive, so a lease that only lapsed (the
+// computer slept) is extended; one replaced or out of time is refused.
+func (a *App) holdLease(db *sched.Scheduler, id, lease string) error {
+	err := db.CheckLease(id, lease)
+	if !errors.Is(err, sched.ErrLease) {
+		return err
+	}
+	if _, err := db.Adopt(queuedMsgID(), id, lease); err != nil {
+		return err
+	}
+	return db.CheckLease(id, lease)
 }
 
 func (a *App) scheduleError(err error) {
@@ -52,8 +87,17 @@ func (a *App) scheduleError(err error) {
 // queue metadata is touched while q.mu is held, never a runtime RPC.
 func (a *App) startScheduler(ctx context.Context) {
 	q := &a.queues
+	db, err := a.Scheduler()
+	if err != nil {
+		a.scheduleError(err)
+		return
+	}
+	if q.salvaged != "" {
+		a.scheduleError(errors.New("调度日志有损坏，损坏之后的排队记录没有恢复，原文件保存在 " + q.salvaged))
+	}
+	q.mu.Lock()
 	ctx, q.stop = context.WithCancel(ctx)
-	db, _ := a.Scheduler()
+	q.mu.Unlock()
 	var monitor pressureMonitor
 	monitor.update(ctx, db)
 	a.restoreSchedule(db)
@@ -147,7 +191,7 @@ func (a *App) queueAcquire(folder string, e queueEntry, executor string) (*queue
 		}
 	}
 	if holder := q.holders[e.queueSession]; holder != nil {
-		if err := db.CheckLease(holder.id, holder.lease); err != nil {
+		if err := a.holdLease(db, holder.id, holder.lease); err != nil {
 			return nil, err
 		}
 		holder.users++
@@ -170,6 +214,8 @@ func (a *App) dispatchLocked(db *sched.Scheduler, immediate string) (*queueSlot,
 				if _, err := db.Cancel("orphan/"+t.ID, t.ID); err != nil {
 					return nil, err
 				}
+				e := promptOf(t)
+				q.running.Go(func() { a.queueUnstarted(e, "上级任务已停止") })
 				continue
 			}
 			if candidate.Reason != "" {
@@ -213,14 +259,49 @@ func (a *App) dispatchLocked(db *sched.Scheduler, immediate string) (*queueSlot,
 		if job.ID == immediate {
 			return slot, nil
 		}
+		slot.deferred = true
 		q.running.Go(func() {
-			if _, err := a.promptPluginSession(context.Background(), entry, slot); err != nil {
-				a.pluginLog(entry.plugin, "warn", fmt.Sprintf("starting queued task %s: %v", entry.session, err))
-				a.notifySessionIdle(entry.plugin, map[string]any{"workspaceId": entry.ws, "sessionId": entry.session, "text": "", "error": "the queued task did not start: " + err.Error()})
+			_, err := a.promptPluginSession(context.Background(), entry, slot)
+			if err == nil {
+				return
+			}
+			a.pluginLog(entry.plugin, "warn", fmt.Sprintf("starting queued task %s: %v", entry.session, err))
+			if t, _ := db.Get(job.ID); t.State != sched.Queued {
+				a.queueUnstarted(entry, whyNotReady(err))
 			}
 		})
 	}
 	return nil, nil
+}
+
+// queueUnstarted tells the plugin that a prompt it was told is accepted
+// will not run: task.start answered long ago.
+func (a *App) queueUnstarted(e queueEntry, why string) {
+	a.notifySessionIdle(e.plugin, map[string]any{"workspaceId": e.ws, "sessionId": e.session, "text": "",
+		"error": "the queued task did not start: " + why})
+}
+
+// queueSend is called right before the prompt leaves for the runtime: from
+// here on a crash must not send it again (restoreSchedule).
+func (a *App) queueSend(slot *queueSlot) error {
+	db := a.queues.db
+	if err := a.holdLease(db, slot.id, slot.lease); err != nil {
+		return err
+	}
+	if t, _ := db.Get(slot.id); t.Runs[len(t.Runs)-1].Sent {
+		return nil // a follow-up in a turn already under way
+	}
+	_, err := db.MarkSent("sent/"+slot.lease, slot.id, slot.lease)
+	return err
+}
+
+// runtimeFailed marks that the prompt's runtime did not come up. Nobody
+// waits for a deferred prompt's answer, so it is tried again with backoff;
+// an immediate one is the caller's to retry.
+func (a *App) runtimeFailed(slot *queueSlot) {
+	a.queues.mu.Lock()
+	slot.transient = slot.deferred
+	a.queues.mu.Unlock()
 }
 
 // A local watcher may still be draining after the computer slept past
@@ -274,10 +355,15 @@ func (a *App) queueRelease(slot *queueSlot, runErr error, failed string) {
 	switch {
 	case strings.HasPrefix(failed, events.StoppedByUser) || errors.Is(runErr, context.Canceled):
 		failure = sched.Stopped
+	case runErr != nil && slot.transient:
+		failure = sched.Transient
 	case runErr != nil || failed != "":
 		failure = sched.Permanent
 	}
-	_, err := q.db.Finish("settle/"+slot.lease, slot.id, slot.lease, failure, "")
+	err := a.holdLease(q.db, slot.id, slot.lease)
+	if err == nil {
+		_, err = q.db.Finish("settle/"+slot.lease, slot.id, slot.lease, failure, "")
+	}
 	a.scheduleError(err)
 }
 

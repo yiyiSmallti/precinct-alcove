@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -42,7 +43,7 @@ func (a *App) deliverCard(_ context.Context, c board.Card) {
 		return
 	}
 	budget := b.Permissions.Budget
-	timeout, err := parseWallTime(budget.WallTime)
+	wall, err := parseWallTime(budget.WallTime)
 	if err != nil {
 		a.scheduleError(err)
 		return
@@ -52,7 +53,7 @@ func (a *App) deliverCard(_ context.Context, c board.Card) {
 		device = c.Home
 	}
 	spec := sched.Spec{ID: id, Kind: cardKind, Bot: c.Assignee, Card: c.ID, Device: device, Workspace: c.WorkspaceID, Executor: b.Brain.Runtime,
-		Concurrency: b.Hands.Concurrency, CardsPerDay: budget.CardsPerDay, TokensPerCard: budget.TokensPerCard, Timeout: timeout}
+		Concurrency: b.Hands.Concurrency, CardsPerDay: budget.CardsPerDay, TokensPerCard: budget.TokensPerCard, WallTime: wall}
 	if spec.Executor == "" {
 		spec.Executor = alrt.KindIndex
 	}
@@ -137,7 +138,7 @@ func (a *App) reflectCardFailure(t sched.Task) {
 		if t.State == sched.Human {
 			c.State = board.Waiting
 			if run.Failure != sched.Budget {
-				c.Note = "连续失败 3 次，已暂停，请人工处理。" + run.Result
+				c.Note = fmt.Sprintf("试了 %d 次都没成，已暂停，等你处理。最后一次：%s", len(t.Runs), run.Result)
 			}
 		}
 		endRun(c, a.now(), c.Note)
@@ -147,6 +148,9 @@ func (a *App) reflectCardFailure(t sched.Task) {
 		return
 	}
 	a.boardChanged()
+	if t.State == sched.Human && !isOrgBot(c.Assignee) {
+		a.alert(taskTransition(board.Queued, c.State))
+	}
 	a.handsOnCardEnd(context.Background(), c, c.Note)
 	if run.Failure != sched.Transient {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -175,8 +179,13 @@ func (a *App) settleCard(c board.Card) {
 	if c.State == board.Failed {
 		f = sched.Permanent
 	}
-	_, err = db.Finish("settle/"+t.Active().Lease, t.ID, t.Active().Lease, f, c.State)
-	a.scheduleError(err)
+	lease := t.Active().Lease
+	if err = a.holdLease(db, t.ID, lease); err == nil {
+		_, err = db.Finish("settle/"+lease, t.ID, lease, f, c.State)
+	}
+	if !errors.Is(err, sched.ErrLease) { // out of time: the next reap says so
+		a.scheduleError(err)
+	}
 }
 
 // Called under the board store lock. Never reenter the board synchronously.
@@ -195,7 +204,7 @@ func (a *App) checkCardReport(c board.Card, u sidecar.CardUpdate) error {
 		return nil
 	}
 	lease := t.Active().Lease
-	if db.CheckLease(t.ID, lease) != nil || (u.Lease != "" && u.Lease != lease) || board.Terminal(c.State) {
+	if (u.Lease != "" && u.Lease != lease) || board.Terminal(c.State) || a.holdLease(db, t.ID, lease) != nil {
 		return sched.ErrLease
 	}
 	if u.TokenDelta != 0 {
@@ -237,7 +246,7 @@ func (a *App) cardQueueLabels() map[string]string {
 // The runtime emits a durable sequence number per session. Only charge
 // unambiguously attributed replies, never another card's or a chat's.
 func (a *App) scheduleUsage(rt string, e alrt.Event) {
-	if e.Method != "session.event" {
+	if e.Method != "session.event" || !bytes.Contains(e.Params, []byte(`"assistant/message"`)) {
 		return
 	}
 	var env struct {
@@ -301,23 +310,20 @@ func (a *App) scheduleUsage(rt string, e alrt.Event) {
 	}
 }
 
+// maintainSchedule renews, parks and reaps what this host runs. It runs
+// every second and writes only on a change or when a lease is half gone.
 func (a *App) maintainSchedule(db *sched.Scheduler) {
-	now := time.Now()
-	if a.cfg.Clock != nil {
-		now = a.cfg.Clock()
-	}
+	now := a.now()
 	for _, t := range db.RunningTasks("") {
-		if t.Kind != promptKind && t.Kind != cardKind {
-			continue
-		}
 		d := t.Active()
 		live := false
-		if t.Kind == promptKind {
+		switch t.Kind {
+		case promptKind:
 			a.queues.mu.Lock()
 			slot := a.queues.holders[promptOf(t).queueSession]
 			live = slot != nil && slot.lease == d.Lease
 			a.queues.mu.Unlock()
-		} else {
+		case cardKind:
 			c, err := a.homeCardGet(t.Card)
 			if err != nil || cardJob(c) != t.ID {
 				a.cancelCardJob(t.ID)
@@ -327,42 +333,76 @@ func (a *App) maintainSchedule(db *sched.Scheduler) {
 				a.settleCard(c)
 				continue
 			}
-			live = c.Delivered && a.Sidecars.HasBotsBrain() && (c.Hand == nil || c.Hand.State != board.HandOffline)
+			live = c.Delivered && a.Sidecars.HasBotsBrain()
+			// A card waiting on the owner, or on a device that went away, is
+			// not work: it gives up its place, not its lease.
+			if waits := c.State == board.Waiting || c.State == board.AwaitingStart; c.Delivered && waits == t.Parked.IsZero() {
+				_, err = db.Park(queuedMsgID(), t.ID, d.Lease, waits)
+				if err == nil {
+					continue
+				}
+				if !errors.Is(err, sched.ErrLease) { // lapsed: decided below
+					a.scheduleError(err)
+				}
+			}
+		default:
+			continue // another consumer's
 		}
-		if d.Until.Sub(now) > 30*time.Second && t.Timeout == 0 {
+		lapsing := t.Parked.IsZero() && d.Until.Sub(now) <= 30*time.Second
+		switch {
+		case live && lapsing:
+			// Also after the computer slept: this process still holds the work.
+			if err := a.holdLease(db, t.ID, d.Lease); err == nil {
+				_, err = db.Heartbeat(queuedMsgID(), t.ID, d.Lease, 0)
+				a.scheduleError(err)
+				continue
+			}
+		case !lapsing && t.Timeout == 0 && t.WallTime == 0:
 			continue
 		}
 		next, err := db.Reap("expire/"+d.Lease, t.ID, d.Lease)
-		if err == nil {
-			if t.Kind == cardKind {
-				a.reflectCardFailure(next)
-			}
-			continue
-		}
-		if errors.Is(err, sched.ErrNotReady) && live && d.Until.Sub(now) <= 30*time.Second {
-			_, err = db.Heartbeat(queuedMsgID(), t.ID, d.Lease, 0)
-			if !errors.Is(err, sched.ErrLease) {
-				a.scheduleError(err)
-			}
+		switch {
+		case err == nil && t.Kind == cardKind:
+			a.reflectCardFailure(next)
+		case !errors.Is(err, sched.ErrNotReady) && !errors.Is(err, sched.ErrLease):
+			a.scheduleError(err)
 		}
 	}
 }
 
-// On startup the runtime ledger has reaped local processes. A durable
-// prompt may be retried with a fresh lease. Reconcile both crash windows
-// between the card store and the scheduling journal before dispatch.
+// On startup the runtime ledger has reaped local processes. A prompt that
+// had not left yet is queued again; one the runtime already took is not
+// sent twice, its conversation is kept for the user to continue. Brains
+// resume their own cards, so those keep their lease. Then reconcile both
+// crash windows between the card store and the scheduling journal.
 func (a *App) restoreSchedule(db *sched.Scheduler) {
 	for _, t := range db.RunningTasks(promptKind) {
+		lease := t.Active().Lease
 		a.queues.mu.Lock()
 		slot := a.queues.holders[promptOf(t).queueSession]
 		a.queues.mu.Unlock()
-		if slot == nil {
-			_, err := db.Finish("restart/"+t.Active().Lease, t.ID, t.Active().Lease, sched.Lost, "客户端已重启")
-			if errors.Is(err, sched.ErrLease) {
-				_, err = db.Reap("expire/"+t.Active().Lease, t.ID, t.Active().Lease)
-			}
-			a.scheduleError(err)
+		if slot != nil && slot.lease == lease {
+			continue
 		}
+		failure := sched.Interrupted
+		if t.Runs[len(t.Runs)-1].Sent {
+			failure = sched.Permanent
+		}
+		_, err := db.Interrupt("restart/"+lease, t.ID, lease, failure, "Alcove 重启，运行中断")
+		a.scheduleError(err)
+	}
+	for _, t := range db.RunningTasks(cardKind) {
+		lease := t.Active().Lease
+		c, err := a.homeCardGet(t.Card)
+		if err != nil || cardJob(c) != t.ID || board.Terminal(c.State) {
+			continue // settled by maintainSchedule
+		}
+		if c.Delivered {
+			_, err = db.Adopt("restart/"+lease, t.ID, lease)
+		} else {
+			_, err = db.Interrupt("restart/"+lease, t.ID, lease, sched.Interrupted, "Alcove 重启，运行中断")
+		}
+		a.scheduleError(err)
 	}
 	for _, c := range a.allLocalCards() {
 		if c.Pending || c.Home != a.Identity.ID || c.State == board.Proposed {
@@ -398,14 +438,43 @@ func (a *App) cardBlocked(t sched.Task) string {
 	return ""
 }
 
-func (a *App) lostCardHand(c board.Card) {
+// lostCardHand requeues a card whose hand is gone for certain. Hands on
+// this device go with every restart, which is no failure of the card.
+func (a *App) lostCardHand(c board.Card, device string) {
 	db, err := a.Scheduler()
 	if err != nil {
 		return
 	}
-	if t, ok := db.Get(cardJob(c)); ok && t.State == sched.Running {
-		go a.failCardDispatch(db, t, sched.Lost, "执行设备已不再持有这张卡片")
+	t, ok := db.Get(cardJob(c))
+	if !ok || t.State != sched.Running {
+		return
 	}
+	failure := sched.Lost
+	if device == a.Identity.ID {
+		failure = sched.Interrupted
+	}
+	go a.failCardDispatch(db, t, failure, "执行设备已不再持有这张卡片")
+}
+
+// cardStalled reports a card the scheduler has given up on, or that was
+// stopped, while its owner has not ended it: only a person moves it on.
+func (a *App) cardStalled(c board.Card) bool {
+	if board.Terminal(c.State) || c.State == board.Proposed || c.Pending {
+		return false
+	}
+	db, err := a.Scheduler()
+	if err != nil {
+		return false
+	}
+	t, _ := db.Get(cardJob(c))
+	return t.State == sched.Human || t.State == sched.Cancelled || t.State == sched.Failed
+}
+
+// reopenCard starts the card over as a new job: its failures and usage so
+// far no longer count, its daily place does not count twice.
+func reopenCard(c *board.Card) {
+	c.ScheduleGeneration++
+	c.State, c.Delivered, c.Question, c.Note = board.Queued, false, "", ""
 }
 
 func (a *App) placeCard(c board.Card, device, executor string) error {

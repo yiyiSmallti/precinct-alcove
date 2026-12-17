@@ -47,6 +47,13 @@ func main() {
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
 	}
+	if queueWanted(os.Args) {
+		if err := runQueue(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if runtime.GOOS == "darwin" {
 		if err := agents.RestoreDesktopPATH(); err != nil {
 			log.Printf("setting the login PATH: %v", err)

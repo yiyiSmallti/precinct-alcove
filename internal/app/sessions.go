@@ -150,6 +150,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		p, err = a.OpenSessionRuntime(ctx, wsID, sessionID, rtKind)
 	}
 	if err != nil {
+		a.runtimeFailed(slot)
 		return "", err
 	}
 	if layered && a.LayerStatus(wsID, sessionID).Fallback != "" {
@@ -189,7 +190,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 	s.starting++
 	a.sessions.mu.Unlock()
 	defer func() { a.sessions.mu.Lock(); s.starting--; a.sessions.mu.Unlock() }()
-	if err := a.queues.db.CheckLease(slot.id, slot.lease); err != nil {
+	if err := a.queueSend(slot); err != nil {
 		cancel()
 		return "", err
 	}

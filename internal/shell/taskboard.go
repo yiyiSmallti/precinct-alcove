@@ -739,7 +739,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 				ui.Text(c, "来自 "+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
 			}
 			if w := r.state; w != "" && w != taskGroups[r.group].title && !(r.term && w == wordTermRun) {
-				ui.Text(c, w).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).SingleLine().Shrink(0)
+				ui.Text(c, w).FontSize(11.5).TextColor(markColor(c, pal, r.mark)).SingleLine().Shrink(0).MaxWidth(max(96, width*0.35)).Ellipsis("…").Tooltip(w)
 			}
 			if r.series != nil {
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)

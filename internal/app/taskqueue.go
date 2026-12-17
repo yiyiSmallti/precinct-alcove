@@ -27,6 +27,9 @@ type queueSlot struct {
 	id, lease, folder string
 	owner             queueSession
 	users             int // in-flight prompts and session watchers
+	// deferred: the submitter was answered before this ran. transient: its
+	// runtime did not come up, worth another try.
+	deferred, transient bool
 }
 
 type taskQueues struct {
@@ -48,6 +51,7 @@ func (a *App) queueClose() {
 	a.queues.mu.Unlock()
 	a.queues.running.Wait()
 	if db, err := a.Scheduler(); err == nil {
+		// What still runs ends with this process; the next start settles it.
 		_ = db.Close()
 	}
 }

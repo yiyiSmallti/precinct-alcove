@@ -114,15 +114,25 @@ func TestDependenciesAdmission(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	// Pressure holds new starts only while something of ours runs.
+	submit(t, s, Spec{ID: "held"})
 	s.SetPressure("内存不足")
-	if len(s.Ready()) != 0 {
-		t.Fatal("pressure")
+	if len(s.Ready()) != 2 {
+		t.Fatal("pressure stopped all work", s.Queue())
+	}
+	b := start(t, s, "b")
+	if len(s.Ready()) != 0 || s.Queue()[0].Reason == "" {
+		t.Fatal("pressure", s.Queue())
 	}
 	s.SetPressure("")
+	_, err = s.Cancel("b-stop", b.ID)
+	must(t, err)
+	_, err = s.Cancel("held-stop", "held")
+	must(t, err)
 	submit(t, s, Spec{ID: "old", Priority: -10})
 	*now = now.Add(21 * time.Minute)
 	submit(t, s, Spec{ID: "urgent", Priority: 10})
-	if q := s.Ready(); q[1].ID != "old" {
+	if q := s.Ready(); q[0].ID != "old" {
 		t.Fatal(q)
 	}
 }
@@ -253,6 +263,14 @@ func TestTornJournal(t *testing.T) {
 	_, err = s.BindFolder("bind", "a", a.Active().Lease, "work")
 	must(t, err)
 	_, err = s.Place("place", "a", a.Active().Lease, "other", "code")
+	must(t, err)
+	_, err = s.MarkSent("sent", "a", a.Active().Lease)
+	must(t, err)
+	_, err = s.Park("park", "a", a.Active().Lease, true)
+	must(t, err)
+	_, err = s.Park("unpark", "a", a.Active().Lease, false)
+	must(t, err)
+	_, err = s.Adopt("adopt", "a", a.Active().Lease)
 	must(t, err)
 	_, err = s.Heartbeat("beat", "a", a.Active().Lease, 2)
 	must(t, err)

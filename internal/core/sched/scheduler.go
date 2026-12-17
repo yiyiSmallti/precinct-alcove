@@ -39,10 +39,19 @@ const (
 	Success   Failure = ""
 	Transient Failure = "transient"
 	Lost      Failure = "lost"
-	Timeout   Failure = "timeout"
-	Permanent Failure = "permanent"
-	Budget    Failure = "budget"
-	Stopped   Failure = "cancelled"
+	// Interrupted is a run the host itself cut short (it quit or restarted).
+	// It retries like Lost, but says nothing about the task and so does not
+	// count towards the three failures, up to maxRuns runs in all.
+	Interrupted Failure = "interrupted"
+	Timeout     Failure = "timeout"
+	Permanent   Failure = "permanent"
+	Budget      Failure = "budget"
+	Stopped     Failure = "cancelled"
+)
+
+const (
+	maxFailures = 3
+	maxRuns     = 10
 )
 
 var (
@@ -61,7 +70,9 @@ type Limits struct{ Global, Device, Workspace, Executor, Bot int }
 // Spec describes one logical job. Payload is opaque, local and durable;
 // store references, never credentials. Kind routes work to a consumer.
 // Folder is an optional strict FIFO mutex. A nonempty Card charges one
-// distinct card per bot per local calendar day. Timeout is per attempt.
+// distinct card per bot per local calendar day. Timeout is per attempt and
+// retries; WallTime is a budget over all attempts and goes to Human. Neither
+// counts time spent parked.
 // ParentLease lets a nested executor use the running parent card's slot
 // for shared dimensions, without exempting its own executor or folder.
 type Spec struct {
@@ -71,7 +82,7 @@ type Spec struct {
 	Priority                                 int
 	DependsOn                                []string
 	Concurrency, CardsPerDay, TokensPerCard  int
-	Timeout                                  time.Duration
+	Timeout, WallTime                        time.Duration
 }
 
 // Dispatch is a worker assignment. Lease is unique even across restarts.
@@ -88,6 +99,10 @@ type Run struct {
 	Failure        Failure
 	Result         string
 	Tokens         int
+	// Sent: work outside the journal may have begun (see MarkSent).
+	Sent bool
+	// Idle is the time this run spent parked, or with the host down.
+	Idle time.Duration
 }
 
 // Task snapshots are caller-owned. Runs are ordered oldest first.
@@ -95,9 +110,14 @@ type Task struct {
 	Spec
 	State            State
 	Created, RetryAt time.Time
-	Sequence         uint64
-	Runs             []Run
-	Tokens           int
+	// Updated is when the last mutation was recorded.
+	Updated time.Time
+	// Parked is set while a running task waits for a person or an
+	// unreachable device (see Park).
+	Parked   time.Time
+	Sequence uint64
+	Runs     []Run
+	Tokens   int
 }
 
 func (t Task) clone() Task {
@@ -117,13 +137,18 @@ func (t Task) Active() Dispatch {
 type Options struct {
 	Now            func() time.Time // defaults to time.Now
 	Lease, Backoff time.Duration    // defaults: 1 minute, 1 second
+	Retain         time.Duration    // finished tasks kept by compaction: 30 days, at least 2
 }
 
 // Scheduler is safe for concurrent use. Use Open, never copy it.
 type Scheduler struct {
 	mu          sync.Mutex
 	opt         Options
-	log         *os.File
+	path        string
+	log, lock   *os.File
+	offset      int64 // end of the last applied record
+	compactAt   int64
+	seen        os.FileInfo // the file a View last read
 	err         error
 	tasks       map[string]Task
 	active      map[string]bool // bounded by pending + running, independent of history
@@ -227,7 +252,7 @@ func (s *Scheduler) SetPressure(reason string) {
 
 func (s *Scheduler) Submit(key string, spec Spec) (Task, error) {
 	return s.write(key, "submit", spec, func(now time.Time, r *record) error {
-		if spec.ID == "" || spec.Timeout < 0 || min(spec.Concurrency, spec.CardsPerDay, spec.TokensPerCard) < 0 {
+		if spec.ID == "" || spec.Timeout < 0 || spec.WallTime < 0 || min(spec.Concurrency, spec.CardsPerDay, spec.TokensPerCard) < 0 {
 			return ErrInvalid
 		}
 		if _, ok := s.tasks[spec.ID]; ok {
@@ -310,12 +335,33 @@ func (s *Scheduler) Claim(key, id, worker string) (Task, error) {
 	})
 }
 
+// worked is how long run i of t has been working, parked time excluded.
+func worked(t Task, i int, now time.Time) time.Duration {
+	r := t.Runs[i]
+	end := r.Ended
+	if end.IsZero() {
+		if end = now; !t.Parked.IsZero() {
+			end = t.Parked
+		}
+	}
+	return max(0, end.Sub(r.Started)-r.Idle)
+}
+
 func expired(t Task, now time.Time) Failure {
-	r := t.Runs[len(t.Runs)-1]
-	if t.Timeout > 0 && !now.Before(r.Started.Add(t.Timeout)) {
+	last := len(t.Runs) - 1
+	if t.WallTime > 0 {
+		var total time.Duration
+		for i := range t.Runs {
+			total += worked(t, i, now)
+		}
+		if total >= t.WallTime {
+			return Budget
+		}
+	}
+	if t.Timeout > 0 && worked(t, last, now) >= t.Timeout {
 		return Timeout
 	}
-	if !now.Before(r.Until) {
+	if t.Parked.IsZero() && !now.Before(t.Runs[last].Until) {
 		return Lost
 	}
 	return Success
@@ -350,15 +396,16 @@ func (s *Scheduler) Heartbeat(key, id, lease string, tokens int) (Task, error) {
 	})
 }
 
-// Finish settles the current lease. Only transient errors, timeouts and
-// lost workers retry, after Backoff then 2*Backoff. Three failures trip.
+// Finish settles the current lease. Transient errors, timeouts, lost and
+// interrupted workers retry, after Backoff then 2*Backoff. Three failures
+// trip the breaker and hand the task to a person.
 func (s *Scheduler) Finish(key, id, lease string, failure Failure, result string) (Task, error) {
 	return s.change(key, "finish", id, []any{lease, failure, result}, func(t *Task, now time.Time) error {
 		if err := check(*t, lease, now); err != nil {
 			return err
 		}
 		switch failure {
-		case Success, Transient, Timeout, Lost, Budget, Permanent, Stopped:
+		case Success, Transient, Timeout, Lost, Interrupted, Budget, Permanent, Stopped:
 		default:
 			return ErrInvalid
 		}
@@ -368,6 +415,7 @@ func (s *Scheduler) Finish(key, id, lease string, failure Failure, result string
 }
 
 func (s *Scheduler) end(t *Task, now time.Time, f Failure, result string) {
+	unpark(t, now)
 	run := &t.Runs[len(t.Runs)-1]
 	run.Ended, run.Failure, run.Result = now, f, result
 	switch f {
@@ -380,13 +428,95 @@ func (s *Scheduler) end(t *Task, now time.Time, f Failure, result string) {
 	case Permanent:
 		t.State = Failed
 	default:
-		if len(t.Runs) >= 3 {
+		failures := 0
+		for _, r := range t.Runs {
+			if r.Failure != Interrupted {
+				failures++
+			}
+		}
+		if failures >= maxFailures || len(t.Runs) >= maxRuns {
 			t.State = Human
 		} else {
 			t.State = Queued
-			t.RetryAt = now.Add(s.opt.Backoff << (len(t.Runs) - 1))
+			t.RetryAt = now.Add(s.opt.Backoff << max(0, failures-1))
 		}
 	}
+}
+
+func unpark(t *Task, now time.Time) {
+	if !t.Parked.IsZero() {
+		t.Runs[len(t.Runs)-1].Idle += max(0, now.Sub(t.Parked))
+		t.Parked = time.Time{}
+	}
+}
+
+// Park marks a running task as waiting for a person (an answer, an
+// approval) or for an unreachable device. It keeps its lease and folder,
+// but holds no capacity, its lease does not lapse and its clocks stop.
+// Unparking renews the lease; capacity taken meanwhile is not awaited, so
+// a limit can be exceeded until a task ends. Parking twice is ErrState.
+func (s *Scheduler) Park(key, id, lease string, parked bool) (Task, error) {
+	return s.change(key, "park", id, []any{lease, parked}, func(t *Task, now time.Time) error {
+		if err := check(*t, lease, now); err != nil {
+			return err
+		}
+		if parked != t.Parked.IsZero() {
+			return ErrState
+		}
+		if parked {
+			t.Parked = now
+			return nil
+		}
+		unpark(t, now)
+		t.Runs[len(t.Runs)-1].Until = now.Add(s.opt.Lease)
+		return nil
+	})
+}
+
+// MarkSent records, before the fact, that this run is about to cause
+// effects outside the journal. After a crash a run without it can simply
+// be repeated; with it, the host must reconcile first.
+func (s *Scheduler) MarkSent(key, id, lease string) (Task, error) {
+	return s.change(key, "sent", id, lease, func(t *Task, now time.Time) error {
+		if err := check(*t, lease, now); err != nil {
+			return err
+		}
+		t.Runs[len(t.Runs)-1].Sent = true
+		return nil
+	})
+}
+
+// Adopt is for a host that has just restarted: it extends a lease that may
+// have lapsed while the host was down, for a worker that carries on by
+// itself. The downtime does not count as work. The lease is still the
+// task's latest, so no newer run can be overridden.
+func (s *Scheduler) Adopt(key, id, lease string) (Task, error) {
+	return s.change(key, "adopt", id, lease, func(t *Task, now time.Time) error {
+		if t.State != Running || t.Active().Lease != lease {
+			return ErrLease
+		}
+		run := &t.Runs[len(t.Runs)-1]
+		if t.Parked.IsZero() {
+			run.Idle += max(0, now.Sub(t.Updated))
+		}
+		run.Until = now.Add(s.opt.Lease)
+		return nil
+	})
+}
+
+// Interrupt is the other answer to a restart: the host knows the worker
+// is gone with it. Unlike Finish it accepts a lease that has lapsed.
+func (s *Scheduler) Interrupt(key, id, lease string, failure Failure, reason string) (Task, error) {
+	return s.change(key, "interrupt", id, []any{lease, failure, reason}, func(t *Task, now time.Time) error {
+		if t.State != Running || t.Active().Lease != lease {
+			return ErrLease
+		}
+		if failure != Interrupted && failure != Permanent && failure != Stopped {
+			return ErrInvalid
+		}
+		s.end(t, now, failure, reason)
+		return nil
+	})
 }
 
 // Cancel is the owner's operation, not a worker result. It invalidates
@@ -417,8 +547,11 @@ func (s *Scheduler) Reap(key, id, lease string) (Task, error) {
 			return ErrNotReady
 		}
 		reason := "执行者失联"
-		if f == Timeout {
+		switch f {
+		case Timeout:
 			reason = "运行超时"
+		case Budget:
+			reason = "已达到每卡运行时长上限"
 		}
 		s.end(t, now, f, reason)
 		return nil

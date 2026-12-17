@@ -8,12 +8,16 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/sched"
 )
 
+// pressureEvery spaces the samples: each lists the whole process table.
+const pressureEvery = 3 * time.Second
+
 // Only sustained descendant growth trips admission. Unknown measurements
 // never count as a new surge; a high but stable process count is harmless.
 type pressureMonitor struct {
 	at, since     time.Time
 	count, rising int
 	growth        bool
+	next          time.Time
 }
 
 func descendants(children map[int][]int, root int) int {
@@ -57,8 +61,10 @@ func (m *pressureMonitor) sample(now time.Time, n int, low bool) string {
 }
 
 func (m *pressureMonitor) update(ctx context.Context, db *sched.Scheduler) {
-	if ctx.Err() != nil {
+	if now := time.Now(); ctx.Err() != nil || now.Before(m.next) {
 		return
+	} else {
+		m.next = now.Add(pressureEvery)
 	}
 	children, low := hostPressure()
 	n := -1

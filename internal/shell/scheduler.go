@@ -20,7 +20,11 @@ func (s *Shell) schedulerSettings(c *ui.Context, pal *palette) {
 		return
 	}
 	limits := db.Limits()
-	s.collapsibleGroup(c, pal, "other:scheduler", "任务并发", "全局 · "+limitLabel(limits.Global), false, func() {
+	backup := s.App.SchedulerSalvaged()
+	s.collapsibleGroup(c, pal, "other:scheduler", "任务并发", "全局 · "+limitLabel(limits.Global), backup != "", func() {
+		if backup != "" {
+			ui.Text(c, "排队记录有损坏，坏掉之后的部分没有恢复。原文件保存在 "+backup).FontSize(12).TextColor(c.Theme().Danger).Padding(12, 16).Selectable()
+		}
 		for _, row := range []struct {
 			label, hint string
 			value       *int

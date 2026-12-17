@@ -114,11 +114,8 @@ func (s *Scheduler) reason(t Task, now time.Time) string {
 	if now.Before(t.RetryAt) {
 		return "失败退避，" + t.RetryAt.Local().Format("15:04:05") + " 重试"
 	}
-	if s.pressure != "" {
-		return s.pressure
-	}
 	var n Limits
-	daily := s.charges[dayKey{t.Bot, now.Format(time.DateOnly)}]
+	daily := s.charges[dayKey{t.Bot, now.Local().Format(time.DateOnly)}]
 	for id := range s.active {
 		if id == t.ID {
 			continue
@@ -127,7 +124,7 @@ func (s *Scheduler) reason(t Task, now time.Time) string {
 		if t.Folder != "" && t.Folder == other.Folder && (other.State == Running || other.State == Queued && other.Sequence < t.Sequence) {
 			return "同一文件夹或工作树正在排队"
 		}
-		if other.State != Running {
+		if other.State != Running || !other.Parked.IsZero() {
 			continue
 		}
 		if t.ParentLease != "" && other.Active().Lease == t.ParentLease {
@@ -150,6 +147,10 @@ func (s *Scheduler) reason(t Task, now time.Time) string {
 	full := func(used, limit int) bool { return limit > 0 && used >= limit }
 	l := s.limits
 	switch {
+	// With nothing of ours running, waiting would free nothing: the first
+	// task still starts, so sustained pressure cannot stop all work.
+	case s.pressure != "" && n.Global > 0:
+		return s.pressure
 	case t.Card != "" && t.CardsPerDay > 0 && !daily[t.Card] && len(t.Runs) == 0 && len(daily) >= t.CardsPerDay:
 		return "今日卡片额度已用完，明天继续"
 	case full(n.Global, l.Global):
@@ -167,21 +168,39 @@ func (s *Scheduler) reason(t Task, now time.Time) string {
 }
 
 // Place moves a live reservation to the device/executor selected by a
-// worker after admission. Empty fields keep the current value. Refusal
-// retains the old reservation, allowing placement on another device.
+// worker after admission. Empty fields keep the current value. Only a
+// dimension that changes is checked: a lowered limit or pressure never
+// stops work already admitted. Refusal (ErrNotReady) retains the old
+// reservation, allowing placement on another device.
 func (s *Scheduler) Place(key, id, lease, device, executor string) (Task, error) {
 	return s.change(key, "place", id, []string{lease, device, executor}, func(t *Task, now time.Time) error {
 		if err := check(*t, lease, now); err != nil {
 			return err
 		}
-		if device != "" {
+		onDevice, onExecutor := 0, 0
+		for other := range s.active {
+			v := s.tasks[other]
+			if other == id || v.State != Running || !v.Parked.IsZero() || t.ParentLease != "" && v.Active().Lease == t.ParentLease {
+				continue
+			}
+			if v.Device == device {
+				onDevice++
+			}
+			if v.Executor == executor {
+				onExecutor++
+			}
+		}
+		if device != "" && device != t.Device {
+			if s.limits.Device > 0 && onDevice >= s.limits.Device {
+				return fmt.Errorf("%w: 已达到设备并发上限", ErrNotReady)
+			}
 			t.Device = device
 		}
-		if executor != "" {
+		if executor != "" && executor != t.Executor {
+			if s.limits.Executor > 0 && onExecutor >= s.limits.Executor {
+				return fmt.Errorf("%w: 已达到执行者并发上限", ErrNotReady)
+			}
 			t.Executor = executor
-		}
-		if why := s.reason(*t, now); why != "" {
-			return fmt.Errorf("%w: %s", ErrNotReady, why)
 		}
 		return nil
 	})
