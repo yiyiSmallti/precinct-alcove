@@ -953,6 +953,11 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 		})
 	}
 	if s.nativeModel(v, tk) {
+		if tk != nil && tk.meta.GitAction != "" && tk.meta.GitModel != "" && tk.meta.GitCredential == "" {
+			ui.Text(c, tk.meta.GitModel).FontSize(12).TextColor(pal.subtle).SingleLine().MinWidth(0).Ellipsis("…").Tooltip("Git 动作指定的本机模型")
+			meter(0)
+			return
+		}
 		ui.Text(c, "跟随本机配置").FontSize(12).TextColor(pal.subtle).SingleLine().MinWidth(0).Ellipsis("…").Tooltip("使用本机 CLI 的账号和模型。要使用 Alcove 中选择的模型，请选择托管模式。")
 		meter(0)
 		return
@@ -966,6 +971,10 @@ func (s *Shell) runTrail(c *ui.Context, pal *palette, v *wsView, tk *taskView, f
 		// An org's workspace runs with what the org gives it: no model to
 		// pick here, but the ring still says how full the context is.
 		meter(0)
+		return
+	}
+	if tk != nil && tk.meta.GitCredential != "" && !s.isRemote() {
+		meter(s.gitActionModel(c, pal, tk, fit))
 		return
 	}
 	m, limit := s.runModel(*def)

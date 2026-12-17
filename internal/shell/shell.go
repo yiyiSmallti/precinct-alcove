@@ -119,6 +119,9 @@ type Shell struct {
 	mcp    mcpState
 	vault  *vaultForm
 
+	gitReview *gitReview
+	gitPrefs  *gitRecipeEditor
+
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock    func() time.Time
 	updates  updatesState

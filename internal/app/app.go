@@ -1212,6 +1212,14 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 			}
 		}
 	}
+	pick, err := a.gitModel(ctx, owner, native)
+	if err != nil {
+		return nil, err
+	}
+	rc.botModel = pick
+	if pick != nil {
+		rc.routeGeneration += "git:" + pick.Credential + ":" + pick.Model
+	}
 	return a.launchWith(ctx, rc, w.Profile, w.Dir, env, route, owner, false, wtName, dir, native)
 }
 
@@ -1326,7 +1334,10 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		if err != nil {
 			return nil, err
 		}
-		var hostEnv []string
+		hostEnv, err := gitNativeLaunch(rc, extra)
+		if err != nil {
+			return nil, err
+		}
 		if skillDirs != "" {
 			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
 		}

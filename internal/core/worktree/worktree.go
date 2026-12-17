@@ -3,6 +3,7 @@ package worktree
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -350,7 +351,7 @@ func writeExclude(common string, links []string) error {
 func CommonDir(dir string) (string, error) { return commonDir(dir) }
 
 func commonDir(dir string) (string, error) {
-	out, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	out, err := reviewGit(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", err
 	}
@@ -378,7 +379,7 @@ func Status(info *Info, repoRoot string) (dirty bool, unmerged int, err error) {
 }
 
 func commitEnvArgs(repoRoot string) []string {
-	email, _ := git(repoRoot, "config", "user.email")
+	email, _ := reviewGit(repoRoot, "config", "user.email")
 	if strings.TrimSpace(email) != "" {
 		return nil
 	}
@@ -388,7 +389,15 @@ func commitEnvArgs(repoRoot string) []string {
 // Merge commits the worktree's changes if needed and merges its branch into
 // the repository's checked-out branch.
 func Merge(info *Info, repoRoot, title string) error {
-	out, err := git(repoRoot, "status", "--porcelain", "--untracked-files=no")
+	unlock, err := beginReviewWrite(repoRoot)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := checkMergeSource(repoRoot, info); err != nil {
+		return err
+	}
+	out, err := reviewGit(repoRoot, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
 	}
@@ -411,17 +420,20 @@ func Merge(info *Info, repoRoot, title string) error {
 			return err
 		}
 		if _, err := worktreeGit(info, repoRoot, append(identity, "commit", "-m", "Alcove 任务："+title)...); err != nil {
-			return err
+			return &CommitError{Err: err}
 		}
 	}
 	msg := "合并 Alcove 任务：" + title
-	if _, err := git(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch)...); err != nil {
-		files, _ := git(repoRoot, "diff", "--name-only", "--diff-filter=U")
-		_, _ = git(repoRoot, "merge", "--abort")
-		if files == "" {
-			return err
+	if _, err := reviewGit(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch)...); err != nil {
+		state, inspectErr := InspectConflicts(repoRoot, nil)
+		if inspectErr == nil && len(state.Files) > 0 {
+			conflict := &ConflictError{}
+			for _, file := range state.Files {
+				conflict.Files = append(conflict.Files, file.Path)
+			}
+			return conflict
 		}
-		return fmt.Errorf("合并冲突：%s", strings.ReplaceAll(files, "\n", "、"))
+		return err
 	}
 	return nil
 }
@@ -565,14 +577,18 @@ func trustedAdmin(path, common string) (string, string, error) {
 // them, so metadata rewritten from inside the worktree cannot lead the
 // host's git to a repository whose config runs commands.
 func worktreeGit(info *Info, repoRoot string, args ...string) (string, error) {
-	cmd, err := checkedGitCommand(info, repoRoot, args)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd, err := checkedGitCommand(ctx, info, repoRoot, args)
 	if err != nil {
 		return "", err
 	}
-	return runGit(cmd, args)
+	return reviewRun(ctx, cmd, args)
 }
 
-func checkedGitCommand(info *Info, repoRoot string, args []string) (*exec.Cmd, error) {
+// checkedGitCommand builds worktreeGit's command without running it. The
+// caller owns ctx and must keep it alive until the command has finished.
+func checkedGitCommand(ctx context.Context, info *Info, repoRoot string, args []string) (*exec.Cmd, error) {
 	common, err := commonDir(repoRoot)
 	if err != nil {
 		return nil, err
@@ -581,7 +597,7 @@ func checkedGitCommand(info *Info, repoRoot string, args []string) (*exec.Cmd, e
 	if err != nil {
 		return nil, fmt.Errorf("worktree %s 的 git 元数据被改过：%w", info.Path, err)
 	}
-	cmd := exec.Command("git", gitArgs(args)...)
+	cmd := reviewCommand(ctx, args)
 	cmd.Dir = info.Path
 	cmd.Env = append(os.Environ(), "GIT_DIR="+filepath.Join(common, "worktrees", name), "GIT_COMMON_DIR="+common, "GIT_WORK_TREE="+canonical(info.Path))
 	return cmd, nil

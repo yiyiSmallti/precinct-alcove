@@ -2,12 +2,15 @@ package worktree
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // The diff view (SPEC 3.4): what a task's worktree holds against its base,
@@ -63,11 +66,17 @@ func DiffLinked(info *Info, repoRoot string) (*Diff, error) {
 		return nil, fmt.Errorf("副本基线无效")
 	}
 	return readDiff(info, func(args ...string) ([]byte, error) {
-		cmd, err := checkedGitCommand(info, repoRoot, args)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd, err := checkedGitCommand(ctx, info, repoRoot, args)
 		if err != nil {
 			return nil, err
 		}
-		return cmd.Output()
+		out, err := cmd.Output()
+		if err != nil && ctx.Err() != nil {
+			return nil, errors.New("读取 Git 改动超时，请重试")
+		}
+		return out, err
 	})
 }
 

@@ -61,6 +61,10 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		if s.sidebarShown(c) {
 			ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
 		}
+		if g := s.gitReview; g != nil && !s.isRemote() {
+			s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })
+			return
+		}
 		if d := s.diff; d != nil {
 			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
 			return

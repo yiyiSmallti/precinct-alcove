@@ -31,6 +31,10 @@ type Task struct {
 	Title   string `json:"title"`
 	Source  string `json:"source,omitempty"`  // "" for the user, else the plugin that started it
 	Runtime string `json:"runtime,omitempty"` // "" means "dsh"
+	// Git actions pin a model for this conversation without changing defaults.
+	GitAction     string `json:"gitAction,omitempty"`
+	GitCredential string `json:"gitCredential,omitempty"`
+	GitModel      string `json:"gitModel,omitempty"`
 	// Worktree is the task's own git worktree; nil runs in the workspace.
 	Worktree *worktree.Info `json:"worktree,omitempty"`
 	// Terminal is set on a terminal session (ADR 0014): the user's own
