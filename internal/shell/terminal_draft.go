@@ -28,6 +28,14 @@ func (t tappedMarked) Write(p []byte) (int, error) {
 	return t.MarkedConn.Write(p)
 }
 
+func (t tappedMarked) Read(p []byte) (int, error) {
+	n, err := t.MarkedConn.Read(p)
+	if n > 0 {
+		t.in.Output(p[:n])
+	}
+	return n, err
+}
+
 // tappedLink lets d see input written through the daemon's Link without
 // losing its resize and theme methods.
 type tappedLink struct {
@@ -60,6 +68,7 @@ func watchDraft(opts *vterm.Options, conn terminalConn, d *termsess.Draft) {
 	case *app.MarkedConn:
 		opts.Conn = tappedMarked{MarkedConn: c, in: d}
 	case *termdaemon.Link:
+		c.Output = d.Output
 		opts.Conn = tappedLink{Link: c, in: d}
 	case *progstatus.Conn:
 		opts.Conn = progstatus.Tapped{Conn: c, In: d}
@@ -96,6 +105,8 @@ var symbolKeys = []ui.Key{ui.KeyMinus, ui.KeyEqual, ui.KeyComma, ui.KeyPeriod, u
 // keyBytes is a key as far as a draft cares.
 func keyBytes(mods ui.Modifiers, key ui.Key) []byte {
 	switch {
+	case key == ui.KeyEscape:
+		return []byte{0x1b}
 	case key == ui.KeyEnter && mods == 0:
 		return []byte("\r")
 	case key == ui.KeyEnter:

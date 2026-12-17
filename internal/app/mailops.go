@@ -151,6 +151,9 @@ func (a *App) mailAway(device string) bool {
 func (a *App) directOps(ctx context.Context, db *mailbox.Store) {
 	now := time.Now()
 	for _, o := range db.Ops(func(o mailbox.Op) bool { return !o.In && o.State == mailbox.OpQueued }) {
+		if !db.Unsent(o.ID) {
+			continue // already sent in a frame: it goes by mailbox
+		}
 		lane := "out\x00" + o.Peer + "\x00" + cmpOr(o.Lane, o.ID)
 		m := &a.mail
 		m.mu.Lock()

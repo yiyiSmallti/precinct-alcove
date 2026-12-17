@@ -121,6 +121,21 @@ type hostTerm struct {
 	ports       *hostTermPorts // what it tells the port panel
 }
 
+// draftMarked lets the session's draft see the program's output. Its input
+// reaches the draft from Input, so it is not counted here again.
+type draftMarked struct {
+	*MarkedConn
+	d *termsess.Draft
+}
+
+func (m draftMarked) Read(p []byte) (int, error) {
+	n, err := m.MarkedConn.Read(p)
+	if n > 0 {
+		m.d.Output(p[:n])
+	}
+	return n, err
+}
+
 // hostLedger is a session's queue of ledger writes. Its drain is counted in
 // the session's ended while it runs; closed once the end is queued, after
 // which nothing is added.
@@ -377,7 +392,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 			return "", err
 		}
 		marked = &MarkedConn{Conn: conn, Book: t.marks}
-		opts = vterm.Options{Conn: marked}
+		opts = vterm.Options{Conn: draftMarked{MarkedConn: marked, d: &t.draft}}
 	}
 	opts.Scrollback = prefs.Scrollback()
 	opts.OnNotify = func(title, body string) { t.marks.Notify(title, body) }
@@ -401,6 +416,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", err
 	}
 	t.term, t.hooks = term, server
+	if conn == nil {
+		t.draft.SetAltQuery(func() bool { return termsess.AltScreen(term.Snapshot()) })
+	}
 	if marked != nil {
 		marked.Attach(term)
 	}

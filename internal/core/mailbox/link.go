@@ -376,7 +376,8 @@ func (s *Store) Finish(peer, id string, res json.RawMessage, code int, why strin
 // Direct takes an op off the link because the device has no mailbox: the
 // host makes the call itself, at most once, and gives the outcome to
 // FinishDirect. It answers false for one already taken, ended or withdrawn,
-// and for one the device took when it still had a mailbox.
+// for one the device took when it still had a mailbox, and for one already
+// sent in a frame (Seq <= Tried).
 func (s *Store) Direct(id string) (bool, error) {
 	taken := false
 	err := s.update(func(t *tx) error {
@@ -385,7 +386,9 @@ func (s *Store) Direct(id string) (bool, error) {
 			return nil
 		}
 		l := t.s.links[o.Peer]
-		if l == nil || !slices.ContainsFunc(l.queue, func(it Item) bool { return it.Kind == itemOp && it.ID == id }) {
+		if l == nil || !slices.ContainsFunc(l.queue, func(it Item) bool {
+			return it.Kind == itemOp && it.ID == id && it.Seq > l.Tried
+		}) {
 			return nil
 		}
 		// Nobody there confirms anything: the item leaves the queue here.
@@ -399,6 +402,21 @@ func (s *Store) Direct(id string) (bool, error) {
 		return nil
 	})
 	return taken, err
+}
+
+// Unsent reports whether an op is still on the link and has not left in a
+// frame: only such an op can be called directly.
+func (s *Store) Unsent(id string) bool {
+	s.view.RLock()
+	defer s.view.RUnlock()
+	o, ok := s.ops[opKey(false, "", id)]
+	if !ok || o.State != OpQueued {
+		return false
+	}
+	l := s.links[o.Peer]
+	return l != nil && slices.ContainsFunc(l.queue, func(it Item) bool {
+		return it.Kind == itemOp && it.ID == id && it.Seq > l.Tried
+	})
 }
 
 // Refused notes that peer answered it has no mailbox. What only a mailbox

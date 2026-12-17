@@ -939,6 +939,9 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	started(term)
+	if conn == nil {
+		draft.SetAltQuery(func() bool { return termsess.AltScreen(term.Snapshot()) })
+	}
 	ts.closeHistory()
 	ts.term, ts.hooks, ts.marks, ts.draft = term, server, marks, draft
 	ts.byAlcove = false
