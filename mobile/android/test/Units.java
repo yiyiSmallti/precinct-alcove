@@ -2,7 +2,11 @@ package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.Remote.obj;
 
+import android.content.SharedPreferences;
+import java.io.*;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
 import java.util.*;
 import org.json.*;
 
@@ -22,6 +26,11 @@ public class Units {
     keys();
     updates();
     words();
+    prefs();
+    links();
+    dictation();
+    checkup();
+    offline();
   }
 
   private static void capabilities() throws Exception {
@@ -377,5 +386,230 @@ public class Units {
     same("100% 我的项目", Strings.tr("100% 我的项目"));
     Strings.use(Strings.ZH);
     same("2小时前", Strings.ago(130));
+  }
+
+  // Preferences kept in a file, as on the phone: opening it again is a restart.
+  private static SharedPreferences store(File file) throws Exception {
+    JSONObject all =
+        file.exists()
+            ? new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
+            : obj();
+    Object[] editor = new Object[1];
+    ClassLoader loader = Units.class.getClassLoader();
+    editor[0] =
+        Proxy.newProxyInstance(
+            loader,
+            new Class<?>[] {SharedPreferences.Editor.class},
+            (p, m, args) -> {
+              if (m.getName().startsWith("put")) all.put((String) args[0], args[1]);
+              else if (m.getName().equals("apply"))
+                Files.write(file.toPath(), all.toString().getBytes(StandardCharsets.UTF_8));
+              else throw new AssertionError(m.getName());
+              return m.getReturnType() == void.class ? null : editor[0];
+            });
+    return (SharedPreferences)
+        Proxy.newProxyInstance(
+            loader,
+            new Class<?>[] {SharedPreferences.class},
+            (p, m, args) -> {
+              if (m.getName().equals("edit")) return editor[0];
+              if (!m.getName().startsWith("get")) throw new AssertionError(m.getName());
+              return all.has((String) args[0]) ? all.get((String) args[0]) : args[1];
+            });
+  }
+
+  private static void prefs() throws Exception {
+    File file = File.createTempFile("prefs", ".json");
+    file.delete();
+    Prefs p = new Prefs(store(file));
+    // Untouched, everything is as it was before there were settings.
+    same(true, p.dark(true));
+    same(false, p.dark(false));
+    same(Strings.SYSTEM, p.language());
+    same("17 14 5", p.chatSize() + " " + p.codeSize() + " " + p.lineGap(5));
+    same(false, p.enterSends() || p.terminalFirst() || p.linksInApp() || p.voiceHold());
+    same(true, p.voiceStops());
+    same("zh-CN en-US", p.heardIn(false) + " " + p.heardIn(true));
+    for (String type : Prefs.ALERTS) same(true, p.alerts(type));
+    JSONObject look = new JSONObject(p.terminal(13));
+    same(500, look.getInt("scrollback"));
+    same("outline", look.getString("cursor"));
+    same(1.0, look.getDouble("lineHeight"));
+
+    p.choose("theme", Prefs.DARK);
+    p.choose("lang", Strings.EN);
+    p.number("chatSize", 20);
+    p.number("codeSize", 99);
+    p.choose("chatSpacing", "relaxed");
+    p.turn("terminalFirst", true);
+    p.turn("enterSends", true);
+    p.turn("alert.done", false);
+    p.choose("voiceLang", "ja-JP");
+    p.turn("voiceHold", true);
+    p.turn("voiceStops", false);
+    p.turn("linksInApp", true);
+    p.choose("termFamily", "mono");
+    p.choose("termCursor", "bar");
+    p.turn("termBlink", true);
+    p.number("termLine", 140);
+    p.number("termHistory", 10000);
+
+    p = new Prefs(store(file));
+    same(true, p.dark(false));
+    same(Strings.EN, p.language());
+    same("20 " + Prefs.CODE_MAX, p.chatSize() + " " + p.codeSize());
+    same(true, p.lineGap(5) > 5 && !p.lineHeight().equals("1.65"));
+    same(true, p.enterSends());
+    // Only a terminal, and only with the computer there.
+    same(true, p.opensTerminal(true, true));
+    same(false, p.opensTerminal(false, true) || p.opensTerminal(true, false));
+    same(false, p.alerts("done"));
+    same(true, p.alerts("failed"));
+    same("ja-JP", p.heardIn(true));
+    same(true, p.voiceHold() && !p.voiceStops() && p.linksInApp());
+    look = new JSONObject(p.terminal(16));
+    same(
+        "16 monospace 1.4 10000 bar true",
+        look.get("fontSize")
+            + " "
+            + look.get("fontFamily")
+            + " "
+            + look.get("lineHeight")
+            + " "
+            + look.get("scrollback")
+            + " "
+            + look.get("cursor")
+            + " "
+            + look.get("blink"));
+
+    // Something a later version saved is not a reason to break.
+    p.choose("theme", "sepia");
+    p.choose("termCursor", "'});alert(1);({x:'");
+    p.number("termLine", 7);
+    same(false, p.dark(false));
+    same("outline", p.cursor());
+    same(100, p.termLine());
+    file.delete();
+
+    same("approval", Prefs.alert("remote.approval.new", ""));
+    same("question", Prefs.alert("remote.question.new", ""));
+    same("approval", Prefs.alert("remote.taskAlert", "approval"));
+    same("failed", Prefs.alert("remote.taskAlert", "stopped"));
+    same("progress", Prefs.alert("remote.taskAlert", "followUp"));
+    same("other", Prefs.alert("remote.taskAlert", ""));
+    for (String kind : new String[] {"approval", "question", "done", "failed", "started", "new"})
+      same(true, Prefs.ALERTS.contains(Prefs.alert("remote.taskAlert", kind)));
+  }
+
+  private static void links() {
+    List<WebLinks.Found> found =
+        WebLinks.find(
+            "见 [说明](https://a.example/x_(y))，或 https://b.example/p?q=1. (https://c.example/z)"
+                + " [坏](javascript:alert) https://me@evil.example");
+    same(3, found.size());
+    same("说明 https://a.example/x_(y)", found.get(0).text + " " + found.get(0).url);
+    same("https://b.example/p?q=1", found.get(1).url);
+    same("https://c.example/z", found.get(2).url);
+    same("https://d.example", WebLinks.find("看https://d.example，好").get(0).url);
+
+    same(true, WebLinks.inApp("https://a.example", true));
+    same(false, WebLinks.inApp("https://a.example", false));
+    same(false, WebLinks.inApp("http://a.example", true));
+    same(false, WebLinks.web("intent://a.example") || WebLinks.web("https://me:pw@a.example"));
+  }
+
+  private static void dictation() {
+    Dictation normal = new Dictation(false, true);
+    same(false, normal.again(true));
+    for (Dictation d : new Dictation[] {new Dictation(false, false), new Dictation(true, true)}) {
+      same(true, d.again(false));
+      same(false, d.heard());
+      same(true, d.again(true));
+      d.finish();
+      same(false, d.again(true));
+      same(true, d.heard());
+    }
+    // Left on by mistake, it ends by itself. A word starts the count again.
+    Dictation left = new Dictation(false, false);
+    for (int i = 1; i < Dictation.QUIET; i++) same(true, left.again(false));
+    same(true, left.again(true));
+    for (int i = 1; i < Dictation.QUIET; i++) same(true, left.again(false));
+    same(false, left.again(false));
+  }
+
+  private static void checkup() {
+    same(Arrays.asList(Checkup.NETWORK), Checkup.causes(false, false, false, 0, 2, 0));
+    same(0, Checkup.causes(true, true, false, 2, 0, 0).size());
+    same(Arrays.asList(Checkup.REPAIR), Checkup.causes(true, true, false, 1, 0, 1));
+    same(Checkup.COMPUTER, Checkup.causes(true, true, false, 0, 1, 0).get(0));
+    same(true, Checkup.causes(true, false, false, 0, 1, 0).contains(Checkup.SAME_NETWORK));
+    same(true, Checkup.causes(true, false, true, 0, 1, 0).contains(Checkup.VPN));
+    same(false, Checkup.causes(true, true, true, 1, 1, 0).contains(Checkup.VPN));
+    for (String cause : Checkup.ALL) same(false, Checkup.steps(cause).isEmpty());
+  }
+
+  private static byte[] flip(byte[] data) {
+    byte[] out = data.clone();
+    for (int i = 0; i < out.length; i++) out[i] ^= 0x5a;
+    return out;
+  }
+
+  private static void offline() throws Exception {
+    File dir = new File(Files.createTempDirectory("alcove").toFile(), "offline");
+    JSONObject pc = obj("id", "pc", "pub", "key"), other = obj("id", "pc2", "pub", "key2");
+    JSONObject snap =
+        obj(
+            "role",
+            "full",
+            "scratchId",
+            "w0",
+            "workspaces",
+            new JSONArray().put(obj("id", "w", "name", "Site", "dir", "/site", "note", "private")),
+            "tasks",
+            obj("w", new JSONArray().put(obj("id", "s", "title", "secret plan"))),
+            "credentials",
+            new JSONArray().put(obj("id", "c", "key", "sk-1")),
+            "availableRuntimes",
+            new JSONArray().put(obj("kind", "codex", "title", "Codex", "ready", true)),
+            "settings",
+            obj("defaultRuntime", "codex", "defaultPermission", "ask", "token", "t0p"));
+    OfflineCache cache = new OfflineCache(dir, Units::flip, Units::flip);
+    same(null, cache.load(pc));
+    cache.save(pc, OfflineCache.keep(snap), 5_000);
+    cache.save(other, OfflineCache.keep(snap), 6_000);
+
+    // Cold start without the computer.
+    cache = new OfflineCache(dir, Units::flip, Units::flip);
+    JSONObject state = cache.load(pc);
+    same("Site", Rules.rows(state, "workspaces").get(0).getString("name"));
+    same("full w0", state.getString("role") + " " + state.getString("scratchId"));
+    same(5000L, state.getLong(OfflineCache.AT));
+    same("ask", state.getJSONObject("settings").getString("defaultPermission"));
+    same("codex", Rules.rows(state, "availableRuntimes").get(0).getString("kind"));
+    for (String gone : new String[] {"secret", "sk-1", "t0p", "private", "tasks"})
+      same(false, state.toString().contains(gone));
+    for (File f : dir.listFiles()) {
+      same(false, f.getName().contains("pc"));
+      same(false, new String(Files.readAllBytes(f.toPath()), "UTF-8").contains("Site"));
+    }
+
+    // The same id with another key sees nothing, and what was there is gone.
+    same(null, cache.load(obj("id", "pc", "pub", "changed")));
+    same(null, cache.load(pc));
+    same(1, dir.listFiles().length);
+
+    // Forgetting one computer leaves the others. A later save works again.
+    cache.save(pc, OfflineCache.keep(snap), 7_000);
+    cache.forget("pc");
+    same(null, cache.load(pc));
+    same(6000L, cache.load(other).getLong(OfflineCache.AT));
+    cache.save(pc, OfflineCache.keep(snap), 7_000);
+    same(7000L, cache.load(pc).getLong(OfflineCache.AT));
+
+    // What cannot be read is dropped rather than shown.
+    for (File f : dir.listFiles()) Files.write(f.toPath(), new byte[] {1, 2});
+    same(null, cache.load(pc));
+    same(null, cache.load(other));
+    same(0, dir.listFiles().length);
   }
 }

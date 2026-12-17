@@ -112,7 +112,7 @@ final class Workspace {
       String id = w.optString("id"), name = a.name(id);
       if (!(name + " " + w.optString("dir")).toLowerCase(Locale.ROOT).contains(query)) continue;
       List<JSONObject> chats = list(id);
-      String detail = tr("%d 个会话", chats.size());
+      String detail = a.cached() ? w.optString("dir") : tr("%d 个会话", chats.size());
       if (!chats.isEmpty()) detail += " · " + a.pc.time(chats.get(0).optString("ts"));
       int count = 0;
       for (JSONObject t : chats) if (needs(t.optString("id"))) count++;
@@ -197,7 +197,7 @@ final class Workspace {
   }
 
   void open(JSONObject t) {
-    a.chat(t.optString("w"), t.optString("id"), t.optString("title"));
+    a.openSession(t.optString("w"), t.optString("id"), t.optString("title"));
   }
 
   void filter(LinearLayout box, String query) {
@@ -373,6 +373,7 @@ final class Workspace {
         a.fill(hero, path);
       }
     a.fill(a.body, hero);
+    if (a.cached()) return;
     a.gap(a.body, 12);
     LinearLayout box = a.column();
     a.action(box, a.well, () -> overview(id));
@@ -409,6 +410,11 @@ final class Workspace {
   }
 
   void results(LinearLayout box, List<JSONObject> ts) {
+    if (a.cached()) {
+      a.gap(box, 8);
+      a.label(box, tr("会话要连上电脑后才会显示。现在可以先写新会话，连上后自动发送。"));
+      return;
+    }
     a.pc.section(box, tr("会话  ") + ts.size());
     for (JSONObject t : ts.subList(0, Math.min(a.limit, ts.size()))) item(box, t);
     if (ts.size() > a.limit)
@@ -517,7 +523,8 @@ final class Workspace {
       return;
     }
     if (group == 0) {
-      if (n == 0) {
+      if (a.cached()) a.label(a.body, tr("连上电脑后才能看到待办。"));
+      else if (n == 0) {
         a.gap(a.body, 65);
         a.fill(a.body, a.pc.center(tr("没有等你的事"), 19, a.INK, true));
         a.label(a.body, tr("审批、Index 交来的问题和等你按键的终端会出现在这里。"));
@@ -620,9 +627,7 @@ final class Workspace {
       input.setText(a.mail.draft(key));
       a.pc.watch(input, s -> a.mail.draft(key, s));
       a.fill(v, input);
-      c.option(
-          v,
-          tr("发送"),
+      Runnable send =
           () -> {
             String s = input.getText().toString().trim();
             if (s.isEmpty()) return;
@@ -641,7 +646,9 @@ final class Workspace {
                   input.setText("");
                   history(id);
                 });
-          });
+          };
+      c.option(v, tr("发送"), send);
+      a.pc.enterSends(input, send);
     }
     Dialog dialog = c.sheet(bot.optString("name"), v);
     dialog.setOnDismissListener(
@@ -727,7 +734,8 @@ final class Workspace {
   }
 
   void live(LinearLayout v) {
-    stream = a.text(partial, 16, a.INK, false);
+    stream = a.text(partial, a.prefs.chatSize(), a.INK, false);
+    stream.setLineSpacing(a.dp(a.prefs.lineGap(5)), 1);
     if (partial.isEmpty()) stream.setVisibility(View.GONE);
     a.fill(v, stream);
     if (a.running(a.session) && !needs(a.session)) a.label(v, tr("正在执行…"));

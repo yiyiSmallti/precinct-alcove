@@ -7,7 +7,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import android.app.*;
 import android.content.*;
-import android.net.Uri;
 import android.text.*;
 import android.util.Base64;
 import android.view.*;
@@ -39,6 +38,14 @@ final class Reader {
       return path.endsWith(".gz")
           ? Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
           : new String(out.toByteArray(), UTF_8);
+    }
+  }
+
+  String notices() {
+    try {
+      return asset("THIRD_PARTY_NOTICES.txt");
+    } catch (Exception e) {
+      return "";
     }
   }
 
@@ -92,8 +99,12 @@ final class Reader {
       String kind = e.optString("kind"), text = e.optString("text");
       if ("user".equals(kind)) {
         if (text.isEmpty()) continue;
-        TextView bubble = a.text(text, 17, a.INK, false);
-        bubble.setLineSpacing(a.dp(4), 1);
+        TextView bubble = a.text(text, a.prefs.chatSize(), a.INK, false);
+        if (!WebLinks.find(text).isEmpty()) {
+          bubble.setText(linked(text));
+          bubble.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        }
+        bubble.setLineSpacing(a.dp(a.prefs.lineGap(4)), 1);
         bubble.setBackground(a.shape(a.well, 18));
         bubble.setMaxWidth((int) (a.getResources().getDisplayMetrics().widthPixels * .76));
         bubble.setOnLongClickListener(
@@ -223,23 +234,72 @@ final class Reader {
     prose(v, text.substring(pos));
   }
 
+  // A private character: no message has a reason to contain it.
+  private static final char MARK = '\uE0A7';
+
+  private android.text.style.ClickableSpan link(WebLinks.Found f) {
+    return new android.text.style.ClickableSpan() {
+      @Override
+      public void onClick(View v) {
+        a.links.tapped(f.text, f.url);
+      }
+
+      @Override
+      public void updateDrawState(TextPaint p) {
+        p.setColor(a.BLUE);
+        p.setUnderlineText(true);
+      }
+    };
+  }
+
+  // The text as written, with its bare web addresses tappable.
+  private CharSequence linked(String text) {
+    SpannableString out = new SpannableString(text);
+    for (WebLinks.Found f : WebLinks.find(text))
+      out.setSpan(link(f), f.from, f.to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    return out;
+  }
+
   void prose(LinearLayout box, String raw) {
     String text = raw.trim();
     if (text.isEmpty()) return;
-    TextView body = a.text(text, 17, a.INK, false);
+    TextView body = a.text(text, a.prefs.chatSize(), a.INK, false);
+    boolean links = false;
     if (text.length() <= 32768) {
+      List<WebLinks.Found> found = WebLinks.find(text);
+      links = !found.isEmpty();
+      StringBuilder plain = new StringBuilder();
+      int at = 0;
+      // Marks stand in for the links while the rest becomes HTML.
+      for (int i = 0; i < found.size(); i++) {
+        WebLinks.Found f = found.get(i);
+        plain.append(text, at, f.from).append(MARK).append(i).append(MARK);
+        at = f.to;
+      }
+      plain.append(text, at, text.length());
       String html =
-          TextUtils.htmlEncode(text)
+          TextUtils.htmlEncode(plain.toString())
               .replaceAll("(?m)^#{1,6} (.+)$", "<big><b>$1</b></big>")
               .replaceAll("(?m)^([ ]*)[-*+] ", "$1•　")
               .replaceAll("(?m)^&gt; (.*)$", "┃　<i>$1</i>")
               .replaceAll("\\*\\*([^*\\n]+)\\*\\*", "<b>$1</b>")
               .replaceAll("\u0060([^\u0060\\n]+)\u0060", "<tt>$1</tt>")
               .replace("\n", "<br>");
-      body.setText(Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT));
+      SpannableStringBuilder shown =
+          new SpannableStringBuilder(Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT));
+      for (int i = 0; i < found.size(); i++) {
+        WebLinks.Found f = found.get(i);
+        String mark = "" + MARK + i + MARK;
+        int from = TextUtils.indexOf(shown, mark);
+        if (from < 0) continue;
+        shown.replace(from, from + mark.length(), f.text);
+        shown.setSpan(link(f), from, from + f.text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+      }
+      body.setText(shown);
     }
-    body.setLineSpacing(a.dp(5), 1);
+    body.setLineSpacing(a.dp(a.prefs.lineGap(5)), 1);
     body.setTextIsSelectable(true);
+    if (links) body.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
     a.fill(box, body);
     a.gap(box, 8);
   }
@@ -251,7 +311,7 @@ final class Reader {
     a.grow(bar, a.pc.line(lang.isEmpty() ? tr("代码") : lang, 13, a.subtle, true));
     bar.addView(a.pc.control(R.drawable.ic_copy, tr("复制代码"), a.MUTED, () -> copy(source)));
     a.fill(box, bar);
-    TextView t = a.text(source, 14, a.INK, false);
+    TextView t = a.text(source, a.prefs.codeSize(), a.INK, false);
     t.setTextIsSelectable(true);
     t.setTypeface(android.graphics.Typeface.MONOSPACE);
     HorizontalScrollView sc = new HorizontalScrollView(a);
@@ -351,17 +411,28 @@ final class Reader {
     return w;
   }
 
-  void terminalPage(WebView w, int size) throws Exception {
+  void terminalPage(WebView w, String look) throws Exception {
     w.loadDataWithBaseURL(
         BASE,
         "<meta name='viewport' content='width=device-width'><link rel='stylesheet'"
             + " href='xterm.css'><body style='background:#000;margin:0'><div"
-            + " id='term'></div><script src='xterm.js'></script><script>const t=new"
-            + " Terminal({fontSize:"
-            + size
-            + ",scrollback:500,disableStdin:true});t.open(document.getElementById('term'));function"
-            + " setFontSize(px){t.options.fontSize=px;}function"
-            + " frame(c,r,data){if(t.cols!==c||t.rows!==r)t.resize(c,r);if(data)t.write(Uint8Array.from(atob(data),x=>x.charCodeAt(0)))}</script>",
+            + " id='term'></div><script src='xterm.js'></script><script>"
+            + "const t=new Terminal({disableStdin:true});let blink;"
+            // Nothing is typed here, so the terminal never has the focus and its
+            // unfocused cursor is the one on screen.
+            + "function look(o){const x=t.options;x.fontSize=o.fontSize;x.fontFamily=o.fontFamily;"
+            + "x.lineHeight=o.lineHeight;x.scrollback=o.scrollback;x.cursorInactiveStyle=o.cursor;"
+            + "clearInterval(blink);let on=true;if(o.blink)blink=setInterval(()=>{on=!on;"
+            + "x.cursorInactiveStyle=on?o.cursor:'none'},600)}"
+            + "look("
+            + look
+            + ");t.open(document.getElementById('term'));"
+            + "t.textarea.addEventListener('focus',()=>t.blur());"
+            // xterm hides its cursor until the first focus. Leaving the alternate
+            // screen, where it is not, shows it.
+            + "t.write('\\x1b[?1047l');"
+            + "function frame(c,r,data){if(t.cols!==c||t.rows!==r)t.resize(c,r);if(data)"
+            + "t.write(Uint8Array.from(atob(data),x=>x.charCodeAt(0)))}</script>",
         "text/html",
         "utf-8",
         null);
@@ -381,6 +452,7 @@ final class Reader {
                 ? android.R.style.Theme_Material_NoActionBar
                 : android.R.style.Theme_Material_Light_NoActionBar);
     LinearLayout root = a.column(), bar = a.row();
+    root.setBackgroundColor(a.BG);
     a.fill(root, bar);
     a.grow(bar, a.button(tr("返回"), a.BG, a.BLUE, d::dismiss));
     a.grow(bar, a.button(tr("复制源码"), a.BG, a.BLUE, () -> copy(content)));
@@ -458,20 +530,8 @@ final class Reader {
                           if (d != null) d.dismiss();
                           return;
                         }
-                        Uri uri = Uri.parse(url);
-                        if ("https".equals(uri.getScheme())
-                            && uri.getHost() != null
-                            && uri.getUserInfo() == null)
-                          a.controls.confirm(
-                              tr("打开链接？"),
-                              url,
-                              () -> {
-                                try {
-                                  a.startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                                } catch (Exception error) {
-                                  a.toast(tr("无法打开链接"));
-                                }
-                              });
+                        if (url.startsWith("https://") && WebLinks.web(url))
+                          a.controls.confirm(tr("打开链接？"), url, () -> a.links.open(url));
                       }
                     } catch (Exception ignored) {
                     }
@@ -487,6 +547,8 @@ final class Reader {
       String page;
       if (open) page = asset("index.html").replace("__RUNTIME_GZIP__", asset("runtime.gz"));
       else if (html) {
+        // Such a page brings its own colors and expects white behind them.
+        w.setBackgroundColor(android.graphics.Color.WHITE);
         page =
             "<meta name='viewport' content='width=device-width'><meta"
                 + " http-equiv='Content-Security-Policy' content=\"default-src 'none'; frame-src"
@@ -496,7 +558,13 @@ final class Reader {
                 + " sandbox='allow-scripts' srcdoc=\""
                 + TextUtils.htmlEncode(content)
                 + "\"></iframe>";
-      } else page = asset("reader.html");
+      } else
+        page =
+            asset("reader.html")
+                .replace("__THEME__", a.dark ? "dark" : "light")
+                .replace("__SIZE__", String.valueOf(a.prefs.chatSize()))
+                .replace("__LINE__", a.prefs.lineHeight())
+                .replace("__CODE__", String.valueOf(a.prefs.codeSize()));
       w.loadDataWithBaseURL(BASE, page, "text/html", "utf-8", null);
     } catch (Exception e) {
       if (d != null) d.dismiss();

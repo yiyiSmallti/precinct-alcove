@@ -254,8 +254,12 @@ final class Mailbox {
     if (refreshSheet != null) refreshSheet.run();
     if (strip == null) return;
     strip.removeAllViews();
-    if (a.demo() || a.session == null || a.project == null) return;
-    int n = box.count(a.computer(), a.project, a.session);
+    if (a.demo()) return;
+    // The home page counts them all; a project, its new conversations.
+    int n =
+        a.project == null
+            ? box.count(a.computer())
+            : box.count(a.computer(), a.project, a.session == null ? "" : a.session);
     if (n == 0) return;
     LinearLayout row = a.row();
     a.pad(row, 12, 8);
