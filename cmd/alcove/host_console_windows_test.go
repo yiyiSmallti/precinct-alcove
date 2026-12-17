@@ -42,6 +42,20 @@ func TestHostConsoleOutput(t *testing.T) {
 	if out, err := exec.Command(cmd, "help").Output(); err != nil || !bytes.Contains(out, []byte("service install")) {
 		t.Fatalf("redirected: %v %q", err, out)
 	}
+	if out, err := exec.Command(cmd, "stop").CombinedOutput(); err == nil || !bytes.Contains(out, []byte("--yes")) {
+		t.Fatalf("redirected error: %v %q", err, out)
+	}
+	// From a prompt: output into a file, errors still on the screen.
+	file := filepath.Join(dir, "out.txt")
+	if out, code := runInConsole(t, `cmd.exe /d /c ""`+cmd+`" help > "`+file+`""`); code != 0 || strings.Contains(out, "service install") {
+		t.Fatalf("into a file: %d %q", code, out)
+	}
+	if b, err := os.ReadFile(file); err != nil || !bytes.Contains(b, []byte("service install")) {
+		t.Fatalf("into a file: %v %q", err, b)
+	}
+	if out, code := runInConsole(t, `cmd.exe /d /c ""`+cmd+`" stop > "`+file+`""`); code != 1 || !strings.Contains(out, "--yes") {
+		t.Fatalf("error beside a file: %d %q", code, out)
+	}
 }
 
 // runInConsole runs a command line in a pseudo-console of its own.

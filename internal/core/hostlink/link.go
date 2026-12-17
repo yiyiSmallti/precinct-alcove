@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -136,6 +137,8 @@ type Link struct {
 	Wake <-chan struct{}
 	// Progress says what a connection that takes long is doing.
 	Progress func(string)
+	// deploying is set from the remote's request for a package until it is up.
+	deploying *atomic.Bool
 }
 
 func (l Link) progress(s string) {
@@ -435,6 +438,10 @@ func (l Link) dial(ctx context.Context) (io.ReadWriteCloser, string, error) {
 		}
 		if platform, ok := strings.CutPrefix(msg, "ALCOVE-PACKAGE "); ok && !uploaded {
 			uploaded = true
+			if l.deploying != nil {
+				l.deploying.Store(true)
+				defer l.deploying.Store(false)
+			}
 			timer.Stop() // the download has its own limits
 			err = l.upload(life, progressWriter{w, func() { timer.Reset(idle) }}, platform)
 			timer.Reset(idle)

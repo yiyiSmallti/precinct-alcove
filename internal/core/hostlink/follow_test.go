@@ -2,6 +2,7 @@ package hostlink
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -191,5 +193,66 @@ exec sleep 60`)
 	}, func(err error, _ time.Duration) { t.Error("counted as a failure", err) })
 	if b, _ := os.ReadFile(filepath.Join(dir, "tries")); !connected || string(b) != "x\nx\n" {
 		t.Fatal(connected, string(b))
+	}
+}
+
+// Unlocking the screen while a package is on its way does not start it over.
+// If the network did change under it and it fails, the next attempt comes at
+// once.
+func TestWakeSparesDeployment(t *testing.T) {
+	real := staleDial
+	staleDial = 0
+	defer func() { staleDial = real }()
+	for _, tt := range []struct {
+		name, remote string
+		fetchErr     error
+		tries        int
+	}{
+		{"healthy", `cat > /dev/null & echo 'ALCOVE-READY testhost'; wait`, nil, 1},
+		{"upload cut", `exit 255`, nil, 2},
+		{"download cut", `exit 255`, errors.New("connection reset"), 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := fakeSSH(t, `echo x >> "$HOME/tries"
+if [ "$(wc -l < "$HOME/tries")" -gt 1 ]; then echo 'ALCOVE-READY testhost'; exec cat; fi
+echo 'ALCOVE-PACKAGE linux-amd64'
+read -r size sum
+head -c "$size" > "$HOME/got"
+`+tt.remote)
+			pkg := filepath.Join(dir, "alcove-host-1.0.0-linux-amd64.tar.gz")
+			if err := os.WriteFile(pkg, []byte("package"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			wake := make(chan struct{}) // a send returns once it was seen
+			var fetches atomic.Int32
+			connected := false
+			(Link{Target: Target{"ssh", "dev"}, Wake: wake, Fetch: func(ctx context.Context, _ string) (string, error) {
+				fetches.Add(1)
+				for range 2 {
+					select {
+					case wake <- struct{}{}:
+					case <-ctx.Done():
+						return "", ctx.Err()
+					}
+				}
+				return pkg, tt.fetchErr
+			}}).Follow(ctx, func(io.ReadWriteCloser, string) error {
+				connected = true
+				cancel()
+				return nil
+			}, func(err error, _ time.Duration) {
+				t.Error("counted as a failure", err)
+				cancel()
+			})
+			b, _ := os.ReadFile(filepath.Join(dir, "tries"))
+			if n := strings.Count(string(b), "x"); !connected || n != tt.tries || fetches.Load() != 1 {
+				t.Fatal(connected, n, fetches.Load())
+			}
+			if got, _ := os.ReadFile(filepath.Join(dir, "got")); tt.fetchErr == nil && string(got) != "package" {
+				t.Fatalf("uploaded %q", got)
+			}
+		})
 	}
 }

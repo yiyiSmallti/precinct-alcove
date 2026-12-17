@@ -125,6 +125,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Apple's notarization usually takes minutes, now and then much longer.
     timeout-minutes: 90
+    # A release goes out without a Linux host package that failed to build,
+    # rather than hold the desktop's back; a dry run fails.
+    continue-on-error: ${{ github.event_name == 'push' && startsWith(matrix.target, 'linux-') }}
     permissions:
       contents: write
     strategy:
@@ -213,6 +216,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
       - name: Build Linux host
         if: startsWith(matrix.target, 'linux-')
+        timeout-minutes: 40
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
@@ -330,10 +334,18 @@ jobs:
             [ ! -f "$out/$name" ] || grep -qxF "$(cd "$out" && sha256sum "$name")" "$out/SHA256SUMS" \
               || { echo "::error::$name differs from SHA256SUMS"; exit 1; }
           done
-          for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe" \
-            "alcove-host-$VERSION-linux-amd64.tar.gz" "alcove-host-$VERSION-linux-arm64.tar.gz" \
-            "alcove-host-$VERSION-linux-amd64.tar.gz.sig" "alcove-host-$VERSION-linux-arm64.tar.gz.sig"; do
+          for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe"; do
             awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "$name" || { echo "::error::No build made $name"; exit 1; }
+          done
+          # A Linux build that failed is left out whole.
+          for target in linux-amd64 linux-arm64; do
+            if [ ! -d "$builds/release-$target" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::warning::v$VERSION goes out without the $target host package: its build failed"
+              continue
+            fi
+            for name in "alcove-host-$VERSION-$target.tar.gz" "alcove-host-$VERSION-$target.tar.gz.sig"; do
+              awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "$name" || { echo "::error::No build made $name"; exit 1; }
+            done
           done
           for name in update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
             [ -f "$out/$name" ] || { echo "::error::No build made $name"; exit 1; }
@@ -362,8 +374,6 @@ jobs:
           dir=$(mktemp -d)
           gh release download "$tag" --dir "$dir" --pattern SHA256SUMS
           for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe" \
-            "alcove-host-$VERSION-linux-amd64.tar.gz" "alcove-host-$VERSION-linux-arm64.tar.gz" \
-            "alcove-host-$VERSION-linux-amd64.tar.gz.sig" "alcove-host-$VERSION-linux-arm64.tar.gz.sig" \
             update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
             gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$name" \
               || { echo "::error::$tag has no $name"; exit 1; }

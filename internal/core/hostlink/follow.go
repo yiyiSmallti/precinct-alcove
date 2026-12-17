@@ -90,7 +90,9 @@ func (l Link) Follow(ctx context.Context, serve func(io.ReadWriteCloser, string)
 }
 
 // dialAwake is Dial, given up with errWoken when a wake finds it stuck on the
-// network from before. One that waits for the user's answer goes on.
+// network from before. One that waits for the user's answer or deploys a
+// package may be healthy and is costly to repeat: it goes on, its own limits
+// end it if it is stuck, and only then does the wake replace it.
 func (l Link) dialAwake(ctx context.Context) (io.ReadWriteCloser, string, error) {
 	if l.Wake == nil {
 		return l.Dial(ctx)
@@ -103,6 +105,8 @@ func (l Link) dialAwake(ctx context.Context) (io.ReadWriteCloser, string, error)
 			return ask(ctx, p)
 		}
 	}
+	var deploying atomic.Bool
+	l.deploying = &deploying
 	// The connection outlives this call: its context ends with ctx, or here
 	// when the attempt is replaced.
 	life, cancel := context.WithCancel(ctx)
@@ -113,6 +117,8 @@ func (l Link) dialAwake(ctx context.Context) (io.ReadWriteCloser, string, error)
 	}
 	done := make(chan result, 1)
 	start := time.Now()
+	// A wake that came while it asked or deployed.
+	woken, cut := false, false
 	go func() {
 		conn, id, err := l.Dial(life)
 		done <- result{conn, id, err}
@@ -122,6 +128,12 @@ func (l Link) dialAwake(ctx context.Context) (io.ReadWriteCloser, string, error)
 		case r := <-done:
 			if r.err != nil {
 				cancel()
+				// A refusal stays one. But a download the old network cut
+				// short looks like one too.
+				var stop permanent
+				if cut || woken && !errors.As(r.err, &stop) {
+					return nil, "", errWoken
+				}
 				return nil, "", r.err
 			}
 			s := r.conn.(*stream)
@@ -129,7 +141,15 @@ func (l Link) dialAwake(ctx context.Context) (io.ReadWriteCloser, string, error)
 			s.cancel = func() { end(); cancel() }
 			return s, r.id, nil
 		case <-l.Wake:
-			if time.Since(start) < staleDial || asking.Load() > 0 {
+			if deploying.Load() {
+				woken, cut = true, true
+				continue
+			}
+			if time.Since(start) < staleDial {
+				continue
+			}
+			if asking.Load() > 0 {
+				woken = true
 				continue
 			}
 			cancel()
