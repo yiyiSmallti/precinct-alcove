@@ -37,6 +37,7 @@ type fileEdit struct {
 	// changes; close asks to close the preview instead.
 	pending string
 	close   bool
+	editExtras
 }
 
 // editableFile reports whether the file can be edited here, and why not when
@@ -46,7 +47,7 @@ func (s *Shell) editableFile(v *wsView, tk *taskView, meta filepreview.FileMeta)
 		return false, ""
 	}
 	switch meta.Kind {
-	case filepreview.KindCode, filepreview.KindMarkdown, filepreview.KindJSON, filepreview.KindCSV:
+	case filepreview.KindCode, filepreview.KindMarkdown, filepreview.KindJSON, filepreview.KindCSV, filepreview.KindNotebook:
 	default:
 		return false, "只读：这类文件用预览查看，不能在 Alcove 里编辑"
 	}
@@ -84,39 +85,14 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 		mtime = info.ModTime()
 	}
 	e := &fileEdit{buf: buf, st: st, mtime: mtime, autofocus: true}
-	// ⌘S saves, as a code editor's does.
-	st.OnInput = func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputKeyDown && ev.Mods&ui.Cmd != 0 && ev.Key == ui.KeyS {
-			s.saveEdit(v)
-			return true
-		}
-		return false
-	}
+	s.initEditExtras(v, fp, e, string(data))
 	fp.edit = e
 }
 
 // saveEdit writes the buffer over the file, unless it changed on disk since
 // the edit began: then it asks.
 func (s *Shell) saveEdit(v *wsView) {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil {
-		return
-	}
-	e := fp.edit
-	if st, err := os.Stat(fp.path); err == nil && st.ModTime().After(e.mtime) {
-		e.conflict = true
-		return
-	}
-	if err := writeAtomic(fp.path, e.buf); err != nil {
-		s.notice = "保存失败：" + describe(err)
-		return
-	}
-	e.buf.MarkSaved()
-	if st, err := os.Stat(fp.path); err == nil {
-		e.mtime = st.ModTime()
-	}
-	e.conflict = false
-	s.afterSaved(v, fp)
+	s.saveEditMode(v, false, false)
 }
 
 // afterSaved leaves a Markdown edit for its rendered view; a source file
@@ -135,6 +111,7 @@ func (s *Shell) endEdit(v *wsView) {
 	if fp == nil || fp.edit == nil {
 		return
 	}
+	fp.edit.cleanup()
 	fp.edit = nil
 	ws, path, dark := v.ws.ID, fp.path, s.lastDark
 	go s.reloadFilePreview(ws, path, dark)
@@ -152,8 +129,15 @@ func (s *Shell) reloadEdit(v *wsView) {
 		return
 	}
 	e := fp.edit
+	e.stopAutoSave()
 	e.buf.Set(string(data))
 	e.buf.MarkSaved()
+	if e.csvEdit != nil {
+		e.csvEdit.reparse(fp.path, string(data), e.buf.Version())
+	}
+	if e.nbEdit != nil {
+		e.nbEdit.reparse(string(data), e.buf.Version())
+	}
 	if st, err := os.Stat(fp.path); err == nil {
 		e.mtime = st.ModTime()
 	}
@@ -163,21 +147,7 @@ func (s *Shell) reloadEdit(v *wsView) {
 // overwriteEdit writes the buffer over a file that changed on disk since the
 // edit began, as the user chose.
 func (s *Shell) overwriteEdit(v *wsView) {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil {
-		return
-	}
-	e := fp.edit
-	if err := writeAtomic(fp.path, e.buf); err != nil {
-		s.notice = "保存失败：" + describe(err)
-		return
-	}
-	e.buf.MarkSaved()
-	if st, err := os.Stat(fp.path); err == nil {
-		e.mtime = st.ModTime()
-	}
-	e.conflict = false
-	s.afterSaved(v, fp)
+	s.saveEditMode(v, false, true)
 }
 
 // writeAtomic writes buf's text to path through a temporary file in the same
@@ -301,13 +271,39 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				}
 			})
 		}
-		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-			el := editor.View(c, e.st).Grow(1)
-			if e.autofocus {
-				el.AutoFocus()
-				e.autofocus = false
+		s.scheduleAutoSaveIfNeeded(v, fp, e)
+		switch {
+		case e.csvEdit != nil && e.csvEdit.tableMode:
+			s.csvEditBody(c, pal, fp, e)
+		case e.nbEdit != nil && !e.nbEdit.sourceMode:
+			s.notebookEditBody(c, pal, v, fp, e)
+		default:
+			if e.csvEdit != nil {
+				s.csvEditBody(c, pal, fp, e)
 			}
-		})
+			if e.nbEdit != nil {
+				s.notebookEditBody(c, pal, v, fp, e)
+			}
+			s.editorToolsRow(c, pal, v, fp, e)
+			if fp.meta.Kind == filepreview.KindMarkdown {
+				s.markdownFormatToolbar(c, pal, e)
+			}
+			ui.Row(c).Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
+					el := editor.View(c, e.st).Grow(1)
+					if e.autofocus {
+						el.AutoFocus()
+						e.autofocus = false
+					}
+				})
+				if fp.meta.Kind == filepreview.KindMarkdown && e.mdSplit {
+					s.markdownPreviewPane(c, pal, fp, e)
+				}
+				s.editorOutlineSidebar(c, pal, v, fp, e)
+			})
+			s.editorNavResultsPanel(c, pal, v, fp, e)
+			s.editorStatusBar(c, pal, e)
+		}
 	})
 }
 

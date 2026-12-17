@@ -29,6 +29,8 @@ type filePreviewState struct {
 	edit *fileEdit
 	// starting is set while a plugin's editor is starting for the file.
 	starting bool
+	// pdfFind holds PDF text search bar state when previewing a PDF.
+	pdfFind *pdfFindState
 }
 
 func (s *Shell) ensurePreviewServer() (*filepreview.Server, error) {
@@ -114,7 +116,17 @@ func (s *Shell) closeFilePreview(ws string) {
 	delete(s.previewViews, ws)
 	if v := s.views[ws]; v != nil {
 		for _, tk := range v.tasks {
+			for _, fp := range tk.side.previews {
+				if fp != nil && fp.edit != nil {
+					fp.edit.cleanup()
+				}
+			}
 			tk.side.previews = nil
+		}
+		for _, fp := range v.homeSide.previews {
+			if fp != nil && fp.edit != nil {
+				fp.edit.cleanup()
+			}
 		}
 		v.homeSide.previews = nil
 	}
@@ -256,6 +268,12 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				tag(c, pal, fp.meta.KindLabel)
 			}
 			ui.Spacer(c)
+			if fp.meta.Kind == filepreview.KindPDF {
+				pdfOpen := fp.pdfFind != nil && fp.pdfFind.open
+				if iconButton(c, pal, icSearch, withKey("在 PDF 中查找", "F"), pdfOpen).Clicked() {
+					s.togglePDFFind(v, fp)
+				}
+			}
 			if iconButton(c, pal, icReload, "刷新预览", false).Clicked() {
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
@@ -288,6 +306,9 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 
 		if !fp.plugin && !fp.starting && officeKind(fp.meta.Kind) {
 			s.officeBar(c, pal, v)
+		}
+		if !fp.plugin && !fp.starting && fp.meta.Kind == filepreview.KindPDF {
+			s.pdfFindBar(c, pal, v, fp)
 		}
 		body := ui.Column(c).Grow(1).MinHeight(0)
 		body.Children(func() {

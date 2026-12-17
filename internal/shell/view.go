@@ -178,6 +178,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.botMemorySettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
+	s.editorSettings(c, pal)
 
 	soulSummary := "内置默认"
 	if s.soul.Custom {

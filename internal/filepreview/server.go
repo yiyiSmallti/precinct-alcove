@@ -229,6 +229,13 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 			return
 		}
 		writeHTML(w, renderZipPage(meta, entries, truncated, dark))
+	case KindNotebook:
+		raw, truncated, err := readLimited(filePath, maxTextBytes)
+		if err != nil {
+			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
+			return
+		}
+		writeHTML(w, renderNotebookPage(meta, string(raw), truncated, dark))
 	case KindCode:
 		raw, truncated, err := readLimited(filePath, maxTextBytes)
 		if err != nil {
