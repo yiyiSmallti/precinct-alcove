@@ -16,10 +16,10 @@ func (s *Shell) blameBar(c *ui.Context, pal *palette, v *wsView, fp *filePreview
 	ui.Row(c).Shrink(0).Padding(4, 8, 4, 12).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Icon(c, icBranch).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, "每行的作者和提交时间").FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		label := "显示 Blame"
+		ui.Text(c, tx("每行的作者和提交时间")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		label := tx("显示 Blame")
 		if fp.blame {
-			label = "隐藏 Blame"
+			label = tx("隐藏 Blame")
 		}
 		if smallButton(c, btnSecondary, label).Clicked() {
 			fp.blame = !fp.blame

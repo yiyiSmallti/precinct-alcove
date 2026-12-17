@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -262,7 +263,7 @@ func (s *Shell) openOwned(row aivault.Session, view string) bool {
 			}
 			v := s.view(ws)
 			if v == nil || v.tasks[item.ID] == nil {
-				s.history.problem = "会话已在 Alcove 的其他任务中打开"
+				s.history.problem = tx("会话已在 Alcove 的其他任务中打开")
 				return true
 			}
 			tk := v.tasks[item.ID]
@@ -290,7 +291,7 @@ func (s *Shell) openOwned(row aivault.Session, view string) bool {
 				s.takeNative(v, v.tasks[item.ID], view)
 				return true
 			}
-			s.history.problem = "会话已在 Alcove 的其他任务中打开"
+			s.history.problem = tx("会话已在 Alcove 的其他任务中打开")
 			return true
 		}
 	}
@@ -301,11 +302,11 @@ func (s *Shell) openOwned(row aivault.Session, view string) bool {
 // that keeps the two from working on the session at once (UI thread).
 func (s *Shell) takeNative(v *wsView, k *taskView, view string) {
 	h := &s.history
-	name := "本机任务「" + taskTitle(k) + "」"
+	name := taskTitle(k)
 	if by := k.meta.HeldBy; by != "" {
 		t := v.tasks[by]
 		if t == nil || t.meta.Terminal == nil {
-			h.problem = name + "正在交接这个会话，请稍候"
+			h.problem = fmt.Sprintf(tx("本机任务「%s」正在交接这个会话，请稍候"), name)
 			return
 		}
 		s.openTask(v, by)
@@ -315,10 +316,10 @@ func (s *Shell) takeNative(v *wsView, k *taskView, view string) {
 	switch why := s.handoverBlocked(v, k); why {
 	case "":
 	case "-":
-		h.problem = name + "的会话已交给其他执行者，请在接手的任务里继续"
+		h.problem = fmt.Sprintf(tx("本机任务「%s」的会话已交给其他执行者，请在接手的任务里继续"), name)
 		return
 	default:
-		h.problem = name + "正在使用这个会话：" + why
+		h.problem = fmt.Sprintf(tx("本机任务「%s」正在使用这个会话：%s"), name, tx(why))
 		return
 	}
 	s.openInTerminal(v, k, view)

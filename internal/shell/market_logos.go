@@ -166,10 +166,10 @@ func marketGroups(plugin, page string, sections []settingsSection, cards []int) 
 		return nil
 	}
 	gs := []marketGroup{
-		{title: "有更新"},
-		{title: "可以安装"},
-		{title: "已安装"},
-		{title: "需要更新 Alcove", about: "这些插件要新版 Alcove 才能装"},
+		{title: tx("有更新")},
+		{title: tx("可以安装")},
+		{title: tx("已安装")},
+		{title: tx("需要更新 Alcove"), about: tx("这些插件要新版 Alcove 才能装")},
 	}
 	for _, i := range cards {
 		sec := sections[i]

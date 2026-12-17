@@ -263,7 +263,7 @@ func (s *Shell) loadShortcuts() {
 	defer func() { s.keys = st }()
 	file, err := keybindings.Load(s.App.Layout.Root)
 	if err != nil {
-		st.problem, st.fileProblem = err.Error(), err.Error()
+		st.problem, st.fileProblem = tx(err.Error()), tx(err.Error())
 		return
 	}
 	st.file = file

@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"io"
 	"time"
 
@@ -109,7 +108,7 @@ func (s *Shell) daemonSettings(c *ui.Context, pal *palette) {
 		time.AfterFunc(5*time.Second, func() { s.post(func() { d.ticking = false }) })
 	}
 	running := d.status.PID != 0
-	summary := "未运行 · 打开终端时自动启动"
+	summary := tx("未运行 · 打开终端时自动启动")
 	n := 0
 	for _, info := range d.status.Sessions {
 		if !info.Exited {
@@ -117,35 +116,35 @@ func (s *Shell) daemonSettings(c *ui.Context, pal *palette) {
 		}
 	}
 	if running {
-		summary = fmt.Sprintf("%d 个终端 · 进程 %d · 版本 %s", n, d.status.PID, d.status.Version)
+		summary = txn("%d 个终端 · 进程 %d · 版本 %s", n, d.status.PID, d.status.Version)
 	}
 	if d.err != "" {
-		summary = "无法操作终端守护进程"
+		summary = tx("无法操作终端守护进程")
 	}
-	s.collapsibleGroup(c, pal, "agents:terminal-daemon", "终端守护进程", summary, false, func() {
+	s.collapsibleGroup(c, pal, "agents:terminal-daemon", tx("终端守护进程"), summary, false, func() {
 		ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
 			ui.Text(c, summary).FontSize(13).FontWeight(600)
-			ui.Text(c, "退出后可让终端和其中的任务继续运行，下次打开会自动接回。").FontSize(13).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("退出后可让终端和其中的任务继续运行，下次打开会自动接回。")).FontSize(13).TextColor(c.Theme().TextMuted)
 			if d.err != "" {
 				ui.Text(c, d.err).FontSize(12).TextColor(c.Theme().Danger).Selectable()
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				if d.confirm != "" {
-					ui.Text(c, "将结束全部后台终端及其中的任务。").FontSize(13).TextColor(c.Theme().Danger)
-					if smallButton(c, btnDanger, "确认"+d.confirm).Disabled(d.busy).Clicked() {
+					ui.Text(c, tx("将结束全部后台终端及其中的任务。")).FontSize(13).TextColor(c.Theme().Danger)
+					if smallButton(c, btnDanger, tx(map[string]string{"重启": "确认重启", "结束": "确认结束"}[d.confirm])).Disabled(d.busy).Clicked() {
 						s.daemonAction(d.confirm)
 						d.confirm = ""
 					}
-					if smallButton(c, btnGhost, "取消").Clicked() {
+					if smallButton(c, btnGhost, tx("取消")).Clicked() {
 						d.confirm = ""
 					}
 				} else if running {
 					for _, label := range []string{"重启", "结束"} {
-						if smallButton(c, btnSecondary, label).Disabled(d.busy).Clicked() {
+						if smallButton(c, btnSecondary, tx(label)).Disabled(d.busy).Clicked() {
 							d.confirm = label
 						}
 					}
-				} else if smallButton(c, btnSecondary, "启动").Disabled(d.busy).Clicked() {
+				} else if smallButton(c, btnSecondary, tx("启动")).Disabled(d.busy).Clicked() {
 					s.daemonAction("启动")
 				}
 			})

@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -59,7 +60,7 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 			ui.Text(c, f.note).FontSize(12).TextColor(pal.subtle)
 		}
 		if f.busy {
-			status(c, pal, markRun, "正在处理…")
+			status(c, pal, markRun, tx("正在处理…"))
 			return
 		}
 		if !f.loaded {
@@ -74,11 +75,11 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 			for _, op := range s.agents.ops {
 				busy = busy || op.running
 			}
-			label := "使用官方脚本安装"
+			label := tx("使用官方脚本安装")
 			if f.confirm == command {
-				hint("将运行以下命令")
+				hint(tx("将运行以下命令"))
 				codeBox(c, pal, command, true)
-				label = "确认运行官方脚本"
+				label = tx("确认运行官方脚本")
 			}
 			if smallUsableButton(c, btnSecondary, label, !busy).Clicked() && !busy {
 				if f.confirm != command {
@@ -89,29 +90,29 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 				}
 			}
 		}
-		hint("命令路径或命令名，留空自动检测")
-		textField(c, pal, &f.pref.Path, btnM, true).Label("命令路径").Placeholder(a.Executable())
-		hint("附加参数，每行一个，无需引号。密钥请用环境变量传入。")
-		areaField(c, pal, &f.args, btnM, true).Label("附加参数")
-		hint("环境变量，每行一个 NAME=value，仅保存在凭据存储中")
-		areaField(c, pal, &f.env, btnM, true).Label("环境变量").Password()
+		hint(tx("命令路径或命令名，留空自动检测"))
+		textField(c, pal, &f.pref.Path, btnM, true).Label(tx("命令路径")).Placeholder(a.Executable())
+		hint(tx("附加参数，每行一个，无需引号。密钥请用环境变量传入。"))
+		areaField(c, pal, &f.args, btnM, true).Label(tx("附加参数"))
+		hint(tx("环境变量，每行一个 NAME=value，仅保存在凭据存储中"))
+		areaField(c, pal, &f.env, btnM, true).Label(tx("环境变量")).Password()
 		if _, ok := a.ACP(); ok || termsess.Rich(a.ID) {
-			flag("新会话默认使用对话，关闭后使用终端", &f.chat)
+			flag(tx("新会话默认使用对话，关闭后使用终端"), &f.chat)
 			if ok {
-				hint("原生对话使用本机 Agent 的账号，需先在终端完成登录。")
+				hint(tx("原生对话使用本机 Agent 的账号，需先在终端完成登录。"))
 			}
 		}
-		flag("停用此 Agent 的本机命令", &f.pref.Disabled)
+		flag(tx("停用此 Agent 的本机命令"), &f.pref.Disabled)
 		if a.Managed || f.pref.AutoUpdate {
-			flag("每小时检查，有新版本且没在使用时自动更新命令行工具", &f.pref.AutoUpdate)
+			flag(tx("每小时检查，有新版本且没在使用时自动更新命令行工具"), &f.pref.AutoUpdate)
 		}
 		if path := termsess.StatusPath(a.ID); path != "" {
-			hint("终端状态钩子只报告运行、等待和结束。更改前自动备份 " + path)
+			hint(fmt.Sprintf(tx("终端状态钩子只报告运行、等待和结束。更改前自动备份 %s"), path))
 			ui.Row(c).Wrap().Gap(8).Children(func() {
 				for _, action := range []string{"安装状态钩子", "移除状态钩子"} {
-					label := action
+					label := tx(action)
 					if f.confirm == action {
-						label = "确认" + action
+						label = tx(map[string]string{"安装状态钩子": "确认安装状态钩子", "移除状态钩子": "确认移除状态钩子"}[action])
 					}
 					if smallButton(c, btnSecondary, label).Clicked() {
 						if f.confirm != action {
@@ -129,7 +130,7 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 								if err != nil {
 									f.err = describe(err)
 								} else {
-									f.note = action + "完成，新开终端后生效。"
+									f.note = fmt.Sprintf(tx("%s完成，新开终端后生效。"), tx(action))
 								}
 							})
 						}()
@@ -138,7 +139,7 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 			})
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if smallUsableButton(c, btnPrimary, "保存设置", !s.agents.detecting && !f.busy).Clicked() {
+			if smallUsableButton(c, btnPrimary, tx("保存设置"), !s.agents.detecting && !f.busy).Clicked() {
 				o := agents.LaunchOptions{Preferences: f.pref, Args: agentLines(f.args), Env: agentLines(f.env)}
 				o.Path = strings.TrimSpace(o.Path)
 				// Left alone, it goes on following the choice for all agents.
@@ -165,7 +166,7 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 					})
 				}()
 			}
-			if smallButton(c, btnGhost, "取消").Clicked() {
+			if smallButton(c, btnGhost, tx("取消")).Clicked() {
 				s.agents.editor = nil
 			}
 		})

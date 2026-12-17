@@ -143,6 +143,12 @@ func TestLanguageNoSourceCopy(t *testing.T) {
 	s.page = PageTasks
 	s.mu.Unlock()
 	han("board")
+	for name, page := range map[string]string{"plugins": PagePlugins, "skills": pageSkills, "mcp": pageMCP, "artifacts": PageArtifacts, "import bot": pageBotImport, "waiting": PageWaiting, "automations": PageAutomations, "issues": PageIssues} {
+		s.mu.Lock()
+		s.page = page
+		s.mu.Unlock()
+		han(name)
+	}
 	for _, id := range []string{"chat-sweep", "chat-state-0", "chat-state-1", "chat-state-2", "chat-state-3", "chat-term"} {
 		openPage(s, v, id)
 		han(id)

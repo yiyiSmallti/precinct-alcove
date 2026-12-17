@@ -56,7 +56,7 @@ func (s *Shell) chooseHost(target hostlink.Target) {
 		var err error
 		h.ports, err = s.forwardStore().Load(target)
 		if err != nil {
-			h.message = err.Error()
+			h.message = tx(err.Error())
 		}
 	}
 }
@@ -191,17 +191,17 @@ func (s *Shell) forwardRows(c *ui.Context, pal *palette) {
 	h := &s.links
 	list, err := hostlink.ParseForwards(h.ports)
 	if err != nil {
-		h.message = err.Error()
+		h.message = tx(err.Error())
 		return
 	}
 	save := func(list []hostlink.Forward) bool {
 		spec := hostlink.JoinForwards(list)
 		if _, err := hostlink.ParseForwards(spec); err != nil {
-			h.message = err.Error()
+			h.message = tx(err.Error())
 			return false
 		}
 		if err := s.forwardStore().Save(h.selected, spec); err != nil {
-			h.message = err.Error()
+			h.message = tx(err.Error())
 			return false
 		}
 		h.ports, h.message = spec, ""
@@ -273,7 +273,7 @@ func (s *Shell) relink(target hostlink.Target, l hostlink.Link) {
 	if target.Kind == "ssh" {
 		var err error
 		if l.Forwards, err = s.forwardStore().Load(target); err != nil {
-			s.links.message = err.Error()
+			s.links.message = tx(err.Error())
 			return
 		}
 	}

@@ -43,7 +43,7 @@ func (s *Shell) openVault(v *wsView, input *string) {
 		if f.owner != nil {
 			f.owner.focus()
 		}
-		s.notice = "请先完成已打开的保险库表单"
+		s.notice = tx("请先完成已打开的保险库表单")
 		return
 	}
 	f := &vaultForm{owner: s.deskFrame, visible: true, ws: v.ws.ID, input: input, create: !store.Exists()}
@@ -57,7 +57,7 @@ func (f *vaultForm) reload(store *vault.Store) {
 	rows, err := store.List(f.ws)
 	*f = vaultForm{owner: f.owner, ask: f.ask, visible: true, ws: f.ws, input: f.input, rows: rows, unlocked: err == nil, generation: f.generation + 1}
 	if err != nil {
-		f.err = err.Error()
+		f.err = tx(err.Error())
 	}
 }
 
@@ -87,7 +87,7 @@ func (s *Shell) unlockVault(f *vaultForm) {
 			}
 			f.busy = false
 			if err != nil {
-				f.err = err.Error()
+				f.err = tx(err.Error())
 				return
 			}
 			f.reload(store)
@@ -190,7 +190,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 					field(tx("HTTPS 接口地址"), "https://api.example.com/orders", &f.entry.URL, false)
 					if button(c, btnPrimary, tx("绑定地址")).Clicked() {
 						if err := store.Bind(f.ws, f.bind, strings.TrimSpace(f.entry.URL)); err != nil {
-							f.err = err.Error()
+							f.err = tx(err.Error())
 						} else {
 							f.reload(store)
 						}
@@ -222,7 +222,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 							err := store.Save(f.ws, e, value, f.replace)
 							clear(value)
 							if err != nil {
-								f.err = err.Error()
+								f.err = tx(err.Error())
 							} else if insert {
 								f.insert(e.Name)
 								open = false
@@ -248,7 +248,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 									}
 									if smallButton(c, btnDanger, tx("确认删除")).Clicked() {
 										if err := store.Delete(f.ws, e.Name); err != nil {
-											f.err = err.Error()
+											f.err = tx(err.Error())
 										} else {
 											f.reload(store)
 										}
@@ -348,7 +348,7 @@ func (f *vaultForm) collect(c *ui.Context, store *vault.Store, note func(string)
 			err := store.Save(f.ws, e, secret, false)
 			clear(secret)
 			if err != nil {
-				f.err = err.Error()
+				f.err = tx(err.Error())
 				return
 			}
 			accepted, open = true, false

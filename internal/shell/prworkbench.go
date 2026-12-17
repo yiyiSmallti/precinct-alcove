@@ -55,7 +55,7 @@ func (s *Shell) prWorkbenchLink(c *ui.Context, pal *palette, v *wsView, tk *task
 	if !s.prLocal(tk) {
 		return
 	}
-	railLink(c, pal, "PR 工作台", false, func() {
+	railLink(c, pal, tx("PR 工作台"), false, func() {
 		p := &tk.pr
 		s.overviewPicked(c, &tk.overview)
 		if tk.side.narrow {
@@ -248,7 +248,7 @@ func (s *Shell) runWorkbench(v *wsView, tk *taskView, q forge.Request) {
 				}
 			case "access":
 				if err == nil {
-					d.note = "令牌已保存到凭据存储"
+					d.note = tx("令牌已保存到凭据存储")
 					d.repo.Provider = access.Provider
 					d.tab = ""
 					p.at = time.Time{}
@@ -309,25 +309,25 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 	ready := !p.busy && !d.busy
 	ui.Column(c).Key("pr-workbench:" + tk.meta.ID).Grow(1).MinHeight(0).Children(func() {
 		ui.Row(c).Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			if smallButton(c, btnGhost, "返回会话").Clicked() {
+			if smallButton(c, btnGhost, tx("返回会话")).Clicked() {
 				d.open = false
 				d.pending = nil
 				d.token = ""
 			}
-			ui.Text(c, "PR 工作台").FontSize(14).FontWeight(600)
+			ui.Text(c, tx("PR 工作台")).FontSize(14).FontWeight(600)
 			if !ready {
-				ui.Text(c, "正在读取或提交…").TextColor(pal.subtle).FontSize(12)
+				ui.Text(c, tx("正在读取或提交…")).TextColor(pal.subtle).FontSize(12)
 			}
 			ui.Spacer(c)
 			if d.pending == nil && d.repo.Web != "" {
 				for _, tab := range []string{"关联", "新建", "凭据"} {
-					if smallUsableButton(c, btnSecondary, tab, ready).Clicked() {
+					if smallUsableButton(c, btnSecondary, tx(tab), ready).Clicked() {
 						d.tab = tab
 						d.note, d.err, d.token = "", "", ""
 						d.found, d.seek, d.sought = nil, "", ""
 					}
 				}
-				if smallUsableButton(c, btnGhost, "刷新", ready).Clicked() {
+				if smallUsableButton(c, btnGhost, tx("刷新"), ready).Clicked() {
 					p.at = time.Time{}
 					d.err, d.note, d.loaded = "", "", ""
 					d.result = forge.Result{}
@@ -363,7 +363,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 				return
 			}
 			if d.tab == "新建" || d.tab == "凭据" || d.tab == "关联" || pr == nil {
-				if d.tab != "" && smallButton(c, btnGhost, "返回分支请求").Clicked() {
+				if d.tab != "" && smallButton(c, btnGhost, tx("返回分支请求")).Clicked() {
 					d.tab, d.token = "", ""
 				}
 				s.prForm(c, pal, v, tk, ready)
@@ -375,7 +375,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 				statusTag(c, pal, m, label)
 				hint(pr.Branch + " → " + pr.Base)
 				if pr.Auto {
-					hint("已开启自动合并")
+					hint(tx("已开启自动合并"))
 				}
 				if prEditable(pr) && d.tab != prEditTab && smallUsableButton(c, btnGhost, tx(prEditTab), ready).Clicked() {
 					// Words typed before are still there.
@@ -385,13 +385,13 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 						d.startEdit(pr)
 					}
 				}
-				if smallButton(c, btnGhost, "在浏览器里打开").Clicked() {
+				if smallButton(c, btnGhost, tx("在浏览器里打开")).Clicked() {
 					s.followLink(nil, pr.URL)
 				}
 				if !tk.isTerminal() {
-					label := "将状态变化写入对话"
+					label := tx("将状态变化写入对话")
 					if p.watch.Enabled {
-						label = "停止写入对话"
+						label = tx("停止写入对话")
 					}
 					if smallUsableButton(c, btnGhost, label, ready).Clicked() {
 						s.runWorkbench(v, tk, forge.Request{PR: pr, Action: "watch"})
@@ -406,12 +406,12 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 				hint(tx("标签：") + strings.Join(names, "、"))
 			}
 			if p.watch.err != nil {
-				hint("无法读取跟踪记录：" + describe(p.watch.err))
+				hint(tx("无法读取跟踪记录：") + describe(p.watch.err))
 			}
 			if pr.Warning != "" {
 				hint(strings.TrimSpace(pr.Warning))
 				if p.watch.Enabled {
-					hint("评审或检查没有读全，这两项的变化暂不写入对话。")
+					hint(tx("评审或检查没有读全，这两项的变化暂不写入对话。"))
 				}
 			}
 			if pr.Note != "" {
@@ -426,7 +426,11 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 					if tab == d.tab {
 						level = btnSecondary
 					}
-					if smallButton(c, level, tab).Clicked() {
+					label := tx(tab)
+					if tab == "提交" { // the commits, not the verb
+						label = txAs("提交", "commits")
+					}
+					if smallButton(c, level, label).Clicked() {
 						d.tab, d.expanded, d.note, d.err = tab, "", "", ""
 						d.found, d.seek, d.sought = nil, "", ""
 					}
@@ -448,7 +452,7 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 					hint(d.result.Note)
 				}
 				if len(d.result.Items) == 0 {
-					hint("暂无" + d.tab)
+					hint(fmt.Sprintf(tx("暂无%s"), tx(d.tab)))
 				}
 				if d.page > 0 || d.result.More {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -456,11 +460,11 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 							d.expanded = ""
 							s.runWorkbench(v, tk, forge.Request{Action: action, PR: pr, Repo: d.repo, Page: page})
 						}
-						if smallUsableButton(c, btnSecondary, "上一页", ready && d.page > 0).Clicked() {
+						if smallUsableButton(c, btnSecondary, tx("上一页"), ready && d.page > 0).Clicked() {
 							change(d.page - 1)
 						}
-						hint(fmt.Sprintf("第 %d 页", d.page+1))
-						if smallUsableButton(c, btnSecondary, "下一页", ready && d.result.More).Clicked() {
+						hint(fmt.Sprintf(tx("第 %d 页"), d.page+1))
+						if smallUsableButton(c, btnSecondary, tx("下一页"), ready && d.result.More).Clicked() {
 							change(d.page + 1)
 						}
 					})
@@ -496,9 +500,9 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 				s.prReviewers(c, pal, v, tk, ready)
 				for _, cm := range pr.Comments {
 					if cm.Review != "" {
-						label := "已批准"
+						label := tx("已批准")
 						if cm.Review == "changes_requested" {
-							label = "要求修改"
+							label = tx("要求修改")
 						}
 						railLine(c, pal, cm.Author, label, false)
 					}

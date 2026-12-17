@@ -58,11 +58,11 @@ func (s *Shell) botShareRail(c *ui.Context, pal *palette, ct app.Contact) {
 	t := c.Theme()
 	st := s.botExport(ct)
 	ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-	railGroup(c, pal, "分享")
-	ui.Text(c, "导出为 .alcovebot 文件，只含设定、人设和试跑用例，不含记忆。").
+	railGroup(c, pal, tx("分享"))
+	ui.Text(c, tx("导出为 .alcovebot 文件，只含设定、人设和试跑用例，不含记忆。")).
 		FontSize(11.5).TextColor(pal.subtle).LineHeight(1.45)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
-		if usableButton(c, btnSecondary, "导出并分享…", !st.busy).Key("bot-export").Clicked() && !st.busy {
+		if usableButton(c, btnSecondary, tx("导出并分享…"), !st.busy).Key("bot-export").Clicked() && !st.busy {
 			s.exportBot(ct)
 		}
 		if st.busy {
@@ -74,11 +74,11 @@ func (s *Shell) botShareRail(c *ui.Context, pal *palette, ct app.Contact) {
 	}
 	if st.path != "" {
 		ui.Column(c).Gap(4).Padding(4, 0, 0).Children(func() {
-			ui.Text(c, "已导出："+filepath.Base(st.path)).
+			ui.Text(c, fmt.Sprintf(tx("已导出：%s"), filepath.Base(st.path))).
 				FontSize(11.5).TextColor(t.TextMuted).Tooltip(st.path).Selectable()
 			if s.Reveal != nil {
 				path := st.path
-				railInlineLink(c, pal, "bot-export-reveal", "在文件夹中显示", func() {
+				railInlineLink(c, pal, "bot-export-reveal", tx("在文件夹中显示"), func() {
 					go s.Reveal(path)
 				})
 			}
@@ -103,7 +103,7 @@ func (s *Shell) exportBot(ct app.Contact) {
 		if err != nil {
 			s.post(func() {
 				st.busy = false
-				st.err = "导出失败：" + describe(err)
+				st.err = fmt.Sprintf(tx("导出失败：%s"), describe(err))
 			})
 			return
 		}
@@ -111,7 +111,7 @@ func (s *Shell) exportBot(ct app.Contact) {
 		if err != nil {
 			s.post(func() {
 				st.busy = false
-				st.err = "导出失败：" + describe(err)
+				st.err = fmt.Sprintf(tx("导出失败：%s"), describe(err))
 			})
 			return
 		}
@@ -125,7 +125,7 @@ func (s *Shell) exportBot(ct app.Contact) {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			s.post(func() {
 				st.busy = false
-				st.err = "写入文件失败：" + describe(err)
+				st.err = fmt.Sprintf(tx("写入文件失败：%s"), describe(err))
 			})
 			return
 		}
@@ -150,7 +150,7 @@ func (s *Shell) importBotFile() {
 		if err != nil {
 			s.post(func() {
 				s.bots.importing = false
-				s.notice = "选择文件失败：" + describe(err)
+				s.notice = fmt.Sprintf(tx("选择文件失败：%s"), describe(err))
 			})
 			return
 		}
@@ -162,7 +162,7 @@ func (s *Shell) importBotFile() {
 		if err != nil {
 			s.post(func() {
 				s.bots.importing = false
-				s.notice = "读取文件失败：" + describe(err)
+				s.notice = fmt.Sprintf(tx("读取文件失败：%s"), describe(err))
 			})
 			return
 		}
@@ -171,7 +171,7 @@ func (s *Shell) importBotFile() {
 			s.bots.importing = false
 			if err != nil {
 				s.bots.importErr = describe(err)
-				s.notice = "导入失败：" + describe(err)
+				s.notice = fmt.Sprintf(tx("导入失败：%s"), describe(err))
 				return
 			}
 			s.bots.draftErr = ""
@@ -199,10 +199,10 @@ func (s *Shell) importBotFile() {
 func (s *Shell) botImportView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	topBar(c, pal, func() {
-		pageTitle(c, "导入与下发的 Bot")
+		pageTitle(c, tx("导入与下发的 Bot"))
 		ui.Spacer(c)
 		if s.App != nil && s.PickBotFile != nil {
-			if usableButton(c, btnSecondary, "导入 .alcovebot…", !s.bots.importing).Key("import-bot-top").Clicked() && !s.bots.importing {
+			if usableButton(c, btnSecondary, tx("导入 .alcovebot…"), !s.bots.importing).Key("import-bot-top").Clicked() && !s.bots.importing {
 				s.importBotFile()
 			}
 		}
@@ -211,18 +211,18 @@ func (s *Shell) botImportView(c *ui.Context, pal *palette) {
 		ui.Column(c).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 				if s.bots.importOrgProblem != "" {
-					ui.Text(c, "组织下发的 Bot 暂不可用："+s.bots.importOrgProblem).
+					ui.Text(c, fmt.Sprintf(tx("组织下发的 Bot 暂不可用：%s"), s.bots.importOrgProblem)).
 						FontSize(12.5).TextColor(pal.waiting)
 				}
 				if s.bots.importErr != "" {
-					ui.Text(c, "上次导入失败："+s.bots.importErr).
+					ui.Text(c, fmt.Sprintf(tx("上次导入失败：%s"), s.bots.importErr)).
 						FontSize(12.5).TextColor(t.Danger)
 				}
 				if len(s.bots.imports) == 0 {
-					emptyState(c, icChat, pal.subtle, "没有待确认的 Bot",
-						"选择别人分享的 .alcovebot 文件，确认权限后即可加为联系人。", func() {
+					emptyState(c, icChat, pal.subtle, tx("没有待确认的 Bot"),
+						tx("选择别人分享的 .alcovebot 文件，确认权限后即可加为联系人。"), func() {
 							if s.App != nil && s.PickBotFile != nil {
-								if usableButton(c, btnPrimary, "选择 .alcovebot 文件…", !s.bots.importing).Clicked() && !s.bots.importing {
+								if usableButton(c, btnPrimary, tx("选择 .alcovebot 文件…"), !s.bots.importing).Clicked() && !s.bots.importing {
 									s.importBotFile()
 								}
 							}
@@ -249,7 +249,7 @@ func (s *Shell) confirmImport(pg bots.Page, ticks map[string]bool) {
 		s.post(func() {
 			s.bots.confirming = ""
 			if err != nil {
-				s.bots.draftErr = err.Error()
+				s.bots.draftErr = tx(err.Error())
 			} else {
 				delete(s.bots.ticks, pg.Draft)
 				s.bots.imports = removeImportPage(s.bots.imports, pg.Draft)
@@ -274,7 +274,7 @@ func (s *Shell) declineImport(pg bots.Page) {
 		s.post(func() {
 			s.bots.confirming = ""
 			if err != nil {
-				s.bots.draftErr = err.Error()
+				s.bots.draftErr = tx(err.Error())
 			} else {
 				delete(s.bots.ticks, pg.Draft)
 				s.bots.imports = removeImportPage(s.bots.imports, pg.Draft)
@@ -297,13 +297,13 @@ func removeImportPage(list []bots.Page, draft string) []bots.Page {
 // botImportHeading returns the eyebrow label for an add-contact confirmation card.
 func botImportHeading(pg bots.Page, imported bool) string {
 	if !imported {
-		return "加为联系人？"
+		return tx("加为联系人？")
 	}
 	if pg.Source == bots.SourceOrg {
-		return "组织下发 · 加为联系人？"
+		return tx("组织下发 · 加为联系人？")
 	}
 	if pg.Origin != "" {
-		return fmt.Sprintf("来自 %s · 加为联系人？", pg.Origin)
+		return fmt.Sprintf(tx("来自 %s · 加为联系人？"), pg.Origin)
 	}
-	return "导入 Bot · 加为联系人？"
+	return tx("导入 Bot · 加为联系人？")
 }

@@ -15,7 +15,7 @@ import (
 func (s *Shell) drawSpaceParents(c *ui.Context, d *spaceSheet) {
 	t := s.spaceTask(d.task)
 	if t == nil {
-		spaceHint(c, "任务已移除")
+		spaceHint(c, tx("任务已移除"))
 		return
 	}
 	cards := s.spaceCards()
@@ -35,15 +35,15 @@ func (s *Shell) drawSpaceParents(c *ui.Context, d *spaceSheet) {
 		}
 		q = q[1:]
 	}
-	spaceHint(c, "为「"+taskTitle(t)+"」选择父任务。父任务可统一查看子任务的仓库改动。")
-	ui.TextInput(c, &d.search).Label("搜索父任务").Placeholder("搜索项目或任务名称")
+	spaceHint(c, fmt.Sprintf(tx("为「%s」选择父任务。父任务可统一查看子任务的仓库改动。"), taskTitle(t)))
+	ui.TextInput(c, &d.search).Label(tx("搜索父任务")).Placeholder(tx("搜索项目或任务名称"))
 	choose := func(ref tasks.Ref) {
 		p := t.meta.Placement
 		p.Parent = ref
 		s.setPlacement(d.task, p)
 		d.open = false
 	}
-	if t.meta.Placement.Parent.ID != "" && button(c, btnSecondary, "解除父子关系").Clicked() {
+	if t.meta.Placement.Parent.ID != "" && button(c, btnSecondary, tx("解除父子关系")).Clicked() {
 		choose(tasks.Ref{})
 	}
 	for _, card := range cards {
@@ -54,10 +54,10 @@ func (s *Shell) drawSpaceParents(c *ui.Context, d *spaceSheet) {
 		ui.Row(c).Key(card.ref).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, label).FontSize(13).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 			if t.meta.Placement.Parent == card.ref {
-				if smallButton(c, btnGhost, "打开父任务").Clicked() {
+				if smallButton(c, btnGhost, tx("打开父任务")).Clicked() {
 					s.openSpaceCard(d, card.ref)
 				}
-			} else if smallButton(c, btnSecondary, "设为父任务").Label("设为父任务 " + label).Clicked() {
+			} else if smallButton(c, btnSecondary, tx("设为父任务")).Label(fmt.Sprintf(tx("设为父任务 %s"), label)).Clicked() {
 				choose(card.ref)
 			}
 		})
@@ -124,17 +124,17 @@ func (s *Shell) readSpaceRepos(d *spaceSheet) {
 func (s *Shell) drawSpaceRepos(c *ui.Context, pal *palette, d *spaceSheet) {
 	t := s.spaceTask(d.task)
 	if t == nil {
-		spaceHint(c, "任务已移除")
+		spaceHint(c, tx("任务已移除"))
 		return
 	}
-	spaceHint(c, "挂载会在所选项目新建独立副本及子任务。打开子任务即可在该仓库中工作。解除关联不会删除文件。")
+	spaceHint(c, tx("挂载会在所选项目新建独立副本及子任务。打开子任务即可在该仓库中工作。解除关联不会删除文件。"))
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, taskTitle(t)).FontSize(13).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		if usableButton(c, btnSecondary, "刷新改动", !d.busy).Clicked() {
+		if usableButton(c, btnSecondary, tx("刷新改动"), !d.busy).Clicked() {
 			s.readSpaceRepos(d)
 		}
 		if !t.isTerminal() {
-			usableButton(c, btnPrimary, "挂载仓库", !d.busy).PopoverMenuButton(func(m *ui.Menu) {
+			usableButton(c, btnPrimary, tx("挂载仓库"), !d.busy).PopoverMenuButton(func(m *ui.Menu) {
 				count := 0
 				for _, w := range s.projects() {
 					if w.ID == d.task.Workspace || w.OwnerName() != workspace.Personal {
@@ -167,7 +167,7 @@ func (s *Shell) drawSpaceRepos(c *ui.Context, pal *palette, d *spaceSheet) {
 					}
 				}
 				if count == 0 {
-					m.Item("请先添加其他个人仓库").Disabled(true)
+					m.Item(tx("请先添加其他个人仓库")).Disabled(true)
 				}
 			})
 		}
@@ -177,13 +177,13 @@ func (s *Shell) drawSpaceRepos(c *ui.Context, pal *palette, d *spaceSheet) {
 		ui.Column(c).Key(card.ref).Padding(12).Radius(radM).Border(1, pal.edge).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, card.project+" / "+card.meta.Title).FontSize(13).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				if card.ref != d.task && smallUsableButton(c, btnGhost, "解除关联", !d.busy).Clicked() {
+				if card.ref != d.task && smallUsableButton(c, btnGhost, tx("解除关联"), !d.busy).Clicked() {
 					p := card.meta.Placement
 					p.Parent = tasks.Ref{}
 					s.setPlacement(card.ref, p)
 					s.readSpaceRepos(d)
 				}
-				if smallButton(c, btnSecondary, "打开任务").Clicked() {
+				if smallButton(c, btnSecondary, tx("打开任务")).Clicked() {
 					s.openSpaceCard(d, card.ref)
 				}
 			})
@@ -192,14 +192,14 @@ func (s *Shell) drawSpaceRepos(c *ui.Context, pal *palette, d *spaceSheet) {
 				return
 			}
 			if r.diff == nil {
-				spaceHint(c, "此任务没有独立副本")
+				spaceHint(c, tx("此任务没有独立副本"))
 				return
 			}
 			wt := card.meta.Worktree
-			spaceHint(c, fmt.Sprintf("%s · %d 个文件 · %s", wt.Branch, len(r.diff.Files), wt.Path))
+			spaceHint(c, fmt.Sprintf(tx("%s · %d 个文件 · %s"), wt.Branch, len(r.diff.Files), wt.Path))
 			for _, f := range r.diff.Files {
 				key := wt.Path + "\x00" + f.Path
-				row := ui.Row(c).Key(key).Gap(8).Padding(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label("展开 " + f.Path)
+				row := ui.Row(c).Key(key).Gap(8).Padding(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("展开 %s"), f.Path))
 				if row.Hovered() {
 					row.Background(pal.hover)
 				}
@@ -216,9 +216,9 @@ func (s *Shell) drawSpaceRepos(c *ui.Context, pal *palette, d *spaceSheet) {
 				}
 				switch {
 				case f.Binary:
-					spaceHint(c, "二进制文件")
+					spaceHint(c, tx("二进制文件"))
 				case f.TooBig:
-					spaceHint(c, "文件太大，未显示")
+					spaceHint(c, tx("文件太大，未显示"))
 				default:
 					s.drawDiff(c, pal, diffDraw{lines: linediff.Patch(f.Text), path: f.Path, noHead: true, key: key, open: d.expanded, fold: diffFold})
 				}

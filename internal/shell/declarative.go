@@ -331,7 +331,7 @@ func (s *Shell) submitWithTimeout(plugin, id string, f *settingsForm, action str
 				}
 			}
 			if action == "submit" {
-				f.status = "已保存"
+				f.status = tx("已保存")
 			}
 		})
 	}()

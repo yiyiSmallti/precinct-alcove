@@ -40,7 +40,7 @@ func (s *Shell) networkProxyRows(c *ui.Context, pal *palette) {
 				no := d.noProxy
 				p := netproxy.Settings{Mode: []string{"", "manual", "off"}[d.mode], URL: d.url, NoProxy: &no}
 				if err := p.Validate(); err != nil {
-					d.err = err.Error()
+					d.err = tx(err.Error())
 				} else {
 					d.err = ""
 					s.settings.NetworkProxy = p

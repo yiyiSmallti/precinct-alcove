@@ -26,13 +26,13 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			line(q.Comment.Author + " · " + q.Comment.Path + "  " + clip(q.Comment.Body, 400))
 		}
 		if q.Check.Name != "" {
-			line(q.Check.Name + " · " + q.Check.Job)
+			line(txOnly(q.Check.Name, "流水线", "构建") + " · " + q.Check.Job)
 			if q.Action == "rerun" && q.Check.Workflow {
-				line("将重跑本次工作流中所有失败的任务。")
+				line(tx("将重跑本次工作流中所有失败的任务。"))
 			}
 		}
 		if tk.pr.pr == nil || p.URL != tk.pr.pr.URL || p.Head != tk.pr.pr.Head || p.Base != tk.pr.pr.Base || p.State != tk.pr.pr.State {
-			line("请求已更新，请返回重新核对。")
+			line(tx("请求已更新，请返回重新核对。"))
 			ready = false
 		}
 	}
@@ -41,13 +41,13 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	}
 	switch q.Action {
 	case "access":
-		line("将为此仓库保存或替换 " + forge.ProviderName(d.provider) + " 访问令牌。")
+		line(fmt.Sprintf(tx("将为此仓库保存或替换 %s 访问令牌。"), forge.ProviderName(d.provider)))
 	case "lookup":
 		if q.Title == "" {
-			line("按当前分支查找并替换本会话的关联。")
+			line(tx("按当前分支查找并替换本会话的关联。"))
 		} else {
 			link, _ := prLinkOf(q.Repo, q.Title)
-			line("将此会话关联到 " + link)
+			line(fmt.Sprintf(tx("将此会话关联到 %s"), link))
 		}
 	case "edit":
 		if q.Title != q.PR.Title {
@@ -72,7 +72,7 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		}
 		title := q.Title
 		if q.Draft {
-			title = "草稿 · " + title
+			title = tx("草稿") + " · " + title
 		}
 		line(title + " · " + q.Repo.Branch + " → " + q.Base)
 		if len(d.asked) > 0 {
@@ -80,10 +80,10 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			for _, who := range d.asked {
 				names = append(names, who.Name)
 			}
-			line("邀请 " + strings.Join(names, "、"))
+			line(fmt.Sprintf(tx("邀请 %s"), strings.Join(names, tx("、"))))
 		}
 	case "fix":
-		line("以下内容会追加到输入框。请检查是否含有敏感信息，再发送给代理。")
+		line(tx("以下内容会追加到输入框。请检查是否含有敏感信息，再发送给代理。"))
 	case "auto":
 		if q.PR.Forge == "bitbucket" {
 			if d.noApproval {
@@ -94,25 +94,25 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			line(tx("没有检查的请求会在 5 分钟后合并。需要 Alcove 开着，重启后继续等待。有新提交、目标分支改变或会话被删除时取消。"))
 			break
 		}
-		line("条件满足后，平台可直接合并此请求。没有需要等待的检查时，会立刻合并。")
+		line(tx("条件满足后，平台可直接合并此请求。没有需要等待的检查时，会立刻合并。"))
 	case "changes":
-		line("此操作会更新远端仓库。")
+		line(tx("此操作会更新远端仓库。"))
 		if q.PR.Forge == "gitlab" {
-			line("你在 GitLab 上还没提交的评审草稿会一起发出。")
+			line(tx("你在 GitLab 上还没提交的评审草稿会一起发出。"))
 		}
 	case "rerun":
-		line("此操作会更新远端仓库。")
+		line(tx("此操作会更新远端仓库。"))
 		if q.PR.Forge == "bitbucket" {
-			line("Bitbucket 会按同一目标新开一条流水线。")
+			line(tx("Bitbucket 会按同一目标新开一条流水线。"))
 		}
 	default:
-		line("此操作会更新远端仓库。")
+		line(tx("此操作会更新远端仓库。"))
 	}
 	if q.Body != "" {
 		liveBox(c, pal, q.Body, false, false)
 	}
 	ui.Row(c).Gap(8).Children(func() {
-		if smallButton(c, btnSecondary, "取消").Clicked() {
+		if smallButton(c, btnSecondary, tx("取消")).Clicked() {
 			d.pending = nil
 		}
 		level := btnPrimary
@@ -143,11 +143,11 @@ func (s *Shell) prForm(c *ui.Context, pal *palette, v *wsView, tk *taskView, rea
 	d := tk.pr.desk
 	hint := func(text string) { ui.Text(c, text).FontSize(13).TextColor(pal.subtle) }
 	field := func(value *string, label string) {
-		textField(c.Key(label), pal, value, btnM, true).Label(label).Placeholder(label)
+		textField(c.Key(label), pal, value, btnM, true).Label(tx(label)).Placeholder(tx(label))
 	}
 	switch d.tab {
 	case "凭据":
-		hint("令牌仅保存在本机凭据存储，按仓库使用。")
+		hint(tx("令牌仅保存在本机凭据存储，按仓库使用。"))
 		if d.repo.Provider == forge.Gitea || d.repo.Provider == "gitlab" && !strings.HasPrefix(d.repo.Web, "https://gitlab.com/") {
 			ui.Row(c).Gap(8).Children(func() {
 				for _, k := range []string{forge.Gitea, "gitlab"} {
@@ -165,39 +165,39 @@ func (s *Shell) prForm(c *ui.Context, pal *palette, v *wsView, tk *taskView, rea
 		case "bitbucket":
 			field(&d.user, "账户邮箱（使用仓库访问令牌时留空）")
 		case "github":
-			hint("需要安装 gh。已有 gh 登录时可直接使用。")
+			hint(tx("需要安装 gh。已有 gh 登录时可直接使用。"))
 		case forge.Gitea:
-			hint("默认使用 Git 中的凭据。")
+			hint(tx("默认使用 Git 中的凭据。"))
 		case "azure":
-			hint("填写 Azure DevOps 个人访问令牌（PAT）。")
+			hint(tx("填写 Azure DevOps 个人访问令牌（PAT）。"))
 		}
-		textField(c.Key("pr-secret"), pal, &d.token, btnM, true).Password().Label("访问令牌").Placeholder("访问令牌")
-		if smallUsableButton(c, btnPrimary, "保存令牌", ready && strings.TrimSpace(d.token) != "").Clicked() {
+		textField(c.Key("pr-secret"), pal, &d.token, btnM, true).Password().Label(tx("访问令牌")).Placeholder(tx("访问令牌"))
+		if smallUsableButton(c, btnPrimary, tx("保存令牌"), ready && strings.TrimSpace(d.token) != "").Clicked() {
 			d.ask("access", nil, forge.Comment{}, forge.Check{})
 		}
 	case "关联":
-		hint("填写此仓库的 PR 或 MR 编号。请求在上游仓库时，粘贴它的完整链接。留空时重新查找当前分支。")
+		hint(tx("填写此仓库的 PR 或 MR 编号。请求在上游仓库时，粘贴它的完整链接。留空时重新查找当前分支。"))
 		field(&d.number, "请求编号或链接")
 		link, _ := prLinkOf(d.repo, d.number)
-		if smallUsableButton(c, btnPrimary, "关联请求", ready && (strings.TrimSpace(d.number) == "" || link != "")).Clicked() {
+		if smallUsableButton(c, btnPrimary, tx("关联请求"), ready && (strings.TrimSpace(d.number) == "" || link != "")).Clicked() {
 			d.ask("lookup", nil, forge.Comment{}, forge.Check{})
 			d.pending.Title = strings.TrimSpace(d.number)
 		}
 	case "新建":
-		hint("源分支须已推送到 origin。工作台不会自动推送。")
+		hint(tx("源分支须已推送到 origin。工作台不会自动推送。"))
 		if d.repo.Branch == "" {
-			hint("当前未检出分支")
+			hint(tx("当前未检出分支"))
 			return
 		}
 		s.prTargets(c, pal, v, tk, ready)
 		field(&d.title, "标题")
 		field(&d.base, "目标分支")
 		s.prBranches(c, pal, v, tk, nil, &d.base, ready)
-		well(c, pal).Padding(8).Children(func() { bareArea(c.Key("pr-description"), &d.description, 13, 4).Placeholder("说明（可选）") })
+		well(c, pal).Padding(8).Children(func() { bareArea(c.Key("pr-description"), &d.description, 13, 4).Placeholder(tx("说明（可选）")) })
 		for i, who := range d.asked {
 			ui.Row(c).Key("asked:" + who.ID).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "审阅人 "+who.Name).FontSize(13).Selectable()
-				if smallButton(c, btnGhost, "移除").Clicked() {
+				ui.Text(c, fmt.Sprintf(tx("审阅人 %s"), who.Name)).FontSize(13).Selectable()
+				if smallButton(c, btnGhost, tx("移除")).Clicked() {
 					d.asked = append(d.asked[:i:i], d.asked[i+1:]...)
 				}
 			})
@@ -208,13 +208,13 @@ func (s *Shell) prForm(c *ui.Context, pal *palette, v *wsView, tk *taskView, rea
 			}
 			d.found, d.seek, d.sought = nil, "", ""
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() { toggle(c, &d.draft).Label("草稿"); ui.Text(c, "草稿").FontSize(13) })
-		if smallUsableButton(c, btnPrimary, "创建请求", ready && strings.TrimSpace(d.title) != "" && strings.TrimSpace(d.base) != "" && (d.target != "" || d.base != d.repo.Branch)).Clicked() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() { toggle(c, &d.draft).Label(tx("草稿")); ui.Text(c, tx("草稿")).FontSize(13) })
+		if smallUsableButton(c, btnPrimary, tx("创建请求"), ready && strings.TrimSpace(d.title) != "" && strings.TrimSpace(d.base) != "" && (d.target != "" || d.base != d.repo.Branch)).Clicked() {
 			d.ask("create", nil, forge.Comment{}, forge.Check{})
 		}
 	default:
 		if ready && tk.pr.err == "" {
-			hint("当前分支没有关联请求，可以新建或按编号关联。")
+			hint(tx("当前分支没有关联请求，可以新建或按编号关联。"))
 		}
 	}
 }
@@ -226,7 +226,7 @@ func (s *Shell) prDiscussion(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	}
 	if n := len(prOpenComments(pr)); n > 1 && s.canPRFix(tk) {
 		ui.Row(c).Children(func() {
-			if smallButton(c, btnSecondary, fmt.Sprintf("把 %d 条未解决的评论交给代理", n)).Clicked() {
+			if smallButton(c, btnSecondary, fmt.Sprintf(tx("把 %d 条未解决的评论交给代理"), n)).Clicked() {
 				d.ask("fixComments", pr, forge.Comment{}, forge.Check{})
 			}
 		})
@@ -239,12 +239,12 @@ func (s *Shell) prDiscussion(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 					ui.Text(c, cm.Path).FontSize(12).TextColor(pal.subtle).Selectable()
 				}
 				if cm.Review == "approved" {
-					markTag(c, pal, pal.done, "已批准")
+					markTag(c, pal, pal.done, tx("已批准"))
 				} else if cm.Review == "changes_requested" {
-					markTag(c, pal, pal.waiting, "要求修改")
+					markTag(c, pal, pal.waiting, tx("要求修改"))
 				}
 				if cm.Resolved {
-					markTag(c, pal, pal.done, "已解决")
+					markTag(c, pal, pal.done, tx("已解决"))
 				}
 				if !cm.At.IsZero() {
 					ui.Text(c, when(cm.At)).FontSize(12).TextColor(pal.subtle)
@@ -255,10 +255,10 @@ func (s *Shell) prDiscussion(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			}
 			ui.Row(c).Wrap().Gap(8).Children(func() {
 				if cm.Thread != "" {
-					if smallButton(c, btnSecondary, "回复").Clicked() {
+					if smallButton(c, btnSecondary, tx("回复")).Clicked() {
 						d.reply = cm
 					}
-				} else if cm.Body != "" && smallButton(c, btnSecondary, "引用回复").Clicked() {
+				} else if cm.Body != "" && smallButton(c, btnSecondary, tx("引用回复")).Clicked() {
 					d.reply = cm
 				}
 				if cm.Resolvable {
@@ -270,7 +270,7 @@ func (s *Shell) prDiscussion(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 						d.ask(op, pr, cm, forge.Check{})
 					}
 				}
-				if cm.Body != "" && s.canPRFix(tk) && smallButton(c, btnGhost, "交给代理修复").Clicked() {
+				if cm.Body != "" && s.canPRFix(tk) && smallButton(c, btnGhost, tx("交给代理修复")).Clicked() {
 					d.ask("fix", pr, cm, forge.Check{})
 				}
 			})
@@ -278,13 +278,13 @@ func (s *Shell) prDiscussion(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	}
 	if d.reply.ID != "" {
 		ui.Row(c).Gap(8).Children(func() {
-			overviewLine(c, "回复 "+d.reply.Author+" · "+d.reply.Body)
-			if smallButton(c, btnGhost, "取消回复").Clicked() {
+			overviewLine(c, fmt.Sprintf(tx("回复 %s"), d.reply.Author)+" · "+d.reply.Body)
+			if smallButton(c, btnGhost, tx("取消回复")).Clicked() {
 				d.reply = forge.Comment{}
 			}
 		})
 	}
-	well(c, pal).Padding(8).Children(func() { bareArea(c.Key("pr-reply"), &d.body, 13, 3).Placeholder("输入评论或评审意见") })
+	well(c, pal).Padding(8).Children(func() { bareArea(c.Key("pr-reply"), &d.body, 13, 3).Placeholder(tx("输入评论或评审意见")) })
 	ui.Row(c).Gap(8).Wrap().Children(func() {
 		action := "comment"
 		if d.reply.Thread != "" {
@@ -298,10 +298,10 @@ func (s *Shell) prDiscussion(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		}
 		// GitHub and Gitea take no request for changes without its reason.
 		reason := strings.TrimSpace(d.body) != "" || pr.Forge != "github" && pr.Forge != forge.Gitea
-		if smallUsableButton(c, btnSecondary, "请求修改", ready && reason).Clicked() {
+		if smallUsableButton(c, btnSecondary, tx("请求修改"), ready && reason).Clicked() {
 			d.ask("changes", pr, forge.Comment{}, forge.Check{})
 		}
-		if smallUsableButton(c, btnSecondary, "批准", ready).Clicked() {
+		if smallUsableButton(c, btnSecondary, tx("批准"), ready).Clicked() {
 			d.ask("approve", pr, forge.Comment{}, forge.Check{})
 		}
 	})
@@ -313,7 +313,7 @@ func (s *Shell) canPRFix(tk *taskView) bool {
 
 func (s *Shell) prChecks(c *ui.Context, pal *palette, v *wsView, tk *taskView, ready bool) {
 	d, pr := tk.pr.desk, tk.pr.pr
-	ui.Text(c, fmt.Sprintf("检查通过 %d / %d", pr.Passed(), len(pr.Checks))).FontSize(13)
+	ui.Text(c, fmt.Sprintf(tx("检查通过 %d / %d"), pr.Passed(), len(pr.Checks))).FontSize(13)
 	failed := 0
 	for _, ck := range pr.Checks {
 		if ck.State == "failure" {
@@ -322,7 +322,7 @@ func (s *Shell) prChecks(c *ui.Context, pal *palette, v *wsView, tk *taskView, r
 	}
 	if failed > 1 && s.canPRFix(tk) {
 		ui.Row(c).Children(func() {
-			if smallButton(c, btnSecondary, fmt.Sprintf("把 %d 项失败的检查交给代理", failed)).Clicked() {
+			if smallButton(c, btnSecondary, fmt.Sprintf(tx("把 %d 项失败的检查交给代理"), failed)).Clicked() {
 				d.ask("fixChecks", pr, forge.Comment{}, forge.Check{})
 			}
 		})
@@ -331,22 +331,22 @@ func (s *Shell) prChecks(c *ui.Context, pal *palette, v *wsView, tk *taskView, r
 		ui.Column(c).Key(fmt.Sprintf("pr-check-%d", i)).Gap(8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				stateMark(c, pal, checkMark(ck.State))
-				ui.Text(c, ck.Name).FontSize(13).Selectable()
-				if ck.URL != "" && smallButton(c, btnGhost, "详情").Clicked() {
+				ui.Text(c, txOnly(ck.Name, "流水线", "构建")).FontSize(13).Selectable()
+				if ck.URL != "" && smallButton(c, btnGhost, tx("详情")).Clicked() {
 					s.followLink(nil, ck.URL)
 				}
 				if ck.State != "failure" {
 					return
 				}
 				if ck.Job != "" {
-					if smallUsableButton(c, btnSecondary, "失败日志", ready).Clicked() {
+					if smallUsableButton(c, btnSecondary, tx("失败日志"), ready).Clicked() {
 						s.runWorkbench(v, tk, forge.Request{Repo: d.repo, PR: pr, Action: "log", Check: ck})
 					}
-					if smallUsableButton(c, btnSecondary, "重跑检查", ready).Clicked() {
+					if smallUsableButton(c, btnSecondary, tx("重跑检查"), ready).Clicked() {
 						d.ask("rerun", pr, forge.Comment{}, ck)
 					}
 				}
-				if s.canPRFix(tk) && smallButton(c, btnGhost, "交给代理修复").Clicked() {
+				if s.canPRFix(tk) && smallButton(c, btnGhost, tx("交给代理修复")).Clicked() {
 					d.ask("fix", pr, forge.Comment{}, ck)
 				}
 			})
@@ -364,14 +364,14 @@ func (d *prWorkbench) prMerge(c *ui.Context, pal *palette, pr *forge.PR, ready b
 		}
 	}
 	if pr.State == "merged" {
-		ui.Text(c, "此请求已合并").FontSize(13)
+		ui.Text(c, tx("此请求已合并")).FontSize(13)
 		return
 	}
 	if pr.State == "closed" {
 		if pr.Forge != "bitbucket" {
 			action("reopen", true)
 		} else {
-			ui.Text(c, "已拒绝的请求需要重新创建").FontSize(13)
+			ui.Text(c, tx("已拒绝的请求需要重新创建")).FontSize(13)
 		}
 		return
 	}
@@ -423,12 +423,12 @@ func (s *Shell) prReviewers(c *ui.Context, pal *palette, v *wsView, tk *taskView
 		d.pending.Person = who
 	}
 	if len(pr.Reviewers) == 0 {
-		ui.Text(c, "暂无指派的审阅人").FontSize(13).TextColor(pal.subtle)
+		ui.Text(c, tx("暂无指派的审阅人")).FontSize(13).TextColor(pal.subtle)
 	}
 	for i, name := range pr.Reviewers {
 		ui.Row(c).Key(fmt.Sprintf("reviewer:%d", i)).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, name).FontSize(13).Selectable()
-			if pr.State == "open" && i < len(pr.People) && pr.People[i].ID != "" && smallUsableButton(c, btnGhost, "移除", ready).Label("移除 "+name).Clicked() {
+			if pr.State == "open" && i < len(pr.People) && pr.People[i].ID != "" && smallUsableButton(c, btnGhost, tx("移除"), ready).Label(fmt.Sprintf(tx("移除 %s"), name)).Clicked() {
 				ask("uninvite", pr.People[i])
 			}
 		})
@@ -443,16 +443,16 @@ func (s *Shell) prReviewers(c *ui.Context, pal *palette, v *wsView, tk *taskView
 func (s *Shell) prSeek(c *ui.Context, pal *palette, v *wsView, tk *taskView, pr *forge.PR, ready bool, pick func(forge.Person)) {
 	d := tk.pr.desk
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		textField(c.Key("pr-seek"), pal, &d.seek, btnM, true).Label("查找审阅人").Placeholder("审阅人的姓名或账号").Grow(1).MinWidth(0)
+		textField(c.Key("pr-seek"), pal, &d.seek, btnM, true).Label(tx("查找审阅人")).Placeholder(tx("审阅人的姓名或账号")).Grow(1).MinWidth(0)
 		text := strings.TrimSpace(d.seek)
-		if smallUsableButton(c, btnSecondary, "查找", ready && text != "").Clicked() {
+		if smallUsableButton(c, btnSecondary, tx("查找"), ready && text != "").Clicked() {
 			s.runWorkbench(v, tk, forge.Request{Repo: d.repo, PR: pr, Action: "people", Title: text, Target: d.target})
 		}
 	})
 	row := func(who forge.Person, label string) {
 		ui.Row(c).Key("found:" + who.ID).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(13).Selectable()
-			if smallUsableButton(c, btnGhost, "选择", ready).Label("选择 " + who.Name).Clicked() {
+			if smallUsableButton(c, btnGhost, tx("选择"), ready).Label(fmt.Sprintf(tx("选择 %s"), who.Name)).Clicked() {
 				pick(who)
 			}
 		})
@@ -464,11 +464,11 @@ func (s *Shell) prSeek(c *ui.Context, pal *palette, v *wsView, tk *taskView, pr 
 		row(who, who.Name)
 	}
 	if d.sought != "" && len(d.found) == 0 {
-		ui.Text(c, "没有找到「"+d.sought+"」").FontSize(13).TextColor(pal.subtle)
+		ui.Text(c, fmt.Sprintf(tx("没有找到「%s」"), d.sought)).FontSize(13).TextColor(pal.subtle)
 	}
 	// A team, or someone the search does not list: by id.
 	if typed != "" && !listed {
-		row(forge.Person{ID: typed, Name: typed}, "直接使用 "+typed)
+		row(forge.Person{ID: typed, Name: typed}, fmt.Sprintf(tx("直接使用 %s"), typed))
 	}
 }
 

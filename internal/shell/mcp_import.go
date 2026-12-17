@@ -19,7 +19,7 @@ func (s *Shell) mcpPastePreview(c *ui.Context, pal *palette) {
 	list, err := app.ReadMCPCommands(st.paste)
 	if err != nil {
 		if st.pasteErr == "" {
-			distributionHint(c, err.Error())
+			distributionHint(c, tx(err.Error()))
 		}
 		return
 	}
@@ -158,16 +158,16 @@ func (s *Shell) importAgentMCP(r app.AgentMCP, move bool) (name, msg string) {
 	if !move {
 		name, err := s.App.ImportAgentMCP(r)
 		if err != nil {
-			return "", err.Error()
+			return "", tx(err.Error())
 		}
-		return name, "已导入 " + name
+		return name, tx("已导入 ") + name
 	}
 	name, backup, err := s.App.MoveAgentMCP(r)
 	switch {
 	case err != nil && name != "":
 		return name, fmt.Sprintf(tx("已导入 %s，但没能从原文件移除：%s"), name, err)
 	case err != nil:
-		return "", err.Error()
+		return "", tx(err.Error())
 	}
 	return name, fmt.Sprintf(tx("已移动为 %s · 备份在 %s"), name, backup)
 }

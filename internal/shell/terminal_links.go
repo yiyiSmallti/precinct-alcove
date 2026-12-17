@@ -55,7 +55,7 @@ func (s *Shell) terminalLink(v *wsView, tk *taskView, term *vterm.Terminal, link
 			return
 		}
 		if s.elsewhere() {
-			s.notice = "另一台设备上的文件不能在这里打开"
+			s.notice = tx("另一台设备上的文件不能在这里打开")
 			return
 		}
 		if !filepath.IsAbs(cwd) {

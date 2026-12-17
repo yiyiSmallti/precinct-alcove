@@ -560,7 +560,7 @@ func (s *Shell) reloadPlugins() {
 	}
 	s.postLocalWindow(func() {
 		if err != nil {
-			s.notice = "无法读取插件列表：" + describe(err)
+			s.notice = fmt.Sprintf(tx("无法读取插件列表：%s"), describe(err))
 			return
 		}
 		s.plugins, s.avatars = recs, avatars
@@ -784,7 +784,7 @@ func (s *Shell) uninstall(name string) {
 			s.post(func() {
 				delete(s.busy, name)
 				if err != nil {
-					s.notice = "远程卸载失败：" + describe(err)
+					s.notice = fmt.Sprintf(tx("远程卸载失败：%s"), describe(err))
 					return
 				}
 				s.refreshActiveRemote()
@@ -798,7 +798,7 @@ func (s *Shell) uninstall(name string) {
 		s.post(func() {
 			delete(s.busy, name)
 			if err != nil {
-				s.notice = "卸载失败：" + describeInstall(err)
+				s.notice = fmt.Sprintf(tx("卸载失败：%s"), describeInstall(err))
 				return
 			}
 			delete(s.sidecars, name)
@@ -835,7 +835,7 @@ func (s *Shell) restart(name string) {
 			s.post(func() {
 				delete(s.busy, name)
 				if err != nil {
-					s.notice = "远程重启 " + s.packageTitle(name) + " 失败：" + describe(err)
+					s.notice = fmt.Sprintf(tx("远程重启 %s 失败：%s"), s.packageTitle(name), describe(err))
 					return
 				}
 				s.refreshActiveRemote()
@@ -848,7 +848,7 @@ func (s *Shell) restart(name string) {
 		s.post(func() {
 			delete(s.busy, name)
 			if err != nil {
-				s.notice = "无法启动 " + s.packageTitle(name) + "：" + describe(err)
+				s.notice = fmt.Sprintf(tx("无法启动 %s：%s"), s.packageTitle(name), describe(err))
 			}
 		})
 	}()
@@ -861,15 +861,14 @@ func describeInstall(err error) string {
 		return describe(err)
 	}
 	step := map[string]string{
-		"signature": "签名校验", "inspect": "读取插件包", "check": "兼容性检查", "store": "保存插件包",
+		"signature": tx("签名校验"), "inspect": tx("读取插件包"), "check": tx("兼容性检查"), "store": tx("保存插件包"),
 	}[se.Step]
 	if step == "" {
 		step = se.Step
 	}
-	msg := step + "失败"
-	msg += "：" + fmt.Sprint(se.Err)
+	msg := fmt.Sprintf(tx("%s失败：%s"), step, fmt.Sprint(se.Err))
 	if se.RolledBack {
-		msg += "。已回滚，没有留下改动"
+		msg += tx("。已回滚，没有留下改动")
 	}
 	return msg
 }
@@ -991,7 +990,7 @@ var capNames = map[string]string{
 
 func capName(c string) string {
 	if n := capNames[c]; n != "" {
-		return n
+		return tx(n)
 	}
 	return c
 }

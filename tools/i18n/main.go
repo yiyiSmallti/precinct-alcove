@@ -147,6 +147,10 @@ func extract() (catalog, error) {
 						switch fun.Name {
 						case "tx":
 							add(key)
+						case "txAs":
+							if len(x.Args) == 2 && key != "" {
+								add(key + "##" + literal(x.Args[1]))
+							}
 						case "txn":
 							if key != "" {
 								add(key + "_one")
@@ -174,6 +178,10 @@ func extract() (catalog, error) {
 		}
 	}
 	for k := range keys {
+		if source, _, two := strings.Cut(k, "##"); two {
+			keys[k] = source
+			continue
+		}
 		if strings.HasSuffix(k, "_one") || strings.HasSuffix(k, "_other") {
 			keys[k] = k[:strings.LastIndexByte(k, '_')]
 		}

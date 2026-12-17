@@ -191,18 +191,18 @@ func (s *Shell) manyMenu(m *ui.Menu, v *wsView, root string, row treeRow, rows [
 	if m.Item(fmt.Sprintf(tx("复制 %d 项"), n)).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
 		s.files.clip = fileClip{paths: topPaths(rows)}
 	}
-	if m.Item("粘贴").Disabled(!writable || len(s.files.clip.paths) == 0).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
+	if m.Item(tx("粘贴")).Disabled(!writable || len(s.files.clip.paths) == 0).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
 		s.pasteFiles(v, root, row)
 	}
-	if m.Item("创建副本").Disabled(!writable).Chosen() {
+	if m.Item(tx("创建副本")).Disabled(!writable).Chosen() {
 		s.copyFiles(v, root, topPaths(rows), "")
 	}
 	m.Separator()
 	if s.CopyText != nil {
-		if m.Item("复制路径").Chosen() {
+		if m.Item(tx("复制路径")).Chosen() {
 			s.CopyText(strings.Join(rowPaths(rows), "\n"))
 		}
-		if m.Item("复制相对路径").Chosen() {
+		if m.Item(tx("复制相对路径")).Chosen() {
 			s.CopyText(strings.Join(relPaths(root, rowPaths(rows)), "\n"))
 		}
 		m.Separator()

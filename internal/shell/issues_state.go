@@ -197,7 +197,7 @@ func (s *Shell) loadIssueSources(refresh bool) {
 			first := !u.loaded
 			u.loaded = true
 			if err != nil {
-				u.err = "来源没读出来：" + err.Error()
+				u.err = tx("来源没读出来：") + err.Error()
 				return
 			}
 			u.sources = srcs
@@ -250,7 +250,7 @@ func (s *Shell) listIssueSources() {
 		srcs, err := s.App.IssueSources()
 		return func() {
 			if err != nil {
-				u.listErr = err.Error()
+				u.listErr = tx(err.Error())
 				return
 			}
 			u.sources = srcs
@@ -315,7 +315,7 @@ func (s *Shell) loadIssuesList(fromStart bool) {
 		return func() {
 			u.loading = false
 			if err != nil {
-				u.err = err.Error()
+				u.err = tx(err.Error())
 				return
 			}
 			u.items, u.totalPages, u.hasMore = res.Items, res.TotalPages, res.HasMore
@@ -357,7 +357,7 @@ func (s *Shell) issueMeta(j *issueJob, source, target string, show func(issues.M
 		meta, err := s.App.IssueMetadata(ctx, source, target)
 		note := meta.Note
 		if err != nil {
-			note = err.Error()
+			note = tx(err.Error())
 		}
 		return func() { show(meta, note) }
 	})
@@ -422,7 +422,7 @@ func (s *Shell) reloadIssueDetail() {
 		return func() {
 			u.detailLoading = false
 			if err != nil {
-				u.detailErr = err.Error()
+				u.detailErr = tx(err.Error())
 				return
 			}
 			u.detail = full
@@ -501,12 +501,12 @@ func (s *Shell) writeIssue(write func(ctx context.Context, ref issueRef) error, 
 			}
 			if u.sel != ref {
 				if err != nil {
-					s.notice = ref.key + " 没有改成：" + err.Error()
+					s.notice = fmt.Sprintf(tx("%s 没有改成：%s"), ref.key, err.Error())
 				}
 				return
 			}
 			if err != nil {
-				u.changeErr = err.Error()
+				u.changeErr = tx(err.Error())
 			}
 			s.reloadIssueDetail()
 		})
@@ -546,14 +546,14 @@ func (s *Shell) submitCreateIssue() {
 		return
 	}
 	if strings.TrimSpace(f.title) == "" {
-		f.err = "请填写标题"
+		f.err = tx("请填写标题")
 		return
 	}
 	if strings.TrimSpace(f.target) != f.metaTarget {
 		picked := len(f.assignees)+len(f.labels) > 0 || f.issueType != ""
 		s.loadCreateMeta()
 		if picked {
-			f.err = "换了位置，之前选的负责人、标签和类型已清空，请重新选择后再创建"
+			f.err = tx("换了位置，之前选的负责人、标签和类型已清空，请重新选择后再创建")
 			return
 		}
 	}
@@ -569,9 +569,9 @@ func (s *Shell) submitCreateIssue() {
 		s.post(func() {
 			f.busy = false
 			if created == nil {
-				f.err = err.Error()
+				f.err = tx(err.Error())
 				if u.create != f {
-					s.notice = "「" + in.Title + "」没有建成：" + f.err
+					s.notice = fmt.Sprintf(tx("「%s」没有建成：%s"), in.Title, f.err)
 				}
 				return
 			}
@@ -582,7 +582,7 @@ func (s *Shell) submitCreateIssue() {
 			s.loadIssuesList(true)
 			s.openIssueDetail(*created)
 			if err != nil {
-				u.changeErr = "已经建好，但" + err.Error()
+				u.changeErr = tx("已经建好，但") + err.Error()
 			}
 		})
 	}()
@@ -654,7 +654,7 @@ func (s *Shell) saveSourceForm() {
 				f.id = saved.ID // saving again changes it rather than adding another
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = tx(err.Error())
 				return
 			}
 			u.sources = all
@@ -674,7 +674,7 @@ func (s *Shell) deleteIssueSource(id string) {
 		err := s.App.DeleteIssueSource(id)
 		s.post(func() {
 			if err != nil {
-				s.notice = "来源没有删掉：" + err.Error()
+				s.notice = tx("来源没有删掉：") + err.Error()
 				return
 			}
 			if s.issues.form != nil && s.issues.form.id == id {
@@ -759,7 +759,7 @@ func (s *Shell) runIssueTask(l *issueLaunch) {
 		return func() {
 			l.busy = false
 			if err != nil {
-				l.err = err.Error()
+				l.err = tx(err.Error())
 				return
 			}
 			prompt := ""
@@ -770,7 +770,7 @@ func (s *Shell) runIssueTask(l *issueLaunch) {
 			}
 			v := s.view(l.ws)
 			if v == nil {
-				l.ws, l.err = "", "这个工作区已经不在了，请另选一个"
+				l.ws, l.err = "", tx("这个工作区已经不在了，请另选一个")
 				return
 			}
 			s.issues.launch = nil

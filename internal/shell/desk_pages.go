@@ -109,7 +109,7 @@ func (s *Shell) deskPageBody(c *ui.Context, pal *palette, v *wsView, t tabs.Tab)
 			win = w.win
 		}
 		if t.Kind == tabs.File && s.isRemote() && !s.showsHost() {
-			p.failure = "无法在这台设备上预览远程文件"
+			p.failure = tx("无法在这台设备上预览远程文件")
 		} else {
 			go func() {
 				var view *mygo.WebView
@@ -146,7 +146,7 @@ func (s *Shell) deskPageBody(c *ui.Context, pal *palette, v *wsView, t tabs.Tab)
 	if p.failure != "" {
 		ui.Column(c).Grow(1).Padding(16).Gap(8).Children(func() {
 			ui.Text(c, p.failure).FontSize(13).TextColor(c.Theme().TextMuted)
-			if smallButton(c, btnSecondary, "重试").Clicked() {
+			if smallButton(c, btnSecondary, tx("重试")).Clicked() {
 				d.release(key)
 			}
 		})
@@ -158,7 +158,7 @@ func (s *Shell) deskPageBody(c *ui.Context, pal *palette, v *wsView, t tabs.Tab)
 	}
 	ui.Row(c).Height(paneHeadH).Padding(0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, filepath.ToSlash(t.Resource)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if iconButton(c, pal, icReload, "刷新文件", false).Clicked() {
+		if iconButton(c, pal, icReload, tx("刷新文件"), false).Clicked() {
 			d.release(key)
 		}
 	})

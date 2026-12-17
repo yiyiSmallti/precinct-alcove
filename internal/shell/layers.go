@@ -384,7 +384,7 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 	st := s.App.LayerStatus(v.ws.ID, tk.meta.ID)
 	if st.Layer == nil {
 		if st.Fallback != "" {
-			ui.Text(c, st.Fallback+tx("；这个任务直接在工作区文件夹里执行，同一工作区的任务按顺序执行。")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx(st.Fallback)+tx("；这个任务直接在工作区文件夹里执行，同一工作区的任务按顺序执行。")).FontSize(12.5).TextColor(t.TextMuted)
 		} else if tk.starting && v.layer.checked && v.layer.info.Eligible && !v.layer.info.Initialized {
 			ui.Text(c, tx("首次开会话层会导入整个文件夹，约多占等于文件夹大小的空间，稍等片刻…")).FontSize(12.5).TextColor(t.TextMuted)
 		}
@@ -395,7 +395,7 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 	case layers.StateMerged, layers.StateActive:
 		s.layerTurnLine(c, v, tk, l)
 	case layers.StateWaiting:
-		holder := l.Holder
+		holder := tx(l.Holder)
 		if holder == "" {
 			holder = tx("持有者")
 		}

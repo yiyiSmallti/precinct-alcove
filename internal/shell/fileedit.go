@@ -343,7 +343,7 @@ func (s *Shell) editsHoldDevice() bool {
 		n += v.unsavedFiles()
 	}
 	if n > 0 {
-		s.notice = fmt.Sprintf("有 %d 个文件还没保存，先保存或放弃修改再切换设备。", n)
+		s.notice = txn("有 %d 个文件还没保存，先保存或放弃修改再切换设备。", n)
 	}
 	return n > 0
 }
@@ -392,7 +392,7 @@ func (v *wsView) unsavedFiles() int {
 func (s *Shell) unsavedHoldWorkspace(v *wsView) bool {
 	n := v.unsavedFiles()
 	if n > 0 {
-		s.notice = fmt.Sprintf("工作区「%s」里有 %d 个文件还没保存，先保存或放弃修改再移除。", clipRunes(v.ws.Name, 30), n)
+		s.notice = fmt.Sprintf(tx("工作区「%s」里有 %d 个文件还没保存，先保存或放弃修改再移除。"), clipRunes(v.ws.Name, 30), n)
 	}
 	return n > 0
 }
@@ -413,7 +413,7 @@ func taskEditLost(v *wsView, tk *taskView, fp *filePreviewState) bool {
 func (s *Shell) holdsEdits(v *wsView, tk *taskView) bool {
 	for _, fp := range tk.side.previews {
 		if taskEditLost(v, tk, fp) {
-			s.notice = "「" + fp.meta.Name + "」还没保存，先保存或放弃修改再移除这个任务。"
+			s.notice = fmt.Sprintf(tx("「%s」还没保存，先保存或放弃修改再移除这个任务。"), fp.meta.Name)
 			return true
 		}
 	}
@@ -444,7 +444,7 @@ func (s *Shell) keepTaskEdits(v *wsView, tk *taskView) {
 		v.homeSide.open(sideTab{kind: tabFile, id: id, path: fp.path})
 		v.homeSide.ensurePreviews()
 		v.homeSide.previews[id] = fp
-		s.notice = "「" + fp.meta.Name + "」还没保存，已移到工作区首页的右栏"
+		s.notice = fmt.Sprintf(tx("「%s」还没保存，已移到工作区首页的右栏"), fp.meta.Name)
 	}
 }
 
@@ -616,7 +616,7 @@ func relDisplay(dir, path string) string {
 func (s *Shell) openPluginFile(ws, path string, pin *filePin, line int) {
 	if pin != nil {
 		if _, err := pin.stat(); err != nil {
-			s.post(func() { s.notice = "无法打开文件：" + describe(err) })
+			s.post(func() { s.notice = tx("无法打开文件：") + describe(err) })
 			return
 		}
 	}

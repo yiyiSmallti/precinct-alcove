@@ -137,14 +137,14 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 		stone := ct.AvatarFile == ""
 		m.Submenu(tx("形状"), func(m *ui.Menu) {
 			for _, sh := range stoneface.Shapes {
-				if m.Item(sh.Name).Radio(stone && cur.Shape == sh.ID).Chosen() {
+				if m.Item(tx(sh.Name)).Radio(stone && cur.Shape == sh.ID).Chosen() {
 					s.setAvatar(ct, stoneface.Face{Shape: sh.ID, Colour: cur.Colour}.String(), "")
 				}
 			}
 		})
 		m.Submenu(tx("颜色"), func(m *ui.Menu) {
 			for _, co := range stoneface.Colours {
-				if m.Item(co.Name).Radio(stone && cur.Colour == co.ID).Chosen() {
+				if m.Item(tx(co.Name)).Radio(stone && cur.Colour == co.ID).Chosen() {
 					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: co.ID}.String(), "")
 				}
 			}

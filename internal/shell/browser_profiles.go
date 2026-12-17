@@ -269,8 +269,8 @@ func (s *Shell) permitSite(tab *browserTab, req mygo.PermissionRequest) bool {
 	if granted {
 		return true
 	}
-	opts := mygo.MessageOptions{Type: mygo.MessageQuestion, Title: "站点权限", Message: message,
-		Detail:  "仅在信任该站点时允许。网页和操作此页的 Agent 都可能使用此权限。",
+	opts := mygo.MessageOptions{Type: mygo.MessageQuestion, Title: tx("站点权限"), Message: message,
+		Detail:  tx("仅在信任该站点时允许。网页和操作此页的 Agent 都可能使用此权限。"),
 		Buttons: []string{tx("拒绝"), tx("仅这次允许"), tx("始终允许")}, DefaultButton: 0, CancelButton: 0}
 	if webRemembersGrants {
 		opts.Buttons = []string{tx("拒绝"), tx("允许")}

@@ -18,12 +18,12 @@ func (s *Shell) remoteAttachments(v *wsView, tk *taskView, input *string, text s
 	rc := s.remote.activeClient
 	if tk == nil && v.draftBot != "" {
 		setDraft(input, text)
-		s.notice = "请选择目标设备上的任务或终端接收附件"
+		s.notice = tx("请选择目标设备上的任务或终端接收附件")
 		return
 	}
 	if !s.canAttach() || s.remote.uploading[input] {
 		setDraft(input, text)
-		s.notice = "暂时无法上传附件"
+		s.notice = tx("暂时无法上传附件")
 		return
 	}
 	if s.remote.uploading == nil {
@@ -33,7 +33,7 @@ func (s *Shell) remoteAttachments(v *wsView, tk *taskView, input *string, text s
 	wasBusy := tk != nil && (tk.session.Running() || tk.starting)
 	files := slices.Clone(composerAttach[input])
 	ws, kind, bot := v.ws.ID, v.draftRuntime, v.draftBot
-	s.notice = "正在向「" + s.remote.activeName + "」上传附件…"
+	s.notice = fmt.Sprintf(tx("正在向「%s」上传附件…"), s.remote.activeName)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
@@ -55,7 +55,7 @@ func (s *Shell) remoteAttachments(v *wsView, tk *taskView, input *string, text s
 			}
 			if err != nil {
 				setDraft(input, text+*input)
-				s.notice = "附件未发送：" + describe(err)
+				s.notice = tx("附件未发送：") + describe(err)
 				return
 			}
 			s.notice = ""

@@ -45,27 +45,27 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 			switch row.kind {
 			case diffHeader:
 				ui.Row(c).Height(34).Padding(0, 8).Gap(4).Grow(1).MinWidth(0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-					label := "收起"
+					label := tx("收起")
 					if part.collapsed {
-						label = "展开"
+						label = tx("展开")
 					}
 					if smallButton(c, btnGhost, label).Clicked() {
 						part.collapsed = !part.collapsed
 						v.dirty = true
 					}
 					fileTypeIcon(c, pal, f.Path, 12)
-					tag(c, pal, diffStatusLabels[f.Status])
+					tag(c, pal, tx(diffStatusLabels[f.Status]))
 					ui.Text(c, diffFileTitle(f)).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).FontSize(12.5).FontWeight(600).Tooltip(diffFileTitle(f))
 					changeStat(c, pal, pal.content, f.Added, f.Removed)
-					label = "未看"
+					label = tx("未看")
 					if part.viewed {
-						label = "已看"
+						label = tx("已看")
 					}
-					if smallButton(c, btnGhost, label).Tooltip("切换已看标记").Clicked() {
+					if smallButton(c, btnGhost, label).Tooltip(tx("切换已看标记")).Clicked() {
 						part.viewed = !part.viewed
 						part.manual = true
 					}
-					if d.ws != "" && s.OpenPath != nil && f.Status != "deleted" && smallButton(c, btnGhost, "打开").Clicked() {
+					if d.ws != "" && s.OpenPath != nil && f.Status != "deleted" && smallButton(c, btnGhost, tx("打开")).Clicked() {
 						v.openErr = ""
 						go func() {
 							path, err := v.index.OpenPath(row.file)
@@ -75,7 +75,7 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 							if err != nil {
 								s.post(func() {
 									if s.diff == d && d.browser == v {
-										v.openErr = "无法打开文件：" + err.Error()
+										v.openErr = tx("无法打开文件：") + err.Error()
 									}
 								})
 							}
@@ -89,26 +89,26 @@ func (s *Shell) diffList(c *ui.Context, pal *palette, d *diffState, v *diffBrows
 					ui.Spinner(c).Size(14, 14).Margin(8)
 				case data == nil:
 					if v.deferred(row.file) {
-						if smallButton(c, btnSecondary, fmt.Sprintf("加载大文件（%d 行改动）", f.Added+f.Removed)).Margin(8).Clicked() {
+						if smallButton(c, btnSecondary, fmt.Sprintf(tx("加载大文件（%d 行改动）"), f.Added+f.Removed)).Margin(8).Clicked() {
 							s.loadDiffPart(d, v, row.file, true)
 						}
 					} else {
-						ui.Text(c, "正在加载…").Padding(8).FontSize(12).TextColor(pal.subtle)
+						ui.Text(c, tx("正在加载…")).Padding(8).FontSize(12).TextColor(pal.subtle)
 					}
 				case data.err != "":
 					ui.Text(c, data.err).TextColor(c.Theme().Danger).FontSize(12).Padding(8).MinWidth(0).Shrink(1)
-					if !data.limited && smallButton(c, btnGhost, "重试").Clicked() {
+					if !data.limited && smallButton(c, btnGhost, tx("重试")).Clicked() {
 						s.loadDiffPart(d, v, row.file, true)
 					}
 				case data.picture:
 					diffPictures(c, pal, data, v.prefs.Split)
 				case data.binary:
-					ui.Text(c, "二进制文件").Padding(8).FontSize(12).TextColor(pal.subtle)
+					ui.Text(c, tx("二进制文件")).Padding(8).FontSize(12).TextColor(pal.subtle)
 				default:
-					ui.Text(c, "没有可显示的文本改动").Padding(8).FontSize(12).TextColor(pal.subtle)
+					ui.Text(c, tx("没有可显示的文本改动")).Padding(8).FontSize(12).TextColor(pal.subtle)
 				}
 			case diffHidden:
-				if smallButton(c, btnGhost, fmt.Sprintf("展开 %d 行未改动内容", row.pair)).Clicked() {
+				if smallButton(c, btnGhost, fmt.Sprintf(tx("展开 %d 行未改动内容"), row.pair)).Clicked() {
 					if part.open == nil {
 						part.open = map[int]bool{}
 					}
@@ -264,7 +264,7 @@ func diffPictures(c *ui.Context, pal *palette, data *diffContent, split bool) {
 			pane.Children(func() {
 				title := []string{"改动前", "改动后"}[i]
 				if img == nil {
-					ui.Text(c, title+" · 无预览").FontSize(12).TextColor(pal.subtle)
+					ui.Text(c, fmt.Sprintf(tx("%s · 无预览"), tx(title))).FontSize(12).TextColor(pal.subtle)
 					return
 				}
 				w, h := img.Size()

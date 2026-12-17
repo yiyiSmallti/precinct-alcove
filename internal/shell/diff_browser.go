@@ -34,7 +34,7 @@ type diffBrowser struct {
 func (s *Shell) newDiffBrowser(index *worktree.Viewer, at string) *diffBrowser {
 	v := &diffBrowser{index: index, parts: make([]diffPart, len(index.Files)), dirty: true, folders: map[string]bool{}, excluded: map[string]bool{}}
 	if err := s.diffSave.read(s.diffPrefsPath(), &v.prefs); err != nil {
-		v.prefErr = "无法读取显示偏好：" + err.Error()
+		v.prefErr = tx("无法读取显示偏好：") + err.Error()
 	}
 	for i, f := range index.Files {
 		if f.Path == at {
@@ -235,7 +235,7 @@ func (v *diffBrowser) selectLines(d *diffState, old bool) {
 		}
 		if file >= 0 && row.file != file {
 			d.clearDiffSelection()
-			v.selectionErr = "请选择同一文件中的代码"
+			v.selectionErr = tx("请选择同一文件中的代码")
 			return
 		}
 		file = row.file

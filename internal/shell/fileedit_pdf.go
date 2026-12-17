@@ -161,7 +161,7 @@ func (s *Shell) pdfFindBar(c *ui.Context, pal *palette, v *wsView, fp *filePrevi
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Padding(8, 12).Gap(4).AlignItems(ui.Center).Children(func() {
 			in := textField(c.Key("pdf-find-input"), pal, &p.query, btnS, true).
-				Grow(1).MinWidth(0).Placeholder("在 PDF 中查找…")
+				Grow(1).MinWidth(0).Placeholder(tx("在 PDF 中查找…"))
 			if p.autofocus {
 				in.Focus()
 				p.autofocus = false
@@ -172,7 +172,7 @@ func (s *Shell) pdfFindBar(c *ui.Context, pal *palette, v *wsView, fp *filePrevi
 			if in.Shortcut(ui.Shift, ui.KeyEnter) {
 				s.goToPDFMatch(v, fp, p.cur-1)
 			}
-			if smallIconButton(c, pal, icClose, "关闭查找").Clicked() {
+			if smallIconButton(c, pal, icClose, tx("关闭查找")).Clicked() {
 				p.end()
 			}
 		})
@@ -182,31 +182,31 @@ func (s *Shell) pdfFindBar(c *ui.Context, pal *palette, v *wsView, fp *filePrevi
 			if p.matchCase {
 				level = btnSecondary
 			}
-			if smallButton(c, level, "Aa").Tooltip("区分大小写").Clicked() {
+			if smallButton(c, level, "Aa").Tooltip(tx("区分大小写")).Clicked() {
 				p.matchCase = !p.matchCase
 			}
 			label := ""
 			switch {
 			case p.reading:
-				label = "正在读取…"
+				label = tx("正在读取…")
 			case p.err != "" || strings.TrimSpace(p.query) == "":
 			case len(p.matches) > 0:
 				label = fmt.Sprintf("%d/%d", p.cur+1, len(p.matches))
 			default:
-				label = "没有找到"
+				label = tx("没有找到")
 			}
 			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).Padding(0, 4)
 			some := len(p.matches) > 0
-			if smallUsableButton(c, btnGhost, "上一个", some).Tooltip("上一处（Shift+Enter）").Clicked() {
+			if smallUsableButton(c, btnGhost, tx("上一个"), some).Tooltip(tx("上一处（Shift+Enter）")).Clicked() {
 				s.goToPDFMatch(v, fp, p.cur-1)
 			}
-			if smallUsableButton(c, btnGhost, "下一个", some).Tooltip("下一处（Enter）").Clicked() {
+			if smallUsableButton(c, btnGhost, tx("下一个"), some).Tooltip(tx("下一处（Enter）")).Clicked() {
 				s.goToPDFMatch(v, fp, p.cur+1)
 			}
 		})
 		note := p.err
 		if p.text != nil && p.text.Blank > 0 {
-			note = fmt.Sprintf("%d 页里有 %d 页没有能读出来的文字（多半是扫描的图片），不在查找范围里", p.text.Pages(), p.text.Blank)
+			note = fmt.Sprintf(tx("%d 页里有 %d 页没有能读出来的文字（多半是扫描的图片），不在查找范围里"), p.text.Pages(), p.text.Blank)
 		}
 		if note != "" {
 			ui.Text(c, note).FontSize(12).TextColor(t.TextMuted).Padding(0, 12, 8, 12)
@@ -223,7 +223,7 @@ func (s *Shell) pdfFindBar(c *ui.Context, pal *palette, v *wsView, fp *filePrevi
 				row.Background(pal.hover)
 			}
 			row.Children(func() {
-				ui.Text(c, fmt.Sprintf("第 %d 页", m.Page)).FontSize(11.5).FontWeight(600).TextColor(pal.link).Shrink(0)
+				ui.Text(c, fmt.Sprintf(tx("第 %d 页"), m.Page)).FontSize(11.5).FontWeight(600).TextColor(pal.link).Shrink(0)
 				ui.Text(c, m.Snippet).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 			if row.Clicked() {

@@ -166,9 +166,9 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.maybeLoadAutomations()
 	enabled, _ := s.automationCounts()
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icClock) }, title: "自动化", actions: func() {
-		ui.Text(c, fmt.Sprintf("%d 个启用", enabled)).FontSize(12).TextColor(t.TextMuted)
-		if button(c, btnPrimary, "新建").Clicked() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icClock) }, title: tx("自动化"), actions: func() {
+		ui.Text(c, txn("%d 个启用", enabled)).FontSize(12).TextColor(t.TextMuted)
+		if button(c, btnPrimary, tx("新建")).Clicked() {
 			s.newAutomation("")
 		}
 	}})
@@ -185,7 +185,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 		}
 		failed := s.automationFailures(shown)
 		if len(failed) > 0 {
-			s.automationSection(c, pal, "需要关注", len(failed), false)
+			s.automationSection(c, pal, tx("需要关注"), len(failed), false)
 			cardBox(c, pal, cardPlain).Clip().Children(func() {
 				ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
 					for i, at := range failed {
@@ -204,7 +204,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 			}
 		}
 		if len(on) > 0 {
-			s.automationSection(c, pal, "启用中", len(on), false)
+			s.automationSection(c, pal, tx("启用中"), len(on), false)
 			cardBox(c, pal, cardPlain).Clip().Children(func() {
 				ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
 					for i, at := range on {
@@ -214,7 +214,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 			})
 		}
 		if len(off) > 0 {
-			s.automationSection(c, pal, "已暂停", len(off), true)
+			s.automationSection(c, pal, tx("已暂停"), len(off), true)
 			if s.autos.pausedOpen {
 				cardBox(c, pal, cardPlain).Clip().Children(func() {
 					ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
@@ -227,12 +227,12 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 		}
 		if len(s.autos.list) == 0 && s.autos.editing == nil {
 			if s.autos.loading {
-				ui.Text(c, "正在读这台设备上的自动化…").FontSize(13).TextColor(t.TextMuted).Padding(20, 2)
+				ui.Text(c, tx("正在读这台设备上的自动化…")).FontSize(13).TextColor(t.TextMuted).Padding(20, 2)
 				return
 			}
 			ui.Column(c).Children(func() {
-				emptyState(c, icClock, t.Accent, "还没有自动化", "按时间或事件启动任务，完成后把结果送到对话、通知或 Webhook。", func() {
-					if button(c, btnPrimary, "新建自动化").Clicked() {
+				emptyState(c, icClock, t.Accent, tx("还没有自动化"), tx("按时间或事件启动任务，完成后把结果送到对话、通知或 Webhook。"), func() {
+					if button(c, btnPrimary, tx("新建自动化")).Clicked() {
 						s.newAutomation("")
 					}
 				})
@@ -240,7 +240,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 			return
 		}
 		if len(shown) == 0 && s.autos.editing == nil {
-			ui.Text(c, "这个 bot 还没有自动化。").FontSize(13).TextColor(t.TextMuted).Padding(12, 2)
+			ui.Text(c, tx("这个 bot 还没有自动化。")).FontSize(13).TextColor(t.TextMuted).Padding(12, 2)
 		}
 	})
 }
@@ -332,14 +332,14 @@ func (s *Shell) automationFilters(c *ui.Context, pal *palette) {
 	}
 	t := c.Theme()
 	ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-		all := chipButton(c, pal, "af:", "筛选 全部", s.autos.filter == "")
-		all.Children(func() { ui.Text(c, "全部").FontSize(12) })
+		all := chipButton(c, pal, "af:", tx("筛选 全部"), s.autos.filter == "")
+		all.Children(func() { ui.Text(c, tx("全部")).FontSize(12) })
 		if all.Clicked() {
 			s.autos.filter = ""
 		}
 		for _, w := range list {
 			on := s.autos.filter == w.id
-			b := chipButton(c, pal, "af:"+w.id, "筛选 "+w.name, on)
+			b := chipButton(c, pal, "af:"+w.id, tx("筛选 ")+w.name, on)
 			b.Children(func() {
 				if ct, ok := s.automationContact(w.id); ok {
 					s.botPicture(c, ct, 14)
@@ -369,9 +369,9 @@ func inkOr(t *ui.Theme, muted bool) ui.Color {
 // click would do, so it reads 暂停 for the automation that runs.
 func autoSwitchLabel(name string, on bool) string {
 	if on {
-		return "暂停 " + name
+		return tx("暂停 ") + name
 	}
-	return "启用 " + name
+	return tx("启用 ") + name
 }
 
 // automationRow is one automation turned on.
@@ -406,10 +406,10 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 		})
 		runBars(c, pal, at.Runs)
 		ui.Text(c, autoWhen(at.Last, at.Next, at.Paused)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
-		if smallButton(c, btnGhost, "历史").Tooltip("查看运行历史").Clicked() {
+		if smallButton(c, btnGhost, tx("历史")).Tooltip(tx("查看运行历史")).Clicked() {
 			s.toggleAutoHistory(at)
 		}
-		if smallButton(c, btnGhost, "改").Tooltip("编辑 " + at.Name).Clicked() {
+		if smallButton(c, btnGhost, txAs("改", "edit")).Tooltip(tx("编辑 ") + at.Name).Clicked() {
 			s.editAutomation(at)
 		}
 	})
@@ -429,18 +429,18 @@ func (s *Shell) automationFailedRow(c *ui.Context, pal *palette, at app.Automati
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, at.Name).FontSize(13).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)
-				markTag(c, pal, t.Danger, "没跑成")
+				markTag(c, pal, t.Danger, tx("没跑成"))
 				ui.Text(c, autoRuleWords(at)+" · "+at.BotName).FontSize(11.5).TextColor(pal.subtle).SingleLine()
 				ui.Text(c, autoWhen(f.At, time.Time{}, true)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 			})
 			if f.Remark != "" {
-				ui.Text(c, f.Remark).FontSize(12).TextColor(t.TextMuted).MaxLines(2).LineHeight(1.45)
+				ui.Text(c, tx(f.Remark)).FontSize(12).TextColor(t.TextMuted).MaxLines(2).LineHeight(1.45)
 			}
 		})
-		if smallButton(c, btnSecondary, "去修复").Clicked() {
+		if smallButton(c, btnSecondary, tx("去修复")).Clicked() {
 			s.openBotPage(at.BotHome, at.Bot)
 		}
-		if smallButton(c, btnGhost, "已读").Tooltip("把这次失败放到一边").Clicked() {
+		if smallButton(c, btnGhost, tx("已读")).Tooltip(tx("把这次失败放到一边")).Clicked() {
 			if s.autos.aside == nil {
 				s.autos.aside = map[string]bool{}
 			}
@@ -460,7 +460,7 @@ func (s *Shell) openBotPage(home, id string) {
 		}
 	}
 	if home == "" {
-		s.notice = "不知道这个 bot 在哪台设备上，打不开它的页面"
+		s.notice = tx("不知道这个 bot 在哪台设备上，打不开它的页面")
 		return
 	}
 	s.page = botPage(home, id)
@@ -473,7 +473,7 @@ func (s *Shell) setAutomationPaused(at app.Automation, paused bool) {
 		err := s.App.SetAutomationPaused(at.Bot, at.ID, paused)
 		s.post(func() {
 			if err != nil {
-				s.autos.err = "没能改这条：" + describe(err)
+				s.autos.err = tx("没能改这条：") + describe(err)
 			} else {
 				s.autos.err = ""
 			}
@@ -488,9 +488,9 @@ func (s *Shell) setAutomationPaused(at app.Automation, paused bool) {
 func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	f := s.autos.editing
-	title := "新自动化"
+	title := tx("新自动化")
 	if f.id != "" {
-		title = "改自动化"
+		title = tx("改自动化")
 	}
 	cardBox(c, pal, cardPlain).Children(func() {
 		ui.Row(c).Height(40).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).
@@ -502,17 +502,17 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 			if f.id != "" && smallUsableButton(c, btnDanger, tx("删除"), !f.busy).Label(tx("删除这条自动化")).Clicked() && !f.busy {
 				s.askDeleteAutomation(f)
 			}
-			if smallButton(c, btnGhost, "关闭").Tooltip("关闭表单").Clicked() {
+			if smallButton(c, btnGhost, tx("关闭")).Tooltip(tx("关闭表单")).Clicked() {
 				s.autos.editing = nil
 			}
 		})
 		ui.Column(c).Padding(12, 12, 12).Gap(12).Children(func() {
 			// 交给
-			s.formRow(c, pal, "交给", func() {
+			s.formRow(c, pal, tx("交给"), func() {
 				ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 					for _, ct := range s.autos.contacts {
 						on := f.bot == ct.ID
-						b := chipButton(c, pal, "ab:"+ct.ID, "交给 "+ct.Name, on)
+						b := chipButton(c, pal, "ab:"+ct.ID, tx("交给 ")+ct.Name, on)
 						b.Children(func() {
 							s.botPicture(c, ct, 14)
 							ui.Text(c, ct.Name).FontSize(12).TextColor(inkOr(t, !on))
@@ -526,25 +526,25 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 				})
 			})
 			// 做什么
-			s.formRow(c, pal, "做什么", func() {
+			s.formRow(c, pal, tx("做什么"), func() {
 				areaField(c, pal, &f.prompt, btnM, true).Lines(3, 8)
 			})
 			s.autoTiming(c, pal, f)
 			// 在哪
-			s.formRow(c, pal, "在哪", func() {
+			s.formRow(c, pal, tx("在哪"), func() {
 				ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 					for _, w := range s.workspaces {
 						w := w
 						on := f.ws == w.ID
-						b := chipButton(c, pal, "aw:"+w.ID, "在哪 "+s.wsName(w), on)
+						b := chipButton(c, pal, "aw:"+w.ID, tx("在哪 ")+s.wsName(w), on)
 						b.Children(func() { ui.Text(c, s.wsName(w)).FontSize(12).TextColor(inkOr(t, !on)) })
 						if b.Clicked() {
 							f.ws = w.ID
 						}
 					}
 					on := f.ws == ""
-					b := chipButton(c, pal, "aw:", "在哪 由 bot 选", on)
-					b.Children(func() { ui.Text(c, "由 bot 选设备").FontSize(12).TextColor(inkOr(t, !on)) })
+					b := chipButton(c, pal, "aw:", tx("在哪 由 bot 选"), on)
+					b.Children(func() { ui.Text(c, tx("由 bot 选设备")).FontSize(12).TextColor(inkOr(t, !on)) })
 					if b.Clicked() {
 						f.ws = ""
 					}
@@ -555,15 +555,15 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Selectable()
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if usableButton(c, btnSecondary, "先试跑一次", !f.busy).Clicked() {
+				if usableButton(c, btnSecondary, tx("先试跑一次"), !f.busy).Clicked() {
 					s.tryAutomation(f)
 				}
-				ui.Text(c, "试跑会跳过前置检查，按当前设置投递结果。").FontSize(11.5).TextColor(pal.subtle).Grow(1)
+				ui.Text(c, tx("试跑会跳过前置检查，按当前设置投递结果。")).FontSize(11.5).TextColor(pal.subtle).Grow(1)
 				key := f.opts.Precheck + "\x00" + f.ws + "\x00" + s.autoDir(f.ws)
 				confirm := f.opts.Precheck != "" && f.mode != "event"
-				label := "保存"
+				label := tx("保存")
 				if confirm && f.confirm.waiting(key) {
-					label = "确认自动执行命令并保存"
+					label = tx("确认自动执行命令并保存")
 				}
 				if usableButton(c, btnPrimary, label, !f.busy).Clicked() && (!confirm || f.confirm.press(key)) {
 					s.saveAutomation(f)
@@ -589,7 +589,7 @@ func (s *Shell) formRow(c *ui.Context, pal *palette, label string, body func()) 
 func (s *Shell) saveAutomation(f *autoForm) {
 	in, err := s.automationInput(f)
 	if err != nil {
-		f.err = err.Error()
+		f.err = tx(err.Error())
 		return
 	}
 	f.busy, f.err = true, ""
@@ -615,7 +615,7 @@ func (s *Shell) saveAutomation(f *autoForm) {
 func (s *Shell) tryAutomation(f *autoForm) {
 	in, err := s.automationInput(f)
 	if err != nil {
-		f.err = err.Error()
+		f.err = tx(err.Error())
 		return
 	}
 	f.busy, f.err = true, ""
@@ -628,7 +628,7 @@ func (s *Shell) tryAutomation(f *autoForm) {
 				return
 			}
 			f.err = ""
-			s.autos.err = "已经交给 " + s.automationBotName(card.Assignee) + " 试跑一次，任务在「看板」里。"
+			s.autos.err = fmt.Sprintf(tx("已经交给 %s 试跑一次，任务在「看板」里。"), s.automationBotName(card.Assignee))
 			s.autos.read = time.Time{}
 			s.loadAutomations()
 		})
@@ -673,9 +673,9 @@ func autoWords(spec, tz string) string {
 		return words + autoZone(tz)
 	}
 	if day < 0 {
-		return "每天 " + clock + autoZone(tz)
+		return tx("每天 ") + clock + autoZone(tz)
 	}
-	return autoWeekdays[day] + " " + clock + autoZone(tz)
+	return tx(autoWeekdays[day]) + " " + clock + autoZone(tz)
 }
 
 // autoZone names the time zone of a rule that is not the device's own.
@@ -683,7 +683,7 @@ func autoZone(tz string) string {
 	if tz == "" || tz == time.Local.String() {
 		return ""
 	}
-	return "（" + tz + "）"
+	return fmt.Sprintf(tx("（%s）"), tz)
 }
 
 // scheduleOf reads the two rules the form writes: a daily one (day -1) and
@@ -754,9 +754,9 @@ func autoWhen(last, next time.Time, paused bool) string {
 	}
 	if at.IsZero() {
 		if paused {
-			return "已暂停"
+			return tx("已暂停")
 		}
-		return "还没跑过"
+		return tx("还没跑过")
 	}
 	at = at.Local()
 	now := time.Now()
@@ -767,9 +767,9 @@ func autoWhen(last, next time.Time, paused bool) string {
 	case !at.Before(today.AddDate(0, 0, 1)):
 		return at.Format("01-02 15:04")
 	case !at.Before(today):
-		return "今天 " + clock
+		return tx("今天 ") + clock
 	case at.After(today.AddDate(0, 0, -1)):
-		return "昨天 " + clock
+		return tx("昨天 ") + clock
 	}
 	return at.Format("01-02") + " " + clock
 }

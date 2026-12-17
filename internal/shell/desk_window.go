@@ -101,7 +101,7 @@ func (s *Shell) moveToWindow(v *wsView, n *tabs.Node, t tabs.Tab) {
 			var err error
 			page, err = s.transferBrowser(ws, original, win)
 			if err != nil {
-				s.post(func() { s.notice = "无法移出浏览器：" + describe(err); s.returnDesk(v, w) })
+				s.post(func() { s.notice = tx("无法移出浏览器：") + describe(err); s.returnDesk(v, w) })
 				win.Destroy()
 				return
 			}
@@ -195,12 +195,12 @@ func (s *Shell) deskWindowView(c *ui.Context, v *wsView, w *deskWindow) {
 	ui.Column(c).Fill().Background(pal.content).Children(func() {
 		ui.Row(c).Height(paneHeadH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, s.deskTitle(v, w.tab)).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if smallButton(c, btnSecondary, "移回主窗口").Clicked() {
+			if smallButton(c, btnSecondary, tx("移回主窗口")).Clicked() {
 				go w.win.Close()
 			}
 		})
 		if s.views[v.ws.ID] != v || w.tab.TaskID != "" && v.tasks[w.tab.TaskID] == nil {
-			ui.Text(c, "工作区或任务已不可用").FontSize(13).TextColor(pal.subtle)
+			ui.Text(c, tx("工作区或任务已不可用")).FontSize(13).TextColor(pal.subtle)
 			return
 		}
 		d := &v.desk

@@ -142,7 +142,7 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if waiting {
 			state = wordWaits
 			if w := s.taskWaiting(tk); w.n > 1 {
-				state = fmt.Sprintf("%s %d 件", wordWaits, w.n)
+				state = fmt.Sprintf(tx("%s %d 件"), tx(wordWaits), w.n)
 			}
 		} else if tk.session.AgentsRunning() > 0 && !tk.session.Running() {
 			state = wordAgents
@@ -217,7 +217,7 @@ func (s *Shell) drawTurnActivity(c *ui.Context, pal *palette, v *wsView, tk *tas
 				if note := tk.commandNote(e); note != "" {
 					brief += " · " + note
 				}
-				text := toolVerb(e.ToolName)
+				text := tx(toolVerb(e.ToolName))
 				if e.Agent != "" {
 					text = tx("子代理")
 				}

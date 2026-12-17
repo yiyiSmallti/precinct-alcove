@@ -158,7 +158,7 @@ func renderExtensionFile(path, mode string) (string, error) {
 			if !json.Valid(data) {
 				return "", errors.New("不是有效的 JSON")
 			}
-			return "层级太深或内容太多，未重新排版：\n\n" + string(data), nil
+			return tx("层级太深或内容太多，未重新排版：\n\n") + string(data), nil
 		}
 		if err = json.Indent(&out, data, "", "  "); err != nil {
 			return "", err
@@ -180,7 +180,7 @@ func renderExtensionFile(path, mode string) (string, error) {
 				total++
 			}
 		}
-		fmt.Fprintf(&out, "已完成 %d / %d\n\n%s", done, total, data)
+		fmt.Fprintf(&out, tx("已完成 %d / %d\n\n%s"), done, total, data)
 	}
 	return out.String(), nil
 }
@@ -211,7 +211,7 @@ func (s *Shell) extensionPreviewBody(c *ui.Context, pal *palette, v *wsView, fp 
 		go func() {
 			text, err := renderExtensionFile(path, state.mode)
 			if err != nil {
-				text = "预览失败：" + describe(err)
+				text = tx("预览失败：") + describe(err)
 			}
 			s.post(func() { state.text, state.loaded = text, true })
 		}()
@@ -255,9 +255,9 @@ func (s *Shell) toggleExtensionPreview(c *ui.Context, v *wsView, fp *filePreview
 	default:
 		return
 	}
-	label := "原预览"
+	label := tx("原预览")
 	if fp.original {
-		label = "插件预览"
+		label = tx("插件预览")
 	}
 	if smallButton(c, btnGhost, label).Clicked() {
 		fp.original = !fp.original

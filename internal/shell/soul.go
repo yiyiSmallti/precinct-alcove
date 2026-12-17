@@ -86,12 +86,28 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 	for i, p := range personal.Presets {
 		labels[i] = p.Name + " · " + p.Label
 	}
+	shown := make([]string, len(personal.Presets))
+	for i, p := range personal.Presets {
+		shown[i] = p.Name + " · " + tx(p.Label)
+	}
 	if s.prefs.soulPreset == "" {
 		s.prefs.soulPreset = labels[0]
 	}
+	pick := s.prefs.soulPreset
+	for i, l := range labels {
+		if l == s.prefs.soulPreset {
+			pick = shown[i]
+		}
+	}
 	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Select(c, &s.prefs.soulPreset, labels).Label(tx("从预设开始")).Width(240)
+			if ui.Select(c, &pick, shown).Label(tx("从预设开始")).Width(240).Changed() {
+				for i, l := range shown {
+					if l == pick {
+						s.prefs.soulPreset = labels[i]
+					}
+				}
+			}
 			if usableButton(c, btnSecondary, tx("用这个开始"), !s.prefs.soulSaving).Clicked() {
 				for i, l := range labels {
 					if l != s.prefs.soulPreset {
@@ -108,7 +124,7 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 		})
 		for i, p := range personal.Presets {
 			if labels[i] == s.prefs.soulPreset {
-				ui.Text(c, p.Blurb).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
+				ui.Text(c, tx(p.Blurb)).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.5)
 			}
 		}
 	})

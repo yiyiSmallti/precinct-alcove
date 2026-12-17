@@ -47,7 +47,11 @@ func (s *Shell) markdownFormatToolbar(c *ui.Context, pal *palette, e *fileEdit) 
 	ui.Row(c).Key("md-format-bar").Shrink(0).Padding(4, 12).Gap(4).AlignItems(ui.Center).Wrap().
 		Background(pal.content).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		for _, item := range mdToolbarItems {
-			if smallButton(c, btnGhost, item.label).Key("md-act:" + string(item.action)).Tooltip(item.tooltip).Clicked() {
+			label := tx(item.label)
+			if item.action == editorx.MDQuote {
+				label = txAs("引用", "quote")
+			}
+			if smallButton(c, btnGhost, label).Key("md-act:" + string(item.action)).Tooltip(tx(item.tooltip)).Clicked() {
 				applyMarkdownToolbarAction(e, item.action)
 			}
 		}
@@ -153,10 +157,10 @@ func (s *Shell) markdownPreviewPane(c *ui.Context, pal *palette, fp *filePreview
 	side.Background(pal.content).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Shrink(0).Padding(4, 12).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Background(pal.card).Children(func() {
-			ui.Text(c, "实时预览").FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("实时预览")).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted)
 		})
 		if big {
-			ui.Text(c, "文件较大，不做实时预览；点「完成」看渲染结果").FontSize(12).TextColor(c.Theme().TextMuted).Padding(16, 20)
+			ui.Text(c, tx("文件较大，不做实时预览；点「完成」看渲染结果")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(16, 20)
 			return
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {

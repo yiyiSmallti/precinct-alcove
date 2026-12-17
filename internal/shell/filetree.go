@@ -129,11 +129,11 @@ func (s *Shell) localFiles() bool { return !s.elsewhere() }
 func (s *Shell) filesWritable(v *wsView, tk *taskView) string {
 	switch {
 	case !s.localFiles():
-		return "文件在另一台设备上，不能在这里改动"
+		return tx("文件在另一台设备上，不能在这里改动")
 	case v.ws.OwnerName() != workspace.Personal:
-		return "组织文件夹不能在这里改动文件"
+		return tx("组织文件夹不能在这里改动文件")
 	case tk != nil && s.readOnly(tk):
-		return "这个任务只能查看"
+		return tx("这个任务只能查看")
 	}
 	return ""
 }
@@ -160,15 +160,15 @@ func (s *Shell) filesColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	s.watchFiles(dir)
 	readOnly := s.filesWritable(v, tk)
 	ui.Row(c).Key("files-bar").Height(36).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		barButton(c, pal, icSearch, "搜索内容", f.search.on, func() { s.toggleSearch(dir, "") })
+		barButton(c, pal, icSearch, tx("搜索内容"), f.search.on, func() { s.toggleSearch(dir, "") })
 		ui.Spacer(c)
 		if readOnly == "" {
-			barButton(c, pal, icNewFile, "新建文件", false, func() { s.beginNew(s.targetDir(dir), false) })
-			barButton(c, pal, icFolder, "新建文件夹", false, func() { s.beginNew(s.targetDir(dir), true) })
+			barButton(c, pal, icNewFile, tx("新建文件"), false, func() { s.beginNew(s.targetDir(dir), false) })
+			barButton(c, pal, icFolder, tx("新建文件夹"), false, func() { s.beginNew(s.targetDir(dir), true) })
 		}
-		hidden := "显示点文件"
+		hidden := tx("显示点文件")
 		if s.settings.Files.ShowHidden {
-			hidden = "隐藏点文件"
+			hidden = tx("隐藏点文件")
 		}
 		barButton(c, pal, icHide, hidden, s.settings.Files.ShowHidden, func() {
 			st := s.settings
@@ -176,7 +176,7 @@ func (s *Shell) filesColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			s.settings = st
 			s.saveSettings(st)
 		})
-		barButton(c, pal, icFold, "全部折叠", false, func() {
+		barButton(c, pal, icFold, tx("全部折叠"), false, func() {
 			for p := range s.panels.open {
 				if pathWithin(p, dir) {
 					delete(s.panels.open, p)
@@ -184,7 +184,7 @@ func (s *Shell) filesColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView
 			}
 			f.tree.gen++
 		})
-		barButton(c, pal, icReload, "刷新文件树", false, func() { s.staleFiles(dir) })
+		barButton(c, pal, icReload, tx("刷新文件树"), false, func() { s.staleFiles(dir) })
 	})
 	if f.search.on {
 		s.searchBody(c, pal, v, dir, readOnly)
@@ -252,9 +252,9 @@ func (s *Shell) treeRows(dir string) []treeRow {
 			}
 		}
 		if shown == 0 && depth == 0 {
-			note := "文件夹是空的。"
+			note := tx("文件夹是空的。")
 			if len(l.entries) > 0 {
-				note = "这里只有点文件，点上面的「显示点文件」可以看到。"
+				note = tx("这里只有点文件，点上面的「显示点文件」可以看到。")
 				if key.git != nil {
 					note = tx("这里的文件都没有显示。在设置的「外观 › 界面」里可以显示被 Git 忽略的文件。")
 				}
@@ -284,7 +284,7 @@ func (s *Shell) treeList(c *ui.Context, pal *palette, v *wsView, dir, readOnly s
 	}
 	t.list.Key = func(i int) any { return rows[i].path }
 	list := s.fileList(c.Key("file-tree:"+dir), &t.list, len(rows), func(i int) { s.treeRow(c, pal, v, dir, rows[i], readOnly) })
-	list.Grow(1).MinHeight(0).Padding(4, 4, paneInset).Focusable().FocusRing(false).Label("文件树")
+	list.Grow(1).MinHeight(0).Padding(4, 4, paneInset).Focusable().FocusRing(false).Label(tx("文件树"))
 	list.ContextMenu(func(m *ui.Menu) { s.treeMenu(m, v, dir, treeRow{path: dir, dir: true}, readOnly) })
 	if t.focus {
 		t.focus = false
@@ -550,11 +550,11 @@ func (s *Shell) treeRow(c *ui.Context, pal *palette, v *wsView, dir string, row 
 		if col, ok := gitColor(c, pal, status); ok {
 			name.TextColor(col)
 			if b := status.Badge(); b != "" && !row.dir {
-				ui.Text(c, b).FontSize(10.5).FontWeight(600).TextColor(col).Shrink(0).Tooltip(gitWord(status))
+				ui.Text(c, b).FontSize(10.5).FontWeight(600).TextColor(col).Shrink(0).Tooltip(tx(gitWord(status)))
 			}
 		}
 		if row.link {
-			ui.Icon(c, icForward).Size(10, 10).TextColor(pal.subtle).Shrink(0).Tooltip("这是一个链接")
+			ui.Icon(c, icForward).Size(10, 10).TextColor(pal.subtle).Shrink(0).Tooltip(tx("这是一个链接"))
 		}
 		if n := len(tree.picks); n > 1 && r.Dragging() && tree.chosen(row.path) {
 			ui.Text(c, fmt.Sprintf(tx("共 %d 项"), n)).FontSize(11).FontWeight(600).TextColor(pal.link).Shrink(0)
@@ -616,7 +616,7 @@ func (s *Shell) treeMenu(m *ui.Menu, v *wsView, root string, row treeRow, readOn
 	if !row.dir {
 		to = filepath.Dir(row.path)
 	}
-	if !row.dir && m.Item("打开").Chosen() {
+	if !row.dir && m.Item(tx("打开")).Chosen() {
 		if row.shut {
 			s.openDefault(row.path)
 		} else {
@@ -625,40 +625,40 @@ func (s *Shell) treeMenu(m *ui.Menu, v *wsView, root string, row treeRow, readOn
 	}
 	s.openWithMenu(m, row.path, 0, row.dir)
 	m.Separator()
-	if m.Item("新建文件…").Disabled(!writable).Chosen() {
+	if m.Item(tx("新建文件…")).Disabled(!writable).Chosen() {
 		s.beginNew(to, false)
 	}
-	if m.Item("新建文件夹…").Disabled(!writable).Chosen() {
+	if m.Item(tx("新建文件夹…")).Disabled(!writable).Chosen() {
 		s.beginNew(to, true)
 	}
 	m.Separator()
 	if !top {
-		if m.Item("剪切").Disabled(!writable).Shortcut(ui.Cmd, ui.KeyX).Chosen() {
+		if m.Item(tx("剪切")).Disabled(!writable).Shortcut(ui.Cmd, ui.KeyX).Chosen() {
 			s.files.clip = fileClip{paths: []string{row.path}, cut: true}
 		}
-		if m.Item("复制").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		if m.Item(tx("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
 			s.files.clip = fileClip{paths: []string{row.path}}
 		}
 	}
-	if m.Item("粘贴").Disabled(!writable || len(s.files.clip.paths) == 0).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
+	if m.Item(tx("粘贴")).Disabled(!writable || len(s.files.clip.paths) == 0).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
 		s.pasteFiles(v, root, row)
 	}
-	if !top && m.Item("创建副本").Disabled(!writable).Chosen() {
+	if !top && m.Item(tx("创建副本")).Disabled(!writable).Chosen() {
 		s.copyFiles(v, root, []string{row.path}, "")
 	}
 	m.Separator()
 	if s.CopyText != nil {
-		if m.Item("复制路径").Chosen() {
+		if m.Item(tx("复制路径")).Chosen() {
 			s.CopyText(row.path)
 		}
-		if rel, err := filepath.Rel(root, row.path); err == nil && !top && m.Item("复制相对路径").Chosen() {
+		if rel, err := filepath.Rel(root, row.path); err == nil && !top && m.Item(tx("复制相对路径")).Chosen() {
 			s.CopyText(filepath.ToSlash(rel))
 		}
 	}
-	if s.Reveal != nil && m.Item("在文件夹中显示").Chosen() {
+	if s.Reveal != nil && m.Item(tx("在文件夹中显示")).Chosen() {
 		go s.Reveal(row.path)
 	}
-	if row.dir && m.Item("在这里搜索…").Chosen() {
+	if row.dir && m.Item(tx("在这里搜索…")).Chosen() {
 		rel := ""
 		if r, err := filepath.Rel(root, row.path); err == nil && r != "." {
 			rel = filepath.ToSlash(r)
@@ -670,10 +670,10 @@ func (s *Shell) treeMenu(m *ui.Menu, v *wsView, root string, row treeRow, readOn
 		return
 	}
 	m.Separator()
-	if m.Item("重命名…").Disabled(!writable).Shortcut(0, ui.KeyF2).Chosen() {
+	if m.Item(tx("重命名…")).Disabled(!writable).Shortcut(0, ui.KeyF2).Chosen() {
 		s.beginRename(row.path)
 	}
-	if m.Item("移到" + trashName() + "…").Disabled(!writable || s.Trash == nil).Chosen() {
+	if m.Item(fmt.Sprintf(tx("移到%s…"), tx(trashName()))).Disabled(!writable || s.Trash == nil).Chosen() {
 		s.askTrash(v, root, []treeRow{row})
 	}
 }
@@ -721,12 +721,12 @@ func (s *Shell) treeField(c *ui.Context, v *wsView, root string) {
 	if e == nil {
 		return
 	}
-	label := "重命名"
+	label := tx("重命名")
 	switch {
 	case e.path == "" && e.folder:
-		label = "新文件夹的名称"
+		label = tx("新文件夹的名称")
 	case e.path == "":
-		label = "新文件的名称"
+		label = tx("新文件的名称")
 	}
 	in := ui.TextInput(c, &e.text).Height(24).Grow(1).MinWidth(0).FontSize(12.5).Label(label).Disabled(e.busy)
 	if e.focus {

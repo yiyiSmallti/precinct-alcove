@@ -30,7 +30,7 @@ func (s *Shell) takeBackReplace(fc *treeChange) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.unsavedIn(path) {
-				return "有没保存的修改"
+				return tx("有没保存的修改")
 			}
 			return ""
 		})
@@ -60,15 +60,15 @@ func skipNote(skipped []fileops.ReplaceSkip) string {
 	note := ""
 	for i, sk := range skipped {
 		if i == 5 {
-			note += fmt.Sprintf("等 %d 个文件", len(skipped))
+			note += fmt.Sprintf(tx("等 %d 个文件"), len(skipped))
 			break
 		}
 		if i == 0 {
-			note += "跳过："
+			note += tx("跳过：")
 		} else {
-			note += "，"
+			note += tx("，")
 		}
-		note += sk.RelPath + "（" + sk.Reason + "）"
+		note += fmt.Sprintf(tx("%s（%s）"), sk.RelPath, sk.Reason)
 	}
 	return note
 }

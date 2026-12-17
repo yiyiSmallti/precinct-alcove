@@ -81,12 +81,12 @@ func (s *Shell) deskTerminalPane(c *ui.Context, pal *palette, v *wsView, tk *tas
 	case tk.isTerminal() && s.isRemote():
 		hs := s.hostScreenFor(v, tk)
 		if hs.err != "" {
-			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(13).TextColor(c.Theme().Danger)
+			ui.Text(c, tx("看不到宿主上的终端：")+tx(hs.err)).FontSize(13).TextColor(c.Theme().Danger)
 		} else if hs.term != nil {
 			s.terminalGrid(c, pal, v, tk, hs.term, !tk.meta.Terminal.Exited && s.canControlDesktop(), true)
 		}
 	default:
-		ui.Text(c, "这个终端没有连接").FontSize(13).TextColor(pal.subtle).Padding(12, 16)
+		ui.Text(c, tx("这个终端没有连接")).FontSize(13).TextColor(pal.subtle).Padding(12, 16)
 	}
 }
 

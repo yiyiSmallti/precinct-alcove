@@ -57,7 +57,7 @@ func (s *Shell) loadSpace() {
 	s.post(func() {
 		s.space.options = o
 		if err != nil {
-			s.notice = "工作区管理设置读取失败：" + describe(err)
+			s.notice = tx("工作区管理设置读取失败：") + describe(err)
 		}
 		if o.Enabled() {
 			s.scheduleSpace(time.Minute)
@@ -71,7 +71,7 @@ func (s *Shell) spaceEntry(c *ui.Context) {
 	}
 	ui.Row(c).Gap(8).Padding(4, 20, 12).Children(func() {
 		for _, page := range []string{spaceDisk, spaceStatus, spaceNew, spaceClone} {
-			if smallButton(c, btnSecondary, page).Clicked() {
+			if smallButton(c, btnSecondary, tx(page)).Clicked() {
 				s.openSpace(page, tasks.Ref{})
 			}
 		}
@@ -121,20 +121,20 @@ func (s *Shell) spaceDialog(c *ui.Context, pal *palette) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("workspace-space:"+d.page).Width(820).MaxWidthPercent(94).MaxHeightPercent(86).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip()
 		ui.Row(c).Gap(8).Padding(12, 20).AlignItems(ui.Center).Children(func() {
-			heading(c, d.page, headingCard)
+			heading(c, tx(d.page), headingCard)
 			if d.busy {
 				ui.Spinner(c).Size(16, 16).TextColor(pal.running)
 			}
 			ui.Spacer(c)
 			if d.page == spaceDisk && !d.busy && !d.review {
-				if button(c, btnSecondary, spaceRules).Clicked() {
+				if button(c, btnSecondary, tx(spaceRules)).Clicked() {
 					s.openSpace(spaceRules, tasks.Ref{})
 				}
 			}
-			if d.page == spaceRules && button(c, btnSecondary, "返回空间").Clicked() {
+			if d.page == spaceRules && button(c, btnSecondary, tx("返回空间")).Clicked() {
 				s.openSpace(spaceDisk, tasks.Ref{})
 			}
-			if iconButton(c, pal, icClose, "关闭工作区管理", false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭工作区管理"), false).Clicked() {
 				d.open = false
 			}
 		})
@@ -178,14 +178,14 @@ func spaceHint(c *ui.Context, text string) {
 func (s *Shell) drawSpaceProject(c *ui.Context, d *spaceSheet) {
 	clone := d.page == spaceClone
 	if clone {
-		spaceHint(c, "使用本机 Git 的访问权限。请勿在地址中填写密码或令牌。")
-		ui.TextInput(c, &d.source).Placeholder("HTTPS、SSH 仓库地址或本机绝对路径").Label("仓库地址").Disabled(d.busy)
+		spaceHint(c, tx("使用本机 Git 的访问权限。请勿在地址中填写密码或令牌。"))
+		ui.TextInput(c, &d.source).Placeholder(tx("HTTPS、SSH 仓库地址或本机绝对路径")).Label(tx("仓库地址")).Disabled(d.busy)
 	} else {
-		spaceHint(c, "将在新目录初始化 Git 仓库并创建首个空提交。")
+		spaceHint(c, tx("将在新目录初始化 Git 仓库并创建首个空提交。"))
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.TextInput(c, &d.parent).Placeholder("父目录的绝对路径").Label("项目父目录").Grow(1).MinWidth(0).Disabled(d.busy)
-		if s.PickFolder != nil && usableButton(c, btnSecondary, "选择父目录", !d.busy).Clicked() {
+		ui.TextInput(c, &d.parent).Placeholder(tx("父目录的绝对路径")).Label(tx("项目父目录")).Grow(1).MinWidth(0).Disabled(d.busy)
+		if s.PickFolder != nil && usableButton(c, btnSecondary, tx("选择父目录"), !d.busy).Clicked() {
 			pick := s.PickFolder
 			go func() {
 				path, err := pick()
@@ -201,17 +201,21 @@ func (s *Shell) drawSpaceProject(c *ui.Context, d *spaceSheet) {
 	})
 	source := strings.TrimSpace(d.source)
 	name := strings.TrimSpace(d.name)
-	hint := "项目名称"
+	hint := tx("项目名称")
 	if clone && source != "" {
 		hint = strings.TrimSuffix(filepath.Base(strings.TrimRight(source, "/\\")), ".git")
 		if name == "" {
 			name = hint
 		}
 	}
-	ui.TextInput(c, &d.name).Placeholder(hint).Label("项目名称").Disabled(d.busy)
+	ui.TextInput(c, &d.name).Placeholder(hint).Label(tx("项目名称")).Disabled(d.busy)
 	parent := strings.TrimSpace(d.parent)
-	spaceHint(c, "目标目录  "+filepath.Join(parent, name))
-	if usableButton(c, btnPrimary, d.page+"并打开", !d.busy && name != "" && parent != "" && (!clone || source != "")).Clicked() {
+	openLabel := tx("新建项目并打开")
+	if clone {
+		openLabel = tx("克隆仓库并打开")
+	}
+	spaceHint(c, tx("目标目录  ")+filepath.Join(parent, name))
+	if usableButton(c, btnPrimary, openLabel, !d.busy && name != "" && parent != "" && (!clone || source != "")).Clicked() {
 		d.busy, d.msg = true, ""
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)

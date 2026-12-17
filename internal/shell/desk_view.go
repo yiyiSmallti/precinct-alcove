@@ -24,7 +24,7 @@ func (s *Shell) deskNode(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, w
 		s.deskNode(c, pal, v, n.First, n.Ratio)
 		r := box.LayoutBounds()
 		size := r.W
-		edge := ui.Box(c).Shrink(0).Label("拖动调整分栏，双击均分")
+		edge := ui.Box(c).Shrink(0).Label(tx("拖动调整分栏，双击均分"))
 		if n.Vertical {
 			size = r.H
 			edge.Height(sideEdgeW).Cursor(ui.CursorResizeNS).BorderWidth(1, 0, 0, 0)
@@ -76,8 +76,8 @@ func (s *Shell) deskGroup(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, 
 					}
 				})
 			})
-			iconButton(c, pal, icPlus, "新建标签", false).Menu(func(m *ui.Menu) { s.deskAdd(m, v, n) })
-			iconButton(c, pal, icMore, "分屏与标签", false).Menu(func(m *ui.Menu) {
+			iconButton(c, pal, icPlus, tx("新建标签"), false).Menu(func(m *ui.Menu) { s.deskAdd(m, v, n) })
+			iconButton(c, pal, icMore, tx("分屏与标签"), false).Menu(func(m *ui.Menu) {
 				if t := n.Selected(); t != nil {
 					s.deskTabMenu(m, v, n, *t)
 					m.Separator()
@@ -140,9 +140,9 @@ func (s *Shell) deskGroup(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, 
 				return
 			}
 			ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "拖入标签，或在这里打开").FontSize(13).TextColor(pal.subtle)
-				smallButton(c, btnSecondary, "打开标签").Menu(func(m *ui.Menu) { s.deskAdd(m, v, n) })
-				if n != l.Root && smallButton(c, btnGhost, "关闭分栏").Clicked() {
+				ui.Text(c, tx("拖入标签，或在这里打开")).FontSize(13).TextColor(pal.subtle)
+				smallButton(c, btnSecondary, tx("打开标签")).Menu(func(m *ui.Menu) { s.deskAdd(m, v, n) })
+				if n != l.Root && smallButton(c, btnGhost, tx("关闭分栏")).Clicked() {
 					d.edit(func() { l.Collapse(n) })
 				}
 			})
@@ -156,12 +156,12 @@ func (s *Shell) deskCell(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, i
 	k := t.Key()
 	title := s.deskTitle(v, t)
 	if d.rename == k {
-		in := textField(c, pal, &d.name, btnS, true).Width(152).AutoFocus().Label("标签名称")
-		if in.Submitted() || smallButton(c, btnGhost, "保存").Clicked() {
+		in := textField(c, pal, &d.name, btnS, true).Width(152).AutoFocus().Label(tx("标签名称"))
+		if in.Submitted() || smallButton(c, btnGhost, tx("保存")).Clicked() {
 			n.Tabs[i].Name = strings.TrimSpace(d.name)
 			d.rename = ""
 			d.dirty = true
-		} else if in.Shortcut(0, ui.KeyEscape) || smallIconButton(c, pal, icClose, "取消改名").Clicked() {
+		} else if in.Shortcut(0, ui.KeyEscape) || smallIconButton(c, pal, icClose, tx("取消改名")).Clicked() {
 			d.rename = ""
 		}
 		return
@@ -216,7 +216,7 @@ func (s *Shell) deskCell(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, i
 			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0).Label(tx("已固定"))
 		}
 		segmentText(c, title, n.Active == k).SingleLine().MaxWidth(152).Ellipsis("…")
-		closed = smallIconButton(c, pal, icClose, "关闭标签「"+title+"」").Clicked()
+		closed = smallIconButton(c, pal, icClose, fmt.Sprintf(tx("关闭标签「%s」"), title)).Clicked()
 	})
 	cell.ContextMenu(func(m *ui.Menu) { s.deskTabMenu(m, v, n, t); m.Separator(); s.deskGroupMenu(m, v, n) })
 	switch {
@@ -244,7 +244,7 @@ func (s *Shell) deskTabMenu(m *ui.Menu, v *wsView, n *tabs.Node, t tabs.Tab) {
 	d := &v.desk
 	l := d.layout
 	k := t.Key()
-	if m.Item("重命名标签").Chosen() {
+	if m.Item(tx("重命名标签")).Chosen() {
 		d.rename, d.name = k, s.deskTitle(v, t)
 	}
 	pin := tx("固定标签")
@@ -258,20 +258,20 @@ func (s *Shell) deskTabMenu(m *ui.Menu, v *wsView, n *tabs.Node, t tabs.Tab) {
 			}
 		})
 	}
-	m.Submenu("标签颜色", func(m *ui.Menu) {
+	m.Submenu(tx("标签颜色"), func(m *ui.Menu) {
 		for i, name := range []string{"默认", "蓝色", "绿色", "黄色", "红色"} {
-			if m.Item(name).Radio(i == t.Color).Chosen() {
+			if m.Item(tx(name)).Radio(i == t.Color).Chosen() {
 				d.edit(func() { g, j := l.Find(k); g.Tabs[j].Color = i })
 			}
 		}
 	})
 	if n != l.Root {
-		m.Submenu("移到分栏", func(m *ui.Menu) {
+		m.Submenu(tx("移到分栏"), func(m *ui.Menu) {
 			l.Root.Leaves(func(g *tabs.Node) {
 				if g == n {
 					return
 				}
-				title := "空白"
+				title := tx("空白")
 				if t := g.Selected(); t != nil {
 					title = s.deskTitle(v, *t)
 				}
@@ -281,10 +281,10 @@ func (s *Shell) deskTabMenu(m *ui.Menu, v *wsView, n *tabs.Node, t tabs.Tab) {
 			})
 		})
 	}
-	if s.canDetach(v, t) && m.Item("移到新窗口").Chosen() {
+	if s.canDetach(v, t) && m.Item(tx("移到新窗口")).Chosen() {
 		d.edit(func() { s.detachDesk(v, n, t) })
 	}
-	if m.Item("关闭标签").Chosen() {
+	if m.Item(tx("关闭标签")).Chosen() {
 		s.askCloseDeskTab(v, t)
 	}
 }
@@ -293,30 +293,30 @@ func (s *Shell) deskGroupMenu(m *ui.Menu, v *wsView, n *tabs.Node) {
 	d := &v.desk
 	l := d.layout
 	for _, a := range deskStarts[1:] {
-		if m.Item(a.title).Chosen() {
+		if m.Item(deskStartTitle(a.edge)).Chosen() {
 			d.edit(func() { l.Split(n, a.edge) })
 		}
 	}
 	if n != l.Root {
-		if m.Item("均分所有分栏").Chosen() {
+		if m.Item(tx("均分所有分栏")).Chosen() {
 			d.edit(l.Root.Equalize)
 		}
-		label := "放大分栏"
+		label := tx("放大分栏")
 		if l.Zoom {
-			label = "还原分栏"
+			label = tx("还原分栏")
 		}
 		if m.Item(label).Chosen() {
 			d.edit(func() { l.Select(n, n.Active); l.Zoom = !l.Zoom })
 		}
-		if m.Item("合并所有分栏").Chosen() {
+		if m.Item(tx("合并所有分栏")).Chosen() {
 			d.edit(func() { l.Merge(n) })
 		}
 	}
 	m.Separator()
-	if m.Item("重新打开已关闭的标签").Shortcut(ui.Cmd|ui.Shift, ui.KeyT).Disabled(len(l.Closed) == 0).Chosen() {
+	if m.Item(tx("重新打开已关闭的标签")).Shortcut(ui.Cmd|ui.Shift, ui.KeyT).Disabled(len(l.Closed) == 0).Chosen() {
 		d.edit(l.Reopen)
 	}
-	m.Submenu("最近使用的标签", func(m *ui.Menu) {
+	m.Submenu(tx("最近使用的标签"), func(m *ui.Menu) {
 		for _, k := range l.Recent {
 			g, i := l.Find(k)
 			if m.Item(s.deskTitle(v, g.Tabs[i])).Radio(l.Focus == g.ID && g.Active == k).Chosen() {
@@ -324,7 +324,7 @@ func (s *Shell) deskGroupMenu(m *ui.Menu, v *wsView, n *tabs.Node) {
 			}
 		}
 	}).Disabled(len(l.Recent) == 0)
-	if len(d.windows) == 0 && m.Item("返回默认单栏").Chosen() {
+	if len(d.windows) == 0 && m.Item(tx("返回默认单栏")).Chosen() {
 		d.edit(func() {
 			l.Root.Leaves(func(g *tabs.Node) {
 				for _, t := range g.Tabs {
@@ -354,21 +354,21 @@ func (s *Shell) deskAdd(m *ui.Menu, v *wsView, n *tabs.Node) {
 			l.Open(n, t)
 		})
 	}
-	if m.Item("新任务").Chosen() {
+	if m.Item(tx("新任务")).Chosen() {
 		open(deskTask(""))
 	}
-	m.Submenu("已有任务和终端", func(m *ui.Menu) {
+	m.Submenu(tx("已有任务和终端"), func(m *ui.Menu) {
 		for _, tk := range ordered(v) {
 			if m.Item(taskTitle(tk)).Chosen() {
 				open(deskTask(tk.meta.ID))
 			}
-			if tk.isTerminal() && termsess.Rich(tk.meta.Terminal.Program) && m.Item("终端 · "+taskTitle(tk)).Chosen() {
+			if tk.isTerminal() && termsess.Rich(tk.meta.Terminal.Program) && m.Item(tx("终端 · ")+taskTitle(tk)).Chosen() {
 				open(deskTerminal(v, tk.meta.ID))
 			}
 		}
 	}).Disabled(len(v.tasks) == 0)
 	local := !s.isRemote() || s.showsHost()
-	if m.Item("新终端").Disabled(!s.canControlDesktop()).Chosen() {
+	if m.Item(tx("新终端")).Disabled(!s.canControlDesktop()).Chosen() {
 		d.edit(func() {
 			l.Select(n, n.Active)
 			if tk := s.newTerminal(v, termsess.Shell, false, ""); tk != nil {
@@ -376,17 +376,17 @@ func (s *Shell) deskAdd(m *ui.Menu, v *wsView, n *tabs.Node) {
 			}
 		})
 	}
-	if m.Item("浏览器").Chosen() {
+	if m.Item(tx("浏览器")).Chosen() {
 		page := l.NewPage()
 		if s.newWebScope(v.ws.ID) != "" {
 			page.Resource = s.freeWebID(v)
 		}
 		open(page)
 	}
-	if local && m.Item("文件").Chosen() {
+	if local && m.Item(tx("文件")).Chosen() {
 		open(tabs.Tab{Kind: tabs.Tree, TaskID: owner})
 	}
-	if m.Item("改动").Disabled(owner == "").Chosen() {
+	if m.Item(tx("改动")).Disabled(owner == "").Chosen() {
 		open(tabs.Tab{Kind: tabs.Changes, TaskID: owner})
 	}
 }
@@ -419,7 +419,7 @@ func (s *Shell) deskContent(c *ui.Context, pal *palette, v *wsView, n *tabs.Node
 		s.sideChanges(c, pal, v, tk)
 	case tabs.Tree:
 		if s.isRemote() && !s.showsHost() {
-			ui.Text(c, "无法在这台设备上浏览远程目录").FontSize(13).TextColor(pal.subtle)
+			ui.Text(c, tx("无法在这台设备上浏览远程目录")).FontSize(13).TextColor(pal.subtle)
 			return
 		}
 		at, dir := &deskTree{n.ID, t.TaskID}, deskDir(v, t.TaskID)

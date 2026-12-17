@@ -617,7 +617,7 @@ func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree b
 		}
 		projectEnv, err := s.App.TerminalProjectEnv(ctx, wsRec.ID)
 		if err != nil {
-			fail(err.Error())
+			fail(tx(err.Error()))
 			return
 		}
 		inv, err := s.App.AgentSettings().Resolve(ctx, meta.Program, meta.View == viewACP)

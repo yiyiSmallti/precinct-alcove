@@ -37,7 +37,7 @@ func (s *Shell) hookTerminal(v *wsView, tk *taskView, w workspace.Workspace, met
 	var err error
 	if first != "" && meta.Program != termsess.Shell {
 		if h.first, err = s.App.HookLaunchPrompt(ctx, w.ID, id, meta.Program, first); err != nil {
-			h.first, h.refused = "", "第一句话没有发出，留在输入框里："+describe(err)
+			h.first, h.refused = "", tx("第一句话没有发出，留在输入框里：")+describe(err)
 		}
 	}
 	if meta.View == viewACP {

@@ -7,13 +7,13 @@ import (
 )
 
 func deskMovePrompt(parent *mygo.Window, action, platform string) mygo.MessageOptions {
-	detail := "将尝试恢复浏览历史和表单。未提交的表单或在线编辑内容可能丢失，请先保存。"
+	detail := tx("将尝试恢复浏览历史和表单。未提交的表单或在线编辑内容可能丢失，请先保存。")
 	if platform == "windows" {
-		detail = "Windows 只能恢复网址。未提交的表单和在线编辑内容会丢失，请先保存。"
+		detail = tx("Windows 只能恢复网址。未提交的表单和在线编辑内容会丢失，请先保存。")
 	}
-	return mygo.MessageOptions{Parent: parent, Type: mygo.MessageWarning, Title: action,
-		Message: "移动浏览器会重新加载网页，继续吗？", Detail: detail,
-		Buttons: []string{action, "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}}
+	return mygo.MessageOptions{Parent: parent, Type: mygo.MessageWarning, Title: tx(action),
+		Message: tx("移动浏览器会重新加载网页，继续吗？"), Detail: detail,
+		Buttons: []string{tx(action), tx("取消")}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}}
 }
 
 func confirmDeskMove(parent *mygo.Window, action string) bool {
@@ -82,7 +82,7 @@ func (s *Shell) finishBrowserReturn(v *wsView, w *deskWindow, page *browserTab, 
 		return false
 	}
 	if err != nil {
-		s.notice = "无法移回浏览器：" + describe(err)
+		s.notice = tx("无法移回浏览器：") + describe(err)
 		return false
 	}
 	if page == nil {

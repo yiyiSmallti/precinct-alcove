@@ -62,7 +62,7 @@ func (cs *csvEditState) parse(buf *editor.Buffer) {
 	}
 	cs.at, cs.table, cs.err, cs.viewKey = buf.Version(), t, "", ""
 	if err != nil {
-		cs.table, cs.err = nil, err.Error()
+		cs.table, cs.err = nil, tx(err.Error())
 	}
 }
 
@@ -286,7 +286,7 @@ func csvColTitle(t *editorx.CSVTable, col int) string {
 	if name := t.Cell(0, col); name != "" {
 		return editorx.Clip(name, 60)
 	}
-	return fmt.Sprintf("列 %d", col+1)
+	return fmt.Sprintf(tx("列 %d"), col+1)
 }
 
 // csvToolbar switches between the table and its source, and holds what the
@@ -299,7 +299,7 @@ func (s *Shell) csvToolbar(c *ui.Context, pal *palette, fp *filePreviewState, e 
 		if cs.tableMode {
 			mode = 0
 		}
-		if segmentPick(c, pal, "csv-mode", "CSV 编辑模式", &mode, "表格", "源码") {
+		if segmentPick(c, pal, "csv-mode", tx("CSV 编辑模式"), &mode, tx("表格"), tx("源码")) {
 			cs.commit(buf)
 			cs.tableMode = mode == 0
 			e.autofocus = true
@@ -312,44 +312,44 @@ func (s *Shell) csvToolbar(c *ui.Context, pal *palette, fp *filePreviewState, e 
 			return
 		}
 		if e.tight {
-			textField(c.Key("csv-filter"), pal, &cs.filter, btnS, true).Width(72).Grow(1).MinWidth(0).Placeholder("筛选…")
-			smallButton(c, btnGhost, "工具").PopoverMenuButton(func(m *ui.Menu) { cs.moreMenu(m, buf) })
+			textField(c.Key("csv-filter"), pal, &cs.filter, btnS, true).Width(72).Grow(1).MinWidth(0).Placeholder(tx("筛选…"))
+			smallButton(c, btnGhost, tx("工具")).PopoverMenuButton(func(m *ui.Menu) { cs.moreMenu(m, buf) })
 			return
 		}
-		textField(c.Key("csv-filter"), pal, &cs.filter, btnS, true).Width(140).Placeholder("筛选行…")
+		textField(c.Key("csv-filter"), pal, &cs.filter, btnS, true).Width(140).Placeholder(tx("筛选行…"))
 		cur, labels := 0, make([]string, len(csvDelims))
 		for i, d := range csvDelims {
-			if labels[i] = d.label; d.r == cs.delim {
+			if labels[i] = tx(d.label); d.r == cs.delim {
 				cur = i
 			}
 		}
-		if segmentPick(c, pal, "csv-delim", "分隔符", &cur, labels...) {
+		if segmentPick(c, pal, "csv-delim", tx("分隔符"), &cur, labels...) {
 			cs.setDelimiter(buf, csvDelims[cur].r)
 			if cs.table == nil {
 				return
 			}
 		}
 		row, col := cs.target()
-		if smallButton(c, btnGhost, "+ 行").Tooltip("在选中行下方插入一行").Clicked() {
+		if smallButton(c, btnGhost, tx("+ 行")).Tooltip(tx("在选中行下方插入一行")).Clicked() {
 			cs.addRow(buf)
 		}
-		if smallUsableButton(c, btnGhost, "删行", cs.sel.Len() > 0 && row > 0).Tooltip("删除选中的行，可以撤销").Clicked() {
+		if smallUsableButton(c, btnGhost, tx("删行"), cs.sel.Len() > 0 && row > 0).Tooltip(tx("删除选中的行，可以撤销")).Clicked() {
 			cs.deleteRows(buf)
 		}
-		if smallButton(c, btnGhost, "+ 列").Tooltip("在选中列右侧插入一列").Clicked() {
+		if smallButton(c, btnGhost, tx("+ 列")).Tooltip(tx("在选中列右侧插入一列")).Clicked() {
 			cs.insertCol(buf, min(col+1, cs.table.Cols()))
 		}
-		if smallUsableButton(c, btnGhost, "删列", cs.table != nil && cs.table.Cols() > 1).Tooltip("删除选中的列，可以撤销").Clicked() {
+		if smallUsableButton(c, btnGhost, tx("删列"), cs.table != nil && cs.table.Cols() > 1).Tooltip(tx("删除选中的列，可以撤销")).Clicked() {
 			_, cols := cs.chosen()
 			cs.deleteCols(buf, cols...)
 		}
-		if smallUsableButton(c, btnGhost, "撤销", buf.CanUndo()).Tooltip(withKey("撤销", "Z")).Clicked() {
+		if smallUsableButton(c, btnGhost, tx("撤销"), buf.CanUndo()).Tooltip(withKey(tx("撤销"), "Z")).Clicked() {
 			cs.undo(buf, false)
 		}
-		if smallUsableButton(c, btnGhost, "重做", buf.CanRedo()).Clicked() {
+		if smallUsableButton(c, btnGhost, tx("重做"), buf.CanRedo()).Clicked() {
 			cs.undo(buf, true)
 		}
-		if cs.sort.Column != "" && smallButton(c, btnGhost, "清除排序").Clicked() {
+		if cs.sort.Column != "" && smallButton(c, btnGhost, tx("清除排序")).Clicked() {
 			cs.sort = ui.SortOrder{}
 		}
 	})
@@ -383,29 +383,29 @@ func (cs *csvEditState) moreMenu(m *ui.Menu, buf *editor.Buffer) {
 	}
 	row, col := cs.target()
 	switch {
-	case m.Item("在下方插入行").Chosen():
+	case m.Item(tx("在下方插入行")).Chosen():
 		cs.addRow(buf)
-	case m.Item("在右侧插入列").Chosen():
+	case m.Item(tx("在右侧插入列")).Chosen():
 		cs.insertCol(buf, min(col+1, cs.table.Cols()))
-	case m.Item("删除选中的行").Disabled(cs.sel.Len() == 0 || row == 0).Chosen():
+	case m.Item(tx("删除选中的行")).Disabled(cs.sel.Len() == 0 || row == 0).Chosen():
 		cs.deleteRows(buf)
-	case m.Item("删除选中的列").Disabled(cs.table.Cols() < 2).Chosen():
+	case m.Item(tx("删除选中的列")).Disabled(cs.table.Cols() < 2).Chosen():
 		_, cols := cs.chosen()
 		cs.deleteCols(buf, cols...)
 	}
 	m.Separator()
-	if m.Item("撤销").Disabled(!buf.CanUndo()).Chosen() {
+	if m.Item(tx("撤销")).Disabled(!buf.CanUndo()).Chosen() {
 		cs.undo(buf, false)
 	}
-	if m.Item("重做").Disabled(!buf.CanRedo()).Chosen() {
+	if m.Item(tx("重做")).Disabled(!buf.CanRedo()).Chosen() {
 		cs.undo(buf, true)
 	}
-	if m.Item("清除排序").Disabled(cs.sort.Column == "").Chosen() {
+	if m.Item(tx("清除排序")).Disabled(cs.sort.Column == "").Chosen() {
 		cs.sort = ui.SortOrder{}
 	}
-	m.Submenu("分隔符", func(m *ui.Menu) {
+	m.Submenu(tx("分隔符"), func(m *ui.Menu) {
 		for _, d := range csvDelims {
-			if m.Item(d.label).Radio(d.r == cs.delim).Chosen() {
+			if m.Item(tx(d.label)).Radio(d.r == cs.delim).Chosen() {
 				cs.setDelimiter(buf, d.r)
 			}
 		}
@@ -420,8 +420,8 @@ func (s *Shell) csvTableBody(c *ui.Context, pal *palette, e *fileEdit) {
 	cs.refresh(buf)
 	if cs.table == nil {
 		ui.Column(c).Grow(1).Padding(24).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Text(c, "没法按表格打开："+cs.err).FontSize(13).TextColor(t.TextMuted)
-			if smallButton(c, btnSecondary, "用源码编辑").Clicked() {
+			ui.Text(c, fmt.Sprintf(tx("没法按表格打开：%s"), cs.err)).FontSize(13).TextColor(t.TextMuted)
+			if smallButton(c, btnSecondary, tx("用源码编辑")).Clicked() {
 				cs.tableMode = false
 			}
 		})
@@ -447,13 +447,13 @@ func (s *Shell) csvTableBody(c *ui.Context, pal *palette, e *fileEdit) {
 			return
 		}
 		r := cs.view[row]
-		if m.Item("在上方插入行").Chosen() {
+		if m.Item(tx("在上方插入行")).Chosen() {
 			cs.insertRow(buf, r)
 		}
-		if m.Item("在下方插入行").Chosen() {
+		if m.Item(tx("在下方插入行")).Chosen() {
 			cs.insertRow(buf, r+1)
 		}
-		if m.Item("删除选中的行").Chosen() {
+		if m.Item(tx("删除选中的行")).Chosen() {
 			cs.deleteRows(buf)
 		}
 		if col > 0 {
@@ -489,7 +489,7 @@ func (s *Shell) csvTableBody(c *ui.Context, pal *palette, e *fileEdit) {
 		cs.clear(buf)
 	case table.Shortcut(ui.Cmd, ui.KeyV):
 		if n := cs.paste(buf, c.Services().ReadClipboard()); n > 0 {
-			e.setStatus(fmt.Sprintf("有 %d 个单元格超出表格，没有粘贴", n))
+			e.setStatus(fmt.Sprintf(tx("有 %d 个单元格超出表格，没有粘贴"), n))
 		}
 	case table.Shortcut(0, ui.KeyDelete), table.Shortcut(0, ui.KeyBackspace):
 		cs.clear(buf)
@@ -504,14 +504,14 @@ func (s *Shell) csvTableBody(c *ui.Context, pal *palette, e *fileEdit) {
 
 	ui.Row(c).Height(28).Shrink(0).Padding(0, 12).Gap(12).AlignItems(ui.Center).
 		Background(pal.card).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		delim := map[rune]string{',': "逗号", '\t': "制表符", ';': "分号"}[cs.table.Delimiter]
-		ui.Text(c, fmt.Sprintf("共 %d 行 · %d 列 · 分隔符：%s", max(0, cs.table.Rows()-1), cs.table.Cols(), delim)).
+		delim := map[rune]string{',': tx("逗号"), '\t': tx("制表符"), ';': tx("分号")}[cs.table.Delimiter]
+		ui.Text(c, fmt.Sprintf(tx("共 %d 行 · %d 列 · 分隔符：%s"), max(0, cs.table.Rows()-1), cs.table.Cols(), delim)).
 			FontSize(11.5).TextColor(t.TextMuted)
 		if cs.filter != "" {
-			ui.Text(c, fmt.Sprintf("匹配 %d 行", len(cs.view))).FontSize(11.5).TextColor(pal.link)
+			ui.Text(c, fmt.Sprintf(tx("匹配 %d 行"), len(cs.view))).FontSize(11.5).TextColor(pal.link)
 		}
 		if cs.filter != "" || cs.sort.Column != "" {
-			ui.Text(c, "筛选和排序只影响显示，文件里的行序不变").FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			ui.Text(c, tx("筛选和排序只影响显示，文件里的行序不变")).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 		}
 		ui.Spacer(c)
 		s.editNote(c, pal, e)
@@ -519,24 +519,24 @@ func (s *Shell) csvTableBody(c *ui.Context, pal *palette, e *fileEdit) {
 }
 
 func (cs *csvEditState) columnMenu(m *ui.Menu, buf *editor.Buffer, col int) {
-	if m.Item("修改列名").Chosen() {
+	if m.Item(tx("修改列名")).Chosen() {
 		cs.commit(buf)
 		cs.list.Cells = ui.ColumnRange{Cursor: csvColID(col), Anchor: csvColID(col)}
 		cs.head, cs.focusBar = true, true
 	}
-	if m.Item("在左侧插入列").Chosen() {
+	if m.Item(tx("在左侧插入列")).Chosen() {
 		cs.insertCol(buf, col)
 	}
-	if m.Item("在右侧插入列").Chosen() {
+	if m.Item(tx("在右侧插入列")).Chosen() {
 		cs.insertCol(buf, col+1)
 	}
-	if m.Item("左移一列").Disabled(col == 0).Chosen() {
+	if m.Item(tx("左移一列")).Disabled(col == 0).Chosen() {
 		cs.moveCol(buf, col, -1)
 	}
-	if m.Item("右移一列").Disabled(col >= cs.table.Cols()-1).Chosen() {
+	if m.Item(tx("右移一列")).Disabled(col >= cs.table.Cols()-1).Chosen() {
 		cs.moveCol(buf, col, 1)
 	}
-	if m.Item("删除这一列").Disabled(cs.table.Cols() < 2).Chosen() {
+	if m.Item(tx("删除这一列")).Disabled(cs.table.Cols() < 2).Chosen() {
 		cs.deleteCols(buf, col)
 	}
 }
@@ -560,13 +560,13 @@ func (s *Shell) csvCellBar(c *ui.Context, pal *palette, e *fileEdit) {
 	}
 	ui.Row(c).Key("csv-cell-bar").Shrink(0).Padding(4, 12).Gap(8).AlignItems(ui.Center).
 		Background(pal.content).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		label := "列名"
+		label := tx("列名")
 		if row > 0 {
-			label = fmt.Sprintf("第 %d 行", row)
+			label = fmt.Sprintf(tx("第 %d 行"), row)
 		}
 		ui.Text(c, label+" · "+csvColTitle(cs.table, col)).FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted).Shrink(0).MaxWidth(220).SingleLine().Ellipsis("…")
 		in := textField(c.Key(fmt.Sprintf("csv-cell:%d:%d", row, col)), pal, &cs.draft, btnS, true).
-			Grow(1).MinWidth(0).Placeholder("输入内容，按 Enter 写入")
+			Grow(1).MinWidth(0).Placeholder(tx("输入内容，按 Enter 写入"))
 		if cs.focusBar {
 			in.Focus()
 			cs.focusBar = false

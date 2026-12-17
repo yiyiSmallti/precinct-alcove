@@ -19,12 +19,12 @@ func (s *Shell) acpOrTerminal(ctx context.Context, program string, inv agents.In
 	if need == "" {
 		return inv, "", nil
 	}
-	old := fmt.Sprintf("%s 是 %s，原生对话需要 %s 或更新的版本", termsess.Title(program), has, need)
+	old := fmt.Sprintf(tx("%s 是 %s，原生对话需要 %s 或更新的版本"), termsess.Title(program), has, need)
 	if resume {
-		return inv, "", errors.New(old + "。更新后再点「继续」")
+		return inv, "", errors.New(old + tx("。更新后再点「继续」"))
 	}
 	inv, err = s.App.AgentSettings().Resolve(ctx, program, false)
-	return inv, old + "，所以这个会话用终端。更新后，新会话会用原生对话。", err
+	return inv, old + tx("，所以这个会话用终端。更新后，新会话会用原生对话。"), err
 }
 
 // acpToTerminal makes an ACP session that never got to talk a terminal one,

@@ -102,7 +102,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 		switch {
 		case tk.isACP() && ts.alive():
-			if button(c, btnSecondary, "结束连接").Clicked() {
+			if button(c, btnSecondary, tx("结束连接")).Clicked() {
 				s.hangUp(v, tk)
 			}
 		case ts.term != nil:
@@ -152,7 +152,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			case ts.missing:
 				s.installCard(c, pal, v, tk)
 			case view == viewTerminal && separate:
-				ui.Text(c, "终端正在独立标签中显示").FontSize(13).TextColor(pal.subtle)
+				ui.Text(c, tx("终端正在独立标签中显示")).FontSize(13).TextColor(pal.subtle)
 			case view == viewTerminal && s.terminalInSide(v, tk):
 				s.terminalOverview(c, pal, v, tk)
 			case view == viewTerminal:

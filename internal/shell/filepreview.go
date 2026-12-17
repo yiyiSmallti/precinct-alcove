@@ -170,7 +170,7 @@ func (s *Shell) closeFilePreview(ws string) {
 func (s *Shell) openFilePreview(ws, path string, pin *filePin, line int) {
 	if pin != nil {
 		if _, err := pin.stat(); err != nil {
-			s.post(func() { s.notice = "无法打开文件：" + describe(err) })
+			s.post(func() { s.notice = fmt.Sprintf(tx("无法打开文件：%s"), describe(err)) })
 			return
 		}
 	}
