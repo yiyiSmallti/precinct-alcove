@@ -182,6 +182,9 @@ type Link struct {
 	end     sync.Once
 	gone    chan struct{}
 	receipt sync.Once
+	pid     atomic.Int64
+	known   sync.Once
+	started chan struct{}
 }
 
 func (m *Manager) Open(ws string, l termsess.Launch, attach bool) (*Link, error) {
@@ -202,7 +205,7 @@ func (m *Manager) open(r openRequest) (*Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	link := &Link{client: c, done: make(chan struct{}), gone: make(chan struct{})}
+	link := &Link{client: c, done: make(chan struct{}), gone: make(chan struct{}), started: make(chan struct{})}
 	link.code.Store(-1)
 	if err = c.call("open", r, &link.Info); err != nil {
 		c.Close()
@@ -213,6 +216,17 @@ func (m *Manager) open(r openRequest) (*Link, error) {
 
 func (l *Link) Exited() <-chan struct{} { return l.gone }
 func (l *Link) ExitCode() int           { return int(l.code.Load()) }
+
+// Started is closed once the program's process is known, or will not be: the
+// link ended first, as it does with an owner that does not tell it.
+func (l *Link) Started() <-chan struct{} { return l.started }
+
+// Pid is the program's process id, 0 while it is not known.
+func (l *Link) Pid() int { return int(l.pid.Load()) }
+
+func (l *Link) tellPID(pid int) {
+	l.known.Do(func() { l.pid.Store(int64(pid)); close(l.started) })
+}
 
 // A broken mirror is not proof that the PTY exited.
 func (l *Link) ConfirmedExit() bool {
@@ -265,6 +279,7 @@ func (l *Link) Read([]byte) (int, error) { <-l.done; return 0, io.EOF }
 func (l *Link) Follow(t *vterm.Terminal, opts vterm.Options, report func(progstatus.Report)) {
 	defer close(l.done)
 	defer l.client.Close()
+	defer l.tellPID(0)
 	dir := ""
 	for {
 		var f frame
@@ -287,6 +302,9 @@ func (l *Link) Follow(t *vterm.Terminal, opts vterm.Options, report func(progsta
 		}
 		if f.Marks != nil {
 			l.Marks.Replace(*f.Marks)
+		}
+		if f.PID > 0 {
+			l.tellPID(f.PID)
 		}
 		if f.Bell && opts.OnBell != nil {
 			opts.OnBell()

@@ -57,6 +57,14 @@ func TestProgramMarksAndDirectory(t *testing.T) {
 			rows := set.Find(term.Text())
 			return len(rows) == 1 && term.Dir() == "/tmp/a b%" && strings.Contains(term.Text(), "from-window")
 		})
+		select {
+		case <-link.Started():
+		case <-time.After(8 * time.Second):
+			t.Fatal("the program's process was never told")
+		}
+		if pid := link.Pid(); pid <= 0 || pid == os.Getpid() {
+			t.Fatalf("process %d", pid)
+		}
 		return term, book
 	}
 	link, err := m.OpenProgram("w", l, p, nil)

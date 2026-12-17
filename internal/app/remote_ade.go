@@ -273,6 +273,12 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 			return nil, true, errors.New("这台设备不能从别的设备输入终端")
 		}
 		return map[string]bool{"ok": true}, true, tc.RemoteTerminalInput(req.WorkspaceID, req.SessionID, req.Data)
+	case mesh.MethodTerminalPorts:
+		ht, ok := a.Terminals.(*HostTerminals)
+		if !ok {
+			return nil, true, errors.New("这台设备的终端会话由窗口开")
+		}
+		return ht.TerminalPorts(), true, nil
 	case mesh.MethodTerminalStart:
 		var req mesh.TerminalStartRequest
 		if err := json.Unmarshal(params, &req); err != nil {

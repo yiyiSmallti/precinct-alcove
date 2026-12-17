@@ -78,6 +78,7 @@ type frame struct {
 	Notice     [2]string
 	Dir        string         // the shell's working directory, when it changed
 	Marks      *termmarks.Set // the commands it ran, when they changed
+	PID        int            // the program's process, once it started
 	Exited     bool
 	Code       int
 }
@@ -114,6 +115,7 @@ type view struct {
 	rest   []byte
 	dir    string // what the window was last told
 	marks  uint64
+	pid    int
 	wake   chan struct{}
 }
 
@@ -429,7 +431,11 @@ func (v *view) next(ctx context.Context) (frame, error) {
 			set, v.marks = s.marks.Set()
 			f.Marks = &set
 		}
-		if f.Dir != "" || f.Marks != nil || f.Exited || f.Report != nil || f.Bell || f.Notice != [2]string{} {
+		if s.process != nil && v.pid == 0 {
+			v.pid = s.process.Pid()
+			f.PID = v.pid
+		}
+		if f.Dir != "" || f.Marks != nil || f.PID != 0 || f.Exited || f.Report != nil || f.Bell || f.Notice != [2]string{} {
 			break
 		}
 	}

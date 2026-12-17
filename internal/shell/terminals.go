@@ -44,6 +44,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/emulator"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/ports"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -152,9 +153,10 @@ type termState struct {
 	exited     func() <-chan struct{}
 	code       func() int // the exit code once exited (with exited, or nil)
 	stop       chan struct{}
-	gen        int  // counts launches; callbacks of an earlier one are dropped
-	codexHooks bool // wait for a hook identity before discovering a new rollout
-	starts     int  // programs started, for the e2e's pid check
+	gen        int    // counts launches; callbacks of an earlier one are dropped
+	codexHooks bool   // wait for a hook identity before discovering a new rollout
+	starts     int    // programs started, for the e2e's pid check
+	ptyID      string // the running terminal's id in the port URL watcher
 
 	launching bool
 	// run is the gen of the program that runs (or last ran); gen moves on
@@ -716,6 +718,8 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if ts.gen != gen {
 		return
 	}
+	wsID, taskID := v.ws.ID, tk.meta.ID
+	ptyID := fmt.Sprintf("term:%s:%s:%d", wsID, taskID, gen)
 	ts.launching = false
 	// The login-shell lookup can finish after HangUpTerminals has already
 	// visited this task. Do not start a new process during shutdown.
@@ -904,6 +908,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	case *progstatus.Conn:
 		marked = &app.MarkedConn{Conn: pty, Book: marks}
 		opts.Conn = marked
+		pty.SetOnOutput(s.portTerminalOutput(ptyID))
 	case *termdaemon.Link:
 		// The daemon reads the program's output: it clears the screen and
 		// keeps the marks, which come with its frames.
@@ -933,6 +938,17 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	ts.closeHistory()
 	ts.term, ts.hooks, ts.marks = term, server, marks
 	ts.byAlcove = false
+	ts.ptyID = ptyID
+	s.portBindTerminal(wsID, taskID, ptyID)
+	if p, ok := conn.(portProgram); ok {
+		go s.portTrackProgram(p, wsID, taskID, ptyID)
+	}
+	if marked == nil {
+		// MyGo or the terminal daemon reads the program's output; what the
+		// daemon sends only redraws the screen.
+		output := s.portTerminalOutput(ptyID)
+		go ports.WatchScreen(term.Done(), term.Text, func(found string) { output([]byte(found)) })
+	}
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).
 	ts.code = nil
@@ -1752,6 +1768,10 @@ func (s *Shell) endTerminalByAlcove(v *wsView, tk *taskView) {
 // its scrollback, and drops what waited on it.
 func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	ts := tk.term
+	if ts.ptyID != "" {
+		s.portReleaseTerminal(v.ws.ID, tk.meta.ID, ts.ptyID)
+		ts.ptyID = ""
+	}
 	term := ts.term
 	ts.term = nil
 	ts.marks = nil

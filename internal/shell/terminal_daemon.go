@@ -66,6 +66,10 @@ func (s *Shell) detachTerminal(v *wsView, t *taskView) {
 	ts.run = 0
 	ts.link.Detach()
 	ts.term.Close()
+	if ts.ptyID != "" {
+		s.portReleaseTerminal(v.ws.ID, t.meta.ID, ts.ptyID)
+		ts.ptyID = ""
+	}
 	ts.term, ts.marks = nil, nil
 	t.termTools = terminalTools{}
 	if ts.hooks != nil {

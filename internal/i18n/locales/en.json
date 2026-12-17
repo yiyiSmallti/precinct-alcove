@@ -1606,6 +1606,7 @@
   "窗口处于前台时跳过系统通知。": "Skip system notifications while the window is in front.",
   "立即发送": "Send now",
   "立即锁定": "Lock now",
+  "端口": "Ports",
   "端口 %s 已被占用": "Port %s is in use",
   "端口 %s 已被占用，请换一个": "Port %s is in use. Choose another",
   "第 %d 次": "Attempt %d",

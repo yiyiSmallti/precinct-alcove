@@ -27,6 +27,7 @@ const (
 	tabTerminal   tabKind = "terminal"
 	tabBrowser    tabKind = "browser"
 	tabBackground tabKind = "background"
+	tabPorts      tabKind = "ports"
 )
 
 // sideTab is one tab of the column. id is unique among a task's tabs: the
@@ -333,6 +334,8 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 		return tx("历史")
 	case tabBackground:
 		return tx("后台任务")
+	case tabPorts:
+		return tx("端口")
 	}
 	return string(t.kind)
 }
@@ -358,6 +361,8 @@ func tabIcon(k tabKind) *ui.SVG {
 		return icClock
 	case tabBackground:
 		return icReload
+	case tabPorts:
+		return icPlug
 	}
 	return icFile
 }
@@ -506,6 +511,8 @@ func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 		return sideTab{kind: tabChanges, id: "changes"}, true
 	case tabBackground:
 		return sideTab{kind: tabBackground, id: "bg"}, true
+	case tabPorts:
+		return sideTab{kind: tabPorts, id: "ports"}, true
 	case tabBrowser:
 		if st := s.sideOf(v); st != nil {
 			if t := st.find("web"); t != nil {
@@ -803,6 +810,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if m.Item(item).Chosen() {
 				s.openKind(v, tk, tabBackground)
 			}
+			if m.Item(tx("端口")).Chosen() {
+				s.openKind(v, tk, tabPorts)
+			}
 		})
 	}})
 }
@@ -897,6 +907,8 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 		s.historyPane(c, pal, v)
 	case tabBackground:
 		s.sideBackground(c, pal, v, tk)
+	case tabPorts:
+		s.portsPanel(c, pal, v)
 	}
 }
 
