@@ -126,6 +126,7 @@ type Shell struct {
 	runtimes runtimesState
 	danger   dangerConfirm // the dangerous button that asked once and waits
 	agents   agentsState
+	history  aiHistory
 	saves    transcriptSaves
 	// settingsSave keeps a settings write and the reload after it in order:
 	// two saves in a row (drag the effort, then another setting) would

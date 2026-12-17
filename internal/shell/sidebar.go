@@ -188,6 +188,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 				s.openCloisterPage()
 			}
 		}
+		s.historyNav(c, pal)
 		s.botSection(c, pal)
 	})
 	// Keep the view menu reachable even at the end of a long list.

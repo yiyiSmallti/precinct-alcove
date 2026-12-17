@@ -497,6 +497,8 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 	ts.gen++
 	gen := ts.gen
 	wsRec, meta := v.ws, *tk.meta.Terminal
+	// Retrying after installing a missing CLI must still resume its old session.
+	resume = resume || meta.Exited && meta.AgentSession != ""
 	id := tk.meta.ID
 	prevFollower := ts.followDone
 	go func() {
@@ -626,7 +628,14 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if meta.Program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}
-	if a, ok := agents.Get(meta.Program); ok && !termsess.Rich(meta.Program) {
+	if resume && meta.AgentSession != "" && !termsess.Rich(meta.Program) {
+		l.Argv = historyResumeArgs(meta.Program, meta.AgentSession)
+		if l.Argv == nil {
+			server.Close()
+			ts.err = "无法恢复此会话，请核对会话编号"
+			return
+		}
+	} else if a, ok := agents.Get(meta.Program); ok && !termsess.Rich(meta.Program) {
 		// Another agent of the agent page: its first message goes on its
 		// command line when it takes one there, else in a paste once its
 		// screen settles.

@@ -317,6 +317,8 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 			return bt.title
 		}
 		return "浏览器"
+	case tabHistory:
+		return "历史"
 	case tabBackground:
 		return "后台任务"
 	}
@@ -336,6 +338,8 @@ func tabIcon(k tabKind) *ui.SVG {
 		return icTerminal
 	case tabBrowser:
 		return icGlobe
+	case tabHistory:
+		return icClock
 	case tabBackground:
 		return icReload
 	}
@@ -745,6 +749,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if m.Item("新浏览器标签").Chosen() {
 				s.newBrowserTab(v)
 			}
+			if s.historyAllowed(v) && m.Item("历史").Chosen() {
+				s.openHistory(v)
+			}
 			item := "后台任务"
 			if n := s.railRunning(v, tk); n > 0 {
 				item = fmt.Sprintf("后台任务 · %d 个运行中", n)
@@ -839,6 +846,8 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 		s.browserPanelFor(c, pal, v, tab.id, tab.url)
 	case tabTerminal:
 		s.sideTerminal(c, pal, v, tab.task)
+	case tabHistory:
+		s.historyPane(c, pal, v)
 	case tabBackground:
 		s.sideBackground(c, pal, v, tk)
 	}
