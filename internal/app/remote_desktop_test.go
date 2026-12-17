@@ -279,3 +279,49 @@ func TestDesktopWebLocalBoundary(t *testing.T) {
 		t.Fatal("unexpected Host")
 	}
 }
+
+// Polls must list requests in a stable order, and a question is answered
+// with the very request the page was shown.
+func TestDesktopWebQuestions(t *testing.T) {
+	a := desktopTestApp(t)
+	w, err := a.Workspaces.Create("提问", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answers <-chan []alrt.Answer
+	for _, id := range []string{"c", "a", "e", "b", "d"} {
+		ch, finish := a.TrackExternalQuestion(w.ID, "terminal:x", alrt.QuestionRequest{RequestID: id, Questions: []alrt.Question{{ID: "q", Question: "选哪个？"}}})
+		defer finish()
+		if id == "b" {
+			answers = ch
+		}
+		_, done := a.TrackExternalApproval(w.ID, "terminal:x", alrt.ApprovalRequest{RequestID: id})
+		defer done()
+	}
+	for range 20 {
+		out, err := a.webAction(context.Background(), mesh.RoleReadOnly, webAction{Action: "state"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, order := out.(map[string]any), ""
+		for _, p := range state["approvals"].([]mesh.PendingApproval) {
+			order += p.Request.RequestID
+		}
+		for _, q := range state["questions"].([]mesh.PendingQuestion) {
+			order += q.Request.RequestID
+		}
+		if order != "abcdeabcde" {
+			t.Fatal("unstable order", order)
+		}
+	}
+	req := webAction{Action: "answer", RequestID: "b", Answers: []alrt.Answer{{ID: "q", Custom: "第二个"}}}
+	if _, err := a.webAction(context.Background(), mesh.RoleReadOnly, req); err == nil {
+		t.Fatal("read-only answer")
+	}
+	if _, err := a.webAction(context.Background(), mesh.RoleFull, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answers; len(got) != 1 || got[0].Custom != "第二个" {
+		t.Fatal(got)
+	}
+}

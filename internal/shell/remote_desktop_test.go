@@ -216,3 +216,16 @@ func TestDesktopOfflineDeletionAndDraftEdit(t *testing.T) {
 		t.Fatal("stale task or draft after reconnect")
 	}
 }
+
+func TestDesktopAttachmentName(t *testing.T) {
+	for in, want := range map[string]string{
+		"/tmp/图 1.png":        "图 1.png",
+		"/tmp/a:b?\"c\".txt":  "a_b__c_.txt",
+		"/tmp/line\nbreak.md": "line_break.md",
+		"/tmp/trailing. ":     "trailing",
+	} {
+		if got := attachmentName(in); got != want && runtime.GOOS != "windows" {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

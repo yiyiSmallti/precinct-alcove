@@ -80,6 +80,22 @@ func (s *Shell) remoteAttachments(v *wsView, tk *taskView, input *string, text s
 	}()
 }
 
+// attachmentName is the file's name in a form every system can store: the
+// other device may run Windows, whose names allow fewer characters.
+func attachmentName(path string) string {
+	name := strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f || strings.ContainsRune(`<>:"/\|?*`, r) {
+			return '_'
+		}
+		return r
+	}, filepath.Base(path))
+	name = strings.TrimRight(name, ". ")
+	if name == "" {
+		return "附件"
+	}
+	return name
+}
+
 func uploadAttachment(ctx context.Context, rc *mesh.RemoteClient, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -93,7 +109,7 @@ func uploadAttachment(ctx context.Context, rc *mesh.RemoteClient, path string) (
 	if !info.Mode().IsRegular() || info.Size() > mesh.MaxAttachmentSize {
 		return "", fmt.Errorf("请选用不超过 %d MB 的普通文件", mesh.MaxAttachmentSize>>20)
 	}
-	req := mesh.AttachmentChunk{Name: filepath.Base(path)}
+	req := mesh.AttachmentChunk{Name: attachmentName(path)}
 	buf := make([]byte, mesh.AttachmentChunkSize)
 	for {
 		req.Data = buf[:min(int64(len(buf)), info.Size()-req.Offset)]

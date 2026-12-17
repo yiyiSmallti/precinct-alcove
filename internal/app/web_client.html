@@ -15,7 +15,7 @@ section,aside,#login{border:1px solid #dce3df;border-radius:16px;padding:18px;ba
 #tasks{overflow:auto;max-height:60vh}#tasks button{display:block;text-align:left;border:none;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #tasks button.active,.user{background:#e5f2eb}#tasks button:hover{background:#f1f5f3}
 #thread{max-height:53vh;overflow:auto;margin:12px 0}article{padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;margin-bottom:8px}
-.user{margin-left:10%}.tool{background:#f4f6f4;font:13px/1.5 monospace}#alerts article{background:#fff4dc}
+.user{margin-left:10%}.tool{background:#f4f6f4;font:13px/1.5 monospace}#alerts article{background:#fff4dc}fieldset{border:0;padding:0;margin:10px 0 0;white-space:normal}legend{font-weight:600;padding:0}fieldset p{margin:4px 0}fieldset label{display:block;padding:4px 0}fieldset input[type=radio],fieldset input[type=checkbox]{width:auto}
 #screen{font:14px/1.45 ui-monospace,monospace;color:#daeee1;background:#14251e;padding:16px;overflow:auto;max-height:55vh;border-radius:10px;min-height:10em}
 #status{text-align:center;color:#a54322}#status:empty{display:none}.row{margin:10px 0}.right{justify-content:flex-end}[hidden]{display:none!important}
 @media(max-width:680px){main{grid-template-columns:minmax(0,1fr);margin-top:10px;padding:0 8px;gap:8px}#tasks{max-height:150px}section,aside{padding:12px}button,input,select,textarea{font-size:16px}#login{margin:10vh 12px}}
@@ -66,6 +66,8 @@ async function flushKeys(){
 }
 function lock(){
  typing='';drafts.clear();$('message').value=''
+ for(const card of cards.values())card.remove()
+ cards.clear()
  token='';sessionStorage.removeItem('alcove');clearTimeout(timer);revision++
  show('login',true);show('app',false);show('quit',false);$('role').textContent='网页客户端'
 }
@@ -95,6 +97,54 @@ async function act(action,data={}){
  }catch(e){error(e)}
  finally{busy=false;refresh()}
 }
+// Each card keeps its element while its request is pending, so that a poll
+// or another request arriving never clears a half-filled answer.
+const cards=new Map()
+function renderAlerts(state,spaces){
+ const pending=new Map()
+ for(const p of state.approvals||[])pending.set('a:'+p.request.requestId+full,[p,approvalCard])
+ for(const p of state.questions||[])pending.set('q:'+p.request.requestId+full,[p,questionCard])
+ for(const [key,card] of cards)if(!pending.has(key)){card.remove();cards.delete(key)}
+ for(const [key,[p,make]] of pending){
+ if(cards.has(key))continue
+ const w=spaces.find(x=>x.ID===p.workspaceId),t=w?.Tasks?.find(x=>x.ID===p.request.sessionId)
+ const card=make(p.request,(w?.Name||'')+' / '+(t?.Title||p.request.sessionId))
+ cards.set(key,card);$('alerts').append(card)
+ }
+}
+function approvalCard(r,where){
+ const a=document.createElement('article')
+ a.textContent='待审批 · '+where+'\n'+r.toolName+'\n'+(r.displayReason?.['zh-CN']||r.displayReason?.zh||r.reason)
+ if(full){const row=document.createElement('div');row.className='row'
+ for(const [label,outcome] of [['拒绝','rejected'],['允许一次','allowed-once']])row.append(button(label,()=>act('approve',{requestID:r.requestId,outcome})))
+ a.append(row)}
+ return a
+}
+function questionCard(r,where){
+ const a=document.createElement('article')
+ a.textContent='等你回答 · '+where
+ const fields=(r.questions||[]).map((q,n)=>{
+ const box=document.createElement('fieldset'),legend=document.createElement('legend')
+ legend.textContent=q.question;box.append(legend)
+ if(q.detail){const d=document.createElement('p');d.textContent=q.detail;box.append(d)}
+ const picks=(q.options||[]).map(o=>{
+ const l=document.createElement('label'),i=document.createElement('input')
+ i.type=q.multiSelect?'checkbox':'radio';i.name=r.requestId+'/'+n;i.disabled=!full
+ l.append(i,' '+o.label+(o.description?' · '+o.description:''));box.append(l)
+ return [i,o.label]})
+ const custom=document.createElement('input')
+ custom.placeholder='其他回答';custom.setAttribute('aria-label','其他回答');if(full)box.append(custom)
+ a.append(box)
+ return ()=>({id:q.id,selected:picks.filter(([i])=>i.checked).map(([,label])=>label),custom:custom.value.trim()})
+ })
+ if(full){const row=document.createElement('div');row.className='row right'
+ row.append(button('提交回答',()=>{
+ const answers=fields.map(f=>f())
+ if(answers.some(x=>!x.selected.length&&!x.custom)){$('status').textContent='请先回答每个问题';return}
+ act('answer',{requestID:r.requestId,answers})}))
+ a.append(row)}
+ return a
+}
 function render(state){
  full=state.role==='full'
  $('role').textContent=full?'完全控制':'只读'
@@ -113,21 +163,7 @@ function render(state){
  tasks.replaceChildren(...list.map(t=>{let b=button((t.Terminal?'▸ ':'')+(t.Title||t.ID),()=>select(ws,t.ID));if(t===item)b.className='active';return b}))
  tasks.dataset.key=key
  }
- const alerts=$('alerts'),approvals=state.approvals||[]
- const alertKey=JSON.stringify([approvals,full])
- if(alerts.dataset.key!==alertKey){
- alerts.replaceChildren()
- for(const p of approvals){
- const r=p.request,a=document.createElement('article')
- const w=spaces.find(x=>x.ID===p.workspaceId),t=w?.Tasks?.find(x=>x.ID===r.sessionId)
- a.textContent='待审批 · '+(w?.Name||'')+' / '+(t?.Title||r.sessionId)+'\n'+r.toolName+'\n'+(r.displayReason?.['zh-CN']||r.displayReason?.zh||r.reason)
- if(full){let row=document.createElement('div');row.className='row'
- for(const [label,outcome] of [['拒绝','rejected'],['允许一次','allowed-once']])row.append(button(label,()=>act('approve',{requestID:r.requestId,outcome})))
- a.append(row)}
- alerts.append(a)
- }
- alerts.dataset.key=alertKey
- }
+ renderAlerts(state,spaces)
  terminal=!!item?.Terminal;alive=!!state.alive
  if(!alive||!terminal||!full)typing=""
  $('title').textContent=item?.Title||(!ws?'暂无工作区':full?'新对话':'请选择任务')

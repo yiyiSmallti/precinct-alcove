@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -188,6 +189,7 @@ func (c *webClient) allowed(r *http.Request) bool {
 
 type webAction struct {
 	Action, Code, Workspace, Task, Text, RequestID, Outcome string
+	Answers                                                 []alrt.Answer
 }
 
 func (c *webClient) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -280,6 +282,8 @@ func (a *App) webAction(ctx context.Context, role string, r webAction) (any, err
 			return nil, errors.New("无效的审批结果")
 		}
 		return rpc(mesh.MethodApprovalAnswer, mesh.ApprovalAnswerRequest{RequestID: r.RequestID, Outcome: r.Outcome})
+	case "answer":
+		return rpc(mesh.MethodQuestionAnswer, mesh.QuestionAnswerRequest{RequestID: r.RequestID, Answers: r.Answers})
 	case "start":
 		return rpc(mesh.MethodTerminalStart, mesh.TerminalStartRequest{WorkspaceID: r.Workspace, Program: "shell"})
 	case "input", "resume", "send", "cancel":
@@ -337,7 +341,12 @@ func (a *App) webState(ctx context.Context, p mesh.TrustedPeer, r webAction) (an
 	}
 	out := map[string]any{"workspaces": spaces, "role": p.Role}
 	if a.remote != nil {
-		out["approvals"], _ = a.remote.pending()
+		// The broker keeps maps: without an order, every poll would move the
+		// buttons under the user's pointer.
+		approvals, questions := a.remote.pending()
+		slices.SortFunc(approvals, func(x, y mesh.PendingApproval) int { return strings.Compare(x.Request.RequestID, y.Request.RequestID) })
+		slices.SortFunc(questions, func(x, y mesh.PendingQuestion) int { return strings.Compare(x.Request.RequestID, y.Request.RequestID) })
+		out["approvals"], out["questions"] = approvals, questions
 	}
 	if selected != nil {
 		raw, _ := json.Marshal(mesh.TranscriptRequest{WorkspaceID: r.Workspace, TaskID: r.Task})

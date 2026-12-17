@@ -425,6 +425,9 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 			if err != nil {
 				if vv := s.views[wsID]; vv != nil {
 					vv.err = "打开远端终端失败：" + describe(err)
+					if vv.draft == "" && started.SessionID == "" {
+						setDraft(&vv.draft, first)
+					}
 				}
 				return
 			}
