@@ -110,6 +110,9 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
+		if railButton(c, pal, icBulb, "发送反馈", s.feedback.open).Clicked() {
+			s.openFeedbackDialog()
+		}
 		b := railButton(c, pal, icGear, withKey("设置", ","), s.page == PageSettings)
 		if b.Clicked() {
 			s.page = PageSettings
@@ -211,6 +214,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}
 	})
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		s.setupGuideSidebarEntry(c, pal)
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
 		bar := ui.Row(c).Height(38).AlignItems(ui.Center).Radius(radL).Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)

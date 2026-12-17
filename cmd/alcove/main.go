@@ -285,6 +285,9 @@ func main() {
 		// the unread total on the Dock icon. A click opens the conversation.
 		if mygo.NotificationsSupported() {
 			s.Notify = func(plugin, title, subtitle, body string) {
+				if !s.NotificationsEnabled() {
+					return
+				}
 				n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Subtitle: subtitle, Body: body, Group: plugin})
 				n.OnClick(func() {
 					bg.show()
@@ -334,6 +337,7 @@ func main() {
 				s.StartFailed(err)
 			}
 			s.Load()
+			s.CheckStartupFlows()
 			if hostData != "" {
 				// The tasks run in the resident host: show it, and come
 				// back to it after it restarts.

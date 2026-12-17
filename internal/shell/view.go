@@ -41,6 +41,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
 		s.teamFolderDialog(c, pal)
+		s.guidanceOverlays(c, pal)
 		// A different conversation must never inherit an unfinished password field.
 		if f := s.vault; f != nil && !f.visible {
 			s.closeVault(false)
@@ -125,6 +126,7 @@ func (s *Shell) sheetBody(c *ui.Context, pal *palette, col ui.Element, page func
 	sheet(pal, col).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
+		s.contextualTipBanner(c, pal)
 		page()
 	})
 }
@@ -239,6 +241,8 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 		s.updateSourceRow(c, pal)
 		s.layerRows(c, pal)
 	})
+	s.guidanceSettings(c, pal)
+	s.uninstallSettings(c, pal)
 }
 
 func clip(s string, n int) string {

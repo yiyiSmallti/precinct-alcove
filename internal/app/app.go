@@ -212,6 +212,16 @@ type Settings struct {
 	Remote RemoteSettings `json:"remote,omitempty"`
 	// Bots is this device's part in bots' work (ADR 0012 design 4).
 	Bots BotsSettings `json:"bots,omitzero"`
+	// UpdateChannel ("stable" or "prerelease"), UpdateMode ("auto", "notify", "off"),
+	// and UpdateDelayDays control update feed and cadence.
+	UpdateChannel   string `json:"updateChannel,omitempty"`
+	UpdateMode      string `json:"updateMode,omitempty"`
+	UpdateDelayDays int    `json:"updateDelayDays,omitempty"`
+	// NotificationsEnabled controls desktop notifications; nil defaults to true.
+	NotificationsEnabled *bool `json:"notificationsEnabled,omitempty"`
+	// Onboarding and Tips hold first-run wizard, setup checklist, and contextual tips state.
+	Onboarding OnboardingSettings `json:"onboarding,omitzero"`
+	Tips       TipsSettings       `json:"tips,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the

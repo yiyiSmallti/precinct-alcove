@@ -286,6 +286,7 @@ func (s *Shell) commands() []command {
 	add(command{key: "skills", icon: icSparkle, title: "技能", sub: "技能列表与文件", run: s.openSkills})
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
+	s.appendGuidanceCommands(add)
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
 		label := "收起右栏"
 		if !s.sideShown(v) {

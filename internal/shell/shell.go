@@ -111,6 +111,7 @@ type Shell struct {
 	terminalsLife
 	termWatchState
 	hostLink
+	guidanceState
 
 	skills skillsState
 	mcp    mcpState

@@ -31,35 +31,52 @@ var RetryAfter = 30 * time.Minute
 
 // updatesState is the 更新 section of the settings page (A5).
 type updatesState struct {
-	checking   bool
-	release    *update.Release // a newer version, nil when up to date or not checked
-	checked    time.Time
-	err        string
-	installing bool
-	progress   float64 // 0..1 while installing
-	installed  string  // the version installed, waiting for the restart
-	source     string  // the 更新源 field being edited
-	sourceErr  string
-	retrying   bool // a download is to be tried again after RetryAfter
-	manual     bool // 自动下载更新 is off (this device's Settings.ManualUpdates)
+	checking     bool
+	release      *update.Release // a newer version ready to offer, nil when up to date, delayed or not checked
+	delayed      *update.Release // a newer version held back by UpdateDelayDays
+	delayedUntil time.Time
+	checked      time.Time
+	err          string
+	installing   bool
+	progress     float64 // 0..1 while installing
+	installed    string  // the version installed, waiting for the restart
+	source       string  // the 更新源 field being edited
+	sourceErr    string
+	retrying     bool   // a download is to be tried again after RetryAfter
+	manual       bool   // 自动下载更新 is off (mode != auto)
+	channel      string // "stable" or "prerelease"
+	mode         string // "auto", "notify", or "off"
+	delayDays    int    // 0..90 days after release date
 	// keepAwake is this device's Settings.KeepAwake, for the menu bar's
 	// keeper, which reads it off the UI thread.
 	keepAwake atomic.Bool
 }
 
-// StartUpdates reads whether to keep awake (ADR 0017), applies the saved update source and checks for a new version
-// now and every CheckEvery; call it after Load. It does nothing in builds
-// that cannot update themselves.
+// StartUpdates reads whether to keep awake (ADR 0017), applies the saved update
+// source, channel, mode and delay, and checks for a new version now and every
+// CheckEvery unless UpdateMode is "off". Call it after Load.
 func (s *Shell) StartUpdates(ctx context.Context) {
 	st, _ := s.App.Settings()
 	s.updates.keepAwake.Store(st.KeepAwake)
+	ch := st.EffectiveUpdateChannel()
+	mode := st.EffectiveUpdateMode()
+	delay := st.EffectiveUpdateDelayDays()
+	s.post(func() {
+		s.updates.source = st.UpdateSource
+		s.updates.channel = ch
+		s.updates.mode = mode
+		s.updates.manual = mode != update.ModeAuto
+		s.updates.delayDays = delay
+	})
 	if s.Updater == nil || !s.Updater.Enabled() {
 		return
+	}
+	if cu, ok := s.Updater.(update.ChannelUpdater); ok {
+		cu.SetPrereleases(ch == update.ChannelPrerelease)
 	}
 	if err := s.Updater.SetSource(st.UpdateSource); err != nil {
 		log.Printf("update source %q: %v", st.UpdateSource, err)
 	}
-	s.post(func() { s.updates.source, s.updates.manual = st.UpdateSource, st.ManualUpdates })
 	go func() {
 		t := time.NewTicker(checkTick)
 		defer t.Stop()
@@ -67,7 +84,12 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 		for {
 			if now := time.Now().Round(0); !now.Before(next) {
 				next = now.Add(CheckEvery)
-				if err := s.checkUpdates(ctx); err != nil {
+				s.mu.Lock()
+				curMode := s.updates.mode
+				s.mu.Unlock()
+				if curMode == update.ModeOff {
+					// Background checks are paused; still wake periodically in case the user turns them back on.
+				} else if err := s.checkUpdates(ctx); err != nil {
 					// Offline right after a wake, say: try again sooner.
 					next = now.Add(RetryAfter)
 				}
@@ -82,9 +104,7 @@ func (s *Shell) StartUpdates(ctx context.Context) {
 }
 
 // checkUpdates asks for a newer version (blocking; the UI calls it in a
-// goroutine) and, unless the 自动下载更新 setting is off, downloads it
-// right away: what is left to the user is the restart, from the sidebar or
-// the 更新 settings.
+// goroutine) and applies the configured delay and download mode.
 func (s *Shell) checkUpdates(ctx context.Context) error {
 	s.post(func() { s.updates.checking, s.updates.err = true, "" })
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -100,12 +120,31 @@ func (s *Shell) checkUpdates(ctx context.Context) error {
 			u.err = "检查更新失败：" + describe(err)
 			return
 		}
-		u.release, u.checked = rel, time.Now()
-		if rel != nil && !u.manual {
+		now := s.nowT()
+		u.checked = now
+		u.applyRelease(rel, now)
+		if u.release != nil && !u.manual {
 			s.autoInstall()
 		}
 	})
 	return err
+}
+
+func (u *updatesState) applyRelease(rel *update.Release, now time.Time) {
+	if rel == nil {
+		u.release, u.delayed, u.delayedUntil = nil, nil, time.Time{}
+		return
+	}
+	ready, availAt := update.ReleaseDelayStatus(rel, u.delayDays, now)
+	if !ready {
+		u.release = nil
+		u.delayed = rel
+		u.delayedUntil = availAt
+		return
+	}
+	u.release = rel
+	u.delayed = nil
+	u.delayedUntil = time.Time{}
 }
 
 // autoInstall downloads the release found, unless it is downloading or
@@ -195,33 +234,113 @@ func (s *Shell) setKeepAwake(on bool) {
 	}()
 }
 
-// setAutoDownload turns 自动下载更新 on or off. Updates are this device's,
-// so it saves this device's settings even while another one is controlled.
-func (s *Shell) setAutoDownload(on bool) {
-	s.updates.manual = !on
-	// The cached settings are what other settings pages save whole; keep
-	// this device's copy current, or the next theme or proxy change writes
-	// the old preference back.
+// setUpdateMode saves this device's automatic update mode ("auto", "notify", "off")
+// and keeps the legacy ManualUpdates boolean aligned.
+func (s *Shell) setUpdateMode(mode string) {
+	mode = update.NormalizeMode(mode, false)
+	manual := mode != update.ModeAuto
+	s.updates.mode = mode
+	s.updates.manual = manual
 	if s.isRemote() {
 		if s.remote.local != nil {
-			s.remote.local.settings.ManualUpdates = !on
+			s.remote.local.settings.UpdateMode = mode
+			s.remote.local.settings.ManualUpdates = manual
 		}
 	} else {
-		s.settings.ManualUpdates = !on
+		s.settings.UpdateMode = mode
+		s.settings.ManualUpdates = manual
 	}
-	if on {
+	if mode == update.ModeAuto {
 		s.autoInstall()
 	}
 	go func() {
 		st, err := s.App.Settings()
 		if err == nil {
-			st.ManualUpdates = !on
+			st.UpdateMode = mode
+			st.ManualUpdates = manual
 			err = s.App.SaveSettings(st)
 		}
 		if err != nil {
 			s.post(func() { s.updates.err = "保存设置失败：" + describe(err) })
 		}
 	}()
+}
+
+// setUpdateChannel switches between stable and prerelease update feeds.
+func (s *Shell) setUpdateChannel(ch string) {
+	ch = update.NormalizeChannel(ch)
+	if s.updates.channel == ch {
+		return
+	}
+	s.updates.channel = ch
+	s.updates.release, s.updates.delayed, s.updates.delayedUntil = nil, nil, time.Time{}
+	if s.isRemote() {
+		if s.remote.local != nil {
+			s.remote.local.settings.UpdateChannel = ch
+		}
+	} else {
+		s.settings.UpdateChannel = ch
+	}
+	go func() {
+		if cu, ok := s.Updater.(update.ChannelUpdater); ok {
+			cu.SetPrereleases(ch == update.ChannelPrerelease)
+		}
+		st, err := s.App.Settings()
+		if err == nil {
+			st.UpdateChannel = ch
+			err = s.App.SaveSettings(st)
+		}
+		if err != nil {
+			s.post(func() { s.updates.err = "保存设置失败：" + describe(err) })
+			return
+		}
+		if s.Updater != nil && s.Updater.Enabled() {
+			_ = s.checkUpdates(context.Background())
+		}
+	}()
+}
+
+// setUpdateDelayDays persists the update delay policy and immediately re-evaluates
+// any known release against the new delay.
+func (s *Shell) setUpdateDelayDays(days int) {
+	days = update.NormalizeDelayDays(days)
+	s.updates.delayDays = days
+	if s.isRemote() {
+		if s.remote.local != nil {
+			s.remote.local.settings.UpdateDelayDays = days
+		}
+	} else {
+		s.settings.UpdateDelayDays = days
+	}
+	known := s.updates.release
+	if known == nil {
+		known = s.updates.delayed
+	}
+	if known != nil {
+		s.updates.applyRelease(known, s.nowT())
+		if s.updates.release != nil && !s.updates.manual {
+			s.autoInstall()
+		}
+	}
+	go func() {
+		st, err := s.App.Settings()
+		if err == nil {
+			st.UpdateDelayDays = days
+			err = s.App.SaveSettings(st)
+		}
+		if err != nil {
+			s.post(func() { s.updates.err = "保存设置失败：" + describe(err) })
+		}
+	}()
+}
+
+// setAutoDownload turns 自动下载更新 on or off (kept for internal callers).
+func (s *Shell) setAutoDownload(on bool) {
+	if on {
+		s.setUpdateMode(update.ModeAuto)
+	} else {
+		s.setUpdateMode(update.ModeNotify)
+	}
 }
 
 func (s *Shell) saveUpdateSource() {
@@ -259,81 +378,175 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 	if version == "" {
 		version = "开发版"
 	}
+	canUpdate := s.Updater != nil && s.Updater.Enabled()
 	settingsGroup(c, pal, "更新", func() {
-		if s.Updater == nil || !s.Updater.Enabled() {
+		if !canUpdate {
 			prefRow(c, pal, "当前版本", "", func() {
 				ui.Text(c, version).FontSize(13).FontWeight(500)
 			})
-			return
-		}
-		prefRow(c, pal, "当前版本", "", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-				ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, version).FontSize(13).FontWeight(500)
-					switch {
-					case u.release != nil:
-						ui.Text(c, "有新版本 "+u.release.Version).FontSize(12).TextColor(t.Accent)
-					case !u.checked.IsZero():
-						ui.Text(c, "已是最新").FontSize(12).TextColor(t.TextMuted)
+		} else {
+			prefRow(c, pal, "当前版本", "", func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
+					ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
+						ui.Text(c, version).FontSize(13).FontWeight(500)
+						switch {
+						case u.release != nil:
+							ui.Text(c, "有新版本 "+u.release.Version).FontSize(12).TextColor(t.Accent)
+						case u.delayed != nil:
+							ui.Text(c, fmt.Sprintf("新版本 %s 延迟至 %s", u.delayed.Version, u.delayedUntil.Local().Format("2006-01-02"))).FontSize(12).TextColor(t.TextMuted)
+						case !u.checked.IsZero():
+							ui.Text(c, "已是最新").FontSize(12).TextColor(t.TextMuted)
+						}
+					})
+					if u.checking {
+						ui.Spinner(c)
+					}
+					busy := u.checking || u.installing
+					if usableButton(c, btnSecondary, "检查更新", !busy).Clicked() && !busy {
+						go s.checkUpdates(context.Background())
 					}
 				})
-				if u.checking {
-					ui.Spinner(c)
-				}
-				busy := u.checking || u.installing
-				if usableButton(c, btnSecondary, "检查更新", !busy).Clicked() && !busy {
-					go s.checkUpdates(context.Background())
-				}
 			})
-		})
-		if r := u.release; r != nil {
-			ui.Column(c).Gap(8).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				title := "Alcove " + r.Version
-				if !r.Date.IsZero() {
-					title += " · " + r.Date.Format("2006-01-02")
-				}
-				ui.Text(c, title).FontWeight(600)
-				if strings.TrimSpace(r.Notes) != "" {
-					markdown.View(c, r.Notes, pal.md)
-				}
-				switch {
-				case u.installed == r.Version:
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "已下载好，重启后生效。").Grow(1)
-						if button(c, btnPrimary, "重启更新").Clicked() {
-							s.Updater.Relaunch()
-						}
-					})
-				case u.installing:
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Spinner(c)
-						ui.Text(c, fmt.Sprintf("正在下载 %d%%", int(u.progress*100)))
-					})
-				default:
-					// Downloads start on their own unless 自动下载更新 is off;
-					// then, or after one failed, the user starts it here.
-					label := "下载"
-					if u.err != "" {
-						label = "重新下载"
+			if d := u.delayed; d != nil {
+				ui.Row(c).Gap(8).Padding(12, 16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+					ui.Text(c, fmt.Sprintf("Alcove %s 已发布，按延迟设置将在 %s 提供更新。", d.Version, u.delayedUntil.Local().Format("2006-01-02"))).
+						FontSize(12.5).TextColor(t.TextMuted).Grow(1)
+					if smallButton(c, btnSecondary, "立即下载").Clicked() {
+						u.release = d
+						u.delayed = nil
+						u.delayedUntil = time.Time{}
+						s.installUpdate()
 					}
-					ui.Row(c).Children(func() {
-						if button(c, btnPrimary, label).Clicked() {
-							s.installUpdate()
+				})
+			}
+			if r := u.release; r != nil {
+				ui.Column(c).Gap(8).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+					title := "Alcove " + r.Version
+					if !r.Date.IsZero() {
+						title += " · " + r.Date.Format("2006-01-02")
+					}
+					ui.Text(c, title).FontWeight(600)
+					if strings.TrimSpace(r.Notes) != "" {
+						markdown.View(c, r.Notes, pal.md)
+					}
+					switch {
+					case u.installed == r.Version:
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "已下载好，重启后生效。").Grow(1)
+							if button(c, btnPrimary, "重启更新").Clicked() {
+								s.Updater.Relaunch()
+							}
+						})
+					case u.installing:
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Spinner(c)
+							ui.Text(c, fmt.Sprintf("正在下载 %d%%", int(u.progress*100)))
+						})
+					default:
+						// Downloads start on their own unless 自动下载 is off;
+						// then, or after one failed, the user starts it here.
+						label := "下载"
+						if u.err != "" {
+							label = "重新下载"
 						}
-					})
-				}
-			})
+						ui.Row(c).Children(func() {
+							if button(c, btnPrimary, label).Clicked() {
+								s.installUpdate()
+							}
+						})
+					}
+				})
+			}
+			if u.err != "" {
+				ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(8, 16)
+			}
 		}
-		if u.err != "" {
-			ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(8, 16)
+
+		if canUpdate {
+			s.updatePolicyRows(c, pal)
 		}
-		prefRow(c, pal, "自动下载更新", "", func() {
-			on := !u.manual
-			if toggle(c, &on).Label("自动下载新版本").Changed() {
-				s.setAutoDownload(on)
+	})
+}
+
+func formatUpdateDelayOption(days int) string {
+	if days <= 0 {
+		return "不延迟"
+	}
+	return fmt.Sprintf("延迟 %d 天", days)
+}
+
+func parseUpdateDelayOption(label string) int {
+	for _, d := range update.DelayDayOptions {
+		if formatUpdateDelayOption(d) == label {
+			return d
+		}
+	}
+	return 0
+}
+
+func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
+	u := &s.updates
+	ch := u.channel
+	if ch == "" {
+		ch = s.settings.EffectiveUpdateChannel()
+	}
+	mode := u.mode
+	if mode == "" {
+		mode = s.settings.EffectiveUpdateMode()
+	}
+	delay := u.delayDays
+	if delay == 0 && s.settings.UpdateDelayDays != 0 {
+		delay = s.settings.EffectiveUpdateDelayDays()
+	}
+
+	prefRow(c, pal, "更新渠道", "预发布版包含抢先特性，稳定性略低于稳定版", func() {
+		chCur := 0
+		if ch == update.ChannelPrerelease {
+			chCur = 1
+		}
+		if segmentPick(c, pal, "update-channel", "更新渠道", &chCur, "稳定版", "预发布") {
+			if chCur == 1 {
+				s.setUpdateChannel(update.ChannelPrerelease)
+			} else {
+				s.setUpdateChannel(update.ChannelStable)
+			}
+		}
+	})
+
+	prefRow(c, pal, "更新方式", "控制自动检查与后台下载行为", func() {
+		modeCur := 0
+		switch mode {
+		case update.ModeNotify:
+			modeCur = 1
+		case update.ModeOff:
+			modeCur = 2
+		default:
+			modeCur = 0
+		}
+		if segmentPick(c, pal, "update-mode", "更新方式", &modeCur, "自动下载", "仅提示", "关闭") {
+			switch modeCur {
+			case 1:
+				s.setUpdateMode(update.ModeNotify)
+			case 2:
+				s.setUpdateMode(update.ModeOff)
+			default:
+				s.setUpdateMode(update.ModeAuto)
+			}
+		}
+	})
+
+	if mode != update.ModeOff {
+		prefRow(c, pal, "更新延迟", "新版本发布满指定天数后再推送", func() {
+			opts := make([]string, len(update.DelayDayOptions))
+			for i, d := range update.DelayDayOptions {
+				opts[i] = formatUpdateDelayOption(d)
+			}
+			pick := formatUpdateDelayOption(delay)
+			if ui.Select(c, &pick, opts).Label("更新延迟").Width(160).Changed() {
+				s.setUpdateDelayDays(parseUpdateDelayOption(pick))
 			}
 		})
-	})
+	}
 }
 
 func (s *Shell) updateSourceRow(c *ui.Context, pal *palette) {
