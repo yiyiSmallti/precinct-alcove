@@ -1009,6 +1009,7 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
+	workspace       string
 	orgWorkspace    string
 	orgSelection    *OrganizationModel
 	orgEnv          []string
@@ -1199,6 +1200,9 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 			}
 		}
 	}
+	if !botExecutor(ctx) {
+		rc.workspace = w.ID
+	}
 	return a.launchWith(ctx, rc, w.Profile, w.Dir, env, route, owner, false, wtName, dir, native)
 }
 
@@ -1318,7 +1322,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs, PluginReadDirsEnv+"="+readDirs)
 		}
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+			Workspace: rc.workspace,
+			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName,
 			BotMemory:  memory,
 			Owner:      owner,
@@ -1396,7 +1401,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			}
 		}
 		return a.ensure(ctx, alrt.LaunchSpec{
-			Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+			Workspace: rc.workspace,
+			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			BotMemory:     memory,
 			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
@@ -1472,7 +1478,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	effort, tuning := a.tuning(s, cr, model, tr)
 	search, searchFP := a.webSearchEnv(s, rc.kind)
 	return a.ensure(ctx, alrt.LaunchSpec{
-		Kind: rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
+		Workspace: rc.workspace,
+		Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 		Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: provider, Model: model, ReasoningEffort: effort,
 		BotMemory: memory,
 		// The tool model, its credential and the SOUL hash are in the tuning:

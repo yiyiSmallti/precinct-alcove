@@ -4,6 +4,7 @@ package termdaemon
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -26,3 +27,5 @@ func detach(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return nil
 }
+
+func endpointGone(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }

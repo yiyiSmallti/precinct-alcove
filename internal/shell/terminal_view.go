@@ -20,6 +20,8 @@ import (
 func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 	ts := tk.term
 	switch {
+	case ts.rejoining:
+		return markRun, "正在接回"
 	case ts.launching:
 		return markRun, "启动中"
 	case ts.term == nil && tk.meta.Terminal.Exited:
@@ -117,7 +119,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.openTaskDiff(v.ws.ID, tk.meta.ID)
 			}
 			s.switchMenu(mn, v, tk)
-			if mn.Item("从列表移除").Disabled(ts.term != nil).Chosen() {
+			if mn.Item("从列表移除").Disabled(ts.term != nil || ts.launching).Chosen() {
 				s.removeTask(v, tk)
 			}
 		})
@@ -235,7 +237,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			el.AutoFocus()
 		}
 	})
-	if ts.term == nil {
+	if ts.term == nil && !ts.launching {
 		ui.Text(c, "程序已退出，上面是它最后的终端内容。").FontSize(12).TextColor(pal.subtle).Padding(4, 16, 8)
 	}
 }

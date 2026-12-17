@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termdaemon"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
@@ -15,7 +16,7 @@ import (
 // Before MyGo's singleton check and PATH discovery: this is a child of
 // the window, inheriting its desktop PATH, but owns a different lock.
 func terminalDaemonMain() bool {
-	if len(os.Args) != 4 || os.Args[1] != termdaemon.Flag {
+	if len(os.Args) != 4 || os.Args[1] != termdaemon.Flag && os.Args[1] != termdaemon.TaskFlag {
 		return false
 	}
 	data := os.Args[2]
@@ -24,7 +25,11 @@ func terminalDaemonMain() bool {
 		log.Fatal(err)
 	}
 	defer unlock()
-	if err := termdaemon.Serve(data, os.Args[3]); err != nil {
+	var owner termdaemon.TaskOwner
+	if os.Args[1] == termdaemon.TaskFlag {
+		owner = &alrt.TaskOwner{}
+	}
+	if err := termdaemon.ServeWith(data, os.Args[3], owner); err != nil {
 		log.Fatal(err)
 	}
 	return true
@@ -42,10 +47,14 @@ func (u *desktopUpdater) Relaunch() {
 	u.MyGo.Relaunch()
 }
 
-func quitOptions(running, terms int) mygo.MessageOptions {
-	detail := "退出 Alcove 后，终端和其中的任务会继续运行。下次打开时自动接回画面和滚动记录。"
-	if running > terms {
-		detail = fmt.Sprintf("其中 %d 个任务需要 Alcove 运行。选择继续会收起窗口，Alcove 将留在后台。", running-terms)
+func taskDaemon(data string) *termdaemon.Manager {
+	return &termdaemon.Manager{Data: filepath.Join(data, "tasks-owner"), Version: Version, Tasks: true}
+}
+
+func quitOptions(running, local int) mygo.MessageOptions {
+	detail := "退出 Alcove 后，任务和终端会继续运行。下次打开时自动接回。"
+	if local > 0 {
+		detail = fmt.Sprintf("其中 %d 个任务需要 Alcove 运行。选择继续会收起窗口，Alcove 将留在后台。", local)
 	}
 	return mygo.MessageOptions{
 		Type: mygo.MessageWarning, Title: "退出 Alcove",
@@ -53,4 +62,14 @@ func quitOptions(running, terms int) mygo.MessageOptions {
 		Buttons:       []string{"继续在后台跑", "全部结束", "取消"},
 		DefaultButton: 0, CancelButton: 2, DestructiveButtons: []int{1},
 	}
+}
+
+// Local teardown sets Shell.quitting permanently. Do it only after the
+// independent owner has acknowledged shutdown and gone away.
+func endBeforeQuit(stop func() error, finish func()) error {
+	if err := stop(); err != nil {
+		return err
+	}
+	finish()
+	return nil
 }

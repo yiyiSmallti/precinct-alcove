@@ -158,7 +158,11 @@ func main() {
 		log.Fatal(err)
 	}
 	s.App = a
+	tasksOwner := taskDaemon(data)
+	taskCtx, cancelTasks := context.WithCancel(context.Background())
+	defer cancelTasks()
 	if hostData == "" {
+		a.Runtimes.Background = tasksOwner.TaskConnection
 		s.EnableTerminalDaemon(data)
 	}
 	a.Terminals = s
@@ -177,9 +181,9 @@ func main() {
 	var bg *background
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		restarting := updater.restarting.Swap(false)
-		terms := s.RunningTerminals()
+		local := s.WindowBoundTasks()
 		running, _ := s.Activity()
-		if running == 0 || quitAgreed.Load() || (restarting && running == terms) {
+		if quitAgreed.Load() || !asking.Load() && (running == 0 || restarting && local == 0) {
 			if bg != nil {
 				bg.quitting.Store(true)
 			}
@@ -191,12 +195,12 @@ func main() {
 		}
 		go func() {
 			defer asking.Store(false)
-			r, err := mygo.Dialog.Message(quitOptions(running, terms))
+			r, err := mygo.Dialog.Message(quitOptions(running, local))
 			if err != nil || r.Button < 0 || r.Button > 1 {
 				return
 			}
 			if r.Button == 0 {
-				if current, _ := s.Activity(); current > s.RunningTerminals() {
+				if s.WindowBoundTasks() > 0 {
 					if bg != nil {
 						mygo.RunOnMain(bg.win.Hide)
 					}
@@ -204,9 +208,17 @@ func main() {
 				}
 				s.DetachTerminals()
 			} else {
-				s.HangUpTerminals()
-				if err := s.StopTerminalDaemon(); err != nil {
-					log.Printf("终端守护进程未能正常结束：%v", err)
+				if err := endBeforeQuit(func() error {
+					if err := s.StopTerminalDaemon(); err != nil {
+						return err
+					}
+					if hostData == "" {
+						return tasksOwner.Stop()
+					}
+					return nil
+				}, s.HangUpTerminals); err != nil {
+					mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "未能全部结束", Message: "无法确认后台任务已结束，Alcove 将保持打开。", Detail: err.Error() + "。请检查守护进程状态后重试。"})
+					return
 				}
 			}
 			quitAgreed.Store(true)
@@ -221,6 +233,8 @@ func main() {
 		if !quitAgreed.Load() {
 			s.DetachTerminals()
 		}
+		cancelTasks()
+		a.Runtimes.DetachTasks()
 		s.ClosePreviewServer()
 		a.Close()
 	})
@@ -352,6 +366,9 @@ func main() {
 				s.StartFailed(err)
 			}
 			s.Load()
+			if hostData == "" {
+				go a.RestoreBackgroundTasks(taskCtx)
+			}
 			if hostData != "" {
 				// The tasks run in the resident host: show it, and come
 				// back to it after it restarts.

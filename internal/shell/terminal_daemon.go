@@ -3,7 +3,6 @@ package shell
 import (
 	"fmt"
 	"io"
-	"maps"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -29,51 +28,7 @@ type daemonState struct {
 // An explicit --host already owns the terminals in its own process.
 func (s *Shell) EnableTerminalDaemon(data string) {
 	m := &termdaemon.Manager{Data: data, Version: s.Version}
-	st, err := m.Status()
-	s.daemon = daemonState{manager: m, initial: maps.Clone(st.Sessions), status: st}
-	if err != nil {
-		s.daemon.err = describe(err)
-	}
-}
-
-// Restore all running sessions, even in projects the user hasn't opened
-// this time. Otherwise quitting or removing a project would miss them.
-func (s *Shell) restoreTerminals() {
-	if s.daemon.manager == nil {
-		return
-	}
-	s.post(func() {
-		for _, info := range s.daemon.initial {
-			s.view(info.Workspace)
-		}
-	})
-}
-
-func (s *Shell) daemonHolds(ws, id string) bool {
-	info, ok := s.daemon.initial[id]
-	return ok && info.Workspace == ws && !info.Exited
-}
-
-func (s *Shell) reattachTerminal(v *wsView, t *taskView) bool {
-	info, ok := s.daemon.initial[t.meta.ID]
-	if !ok || info.Workspace != v.ws.ID || info.Program != t.meta.Terminal.Program {
-		return false
-	}
-	delete(s.daemon.initial, t.meta.ID)
-	if info.Exited {
-		if !t.meta.Terminal.Exited {
-			t.meta.Terminal.ExitCode = info.Code
-			t.meta.Terminal.EndedAt = info.Ended
-		}
-		return false
-	}
-	ts := t.term
-	ts.gen++
-	ts.rejoining = true
-	t.meta.Terminal.Exited = false
-	s.startProgram(v, t, ts.gen, true, "")
-	ts.rejoining = false
-	return true
+	s.daemon = daemonState{manager: m}
 }
 
 // A window going away must neither close the session ledger nor return
@@ -196,4 +151,26 @@ func (s *Shell) daemonAction(action string) {
 			d.status = status
 		})
 	}()
+}
+
+// A turn that has not reached its owner or requires a local-only runtime
+// must keep its window process alive.
+func (s *Shell) WindowBoundTasks() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	s.withLocalState(func() {
+		for _, v := range s.views {
+			for _, tk := range v.tasks {
+				if tk.term != nil || (!tk.starting && !tk.session.Running()) {
+					continue
+				}
+				p := s.App.Runtimes.ByID(tk.runtimeID)
+				if tk.starting || p == nil || !p.Background() {
+					n++
+				}
+			}
+		}
+	})
+	return n
 }

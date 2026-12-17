@@ -35,7 +35,16 @@ type Status struct {
 	Sessions map[string]Info
 }
 
+// Origin is the boundary before the program was started, not the
+// transcript length when a new viewer connects. Nil on older owners.
+type Origin struct {
+	Transcript string
+	Until      int64
+	Base       string
+}
+
 type Info struct {
+	Origin             *Origin
 	Workspace, Program string
 	Started, Ended     time.Time
 	Exited             bool
@@ -46,6 +55,7 @@ type openRequest struct {
 	Workspace string
 	Launch    termsess.Launch
 	Attach    bool
+	Origin    *Origin
 }
 
 type size struct{ Cols, Rows, W, H int }
@@ -61,6 +71,7 @@ type frame struct {
 }
 
 type daemon struct {
+	tasks         TaskOwner
 	data, version string
 	mu            sync.Mutex
 	sessions      map[string]*session
@@ -95,7 +106,16 @@ type view struct {
 // A fresh private name per generation means even a late close can only
 // unlink its own socket. Only the lock holder publishes endpoint.json.
 func Serve(data, version string) error {
-	d := &daemon{data: data, version: version, sessions: make(map[string]*session), views: make(map[*hostipc.Attachment]*view), shutdown: make(chan struct{})}
+	return ServeWith(data, version, nil)
+}
+
+type TaskOwner interface {
+	hostipc.Handler
+	StopAll()
+}
+
+func ServeWith(data, version string, tasks TaskOwner) error {
+	d := &daemon{tasks: tasks, data: data, version: version, sessions: make(map[string]*session), views: make(map[*hostipc.Attachment]*view), shutdown: make(chan struct{})}
 	srv := &hostipc.Server{Protocol: protocol, Majors: []string{major}, Reusable: true, Handler: d}
 	name, cleanup, err := socketName()
 	if err != nil {
@@ -123,6 +143,10 @@ func Serve(data, version string) error {
 
 func (d *daemon) OnAttach(*hostipc.Attachment) {}
 func (d *daemon) OnDetach(a *hostipc.Attachment) {
+	if d.tasks != nil {
+		d.tasks.OnDetach(a)
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if v := d.views[a]; v != nil {
@@ -152,6 +176,10 @@ func (d *daemon) reap(s *session) {
 }
 
 func (d *daemon) Notify(a *hostipc.Attachment, method string, p json.RawMessage) {
+	if d.tasks != nil {
+		d.tasks.Notify(a, method, p)
+		return
+	}
 	d.mu.Lock()
 	v := d.views[a]
 	d.mu.Unlock()
@@ -192,6 +220,10 @@ func (d *daemon) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		d.mu.Unlock()
 		return nil, errors.New("终端守护进程正在退出")
 	}
+	if d.tasks != nil && method != "status" && method != "shutdown" {
+		d.mu.Unlock()
+		return d.tasks.Request(ctx, a, method, p)
+	}
 	switch method {
 	case "status":
 		defer d.mu.Unlock()
@@ -219,6 +251,9 @@ func (d *daemon) Request(ctx context.Context, a *hostipc.Attachment, method stri
 			}
 		}
 		d.mu.Unlock()
+		if d.tasks != nil {
+			d.tasks.StopAll()
+		}
 		for _, s := range live {
 			go func() { d.saveHistory(s); s.term.Close() }()
 		}
@@ -266,7 +301,7 @@ func (d *daemon) open(a *hostipc.Attachment, r openRequest) (Info, error) {
 		if s != nil && !s.info.Exited {
 			return Info{}, errors.New("这个终端仍在后台运行")
 		}
-		s = &session{id: id, info: Info{Workspace: r.Workspace, Program: l.Program, Started: time.Now()}, done: make(chan struct{})}
+		s = &session{id: id, info: Info{Origin: r.Origin, Workspace: r.Workspace, Program: l.Program, Started: time.Now()}, done: make(chan struct{})}
 		if err := s.start(l); err != nil {
 			return Info{}, err
 		}

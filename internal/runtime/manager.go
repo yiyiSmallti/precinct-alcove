@@ -113,6 +113,7 @@ type ProviderInfo struct {
 
 // Manager starts runtimes on demand and keeps at most one per Key.
 type Manager struct {
+	Background TaskDial
 	// Ledger records the runtime processes running, for the next start to
 	// end the ones a crash left behind; nil keeps none.
 	Ledger         *Ledger
@@ -415,7 +416,11 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			spec.RuntimeModules = m.RuntimeModules
 			startedPid := 0
 			spec.OnStarted = func(pid int) { startedPid = pid; m.Ledger.Started(pid, spec.Command) }
-			p, err := Launch(ctx, spec)
+			launch := Launch
+			if spec.Workspace != "" && m.Background != nil {
+				launch = m.launchTask
+			}
+			p, err := launch(ctx, spec)
 			if err != nil && startedPid > 0 {
 				m.Ledger.Ended(startedPid)
 			}
@@ -428,7 +433,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 						revoked = true
 					}
 				}
-				if pid := p.Pid(); pid > 0 {
+				if pid := p.Pid(); pid > 0 && p.remote == nil {
 					go func() { <-p.Exited(); m.Ledger.Ended(pid) }()
 				}
 				if !revoked && !stopped {
@@ -502,6 +507,9 @@ func (m *Manager) watch(k Key, p *Process) {
 		delete(m.procs, k)
 	}
 	m.mu.Unlock()
+	if p.remote != nil && p.remote.detached.Load() {
+		return
+	}
 	p.mu.Lock()
 	cut, asked := len(p.busy), p.stopping
 	p.mu.Unlock()

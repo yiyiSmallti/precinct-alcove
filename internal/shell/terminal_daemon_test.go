@@ -77,6 +77,16 @@ func TestTerminalDaemonWindowRecovery(t *testing.T) {
 	time.Sleep(1300 * time.Millisecond)
 	next := window()
 	defer next.HangUpTerminals()
+	await("asynchronous reattachment", func() bool {
+		next.now(func() {
+			if v := next.views[w.ID]; v != nil && v.tasks[id] != nil {
+				term = v.tasks[id].term.term
+			} else {
+				term = nil
+			}
+		})
+		return term != nil
+	})
 	if next.RunningTerminals() != 1 {
 		t.Fatalf("live terminals %d", next.RunningTerminals())
 	}

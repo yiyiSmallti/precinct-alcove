@@ -127,6 +127,7 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 type termState struct {
 	link      *termdaemon.Link
 	rejoining bool
+	restored  bool
 	options   termsess.Options
 	term      *vterm.Terminal // the running program; nil once it ended
 	hist      *vterm.Terminal // the scrollback of a session that ended
@@ -668,7 +669,20 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		s.post(func() { s.withLocalState(func() { s.terminalStatus(v, tk, gen, r) }) })
 	}
 	if m := s.daemon.manager; m != nil {
-		ts.link, err = m.Open(v.ws.ID, l, ts.rejoining)
+		if !ts.rejoining {
+			origin := &termdaemon.Origin{}
+			if resume {
+				origin.Transcript = transcriptPath(tk, ts.dir)
+				if fi, e := os.Stat(origin.Transcript); e == nil {
+					origin.Until = fi.Size()
+				}
+			}
+			origin.Base, _ = worktree.Head(&worktree.Info{Path: ts.dir})
+			ts.link, err = m.OpenWithOrigin(v.ws.ID, l, false, origin)
+			if err == nil && ts.link.Info.Origin == nil {
+				ts.link.Info.Origin = origin
+			}
+		}
 		conn = ts.link
 	} else if progstatus.Supported {
 		conn, err = progstatus.NewConn(l.Command(), ts.dir, l.Env(), report)
@@ -676,6 +690,17 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if err != nil {
 		server.Close()
 		ts.err = "无法打开终端：" + describe(err)
+		if s.daemon.manager != nil {
+			// Open may have started the program before its reply was
+			// interrupted. Reconcile with the owner before releasing it.
+			ts.rejoining, ts.launching = true, true
+			meta.Exited = false
+			if first != "" {
+				setDraft(&tk.input, first)
+			}
+			s.saveTask(v, tk)
+			s.openMirror(v, tk)
+		}
 		return
 	}
 	var term *vterm.Terminal
@@ -746,20 +771,26 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	ts.codexHooks = meta.Program == termsess.Codex && hookFile != ""
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
+	ts.statusWaits, ts.status = false, ""
 	if ts.link != nil {
 		ts.started = ts.link.Info.Started
-		ts.sessionStarted = ts.rejoining
+		ts.restored = ts.rejoining
+		if ts.restored && meta.Program == termsess.Claude {
+			ts.needsTerminal, ts.why = true, "请先在终端里确认 Claude Code 已就绪，收到会话通知后可在对话里发送。"
+		}
 		go ts.link.Follow(term, opts, report)
 	}
 	// The folder's HEAD now: a session the ledger cannot read leaves its
 	// diff since then, commits it made included.
 	ts.base = ""
-	if head, err := worktree.Head(&worktree.Info{Path: ts.dir}); err == nil {
-		ts.base = head
+	if ts.link == nil {
+		if head, err := worktree.Head(&worktree.Info{Path: ts.dir}); err == nil {
+			ts.base = head
+		}
 	}
 	ts.stop = make(chan struct{})
 	meta.Exited, meta.ExitCode, meta.EndedAt = false, 0, time.Time{}
-	if !resume {
+	if !resume || ts.rejoining {
 		ts.conv = termsess.NewConversation(meta.Program)
 		ts.tail = nil
 		tk.session.Entries = nil
@@ -767,7 +798,12 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	tk.session.Status = "idle"
 	tk.meta.UpdatedAt = time.Now().UTC()
 	ts.ledgerFrom, ts.ledgerUntil, ts.ledgerReady = 0, 0, true
-	if resume {
+	if ts.link != nil {
+		s.restoreOrigin(v, tk, ts.link.Info)
+		if resume && !ts.rejoining {
+			ts.ledgerFrom = len(ts.conv.Entries)
+		}
+	} else if resume {
 		ts.ledgerFrom = len(ts.conv.Entries)
 		if p := transcriptPath(tk, ts.dir); p != "" {
 			if fi, err := os.Stat(p); err == nil {
@@ -794,14 +830,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		go s.watchSettle(v, tk, gen, ts.stop)
 	}
 	if termsess.Rich(meta.Program) {
-		s.followers.Add(1)
-		done := make(chan struct{})
-		ts.followDone = done
-		go func() {
-			defer s.followers.Done()
-			defer close(done)
-			s.followTranscript(v, tk, gen, ts.stop)
-		}()
+		s.startFollower(v, tk, gen, ts.stop)
 		go func(stop chan struct{}) {
 			startup := fmt.Sprintf("%s 还没准备好：可能要先登录，或确认信任这个文件夹、Alcove 的 hooks。请在终端里完成，完成后切回对话。", termsess.Title(meta.Program))
 			grace := time.After(startupGrace)
@@ -1186,6 +1215,7 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 	}
 	switch h.Event {
 	case "SessionStart":
+		ts.statusWaits = false
 		ts.sessionStarted = true
 		ts.needsTerminal, ts.why = false, ""
 		s.notifyTerminalRemote(v, tk, false)
@@ -1202,6 +1232,9 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		s.notifyTerminalRemote(v, tk, false)
 		h.Abstain()
 	case "Stop":
+		if ts.restored {
+			ts.sessionStarted = true
+		}
 		tk.session.Status = "idle"
 		// The turn is over: what the TUI waited on in the terminal (a
 		// permission or question answered there; its own notice of it may
@@ -1221,6 +1254,10 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		h.Abstain()
 		switch {
 		case typ == "idle_prompt":
+			if ts.restored && !ts.statusWaits && !s.termAsking(v, tk) {
+				ts.sessionStarted, ts.needsTerminal, ts.why = true, false, ""
+				s.notifyTerminalRemote(v, tk, false)
+			}
 			// Waiting for the next message: the composer is there for it.
 		case typ == "permission_prompt" && s.termAsking(v, tk):
 			// The approval card asks.
@@ -1417,7 +1454,7 @@ func (s *Shell) terminalStatus(v *wsView, tk *taskView, gen int, r progstatus.Re
 		return
 	}
 	ts.status = r.State
-	if tk.meta.Terminal.Program == termsess.Claude && ts.sessionStarted {
+	if tk.meta.Terminal.Program == termsess.Claude && ts.sessionStarted && !ts.restored {
 		return
 	}
 	clear := func() {
@@ -1462,6 +1499,15 @@ func (s *Shell) terminalExited(v *wsView, tk *taskView, gen int, code int) {
 	if ts.gen != gen || ts.term == nil {
 		return
 	}
+	if ts.link != nil && !ts.link.ConfirmedExit() && !s.quitting.Load() {
+		s.detachTerminal(v, tk)
+		ts.link = nil
+		ts.rejoining, ts.launching = true, true
+		ts.err = "与后台终端失去连接，正在重试"
+		s.openMirror(v, tk)
+		return
+	}
+	delete(s.daemon.initial, tk.meta.ID)
 	s.endTerminal(v, tk, code)
 }
 
@@ -1527,7 +1573,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	// The program's process gone: the terminal's output ending (term.Done)
 	// does not mean that.
 	gone := term.Done()
-	if ts.exited != nil {
+	if ts.exited != nil && !(ts.link != nil && s.quitting.Load()) {
 		gone = ts.exited()
 	}
 	run := ts.run
@@ -1715,6 +1761,13 @@ func (s *Shell) hangUp(v *wsView, tk *taskView) {
 	if tk.term == nil || tk.term.term == nil {
 		return
 	}
+	if link := tk.term.link; link != nil {
+		// A failed end request disconnects the mirror. Only a real receipt
+		// may finish the session, release the task, or allow a handover.
+		tk.term.byAlcove = true
+		link.Close()
+		return
+	}
 	s.endTerminalByAlcove(v, tk)
 }
 
@@ -1723,7 +1776,7 @@ func (s *Shell) setTermView(v *wsView, tk *taskView, view string) {
 	if tk.meta.Terminal.View == view {
 		return
 	}
-	if view == viewConversation && tk.term != nil {
+	if view == viewConversation && tk.term != nil && !tk.term.restored {
 		// Back from the terminal: what it waited on is taken to be done,
 		// startup too.
 		tk.term.needsTerminal, tk.term.why = false, ""
@@ -1745,7 +1798,7 @@ func (s *Shell) RunningTerminals() int {
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
-				if tk.term != nil && tk.term.term != nil {
+				if tk.term != nil && (tk.term.term != nil || tk.term.rejoining) {
 					n++
 				}
 			}
@@ -1763,7 +1816,7 @@ func (s *Shell) Activity() (running, waiting int) {
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
-				if tk.term != nil && tk.term.term != nil || tk.term == nil && tk.session != nil && tk.session.Status == "running" {
+				if tk.term != nil && (tk.term.term != nil || tk.term.rejoining) || tk.term == nil && tk.session != nil && (tk.starting || tk.session.Status == "running") {
 					running++
 				}
 			}

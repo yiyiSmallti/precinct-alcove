@@ -2,6 +2,7 @@ package termdaemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/hostipc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
@@ -21,10 +21,12 @@ import (
 )
 
 const Flag = "--terminal-daemon"
+const TaskFlag = "--task-daemon"
 const timeout = 5 * time.Second
 
 type Manager struct {
 	Data, Version string
+	Tasks         bool
 	mu            sync.Mutex
 }
 
@@ -34,20 +36,31 @@ type client struct {
 }
 
 func (m *Manager) connect() (*client, error) {
+	return m.connectHandler(nil)
+}
+
+func (m *Manager) connectHandler(handler jsonrpc.Handler) (*client, error) {
 	var ep endpoint
-	if err := fsutil.ReadJSON(endpointPath(m.Data), &ep); err != nil {
+	b, err := os.ReadFile(endpointPath(m.Data))
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &ep); err != nil {
 		return nil, err
 	}
 	if ep.Socket == "" || ep.Token == "" {
-		return nil, os.ErrNotExist
+		return nil, errors.New("守护进程连接信息不完整")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	nc, err := dial(ctx, ep.Socket)
+	if endpointGone(err) {
+		return nil, os.ErrNotExist
+	}
 	if err != nil {
 		return nil, err
 	}
-	c := &client{nc, jsonrpc.New(nc, nc, nil)}
+	c := &client{nc, jsonrpc.New(nc, nc, handler)}
 	go c.rpc.Serve(context.Background())
 	err = c.rpc.Call(ctx, "host.hello", hostipc.Hello{Protocol: protocol + "/" + major, Token: ep.Token, PID: os.Getpid()}, nil)
 	if err != nil {
@@ -83,15 +96,18 @@ func (m *Manager) Ensure() (Status, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, err := m.Status()
-	var rpcErr *jsonrpc.Error
-	if st.PID != 0 || errors.As(err, &rpcErr) {
+	if st.PID != 0 || err != nil {
 		return st, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return st, err
 	}
-	cmd := exec.Command(exe, Flag, m.Data, m.Version)
+	flag := Flag
+	if m.Tasks {
+		flag = TaskFlag
+	}
+	cmd := exec.Command(exe, flag, m.Data, m.Version)
 	if err = detach(cmd); err != nil {
 		return st, err
 	}
@@ -127,7 +143,14 @@ func (m *Manager) Stop() error {
 	if err != nil {
 		return err
 	}
-	err = c.call("shutdown", nil, nil)
+	if m.Tasks {
+		// Allow the runtime's graceful shutdown interval and tree cleanup.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err = c.rpc.Call(ctx, "shutdown", nil, nil)
+	} else {
+		err = c.call("shutdown", nil, nil)
+	}
 	c.Close()
 	if err != nil {
 		return err
@@ -146,28 +169,47 @@ func (m *Manager) Stop() error {
 // the actual process, so handover cannot start a second writer.
 type Link struct {
 	*client
-	Info Info
-	done chan struct{}
-	code atomic.Int64
-	end  sync.Once
+	Info    Info
+	done    chan struct{}
+	code    atomic.Int64
+	end     sync.Once
+	gone    chan struct{}
+	receipt sync.Once
 }
 
 func (m *Manager) Open(ws string, l termsess.Launch, attach bool) (*Link, error) {
+	return m.OpenWithOrigin(ws, l, attach, nil)
+}
+
+func (m *Manager) OpenWithOrigin(ws string, l termsess.Launch, attach bool, origin *Origin) (*Link, error) {
 	c, err := m.connect()
 	if err != nil {
 		return nil, err
 	}
-	link := &Link{client: c, done: make(chan struct{})}
+	link := &Link{client: c, done: make(chan struct{}), gone: make(chan struct{})}
 	link.code.Store(-1)
-	if err = c.call("open", openRequest{ws, l, attach}, &link.Info); err != nil {
+	if err = c.call("open", openRequest{ws, l, attach, origin}, &link.Info); err != nil {
 		c.Close()
 		return nil, err
 	}
 	return link, nil
 }
 
-func (l *Link) Exited() <-chan struct{} { return l.done }
+func (l *Link) Exited() <-chan struct{} { return l.gone }
 func (l *Link) ExitCode() int           { return int(l.code.Load()) }
+
+// A broken mirror is not proof that the PTY exited.
+func (l *Link) ConfirmedExit() bool {
+	select {
+	case <-l.gone:
+		return true
+	default:
+		return false
+	}
+}
+func (l *Link) confirm(code int) {
+	l.receipt.Do(func() { l.code.Store(int64(code)); close(l.gone) })
+}
 
 func (l *Link) Detach() { l.end.Do(func() { l.client.Close() }) }
 func (l *Link) Close() error {
@@ -178,7 +220,7 @@ func (l *Link) End() {
 	l.end.Do(func() {
 		var code int
 		if err := l.call("end", nil, &code); err == nil {
-			l.code.Store(int64(code))
+			l.confirm(code)
 		}
 		l.client.Close()
 	})
@@ -228,8 +270,23 @@ func (l *Link) Follow(t *vterm.Terminal, opts vterm.Options, report func(progsta
 			report(*f.Report)
 		}
 		if f.Exited && !f.More {
-			l.code.Store(int64(f.Code))
+			l.confirm(f.Code)
 			return
 		}
 	}
+}
+
+// TaskConnection uses the same private transport and authentication as
+// terminals, but a separate owner so restarting a PTY cannot kill a task.
+func (m *Manager) TaskConnection(start bool, h jsonrpc.Handler) (io.Closer, *jsonrpc.Conn, error) {
+	if start {
+		if _, err := m.Ensure(); err != nil {
+			return nil, nil, err
+		}
+	}
+	c, err := m.connectHandler(h)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, c.rpc, nil
 }

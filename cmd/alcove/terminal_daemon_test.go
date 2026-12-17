@@ -67,3 +67,14 @@ func TestTerminalDaemonQuitChoices(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalDaemonFailedQuitCanRetry(t *testing.T) {
+	finished := false
+	finish := func() { finished = true }
+	if err := endBeforeQuit(func() error { return os.ErrDeadlineExceeded }, finish); err == nil || finished {
+		t.Fatal("quit despite timeout")
+	}
+	if err := endBeforeQuit(func() error { return nil }, finish); err != nil || !finished {
+		t.Fatal("retry did not quit")
+	}
+}
