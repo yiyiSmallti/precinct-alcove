@@ -62,6 +62,70 @@ func TestGitHistoryShortcutSearchAndScope(t *testing.T) {
 	}
 }
 
+func TestGitHistoryMultiCommitAbortWarns(t *testing.T) {
+	s, tt := newShell(t)
+	v := openWorkspace(s, "rt-history-sequence")
+	dir, first, base := initShellGitRepo(t)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("checkout", "-b", "topic", first)
+	if err := os.WriteFile(filepath.Join(dir, "topic-a.txt"), []byte("from topic\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "topic-a.txt")
+	git("commit", "-m", "topic first")
+	firstPick := git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(dir, "helper.go"), []byte("package main\n\nfunc helper() string { return \"topic\" }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "helper.go")
+	git("commit", "-m", "topic second")
+	secondPick := git("rev-parse", "HEAD")
+	git("checkout", "main")
+	cmd := exec.Command("git", "cherry-pick", firstPick, secondPick)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected the second cherry-pick to conflict: %s", out)
+	}
+	s.mu.Lock()
+	v.ws.Dir = dir
+	s.mu.Unlock()
+	s.OpenGitHistory(v.ws.ID)
+	until(t, tt, s, func() bool {
+		gh := s.gitHistory
+		return gh != nil && !gh.loading && gh.inProgressOp == "cherry-pick"
+	})
+	if err := tt.Click("中止"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("回到整个序列开始之前") || !tt.HasText("已经落下的提交也会撤掉") {
+		t.Fatalf("missing multi-commit warning: %v", tt.Texts())
+	}
+	if err := tt.Click("确认中止"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool {
+		return !s.gitHistory.actionBusy && !s.gitHistory.loading && s.gitHistory.inProgressOp == ""
+	})
+	if head := git("rev-parse", "HEAD"); head != base {
+		t.Fatalf("HEAD = %s, want %s", head, base)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "topic-a.txt")); !os.IsNotExist(err) {
+		t.Fatalf("first picked commit stayed: %v", err)
+	}
+}
+
 func TestGitHistoryAbortNeedsConfirmation(t *testing.T) {
 	s, tt := newShell(t)
 	v := openWorkspace(s, "rt-history-conflict")

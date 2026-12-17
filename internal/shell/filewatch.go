@@ -239,6 +239,23 @@ func (s *Shell) settleFiles(c *ui.Context) {
 // openAt opens a file of the workspace in the column, at a line from 1 unless
 // it is 0: in the tab it has already, or a new one.
 func (s *Shell) openAt(v *wsView, path string, line int) {
+	if fp := s.previewOf(v); fp != nil && fp.edit != nil && fp.edit.web != nil && fp.path != path {
+		s.flushWebEdit(fp, func() {
+			if s.previewOf(v) != fp || fp.edit == nil || fp.edit.closed {
+				return
+			}
+			s.openAtReady(v, path, line)
+		})
+		return
+	}
+	s.openAtReady(v, path, line)
+}
+
+func (s *Shell) openAtReady(v *wsView, path string, line int) {
+	if fp := s.previewOf(v); fp != nil && fp.edit != nil && fp.edit.web != nil && fp.edit.dirty() &&
+		s.ownSettings().Editor.AutoSave && !fp.edit.conflict {
+		s.saveFile(v, fp, saveAsk{auto: true})
+	}
 	if !s.askUnsaved(v, path, line) {
 		s.showAt(v, path, line)
 	}

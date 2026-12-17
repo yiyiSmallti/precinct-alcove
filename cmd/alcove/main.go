@@ -234,6 +234,9 @@ func main() {
 		restarting := updater.restarting.Swap(false)
 		local := s.WindowBoundTasks()
 		running, _ := s.Activity()
+		if hostData == "" {
+			running += a.PendingBackgroundTasks()
+		}
 		if quitAgreed.Load() || !asking.Load() && (running == 0 || restarting && local == 0) {
 			if bg != nil {
 				bg.quitting.Store(true)
@@ -269,6 +272,9 @@ func main() {
 						return err
 					}
 					if hostData == "" {
+						if err := a.StopBackgroundTasks(context.Background()); err != nil {
+							return err
+						}
 						return tasksOwner.Stop()
 					}
 					return nil
