@@ -223,16 +223,21 @@ final class OpsSheet {
                     if (box.isAttachedToWindow()) load(Capabilities.BOTS, this::bots);
                   });
             }));
+    java.util.function.BooleanSupplier changed =
+        () -> {
+          for (int i = 0; i < 3; i++)
+            if (!fields[i].getText().toString().equals(bot.optString(keys[i]))) return true;
+          return false;
+        };
     d[0] =
         a.controls.page(
             id.isEmpty() ? tr("新建助手") : bot.optString("name"),
             form,
             () -> {
-              boolean changed = false;
-              for (int i = 0; i < 3; i++)
-                changed |= !fields[i].getText().toString().equals(bot.optString(keys[i]));
-              if (changed) a.controls.confirm(tr("放弃未保存的修改？"), "", () -> d[0].dismiss());
+              if (changed.getAsBoolean())
+                a.controls.confirm(tr("放弃未保存的修改？"), "", () -> d[0].dismiss());
               else d[0].dismiss();
-            });
+            },
+            changed);
   }
 }

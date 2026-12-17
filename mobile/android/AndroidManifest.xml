@@ -22,7 +22,7 @@
         android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
         <service android:name=".LinkService" android:foregroundServiceType="connectedDevice" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true"
-            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|locale"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|locale|screenLayout|density|fontScale"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

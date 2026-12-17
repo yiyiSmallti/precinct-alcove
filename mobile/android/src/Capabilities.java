@@ -39,7 +39,9 @@ final class Capabilities {
         host.call(m, obj("workspaceId", ""));
         c.roots.add(m);
       } catch (Remote.RpcException e) {
-        if (!e.methodNotFound()) c.roots.add(m);
+        // An old desktop checks the read-only role before looking up a method,
+        // so an unknown method can come back as -32041 instead of -32601.
+        if (!e.methodNotFound() && e.code != -32041) c.roots.add(m);
       }
     return c;
   }

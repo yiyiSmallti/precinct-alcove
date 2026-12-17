@@ -99,3 +99,65 @@ func TestAndroidClient(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAndroidConcurrentCalls(t *testing.T) {
+	cp := os.Getenv("ALCOVE_ANDROID_TEST_CP")
+	if cp == "" {
+		t.Skip("run mobile/android/build.sh test")
+	}
+	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	l.SetDeadline(time.Now().Add(20 * time.Second))
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := crypto.LocalPeer{DeviceID: "desktop", DeviceName: "Office", PrivateKey: key, RequireKnock: true}
+	inv := mesh.PairingInvite{DeviceID: local.DeviceID, DeviceName: local.DeviceName, PublicKey: base64.StdEncoding.EncodeToString(pub), Token: "test", Addrs: []string{l.Addr().String()}, ExpiresAt: time.Now().Add(time.Minute)}
+	code, _ := mesh.EncodeInvite(inv)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "java", "-cp", cp, "cloud.precinct.alcovego.Concurrent", code)
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.SetDeadline(time.Now().Add(15 * time.Second))
+	defer raw.Close()
+	c, err := crypto.HandshakeServer(raw, local, func(p crypto.RemotePeer) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, enc := json.NewDecoder(c), json.NewEncoder(c)
+	var slow struct {
+		ID     int
+		Method string
+	}
+	if err := dec.Decode(&slow); err != nil || slow.Method != "remote.pr.list" {
+		t.Fatalf("slow request: %s %v", slow.Method, err)
+	}
+	var fast struct {
+		ID     int
+		Method string
+	}
+	if err := dec.Decode(&fast); err != nil || fast.Method != "remote.snapshot" {
+		t.Fatalf("fast request while slow pending: %s %v", fast.Method, err)
+	}
+	if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": fast.ID, "result": map[string]string{"text": "fast"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": slow.ID, "result": map[string]string{"text": "slow"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+}

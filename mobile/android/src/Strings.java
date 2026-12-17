@@ -442,6 +442,9 @@ final class Strings {
     put("在会话里提到", "Mention in chat");
     put("空文件", "Empty file");
     put("从第 %d 行开始显示，编辑时会打开整个文件", "Shown from line %d. Editing opens the whole file.");
+    put(
+        "从第 %d 行开始显示，文件较大，暂时不能在手机上编辑",
+        "Shown from line %d. The file is large, so it cannot be edited on the phone yet.");
     put("从头查看", "View from the start");
     put("已保存到电脑", "Saved to the computer");
     put("未在分支上", "Not on a branch");
@@ -500,6 +503,12 @@ final class Strings {
         "无法读取手机上的草稿和待发送消息，本次不会保存新的草稿",
         "Cannot read the drafts and waiting messages on this phone. New drafts will not be saved"
             + " this time.");
+    put(
+        "草稿和待发送消息无法读取，可以清除后重新保存",
+        "Drafts and waiting messages cannot be read. Clear them to save new ones again.");
+    put("清除无法读取的内容", "Clear unreadable content");
+    put("清除草稿和待发送消息？", "Clear drafts and waiting messages?");
+    put("无法读取的内容会被删除，无法恢复。", "The unreadable content will be deleted and cannot be recovered.");
     put("草稿没有保存，请检查手机存储空间", "The draft was not saved. Check the phone's storage.");
     put("手机存储不可用，消息没有加入待发送", "The phone's storage is unavailable, so the message was not queued");
     put("消息没有保存，请检查手机存储空间", "The message was not saved. Check the phone's storage.");

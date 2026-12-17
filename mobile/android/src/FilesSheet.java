@@ -271,7 +271,9 @@ final class FilesSheet {
       a.gap(root, 8);
       a.fill(root, body);
       draw();
-      dialog = a.controls.page(leaf(path), root, () -> leave(() -> dialog.dismiss()));
+      dialog =
+          a.controls.page(
+              leaf(path), root, () -> leave(() -> dialog.dismiss()), () -> changed());
     }
 
     boolean changed() {
@@ -315,7 +317,7 @@ final class FilesSheet {
                     }));
         return;
       }
-      if (a.full() && a.offers(Capabilities.FILES_WRITE, wid))
+      if (a.full() && a.offers(Capabilities.FILES_WRITE, wid) && text.length() <= SHOWN)
         action(
             tr("编辑"),
             a.BLUE,
@@ -348,7 +350,11 @@ final class FilesSheet {
       }
       int to = Math.min(text.length(), from + SHOWN);
       if (from > 0 || to < text.length()) {
-        a.label(body, tr("从第 %d 行开始显示，编辑时会打开整个文件", first));
+        a.label(
+            body,
+            text.length() > SHOWN
+                ? tr("从第 %d 行开始显示，文件较大，暂时不能在手机上编辑", first)
+                : tr("从第 %d 行开始显示，编辑时会打开整个文件", first));
         if (from > 0) {
           a.fill(
               body,

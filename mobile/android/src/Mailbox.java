@@ -20,7 +20,7 @@ final class Mailbox {
   private final File dir;
   private final Vault vault;
   private String sending;
-  private boolean broken;
+  private volatile boolean broken;
   private final Runnable save = this::flush;
   private LinearLayout strip;
 
@@ -154,8 +154,28 @@ final class Mailbox {
   }
 
   void forget(String computer) {
+    if (broken) {
+      reset();
+      return;
+    }
     for (String id : box.forget(computer)) a.disk.execute(() -> new File(dir, id).delete());
     flush();
+  }
+
+  // Throw away an unreadable outbox so new drafts and queues work again.
+  void reset() {
+    box.clear();
+    broken = false;
+    a.disk.execute(
+        () -> {
+          File[] files = dir.listFiles();
+          if (files != null) for (File f : files) f.delete();
+          if (!dir.isDirectory() && !dir.mkdirs()) {
+            broken = true;
+            a.ui.post(() -> a.toast(tr("手机存储不可用，消息没有加入待发送")));
+          }
+        });
+    render();
   }
 
   // One at a time, only over a synced connection that may write.
@@ -173,33 +193,54 @@ final class Mailbox {
       return;
     }
     sending = item.id;
+    box.uncertain(item.id);
+    byte[] saved = snapshot();
     render();
-    a.io.execute(
+    a.disk.execute(
         () -> {
-          String problem = null;
-          boolean known = true;
           try {
-            JSONArray files = unpack(item);
-            known = false;
-            r.call(files.length() > 0 ? "task.sendFiles" : "task.send", item.params(files));
-          } catch (Remote.RpcException e) {
-            problem = e.methodNotFound() ? tr("这台电脑的 Alcove 版本较旧，收不了附件") : a.error(e);
+            write("list", saved);
           } catch (Exception e) {
-            problem = known ? a.error(e) : Outbox.UNSURE;
-          }
-          String failed = problem;
-          a.ui.post(
-              () -> {
-                sending = null;
-                if (failed == null) {
-                  drop(item.id);
-                  if (a.remote == r) a.refresh(false);
-                } else {
-                  box.pause(item.id, failed);
-                  flush();
+            a.ui.post(
+                () -> {
+                  sending = null;
+                  box.pause(item.id, tr("消息没有保存，请检查手机存储空间"));
                   render();
+                });
+            return;
+          }
+          a.io.execute(
+              () -> {
+                String problem = null;
+                boolean known = true;
+                try {
+                  JSONArray files = unpack(item);
+                  known = false;
+                  r.call(
+                      files.length() > 0 ? "task.sendFiles" : "task.send",
+                      item.params(files));
+                } catch (Remote.RpcException e) {
+                  problem =
+                      e.methodNotFound()
+                          ? tr("这台电脑的 Alcove 版本较旧，收不了附件")
+                          : a.error(e);
+                } catch (Exception e) {
+                  problem = known ? a.error(e) : Outbox.UNSURE;
                 }
-                drain();
+                String failed = problem;
+                a.ui.post(
+                    () -> {
+                      sending = null;
+                      if (failed == null) {
+                        drop(item.id);
+                        if (a.remote == r) a.refresh(false);
+                      } else {
+                        box.pause(item.id, failed);
+                        flush();
+                        render();
+                      }
+                      drain();
+                    });
               });
         });
   }
@@ -245,6 +286,24 @@ final class Mailbox {
     refreshSheet =
         () -> {
           list.removeAllViews();
+          if (broken) {
+            a.label(list, tr("草稿和待发送消息无法读取，可以清除后重新保存"));
+            a.fill(
+                list,
+                a.button(
+                    tr("清除无法读取的内容"),
+                    a.TINT,
+                    a.BLUE,
+                    () ->
+                        a.controls.confirm(
+                            tr("清除草稿和待发送消息？"),
+                            tr("无法读取的内容会被删除，无法恢复。"),
+                            () -> {
+                              reset();
+                              refreshSheet.run();
+                            })));
+            return;
+          }
           if (box.queue.isEmpty()) a.label(list, tr("没有待发送的消息"));
           for (Outbox.Item i : new ArrayList<>(box.queue)) item(list, i);
         };

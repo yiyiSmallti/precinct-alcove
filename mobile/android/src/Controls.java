@@ -10,20 +10,56 @@ import android.os.Build;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.json.*;
 
 final class Controls {
   final MainActivity a;
   final Set<Dialog> dialogs = new HashSet<>();
+  private final Map<Dialog, BooleanSupplier> changes = new HashMap<>();
 
   Controls(MainActivity a) {
     this.a = a;
   }
 
   void close() {
+    closeThen(null);
+  }
+
+  private void closeThen(Runnable action) {
+    for (Dialog d : new ArrayList<>(dialogs)) {
+      BooleanSupplier changed = changes.get(d);
+      if (changed != null && changed.getAsBoolean()) {
+        confirm(tr("放弃未保存的修改？"), "", () -> discardAll(action));
+        return;
+      }
+    }
+    discardAll(action);
+  }
+
+  // The activity is going away, so there is nothing left to ask on.
+  void discard() {
+    discardAll(null);
+  }
+
+  private void discardAll(Runnable action) {
     for (Dialog d : new ArrayList<>(dialogs)) d.dismiss();
     dialogs.clear();
+    changes.clear();
+    if (action != null) action.run();
+  }
+
+  // True when a sheet with unsaved edits asked first; action runs after discard.
+  boolean leave(Runnable action) {
+    for (Dialog d : new ArrayList<>(dialogs)) {
+      BooleanSupplier changed = changes.get(d);
+      if (changed != null && changed.getAsBoolean()) {
+        confirm(tr("放弃未保存的修改？"), "", () -> discardAll(action));
+        return true;
+      }
+    }
+    return false;
   }
 
   AlertDialog show(AlertDialog.Builder b) {
@@ -40,10 +76,19 @@ final class Controls {
   // A tall sheet whose content may arrive later. leave decides whether it may
   // close, for example while an edit is unsaved.
   Dialog page(String title, LinearLayout v, Runnable leave) {
-    return sheet(title, v, true, leave);
+    return page(title, v, leave, null);
+  }
+
+  Dialog page(String title, LinearLayout v, Runnable leave, BooleanSupplier changed) {
+    return sheet(title, v, true, leave, changed);
   }
 
   private Dialog sheet(String title, LinearLayout v, boolean tall, Runnable leave) {
+    return sheet(title, v, tall, leave, null);
+  }
+
+  private Dialog sheet(
+      String title, LinearLayout v, boolean tall, Runnable leave, BooleanSupplier changed) {
     Dialog d =
         new Dialog(a) {
           @Override
@@ -101,7 +146,12 @@ final class Controls {
     }
     window.setLayout(width, max);
     dialogs.add(d);
-    d.setOnDismissListener(x -> dialogs.remove(d));
+    if (changed != null) changes.put(d, changed);
+    d.setOnDismissListener(
+        x -> {
+          dialogs.remove(d);
+          changes.remove(d);
+        });
     d.show();
     return d;
   }

@@ -130,6 +130,17 @@ final class Outbox {
     i.problem = problem;
   }
 
+  // Mark the message before sending: if the app dies mid-request, the next run
+  // must ask before sending it again.
+  void uncertain(String id) {
+    pause(id, UNSURE);
+  }
+
+  void clear() {
+    drafts.clear();
+    queue.clear();
+  }
+
   void resume(String id) {
     Item i = find(id);
     if (i == null) return;

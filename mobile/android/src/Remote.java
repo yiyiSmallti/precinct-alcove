@@ -62,9 +62,10 @@ final class Remote implements Closeable {
   private final DataInputStream in;
   private final DataOutputStream out;
   private final byte[] sendKey, recvKey;
+  private final Object sendLock = new Object();
+  private final Map<Long, CompletableFuture<JSONObject>> pending = new ConcurrentHashMap<>();
   private long sent, received, request;
-  private final BlockingQueue<JSONObject> replies = new ArrayBlockingQueue<>(2);
-  private static final JSONObject CLOSED = new JSONObject();
+  private volatile long heard = System.nanoTime();
   private Demo demo;
 
   Remote(Demo demo) {
@@ -415,6 +416,7 @@ final class Remote implements Closeable {
     try {
       while (!socket.isClosed()) {
         byte[] part = crypt(false, recvKey, received++, read(16 * 1024 * 1024), null);
+        heard = System.nanoTime();
         int start = 0;
         for (int i = 0; i < part.length; i++)
           if (part[i] == '\n') {
@@ -431,7 +433,10 @@ final class Remote implements Closeable {
                 if (!method.startsWith("remote.screen.") && !method.equals("remote.terminal.frame"))
                   changed.run();
               }
-            } else if (msg.has("id")) replies.add(msg);
+            } else if (msg.has("id")) {
+              CompletableFuture<JSONObject> waiter = pending.remove(msg.optLong("id", -1));
+              if (waiter != null) waiter.complete(msg);
+            }
           }
         line.write(part, start, part.length - start);
         if (line.size() > 32 * 1024 * 1024) throw new IOException(tr("消息过长"));
@@ -441,8 +446,7 @@ final class Remote implements Closeable {
       if (!closed) log(desktop, ConnectionLog.LOST, why(e));
     } finally {
       close();
-      replies.offer(CLOSED);
-      disconnected.run();
+      if (disconnected != null) disconnected.run();
     }
   }
 
@@ -464,38 +468,66 @@ final class Remote implements Closeable {
     }
   }
 
-  synchronized JSONObject call(String method, JSONObject params) throws Exception {
-    if (demo != null) return demo.call(method, params);
-    long id = ++request;
-    byte[] data =
-        bytes(
-            obj(
-                    "jsonrpc",
-                    "2.0",
-                    "method",
-                    "mesh.accountGrant".equals(method) ? method : "remote." + method,
-                    "id",
-                    id,
-                    "params",
-                    params)
-                + "\n");
+  JSONObject call(String method, JSONObject params) throws Exception {
+    if (demo != null)
+      synchronized (demo) {
+        return demo.call(method, params);
+      }
+    long id;
+    CompletableFuture<JSONObject> waiter = new CompletableFuture<>();
+    synchronized (sendLock) {
+      if (closed) throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
+      id = ++request;
+      byte[] data =
+          bytes(
+              obj(
+                      "jsonrpc",
+                      "2.0",
+                      "method",
+                      "mesh.accountGrant".equals(method) ? method : "remote." + method,
+                      "id",
+                      id,
+                      "params",
+                      params)
+                  + "\n");
+      pending.put(id, waiter);
+      try {
+        for (int off = 0; off < data.length; off += 32768)
+          write(
+              crypt(
+                  true,
+                  sendKey,
+                  sent++,
+                  Arrays.copyOfRange(data, off, Math.min(data.length, off + 32768)),
+                  null));
+      } catch (Exception e) {
+        pending.remove(id, waiter);
+        if (!closed) log(desktop, ConnectionLog.LOST, method + " " + why(e));
+        close();
+        throw e;
+      }
+    }
     JSONObject reply;
+    long asked = System.nanoTime();
     try {
-      for (int off = 0; off < data.length; off += 32768)
-        write(
-            crypt(
-                true,
-                sendKey,
-                sent++,
-                Arrays.copyOfRange(data, off, Math.min(data.length, off + 32768)),
-                null));
-      reply = replies.poll(timeout(method), TimeUnit.SECONDS);
-      if (reply == null || reply == CLOSED || reply.getLong("id") != id)
-        throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
-    } catch (Exception e) {
-      if (!closed) log(desktop, ConnectionLog.LOST, method + " " + why(e));
-      close();
-      throw e;
+      reply = waiter.get(timeout(method), TimeUnit.SECONDS);
+    } catch (TimeoutException e) {
+      // A slow operation does not take the rest of the connection with it, but
+      // a computer that has said nothing since is gone.
+      pending.remove(id, waiter);
+      if (heard - asked < 0) {
+        if (!closed) log(desktop, ConnectionLog.LOST, method + " " + why(e));
+        close();
+      }
+      throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
+    } catch (InterruptedException e) {
+      pending.remove(id, waiter);
+      Thread.currentThread().interrupt();
+      throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof Exception) throw (Exception) cause;
+      throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"), cause);
     }
     JSONObject err = reply.optJSONObject("error");
     if (err != null)
@@ -511,11 +543,21 @@ final class Remote implements Closeable {
 
   @Override
   public void close() {
-    closed = true;
-    if (socket == null) return;
-    try {
-      socket.close();
-    } catch (IOException ignored) {
+    boolean was;
+    synchronized (this) {
+      was = closed;
+      closed = true;
+    }
+    if (!was && socket != null) {
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+      }
+    }
+    IOException gone = new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
+    for (Long key : new ArrayList<>(pending.keySet())) {
+      CompletableFuture<JSONObject> waiter = pending.remove(key);
+      if (waiter != null) waiter.completeExceptionally(gone);
     }
   }
 

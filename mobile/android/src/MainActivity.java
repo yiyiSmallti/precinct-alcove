@@ -37,6 +37,8 @@ public final class MainActivity extends Activity {
       negative,
       onAccent;
   boolean dark;
+  private float fontScale;
+  private int densityDpi;
   final Design pc = new Design(this);
   static final String[] TABS = {"消息", "项目", "待办"};
 
@@ -63,7 +65,11 @@ public final class MainActivity extends Activity {
     negative = pc.tint(RED);
   }
 
-  final ExecutorService io = Executors.newSingleThreadExecutor();
+  final ExecutorService io = Executors.newCachedThreadPool();
+  // Keys reach the terminal in the order they were pressed.
+  private final ExecutorService typing = Executors.newSingleThreadExecutor();
+  // Writes on their way that do not hold up the others; the same one never goes twice.
+  private final Set<String> busy = new HashSet<>();
   // Local files, so a slow connection never holds them up.
   final ExecutorService disk = Executors.newSingleThreadExecutor();
   final Handler ui = new Handler(Looper.getMainLooper());
@@ -105,15 +111,23 @@ public final class MainActivity extends Activity {
   }
 
   void selectComputer(JSONObject target) {
-    disconnect("");
-    desktop = target;
-    connect(null);
+    Runnable go =
+        () -> {
+          disconnectNow("");
+          desktop = target;
+          connect(null);
+        };
+    if (!controls.leave(go)) go.run();
   }
 
   void addComputer() {
-    disconnect("");
-    desktop = null;
-    welcome("");
+    Runnable go =
+        () -> {
+          disconnectNow("");
+          desktop = null;
+          welcome("");
+        };
+    if (!controls.leave(go)) go.run();
   }
 
   void notifications(boolean on) {
@@ -136,7 +150,8 @@ public final class MainActivity extends Activity {
       if (offline) failed.accept(tr("电脑离线，连上后再试"));
       return;
     }
-    io.execute(
+    (method.startsWith("terminal.") ? typing : io)
+        .execute(
         () -> {
           try {
             JSONObject result = owner.call(method, params);
@@ -210,6 +225,9 @@ public final class MainActivity extends Activity {
     super.onCreate(saved);
     Strings.use(getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM));
     palette();
+    android.content.res.Configuration initial = getResources().getConfiguration();
+    fontScale = initial.fontScale;
+    densityDpi = initial.densityDpi;
     vault = new Vault(this);
     mail = new Mailbox(this, vault);
     root = column();
@@ -234,9 +252,14 @@ public final class MainActivity extends Activity {
   public void onConfigurationChanged(android.content.res.Configuration cfg) {
     super.onConfigurationChanged(cfg);
     boolean old = dark, en = Strings.en;
+    float oldFont = fontScale;
+    int oldDensity = densityDpi;
+    fontScale = cfg.fontScale;
+    densityDpi = cfg.densityDpi;
     palette();
     Strings.use(getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM));
-    if (old == dark && en == Strings.en) return;
+    if (old == dark && en == Strings.en && oldFont == fontScale && oldDensity == densityDpi)
+      return;
     getTheme().applyStyle(R.style.AppTheme, true);
     if (Build.VERSION.SDK_INT >= 30) {
       int light =
@@ -258,6 +281,11 @@ public final class MainActivity extends Activity {
 
   void rebuild() {
     if (connecting) return;
+    if (controls.leave(this::rebuildNow)) return;
+    rebuildNow();
+  }
+
+  private void rebuildNow() {
     controls.close();
     mirror.close();
     if (remote == null && !offline) {
@@ -303,11 +331,12 @@ public final class MainActivity extends Activity {
     generation++;
     if (dialing != null) dialing.cancel(true);
     if (dialog != null) dialog.dismiss();
-    controls.close();
+    controls.discard();
     mirror.close();
     if (remote != null) remote.close();
     remote = null;
     io.shutdownNow();
+    typing.shutdownNow();
     voice.cancel();
     mail.flush();
     disk.shutdown();
@@ -735,6 +764,11 @@ public final class MainActivity extends Activity {
   }
 
   void disconnect(String reason) {
+    if (controls.leave(() -> disconnectNow(reason))) return;
+    disconnectNow(reason);
+  }
+
+  private void disconnectNow(String reason) {
     controls.close();
     mirror.close();
     workspace.reset();
@@ -770,6 +804,7 @@ public final class MainActivity extends Activity {
     composer = null;
     jump = null;
     loading = dirty = writing = connecting = false;
+    busy.clear();
     welcome(reason);
   }
 
@@ -907,12 +942,13 @@ public final class MainActivity extends Activity {
     }
     mirror.close();
     LinkService.stop(this);
-    toast(writing ? tr("连接中断，重连后请确认刚才的操作是否完成") : tr("与电脑的连接已断开，正在重连"));
+    toast(writing || !busy.isEmpty() ? tr("连接中断，重连后请确认刚才的操作是否完成") : tr("与电脑的连接已断开，正在重连"));
     remote.close();
     remote = null;
     offline = true;
     fresh = loading = dirty = false;
     if (writing) finishWrite();
+    busy.clear();
     retries = 0;
     updateLink();
     if (updateSend != null) updateSend.run();
@@ -1094,20 +1130,40 @@ public final class MainActivity extends Activity {
     }
   }
 
+  // Long optional tools must not lock chat, approvals or the terminal.
+  private static boolean independent(String method) {
+    return method.startsWith("files.")
+        || method.startsWith("git.")
+        || method.startsWith("pr.")
+        || method.startsWith("automation.")
+        || method.startsWith("bot.")
+        || method.startsWith("terminal.")
+        || method.startsWith("review.")
+        || method.equals("task.action")
+        || method.equals("task.cancel")
+        || method.equals("runtime.stop")
+        || method.equals("approval.answer")
+        || method.equals("question.answer");
+  }
+
   void write(String method, JSONObject params, Consumer<JSONObject> success) {
     if (!full()) return;
     if (remote == null) {
       if (offline) toast(tr("电脑离线，连上后再试"));
       return;
     }
-    if (writing) {
+    boolean exclusive = !independent(method);
+    String key = method + params;
+    if (exclusive ? writing : !busy.add(key)) {
       toast(tr("请等待操作完成"));
       return;
     }
-    writing = true;
-    if (session != null) {
-      input.setEnabled(false);
-      updateSend.run();
+    if (exclusive) {
+      writing = true;
+      if (session != null) {
+        input.setEnabled(false);
+        updateSend.run();
+      }
     }
     Remote r = remote;
     io.execute(
@@ -1132,7 +1188,8 @@ public final class MainActivity extends Activity {
             ui.post(
                 () -> {
                   if (remote != r) return;
-                  finishWrite();
+                  busy.remove(key);
+                  if (exclusive) finishWrite();
                   boolean pendingRefresh = loading;
                   success.accept(result);
                   if (pendingRefresh || !loading) refresh(false);
@@ -1141,7 +1198,8 @@ public final class MainActivity extends Activity {
             ui.post(
                 () -> {
                   if (remote == r) {
-                    finishWrite();
+                    busy.remove(key);
+                    if (exclusive) finishWrite();
                     toast(failure(method, e));
                   }
                 });

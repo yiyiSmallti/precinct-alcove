@@ -65,6 +65,32 @@ public class Units {
     same(false, now.supports(Capabilities.SEND_FILES));
     same(true, now.supports(Capabilities.FILES_LIST));
 
+    // A read-only old desktop rejects unknown methods with -32041 too.
+    Capabilities oldReadOnly =
+        Capabilities.probe(
+            (m, p) -> {
+              throw new Remote.RpcException(-32041, "read-only");
+            },
+            false);
+    for (String m :
+        new String[] {
+          Capabilities.FILES_LIST,
+          Capabilities.FILES_SEARCH,
+          Capabilities.FILES_READ,
+          Capabilities.FILES_WRITE,
+          Capabilities.GIT_STATUS,
+          Capabilities.GIT_STAGE,
+          Capabilities.GIT_COMMIT,
+          Capabilities.GIT_PUSH,
+          Capabilities.PR_LIST,
+          Capabilities.PR_MERGE,
+          Capabilities.AUTOMATIONS,
+          Capabilities.AUTOMATION_PAUSE,
+          Capabilities.USAGE,
+          Capabilities.SEND_FILES,
+          Capabilities.TERMINAL
+        }) same(false, oldReadOnly.supports(m));
+
     // A read-only phone never asks for what needs control.
     asked.clear();
     Capabilities.probe(
@@ -142,6 +168,21 @@ public class Units {
     same("key", back.find("1").pub);
     back.resume("1");
     same("1", back.next("pc", "key").id);
+
+    // A message saved as sending stays unsure after a kill and asks first.
+    Outbox sending = new Outbox();
+    sending.add(item("s1", "pc", "key", "s"));
+    sending.uncertain("s1");
+    Outbox killed = new Outbox();
+    killed.restore(new JSONObject(sending.save().toString()));
+    same(true, killed.find("s1").paused);
+    same(Outbox.UNSURE, killed.find("s1").problem);
+    same(null, killed.next("pc", "key"));
+    killed.resume("s1");
+    same("s1", killed.next("pc", "key").id);
+    killed.clear();
+    same(0, killed.queue.size());
+    same(0, killed.draftCount("pc"));
 
     same(Arrays.asList("1", "2"), back.forget("pc"));
     same("", back.draft(here));
