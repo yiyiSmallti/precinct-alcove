@@ -16,9 +16,10 @@ function host (id, list, params) {
     socket.destroy()
     if (error) return fail(id,error)
     if (list) return reply(id,result)
-    if (result?.image && params.name === 'browser_screenshot') {
+    if (result?.image && /^browser_(full_)?screenshot$/.test(params.name)) {
       const content = [{type:'image',mimeType:result.mimeType,data:result.image}]
       if (result.annotations) content.push({type:'text',text:JSON.stringify(result.annotations)})
+      if (result.truncated) content.push({type:'text',text:'页面过长，图片只到前 8000 像素'})
       return reply(id,{content})
     }
     reply(id,{content:[{type:'text',text:JSON.stringify(result ?? null)}]})

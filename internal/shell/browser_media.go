@@ -27,6 +27,15 @@ func captureBrowser(ctx context.Context, tab *browserTab, c browserctl.Command) 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	var width, height int
+	if v, ok := size.([]any); ok && len(v) == 2 {
+		w, _ := v[0].(float64)
+		h, _ := v[1].(float64)
+		width, height = int(w), int(h)
+	}
+	if width <= 0 || height <= 0 {
+		return nil, errUnseenPage
+	}
 	var labels []browserctl.Annotation
 	if c.Annotate {
 		labels, err = browserctl.Annotations(ctx, tab.view.Page())
@@ -37,12 +46,6 @@ func captureBrowser(ctx context.Context, tab *browserTab, c browserctl.Command) 
 	data, err := tab.view.CapturePage()
 	if err != nil {
 		return nil, err
-	}
-	var width, height int
-	if v, ok := size.([]any); ok && len(v) == 2 {
-		w, _ := v[0].(float64)
-		h, _ := v[1].(float64)
-		width, height = int(w), int(h)
 	}
 	data, mime, err := browserImage(data, width, height, c.Format, labels...)
 	if err != nil {

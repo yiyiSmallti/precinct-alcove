@@ -37,6 +37,20 @@ func TestBrowserCommands(t *testing.T) {
 		{"get", `{"what":"attr","name":"href","selector":"a"}`, true},
 		{"cookie_get", `{"workspaceId":"other"}`, false},
 		{"storage_local_clear", `{"foo":true}`, false},
+		{"find", `{"locator":"role","value":"button","action":"click","name":"Go"}`, true},
+		{"find", `{"locator":"label","value":"Name","action":"fill"}`, false},
+		{"find", `{"locator":"css","value":"a","action":"click"}`, false},
+		{"mouse_click", `{"x":0,"y":0}`, true},
+		{"mouse_click", `{"x":1}`, false},
+		{"mouse_click", `{"x":1,"y":1,"button":"back"}`, false},
+		{"mouse_down", `{}`, true},
+		{"mouse_down", `{"x":1}`, false},
+		{"click", `{"selector":"a","expectUrl":"https://a.test"}`, true},
+		{"click", `{"selector":"a","expectUrl":"a.test"}`, false},
+		{"snapshot", `{"expectUrl":"https://a.test"}`, false},
+		{"download", `{"selector":"a"}`, false},
+		{"eval", `{"expression":"1+1"}`, true},
+		{"eval", `{"expression":"` + strings.Repeat("x", maxReviewed+1) + `"}`, false},
 		{"goto", `{"url":"javascript:alert(1)"}`, false},
 		{"goto", `{"url":"https://example.test"}`, true},
 	} {
@@ -77,6 +91,40 @@ func TestBrowserWait(t *testing.T) {
 	_, err := Run(ctx, evalFunc(func(context.Context, string) (any, error) { cancel(); return false, nil }), c, "")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation: %v", err)
+	}
+}
+
+func TestBrowserEval(t *testing.T) {
+	page := evalFunc(func(_ context.Context, code string) (any, error) {
+		if code != "1+1" {
+			return strings.Repeat("x", maxResult), nil
+		}
+		return 2.0, nil
+	})
+	if _, err := Run(t.Context(), page, Command{Op: "eval", Expression: "1+1"}, ""); err == nil {
+		t.Fatal("ran without approval")
+	}
+	v, err := Run(t.Context(), page, Command{Op: "eval", Expression: "1+1"}, "https://a.test/")
+	if err != nil || v.(map[string]any)["result"] != 2.0 {
+		t.Fatalf("%v %v", v, err)
+	}
+	if _, err := Run(t.Context(), page, Command{Op: "eval", Expression: "big"}, "https://a.test/"); err == nil {
+		t.Fatal("oversized result")
+	}
+}
+
+func TestSameURL(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{
+		{"https://a.test/", "https://A.test", true}, {"https://a.test/x", "https://a.test/x/", false},
+		{"https://a.test/?q=1", "https://a.test/?q=2", false}, {"https://a.test/#a", "https://a.test/", false},
+		{"about:blank", "about:blank", true},
+	} {
+		if SameURL(tc.a, tc.b) != tc.same {
+			t.Errorf("%s %s", tc.a, tc.b)
+		}
 	}
 }
 

@@ -56,6 +56,17 @@ type Command struct {
 	Format      string   `json:"format,omitempty"`
 	Annotate    bool     `json:"annotate,omitempty"`
 	IfChanged   bool     `json:"ifChanged,omitempty"`
+	ExpectURL   string   `json:"expectUrl,omitempty"`
+	Expression  string   `json:"expression,omitempty"`
+	Locator     string   `json:"locator,omitempty"`
+	Action      string   `json:"action,omitempty"`
+	From        string   `json:"from,omitempty"`
+	To          string   `json:"to,omitempty"`
+	Button      string   `json:"button,omitempty"`
+	X           *float64 `json:"x,omitempty"`
+	Y           *float64 `json:"y,omitempty"`
+	DX          *float64 `json:"dx,omitempty"`
+	DY          *float64 `json:"dy,omitempty"`
 }
 
 type spec struct{ op, description, fields string }
@@ -72,14 +83,24 @@ var commands = []spec{
 	{"fill", "替换输入框内容。", target + " value!"}, {"type", "在焦点处键入文字。", "input!"},
 	{"inserttext", "插入文字，不发送按键事件。", "text!"},
 	{"keypress", "按键，如 Enter、Tab、ArrowDown、Control+a。", "key!"},
-	{"select", "按值选择下拉选项。", target + " value!"},
+	{"select", "按值或显示文字选择下拉选项。", target + " value!"},
 	{"upload", "经用户确认，把工作目录中的文件交给网页。", target + " files!"},
+	{"find", "按语义找到第一个可见元素并操作。locator 为 role 时可加 name；fill 需传 text。", "locator! value! action! text name"},
+	{"drag", "把一个元素拖到另一个元素上，from 与 to 为 @e 引用或 CSS/XPath。", "from! to!"},
+	{"mouse_click", "在视口 CSS 像素坐标处点击，坐标与截图一致。", "x! y! button"},
+	{"mouse_move", "把鼠标移到坐标处。", "x! y!"}, {"mouse_down", "按下鼠标，不传坐标则在上次位置。", "x y button"},
+	{"mouse_up", "松开鼠标，不传坐标则在上次位置。", "x y button"}, {"mouse_wheel", "在鼠标位置滚动滚轮。", "dy! dx"},
+	{"highlight", "在页面上短暂圈出元素给用户看。", target},
+	{"download", "经用户确认，点击元素并把它触发的下载存为工作目录中的新文件 path。", target + " path!"},
+	{"eval", "经用户确认，在网页里执行 JavaScript 并返回结果。能用其他工具时不要用它。", "expression!"},
 	{"scroll", "滚动页面，默认 500 像素。", "direction! amount"},
 	{"scrollintoview", "把元素滚动到可见区域。", target},
 	{"wait", "等待条件，默认 25000 毫秒。仅传 timeout 则暂停指定毫秒。url 支持 *，fn 是需确认的 JS 条件表达式。", "selector timeout text url load fn state"},
 	{"get", "读取页面或元素属性，attr 需传 name。", target + " what! name"},
 	{"is", "检查元素是否可见、可操作或已选中。", target + " what!"},
 	{"screenshot", "截取当前视口，返回图片。", "format ifChanged annotate"},
+	{"full_screenshot", "截取整个页面，返回图片，最高 8000 像素。", "format"},
+	{"pdf", "把当前页面存为临时 PDF 文件，返回路径。", ""},
 	{"cookie_get", "经用户确认读取当前站点 Cookie。", "url name"},
 	{"cookie_set", "经用户确认设置当前站点 Cookie，expires 为 Unix 秒。", "name! value! domain path secure httpOnly sameSite expires"},
 	{"cookie_delete", "经用户确认删除当前站点的指定 Cookie。", "name! url domain path"},
@@ -93,10 +114,29 @@ var commands = []spec{
 	{"tab_close", "经用户确认关闭指定或当前标签页。", "page index"},
 }
 
+// guarded are the commands that change a page or its stored state; they can
+// name the URL they mean to act on.
+var guarded = func() map[string]bool {
+	m := map[string]bool{}
+	for _, op := range strings.Fields(`goto back forward reload click dblclick hover focus clear select_all check uncheck
+		fill type inserttext keypress select upload scroll scrollintoview find drag mouse_click mouse_move mouse_down mouse_up
+		mouse_wheel download eval storage_local_set storage_local_clear storage_session_set storage_session_clear`) {
+		m[op] = true
+	}
+	return m
+}()
+
+// Guarded reports whether op changes a page, so that its result says where
+// the page went.
+func Guarded(op string) bool { return guarded[op] }
+
 func (s spec) fieldsList() []string {
 	f := strings.Fields(s.fields)
 	if !strings.HasPrefix(s.op, "tab_") {
 		f = append(f, "page")
+	}
+	if guarded[s.op] {
+		f = append(f, "expectUrl")
 	}
 	return f
 }
@@ -108,6 +148,15 @@ func choices(op, k string) []string {
 			return []string{"visible", "enabled", "checked"}
 		}
 		return []string{"text", "html", "value", "attr", "url", "title", "count", "box"}
+	case "locator":
+		return []string{"role", "text", "label", "placeholder", "alt", "title", "testid"}
+	case "action":
+		return []string{"click", "dblclick", "hover", "focus", "fill", "clear", "check", "uncheck", "text"}
+	case "button":
+		if op == "mouse_click" {
+			return []string{"left", "right", "middle"}
+		}
+		return []string{"left", "right", "middle", "back", "forward"}
 	case "load":
 		return []string{"load", "domcontentloaded", "networkidle"}
 	case "direction":
@@ -136,6 +185,10 @@ func Tools() []map[string]any {
 			switch k {
 			case "depth", "index", "amount", "timeout", "limit", "expires":
 				p["type"] = "integer"
+			case "x", "y", "dx", "dy":
+				p["type"] = "number"
+			case "expectUrl":
+				p["description"] = "页面网址与此不符时不执行"
 			case "files":
 				p["type"] = "array"
 				p["items"] = map[string]string{"type": "string"}
@@ -157,6 +210,8 @@ func Tools() []map[string]any {
 	}
 	return out
 }
+
+const maxReviewed = 2000
 
 // Parse checks the same vocabulary advertised by tools/list, even when a
 // client bypasses the stdio adapter and calls the IPC endpoint directly.
@@ -208,6 +263,19 @@ func Parse(name string, raw json.RawMessage) (Command, error) {
 		}
 		if c.URL != "" && c.Op != "wait" && !WebURL(c.URL) {
 			return c, errors.New("仅可打开 HTTP、HTTPS 或 about:blank")
+		}
+		if c.ExpectURL != "" && !WebURL(c.ExpectURL) {
+			return c, errors.New("expectUrl 应为完整网址")
+		}
+		if (c.X == nil) != (c.Y == nil) {
+			return c, errors.New("x 与 y 需同时提供")
+		}
+		if c.Op == "find" && c.Action == "fill" && fields["text"] == nil {
+			return c, errors.New("fill 需要 text")
+		}
+		// The user reviews the whole script in a dialog before it runs.
+		if len(c.Expression) > maxReviewed || len(c.Fn) > maxReviewed {
+			return c, fmt.Errorf("脚本不能超过 %d 字节，以便用户确认", maxReviewed)
 		}
 		if c.Op == "upload" && (len(c.Files) == 0 || len(c.Files) > 16) {
 			return c, errors.New("请选择 1 至 16 个文件")

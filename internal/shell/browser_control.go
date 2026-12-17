@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -269,6 +270,14 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 	if c.Focus && ctx.Err() == nil {
 		tab.view.Focus()
 	}
+	if c.ExpectURL != "" && !browserctl.SameURL(page.URL(), c.ExpectURL) {
+		return nil, fmt.Errorf("页面网址与 expectUrl 不符，没有执行。当前网址：%s", page.URL())
+	}
+	if c.Op == "download" {
+		if _, err := downloadDest(c.Root, c.Path); err != nil {
+			return nil, err
+		}
+	}
 	approved, err := confirmBrowser(ctx, c, page)
 	if err != nil {
 		return nil, err
@@ -303,13 +312,31 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 		return map[string]any{"page": id, "state": s.browserState(tab)}, nil
 	case "screenshot":
 		return captureBrowser(ctx, tab, c)
+	case "full_screenshot":
+		if !browserctl.WebURL(page.URL()) {
+			return nil, errors.New("仅支持网页操作")
+		}
+		return captureFullPage(ctx, page, tab.view.CapturePage, c.Format)
+	case "pdf":
+		return savePDF(page)
 	case "cookie_set", "cookie_get", "cookie_delete":
 		return browserCookies(ctx, approved, c)
 	}
 	if !browserctl.WebURL(page.URL()) {
 		return nil, errors.New("仅支持网页操作")
 	}
+	if c.Op == "download" {
+		return downloadFrom(ctx, page, c, approved)
+	}
+	before := page.URL()
 	value, err := browserctl.Run(ctx, page, c, approved)
+	if err == nil && browserctl.Guarded(c.Op) {
+		value = browserEffects(ctx, page, before, value, func() string {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return tab.title
+		})
+	}
 	if c.Op == "capture_start" || c.Op == "capture_stop" {
 		s.mu.Lock()
 		tab.recording = ctx.Err() == nil && err == nil && c.Op == "capture_start"
@@ -380,6 +407,15 @@ func confirmBrowser(ctx context.Context, c browserctl.Command, page *mygo.Page) 
 	case "upload":
 		message = "允许 Agent 将以下文件交给此网页？"
 		detail = c.Root + "\n" + strings.Join(c.Files, "\n")
+	case "eval":
+		message = "允许 Agent 在此网页执行以下脚本？"
+		detail = c.Expression
+	case "download":
+		message = "允许 Agent 从此网页下载文件到工作目录？"
+		detail = filepath.Join(c.Root, c.Path)
+		if filepath.IsAbs(filepath.FromSlash(c.Path)) {
+			detail = c.Path
+		}
 	case "cookie_get":
 		message = "允许 Agent 读取此站点的 Cookie？其中可能包含登录凭证。"
 		detail = c.Name

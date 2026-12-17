@@ -13,7 +13,7 @@ import (
 // An isolated, non-persistent WKWebView. No installed browser, network,
 // model, account, or running Alcove instance is used by this test.
 func TestBrowserWebKit(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute) // mostly compiling, on a busy machine
 	defer cancel()
 	js := `
  const run = (` + pageScript + `)
@@ -43,6 +43,51 @@ func TestBrowserWebKit(t *testing.T) {
  assert(keys===1,'key')
  await run('upload',{selector:'input[type=file]'},[{name:'a.txt',data:'aGk=',type:'text/plain'}],location.href)
  assert(document.querySelector('input[type=file]').files[0].size===2,'upload')
+ assert((await run('snapshot',{})).tree.includes('[value="hello"]'),'value shown')
+ input.type='password'
+ assert(!(await run('snapshot',{})).tree.includes('hello'),'password hidden')
+ input.type='text'
+ await run('select',{selector:'select',value:'A'})
+ assert(document.querySelector('select').value === 'a','select label')
+ await run('find',{locator:'label',value:'name',action:'fill',text:'found'})
+ assert(input.value==='found','find fill')
+ clicks=0
+ await run('find',{locator:'role',value:'button',name:'Go',action:'click'})
+ await run('find',{locator:'text',value:'Go',action:'click'})
+ assert(clicks===2,'find click '+clicks)
+ const spot = btn.getBoundingClientRect(), x = spot.x+3, y = spot.y+3
+ await run('mouse_click',{x,y})
+ await run('mouse_down',{x,y}); await run('mouse_up',{})
+ assert(clicks===4,'mouse click '+clicks)
+ let menu=0; btn.oncontextmenu=e=>{menu++;e.preventDefault()}
+ await run('mouse_click',{x,y,button:'right'})
+ assert(clicks===4 && menu===1,'right click')
+ let wheel=0; btn.onwheel=e=>{wheel=e.deltaY}
+ await run('mouse_wheel',{dy:30})
+ assert(wheel===30,'wheel')
+ await run('focus',{selector:'input'}); await run('clear',{selector:'input'})
+ let codes=[]; input.addEventListener('keydown',e=>codes.push(e.keyCode))
+ await run('type',{input:'a1'})
+ assert(input.value==='a1' && codes.join()==='65,49','type '+input.value+codes)
+ const box = document.createElement('div')
+ box.innerHTML='<p draggable="true" id="from">from</p><p id="to">to</p>'
+ document.body.append(box)
+ let dropped=''
+ const from = box.querySelector('#from'), to = box.querySelector('#to')
+ from.ondragstart=e=>e.dataTransfer.setData('text/plain','card')
+ let refused=false
+ try { await run('drag',{from:'#from',to:'#to'}) } catch { refused=true }
+ assert(refused,'drop not taken')
+ to.ondragover=e=>e.preventDefault()
+ to.ondrop=e=>{dropped=e.dataTransfer.getData('text/plain')}
+ await run('drag',{from:'#from',to:'#to'})
+ assert(dropped==='card','drag '+dropped)
+ await run('highlight',{selector:'#to'})
+ assert(to.getAttribute('style')===null && to.getAnimations().length===1,'highlight')
+ let moved=false
+ try { await run('click',{selector:'button'},null,'https://other.test') } catch { moved=true }
+ assert(moved && clicks===4,'expected url')
+ assert((await run('get',{what:'title'},null,'https://example.test')).title==='','url without slash')
  input.remove()
  let stale=false
  try { await run('click',{element:ref}) } catch { stale=true }

@@ -3357,6 +3357,9 @@ func toolVerb(name string) string {
 	case "exit_plan_mode":
 		return "提交计划"
 	}
+	if verb := browserVerbs[browserToolName(name)]; verb != "" {
+		return verb
+	}
 	return name
 }
 
@@ -3364,6 +3367,9 @@ func toolVerb(name string) string {
 // or an entry into a page names the element it reached, once the call is
 // done and its result says so ({"result":{"clicked":"[e3] link \"关于\""}}).
 func entrySummary(e events.Entry) string {
+	if sum, ok := browserSummary(e); ok {
+		return sum
+	}
 	switch strings.ToLower(e.ToolName) {
 	case "alcove_vault_request", "alcove_vault_get":
 		var a struct{ Name string }

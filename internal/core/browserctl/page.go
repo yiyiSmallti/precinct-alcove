@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,25 @@ func script(source string, args ...any) string {
 
 func LogScript(op string, limit int) string { return script(logScript, op, limit) }
 
+const maxResult = 1 << 20
+
+// SameURL compares two page addresses, telling apart query and fragment but
+// not an empty path from "/".
+func SameURL(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	for _, u := range []*url.URL{ua, ub} {
+		u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+		if u.Path == "" && u.Host != "" {
+			u.Path = "/"
+		}
+	}
+	return ua.String() == ub.String()
+}
+
 // Run executes a validated, already authorized DOM command. Re-check the
 // approved URL in the same JS turn as a sensitive action, including upload.
 func Run(ctx context.Context, p Page, c Command, approvedURL string) (any, error) {
@@ -40,6 +60,19 @@ func Run(ctx context.Context, p Page, c Command, approvedURL string) (any, error
 	switch c.Op {
 	case "capture_start", "capture_stop", "console", "network":
 		return p.EvalContext(ctx, LogScript(c.Op, c.Limit))
+	case "eval":
+		if approvedURL == "" {
+			return nil, errors.New("脚本需要用户确认")
+		}
+		// Run as it was reviewed: an expression, or the body of a function.
+		v, err := p.EvalContext(ctx, c.Expression)
+		if err != nil {
+			return nil, err
+		}
+		if data, err := json.Marshal(v); err != nil || len(data) > maxResult {
+			return nil, errors.New("脚本结果过大，请缩小范围")
+		}
+		return map[string]any{"result": v}, nil
 	case "wait":
 		return wait(ctx, p, c, approvedURL)
 	}
@@ -57,6 +90,9 @@ func Run(ctx context.Context, p Page, c Command, approvedURL string) (any, error
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if approvedURL == "" {
+		approvedURL = c.ExpectURL
 	}
 	return p.EvalContext(ctx, script(pageScript, c.Op, c, files, approvedURL))
 }
