@@ -36,24 +36,36 @@ func (s *Shell) historyAllowed(v *wsView) bool {
 	return s.App != nil && !s.isRemote() && v != nil && v.ws.OwnerName() == workspace.Personal
 }
 func (s *Shell) historyNav(c *ui.Context, pal *palette) {
-	if s.App == nil || s.isRemote() || s.scope == scopeOrg {
+	home := s.historyHome()
+	if home == nil || s.scope == scopeOrg {
 		return
+	}
+	id := home.ws.ID
+	active := false
+	if v := home; s.page == pageWS+id && s.sideShown(v) {
+		active = s.sideOf(v).cur == string(tabHistory)
+	}
+	if navRow(c, pal, string(tabHistory), icClock, tx("历史"), active) {
+		s.openHistory(home)
+	}
+}
+
+// historyHome is the workspace 历史 opens over: the current personal one, else
+// the default folder; nil where there is no history to show.
+func (s *Shell) historyHome() *wsView {
+	if s.App == nil || s.isRemote() {
+		return nil
 	}
 	id := s.curWS
 	if w := s.find(id); w == nil || w.OwnerName() != workspace.Personal {
 		id = s.scratchID
 	}
 	if id == "" {
-		return
+		return nil
 	}
-	active := false
-	if v := s.views[id]; v != nil && s.page == pageWS+id && s.sideShown(v) {
-		active = s.sideOf(v).cur == string(tabHistory)
-	}
-	if navRow(c, pal, string(tabHistory), icClock, tx("历史"), active) {
-		s.openHistory(s.view(id))
-	}
+	return s.view(id)
 }
+
 func (s *Shell) openHistory(v *wsView) {
 	if !s.historyAllowed(v) {
 		return

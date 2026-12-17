@@ -998,6 +998,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			idle := s.Chat.IdleStopMinutes
 			s.Chat = cur.Chat
 			s.Chat.IdleStopMinutes = idle
+			// What the device's own window shows and asks is its user's.
+			s.Interface = cur.Interface
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL

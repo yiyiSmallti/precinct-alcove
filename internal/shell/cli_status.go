@@ -301,15 +301,18 @@ func (s *Shell) quotaSummary() (string, string) {
 		label := provider + " —"
 		if hasPeak {
 			label = fmt.Sprintf("%s %.0f%%", provider, peak)
+			if s.deviceSettings().Interface.UsageLeft {
+				label = fmt.Sprintf(tx("%s 剩 %.0f%%"), provider, max(0, 100-peak))
+			}
 		}
 		labels = append(labels, label)
-		tips = append(tips, provider+" · "+labelName+"\n"+quotaText(r))
+		tips = append(tips, provider+" · "+labelName+"\n"+s.quotaText(r))
 	}
 	for _, a := range s.cli.cfg.Accounts {
 		if a.Provider == cliusage.Claude || a.Provider == cliusage.Codex {
 			continue
 		}
-		tips = append(tips, a.Provider+" · "+a.Label+"\n"+quotaText(s.cli.readings[a.ID]))
+		tips = append(tips, a.Provider+" · "+a.Label+"\n"+s.quotaText(s.cli.readings[a.ID]))
 	}
 	if len(labels) == 0 && len(tips) > 0 {
 		labels = append(labels, tx("额度"))

@@ -223,9 +223,9 @@ func (s *Shell) deskShortcut(c *ui.Context) bool {
 	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyT):
 		l.Reopen()
 	case c.Shortcut(ui.Ctrl, ui.KeyTab):
-		d.cycleRecent(1)
+		d.cycleTabs(1, s.deviceSettings().Interface.TabsInOrder)
 	case c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab):
-		d.cycleRecent(-1)
+		d.cycleTabs(-1, s.deviceSettings().Interface.TabsInOrder)
 	default:
 		return false
 	}
@@ -519,6 +519,31 @@ func (s *Shell) deskTitle(v *wsView, t tabs.Tab) string {
 }
 
 func deskKey(id int) string { return fmt.Sprintf("desk-%d", id) }
+
+// cycleTabs goes to the next tab by last use, or as the tabs stand.
+func (d *workspaceDesk) cycleTabs(step int, inOrder bool) {
+	if !inOrder {
+		d.cycleRecent(step)
+		return
+	}
+	var keys []string
+	groups := map[string]*tabs.Node{}
+	at, l := 0, d.layout
+	l.Root.Leaves(func(n *tabs.Node) {
+		for _, t := range n.Tabs {
+			k := t.Key()
+			if n.ID == l.Focus && n.Active == k {
+				at = len(keys)
+			}
+			keys, groups[k] = append(keys, k), n
+		}
+	})
+	if len(keys) < 2 {
+		return
+	}
+	k := keys[(at+step+len(keys))%len(keys)]
+	l.Select(groups[k], k)
+}
 
 // Freeze the order for the duration of a held Ctrl key. Otherwise selecting
 // the second entry moves it to the front and repeated Tab only toggles two.

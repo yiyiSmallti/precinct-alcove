@@ -106,6 +106,12 @@ func (s *Shell) processRow(c *ui.Context, pal *palette, id, title, detail string
 			}
 			ui.Text(c, info).FontSize(12).TextColor(c.Theme().TextMuted)
 		})
+		if s.confirms().SkipEndSession {
+			if smallUsableButton(c, btnSecondary, tx("结束"), !s.cli.saving).Clicked() {
+				end()
+			}
+			return
+		}
 		s.confirmCLI(c, "end-"+id, tx("结束"), end)
 	})
 }

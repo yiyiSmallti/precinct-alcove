@@ -349,7 +349,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 		}
 		s.gitMenu(m, v, nil)
 		if removable && m.Item(tx("移除工作区")).Chosen() {
-			s.removeWorkspaceUndoable(v)
+			s.askRemoveWorkspace(v)
 		}
 	})
 }

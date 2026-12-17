@@ -139,7 +139,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			}
 			s.switchMenu(mn, v, tk)
 			if mn.Item(tx("从列表移除")).Disabled(ts.alive() || ts.launching).Chosen() {
-				s.removeTask(v, tk)
+				s.askRemoveTask(v, tk)
 			}
 		})
 	}})

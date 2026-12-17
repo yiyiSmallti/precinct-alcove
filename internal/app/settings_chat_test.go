@@ -20,7 +20,7 @@ func TestChatOptionsSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := ChatOptions{SteerFollowUps: true, ModEnterSends: true, MarkNew: true, Width: ChatFull, CodeSize: 16, IdleStopMinutes: IdleNever, ShellEnv: ShellEnvSome, ShellEnvNames: []string{"GITHUB_TOKEN"}}
-	if err := a.SaveSettings(Settings{Chat: want}); err != nil {
+	if err := a.SaveSettings(Settings{Chat: want, Interface: InterfaceOptions{CloseQuits: true}}); err != nil {
 		t.Fatal(err)
 	}
 	// Another device sets the idle limit here and nothing else of these.
@@ -34,8 +34,8 @@ func TestChatOptionsSurviveReopen(t *testing.T) {
 	}
 	defer a.Close()
 	want.IdleStopMinutes = 30
-	if got, err := a.Settings(); err != nil || !reflect.DeepEqual(got.Chat, want) {
-		t.Fatalf("got %+v, want %+v (%v)", got.Chat, want, err)
+	if got, err := a.Settings(); err != nil || !reflect.DeepEqual(got.Chat, want) || !got.Interface.CloseQuits {
+		t.Fatalf("got %+v, want %+v (%v)", got, want, err)
 	}
 }
 

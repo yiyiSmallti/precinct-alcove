@@ -33,9 +33,22 @@ func (s *Shell) reviewSpaceRemoval(v *wsView, t *taskView, discard bool) bool {
 		if err != nil {
 			row.Problem = describe(err)
 		}
-		s.post(func() { d.rows = []app.SpaceRow{row}; d.busy = false })
+		s.post(func() {
+			d.rows, d.busy = []app.SpaceRow{row}, false
+			// Nothing in the copy would be lost: asked not to ask, go on. Any
+			// doubt leaves the review open.
+			if !discard && d.open && s.space.sheet == d && s.confirms().SkipCleanCopy && row.DropWithWorkspace() && s.copyRemovable(t, row) {
+				d.approved, d.open = true, false
+				s.removeTask(v, t)
+			}
+		})
 	}()
 	return true
+}
+
+// copyRemovable reports whether nothing is using t's copy as row reviewed it.
+func (s *Shell) copyRemovable(t *taskView, row app.SpaceRow) bool {
+	return !t.session.Running() && !t.starting && !t.merging && t.meta.Worktree != nil && t.meta.Worktree.Path == row.Info.Path
 }
 
 func (s *Shell) drawSpaceRemoval(c *ui.Context, d *spaceSheet) {
@@ -78,9 +91,16 @@ func (s *Shell) drawSpaceRemoval(c *ui.Context, d *spaceSheet) {
 		spaceHint(c, "想保留分支，可在「工作区空间」中清理干净的副本。")
 	}
 	ui.Text(c, warning).FontSize(13).TextColor(c.Theme().Danger)
-	ready := !t.session.Running() && !t.starting && !t.merging && t.meta.Worktree.Path == row.Info.Path
+	clean := !d.discard && row.DropWithWorkspace()
+	if clean {
+		neverAskAgain(c, &d.never)
+	}
+	ready := s.copyRemovable(t, row)
 	if usableButton(c, btnDanger, label, ready).Clicked() {
 		d.approved, d.open = true, false
+		if clean && d.never {
+			s.setInterface(func(o *app.InterfaceOptions) { o.Confirm.SkipCleanCopy = true })
+		}
 		if d.discard {
 			s.forgetDiscard(v, t, true)
 		} else {

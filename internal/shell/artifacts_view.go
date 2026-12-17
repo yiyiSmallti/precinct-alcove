@@ -934,6 +934,13 @@ func (s *Shell) artifactDeleteAction(c *ui.Context, pal *palette, a artifacts.Ar
 		return
 	}
 	if removalButton(c, tx("删除")).Key("artifact-del:" + a.ID).Clicked() {
+		// One published still asks: deleting it takes the page offline too.
+		if s.confirms().SkipDeleteArtifact && !hasRemote {
+			st.deleteBusy = true
+			st.deleteErr = ""
+			s.deleteArtifact(a.ID)
+			return
+		}
 		s.danger.press(key)
 	}
 }

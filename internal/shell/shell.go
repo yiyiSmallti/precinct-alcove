@@ -585,6 +585,9 @@ func (s *Shell) reloadAt(generation uint64) {
 	}
 	s.postLocalWindow(func() {
 		s.notifOff.Store(!st.NotificationsOn())
+		if s.ApplyPresence != nil && generation == s.settingsSaved.Load() {
+			s.ApplyPresence(st.Interface.Presence())
+		}
 		// Voice input is this computer's, whichever device the window shows.
 		if generation == s.settingsSaved.Load() {
 			s.voiceLoaded(st.Voice)
