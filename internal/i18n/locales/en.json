@@ -2030,5 +2030,7 @@
   "用…打开": "Open with…",
   "端口": "Ports",
   "跟随外观": "Match appearance",
-  "默认 %s": "Default: %s"
+  "默认 %s": "Default: %s",
+  "git history graph log 提交历史": "git history graph log commits",
+  "请先在终端里确认 Claude Code 已就绪，收到会话通知后可在对话里发送。": "First check in the terminal that Claude Code is ready; once the session reports in, you can send from the chat."
 }
