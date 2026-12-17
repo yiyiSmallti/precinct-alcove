@@ -153,15 +153,18 @@ private struct AgentHeader: View {
 }
 
 private struct UserBubble: View {
-    var text: String
+    let text: String
+    private let style = ChatStyle()
+
+    init(text: String) { self.text = text }
 
     var body: some View {
         HStack {
             Spacer(minLength: 48)
             Text(text)
-                .font(.body)
+                .font(style.body)
                 .foregroundStyle(Pc.ink)
-                .lineSpacing(3)
+                .lineSpacing(style.bubbleLine)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 10)
                 .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous))
@@ -174,12 +177,15 @@ private struct UserBubble: View {
 }
 
 struct AssistantText: View {
-    var text: String
-    var streaming: Bool
+    let text: String
+    let streaming: Bool
+    private let style = ChatStyle()
+
+    init(text: String, streaming: Bool) { self.text = text; self.streaming = streaming }
 
     var body: some View {
         let blocks = Markdown.replyBlocks(text, streaming: streaming)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: style.spacing.block) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                 MarkdownBlockView(block: block, caret: streaming && i == blocks.count - 1)
             }
@@ -192,31 +198,34 @@ struct AssistantText: View {
 }
 
 private struct MarkdownBlockView: View {
-    var block: Markdown.Block
-    var caret: Bool
+    let block: Markdown.Block
+    let caret: Bool
+    private let style = ChatStyle()
+
+    init(block: Markdown.Block, caret: Bool) { self.block = block; self.caret = caret }
 
     var body: some View {
         switch block {
         case .paragraph(let s):
-            prose(s, font: .body)
+            prose(s, font: style.body)
         case .heading(let level, let s):
-            prose(s, font: level <= 2 ? .title3.weight(.semibold) : .headline)
+            prose(s, font: style.heading(level))
                 .padding(.top, 4)
         case .list(let items):
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: style.listGap) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(item.marker)
-                            .font(item.marker == "•" ? .body.weight(.bold) : .body.monospacedDigit())
+                            .font(item.marker == "•" ? style.body.weight(.bold) : style.body.monospacedDigit())
                             .foregroundStyle(Pc.ink3)
                             .frame(minWidth: 14, alignment: .trailing)
-                        prose(item.text, font: .body, caretHere: caret && i == items.count - 1)
+                        prose(item.text, font: style.body, caretHere: caret && i == items.count - 1)
                     }
                     .padding(.leading, CGFloat(item.level) * 18)
                 }
             }
         case .quote(let s):
-            prose(s, font: .body, color: Pc.ink2)
+            prose(s, font: style.body, color: Pc.ink2)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Capsule().fill(Pc.lineStrong).frame(width: 3) }
         case .code(let lang, let s, let closed):
@@ -238,7 +247,7 @@ private struct MarkdownBlockView: View {
         return Text("\(Text(Markdown.inline(s)))\(showCaret ? Text(" ▍").foregroundStyle(Pc.accent) : Text(""))")
             .font(font)
             .foregroundStyle(color)
-            .lineSpacing(5)
+            .lineSpacing(style.spacing.line)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -249,6 +258,7 @@ struct CodeBlock: View {
     var lang: String
     var text: String
     @State private var copied = false
+    @AppStorage(PhoneSetting.chatCodeSize) private var size = ChatText.defaultCodeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -271,7 +281,7 @@ struct CodeBlock: View {
             Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(text)
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(size: size, design: .monospaced))
                     .foregroundStyle(Pc.ink)
                     .lineSpacing(3)
                     .textSelection(.enabled)

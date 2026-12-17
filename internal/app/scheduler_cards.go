@@ -163,7 +163,7 @@ func (a *App) reflectCardFailure(t sched.Task) {
 	}
 	a.boardChanged()
 	if t.State == sched.Human && !isOrgBot(c.Assignee) {
-		a.alert(taskTransition(board.Queued, c.State))
+		a.alertWaiting(taskTransition(board.Queued, c.State))
 	}
 	a.handsOnCardEnd(context.Background(), c, c.Note)
 	if run.Failure != sched.Transient {

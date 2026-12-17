@@ -110,7 +110,7 @@ final class MobileMail {
     }
 
     func drain(_ model: AppModel) {
-        guard sending == nil, let host = model.active, !model.pairingReview.holds(host.id), model.online, !model.readOnly,
+        guard sending == nil, let host = model.active, !model.pairingReview.holds(host.id), model.synced, !model.readOnly,
               let item = store.next(for: host.id, publicKey: host.publicKey),
               let address = item.destination else { return }
         let id = host.id
@@ -118,7 +118,7 @@ final class MobileMail {
         Task {
             defer { sending = nil; drain(model) }
             guard model.activeID == id, model.active?.publicKey == address.publicKey,
-                  model.online, !model.readOnly, store.queue.contains(where: { $0.id == item.id }) else { return }
+                  model.synced, !model.readOnly, store.queue.contains(where: { $0.id == item.id }) else { return }
             do {
                 if let sid = address.session {
                     guard let task = model.task(address.workspace, sid), !task.isHandedOff, task.terminal == nil
@@ -173,6 +173,9 @@ struct OutboxPanel: View {
                     Text(model.desktops.first { $0.id == a.desktop }?.deviceName ?? a.desktop).font(.headline)
                     if a.desktop == model.activeID {
                         Text(model.place(a.workspace))
+                        if a.session == nil, let tier = item.destination?.permission {
+                            Text("权限：\(NSLocalizedString(Permission.label(tier), comment: ""))").font(.caption).foregroundStyle(Pc.ink3)
+                        }
                         if let sid = a.session { Text(model.task(a.workspace, sid)?.title ?? sid).font(.caption) }
                     }
                     Text(item.draft.text).textSelection(.enabled)
@@ -260,7 +263,7 @@ extension Composer {
         let message = ChatDraft(submitted.trimmingCharacters(in: .whitespacesAndNewlines), files: attachments)
         guard !message.text.isEmpty || !message.files.isEmpty else { return }
         let waiting = model.mail.store.queue.contains { $0.address == address }
-        if !model.online || waiting {
+        if !model.synced || waiting {
             guard canQueue else { return }
             model.mail.enqueue(message, at: address, defaultPermission: model.defaultPermission)
             draft = ""

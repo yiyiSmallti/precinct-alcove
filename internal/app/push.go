@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -19,6 +21,35 @@ import (
 type pushTarget struct {
 	token, publicKey string
 	expires          time.Time
+	// mute holds the categories the phone turned off, as ",done,other,".
+	mute string
+}
+
+// Categories of alerts a phone can turn off. Newer kinds are filed by the
+// computer, so a phone needs to know these names only.
+const (
+	pushNeedsYou = "needsYou"
+	pushDone     = "done"
+	pushFailed   = "failed"
+	pushProgress = "progress"
+	pushOther    = "other"
+)
+
+func pushCategory(alert mesh.TaskAlert) string {
+	switch alert.Kind {
+	case mesh.AlertApproval, mesh.AlertQuestion:
+		return pushNeedsYou
+	case mesh.AlertDone:
+		return pushDone
+	case mesh.AlertFailed, mesh.AlertStopped:
+		return pushFailed
+	case mesh.AlertStarted, mesh.AlertFollowUp:
+		return pushProgress
+	}
+	if alert.NeedsUser {
+		return pushNeedsYou
+	}
+	return pushOther
 }
 
 type pushProvider struct {
@@ -52,6 +83,8 @@ func (a *App) pushProvider() pushProvider {
 func (a *App) registerPush(peer mesh.TrustedPeer, raw json.RawMessage) (any, error) {
 	var p struct {
 		Token *string `json:"token"`
+		// Mute is absent from older phones, which get every alert.
+		Mute []string `json:"mute"`
 	}
 	if json.Unmarshal(raw, &p) != nil || p.Token == nil || peer.DeviceID == "" || peer.PublicKey == "" {
 		return nil, invalidParams("缺少推送注册信息")
@@ -68,6 +101,12 @@ func (a *App) registerPush(peer mesh.TrustedPeer, raw json.RawMessage) (any, err
 			return nil, errors.New("电脑尚未配置推送服务")
 		}
 	}
+	var mute strings.Builder
+	for _, c := range []string{pushNeedsYou, pushDone, pushFailed, pushProgress, pushOther} {
+		if slices.Contains(p.Mute, c) {
+			mute.WriteString("," + c + ",")
+		}
+	}
 	a.alerts.Lock()
 	defer a.alerts.Unlock()
 	if a.alerts.targets == nil {
@@ -76,17 +115,22 @@ func (a *App) registerPush(peer mesh.TrustedPeer, raw json.RawMessage) (any, err
 	if token == "" {
 		delete(a.alerts.targets, peer.DeviceID)
 	} else {
-		a.alerts.targets[peer.DeviceID] = pushTarget{token, peer.PublicKey, a.now().Add(7 * 24 * time.Hour)}
+		a.alerts.targets[peer.DeviceID] = pushTarget{token, peer.PublicKey, a.now().Add(7 * 24 * time.Hour), mute.String()}
 	}
-	return struct{}{}, nil
+	// The phone tells from this that its choice of categories is applied here.
+	return map[string]bool{"filters": true}, nil
 }
 
-func (a *App) pushAlert(message string) {
+func (a *App) pushAlert(alert mesh.TaskAlert) {
+	category := "," + pushCategory(alert) + ","
 	a.alerts.Lock()
 	defer a.alerts.Unlock()
 	for id, t := range a.alerts.targets {
 		if !a.now().Before(t.expires) {
 			delete(a.alerts.targets, id)
+			continue
+		}
+		if strings.Contains(t.mute, category) {
 			continue
 		}
 		if a.alerts.slots == nil {
@@ -96,7 +140,7 @@ func (a *App) pushAlert(message string) {
 		case a.alerts.slots <- struct{}{}:
 			go func() {
 				defer func() { <-a.alerts.slots }()
-				a.sendPush(id, t, message, nil)
+				a.sendPush(id, t, alert.Message, nil)
 			}()
 		default: // Never block the runtime on the network.
 		}

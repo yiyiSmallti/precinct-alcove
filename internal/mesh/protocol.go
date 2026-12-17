@@ -1089,6 +1089,9 @@ type TaskAlert struct {
 	// Session is the task or session the alert is about, so a click on the
 	// notification can open it on the device that sent the alert.
 	Session string `json:"session,omitempty"`
+	// NeedsUser marks an alert without a kind that still waits for the
+	// user, so a phone files it with approvals and questions.
+	NeedsUser bool `json:"needsUser,omitempty"`
 }
 
 // Kinds of TaskAlert.

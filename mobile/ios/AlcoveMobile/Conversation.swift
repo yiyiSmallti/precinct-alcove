@@ -93,7 +93,14 @@ private struct Conversation: View {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     LinkStatus(onRepair: onRepair)
                     if transcript.loading, transcript.rows.isEmpty {
-                        Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 40)
+                        if model.stale {
+                            Text("会话内容没有保存在手机上，连上电脑后显示。")
+                                .font(.subheadline).foregroundStyle(Pc.ink3)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity).padding(.top, 40)
+                        } else {
+                            Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 40)
+                        }
                     }
                     if let e = transcript.loadError {
                         Banner(tone: .failed, text: String(localized: "读取对话失败：\(e)")) {
@@ -280,6 +287,14 @@ struct Composer: View {
     @State var sending = false
     @State var attachments: [ChatFile] = []
     @State private var loadedAddress: ChatAddress?
+    private var text = ChatStyle()
+
+    init(mode: Mode, draft: Binding<String>, focused: FocusState<Bool>.Binding, sent: @escaping (String, String) -> Void) {
+        self.mode = mode
+        _draft = draft
+        self.focused = focused
+        self.sent = sent
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -371,15 +386,16 @@ struct Composer: View {
         return nil
     }
 
-    private var canWrite: Bool { (model.online || canQueue) && !model.readOnly && blockReason == nil && destination != nil }
+    private var canWrite: Bool { (model.synced || canQueue) && !model.readOnly && blockReason == nil && destination != nil }
 
     private var isNew: Bool { if case .new = mode { return true } else { return false } }
 
     private var field: some View {
         TextField(placeholder, text: $draft, axis: .vertical)
-            .font(.body)
+            .font(text.body)
             .lineLimit(1...6)
             .focused(focused)
+            .sendsOnReturn($draft, focused: focused.wrappedValue, send: submit)
             .disabled(!canWrite)
             .accessibilityIdentifier("composer")
     }
@@ -460,7 +476,7 @@ struct WhereChip: View {
                 }
             }
             if !model.readOnly {
-                Button("新建项目…", systemImage: "folder.badge.plus") { creating = true }
+                Button("新建项目…", systemImage: "folder.badge.plus") { creating = true }.disabled(!model.online)
             }
         } label: {
             ChipLabel(icon: ws == nil ? "house" : "folder", text: ws?.name ?? String(localized: "默认文件夹"))

@@ -517,6 +517,10 @@ public struct TaskAlert: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let at: Int64
     public let message: String
+    /// What happened (mesh.Alert*); nil from an older desktop.
+    public var kind: String?
+    /// It waits on the user although it has no kind.
+    public var needsUser: Bool?
 }
 
 /// Mirrored state of the desktop (mesh.Snapshot).
@@ -559,6 +563,23 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         guard let cr = currentCredential else { return nil }
         let mine = models.filter { $0.credential == cr.id }
         return mine.first { $0.current == true } ?? mine.first { $0.model == (cr.model ?? "") } ?? mine.first
+    }
+
+    init(device: DeviceInfo, role: String, scratchId: String?, workspaces: [Workspace], tasks: [String: [TaskMeta]],
+         availableRuntimes: [RuntimeProvider], soul: AgentSoul?, settings: DesktopSettings, capturedAt: Date) {
+        self.device = device
+        self.role = role
+        self.scratchId = scratchId
+        self.workspaces = workspaces
+        self.tasks = tasks
+        self.availableRuntimes = availableRuntimes
+        self.soul = soul
+        self.settings = settings
+        self.capturedAt = capturedAt
+        credentials = []
+        models = []
+        panelTasks = []
+        bots = []
     }
 
     enum CodingKeys: String, CodingKey {
