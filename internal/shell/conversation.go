@@ -3,7 +3,6 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -89,7 +88,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	sess := tk.session
 	// What the task's steps did to its files, read once for the overview
 	// and the thread alike.
-	ch := changesIn(sess.Entries)
+	ch := tk.changes()
 	running := sess.Running() || tk.starting
 	readOnly := s.readOnly(tk)
 	as, qs := v.pending(tk)
@@ -170,11 +169,6 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	pageHeader(c, pal, h)
 	body := func() {
-		// At the end (and at first), the conversation stays at its end as it
-		// grows; scrolled up, it stays put.
-		if tk.scroll.Y >= tk.scroll.MaxY-1 {
-			tk.scroll.Y = math.MaxFloat32
-		}
 		// A card waiting on the user follows the last block at the
 		// column's gap while the conversation fits the page, and is pinned
 		// over the composer once it scrolls. Pinned, it takes from the room
@@ -189,48 +183,50 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		case !waits:
 			tk.slipsPinned = false
 		case tk.slipsPinned:
-			tk.slipsPinned = tk.scroll.MaxY > 0
+			tk.slipsPinned = tk.thread.rest(&tk.scroll) > 0
 		default:
-			tk.slipsPinned = tk.scroll.MaxY > 1
+			tk.slipsPinned = tk.thread.rest(&tk.scroll) > 1
 		}
 		inline := waits && !tk.slipsPinned
-		scrollFading(c, pal, &tk.scroll, func() {
-			// The foot is the column's gap: at the end, the card pinned under
-			// the conversation (an approval, the composer) follows the last
-			// block at the same distance as any block follows another.
-			ui.Column(c).Padding(28, 32, 16).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
-					if len(sess.Entries) == 0 && !running {
-						msg := "在下面输入，Alcove 会在这个文件夹里执行。"
-						if tk.legacy {
-							msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
-						}
-						if readOnly {
-							msg = "此任务没有保存在 Alcove 中的转录。"
-						}
-						ui.Text(c, msg).TextColor(t.TextMuted)
-					}
-					s.entries(c, pal, v, tk, ch)
-					if s.envBlocks(tk) {
-						// The executor is what stops this task, and it says so once,
-						// right under the last step: what happened, why, and the one
-						// button that answers it. A turn that also failed is folded
-						// in here instead of a second error above it.
-						s.legacyTaskNotice(c, pal, v, lastFailure(sess))
-					}
-					if inline {
-						s.waitCards(c, pal, v, as, qs)
-					}
-					if tk.err != "" && !s.envBlocks(tk) {
-						// A send that did not go: why, and the way out.
-						s.errorCard(c, pal, "err:"+tk.meta.ID, failureOf(tk.err), func() {
-							tk.err = ""
-							s.send(v, tk, "继续")
-						})
-					}
+		var rows []threadRow
+		add := func(key string, draw func()) { rows = append(rows, threadRow{key: key, draw: draw}) }
+		if len(sess.Entries) == 0 && !running {
+			add("hint", func() {
+				msg := "在下面输入，Alcove 会在这个文件夹里执行。"
+				if tk.legacy {
+					msg = "这是更新前的对话，之前的记录还在，继续输入就会接着它往下做。"
+				}
+				if readOnly {
+					msg = "此任务没有保存在 Alcove 中的转录。"
+				}
+				ui.Text(c, msg).TextColor(t.TextMuted)
+			})
+		}
+		rows = append(rows, s.entryRows(c, pal, v, tk, ch)...)
+		if s.envBlocks(tk) {
+			// The executor is what stops this task, and it says so once,
+			// right under the last step: what happened, why, and the one
+			// button that answers it. A turn that also failed is folded
+			// in here instead of a second error above it.
+			add("env", func() { s.legacyTaskNotice(c, pal, v, lastFailure(sess)) })
+		}
+		if inline {
+			add("waits", func() { s.waitCards(c, pal, v, as, qs) })
+		}
+		if tk.err != "" && !s.envBlocks(tk) {
+			// A send that did not go: why, and the way out.
+			add("err", func() {
+				s.errorCard(c, pal, "err:"+tk.meta.ID, failureOf(tk.err), func() {
+					tk.err = ""
+					s.send(v, tk, "继续")
 				})
 			})
-		})
+		}
+		// The foot is the column's gap: at the end, the card pinned under
+		// the conversation (an approval, the composer) follows the last
+		// block at the same distance as any block follows another.
+		tk.thread.reveal(tk.agentReveal, rows)
+		s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 16, foldsOpen(tk.open), rows)
 		jumpToLatest(c, tk)
 		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {
@@ -699,8 +695,10 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	if s.showsWorkMode(v, tk) {
 		head, placeholder = s.workHead(c, pal, v, tk, placeholder, stop)
 	}
-	// Files waiting on the box go after the text of whatever it sends.
-	attach := func(next func(string)) func(string) {
+	// Files waiting on the box go after the text of whatever it sends. Sent
+	// from further up, the message comes into view: the conversation goes to
+	// its end, unless the message only waits in the queue over the box.
+	attach := func(next func(string), queues bool) func(string) {
 		if next == nil {
 			return nil
 		}
@@ -715,6 +713,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 				}
 				return
 			}
+			if tk != nil && !queues {
+				tk.thread.toEnd(&tk.scroll)
+			}
 			next(full)
 		}
 	}
@@ -722,7 +723,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled, files: s.draftFiles(input),
-		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
+		send: attach(send, tk != nil && (tk.session.Running() || tk.starting)), immediate: attach(immediate, false), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
 		head: head, compact: compact, newTask: tk == nil, fly: !compact && s.composerFlies(v, tk),
 		lead: func(fit composerFit) {
 			s.addToMessage(c, pal, v, tk, input)
@@ -771,97 +772,96 @@ var (
 	composerGen  = map[*string]int{}
 )
 
-// entries draws the conversation: the user's messages on the right, the
-// replies as text, and each turn's work as one line that opens into its
-// steps. A turn still at work is one line of what is going on now.
-func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
+// focusInput is the composer to give the keyboard to as it stands, its
+// words, caret and undo history kept, in the next view that shows it (UI
+// thread); a view that does not show it forgets it.
+var focusInput *string
+
+// entryRows are the conversation's rows: the user's messages on the right,
+// the replies as text, and each turn's work as one line that opens into its
+// steps. A turn still at work is one line of what is going on now. Only the
+// rows in view are drawn, so nothing here reads what a step holds.
+func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) []threadRow {
 	es := displayEntries(tk)
+	var rows []threadRow
+	add := func(key string, draw func()) { rows = append(rows, threadRow{key: key, draw: draw}) }
 	turn := ""
-	// The answers already drawn where their card stood, by number.
-	placed := map[int]bool{}
+	// The answers given before any message of the user's, drawn once.
+	untold := true
 	// A confirmation of a plan on its way stands as the line it becomes.
 	going := s.planGoing(v, tk)
+	pending := s.planPending(v, tk)
 	for i := 0; i < len(es); {
 		e := es[i]
 		if planConfirm(e) {
 			// The plan the user confirmed: no message of theirs, the
 			// card's line in its place, the plan behind it.
 			turn = e.Key
-			s.planLine(c, pal, v, tk, e.Key, planBefore(es[:i]), es[i+1:])
+			before, after := es[:i], es[i+1:]
+			add("plan:"+e.Key, func() { s.planLine(c, pal, v, tk, e.Key, planBefore(before), after) })
 			i++
 			continue
 		}
 		if e.Kind == events.User {
 			turn = e.Key
-			ui.Column(c).Key(e.Key).Gap(4).Children(func() {
-				if e.WorkRound > 0 {
-					roundDivider(c, pal, e, es[i+1:])
-					if e.WorkRound > 1 {
-						return
-					}
-				}
-				s.entryThumbs(c, e)
-				text, files := splitAttachments(e.Text)
-				if d, ok := dispatchFor(tk, e); ok {
-					ui.Text(c, s.dispatchSource(v, tk)+" 派发 · "+d.Title).FontSize(13).FontWeight(600)
-					ui.Text(c, d.requirement()).FontSize(14).Selectable().LineHeight(1.5)
-					if d.Trigger.Text != "" && d.Trigger.Text != d.requirement() {
-						k := "original:" + e.Key
-						if smallButton(c, btnGhost, map[bool]string{true: "收起原始请求", false: "查看原始请求"}[tk.open[k]]).Clicked() {
-							tk.open[k] = !tk.open[k]
-						}
-						if tk.open[k] {
-							ui.Text(c, d.Trigger.Text).FontSize(13).Selectable()
-						}
-					}
-					return
-				}
-				s.userAttachments(c, pal, v, files)
-				if text != "" {
-					userBubble(c, pal, text)
+			after := es[i+1:]
+			// A turn with nothing back yet (an approval answered before its
+			// call is in the transcript) still shows what the user chose.
+			bare := len(after) == 0 || after[0].Kind == events.User
+			add("user:"+e.Key, func() {
+				s.userEntry(c, pal, v, tk, e, after)
+				if bare {
+					s.decidedLines(c, pal, tk, e.Key, map[int]bool{})
 				}
 			})
 			i++
-			// A turn with nothing back yet (an approval answered before its
-			// call is in the transcript) still shows what the user chose.
-			if i == len(es) || es[i].Kind == events.User {
-				s.decidedLines(c, pal, tk, turn, placed)
-			}
 			continue
 		}
 		j := i
 		for j < len(es) && es[j].Kind != events.User {
 			j++
 		}
+		run, last, of := es[i:j], j == len(es), turn
 		// A plan the turn ends on is drawn in its card while it waits, and
 		// behind the line that took the card's place once confirmed.
-		plan := (j < len(es) && planConfirm(es[j])) || (j == len(es) && (going || s.planPending(v, tk)))
-		s.turnTrace(c, pal, v, tk, es[i:j], j == len(es), turn, ch, placed, plan)
-		if turn != "" {
-			s.decidedLines(c, pal, tk, turn, placed)
+		plan := !last && planConfirm(es[j]) || last && (going || pending)
+		if of == "" {
+			untold = false
 		}
 		i = j
+		if plan && onlyPlan(run) && !tk.decidedIn(of) {
+			continue // a turn that is only that plan draws nothing
+		}
+		if last {
+			tk.noteIntents(turnBlocks(turnSegments(run)))
+		}
+		add("turn:"+run[0].Key, func() {
+			placed := map[int]bool{}
+			s.turnTrace(c, pal, v, tk, run, last, of, ch, placed, plan)
+			s.decidedLines(c, pal, tk, of, placed)
+		})
+		rows[len(rows)-1].run = run
 	}
 	// The message on its way stands where the transcript will put it, in
 	// the user's own bubble, from the moment it is sent.
 	echo := s.sendingShown(v, tk)
 	switch {
 	case echo && going:
-		s.planLine(c, pal, v, tk, "sending", planBefore(es), nil)
+		add("sending", func() { s.planLine(c, pal, v, tk, "sending", planBefore(es), nil) })
 	case echo:
-		ui.Column(c).Key("sending").Gap(4).Children(func() {
-			if text, _ := splitAttachments(tk.sending); text != "" {
-				userBubble(c, pal, text)
-			}
-		})
+		if text, _ := splitAttachments(tk.sending); text != "" {
+			add("sending", func() { userBubble(c, pal, text) })
+		}
 	}
-	s.planActions(c, pal, v, tk)
+	if pending {
+		add("plan-actions", func() { s.planActions(c, pal, v, tk) })
+	}
 	// Nothing came back yet (a worktree is being made, the runtime is
 	// starting, the first token is on its way): the reply's head row says
 	// who is on it and for how long.
 	if (len(es) == 0 || es[len(es)-1].Kind == events.User || echo) && tk.liveHere() &&
 		(tk.session.Running() || tk.starting) {
-		s.replyHead(c, pal, v, tk, nil)
+		add("reply-head", func() { s.replyHead(c, pal, v, tk, nil) })
 	}
 	// A quiet command or a long model call can leave even a previously
 	// answered turn looking finished. Report elapsed silence without
@@ -873,10 +873,82 @@ func (s *Shell) entries(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch
 		if quiet >= time.Minute {
 			elapsed := now.Sub(tk.turnAt).Truncate(time.Minute)
 			line := fmt.Sprintf("已运行 %s · 过去 %s没有新输出", tookWords(elapsed), tookWords(quiet.Truncate(time.Minute)))
-			ui.Text(c, line).Key("turn-quiet").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			add("turn-quiet", func() {
+				ui.Text(c, line).Key("turn-quiet").FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			})
 		}
 	}
-	s.decidedLines(c, pal, tk, "", placed)
+	if untold && tk.decidedIn("") {
+		add("decided", func() { s.decidedLines(c, pal, tk, "", map[int]bool{}) })
+	}
+	return rows
+}
+
+// userEntry is one message of the user's in the conversation: the round it
+// began, a bot's dispatch, or their own words and files. after is the
+// transcript after it.
+func (s *Shell) userEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, after []*events.Entry) {
+	ui.Column(c).Key(e.Key).Gap(4).Children(func() {
+		if e.WorkRound > 0 {
+			roundDivider(c, pal, e, after)
+			if e.WorkRound > 1 {
+				return
+			}
+		}
+		s.entryThumbs(c, e)
+		text, files := splitAttachments(e.Text)
+		if d, ok := dispatchFor(tk, e); ok {
+			ui.Text(c, s.dispatchSource(v, tk)+" 派发 · "+d.Title).FontSize(13).FontWeight(600)
+			ui.Text(c, d.requirement()).FontSize(14).Selectable().LineHeight(1.5)
+			if d.Trigger.Text != "" && d.Trigger.Text != d.requirement() {
+				k := "original:" + e.Key
+				if smallButton(c, btnGhost, map[bool]string{true: "收起原始请求", false: "查看原始请求"}[tk.open[k]]).Clicked() {
+					tk.open[k] = !tk.open[k]
+				}
+				if tk.open[k] {
+					ui.Text(c, d.Trigger.Text).FontSize(13).Selectable()
+				}
+			}
+			return
+		}
+		s.userAttachments(c, pal, v, files)
+		if text != "" {
+			userBubble(c, pal, text)
+		}
+	})
+}
+
+// onlyPlan reports whether a turn is nothing but the words it ends on.
+func onlyPlan(run []*events.Entry) bool {
+	return len(run) == 1 && run[0].Kind == events.Assistant
+}
+
+// decidedIn reports whether the user answered an approval in a turn.
+func (tk *taskView) decidedIn(turn string) bool {
+	return slices.ContainsFunc(tk.decided, func(d decision) bool { return d.turn == turn })
+}
+
+// noteIntents keeps what the words before each stretch of work said it would
+// do: a command that says nothing of itself reads as that.
+func (tk *taskView) noteIntents(blocks []turnBlock) {
+	for _, b := range blocks {
+		if len(b.Texts) == 0 || len(b.Steps) == 0 {
+			continue
+		}
+		said := statedIntent(b.Texts[len(b.Texts)-1].Text)
+		if said == "" {
+			continue
+		}
+		if tk.intents == nil {
+			tk.intents = map[string]string{}
+		}
+		for _, e := range b.Steps {
+			if e.Kind == events.Tool {
+				tk.intents[e.Key] = said
+				break
+			}
+		}
+	}
 }
 
 // userBubble is a message of the user's, on the right in their own color.
@@ -1093,26 +1165,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	if !live || liveAt < agentsAt || liveAt != len(blocks)-1 {
 		liveAt = -1
 	}
-	// What the words before each stretch said it would do: a command that
-	// says nothing of itself reads as that.
-	for _, b := range blocks {
-		if len(b.Texts) == 0 || len(b.Steps) == 0 {
-			continue
-		}
-		said := statedIntent(b.Texts[len(b.Texts)-1].Text)
-		if said == "" {
-			continue
-		}
-		if tk.intents == nil {
-			tk.intents = map[string]string{}
-		}
-		for _, e := range b.Steps {
-			if e.Kind == events.Tool {
-				tk.intents[e.Key] = said
-				break
-			}
-		}
-	}
+	tk.noteIntents(blocks)
 	// The plan the turn ends on is not drawn here; a turn that is only that
 	// plan draws nothing at all.
 	var hide *events.Entry
@@ -1174,9 +1227,9 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					if writing {
 						msg += streamCaret
 					}
-					markdown.Stream(c, msg, tk.liveMD)
+					s.inEntry(tk, e.Key, func() { markdown.Stream(c, msg, tk.liveMD) })
 				default:
-					markdown.View(c, msg, md)
+					s.inEntry(tk, e.Key, func() { markdown.View(c, msg, md) })
 				}
 			})
 		}
@@ -3512,7 +3565,7 @@ func workStopTip(tk *taskView) string {
 
 func jumpToLatest(c *ui.Context, tk *taskView) {
 	n := len(displayEntries(tk))
-	if tk.scroll.MaxY <= 0 || tk.scroll.Y >= tk.scroll.MaxY-1 {
+	if !tk.thread.away(&tk.scroll) {
 		tk.readingHistory = false
 		return
 	}
@@ -3526,7 +3579,7 @@ func jumpToLatest(c *ui.Context, tk *taskView) {
 	ui.Row(c).Justify(ui.Center).Children(func() {
 		if smallButton(c, btnSecondary, label).Label("回到最新").Clicked() {
 			tk.readingHistory = false
-			tk.scroll.Y = math.MaxFloat32
+			tk.thread.toEnd(&tk.scroll)
 		}
 	})
 }

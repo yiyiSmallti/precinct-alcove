@@ -48,6 +48,9 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.page = PageTasks
 	case c.Shortcut(ui.Cmd, ui.KeyComma):
 		s.page = PageSettings
+	case s.page == PageSettings && c.Shortcut(0, ui.KeyEscape):
+		s.leaveSettings()
+		s.focusPage()
 	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft):
 		s.stepTask(-1)
 	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight):
@@ -61,6 +64,20 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyB, tabBrowser),
 		s.sideShortcut(c, ui.Cmd, ui.KeyJ, tabTerminal),
 		s.sideShortcut(c, ui.Cmd|ui.Shift, ui.KeyK, tabBackground):
+	}
+}
+
+// focusPage gives the keyboard to the box of the task or new-task page shown.
+func (s *Shell) focusPage() {
+	id, ok := strings.CutPrefix(s.page, pageWS)
+	if !ok {
+		return
+	}
+	if v := s.view(id); v != nil {
+		focusInput = &v.draft
+		if tk := v.tasks[v.current]; tk != nil {
+			focusInput = &tk.input
+		}
 	}
 }
 
@@ -390,7 +407,10 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
 		ui.Row(c).Height(52).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
+			// The dialog gives its first field the keyboard by itself. Taken
+			// with AutoFocus, the field is what the dialog notes as having had
+			// it before, and closing gives it back to nothing.
+			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1)
 			switch {
 			case in.Changed():
 				s.palette.sel, s.palette.reveal = 0, true

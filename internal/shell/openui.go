@@ -217,7 +217,7 @@ func (s *Shell) openUI(c *ui.Context, pal *palette, cb *markdown.CodeBlockView, 
 		return
 	}
 	box := ui.Column(c).Key(fmt.Sprintf("openui:%d", cb.Index)).MinWidth(0).Background(pal.card).Border(1, pal.hairline).Radius(radL).Clip()
-	b := ui.Local(box, "runtime", func() openUIBlock { c.AnimationFrame(); return openUIBlock{height: 180} })
+	b := blockState(s, box, "openui", cb.Index, func() openUIBlock { c.AnimationFrame(); return openUIBlock{height: 180} })
 	if b.input.Code != "" && b.input.Code != code && !(b.input.Streaming && strings.HasPrefix(code, strings.TrimRight(b.input.Code, "\n"))) {
 		// A replacement message cannot inherit another form's values.
 		if b.view != nil {
