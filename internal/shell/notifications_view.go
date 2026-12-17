@@ -34,21 +34,12 @@ func (s *Shell) pickNotificationAudio() {
 	}
 	s.notifications.pickingAudio = true
 	pickAudio := s.PickAudio
-	play := s.soundPlayer()
+	play := s.soundPlayerFor(true)
 	volume := s.notificationSettings().Volume
-	if volume <= 0 {
-		volume = 100
-	}
 	go func() {
 		path, err := pickAudio()
 		if err == nil && path != "" {
-			if verr := app.ValidateCustomSoundPath(path); verr != nil {
-				err = verr
-			} else if perr := play(app.NotificationSoundCustom, path, volume); perr != nil {
-				// Do not keep a file that cannot play: a real notification
-				// would fall back to the system tone on every delivery.
-				err = fmt.Errorf(tx("无法播放提示音：%w"), perr)
-			}
+			err = app.ValidateCustomSoundPath(path)
 		}
 		s.post(func() {
 			s.notifications.pickingAudio = false
@@ -62,10 +53,23 @@ func (s *Shell) pickNotificationAudio() {
 			}
 			s.notifications.testStatus = ""
 			s.notifications.testErr = false
+			// Keep the chosen file first; the preview is a background try
+			// and a file that cannot play falls back on delivery.
 			s.updateNotificationSettings(func(n *app.NotificationSettings) {
 				n.Sound = app.NotificationSoundCustom
 				n.CustomSoundPath = path
 			})
+			if volume <= 0 {
+				return
+			}
+			go func() {
+				if perr := play(app.NotificationSoundCustom, path, volume); perr != nil {
+					s.post(func() {
+						s.notifications.testStatus = describe(fmt.Errorf(tx("无法播放提示音：%w"), perr))
+						s.notifications.testErr = true
+					})
+				}
+			}()
 		})
 	}()
 }
@@ -152,7 +156,7 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 						ui.Text(c, tx("自定义提示音不可用，将改用系统默认提示音：")+describe(err)).FontSize(12).TextColor(pal.waiting).Wrap()
 					}
 				}
-				ui.Text(c, tx("支持常见音频格式，单个文件不超过 10 MB，最长播放 1 小时。")).FontSize(12).TextColor(pal.subtle).Wrap()
+				ui.Text(c, tx("支持常见音频格式，单个文件不超过 10 MB，最长播放 30 秒。")).FontSize(12).TextColor(pal.subtle).Wrap()
 			})
 		})
 
