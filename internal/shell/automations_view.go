@@ -496,6 +496,9 @@ func (s *Shell) automationForm(c *ui.Context, pal *palette) {
 			if f.id == "" {
 				autoTemplates(c, f)
 			}
+			if f.id != "" && smallUsableButton(c, btnDanger, tx("删除"), !f.busy).Label(tx("删除这条自动化")).Clicked() && !f.busy {
+				s.askDeleteAutomation(f)
+			}
 			if smallButton(c, btnGhost, "关闭").Tooltip("关闭表单").Clicked() {
 				s.autos.editing = nil
 			}

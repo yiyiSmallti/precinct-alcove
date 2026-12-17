@@ -65,6 +65,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.botManagementDialog(c, pal)
 		s.botRemovalDialog(c, pal)
 		s.remoteChangeDialog(c, pal)
+		s.askDialog(c, pal)
 		s.fileDialogs(c, pal)
 		// A different conversation must never inherit an unfinished password field.
 		if f := s.vault; f != nil && f.owner == nil && !f.visible {
@@ -82,7 +83,7 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })
 		if s.sidebarShown(c) {
-			ui.Column(c).Width(sideW).Shrink(0).Children(func() { s.sidebar(c, pal) })
+			ui.Column(c).Width(s.sidebarWidth()).Shrink(0).Children(func() { s.sidebar(c, pal) })
 		}
 		if g := s.gitReview; g != nil && !s.isRemote() {
 			s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })

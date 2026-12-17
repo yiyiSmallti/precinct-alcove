@@ -118,7 +118,7 @@ func (s *Shell) checkQuota() {
 				// raises the window's notice.
 				_, seen := previous[a.ID]
 				if full && !old && seen {
-					s.notice = fmt.Sprintf(tx("%s · %s 额度已用完。%s"), a.Provider, a.Label, quotaText(readings[a.ID]))
+					s.notice = fmt.Sprintf(tx("%s · %s 额度已用完。%s"), a.Provider, a.Label, s.quotaText(readings[a.ID]))
 				}
 			}
 			s.withLocalState(s.resolveQuota)

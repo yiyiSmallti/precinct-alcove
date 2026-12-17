@@ -26,7 +26,7 @@ type spaceUI struct {
 }
 
 type spaceSheet struct {
-	discard, approved            bool
+	discard, approved, never     bool
 	open, busy, review           bool
 	page, msg                    string
 	task                         tasks.Ref

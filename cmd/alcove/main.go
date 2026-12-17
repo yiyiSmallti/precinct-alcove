@@ -394,7 +394,11 @@ func main() {
 				s.Updater.Relaunch()
 			}
 		}, s.KeepAwake)
+		if st, err := a.Settings(); err == nil {
+			bg.apply(st.Interface.Presence()) // before the icon shows
+		}
 		bg.start()
+		s.ApplyPresence = bg.apply
 		s.Raise = bg.show
 		s.OnBackground = bg.set
 		watchNetwork(s.WakeHostLinks)

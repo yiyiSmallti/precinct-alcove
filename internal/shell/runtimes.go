@@ -359,7 +359,7 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 			label, level = tx("确认停止"), btnDanger
 		}
 		if b := smallUsableButton(c, level, label, !stopping); b.Clicked() && !stopping {
-			if info.Busy && st.confirm != key {
+			if info.Busy && st.confirm != key && !s.confirms().SkipEndSession {
 				st.confirm = key
 				return
 			}

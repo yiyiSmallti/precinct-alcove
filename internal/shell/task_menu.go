@@ -84,7 +84,7 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 		removeDisabled = tk.term.alive() || tk.term.launching
 	}
 	if m.Item(tx("从列表移除")).Disabled(removeDisabled).Chosen() {
-		s.removeTask(v, tk)
+		s.askRemoveTask(v, tk)
 	}
 	if tk.confirmDiscard {
 		if m.Item(tx("丢弃改动并删除")).Disabled(sess.Running()).Chosen() {

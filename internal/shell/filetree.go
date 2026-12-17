@@ -63,6 +63,9 @@ type treeKey struct {
 	hidden     bool
 	dirs, open int
 	edit       *treeEdit
+	// git is set while what git ignores is left out: its answer then
+	// decides the rows.
+	git *fileops.GitStatusMap
 }
 
 // treeRow is a line of the tree: an item, a note in a folder's place (being
@@ -184,7 +187,10 @@ func barButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool, p
 // changed: a workspace may have tens of thousands open.
 func (s *Shell) treeRows(dir string) []treeRow {
 	t := &s.files.tree
-	key := treeKey{dir, t.gen, s.settings.Files.ShowHidden, len(s.panels.dirs), len(s.panels.open), t.edit}
+	key := treeKey{dir: dir, gen: t.gen, hidden: s.settings.Files.ShowHidden, dirs: len(s.panels.dirs), open: len(s.panels.open), edit: t.edit}
+	if s.settings.Files.HideIgnored && s.files.git.dir == dir {
+		key.git = s.files.git.files
+	}
 	if t.rows != nil && key == t.rowsKey {
 		return t.rows
 	}
@@ -208,8 +214,11 @@ func (s *Shell) treeRows(dir string) []treeRow {
 			if !key.hidden && strings.HasPrefix(e.Name, ".") {
 				continue
 			}
-			shown++
 			p := filepath.Join(dir, e.Name)
+			if key.git.StatusOf(p, e.Dir) == fileops.GitIgnored {
+				continue
+			}
+			shown++
 			r := treeRow{path: p, name: e.Name, depth: depth, dir: e.Dir, link: e.Link, open: e.Dir && s.panels.open[p]}
 			r.field = t.edit != nil && t.edit.path == p
 			rows = append(rows, r)
@@ -221,6 +230,9 @@ func (s *Shell) treeRows(dir string) []treeRow {
 			note := "文件夹是空的。"
 			if len(l.entries) > 0 {
 				note = "这里只有点文件，点上面的「显示点文件」可以看到。"
+				if key.git != nil {
+					note = tx("这里的文件都没有显示。在设置的「外观 › 界面」里可以显示被 Git 忽略的文件。")
+				}
 			}
 			rows = append(rows, treeRow{path: filepath.Join(dir, "\x00empty"), note: note})
 		}

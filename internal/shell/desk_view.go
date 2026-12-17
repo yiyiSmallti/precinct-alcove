@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	tabs "github.com/yiyiSmallti/precinct-alcove/internal/core/tablayout"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -211,13 +212,16 @@ func (s *Shell) deskCell(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, i
 			}
 		}
 		segmentIcon(c, icon, n.Active == k)
+		if t.Pinned {
+			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0).Label(tx("已固定"))
+		}
 		segmentText(c, title, n.Active == k).SingleLine().MaxWidth(152).Ellipsis("…")
 		closed = smallIconButton(c, pal, icClose, "关闭标签「"+title+"」").Clicked()
 	})
 	cell.ContextMenu(func(m *ui.Menu) { s.deskTabMenu(m, v, n, t); m.Separator(); s.deskGroupMenu(m, v, n) })
 	switch {
 	case closed:
-		d.edit(func() { s.closeDeskTab(v, k) })
+		s.askCloseDeskTab(v, t)
 	case cell.DoubleClicked():
 		d.rename, d.name = k, title
 	case cell.Clicked():
@@ -242,6 +246,17 @@ func (s *Shell) deskTabMenu(m *ui.Menu, v *wsView, n *tabs.Node, t tabs.Tab) {
 	k := t.Key()
 	if m.Item("重命名标签").Chosen() {
 		d.rename, d.name = k, s.deskTitle(v, t)
+	}
+	pin := tx("固定标签")
+	if t.Pinned {
+		pin = tx("取消固定")
+	}
+	if m.Item(pin).Chosen() {
+		d.edit(func() {
+			if g, j := l.Find(k); g != nil {
+				g.Tabs[j].Pinned = !t.Pinned
+			}
+		})
 	}
 	m.Submenu("标签颜色", func(m *ui.Menu) {
 		for i, name := range []string{"默认", "蓝色", "绿色", "黄色", "红色"} {
@@ -270,7 +285,7 @@ func (s *Shell) deskTabMenu(m *ui.Menu, v *wsView, n *tabs.Node, t tabs.Tab) {
 		d.edit(func() { s.detachDesk(v, n, t) })
 	}
 	if m.Item("关闭标签").Chosen() {
-		d.edit(func() { s.closeDeskTab(v, k) })
+		s.askCloseDeskTab(v, t)
 	}
 }
 
@@ -447,6 +462,9 @@ func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, at *deskTre
 			break
 		}
 		path := filepath.Join(dir, e.Name)
+		if s.settings.Files.HideIgnored && s.files.git.files.StatusOf(path, e.Dir) == fileops.GitIgnored {
+			continue
+		}
 		isDir := e.Dir
 		open := s.panels.open[path]
 		r := ui.Row(c).Key(path).Height(pal.rowSmallH).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name).Transition(fade)

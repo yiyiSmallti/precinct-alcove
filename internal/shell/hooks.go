@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
@@ -58,6 +59,10 @@ type windowHooks struct {
 	// having a plugin that runs in the background: the window then hides to
 	// the tray / menu bar on close instead of quitting (SPEC 3.2 常驻).
 	OnBackground func(on bool)
+	// ApplyPresence sets how Alcove shows outside its window: what closing
+	// does, the menu bar icon, the app icon. Called on the UI thread once the
+	// settings are read and when they change.
+	ApplyPresence func(app.WindowPresence)
 	// Lang picks displayReason texts ("zh", "en").
 	Lang string
 	// Version is Alcove's version, shown in settings.

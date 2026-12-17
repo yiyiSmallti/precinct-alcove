@@ -55,6 +55,8 @@ type sideState struct {
 	// is asked for; a press outside it or Escape folds it away.
 	float  bool
 	narrow bool
+	// met is set once the task was shown (sideFirstShown).
+	met bool
 	// width is the column's width (0: sidePanelW), within sidePanelW and
 	// sideColMax; treeW the file tree's width (0: sideTreeW); treeOn shows
 	// the tree beside the tab in front.
@@ -601,7 +603,7 @@ func (s *Shell) sheetW(c *ui.Context) float32 {
 	w, _ := c.Size()
 	w -= 2*gutter + railW + gutter
 	if s.sidebarShown(c) {
-		w -= sideW + gutter
+		w -= s.sidebarWidth() + gutter
 	}
 	return w
 }
@@ -643,6 +645,7 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		}
 	}()
 	st.narrow = v.desk.layout != nil || !s.sideRoom(c)
+	s.sideFirstShown(tk, st)
 	// The pull request is the title bar's business as much as the column's,
 	// and the column is folded away while it has nothing in it.
 	if tk != nil {
