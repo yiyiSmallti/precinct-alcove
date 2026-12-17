@@ -130,6 +130,7 @@ func linearEvents(ctx context.Context, r localRule, key string, since time.Time,
 			}
 			e := n.Issue.event()
 			e.Key, e.At, e.Actor = n.ID, n.CreatedAt, n.Actor.Name
+			e.Self = n.Actor.ID != "" && n.Actor.ID == data.Viewer.ID
 			if n.Comment.Body != "" {
 				e.Text = n.Issue.Title + " " + n.Comment.Body
 			}
@@ -162,14 +163,17 @@ func (issue linearIssue) event() autoEvent {
 }
 
 func (issue linearIssue) events(kind, me string) []autoEvent {
+	self := func(id string) bool { return id != "" && id == me }
 	if kind == "linear.issue_created" {
-		return []autoEvent{issue.event()}
+		e := issue.event()
+		e.Self = self(issue.Creator.ID)
+		return []autoEvent{e}
 	}
 	var out []autoEvent
 	reassigned := false
 	for _, h := range issue.History.Nodes {
 		e := issue.event()
-		e.Key, e.At, e.Actor = h.ID, h.CreatedAt, h.Actor.Name
+		e.Key, e.At, e.Actor, e.Self = h.ID, h.CreatedAt, h.Actor.Name, self(h.Actor.ID)
 		reassigned = reassigned || h.FromAssignee.ID != "" || h.ToAssignee.ID != ""
 		switch {
 		case kind == "linear.issue_moved" && h.FromState.ID != "" && h.ToState.ID != "" && h.FromState.ID != h.ToState.ID:
@@ -186,6 +190,7 @@ func (issue linearIssue) events(kind, me string) []autoEvent {
 	if kind == "linear.assigned" && issue.Assignee.ID == me && !reassigned && !issue.History.PageInfo.HasNextPage {
 		e := issue.event()
 		e.Key = "created:" + e.Key
+		e.Self = self(issue.Creator.ID)
 		if e.Actor == "" {
 			e.Actor = issue.Assignee.Name
 		}

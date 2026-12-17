@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -168,10 +166,41 @@ func (a *App) startAutomation(ctx context.Context, r localRule, c board.Card, sc
 		a.releaseAutomation(c.ID)
 		return out, err
 	}
+	if r.Event == "file" {
+		if err := a.holdFileCursor(r); err != nil {
+			a.recordAutoProblem(r.Revision, err)
+		}
+	}
 	if local {
 		go a.executeAutomation(ctx, r, out, check)
 	}
 	return out, nil
+}
+
+// holdFileCursor marks the live rule of a file run so that when the run ends
+// its own writes are folded into the baseline, even if it finished before the
+// next poll saw it. The caller holds the edit lock.
+func (a *App) holdFileCursor(r localRule) error {
+	if r.Event != "file" {
+		return nil
+	}
+	tr, ok := a.findRuleTrigger(r.Bot, r.Trigger.ID)
+	if !ok || tr.LocalRule == "" {
+		return nil
+	}
+	live, err := a.loadRule(r.Bot, tr)
+	if err != nil || live.Event != "file" {
+		return nil
+	}
+	cur, err := a.cursor(live)
+	if err != nil {
+		return err
+	}
+	if cur.Hold {
+		return nil
+	}
+	cur.Hold = true
+	return a.saveCursor(live, cur)
 }
 
 func (a *App) releaseAutomation(id string) {
@@ -252,10 +281,7 @@ func (a *App) autoPrecheck(parent context.Context, r localRule) error {
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Duration(r.TimeoutSeconds)*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", r.Precheck)
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd.exe", "/D", "/S", "/C", r.Precheck)
-	}
+	cmd := autoPrecheckCommand(ctx, r.Precheck)
 	cmd.Dir = w.Dir
 	proctree.OwnProcessGroup(cmd)
 	cmd.Cancel = func() error { return proctree.KillTree(cmd) }

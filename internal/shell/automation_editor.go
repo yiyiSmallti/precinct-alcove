@@ -358,6 +358,11 @@ func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 			})
 		case "github.comment", "github.review", "github.issue_opened", "github.watch":
 			ui.Text(c, "gh 登录的账号自己的操作不会触发，避免任务回复后再次启动自己。").FontSize(11.5).TextColor(pal.subtle)
+		case "file":
+			ui.Text(c, "任务运行期间不会再次启动；运行结束时产生的新改动会并入基线，不会再次触发。").FontSize(11.5).TextColor(pal.subtle)
+		}
+		if strings.HasPrefix(o.Event, "linear.") {
+			ui.Text(c, "Linear 里你自己账号做的改动不会触发，避免任务修改问题后再次启动自己。").FontSize(11.5).TextColor(pal.subtle)
 		}
 		if o.Event == "github.watch" {
 			ui.Text(c, "评审、评论、全部检查结束、冲突、合并或关闭时运行一次，默认两小时后兜底。").FontSize(11.5).TextColor(pal.subtle)

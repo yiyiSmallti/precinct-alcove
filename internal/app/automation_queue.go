@@ -29,6 +29,10 @@ type autoCursor struct {
 	Seen  map[string]string
 	At    map[string]time.Time
 	Queue []autoQueued
+	// Hold marks a file rule whose run has started: until no run of the rule
+	// is active the next scan replaces the baseline instead of starting a run,
+	// so files the run itself changed do not trigger it again.
+	Hold bool
 }
 
 // autoQueued is one run decided on. Its card's id is fixed here, so starting
@@ -80,6 +84,15 @@ func (a *App) updateAuto(ctx context.Context, r localRule, change func(*autoCurs
 	if err != nil {
 		return err
 	}
+	if r.Event == "file" && a.autoFileRunActive(r) {
+		if !cur.Hold {
+			cur.Hold = true
+			if err := a.saveCursor(r, cur); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if !cur.Done && change != nil {
 		dirty, err := change(&cur)
 		if err != nil {
@@ -95,10 +108,17 @@ func (a *App) updateAuto(ctx context.Context, r localRule, change func(*autoCurs
 		if ctx.Err() != nil {
 			return errAutoStart{ctx.Err()}
 		}
-		if err := a.startQueued(ctx, r, tr, cur.Queue[0]); err != nil {
+		if r.Event == "file" && a.autoFileRunActive(r) {
+			break
+		}
+		started, err := a.startQueuedRun(ctx, r, tr, cur.Queue[0])
+		if err != nil {
 			return errAutoStart{err}
 		}
 		cur.Queue = cur.Queue[1:]
+		if r.Event == "file" && started {
+			cur.Hold = true
+		}
 		if err := a.saveCursor(r, cur); err != nil {
 			return errAutoStart{err}
 		}
@@ -114,11 +134,16 @@ func (a *App) saveCursor(r localRule, cur autoCursor) error {
 }
 
 func (a *App) startQueued(ctx context.Context, r localRule, tr bots.Trigger, q autoQueued) error {
+	_, err := a.startQueuedRun(ctx, r, tr, q)
+	return err
+}
+
+func (a *App) startQueuedRun(ctx context.Context, r localRule, tr bots.Trigger, q autoQueued) (bool, error) {
 	switch _, err := a.Board.Get(q.ID); {
 	case err == nil:
-		return nil
+		return true, nil
 	case !errors.Is(err, board.ErrNotFound):
-		return err
+		return false, err
 	}
 	c := scheduleCard(r.Bot, tr, q.Note)
 	c.ID = q.ID
@@ -130,13 +155,27 @@ func (a *App) startQueued(ctx context.Context, r localRule, tr bots.Trigger, q a
 		c.State, c.Note = board.Cancelled, "超过宽限时间，已跳过"
 		c.Runs = []board.Run{{Result: "skipped_grace", Started: now, Ended: now}}
 		if err := a.saveAutoRun(r, c); err != nil {
-			return err
+			return false, err
 		}
 		_, err := a.storeCard(ctx, c)
-		return err
+		return false, err
 	}
 	_, err := a.startAutomation(ctx, r, c, q.Scheduled)
-	return err
+	return err == nil, err
+}
+
+// autoFileRunActive reports whether this file rule already has a run that
+// has not ended, including one started by a trial or a rerun.
+func (a *App) autoFileRunActive(r localRule) bool {
+	if r.Event != "file" {
+		return false
+	}
+	for _, c := range a.allLocalCards() {
+		if c.Assignee == r.Bot && !board.Terminal(c.State) && cardOfTrigger(c, r.Trigger.ID, r.Trigger.Card) {
+			return true
+		}
+	}
+	return false
 }
 
 // acceptEvents takes one poll's events, read against cur.
@@ -160,6 +199,19 @@ func (a *App) acceptEvents(ctx context.Context, r localRule, cur autoCursor, eve
 
 // take merges events into the cursor and queues what they start.
 func (cur *autoCursor) take(r localRule, events []autoEvent, now time.Time) bool {
+	if r.Event == "file" && cur.Hold {
+		// The files as they are now are the new baseline: what the run just
+		// wrote must not start another run, and neither should a deletion.
+		seen, at := map[string]string{}, map[string]time.Time{}
+		for _, e := range events {
+			seen[e.Key] = e.Version
+			if !e.At.IsZero() {
+				at[e.Key] = e.At
+			}
+		}
+		cur.Seen, cur.At, cur.Polled, cur.Hold = seen, at, now, false
+		return true
+	}
 	polled, cutoff := cur.Polled, r.graceCutoff(now)
 	unread := !polled.IsZero() && polled.Before(cutoff)
 	first := cur.Seen == nil

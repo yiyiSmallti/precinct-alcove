@@ -161,6 +161,11 @@ func (a *App) tickAuto(ctx context.Context, r localRule) {
 		}))
 		return
 	}
+	if r.Event == "file" && a.autoFileRunActive(r) {
+		// A run of this rule is still going: do not scan or start another.
+		a.recordAutoProblem(r.Revision, a.updateAuto(ctx, r, nil))
+		return
+	}
 	// Never hold up the board/peer pump on a filesystem walk or network call.
 	st := &a.bots.auto
 	st.mu.Lock()
