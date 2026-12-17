@@ -23,6 +23,7 @@ import (
 // agentsState is the agent page's state, and the detection the composer's
 // agent menus use.
 type agentsState struct {
+	editor    *agentEditor
 	report    *agents.Report
 	detecting bool
 	// detectAt is when the look began: the panel says how long it has been
@@ -58,13 +59,18 @@ func (s *Shell) detectAgents() {
 	appRef := s.App
 	remote := s.isRemote()
 	go func() {
-		r := agents.Detect(context.Background())
+		var prefs map[string]agents.Preferences
+		if appRef != nil && !remote {
+			prefs = appRef.AgentSettings().List()
+		}
+		r := agents.DetectWith(context.Background(), prefs)
 		if appRef != nil && !remote {
 			_, _ = appRef.SyncLocalAgentBots(r.InstalledAgents())
 		}
 		s.post(func() {
 			s.agents.detecting = false
 			s.agents.report = &r
+			s.autoUpdateAgent()
 		})
 	}()
 }
@@ -195,8 +201,7 @@ func (s *Shell) pendingRuntimePlugins() []string {
 	return out
 }
 
-// pluginOnlyRuntimes are installed runtime plugins with no agent in the
-// catalog (Pi, dsh): they get rows of their own in the agent list.
+// Keep the plugin row until the detection report supplies its agent row.
 func (s *Shell) pluginOnlyRuntimes() []host.Installed {
 	var out []host.Installed
 	for _, r := range s.plugins {
@@ -205,7 +210,7 @@ func (s *Shell) pluginOnlyRuntimes() []host.Installed {
 			continue
 		}
 		known := false
-		for _, a := range agents.Catalog {
+		for _, a := range s.agents.report.Agents {
 			if runtimeKindOf(a.ID) == kind {
 				known = true
 				break
@@ -509,6 +514,11 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, a.Title).FontSize(13.5).FontWeight(600)
 					tag(c, pal, a.Vendor)
+					if a.Pref.Disabled {
+						tag(c, pal, "已停用")
+					} else if _, ok := a.ACP(); ok {
+						tag(c, pal, "原生对话")
+					}
 				})
 				if !a.Installed() && !a.Supported() {
 					ui.Text(c, "当前系统不支持一键安装").FontSize(11.5).TextColor(t.TextMuted)
@@ -517,9 +527,20 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 					status(c, pal, markDone, agentVersionLine(a))
 				}
 			})
+			if smallButton(c, btnGhost, "启动设置").Label(a.Title + " 启动设置").Clicked() {
+				if st.editor != nil && st.editor.id == a.ID {
+					st.editor = nil
+				} else {
+					s.editAgent(a.Agent)
+				}
+			}
 			switch {
 			case busy:
 				status(c, pal, markRun, "正在"+op.verb)
+			case !a.Installed() && !a.Supported():
+				if smallButton(c, btnSecondary, "安装说明").Clicked() {
+					go openURL(a.Home)
+				}
 			case !a.Installed():
 				b := smallUsableButton(c, btnSecondary, "安装", !(anyBusy || !a.Supported() || !a.HasManager)).Label("安装 " + a.Title)
 				if !a.HasManager && a.Supported() {
@@ -557,6 +578,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 				}
 			}
 		})
+		s.agentPreferences(c, pal, a)
 		s.runtimeLine(c, pal, runtimeKindOf(a.ID))
 		// What goes under the row lines up with its text, past the logo.
 		ui.Column(c).Padding(0, 0, 0, 44).Gap(4).Children(func() {

@@ -73,7 +73,7 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 	m.Separator()
 	removeDisabled := sess.Running()
 	if tk.isTerminal() && tk.term != nil {
-		removeDisabled = tk.term.term != nil
+		removeDisabled = tk.term.alive() || tk.term.launching
 	}
 	if m.Item("从列表移除").Disabled(removeDisabled).Chosen() {
 		s.removeTask(v, tk)

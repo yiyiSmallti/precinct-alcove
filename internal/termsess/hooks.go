@@ -126,11 +126,14 @@ const HookScript = `'use strict';
 const net = require('net');
 const event = process.argv[2] || '';
 const sock = process.env.ALCOVE_TERMINAL_SOCKET;
+const statusOnly = event.startsWith('status-');
+if (statusOnly) process.stdout.write('{}\n');
 let input = '';
 process.stdin.setEncoding('utf8');
-process.stdin.on('data', (d) => { input += d; });
+process.stdin.on('data', (d) => { if (!statusOnly) input += d; });
 process.stdin.on('end', () => {
   if (!sock) process.exit(0);
+  if (statusOnly) input = "{}";
   let payload = null;
   try { payload = JSON.parse(input); } catch (e) { payload = { raw: input }; }
   const c = net.connect(sock);

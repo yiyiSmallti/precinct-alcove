@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,9 +40,11 @@ const permissionWait = 86400
 
 // Launch is how a terminal session's program starts.
 type Launch struct {
-	Options Options
-	Program string // Claude, Codex or Shell
-	Dir     string // its working directory
+	Executable          string
+	ExtraArgs, ExtraEnv []string
+	Options             Options
+	Program             string // Claude, Codex or Shell
+	Dir                 string // its working directory
 	// ID is Alcove's id of the session; Socket its hook socket.
 	ID, Socket string
 	// Node and HookFile run the hook script; "" leaves the hooks out.
@@ -123,6 +126,9 @@ func (l Launch) codexConfig() []string {
 // Args is the program's own command line.
 func (l Launch) Args() []string {
 	args := l.baseArgs()
+	if len(args) > 0 && l.Executable != "" {
+		args = append(append([]string{l.Executable}, l.ExtraArgs...), args[1:]...)
+	}
 	if !l.Resume && len(args) > 0 {
 		if flags := l.Options.flags(l.Program); len(flags) > 0 {
 			return append(append([]string{args[0]}, flags...), args[1:]...)
@@ -176,6 +182,10 @@ func (l Launch) Command() []string {
 		sh = LoginShell()
 	}
 	drop := Dropped(os.Environ())
+	for _, pair := range l.ExtraEnv {
+		key, _, _ := strings.Cut(pair, "=")
+		drop = slices.DeleteFunc(drop, func(k string) bool { return strings.EqualFold(k, key) })
+	}
 	args := l.Args()
 	if runtime.GOOS == "windows" {
 		var b strings.Builder
@@ -218,7 +228,7 @@ func (l Launch) Command() []string {
 
 // Env is what Alcove adds to the program's environment.
 func (l Launch) Env() []string {
-	return []string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}
+	return append([]string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}, l.ExtraEnv...)
 }
 
 // Dropped are the variables of env a terminal session does not inherit:

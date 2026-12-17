@@ -154,7 +154,7 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 		To:    s.destTitle(dest),
 		Dir:   taskDir(v, tk),
 	}
-	if tk.isTerminal() && !termsess.Rich(tk.meta.Terminal.Program) {
+	if tk.isTerminal() && !tk.isACP() && !termsess.Rich(tk.meta.Terminal.Program) {
 		if ts := tk.term; ts != nil && ts.term != nil {
 			h.Screen = ts.term.Text()
 		} else if ts != nil && ts.hist != nil {
@@ -169,7 +169,7 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 	running := false
 	var exited func() <-chan struct{}
 	if tk.isTerminal() {
-		if tk.term != nil && tk.term.term != nil {
+		if tk.term.alive() {
 			// Hung up is SIGHUP: the program may take a moment to go (it
 			// is killed if it ignores it); the new one waits for it below.
 			exited = tk.term.exited
@@ -293,7 +293,7 @@ func (s *Shell) switchHostAgent(v *wsView, tk *taskView, dest string) {
 		To:    s.destTitle(dest),
 		Dir:   taskDir(v, tk),
 	}
-	if tk.isTerminal() && !termsess.Rich(tk.meta.Terminal.Program) {
+	if tk.isTerminal() && !tk.isACP() && !termsess.Rich(tk.meta.Terminal.Program) {
 		if tk.hostScreen != nil && tk.hostScreen.term != nil {
 			h.Screen = tk.hostScreen.term.Text()
 		}

@@ -124,6 +124,8 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
+	inv     agents.Invocation
+	acp     *acpState
 	options termsess.Options
 	term    *vterm.Terminal // the running program; nil once it ended
 	hist    *vterm.Terminal // the scrollback of a session that ended
@@ -243,6 +245,9 @@ func (tk *taskView) isTerminal() bool { return tk != nil && tk.meta.Terminal != 
 // last chose the terminal, a shell (no transcript) or an unreadable
 // transcript.
 func termView(tk *taskView) string {
+	if tk.isACP() {
+		return viewConversation
+	}
 	if !termsess.Rich(tk.meta.Terminal.Program) {
 		return viewTerminal
 	}
@@ -259,8 +264,11 @@ func termView(tk *taskView) string {
 func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
 	ts := &termState{dir: terminalDir(v, tk), rec: &termsess.Records{Dir: s.App.TerminalDir(tk.meta.ID)}, patches: map[string]string{}}
 	if s.App != nil {
-		if saved, ok := s.App.LoadTerminalConversation(tk.meta.ID); ok && saved.Seq > 0 {
+		if saved, ok := s.App.LoadTerminalConversation(tk.meta.ID); ok {
 			ts.convSeq = saved.Seq
+			if tk.isACP() {
+				tk.session.RestoreLive(saved)
+			}
 		}
 	}
 	tk.term = ts
@@ -281,6 +289,10 @@ func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
 		}
 	}
 	tk.session.Status = "idle"
+	if tk.isACP() {
+		ts.conv.Entries = tk.session.Entries
+		return
+	}
 	s.reloadTranscript(v, tk)
 }
 
@@ -463,9 +475,7 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 	if program == termsess.Claude {
 		meta.Terminal.AgentSession = uuid4()
 	}
-	if !termsess.Rich(program) {
-		meta.Terminal.View = viewTerminal
-	}
+	meta.Terminal.View = s.initialAgentView(program)
 	tk := s.addTask(v, meta)
 	tk.term = &termState{rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}}
 	if from == "" {
@@ -486,7 +496,7 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 // finds the program first; a new session in its own worktree gets it.
 func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, first string) {
 	ts := tk.term
-	if ts.term != nil || ts.launching {
+	if ts.alive() || ts.launching {
 		return
 	}
 	if s.isRemote() {
@@ -529,7 +539,12 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 			fail(why)
 			return
 		}
-		if meta.Program != termsess.Shell && termsess.Find(ctx, meta.Program) == "" {
+		inv, err := s.App.AgentSettings().Resolve(ctx, meta.Program, meta.View == viewACP)
+		if err != nil && (err != os.ErrNotExist || meta.View == viewACP) {
+			fail("无法启动 " + termsess.Title(meta.Program) + "，请检查 Agent 设置和安装路径：" + describe(err))
+			return
+		}
+		if err != nil {
 			s.post(func() {
 				ts.launching, ts.missing = false, true
 				keep()
@@ -548,7 +563,14 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 				s.saveTask(v, tk)
 			})
 		}
-		s.post(func() { s.withLocalState(func() { s.startProgram(v, tk, gen, resume, first) }) })
+		s.post(func() {
+			s.withLocalState(func() {
+				if ts.gen == gen && s.views[wsRec.ID] == v && v.tasks[id] == tk {
+					ts.inv = inv
+					s.startProgram(v, tk, gen, resume, first)
+				}
+			})
+		})
 	}()
 }
 
@@ -562,6 +584,12 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	// The login-shell lookup can finish after HangUpTerminals has already
 	// visited this task. Do not start a new process during shutdown.
 	if s.quitting.Load() {
+		return
+	}
+	inv := ts.inv
+	ts.inv = agents.Invocation{}
+	if tk.isACP() {
+		s.openACP(v, tk, inv, first)
 		return
 	}
 	prevExited := tk.meta.Terminal.Exited
@@ -620,7 +648,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if err != nil {
 		node, hookFile = "", ""
 	}
-	l := termsess.Launch{Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
 	if meta.Program == termsess.Agy {
@@ -630,7 +658,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		// Another agent of the agent page: its first message goes on its
 		// command line when it takes one there, else in a paste once its
 		// screen settles.
-		if a.TakesPrompt() && first != "" {
+		if a.InlinePrompt(first) {
 			l.Argv, first = a.Argv(first), ""
 		} else {
 			l.Argv = a.Argv("")
@@ -1141,6 +1169,12 @@ func (s *Shell) terminalHook(v *wsView, tk *taskView, gen int, h *termsess.Hook)
 		h.Abstain()
 		return
 	}
+	if r, ok := termsess.StatusReport(meta.Program, h.Event); ok {
+		h.Abstain()
+		s.terminalStatus(v, tk, gen, r)
+		s.notifyTerminalRemote(v, tk, false)
+		return
+	}
 	if meta.Program == termsess.Codex || h.Event == "SessionStart" || meta.AgentSession == "" && meta.Transcript == "" {
 		oldID, oldPath := meta.AgentSession, meta.Transcript
 		id, path := h.Field("session_id"), h.Field("transcript_path")
@@ -1321,6 +1355,9 @@ func (s *Shell) terminalAnswered(v *wsView, tk *taskView, a *approval, out, devi
 
 // termAsking reports whether a permission card of tk is open.
 func (s *Shell) termAsking(v *wsView, tk *taskView) bool {
+	if tk != nil && tk.term != nil && tk.term.acp != nil && len(tk.term.acp.asks) > 0 {
+		return true
+	}
 	for _, a := range v.approvals {
 		if a.term != nil && a.term.tk == tk && !a.answered {
 			return true
@@ -1467,6 +1504,10 @@ func (s *Shell) flushPending(v *wsView, tk *taskView) {
 // endTerminalByAlcove ends the session's program on Alcove's behalf: its
 // end is done in the ledger, whatever signal it took.
 func (s *Shell) endTerminalByAlcove(v *wsView, tk *taskView) {
+	if tk.isACP() {
+		s.closeACP(v, tk, true)
+		return
+	}
 	tk.term.byAlcove = true
 	s.endTerminal(v, tk, -1)
 }
@@ -1620,6 +1661,10 @@ func e2eDelay(name string) time.Duration {
 // terminalSend types text (and any staged desktop image attachments) into the
 // TUI's input as bracketed paste and sends Enter (ADR 0014 决定 4).
 func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
+	if tk.isACP() {
+		s.sendACP(v, tk, text, nil)
+		return
+	}
 	ts := tk.term
 	if ts.term == nil || ts.needsTerminal || !ts.sessionStarted {
 		return
@@ -1677,6 +1722,10 @@ func (s *Shell) terminalPaste(v *wsView, tk *taskView, pastes []string, switchIf
 
 // terminalStop sends the TUI its interrupt key: Esc, for claude and codex.
 func (s *Shell) terminalStop(tk *taskView) {
+	if a := tk.term.acp; a != nil && a.cancel != nil {
+		a.cancel()
+		return
+	}
 	if ts := tk.term; ts.term != nil {
 		ts.term.Send([]byte{0x1b})
 	}
@@ -1684,7 +1733,7 @@ func (s *Shell) terminalStop(tk *taskView) {
 
 // hangUp ends the session's program (SIGHUP).
 func (s *Shell) hangUp(v *wsView, tk *taskView) {
-	if tk.term == nil || tk.term.term == nil {
+	if !tk.term.alive() {
 		return
 	}
 	s.endTerminalByAlcove(v, tk)
@@ -1717,7 +1766,7 @@ func (s *Shell) RunningTerminals() int {
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
-				if tk.term != nil && tk.term.term != nil {
+				if tk.term.alive() {
 					n++
 				}
 			}
@@ -1735,7 +1784,7 @@ func (s *Shell) Activity() (running, waiting int) {
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
-				if tk.term != nil && tk.term.term != nil || tk.term == nil && tk.session != nil && tk.session.Status == "running" {
+				if tk.term.alive() || tk.term == nil && tk.session != nil && tk.session.Status == "running" {
 					running++
 				}
 			}
@@ -1766,7 +1815,7 @@ func (s *Shell) HangUpTerminals() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
 				tk.endWork("")
-				if tk.term != nil && tk.term.term != nil {
+				if tk.term.alive() || tk.isACP() && tk.term != nil && tk.term.acp != nil {
 					s.endTerminalByAlcove(v, tk)
 				}
 			}
@@ -1808,7 +1857,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 		return
 	}
 	for _, tk := range v.tasks {
-		if tk.term != nil && tk.term.term != nil {
+		if tk.term.alive() || tk.isACP() && tk.term != nil && tk.term.acp != nil {
 			s.endTerminalByAlcove(v, tk)
 		}
 	}

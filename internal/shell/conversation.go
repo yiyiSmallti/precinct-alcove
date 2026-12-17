@@ -705,6 +705,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			return nil
 		}
 		return func(text string) {
+			if tk == nil && s.sendFirstACPFiles(v, input, text) {
+				return
+			}
 			full, err := s.withAttachments(input, text)
 			if err != nil {
 				setDraft(input, text)

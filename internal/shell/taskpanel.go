@@ -146,7 +146,7 @@ func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 						row.term = true
 						row.program = tk.meta.Terminal.Program
 						row.mark, row.state = s.termStatus(v, tk)
-						row.running = tk.term.term != nil
+						row.running = tk.term.alive()
 					}
 				}
 			}

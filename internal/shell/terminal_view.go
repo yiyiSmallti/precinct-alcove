@@ -22,12 +22,12 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 	switch {
 	case ts.launching:
 		return markRun, "启动中"
-	case ts.term == nil && tk.meta.Terminal.Exited:
+	case !ts.alive() && tk.meta.Terminal.Exited:
 		if tk.meta.Terminal.ExitCode > 0 {
 			return markStop, fmt.Sprintf("已退出（%d）", tk.meta.Terminal.ExitCode)
 		}
 		return markStop, "已退出"
-	case ts.term == nil:
+	case !ts.alive():
 		return markRest, "未启动"
 	case v.waiting(tk):
 		return markWait, wordWaits
@@ -51,6 +51,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		mark = func() { agentMark(c, meta.Program, headFace) }
 	}
 	parts := []string{v.ws.Name, termsess.Title(meta.Program), "终端会话"}
+	if tk.isACP() {
+		parts[2] = "原生对话"
+	}
 	if !tk.meta.CreatedAt.IsZero() {
 		parts = append(parts, when(tk.meta.CreatedAt)+" 开始")
 	}
@@ -66,7 +69,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			tag(c, pal, fmt.Sprintf("分支 PR #%d", n))
 		}
 	}, actions: func() {
-		if termsess.Rich(meta.Program) && ts.unreadable == "" {
+		if !tk.isACP() && termsess.Rich(meta.Program) && ts.unreadable == "" {
 			termViewSwitch(c, pal, view == viewTerminal, func(toTerminal bool) {
 				if toTerminal {
 					s.setTermView(v, tk, viewTerminal)
@@ -76,7 +79,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			})
 		}
 		s.switchAgentButton(c, pal, v, tk)
-		if why := s.convertBlocked(v, tk); why != "-" {
+		if why := s.convertBlocked(v, tk); !tk.isACP() && why != "-" {
 			// 转成任务 (ADR 0014 决定 6): the same agent session goes on
 			// as a task of the user's own executor.
 			b := button(c, btnSecondary, "转成任务").Tooltip("挂断终端，由本机执行者接着这个会话做")
@@ -88,6 +91,10 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			}
 		}
 		switch {
+		case tk.isACP() && ts.alive():
+			if button(c, btnSecondary, "结束连接").Clicked() {
+				s.hangUp(v, tk)
+			}
 		case ts.term != nil:
 			if button(c, btnSecondary, "结束终端").Label("结束终端").Tooltip("结束整个终端会话").Clicked() {
 				s.hangUp(v, tk)
@@ -117,7 +124,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.openTaskDiff(v.ws.ID, tk.meta.ID)
 			}
 			s.switchMenu(mn, v, tk)
-			if mn.Item("从列表移除").Disabled(ts.term != nil).Chosen() {
+			if mn.Item("从列表移除").Disabled(ts.alive() || ts.launching).Chosen() {
 				s.removeTask(v, tk)
 			}
 		})
@@ -271,6 +278,8 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					switch {
 					case ts.launching:
 						msg = "正在打开 " + termsess.Title(meta.Program) + "…"
+					case tk.isACP() && ts.alive():
+						msg = "已连接 " + termsess.Title(meta.Program) + "，可以开始对话。"
 					case ts.term == nil && meta.Exited:
 						msg = "这个会话没有可显示的对话记录。"
 					}
@@ -282,7 +291,11 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 				}
 				s.entries(c, pal, v, tk, changesIn(displayEntries(tk)))
 				if tk.session.Running() && !s.termAsking(v, tk) {
-					s.replyingLine(c, pal, tk)
+					if tk.isACP() {
+						status(c, pal, markRun, "正在回复…")
+					} else {
+						s.replyingLine(c, pal, tk)
+					}
 				}
 				if ts.err != "" {
 					errorNote(c, ts.err)
@@ -307,6 +320,10 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.questionCard(c, pal, v, q, nil)
 			}
 			s.handedNotes(c, pal, v, tk)
+			if tk.isACP() {
+				s.acpComposer(c, pal, v, tk)
+				return
+			}
 			linked := s.linkedTask(v, tk)
 			switch {
 			case tk.meta.HandedTo != "":
