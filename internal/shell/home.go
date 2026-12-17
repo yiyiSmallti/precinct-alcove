@@ -551,7 +551,11 @@ func absIn(dir, p string) string {
 // clicked (the files card, a task's changed files, a call's path): in the
 // pane through a plugin when one previews its kind (openPreview), else in
 // the built-in right-hand file preview pane (openFilePreview).
-func (s *Shell) openPath(ws, path string) {
+func (s *Shell) openPath(ws, path string) { s.openPinned(ws, path, nil) }
+
+// openPinned is openPath for a file that must stay where pin found it; a nil
+// pin follows the path.
+func (s *Shell) openPinned(ws, path string, pin *filePin) {
 	go func() {
 		if ws == "" {
 			// A bot's step names a file of no workspace.
@@ -559,10 +563,10 @@ func (s *Shell) openPath(ws, path string) {
 			return
 		}
 		if s.previews(ws, path) {
-			s.openPluginFile(ws, path)
+			s.openPluginFile(ws, path, pin)
 			return
 		}
-		s.openFilePreview(ws, path)
+		s.openFilePreview(ws, path, pin)
 	}()
 }
 

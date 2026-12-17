@@ -130,6 +130,7 @@ type Shell struct {
 	autos    automationsUI // the 自动化 page: the bots' schedule triggers
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
+	diffSave diffPrefWrites
 	runtimes runtimesState
 	danger   dangerConfirm // the dangerous button that asked once and waits
 	agents   agentsState

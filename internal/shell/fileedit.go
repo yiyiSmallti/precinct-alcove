@@ -28,6 +28,7 @@ type fileEdit struct {
 	buf   *editor.Buffer
 	st    *editor.State
 	mtime time.Time // the file's modification time when the edit began
+	pin   *filePin  // where the edit reads and saves
 	// conflict is set when the file changed on disk since the edit began:
 	// the next save asks to reload or overwrite.
 	conflict bool
@@ -65,13 +66,21 @@ func (s *Shell) editableFile(v *wsView, tk *taskView, meta filepreview.FileMeta)
 // beginEdit opens the previewed file in the editor.
 func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 	fp := s.previewOf(v)
-	if fp == nil || fp.edit != nil {
+	if fp == nil || fp.edit != nil || fp.starting {
 		return
 	}
 	if ok, _ := s.editableFile(v, tk, fp.meta); !ok {
 		return
 	}
-	data, err := os.ReadFile(fp.path)
+	pin := fp.pin
+	if pin == nil {
+		var err error
+		if pin, err = pinFile(fp.path); err != nil {
+			s.notice = "读不了这个文件：" + describe(err)
+			return
+		}
+	}
+	data, info, err := pin.read()
 	if err != nil {
 		s.notice = "读不了这个文件：" + describe(err)
 		return
@@ -79,11 +88,7 @@ func (s *Shell) beginEdit(v *wsView, tk *taskView) {
 	buf := editor.NewBuffer(string(data))
 	buf.SetLanguage(editor.LanguageFor(fp.path))
 	st := &editor.State{Buffer: buf, LineNumbers: editor.LineNumbersOn}
-	mtime := fp.meta.ModTime
-	if info, err := os.Stat(fp.path); err == nil {
-		mtime = info.ModTime()
-	}
-	e := &fileEdit{buf: buf, st: st, mtime: mtime, autofocus: true}
+	e := &fileEdit{buf: buf, st: st, mtime: info.ModTime(), pin: pin, autofocus: true}
 	// ⌘S saves, as a code editor's does.
 	st.OnInput = func(ev ui.InputEvent) bool {
 		if ev.Kind == ui.InputKeyDown && ev.Mods&ui.Cmd != 0 && ev.Key == ui.KeyS {
@@ -103,16 +108,22 @@ func (s *Shell) saveEdit(v *wsView) {
 		return
 	}
 	e := fp.edit
-	if st, err := os.Stat(fp.path); err == nil && st.ModTime().After(e.mtime) {
+	st, err := e.pin.stat()
+	if err != nil && !os.IsNotExist(err) {
+		s.notice = "保存失败：" + describe(err)
+		return
+	}
+	// A file moved over this one may be older than it.
+	if err == nil && !st.ModTime().Equal(e.mtime) {
 		e.conflict = true
 		return
 	}
-	if err := writeAtomic(fp.path, e.buf); err != nil {
+	if err := e.pin.write(e.buf); err != nil {
 		s.notice = "保存失败：" + describe(err)
 		return
 	}
 	e.buf.MarkSaved()
-	if st, err := os.Stat(fp.path); err == nil {
+	if st, err := e.pin.stat(); err == nil {
 		e.mtime = st.ModTime()
 	}
 	e.conflict = false
@@ -146,17 +157,15 @@ func (s *Shell) reloadEdit(v *wsView) {
 	if fp == nil || fp.edit == nil {
 		return
 	}
-	data, err := os.ReadFile(fp.path)
+	e := fp.edit
+	data, info, err := e.pin.read()
 	if err != nil {
 		s.notice = "读不了这个文件：" + describe(err)
 		return
 	}
-	e := fp.edit
 	e.buf.Set(string(data))
 	e.buf.MarkSaved()
-	if st, err := os.Stat(fp.path); err == nil {
-		e.mtime = st.ModTime()
-	}
+	e.mtime = info.ModTime()
 	e.conflict = false
 }
 
@@ -168,49 +177,16 @@ func (s *Shell) overwriteEdit(v *wsView) {
 		return
 	}
 	e := fp.edit
-	if err := writeAtomic(fp.path, e.buf); err != nil {
+	if err := e.pin.write(e.buf); err != nil {
 		s.notice = "保存失败：" + describe(err)
 		return
 	}
 	e.buf.MarkSaved()
-	if st, err := os.Stat(fp.path); err == nil {
+	if st, err := e.pin.stat(); err == nil {
 		e.mtime = st.ModTime()
 	}
 	e.conflict = false
 	s.afterSaved(v, fp)
-}
-
-// writeAtomic writes buf's text to path through a temporary file in the same
-// folder, renamed into place, so a half-written file is never read. It writes
-// with the buffer's line ending (a CRLF file stays CRLF), follows a link to
-// its target, and syncs before the rename.
-func writeAtomic(path string, buf *editor.Buffer) error {
-	// Write over what a link points at, not the link.
-	if target, err := filepath.EvalSymlinks(path); err == nil && target != path {
-		path = target
-	}
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".alcove-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, werr := buf.WriteTo(f)
-	if werr == nil {
-		werr = f.Sync()
-	}
-	cerr := f.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		_ = os.Remove(tmp)
-		return werr
-	}
-	if info, err := os.Stat(path); err == nil {
-		_ = os.Chmod(tmp, info.Mode())
-	}
-	return os.Rename(tmp, path)
 }
 
 // askUnsaved keeps the editor in front when a click asked for another file
@@ -289,7 +265,8 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 					// Capture the target before a Markdown save clears the editor.
 					pending, isClose := e.pending, e.close
 					s.saveEdit(v)
-					if fp.edit == nil || !fp.edit.conflict {
+					// A save that asked or failed keeps the buffer.
+					if fp.edit == nil || !fp.edit.buf.Modified() {
 						s.finishPending(v, pending, isClose, true)
 					}
 				}
@@ -330,13 +307,25 @@ func (s *Shell) finishPending(v *wsView, pending string, close, saved bool) {
 		// so the next file opens clean.
 		s.reloadEdit(v)
 	}
+	if fp := s.previewOf(v); fp != nil && fp.edit != nil {
+		fp.edit.pending = ""
+		if !saved && fp.edit.buf.Modified() {
+			s.endEdit(v) // it could not be read again
+		}
+	}
 	s.openPath(v.ws.ID, pending)
 }
 
 // openPluginFile opens a file through the plugin that previews its kind, in
 // the 文件 panel's preview position (not the browser). When no plugin does,
 // the built-in read-only preview shows the way to install or enable it.
-func (s *Shell) openPluginFile(ws, path string) {
+func (s *Shell) openPluginFile(ws, path string, pin *filePin) {
+	if pin != nil {
+		if _, err := pin.stat(); err != nil {
+			s.post(func() { s.notice = "无法打开文件：" + describe(err) })
+			return
+		}
+	}
 	meta := filepreview.Inspect(path)
 	if meta.IsDir {
 		s.openDefault(path)
@@ -356,6 +345,9 @@ func (s *Shell) openPluginFile(ws, path string) {
 		if st == nil {
 			return
 		}
+		if st.keepEdit(meta.Path) {
+			return
+		}
 		if st.previewCancel != nil {
 			st.previewCancel()
 		}
@@ -365,7 +357,7 @@ func (s *Shell) openPluginFile(ws, path string) {
 		tab := sideTab{kind: tabOffice, id: fileTabID(meta.Path), path: meta.Path}
 		st.tab(tab)
 		st.ensurePreviews()
-		st.previews[tab.id] = &filePreviewState{path: meta.Path, meta: meta, starting: true}
+		st.previews[tab.id] = &filePreviewState{path: meta.Path, meta: meta, starting: true, pin: pin}
 		ok = true
 	})
 	if !ok {
@@ -374,12 +366,12 @@ func (s *Shell) openPluginFile(ws, path string) {
 	}
 	addr, err := s.previewAddr(ctx, ws, path)
 	if err != nil || addr == "" {
-		s.pluginPreviewFailed(ws, path, meta, seq, err)
+		s.pluginPreviewFailed(ws, path, meta, seq, pin, err)
 		return
 	}
 	view, verr := s.previewWebView(ws, true)
 	if verr != nil {
-		s.pluginPreviewFailed(ws, path, meta, seq, verr)
+		s.pluginPreviewFailed(ws, path, meta, seq, pin, verr)
 		return
 	}
 	s.now(func() {
@@ -393,7 +385,7 @@ func (s *Shell) openPluginFile(ws, path string) {
 		}
 		st.previewCancel = nil
 		st.ensurePreviews()
-		st.previews[fileTabID(meta.Path)] = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark}
+		st.previews[fileTabID(meta.Path)] = &filePreviewState{path: meta.Path, meta: meta, url: addr, plugin: true, dark: s.lastDark, pin: pin}
 		// Loaded below, outside mu: a page's methods wait for the UI
 		// thread, which takes mu to draw.
 		s.markLoaded(ws, addr)
@@ -407,7 +399,7 @@ func (s *Shell) openPluginFile(ws, path string) {
 // file falls back to the built-in preview (with the way to the plugin), a
 // plugin that failed to start opens with its default application and the
 // notice says why, and a superseded request says nothing.
-func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, seq uint64, err error) {
+func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, seq uint64, pin *filePin, err error) {
 	ours := false
 	s.now(func() {
 		v := s.view(ws)
@@ -433,7 +425,7 @@ func (s *Shell) pluginPreviewFailed(ws, path string, meta filepreview.FileMeta, 
 	case err == nil || errors.Is(err, app.ErrNoPreview):
 		// No plugin edits this kind here: the built-in preview, and the way
 		// to install or enable the plugin.
-		s.openFilePreview(ws, path)
+		s.openFilePreview(ws, path, pin)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		// A newer open or the user's own action superseded it: nothing to say.
 	default:
