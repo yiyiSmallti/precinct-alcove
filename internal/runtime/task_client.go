@@ -312,6 +312,83 @@ func (p *Process) relink(seen uint64, cause error) error {
 // it. The process is ended.
 var ErrTaskObsolete = errors.New("后台任务已失效")
 
+// backgroundTaskList reads the tasks the background owner still holds.
+func (m *Manager) backgroundTaskList(ctx context.Context) ([]taskInfo, error) {
+	if m.Background == nil {
+		return nil, nil
+	}
+	socket, rpc, err := m.Background(false, nil)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer socket.Close()
+	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var list []taskInfo
+	if err := rpc.Call(lctx, "task.list", nil, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// PendingBackgroundTasks reports tasks the background owner is still
+// running that this Manager has not taken back.
+func (m *Manager) PendingBackgroundTasks(ctx context.Context) (int, error) {
+	list, err := m.backgroundTaskList(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, info := range list {
+		if !info.Ended && m.Get(info.Spec.Key()) == nil {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// StopPendingBackgroundTasks ends the tasks in the background owner that
+// this Manager has not taken back, and waits until each has ended.
+func (m *Manager) StopPendingBackgroundTasks(ctx context.Context) error {
+	list, err := m.backgroundTaskList(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, info := range list {
+		if m.Get(info.Spec.Key()) != nil {
+			continue
+		}
+		if err := m.stopBackgroundTask(ctx, info.ID); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (m *Manager) stopBackgroundTask(ctx context.Context, id string) error {
+	if m.Background == nil {
+		return nil
+	}
+	socket, rpc, err := m.Background(false, nil)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer socket.Close()
+	kctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := rpc.Call(kctx, "task.kill", id, nil); err != nil && rpcCode(err) != codeTaskGone {
+		return err
+	}
+	return nil
+}
+
 // RestoreTasks takes back the processes that went on without a window. Each
 // is registered, and checked by Adopt, before its events are released. Any
 // answer of Adopt but nil and ErrTaskObsolete means it cannot tell yet (the

@@ -229,6 +229,78 @@ func TestLoadCommitDiff(t *testing.T) {
 	}
 }
 
+func TestCommitDiffTypeChangeKeepsFollowingFilesAligned(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestRepo(t)
+	writeRepoFile(t, dir, "a.txt", "hello\nworld\n")
+	writeRepoFile(t, dir, "b.txt", "b1\n")
+	writeRepoFile(t, dir, "c.txt", "c1\n")
+	mustGit(t, dir, "add", ".")
+	mustGit(t, dir, "commit", "-m", "before type change")
+	if err := os.Remove(filepath.Join(dir, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("b.txt", filepath.Join(dir, "a.txt")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	writeRepoFile(t, dir, "b.txt", "b2\n")
+	writeRepoFile(t, dir, "c.txt", "c2\n")
+	mustGit(t, dir, "add", "-A")
+	mustGit(t, dir, "commit", "-m", "file becomes symlink")
+	oid := mustGit(t, dir, "rev-parse", "HEAD")
+
+	res, err := LoadCommitDiff(ctx, dir, oid)
+	if err != nil {
+		t.Fatalf("LoadCommitDiff: %v", err)
+	}
+	if len(res.Files) != 3 {
+		t.Fatalf("files = %+v", res.Files)
+	}
+	byPath := map[string]CommitFileDiff{}
+	for _, f := range res.Files {
+		byPath[f.Path] = f
+	}
+	a := byPath["a.txt"]
+	if !strings.Contains(a.Text, "-hello") || !strings.Contains(a.Text, "+b.txt") {
+		t.Fatalf("type-changed file lost one of its two diff sections: %q", a.Text)
+	}
+	if b := byPath["b.txt"]; !strings.Contains(b.Text, "-b1") || !strings.Contains(b.Text, "+b2") || strings.Contains(b.Text, "a.txt") {
+		t.Fatalf("b.txt got the wrong diff: %q", b.Text)
+	}
+	if c := byPath["c.txt"]; !strings.Contains(c.Text, "-c1") || !strings.Contains(c.Text, "+c2") || strings.Contains(c.Text, "b.txt") {
+		t.Fatalf("c.txt got the wrong diff: %q", c.Text)
+	}
+}
+
+func TestSequencerInProgressFindsLinkedWorktree(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestRepo(t)
+	writeRepoFile(t, dir, "a.txt", "a\n")
+	mustGit(t, dir, "add", ".")
+	mustGit(t, dir, "commit", "-m", "initial")
+	wt := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, dir, "worktree", "add", "-b", "linked-branch", wt, "HEAD")
+	p := mustGit(t, wt, "rev-parse", "--git-path", "sequencer")
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(wt, p)
+	}
+	if SequencerInProgress(ctx, wt) {
+		t.Fatal("reported a sequencer with none in progress")
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("todo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !SequencerInProgress(ctx, wt) {
+		t.Fatalf("did not find sequencer at %s in linked worktree", p)
+	}
+	if InProgressOperation(ctx, wt) != "多提交序列" {
+		t.Fatalf("operation = %q", InProgressOperation(ctx, wt))
+	}
+}
+
 func TestCommitActions(t *testing.T) {
 	ctx := context.Background()
 	dir := initTestRepo(t)

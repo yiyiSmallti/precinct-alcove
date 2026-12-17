@@ -12,6 +12,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 type prWatchView struct {
@@ -476,4 +477,31 @@ func (s *Shell) keepPRWatches(listed map[string][]tasks.Task) {
 		}
 	}
 	go s.App.KeepPRWatches(have)
+}
+
+// keepPRWatchesSnapshot keeps watches of workspaces whose task list could
+// not be read, and keeps all of them from an old host that does not say
+// whether anything was unreadable.
+func (s *Shell) keepPRWatchesSnapshot(snap *mesh.Snapshot) {
+	if s.App == nil || snap == nil || snap.Tasks == nil || snap.WorkspacesUnreadable || snap.UnreadableTasks == nil {
+		return
+	}
+	have := map[string]bool{}
+	unreadable := map[string]bool{}
+	for _, ws := range snap.UnreadableTasks {
+		unreadable[ws] = true
+	}
+	listed := map[string]bool{}
+	for _, w := range snap.Workspaces {
+		listed[w.ID] = true
+	}
+	for ws, list := range snap.Tasks {
+		if unreadable[ws] || !listed[ws] {
+			continue
+		}
+		for _, t := range list {
+			have[ws+"\x00"+t.ID] = true
+		}
+	}
+	go s.App.KeepPRWatchesUnreadable(have, unreadable)
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
@@ -295,7 +296,7 @@ func TestUnsavedHoldsCleanupAndPrune(t *testing.T) {
 	}
 	tk.meta.Worktree = nil
 	s.index[v.ws.ID] = []tasks.Task{{ID: "chat-x"}}
-	s.pruneDesktop(&mesh.Snapshot{Tasks: map[string][]tasks.Task{}})
+	s.pruneDesktop(&mesh.Snapshot{Workspaces: []workspace.Workspace{v.ws}, Tasks: map[string][]tasks.Task{v.ws.ID: nil}, UnreadableTasks: []string{}})
 	if v.tasks["chat-x"] != nil || v.homeSide.preview(id) != fp || fp.edit.closed {
 		t.Fatal("the unsaved file went with the task")
 	}

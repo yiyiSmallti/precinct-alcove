@@ -50,6 +50,30 @@ func (a *App) backgroundUnknown() bool {
 	return false
 }
 
+// PendingBackgroundTasks counts tasks in the background owner that this
+// window has not taken back yet.
+func (a *App) PendingBackgroundTasks() int {
+	if a.Runtimes == nil || a.Runtimes.Background == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	n, err := a.Runtimes.PendingBackgroundTasks(ctx)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// StopBackgroundTasks ends the tasks in the background owner that this
+// window has not taken back.
+func (a *App) StopBackgroundTasks(ctx context.Context) error {
+	if a.Runtimes == nil {
+		return nil
+	}
+	return a.Runtimes.StopPendingBackgroundTasks(ctx)
+}
+
 // RestoreBackgroundTasks runs at desktop startup, until every task was
 // taken back or found obsolete. The preceding window may still be
 // disconnecting when an update relaunches the desktop, plugins register
