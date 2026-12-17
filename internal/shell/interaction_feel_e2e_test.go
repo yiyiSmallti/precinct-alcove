@@ -382,12 +382,12 @@ func TestInteractionFeelEndToEnd(t *testing.T) {
 	check("focus 点「允许」后接着打字", ok, d)
 	wait("写好了", idle(ask))
 	click("消息")
-	click("权限")
+	click("运行设置")
 	tt.Key(0, ui.KeyEscape)
 	tt.CloseMenu()
 	settle()
 	ok, d = typed(taskBox(ask), "h")
-	check("focus 打开又关掉权限菜单后接着打字", ok, d)
+	check("focus 打开又关掉运行设置菜单后接着打字", ok, d)
 
 	// 6. Esc.
 	hold := newTask(feelHold)
