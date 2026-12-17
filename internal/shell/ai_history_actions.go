@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/aivault"
@@ -25,11 +26,24 @@ func (s *Shell) continueHistory(row aivault.Session, dir, view, dest string) {
 	if h.busy || s.isRemote() || dir == "" {
 		return
 	}
-	h.busy = true
 	h.problem = ""
+	var claims []nativeClaim
+	if dest == "" {
+		if s.openOwned(row, view) {
+			return
+		}
+		claims = s.nativeClaims(row)
+	}
+	h.busy = true
 	selected := h.selected
 	go func() {
-		id, err := s.historyWorkspace(dir)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		owner, err := s.nativeOwner(ctx, claims, row.ID)
+		id := ""
+		if err == nil && owner == nil {
+			id, err = s.historyWorkspace(dir)
+		}
 		s.post(func() {
 			h.busy = false
 			if s.isRemote() || h.selected != selected || s.quitting.Load() {
@@ -37,6 +51,10 @@ func (s *Shell) continueHistory(row aivault.Session, dir, view, dest string) {
 			}
 			if err != nil {
 				h.problem = describe(err)
+				return
+			}
+			if owner != nil {
+				s.takeNative(owner.v, owner.k, view)
 				return
 			}
 			v := s.view(id)
@@ -106,30 +124,18 @@ func (s *Shell) resumeHistory(v *wsView, row aivault.Session, view string) {
 	if !termsess.Rich(row.Agent) {
 		view = viewTerminal
 	}
-	for ws, items := range s.index {
-		for _, item := range items {
-			t := item.Terminal
-			if t == nil || t.Program != row.Agent || t.AgentSession != row.ID {
-				continue
-			}
-			if ws != v.ws.ID || v.tasks[item.ID] == nil {
-				s.history.problem = "会话已在其他项目中打开"
-				return
-			}
-			tk := v.tasks[item.ID]
-			s.openTask(v, item.ID)
-			s.setTermView(v, tk, view)
-			return
-		}
+	if s.openOwned(row, view) {
+		return
 	}
 	term := &tasks.Terminal{Program: row.Agent, AgentSession: row.ID, RepoSession: uuid4(), View: view, Exited: true}
-	if termsess.Rich(row.Agent) && !strings.HasSuffix(row.Path, ".zst") && !strings.Contains(strings.ReplaceAll(row.Path, "\\", "/"), "/chunks/") {
+	if termsess.Rich(row.Agent) && !strings.HasSuffix(row.Path, ".zst") {
 		term.Transcript = row.Path
 	}
 	id := "term-" + newID()[:16]
 	tk := s.addTask(v, tasks.Task{ID: id, Title: row.Title, Runtime: tasks.RuntimeTerminal, Terminal: term})
 	tk.term = &termState{dir: v.ws.Dir, rec: &termsess.Records{Dir: s.App.TerminalDir(id)}, patches: map[string]string{}, conv: termsess.NewConversation(row.Agent)}
 	s.openTask(v, id)
+	s.reloadTranscript(v, tk) // what was said shows also when the program does not start
 	s.App.BroadcastTerminalStateChanged("terminal.created")
 	s.launchTerminal(v, tk, true, false, "")
 }

@@ -234,3 +234,131 @@ func TestHistoryWorkspaceFallback(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+// A fork's rollout carries its parent's session_meta (and turns) after its
+// own: it stays the fork, also when it is read on from where it was.
+func TestHistoryCodexFork(t *testing.T) {
+	sc := &Scanner{Home: t.TempDir(), DataDir: t.TempDir()}
+	dir := ".codex/sessions/2026/12/16/"
+	fixture(t, sc.Home, dir+"rollout-parent.jsonl", `{"type":"session_meta","payload":{"id":"parent","cwd":"/parent"}}
+{"type":"event_msg","payload":{"type":"user_message","message":"parent question"}}
+`)
+	fork := `{"type":"session_meta","payload":{"id":"fork","cwd":"/fork","source":"cli"}}
+{"type":"session_meta","payload":{"id":"parent","cwd":"/parent","source":{"subagent":"review"}}}
+{"type":"event_msg","payload":{"type":"user_message","message":"parent question"}}
+`
+	fixture(t, sc.Home, dir+"rollout-fork.jsonl", fork)
+	check := func(messages int) (fork Session) {
+		t.Helper()
+		got := scanAll(t, sc)
+		if len(got) != 2 {
+			t.Fatalf("%+v", got)
+		}
+		for _, s := range got {
+			if s.Dir != localDir("/"+s.ID) {
+				t.Fatalf("%+v", s)
+			}
+			if s.ID == "fork" {
+				fork = s
+			}
+		}
+		if len(fork.Messages) != messages {
+			t.Fatalf("%+v", fork)
+		}
+		return fork
+	}
+	check(1)
+	fixture(t, sc.Home, dir+"rollout-fork.jsonl", fork+`{"type":"session_meta","payload":{"id":"parent","cwd":"/parent"}}
+{"type":"event_msg","payload":{"type":"user_message","message":"fork question"}}
+`)
+	if err := Remove(sc.DataDir, check(2)); err != nil {
+		t.Fatal(err)
+	}
+	if got := scanAll(t, sc); len(got) != 1 || got[0].ID != "parent" {
+		t.Fatalf("removing the fork: %+v", got)
+	}
+}
+
+func sqliteFixture(t *testing.T, home, name, sqlText string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", fixture(t, home, name, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(sqlText); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// OpenCode 2 keeps version 1's tables beside its own after the import.
+func TestHistoryOpenCodeVersions(t *testing.T) {
+	sc := &Scanner{Home: t.TempDir(), DataDir: t.TempDir()}
+	root := ".local/share/opencode/"
+	sqliteFixture(t, sc.Home, root+"opencode.db", `
+ create table session(id,parent_id,title,directory,time_created,time_updated,time_archived);
+ create table message(id,session_id,time_created,data); create table part(id,message_id,data);
+ create table session_v2(id,parent_id,title,directory,time_created,time_updated,time_archived);
+ create table session_message(id,session_id,time_created,seq,type,data);
+ create table kv(key,value,time_updated);
+ insert into kv values('migration.v1-v2','{"phase":"completed"}',1734000001000);
+ insert into session values('both',null,'old','/repo',1733000000000,1735000000000,null),
+  ('archived2',null,'old','/repo',1733000000000,1735000000000,null),
+  ('deleted2',null,'old','/repo',1733000000000,1733000000000,null),
+  ('child1','both','old','/repo',1735000000000,1735000000000,null),
+  ('archived1',null,'old','/repo',1735000000000,1735000000000,1735000000001),
+  ('after',null,'kept','/repo',1735000000000,1735000000000,null);
+ insert into session_v2 values('both',null,'new','/repo',1733000000000,1734000000000,null),
+  ('archived2',null,'new','/repo',1733000000000,1734000000000,1734000000001),
+  ('child2','both','new','/repo',1734000000000,1734000000000,null);
+ insert into session_message values('m1','both',1,1,'user','{"text":["第一段","第二段"]}'),
+  ('m2','both',2,2,'assistant','{"content":[{"type":"text","text":"答"}]}');`)
+	// What the version before the databases left behind.
+	for _, id := range []string{"archived2", "child1", "both"} {
+		fixture(t, sc.Home, root+"storage/session/p/"+id+".json", `{"id":"`+id+`","title":"stale","time":{"updated":1736000000000}}`)
+	}
+	fixture(t, sc.Home, root+"storage/session/p/sub.json", `{"id":"sub","title":"stale","parentID":"both"}`)
+	fixture(t, sc.Home, root+"storage/session/p/shelved.json", `{"id":"shelved","title":"stale","time":{"archived":1736000000000}}`)
+	for range 2 { // read, then from the cache
+		got := map[string]Session{}
+		rows := scanAll(t, sc)
+		for _, s := range rows {
+			got[s.ID] = s
+		}
+		if len(rows) != 2 || got["both"].Agent != "opencode2" || got["both"].Title != "new" || got["after"].Agent != "opencode" {
+			t.Fatalf("%+v", rows)
+		}
+		if want := []Message{{true, "第一段\n第二段"}, {false, "答"}}; !reflect.DeepEqual(got["both"].Messages, want) {
+			t.Fatalf("%+v", got["both"].Messages)
+		}
+		if hits := Search(t.Context(), rows, Filter{Query: "第二段"}); len(hits) != 1 || hits[0].Message != 0 {
+			t.Fatal(hits)
+		}
+	}
+	// Removed as version 2's, it does not come back as version 1's.
+	if err := Remove(sc.DataDir, Session{Agent: "opencode2", ID: "both"}); err != nil {
+		t.Fatal(err)
+	}
+	if (Session{Agent: "opencode", ID: "both"}).Key() != (Session{Agent: "opencode2", ID: "both"}).Key() {
+		t.Fatal("two keys for one conversation")
+	}
+	if rows := scanAll(t, sc); len(rows) != 1 || rows[0].ID != "after" {
+		t.Fatalf("%+v", rows)
+	}
+}
+
+// A chunk series is named by its folder, which the conversation view reads
+// whole; a whole transcript beside it comes first.
+func TestHistoryAntigravityPath(t *testing.T) {
+	sc := &Scanner{Home: t.TempDir()}
+	brain := ".gemini/antigravity-cli/brain/"
+	line := `{"type":"USER_INPUT","source":"USER_EXPLICIT","content":"hello"}`
+	chunk := fixture(t, sc.Home, brain+"a/.system_generated/logs/chunks/transcript_full/chunk_1.jsonl", line)
+	fixture(t, sc.Home, brain+"b/.system_generated/logs/chunks/transcript/chunk_1.jsonl", line)
+	whole := fixture(t, sc.Home, brain+"b/.system_generated/logs/transcript.jsonl", line)
+	for _, s := range scanAll(t, sc) {
+		if want := map[string]string{"a": filepath.Dir(chunk), "b": whole}[s.ID]; s.Path != want || len(s.Messages) != 1 {
+			t.Errorf("%+v, want %s", s, want)
+		}
+	}
+}

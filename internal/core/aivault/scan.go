@@ -29,6 +29,7 @@ type cached struct {
 	info     os.FileInfo
 	wal      os.FileInfo
 	rows     []Session
+	stored   []string // every session id in an OpenCode database
 	metadata object
 	state    *transcript
 	boundary [32]byte
@@ -40,6 +41,7 @@ type scan struct {
 	next     map[string]cached
 	sessions map[string]Session
 	hidden   map[string]bool
+	stored   map[string]bool // OpenCode ids its databases hold, listed or not
 	issues   []error
 }
 
@@ -47,7 +49,7 @@ func (sc *Scanner) Scan(ctx context.Context) ([]Session, error) {
 	if !filepath.IsAbs(sc.Home) {
 		return nil, errors.New("找不到本机用户目录")
 	}
-	x := &scan{Scanner: sc, ctx: ctx, next: map[string]cached{}, sessions: map[string]Session{}}
+	x := &scan{Scanner: sc, ctx: ctx, next: map[string]cached{}, sessions: map[string]Session{}, stored: map[string]bool{}}
 	if sc.DataDir != "" {
 		if err := fsutil.ReadJSON(removedPath(sc.DataDir), &x.hidden); err != nil {
 			return nil, fmt.Errorf("读取已移除的记录：%w", err)
@@ -181,11 +183,12 @@ func (x *scan) read(agent, path, id string) []Session {
 	old := x.cache[path]
 	if unchanged(info, old.info) && unchanged(wal, old.wal) {
 		x.next[path] = old
+		x.store(old.stored)
 		return old.rows
 	}
 	c := cached{info: info, wal: wal}
 	if db {
-		c.rows, err = database(x.ctx, agent, path, wal != nil)
+		c.rows, c.stored, err = database(x.ctx, agent, path, wal != nil)
 	} else {
 		if id == "" {
 			id = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".zst"), ".jsonl"), ".json")
@@ -200,7 +203,13 @@ func (x *scan) read(agent, path, id string) []Session {
 		return nil
 	}
 	x.next[path] = c
+	x.store(c.stored)
 	return c.rows
+}
+func (x *scan) store(ids []string) {
+	for _, id := range ids {
+		x.stored[id] = true
+	}
 }
 
 const maxLine = 16 << 20

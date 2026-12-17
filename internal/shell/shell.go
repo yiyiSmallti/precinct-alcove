@@ -514,7 +514,7 @@ func (s *Shell) reload() {
 			idx[w.ID], _ = s.App.Tasks.List(w.ID)
 		}
 	}
-	s.post(func() {
+	s.postLocalWindow(func() {
 		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul

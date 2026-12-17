@@ -82,19 +82,22 @@ func (s *Shell) scanHistory() {
 	h.warning, h.problem = "", ""
 	go func() {
 		rows, err := h.scanner.Scan(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		s.learnAgentSessions(ctx)
+		cancel()
 		s.post(func() {
 			h.busy = false
 			if err != nil {
 				h.warning = describe(err)
 			}
-			// A terminal's own log lives beside external sessions. Its Alcove
-			// task is already the single entry point for continuing it.
+			// The logs of Alcove's own tasks live beside external sessions.
+			// Such a task is already the single entry point for going on.
 			owned := map[string]bool{}
 			s.withLocalState(func() {
 				for _, tasks := range s.index {
 					for _, task := range tasks {
-						if t := task.Terminal; t != nil && t.AgentSession != "" {
-							owned[t.Program+"\x00"+t.AgentSession] = true
+						if agent, id := historyShown(task); agent != "" && id != "" {
+							owned[agent+"\x00"+id] = true
 						}
 					}
 				}

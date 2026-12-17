@@ -27,8 +27,14 @@ type Session struct {
 	Reference                   bool // the original host is not a resumable CLI
 }
 
+// Key names the conversation. OpenCode 2 imports version 1's sessions under
+// their old ids, so both versions' copies are one conversation.
 func (s Session) Key() string {
-	h := sha256.Sum256([]byte(s.Agent + "\x00" + s.ID))
+	agent := s.Agent
+	if agent == "opencode2" {
+		agent = "opencode"
+	}
+	h := sha256.Sum256([]byte(agent + "\x00" + s.ID))
 	return hex.EncodeToString(h[:])
 }
 

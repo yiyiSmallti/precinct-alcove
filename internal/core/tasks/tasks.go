@@ -43,6 +43,10 @@ type Task struct {
 	// while the user works on it in the terminal (ADR 0011「在终端里接手」):
 	// meanwhile nothing is sent to the task.
 	HeldBy string `json:"heldBy,omitempty"`
+	// AgentSession is the agent's own session a native executor's task
+	// works on, once its runtime told it; a terminal session's is in
+	// Terminal.
+	AgentSession string `json:"agentSession,omitempty"`
 	// Permission is the tier the task's executor runs at (ADR 0018): one of
 	// permission.Tiers; "" is permission.Workspace, what tasks did before.
 	Permission string `json:"permission,omitempty"`

@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 func (x *scan) root(env, relative string) string {
@@ -170,12 +170,6 @@ func (x *scan) kimi(root string) {
 	})
 }
 
-func chunkNumber(path string) int {
-	stem := strings.TrimSuffix(filepath.Base(path), ".jsonl")
-	n, _ := strconv.Atoi(stem[strings.LastIndexFunc(stem, func(r rune) bool { return r < '0' || r > '9' })+1:])
-	return n
-}
-
 func (x *scan) antigravity(root string, reference bool) {
 	dirs := map[string]string{}
 	x.index(root, "history.jsonl", func(o object) {
@@ -187,28 +181,31 @@ func (x *scan) antigravity(root string, reference bool) {
 	})
 	var summaries object
 	x.match(root, "cache/conversation_metadata.json", func(path string) { summaries = obj(x.metadata(path)["conversations"]) })
-	// Choose one representation per conversation. Chunked transcripts are
-	// naturally ordered (chunk_2 precedes chunk_10).
-	seen := map[string]bool{}
-	for _, kind := range []string{"transcript_full", "transcript"} {
+	// One representation per conversation, the first that says anything: the
+	// CLI's whole transcripts, then the chunk series some versions write
+	// instead (naturally ordered: chunk_2 precedes chunk_10).
+	seen, empty := map[string]bool{}, map[string]Session{}
+	for _, kind := range []string{"transcript_full.jsonl", "transcript.jsonl", "chunks/transcript_full/*.jsonl", "chunks/transcript/*.jsonl"} {
+		series := strings.HasPrefix(kind, "chunks/")
 		groups := map[string][]string{}
-		x.match(root, "brain/*/.system_generated/logs/chunks/"+kind+"/*.jsonl", func(path string) {
-			id := filepath.Base(parent(path, 5))
-			groups[id] = append(groups[id], path)
-		})
-		x.match(root, "brain/*/.system_generated/logs/"+kind+".jsonl", func(path string) {
-			id := filepath.Base(parent(path, 3))
-			if len(groups[id]) == 0 {
-				groups[id] = []string{path}
+		x.match(root, "brain/*/.system_generated/logs/"+kind, func(path string) {
+			up := 3
+			if series {
+				up = 5
 			}
+			id := filepath.Base(parent(path, up))
+			groups[id] = append(groups[id], path)
 		})
 		for id, paths := range groups {
 			if seen[id] {
 				continue
 			}
-			slices.SortStableFunc(paths, func(a, b string) int { return chunkNumber(a) - chunkNumber(b) })
+			termsess.SortChunks(paths)
 			summary := obj(obj(summaries[id])["summary"])
 			s := Session{Agent: "agy", ID: id, Path: paths[0], Dir: dirs[id], Title: str(summary, "Title"), Reference: reference}
+			if series {
+				s.Path = parent(paths[0], 1) // the series is the transcript
+			}
 			if uris := list(summary["WorkspaceURIs"]); len(uris) == 1 {
 				uri, _ := uris[0].(string)
 				s.Dir = first(s.Dir, uri)
@@ -221,10 +218,17 @@ func (x *scan) antigravity(root string, reference bool) {
 					}
 				}
 			}
-			if len(s.Messages) > 0 || kind == "transcript" {
+			if len(s.Messages) > 0 {
 				seen[id] = true
 				x.publish(s)
+			} else if _, ok := empty[id]; !ok {
+				empty[id] = s
 			}
+		}
+	}
+	for id, s := range empty {
+		if !seen[id] {
+			x.publish(s)
 		}
 	}
 }
@@ -236,7 +240,9 @@ func (x *scan) openCodeJSON(root string) {
 	x.match(root, "session/*/*.json", func(path string) {
 		o := x.metadata(path)
 		id := str(o, "id")
-		if id == "" {
+		// A session the database took over is told by the database alone:
+		// archived there, its leftover file must not bring it back.
+		if id == "" || x.stored[id] || str(o, "parentID") != "" || !timestamp(obj(o["time"])["archived"]).IsZero() {
 			return
 		}
 		s := &Session{Agent: "opencode", Path: path, ID: id, Dir: str(o, "directory"), Title: str(o, "title")}

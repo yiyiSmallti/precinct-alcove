@@ -313,7 +313,7 @@ func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
 	if path == "" {
 		return
 	}
-	program := tk.meta.Terminal.Program
+	program, starts := tk.meta.Terminal.Program, ts.starts
 	go func() {
 		conv := termsess.NewConversation(program)
 		tail := &termsess.Tail{Path: path}
@@ -333,7 +333,7 @@ func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
 		}
 		s.post(func() {
 			s.withLocalState(func() {
-				if tk.term != ts || ts.term != nil {
+				if tk.term != ts || ts.term != nil || ts.starts != starts {
 					return // a launch took over
 				}
 				ts.conv, ts.tail = conv, tail
@@ -751,8 +751,8 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if resume {
 		ts.ledgerFrom = len(ts.conv.Entries)
 		if p := transcriptPath(tk, ts.dir); p != "" {
-			if fi, err := os.Stat(p); err == nil {
-				ts.ledgerUntil, ts.ledgerReady = fi.Size(), false
+			if size, err := termsess.TranscriptSize(p); err == nil {
+				ts.ledgerUntil, ts.ledgerReady = size, false
 			}
 		}
 	}

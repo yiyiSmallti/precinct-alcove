@@ -199,6 +199,7 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 					k.err = "转成任务没有完成：" + describe(err)
 					return
 				}
+				s.noteAgentSession(v, k, agent)
 				k.runtimeID = p.ID
 				if p.Spec.Worktree == "" {
 					v.runtimeID = p.ID
@@ -241,7 +242,8 @@ func (s *Shell) handoverBlocked(v *wsView, k *taskView) string {
 // openInTerminal resumes a native executor's task in a terminal session of
 // the user's own (ADR 0011「在终端里接手」): the runtime lets go of the agent
 // session, the terminal resumes it, and the task takes no input meanwhile.
-func (s *Shell) openInTerminal(v *wsView, k *taskView) {
+// view, when given, is the view the terminal session opens in.
+func (s *Shell) openInTerminal(v *wsView, k *taskView, view ...string) {
 	if k == nil {
 		return
 	}
@@ -299,7 +301,8 @@ func (s *Shell) openInTerminal(v *wsView, k *taskView) {
 					k.err = "没能在终端里打开：" + describe(err)
 					return
 				}
-				s.handOver(v, k, program, agent)
+				k.meta.AgentSession = agent
+				s.handOver(v, k, program, agent, view...)
 			})
 		})
 	}()
@@ -307,7 +310,7 @@ func (s *Shell) openInTerminal(v *wsView, k *taskView) {
 
 // handOver starts the terminal session that holds k's agent session (UI
 // thread): the one k came from, or a new one.
-func (s *Shell) handOver(v *wsView, k *taskView, program, agent string) {
+func (s *Shell) handOver(v *wsView, k *taskView, program, agent string, view ...string) {
 	t := s.linkedTerminal(v, k)
 	if t != nil && (t.term == nil || t.term.term != nil || t.term.launching || t.meta.Terminal.Program != program) {
 		t = nil
@@ -324,6 +327,9 @@ func (s *Shell) handOver(v *wsView, k *taskView, program, agent string) {
 	}
 	if program == termsess.Codex && t.meta.Terminal.Transcript == "" {
 		t.meta.Terminal.Transcript = termsess.CodexTranscriptByID(agent)
+	}
+	if len(view) > 0 {
+		t.meta.Terminal.View = view[0]
 	}
 	k.endWork("")
 	k.meta.HeldBy = t.meta.ID

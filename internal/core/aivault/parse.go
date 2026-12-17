@@ -120,6 +120,7 @@ type transcript struct {
 	pending    []string
 	lastSource string
 	lastReply  string
+	sawMeta    bool
 }
 
 func (p *transcript) flush() {
@@ -277,6 +278,12 @@ func (p *transcript) codex(source string, d object) {
 	var role, text string
 	switch source {
 	case "session_meta":
+		// A fork copies its parent's metadata in after its own: only the
+		// first says which thread this file is.
+		if p.sawMeta || d == nil {
+			return
+		}
+		p.sawMeta = true
 		p.Dir = str(d, "cwd")
 		p.ID = first(str(d, "id"), p.ID)
 		origin := str(d, "source")
