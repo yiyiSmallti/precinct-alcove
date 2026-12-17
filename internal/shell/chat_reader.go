@@ -122,7 +122,7 @@ func (s *Shell) readerKeys(v *wsView, tk *taskView) bool {
 		}
 	}
 	if !tk.side.folded && !tk.chat.editor.focused && !tk.chat.reader.finding {
-		if fp := s.previewOf(v); fp != nil && fp.meta.Kind == filepreview.KindPDF {
+		if fp := s.previewOf(v); fp != nil && (fp.meta.Kind == filepreview.KindPDF || fp.edit != nil) {
 			return false
 		}
 	}

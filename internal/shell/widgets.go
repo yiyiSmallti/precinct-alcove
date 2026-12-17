@@ -59,7 +59,7 @@ func listRow(c *ui.Context, pal *palette, key, label string, sel bool, fn func()
 // hintRow is a listRow whose page has a shortcut (⌘ and key): the
 // tooltip says it.
 func hintRow(c *ui.Context, pal *palette, key, label, shortcut string, sel bool, fn func()) bool {
-	r := ui.Row(c).Key(key).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(withKey(label, shortcut)).Transition(fade)
+	r := ui.Row(c).Key(key).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(shortcut).Transition(fade)
 	switch {
 	case sel:
 		r.Background(pal.selected)
@@ -482,6 +482,7 @@ func edgeFadeH(c *ui.Context, bg ui.Color, top bool, h float32) {
 func fadingPage(c *ui.Context, pal *palette, body func()) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		sc := ui.Scroll(c).Grow(1)
+		trackSetting(c, sc)
 		var inner ui.Element
 		outer := pageCards
 		pageCards = nil

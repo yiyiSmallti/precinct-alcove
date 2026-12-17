@@ -447,6 +447,7 @@ func (s *Shell) now(fn func()) {
 // meanwhile, and falls back to the first workspace or the settings page if
 // that fails. Without a credential the new task page says where to add one.
 func (s *Shell) Load() {
+	s.post(s.loadShortcuts)
 	if s.App != nil {
 		s.App.Terminals = s
 		s.loadIdlePreference()

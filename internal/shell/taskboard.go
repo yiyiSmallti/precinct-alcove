@@ -276,12 +276,13 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 	if hasRows {
 		s.boardFilter(c, pal, rows)
 		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(withKey(tx("搜索编号、标题、文件夹、执行者或对话正文"), "F"))
-		if c.Shortcut(ui.Cmd, ui.KeyF) {
+			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(s.shortcutTip(tx("搜索编号、标题、文件夹、执行者或对话正文"), "find"))
+		if s.boardFocus {
 			field.Focus()
 		}
 		submitted = field.Submitted()
 	}
+	s.boardFocus = false
 	if v := s.view(s.curWS); v != nil {
 		s.newEntryButton(c, pal, v)
 	} else if !s.preparing && button(c, btnPrimary, tx("添加工作区…")).Clicked() {
@@ -384,7 +385,7 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
 func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, tx("新任务"), tx("新建"))
-	main.Tooltip(withKey(fmt.Sprintf(tx("在「%s」里新建任务"), name), "N"))
+	main.Tooltip(s.shortcutTip(fmt.Sprintf(tx("在「%s」里新建任务"), name), "new"))
 	b.Tooltip(tx("交给谁，或新建终端任务"))
 	if main.Clicked() {
 		s.newTask(v.ws.ID)

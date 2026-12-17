@@ -594,7 +594,7 @@ func renderEditorFindBar(c *ui.Context, pal *palette, bar ui.Element, f *editor.
 	floatSurface(c, pal, bar).Padding(8).Gap(4).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			f.QueryInput(
-				textField(c, pal, f.Query(), btnS, true).Width(field).Placeholder("查找…"),
+				textField(c, pal, f.Query(), btnS, true).Width(field).Placeholder("查找…").Label("查找"),
 			)
 			count, cur := f.Matches()
 			status, col := "", t.TextMuted

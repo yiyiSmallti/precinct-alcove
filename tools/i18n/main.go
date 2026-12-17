@@ -49,6 +49,8 @@ var tables = map[string]string{
 	"shell/contacts.go":               "tipExecutor tipDelegates",
 	"shell/diffview.go":               "diffStatusLabels",
 	"shell/language.go":               "terminalStartup",
+	"shell/shortcuts.go":              "windowShortcuts",
+	"shell/shortcuts_view.go":         "shortcutFilters",
 	"shell/terminals.go":              "remoteTerminalErr codexWaits agyWaits",
 	"shell/artifacts_view.go":         "artifactKinds artifactTargets",
 	"shell/projectsecrets_view.go":    "projectSecretProviders",
