@@ -23,7 +23,7 @@ import (
 func TestSettingsGroups(t *testing.T) {
 	s, tt := newShell(t)
 	until(t, tt, s, func() bool { return s.page == PageSettings })
-	for _, g := range []string{"执行者与模型", "外观与通用"} {
+	for _, g := range []string{"执行者与模型", "设备与用量", "外观与通用"} {
 		if !tt.HasText(g) {
 			t.Errorf("no group %q; texts: %v", g, tt.Texts())
 		}
@@ -31,8 +31,7 @@ func TestSettingsGroups(t *testing.T) {
 	if tt.HasText("扩展") {
 		t.Errorf("the removed 扩展 group is still there; texts: %v", tt.Texts())
 	}
-	// 设备 and 用量 are pages on their own: no heading over them, or the
-	// directory would say each name twice.
+	// 设备 and 用量 share a heading, and a click opens each.
 	for _, tc := range []struct {
 		label string
 		tab   int

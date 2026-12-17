@@ -629,9 +629,10 @@ func (s *Shell) pluginView(c *ui.Context, pal *palette, name string) {
 		}
 		s.pluginRestart(c, r, st, known)
 	}})
-	// A narrower column than a list's: the detail is a few cards, and at a
-	// list's width they read as a strip across an empty sheet.
-	columnPage(c, pal, 600, func() {
+	// The page's one reading column, as settings and a plugin's own pages
+	// have: at a narrower one its few cards floated half-width in an empty
+	// sheet.
+	columnPage(c, pal, colW, func() {
 		// What the plugin is for comes first: its name and state, one line on
 		// what it does, the pages it brings and what it may do. Its settings
 		// wait below, or on the pages themselves.
@@ -889,7 +890,7 @@ func (s *Shell) pluginPageView(c *ui.Context, pal *palette, name, id string) {
 		})
 		return
 	}
-	columnPage(c, pal, 760, func() {
+	columnPage(c, pal, colW, func() {
 		s.settingsPageView(c, pal, name, *ct, false, false)
 	})
 }
