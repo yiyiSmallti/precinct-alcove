@@ -13,6 +13,8 @@ type giteaComment struct {
 	Path             string    `json:"path"`
 	Position         int       `json:"position"`
 	OriginalPosition int       `json:"original_position"`
+	// Resolver is who resolved the line's discussion, nil while it is open.
+	Resolver *giteaUser `json:"resolver"`
 }
 
 // A server may cap pages below the requested limit. Some endpoints also

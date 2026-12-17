@@ -32,6 +32,9 @@ const (
 // a call's arguments stop streaming). wake redraws when the next read is
 // due, so a session nobody touches still refreshes.
 type prState struct {
+	desk     *prWorkbench
+	watch    prWatchView
+	manual   bool
 	linkRead bool
 	linkURL  string
 	linkNum  int
@@ -75,7 +78,7 @@ func (s *Shell) prDir(v *wsView, tk *taskView) string {
 		// A workspace's branch is not the task's: only a task that sent a
 		// branch or opened a pull request there, or one in a worktree of its
 		// own, has a pull request to read rather than the workspace's.
-		if tk.meta.Worktree == nil && !tk.pr.pushed && tk.pr.linkURL == "" {
+		if tk.meta.Worktree == nil && !tk.pr.manual && !tk.pr.pushed && tk.pr.linkURL == "" {
 			return ""
 		}
 		return taskDir(v, tk)
@@ -92,8 +95,8 @@ var (
 	// git push and git -C <dir> push send a branch: git stash push does not,
 	// nor does any other subcommand that happens to be called push.
 	prPush   = regexp.MustCompile(`\bgit(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+push\b`)
-	prCreate = regexp.MustCompile(`\bgh\b.*\bpr\s+create\b`)
-	prURL    = regexp.MustCompile(`https?://\S+/(?:pulls?)/\d+`)
+	prCreate = regexp.MustCompile(`\b(?:gh\b.*\bpr|glab\b.*\bmr|az\b.*\brepos\s+pr)\s+create\b`)
+	prURL    = regexp.MustCompile(`https?://\S+/(?:pulls?|merge_requests|pull-requests|pullrequest)/\d+`)
 )
 
 // prCommands reads the task's tool calls it has not read yet for the folder
@@ -211,15 +214,17 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 	if every == 0 {
 		every = prEveryNone
 	}
-	if p.busy || (!p.at.IsZero() && time.Since(p.at) < every) {
+	if p.busy || (p.desk != nil && p.desk.busy) || (!p.at.IsZero() && time.Since(p.at) < every) {
 		return
 	}
 	p.busy = true
+	turn := userMessages(tk.session.Entries)
 	ws, id, known := v.ws.ID, tk.meta.ID, p.linkURL
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		pr, err := s.App.SessionPullRequest(ctx, ws, dir, known)
 		cancel()
+		watch, watchErr := s.App.UpdatePRWatch(ws, id, pr, turn, nil)
 		var linkErr error
 		linked := err == nil && pr != nil && pr.URL != "" && pr.URL != known
 		if linked {
@@ -227,6 +232,11 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 		}
 		s.post(func() {
 			p.busy, p.at = false, time.Now()
+			if p.linkURL != known || dir != s.prDir(v, tk) {
+				p.at = time.Time{}
+				return
+			}
+			p.watch = prWatchView{watch, watchErr}
 			switch {
 			case err != nil:
 				p.err, p.every = describe(err), prEveryOpen

@@ -27,25 +27,28 @@ func OpenBranchPR(ctx context.Context, dir, branch string, o Options) (bool, err
 	if err != nil || r.scheme != "https" && r.scheme != "http" {
 		return false, unknown
 	}
-	if r.host == "github.com" {
-		if o.GitHubCLI == nil {
+	c, err := connect(ctx, dir, r, o)
+	if err != nil || c == nil {
+		return false, unknown
+	}
+	switch c.Provider {
+	case "github":
+		if c.gh == "" {
 			return false, errNoCLI
 		}
-		gh, env := o.GitHubCLI(ctx)
-		if gh == "" {
-			return false, errNoCLI
-		}
-		raw, err := runGH(ctx, gh, env, dir, "pr", "list", "--repo", r.owner+"/"+r.name, "--state", "open", "--head", branch, "--limit", "1", "--json", "number")
+		raw, err := runGH(ctx, c.gh, c.env, dir, "pr", "list", "--repo", r.owner+"/"+r.name, "--state", "open", "--head", branch, "--limit", "1", "--json", "number")
 		var list []json.RawMessage
 		if err != nil || json.Unmarshal([]byte(raw), &list) != nil || list == nil {
 			return false, unknown
 		}
 		return len(list) != 0, nil
+	case Gitea:
+		_, open, err := c.g.find(ctx, "open", branch, r.owner+"/"+r.name)
+		return open, err
 	}
-	g, err := giteaFor(ctx, dir, r)
-	if err != nil || g == nil {
+	p, err := c.byBranch(ctx, branch, o)
+	if err != nil {
 		return false, unknown
 	}
-	_, open, err := g.find(ctx, "open", branch)
-	return open, err
+	return p != nil && p.State == "open", nil
 }

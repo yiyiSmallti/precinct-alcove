@@ -37,7 +37,7 @@ func TestGiteaCommentPages(t *testing.T) {
 	}))
 	defer server.Close()
 	g := gitea{api: server.URL, owner: "a", name: "b"}
-	pr, err := g.lookup(t.Context(), "", "https://example.test/a/b/pulls/7")
+	pr, err := g.lookup(t.Context(), "", "https://example.test/a/b/pulls/7", "a/b")
 	if err != nil {
 		t.Fatal(err)
 	}

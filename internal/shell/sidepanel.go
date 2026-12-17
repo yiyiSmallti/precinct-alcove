@@ -676,6 +676,10 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	if tk != nil {
 		s.refreshPR(v, tk)
 	}
+	if tk != nil && tk.pr.desk != nil && tk.pr.desk.open {
+		s.prWorkbenchPage(c, pal, v, tk)
+		return
+	}
 	if st.narrow || !s.sideShown(v) {
 		// No room for both (the switch in the title bar carries the column
 		// over the page), or folded away: the body keeps the page.
@@ -901,6 +905,9 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 // screen have no 任务概览 to say it.
 func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	paneBody(c, "side-changes", 0, func() {
+		if tk != nil {
+			s.prWorkbenchLink(c, pal, v, tk)
+		}
 		if tk.isTerminal() && tk.term != nil {
 			s.terminalChanges(c, pal, v, tk)
 			s.prCard(c, pal, v, tk)
