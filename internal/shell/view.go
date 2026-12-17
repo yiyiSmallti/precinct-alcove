@@ -111,6 +111,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.issuesView(c, pal) })
 		case s.page == PageCloister:
 			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
+		case s.page == PageArtifacts:
+			s.onSheet(c, pal, func() { s.artifactsView(c, pal) })
 		case s.page == extensionTools:
 			s.onSheet(c, pal, func() { s.extensionToolsView(c, pal) })
 		case strings.HasPrefix(s.page, extensionPage):
@@ -210,6 +212,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
 	s.schedulerSettings(c, pal)
+	s.projectSecretsSettings(c, pal)
 	s.voiceSettings(c, pal)
 	s.chatLinkSettings(c, pal)
 	s.updatesView(c, pal)

@@ -388,6 +388,7 @@ type App struct {
 	remotePlanState
 	memberClaimState
 	botStores
+	task41State
 	issuesState
 
 	// claims are runtimes of plugins' own profiles other plugins hold.
@@ -455,6 +456,7 @@ func New(cfg Config) (*App, error) {
 	a := &App{Layout: l, Identity: id, cfg: cfg, Catalog: catalog.FromModules(cfg.RuntimeModules)}
 	a.Vault = vault.New(filepath.Join(l.Root, "vault.bin"))
 	a.Creds = &credentials.Store{Path: l.Credentials(), Secrets: cfg.Secrets}
+	a.initTask41()
 	a.Sandboxes = a.newSandboxes()
 	if err := a.migrateModel(); err != nil {
 		a.pluginLog("host", "warn", fmt.Sprintf("moving the saved model onto its credential: %v", err))
@@ -468,7 +470,7 @@ func New(cfg Config) (*App, error) {
 		Log: func(msg string) { a.pluginLog("host", "info", msg) },
 	}
 	a.remote = newRemoteBroker(a, cfg.Answerer)
-	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.connectorReview, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a},
+	a.Bridge = &alrt.Bridge{Answerer: a.remote, Review: a.connectorReview, AuditLog: filepath.Join(l.Logs(), "decisions.jsonl"), Host: pluginHost{a}, Redact: a.RedactProjectSecrets,
 		Annotate: a.annotateDecision, OnDecision: a.exportDecision}
 	a.Export = &sessexport.Store{Dir: filepath.Join(l.Root, "session-export"), Secrets: a.knownSecrets}
 	a.Runtimes = &alrt.Manager{
@@ -947,6 +949,14 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 	if err := a.removeWorkspaceWorktrees(w, copies); err != nil {
 		return err
 	}
+	if a.ProjectSecrets != nil {
+		if err := a.ProjectSecrets.DeleteWorkspace(id); err != nil {
+			return err
+		}
+	}
+	if a.SecretResolver != nil {
+		a.SecretResolver.Invalidate(id)
+	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}
@@ -1095,13 +1105,26 @@ type runtimeCmd struct {
 	// on the default credential and its model.
 	botModel *BotModel
 	botBrain bool
+	// projectEnv and projectTuning carry a workspace's project secrets into
+	// the launch and restart an idle runtime when those values change.
+	projectEnv    []string
+	projectTuning string
 }
 
 func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string, wti *worktree.Info) (*alrt.Process, error) {
 	if w.Missing() {
 		return nil, fmt.Errorf("workspace folder %s is gone", w.Dir)
 	}
+	projectEnv, projectTuning, err := a.projectSecretLaunch(ctx, w.ID)
+	if err != nil {
+		if env, tuning, ok := a.runningProjectLaunch(w, kind, wti); ok {
+			projectEnv, projectTuning, err = env, tuning, nil
+		} else {
+			return nil, err
+		}
+	}
 	rc := runtimeCmd{kind: alrt.NormalizeKind(kind)}
+	rc.projectEnv, rc.projectTuning = projectEnv, projectTuning
 	var provEnv []string
 	native := false
 	provReadOnly := false
@@ -1385,6 +1408,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		return strings.EqualFold(key, "ALCOVE_PLUGIN_SKILL_DIRS") || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") ||
 			strings.EqualFold(key, PluginReadDirsEnv) || strings.EqualFold(key, MCPConfigEnv)
 	})
+	if len(rc.projectEnv) > 0 {
+		extra = append(extra, rc.projectEnv...)
+	}
 	if native {
 		// Native mode: no SOUL, no credential, no tuning or route env,
 		// no provider/model in initialize — the executor works as itself.
@@ -1410,6 +1436,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Owner:      owner,
 			ReadOnly:   rc.readOnly,
 			Permission: rc.permission,
+			Tuning:     rc.projectTuning,
+			Redact:     a.RedactProjectSecrets,
 			Env:        append([]string(nil), extra...),
 			HostEnv:    hostEnv,
 		})
@@ -1486,7 +1514,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Kind:      rc.kind, Command: rc.command, Args: rc.args, RouteGeneration: rc.routeGeneration,
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			BotMemory:     memory,
-			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint(),
+			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint() + rc.projectTuning,
+			Redact:        a.RedactProjectSecrets,
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
 			Permission:    rc.permission,
@@ -1566,7 +1595,8 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// The tool model, its credential and the SOUL hash are in the tuning:
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
-		Tuning:            effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint(),
+		Tuning:            effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint() + rc.projectTuning,
+		Redact:            a.RedactProjectSecrets,
 		Credential:        credID,
 		ChatGPTCredential: chatGPTCredential,
 		Permission:        rc.permission,
@@ -2066,6 +2096,17 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		// A bot's brain runs on the model its owner picked for it.
 		rc.botModel = a.botModelForDir(cwd)
 	}
+	if w, werr := a.Workspaces.ByDir(cwd); werr == nil && w != nil {
+		projectEnv, tuning, serr := a.projectSecretLaunch(ctx, w.ID)
+		if serr != nil {
+			if env, oldTuning, ok := a.runningProjectLaunch(w, kind, nil); ok {
+				projectEnv, tuning, serr = env, oldTuning, nil
+			} else {
+				return handle, serr
+			}
+		}
+		rc.projectEnv, rc.projectTuning = projectEnv, tuning
+	}
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {
 		return handle, err
@@ -2309,7 +2350,7 @@ func (a *App) pluginLog(plugin, level, msg string) {
 		return
 	}
 	defer f.Close()
-	b, _ := json.Marshal(map[string]string{"plugin": plugin, "level": level, "msg": netproxy.Redact(msg)})
+	b, _ := json.Marshal(map[string]string{"plugin": plugin, "level": level, "msg": netproxy.Redact(a.RedactProjectSecrets(msg))})
 	f.Write(append(b, '\n'))
 }
 

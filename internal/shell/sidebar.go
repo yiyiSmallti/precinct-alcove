@@ -957,6 +957,7 @@ func (s *Shell) morePages() []morePage {
 	out := []morePage{
 		{key: pageSkills, title: tx("技能"), ic: icSparkle, page: pageSkills, open: s.openSkills},
 		{key: pageMCP, title: "MCP", ic: icPlug, page: pageMCP, open: s.openMCP},
+		{key: PageArtifacts, title: tx("成果"), ic: icArtifact, page: PageArtifacts, open: s.openArtifacts},
 	}
 	for _, n := range s.pluginNav() {
 		n := n
