@@ -36,6 +36,8 @@ type Dictation struct {
 	lastVoice time.Time
 	lastAudio time.Time
 	lost      bool // the microphone stopped sending
+	closed    bool
+	work      sync.WaitGroup // the goroutines under way
 }
 
 // DictationRequest is where a dictation's text goes.
@@ -79,12 +81,12 @@ func (d *Dictation) State() DictationState {
 func (d *Dictation) Start(req DictationRequest, held bool) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.state.Phase.Active() {
+	if d.closed || d.state.Phase.Active() {
 		return false
 	}
-	ctx := d.beginLocked(req, PhaseStarting)
+	ctx, run := d.beginLocked(req, PhaseStarting), d.run
 	d.pcm, d.held, d.lost = nil, held, false
-	go d.record(ctx, d.run, req)
+	d.work.Go(func() { d.record(ctx, run, req) })
 	return true
 }
 
@@ -121,7 +123,7 @@ func (d *Dictation) stopLocked(run int) {
 	case d.state.Phase == PhaseListening:
 		session := d.session
 		d.session, d.state.Phase = nil, PhaseStopping
-		go d.finish(run, session)
+		d.work.Go(func() { d.finish(run, session) })
 	}
 }
 
@@ -137,13 +139,41 @@ func (d *Dictation) Cancel() {
 	d.dropLocked()
 }
 
+// CancelOpening gives up a microphone that is still opening, which has heard
+// nothing, and reports whether there was one.
+func (d *Dictation) CancelOpening() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.state.Phase != PhaseStarting {
+		return false
+	}
+	d.dropLocked()
+	return true
+}
+
+// Close gives up whatever is under way, for good, and waits at most wait for
+// it to have let go of the microphone and of the recording's file. Unlike
+// the other methods it calls back, so not under the caller's locks.
+func (d *Dictation) Close(wait time.Duration) {
+	d.mu.Lock()
+	d.closed = true
+	d.dropLocked()
+	d.mu.Unlock()
+	done := make(chan struct{})
+	go func() { d.work.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(wait):
+	}
+}
+
 func (d *Dictation) dropLocked() {
 	d.run++
 	if d.cancel != nil {
 		d.cancel()
 	}
 	if d.session != nil {
-		go d.session.Cancel()
+		d.work.Go(d.session.Cancel)
 	}
 	d.session, d.pcm, d.state = nil, nil, DictationState{Phase: PhaseIdle}
 }
@@ -155,8 +185,8 @@ func (d *Dictation) Retry() {
 	if d.state.Phase != PhaseError || len(d.pcm) == 0 {
 		return
 	}
-	ctx := d.beginLocked(d.state.DictationRequest, PhaseTranscribing)
-	go d.recognize(ctx, d.run, d.pcm)
+	ctx, run, pcm := d.beginLocked(d.state.DictationRequest, PhaseTranscribing), d.run, d.pcm
+	d.work.Go(func() { d.recognize(ctx, run, pcm) })
 }
 
 // fail ends run with err, which the voice settings solve when setup.

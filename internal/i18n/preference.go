@@ -16,10 +16,12 @@ func Load(root string) error {
 	}
 	err := fsutil.ReadJSON(filepath.Join(root, "ui-language.json"), &pref)
 	switch pref.Language {
-	case "en", "zh":
+	case "en", "zh", System:
 		Set(pref.Language)
 	default:
-		Set(System)
+		// Following the system waits until the English catalog covers every
+		// page. Until then only a reader who picked a language leaves Chinese.
+		Set("zh")
 	}
 	return err
 }

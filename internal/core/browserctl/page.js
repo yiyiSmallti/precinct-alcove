@@ -5,6 +5,14 @@ async (op, q, files, expectedURL) => {
   const state = window[Symbol.for('alcove.browser.refs')] ??= {
     ids: new WeakMap(), refs: new Map(), next: Math.floor(Math.random() * 1e9)
   }
+  // A password is the user's, also once the page shows it in the clear:
+  // a field that ever was a password's stays one.
+  const secrets = window[Symbol.for('alcove.browser.secrets')] ??= new WeakSet()
+  const secret = e => {
+    if (e.type === 'password' || /\b(current|new)-password\b/i.test(e.getAttribute?.('autocomplete')) || e.shadowRoot?.querySelector('input[type=password]')) secrets.add(e)
+    return secrets.has(e)
+  }
+  const hidden = [...document.querySelectorAll('input')].filter(secret)
   let target = q.element || q.selector
   const visible = el => {
     if (!el?.isConnected || el.closest('[hidden],[inert],[aria-hidden=true]')) return false
@@ -19,6 +27,8 @@ async (op, q, files, expectedURL) => {
       if (!el?.isConnected) throw Error('元素引用已失效，请重新获取快照')
       return [el]
     }
+    // Matching on the value would guess it bit by bit.
+    if (hidden.some(e => e.hasAttribute('value')) && /value|\\|@\s*(\*|node)|attribute\s*::/i.test(s)) throw Error('页面有密码框，选择器不能按 value 匹配')
     if (/^(xpath=|\/\/|\.\/\/|\(\/\/)/.test(s)) {
       const nodes = document.evaluate(s.replace(/^xpath=/, ''), document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE)
       return Array.from({length: nodes.snapshotLength}, (_, i) => nodes.snapshotItem(i)).filter(n => n.nodeType === 1)
@@ -41,7 +51,7 @@ async (op, q, files, expectedURL) => {
   const nameOf = (e, role, content) => {
     const named = e.getAttribute('aria-labelledby')?.split(/\s+/).map(id => document.getElementById(id)?.textContent).join(' ')
     return normalize(named || e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.alt ||
-      (e.tagName === 'INPUT' && role === 'button' && e.type !== 'file' ? e.value : '') ||
+      (e.tagName === 'INPUT' && role === 'button' && e.type !== 'file' && !secret(e) ? e.value : '') ||
       (content && e.tagName !== 'SELECT' ? e.innerText : '') || e.placeholder || e.title)
   }
   if (op === 'find') {
@@ -135,7 +145,7 @@ async (op, q, files, expectedURL) => {
         if (e.checked || e.getAttribute('aria-checked') === 'true') line += ' [checked]'
         if (e.selected || e.getAttribute('aria-selected') === 'true') line += ' [selected]'
         // What a field holds now, never a password's.
-        if (['textbox','searchbox','combobox','spinbutton','slider'].includes(role) && e.type !== 'password') {
+        if (['textbox','searchbox','combobox','spinbutton','slider'].includes(role) && !secret(e)) {
           const value = normalize(tag === 'SELECT' ? e.selectedOptions[0]?.text : e.value)
           if (value) line += ' [value=' + JSON.stringify(value) + ']'
         }
@@ -171,11 +181,24 @@ async (op, q, files, expectedURL) => {
     if (q.what === 'url') return {url:location.href}
     if (q.what === 'title') return {title:document.title}
     const e = el || body
+    const withheld = '密码框的内容不提供给 Agent，请让用户自己核对'
+    const markup = e => {
+      if (!hidden.some(s => s.hasAttribute('value') && e.contains(s))) return e.innerHTML
+      // Copied into a document without a window, where nothing of it runs.
+      const copy = document.implementation.createHTMLDocument('').importNode(e, true)
+      const from = e.querySelectorAll('*')
+      copy.querySelectorAll('*').forEach((c, i) => { if (secrets.has(from[i])) c.removeAttribute('value') })
+      return copy.innerHTML
+    }
     switch (q.what) {
       case 'text': { const text = e.innerText ?? e.textContent; return {text:text.slice(0, 500000), truncated:text.length > 500000} }
-      case 'html': { const html = e.innerHTML; return {html:html.slice(0, 500000), truncated:html.length > 500000} }
-      case 'attr': return {attr:e.getAttribute(q.name)}
-      case 'value': return {value:e.value ?? e.textContent}
+      case 'html': { const html = markup(e); return {html:html.slice(0, 500000), truncated:html.length > 500000} }
+      case 'attr':
+        if (q.name.toLowerCase() === 'value' && secret(e)) throw Error(withheld)
+        return {attr:e.getAttribute(q.name)}
+      case 'value':
+        if (secret(e)) throw Error(withheld)
+        return {value:e.value ?? e.textContent}
       case 'box': return {box:e.getBoundingClientRect().toJSON()}
     }
   }

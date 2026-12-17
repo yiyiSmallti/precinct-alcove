@@ -20,6 +20,8 @@ func TestBrowserWebKit(t *testing.T) {
  const log = (` + logScript + `)
  const assert = (v,reason) => { if (!v) throw Error(reason) }
  document.body.innerHTML = '<h1>Sample</h1><input aria-label="Name"><button>Go</button><select><option value="a">A</option><option value="b">B</option></select><input type="file">'
+ let trusted=0 // what tells the user's hand from the Agent's (shell's browser_records.js)
+ for (const type of ['pointerdown','keydown']) addEventListener(type,e=>{if(e.isTrusted)trusted++},true)
  const input = document.querySelector('input'), btn = document.querySelector('button')
  const snap = await run('snapshot',{})
  assert(snap.tree.includes('Sample'), snap.tree)
@@ -46,6 +48,28 @@ func TestBrowserWebKit(t *testing.T) {
  assert((await run('snapshot',{})).tree.includes('[value="hello"]'),'value shown')
  input.type='password'
  assert(!(await run('snapshot',{})).tree.includes('hello'),'password hidden')
+ const attempt = async (op,q) => { try { return JSON.stringify(await run(op,q)) } catch (e) { return '' } }
+ const pw = document.createElement('p')
+ pw.innerHTML = '<input id="pw" type="password" value="s3cret"><b>kept</b>'
+ document.body.append(pw)
+ const reads = async when => {
+   for (const q of [{what:'value',selector:'#pw'},{what:'attr',name:'VALUE',selector:'#pw'},{what:'count',selector:'#pw[value^=s]'},{what:'count',selector:'//p[input[starts-with(@value,"s")]]'}]) {
+     assert(await attempt('get',q)==='',when+' '+JSON.stringify(q))
+   }
+   const html = (await run('get',{what:'html'})).html
+   assert(html.includes('id="pw"') && html.includes('<b>kept</b>') && !html.includes('s3cret'),when+' html '+html)
+   assert(!JSON.stringify(await run('snapshot',{full:true})).includes('s3cret'),when+' snapshot')
+   pw.firstChild.setAttribute('role','button')
+   assert(!JSON.stringify(await run('snapshot',{full:true})).includes('s3cret'),when+' name')
+   pw.firstChild.removeAttribute('role')
+ }
+ await reads('password')
+ pw.firstChild.type='text'
+ await reads('shown')
+ log('reset')
+ await reads('handed back')
+ assert(pw.firstChild.getAttribute('value')==='s3cret','page changed')
+ pw.remove()
  input.type='text'
  await run('select',{selector:'select',value:'A'})
  assert(document.querySelector('select').value === 'a','select label')
@@ -100,6 +124,7 @@ func TestBrowserWebKit(t *testing.T) {
  assert(log('network',10).entries.some(e=>e.status===200),'network')
  log('capture_stop');console.warn('stop')
  assert(log('console',1).entries[0].text==='last','stop')
+ assert(trusted===0,'the Agent passed for the user')
  return 'passed'
  `
 	cmd := exec.CommandContext(ctx, "swift", "-module-cache-path", t.TempDir(), "-")

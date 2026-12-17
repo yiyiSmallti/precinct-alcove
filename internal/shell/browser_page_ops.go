@@ -153,25 +153,23 @@ func captureFullPage(ctx context.Context, page browserctl.Page, capture func() (
 	return map[string]any{"image": base64.StdEncoding.EncodeToString(buf.Bytes()), "mimeType": mime, "truncated": m.Full > full}, nil
 }
 
-// savePDF keeps the page as a PDF among the system's temporary files.
-func savePDF(page *mygo.Page) (any, error) {
-	data, err := page.PrintToPDF(mygo.PDFOptions{PageSize: mygo.PageA4, Background: true})
+// savePDF keeps the page as a PDF among the browser's temporary files, until
+// Alcove quits.
+func (s *Shell) savePDF(print func(mygo.PDFOptions) ([]byte, error)) (any, error) {
+	data, err := print(mygo.PDFOptions{PageSize: mygo.PageA4, Background: true})
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.CreateTemp("", "alcove-page-*.pdf")
+	dir, err := s.browserTemp("page-")
 	if err != nil {
 		return nil, err
 	}
-	_, err = f.Write(data)
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		os.Remove(f.Name())
+	path := filepath.Join(dir, "page.pdf")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		os.RemoveAll(dir)
 		return nil, err
 	}
-	return map[string]string{"path": f.Name()}, nil
+	return map[string]string{"path": path}, nil
 }
 
 // downloadDest checks where a download goes: a new file under the working
@@ -237,12 +235,12 @@ func keepDownload(dir, path, from string) error {
 
 // downloadFrom clicks an element and keeps the download that starts. settle
 // hears how it ended, and where the file downloaded to part was kept.
-func downloadFrom(ctx context.Context, page *mygo.Page, c browserctl.Command, approved string, settle func(part, path string, err error)) (out any, err error) {
+func (s *Shell) downloadFrom(ctx context.Context, tab *browserTab, c browserctl.Command, approved string, settle func(part, path string, err error)) (out any, err error) {
 	path, err := downloadDest(c.Root, c.Path)
 	if err != nil {
 		return nil, err
 	}
-	tmp, err := os.MkdirTemp("", "alcove-download-")
+	tmp, err := s.browserTemp("download-")
 	if err != nil {
 		return nil, err
 	}
@@ -252,15 +250,17 @@ func downloadFrom(ctx context.Context, page *mygo.Page, c browserctl.Command, ap
 	started := make(chan string, 1)
 	done := make(chan error, 1)
 	claimed := false // both callbacks run on the UI thread
-	offWill := page.OnWillDownload(func(e *mygo.DownloadEvent) {
+	tab.downloads.expect(func(e *mygo.DownloadEvent) bool {
 		if claimed {
-			return
+			return false
 		}
 		claimed = true
 		e.Path = part
 		started <- e.SuggestedName
+		return true
 	})
-	defer offWill()
+	defer tab.downloads.expect(nil)
+	page := tab.view.Page()
 	offDone := page.OnDownloadDone(func(d *mygo.Download) {
 		if d.Path == part {
 			select {
@@ -281,7 +281,7 @@ func downloadFrom(ctx context.Context, page *mygo.Page, c browserctl.Command, ap
 	select {
 	case suggested = <-started:
 	case <-wait.C:
-		return nil, errors.New("点击后 10 秒内没有开始下载")
+		return nil, errors.New("点击后 10 秒内没有开始下载；之后才开始的会另外问用户")
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

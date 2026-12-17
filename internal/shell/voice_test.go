@@ -17,6 +17,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 )
 
@@ -296,6 +298,124 @@ func TestVoiceEnterWaitsForTheWords(t *testing.T) {
 	}
 }
 
+// Enter while the microphone is still opening sends what is typed: nothing was
+// heard to wait for.
+func TestVoiceEnterWhileOpening(t *testing.T) {
+	s, _, _, _, _ := voiceShell(t, "没听到")
+	mic := &openingMic{ready: make(chan struct{})}
+	s.App.SetSpeechRecorder(mic)
+	var sent []string
+	input := ""
+	card := ui.NewTester(func(c *ui.Context) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		pal := useTheme(c, s.settings.Appearance)
+		pal.voice = s
+		s.voiceFrame(c, true)
+		composerCard(c, pal, composerSpec{input: &input, draft: "bot:x", lines: 1, send: func(text string) { sent = append(sent, text) }})
+	}, 800, 300)
+	card.Frame()
+	if err := card.Click("语音输入"); err != nil {
+		t.Fatal(err)
+	}
+	card.Frame()
+	card.Key(0, ui.KeyEnter)
+	if voicePhase(s) != speech.PhaseStarting || len(sent) != 0 {
+		t.Fatalf("Enter in an empty box: phase %v, sent %q", voicePhase(s), sent)
+	}
+	card.Type("先打的")
+	card.Key(0, ui.KeyEnter)
+	if voicePhase(s) != speech.PhaseIdle || !slices.Equal(sent, []string{"先打的"}) || input != "" {
+		t.Fatalf("phase %v, sent %q, the box holds %q", voicePhase(s), sent, input)
+	}
+	close(mic.ready)
+	until(t, card, s, func() bool { return !mic.isOpen() && mic.count() == 1 })
+}
+
+// openingMic takes until ready to open.
+type openingMic struct {
+	standInMic
+	ready chan struct{}
+}
+
+func (m *openingMic) Start(ctx context.Context, id string, onLevel func(speech.LevelSnapshot), onLimit func()) (speech.CaptureSession, error) {
+	<-m.ready
+	return m.standInMic.Start(ctx, id, onLevel, onLimit)
+}
+
+// The words of another try wait to be read, though the first was to be sent.
+func TestVoiceRetryDoesNotSend(t *testing.T) {
+	s, _, _, _, srv := voiceShell(t, "后来的")
+	srv.set(true)
+	var sent []string
+	input := "先打的"
+	card := ui.NewTester(func(c *ui.Context) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		pal := useTheme(c, s.settings.Appearance)
+		pal.voice = s
+		s.voiceFrame(c, true)
+		composerCard(c, pal, composerSpec{input: &input, draft: "bot:x", lines: 1, send: func(text string) { sent = append(sent, text) }})
+	}, 800, 300)
+	card.Frame()
+	card.Click("语音输入")
+	until(t, card, s, func() bool { return voicePhase(s) == speech.PhaseListening })
+	card.Key(0, ui.KeyEnter)
+	until(t, card, s, func() bool { return voicePhase(s) == speech.PhaseError })
+	card.Frame()
+	card.Key(0, ui.KeyEnter)
+	if !slices.Equal(sent, []string{"先打的"}) {
+		t.Fatalf("sent %q after the failure", sent)
+	}
+	srv.set(false)
+	card.Frame()
+	if err := card.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, card, s, func() bool { return input != "" })
+	card.Frame()
+	card.Frame()
+	if input != "后来的" || len(sent) != 1 {
+		t.Fatalf("the box holds %q, sent %q", input, sent)
+	}
+}
+
+// Words that were to be sent, whose box went off the page as they landed,
+// are not sent when it is back.
+func TestVoiceSendLapses(t *testing.T) {
+	s, tt, v, _, _ := voiceShell(t, "")
+	s.mu.Lock()
+	draft := "new:" + v.ws.ID
+	s.voice.sendNext = draft
+	s.landSpeech(speech.DictationRequest{Target: draft}, speech.TranscribeResult{Text: "没看过"})
+	armed := s.voice.sendNow
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	s.mu.Lock()
+	s.page = pageWS + v.ws.ID
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	if armed != draft || v.draft != "没看过" {
+		t.Fatalf("to send %q, the box holds %q", armed, v.draft)
+	}
+}
+
+// Quitting ends the recognition under way.
+func TestVoiceEndsOnQuit(t *testing.T) {
+	s, tt, _, mic, _ := voiceShell(t, "")
+	tt.Click("语音输入")
+	until(t, tt, s, func() bool { return voicePhase(s) == speech.PhaseListening })
+	s.HangUpTerminals()
+	if mic.isOpen() || voicePhase(s) != speech.PhaseIdle {
+		t.Fatalf("microphone open %v, phase %v", mic.isOpen(), voicePhase(s))
+	}
+	if s.dictation().Start(speech.DictationRequest{Target: "bot:x"}, false) {
+		t.Fatal("a dictation began while quitting")
+	}
+}
+
 // Escape is the dictation's before it is anything else's: it neither stops
 // the turn of another box nor leaves the settings.
 func TestVoiceEscapeComesFirst(t *testing.T) {
@@ -368,6 +488,48 @@ func TestVoiceAfterLeavingThePage(t *testing.T) {
 	if tt.Clipboard() != "别丢了" {
 		t.Fatalf("clipboard %q", tt.Clipboard())
 	}
+}
+
+// A conversation that went with its plugin, or a row that left the board, has
+// no box to show the words in, however lately it was drawn.
+func TestVoiceBoxGone(t *testing.T) {
+	s, tt, v, _, _ := voiceShell(t, "")
+	s.mu.Lock()
+	tk := &taskView{meta: tasks.Task{ID: "one", Runtime: "claude", Title: "一件事", UpdatedAt: time.Now()}, session: events.NewSession("one")}
+	v.tasks["one"] = tk
+	s.index[v.ws.ID] = append(s.index[v.ws.ID], tk.meta)
+	row := "t:" + v.ws.ID + "/one"
+	s.mu.Unlock()
+	land := func(draft, text string, gone bool) {
+		t.Helper()
+		s.mu.Lock()
+		var input *string
+		switch draft {
+		case "plugin:p":
+			input = &s.chat("p").input
+		default:
+			input = s.previewDraft(row)
+		}
+		s.voice.boxes[draft] = &voiceBox{input: input, frame: s.voice.frame, place: -1}
+		if gone {
+			delete(s.chats, "p")
+			delete(v.tasks, "one")
+		}
+		*input = ""
+		s.landSpeech(speech.DictationRequest{Target: draft}, speech.TranscribeResult{Text: text})
+		s.mu.Unlock()
+		tt.Frame()
+		if got := tt.Clipboard() == text; got != gone || !gone && *input != text {
+			t.Errorf("%s, gone %v: the box holds %q, the clipboard %q", draft, gone, *input, tt.Clipboard())
+		}
+	}
+	land("plugin:p", "甲", false)
+	land("preview:"+row, "乙", false)
+	land("plugin:p", "丙", true)
+	s.mu.Lock()
+	v.tasks["one"] = tk
+	s.mu.Unlock()
+	land("preview:"+row, "丁", true)
 }
 
 // Turning voice input on, agreeing to a service, and changing its address:

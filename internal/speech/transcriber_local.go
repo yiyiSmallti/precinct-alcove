@@ -90,7 +90,7 @@ func (l *LocalTranscriber) Transcribe(ctx context.Context, req TranscribeRequest
 		return "", err
 	}
 
-	wavPath, err := writeRecording(filepath.Join(l.SpeechRoot, "tmp"), req.PCM)
+	wavPath, err := writeRecording(recordingsDir(l.SpeechRoot), req.PCM)
 	if err != nil {
 		return "", err
 	}
@@ -171,18 +171,27 @@ func asciiTerms(terms []Term) []Term {
 // recordingMaxAge is when a recording left behind by a crash is deleted.
 const recordingMaxAge = time.Hour
 
-// writeRecording keeps the recording in dir, which only the user can read,
-// for whisper-cli to read; the caller deletes it.
-func writeRecording(dir string, pcm []int16) (string, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("创建临时音频文件失败：%w", err)
-	}
+func recordingsDir(speechRoot string) string { return filepath.Join(speechRoot, "tmp") }
+
+// SweepRecordings deletes the recordings a crash left under speechRoot.
+func SweepRecordings(speechRoot string) { sweepRecordings(recordingsDir(speechRoot)) }
+
+func sweepRecordings(dir string) {
 	old, _ := filepath.Glob(filepath.Join(dir, "rec-*.wav"))
 	for _, p := range old {
 		if info, err := os.Stat(p); err == nil && time.Since(info.ModTime()) > recordingMaxAge {
 			os.Remove(p)
 		}
 	}
+}
+
+// writeRecording keeps the recording in dir, which only the user can read,
+// for whisper-cli to read; the caller deletes it.
+func writeRecording(dir string, pcm []int16) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("创建临时音频文件失败：%w", err)
+	}
+	sweepRecordings(dir)
 	f, err := os.CreateTemp(dir, "rec-*.wav")
 	if err != nil {
 		return "", fmt.Errorf("创建临时音频文件失败：%w", err)

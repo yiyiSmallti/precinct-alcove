@@ -116,7 +116,7 @@ func (s *Shell) voiceSummary() string {
 	cfg := s.voice.cfg.Normalized()
 	switch {
 	case !cfg.Enabled:
-		return tx("已关闭")
+		return tx("未开启")
 	case cfg.Engine == speech.EngineOpenAI:
 		return tx("已开启 · 使用接口 ") + hostOf(cfg.Cloud.BaseURL)
 	}
