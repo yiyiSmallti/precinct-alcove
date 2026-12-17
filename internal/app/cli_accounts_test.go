@@ -28,12 +28,16 @@ func TestCLIAccountIsolation(t *testing.T) {
 		}
 	}
 	env, gen, err := cliEnvironment(acct, "fake", nil)
-	if err != nil || gen != "cli/"+acct.ID || !slices.Contains(env, "CLAUDE_CODE_OAUTH_TOKEN=fake") {
+	if err != nil || !strings.HasPrefix(gen, "cli/"+acct.ID+"/") || !slices.Contains(env, "CLAUDE_CODE_OAUTH_TOKEN=fake") {
 		t.Fatal("claude launch")
+	}
+	_, nextGen, _ := cliEnvironment(acct, "refreshed-token", nil)
+	if nextGen == gen {
+		t.Fatal("token change did not change launch generation")
 	}
 	bin, _ := os.Executable()
 	env, gen, err = cliEnvironment(cliusage.Account{Provider: cliusage.Codex, ID: "id", AccountID: "org"}, "fake", []string{"PRECINCT_RUNTIME_BIN=" + bin})
-	if err != nil || gen != "cli/id" || !slices.Contains(env, "ALCOVE_CODEX_TOKEN=fake") || !slices.Contains(env, "ALCOVE_CODEX_ACCOUNT=org") {
+	if err != nil || !strings.HasPrefix(gen, "cli/id/") || !slices.Contains(env, "ALCOVE_CODEX_TOKEN=fake") || !slices.Contains(env, "ALCOVE_CODEX_ACCOUNT=org") {
 		t.Fatal("codex launch")
 	}
 	b, _ := os.ReadFile(s.Path)

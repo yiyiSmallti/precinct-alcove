@@ -44,8 +44,8 @@ func (s *Shell) startCLILogin(provider string) {
 				s.notice = provider + " 登录失败：" + describe(err)
 				return
 			}
-			s.cliChange(func() error {
-				return s.App.CLI.AddAuth(provider, auth.Label, auth.AccountID, auth.AccessToken, auth.RefreshToken, auth.ExpiresAt)
+			s.cliChangeWith("已保存 "+provider+" 账号。", func() error {
+				return s.App.CLI.AddAuthUnique(provider, auth.Label, auth.AccountID, auth.AccessToken, auth.RefreshToken, auth.ExpiresAt)
 			})
 		})
 	}()

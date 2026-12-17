@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -188,8 +189,11 @@ func TestReadLocalAuthImportAndSystemQuota(t *testing.T) {
 	byProvider := map[string]Account{}
 	for _, a := range cfg.Accounts {
 		byProvider[a.Provider] = a
-		if a.RefreshParts == 0 || a.ExpiresAt < exp*1000 || a.Parts == 0 {
+		if a.RefreshParts != 0 || a.ExpiresAt < exp*1000 || a.Parts == 0 {
 			t.Fatal("imported metadata", a)
+		}
+		if _, err := store.Secrets.Get(a.refreshKey(0)); err == nil {
+			t.Fatal("import copied the CLI's single-use refresh token")
 		}
 	}
 	if a := byProvider[Codex]; a.AccountID != "acct-codex-1" || a.Label != "codex@example.com" {
@@ -213,5 +217,128 @@ func TestReadLocalAuthImportAndSystemQuota(t *testing.T) {
 	r := store.Quota(context.Background(), SystemAccount(Claude))
 	if r.Problem != "" || len(r.Windows) < 1 || r.Windows[0].Used != 42 || authHeader != "Bearer "+claudeToken || beta == "" {
 		t.Fatal(r, authHeader, beta)
+	}
+}
+
+func TestImportLocalSecondAccountAndUniqueNames(t *testing.T) {
+	home := t.TempDir()
+	claudeDir := filepath.Join(home, "claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	exp := time.Now().Add(2 * time.Hour).Unix()
+	store := Store{Path: filepath.Join(home, "accounts.json"), Secrets: &credentials.MemorySecrets{}}
+	for i, token := range []string{"sk-ant-oat-opaque-one", "sk-ant-oat-opaque-two"} {
+		put(t, filepath.Join(claudeDir, ".credentials.json"), `{"claudeAiOauth":{"accessToken":"`+token+`","refreshToken":"cli-refresh-`+fmt.Sprint(i)+`","expiresAt":`+fmt.Sprint(exp*1000)+`}}`)
+		if err := store.ImportLocal(Claude, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := store.Read()
+	if err != nil || len(cfg.Accounts) != 2 {
+		t.Fatal(cfg, err)
+	}
+	if cfg.Accounts[0].Label != "本机 Claude" || cfg.Accounts[1].Label != "本机 Claude 2" {
+		t.Fatal("imported labels", cfg.Accounts)
+	}
+	for _, a := range cfg.Accounts {
+		if a.RefreshParts != 0 {
+			t.Fatal("imported refresh token", a)
+		}
+	}
+}
+
+func TestImportLocalExpiredTokenDoesNotRefreshCLI(t *testing.T) {
+	home := t.TempDir()
+	claudeDir := filepath.Join(home, "claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	path := filepath.Join(claudeDir, ".credentials.json")
+	raw := `{"claudeAiOauth":{"accessToken":"expired-access","refreshToken":"cli-single-use-refresh","expiresAt":1}}`
+	put(t, path, raw)
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		fmt.Fprint(w, `{"access_token":"stolen","refresh_token":"stolen-refresh","expires_in":3600}`)
+	}))
+	defer srv.Close()
+	old := claudeRefreshURL
+	claudeRefreshURL = srv.URL
+	defer func() { claudeRefreshURL = old }()
+	store := Store{Path: filepath.Join(home, "accounts.json"), Secrets: &credentials.MemorySecrets{}}
+	if err := store.ImportLocal(Claude, ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := store.Read()
+	if _, err := store.Token(cfg.Accounts[0]); err == nil || !strings.Contains(err.Error(), "已过期") {
+		t.Fatal("expired imported token did not ask for re-import", err)
+	}
+	if requests != 0 {
+		t.Fatal("imported account refreshed the CLI's refresh token", requests)
+	}
+	after, _ := os.ReadFile(path)
+	if string(after) != raw {
+		t.Fatal("import changed the CLI login file")
+	}
+}
+
+func TestAddAuthUniqueAndRenamePreserveMetadata(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "accounts.json"), Secrets: &credentials.MemorySecrets{}}
+	for i, token := range []string{"opaque-token-one", "opaque-token-two"} {
+		if err := store.AddAuthUnique(Claude, "Claude 账号", "", token, "refresh-"+fmt.Sprint(i), time.Now().Add(time.Hour).UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := store.Read()
+	if err != nil || len(cfg.Accounts) != 2 {
+		t.Fatal(cfg, err)
+	}
+	if cfg.Accounts[0].Label != "Claude 账号" || cfg.Accounts[1].Label != "Claude 账号 2" {
+		t.Fatal("unique labels", cfg.Accounts)
+	}
+	if err := store.AddAuthUnique(Codex, "codex", "same-account", "opaque-codex", "", time.Now().Add(time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddAuthUnique(Codex, "codex", "same-account", "opaque-codex-2", "", time.Now().Add(time.Hour).UnixMilli()); err == nil {
+		t.Fatal("duplicate Codex identity accepted")
+	}
+	// Plant unknown fields on the first account row; renaming must keep them.
+	var raw map[string]json.RawMessage
+	b, _ := os.ReadFile(store.Path)
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(raw["Accounts"], &rows); err != nil {
+		t.Fatal(err)
+	}
+	rows[0]["FutureField"], _ = json.Marshal("keep-me")
+	raw["Accounts"], _ = json.Marshal(rows)
+	b, _ = json.Marshal(raw)
+	if err := os.WriteFile(store.Path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := cfg.Accounts[0]
+	if err := store.Rename(target, cfg.Accounts[1].Label); err == nil {
+		t.Fatal("rename accepted a duplicate label")
+	}
+	if err := store.Rename(target, "工作账号"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed, ok := after.Find(Claude, target.ID)
+	if !ok || renamed.Label != "工作账号" || renamed.Parts != target.Parts || renamed.RefreshParts != target.RefreshParts {
+		t.Fatal("renamed account", renamed, ok)
+	}
+	if tok, err := store.Token(renamed); err != nil || tok != "opaque-token-one" {
+		t.Fatal("rename lost token", tok, err)
+	}
+	current, _ := os.ReadFile(store.Path)
+	if !strings.Contains(string(current), `"FutureField": "keep-me"`) {
+		t.Fatal("rename dropped unknown field", string(current))
+	}
+	backup, _ := os.ReadFile(store.Path + ".bak")
+	if !strings.Contains(string(backup), "Claude 账号 2") {
+		t.Fatal("rename did not back up previous file")
 	}
 }

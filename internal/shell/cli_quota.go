@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/cliusage"
@@ -132,12 +133,12 @@ func (s *Shell) quotaStopped(v *wsView, t *taskView) {
 		return
 	}
 	expected := "cli/" + a.ID
-	if a.IsSystem() && provider == cliusage.Claude {
-		// Follow-machine Claude keeps the user's own CLI login and launch env.
+	if a.IsSystem() {
+		// Follow-machine keeps the user's own CLI login and launch env.
 		expected = ""
 	}
 	proc := s.App.Runtimes.ByID(t.runtimeID)
-	if proc == nil || proc.Spec.Owner != "" || proc.Spec.RouteGeneration != expected {
+	if proc == nil || proc.Spec.Owner != "" || !cliRouteMatches(proc.Spec.RouteGeneration, expected) {
 		return
 	}
 	if (u.cfg.AutoSwitch || u.cfg.Resume) && !t.quotaContinued {
@@ -148,6 +149,16 @@ func (s *Shell) quotaStopped(v *wsView, t *taskView) {
 	}
 	u.nextQuery = time.Time{}
 	s.checkQuota()
+}
+
+// Account launches append a token fingerprint to cli/<account id>, so a
+// refreshed token gets a fresh runtime. Matching the prefix keeps a running
+// turn's quota stop attached to its account.
+func cliRouteMatches(generation, base string) bool {
+	if base == "" {
+		return generation == ""
+	}
+	return generation == base || strings.HasPrefix(generation, base+"/")
 }
 
 func (s *Shell) validQuotaRetry(t *taskView, r *quotaRetry) bool {

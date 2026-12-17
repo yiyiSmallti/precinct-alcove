@@ -27,6 +27,7 @@ type cliStatus struct {
 	confirm                              string
 	saving, refreshing                   bool
 	addProvider, label, token, accountID string
+	renaming, renameText                 string
 	login                                *cliLoginUI
 	readings                             map[string]cliusage.Reading
 	nextQuery                            time.Time
@@ -57,6 +58,10 @@ func (s *Shell) loadCLI() {
 }
 
 func (s *Shell) cliChange(change func() error) {
+	s.cliChangeWith("", change)
+}
+
+func (s *Shell) cliChangeWith(done string, change func() error) {
 	u := &s.cli
 	if u.saving {
 		return
@@ -81,6 +86,9 @@ func (s *Shell) cliChange(change func() error) {
 			if err != nil {
 				s.notice = "用量设置未更新：" + describe(err)
 				return
+			}
+			if done != "" {
+				s.notice = done
 			}
 			if refresh {
 				u.nextQuery = time.Time{}
@@ -197,6 +205,7 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 	if s.page != PageSettings || s.prefs.tab != tabUsage || u.page != usageAccounts {
 		u.token = ""
 		u.addProvider = ""
+		u.renaming, u.renameText = "", ""
 	}
 	s.checkQuota()
 	hidden := u.cfg.Hidden

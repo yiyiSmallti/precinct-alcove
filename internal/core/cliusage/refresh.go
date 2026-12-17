@@ -20,7 +20,7 @@ var (
 const (
 	claudeOAuthClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 	codexOAuthClientID  = "app_EMoamEEZ73f0CkXaXp7hrann"
-	refreshMargin       = 60 * time.Second
+	refreshMargin       = 10 * time.Minute
 )
 
 func (s *Store) transport() http.RoundTripper {

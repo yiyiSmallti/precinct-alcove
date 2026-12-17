@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -95,7 +94,7 @@ func TestLoginCLIAccountBrowserFlow(t *testing.T) {
 	}
 }
 
-func TestCodexSystemLaunchUsesWrapperProvider(t *testing.T) {
+func TestCodexFollowMachineLeavesEnvironmentAndConfigUnchanged(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)
 	exp := time.Now().Add(2 * time.Hour).Unix()
@@ -106,22 +105,53 @@ func TestCodexSystemLaunchUsesWrapperProvider(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"tokens":{"access_token":"`+token+`","refresh_token":"follow-refresh"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	auth, ok := codexSystemAuth()
-	if !ok || auth.AccountID != "acct-follow" || auth.AccessToken != token {
-		t.Fatal(auth, ok)
-	}
-	bin, _ := os.Executable()
-	acct := cliusage.Account{ID: "system:" + cliusage.Codex, Provider: cliusage.Codex, Label: "跟随本机", AccountID: auth.AccountID}
-	env, gen, err := cliEnvironment(acct, auth.AccessToken, []string{"PRECINCT_RUNTIME_BIN=" + bin})
-	if err != nil || gen != "cli/system:"+cliusage.Codex ||
-		!slices.Contains(env, "ALCOVE_CODEX_TOKEN="+token) || !slices.Contains(env, "ALCOVE_CODEX_ACCOUNT=acct-follow") {
-		t.Fatal(env, gen, err)
-	}
-	// Expired machine login is not injected as a wrapper account.
-	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"tokens":{"access_token":"expired","refresh_token":"r","expires_at":1}}`), 0600); err != nil {
+	config := "model_provider = \"company-gateway\"\n"
+	configPath := filepath.Join(home, "config.toml")
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := codexSystemAuth(); ok {
-		t.Fatal("expired machine login accepted")
+	store := &cliusage.Store{Path: filepath.Join(t.TempDir(), "cli.json"), Secrets: &memSecrets{m: map[string][]byte{}}}
+	a := &App{CLI: store}
+	bin, _ := os.Executable()
+	env, gen, err := a.cliLaunch("codex-native", "", []string{"PRECINCT_RUNTIME_BIN=" + bin, "OPENAI_API_KEY=user-key"})
+	if err != nil || len(env) != 0 || gen != "" {
+		t.Fatal("follow-machine launch overrode environment", env, gen, err)
+	}
+	after, err := os.ReadFile(configPath)
+	if err != nil || string(after) != config {
+		t.Fatal("follow-machine launch changed config.toml", string(after), err)
+	}
+}
+
+func TestLoginClaudeOpaqueTokenGetsFallbackLabel(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	modules := t.TempDir()
+	writeFakeOAuthModule(t, modules, "anthropic.js", "Claude", "sk-ant-oat01-opaque-token", "claude-login-refresh")
+	a, err := New(Config{
+		DataDir: t.TempDir(), Node: node, RuntimeModules: modules,
+		Secrets: &memSecrets{m: map[string][]byte{}}, MeshListenAddr: "-",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := a.LoginCLIAccount(context.Background(), cliusage.Claude, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth.Label != "Claude 账号" || auth.RefreshToken != "claude-login-refresh" || auth.AccessToken != "sk-ant-oat01-opaque-token" {
+		t.Fatal("opaque Claude login", auth)
+	}
+	if err := a.CLI.AddAuthUnique(cliusage.Claude, auth.Label, auth.AccountID, auth.AccessToken, auth.RefreshToken, auth.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.CLI.AddAuthUnique(cliusage.Claude, auth.Label, auth.AccountID, "sk-ant-oat01-second", "claude-refresh-2", auth.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := a.CLI.Read()
+	if err != nil || len(cfg.Accounts) != 2 || cfg.Accounts[1].Label != "Claude 账号 2" {
+		t.Fatal(cfg, err)
 	}
 }

@@ -49,7 +49,7 @@ func (s *Shell) confirmCLI(c *ui.Context, key, label string, act func()) {
 
 func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 	u := &s.cli
-	ui.Text(c, "仅用于个人工作区的本机执行者，终端始终使用系统 CLI 登录。可登录、导入本机登录或手工添加账号；令牌保存在系统凭据库并自动刷新。每 5 分钟查询额度，跟随本机时读取本机 CLI 已登录账号的额度。").FontSize(12).TextColor(pal.subtle)
+	ui.Text(c, "仅用于个人工作区的本机执行者，终端始终使用系统 CLI 登录。浏览器登录的账号保存在系统凭据库并自动续期；导入本机登录或手工添加只保存当前访问令牌，不会自动续期。每 5 分钟查询额度，跟随本机时读取本机 CLI 已登录账号的额度。").FontSize(12).TextColor(pal.subtle)
 	for _, provider := range []string{cliusage.Claude, cliusage.Codex} {
 		active := u.cfg.Active[provider]
 		settingsGroup(c, pal, provider, func() {
@@ -79,6 +79,9 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 				ui.Column(c).Key(a.ID).Padding(12, 16).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, a.Label).FontSize(13).FontWeight(600).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
+						if smallUsableButton(c, btnGhost, "重命名", !u.saving).Clicked() {
+							u.renaming, u.renameText = a.ID, a.Label
+						}
 						if active == a.ID {
 							tag(c, pal, "当前")
 						} else {
@@ -86,12 +89,30 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 							s.confirmCLI(c, "remove-"+a.ID, "移除", func() { s.cliChange(func() error { return s.App.CLI.Remove(a) }) })
 						}
 					})
+					if u.renaming == a.ID {
+						prefRow(c, pal, "名称", "", func() {
+							textField(c, pal, &u.renameText, btnM, !u.saving).Grow(1).Label("账号名称")
+						})
+						ui.Row(c).Padding(8, 16).Gap(8).Children(func() {
+							label := strings.TrimSpace(u.renameText)
+							if smallUsableButton(c, btnPrimary, "保存名称", !u.saving && label != "" && label != a.Label).Clicked() {
+								u.renaming, u.renameText = "", ""
+								s.cliChange(func() error { return s.App.CLI.Rename(a, label) })
+							}
+							if smallButton(c, btnGhost, "取消").Clicked() {
+								u.renaming, u.renameText = "", ""
+							}
+						})
+					}
 					r := u.readings[a.ID]
 					ink := c.Theme().TextMuted
 					if full, _ := r.Exhausted(time.Now()); full {
 						ink = c.Theme().Danger
 					}
 					ui.Text(c, quotaText(r)).FontSize(12).TextColor(ink)
+					if a.RefreshParts == 0 {
+						ui.Text(c, "仅保存访问令牌，不会自动续期；过期后请重新导入或重新添加。").FontSize(12).TextColor(pal.subtle)
+					}
 				})
 			}
 			if run := u.login; run != nil && run.provider == provider {
@@ -115,9 +136,10 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 						s.startCLILogin(provider)
 					}
 					if smallUsableButton(c, btnGhost, "导入本机登录", !u.saving).Clicked() {
-						s.cliChange(func() error { return s.App.CLI.ImportLocal(provider, "") })
+						s.cliChangeWith("已导入本机登录的当前访问令牌，不会自动续期。", func() error { return s.App.CLI.ImportLocal(provider, "") })
 					}
 				})
+				ui.Text(c, "导入本机登录只复制当前访问令牌，不改动本机 CLI 的登录，也不会占用其刷新令牌；过期后请重新导入，或使用浏览器登录账号自动续期。").FontSize(12).TextColor(pal.subtle).Padding(0, 16, 8)
 				return
 			}
 			s.accountForm(c, pal, provider, "OAuth 访问令牌；可先在 CLI 登录后导入")
@@ -153,11 +175,9 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 		}
 	})
 	s.meterSettings(c, pal)
-	if len(u.cfg.Accounts) > 0 {
-		if smallUsableButton(c, btnSecondary, "刷新额度", !u.refreshing).Clicked() {
-			u.nextQuery = time.Time{}
-			s.checkQuota()
-		}
+	if smallUsableButton(c, btnSecondary, "刷新额度", !u.refreshing).Clicked() {
+		u.nextQuery = time.Time{}
+		s.checkQuota()
 	}
 }
 

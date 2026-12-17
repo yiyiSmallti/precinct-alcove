@@ -313,6 +313,18 @@ func (s *Store) Add(provider, label, accountID, token string) error {
 // AddAuth stores an account with an optional refresh token and expiry. The
 // access token and refresh token both live only in the system credential store.
 func (s *Store) AddAuth(provider, label, accountID, token, refresh string, expiresAt int64) error {
+	return s.addAuth(provider, label, accountID, token, refresh, expiresAt, false)
+}
+
+// AddAuthUnique is AddAuth for logins and imports whose display name was not
+// chosen by the user. A repeated name gets a numeric suffix instead of making
+// the newly authorized account impossible to keep; an existing account with
+// the same service identity is still rejected.
+func (s *Store) AddAuthUnique(provider, label, accountID, token, refresh string, expiresAt int64) error {
+	return s.addAuth(provider, label, accountID, token, refresh, expiresAt, true)
+}
+
+func (s *Store) addAuth(provider, label, accountID, token, refresh string, expiresAt int64, unique bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, old, err := s.load()
@@ -333,6 +345,9 @@ func (s *Store) AddAuth(provider, label, accountID, token, refresh string, expir
 		endpoints[provider] == "" ||
 		((provider == Codex || provider == "Gemini") && !validAccountID.MatchString(accountID)) {
 		return errors.New("请填写账号名称、有效的访问令牌和所需的账号 ID")
+	}
+	if unique {
+		label = uniqueAccountLabel(c, provider, label)
 	}
 	for _, a := range c.Accounts {
 		if a.Provider == provider && (a.Label == label || accountID != "" && a.AccountID == accountID) {
@@ -359,8 +374,74 @@ func (s *Store) AddAuth(provider, label, accountID, token, refresh string, expir
 	return err
 }
 
-// ImportLocal copies the installed CLI's current login into the account
-// store, including its refresh token when the CLI saved one.
+// uniqueAccountLabel keeps the requested name when it is free, or appends a
+// number so logins without an email (Claude's opaque tokens) can still add
+// several accounts without asking the user to invent a name first.
+func uniqueAccountLabel(c Config, provider, label string) string {
+	used := map[string]bool{}
+	for _, a := range c.Accounts {
+		if a.Provider == provider {
+			used[a.Label] = true
+		}
+	}
+	if !used[label] {
+		return label
+	}
+	for n := 2; ; n++ {
+		candidate := fmt.Sprintf("%s %d", label, n)
+		if !used[candidate] {
+			return candidate
+		}
+	}
+}
+
+// Rename changes only the display name, keeping the account's tokens and any
+// fields another version wrote beside them.
+func (s *Store) Rename(a Account, label string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, old, err := s.load()
+	if err != nil {
+		return err
+	}
+	label = strings.TrimSpace(label)
+	if label == "" || strings.ContainsAny(label, "\r\n\t\x00") {
+		return errors.New("请填写账号名称")
+	}
+	current, ok := c.Find(a.Provider, a.ID)
+	if !ok {
+		return errors.New("账号已更改")
+	}
+	if current.Label == label {
+		return nil
+	}
+	for _, other := range c.Accounts {
+		if other.Provider == a.Provider && other.ID != a.ID && other.Label == label {
+			return errors.New("已有同名账号，请使用其他名称")
+		}
+	}
+	rows := rawAccounts(old)
+	for i, raw := range rows {
+		var ident struct{ ID, Provider string }
+		if json.Unmarshal(raw, &ident) != nil || ident.ID != a.ID || ident.Provider != a.Provider {
+			continue
+		}
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &row); err != nil || row == nil {
+			return errors.New("账号记录损坏，未覆盖原文件")
+		}
+		row["Label"], _ = json.Marshal(label)
+		b, _ := json.Marshal(row)
+		rows[i] = b
+		return s.save(old, map[string]any{"Accounts": rows})
+	}
+	return errors.New("账号已更改")
+}
+
+// ImportLocal copies only the installed CLI's current access token. The CLI's
+// refresh token is single-use: copying it would let Alcove and the CLI refresh
+// the same grant and invalidate each other's login, so it stays with the CLI
+// and imported accounts do not auto-renew.
 func (s *Store) ImportLocal(provider, label string) error {
 	auth, err := ReadLocalAuth(provider)
 	if err != nil {
@@ -369,7 +450,7 @@ func (s *Store) ImportLocal(provider, label string) error {
 	if strings.TrimSpace(label) == "" {
 		label = auth.Label
 	}
-	return s.AddAuth(provider, label, auth.AccountID, auth.AccessToken, auth.RefreshToken, auth.ExpiresAt)
+	return s.AddAuthUnique(provider, label, auth.AccountID, auth.AccessToken, "", auth.ExpiresAt)
 }
 
 func rawAccounts(old []byte) []json.RawMessage {
