@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -162,6 +164,7 @@ type Process struct {
 	held      bool
 	prompting int             // session/prompt requests awaiting acknowledgement
 	busy      map[string]bool // sessions currently running
+	worked    map[string]bool // sessions that ran a turn in this process
 	inflight  int             // requests Alcove is waiting on (prompts included)
 	idle      *time.Timer
 	idleGen   int       // bumps whenever the idle timer is reset or dropped
@@ -473,6 +476,14 @@ func (p *Process) Running() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Worked lists the sessions that ran a turn in this process, running or
+// not: the ones it holds open.
+func (p *Process) Worked() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Sorted(maps.Keys(p.worked))
 }
 
 // IdleExit is when the process exits unless something happens first;
@@ -825,6 +836,10 @@ func (p *Process) Notify(method string, params json.RawMessage) {
 		p.mu.Lock()
 		if st.Status == "running" {
 			p.busy[st.SessionID] = true
+			if p.worked == nil {
+				p.worked = map[string]bool{}
+			}
+			p.worked[st.SessionID] = true
 		} else {
 			delete(p.busy, st.SessionID)
 		}

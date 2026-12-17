@@ -362,6 +362,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
 			}
+			// The tree's own menu has these too.
 			iconButton(c, pal, icFolder, tx("用…打开"), false).PopoverMenuButton(func(m *ui.Menu) { s.previewOpenMenu(m, fp) })
 			if s.OpenPath != nil && iconButton(c, pal, icOpen, tx("用默认程序打开"), false).Clicked() {
 				path := fp.path

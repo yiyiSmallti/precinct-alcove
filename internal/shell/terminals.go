@@ -175,6 +175,8 @@ type termState struct {
 	// nextSend is when a message may be pasted: after the Enter of the
 	// one before.
 	nextSend time.Time
+	// draft is what the user typed into the terminal and did not send.
+	draft *termsess.Draft
 	// needsTerminal is set while the TUI waits on the user for something
 	// the conversation cannot draw; why says what, as far as Alcove knows.
 	needsTerminal bool
@@ -914,6 +916,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			return false // the terminal clears itself
 		},
 	}
+	draft := &termsess.Draft{}
 	started := s.configureTerminal(&opts)
 	var marked *app.MarkedConn
 	switch pty := conn.(type) {
@@ -932,6 +935,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			return pty.Clear(c)
 		}
 	}
+	watchDraft(&opts, conn, draft)
 	term, err = vterm.New(opts)
 	if marked != nil {
 		marked.Attach(term)
@@ -947,8 +951,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		return
 	}
 	started(term)
+	if conn == nil {
+		draft.SetAltQuery(func() bool { return termsess.AltScreen(term.Snapshot()) })
+	}
 	ts.closeHistory()
-	ts.term, ts.hooks, ts.marks = term, server, marks
+	ts.term, ts.hooks, ts.marks, ts.draft = term, server, marks, draft
 	ts.byAlcove = false
 	ts.ptyID = ptyID
 	s.portBindTerminal(wsID, taskID, ptyID)
@@ -1989,7 +1996,9 @@ func (s *Shell) terminalPaste(v *wsView, tk *taskView, pastes []string, switchIf
 	}
 	enterAt := at + 80*time.Millisecond + time.Duration(len(pastes)-1)*40*time.Millisecond
 	ts.nextSend = now.Add(enterAt + 70*time.Millisecond)
-	time.AfterFunc(enterAt, func() { term.Send([]byte("\r")) })
+	draft := ts.draft
+	seen := progstatus.Supported || ts.link != nil
+	time.AfterFunc(enterAt, func() { term.Send([]byte("\r")); sentApart(draft, []byte("\r"), seen) })
 	tk.meta.UpdatedAt = time.Now().UTC()
 }
 

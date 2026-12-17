@@ -60,6 +60,7 @@ var tables = map[string]string{
 	"shell/onboarding_view.go":        "onboardingStepTitles onboardingProviders",
 	"shell/uninstall_view.go":         "uninstallCategories",
 	"app/guidance.go":                 "EvaluateSetupGuide ContextualTips",
+	"shell/mail_view.go":              "mailWords",
 }
 
 // promptTables hold {label, prompt} rows: only the label is UI copy.

@@ -98,6 +98,8 @@ type hostTerm struct {
 	since   time.Time  // when it started, to find codex's transcript
 	ready   bool       // the program took its first hook (it reads input now)
 	input   sync.Mutex // one paste-and-Enter at a time
+	// draft is what was typed into it (Input) and not sent.
+	draft termsess.Draft
 	// ended is done once the program's end is recorded, the transcript
 	// read for the last time and every admitted hook answered: nothing of
 	// the session writes after it. Hook admission and the end are ordered
@@ -121,6 +123,21 @@ type hostTerm struct {
 	ledgerUntil int64
 	ledgerReady bool
 	ports       *hostTermPorts // what it tells the port panel
+}
+
+// draftMarked lets the session's draft see the program's output. Its input
+// reaches the draft from Input, so it is not counted here again.
+type draftMarked struct {
+	*MarkedConn
+	d *termsess.Draft
+}
+
+func (m draftMarked) Read(p []byte) (int, error) {
+	n, err := m.MarkedConn.Read(p)
+	if n > 0 {
+		m.d.Output(p[:n])
+	}
+	return n, err
 }
 
 // hostLedger is a session's queue of ledger writes. Its drain is counted in
@@ -394,7 +411,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 			return "", err
 		}
 		marked = &MarkedConn{Conn: conn, Book: t.marks}
-		opts = vterm.Options{Conn: marked}
+		opts = vterm.Options{Conn: draftMarked{MarkedConn: marked, d: &t.draft}}
 	}
 	opts.Scrollback = prefs.Scrollback()
 	opts.OnNotify = func(title, body string) { t.marks.Notify(title, body) }
@@ -418,6 +435,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", err
 	}
 	t.term, t.hooks = term, server
+	if conn == nil {
+		t.draft.SetAltQuery(func() bool { return termsess.AltScreen(term.Snapshot()) })
+	}
 	if marked != nil {
 		marked.Attach(term)
 	}
@@ -1250,7 +1270,7 @@ func conversationSnapshot(t *hostTerm) events.Snapshot {
 
 func (h *HostTerminals) info(t *hostTerm) mesh.TerminalSessionInfo {
 	return mesh.TerminalSessionInfo{WorkspaceID: t.ws, SessionID: t.id, Program: t.program, Status: t.status,
-		Alive: !t.exited, Ready: !t.exited && t.ready, NeedsTerminal: t.status == "waiting", Why: t.why}
+		Alive: !t.exited, Ready: !t.exited && t.ready, NeedsTerminal: t.status == "waiting", Draft: !t.exited && t.draft.Held(), Why: t.why}
 }
 
 func (h *HostTerminals) push(t *hostTerm) {
@@ -1299,7 +1319,7 @@ func (h *HostTerminals) running(sessionID string) *hostTerm {
 
 // RemoteTerminalSend implements TerminalHost: text as a bracketed paste,
 // then Enter, as a window sends it.
-func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text string) error {
+func (h *HostTerminals) RemoteTerminalSend(ctx context.Context, _, sessionID, text string) error {
 	t := h.running(sessionID)
 	if t == nil {
 		return errors.New("终端会话不在运行")
@@ -1322,9 +1342,13 @@ func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text
 	}
 	t.input.Lock()
 	defer t.input.Unlock()
+	if IsUnattended(ctx) && t.draft.Held() {
+		return ErrTerminalDraft
+	}
 	t.term.Paste(text)
 	time.Sleep(40 * time.Millisecond)
 	t.term.Send([]byte("\r"))
+	t.draft.Write([]byte("\r"))
 	return nil
 }
 
@@ -1337,6 +1361,7 @@ func (h *HostTerminals) Input(sessionID string, data []byte) error {
 	t.input.Lock()
 	defer t.input.Unlock()
 	t.term.Send(data)
+	t.draft.Write(data)
 	return nil
 }
 

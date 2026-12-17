@@ -956,6 +956,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			s.openCardDiscussion(c, r)
 			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
+			s.rowMail(c, pal, r)
 			if task := r.panel; task != nil {
 				switch {
 				case task.Offline:

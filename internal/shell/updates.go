@@ -251,6 +251,7 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 				s.updateDeviceSettings(func(st *app.Settings) { st.AcceptRemoteTasks = on })
 			}
 		})
+		s.mailPref(c, pal)
 		prefRow(c, pal, tx("防止睡眠"), "", func() {
 			on := s.updates.keepAwake.Load()
 			if toggle(c, &on).Label(tx("有任务在跑时不睡眠")).Changed() {

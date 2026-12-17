@@ -446,6 +446,7 @@ type App struct {
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
 	dispatch dispatchState
+	mail     mailState // mail.go
 	// delivery is the coding tasks' commit/publish service (codedelivery.go).
 	delivery *codeDelivery
 	inbox    inboxFiles
@@ -702,6 +703,7 @@ func (a *App) Start(ctx context.Context) error {
 	started.Wait()
 	a.startScheduler(ctx)
 	a.startControl(ctx)
+	a.startMail(ctx)
 	go a.runBots(ctx)
 	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
@@ -738,6 +740,7 @@ func (a *App) Close() {
 		a.Mesh.Close()
 	}
 	a.closeControl()
+	a.mailClose()
 	a.queueClose()
 	a.waitsClose()
 	if terms != nil {
@@ -1514,7 +1517,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if dir != "" {
 		mcpDir = dir
 	}
-	mcpConfig, err := a.runtimeMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool)
+	mcpConfig, err := a.buildMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool, !tool)
 	if err != nil {
 		return nil, err
 	}

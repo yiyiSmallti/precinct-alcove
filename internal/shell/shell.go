@@ -141,6 +141,7 @@ type Shell struct {
 	// clock is the window's time: nil for the wall clock (a test sets one).
 	clock         func() time.Time
 	updates       updatesState
+	mail          mailView      // mail_view.go
 	bots          botsState     // the contacts besides Index and their conversations
 	autos         automationsUI // the 自动化 page: the bots' schedule triggers
 	issues        issuesUI      // the Issue page: multi-provider issues and GitHub Projects

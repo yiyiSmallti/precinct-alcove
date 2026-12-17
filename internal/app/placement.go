@@ -48,6 +48,7 @@ func (a *App) placementFacts() *mesh.Placement {
 		p.Executors = append(p.Executors, mesh.ExecutorFact{Kind: pi.Kind, Title: pi.Title, Ready: pi.Ready})
 	}
 	p.Secrets, _ = a.BotSecrets()
+	p.Work = a.workFact()
 	wss, _ := a.Workspaces.All()
 
 	factsCache.mu.Lock()
@@ -334,7 +335,9 @@ func (a *App) rank(dv deviceView, b bots.Bot, c board.Card) (int, string) {
 		score += 4
 		reasons = append(reasons, "你上次给它的卡片指定过这台")
 	}
-	if f.Power != "battery" && f.Load < 0.5 {
+	busy, whyBusy := a.deviceBusy(dv)
+	score -= busy
+	if busy == 0 && f.Power != "battery" && f.Load < 0.5 {
 		score += 2
 		reasons = append(reasons, "它插着电、现在空闲")
 	}
@@ -344,6 +347,9 @@ func (a *App) rank(dv deviceView, b bots.Bot, c board.Card) (int, string) {
 	}
 	if len(reasons) == 0 {
 		reasons = append(reasons, "符合全部硬条件")
+	}
+	if whyBusy != "" {
+		reasons = append(reasons, whyBusy)
 	}
 	return score, strings.Join(reasons, "，")
 }
@@ -366,6 +372,9 @@ func (a *App) placements(ctx context.Context, b bots.Bot, c board.Card, needs Ha
 	sort.SliceStable(out.Candidates, func(i, j int) bool {
 		if out.Candidates[i].score != out.Candidates[j].score {
 			return out.Candidates[i].score > out.Candidates[j].score
+		}
+		if x, y := workOf(out.Candidates[i].Facts), workOf(out.Candidates[j].Facts); x != y {
+			return x < y
 		}
 		return out.Candidates[i].DeviceName < out.Candidates[j].DeviceName
 	})

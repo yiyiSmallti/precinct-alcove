@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,4 +97,20 @@ func waitCardAssigned(t *testing.T, a *app.App, id string) board.Card {
 		t.Fatalf("card %s was not assigned by the scheduler: %v", id, err)
 	}
 	return c
+}
+
+// mailAdapterLaunch is how the built-in mailbox's Node stdio adapter starts.
+// Personal workspaces get it beside their plugins' MCP servers.
+const mailAdapterLaunch = "--input-type=commonjs -e // Embedded stdio adapter. The desktop host owns the mailbox."
+
+// nodeLaunchKind tells the Node launches the standalone tests expect from
+// anything else (dsh, pnpm or an unexpected MCP server).
+func nodeLaunchKind(line, index string) string {
+	switch {
+	case strings.HasPrefix(line, index+" --home "):
+		return "index"
+	case strings.HasPrefix(line, mailAdapterLaunch):
+		return "mail"
+	}
+	return "other"
 }

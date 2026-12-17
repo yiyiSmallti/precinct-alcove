@@ -176,7 +176,9 @@ type Link struct {
 	*client
 	Info Info
 	// Marks, set before Follow, takes the commands the program's shell ran.
-	Marks   *termmarks.Book
+	Marks *termmarks.Book
+	// Output, set before Follow, sees the program's output as frames come.
+	Output  func([]byte)
 	done    chan struct{}
 	code    atomic.Int64
 	end     sync.Once
@@ -290,6 +292,9 @@ func (l *Link) Follow(t *vterm.Terminal, opts vterm.Options, report func(progsta
 			t.Resize(f.Cols, f.Rows)
 		}
 		if len(f.Data) > 0 {
+			if l.Output != nil {
+				l.Output(f.Data)
+			}
 			t.Feed(f.Data)
 		}
 		if f.Dir != "" {

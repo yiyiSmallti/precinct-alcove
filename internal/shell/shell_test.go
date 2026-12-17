@@ -98,6 +98,20 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 		}
 	})
 	s.Load()
+	// loadContacts reads the board in the background, which opens the
+	// scheduler's journal: let it finish before t.TempDir removes the data
+	// directory, or RemoveAll races the write and fails.
+	t.Cleanup(func() {
+		for {
+			s.mu.Lock()
+			done := !s.bots.loading && !s.bots.again
+			s.mu.Unlock()
+			if done {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
 	return s, ui.NewTester(s.View, 1100, 760)
 }
 
