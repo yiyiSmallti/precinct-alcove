@@ -965,24 +965,53 @@ func (s *Shell) marketNav() *navItem {
 func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	list := s.otherContacts()
 	_, canMake := s.maker()
-	if len(list) == 0 && !canMake {
+	canImport := s.App != nil && s.PickBotFile != nil
+	pendingImports := len(s.bots.imports)
+	if len(list) == 0 && !canMake && !canImport && pendingImports == 0 {
 		return
 	}
-	ui.Row(c).Height(26).Padding(4, 0, 0, 8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Height(26).Padding(4, 0, 0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
 		sideHeading(c, "Bot")
-		if !canMake {
-			return
+		if pendingImports > 0 {
+			label := fmt.Sprintf("待确认 %d", pendingImports)
+			b := ui.Row(c).Key("bots:pending-import").Padding(1, 6).Radius(radS).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip("查看待确认的导入或组织下发 Bot").Transition(fade)
+			if s.page == pageBotImport || b.Hovered() {
+				b.Background(pal.hover)
+			}
+			b.Children(func() {
+				ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(c.Theme().Accent)
+			})
+			if b.Clicked() {
+				s.page = pageBotImport
+				s.loadContacts()
+			}
 		}
-		b := ui.Row(c).Key("bots:new").Size(22, 22).Radius(radS).AlignItems(ui.Center).Justify(ui.Center).
-			Cursor(ui.CursorPointer).Focusable().Label("新 Bot").Tooltip("新 Bot").Transition(fade)
-		if b.Hovered() {
-			b.Background(pal.hover)
+		if canImport {
+			b := ui.Row(c).Key("bots:import").Padding(1, 6).Radius(radS).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Focusable().Label("导入 Bot").Tooltip("从 .alcovebot 文件导入 Bot").Transition(fade)
+			if b.Hovered() {
+				b.Background(pal.hover)
+			}
+			b.Children(func() {
+				ui.Text(c, "导入…").FontSize(11).TextColor(pal.subtle)
+			})
+			if b.Clicked() && !s.bots.importing {
+				s.importBotFile()
+			}
 		}
-		b.Children(func() {
-			ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
-		})
-		if b.Clicked() {
-			s.newBot()
+		if canMake {
+			b := ui.Row(c).Key("bots:new").Size(22, 22).Radius(radS).AlignItems(ui.Center).Justify(ui.Center).
+				Cursor(ui.CursorPointer).Focusable().Label("新 Bot").Tooltip("新 Bot").Transition(fade)
+			if b.Hovered() {
+				b.Background(pal.hover)
+			}
+			b.Children(func() {
+				ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
+			})
+			if b.Clicked() {
+				s.newBot()
+			}
 		}
 	})
 	if len(list) == 0 {

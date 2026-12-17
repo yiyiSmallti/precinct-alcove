@@ -53,8 +53,15 @@ type botsState struct {
 	// marking is set while a conversation is being marked read, by page.
 	marking map[string]bool
 	// drafts are the add-contact pages of bots Loom made, waiting on the
-	// owner; ticks the boxes ticked on them, by draft.
-	drafts []bots.Page
+	// owner; imports are staged .alcovebot / org-distributed bots; ticks
+	// are the boxes ticked on them, by draft.
+	drafts           []bots.Page
+	imports          []bots.Page
+	importOrgProblem string
+	importing        bool
+	importErr        string
+	// exports tracks .alcovebot export state on a bot's settings rail, by home/id.
+	exports map[string]*botExportState
 	// faces are the pictures owners uploaded, by home/id.
 	faces map[string]*ui.Bitmap
 	ticks map[string]map[string]bool
@@ -195,6 +202,8 @@ func (s *Shell) loadContacts() {
 		if s.App.Workshop != nil {
 			drafts = s.App.BotDraftPages()
 		}
+		imports := s.App.BotImportPages()
+		importOrgProblem := s.App.OrgBotsProblem()
 		var conv *bots.Conversation
 		for _, c := range list {
 			if botPage(c.Home, c.ID) == page {
@@ -205,6 +214,7 @@ func (s *Shell) loadContacts() {
 		}
 		s.post(func() {
 			s.bots.contacts, s.bots.board, s.bots.drafts, s.bots.faces = list, board, drafts, faces
+			s.bots.imports, s.bots.importOrgProblem = imports, importOrgProblem
 			s.bots.profiles = profiles
 			s.bots.dispatchers = dispatchers(list)
 			if conv != nil {
@@ -614,6 +624,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 				s.bots.auto = botAutomation{open: true, at: "09:00"}
 			}
 		}
+		s.botShareRail(c, pal, ct)
 	})
 }
 
@@ -1499,6 +1510,12 @@ func (s *Shell) newBot() {
 // on its own, unticked), the check and the trial run, and the owner's
 // 加为联系人 or 不要了.
 func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
+	s.botConfirmCard(c, pal, pg, false)
+}
+
+// botConfirmCard renders the add-contact confirmation card shared by Loom
+// drafts and imported / organisation-distributed bots.
+func (s *Shell) botConfirmCard(c *ui.Context, pal *palette, pg bots.Page, imported bool) {
 	t := c.Theme()
 	if s.bots.ticks == nil {
 		s.bots.ticks = map[string]map[string]bool{}
@@ -1518,7 +1535,7 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 	busy := s.bots.confirming == pg.Draft
 	face := app.Contact{ID: pg.ID, Name: pg.Name, Avatar: pg.Avatar}
 	castShadow(cardBox(c, pal, cardPlain).Key("draft:"+pg.Draft).Gap(12).Padding(16, 16).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest).Children(func() {
-		ui.Text(c, "加为联系人？").FontSize(12).FontWeight(600).TextColor(t.Accent)
+		ui.Text(c, botImportHeading(pg, imported)).FontSize(12).FontWeight(600).TextColor(t.Accent)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.botFace(c, face, 44)
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
@@ -1570,10 +1587,18 @@ func (s *Shell) draftPage(c *ui.Context, pal *palette, pg bots.Page) {
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if usableButton(c, btnPrimary, "加为联系人", !(busy || !pg.Check.OK)).Clicked() && !busy && pg.Check.OK {
-				s.confirmDraft(pg, ticks)
+				if imported {
+					s.confirmImport(pg, ticks)
+				} else {
+					s.confirmDraft(pg, ticks)
+				}
 			}
 			if usableButton(c, btnSecondary, "不要了", !busy).Clicked() && !busy {
-				s.declineDraft(pg)
+				if imported {
+					s.declineImport(pg)
+				} else {
+					s.declineDraft(pg)
+				}
 			}
 			if busy {
 				ui.Spinner(c)
