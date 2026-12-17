@@ -54,7 +54,7 @@ func (s *Shell) quickMenu(c *ui.Context, v *wsView, a *terminalTools) {
 			a.quick = quickEditor(termconfig.Command{Enter: true})
 		}
 		if m.Item("终端设置…").Chosen() {
-			s.page, s.prefs.tab = PageSettings, tabLook
+			s.page, s.prefs.tab = PageSettings, tabTerminalPage
 			s.setSectionOpen("look:terminal", true)
 		}
 	})

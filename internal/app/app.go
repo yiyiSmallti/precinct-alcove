@@ -240,6 +240,14 @@ type Settings struct {
 	// Onboarding and Tips hold first-run wizard, setup checklist, and contextual tips state.
 	Onboarding OnboardingSettings `json:"onboarding,omitzero"`
 	Tips       TipsSettings       `json:"tips,omitzero"`
+	// Each is declared in its own settings_*.go.
+	Terminal  TerminalOptions  `json:"terminalOptions,omitzero"`
+	Chat      ChatOptions      `json:"chatOptions,omitzero"`
+	Browser   BrowserOptions   `json:"browserOptions,omitzero"`
+	Git       GitOptions       `json:"gitOptions,omitzero"`
+	Interface InterfaceOptions `json:"interfaceOptions,omitzero"`
+	Diff      DiffOptions      `json:"diffOptions,omitzero"`
+	More      MoreOptions      `json:"moreOptions,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the

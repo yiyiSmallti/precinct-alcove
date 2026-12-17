@@ -226,7 +226,9 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 	s.editorSettings(c, pal)
+	s.editorExtraSettings(c, pal)
 	s.openWithSettings(c, pal)
+	s.moreSettings(c, pal)
 
 	soulSummary := tx("内置默认")
 	if s.soul.Custom {
