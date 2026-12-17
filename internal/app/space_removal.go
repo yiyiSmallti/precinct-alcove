@@ -33,6 +33,9 @@ func (a *App) dropReviewedCheckout(inv spaceInventory, w *workspace.Workspace, t
 	if warning != "" {
 		a.pluginLog("host", "warn", warning)
 	}
+	if err == nil {
+		a.clearChatFiles(t.Worktree.Dir(), w.Dir)
+	}
 	return err
 }
 

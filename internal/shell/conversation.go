@@ -243,6 +243,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 						tx("装好前不能发消息"), 1, false, func(string) {}, nil)
 					return
 				}
+				if s.chatActionCard(c, pal, v, tk) {
+					return
+				}
 				s.vaultCard(c, pal, v, tk)
 				s.layerSlips(c, pal, v, tk)
 				if !inline {
@@ -250,6 +253,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 				s.sessionNotice(c, v)
 				s.handedNotes(c, pal, v, tk)
+				s.forkedNote(c, pal, v, tk)
 				held := tk.meta.HeldBy != "" || tk.meta.HandedTo != ""
 				if tk.meta.HeldBy != "" {
 					noteBar(c, pal, icTerminal, tx("你正在终端里接手这个任务：期间它不接收输入。结束终端会话，或在那里「转成任务」，就交还给它。"), tx("去终端"), func() {
@@ -726,6 +730,9 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 				}
 				return
 			}
+			if s.sideQuestion(v, tk, full) {
+				return
+			}
 			if tk != nil && !queues {
 				tk.thread.toEnd(&tk.scroll)
 			}
@@ -841,6 +848,7 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if of == "" {
 			untold = false
 		}
+		from := i
 		i = j
 		if plan && onlyPlan(run) && !tk.decidedIn(of) {
 			continue // a turn that is only that plan draws nothing
@@ -851,6 +859,7 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		add("turn:"+run[0].Key, func() {
 			placed := map[int]bool{}
 			s.turnTrace(c, pal, v, tk, run, last, of, ch, placed, plan)
+			s.chatReplyActions(c, v, tk, from, j)
 			s.decidedLines(c, pal, tk, of, placed)
 		})
 		rows[len(rows)-1].run = run
@@ -928,6 +937,7 @@ func (s *Shell) userEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if text != "" {
 			userBubble(c, pal, text)
 		}
+		s.chatUserActions(c, v, tk, len(displayEntries(tk))-len(after)-1)
 	})
 }
 

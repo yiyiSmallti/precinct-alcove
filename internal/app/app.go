@@ -936,6 +936,7 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 	}
 	a.Tasks.RemoveWorkspace(id)
 	a.live.drop(id, "")
+	a.clearChatFiles(w.Dir, w.Dir)
 	// Conversations of an organization workspace are organization data:
 	// they do not stay once the workspace is gone (ADR 0013 §5).
 	a.exportRemove(id)

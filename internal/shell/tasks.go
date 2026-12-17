@@ -1057,6 +1057,10 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			t.prependQueued(text)
 		}
 	}
+	if s.chatRestoring(v, t) {
+		s.holdForRewind(v, t, text, mode, restoreOnErr)
+		return
+	}
 	if s.startErr != "" {
 		msg := tx("Alcove 没有正常启动，暂时不能执行任务：") + s.startErr
 		if t == nil {
@@ -1157,6 +1161,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 	copyCtx, copyDone := s.beginCopy(t)
 	meta := t.meta
 	wsRec := v.ws
+	capture := s.chatSupported(v, t) && !steerWhileRunning && !s.chatWorkspaceBusy(v, t)
 	s.saveTask(v, t)
 	go func() {
 		ctx := context.Background()
@@ -1243,6 +1248,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			index := alrt.NormalizeKind(rtKind) == alrt.KindIndex
 			opts := alrt.PromptOptions{Mode: mode}
 			if index {
+				if capture {
+					opts.MessageID = s.chatCheckpoint(wsRec.Dir, meta)
+				}
 				opts.PermissionMode = s.permissionNow(t)
 			}
 			_, err = p.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, opts)
@@ -1397,6 +1405,10 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 	if s.reviewSpaceRemoval(v, t, false) {
 		return
 	}
+	if t.branch != nil && t.branch.saving {
+		s.notice = tx("正在回退或分叉，请稍后再移除")
+		return
+	}
 	t.endWork("")
 	// A queued task goes at once: its queued prompt must be cancelled
 	// before it can start, not after the undo window.
@@ -1464,6 +1476,9 @@ func (s *Shell) forget(v *wsView, t *taskView) {
 
 func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	if discard && s.reviewSpaceRemoval(v, t, true) {
+		return
+	}
+	if t.branch != nil && t.branch.saving {
 		return
 	}
 	if s.isRemote() {

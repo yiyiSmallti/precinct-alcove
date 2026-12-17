@@ -60,7 +60,7 @@ func (s *Shell) spaceBlock(row app.SpaceRow) string {
 					return "有未保存的文件"
 				}
 			}
-			if spaceLaunching(t) || t.stopping || t.merging || t.run != nil || len(t.queued) > 0 || t.session.Running() || v.waiting(t) || t.term != nil && t.term.alive() {
+			if spaceLaunching(t) || t.branch != nil || t.stopping || t.merging || t.run != nil || len(t.queued) > 0 || t.session.Running() || v.waiting(t) || t.term != nil && t.term.alive() {
 				return "任务正在使用中"
 			}
 			if t.meta.Pinned || t.meta.UpdatedAt.After(row.Active) || t.meta.Placement.Visited.After(row.Active) {

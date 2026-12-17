@@ -282,6 +282,14 @@ package.json
 - 交接说明（`agents.Handoff.Brief`，不超过 24 KiB）：任务标题、原 Agent 与新 Agent、工作目录、要求先看目录现状（以目录为准、不重做不回退）、`git status --short`／`git diff --stat HEAD`／最近 5 条提交，以及之前的对话（用户原话保留、助手回复与工具调用截短；放不下时保留第一条用户消息和最近的部分）。原来是只有终端视图的 Agent 时，用它终端屏幕上的文字代替对话。
 - e2e：`internal/shell/agents_e2e_test.go`（假登录 shell、假 npm、假 qwen 与 faketerm 的 claude；报告 `e2e/report/agents.md`）。
 
+### 3.6 对话回退与分叉
+
+- 范围：本机个人工作区里用户自己的 Index 任务。dsh、Pi、Codex 等插件运行时的协议没有截断或复制会话的方法，终端会话的记录归那边的程序管；这些任务和组织工作区、插件发起的、交接过的、远程设备上的任务都不显示入口，`/side`、`/btw` 原样交给运行时。
+- 截取：`App.PlanChat` 把界面上的用户消息逐条与 Index 的 `events.jsonl` 对上，在某条用户消息之前切开，前半段原样作为新会话的日志（工具结果、压缩检查点都在）。对不上就拒绝。会话总是换新 id，因为运行中的 Index 进程记得旧会话。回退用新任务顶替原任务（保留 worktree、置顶与状态），分叉新增任务并以 `forkedFrom` 指回原任务，两者共用目录或 worktree。
+- `/side`、`/btw`：从最近一条已完成的回复分叉，把后面的文字作为第一条消息发给新任务。原任务正在回答时也能用。
+- 文件快照（`internal/core/chatcheckpoint`）：每条 Index 消息发送前保存一次，最多等 5 秒，失败不影响发送。Git 工作区用自己的索引把原始字节写成 `refs/alcove/checkpoints/*` 下的提交，不经过滤器，不动 HEAD 和用户的暂存区；被忽略的文件不保存也不还原。其它文件夹按内容哈希存在数据目录 `chat-checkpoints/` 下，跳过 `node_modules`、`.venv` 和内嵌仓库。大小和时间没变的文件不重读。上限 5 万个文件，Git 工作区 1 GiB，其它文件夹 256 MiB。每个目录留最近 50 到 60 份，删除 worktree 或移除工作区时清掉。
+- 还原：先列出改动供确认，写每个文件前再核对它没有变；原文件先备份到 `chat-checkpoints/<目录>/recovery/`（留最近 10 份），更新任务失败时放回。同一目录有别的任务在跑、Git 索引被锁、路径被链接或目录占用时不还原。同目录有别的任务在跑时发出的消息和运行中插入的消息没有快照。
+
 ## 4. 里程碑与任务
 
 - M0（验证周，已单列）。macOS 补测：在 Mac 基线机重跑验证周第 1、2 项（MyGo 冷启动与内存、中文输入法、dsh 安装与插件链路、SDK 回合），并核实 dsh 在 macOS 上的沙盒行为。
