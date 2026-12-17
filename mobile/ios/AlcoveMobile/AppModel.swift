@@ -25,10 +25,11 @@ final class AppModel {
     private(set) var activeID: String?
     let mail = MobileMail()
     private(set) var connectionEvents: [ConnectionEvent] = []
+    private var connectionIssue: ConnectionIssue?
     private(set) var link: Link = .idle {
         didSet {
             guard oldValue != link, let desk = active else { return }
-            connectionEvents.append(ConnectionEvent(desktop: desk.deviceName, link: link))
+            connectionEvents.append(ConnectionEvent(desktop: desk.deviceName, link: link, issue: connectionIssue))
             if connectionEvents.count > 150 { connectionEvents.removeFirst() }
         }
     }
@@ -99,11 +100,11 @@ final class AppModel {
             defer { pushBusy = false }
             do {
                 guard try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) else {
-                    pushStatus = "请在 iPhone 的系统设置中允许 AlcoveGO 发送通知。"
+                    pushStatus = String(localized: "请在 iPhone 的系统设置中允许 AlcoveGO 发送通知。")
                     return
                 }
             } catch {
-                pushStatus = "未能请求系统通知权限。"
+                pushStatus = String(localized: "未能请求系统通知权限。")
                 return
             }
             pushEnabled = true
@@ -131,7 +132,7 @@ final class AppModel {
         guard pushRequested, pushEnabled else { return }
         pushRequested = false
         guard let token else {
-            pushStatus = "无法注册 Apple 推送，请检查网络和应用签名。"
+            pushStatus = String(localized: "无法注册 Apple 推送，请检查网络和应用签名。")
             return
         }
         pushToken = token
@@ -185,9 +186,9 @@ final class AppModel {
             guard foreground, pushEnabled == enable else { continue }
             if enable {
                 let missed = targets.count - successes
-                pushStatus = missed > 0 ? "已登记 \(successes) 台，\(missed) 台尚未登记。重新打开 App 时会重试。" : "已在 \(successes) 台电脑登记。"
+                pushStatus = missed > 0 ? String(localized: "已登记 \(successes) 台，\(missed) 台尚未登记。重新打开 App 时会重试。") : String(localized: "已在 \(successes) 台电脑登记。")
             } else {
-                pushStatus = pushRevocations.isEmpty ? "" : "已在手机关闭；离线电脑会在重新连通时清除登记。"
+                pushStatus = pushRevocations.isEmpty ? "" : String(localized: "已在手机关闭；离线电脑会在重新连通时清除登记。")
             }
         }
     }
@@ -260,7 +261,13 @@ final class AppModel {
         )
     }
 
-    func finishPairing() { onboarding = false }
+    private(set) var verifyingPairing = false
+
+    func finishPairing() {
+        onboarding = false
+        verifyingPairing = false
+        if snapshot != nil { mail.drain(self) }
+    }
 
     // MARK: identity and trust
 
@@ -296,9 +303,9 @@ final class AppModel {
     /// Opens a fresh session strictly over direct TCP or P2P-punched QUIC,
     /// without ever falling back to a relay.
     func openDirectOnlySession() async throws -> RemoteSession {
-        guard let local = identity else { throw AlcoveError.refused("设备密钥未就绪") }
-        guard let desktop = active else { throw AlcoveError.refused("未选择已配对的电脑") }
-        if desktop.isDemo { throw AlcoveError.refused("演示模式不支持远程桌面") }
+        guard let local = identity else { throw AlcoveError.refused(String(localized: "设备密钥未就绪")) }
+        guard let desktop = active else { throw AlcoveError.refused(String(localized: "未选择已配对的电脑")) }
+        if desktop.isDemo { throw AlcoveError.refused(String(localized: "演示模式不支持远程桌面")) }
         return try await Connector.connectDirectOnly(local: local, to: desktop, account: account)
     }
 
@@ -325,19 +332,29 @@ final class AppModel {
         saveDesktops()
     }
 
+    private func acceptPairing(_ desk: TrustedDesktop, _ session: RemoteSession) throws {
+        guard !desktops.contains(where: { $0.id == desk.id && $0.publicKey != desk.publicKey }) else {
+            session.close()
+            throw AlcoveError.refused(String(localized: "电脑公钥已更改。请先核实设备并处理旧电脑的草稿和待发送消息，再忘记旧电脑后配对。"))
+        }
+        remember(desk)
+        select(desk.id, connect: false)
+        attach(session, desk: desk, generation: generation)
+    }
+
     /// Pairs with a desktop from its one-time code and switches to it.
     func pair(code: String) async throws -> TrustedDesktop {
         guard let identity else { throw AlcoveError.notConnected }
         let (desk, s) = try await Connector.pair(code: code.trimmingCharacters(in: .whitespacesAndNewlines), local: identity)
-        remember(desk)
-        select(desk.id, connect: false)
-        attach(s, desk: desk, generation: generation)
+        try acceptPairing(desk, s)
+        verifyingPairing = true
         return desk
     }
 
     /// Forgets a desktop on this phone. The desktop keeps trusting the phone
     /// until it is revoked there.
     func forget(_ id: String) {
+        if activeID == id { verifyingPairing = false }
         mail.forget(id)
         let forgotten = desktops.first { $0.id == id }
         if let forgotten, !forgotten.isDemo, let identity, pushEnabled || pushRevocations.contains(id) {
@@ -347,7 +364,7 @@ final class AppModel {
                     defer { connection.close() }
                     try await connection.registerPush(token: "")
                 } catch {
-                    notice = "未能从电脑撤回推送；可以在电脑上撤销这部手机的配对。"
+                    notice = String(localized: "未能从电脑撤回推送；可以在电脑上撤销这部手机的配对。")
                 }
             }
         }
@@ -386,10 +403,14 @@ final class AppModel {
         guard let desk = active, let identity, foreground else { return }
         disconnect()
         let gen = generation
+        connectionIssue = nil
         link = .connecting
         Task {
+            var failure: ConnectionIssue?
             do {
-                let (updated, s) = try await Connector.connect(desk, local: identity)
+                let (updated, s) = try await Connector.connect(desk, local: identity) { issue in
+                    failure = issue
+                }
                 guard gen == generation else { s.close(); return }
                 var kept = updated
                 kept.pairedAt = desk.pairedAt
@@ -397,6 +418,7 @@ final class AppModel {
                 attach(s, desk: kept, generation: gen)
             } catch {
                 guard gen == generation else { return }
+                connectionIssue = failure ?? ConnectionIssue(error, phase: .dial)
                 var rejected = false
                 if case AlcoveError.rejected = error { rejected = true }
                 var why = error.localizedDescription
@@ -454,8 +476,9 @@ final class AppModel {
                 break
             case .lost:
                 if self.online || self.link == .connecting {
+                    self.connectionIssue = ConnectionIssue(nil, phase: .networkLost, transport: self.session?.transport)
                     self.disconnect()
-                    self.link = .offline("当前无网络连接", rejected: false)
+                    self.link = .offline(String(localized: "当前无网络连接"), rejected: false)
                 }
             case .switched:
                 if case .offline(_, rejected: true) = self.link { return }
@@ -572,9 +595,7 @@ final class AppModel {
         defer { joining = nil }
         do {
             let (desk, s) = try await Connector.join(m, account: account, local: identity)
-            remember(desk)
-            select(desk.id, connect: false)
-            attach(s, desk: desk, generation: generation)
+            try acceptPairing(desk, s)
             return true
         } catch {
             notice = "连接「\(m.name)」失败：\(error.localizedDescription)"
@@ -593,8 +614,9 @@ final class AppModel {
 
     private func closed(_ err: Error?, generation gen: Int) {
         guard gen == generation else { return }
+        connectionIssue = ConnectionIssue(err, phase: .connected, transport: session?.transport)
         session = nil
-        link = .offline(err?.localizedDescription ?? "连接已断开", rejected: false)
+        link = .offline(err?.localizedDescription ?? String(localized: "连接已断开"), rejected: false)
         generation += 1
         scheduleRetry(generation)
     }
@@ -919,7 +941,7 @@ final class AppModel {
         let state = TerminalMirrorState(workspaceID: ws, sessionID: sid)
         terminalMirrors[sid] = state
         guard let s = session else {
-            state.fail("尚未连接到电脑")
+            state.fail(String(localized: "尚未连接到电脑"))
             return state
         }
         resubscribeTerminalMirror(state, on: s)

@@ -112,7 +112,34 @@ func TestMobileGitAndMerge(t *testing.T) {
 	if _, e := mobileGit(ctx, dir, mesh.MethodGitStage, mobileRequest{Paths: []string{"a b"}}); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := mobileGit(ctx, dir, mesh.MethodGitCommit, mobileRequest{Message: "initial"}); e != nil {
+	review := func() mobileRequest {
+		t.Helper()
+		result, err := mobileGit(ctx, dir, mesh.MethodGitStatus, mobileRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := result.(mobileResult)
+		return mobileRequest{Message: "initial", Branch: status["branch"].(string), Revision: status["revision"].(string)}
+	}
+	stale := review()
+	run("add", "other")
+	if _, e := mobileGit(ctx, dir, mesh.MethodGitCommit, stale); e == nil {
+		t.Fatal("unseen staged file committed")
+	}
+	run("rm", "--cached", "other")
+	run("branch", "-m", "different")
+	if _, e := mobileGit(ctx, dir, mesh.MethodGitCommit, stale); e == nil {
+		t.Fatal("wrong branch committed")
+	}
+	run("branch", "-m", "topic")
+	if err := os.WriteFile(filepath.Join(dir, "a b"), []byte("edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "a b")
+	if _, e := mobileGit(ctx, dir, mesh.MethodGitCommit, stale); e == nil {
+		t.Fatal("changed blob committed")
+	}
+	if _, e := mobileGit(ctx, dir, mesh.MethodGitCommit, review()); e != nil {
 		t.Fatal(e)
 	}
 	result, e := mobileGit(ctx, dir, mesh.MethodGitStatus, mobileRequest{})
@@ -133,14 +160,24 @@ func TestMobileGitAndMerge(t *testing.T) {
 		return
 	}
 	gh := filepath.Join(t.TempDir(), "gh")
-	if err := os.WriteFile(gh, []byte("#!/bin/sh\necho \"$*\" > args\n"), 0700); err != nil {
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\nif [ \"$2\" = view ]; then echo '{\"headRefOid\":\""+strings.Repeat("a", 40)+"\",\"baseRefName\":\"main\"}'; exit; fi\necho \"$*\" > args\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	req := mobileRequest{Head: strings.Repeat("a", 40), Number: 7, Strategy: "squash"}
+	req := mobileRequest{Head: strings.Repeat("a", 40), Number: 7, Base: "main", Strategy: "squash"}
 	if _, e = mobilePR(ctx, dir, gh, nil, mesh.MethodPRMerge, req); e == nil {
 		t.Fatal("no confirmation")
 	}
 	req.Confirmed = true
+	for _, base := range []string{"", "other"} {
+		req.Base = base
+		if _, e = mobilePR(ctx, dir, gh, nil, mesh.MethodPRMerge, req); e == nil {
+			t.Fatal("unconfirmed base")
+		}
+		if _, e = os.Stat(filepath.Join(dir, "args")); !os.IsNotExist(e) {
+			t.Fatal("merge ran")
+		}
+	}
+	req.Base = "main"
 	if _, e = mobilePR(ctx, dir, gh, nil, mesh.MethodPRMerge, req); e != nil {
 		t.Fatal(e)
 	}

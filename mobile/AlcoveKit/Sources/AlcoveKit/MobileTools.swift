@@ -30,6 +30,7 @@ public struct GitChange: Decodable, Identifiable, Sendable {
 
 public struct GitStatus: Decodable, Sendable {
     public var branch: String
+    public var revision: String?
     public var files: [GitChange]
 }
 
@@ -37,6 +38,7 @@ public struct PullRequest: Decodable, Identifiable, Sendable {
     public var number: Int
     public var title, body, url, headRefName, baseRefName, headRefOid: String
     public var isDraft: Bool
+    public internal(set) var checksBase: Bool?
     public var mergeable, reviewDecision: String?
     public var id: Int { number }
 }
@@ -92,8 +94,12 @@ public extension RemoteSession {
         _ = try await rpc.call("remote.git.stage", Params(workspaceId: workspace, paths: paths), as: RPCConnection.Empty.self)
     }
 
-    func commit(_ workspace: String, message: String) async throws {
-        _ = try await rpc.call("remote.git.commit", ["workspaceId": workspace, "message": message],
+    func commit(_ workspace: String, message: String, reviewed: GitStatus) async throws {
+        guard let revision = reviewed.revision, !revision.isEmpty else {
+            throw AlcoveError.refused(String(localized: "请先更新电脑端以校验提交内容"))
+        }
+        _ = try await rpc.call("remote.git.commit", ["workspaceId": workspace, "message": message,
+                               "branch": reviewed.branch, "revision": revision],
                                as: RPCConnection.Empty.self, timeout: 100)
     }
 
@@ -104,17 +110,26 @@ public extension RemoteSession {
     }
 
     func pullRequests(_ workspace: String) async throws -> [PullRequest] {
-        struct Reply: Decodable { let prs: [PullRequest] }
-        return try await rpc.call("remote.pr.list", ["workspaceId": workspace], as: Reply.self, timeout: 130).prs
+        struct Reply: Decodable { let prs: [PullRequest]; let checksBase: Bool? }
+        let reply = try await rpc.call("remote.pr.list", ["workspaceId": workspace], as: Reply.self, timeout: 130)
+        return reply.prs.map { pr in
+            var checked = pr
+            checked.checksBase = reply.checksBase
+            return checked
+        }
     }
 
     func merge(_ workspace: String, confirmedPR: PullRequest, strategy: String) async throws {
         struct Params: Encodable {
-            let workspaceId, head, strategy: String
+            let workspaceId, head, base, strategy: String
             let number: Int
             let confirmed = true
         }
-        let p = Params(workspaceId: workspace, head: confirmedPR.headRefOid, strategy: strategy, number: confirmedPR.number)
+        guard confirmedPR.checksBase == true else {
+            throw AlcoveError.refused(String(localized: "请先更新电脑端以校验合并目标"))
+        }
+        let p = Params(workspaceId: workspace, head: confirmedPR.headRefOid, base: confirmedPR.baseRefName,
+                       strategy: strategy, number: confirmedPR.number)
         _ = try await rpc.call("remote.pr.merge", p, as: RPCConnection.Empty.self, timeout: 130)
     }
 

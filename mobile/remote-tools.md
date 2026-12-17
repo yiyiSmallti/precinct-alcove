@@ -8,12 +8,12 @@ iOS 与 Android 在现有加密连接上使用这些 JSON-RPC 方法。方法名
 | remote.files.search | 读 | path、query | 同上，内容命中时有 line（从 1 开始）。递归搜索名称和 512 KiB 内的文本，跳过 node_modules。列表或搜索结果有 truncated 标记 |
 | remote.files.read | 读 | path | revision 与 text（UTF-8，至多 1 MiB），或 revision、mime 与 data（图片或 PDF，Base64，原始至多 6 MiB） |
 | remote.files.write | 写 | path、revision、text | 新 revision。只能修改已有文本，版本冲突需重新读取 |
-| remote.git.status | 读 | 无 | branch 和 files，每项为 path 与两列 status，沿用 Git porcelain v1 |
+| remote.git.status | 读 | 无 | branch、revision（分支、HEAD 与暂存内容的版本）和 files，每项为 path 与两列 status，沿用 Git porcelain v1 |
 | remote.git.stage | 写 | paths 字符串数组 | 指定文件，至多 500 项 |
-| remote.git.commit | 写 | message | 仅提交已暂存改动 |
+| remote.git.commit | 写 | message、branch、revision | 仅提交已审阅的暂存内容，版本不符时重新读取 |
 | remote.git.push | 写 | head 为当前分支名、confirmed 为 true | 确认后普通推送到 origin 的同名分支 |
-| remote.pr.list | 读 | 无 | prs，最多 50 条打开的 GitHub PR，含 number、title、body、url、headRefName、baseRefName、headRefOid、isDraft、mergeable、reviewDecision |
-| remote.pr.merge | 写 | number、head 为已审阅的 headRefOid、strategy 为 merge、squash 或 rebase、confirmed 为 true | 二次确认后才能发出。使用电脑已有的 GitHub CLI 及其凭据 |
+| remote.pr.list | 读 | 无 | checksBase 为 true 时支持校验合并目标。prs，最多 50 条打开的 GitHub PR，含 number、title、body、url、headRefName、baseRefName、headRefOid、isDraft、mergeable、reviewDecision |
+| remote.pr.merge | 写 | number、head 为已审阅的 headRefOid、base 为 baseRefName、strategy 为 merge、squash 或 rebase、confirmed 为 true | 二次确认后才能发出。使用电脑已有的 GitHub CLI 及其凭据 |
 | remote.terminal.start | 写 | program 为 shell | sessionId，后续用现有 terminal.watch 与 terminal.input |
 | remote.task.sendFiles | 写 | 与 remote.task.send 相同，另加 attachments 数组 | 复用任务发送返回值。附件为 name 和 Base64 的 data，最多 10 个、合计 8 MiB。终端不接受附件，旧宿主报方法不存在时请勿自动降级成纯文本 |
 

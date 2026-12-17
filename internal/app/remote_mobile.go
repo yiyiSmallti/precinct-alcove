@@ -42,6 +42,8 @@ type mobileRequest struct {
 	Confirmed   bool     `json:"confirmed"`
 	Number      int      `json:"number"`
 	Head        string   `json:"head"`
+	Base        string   `json:"base"`
+	Branch      string   `json:"branch"`
 	Strategy    string   `json:"strategy"`
 	Bot         string   `json:"bot"`
 	ID          string   `json:"id"`
@@ -353,10 +355,14 @@ func (a *App) mobileAttachments(text string, files []mesh.MobileAttachment) (str
 func mobileGit(ctx context.Context, dir, method string, r mobileRequest) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	var privateIndex string
 	run := func(args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs", "-c", "core.fsmonitor=false"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+		if privateIndex != "" {
+			cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+privateIndex)
+		}
 		out, err := cmd.Output()
 		if err != nil {
 			return "", fmt.Errorf("Git 操作失败，请在电脑上检查仓库、分支和凭据：%w", err)
@@ -375,19 +381,28 @@ func mobileGit(ctx context.Context, dir, method string, r mobileRequest) (any, e
 	}
 	switch method {
 	case mesh.MethodGitStatus:
+		branch, revision, err := mobileIndexVersion(run)
+		if err != nil {
+			return nil, err
+		}
 		raw, err := run("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
 		if err != nil {
 			return nil, err
 		}
-		branch, _ := run("branch", "--show-current")
+		if err = checkMobileIndex(run, branch, revision); err != nil {
+			return nil, err
+		}
 		rows := []mobileResult{}
 		for item := range strings.SplitSeq(raw, "\x00") {
-			if len(item) < 4 || !utf8.ValidString(item) {
+			if !utf8.ValidString(item) {
+				return nil, errors.New("文件名无法显示，请在电脑上提交")
+			}
+			if len(item) < 4 {
 				continue
 			}
 			rows = append(rows, mobileResult{"path": item[3:], "status": item[:2]})
 		}
-		return mobileResult{"branch": strings.TrimSpace(branch), "files": rows}, nil
+		return mobileResult{"branch": branch, "revision": revision, "files": rows}, nil
 	case mesh.MethodGitStage:
 		if len(r.Paths) == 0 || len(r.Paths) > 500 {
 			return nil, fs.ErrInvalid
@@ -401,6 +416,31 @@ func mobileGit(ctx context.Context, dir, method string, r mobileRequest) (any, e
 	case mesh.MethodGitCommit:
 		if strings.TrimSpace(r.Message) == "" || len(r.Message) > 8192 {
 			return nil, fs.ErrInvalid
+		}
+		// Commit from a private copy. A concurrent add after validation
+		// must not slip into the commit or be lost from the real index.
+		index, e := run("rev-parse", "--path-format=absolute", "--git-path", "index")
+		if e != nil {
+			return nil, e
+		}
+		src, e := os.Open(strings.TrimSuffix(index, "\n"))
+		if e != nil {
+			return nil, e
+		}
+		defer src.Close()
+		tmp, e := os.CreateTemp("", "alcove-mobile-index-*")
+		if e != nil {
+			return nil, e
+		}
+		defer os.Remove(tmp.Name())
+		_, e = io.Copy(tmp, src)
+		closeErr := tmp.Close()
+		if e != nil || closeErr != nil {
+			return nil, errors.Join(e, closeErr)
+		}
+		privateIndex = tmp.Name()
+		if err = checkMobileIndex(run, r.Branch, r.Revision); err != nil {
+			return nil, err
 		}
 		_, err = run("commit", "-m", r.Message)
 	case mesh.MethodGitPush:
@@ -424,13 +464,18 @@ func mobilePR(ctx context.Context, dir, gh string, env []string, method string, 
 	}
 	if method == mesh.MethodPRMerge {
 		_, err := hex.DecodeString(r.Head)
-		if !r.Confirmed || r.Number < 1 || len(r.Head) != 40 || err != nil {
+		if !r.Confirmed || r.Base == "" || r.Number < 1 || len(r.Head) != 40 || err != nil {
 			return nil, errors.New("请确认要合并的 PR 和版本")
 		}
 		switch r.Strategy {
 		case "merge", "squash", "rebase":
 		default:
 			return nil, fs.ErrInvalid
+		}
+		raw, err := runCLI(ctx, gh, env, dir, "pr", "view", strconv.Itoa(r.Number), "--json", "headRefOid,baseRefName")
+		var current struct{ HeadRefOid, BaseRefName string }
+		if err != nil || json.Unmarshal([]byte(raw), &current) != nil || current.HeadRefOid != r.Head || current.BaseRefName != r.Base {
+			return nil, errors.New("无法确认 PR 最新提交和目标分支，请刷新后重新确认")
 		}
 		_, err = runCLI(ctx, gh, env, dir, "pr", "merge", strconv.Itoa(r.Number), "--"+r.Strategy, "--match-head-commit", r.Head)
 		if err != nil {
@@ -442,7 +487,7 @@ func mobilePR(ctx context.Context, dir, gh string, env []string, method string, 
 	if err != nil || !json.Valid([]byte(raw)) || len(raw) > 6<<20 {
 		return nil, errors.New("无法读取 PR，请检查电脑上的 GitHub CLI 登录状态与仓库")
 	}
-	return mobileResult{"prs": json.RawMessage(raw)}, nil
+	return mobileResult{"prs": json.RawMessage(raw), "checksBase": true}, nil
 }
 
 // Keep fields a newer desktop may have added, including nested trigger fields.

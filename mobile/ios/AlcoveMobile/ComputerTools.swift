@@ -186,16 +186,7 @@ private struct AllDesktops: View {
     @State private var reports: [String: Summary] = [:]
     @State private var offline = Set<String>()
 
-    struct Summary {
-        var projects, tasks, running, waiting: Int
-        init(_ snapshot: RemoteSnapshot) {
-            projects = snapshot.workspaces.count
-            tasks = snapshot.tasks.values.reduce(0) { $0 + $1.count }
-            running = Set((snapshot.runningRuntimes ?? []).flatMap(\.running)).count
-            waiting = (snapshot.pendingApprovals ?? []).count + (snapshot.pendingQuestions ?? []).count
-                + snapshot.panelTasks.filter(\.waitsOnUser).count
-        }
-    }
+    typealias Summary = DesktopSummary
 
     var body: some View {
         let hosts = model.desktops.filter { !$0.isDemo }
@@ -233,7 +224,7 @@ private struct AllDesktops: View {
         await withTaskGroup(of: (String, Summary?).self) { group in
             for desk in hosts {
                 if desk.id == model.activeID, model.online, let snapshot = model.snapshot {
-                    reports[desk.id] = Summary(snapshot)
+                    reports[desk.id] = Summary(snapshot, terminals: Array(model.terminalInfos.values))
                     continue
                 }
                 group.addTask {
@@ -258,12 +249,12 @@ struct ConnectionEvent: Identifiable {
     let desktop: String
     let message: String
 
-    init(desktop: String, link: AppModel.Link) {
+    init(desktop: String, link: AppModel.Link, issue: ConnectionIssue?) {
         self.desktop = desktop
         switch link {
         case .connecting: message = String(localized: "正在连接")
         case .online(let transport): message = NSLocalizedString(transport.label, comment: "")
-        case .offline(_, let rejected): message = rejected ? String(localized: "连接被拒绝") : String(localized: "连接中断")
+        case .offline(_, let rejected): message = issue?.message ?? (rejected ? String(localized: "连接被拒绝") : String(localized: "连接中断"))
         case .idle: message = String(localized: "已断开")
         }
     }

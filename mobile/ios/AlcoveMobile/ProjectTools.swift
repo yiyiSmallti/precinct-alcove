@@ -255,7 +255,7 @@ private struct GitPanel: View {
                         TextField("提交说明", text: $message, axis: .vertical)
                         Button("提交已暂存的改动") {
                             run("已提交") { session in
-                                try await session.commit(workspace, message: message)
+                                try await session.commit(workspace, message: message, reviewed: status)
                                 message = ""
                             }
                         }.disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !status.files.contains(where: \.staged))

@@ -312,23 +312,21 @@ struct Composer: View {
         .onTapGesture { focused.wrappedValue = true }
         .onChange(of: destination, initial: true) { old, new in
             defer { loadedAddress = new }
-            let changedChat = old?.desktop != new?.desktop || old?.workspace != new?.workspace || old?.session != new?.session
-            if changedChat && old != nil {
-                draft = ""
-                attachments = []
+            guard supportsMail, let new else {
+                if old != nil && old != new { draft = ""; attachments = [] }
+                return
             }
-            guard supportsMail, let new else { return }
-            if let saved = model.mail.store.drafts[new], draft.isEmpty && attachments.isEmpty {
-                draft = saved.text
-                attachments = saved.files
-            } else if !changedChat, let old, old != new {
-                // Changing only the executor or permission keeps the text in place.
-                model.mail.save(ChatDraft(), at: old)
-                model.mail.save(ChatDraft(draft, files: attachments), at: new)
+            let value = model.mail.store.draft(for: new, switchingFrom: loadedAddress,
+                                               current: ChatDraft(draft, files: attachments))
+            draft = value.text
+            attachments = value.files
+            if new != loadedAddress, model.mail.store.drafts[new] == nil, value != ChatDraft() {
+                model.mail.save(value, at: new)
             }
         }
         .onChange(of: ChatDraft(draft, files: attachments)) { _, value in
-            if supportsMail, let address = loadedAddress, address == destination {
+            if supportsMail, let address = loadedAddress, address == destination,
+               value == ChatDraft(draft, files: attachments) {
                 model.mail.save(value, at: address)
             }
         }

@@ -30,7 +30,7 @@ struct SettingsView: View {
                     .frame(minHeight: 52)
                 }
                 Text(model.pushStatus.isEmpty
-                    ? "在这部手机上接收所有已配对且支持推送的电脑发来的通知。"
+                    ? String(localized: "在这部手机上接收所有已配对且支持推送的电脑发来的通知。")
                     : model.pushStatus)
                     .font(.caption).foregroundStyle(Pc.ink3)
                     .padding(.horizontal, 4)
@@ -149,7 +149,7 @@ struct SettingsView: View {
                 forgetting = nil
             }
         } message: {
-            Text("电脑上仍会信任这部手机")
+            Text("这会删除手机上与这台电脑相关的所有草稿、待发送消息和附件，无法恢复。电脑仍会信任这部手机。")
         }
     }
 }
@@ -171,7 +171,7 @@ extension SettingsView {
             if !model.runtimes.isEmpty || model.readOnly {
                 HStack(spacing: 8) {
                     if model.readOnly { StatusChip(text: "只读", tone: .quiet) }
-                    if !model.runtimes.isEmpty { StatusChip(text: "\(model.runtimes.count) 个在运行", tone: .quiet) }
+                    if !model.runtimes.isEmpty { StatusChip(text: String(localized: "\(model.runtimes.count) 个在运行"), tone: .quiet) }
                 }
             }
         }
@@ -184,9 +184,9 @@ extension SettingsView {
     private var linkLine: String {
         let desk = model.active?.deviceName ?? "电脑"
         switch model.link {
-        case .online(let t): return "已连接「\(desk)」· \(t.label)"
-        case .connecting: return "正在连接「\(desk)」…"
-        case .offline, .idle: return "没连上「\(desk)」"
+        case .online(let t): return String(localized: "已连接「\(desk)」· \(NSLocalizedString(t.label, comment: ""))")
+        case .connecting: return String(localized: "正在连接「\(desk)」…")
+        case .offline, .idle: return String(localized: "没连上「\(desk)」")
         }
     }
 }
@@ -274,9 +274,9 @@ private struct DesktopRow: View {
     }
 
     private var detail: String {
-        var parts = ["配对于 \(When.day(desk.pairedAt))"]
-        if let seen = desk.lastSeen { parts.append("最近连接 \(When.ago(seen))") }
-        parts.append(desk.reachNote)
+        var parts = [String(localized: "配对于 \(When.day(desk.pairedAt))")]
+        if let seen = desk.lastSeen { parts.append(String(localized: "最近连接 \(When.ago(seen))")) }
+        parts.append(NSLocalizedString(desk.reachNote, comment: ""))
         return parts.joined(separator: " · ")
     }
 }
@@ -300,7 +300,7 @@ private struct MyComputersGroup: View {
                     GroupDivider()
                 }
                 if model.myComputersLoaded, model.myComputers.isEmpty, model.myComputersError == nil {
-                    note("没找到在线的其他电脑：同一账号的电脑要开着，并打开「通过 Alcove 服务从外网连接」")
+                    note(String(localized: "没找到在线的其他电脑：同一账号的电脑要开着，并打开「通过 Alcove 服务从外网连接」"))
                     GroupDivider()
                 }
                 if let e = model.myComputersError {
@@ -332,7 +332,7 @@ private struct MyComputersGroup: View {
                     .padding(.horizontal, 16)
                     .frame(minHeight: 48)
             } else {
-                note(model.accountHint ?? "在已配对的电脑上，到 设置 › 设备 ›「已信任设备」里点这部手机旁的「把我的账号给这部手机」，之后同一账号的其他电脑点一下就能连，不用再扫码。电脑的账号要设了信任口令。")
+                note(model.accountHint ?? String(localized: "在已配对的电脑上，到 设置 › 设备 ›「已信任设备」里点这部手机旁的「把我的账号给这部手机」，之后同一账号的其他电脑点一下就能连，不用再扫码。电脑的账号要设了信任口令。"))
             }
         }
         .task { if model.account != nil, !model.myComputersLoaded { await model.findMyComputers() } }
@@ -356,8 +356,8 @@ private struct MyComputersGroup: View {
                     .frame(width: 32, height: 32)
                     .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(m.name.isEmpty ? "未命名的电脑" : m.name).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
-                    Text(model.isPaired(m) ? "已配对" : "在线 · 点一下连接").font(.footnote).foregroundStyle(Pc.ink3)
+                    Text(m.name.isEmpty ? String(localized: "未命名的电脑") : m.name).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
+                    Text(model.isPaired(m) ? String(localized: "已配对") : String(localized: "在线 · 点一下连接")).font(.footnote).foregroundStyle(Pc.ink3)
                 }
                 Spacer(minLength: 4)
                 if model.joining == m.deviceID { ProgressView() }

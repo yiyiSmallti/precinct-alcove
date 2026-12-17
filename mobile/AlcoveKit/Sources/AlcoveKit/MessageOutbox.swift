@@ -11,9 +11,12 @@ public struct ChatFile: Codable, Equatable, Sendable {
 
 public struct ChatAddress: Codable, Hashable, Sendable {
     public let desktop, workspace: String
+    // Absent only in legacy archives. Never infer the recipient of old mail from an ID.
+    public let publicKey: Data?
     public let session, runtime, permission: String?
-    public init(desktop: String, workspace: String, session: String?, runtime: String? = nil, permission: String? = nil) {
+    public init(desktop: String, publicKey: Data, workspace: String, session: String?, runtime: String? = nil, permission: String? = nil) {
         self.desktop = desktop
+        self.publicKey = publicKey
         self.workspace = workspace
         self.session = session
         self.runtime = runtime
@@ -43,6 +46,15 @@ public struct OutgoingMessage: Identifiable, Codable, Equatable, Sendable {
     public let address: ChatAddress
     public let draft: ChatDraft
     public var paused: Bool
+    public let permission: String?
+
+    public var destination: ChatAddress? {
+        guard let key = address.publicKey, !key.isEmpty else { return nil }
+        if address.session != nil { return address }
+        guard let tier = permission ?? address.permission, Permission.tiers.contains(tier) else { return nil }
+        return ChatAddress(desktop: address.desktop, publicKey: key, workspace: address.workspace,
+                           session: nil, runtime: address.runtime, permission: tier)
+    }
 }
 
 /// A failed or interrupted send may already have arrived. Never replay it
@@ -52,19 +64,35 @@ public struct MessageOutbox: Codable, Sendable {
     public private(set) var drafts: [ChatAddress: ChatDraft] = [:]
     public init() {}
 
+    init(restoring messages: [OutgoingMessage], drafts: [ChatAddress: ChatDraft]) {
+        queue = messages
+        self.drafts = drafts
+        for i in queue.indices { queue[i].paused = true }
+    }
+
     public mutating func save(_ draft: ChatDraft, at address: ChatAddress) {
         drafts[address] = draft == ChatDraft() ? nil : draft
     }
 
-    public mutating func enqueue(_ draft: ChatDraft, at address: ChatAddress) {
-        queue.append(OutgoingMessage(id: UUID(), address: address, draft: draft, paused: false))
+    public func draft(for address: ChatAddress, switchingFrom old: ChatAddress?, current: ChatDraft) -> ChatDraft {
+        if let saved = drafts[address] { return saved }
+        guard let old else { return current }
+        guard old.desktop == address.desktop, old.publicKey == address.publicKey,
+              old.workspace == address.workspace, old.session == address.session else { return ChatDraft() }
+        return current
+    }
+
+    public mutating func enqueue(_ draft: ChatDraft, at address: ChatAddress, defaultPermission: String) {
+        queue.append(OutgoingMessage(id: UUID(), address: address, draft: draft, paused: false,
+                                     permission: address.session == nil ? address.permission ?? defaultPermission : nil))
         drafts[address] = nil
     }
 
-    public func next(for desktop: String) -> OutgoingMessage? {
+    public func next(for desktop: String, publicKey: Data) -> OutgoingMessage? {
         var seen = Set<ChatAddress>()
         return queue.first { item in
-            item.address.desktop == desktop && seen.insert(item.address).inserted && !item.paused
+            item.address.desktop == desktop && item.address.publicKey == publicKey &&
+                seen.insert(item.address).inserted && !item.paused && item.destination != nil
         }
     }
 
@@ -88,6 +116,9 @@ public struct MessageOutbox: Codable, Sendable {
 
 public extension RemoteSession {
     func deliver(_ draft: ChatDraft, to address: ChatAddress, queued: Bool) async throws -> TaskSendResponse {
+        guard address.desktop == peer.deviceID, address.publicKey == peer.publicKey,
+              !peer.publicKey.isEmpty, !queued || address.session != nil || Permission.tiers.contains(address.permission ?? "")
+        else { throw AlcoveError.refused(String(localized: "无法核实收件电脑或任务权限，请重新撰写消息")) }
         struct Params: Encodable {
             var workspaceId: String
             var sessionId, runtimeKind, permission, mode: String?

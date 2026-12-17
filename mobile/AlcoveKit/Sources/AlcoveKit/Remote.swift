@@ -445,7 +445,7 @@ public enum Connector {
 
     /// Connects to a desktop paired earlier. The returned record carries the
     /// addresses the desktop advertised this time.
-    public static func connect(_ desk: TrustedDesktop, local: DeviceIdentity) async throws -> (TrustedDesktop, RemoteSession) {
+    public static func connect(_ desk: TrustedDesktop, local: DeviceIdentity, onFailure: ((ConnectionIssue) -> Void)? = nil) async throws -> (TrustedDesktop, RemoteSession) {
         if desk.isDemo {
             var updated = desk
             updated.lastSeen = Date()
@@ -453,7 +453,7 @@ public enum Connector {
         }
         let session = try await open(
             local: local, deviceID: desk.deviceID, deviceName: desk.deviceName, publicKey: desk.publicKey,
-            directAddrs: desk.directAddrs, relayAddr: desk.relayAddr, signalURL: desk.signalURL, pairToken: nil)
+            directAddrs: desk.directAddrs, relayAddr: desk.relayAddr, signalURL: desk.signalURL, pairToken: nil, onFailure: onFailure)
         var updated = desk
         if !session.peer.directAddrs.isEmpty { updated.directAddrs = session.peer.directAddrs }
         if !session.peer.deviceName.isEmpty { updated.deviceName = session.peer.deviceName }
@@ -479,7 +479,10 @@ public enum Connector {
 
     static func open(local: DeviceIdentity, deviceID: String, deviceName: String? = nil, publicKey: Data,
                      directAddrs: [String], relayAddr: String?, signalURL: String? = nil,
-                     pairToken: String?, account: PhoneAccount? = nil, allowRelay: Bool = true) async throws -> RemoteSession {
+                     pairToken: String?, account: PhoneAccount? = nil, allowRelay: Bool = true,
+                     onFailure: ((ConnectionIssue) -> Void)? = nil) async throws -> RemoteSession {
+        var lastIssue: ConnectionIssue?
+        var punchIssue: ConnectionIssue?
         var lastErr: Error = AlcoveError.refused("没有可用的直连地址")
         let addrs = orderedAddrs(directAddrs)
         let signal = signalURL?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -505,7 +508,12 @@ public enum Connector {
             switch result {
             case .failure(let e):
                 lastErr = e
-                if e is PunchFailure || e is RelayClosed { punchError = e }
+                if e is PunchFailure || e is RelayClosed {
+                    punchError = e
+                    punchIssue = ConnectionIssue(e, phase: .dial)
+                } else {
+                    lastIssue = ConnectionIssue(e, phase: .dial, transport: .direct(""))
+                }
             case .success(let (kind, stream)):
                 do {
                     let timeout: TimeInterval
@@ -517,20 +525,30 @@ public enum Connector {
                     let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, account: account, timeout: timeout)
                     return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
                 } catch let e as AlcoveError {
+                    lastIssue = ConnectionIssue(e, phase: .handshake, transport: kind)
                     lastErr = e
                     // A desktop that answered and said no will say no again.
-                    if case .rejected = e { throw e }
+                    if case .rejected = e { onFailure?(ConnectionIssue(e, phase: .handshake, transport: kind)); throw e }
                 } catch {
+                    lastIssue = ConnectionIssue(error, phase: .handshake, transport: kind)
                     lastErr = error
                 }
             }
         }
         if !relay.isEmpty {
-            let (stream, reader) = try await dialRelay(relay, from: local, target: deviceID)
-            let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, account: account, timeout: 15)
-            return RemoteSession(peer: ch.peer, transport: .relay(relay), rpc: RPCConnection(channel: ch))
+            var phase = ConnectionIssue.Phase.dial
+            do {
+                let (stream, reader) = try await dialRelay(relay, from: local, target: deviceID)
+                phase = .handshake
+                let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, account: account, timeout: 15)
+                return RemoteSession(peer: ch.peer, transport: .relay(relay), rpc: RPCConnection(channel: ch))
+            } catch {
+                onFailure?(ConnectionIssue(error, phase: phase, transport: .relay(relay)))
+                throw error
+            }
         }
         // Without a relay, why the punch failed says the most.
+        if let issue = punchIssue ?? lastIssue { onFailure?(issue) }
         throw punchError ?? lastErr
     }
 
