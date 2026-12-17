@@ -633,7 +633,7 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 	// it says so where the box would be, with the way back to the one that
 	// does.
 	ui.Row(c).Key("agent:readonly").Shrink(0).Padding(12, 32, 16).Justify(ui.Center).Children(func() {
-		ui.Row(c).Width(colW).MaxWidthPercent(100).Gap(12).AlignItems(ui.Center).Padding(8, 16).Radius(radL).Background(pal.code).Children(func() {
+		ui.Row(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(12).AlignItems(ui.Center).Padding(8, 16).Radius(radL).Background(pal.code).Children(func() {
 			ui.Icon(c, icAgent).Size(14, 14).TextColor(pal.subtle).Shrink(0)
 			ui.Text(c, tx("子代理只听主任务的安排，不能直接对话。要补充要求，回到主任务说。")).FontSize(12.5).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0)
 			if smallButton(c, btnSecondary, tx("回到主任务")).Label(tx("返回主任务")).Clicked() {

@@ -121,7 +121,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 	open := true
 	accepted := false
 	_, height := c.Size()
-	box := cardBox(c, pal, cardPlain).Key("vault").Width(colW).MaxWidthPercent(100).AlignSelf(ui.Center).Label(tx("保险库"))
+	box := cardBox(c, pal, cardPlain).Key("vault").Width(pal.chatW()).MaxWidthPercent(100).AlignSelf(ui.Center).Label(tx("保险库"))
 	castShadow(box, pal, shadowRest)
 	box.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Padding(16, 20, 12).Gap(8).Children(func() {

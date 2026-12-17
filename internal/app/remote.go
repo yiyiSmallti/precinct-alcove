@@ -992,6 +992,12 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s.Bots = cur.Bots
 			// So is where this device's microphone recordings go.
 			s.Voice = cur.Voice
+			// What conversations send to a model service, and the shell's
+			// variables, are the device's own choice; only the idle limit is
+			// set from afar.
+			idle := s.Chat.IdleStopMinutes
+			s.Chat = cur.Chat
+			s.Chat.IdleStopMinutes = idle
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL

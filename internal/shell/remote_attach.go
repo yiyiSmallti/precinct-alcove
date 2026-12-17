@@ -71,7 +71,7 @@ func (s *Shell) remoteAttachments(v *wsView, tk *taskView, input *string, text s
 				if wasBusy {
 					s.send(v, tk, full)
 				} else {
-					s.queueMessage(v, tk, full)
+					s.followUpSend(v, tk, full, s.chatPrefs().SteerFollowUps)
 				}
 				return
 			}

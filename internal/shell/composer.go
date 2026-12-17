@@ -97,7 +97,8 @@ type composerSpec struct {
 	busy        bool
 	disabled    bool
 	send        func(string)
-	immediate   func(string) // Cmd+Enter: sent into the turn running now (nil: none)
+	suggest     string       // what the user may say next, offered in the empty box (Tab takes it)
+	immediate   func(string) // Cmd+Enter: the way send does not take while a turn runs, in it or after it (nil: none)
 	stop        func()
 	stopTip     string                // the stop's tooltip when it ends more than the turn
 	stopQuiet   bool                  // the turn waits on a card above: no stop in the box
@@ -194,6 +195,10 @@ var composerMove = ui.ElementTransition{Duration: fade.Duration + 100*time.Milli
 func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	t := c.Theme()
 	voice := composerVoice(pal, &sp)
+	hint := sp.placeholder
+	if sp.suggest != "" {
+		hint = sp.suggest + "　Tab ⇥"
+	}
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away. The card keeps colW and
 	// centers itself in the page, which can be wider than that.
@@ -201,7 +206,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	if sp.fly {
 		move = composerMove
 	}
-	box := cardBox(c, pal, cardPlain).Key("message-box").Width(colW).MaxWidthPercent(100).AlignSelf(ui.Center).Padding(t.Space(3)).Gap(8).Transition(move)
+	box := cardBox(c, pal, cardPlain).Key("message-box").Width(pal.chatW()).MaxWidthPercent(100).AlignSelf(ui.Center).Padding(t.Space(3)).Gap(8).Transition(move)
 	if sp.compact {
 		box.Padding(t.Space(2))
 	}
@@ -217,7 +222,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	// before's: the page gives the card its width (the column's, the right
 	// column's aside), so the window alone does not say how much room a
 	// control has.
-	cardW := composerCardW(c, box)
+	cardW := composerCardW(c, pal, box)
 	// A board preview is narrower than its host window even on its first
 	// frame.
 	if sp.compact {
@@ -279,7 +284,7 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		}
 		dim(ui.Column(c).Key(composerEditor{draft: sp.draft, gen: composerGen[sp.input]}).MinHeight(0)).Children(func() {
 			area := bareArea(c, sp.input, composerFont, sp.lines).
-				Placeholder(composerPlaceholder(sp.placeholder, wordsW, func(t string) float32 {
+				Placeholder(composerPlaceholder(hint, wordsW, func(t string) float32 {
 					w, _ := c.MeasureText(0, ui.Span{Text: t, Size: composerFont})
 					return w
 				})).
@@ -289,6 +294,9 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 				focusInput = nil
 			}
 			voice.area(area)
+			if pal.chat.markdown {
+				area.TextRanges(markdownRanges(pal, t.Accent, *sp.input)...)
+			}
 			if !sp.disabled && sp.files.paste != nil {
 				services := c.Services()
 				area.OnPaste(func(string) bool { return sp.files.paste(services) })
@@ -311,25 +319,31 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 					sp.stop()
 					return true
 				}
+				if k.Key == ui.KeyTab && k.Mods == 0 && k.Text() == "" && sp.suggest != "" {
+					k.SetText(sp.suggest)
+					return true
+				}
 				if k.Key != ui.KeyEnter {
 					return false
 				}
-				if sp.immediate != nil && k.Mods == ui.Cmd {
-					if text := strings.TrimSpace(k.Text()); sp.canSend(text) {
+				sends, now := ui.Modifiers(0), ui.Cmd
+				if pal.chat.modEnter {
+					sends, now = ui.Cmd, ui.Cmd|ui.Shift
+				}
+				text := strings.TrimSpace(k.Text())
+				switch {
+				case k.Mods == sends:
+					if sp.canSend(text) {
 						k.SetText("")
-						sp.immediate(text)
-						return true
+						sp.send(text)
 					}
-					return false
-				}
-				if k.Mods != 0 {
-					return false
-				}
-				if text := strings.TrimSpace(k.Text()); sp.canSend(text) {
+					return true
+				case k.Mods == now && sp.immediate != nil && sp.canSend(text):
 					k.SetText("")
-					sp.send(text)
+					sp.immediate(text)
+					return true
 				}
-				return true
+				return false
 			})
 		})
 		// The foot's two groups: how it goes on the left, what runs it on the
@@ -368,12 +382,12 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 
 // composerCardW is the card's own width: the box it had the frame before or,
 // on the first frame, the room a conversation's column gives it.
-func composerCardW(c *ui.Context, box ui.Element) float32 {
+func composerCardW(c *ui.Context, pal *palette, box ui.Element) float32 {
 	if w := box.LayoutBounds().W; w > 0 {
 		return w
 	}
 	win, _ := c.Size()
-	return min(colW, max(win-2*cardGutter, composerCtlH*6))
+	return min(pal.chatW(), max(win-2*cardGutter, composerCtlH*6))
 }
 
 // composerSend is the foot's end: the stop of the turn running, tinted, and

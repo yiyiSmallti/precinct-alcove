@@ -41,6 +41,9 @@ const (
 // prefsState is the settings page's own state.
 type prefsState struct {
 	chatLinks  chatLinks
+	shellNames string // the variable names being typed on the 聊天 page
+	shellSaved string // what the field was last filled from
+	chatAskErr string // why the last title or suggestion was not got
 	tab        int
 	open       map[string]bool // collapsible section open overrides, by key
 	monos      []string        // monospaced font families, once listed
