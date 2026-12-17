@@ -69,9 +69,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
 			b := railButton(c, pal, icSidebar, label, false)
 			sum := s.waitingSummary("")
-			if !s.isRemote() {
-				s.setDockBadge(sum.n, false)
-			}
+			s.setDockBadge(sum.n, false)
 			if !shown && sum.n > 0 {
 				tip := fmt.Sprintf("待处理 %d 件", sum.n)
 				b.Tooltip(label + " · " + tip)

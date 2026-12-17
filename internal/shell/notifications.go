@@ -37,6 +37,7 @@ type notificationsUI struct {
 	testErr      bool
 	pickingAudio bool
 	saveVersion  atomic.Uint64
+	savedVersion atomic.Uint64
 	badgeMu      sync.Mutex
 	badgeVersion atomic.Uint64
 	cooldowns    map[string]time.Time
@@ -72,6 +73,13 @@ func shouldDeliverDesktopNotification(cfg app.ResolvedNotificationSettings, cat 
 		}
 	case notifCategoryBell:
 		if !cfg.TerminalBell {
+			return false, "source-disabled"
+		}
+	case notifCategoryGeneral:
+		// General news (a task starting or taking a follow-up, a plugin
+		// message without buttons) has no switch of its own; with every
+		// category off the user has asked for no event notifications at all.
+		if !cfg.AgentTaskComplete && !cfg.AgentNeedsInput && !cfg.TerminalBell {
 			return false, "source-disabled"
 		}
 	}
@@ -143,20 +151,23 @@ func (s *Shell) updateNotificationSettings(fn func(*app.NotificationSettings)) {
 		return
 	}
 
-	// Each UI snapshot includes all earlier changes. Coalesce slider events
-	// and reject stale writers even if goroutines acquire the lock in reverse.
+	// Each UI snapshot includes all earlier changes. Reject stale writers even
+	// if goroutines acquire the lock in reverse, and never defer the write: a
+	// delayed save could land after a reload has already read the older file.
 	next := *prefs
 	version := s.notifications.saveVersion.Add(1)
 	s.saves.pending.Add(1)
 	go func() {
 		defer s.saves.pending.Done()
-		time.Sleep(120 * time.Millisecond)
 		s.settingsSave.Lock()
 		if version != s.notifications.saveVersion.Load() {
 			s.settingsSave.Unlock()
 			return
 		}
 		err := s.App.SaveNotificationSettings(next)
+		if err == nil {
+			s.notifications.savedVersion.Store(version)
+		}
 		s.settingsSave.Unlock()
 		if err != nil {
 			s.post(func() {
@@ -171,39 +182,66 @@ func (s *Shell) updateNotificationSettings(fn func(*app.NotificationSettings)) {
 // Local session ids are deliberately absent from mesh notifications.
 // Resolve again on click, including workspaces that have no open view yet.
 func (s *Shell) OpenTaskSession(sessionID string) {
+	s.OpenTaskSessionOn("", sessionID)
+}
+
+// OpenTaskSessionOn opens the task a notification is about on its device:
+// "" is this computer (the window's own state, switching back from another
+// device), otherwise the device that sent the alert, such as the resident
+// host or a remote computer being controlled.
+func (s *Shell) OpenTaskSessionOn(deviceID, sessionID string) {
 	if sessionID == "" {
 		return
 	}
 	s.post(func() {
-		if s.isRemote() && s.remote.local != nil {
-			s.switchToDeviceLocked("")
-		}
-		s.diff = nil
-		if v, tk := s.alertTask(sessionID); tk != nil {
-			s.openTask(v, tk.meta.ID)
-			return
-		}
-		for _, w := range s.workspaces {
-			if s.indexed(w.ID, sessionID) {
-				if v := s.view(w.ID); v != nil {
-					s.openTask(v, sessionID)
-					return
+		if deviceID == "" {
+			if s.isRemote() {
+				s.switchToDeviceLocked("")
+			}
+		} else if s.remote.activeID != deviceID {
+			s.switchToDeviceLocked(deviceID)
+			if s.remote.activeID != deviceID {
+				if s.remote.switching {
+					// The snapshot is still on its way: open the task once
+					// it lists the device's views.
+					s.remote.pendingTaskSession, s.remote.pendingTaskDevice = sessionID, deviceID
 				}
-			}
-		}
-		for _, row := range s.boardRows() {
-			plugin := app.BoardPlugin
-			if row.panel != nil {
-				plugin = row.panel.Plugin
-			}
-			if row.tk == nil && app.TaskSessionID(plugin, row.id) == sessionID {
-				s.page, s.taskSel = PageTasks, row.key
-				s.panelFilter, s.botFilter, s.boardWS, s.boardSearch = "", "", "", ""
 				return
 			}
 		}
-		s.notice = "找不到通知对应的任务，可能已被移除"
+		s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
+		s.openTaskSessionLocked(sessionID)
 	})
+}
+
+// openTaskSessionLocked opens a task in the views currently shown. The caller
+// holds s.mu.
+func (s *Shell) openTaskSessionLocked(sessionID string) {
+	s.diff = nil
+	if v, tk := s.alertTask(sessionID); tk != nil {
+		s.openTask(v, tk.meta.ID)
+		return
+	}
+	for _, w := range s.workspaces {
+		if s.indexed(w.ID, sessionID) {
+			if v := s.view(w.ID); v != nil {
+				s.openTask(v, sessionID)
+				return
+			}
+		}
+	}
+	for _, row := range s.boardRows() {
+		plugin := app.BoardPlugin
+		if row.panel != nil {
+			plugin = row.panel.Plugin
+		}
+		if row.tk == nil && app.TaskSessionID(plugin, row.id) == sessionID {
+			s.page, s.taskSel = PageTasks, row.key
+			s.panelFilter, s.botFilter, s.boardWS, s.boardSearch = "", "", "", ""
+			return
+		}
+	}
+	s.notice = "找不到通知对应的任务，可能已被移除"
 }
 
 func (s *Shell) soundPlayer() func(sound, customPath string, volume int) error {
@@ -243,12 +281,24 @@ func (d notificationDelivery) send(req DesktopNotification) (sent bool, err erro
 	if d.show == nil {
 		return false, errors.New("当前环境不支持系统通知")
 	}
-	req.Silent = d.cfg.Sound != app.NotificationSoundSystem
+	sound := d.cfg.Sound
+	if app.UsesCustomNotificationSound(sound) && sound == app.NotificationSoundCustom && app.ValidateCustomSoundPath(d.cfg.CustomSoundPath) != nil {
+		// The chosen file was moved or deleted, or is no longer valid: a
+		// real notification must not stay silent forever. Fall back to the
+		// system default tone unless the user muted the volume.
+		if d.cfg.Volume <= 0 {
+			sound = app.NotificationSoundNone
+		} else {
+			sound = app.NotificationSoundSystem
+		}
+		log.Printf("notification: 自定义提示音不可用，改用系统默认提示音：%q", d.cfg.CustomSoundPath)
+	}
+	req.Silent = sound != app.NotificationSoundSystem
 	if err := d.show(req); err != nil {
 		return false, err
 	}
-	if app.UsesCustomNotificationSound(d.cfg.Sound) && d.cfg.Volume > 0 {
-		return true, d.play(d.cfg.Sound, d.cfg.CustomSoundPath, d.cfg.Volume)
+	if app.UsesCustomNotificationSound(sound) && d.cfg.Volume > 0 {
+		return true, d.play(sound, d.cfg.CustomSoundPath, d.cfg.Volume)
 	}
 	return true, nil
 }
@@ -286,6 +336,13 @@ func (s *Shell) notifyTerminalWaiting(tk *taskView) {
 // notifyTaskAlert delivers a desktop notification for a task alert when the
 // user's notification settings permit it.
 func (s *Shell) notifyTaskAlert(alert mesh.TaskAlert) {
+	s.notifyTaskAlertFrom(alert, "")
+}
+
+// notifyTaskAlertFrom delivers a task alert; device is the remote device the
+// alert came from, "" for this computer. The views shown belong to that
+// device when device is set.
+func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
 	d := s.desktopDelivery()
 	appFocused := s.Active != nil && s.Active()
 	if ok, _ := shouldDeliverDesktopNotification(d.cfg, alertCategory(alert.Kind), appFocused); !ok {
@@ -297,14 +354,18 @@ func (s *Shell) notifyTaskAlert(alert mesh.TaskAlert) {
 	if alert.Session != "" {
 		// notePanelTasks already delivers the actionable card, including
 		// subsequent choices on the same task.
-		if alert.Kind == mesh.AlertQuestion && s.App != nil && s.App.OnPanelTasks != nil {
+		if alert.Kind == mesh.AlertQuestion && device == "" && s.App != nil && s.App.OnPanelTasks != nil {
 			for _, t := range s.waitingPanel() {
 				if app.TaskSessionID(t.Plugin, t.ID) == alert.Session {
 					return
 				}
 			}
 		}
-		key := "task:" + alert.Kind + ":" + alert.Session
+		prefix := "task:"
+		if device != "" {
+			prefix = "task:" + device + ":"
+		}
+		key := prefix + alert.Kind + ":" + alert.Session
 		if !s.reserveNotificationCooldown(key, s.nowTime()) {
 			return
 		}
@@ -324,8 +385,8 @@ func (s *Shell) notifyTaskAlert(alert mesh.TaskAlert) {
 		req.Group = "ws:" + v.ws.ID
 	}
 	if alert.Session != "" {
-		sid := alert.Session
-		req.OnClick = func() { s.OpenTaskSession(sid) }
+		sid, origin := alert.Session, device
+		req.OnClick = func() { s.OpenTaskSessionOn(origin, sid) }
 	} else if alert.Kind == mesh.AlertApproval || alert.Kind == mesh.AlertQuestion {
 		req.OnClick = func() { s.OpenInbox(waitingNote) }
 	} else if alert.Kind != "" {
@@ -429,7 +490,7 @@ func (s *Shell) syncDockBadge(force bool) {
 	}
 	waiting := 0
 	if s.notificationSettings().DockWaitingBadge {
-		s.withLocalState(func() { waiting = s.waitingSummary("").n })
+		waiting = s.waitingSummary("").n
 	}
 	s.setDockBadge(waiting, force)
 }

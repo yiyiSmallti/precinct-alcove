@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,8 +186,12 @@ func TestNotificationCardCategories(t *testing.T) {
 			t.Fatalf("%s: %+v", state, got)
 		}
 		b, err := json.Marshal(got)
-		if err != nil || strings.Contains(string(b), got.Session) {
-			t.Fatal("session left the device")
+		if err != nil || !strings.Contains(string(b), `"session":"`+got.Session+`"`) {
+			t.Fatal("session missing from alert")
+		}
+		var decoded mesh.TaskAlert
+		if json.Unmarshal(b, &decoded) != nil || decoded.Session != got.Session {
+			t.Fatalf("alert session round trip: %s", b)
 		}
 	}
 }

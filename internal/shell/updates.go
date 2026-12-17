@@ -160,11 +160,9 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 			if toggle(c, &on).Label("接受别的设备派来的任务").Changed() {
 				s.settings.AcceptRemoteTasks = on
 				go func() {
-					st, err := s.App.Settings()
-					if err == nil {
+					err := s.editLocalSettings(func(st *app.Settings) {
 						st.AcceptRemoteTasks = on
-						err = s.App.SaveSettings(st)
-					}
+					})
 					if err != nil {
 						s.post(func() { s.notice = "保存设置失败：" + describe(err) })
 					}
@@ -184,11 +182,9 @@ func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
 func (s *Shell) setKeepAwake(on bool) {
 	s.updates.keepAwake.Store(on)
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil {
+		err := s.editLocalSettings(func(st *app.Settings) {
 			st.KeepAwake = on
-			err = s.App.SaveSettings(st)
-		}
+		})
 		if err != nil {
 			s.post(func() { s.notice = "保存设置失败：" + describe(err) })
 		}
@@ -213,11 +209,9 @@ func (s *Shell) setAutoDownload(on bool) {
 		s.autoInstall()
 	}
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil {
+		err := s.editLocalSettings(func(st *app.Settings) {
 			st.ManualUpdates = !on
-			err = s.App.SaveSettings(st)
-		}
+		})
 		if err != nil {
 			s.post(func() { s.updates.err = "保存设置失败：" + describe(err) })
 		}
@@ -229,11 +223,9 @@ func (s *Shell) saveUpdateSource() {
 	go func() {
 		err := s.Updater.SetSource(src)
 		if err == nil {
-			var st app.Settings
-			if st, err = s.App.Settings(); err == nil {
+			err = s.editLocalSettings(func(st *app.Settings) {
 				st.UpdateSource = src
-				err = s.App.SaveSettings(st)
-			}
+			})
 		}
 		s.reload()
 		s.post(func() {

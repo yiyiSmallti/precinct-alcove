@@ -128,7 +128,11 @@ func (s *Shell) inboxEntries() []inboxEntry {
 			if s.planPending(v, tk) {
 				add(&approvals, s.planEntry(v, tk))
 			}
-			if tk.term == nil || !tk.term.needsTerminal {
+			if tk.term != nil {
+				if !tk.term.needsTerminal {
+					continue
+				}
+			} else if tk.remoteWait == "" {
 				continue
 			}
 			add(&rest, s.termEntry(v, tk))
@@ -380,7 +384,10 @@ func (s *Shell) planEntry(v *wsView, tk *taskView) inboxEntry {
 
 // termEntry is a step that needs the user's own terminal.
 func (s *Shell) termEntry(v *wsView, tk *taskView) inboxEntry {
-	why := tk.term.why
+	why := tk.remoteWait
+	if tk.term != nil {
+		why = tk.term.why
+	}
 	if why == "" {
 		why = "这一步要在终端里操作"
 	}

@@ -12,6 +12,13 @@ import (
 // desktop hears its fixed words, and the window keeps it a few seconds for
 // taskAlertToast, which says it in the task's state of the moment.
 func (s *Shell) showTaskAlert(alert mesh.TaskAlert) {
+	s.showTaskAlertFrom(alert, "")
+}
+
+// showTaskAlertFrom takes an alert from device ("": this computer). Local
+// alerts are resolved against the local device even while the window shows
+// another one; a remote device's alert is resolved against its own views.
+func (s *Shell) showTaskAlertFrom(alert mesh.TaskAlert, device string) {
 	if alert.Message == "" {
 		return
 	}
@@ -26,7 +33,11 @@ func (s *Shell) showTaskAlert(alert mesh.TaskAlert) {
 			}
 		})
 	})
-	s.withLocalState(func() { s.notifyTaskAlert(alert) })
+	if device != "" {
+		s.notifyTaskAlertFrom(alert, device)
+	} else {
+		s.withLocalState(func() { s.notifyTaskAlert(alert) })
+	}
 	s.syncDockBadge(false)
 }
 

@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
@@ -302,7 +301,7 @@ func playNotificationSound(sound, customPath string, volume int) error {
 		preScaled = true
 		vol = 100
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), notificationSoundPlaybackTimeout(path))
 	defer cancel()
 	switch runtime.GOOS {
 	case "darwin":
@@ -319,28 +318,33 @@ func playNotificationSound(sound, customPath string, volume int) error {
 
 func playSoundWindows(ctx context.Context, path string, volume int, preScaled bool) error {
 	if strings.EqualFold(filepath.Ext(path), ".wav") {
-		if !preScaled && volume < 100 {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			if scaled, ok := scaleWAVVolume(raw, volume); ok {
-				path, err = writeNotificationWAV(scaled)
-				if err != nil {
-					return err
-				}
-				defer os.Remove(path)
-				preScaled = true
-			}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
 		}
-		if preScaled || volume == 100 {
-			cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-				`$ErrorActionPreference = 'Stop'; [System.Media.SoundPlayer]::new($env:ALCOVE_SOUND_PATH).PlaySync()`)
-			cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+path)
-			hideWindow(cmd)
-			return cmd.Run()
+		// SoundPlayer only decodes 16-bit PCM. Other WAV encodings (24-bit,
+		// float, ...) must go to MediaPlayer even at full volume.
+		if wavIsPCM16(raw) {
+			if !preScaled && volume < 100 {
+				if scaled, ok := scaleWAVVolume(raw, volume); ok {
+					path, err = writeNotificationWAV(scaled)
+					if err != nil {
+						return err
+					}
+					defer os.Remove(path)
+					preScaled = true
+				}
+			}
+			if preScaled || volume == 100 {
+				cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+					`$ErrorActionPreference = 'Stop'; [System.Media.SoundPlayer]::new($env:ALCOVE_SOUND_PATH).PlaySync()`)
+				cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+path)
+				hideWindow(cmd)
+				return cmd.Run()
+			}
 		}
 	}
+
 	// MediaPlayer is asynchronous. Pump its dispatcher until playback
 	// ends or decoding fails. The command context bounds a stalled decoder.
 	script := `
