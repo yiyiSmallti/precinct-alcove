@@ -660,9 +660,11 @@ type TerminalInputRequest struct {
 // TerminalStartRequest opens a terminal session running Program (claude,
 // codex, shell) in a workspace.
 type TerminalStartRequest struct {
-	Options     termsess.Options `json:"options,omitzero"`
-	WorkspaceID string           `json:"workspaceId"`
-	Program     string           `json:"program"`
+	// WorktreeTaskID names a task in WorkspaceID, never a client-provided path.
+	WorktreeTaskID string           `json:"worktreeTaskId,omitempty"`
+	Options        termsess.Options `json:"options,omitzero"`
+	WorkspaceID    string           `json:"workspaceId"`
+	Program        string           `json:"program"`
 }
 
 // TaskPermissionRequest sets a task's tier (ADR 0018).
@@ -724,6 +726,9 @@ type BotSendRequest struct {
 // CardCreateRequest makes a card on the called device, the home of its
 // assignee. ID is the caller's, so a resend makes no second card.
 type CardCreateRequest struct {
+	// At is when the owner made the card: one that waited in an outbox while
+	// its bot was deleted is refused.
+	At          time.Time  `json:"at,omitzero"`
 	ID          string     `json:"id"`
 	Title       string     `json:"title"`
 	Body        string     `json:"body,omitempty"`

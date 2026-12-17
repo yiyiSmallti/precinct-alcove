@@ -273,7 +273,7 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if !ok {
 			return nil, true, errors.New("这台设备的终端会话由窗口开")
 		}
-		id, err := ht.launch(ctx, req.WorkspaceID, req.Program, nil, req.Options)
+		id, err := ht.launch(ctx, req.WorkspaceID, req.Program, nil, req.Options, req.WorktreeTaskID)
 		if err != nil {
 			return nil, true, err
 		}

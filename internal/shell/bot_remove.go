@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"maps"
+
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
@@ -51,9 +53,9 @@ func (s *Shell) botRemovalDialog(c *ui.Context, pal *palette) {
 			ui.Text(c, "同时删除记忆").FontSize(13)
 		})
 		if d.withMemory {
-			ui.Text(c, "将永久删除这个助手的整个文件夹，包括设定、记忆和文件。此操作无法撤销。").FontSize(13).LineHeight(1.45).TextColor(c.Theme().Danger)
+			ui.Text(c, "将永久删除这个助手的设定、记忆、文件和本机聊天记录。待发消息和未完成的任务会取消，模型选择会清除。此操作无法撤销。").FontSize(13).LineHeight(1.45).TextColor(c.Theme().Danger)
 		} else {
-			ui.Text(c, "将从联系人中移除这个助手，设定、记忆和文件会保留在本机。").FontSize(13).LineHeight(1.45).TextColor(c.Theme().TextMuted)
+			ui.Text(c, "设定、记忆、文件和聊天记录会归档保留在本机。待发消息和未完成的任务会取消，模型选择会清除。").FontSize(13).LineHeight(1.45).TextColor(c.Theme().TextMuted)
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			ui.Spacer(c)
@@ -87,6 +89,8 @@ func (s *Shell) removeConfirmedBot(ct app.Contact, withMemory bool) {
 		delete(s.bots.convs, page)
 		delete(s.bots.marking, page)
 		delete(s.bots.exports, ct.Home+"/"+ct.ID)
+		s.settings.Bots.Models = maps.Clone(s.settings.Bots.Models)
+		delete(s.settings.Bots.Models, ct.ID)
 		delete(s.bots.live, ct.ID)
 		delete(s.bots.turns, ct.ID)
 		s.loadContacts()

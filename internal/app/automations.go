@@ -481,6 +481,7 @@ func (a *App) TryAutomation(ctx context.Context, in AutomationInput) (board.Card
 	if in.Bot == "" {
 		return board.Card{}, errors.New("先选交给哪个 bot")
 	}
+	defer a.useBot(in.Bot)()
 	if !foundBot(a.automationBots(), in.Bot) {
 		return board.Card{}, fmt.Errorf("bot %q 不在本机", in.Bot)
 	}

@@ -10,7 +10,11 @@ import (
 
 func (s *Shell) newSideTerminal(v *wsView, tk *taskView, side *sideState) {
 	if s.showsHost() {
-		s.startHostWithOptions(v, termsess.Shell, "", termsess.Options{}, side)
+		var source string
+		if tk != nil && tk.meta.Worktree != nil {
+			source = tk.meta.ID
+		}
+		s.startHostWithOptions(v, termsess.Shell, "", termsess.Options{}, side, source)
 		return
 	}
 	if s.isRemote() {
@@ -88,4 +92,13 @@ func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID stri
 			}
 		}
 	})
+}
+
+// A replay's reader waits for Close even after all bytes have been drawn.
+// An install in progress borrows hist for its live PTY.
+func (ts *termState) closeHistory() {
+	if ts != nil && ts.hist != nil && !ts.installing {
+		_ = ts.hist.Close()
+		ts.hist = nil
+	}
 }

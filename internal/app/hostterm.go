@@ -141,7 +141,7 @@ func NewHostTerminals(a *App) *HostTerminals {
 // Start opens a terminal session running program (claude, codex, shell) in
 // workspace wsID and returns its id.
 func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string, error) {
-	return h.launch(ctx, wsID, program, nil, termsess.Options{})
+	return h.launch(ctx, wsID, program, nil, termsess.Options{}, "")
 }
 
 // Resume opens again a session whose program ended, or that a stop of the
@@ -189,7 +189,7 @@ func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) erro
 	if !ok || meta.Terminal == nil {
 		return errors.New("找不到终端会话")
 	}
-	_, err := h.launch(ctx, wsID, meta.Terminal.Program, &meta, termsess.Options{})
+	_, err := h.launch(ctx, wsID, meta.Terminal.Program, &meta, termsess.Options{}, "")
 	return err
 }
 
@@ -225,7 +225,7 @@ func (h *HostTerminals) Recover() {
 var errHostClosing = errors.New("宿主正在关闭")
 
 // launch starts program for a new task (meta nil) or for meta again.
-func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task, options termsess.Options) (string, error) {
+func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task, options termsess.Options, worktreeTaskID string) (string, error) {
 	h.mu.Lock()
 	if h.closing {
 		h.mu.Unlock()
@@ -254,18 +254,22 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 			meta.Terminal.AgentSession = newUUID()
 		}
 	}
+	cwd, err := h.terminalWorkDir(wsID, w.Dir, worktreeTaskID, meta)
+	if err != nil {
+		return "", err
+	}
 	id := meta.ID
 	dir := h.a.TerminalDir(id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
-		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: w.Dir, since: time.Now(), ready: program == termsess.Shell,
+		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: cwd, since: time.Now(), ready: program == termsess.Shell,
 		repoSession: meta.Terminal.RepoSession, transcript: meta.Terminal.Transcript, agent: meta.Terminal.AgentSession,
 		ledgerStatus: sessexport.StatusIdle, ledgerReady: true}
 	// The folder's HEAD now: a session the ledger cannot read leaves its
 	// diff since then, commits it made included.
-	if head, err := worktree.Head(&worktree.Info{Path: w.Dir}); err == nil {
+	if head, err := worktree.Head(&worktree.Info{Path: cwd}); err == nil {
 		t.base = head
 	}
 	// Run again: the ledger's record of the last run is closed (ended when
@@ -310,7 +314,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	}
 	node, hookFile, _ := h.a.TerminalHook()
 	t.codexHooks = program == termsess.Codex && hookFile != ""
-	l := termsess.Launch{Options: options, Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Options: options, Program: program, Dir: cwd, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.Terminal.AgentSession,
 		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
@@ -329,10 +333,10 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	// The program's status reports (OSC 7501) are read on the way from its
 	// pseudo-terminal where Alcove has its own (macOS, Linux); on Windows
 	// MyGo's pseudo-console runs it, without them.
-	opts := vterm.Options{Command: l.Command(), Dir: w.Dir, Env: l.Env()}
+	opts := vterm.Options{Command: l.Command(), Dir: cwd, Env: l.Env()}
 	var conn *progstatus.Conn
 	if progstatus.Supported {
-		if conn, err = progstatus.NewConn(l.Command(), w.Dir, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
+		if conn, err = progstatus.NewConn(l.Command(), cwd, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
 			server.Close()
 			return "", err
 		}
@@ -376,7 +380,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		last := m
 		last.SessionID = lastRun
 		h.ledgerWrite(t, func() {
-			h.a.ExportTerminalEnd(wsID, id, w.Dir, nil, "", false, true, lastStatus, last)
+			h.a.ExportTerminalEnd(wsID, id, cwd, nil, "", false, true, lastStatus, last)
 		})
 	}
 	h.ledgerWrite(t, func() { h.a.ExportTerminalStart(wsID, id, m) })

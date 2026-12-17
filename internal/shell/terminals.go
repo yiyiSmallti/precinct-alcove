@@ -392,9 +392,9 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 // window shows, sends it the first message once the program runs, and
 // shows it when the host's state comes back.
 func (s *Shell) startHostTerminal(v *wsView, program, first string) {
-	s.startHostWithOptions(v, program, first, termsess.Options{}, nil)
+	s.startHostWithOptions(v, program, first, termsess.Options{}, nil, "")
 }
-func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options, side *sideState) {
+func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options, side *sideState, worktreeTaskID string) {
 	wsID, hostID := v.ws.ID, s.hostID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -404,7 +404,7 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 			SessionID string `json:"sessionId"`
 		}
 		if err == nil {
-			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{Options: options, WorkspaceID: wsID, Program: program}, &started)
+			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{WorktreeTaskID: worktreeTaskID, Options: options, WorkspaceID: wsID, Program: program}, &started)
 		}
 		// The host holds the message until the program is up.
 		if err == nil && strings.TrimSpace(first) != "" {
@@ -442,7 +442,7 @@ func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first stri
 	if s.isRemote() && s.showsHost() && !worktree {
 		// This computer's resident host runs it (ADR 0017 第 2 期): it lives
 		// on when the window closes.
-		s.startHostWithOptions(v, program, first, v.cliOptions(program, first), nil)
+		s.startHostWithOptions(v, program, first, v.cliOptions(program, first), nil, "")
 		return nil
 	}
 	if s.isRemote() {
@@ -723,7 +723,8 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.err = "无法打开终端：" + describe(err)
 		return
 	}
-	ts.term, ts.hooks, ts.hist = term, server, nil
+	ts.closeHistory()
+	ts.term, ts.hooks = term, server
 	ts.byAlcove = false
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).
@@ -1496,7 +1497,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	if len(history) == 0 {
 		history = term.Snapshot()
 	}
-	ts.hist = nil
+	ts.closeHistory()
 	if len(history) > 0 {
 		ts.exitHistory = history
 	}
@@ -1781,6 +1782,7 @@ func (s *Shell) HangUpTerminals() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
 				tk.endWork("")
+				tk.term.closeHistory()
 				if tk.term != nil && tk.term.term != nil {
 					s.endTerminalByAlcove(v, tk)
 				}
@@ -1823,6 +1825,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 		return
 	}
 	for _, tk := range v.tasks {
+		tk.term.closeHistory()
 		if tk.term != nil && tk.term.term != nil {
 			s.endTerminalByAlcove(v, tk)
 		}

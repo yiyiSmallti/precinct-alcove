@@ -14,6 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -125,7 +127,7 @@ func TestSideTerminalInput(t *testing.T) {
 	}
 }
 
-func sideTerminalHost(t *testing.T, dir string) (*Shell, *ui.Tester, string) {
+func sideTerminalHost(t *testing.T, dir string, initial ...tasks.Task) (*Shell, *ui.Tester, string) {
 	t.Helper()
 	ctx := t.Context()
 	data := t.TempDir()
@@ -151,6 +153,11 @@ func sideTerminalHost(t *testing.T, dir string) (*Shell, *ui.Tester, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, task := range initial {
+		if err := host.Tasks.Put(ws.ID, task); err != nil {
+			t.Fatal(err)
+		}
+	}
 	win := start(filepath.Join(data, "host", "window"))
 	s := New(win)
 	s.Load()
@@ -162,4 +169,102 @@ func sideTerminalHost(t *testing.T, dir string) (*Shell, *ui.Tester, string) {
 	tt := ui.NewTester(s.View, 1440, 900)
 	until(t, tt, s, func() bool { return s.showsHost() && s.views[ws.ID] != nil })
 	return s, tt, ws.ID
+}
+
+func TestSideTerminalHostWorktree(t *testing.T) {
+	if err := vterm.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SHELL", "/bin/sh")
+	root := t.TempDir()
+	wt := &worktree.Info{Path: t.TempDir(), Rel: "sub"}
+	if err := os.Mkdir(wt.Dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	parent := tasks.Task{ID: "chat-parent", Title: "独立副本", Worktree: wt, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	s, tt, ws := sideTerminalHost(t, root, parent)
+	s.mu.Lock()
+	v := s.view(ws)
+	s.openTask(v, parent.ID)
+	s.mu.Unlock()
+	railOpen(t, tt, "新终端")
+	var tk *taskView
+	until(t, tt, s, func() bool {
+		tab := v.tasks[parent.ID].side.front()
+		if tab == nil {
+			return false
+		}
+		tk = v.tasks[tab.task]
+		return tk != nil && tk.hostScreen != nil && tk.hostScreen.watch != 0
+	})
+	s.mu.Lock()
+	got := tk.meta.Worktree
+	s.mu.Unlock()
+	if got == nil || got.Dir() != wt.Dir() {
+		t.Fatalf("worktree=%+v", got)
+	}
+	grid, ok := tt.Find("Terminal")
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	tt.ClickAt(grid.X+12, grid.Y+12)
+	tt.Type("pwd > current-dir")
+	tt.Key(0, ui.KeyEnter)
+	until(t, tt, s, func() bool {
+		data, _ := os.ReadFile(filepath.Join(wt.Dir(), "current-dir"))
+		return strings.TrimSpace(string(data)) != ""
+	})
+	if _, err := os.Stat(filepath.Join(root, "current-dir")); !os.IsNotExist(err) {
+		t.Fatal("shell wrote to workspace")
+	}
+}
+
+func TestSideTerminalClosesReplay(t *testing.T) {
+	if err := vterm.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SHELL", "/bin/sh")
+	s, tt := newShell(t)
+	t.Cleanup(s.HangUpTerminals)
+	ws, err := s.App.Workspaces.Create("本机项目", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.reload()
+	tt.SetSize(1440, 900)
+	s.mu.Lock()
+	v := s.view(ws.ID)
+	s.focus(ws.ID)
+	s.mu.Unlock()
+	railOpen(t, tt, "新终端")
+	var tk *taskView
+	until(t, tt, s, func() bool {
+		tk = v.tasks[v.homeSide.front().task]
+		return tk != nil && tk.term != nil && tk.term.term != nil
+	})
+	for range 2 {
+		grid, ok := tt.Find("Terminal")
+		if !ok {
+			t.Fatal(tt.Texts())
+		}
+		tt.ClickAt(grid.X+12, grid.Y+12)
+		tt.Type("echo history; exit")
+		tt.Key(0, ui.KeyEnter)
+		var hist *vterm.Terminal
+		until(t, tt, s, func() bool {
+			hist = tk.term.hist
+			return hist != nil && strings.Contains(hist.Text(), "history")
+		})
+		if err := tt.Click("继续"); err != nil {
+			t.Fatal(err)
+		}
+		until(t, tt, s, func() bool { return tk.term.term != nil })
+		select {
+		case <-hist.Done():
+		case <-time.After(3 * time.Second):
+			t.Fatal("old history reader survived resume")
+		}
+	}
 }

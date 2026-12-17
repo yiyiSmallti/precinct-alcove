@@ -451,7 +451,7 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 				s.withLocalState(func() {
 					ts.installing = false
 					if code == 0 {
-						ts.hist = nil
+						ts.closeHistory()
 						s.launchTerminal(v, tk, false, false, "")
 					} else {
 						ts.err = fmt.Sprintf("安装命令没有成功（代码 %d），可以在终端视图里看输出。", code)
@@ -463,6 +463,7 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 		ts.err = "无法打开终端：" + describe(err)
 		return
 	}
+	ts.closeHistory()
 	ts.missing, ts.installing, ts.hist = false, true, term
 	tk.meta.Terminal.View = viewTerminal
 }

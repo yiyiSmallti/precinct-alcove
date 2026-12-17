@@ -254,13 +254,8 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 			out.Checks = append(out.Checks, Check{Name: s.Context, State: giteaCheck(s.Status), URL: s.TargetURL})
 		}
 	}
-	var comments []struct {
-		ID        int64     `json:"id"`
-		Body      string    `json:"body"`
-		User      giteaUser `json:"user"`
-		CreatedAt string    `json:"created_at"`
-	}
-	if err := g.get(ctx, fmt.Sprintf("%s/issues/%d/comments", g.repoPath(), p.Number), &comments); err != nil {
+	comments, err := g.comments(ctx, fmt.Sprintf("%s/issues/%d/comments", g.repoPath(), p.Number))
+	if err != nil {
 		return nil, err
 	}
 	for _, c := range comments {
@@ -315,16 +310,8 @@ func (g *gitea) lookup(ctx context.Context, branch, known string) (*PR, error) {
 		if r.CommentsCount == 0 {
 			continue
 		}
-		var lines []struct {
-			ID               int64     `json:"id"`
-			Body             string    `json:"body"`
-			User             giteaUser `json:"user"`
-			Path             string    `json:"path"`
-			Position         int       `json:"position"`
-			OriginalPosition int       `json:"original_position"`
-			CreatedAt        string    `json:"created_at"`
-		}
-		if err := g.get(ctx, fmt.Sprintf("%s/pulls/%d/reviews/%d/comments", g.repoPath(), p.Number, r.ID), &lines); err != nil {
+		lines, err := g.comments(ctx, fmt.Sprintf("%s/pulls/%d/reviews/%d/comments", g.repoPath(), p.Number, r.ID))
+		if err != nil {
 			return nil, err
 		}
 		for _, l := range lines {
