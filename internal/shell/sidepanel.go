@@ -44,6 +44,8 @@ type sideTab struct {
 
 // sideState is what a task remembers of the column.
 type sideState struct {
+	emulator *emulatorPane
+
 	tabs   []sideTab
 	cur    string // the id of the tab in front
 	folded bool   // the column is folded away
@@ -132,6 +134,9 @@ func (st *sideState) closeTab(id string) {
 	}
 	if i < 0 {
 		return
+	}
+	if st.tabs[i].kind == tabEmulator {
+		st.emulator = nil
 	}
 	delete(st.previews, id)
 	st.tabs = append(st.tabs[:i], st.tabs[i+1:]...)
@@ -317,6 +322,8 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 			return bt.title
 		}
 		return "浏览器"
+	case tabEmulator:
+		return "模拟器"
 	case tabBackground:
 		return "后台任务"
 	}
@@ -336,6 +343,8 @@ func tabIcon(k tabKind) *ui.SVG {
 		return icTerminal
 	case tabBrowser:
 		return icGlobe
+	case tabEmulator:
+		return icDevice
 	case tabBackground:
 		return icReload
 	}
@@ -745,6 +754,10 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			if m.Item("新浏览器标签").Chosen() {
 				s.newBrowserTab(v)
 			}
+			if !s.isRemote() && m.Item("模拟器").Chosen() {
+				st.treeOn = false
+				s.sideOpen(v, sideTab{kind: tabEmulator, id: string(tabEmulator)})
+			}
 			item := "后台任务"
 			if n := s.railRunning(v, tk); n > 0 {
 				item = fmt.Sprintf("后台任务 · %d 个运行中", n)
@@ -839,6 +852,8 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 		s.browserPanelFor(c, pal, v, tab.id, tab.url)
 	case tabTerminal:
 		s.sideTerminal(c, pal, v, tab.task)
+	case tabEmulator:
+		s.emulatorPanel(c, pal, v, tk, st)
 	case tabBackground:
 		s.sideBackground(c, pal, v, tk)
 	}

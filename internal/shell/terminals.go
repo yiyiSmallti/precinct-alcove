@@ -1761,6 +1761,7 @@ func (s *Shell) HangUpTerminals() {
 	s.quitting.Store(true)
 	s.stopAllTerminalWatchers()
 	s.mu.Lock()
+	s.activeEmulator.detach()
 	s.dropForm()
 	s.withLocalState(func() {
 		for _, v := range s.views {

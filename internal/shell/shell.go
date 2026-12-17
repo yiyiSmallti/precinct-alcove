@@ -106,6 +106,7 @@ type Shell struct {
 	usage usageState
 	waitingState
 	browserTabsState
+	activeEmulator *emulatorPane
 	cloisterMember cloisterMembership
 	previewViewsState
 	terminalsLife
