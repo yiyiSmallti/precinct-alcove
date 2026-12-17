@@ -2340,5 +2340,11 @@
   "无法读取额度（HTTP ": "Could not read quota (HTTP ",
   " 天": " days",
   " 小时": " hours",
-  " 分钟": " min"
+  " 分钟": " min",
+  "等待浏览器授权。请确认浏览器里登录的是「%s」这个账号。": "Waiting for the browser. Make sure you are signed in there as “%s”.",
+  "已更新「%s」的登录。": "Signed in to “%s” again. ",
+  "%s 没有返回账号信息，无法核对是不是同一个账号。": "%s returned no account details, so Alcove could not check that it is the same account.",
+  "这个任务的历史来自另一个账号": "This task's history belongs to another account",
+  "换回原来的账号可以继续；也可以新开任务，用现在的账号做。": "Switch back to the original account to continue, or start a new task with the current one.",
+  "去切换账号": "Switch account"
 }

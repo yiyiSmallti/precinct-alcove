@@ -128,7 +128,7 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 						ink = c.Theme().Danger
 					}
 					ui.Text(c, quotaText(r)).FontSize(12).TextColor(ink)
-					s.accountRenewal(c, pal, a, r.Problem != "")
+					s.accountRenewal(c, pal, a, r.Problem != "" && !r.Offline)
 				})
 			}
 			if provider == cliusage.Codex {
@@ -136,7 +136,11 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 			}
 			if run := u.login; run != nil && run.provider == provider {
 				ui.Row(c).Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx("等待浏览器授权，完成后会保存到系统凭据库。")).FontSize(12).TextColor(pal.subtle).MinWidth(0).Grow(1)
+					wait := tx("等待浏览器授权，完成后会保存到系统凭据库。")
+					if run.target != "" {
+						wait = fmt.Sprintf(tx("等待浏览器授权。请确认浏览器里登录的是「%s」这个账号。"), run.target)
+					}
+					ui.Text(c, wait).FontSize(12).TextColor(pal.subtle).MinWidth(0).Grow(1)
 					if run.url != "" && smallButton(c, btnGhost, tx("重新打开浏览器")).Clicked() {
 						openURL(run.url)
 					}

@@ -29,6 +29,19 @@ func (s *Store) sameUser(a Account, token string) bool {
 	return x == "" || y == "" || strings.EqualFold(x, y)
 }
 
+// Verifiable reports whether a login says enough of whose it is to be told
+// from another account's. Claude's browser login returns opaque tokens only.
+func (s *Store) Verifiable(a Account, accountID, token string) bool {
+	if a.Provider == Codex && accountID == "" {
+		accountID = CodexAccountID(token)
+	}
+	if accountID != "" && a.AccountID != "" {
+		return true
+	}
+	saved, err := s.token(a)
+	return err == nil && JWTEmail(saved) != "" && JWTEmail(token) != ""
+}
+
 // findLogin finds the saved account that already holds this executor login.
 func (s *Store) findLogin(c Config, provider, accountID, token string) (Account, bool) {
 	if provider != Claude && provider != Codex {

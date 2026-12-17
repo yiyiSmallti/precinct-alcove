@@ -23,6 +23,8 @@ const (
 	refreshMargin       = 10 * time.Minute
 )
 
+var errRefreshOffline = errors.New("无法刷新访问令牌，请检查网络")
+
 func (s *Store) transport() http.RoundTripper {
 	if s.Transport != nil {
 		return s.Transport
@@ -64,7 +66,7 @@ func (s *Store) exchangeRefresh(provider, refreshToken string) (access, refresh 
 	client := http.Client{Timeout: 15 * time.Second, Transport: s.transport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
-		return "", "", 0, errors.New("无法刷新访问令牌，请检查网络")
+		return "", "", 0, errRefreshOffline
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

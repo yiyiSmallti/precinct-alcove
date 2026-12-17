@@ -23,6 +23,8 @@ type Reading struct {
 	Windows []Window
 	At      time.Time
 	Problem string
+	// Offline is a Problem of the network: the login itself may be fine.
+	Offline bool
 	Balance string
 }
 
@@ -94,7 +96,7 @@ func (s *Store) Quota(ctx context.Context, a Account) Reading {
 	}
 	token, err := s.Token(a)
 	if err != nil {
-		return Reading{Problem: err.Error()}
+		return Reading{Problem: err.Error(), Offline: errors.Is(err, errRefreshOffline)}
 	}
 	return query(ctx, s.transport(), a, token)
 }
@@ -135,7 +137,7 @@ func query(ctx context.Context, tr http.RoundTripper, a Account, token string) R
 	client := http.Client{Timeout: 10 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
-		return Reading{Problem: "额度查询失败，请检查网络"}
+		return Reading{Problem: "额度查询失败，请检查网络", Offline: true}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
