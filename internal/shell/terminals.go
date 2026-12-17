@@ -670,7 +670,12 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			})
 		},
 		OnBell: func() {
-			s.post(func() { s.withLocalState(func() { s.terminalAttention(v, tk, gen, "") }) })
+			s.post(func() {
+				s.withLocalState(func() {
+					s.terminalAttention(v, tk, gen, "")
+					s.notifyTerminalBell(v, tk, gen)
+				})
+			})
 		},
 		OnTitle: func(title string) {
 			s.post(func() {

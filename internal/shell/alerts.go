@@ -1,9 +1,6 @@
 package shell
 
 import (
-	"context"
-	"os/exec"
-	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -29,9 +26,8 @@ func (s *Shell) showTaskAlert(alert mesh.TaskAlert) {
 			}
 		})
 	})
-	if s.Post != nil {
-		go desktopAlert(alert.Message)
-	}
+	s.notifyTaskAlert(alert)
+	s.syncDockBadge(false)
 }
 
 // alertTask is the task an alert is about, when the window has it.
@@ -118,14 +114,5 @@ func (s *Shell) taskAlertToast(c *ui.Context, pal *palette) {
 }
 
 func desktopAlert(message string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	switch runtime.GOOS {
-	case "darwin":
-		_ = exec.CommandContext(ctx, "/usr/bin/osascript", "-e", `on run argv
- display notification (item 1 of argv) with title "Alcove"
-end run`, "--", message).Run()
-	case "linux":
-		_ = exec.CommandContext(ctx, "notify-send", "--", "Alcove", message).Run()
-	}
+	_ = desktopAlertWithOptions(DesktopNotification{Title: "Alcove", Body: message})
 }

@@ -105,6 +105,7 @@ type Shell struct {
 	taskPanelUI
 	usage usageState
 	waitingState
+	notifications notificationsUI
 	browserTabsState
 	cloisterMember cloisterMembership
 	previewViewsState

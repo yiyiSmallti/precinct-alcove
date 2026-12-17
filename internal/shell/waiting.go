@@ -92,14 +92,19 @@ func (s *Shell) notePanelTasks() {
 		}
 	}
 	s.panelSeen = now
-	notify, active := s.Notify, s.Active
+	s.syncDockBadge(false)
+	cfg := s.notificationSettings()
+	active, desktopNotify, notify, play := s.Active, s.DesktopNotify, s.Notify, s.soundPlayer()
 	s.mu.Unlock()
-	if notify == nil || active != nil && active() {
+	if len(fresh) == 0 {
+		return
+	}
+	if ok, _ := shouldDeliverDesktopNotification(cfg, notifCategoryWaiting, active != nil && active()); !ok {
 		return
 	}
 	for _, n := range fresh {
 		// A click opens 等你处理, where its buttons are (OpenInbox).
-		go notify(waitingNote, n.title, n.what, n.body)
+		deliverPluginAlert(cfg, desktopNotify, notify, play, waitingNote, n.title, n.what, n.body, func() { s.OpenInbox(waitingNote) })
 	}
 }
 

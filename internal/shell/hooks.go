@@ -55,7 +55,9 @@ type windowHooks struct {
 	// conversation view; SetBadge shows the unread total on the app icon
 	// ("" clears it); Active reports whether the window is in front. Nil:
 	// none of these.
-	Notify   func(plugin, title, subtitle, body string)
-	SetBadge func(text string)
-	Active   func() bool
+	Notify        func(plugin, title, subtitle, body string)
+	DesktopNotify func(req DesktopNotification) error
+	PickAudio     func() (string, error)
+	SetBadge      func(text string)
+	Active        func() bool
 }

@@ -374,14 +374,11 @@ func (s *Shell) noteNew(plugin string, c *chat, it *inboxItem) {
 		c.unread++
 		s.badge()
 	}
-	if s.Notify == nil || (shown && (s.Active == nil || s.Active())) {
-		return
-	}
 	subtitle, body := "", it.Text
 	if it.Card != nil {
 		subtitle, body = it.Card.Title, it.Card.Body
 	}
-	go s.Notify(plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200))
+	s.deliverPluginNotification(notifCategoryGeneral, plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200), shown)
 }
 
 // markRead clears plugin's unread count; its view is shown.
@@ -401,18 +398,7 @@ func (s *Shell) unread(plugin string) int {
 
 // badge shows the unread total on the app icon.
 func (s *Shell) badge() {
-	if s.SetBadge == nil {
-		return
-	}
-	n := 0
-	for _, c := range s.chats {
-		n += c.unread
-	}
-	text := ""
-	if n > 0 {
-		text = fmt.Sprint(min(n, 99))
-	}
-	go s.SetBadge(text)
+	s.syncDockBadge(true)
 }
 
 // OpenPlugin shows plugin's page (an alcove:// link for it was opened),
