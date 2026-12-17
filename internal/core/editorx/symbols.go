@@ -1,6 +1,8 @@
 package editorx
 
 import (
+	"bytes"
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Symbol is one outline entry or symbol definition.
@@ -89,11 +92,14 @@ func WordAt(text string, offset int) (word string, start, end int) {
 }
 
 func isIdentByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 0x80
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$' || b >= 0x80
 }
 
 // Outline extracts top-level symbols or Markdown headings from text.
 func Outline(filePath, text string) []Symbol {
+	if len(text) > maxIndexFileSize {
+		return nil
+	}
 	ext := strings.ToLower(filepath.Ext(filePath))
 	switch ext {
 	case ".go":
@@ -257,9 +263,15 @@ var (
 )
 
 func outlineGeneric(filePath, text, ext string) []Symbol {
+	if !isIndexableExt(ext) {
+		return nil
+	}
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	var out []Symbol
 	for i, line := range lines {
+		if len(line) > maxSymbolLine {
+			continue
+		}
 		lineNo := i + 1
 		switch ext {
 		case ".py":
@@ -330,195 +342,189 @@ func isControlKeyword(s string) bool {
 }
 
 const (
-	maxIndexFiles    = 600
-	maxIndexFileSize = 512 << 10
-	maxIndexBudget   = 350 * time.Millisecond
+	// A lookup stops at these, and says so (Lookup.Partial).
+	maxIndexFiles    = 20000
+	maxIndexFileSize = 2 << 20
+	maxIndexTime     = 15 * time.Second
+	// maxSymbolLine is the longest line a symbol is looked for in: longer
+	// ones are generated or minified.
+	maxSymbolLine  = 2000
+	maxDefinitions = 200
 )
 
 var skipIndexDirs = map[string]bool{
-	".git": true, "node_modules": true, "vendor": true, "dist": true,
-	"build": true, "target": true, ".venv": true, "venv": true,
-	"__pycache__": true, ".next": true, ".nuxt": true, ".idea": true,
+	"node_modules": true, "vendor": true, "dist": true, "build": true, "out": true,
+	"target": true, "venv": true, "__pycache__": true, "Pods": true,
 }
 
 func isIndexableExt(ext string) bool {
 	switch ext {
 	case ".go", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts",
-		".py", ".rs", ".java", ".kt", ".c", ".h", ".cpp", ".cc", ".hpp",
-		".cs", ".rb", ".php", ".swift", ".sh", ".bash", ".zsh", ".vue", ".svelte",
-		".md", ".markdown":
+		".py", ".pyi", ".rs", ".java", ".kt", ".c", ".h", ".cpp", ".cc", ".hpp",
+		".cs", ".php", ".swift", ".sh", ".bash", ".zsh", ".vue", ".svelte":
 		return true
 	}
 	return false
 }
 
-// FindDefinitions locates symbol declarations matching name in the current
-// buffer first, then across workspace source files.
-func FindDefinitions(workspaceDir, currentPath, currentText, name string) []Symbol {
-	if name == "" {
-		return nil
+// Lookup is what a search of a project's sources found. Partial says it
+// stopped early: too many files, too many hits, or out of time.
+type Lookup struct {
+	Symbols    []Symbol
+	References []Reference
+	Partial    bool
+}
+
+// family is the files a symbol of ext may be declared or used in: a name in
+// a .go file is not looked for in Python.
+func family(ext string) string {
+	switch ext {
+	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte":
+		return "js"
+	case ".c", ".h", ".cpp", ".cc", ".hpp":
+		return "c"
+	case ".java", ".kt":
+		return "jvm"
+	case ".py", ".pyi":
+		return "py"
+	case ".sh", ".bash", ".zsh":
+		return "sh"
 	}
-	var out []Symbol
-	cleanCur := filepath.Clean(currentPath)
-	for _, sym := range Outline(cleanCur, currentText) {
-		if sym.Name == name {
-			out = append(out, sym)
-		}
-	}
-	if workspaceDir == "" {
-		return out
-	}
-	deadline := time.Now().Add(maxIndexBudget)
-	visited := 0
-	_ = filepath.WalkDir(workspaceDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if skipIndexDirs[d.Name()] {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if visited >= maxIndexFiles || time.Now().After(deadline) {
-			return filepath.SkipAll
-		}
-		if filepath.Clean(path) == cleanCur {
-			return nil
-		}
-		ext := strings.ToLower(filepath.Ext(path))
-		if !isIndexableExt(ext) {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil || info.Size() > maxIndexFileSize {
-			return nil
-		}
-		visited++
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		src := string(data)
-		// Fast pre-check before parsing.
-		if !strings.Contains(src, name) {
-			return nil
-		}
+	return ext
+}
+
+// FindDefinitions looks for the declarations of name, in the open text first,
+// then in the sources of the same language under root.
+func FindDefinitions(ctx context.Context, root, file, text, name string) Lookup {
+	var l Lookup
+	add := func(path, src string) bool {
 		for _, sym := range Outline(path, src) {
 			if sym.Name == name {
-				out = append(out, sym)
+				l.Symbols = append(l.Symbols, sym)
 			}
 		}
-		return nil
-	})
-	return out
+		return len(l.Symbols) < maxDefinitions
+	}
+	l.Partial = eachSource(ctx, root, file, text, name, add)
+	return l
 }
 
-// FindReferences locates whole-word occurrences of name in the current buffer
-// and across workspace source files, up to limit (default 200).
-func FindReferences(workspaceDir, currentPath, currentText, name string, limit int) []Reference {
+// FindReferences looks for name as a whole word the same way, up to limit
+// hits. It reads text, not scopes: another thing of the same name is a hit.
+func FindReferences(ctx context.Context, root, file, text, name string, limit int) Lookup {
+	var l Lookup
+	l.Partial = eachSource(ctx, root, file, text, name, func(path, src string) bool {
+		l.References = appendRefs(l.References, path, src, name, limit)
+		return len(l.References) < limit
+	})
+	return l
+}
+
+// eachSource calls fn with the texts that have name in them until fn says to
+// stop, and reports whether it missed some. Links are not followed, so the
+// search stays in root.
+func eachSource(ctx context.Context, root, file, text, name string, fn func(path, src string) bool) (partial bool) {
 	if name == "" {
-		return nil
+		return false
 	}
-	if limit <= 0 {
-		limit = 200
+	file = filepath.Clean(file)
+	if !fn(file, text) {
+		return true
 	}
-	var out []Reference
-	cleanCur := filepath.Clean(currentPath)
-	out = appendRefs(out, cleanCur, currentText, name, limit)
-	if len(out) >= limit || workspaceDir == "" {
-		return out
+	if root == "" {
+		return false
 	}
-	deadline := time.Now().Add(maxIndexBudget)
-	visited := 0
-	_ = filepath.WalkDir(workspaceDir, func(path string, d fs.DirEntry, err error) error {
+	ctx, cancel := context.WithTimeout(ctx, maxIndexTime)
+	defer cancel()
+	fam := family(strings.ToLower(filepath.Ext(file)))
+	seen := 0
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			partial = true
+			return filepath.SkipAll
+		}
 		if err != nil {
 			return nil
 		}
 		if d.IsDir() {
-			if skipIndexDirs[d.Name()] {
+			if path != root && (skipIndexDirs[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if len(out) >= limit || visited >= maxIndexFiles || time.Now().After(deadline) {
-			return filepath.SkipAll
-		}
-		if filepath.Clean(path) == cleanCur {
-			return nil
-		}
 		ext := strings.ToLower(filepath.Ext(path))
-		if !isIndexableExt(ext) {
+		if !d.Type().IsRegular() || !isIndexableExt(ext) || family(ext) != fam || filepath.Clean(path) == file {
 			return nil
+		}
+		if seen++; seen > maxIndexFiles {
+			partial = true
+			return filepath.SkipAll
 		}
 		info, err := d.Info()
 		if err != nil || info.Size() > maxIndexFileSize {
 			return nil
 		}
-		visited++
 		data, err := os.ReadFile(path)
-		if err != nil {
+		if err != nil || !bytes.Contains(data, []byte(name)) {
 			return nil
 		}
-		src := string(data)
-		if !strings.Contains(src, name) {
-			return nil
+		if !fn(path, string(data)) {
+			partial = true
+			return filepath.SkipAll
 		}
-		out = appendRefs(out, path, src, name, limit)
 		return nil
 	})
-	return out
+	return partial
 }
 
-func appendRefs(out []Reference, filePath, text, name string, limit int) []Reference {
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	for i, line := range lines {
-		if !strings.Contains(line, name) {
-			continue
+func appendRefs(out []Reference, file, text, name string, limit int) []Reference {
+	line, lineStart := 1, 0
+	for at := 0; ; {
+		i := strings.Index(text[at:], name)
+		if i < 0 {
+			return out
 		}
-		searchFrom := 0
+		pos := at + i
 		for {
-			idx := strings.Index(line[searchFrom:], name)
-			if idx < 0 {
+			nl := strings.IndexByte(text[lineStart:pos], '\n')
+			if nl < 0 {
 				break
 			}
-			pos := searchFrom + idx
-			end := pos + len(name)
-			leftOK := pos == 0 || !isWordRuneAtEnd(line[:pos])
-			rightOK := end == len(line) || !isWordRuneAtStart(line[end:])
-			if leftOK && rightOK {
-				preview := strings.TrimSpace(line)
-				if len(preview) > 120 {
-					preview = preview[:120] + "…"
-				}
-				out = append(out, Reference{
-					File:    filePath,
-					Line:    i + 1,
-					Col:     pos + 1,
-					Preview: preview,
-				})
-				if len(out) >= limit {
-					return out
-				}
+			lineStart += nl + 1
+			line++
+		}
+		end := pos + len(name)
+		before, _ := utf8.DecodeLastRuneInString(text[:pos])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		if !isWordRune(before) && !isWordRune(after) {
+			out = append(out, Reference{File: file, Line: line, Col: pos - lineStart + 1, Preview: previewAt(text, lineStart, pos)})
+			if len(out) >= limit {
+				return out
 			}
-			searchFrom = end
+		}
+		at = end
+	}
+}
+
+// previewAt is the line around pos, short enough for a row.
+func previewAt(text string, lineStart, pos int) string {
+	from := lineStart
+	if pos-from > 80 {
+		from = pos - 60
+		for from < pos && !utf8.RuneStart(text[from]) {
+			from++
 		}
 	}
-	return out
+	to := min(len(text), pos+200)
+	if nl := strings.IndexByte(text[pos:to], '\n'); nl >= 0 {
+		to = pos + nl
+	}
+	for to > pos && to < len(text) && !utf8.RuneStart(text[to]) {
+		to--
+	}
+	return Clip(strings.TrimSpace(text[from:to]), 160)
 }
 
-func isWordRuneAtEnd(s string) bool {
-	runes := []rune(s)
-	if len(runes) == 0 {
-		return false
-	}
-	r := runes[len(runes)-1]
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
-}
-
-func isWordRuneAtStart(s string) bool {
-	for _, r := range s {
-		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
-	}
-	return false
+func isWordRune(r rune) bool {
+	return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$')
 }

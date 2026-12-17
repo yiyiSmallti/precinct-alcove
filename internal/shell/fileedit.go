@@ -3,40 +3,48 @@ package shell
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/editorx"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/filepreview"
 )
 
 // 文件面板的预览里可以编辑文本（第 7 条），Office 文件和任何插件声明了
 // previews 的扩展名在预览位置打开插件的编辑器（第 8 条）。编辑用 mygo 的
-// 代码编辑器：保留语法高亮与行号，⌘S 保存，写入先落同目录临时文件再改名，
-// 保存前比对修改时间，文件在编辑期间被改过就问「文件已被修改」。
+// 代码编辑器：保留语法高亮与行号，⌘S 保存（fileedit_save.go），写入先落同
+// 目录临时文件再改名，保存前比对磁盘内容，文件在编辑期间被改过就问「文件
+// 已被修改」。
 
-// maxEditBytes is the largest text file the editor opens.
+// maxEditBytes is the largest text file the editor opens; a notebook, whose
+// pictures are in it, may be editorx.MaxNotebookBytes.
 const maxEditBytes = 2 << 20
+
+// longLineBytes is a line too long to wrap and colour as it is typed in.
+const longLineBytes = 50_000
 
 // fileEdit is a file being edited in the 文件 panel.
 type fileEdit struct {
-	buf   *editor.Buffer
-	st    *editor.State
-	mtime time.Time // the file's modification time when the edit began
-	// conflict is set when the file changed on disk since the edit began:
-	// the next save asks to reload or overwrite.
-	conflict bool
+	buf  *editor.Buffer
+	st   *editor.State
+	root string // the folder its tools stay in: the task's worktree, else the workspace
+	long bool   // has a line of longLineBytes
+	// tight is set while the panel is too narrow for panes side by side and
+	// for every button in a row.
+	tight bool
 	// autofocus asks the editor for the keyboard in the coming frame.
 	autofocus bool
-	// pending is a file a click asked for while this one had unsaved
-	// changes; close asks to close the preview instead.
-	pending string
-	close   bool
+	// next is what a click asked for while there were unsaved changes: it
+	// runs once they are saved or dropped.
+	next func()
+	saveState
 	editExtras
 }
 
@@ -46,13 +54,16 @@ func (s *Shell) editableFile(v *wsView, tk *taskView, meta filepreview.FileMeta)
 	if meta.Err != "" || meta.IsDir {
 		return false, ""
 	}
+	limit, over := int64(maxEditBytes), "只读：文件超过 2 MiB"
 	switch meta.Kind {
-	case filepreview.KindCode, filepreview.KindMarkdown, filepreview.KindJSON, filepreview.KindCSV, filepreview.KindNotebook:
+	case filepreview.KindCode, filepreview.KindMarkdown, filepreview.KindJSON, filepreview.KindCSV:
+	case filepreview.KindNotebook:
+		limit, over = editorx.MaxNotebookBytes, "只读：笔记本超过 16 MiB"
 	default:
 		return false, "只读：这类文件用预览查看，不能在 Alcove 里编辑"
 	}
-	if meta.Size > maxEditBytes {
-		return false, "只读：文件超过 2 MiB"
+	if meta.Size > limit {
+		return false, over
 	}
 	if v.ws.OwnerName() != workspace.Personal {
 		return false, "只读：组织文件夹不能在这里编辑文件"
@@ -63,145 +74,260 @@ func (s *Shell) editableFile(v *wsView, tk *taskView, meta filepreview.FileMeta)
 	return true, ""
 }
 
+// aside runs work off the UI thread and then done on it. Without a window to
+// post to, both run in place.
+func (s *Shell) aside(work, done func()) {
+	if s.Post == nil {
+		work()
+		done()
+		return
+	}
+	go func() {
+		work()
+		s.post(done)
+	}()
+}
+
 // beginEdit opens the previewed file in the editor.
 func (s *Shell) beginEdit(v *wsView, tk *taskView) {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit != nil {
+	s.beginEditAt(v, tk, s.previewOf(v), nil)
+}
+
+// beginEditAt opens fp's file in the editor, with the caret at pos.
+func (s *Shell) beginEditAt(v *wsView, tk *taskView, fp *filePreviewState, pos *editor.Pos) {
+	if fp == nil || fp.edit != nil || fp.opening {
 		return
 	}
 	if ok, _ := s.editableFile(v, tk, fp.meta); !ok {
 		return
 	}
-	data, err := os.ReadFile(fp.path)
+	fp.opening = true
+	var l editLoad
+	var err error
+	s.aside(func() { l, err = loadEdit(fp.path, fp.meta.Kind) }, func() {
+		fp.opening = false
+		if err != nil {
+			s.notice = "不能编辑这个文件：" + describe(err)
+			return
+		}
+		e := s.newEdit(v, tk, fp, l)
+		if pos != nil {
+			e.st.GoTo(*pos)
+		}
+		fp.edit = e
+	})
+}
+
+// editLoad is a file read for editing.
+type editLoad struct {
+	text string
+	disk diskMark
+	nb   *editorx.Notebook
+	err  error // why a notebook does not open as cells
+}
+
+func loadEdit(path string, kind filepreview.Kind) (editLoad, error) {
+	limit := maxEditBytes
+	if kind == filepreview.KindNotebook {
+		limit = editorx.MaxNotebookBytes
+	}
+	data, err := readUpTo(path, limit)
 	if err != nil {
-		s.notice = "读不了这个文件：" + describe(err)
-		return
+		return editLoad{}, err
 	}
-	buf := editor.NewBuffer(string(data))
-	buf.SetLanguage(editor.LanguageFor(fp.path))
-	st := &editor.State{Buffer: buf, LineNumbers: editor.LineNumbersOn}
-	mtime := fp.meta.ModTime
-	if info, err := os.Stat(fp.path); err == nil {
-		mtime = info.ModTime()
+	// Saving text of another encoding as UTF-8 would garble it.
+	if !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+		return editLoad{}, errors.New("它不是 UTF-8 编码的文本")
 	}
-	e := &fileEdit{buf: buf, st: st, mtime: mtime, autofocus: true}
-	s.initEditExtras(v, fp, e, string(data))
-	fp.edit = e
+	l := editLoad{text: string(data), disk: markOf(data)}
+	if kind == filepreview.KindNotebook {
+		l.nb, l.err = editorx.ParseNotebook(l.text)
+	}
+	return l, nil
 }
 
-// saveEdit writes the buffer over the file, unless it changed on disk since
-// the edit began: then it asks.
-func (s *Shell) saveEdit(v *wsView) {
-	s.saveEditMode(v, false, false)
-}
-
-// afterSaved leaves a Markdown edit for its rendered view; a source file
-// keeps its editor open.
-func (s *Shell) afterSaved(v *wsView, fp *filePreviewState) {
-	if fp.meta.Kind == filepreview.KindMarkdown {
-		s.endEdit(v)
+func (s *Shell) newEdit(v *wsView, tk *taskView, fp *filePreviewState, l editLoad) *fileEdit {
+	buf := editor.NewBuffer(l.text)
+	e := &fileEdit{
+		buf: buf, autofocus: true, root: taskDir(v, tk),
+		st: &editor.State{Buffer: buf, LineNumbers: editor.LineNumbersOn},
 	}
+	for rest := l.text; rest != ""; {
+		var line string
+		line, rest, _ = strings.Cut(rest, "\n")
+		if e.long = len(line) > longLineBytes; e.long {
+			break
+		}
+	}
+	if !e.long {
+		buf.SetLanguage(editor.LanguageFor(fp.path))
+	}
+	e.disk, e.savedEOL = l.disk, buf.LineEnding()
+	s.initEditExtras(v, fp, e, l)
+	return e
 }
 
 // endEdit leaves the editor for the rendered preview again. It runs on the
 // UI thread, under the frame's lock, so it takes no lock itself and reloads
 // the preview on its own goroutine.
-func (s *Shell) endEdit(v *wsView) {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil {
+func (s *Shell) endEdit(v *wsView, fp *filePreviewState) {
+	if fp.edit == nil {
 		return
 	}
 	fp.edit.cleanup()
 	fp.edit = nil
 	ws, path, dark := v.ws.ID, fp.path, s.lastDark
-	go s.reloadFilePreview(ws, path, dark)
-}
-
-// reloadEdit throws the buffer away for the file as it is on disk now.
-func (s *Shell) reloadEdit(v *wsView) {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil {
+	if s.previewOf(v) == fp {
+		go s.reloadFilePreview(ws, path, dark)
 		return
 	}
-	data, err := os.ReadFile(fp.path)
-	if err != nil {
-		s.notice = "读不了这个文件：" + describe(err)
+	// Its page is out of date: the tab loads it again when it comes back.
+	if s.loaded[ws] == fp.url {
+		delete(s.loaded, ws)
+	}
+	fp.dark = !dark
+}
+
+// reloadEdit throws the changes away for the file as it is on disk now.
+func (s *Shell) reloadEdit(v *wsView, tk *taskView, fp *filePreviewState) {
+	old := fp.edit
+	var l editLoad
+	var err error
+	s.aside(func() { l, err = loadEdit(fp.path, fp.meta.Kind) }, func() {
+		if fp.edit != old {
+			return
+		}
+		if err != nil {
+			s.notice = "读不了这个文件：" + describe(err)
+			return
+		}
+		old.cleanup()
+		fp.edit = s.newEdit(v, tk, fp, l)
+	})
+}
+
+// afterUnsaved runs next at once when fp has nothing unsaved, or once it is
+// saved or dropped: 自动保存 saves it, else the editor comes to the front and
+// asks.
+func (s *Shell) afterUnsaved(v *wsView, fp *filePreviewState, next func()) {
+	if fp == nil || fp.edit == nil || !fp.edit.dirty() {
+		next()
 		return
 	}
 	e := fp.edit
-	e.stopAutoSave()
-	e.buf.Set(string(data))
-	e.buf.MarkSaved()
-	if e.csvEdit != nil {
-		e.csvEdit.reparse(fp.path, string(data), e.buf.Version())
+	if s.settings.Editor.AutoSave && !e.conflict {
+		s.saveFile(v, fp, saveAsk{auto: true, then: next})
+		return
 	}
-	if e.nbEdit != nil {
-		e.nbEdit.reparse(string(data), e.buf.Version())
-	}
-	if st, err := os.Stat(fp.path); err == nil {
-		e.mtime = st.ModTime()
-	}
-	e.conflict = false
-}
-
-// overwriteEdit writes the buffer over a file that changed on disk since the
-// edit began, as the user chose.
-func (s *Shell) overwriteEdit(v *wsView) {
-	s.saveEditMode(v, false, true)
-}
-
-// writeAtomic writes buf's text to path through a temporary file in the same
-// folder, renamed into place, so a half-written file is never read. It writes
-// with the buffer's line ending (a CRLF file stays CRLF), follows a link to
-// its target, and syncs before the rename.
-func writeAtomic(path string, buf *editor.Buffer) error {
-	// Write over what a link points at, not the link.
-	if target, err := filepath.EvalSymlinks(path); err == nil && target != path {
-		path = target
-	}
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".alcove-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, werr := buf.WriteTo(f)
-	if werr == nil {
-		werr = f.Sync()
-	}
-	cerr := f.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		_ = os.Remove(tmp)
-		return werr
-	}
-	if info, err := os.Stat(path); err == nil {
-		_ = os.Chmod(tmp, info.Mode())
-	}
-	return os.Rename(tmp, path)
+	e.next = next
+	s.switchToFile(v, fp.path)
 }
 
 // askUnsaved keeps the editor in front when a click asked for another file
 // while the buffer has unsaved changes, and shows the prompt.
 func (s *Shell) askUnsaved(v *wsView, next string) bool {
 	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil || !fp.edit.buf.Modified() || fp.path == next {
+	if fp == nil || fp.edit == nil || !fp.edit.dirty() || fp.path == next || s.settings.Editor.AutoSave {
 		return false
 	}
-	fp.edit.pending, fp.edit.close = next, false
+	fp.edit.next = func() { s.openPath(v.ws.ID, next) }
 	return true
 }
 
-// askCloseUnsaved does the same for closing the preview.
-func (s *Shell) askCloseUnsaved(v *wsView) bool {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil || !fp.edit.buf.Modified() {
+// closeFileTab shuts a file's tab, asking about unsaved changes first.
+func (s *Shell) closeFileTab(v *wsView, st *sideState, id string) {
+	s.afterUnsaved(v, st.preview(id), func() {
+		was := s.browsing(v)
+		st.closeTab(id)
+		s.sideChanged(v, was)
+	})
+}
+
+// editing fronts path's tab when the file is being edited there, so that
+// opening it again does not replace the edit.
+func (st *sideState) editing(path string) bool {
+	fp := st.preview(fileTabID(path))
+	if fp == nil || fp.edit == nil {
 		return false
 	}
-	fp.edit.close, fp.edit.pending = true, ""
+	st.tab(sideTab{kind: tabFile, id: fileTabID(path), path: path})
 	return true
+}
+
+// allEdits is every file being edited, in every task.
+func (s *Shell) allEdits(fn func(*wsView, *filePreviewState)) {
+	for _, v := range s.views {
+		v.edits(func(fp *filePreviewState) { fn(v, fp) })
+	}
+}
+
+func (v *wsView) edits(fn func(*filePreviewState)) {
+	sides := []*sideState{&v.homeSide}
+	for _, tk := range v.tasks {
+		sides = append(sides, &tk.side)
+	}
+	for _, st := range sides {
+		for _, fp := range st.previews {
+			if fp != nil && fp.edit != nil {
+				fn(fp)
+			}
+		}
+	}
+}
+
+// unsavedFiles counts the files of v with unsaved changes.
+func (v *wsView) unsavedFiles() int {
+	n := 0
+	v.edits(func(fp *filePreviewState) {
+		if fp.edit.dirty() {
+			n++
+		}
+	})
+	return n
+}
+
+// taskEditLost reports whether fp's unsaved changes would go with the task
+// tk: its file is in the task's worktree, or the workspace's own column has
+// unsaved changes to the same file.
+func taskEditLost(v *wsView, tk *taskView, fp *filePreviewState) bool {
+	if fp == nil || fp.edit == nil || !fp.edit.dirty() {
+		return false
+	}
+	held := v.homeSide.preview(fileTabID(fp.path))
+	return tk.meta.Worktree != nil || held != nil && held.edit != nil && held.edit.dirty()
+}
+
+// holdsEdits reports, and says, that tk cannot be removed yet for files in
+// it with unsaved changes that have nowhere else to go.
+func (s *Shell) holdsEdits(v *wsView, tk *taskView) bool {
+	for _, fp := range tk.side.previews {
+		if taskEditLost(v, tk, fp) {
+			s.notice = "「" + fp.meta.Name + "」还没保存，先保存或放弃修改再移除这个任务。"
+			return true
+		}
+	}
+	return false
+}
+
+// keepTaskEdits moves the unsaved files of a task that goes to the
+// workspace's own column, and ends its other edits. The files of its
+// worktree went with it.
+func (s *Shell) keepTaskEdits(v *wsView, tk *taskView) {
+	for id, fp := range tk.side.previews {
+		if fp == nil || fp.edit == nil {
+			continue
+		}
+		if !fp.edit.dirty() || taskEditLost(v, tk, fp) {
+			fp.edit.cleanup()
+			continue
+		}
+		v.homeSide.preview(id).end()
+		v.homeSide.open(sideTab{kind: tabFile, id: id, path: fp.path})
+		v.homeSide.ensurePreviews()
+		v.homeSide.previews[id] = fp
+		s.notice = "「" + fp.meta.Name + "」还没保存，已移到工作区首页的右栏"
+	}
+	tk.side.previews = nil
 }
 
 // fileEditBody is the 文件 panel while a file is being edited: the editor
@@ -213,120 +339,137 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	}
 	e := fp.edit
 	t := c.Theme()
-	rel := fp.path
-	if r, err := filepath.Rel(v.ws.Dir, fp.path); err == nil && !filepath.IsAbs(r) && r != ".." {
-		rel = filepath.ToSlash(r)
+	pane := ui.Column(c).Key("file-edit").Grow(1).MinHeight(0).Background(pal.content)
+	if w := pane.Bounds().W; w > 0 && e.tight != (w < tightEditW) {
+		e.tight = !e.tight
+		c.After(0) // what was built before this is of the old width
 	}
-	ui.Column(c).Key("file-edit").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
+	if pane.Shortcut(ui.Cmd, ui.KeyS) {
+		s.saveFile(v, fp, saveAsk{})
+	}
+	pane.Children(func() {
 		ui.Row(c).Height(44).Shrink(0).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Icon(c, icPencil).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, fp.meta.Name).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(rel)
-			if fp.meta.KindLabel != "" {
+			if !e.tight {
+				ui.Icon(c, icPencil).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+			}
+			ui.Text(c, fp.meta.Name).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(relDisplay(e.root, fp.path))
+			if fp.meta.KindLabel != "" && !e.tight {
 				tag(c, pal, fp.meta.KindLabel)
 			}
-			if e.buf.Modified() {
+			if e.dirty() {
 				ui.Text(c, "未保存").FontSize(11.5).TextColor(pal.waiting).Shrink(0)
 			}
-			if smallButton(c, btnPrimary, "保存").Tooltip("保存到磁盘（⌘S）").Clicked() {
-				s.saveEdit(v)
+			if smallButton(c, btnPrimary, "保存").Tooltip(withKey("保存到磁盘", "S")).Clicked() {
+				s.saveFile(v, fp, saveAsk{})
 			}
 			if smallButton(c, btnGhost, "完成").Tooltip("回到渲染的预览").Clicked() {
-				if !s.askCloseUnsaved(v) {
-					s.endEdit(v)
-				}
+				s.afterUnsaved(v, fp, func() { s.endEdit(v, fp) })
 			}
 		})
+		if fp.edit != e {
+			return
+		}
+		ask := func(title, note string, buttons func()) { askBar(c, pal, title, note, buttons) }
 		if e.conflict {
-			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
-				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
-				ui.Icon(c, icAlert).Size(14, 14).TextColor(pal.waiting).Shrink(0)
-				ui.Text(c, "文件已被修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
-				ui.Text(c, "保存会覆盖它").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine().Ellipsis("…")
-				if smallButton(c, btnSecondary, "重新载入").Clicked() {
-					s.reloadEdit(v)
+			title, note := "文件已被修改", "保存会覆盖它"
+			if e.gone {
+				title, note = "文件已被删除", "覆盖会重新写一份"
+			}
+			ask(title, note, func() {
+				if !e.gone && smallButton(c, btnSecondary, "重新载入").Tooltip("放弃这里的修改，读入磁盘上的内容").Clicked() {
+					s.reloadEdit(v, tk, fp)
 				}
 				if smallButton(c, btnPrimary, "覆盖").Clicked() {
-					s.overwriteEdit(v)
+					s.saveFile(v, fp, saveAsk{overwrite: true, then: e.next})
 				}
 			})
 		}
-		if e.pending != "" || e.close {
-			ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(pal.waitFill).
-				BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
-				ui.Text(c, "有未保存的修改").FontSize(12.5).FontWeight(600).TextColor(t.Text).Shrink(0)
-				ui.Text(c, "要先保存吗").FontSize(12).TextColor(t.TextMuted).Grow(1).SingleLine()
+		if e.next != nil {
+			ask("有未保存的修改", "要先保存吗", func() {
 				if smallButton(c, btnPrimary, "保存并继续").Clicked() {
-					// Capture the target before a Markdown save clears the editor.
-					pending, isClose := e.pending, e.close
-					s.saveEdit(v)
-					if fp.edit == nil || !fp.edit.conflict {
-						s.finishPending(v, pending, isClose, true)
-					}
+					s.saveFile(v, fp, saveAsk{then: e.next})
 				}
 				if smallButton(c, btnSecondary, "放弃修改").Clicked() {
-					s.finishPending(v, e.pending, e.close, false)
+					next := e.next
+					s.endEdit(v, fp)
+					next()
 				}
 				if smallButton(c, btnGhost, "取消").Clicked() {
-					fp.edit.pending, fp.edit.close = "", false
+					e.next = nil
 				}
 			})
 		}
-		s.scheduleAutoSaveIfNeeded(v, fp, e)
-		switch {
-		case e.csvEdit != nil && e.csvEdit.tableMode:
-			s.csvEditBody(c, pal, fp, e)
-		case e.nbEdit != nil && !e.nbEdit.sourceMode:
-			s.notebookEditBody(c, pal, v, fp, e)
-		default:
-			if e.csvEdit != nil {
-				s.csvEditBody(c, pal, fp, e)
-			}
-			if e.nbEdit != nil {
-				s.notebookEditBody(c, pal, v, fp, e)
-			}
-			s.editorToolsRow(c, pal, v, fp, e)
-			if fp.meta.Kind == filepreview.KindMarkdown {
-				s.markdownFormatToolbar(c, pal, e)
-			}
-			ui.Row(c).Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
-					el := editor.View(c, e.st).Grow(1)
-					if e.autofocus {
-						el.AutoFocus()
-						e.autofocus = false
-					}
-				})
-				if fp.meta.Kind == filepreview.KindMarkdown && e.mdSplit {
-					s.markdownPreviewPane(c, pal, fp, e)
-				}
-				s.editorOutlineSidebar(c, pal, v, fp, e)
-			})
-			s.editorNavResultsPanel(c, pal, v, fp, e)
-			s.editorStatusBar(c, pal, e)
+		if fp.edit != e {
+			return // saved, or dropped, by a button above
 		}
+		s.scheduleAutoSave(v, fp)
+		if e.csvEdit != nil {
+			s.csvToolbar(c, pal, fp, e)
+			if e.csvEdit.tableMode {
+				s.csvTableBody(c, pal, e)
+				return
+			}
+		}
+		if e.nbEdit != nil {
+			s.notebookToolbar(c, pal, fp, e)
+			if !e.nbEdit.sourceMode {
+				s.notebookBody(c, pal, fp, e)
+				return
+			}
+		}
+		s.editorToolsRow(c, pal, v, fp, e)
+		if fp.meta.Kind == filepreview.KindMarkdown && !e.tight {
+			s.markdownFormatToolbar(c, pal, e)
+		}
+		panes := ui.Row(c).AlignItems(ui.Stretch)
+		if e.tight {
+			panes = ui.Column(c)
+		}
+		panes.Key("edit-panes").Grow(1).MinHeight(0).Children(func() {
+			ui.Column(c).Key("edit-text").Grow(1).Basis(0).MinWidth(0).MinHeight(0).Children(func() {
+				el := editor.View(c, e.st).Grow(1)
+				if e.autofocus {
+					el.Focus()
+					e.autofocus = false
+				}
+			})
+			if fp.meta.Kind == filepreview.KindMarkdown && e.mdSplit {
+				s.markdownPreviewPane(c, pal, fp, e)
+			}
+			s.editorOutlineSidebar(c, pal, v, fp, e)
+		})
+		s.editorNavResultsPanel(c, pal, v, e)
+		s.editorStatusBar(c, pal, e)
 	})
 }
 
-// finishPending carries out a click that waited on unsaved changes: a file
-// to open, or closing the preview. saved says the buffer was just saved.
-func (s *Shell) finishPending(v *wsView, pending string, close, saved bool) {
-	if close {
-		if st := s.sideOf(v); st != nil {
-			if t := st.front(); t != nil && (t.kind == tabFile || t.kind == tabOffice) {
-				st.closeTab(t.id)
-			}
+// tightEditW is the panel's width under which an edit stacks its panes and
+// folds its buttons into menus; the file tree takes its part of the column.
+const tightEditW float32 = 460
+
+// askBar is a question over an edit, its buttons on a line of their own: the
+// column is narrow.
+func askBar(c *ui.Context, pal *palette, title, note string, buttons func()) {
+	t := c.Theme()
+	ui.Column(c).Shrink(0).Padding(8, 12).Gap(8).Background(pal.waitFill).
+		BorderWidth(0, 0, 1, 0).BorderColor(pal.waitEdge).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icAlert).Size(14, 14).TextColor(pal.waiting).Shrink(0)
+			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(t.Text).Grow(1).MinWidth(0)
+		})
+		if note != "" {
+			ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
 		}
-		return
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(buttons)
+	})
+}
+
+// relDisplay is path as dir's files are written, or its name outside dir.
+func relDisplay(dir, path string) string {
+	if r, err := filepath.Rel(dir, path); dir != "" && err == nil && filepath.IsLocal(r) {
+		return filepath.ToSlash(r)
 	}
-	if pending == "" {
-		return
-	}
-	if !saved {
-		// The changes are dropped: the buffer goes back to the file on disk
-		// so the next file opens clean.
-		s.reloadEdit(v)
-	}
-	s.openPath(v.ws.ID, pending)
+	return filepath.Base(path)
 }
 
 // openPluginFile opens a file through the plugin that previews its kind, in
@@ -350,6 +493,9 @@ func (s *Shell) openPluginFile(ws, path string) {
 		}
 		st := s.sideOf(v)
 		if st == nil {
+			return
+		}
+		if st.editing(meta.Path) {
 			return
 		}
 		if st.previewCancel != nil {

@@ -133,6 +133,7 @@ func (st *sideState) closeTab(id string) {
 	if i < 0 {
 		return
 	}
+	st.previews[id].end()
 	delete(st.previews, id)
 	st.tabs = append(st.tabs[:i], st.tabs[i+1:]...)
 	if st.cur != id {
@@ -669,7 +670,11 @@ func (s *Shell) sideOwn(c *ui.Context, v *wsView, st *sideState) float32 {
 		if tree == 0 {
 			tree = sideTreeW
 		}
-		col = max(col, tree+260)
+		room := float32(260)
+		if fp := st.preview(st.front().id); fp != nil && fp.edit != nil {
+			room = tightEditW + 20
+		}
+		col = max(col, tree+room)
 	}
 	return max(sidePanelW, min(col, sideColMax))
 }
@@ -706,15 +711,11 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					s.sideChanged(v, was)
 				}
 			},
-			close: func() {
-				was := s.browsing(v)
-				st.closeTab(tab.id)
-				s.sideChanged(v, was)
-			},
+			close:      func() { s.closeFileTab(v, st, tab.id) },
 			closeLabel: "关闭「" + title + "」",
 			after: func() {
 				s.tabBadge(c, pal, v, tk, tab)
-				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.buf.Modified() {
+				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.dirty() {
 					// design-value: 圆点: 半径是边长的一半
 					ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip("未保存")
 				}

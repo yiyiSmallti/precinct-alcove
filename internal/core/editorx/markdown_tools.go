@@ -1,26 +1,30 @@
 package editorx
 
-import "strings"
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
 
 // MarkdownAction names a Markdown formatting toolbar command.
 type MarkdownAction string
 
 const (
-	MDBold        MarkdownAction = "bold"
-	MDItalic      MarkdownAction = "italic"
-	MDStrike      MarkdownAction = "strike"
-	MDInlineCode  MarkdownAction = "code"
-	MDCodeBlock   MarkdownAction = "codeblock"
-	MDHeading1    MarkdownAction = "h1"
-	MDHeading2    MarkdownAction = "h2"
-	MDHeading3    MarkdownAction = "h3"
-	MDUnordered   MarkdownAction = "ul"
-	MDOrdered     MarkdownAction = "ol"
-	MDTaskList    MarkdownAction = "task"
-	MDQuote       MarkdownAction = "quote"
-	MDLink        MarkdownAction = "link"
-	MDHorizontal  MarkdownAction = "hr"
-	MDTable       MarkdownAction = "table"
+	MDBold       MarkdownAction = "bold"
+	MDItalic     MarkdownAction = "italic"
+	MDStrike     MarkdownAction = "strike"
+	MDInlineCode MarkdownAction = "code"
+	MDCodeBlock  MarkdownAction = "codeblock"
+	MDHeading1   MarkdownAction = "h1"
+	MDHeading2   MarkdownAction = "h2"
+	MDHeading3   MarkdownAction = "h3"
+	MDUnordered  MarkdownAction = "ul"
+	MDOrdered    MarkdownAction = "ol"
+	MDTaskList   MarkdownAction = "task"
+	MDQuote      MarkdownAction = "quote"
+	MDLink       MarkdownAction = "link"
+	MDHorizontal MarkdownAction = "hr"
+	MDTable      MarkdownAction = "table"
 )
 
 // ApplyMarkdownFormat applies a Markdown formatting action to text around byte
@@ -104,62 +108,107 @@ func ApplyMarkdownFormat(text string, start, end int, action MarkdownAction) (ne
 	}
 }
 
+// wrapInline puts marks around the selection, or takes away the ones around
+// or inside it.
 func wrapInline(text string, start, end int, open, close, placeholder string) (string, int, int) {
 	sel := text[start:end]
-	// Unwrap if selection is already wrapped by open/close.
-	if start >= len(open) && end+len(close) <= len(text) &&
-		text[start-len(open):start] == open && text[end:end+len(close)] == close {
-		out := text[:start-len(open)] + sel + text[end+len(close):]
-		return out, start - len(open), end - len(open)
+	if marksAround(text, start, end, open) {
+		return text[:start-len(open)] + sel + text[end+len(close):], start - len(open), end - len(open)
+	}
+	if len(sel) > 2*len(open) && marksAround(text, start+len(open), end-len(close), open) {
+		return text[:start] + sel[len(open):len(sel)-len(close)] + text[end:], start, end - len(open) - len(close)
 	}
 	if sel == "" {
-		ins := open + placeholder + close
-		out := text[:start] + ins + text[end:]
-		return out, start + len(open), start + len(open) + len(placeholder)
+		sel = placeholder
 	}
-	ins := open + sel + close
-	out := text[:start] + ins + text[end:]
-	return out, start + len(open), start + len(open) + len(sel)
+	return text[:start] + open + sel + close + text[end:], start + len(open), start + len(open) + len(sel)
 }
 
+// marksAround reports whether mark stands right around text[start:end]. A
+// lone * is not one of the two of **: ** is bold, *** bold and italic.
+func marksAround(text string, start, end int, mark string) bool {
+	if start < 0 || end < start || !strings.HasSuffix(text[:start], mark) || !strings.HasPrefix(text[end:], mark) {
+		return false
+	}
+	if strings.Trim(mark, "*") != "" {
+		return true
+	}
+	before := start - len(strings.TrimRight(text[:start], "*"))
+	after := len(text[end:]) - len(strings.TrimLeft(text[end:], "*"))
+	n := min(before, after)
+	if mark == "*" {
+		return n%2 == 1
+	}
+	return n >= 2
+}
+
+var (
+	reListMark = regexp.MustCompile(`^(\s*)(?:[-*+] \[[ xX]\] |[-*+] |\d+[.)] )`)
+	reHeadMark = regexp.MustCompile(`^#{1,6}\s+`)
+)
+
+// toggleLinePrefix gives the selected lines a prefix, in place of another of
+// its kind (a heading's level, a list's marker), or takes it away when they
+// all have it. Blank lines among others are left alone; "1. " counts up.
 func toggleLinePrefix(text string, start, end int, prefix string) (string, int, int) {
 	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
 	lineEnd := len(text)
-	if idx := strings.IndexByte(text[end:], '\n'); idx >= 0 {
-		lineEnd = end + idx
+	if end > start && text[end-1] == '\n' {
+		end-- // the selection ends before the next line
 	}
-	block := text[lineStart:lineEnd]
-	lines := strings.Split(block, "\n")
-	isHeading := strings.HasPrefix(prefix, "#")
-	allHave := true
+	if i := strings.IndexByte(text[end:], '\n'); i >= 0 {
+		lineEnd = end + i
+	}
+	lines := strings.Split(text[lineStart:lineEnd], "\n")
+	skip := func(ln string) bool { return len(lines) > 1 && strings.TrimSpace(ln) == "" }
+	has := func(ln string) bool {
+		m := reListMark.FindString(ln)
+		switch prefix {
+		case "1. ":
+			return m != "" && strings.ContainsAny(m, "0123456789")
+		case "- ":
+			return m != "" && !strings.ContainsAny(m, "0123456789[")
+		case "- [ ] ":
+			return strings.Contains(m, "[")
+		}
+		return strings.HasPrefix(ln, prefix)
+	}
+	strip := func(ln string) string {
+		switch {
+		case strings.HasPrefix(prefix, "#"):
+			return reHeadMark.ReplaceAllString(ln, "")
+		case prefix == "> ":
+			return strings.TrimPrefix(ln, prefix)
+		}
+		return reListMark.ReplaceAllString(ln, "$1")
+	}
+	all := true
 	for _, ln := range lines {
-		if !strings.HasPrefix(ln, prefix) {
-			allHave = false
-			break
-		}
+		all = all && (skip(ln) || has(ln))
 	}
+	n := 0
 	for i, ln := range lines {
-		if allHave {
-			lines[i] = strings.TrimPrefix(ln, prefix)
-		} else {
-			if isHeading {
-				ln = stripHeadingPrefix(ln)
-			}
+		if skip(ln) {
+			continue
+		}
+		switch {
+		case all:
+			lines[i] = strip(ln)
+		case prefix == "> ":
 			lines[i] = prefix + ln
+		case strings.HasPrefix(prefix, "#"):
+			lines[i] = prefix + strip(ln)
+		default:
+			n++
+			p := prefix
+			if prefix == "1. " {
+				p = strconv.Itoa(n) + ". "
+			}
+			bare := strip(ln)
+			body := strings.TrimLeft(bare, " \t")
+			lines[i] = bare[:len(bare)-len(body)] + p + body
 		}
 	}
-	replaced := strings.Join(lines, "\n")
-	out := text[:lineStart] + replaced + text[lineEnd:]
-	return out, lineStart, lineStart + len(replaced)
-}
-
-func stripHeadingPrefix(line string) string {
-	i := 0
-	for i < len(line) && i < 6 && line[i] == '#' {
-		i++
-	}
-	if i > 0 && i < len(line) && line[i] == ' ' {
-		return line[i+1:]
-	}
-	return line
+	out := strings.Join(lines, "\n")
+	return text[:lineStart] + out + text[lineEnd:], lineStart, lineStart + len(out)
 }

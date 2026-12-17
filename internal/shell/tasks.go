@@ -1338,6 +1338,9 @@ func (s *Shell) stop(v *wsView, t *taskView) {
 // seconds before it is deleted (as forget). A worktree task with unmerged
 // changes that cannot go comes back, with why and the way to discard them.
 func (s *Shell) removeTask(v *wsView, t *taskView) {
+	if s.holdsEdits(v, t) {
+		return
+	}
 	t.endWork("")
 	// A queued task goes at once: its queued prompt must be cancelled
 	// before it can start, not after the undo window.
@@ -1441,6 +1444,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 }
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
+	s.keepTaskEdits(v, t)
 	delete(v.tasks, t.meta.ID)
 	s.markLayerSpaceStale(v.ws.ID)
 	idx := s.index[v.ws.ID]

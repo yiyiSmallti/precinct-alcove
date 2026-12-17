@@ -3,10 +3,8 @@ package shell
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -16,40 +14,46 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/filepreview"
 )
 
-// editExtras holds additional editor features attached to fileEdit:
-// auto-save, format-on-save, outline/definition/references navigation,
-// per-file indentation/wrap overrides, Markdown split preview, CSV table mode,
-// and Jupyter notebook editing/execution.
+// navResultsMax is how many places a search of the code lists.
+const navResultsMax = 500
+
+// editExtras is what an edit has beside its text: the outline and the
+// searches of the code, this file's own layout options, and the Markdown,
+// CSV and notebook views.
 type editExtras struct {
-	// Per-file overrides toggled from the status bar.
+	// Set from the status bar, over the settings.
 	wrapOverridden   bool
 	indentOverridden bool
 
-	// Auto-save tracking.
-	autoSaveTimer   *time.Timer
-	autoSaveVersion uint64
-	statusNote      string
-	statusTime      time.Time
+	statusNote string
+	statusTime time.Time
 
-	// Outline panel state.
-	outlineOpen    bool
-	outlineVersion uint64
-	outlineSyms    []editorx.Symbol
+	outlineOpen bool
+	outlineBusy bool
+	outlineAt   uint64 // the version outlineSyms is of, plus one
+	outlineSyms []editorx.Symbol
+	outlineList ui.ListState
 
-	// Definition / Reference search results panel.
-	navTitle  string
-	navOpen   bool
-	navItems  []navResultItem
-	navStatus string
+	nav     navResults
+	navList ui.ListState
 
-	// Markdown split preview toggle.
+	formatting bool
+
 	mdSplit bool
+	mdView  *mdPreview
 
-	// CSV table editor state (allocated for KindCSV).
 	csvEdit *csvEditState
+	nbEdit  *notebookEditState
+}
 
-	// Jupyter notebook editor state (allocated for KindNotebook).
-	nbEdit *notebookEditState
+// navResults is a search for a name in the workspace.
+type navResults struct {
+	open   bool
+	busy   bool
+	title  string
+	note   string
+	items  []navResultItem
+	cancel func()
 }
 
 type navResultItem struct {
@@ -60,87 +64,57 @@ type navResultItem struct {
 	Preview string
 }
 
-// initEditExtras configures all enhanced editor hooks on a newly created fileEdit.
-func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, rawData string) {
-	// Apply EndOfLine preference when file has no line breaks yet.
-	eol := editorx.ResolveLineEnding(rawData, s.settings.Editor.EffectiveEndOfLine(), runtime.GOOS == "windows")
-	e.buf.SetLineEnding(eol)
-
+func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l editLoad) {
+	e.buf.SetLineEnding(editorx.ResolveLineEnding(l.text, s.settings.Editor.EffectiveEndOfLine(), runtime.GOOS == "windows"))
+	e.savedEOL = e.buf.LineEnding()
 	s.applyEditorPrefs(e)
 
 	e.st.RenderFindBar = func(c *ui.Context, bar ui.Element, f *editor.FindBar) {
-		renderEditorFindBar(c, s.palFor(c), bar, f)
+		renderEditorFindBar(c, s.palFor(c), bar, f, e.tight || e.outlineOpen || e.mdSplit)
 	}
 	e.st.RenderGoToLine = func(c *ui.Context, bar ui.Element, g *editor.GoToLineBar) {
 		renderEditorGoToLine(c, s.palFor(c), bar, g)
 	}
-	e.st.OnDefinition = func(offset int) {
-		s.gotoDefinitionAt(v, fp, offset)
-	}
+	e.st.OnDefinition = func(offset int) { s.lookUp(v, fp, offset, false) }
 	e.st.ContextMenu = func(m *ui.Menu) {
 		m.Separator()
 		if m.Item("跳到定义").Chosen() {
-			s.gotoDefinitionAt(v, fp, e.st.Cursor())
+			s.lookUp(v, fp, e.st.Cursor(), false)
 		}
 		if m.Item("查找引用").Chosen() {
-			s.findReferencesAt(v, fp, e.st.Cursor())
-		}
-		if m.Item("文档大纲").Chosen() {
-			e.outlineOpen = !e.outlineOpen
-			e.outlineVersion = 0
+			s.lookUp(v, fp, e.st.Cursor(), true)
 		}
 		if m.Item("转到行…").Chosen() {
 			e.st.Run(editor.GoToLine)
 		}
 		if m.Item("格式化文档").Chosen() {
-			s.formatEditBuffer(v, fp, true)
+			s.formatEdit(fp)
 		}
 	}
-
 	e.st.OnInput = func(ev ui.InputEvent) bool {
 		if ev.Kind != ui.InputKeyDown {
 			return false
 		}
-		if ev.Mods == ui.Cmd && ev.Key == ui.KeyS {
-			s.saveEditMode(v, false, false)
-			return true
-		}
-		if ev.Mods == ui.Cmd && ev.Key == ui.KeyF {
-			e.st.Run(editor.Find)
-			return true
-		}
-		if (ev.Mods == ui.Cmd|ui.Alt && ev.Key == ui.KeyF) || (ev.Mods == ui.Cmd && ev.Key == ui.KeyH) {
-			e.st.Run(editor.FindReplace)
-			return true
-		}
-		if ev.Mods == ui.Cmd && ev.Key == ui.KeyG {
-			e.st.Run(editor.GoToLine)
-			return true
-		}
-		if ev.Mods == ui.Shift|ui.Alt && ev.Key == ui.KeyF {
-			s.formatEditBuffer(v, fp, true)
-			return true
-		}
-		if ev.Mods == ui.Cmd|ui.Shift && ev.Key == ui.KeyO {
+		switch {
+		case ev.Mods == ui.Shift|ui.Alt && ev.Key == ui.KeyF:
+			s.formatEdit(fp)
+		case ev.Mods == ui.Cmd|ui.Shift && ev.Key == ui.KeyO:
 			e.outlineOpen = !e.outlineOpen
-			e.outlineVersion = 0
-			return true
+		case ev.Mods == ui.Shift && ev.Key == ui.KeyF12:
+			s.lookUp(v, fp, e.st.Cursor(), true)
+		default:
+			return false
 		}
-		if ev.Mods == 0 && ev.Key == ui.KeyF12 {
-			s.gotoDefinitionAt(v, fp, e.st.Cursor())
-			return true
-		}
-		return false
+		return true
 	}
 
-	if fp.meta.Kind == filepreview.KindMarkdown {
+	switch fp.meta.Kind {
+	case filepreview.KindMarkdown:
 		e.mdSplit = s.settings.Editor.MarkdownSplit
-	}
-	if fp.meta.Kind == filepreview.KindCSV {
-		e.csvEdit = newCSVEditState(fp.path, rawData)
-	}
-	if fp.meta.Kind == filepreview.KindNotebook {
-		e.nbEdit = newNotebookEditState(v.ws.Dir, fp.path, rawData)
+	case filepreview.KindCSV:
+		e.csvEdit = newCSVEdit(fp.path, e.buf)
+	case filepreview.KindNotebook:
+		e.nbEdit = newNotebookEdit(l.nb, l.err, e.buf)
 	}
 }
 
@@ -148,313 +122,145 @@ func (s *Shell) palFor(c *ui.Context) *palette {
 	return &lookFor(s.settings.Appearance, c.Theme().Dark).pal
 }
 
-// cleanup releases any timers or subprocesses owned by fileEdit.
-func (e *fileEdit) cleanup() {
-	if e == nil {
-		return
-	}
-	if e.autoSaveTimer != nil {
-		e.autoSaveTimer.Stop()
-		e.autoSaveTimer = nil
-	}
-	if e.nbEdit != nil {
-		e.nbEdit.close()
-	}
+func (e *fileEdit) setStatus(msg string) {
+	e.statusNote, e.statusTime = msg, time.Now()
 }
 
-// stopAutoSave cancels a pending auto-save timer.
-func (e *fileEdit) stopAutoSave() {
-	if e != nil && e.autoSaveTimer != nil {
-		e.autoSaveTimer.Stop()
-		e.autoSaveTimer = nil
-	}
-}
-
-// scheduleAutoSaveIfNeeded arms or resets the debounced auto-save timer when
-// auto-save is enabled and the buffer has unsaved edits.
-func (s *Shell) scheduleAutoSaveIfNeeded(v *wsView, fp *filePreviewState, e *fileEdit) {
-	if e == nil || !s.settings.Editor.AutoSave {
-		e.stopAutoSave()
+// formatEdit formats the text with the local tool for its kind.
+func (s *Shell) formatEdit(fp *filePreviewState) {
+	e := fp.edit
+	if e == nil || e.formatting {
 		return
 	}
-	if !e.buf.Modified() || e.conflict {
-		e.stopAutoSave()
-		e.autoSaveVersion = e.buf.Version()
-		return
-	}
-	ver := e.buf.Version()
-	if e.autoSaveTimer != nil && e.autoSaveVersion == ver {
-		return
-	}
-	e.stopAutoSave()
-	e.autoSaveVersion = ver
-	delay := s.settings.Editor.EffectiveAutoSaveDelay()
-	wsID := v.ws.ID
-	path := fp.path
-	e.autoSaveTimer = time.AfterFunc(delay, func() {
-		s.post(func() {
-			curV := s.view(wsID)
-			if curV == nil {
-				return
-			}
-			curFP := s.previewOf(curV)
-			if curFP == nil || curFP.path != path || curFP.edit != e {
-				return
-			}
-			if !s.settings.Editor.AutoSave || e.conflict || !e.buf.Modified() {
-				return
-			}
-			s.saveEditMode(curV, true, false)
-		})
+	e.formatting = true
+	at := e.buf.Version()
+	req := editorx.FormatRequest{File: fp.path, Root: e.root, Text: e.buf.String(), Command: s.settings.Editor.FormatCommand}
+	var out editorx.FormatResult
+	var err error
+	s.aside(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), formatTimeout)
+		defer cancel()
+		out, err = editorx.Format(ctx, req)
+	}, func() {
+		e.formatting = false
+		switch {
+		case err != nil:
+			e.setStatus("没有格式化：" + editorx.FirstLine(err.Error()))
+		case out.Tool == "":
+			e.setStatus("本机没有能格式化这类文件的工具")
+		case e.buf.Version() != at:
+			e.setStatus("格式化时内容有改动，没有套用，请再试一次")
+		case out.Text == req.Text:
+			e.setStatus("格式已经整齐（" + out.Tool + "）")
+		default:
+			applyText(e.buf, out.Text)
+			e.setStatus("已用 " + out.Tool + " 格式化")
+		}
 	})
 }
 
-// saveEditMode saves the active editor buffer with optional format-on-save and
-// final-newline transforms. When autoSave is true, Markdown single-pane edit
-// stays open rather than leaving for the rendered preview.
-func (s *Shell) saveEditMode(v *wsView, autoSave, overwrite bool) {
-	fp := s.previewOf(v)
-	if fp == nil || fp.edit == nil {
+// lookUp searches the workspace for the name at offset: where it is defined,
+// or all its uses.
+func (s *Shell) lookUp(v *wsView, fp *filePreviewState, offset int, uses bool) {
+	e := fp.edit
+	if e == nil {
 		return
 	}
-	e := fp.edit
-	e.stopAutoSave()
-
-	// Sync structured editors (CSV / Notebook) into the buffer before saving.
-	if e.csvEdit != nil && e.csvEdit.tableMode {
-		e.csvEdit.commitActiveCell(e.buf)
+	text := e.buf.String()
+	word, _, _ := editorx.WordAt(text, offset)
+	if word == "" {
+		e.setStatus("先把光标放在一个名字上")
+		return
 	}
-	if e.nbEdit != nil && !e.nbEdit.sourceMode {
-		e.nbEdit.syncToBuffer(e.buf)
+	if e.nav.cancel != nil {
+		e.nav.cancel()
 	}
-
-	if !overwrite {
-		if st, err := os.Stat(fp.path); err == nil && st.ModTime().After(e.mtime) {
-			e.conflict = true
+	kind := "定义"
+	if uses {
+		kind = "引用"
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.nav = navResults{open: true, busy: true, title: kind + "：" + word, cancel: cancel}
+	var found editorx.Lookup
+	s.aside(func() {
+		if uses {
+			found = editorx.FindReferences(ctx, e.root, fp.path, text, word, navResultsMax)
+		} else {
+			found = editorx.FindDefinitions(ctx, e.root, fp.path, text, word)
+		}
+	}, func() {
+		stopped := ctx.Err() != nil
+		cancel()
+		if stopped || e.closed {
 			return
 		}
-	}
-
-	// Format on save (for text/code/markdown/json files; skip CSV table & Notebook structured JSON).
-	if s.settings.Editor.FormatOnSave && fp.meta.Kind != filepreview.KindCSV && fp.meta.Kind != filepreview.KindNotebook {
-		s.formatEditBuffer(v, fp, false)
-	}
-
-	// Insert final newline if configured.
-	if s.settings.Editor.InsertFinalNewline && fp.meta.Kind != filepreview.KindCSV {
-		cur := e.buf.String()
-		next := editorx.ApplyFinalNewline(cur, "\n")
-		if next != cur {
-			e.buf.Edit(editor.Edit{Start: len(cur), End: len(cur), Text: next[len(cur):]})
+		n := &e.nav
+		n.busy, n.cancel = false, nil
+		if !uses && len(found.Symbols) == 1 {
+			// Only where the user still is: a search can take a while.
+			if d := found.Symbols[0]; s.previewOf(v) == fp {
+				n.open = false
+				s.openEditAt(v, d.File, d.Line, d.Col)
+				return
+			}
 		}
-	}
-
-	if err := writeAtomic(fp.path, e.buf); err != nil {
-		s.notice = "保存失败：" + describe(err)
-		return
-	}
-	e.buf.MarkSaved()
-	e.autoSaveVersion = e.buf.Version()
-	if st, err := os.Stat(fp.path); err == nil {
-		e.mtime = st.ModTime()
-	}
-	e.conflict = false
-	if autoSave {
-		e.setStatus("已自动保存")
-	} else {
-		e.setStatus("已保存")
-	}
-	if !autoSave && !e.mdSplit {
-		s.afterSaved(v, fp)
-	}
+		for _, d := range found.Symbols {
+			label := d.KindLabel() + " " + d.Name
+			if d.Detail != "" {
+				label += "（" + d.Detail + "）"
+			}
+			n.items = append(n.items, navResultItem{d.File, d.Line, d.Col, label, fmt.Sprintf("%s:%d", relDisplay(e.root, d.File), d.Line)})
+		}
+		for _, r := range found.References {
+			n.items = append(n.items, navResultItem{r.File, r.Line, r.Col, fmt.Sprintf("%s:%d", relDisplay(e.root, r.File), r.Line), r.Preview})
+		}
+		n.title = fmt.Sprintf("%s：%s（%d）", kind, word, len(n.items))
+		if len(n.items) == 0 {
+			n.note = "没有找到「" + word + "」的" + kind
+		}
+		if found.Partial {
+			if n.note == "" {
+				n.note = "文件或结果太多"
+			}
+			n.note += "，只查了一部分"
+		}
+	})
 }
 
-func (e *fileEdit) setStatus(msg string) {
-	e.statusNote = msg
-	e.statusTime = time.Now()
-}
-
-// formatEditBuffer runs the configured or auto-detected local formatter on the
-// buffer, updating the buffer in place while keeping cursor position nearby.
-func (s *Shell) formatEditBuffer(v *wsView, fp *filePreviewState, announce bool) {
-	if fp == nil || fp.edit == nil {
-		return
-	}
-	e := fp.edit
-	src := e.buf.String()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	formatted, tool, changed, err := editorx.FormatCode(ctx, fp.path, v.ws.Dir, src, s.settings.Editor.FormatCommand)
-	if err != nil {
-		msg := "格式化失败（保留原文）：" + editorx.FormatToolSummary(tool, err)
-		e.setStatus(msg)
-		if announce {
-			s.notice = msg
-		}
-		return
-	}
-	if tool == "" {
-		if announce {
-			e.setStatus("当前文件类型无可用格式化工具")
-		}
-		return
-	}
-	if !changed {
-		if announce {
-			e.setStatus("格式已规范（" + tool + "）")
-		}
-		return
-	}
-	pos := e.st.CursorPos()
-	e.buf.Edit(editor.Edit{Start: 0, End: e.buf.Len(), Text: formatted})
-	if pos.Line >= e.buf.LineCount() {
-		pos.Line = max(0, e.buf.LineCount()-1)
-	}
-	e.st.GoTo(pos)
-	e.setStatus("已使用 " + tool + " 格式化")
-}
-
-// gotoDefinitionAt looks up symbol definitions at byte offset in fp.edit.buf.
-func (s *Shell) gotoDefinitionAt(v *wsView, fp *filePreviewState, offset int) {
-	if fp == nil || fp.edit == nil {
-		return
-	}
-	e := fp.edit
-	text := e.buf.String()
-	word, _, _ := editorx.WordAt(text, offset)
-	if word == "" {
-		e.setStatus("请将光标放在符号名称上")
-		return
-	}
-	defs := editorx.FindDefinitions(v.ws.Dir, fp.path, text, word)
-	if len(defs) == 0 {
-		e.navTitle = "定义：" + word
-		e.navItems = nil
-		e.navStatus = "未找到「" + word + "」的定义"
-		e.navOpen = true
-		return
-	}
-	if len(defs) == 1 {
-		s.jumpToLocation(v, fp, defs[0].File, defs[0].Line, defs[0].Col)
-		e.navOpen = false
-		return
-	}
-	items := make([]navResultItem, 0, len(defs))
-	for _, d := range defs {
-		rel := relDisplay(v.ws.Dir, d.File)
-		label := d.KindLabel() + " " + d.Name
-		if d.Detail != "" {
-			label += " (" + d.Detail + ")"
-		}
-		items = append(items, navResultItem{
-			File:    d.File,
-			Line:    d.Line,
-			Col:     d.Col,
-			Label:   label,
-			Preview: fmt.Sprintf("%s:%d", rel, d.Line),
-		})
-	}
-	e.navTitle = fmt.Sprintf("定义：%s（%d）", word, len(items))
-	e.navItems = items
-	e.navStatus = ""
-	e.navOpen = true
-}
-
-// findReferencesAt finds whole-word references to the identifier at offset.
-func (s *Shell) findReferencesAt(v *wsView, fp *filePreviewState, offset int) {
-	if fp == nil || fp.edit == nil {
-		return
-	}
-	e := fp.edit
-	text := e.buf.String()
-	word, _, _ := editorx.WordAt(text, offset)
-	if word == "" {
-		e.setStatus("请将光标放在符号名称上")
-		return
-	}
-	refs := editorx.FindReferences(v.ws.Dir, fp.path, text, word, 200)
-	items := make([]navResultItem, 0, len(refs))
-	for _, r := range refs {
-		rel := relDisplay(v.ws.Dir, r.File)
-		items = append(items, navResultItem{
-			File:    r.File,
-			Line:    r.Line,
-			Col:     r.Col,
-			Label:   fmt.Sprintf("%s:%d", rel, r.Line),
-			Preview: r.Preview,
-		})
-	}
-	e.navTitle = fmt.Sprintf("引用：%s（%d）", word, len(items))
-	e.navItems = items
-	if len(items) == 0 {
-		e.navStatus = "未找到「" + word + "」的引用"
-	} else {
-		e.navStatus = ""
-	}
-	e.navOpen = true
-}
-
-// jumpToLocation moves the caret to (line, col) in targetPath (opening the
-// target file in the editor if it differs from the current file).
-func (s *Shell) jumpToLocation(v *wsView, fp *filePreviewState, targetPath string, line, col int) {
-	if line < 1 {
-		line = 1
-	}
-	if col < 1 {
-		col = 1
-	}
-	cleanTarget := filepath.Clean(targetPath)
-	if fp != nil && fp.edit != nil && filepath.Clean(fp.path) == cleanTarget {
-		p := editor.Pos{Line: line - 1, Col: col - 1}
-		fp.edit.st.GoTo(p)
-		fp.edit.st.ScrollTo(line - 1)
-		fp.edit.autofocus = true
-		return
-	}
-	// Open the target file in the editor directly (honoring unsaved prompt).
-	if s.askUnsaved(v, cleanTarget) {
-		return
-	}
-	s.openEditAtLine(v, cleanTarget, line, col)
-}
-
-// openEditAtLine opens path directly in edit mode at (line, col).
-func (s *Shell) openEditAtLine(v *wsView, path string, line, col int) {
-	meta := filepreview.Inspect(path)
-	if meta.Err != "" || meta.IsDir {
-		return
-	}
-	tk := v.tasks[v.current]
-	if ok, why := s.editableFile(v, tk, meta); !ok {
-		if why != "" {
-			s.notice = why
-		}
-		return
-	}
+// openEditAt opens path in the editor with the caret at line and col, both
+// from 1. A file being edited keeps its changes; one that cannot be edited
+// opens in the preview.
+func (s *Shell) openEditAt(v *wsView, path string, line, col int) {
+	path = filepath.Clean(path)
+	pos := editor.Pos{Line: max(0, line-1), Col: max(0, col-1)}
 	st := s.sideOf(v)
-	if st == nil {
+	if st.editing(path) {
+		e := st.preview(fileTabID(path)).edit
+		e.st.GoTo(pos)
+		e.autofocus = true
 		return
 	}
-	tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
-	st.tab(tab)
-	st.ensurePreviews()
-	fp := &filePreviewState{path: meta.Path, meta: meta, dark: s.lastDark}
-	st.previews[tab.id] = fp
-	s.beginEdit(v, tk)
-	if fp.edit != nil && fp.edit.st != nil {
-		p := editor.Pos{Line: max(0, line-1), Col: max(0, col-1)}
-		fp.edit.st.GoTo(p)
-		fp.edit.st.ScrollTo(max(0, line-1))
-	}
-}
-
-func relDisplay(wsDir, path string) string {
-	if wsDir != "" {
-		if r, err := filepath.Rel(wsDir, path); err == nil && !filepath.IsAbs(r) && !strings.HasPrefix(r, "..") {
-			return filepath.ToSlash(r)
+	var meta filepreview.FileMeta
+	s.aside(func() { meta = filepreview.Inspect(path) }, func() {
+		if s.sideOf(v) != st || st.editing(meta.Path) {
+			return // gone elsewhere, or opened meanwhile
 		}
-	}
-	return filepath.Base(path)
+		tk := v.tasks[v.current]
+		if ok, _ := s.editableFile(v, tk, meta); !ok {
+			s.notice = fmt.Sprintf("这个文件不能编辑，内容在第 %d 行", line)
+			s.openPath(v.ws.ID, path)
+			return
+		}
+		tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
+		st.tab(tab)
+		st.ensurePreviews()
+		fp := st.previews[tab.id]
+		if fp == nil {
+			fp = &filePreviewState{path: meta.Path, meta: meta, dark: !s.lastDark}
+			st.previews[tab.id] = fp
+		}
+		s.beginEditAt(v, tk, fp, &pos)
+	})
 }
 
 // editorToolsRow renders compact editor action buttons (find/replace, goto
@@ -462,13 +268,17 @@ func relDisplay(wsDir, path string) string {
 func (s *Shell) editorToolsRow(c *ui.Context, pal *palette, v *wsView, fp *filePreviewState, e *fileEdit) {
 	ui.Row(c).Shrink(0).Padding(4, 12).Gap(4).AlignItems(ui.Center).Wrap().
 		Background(pal.card).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		if e.tight {
+			s.editorToolsMenus(c, v, fp, e)
+			return
+		}
 		if smallButton(c, btnGhost, "查找").Tooltip(withKey("查找", "F")).Clicked() {
 			e.st.Run(editor.Find)
 		}
 		if smallButton(c, btnGhost, "替换").Tooltip("查找并替换").Clicked() {
 			e.st.Run(editor.FindReplace)
 		}
-		if smallButton(c, btnGhost, "转到行").Tooltip(withKey("转到行", "G")).Clicked() {
+		if smallButton(c, btnGhost, "转到行").Tooltip("转到行").Clicked() {
 			e.st.Run(editor.GoToLine)
 		}
 		outlineLvl := btnGhost
@@ -477,16 +287,15 @@ func (s *Shell) editorToolsRow(c *ui.Context, pal *palette, v *wsView, fp *fileP
 		}
 		if smallButton(c, outlineLvl, "大纲").Tooltip("查看当前文件符号与标题大纲").Clicked() {
 			e.outlineOpen = !e.outlineOpen
-			e.outlineVersion = 0
 		}
-		if smallButton(c, btnGhost, "定义").Tooltip("跳到光标处符号定义（F12）").Clicked() {
-			s.gotoDefinitionAt(v, fp, e.st.Cursor())
+		if smallButton(c, btnGhost, "定义").Tooltip("跳到光标处名字的定义（F12）").Clicked() {
+			s.lookUp(v, fp, e.st.Cursor(), false)
 		}
-		if smallButton(c, btnGhost, "引用").Tooltip("查找光标处符号的所有引用").Clicked() {
-			s.findReferencesAt(v, fp, e.st.Cursor())
+		if smallButton(c, btnGhost, "引用").Tooltip("查找光标处名字的所有引用（Shift+F12）").Clicked() {
+			s.lookUp(v, fp, e.st.Cursor(), true)
 		}
 		if smallButton(c, btnGhost, "格式化").Tooltip("使用本机格式化工具整理代码").Clicked() {
-			s.formatEditBuffer(v, fp, true)
+			s.formatEdit(fp)
 		}
 		if fp.meta.Kind == filepreview.KindMarkdown {
 			splitLvl := btnGhost
@@ -494,11 +303,63 @@ func (s *Shell) editorToolsRow(c *ui.Context, pal *palette, v *wsView, fp *fileP
 				splitLvl = btnSecondary
 			}
 			if smallButton(c, splitLvl, "并排预览").Tooltip("左右并排实时预览 Markdown").Clicked() {
-				e.mdSplit = !e.mdSplit
+				e.mdSplit, e.autofocus = !e.mdSplit, true
 			}
 		}
 		ui.Spacer(c)
 		if smallIconButton(c, pal, icGear, "编辑器设置").Clicked() {
+			s.openEditorSettings()
+		}
+	})
+}
+
+// editorToolsMenus is the tools of a narrow panel: what is used most, and
+// menus with the rest.
+func (s *Shell) editorToolsMenus(c *ui.Context, v *wsView, fp *filePreviewState, e *fileEdit) {
+	if smallButton(c, btnGhost, "查找").Tooltip(withKey("查找", "F")).Clicked() {
+		e.st.Run(editor.Find)
+	}
+	level := btnGhost
+	if e.outlineOpen {
+		level = btnSecondary
+	}
+	if smallButton(c, level, "大纲").Clicked() {
+		e.outlineOpen = !e.outlineOpen
+	}
+	if fp.meta.Kind == filepreview.KindMarkdown {
+		smallButton(c, btnGhost, "格式").PopoverMenuButton(func(m *ui.Menu) {
+			for _, item := range mdToolbarItems {
+				if m.Item(item.tooltip).Chosen() {
+					applyMarkdownToolbarAction(e, item.action)
+				}
+			}
+		})
+	}
+	smallButton(c, btnGhost, "工具").PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item("查找并替换").Chosen() {
+			e.st.Run(editor.FindReplace)
+		}
+		if m.Item("转到行…").Chosen() {
+			e.st.Run(editor.GoToLine)
+		}
+		if m.Item("跳到定义").Chosen() {
+			s.lookUp(v, fp, e.st.Cursor(), false)
+		}
+		if m.Item("查找引用").Chosen() {
+			s.lookUp(v, fp, e.st.Cursor(), true)
+		}
+		if m.Item("格式化文档").Chosen() {
+			s.formatEdit(fp)
+		}
+		m.Separator()
+		if fp.meta.Kind == filepreview.KindMarkdown && m.Item("实时预览").Checked(e.mdSplit).Chosen() {
+			e.mdSplit, e.autofocus = !e.mdSplit, true
+		}
+		if m.Item("自动换行").Checked(e.st.SoftWrap).Chosen() {
+			e.wrapOverridden, e.autofocus = true, true
+			e.st.SoftWrap = !e.st.SoftWrap
+		}
+		if m.Item("编辑器设置…").Chosen() {
 			s.openEditorSettings()
 		}
 	})
@@ -509,14 +370,23 @@ func (s *Shell) editorOutlineSidebar(c *ui.Context, pal *palette, v *wsView, fp 
 	if !e.outlineOpen {
 		return
 	}
-	ver := e.buf.Version()
-	if e.outlineVersion != ver {
-		e.outlineSyms = editorx.Outline(fp.path, e.buf.String())
-		e.outlineVersion = ver
+	// Read again after each change, one reading at a time.
+	if at := e.buf.Version() + 1; e.outlineAt != at && !e.outlineBusy {
+		e.outlineBusy = true
+		text := e.buf.String()
+		var syms []editorx.Symbol
+		s.aside(func() { syms = editorx.Outline(fp.path, text) }, func() {
+			e.outlineBusy, e.outlineAt, e.outlineSyms = false, at, syms
+		})
 	}
 	t := c.Theme()
-	ui.Column(c).Key("editor-outline").Width(220).Shrink(0).MinHeight(0).
-		Background(pal.card).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+	side := ui.Column(c).Key("editor-outline").Shrink(0).MinHeight(0).Background(pal.card).BorderColor(pal.hairline)
+	if e.tight {
+		side.Height(160).BorderWidth(1, 0, 0, 0)
+	} else {
+		side.Width(220).BorderWidth(0, 0, 0, 1)
+	}
+	side.Children(func() {
 		ui.Row(c).Padding(8, 12).Gap(4).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, fmt.Sprintf("大纲（%d）", len(e.outlineSyms))).FontSize(12).FontWeight(600).Grow(1).MinWidth(0)
@@ -524,42 +394,39 @@ func (s *Shell) editorOutlineSidebar(c *ui.Context, pal *palette, v *wsView, fp 
 				e.outlineOpen = false
 			}
 		})
-		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(4).Gap(2).Children(func() {
-				if len(e.outlineSyms) == 0 {
-					ui.Text(c, "当前文件没有可识别的符号").FontSize(12).TextColor(t.TextMuted).Padding(8)
-					return
+		if len(e.outlineSyms) == 0 {
+			ui.Text(c, "当前文件没有可识别的符号").FontSize(12).TextColor(t.TextMuted).Padding(12)
+			return
+		}
+		ui.List(c, &e.outlineList, len(e.outlineSyms), func(i int) {
+			sym := e.outlineSyms[i]
+			indent := float32(min(max(sym.Level-1, 0), 4) * 8)
+			row := ui.Row(c).Padding(4, 8, 4, 8+indent).Gap(4).AlignItems(ui.Center).
+				Radius(radM).Cursor(ui.CursorPointer).Focusable()
+			if row.Hovered() {
+				row.Background(pal.hover)
+			}
+			row.Children(func() {
+				ui.Text(c, sym.KindLabel()).FontSize(10.5).TextColor(pal.subtle).Shrink(0)
+				label := sym.Name
+				if sym.Detail != "" {
+					label = sym.Detail + "." + sym.Name
 				}
-				for i, sym := range e.outlineSyms {
-					key := fmt.Sprintf("outline:%d:%d", sym.Line, i)
-					indent := float32(min(max(sym.Level-1, 0), 4) * 8)
-					row := ui.Row(c).Key(key).Padding(4, 8, 4, 8+indent).Gap(4).AlignItems(ui.Center).
-						Radius(radM).Cursor(ui.CursorPointer).Focusable()
-					if row.Hovered() {
-						row.Background(pal.hover)
-					}
-					row.Children(func() {
-						ui.Text(c, sym.KindLabel()).FontSize(10.5).TextColor(pal.subtle).Shrink(0)
-						label := sym.Name
-						if sym.Detail != "" {
-							label = sym.Detail + "." + sym.Name
-						}
-						ui.Text(c, label).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						ui.Text(c, fmt.Sprintf("%d", sym.Line)).FontSize(11).TextColor(pal.subtle).Shrink(0)
-					})
-					if row.Clicked() {
-						s.jumpToLocation(v, fp, sym.File, sym.Line, sym.Col)
-					}
-				}
+				ui.Text(c, label).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, fmt.Sprintf("%d", sym.Line)).FontSize(11).TextColor(pal.subtle).Shrink(0)
 			})
-		})
+			if row.Clicked() {
+				s.openEditAt(v, fp.path, sym.Line, sym.Col)
+			}
+		}).Grow(1).MinHeight(0).Padding(4)
 	})
 }
 
-// editorNavResultsPanel renders definition or reference lookup results at the
-// bottom of the editor pane.
-func (s *Shell) editorNavResultsPanel(c *ui.Context, pal *palette, v *wsView, fp *filePreviewState, e *fileEdit) {
-	if !e.navOpen {
+// editorNavResultsPanel lists what a search of the code found, under the
+// editor.
+func (s *Shell) editorNavResultsPanel(c *ui.Context, pal *palette, v *wsView, e *fileEdit) {
+	n := &e.nav
+	if !n.open {
 		return
 	}
 	t := c.Theme()
@@ -567,33 +434,34 @@ func (s *Shell) editorNavResultsPanel(c *ui.Context, pal *palette, v *wsView, fp
 		Background(pal.card).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, e.navTitle).FontSize(12).FontWeight(600).Grow(1).SingleLine().Ellipsis("…")
+			ui.Text(c, n.title).FontSize(12).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if n.busy {
+				ui.Spinner(c).Size(12, 12)
+			}
 			if smallIconButton(c, pal, icClose, "关闭结果").Clicked() {
-				e.navOpen = false
+				if n.cancel != nil {
+					n.cancel()
+				}
+				e.nav = navResults{}
 			}
 		})
-		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(4, 8).Gap(2).Children(func() {
-				if e.navStatus != "" {
-					ui.Text(c, e.navStatus).FontSize(12).TextColor(t.TextMuted).Padding(8)
-					return
-				}
-				for i, item := range e.navItems {
-					row := ui.Row(c).Key(fmt.Sprintf("nav:%d:%s:%d", i, item.File, item.Line)).
-						Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable()
-					if row.Hovered() {
-						row.Background(pal.hover)
-					}
-					row.Children(func() {
-						ui.Text(c, item.Label).FontSize(12).FontWeight(600).TextColor(pal.link).Shrink(0)
-						ui.Text(c, item.Preview).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					})
-					if row.Clicked() {
-						s.jumpToLocation(v, fp, item.File, item.Line, item.Col)
-					}
-				}
+		if n.note != "" {
+			ui.Text(c, n.note).FontSize(12).TextColor(t.TextMuted).Padding(4, 12)
+		}
+		ui.List(c, &e.navList, len(n.items), func(i int) {
+			item := n.items[i]
+			row := ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable()
+			if row.Hovered() {
+				row.Background(pal.hover)
+			}
+			row.Children(func() {
+				ui.Text(c, item.Label).FontSize(12).FontWeight(600).TextColor(pal.link).Shrink(0)
+				ui.Text(c, item.Preview).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
-		})
+			if row.Clicked() {
+				s.openEditAt(v, item.File, item.Line, item.Col)
+			}
+		}).Grow(1).MinHeight(0).Padding(4, 8)
 	})
 }
 
@@ -611,6 +479,10 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, e *fileEdit) {
 		wrapLabel = "自动换行"
 	}
 
+	if e.tight && s.hasEditNote(e) {
+		ui.Row(c).Height(28).Shrink(0).Padding(0, 12).AlignItems(ui.Center).
+			Background(pal.card).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() { s.editNote(c, pal, e) })
+	}
 	ui.Row(c).Key("editor-status-bar").Height(28).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 		Background(pal.card).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		// Cursor position button -> Go to line.
@@ -619,7 +491,7 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, e *fileEdit) {
 			posBtn.Background(pal.hover)
 		}
 		posBtn.Children(func() {
-			ui.Text(c, fmt.Sprintf("行 %d, 列 %d", pos.Line+1, pos.Col+1)).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("行 %d, 列 %d", pos.Line+1, pos.Col+1)).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
 		if posBtn.Clicked() {
 			e.st.Run(editor.GoToLine)
@@ -631,7 +503,7 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, e *fileEdit) {
 			indBtn.Background(pal.hover)
 		}
 		indBtn.Children(func() {
-			ui.Text(c, editorIndentLabel(e.st)).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, editorIndentLabel(e.st)).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
 		if indBtn.Clicked() {
 			e.indentOverridden = true
@@ -664,6 +536,9 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, e *fileEdit) {
 			}
 		}
 
+		if e.tight {
+			return
+		}
 		// Soft wrap toggle.
 		wrapBtn := ui.Row(c).Key("status-wrap").Padding(2, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip("点击切换自动换行")
 		if wrapBtn.Hovered() {
@@ -673,100 +548,126 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, e *fileEdit) {
 			ui.Text(c, wrapLabel).FontSize(11.5).TextColor(t.TextMuted)
 		})
 		if wrapBtn.Clicked() {
-			e.wrapOverridden = true
+			e.wrapOverridden, e.autofocus = true, true
 			e.st.SoftWrap = !e.st.SoftWrap
 		}
 
 		ui.Spacer(c)
 
-		if e.statusNote != "" && time.Since(e.statusTime) < 6*time.Second {
-			ui.Text(c, e.statusNote).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
-		} else if s.settings.Editor.AutoSave {
-			ui.Text(c, "自动保存已开").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
-		}
+		s.editNote(c, pal, e)
 	})
+}
+
+func (s *Shell) hasEditNote(e *fileEdit) bool {
+	return e.saving || s.settings.Editor.AutoSave || e.statusNote != "" && time.Since(e.statusTime) < editNoteFor
+}
+
+// editNoteFor is how long what was just done stays said.
+const editNoteFor = 6 * time.Second
+
+// editNote is the end of an edit's bottom bar: what was just done, or that
+// 自动保存 is on.
+func (s *Shell) editNote(c *ui.Context, pal *palette, e *fileEdit) {
+	switch {
+	case e.saving:
+		ui.Text(c, "正在保存…").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+	case s.settings.Editor.AutoSave && e.conflict:
+		ui.Text(c, "自动保存已暂停").FontSize(11.5).TextColor(pal.waiting).Shrink(0)
+	case e.statusNote != "" && time.Since(e.statusTime) < editNoteFor:
+		ui.Text(c, e.statusNote).FontSize(11.5).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(e.statusNote)
+	case s.settings.Editor.AutoSave:
+		ui.Text(c, "自动保存已开").FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+	}
 }
 
 // renderEditorFindBar builds a Chinese find-and-replace toolbar styled with
 // Alcove's palette.
-func renderEditorFindBar(c *ui.Context, pal *palette, bar ui.Element, f *editor.FindBar) {
+func renderEditorFindBar(c *ui.Context, pal *palette, bar ui.Element, f *editor.FindBar, tight bool) {
 	t := c.Theme()
+	// Short lines rather than a long one: the column is narrow, and tight with
+	// the outline or the preview beside the text.
+	field := float32(160)
+	if tight {
+		field = 88
+	}
 	floatSurface(c, pal, bar).Padding(8).Gap(4).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			f.QueryInput(
-				textField(c, pal, f.Query(), btnS, true).Width(180).Placeholder("查找…"),
+				textField(c, pal, f.Query(), btnS, true).Width(field).Placeholder("查找…"),
 			)
 			count, cur := f.Matches()
-			status := ""
-			if *f.Query() != "" {
-				if f.Err() != nil {
-					status = "正则无效"
-				} else if count == 0 {
-					status = "无结果"
-				} else {
-					status = fmt.Sprintf("%d/%d", cur, count)
-				}
+			status, col := "", t.TextMuted
+			switch {
+			case *f.Query() == "":
+			case f.Err() != nil:
+				status, col = "正则无效", t.Danger
+			case count == 0:
+				status = "无结果"
+			default:
+				status = fmt.Sprintf("%d/%d", cur+1, count)
 			}
-			if status != "" {
-				col := t.TextMuted
-				if f.Err() != nil {
-					col = t.Danger
-				}
-				ui.Text(c, status).FontSize(11.5).TextColor(col).Shrink(0)
+			ui.Text(c, status).FontSize(11.5).TextColor(col).Grow(1).MinWidth(56).Padding(0, 4)
+			if smallIconButton(c, pal, icClose, "关闭查找").Clicked() {
+				f.Close()
 			}
-			caseLvl := btnGhost
-			if *f.CaseSensitive() {
-				caseLvl = btnSecondary
+		})
+		option := func(on *bool, label, tip string) {
+			level := btnGhost
+			if *on {
+				level = btnSecondary
 			}
-			if smallButton(c, caseLvl, "Aa").Tooltip("区分大小写").Clicked() {
-				*f.CaseSensitive() = !*f.CaseSensitive()
+			if smallButton(c, level, label).Tooltip(tip).Clicked() {
+				*on = !*on
 			}
-			wordLvl := btnGhost
-			if *f.WholeWord() {
-				wordLvl = btnSecondary
-			}
-			if smallButton(c, wordLvl, "全词").Tooltip("全词匹配").Clicked() {
-				*f.WholeWord() = !*f.WholeWord()
-			}
-			reLvl := btnGhost
-			if *f.Regexp() {
-				reLvl = btnSecondary
-			}
-			if smallButton(c, reLvl, "正则").Tooltip("使用正则表达式").Clicked() {
-				*f.Regexp() = !*f.Regexp()
-			}
+		}
+		move := func() {
 			if smallButton(c, btnGhost, "上一个").Clicked() {
 				f.Previous()
 			}
 			if smallButton(c, btnGhost, "下一个").Clicked() {
 				f.Next()
 			}
-			if f.CanReplace() {
-				repLvl := btnGhost
-				if f.Replacing() {
-					repLvl = btnSecondary
-				}
-				if smallButton(c, repLvl, "替换").Clicked() {
-					f.SetReplacing(!f.Replacing())
-				}
+		}
+		if tight {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(move)
+		}
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			if !tight {
+				move()
+				ui.Spacer(c)
 			}
-			if smallIconButton(c, pal, icClose, "关闭查找").Clicked() {
-				f.Close()
+			option(f.CaseSensitive(), "Aa", "区分大小写")
+			option(f.WholeWord(), "全词", "全词匹配")
+			option(f.Regexp(), "正则", "使用正则表达式")
+		})
+		if !f.CanReplace() {
+			return
+		}
+		if !f.Replacing() {
+			if smallButton(c, btnGhost, "替换为…").Clicked() {
+				f.SetReplacing(true)
+			}
+			return
+		}
+		with := func() {
+			f.ReplacementInput(
+				textField(c, pal, f.Replacement(), btnS, true).Width(128).Placeholder("替换为…"),
+			)
+		}
+		if tight {
+			with()
+		}
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			if !tight {
+				with()
+			}
+			if smallButton(c, btnSecondary, "替换").Tooltip("替换这一处").Clicked() {
+				f.Replace()
+			}
+			if smallButton(c, btnSecondary, "全部替换").Clicked() {
+				f.ReplaceAll()
 			}
 		})
-		if f.Replacing() && f.CanReplace() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				f.ReplacementInput(
-					textField(c, pal, f.Replacement(), btnS, true).Width(180).Placeholder("替换为…"),
-				)
-				if smallButton(c, btnSecondary, "替换").Clicked() {
-					f.Replace()
-				}
-				if smallButton(c, btnSecondary, "全部替换").Clicked() {
-					f.ReplaceAll()
-				}
-			})
-		}
 	})
 }
 
@@ -775,17 +676,19 @@ func renderEditorGoToLine(c *ui.Context, pal *palette, bar ui.Element, g *editor
 	t := c.Theme()
 	floatSurface(c, pal, bar).Padding(8).Gap(4).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "转到行").FontSize(12).FontWeight(600).Shrink(0)
 			g.Input(
-				textField(c, pal, g.Text(), btnS, true).Width(140).Placeholder(fmt.Sprintf("1–%d（可写 行:列）", g.LineCount())),
+				textField(c, pal, g.Text(), btnS, true).Width(64).Placeholder(fmt.Sprintf("1–%d", g.LineCount())),
 			)
 			if smallButton(c, btnPrimary, "跳转").Clicked() {
 				g.Go()
 			}
-			if smallIconButton(c, pal, icClose, "关闭").Clicked() {
+			if smallIconButton(c, pal, icClose, "关闭转到行").Clicked() {
 				g.Close()
 			}
 		})
+		if *g.Text() == "" {
+			ui.Text(c, "行号，或 行:列").FontSize(11.5).TextColor(t.TextMuted)
+		}
 		if pos, ok := g.Target(); ok {
 			ui.Text(c, fmt.Sprintf("将跳到第 %d 行第 %d 列", pos.Line+1, pos.Col+1)).FontSize(11.5).TextColor(t.TextMuted)
 		}

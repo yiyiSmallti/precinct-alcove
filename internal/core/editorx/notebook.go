@@ -1,667 +1,478 @@
 package editorx
 
 import (
-	"bufio"
 	"bytes"
-	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
+	"regexp"
+	"slices"
 	"strings"
-	"sync"
-	"time"
 )
 
-// Notebook represents a parsed Jupyter .ipynb document while preserving
-// unknown top-level and cell-level fields on round-trip.
+const (
+	// MaxNotebookBytes is the largest notebook Alcove opens as cells.
+	MaxNotebookBytes = 16 << 20
+	// What one run of a cell keeps of its output.
+	maxCellStream  = 2 << 20
+	maxCellOutput  = 16 << 20
+	maxCellOutputs = 2000
+)
+
+// Notebook is a Jupyter notebook. What Alcove does not edit (metadata,
+// attachments, outputs of kinds it does not show, fields it does not know)
+// is kept as the file has it, in the file's order.
 type Notebook struct {
-	Cells         []NotebookCell             `json:"-"`
-	Metadata      map[string]any             `json:"-"`
-	NBFormat      int                        `json:"-"`
-	NBFormatMinor int                        `json:"-"`
-	Extra         map[string]json.RawMessage `json:"-"`
+	Cells  []*NotebookCell
+	fields jsonObject
+	indent string
+	minor  int
+	keys   int
 }
 
-// NotebookCell is one cell in a Jupyter notebook.
+// NotebookCell is one cell.
 type NotebookCell struct {
-	ID             string                     `json:"-"`
-	CellType       string                     `json:"-"` // "code", "markdown", "raw"
-	Source         string                     `json:"-"`
-	ExecutionCount *int                       `json:"-"`
-	Outputs        []NotebookOutput           `json:"-"`
-	Metadata       map[string]any             `json:"-"`
-	Extra          map[string]json.RawMessage `json:"-"`
+	Key     int // tells cells apart while the notebook is open
+	Type    string
+	Source  string
+	Count   int // execution_count, 0 when it has not run
+	Outputs []NotebookOutput
+	// Clipped says the last run printed more than Alcove keeps.
+	Clipped bool
+	// Run counts the times the outputs began anew, and Changed the changes
+	// of them since, for views to keep what they made of the others.
+	Run, Changed int
+
+	fields     jsonObject
+	source     string // Source, Type, Count as the fields have them
+	kind       string
+	count      int
+	newOutputs bool
+	size       int
 }
 
-// NotebookOutput is one output entry of a code cell.
+// NotebookOutput is one output of a code cell.
 type NotebookOutput struct {
-	OutputType     string                     `json:"output_type"`
-	Name           string                     `json:"name,omitempty"`
-	Text           string                     `json:"-"`
-	Data           map[string]string          `json:"-"`
-	EName          string                     `json:"ename,omitempty"`
-	EValue         string                     `json:"evalue,omitempty"`
-	Traceback      []string                   `json:"traceback,omitempty"`
-	ExecutionCount *int                       `json:"execution_count,omitempty"`
-	Metadata       map[string]any             `json:"metadata,omitempty"`
-	Extra          map[string]json.RawMessage `json:"-"`
+	Type string // stream, display_data, execute_result, error
+	Name string // stdout or stderr
+	Text string // a stream's text
+	raw  json.RawMessage
+	data map[string]json.RawMessage
 }
 
-// NewEmptyNotebook creates a minimal nbformat 4.5 notebook with one code cell.
-func NewEmptyNotebook() *Notebook {
-	return &Notebook{
-		NBFormat:      4,
-		NBFormatMinor: 5,
-		Metadata: map[string]any{
-			"kernelspec": map[string]any{
-				"display_name": "Python 3",
-				"language":     "python",
-				"name":         "python3",
-			},
-			"language_info": map[string]any{
-				"name": "python",
-			},
-		},
-		Cells: []NotebookCell{
-			{ID: "cell-1", CellType: "code", Source: "", Metadata: map[string]any{}},
-		},
-	}
+type jsonField struct {
+	key string
+	raw json.RawMessage
 }
 
-// ParseNotebook parses .ipynb JSON text into a Notebook.
-func ParseNotebook(text string) (*Notebook, error) {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return NewEmptyNotebook(), nil
+// jsonObject is a JSON object with its fields in order.
+type jsonObject []jsonField
+
+func (o *jsonObject) UnmarshalJSON(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	if t, err := d.Token(); err != nil {
+		return err
+	} else if t != json.Delim('{') {
+		return errors.New("不是 JSON 对象")
 	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
-		return nil, fmt.Errorf("无法解析笔记本 JSON：%w", err)
+	*o = nil
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return err
+		}
+		f := jsonField{key: t.(string)}
+		if err := d.Decode(&f.raw); err != nil {
+			return err
+		}
+		*o = append(*o, f)
 	}
-	nb := &Notebook{
-		NBFormat:      4,
-		NBFormatMinor: 5,
-		Metadata:      map[string]any{},
-		Extra:         map[string]json.RawMessage{},
+	_, err := d.Token()
+	return err
+}
+
+func (o jsonObject) MarshalJSON() ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, f := range o {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.Write(rawJSON(f.key))
+		b.WriteByte(':')
+		b.Write(f.raw)
 	}
-	for k, v := range raw {
-		switch k {
-		case "nbformat":
-			_ = json.Unmarshal(v, &nb.NBFormat)
-		case "nbformat_minor":
-			_ = json.Unmarshal(v, &nb.NBFormatMinor)
-		case "metadata":
-			_ = json.Unmarshal(v, &nb.Metadata)
-		case "cells":
-			var rawCells []json.RawMessage
-			if err := json.Unmarshal(v, &rawCells); err != nil {
-				return nil, fmt.Errorf("无法解析单元列表：%w", err)
-			}
-			nb.Cells = make([]NotebookCell, 0, len(rawCells))
-			for i, rc := range rawCells {
-				cell, err := parseNotebookCell(rc, i)
-				if err != nil {
-					return nil, err
-				}
-				nb.Cells = append(nb.Cells, cell)
-			}
-		default:
-			nb.Extra[k] = v
+	b.WriteByte('}')
+	return b.Bytes(), nil
+}
+
+func (o jsonObject) get(key string) json.RawMessage {
+	for _, f := range o {
+		if f.key == key {
+			return f.raw
 		}
 	}
-	if nb.NBFormat == 0 {
-		nb.NBFormat = 4
-	}
-	if nb.Metadata == nil {
-		nb.Metadata = map[string]any{}
-	}
-	return nb, nil
+	return nil
 }
 
-func parseNotebookCell(raw json.RawMessage, idx int) (NotebookCell, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return NotebookCell{}, fmt.Errorf("无法解析第 %d 个单元：%w", idx+1, err)
-	}
-	c := NotebookCell{
-		CellType: "code",
-		Metadata: map[string]any{},
-		Extra:    map[string]json.RawMessage{},
-	}
-	for k, v := range m {
-		switch k {
-		case "id":
-			_ = json.Unmarshal(v, &c.ID)
-		case "cell_type":
-			_ = json.Unmarshal(v, &c.CellType)
-		case "source":
-			c.Source = decodeNBText(v)
-		case "execution_count":
-			var ec *int
-			if err := json.Unmarshal(v, &ec); err == nil {
-				c.ExecutionCount = ec
-			}
-		case "metadata":
-			_ = json.Unmarshal(v, &c.Metadata)
-		case "outputs":
-			var rawOuts []json.RawMessage
-			if err := json.Unmarshal(v, &rawOuts); err == nil {
-				c.Outputs = make([]NotebookOutput, 0, len(rawOuts))
-				for _, ro := range rawOuts {
-					c.Outputs = append(c.Outputs, parseNotebookOutput(ro))
-				}
-			}
-		default:
-			c.Extra[k] = v
+func (o jsonObject) with(key string, v any) jsonObject {
+	raw := rawJSON(v)
+	for i, f := range o {
+		if f.key == key {
+			o = slices.Clone(o)
+			o[i].raw = raw
+			return o
 		}
 	}
-	if c.ID == "" {
-		c.ID = fmt.Sprintf("cell-%d", idx+1)
-	}
-	if c.Metadata == nil {
-		c.Metadata = map[string]any{}
-	}
-	return c, nil
+	return append(slices.Clip(o), jsonField{key, raw})
 }
 
-func parseNotebookOutput(raw json.RawMessage) NotebookOutput {
-	var m map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &m)
-	o := NotebookOutput{Extra: map[string]json.RawMessage{}}
-	for k, v := range m {
-		switch k {
-		case "output_type":
-			_ = json.Unmarshal(v, &o.OutputType)
-		case "name":
-			_ = json.Unmarshal(v, &o.Name)
-		case "text":
-			o.Text = decodeNBText(v)
-		case "ename":
-			_ = json.Unmarshal(v, &o.EName)
-		case "evalue":
-			_ = json.Unmarshal(v, &o.EValue)
-		case "traceback":
-			_ = json.Unmarshal(v, &o.Traceback)
-		case "execution_count":
-			var ec *int
-			if err := json.Unmarshal(v, &ec); err == nil {
-				o.ExecutionCount = ec
-			}
-		case "metadata":
-			_ = json.Unmarshal(v, &o.Metadata)
-		case "data":
-			var rawData map[string]json.RawMessage
-			if err := json.Unmarshal(v, &rawData); err == nil {
-				o.Data = make(map[string]string, len(rawData))
-				for mime, val := range rawData {
-					o.Data[mime] = decodeNBText(val)
-				}
-			}
-		default:
-			o.Extra[k] = v
-		}
-	}
-	return o
+func (o jsonObject) without(keys ...string) jsonObject {
+	return slices.DeleteFunc(slices.Clone(o), func(f jsonField) bool { return slices.Contains(keys, f.key) })
 }
 
-// decodeNBText accepts either a JSON string or an array of line strings, as
-// used in nbformat source/text/data fields.
-func decodeNBText(raw json.RawMessage) string {
+// rawJSON is v as JSON, with < and & as themselves as Jupyter writes them.
+func rawJSON(v any) json.RawMessage {
+	if o, ok := v.(jsonObject); ok {
+		b, _ := o.MarshalJSON()
+		return b
+	}
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return json.RawMessage("null")
+	}
+	return bytes.TrimSpace(b.Bytes())
+}
+
+// nbText reads a string, or the lines of one.
+func nbText(raw json.RawMessage) string {
 	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
+	if json.Unmarshal(raw, &s) == nil {
 		return s
 	}
 	var lines []string
-	if err := json.Unmarshal(raw, &lines); err == nil {
+	if json.Unmarshal(raw, &lines) == nil {
 		return strings.Join(lines, "")
 	}
 	return ""
 }
 
-// encodeNBSource splits a string into nbformat's canonical line array.
-func encodeNBSource(s string) []string {
+func nbLines(s string) []string {
 	if s == "" {
 		return []string{}
 	}
 	lines := strings.SplitAfter(s, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
+	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
 	return lines
 }
 
-// Serialize encodes the Notebook back to pretty-printed .ipynb JSON.
-func (nb *Notebook) Serialize() (string, error) {
-	top := make(map[string]any, len(nb.Extra)+4)
-	for k, v := range nb.Extra {
-		top[k] = v
+// ParseNotebook reads a notebook of format 4. An empty file is a new one.
+func ParseNotebook(text string) (*Notebook, error) {
+	text = strings.TrimPrefix(text, "\uFEFF")
+	if strings.TrimSpace(text) == "" {
+		text = `{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}`
 	}
-	cells := make([]map[string]any, 0, len(nb.Cells))
-	for _, c := range nb.Cells {
-		cm := make(map[string]any, len(c.Extra)+6)
-		for k, v := range c.Extra {
-			cm[k] = v
+	if len(text) > MaxNotebookBytes {
+		return nil, fmt.Errorf("笔记本超过 %d MiB", MaxNotebookBytes>>20)
+	}
+	nb := &Notebook{indent: " "}
+	if _, rest, ok := strings.Cut(text, "\n"); ok {
+		if n := len(rest) - len(strings.TrimLeft(rest, " \t")); n > 0 && n <= 8 {
+			nb.indent = rest[:n]
 		}
-		if c.ID != "" {
-			cm["id"] = c.ID
+	}
+	if err := json.Unmarshal([]byte(text), &nb.fields); err != nil {
+		return nil, fmt.Errorf("不是有效的笔记本：%w", err)
+	}
+	major := 0
+	_ = json.Unmarshal(nb.fields.get("nbformat"), &major)
+	_ = json.Unmarshal(nb.fields.get("nbformat_minor"), &nb.minor)
+	if major != 4 {
+		return nil, fmt.Errorf("只支持第 4 版格式的笔记本（这份是第 %d 版）", major)
+	}
+	var cells []jsonObject
+	if raw := nb.fields.get("cells"); raw == nil || json.Unmarshal(raw, &cells) != nil {
+		return nil, errors.New("笔记本里没有单元列表")
+	}
+	for _, f := range cells {
+		c := &NotebookCell{Key: nb.key(), fields: f, Source: nbText(f.get("source"))}
+		_ = json.Unmarshal(f.get("cell_type"), &c.Type)
+		_ = json.Unmarshal(f.get("execution_count"), &c.Count)
+		var outs []json.RawMessage
+		_ = json.Unmarshal(f.get("outputs"), &outs)
+		for _, raw := range outs {
+			c.Outputs = append(c.Outputs, parseOutput(raw))
 		}
-		cm["cell_type"] = c.CellType
-		meta := c.Metadata
-		if meta == nil {
-			meta = map[string]any{}
+		c.source, c.kind, c.count = c.Source, c.Type, c.Count
+		nb.Cells = append(nb.Cells, c)
+	}
+	if len(nb.Cells) == 0 {
+		nb.Insert(0, "code")
+	}
+	return nb, nil
+}
+
+func (nb *Notebook) key() int {
+	nb.keys++
+	return nb.keys
+}
+
+func parseOutput(raw json.RawMessage) NotebookOutput {
+	var v struct {
+		Type string                     `json:"output_type"`
+		Name string                     `json:"name"`
+		Text json.RawMessage            `json:"text"`
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &v)
+	return NotebookOutput{Type: v.Type, Name: v.Name, Text: nbText(v.Text), raw: raw, data: v.Data}
+}
+
+// Clone is a copy to write while the notebook goes on being edited.
+func (nb *Notebook) Clone() *Notebook {
+	c := *nb
+	c.Cells = make([]*NotebookCell, len(nb.Cells))
+	for i, cell := range nb.Cells {
+		v := *cell
+		v.Outputs = slices.Clone(cell.Outputs)
+		c.Cells[i] = &v
+	}
+	return &c
+}
+
+// Text is the notebook as its file.
+func (nb *Notebook) Text() string {
+	cells := make([]json.RawMessage, len(nb.Cells))
+	for i, c := range nb.Cells {
+		cells[i] = rawJSON(c.object())
+	}
+	raw := rawJSON(nb.fields.with("cells", cells))
+	var b bytes.Buffer
+	if json.Indent(&b, raw, "", nb.indent) != nil {
+		return string(raw) + "\n"
+	}
+	return b.String() + "\n"
+}
+
+func (c *NotebookCell) object() jsonObject {
+	f := c.fields
+	if c.Type != c.kind {
+		f = f.with("cell_type", c.Type)
+		if c.Type != "code" {
+			f = f.without("outputs", "execution_count")
 		}
-		cm["metadata"] = meta
-		cm["source"] = encodeNBSource(c.Source)
-		if c.CellType == "code" {
-			cm["execution_count"] = c.ExecutionCount
-			outs := make([]map[string]any, 0, len(c.Outputs))
-			for _, o := range c.Outputs {
-				om := make(map[string]any, len(o.Extra)+6)
-				for k, v := range o.Extra {
-					om[k] = v
-				}
-				om["output_type"] = o.OutputType
-				switch o.OutputType {
-				case "stream":
-					om["name"] = o.Name
-					om["text"] = encodeNBSource(o.Text)
-				case "execute_result", "display_data":
-					if o.OutputType == "execute_result" {
-						om["execution_count"] = o.ExecutionCount
-					}
-					data := make(map[string]any, len(o.Data))
-					for mime, val := range o.Data {
-						if strings.HasPrefix(mime, "image/") {
-							data[mime] = val
-						} else {
-							data[mime] = encodeNBSource(val)
-						}
-					}
-					om["data"] = data
-					if o.Metadata != nil {
-						om["metadata"] = o.Metadata
-					} else {
-						om["metadata"] = map[string]any{}
-					}
-				case "error":
-					om["ename"] = o.EName
-					om["evalue"] = o.EValue
-					tb := o.Traceback
-					if tb == nil {
-						tb = []string{}
-					}
-					om["traceback"] = tb
-				}
-				outs = append(outs, om)
-			}
-			cm["outputs"] = outs
-		}
-		cells = append(cells, cm)
 	}
-	top["cells"] = cells
-	if nb.Metadata != nil {
-		top["metadata"] = nb.Metadata
-	} else {
-		top["metadata"] = map[string]any{}
+	if c.Source != c.source || f.get("source") == nil {
+		f = f.with("source", nbLines(c.Source))
 	}
-	nf := nb.NBFormat
-	if nf == 0 {
-		nf = 4
+	if c.Type != "code" {
+		return f
 	}
-	top["nbformat"] = nf
-	top["nbformat_minor"] = nb.NBFormatMinor
-
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", " ")
-	if err := enc.Encode(top); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
-}
-
-// InsertCell inserts a new cell of cellType ("code" or "markdown") at index at.
-func (nb *Notebook) InsertCell(at int, cellType string) int {
-	if cellType != "markdown" && cellType != "raw" {
-		cellType = "code"
-	}
-	if at < 0 {
-		at = 0
-	}
-	if at > len(nb.Cells) {
-		at = len(nb.Cells)
-	}
-	cell := NotebookCell{
-		ID:       fmt.Sprintf("cell-%d", time.Now().UnixNano()),
-		CellType: cellType,
-		Metadata: map[string]any{},
-	}
-	nb.Cells = append(nb.Cells, NotebookCell{})
-	copy(nb.Cells[at+1:], nb.Cells[at:])
-	nb.Cells[at] = cell
-	return at
-}
-
-// DeleteCell removes the cell at idx if valid.
-func (nb *Notebook) DeleteCell(idx int) {
-	if idx < 0 || idx >= len(nb.Cells) {
-		return
-	}
-	nb.Cells = append(nb.Cells[:idx], nb.Cells[idx+1:]...)
-}
-
-// MoveCell swaps a cell from index from to index to.
-func (nb *Notebook) MoveCell(from, to int) {
-	if from < 0 || from >= len(nb.Cells) || to < 0 || to >= len(nb.Cells) || from == to {
-		return
-	}
-	cell := nb.Cells[from]
-	if from < to {
-		copy(nb.Cells[from:to], nb.Cells[from+1:to+1])
-	} else {
-		copy(nb.Cells[to+1:from+1], nb.Cells[to:from])
-	}
-	nb.Cells[to] = cell
-}
-
-// SetCellType changes a cell between "code" and "markdown".
-func (nb *Notebook) SetCellType(idx int, cellType string) {
-	if idx < 0 || idx >= len(nb.Cells) {
-		return
-	}
-	nb.Cells[idx].CellType = cellType
-	if cellType != "code" {
-		nb.Cells[idx].Outputs = nil
-		nb.Cells[idx].ExecutionCount = nil
-	}
-}
-
-// ClearOutputs clears outputs and execution count of one cell.
-func (nb *Notebook) ClearOutputs(idx int) {
-	if idx < 0 || idx >= len(nb.Cells) {
-		return
-	}
-	nb.Cells[idx].Outputs = nil
-	nb.Cells[idx].ExecutionCount = nil
-}
-
-// ClearAllOutputs clears outputs and execution counts of all cells.
-func (nb *Notebook) ClearAllOutputs() {
-	for i := range nb.Cells {
-		nb.Cells[i].Outputs = nil
-		nb.Cells[i].ExecutionCount = nil
-	}
-}
-
-// FindPython locates a usable Python executable, preferring workspace virtual
-// environments before falling back to PATH.
-func FindPython(workspaceDir string) (bin string, prefixArgs []string, ok bool) {
-	if workspaceDir != "" {
-		var venvPaths []string
-		if runtime.GOOS == "windows" {
-			venvPaths = []string{
-				filepath.Join(workspaceDir, ".venv", "Scripts", "python.exe"),
-				filepath.Join(workspaceDir, "venv", "Scripts", "python.exe"),
-			}
+	if c.Count != c.count || f.get("execution_count") == nil {
+		if c.Count > 0 {
+			f = f.with("execution_count", c.Count)
 		} else {
-			venvPaths = []string{
-				filepath.Join(workspaceDir, ".venv", "bin", "python3"),
-				filepath.Join(workspaceDir, ".venv", "bin", "python"),
-				filepath.Join(workspaceDir, "venv", "bin", "python3"),
-				filepath.Join(workspaceDir, "venv", "bin", "python"),
+			f = f.with("execution_count", nil)
+		}
+	}
+	if c.newOutputs || f.get("outputs") == nil {
+		outs := make([]json.RawMessage, len(c.Outputs))
+		for i, o := range c.Outputs {
+			outs[i] = o.raw
+			if o.raw == nil {
+				outs[i] = rawJSON(jsonObject{
+					{"name", rawJSON(o.Name)}, {"output_type", rawJSON("stream")}, {"text", rawJSON(nbLines(o.Text))},
+				})
 			}
 		}
-		for _, p := range venvPaths {
-			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				return p, nil, true
-			}
-		}
+		f = f.with("outputs", outs)
 	}
-	for _, name := range []string{"python3", "python"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p, nil, true
-		}
-	}
-	if runtime.GOOS == "windows" {
-		if p, err := exec.LookPath("py"); err == nil {
-			return p, []string{"-3"}, true
-		}
-	}
-	return "", nil, false
+	return f
 }
 
-// pythonWorkerScript is a zero-dependency stdlib Python loop that maintains
-// persistent globals across cell executions and communicates via JSON lines.
-const pythonWorkerScript = `
-import ast, base64, io, json, sys, traceback
-from contextlib import redirect_stdout, redirect_stderr
-
-_real_in = sys.stdin
-_real_out = sys.stdout
-_ns = {"__name__": "__main__"}
-_count = 0
-
-def _capture_plots():
-    outs = []
-    if "matplotlib.pyplot" in sys.modules:
-        try:
-            plt = sys.modules["matplotlib.pyplot"]
-            for num in list(plt.get_fignums()):
-                fig = plt.figure(num)
-                buf = io.BytesIO()
-                fig.savefig(buf, format="png", bbox_inches="tight")
-                outs.append({
-                    "output_type": "display_data",
-                    "data": {"image/png": base64.b64encode(buf.getvalue()).decode("ascii")},
-                })
-                plt.close(fig)
-        except Exception:
-            pass
-    return outs
-
-for _line in _real_in:
-    _line = _line.strip()
-    if not _line:
-        continue
-    try:
-        _req = json.loads(_line)
-    except Exception:
-        continue
-    _code = _req.get("code", "")
-    _count += 1
-    _out_buf = io.StringIO()
-    _err_buf = io.StringIO()
-    _outputs = []
-    try:
-        _tree = ast.parse(_code, filename="<cell>", mode="exec")
-        _last_expr = None
-        if _tree.body and isinstance(_tree.body[-1], ast.Expr):
-            _last_expr = ast.Expression(_tree.body.pop().value)
-        with redirect_stdout(_out_buf), redirect_stderr(_err_buf):
-            if _tree.body:
-                exec(compile(_tree, "<cell>", "exec"), _ns)
-            if _last_expr is not None:
-                _val = eval(compile(_last_expr, "<cell>", "eval"), _ns)
-                if _val is not None:
-                    _outputs.append({
-                        "output_type": "execute_result",
-                        "execution_count": _count,
-                        "data": {"text/plain": repr(_val)},
-                    })
-    except Exception as _exc:
-        _tb = traceback.format_exc().splitlines()
-        _outputs.append({
-            "output_type": "error",
-            "ename": type(_exc).__name__,
-            "evalue": str(_exc),
-            "traceback": _tb,
-        })
-    _stdout_s = _out_buf.getvalue()
-    _stderr_s = _err_buf.getvalue()
-    _final = []
-    if _stdout_s:
-        _final.append({"output_type": "stream", "name": "stdout", "text": _stdout_s})
-    if _stderr_s:
-        _final.append({"output_type": "stream", "name": "stderr", "text": _stderr_s})
-    _final.extend(_capture_plots())
-    _final.extend(_outputs)
-    _real_out.write(json.dumps({"execution_count": _count, "outputs": _final}, ensure_ascii=False) + "\n")
-    _real_out.flush()
-`
-
-// PythonKernel runs notebook code cells in a persistent local Python process.
-type PythonKernel struct {
-	mu           sync.Mutex
-	workDir      string
-	pythonBin    string
-	pythonArgs   []string
-	cmd          *exec.Cmd
-	stdin        io.WriteCloser
-	reader       *bufio.Reader
-	closed       bool
+// Index is where the cell with key is, -1 when it is gone.
+func (nb *Notebook) Index(key int) int {
+	return slices.IndexFunc(nb.Cells, func(c *NotebookCell) bool { return c.Key == key })
 }
 
-// NewPythonKernel creates a kernel bound to workDir (using local Python).
-func NewPythonKernel(workDir string) (*PythonKernel, error) {
-	bin, args, ok := FindPython(workDir)
-	if !ok {
-		return nil, errors.New("未在本机找到 Python（请安装 python3 或在工作区配置 .venv）")
+// Insert puts an empty cell at at.
+func (nb *Notebook) Insert(at int, kind string) *NotebookCell {
+	f := jsonObject{{"cell_type", rawJSON(kind)}}
+	// Formats before 4.5 have no ids, and Jupyter rejects files that mix.
+	if nb.minor >= 5 {
+		var id [4]byte
+		_, _ = rand.Read(id[:])
+		f = append(f, jsonField{"id", rawJSON(hex.EncodeToString(id[:]))})
 	}
-	return &PythonKernel{
-		workDir:    workDir,
-		pythonBin:  bin,
-		pythonArgs: args,
-	}, nil
+	f = append(f, jsonField{"metadata", json.RawMessage("{}")})
+	c := &NotebookCell{Key: nb.key(), Type: kind, kind: kind, fields: f}
+	nb.Cells = slices.Insert(nb.Cells, max(0, min(at, len(nb.Cells))), c)
+	return c
 }
 
-// PythonPath returns the resolved Python binary path.
-func (k *PythonKernel) PythonPath() string {
-	if k == nil {
-		return ""
-	}
-	return k.pythonBin
-}
-
-func (k *PythonKernel) ensureStarted() error {
-	if k.cmd != nil && k.cmd.Process != nil {
+// Delete takes a cell out, and returns it to put back. A notebook keeps at
+// least one cell.
+func (nb *Notebook) Delete(at int) *NotebookCell {
+	if at < 0 || at >= len(nb.Cells) {
 		return nil
 	}
-	args := append([]string{}, k.pythonArgs...)
-	args = append(args, "-u", "-c", pythonWorkerScript)
-	cmd := exec.Command(k.pythonBin, args...)
-	if k.workDir != "" {
-		cmd.Dir = k.workDir
+	c := nb.Cells[at]
+	nb.Cells = slices.Delete(nb.Cells, at, at+1)
+	if len(nb.Cells) == 0 {
+		nb.Insert(0, "code")
 	}
-	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1", "MPLBACKEND=Agg")
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		return err
-	}
-	k.cmd = cmd
-	k.stdin = stdin
-	k.reader = bufio.NewReaderSize(stdout, 1<<20)
-	return nil
+	return c
 }
 
-// RunCell executes code in the persistent Python session and returns the
-// execution count and parsed NotebookOutputs. Canceling ctx terminates the
-// stuck process so the next run starts a fresh session.
-func (k *PythonKernel) RunCell(ctx context.Context, code string) (int, []NotebookOutput, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.closed {
-		return 0, nil, errors.New("内核已关闭")
-	}
-	if err := k.ensureStarted(); err != nil {
-		return 0, nil, err
-	}
-
-	reqBytes, err := json.Marshal(map[string]string{"code": code})
-	if err != nil {
-		return 0, nil, err
-	}
-	reqBytes = append(reqBytes, '\n')
-	if _, err := k.stdin.Write(reqBytes); err != nil {
-		k.stopLocked()
-		return 0, nil, fmt.Errorf("发送到 Python 失败：%w", err)
-	}
-
-	type readRes struct {
-		line string
-		err  error
-	}
-	ch := make(chan readRes, 1)
-	reader := k.reader
-	go func() {
-		line, rerr := reader.ReadString('\n')
-		ch <- readRes{line: line, err: rerr}
-	}()
-
-	select {
-	case <-ctx.Done():
-		k.stopLocked()
-		return 0, nil, ctx.Err()
-	case res := <-ch:
-		if res.err != nil {
-			k.stopLocked()
-			return 0, nil, fmt.Errorf("Python 内核已退出：%w", res.err)
-		}
-		var resp struct {
-			ExecutionCount int               `json:"execution_count"`
-			Outputs        []json.RawMessage `json:"outputs"`
-		}
-		if err := json.Unmarshal([]byte(res.line), &resp); err != nil {
-			return 0, nil, fmt.Errorf("解析 Python 输出失败：%w", err)
-		}
-		outs := make([]NotebookOutput, 0, len(resp.Outputs))
-		for _, ro := range resp.Outputs {
-			outs = append(outs, parseNotebookOutput(ro))
-		}
-		return resp.ExecutionCount, outs, nil
-	}
+// Restore puts a deleted cell back.
+func (nb *Notebook) Restore(at int, c *NotebookCell) {
+	nb.Cells = slices.Insert(nb.Cells, max(0, min(at, len(nb.Cells))), c)
 }
 
-// Restart stops the current Python process; the next RunCell launches a clean one.
-func (k *PythonKernel) Restart() {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.stopLocked()
-}
-
-// Close shuts down the Python worker permanently.
-func (k *PythonKernel) Close() {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.closed = true
-	k.stopLocked()
-}
-
-func (k *PythonKernel) stopLocked() {
-	if k.stdin != nil {
-		_ = k.stdin.Close()
-		k.stdin = nil
+// Move moves the cell at from by delta places.
+func (nb *Notebook) Move(from, delta int) bool {
+	to := from + delta
+	if from < 0 || from >= len(nb.Cells) || to < 0 || to >= len(nb.Cells) {
+		return false
 	}
-	if k.cmd != nil {
-		if k.cmd.Process != nil {
-			_ = k.cmd.Process.Kill()
+	c := nb.Cells[from]
+	nb.Cells = slices.Insert(slices.Delete(nb.Cells, from, from+1), to, c)
+	return true
+}
+
+// SetType makes a cell code, markdown or raw; only code keeps outputs.
+func (c *NotebookCell) SetType(kind string) {
+	if c.Type == kind {
+		return
+	}
+	c.Type = kind
+	c.ClearOutputs()
+}
+
+// ClearOutputs forgets what the cell printed, as before a run.
+func (c *NotebookCell) ClearOutputs() {
+	c.Outputs, c.Count, c.size, c.Clipped = nil, 0, 0, false
+	c.newOutputs = true
+	c.Run, c.Changed = c.Run+1, 0
+}
+
+// AddStream adds printed text.
+func (c *NotebookCell) AddStream(name, text string) {
+	c.Changed++
+	n := 0
+	for _, o := range c.Outputs {
+		if o.raw == nil {
+			n += len(o.Text)
 		}
-		_ = k.cmd.Wait()
-		k.cmd = nil
 	}
-	k.reader = nil
+	if n+len(text) > maxCellStream {
+		c.Clipped = true
+		text = strings.ToValidUTF8(text[:max(0, maxCellStream-n)], "")
+	}
+	if text == "" {
+		return
+	}
+	if i := len(c.Outputs) - 1; i >= 0 && c.Outputs[i].raw == nil && c.Outputs[i].Name == name {
+		c.Outputs[i].Text += text
+	} else if len(c.Outputs) < maxCellOutputs {
+		c.Outputs = append(c.Outputs, NotebookOutput{Type: "stream", Name: name, Text: text})
+	} else {
+		c.Clipped = true
+	}
+	c.newOutputs = true
+}
+
+// AddOutput adds an output in the file's form.
+func (c *NotebookCell) AddOutput(raw json.RawMessage) {
+	c.Changed++
+	if c.size += len(raw); c.size > maxCellOutput || len(c.Outputs) >= maxCellOutputs {
+		c.Clipped = true
+		return
+	}
+	c.Outputs = append(c.Outputs, parseOutput(raw))
+	c.newOutputs = true
+}
+
+// Image is an output's picture and its type, nil when it has none. SVG is
+// returned as SVG does.
+func (o NotebookOutput) Image() ([]byte, string) {
+	for _, mime := range []string{"image/png", "image/jpeg", "image/gif", "image/webp"} {
+		if raw := o.data[mime]; raw != nil {
+			b64 := strings.Map(func(r rune) rune {
+				if r == '\n' || r == '\r' || r == ' ' {
+					return -1
+				}
+				return r
+			}, nbText(raw))
+			if b, err := base64.StdEncoding.DecodeString(b64); err == nil && len(b) > 0 {
+				return b, mime
+			}
+		}
+	}
+	return nil, ""
+}
+
+// SVG is an output's drawing, "" when it has none.
+func (o NotebookOutput) SVG() string { return nbText(o.data["image/svg+xml"]) }
+
+// HTML is an output's page, "" when it has none. It is anyone's: show it only
+// where its scripts cannot run.
+func (o NotebookOutput) HTML() string { return nbText(o.data["text/html"]) }
+
+// Markdown is an output's Markdown, "" when it has none.
+func (o NotebookOutput) Markdown() string { return nbText(o.data["text/markdown"]) }
+
+// Plain is an output as text: what it printed, its plain form, or its error.
+func (o NotebookOutput) Plain() string {
+	switch o.Type {
+	case "stream":
+		return TerminalText(o.Text)
+	case "error":
+		var e struct {
+			Name  string   `json:"ename"`
+			Value string   `json:"evalue"`
+			Trace []string `json:"traceback"`
+		}
+		_ = json.Unmarshal(o.raw, &e)
+		if len(e.Trace) > 0 {
+			return TerminalText(strings.Join(e.Trace, "\n"))
+		}
+		return e.Name + "：" + e.Value
+	}
+	if raw := o.data["text/plain"]; raw != nil {
+		return TerminalText(nbText(raw))
+	}
+	for mime, raw := range o.data {
+		if strings.HasSuffix(mime, "json") {
+			return string(raw)
+		}
+	}
+	return ""
+}
+
+var ansiCodes = regexp.MustCompile("\x1b(\\[[0-9;?]*[ -/]*[@-~]|\\][^\x07\x1b]*(\x07|\x1b\\\\)|[@-Z\\\\-_])")
+
+// TerminalText is text as a terminal would leave it: no colour codes, and of
+// a line drawn over with \r only the last drawing.
+func TerminalText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if strings.Contains(s, "\x1b") {
+		s = ansiCodes.ReplaceAllString(s, "")
+	}
+	if !strings.Contains(s, "\r") {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		l = strings.TrimRight(l, "\r")
+		lines[i] = l[strings.LastIndexByte(l, '\r')+1:]
+	}
+	return strings.Join(lines, "\n")
 }

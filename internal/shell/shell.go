@@ -1035,6 +1035,10 @@ func (s *Shell) setScratchDir(dir string) {
 // task records go, its folder stays): the design system's undo in place
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	if n := v.unsavedFiles(); n > 0 {
+		s.notice = fmt.Sprintf("工作区「%s」里有 %d 个文件还没保存，先保存或放弃修改再移除。", clipRunes(v.ws.Name, 30), n)
+		return
+	}
 	id, name := v.ws.ID, v.ws.Name
 	remote, rc := s.isRemote(), s.remote.activeClient
 	at := -1

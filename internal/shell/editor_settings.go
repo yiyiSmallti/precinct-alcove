@@ -56,7 +56,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 		})
 		if ed.AutoSave {
 			prefRow(c, pal, "自动保存延迟", "最后一次输入后等待多久自动保存", func() {
-				cur := 1
+				cur := -1 // a pause set by hand in the file
 				delayMs := int(ed.EffectiveAutoSaveDelay().Milliseconds())
 				for i, opt := range editorDelayOptions {
 					if delayMs == opt.ms {
@@ -83,14 +83,18 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		if ed.FormatOnSave {
-			prefRow(c, pal, "自定义格式化命令", "留空按文件类型自动选择；可用 {file} 表示当前文件", func() {
-				cmd := ed.FormatCommand
-				in := textField(c, pal, &cmd, btnM, true).
-					Key("editor-format-cmd").
+			prefRow(c, pal, "自定义格式化命令", "留空按文件类型自动选择；从标准输入读原文、在标准输出写结果，{file} 是当前文件", func() {
+				if s.formatDraft == nil {
+					cmd := ed.FormatCommand
+					s.formatDraft = &cmd
+				}
+				in := textField(c.Key("editor-format-cmd"), pal, s.formatDraft, btnM, true).
 					Grow(1).MinWidth(0).
 					Placeholder("例如：prettier --stdin-filepath {file}")
-				if in.Changed() {
-					ed.FormatCommand = cmd
+				changed := *s.formatDraft != ed.FormatCommand
+				if (usableButton(c, btnSecondary, "保存命令", changed).Clicked() || in.Submitted()) && changed {
+					ed.FormatCommand = *s.formatDraft
+					s.formatDraft = nil
 					s.saveEditorSettings(ed)
 				}
 			})
@@ -181,7 +185,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 		})
 
 		prefRow(c, pal, "编辑器字号", "代码编辑区的字体大小", func() {
-			cur := 0
+			cur := -1
 			for i, opt := range editorFontSizeOptions {
 				if opt.size == ed.FontSize {
 					cur = i
@@ -233,19 +237,7 @@ func (s *Shell) saveEditorSettings(ed app.EditorSettings) {
 // applyEditorSettingsToOpen updates all currently open editors with the latest
 // editor preferences.
 func (s *Shell) applyEditorSettingsToOpen() {
-	for _, v := range s.views {
-		applyInSide := func(st *sideState) {
-			for _, fp := range st.previews {
-				if fp != nil && fp.edit != nil {
-					s.applyEditorPrefs(fp.edit)
-				}
-			}
-		}
-		applyInSide(&v.homeSide)
-		for _, tk := range v.tasks {
-			applyInSide(&tk.side)
-		}
-	}
+	s.allEdits(func(_ *wsView, fp *filePreviewState) { s.applyEditorPrefs(fp.edit) })
 }
 
 // applyEditorPrefs syncs Shell's editor settings onto an editor state unless
@@ -256,7 +248,7 @@ func (s *Shell) applyEditorPrefs(e *fileEdit) {
 	}
 	ed := s.settings.Editor
 	if !e.wrapOverridden {
-		e.st.SoftWrap = ed.EffectiveWordWrap()
+		e.st.SoftWrap = ed.EffectiveWordWrap() && !e.long
 	}
 	if !e.indentOverridden {
 		e.st.TabSize = ed.EffectiveTabSize()

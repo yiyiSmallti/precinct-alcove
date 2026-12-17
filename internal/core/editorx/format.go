@@ -1,7 +1,7 @@
-// Package editorx implements pure-Go editor logic: save transforms and local
-// code formatters, lightweight symbol/reference indexing, Markdown formatting
-// helpers, CSV table editing, Jupyter notebook editing and Python cell
-// execution, and PDF text search.
+// Package editorx is the built-in editor's logic without its UI: formatting
+// with local tools, a light symbol and reference search, Markdown toolbar
+// edits, CSV and Jupyter documents that keep what they do not change, a local
+// Python kernel, and PDF text search.
 package editorx
 
 import (
@@ -16,359 +16,323 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
-const defaultFormatTimeout = 10 * time.Second
+const (
+	formatTimeout   = 10 * time.Second
+	maxFormatOutput = 8 << 20
+)
 
-// ResolveLineEnding chooses the line ending for a buffer based on its existing
-// text and the user's EndOfLine preference ("auto", "lf", "crlf"). Files that
-// already contain line breaks keep their existing line ending.
-func ResolveLineEnding(existingText, pref string, isWindows bool) string {
-	if strings.Contains(existingText, "\r\n") {
-		return "\r\n"
-	}
-	if strings.Contains(existingText, "\n") {
-		return "\n"
-	}
-	switch pref {
-	case "crlf":
-		return "\r\n"
-	case "lf":
-		return "\n"
-	default:
-		if isWindows {
+// FormatRequest is one file's text to format.
+type FormatRequest struct {
+	File    string // the file's path: tools pick their parser and config by it
+	Root    string // the workspace or worktree it is in
+	Text    string
+	Command string // the user's own command, "" to pick a tool by extension
+}
+
+// FormatResult is what a formatter made of a text. Tool is "" when there is
+// none for the file, and Text is the request's then.
+type FormatResult struct {
+	Text string
+	Tool string
+}
+
+// ResolveLineEnding is the line ending of a text: its own when it has line
+// breaks, else the one pref ("auto", "lf", "crlf") says.
+func ResolveLineEnding(text, pref string, windows bool) string {
+	if i := strings.IndexByte(text, '\n'); i >= 0 {
+		if i > 0 && text[i-1] == '\r' {
 			return "\r\n"
 		}
 		return "\n"
 	}
+	if pref == "crlf" || pref != "lf" && windows {
+		return "\r\n"
+	}
+	return "\n"
 }
 
-// ApplyFinalNewline appends lineEnding when text is non-empty (ignoring a
-// leading UTF-8 BOM) and does not already end with a line break.
-func ApplyFinalNewline(text, lineEnding string) string {
-	trimmedBOM := strings.TrimPrefix(text, "\uFEFF")
-	if trimmedBOM == "" {
+// EnsureFinalNewline ends a text that has any with a newline.
+func EnsureFinalNewline(text string) string {
+	if strings.TrimPrefix(text, "\uFEFF") == "" || strings.HasSuffix(text, "\n") {
 		return text
 	}
-	if strings.HasSuffix(text, "\n") || strings.HasSuffix(text, "\r") {
-		return text
-	}
-	if lineEnding == "" {
-		lineEnding = "\n"
-	}
-	return text + lineEnding
+	return text + "\n"
 }
 
-// FormatCode formats content for filePath using customCmd if set, otherwise an
-// installed local formatter matching the file extension (gofmt, biome,
-// prettier, ruff, black, rustfmt, shfmt, or built-in JSON indentation).
-// When no formatter is available for the file type, it returns content
-// unchanged with tool="" and err=nil.
-func FormatCode(ctx context.Context, filePath, workspaceDir, content, customCmd string) (formatted, tool string, changed bool, err error) {
-	if ctx == nil {
-		ctx = context.Background()
+// Format runs the user's command, or the local tool for the file's type, over
+// the text. The tool reads the text on its standard input and prints the
+// result: nothing on disk changes. The text comes back with \n line endings.
+func Format(ctx context.Context, r FormatRequest) (FormatResult, error) {
+	same := FormatResult{Text: r.Text}
+	if strings.TrimSpace(r.Text) == "" {
+		return same, nil
 	}
-	fctx, cancel := context.WithTimeout(ctx, defaultFormatTimeout)
+	if err := insideRoot(r.Root, r.File); err != nil {
+		return same, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, formatTimeout)
 	defer cancel()
-
-	if strings.TrimSpace(customCmd) != "" {
-		out, ferr := runCustomFormatter(fctx, customCmd, filePath, workspaceDir, content)
-		if ferr != nil {
-			return content, customCmd, false, ferr
+	var bin, tool string
+	var args []string
+	if strings.TrimSpace(r.Command) != "" {
+		argv, err := formatterArgv(r.Command, r.File, r.Root)
+		if err != nil {
+			return same, err
 		}
-		return out, customCmd, out != content, nil
+		tool, args = filepath.Base(argv[0]), argv[1:]
+		if bin, err = findTool(r.Root, r.File, argv[0]); err != nil {
+			return same, fmt.Errorf("找不到格式化命令 %s", argv[0])
+		}
+	} else {
+		for _, c := range formatters(r.File) {
+			if p, err := findTool(r.Root, r.File, c.name); err == nil {
+				bin, tool, args = p, c.name, c.args
+				break
+			}
+		}
+		if bin == "" {
+			if strings.EqualFold(filepath.Ext(r.File), ".json") {
+				out, err := indentJSON(r.Text)
+				if err != nil {
+					return same, fmt.Errorf("JSON 有语法错误：%w", err)
+				}
+				return FormatResult{Text: out, Tool: "JSON 缩进"}, nil
+			}
+			return same, nil
+		}
 	}
+	out, err := runFilter(ctx, r.Root, bin, args, r.Text, maxFormatOutput)
+	if err != nil {
+		return same, fmt.Errorf("%s：%w", tool, err)
+	}
+	if strings.TrimSpace(out) == "" {
+		return same, fmt.Errorf("%s 没有输出内容", tool)
+	}
+	if !utf8.ValidString(out) {
+		return same, fmt.Errorf("%s 的输出不是 UTF-8 文本", tool)
+	}
+	return FormatResult{Text: strings.ReplaceAll(out, "\r\n", "\n"), Tool: tool}, nil
+}
 
-	ext := strings.ToLower(filepath.Ext(filePath))
-	switch ext {
+type formatterChoice struct {
+	name string
+	args []string
+}
+
+// formatters are the tools for a file's type, the preferred first.
+func formatters(file string) []formatterChoice {
+	prettier := formatterChoice{"prettier", []string{"--stdin-filepath", file}}
+	biome := formatterChoice{"biome", []string{"format", "--stdin-file-path=" + file}}
+	switch strings.ToLower(filepath.Ext(file)) {
 	case ".go":
-		if bin, ok := lookBin(workspaceDir, "gofmt"); ok {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, nil, content)
-			if ferr != nil {
-				return content, "gofmt", false, ferr
-			}
-			return out, "gofmt", out != content, nil
-		}
-	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts",
-		".css", ".scss", ".less", ".html", ".htm", ".yaml", ".yml",
-		".md", ".markdown", ".vue", ".svelte", ".graphql", ".gql":
-		if bin, ok := lookNodeOrPath(workspaceDir, "biome"); ok && isBiomeExt(ext) {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, []string{"format", "--stdin-file-path", filePath}, content)
-			if ferr != nil {
-				return content, "biome", false, ferr
-			}
-			return out, "biome", out != content, nil
-		}
-		if bin, ok := lookNodeOrPath(workspaceDir, "prettier"); ok {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, []string{"--stdin-filepath", filePath}, content)
-			if ferr != nil {
-				return content, "prettier", false, ferr
-			}
-			return out, "prettier", out != content, nil
-		}
-	case ".json":
-		if bin, ok := lookNodeOrPath(workspaceDir, "biome"); ok {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, []string{"format", "--stdin-file-path", filePath}, content)
-			if ferr != nil {
-				return content, "biome", false, ferr
-			}
-			return out, "biome", out != content, nil
-		}
-		if bin, ok := lookNodeOrPath(workspaceDir, "prettier"); ok {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, []string{"--stdin-filepath", filePath}, content)
-			if ferr != nil {
-				return content, "prettier", false, ferr
-			}
-			return out, "prettier", out != content, nil
-		}
-		out, ferr := formatJSONBuiltin(content)
-		if ferr != nil {
-			return content, "json", false, ferr
-		}
-		return out, "json", out != content, nil
-	case ".py":
-		if bin, ok := lookBin(workspaceDir, "ruff"); ok {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, []string{"format", "--stdin-filename", filePath, "-"}, content)
-			if ferr != nil {
-				return content, "ruff", false, ferr
-			}
-			return out, "ruff", out != content, nil
-		}
-		if bin, ok := lookBin(workspaceDir, "black"); ok {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, []string{"-q", "-"}, content)
-			if ferr != nil {
-				return content, "black", false, ferr
-			}
-			return out, "black", out != content, nil
-		}
+		return []formatterChoice{{"gofmt", nil}}
+	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".jsonc", ".css":
+		return []formatterChoice{prettier, biome}
+	case ".scss", ".less", ".html", ".htm", ".yaml", ".yml", ".md", ".mdx", ".markdown", ".vue", ".graphql", ".gql":
+		return []formatterChoice{prettier}
+	case ".py", ".pyi":
+		return []formatterChoice{{"ruff", []string{"format", "--stdin-filename", file, "-"}}, {"black", []string{"-q", "--stdin-filename", file, "-"}}}
 	case ".rs":
-		if bin, ok := lookBin(workspaceDir, "rustfmt"); ok {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, []string{"--edition", "2021"}, content)
-			if ferr != nil {
-				return content, "rustfmt", false, ferr
-			}
-			return out, "rustfmt", out != content, nil
-		}
-	case ".sh", ".bash", ".zsh":
-		if bin, ok := lookBin(workspaceDir, "shfmt"); ok {
-			out, ferr := runStdinFormatter(fctx, workspaceDir, bin, nil, content)
-			if ferr != nil {
-				return content, "shfmt", false, ferr
-			}
-			return out, "shfmt", out != content, nil
-		}
+		return []formatterChoice{{"rustfmt", []string{"--edition", "2021"}}}
+	case ".sh", ".bash":
+		return []formatterChoice{{"shfmt", []string{"-filename", file}}}
 	}
-
-	return content, "", false, nil
+	return nil
 }
 
-func isBiomeExt(ext string) bool {
-	switch ext {
-	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".css":
-		return true
-	}
-	return false
-}
-
-func formatJSONBuiltin(content string) (string, error) {
+func indentJSON(text string) (string, error) {
 	var buf bytes.Buffer
-	if err := json.Indent(&buf, []byte(content), "", "  "); err != nil {
+	if err := json.Indent(&buf, []byte(text), "", "  "); err != nil {
 		return "", err
 	}
-	out := buf.String()
-	if strings.HasSuffix(content, "\n") {
-		out += "\n"
+	return EnsureFinalNewline(strings.TrimSpace(buf.String())), nil
+}
+
+// insideRoot refuses a file that is, or links to, something outside the
+// workspace: a formatter runs with the workspace's configuration.
+func insideRoot(root, file string) error {
+	if root == "" {
+		return errors.New("文件不在工作区里")
+	}
+	rr, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	rf, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		dir, derr := filepath.EvalSymlinks(filepath.Dir(file))
+		if derr != nil {
+			return err
+		}
+		rf = filepath.Join(dir, filepath.Base(file))
+	}
+	if !Within(rr, rf) {
+		return errors.New("文件在工作区外，不格式化")
+	}
+	return nil
+}
+
+// Within reports whether path is root or under it, both already resolved.
+func Within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// formatterArgv splits the user's command and puts the file's path in for
+// {file} and {relativeFile} after splitting, so a path never becomes syntax.
+func formatterArgv(command, file, root string) ([]string, error) {
+	argv, err := splitCommand(command)
+	if err != nil {
+		return nil, err
+	}
+	if len(argv) == 0 {
+		return nil, errors.New("格式化命令是空的")
+	}
+	for _, a := range argv[1:] {
+		if a == "-w" || a == "--write" || a == "-i" || a == "--in-place" {
+			return nil, fmt.Errorf("格式化命令要从标准输入读、向标准输出写，不能带 %s", a)
+		}
+	}
+	rel, err := filepath.Rel(root, file)
+	if err != nil {
+		rel = filepath.Base(file)
+	}
+	for i := range argv {
+		argv[i] = strings.NewReplacer("${file}", file, "{file}", file, "${relativeFile}", filepath.ToSlash(rel), "{relativeFile}", filepath.ToSlash(rel)).Replace(argv[i])
+	}
+	return argv, nil
+}
+
+// splitCommand splits a command on blanks, keeping what quotes hold together.
+func splitCommand(s string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	var quote rune
+	in := false
+	for _, r := range s {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			cur.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote, in = r, true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	if quote != 0 {
+		return nil, errors.New("格式化命令里的引号没有闭合")
+	}
+	if in {
+		out = append(out, cur.String())
 	}
 	return out, nil
 }
 
-func runStdinFormatter(ctx context.Context, workDir, bin string, args []string, content string) (string, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
-	if workDir != "" {
-		cmd.Dir = workDir
-	}
-	cmd.Stdin = strings.NewReader(content)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
+// findTool finds a program: a path as it is, else the project's own
+// (node_modules/.bin and virtual environments, from the file's folder up to
+// root), else one on PATH.
+func findTool(root, file, name string) (string, error) {
+	if strings.ContainsAny(name, `/\`) {
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(root, name)
 		}
-		return "", errors.New(msg)
+		return exec.LookPath(name)
 	}
-	return stdout.String(), nil
-}
-
-func runCustomFormatter(ctx context.Context, customCmd, filePath, workDir, content string) (string, error) {
-	parts := splitCommandArgs(customCmd)
-	if len(parts) == 0 {
-		return content, nil
-	}
-	hasPlaceholder := false
-	for i, p := range parts {
-		if strings.Contains(p, "{file}") {
-			hasPlaceholder = true
-			parts[i] = strings.ReplaceAll(p, "{file}", filePath)
+	sub := []string{filepath.Join("node_modules", ".bin"), filepath.Join(".venv", "bin"), filepath.Join("venv", "bin")}
+	exts := []string{""}
+	if runtime.GOOS == "windows" {
+		sub = []string{filepath.Join("node_modules", ".bin"), filepath.Join(".venv", "Scripts"), filepath.Join("venv", "Scripts")}
+		exts = []string{".exe", ".cmd", ".bat"}
+		if filepath.Ext(name) != "" {
+			exts = []string{""}
 		}
 	}
-	bin := parts[0]
-	args := parts[1:]
-	if !filepath.IsAbs(bin) && !strings.ContainsAny(bin, `/\`) {
-		if resolved, ok := lookNodeOrPath(workDir, bin); ok {
-			bin = resolved
-		}
-	}
-	if !hasPlaceholder {
-		return runStdinFormatter(ctx, workDir, bin, args, content)
-	}
-	// When {file} is referenced, format via a temporary sibling file so we never
-	// corrupt the user's on-disk file on failure, and read stdout if emitted
-	// otherwise the modified temp file.
-	dir := filepath.Dir(filePath)
-	ext := filepath.Ext(filePath)
-	tmp, err := os.CreateTemp(dir, ".alcove-fmt-*"+ext)
-	if err != nil {
-		return "", err
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if _, err := tmp.WriteString(content); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	tmpArgs := make([]string, len(args))
-	for i, a := range parts[1:] {
-		tmpArgs[i] = strings.ReplaceAll(a, filePath, tmpPath)
-	}
-	cmd := exec.CommandContext(ctx, bin, tmpArgs...)
-	if workDir != "" {
-		cmd.Dir = workDir
-	}
-	cmd.Stdin = strings.NewReader(content)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", errors.New(msg)
-	}
-	if data, err := os.ReadFile(tmpPath); err == nil && string(data) != content {
-		return string(data), nil
-	}
-	if stdout.Len() > 0 {
-		return stdout.String(), nil
-	}
-	return content, nil
-}
-
-// lookNodeOrPath resolves a CLI binary inside workspace node_modules/.bin
-// before falling back to PATH. On Windows, .cmd/.exe shims are preferred over
-// extensionless POSIX shims.
-func lookNodeOrPath(workspaceDir, name string) (string, bool) {
-	if workspaceDir != "" {
-		binDir := filepath.Join(workspaceDir, "node_modules", ".bin")
-		var candidates []string
-		if runtime.GOOS == "windows" {
-			candidates = []string{name + ".cmd", name + ".exe", name + ".bat"}
-		} else {
-			candidates = []string{name}
-		}
-		for _, c := range candidates {
-			p := filepath.Join(binDir, c)
-			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				return p, true
-			}
-		}
-	}
-	return lookBin(workspaceDir, name)
-}
-
-func lookBin(workspaceDir, name string) (string, bool) {
-	if workspaceDir != "" {
-		for _, sub := range []string{
-			filepath.Join(".venv", "bin"),
-			filepath.Join(".venv", "Scripts"),
-			filepath.Join("venv", "bin"),
-			filepath.Join("venv", "Scripts"),
-		} {
-			var candidates []string
-			if runtime.GOOS == "windows" {
-				candidates = []string{name + ".exe", name + ".cmd", name}
-			} else {
-				candidates = []string{name}
-			}
-			for _, c := range candidates {
-				p := filepath.Join(workspaceDir, sub, c)
-				if st, err := os.Stat(p); err == nil && !st.IsDir() {
-					return p, true
+	for _, dir := range foldersUp(root, filepath.Dir(file)) {
+		for _, d := range sub {
+			for _, ext := range exts {
+				p := filepath.Join(dir, d, name+ext)
+				if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+					return p, nil
 				}
 			}
 		}
 	}
-	p, err := exec.LookPath(name)
-	if err != nil {
-		return "", false
-	}
-	return p, true
+	return exec.LookPath(name)
 }
 
-// splitCommandArgs splits a command string on whitespace while honoring single
-// and double quotes.
-func splitCommandArgs(s string) []string {
+// foldersUp is dir and the folders above it up to root; root alone when dir
+// is not under it.
+func foldersUp(root, dir string) []string {
+	root, dir = filepath.Clean(root), filepath.Clean(dir)
+	if !Within(root, dir) {
+		return []string{root}
+	}
 	var out []string
-	var cur strings.Builder
-	var quote rune
-	inToken := false
-	for _, r := range s {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote = r
-			inToken = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
-			if inToken {
-				out = append(out, cur.String())
-				cur.Reset()
-				inToken = false
-			}
-		default:
-			cur.WriteRune(r)
-			inToken = true
+	for {
+		out = append(out, dir)
+		up := filepath.Dir(dir)
+		if dir == root || up == dir {
+			return out
 		}
+		dir = up
 	}
-	if inToken {
-		out = append(out, cur.String())
-	}
-	return out
 }
 
-// FormatToolSummary returns a human-readable summary of the formatting error.
-func FormatToolSummary(tool string, err error) string {
-	if err == nil {
-		return ""
+// Delta is the one replacement that turns old into new: the bytes
+// [start, end) of old become text. Applying it instead of the whole text
+// keeps the carets and folds outside what changed. It is empty (start ==
+// end, text == "") when nothing changed, and never splits a rune.
+func Delta(old, new string) (start, end int, text string) {
+	n := min(len(old), len(new))
+	p := 0
+	for p < n && old[p] == new[p] {
+		p++
 	}
-	msg := strings.TrimSpace(err.Error())
-	if i := strings.IndexByte(msg, '\n'); i >= 0 {
-		msg = msg[:i]
+	for p > 0 && (p < len(old) && !utf8.RuneStart(old[p]) || p < len(new) && !utf8.RuneStart(new[p])) {
+		p--
 	}
-	if len(msg) > 120 {
-		msg = msg[:120] + "…"
+	q := 0
+	for q < n-p && old[len(old)-1-q] == new[len(new)-1-q] {
+		q++
 	}
-	if tool != "" {
-		return fmt.Sprintf("%s：%s", tool, msg)
+	for q > 0 && (!utf8.RuneStart(old[len(old)-q]) || !utf8.RuneStart(new[len(new)-q])) {
+		q--
 	}
-	return msg
+	return p, len(old) - q, new[p : len(new)-q]
+}
+
+// FirstLine is the first line of an error, short enough for a status bar.
+func FirstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return Clip(s, 160)
+}
+
+// Clip is s cut to at most n runes, with an ellipsis when it was longer.
+func Clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	i := 0
+	for at := range s {
+		if i == n {
+			return s[:at] + "…"
+		}
+		i++
+	}
+	return s
 }

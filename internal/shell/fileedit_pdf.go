@@ -1,258 +1,227 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/editorx"
 	"github.com/yiyiSmallti/precinct-alcove/internal/filepreview"
 )
 
+// pdfFindState is the search in a PDF. The page that shows it is the
+// system's own viewer, which a script cannot search: Alcove reads the text
+// itself, lists where the words are, and sends the viewer to the page.
 type pdfFindState struct {
 	open      bool
 	autofocus bool
 	query     string
-	lastQuery string
 	matchCase bool
-	lastCase  bool
 
-	webMatches int
-	webActive  int
+	text    *editorx.PDFText
+	size    int64 // the file the text is of
+	mod     int64
+	reading bool
+	err     string
+	cancel  func()
 
-	seq        uint64
-	searching  bool
-	searchErr  string
-	docMatches []editorx.PDFMatch
-	docActive  int
+	asked     pdfAsk // what matches answers
+	searching bool
+	matches   []editorx.PDFMatch
+	cur       int
+	jumps     int
+	list      ui.ListState
 }
 
-func (s *Shell) togglePDFFind(v *wsView, fp *filePreviewState) {
-	if fp == nil || fp.meta.Kind != filepreview.KindPDF {
+type pdfAsk struct {
+	query     string
+	matchCase bool
+	text      *editorx.PDFText
+}
+
+func (p *pdfFindState) end() {
+	p.open, p.text, p.matches, p.asked = false, nil, nil, pdfAsk{}
+	if p.cancel != nil {
+		p.cancel()
+		p.cancel, p.reading = nil, false
+	}
+}
+
+func (fp *filePreviewState) togglePDFFind() {
+	if fp.pdfFind != nil && fp.pdfFind.open {
+		fp.pdfFind.end()
 		return
 	}
 	if fp.pdfFind == nil {
 		fp.pdfFind = &pdfFindState{}
 	}
-	if fp.pdfFind.open {
-		s.closePDFFind(v, fp)
-		return
-	}
-	fp.pdfFind.open = true
-	fp.pdfFind.autofocus = true
+	fp.pdfFind.open, fp.pdfFind.autofocus = true, true
 }
 
-func (s *Shell) closePDFFind(v *wsView, fp *filePreviewState) {
-	if fp == nil || fp.pdfFind == nil {
+// readPDF reads the file's text, once for each version of it.
+func (s *Shell) readPDF(fp *filePreviewState) {
+	p := fp.pdfFind
+	if p.reading || p.size == fp.meta.Size && p.mod == fp.meta.ModTime.UnixNano() && (p.text != nil || p.err != "") {
 		return
 	}
-	fp.pdfFind.open = false
-	fp.pdfFind.webMatches = 0
-	fp.pdfFind.webActive = 0
-	if view := s.previewViews[v.ws.ID]; view != nil {
-		go view.Page().StopFindInPage()
-	}
-}
-
-func (s *Shell) runPDFFind(v *wsView, fp *filePreviewState, backward, findNext bool) {
-	pf := fp.pdfFind
-	if pf == nil {
-		return
-	}
-	q := strings.TrimSpace(pf.query)
-	if q == "" {
-		pf.webMatches, pf.webActive = 0, 0
-		pf.docMatches, pf.docActive = nil, 0
-		pf.searching, pf.searchErr = false, ""
-		if view := s.previewViews[v.ws.ID]; view != nil {
-			go view.Page().StopFindInPage()
-		}
-		return
-	}
-
-	wsID := v.ws.ID
+	ctx, cancel := context.WithCancel(context.Background())
+	p.reading, p.err, p.text, p.cancel = true, "", nil, cancel
+	p.size, p.mod = fp.meta.Size, fp.meta.ModTime.UnixNano()
 	path := fp.path
-	matchCase := pf.matchCase
-	view := s.previewViews[wsID]
-
-	// 1. Drive native WebView FindInPage when a WebView exists.
-	if view != nil {
-		opts := mygo.FindOptions{
-			MatchCase: matchCase,
-			Backward:  backward,
-			FindNext:  findNext,
+	var text *editorx.PDFText
+	var err error
+	s.aside(func() { text, err = editorx.ReadPDFText(ctx, path) }, func() {
+		stopped := ctx.Err() != nil
+		cancel()
+		if stopped {
+			return
 		}
-		go func() {
-			res, err := view.Page().FindInPage(q, opts)
-			if err != nil {
-				return
-			}
-			s.post(func() {
-				curV := s.view(wsID)
-				if curV == nil {
-					return
-				}
-				curFP := s.previewOf(curV)
-				if curFP == nil || curFP.path != path || curFP.pdfFind != pf || !pf.open {
-					return
-				}
-				pf.webMatches = res.Matches
-				pf.webActive = res.Active
-			})
-		}()
-	}
-
-	// 2. Also index text matches in pure Go so page numbers & snippets are
-	// shown immediately and work even without WebView FindInPage support.
-	if !findNext || pf.lastQuery != q || pf.lastCase != matchCase {
-		pf.lastQuery = q
-		pf.lastCase = matchCase
-		pf.seq++
-		seq := pf.seq
-		pf.searching = true
-		pf.searchErr = ""
-		go func() {
-			matches, err := editorx.SearchPDF(path, q, matchCase)
-			s.post(func() {
-				curV := s.view(wsID)
-				if curV == nil {
-					return
-				}
-				curFP := s.previewOf(curV)
-				if curFP == nil || curFP.path != path || curFP.pdfFind != pf || pf.seq != seq {
-					return
-				}
-				pf.searching = false
-				if err != nil {
-					pf.searchErr = err.Error()
-					pf.docMatches = nil
-					pf.docActive = 0
-					return
-				}
-				pf.docMatches = matches
-				if len(matches) > 0 {
-					pf.docActive = 1
-				} else {
-					pf.docActive = 0
-				}
-			})
-		}()
-	} else if len(pf.docMatches) > 0 {
-		if backward {
-			pf.docActive--
-			if pf.docActive < 1 {
-				pf.docActive = len(pf.docMatches)
-			}
-		} else {
-			pf.docActive++
-			if pf.docActive > len(pf.docMatches) {
-				pf.docActive = 1
-			}
+		p.reading, p.cancel, p.text = false, nil, text
+		if err != nil {
+			p.err = describe(err)
 		}
-	}
+	})
 }
 
-// pdfFindBar renders the PDF text search bar and matched page snippets below
-// the PDF preview header.
+// searchPDF searches again when the words asked for changed, one search at a
+// time.
+func (s *Shell) searchPDF(v *wsView, fp *filePreviewState) {
+	p := fp.pdfFind
+	ask := pdfAsk{strings.TrimSpace(p.query), p.matchCase, p.text}
+	if p.text == nil || p.searching || ask == p.asked {
+		return
+	}
+	p.searching = true
+	var found []editorx.PDFMatch
+	s.aside(func() { found = ask.text.Search(ask.query, ask.matchCase) }, func() {
+		p.searching = false
+		if !p.open {
+			return
+		}
+		p.asked, p.matches, p.cur = ask, found, 0
+		if len(found) > 0 {
+			s.goToPDFMatch(v, fp, 0)
+		}
+	})
+}
+
+// goToPDFMatch shows the page of match i.
+func (s *Shell) goToPDFMatch(v *wsView, fp *filePreviewState, i int) {
+	p := fp.pdfFind
+	if len(p.matches) == 0 {
+		return
+	}
+	from := p.matches[p.cur].Page
+	p.cur = (i + len(p.matches)) % len(p.matches)
+	p.list.ScrollIntoView(p.cur)
+	page := p.matches[p.cur].Page
+	if fp.url == "" || p.jumps > 0 && from == page {
+		return // the viewer is there, and may be scrolled in it
+	}
+	p.jumps++
+	// A viewer reads the page of an address as it loads: another address
+	// each time has it load.
+	base, _, _ := strings.Cut(fp.url, "#")
+	base, _, _ = strings.Cut(base, "&find=")
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	fp.url = fmt.Sprintf("%s%sfind=%d#page=%d", base, sep, p.jumps, page)
+}
+
+// pdfFindBar is the search over a PDF's preview.
 func (s *Shell) pdfFindBar(c *ui.Context, pal *palette, v *wsView, fp *filePreviewState) {
-	if fp == nil || fp.meta.Kind != filepreview.KindPDF {
+	if fp.meta.Kind != filepreview.KindPDF {
 		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyF) {
-		if fp.pdfFind == nil {
-			fp.pdfFind = &pdfFindState{}
+		if fp.pdfFind == nil || !fp.pdfFind.open {
+			fp.togglePDFFind()
 		}
-		fp.pdfFind.open = true
 		fp.pdfFind.autofocus = true
 	}
-	pf := fp.pdfFind
-	if pf == nil || !pf.open {
+	p := fp.pdfFind
+	if p == nil || !p.open {
 		return
 	}
+	s.readPDF(fp)
+	s.searchPDF(v, fp)
 	t := c.Theme()
-
 	ui.Column(c).Key("pdf-find-wrap").Shrink(0).Background(pal.card).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Padding(8, 12).Gap(4).AlignItems(ui.Center).Children(func() {
-			in := textField(c, pal, &pf.query, btnS, true).Key("pdf-find-input").
-				Grow(1).MinWidth(0).Placeholder("在 PDF 中查找文本…")
-			if pf.autofocus {
-				in.AutoFocus()
-				pf.autofocus = false
-			}
-			if in.Changed() {
-				s.runPDFFind(v, fp, false, false)
+			in := textField(c.Key("pdf-find-input"), pal, &p.query, btnS, true).
+				Grow(1).MinWidth(0).Placeholder("在 PDF 中查找…")
+			if p.autofocus {
+				in.Focus()
+				p.autofocus = false
 			}
 			if in.Submitted() {
-				s.runPDFFind(v, fp, false, true)
+				s.goToPDFMatch(v, fp, p.cur+1)
 			}
-
-			caseLvl := btnGhost
-			if pf.matchCase {
-				caseLvl = btnSecondary
-			}
-			if smallButton(c, caseLvl, "Aa").Tooltip("区分大小写").Clicked() {
-				pf.matchCase = !pf.matchCase
-				s.runPDFFind(v, fp, false, false)
-			}
-
-			total, active := pf.webMatches, pf.webActive
-			if total == 0 && len(pf.docMatches) > 0 {
-				total, active = len(pf.docMatches), pf.docActive
-			}
-			if strings.TrimSpace(pf.query) != "" {
-				label := "无匹配"
-				if pf.searching && total == 0 {
-					label = "查找中…"
-				} else if total > 0 {
-					label = fmt.Sprintf("%d/%d", active, total)
-				}
-				ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
-			}
-
-			if smallButton(c, btnGhost, "上一个").Clicked() {
-				s.runPDFFind(v, fp, true, true)
-			}
-			if smallButton(c, btnGhost, "下一个").Clicked() {
-				s.runPDFFind(v, fp, false, true)
+			if in.Shortcut(ui.Shift, ui.KeyEnter) {
+				s.goToPDFMatch(v, fp, p.cur-1)
 			}
 			if smallIconButton(c, pal, icClose, "关闭查找").Clicked() {
-				s.closePDFFind(v, fp)
+				p.end()
 			}
 		})
-
-		if len(pf.docMatches) > 0 {
-			maxShow := min(len(pf.docMatches), 50)
-			ui.Scroll(c).Key("pdf-find-results").MaxHeight(132).
-				BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-				ui.Column(c).Padding(4, 8).Gap(2).Children(func() {
-					for i := 0; i < maxShow; i++ {
-						m := pf.docMatches[i]
-						isActive := pf.docActive == i+1
-						row := ui.Row(c).Key(fmt.Sprintf("pdf-m:%d:%d", m.Page, i)).
-							Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable()
-						if isActive {
-							row.Background(pal.selected)
-						} else if row.Hovered() {
-							row.Background(pal.hover)
-						}
-						row.Children(func() {
-							ui.Text(c, fmt.Sprintf("第 %d 页", m.Page)).FontSize(11.5).FontWeight(600).TextColor(pal.link).Shrink(0)
-							ui.Text(c, m.Snippet).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						})
-						if row.Clicked() {
-							pf.docActive = i + 1
-							if view := s.previewViews[v.ws.ID]; view != nil && strings.TrimSpace(pf.query) != "" {
-								go func(q string, mc bool) {
-									_, _ = view.Page().FindInPage(q, mygo.FindOptions{MatchCase: mc, FindNext: true})
-								}(strings.TrimSpace(pf.query), pf.matchCase)
-							}
-						}
-					}
-				})
-			})
+		// On a line of its own: the column is narrow.
+		ui.Row(c).Padding(0, 12, 8, 12).Gap(4).AlignItems(ui.Center).Children(func() {
+			level := btnGhost
+			if p.matchCase {
+				level = btnSecondary
+			}
+			if smallButton(c, level, "Aa").Tooltip("区分大小写").Clicked() {
+				p.matchCase = !p.matchCase
+			}
+			label := ""
+			switch {
+			case p.reading:
+				label = "正在读取…"
+			case p.err != "" || strings.TrimSpace(p.query) == "":
+			case len(p.matches) > 0:
+				label = fmt.Sprintf("%d/%d", p.cur+1, len(p.matches))
+			default:
+				label = "没有找到"
+			}
+			ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).Padding(0, 4)
+			some := len(p.matches) > 0
+			if smallUsableButton(c, btnGhost, "上一个", some).Tooltip("上一处（Shift+Enter）").Clicked() {
+				s.goToPDFMatch(v, fp, p.cur-1)
+			}
+			if smallUsableButton(c, btnGhost, "下一个", some).Tooltip("下一处（Enter）").Clicked() {
+				s.goToPDFMatch(v, fp, p.cur+1)
+			}
+		})
+		note := p.err
+		if p.text != nil && p.text.Blank > 0 {
+			note = fmt.Sprintf("%d 页里有 %d 页没有能读出来的文字（多半是扫描的图片），不在查找范围里", p.text.Pages(), p.text.Blank)
 		}
+		if note != "" {
+			ui.Text(c, note).FontSize(12).TextColor(t.TextMuted).Padding(0, 12, 8, 12)
+		}
+		if len(p.matches) == 0 {
+			return
+		}
+		ui.List(c, &p.list, len(p.matches), func(i int) {
+			m := p.matches[i]
+			row := ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable()
+			if i == p.cur {
+				row.Background(pal.selected)
+			} else if row.Hovered() {
+				row.Background(pal.hover)
+			}
+			row.Children(func() {
+				ui.Text(c, fmt.Sprintf("第 %d 页", m.Page)).FontSize(11.5).FontWeight(600).TextColor(pal.link).Shrink(0)
+				ui.Text(c, m.Snippet).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			})
+			if row.Clicked() {
+				s.goToPDFMatch(v, fp, i)
+			}
+		}).Height(132).Padding(4, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
 	})
 }

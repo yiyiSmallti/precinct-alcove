@@ -29,8 +29,23 @@ type filePreviewState struct {
 	edit *fileEdit
 	// starting is set while a plugin's editor is starting for the file.
 	starting bool
-	// pdfFind holds PDF text search bar state when previewing a PDF.
+	// opening is set while the file is being read for editing.
+	opening bool
+	// pdfFind is the search in a PDF.
 	pdfFind *pdfFindState
+}
+
+// end ends what the tab has running.
+func (fp *filePreviewState) end() {
+	if fp == nil {
+		return
+	}
+	if fp.edit != nil {
+		fp.edit.cleanup()
+	}
+	if fp.pdfFind != nil {
+		fp.pdfFind.end()
+	}
 }
 
 func (s *Shell) ensurePreviewServer() (*filepreview.Server, error) {
@@ -117,16 +132,12 @@ func (s *Shell) closeFilePreview(ws string) {
 	if v := s.views[ws]; v != nil {
 		for _, tk := range v.tasks {
 			for _, fp := range tk.side.previews {
-				if fp != nil && fp.edit != nil {
-					fp.edit.cleanup()
-				}
+				fp.end()
 			}
 			tk.side.previews = nil
 		}
 		for _, fp := range v.homeSide.previews {
-			if fp != nil && fp.edit != nil {
-				fp.edit.cleanup()
-			}
+			fp.end()
 		}
 		v.homeSide.previews = nil
 	}
@@ -155,6 +166,7 @@ func (s *Shell) openFilePreview(ws, path string) {
 	s.mu.Unlock()
 
 	u := srv.URL(meta.Path, dark)
+	editing := false
 	s.now(func() {
 		v := s.view(ws)
 		if v == nil {
@@ -162,6 +174,9 @@ func (s *Shell) openFilePreview(ws, path string) {
 		}
 		st := s.sideOf(v)
 		if st != nil {
+			if editing = st.editing(meta.Path); editing {
+				return
+			}
 			tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
 			st.tab(tab)
 			st.ensurePreviews()
@@ -174,6 +189,9 @@ func (s *Shell) openFilePreview(ws, path string) {
 		}
 	})
 
+	if editing {
+		return
+	}
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
 		s.post(func() {
@@ -271,7 +289,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			if fp.meta.Kind == filepreview.KindPDF {
 				pdfOpen := fp.pdfFind != nil && fp.pdfFind.open
 				if iconButton(c, pal, icSearch, withKey("在 PDF 中查找", "F"), pdfOpen).Clicked() {
-					s.togglePDFFind(v, fp)
+					fp.togglePDFFind()
 				}
 			}
 			if iconButton(c, pal, icReload, "刷新预览", false).Clicked() {
@@ -294,12 +312,8 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				ui.Text(c, "只读").FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(why)
 			}
 			if iconButton(c, pal, icClose, "关闭预览", false).Clicked() {
-				if !s.askCloseUnsaved(v) {
-					if st := s.sideOf(v); st != nil {
-						if t := st.front(); t != nil {
-							st.closeTab(t.id)
-						}
-					}
+				if st := s.sideOf(v); st != nil && st.front() != nil {
+					s.closeFileTab(v, st, st.front().id)
 				}
 			}
 		})
@@ -371,6 +385,8 @@ type previewViewsState struct {
 	previewSrvMu sync.Mutex
 	previewSrv   *filepreview.Server
 	lastDark     bool
+	// formatDraft is the formatter's command being typed in the settings.
+	formatDraft *string
 	// loaded is the address each workspace's preview WebView shows, so a
 	// switch of task reloads the shared view with the task's own file.
 	loaded map[string]string

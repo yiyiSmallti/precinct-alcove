@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/editorx"
 )
 
 // Server serves local file previews on a loopback-only HTTP port.
@@ -230,12 +232,12 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 		}
 		writeHTML(w, renderZipPage(meta, entries, truncated, dark))
 	case KindNotebook:
-		raw, truncated, err := readLimited(filePath, maxTextBytes)
+		raw, truncated, err := readLimited(filePath, editorx.MaxNotebookBytes)
 		if err != nil {
 			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
 			return
 		}
-		writeHTML(w, renderNotebookPage(meta, string(raw), truncated, dark))
+		writeHTML(w, renderNotebookPage(meta, string(raw), basePrefix+"/asset/", truncated, dark))
 	case KindCode:
 		raw, truncated, err := readLimited(filePath, maxTextBytes)
 		if err != nil {
@@ -273,7 +275,7 @@ func (s *Server) serveRaw(w http.ResponseWriter, r *http.Request, filePath strin
 
 func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, filePath, rel string) {
 	meta := Inspect(filePath)
-	if meta.Kind != KindMarkdown && meta.Kind != KindHTML {
+	if meta.Kind != KindMarkdown && meta.Kind != KindHTML && meta.Kind != KindNotebook {
 		http.NotFound(w, r)
 		return
 	}
