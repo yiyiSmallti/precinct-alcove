@@ -89,6 +89,10 @@ func (s *Shell) setPluginSecret(plugin, name string, value []byte) (string, erro
 // hostPreparePlugin has the resident host check the package at path; the
 // token names the snapshot it keeps.
 func (s *Shell) hostPreparePlugin(path string) (*host.Plan, string, error) {
+	return s.hostPrepare(mesh.PluginPrepareRequest{Path: path})
+}
+
+func (s *Shell) hostPrepare(req mesh.PluginPrepareRequest) (*host.Plan, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	rc, err := s.App.Mesh.Connect(ctx, s.HostID())
@@ -96,7 +100,7 @@ func (s *Shell) hostPreparePlugin(path string) (*host.Plan, string, error) {
 		return nil, "", err
 	}
 	var res mesh.PluginPrepared
-	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": path}, &res); err != nil {
+	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, req, &res); err != nil {
 		return nil, "", err
 	}
 	return &res.Plan, res.Token, nil
@@ -111,6 +115,7 @@ func (s *Shell) calls() sidecarCalls {
 
 // pluginsState is the plugin part of the shell's state.
 type pluginsState struct {
+	ext      extensionState
 	plugins  []host.Installed
 	sidecars map[string]sidecar.Status
 	plan     *host.Plan // checked package waiting for the user's yes
@@ -164,6 +169,9 @@ type contribCard struct {
 // chat is one plugin's conversation view: what the plugin posted and what
 // the user typed, in arrival order.
 type chat struct {
+	reader  chatReader
+	editor  chatEditor
+	doc     *chatDocument
 	input   string
 	entries []*chatEntry
 	byID    map[string]*chatEntry // plugin items by id
@@ -306,6 +314,7 @@ func (c *chat) restore(data []byte) {
 
 // save hands the view to the app to store (under mu).
 func (s *Shell) saveChat(plugin string, c *chat) {
+	c.doc = nil
 	if s.App == nil {
 		return
 	}
@@ -374,14 +383,15 @@ func (s *Shell) noteNew(plugin string, c *chat, it *inboxItem) {
 		c.unread++
 		s.badge()
 	}
-	if s.Notify == nil || (shown && (s.Active == nil || s.Active())) {
-		return
-	}
+	cat := notifCategoryGeneral
 	subtitle, body := "", it.Text
 	if it.Card != nil {
 		subtitle, body = it.Card.Title, it.Card.Body
+		if len(it.Card.Actions) > 0 {
+			cat = notifCategoryWaiting
+		}
 	}
-	go s.Notify(plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200))
+	s.deliverPluginNotification(cat, plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200), shown)
 }
 
 // markRead clears plugin's unread count; its view is shown.
@@ -401,18 +411,7 @@ func (s *Shell) unread(plugin string) int {
 
 // badge shows the unread total on the app icon.
 func (s *Shell) badge() {
-	if s.SetBadge == nil {
-		return
-	}
-	n := 0
-	for _, c := range s.chats {
-		n += c.unread
-	}
-	text := ""
-	if n > 0 {
-		text = fmt.Sprint(min(n, 99))
-	}
-	go s.SetBadge(text)
+	s.syncDockBadge(true)
 }
 
 // OpenPlugin shows plugin's page (an alcove:// link for it was opened),
@@ -555,7 +554,7 @@ func (s *Shell) reloadPlugins() {
 			st[r.Name] = v
 		}
 	}
-	s.post(func() {
+	s.postLocalWindow(func() {
 		if err != nil {
 			s.notice = "无法读取插件列表：" + describe(err)
 			return
@@ -658,18 +657,21 @@ func (s *Shell) dropPlan() {
 		s.planAnswer <- false
 	case s.plan != nil && s.planHost != "":
 		// The host keeps the snapshot it checked: it lets it go.
-		token, hostID := s.planToken, s.planHost
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
-				rc.Call(ctx, mesh.MethodPluginDiscard, map[string]string{"token": token}, nil)
-			}
-		}()
+		s.discardHostPlan(s.planHost, s.planToken)
 	case s.plan != nil:
 		s.App.DiscardPlugin(s.plan)
 	}
 	s.plan, s.planFrom, s.planAnswer, s.planHost, s.planToken = nil, "", nil, "", ""
+}
+
+func (s *Shell) discardHostPlan(hostID, token string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
+			rc.Call(ctx, mesh.MethodPluginDiscard, map[string]string{"token": token}, nil)
+		}
+	}()
 }
 
 // ConfirmInstall shows a package a plugin market asks to install or update
@@ -879,34 +881,14 @@ func (s *Shell) pluginTitle(name string) string {
 	return s.packageTitle(name)
 }
 
-// assistantTitle is the one name Index's assistant goes by wherever she is
-// the subject: her own name, then the assistant she is. Her pages, her row
-// in 插件 and her conversations all say these words, so the person and the
-// plugin behind her are never two unexplained names.
-func (s *Shell) assistantTitle() string {
-	name := s.assistantPlugin()
-	if name == "" {
-		return s.agentName()
-	}
-	// The role is read straight from the plugin: packageTitle answers with
-	// assistantTitle for this plugin, which would come back here.
-	role := knownPluginNames[name]
-	if r, ok := s.installed(name); ok && r.Title != "" {
-		role = r.Title
-	}
-	if role == "" {
-		return s.agentName()
-	}
-	return s.agentName() + " · " + role
-}
-
 // packageTitle is alcove.title, what the plugin page lists a plugin as; a
 // first-party plugin without a title goes by the name people know it by
-// rather than its package name. Index's assistant is titled by her own name,
-// the same one her conversation carries.
+// rather than its package name. Index's assistant is titled by her own name
+// alone, the one her conversation, her row in the sidebar and her pages
+// carry: the plugin behind her is no second name (Index · 日常助手) for her.
 func (s *Shell) packageTitle(name string) string {
 	if name != "" && name == s.assistantPlugin() {
-		return s.assistantTitle()
+		return s.agentName()
 	}
 	if r, ok := s.installed(name); ok && r.Title != "" {
 		return r.Title
@@ -1065,7 +1047,7 @@ var navIcons = map[string]*ui.SVG{
 // contributions, and a conversation view for each plugin holding inbox that
 // has no sidebar_item leading there.
 func (s *Shell) pluginNav() []navItem {
-	var out []navItem
+	out := s.extensionNav()
 	seen := map[string]bool{}
 	for _, r := range s.plugins {
 		toInbox := false
@@ -1110,7 +1092,7 @@ func (s *Shell) assistants() []navItem {
 	var out []navItem
 	index := s.assistantPlugin()
 	if index != "" {
-		out = append(out, navItem{page: pageInbox + index, title: s.assistantTitle(), avatar: s.face(index)})
+		out = append(out, navItem{page: pageInbox + index, title: s.agentName(), avatar: s.face(index)})
 	}
 	for _, r := range s.plugins {
 		if b := s.avatars[r.Name]; b != nil && !r.Incomplete && hasCap(r, "inbox") && r.Name != index {

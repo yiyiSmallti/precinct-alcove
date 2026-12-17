@@ -160,7 +160,7 @@ type shortcutDef struct {
 // Approval and undo only claim their keys while the action exists.
 var windowShortcuts = []shortcutDef{
 	{"palette", "命令面板", chord{ui.Cmd, ui.KeyK}, (*Shell).openPalette},
-	{"new", "新任务", chord{ui.Cmd, ui.KeyN}, (*Shell).newTaskHere},
+	{"new", "新任务", chord{ui.Cmd, ui.KeyN}, func(s *Shell) { s.newTaskHere() }},
 	{"waiting", "看板 · 待处理", chord{ui.Cmd, ui.Key1}, (*Shell).showWaiting},
 	{"tasks", "看板 · 任务", chord{ui.Cmd, ui.Key2}, func(s *Shell) { s.page = PageTasks }},
 	{"find", "看板 · 搜索任务", chord{ui.Cmd, ui.KeyF}, (*Shell).focusBoardSearch},
@@ -174,6 +174,7 @@ var windowShortcuts = []shortcutDef{
 	{"browser", "切换浏览器", chord{ui.Cmd | ui.Shift, ui.KeyB}, toggleSide(tabBrowser)},
 	{"terminal", "切换终端", chord{ui.Cmd, ui.KeyJ}, toggleSide(tabTerminal)},
 	{"background", "切换后台任务", chord{ui.Cmd | ui.Shift, ui.KeyK}, toggleSide(tabBackground)},
+	{"git-history", "Git 历史", chord{ui.Cmd | ui.Shift, ui.KeyG}, (*Shell).toggleGitHistory},
 }
 
 func (s *Shell) focusBoardSearch() {
@@ -297,8 +298,16 @@ func (st *shortcutState) save(d shortcutDef, keys []chord) error {
 	return nil
 }
 
+// shortcutDefs is filled in init so shortcut lookup does not tie the table's
+// initializer to the window code it names.
+var shortcutDefs []shortcutDef
+
+func init() {
+	shortcutDefs = windowShortcuts
+}
+
 func shortcutByID(id string) (shortcutDef, bool) {
-	for _, d := range windowShortcuts {
+	for _, d := range shortcutDefs {
 		if d.id == id {
 			return d, true
 		}
@@ -326,6 +335,12 @@ func (s *Shell) shortcuts(c *ui.Context) {
 	if s.keys.recorder != nil {
 		return
 	}
+	// While words are being dictated, Escape is the dictation's (voiceFrame).
+	if s.page == PageSettings && !s.voiceState().Phase.Active() && c.Shortcut(0, ui.KeyEscape) {
+		s.leaveSettings()
+		s.focusPage()
+		return
+	}
 	for _, d := range windowShortcuts {
 		if d.id == "answer" && s.slipTarget == nil || d.id == "undo" && s.pendingUndo == nil || d.id == "find" && s.page != PageTasks {
 			continue
@@ -335,6 +350,24 @@ func (s *Shell) shortcuts(c *ui.Context) {
 				d.run(s)
 				return
 			}
+		}
+	}
+	if s.deskShortcut(c) || s.fileShortcuts(c) {
+		return
+	}
+	s.extensionShortcut(c)
+}
+
+// focusPage gives the keyboard to the box of the task or new-task page shown.
+func (s *Shell) focusPage() {
+	id, ok := strings.CutPrefix(s.page, pageWS)
+	if !ok {
+		return
+	}
+	if v := s.view(id); v != nil {
+		focusInput = &v.draft
+		if tk := v.tasks[v.current]; tk != nil {
+			focusInput = &tk.input
 		}
 	}
 }

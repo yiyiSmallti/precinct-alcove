@@ -92,7 +92,7 @@ func claudeModels(out string) []cliModel {
 	return nil
 }
 
-func readCLIModels(ctx context.Context, program string) []cliModel {
+func (s *Shell) readCLIModels(ctx context.Context, program string) []cliModel {
 	if program == termsess.Codex {
 		var cache struct {
 			Models []struct {
@@ -119,19 +119,23 @@ func readCLIModels(ctx context.Context, program string) []cliModel {
 		}
 		return models
 	}
-	path := termsess.Find(ctx, program)
-	if path == "" {
+	inv, err := s.App.AgentSettings().Resolve(ctx, program, false)
+	path := inv.Command
+	if err != nil || path == "" {
 		return nil
 	}
 	if program == termsess.Claude {
 		cmd := exec.CommandContext(ctx, path, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config")
+		cmd.Env = append(os.Environ(), inv.Env...)
 		cmd.Stdin = strings.NewReader("{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\"}}\n")
 		cmd.WaitDelay = time.Second
 		out, _ := cmd.Output()
 		return claudeModels(string(out))
 	}
 	if program == termsess.Agy {
-		out, err := exec.CommandContext(ctx, path, "models").Output()
+		cmd := exec.CommandContext(ctx, path, "models")
+		cmd.Env = append(os.Environ(), inv.Env...)
+		out, err := cmd.Output()
 		if err == nil {
 			return agyModels(string(out))
 		}
@@ -144,7 +148,7 @@ func (s *Shell) loadCLIModels(d *cliDraft, program string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		models := readCLIModels(ctx, program)
+		models := s.readCLIModels(ctx, program)
 		s.post(func() {
 			d.loading = false
 			d.failed = len(models) == 0

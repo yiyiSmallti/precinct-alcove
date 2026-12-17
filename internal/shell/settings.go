@@ -24,6 +24,8 @@ const (
 	tabDevices = 4
 	tabUsage   = 5
 
+	tabNotifications = 6
+
 	// Legacy tab aliases kept for menu/command/test entry points after
 	// consolidating 8 tabs into 5.
 	tabRuntimes = tabAgents
@@ -33,6 +35,7 @@ const (
 
 // prefsState is the settings page's own state.
 type prefsState struct {
+	chatLinks  chatLinks
 	tab        int
 	open       map[string]bool // collapsible section open overrides, by key
 	monos      []string        // monospaced font families, once listed
@@ -62,13 +65,14 @@ var zooms = []struct {
 
 func (s *Shell) settingsTabs() []struct{ label, about string } {
 	return []struct{ label, about string }{
-		{"外观", ""},
-		{"模型服务", ""},
-		{"执行者", ""},
-		{"通用", ""},
-		{"设备", ""},
-		{"用量", "在这台设备上，任务跑过的 token，按天、按工作区看。"},
-		{"快捷键", ""},
+		{tx("外观"), ""},
+		{tx("模型服务"), ""},
+		{tx("执行者"), ""},
+		{tx("通用"), ""},
+		{tx("设备"), ""},
+		{tx("用量"), tx("在这台设备上，任务跑过的 token，按天、按工作区看。")},
+		{tx("通知"), ""},
+		{tx("快捷键"), ""},
 	}
 }
 
@@ -85,7 +89,7 @@ type settingsNavGroup struct {
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
 	{"设备与用量", []int{tabDevices, tabUsage}},
-	{"外观与通用", []int{tabLook, tabOther, tabShortcuts}},
+	{"外观与通用", []int{tabLook, tabNotifications, tabOther, tabShortcuts}},
 }
 
 func (s *Shell) isSectionOpen(key string, def bool) bool {
@@ -110,10 +114,10 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	pageHeader(c, pal, head{mark: func() {
 		// Settings is a page of its own, the task list put away while it
 		// shows: the way back to where the window was leads off it.
-		if iconButton(c, pal, icBack, "返回", false).Clicked() {
+		if iconButton(c, pal, icBack, tx("返回"), false).Clicked() {
 			s.leaveSettings()
 		}
-	}, parents: []crumb{{label: "设置"}}, title: tab.label})
+	}, parents: []crumb{{label: tx("设置")}}, title: tab.label})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
 		s.beginSettingJump(c)
@@ -138,6 +142,8 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 							s.devicesSettings(c, pal)
 						case tabUsage:
 							s.usageSettings(c, pal)
+						case tabNotifications:
+							s.notificationsSettings(c, pal)
 						default:
 							s.otherSettings(c, pal)
 						}
@@ -173,7 +179,7 @@ func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ la
 					if gi > 0 {
 						ui.Box(c).Height(10)
 					}
-					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
+					ui.Text(c, tx(g.title)).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
 					for _, ti := range g.tabs {
 						if s.settingsDirRow(c, pal, ti, tabs[ti].label) {
 							s.prefs.tab = ti
@@ -230,6 +236,8 @@ func settingsTabIcon(tab int) *ui.SVG {
 		return icImage
 	case tabUsage:
 		return icList
+	case tabNotifications:
+		return icBell
 	}
 	return icGear
 }
@@ -270,10 +278,10 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	ap := s.settings.Appearance
 	s.listFonts()
 
-	settingsGroup(c, pal, "主题", func() {
-		prefRow(c, pal, "模式", "", func() {
+	settingsGroup(c, pal, tx("主题"), func() {
+		prefRow(c, pal, tx("模式"), "", func() {
 			ui.Row(c).Gap(12).Children(func() {
-				for _, m := range []struct{ id, label string }{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}} {
+				for _, m := range []struct{ id, label string }{{"", tx("跟随系统")}, {"light", tx("浅色")}, {"dark", tx("深色")}} {
 					if modeCard(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
 						ap.Mode = m.id
 						s.setAppearance(ap)
@@ -281,7 +289,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		})
-		prefRow(c, pal, "主题色", "", func() {
+		prefRow(c, pal, tx("主题色"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				row := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap()
 				row.Children(func() {
@@ -292,7 +300,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 						if t.Dark {
 							col = d.dark
 						}
-						if swatch(c, pal, "accent-"+in.hex, in.name, col, cur == in.hex) {
+						if swatch(c, pal, "accent-"+in.hex, tx(in.name), col, cur == in.hex) {
 							// 石青 is the default, stored as "".
 							ap.Accent = in.hex
 							if i == 0 {
@@ -316,8 +324,9 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	settingsGroup(c, pal, "显示", func() {
-		prefRow(c, pal, "界面大小", "", func() {
+	settingsGroup(c, pal, tx("显示"), func() {
+		s.languageRow(c, pal)
+		prefRow(c, pal, tx("界面大小"), "", func() {
 			cur := 1
 			for i, z := range zooms {
 				if ap.Zoom == z.z || ap.Zoom == 0 && z.z == 1 {
@@ -326,9 +335,9 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			}
 			labels := make([]string, len(zooms))
 			for i, z := range zooms {
-				labels[i] = z.label
+				labels[i] = tx(z.label)
 			}
-			if segmentPick(c, pal, "zoom", "界面大小", &cur, labels...) {
+			if segmentPick(c, pal, "zoom", tx("界面大小"), &cur, labels...) {
 				ap.Zoom = zooms[cur].z
 				if ap.Zoom == 1 {
 					ap.Zoom = 0
@@ -338,29 +347,34 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
-	lookSummary := orDefault(ap.CodeFont, sysMono)
-	s.collapsibleGroup(c, pal, "look:more", "字体与动效", lookSummary, false, func() {
-		prefRow(c, pal, "代码字体", "", func() {
+	lookSummary := orDefault(ap.CodeFont, tx(sysMono))
+	s.collapsibleGroup(c, pal, "look:more", tx("字体与动效"), lookSummary, false, func() {
+		prefRow(c, pal, tx("代码字体"), "", func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
-				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, sysMono)
+				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, tx(sysMono))
 			}
-			if fontField(c, &s.prefs.codePick, s.prefs.monos, "代码字体") {
-				ap.CodeFont = fromDefault(s.prefs.codePick, sysMono)
+			if len(s.prefs.monos) > 0 {
+				s.prefs.monos[0] = tx(sysMono)
+			}
+			if fontField(c, &s.prefs.codePick, s.prefs.monos, tx("代码字体")) {
+				ap.CodeFont = fromDefault(s.prefs.codePick, tx(sysMono))
 				s.prefs.codeSet = ap.CodeFont
 				s.setAppearance(ap)
 			}
 		})
-		prefRow(c, pal, "预览", "", func() {
+		prefRow(c, pal, tx("预览"), "", func() {
 			well(c, pal).Gap(4).Padding(12, 12).Grow(1).Children(func() {
-				ui.Text(c, "汇总好了：第三季度收入 41.2 万，比上季度多 8%。")
+				ui.Text(c, tx("汇总好了：第三季度收入 41.2 万，比上季度多 8%。"))
 				ui.Text(c, "pandoc report/Q3.md -o ~/Desktop/Q3.docx").FontSize(12).Font(pal.mono).TextColor(t.TextMuted)
 			})
 		})
 	})
 
+	s.terminalSettings(c, pal)
+
 	if ap != (app.Appearance{}) {
 		ui.Row(c).Children(func() {
-			if button(c, btnSecondary, "恢复默认外观").Clicked() {
+			if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {
 				s.prefs.custom = ui.Color{}
 				s.setAppearance(app.Appearance{})
 			}
@@ -387,7 +401,7 @@ func fontField(c *ui.Context, pick *string, options []string, label string) bool
 	if options == nil {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c)
-			ui.Text(c, "正在读取系统字体…").FontSize(12.5).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("正在读取系统字体…")).FontSize(12.5).TextColor(c.Theme().TextMuted)
 		})
 		return false
 	}
@@ -571,7 +585,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 		cur = s.prefs.custom
 	}
 	// design-value: 胶囊: 半径是高度的一半
-	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义主题色").BorderWidth(1)
+	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label(tx("自定义主题色")).BorderWidth(1)
 	switch {
 	case custom:
 		ring.BorderColor(cur).Background(pal.selected)
@@ -588,7 +602,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 		} else {
 			dotc.Background(cur).Children(func() {})
 		}
-		ui.Text(c, "自定义").FontSize(12.5)
+		ui.Text(c, tx("自定义")).FontSize(12.5)
 	})
 	if ring.Clicked() {
 		s.prefs.picking = !s.prefs.picking

@@ -1,6 +1,6 @@
 # 终端会话侧栏「拉取请求」：Gitea
 
-darwin/arm64 · 2026-12-09T15:49:58Z
+darwin/arm64 · 2026-12-17T10:09:39Z
 
 复现：`go test -p 2 -tags e2e ./internal/shell -run '^TestSessionPRPanelGiteaEndToEnd$' -count=1 -v`。临时仓库的 origin 是替身 Gitea（子路径 /git，仓库 acme/app），origin 带账号 member，仓库里配了 useHttpPath、只对完整路径 git/acme/app.git 和账号 member 答 tok-e2e 的 git 凭据助手；替身 Gitea 没带这份凭据的请求一律 401。走侧栏自己的 refreshPR、forge.Lookup 和绘制。
 

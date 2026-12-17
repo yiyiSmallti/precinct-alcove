@@ -12,7 +12,7 @@ type appProxyDraft struct {
 }
 
 func (s *Shell) networkProxySettings(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, "网络代理", func() {
+	settingsGroup(c, pal, tx("网络代理"), func() {
 		s.networkProxyRows(c, pal)
 	})
 }
@@ -32,10 +32,10 @@ func (s *Shell) networkProxyRows(c *ui.Context, pal *palette) {
 			d.mode = 2
 		}
 	}
-	prefRow(c, pal, "网络代理", "", func() {
+	prefRow(c, pal, tx("网络代理"), "", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			segmentPick(c, pal, "proxy-mode", "网络代理模式", &d.mode, "跟随系统", "手动", "不用代理")
-			if button(c, btnSecondary, "保存网络代理").Clicked() {
+			segmentPick(c, pal, "proxy-mode", tx("网络代理模式"), &d.mode, tx("跟随系统"), tx("手动"), tx("不用代理"))
+			if button(c, btnSecondary, tx("保存网络代理")).Clicked() {
 				no := d.noProxy
 				p := netproxy.Settings{Mode: []string{"", "manual", "off"}[d.mode], URL: d.url, NoProxy: &no}
 				if err := p.Validate(); err != nil {
@@ -49,11 +49,11 @@ func (s *Shell) networkProxyRows(c *ui.Context, pal *palette) {
 		})
 	})
 	if d.mode == 1 {
-		prefRow(c, pal, "HTTP 代理", "", func() {
-			textField(c, pal, &d.url, btnM, true).Label("代理地址").Placeholder("http://127.0.0.1:7897").Grow(1)
+		prefRow(c, pal, tx("HTTP 代理"), "", func() {
+			textField(c, pal, &d.url, btnM, true).Label(tx("代理地址")).Placeholder("http://127.0.0.1:7897").Grow(1)
 		})
-		prefRow(c, pal, "不走代理", "", func() {
-			textField(c, pal, &d.noProxy, btnM, true).Label("不走代理列表").Grow(1)
+		prefRow(c, pal, tx("不走代理"), "", func() {
+			textField(c, pal, &d.noProxy, btnM, true).Label(tx("不走代理列表")).Grow(1)
 		})
 	}
 	if d.err != "" {

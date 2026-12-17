@@ -9,7 +9,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
-const tabShortcuts = 6
+const tabShortcuts = 7
 
 type settingsFinder struct {
 	query    string

@@ -126,6 +126,25 @@ const HookScript = `'use strict';
 const net = require('net');
 const event = process.argv[2] || '';
 const sock = process.env.ALCOVE_TERMINAL_SOCKET;
+const statusOnly = event.startsWith('status-');
+if (statusOnly) {
+  // It only watches: no decision, and never in the agent's way for long.
+  if (event === 'status-beforeSubmitPrompt') process.stdout.write('{"continue":true}\n');
+  else if (process.argv[3] !== 'quiet') process.stdout.write('{}\n');
+  setTimeout(() => process.exit(0), 3000);
+}
+// What a status hook passes on: what kind of wait it is, never the work.
+function brief(p) {
+  const s = (...v) => { const x = v.find((y) => typeof y === 'string'); return x ? x.slice(0, 300) : ''; };
+  const i = (p && (p.tool_input || p.toolInput)) || {};
+  if (!p || typeof p !== 'object') return {};
+  return {
+    notification_type: s(p.notification_type, p.notificationType),
+    message: s(p.message), tool_name: s(p.tool_name, p.toolName),
+    riskLevel: s(p.riskLevel, i.riskLevel),
+    recoverable: p.recoverable === true, subagentType: s(p.subagentType, p.subagent_type),
+  };
+}
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => { input += d; });
@@ -133,6 +152,7 @@ process.stdin.on('end', () => {
   if (!sock) process.exit(0);
   let payload = null;
   try { payload = JSON.parse(input); } catch (e) { payload = { raw: input }; }
+  if (statusOnly) payload = brief(payload);
   const c = net.connect(sock);
   let out = '';
   c.on('connect', () => {

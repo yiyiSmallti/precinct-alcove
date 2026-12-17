@@ -23,9 +23,9 @@ var visualPrompts = []struct{ label, prompt string }{
 }
 
 func visualMenu(mn *ui.Menu, input *string) {
-	mn.Submenu("可视化回复", func(menu *ui.Menu) {
+	mn.Submenu(tx("可视化回复"), func(menu *ui.Menu) {
 		for _, item := range visualPrompts {
-			if menu.Item(item.label).Chosen() {
+			if menu.Item(tx(item.label)).Chosen() {
 				appendVisualDraft(input, item.prompt)
 			}
 		}
@@ -57,7 +57,7 @@ func (st *figureState) question() string {
 	}
 	title := f.Title
 	if title == "" {
-		title = "图表"
+		title = tx("图表")
 	}
 	return fmt.Sprintf("请结合「%s」分析「%s」（%s）这个数据点，并说明可能的原因。", title, f.Labels[i], figureNum(f.Values[i]))
 }
@@ -72,17 +72,17 @@ func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) 
 		if b.Language == "html" {
 			if len(code) <= 512<<10 && strings.TrimSpace(code) != "" {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(0, 0, 8).Children(func() {
-					if smallButton(c, btnSecondary, "预览 HTML").Clicked() {
+					if smallButton(c, btnSecondary, tx("预览 HTML")).Clicked() {
 						go openReplyHTML(code)
 					}
-					ui.Text(c, "隔离运行页面脚本").FontSize(12).TextColor(pal.subtle)
+					ui.Text(c, tx("隔离运行页面脚本")).FontSize(12).TextColor(pal.subtle)
 				})
 			}
 			markdown.DefaultCodeBlock(c, b)
 			return
 		}
 		box := ui.Column(c).Key(fmt.Sprintf("figure:%d", b.Index)).MinWidth(0)
-		state := ui.Local(box, "figure", func() figureState { return figureState{} })
+		state := blockState(s, box, "figure", b.Index, func() figureState { return figureState{} })
 		if state.lang != b.Language || state.code != code {
 			*state = figureState{lang: b.Language, code: code, fig: parseFigure(b.Language, code), selected: -1}
 			if state.fig != nil {
@@ -103,17 +103,17 @@ func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) 
 				ui.Icon(c, glyph).Size(18, 18).TextColor(pal.running).Shrink(0)
 				title := f.Title
 				if title == "" {
-					title = map[string]string{"bar": "柱状图", "line": "折线图", "pie": "饼图", "flow": "流程图"}[state.mode]
+					title = map[string]string{"bar": tx("柱状图"), "line": tx("折线图"), "pie": tx("饼图"), "flow": tx("流程图")}[state.mode]
 				}
 				panelTitle(c, title).Grow(1).Tooltip(title)
 				if draft != nil && !state.source {
-					if input := draft(); input != nil && iconButton(c, pal, icChat, "追问", false).Clicked() {
+					if input := draft(); input != nil && iconButton(c, pal, icChat, tx("追问"), false).Clicked() {
 						appendVisualDraft(input, state.question())
 					}
 				}
-				label, ic := "查看源码", icCode
+				label, ic := tx("查看源码"), icCode
 				if state.source {
-					label, ic = "查看图形", icImage
+					label, ic = tx("查看图形"), icImage
 				}
 				if iconButton(c, pal, ic, label, false).Clicked() {
 					state.source = !state.source
@@ -156,7 +156,7 @@ func previewDocument(code string) string {
 }
 
 func openReplyHTML(code string) {
-	w := mygo.NewWindow(mygo.WindowOptions{Title: "HTML 预览 · Alcove", Width: 900, Height: 680, Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), PinchZoom: true}})
+	w := mygo.NewWindow(mygo.WindowOptions{Title: tx("HTML 预览 · Alcove"), Width: 900, Height: 680, Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), PinchZoom: true}})
 	w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
 		if e.URL != "about:blank" {
 			e.PreventDefault()

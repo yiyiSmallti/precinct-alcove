@@ -99,7 +99,7 @@ func (s *Shell) dispatchSource(v *wsView, t *taskView) string {
 
 func (s *Shell) dispatchBy(t *taskView) string {
 	if ct, ok := s.dispatchContact(t); ok {
-		return ct.Name + " 派发"
+		return fmt.Sprintf(tx("%s 派发"), ct.Name)
 	}
 	return ""
 }
@@ -180,7 +180,7 @@ func (s *Shell) cardRoute(it app.BoardItem) string {
 		from = s.agentName()
 	case strings.HasPrefix(it.Origin, "bot:"):
 		id := strings.TrimPrefix(it.Origin, "bot:")
-		from = "其他 Bot"
+		from = tx("其他 Bot")
 		if s.App != nil {
 			if ct, ok := s.contact(botPage(s.App.Identity.ID, id)); ok {
 				from = ct.Name
@@ -214,7 +214,7 @@ func (s *Shell) collaboration(ct app.Contact) botWorkView {
 		}
 		m, word := s.sessionMark(v, t, t.isTerminal() && t.term != nil)
 		if word == "" {
-			word = "已派发"
+			word = tx("已派发")
 		}
 		groups.add(v.ws.ID, t, m, word)
 		w.jobs = append(w.jobs, botJob{v: v, task: t, state: m, word: word})
@@ -238,9 +238,9 @@ func (s *Shell) botAttention(c *ui.Context, pal *palette, ch *botChat, w botWork
 		return
 	}
 	r := w.requests[0]
-	word := wordWaits
+	word := tx(wordWaits)
 	if len(w.requests) > 1 {
-		word += fmt.Sprintf(" · 共 %d 项", len(w.requests))
+		word += txn(" · 共 %d 项", len(w.requests))
 	}
 	waitCard(c, pal, "dispatch-wait").Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -248,7 +248,7 @@ func (s *Shell) botAttention(c *ui.Context, pal *palette, ch *botChat, w botWork
 				ui.Text(c, s.taskWho(r.task)+" · "+word).FontWeight(600).FontSize(13).SingleLine().Ellipsis("…")
 				ui.Text(c, taskTitle(r.task)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 			})
-			if smallButton(c, btnSecondary, "查看请求").Clicked() {
+			if smallButton(c, btnSecondary, tx("查看请求")).Clicked() {
 				ch.review = r.ask
 			}
 		})
@@ -265,7 +265,7 @@ func (s *Shell) botReview(c *ui.Context, pal *palette, ch *botChat, w botWorkVie
 			continue
 		}
 		ui.Row(c).Padding(12, 24).Gap(8).AlignItems(ui.Center).Children(func() {
-			if smallButton(c, btnGhost, "返回对话").Clicked() {
+			if smallButton(c, btnGhost, tx("返回对话")).Clicked() {
 				ch.review = nil
 			}
 			ui.Text(c, s.taskWho(r.task)+" · "+taskTitle(r.task)).FontWeight(600).FontSize(13).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
@@ -296,17 +296,17 @@ func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botCha
 	ui.Scroll(c).Key("bot-progress:" + ct.ID).Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).Padding(16).Gap(12).Children(func() {
 			if len(w.cards)+len(w.jobs) == 0 {
-				heading(c, "协作进度", headingCard)
-				ui.Text(c, "还没有交出去的任务").FontSize(12).TextColor(pal.subtle)
+				heading(c, tx("协作进度"), headingCard)
+				ui.Text(c, tx("还没有交出去的任务")).FontSize(12).TextColor(pal.subtle)
 				return
 			}
 			for _, history := range []bool{false, true} {
 				count := 0
 				section := func() {
 					if count == 0 {
-						title := "手上的任务"
+						title := tx("手上的任务")
 						if history {
-							title = "最近记录"
+							title = tx("最近记录")
 						}
 						heading(c, title, headingCard)
 					}
@@ -323,9 +323,9 @@ func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botCha
 					cardBox(c, pal, cardPlain).Key("job:" + j.task.meta.ID).Padding(12).Gap(8).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							stateMark(c, pal, j.state)
-							ui.Text(c, j.word).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text(c, tx(j.word)).FontSize(12).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							s.executionMenu(c, pal, j.v, j.task, j.series)
-							if smallButton(c, btnSecondary, "详情").Clicked() {
+							if smallButton(c, btnSecondary, tx("详情")).Clicked() {
 								s.openTask(j.v, j.task.meta.ID)
 							}
 						})
@@ -338,7 +338,7 @@ func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botCha
 						ui.Text(c, detail).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 						for _, r := range w.requests {
 							if r.task == j.task && ch.review != r.ask {
-								if smallButton(c, btnSecondary, "处理请求").AlignSelf(ui.Start).Clicked() {
+								if smallButton(c, btnSecondary, tx("处理请求")).AlignSelf(ui.Start).Clicked() {
 									ch.review = r.ask
 									if s.sheetW(c) < sidePanelW+460 {
 										ch.rail = "closed"
@@ -372,7 +372,7 @@ func (s *Shell) handoffRow(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		if it.ParentID != "" {
 			for _, p := range s.bots.board {
 				if p.ID == it.ParentID && !p.ReadOnly && p.Plugin == "" {
-					ui.Text(c, "上级任务 · "+p.Title).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(p.Title)
+					ui.Text(c, tx("上级任务 · ")+p.Title).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(p.Title)
 					break
 				}
 			}
@@ -385,9 +385,9 @@ func (s *Shell) handoffRow(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		var note string
 		switch {
 		case it.Pending:
-			note = "待送达 · 等待设备上线"
+			note = tx("待送达 · 等待设备上线")
 		case it.State == board.Proposed:
-			note = "等待你确认派发"
+			note = tx("等待你确认派发")
 		case it.Question != "" && !board.Terminal(it.State):
 			note = it.Question
 		case it.Deliverable != nil:
@@ -401,7 +401,7 @@ func (s *Shell) handoffRow(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		if ok && it.State == board.Proposed && !it.Pending && s.App != nil && !s.isRemote() && it.Home == s.App.Identity.ID && it.Project == nil {
 			s.proposalActions(c, pal, ch, it, target)
 		} else if ok && (target.ID != ct.ID || target.Home != ct.Home) {
-			if smallButton(c, btnGhost, "查看 "+target.Name+" 对话").AlignSelf(ui.Start).Clicked() {
+			if smallButton(c, btnGhost, fmt.Sprintf(tx("查看 %s 对话"), target.Name)).AlignSelf(ui.Start).Clicked() {
 				s.openBot(target)
 			}
 		}
@@ -460,11 +460,11 @@ func handoffCards(items []app.BoardItem, ct app.Contact, local bool) []app.Board
 func (s *Shell) proposalActions(c *ui.Context, pal *palette, ch *botChat, it app.BoardItem, to app.Contact) {
 	key := "proposal:" + it.ID + "/" + to.ID
 	if ch.busy[key] {
-		ui.Text(c, "正在派发…").FontSize(12).TextColor(pal.subtle)
+		ui.Text(c, tx("正在派发…")).FontSize(12).TextColor(pal.subtle)
 		return
 	}
 	if ch.proposal != key {
-		if smallButton(c, btnSecondary, "查看提议").AlignSelf(ui.Start).Clicked() {
+		if smallButton(c, btnSecondary, tx("查看提议")).AlignSelf(ui.Start).Clicked() {
 			ch.proposal = key
 		}
 		return
@@ -476,11 +476,11 @@ func (s *Shell) proposalActions(c *ui.Context, pal *palette, ch *botChat, it app
 		ui.Text(c, it.Body).FontSize(12).LineHeight(1.5).Selectable()
 	}
 	if ws := s.find(it.WorkspaceID); ws != nil {
-		railRow(c, pal, "工作区", s.wsName(*ws))
+		railRow(c, pal, tx("工作区"), s.wsName(*ws))
 	}
-	ui.Text(c, "交给 "+to.Name+" · "+deviceTitle(to.HomeName)).FontSize(12).TextColor(pal.subtle)
+	ui.Text(c, tx("交给 ")+to.Name+" · "+deviceTitle(to.HomeName)).FontSize(12).TextColor(pal.subtle)
 	ui.Row(c).Gap(8).Children(func() {
-		if smallButton(c, btnSecondary, "确认派发").Clicked() {
+		if smallButton(c, btnSecondary, tx("确认派发")).Clicked() {
 			ch.busy[key] = true
 			ch.proposal = ""
 			go func() {
@@ -488,13 +488,13 @@ func (s *Shell) proposalActions(c *ui.Context, pal *palette, ch *botChat, it app
 				s.post(func() {
 					delete(ch.busy, key)
 					if err != nil {
-						s.notice = "派发失败 · " + describe(err)
+						s.notice = tx("派发失败 · ") + describe(err)
 					}
 					s.loadContacts()
 				})
 			}()
 		}
-		if smallButton(c, btnGhost, "收起").Clicked() {
+		if smallButton(c, btnGhost, tx("收起")).Clicked() {
 			ch.proposal = ""
 		}
 	})

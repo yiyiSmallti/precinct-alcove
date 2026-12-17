@@ -148,7 +148,7 @@ func (s *Shell) paletteActions() []command {
 			if v == nil || s.page != pageWS+v.ws.ID {
 				continue
 			}
-			if d.id == "terminal" && len(terminalSessions(v, v.tasks[v.current])) == 0 {
+			if d.id == "terminal" && len(s.terminalSessions(v, v.tasks[v.current])) == 0 {
 				continue
 			}
 			if d.id == "background" && s.railRunning(v, v.tasks[v.current]) == 0 {

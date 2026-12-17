@@ -45,16 +45,16 @@ type searchChoice struct {
 // search (an Anthropic Messages or OpenAI Responses service), and each
 // search API.
 func (s *Shell) searchChoices() []searchChoice {
-	out := []searchChoice{{label: "不联网搜索"}}
+	out := []searchChoice{{label: tx("不联网搜索")}}
 	for _, cr := range s.creds {
 		_, messages := credentials.SearchEndpoint(cr)
 		_, responses := credentials.ResponsesSearchEndpoint(cr)
 		if messages || responses {
-			out = append(out, searchChoice{label: "用模型搜索 · " + cr.Label, ws: app.WebSearch{Kind: app.SearchModel, Credential: cr.ID}})
+			out = append(out, searchChoice{label: tx("用模型搜索 · ") + cr.Label, ws: app.WebSearch{Kind: app.SearchModel, Credential: cr.ID}})
 		}
 	}
 	for _, api := range credentials.SearchAPIs {
-		out = append(out, searchChoice{label: "搜索 API · " + api.Name, ws: app.WebSearch{Kind: api.ID}})
+		out = append(out, searchChoice{label: tx("搜索 API · ") + api.Name, ws: app.WebSearch{Kind: api.ID}})
 	}
 	seen := map[string]bool{}
 	for i := range out {
@@ -84,17 +84,17 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 	if pick == "" {
 		// The saved choice is gone (its service deleted or changed):
 		// show it as such, so picking DeepSeek's own is a change.
-		pick = "已失效的搜索方式"
+		pick = tx("已失效的搜索方式")
 		choices = append([]searchChoice{{label: pick, ws: cur}}, choices...)
 	}
 	defOpen := f.problem != "" || f.err != "" || f.testing || f.result != ""
-	s.collapsibleGroup(c, pal, "model:websearch", "联网搜索", pick, defOpen, func() {
-		prefRowKey(c, pal, "model:websearch:kind", "搜索方式", "", func() {
+	s.collapsibleGroup(c, pal, "model:websearch", tx("联网搜索"), pick, defOpen, func() {
+		prefRowKey(c, pal, "model:websearch:kind", tx("搜索方式"), "", func() {
 			var options []string
 			for _, ch := range choices {
 				options = append(options, ch.label)
 			}
-			if ui.Select(c, &pick, options).Label("搜索方式").Width(280).Changed() {
+			if ui.Select(c, &pick, options).Label(tx("搜索方式")).Width(280).Changed() {
 				for _, ch := range choices {
 					if ch.label == pick {
 						st := s.settings
@@ -138,9 +138,9 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					def = credentials.ModelOf(cr)
 				}
 			}
-			prefRowKey(c, pal, "model:websearch:model", "搜索用的模型", "", func() {
+			prefRowKey(c, pal, "model:websearch:model", tx("搜索用的模型"), "", func() {
 				textField(c, pal, &f.model, btnM, true).Placeholder(def).Grow(1)
-				if strings.TrimSpace(f.model) != cur.Model && button(c, btnSecondary, "保存").Clicked() {
+				if strings.TrimSpace(f.model) != cur.Model && button(c, btnSecondary, tx("保存")).Clicked() {
 					st := s.settings
 					st.WebSearch.Model = strings.TrimSpace(f.model)
 					s.saveSettings(st)
@@ -150,7 +150,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 			api, _ := credentials.SearchAPIOf(cur.Kind)
 			hint := ""
 			if f.kept[api.ID] {
-				hint = "已保存"
+				hint = tx("已保存")
 			}
 			setKey := func(key string) {
 				id := api.ID
@@ -158,21 +158,21 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					err := s.App.Creds.SetSearchKey(id, key)
 					s.reload()
 					if err != nil {
-						s.post(func() { s.notice = "无法保存搜索的 API 密钥：" + describe(err) })
+						s.post(func() { s.notice = tx("无法保存搜索的 API 密钥：") + describe(err) })
 					}
 				}()
 			}
-			prefRowKey(c, pal, "model:websearch:key", "API 密钥", hint, func() {
-				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + " 的 API 密钥").Grow(1)
-				if strings.TrimSpace(f.key) != "" && button(c, btnSecondary, "保存").Clicked() {
+			prefRowKey(c, pal, "model:websearch:key", tx("API 密钥"), hint, func() {
+				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + tx(" 的 API 密钥")).Grow(1)
+				if strings.TrimSpace(f.key) != "" && button(c, btnSecondary, tx("保存")).Clicked() {
 					key := strings.TrimSpace(f.key)
 					f.key, f.confirmDrop = "", false
 					setKey(key)
 				}
 				if f.kept[api.ID] && strings.TrimSpace(f.key) == "" {
-					b := removalButton(c, "删除")
+					b := removalButton(c, tx("删除"))
 					if f.confirmDrop {
-						b = smallButton(c, btnDanger, "确认删除")
+						b = smallButton(c, btnDanger, tx("确认删除"))
 					}
 					if b.Clicked() {
 						if f.confirmDrop {
@@ -184,9 +184,9 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 					}
 				}
 			})
-			prefRowKey(c, pal, "model:websearch:url", "接口地址", "", func() {
+			prefRowKey(c, pal, "model:websearch:url", tx("接口地址"), "", func() {
 				textField(c, pal, &f.baseURL, btnM, true).Placeholder(api.Base).Grow(1)
-				if strings.TrimSpace(f.baseURL) != cur.BaseURL && button(c, btnSecondary, "保存").Clicked() {
+				if strings.TrimSpace(f.baseURL) != cur.BaseURL && button(c, btnSecondary, tx("保存")).Clicked() {
 					st := s.settings
 					st.WebSearch.BaseURL = strings.TrimRight(strings.TrimSpace(f.baseURL), "/")
 					s.saveSettings(st)
@@ -196,7 +196,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
 			case f.problem != "":
-				ui.Text(c, f.problem+"。请重新选择可用的搜索方式；DeepSeek 自带搜索仅 Index 可用。").FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+				ui.Text(c, f.problem+tx("。请重新选择可用的搜索方式；DeepSeek 自带搜索仅 Index 可用。")).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.err != "":
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
 			case f.result != "":
@@ -204,15 +204,15 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 			default:
 				ui.Spacer(c)
 			}
-			label := "试一下"
+			label := tx("试一下")
 			if f.testing {
-				label = "正在搜…"
+				label = tx("正在搜…")
 			}
 			if usableButton(c, btnPrimary, label, cur.Kind != "" && f.problem == "" && !f.testing).Clicked() {
 				f.testing, f.err, f.result = true, "", ""
 				ws, gen := cur, s.searchGen
 				go func() {
-					hits, err := s.App.TestWebSearch(context.Background(), ws, "DeepSeek 官网")
+					hits, err := s.App.TestWebSearch(context.Background(), ws, tx("DeepSeek 官网"))
 					s.post(func() {
 						if gen != s.searchGen {
 							return // the choice changed meanwhile; its own form is up
@@ -222,11 +222,11 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 							return // its model or address changed meanwhile
 						}
 						if err != nil {
-							f.err = "没搜成：" + describe(err)
+							f.err = tx("没搜成：") + describe(err)
 							return
 						}
 						var b strings.Builder
-						fmt.Fprintf(&b, "搜成了，%d 条结果：", len(hits))
+						fmt.Fprintf(&b, tx("搜成了，%d 条结果："), len(hits))
 						for i, h := range hits {
 							if i == 3 {
 								b.WriteString("……")

@@ -140,7 +140,7 @@ func newPaletteCache() *paletteCache {
 	return &paletteCache{texts: map[string][]string{}, files: map[string][]string{}, partial: map[string]bool{}, pending: map[string]*fileListJob{}}
 }
 
-func (p *paletteCache) messages(doc chatDocument) []string {
+func (p *paletteCache) messages(doc paletteChatDocument) []string {
 	if p == nil {
 		return doc.load()
 	}
@@ -335,7 +335,7 @@ func (s *Shell) fileSource(dir string) PaletteSource {
 					return
 				}
 				s.focus(ws)
-				if !s.askUnsaved(v, path) && !s.switchToFile(v, path) {
+				if !s.askUnsaved(v, path, 0) && !s.switchToFile(v, path) {
 					s.openPath(ws, path)
 				}
 			}})
@@ -344,7 +344,7 @@ func (s *Shell) fileSource(dir string) PaletteSource {
 	}
 }
 
-type chatDocument struct {
+type paletteChatDocument struct {
 	id, title string
 	texts     []string
 	load      func() []string
@@ -354,7 +354,7 @@ type chatDocument struct {
 // Copy just immutable text references while holding the shell lock. Tool
 // arguments, reasoning, credentials and unpublished drafts are not indexed.
 func (s *Shell) chatSource() PaletteSource {
-	var docs []chatDocument
+	var docs []paletteChatDocument
 	cache := s.palette.cache
 	a := s.App
 	local := a != nil && !s.isRemote()
@@ -364,7 +364,7 @@ func (s *Shell) chatSource() PaletteSource {
 			if local {
 				for _, meta := range s.index[w.ID] {
 					id := meta.ID
-					docs = append(docs, chatDocument{id: "task:" + w.ID + "/" + id, title: meta.Title, load: func() []string {
+					docs = append(docs, paletteChatDocument{id: "task:" + w.ID + "/" + id, title: meta.Title, load: func() []string {
 						var snap events.Snapshot
 						if a.Tasks.LoadTranscript(w.ID, id, &snap) != nil {
 							return nil
@@ -393,7 +393,7 @@ func (s *Shell) chatSource() PaletteSource {
 				continue
 			}
 			id := tk.meta.ID
-			doc := chatDocument{id: "task:" + w.ID + "/" + id, title: taskTitle(tk), open: func() {
+			doc := paletteChatDocument{id: "task:" + w.ID + "/" + id, title: taskTitle(tk), open: func() {
 				if s.views[w.ID] == v && v.tasks[id] == tk {
 					s.openTask(v, id)
 				}
@@ -410,7 +410,7 @@ func (s *Shell) chatSource() PaletteSource {
 	}
 	if plugin := s.assistantPlugin(); plugin != "" {
 		if ch := s.chats[plugin]; ch != nil {
-			doc := chatDocument{id: "index", title: s.agentName(), open: s.openIndex}
+			doc := paletteChatDocument{id: "index", title: s.agentName(), open: s.openIndex}
 			for _, e := range ch.entries {
 				if e.item != nil {
 					doc.texts = append(doc.texts, e.item.Text)
@@ -426,7 +426,7 @@ func (s *Shell) chatSource() PaletteSource {
 			continue
 		}
 		page := botPage(ct.Home, ct.ID)
-		doc := chatDocument{id: page, title: ct.Name, open: func() { s.openBot(ct) }}
+		doc := paletteChatDocument{id: page, title: ct.Name, open: func() { s.openBot(ct) }}
 		for _, m := range s.bots.convs[page].Messages {
 			doc.texts = append(doc.texts, m.Text)
 		}

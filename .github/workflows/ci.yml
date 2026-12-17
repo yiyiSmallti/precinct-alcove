@@ -10,31 +10,20 @@ on:
       - 'e2e/**'
       - 'installer/**'
       - '.github/workflows/ci.yml'
+      - '.github/scripts/**'
 
 concurrency:
   group: ci-${{ github.head_ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
+  # check, build and unit run side by side: one job doing all three took
+  # about 7 minutes, each alone takes 2 to 3.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      # The e2e suite runs Index as the default runtime. Use Index's
-      # same-named branch when there is one, so paired changes test together.
-      - uses: actions/checkout@v4
-        id: index_branch
-        continue-on-error: true
-        with:
-          repository: yiyiSmallti/precinct-index
-          ref: ${{ github.head_ref }}
-          path: .deps/precinct-index
-      - uses: actions/checkout@v4
-        if: steps.index_branch.outcome == 'failure'
-        with:
-          repository: yiyiSmallti/precinct-index
-          path: .deps/precinct-index
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -49,8 +38,37 @@ jobs:
             GOOS=darwin GOARCH=$arch CGO_ENABLED=0 go build ./...
             GOOS=darwin GOARCH=$arch go vet -tags e2e ./...
           done
+
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: unit tests (internal + cmd)
         run: go test -count=1 ./internal/... ./cmd/...
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # The e2e suite runs Index as the default runtime. Until the phase-4
+      # branches merge, use Index's same-named branch when there is one.
+      - name: Pick sibling branches (same-named branch, else main)
+        id: refs
+        run: |
+          bash .github/scripts/sibling-ref.sh index yiyiSmallti/precinct-index
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-index
+          ref: ${{ steps.refs.outputs.index }}
+          path: .deps/precinct-index
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -104,18 +122,14 @@ jobs:
         with:
           fetch-depth: 0
       # As in check: Index's same-named branch when there is one, else main.
+      - name: Pick sibling branches (same-named branch, else main)
+        id: refs
+        run: |
+          bash .github/scripts/sibling-ref.sh index yiyiSmallti/precinct-index
       - uses: actions/checkout@v4
-        id: index_branch
-        continue-on-error: true
         with:
           repository: yiyiSmallti/precinct-index
-          ref: ${{ github.head_ref }}
-          path: .deps/precinct-index
-      - uses: actions/checkout@v4
-        if: steps.index_branch.outcome == 'failure'
-        with:
-          repository: yiyiSmallti/precinct-index
-          ref: main
+          ref: ${{ steps.refs.outputs.index }}
           path: .deps/precinct-index
       - uses: actions/checkout@v4
         with:

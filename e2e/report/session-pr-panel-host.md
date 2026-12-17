@@ -1,6 +1,6 @@
 # 常驻宿主上的终端会话：侧栏「拉取请求」
 
-darwin/arm64 · 2026-12-09T15:49:58Z
+darwin/arm64 · 2026-12-17T10:09:41Z
 
 复现：`go test -p 2 -tags e2e ./internal/shell -run '^TestSessionPRPanelResidentHostEndToEnd$' -count=1 -v`。真实常驻宿主（ServeWindows）和挂上去的窗口（UseHost），宿主里开 shell 会话；会话文件夹的 origin 是替身 Gitea，凭据同本地那条用例。
 
