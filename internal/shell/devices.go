@@ -598,7 +598,11 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		}
 		// A session this window just opened on the device is the one shown.
 		if v.pendingCurrent != "" && v.tasks[v.pendingCurrent] != nil {
-			v.current, v.pendingCurrent = v.pendingCurrent, ""
+			if v.pendingDraft != "" {
+				nt := v.tasks[v.pendingCurrent]
+				setDraft(&nt.input, joinDraft(nt.input, v.pendingDraft))
+			}
+			v.current, v.pendingCurrent, v.pendingDraft = v.pendingCurrent, "", ""
 		}
 		if s.remote.pendingFocusWS == w.ID && s.remote.pendingFocusSession != "" && v.tasks[s.remote.pendingFocusSession] != nil {
 			v.current = s.remote.pendingFocusSession

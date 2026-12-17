@@ -4232,5 +4232,18 @@
   "链接预览": "Link previews",
   "项目太多，最多只能有：": "Too many items. Maximum: ",
   "项目太少，至少要有：": "Too few items. Minimum: ",
-  "鼠标停在网页链接上时显示它的标题和简介，需要访问那个网页": "Show a page's title and summary when the pointer rests on its link. This visits the page"
+  "鼠标停在网页链接上时显示它的标题和简介，需要访问那个网页": "Show a page's title and summary when the pointer rests on its link. This visits the page",
+  "」分叉。执行者不支持分叉会话，这是新会话，之前的对话随第一条消息带上": "\". The executor can't fork sessions, so this is a new session; the earlier conversation goes with the first message",
+  "任务正在执行，等这一轮结束后再试": "The task is running. Try again when this round ends",
+  "别的设备上的任务只回退对话，文件保持原样。": "For a task on another device, only the conversation goes back. Files stay as they are.",
+  "和那台设备的连接已断开": "Disconnected from that device",
+  "已回退，但重发失败：": "Rewound, but resending failed: ",
+  "执行者不支持分叉会话，已开新会话并带上之前的对话": "The executor can't fork sessions. Started a new session with the earlier conversation",
+  "执行者不支持回退会话，已开新会话，之前的对话随下一条消息带上": "The executor can't rewind sessions. Started a new session; the earlier conversation goes with your next message",
+  "执行者不支持回退会话，这是重建的新会话，之前的对话随第一条消息带上": "The executor can't rewind sessions. This is a rebuilt session; the earlier conversation goes with the first message",
+  "没能分叉：": "Couldn't fork: ",
+  "没能回退：": "Couldn't rewind: ",
+  "这个任务现在不能回退或分叉": "This task can't be rewound or forked right now",
+  "这条回复还没完成": "This reply isn't finished yet",
+  "那台设备的窗口正在查看别的设备，请稍后再试": "That device's window is showing another device. Try again later"
 }

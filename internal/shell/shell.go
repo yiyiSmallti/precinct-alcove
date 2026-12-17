@@ -205,6 +205,9 @@ type wsView struct {
 	// draftBot is the bot a new task goes to ("home/id"); "" is Index,
 	// who runs it here on draftRuntime.
 	draftBot string
+	// pendingDraft goes in the composer of pendingCurrent: a message the
+	// device took back when it rewound the task (chat_remote.go).
+	pendingDraft string
 	// overview is the project's overview docked beside its home page.
 	overview bool
 	// overviewFilter is the day or state the overview narrows its list to.
