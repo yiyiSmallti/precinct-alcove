@@ -24,6 +24,7 @@ type browserSettingsState struct {
 	customAgent         bool // 自定义 is picked and not saved yet
 	profile, profileErr string
 	busy                bool // a profile is being cleared or deleted
+	cookies             cookieImport
 }
 
 var (
@@ -255,6 +256,7 @@ func (s *Shell) browserProfileSettings(c *ui.Context, pal *palette, st *browserS
 				}
 			})
 		})
+		s.cookieImportRow(c, pal)
 	})
 }
 
@@ -411,6 +413,7 @@ func (s *Shell) browserSettingRows(add settingIndex) {
 	row(tx("配置档"), "profile")
 	row(tx("新标签的配置档"), "共享 隔离 工作区 profile isolated shared")
 	row(tx("管理配置档"), "新建 删除 清除数据 cookie 登录 退出 profile clear data")
+	row(tx("导入登录"), "Cookie 其他浏览器 Chrome Edge Safari Firefox 文件 import cookies login")
 	row(tx("数据与权限"), "隐私 privacy")
 	row(tx("下载位置"), "文件夹 download folder")
 	row(tx("网站权限"), "相机 麦克风 位置 通知 撤销 permission camera microphone")

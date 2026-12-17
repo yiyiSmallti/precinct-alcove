@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/browserctl"
 	tabs "github.com/yiyiSmallti/precinct-alcove/internal/core/tablayout"
+	"github.com/yiyiSmallti/precinct-alcove/internal/webnative"
 )
 
 var _ browserctl.Controller = (*Shell)(nil)
@@ -72,6 +73,7 @@ func (s *Shell) dropBrowserQueue(ws string) {
 func (s *Shell) inherit(ws string, t, from *browserTab) {
 	t.held, t.agentAt, t.recording = from.held, from.agentAt, from.recording
 	t.downloads.inherit(&from.downloads)
+	t.label = from.label
 	if t.recording && t.view != nil {
 		go s.resumeBrowserLog(ws, t)
 	}
@@ -94,6 +96,9 @@ func (s *Shell) holdBrowser(ws string, tab *browserTab, held bool) {
 		if held && t.view != nil {
 			t.recording = false
 			go resetBrowserLog(t)
+		}
+		if t.view != nil {
+			go webnative.EndInput(t.view)
 		}
 	}
 	tab.held = held
@@ -188,6 +193,7 @@ type controlledTab struct {
 	Current bool   `json:"current"`
 	Title   string `json:"title"`
 	URL     string `json:"url"`
+	Label   string `json:"label,omitempty"`
 }
 
 func (s *Shell) browserList(ws string, q *browserQueue) []controlledTab {
@@ -208,7 +214,7 @@ func (s *Shell) browserList(ws string, q *browserQueue) []controlledTab {
 	out := make([]controlledTab, 0, len(ids))
 	for i, id := range ids {
 		t := s.webTabOf(ws, id)
-		out = append(out, controlledTab{id, i, id == q.current, t.title, t.url})
+		out = append(out, controlledTab{id, i, id == q.current, t.title, t.url, t.label})
 	}
 	return out
 }
@@ -217,10 +223,18 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(c.Op, "clipboard_") {
+		return s.clipboard(ctx, c)
+	}
 	s.mu.Lock()
 	list := s.browserList(ws, q)
 	id := q.current
 	if c.Page != "" {
+		if s.webTabOf(ws, c.Page) == nil {
+			if page := labeled(list, c.Page); page != "" {
+				c.Page = page
+			}
+		}
 		id = c.Page
 	}
 	if c.Index != nil {
@@ -267,6 +281,9 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 			}
 		}
 		return nil, errNoBrowser
+	}
+	if c.Op == "tab_label" {
+		return s.labelTab(ws, id, c.Label)
 	}
 	if c.URL != "" && c.Op != "wait" && !browserctl.WebURL(c.URL) {
 		return nil, errors.New("不支持的网址")
@@ -333,14 +350,27 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if actsOnPage(c) {
-		defer tab.downloads.acts()()
-	}
 	switch c.Op {
 	case "tab_close":
 		return s.closeControlledTab(ctx, ws, id, tab)
 	case "tab_switch":
 		return map[string]string{"page": id}, nil
+	case "dialog":
+		if c.Action != "status" {
+			defer tab.downloads.acts()()
+		}
+		return tab.answerDialog(ctx, c)
+	}
+	return tab.heeding(ctx, func(ctx context.Context) (any, error) { return s.runOnPage(ctx, ws, id, tab, c, approved) })
+}
+
+// runOnPage runs a command in the page it is for.
+func (s *Shell) runOnPage(ctx context.Context, ws, id string, tab *browserTab, c browserctl.Command, approved string) (any, error) {
+	page := tab.view.Page()
+	if actsOnPage(c) {
+		defer tab.downloads.acts()()
+	}
+	switch c.Op {
 	case "tab_create", "goto", "back", "forward", "reload":
 		switch c.Op {
 		case "back":
@@ -360,7 +390,13 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return tab.downloads.report(map[string]any{"page": id, "state": s.browserState(tab)}), nil
+		out := map[string]any{"page": id, "state": s.browserState(tab)}
+		if c.Op == "tab_create" && c.Label != "" {
+			if _, err := s.labelTab(ws, id, c.Label); err != nil {
+				out["note"] = err.Error()
+			}
+		}
+		return tab.downloads.report(out), nil
 	case "screenshot":
 		return captureBrowser(ctx, tab, c)
 	case "full_screenshot":
@@ -370,6 +406,8 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 		return captureFullPage(ctx, page, tab.view.CapturePage, c.Format)
 	case "pdf":
 		return s.savePDF(page.PrintToPDF)
+	case "viewport":
+		return s.sizePage(ctx, tab, c)
 	case "cookie_set", "cookie_get", "cookie_delete":
 		return browserCookies(ctx, approved, c)
 	}
@@ -382,7 +420,11 @@ func (s *Shell) runBrowser(ctx context.Context, ws string, q *browserQueue, c br
 		})
 	}
 	before := page.URL()
-	value, err := browserctl.Run(ctx, page, c, approved)
+	run := func() (any, error) { return browserctl.Run(ctx, page, c, approved) }
+	if browserctl.ByHand(c) {
+		run = func() (any, error) { return byHand(ctx, tab, c, approved) }
+	}
+	value, err := run()
 	if err == nil && browserctl.Guarded(c.Op) {
 		value = browserEffects(ctx, page, before, value, func() string {
 			s.mu.Lock()
