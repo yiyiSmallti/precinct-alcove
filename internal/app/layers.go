@@ -195,11 +195,17 @@ func (a *App) UsesLayers(wsID string) bool {
 
 func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*alrt.Process, error) {
 	if task, ok := a.Tasks.Get(wsID, sid); ok {
+		if task.PendingWorktree != nil {
+			return nil, errPendingCopy
+		}
 		if task.Worktree != nil {
 			return a.OpenTaskRuntime(ctx, wsID, &task)
 		}
 		kind = task.RuntimeKind()
 		ctx = withTask(ctx, &task)
+	}
+	if p := a.autoProcess(sid); p != nil {
+		return p, nil
 	}
 	w, err := a.Workspaces.Find(wsID)
 	if err != nil {
@@ -216,6 +222,11 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 		return nil, ErrUndoing
 	}
 	if use {
+		release, err := a.spaceUse.acquire(layerUseKey(wsID, sid), false)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		var p *alrt.Process
 		if p, err = a.openLayerRuntime(ctx, w, sid, kind); err == nil {
 			a.setLayerNote(wsID, sid, "")

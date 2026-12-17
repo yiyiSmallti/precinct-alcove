@@ -1,9 +1,7 @@
 package shell
 
 import (
-	"context"
-	"os/exec"
-	"runtime"
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -15,6 +13,13 @@ import (
 // desktop hears its fixed words, and the window keeps it a few seconds for
 // taskAlertToast, which says it in the task's state of the moment.
 func (s *Shell) showTaskAlert(alert mesh.TaskAlert) {
+	s.showTaskAlertFrom(alert, "")
+}
+
+// showTaskAlertFrom takes an alert from device ("": this computer). Local
+// alerts are resolved against the local device even while the window shows
+// another one; a remote device's alert is resolved against its own views.
+func (s *Shell) showTaskAlertFrom(alert mesh.TaskAlert, device string) {
 	if alert.Message == "" {
 		return
 	}
@@ -29,9 +34,12 @@ func (s *Shell) showTaskAlert(alert mesh.TaskAlert) {
 			}
 		})
 	})
-	if s.Post != nil {
-		go desktopAlert(alert.Message)
+	if device != "" {
+		s.notifyTaskAlertFrom(alert, device)
+	} else {
+		s.withLocalState(func() { s.notifyTaskAlert(alert) })
 	}
+	s.syncDockBadge(false)
 }
 
 // alertTask is the task an alert is about, when the window has it.
@@ -73,7 +81,7 @@ func (s *Shell) taskAlertNow() (text string, m mark, v *wsView, tk *taskView, ok
 			s.taskAlert = mesh.TaskAlert{}
 			return "", 0, nil, nil, false
 		}
-		return "「" + clipRunes(taskTitle(tk), 24) + "」" + st.word, st.mark, v, tk, true
+		return fmt.Sprintf(tx("「%s」%s"), clipRunes(taskTitle(tk), 24), tx(st.word)), st.mark, v, tk, true
 	}
 	if !typed {
 		want = markRest
@@ -82,7 +90,7 @@ func (s *Shell) taskAlertNow() (text string, m mark, v *wsView, tk *taskView, ok
 		s.taskAlert = mesh.TaskAlert{}
 		return "", 0, nil, nil, false
 	}
-	return a.Message, want, nil, nil, true
+	return tx(a.Message), want, nil, nil, true
 }
 
 // taskAlertToast is an alert over the page, under the title bar at the top
@@ -107,25 +115,12 @@ func (s *Shell) taskAlertToast(c *ui.Context, pal *palette) {
 			stateMark(c, pal, m)
 		}
 		ui.Text(c, text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(text)
-		if tk != nil && smallButton(c, btnGhost, "查看").Clicked() {
+		if tk != nil && smallButton(c, btnGhost, tx("查看")).Clicked() {
 			s.taskAlert = mesh.TaskAlert{}
 			s.openTask(v, tk.meta.ID)
 		}
-		if smallIconButton(c, pal, icClose, "关闭").Clicked() {
+		if smallIconButton(c, pal, icClose, tx("关闭")).Clicked() {
 			s.taskAlert = mesh.TaskAlert{}
 		}
 	})
-}
-
-func desktopAlert(message string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	switch runtime.GOOS {
-	case "darwin":
-		_ = exec.CommandContext(ctx, "/usr/bin/osascript", "-e", `on run argv
- display notification (item 1 of argv) with title "Alcove"
-end run`, "--", message).Run()
-	case "linux":
-		_ = exec.CommandContext(ctx, "notify-send", "--", "Alcove", message).Run()
-	}
 }

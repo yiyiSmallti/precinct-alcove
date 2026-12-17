@@ -130,7 +130,10 @@ func (s *Shell) guidanceDialogOpen() bool {
 
 func (s *Shell) setNotificationsEnabled(on bool) {
 	s.notifOff.Store(!on)
-	s.updateDeviceSettings(func(st *app.Settings) { st.NotificationsEnabled = app.BoolPtr(on) })
+	s.updateDeviceSettings(func(st *app.Settings) {
+		st.NotificationsEnabled = app.BoolPtr(on)
+		st.Notifications.Enabled = app.BoolPtr(on)
+	})
 }
 
 func (s *Shell) setTipsDisabled(off bool) {
@@ -221,18 +224,25 @@ func (s *Shell) openNotificationSettings() {
 // to try.
 func (s *Shell) notificationControl(c *ui.Context) {
 	t := c.Theme()
-	if s.Notify == nil {
+	if s.Notify == nil && s.DesktopNotify == nil {
 		ui.Text(c, "这里发不了系统通知").FontSize(12.5).TextColor(t.TextMuted)
 		return
 	}
-	on := s.deviceSettings().NotificationsOn()
+	on := s.notificationSettings().Enabled
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		if toggle(c, &on).Label("显示桌面通知").Changed() {
 			s.setNotificationsEnabled(on)
 		}
 		if on && smallButton(c, btnSecondary, "发一条试试").Clicked() {
-			notify := s.Notify
-			go notify(trialNote, "Alcove", "", "有新消息或有事等你确认时，会在这里提醒你。")
+			if s.Notify != nil {
+				notify := s.Notify
+				go notify(trialNote, "Alcove", "", "有新消息或有事等你确认时，会在这里提醒你。")
+			} else {
+				s.desktopDelivery().dispatch(DesktopNotification{
+					Title: "Alcove", Body: "有新消息或有事等你确认时，会在这里提醒你。",
+					Group: trialNote, OnClick: func() { s.OpenInbox(trialNote) },
+				})
+			}
 			s.notifTried = true
 		}
 		if on && s.notifTried {

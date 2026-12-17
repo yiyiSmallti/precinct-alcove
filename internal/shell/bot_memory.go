@@ -16,7 +16,7 @@ var botMemoryChoices = []struct{ value, label, hint string }{
 // botMemorySettings is the bot 记忆 row of the settings page.
 func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "bot", func() {
-		prefRow(c, pal, "记忆", "", func() {
+		prefRow(c, pal, tx("记忆"), "", func() {
 			cur := s.settings.Bots.Memory
 			if cur != app.BotMemoryShared {
 				cur = ""
@@ -25,7 +25,7 @@ func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(4).Wrap().Children(func() {
 					for _, ch := range botMemoryChoices {
-						b := button(c, btnGhost, ch.label).Key("bot-memory-" + ch.label)
+						b := button(c, btnGhost, tx(ch.label)).Key("bot-memory-" + ch.label)
 						if ch.value == cur {
 							b.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.5)).TextColor(t.Accent)
 						}
@@ -36,7 +36,7 @@ func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
 				})
 				for _, ch := range botMemoryChoices {
 					if ch.value == cur {
-						ui.Text(c, ch.hint+"切换时会停止正在运行的 bot 和执行者。").FontSize(12).TextColor(pal.subtle)
+						ui.Text(c, tx(ch.hint)+tx("切换时会停止正在运行的 bot 和执行者。")).FontSize(12).TextColor(pal.subtle)
 					}
 				}
 			})
@@ -48,13 +48,11 @@ func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
 func (s *Shell) saveBotMemory(v string) {
 	s.settings.Bots.Memory = v
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil {
+		err := s.editLocalSettings(func(st *app.Settings) {
 			st.Bots.Memory = v
-			err = s.App.SaveSettings(st)
-		}
+		})
 		if err != nil {
-			s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+			s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
 		}
 	}()
 }

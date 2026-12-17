@@ -135,7 +135,7 @@ func (s *Shell) checkUpdates(ctx context.Context) error {
 		}
 		u.checking = false
 		if err != nil {
-			u.err = "检查更新失败：" + describe(err)
+			u.err = tx("检查更新失败：") + describe(err)
 			return
 		}
 		u.checked = s.nowT()
@@ -220,7 +220,7 @@ func (s *Shell) installUpdate() {
 			u := &s.updates
 			u.installing = false
 			if err != nil {
-				u.err = "下载更新失败：" + describe(err)
+				u.err = tx("下载更新失败：") + describe(err)
 				if !u.retrying && !u.manual {
 					u.retrying = true
 					time.AfterFunc(RetryAfter, func() {
@@ -244,16 +244,16 @@ func (s *Shell) KeepAwake() bool { return s.updates.keepAwake.Load() }
 
 // backgroundView is the 后台运行 section of the settings page (ADR 0017).
 func (s *Shell) backgroundView(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, "后台运行", func() {
-		prefRow(c, pal, "接受派来的任务", "", func() {
+	settingsGroup(c, pal, tx("后台运行"), func() {
+		prefRow(c, pal, tx("接受派来的任务"), "", func() {
 			on := s.deviceSettings().AcceptRemoteTasks
-			if toggle(c, &on).Label("接受别的设备派来的任务").Changed() {
+			if toggle(c, &on).Label(tx("接受别的设备派来的任务")).Changed() {
 				s.updateDeviceSettings(func(st *app.Settings) { st.AcceptRemoteTasks = on })
 			}
 		})
-		prefRow(c, pal, "防止睡眠", "", func() {
+		prefRow(c, pal, tx("防止睡眠"), "", func() {
 			on := s.updates.keepAwake.Load()
-			if toggle(c, &on).Label("有任务在跑时不睡眠").Changed() {
+			if toggle(c, &on).Label(tx("有任务在跑时不睡眠")).Changed() {
 				s.setKeepAwake(on)
 			}
 		})
@@ -323,13 +323,9 @@ func (s *Shell) saveUpdateSource() {
 	go func() {
 		err := s.Updater.SetSource(src)
 		if err == nil {
-			s.settingsSave.Lock()
-			var st app.Settings
-			if st, err = s.App.Settings(); err == nil {
+			err = s.editLocalSettings(func(st *app.Settings) {
 				st.UpdateSource = src
-				err = s.App.SaveSettings(st)
-			}
-			s.settingsSave.Unlock()
+			})
 		}
 		s.reload()
 		s.post(func() {
@@ -353,33 +349,33 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 	u := &s.updates
 	version := s.Version
 	if version == "" {
-		version = "开发版"
+		version = tx("开发版")
 	}
 	canUpdate := s.Updater != nil && s.Updater.Enabled()
-	settingsGroup(c, pal, "更新", func() {
+	settingsGroup(c, pal, tx("更新"), func() {
 		if !canUpdate {
-			prefRow(c, pal, "当前版本", "", func() {
+			prefRow(c, pal, tx("当前版本"), "", func() {
 				ui.Text(c, version).FontSize(13).FontWeight(500)
 			})
 		} else {
-			prefRow(c, pal, "当前版本", "", func() {
+			prefRow(c, pal, tx("当前版本"), "", func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 					ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 						ui.Text(c, version).FontSize(13).FontWeight(500)
 						switch {
 						case u.release != nil:
-							ui.Text(c, "有新版本 "+u.release.Version).FontSize(12).TextColor(t.Accent)
+							ui.Text(c, tx("有新版本 ")+u.release.Version).FontSize(12).TextColor(t.Accent)
 						case u.delayed != nil:
 							ui.Text(c, "新版本 "+u.delayed.Version+" 还在延迟期").FontSize(12).TextColor(t.TextMuted)
 						case !u.checked.IsZero():
-							ui.Text(c, "已是最新").FontSize(12).TextColor(t.TextMuted)
+							ui.Text(c, tx("已是最新")).FontSize(12).TextColor(t.TextMuted)
 						}
 					})
 					if u.checking {
 						ui.Spinner(c)
 					}
 					busy := u.checking || u.installing
-					if usableButton(c, btnSecondary, "检查更新", !busy).Clicked() && !busy {
+					if usableButton(c, btnSecondary, tx("检查更新"), !busy).Clicked() && !busy {
 						go s.checkUpdates(context.Background())
 					}
 				})
@@ -410,22 +406,22 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 					switch {
 					case u.installed == r.Version:
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "已下载好，重启后生效。").Grow(1)
-							if button(c, btnPrimary, "重启更新").Clicked() {
+							ui.Text(c, tx("已下载好，重启后生效。")).Grow(1)
+							if button(c, btnPrimary, tx("重启更新")).Clicked() {
 								s.Updater.Relaunch()
 							}
 						})
 					case u.installing:
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Spinner(c)
-							ui.Text(c, fmt.Sprintf("正在下载 %d%%", int(u.progress*100)))
+							ui.Text(c, fmt.Sprintf(tx("正在下载 %d%%"), int(u.progress*100)))
 						})
 					default:
 						// Downloads start on their own in the 自动下载 mode;
 						// then, or after one failed, the user starts it here.
-						label := "下载"
+						label := tx("下载")
 						if u.err != "" {
-							label = "重新下载"
+							label = tx("重新下载")
 						}
 						ui.Row(c).Children(func() {
 							if button(c, btnPrimary, label).Clicked() {
@@ -511,12 +507,12 @@ func (s *Shell) updateSourceRow(c *ui.Context, pal *palette) {
 	}
 	t := c.Theme()
 	u := &s.updates
-	prefRow(c, pal, "更新源", "", func() {
+	prefRow(c, pal, tx("更新源"), "", func() {
 		ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(8).Children(func() {
 				in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Grow(1)
 				changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
-				if (usableButton(c, btnSecondary, "保存", changed).Clicked() || in.Submitted()) && changed {
+				if (usableButton(c, btnSecondary, tx("保存"), changed).Clicked() || in.Submitted()) && changed {
 					s.saveUpdateSource()
 				}
 			})
@@ -546,7 +542,7 @@ func (s *Shell) relaunchButton(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Padding(2, 0, 4).Children(func() {
-		if button(c, btnPrimary, "重启更新到 "+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + " 已下载好，重启后生效").Clicked() {
+		if button(c, btnPrimary, tx("重启更新到 ")+v).Key("relaunch-update").Grow(1).Tooltip("Alcove " + v + tx(" 已下载好，重启后生效")).Clicked() {
 			s.Updater.Relaunch()
 		}
 	})

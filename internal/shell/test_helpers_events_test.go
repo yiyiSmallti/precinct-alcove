@@ -28,6 +28,15 @@ import (
 type ev struct {
 	sid string
 	seq int
+	rt  string // the runtime the events come from, rt1 when ""
+}
+
+// runtime is the runtime e's events come from.
+func (e *ev) runtime() string {
+	if e.rt != "" {
+		return e.rt
+	}
+	return "rt1"
 }
 
 // demoModel is the model the demo's runtime names in its replies: the one the
@@ -38,11 +47,11 @@ func (e *ev) emit(s *Shell, typ string, data any) {
 	e.seq++
 	d, _ := json.Marshal(data)
 	p := fmt.Sprintf(`{"sessionId":%q,"event":{"type":%q,"seq":%d,"data":%s}}`, e.sid, typ, e.seq, d)
-	s.OnEvent("rt1", alrt.Event{Method: "session.event", Params: json.RawMessage(p)})
+	s.OnEvent(e.runtime(), alrt.Event{Method: "session.event", Params: json.RawMessage(p)})
 }
 
 func (e *ev) status(s *Shell, st string) {
-	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(fmt.Sprintf(`{"sessionId":%q,"status":%q}`, e.sid, st))})
+	s.OnEvent(e.runtime(), alrt.Event{Method: "session.status", Params: json.RawMessage(fmt.Sprintf(`{"sessionId":%q,"status":%q}`, e.sid, st))})
 }
 
 func (e *ev) user(s *Shell, text string) {

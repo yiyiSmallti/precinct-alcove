@@ -52,6 +52,7 @@ type Def struct {
 	Home        string      `json:"home"`
 	Brain       Brain       `json:"brain"`
 	Skills      []string    `json:"skills,omitempty"`
+	MCPOff      []string    `json:"mcpOff,omitempty"`
 	Tools       []string    `json:"tools,omitempty"`
 	Requires    Requires    `json:"requires,omitempty"`
 	Triggers    []Trigger   `json:"triggers,omitempty"`
@@ -88,7 +89,8 @@ type Trigger struct {
 	// Workspace is the workspace the run works in ("" lets the bot pick).
 	Workspace string `json:"workspace,omitempty"`
 	// Paused keeps the schedule from firing until the owner turns it on.
-	Paused bool `json:"paused,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
+	LocalRule string `json:"localRule,omitempty"` // device-local automation revision, never a command or secret
 }
 
 // Hands is where and with what the bot may act.
@@ -183,7 +185,7 @@ func Validate(d Def) error {
 				return fmt.Errorf("bot %s: a file trigger needs extensions", d.ID)
 			}
 		case "schedule":
-			if _, err := ParseCron(tr.Cron, tr.TZ); err != nil {
+			if _, err := ParseCron(tr.Cron, tr.TZ); err != nil && (tr.LocalRule == "" || tr.Cron != "") {
 				return fmt.Errorf("bot %s: %w", d.ID, err)
 			}
 			if strings.TrimSpace(tr.Card) == "" {
@@ -286,19 +288,7 @@ func (s *Store) Put(d Def, soul string) (Bot, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	dir := s.dir(d.ID)
-	if err := os.MkdirAll(filepath.Join(dir, "memory"), 0o700); err != nil {
-		return Bot{}, err
-	}
-	if soul != "" {
-		if err := fsutil.WriteFile(filepath.Join(dir, "SOUL.md"), []byte(soul), 0o600); err != nil {
-			return Bot{}, err
-		}
-	}
-	if err := fsutil.WriteJSON(filepath.Join(dir, "bot.json"), d, 0o600); err != nil {
-		return Bot{}, err
-	}
-	return s.Get(d.ID)
+	return s.putLocked(d, soul)
 }
 
 // SetSoul replaces a bot's SOUL.md.

@@ -51,13 +51,11 @@ func (t TipsSettings) WithDismissed(tipID string) TipsSettings {
 	return next
 }
 
-// NotificationsOn reports whether desktop notifications are enabled (default true).
+// NotificationsOn reports whether desktop notifications are enabled: both
+// the legacy switch and the detailed notification settings must allow them.
 func (st Settings) NotificationsOn() bool {
-	return st.NotificationsEnabled == nil || *st.NotificationsEnabled
+	return (st.NotificationsEnabled == nil || *st.NotificationsEnabled) && st.Notifications.Resolve().Enabled
 }
-
-// BoolPtr returns a pointer to v (for tri-state bool settings).
-func BoolPtr(v bool) *bool { return &v }
 
 // EffectiveUpdateChannel returns the normalized release channel ("stable" or "prerelease").
 func (st Settings) EffectiveUpdateChannel() string {
