@@ -1293,6 +1293,9 @@ func failureHead(why string) string {
 	return "这一轮出错了"
 }
 
+// StoppedByUser is what a turn the user stopped says.
+const StoppedByUser = "你停下了这一轮"
+
 // notice is what a turn that ended other than completed says: what
 // happened and, in "（…）", why, when dsh says. The conversation shows the
 // why under what happened; a plugin's session gets the whole line as its
@@ -1318,7 +1321,7 @@ func (r turnEnd) notice() string {
 		}
 		switch by.Kind {
 		case "user":
-			head = "你停下了这一轮"
+			head = StoppedByUser
 		case "parent":
 			head = "上级任务停下了这一轮"
 		case "disposed":
