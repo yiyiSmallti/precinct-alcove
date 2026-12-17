@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -188,5 +189,82 @@ func TestOneSlip(t *testing.T) {
 		if oneSlip(w, "theme") {
 			t.Errorf("%s taken", w)
 		}
+	}
+}
+
+// A tracked repository larger than the non-git walk cap must still be searched
+// as a whole: the cap only bounds a folder walked on disk.
+func TestPaletteFilesKeepLargeGitRepository(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src", "renderer")
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxListFiles + 5 {
+		if err := os.WriteFile(filepath.Join(src, fmt.Sprintf("f%05d.go", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "zz"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "zz", "needle.go"), []byte("package zz\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	files, truncated, err := listFiles(t.Context(), dir)
+	if err != nil || truncated || len(files) != maxListFiles+6 {
+		t.Fatalf("git listing: %d truncated=%v %v", len(files), truncated, err)
+	}
+	s, _ := newShell(t)
+	s.openPalette()
+	hits, err := s.fileSource(dir)(t.Context(), "", "needle.go")
+	if err != nil || len(hits) != 1 || hits[0].ID != "zz/needle.go" {
+		t.Fatalf("large repo search: %v %v", hits, err)
+	}
+}
+
+// A non-git folder cut off by the walk caps still returns what it read and
+// tells the palette its listing is incomplete.
+func TestPaletteNonGitListingReportsTruncation(t *testing.T) {
+	dir := t.TempDir()
+	for i := range maxListFiles + 5 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%05d.go", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "zz-needle.go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files, truncated, err := listFiles(t.Context(), dir)
+	if err != nil || !truncated || len(files) != maxListFiles {
+		t.Fatalf("non-git listing: %d truncated=%v %v", len(files), truncated, err)
+	}
+	s, tt := newShell(t)
+	taskPage(t, s, dir)
+	tt.Frame()
+	s.mu.Lock()
+	s.openPalette()
+	s.palette.query = "zz-needle"
+	s.mu.Unlock()
+	tt.Frame()
+	until(t, tt, s, func() bool { return s.palette.lookup != nil && s.palette.lookup.pending == 0 })
+	tt.Frame()
+	if !tt.HasText("文件列表已截断") {
+		t.Fatalf("truncation hint missing: %v", tt.Texts())
+	}
+	// A query matching kept files still shows the hint beside them.
+	s.mu.Lock()
+	s.palette.query = "f00001"
+	s.mu.Unlock()
+	tt.Frame()
+	until(t, tt, s, func() bool { return s.palette.lookup != nil && s.palette.lookup.pending == 0 })
+	tt.Frame()
+	if !tt.HasText("f00001.go") || !tt.HasText("文件列表已截断") {
+		t.Fatalf("partial search hint with results missing: %v", tt.Texts())
 	}
 }

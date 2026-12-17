@@ -388,6 +388,9 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 							run = cmd.run
 						}
 					}
+					if lookup := s.palette.lookup; lookup != nil && lookup.notice != "" && len(list) > 0 {
+						ui.Text(c, lookup.notice).FontSize(11.5).TextColor(t.TextMuted).Padding(8, 12)
+					}
 					s.palette.reveal = false
 				})
 			})

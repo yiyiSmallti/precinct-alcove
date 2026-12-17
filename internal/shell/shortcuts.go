@@ -327,7 +327,7 @@ func (s *Shell) shortcuts(c *ui.Context) {
 		return
 	}
 	for _, d := range windowShortcuts {
-		if d.id == "answer" && s.slipTarget == nil || d.id == "undo" && s.pendingUndo == nil {
+		if d.id == "answer" && s.slipTarget == nil || d.id == "undo" && s.pendingUndo == nil || d.id == "find" && s.page != PageTasks {
 			continue
 		}
 		for _, k := range s.keys.bindings(d) {

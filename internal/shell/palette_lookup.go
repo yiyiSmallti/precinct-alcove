@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -74,7 +75,12 @@ func (s *Shell) lookupPalette() []command {
 				}
 				search.pending--
 				if err != nil {
-					search.notice = label + "搜索失败"
+					var partial *palettePartial
+					if errors.As(err, &partial) {
+						search.notice = partial.notice
+					} else {
+						search.notice = label + "搜索失败"
+					}
 				}
 				for _, hit := range hits[:min(40, len(hits))] {
 					if hit.Open == nil || hit.Title == "" || hit.ID == "" {
@@ -112,19 +118,26 @@ type paletteCache struct {
 	mu      sync.Mutex
 	texts   map[string][]string // a saved conversation's messages, by document
 	files   map[string][]string // a folder's files, relative and slashed
+	partial map[string]bool     // the folder's listing was truncated
 	pending map[string]*fileListJob
 }
 
 // fileListJob is one folder listing shared by the queries typed while it runs:
 // a canceled query doesn't restart a big folder's walk for the next letter.
 type fileListJob struct {
-	done  chan struct{}
-	files []string
-	err   error
+	done    chan struct{}
+	files   []string
+	partial bool
+	err     error
 }
 
+// palettePartial reports a source's results are usable but incomplete.
+type palettePartial struct{ notice string }
+
+func (e *palettePartial) Error() string { return e.notice }
+
 func newPaletteCache() *paletteCache {
-	return &paletteCache{texts: map[string][]string{}, files: map[string][]string{}, pending: map[string]*fileListJob{}}
+	return &paletteCache{texts: map[string][]string{}, files: map[string][]string{}, partial: map[string]bool{}, pending: map[string]*fileListJob{}}
 }
 
 func (p *paletteCache) messages(doc chatDocument) []string {
@@ -151,22 +164,23 @@ const (
 	maxListTime    = 2 * time.Second
 )
 
-func (p *paletteCache) list(ctx context.Context, dir string) ([]string, error) {
+func (p *paletteCache) list(ctx context.Context, dir string) ([]string, bool, error) {
 	if p == nil {
 		return listFiles(ctx, dir)
 	}
 	p.mu.Lock()
 	if files, ok := p.files[dir]; ok {
+		partial := p.partial[dir]
 		p.mu.Unlock()
-		return files, nil
+		return files, partial, nil
 	}
 	if job := p.pending[dir]; job != nil {
 		p.mu.Unlock()
 		select {
 		case <-job.done:
-			return job.files, job.err
+			return job.files, job.partial, job.err
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 	}
 	if p.pending == nil {
@@ -180,50 +194,56 @@ func (p *paletteCache) list(ctx context.Context, dir string) ([]string, error) {
 		// and entry limits, so the next letter waits on the same walk.
 		lctx, cancel := context.WithTimeout(context.Background(), maxListTime)
 		defer cancel()
-		files, err := listFiles(lctx, dir)
+		files, partial, err := listFiles(lctx, dir)
 		p.mu.Lock()
 		if err == nil {
 			p.files[dir] = files
+			if partial {
+				if p.partial == nil {
+					p.partial = map[string]bool{}
+				}
+				p.partial[dir] = true
+			}
 		}
-		job.files, job.err = files, err
+		job.files, job.partial, job.err = files, partial, err
 		delete(p.pending, dir)
 		p.mu.Unlock()
 		close(job.done)
 	}()
 	select {
 	case <-job.done:
-		return job.files, job.err
+		return job.files, job.partial, job.err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 }
 
 // listFiles lists a folder's files: what git doesn't ignore in a repository,
 // elsewhere everything but hidden files. Links and dependency trees are not
-// entered. A folder too big to list in maxListTime is returned in part.
-func listFiles(ctx context.Context, dir string) ([]string, error) {
+// entered. A non-git folder too big to list in maxListTime or its caps is
+// returned in part with truncated set. A repository is never cut down before
+// matching, so a large tracked tree stays searchable.
+func listFiles(ctx context.Context, dir string) ([]string, bool, error) {
 	return listFilesLimited(ctx, dir, maxListFiles, maxListEntries)
 }
 
-func listFilesLimited(ctx context.Context, dir string, maxFiles, maxEntries int) ([]string, error) {
+func listFilesLimited(ctx context.Context, dir string, maxFiles, maxEntries int) (files []string, truncated bool, err error) {
 	// The folder's own config must not get to run its file monitor.
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
 	cmd.Dir = dir
 	if out, err := cmd.Output(); err == nil {
-		var files []string
 		for _, rel := range strings.Split(string(out), "\x00") {
 			if rel != "" && !strings.Contains("/"+rel, "/node_modules/") {
 				files = append(files, rel)
-				if len(files) >= maxFiles {
-					break
-				}
 			}
 		}
-		return files, nil
+		return files, false, nil
 	}
-	var files []string
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
 	visited := 0
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -237,7 +257,8 @@ func listFilesLimited(ctx context.Context, dir string, maxFiles, maxEntries int)
 			return nil
 		}
 		visited++
-		if visited > maxEntries || len(files) >= maxFiles {
+		if visited > maxEntries {
+			truncated = true
 			return fs.SkipAll
 		}
 		if d.IsDir() {
@@ -249,15 +270,19 @@ func listFilesLimited(ctx context.Context, dir string, maxFiles, maxEntries int)
 		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
 			return nil
 		}
+		if len(files) >= maxFiles {
+			truncated = true
+			return fs.SkipAll
+		}
 		if rel, err := filepath.Rel(dir, path); err == nil {
 			files = append(files, filepath.ToSlash(rel))
 		}
 		return nil
 	})
-	if err == context.DeadlineExceeded {
-		return files, nil
+	if errors.Is(err, context.DeadlineExceeded) {
+		return files, true, nil
 	}
-	return files, err
+	return files, truncated, err
 }
 
 // fileSource matches paths relative to the active task's worktree, those
@@ -267,9 +292,13 @@ func (s *Shell) fileSource(dir string) PaletteSource {
 	cache := s.palette.cache
 	return func(ctx context.Context, ws, q string) ([]PaletteHit, error) {
 		words := strings.Fields(strings.ToLower(filepath.ToSlash(q)))
-		files, err := cache.list(ctx, dir)
+		files, partial, err := cache.list(ctx, dir)
 		if err != nil {
 			return nil, err
+		}
+		var notice error
+		if partial {
+			notice = &palettePartial{notice: "目录较大，文件列表已截断，只搜索了部分文件"}
 		}
 		var tiers [4][]string
 		for i, rel := range files {
@@ -311,7 +340,7 @@ func (s *Shell) fileSource(dir string) PaletteSource {
 				}
 			}})
 		}
-		return hits, nil
+		return hits, notice
 	}
 }
 

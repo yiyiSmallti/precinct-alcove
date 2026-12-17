@@ -200,3 +200,33 @@ func TestShortcutFile(t *testing.T) {
 		t.Error("an unchanged command counts as changed")
 	}
 }
+
+// The board's find shortcut only claims its key on the board; in the file
+// editor ⌘F / Ctrl+F still opens the editor's own find bar.
+func TestEditorFindReceivesShortcut(t *testing.T) {
+	s, tt := newShell(t)
+	defer s.ClosePreviewServer()
+	tt.SetSize(1280, 860)
+	v, dir := editWS(t, s, tt, map[string]string{"main.go": "package main\n"})
+	file := filepath.Join(dir, "main.go")
+	openTreeFile(t, tt, "main.go")
+	until(t, tt, s, func() bool { return s.previewOf(v) != nil && s.previewOf(v).path == file })
+	tt.Frame()
+	if err := tt.Click("编辑"); err != nil {
+		t.Fatalf("no 编辑 on a text file: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if s.previewOf(v).edit == nil {
+		t.Fatalf("the file is not being edited; texts: %v", tt.Texts())
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if !tt.Focused("Find") && !tt.Focused("查找") {
+		t.Fatalf("editor find bar did not take the key; texts: %v", tt.Texts())
+	}
+	tt.Type("main")
+	tt.Frame()
+	if s.previewOf(v).edit.buf.Modified() {
+		t.Fatal("typing in the find bar changed the buffer")
+	}
+}

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -221,13 +222,23 @@ func TestPaletteFileListingIsBoundedAndShared(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	files, err := listFilesLimited(t.Context(), dir, 5, 100)
-	if err != nil || len(files) != 5 {
-		t.Fatalf("file cap: %d %v", len(files), err)
+	files, truncated, err := listFilesLimited(t.Context(), dir, 5, 100)
+	if err != nil || len(files) != 5 || !truncated {
+		t.Fatalf("file cap: %d %v %v", len(files), truncated, err)
 	}
-	files, err = listFilesLimited(t.Context(), dir, 100, 3)
-	if err != nil || len(files) > 3 {
-		t.Fatalf("entry cap: %d %v", len(files), err)
+	files, truncated, err = listFilesLimited(t.Context(), dir, 100, 3)
+	if err != nil || len(files) > 3 || !truncated {
+		t.Fatalf("entry cap: %d %v %v", len(files), truncated, err)
+	}
+	files, truncated, err = listFilesLimited(t.Context(), dir, 100, 100)
+	if err != nil || len(files) != 12 || truncated {
+		t.Fatalf("complete listing marked truncated: %d %v %v", len(files), truncated, err)
+	}
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	files, truncated, err = listFilesLimited(expired, dir, 100, 100)
+	if !errors.Is(err, context.DeadlineExceeded) || files != nil || truncated {
+		t.Fatalf("expired listing: %v %v %v", files, truncated, err)
 	}
 
 	s, _ := newShell(t)
@@ -236,7 +247,7 @@ func TestPaletteFileListingIsBoundedAndShared(t *testing.T) {
 	cancel()
 	// A superseded query may return before the listing, but the shared walk
 	// still finishes and fills the cache for the next letter.
-	_, _ = s.palette.cache.list(ctx, dir)
+	_, _, _ = s.palette.cache.list(ctx, dir)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		s.palette.cache.mu.Lock()
@@ -250,8 +261,8 @@ func TestPaletteFileListingIsBoundedAndShared(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	got, err := s.palette.cache.list(t.Context(), dir)
-	if err != nil || len(got) != 12 {
-		t.Fatalf("cached listing: %d %v", len(got), err)
+	got, partial, err := s.palette.cache.list(t.Context(), dir)
+	if err != nil || len(got) != 12 || partial {
+		t.Fatalf("cached listing: %d %v %v", len(got), partial, err)
 	}
 }
