@@ -6,7 +6,8 @@
 // netstat as its fallback, Windows reads netstat and its process table, and
 // Linux reads /proc. Attribution prefers a process's working directory, then
 // a workspace path in its command line; a listener descended from one of
-// Alcove's terminal processes also belongs to that terminal's task.
+// Alcove's terminal processes, or (on Windows) carrying its session in the
+// environment, also belongs to that terminal's task.
 package ports
 
 import (
@@ -100,7 +101,11 @@ type RawPort struct {
 	ProcessName string
 	CommandLine string
 	Cwd         string
-	SocketID    string
+	// Session is the terminal session (a task's id) named in the process's
+	// environment, where the platform's scan reads it (Windows, whose
+	// terminals do not tell their process).
+	Session  string
+	SocketID string
 }
 
 // Process is what the operating system tells us about one process.
@@ -122,8 +127,11 @@ type ScanRequest struct {
 
 // KillRequest asks to stop the process listening on a port.
 type KillRequest struct {
-	PID        int
-	Port       int
+	PID  int
+	Port int
+	// HostPID is the resident host a window is attached to, 0 for none: it
+	// is Alcove too, and is not stopped.
+	HostPID    int
 	Targets    []Target
 	Advertised *URLWatcher
 }

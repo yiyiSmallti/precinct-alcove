@@ -42,6 +42,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/ports"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -701,9 +702,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	if conn != nil {
 		opts.Conn = conn
-		conn.SetOnOutput(func(chunk []byte) {
-			s.portTerminalOutput(wsID, taskID, ptyID, chunk)
-		})
+		conn.SetOnOutput(s.portTerminalOutput(ptyID))
 	}
 	term, err = vterm.New(opts)
 	if err != nil {
@@ -719,15 +718,10 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	ts.ptyID = ptyID
 	s.portBindTerminal(wsID, taskID, ptyID)
 	if conn != nil {
-		c := conn
-		go func() {
-			<-c.Exited()
-			if pid := c.Pid(); pid > 0 {
-				s.portNoteTerminalPID(wsID, taskID, ptyID, pid)
-			}
-		}()
+		go s.portTrackProgram(conn, wsID, taskID, ptyID)
 	} else {
-		go s.portWatchTerminalScreen(term, wsID, taskID, ptyID)
+		output := s.portTerminalOutput(ptyID)
+		go ports.WatchScreen(term.Done(), term.Text, func(found string) { output([]byte(found)) })
 	}
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).

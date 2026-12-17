@@ -4,6 +4,8 @@ package ports
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,17 +50,11 @@ func scanPlatform(ctx context.Context, req ScanRequest) platformListeningScan {
 			pids = append(pids, pid)
 		}
 		sort.Ints(pids)
-		pidText := make([]string, 0, len(pids))
-		for _, pid := range pids {
-			pidText = append(pidText, strconv.Itoa(pid))
-		}
-		cwdOut, cwdErrOut, cwdErr := runScanCommand(ctx, "/usr/sbin/lsof",
-			"-O", "-b", "-w", "-a", "-p", strings.Join(pidText, ","), "-d", "cwd", "-Fn")
-		if cwdErr == nil || noOutputExit(cwdErr, cwdOut, cwdErrOut) {
-			cwdByPID = ParseLsofCwdOutput(cwdOut)
-		} else {
+		folders, ok := darwinFolders(ctx, pids)
+		if !ok {
 			metadataAvailable = false
 		}
+		cwdByPID = folders
 	}
 	if req.RequireMetadata && !metadataAvailable {
 		return platformListeningScan{unavailable: "无法读取进程信息"}
@@ -79,4 +75,22 @@ func scanPlatform(ctx context.Context, req ScanRequest) platformListeningScan {
 		}
 	}
 	return platformListeningScan{raw: raw, procs: procs, metadataAvailable: metadataAvailable}
+}
+
+// darwinFolders reads the working directories of pids; false when lsof could
+// not be run.
+func darwinFolders(ctx context.Context, pids []int) (map[int]string, bool) {
+	list := make([]string, 0, len(pids))
+	for _, pid := range pids {
+		list = append(list, strconv.Itoa(pid))
+	}
+	out, _, err := runScanCommand(ctx, "/usr/sbin/lsof",
+		"-O", "-b", "-w", "-a", "-p", strings.Join(list, ","), "-d", "cwd", "-Fn")
+	// lsof exits 1 when one of the processes is gone by now, having printed
+	// the folders of the rest.
+	var exit *exec.ExitError
+	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+		return map[int]string{}, false
+	}
+	return ParseLsofCwdOutput(out), true
 }

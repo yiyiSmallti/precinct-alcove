@@ -31,6 +31,7 @@ func runScanCommand(ctx context.Context, name string, args ...string) (string, s
 	commandCtx, cancel := context.WithTimeout(ctx, scanCommandTimeout)
 	defer cancel()
 	command := exec.CommandContext(commandCtx, name, args...)
+	hideConsole(command)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr

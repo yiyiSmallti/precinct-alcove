@@ -113,6 +113,7 @@ type hostTerm struct {
 	ledgerFrom  int
 	ledgerUntil int64
 	ledgerReady bool
+	ports       *hostTermPorts // what it tells the port panel
 }
 
 // hostLedger is a session's queue of ledger writes. Its drain is counted in
@@ -338,6 +339,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		}
 		opts = vterm.Options{Conn: conn}
 	}
+	t.ports = newHostTermPorts(conn)
 	opts.OnExit = func(code int) {
 		<-launched
 		if !started {
@@ -357,6 +359,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", err
 	}
 	t.term, t.hooks = term, server
+	t.ports.watch(term)
 	if conn != nil {
 		t.gone, t.code = conn.Exited, conn.ExitCode
 	}

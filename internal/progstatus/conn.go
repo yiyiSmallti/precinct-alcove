@@ -52,16 +52,18 @@ func NewConn(command []string, dir string, env []string, onReport func(Report)) 
 		dir, _ = os.UserHomeDir()
 	}
 	c := &Conn{launch: pty.Options{Path: path, Args: args, Dir: dir, Env: environment(env)}, onReport: onReport, started: make(chan struct{})}
+	c.mu.Lock() // the timer's own start reads c.timer
+	defer c.mu.Unlock()
 	c.timer = time.AfterFunc(500*time.Millisecond, func() { c.start(80, 24, 0, 0) })
 	return c, nil
 }
 
 func (c *Conn) start(cols, rows, w, h int) {
 	c.once.Do(func() {
-		c.timer.Stop()
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		defer close(c.started)
+		c.timer.Stop()
 		if c.closed {
 			c.err = io.EOF
 			return
@@ -130,6 +132,9 @@ func (c *Conn) SetOnOutput(fn func([]byte)) {
 	c.onOutput = fn
 	c.mu.Unlock()
 }
+
+// Started is closed once the program started, or was kept from starting.
+func (c *Conn) Started() <-chan struct{} { return c.started }
 
 // Pid is the program's process id, 0 before it started.
 func (c *Conn) Pid() int {

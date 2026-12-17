@@ -16,7 +16,15 @@ func scanPlatform(ctx context.Context, req ScanRequest) platformListeningScan {
 	}
 	raw := ParseNetstatListeningOutput(netOut)
 	procs, metadataOK := windowsProcessTable(ctx)
+	type processContext struct{ cwd, session string }
+	contexts := map[int]processContext{}
 	for i := range raw {
+		pc, read := contexts[raw[i].PID]
+		if !read {
+			pc.cwd, pc.session = windowsProcessContext(raw[i].PID)
+			contexts[raw[i].PID] = pc
+		}
+		raw[i].Cwd, raw[i].Session = pc.cwd, pc.session
 		if info, ok := procs[raw[i].PID]; ok {
 			raw[i].ProcessName = info.Name
 			raw[i].CommandLine = info.CommandLine

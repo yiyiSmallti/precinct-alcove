@@ -201,6 +201,20 @@ func terminalTargetFor(pid int, procs map[int]Process, terminal map[int]int, tar
 	return nil
 }
 
+// sessionTargetFor is the task whose terminal session a process carries.
+func sessionTargetFor(session string, targets []Target) *Target {
+	if session == "" {
+		return nil
+	}
+	for i := range targets {
+		if targets[i].TaskID == session {
+			t := targets[i]
+			return &t
+		}
+	}
+	return nil
+}
+
 func ownerFor(t Target, confidence Confidence) *Owner {
 	workspaceName := t.WorkspaceName
 	displayName := t.DisplayName
@@ -251,6 +265,9 @@ func Attribute(raw []RawPort, procs map[int]Process, targets []Target) []Port {
 		}
 
 		chain := terminalTargetFor(r.PID, procs, terminal, targets)
+		if chain == nil {
+			chain = sessionTargetFor(r.Session, targets)
+		}
 		var chosen *Target
 		var confidence Confidence
 

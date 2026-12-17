@@ -49,7 +49,7 @@ func Kill(req KillRequest) error {
 	if found.PID <= 0 {
 		return errors.New("不知道占用端口的是哪个进程")
 	}
-	if found.PID == selfPID() {
+	if found.PID == selfPID() || found.PID == req.HostPID {
 		return errors.New("不能结束 Alcove 自己")
 	}
 	if err := killTerminate(found.PID); err != nil {

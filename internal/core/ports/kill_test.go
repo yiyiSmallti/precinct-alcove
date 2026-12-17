@@ -64,3 +64,15 @@ func TestKillUnavailableScan(t *testing.T) {
 		t.Errorf("unavailable scan error = %v", err)
 	}
 }
+
+func TestKillSparesTheResidentHost(t *testing.T) {
+	origScan, origTerminate := killScan, killTerminate
+	t.Cleanup(func() { killScan, killTerminate = origScan, origTerminate })
+	killTerminate = func(pid int) error { t.Errorf("stopped %d", pid); return nil }
+	killScan = func(context.Context, ScanRequest) Result {
+		return Result{Ports: []Port{{Port: 3000, PID: 123, Kind: KindWorkspace, Owner: &Owner{WorkspaceID: "ws1"}}}}
+	}
+	if err := Kill(KillRequest{PID: 123, Port: 3000, HostPID: 123}); err == nil || !strings.Contains(err.Error(), "Alcove") {
+		t.Errorf("error = %v", err)
+	}
+}

@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/ports"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
 )
 
 // portsState is the 端口 panel's state: the last scan, the pages read from
@@ -34,11 +34,18 @@ type portsState struct {
 	toastVer    uint64
 	terminalPID map[string][]int
 	terminalPTY map[string]string
+	host        portHostState
+	skipped     bool // a scan was due while the window showed another computer
 	scanTimer   *time.Timer
 	scanFn      func(context.Context, ports.ScanRequest) ports.Result
 	killFn      func(ports.KillRequest) error
 	probeFn     func(context.Context, string, int, ports.Protocol) (ports.PageProbe, bool)
 }
+
+const (
+	portScanEvery = 20 * time.Second
+	portHostEvery = 2 * time.Second
+)
 
 type portProbe struct {
 	probe ports.PageProbe
@@ -68,9 +75,11 @@ func (s *Shell) StartPorts(ctx context.Context) {
 	s.mu.Unlock()
 	go func() {
 		s.portScanNow()
-		ticker := time.NewTicker(20 * time.Second)
+		// The resident host's terminals are asked more often than the
+		// computer is scanned: an address they print asks for a scan.
+		ticker := time.NewTicker(portHostEvery)
 		defer ticker.Stop()
-		for {
+		for last := time.Now(); ; {
 			select {
 			case <-ctx.Done():
 				return
@@ -78,7 +87,13 @@ func (s *Shell) StartPorts(ctx context.Context) {
 				if s.quitting.Load() {
 					return
 				}
-				s.portScanNow()
+				s.portSyncHost(ctx)
+				s.mu.Lock()
+				if back := s.ports.skipped && !s.portsAway(); back || time.Since(last) >= portScanEvery {
+					last = time.Now()
+					s.portKickScanLocked()
+				}
+				s.mu.Unlock()
 			}
 		}
 	}()
@@ -121,6 +136,10 @@ func (s *Shell) portKickScanLocked() {
 	if s.quitting.Load() {
 		return
 	}
+	if s.portsAway() {
+		s.ports.skipped = true
+		return
+	}
 	if s.ports.scanning {
 		s.ports.scanAgain = true
 		return
@@ -132,12 +151,18 @@ func (s *Shell) portKickScanLocked() {
 
 func (s *Shell) portRunScan() {
 	for {
+		s.portSyncHost(context.Background())
 		s.mu.Lock()
 		if !s.ports.scanning {
 			s.mu.Unlock()
 			return
 		}
-		s.ports.scanAgain = false
+		if s.portsAway() { // switched meanwhile
+			s.ports.scanning, s.ports.scanAgain, s.ports.skipped = false, false, true
+			s.mu.Unlock()
+			return
+		}
+		s.ports.scanAgain, s.ports.skipped = false, false
 		req := ports.ScanRequest{Targets: s.portTargetsLocked(), Advertised: s.ports.watcher}
 		fn := s.ports.scanFn
 		s.mu.Unlock()
@@ -190,7 +215,7 @@ func (s *Shell) portTargetsLocked() []ports.Target {
 				title := taskTitle(tk)
 				targets = append(targets, ports.Target{
 					WorkspaceID: w.ID, WorkspaceName: name, TaskID: tk.meta.ID, TaskName: title,
-					DisplayName: title, Path: taskDir(v, tk), TerminalPIDs: s.ports.terminalPID[key],
+					DisplayName: title, Path: taskDir(v, tk), TerminalPIDs: s.portTerminalPIDs(key),
 				})
 			}
 		}
@@ -210,7 +235,7 @@ func (s *Shell) portTargetsLocked() []ports.Target {
 			}
 			targets = append(targets, ports.Target{
 				WorkspaceID: w.ID, WorkspaceName: name, TaskID: t.ID, TaskName: title,
-				DisplayName: title, Path: dir, TerminalPIDs: s.ports.terminalPID[key],
+				DisplayName: title, Path: dir, TerminalPIDs: s.portTerminalPIDs(key),
 			})
 		}
 	}
@@ -391,6 +416,12 @@ func (s *Shell) portBindTerminal(wsID, taskID, ptyID string) {
 	delete(s.ports.terminalPID, key)
 }
 
+// portTrackProgram records the process of a terminal's program as it starts.
+func (s *Shell) portTrackProgram(conn *progstatus.Conn, wsID, taskID, ptyID string) {
+	<-conn.Started()
+	s.portNoteTerminalPID(wsID, taskID, ptyID, conn.Pid())
+}
+
 // portNoteTerminalPID records the process a terminal runs so listeners it
 // started can be traced back to the task.
 func (s *Shell) portNoteTerminalPID(wsID, taskID, ptyID string, pid int) {
@@ -423,58 +454,28 @@ func (s *Shell) portReleaseTerminal(wsID, taskID, ptyID string) {
 	key := portTaskKey(wsID, taskID)
 	if s.ports.terminalPTY[key] == ptyID {
 		delete(s.ports.terminalPTY, key)
+		delete(s.ports.terminalPID, key)
 	}
-	delete(s.ports.terminalPID, key)
 }
 
-// portTerminalOutput feeds a terminal's output to the URL watcher.
-func (s *Shell) portTerminalOutput(wsID, taskID, ptyID string, chunk []byte) {
-	if len(chunk) == 0 || ptyID == "" {
-		return
-	}
-	s.mu.Lock()
+// portTerminalOutput is what takes a terminal's output for the URL watcher.
+// It runs on the terminal's reading goroutine and leaves s.mu alone, so a
+// busy window does not hold up the program. What comes before
+// portBindTerminal is kept until then. Call with s.mu held.
+func (s *Shell) portTerminalOutput(ptyID string) func([]byte) {
 	s.portEnsureWatcherLocked()
 	w := s.ports.watcher
-	s.mu.Unlock()
-	if wsID != "" {
-		w.BindPTY(ptyID, wsID)
-	}
-	w.Ingest(ptyID, string(chunk))
-}
-
-// portWatchTerminalScreen keeps a Windows terminal's visible text feeding
-// the URL watcher, since it has no pty connection to read.
-func (s *Shell) portWatchTerminalScreen(term *vterm.Terminal, wsID, taskID, ptyID string) {
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-	prev := ""
-	done := term.Done()
-	for {
-		select {
-		case <-done:
-			return
-		case <-ticker.C:
-			if s.quitting.Load() {
-				return
-			}
-			cur := term.Text()
-			if cur == prev {
-				continue
-			}
-			diff := cur
-			if strings.HasPrefix(cur, prev) {
-				diff = cur[len(prev):]
-			}
-			prev = cur
-			if diff != "" {
-				s.portTerminalOutput(wsID, taskID, ptyID, []byte(diff))
-			}
-		}
-	}
+	return func(chunk []byte) { w.Ingest(ptyID, string(chunk)) }
 }
 
 func (s *Shell) portsPanel(c *ui.Context, pal *palette, v *wsView) {
-	if s.ports.lastScan.IsZero() && !s.ports.scanning && (s.ports.started || s.ports.scanFn != nil) {
+	if s.portsAway() {
+		paneBody(c, "side-ports", 8, func() {
+			ui.Text(c, "端口面板只显示这台电脑上的端口，切回本机后可以查看。").FontSize(12).TextColor(pal.subtle)
+		})
+		return
+	}
+	if (s.ports.lastScan.IsZero() || s.ports.skipped) && !s.ports.scanning && (s.ports.started || s.ports.scanFn != nil) {
 		s.portKickScanLocked()
 	}
 	paneBody(c, "side-ports", 8, func() {
@@ -768,14 +769,19 @@ func (s *Shell) openPortInApp(v *wsView, p ports.Port) {
 
 func (s *Shell) portKill(p ports.Port) {
 	s.mu.Lock()
+	if s.portsAway() {
+		s.mu.Unlock()
+		s.now(func() { s.notice = "窗口正显示另一台电脑，没有结束本机的进程。" })
+		return
+	}
 	targets := s.portTargetsLocked()
-	watcher := s.ports.watcher
+	watcher, host := s.ports.watcher, s.ports.host.hostP
 	fn := s.ports.killFn
 	s.mu.Unlock()
 	if fn == nil {
 		fn = ports.Kill
 	}
-	err := fn(ports.KillRequest{PID: p.PID, Port: p.Port, Targets: targets, Advertised: watcher})
+	err := fn(ports.KillRequest{PID: p.PID, Port: p.Port, HostPID: host, Targets: targets, Advertised: watcher})
 	if err != nil {
 		s.now(func() { s.notice = err.Error() })
 		return
@@ -810,7 +816,7 @@ func (s *Shell) openPortsForWorkspace(wsID string) {
 // under the title bar.
 func (s *Shell) portToast(c *ui.Context, pal *palette) {
 	tp := s.ports.toast
-	if tp == nil {
+	if tp == nil || s.portsAway() {
 		return
 	}
 	top := float32(gutter + 72)

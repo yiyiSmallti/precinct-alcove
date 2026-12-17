@@ -250,7 +250,10 @@ func TestPortsTerminalURLsAndTargets(t *testing.T) {
 		t.Fatalf("task target missing: %+v", targets)
 	}
 
-	s.portTerminalOutput("w1", "chat-term", "pty-test", []byte("ready at http://localhost:5173\n"))
+	s.mu.Lock()
+	output := s.portTerminalOutput("pty-test")
+	s.mu.Unlock()
+	output([]byte("ready at http://localhost:5173\n"))
 	s.mu.Lock()
 	watcher := s.ports.watcher
 	s.mu.Unlock()

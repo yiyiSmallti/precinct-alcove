@@ -1,6 +1,9 @@
 package ports
 
-import "testing"
+import (
+	"testing"
+	"unicode/utf16"
+)
 
 func TestAttribute(t *testing.T) {
 	targets := []Target{
@@ -74,5 +77,49 @@ func TestContainerProcessDetection(t *testing.T) {
 	}
 	if IsContainerProcess("node", "node server.js") {
 		t.Error("node flagged as container")
+	}
+}
+
+func TestAttributeByTerminalSession(t *testing.T) {
+	targets := []Target{
+		{WorkspaceID: "ws1", WorkspaceName: "alpha", DisplayName: "alpha", Path: "/work/alpha"},
+		{WorkspaceID: "ws1", WorkspaceName: "alpha", TaskID: "term-1", TaskName: "shell", DisplayName: "shell", Path: "/work/alpha"},
+	}
+	got := Attribute([]RawPort{
+		{Host: "127.0.0.1", Port: 3000, PID: 10, CommandLine: "node server.js", Cwd: "/work/alpha", Session: "term-1"},
+		{Host: "127.0.0.1", Port: 4000, PID: 11, CommandLine: "python -m http.server", Cwd: "/elsewhere", Session: "term-1"},
+		{Host: "127.0.0.1", Port: 5000, PID: 12, CommandLine: "node x.js", Cwd: "/elsewhere", Session: "another-alcove"},
+	}, nil, targets)
+	byPort := map[int]Port{}
+	for _, p := range got {
+		byPort[p.Port] = p
+	}
+	if o := byPort[3000].Owner; o == nil || o.TaskID != "term-1" || o.Confidence != ConfidenceCwd {
+		t.Errorf("in the workspace: %+v", o)
+	}
+	if o := byPort[4000].Owner; o == nil || o.TaskID != "term-1" || o.Confidence != ConfidenceProcess {
+		t.Errorf("outside the workspace: %+v", o)
+	}
+	if p := byPort[5000]; p.Kind != KindExternal {
+		t.Errorf("an unknown session was claimed: %+v", p)
+	}
+}
+
+func TestSessionFromEnvironment(t *testing.T) {
+	block := func(entries ...string) []uint16 {
+		var out []uint16
+		for _, e := range entries {
+			out = append(append(out, utf16.Encode([]rune(e))...), 0)
+		}
+		return append(out, 0)
+	}
+	if got := sessionFromEnvironment(append(block(`=C:=C:\项目`, "PATH=x", sessionEnv+"=term-9"), 'j', 'u', 'n', 'k')); got != "term-9" {
+		t.Errorf("got %q", got)
+	}
+	if got := sessionFromEnvironment(block("PATH=x")); got != "" {
+		t.Errorf("without one: %q", got)
+	}
+	if got := sessionFromEnvironment(append(block("A=1"), utf16.Encode([]rune(sessionEnv+"=stale"))...)); got != "" {
+		t.Errorf("read past the end: %q", got)
 	}
 }
