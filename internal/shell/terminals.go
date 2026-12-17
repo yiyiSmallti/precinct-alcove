@@ -18,8 +18,8 @@ package shell
 //     its own process is gone (one terminal per session record);
 //   - Alcove's own variables or API keys leak into the user's program:
 //     termsess.Launch unsets them before exec;
-//   - quitting Alcove leaves programs running: quitting asks, then hangs up
-//     every session (SIGHUP), keeping each terminal's scrollback;
+//   - closing a window must not hang up a daemon-owned PTY: detach
+//     the mirror separately from an explicit hang-up;
 //   - the transcript is in a format this version does not read: the view
 //     says so and the session falls back to the terminal view.
 
@@ -50,6 +50,7 @@ import (
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termdaemon"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -124,9 +125,11 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
-	options termsess.Options
-	term    *vterm.Terminal // the running program; nil once it ended
-	hist    *vterm.Terminal // the scrollback of a session that ended
+	link      *termdaemon.Link
+	rejoining bool
+	options   termsess.Options
+	term      *vterm.Terminal // the running program; nil once it ended
+	hist      *vterm.Terminal // the scrollback of a session that ended
 	// exitHistory is the scrollback taken when the program last ended, the
 	// same history.vt gets: remote controllers read it while the save is
 	// still under way.
@@ -253,9 +256,7 @@ func termView(tk *taskView) string {
 }
 
 // attachTerminal gives a terminal session's view its state, from what was
-// saved: the conversation as last seen (re-read from the transcript when
-// shown) and, for a session that was running when Alcove quit, that it
-// ended then.
+// saved. Look for a live PTY before closing a previous run's record.
 func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
 	ts := &termState{dir: terminalDir(v, tk), rec: &termsess.Records{Dir: s.App.TerminalDir(tk.meta.ID)}, patches: map[string]string{}}
 	if s.App != nil {
@@ -265,13 +266,19 @@ func (s *Shell) attachTerminal(v *wsView, tk *taskView) {
 	}
 	tk.term = ts
 	ts.conv = termsess.NewConversation(tk.meta.Terminal.Program)
+	if s.reattachTerminal(v, tk) {
+		return
+	}
 	if !tk.meta.Terminal.Exited {
-		// Alcove quit (or crashed) with it running: it was hung up then.
+		// No owner survived, or the program exited while we were away.
 		tk.meta.Terminal.Exited = true
 		if tk.meta.Terminal.EndedAt.IsZero() {
 			tk.meta.Terminal.EndedAt = tk.meta.UpdatedAt
 		}
 		s.saveTask(v, tk)
+		if s.daemon.manager != nil {
+			s.saveTerminalManifest(v, tk)
+		}
 		// Its record ends now, not once someone continues it: Alcove
 		// ended that program, so it is done. One a task goes on with is
 		// the task's to end.
@@ -537,6 +544,12 @@ func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, f
 			})
 			return
 		}
+		if m := s.daemon.manager; m != nil {
+			if _, err := m.Ensure(); err != nil {
+				fail("终端守护进程启动失败：" + describe(err))
+				return
+			}
+		}
 		if worktree && wsRec.OwnerName() == workspace.Personal {
 			wt, err := s.App.PrepareWorktree(&wsRec, id)
 			if err != nil {
@@ -597,7 +610,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	}
 	ts.run = gen
 	defer func() {
-		if ts.term == nil {
+		if ts.term == nil && !ts.rejoining {
 			// It did not start: a task it was to take is the task's again.
 			s.releaseHold(v, tk)
 		}
@@ -623,7 +636,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	l := termsess.Launch{Options: ts.options, Program: meta.Program, Dir: ts.dir, ID: tk.meta.ID, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
 		AgentSession: meta.AgentSession, Resume: resume}
-	if meta.Program == termsess.Agy {
+	if !ts.rejoining && meta.Program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}
 	if a, ok := agents.Get(meta.Program); ok && !termsess.Rich(meta.Program) {
@@ -636,7 +649,7 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			l.Argv = a.Argv("")
 		}
 	}
-	if meta.Program == termsess.Claude && hookFile != "" {
+	if !ts.rejoining && meta.Program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
 			server.Close()
 			ts.err = "无法写入 hook 设置：" + describe(err)
@@ -650,16 +663,20 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	// The program's status reports (OSC 7501, ADR 0017 决定 5) are read on
 	// the way from its pseudo-terminal, where MyGo's terminal would drop
 	// them; Windows keeps MyGo's pseudo-console and has none.
-	var conn *progstatus.Conn
-	if progstatus.Supported {
-		conn, err = progstatus.NewConn(l.Command(), ts.dir, l.Env(), func(r progstatus.Report) {
-			s.post(func() { s.withLocalState(func() { s.terminalStatus(v, tk, gen, r) }) })
-		})
-		if err != nil {
-			server.Close()
-			ts.err = "无法打开终端：" + describe(err)
-			return
-		}
+	var conn terminalConn
+	report := func(r progstatus.Report) {
+		s.post(func() { s.withLocalState(func() { s.terminalStatus(v, tk, gen, r) }) })
+	}
+	if m := s.daemon.manager; m != nil {
+		ts.link, err = m.Open(v.ws.ID, l, ts.rejoining)
+		conn = ts.link
+	} else if progstatus.Supported {
+		conn, err = progstatus.NewConn(l.Command(), ts.dir, l.Env(), report)
+	}
+	if err != nil {
+		server.Close()
+		ts.err = "无法打开终端：" + describe(err)
+		return
 	}
 	var term *vterm.Terminal
 	opts := vterm.Options{Theme: terminalLightTheme(), DarkTheme: vterm.DarkTheme(),
@@ -699,9 +716,15 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	if conn != nil {
 		opts.Conn = conn
 	}
+	if ts.link != nil {
+		opts.ResizeByConn = true
+		opts.OnClear = ts.link.Clear
+	}
 	term, err = vterm.New(opts)
 	if err != nil {
-		if conn != nil {
+		if ts.link != nil && ts.rejoining {
+			ts.link.Detach()
+		} else if conn != nil {
 			conn.Close()
 		}
 		server.Close()
@@ -723,6 +746,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 	ts.codexHooks = meta.Program == termsess.Codex && hookFile != ""
 	ts.started = time.Now()
 	ts.sessionStarted, ts.needsTerminal, ts.why, ts.unreadable = false, false, "", ""
+	if ts.link != nil {
+		ts.started = ts.link.Info.Started
+		ts.sessionStarted = ts.rejoining
+		go ts.link.Follow(term, opts, report)
+	}
 	// The folder's HEAD now: a session the ledger cannot read leaves its
 	// diff since then, commits it made included.
 	ts.base = ""
@@ -1755,7 +1783,8 @@ func (s *Shell) UpdateReady() string {
 
 // HangUpTerminals ends every running terminal session, keeping each one's
 // scrollback and record, before Alcove quits.
-func (s *Shell) HangUpTerminals() {
+func (s *Shell) HangUpTerminals() { s.finishTerminals(false) }
+func (s *Shell) finishTerminals(keep bool) {
 	// From here the window's UI thread may be the one waiting below: what
 	// the followers post runs at once instead of queueing behind it.
 	s.quitting.Store(true)
@@ -1767,6 +1796,10 @@ func (s *Shell) HangUpTerminals() {
 			for _, tk := range v.tasks {
 				tk.endWork("")
 				if tk.term != nil && tk.term.term != nil {
+					if keep && tk.term.link != nil {
+						s.detachTerminal(v, tk)
+						continue
+					}
 					s.endTerminalByAlcove(v, tk)
 				}
 			}
@@ -1984,6 +2017,7 @@ func sameDir(a, b string) bool {
 
 // terminalsLife is the terminal sessions' bookkeeping kept on Shell.
 type terminalsLife struct {
+	daemon daemonState
 	ledger ledgerQueue // terminal sessions' session-ledger writes, in order
 	// followers counts the terminal transcript followers; quitting makes
 	// post run at once, so their last read and the ledger's end of each

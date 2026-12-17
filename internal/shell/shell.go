@@ -433,6 +433,7 @@ func (s *Shell) Load() {
 		s.App.OnBotDraft = s.onBotDraft
 	}
 	s.reload()
+	s.restoreTerminals()
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {

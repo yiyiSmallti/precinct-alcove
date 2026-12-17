@@ -17,7 +17,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -36,7 +35,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
-	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
 
 // Version is the version of a build without mygo.json's (go run).
@@ -46,6 +44,9 @@ func main() {
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
+	}
+	if terminalDaemonMain() {
+		return
 	}
 	if runtime.GOOS == "darwin" {
 		if err := agents.RestoreDesktopPATH(); err != nil {
@@ -137,7 +138,8 @@ func main() {
 		log.Fatal(err)
 	}
 	s := shell.New(nil)
-	s.Version, s.Updater = Version, &update.MyGo{}
+	updater := &desktopUpdater{}
+	s.Version, s.Updater = Version, updater
 	cfg.Answerer, cfg.SidecarUI, cfg.Inbox, cfg.Browser, cfg.Pane = s, s, s.Inbox, s, s
 	cfg.ConfirmInstall, cfg.PluginsChanged = s.ConfirmInstall, s.PluginsChanged
 	cfg.RuntimesChanged = s.RuntimesChanged
@@ -156,6 +158,9 @@ func main() {
 		log.Fatal(err)
 	}
 	s.App = a
+	if hostData == "" {
+		s.EnableTerminalDaemon(data)
+	}
 	a.Terminals = s
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
 	a.OnSessionNotice = func(string) {
@@ -165,43 +170,56 @@ func main() {
 	}
 	a.OnSidecarState = s.OnSidecarState
 
-	// Quitting hangs up running terminal sessions (ADR 0014 决定 8) and
-	// interrupts running tasks: ask first. Closing the window does neither,
+	// Ask before interrupting work. Closing the window does neither,
 	// Alcove stays in the menu bar (ADR 0017). Dialog.Message waits for the
 	// main thread, so it runs aside and quits again once the user agrees.
-	var quitAgreed atomic.Bool
+	var quitAgreed, asking atomic.Bool
 	var bg *background
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		restarting := updater.restarting.Swap(false)
 		terms := s.RunningTerminals()
 		running, _ := s.Activity()
-		if running == 0 || quitAgreed.Load() {
+		if running == 0 || quitAgreed.Load() || (restarting && running == terms) {
 			if bg != nil {
 				bg.quitting.Store(true)
 			}
 			return
 		}
 		e.PreventDefault()
+		if !asking.CompareAndSwap(false, true) {
+			return
+		}
 		go func() {
-			msg := fmt.Sprintf("有 %d 个任务在跑，退出会中断它们。", running)
-			detail := "任务的对话都已保存；重新打开 Alcove 后可以接着让它做。只想收起窗口的话，关掉窗口就行，Alcove 会留在菜单栏里继续跑。"
-			if terms > 0 {
-				msg = fmt.Sprintf("有 %d 个任务在跑，其中 %d 个是终端会话，退出会中断它们。", running, terms)
-				detail = "挂断前会保存终端内容和对话；重新打开 Alcove 后可以在会话里点「继续」接着用。只想收起窗口的话，关掉窗口就行。"
-			}
-			r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
-				Title: "退出 Alcove", Message: msg, Detail: detail,
-				Buttons: []string{"中断并退出", "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
-			if err != nil || r.Button != 0 {
+			defer asking.Store(false)
+			r, err := mygo.Dialog.Message(quitOptions(running, terms))
+			if err != nil || r.Button < 0 || r.Button > 1 {
 				return
 			}
-			s.HangUpTerminals()
+			if r.Button == 0 {
+				if current, _ := s.Activity(); current > s.RunningTerminals() {
+					if bg != nil {
+						mygo.RunOnMain(bg.win.Hide)
+					}
+					return
+				}
+				s.DetachTerminals()
+			} else {
+				s.HangUpTerminals()
+				if err := s.StopTerminalDaemon(); err != nil {
+					log.Printf("终端守护进程未能正常结束：%v", err)
+				}
+			}
 			quitAgreed.Store(true)
-			mygo.App.Quit()
+			if restarting {
+				mygo.App.Relaunch()
+			} else {
+				mygo.App.Quit()
+			}
 		}()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		if !quitAgreed.Load() {
-			s.HangUpTerminals()
+			s.DetachTerminals()
 		}
 		s.ClosePreviewServer()
 		a.Close()

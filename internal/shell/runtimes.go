@@ -248,6 +248,7 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 }
 
 func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
+	s.daemonSettings(c, pal)
 	var list []alrt.Info
 	if s.isRemote() {
 		list = s.remote.remoteRuntimes
