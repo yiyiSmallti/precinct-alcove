@@ -584,12 +584,24 @@ func colorValue(v any) (string, bool) {
 func firstColor(colors map[string]string, keys ...string) (string, bool) {
 	for _, key := range keys {
 		if v, ok := colors[key]; ok {
+			if isFullyTransparent(v) {
+				continue
+			}
 			if h, ok := NormalizeHex(v); ok {
 				return h, true
 			}
 		}
 	}
 	return "", false
+}
+
+// isFullyTransparent reports whether a color has an explicit zero alpha
+// channel. Editors often use such values to hide a decoration (for example
+// "focusBorder": "#00000000"); the color carries no visible paint and should
+// not shadow a later fallback.
+func isFullyTransparent(value string) bool {
+	_, _, _, alpha, ok := parseHexRGBA(value)
+	return ok && alpha <= 0
 }
 
 func firstNonEmpty(values ...string) string {

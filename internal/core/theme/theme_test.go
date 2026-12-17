@@ -332,6 +332,59 @@ func TestVSCodeLegalThemesAccepted(t *testing.T) {
 	}
 }
 
+func TestVSCodeTransparentFocusBorderSkipped(t *testing.T) {
+	cases := []struct {
+		name, input, base, want string
+	}{
+		{
+			name: "dark",
+			input: `{
+  "name": "Hidden Focus Dark",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#101820",
+    "editor.foreground": "#E6EEF4",
+    "focusBorder": "#00000000",
+    "button.background": "#64A8E8"
+  }
+}`,
+			base: "dark", want: "#64a8e8",
+		},
+		{
+			name: "light",
+			input: `{
+  "name": "Hidden Focus Light",
+  "type": "light",
+  "colors": {
+    "editor.background": "#FBFBFB",
+    "editor.foreground": "#1F2328",
+    "focusBorder": "#00000000",
+    "button.background": "#1D5C99"
+  }
+}`,
+			base: "light", want: "#1d5c99",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			def, err := Parse([]byte(tc.input), "transparent-focus.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := def.Light.Accent
+			if tc.base == "dark" {
+				got = def.Dark.Accent
+			}
+			if got != tc.want {
+				t.Fatalf("accent = %q, want %q from button.background (transparent focusBorder skipped)", got, tc.want)
+			}
+			if err := Validate(def); err != nil {
+				t.Fatalf("imported theme invalid: %v", err)
+			}
+		})
+	}
+}
+
 func TestVSCodeSelectionAndActiveLineImported(t *testing.T) {
 	input := `{
   "name": "Selection",
