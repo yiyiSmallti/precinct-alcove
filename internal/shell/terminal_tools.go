@@ -76,6 +76,9 @@ func (s *Shell) terminalGridSized(c *ui.Context, pal *palette, v *wsView, tk *ta
 			}
 		})
 		if open {
+			if a.mark > 0 {
+				a.query = ""
+			}
 			a.find, a.focus = true, true
 			a.runSearch()
 		}
