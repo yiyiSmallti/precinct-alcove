@@ -35,9 +35,11 @@ type backgroundFixture struct {
 	w    *workspace.Workspace
 	proc *alrt.Process
 	hook string // the file the plugin's launch hook answers with
+	done string // the file that lets the running turn reply and end
 
-	mu    sync.Mutex
-	notes []string
+	mu     sync.Mutex
+	notes  []string
+	events []string // what reached this window
 }
 
 func newBackgroundFixture(t *testing.T) *backgroundFixture {
@@ -58,7 +60,7 @@ func newBackgroundFixture(t *testing.T) *backgroundFixture {
 	if err := os.WriteFile(filepath.Join(a.Plugins.Dir, "installed.json"), rec, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f := &backgroundFixture{t: t, a: a, hook: filepath.Join(t.TempDir(), "hook")}
+	f := &backgroundFixture{t: t, a: a, hook: filepath.Join(t.TempDir(), "hook"), done: filepath.Join(t.TempDir(), "done")}
 	w, err := a.Workspaces.Create("组织项目", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -93,13 +95,21 @@ func newBackgroundFixture(t *testing.T) *backgroundFixture {
 		t.Fatal(err)
 	}
 	f.proc, err = first.Ensure(t.Context(), alrt.LaunchSpec{Workspace: w.ID, Kind: "late", Owner: bgPlugin, Profile: f.w.Profile, Cwd: f.w.Dir,
-		Env: []string{"ALCOVE_PROP_FAKE_RUNTIME=1"}})
+		Env: []string{"ALCOVE_PROP_FAKE_RUNTIME=1", "FAKE_REPLY=" + f.done}})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.proc.PromptText(t.Context(), "chat", "go"); err != nil {
 		t.Fatal(err)
 	}
 	first.DetachTasks()
 
 	a.Runtimes.Background = dial
+	a.OnEvent = func(_ string, e alrt.Event) {
+		f.mu.Lock()
+		f.events = append(f.events, string(e.Params))
+		f.mu.Unlock()
+	}
 	a.OnBackgroundNote = func(ws string, _ []string, note string) {
 		f.mu.Lock()
 		f.notes = append(f.notes, note)
@@ -204,6 +214,52 @@ func TestBackgroundTaskWaitsForPlugins(t *testing.T) {
 	}
 }
 
+// The organization's plugin answers in time but has no gateway token: it
+// says so with the same variable whether the network is down or the
+// organization refuses. The task goes on, and what it said meanwhile
+// arrives once the plugin has a token.
+func TestBackgroundTaskSurvivesBlockedHook(t *testing.T) {
+	f := newBackgroundFixture(t)
+	f.register()
+	f.answer(`"result":{"env":{"PRECINCT_ORG_BLOCKED":"取不到组织网关令牌：context deadline exceeded"}}`)
+	f.startPlugin()
+	if err := os.WriteFile(f.done, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go f.a.RestoreBackgroundTasks(t.Context())
+	f.await("told that there is no token", func() bool { return f.noted("仍在后台运行") && f.noted("取不到组织网关令牌") })
+	f.answer(`"result":{"env":{"PRECINCT_ORG_BLOCKED":"组织网关配置未就绪，请重试或联系管理员"}}`)
+	f.a.wakeBackgroundTasks()
+	f.await("told that the grant is incomplete", func() bool { return f.noted("配置未就绪") })
+	if err := syscall.Kill(f.proc.Pid(), 0); err != nil || f.back() != nil {
+		t.Fatalf("process: %v, taken back: %t", err, f.back() != nil)
+	}
+	f.mu.Lock()
+	early := len(f.events)
+	f.mu.Unlock()
+	if early != 0 {
+		t.Fatalf("delivered before it was taken back: %d events", early)
+	}
+	f.answer(`"result":{}`)
+	f.a.wakeBackgroundTasks()
+	f.await("the reply", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.events) > 0 && strings.Contains(f.events[len(f.events)-1], "idle")
+	})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if n := strings.Count(strings.Join(f.events, "\n"), `"reply"`); n != 1 {
+		t.Fatalf("reply delivered %d times: %q", n, f.events)
+	}
+	if p := f.back(); p == nil || p.ID != f.proc.ID || p.Pid() != f.proc.Pid() {
+		t.Fatal("not the same process")
+	}
+	if f.notes[len(f.notes)-1] != "" {
+		t.Fatalf("note left: %q", f.notes)
+	}
+}
+
 // What is certain ends the process, with a reason.
 func TestBackgroundTaskObsolete(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -212,11 +268,6 @@ func TestBackgroundTaskObsolete(t *testing.T) {
 	}{
 		"workspace removed": {func(f *backgroundFixture) error { return f.a.Workspaces.Remove(f.w.ID) }, "工作区已删除"},
 		"owner changed":     {func(f *backgroundFixture) error { return f.a.Workspaces.SetOwner(f.w.ID, "personal") }, "归属"},
-		"organization says no": {func(f *backgroundFixture) error {
-			f.answer(`"result":{"env":{"PRECINCT_ORG_BLOCKED":"密钥已过期"}}`)
-			f.startPlugin()
-			return nil
-		}, "密钥已过期"},
 		"plugin uninstalled": {func(f *backgroundFixture) error {
 			f.answer(`"result":{}`)
 			f.startPlugin()

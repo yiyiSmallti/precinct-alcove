@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,8 +36,11 @@ func TestMain(m *testing.M) {
 func fakeRuntime() {
 	initMS, _ := strconv.Atoi(os.Getenv("FAKE_INIT_MS"))
 	out := bufio.NewWriter(os.Stdout)
+	var mu sync.Mutex
 	send := func(v any) {
 		b, _ := json.Marshal(v)
+		mu.Lock()
+		defer mu.Unlock()
 		out.Write(append(b, '\n'))
 		out.Flush()
 	}
@@ -68,6 +72,32 @@ func fakeRuntime() {
 			}
 			time.Sleep(time.Duration(initMS) * time.Millisecond)
 			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"serverInfo": map[string]string{"name": "fake", "version": "0"}}})
+		case "session/prompt":
+			// The turn says "reply" and ends once the file FAKE_REPLY exists.
+			file := os.Getenv("FAKE_REPLY")
+			if file == "" {
+				send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32601, "message": "no"}})
+				continue
+			}
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+			json.Unmarshal(req.Params, &p)
+			notify := func(method, key, value string) {
+				send(map[string]any{"jsonrpc": "2.0", "method": method, "params": map[string]string{"sessionId": p.SessionID, key: value}})
+			}
+			notify("session.status", "status", "running")
+			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
+			go func() {
+				for {
+					if _, err := os.Stat(file); err == nil {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+				notify("session.event", "say", "reply")
+				notify("session.status", "status", "idle")
+			}()
 		case "shutdown":
 			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": nil})
 			return

@@ -54,7 +54,7 @@ func (a *App) backgroundUnknown() bool {
 // taken back or found obsolete. The preceding window may still be
 // disconnecting when an update relaunches the desktop, plugins register
 // their runtimes after they started, and an organization's hook may need a
-// network that is not there yet.
+// network that is not there yet (it answers PRECINCT_ORG_BLOCKED then).
 func (a *App) RestoreBackgroundTasks(ctx context.Context) {
 	for delay := time.Second; ctx.Err() == nil; delay = min(30*time.Second, 2*delay) {
 		a.background.attempts.Add(1)
@@ -136,7 +136,12 @@ func (a *App) backgroundWorkspace(ctx context.Context, spec alrt.LaunchSpec) (*w
 			return nil, errors.New("组织插件的启动钩子未应答")
 		}
 		if why := envValue(hooks.EnvBy[owner], "PRECINCT_ORG_BLOCKED"); why != "" {
-			return nil, obsolete(why)
+			// Not a verdict: plugins also say this when they could not
+			// reach their server in time, which after a relaunch without
+			// a network is always. Without the hook's route nothing new
+			// starts here; what runs already keeps only the credentials it
+			// was given, and those are the organization's to revoke.
+			return nil, fmt.Errorf("组织插件未放行：%s", why)
 		}
 	}
 	if kind := alrt.NormalizeKind(spec.Kind); kind != alrt.KindIndex {

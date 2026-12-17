@@ -315,7 +315,7 @@ var ErrTaskObsolete = errors.New("后台任务已失效")
 // RestoreTasks takes back the processes that went on without a window. Each
 // is registered, and checked by Adopt, before its events are released. Any
 // answer of Adopt but nil and ErrTaskObsolete means it cannot tell yet (the
-// plugin has not registered its runtime, a hook failed): the process is let
+// plugin has not registered its runtime, a hook failed or blocked): the process is let
 // go untouched with all its events, and the error tells the caller to try
 // again.
 func (m *Manager) RestoreTasks(ctx context.Context) error {
