@@ -55,8 +55,9 @@ type Config struct {
 	AppID          string   `json:"appId,omitempty"`
 	Lark           bool     `json:"lark,omitempty"` // Feishu's international edition
 	Port           int      `json:"port,omitempty"`
-	// NoFiles leaves attachments unread.
-	NoFiles bool `json:"noFiles,omitempty"`
+	// ReadFiles hands the bot the pictures and files of a message; off, it
+	// only hears that there were some.
+	ReadFiles bool `json:"readFiles,omitempty"`
 	// Context is how many lines said before it go along when someone calls
 	// the bot in a group; 0 for none.
 	Context int `json:"context,omitempty"`
@@ -472,7 +473,7 @@ func (m *Manager) write(c Config) error {
 		return err
 	}
 	// Omitted fields must not keep their old values.
-	for _, k := range []string{"appId", "lark", "port", "noFiles", "context"} {
+	for _, k := range []string{"appId", "lark", "port", "readFiles", "context"} {
 		delete(fields, k)
 	}
 	raw, _ := json.Marshal(c)

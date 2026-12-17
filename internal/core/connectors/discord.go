@@ -40,14 +40,14 @@ type discordUser struct {
 }
 
 type discordPost struct {
-	ID          string            `json:"id"`
-	Content     string            `json:"content"`
-	Type        int               `json:"type"`
-	Channel     string            `json:"channel_id"`
-	Guild       string            `json:"guild_id"`
-	Webhook     string            `json:"webhook_id"`
-	Author      discordUser       `json:"author"`
-	Attachments []discordFile     `json:"attachments"`
+	ID          string        `json:"id"`
+	Content     string        `json:"content"`
+	Type        int           `json:"type"`
+	Channel     string        `json:"channel_id"`
+	Guild       string        `json:"guild_id"`
+	Webhook     string        `json:"webhook_id"`
+	Author      discordUser   `json:"author"`
+	Attachments []discordFile `json:"attachments"`
 	Reference   struct {
 		ID string `json:"message_id"`
 	} `json:"message_reference"`

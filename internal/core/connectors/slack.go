@@ -22,16 +22,16 @@ type slackEnvelope struct {
 }
 
 type slackEvent struct {
-	Type    string            `json:"type"`
-	Subtype string            `json:"subtype"`
-	Channel string            `json:"channel"`
-	Kind    string            `json:"channel_type"`
-	User    string            `json:"user"`
-	Bot     string            `json:"bot_id"`
-	Text    string            `json:"text"`
-	TS      string            `json:"ts"`
-	Root    string            `json:"thread_ts"`
-	Files   []slackFile       `json:"files"`
+	Type    string      `json:"type"`
+	Subtype string      `json:"subtype"`
+	Channel string      `json:"channel"`
+	Kind    string      `json:"channel_type"`
+	User    string      `json:"user"`
+	Bot     string      `json:"bot_id"`
+	Text    string      `json:"text"`
+	TS      string      `json:"ts"`
+	Root    string      `json:"thread_ts"`
+	Files   []slackFile `json:"files"`
 }
 
 // call is a Web API call. Slack answers 200 and says no in the body.

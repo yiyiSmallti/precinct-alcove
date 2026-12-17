@@ -294,7 +294,7 @@ func (s *Shell) settingCommands() []command {
 	}
 	if !s.isRemote() && s.App != nil && s.App.ChatLinks.Manager != nil {
 		add(tabOther, "other:chatLinks", "other:chatLinks", tx("外部聊天"), "外部聊天 外部对话 Telegram Slack Discord 飞书 Webhook 聊天机器人 external chat connectors")
-		row(tabOther, "other:chatLinks", tx("连接"), "外部聊天 添加连接 chat connection")
+		row(tabOther, "other:chatLinks", tx("连接"), "外部聊天 添加连接 读图片和文件 附件 PDF 群聊上文 chat connection attachments files group context")
 	}
 	row(tabOther, "", tx("当前版本"), "检查更新 版本 check update version")
 	if s.Updater != nil && s.Updater.Enabled() {

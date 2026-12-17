@@ -34,6 +34,7 @@ type botDialog struct {
 	input, criteria     string
 	card                app.BoardItem
 	scroll              ui.ScrollState
+	patrolSrc           patrolSourceState
 }
 
 func (s *Shell) botManagerButton(c *ui.Context, pal *palette) {

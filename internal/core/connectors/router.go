@@ -342,7 +342,7 @@ func (l *link) accept(m message, role string) int {
 			return http.StatusAccepted
 		}
 	}
-	if m.Files && (l.cfg.NoFiles || len(m.attach) == 0) {
+	if m.Files && (!l.cfg.ReadFiles || len(m.attach) == 0) {
 		m.Text += "\n（这条消息还带了附件，附件没有传过来。）"
 	}
 	q := l.queues[session]
@@ -367,7 +367,7 @@ func (l *link) accept(m message, role string) int {
 
 // kinds names what the bot can read here.
 func (l *link) kinds() string {
-	if l.cfg.NoFiles {
+	if !l.cfg.ReadFiles {
 		return "文字，这个连接没有打开读附件。"
 	}
 	return "文字、图片、PDF 和文本文件。"

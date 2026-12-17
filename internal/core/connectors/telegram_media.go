@@ -28,9 +28,12 @@ func (v tgMessage) files() []attachment {
 	if d := v.Document; d != nil {
 		out = append(out, attachment{Key: d.ID, Name: d.Name, MIME: d.MIME, Size: d.Size, On: on})
 	}
-	for name, there := range map[string]bool{"语音": v.Voice != nil, "音频": v.Audio != nil, "视频": v.Video != nil, "贴纸": v.Sticker != nil} {
-		if there {
-			out = append(out, attachment{Name: name, On: on})
+	for _, x := range []struct {
+		name, mime string
+		there      bool
+	}{{"语音", "audio/ogg", v.Voice != nil}, {"音频", "audio/mpeg", v.Audio != nil}, {"视频", "video/mp4", v.Video != nil}, {"贴纸", "", v.Sticker != nil}} {
+		if x.there {
+			out = append(out, attachment{Name: x.name, MIME: x.mime, On: on})
 		}
 	}
 	return append(out, v.more...)
@@ -135,5 +138,10 @@ func (t *telegram) past(_ context.Context, m message, _ int) ([]Line, string, er
 	if !t.self.All && !t.said.all[m.Chat] {
 		note = "机器人开着隐私模式，只看得到叫它的消息。在 @BotFather 里用 /setprivacy 关掉，再把它重新拉进群。"
 	}
-	return slices.Clone(t.said.lines[m.origin]), note, nil
+	lines := t.said.lines[m.origin]
+	// What came after m in the same batch is not before it.
+	if i := slices.IndexFunc(lines, func(v Line) bool { return v.ID == m.ID }); i >= 0 {
+		lines = lines[:i]
+	}
+	return slices.Clone(lines), note, nil
 }

@@ -138,6 +138,9 @@ func (f *feishu) past(ctx context.Context, m message, n int) ([]Line, string, er
 		kind, id = "thread", m.origin
 	}
 	lines, err := f.history(ctx, kind, id, min(n+1, maxPast))
+	if isKind(err, refused) {
+		err = fail(refused, "应用没有开通「获取群组中所有消息」权限（im:message.group_msg）")
+	}
 	return lines, "", err
 }
 

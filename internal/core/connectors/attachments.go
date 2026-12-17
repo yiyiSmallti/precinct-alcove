@@ -50,10 +50,10 @@ var errTooBig = fail(refused, "文件太大")
 func (a attachment) unreadable() string {
 	kind, _, _ := strings.Cut(a.MIME, "/")
 	switch {
-	case a.Key == "" && a.data == nil:
-		return "这类内容读不了"
 	case kind == "audio", kind == "video":
 		return "音频和视频读不了"
+	case a.Key == "" && a.data == nil:
+		return "这类内容读不了"
 	case a.Size > maxFileBytes:
 		return "超过 20 MB"
 	}
@@ -81,7 +81,7 @@ func plainName(name string) string {
 
 // readable reports whether the bot can be given anything of m's attachments.
 func (l *link) readable(m message) bool {
-	if l.cfg.NoFiles {
+	if !l.cfg.ReadFiles {
 		return false
 	}
 	for _, a := range m.attach {
@@ -94,7 +94,7 @@ func (l *link) readable(m message) bool {
 
 // files fetches what m carries. Each file that cannot be had says why.
 func (l *link) files(ctx context.Context, m message) []File {
-	if l.cfg.NoFiles {
+	if !l.cfg.ReadFiles {
 		return nil
 	}
 	f, _ := l.p.(fetcher)

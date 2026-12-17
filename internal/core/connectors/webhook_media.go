@@ -17,7 +17,7 @@ type webhookExtras struct {
 
 // bodyLimit leaves room for files in base64, unless they are not read.
 func (w *webhook) bodyLimit() int64 {
-	if w.cfg.NoFiles {
+	if !w.cfg.ReadFiles {
 		return 256 << 10
 	}
 	return maxFilesBytes*4/3 + 1<<20
