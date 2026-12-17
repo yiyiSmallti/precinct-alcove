@@ -19,6 +19,12 @@ func TerminalCommand(l termsess.Launch, p termconfig.Config) []string {
 	if l.Program == termsess.Shell {
 		if runtime.GOOS == "windows" {
 			l.Argv = windowsShell(p.Shell, l.Dir)
+			if l.Argv == nil {
+				return instrumentPowerShell(l.Command())
+			}
+			if isPowerShell(l.Argv[0]) {
+				l.Argv = instrumentPowerShell(l.Argv)
+			}
 		} else {
 			l.LoginShell = p.Shell
 			instrumentShell(&l)

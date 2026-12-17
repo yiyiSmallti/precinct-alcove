@@ -1442,6 +1442,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 	delete(v.tasks, t.meta.ID)
+	t.term.closeHistory()
 	s.markLayerSpaceStale(v.ws.ID)
 	idx := s.index[v.ws.ID]
 	for i := range idx {

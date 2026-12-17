@@ -43,6 +43,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -124,11 +125,10 @@ const agyWaits = "Antigravity CLI 在终端里等你确认（登录、权限或�
 
 // termState is a terminal session's live state, on its task view.
 type termState struct {
-	marks    *markedConn
-	cmdShell bool
-	options  termsess.Options
-	term     *vterm.Terminal // the running program; nil once it ended
-	hist     *vterm.Terminal // the scrollback of a session that ended
+	marks   *termmarks.Book // the commands its shell ran
+	options termsess.Options
+	term    *vterm.Terminal // the running program; nil once it ended
+	hist    *vterm.Terminal // the scrollback of a session that ended
 	// exitHistory is the scrollback taken when the program last ended, the
 	// same history.vt gets: remote controllers read it while the save is
 	// still under way.
@@ -646,14 +646,15 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		}
 	}
 	prefs := s.termPrefs().active
-	command := app.TerminalCommand(l, prefs)
-	ts.cmdShell = meta.Program == termsess.Shell && prefs.Shell == "cmd"
+	command, env := app.TerminalCommand(l, prefs), app.TerminalEnv(l, prefs)
+	meta.Shell = app.TerminalShellKind(meta.Program, prefs)
+	marks := &termmarks.Book{}
 	// The program's status reports (OSC 7501, ADR 0017 决定 5) are read on
 	// the way from its pseudo-terminal, where MyGo's terminal would drop
 	// them; Windows keeps MyGo's pseudo-console and has none.
 	var conn *progstatus.Conn
 	if progstatus.Supported {
-		conn, err = progstatus.NewConn(command, ts.dir, l.Env(), func(r progstatus.Report) {
+		conn, err = progstatus.NewConn(command, ts.dir, env, func(r progstatus.Report) {
 			s.post(func() { s.withLocalState(func() { s.terminalStatus(v, tk, gen, r) }) })
 		})
 		if err != nil {
@@ -663,8 +664,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		}
 	}
 	var term *vterm.Terminal
-	opts := vterm.Options{Command: command, Dir: ts.dir, Env: l.Env(),
+	opts := vterm.Options{Command: command, Dir: ts.dir, Env: env,
 		OnNotify: func(title, body string) {
+			if marks.Notify(title, body) {
+				return
+			}
 			s.post(func() {
 				s.withLocalState(func() { s.terminalAttention(v, tk, gen, strings.TrimSpace(title+" "+body)) })
 			})
@@ -689,16 +693,21 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 			s.post(func() { s.withLocalState(func() { s.terminalExited(v, tk, gen, code) }) })
 		},
 		OpenLink: func(link string) bool { return s.terminalLink(v, tk, term, link) },
+		OnClear: func(vterm.Clear) bool {
+			marks.Clear()
+			s.post(func() { tk.termTools.cleared(term) })
+			return false // the terminal clears itself
+		},
 	}
-	s.configureTerminal(&opts)
-	ts.marks = nil
+	started := s.configureTerminal(&opts)
+	var marked *app.MarkedConn
 	if conn != nil {
-		ts.marks = &markedConn{Conn: conn}
-		opts.Conn = ts.marks
+		marked = &app.MarkedConn{Conn: conn, Book: marks}
+		opts.Conn = marked
 	}
 	term, err = vterm.New(opts)
-	if ts.marks != nil {
-		ts.marks.term.Store(term)
+	if marked != nil {
+		marked.Attach(term)
 	}
 	if err != nil {
 		if conn != nil {
@@ -708,7 +717,9 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.err = "无法打开终端：" + describe(err)
 		return
 	}
-	ts.term, ts.hooks, ts.hist = term, server, nil
+	started(term)
+	ts.closeHistory()
+	ts.term, ts.hooks, ts.marks = term, server, marks
 	ts.byAlcove = false
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).
@@ -1483,7 +1494,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	if len(history) == 0 {
 		history = term.Snapshot()
 	}
-	ts.hist = nil
+	ts.closeHistory()
 	if len(history) > 0 {
 		ts.exitHistory = history
 	}
@@ -1813,6 +1824,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 		if tk.term != nil && tk.term.term != nil {
 			s.endTerminalByAlcove(v, tk)
 		}
+		tk.term.closeHistory()
 	}
 }
 
@@ -1873,6 +1885,16 @@ func (s *Shell) historyTerminal(v *wsView, tk *taskView, dir string, kept []byte
 		return nil
 	}
 	return t
+}
+
+// closeHistory ends the terminal showing a saved scrollback: left open, the
+// goroutine reading its replay would wait for ever, holding on to the window's
+// state through it.
+func (ts *termState) closeHistory() {
+	if ts != nil && ts.hist != nil {
+		ts.hist.Close()
+		ts.hist = nil
+	}
 }
 
 // replay is a Conn that reads data once, then nothing until closed; what

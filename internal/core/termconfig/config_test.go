@@ -102,3 +102,38 @@ func TestTerminalThemeFile(t *testing.T) {
 		t.Fatal(again, err)
 	}
 }
+
+func TestTerminalOptionSideImport(t *testing.T) {
+	for _, tt := range []struct {
+		source, line string
+		alt          bool
+		side         string
+	}{
+		{"Ghostty", "macos-option-as-alt = left", true, "left"},
+		{"Ghostty", "macos-option-as-alt = right", true, "right"},
+		{"Ghostty", "macos-option-as-alt = true", true, ""},
+		{"Ghostty", "macos-option-as-alt = false", false, ""},
+		{"Kitty", "macos_option_as_alt left", true, "left"},
+		{"Kitty", "macos_option_as_alt both", true, ""},
+		{"Kitty", "macos_option_as_alt no", false, ""},
+	} {
+		p := Default()
+		p.Alt, p.AltSide = !tt.alt, "right"
+		p, err := parse(p, tt.source, "config", tt.line)
+		if err != nil || p.Alt != tt.alt || p.AltSide != tt.side {
+			t.Errorf("%s: alt=%v side=%q %v", tt.line, p.Alt, p.AltSide, err)
+		}
+		root := t.TempDir()
+		if err := p.Save(root); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Read(root); err != nil || got.AltSide != tt.side {
+			t.Errorf("%s: read back %q %v", tt.line, got.AltSide, err)
+		}
+	}
+	p := Default()
+	p.AltSide = "middle"
+	if p.Validate() == nil {
+		t.Fatal("an unknown side was accepted")
+	}
+}

@@ -19,12 +19,14 @@ type Config struct {
 	Size, Height     float32
 	Cursor           string
 	Blink, Copy, Alt bool
-	Rows             int
-	Shell            string
-	Theme            string
-	Colors           Colors
-	Themes           map[string]Colors
-	Commands         []Command
+	// AltSide limits Alt to the "left" or the "right" Option key; "" is both.
+	AltSide  string
+	Rows     int
+	Shell    string
+	Theme    string
+	Colors   Colors
+	Themes   map[string]Colors
+	Commands []Command
 }
 
 type Colors map[string]string
@@ -86,6 +88,11 @@ func (p Config) Validate() error {
 	case "block", "bar", "underline":
 	default:
 		return errors.New("未知光标样式")
+	}
+	switch p.AltSide {
+	case "", "left", "right":
+	default:
+		return errors.New("未知 Option 键设置")
 	}
 	for _, v := range p.Colors {
 		if Hex(v) == "" {

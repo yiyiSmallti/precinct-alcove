@@ -2,25 +2,27 @@ package shell
 
 import (
 	"fmt"
-	"regexp"
-	"strings"
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 )
 
 type terminalTools struct {
 	term                   *vterm.Terminal
 	revision               int
-	cmd                    bool
 	find, focus, focusTerm bool
 	query                  string
 	matchCase, regex       bool
-	matches                [][]int
+	matches                []termMatch
 	screen                 string
 	current, nth, mark     int
 	problem                string
 	quick                  *quickDraft
+	search                 termSearch
+	held                   bool     // the match wanted was selected in the last frame
+	files                  []string // what a clicked path may be, for the user to choose
 }
 
 func (s *Shell) terminalGrid(c *ui.Context, pal *palette, v *wsView, tk *taskView, term *vterm.Terminal, live, autofocus bool) {
@@ -40,10 +42,13 @@ func (s *Shell) terminalGrid(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	group := ui.Column(c).Key("terminal-grid").Grow(1).MinHeight(0)
 	group.Children(func() {
 		open := group.Shortcut(ui.Cmd, ui.KeyF)
-		var marks *markedConn
+		var marks func() termmarks.Set // nil without a command to go to
 		if tk.term != nil && tk.term.term == term {
-			marks = tk.term.marks
-			a.cmd = tk.term.cmdShell
+			if book := tk.term.marks; book.Len() > 0 {
+				marks = func() termmarks.Set { set, _ := book.Set(); return set }
+			}
+		} else if hs := tk.hostScreen; hs != nil && hs.term == term && len(hs.marks.Marks) > 0 {
+			marks = func() termmarks.Set { return hs.marks }
 		}
 		ui.Row(c).Gap(4).Padding(4, 0).AlignItems(ui.Center).Children(func() {
 			if iconButton(c, pal, icSearch, withKey("搜索终端", "F"), a.find).Clicked() {
@@ -54,19 +59,20 @@ func (s *Shell) terminalGrid(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			}
 			ui.Spacer(c)
 			if marks != nil {
-				if line, _, _ := marks.target(1); line != "" {
-					if smallButton(c, btnGhost, "上一命令").Clicked() || group.Shortcut(ui.Cmd, ui.KeyUp) {
-						a.jump(marks, 1)
-					}
-					if smallButton(c, btnGhost, "下一命令").Clicked() || group.Shortcut(ui.Cmd, ui.KeyDown) {
-						a.jump(marks, -1)
-					}
+				if smallButton(c, btnGhost, "上一命令").Clicked() || group.Shortcut(ui.Cmd, ui.KeyUp) {
+					a.jump(marks(), 1)
+				}
+				if smallButton(c, btnGhost, "下一命令").Clicked() || group.Shortcut(ui.Cmd, ui.KeyDown) {
+					a.jump(marks(), -1)
 				}
 			}
 		})
 		if open {
 			a.find, a.focus = true, true
 			a.runSearch()
+		}
+		if a.poll() {
+			c.AnimationFrame()
 		}
 		var before vterm.SearchStatus
 		if a.find {
@@ -82,7 +88,7 @@ func (s *Shell) terminalGrid(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		}
 		if a.find {
 			a.selectOccurrence()
-			if term.SearchStatus() != before {
+			if a.nth != 0 || term.SearchStatus() != before {
 				c.AnimationFrame()
 			}
 			if group.Shortcut(0, ui.KeyEscape) {
@@ -90,7 +96,10 @@ func (s *Shell) terminalGrid(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			}
 		}
 		if a.quick != nil {
-			s.quickDialog(c, pal, v, a)
+			s.quickDialog(c, pal, v, tk, a)
+		}
+		if len(a.files) > 0 {
+			s.terminalFilesDialog(c, pal, v, a)
 		}
 	})
 }
@@ -99,88 +108,8 @@ func (a *terminalTools) closeSearch() {
 	a.term.EndSearch()
 	a.focusTerm = true
 	a.find = false
+	a.cancelWork()
 	a.screen, a.matches, a.mark, a.nth = "", nil, 0, 0
-}
-
-func (a *terminalTools) jump(m *markedConn, delta int) {
-	line, nth, index := m.target(a.mark + delta)
-	if line == "" {
-		return
-	}
-	a.regex, a.matchCase, a.find = false, false, true
-	a.query, a.mark, a.nth, a.problem = line, index, nth, ""
-	a.matches, a.screen = nil, ""
-	a.term.EndSearch()
-	a.term.Search(line)
-}
-
-// A case-sensitive or regexp search first picks the exact substring and
-// its occurrence in the rendered text. MyGo scrolls to that literal.
-func (a *terminalTools) runSearch() {
-	a.mark, a.nth, a.current = 0, 0, 0
-	a.problem, a.matches, a.screen = "", nil, ""
-	if !a.regex && !a.matchCase || a.query == "" {
-		a.term.Search(a.query)
-		return
-	}
-	a.term.EndSearch()
-	pattern := a.query
-	if !a.regex {
-		pattern = regexp.QuoteMeta(pattern)
-	}
-	if !a.matchCase {
-		pattern = "(?i)" + pattern
-	}
-	re, err := regexp.Compile("(?m)" + pattern)
-	if err != nil {
-		a.problem = "表达式无效"
-		return
-	}
-	a.screen = a.term.Text()
-	for _, pair := range re.FindAllStringIndex(a.screen, 50001) {
-		if pair[0] < pair[1] && !strings.Contains(a.screen[pair[0]:pair[1]], "\n") {
-			a.matches = append(a.matches, pair)
-		}
-	}
-	if len(a.matches) > 50000 {
-		a.problem = "匹配过多"
-		a.matches = nil
-		return
-	}
-	a.showMatch()
-}
-
-func (a *terminalTools) showMatch() {
-	if len(a.matches) == 0 {
-		return
-	}
-	pair := a.matches[len(a.matches)-1-a.current]
-	text := a.screen[pair[0]:pair[1]]
-	a.nth = 1 + strings.Count(strings.ToLower(a.screen[pair[1]:]), strings.ToLower(text))
-	a.term.Search(text)
-}
-
-func (a *terminalTools) selectOccurrence() {
-	if a.nth == 0 {
-		return
-	}
-	st := a.term.SearchStatus()
-	if st.Searching {
-		return
-	}
-	target := min(a.nth, st.Total)
-	for range 64 {
-		if st.Selected == target {
-			a.nth = 0
-			return
-		}
-		if st.Selected < target {
-			a.term.SearchNext()
-		} else {
-			a.term.SearchPrevious()
-		}
-		st = a.term.SearchStatus()
-	}
 }
 
 func (a *terminalTools) step(delta int) {
@@ -225,11 +154,11 @@ func (a *terminalTools) searchBar(c *ui.Context, pal *palette) {
 		label := fmt.Sprintf("%d/%d", st.Selected, st.Total)
 		if a.regex || a.matchCase {
 			label = fmt.Sprintf("%d/%d", min(a.current+1, len(a.matches)), len(a.matches))
-			if a.problem != "" {
-				label = a.problem
-			}
-		} else if st.Searching {
+		}
+		if a.working() || st.Searching {
 			label = "搜索中"
+		} else if a.problem != "" {
+			label = a.problem
 		}
 		ui.Text(c, label).FontSize(12).TextColor(pal.subtle).SingleLine()
 		if iconButton(c, pal, icChevron, "上一个匹配", false).Rotate(180).Clicked() || in.Shortcut(ui.Shift, ui.KeyEnter) {

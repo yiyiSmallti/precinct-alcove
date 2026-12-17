@@ -165,7 +165,12 @@ func parse(p Config, source, name, data string) (Config, error) {
 			p.Blink = n != 0
 		case "cursor-style-blink", "macos-option-as-alt", "copy-on-select":
 			var on bool
-			switch strings.ToLower(v) {
+			side := strings.ToLower(v)
+			if k == "macos-option-as-alt" && (side == "left" || side == "right") {
+				p.Alt, p.AltSide = true, side
+				break
+			}
+			switch side {
 			case "yes", "true", "on", "both", "y", "1", "t", "clipboard":
 				on = true
 			case "false", "off", "no", "n", "none", "0", "f":
@@ -176,7 +181,7 @@ func parse(p Config, source, name, data string) (Config, error) {
 			case "cursor-style-blink":
 				p.Blink = on
 			case "macos-option-as-alt":
-				p.Alt = on
+				p.Alt, p.AltSide = on, ""
 			default:
 				p.Copy = on
 			}

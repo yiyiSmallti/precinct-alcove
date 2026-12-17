@@ -150,7 +150,9 @@ func terminalBases(p termconfig.Config) (*vterm.Theme, *vterm.Theme, error) {
 	return light, dark, nil
 }
 
-func (s *Shell) configureTerminal(o *vterm.Options) {
+// configureTerminal sets what the preferences say of a terminal to make.
+// started takes the terminal once it is made.
+func (s *Shell) configureTerminal(o *vterm.Options) (started func(*vterm.Terminal)) {
 	p := s.termPrefs().active
 	light, dark, _ := terminalBases(p)
 	o.Theme, o.DarkTheme = applyTermColors(light, p.Colors), applyTermColors(dark, p.Colors)
@@ -158,10 +160,19 @@ func (s *Shell) configureTerminal(o *vterm.Options) {
 	o.NoBlink = !p.Blink
 	o.Cursor = map[string]vterm.CursorStyle{"bar": vterm.CursorBar, "underline": vterm.CursorUnderline}[p.Cursor]
 	o.Scrollback = p.Scrollback()
-	o.OptionAsAlt = runtime.GOOS == "darwin" && p.Alt
 	if p.Copy {
 		o.CopyOnSelect = vterm.CopyOnSelectClipboard
 	}
+	if runtime.GOOS != "darwin" || !p.Alt {
+		return func(*vterm.Terminal) {}
+	}
+	if p.AltSide == "" {
+		o.OptionAsAlt = true
+		return func(*vterm.Terminal) {}
+	}
+	var term *vterm.Terminal
+	o.OnKey = optionSideKeys(p.AltSide, optionKeysDown, func(b []byte) { term.Send(b) })
+	return func(t *vterm.Terminal) { term = t }
 }
 
 func (d *terminalDraft) numbers() {
@@ -282,11 +293,19 @@ func (s *Shell) terminalSettings(c *ui.Context, pal *palette) {
 		for _, row := range []struct {
 			title string
 			value *bool
-		}{{"光标闪烁", &p.Blink}, {"选中即复制", &p.Copy}, {"Option 作 Alt", &p.Alt}} {
-			if row.value == &p.Alt && runtime.GOOS != "darwin" {
-				continue
-			}
+		}{{"光标闪烁", &p.Blink}, {"选中即复制", &p.Copy}} {
 			prefRow(c, pal, row.title, "", func() { toggle(c, row.value).Label("切换" + row.title) })
+		}
+		if runtime.GOOS == "darwin" {
+			prefRow(c, pal, "Option 作 Alt", "另一侧的 Option 仍可输入特殊字符", func() {
+				i := 0
+				if p.Alt {
+					i = 1 + max(0, slices.Index([]string{"", "left", "right"}, p.AltSide))
+				}
+				if segmentPick(c, pal, "term-option", "Option 作 Alt", &i, "关闭", "两侧", "左侧", "右侧") {
+					p.Alt, p.AltSide = i > 0, []string{"", "", "left", "right"}[i]
+				}
+			})
 		}
 		prefRow(c, pal, "默认 Shell", "仅用于新建的普通终端", func() {
 			if runtime.GOOS == "windows" {

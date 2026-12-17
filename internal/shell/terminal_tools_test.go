@@ -30,28 +30,6 @@ func TestTerminalLinkPosition(t *testing.T) {
 	}
 }
 
-func TestTerminalMarkerChunks(t *testing.T) {
-	data := "x\x1b]133;A\x07$ first\r\n\x1b]133;C\x07out\x1b]133;D;0\x07$ second\r\n\x1b]133;C;foo=1\x1b\\end"
-	for chunk := 1; chunk <= len(data); chunk++ {
-		var scan oscStarts
-		total := 0
-		for i := 0; i < len(data); {
-			n, ok := scan.split([]byte(data[i:min(len(data), i+chunk)]))
-			if ok {
-				total++
-			}
-			i += n
-		}
-		if total != 2 {
-			t.Fatalf("chunk %d got %d", chunk, total)
-		}
-	}
-	m := &markedConn{lines: []string{"$ first", "$ second", "$ first"}}
-	if line, n, i := m.target(4); line != "$ first" || n != 2 || i != 3 {
-		t.Fatal(line, n, i)
-	}
-}
-
 func TestTerminalPreferencesRoundTrip(t *testing.T) {
 	s, tt := newShell(t)
 	until(t, tt, s, func() bool { return s.page == PageSettings })
@@ -157,7 +135,7 @@ func TestTerminalQuickDialog(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		pal := useTheme(c, app.Appearance{})
 		if a.quick != nil {
-			s.quickDialog(c, pal, v, a)
+			s.quickDialog(c, pal, v, nil, a)
 		}
 	}, 800, 560)
 	tt.Frame()

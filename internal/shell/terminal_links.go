@@ -44,30 +44,56 @@ func (s *Shell) terminalLink(v *wsView, tk *taskView, term *vterm.Terminal, link
 	} else if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
 		return false
 	}
-	path, line, col := terminalPosition(link)
 	var cwd string
+	var printed []printedPath
 	if term != nil {
 		cwd = term.Dir()
+		if terminalLinkOS == "windows" {
+			printed = printedPaths(term, link)
+		}
 	}
 	s.post(func() {
-		ws := v.ws.ID
-		if s.views[ws] != v {
+		if s.views[v.ws.ID] != v {
 			return
 		}
 		if !filepath.IsAbs(cwd) {
 			cwd = terminalDir(v, tk)
 		}
-		full := filepath.Clean(absIn(cwd, path))
-		if fp := s.sideOf(v).previews[fileTabID(full)]; fp != nil && fp.edit != nil {
-			s.switchToFile(v, full)
-			if line > 0 {
-				gotoTerminalLine(fp.edit.st, line, col)
-			}
+		if len(printed) == 0 {
+			s.openTerminalFile(v, cwd, link)
 			return
 		}
-		go s.openTerminalSource(v, ws, full, line, col)
+		go func() { // it asks the disk which files there are
+			files := windowsFiles(printed, cwd, func(p string) bool { _, err := os.Stat(p); return err == nil })
+			s.post(func() {
+				if len(files) > 1 && tk != nil {
+					tk.termTools.files = files
+				} else if len(files) > 0 {
+					s.openTerminalFile(v, cwd, files[0])
+				}
+			})
+		}()
 	})
 	return true
+}
+
+// openTerminalFile opens the file a terminal in cwd printed as link, at the
+// line it says (UI thread).
+func (s *Shell) openTerminalFile(v *wsView, cwd, link string) {
+	ws := v.ws.ID
+	if s.views[ws] != v {
+		return
+	}
+	path, line, col := terminalPosition(link)
+	full := filepath.Clean(absIn(cwd, path))
+	if fp := s.sideOf(v).previews[fileTabID(full)]; fp != nil && fp.edit != nil {
+		s.switchToFile(v, full)
+		if line > 0 {
+			gotoTerminalLine(fp.edit.st, line, col)
+		}
+		return
+	}
+	go s.openTerminalSource(v, ws, full, line, col)
 }
 
 func (s *Shell) openTerminalSource(v *wsView, ws, full string, line, col int) {

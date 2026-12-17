@@ -93,8 +93,9 @@ func (s *Shell) saveQuick(d *quickDraft, ws string) error {
 	return s.saveTerminalPrefs(p)
 }
 
-func (s *Shell) quickDialog(c *ui.Context, pal *palette, v *wsView, a *terminalTools) {
+func (s *Shell) quickDialog(c *ui.Context, pal *palette, v *wsView, tk *taskView, a *terminalTools) {
 	d := a.quick
+	cmd := tk != nil && tk.meta.Terminal != nil && tk.meta.Terminal.Shell == "cmd"
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
@@ -111,16 +112,23 @@ func (s *Shell) quickDialog(c *ui.Context, pal *palette, v *wsView, a *terminalT
 				hint := "发送到当前终端，不追加回车"
 				if d.q.Agent != "" {
 					hint = "在当前项目新建 " + termsess.Title(d.q.Agent) + " 会话并发送提示"
+					if tk != nil && tk.meta.Worktree != nil {
+						hint = "在这个终端的独立副本里新建 " + termsess.Title(d.q.Agent) + " 会话并发送提示"
+					}
 					action = "新建并发送"
 				} else if d.q.Enter {
 					hint = "发送到当前终端并按回车"
 					action = "确认执行"
 				}
 				ui.Text(c, hint).FontSize(13).TextColor(pal.subtle)
+				if d.q.Agent != "" {
+					dir := terminalDir(v, tk)
+					ui.Text(c, "工作目录 · "+dir).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(dir)
+				}
 				ui.Scroll(c).Padding(12).MaxHeight(216).Background(pal.code).Radius(radL).Children(func() {
 					content := d.q.Text
 					if d.q.Agent == "" {
-						content = strings.TrimSuffix(d.q.Input(a.cmd), "\r")
+						content = strings.TrimSuffix(d.q.Input(cmd), "\r")
 					}
 					ui.Text(c, content).Font(pal.mono).FontSize(13).Selectable()
 				})
@@ -172,12 +180,12 @@ func (s *Shell) quickDialog(c *ui.Context, pal *palette, v *wsView, a *terminalT
 					} else if err = d.q.Validate(); err == nil {
 						if d.q.Agent != "" {
 							if agent, ok := agents.Get(d.q.Agent); ok && agent.Supported() {
-								s.newTerminal(v, d.q.Agent, false, d.q.Text)
+								s.quickAgent(v, tk, d.q)
 							} else {
 								err = errors.New("当前平台不支持这个 Agent")
 							}
 						} else {
-							a.term.Send([]byte(d.q.Input(a.cmd)))
+							a.term.Send([]byte(d.q.Input(cmd)))
 							a.focusTerm = true
 						}
 					}
@@ -193,4 +201,14 @@ func (s *Shell) quickDialog(c *ui.Context, pal *palette, v *wsView, a *terminalT
 	if !open {
 		a.quick = nil
 	}
+}
+
+// quickAgent opens a session of the command's agent where the terminal tk
+// works, in its own copy of the project when it has one, with the prompt as
+// its first message.
+func (s *Shell) quickAgent(v *wsView, tk *taskView, q termconfig.Command) *taskView {
+	if tk != nil && tk.meta.Worktree != nil {
+		return s.newTerminalIn(v, q.Agent, tk.meta.Worktree, "", "", q.Text)
+	}
+	return s.newTerminal(v, q.Agent, false, q.Text)
 }

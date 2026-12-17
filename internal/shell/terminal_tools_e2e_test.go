@@ -13,24 +13,35 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/termconfig"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
+
+// markedRows are the commands marked in what term shows, the newest first.
+func markedRows(b *termmarks.Book, term *vterm.Terminal) (rows []string) {
+	set, _ := b.Set()
+	text := term.Text()
+	for _, r := range set.Find(text) {
+		rows = append(rows, text[r.Start:r.End])
+	}
+	return rows
+}
 
 func TestTerminalToolsPTY(t *testing.T) {
 	conn, err := progstatus.NewConn([]string{"/bin/sh", "-c", `printf '$ first\n\033]133;C\007one\n$ second\n\033]133;C\033\\two\n';read -r line;echo "received=$line";read -r end`}, t.TempDir(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &markedConn{Conn: conn}
+	m := &app.MarkedConn{Conn: conn, Book: &termmarks.Book{}}
 	term, err := vterm.New(vterm.Options{Conn: m})
 	if err != nil {
 		conn.Close()
 		t.Fatal(err)
 	}
-	m.term.Store(term)
+	m.Attach(term)
 	defer term.Close()
-	tk := &taskView{term: &termState{term: term, marks: m}}
+	tk := &taskView{term: &termState{term: term, marks: m.Book}}
 	s := &Shell{}
 	v := &wsView{}
 	tt := ui.NewTester(func(c *ui.Context) { s.terminalGrid(c, useTheme(c, app.Appearance{}), v, tk, term, true, true) }, 720, 480)
@@ -45,9 +56,10 @@ func TestTerminalToolsPTY(t *testing.T) {
 		}
 		t.Fatalf("missing %q in %q", text, term.Text())
 	}
+	settle := func() { t.Helper(); settleSearch(t, tt, &tk.termTools) }
 	wait("two")
-	if x, _, i := m.target(2); x != "$ first" || i != 2 {
-		t.Fatal(x, i)
+	if got := markedRows(m.Book, term); len(got) != 2 || got[1] != "$ first" {
+		t.Fatal(got)
 	}
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)
@@ -74,8 +86,7 @@ func TestTerminalToolsPTY(t *testing.T) {
 	if err := tt.Click("上一命令"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	tt.Frame()
+	settle()
 	if st := term.SearchStatus(); st.Text != "$ second" || st.Total != 1 {
 		t.Fatal(st)
 	}
@@ -83,12 +94,12 @@ func TestTerminalToolsPTY(t *testing.T) {
 	a.query = "f.rst|second"
 	a.regex = true
 	a.runSearch()
-	tt.Frame()
+	settle()
 	if len(a.matches) != 2 || term.SearchStatus().Text != "second" {
 		t.Fatal(term.SearchStatus())
 	}
 	a.step(1)
-	tt.Frame()
+	settle()
 	if term.SearchStatus().Text != "first" {
 		t.Fatal(term.SearchStatus())
 	}
@@ -125,7 +136,7 @@ func TestTerminalZshMarkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &markedConn{Conn: conn}
+	m := &app.MarkedConn{Conn: conn, Book: &termmarks.Book{}}
 	term, err := vterm.New(vterm.Options{Conn: m})
 	if err != nil {
 		conn.Close()
@@ -141,14 +152,14 @@ func TestTerminalZshMarkers(t *testing.T) {
 			t.Error("zsh did not exit")
 		}
 	}()
-	m.term.Store(term)
+	m.Attach(term)
 	sent := false
 	for i := 0; i < 200; i++ {
 		if !sent && strings.Contains(term.Text(), "ready>") {
 			term.Send([]byte("cd 'folder %20' && echo 42\r"))
 			sent = true
 		}
-		if line, _, _ := m.target(1); strings.Contains(line, "echo 42") && filepath.Base(term.Dir()) == sub {
+		if got := markedRows(m.Book, term); len(got) > 0 && strings.Contains(got[0], "echo 42") && filepath.Base(term.Dir()) == sub {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

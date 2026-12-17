@@ -10,6 +10,7 @@ import (
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -30,6 +31,7 @@ type hostScreen struct {
 	rows      int
 	err       string
 	client    *mesh.RemoteClient // the connection the watch is on
+	marks     termmarks.Set      // the commands the host's shell ran
 	closed    bool               // discarded: a watch answered after is cancelled
 	// early holds frames of a watch whose answer has not come yet: the host
 	// streams before it answers, and frames build on each other.
@@ -70,6 +72,7 @@ func closeHostScreens(views map[string]*wsView) {
 func (s *Shell) hostFramePush(hs *hostScreen, p mesh.TerminalFramePush) {
 	switch {
 	case p.Watch == 0 || p.Watch == hs.watch:
+		hs.mark(p.Commands)
 		s.hostFrame(hs, p.Cols, p.Rows, p.Data)
 	case p.Watch > hs.watch:
 		if hs.early == nil {
@@ -210,12 +213,17 @@ func (s *Shell) hostScreenFor(v *wsView, tk *taskView) *hostScreen {
 	})
 	hs := &hostScreen{conn: conn, wsID: wsID, sid: sid}
 	opts := vterm.Options{Conn: conn, ResizeByConn: true}
-	s.configureTerminal(&opts)
+	started := s.configureTerminal(&opts)
 	opts.OpenLink = func(link string) bool { return s.terminalLink(v, tk, hs.term, link) }
+	opts.OnClear = func(vterm.Clear) bool {
+		s.clearHostTerminal(tk, hs, hostID)
+		return true // the host clears its terminal; its frames show that
+	}
 	term, err := vterm.New(opts)
 	if err != nil {
 		hs.err = err.Error()
 	}
+	started(term)
 	hs.term = term
 	tk.hostScreen = hs
 	s.watchHost(v, tk, hs)
@@ -250,9 +258,11 @@ func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
 				}()
 				return
 			}
-			hs.watch, hs.err = resp.Watch, ""
+			hs.watch, hs.err, hs.marks = resp.Watch, "", termmarks.Set{}
+			hs.mark(resp.Commands)
 			s.hostFrame(hs, resp.Cols, resp.Rows, resp.Data)
 			for _, p := range hs.early[resp.Watch] {
+				hs.mark(p.Commands)
 				s.hostFrame(hs, p.Cols, p.Rows, p.Data)
 			}
 			for w := range hs.early {
@@ -260,6 +270,34 @@ func (s *Shell) watchHost(v *wsView, tk *taskView, hs *hostScreen) {
 					delete(hs.early, w)
 				}
 			}
+		})
+	}()
+}
+
+// mark takes the host's command marks, nil when they stayed as they were
+// (UI thread).
+func (hs *hostScreen) mark(set *termmarks.Set) {
+	if set != nil {
+		hs.marks = *set
+	}
+}
+
+// clearHostTerminal has the host clear the session's terminal. Clearing only
+// the mirror here would bring everything back with the next watch.
+func (s *Shell) clearHostTerminal(tk *taskView, hs *hostScreen, hostID string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		rc, err := s.App.Mesh.Connect(ctx, hostID)
+		if err == nil {
+			err = rc.Call(ctx, mesh.MethodTerminalInput, mesh.TerminalInputRequest{WorkspaceID: hs.wsID, SessionID: hs.sid, Clear: true}, nil)
+		}
+		s.post(func() {
+			if err != nil {
+				s.notice = "清空终端失败：" + describe(err)
+				return
+			}
+			tk.termTools.cleared(hs.term)
 		})
 	}()
 }

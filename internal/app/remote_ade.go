@@ -253,6 +253,13 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
+		if req.Clear {
+			ht, ok := a.Terminals.(*HostTerminals)
+			if !ok {
+				return nil, true, errors.New("这台设备的终端会话由窗口清空")
+			}
+			return map[string]bool{"ok": true}, true, ht.Clear(req.SessionID)
+		}
 		if len(req.Data) == 0 {
 			return map[string]bool{"ok": true}, true, nil
 		}
