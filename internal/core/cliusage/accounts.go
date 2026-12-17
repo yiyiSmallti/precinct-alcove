@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
@@ -36,6 +38,24 @@ func Provider(kind string) string {
 type Account struct {
 	ID, Provider, Label, AccountID string
 	Parts                          int
+	RefreshParts                   int   `json:",omitempty"`
+	ExpiresAt                      int64 `json:",omitempty"` // unix milliseconds
+}
+
+// SystemAccount names the login the installed CLI already holds for provider,
+// when the user follows the machine login instead of a saved account.
+func SystemAccount(provider string) Account {
+	return Account{ID: "system:" + provider, Provider: provider, Label: "跟随本机"}
+}
+
+func (a Account) IsSystem() bool { return strings.HasPrefix(a.ID, "system:") }
+
+// IsActive reports whether a is the account the next launch uses.
+func (c Config) IsActive(a Account) bool {
+	if a.IsSystem() {
+		return c.Active[a.Provider] == ""
+	}
+	return c.Active[a.Provider] == a.ID
 }
 
 type Config struct {
@@ -56,9 +76,11 @@ func (c Config) Find(provider, id string) (Account, bool) {
 }
 
 type Store struct {
-	Path    string
-	Secrets credentials.SecretStore
-	mu      sync.Mutex
+	Path      string
+	Secrets   credentials.SecretStore
+	Transport http.RoundTripper
+	mu        sync.Mutex
+	refreshMu sync.Mutex
 }
 
 func (s *Store) load() (Config, []byte, error) {
@@ -121,14 +143,17 @@ func (s *Store) Preferences(p Config) error {
 }
 
 func (a Account) key(i int) string { return fmt.Sprintf("cli-account/%s/%d", a.ID, i) }
+func (a Account) refreshKey(i int) string {
+	return fmt.Sprintf("cli-account/%s/refresh/%d", a.ID, i)
+}
 
-func (s *Store) token(a Account) (string, error) {
-	if a.Parts < 1 || a.Parts > 16 {
+func (s *Store) parts(get func(int) string, count int) (string, error) {
+	if count < 1 || count > 16 {
 		return "", errors.New("令牌长度无效")
 	}
 	var token strings.Builder
-	for i := 0; i < a.Parts; i++ {
-		b, err := s.Secrets.Get(a.key(i))
+	for i := 0; i < count; i++ {
+		b, err := s.Secrets.Get(get(i))
 		if err != nil || len(b) == 0 {
 			return "", errors.New("无法从系统凭据库读取令牌")
 		}
@@ -137,31 +162,176 @@ func (s *Store) token(a Account) (string, error) {
 	return token.String(), nil
 }
 
+func (s *Store) token(a Account) (string, error) { return s.parts(a.key, a.Parts) }
+func (s *Store) refreshToken(a Account) (string, error) {
+	return s.parts(a.refreshKey, a.RefreshParts)
+}
+
+// writeParts saves value in chunks under get, removing leftover chunks from
+// an older, longer value. It returns the chunk count.
+func (s *Store) writeParts(get func(int) string, oldParts int, value string) (int, error) {
+	parts := 0
+	for len(value) > 0 {
+		n := min(len(value), chunk)
+		if err := s.Secrets.Set(get(parts), []byte(value[:n])); err != nil {
+			return 0, errors.New("无法保存到系统凭据库")
+		}
+		parts++
+		value = value[n:]
+	}
+	if parts == 0 {
+		return 0, errors.New("令牌不能为空")
+	}
+	for i := parts; i < oldParts; i++ {
+		_ = s.Secrets.Delete(get(i))
+	}
+	return parts, nil
+}
+
+func (s *Store) deleteParts(a Account) error {
+	var err error
+	for i := 0; i < a.Parts; i++ {
+		if e := s.Secrets.Delete(a.key(i)); e != nil && !errors.Is(e, credentials.ErrNotFound) {
+			err = errors.New("系统凭据库清理失败")
+		}
+	}
+	for i := 0; i < a.RefreshParts; i++ {
+		if e := s.Secrets.Delete(a.refreshKey(i)); e != nil && !errors.Is(e, credentials.ErrNotFound) {
+			err = errors.New("系统凭据库清理失败")
+		}
+	}
+	return err
+}
+
+// patchAccount updates only cliusage-owned account fields, keeping any
+// unknown metadata another version wrote beside them.
+func (s *Store) patchAccount(old []byte, a Account, parts, refreshParts int, expiresAt int64) error {
+	rows := rawAccounts(old)
+	for i, raw := range rows {
+		var ident struct{ ID, Provider string }
+		if json.Unmarshal(raw, &ident) != nil || ident.ID != a.ID || ident.Provider != a.Provider {
+			continue
+		}
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &row); err != nil || row == nil {
+			return errors.New("账号记录损坏，未覆盖原文件")
+		}
+		row["Parts"], _ = json.Marshal(parts)
+		if refreshParts > 0 {
+			row["RefreshParts"], _ = json.Marshal(refreshParts)
+		} else {
+			delete(row, "RefreshParts")
+		}
+		if expiresAt > 0 {
+			row["ExpiresAt"], _ = json.Marshal(expiresAt)
+		} else {
+			delete(row, "ExpiresAt")
+		}
+		b, _ := json.Marshal(row)
+		rows[i] = b
+		return s.save(old, map[string]any{"Accounts": rows})
+	}
+	return errors.New("账号已更改")
+}
+
 // The account must still be registered when a background refresh starts.
+// An expired access token with a saved refresh token is renewed and rotated
+// in the vault before use.
 func (s *Store) Token(a Account) (string, error) {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	c, _, err := s.load()
+	if err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	current, ok := c.Find(a.Provider, a.ID)
+	if !ok || current.Label != a.Label || current.AccountID != a.AccountID {
+		s.mu.Unlock()
+		return "", errors.New("账号已更改")
+	}
+	token, err := s.token(current)
+	s.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	if current, ok := c.Find(a.Provider, a.ID); !ok || current != a {
+	if current.ExpiresAt == 0 || time.Now().UnixMilli() < current.ExpiresAt-refreshMargin.Milliseconds() {
+		return token, nil
+	}
+	if current.RefreshParts == 0 {
+		return "", errors.New("访问令牌已过期，请重新导入本机登录或添加账号")
+	}
+	s.mu.Lock()
+	refresh, err := s.refreshToken(current)
+	s.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	access, nextRefresh, expiresAt, err := s.exchangeRefresh(current.Provider, refresh)
+	if err != nil {
+		return "", err
+	}
+	if nextRefresh == "" {
+		nextRefresh = refresh
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, old, err := s.load()
+	if err != nil {
+		return "", err
+	}
+	latest, ok := c.Find(a.Provider, a.ID)
+	if !ok || latest.Label != a.Label || latest.AccountID != a.AccountID {
 		return "", errors.New("账号已更改")
 	}
-	return s.token(a)
+	if latest.Parts != current.Parts || latest.ExpiresAt != current.ExpiresAt || latest.RefreshParts != current.RefreshParts {
+		if latest.ExpiresAt > time.Now().UnixMilli()+refreshMargin.Milliseconds() {
+			return s.token(latest)
+		}
+	}
+	parts, err := s.writeParts(latest.key, latest.Parts, access)
+	if err != nil {
+		return "", err
+	}
+	refreshParts, err := s.writeParts(latest.refreshKey, latest.RefreshParts, nextRefresh)
+	if err != nil {
+		return "", err
+	}
+	if err := s.patchAccount(old, latest, parts, refreshParts, expiresAt); err != nil {
+		return "", err
+	}
+	return access, nil
 }
 
 var validAccountID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func (s *Store) Add(provider, label, accountID, token string) error {
+	return s.AddAuth(provider, label, accountID, token, "", 0)
+}
+
+// AddAuth stores an account with an optional refresh token and expiry. The
+// access token and refresh token both live only in the system credential store.
+func (s *Store) AddAuth(provider, label, accountID, token, refresh string, expiresAt int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, old, err := s.load()
 	if err != nil {
 		return err
 	}
-	label, accountID, token = strings.TrimSpace(label), strings.TrimSpace(accountID), strings.TrimSpace(token)
-	if label == "" || label == token || accountID == token || token == "" || len(token) > 16*chunk || strings.ContainsAny(token+accountID, " \r\n\t\x00") || endpoints[provider] == "" || ((provider == Codex || provider == "Gemini") && !validAccountID.MatchString(accountID)) {
+	label, accountID, token, refresh = strings.TrimSpace(label), strings.TrimSpace(accountID), strings.TrimSpace(token), strings.TrimSpace(refresh)
+	if provider == Codex && accountID == "" {
+		accountID = CodexAccountID(token)
+	}
+	if expiresAt == 0 {
+		expiresAt = TokenExpiry(token)
+	}
+	if label == "" || token == "" || label == token || (refresh != "" && (label == refresh || accountID == refresh)) ||
+		(accountID != "" && accountID == token) ||
+		len(token) > 16*chunk || len(refresh) > 16*chunk || expiresAt < 0 ||
+		strings.ContainsAny(token+accountID+refresh, " \r\n\t\x00") ||
+		endpoints[provider] == "" ||
+		((provider == Codex || provider == "Gemini") && !validAccountID.MatchString(accountID)) {
 		return errors.New("请填写账号名称、有效的访问令牌和所需的账号 ID")
 	}
 	for _, a := range c.Accounts {
@@ -169,26 +339,37 @@ func (s *Store) Add(provider, label, accountID, token string) error {
 			return errors.New("账号已存在，请先移除原记录或使用其他名称")
 		}
 	}
-	a := Account{ID: rand.Text(), Provider: provider, Label: label, AccountID: accountID}
+	a := Account{ID: rand.Text(), Provider: provider, Label: label, AccountID: accountID, ExpiresAt: expiresAt}
 	defer func() {
 		if err != nil {
-			for i := 0; i < a.Parts; i++ {
-				_ = s.Secrets.Delete(a.key(i))
-			}
+			_ = s.deleteParts(a)
 		}
 	}()
-	for len(token) > 0 {
-		n := min(len(token), chunk)
-		if err = s.Secrets.Set(a.key(a.Parts), []byte(token[:n])); err != nil {
-			return errors.New("无法保存到系统凭据库")
+	if a.Parts, err = s.writeParts(a.key, 0, token); err != nil {
+		return err
+	}
+	if refresh != "" {
+		if a.RefreshParts, err = s.writeParts(a.refreshKey, 0, refresh); err != nil {
+			return err
 		}
-		a.Parts++
-		token = token[n:]
 	}
 	rows := rawAccounts(old)
 	b, _ := json.Marshal(a)
 	err = s.save(old, map[string]any{"Accounts": append(rows, json.RawMessage(b))})
 	return err
+}
+
+// ImportLocal copies the installed CLI's current login into the account
+// store, including its refresh token when the CLI saved one.
+func (s *Store) ImportLocal(provider, label string) error {
+	auth, err := ReadLocalAuth(provider)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(label) == "" {
+		label = auth.Label
+	}
+	return s.AddAuth(provider, label, auth.AccountID, auth.AccessToken, auth.RefreshToken, auth.ExpiresAt)
 }
 
 func rawAccounts(old []byte) []json.RawMessage {
@@ -208,7 +389,7 @@ func (s *Store) Switch(provider, from, to string, automatic bool) error {
 	if err != nil {
 		return err
 	}
-	if provider != Claude && provider != Codex || c.Active[provider] != from || automatic && (!c.AutoSwitch || from == "" || to == "") {
+	if provider != Claude && provider != Codex || c.Active[provider] != from || automatic && (!c.AutoSwitch || to == "") {
 		return errors.New("账号或自动换号设置已更改")
 	}
 	if to != "" {
@@ -231,7 +412,14 @@ func (s *Store) Remove(a Account) error {
 	if err != nil {
 		return err
 	}
-	i := slices.Index(c.Accounts, a)
+	i := -1
+	for j, current := range c.Accounts {
+		if current.ID == a.ID && current.Provider == a.Provider {
+			i = j
+			a = current
+			break
+		}
+	}
 	if i < 0 || c.Active[a.Provider] == a.ID {
 		return errors.New("请先切换到其他账号或跟随本机")
 	}
@@ -239,10 +427,8 @@ func (s *Store) Remove(a Account) error {
 	if err = s.save(old, map[string]any{"Accounts": slices.Delete(rows, i, i+1)}); err != nil {
 		return err
 	}
-	for j := 0; j < a.Parts; j++ {
-		if e := s.Secrets.Delete(a.key(j)); e != nil && !errors.Is(e, credentials.ErrNotFound) {
-			err = errors.New("已移除账号，但系统凭据库清理失败")
-		}
+	if e := s.deleteParts(a); e != nil {
+		err = errors.New("已移除账号，但系统凭据库清理失败")
 	}
 	return err
 }

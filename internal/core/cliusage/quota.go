@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -48,7 +49,7 @@ func (r Reading) Exhausted(now time.Time) (bool, time.Time) {
 }
 
 func (c Config) Alternative(a Account, readings map[string]Reading, now time.Time) string {
-	if !c.AutoSwitch || c.Active[a.Provider] != a.ID {
+	if !c.AutoSwitch || !c.IsActive(a) {
 		return ""
 	}
 	for _, other := range c.Accounts {
@@ -78,11 +79,24 @@ func (c Config) Alternative(a Account, readings map[string]Reading, now time.Tim
 }
 
 func (s *Store) Quota(ctx context.Context, a Account) Reading {
+	if a.IsSystem() {
+		auth, err := ReadLocalAuth(a.Provider)
+		if err != nil {
+			return Reading{Problem: err.Error()}
+		}
+		if auth.Expired(time.Now(), 0) {
+			return Reading{Problem: "本机登录已过期，请运行一次 CLI 后再刷新"}
+		}
+		if auth.AccountID != "" {
+			a.AccountID = auth.AccountID
+		}
+		return query(ctx, s.transport(), a, auth.AccessToken)
+	}
 	token, err := s.Token(a)
 	if err != nil {
 		return Reading{Problem: err.Error()}
 	}
-	return query(ctx, http.DefaultTransport, a, token)
+	return query(ctx, s.transport(), a, token)
 }
 
 func query(ctx context.Context, tr http.RoundTripper, a Account, token string) Reading {
@@ -209,12 +223,40 @@ func parseWindows(provider string, data []byte, now time.Time) ([]Window, error)
 	return out, nil
 }
 
+var (
+	claudeHitLimit = regexp.MustCompile(`(?i)you(?:'|\x{2019})ve hit your (?:[\w-]+ )*limit\b`)
+	claudeLegacy   = regexp.MustCompile(`(?i)claude ai usage limit reached\|\d{9,11}`)
+)
+
+// LimitError recognizes the CLI's own limit lines, including Claude Code's
+// "You've hit your session limit · resets 3pm" (also with a curly apostrophe)
+// and older "Claude AI usage limit reached|<epoch>" lines, plus Codex's
+// "You’ve hit your usage limit.".
 func LimitError(message string) bool {
+	if claudeHitLimit.MatchString(message) || claudeLegacy.MatchString(message) {
+		return true
+	}
 	text := strings.ToLower(message)
-	for _, phrase := range []string{"usage limit", "rate limit", "rate_limit", "usage_limit", "quota exceeded", "you've hit your limit", "claude ai usage", "额度已用完", "已达用量上限"} {
+	for _, phrase := range []string{"usage limit", "rate limit", "rate_limit", "usage_limit", "quota exceeded", "claude ai usage", "额度已用完", "已达用量上限"} {
 		if strings.Contains(text, phrase) {
 			return true
 		}
 	}
 	return false
+}
+
+// NextReset is the earliest future window reset the reading knows, used to
+// keep a limit-interrupted task waiting even while the service still reports
+// a reading just below 100%.
+func (r Reading) NextReset(now time.Time) time.Time {
+	var next time.Time
+	for _, w := range r.Windows {
+		if w.Scoped || !w.Reset.After(now) {
+			continue
+		}
+		if next.IsZero() || w.Reset.Before(next) {
+			next = w.Reset
+		}
+	}
+	return next
 }

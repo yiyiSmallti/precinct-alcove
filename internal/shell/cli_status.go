@@ -27,8 +27,10 @@ type cliStatus struct {
 	confirm                              string
 	saving, refreshing                   bool
 	addProvider, label, token, accountID string
+	login                                *cliLoginUI
 	readings                             map[string]cliusage.Reading
 	nextQuery                            time.Time
+	quotaWake                            *time.Timer
 	recoveries                           map[*taskView]*quotaRetry
 	report                               cliusage.Report
 	prices                               cliusage.Prices
@@ -253,26 +255,39 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 	})
 }
 
+func quotaPeak(r cliusage.Reading) (float64, bool) {
+	peak := -1.0
+	for _, w := range r.Windows {
+		if !w.Scoped {
+			peak = max(peak, w.Used)
+		}
+	}
+	return peak, peak >= 0
+}
+
 func (s *Shell) quotaSummary() (string, string) {
 	var labels, tips []string
 	for _, provider := range []string{cliusage.Claude, cliusage.Codex} {
+		labelName := "跟随本机"
+		var r cliusage.Reading
 		a, ok := s.cli.cfg.Find(provider, s.cli.cfg.Active[provider])
-		if !ok {
-			continue
-		}
-		r := s.cli.readings[a.ID]
-		peak := -1.0
-		for _, w := range r.Windows {
-			if !w.Scoped {
-				peak = max(peak, w.Used)
+		if ok {
+			labelName = a.Label
+			r = s.cli.readings[a.ID]
+		} else {
+			sys := cliusage.SystemAccount(provider)
+			r, ok = s.cli.readings[sys.ID]
+			if !ok {
+				continue
 			}
 		}
+		peak, hasPeak := quotaPeak(r)
 		label := provider + " —"
-		if peak >= 0 {
+		if hasPeak {
 			label = fmt.Sprintf("%s %.0f%%", provider, peak)
 		}
 		labels = append(labels, label)
-		tips = append(tips, provider+" · "+a.Label+"\n"+quotaText(r))
+		tips = append(tips, provider+" · "+labelName+"\n"+quotaText(r))
 	}
 	for _, a := range s.cli.cfg.Accounts {
 		if a.Provider == cliusage.Claude || a.Provider == cliusage.Codex {

@@ -49,17 +49,27 @@ func (s *Shell) confirmCLI(c *ui.Context, key, label string, act func()) {
 
 func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 	u := &s.cli
-	ui.Text(c, "仅用于个人工作区的本机执行者。保存后每 5 分钟向对应服务查询额度。切换会备份当前选择，下次发送时生效，不改系统 CLI 登录。").FontSize(12).TextColor(pal.subtle)
+	ui.Text(c, "仅用于个人工作区的本机执行者，终端始终使用系统 CLI 登录。可登录、导入本机登录或手工添加账号；令牌保存在系统凭据库并自动刷新。每 5 分钟查询额度，跟随本机时读取本机 CLI 已登录账号的额度。").FontSize(12).TextColor(pal.subtle)
 	for _, provider := range []string{cliusage.Claude, cliusage.Codex} {
 		active := u.cfg.Active[provider]
 		settingsGroup(c, pal, provider, func() {
-			prefRow(c, pal, "跟随本机", "", func() {
-				if active == "" {
-					tag(c, pal, "当前")
-				} else {
-					s.confirmCLI(c, "default-"+provider, "切回本机", func() {
-						s.cliChange(func() error { return s.App.CLI.Switch(provider, active, "", false) })
-					})
+			ui.Column(c).Key("follow-"+provider).Padding(12, 16).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "跟随本机").FontSize(13).FontWeight(600).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
+					if active == "" {
+						tag(c, pal, "当前")
+					} else {
+						s.confirmCLI(c, "default-"+provider, "切回本机", func() {
+							s.cliChange(func() error { return s.App.CLI.Switch(provider, active, "", false) })
+						})
+					}
+				})
+				if r, ok := u.readings[cliusage.SystemAccount(provider).ID]; ok {
+					ink := c.Theme().TextMuted
+					if full, _ := r.Exhausted(time.Now()); full {
+						ink = c.Theme().Danger
+					}
+					ui.Text(c, quotaText(r)).FontSize(12).TextColor(ink)
 				}
 			})
 			for _, a := range u.cfg.Accounts {
@@ -84,15 +94,33 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 					ui.Text(c, quotaText(r)).FontSize(12).TextColor(ink)
 				})
 			}
-			if u.addProvider != provider {
-				ui.Row(c).Padding(8, 16).Children(func() {
-					if smallButton(c, btnGhost, "添加 "+provider+" 账号").Clicked() {
-						u.addProvider, u.label, u.token, u.accountID = provider, "", "", ""
+			if run := u.login; run != nil && run.provider == provider {
+				ui.Row(c).Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "等待浏览器授权，完成后会保存到系统凭据库。").FontSize(12).TextColor(pal.subtle).MinWidth(0).Grow(1)
+					if run.url != "" && smallButton(c, btnGhost, "重新打开浏览器").Clicked() {
+						openURL(run.url)
+					}
+					if smallButton(c, btnGhost, "取消登录").Clicked() {
+						s.cancelCLILogin()
 					}
 				})
 				return
 			}
-			s.accountForm(c, pal, provider, "OAuth 访问令牌，过期后需重新添加")
+			if u.addProvider != provider {
+				ui.Row(c).Padding(8, 16).Gap(8).Wrap().Children(func() {
+					if smallButton(c, btnGhost, "添加 "+provider+" 账号").Clicked() {
+						u.addProvider, u.label, u.token, u.accountID = provider, "", "", ""
+					}
+					if smallUsableButton(c, btnGhost, "登录 "+provider+" 账号", !u.saving && u.login == nil && !s.isRemote()).Clicked() {
+						s.startCLILogin(provider)
+					}
+					if smallUsableButton(c, btnGhost, "导入本机登录", !u.saving).Clicked() {
+						s.cliChange(func() error { return s.App.CLI.ImportLocal(provider, "") })
+					}
+				})
+				return
+			}
+			s.accountForm(c, pal, provider, "OAuth 访问令牌；可先在 CLI 登录后导入")
 		})
 	}
 	settingsGroup(c, pal, "达到限额时", func() {
@@ -112,10 +140,11 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 			})
 		}
 		for tk, retry := range u.recoveries {
-			if retry.timer == nil {
-				continue
+			label := "等待额度查询"
+			if retry.timer != nil {
+				label = "等待重置"
 			}
-			prefRow(c, pal, "等待重置", "", func() {
+			prefRow(c, pal, label, "", func() {
 				ui.Text(c, taskTitle(tk)).FontSize(12).MinWidth(0).Grow(1).SingleLine().Ellipsis("…")
 				if smallButton(c, btnSecondary, "取消续跑").Clicked() {
 					s.cancelQuotaRetry(tk)
@@ -139,7 +168,9 @@ func (s *Shell) accountForm(c *ui.Context, pal *palette, provider, hint string) 
 		prefRow(c, pal, "项目 ID", "", func() { textField(c, pal, &u.accountID, btnM, !u.saving).Grow(1).Placeholder("Google Cloud 项目 ID") })
 	}
 	if provider == cliusage.Codex {
-		prefRow(c, pal, "账号 ID", "", func() { textField(c, pal, &u.accountID, btnM, !u.saving).Grow(1).Placeholder("ChatGPT Account ID") })
+		prefRow(c, pal, "账号 ID", "可留空，自动从令牌读取", func() {
+			textField(c, pal, &u.accountID, btnM, !u.saving).Grow(1).Placeholder("留空自动读取 ChatGPT Account ID")
+		})
 	}
 	prefRow(c, pal, "访问令牌", "", func() {
 		textField(c, pal, &u.token, btnM, !u.saving).Password().Grow(1).Placeholder(hint)

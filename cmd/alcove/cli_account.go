@@ -19,7 +19,8 @@ func codexAccountCommand(bin string, args []string) (*exec.Cmd, error) {
 	}
 	args = append(args,
 		"-c", `model_provider="alcove_subscription"`,
-		"-c", `model_providers.alcove_subscription={name="Alcove",base_url="https://chatgpt.com/backend-api/codex",env_key="ALCOVE_CODEX_TOKEN",wire_api="responses",env_http_headers={"ChatGPT-Account-Id"="ALCOVE_CODEX_ACCOUNT"}}`)
+		"-c", `model_providers.alcove_subscription={name="Alcove",base_url="https://chatgpt.com/backend-api/codex",env_key="ALCOVE_CODEX_TOKEN",wire_api="responses",env_http_headers={"ChatGPT-Account-Id"="ALCOVE_CODEX_ACCOUNT"}}`,
+		"-c", `shell_environment_policy.exclude=["*API_KEY*","*SECRET*","*TOKEN*","ALCOVE_CODEX_TOKEN","ALCOVE_CODEX_ACCOUNT"]`)
 	// Npm's Windows command shim points to a JS entry point. Invoke Node
 	// directly so no command processor interprets CLI arguments.
 	if ext := strings.ToLower(filepath.Ext(bin)); ext == ".cmd" || ext == ".bat" {
@@ -38,6 +39,7 @@ func codexAccountCommand(bin string, args []string) (*exec.Cmd, error) {
 		}
 	}
 	cmd := exec.Command(bin, args...)
+	hideConsoleWindow(cmd)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")

@@ -9,11 +9,21 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
+const (
+	quotaPoll      = 5 * time.Minute
+	quotaRetryWait = time.Minute
+	quotaReadAge   = 5 * time.Minute
+)
+
+var quotaResetGrace = 5 * time.Second
+
 type quotaRetry struct {
 	view    *wsView
 	account cliusage.Account
 	notice  *events.Entry
 	timer   *time.Timer
+	when    time.Time
+	warned  bool
 }
 
 func (s *Shell) cancelQuotaRetry(t *taskView) {
@@ -23,23 +33,33 @@ func (s *Shell) cancelQuotaRetry(t *taskView) {
 	delete(s.cli.recoveries, t)
 }
 
-// A refresh uses only saved accounts. Neither CLI auth files nor messages
-// in the transcript are used for authentication or as network parameters.
+// A refresh uses saved accounts and the installed CLIs' machine logins for
+// quota display. Neither changes CLI auth files; only saved accounts can be
+// selected as executors. Reading machine logins happens off the UI path
+// because on macOS it may query the keychain.
 func (s *Shell) checkQuota() {
 	u := &s.cli
-	if s.quitting.Load() || u.refreshing || u.saving || len(u.cfg.Accounts) == 0 || time.Now().Before(u.nextQuery) {
+	if s.quitting.Load() || s.App == nil || s.App.CLI == nil || u.refreshing || u.saving || time.Now().Before(u.nextQuery) {
 		return
 	}
 	u.refreshing = true
-	accounts := u.cfg.Accounts
-	u.nextQuery = time.Now().Add(5 * time.Minute)
+	u.nextQuery = time.Now().Add(quotaPoll)
+	base := append([]cliusage.Account(nil), u.cfg.Accounts...)
 	go func() {
-		readings := map[string]cliusage.Reading{}
-		for _, a := range accounts {
-			if s.quitting.Load() {
-				return
+		accounts := base
+		for _, provider := range []string{cliusage.Claude, cliusage.Codex} {
+			if auth, err := cliusage.ReadLocalAuth(provider); err == nil && auth.AccessToken != "" {
+				accounts = append(accounts, cliusage.SystemAccount(provider))
 			}
-			readings[a.ID] = s.App.CLI.Quota(context.Background(), a)
+		}
+		readings := map[string]cliusage.Reading{}
+		if len(accounts) > 0 && s.App != nil && s.App.CLI != nil {
+			for _, a := range accounts {
+				if s.quitting.Load() {
+					return
+				}
+				readings[a.ID] = s.App.CLI.Quota(context.Background(), a)
+			}
 		}
 		s.post(func() {
 			u.refreshing = false
@@ -52,27 +72,38 @@ func (s *Shell) checkQuota() {
 			}
 			previous := u.readings
 			u.readings = readings
+			now := time.Now()
 			for _, a := range accounts {
-				if (a.Provider == cliusage.Claude || a.Provider == cliusage.Codex) && u.cfg.Active[a.Provider] != a.ID {
+				if (a.Provider == cliusage.Claude || a.Provider == cliusage.Codex) && !u.cfg.IsActive(a) {
 					continue
 				}
-				full, _ := readings[a.ID].Exhausted(time.Now())
-				old, _ := previous[a.ID].Exhausted(time.Now())
+				if readings[a.ID].Problem != "" || readingStale(readings[a.ID], now) {
+					continue
+				}
+				full, _ := readings[a.ID].Exhausted(now)
+				old, _ := previous[a.ID].Exhausted(now)
 				if full && !old {
 					s.notice = a.Provider + " · " + a.Label + " 额度已用完。" + quotaText(readings[a.ID])
 				}
 			}
 			s.withLocalState(s.resolveQuota)
 			next := u.nextQuery
+			if next.IsZero() {
+				next = now
+			}
 			time.AfterFunc(time.Until(next), func() {
 				s.post(func() {
-					if u.nextQuery.Equal(next) {
+					if u.nextQuery.Equal(next) && !s.quitting.Load() {
 						s.checkQuota()
 					}
 				})
 			})
 		})
 	}()
+}
+
+func readingStale(r cliusage.Reading, now time.Time) bool {
+	return r.At.IsZero() || now.Sub(r.At) > quotaReadAge
 }
 
 // Only an error notice ending a local turn is eligible. A tool's output
@@ -88,12 +119,25 @@ func (s *Shell) quotaStopped(v *wsView, t *taskView) {
 	}
 	s.notice = provider + " 达到用量限制，可在「设置 › 用量 › 账号与额度」查看。"
 	u := &s.cli
-	a, ok := u.cfg.Find(provider, u.cfg.Active[provider])
+	activeID := u.cfg.Active[provider]
+	var a cliusage.Account
+	var ok bool
+	if activeID == "" {
+		a = cliusage.SystemAccount(provider)
+		ok = true
+	} else {
+		a, ok = u.cfg.Find(provider, activeID)
+	}
 	if !ok || s.App == nil || s.App.Runtimes == nil {
 		return
 	}
+	expected := "cli/" + a.ID
+	if a.IsSystem() && provider == cliusage.Claude {
+		// Follow-machine Claude keeps the user's own CLI login and launch env.
+		expected = ""
+	}
 	proc := s.App.Runtimes.ByID(t.runtimeID)
-	if proc == nil || proc.Spec.Owner != "" || proc.Spec.RouteGeneration != "cli/"+a.ID {
+	if proc == nil || proc.Spec.Owner != "" || proc.Spec.RouteGeneration != expected {
 		return
 	}
 	if (u.cfg.AutoSwitch || u.cfg.Resume) && !t.quotaContinued {
@@ -107,9 +151,41 @@ func (s *Shell) quotaStopped(v *wsView, t *taskView) {
 }
 
 func (s *Shell) validQuotaRetry(t *taskView, r *quotaRetry) bool {
-	return s.cli.recoveries[t] == r && !s.isRemote() && !s.readOnly(t) && !t.starting && !t.session.Running() && t.run == nil &&
+	return s.cli.recoveries[t] == r && !s.readOnly(t) && !t.starting && !t.session.Running() && t.run == nil &&
 		r.view.ws.OwnerName() == workspace.Personal && cliusage.Provider(t.meta.RuntimeKind()) == r.account.Provider &&
 		endedShort(t.session) == r.notice && !s.workBlocked(r.view, t)
+}
+
+func (s *Shell) quotaCandidates() []cliusage.Account {
+	u := &s.cli
+	accounts := append([]cliusage.Account(nil), u.cfg.Accounts...)
+	for _, provider := range []string{cliusage.Claude, cliusage.Codex} {
+		if u.cfg.Active[provider] != "" {
+			continue
+		}
+		sys := cliusage.SystemAccount(provider)
+		if _, ok := u.readings[sys.ID]; ok {
+			accounts = append(accounts, sys)
+		}
+	}
+	return accounts
+}
+
+func (s *Shell) wakeQuota(at time.Time) {
+	u := &s.cli
+	if u.quotaWake != nil {
+		u.quotaWake.Stop()
+	}
+	u.quotaWake = time.AfterFunc(time.Until(at), func() {
+		s.post(func() {
+			u.quotaWake = nil
+			if s.quitting.Load() {
+				return
+			}
+			u.nextQuery = time.Time{}
+			s.checkQuota()
+		})
+	})
 }
 
 func (s *Shell) resolveQuota() {
@@ -117,30 +193,39 @@ func (s *Shell) resolveQuota() {
 	if u.saving || s.quitting.Load() {
 		return
 	}
+	now := time.Now()
 	// Switch proactively as well as after an interrupted turn. Busy
 	// processes retain their login until the next idle launch.
-	for _, a := range u.cfg.Accounts {
-		reading := u.readings[a.ID]
-		if full, _ := reading.Exhausted(time.Now()); !full || reading.At.Before(time.Now().Add(-5*time.Minute)) {
+	for _, a := range s.quotaCandidates() {
+		reading, ok := u.readings[a.ID]
+		if !ok || reading.Problem != "" || readingStale(reading, now) {
 			continue
 		}
-		if to := u.cfg.Alternative(a, u.readings, time.Now()); to != "" {
+		if full, _ := reading.Exhausted(now); !full {
+			continue
+		}
+		if to := u.cfg.Alternative(a, u.readings, now); to != "" {
 			u.saving = true
+			provider, from := a.Provider, u.cfg.Active[a.Provider]
 			go func() {
-				err := s.App.CLI.Switch(a.Provider, a.ID, to, true)
+				err := s.App.CLI.Switch(provider, from, to, true)
 				s.post(func() {
 					u.saving = false
 					if err != nil {
 						s.notice = "自动换号失败：" + describe(err)
-						for task, pending := range u.recoveries {
-							if pending.account == a {
-								s.cancelQuotaRetry(task)
+						if !u.cfg.Resume {
+							for task, pending := range u.recoveries {
+								if pending.account == a {
+									s.cancelQuotaRetry(task)
+								}
 							}
+						} else {
+							s.wakeQuota(time.Now().Add(quotaRetryWait))
 						}
 						return
 					}
-					u.cfg.Active[a.Provider] = to
-					next, _ := u.cfg.Find(a.Provider, to)
+					u.cfg.Active[provider] = to
+					next, _ := u.cfg.Find(provider, to)
 					s.notice = a.Provider + " 额度已用完，已切换到 " + next.Label
 					s.withLocalState(func() {
 						for task, pending := range u.recoveries {
@@ -155,37 +240,95 @@ func (s *Shell) resolveQuota() {
 			return
 		}
 	}
+	needRetry := false
 	for t, r := range u.recoveries {
 		a := r.account
-		if !s.validQuotaRetry(t, r) || u.cfg.Active[a.Provider] != a.ID || !u.cfg.Resume && r.timer != nil {
+		if !s.validQuotaRetry(t, r) || !u.cfg.IsActive(a) {
 			s.cancelQuotaRetry(t)
 			continue
 		}
-		if r.timer != nil {
+		if !u.cfg.AutoSwitch && !u.cfg.Resume {
+			s.cancelQuotaRetry(t)
 			continue
 		}
-		full, reset := u.readings[a.ID].Exhausted(time.Now())
+		if !u.cfg.Resume && r.timer != nil {
+			s.cancelQuotaRetry(t)
+			continue
+		}
+		reading, ok := u.readings[a.ID]
+		if !ok || reading.Problem != "" || readingStale(reading, now) {
+			// A failed, rate-limited, unauthorized or stale quota response
+			// keeps the waiting task; it is never silently dropped.
+			if !r.warned {
+				r.warned = true
+				s.notice = a.Provider + " 额度查询暂时失败，任务续跑会稍后重试；可在账号与额度中取消。"
+			}
+			needRetry = true
+			continue
+		}
+		full, reset := reading.Exhausted(now)
 		if !full {
-			s.cancelQuotaRetry(t)
+			// The service may still show 99%, or the window may already
+			// have reset. Use the earliest future reset to wait, not drop.
+			reset = reading.NextReset(now)
+			if reset.IsZero() {
+				if u.cfg.Resume {
+					s.continueQuota(t, r)
+					continue
+				}
+				// Auto-switch only: no account is exhausted now and none
+				// was usable above, so wait for the next quota check.
+				needRetry = true
+				continue
+			}
+		}
+		if !u.cfg.Resume {
+			// Auto-switch only waits for a usable alternative, never
+			// continues on the exhausted account at reset by itself.
+			if !r.warned {
+				r.warned = true
+				s.notice = a.Provider + " 暂无可切换账号，稍后重试；可在账号与额度中取消。"
+			}
+			needRetry = true
 			continue
 		}
-		if !u.cfg.Resume || reset.IsZero() {
-			s.cancelQuotaRetry(t)
+		if full && reset.IsZero() {
+			if !r.warned {
+				r.warned = true
+				s.notice = a.Provider + " 额度已用完，正在等待服务返回重置时间；可在账号与额度中取消。"
+			}
+			needRetry = true
 			continue
 		}
+		when := reset.Add(quotaResetGrace)
+		if r.timer != nil {
+			if r.when.Equal(when) {
+				continue
+			}
+			r.timer.Stop()
+		}
+		r.warned = false
+		r.when = when
 		s.notice = a.Provider + " 额度已用完，将在 " + reset.Local().Format("01-02 15:04") + " 重置后继续，可在账号与额度中取消。"
-		r.timer = time.AfterFunc(time.Until(reset.Add(5*time.Second)), func() {
+		r.timer = time.AfterFunc(time.Until(when), func() {
 			s.post(func() {
-				if u.recoveries[t] != r {
-					return
-				}
-				if !u.cfg.Resume || u.saving || u.cfg.Active[a.Provider] != a.ID {
-					s.cancelQuotaRetry(t)
-					return
-				}
-				s.continueQuota(t, r)
+				s.withLocalState(func() {
+					if u.recoveries[t] != r {
+						return
+					}
+					if !u.cfg.Resume || u.saving || !u.cfg.IsActive(a) {
+						s.cancelQuotaRetry(t)
+						return
+					}
+					s.continueQuota(t, r)
+				})
 			})
 		})
+	}
+	if needRetry {
+		// The ordinary poll timer may be five minutes away; retry sooner
+		// without discarding the waiting tasks.
+		s.wakeQuota(now.Add(quotaRetryWait))
 	}
 }
 
