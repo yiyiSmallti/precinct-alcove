@@ -170,6 +170,37 @@ func TestClearedCommandsStayGone(t *testing.T) {
 	}
 }
 
+func TestReopeningSearchAfterClearDropsStaleCommand(t *testing.T) {
+	opts := vterm.Options{}
+	term, tk, tt := shownTerminal(t, opts, "$ deploy --token hunter2\r\n$ ")
+	tk.term.marks.Add("$ deploy --token hunter2", false)
+	tt.Frame()
+	a := &tk.termTools
+	if err := tt.Click("上一命令"); err != nil {
+		t.Fatal(err)
+	}
+	settleSearch(t, tt, a)
+	if a.mark != 1 || a.query != "$ deploy --token hunter2" {
+		t.Fatalf("not on the command: %q (%d)", a.query, a.mark)
+	}
+	// Clear the terminal without hearing of it yet (the real clear posts its
+	// callback), then reopen the find bar while the command mark is still set.
+	term.Feed([]byte("\x1b[H\x1b[2J\x1b[3J$ "))
+	tt.Frame()
+	if err := tt.ClickWith(0, withKey("搜索终端", "F")); err != nil {
+		t.Fatal(err)
+	}
+	settleSearch(t, tt, a)
+	if a.query != "" || strings.Contains(strings.Join(tt.Texts(), "\n"), "hunter2") {
+		t.Fatalf("stale command in search after reopening: %q %v", a.query, tt.Texts())
+	}
+	a.cleared(term)
+	settleSearch(t, tt, a)
+	if a.query != "" || strings.Contains(strings.Join(tt.Texts(), "\n"), "hunter2") {
+		t.Fatalf("stale command came back after the clear callback: %q %v", a.query, tt.Texts())
+	}
+}
+
 // Closing the find bar, or switching its options, drops a command it showed:
 // clearing the terminal afterwards must not bring the command back.
 func TestClosedSearchForgetsTheCommand(t *testing.T) {

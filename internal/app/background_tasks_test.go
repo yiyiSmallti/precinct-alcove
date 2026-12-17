@@ -290,3 +290,46 @@ func TestBackgroundTaskObsolete(t *testing.T) {
 		})
 	}
 }
+
+// A task the window never took back still counts as running when quitting,
+// and stopping them ends its process.
+func TestPendingBackgroundTasksCountedAndStopped(t *testing.T) {
+	f := newBackgroundFixture(t)
+	if got := f.a.PendingBackgroundTasks(); got != 1 {
+		t.Fatalf("pending background tasks = %d, want 1", got)
+	}
+	if err := syscall.Kill(f.proc.Pid(), 0); err != nil {
+		t.Fatalf("fixture process not running: %v", err)
+	}
+	if err := f.a.StopBackgroundTasks(t.Context()); err != nil {
+		t.Fatalf("StopBackgroundTasks: %v", err)
+	}
+	f.await("process gone", func() bool { return syscall.Kill(f.proc.Pid(), 0) != nil })
+	if got := f.a.PendingBackgroundTasks(); got != 0 {
+		t.Fatalf("pending background tasks after stop = %d, want 0", got)
+	}
+}
+
+// Removing a workspace wakes the background restore at once, so a process
+// waiting on a failed hook is ended without sitting out the retry delay.
+func TestRemovingWorkspaceWakesWaitingBackgroundTask(t *testing.T) {
+	f := newBackgroundFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go f.a.RestoreBackgroundTasks(ctx)
+	f.await("restore retried a few times", func() bool { return f.a.background.attempts.Load() >= 3 })
+	f.await("told the task is waiting", func() bool { return f.noted("仍在后台运行") })
+	if err := syscall.Kill(f.proc.Pid(), 0); err != nil {
+		t.Fatalf("fixture process not running: %v", err)
+	}
+	if err := f.a.RemoveWorkspace(context.Background(), f.w.ID); err != nil {
+		t.Fatalf("RemoveWorkspace: %v", err)
+	}
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for syscall.Kill(f.proc.Pid(), 0) == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := syscall.Kill(f.proc.Pid(), 0); err == nil {
+		t.Fatal("background process still running after workspace deletion; restore was not woken")
+	}
+}
