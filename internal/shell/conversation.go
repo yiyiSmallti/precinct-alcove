@@ -438,7 +438,7 @@ func (s *Shell) pinnedCards(c *ui.Context, pal *palette, v *wsView, as []*approv
 // files it lists.
 func (s *Shell) allChangesRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, ch changes) {
 	t := c.Theme()
-	r := ui.Row(c).Key("all").Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).
+	r := ui.Row(c).Key("all").Height(pal.rowH).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).
 		Cursor(ui.CursorPointer).Focusable().Label(tx("查看全部改动")).Transition(fade)
 	if r.Hovered() {
 		r.Background(pal.hover)
@@ -462,7 +462,7 @@ func (s *Shell) fileRows(c *ui.Context, pal *palette, v *wsView, dir string, fil
 	t := c.Theme()
 	for _, f := range files {
 		abs := absIn(dir, f.path)
-		r := ui.Row(c).Key(f.path).Height(30).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(f.path).Tooltip(tx("打开 ") + abs).Transition(fade)
+		r := ui.Row(c).Key(f.path).Height(pal.rowH).Gap(8).Padding(0, 8).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(f.path).Tooltip(tx("打开 ") + abs).Transition(fade)
 		hot := r.Hovered()
 		if hot {
 			r.Background(pal.hover)
@@ -634,7 +634,7 @@ func (s *Shell) waitBar(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			names = append(names, taskTitle(other))
 		}
 	}
-	ui.Row(c).Key("runwait:"+tk.meta.ID).Height(28).Gap(4).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("runwait:"+tk.meta.ID).Height(pal.rowSmallH).Gap(4).Padding(0, 4).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, icClock).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
 		ui.Text(c, tx("等当前任务结束后开始")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
 		for i, sid := range w.Occupants {
@@ -966,7 +966,7 @@ func (s *Shell) userEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		text, files := splitAttachments(e.Text)
 		if d, ok := dispatchFor(tk, e); ok {
 			ui.Text(c, s.dispatchSource(v, tk)+tx(" 派发 · ")+d.Title).FontSize(13).FontWeight(600)
-			ui.Text(c, d.requirement()).FontSize(14).Selectable().LineHeight(1.5)
+			chatStyle(ui.Text(c, d.requirement()).Selectable(), pal, true)
 			if d.Trigger.Text != "" && d.Trigger.Text != d.requirement() {
 				k := "original:" + e.Key
 				if smallButton(c, btnGhost, map[bool]string{true: tx("收起原始请求"), false: tx("查看原始请求")}[tk.open[k]]).Clicked() {
@@ -1024,7 +1024,7 @@ func userBubble(c *ui.Context, pal *palette, text string) {
 	ui.Row(c).Children(func() {
 		ui.Spacer(c)
 		// design-value: 气泡: 圆角按气泡的高度取, 末角留话尾
-		fadeBlock(ui.Text(c, text).FontSize(14).LineHeight(1.5).Selectable().Padding(8, 16).Radius(14, 14, 6, 14).Background(pal.userMsg).MaxWidth(540))
+		fadeBlock(chatText(c, pal, text, true).Padding(8, 16).Radius(14, 14, 6, 14).Background(pal.userMsg).MaxWidth(540))
 	})
 }
 
@@ -1298,7 +1298,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					if writing {
 						reply += streamCaret
 					}
-					orphanless(c, ui.Text(c, reply).FontSize(13).LineHeight(1.55).TextColor(c.Theme().Text).Selectable(), reply, 13, para.LayoutBounds().W)
+					orphanless(c, chatStyle(ui.Text(c, reply).TextColor(c.Theme().Text).Selectable(), pal, false), reply, pal.chatSize, para.LayoutBounds().W)
 				case e.Streaming || writing:
 					if writing {
 						msg += streamCaret

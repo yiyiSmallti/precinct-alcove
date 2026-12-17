@@ -630,7 +630,7 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 					continue
 				}
 				folded := !filtering && s.taskFold[g.key]
-				head := ui.Row(c).Key("tg:"+g.key).Height(28).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(tx(g.title)).Transition(fade)
+				head := ui.Row(c).Key("tg:"+g.key).Height(pal.rowSmallH).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(tx(g.title)).Transition(fade)
 				if !filtering {
 					head.Cursor(ui.CursorPointer).Focusable()
 				}
@@ -705,7 +705,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	t := c.Theme()
 	width := cols.width
 	if r.tk != nil && s.renameOnBoard && s.renamingWS == r.v.ws.ID && s.renamingID == r.id {
-		ui.Row(c).Key("rename:"+r.key).Height(boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("rename:"+r.key).Height(pal.boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 			s.taskRenameField(c, r.v, r.tk)
 		})
 		return
@@ -713,7 +713,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	sel := s.taskSel == r.key
 	selectFromTitle := false
 	actionTaken := false
-	row := ui.Row(c).Key("tr:"+r.key).Height(boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := ui.Row(c).Key("tr:"+r.key).Height(pal.boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if r.loose {
 		row.Label(tx("处理：") + r.title)
 	} else {
@@ -882,7 +882,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	// cost in tokens is the task's overview's, not the head's. The new
 	// task's menu drops left of this pane, never over its title.
 	ui.Column(c).Shrink(0).Padding(8, 12, 12, 16).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(pal.rowSmallH).Gap(8).AlignItems(ui.Center).Children(func() {
 			stateMark(c, pal, r.mark)
 			ui.Text(c, tx(r.headWord())).FontSize(12).FontWeight(500).TextColor(markColor(c, pal, r.mark)).Shrink(0).SingleLine()
 			ui.Spacer(c)

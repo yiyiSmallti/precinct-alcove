@@ -71,7 +71,7 @@ type faceUI struct {
 // every device.
 func (s *Shell) stoneFace(c *ui.Context, f stoneface.Face, mood faceMood, key string, size float32) {
 	seed := faceSeed(key)
-	still := s.faces.still || c.Preferences().ReduceMotion
+	still := s.faces.still || c.Preferences().ReduceMotion || s.settings.Appearance.ReduceMotion
 	dark := stonesDark
 	ui.Box(c).Size(size, size).Radius(size / 2).Clip().Shrink(0).Children(func() {
 		ui.Box(c).Size(size, size).Draw(func(p *ui.Painter, r ui.Rect) {

@@ -236,7 +236,7 @@ func (s *Shell) effortSlider(c *ui.Context, pal *palette, stops []string, cur in
 			ui.Text(c, effortName(stops[at])).FontSize(12.5).FontWeight(600).TextColor(ink).SingleLine()
 		})
 	}
-	still := c.Preferences().ReduceMotion
+	still := c.Preferences().ReduceMotion || pal.reduceMotion
 	sl.Draw(func(p *ui.Painter, r ui.Rect) {
 		f := fx
 		f.t, f.phase = 2.4, s.effortClock.phase // a moment held, for less motion
@@ -258,7 +258,7 @@ var previewStops = []string{"", "off", "low", "high", "max"}
 // control at DeepSeek's 高, on the run panel's ground.
 func effortStyleCard(c *ui.Context, pal *palette, st effortStyle, sel bool) bool {
 	t := c.Theme()
-	still := c.Preferences().ReduceMotion
+	still := c.Preferences().ReduceMotion || pal.reduceMotion
 	card := ui.Column(c).Key("effort-" + st.name).Width(218).Gap(4).Cursor(ui.CursorPointer).Focusable().Label(tx(st.name))
 	card.Children(func() {
 		frame := ui.Column(c).Height(66).Padding(0, 12).Justify(ui.Center).Radius(radL).BorderWidth(2).Background(t.Background)

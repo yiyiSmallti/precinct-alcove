@@ -30,6 +30,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	coretheme "github.com/yiyiSmallti/precinct-alcove/internal/core/theme"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/vault"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -193,6 +194,8 @@ type Settings struct {
 	ScratchDir string `json:"scratchDir,omitempty"`
 	// Appearance is how the window looks; zero is Alcove's default look.
 	Appearance Appearance `json:"appearance"`
+	// CustomThemes are the appearance themes the user imported.
+	CustomThemes []coretheme.ThemeDef `json:"customThemes,omitempty"`
 	// TaskView is how the 任务 page lists work: "board" or "list" ("和
 	// it was left). It is the page's own switch, kept across starts.
 	TaskView string `json:"taskView,omitempty"`
@@ -300,8 +303,8 @@ type Appearance struct {
 	// running tasks and links take, made fit for light and dark paper; ""
 	// (and a preset name older versions kept) is 石青.
 	Accent string `json:"accent,omitempty"`
-	// CodeFont is the font family of code and commands; "" is the system's
-	// monospace. The interface takes the system's font.
+	// CodeFont is the font family of code, commands and the terminal; ""
+	// is the system's monospace.
 	CodeFont string `json:"codeFont,omitempty"`
 	// Zoom scales the whole window; 0 is 1.
 	Zoom float32 `json:"zoom,omitempty"`
@@ -311,6 +314,30 @@ type Appearance struct {
 	// particles flowing along the track into the knob) or "embers" (火星,
 	// the efforts as labeled segments, embers rising from the chosen one).
 	EffortStyle string `json:"effortStyle,omitempty"`
+	// LightTheme and DarkTheme are ids from the built-in theme library or
+	// Settings.CustomThemes; "" is 石青.
+	LightTheme string `json:"lightTheme,omitempty"`
+	DarkTheme  string `json:"darkTheme,omitempty"`
+	// EditorLightTheme and EditorDarkTheme choose the editor and diff
+	// highlight theme in each mode; "" follows the interface theme.
+	EditorLightTheme string `json:"editorLightTheme,omitempty"`
+	EditorDarkTheme  string `json:"editorDarkTheme,omitempty"`
+	// UIFont is the interface font; "" is the system's. ChatFont is the
+	// conversation font; "" uses the interface font. EditorFont is the
+	// file editor's font; "" uses CodeFont.
+	UIFont     string `json:"uiFont,omitempty"`
+	ChatFont   string `json:"chatFont,omitempty"`
+	EditorFont string `json:"editorFont,omitempty"`
+	// ChatFontSize is conversation text size in DIPs; 0 is 13.
+	ChatFontSize int `json:"chatFontSize,omitempty"`
+	// ChatLineHeight is conversation line height; 0 is 1.5.
+	ChatLineHeight float32 `json:"chatLineHeight,omitempty"`
+	// Density is "", "compact" or "roomy".
+	Density string `json:"density,omitempty"`
+	// WindowMaterial is "" (the platform's material) or "off".
+	WindowMaterial string `json:"windowMaterial,omitempty"`
+	// ReduceMotion keeps the window's own motion still.
+	ReduceMotion bool `json:"reduceMotion,omitempty"`
 }
 
 // App is one running Alcove.

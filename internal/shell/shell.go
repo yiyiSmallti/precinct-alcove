@@ -163,8 +163,9 @@ type Shell struct {
 	// settings over a change made while it was writing.
 	settingsSaved atomic.Uint64
 	prefs         prefsState
-	remote        remoteState
-	links         hostLinks
+	appearanceUI
+	remote remoteState
+	links  hostLinks
 	// viewing is set while View builds the window (UI thread).
 	viewing bool
 	// mdEntry is the entry whose reply is being drawn, and mdBlocks the

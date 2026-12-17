@@ -70,18 +70,32 @@ type diffColors struct {
 	addBg, delBg     ui.Color
 	addWord, delWord ui.Color
 	addInk, delInk   ui.Color
+	addTone, delTone ui.Color
 	same             ui.Color
 }
 
 func diffColorsOf(th *ui.Theme, pal *palette) diffColors {
+	add, del := pal.editor.added, pal.editor.deleted
+	if add == (ui.Color{}) {
+		add = pal.done
+	}
+	if del == (ui.Color{}) {
+		del = th.Danger
+	}
+	same := th.Text.Mix(th.TextMuted, 0.45)
+	if pal.editor.text != (ui.Color{}) {
+		same = inkOn(th, pal.editor.text.Mix(th.TextMuted, 0.45), pal.code)
+	}
 	return diffColors{
-		addBg:   pal.done.Alpha(0.12),
-		delBg:   th.Danger.Alpha(0.12),
-		addWord: pal.done.Alpha(0.28),
-		delWord: th.Danger.Alpha(0.28),
-		addInk:  inkOn(th, pal.done, pal.done.Alpha(0.28).Over(pal.code)),
-		delInk:  inkOn(th, th.Danger, th.Danger.Alpha(0.28).Over(pal.code)),
-		same:    th.Text.Mix(th.TextMuted, 0.45),
+		addBg:   add.Alpha(0.12),
+		delBg:   del.Alpha(0.12),
+		addWord: add.Alpha(0.28),
+		delWord: del.Alpha(0.28),
+		addInk:  inkOn(th, add, add.Alpha(0.28).Over(pal.code)),
+		delInk:  inkOn(th, del, del.Alpha(0.28).Over(pal.code)),
+		addTone: inkOn(th, add, pal.code),
+		delTone: inkOn(th, del, pal.code),
+		same:    same,
 	}
 }
 
@@ -205,14 +219,13 @@ func (s *Shell) diffHead(c *ui.Context, pal *palette, d diffDraw, added, removed
 // diffLine draws one line of a diff: its two numbers, its sign, and its
 // words.
 func diffLine(c *ui.Context, pal *palette, col *diffColors, d diffDraw, i int, oldW, newW float32) {
-	t := c.Theme()
 	l := d.lines[i]
 	ink, bg, sign, tone := col.same, ui.Transparent, " ", ui.Transparent
 	switch l.Kind {
 	case linediff.Add:
-		ink, bg, sign, tone = col.addInk, col.addBg, "+", pal.done
+		ink, bg, sign, tone = col.addInk, col.addBg, "+", col.addTone
 	case linediff.Del:
-		ink, bg, sign, tone = col.delInk, col.delBg, "−", t.Danger
+		ink, bg, sign, tone = col.delInk, col.delBg, "−", col.delTone
 	}
 	r := ui.Row(c).Key(fmt.Sprintf("dl:%d", i)).Height(diffRowH).AlignItems(ui.Center)
 	switch {
