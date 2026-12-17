@@ -71,6 +71,7 @@ func (a *App) AutomationAction(ctx context.Context, bot, id, cardID string, reru
 	if rerun {
 		a.bots.auto.edit.Lock()
 		defer a.bots.auto.edit.Unlock()
+		defer a.useBot(bot)()
 	}
 	tr, ok := a.findRuleTrigger(bot, id)
 	c, err := a.Board.Get(cardID)

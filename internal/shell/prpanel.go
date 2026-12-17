@@ -233,6 +233,9 @@ func (s *Shell) refreshPR(v *wsView, tk *taskView) {
 			case pr == nil:
 				p.pr, p.err, p.every = nil, "", prEveryNone
 			default:
+				if p.pr == nil {
+					showTerminalPR(tk)
+				}
 				p.pr, p.err = pr, ""
 				switch {
 				case pr.State != "open":
@@ -274,10 +277,10 @@ func prStateWord(pr *forge.PR) (mark, string) {
 		return markDone, tx("已合并")
 	case pr.State == "closed":
 		return markRest, tx("已关闭")
-	case pr.Draft:
-		return markRest, tx("草稿")
 	case pr.Mergeable == "conflicting":
 		return markFail, tx("有冲突")
+	case pr.Draft:
+		return markRest, tx("草稿")
 	case pr.Review == "changes_requested":
 		return markWait, tx("要求修改")
 	case pr.ChecksState() == "failure":
@@ -377,32 +380,6 @@ func (s *Shell) prCard(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 			})
 		}
-		ui.Text(c, fmt.Sprintf(tx("评论（%d）"), len(pr.Comments))).FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
-		if len(pr.Comments) == 0 {
-			ui.Text(c, tx("还没有评论")).FontSize(12).TextColor(pal.subtle)
-		}
-		for _, cm := range pr.Comments {
-			ui.Column(c).Key("comment:"+cm.ID).Gap(2).Padding(8, 8).Radius(8).Background(pal.selected).Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, cm.Author).FontSize(12).FontWeight(600).SingleLine().Shrink(0)
-					switch cm.Review {
-					case "approved":
-						markTag(c, pal, pal.done, tx("批准"))
-					case "changes_requested":
-						markTag(c, pal, pal.waiting, tx("要求修改"))
-					}
-					if cm.Path != "" {
-						ui.Text(c, cm.Path).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					}
-					ui.Spacer(c)
-					if !cm.At.IsZero() {
-						ui.Text(c, when(cm.At)).FontSize(11).TextColor(pal.subtle).Shrink(0)
-					}
-				})
-				if cm.Body != "" {
-					ui.Text(c, clip(cm.Body, 1200)).FontSize(12).LineHeight(1.45).MaxLines(6).Ellipsis("…").Selectable()
-				}
-			})
-		}
+		prComments(c, pal, pr)
 	})
 }

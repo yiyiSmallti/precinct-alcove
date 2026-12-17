@@ -1578,6 +1578,7 @@ func (s *Shell) removeTaskView(v *wsView, t *taskView) {
 	s.keepTaskEdits(v, t)
 	// An undone removal does not arm it again: the idle period is over.
 	t.cancelIdleCompact()
+	t.term.closeHistory()
 	delete(v.tasks, t.meta.ID)
 	s.releaseUnusedWeb(v)
 	s.markLayerSpaceStale(v.ws.ID)

@@ -327,6 +327,8 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}})
 	s.sideColumn(c, pal, v, tk, func() {
 		switch {
+		case s.terminalInSide(v, tk):
+			s.terminalOverview(c, pal, v, tk)
 		case hs.err != "":
 			ui.Text(c, tx("看不到宿主上的终端：")+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 		case hs.term != nil:

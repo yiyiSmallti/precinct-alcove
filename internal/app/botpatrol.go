@@ -155,6 +155,7 @@ func writePatrol(b bots.Bot, p Patrol) error {
 	return fsutil.WriteJSON(path, fields, 0600)
 }
 func (a *App) SavePatrol(id string, d Patrol) error {
+	defer a.useBot(id)()
 	b, err := a.managedBot(id)
 	if err != nil {
 		return err
@@ -222,12 +223,25 @@ func (a *App) PatrolNow(ctx context.Context, id string) (Patrol, error) {
 	return a.patrolNow(ctx, id, a.discuss)
 }
 func (a *App) patrolNow(ctx context.Context, id string, turn discussionTurn) (Patrol, error) {
+	b, p, err := a.beginPatrol(id)
+	if err != nil {
+		return p, err
+	}
+	defer a.bots.manager.finish(patrolKey(id))
+	return a.runPatrol(ctx, b, p, turn)
+}
+
+// beginPatrol marks a patrol of the bot running: from then on the bot is
+// not removed until the patrol finishes.
+func (a *App) beginPatrol(id string) (bots.Bot, Patrol, error) {
+	defer a.useBot(id)()
 	b, err := a.managedBot(id)
 	if err != nil {
-		return Patrol{}, err
+		return b, Patrol{}, err
 	}
 	m, key := &a.bots.manager, patrolKey(id)
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	p, err := readPatrol(b)
 	switch {
 	case err != nil:
@@ -239,20 +253,17 @@ func (a *App) patrolNow(ctx context.Context, id string, turn discussionTurn) (Pa
 		p.Last = a.now()
 		err = writePatrol(b, p)
 	}
-	if err != nil {
-		m.mu.Unlock()
-		return p, err
+	if err == nil {
+		m.start(key)
 	}
-	m.start(key)
-	m.mu.Unlock()
-	defer m.finish(key)
-	return a.runPatrol(ctx, b, p, turn)
+	return b, p, err
 }
 
 // DecideSuggestion takes a suggestion off the list. A started one is
 // returned so its message can be put in the bot's box; a dismissed one is
 // never suggested again.
 func (a *App) DecideSuggestion(id, suggestion string, start bool) (Patrol, Suggestion, error) {
+	defer a.useBot(id)()
 	b, err := a.managedBot(id)
 	if err != nil {
 		return Patrol{}, Suggestion{}, err

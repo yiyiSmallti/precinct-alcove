@@ -1187,6 +1187,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 			name.FontWeight(600)
 		}
 	})
+	s.botRemovalMenu(r, ct)
 	if sel && s.bots.stripShown != page {
 		// The bot opened elsewhere (a card, a search) is brought into the
 		// strip once; the strip stays where the user scrolls it after.

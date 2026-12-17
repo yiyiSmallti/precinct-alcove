@@ -68,7 +68,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		if !overview && s.sheetW(c) >= 1100 && tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
-		if n := s.prLink(v, tk); !overview && n > 0 && s.sheetW(c) >= 1100 {
+		if n := s.prLink(v, tk); !overview && n > 0 && s.sideRoom(c) {
 			tag(c, pal, fmt.Sprintf(tx("分支 PR #%d"), n))
 		}
 	}, actions: func() {
@@ -144,6 +144,8 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				s.installCard(c, pal, v, tk)
 			case view == viewTerminal && separate:
 				ui.Text(c, "终端正在独立标签中显示").FontSize(13).TextColor(pal.subtle)
+			case view == viewTerminal && s.terminalInSide(v, tk):
+				s.terminalOverview(c, pal, v, tk)
 			case view == viewTerminal:
 				s.terminalPane(c, pal, v, tk)
 			default:
@@ -483,7 +485,7 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 				s.withLocalState(func() {
 					ts.installing = false
 					if code == 0 {
-						ts.hist = nil
+						ts.closeHistory()
 						s.launchTerminal(v, tk, false, false, "")
 					} else {
 						ts.err = fmt.Sprintf(tx("安装命令没有成功（代码 %d），可以在终端视图里看输出。"), code)
@@ -495,6 +497,7 @@ func (s *Shell) runInstall(v *wsView, tk *taskView, cmd string) {
 		ts.err = tx("无法打开终端：") + describe(err)
 		return
 	}
+	ts.closeHistory()
 	ts.missing, ts.installing, ts.hist = false, true, term
 	tk.meta.Terminal.View = viewTerminal
 }

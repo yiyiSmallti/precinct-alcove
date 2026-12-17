@@ -100,6 +100,7 @@ func (a *App) BotSettingsPage(id string) (BotSettingsPage, error) {
 }
 
 func (a *App) SaveBotEditor(e bots.Editor) error {
+	defer a.useBot(e.ID)()
 	if _, err := a.managedBot(e.ID); err != nil {
 		return err
 	}
@@ -111,6 +112,7 @@ func (a *App) SaveBotEditor(e bots.Editor) error {
 }
 
 func (a *App) ChangeBotNote(id string, rev int, act string, target int, text string) (bots.OwnerNotes, error) {
+	defer a.useBot(id)()
 	if _, err := a.managedBot(id); err != nil {
 		return bots.OwnerNotes{}, err
 	}
@@ -314,6 +316,10 @@ func (a *App) DeleteRoom(id string) error {
 func (a *App) tellCard(ctx context.Context, c board.Card, id, what, text string) {
 	if c.Home != a.Identity.ID || !c.Delivered || board.Terminal(c.State) {
 		return
+	}
+	defer a.useBot(c.Assignee)()
+	if !a.cardStillDue(c) {
+		return // its bot was deleted since, or the card went elsewhere
 	}
 	m := bots.Message{ID: "m-" + id, From: "me", Kind: "message", Text: fmt.Sprintf("任务「%s」（%s）%s：\n%s", c.Title, c.ID, what, text), TS: a.now(), Status: "queued"}
 	if _, err := a.upsertMessage(c.Home, c.Assignee, m); err != nil {

@@ -5,11 +5,9 @@ import (
 	"path/filepath"
 	"time"
 
-	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
-	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // 任务页右边的栏位，照编辑器做成多标签（结构 v2），是页面右栏（pane.go）的
@@ -431,13 +429,13 @@ func sideChangeStats(v *wsView, tk *taskView) (files, added, removed int) {
 }
 
 // terminalSessions is the workspace's terminal sessions, the task's first.
-func terminalSessions(v *wsView, tk *taskView) []*taskView {
+func (s *Shell) terminalSessions(v *wsView, tk *taskView) []*taskView {
 	var out []*taskView
-	if tk.isTerminal() {
+	if tk.isTerminal() && (tk.term != nil || s.isRemote()) {
 		out = append(out, tk)
 	}
 	for _, other := range ordered(v) {
-		if other == tk || !other.isTerminal() {
+		if other == tk || !other.isTerminal() || other.term == nil && !s.isRemote() {
 			continue
 		}
 		out = append(out, other)
@@ -516,7 +514,7 @@ func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 		}
 		return sideTab{kind: tabBrowser, id: "web"}, true
 	case tabTerminal:
-		sessions := terminalSessions(v, tk)
+		sessions := s.terminalSessions(v, tk)
 		if len(sessions) == 0 {
 			return sideTab{}, false
 		}
@@ -769,13 +767,9 @@ func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				s.openKind(v, tk, tabChanges)
 			}
 			m.Separator()
-			sessions := terminalSessions(v, tk)
-			if s.isRemote() {
-				if m.Item(tx("新终端")).Disabled(!s.canControlDesktop()).Chosen() {
-					s.newTerminal(v, termsess.Shell, false, "")
-				}
-			} else if len(sessions) == 0 {
-				m.Item(tx("新终端")).Disabled(true)
+			sessions := s.terminalSessions(v, tk)
+			if m.Item(tx("新终端")).Disabled(!s.canControlDesktop()).Chosen() {
+				s.newSideTerminal(v, tk, st)
 			}
 			for _, sess := range sessions {
 				sess := sess
@@ -904,7 +898,7 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 // screen have no 任务概览 to say it.
 func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	paneBody(c, "side-changes", 0, func() {
-		if tk != nil && tk.isTerminal() && tk.term != nil {
+		if tk.isTerminal() && tk.term != nil {
 			s.terminalChanges(c, pal, v, tk)
 			s.prCard(c, pal, v, tk)
 			return
@@ -927,38 +921,6 @@ func (s *Shell) sideBackground(c *ui.Context, pal *palette, v *wsView, tk *taskV
 			return
 		}
 		s.railBackground(c, pal, v, tk)
-	})
-}
-
-// sideTerminal is a terminal tab: that session's screen.
-func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID string) {
-	tk := v.tasks[taskID]
-	ui.Column(c).Key("side-terminal").Grow(1).MinHeight(0).Children(func() {
-		switch {
-		case v.desk.terminalVisible(taskID):
-			if smallButton(c, btnSecondary, tx("前往终端标签")).Clicked() {
-				v.desk.focusTerminal(taskID)
-			}
-		case !tk.isTerminal() || (tk.term == nil && !s.isRemote()):
-			ui.Text(c, tx("这个终端没有连接")).FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
-		case tk.term != nil && termView(tk) != viewTerminal:
-			s.terminalPane(c, pal, v, tk)
-		case s.isRemote() && !v.desk.screenVisible(tk) && (v.current != taskID || !tk.hostScreenOn && termsess.Rich(tk.meta.Terminal.Program)):
-			hs := s.hostScreenFor(v, tk)
-			switch {
-			case hs.err != "":
-				ui.Text(c, tx("看不到宿主上的终端：")+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
-			case hs.term != nil:
-				ui.Column(c).Key("side-hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
-					vterm.View(c, hs.term).Fill()
-				})
-			}
-		default:
-			ui.Text(c, tx("终端正在页面上显示")).FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
-			if !s.isRemote() && smallButton(c, btnSecondary, tx("切到终端视图")).Clicked() {
-				s.setTermView(v, tk, viewTerminal)
-			}
-		}
 	})
 }
 

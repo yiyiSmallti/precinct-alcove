@@ -29,9 +29,12 @@ func (d *workspaceDesk) terminalVisible(id string) bool {
 }
 
 // screenVisible reports whether a split or a window of its own draws the
-// session's remote screen as a task tab: one terminal is never drawn twice.
+// session's screen as a task tab: one terminal is never drawn twice.
 func (d *workspaceDesk) screenVisible(tk *taskView) bool {
-	if d.layout == nil || !tk.isTerminal() || termsess.Rich(tk.meta.Terminal.Program) && !tk.hostScreenOn {
+	if d.layout == nil || !tk.isTerminal() {
+		return false
+	}
+	if tk.term != nil && termView(tk) != viewTerminal || tk.term == nil && termsess.Rich(tk.meta.Terminal.Program) && !tk.hostScreenOn {
 		return false
 	}
 	key := deskTask(tk.meta.ID).Key()
@@ -43,7 +46,12 @@ func (d *workspaceDesk) screenVisible(tk *taskView) bool {
 }
 
 func (d *workspaceDesk) focusTerminal(id string) {
-	key := tabs.Tab{Kind: tabs.Terminal, TaskID: id}.Key()
+	d.focusKey(tabs.Tab{Kind: tabs.Terminal, TaskID: id}.Key())
+}
+
+// focusKey brings the open tab with key to the front, in its split or in
+// the window of its own.
+func (d *workspaceDesk) focusKey(key string) {
 	if w := d.windows[key]; w != nil {
 		w.focus()
 		return

@@ -407,16 +407,16 @@ func (s *Shell) showConversation(v *wsView, tk *taskView) {
 // window shows, sends it the first message once the program runs, and
 // shows it when the host's state comes back.
 func (s *Shell) startHostTerminal(v *wsView, program, first string) {
-	s.startHostWithOptions(v, program, first, termsess.Options{})
+	s.startHostWithOptions(v, program, first, termsess.Options{}, nil, "")
 }
-func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options) {
+func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options, side *sideState, worktreeTaskID string) {
 	if !s.canControlDesktop() {
 		v.err = tx("打开终端需要完全控制权限和有效连接")
 		return
 	}
 	wsID, hostID := v.ws.ID, s.remote.activeID
 	inline := s.remote.activeSnap != nil && s.remote.activeSnap.DesktopEpoch != ""
-	req := mesh.TerminalStartRequest{Options: options, WorkspaceID: wsID, Program: program}
+	req := mesh.TerminalStartRequest{WorktreeTaskID: worktreeTaskID, Options: options, WorkspaceID: wsID, Program: program}
 	if inline {
 		req.First = first
 	}
@@ -439,6 +439,10 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 				return
 			}
 			if err != nil {
+				if side != nil {
+					s.notice = tx("无法打开终端：") + describe(err)
+					return
+				}
 				if vv := s.views[wsID]; vv != nil {
 					vv.err = tx("打开远端终端失败：") + describe(err)
 					if vv.draft == "" && started.SessionID == "" {
@@ -448,10 +452,14 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 				return
 			}
 			// The new session is the one shown once the host's state is back.
-			if vv := s.views[wsID]; vv != nil {
-				vv.pendingCurrent = started.SessionID
+			if side != nil {
+				s.showSideTerminal(v, side, started.SessionID)
+			} else {
+				if vv := s.views[wsID]; vv != nil {
+					vv.pendingCurrent = started.SessionID
+				}
+				s.focus(wsID)
 			}
-			s.focus(wsID)
 			s.refreshActiveRemote()
 		})
 	}()
@@ -459,10 +467,10 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 
 func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first string) *taskView {
 	if s.isRemote() {
-		s.startHostWithOptions(v, program, first, v.cliOptions(program, first))
+		s.startHostWithOptions(v, program, first, v.cliOptions(program, first), nil, "")
 		return nil
 	}
-	return s.startTerminal(v, program, worktree, nil, "", "", first)
+	return s.startTerminal(v, program, worktree, nil, "", "", first, nil)
 }
 
 // newTerminalIn starts a terminal session that takes over task from (切换
@@ -472,13 +480,16 @@ func (s *Shell) newTerminalIn(v *wsView, program string, wt *worktree.Info, titl
 		v.err = tx(remoteTerminalErr)
 		return nil
 	}
-	return s.startTerminal(v, program, false, wt, title, from, first)
+	return s.startTerminal(v, program, false, wt, title, from, first, nil)
 }
 
-func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string) *taskView {
-	return s.startDeviceTerminal(v, program, worktree, wt, title, from, first, nil)
+func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string, side *sideState) *taskView {
+	return s.startDeviceTerminal(v, program, worktree, wt, title, from, first, nil, side)
 }
-func (s *Shell) startDeviceTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string, remote *termsess.Options) *taskView {
+
+// startDeviceTerminal starts the session on this device: for another device
+// (remote, its options), in the right column side, or as the page shown.
+func (s *Shell) startDeviceTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string, remote *termsess.Options, side *sideState) *taskView {
 	id := "term-" + newID()[:16]
 	if title == "" {
 		title = termsess.Title(program)
@@ -500,6 +511,8 @@ func (s *Shell) startDeviceTerminal(v *wsView, program string, worktree bool, wt
 	tk.term.conv = termsess.NewConversation(program)
 	if remote != nil {
 		tk.term.options = *remote
+	} else if side != nil {
+		s.showSideTerminal(v, side, id)
 	} else {
 		v.current = id
 		s.focus(v.ws.ID)
@@ -843,7 +856,8 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 		ts.err = tx("无法打开终端：") + describe(err)
 		return
 	}
-	ts.term, ts.hooks, ts.hist = term, server, nil
+	ts.closeHistory()
+	ts.term, ts.hooks = term, server
 	ts.byAlcove = false
 	// What says the program itself is gone: the pseudo-terminal's process
 	// where Alcove runs it, else MyGo's terminal (Windows).
@@ -1644,7 +1658,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	if len(history) == 0 {
 		history = term.Snapshot()
 	}
-	ts.hist = nil
+	ts.closeHistory()
 	if len(history) > 0 {
 		ts.exitHistory = history
 	}
@@ -1953,6 +1967,7 @@ func (s *Shell) HangUpTerminals() {
 				if tk.copyCancel != nil {
 					tk.copyCancel()
 				}
+				tk.term.closeHistory()
 				if tk.term.alive() || tk.isACP() && tk.term != nil && tk.term.acp != nil {
 					s.endTerminalByAlcove(v, tk)
 				}
@@ -2007,6 +2022,7 @@ func (s *Shell) hangUpWorkspace(v *wsView) {
 	}
 	v.cancelIdleCompacts()
 	for _, tk := range v.tasks {
+		tk.term.closeHistory()
 		if tk.term.alive() || tk.isACP() && tk.term != nil && tk.term.acp != nil {
 			s.endTerminalByAlcove(v, tk)
 		}
