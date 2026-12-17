@@ -181,6 +181,7 @@ func (s *Shell) deskWindowView(c *ui.Context, v *wsView, w *deskWindow) {
 		return
 	}
 	defer s.beginDeskFrame(w)()
+	defer s.emulatorFrame()()
 	// The normal event pump invalidates the main window. Refresh this
 	// secondary view as well while its task receives runtime events.
 	c.After(150 * time.Millisecond)
@@ -226,6 +227,7 @@ func (s *Shell) beginDeskFrame(w *deskWindow) func() {
 
 func (s *Shell) closeDeskFrame(w *deskWindow) {
 	s.sweepOpenUI(w, true)
+	s.closeEmulators(w)
 	if f := s.vault; f != nil && f.owner == w {
 		s.closeVault(false)
 	}

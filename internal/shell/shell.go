@@ -114,6 +114,7 @@ type Shell struct {
 	usage usageState
 	waitingState
 	browserTabsState
+	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)
 	cloisterMember cloisterMembership
 	previewViewsState
 	terminalsLife
