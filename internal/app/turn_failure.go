@@ -18,7 +18,7 @@ const (
 )
 
 var (
-	limitCause   = regexp.MustCompile(`(?i)usage[ _-]?limit|rate[ _-]?limit|session limit|weekly limit|\blimit reached\||hit your [a-z0-9 -]*limit|too many requests|quota exceeded|用量上限|用量限额|配额|限流|\b429\b`)
+	limitCause   = regexp.MustCompile(`(?i)usage[ _-]?limit|rate[ _-]?limit|session limit|weekly limit|\blimit reached(?:\||\W+resets?\b)|\b(?:hour|day|daily|weekly|monthly) limit reached\b|hit your [a-z0-9 -]*limit|too many requests|quota exceeded|用量上限|用量限额|配额|限流|\b429\b`)
 	networkCause = regexp.MustCompile(`(?i)enetunreach|ehostunreach|econnreset|econnrefused|eai_again|enotfound|etimedout|fetch failed|socket hang up|network (?:error|is unreachable|connection)|connection reset|网络连接中断|断网`)
 
 	epochReset = regexp.MustCompile(`(?i)` + resetAt + resetSep + `([0-9]{10}|[0-9]{13})\b`)

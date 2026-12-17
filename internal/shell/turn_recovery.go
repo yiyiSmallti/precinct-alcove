@@ -122,7 +122,10 @@ func (s *Shell) StopRecovery() {
 	for t, w := range s.recovery.turns {
 		w.detach()
 		if v := s.views[w.record.Workspace]; v != nil && w.phase == observing && t.session.Running() {
-			s.noteUnsettled(v, t, w)
+			// The runtime is still alive until App.Close stops it, so the
+			// model may start a write that quitting would never record.
+			// Require confirmation when the turn is continued.
+			s.requireConsent(t)
 		}
 	}
 	if s.recovery.quit != nil {

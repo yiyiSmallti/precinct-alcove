@@ -204,6 +204,30 @@ func TestRecoveryRecordFollowsSteps(t *testing.T) {
 	}
 }
 
+// A turn still running when Alcove quits may start a write before the
+// runtime is closed: the next start must ask first.
+func TestRecoveryQuitDuringTurnNeedsConfirm(t *testing.T) {
+	s, v, tk := supervisedShell(t, "hang")
+	startedTurn(s, v, tk)
+	s.mu.Lock()
+	w := s.recovery.turns[tk]
+	if w == nil || w.record.Confirm {
+		s.mu.Unlock()
+		t.Fatalf("test setup: watch=%+v", w)
+	}
+	s.quitting.Store(true)
+	s.mu.Unlock()
+	s.StopRecovery()
+	stored, err := s.App.LoadRecovery()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, ok := stored.Turns[v.ws.ID+"\x00"+tk.meta.ID]
+	if !ok || !r.Confirm {
+		t.Fatalf("quit left the running turn unconfirmed: %+v", stored.Turns)
+	}
+}
+
 // The executor's plugin registers after the window is up.
 func TestRecoveryLateProvider(t *testing.T) {
 	s, v, tk := supervisedShell(t, "hang")

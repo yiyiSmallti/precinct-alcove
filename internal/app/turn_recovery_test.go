@@ -40,6 +40,28 @@ func TestRecoveryFailure(t *testing.T) {
 	}
 }
 
+func TestRecoveryLimitReachedForms(t *testing.T) {
+	for _, message := range []string{
+		"5-hour limit reached ∙ resets 3pm",
+		"limit reached|1797494400",
+		"Weekly limit reached",
+	} {
+		if !limitCause.MatchString(message) {
+			t.Errorf("limit not recognized: %q", message)
+		}
+	}
+	for _, message := range []string{
+		"the task reached the limit",
+		"unlimited reached",
+		"context limit reached",
+		"output token limit reached, shorten the reply",
+	} {
+		if limitCause.MatchString(message) {
+			t.Errorf("normal text taken as a limit: %q", message)
+		}
+	}
+}
+
 func TestRecoveryStore(t *testing.T) {
 	a := &App{}
 	a.Layout.Root = t.TempDir()
@@ -96,6 +118,7 @@ func TestRecoveryResetWords(t *testing.T) {
 		{"用量上限，3 天 4 小时后重置", 76 * time.Hour},
 		{"限流，请在 5 分钟后重试", 5 * time.Minute},
 		{"Claude AI usage limit reached|1797494400", time.Unix(1797494400, 0).Sub(now)},
+		{"5-hour limit reached ∙ resets 3pm", time.Hour},
 		{"You've hit your session limit · resets 3pm", time.Hour},
 		{"You've hit your usage limit. Try again at 3:05 PM.", 65 * time.Minute},
 		{"usage limit, resets 1pm", 23 * time.Hour},
