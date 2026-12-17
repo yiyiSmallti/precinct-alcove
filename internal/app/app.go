@@ -393,6 +393,8 @@ type App struct {
 	remote *remoteBroker
 	bots   botsState
 	maker  makerState
+	// desktop owns transient controller state, never persisted in settings.
+	desktop desktopService
 	// handIdle is the coding cards' turn reports waiting for their home
 	// (codecards.go).
 	handIdle handIdleState
@@ -630,6 +632,7 @@ func (a *App) Start(ctx context.Context) error {
 
 // Close stops sidecars, runtimes and bot sandboxes.
 func (a *App) Close() {
+	a.StopWebClient()
 	if a.Vault != nil {
 		a.Vault.Lock()
 	}
@@ -2203,6 +2206,9 @@ func (a *App) SaveSettings(s Settings) error {
 		a.grantsMu.Unlock()
 	}
 	if err == nil && a.Mesh != nil {
+		if s.Remote.Disabled {
+			a.StopWebClient()
+		}
 		a.Mesh.Configure(context.Background(), !s.Remote.Disabled, s.Remote.RelayAddr)
 		a.Mesh.ConfigureNetwork(s.Remote.Punch, s.Remote.AccountLocalOnly, s.Remote.SignalURL)
 	}

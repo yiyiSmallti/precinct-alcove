@@ -24,10 +24,9 @@ var composerAttach = map[*string][]string{}
 // reads the list back to show them.
 const attachHead = "[附件：已复制到下面的路径，用读取文件工具查看]"
 
-// canAttach reports whether a task's composer offers files: they are copied
-// on this device, so a window showing another device's tasks does not.
+// Older peers must never receive a controller-local file path.
 func (s *Shell) canAttach() bool {
-	return s.PickFiles != nil && s.App != nil && !s.isRemote()
+	return s.PickFiles != nil && s.App != nil && (!s.isRemote() || s.canControlDesktop() && s.remote.activeSnap != nil && s.remote.activeSnap.DesktopEpoch != "")
 }
 
 func (s *Shell) draftFiles(input *string) composerFiles {
@@ -47,7 +46,7 @@ func (s *Shell) imageFiles(count func() int, limit int, add func(string, int64))
 	return composerFiles{
 		pending: func() bool { return count() != 0 },
 		paste: func(svc ui.Services) bool {
-			if s.App == nil || s.isRemote() {
+			if s.App == nil || s.isRemote() && !s.canAttach() {
 				return false
 			}
 			data := svc.ReadClipboardData(transfer.FileList, transfer.PNG)
@@ -269,7 +268,7 @@ func splitAttachments(text string) (body string, files []string) {
 	}
 	for _, line := range strings.Split(text[i+len(attachHead)+3:], "\n") {
 		p, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
-		if !ok || !filepath.IsAbs(p) {
+		if !ok || !(filepath.IsAbs(p) || strings.HasPrefix(p, "/") || len(p) > 2 && p[1:3] == ":\\") {
 			return text, nil
 		}
 		files = append(files, p)
@@ -286,6 +285,10 @@ func (s *Shell) userAttachments(c *ui.Context, pal *palette, v *wsView, files []
 	ui.Row(c).Key("attached").Gap(4).Wrap().Justify(ui.End).Children(func() {
 		for _, p := range files {
 			name := filepath.Base(p)
+			if s.isRemote() {
+				ui.Text(c, filepath.Base(strings.ReplaceAll(p, "\\", "/"))).FontSize(12.5).Tooltip(p).Selectable()
+				continue
+			}
 			if isImagePath(p) {
 				if img := s.thumbFile(p); img != nil {
 					b := ui.Box(c).Key(p).Size(120, 120).Radius(radL).Clip().Shrink(0).Label(name).Tooltip(name).Cursor(ui.CursorPointer).Focusable()

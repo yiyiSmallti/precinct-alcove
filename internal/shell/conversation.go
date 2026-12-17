@@ -17,6 +17,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -81,7 +82,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	}
 	// A shell or non-Rich CLI agent the resident host runs has no rich
 	// conversation view: show its live terminal screen directly.
-	if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && (!termsess.Rich(tk.meta.Terminal.Program) || tk.hostScreenOn) {
+	if tk.isTerminal() && s.isRemote() && tk.meta.Terminal != nil && (!termsess.Rich(tk.meta.Terminal.Program) || tk.hostScreenOn) {
 		s.hostTerminalView(c, pal, v, tk)
 		return
 	}
@@ -108,23 +109,23 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 				}
 			}
 		}
-		if tk.isTerminal() && s.showsHost() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
+		if tk.isTerminal() && s.isRemote() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
 			termViewSwitch(c, pal, false, func(toTerminal bool) {
 				if toTerminal {
 					tk.hostScreenOn = true
 				}
 			})
 		}
-		if tk.isTerminal() && s.showsHost() {
+		if tk.isTerminal() && s.isRemote() {
 			s.switchAgentButton(c, pal, v, tk)
 		}
 		s.overviewButton(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, "更多操作", false)
 		more.PopoverMenuButton(func(m *ui.Menu) {
-			if tk.isTerminal() && s.showsHost() {
+			if tk.isTerminal() && s.isRemote() {
 				if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
-					if m.Item("继续").Chosen() {
+					if m.Item("继续").Disabled(!s.canControlDesktop()).Chosen() {
 						s.resumeHostTerminal(v, tk)
 					}
 				} else if m.Item("终端画面").Chosen() {
@@ -705,6 +706,10 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 			return nil
 		}
 		return func(text string) {
+			if s.isRemote() && len(composerAttach[input]) > 0 {
+				s.remoteAttachments(v, tk, input, text, next)
+				return
+			}
 			full, err := s.withAttachments(input, text)
 			if err != nil {
 				setDraft(input, text)
@@ -721,7 +726,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 	quiet := tk != nil && waitingOnUser(v, tk)
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
-		busy: busy || unavailable, disabled: disabled, files: s.draftFiles(input),
+		busy: busy || unavailable, disabled: disabled || s.remote.uploading[input] || s.isRemote() && s.remote.activeRole == mesh.RoleReadOnly, files: s.draftFiles(input),
 		send: attach(send), immediate: attach(immediate), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
 		head: head, compact: compact, newTask: tk == nil, fly: !compact && s.composerFlies(v, tk),
 		lead: func(fit composerFit) {

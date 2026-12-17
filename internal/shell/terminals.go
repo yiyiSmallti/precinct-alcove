@@ -63,9 +63,8 @@ const (
 // terminal session: "terminal:claude", "terminal:codex".
 const draftTerminal = "terminal:"
 
-// remoteTerminalErr is shown when a terminal session would start while
-// another device is controlled.
-const remoteTerminalErr = "终端会话只能在本机开：先切回本机。"
+// Local-only handovers and local folder pickers cannot use a remote path.
+const remoteTerminalErr = "请在目标设备的工作区中选择「新终端任务」。"
 
 // startupGrace is how long after launch a program has to start its
 // session (SessionStart) before Alcove takes it that the TUI waits on the
@@ -395,7 +394,16 @@ func (s *Shell) startHostTerminal(v *wsView, program, first string) {
 	s.startHostWithOptions(v, program, first, termsess.Options{})
 }
 func (s *Shell) startHostWithOptions(v *wsView, program, first string, options termsess.Options) {
-	wsID, hostID := v.ws.ID, s.hostID
+	if !s.canControlDesktop() {
+		v.err = "打开终端需要完全控制权限和有效连接"
+		return
+	}
+	wsID, hostID := v.ws.ID, s.remote.activeID
+	inline := s.remote.activeSnap != nil && s.remote.activeSnap.DesktopEpoch != ""
+	req := mesh.TerminalStartRequest{Options: options, WorkspaceID: wsID, Program: program}
+	if inline {
+		req.First = first
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -404,16 +412,19 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 			SessionID string `json:"sessionId"`
 		}
 		if err == nil {
-			err = rc.Call(ctx, mesh.MethodTerminalStart, mesh.TerminalStartRequest{Options: options, WorkspaceID: wsID, Program: program}, &started)
+			err = rc.Call(ctx, mesh.MethodTerminalStart, req, &started)
 		}
 		// The host holds the message until the program is up.
-		if err == nil && strings.TrimSpace(first) != "" {
+		if !inline && err == nil && strings.TrimSpace(first) != "" {
 			err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{WorkspaceID: wsID, SessionID: started.SessionID, Text: first}, nil)
 		}
 		s.post(func() {
+			if s.remote.activeID != hostID || s.views[wsID] != v {
+				return
+			}
 			if err != nil {
 				if vv := s.views[wsID]; vv != nil {
-					vv.err = "在宿主上开终端会话失败：" + describe(err)
+					vv.err = "打开远端终端失败：" + describe(err)
 				}
 				return
 			}
@@ -428,16 +439,8 @@ func (s *Shell) startHostWithOptions(v *wsView, program, first string, options t
 }
 
 func (s *Shell) newTerminal(v *wsView, program string, worktree bool, first string) *taskView {
-	if s.isRemote() && s.showsHost() && !worktree {
-		// This computer's resident host runs it (ADR 0017 第 2 期): it lives
-		// on when the window closes.
-		s.startHostWithOptions(v, program, first, v.cliOptions(program, first))
-		return nil
-	}
 	if s.isRemote() {
-		// The task store and the launch are this device's; a remote
-		// workspace's session would be recorded and started here.
-		v.err = remoteTerminalErr
+		s.startHostWithOptions(v, program, first, v.cliOptions(program, first))
 		return nil
 	}
 	return s.startTerminal(v, program, worktree, nil, "", "", first)
@@ -454,6 +457,9 @@ func (s *Shell) newTerminalIn(v *wsView, program string, wt *worktree.Info, titl
 }
 
 func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string) *taskView {
+	return s.startDeviceTerminal(v, program, worktree, wt, title, from, first, nil)
+}
+func (s *Shell) startDeviceTerminal(v *wsView, program string, worktree bool, wt *worktree.Info, title, from, first string, remote *termsess.Options) *taskView {
 	id := "term-" + newID()[:16]
 	if title == "" {
 		title = termsess.Title(program)
@@ -472,12 +478,16 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 		tk.term.options = v.cliOptions(program, first)
 	}
 	tk.term.conv = termsess.NewConversation(program)
-	v.current = id
-	s.focus(v.ws.ID)
+	if remote != nil {
+		tk.term.options = *remote
+	} else {
+		v.current = id
+		s.focus(v.ws.ID)
+	}
 	if s.App != nil {
 		s.App.BroadcastTerminalStateChanged("terminal.created")
 	}
-	s.launchTerminal(v, tk, false, worktree, first)
+	s.launchDeviceTerminal(v, tk, false, worktree, first)
 	return tk
 }
 
@@ -485,12 +495,15 @@ func (s *Shell) startTerminal(v *wsView, program string, worktree bool, wt *work
 // session. It checks the organization's rules and that the login shell
 // finds the program first; a new session in its own worktree gets it.
 func (s *Shell) launchTerminal(v *wsView, tk *taskView, resume, worktree bool, first string) {
-	ts := tk.term
-	if ts.term != nil || ts.launching {
+	if s.isRemote() {
+		tk.term.err = remoteTerminalErr
 		return
 	}
-	if s.isRemote() {
-		ts.err = remoteTerminalErr
+	s.launchDeviceTerminal(v, tk, resume, worktree, first)
+}
+func (s *Shell) launchDeviceTerminal(v *wsView, tk *taskView, resume, worktree bool, first string) {
+	ts := tk.term
+	if ts.term != nil || ts.launching {
 		return
 	}
 	ts.launching, ts.err, ts.missing = true, "", false
@@ -838,6 +851,11 @@ func (s *Shell) startProgram(v *wsView, tk *taskView, gen int, resume bool, firs
 				}
 			}
 		}(ts.stop)
+	}
+	if first != "" && meta.Program == termsess.Shell {
+		term.Paste(first)
+		term.Send([]byte("\r"))
+		return
 	}
 	if first != "" {
 		// The first message goes once the program has started its

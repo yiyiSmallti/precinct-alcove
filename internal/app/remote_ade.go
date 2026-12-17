@@ -269,6 +269,12 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err := json.Unmarshal(params, &req); err != nil {
 			return bad(err)
 		}
+		if starter, ok := a.Terminals.(interface {
+			RemoteTerminalStart(context.Context, mesh.TerminalStartRequest) (string, error)
+		}); ok {
+			id, err := starter.RemoteTerminalStart(ctx, req)
+			return map[string]string{"sessionId": id}, true, err
+		}
 		ht, ok := a.Terminals.(*HostTerminals)
 		if !ok {
 			return nil, true, errors.New("这台设备的终端会话由窗口开")
@@ -277,7 +283,10 @@ func (a *App) handleADERequest(ctx context.Context, peer mesh.TrustedPeer, metho
 		if err != nil {
 			return nil, true, err
 		}
-		return map[string]string{"sessionId": id}, true, nil
+		if req.First != "" {
+			err = ht.RemoteTerminalSend(ctx, req.WorkspaceID, id, req.First)
+		}
+		return map[string]string{"sessionId": id}, true, err
 	case mesh.MethodPluginSecretSet:
 		var req mesh.PluginSecretRequest
 		if err := json.Unmarshal(params, &req); err != nil {

@@ -404,10 +404,7 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 				s.newTask(v.ws.ID)
 			}
 		}
-		// Terminal sessions start on this device, or on this computer's
-		// resident host the window shows; another device's workspace gets
-		// none from here.
-		if !s.isRemote() || s.showsHost() {
+		if s.canControlDesktop() {
 			ui.Box(c).Height(1).Background(pal.hairline).Margin(4, 4)
 			panelHeading(c, pal, "新终端任务")
 			programs := []string{}

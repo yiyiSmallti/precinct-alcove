@@ -483,6 +483,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		termSessions = a.Terminals.RemoteTerminalInfos()
 	}
 	return &mesh.Snapshot{
+		DesktopEpoch: a.desktop.generation(),
 		Device: mesh.DeviceInfo{
 			DeviceID:      a.Identity.ID,
 			DeviceName:    a.Identity.Device,
@@ -517,6 +518,12 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 
 // HandleRemoteRequest serves full-mirror remote control RPCs over E2EE.
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	if peer.Role != mesh.RoleFull && !mesh.IsReadOnlyMethod(method) {
+		return nil, errors.New("当前设备只有只读权限")
+	}
+	if out, ok, err := a.desktopRequest(ctx, peer, method, params); ok {
+		return out, err
+	}
 	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
 		return out, err
 	}

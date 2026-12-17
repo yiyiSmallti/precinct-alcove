@@ -391,6 +391,8 @@ type PluginSnapshot struct {
 // Snapshot is the full state of a remote Alcove instance for mirrored UI control.
 // Sensitive secrets (API keys, private keys) are NEVER included.
 type Snapshot struct {
+	// DesktopEpoch advertises desktop RPCs and scopes prompt retries to this host process.
+	DesktopEpoch      string                   `json:"desktopEpoch,omitempty"`
 	Device            DeviceInfo               `json:"device"`
 	Role              string                   `json:"role"` // RoleFull or RoleReadOnly
 	ScratchID         string                   `json:"scratchId"`
@@ -660,6 +662,7 @@ type TerminalInputRequest struct {
 // TerminalStartRequest opens a terminal session running Program (claude,
 // codex, shell) in a workspace.
 type TerminalStartRequest struct {
+	First       string           `json:"first,omitempty"`
 	Options     termsess.Options `json:"options,omitzero"`
 	WorkspaceID string           `json:"workspaceId"`
 	Program     string           `json:"program"`

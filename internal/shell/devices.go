@@ -49,6 +49,7 @@ type localSnapshot struct {
 // remoteState holds the UI state for multi-device E2EE switching and the
 // 设置 › 设备 tab.
 type remoteState struct {
+	desktopMirror
 	switcherOpen bool
 	switching    bool
 	switchGen    uint64
@@ -260,6 +261,7 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 					return
 				}
 				s.remote.switching = false
+				s.retryDesktop()
 				s.notice = "无法连接到目标设备：" + describe(err)
 			})
 			s.refreshPeers()
@@ -272,6 +274,7 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 					return
 				}
 				s.remote.switching = false
+				s.retryDesktop()
 				s.notice = "无法同步目标设备状态：" + describe(err)
 			})
 			return
@@ -286,7 +289,8 @@ func (s *Shell) switchToDeviceLocked(deviceID string) {
 				// disconnect was handled before this result (while another
 				// device was active), so mirroring now would leave a dead
 				// client that is never reconnected.
-				s.notice = "与目标设备的加密连接已断开，请重新选择该设备重连。"
+				s.retryDesktop()
+				s.notice = "与目标设备的加密连接已断开。"
 				return
 			}
 			s.applyRemoteSnapshotLocked(rc, &snap)
@@ -413,6 +417,7 @@ func (s *Shell) restoreLocalLocked() {
 	s.saveRemoteQueuesLocked(s.remote.activeID)
 	loc := s.remote.local
 	s.remote.local = nil
+	s.remote.offlineDraft = nil
 	retirePromptsLocked(s.views, never, never)
 	closeHostScreens(s.views)
 	s.remote.activeID = ""
@@ -449,9 +454,23 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	wasRemote := s.remote.local != nil // s.views are mirrored views, not local ones
 	s.saveLocalLocked()
 
+	reconnected := s.remote.activeID == rc.DeviceID && s.remote.activeClient != rc
+	seen := s.remote.transcriptSeen
+	if reconnected || (s.remote.activeID == rc.DeviceID && s.remote.activeRole != snap.Role) {
+		closeHostScreens(s.views)
+		s.remote.transcriptSeen = map[string]bool{}
+	}
+	s.remote.retry = 0
+	if s.remote.activeID != rc.DeviceID {
+		s.remote.offlineDraft = nil
+		s.remote.reconnecting = false
+	}
 	prevViews := map[string]*wsView{}
 	if s.remote.activeID == rc.DeviceID {
 		prevViews = s.views
+		if reconnected {
+			s.pruneDesktop(snap)
+		}
 	} else {
 		if wasRemote {
 			s.saveRemoteQueuesLocked(s.remote.activeID)
@@ -561,6 +580,9 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	var st app.Settings
 	if len(snap.Settings) > 0 && json.Unmarshal(snap.Settings, &st) == nil {
 		s.settings = st
+	}
+	if reconnected {
+		s.resumeDesktop(snap, seen)
 	}
 	s.plugins = make([]host.Installed, 0, len(snap.Plugins))
 	s.sidecars = map[string]sidecar.Status{}
@@ -890,9 +912,14 @@ func (s *Shell) OnMeshPeerConnected(deviceID, transport string, connected bool) 
 		go s.reattachHost()
 	}
 	s.post(func() {
-		if s.remote.activeID == deviceID && !connected {
+		rc := s.remote.activeClient
+		if s.remote.activeID == deviceID && !connected && rc != nil && (rc.Done() == nil || !clientAlive(rc)) {
 			s.remote.activeClient = nil
-			s.notice = "与远程设备「" + s.remote.activeName + "」的加密连接已断开，可点击「刷新」重连或切回本机。"
+			closeHostScreens(s.views)
+			if rc.Done() != nil {
+				s.retryDesktop()
+			}
+			s.notice = "与远程设备「" + s.remote.activeName + "」的连接已断开，正在自动重连…"
 		}
 	})
 	s.refreshPeers()
@@ -1079,20 +1106,18 @@ func (s *Shell) fetchRemoteTranscript(wsID, taskID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var resp mesh.TranscriptResponse
-		if err := rc.Call(ctx, mesh.MethodTranscriptGet, mesh.TranscriptRequest{WorkspaceID: wsID, TaskID: taskID}, &resp); err != nil || !resp.Found {
-			return
-		}
+		err := rc.Call(ctx, mesh.MethodTranscriptGet, mesh.TranscriptRequest{WorkspaceID: wsID, TaskID: taskID}, &resp)
 		s.post(func() {
-			if s.remote.activeID != rc.DeviceID {
+			if s.remote.activeClient != rc {
+				return
+			}
+			if err != nil {
+				delete(s.remote.transcriptSeen, key)
 				return
 			}
 			if v := s.views[wsID]; v != nil {
 				if tk := v.tasks[taskID]; tk != nil {
-					// Do not overwrite live events that have already streamed in
-					// while the asynchronous transcript fetch was in flight.
-					if len(tk.session.Entries) == 0 && !tk.session.Running() {
-						tk.session.Restore(resp.Snapshot)
-					}
+					s.restoreRemoteTranscript(v, tk, key, resp)
 				}
 			}
 		})
@@ -1107,6 +1132,10 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 		}
 	}
 	rc := s.remote.activeClient
+	if rc == nil && s.remote.activeRole == mesh.RoleFull && s.remote.activeSnap != nil {
+		s.queueOffline(v, t, text, mode, restoreOnErr)
+		return
+	}
 	if rc == nil {
 		s.notice = "远程连接已断开"
 		if t != nil && mode == "steer" {
@@ -1165,11 +1194,15 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 			metaPerm = ""
 		}
 	}
+	epoch := ""
+	if s.remote.activeSnap != nil {
+		epoch = s.remote.activeSnap.DesktopEpoch
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		var resp mesh.TaskSendResponse
-		err := rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{
+		err := s.callDesktopPrompt(ctx, rc, epoch, mesh.TaskSendRequest{
 			WorkspaceID: wsID,
 			SessionID:   sid,
 			Text:        text,
@@ -1178,7 +1211,7 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 			Permission:  perm,
 		}, &resp)
 		s.post(func() {
-			if s.remote.activeID != rc.DeviceID {
+			if s.remote.activeID != rc.DeviceID || s.views[wsID] != v {
 				return
 			}
 			if err != nil {
@@ -1190,7 +1223,13 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 					}
 					t.err = describe(err)
 					restore()
+					if !restoreOnErr && t.input == "" {
+						setDraft(&t.input, text)
+					}
 				} else {
+					if v.draft == "" {
+						setDraft(&v.draft, text)
+					}
 					v.err = describe(err)
 				}
 				return
@@ -1212,8 +1251,10 @@ func (s *Shell) remoteSend(v *wsView, t *taskView, text, mode string, restoreOnE
 				}
 				if t == nil {
 					rv.current = resp.SessionID
-					setDraft(&rv.draft, "")
-					rv.draftPermission = ""
+					if rv.draft == "" || rv.draft == text {
+						setDraft(&rv.draft, "")
+						rv.draftPermission = ""
+					}
 				}
 			}
 		})
@@ -1273,6 +1314,10 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 	subtitle := "本机"
 	if s.isRemote() && !s.showsHost() {
 		subtitle = "远程 · E2EE · " + transportLabel(s.remote.activeTransport)
+		if s.remote.activeClient == nil {
+			subtitle = "远程 · 正在重连…"
+			statusColor = pal.waiting
+		}
 	}
 
 	b := ui.Row(c).Key("device-switcher").Grow(1).MinWidth(0).Height(36).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label("切换设备").Transition(fade)
@@ -1375,6 +1420,9 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 	}
 	t := c.Theme()
 	tr := transportLabel(s.remote.activeTransport)
+	if s.remote.activeClient == nil {
+		tr = "正在重连…"
+	}
 	roleLabel := "完全控制"
 	if s.remote.activeRole == mesh.RoleReadOnly {
 		roleLabel = "只读"
@@ -1455,6 +1503,9 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 	})
 
+	if !s.isRemote() {
+		s.webClientSettings(c, pal)
+	}
 	// 1b. macOS permissions for remote desktop (Screen Recording & Accessibility).
 	if runtime.GOOS == "darwin" {
 		s.screenPermissionSettings(c, pal)

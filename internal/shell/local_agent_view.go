@@ -29,10 +29,10 @@ type localAgentSession struct {
 // Alcove's GUI.
 func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 	t := c.Theme()
-	remoteBlocked := s.isRemote() && !s.showsHost()
+	remoteBlocked := !s.canControlDesktop()
 	pageHeader(c, pal, head{mark: func() { s.botFace(c, ct, headFace) }, title: ct.Name, status: func() {
 		if remoteBlocked {
-			status(c, pal, markRest, "仅本机可用")
+			status(c, pal, markRest, "无法启动")
 		} else {
 			status(c, pal, markDone, "本机 CLI")
 		}
@@ -62,7 +62,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 				})
 
 				if remoteBlocked {
-					errorNote(c, remoteTerminalErr)
+					errorNote(c, "打开终端需要完全控制权限和有效连接")
 				} else if s.bots.localErr != "" {
 					errorNote(c, s.bots.localErr)
 				}
@@ -71,7 +71,7 @@ func (s *Shell) localAgentView(c *ui.Context, pal *palette, ct app.Contact) {
 				ui.Column(c).Key("local-agent-dirs").Gap(8).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, "选择目录启动").FontSize(13).FontWeight(600).Grow(1)
-						if s.PickFolder != nil {
+						if s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
 							label := "选择文件夹…"
 							if s.bots.localLaunching {
 								label = "启动中…"
@@ -207,7 +207,7 @@ func (s *Shell) localAgentSessions(program string) []localAgentSession {
 }
 
 func (s *Shell) launchLocalAgentInWorkspace(program, wsID string) {
-	if s.isRemote() && !s.showsHost() {
+	if !s.canControlDesktop() {
 		s.bots.localErr = remoteTerminalErr
 		return
 	}
