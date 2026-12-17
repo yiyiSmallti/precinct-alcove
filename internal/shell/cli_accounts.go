@@ -110,10 +110,11 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 						ink = c.Theme().Danger
 					}
 					ui.Text(c, quotaText(r)).FontSize(12).TextColor(ink)
-					if a.RefreshParts == 0 {
-						ui.Text(c, "仅保存访问令牌，不会自动续期；过期后请重新导入或重新添加。").FontSize(12).TextColor(pal.subtle)
-					}
+					s.accountRenewal(c, pal, a, r.Problem != "")
 				})
+			}
+			if provider == cliusage.Codex {
+				ui.Text(c, "切换账号后，原有任务保留上下文并改用新账号。在 config.toml 自定义模型服务下建立的任务例外，会继续使用原服务。").FontSize(12).TextColor(pal.subtle).Padding(8, 16, 0)
 			}
 			if run := u.login; run != nil && run.provider == provider {
 				ui.Row(c).Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
@@ -130,13 +131,13 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 			if u.addProvider != provider {
 				ui.Row(c).Padding(8, 16).Gap(8).Wrap().Children(func() {
 					if smallButton(c, btnGhost, "添加 "+provider+" 账号").Clicked() {
-						u.addProvider, u.label, u.token, u.accountID = provider, "", "", ""
+						u.addProvider, u.label, u.token, u.accountID, u.updating = provider, "", "", "", ""
 					}
 					if smallUsableButton(c, btnGhost, "登录 "+provider+" 账号", !u.saving && u.login == nil && !s.isRemote()).Clicked() {
-						s.startCLILogin(provider)
+						s.startCLILogin(provider, nil)
 					}
 					if smallUsableButton(c, btnGhost, "导入本机登录", !u.saving).Clicked() {
-						s.cliChangeWith("已导入本机登录的当前访问令牌，不会自动续期。", func() error { return s.App.CLI.ImportLocal(provider, "") })
+						s.cliChangeWith("已导入本机登录的当前访问令牌，不会自动续期；已保存过的账号会直接更新。", func() error { return s.App.CLI.ImportLocal(provider, "") })
 					}
 				})
 				ui.Text(c, "导入本机登录只复制当前访问令牌，不改动本机 CLI 的登录，也不会占用其刷新令牌；过期后请重新导入，或使用浏览器登录账号自动续期。").FontSize(12).TextColor(pal.subtle).Padding(0, 16, 8)
@@ -179,6 +180,43 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 		u.nextQuery = time.Time{}
 		s.checkQuota()
 	}
+}
+
+// accountRenewal gives an account whose login ran out new tokens in place,
+// without removing the record or changing which account is current.
+func (s *Shell) accountRenewal(c *ui.Context, pal *palette, a cliusage.Account, problem bool) {
+	u := &s.cli
+	if a.RefreshParts > 0 {
+		if problem && smallUsableButton(c, btnGhost, "重新登录", !u.saving && u.login == nil && !s.isRemote()).Clicked() {
+			s.startCLILogin(a.Provider, &a)
+		}
+		return
+	}
+	ui.Text(c, "仅保存访问令牌，不会自动续期；过期后可在此更新。").FontSize(12).TextColor(pal.subtle)
+	if u.updating != a.ID {
+		ui.Row(c).Gap(8).Wrap().Children(func() {
+			s.confirmCLI(c, "update-"+a.ID, "用本机登录更新", func() {
+				s.cliChangeWith("已更新 "+a.Label+" 的访问令牌。", func() error { return s.App.CLI.UpdateLocal(a) })
+			})
+			if smallUsableButton(c, btnGhost, "填写新令牌", !u.saving).Clicked() {
+				u.updating, u.addProvider, u.token = a.ID, "", ""
+			}
+		})
+		return
+	}
+	prefRow(c, pal, "访问令牌", "", func() {
+		textField(c, pal, &u.token, btnM, !u.saving).Password().Grow(1).Label("新访问令牌")
+	})
+	ui.Row(c).Padding(8, 16).Gap(8).Children(func() {
+		if smallUsableButton(c, btnPrimary, "更新令牌", !u.saving && strings.TrimSpace(u.token) != "").Clicked() {
+			token := u.token
+			u.token, u.updating = "", ""
+			s.cliChangeWith("已更新 "+a.Label+" 的访问令牌。", func() error { return s.App.CLI.UpdateAuth(a, "", token, "", 0) })
+		}
+		if smallButton(c, btnGhost, "取消").Clicked() {
+			u.token, u.updating = "", ""
+		}
+	})
 }
 
 func (s *Shell) accountForm(c *ui.Context, pal *palette, provider, hint string) {
@@ -225,7 +263,7 @@ func (s *Shell) meterSettings(c *ui.Context, pal *palette) {
 		ui.Row(c).Padding(8, 16).Gap(8).Wrap().Children(func() {
 			for _, provider := range cliusage.MeterProviders() {
 				if smallButton(c, btnGhost, "添加 "+provider).Clicked() {
-					u.addProvider, u.label, u.token, u.accountID = provider, "", "", ""
+					u.addProvider, u.label, u.token, u.accountID, u.updating = provider, "", "", "", ""
 				}
 			}
 		})

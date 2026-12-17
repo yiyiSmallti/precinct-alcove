@@ -10,17 +10,20 @@ import (
 	"strings"
 )
 
-// The native adapter starts PRECINCT_RUNTIME_BIN app-server. Keep its
-// protocol and standard streams intact, adding only process-local -c
-// overrides. Never put the token in argv, config.toml or auth.json.
+// The native adapter starts PRECINCT_RUNTIME_BIN app-server. The selected
+// account is handed over by codexAccountSession, so neither the token nor a
+// private provider appears in argv, config.toml, auth.json or the child's
+// environment. Codex stores the provider in every thread and resumes with it:
+// staying on the built-in one lets a thread move between the machine login
+// and saved accounts.
 func codexAccountCommand(bin string, args []string) (*exec.Cmd, error) {
 	if !filepath.IsAbs(bin) || len(args) == 0 || args[0] != "app-server" {
 		return nil, errors.New("无效的 Codex 启动参数")
 	}
 	args = append(args,
-		"-c", `model_provider="alcove_subscription"`,
-		"-c", `model_providers.alcove_subscription={name="Alcove",base_url="https://chatgpt.com/backend-api/codex",env_key="ALCOVE_CODEX_TOKEN",wire_api="responses",env_http_headers={"ChatGPT-Account-Id"="ALCOVE_CODEX_ACCOUNT"}}`,
-		"-c", `shell_environment_policy.exclude=["*API_KEY*","*SECRET*","*TOKEN*","ALCOVE_CODEX_TOKEN","ALCOVE_CODEX_ACCOUNT"]`)
+		"-c", `model_provider="openai"`,
+		// A relay configured for API keys must not receive the account token.
+		"-c", `openai_base_url="https://chatgpt.com/backend-api/codex"`)
 	// Npm's Windows command shim points to a JS entry point. Invoke Node
 	// directly so no command processor interprets CLI arguments.
 	if ext := strings.ToLower(filepath.Ext(bin)); ext == ".cmd" || ext == ".bat" {
@@ -40,11 +43,11 @@ func codexAccountCommand(bin string, args []string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(bin, args...)
 	hideConsoleWindow(cmd)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stderr = os.Stderr
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(k) {
-		case "ALCOVE_CODEX_PROGRAM", "PRECINCT_RUNTIME_BIN", "CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL":
+		case "ALCOVE_CODEX_PROGRAM", "ALCOVE_CODEX_ACCOUNT", "ALCOVE_CODEX_TOKEN", "PRECINCT_RUNTIME_BIN", "CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL":
 		default:
 			cmd.Env = append(cmd.Env, kv)
 		}
@@ -59,10 +62,10 @@ func runCodexAccount() bool {
 	}
 	cmd, err := codexAccountCommand(bin, os.Args[1:])
 	if err == nil {
-		err = cmd.Run()
+		err = runCodexAccountServer(cmd, os.Stdin, os.Stdout, os.Getenv("ALCOVE_CODEX_ACCOUNT"), os.Getenv("ALCOVE_CODEX_TOKEN"))
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "无法运行所选账号的 Codex 服务")
+		fmt.Fprintln(os.Stderr, "无法运行所选账号的 Codex 服务：", err)
 		os.Exit(1)
 	}
 	return true

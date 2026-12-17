@@ -296,8 +296,11 @@ func TestAddAuthUniqueAndRenamePreserveMetadata(t *testing.T) {
 	if err := store.AddAuthUnique(Codex, "codex", "same-account", "opaque-codex", "", time.Now().Add(time.Hour).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddAuthUnique(Codex, "codex", "same-account", "opaque-codex-2", "", time.Now().Add(time.Hour).UnixMilli()); err == nil {
-		t.Fatal("duplicate Codex identity accepted")
+	if err := store.AddAuthUnique(Codex, "codex", "same-account", "opaque-codex-2", "", time.Now().Add(time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := store.Read(); len(c.Accounts) != 3 {
+		t.Fatal("duplicate Codex identity added instead of updated", c.Accounts)
 	}
 	// Plant unknown fields on the first account row; renaming must keep them.
 	var raw map[string]json.RawMessage

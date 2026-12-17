@@ -109,19 +109,7 @@ func (a *App) cliSecrets() ([][]byte, error) {
 	if a.CLI == nil {
 		return nil, nil
 	}
-	cfg, err := a.CLI.Read()
-	if err != nil {
-		return nil, err
-	}
-	var out [][]byte
-	for _, acct := range cfg.Accounts {
-		token, err := a.CLI.Token(acct)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, []byte(token))
-	}
-	return out, nil
+	return a.CLI.StoredSecrets()
 }
 
 // SaveKeepAwake patches just the existing background preference, preserving

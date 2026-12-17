@@ -212,3 +212,51 @@ func TestSystemQuotaInSummaryAndAccountPage(t *testing.T) {
 		}
 	}
 }
+
+// The stopped task remembers the account as it was. Renaming it or renewing
+// its token in the meantime must not drop the one automatic continuation.
+func TestAutoSwitchContinuesAfterAccountMetadataChange(t *testing.T) {
+	s, _, tk, _, _ := quotaRecoveryFixture(t, cliusage.Codex)
+	store := s.App.CLI
+	cfg, _ := store.Read()
+	old := cfg.Accounts[0]
+	if err := store.Add(cliusage.Codex, "spare", "acct-2", "synthetic-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Rename(old, "renamed"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ = store.Read()
+	cfg.AutoSwitch, cfg.Resume = true, false
+	if err := store.Preferences(cfg); err != nil {
+		t.Fatal(err)
+	}
+	spare := cfg.Accounts[1]
+	now := time.Now()
+	s.mu.Lock()
+	u := &s.cli
+	u.cfg = cfg
+	u.readings = map[string]cliusage.Reading{
+		old.ID:   {At: now, Windows: []cliusage.Window{{Used: 100, Reset: now.Add(time.Hour)}}},
+		spare.ID: {At: now, Windows: []cliusage.Window{{Used: 1, Reset: now.Add(time.Hour)}}},
+	}
+	s.resolveQuota()
+	s.mu.Unlock()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		done, continued := !u.saving && len(u.recoveries) == 0, tk.quotaContinued
+		active := u.cfg.Active[cliusage.Codex]
+		s.mu.Unlock()
+		if done {
+			if active != spare.ID || !continued {
+				t.Fatal("task was not continued on the other account", active, continued)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("switch did not finish")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

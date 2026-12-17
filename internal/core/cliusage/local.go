@@ -90,17 +90,51 @@ func readClaudeLocalAuth() (LocalAuth, error) {
 		return LocalAuth{}, errors.New("本机 Claude 登录未提供访问令牌")
 	}
 	email := JWTEmail(access)
+	accountID, stateEmail := claudeIdentity()
+	if email == "" {
+		email = stateEmail
+	}
 	label := "本机 Claude"
 	if email != "" {
 		label = email
 	}
 	return LocalAuth{
 		Provider:     Claude,
+		AccountID:    accountID,
 		Label:        label,
 		AccessToken:  access,
 		RefreshToken: strings.TrimSpace(data.OAuth.RefreshToken),
 		ExpiresAt:    parseMillisValue(data.OAuth.ExpiresAt, TokenExpiry(access)),
 	}, nil
+}
+
+// claudeIdentity reads which account and organization the CLI is logged in
+// to. Claude's own tokens are opaque, so this is what tells a renewed login
+// from another account's.
+func claudeIdentity() (id, email string) {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		dir, _ = os.UserHomeDir()
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".claude.json"))
+	if err != nil {
+		return "", ""
+	}
+	var state struct {
+		OAuth struct {
+			Account string `json:"accountUuid"`
+			Org     string `json:"organizationUuid"`
+			Email   string `json:"emailAddress"`
+		} `json:"oauthAccount"`
+	}
+	if json.Unmarshal(raw, &state) != nil || state.OAuth.Account == "" || strings.ContainsAny(state.OAuth.Account+state.OAuth.Org, " \r\n\t\x00") {
+		return "", ""
+	}
+	id = state.OAuth.Account
+	if state.OAuth.Org != "" {
+		id += "/" + state.OAuth.Org
+	}
+	return id, strings.TrimSpace(state.OAuth.Email)
 }
 
 func readClaudeKeychain() []byte {

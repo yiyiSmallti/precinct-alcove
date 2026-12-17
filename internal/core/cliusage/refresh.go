@@ -70,7 +70,7 @@ func (s *Store) exchangeRefresh(provider, refreshToken string) (access, refresh 
 	if res.StatusCode != http.StatusOK {
 		switch res.StatusCode {
 		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
-			return "", "", 0, errors.New("登录已过期，请重新导入本机登录或添加账号")
+			return "", "", 0, errors.New("登录已过期，请重新登录该账号")
 		case http.StatusTooManyRequests:
 			return "", "", 0, errors.New("刷新令牌被服务限流，请稍后重试")
 		default:

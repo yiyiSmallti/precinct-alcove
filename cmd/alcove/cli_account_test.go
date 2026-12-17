@@ -15,7 +15,7 @@ func TestCLIAccountCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	args, env := strings.Join(cmd.Args, " "), strings.Join(cmd.Env, "\n")
-	if strings.Contains(args, "fixture-token") || !strings.Contains(args, "env_key=\"ALCOVE_CODEX_TOKEN\"") || !strings.Contains(env, "ALCOVE_CODEX_TOKEN=fixture-token") || strings.Contains(env, "ALCOVE_CODEX_PROGRAM=") {
+	if strings.Contains(args+env, "fixture-token") || strings.Contains(env, "ALCOVE_CODEX_PROGRAM=") {
 		t.Fatal("account injection")
 	}
 	if _, err = codexAccountCommand("codex", []string{"app-server"}); err == nil {

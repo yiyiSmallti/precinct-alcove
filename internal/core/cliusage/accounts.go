@@ -216,6 +216,9 @@ func (s *Store) patchAccount(old []byte, a Account, parts, refreshParts int, exp
 		if err := json.Unmarshal(raw, &row); err != nil || row == nil {
 			return errors.New("账号记录损坏，未覆盖原文件")
 		}
+		if a.AccountID != "" {
+			row["AccountID"], _ = json.Marshal(a.AccountID)
+		}
 		row["Parts"], _ = json.Marshal(parts)
 		if refreshParts > 0 {
 			row["RefreshParts"], _ = json.Marshal(refreshParts)
@@ -247,7 +250,7 @@ func (s *Store) Token(a Account) (string, error) {
 		return "", err
 	}
 	current, ok := c.Find(a.Provider, a.ID)
-	if !ok || current.Label != a.Label || current.AccountID != a.AccountID {
+	if !ok {
 		s.mu.Unlock()
 		return "", errors.New("账号已更改")
 	}
@@ -260,7 +263,7 @@ func (s *Store) Token(a Account) (string, error) {
 		return token, nil
 	}
 	if current.RefreshParts == 0 {
-		return "", errors.New("访问令牌已过期，请重新导入本机登录或添加账号")
+		return "", errors.New("访问令牌已过期，请在账号页更新")
 	}
 	s.mu.Lock()
 	refresh, err := s.refreshToken(current)
@@ -282,7 +285,9 @@ func (s *Store) Token(a Account) (string, error) {
 		return "", err
 	}
 	latest, ok := c.Find(a.Provider, a.ID)
-	if !ok || latest.Label != a.Label || latest.AccountID != a.AccountID {
+	if !ok {
+		// Only a removed account drops the rotated tokens. A rename during
+		// the request must not: the old refresh token is already used up.
 		return "", errors.New("账号已更改")
 	}
 	if latest.Parts != current.Parts || latest.ExpiresAt != current.ExpiresAt || latest.RefreshParts != current.RefreshParts {
@@ -312,19 +317,21 @@ func (s *Store) Add(provider, label, accountID, token string) error {
 
 // AddAuth stores an account with an optional refresh token and expiry. The
 // access token and refresh token both live only in the system credential store.
+// A Claude or Codex login that is already saved updates that account in place.
 func (s *Store) AddAuth(provider, label, accountID, token, refresh string, expiresAt int64) error {
 	return s.addAuth(provider, label, accountID, token, refresh, expiresAt, false)
 }
 
 // AddAuthUnique is AddAuth for logins and imports whose display name was not
 // chosen by the user. A repeated name gets a numeric suffix instead of making
-// the newly authorized account impossible to keep; an existing account with
-// the same service identity is still rejected.
+// the newly authorized account impossible to keep.
 func (s *Store) AddAuthUnique(provider, label, accountID, token, refresh string, expiresAt int64) error {
 	return s.addAuth(provider, label, accountID, token, refresh, expiresAt, true)
 }
 
 func (s *Store) addAuth(provider, label, accountID, token, refresh string, expiresAt int64, unique bool) error {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, old, err := s.load()
@@ -346,11 +353,14 @@ func (s *Store) addAuth(provider, label, accountID, token, refresh string, expir
 		((provider == Codex || provider == "Gemini") && !validAccountID.MatchString(accountID)) {
 		return errors.New("请填写账号名称、有效的访问令牌和所需的账号 ID")
 	}
+	if saved, ok := s.findLogin(c, provider, accountID, token); ok {
+		return s.replaceAuth(old, saved, accountID, token, refresh, expiresAt)
+	}
 	if unique {
 		label = uniqueAccountLabel(c, provider, label)
 	}
 	for _, a := range c.Accounts {
-		if a.Provider == provider && (a.Label == label || accountID != "" && a.AccountID == accountID) {
+		if a.Provider == provider && (a.Label == label || accountID != "" && a.AccountID == accountID && provider != Claude && provider != Codex) {
 			return errors.New("账号已存在，请先移除原记录或使用其他名称")
 		}
 	}
@@ -441,7 +451,8 @@ func (s *Store) Rename(a Account, label string) error {
 // ImportLocal copies only the installed CLI's current access token. The CLI's
 // refresh token is single-use: copying it would let Alcove and the CLI refresh
 // the same grant and invalidate each other's login, so it stays with the CLI
-// and imported accounts do not auto-renew.
+// and imported accounts do not auto-renew. Importing a login that is already
+// saved updates that account.
 func (s *Store) ImportLocal(provider, label string) error {
 	auth, err := ReadLocalAuth(provider)
 	if err != nil {

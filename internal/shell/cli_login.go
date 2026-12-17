@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/cliusage"
 )
 
 type cliLoginUI struct {
@@ -14,7 +15,9 @@ type cliLoginUI struct {
 
 var loginCLIAccount = (*app.App).LoginCLIAccount
 
-func (s *Shell) startCLILogin(provider string) {
+// startCLILogin signs in through the browser and saves a new account, or
+// gives target new tokens.
+func (s *Shell) startCLILogin(provider string, target *cliusage.Account) {
 	u := &s.cli
 	if s.isRemote() || u.login != nil || u.saving || s.App == nil || s.App.CLI == nil {
 		return
@@ -45,6 +48,9 @@ func (s *Shell) startCLILogin(provider string) {
 				return
 			}
 			s.cliChangeWith("已保存 "+provider+" 账号。", func() error {
+				if target != nil {
+					return s.App.CLI.UpdateAuth(*target, auth.AccountID, auth.AccessToken, auth.RefreshToken, auth.ExpiresAt)
+				}
 				return s.App.CLI.AddAuthUnique(provider, auth.Label, auth.AccountID, auth.AccessToken, auth.RefreshToken, auth.ExpiresAt)
 			})
 		})

@@ -226,7 +226,7 @@ func (s *Shell) resolveQuota() {
 						s.notice = "自动换号失败：" + describe(err)
 						if !u.cfg.Resume {
 							for task, pending := range u.recoveries {
-								if pending.account == a {
+								if pending.account.ID == a.ID {
 									s.cancelQuotaRetry(task)
 								}
 							}
@@ -240,7 +240,7 @@ func (s *Shell) resolveQuota() {
 					s.notice = a.Provider + " 额度已用完，已切换到 " + next.Label
 					s.withLocalState(func() {
 						for task, pending := range u.recoveries {
-							if pending.account == a {
+							if pending.account.ID == a.ID {
 								s.continueQuota(task, pending)
 							}
 						}

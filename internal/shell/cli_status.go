@@ -28,6 +28,7 @@ type cliStatus struct {
 	saving, refreshing                   bool
 	addProvider, label, token, accountID string
 	renaming, renameText                 string
+	updating                             string // account whose token is being replaced
 	login                                *cliLoginUI
 	readings                             map[string]cliusage.Reading
 	nextQuery                            time.Time
@@ -73,7 +74,8 @@ func (s *Shell) cliChangeWith(done string, change func() error) {
 		cfg, readErr := s.App.CLI.Read()
 		s.post(func() {
 			u.saving = false
-			refresh := !slices.Equal(u.cfg.Accounts, cfg.Accounts) || !maps.Equal(u.cfg.Active, cfg.Active) || u.cfg.AutoSwitch != cfg.AutoSwitch
+			// New opaque tokens leave the metadata as it was.
+			refresh := done != "" && err == nil || !slices.Equal(u.cfg.Accounts, cfg.Accounts) || !maps.Equal(u.cfg.Active, cfg.Active) || u.cfg.AutoSwitch != cfg.AutoSwitch
 			if readErr == nil {
 				u.cfg = cfg
 				if !s.quitting.Load() {
@@ -204,7 +206,7 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 	u := &s.cli
 	if s.page != PageSettings || s.prefs.tab != tabUsage || u.page != usageAccounts {
 		u.token = ""
-		u.addProvider = ""
+		u.addProvider, u.updating = "", ""
 		u.renaming, u.renameText = "", ""
 	}
 	s.checkQuota()
