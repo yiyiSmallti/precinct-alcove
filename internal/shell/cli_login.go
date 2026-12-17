@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/cliusage"
@@ -44,10 +45,10 @@ func (s *Shell) startCLILogin(provider string, target *cliusage.Account) {
 				return
 			}
 			if err != nil {
-				s.notice = provider + " 登录失败：" + describe(err)
+				s.notice = fmt.Sprintf(tx("%s 登录失败："), provider) + describe(err)
 				return
 			}
-			s.cliChangeWith("已保存 "+provider+" 账号。", func() error {
+			s.cliChangeWith(fmt.Sprintf(tx("已保存 %s 账号。"), provider), func() error {
 				if target != nil {
 					return s.App.CLI.UpdateAuth(*target, auth.AccountID, auth.AccessToken, auth.RefreshToken, auth.ExpiresAt)
 				}

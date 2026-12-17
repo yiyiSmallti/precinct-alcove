@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -83,8 +84,12 @@ func (s *Shell) checkQuota() {
 				}
 				full, _ := readings[a.ID].Exhausted(now)
 				old, _ := previous[a.ID].Exhausted(now)
-				if full && !old {
-					s.notice = a.Provider + " · " + a.Label + " 额度已用完。" + quotaText(readings[a.ID])
+				// A limit already reached when quota is first read shows in
+				// the status bar and account page; only a new exhaustion
+				// raises the window's notice.
+				_, seen := previous[a.ID]
+				if full && !old && seen {
+					s.notice = fmt.Sprintf(tx("%s · %s 额度已用完。%s"), a.Provider, a.Label, quotaText(readings[a.ID]))
 				}
 			}
 			s.withLocalState(s.resolveQuota)
@@ -118,7 +123,7 @@ func (s *Shell) quotaStopped(v *wsView, t *taskView) {
 	if e == nil || !e.IsError || !cliusage.LimitError(e.Text) {
 		return
 	}
-	s.notice = provider + " 达到用量限制，可在「设置 › 用量 › 账号与额度」查看。"
+	s.notice = fmt.Sprintf(tx("%s 达到用量限制，可在「设置 › 用量 › 账号与额度」查看。"), provider)
 	u := &s.cli
 	activeID := u.cfg.Active[provider]
 	var a cliusage.Account
@@ -223,7 +228,7 @@ func (s *Shell) resolveQuota() {
 				s.post(func() {
 					u.saving = false
 					if err != nil {
-						s.notice = "自动换号失败：" + describe(err)
+						s.notice = tx("自动换号失败：") + describe(err)
 						if !u.cfg.Resume {
 							for task, pending := range u.recoveries {
 								if pending.account.ID == a.ID {
@@ -237,7 +242,7 @@ func (s *Shell) resolveQuota() {
 					}
 					u.cfg.Active[provider] = to
 					next, _ := u.cfg.Find(provider, to)
-					s.notice = a.Provider + " 额度已用完，已切换到 " + next.Label
+					s.notice = fmt.Sprintf(tx("%s 额度已用完，已切换到 %s"), a.Provider, next.Label)
 					s.withLocalState(func() {
 						for task, pending := range u.recoveries {
 							if pending.account.ID == a.ID {
@@ -272,7 +277,7 @@ func (s *Shell) resolveQuota() {
 			// keeps the waiting task; it is never silently dropped.
 			if !r.warned {
 				r.warned = true
-				s.notice = a.Provider + " 额度查询暂时失败，任务续跑会稍后重试；可在账号与额度中取消。"
+				s.notice = fmt.Sprintf(tx("%s 额度查询暂时失败，任务续跑会稍后重试；可在账号与额度中取消。"), a.Provider)
 			}
 			needRetry = true
 			continue
@@ -298,7 +303,7 @@ func (s *Shell) resolveQuota() {
 			// continues on the exhausted account at reset by itself.
 			if !r.warned {
 				r.warned = true
-				s.notice = a.Provider + " 暂无可切换账号，稍后重试；可在账号与额度中取消。"
+				s.notice = fmt.Sprintf(tx("%s 暂无可切换账号，稍后重试；可在账号与额度中取消。"), a.Provider)
 			}
 			needRetry = true
 			continue
@@ -306,7 +311,7 @@ func (s *Shell) resolveQuota() {
 		if full && reset.IsZero() {
 			if !r.warned {
 				r.warned = true
-				s.notice = a.Provider + " 额度已用完，正在等待服务返回重置时间；可在账号与额度中取消。"
+				s.notice = fmt.Sprintf(tx("%s 额度已用完，正在等待服务返回重置时间；可在账号与额度中取消。"), a.Provider)
 			}
 			needRetry = true
 			continue
@@ -320,7 +325,7 @@ func (s *Shell) resolveQuota() {
 		}
 		r.warned = false
 		r.when = when
-		s.notice = a.Provider + " 额度已用完，将在 " + reset.Local().Format("01-02 15:04") + " 重置后继续，可在账号与额度中取消。"
+		s.notice = fmt.Sprintf(tx("%s 额度已用完，将在 %s 重置后继续，可在账号与额度中取消。"), a.Provider, reset.Local().Format("01-02 15:04"))
 		r.timer = time.AfterFunc(time.Until(when), func() {
 			s.post(func() {
 				s.withLocalState(func() {
@@ -347,7 +352,7 @@ func (s *Shell) continueQuota(t *taskView, r *quotaRetry) {
 	valid := s.validQuotaRetry(t, r)
 	s.cancelQuotaRetry(t)
 	if valid {
-		s.sendLocalWithMode(r.view, t, "请从上次因额度中断的位置继续，先核对已有进展，避免重复执行已完成的操作。", quotaContinueMode, false, nil)
+		s.sendLocalWithMode(r.view, t, tx("请从上次因额度中断的位置继续，先核对已有进展，避免重复执行已完成的操作。"), quotaContinueMode, false, nil)
 	}
 }
 

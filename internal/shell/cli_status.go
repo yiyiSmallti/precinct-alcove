@@ -51,7 +51,7 @@ func (s *Shell) loadCLI() {
 	}
 	cfg, err := s.App.CLI.Read()
 	if err != nil {
-		s.notice = "读取用量设置失败：" + describe(err)
+		s.notice = tx("读取用量设置失败：") + describe(err)
 		return
 	}
 	s.cli.cfg = cfg
@@ -86,7 +86,7 @@ func (s *Shell) cliChangeWith(done string, change func() error) {
 				err = readErr
 			}
 			if err != nil {
-				s.notice = "用量设置未更新：" + describe(err)
+				s.notice = tx("用量设置未更新：") + describe(err)
 				return
 			}
 			if done != "" {
@@ -119,7 +119,7 @@ func (s *Shell) usageTabs(c *ui.Context, pal *palette) bool {
 	}
 	ui.Row(c).Gap(4).Wrap().Children(func() {
 		for i, label := range []string{"任务用量", "账号与额度", "CLI 费用", "资源管理器", "状态栏"} {
-			if segment(c, pal, "cli-page-"+label, label, label, u.page == i) {
+			if segment(c, pal, "cli-page-"+label, tx(label), tx(label), u.page == i) {
 				s.cliOpen(i)
 			}
 		}
@@ -142,16 +142,16 @@ func (s *Shell) usageTabs(c *ui.Context, pal *palette) bool {
 var barItems = []string{"额度", "端口", "远程", "任务数", "防睡眠"}
 
 func (s *Shell) barPage(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, "底部状态栏", func() {
+	settingsGroup(c, pal, tx("底部状态栏"), func() {
 		for _, label := range barItems {
 			hint := ""
 			if label == "端口" {
-				hint = "有端口时显示"
+				hint = tx("有端口时显示")
 			}
-			prefRow(c, pal, label, hint, func() {
+			prefRow(c, pal, tx(label), hint, func() {
 				cfg := s.cli.cfg
 				on := !cfg.Hidden[label]
-				if toggle(c, &on).Label("显示" + label).Disabled(s.cli.saving).Changed() {
+				if toggle(c, &on).Label(fmt.Sprintf(tx("显示%s"), tx(label))).Disabled(s.cli.saving).Changed() {
 					cfg.Hidden = maps.Clone(cfg.Hidden)
 					if cfg.Hidden == nil {
 						cfg.Hidden = map[string]bool{}
@@ -162,10 +162,10 @@ func (s *Shell) barPage(c *ui.Context, pal *palette) {
 			})
 		}
 	})
-	settingsGroup(c, pal, "本机防睡眠", func() {
-		prefRow(c, pal, "防睡眠", "", func() {
+	settingsGroup(c, pal, tx("本机防睡眠"), func() {
+		prefRow(c, pal, tx("防睡眠"), "", func() {
 			cur := s.awakeMode()
-			if segmentPick(c, pal, "cli-sleep", "防睡眠", &cur, "关闭", "任务运行时", "始终") {
+			if segmentPick(c, pal, "cli-sleep", tx("防睡眠"), &cur, tx("关闭"), tx("任务运行时"), tx("始终")) {
 				s.selectAwake(cur)
 			}
 		})
@@ -221,20 +221,20 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 	ui.Row(c).Shrink(0).Padding(0, 12, 4).Gap(4).AlignItems(ui.Center).Children(func() {
 		if !hidden["额度"] {
 			label, tip := s.quotaSummary()
-			if smallButton(c, btnGhost, label).Label("账号与额度").Tooltip(tip).Clicked() {
+			if smallButton(c, btnGhost, label).Label(tx("账号与额度")).Tooltip(tip).Clicked() {
 				s.cliOpen(usageAccounts)
 			}
 		}
 		if len(ports) > 0 {
-			ui.Text(c, fmt.Sprintf("端口 %d", len(ports))).FontSize(12).TextColor(pal.subtle).Tooltip(strings.Join(ports, "\n"))
+			ui.Text(c, txn("端口 %d", len(ports))).FontSize(12).TextColor(pal.subtle).Tooltip(strings.Join(ports, "\n"))
 		}
 		ui.Spacer(c)
 		if !hidden["远程"] {
-			label := "本机"
+			label := tx("本机")
 			if s.isRemote() {
-				label = "远程 · " + s.remote.activeName
+				label = fmt.Sprintf(tx("远程 · %s"), s.remote.activeName)
 			}
-			if smallButton(c, btnGhost, label).MaxWidth(144).Tooltip("设备与远程连接").Clicked() {
+			if smallButton(c, btnGhost, label).MaxWidth(144).Tooltip(tx("设备与远程连接")).Clicked() {
 				s.page, s.prefs.tab = PageSettings, tabDevices
 			}
 		}
@@ -249,15 +249,15 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 					}
 				}
 			})
-			if smallButton(c, btnGhost, fmt.Sprintf("任务 %d", n)).Tooltip("本机运行中的任务和终端 · 打开资源管理器").Clicked() {
+			if smallButton(c, btnGhost, txn("任务 %d", n)).Tooltip(tx("本机运行中的任务和终端 · 打开资源管理器")).Clicked() {
 				s.cliOpen(usageProcesses)
 			}
 		}
 		if !hidden["防睡眠"] {
 			mode := s.awakeMode()
-			smallButton(c, btnGhost, []string{"防睡眠关", "防睡眠自动", "防睡眠开"}[mode]).Tooltip("本机防睡眠").PopoverMenuButton(func(m *ui.Menu) {
+			smallButton(c, btnGhost, []string{tx("防睡眠关"), tx("防睡眠自动"), tx("防睡眠开")}[mode]).Tooltip(tx("本机防睡眠")).PopoverMenuButton(func(m *ui.Menu) {
 				for i, label := range []string{"关闭", "仅任务运行时", "始终防睡眠"} {
-					if m.Item(label).Radio(mode == i).Chosen() {
+					if m.Item(tx(label)).Radio(mode == i).Chosen() {
 						s.selectAwake(i)
 					}
 				}
@@ -279,7 +279,7 @@ func quotaPeak(r cliusage.Reading) (float64, bool) {
 func (s *Shell) quotaSummary() (string, string) {
 	var labels, tips []string
 	for _, provider := range []string{cliusage.Claude, cliusage.Codex} {
-		labelName := "跟随本机"
+		labelName := tx("跟随本机")
 		var r cliusage.Reading
 		a, ok := s.cli.cfg.Find(provider, s.cli.cfg.Active[provider])
 		if ok {
@@ -307,10 +307,10 @@ func (s *Shell) quotaSummary() (string, string) {
 		tips = append(tips, a.Provider+" · "+a.Label+"\n"+quotaText(s.cli.readings[a.ID]))
 	}
 	if len(labels) == 0 && len(tips) > 0 {
-		labels = append(labels, "额度")
+		labels = append(labels, tx("额度"))
 	}
 	if len(labels) == 0 {
-		return "额度", "管理本机 Claude 和 Codex 账号"
+		return tx("额度"), tx("管理本机 Claude 和 Codex 账号")
 	}
 	return strings.Join(labels, "  "), strings.Join(tips, "\n")
 }

@@ -12,7 +12,7 @@ import (
 func (s *Shell) processPage(c *ui.Context, pal *palette) {
 	u := &s.cli
 	if s.isRemote() {
-		ui.Text(c, "切回本机后可查看和结束本机任务进程。").FontSize(13)
+		ui.Text(c, tx("切回本机后可查看和结束本机任务进程。")).FontSize(13)
 		return
 	}
 	pids := map[string]int{}
@@ -45,22 +45,22 @@ func (s *Shell) processPage(c *ui.Context, pal *palette) {
 				u.sampled, u.sampling = time.Now(), false
 				u.processes, u.termSamples = processes, samples
 				if err != nil {
-					s.notice = "无法读取系统进程用量：" + describe(err)
+					s.notice = tx("无法读取系统进程用量：") + describe(err)
 				}
 				time.AfterFunc(5*time.Second, func() { s.post(func() {}) })
 			})
 		}()
 	}
-	ui.Text(c, "包含子进程，每 5 秒刷新。共享同一进程的任务合并显示，结束会中断其中的全部任务。").FontSize(12).TextColor(pal.subtle)
+	ui.Text(c, tx("包含子进程，每 5 秒刷新。共享同一进程的任务合并显示，结束会中断其中的全部任务。")).FontSize(12).TextColor(pal.subtle)
 	if len(u.processes)+len(terms) == 0 {
-		text := "没有运行中的本机进程"
+		text := tx("没有运行中的本机进程")
 		if u.sampling {
-			text = "正在读取进程…"
+			text = tx("正在读取进程…")
 		}
 		ui.Text(c, text).FontSize(13)
 		return
 	}
-	settingsGroup(c, pal, "本机进程", func() {
+	settingsGroup(c, pal, tx("本机进程"), func() {
 		for _, r := range u.processes {
 			name, _ := s.runtimeName(r.Key)
 			var labels []string
@@ -72,14 +72,14 @@ func (s *Shell) processPage(c *ui.Context, pal *palette) {
 				labels = append(labels, label)
 			}
 			if len(labels) == 0 {
-				labels = append(labels, "空闲")
+				labels = append(labels, tx("空闲"))
 			}
 			s.processRow(c, pal, r.ID, s.runtimeTitle(r.Kind)+" · "+name, strings.Join(labels, "、"), r.PID, r.Sample, func() {
 				go func() {
 					err := s.App.EndRuntime(r)
 					s.post(func() {
 						if err != nil {
-							s.notice = "结束失败：" + describe(err)
+							s.notice = tx("结束失败：") + describe(err)
 						}
 						u.sampled = time.Time{}
 					})
@@ -88,7 +88,7 @@ func (s *Shell) processPage(c *ui.Context, pal *palette) {
 		}
 		for _, t := range terms {
 			key := fmt.Sprintf("term-%s-%d", t.tk.meta.ID, t.tk.term.gen)
-			s.processRow(c, pal, key, "终端 · "+taskTitle(t.tk), t.v.ws.Name, t.pid, u.termSamples[t.tk.term.sampleID], func() { s.hangUp(t.v, t.tk) })
+			s.processRow(c, pal, key, fmt.Sprintf(tx("终端 · %s"), taskTitle(t.tk)), t.v.ws.Name, t.pid, u.termSamples[t.tk.term.sampleID], func() { s.hangUp(t.v, t.tk) })
 		}
 	})
 }
@@ -97,15 +97,15 @@ func (s *Shell) processRow(c *ui.Context, pal *palette, id, title, detail string
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Tooltip(title)
 			ui.Text(c, detail).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(detail)
-			info := "系统未提供进程用量"
+			info := tx("系统未提供进程用量")
 			if pid > 0 {
 				info = fmt.Sprintf("PID %d", pid)
 				if sm.Available() {
-					info += fmt.Sprintf(" · CPU %.1f%% · 内存 %.1f MB", sm.CPU, float64(sm.RSS)/(1<<20))
+					info += fmt.Sprintf(tx(" · CPU %.1f%% · 内存 %.1f MB"), sm.CPU, float64(sm.RSS)/(1<<20))
 				}
 			}
 			ui.Text(c, info).FontSize(12).TextColor(c.Theme().TextMuted)
 		})
-		s.confirmCLI(c, "end-"+id, "结束", end)
+		s.confirmCLI(c, "end-"+id, tx("结束"), end)
 	})
 }
