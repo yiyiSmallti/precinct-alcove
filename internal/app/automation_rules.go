@@ -60,6 +60,7 @@ type automationState struct {
 	problems map[string]string
 	cancel   map[string]context.CancelFunc
 	server   *http.Server
+	runs     sync.WaitGroup // local runs, so that Close can wait for their records
 	closed   bool
 	pending  map[string]autoDelivery
 	sending  map[string]bool
