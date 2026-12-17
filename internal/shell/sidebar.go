@@ -974,7 +974,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 		sideHeading(c, "Bot")
 		if pendingImports > 0 {
 			label := fmt.Sprintf("待确认 %d", pendingImports)
-			b := ui.Row(c).Key("bots:pending-import").Padding(1, 6).Radius(radS).AlignItems(ui.Center).
+			b := ui.Row(c).Key("bots:pending-import").Padding(1, 4).Radius(radS).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip("查看待确认的导入或组织下发 Bot").Transition(fade)
 			if s.page == pageBotImport || b.Hovered() {
 				b.Background(pal.hover)
@@ -988,7 +988,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 			}
 		}
 		if canImport {
-			b := ui.Row(c).Key("bots:import").Padding(1, 6).Radius(radS).AlignItems(ui.Center).
+			b := ui.Row(c).Key("bots:import").Padding(1, 4).Radius(radS).AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Focusable().Label("导入 Bot").Tooltip("从 .alcovebot 文件导入 Bot").Transition(fade)
 			if b.Hovered() {
 				b.Background(pal.hover)
