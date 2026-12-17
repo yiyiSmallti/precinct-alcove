@@ -64,6 +64,7 @@ type Entry struct {
 	Args     string `json:"args,omitempty"`
 	Result   string `json:"result,omitempty"`
 	IsError  bool   `json:"isError,omitempty"`
+	ExitCode *int   `json:"exitCode,omitempty"`
 	Done     bool   `json:"done,omitempty"`
 	// Model is the model that answered, as the runtime named it in the
 	// assistant message (its service's own name, which can differ from the
@@ -340,6 +341,7 @@ type message struct {
 	Content    []block `json:"content"`
 	ToolCallID string  `json:"toolCallId"`
 	IsError    bool    `json:"isError"`
+	ExitCode   *int    `json:"exitCode"`
 	Source     struct {
 		Kind string `json:"kind"`
 	} `json:"source"`
@@ -567,6 +569,7 @@ func (s *Session) applyEvent(e event) bool {
 			s.Finished++
 		}
 		t.Result, t.IsError, t.Done = textOf(d.Message.Content), d.Message.IsError, true
+		t.ExitCode = d.Message.ExitCode
 		s.settle(t)
 		if id := startedAgent(t.Result); id != "" && !t.IsError {
 			s.link(t, id)

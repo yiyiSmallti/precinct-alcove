@@ -59,10 +59,7 @@ func TestFailedStepOpensItself(t *testing.T) {
 		t.Fatalf("the failed call was not marked: %d", errs)
 	}
 	tt.Frame()
-	// The turn completed: its work is one line over its answer, and opened
-	// it shows the failed step open by itself.
-	clickLine(t, tt, "共 2 步")
-	tt.Frame()
+	// Listing dist did not retry the failed build. Its error stays open.
 
 	// The step that failed: its exit code and output, already open.
 	if !tt.HasText("命令失败（代码 1）") {
