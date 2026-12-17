@@ -169,6 +169,25 @@ type Process struct {
 // ErrNotReady wraps a launch that did not answer initialize in time.
 var ErrNotReady = errors.New("runtime did not become ready")
 
+// NotReady says why a launch is ErrNotReady. ExitCode is the runtime's own
+// exit status, or -1 when it was still running and was ended; Stderr is the
+// last of what it wrote.
+type NotReady struct {
+	Cause    string
+	ExitCode int
+	Stderr   string
+}
+
+func (e *NotReady) Error() string {
+	s := ErrNotReady.Error() + ": " + e.Cause
+	if e.ExitCode >= 0 {
+		s += fmt.Sprintf("; exit status %d", e.ExitCode)
+	}
+	return s + "; stderr: " + e.Stderr
+}
+
+func (e *NotReady) Unwrap() error { return ErrNotReady }
+
 // Launch starts the runtime process for spec and waits until it is ready.
 func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	spec.Kind = NormalizeKind(spec.Kind)
@@ -291,7 +310,7 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	if err := p.conn.Call(rctx, "initialize", params, &res); err != nil {
 		p.kill()
 		<-p.exited
-		return nil, fmt.Errorf("%w: %v; stderr: %s", ErrNotReady, netproxy.Redact(err.Error()), p.Stderr(10))
+		return nil, &NotReady{Cause: netproxy.Redact(err.Error()), ExitCode: cmd.ProcessState.ExitCode(), Stderr: p.Stderr(10)}
 	}
 	p.Started = time.Now()
 	p.touch()
