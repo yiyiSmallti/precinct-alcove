@@ -15,7 +15,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
-	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 )
 
 type GitAction struct {
@@ -75,6 +74,10 @@ func (a *App) SaveGitRecipe(id string, r GitRecipe) error {
 	if _, err := gitAction(id); err != nil {
 		return err
 	}
+	r.Model = strings.TrimSpace(r.Model)
+	if r.Credential == "" && r.Model != "" && !nativeModelID.MatchString(r.Model) {
+		return errors.New("请填写有效的本机模型 ID")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	path := a.recipePath()
@@ -121,11 +124,14 @@ type GitInput struct {
 
 func actionPrompt(a GitAction, r GitRecipe, in GitInput, vars map[string]string) string {
 	clip := func(v string) string {
-		v = netproxy.Redact(v)
+		v = worktree.RedactGitText(v)
 		if len(v) > 12000 {
 			return strings.ToValidUTF8(v[:12000], "") + "…"
 		}
 		return v
+	}
+	for key, value := range vars {
+		vars[key] = worktree.RedactGitText(value)
 	}
 	vars["firstPrompt"], vars["assistantMessage"] = clip(in.FirstPrompt), clip(in.AssistantMessage)
 	vars["details"] = clip(in.Details)
@@ -170,7 +176,7 @@ func (a *App) PrepareGitAction(ws, id string, wt *worktree.Info, state *worktree
 	if w.OwnerName() != workspace.Personal || state == nil {
 		return task, "", errors.New("请在本机个人工作区操作")
 	}
-	dir, err := worktree.Available(w.Dir)
+	dir, err := worktree.ReviewRoot(w.Dir)
 	if err != nil {
 		return task, "", err
 	}
@@ -216,7 +222,13 @@ func (a *App) PrepareGitAction(ws, id string, wt *worktree.Info, state *worktree
 	if err != nil {
 		return task, "", err
 	}
-	return task, actionPrompt(action, r, in, vars), nil
+	prompt := worktree.RedactGitText(actionPrompt(action, r, in, vars))
+	for _, secret := range a.knownSecrets() {
+		if v := strings.TrimSpace(secret.Value); len(v) >= 4 {
+			prompt = strings.ReplaceAll(prompt, v, "[已隐藏]")
+		}
+	}
+	return task, prompt, nil
 }
 
 type gitModelKey struct{}
@@ -233,7 +245,10 @@ func (a *App) gitModel(ctx context.Context, owner string, native bool) (*BotMode
 		return nil, nil
 	}
 	if native {
-		return nil, errors.New("该执行者不能使用个人模型，请在 Git 动作设置里选择跟随默认")
+		if pick.Credential != "" || !nativeModelID.MatchString(pick.Model) {
+			return nil, errors.New("请在 Git 动作设置里重新指定本机模型")
+		}
+		return &pick, nil
 	}
 	if m := a.usableBotModel(&pick); m == nil || *m != pick {
 		return nil, errors.New("Git 动作选择的模型已不可用，请重新选择")

@@ -1,16 +1,20 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // snippet limits both memory and prompt size. Do not execute repository
 // diff helpers or text conversions while collecting context.
 func (s *ConflictState) snippet(args ...string) (string, error) {
-	cmd := s.command(args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := s.command(ctx, args...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err
@@ -28,12 +32,12 @@ func (s *ConflictState) snippet(args ...string) (string, error) {
 		return "", err
 	}
 	if len(data) > limit {
-		return strings.ToValidUTF8(string(data[:limit]), "") + "\n…（已截断）", nil
+		return gitSnippetText(data[:limit], true), nil
 	}
 	if wait != nil {
 		return "", fmt.Errorf("读取 git %s 失败：%w", args[0], wait)
 	}
-	return strings.ToValidUTF8(string(data), "�"), nil
+	return gitSnippetText(data, false), nil
 }
 
 func (s *ConflictState) ActionContext(action, base string) (map[string]string, error) {

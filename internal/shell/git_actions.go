@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
@@ -17,7 +18,7 @@ var gitCommitCommand = regexp.MustCompile(`\bgit(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S
 
 func (s *Shell) gitPRButtons(c *ui.Context, v *wsView, t *taskView) {
 	pr := t.pr.pr
-	if pr == nil || s.isRemote() || v.ws.OwnerName() != workspace.Personal || !workspace.SamePath(s.prDir(v, t), taskDir(v, t)) {
+	if pr == nil || s.isRemote() || v.ws.OwnerName() != workspace.Personal || !s.gitPRMatches(v, t) {
 		return
 	}
 	failed := pr.ChecksState() == "failure"
@@ -32,6 +33,29 @@ func (s *Shell) gitPRButtons(c *ui.Context, v *wsView, t *taskView) {
 			s.openGitReview(v, t, "resolveComments")
 		}
 	})
+}
+
+func (s *Shell) gitPRMatches(v *wsView, t *taskView) bool {
+	dir := s.prDir(v, t)
+	return dir != "" && workspace.SamePath(dir, taskDir(v, t))
+}
+
+func (s *Shell) gitReviewInput(g *gitReview, id string) *app.GitInput {
+	v := s.view(g.ws)
+	if v == nil {
+		return &app.GitInput{}
+	}
+	t := v.tasks[g.task]
+	if t == nil || t.meta.Worktree != g.wt {
+		return &app.GitInput{}
+	}
+	if t.pr.pr != nil && !s.gitPRMatches(v, t) {
+		switch id {
+		case "pullRequest", "fixChecks", "resolveComments":
+			return &app.GitInput{}
+		}
+	}
+	return gitInput(t, id)
 }
 
 // Bind task evidence once, so changing actions does not replace an edited
@@ -116,14 +140,7 @@ func (s *Shell) gitActionForm(c *ui.Context, pal *palette, g *gitReview) {
 		g.action = a.ID
 		in := g.inputs[a.ID]
 		if in == nil {
-			var tk *taskView
-			if v := s.view(g.ws); v != nil {
-				tk = v.tasks[g.task]
-				if tk != nil && tk.meta.Worktree != g.wt {
-					tk = nil
-				}
-			}
-			in = gitInput(tk, a.ID)
+			in = s.gitReviewInput(g, a.ID)
 			g.inputs[a.ID] = in
 		}
 		ui.Column(c).Key(a.ID).Gap(8).Children(func() {
@@ -180,23 +197,48 @@ func (s *Shell) runGitAction(g *gitReview, id string, in app.GitInput) {
 				g.err = err.Error()
 				return
 			}
-			v := s.view(ws)
-			if v == nil || v.ws.Dir != g.dir || v.ws.OwnerName() != workspace.Personal {
-				g.err = "工作区已经变化，请重新打开"
-				return
-			}
-			if !s.isRuntimeReady(task.Runtime) {
-				g.err = s.runtimeTitle(task.Runtime) + " 未就绪，请在设置中更换执行者"
-				return
-			}
-			task.ID = "chat-" + newID()[:16]
-			t := s.addTask(v, task)
-			s.gitReview = nil
-			s.diff = nil
-			s.openTask(v, task.ID)
-			s.sendWithMode(v, t, prompt, "")
+			g.preview = &gitActionPreview{task: task, prompt: prompt}
 		})
 	}()
+}
+
+type gitActionPreview struct {
+	task   tasks.Task
+	prompt string
+}
+
+// Send only this reviewed buffer. Never re-read a changed patch or template
+// between the confirmation and creating the conversation.
+func (s *Shell) gitPromptPreview(c *ui.Context, pal *palette, g *gitReview) {
+	p := g.preview
+	ui.Text(c, "发送前检查 · "+p.task.Title+" · "+s.runtimeTitle(p.task.Runtime)).FontSize(13).FontWeight(600)
+	ui.Text(c, "已尝试隐藏常见凭据。请检查新增行、删除行和上下文，移除剩余敏感信息后再发送。").FontSize(12).TextColor(pal.subtle)
+	areaField(c, pal, &p.prompt, btnM, true).Label("待发送内容").Lines(6, 16).Font(pal.mono)
+	ui.Row(c).Gap(8).Wrap().Children(func() {
+		if smallButton(c, btnSecondary, "返回修改").Clicked() {
+			g.preview, g.err = nil, ""
+			return
+		}
+		if !usableButton(c, btnPrimary, "确认发送", strings.TrimSpace(p.prompt) != "").Clicked() {
+			return
+		}
+		v := s.view(g.ws)
+		if s.isRemote() || v == nil || v.ws.Dir != g.dir || v.ws.OwnerName() != workspace.Personal {
+			g.err = "工作区已经变化，请重新打开"
+			return
+		}
+		task := p.task
+		if !s.isRuntimeReady(task.Runtime) {
+			g.err = s.runtimeTitle(task.Runtime) + " 未就绪，请在设置中更换执行者"
+			return
+		}
+		task.ID = "chat-" + newID()[:16]
+		t := s.addTask(v, task)
+		s.gitReview = nil
+		s.diff = nil
+		s.openTask(v, task.ID)
+		s.sendWithMode(v, t, p.prompt, "")
+	})
 }
 
 // A pinned action must not show a switcher for the global default.

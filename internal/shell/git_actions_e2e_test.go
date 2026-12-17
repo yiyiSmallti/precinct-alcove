@@ -25,7 +25,7 @@ func TestGitActionIndexEndToEnd(t *testing.T) {
 		t.Skip("Index e2e environment required")
 	}
 	dir, git := gitTestRepo(t)
-	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("staged-change\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("staged-change\nAPI_KEY=private-sample\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	git("add", "f")
@@ -86,6 +86,18 @@ func TestGitActionIndexEndToEnd(t *testing.T) {
 	if err := tt.Click("启动 AI 动作"); err != nil {
 		t.Fatalf("%v %v", err, tt.Texts())
 	}
+	until(t, tt, s, func() bool { return !s.gitReview.busy })
+	if s.gitReview.preview == nil || strings.Contains(s.gitReview.preview.prompt, "private-sample") {
+		t.Fatal("missing or unredacted preview", s.gitReview.err)
+	}
+	select {
+	case <-request:
+		t.Fatal("sent before preview confirmation")
+	default:
+	}
+	if err := tt.Click("确认发送"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
 	until(t, tt, s, func() bool {
 		if s.gitReview != nil {
 			return s.gitReview.err != ""
@@ -105,7 +117,7 @@ func TestGitActionIndexEndToEnd(t *testing.T) {
 		var req struct {
 			Model string `json:"model"`
 		}
-		if json.Unmarshal([]byte(raw), &req) != nil || req.Model != "deepseek-v4-pro" || !strings.Contains(raw, "recipe-test") || !strings.Contains(raw, "+staged-change") {
+		if json.Unmarshal([]byte(raw), &req) != nil || req.Model != "deepseek-v4-pro" || !strings.Contains(raw, "recipe-test") || !strings.Contains(raw, "+staged-change") || strings.Contains(raw, "private-sample") {
 			t.Fatalf("wrong model or missing staged prompt: model %q", req.Model)
 		}
 	default:

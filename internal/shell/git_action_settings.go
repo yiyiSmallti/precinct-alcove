@@ -53,9 +53,8 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 			r := &e.draft
 			opts, pick := s.defaultRuntimeOptions(r.Runtime, "跟随新任务")
 			s.runtimeChooser(c, pal, "Git 动作执行者", opts, pick, func(kind string) {
-				r.Runtime = kind
-				if s.nativeModel(&wsView{draftRuntime: kind}, nil) {
-					r.Credential, r.Model = "", ""
+				if r.Runtime != kind {
+					r.Runtime, r.Credential, r.Model = kind, "", ""
 				}
 			})
 			kind := r.Runtime
@@ -66,7 +65,10 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 				if r.Credential != "" && smallButton(c, btnSecondary, "取消指定模型").Clicked() {
 					r.Credential, r.Model = "", ""
 				}
-				ui.Text(c, "本机执行者使用自己的模型设置").FontSize(12).TextColor(pal.subtle)
+				if r.Credential == "" {
+					textField(c.Key("native-model-"+a.ID), pal, &r.Model, btnM, true).Label("本机模型 ID").Placeholder("本机模型 ID，留空跟随 CLI 配置")
+					ui.Text(c, "仅此动作使用该模型，沿用本机 CLI 的登录。").FontSize(12).TextColor(pal.subtle)
+				}
 			} else {
 				choices := s.toolChoices(nil)
 				current := "模型不可用，请重新选择"

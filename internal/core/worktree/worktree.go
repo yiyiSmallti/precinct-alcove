@@ -3,6 +3,7 @@ package worktree
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -350,7 +351,7 @@ func writeExclude(common string, links []string) error {
 func CommonDir(dir string) (string, error) { return commonDir(dir) }
 
 func commonDir(dir string) (string, error) {
-	out, err := git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	out, err := reviewGit(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", err
 	}
@@ -378,7 +379,7 @@ func Status(info *Info, repoRoot string) (dirty bool, unmerged int, err error) {
 }
 
 func commitEnvArgs(repoRoot string) []string {
-	email, _ := git(repoRoot, "config", "user.email")
+	email, _ := reviewGit(repoRoot, "config", "user.email")
 	if strings.TrimSpace(email) != "" {
 		return nil
 	}
@@ -388,12 +389,15 @@ func commitEnvArgs(repoRoot string) []string {
 // Merge commits the worktree's changes if needed and merges its branch into
 // the repository's checked-out branch.
 func Merge(info *Info, repoRoot, title string) error {
-	conflictWriter.Lock()
-	defer conflictWriter.Unlock()
+	unlock, err := beginReviewWrite(repoRoot)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := checkMergeSource(repoRoot, info); err != nil {
 		return err
 	}
-	out, err := git(repoRoot, "status", "--porcelain", "--untracked-files=no")
+	out, err := reviewGit(repoRoot, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
 	}
@@ -420,7 +424,7 @@ func Merge(info *Info, repoRoot, title string) error {
 		}
 	}
 	msg := "合并 Alcove 任务：" + title
-	if _, err := git(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch)...); err != nil {
+	if _, err := reviewGit(repoRoot, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, info.Branch)...); err != nil {
 		state, inspectErr := InspectConflicts(repoRoot, nil)
 		if inspectErr == nil && len(state.Files) > 0 {
 			conflict := &ConflictError{}
@@ -591,10 +595,12 @@ func worktreeGit(info *Info, repoRoot string, args ...string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("worktree %s 的 git 元数据被改过：%w", info.Path, err)
 	}
-	cmd := exec.Command("git", gitArgs(args)...)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := reviewCommand(ctx, args)
 	cmd.Dir = info.Path
 	cmd.Env = append(os.Environ(), "GIT_DIR="+filepath.Join(common, "worktrees", name), "GIT_COMMON_DIR="+common, "GIT_WORK_TREE="+canonical(info.Path))
-	return runGit(cmd, args)
+	return reviewRun(ctx, cmd, args)
 }
 
 func gitWritable(common, name string) GitPaths {

@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -19,6 +20,8 @@ type gitReview struct {
 	text          string
 	at            int
 	busy          bool
+	cancel        context.CancelFunc
+	preview       *gitActionPreview
 	err, note     string
 	confirm       dangerConfirm
 	action        string
@@ -82,18 +85,23 @@ func (g *gitReview) selectFile(f worktree.ConflictFile) {
 // A failed continue may itself have stopped on the next rebase commit.
 // Always inspect Git again after an operation, preserving unsaved edits
 // when staging was refused.
-func (s *Shell) refreshGit(g *gitReview, change func() error) {
+func (s *Shell) refreshGit(g *gitReview, change func(context.Context) error) {
 	if g.busy {
 		return
 	}
 	g.busy, g.err, g.note = true, "", ""
 	g.confirm.close()
+	ctx, cancel := context.WithCancel(context.Background())
+	if change != nil {
+		g.cancel = cancel
+	}
 	dir, wt := g.dir, g.wt
 	go func() {
+		defer cancel()
 		var mutation error
 		if change != nil {
 			if mutation = s.App.CheckGitTarget(g.ws, dir, wt); mutation == nil {
-				mutation = change()
+				mutation = change(ctx)
 			}
 		}
 		state, err := worktree.InspectConflicts(dir, wt)
@@ -105,7 +113,7 @@ func (s *Shell) refreshGit(g *gitReview, change func() error) {
 			if s.gitReview != g {
 				return
 			}
-			g.busy = false
+			g.busy, g.cancel = false, nil
 			if mutation != nil {
 				g.err = mutation.Error()
 				if g.dirty() {
@@ -144,11 +152,17 @@ func (s *Shell) gitOverlay(c *ui.Context, pal *palette, g *gitReview) {
 		if g.busy {
 			ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 		}
-		if usableButton(c, btnSecondary, "刷新", !g.busy && !g.dirty()).Clicked() {
+		if g.cancel != nil && smallButton(c, btnSecondary, "取消 Git 操作").Clicked() {
+			g.cancel()
+		}
+		if usableButton(c, btnSecondary, "刷新", !g.busy && !g.dirty() && g.preview == nil).Clicked() {
 			s.refreshGit(g, nil)
 		}
-		if iconButton(c, pal, icClose, "关闭", false).Disabled(g.busy).Clicked() {
+		if iconButton(c, pal, icClose, "关闭", false).Clicked() {
 			if !g.dirty() {
+				if g.cancel != nil {
+					g.cancel()
+				}
 				s.gitReview = nil
 			} else {
 				g.err = "请先保存或放弃编辑"
@@ -162,6 +176,10 @@ func (s *Shell) gitOverlay(c *ui.Context, pal *palette, g *gitReview) {
 			}
 			if g.note != "" {
 				ui.Text(c, g.note).FontSize(12).TextColor(pal.done)
+			}
+			if g.preview != nil {
+				s.gitPromptPreview(c, pal, g)
+				return
 			}
 			st := g.state
 			if st == nil {
@@ -223,14 +241,17 @@ func (s *Shell) gitOperationBar(c *ui.Context, pal *palette, g *gitReview) {
 		}
 		if op != "" {
 			if smallUsableButton(c, btnPrimary, "继续"+op, len(st.Files) == 0).Clicked() {
-				s.refreshGit(g, func() error { return st.Finish(false) })
+				s.refreshGit(g, func(ctx context.Context) error { return st.FinishContext(ctx, false) })
 			}
 			label := "中止" + op
 			if g.confirm.waiting("abort") {
 				label = "确认中止并丢弃解决结果"
+				if st.Operation == "rebase" {
+					label = "确认中止并丢弃暂存和冲突改动"
+				}
 			}
 			if removalButtonIf(c, label, !g.dirty()).Clicked() && g.confirm.press("abort") {
-				s.refreshGit(g, func() error { return st.Finish(true) })
+				s.refreshGit(g, func(ctx context.Context) error { return st.FinishContext(ctx, true) })
 			}
 		}
 	})
@@ -277,7 +298,7 @@ func (s *Shell) conflictEditor(c *ui.Context, pal *palette, g *gitReview) {
 						label = "确认" + label
 					}
 					if removalButtonIf(c, label, !g.dirty()).Clicked() && g.confirm.press(choice.side) {
-						s.refreshGit(g, func() error { return st.Resolve(f, "", choice.side) })
+						s.refreshGit(g, func(ctx context.Context) error { return st.ResolveContext(ctx, f, "", choice.side) })
 					}
 				}
 			})
@@ -285,7 +306,7 @@ func (s *Shell) conflictEditor(c *ui.Context, pal *palette, g *gitReview) {
 				return
 			}
 		}
-		blocks, markers := worktree.ConflictBlocks(g.text)
+		blocks, markers := f.Blocks(g.text)
 		if len(blocks) > 0 {
 			g.at = min(g.at, len(blocks)-1)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
@@ -327,7 +348,7 @@ func (s *Shell) conflictEditor(c *ui.Context, pal *palette, g *gitReview) {
 		ui.Row(c).Gap(8).Wrap().Children(func() {
 			if usableButton(c, btnPrimary, "保存并暂存", !markers).Clicked() {
 				result := g.text
-				s.refreshGit(g, func() error { return st.Resolve(f, result, "") })
+				s.refreshGit(g, func(ctx context.Context) error { return st.ResolveContext(ctx, f, result, "") })
 			}
 			if g.dirty() {
 				label := "放弃编辑"

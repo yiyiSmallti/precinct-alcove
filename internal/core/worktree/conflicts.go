@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -8,8 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -40,12 +42,8 @@ type ConflictState struct {
 	index                   [32]byte
 }
 
-// Serialize in-process writers, including the initial merge. Re-check the
-// operation and index again under the lock for changes made outside Alcove.
-var conflictWriter sync.Mutex
-
-func (s *ConflictState) command(args ...string) *exec.Cmd {
-	cmd := exec.Command("git", gitArgs(args)...)
+func (s *ConflictState) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := reviewCommand(ctx, args)
 	cmd.Dir = s.Root
 	cmd.Env = append(os.Environ(), "GIT_EDITOR=true", "GIT_TERMINAL_PROMPT=0")
 	if s.common != "" {
@@ -55,17 +53,32 @@ func (s *ConflictState) command(args ...string) *exec.Cmd {
 }
 
 func (s *ConflictState) read(args ...string) (string, error) {
-	b, err := s.command(args...).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	b, err := s.command(ctx, args...).Output()
+	if ctx.Err() != nil {
+		return "", errors.New("读取 Git 状态超时")
+	}
 	if e, ok := err.(*exec.ExitError); ok {
 		return "", fmt.Errorf("git %s：%s", args[0], strings.TrimSpace(string(e.Stderr)))
 	}
 	return string(b), err
 }
 
+// ReviewRoot also accepts an unborn HEAD. Available still requires a commit
+// because creating a linked checkout needs a base.
+func ReviewRoot(dir string) (string, error) {
+	out, err := (&ConflictState{Root: dir}).read("rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", errors.New("无法读取 Git 仓库目录")
+	}
+	return filepath.Clean(strings.TrimRight(out, "\r\n")), nil
+}
+
 // InspectConflicts always uses this checkout's private git directory, even
 // for a workspace which is itself a linked worktree or a subdirectory.
 func InspectConflicts(dir string, wt *Info) (*ConflictState, error) {
-	root, err := Available(dir)
+	root, err := ReviewRoot(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -88,10 +101,16 @@ func InspectConflicts(dir string, wt *Info) (*ConflictState, error) {
 		s.admin = filepath.Clean(strings.TrimSpace(admin))
 	}
 	head, err := s.read("rev-parse", "HEAD", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return nil, err
+	if err == nil {
+		_, s.Branch, _ = strings.Cut(strings.TrimSpace(head), "\n")
+	} else {
+		ref, e := s.read("symbolic-ref", "--short", "HEAD")
+		if e != nil {
+			return nil, err
+		}
+		s.Branch = strings.TrimSpace(ref)
+		head = "unborn:" + s.Branch
 	}
-	_, s.Branch, _ = strings.Cut(strings.TrimSpace(head), "\n")
 	s.run = s.admin + "\x00" + head
 	for _, m := range []struct{ path, op string }{
 		{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"}, {"CHERRY_PICK_HEAD", "cherry-pick"},
@@ -168,8 +187,17 @@ func (s *ConflictState) check() error {
 }
 
 func (s *ConflictState) Finish(abort bool) error {
-	conflictWriter.Lock()
-	defer conflictWriter.Unlock()
+	return s.FinishContext(context.Background(), abort)
+}
+
+func (s *ConflictState) FinishContext(parent context.Context, abort bool) error {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	unlock, err := beginReviewWrite(s.repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	switch s.Operation {
 	case "merge", "rebase", "cherry-pick":
 	default:
@@ -185,7 +213,17 @@ func (s *ConflictState) Finish(abort bool) error {
 		return errors.New("请先解决并暂存全部冲突")
 	}
 	args := append(commitEnvArgs(s.repo), s.Operation, action)
-	_, err := runGit(s.command(args...), args)
+	if s.Operation == "rebase" {
+		if abort {
+			err = s.checkAbort()
+		} else {
+			err = s.checkRebaseTodo()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err = reviewRun(ctx, s.command(ctx, args...), args)
 	return err
 }
 
@@ -193,6 +231,7 @@ func (s *ConflictState) Finish(abort bool) error {
 type ConflictFile struct {
 	ConflictEntry
 	Text, Reason   string
+	markerSize     int
 	mode           os.FileMode
 	size, modified int64
 }
@@ -240,6 +279,15 @@ func (s *ConflictState) Load(path string) (ConflictFile, error) {
 		if !utf8.Valid(b) || strings.IndexByte(string(b), 0) >= 0 {
 			file.Reason = "二进制或非 UTF-8 文件"
 		} else {
+			attr, err := s.read("check-attr", "-z", "conflict-marker-size", "--", path)
+			if err != nil {
+				return file, err
+			}
+			fields := strings.Split(attr, "\x00")
+			if len(fields) != 4 || fields[0] != path {
+				return file, errors.New("无法读取冲突标记长度")
+			}
+			file.markerSize, _ = strconv.Atoi(fields[2])
 			file.Text = string(b)
 		}
 	}
@@ -249,8 +297,17 @@ func (s *ConflictState) Load(path string) (ConflictFile, error) {
 // Resolve saves text and stages exactly one path, or checks out the
 // explicitly selected side for a binary or modify/delete conflict.
 func (s *ConflictState) Resolve(f ConflictFile, text, side string) error {
-	conflictWriter.Lock()
-	defer conflictWriter.Unlock()
+	return s.ResolveContext(context.Background(), f, text, side)
+}
+
+func (s *ConflictState) ResolveContext(parent context.Context, f ConflictFile, text, side string) error {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	unlock, err := beginReviewWrite(s.repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := s.check(); err != nil {
 		return err
 	}
@@ -266,7 +323,7 @@ func (s *ConflictState) Resolve(f ConflictFile, text, side string) error {
 	}
 	run := func(args ...string) error {
 		args = append([]string{"--literal-pathspecs"}, args...)
-		_, err := runGit(s.command(args...), args)
+		_, err := reviewRun(ctx, s.command(ctx, args...), args)
 		return err
 	}
 	switch side {
@@ -281,8 +338,11 @@ func (s *ConflictState) Resolve(f ConflictFile, text, side string) error {
 		if f.Reason != "" {
 			return errors.New(f.Reason)
 		}
-		if _, markers := ConflictBlocks(text); markers {
+		if _, markers := f.Blocks(text); markers {
 			return errors.New("请先删除所有冲突标记")
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if f.Text != text {
 			if err := s.replace(f, text); err != nil {
