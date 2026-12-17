@@ -14,6 +14,9 @@ import (
 // Diff returns the index-vs-HEAD or worktree-vs-index patch. Submodules
 // include the committed range and local edits. Never follow an added link.
 func (s *Snapshot) Diff(ctx context.Context, c Change, staged bool) (string, error) {
+	if err := s.validate(); err != nil {
+		return "", err
+	}
 	if !slices.Contains(s.Changes, c) {
 		return "", errChanged
 	}
@@ -44,7 +47,12 @@ func (s *Snapshot) Diff(ctx context.Context, c Change, staged bool) (string, err
 		lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 		return fmt.Sprintf("@@ -0,0 +1,%d @@\n+%s\n", len(lines), strings.Join(lines, "\n+")), nil
 	}
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--submodule=diff", "--ignore-submodules=none"}
+	args := []string{"diff", "--no-ext-diff", "--no-textconv"}
+	if s.CanOpenSubmodules() {
+		args = append(args, "--submodule=diff", "--ignore-submodules=none")
+	} else {
+		args = append(args, "--submodule=short", "--ignore-submodules=dirty")
+	}
 	if staged {
 		args = append(args, "--cached")
 	}
@@ -64,9 +72,16 @@ func (s *Snapshot) StashDiff(ctx context.Context, entry Stash) (string, error) {
 	return s.git(ctx, "stash", "show", "--no-ext-diff", "--no-textconv", "-p", "--include-untracked", entry.OID)
 }
 
+// CanOpenSubmodules reports whether nested Git configuration is trusted.
+// Task checkouts expose gitlink changes but never run Git inside a child.
+func (s *Snapshot) CanOpenSubmodules() bool { return !s.linked }
+
 // Submodule loads the child checkout only if its root is exactly the
 // selected gitlink. Uninitialized modules must never fall back to their parent.
 func (s *Snapshot) Submodule(ctx context.Context, c Change) (*Snapshot, error) {
+	if !s.CanOpenSubmodules() {
+		return nil, errors.New("无法验证独立工作树内子模块的 Git 配置，请在终端查看内部改动")
+	}
 	if !c.Submodule || !slices.Contains(s.Changes, c) {
 		return nil, errChanged
 	}

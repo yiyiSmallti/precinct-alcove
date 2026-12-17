@@ -17,7 +17,7 @@ type Change struct {
 	Path, OldPath                             string
 	Index, Work                               byte
 	Conflict, Submodule, CommitChanged, Dirty bool
-	indexOID                                  string
+	indexOID, headMode, headOID               string
 	size, mtime                               int64
 }
 
@@ -29,38 +29,50 @@ func (c Change) Stageable() bool {
 // Stash identifies one reflog entry by both its selector and its object.
 type Stash struct{ Ref, OID, Subject string }
 
-// Snapshot is an immutable view of the whole checkout containing the requested
-// directory. Branch is empty for detached HEAD, Head for an unborn branch.
+// Snapshot lists only changes under Scope (repository-relative, "." at
+// the root). References, operations and stash entries are repository-wide.
+// Branch is empty for detached HEAD, Head for an unborn branch.
 // RemoteBranches uses remote/name. PushRemote respects branch.pushRemote and
 // remote.pushDefault. Operation names a paused Git operation, if any.
 type Snapshot struct {
+	Scope                                               string
+	linked, pullRebase                                  bool
 	Root, Branch, Head, Upstream, PushRemote, Operation string
 	Ahead, Behind                                       int
 	Changes                                             []Change
 	Branches, RemoteBranches, Remotes                   []string
 	Stashes                                             []Stash
-	common, gitDir, merge, remote                       string
+	common, gitDir, merge, remote, hooks                string
+	files                                               map[string]os.FileInfo
 	tips                                                map[string]string
 	configID                                            [32]byte
 	operationID                                         int64
 }
 
 func (s *Snapshot) git(ctx context.Context, args ...string) (string, error) {
-	return run(ctx, s.Root, "", args...)
+	return s.run(ctx, "", args...)
 }
 
-// Load only reads local state. It never contacts a remote or starts a fetch.
+// Load reads a trusted host workspace without fetching. Use LoadWorktree
+// for task checkouts so Git never discovers executor-controlled metadata.
 func Load(ctx context.Context, dir string) (*Snapshot, error) {
-	raw, err := run(ctx, dir, "", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir")
+	s, err := discover(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	dirs := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
-	if len(dirs) != 3 {
-		return nil, errors.New("无法确定 Git 工作目录")
+	return s.read(ctx)
+}
+
+func (s *Snapshot) read(ctx context.Context) (*Snapshot, error) {
+	s.tips = map[string]string{}
+	s.files = map[string]os.FileInfo{}
+	ignore := "none"
+	if s.linked {
+		// Nested repositories in the executor's writable tree have no
+		// host-trusted config. Do not start Git inside them from status.
+		ignore = "dirty"
 	}
-	s := &Snapshot{Root: filepath.Clean(dirs[0]), gitDir: filepath.Clean(dirs[1]), common: filepath.Clean(dirs[2]), tips: map[string]string{}}
-	raw, err = s.git(ctx, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=none", "--find-renames")
+	raw, err := s.git(ctx, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules="+ignore, "--find-renames", "--", s.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -100,17 +112,21 @@ func Load(ctx context.Context, dir string) (*Snapshot, error) {
 		s.Remotes = strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
 	}
 	if len(s.Remotes) > 0 {
-		raw, err = s.git(ctx, "config", "--null", "--get-regexp", "^(color\\.ui|remote\\..*\\.(url|pushurl|mirror)|url\\..*|remote\\.pushdefault|branch\\..*\\.(pushremote|remote|merge))$")
+		raw, err = s.git(ctx, "config", "--null", "--get-regexp", "^(pull\\.rebase|color\\.ui|remote\\..*\\.(url|pushurl|mirror)|url\\..*|remote\\.pushdefault|branch\\..*\\.(pushremote|remote|merge|rebase))$")
 		if err != nil {
 			return nil, err
 		}
 		s.configID = sha256.Sum256([]byte(raw))
 		values := map[string]string{}
 		for item := range strings.SplitSeq(raw, "\x00") {
-			k, v, _ := strings.Cut(item, "\n")
+			k, v, explicit := strings.Cut(item, "\n")
+			if !explicit && strings.HasSuffix(k, ".rebase") {
+				v = "true"
+			}
 			values[k] = v
 		}
 		prefix := "branch." + s.Branch + "."
+		s.pullRebase = pullUsesRebase(values, prefix)
 		s.merge = values[prefix+"merge"]
 		s.remote = values[prefix+"remote"]
 		for _, r := range []string{values[prefix+"pushremote"], values["remote.pushdefault"], s.remote, "origin", s.Remotes[0]} {
@@ -182,6 +198,9 @@ func (s *Snapshot) parse(raw string) error {
 				return bad
 			}
 			c.Index, c.Work, c.Path, c.indexOID = p[1][0], p[1][1], p[count-1], p[7]
+			if r[0] != 'u' {
+				c.headMode, c.headOID = p[3], p[6]
+			}
 			if p[2][0] == 'S' {
 				c.Submodule = true
 				c.CommitChanged = p[2][1] == 'C'
@@ -204,10 +223,14 @@ func (s *Snapshot) parse(raw string) error {
 			c.Submodule = true
 			c.Path = strings.TrimSuffix(c.Path, "/")
 		}
-		if !validPath(c.Path) {
+		if !validPath(c.Path) || !s.includes(c.Path) || c.OldPath != "" && !s.includes(c.OldPath) {
 			return bad
 		}
 		if info, err := os.Lstat(filepath.Join(s.Root, filepath.FromSlash(c.Path))); err == nil {
+			s.files[c.Path] = info
+			// Windows reads file identity lazily by path. Pin it now so a
+			// later replacement cannot pass as the reviewed file.
+			os.SameFile(info, info)
 			c.size, c.mtime = info.Size(), info.ModTime().UnixNano()
 		}
 		s.Changes = append(s.Changes, c)

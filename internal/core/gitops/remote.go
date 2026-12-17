@@ -48,17 +48,7 @@ func (s *Snapshot) network(ctx context.Context, live *Snapshot, q Request) error
 		}
 		source := "refs/heads/" + strings.TrimPrefix(q.Name, remote+"/")
 		dst := "refs/remotes/" + q.Name
-		if err := s.do(ctx, "fetch", "--no-write-fetch-head", "--", remote, "+"+source+":"+dst); err != nil {
-			return err
-		}
-		oid, err := s.git(ctx, "rev-parse", "--verify", dst+"^{commit}")
-		if err != nil {
-			return err
-		}
-		if err = s.do(ctx, "rebase", "--autostash", strings.TrimSpace(oid)); err != nil {
-			return err
-		}
-		return s.checkConflicts(ctx)
+		return s.rebaseOnto(ctx, remote, source, dst)
 	case Publish:
 		if !live.remoteOK(q.Name) {
 			return errors.New("请选择已有远程仓库")
@@ -75,26 +65,17 @@ func (s *Snapshot) network(ctx context.Context, live *Snapshot, q Request) error
 		return errors.New("推送目标与本地分支不匹配，请明确发布同名分支")
 	}
 	if q.Action == Sync || q.Action == Pull {
-		if q.Action == Sync {
-			if err := s.do(ctx, "fetch", "--", s.remote); err != nil {
-				return err
-			}
-		}
-		err := s.do(ctx, "pull", "--no-edit")
-		if err != nil && strings.Contains(err.Error(), "Need to specify how to reconcile divergent branches") {
-			err = s.do(ctx, "pull", "--no-edit", "--no-rebase")
-		}
-		if err != nil {
+		if err := live.pull(ctx, q.Action == Sync); err != nil {
 			return err
 		}
-		if err = s.checkConflicts(ctx); err != nil {
+		if err := s.checkConflicts(ctx); err != nil {
 			return err
 		}
 		if q.Action == Pull {
 			return nil
 		}
 		// The pull may have invoked hooks or paused. Never publish a different branch.
-		after, err := Load(ctx, s.Root)
+		after, err := s.reload(ctx)
 		if err != nil {
 			return err
 		}

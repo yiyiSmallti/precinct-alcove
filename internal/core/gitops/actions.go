@@ -75,12 +75,17 @@ func (s *Snapshot) Execute(ctx context.Context, q Request) error {
 		return errors.New("仓库中还有操作在进行")
 	}
 	defer busy.Delete(s.common)
-	live, err := Load(ctx, s.Root)
+	live, err := s.reload(ctx)
 	if err != nil {
 		return err
 	}
-	if live.Root != s.Root || live.gitDir != s.gitDir || live.common != s.common || live.Head != s.Head || live.Branch != s.Branch || live.Operation != s.Operation || live.configID != s.configID || live.operationID != s.operationID {
+	if live.Scope != s.Scope || live.Root != s.Root || live.gitDir != s.gitDir || live.common != s.common || live.Head != s.Head || live.Branch != s.Branch || live.Operation != s.Operation || live.configID != s.configID || live.operationID != s.operationID {
 		return errChanged
+	}
+	if q.Action == Commit || q.Action == Amend || q.Action == SaveStash {
+		if err := s.checkIndexScope(ctx); err != nil {
+			return err
+		}
 	}
 	if s.Operation != "" {
 		switch q.Action {
@@ -94,6 +99,9 @@ func (s *Snapshot) Execute(ctx context.Context, q Request) error {
 			}
 			if q.Action == Abort {
 				return s.do(ctx, s.Operation, "--abort")
+			}
+			if err := s.checkUnmerged(ctx); err != nil {
+				return err
 			}
 			if s.Operation == "merge" {
 				return s.do(ctx, "commit", "--no-edit", "--cleanup=strip")
@@ -118,6 +126,9 @@ func (s *Snapshot) Execute(ctx context.Context, q Request) error {
 			if q.Message != "" {
 				args = append(args, "-m", q.Message)
 			}
+			if s.Scope != "." {
+				args = append(args, "--", ":(top,literal)"+s.Scope)
+			}
 			return s.do(ctx, args...)
 		}
 		args := []string{"commit"}
@@ -130,12 +141,22 @@ func (s *Snapshot) Execute(ctx context.Context, q Request) error {
 		if strings.TrimSpace(q.Message) == "" {
 			return errors.New("请填写提交说明")
 		}
-		_, err = run(ctx, s.Root, q.Message, append(args, "-F", "-")...)
+		_, err = s.run(ctx, q.Message, append(args, "-F", "-")...)
 		return err
 	case ApplyStash, PopStash, DropStash:
 		for _, item := range s.Stashes {
 			if item.Ref == q.Name && slices.Contains(live.Stashes, item) {
-				return s.do(ctx, "stash", string(q.Action), item.Ref)
+				if q.Action == DropStash {
+					return s.do(ctx, "stash", "drop", item.Ref)
+				}
+				// Quiet skips the closing status, which may inspect submodules.
+				err := s.do(ctx, "stash", string(q.Action), "--quiet", item.Ref)
+				if err != nil {
+					if conflict := s.checkConflicts(ctx); conflict != nil {
+						return conflict
+					}
+				}
+				return err
 			}
 		}
 		return errChanged
@@ -172,16 +193,16 @@ func (s *Snapshot) branch(ctx context.Context, live *Snapshot, q Request) error 
 	}
 	switch q.Action {
 	case Switch:
-		return s.do(ctx, "switch", "--no-guess", "--no-overwrite-ignore", q.Name)
+		return s.do(ctx, "switch", "--quiet", "--no-guess", "--no-overwrite-ignore", q.Name)
 	case Create:
-		return s.do(ctx, "switch", "--no-track", "-c", q.NewName)
+		return s.do(ctx, "switch", "--quiet", "--no-track", "-c", q.NewName)
 	}
 	if err := s.backupConfig(); err != nil {
 		return err
 	}
 	switch q.Action {
 	case Track:
-		return s.do(ctx, "switch", "--no-overwrite-ignore", "--track", "refs/remotes/"+q.Name)
+		return s.do(ctx, "switch", "--quiet", "--no-overwrite-ignore", "--track", "refs/remotes/"+q.Name)
 	case Rename:
 		return s.do(ctx, "branch", "-m", q.Name, q.NewName)
 	case Delete:

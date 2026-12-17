@@ -19,6 +19,8 @@ const tabSource tabKind = "source-control"
 // One panel per task or workspace home, with an independent draft for
 // each open submodule. All state transitions, including replies, run under mu.
 type sourcePanel struct {
+	at                                               sourceLocation
+	managed                                          map[string]bool
 	shell                                            *Shell
 	dir                                              string
 	parent                                           *sourcePanel
@@ -46,14 +48,15 @@ func (s *Shell) sourceControl(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		ui.Text(c, "请在仓库所在设备上操作")
 		return
 	}
-	dir := taskDir(v, tk)
+	dir, at := taskDir(v, tk), sourceAt(v, tk)
 	p := st.source
 	root := p
 	for root != nil && root.parent != nil {
 		root = root.parent
 	}
-	if root == nil || root.dir != dir {
+	if root == nil || root.dir != dir || root.at != at {
 		p = newSource(s, dir)
+		p.at = at
 		st.source = p
 	}
 	p.readOnly = v.ws.OwnerName() != workspace.Personal || tk != nil && s.readOnly(tk)
@@ -76,7 +79,7 @@ func (s *Shell) sourceControl(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		}
 		if p.pending != nil {
 			ui.Text(c, p.prompt).FontSize(13)
-			ui.Text(c, p.repo.Root).FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, p.dir).FontSize(12).TextColor(pal.subtle)
 			ui.Row(c).Gap(8).Children(func() {
 				if smallButton(c, btnSecondary, "取消").Clicked() {
 					p.pending = nil
@@ -133,7 +136,7 @@ func (s *Shell) sourceControl(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		}
 		switch p.page {
 		case "branches":
-			p.branches(c, pal, v)
+			p.branches(c, pal)
 		case "stash":
 			p.stashes(c, pal)
 		default:
@@ -146,6 +149,7 @@ func (p *sourcePanel) refresh(q *gitops.Request) {
 	if p.busy != "" || q != nil && p.readOnly {
 		return
 	}
+	at, owners := p.at, p.shell.sourceOwners()
 	repo, dir, child := p.repo, p.dir, p.parent != nil
 	p.busy = "读取仓库"
 	if q != nil {
@@ -156,17 +160,19 @@ func (p *sourcePanel) refresh(q *gitops.Request) {
 		var opErr error
 		if q != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			opErr = repo.Execute(ctx, *q)
+			opErr = owners.execute(ctx, repo, *q)
 			cancel()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		next, err := gitops.Load(ctx, dir)
+		next, err := at.load(ctx, dir)
 		if err == nil && child && !workspace.SamePath(next.Root, dir) {
 			next = nil
 			err = errors.New("子模块已不可用")
 		}
+		managed := owners.protected(ctx, next, "")
 		p.shell.post(func() {
+			p.managed = managed
 			p.repo, p.busy = next, ""
 			if q != nil {
 				if opErr != nil {
@@ -261,7 +267,10 @@ func (p *sourcePanel) head(c *ui.Context, pal *palette) {
 			p.refresh(nil)
 		}
 	})
-	ui.Text(c, filepath.Base(r.Root)+" · "+r.Root).FontSize(12).SingleLine().Ellipsis("…").Tooltip(r.Root).TextColor(pal.subtle)
+	ui.Text(c, filepath.Base(p.dir)+" · "+p.dir).FontSize(12).SingleLine().Ellipsis("…").Tooltip(p.dir)
+	if r.Scope != "." {
+		ui.Text(c, "仅列出当前目录的改动，分支和储藏列表属于整个仓库。").FontSize(12).TextColor(pal.subtle)
+	}
 	if r.Upstream != "" {
 		ui.Text(c, fmt.Sprintf("%s  ↑%d  ↓%d", r.Upstream, r.Ahead, r.Behind)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(r.Upstream)
 	}

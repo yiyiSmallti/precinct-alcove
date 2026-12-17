@@ -49,15 +49,9 @@ func (p *sourcePanel) remote(c *ui.Context) {
 	})
 }
 
-func (p *sourcePanel) branches(c *ui.Context, pal *palette, v *wsView) {
-	// Task merge and cleanup address the original branch by its saved name.
-	managed := map[string]bool{}
-	if p.parent == nil {
-		for _, tk := range v.tasks {
-			if wt := tk.meta.Worktree; wt != nil {
-				managed[wt.Branch] = true
-			}
-		}
+func (p *sourcePanel) branches(c *ui.Context, pal *palette) {
+	if p.managed[p.rename] {
+		p.rename, p.branch = "", ""
 	}
 	r := p.repo
 	edit := !p.readOnly && r.Operation == ""
@@ -127,7 +121,7 @@ func (p *sourcePanel) branches(c *ui.Context, pal *palette, v *wsView) {
 				if !current && smallButton(c, btnGhost, "切换").Label("切换 "+name).Clicked() {
 					p.request(gitops.Request{Action: gitops.Switch, Name: name})
 				}
-				if managed[name] {
+				if p.managed[name] {
 					ui.Text(c, "任务分支").FontSize(12).TextColor(pal.subtle).Tooltip("任务合并和清理需要保留这个分支名")
 					return
 				}

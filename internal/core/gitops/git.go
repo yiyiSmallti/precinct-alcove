@@ -34,15 +34,32 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func run(ctx context.Context, dir, input string, args ...string) (string, error) {
+func (s *Snapshot) run(ctx context.Context, input string, args ...string) (string, error) {
+	if err := s.validate(); err != nil {
+		return "", err
+	}
+	dir := s.Root
 	if !filepath.IsAbs(dir) {
 		return "", errors.New("需要仓库的绝对路径")
 	}
+	var overrides []string
+	if s.linked {
+		var err error
+		if overrides, err = s.childConfig(ctx, args); err != nil {
+			return "", err
+		}
+	}
 	opts := []string{"--no-optional-locks", "-c", "color.ui=false", "-c", "submodule.recurse=false"}
+	if s.linked {
+		opts = append(opts, "-c", "diff.ignoreSubmodules=dirty", "-c", "diff.submodule=short")
+		if s.hooks != "" {
+			opts = append(opts, "-c", "core.hooksPath="+s.hooks)
+		}
+	}
 	// Stash calls clean with its own magic pathspec. Restrict literal
 	// parsing to commands that actually receive user paths.
 	switch args[0] {
-	case "add", "reset", "restore", "diff":
+	case "restore", "diff", "status":
 		opts = append(opts, "--literal-pathspecs")
 	}
 	if runtime.GOOS == "windows" {
@@ -61,6 +78,10 @@ func run(ctx context.Context, dir, input string, args ...string) (string, error)
 		cmd.Env = append(cmd.Env, entry)
 	}
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true", "GIT_MERGE_AUTOEDIT=no")
+	if s.linked {
+		cmd.Env = append(cmd.Env, "GIT_DIR="+s.gitDir, "GIT_COMMON_DIR="+s.common, "GIT_WORK_TREE="+s.Root)
+		cmd.Env = append(cmd.Env, overrides...)
+	}
 	cmd.Stdin = strings.NewReader(input)
 	out, diag := limitedBuffer{limit: 32 << 20}, limitedBuffer{limit: 32 << 10}
 	cmd.Stdout, cmd.Stderr = &out, &diag

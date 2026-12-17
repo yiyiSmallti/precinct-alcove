@@ -127,7 +127,9 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 		}
 		if f.Submodule {
 			title = "子模块 · " + name
-			if f.Dirty {
+			if !p.repo.CanOpenSubmodules() {
+				title += " · 仅显示指针"
+			} else if f.Dirty {
 				title += " · 内部改动"
 			}
 		}
@@ -136,7 +138,7 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 				repo := p.repo
 				p.preview(f.Path, func(ctx context.Context) (string, error) { return repo.Diff(ctx, f, staged) })
 			}
-			if f.Submodule && smallButton(c, btnGhost, "进入").Label("进入子模块 "+f.Path).Clicked() {
+			if f.Submodule && p.repo.CanOpenSubmodules() && smallButton(c, btnGhost, "进入").Label("进入子模块 "+f.Path).Clicked() {
 				p.enter(st, f)
 			}
 			p.fileActions(c, staged, f.Path, children, false)
