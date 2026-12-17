@@ -217,9 +217,7 @@ func (s *Shell) CloseFiles() {
 	f.history = nil
 	s.mu.Unlock()
 	for _, fc := range history {
-		if fc.ch.Forget != nil {
-			fc.ch.Forget()
-		}
+		fc.forget()
 	}
 }
 

@@ -1,8 +1,10 @@
 package shell
 
 import (
+	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -52,9 +54,16 @@ type treeState struct {
 	rows    []treeRow
 	rowsKey treeKey
 	sel     string // the path the keys act on
-	reveal  string // the path to scroll to, once it is listed
-	focus   bool   // the tree asks for the keyboard
-	edit    *treeEdit
+	// many are the paths chosen when there are several, sel one of them;
+	// anchor is where Shift chooses from, and picks the rows so chosen in
+	// this frame (filetree_select.go), drag the paths they are dragged as.
+	many   map[string]bool
+	anchor string
+	picks  []treeRow
+	drag   []string
+	reveal string // the path to scroll to, once it is listed
+	focus  bool   // the tree asks for the keyboard
+	edit   *treeEdit
 }
 
 type treeKey struct {
@@ -94,14 +103,20 @@ type treeEdit struct {
 	busy   bool
 }
 
-// fileClip is the item copied or cut in the tree.
+// fileClip are the items copied or cut in the tree.
 type fileClip struct {
-	path string
-	cut  bool
+	paths []string
+	cut   bool
 }
 
-// treeDrag is an item dragged in the tree.
-type treeDrag struct{ path string }
+// treeDrag are the items dragged in the tree.
+type treeDrag struct{ paths []string }
+
+// takes reports whether dropping on the folder to moves any of them.
+func (d treeDrag) takes(to string) bool {
+	return slices.ContainsFunc(d.paths, func(p string) bool { return filepath.Dir(p) != to }) &&
+		!slices.ContainsFunc(d.paths, func(p string) bool { return pathWithin(to, p) })
+}
 
 // localFiles reports whether the workspace shown has its files on this
 // computer.
@@ -135,7 +150,8 @@ func (s *Shell) filesColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	}
 	f.drawn, f.desk = true, at
 	if f.tree.dir != dir {
-		f.tree.dir, f.tree.sel, f.tree.edit, f.tree.reveal = dir, "", nil, ""
+		f.tree.choose("")
+		f.tree.dir, f.tree.edit, f.tree.reveal = dir, nil, ""
 		f.clip = fileClip{}
 		s.searchDirChanged(dir)
 	}
@@ -254,6 +270,7 @@ func (s *Shell) treeRows(dir string) []treeRow {
 func (s *Shell) treeList(c *ui.Context, pal *palette, v *wsView, dir, readOnly string) {
 	t := &s.files.tree
 	rows := s.treeRows(dir)
+	t.layPicks(rows)
 	if t.reveal != "" {
 		for i, r := range rows {
 			if r.path == t.reveal || t.reveal == t.editRow() && r.field {
@@ -272,8 +289,8 @@ func (s *Shell) treeList(c *ui.Context, pal *palette, v *wsView, dir, readOnly s
 		list.Focus()
 	}
 	if readOnly == "" {
-		if d, ok := ui.Drop[treeDrag](list); ok {
-			s.moveFile(v, dir, d.path, dir)
+		if d, ok := ui.Drop[treeDrag](list); ok && d.takes(dir) {
+			s.moveFiles(v, dir, d.paths, dir)
 		}
 	}
 	if t.edit == nil {
@@ -317,16 +334,31 @@ func (s *Shell) treeKeys(list ui.Element, v *wsView, dir string, rows []treeRow,
 			break
 		}
 	}
-	move := func(d int) {
-		for i := at + d; i >= 0 && i < len(rows); i += d {
-			if rows[i].name != "" {
-				t.sel = rows[i].path
-				t.list.ScrollIntoView(i)
-				return
+	goTo := func(i, d int, extend bool) {
+		for ; i >= 0 && i < len(rows); i += d {
+			if rows[i].name == "" {
+				continue
 			}
+			if extend {
+				t.extend(rows, rows[i].path, false)
+			} else {
+				t.choose(rows[i].path)
+			}
+			t.list.ScrollIntoView(i)
+			return
 		}
 	}
+	move := func(d int, extend bool) {
+		if at < 0 && d < 0 {
+			at = len(rows)
+		}
+		goTo(at+d, d, extend)
+	}
 	down, up := list.Shortcut(0, ui.KeyDown), list.Shortcut(0, ui.KeyUp)
+	moreDown, moreUp := list.Shortcut(ui.Shift, ui.KeyDown), list.Shortcut(ui.Shift, ui.KeyUp)
+	home, end := list.Shortcut(0, ui.KeyHome), list.Shortcut(0, ui.KeyEnd)
+	moreHome, moreEnd := list.Shortcut(ui.Shift, ui.KeyHome), list.Shortcut(ui.Shift, ui.KeyEnd)
+	all := list.Shortcut(ui.Cmd, ui.KeyA)
 	left, right := list.Shortcut(0, ui.KeyLeft), list.Shortcut(0, ui.KeyRight)
 	enter, rename := list.Shortcut(0, ui.KeyEnter), list.Shortcut(0, ui.KeyF2)
 	del := list.Shortcut(0, ui.KeyDelete)
@@ -336,15 +368,23 @@ func (s *Shell) treeKeys(list ui.Element, v *wsView, dir string, rows []treeRow,
 	cp, cut, paste := list.Shortcut(ui.Cmd, ui.KeyC), list.Shortcut(ui.Cmd, ui.KeyX), list.Shortcut(ui.Cmd, ui.KeyV)
 	undo, find := list.Shortcut(ui.Cmd, ui.KeyZ), list.Shortcut(ui.Cmd, ui.KeyF)
 	switch {
-	case down:
-		move(1)
+	case down, moreDown:
+		move(1, moreDown)
 		return
-	case up && at < 0:
-		at = len(rows)
-		move(-1)
+	case up, moreUp:
+		move(-1, moreUp)
 		return
-	case up:
-		move(-1)
+	case home, moreHome:
+		goTo(0, 1, moreHome)
+		return
+	case end, moreEnd:
+		goTo(len(rows)-1, -1, moreEnd)
+		return
+	case all:
+		t.chooseRows(rows)
+		return
+	case len(t.picks) > 1 && list.Shortcut(0, ui.KeyEscape):
+		t.choose(t.sel)
 		return
 	case find:
 		s.toggleSearch(dir, "")
@@ -363,7 +403,7 @@ func (s *Shell) treeKeys(list ui.Element, v *wsView, dir string, rows []treeRow,
 	}
 	writable := readOnly == ""
 	if paste && writable {
-		s.pasteFile(v, dir, row)
+		s.pasteFiles(v, dir, row)
 		return
 	}
 	if at < 0 || row.name == "" {
@@ -375,25 +415,25 @@ func (s *Shell) treeKeys(list ui.Element, v *wsView, dir string, rows []treeRow,
 	case right && row.dir && !row.open:
 		s.openFolder(row.path, true)
 	case right:
-		move(1)
+		move(1, false)
 	case left && row.dir && row.open:
 		s.openFolder(row.path, false)
 	case left:
 		for i := at - 1; i >= 0; i-- {
 			if rows[i].name != "" && rows[i].depth < row.depth {
-				t.sel = rows[i].path
+				t.choose(rows[i].path)
 				t.list.ScrollIntoView(i)
 				break
 			}
 		}
 	case cp:
-		s.files.clip = fileClip{path: row.path}
+		s.files.clip = fileClip{paths: topPaths(t.actOn(row))}
 	case cut && writable:
-		s.files.clip = fileClip{path: row.path, cut: true}
+		s.files.clip = fileClip{paths: topPaths(t.actOn(row)), cut: true}
 	case rename && writable:
 		s.beginRename(row.path)
 	case del && writable && s.Trash != nil:
-		s.askTrash(v, dir, row)
+		s.askTrash(v, dir, t.actOn(row))
 	}
 }
 
@@ -460,27 +500,28 @@ func (s *Shell) treeRow(c *ui.Context, pal *palette, v *wsView, dir string, row 
 	}
 	over := false
 	if readOnly == "" && row.name != "" && !row.field {
-		r.Drag(treeDrag{row.path})
+		r.Drag(treeDrag{tree.dragOf(row)})
 		to := row.path
 		if !row.dir {
 			to = filepath.Dir(row.path)
 		}
-		if d, ok := ui.DragOver[treeDrag](r); ok && d.path != to && filepath.Dir(d.path) != to {
+		if d, ok := ui.DragOver[treeDrag](r); ok && d.takes(to) {
 			over = true
 		}
-		if d, ok := ui.Drop[treeDrag](r); ok {
-			s.moveFile(v, dir, d.path, to)
+		if d, ok := ui.Drop[treeDrag](r); ok && d.takes(to) {
+			s.moveFiles(v, dir, d.paths, to)
 		}
 	}
 	switch {
 	case over:
 		r.Background(t.Accent.Alpha(0.14))
-	case s.selectedFile(v.ws.ID) == row.path, tree.sel == row.path:
+	case tree.chosen(row.path), len(tree.picks) < 2 && s.selectedFile(v.ws.ID) == row.path:
+		// Among several chosen, the file open is not lit as if it were one.
 		r.Background(pal.selected)
 	case r.Hovered():
 		r.Background(pal.hover)
 	}
-	if s.files.clip.cut && s.files.clip.path == row.path {
+	if s.files.clip.cut && slices.Contains(s.files.clip.paths, row.path) {
 		r.Opacity(0.5)
 	}
 	r.Children(func() {
@@ -513,19 +554,25 @@ func (s *Shell) treeRow(c *ui.Context, pal *palette, v *wsView, dir string, row 
 		if row.link {
 			ui.Icon(c, icForward).Size(10, 10).TextColor(pal.subtle).Shrink(0).Tooltip("这是一个链接")
 		}
+		if n := len(tree.picks); n > 1 && r.Dragging() && tree.chosen(row.path) {
+			ui.Text(c, fmt.Sprintf(tx("共 %d 项"), n)).FontSize(11).FontWeight(600).TextColor(pal.link).Shrink(0)
+		}
 	})
 	if row.field {
 		return
 	}
 	r.ContextMenu(func(m *ui.Menu) { s.treeMenu(m, v, dir, row, readOnly) })
-	if r.RightClicked() {
-		tree.sel = row.path
+	if r.RightClicked() && !tree.chosen(row.path) {
+		tree.choose(row.path)
 	}
+	mods := r.ClickModifiers() & (ui.Cmd | ui.Shift)
 	if r.Clicked() {
-		tree.sel, tree.focus = row.path, true
-		s.pickRow(v, row)
+		tree.focus = true
+		if !tree.clickRow(tree.rows, row.path, mods) {
+			s.pickRow(v, row)
+		}
 	}
-	if r.DoubleClicked() && !row.dir && !row.shut {
+	if r.DoubleClicked() && mods == 0 && !row.dir && !row.shut {
 		s.keepGlance(v, row.path)
 	}
 }
@@ -559,6 +606,10 @@ func gitWord(st fileops.GitFileStatus) string {
 func (s *Shell) treeMenu(m *ui.Menu, v *wsView, root string, row treeRow, readOnly string) {
 	top := row.path == root
 	writable := readOnly == ""
+	if rows := s.files.tree.actOn(row); !top && len(rows) > 1 {
+		s.manyMenu(m, v, root, row, rows, writable)
+		return
+	}
 	to := row.path
 	if !row.dir {
 		to = filepath.Dir(row.path)
@@ -581,17 +632,17 @@ func (s *Shell) treeMenu(m *ui.Menu, v *wsView, root string, row treeRow, readOn
 	m.Separator()
 	if !top {
 		if m.Item("剪切").Disabled(!writable).Shortcut(ui.Cmd, ui.KeyX).Chosen() {
-			s.files.clip = fileClip{path: row.path, cut: true}
+			s.files.clip = fileClip{paths: []string{row.path}, cut: true}
 		}
 		if m.Item("复制").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
-			s.files.clip = fileClip{path: row.path}
+			s.files.clip = fileClip{paths: []string{row.path}}
 		}
 	}
-	if m.Item("粘贴").Disabled(!writable || s.files.clip.path == "").Shortcut(ui.Cmd, ui.KeyV).Chosen() {
-		s.pasteFile(v, root, row)
+	if m.Item("粘贴").Disabled(!writable || len(s.files.clip.paths) == 0).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
+		s.pasteFiles(v, root, row)
 	}
 	if !top && m.Item("创建副本").Disabled(!writable).Chosen() {
-		s.copyFile(v, root, row.path, filepath.Dir(row.path))
+		s.copyFiles(v, root, []string{row.path}, "")
 	}
 	m.Separator()
 	if s.CopyText != nil {
@@ -621,7 +672,7 @@ func (s *Shell) treeMenu(m *ui.Menu, v *wsView, root string, row treeRow, readOn
 		s.beginRename(row.path)
 	}
 	if m.Item("移到" + trashName() + "…").Disabled(!writable || s.Trash == nil).Chosen() {
-		s.askTrash(v, root, row)
+		s.askTrash(v, root, []treeRow{row})
 	}
 }
 
