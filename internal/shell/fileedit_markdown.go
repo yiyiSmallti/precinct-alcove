@@ -139,6 +139,7 @@ func (s *Shell) markdownPreviewPane(c *ui.Context, pal *palette, fp *filePreview
 	}
 	md := e.mdView
 	md.opts.Theme = &markdown.Theme{Link: pal.link, CodeBlockBorder: pal.edge}
+	md.opts.Block = s.linkHookFor(md.opts)
 	big := e.buf.Len() > maxLiveMarkdown
 	if at := e.buf.Version() + 1; md.at != at && !big {
 		md.at, md.text = at, e.buf.String()

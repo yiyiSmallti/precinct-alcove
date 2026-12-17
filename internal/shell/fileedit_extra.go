@@ -44,6 +44,8 @@ type editExtras struct {
 
 	csvEdit *csvEditState
 	nbEdit  *notebookEditState
+
+	editPlus
 }
 
 // navResults is a search for a name in the workspace.
@@ -116,6 +118,7 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 	case filepreview.KindNotebook:
 		e.nbEdit = newNotebookEdit(l.nb, l.err, e.buf)
 	}
+	s.initEditPlus(v, fp, e)
 }
 
 func (s *Shell) palFor(c *ui.Context) *palette {
@@ -306,6 +309,7 @@ func (s *Shell) editorToolsRow(c *ui.Context, pal *palette, v *wsView, fp *fileP
 			if smallButton(c, splitLvl, "并排预览").Tooltip("左右并排实时预览 Markdown").Clicked() {
 				e.mdSplit, e.autofocus = !e.mdSplit, true
 			}
+			s.notesButton(c, v, fp, e)
 		}
 		ui.Spacer(c)
 		if smallIconButton(c, pal, icGear, "编辑器设置").Clicked() {
@@ -356,6 +360,7 @@ func (s *Shell) editorToolsMenus(c *ui.Context, v *wsView, fp *filePreviewState,
 		if fp.meta.Kind == filepreview.KindMarkdown && m.Item("实时预览").Checked(e.mdSplit).Chosen() {
 			e.mdSplit, e.autofocus = !e.mdSplit, true
 		}
+		s.notesMenu(m, v, fp, e)
 		if m.Item("自动换行").Checked(e.st.SoftWrap).Chosen() {
 			e.wrapOverridden, e.autofocus = true, true
 			e.st.SoftWrap = !e.st.SoftWrap

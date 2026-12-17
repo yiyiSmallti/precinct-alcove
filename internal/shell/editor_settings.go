@@ -209,6 +209,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 				s.saveEditorSettings(ed)
 			}
 		})
+		s.editorPlusSettings(c, pal, ed)
 	})
 }
 
@@ -261,6 +262,7 @@ func (s *Shell) applyEditorPrefs(e *fileEdit) {
 	}
 	own := s.ownSettings()
 	ed := own.Editor
+	e.editPlus.prefsChanged(e.st, ed)
 	if !e.wrapOverridden {
 		e.st.SoftWrap = ed.EffectiveWordWrap() && !e.long
 	}

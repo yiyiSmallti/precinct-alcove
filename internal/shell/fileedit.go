@@ -552,6 +552,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		if fp.meta.Kind == filepreview.KindMarkdown && !e.tight {
 			s.markdownFormatToolbar(c, pal, e)
 		}
+		s.editPlusFrame(c, pal, v, fp, e)
 		panes := ui.Row(c).AlignItems(ui.Stretch)
 		if e.tight {
 			panes = ui.Column(c)
@@ -564,11 +565,13 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 					e.autofocus = false
 				}
 			})
+			s.minimapView(c, pal, e, pane.Bounds().W)
 			if fp.meta.Kind == filepreview.KindMarkdown && e.mdSplit {
 				s.markdownPreviewPane(c, pal, fp, e)
 			}
 			s.editorOutlineSidebar(c, pal, v, fp, e)
 		})
+		s.notesPanel(c, pal, v, tk, fp, e)
 		s.editorNavResultsPanel(c, pal, v, e)
 		s.editorStatusBar(c, pal, e)
 	})

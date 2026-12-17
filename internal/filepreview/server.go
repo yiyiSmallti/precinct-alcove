@@ -30,6 +30,7 @@ type Server struct {
 	mu     sync.RWMutex
 	byID   map[string]string
 	byPath map[string]string
+	links  LinkPreviews
 	nextID atomic.Uint64
 	rev    atomic.Uint64
 }
@@ -138,6 +139,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveRaw(w, r, filePath)
 	case sub == "blame":
 		s.serveBlame(w, r, filePath)
+	case sub == "link":
+		s.serveLink(w, r, filePath)
 	case strings.HasPrefix(sub, "asset/"):
 		s.serveAsset(w, r, filePath, strings.TrimPrefix(sub, "asset/"))
 	case strings.HasPrefix(sub, "office-media/"):
@@ -190,7 +193,11 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, id, filePa
 			writeHTML(w, renderFallbackPage(meta, "读取失败："+err.Error(), dark))
 			return
 		}
-		writeHTML(w, renderMarkdownPage(meta, string(raw), basePrefix+"/asset/", truncated, dark, r.URL.Query().Get("view") == "source"))
+		page := renderMarkdownPage(meta, string(raw), basePrefix+"/asset/", truncated, dark, r.URL.Query().Get("view") == "source")
+		if _, on := s.linkPreviews(); on {
+			page = withLinkCards(page, basePrefix+"/link")
+		}
+		writeHTML(w, page)
 	case KindHTML:
 		raw, truncated, err := readLimited(filePath, maxTextBytes)
 		if err != nil {
