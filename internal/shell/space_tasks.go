@@ -58,12 +58,19 @@ func (s *Shell) showPlacement(ref tasks.Ref, p tasks.Placement) {
 }
 
 func (s *Shell) detachSpaceChildren(parent tasks.Ref) {
-	for ws, list := range s.index {
-		for _, t := range list {
-			if t.Placement.Parent == parent {
-				t.Placement.Parent = tasks.Ref{}
-				s.showPlacement(tasks.Ref{Workspace: ws, ID: t.ID}, t.Placement)
-			}
+	detach := func(p *tasks.Placement) {
+		if p.Parent == parent || parent.ID == "" && p.Parent.Workspace == parent.Workspace {
+			p.Parent = tasks.Ref{}
+		}
+	}
+	for _, list := range s.index {
+		for i := range list {
+			detach(&list[i].Placement)
+		}
+	}
+	for _, v := range s.views {
+		for _, t := range v.tasks {
+			detach(&t.meta.Placement)
 		}
 	}
 }
@@ -108,10 +115,18 @@ func (s *Shell) spaceTaskMenu(m *ui.Menu, v *wsView, t *taskView) {
 		if m.Item("唤醒任务").Chosen() {
 			s.openTask(v, t.meta.ID)
 		}
-	} else if m.Item(spaceSleep).Disabled(t.starting || t.stopping || t.merging || t.meta.HeldBy != "" || len(t.queued) > 0).Chosen() {
+	} else if m.Item(spaceSleep).Disabled(spaceLaunching(t) || t.stopping || t.merging || t.meta.HeldBy != "" || len(t.queued) > 0).Chosen() {
 		s.openSpace(spaceSleep, ref)
 	}
 	m.Separator()
+}
+
+func spaceLaunching(t *taskView) bool {
+	return t.starting || t.term != nil && t.term.launching
+}
+
+func spaceStillRunning(t *taskView) bool {
+	return spaceLaunching(t) || t.stopping || t.session.Running() || t.term != nil && t.term.term != nil
 }
 
 func (s *Shell) drawSpaceSleep(c *ui.Context, d *spaceSheet) {
@@ -124,7 +139,7 @@ func (s *Shell) drawSpaceSleep(c *ui.Context, d *spaceSheet) {
 	ui.Text(c, taskTitle(t)).FontSize(13).FontWeight(600)
 	if usableButton(c, btnPrimary, "确认休眠", !d.busy).Clicked() {
 		v := s.views[d.task.Workspace]
-		if t.starting || t.stopping || t.merging || len(t.queued) > 0 || s.App.TaskQueued(d.task.Workspace, d.task.ID) {
+		if spaceLaunching(t) || t.stopping || t.merging || len(t.queued) > 0 || s.App.TaskQueued(d.task.Workspace, d.task.ID) {
 			d.msg = "任务正在切换或有排队消息，请稍后再试"
 			return
 		}
@@ -143,7 +158,7 @@ func (s *Shell) finishSpaceSleep(d *spaceSheet, t *taskView, deadline time.Time)
 	if s.isRemote() || s.quitting.Load() || s.spaceTask(d.task) != t {
 		return
 	}
-	if t.starting || t.stopping || t.session.Running() || t.term != nil && t.term.term != nil {
+	if spaceStillRunning(t) {
 		if time.Now().After(deadline) {
 			d.busy = false
 			d.msg = "任务尚未停止，未休眠"
@@ -160,7 +175,11 @@ func (s *Shell) finishSpaceSleep(d *spaceSheet, t *taskView, deadline time.Time)
 				d.msg = describe(err)
 				return
 			}
-			if s.isRemote() || s.spaceTask(d.task) != t || t.session.Running() || t.starting {
+			if s.isRemote() || s.spaceTask(d.task) != t {
+				return
+			}
+			if spaceStillRunning(t) || t.merging || len(t.queued) > 0 {
+				d.msg = "任务已重新启动，未休眠"
 				return
 			}
 			p := t.meta.Placement

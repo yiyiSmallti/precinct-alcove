@@ -1425,6 +1425,12 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	}
 	w := v.ws
 	meta := t.meta
+	removed := func() {
+		s.withLocalState(func() {
+			s.removeTaskView(v, t)
+			s.detachSpaceChildren(spaceRef(v, t))
+		})
+	}
 	done := make(chan error, 1)
 	gen := s.saves.next()
 	keys := []string{w.ID + "\x00" + meta.ID, w.ID + "\x00" + meta.ID + "\x00meta"}
@@ -1449,11 +1455,11 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 				})
 				return
 			}
-			s.post(func() { s.removeTaskView(v, t) })
+			s.post(removed)
 		}()
 		return
 	}
-	s.removeTaskView(v, t)
+	removed()
 }
 
 func (s *Shell) removeTaskView(v *wsView, t *taskView) {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -23,6 +24,8 @@ type SpaceRow struct {
 	Active         time.Time
 	Block, Problem string
 	Linked         bool
+	parent         tasks.Ref
+	children       []tasks.Ref
 }
 
 func (row SpaceRow) Automatic(r SpaceRules, now time.Time) bool {
@@ -38,12 +41,12 @@ type spaceInventory struct {
 	projects []workspace.Workspace
 	lists    map[string][]tasks.Task
 	refs     map[string]int
-	parents  map[tasks.Ref]bool
+	children map[tasks.Ref][]tasks.Ref
 }
 
 func (a *App) spaceInventory() (spaceInventory, error) {
 	ws, err := a.Workspaces.All()
-	inv := spaceInventory{projects: ws, refs: map[string]int{}, parents: map[tasks.Ref]bool{}}
+	inv := spaceInventory{projects: ws, refs: map[string]int{}, children: map[tasks.Ref][]tasks.Ref{}}
 	if err != nil {
 		return inv, err
 	}
@@ -51,12 +54,14 @@ func (a *App) spaceInventory() (spaceInventory, error) {
 	if err != nil {
 		return inv, err
 	}
-	for _, list := range inv.lists {
+	for ws, list := range inv.lists {
 		for _, t := range list {
 			if t.Worktree != nil {
 				inv.refs[t.Worktree.Path]++
 			}
-			inv.parents[t.Placement.Parent] = true
+			if p := t.Placement.Parent; p.ID != "" {
+				inv.children[p] = append(inv.children[p], tasks.Ref{Workspace: ws, ID: t.ID})
+			}
 		}
 	}
 	return inv, nil
@@ -65,7 +70,8 @@ func (a *App) spaceInventory() (spaceInventory, error) {
 func (a *App) spaceRow(inv spaceInventory, w workspace.Workspace, t tasks.Task) SpaceRow {
 	wt := t.Worktree
 	ref := tasks.Ref{Workspace: w.ID, ID: t.ID}
-	row := SpaceRow{Ref: ref, Project: w.Name, Title: t.Title, Info: *wt, Active: t.UpdatedAt, Linked: inv.parents[ref] || t.Placement.Parent.ID != ""}
+	row := SpaceRow{Ref: ref, Project: w.Name, Title: t.Title, Info: *wt, Active: t.UpdatedAt, parent: t.Placement.Parent, children: inv.children[ref]}
+	row.Linked = len(row.children) != 0 || row.parent.ID != ""
 	switch {
 	case w.OwnerName() != workspace.Personal || t.Source != "":
 		row.Block = "由组织或插件管理"
@@ -94,6 +100,10 @@ func (a *App) spaceRow(inv spaceInventory, w workspace.Workspace, t tasks.Task) 
 }
 
 func (a *App) WorkspaceSpace(ctx context.Context) ([]SpaceRow, error) {
+	return a.WorkspaceSpaceFor(ctx, "")
+}
+
+func (a *App) WorkspaceSpaceFor(ctx context.Context, wsID string) ([]SpaceRow, error) {
 	inv, err := a.spaceInventory()
 	if err != nil {
 		return nil, err
@@ -101,6 +111,9 @@ func (a *App) WorkspaceSpace(ctx context.Context) ([]SpaceRow, error) {
 	var rows []SpaceRow
 	seen := map[string]bool{}
 	for _, w := range inv.projects {
+		if wsID != "" && w.ID != wsID {
+			continue
+		}
 		for _, t := range inv.lists[w.ID] {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -132,6 +145,27 @@ func (a *App) WorkspaceSpace(ctx context.Context) ([]SpaceRow, error) {
 // CleanSpace takes a reviewed snapshot. Each removal independently checks
 // registration, ownership, liveness, activity and the exact Git evidence.
 func (a *App) CleanSpace(row SpaceRow, automatic bool) (string, error) {
+	return a.CleanSpaceWithSave(row, automatic, func(del func() error) error { return del() })
+}
+
+// CleanSpaceWithSave runs the network check outside both wtMu and the
+// window's transcript save lock. Serialize only the local removal.
+func (a *App) CleanSpaceWithSave(row SpaceRow, automatic bool, save func(func() error) error) (string, error) {
+	if automatic {
+		if err := a.checkSpacePR(row); err != nil {
+			return "", err
+		}
+	}
+	var warning string
+	err := save(func() error {
+		var err error
+		warning, err = a.cleanSpace(row, automatic)
+		return err
+	})
+	return warning, err
+}
+
+func (a *App) cleanSpace(row SpaceRow, automatic bool) (string, error) {
 	a.wtMu.Lock()
 	defer a.wtMu.Unlock()
 	release, err := a.spaceUse.acquire(row.Info.Path, true)
@@ -155,7 +189,7 @@ func (a *App) CleanSpace(row SpaceRow, automatic bool) (string, error) {
 	if fresh.Block != "" {
 		return "", errors.New(fresh.Block)
 	}
-	if row.Block != "" || row.Problem != "" || row.Linked != fresh.Linked || fresh.Info.Path != row.Info.Path || fresh.Info.Base != row.Info.Base || row.Active.Before(fresh.Active) || row.Active.Before(t.Placement.Visited) || row.Active.Before(t.CreatedAt) {
+	if !row.matches(fresh, t) {
 		return "", errors.New("任务信息已变化，请刷新后再清理")
 	}
 	if automatic {
@@ -209,13 +243,18 @@ func (a *App) AttachRepository(parent tasks.Ref, wsID string) (tasks.Task, error
 			return child, errors.New("已经挂载了这个仓库")
 		}
 	}
+	st, err := a.Settings()
+	if err != nil {
+		return child, err
+	}
+	tier := permission.Min(permission.Norm(st.DefaultPermission), permission.Norm(t.Permission))
 	id := "chat-" + shortRandHex(8)
 	wt, err := a.PrepareWorktree(w, id)
 	if err != nil {
 		return child, err
 	}
 	now := time.Now().UTC()
-	child = tasks.Task{ID: id, Title: t.Title + " · " + w.Name, Worktree: wt, Runtime: t.Runtime, Placement: tasks.Placement{Parent: parent}, CreatedAt: now, UpdatedAt: now}
+	child = tasks.Task{ID: id, Title: t.Title + " · " + w.Name, Worktree: wt, Runtime: t.Runtime, Permission: tier, Placement: tasks.Placement{Parent: parent}, CreatedAt: now, UpdatedAt: now}
 	if err = a.Tasks.Put(wsID, child); err != nil {
 		return child, fmt.Errorf("记录失败，已保留副本 %s：%w", wt.Path, err)
 	}
@@ -236,10 +275,11 @@ func (a *App) SleepTask(ref tasks.Ref) error {
 	if !ok || t.Source != "" || t.HeldBy != "" || a.TaskQueued(w.ID, t.ID) {
 		return errors.New("任务暂时不能休眠")
 	}
-	if t.Worktree == nil {
-		return nil
+	name, key := layerPrefix+t.ID, layerUseKey(w.ID, t.ID)
+	if t.Worktree != nil {
+		name, key = t.Worktree.Name, t.Worktree.Path
 	}
-	release, err := a.spaceUse.acquire(t.Worktree.Path, true)
+	release, err := a.spaceUse.acquire(key, true)
 	if err != nil {
 		return err
 	}
@@ -249,12 +289,12 @@ func (a *App) SleepTask(ref tasks.Ref) error {
 		return err
 	}
 	for _, m := range list {
-		if m.ID != t.ID && m.Worktree != nil && m.Worktree.Path == t.Worktree.Path {
+		if t.Worktree != nil && m.ID != t.ID && m.Worktree != nil && m.Worktree.Path == t.Worktree.Path {
 			return nil
 		}
 	}
 	for _, k := range a.Runtimes.Keys() {
-		if k.Cwd != w.Dir || k.Worktree != t.Worktree.Name {
+		if k.Cwd != w.Dir || k.Worktree != name {
 			continue
 		}
 		p := a.Runtimes.Get(k)
@@ -262,7 +302,11 @@ func (a *App) SleepTask(ref tasks.Ref) error {
 			return errors.New("运行时仍在启动、忙碌或已固定")
 		}
 	}
-	return a.stopWorktreeRuntimes(w, t.Worktree.Name)
+	return a.stopWorktreeRuntimes(w, name)
+}
+
+func layerUseKey(ws, id string) string {
+	return "layer\x00" + ws + "\x00" + id
 }
 
 // Hold a checkout from runtime lookup until the process is registered.
@@ -295,4 +339,13 @@ func (g *checkoutUse) acquire(path string, exclusive bool) (func(), error) {
 			g.users[path]--
 		}
 	}, nil
+}
+
+// WorkspaceDiff anchors all four Git reads in the host's workspace record.
+func (a *App) WorkspaceDiff(wsID string, wt *worktree.Info) (*worktree.Diff, error) {
+	w, err := a.Workspaces.Find(wsID)
+	if err != nil {
+		return nil, err
+	}
+	return worktree.DiffLinked(wt, w.Dir)
 }

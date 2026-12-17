@@ -55,7 +55,7 @@ func (s *Shell) spaceBlock(row app.SpaceRow) string {
 			return "当前打开的任务"
 		}
 		if t := v.tasks[ref.ID]; t != nil {
-			if t.starting || t.stopping || t.merging || t.run != nil || len(t.queued) > 0 || t.session.Running() || v.waiting(t) || t.term != nil && t.term.term != nil {
+			if spaceLaunching(t) || t.stopping || t.merging || t.run != nil || len(t.queued) > 0 || t.session.Running() || v.waiting(t) || t.term != nil && t.term.term != nil {
 				return "任务正在使用中"
 			}
 			if t.meta.Pinned || t.meta.UpdatedAt.After(row.Active) || t.meta.Placement.Visited.After(row.Active) {
@@ -146,7 +146,7 @@ func (s *Shell) drawSpace(c *ui.Context, pal *palette, d *spaceSheet) {
 			if block != "" {
 				ui.Text(c, "保留 · "+block).FontSize(12).TextColor(c.Theme().Danger)
 			} else if row.Automatic(s.space.options.SpaceRules, time.Now()) {
-				tag(c, pal, "符合自动清理规则")
+				tag(c, pal, "符合时间或合并规则，清理前将核实 PR")
 			}
 		})
 	}
@@ -218,7 +218,7 @@ func (s *Shell) drawSpaceRules(c *ui.Context, d *spaceSheet) {
 			}
 		})
 	}
-	spaceHint(c, "始终保留最近一小时活动、正在使用、置顶、关联、状态不明、有忽略文件、有未提交或未推送改动的副本。")
+	spaceHint(c, "自动清理前会向仓库托管服务核实 PR。始终保留有开放 PR、无法核实 PR、最近一小时活动、正在使用、置顶、关联、状态不明、有忽略文件、有未提交或未推送改动的副本。")
 	ui.Text(c, "授权后会自动删除符合条件的本机个人任务、会话快照、副本及已合并分支。未合并分支保留。").FontSize(13).TextColor(c.Theme().Danger)
 	label := "保存规则"
 	if d.review {
@@ -316,11 +316,11 @@ func (s *Shell) cleanSpace(d *spaceSheet, rows []app.SpaceRow) {
 			}
 			ref := row.Ref
 			key := ref.Workspace + "\x00" + ref.ID
-			var warning string
-			err := s.saves.remove([]string{key, key + "\x00meta", key + "\x00placement"}, gen, func() error {
-				var e error
-				warning, e = s.App.CleanSpace(row, d == nil)
-				return e
+			warning, err := s.App.CleanSpaceWithSave(row, d == nil, func(del func() error) error {
+				if s.quitting.Load() {
+					return context.Canceled
+				}
+				return s.saves.remove([]string{key, key + "\x00meta", key + "\x00placement"}, gen, del)
 			})
 			if err != nil {
 				notes = append(notes, row.Title+"："+describe(err))

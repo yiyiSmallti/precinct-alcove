@@ -39,6 +39,11 @@ func InspectSpace(info *Info, root string) (Space, error) {
 		}
 		links[filepath.Join(info.Path, link)] = true
 	}
+	checkout, err := os.OpenRoot(info.Path)
+	if err != nil {
+		return s, err
+	}
+	defer checkout.Close()
 	err = filepath.WalkDir(info.Path, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -48,8 +53,15 @@ func InspectSpace(info *Info, root string) (Space, error) {
 			return err
 		}
 		if links[path] {
-			if st.Mode()&os.ModeSymlink == 0 {
-				return errors.New("依赖链接已被替换，无法安全清理")
+			rel, err := filepath.Rel(info.Path, path)
+			if err != nil {
+				return err
+			}
+			if err = dependencyLink(checkout, rel); err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				return filepath.SkipDir
 			}
 			return nil
 		}
@@ -121,24 +133,7 @@ func Reclaim(info *Info, root string, seen Space) (warning string, err error) {
 	if now != seen || now.Dirty {
 		return "", errors.New("副本已变化或仍有未提交文件，请刷新")
 	}
-	checkout, err := os.OpenRoot(info.Path)
-	if err != nil {
-		return "", err
-	}
-	defer checkout.Close()
-	for _, name := range info.Links {
-		name = filepath.FromSlash(name)
-		if st, e := checkout.Lstat(name); errors.Is(e, os.ErrNotExist) {
-			continue
-		} else if e != nil || st.Mode()&os.ModeSymlink == 0 || !filepath.IsLocal(name) {
-			return "", errors.New("依赖链接异常，已停止清理")
-		}
-		if err := checkout.Remove(name); err != nil {
-			return "", err
-		}
-	}
-	checkout.Close()
-	err = retryWindows(func() error { _, e := git(root, "worktree", "remove", info.Path); return e })
+	err = removeCheckout(root, info, false)
 	if err != nil {
 		return "", err
 	}

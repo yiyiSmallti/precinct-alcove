@@ -3,6 +3,7 @@ package worktree
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,38 +50,67 @@ func DiffWorktree(info *Info) (*Diff, error) {
 	if st, err := os.Stat(info.Path); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", info.Path)
 	}
-	// The four reads are independent: run them at once.
-	var raw []byte
-	var short, status, names string
-	var err, shortErr, namesErr error
+	return readDiff(info, func(args ...string) ([]byte, error) { return gitBytes(info.Path, args...) })
+}
+
+// DiffLinked reads a task checkout only through its registered repository.
+// The task controls the checkout's .git file, including while the reads run.
+func DiffLinked(info *Info, repoRoot string) (*Diff, error) {
+	if st, err := os.Lstat(info.Path); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", info.Path)
+	}
+	if !isHex(info.Base) {
+		return nil, fmt.Errorf("副本基线无效")
+	}
+	return readDiff(info, func(args ...string) ([]byte, error) {
+		cmd, err := checkedGitCommand(info, repoRoot, args)
+		if err != nil {
+			return nil, err
+		}
+		return cmd.Output()
+	})
+}
+
+func readDiff(info *Info, read func(...string) ([]byte, error)) (*Diff, error) {
+	var raw, short, status, names []byte
+	var err, shortErr, namesErr, statusErr error
 	together(
-		func() { raw, err = gitBytes(info.Path, "diff", "--no-color", "--find-renames", info.Base) },
-		func() { short, shortErr = git(info.Path, "rev-parse", "--short", info.Base) },
-		func() { status, _ = git(info.Path, "status", "--porcelain") },
-		func() { names, namesErr = git(info.Path, "ls-files", "--others", "--exclude-standard", "-z") },
+		func() {
+			raw, err = read("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", info.Base, "--")
+		},
+		func() { short, shortErr = read("rev-parse", "--short", info.Base) },
+		func() { status, statusErr = read("--no-optional-locks", "status", "--porcelain") },
+		func() { names, namesErr = read("ls-files", "--others", "--exclude-standard", "-z") },
 	)
-	if err != nil {
-		return nil, err
+	for _, e := range []error{err, namesErr, statusErr} {
+		if e != nil {
+			return nil, e
+		}
 	}
 	out := &Diff{}
 	if shortErr == nil {
-		out.BaseShort = short
+		out.BaseShort = strings.TrimSpace(string(short))
 	} else {
 		out.BaseShort = info.Base
 	}
-	out.Uncommitted = status != ""
+	out.Uncommitted = len(status) != 0
 	total := 0
 	for _, f := range parseGitDiff(string(raw)) {
 		account(&f, &total)
 		out.Files = append(out.Files, f)
 	}
 	// Untracked, non-ignored files show as added.
-	if namesErr == nil {
-		for _, name := range strings.Split(names, "\x00") {
+	if len(names) != 0 {
+		root, err := os.OpenRoot(info.Path)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		for _, name := range strings.Split(string(names), "\x00") {
 			if name == "" {
 				continue
 			}
-			f := untrackedDiff(info.Path, name)
+			f := untrackedDiff(root, name)
 			account(&f, &total)
 			out.Files = append(out.Files, f)
 		}
@@ -168,14 +198,22 @@ func parseGitDiff(raw string) []FileDiff {
 
 // untrackedDiff builds the added-file diff of one untracked file itself, so
 // it works the same on every platform.
-func untrackedDiff(root, name string) FileDiff {
+func untrackedDiff(root *os.Root, name string) FileDiff {
 	f := FileDiff{Path: name, Status: "added"}
-	path := filepath.Join(root, filepath.FromSlash(name))
-	if st, err := os.Stat(path); err == nil && st.Size() > MaxTotalBytes {
-		// Too big to show in any case: count the lines without holding it.
-		return bigUntracked(f, path)
+	path := filepath.FromSlash(name)
+	st, err := root.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return f
 	}
-	raw, err := os.ReadFile(path)
+	file, err := root.Open(path)
+	if err != nil {
+		return f
+	}
+	defer file.Close()
+	if st.Size() > MaxTotalBytes {
+		return bigUntracked(f, file)
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, MaxTotalBytes+1))
 	if err != nil {
 		return f
 	}
@@ -205,12 +243,7 @@ func untrackedDiff(root, name string) FileDiff {
 }
 
 // bigUntracked is untrackedDiff for a file past MaxTotalBytes.
-func bigUntracked(f FileDiff, path string) FileDiff {
-	file, err := os.Open(path)
-	if err != nil {
-		return f
-	}
-	defer file.Close()
+func bigUntracked(f FileDiff, file *os.File) FileDiff {
 	buf := make([]byte, 64<<10)
 	first, last := true, byte('\n')
 	for {

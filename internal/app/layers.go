@@ -216,6 +216,11 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 		return nil, ErrUndoing
 	}
 	if use {
+		release, err := a.spaceUse.acquire(layerUseKey(wsID, sid), false)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		var p *alrt.Process
 		if p, err = a.openLayerRuntime(ctx, w, sid, kind); err == nil {
 			a.setLayerNote(wsID, sid, "")

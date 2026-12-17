@@ -438,21 +438,11 @@ func Remove(info *Info, repoRoot string, force bool) error {
 			return errors.New("这个任务的 worktree 有未合并的改动")
 		}
 	}
-	for _, rel := range info.Links {
-		if err := os.Remove(filepath.Join(info.Path, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
 	return removeGit(repoRoot, info, force)
 }
 
 func removeGit(repoRoot string, info *Info, force bool) error {
-	args := []string{"worktree", "remove"}
-	if force {
-		args = append(args, "--force")
-	}
-	args = append(args, info.Path)
-	if err := retryWindows(func() error { _, err := git(repoRoot, args...); return err }); err != nil {
+	if err := removeCheckout(repoRoot, info, force); err != nil {
 		return err
 	}
 	flag := "-d"
@@ -575,18 +565,26 @@ func trustedAdmin(path, common string) (string, string, error) {
 // them, so metadata rewritten from inside the worktree cannot lead the
 // host's git to a repository whose config runs commands.
 func worktreeGit(info *Info, repoRoot string, args ...string) (string, error) {
-	common, err := commonDir(repoRoot)
+	cmd, err := checkedGitCommand(info, repoRoot, args)
 	if err != nil {
 		return "", err
 	}
+	return runGit(cmd, args)
+}
+
+func checkedGitCommand(info *Info, repoRoot string, args []string) (*exec.Cmd, error) {
+	common, err := commonDir(repoRoot)
+	if err != nil {
+		return nil, err
+	}
 	common, name, err := trustedAdmin(info.Path, common)
 	if err != nil {
-		return "", fmt.Errorf("worktree %s 的 git 元数据被改过：%w", info.Path, err)
+		return nil, fmt.Errorf("worktree %s 的 git 元数据被改过：%w", info.Path, err)
 	}
 	cmd := exec.Command("git", gitArgs(args)...)
 	cmd.Dir = info.Path
 	cmd.Env = append(os.Environ(), "GIT_DIR="+filepath.Join(common, "worktrees", name), "GIT_COMMON_DIR="+common, "GIT_WORK_TREE="+canonical(info.Path))
-	return runGit(cmd, args)
+	return cmd, nil
 }
 
 func gitWritable(common, name string) GitPaths {

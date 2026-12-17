@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 )
 
@@ -155,6 +156,8 @@ func (s *Shell) spaceDialog(c *ui.Context, pal *palette) {
 					s.drawSpaceRepos(c, pal, d)
 				case spaceParent:
 					s.drawSpaceParents(c, d)
+				case spaceRemoveWorkspace:
+					s.drawWorkspaceRemoval(c, d)
 				case spaceRemove:
 					s.drawSpaceRemoval(c, d)
 				case spaceSleep:
@@ -214,14 +217,13 @@ func (s *Shell) drawSpaceProject(c *ui.Context, d *spaceSheet) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 			defer cancel()
 			dir, err := worktree.CreateProject(ctx, parent, name, source)
-			var id string
+			var created *workspace.Workspace
 			if err == nil {
 				w, e := s.App.CreateWorkspace(ctx, "", dir)
 				if e != nil {
 					err = fmt.Errorf("已创建 %s，添加工作区失败：%w", dir, e)
 				} else {
-					id = w.ID
-					s.reload()
+					created = w
 				}
 			}
 			s.post(func() {
@@ -233,10 +235,7 @@ func (s *Shell) drawSpaceProject(c *ui.Context, d *spaceSheet) {
 					}
 					return
 				}
-				if s.space.sheet == d && d.open && !s.isRemote() {
-					d.open = false
-					s.openPersonalWorkspace(id)
-				}
+				s.acceptSpaceProject(d, *created)
 			})
 		}()
 	}
@@ -266,4 +265,17 @@ func (s *Shell) saveSpaceOptions(d *spaceSheet, o app.SpaceOptions, done func())
 			}
 		})
 	}()
+}
+
+// A clone may finish long after its dialog or even its device was left.
+func (s *Shell) acceptSpaceProject(d *spaceSheet, w workspace.Workspace) {
+	s.withLocalState(func() {
+		if s.find(w.ID) == nil && !s.hiddenWS[w.ID] {
+			s.workspaces = append(s.workspaces, w)
+		}
+	})
+	if s.space.sheet == d && d.open && !s.isRemote() {
+		d.open = false
+		s.openPersonalWorkspace(w.ID)
+	}
 }

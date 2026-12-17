@@ -114,7 +114,7 @@ func (s *Shell) readSpaceRepos(d *spaceSheet) {
 	go func() {
 		for i, r := range repos {
 			if wt := r.card.meta.Worktree; wt != nil {
-				repos[i].diff, repos[i].err = worktree.DiffWorktree(wt)
+				repos[i].diff, repos[i].err = s.App.WorkspaceDiff(r.card.ref.Workspace, wt)
 			}
 		}
 		s.post(func() { d.repos = repos; d.busy = false })

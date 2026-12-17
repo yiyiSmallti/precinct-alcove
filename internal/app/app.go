@@ -887,6 +887,10 @@ func (a *App) localEnabled() bool {
 // RemoveWorkspace stops its runtime, deletes its profile and forgets it.
 // The folder and its files are left alone.
 func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
+	return a.RemoveWorkspaceReviewed(ctx, id, nil)
+}
+
+func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed []SpaceRow) error {
 	w, err := a.Workspaces.Find(id)
 	if err != nil {
 		return err
@@ -898,7 +902,7 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 		ht.HangUpWorkspace(id)
 	}
 	a.closeWorkspace(w.Profile, w.Dir)
-	a.removeWorkspaceWorktrees(w)
+	a.removeWorkspaceWorktrees(w, reviewed)
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}

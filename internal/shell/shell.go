@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -501,6 +502,10 @@ func (s *Shell) StartFailed(err error) {
 }
 
 func (s *Shell) reload() {
+	s.reloadAt(s.settingsSaved.Load())
+}
+
+func (s *Shell) reloadAt(generation uint64) {
 	s.reloadPlugins()
 	wss, err1 := s.App.Workspaces.All()
 	creds, err2 := s.App.Creds.List()
@@ -517,7 +522,13 @@ func (s *Shell) reload() {
 		}
 	}
 	s.post(func() {
-		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
+		if s.isRemote() {
+			return
+		}
+		s.workspaces, s.creds = s.shownWorkspaces(wss), creds
+		if generation == s.settingsSaved.Load() {
+			s.settings = st
+		}
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
@@ -1038,6 +1049,12 @@ func (s *Shell) setScratchDir(dir string) {
 // task records go, its folder stays): the design system's undo in place
 // of asking first.
 func (s *Shell) removeWorkspaceUndoable(v *wsView) {
+	if !s.reviewWorkspaceRemoval(v) {
+		s.removeReviewedWorkspace(v, nil)
+	}
+}
+
+func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
 	id, name := v.ws.ID, v.ws.Name
 	remote, rc := s.isRemote(), s.remote.activeClient
 	at := -1
@@ -1082,7 +1099,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 			s.notice = "已切换设备，工作区「" + clipRunes(name, 30) + "」没有移除。"
 			return
 		}
-		s.removeWorkspace(id, func() {
+		s.removeWorkspace(id, reviewed, func() {
 			// Not removed: back in the sidebar, if the window still shows
 			// that device, and the device asked again for what it holds.
 			if s.isRemote() == remote && s.remote.activeClient == rc {
@@ -1127,7 +1144,7 @@ func (s *Shell) shownTasks(idx map[string][]tasks.Task) map[string][]tasks.Task 
 // removeWorkspace removes a workspace from Alcove on the device shown (its
 // task records go, its folder stays); failed runs on the UI thread when a
 // remote device could not remove it (a local failure reloads instead).
-func (s *Shell) removeWorkspace(id string, failed func()) {
+func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func()) {
 	if s.isRemote() {
 		rc := s.remote.activeClient
 		if rc == nil {
@@ -1154,7 +1171,7 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 		return
 	}
 	go func() {
-		err := s.App.RemoveWorkspace(context.Background(), id)
+		err := s.App.RemoveWorkspaceReviewed(context.Background(), id, reviewed)
 		s.reload()
 		if err == nil {
 			// After reload: a plugin can no longer make a new page for it.
@@ -1166,9 +1183,14 @@ func (s *Shell) removeWorkspace(id string, failed func()) {
 				s.notice = "无法移除工作区：" + describe(err)
 				return
 			}
-			s.hangUpWorkspace(s.views[id])
-			delete(s.views, id)
-			if s.page == pageWS+id {
+			s.withLocalState(func() {
+				s.hangUpWorkspace(s.views[id])
+				delete(s.views, id)
+				delete(s.index, id)
+				s.detachSpaceChildren(tasks.Ref{Workspace: id})
+				s.workspaces = slices.DeleteFunc(s.workspaces, func(w workspace.Workspace) bool { return w.ID == id })
+			})
+			if !s.isRemote() && s.page == pageWS+id {
 				s.page = ""
 				s.openFirst()
 			}
@@ -1359,9 +1381,12 @@ func (s *Shell) saveSettings(st app.Settings) {
 		defer s.saves.pending.Done()
 		s.settingsSave.Lock()
 		defer s.settingsSave.Unlock()
+		if n != s.settingsSaved.Load() {
+			return
+		}
 		err := s.App.SaveSettings(st)
 		if n == s.settingsSaved.Load() {
-			s.reload()
+			s.reloadAt(n)
 		}
 		if err != nil {
 			s.post(func() { s.notice = "无法保存设置：" + describe(err) })
