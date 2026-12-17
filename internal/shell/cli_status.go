@@ -204,13 +204,18 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 		return
 	}
 	u := &s.cli
-	if s.page != PageSettings || s.prefs.tab != tabUsage || u.page != usageAccounts {
+	accounts := s.page == PageSettings && s.prefs.tab == tabUsage && u.page == usageAccounts
+	if !accounts {
 		u.token = ""
 		u.addProvider, u.updating = "", ""
 		u.renaming, u.renameText = "", ""
 	}
-	s.checkQuota()
 	hidden := u.cfg.Hidden
+	// Nobody looks at the quota once it is hidden: reading the machine's
+	// login for it every few minutes must stop too.
+	if !hidden["额度"] || accounts || u.cfg.AutoSwitch || len(u.recoveries) > 0 {
+		s.checkQuota()
+	}
 	var ports []string
 	if !hidden["端口"] && s.StatusPorts != nil {
 		ports = s.StatusPorts()

@@ -169,11 +169,12 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 		})
 	}
 	settingsGroup(c, pal, tx("达到限额时"), func() {
-		prefRow(c, pal, tx("自动换号"), tx("切到同服务可用账号，中断任务续发一次。等重置后继续在「执行者 › 回合恢复」里设置。"), func() {
+		prefRow(c, pal, tx("自动换号"), "", func() {
 			cfg := u.cfg
 			if toggle(c, &cfg.AutoSwitch).Label(tx("自动换号")).Disabled(u.saving).Changed() {
 				s.saveCLI(cfg)
 			}
+			ui.Text(c, tx("切到同服务可用账号，中断任务续发一次。等重置后继续在「执行者 › 回合恢复」里设置。")).FontSize(12).TextColor(pal.subtle).MinWidth(0).Padding(0, 8)
 		})
 		for tk, retry := range u.recoveries {
 			label := tx("等待额度查询")

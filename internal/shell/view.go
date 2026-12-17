@@ -47,7 +47,8 @@ func (s *Shell) View(c *ui.Context) {
 	}
 	root.Children(func() {
 		ui.Column(c).Fill().Children(func() {
-			s.extensionWindow(c, pal)
+			// A page taller than the window scrolls instead of pushing the bar out.
+			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() { s.extensionWindow(c, pal) })
 			s.cliBar(c, pal)
 		})
 		s.undoToast(c, pal)
