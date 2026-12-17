@@ -78,6 +78,9 @@ func (s *Shell) addTask(v *wsView, meta tasks.Task) *taskView {
 	} else {
 		t.legacy = meta.ID == app.LegacySessionID(v.ws.ID)
 	}
+	if !t.isTerminal() {
+		s.restoreComposer(v.ws.ID, meta.ID, &t.input, &t.queued, &t.chat.saved)
+	}
 	v.tasks[meta.ID] = t
 	if t.retitle() && s.indexed(v.ws.ID, meta.ID) {
 		// A title the old build made from the folder is taken again as the
@@ -197,7 +200,7 @@ func (t *taskView) nextQueuedOnIdle() string {
 		t.pendingImmediate = ""
 		return next
 	}
-	if !wasStopping && t.err == "" && endedShort(t.session) == nil && len(t.queued) > 0 {
+	if !wasStopping && t.err == "" && endedShort(t.session) == nil && t.chat.editing == "" && t.chat.deleting == "" && len(t.queued) > 0 {
 		next := t.queued[0].text
 		t.queued = t.queued[1:]
 		return next
@@ -246,6 +249,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 	if !applied {
 		return
 	}
+	t.chat.search = nil
 	now := s.nowT()
 	if t.session.Running() {
 		t.lastProgress = now
@@ -266,6 +270,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 				t.endWork("")
 			}
 			// A turn the user sent began when they sent it.
+			t.cancelIdleCompact()
 			t.turnAt = now
 			if t.starting && !t.sentAt.IsZero() {
 				t.turnAt = t.sentAt
@@ -286,9 +291,16 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 				t.meta.Unread = true
 			}
 			s.staleFiles(v.ws.Dir)
+			if s.chatTools.files.root == taskDir(v, t) {
+				s.chatTools.files.loaded = time.Time{}
+			}
 			s.saveTranscript(v, t)
 			s.workIdle(v, t)
 			dispatchNext = t.nextQueuedOnIdle()
+			if dispatchNext == "" {
+				s.armIdleCompact(v, t)
+			}
+			t.chat.compacting = false
 		}
 	}
 	if changed {
@@ -1015,6 +1027,10 @@ func (s *Shell) sendWithModeOpts(v *wsView, t *taskView, text, mode string, rest
 
 func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, restoreOnErr bool, run *workRun) {
 	if t != nil {
+		t.cancelIdleCompact()
+		if text != "/compact" {
+			t.chat.compacting = false
+		}
 		t.endWork("")
 	}
 	restore := func() {
@@ -1049,7 +1065,9 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 		if mode == "steer" {
 			t.dropSteering(text)
 		}
-		if !restoreOnErr {
+		if restoreOnErr {
+			restore()
+		} else {
 			setDraft(&t.input, text)
 		}
 		return
@@ -1191,7 +1209,7 @@ func (s *Shell) sendLocalWithMode(v *wsView, t *taskView, text, mode string, res
 			prompt := text
 			commitPins, abortPins := func() {}, func() {}
 			// Automatic follow-ups must not take pins from a new draft.
-			if run == nil || run.round == 1 {
+			if (run == nil || run.round == 1) && text != "/compact" {
 				var prefix string
 				var n int
 				prefix, n, commitPins, abortPins = s.App.StageWorkspacePins(id)
@@ -1374,7 +1392,7 @@ func (s *Shell) removeTask(v *wsView, t *taskView) {
 	s.offerUndo("已移除「"+clipRunes(title, 30)+"」", restore, func() {
 		w, m := v.ws, t.meta
 		gen := s.saves.next()
-		keys := []string{w.ID + "\x00" + m.ID, w.ID + "\x00" + m.ID + "\x00meta"}
+		keys := []string{draftKey(w.ID, m.ID), w.ID + "\x00" + m.ID, w.ID + "\x00" + m.ID + "\x00meta"}
 		go func() {
 			err := s.saves.remove(keys, gen, func() error { return s.App.DeleteTask(&w, &m, false) })
 			s.post(func() {
@@ -1411,7 +1429,7 @@ func (s *Shell) forgetDiscard(v *wsView, t *taskView, discard bool) {
 	meta := t.meta
 	done := make(chan error, 1)
 	gen := s.saves.next()
-	keys := []string{w.ID + "\x00" + meta.ID, w.ID + "\x00" + meta.ID + "\x00meta"}
+	keys := []string{draftKey(w.ID, meta.ID), w.ID + "\x00" + meta.ID, w.ID + "\x00" + meta.ID + "\x00meta"}
 	go func() {
 		done <- s.saves.remove(keys, gen, func() error { return s.App.DeleteTask(&w, &meta, discard) })
 	}()

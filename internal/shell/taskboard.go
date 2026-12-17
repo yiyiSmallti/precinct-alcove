@@ -27,6 +27,7 @@ import (
 // taskRow is one task of the page: what it is, how it is going, who does it,
 // and a way to open it and to preview it.
 type taskRow struct {
+	match        string
 	series       *dispatchGroup
 	pending      int
 	firstPending string
@@ -213,6 +214,7 @@ func cardNote(it app.BoardItem) string {
 // filterTaskRows narrows the rows to the page's filters, in group and then
 // most recent order.
 func (s *Shell) filterTaskRows(rows []taskRow) []taskRow {
+	rows = s.boardMatches(rows)
 	words := strings.Fields(strings.ToLower(s.boardSearch))
 	var out []taskRow
 	for _, r := range rows {
@@ -229,7 +231,7 @@ func (s *Shell) filterTaskRows(rows []taskRow) []taskRow {
 		if s.botFilter != "" && r.botKey() != s.botFilter {
 			continue
 		}
-		if len(words) > 0 && !matchesWords(words, r.title+" "+r.id+" "+r.wsName+" "+r.botName) {
+		if len(words) > 0 && r.match == "" && !matchesWords(words, r.title+" "+r.id+" "+r.wsName+" "+r.botName+" "+r.body) {
 			continue
 		}
 		out = append(out, r)
@@ -260,7 +262,7 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 	if hasRows {
 		s.boardFilter(c, pal, rows)
 		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-			Label("搜索编号或标题").Placeholder("搜索任务").Tooltip(withKey("搜索编号、标题、文件夹或执行者", "F"))
+			Label("搜索编号或标题").Placeholder("搜索任务").Tooltip(withKey("搜索编号、标题、文件夹、执行者或对话正文", "F"))
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			field.Focus()
 		}
@@ -821,6 +823,11 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 	// selected row names the task, and the preview says it once, in the
 	// message's own bubble.
 	lines := s.previewLines(r)
+	if r.match != "" && r.open != nil {
+		if smallButton(c, btnGhost, "定位对话 · "+clipRunes(r.match, 36)).MaxWidthPercent(100).Clicked() {
+			r.open()
+		}
+	}
 	// Following the foot, the preview starts at a whole line: while what it
 	// holds runs past the top, the oldest line goes, one a frame, rather
 	// than a pale half of it showing under the head.
@@ -1065,6 +1072,9 @@ func (s *Shell) previewTakesText(r taskRow) bool {
 // previewDraft is the preview's box for a row: each row keeps its own words,
 // so a message written for one task is not left in the box of the next.
 func (s *Shell) previewDraft(key string) *string {
+	if s.isRemote() {
+		key = s.remote.activeID + "\x00" + key
+	}
 	if s.previewDrafts == nil {
 		s.previewDrafts = map[string]*string{}
 	}

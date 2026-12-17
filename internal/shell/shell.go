@@ -53,6 +53,8 @@ const scratchName = "默认文件夹"
 // state in a struct declared in its own file and embedded here on one line,
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
+	chatTools chatTools
+
 	App *app.App
 	windowHooks
 	openUIViews map[*openUIBlock]bool
@@ -146,6 +148,9 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
+	savedDraft draftSnapshot
+	editor     chatEditor
+
 	ws        workspace.Workspace
 	runtimeID string
 	tasks     map[string]*taskView // by session id
@@ -193,6 +198,7 @@ type queuedMsg struct {
 
 // taskView is one task: a session of the workspace.
 type taskView struct {
+	chat chatState
 	// Cache the ticket for the exact first message, not the current title.
 	ticketPrompt, ticketID string
 	vaultAsk               *vaultAsk
@@ -404,6 +410,7 @@ func (s *Shell) now(fn func()) {
 func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
+		s.loadIdlePreference()
 		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
 			// Terminal prompts can originate inside View with s.mu already held.
 			// Without a window queue, post would try to take the same lock inline.
@@ -752,6 +759,7 @@ func (s *Shell) view(id string) *wsView {
 		}
 		v = &wsView{ws: *w, tasks: map[string]*taskView{}}
 		s.views[id] = v
+		s.restoreComposer(id, "", &v.draft, nil, &v.savedDraft)
 		s.addIndexed(v)
 	}
 	return v

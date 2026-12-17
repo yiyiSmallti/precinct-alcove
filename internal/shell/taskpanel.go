@@ -199,7 +199,7 @@ type panelBuiltinRow struct {
 // it, the latest progress of the row chosen, with a box to add to it.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	rows := s.boardRows()
-	hasRows := len(rows) > 0 || s.taskFiltersActive()
+	hasRows := len(rows) > 0 || s.taskFiltersActive() || !s.isRemote() && (len(s.bots.contacts) > 0 || len(s.plugins) > 0)
 	visible := s.filterTaskRows(rows)
 	r, preview := s.selectedTaskRow(visible)
 	listW, previewW := s.sheetW(c), float32(0)

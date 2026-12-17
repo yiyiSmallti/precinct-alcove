@@ -1680,6 +1680,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		title = s.assistantTitle()
 	}
 	h := head{mark: func() { s.speakerMark(c, name, headFace) }, title: title, actions: func() {
+		ch.reader.buttons(c, pal)
 		// The plugin's own pages (reminders, memory…) are a click away.
 		s.pageLinkBar(c, pal, name, s.pageLinks(name), "", "插件设置")
 	}}
@@ -1688,6 +1689,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	}
 	intro := s.inboxIntro(name)
 	messages := func() {
+		ch.reader.bar(c, pal, ch.lines)
 		fadingPage(c, pal, func() {
 			ui.Column(c).Padding(pagePadTop, 32, pagePadFoot).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
@@ -1714,10 +1716,10 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 						case e.item.Kind == "card":
 							s.cardView(c, pal, name, e.item, i)
 						default:
-							ui.Column(c).Key(i).Children(func() {
+							ch.reader.mark(c, ui.Column(c).Key(i), "in:"+e.item.ID).Children(func() {
 								at, _ := time.Parse(time.RFC3339, e.item.TS)
 								if !s.dispatchReceipt(c, pal, name, e.item.ID, e.item.Text, at) {
-									markdown.View(c, e.item.Text, pal.reply)
+									ch.reader.capture(markdown.View(c, e.item.Text, pal.reply))
 								}
 							})
 						}
@@ -1789,9 +1791,12 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					func() { s.speakerMark(c, name, 16) })
 			}
 		}
-		messageBox(c, pal, &ch.input, "plugin:"+name, "发给 "+s.pluginTitle(name)+"…", 1, false, func(text string) {
-			s.sendInbox(name, ch, text)
-		}, nil, lead, nil, false, files)
+		ch.reader.quoteBar(c, pal, &ch.input)
+		composerCard(c, pal, composerSpec{
+			input: &ch.input, draft: "plugin:" + name, placeholder: "发给 " + s.pluginTitle(name) + "…", lines: 1,
+			send: func(text string) { s.sendInbox(name, ch, text) }, lead: lead, files: files,
+			editor: s.chatEditor(nil, nil, &ch.editor, ch.lines),
+		})
 	}
 	if name == dailySource && name == s.assistantPlugin() && s.App != nil && !s.isRemote() {
 		ct := s.indexContact()
@@ -1968,7 +1973,10 @@ func (s *Shell) introView(c *ui.Context, pal *palette, name string, in *inboxInt
 
 func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outgoing, key int) {
 	t := c.Theme()
-	ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
+	reader := &s.chat(plugin).reader
+	bubble := reader.mark(c, ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Selectable(), "out:"+o.id)
+	reader.capture(bubble)
+	bubble.Children(func() {
 		if o.text != "" {
 			// design-value: 气泡: 圆角按气泡的高度取
 			ui.Text(c, o.text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
@@ -2016,7 +2024,11 @@ func (s *Shell) fileChip(c *ui.Context, pal *palette, file sidecar.InboxFile, ke
 
 func (s *Shell) cardView(c *ui.Context, pal *palette, plugin string, it *inboxItem, key any) {
 	t := c.Theme()
-	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
+	box := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16)
+	if ch := s.chats[plugin]; ch != nil {
+		ch.reader.mark(c, box, "in:"+it.ID)
+	}
+	box.Children(func() {
 		if it.Card.Title != "" {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				if it.Card.reminder() {

@@ -382,7 +382,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	list := matchCommands(s.commands(), s.palette.query)
+	list := s.chatCommands(matchCommands(s.commands(), s.palette.query), s.palette.query)
 	s.palette.sel = max(0, min(s.palette.sel, len(list)-1))
 	var run func()
 	ui.DialogBase(c, &s.palette.open, func(backdrop, panel ui.Element) {
@@ -390,7 +390,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 		floatSurface(c, pal, panel.Width(600).MaxWidthPercent(90)).Clip().Label("指令")
 		ui.Row(c).Height(52).Padding(0, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Icon(c, icSearch).Size(16, 16).TextColor(t.TextMuted)
-			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
+			in := bareField(c, &s.palette.query, 15).Placeholder("搜索任务、对话正文、工作区或命令…").Label("搜索指令").Grow(1).AutoFocus()
 			switch {
 			case in.Changed():
 				s.palette.sel, s.palette.reveal = 0, true

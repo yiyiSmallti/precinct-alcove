@@ -88,6 +88,7 @@ func composerFitAt(w float32) composerFit {
 // them, and what stands left (how they go) and right (what runs them) of its
 // foot.
 type composerSpec struct {
+	editor      editorHook
 	files       composerFiles
 	input       *string
 	draft       string // what the box edits: a task, the page's draft, a bot's chat
@@ -286,7 +287,14 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 				services := c.Services()
 				area.OnPaste(func(string) bool { return sp.files.paste(services) })
 			}
+			var extra func(ui.TextKey) bool
+			if sp.editor != nil && !sp.disabled {
+				extra = sp.editor(c, pal, area, sp.input)
+			}
 			area.OnTextKey(func(k ui.TextKey) bool {
+				if extra != nil && extra(k) {
+					return true
+				}
 				if slashKey(sp.input, k) {
 					return true
 				}

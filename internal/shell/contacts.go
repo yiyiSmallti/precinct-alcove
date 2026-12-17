@@ -101,6 +101,10 @@ type botAutomation struct {
 
 // botChat is one bot's composer and what is being sent or clicked.
 type botChat struct {
+	doc         *chatDocument
+	docVersion  string
+	reader      chatReader
+	editor      chatEditor
 	rail        string // automatic, progress, settings or closed
 	proposal    string
 	narrowPanel bool
@@ -222,6 +226,7 @@ func (s *Shell) loadContacts() {
 					s.bots.convs = map[string]bots.Conversation{}
 				}
 				s.bots.convs[page] = *conv
+				s.botChatState(page).doc = nil
 			}
 			s.bots.loading = false
 			if s.bots.again {
@@ -440,6 +445,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 			ui.Text(c, "和 "+ct.Name+" 说话在侧栏的卡片里。").FontSize(12).TextColor(pal.subtle)
 			return
 		}
+		ch.reader.quoteBar(c, pal, &ch.input)
 		s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", false)
 	})
 }
@@ -467,6 +473,9 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 	}
 	actions := h.actions
 	h.actions = func() {
+		if ct.ID != bots.IndexID {
+			ch.reader.buttons(c, pal)
+		}
 		// The bot's two panels are one switch: the window's segmented
 		// control, the panel shown raised; a press on it folds it away.
 		segmentTrack(c, pal, "bot-panels", func() {
@@ -526,7 +535,8 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, input *string, draft, placeholder string, compact bool) {
 	picks := s.picksModel(ct)
 	composerCard(c, pal, composerSpec{
-		input: input, draft: draft, placeholder: placeholder, lines: 1,
+		editor: s.chatEditor(nil, nil, &ch.editor, func() []chatLine { return botLines(s.bots.convs[botPage(ct.Home, ct.ID)]) }),
+		input:  input, draft: draft, placeholder: placeholder, lines: 1,
 		busy: ch.sending, disabled: ct.Status == "disabled", compact: compact,
 		files: s.draftFiles(input),
 		send: func(text string) {
@@ -1010,6 +1020,7 @@ func scheduleCron(at string, weekday bool) (string, error) {
 // only the messages in view (plus a small overscan), follows the end as new
 // replies arrive, and keeps the user's place while scrolled up.
 func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, conv bots.Conversation) {
+	ch.reader.bar(c, pal, func() []chatLine { return botLines(conv) })
 	msgs := conv.Messages
 	introCount := 0
 	if len(msgs) == 0 {
@@ -1083,6 +1094,15 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		}
 	}
 
+	if ch.reader.reveal {
+		for i, row := range rows {
+			if row.steps == nil && botLineID(msgs[row.msg], row.msg) == ch.reader.target {
+				ch.list.ScrollIntoView(i + msgStart)
+				ch.reader.reveal = false
+				break
+			}
+		}
+	}
 	ui.List(c.Key(s.page), &ch.list, total).
 		Grow(1).
 		Padding(28, 32, 32).
@@ -1193,7 +1213,9 @@ func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact, alone bool
 func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, key any, answered bool) {
 	t := c.Theme()
 	if msg.From == "me" {
-		ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Children(func() {
+		bubble := ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Selectable()
+		ch.reader.capture(bubble)
+		bubble.Children(func() {
 			// design-value: 气泡: 圆角按气泡的高度取
 			ui.Text(c, msg.Text).FontSize(14).Selectable().Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
 			// Only a message the bot has not answered is still on its way;
@@ -1213,7 +1235,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			if s.localReceipt(ct, msg) && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {
 				return
 			}
-			markdown.View(c, openUIMessage(msg.Text, false), md)
+			ch.reader.capture(markdown.View(c, openUIMessage(msg.Text, false), md))
 		})
 		return
 	}
@@ -1495,6 +1517,7 @@ func (s *Shell) newBot() {
 				s.bots.convs = map[string]bots.Conversation{}
 			}
 			s.bots.convs[page] = conv
+			ch.doc = nil
 			if ch.sending || s.liveDraft(ct) != nil || len(s.bots.drafts) > 0 {
 				return
 			}

@@ -1761,11 +1761,13 @@ func (s *Shell) HangUpTerminals() {
 	s.quitting.Store(true)
 	s.stopAllTerminalWatchers()
 	s.mu.Lock()
+	s.flushDrafts()
 	s.dropForm()
 	s.withLocalState(func() {
 		for _, v := range s.views {
 			for _, tk := range v.tasks {
 				tk.endWork("")
+				tk.cancelIdleCompact()
 				if tk.term != nil && tk.term.term != nil {
 					s.endTerminalByAlcove(v, tk)
 				}
