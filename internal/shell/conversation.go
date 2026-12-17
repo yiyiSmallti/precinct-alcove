@@ -2636,6 +2636,7 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 		tk.md, tk.liveMD = options(false), options(true)
 		tk.mdBase, tk.mdDir = pal.md, dir
 	}
+	tk.md.Block, tk.liveMD.Block = pal.md.Block, pal.md.Block
 	return tk.md
 }
 

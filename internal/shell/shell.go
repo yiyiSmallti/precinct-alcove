@@ -60,6 +60,7 @@ type Shell struct {
 	deskSaves map[string]*deskSave
 	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
 	chatTools chatTools
+	writing   writingAids
 
 	App *app.App
 	windowHooks

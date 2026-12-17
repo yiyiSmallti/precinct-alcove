@@ -97,6 +97,9 @@ func (r *chatReader) markdownHit(c *ui.Context, id string, md *markdown.Options)
 	}
 	opts := &markdown.Options{Theme: md.Theme, Extensions: md.Extensions, OnLink: md.OnLink, LoadImage: md.LoadImage, Code: md.Code, CodeBlock: md.CodeBlock, WrapCode: md.WrapCode}
 	opts.Block = func(c *ui.Context, doc *parser.Document, i int) bool {
+		if md.Block != nil && md.Block(c, doc, i) {
+			return true
+		}
 		b := doc.Block(i)
 		if b.Start > at || b.End < to {
 			return false

@@ -333,6 +333,9 @@ func (s *Shell) settingCommands() []command {
 	row(tabOther, "other:editor", tx("末尾补齐换行"), "编辑器 换行 final newline")
 	row(tabOther, "other:editor", tx("编辑器字号"), "编辑器 字号 字体大小 font size")
 	row(tabOther, "other:editor", tx("Markdown 并排预览"), "编辑器 Markdown 预览 并排 preview split")
+	for _, x := range editorPlusRows() {
+		row(tabOther, "other:editor", x.label, x.words)
+	}
 	if s.localFiles() {
 		add(tabOther, "other:editors", "other:editors", tx("用…打开"), "用…打开 编辑器 外部编辑器 默认编辑器 open with editor VS Code")
 	}

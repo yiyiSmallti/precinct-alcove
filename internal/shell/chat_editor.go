@@ -19,6 +19,7 @@ type chatEditor struct {
 	caret               int
 	setCaret            bool
 	focused             bool // the box had the keyboard in the last frame
+	spell               areaSpell
 }
 
 type mention struct{ kind, name, ref string }
@@ -239,6 +240,7 @@ func (s *Shell) chatEditor(v *wsView, t *taskView, ed *chatEditor, lines func() 
 			area.SetTextSelection(ed.caret, ed.caret)
 			ed.setCaret = false
 		}
+		s.spellArea(c, pal, area, input, ed)
 		a, b := area.TextSelection()
 		rs := []rune(text)
 		spans := mentionSpans(rs)
