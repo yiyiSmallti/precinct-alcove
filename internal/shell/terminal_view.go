@@ -44,6 +44,10 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	ts := tk.term
 	meta := tk.meta.Terminal
 	view := termView(tk)
+	separate := v.desk.terminalVisible(tk.meta.ID)
+	if separate && ts.unreadable == "" {
+		view = viewConversation
+	}
 	overview := view != viewTerminal && !ts.missing
 	m, word := s.termStatus(v, tk)
 	mark := func() { headIcon(c, icTerminal) }
@@ -68,7 +72,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}, actions: func() {
 		if termsess.Rich(meta.Program) && ts.unreadable == "" {
 			termViewSwitch(c, pal, view == viewTerminal, func(toTerminal bool) {
-				if toTerminal {
+				if toTerminal && separate {
+					v.desk.focusTerminal(tk.meta.ID)
+				} else if toTerminal {
 					s.setTermView(v, tk, viewTerminal)
 				} else {
 					s.setTermView(v, tk, viewConversation)
@@ -127,6 +133,8 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			switch {
 			case ts.missing:
 				s.installCard(c, pal, v, tk)
+			case view == viewTerminal && separate:
+				ui.Text(c, "终端正在独立标签中显示").FontSize(13).TextColor(pal.subtle)
 			case view == viewTerminal:
 				s.terminalPane(c, pal, v, tk)
 			default:
@@ -232,7 +240,7 @@ func (s *Shell) terminalPane(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	ui.Column(c).Key("term:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
 		el := vterm.View(c, term).Fill()
 		if ts.term != nil {
-			el.AutoFocus()
+			v.desk.focusScreen(el, tk.meta.ID)
 		}
 	})
 	if ts.term == nil {
@@ -298,7 +306,13 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 				if ts.why != "" {
 					why += "：" + clip(ts.why, 200)
 				}
-				noteBar(c, pal, icTerminal, why, "去终端", func() { s.setTermView(v, tk, viewTerminal) })
+				noteBar(c, pal, icTerminal, why, "去终端", func() {
+					if v.desk.terminalVisible(tk.meta.ID) {
+						v.desk.focusTerminal(tk.meta.ID)
+						return
+					}
+					s.setTermView(v, tk, viewTerminal)
+				})
 			}
 			for _, a := range as {
 				s.approvalCard(c, pal, v, a, nil)

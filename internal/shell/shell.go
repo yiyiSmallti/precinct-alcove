@@ -54,7 +54,10 @@ const scratchName = "默认文件夹"
 // state in a struct declared in its own file and embedded here on one line,
 // so parallel changes to features touch their own files, not these lines.
 type Shell struct {
-	space spaceUI
+	space     spaceUI
+	deskFrame *deskWindow // nil in the main window, scoped to a locked frame
+	deskSaves map[string]*deskSave
+	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
 
 	App *app.App
 	windowHooks
@@ -155,6 +158,7 @@ type Shell struct {
 // wsView is one workspace: its tasks, the runtime they run in, and the
 // approvals and questions that runtime is waiting on.
 type wsView struct {
+	desk      workspaceDesk
 	ws        workspace.Workspace
 	runtimeID string
 	tasks     map[string]*taskView // by session id
@@ -1176,6 +1180,7 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 					failed()
 					return
 				}
+				s.disposeDesk(id)
 				delete(s.views, id)
 				if s.page == pageWS+id {
 					s.page = ""
@@ -1202,6 +1207,7 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 			}
 			s.withLocalState(func() {
 				s.hangUpWorkspace(s.views[id])
+				s.disposeDesk(id) // before the view goes, it finds the pages and windows there
 				delete(s.views, id)
 				delete(s.index, id)
 				s.detachSpaceChildren(tasks.Ref{Workspace: id})

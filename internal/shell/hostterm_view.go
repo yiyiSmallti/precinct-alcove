@@ -316,7 +316,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
 		case hs.term != nil:
 			ui.Column(c).Key("hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
-				vterm.View(c, hs.term).Fill().AutoFocus()
+				v.desk.focusScreen(vterm.View(c, hs.term).Fill(), tk.meta.ID)
 			})
 		}
 	})

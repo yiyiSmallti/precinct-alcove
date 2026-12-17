@@ -261,6 +261,7 @@ func main() {
 			opts.Vibrancy = mygo.VibrancyMica
 		}
 		win := mygo.NewWindow(opts)
+		s.MainWindow = win
 		s.Post = win.Update
 		s.EnableOpenUI(win)
 		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }

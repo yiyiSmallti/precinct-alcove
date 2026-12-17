@@ -785,6 +785,9 @@ func (v *wsView) pending(t *taskView) (as []*approval, qs []*question) {
 		if _, _, ok := v.owner(sid); ok {
 			return v.owns(t, sid)
 		}
+		if !v.desk.acceptsUnowned(v.current) {
+			return false
+		}
 		return t == nil && v.current == "" || t != nil && v.current == t.meta.ID
 	}
 	for _, a := range v.approvals {
@@ -826,6 +829,7 @@ func (v *wsView) waiting(t *taskView) bool {
 func (s *Shell) newTask(id string) {
 	if v := s.view(id); v != nil {
 		v.current = ""
+		s.deskNavigate(v, "")
 		s.focus(id)
 		refocusInput = &v.draft
 	}
@@ -849,6 +853,7 @@ func (s *Shell) openTask(v *wsView, id string) {
 	s.visitSpaceTask(v, id)
 	was := s.browsing(v)
 	v.current = id
+	s.deskNavigate(v, id)
 	s.focus(v.ws.ID)
 	s.sideChanged(v, was)
 	if tk := v.tasks[id]; tk != nil && tk.meta.Unread {
