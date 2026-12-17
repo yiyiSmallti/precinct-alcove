@@ -15,6 +15,14 @@ func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.releaseOpenUI()
+	s.viewing, fadeBlocks = true, nil
+	asked := focusInput
+	defer func() {
+		s.viewing = false
+		if focusInput == asked {
+			focusInput = nil // its box does not show
+		}
+	}()
 	pal := useTheme(c, s.settings.Appearance)
 	s.faces.indexMoodOK = false
 	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {

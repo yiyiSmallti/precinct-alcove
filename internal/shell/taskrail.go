@@ -192,7 +192,7 @@ func prPill(pr *forge.PR) (mark, string) {
 // 「查看全部改动」 and 「浏览全部文件」. A task that changed nothing yet keeps
 // the way into its tree.
 func (s *Shell) railChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	ch := changesIn(tk.session.Entries)
+	ch := tk.changes()
 	dir := taskDir(v, tk)
 	s.changeRows(c, pal, v, tk, ch)
 	if len(ch.files) == 0 {
@@ -253,7 +253,7 @@ func (s *Shell) changeRows(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	}
 
 	pr := tk.pr.pr
-	if pr == nil {
+	if pr == nil || tk.isTerminal() { // a terminal session's has a card of its own (sideChanges)
 		return
 	}
 	m, word := prPill(pr)

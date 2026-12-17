@@ -110,7 +110,12 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 		if foot != nil {
 			foot(c, pal)
 		}
-		s.approvalButtons(c, pal, a, func(choice string) { s.decide(v, tk, a, choice, cmd, what) }, nil)
+		s.approvalButtons(c, pal, a, func(choice string) {
+			s.decide(v, tk, a, choice, cmd, what)
+			if tk != nil {
+				focusInput = &tk.input
+			}
+		}, nil)
 	})
 }
 
@@ -898,6 +903,9 @@ func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question
 				usableButton(c, btnPrimary, "提交", false)
 			} else if s.slipButton(c, pal, q, "提交").Clicked() {
 				submitAnswers(q)
+				if _, tk := s.taskForSession(q.req.SessionID); tk != nil {
+					focusInput = &tk.input
+				}
 			}
 		})
 	})

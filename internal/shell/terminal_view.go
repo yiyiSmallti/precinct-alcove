@@ -3,7 +3,6 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"runtime"
 	"strings"
 
@@ -268,36 +267,32 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	ts := tk.term
 	meta := tk.meta.Terminal
 	as, qs := v.pending(tk)
-	if tk.scroll.Y >= tk.scroll.MaxY-1 {
-		tk.scroll.Y = math.MaxFloat32
-	}
-	scrollFading(c, pal, &tk.scroll, func() {
-		ui.Column(c).Padding(28, 32, 36).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
-				if len(displayEntries(tk)) == 0 {
-					msg := fmt.Sprintf("这是你自己的 %s，在「%s」里运行。在下面输入，就像在终端里打字一样。", termsess.Title(meta.Program), v.ws.Name)
-					switch {
-					case ts.launching:
-						msg = "正在打开 " + termsess.Title(meta.Program) + "…"
-					case ts.term == nil && meta.Exited:
-						msg = "这个会话没有可显示的对话记录。"
-					}
-					if ts.term != nil && !ts.launching {
-						terminalFallback(c, pal, tk)
-					} else {
-						ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
-					}
-				}
-				s.entries(c, pal, v, tk, changesIn(displayEntries(tk)))
-				if tk.session.Running() && !s.termAsking(v, tk) {
-					s.replyingLine(c, pal, tk)
-				}
-				if ts.err != "" {
-					errorNote(c, ts.err)
-				}
-			})
+	var rows []threadRow
+	add := func(key string, draw func()) { rows = append(rows, threadRow{key: key, draw: draw}) }
+	if len(displayEntries(tk)) == 0 {
+		add("hint", func() {
+			msg := fmt.Sprintf("这是你自己的 %s，在「%s」里运行。在下面输入，就像在终端里打字一样。", termsess.Title(meta.Program), v.ws.Name)
+			switch {
+			case ts.launching:
+				msg = "正在打开 " + termsess.Title(meta.Program) + "…"
+			case ts.term == nil && meta.Exited:
+				msg = "这个会话没有可显示的对话记录。"
+			}
+			if ts.term != nil && !ts.launching {
+				terminalFallback(c, pal, tk)
+			} else {
+				ui.Text(c, msg).TextColor(t.TextMuted).LineHeight(1.5)
+			}
 		})
-	})
+	}
+	rows = append(rows, s.entryRows(c, pal, v, tk, tk.changesOf(displayEntries(tk)))...)
+	if tk.session.Running() && !s.termAsking(v, tk) {
+		add("replying", func() { s.replyingLine(c, pal, tk) })
+	}
+	if ts.err != "" {
+		add("err", func() { errorNote(c, ts.err) })
+	}
+	s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 36, foldsOpen(tk.open), rows)
 	jumpToLatest(c, tk)
 	ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(8).Children(func() {

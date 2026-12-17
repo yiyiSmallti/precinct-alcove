@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,12 +23,13 @@ type taskOverview struct {
 	hidden, asked, list, moreFiles, gitOpen bool
 	child                                   string
 	scroll                                  ui.ScrollState
+	thread                                  threadList
 	git                                     overviewGit
 }
 
 func (o *taskOverview) show(id string, list bool) {
 	o.child, o.list = id, list
-	o.scroll = ui.ScrollState{}
+	o.scroll, o.thread = ui.ScrollState{}, threadList{}
 }
 
 // overviewShown reports whether the task's overview is in the page's pane:
@@ -599,23 +599,22 @@ func (s *Shell) agentHead(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	o := &tk.overview
 	selected, agents := shownAgent(tk)
-	if selected != nil && o.scroll.Y >= o.scroll.MaxY-1 {
-		o.scroll.Y = math.MaxFloat32
-	}
-	scrollFading(c, pal, &o.scroll, func() {
-		ui.Column(c).Padding(20, 32, 40).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
-				if selected == nil {
+	if selected == nil {
+		scrollFading(c, pal, &o.scroll, func() {
+			ui.Column(c).Padding(20, 32, 40).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
 					for _, a := range agents {
 						s.agentLink(c, pal, v, tk, a, true)
 						ui.Box(c).Height(1).Background(pal.hairline)
 					}
-					return
-				}
-				s.agentTranscript(c, pal, v, tk, selected)
+				})
 			})
 		})
-	})
+	} else {
+		s.thread(c, pal, &o.thread, &o.scroll, "agent:"+selected.Key, 20, 40, foldsOpen(tk.open), []threadRow{{key: selected.Key, draw: func() {
+			ui.Column(c).Gap(12).Children(func() { s.agentTranscript(c, pal, v, tk, selected) })
+		}}})
+	}
 	if selected != nil {
 		as, qs := v.pending(tk)
 		for _, a := range as {

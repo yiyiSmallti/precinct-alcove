@@ -998,7 +998,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 func (s *Shell) previewTranscript(c *ui.Context, pal *palette, r taskRow, lines []previewLine) {
 	var ch changes
 	if r.tk != nil {
-		ch = changesIn(r.tk.session.Entries)
+		ch = r.tk.changes()
 	}
 	for i := 0; i < len(lines); i++ {
 		ln := lines[i]

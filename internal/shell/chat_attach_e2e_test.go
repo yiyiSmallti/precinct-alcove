@@ -48,6 +48,8 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
+var thinkRow = regexp.MustCompile(`^思考( \d.*)?$`)
+
 const attachRow = "运行 echo 第一步"
 const attachCmd = "echo 第一步 && ls -1 | sort && echo 完成"
 
@@ -470,8 +472,16 @@ func TestChatAttachmentsEndToEnd(t *testing.T) {
 		}
 		step("展开这一轮：思考折叠成一行，显示命令摘要", joinErr(errs), attachRow)
 	}
-	if err := tt.Click("思考"); err != nil {
-		step("点开思考", err, "")
+	// The row says how long it thought (思考 N 秒), or 思考 alone.
+	think := ""
+	for _, x := range tt.Texts() {
+		if thinkRow.MatchString(x) {
+			think = x
+			break
+		}
+	}
+	if err := tt.Click(think); think == "" || err != nil {
+		step("点开思考", fmt.Errorf("没有思考行（%v）：%v", err, tt.Texts()), "")
 	} else {
 		tt.Frame()
 		var errs []string
