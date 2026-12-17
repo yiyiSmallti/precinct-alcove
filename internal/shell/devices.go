@@ -269,6 +269,7 @@ func (s *Shell) switchToDeviceLocked(deviceID string, background ...bool) {
 			return
 		}
 		s.remote.switching = false
+		s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
 		s.retryDesktop()
 		if !retry {
 			s.notice = why
@@ -485,6 +486,10 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 		s.remote.reconnecting = false
 	}
 	prevViews := map[string]*wsView{}
+	snapWS := map[string]bool{}
+	for _, w := range snap.Workspaces {
+		snapWS[w.ID] = true
+	}
 	if s.remote.activeID == rc.DeviceID {
 		prevViews = s.views
 		if reconnected {
@@ -509,10 +514,6 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	// not leave goroutines waiting for answers that can never come.
 	if wasRemote {
 		sameClient := s.remote.activeClient == rc && s.remote.activeID == rc.DeviceID
-		inSnap := map[string]bool{}
-		for _, w := range snap.Workspaces {
-			inSnap[w.ID] = true
-		}
 		pendingA, pendingQ := map[string]bool{}, map[string]bool{}
 		for _, pa := range snap.PendingApprovals {
 			pendingA[pa.Request.RequestID] = true
@@ -521,7 +522,7 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 			pendingQ[pq.Request.RequestID] = true
 		}
 		for id, v := range s.views {
-			keep := sameClient && inSnap[id] && prevViews[id] == v
+			keep := sameClient && snapWS[id] && prevViews[id] == v
 			retirePromptsLocked(map[string]*wsView{id: v},
 				func(rid string) bool { return keep && pendingA[rid] },
 				func(rid string) bool { return keep && pendingQ[rid] })
@@ -556,6 +557,16 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 	for wsID, list := range snap.Tasks {
 		s.index[wsID] = list
 	}
+	// Views the snapshot no longer has end their previews before they go,
+	// except those held below for unsaved files.
+	dropped := map[string]*wsView{}
+	for id, v := range prevViews {
+		if snapWS[id] || v == nil || v.unsavedFiles() > 0 {
+			continue
+		}
+		dropped[id] = v
+	}
+	endPreviews(dropped)
 	if rc.DeviceID == s.hostID && s.App != nil {
 		s.keepPRWatches(snap.Tasks)
 	}
@@ -594,6 +605,25 @@ func (s *Shell) applyRemoteSnapshotLocked(rc *mesh.RemoteClient, snap *mesh.Snap
 			s.focus(w.ID)
 		}
 		s.views[w.ID] = v
+	}
+	// A workspace that left the snapshot while a file in it has unsaved
+	// changes stays open with its notice; it goes once saved or discarded.
+	for id, v := range prevViews {
+		if _, ok := s.views[id]; ok || v == nil || v.unsavedFiles() == 0 {
+			continue
+		}
+		s.views[id] = v
+		s.unsavedHoldWorkspace(v)
+		listed := false
+		for _, w := range s.workspaces {
+			if w.ID == id {
+				listed = true
+				break
+			}
+		}
+		if !listed {
+			s.workspaces = append(s.workspaces, v.ws)
+		}
 	}
 
 	for _, pa := range snap.PendingApprovals {

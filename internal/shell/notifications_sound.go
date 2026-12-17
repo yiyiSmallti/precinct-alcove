@@ -12,11 +12,54 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 )
 
 const soundSampleRate = 44100
+
+const (
+	notificationSoundMinTimeout   = 8 * time.Second
+	notificationSoundMaxTimeout   = 30 * time.Second
+	notificationPreviewMaxTimeout = 10 * time.Second
+)
+
+var (
+	activeSoundPlayers sync.Map // run id -> context.CancelFunc
+	soundPlayerSeq     atomic.Uint64
+)
+
+// runNotificationCommand starts one player process and keeps its cancel in
+// the registry so quitting can end it at once.
+func runNotificationCommand(ctx context.Context, build func(context.Context) *exec.Cmd) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	id := soundPlayerSeq.Add(1)
+	activeSoundPlayers.Store(id, cancel)
+	defer func() {
+		activeSoundPlayers.Delete(id)
+		cancel()
+	}()
+	cmd := build(runCtx)
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = 2 * time.Second
+	}
+	err := cmd.Run()
+	if runCtx.Err() != nil {
+		return nil // played as long as it may, or the app quits
+	}
+	return err
+}
+
+// stopNotificationSoundPlayers ends every sound a player is still playing.
+func stopNotificationSoundPlayers() {
+	activeSoundPlayers.Range(func(_, v any) bool {
+		v.(context.CancelFunc)()
+		return true
+	})
+}
 
 // synthesizeNotificationWAV generates a 16-bit mono 44.1kHz PCM WAV for one of
 // the built-in notification tones, scaled by volume (0..100).
@@ -272,8 +315,18 @@ func writeNotificationWAV(data []byte) (string, error) {
 }
 
 // playNotificationSound plays the configured built-in or custom notification
-// sound at volume (0..100). System default and silent return nil immediately.
+// sound at volume (0..100), for at most 30 seconds. System default and silent
+// return nil immediately.
 func playNotificationSound(sound, customPath string, volume int) error {
+	return playNotificationSoundWithin(sound, customPath, volume, notificationSoundMaxTimeout)
+}
+
+// playNotificationSoundPreview plays a preview for at most 10 seconds.
+func playNotificationSoundPreview(sound, customPath string, volume int) error {
+	return playNotificationSoundWithin(sound, customPath, volume, notificationPreviewMaxTimeout)
+}
+
+func playNotificationSoundWithin(sound, customPath string, volume int, max time.Duration) error {
 	if !app.UsesCustomNotificationSound(sound) {
 		return nil
 	}
@@ -301,12 +354,17 @@ func playNotificationSound(sound, customPath string, volume int) error {
 		preScaled = true
 		vol = 100
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), notificationSoundPlaybackTimeout(path))
+	if max <= 0 {
+		max = notificationSoundMaxTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), notificationSoundPlaybackTimeoutLimit(path, max))
 	defer cancel()
 	switch runtime.GOOS {
 	case "darwin":
 		gain := strconv.FormatFloat(float64(vol)/100.0, 'f', 2, 64)
-		return exec.CommandContext(ctx, "/usr/bin/afplay", "-v", gain, path).Run()
+		return runNotificationCommand(ctx, func(ctx context.Context) *exec.Cmd {
+			return exec.CommandContext(ctx, "/usr/bin/afplay", "-v", gain, path)
+		})
 	case "windows":
 		return playSoundWindows(ctx, path, vol, preScaled)
 	case "linux":
@@ -336,11 +394,13 @@ func playSoundWindows(ctx context.Context, path string, volume int, preScaled bo
 				}
 			}
 			if preScaled || volume == 100 {
-				cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-					`$ErrorActionPreference = 'Stop'; [System.Media.SoundPlayer]::new($env:ALCOVE_SOUND_PATH).PlaySync()`)
-				cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+path)
-				hideWindow(cmd)
-				return cmd.Run()
+				return runNotificationCommand(ctx, func(ctx context.Context) *exec.Cmd {
+					cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+						`$ErrorActionPreference = 'Stop'; [System.Media.SoundPlayer]::new($env:ALCOVE_SOUND_PATH).PlaySync()`)
+					cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+path)
+					hideWindow(cmd)
+					return cmd
+				})
 			}
 		}
 	}
@@ -362,11 +422,13 @@ $player.Play()
 $player.Close()
 if ($script:failed) { exit 1 }
 `
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", script)
 	gain := strconv.FormatFloat(float64(volume)/100.0, 'f', 2, 64)
-	cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+path, "ALCOVE_SOUND_VOL="+gain)
-	hideWindow(cmd)
-	return cmd.Run()
+	return runNotificationCommand(ctx, func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", script)
+		cmd.Env = append(os.Environ(), "ALCOVE_SOUND_PATH="+path, "ALCOVE_SOUND_VOL="+gain)
+		hideWindow(cmd)
+		return cmd
+	})
 }
 
 func playSoundLinux(ctx context.Context, path string, volume int, preScaled bool) error {
@@ -375,18 +437,24 @@ func playSoundLinux(ctx context.Context, path string, volume int, preScaled bool
 		if !preScaled {
 			paVol = int(math.Round(65536 * float64(volume) / 100.0))
 		}
-		return exec.CommandContext(ctx, "paplay", "--volume="+strconv.Itoa(paVol), path).Run()
+		return runNotificationCommand(ctx, func(ctx context.Context) *exec.Cmd {
+			return exec.CommandContext(ctx, "paplay", "--volume="+strconv.Itoa(paVol), path)
+		})
 	}
 	if _, err := exec.LookPath("pw-play"); err == nil {
 		gain := "1.00"
 		if !preScaled {
 			gain = strconv.FormatFloat(float64(volume)/100.0, 'f', 2, 64)
 		}
-		return exec.CommandContext(ctx, "pw-play", "--volume", gain, path).Run()
+		return runNotificationCommand(ctx, func(ctx context.Context) *exec.Cmd {
+			return exec.CommandContext(ctx, "pw-play", "--volume", gain, path)
+		})
 	}
 	if strings.ToLower(filepath.Ext(path)) == ".wav" {
 		if _, err := exec.LookPath("aplay"); err == nil {
-			return exec.CommandContext(ctx, "aplay", "-q", path).Run()
+			return runNotificationCommand(ctx, func(ctx context.Context) *exec.Cmd {
+				return exec.CommandContext(ctx, "aplay", "-q", path)
+			})
 		}
 	}
 	if _, err := exec.LookPath("ffplay"); err == nil {
@@ -394,7 +462,9 @@ func playSoundLinux(ctx context.Context, path string, volume int, preScaled bool
 		if !preScaled {
 			v = volume
 		}
-		return exec.CommandContext(ctx, "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-volume", strconv.Itoa(v), path).Run()
+		return runNotificationCommand(ctx, func(ctx context.Context) *exec.Cmd {
+			return exec.CommandContext(ctx, "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-volume", strconv.Itoa(v), path)
+		})
 	}
 	return errors.New("未找到可用的音频播放程序")
 }
