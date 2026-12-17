@@ -168,6 +168,10 @@ var ErrOutside = errors.New("这一项不在工作区文件夹里（可能是指
 type Root struct {
 	dir  string // as the caller names it
 	real string // with links resolved
+
+	// What Trash copied aside so far, where the disk cannot clone.
+	keptBytes   int64
+	keptEntries int
 }
 
 // OpenRoot prepares dir for changes within it.

@@ -610,7 +610,7 @@ func TestTreeUndoIsOfTheFolderShown(t *testing.T) {
 	s, _, v, dir := treeWS(t, map[string]string{"a.txt": ""})
 	undone := make(chan string, 2)
 	kept := func(p string) *treeChange {
-		return &treeChange{to: p, ch: fileops.Change{Undo: func() error { undone <- p; return nil }}}
+		return oneStep("", treeStep{to: p, ch: fileops.Change{Undo: func() error { undone <- p; return nil }}})
 	}
 	here, there := filepath.Join(dir, "here"), filepath.Join(t.TempDir(), "there")
 	s.locked(func() {
