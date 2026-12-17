@@ -2,419 +2,394 @@ package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.MainActivity.*;
 import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
 
 import android.app.Dialog;
 import android.graphics.*;
-import android.text.TextUtils;
+import android.graphics.pdf.PdfRenderer;
+import android.os.ParcelFileDescriptor;
+import android.text.*;
 import android.view.*;
 import android.widget.*;
+import java.io.*;
+import java.nio.file.Files;
 import java.util.*;
 import org.json.*;
 
-// File browser, search, preview, and editor backed by remote.files.{list,read,write,search}.
+// A project's files on the computer: browse, search, preview and edit text.
 final class FilesSheet {
+  private static final int SHOWN = 120_000;
   private final MainActivity a;
+  private final String wid;
+  private final LinearLayout bar, list;
+  private EditText search;
+  private String folder = "";
+  private int turn;
 
-  FilesSheet(MainActivity a) {
+  FilesSheet(MainActivity a, String wid) {
     this.a = a;
+    this.wid = wid;
+    bar = a.row();
+    list = a.column();
   }
 
-  void open(String wid, String initialPath) {
-    if (!a.capabilities.supports(Capabilities.FILES_LIST)) return;
+  void open() {
     LinearLayout root = a.column();
-    LinearLayout headerBar = a.row();
-    TextView pathLabel = a.pc.line("", 13, a.subtle, false);
-    pathLabel.setTypeface(Typeface.MONOSPACE);
-    pathLabel.setEllipsize(TextUtils.TruncateAt.START);
-    a.grow(headerBar, pathLabel);
-    TextView upBtn = a.button(a.tr("↑ 上一级", "↑ Up"), a.well, a.BLUE, () -> {});
-    headerBar.addView(upBtn);
-    a.fill(root, headerBar);
-    a.gap(root, 8);
-
-    LinearLayout searchRow = a.row();
-    EditText searchBox = a.editor(a.tr("搜索文件名或内容…", "Search files or content…"));
-    searchBox.setSingleLine();
-    searchBox.setTextSize(14);
-    a.grow(searchRow, searchBox);
-    a.pc.gap(searchRow, 6);
-    TextView searchBtn = a.button(a.tr("搜索", "Search"), a.TINT, a.BLUE, () -> {});
-    searchRow.addView(searchBtn);
-    a.fill(root, searchRow);
-    a.gap(root, 8);
-
-    LinearLayout listBox = a.column();
-    a.fill(root, listBox);
-
-    final String[] currentPath = {initialPath == null ? "" : initialPath};
-    final List<JSONObject> currentEntries = new ArrayList<>();
-
-    Runnable[] loadDir = new Runnable[1];
-    loadDir[0] =
-        () -> {
-          String p = currentPath[0];
-          pathLabel.setText(p.isEmpty() ? "/" : "/" + p);
-          upBtn.setVisibility(p.isEmpty() ? View.GONE : View.VISIBLE);
-          listBox.removeAllViews();
-          a.label(listBox, a.tr("正在加载文件…", "Loading files…"));
-          a.queryOptional(
-              Capabilities.FILES_LIST,
-              obj("workspaceId", wid, "path", p),
-              res -> {
-                currentEntries.clear();
-                JSONArray arr = res.optJSONArray("entries");
-                if (arr == null) arr = res.optJSONArray("files");
-                if (arr == null) arr = res.optJSONArray("items");
-                if (arr != null) {
-                  for (int i = 0; i < arr.length(); i++) {
-                    JSONObject item = arr.optJSONObject(i);
-                    if (item != null) currentEntries.add(item);
-                  }
-                }
-                currentEntries.sort(
-                    (x, y) -> {
-                      boolean xd = isDir(x), yd = isDir(y);
-                      if (xd != yd) return xd ? -1 : 1;
-                      return x.optString("name")
-                          .compareToIgnoreCase(y.optString("name"));
-                    });
-                renderEntries(listBox, wid, currentEntries, dir -> {
-                  currentPath[0] = dir;
-                  searchBox.setText("");
-                  loadDir[0].run();
-                });
-              },
-              null);
-        };
-
-    upBtn.setOnClickListener(
-        v -> {
-          String p = currentPath[0];
-          int slash = p.lastIndexOf('/');
-          currentPath[0] = slash > 0 ? p.substring(0, slash) : "";
-          searchBox.setText("");
-          loadDir[0].run();
+    search = a.editor(tr("搜索文件名和内容"));
+    search.setSingleLine();
+    search.setBackground(a.shape(a.well, 24));
+    search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+    Runnable later = this::load;
+    a.pc.watch(
+        search,
+        s -> {
+          search.removeCallbacks(later);
+          search.postDelayed(later, 400);
         });
-
-    Runnable runSearch =
-        () -> {
-          String q = searchBox.getText().toString().trim();
-          if (q.isEmpty()) {
-            renderEntries(
-                listBox,
-                wid,
-                currentEntries,
-                dir -> {
-                  currentPath[0] = dir;
-                  loadDir[0].run();
-                });
-            return;
-          }
-          if (a.capabilities.supports(Capabilities.FILES_SEARCH)) {
-            listBox.removeAllViews();
-            a.label(listBox, a.tr("正在搜索…", "Searching…"));
-            a.queryOptional(
-                Capabilities.FILES_SEARCH,
-                obj("workspaceId", wid, "query", q, "path", currentPath[0]),
-                res -> renderSearchMatches(listBox, wid, res),
-                () -> filterLocal(listBox, wid, currentEntries, q, dir -> {
-                  currentPath[0] = dir;
-                  searchBox.setText("");
-                  loadDir[0].run();
-                }));
-          } else {
-            filterLocal(
-                listBox,
-                wid,
-                currentEntries,
-                q,
-                dir -> {
-                  currentPath[0] = dir;
-                  searchBox.setText("");
-                  loadDir[0].run();
-                });
-          }
-        };
-    searchBtn.setOnClickListener(v -> runSearch.run());
-
-    a.controls.sheet(a.name(wid) + " · " + a.tr("文件", "Files"), root);
-    loadDir[0].run();
+    a.fill(root, search);
+    a.gap(root, 6);
+    a.fill(root, bar);
+    a.fill(root, list);
+    load();
+    a.controls.page(a.name(wid) + " · " + tr("文件"), root, null);
   }
 
-  private void filterLocal(
-      LinearLayout listBox,
-      String wid,
-      List<JSONObject> entries,
-      String query,
-      java.util.function.Consumer<String> onOpenDir) {
-    String q = query.toLowerCase(Locale.ROOT);
-    List<JSONObject> filtered = new ArrayList<>();
-    for (JSONObject e : entries) {
-      if (e.optString("name").toLowerCase(Locale.ROOT).contains(q)
-          || e.optString("path").toLowerCase(Locale.ROOT).contains(q)) filtered.add(e);
-    }
-    renderEntries(listBox, wid, filtered, onOpenDir);
+  private void show(String path) {
+    folder = path;
+    if (search.length() > 0) search.setText("");
+    load();
   }
 
-  private void renderEntries(
-      LinearLayout box,
-      String wid,
-      List<JSONObject> entries,
-      java.util.function.Consumer<String> onOpenDir) {
-    box.removeAllViews();
-    if (entries.isEmpty()) {
-      a.label(box, a.tr("此目录为空", "No files in this directory"));
-      return;
-    }
-    for (JSONObject item : entries) {
-      boolean dir = isDir(item);
-      String name = item.optString("name");
-      String path = item.optString("path", name);
-      long size = item.optLong("size", 0);
-      String detail = dir ? a.tr("文件夹", "Folder") : Attachments.formatBytes(size);
-      if (box.getChildCount() > 0) a.pc.rule(box, 38);
+  private void load() {
+    int mine = ++turn;
+    String query = search.getText().toString().trim();
+    bar.removeAllViews();
+    if (!folder.isEmpty())
+      bar.addView(
+          a.button(
+              tr("↑ 上一级"),
+              Color.TRANSPARENT,
+              a.BLUE,
+              () ->
+                  show(folder.contains("/") ? folder.substring(0, folder.lastIndexOf('/')) : "")));
+    TextView where = a.pc.line("/" + folder, 13, a.subtle, false);
+    where.setTypeface(Typeface.MONOSPACE);
+    where.setEllipsize(TextUtils.TruncateAt.START);
+    a.grow(bar, where);
+    list.removeAllViews();
+    a.label(list, query.isEmpty() ? tr("正在读取…") : tr("正在搜索…"));
+    JSONObject params = obj("workspaceId", wid, "path", folder);
+    if (!query.isEmpty())
+      try {
+        params.put("query", query);
+      } catch (JSONException e) {
+        throw new IllegalStateException(e);
+      }
+    a.query(
+        query.isEmpty() ? Capabilities.FILES_LIST : Capabilities.FILES_SEARCH,
+        params,
+        r -> {
+          if (mine == turn) entries(r, !query.isEmpty());
+        },
+        problem -> {
+          if (mine != turn) return;
+          list.removeAllViews();
+          a.label(list, problem);
+          a.fill(list, a.button(tr("重试"), a.TINT, a.BLUE, this::load));
+        });
+  }
+
+  private void entries(JSONObject r, boolean searched) {
+    list.removeAllViews();
+    if (r.optBoolean("truncated")) a.label(list, tr("只显示部分结果，请缩小搜索范围"));
+    List<JSONObject> rows = rows(r, "entries");
+    if (rows.isEmpty()) a.label(list, searched ? tr("没有匹配的文件") : tr("没有文件"));
+    rows.sort(
+        Comparator.comparing((JSONObject f) -> !f.optBoolean("directory"))
+            .thenComparing(f -> f.optString("path").toLowerCase(Locale.ROOT)));
+    for (JSONObject f : rows) {
+      String path = f.optString("path");
+      boolean dir = f.optBoolean("directory");
+      String detail =
+          f.has("line")
+              ? tr("第 %d 行", f.optInt("line"))
+              : dir ? tr("文件夹") : Rules.size(f.optLong("size"));
       a.pc.listRow(
-          box,
-          a.pc.icon(dir ? R.drawable.ic_folder : R.drawable.ic_file, 26, dir ? a.BLUE : a.MUTED),
-          name,
+          list,
+          a.pc.icon(dir ? R.drawable.ic_folder : R.drawable.ic_file, 24, dir ? a.BLUE : a.MUTED),
+          searched ? path : leaf(path),
           detail,
-          dir ? "〉" : "",
+          "",
           "",
           false,
           () -> {
-            if (dir) onOpenDir.accept(path);
-            else openFile(wid, path);
+            if (dir) show(path);
+            else read(path, f.optInt("line"));
           });
+      a.pc.rule(list, 36);
     }
   }
 
-  private void renderSearchMatches(LinearLayout box, String wid, JSONObject res) {
-    box.removeAllViews();
-    JSONArray arr = res.optJSONArray("matches");
-    if (arr == null) arr = res.optJSONArray("results");
-    if (arr == null) arr = res.optJSONArray("files");
-    if (arr == null || arr.length() == 0) {
-      a.label(box, a.tr("没有找到匹配的文件或内容", "No matching files or lines"));
-      return;
-    }
-    for (int i = 0; i < arr.length(); i++) {
-      JSONObject m = arr.optJSONObject(i);
-      if (m == null) {
-        String p = arr.optString(i);
-        if (!p.isEmpty()) m = obj("path", p);
-        else continue;
-      }
-      String path = m.optString("path", m.optString("file"));
-      int line = m.optInt("line", 0);
-      String preview = m.optString("text", m.optString("preview", ""));
-      String title = line > 0 ? path + ":" + line : path;
-      if (box.getChildCount() > 0) a.pc.rule(box, 38);
-      a.pc.listRow(
-          box,
-          a.pc.icon(R.drawable.ic_file, 24, a.MUTED),
-          title,
-          preview,
-          "〉",
-          "",
-          false,
-          () -> openFile(wid, path));
-    }
+  private static String leaf(String path) {
+    return path.substring(path.lastIndexOf('/') + 1);
   }
 
-  void openFile(String wid, String path) {
-    if (!a.capabilities.supports(Capabilities.FILES_READ)) return;
-    a.queryOptional(
+  private void read(String path, int line) {
+    a.toast(tr("正在打开 %s", leaf(path)));
+    a.query(
         Capabilities.FILES_READ,
         obj("workspaceId", wid, "path", path),
-        res -> showFileSheet(wid, path, res),
-        null);
+        r -> {
+          if (r.has("text"))
+            new Source(path, r.optString("text"), r.optString("revision"), line).open();
+          else binary(path, r);
+        });
   }
 
-  private void showFileSheet(String wid, String path, JSONObject res) {
-    LinearLayout box = a.column();
-    boolean binary = res.optBoolean("binary");
-    boolean truncated = res.optBoolean("truncated");
-    String mime = res.optString("mime");
-    String b64 = res.optString("base64");
-    String content = res.has("content") ? res.optString("content") : res.optString("text");
-    String lower = path.toLowerCase(Locale.ROOT);
-    boolean isImage =
-        mime.startsWith("image/")
-            || lower.endsWith(".png")
-            || lower.endsWith(".jpg")
-            || lower.endsWith(".jpeg")
-            || lower.endsWith(".gif")
-            || lower.endsWith(".webp");
-
-    if (isImage && !b64.isEmpty()) {
-      try {
-        byte[] bytes = Base64.getDecoder().decode(b64);
-        Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-        if (bmp != null) {
-          ImageView iv = new ImageView(a);
-          iv.setImageBitmap(bmp);
-          iv.setAdjustViewBounds(true);
-          iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-          a.fill(box, iv);
-          a.controls.sheet(path, box);
-          return;
-        }
-      } catch (Exception ignored) {
-      }
-    }
-
-    if (binary) {
-      a.label(
-          box,
-          a.tr(
-              "二进制文件，暂不支持文本预览（大小：" + Attachments.formatBytes(res.optLong("size")) + "）",
-              "Binary file cannot be previewed as text ("
-                  + Attachments.formatBytes(res.optLong("size"))
-                  + ")"));
-      a.controls.sheet(path, box);
+  private void binary(String path, JSONObject r) {
+    String mime = r.optString("mime");
+    byte[] data;
+    try {
+      data = Base64.getDecoder().decode(r.optString("data"));
+    } catch (IllegalArgumentException e) {
+      a.toast(tr("无法预览这个文件"));
       return;
     }
-
-    if (truncated) {
-      a.label(box, a.tr("文件较大，当前仅显示部分内容（不可编辑）", "File truncated; editing disabled"));
+    if (mime.equals("application/pdf")) {
+      pdf(path, data);
+      return;
     }
-
-    LinearLayout actions = a.row();
-    actions.addView(a.button(a.tr("复制", "Copy"), a.well, a.BLUE, () -> a.reader.copy(content)));
-    if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
-      a.pc.gap(actions, 6);
-      actions.addView(
-          a.button(
-              a.tr("排版阅读", "Formatted"),
-              a.well,
-              a.BLUE,
-              () -> a.reader.view("markdown", content)));
-    } else if (lower.endsWith(".html") || lower.endsWith(".htm")) {
-      a.pc.gap(actions, 6);
-      actions.addView(
-          a.button(a.tr("预览 HTML", "Preview HTML"), a.well, a.BLUE, () -> a.reader.view("html", content)));
+    Bitmap picture = Attachments.decode(data, 2048);
+    if (picture == null) {
+      a.toast(tr("手机不支持这种图片格式"));
+      return;
     }
-    if (a.session != null && a.input != null && a.full()) {
-      a.pc.gap(actions, 6);
-      actions.addView(
+    LinearLayout box = a.column();
+    ImageView view = new ImageView(a);
+    view.setAdjustViewBounds(true);
+    view.setImageBitmap(picture);
+    view.setContentDescription(leaf(path));
+    a.fill(box, view);
+    a.label(box, Rules.size(data.length));
+    a.controls.page(leaf(path), box, null);
+  }
+
+  // The renderer needs a real file. It is unlinked as soon as it is open.
+  private void pdf(String path, byte[] data) {
+    a.disk.execute(
+        () -> {
+          try {
+            File tmp = File.createTempFile("preview", ".pdf", a.getCacheDir());
+            ParcelFileDescriptor fd;
+            try {
+              Files.write(tmp.toPath(), data);
+              fd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+            } finally {
+              tmp.delete();
+            }
+            PdfRenderer doc = new PdfRenderer(fd);
+            a.ui.post(() -> pages(path, doc));
+          } catch (Exception e) {
+            a.ui.post(() -> a.toast(tr("无法预览这个 PDF")));
+          }
+        });
+  }
+
+  private void pages(String path, PdfRenderer doc) {
+    if (a.isDestroyed()) {
+      doc.close();
+      return;
+    }
+    LinearLayout box = a.column(), nav = a.row();
+    ImageView view = new ImageView(a);
+    view.setAdjustViewBounds(true);
+    TextView where = a.pc.center("", 14, a.MUTED, false);
+    int[] at = {0};
+    Runnable draw =
+        () -> {
+          int width = Math.min(1600, a.getResources().getDisplayMetrics().widthPixels);
+          try (PdfRenderer.Page page = doc.openPage(at[0])) {
+            int height =
+                (int)
+                    Math.min(4000, (long) width * page.getHeight() / Math.max(1, page.getWidth()));
+            Bitmap b = Bitmap.createBitmap(width, Math.max(1, height), Bitmap.Config.ARGB_8888);
+            b.eraseColor(Color.WHITE);
+            page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            view.setImageBitmap(b);
+          }
+          where.setText((at[0] + 1) + " / " + doc.getPageCount());
+        };
+    for (int by : new int[] {-1, 1}) {
+      if (by > 0) a.grow(nav, where);
+      nav.addView(
           a.button(
-              a.tr("引用", "Mention"),
+              by < 0 ? tr("上一页") : tr("下一页"),
               a.well,
               a.BLUE,
               () -> {
-                a.input.append((a.input.length() > 0 ? " " : "") + "@" + path + " ");
-                a.controls.close();
+                if (at[0] + by < 0 || at[0] + by >= doc.getPageCount()) return;
+                at[0] += by;
+                draw.run();
               }));
     }
-
-    boolean canEdit =
-        a.full() && !truncated && a.capabilities.supports(Capabilities.FILES_WRITE);
-    final boolean[] editing = {false};
-    final String[] savedText = {content};
-
-    LinearLayout viewContainer = a.column();
-    EditText editor = a.editor("");
-    editor.setTypeface(Typeface.MONOSPACE);
-    editor.setTextSize(13);
-    editor.setMaxLines(2000);
-    editor.setGravity(Gravity.TOP | Gravity.START);
-    editor.setText(content);
-    editor.setVisibility(View.GONE);
-
-    TextView saveBtn = a.button(a.tr("保存", "Save"), a.BLUE, a.WHITE, () -> {});
-    saveBtn.setVisibility(View.GONE);
-    TextView editBtn = a.button(a.tr("编辑", "Edit"), a.TINT, a.BLUE, () -> {});
-    if (canEdit) {
-      a.pc.gap(actions, 6);
-      actions.addView(editBtn);
-      a.pc.gap(actions, 6);
-      actions.addView(saveBtn);
-    }
-
-    HorizontalScrollView actionsScroll = new HorizontalScrollView(a);
-    actionsScroll.setHorizontalScrollBarEnabled(false);
-    actionsScroll.addView(actions);
-    a.fill(box, actionsScroll);
+    a.fill(box, nav);
     a.gap(box, 8);
-
-    Runnable renderCode =
-        () -> {
-          viewContainer.removeAllViews();
-          String[] lines = savedText[0].split("\n", -1);
-          StringBuilder numbered = new StringBuilder();
-          for (int i = 0; i < lines.length; i++) {
-            if (i > 0) numbered.append('\n');
-            numbered.append(String.format(Locale.US, "%4d  %s", i + 1, lines[i]));
-          }
-          TextView codeView = a.text(numbered.toString(), 13, a.INK, false);
-          codeView.setTypeface(Typeface.MONOSPACE);
-          codeView.setTextIsSelectable(true);
-          HorizontalScrollView hsv = new HorizontalScrollView(a);
-          hsv.addView(codeView);
-          a.fill(viewContainer, hsv);
-        };
-    renderCode.run();
-    a.fill(box, viewContainer);
-    a.fill(box, editor);
-
-    editBtn.setOnClickListener(
-        v -> {
-          if (!editing[0]) {
-            editing[0] = true;
-            editor.setText(savedText[0]);
-            viewContainer.setVisibility(View.GONE);
-            editor.setVisibility(View.VISIBLE);
-            saveBtn.setVisibility(View.VISIBLE);
-            editBtn.setText(a.tr("取消编辑", "Cancel edit"));
-          } else {
-            Runnable cancel =
-                () -> {
-                  editing[0] = false;
-                  editor.setVisibility(View.GONE);
-                  saveBtn.setVisibility(View.GONE);
-                  viewContainer.setVisibility(View.VISIBLE);
-                  editBtn.setText(a.tr("编辑", "Edit"));
-                };
-            if (!editor.getText().toString().equals(savedText[0])) {
-              a.controls.confirm(
-                  a.tr("放弃未保存的改动？", "Discard unsaved changes?"), path, cancel);
-            } else {
-              cancel.run();
-            }
-          }
-        });
-
-    saveBtn.setOnClickListener(
-        v -> {
-          String updated = editor.getText().toString();
-          a.writeOptional(
-              Capabilities.FILES_WRITE,
-              obj("workspaceId", wid, "path", path, "content", updated),
-              r -> {
-                savedText[0] = updated;
-                editing[0] = false;
-                editor.setVisibility(View.GONE);
-                saveBtn.setVisibility(View.GONE);
-                viewContainer.setVisibility(View.VISIBLE);
-                editBtn.setText(a.tr("编辑", "Edit"));
-                renderCode.run();
-                a.toast(a.tr("文件已保存", "File saved"));
-              });
-        });
-
-    Dialog d = a.controls.sheet(path, box);
-    d.setOnCancelListener(
+    a.fill(box, view);
+    draw.run();
+    Dialog d = a.controls.page(leaf(path), box, null);
+    d.setOnDismissListener(
         x -> {
-          if (editing[0] && !editor.getText().toString().equals(savedText[0])) {
-            a.toast(a.tr("未保存的编辑已放弃", "Unsaved edits discarded"));
-          }
+          a.controls.dialogs.remove(d);
+          doc.close();
         });
   }
 
-  private static boolean isDir(JSONObject item) {
-    if (item.has("isDir")) return item.optBoolean("isDir");
-    if (item.has("dir")) return item.optBoolean("dir");
-    String type = item.optString("type").toLowerCase(Locale.ROOT);
-    return type.equals("dir") || type.equals("directory");
+  // One text file. The computer refuses a save when the file changed since it
+  // was read, and the edit stays on screen.
+  private final class Source {
+    final String path;
+    String text, revision;
+    final int line;
+    boolean editing;
+    final LinearLayout actions = a.row(), body = a.column();
+    EditText edit;
+    Dialog dialog;
+
+    Source(String path, String text, String revision, int line) {
+      this.path = path;
+      this.text = text;
+      this.revision = revision;
+      this.line = line;
+    }
+
+    void open() {
+      LinearLayout root = a.column();
+      HorizontalScrollView bar = new HorizontalScrollView(a);
+      bar.setHorizontalScrollBarEnabled(false);
+      bar.addView(actions);
+      a.fill(root, bar);
+      a.gap(root, 8);
+      a.fill(root, body);
+      draw();
+      dialog = a.controls.page(leaf(path), root, () -> leave(() -> dialog.dismiss()));
+    }
+
+    boolean changed() {
+      return editing && !edit.getText().toString().equals(text);
+    }
+
+    void leave(Runnable go) {
+      if (changed()) a.controls.confirm(tr("放弃未保存的修改？"), path, go);
+      else go.run();
+    }
+
+    void action(String label, int color, Runnable run) {
+      if (actions.getChildCount() > 0) a.pc.gap(actions, 8);
+      actions.addView(a.button(label, a.well, color, run));
+    }
+
+    void draw() {
+      actions.removeAllViews();
+      body.removeAllViews();
+      if (editing) {
+        edit = a.editor("");
+        edit.setTypeface(Typeface.MONOSPACE);
+        edit.setTextSize(13);
+        edit.setMaxLines(Integer.MAX_VALUE);
+        edit.setGravity(Gravity.TOP | Gravity.START);
+        edit.setInputType(
+            InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        edit.setText(text);
+        a.fill(body, edit);
+        action(tr("保存"), a.BLUE, this::save);
+        action(
+            tr("取消"),
+            a.MUTED,
+            () ->
+                leave(
+                    () -> {
+                      editing = false;
+                      draw();
+                    }));
+        return;
+      }
+      if (a.full() && a.offers(Capabilities.FILES_WRITE, wid))
+        action(
+            tr("编辑"),
+            a.BLUE,
+            () -> {
+              editing = true;
+              draw();
+            });
+      action(tr("复制"), a.BLUE, () -> a.reader.copy(text));
+      String lower = path.toLowerCase(Locale.ROOT);
+      if (lower.endsWith(".md") || lower.endsWith(".markdown"))
+        action(tr("排版阅读"), a.BLUE, () -> a.reader.view("markdown", text));
+      if (a.full() && a.input != null && wid.equals(a.project))
+        action(
+            tr("在会话里提到"),
+            a.BLUE,
+            () -> {
+              a.input.append((a.input.length() > 0 ? " " : "") + "@" + path + " ");
+              a.controls.close();
+            });
+      if (text.isEmpty()) {
+        a.label(body, tr("空文件"));
+        return;
+      }
+      // Start a little above a search hit, and never lay out a huge file whole.
+      int from = 0, first = 1;
+      for (int n = Math.max(1, line - 3); first < n; first++) {
+        int next = text.indexOf('\n', from);
+        if (next < 0) break;
+        from = next + 1;
+      }
+      int to = Math.min(text.length(), from + SHOWN);
+      if (from > 0 || to < text.length()) {
+        a.label(body, tr("从第 %d 行开始显示，编辑时会打开整个文件", first));
+        if (from > 0) {
+          a.fill(
+              body,
+              a.button(
+                  tr("从头查看"),
+                  Color.TRANSPARENT,
+                  a.BLUE,
+                  () -> new Source(path, text, revision, 0).open()));
+        }
+      }
+      StringBuilder out = new StringBuilder();
+      int n = first;
+      for (String l : text.substring(from, to).split("\n", -1))
+        out.append(String.format(Locale.US, "%4d  ", n++)).append(l).append('\n');
+      TextView code = a.text(out.toString(), 13, a.INK, false);
+      code.setTypeface(Typeface.MONOSPACE);
+      code.setTextIsSelectable(true);
+      HorizontalScrollView wide = new HorizontalScrollView(a);
+      wide.addView(code);
+      a.fill(body, wide);
+    }
+
+    void save() {
+      String wanted = edit.getText().toString();
+      if (wanted.equals(text)) {
+        editing = false;
+        draw();
+        return;
+      }
+      a.write(
+          Capabilities.FILES_WRITE,
+          obj("workspaceId", wid, "path", path, "revision", revision, "text", wanted),
+          r -> {
+            text = wanted;
+            revision = r.optString("revision");
+            a.toast(tr("已保存到电脑"));
+            // Typing may have gone on while it was saved.
+            if (changed()) return;
+            editing = false;
+            draw();
+          });
+    }
   }
 }

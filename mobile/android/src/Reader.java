@@ -2,6 +2,7 @@ package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.MainActivity.*;
 import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import android.app.*;
@@ -43,8 +44,8 @@ final class Reader {
 
   void prompt() {
     a.controls.select(
-        "可视化回复",
-        Arrays.asList("OpenUI 交互界面", "柱状图", "折线图", "饼图", "流程图", "交互页面"),
+        tr("可视化回复"),
+        Arrays.asList(tr("OpenUI 交互界面"), tr("柱状图"), tr("折线图"), tr("饼图"), tr("流程图"), tr("交互页面")),
         i -> {
           String spec;
           try {
@@ -52,11 +53,11 @@ final class Reader {
                 i == 0
                     ? asset("prompt.txt")
                     : i <= 3
-                        ? "使用 chart 代码块，JSON 包含 type、title、labels、values，type 为 "
+                        ? tr("使用 chart 代码块，JSON 包含 type、title、labels、values，type 为 ")
                             + new String[] {"", "bar", "line", "pie"}[i]
                         : i == 4
-                            ? "请使用 mermaid 代码块和 flowchart 语法绘制流程。"
-                            : "请使用 html 代码块给出自包含交互页面，内联样式和脚本，不依赖网络。";
+                            ? tr("请使用 mermaid 代码块和 flowchart 语法绘制流程。")
+                            : tr("请使用 html 代码块给出自包含交互页面，内联样式和脚本，不依赖网络。");
           } catch (Exception e) {
             a.toast(a.error(e));
             return;
@@ -68,7 +69,7 @@ final class Reader {
   void copy(String text) {
     a.getSystemService(android.content.ClipboardManager.class)
         .setPrimaryClip(ClipData.newPlainText("AlcoveGO", text));
-    a.toast(a.tr("已复制", "Copied"));
+    a.toast(tr("已复制"));
   }
 
   private final List<WebView> embedded = new ArrayList<>();
@@ -116,7 +117,7 @@ final class Reader {
         head.addView(pc.line(pc.agentName(agent), 15, a.INK, true));
         if (a.workspace.needs(a.session)) {
           pc.gap(head, 6);
-          head.addView(pc.line("等你处理", 12, a.waitColor, true));
+          head.addView(pc.line(tr("等你处理"), 12, a.waitColor, true));
         }
         a.fill(v, head);
         a.gap(v, 11);
@@ -135,7 +136,7 @@ final class Reader {
           tools.setVisibility(View.GONE);
           TextView toggle =
               a.button(
-                  "做了 " + (i - first + 1) + " 步",
+                  tr("做了 ") + (i - first + 1) + tr(" 步"),
                   a.well,
                   a.MUTED,
                   () ->
@@ -151,9 +152,9 @@ final class Reader {
           if (!a.running(a.session)
               && (i + 1 == entries.size() || "user".equals(entries.get(i + 1).optString("kind")))) {
             LinearLayout actions = a.row();
-            actions.addView(pc.control(R.drawable.ic_copy, "复制回复", a.subtle, () -> copy(text)));
+            actions.addView(pc.control(R.drawable.ic_copy, tr("复制回复"), a.subtle, () -> copy(text)));
             actions.addView(
-                pc.control(R.drawable.ic_file, "排版阅读", a.subtle, () -> view("markdown", text)));
+                pc.control(R.drawable.ic_file, tr("排版阅读"), a.subtle, () -> view("markdown", text)));
             a.fill(v, actions);
           }
         } else {
@@ -167,7 +168,7 @@ final class Reader {
   }
 
   void tool(LinearLayout box, JSONObject e) {
-    String name = e.optString("toolName", "工具"),
+    String name = e.optString("toolName", tr("工具")),
         args = e.optString("args"),
         result = e.optString("result");
     String detail = args.replace('\n', ' ');
@@ -196,8 +197,8 @@ final class Reader {
         0,
         () -> {
           LinearLayout v = a.column();
-          if (!args.isEmpty()) code(v, "参数", args);
-          if (!result.isEmpty()) code(v, "结果", result);
+          if (!args.isEmpty()) code(v, tr("参数"), args);
+          if (!result.isEmpty()) code(v, tr("结果"), result);
           a.controls.sheet(name, v);
         });
   }
@@ -214,7 +215,7 @@ final class Reader {
       String lang = m.group(1).toLowerCase(Locale.ROOT), content = m.group(2);
       if (lang.matches("chart|mermaid|openui|openui-lang")) visual(v, lang, content);
       else if (lang.equals("html"))
-        a.fill(v, a.button("预览 HTML · 隔离运行页面脚本", a.well, a.BLUE, () -> view(lang, content)));
+        a.fill(v, a.button(tr("预览 HTML · 隔离运行页面脚本"), a.well, a.BLUE, () -> view(lang, content)));
       else code(v, lang, content);
       a.gap(v, 9);
       pos = m.end();
@@ -247,8 +248,8 @@ final class Reader {
     LinearLayout box = a.column(), bar = a.row();
     box.setBackground(a.shape(a.well, 9));
     a.pad(box, 12, 7);
-    a.grow(bar, a.pc.line(lang.isEmpty() ? "代码" : lang, 13, a.subtle, true));
-    bar.addView(a.pc.control(R.drawable.ic_copy, "复制代码", a.MUTED, () -> copy(source)));
+    a.grow(bar, a.pc.line(lang.isEmpty() ? tr("代码") : lang, 13, a.subtle, true));
+    bar.addView(a.pc.control(R.drawable.ic_copy, tr("复制代码"), a.MUTED, () -> copy(source)));
     a.fill(box, bar);
     TextView t = a.text(source, 14, a.INK, false);
     t.setTextIsSelectable(true);
@@ -261,7 +262,7 @@ final class Reader {
 
   void visual(LinearLayout v, String lang, String source) {
     boolean open = lang.startsWith("openui");
-    String title = open ? "交互界面" : lang.equals("chart") ? "图表" : "流程图";
+    String title = open ? tr("交互界面") : lang.equals("chart") ? tr("图表") : tr("流程图");
     LinearLayout box = a.column(), bar = a.row(), raw = a.column();
     box.setBackground(a.pc.surface(a.WHITE, 13));
     a.pad(box, 9, 6);
@@ -269,16 +270,16 @@ final class Reader {
     if (a.full())
       bar.addView(
           a.button(
-              "追问",
+              tr("追问"),
               0,
               a.BLUE,
               () -> {
                 if (a.input != null) {
-                  a.input.append("请进一步解释上面的" + title + "。");
+                  a.input.append(tr("请进一步解释上面的") + title + "。");
                   a.input.requestFocus();
                 }
               }));
-    TextView toggle = a.button("查看源码", 0, a.BLUE, () -> {});
+    TextView toggle = a.button(tr("查看源码"), 0, a.BLUE, () -> {});
     bar.addView(toggle);
     a.fill(box, bar);
     View figure;
@@ -289,7 +290,7 @@ final class Reader {
       box.addView(figure, -1, a.dp(open ? 345 : lang.equals("chart") ? 338 : 140));
       load(content, null, lang, source);
     } else {
-      figure = a.button("查看" + title, a.well, a.BLUE, () -> view(lang, source));
+      figure = a.button(tr("查看") + title, a.well, a.BLUE, () -> view(lang, source));
       a.fill(box, figure);
     }
     raw.setVisibility(View.GONE);
@@ -300,10 +301,10 @@ final class Reader {
           boolean show = raw.getVisibility() != View.VISIBLE;
           raw.setVisibility(show ? View.VISIBLE : View.GONE);
           figure.setVisibility(show ? View.GONE : View.VISIBLE);
-          toggle.setText(show ? "查看图形" : "查看源码");
+          toggle.setText(show ? tr("查看图形") : tr("查看源码"));
         });
     if (figure instanceof WebView)
-      a.fill(box, a.button("全屏查看", 0, a.BLUE, () -> view(lang, source)));
+      a.fill(box, a.button(tr("全屏查看"), 0, a.BLUE, () -> view(lang, source)));
     a.fill(v, box);
   }
 
@@ -350,12 +351,7 @@ final class Reader {
     return w;
   }
 
-  void terminalPage(WebView w) throws Exception {
-    terminalPage(w, TerminalPrefs.DEFAULT_FONT_PX);
-  }
-
-  void terminalPage(WebView w, int fontPx) throws Exception {
-    int size = TerminalPrefs.clampFontPx(fontPx);
+  void terminalPage(WebView w, int size) throws Exception {
     w.loadDataWithBaseURL(
         BASE,
         "<meta name='viewport' content='width=device-width'><link rel='stylesheet'"
@@ -375,7 +371,7 @@ final class Reader {
     boolean open = kind.startsWith("openui"), html = kind.equals("html");
     if (content.getBytes(UTF_8).length
         > (html ? 524288 : open ? 262144 : kind.equals("markdown") ? 1048576 : 32768)) {
-      a.toast("内容过长，请查看源码");
+      a.toast(tr("内容过长，请查看源码"));
       return;
     }
     Dialog d =
@@ -386,8 +382,8 @@ final class Reader {
                 : android.R.style.Theme_Material_Light_NoActionBar);
     LinearLayout root = a.column(), bar = a.row();
     a.fill(root, bar);
-    a.grow(bar, a.button(a.tr("返回"), a.BG, a.BLUE, d::dismiss));
-    a.grow(bar, a.button(a.tr("复制源码"), a.BG, a.BLUE, () -> copy(content)));
+    a.grow(bar, a.button(tr("返回"), a.BG, a.BLUE, d::dismiss));
+    a.grow(bar, a.button(tr("复制源码"), a.BG, a.BLUE, () -> copy(content)));
     WebView w = content(d, kind, content);
     a.fitInsets(root);
     a.grow(root, w);
@@ -467,13 +463,13 @@ final class Reader {
                             && uri.getHost() != null
                             && uri.getUserInfo() == null)
                           a.controls.confirm(
-                              "打开链接？",
+                              tr("打开链接？"),
                               url,
                               () -> {
                                 try {
                                   a.startActivity(new Intent(Intent.ACTION_VIEW, uri));
                                 } catch (Exception error) {
-                                  a.toast("无法打开链接");
+                                  a.toast(tr("无法打开链接"));
                                 }
                               });
                       }

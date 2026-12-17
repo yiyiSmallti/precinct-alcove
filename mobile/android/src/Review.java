@@ -2,6 +2,7 @@ package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.MainActivity.*;
 import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
 
 import android.graphics.Typeface;
 import android.widget.*;
@@ -32,7 +33,7 @@ final class Review {
         target,
         r -> {
           if (a.full()) {
-            submit = a.button(a.tr("选择改动行添加评论"), a.TINT, a.BLUE, this::send);
+            submit = a.button(tr("选择改动行添加评论"), a.TINT, a.BLUE, this::send);
             a.fill(body, submit);
           }
           a.query(
@@ -46,22 +47,22 @@ final class Review {
                       body,
                       m.optString("file") + ":" + m.optInt("from") + " · " + m.optString("text"));
                 }
-                if (unsent && submit != null) submit.setText(a.tr("发送待提交评论"));
+                if (unsent && submit != null) submit.setText(tr("发送待提交评论"));
               });
           List<JSONObject> files = rows(r, "files");
-          if (files.isEmpty()) a.label(body, a.tr("没有文件改动"));
+          if (files.isEmpty()) a.label(body, tr("没有文件改动"));
           for (JSONObject f : files)
             c.option(
                 body,
                 f.optString("path") + "   +" + f.optInt("added") + "  −" + f.optInt("removed"),
                 () -> file(f));
-          c.sheet(a.tr("改动与评论"), body);
+          c.sheet(tr("改动与评论"), body);
         });
   }
 
   void send() {
-    if (drafts.length() == 0 && !submit.getText().toString().equals(a.tr("发送待提交评论"))) {
-      a.toast(a.tr("请先打开文件，选择要评论的行", "Open a file and pick lines to comment first"));
+    if (drafts.length() == 0 && !submit.getText().toString().equals(tr("发送待提交评论"))) {
+      a.toast(tr("请先打开文件，选择要评论的行"));
       return;
     }
     try {
@@ -72,7 +73,7 @@ final class Review {
           req,
           r -> {
             c.close();
-            a.toast(a.tr("评论已发送"));
+            a.toast(tr("评论已发送"));
           });
     } catch (Exception e) {
       a.toast(a.error(e));
@@ -82,7 +83,7 @@ final class Review {
   void file(JSONObject f) {
     String path = f.optString("path"), patch = f.optString("text");
     LinearLayout box = a.column();
-    if (patch.isEmpty()) a.label(box, f.optBoolean("binary") ? "二进制文件" : "文件过大或无可显示文本");
+    if (patch.isEmpty()) a.label(box, f.optBoolean("binary") ? tr("二进制文件") : tr("文件过大或无可显示文本"));
     ArrayList<Integer> numbers = new ArrayList<>();
     ArrayList<String> lines = new ArrayList<>();
     int old = 0, current = 0;
@@ -125,7 +126,7 @@ final class Review {
                 color,
                 () -> {
                   LinearLayout form = a.column();
-                  EditText text = a.editor("给助手的评论");
+                  EditText text = a.editor(tr("给助手的评论"));
                   Spinner range = new Spinner(a);
                   ArrayList<String> choices = new ArrayList<>();
                   for (int k = i; k < Math.min(i + 20, lines.size()) && numbers.get(k) > 0; k++) {
@@ -137,10 +138,10 @@ final class Review {
                           a, android.R.layout.simple_spinner_dropdown_item, choices));
                   a.fill(form, range);
                   a.fill(form, text);
-                  android.app.Dialog dialog = c.sheet(path + " · 选择结束行", form);
+                  android.app.Dialog dialog = c.sheet(path + tr(" · 选择结束行"), form);
                   c.option(
                       form,
-                      "加入评论",
+                      tr("加入评论"),
                       () -> {
                         String msg = text.getText().toString().trim();
                         if (msg.isEmpty()) return;
@@ -159,10 +160,10 @@ final class Review {
                                 new JSONArray(lines.subList(i, to + 1)),
                                 "text",
                                 msg));
-                        submit.setText("发送评论 (" + drafts.length() + ")");
+                        submit.setText(tr("发送评论 (") + drafts.length() + ")");
                         t.setBackgroundColor(a.TINT);
                         dialog.dismiss();
-                        a.toast("已加入，返回文件列表后统一发送");
+                        a.toast(tr("已加入，返回文件列表后统一发送"));
                       });
                 });
           else t.setBackgroundColor(color);
@@ -172,7 +173,7 @@ final class Review {
         if (index < lines.size()) {
           TextView next =
               a.button(
-                  "加载更多",
+                  tr("加载更多"),
                   a.TINT,
                   a.BLUE,
                   () -> {

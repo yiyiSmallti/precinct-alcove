@@ -41,8 +41,14 @@ final class AppUpdater {
       return new ReleaseInfo(latestVersion, url, null);
     }
 
+    // When this run last failed to ask, so a failure is not repeated at once.
+    long failedAt;
+
     boolean isDue(long nowMs) {
-      return lastCheckedAt <= 0 || lastCheckedAt > nowMs || nowMs - lastCheckedAt >= CHECK_INTERVAL_MS;
+      if (failedAt > 0 && failedAt <= nowMs && nowMs - failedAt < RETRY_INTERVAL_MS) return false;
+      return lastCheckedAt <= 0
+          || lastCheckedAt > nowMs
+          || nowMs - lastCheckedAt >= CHECK_INTERVAL_MS;
     }
 
     JSONObject toJson() {
@@ -141,7 +147,8 @@ final class AppUpdater {
     return versions;
   }
 
-  static ReleaseInfo parseInstallableRelease(String version, String releaseJson) throws JSONException {
+  static ReleaseInfo parseInstallableRelease(String version, String releaseJson)
+      throws JSONException {
     JSONObject o = new JSONObject(releaseJson);
     if (o.optBoolean("draft", true)) return null;
     String htmlUrl = o.optString("html_url");

@@ -1,5 +1,7 @@
 package cloud.precinct.alcovego;
 
+import static cloud.precinct.alcovego.Strings.tr;
+
 import android.Manifest;
 import android.app.*;
 import android.content.*;
@@ -44,35 +46,27 @@ public final class LinkService extends Service {
         .build();
   }
 
-  static boolean isEnglish(Context c) {
-    String pref = c.getSharedPreferences("options", 0).getString("lang", Strings.LANG_SYSTEM);
-    return Strings.isEnglish(pref, java.util.Locale.getDefault());
+  // The system may start the service before the activity.
+  private static void language(Context c) {
+    Strings.use(c.getSharedPreferences("options", 0).getString("lang", Strings.SYSTEM));
   }
 
   static void alert(Context c, String title, String message, int id) {
     if (!enabled(c)) return;
-    boolean en = isEnglish(c);
+    language(c);
     NotificationManager m = c.getSystemService(NotificationManager.class);
     m.createNotificationChannel(
-        new NotificationChannel(
-            "alerts", Strings.tr(en, "任务提醒", "Task alerts"), NotificationManager.IMPORTANCE_DEFAULT));
+        new NotificationChannel("alerts", tr("任务提醒"), NotificationManager.IMPORTANCE_DEFAULT));
     m.notify("tasks", id, notification(c, "alerts", title, message));
   }
 
   public void onCreate() {
     super.onCreate();
-    boolean en = isEnglish(this);
+    language(this);
     getSystemService(NotificationManager.class)
         .createNotificationChannel(
-            new NotificationChannel(
-                "link", Strings.tr(en, "电脑连接", "Computer link"), NotificationManager.IMPORTANCE_LOW));
-    startForeground(
-        1,
-        notification(
-            this,
-            "link",
-            Strings.tr(en, "AlcoveGO 已连接", "AlcoveGO connected"),
-            Strings.tr(en, "正在接收电脑上的任务提醒，点按返回应用", "Receiving task alerts from your computer")));
+            new NotificationChannel("link", tr("电脑连接"), NotificationManager.IMPORTANCE_LOW));
+    startForeground(1, notification(this, "link", tr("AlcoveGO 已连接"), tr("正在接收电脑上的任务提醒，点按返回应用")));
   }
 
   public IBinder onBind(Intent i) {

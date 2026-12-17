@@ -16,6 +16,16 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/crypto"
 )
 
+func TestAndroidUnits(t *testing.T) {
+	cp := os.Getenv("ALCOVE_ANDROID_TEST_CP")
+	if cp == "" {
+		t.Skip("run mobile/android/build.sh test")
+	}
+	if out, err := exec.Command("java", "-cp", cp, "cloud.precinct.alcovego.Units").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 func TestAndroidClient(t *testing.T) {
 	cp := os.Getenv("ALCOVE_ANDROID_TEST_CP")
 	if cp == "" {
@@ -62,7 +72,7 @@ func TestAndroidClient(t *testing.T) {
 		}
 		first = c.Peer()
 		dec, enc := json.NewDecoder(c), json.NewEncoder(c)
-		for _, method := range []string{"remote.snapshot", "remote.task.send"} {
+		for _, method := range []string{"remote.snapshot", "remote.files.list", "remote.task.send"} {
 			var req struct {
 				ID     int
 				Method string
@@ -75,7 +85,11 @@ func TestAndroidClient(t *testing.T) {
 				enc.Encode(map[string]any{"jsonrpc": "2.0", "method": "remote.stateChanged"})
 			}
 			result := map[string]string{"number": first.SafetyNumber, "text": req.Params["text"]}
-			if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}); err != nil {
+			reply := map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}
+			if method == "remote.files.list" { // an older desktop
+				reply = map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32601, "message": "unknown"}}
+			}
+			if err := enc.Encode(reply); err != nil {
 				t.Fatal(err)
 			}
 		}

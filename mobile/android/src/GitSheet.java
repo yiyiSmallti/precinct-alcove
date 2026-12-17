@@ -2,496 +2,310 @@ package cloud.precinct.alcovego;
 
 import static cloud.precinct.alcovego.MainActivity.*;
 import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
 
-import android.content.Intent;
-import android.graphics.*;
-import android.net.Uri;
-import android.view.*;
+import android.graphics.Color;
+import android.view.Gravity;
 import android.widget.*;
 import java.util.*;
 import org.json.*;
 
-// Source control (stage/unstage/commit/push) and Pull Request viewer/merge sheets.
+// Stage, commit and push a project's changes, and read and merge its pull requests.
 final class GitSheet {
   private final MainActivity a;
+  private final String wid;
+  private final LinearLayout box;
+  private String message = "";
 
-  GitSheet(MainActivity a) {
+  GitSheet(MainActivity a, String wid) {
     this.a = a;
+    this.wid = wid;
+    box = a.column();
   }
 
-  void openGit(String wid) {
-    if (!a.capabilities.supports(Capabilities.GIT_STATUS)) return;
-    LinearLayout root = a.column();
-    LinearLayout content = a.column();
-    a.fill(root, content);
-
-    Runnable[] reload = new Runnable[1];
-    reload[0] =
-        () -> {
-          content.removeAllViews();
-          a.label(content, a.tr("正在读取 Git 状态…", "Loading Git status…"));
-          a.queryOptional(
-              Capabilities.GIT_STATUS,
-              obj("workspaceId", wid),
-              res -> renderGit(content, wid, res, reload[0]),
-              null);
-        };
-
-    a.controls.sheet(a.name(wid) + " · Git", root);
-    reload[0].run();
-  }
-
-  private void renderGit(LinearLayout box, String wid, JSONObject res, Runnable reload) {
+  private void failed(String problem, Runnable again) {
     box.removeAllViews();
-    String branch = res.optString("branch", "HEAD");
-    String upstream = res.optString("upstream");
-    int ahead = res.optInt("ahead", 0);
-    int behind = res.optInt("behind", 0);
+    a.label(box, problem);
+    a.fill(box, a.button(tr("重试"), a.TINT, a.BLUE, again));
+  }
 
-    LinearLayout summary = a.card(box);
-    LinearLayout topRow = a.row();
-    topRow.addView(a.pc.icon(R.drawable.ic_git, 22, a.BLUE));
-    a.pc.gap(topRow, 8);
-    a.grow(topRow, a.pc.line(branch, 17, a.INK, true));
-    topRow.addView(a.button(a.tr("刷新", "Refresh"), a.well, a.BLUE, reload));
-    a.fill(summary, topRow);
-    StringBuilder meta = new StringBuilder();
-    if (!upstream.isEmpty()) meta.append(upstream);
-    if (ahead > 0 || behind > 0) {
-      if (meta.length() > 0) meta.append(" · ");
-      meta.append("↑").append(ahead).append(" ↓").append(behind);
-    }
-    if (meta.length() > 0) a.label(summary, meta.toString());
+  void openGit() {
+    status();
+    a.controls.page(a.name(wid) + " · Git", box, null);
+  }
 
-    LinearLayout quickBar = a.row();
-    if (a.full() && a.capabilities.supports(Capabilities.GIT_PUSH)) {
-      String pushLabel =
-          ahead > 0
-              ? a.tr("推送 (↑" + ahead + ")", "Push (↑" + ahead + ")")
-              : a.tr("推送", "Push");
-      quickBar.addView(
+  private void status() {
+    if (box.getChildCount() == 0) a.label(box, tr("正在读取…"));
+    a.query(
+        Capabilities.GIT_STATUS, obj("workspaceId", wid), this::git, p -> failed(p, this::status));
+  }
+
+  private void git(JSONObject s) {
+    box.removeAllViews();
+    String branch = s.optString("branch");
+    boolean full = a.full();
+    LinearLayout top = a.card(box), head = a.row();
+    head.addView(a.pc.icon(R.drawable.ic_git, 22, a.BLUE));
+    a.pc.gap(head, 8);
+    a.grow(head, a.pc.line(branch.isEmpty() ? tr("未在分支上") : branch, 17, a.INK, true));
+    head.addView(a.button(tr("刷新"), a.well, a.BLUE, this::status));
+    a.fill(top, head);
+    if (full && !branch.isEmpty()) {
+      a.gap(top, 8);
+      a.fill(
+          top,
           a.button(
-              pushLabel,
+              tr("推送到 origin"),
               a.TINT,
               a.BLUE,
               () ->
                   a.controls.confirm(
-                      a.tr("推送到远端？", "Push to remote?"),
-                      branch + (upstream.isEmpty() ? "" : " → " + upstream),
+                      tr("推送到 origin/%s？", branch),
+                      tr("普通推送，不会强制覆盖远端。"),
                       () ->
-                          a.writeOptional(
+                          a.write(
                               Capabilities.GIT_PUSH,
-                              obj("workspaceId", wid, "force", false),
-                              r -> {
-                                a.toast(a.tr("推送成功", "Pushed"));
-                                reload.run();
-                              }))));
-      a.pc.gap(quickBar, 8);
+                              obj("workspaceId", wid, "head", branch, "confirmed", true),
+                              r -> done(tr("已推送"))))));
     }
-    if (a.capabilities.supports(Capabilities.PR_GET)) {
-      quickBar.addView(
-          a.button(a.tr("查看 PR", "Pull Request"), a.well, a.BLUE, () -> openPr(wid)));
+    List<JSONObject> staged = new ArrayList<>(), unstaged = new ArrayList<>();
+    for (JSONObject f : rows(s, "files")) {
+      if (Rules.staged(f.optString("status"))) staged.add(f);
+      if (Rules.unstaged(f.optString("status"))) unstaged.add(f);
     }
-    if (quickBar.getChildCount() > 0) {
-      a.gap(summary, 6);
-      a.fill(summary, quickBar);
-    }
-
-    List<JSONObject> staged = extractChanges(res, true);
-    List<JSONObject> unstaged = extractChanges(res, false);
-
-    // Commit box
-    if (a.full() && a.capabilities.supports(Capabilities.GIT_COMMIT)) {
-      a.pc.section(box, a.tr("提交", "Commit"));
-      EditText msg = a.editor(a.tr("输入提交说明…", "Commit message…"));
-      String draftKey = "git:" + wid;
-      String compId = a.computerId();
-      msg.setText(a.outbox.getDraft(compId, draftKey, ""));
-      a.pc.watch(
-          msg,
-          s -> {
-            a.outbox.setDraft(compId, draftKey, "", s);
-            a.saveOutbox();
-          });
-      a.fill(box, msg);
-      a.gap(box, 8);
-      TextView commitBtn =
+    a.pc.section(box, tr("未暂存") + "  " + unstaged.size());
+    if (unstaged.isEmpty()) a.label(box, tr("没有未暂存的改动"));
+    for (JSONObject f : unstaged) file(f, full ? tr("暂存") : "", Capabilities.GIT_STAGE);
+    if (full && unstaged.size() > 1)
+      a.fill(
+          box,
           a.button(
-              a.tr("提交已暂存 (" + staged.size() + ")", "Commit staged (" + staged.size() + ")"),
-              staged.isEmpty() ? a.well : a.BLUE,
-              staged.isEmpty() ? a.subtle : a.WHITE,
-              () -> {
-                String text = msg.getText().toString().trim();
-                if (staged.isEmpty()) {
-                  a.toast(a.tr("请先暂存要提交的文件", "Stage files before committing"));
-                  return;
-                }
-                if (text.isEmpty()) {
-                  a.toast(a.tr("请输入提交说明", "Enter a commit message"));
-                  return;
-                }
-                a.writeOptional(
-                    Capabilities.GIT_COMMIT,
-                    obj("workspaceId", wid, "message", text),
-                    r -> {
-                      a.outbox.clearDraft(compId, draftKey, "");
-                      a.saveOutbox();
-                      msg.setText("");
-                      a.toast(a.tr("提交成功", "Committed"));
-                      reload.run();
-                    });
-              });
-      a.fill(box, commitBtn);
-    }
-
-    // Staged section
-    LinearLayout stagedHeader = a.row();
-    a.grow(
-        stagedHeader,
-        a.pc.line(
-            a.tr("已暂存  " + staged.size(), "Staged  " + staged.size()), 13, a.subtle, true));
-    if (a.full() && !staged.isEmpty() && a.capabilities.supports(Capabilities.GIT_UNSTAGE)) {
-      stagedHeader.addView(
-          a.button(
-              a.tr("全部取消暂存", "Unstage all"),
-              Color.TRANSPARENT,
+              unstaged.size() > Rules.MAX_STAGE ? tr("暂存前 %d 个", Rules.MAX_STAGE) : tr("全部暂存"),
+              a.TINT,
               a.BLUE,
-              () -> {
-                JSONArray paths = pathsOf(staged);
-                a.writeOptional(
-                    Capabilities.GIT_UNSTAGE,
-                    obj("workspaceId", wid, "all", true, "paths", paths),
-                    r -> reload.run());
-              }));
-    }
-    a.gap(box, 14);
-    a.fill(box, stagedHeader);
-    if (staged.isEmpty()) {
-      a.label(box, a.tr("暂无已暂存的改动", "No staged changes"));
-    } else {
-      for (JSONObject f : staged) {
-        String path = f.optString("path");
-        String st = f.optString("status", "M");
-        LinearLayout row = a.row();
-        a.pad(row, 4, 8);
-        TextView badge = a.pc.center(st, 12, a.GREEN, true);
-        badge.setBackground(a.shape(a.positive, 6));
-        a.pad(badge, 6, 3);
-        row.addView(badge);
-        a.pc.gap(row, 8);
-        TextView pathView = a.pc.line(path, 14, a.INK, false);
-        pathView.setTypeface(Typeface.MONOSPACE);
-        a.grow(row, pathView);
-        if (a.full() && a.capabilities.supports(Capabilities.GIT_UNSTAGE)) {
-          row.addView(
-              a.button(
-                  a.tr("取消", "Unstage"),
-                  a.well,
-                  a.MUTED,
-                  () ->
-                      a.writeOptional(
-                          Capabilities.GIT_UNSTAGE,
-                          obj("workspaceId", wid, "paths", new JSONArray().put(path)),
-                          r -> reload.run())));
-        }
-        a.fill(box, row);
-        a.pc.rule(box, 4);
-      }
-    }
-
-    // Unstaged section
-    LinearLayout unstagedHeader = a.row();
-    a.grow(
-        unstagedHeader,
-        a.pc.line(
-            a.tr("未暂存  " + unstaged.size(), "Changes  " + unstaged.size()), 13, a.subtle, true));
-    if (a.full() && !unstaged.isEmpty() && a.capabilities.supports(Capabilities.GIT_STAGE)) {
-      unstagedHeader.addView(
-          a.button(
-              a.tr("全部暂存", "Stage all"),
-              Color.TRANSPARENT,
-              a.BLUE,
-              () -> {
-                JSONArray paths = pathsOf(unstaged);
-                a.writeOptional(
-                    Capabilities.GIT_STAGE,
-                    obj("workspaceId", wid, "all", true, "paths", paths),
-                    r -> reload.run());
-              }));
-    }
-    a.gap(box, 14);
-    a.fill(box, unstagedHeader);
-    if (unstaged.isEmpty()) {
-      a.label(box, a.tr("工作区干净", "Working tree clean"));
-    } else {
-      for (JSONObject f : unstaged) {
-        String path = f.optString("path");
-        String st = f.optString("status", "M");
-        LinearLayout row = a.row();
-        a.pad(row, 4, 8);
-        int c = "D".equals(st) ? a.RED : a.waitColor;
-        TextView badge = a.pc.center(st, 12, c, true);
-        badge.setBackground(a.shape(a.pc.tint(c), 6));
-        a.pad(badge, 6, 3);
-        row.addView(badge);
-        a.pc.gap(row, 8);
-        TextView pathView = a.pc.line(path, 14, a.INK, false);
-        pathView.setTypeface(Typeface.MONOSPACE);
-        a.grow(row, pathView);
-        if (a.full() && a.capabilities.supports(Capabilities.GIT_STAGE)) {
-          row.addView(
-              a.button(
-                  a.tr("暂存", "Stage"),
-                  a.TINT,
-                  a.BLUE,
-                  () ->
-                      a.writeOptional(
-                          Capabilities.GIT_STAGE,
-                          obj("workspaceId", wid, "paths", new JSONArray().put(path)),
-                          r -> reload.run())));
-        }
-        a.fill(box, row);
-        a.pc.rule(box, 4);
-      }
-    }
+              () -> change(Capabilities.GIT_STAGE, unstaged)));
+    a.pc.section(box, tr("已暂存") + "  " + staged.size());
+    if (staged.isEmpty()) a.label(box, tr("没有已暂存的改动"));
+    boolean back = full && a.offers(Capabilities.GIT_UNSTAGE, wid);
+    for (JSONObject f : staged) file(f, back ? tr("取消暂存") : "", Capabilities.GIT_UNSTAGE);
+    // The computer checks the commit against this, so nothing unseen goes in.
+    if (!full || staged.isEmpty() || s.optString("revision").isEmpty()) return;
+    a.gap(box, 10);
+    EditText text = a.editor(tr("提交说明"));
+    text.setText(message);
+    a.pc.watch(text, m -> message = m);
+    a.fill(box, text);
+    a.gap(box, 8);
+    a.fill(
+        box,
+        a.button(
+            tr("提交已暂存的 %d 个文件", staged.size()),
+            a.BLUE,
+            a.WHITE,
+            () -> {
+              if (message.trim().isEmpty()) a.toast(tr("请填写提交说明"));
+              else commit(s);
+            }));
   }
 
-  private static List<JSONObject> extractChanges(JSONObject res, boolean wantStaged) {
-    List<JSONObject> out = new ArrayList<>();
-    JSONArray direct = res.optJSONArray(wantStaged ? "staged" : "unstaged");
-    if (direct == null && !wantStaged) direct = res.optJSONArray("changes");
-    if (direct != null) {
-      for (int i = 0; i < direct.length(); i++) {
-        JSONObject o = direct.optJSONObject(i);
-        if (o != null) out.add(o);
-        else {
-          String p = direct.optString(i);
-          if (!p.isEmpty()) out.add(obj("path", p, "status", "M"));
-        }
-      }
-    }
-    if (!wantStaged) {
-      JSONArray untracked = res.optJSONArray("untracked");
-      if (untracked != null) {
-        for (int i = 0; i < untracked.length(); i++) {
-          JSONObject o = untracked.optJSONObject(i);
-          if (o != null) out.add(obj("path", o.optString("path"), "status", "?"));
-          else {
-            String p = untracked.optString(i);
-            if (!p.isEmpty()) out.add(obj("path", p, "status", "?"));
+  // Show what changed rather than only have the computer refuse.
+  private void commit(JSONObject shown) {
+    a.query(
+        Capabilities.GIT_STATUS,
+        obj("workspaceId", wid),
+        now -> {
+          if (!Rules.stagedKey(now).equals(Rules.stagedKey(shown))) {
+            git(now);
+            a.toast(tr("电脑上的暂存内容或分支变了，请看过再提交"));
+            return;
           }
-        }
-      }
-    }
-    // Fallback if host uses a unified `files` array with `staged: bool`.
-    if (out.isEmpty()) {
-      JSONArray all = res.optJSONArray("files");
-      if (all != null) {
-        for (int i = 0; i < all.length(); i++) {
-          JSONObject o = all.optJSONObject(i);
-          if (o != null && o.optBoolean("staged") == wantStaged) out.add(o);
-        }
-      }
-    }
-    return out;
+          a.write(
+              Capabilities.GIT_COMMIT,
+              obj(
+                  "workspaceId",
+                  wid,
+                  "message",
+                  message.trim(),
+                  "branch",
+                  shown.optString("branch"),
+                  "revision",
+                  shown.optString("revision")),
+              r -> {
+                message = "";
+                done(tr("已提交"));
+              });
+        });
   }
 
-  private static JSONArray pathsOf(List<JSONObject> list) {
-    JSONArray arr = new JSONArray();
-    for (JSONObject o : list) arr.put(o.optString("path"));
-    return arr;
+  private void file(JSONObject f, String label, String method) {
+    String path = f.optString("path"), state = f.optString("status");
+    LinearLayout row = a.row(), text = a.column();
+    a.pad(row, 2, 7);
+    int slash = path.lastIndexOf('/');
+    a.fill(text, a.pc.line(path.substring(slash + 1), 15, a.INK, true));
+    String kind =
+        Rules.conflicted(state)
+            ? tr("有冲突")
+            : state.equals("??")
+                ? tr("新文件")
+                : state.indexOf('D') >= 0
+                    ? tr("删除")
+                    : state.indexOf('A') >= 0 ? tr("新增") : tr("修改");
+    a.fill(
+        text,
+        a.pc.line(kind + (slash > 0 ? " · " + path.substring(0, slash) : ""), 12, a.subtle, false));
+    a.grow(row, text);
+    if (!label.isEmpty()) {
+      TextView b =
+          a.button(
+              label, Color.TRANSPARENT, a.BLUE, () -> change(method, Collections.singletonList(f)));
+      b.setContentDescription(label + " " + path);
+      row.addView(b);
+    }
+    a.fill(box, row);
+    a.pc.rule(box, 0);
   }
 
-  // Pull Request Viewer & Merge
-  void openPr(String wid) {
-    if (!a.capabilities.supports(Capabilities.PR_GET)) return;
-    LinearLayout root = a.column();
-    LinearLayout content = a.column();
-    a.fill(root, content);
-
-    Runnable[] reload = new Runnable[1];
-    reload[0] =
-        () -> {
-          content.removeAllViews();
-          a.label(content, a.tr("正在读取 PR 信息…", "Loading Pull Request…"));
-          a.queryOptional(
-              Capabilities.PR_GET,
-              obj("workspaceId", wid),
-              res -> renderPr(content, wid, res, reload[0]),
-              null);
-        };
-
-    a.controls.sheet(a.name(wid) + " · PR", root);
-    reload[0].run();
+  private void change(String method, List<JSONObject> files) {
+    JSONArray paths = new JSONArray();
+    for (JSONObject f : files) if (paths.length() < Rules.MAX_STAGE) paths.put(f.optString("path"));
+    a.write(
+        method,
+        obj("workspaceId", wid, "paths", paths),
+        r -> done(method.equals(Capabilities.GIT_STAGE) ? tr("已暂存") : tr("已取消暂存")));
   }
 
-  private void renderPr(LinearLayout box, String wid, JSONObject res, Runnable reload) {
-    box.removeAllViews();
-    boolean found =
-        res.optBoolean("found", res.optInt("number", 0) > 0 || !res.optString("title").isEmpty());
-    if (!found) {
-      a.label(box, a.tr("当前分支暂无关联的 Pull Request", "No Pull Request found for this branch"));
-      a.fill(box, a.button(a.tr("刷新", "Refresh"), a.well, a.BLUE, reload));
-      return;
-    }
-    int number = res.optInt("number", 0);
-    String title = res.optString("title");
-    String state = res.optString("state", "OPEN").toUpperCase(Locale.ROOT);
-    boolean draft = res.optBoolean("draft");
-    String head = res.optString("head", res.optString("headBranch"));
-    String base = res.optString("base", res.optString("baseBranch"));
-    String author = res.optString("author");
-    String body = res.optString("body", res.optString("description"));
-    String url = res.optString("url");
-    int additions = res.optInt("additions", 0);
-    int deletions = res.optInt("deletions", 0);
-    int changedFiles = res.optInt("changedFiles", 0);
+  private void done(String what) {
+    a.toast(what);
+    status();
+  }
 
-    LinearLayout card = a.card(box);
-    LinearLayout statusRow = a.row();
-    int stateColor =
-        "MERGED".equals(state)
-            ? a.BLUE
-            : "CLOSED".equals(state) ? a.RED : draft ? a.MUTED : a.GREEN;
-    String stateLabel =
-        draft
-            ? a.tr("草稿", "Draft")
-            : "MERGED".equals(state)
-                ? a.tr("已合并", "Merged")
-                : "CLOSED".equals(state) ? a.tr("已关闭", "Closed") : a.tr("开放中", "Open");
-    TextView pill = a.pc.line(stateLabel, 12, stateColor, true);
-    pill.setBackground(a.shape(a.pc.tint(stateColor), 12));
-    a.pad(pill, 8, 4);
-    statusRow.addView(pill);
-    a.pc.gap(statusRow, 8);
-    if (number > 0) statusRow.addView(a.pc.line("#" + number, 14, a.subtle, true));
-    a.grow(statusRow, new Space(a));
-    statusRow.addView(a.button(a.tr("刷新", "Refresh"), a.well, a.BLUE, reload));
-    a.fill(card, statusRow);
-    a.gap(card, 8);
-    a.fill(card, a.text(title, 18, a.INK, true));
-    a.gap(card, 6);
-    if (!head.isEmpty() || !base.isEmpty()) {
-      TextView branches = a.pc.line(head + " → " + base, 13, a.subtle, false);
-      branches.setTypeface(Typeface.MONOSPACE);
-      a.fill(card, branches);
-    }
-    StringBuilder stats = new StringBuilder();
-    if (!author.isEmpty()) stats.append("@").append(author);
-    if (changedFiles > 0 || additions > 0 || deletions > 0) {
-      if (stats.length() > 0) stats.append(" · ");
-      stats
-          .append(changedFiles)
-          .append(a.tr(" 个文件 ", " files "))
-          .append("+")
-          .append(additions)
-          .append(" −")
-          .append(deletions);
-    }
-    if (stats.length() > 0) a.label(card, stats.toString());
+  void openPRs() {
+    pulls();
+    a.controls.page(a.name(wid) + " · PR", box, null);
+  }
 
+  private void pulls() {
+    if (box.getChildCount() == 0) a.label(box, tr("正在读取…"));
+    a.query(
+        Capabilities.PR_LIST,
+        obj("workspaceId", wid),
+        r -> {
+          box.removeAllViews();
+          List<JSONObject> prs = rows(r, "prs");
+          if (prs.isEmpty()) a.label(box, tr("没有打开的 PR"));
+          for (JSONObject pr : prs) {
+            a.pc.listRow(
+                box,
+                a.pc.icon(R.drawable.ic_git, 24, pr.optBoolean("isDraft") ? a.subtle : a.GREEN),
+                "#" + pr.optInt("number") + " " + pr.optString("title"),
+                route(pr),
+                pr.optBoolean("isDraft") ? tr("草稿") : "",
+                "",
+                false,
+                () -> pull(pr, r.optBoolean("checksBase")));
+            a.pc.rule(box, 36);
+          }
+          a.gap(box, 8);
+          a.fill(box, a.button(tr("刷新"), a.well, a.BLUE, this::pulls));
+        },
+        p -> failed(p, this::pulls));
+  }
+
+  private static String route(JSONObject pr) {
+    return pr.optString("headRefName") + " → " + pr.optString("baseRefName");
+  }
+
+  private static String checks(JSONObject pr) {
+    String review =
+        pr.optString("reviewDecision").equals("APPROVED")
+            ? tr("审查已通过")
+            : pr.optString("reviewDecision").equals("CHANGES_REQUESTED")
+                ? tr("审查要求修改")
+                : pr.optString("reviewDecision").equals("REVIEW_REQUIRED") ? tr("等待审查") : "";
+    String merge =
+        pr.optString("mergeable").equals("CONFLICTING")
+            ? tr("与目标分支有冲突")
+            : pr.optString("mergeable").equals("MERGEABLE") ? tr("没有冲突") : "";
+    return review + (review.isEmpty() || merge.isEmpty() ? "" : " · ") + merge;
+  }
+
+  private void pull(JSONObject pr, boolean checksBase) {
+    LinearLayout v = a.column();
+    TextView title = a.text(pr.optString("title"), 20, a.INK, true);
+    a.fill(v, title);
+    a.label(v, route(pr));
+    if (pr.optBoolean("isDraft")) a.label(v, tr("草稿"));
+    if (!checks(pr).isEmpty()) a.label(v, checks(pr));
     LinearLayout actions = a.row();
-    if (AppUpdater.isSafeHttpsUrl(url)) {
-      actions.addView(
-          a.button(
-              a.tr("在浏览器打开", "Open in browser"),
-              a.well,
-              a.BLUE,
-              () -> {
-                try {
-                  a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                } catch (Exception e) {
-                  a.toast(a.tr("无法打开链接", "Cannot open link"));
-                }
-              }));
+    actions.setGravity(Gravity.START);
+    actions.addView(
+        a.button(tr("在浏览器中查看"), a.well, a.BLUE, () -> a.diagnostics.open(pr.optString("url"))));
+    if (a.full()
+        && checksBase
+        && !pr.optBoolean("isDraft")
+        && !pr.optString("mergeable").equals("CONFLICTING")) {
       a.pc.gap(actions, 8);
+      actions.addView(a.button(tr("合并…"), a.TINT, a.BLUE, () -> merge(pr)));
     }
-    boolean canMerge =
-        a.full()
-            && "OPEN".equals(state)
-            && !draft
-            && a.capabilities.supports(Capabilities.PR_MERGE);
-    if (canMerge) {
-      actions.addView(
-          a.button(
-              a.tr("合并 PR", "Merge PR"),
-              a.BLUE,
-              a.WHITE,
-              () ->
-                  a.controls.select(
-                      a.tr("选择合并方式", "Merge method"),
-                      Arrays.asList(
-                          a.tr("合并提交 (Merge)", "Create a merge commit"),
-                          a.tr("压缩合并 (Squash)", "Squash and merge"),
-                          a.tr("变基合并 (Rebase)", "Rebase and merge")),
-                      idx -> {
-                        String method = idx == 1 ? "squash" : idx == 2 ? "rebase" : "merge";
-                        a.controls.confirm(
-                            a.tr("确认合并 PR #" + number + "？", "Merge PR #" + number + "?"),
-                            title + " (" + method + ")",
-                            () ->
-                                a.writeOptional(
-                                    Capabilities.PR_MERGE,
-                                    obj(
-                                        "workspaceId",
-                                        wid,
-                                        "number",
-                                        number,
-                                        "method",
-                                        method),
-                                    r -> {
-                                      a.toast(a.tr("PR 已合并", "PR merged"));
-                                      reload.run();
-                                    }));
-                      })));
-    }
-    if (actions.getChildCount() > 0) {
-      a.gap(card, 8);
-      a.fill(card, actions);
-    }
+    a.fill(v, actions);
+    a.gap(v, 12);
+    a.reader.prose(v, pr.optString("body").isEmpty() ? tr("没有说明") : pr.optString("body"));
+    a.controls.page("#" + pr.optInt("number"), v, null);
+  }
 
-    if (!body.isEmpty()) {
-      a.pc.section(box, a.tr("说明", "Description"));
-      LinearLayout descCard = a.card(box);
-      a.reader.prose(descCard, body);
-    }
+  private void merge(JSONObject pr) {
+    List<String> names = Arrays.asList(tr("合并提交"), tr("压缩合并"), tr("变基合并"));
+    String[] kinds = {"merge", "squash", "rebase"};
+    a.controls.select(
+        tr("合并方式"),
+        names,
+        i ->
+            a.controls.confirm(
+                tr("合并 #%d？", pr.optInt("number")),
+                pr.optString("title")
+                    + "\n"
+                    + route(pr)
+                    + "\n"
+                    + names.get(i)
+                    + " · "
+                    + pr.optString("headRefOid")
+                        .substring(0, Math.min(8, pr.optString("headRefOid").length()))
+                    + "\n"
+                    + tr("合并后无法在手机上撤销。"),
+                () -> confirmed(pr, kinds[i])));
+  }
 
-    List<JSONObject> checks = rows(res, "checks");
-    if (!checks.isEmpty()) {
-      a.pc.section(box, a.tr("检查  " + checks.size(), "Checks  " + checks.size()));
-      LinearLayout cCard = a.card(box);
-      for (JSONObject c : checks) {
-        String conclusion = c.optString("conclusion", c.optString("status", "")).toLowerCase(Locale.ROOT);
-        int dotColor =
-            conclusion.matches("success|pass|passed")
-                ? a.GREEN
-                : conclusion.matches("failure|failed|error|cancelled|timed_out")
-                    ? a.RED
-                    : a.waitColor;
-        LinearLayout row = a.row();
-        a.pad(row, 2, 6);
-        row.addView(a.pc.line("●", 12, dotColor, true));
-        a.pc.gap(row, 8);
-        a.grow(row, a.pc.line(c.optString("name"), 14, a.INK, false));
-        row.addView(a.pc.line(conclusion, 12, a.subtle, false));
-        a.fill(cCard, row);
-      }
-    }
-
-    List<JSONObject> reviews = rows(res, "reviews");
-    if (!reviews.isEmpty()) {
-      a.pc.section(box, a.tr("评审  " + reviews.size(), "Reviews  " + reviews.size()));
-      LinearLayout rCard = a.card(box);
-      for (JSONObject r : reviews) {
-        a.fill(
-            rCard,
-            a.text(
-                r.optString("author") + " · " + r.optString("state"),
-                14,
-                a.INK,
-                true));
-        if (!r.optString("body").isEmpty()) a.label(rCard, r.optString("body"));
-      }
-    }
+  // The computer checks the source commit and the target branch once more.
+  private void confirmed(JSONObject pr, String kind) {
+    a.query(
+        Capabilities.PR_LIST,
+        obj("workspaceId", wid),
+        r -> {
+          if (!Rules.samePR(pr, r.optJSONArray("prs"))) {
+            a.controls.close();
+            a.toast(tr("PR 有新变化，没有合并。请重新打开查看"));
+            return;
+          }
+          a.write(
+              Capabilities.PR_MERGE,
+              obj(
+                  "workspaceId",
+                  wid,
+                  "number",
+                  pr.optInt("number"),
+                  "head",
+                  pr.optString("headRefOid"),
+                  "base",
+                  pr.optString("baseRefName"),
+                  "strategy",
+                  kind,
+                  "confirmed",
+                  true),
+              done -> {
+                a.controls.close();
+                a.toast(tr("已合并 #%d", pr.optInt("number")));
+              });
+        });
   }
 }

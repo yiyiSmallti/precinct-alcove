@@ -14,14 +14,18 @@ final class TerminalPrefs {
     final String label;
     final String bytes;
     final boolean enter;
-    final boolean visible;
 
-    CustomKey(String id, String label, String bytes, boolean enter, boolean visible) {
+    CustomKey(String id, String label, String bytes, boolean enter) {
       this.id = (id == null || id.isEmpty()) ? UUID.randomUUID().toString() : id;
       this.label = label == null ? "" : label;
       this.bytes = bytes == null ? "" : bytes;
       this.enter = enter;
-      this.visible = visible;
+    }
+
+    // Runs something in the shell, so it is confirmed first.
+    boolean runs() {
+      String typed = bytes.startsWith("\033") ? bytes.substring(1) : bytes;
+      return enter || typed.length() > 1 && (typed.indexOf('\r') >= 0 || typed.indexOf('\n') >= 0);
     }
 
     String payload() {
@@ -29,8 +33,7 @@ final class TerminalPrefs {
     }
 
     JSONObject toJson() {
-      return Remote.obj(
-          "id", id, "label", label, "bytes", bytes, "enter", enter, "visible", visible);
+      return Remote.obj("id", id, "label", label, "bytes", bytes, "enter", enter);
     }
 
     static CustomKey fromJson(JSONObject o) {
@@ -38,8 +41,7 @@ final class TerminalPrefs {
       String label = o.optString("label").trim();
       String bytes = o.optString("bytes");
       if (label.isEmpty() || (bytes.isEmpty() && !o.optBoolean("enter"))) return null;
-      return new CustomKey(
-          o.optString("id"), label, bytes, o.optBoolean("enter"), o.optBoolean("visible", true));
+      return new CustomKey(o.optString("id"), label, bytes, o.optBoolean("enter"));
     }
   }
 
@@ -49,18 +51,18 @@ final class TerminalPrefs {
 
   static List<CustomKey> presets() {
     List<CustomKey> out = new ArrayList<>();
-    out.add(new CustomKey("preset-ctrl-d", "Ctrl+D", "\004", false, true));
-    out.add(new CustomKey("preset-ctrl-z", "Ctrl+Z", "\032", false, true));
-    out.add(new CustomKey("preset-ctrl-l", "Ctrl+L", "\014", false, true));
-    out.add(new CustomKey("preset-ctrl-a", "Ctrl+A", "\001", false, true));
-    out.add(new CustomKey("preset-ctrl-e", "Ctrl+E", "\005", false, true));
-    out.add(new CustomKey("preset-ctrl-r", "Ctrl+R", "\022", false, true));
-    out.add(new CustomKey("preset-shift-tab", "Shift+Tab", "\033[Z", false, true));
-    out.add(new CustomKey("preset-alt-enter", "Alt+Enter", "\033\r", false, true));
-    out.add(new CustomKey("preset-home", "Home", "\033[H", false, true));
-    out.add(new CustomKey("preset-end", "End", "\033[F", false, true));
-    out.add(new CustomKey("preset-pgup", "PgUp", "\033[5~", false, true));
-    out.add(new CustomKey("preset-pgdn", "PgDn", "\033[6~", false, true));
+    out.add(new CustomKey("preset-ctrl-d", "Ctrl+D", "\004", false));
+    out.add(new CustomKey("preset-ctrl-z", "Ctrl+Z", "\032", false));
+    out.add(new CustomKey("preset-ctrl-l", "Ctrl+L", "\014", false));
+    out.add(new CustomKey("preset-ctrl-a", "Ctrl+A", "\001", false));
+    out.add(new CustomKey("preset-ctrl-e", "Ctrl+E", "\005", false));
+    out.add(new CustomKey("preset-ctrl-r", "Ctrl+R", "\022", false));
+    out.add(new CustomKey("preset-shift-tab", "Shift+Tab", "\033[Z", false));
+    out.add(new CustomKey("preset-alt-enter", "Alt+Enter", "\033\r", false));
+    out.add(new CustomKey("preset-home", "Home", "\033[H", false));
+    out.add(new CustomKey("preset-end", "End", "\033[F", false));
+    out.add(new CustomKey("preset-pgup", "PgUp", "\033[5~", false));
+    out.add(new CustomKey("preset-pgdn", "PgDn", "\033[6~", false));
     return out;
   }
 
@@ -134,6 +136,22 @@ final class TerminalPrefs {
         out.append(c);
       }
     }
+    return out.toString();
+  }
+
+  // The inverse of decodeKeySpec, so a saved key can be shown and edited.
+  static String display(String bytes) {
+    if (bytes.length() == 1 && bytes.charAt(0) >= 1 && bytes.charAt(0) <= 26)
+      return "^" + (char) ('A' + bytes.charAt(0) - 1);
+    StringBuilder out = new StringBuilder();
+    for (char c : bytes.toCharArray())
+      if (c == '\\') out.append("\\\\");
+      else if (c == '\033') out.append("\\e");
+      else if (c == '\r') out.append("\\r");
+      else if (c == '\n') out.append("\\n");
+      else if (c == '\t') out.append("\\t");
+      else if (c < 32 || c == 127) out.append(String.format("\\x%02x", (int) c));
+      else out.append(c);
     return out.toString();
   }
 }
