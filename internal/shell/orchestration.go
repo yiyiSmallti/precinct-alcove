@@ -3,7 +3,10 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -78,7 +81,7 @@ func (s *Shell) StartTerminal(ctx context.Context, start app.TerminalStart) erro
 		s.launchTerminal(v, tk, false, false, "")
 	})
 	if ts == nil {
-		return errors.New("找不到工作区")
+		return errors.New(tx("找不到工作区"))
 	}
 	s.App.BroadcastTerminalStateChanged("terminal.created")
 	for waits := 0; ; {
@@ -89,7 +92,7 @@ func (s *Shell) StartTerminal(ctx context.Context, start app.TerminalStart) erro
 				up = true
 			case ts.launching:
 			case ts.missing:
-				why = "登录 shell 里找不到 " + start.Program
+				why = fmt.Sprintf(tx("登录 shell 里找不到 %s"), start.Program)
 			case ts.err != "":
 				why = ts.err
 			case ts.starts > 0:
@@ -174,7 +177,7 @@ func (s *Shell) CloseTerminal(_ context.Context, ws, id string) error {
 		if tk := s.localTerm(ws, id); tk != nil {
 			if tk.term.term == nil && tk.term.launching {
 				tk.term.gen++ // what is starting must not come up
-				tk.term.launching, tk.term.err = false, "已停止"
+				tk.term.launching, tk.term.err = false, tx("已停止")
 				return
 			}
 			s.hangUp(s.views[ws], tk)
@@ -208,9 +211,105 @@ func (s *Shell) pickedModel(tk *taskView) (m catalog.Model, effort string, ok bo
 func (s *Shell) pickedModelLabel(c *ui.Context, pal *palette, m catalog.Model, effort string) {
 	name := modelTitle(m)
 	if len(m.Efforts) > 0 {
-		name += " · 思考 " + effortName(effort)
+		name += fmt.Sprintf(tx(" · 思考 %s"), effortName(effort))
 	}
-	ui.Text(c, name).FontSize(12).TextColor(pal.subtle).SingleLine().MinWidth(0).Ellipsis("…").Tooltip("这个会话开始时指定了模型，换设置里的模型不影响它。")
+	ui.Text(c, name).FontSize(12).TextColor(pal.subtle).SingleLine().MinWidth(0).Ellipsis("…").Tooltip(tx("这个会话开始时指定了模型，换设置里的模型不影响它。"))
+}
+
+// panelTaskForDisplay translates the fixed words of an orchestration panel
+// task at display: the app builds its rows in Chinese, as the scheduler's
+// queue and cards do.
+func panelTaskForDisplay(t app.PanelTask) app.PanelTask {
+	if t.Plugin != app.OrchestrationPlugin {
+		return t
+	}
+	if len(t.Actions) > 0 {
+		actions := slices.Clone(t.Actions)
+		for i := range actions {
+			switch actions[i].ID {
+			case "close", "stop", "retry", "approve", "reject":
+				actions[i].Label = tx(actions[i].Label)
+			}
+		}
+		t.Actions = actions
+	}
+	if t.Detail != "" {
+		t.Detail = orchDetailWords(t.Detail)
+	}
+	return t
+}
+
+// orchDetailWords translates each fixed part of an orchestration task's
+// detail; names, models and what a worker said keep their own words.
+func orchDetailWords(text string) string {
+	if rest, ok := strings.CutPrefix(text, "任务「"); ok {
+		if title, tail, ok := strings.Cut(rest, "」要先作决定：\n\n"); ok {
+			return fmt.Sprintf(tx("任务「%s」要先作决定：\n\n%s"), title, tail)
+		}
+	}
+	if rest, ok := strings.CutPrefix(text, "编排运行，完成 "); ok {
+		if mid, ok := strings.CutSuffix(rest, " 个任务。"); ok {
+			if a, b, ok := strings.Cut(mid, " / "); ok {
+				if done, e1 := strconv.Atoi(a); e1 == nil {
+					if total, e2 := strconv.Atoi(b); e2 == nil {
+						return fmt.Sprintf(tx("编排运行，完成 %d / %d 个任务。"), done, total)
+					}
+				}
+			}
+		}
+	}
+	parts := strings.Split(text, "\n\n")
+	for i, part := range parts {
+		parts[i] = orchDetailPart(part)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func orchDetailPart(part string) string {
+	switch part {
+	case "等待前置任务完成。":
+		return tx("等待前置任务完成。")
+	case "前置都已完成，等主控派发。":
+		return tx("前置都已完成，等主控派发。")
+	case "被挡住，等决定。":
+		return tx("被挡住，等决定。")
+	case "执行者在等你处理，打开它的会话查看。":
+		return tx("执行者在等你处理，打开它的会话查看。")
+	}
+	if rest, ok := strings.CutPrefix(part, "它问主控："); ok {
+		return fmt.Sprintf(tx("它问主控：%s"), rest)
+	}
+	if rest, ok := strings.CutPrefix(part, "进度："); ok {
+		return fmt.Sprintf(tx("进度：%s"), rest)
+	}
+	if rest, ok := strings.CutPrefix(part, "执行者："); ok {
+		return orchWorkerWords(rest)
+	}
+	if why, ok := strings.CutSuffix(part, "。"); ok {
+		return fmt.Sprintf(tx("%s。"), reasonText(why))
+	}
+	return part
+}
+
+func orchWorkerWords(rest string) string {
+	fields := strings.Split(rest, "，")
+	agent, model, effort := fields[0], "", ""
+	for _, f := range fields[1:] {
+		if v, ok := strings.CutPrefix(f, "模型 "); ok {
+			model = v
+		} else if v, ok := strings.CutPrefix(f, "推理强度 "); ok {
+			effort = v
+		}
+	}
+	switch {
+	case model != "" && effort != "":
+		return fmt.Sprintf(tx("执行者：%s，模型 %s，推理强度 %s"), agent, model, effort)
+	case model != "":
+		return fmt.Sprintf(tx("执行者：%s，模型 %s"), agent, model)
+	case effort != "":
+		return fmt.Sprintf(tx("执行者：%s，推理强度 %s"), agent, effort)
+	}
+	return fmt.Sprintf(tx("执行者：%s"), agent)
 }
 
 // CLIModels are the models an installed agent offers (agent models).
@@ -308,18 +407,18 @@ func (s *Shell) ShowSession(ws, id string) error {
 			return
 		}
 		if s.isRemote() {
-			err = errors.New("窗口正在看另一台设备，先切回本机")
+			err = errors.New(tx("窗口正在看另一台设备，先切回本机"))
 			return
 		}
 		v := s.localView(ws)
 		switch {
 		case v == nil:
-			err = errors.New("找不到工作区")
+			err = errors.New(tx("找不到工作区"))
 		case id == "":
 			v.current = ""
 			s.focus(ws)
 		case v.tasks[id] == nil:
-			err = errors.New("窗口里没有这个会话")
+			err = errors.New(tx("窗口里没有这个会话"))
 		default:
 			s.openTask(v, id)
 		}
@@ -367,14 +466,14 @@ func (s *Shell) orchestrationControls(c *ui.Context, task *app.PanelTask) {
 		return
 	}
 	ui.Row(c).Gap(8).Wrap().Children(func() {
-		if v != nil && smallButton(c, btnSecondary, "打开执行者会话").Clicked() {
+		if v != nil && smallButton(c, btnSecondary, tx("打开执行者会话")).Clicked() {
 			s.openTask(v, task.Session)
 		}
 		for _, a := range task.Actions {
-			key, label := "orch:"+task.ID+":"+a.ID, a.Label
+			key, label := "orch:"+task.ID+":"+a.ID, tx(a.Label)
 			ends := a.Style == "danger"
 			if ends && s.danger.waiting(key) {
-				label = "确认" + label
+				label = fmt.Sprintf(tx("确认%s"), label)
 			}
 			if rowButton(c, a.Style, label, true).Key(key).Clicked() && (!ends || s.danger.press(key)) {
 				s.PanelActionClick(task.Plugin, task.ID, a.ID)

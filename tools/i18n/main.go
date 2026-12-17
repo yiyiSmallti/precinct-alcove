@@ -50,6 +50,7 @@ var tables = map[string]string{
 	"shell/diffview.go":               "diffStatusLabels",
 	"shell/language.go":               "terminalStartup",
 	"shell/terminals.go":              "remoteTerminalErr codexWaits agyWaits",
+	"shell/plugins.go":                "knownPluginNames",
 }
 
 // promptTables hold {label, prompt} rows: only the label is UI copy.

@@ -894,7 +894,7 @@ func (s *Shell) packageTitle(name string) string {
 		return r.Title
 	}
 	if title := knownPluginNames[name]; title != "" {
-		return title
+		return tx(title)
 	}
 	return displayName(name)
 }
@@ -947,7 +947,7 @@ func (s *Shell) SoulChanged() {
 // first-party plugin's name in the interface, else its package name.
 func knownPluginTitle(pkg string) string {
 	if title := knownPluginNames[pkg]; title != "" {
-		return title
+		return tx(title)
 	}
 	return displayName(pkg)
 }
