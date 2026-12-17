@@ -154,6 +154,30 @@ func TestDictationCancel(t *testing.T) {
 	})
 }
 
+// Close ends what is under way wherever it is, waits for it, and takes no more.
+func TestDictationClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench()
+		defer time.Sleep(time.Second) // the last tick of the level
+		b.work = time.Hour
+		b.Start(DictationRequest{}, false)
+		synctest.Wait()
+		if b.CancelOpening() {
+			t.Fatal("the microphone was open")
+		}
+		b.mic.feed(1, true)
+		b.Stop()
+		b.want(t, PhaseTranscribing, 0)
+		at := time.Now()
+		b.Close(time.Minute)
+		ended := time.Since(at) < time.Second
+		b.want(t, PhaseIdle, 0)
+		if !ended || b.Start(DictationRequest{}, false) {
+			t.Fatalf("ended %v, or began again", ended)
+		}
+	})
+}
+
 func TestDictationRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBench()

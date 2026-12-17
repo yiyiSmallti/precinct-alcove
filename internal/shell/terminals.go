@@ -1895,7 +1895,7 @@ func (s *Shell) UpdateReady() string {
 }
 
 // HangUpTerminals ends every running terminal session, keeping each one's
-// scrollback and record, before Alcove quits.
+// scrollback and record, and the dictation under way, before Alcove quits.
 func (s *Shell) HangUpTerminals() {
 	// From here the window's UI thread may be the one waiting below: what
 	// the followers post runs at once instead of queueing behind it.
@@ -1924,7 +1924,12 @@ func (s *Shell) HangUpTerminals() {
 			}
 		}
 	})
+	voice := s.voice.dict
 	s.mu.Unlock()
+	if voice != nil {
+		voice.Close(voiceCloseTimeout)
+	}
+	s.dropBrowserTemp()
 	emulator.Shutdown(5 * time.Second)
 	// Each follower reads its transcript a last time and exports the end of
 	// its session (counted in saves) before it returns; bounded, so a stuck

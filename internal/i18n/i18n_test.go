@@ -41,8 +41,8 @@ func TestLanguagePreference(t *testing.T) {
 	defer Set("zh")
 	root := t.TempDir()
 	path := filepath.Join(root, "ui-language.json")
-	if err := Load(root); err != nil || Preference() != System {
-		t.Fatal(err, Preference())
+	if err := Load(root); err != nil || Language() != "zh" {
+		t.Fatal(err, Language())
 	}
 	original := []byte(`{"language":"zh","future":{"enabled":true}}`)
 	if err := os.WriteFile(path, original, 0600); err != nil {

@@ -92,7 +92,7 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 		if sourceText(c, fmt.Sprintf("%s (%d)", label, len(files))).FontWeight(600).Label(key).Cursor(ui.CursorPointer).Focusable().Clicked() {
 			p.collapsed[key] = !p.collapsed[key]
 		}
-		p.fileActions(c, staged, dir, files, true)
+		p.fileActions(c, pal, staged, dir, files, true)
 	})
 	if p.collapsed[key] {
 		return
@@ -141,7 +141,7 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 			if f.Submodule && p.repo.CanOpenSubmodules() && smallButton(c, btnGhost, "进入").Label("进入子模块 "+f.Path).Clicked() {
 				p.enter(st, f)
 			}
-			p.fileActions(c, staged, f.Path, children, false)
+			p.fileActions(c, pal, staged, f.Path, children, false)
 		})
 	}
 	if n < len(order) && smallButton(c, btnGhost, "显示更多文件").Clicked() {
@@ -149,7 +149,7 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 	}
 }
 
-func (p *sourcePanel) fileActions(c *ui.Context, staged bool, name string, files []gitops.Change, bulk bool) {
+func (p *sourcePanel) fileActions(c *ui.Context, pal *palette, staged bool, name string, files []gitops.Change, bulk bool) {
 	if p.readOnly {
 		return
 	}
@@ -171,7 +171,12 @@ func (p *sourcePanel) fileActions(c *ui.Context, staged bool, name string, files
 		name = "全部"
 		label = "全部" + label
 	}
-	if len(paths) > 0 && smallButton(c, btnGhost, label).Label(sourceLabels[a]+" "+name).Clicked() {
+	// Icons, so a narrow panel keeps its room for the file names.
+	icon := icPlus
+	if staged {
+		icon = icMinus
+	}
+	if len(paths) > 0 && smallIconButton(c, pal, icon, label).Label(sourceLabels[a]+" "+name).Shrink(0).Clicked() {
 		p.request(gitops.Request{Action: a, Paths: paths})
 	}
 	if len(discard) > 0 {
@@ -182,7 +187,7 @@ func (p *sourcePanel) fileActions(c *ui.Context, staged bool, name string, files
 		if bulk {
 			title += fmt.Sprintf("（%d 个文件）", len(discard))
 		}
-		if removalButton(c, "丢弃").Label(title).Tooltip(title).Clicked() {
+		if smallIconButton(c, pal, icTrash, title).Shrink(0).Clicked() {
 			p.request(gitops.Request{Action: d, Paths: discard})
 		}
 	}

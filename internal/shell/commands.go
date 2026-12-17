@@ -314,6 +314,12 @@ func (s *Shell) commands() []command {
 		s.deskCommands(v, add)
 		if !s.isRemote() {
 			add(command{key: "source-control", icon: icBranch, title: tx("源代码管理"), alias: tx("Git 分支 提交 暂存"), run: func() { s.openKind(v, v.tasks[v.current], tabSource) }})
+			if s.emulatorHere() {
+				add(command{key: "emulator", icon: icDevice, title: tx("模拟器"), alias: "iOS Android emulator simulator", run: func() {
+					s.sideOf(v).treeOn = false
+					s.sideOpen(v, sideTab{kind: tabEmulator, id: string(tabEmulator)})
+				}})
+			}
 		}
 		label := tx("收起右栏")
 		if !s.sideShown(v) {

@@ -2106,5 +2106,12 @@
   "，请勿转发。": ", do not share it.",
   "，请查收邮件": ". Check your inbox.",
   "；插件发起的任务也能要这一档。": ". Plugin tasks may also request this level.",
-  "；这个任务直接在工作区文件夹里执行，同一工作区的任务按顺序执行。": ". Tasks run directly in this folder, one at a time."
+  "；这个任务直接在工作区文件夹里执行，同一工作区的任务按顺序执行。": ". Tasks run directly in this folder, one at a time.",
+  "Agent 操作之后，网页要下载一个文件。允许保存吗？": "After the agent used this page, it wants to download a file. Save it?",
+  "允许 Agent 读取此站点的本地存储？其中可能包含登录凭证。": "Allow the agent to read this site's local storage? It may contain sign-in credentials.",
+  "允许 Agent 读取此页面的会话存储？其中可能包含登录凭证。": "Allow the agent to read this page's session storage? It may contain sign-in credentials.",
+  "听写时的输入框已经不在了，文字已复制到剪贴板": "The box you dictated into is gone. The text was copied to the clipboard.",
+  "已拦下": "Blocked",
+  "未开启": "Off",
+  "等待确认": "Waiting for confirmation"
 }

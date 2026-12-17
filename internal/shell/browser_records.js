@@ -23,6 +23,12 @@
   }
   addEventListener('error', e => add('error', [e.message]))
   addEventListener('unhandledrejection', e => add('promise', [e.reason]))
+  // When the user's own hand was last on the page: a script's events, the
+  // Agent's too, are not trusted. A page cannot set it.
+  const now = Date.now
+  let touched = 0
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, e => { if (e.isTrusted) touched = now() }, true)
+  Object.defineProperty(window, '__alcoveTouched', { get: () => touched })
   // Read Resource Timing without changing fetch/XHR or consuming response bodies.
   window.__alcoveRecords = (panel, clear) => {
     if (panel === 'console') {

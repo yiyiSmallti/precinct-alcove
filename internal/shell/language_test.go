@@ -28,7 +28,7 @@ func TestLanguagePicker(t *testing.T) {
 	}
 	click("外观")
 	click("简体中文")
-	click("English")
+	click("English (preview)")
 	if !tt.HasText("Appearance") || !tt.HasText("Language") || s.Lang != "en" {
 		t.Fatal(tt.Texts(), s.Lang)
 	}
@@ -48,7 +48,7 @@ func TestLanguagePicker(t *testing.T) {
 		t.Fatal("missing board command")
 	}
 	click("Appearance")
-	click("English")
+	click("English (preview)")
 	click("简体中文")
 	if !tt.HasText("外观") || s.Lang != "zh" {
 		t.Fatal(tt.Texts())

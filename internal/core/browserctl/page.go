@@ -64,8 +64,13 @@ func Run(ctx context.Context, p Page, c Command, approvedURL string) (any, error
 		if approvedURL == "" {
 			return nil, errors.New("脚本需要用户确认")
 		}
-		// Run as it was reviewed: an expression, or the body of a function.
-		v, err := p.EvalContext(ctx, c.Expression)
+		v, err := p.EvalContext(ctx, reviewedExpr(c.Expression, approvedURL))
+		if err != nil && strings.HasPrefix(err.Error(), "SyntaxError") {
+			// Not an expression: the body of a function. It failed to
+			// compile, so nothing ran twice; what a script throws has the
+			// host's own prefix.
+			v, err = p.EvalContext(ctx, reviewedBody(c.Expression, approvedURL))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -95,6 +100,20 @@ func Run(ctx context.Context, p Page, c Command, approvedURL string) (any, error
 		approvedURL = c.ExpectURL
 	}
 	return p.EvalContext(ctx, script(pageScript, c.Op, c, files, approvedURL))
+}
+
+// reviewedExpr runs an expression as it was reviewed, on the page it was
+// reviewed for; reviewedBody a function's body.
+func reviewedExpr(code, approvedURL string) string {
+	return "(async () => { " + onlyAt(approvedURL) + " return (\n" + strings.TrimRight(code, " \t\r\n;") + "\n) })()"
+}
+
+func reviewedBody(code, approvedURL string) string {
+	return onlyAt(approvedURL) + "\n" + code
+}
+
+func onlyAt(approvedURL string) string {
+	return script(`(url) => { if (location.href !== new URL(url).href) throw Error('页面已变化，脚本没有执行') }`, approvedURL) + ";"
 }
 
 func wait(ctx context.Context, p Page, c Command, approvedURL string) (any, error) {
