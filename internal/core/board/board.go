@@ -120,8 +120,6 @@ type Card struct {
 	State       string       `json:"state"`
 	Question    string       `json:"question,omitempty"`
 	ParentID    string       `json:"parentId,omitempty"`
-	// DependsOn are the scheduler tasks it starts after, on its home device.
-	DependsOn   []string     `json:"dependsOn,omitempty"`
 	Depth       int          `json:"depth"`
 	Order       int          `json:"order,omitempty"`
 	Due         *time.Time   `json:"due,omitempty"`

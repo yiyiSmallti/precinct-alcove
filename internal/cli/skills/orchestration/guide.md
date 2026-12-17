@@ -60,6 +60,16 @@ ALCOVE orchestration gate-create --task <任务 ID> --question "<要决定什么
 
 任务在得到答复前不会派发，已经在排队的派发也会等。执行者已经开工的任务不能再设，先 `worker-stop` 停掉它。用户在 Alcove 的「待处理」里直接选，你会被叫醒；用户在对话里告诉你的，用 `gate-resolve --id <ID> --resolution "<决定>"` 记下。
 
+## 主控：调整先后
+
+```text
+ALCOVE orchestration task-depend --task <任务 ID> --on <前置任务 ID>
+ALCOVE orchestration task-undepend --task <任务 ID> --on <前置任务 ID>
+ALCOVE orchestration task-graph
+```
+
+前置没完成的任务不会派发；已经排队的派发会等前置做完再自动开始。会成环的依赖不加，返回 `dependency_cycle`。前置失败了，先决定是重做它还是用 `task-undepend` 去掉。
+
 ## 出问题时
 
 - `worker-stop --dispatch <ID>`：停掉它和它派出的执行者，任务回到就绪。只停你派的。
