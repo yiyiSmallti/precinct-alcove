@@ -34,6 +34,9 @@ var keyNames = func() map[ui.Key]string {
 }()
 
 func (k chord) validate() error {
+	if k.isDoubleTap() && slices.Contains([]ui.Modifiers{ui.Shift, ui.Alt, ui.Cmd, ui.Ctrl}, k.mods) {
+		return nil
+	}
 	if keyNames[k.key] == "" || k.mods & ^(ui.Shift|ui.Alt|ui.Cmd|ui.Ctrl) != 0 {
 		return fmt.Errorf("%s", tx("不支持这个按键"))
 	}
@@ -84,21 +87,31 @@ func (k chord) takenByInput() bool {
 	return false
 }
 
+func parseModifier(name string) ui.Modifiers {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "mod", "cmd", "command":
+		return ui.Cmd
+	case "ctrl", "control":
+		return ui.Ctrl
+	case "alt", "option":
+		return ui.Alt
+	case "shift":
+		return ui.Shift
+	}
+	return 0
+}
+
 func parseChord(str string) (chord, error) {
 	var k chord
 	parts := strings.Split(str, "+")
-	for _, part := range parts[:len(parts)-1] {
-		var mod ui.Modifiers
-		switch strings.ToLower(strings.TrimSpace(part)) {
-		case "mod", "cmd", "command":
-			mod = ui.Cmd
-		case "ctrl", "control":
-			mod = ui.Ctrl
-		case "alt", "option":
-			mod = ui.Alt
-		case "shift":
-			mod = ui.Shift
+	if len(parts) == 2 && strings.EqualFold(strings.TrimSpace(parts[0]), "DoubleTap") {
+		if k = doubleTap(parseModifier(parts[1])); k.mods == 0 {
+			return chord{}, fmt.Errorf(tx("无效的修饰键 %q"), parts[1])
 		}
+		return k, nil
+	}
+	for _, part := range parts[:len(parts)-1] {
+		mod := parseModifier(part)
 		if mod == 0 || k.mods&mod != 0 {
 			return chord{}, fmt.Errorf(tx("无效的修饰键 %q"), part)
 		}
@@ -109,6 +122,9 @@ func parseChord(str string) (chord, error) {
 			k.key = key
 			break
 		}
+	}
+	if k.key == ui.KeyUnknown {
+		return chord{}, fmt.Errorf("%s", tx("不支持这个按键"))
 	}
 	return k, k.validate()
 }
@@ -139,6 +155,12 @@ func (k chord) format(display bool) string {
 	add(ui.Shift, "Shift", "⇧")
 	if mac {
 		add(ui.Cmd, "", "⌘")
+	}
+	if k.isDoubleTap() {
+		if display {
+			return fmt.Sprintf(tx("双击 %s"), parts[0])
+		}
+		return "DoubleTap+" + parts[0]
 	}
 	key, sep := keyNames[k.key], "+"
 	if display && k.key == ui.KeyEnter {
@@ -199,6 +221,7 @@ type shortcutState struct {
 	failed         string // the command problem is about, "" for the whole file
 	filter         int    // shortcutFilters
 	recorder       *shortcutRecorder
+	system         systemKeys
 }
 
 // parse rereads the loaded file's entries, so a save of one command keeps
@@ -235,7 +258,8 @@ func (s *Shell) loadShortcuts() {
 	if s.App == nil {
 		return
 	}
-	st := shortcutState{overrides: make(map[string][]chord), query: s.keys.query, filter: s.keys.filter}
+	st := shortcutState{overrides: make(map[string][]chord), query: s.keys.query, filter: s.keys.filter,
+		system: systemKeys{taken: s.keys.system.taken, busy: s.keys.system.busy}}
 	defer func() { s.keys = st }()
 	file, err := keybindings.Load(s.App.Layout.Root)
 	if err != nil {
@@ -280,6 +304,10 @@ func (st *shortcutState) save(d shortcutDef, keys []chord) error {
 	if keys == nil || slices.Equal(keys, []chord{d.defaultKey}) {
 		keys = nil
 		vals = nil
+		if st.file.Shared(d.id) {
+			// Without an entry here the one for every system would apply.
+			vals = []string{d.defaultKey.format(false)}
+		}
 	}
 	check := keys
 	if keys == nil {
@@ -332,6 +360,9 @@ func (s *Shell) shortcutTip(label, id string) string {
 }
 
 func (s *Shell) shortcuts(c *ui.Context) {
+	s.syncTaps()
+	tapped := s.taps.hit
+	s.taps.hit = 0
 	if s.keys.recorder != nil {
 		return
 	}
@@ -346,7 +377,11 @@ func (s *Shell) shortcuts(c *ui.Context) {
 			continue
 		}
 		for _, k := range s.keys.bindings(d) {
-			if c.Shortcut(k.mods, k.key) && s.keys.conflict(d.id, k) == "" {
+			pressed := k.mods == tapped
+			if !k.isDoubleTap() {
+				pressed = c.Shortcut(k.mods, k.key)
+			}
+			if pressed && s.keys.conflict(d.id, k) == "" {
 				d.run(s)
 				return
 			}

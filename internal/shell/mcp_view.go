@@ -142,7 +142,7 @@ func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 			s.openAgentMCP("")
 		}
 		s.computerButton(c)
-		if button(c, btnSecondary, "粘贴 JSON").Clicked() {
+		if button(c, btnSecondary, tx("粘贴配置")).Clicked() {
 			st.pasting, st.paste, st.pasteErr = true, "", ""
 		}
 		if button(c, btnPrimary, "添加").Clicked() {
@@ -793,11 +793,12 @@ func (s *Shell) mcpPasteDialog(c *ui.Context, pal *palette) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("mcp-paste").Width(560).MaxWidthPercent(92).Radius(14).
 			Background(pal.content).Border(1, pal.hairline).
-			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("粘贴 mcpServers")
+			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(tx("粘贴配置"))
 		ui.Column(c).Padding(16, 20, 12).Gap(8).Children(func() {
-			heading(c, "粘贴一段 mcpServers 配置", headingCard)
-			ui.Text(c, "别的 MCP 客户端里的那段就成；名字带 KEY、SECRET、TOKEN 的值会存进钥匙串。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
-			areaField(c, pal, &st.paste, btnM, true).Label("mcpServers JSON").Lines(10, 12)
+			heading(c, tx("粘贴一段配置或命令"), headingCard)
+			ui.Text(c, tx("可以粘贴 mcpServers 配置，也可以粘贴 claude mcp add 或 codex mcp add 命令，一行一条。命令只会被读取，不会运行。密钥会存进钥匙串。")).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
+			areaField(c, pal, &st.paste, btnM, true).Label(tx("配置或命令")).Lines(10, 12)
+			s.mcpPastePreview(c, pal)
 			if st.pasteErr != "" {
 				errorNote(c, st.pasteErr)
 			}

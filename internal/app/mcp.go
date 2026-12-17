@@ -79,6 +79,9 @@ type MCPServer struct {
 	// Off are the workspaces the server is not used in; none is every
 	// workspace.
 	Off []string `json:"off,omitempty"`
+	// On, when there are any, are the only workspaces the server is used in:
+	// those a project's own server was imported for.
+	On []string `json:"on,omitempty"`
 
 	// Plugin is the plugin that declares it, set on a read-only entry; an
 	// empty Plugin is the user's own server. Enabled is for the workspace
@@ -96,6 +99,10 @@ type mcpFile struct {
 	// PluginOff turns a plugin's servers off per workspace:
 	// "plugin|server" → workspace ids.
 	PluginOff map[string][]string `json:"pluginOff,omitempty"`
+}
+
+func (v MCPServer) enabledIn(wsID string) bool {
+	return !containsString(v.Off, wsID) && (len(v.On) == 0 || containsString(v.On, wsID))
 }
 
 func (f mcpFile) pluginServerEnabled(plugin, name, wsID string) bool {
@@ -218,7 +225,7 @@ func (a *App) MCPServers(wsID string) ([]MCPServer, error) {
 	}
 	var out []MCPServer
 	for _, v := range f.Servers {
-		v.Enabled = !containsString(v.Off, wsID)
+		v.Enabled = v.enabledIn(wsID)
 		if v.Type == "" {
 			v.Type = MCPStdio
 		}
@@ -350,7 +357,7 @@ func (a *App) saveMCPServer(v MCPServer, add bool) error {
 			return ErrMCPTaken
 		}
 		index, old = i, existing
-		v.BridgeID, v.Off = old.BridgeID, old.Off
+		v.BridgeID, v.Off, v.On = old.BridgeID, old.Off, old.On
 		v.OAuth = old.OAuth && old.URL == v.URL
 		break
 	}
@@ -465,6 +472,9 @@ func (a *App) SetMCPServerEnabled(plugin, name, wsID string, on bool) error {
 	for i := range f.Servers {
 		if f.Servers[i].Name == name {
 			f.Servers[i].Off = setMembership(f.Servers[i].Off, wsID, !on)
+			if on && len(f.Servers[i].On) > 0 {
+				f.Servers[i].On = setMembership(f.Servers[i].On, wsID, true)
+			}
 			found = true
 		}
 	}
@@ -490,11 +500,15 @@ func setMembership(list []string, v string, on bool) []string {
 }
 
 // ImportMCPServers adds the servers of an mcpServers document (the shape
-// every MCP client uses), and reports the names that went in.
+// every MCP client uses) or of mcp add commands, and reports the names that
+// went in.
 func (a *App) ImportMCPServers(text string) ([]string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return nil, errors.New("先粘一段 mcpServers 配置")
+		return nil, errors.New("先粘一段 mcpServers 配置或 mcp add 命令")
+	}
+	if IsMCPCommand(text) {
+		return a.addMCPCommands(text)
 	}
 	var doc struct {
 		MCPServers map[string]struct {
@@ -821,7 +835,7 @@ func probeMCPHTTP(ctx context.Context, url string, headers map[string]string) ([
 func (a *App) userMCPServers(f mcpFile, wsID string, taken map[string]mcpConfigServer) (map[string]mcpConfigServer, error) {
 	out := map[string]mcpConfigServer{}
 	for _, v := range f.Servers {
-		if containsString(v.Off, wsID) {
+		if !v.enabledIn(wsID) {
 			continue
 		}
 		// Only the bridge can renew an OAuth token during a long session.
