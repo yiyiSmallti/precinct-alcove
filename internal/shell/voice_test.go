@@ -296,6 +296,55 @@ func TestVoiceEnterWaitsForTheWords(t *testing.T) {
 	}
 }
 
+// Escape is the dictation's before it is anything else's: it neither stops
+// the turn of another box nor leaves the settings.
+func TestVoiceEscapeComesFirst(t *testing.T) {
+	s, tt, _, _, _ := voiceShell(t, "不要了")
+	record := func() {
+		t.Helper()
+		s.mu.Lock()
+		s.startVoice("bot:other", false)
+		s.mu.Unlock()
+		until(t, tt, s, func() bool { return voicePhase(s) == speech.PhaseListening })
+	}
+	stopped, input := 0, ""
+	card := ui.NewTester(func(c *ui.Context) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		pal := useTheme(c, s.settings.Appearance)
+		pal.voice = s
+		focusInput = &input
+		composerCard(c, pal, composerSpec{input: &input, draft: "bot:x", lines: 1, send: func(string) {}, stop: func() { stopped++ }})
+	}, 800, 300)
+	record()
+	card.Frame()
+	card.Key(0, ui.KeyEscape)
+	if voicePhase(s) != speech.PhaseIdle || stopped != 0 {
+		t.Fatalf("phase %v, the turn stopped %d times", voicePhase(s), stopped)
+	}
+	card.Frame()
+	card.Key(0, ui.KeyEscape)
+	if stopped != 1 {
+		t.Fatalf("with nothing dictated the turn stopped %d times", stopped)
+	}
+
+	record()
+	s.mu.Lock()
+	s.page = PageSettings
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if voicePhase(s) != speech.PhaseIdle || s.page != PageSettings {
+		t.Fatalf("phase %v, page %q", voicePhase(s), s.page)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if s.page == PageSettings {
+		t.Fatal("Escape does not leave the settings")
+	}
+}
+
 // The words go to the box they were spoken into, also when the window went
 // to another page; there the dictation stays in sight.
 func TestVoiceAfterLeavingThePage(t *testing.T) {

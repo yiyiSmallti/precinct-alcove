@@ -82,7 +82,7 @@ func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) 
 			return
 		}
 		box := ui.Column(c).Key(fmt.Sprintf("figure:%d", b.Index)).MinWidth(0)
-		state := ui.Local(box, "figure", func() figureState { return figureState{} })
+		state := blockState(s, box, "figure", b.Index, func() figureState { return figureState{} })
 		if state.lang != b.Language || state.code != code {
 			*state = figureState{lang: b.Language, code: code, fig: parseFigure(b.Language, code), selected: -1}
 			if state.fig != nil {

@@ -88,6 +88,18 @@ func (s *Shell) nativeModel(v *wsView, tk *taskView) bool {
 	return strings.HasSuffix(kind, "-native")
 }
 
+// runtimeGoneTitle names a configured runtime that cannot run now, and why.
+// The older executor is 旧版 Index, as its tasks' card has it
+// (legacyEnvName): 「Index（未安装）」 would be read as Index herself being
+// gone while she is there.
+func (s *Shell) runtimeGoneTitle(kind string) string {
+	name := s.runtimeTitle(kind)
+	if kind == "dsh" {
+		name = s.legacyEnvName()
+	}
+	return name + s.runtimeUnavailableSuffix(kind)
+}
+
 func (s *Shell) runtimeTitle(kind string) string {
 	kind = alrt.NormalizeKind(kind)
 	for _, r := range s.runtimeList() {
@@ -158,7 +170,7 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 		opts = append(opts, rtOption{kind: r.Kind, label: lbl})
 	}
 	if !foundCur && normCur != "" {
-		opts = append(opts, rtOption{kind: normCur, label: s.runtimeTitle(normCur) + s.runtimeUnavailableSuffix(normCur)})
+		opts = append(opts, rtOption{kind: normCur, label: s.runtimeGoneTitle(normCur)})
 	}
 	picked := opts[0].label
 	for _, o := range opts {

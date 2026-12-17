@@ -135,7 +135,7 @@ func (s *Shell) drawSpaceSleep(c *ui.Context, d *spaceSheet) {
 		spaceHint(c, "任务已移除")
 		return
 	}
-	spaceHint(c, "休眠会停止当前回合、自动执行和此任务的终端，释放独占运行时。保留文件与对话，可在「工作区管理 → 任务状态」中唤醒。")
+	spaceHint(c, "休眠会停止当前回合、自动执行和此任务的终端，释放独占运行时。保留文件与对话，可在侧栏「文件夹 → 任务状态」中唤醒。")
 	ui.Text(c, taskTitle(t)).FontSize(13).FontWeight(600)
 	if usableButton(c, btnPrimary, "确认休眠", !d.busy).Clicked() {
 		v := s.views[d.task.Workspace]

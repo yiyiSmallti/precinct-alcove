@@ -386,9 +386,10 @@ func (vc *voiceComposer) area(area ui.Element) {
 }
 
 // takesKey takes Enter and Escape from the box while its words are being
-// dictated.
+// dictated. Escape also cancels words on their way to another box, rather
+// than stop the turn of the one with the keyboard.
 func (vc *voiceComposer) takesKey(k ui.TextKey) bool {
-	if !vc.busy() || k.Mods != 0 {
+	if vc == nil || !vc.st.Phase.Active() || k.Mods != 0 || !vc.busy() && k.Key != ui.KeyEscape {
 		return false
 	}
 	switch k.Key {

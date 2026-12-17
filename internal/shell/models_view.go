@@ -1059,7 +1059,7 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	}
 	name := s.runtimeTitle(curKind)
 	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
-		name += s.runtimeUnavailableSuffix(curKind)
+		name = s.runtimeGoneTitle(curKind)
 	}
 	// 交给 is who takes the task: Index, who runs it here on a runtime of
 	// the user's choosing, or one of the bots, whose card it becomes. Both

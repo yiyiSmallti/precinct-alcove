@@ -153,6 +153,12 @@ type Shell struct {
 	settingsSaved atomic.Uint64
 	prefs         prefsState
 	remote        remoteState
+	// viewing is set while View builds the window (UI thread).
+	viewing bool
+	// mdEntry is the entry whose reply is being drawn, and mdBlocks the
+	// state of the figures and forms in the replies (blockState).
+	mdEntry  string
+	mdBlocks map[string]any
 	// errFolds is which error cards show their raw error (「详情」), by key.
 	errFolds map[string]bool
 }
@@ -313,6 +319,8 @@ type taskView struct {
 	scroll         ui.ScrollState
 	readAt         int // entry count when the reader left the end of this conversation
 	readingHistory bool
+	thread         threadList
+	changed        changesCache
 	// slipsPinned keeps the cards the task waits on pinned over the
 	// composer, once the conversation scrolled with them, until none waits.
 	slipsPinned bool

@@ -283,8 +283,9 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 					return w
 				})).
 				Label(tx("消息")).Disabled(sp.disabled)
-			if refocus {
+			if refocus || focusInput == sp.input {
 				area.Focus()
+				focusInput = nil
 			}
 			voice.area(area)
 			if !sp.disabled && sp.files.paste != nil {
@@ -296,6 +297,10 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 					return true
 				}
 				if voice.takesKey(k) {
+					return true
+				}
+				if k.Key == ui.KeyEscape && k.Mods == 0 && k.Text() == "" && sp.stop != nil && !sp.stopQuiet {
+					sp.stop()
 					return true
 				}
 				if k.Key != ui.KeyEnter {
@@ -323,13 +328,16 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		// right. One gap inside a group, the same on both sides, and the
 		// room left over between them; the send keeps that gap from the ring
 		// too, so the end of the row is spaced like the rest of it.
+		//
+		// Pressing a control of the foot leaves the keyboard in the box: the
+		// menu it opens gives it back there as it closes.
 		gap := t.Space(1)
 		if stack {
-			dim(ui.Row(c).Height(composerFootH).Gap(gap).AlignItems(ui.Center)).Children(func() { sp.lead(fit) })
+			dim(ui.Row(c).KeepFocus().Height(composerFootH).Gap(gap).AlignItems(ui.Center)).Children(func() { sp.lead(fit) })
 		}
 		// Keyed: a bar showing up over the words must not take the press
 		// from a button held in the foot.
-		dim(ui.Row(c).Key("composer-foot").Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
+		dim(ui.Row(c).Key("composer-foot").KeepFocus().Height(composerFootH).Gap(0).AlignItems(ui.Center)).Children(func() {
 			if sp.lead != nil && !stack {
 				ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() { sp.lead(fit) })
 			}
@@ -392,7 +400,7 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 // black disc on paper or a white one in the dark.
 func stopButton(c *ui.Context, pal *palette, tip string) bool {
 	if tip == "" {
-		tip = tx("停止这一轮")
+		tip = tx("停止这一轮（Esc）")
 	}
 	t := c.Theme()
 	bg, ink := pal.btnPress, t.Text

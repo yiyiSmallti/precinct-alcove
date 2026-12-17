@@ -361,7 +361,7 @@
   "停止加载": "Stop loading",
   "停止时出错：": "Could not stop: ",
   "停止自动执行": "Stop automation",
-  "停止这一轮": "Stop turn",
+  "停止这一轮（Esc）": "Stop turn (Esc)",
   "停止这一轮，并结束自动执行": "Stop this turn and automatic execution",
   "允许": "Allow",
   "允许一次": "Allow once",
