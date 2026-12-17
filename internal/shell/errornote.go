@@ -98,11 +98,14 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 		sp.Main, sp.MainUsable = "重新安装", true
 		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabRuntimes }
 	case actKey:
-		// The key is what to fix, in settings; another model is the way
-		// round it. Trying again with the same key would fail the same way.
+		// The key is what to fix, in settings; 重试 sends the message again
+		// once it is, and another model is the way round it.
 		sp.Main, sp.MainUsable = "去设置", true
 		sp.MainOn = func() { s.page, s.prefs.tab = PageSettings, tabModel }
 		sp.Second, sp.SecondOn = "换模型", changeModel
+		if retry != nil {
+			sp.Second, sp.SecondOn, sp.Third, sp.ThirdOn = "重试", retry, "换模型", changeModel
+		}
 	}
 	s.statusCard(c, pal, key, sp)
 }

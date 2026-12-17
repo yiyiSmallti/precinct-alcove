@@ -3,7 +3,6 @@ package shell
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -168,7 +167,6 @@ type planSlip struct {
 // before 计划模式, as the mode menu does, and the plan's cue goes.
 func (s *Shell) confirmPlan(v *wsView, tk *taskView) {
 	s.chooseWorkMode(v, tk, "")
-	tk.planBack = permission.Labels[s.taskPermission(v, tk)]
 	s.send(v, tk, planGoText)
 }
 
@@ -199,8 +197,8 @@ func planBefore(es []*events.Entry) string {
 // planLine is a plan the user confirmed, where its card stood: one row of
 // the timeline that says so and how far the work after it has come, the plan
 // under it as a checklist — its items ticked as the steps after it finish,
-// in their order, the one at work lit, the rest to come — and the mode the
-// task went back to in a small line under that. The checklist stays open
+// in their order, the one at work lit, the rest to come. The mode the task
+// went back to is the box's mode chip's to say. The checklist stays open
 // while the work goes on and folds once every item is done. after is the
 // transcript after the confirmation (nil while it is on its way).
 func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, key, plan string, after []*events.Entry) {
@@ -213,8 +211,6 @@ func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, k
 		}
 		run = append(run, e)
 	}
-	// Only the last confirmation names the mode the task went back to.
-	latest := !slices.ContainsFunc(after, planConfirm)
 	running := len(run) == len(after) && (tk.session.Running() || tk.starting)
 	done := 0
 	for _, e := range run {
@@ -259,9 +255,6 @@ func (s *Shell) planLine(c *ui.Context, pal *palette, v *wsView, tk *taskView, k
 		}
 		if open {
 			stepBody(c, func() { s.planBody(c, pal, v, tk, plan, done, running) })
-		}
-		if latest && tk.planBack != "" {
-			ui.Text(c, "已切回「"+tk.planBack+"」").FontSize(11.5).TextColor(pal.subtle).SingleLine().Padding(0, 0, 0, slotW+slotGap)
 		}
 	})
 }
