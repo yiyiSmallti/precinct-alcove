@@ -726,7 +726,7 @@ func TestOrgChain(t *testing.T) {
 		err = fmt.Errorf("the answer in WeCom does not carry the original values: %q", local.Text)
 	}
 	if err == nil {
-		bot := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: filepath.Join(dataDir, "bot-org")})
+		bot := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: filepath.Join(dataDir, app.OrgBotDir), BotMemory: true})
 		if bot == nil || bot.Spec.Owner != cloisterPlugin {
 			err = errors.New("no Cloister-owned Index runtime for the organization bot")
 		}
