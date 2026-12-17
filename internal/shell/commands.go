@@ -294,6 +294,9 @@ func (s *Shell) commands() []command {
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
 		s.deskCommands(v, add)
+		if !s.isRemote() {
+			add(command{key: "source-control", icon: icBranch, title: "源代码管理", alias: "Git 分支 提交 暂存", run: func() { s.openKind(v, v.tasks[v.current], tabSource) }})
+		}
 		label := "收起右栏"
 		if !s.sideShown(v) {
 			label = "显示右栏"
