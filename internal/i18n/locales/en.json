@@ -1629,8 +1629,6 @@
   "胭脂": "Carmine",
   "能做什么": "What it can do",
   "自动": "Automatic",
-  "自动下载新版本": "Automatically download new versions",
-  "自动下载更新": "Download updates automatically",
   "自动互连已开启。同账号电脑即使不在同一局域网，也会自动出现在侧栏。": "Auto-connect enabled. Computers on this account appear in the sidebar even across networks.",
   "自动互连已开启。当前使用局域网或自建中继。": "Auto-connect enabled on LAN or custom relay.",
   "自动保存": "Auto save",
