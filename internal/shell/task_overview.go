@@ -625,6 +625,7 @@ func (s *Shell) agentPage(c *ui.Context, pal *palette, v *wsView, tk *taskView) 
 func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *taskView, a *events.Entry) {
 	md := s.replyMarkdown(pal, v, tk)
 	es := a.AgentEntries
+	notes := commandNotes(es)
 	user := func(text string) {
 		ui.Row(c).Children(func() {
 			ui.Spacer(c)
@@ -649,7 +650,7 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 		case events.Notice:
 			ui.Text(c, e.Text).FontSize(13).TextColor(c.Theme().TextMuted).Selectable()
 		case events.Tool:
-			agentToolRow(c, pal, tk, a, e)
+			agentToolRow(c, pal, tk, a, e, notes[e])
 		}
 	}
 	if result := strings.TrimSpace(a.AgentResult); result != "" && result != last {
@@ -664,7 +665,7 @@ func (s *Shell) agentTranscript(c *ui.Context, pal *palette, v *wsView, tk *task
 	}
 }
 
-func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry) {
+func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry, note string) {
 	key := "child-tool:" + a.Key + ":" + e.Key
 	title := strings.TrimSpace(toolVerb(e.ToolName) + " " + entrySummary(*e))
 	open := tk.open[key]
@@ -675,6 +676,8 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry)
 		// page; a failed one says so in a word.
 		ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
 		switch {
+		case note != "":
+			markTag(c, pal, pal.subtle, note)
 		case e.IsError:
 			stateMark(c, pal, markFail)
 			markTag(c, pal, c.Theme().Danger, "失败")

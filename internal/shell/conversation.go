@@ -1159,8 +1159,8 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			// user opened while it ran stays open under their eyes.
 			open = tail != nil || openedIn(tk, run)
 			for _, b := range blocks {
-				_, _, failed, _ := foldSummary(b.Steps)
-				open = open || failed > 0 && !recovered(b.Steps)
+				_, _, failed, _ := tk.foldSummary(b.Steps)
+				open = open || failed > 0
 				for _, e := range b.Agents {
 					open = open || e.AgentStatus == "error"
 				}
@@ -1272,7 +1272,7 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	}
 	t := c.Theme()
 	key := "fold:" + steps[0].Key
-	what, calls, failed, stopped := foldSummary(steps)
+	what, calls, failed, stopped := tk.foldSummary(steps)
 	// A stop cut a step short: that is no failure of the work.
 	for _, e := range steps {
 		if tk.cut[e.Key] && e.Kind == events.Tool {
@@ -1318,10 +1318,6 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		timed = timed && ok
 		took += d
 	}
-	// A failure the work got past is history, not the state of the group:
-	// the line stays neutral, its mark warns and the count keeps the danger
-	// colour. While the failure is the last word, the whole line says so.
-	blown := failed > 0 && !recovered(steps)
 	// One step a stop cut short says so in its mark alone, as its row does:
 	// the stop's row under it says what was cut.
 	parts := []string{what}
@@ -1346,10 +1342,8 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		row.Children(func() {
 			// A stretch with a failed step in it never reads as done.
 			switch {
-			case blown:
-				stepGutter(c, pal, gutterFail)
 			case failed > 0:
-				stepGutter(c, pal, gutterWarn)
+				stepGutter(c, pal, gutterFail)
 			case stopped > 0:
 				stepGutter(c, pal, gutterStop)
 			case calls > 0:
@@ -1358,12 +1352,10 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 				stepGutter(c, pal, gutterThink)
 			}
 			ink := t.TextMuted
-			if blown {
+			if failed > 0 {
 				ink = inkOn(t, t.Danger, pal.content)
 			}
 			ui.Text(c, strings.Join(parts, " · ")).FontSize(12.5).TextColor(ink).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			// The count of failures keeps the danger colour even when the
-			// work got past them.
 			if failWords != "" {
 				ui.Text(c, "· "+failWords).FontSize(12.5).TextColor(inkOn(t, t.Danger, pal.content)).SingleLine().Shrink(0)
 			}
@@ -1517,7 +1509,7 @@ func (s *Shell) turnSummary(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				continue
 			}
 			total++
-			if (e.IsError || e.AgentStatus == "error") && !tk.cut[e.Key] {
+			if (tk.unresolved(e) || e.AgentStatus == "error") && !tk.cut[e.Key] {
 				failed++
 			}
 		}
@@ -1710,8 +1702,7 @@ func (s *Shell) idleTurnLine(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 // whose steps stand in the turn's column with no line over them.
 func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, steps []*events.Entry, ch changes, flat bool) {
 	list := func() {
-		past := supersededSteps(steps)
-		for _, e := range failedFirst(steps) {
+		for _, e := range tk.failedFirst(steps) {
 			e := e
 			switch e.Kind {
 			case events.Reasoning:
@@ -1722,7 +1713,7 @@ func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					ui.Text(c, "压缩了上下文").FontSize(12.5).TextColor(pal.subtle)
 				})
 			default:
-				s.stepRow(c, pal, v, tk, e, ch, past[e.Key])
+				s.stepRow(c, pal, v, tk, e, ch)
 			}
 		}
 	}
@@ -1739,43 +1730,13 @@ func (s *Shell) turnSteps(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	})
 }
 
-// recovered reports whether a failure in this stretch of work was followed by
-// a step that went through: the turn got past it, so the failure is history.
-func recovered(steps []*events.Entry) bool {
-	return len(supersededSteps(steps)) > 0
-}
-
-// supersededSteps are the failed steps a later step in the same stretch got
-// past: their way out (run it again, go another way) is stale, for the work
-// already had another way.
-func supersededSteps(steps []*events.Entry) map[string]bool {
-	out := map[string]bool{}
-	var failed []*events.Entry
-	for _, e := range steps {
-		if e.Kind != events.Tool {
-			continue
-		}
-		if e.IsError || e.AgentStatus == "error" {
-			failed = append(failed, e)
-			continue
-		}
-		if e.Done && !e.Busy() {
-			for _, f := range failed {
-				out[f.Key] = true
-			}
-			failed = nil
-		}
-	}
-	return out
-}
-
 // failedFirst puts the steps that failed at the top of their group, in the
 // order they failed, and the rest after them as they came: the group is open
 // because something failed, so that is what the reader sees first.
-func failedFirst(steps []*events.Entry) []*events.Entry {
+func (tk *taskView) failedFirst(steps []*events.Entry) []*events.Entry {
 	failed := 0
 	for _, e := range steps {
-		if e.IsError {
+		if tk.unresolved(e) {
 			failed++
 		}
 	}
@@ -1784,12 +1745,12 @@ func failedFirst(steps []*events.Entry) []*events.Entry {
 	}
 	out := make([]*events.Entry, 0, len(steps))
 	for _, e := range steps {
-		if e.IsError {
+		if tk.unresolved(e) {
 			out = append(out, e)
 		}
 	}
 	for _, e := range steps {
-		if !e.IsError {
+		if !tk.unresolved(e) {
 			out = append(out, e)
 		}
 	}
@@ -1799,14 +1760,15 @@ func failedFirst(steps []*events.Entry) []*events.Entry {
 // stepRow is one tool call of a turn's work in a word: what the call says
 // it does, else the first part of its command, and the lines it changed; a
 // click opens what it printed.
-func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, ch changes, past bool) {
+func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, ch changes) {
 	t := c.Theme()
 	key := "step:" + e.Key
+	note := tk.commandNote(e)
 	open, seen := tk.open[key]
 	if !seen {
 		// A call that failed opens itself: the exit code and what it printed
 		// are why the turn stopped here.
-		open = e.IsError
+		open = e.IsError && note == ""
 	}
 	brief, mono := s.stepLabel(v, tk, e)
 	cut := tk.cut[e.Key]
@@ -1827,6 +1789,10 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 			stepGutter(c, pal, gutterStop)
 		case busy:
 			stepGutter(c, pal, gutterRun)
+		case note == recoveredCommand:
+			stepGutter(c, pal, gutterDone)
+		case note != "":
+			stepGutter(c, pal, gutterNone)
 		case e.IsError:
 			stepGutter(c, pal, gutterFail)
 		default:
@@ -1854,6 +1820,8 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 		switch {
 		case decided:
 			decisionMark(c, pal, d)
+		case note != "":
+			markTag(c, pal, pal.subtle, note)
 		case e.IsError && !cut && !(open && failedCommand(e)):
 			markTag(c, pal, t.Danger, "失败")
 		}
@@ -1874,7 +1842,7 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	}
 	if open {
 		ui.Column(c).Key("detail:" + e.Key).Children(func() {
-			stepBody(c, func() { s.stepDetail(c, pal, v, tk, e, past) })
+			stepBody(c, func() { s.stepDetail(c, pal, v, tk, e, note != "" || cut) })
 		})
 	}
 }
@@ -1885,6 +1853,9 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 // task's folder (or ~). mono reports that the words are a path.
 func (s *Shell) stepLabel(v *wsView, tk *taskView, e *events.Entry) (string, bool) {
 	brief, mono := stepBrief(e)
+	if commandTool(e.ToolName) && tk.commandNote(e) == "" {
+		brief += commandOutcome(e)
+	}
 	if brief == "" {
 		brief = toolVerb(e.ToolName)
 	}
@@ -1985,9 +1956,6 @@ func stepBrief(e *events.Entry) (brief string, mono bool) {
 	if w := botToolWords(e); w != "" {
 		return w, false
 	}
-	if commandTool(e.ToolName) {
-		defer func() { brief += commandOutcome(e) }()
-	}
 	if d := strings.TrimSpace(jsonString(e.Args, "description")); d != "" {
 		if sensitiveTerminalLine.MatchString(d) {
 			return "运行命令", false
@@ -2036,7 +2004,7 @@ func commandOutcome(e *events.Entry) string {
 	if strings.Contains(e.Result, "command not found:") || strings.Contains(e.Result, ": command not found") {
 		return " · 未找到命令"
 	}
-	if code, ok := exitStatus(e.Result); e.IsError && ok {
+	if code, ok := commandExit(e); e.IsError && ok {
 		return " · 命令失败（代码 " + code + "）"
 	}
 	return ""
@@ -2384,7 +2352,7 @@ func threadColor(c *ui.Context, pal *palette) ui.Color {
 	return pal.hairline.Mix(c.Theme().TextMuted, 0.12)
 }
 
-func foldSummary(steps []*events.Entry) (what string, calls, failed, stopped int) {
+func (tk *taskView) foldSummary(steps []*events.Entry) (what string, calls, failed, stopped int) {
 	type kind struct {
 		verb, last string
 		// own is what the one call says it does, when it says: it reads
@@ -2400,7 +2368,7 @@ func foldSummary(steps []*events.Entry) (what string, calls, failed, stopped int
 		}
 		calls++
 		switch {
-		case e.IsError || e.AgentStatus == "error":
+		case tk.unresolved(e) || e.AgentStatus == "error":
 			failed++
 		case e.AgentStatus == "stopped":
 			stopped++
@@ -2462,7 +2430,7 @@ func foldPhrase(verb string, n int, what string) string {
 	return fmt.Sprintf("%s %d 次", verb, n)
 }
 
-func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, past bool) {
+func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, quiet bool) {
 	t := c.Theme()
 	dir := taskDir(v, tk)
 	verb := toolVerb(e.ToolName)
@@ -2502,11 +2470,16 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			// head, beside the command it belongs to, so the result below it
 			// does not name the code again.
 			exit := ""
-			if e.IsError {
+			if e.IsError && !quiet {
 				exit = exitWord(e.Result)
+				if e.ExitCode != nil {
+					exit = fmt.Sprintf("命令失败（代码 %d）", *e.ExitCode)
+				}
+			} else if quiet && e.ExitCode != nil {
+				out = strings.TrimRight(out, "\n") + fmt.Sprintf("\n退出状态 %d", *e.ExitCode)
 			}
 			terminal(c, pal, shortHomePaths(shortDir(str("command", "cmd"))), out, exit)
-			if e.IsError && !past {
+			if e.IsError && !quiet {
 				s.stepOut(c, pal, v, tk, e)
 			}
 		case verb == "修改文件" && complete:
