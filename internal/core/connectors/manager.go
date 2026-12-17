@@ -78,8 +78,10 @@ type Manager struct {
 	sensitive func(string) bool
 	bases     map[string]string // platform API roots, replaced by tests
 	gap       time.Duration     // between messages to one chat
-	onChange  atomic.Pointer[func()]
-	tokens    sync.Map // every credential read, so no chat can repeat one
+	// writeState stores a link's state file; tests make it slow or fail.
+	writeState func(path string, raw []byte) error
+	onChange   atomic.Pointer[func()]
+	tokens     sync.Map // every credential read, so no chat can repeat one
 
 	// edit serializes changes to the saved connections. The credential store
 	// may wait for the user, so nothing Status needs is held meanwhile.
@@ -95,7 +97,8 @@ type Manager struct {
 
 func New(dir string, secrets credentials.SecretStore, handle Handler, sensitive func(string) bool) *Manager {
 	return &Manager{dir: dir, secrets: secrets, handle: handle, sensitive: sensitive, gap: time.Second,
-		running: make(map[string]*link), codes: make(map[string]*pairing)}
+		writeState: func(path string, raw []byte) error { return fsutil.WriteFile(path, raw, 0o600) },
+		running:    make(map[string]*link), codes: make(map[string]*pairing)}
 }
 
 func (m *Manager) Start(ctx context.Context) {
@@ -121,13 +124,15 @@ func (m *Manager) Close() {
 	}
 }
 
-// halt ends the running connection id, if there is one.
+// halt ends the running connection id, if there is one. Stopping waits for
+// the disk, so m.mu is not held for it.
 func (m *Manager) halt(id string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if l := m.running[id]; l != nil {
+	l := m.running[id]
+	delete(m.running, id)
+	m.mu.Unlock()
+	if l != nil {
 		l.stop()
-		delete(m.running, id)
 	}
 }
 
@@ -417,6 +422,26 @@ func (m *Manager) Save(c Config, k Keys) (Config, error) {
 		} else {
 			_ = m.secrets.Delete(secretKey(c.ID))
 		}
+		return c, err
+	}
+	m.start(c)
+	return c, nil
+}
+
+// Unbind takes connection id from its owner, with everyone they let in. It
+// then answers nobody until its new pairing code is sent to it.
+func (m *Manager) Unbind(id string) (Config, error) {
+	m.edit.Lock()
+	defer m.edit.Unlock()
+	c, err := m.read(id)
+	if err != nil {
+		return c, err
+	}
+	if c.Platform == Webhook {
+		return c, errors.New("Webhook 没有配对码，请直接改成新的用户 ID")
+	}
+	c.Owner, c.Allow = "", nil
+	if err = m.write(c); err != nil {
 		return c, err
 	}
 	m.start(c)

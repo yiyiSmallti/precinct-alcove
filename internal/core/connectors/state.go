@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -51,6 +52,7 @@ type state struct {
 	Open    map[string]message   `json:"open"`
 	Outbox  []*delivery          `json:"outbox"`
 	People  []Person             `json:"people"`
+	Tasks   map[string]*task     `json:"tasks,omitempty"` // by task id
 }
 
 const (
@@ -58,6 +60,7 @@ const (
 	maxSeen    = 1000
 	maxOutbox  = 200
 	maxPeople  = 20
+	maxTasks   = 100
 )
 
 func (l *link) load() {
@@ -68,7 +71,13 @@ func (l *link) load() {
 			s = state{}
 		}
 	}
+	if l.cfg.Owner == "" {
+		// Nobody owns it, or not any more: what was under way belonged to
+		// someone else.
+		s = state{Offset: s.Offset, Seen: s.Seen}
+	}
 	s.init()
+	maps.DeleteFunc(s.Tasks, func(_ string, t *task) bool { return t == nil || t.Owner != l.cfg.Owner })
 	s.Outbox = slices.DeleteFunc(s.Outbox, func(d *delivery) bool { return d == nil })
 	l.mu.Lock()
 	l.st = s
@@ -88,21 +97,48 @@ func (s *state) init() {
 	if s.Open == nil {
 		s.Open = map[string]message{}
 	}
+	if s.Tasks == nil {
+		s.Tasks = map[string]*task{}
+	}
 }
 
-// persist writes the state; l.mu is held. A stopped link writes nothing: its
-// successor has read the file already.
+// persist notes that the state changed; l.mu is held. The caller writes it
+// with save once it has let go of l.mu, before it tells anyone that the
+// change is kept.
 func (l *link) persist() {
-	if l.ctx.Err() != nil || l.cfg.ID == "" {
+	if l.cfg.ID != "" {
+		l.unsaved = true
+	}
+}
+
+// save writes the state if it changed. The disk may be slow, and the settings
+// page waits for l.mu on every frame, so l.mu is not held while writing. When
+// save returns, what was changed before the call is on disk.
+func (l *link) save() {
+	l.disk.Lock()
+	defer l.disk.Unlock()
+	l.mu.Lock()
+	if !l.unsaved || l.closed {
+		l.mu.Unlock()
 		return
 	}
+	l.unsaved = false
 	trim(l.st.Threads, maxThreads, func(b binding) time.Time { return b.At })
 	trim(l.st.Seen, maxSeen, func(t time.Time) time.Time { return t })
 	if n := len(l.st.Outbox); n > maxOutbox {
 		l.st.Outbox = slices.Clone(l.st.Outbox[n-maxOutbox:])
 	}
-	if err := fsutil.WriteJSON(l.manager.statePath(l.cfg.ID), l.st, 0o600); err != nil {
+	trim(l.st.Tasks, maxTasks, func(t *task) time.Time { return t.At })
+	raw, err := json.Marshal(l.st)
+	l.mu.Unlock()
+	if err == nil {
+		err = l.manager.writeState(l.manager.statePath(l.cfg.ID), raw)
+	}
+	if err != nil {
+		l.mu.Lock()
+		l.unsaved = true
 		l.trouble = "无法保存会话记录，重启后可能重复回答"
+		l.mu.Unlock()
 	}
 }
 
@@ -124,9 +160,10 @@ func (l *link) bind(m message, id, root string) {
 		return
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.st.Threads[digest(m.Account, m.Chat, id)] = binding{root, time.Now()}
 	l.persist()
+	l.mu.Unlock()
+	l.save()
 }
 
 // bound is the root of the thread that message id belongs to, or "".

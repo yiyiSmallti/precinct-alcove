@@ -254,6 +254,7 @@ func (a *App) boardChanged() {
 	a.panelChanged()
 	a.botsChanged()
 	a.broadcastStateChanged("cards")
+	go a.reportChatTasks()
 }
 
 // runBots is the pump: it delivers what waits, refreshes what other devices
@@ -282,6 +283,7 @@ func (a *App) pumpBots(ctx context.Context) {
 	a.syncOrgBots()
 	a.fireSchedules()
 	a.deliverLocal(ctx)
+	a.reportChatTasks()
 	a.syncPeers(ctx)
 	a.flushOutbox(ctx)
 }

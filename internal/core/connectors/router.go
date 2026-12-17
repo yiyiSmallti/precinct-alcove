@@ -27,6 +27,10 @@ type Turn struct {
 	Owner        bool
 	// Ask puts a question or an approval in the thread and waits for it.
 	Ask func(context.Context, Prompt) (Reply, error)
+	// Follow has Manager.Report tell the thread how a task goes, also after
+	// the turn; Tasks are those this session follows, oldest first.
+	Follow func(task string)
+	Tasks  func() []string
 }
 
 // Prompt is something the bot waits for a person to decide.
@@ -113,7 +117,11 @@ type link struct {
 	up      time.Time     // since when serve receives; its goroutine's own
 	pacing  pacer
 
+	disk sync.Mutex // held while the state is written; taken before mu
+
 	mu        sync.Mutex
+	unsaved   bool // st changed since it was last written
+	closed    bool // a successor may have read the file: write no more
 	owner     string
 	connected bool
 	text      string // how the connection is
@@ -153,11 +161,18 @@ func newLink(ctx context.Context, cancel context.CancelFunc, c Config, m *Manage
 	return l
 }
 
-// stop ends the link. Once it returns the link writes no state.
+// stop ends the link. Once it returns the link's state is on disk and the
+// link writes no more.
 func (l *link) stop() {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.cancel()
+	l.mu.Unlock()
+	l.save()
+	l.disk.Lock()
+	defer l.disk.Unlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
 }
 
 func (l *link) status(connected bool, text string) {
@@ -213,9 +228,10 @@ func (l *link) allowed(sender string) bool {
 
 // session is the bot session of a thread. Members talk to one of their own in
 // the same thread: the owner's session may read this computer's files, and
-// nothing another person wrote should be standing in it.
+// nothing another person wrote should be standing in it. A connection that
+// changes hands starts over for the same reason. l.mu is held.
 func (l *link) session(m message, role string) string {
-	return "connector-" + digest(l.cfg.ID, l.cfg.Bot, m.Account, m.Chat, m.Thread, role)
+	return "connector-" + digest(l.cfg.ID, l.cfg.Bot, l.owner, m.Account, m.Chat, m.Thread, role)
 }
 
 var textVerdict = regexp.MustCompile(`^(允许|拒绝)\s*([0-9a-f]{4})$`)
@@ -229,6 +245,7 @@ func (l *link) receive(m message) int {
 	}
 	key := digest(m.Account, m.Chat, m.ID)
 	now := time.Now()
+	defer l.save() // after l.mu is released, before the platform is answered
 	l.mu.Lock()
 	if l.ctx.Err() != nil {
 		l.mu.Unlock()
@@ -488,7 +505,9 @@ func (l *link) process(session string, owner bool, m message) {
 
 	text, err := l.manager.handle(ctx, Turn{Bot: l.cfg.Bot, Session: session, MessageID: digest(session, m.ID), Text: m.Text,
 		Sender: m.Sender, Name: m.Name, Owner: owner,
-		Ask: func(call context.Context, p Prompt) (Reply, error) { return l.ask(ctx, call, session, owner, m, p) }})
+		Ask:    func(call context.Context, p Prompt) (Reply, error) { return l.ask(ctx, call, session, owner, m, p) },
+		Follow: func(id string) { l.follow(id, session, m) },
+		Tasks:  func() []string { return l.following(session) }})
 	l.mu.Lock()
 	delete(l.turns, session)
 	l.mu.Unlock()

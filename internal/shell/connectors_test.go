@@ -145,3 +145,63 @@ func TestConnectorSettingsPairingAndPeople(t *testing.T) {
 		t.Fatal(copied)
 	}
 }
+
+// Emptying the field is the user's to do, and a connection bound to the wrong
+// person can be taken back and paired again without making a new one.
+func TestConnectorSettingsUnbind(t *testing.T) {
+	s, _ := newShell(t)
+	st, _ := s.App.Settings()
+	st.NetworkProxy.Mode, st.NetworkProxy.URL = "manual", "http://127.0.0.1:1"
+	if err := s.App.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	s.App.ChatLinks.Start(t.Context())
+	defer s.App.ChatLinks.Close()
+	cfg, err := s.App.ChatLinks.Save(connectors.Config{Platform: connectors.Telegram, Bot: "index", Owner: "111", Allow: []string{"222"}, Enabled: true}, connectors.Keys{Token: "test-chat-link-credential"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(s.View, 1200, 2300)
+	tt.Frame()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%s: %v\n%s", label, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	click("通用")
+	click("外部聊天")
+	click("编辑 Telegram 连接")
+	p := &s.prefs.chatLinks
+	owner := func(set func(*chatLinkForm)) string {
+		s.mu.Lock()
+		set(p.form)
+		s.mu.Unlock()
+		tt.Frame()
+		tt.Frame()
+		return p.form.cfg.Owner
+	}
+	if got := owner(func(f *chatLinkForm) { f.cfg.Owner = "" }); got != "" {
+		t.Fatal("the emptied field was filled again:", got)
+	}
+	// Claimed in the chat while the form was open: that does fill it.
+	if got := owner(func(f *chatLinkForm) { f.owner = "" }); got != "111" {
+		t.Fatal("a claim does not show:", got)
+	}
+	if !tt.HasText("能做什么") {
+		t.Fatal(tt.Texts())
+	}
+	click("解除绑定")
+	if saved, _ := s.App.ChatLinks.Load(cfg.ID); saved.Owner != "111" {
+		t.Fatal("unbound on the first click")
+	}
+	click("确认解除绑定")
+	until(t, tt, s, func() bool { return p.form != nil && !p.form.busy && p.form.cfg.Owner == "" })
+	tt.Frame()
+	saved, _ := s.App.ChatLinks.Load(cfg.ID)
+	code := s.App.ChatLinks.Status(cfg.ID).PairCode
+	if saved.Owner != "" || len(saved.Allow) != 0 || !saved.Enabled || code == "" || !tt.HasText(code) || tt.HasText("绑错人了") {
+		t.Fatalf("%+v %q\n%s", saved, code, tt.Texts())
+	}
+}

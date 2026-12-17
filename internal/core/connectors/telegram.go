@@ -168,6 +168,7 @@ func (t *telegram) serve() error {
 			t.st.Offset[account] = offset
 			t.persist()
 			t.mu.Unlock()
+			t.save()
 		}
 	}
 }

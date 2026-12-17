@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +25,8 @@ import (
 
 type externalChats struct {
 	*connectors.Manager
-	active sync.Map // reviewKey -> connectors.Turn, only during the originating prompt
+	active    sync.Map   // reviewKey -> connectors.Turn, only during the originating prompt
+	reporting sync.Mutex // connectortasks.go
 }
 
 func (a *App) initConnectors() {
@@ -61,7 +63,13 @@ func (a *App) ConnectorBot(id string) bool {
 		bot.Source != bots.SourceOrg && !strings.HasPrefix(id, bots.TrialPrefix)
 }
 
-var errConnectorTurn = errors.New("Bot 没有正常结束，请在 Alcove 检查 Bot 和模型设置")
+// connectorProfile names the runtimes of external chats.
+const connectorProfile = "connector"
+
+var (
+	errConnectorTurn = errors.New("Bot 没有正常结束，请在 Alcove 检查 Bot 和模型设置")
+	errConnectorCut  = errors.New("Bot 的运行时中途重启了，请重新发送这条消息")
+)
 
 // connectorTurn runs one turn for an external chat. What it returns as an
 // error is shown in that chat, so the causes stay in the host's log.
@@ -69,61 +77,224 @@ func (a *App) connectorTurn(ctx context.Context, t connectors.Turn) (string, err
 	text, err := a.connectorRun(ctx, t)
 	if err != nil && ctx.Err() == nil {
 		a.pluginLog("host", "warn", "external chat turn failed: "+err.Error())
+		if errors.Is(err, errConnectorCut) {
+			return "", errConnectorCut
+		}
 		return "", errConnectorTurn
 	}
 	return text, err
 }
 
-// connectorRun uses the bot's own persona and model with an independent Index
-// home: the contact inbox has no thread key, and what is said there must not
-// turn up in a chat platform, nor the other way round.
+// chatBot is a bot as an external chat runs it.
+type chatBot struct {
+	persona string
+	dir     string // its own folder
+	tools   []string
+	skills  []Skill
+	// brainOnly are the tools of its whitelist that only its brain has.
+	brainOnly []string
+}
+
+// indexTools are what Index itself offers a bot's external chat, by the
+// names it knows them under (precinct-index lib/tools.js, lib/web.js): it
+// drops a name it does not know without a word.
+var indexTools = []string{"read", "glob", "grep", "write", "edit", "bash", "web_search", "web_fetch"}
+
+// chatTools are the tools of the owner's chat with a bot of whitelist allowed
+// on goos. Looking at files is every bot's, as in its main session; the
+// runtime keeps the other bots' folders shut. Index runs commands beside
+// isolated bot memory on macOS only and refuses each one elsewhere.
+func chatTools(allowed []string, goos string) (tools, brainOnly []string) {
+	tools = []string{"ask_user_question"}
+	covers := func(pattern, name string) bool {
+		prefix, wild := strings.CutSuffix(pattern, "*")
+		return pattern == name || wild && strings.HasPrefix(name, prefix)
+	}
+	const looking = 3 // the first of indexTools
+	for i, name := range indexTools {
+		if i >= looking && !slices.ContainsFunc(allowed, func(p string) bool { return covers(p, name) }) || name == "bash" && goos != "darwin" {
+			continue
+		}
+		tools = append(tools, name)
+	}
+	for _, p := range allowed {
+		if !slices.ContainsFunc(tools, func(name string) bool { return covers(p, name) }) {
+			brainOnly = append(brainOnly, p)
+		}
+	}
+	return tools, brainOnly
+}
+
+// ChatCommands reports whether a bot can run commands in an external chat on
+// this device.
+func ChatCommands() bool {
+	tools, _ := chatTools(indexTools, runtime.GOOS)
+	return slices.Contains(tools, "bash")
+}
+
+func (a *App) chatBot(id string) (chatBot, error) {
+	if id == bots.IndexID {
+		soul, err := a.Personal.Soul()
+		if err != nil {
+			return chatBot{}, err
+		}
+		b := chatBot{persona: bots.Persona(soul.Text), dir: filepath.Join(a.Layout.Root, "bot")}
+		b.tools, b.brainOnly = chatTools(indexTools, runtime.GOOS)
+		b.skills = a.chatSkills(b.dir, nil)
+		return b, os.MkdirAll(b.dir, 0o700)
+	}
+	bot, ok := a.localBot(id)
+	if !ok || !a.ConnectorBot(id) {
+		return chatBot{}, errors.New("仅支持本机个人 Bot")
+	}
+	b := chatBot{persona: bot.Persona(), dir: bot.Dir}
+	b.tools, b.brainOnly = chatTools(bot.Tools, runtime.GOOS)
+	b.skills = a.chatSkills(bot.Dir, bot.Skills)
+	return b, nil
+}
+
+// chatSkills are the skills of the bot in dir: those it came with, those the
+// owner gave it, and the shared ones its brain reads too. The first of a name
+// wins.
+func (a *App) chatSkills(dir string, declared []string) []Skill {
+	var all []Skill
+	for _, rel := range declared {
+		if rel = filepath.FromSlash(rel); filepath.IsLocal(rel) {
+			all = append(all, a.skillOf(skillRoot{}, filepath.Join(dir, rel), filepath.Base(rel), true, nil))
+		}
+	}
+	roots := []string{filepath.Join(dir, "skills"), filepath.Join(dir, ".dsh", "skills")}
+	if home, err := os.UserHomeDir(); err == nil {
+		roots = append(roots, filepath.Join(home, ".agents", "skills"))
+	}
+	for _, root := range roots {
+		all = append(all, a.readSkillRoot(skillRoot{dir: root}, nil)...)
+	}
+	var out []Skill
+	for _, s := range all {
+		file := filepath.Join(s.Dir, "SKILL.md")
+		if !s.Enabled || !fileExists(file) || strings.EqualFold(readSkillFrontFields(file)["disable-model-invocation"], "true") ||
+			slices.ContainsFunc(out, func(x Skill) bool { return x.Name == s.Name }) {
+			continue
+		}
+		s.Description = chatClip(s.Description, 200)
+		out = append(out, s)
+	}
+	return out[:min(len(out), 60)]
+}
+
+// prompt is the system prompt of a chat with the bot.
+func (b chatBot) prompt(owner, brain bool) string {
+	text := b.persona
+	if !owner {
+		text += "\n发言的是主人允许的其他人，不是主人本人。每条消息开头注明了是谁。"
+	}
+	text += "\n这是聊天软件里的对话。直接用最终消息回复，不要包含密钥、私有文件或其他会话的内容。"
+	if !owner {
+		return text
+	}
+	text += "\n\n你的文件夹是 " + b.dir + "，相对路径从这里算。改文件、运行命令和上网会先请主人在聊天里批准。"
+	if !slices.Contains(b.tools, "bash") {
+		text += "这个对话里不能运行命令。"
+	}
+	rest := ""
+	if len(b.brainOnly) > 0 {
+		rest = "（" + strings.Join(b.brainOnly, "、") + "）"
+	}
+	text += "\n你的长期记忆、待办、日程、看板、编码任务和沙盒" + rest + "在你的本体那里，这个对话不能直接用。"
+	if brain {
+		text += "需要它们时，用 " + chatTaskTool + " 把事情交给本体，结果会自动发回这个线程。"
+	} else {
+		text += "本体现在没有运行：需要它们时，请主人先在 Alcove 启用 Index 助手插件。"
+	}
+	text += "不要假装已经记住或做完。"
+	if len(b.skills) > 0 {
+		text += "\n\n## 技能\n和事情有关时，先用 read 读它的 SKILL.md 再照做：\n"
+		for _, s := range b.skills {
+			text += "- " + s.Name + "（" + filepath.Join(s.Dir, "SKILL.md") + "）：" + s.Description + "\n"
+		}
+	}
+	return strings.TrimSpace(text)
+}
+
+// connectorLaunch is the runtime of bot's external chats. The owner's work in
+// the bot's own folder, so its files and skills are at hand and the owner's
+// setting about bot memory holds as it does for its brain. Other people's run
+// in a process and a folder of their own inside it. Either way the sessions
+// are kept apart from the brain's: what is said in the bot's conversation in
+// Alcove must not turn up in a chat platform, nor the other way round.
+func (a *App) connectorLaunch(ctx context.Context, id string, owner bool, dir string) (*alrt.Process, error) {
+	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{Plugin: dailyBrain, Profile: "daily", Cwd: dir})
+	if holder, err := a.runtimeOwner("daily", dir, hooks); err != nil || holder != "" {
+		return nil, errors.New("组织托管的 Bot 不可外接")
+	}
+	home := filepath.Join(dir, ".alcove-chats")
+	if !owner {
+		dir = filepath.Join(home, "members")
+		home = filepath.Join(dir, ".alcove-index")
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, err
+	}
+	rc := runtimeCmd{kind: alrt.KindIndex, command: a.cfg.Node, args: []string{a.cfg.IndexBin, "--home", home}, botBrain: true}
+	if model, ok := a.BotModelOf(id); ok {
+		rc.botModel = &model
+	}
+	return a.launchWith(ctx, rc, connectorProfile, dir, nil, nil, "", true, "", "", false)
+}
+
+// whenFree calls launch until the runtime it needs is free to restart: the
+// threads of a bot share one, and a new one (a plugin was updated, say) has to
+// wait for the turns on the old.
+func whenFree(ctx context.Context, launch func() (*alrt.Process, error)) (*alrt.Process, error) {
+	for {
+		p, err := launch()
+		var busy *alrt.BusyRestart
+		if !errors.As(err, &busy) && !errors.Is(err, alrt.ErrRestarted) {
+			return p, err
+		}
+		for wait := true; wait; wait = busy != nil && len(busy.Occupants()) > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}
+}
+
+// connectorRun runs the turn, again when the runtime was replaced before it
+// took the message.
 func (a *App) connectorRun(ctx context.Context, t connectors.Turn) (string, error) {
 	st, err := a.Settings()
 	if err != nil || st.Bots.Allow == "off" || a.cfg.Node == "" || a.cfg.IndexBin == "" {
 		return "", errors.New("本机 Bot 不可用")
 	}
-	var persona, brain string
-	tools := []string{"ask_user_question"}
-	if t.Bot == bots.IndexID {
-		soul, err := a.Personal.Soul()
-		if err != nil {
-			return "", err
-		}
-		persona = bots.Persona(soul.Text)
-		brain = filepath.Join(a.Layout.Root, "bot")
-		if t.Owner {
-			tools = append(tools, "bash", "read_file", "write_file", "edit_file")
-		}
-	} else {
-		bot, ok := a.localBot(t.Bot)
-		if !ok || !a.ConnectorBot(t.Bot) {
-			return "", errors.New("仅支持本机个人 Bot")
-		}
-		persona, brain = bot.Persona(), bot.Dir
-		if t.Owner {
-			for _, name := range []string{"web_search", "web_fetch", "read_file", "write_file", "edit_file", "bash"} {
-				if slices.Contains(bot.Tools, name) {
-					tools = append(tools, name)
-				}
-			}
-		}
-	}
-	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{Plugin: dailyBrain, Profile: "daily", Cwd: brain})
-	if owner, err := a.runtimeOwner("daily", brain, hooks); err != nil || owner != "" {
-		return "", errors.New("组织托管的 Bot 不可外接")
-	}
-	dir := filepath.Join(a.Layout.Root, "connector-sessions", t.Bot)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
-	}
-	rc := runtimeCmd{kind: alrt.KindIndex, command: a.cfg.Node, args: []string{a.cfg.IndexBin, "--home", filepath.Join(dir, ".alcove-index")}, botBrain: true}
-	if model, ok := a.BotModelOf(t.Bot); ok {
-		rc.botModel = &model
-	}
-	p, err := a.launchWith(ctx, rc, "connector", dir, nil, nil, "", true, "", "", false)
+	b, err := a.chatBot(t.Bot)
 	if err != nil {
 		return "", err
 	}
+	for {
+		p, err := whenFree(ctx, func() (*alrt.Process, error) { return a.connectorLaunch(ctx, t.Bot, t.Owner, b.dir) })
+		if err != nil {
+			return "", err
+		}
+		text, err := a.connectorPrompt(ctx, p, b, t)
+		if err == nil || ctx.Err() != nil {
+			return text, err
+		}
+		if !errors.Is(err, alrt.ErrRestarted) {
+			select {
+			case <-p.Exited():
+				return "", errors.Join(errConnectorCut, err)
+			default:
+				return "", err
+			}
+		}
+	}
+}
+
+func (a *App) connectorPrompt(ctx context.Context, p *alrt.Process, b chatBot, t connectors.Turn) (string, error) {
 	key := reviewKey{p.ID, t.Session}
 	if _, busy := a.ChatLinks.active.LoadOrStore(key, t); busy {
 		return "", errors.New("会话忙")
@@ -147,20 +318,33 @@ func (a *App) connectorRun(ctx context.Context, t connectors.Turn) (string, erro
 		}
 	}()
 	text := t.Text
-	if !t.Owner {
+	tools := []string{"ask_user_question"}
+	agent := map[string]any{}
+	if t.Owner {
+		tools = b.tools
+		brain := a.Sidecars.HasBotsBrain()
+		if brain {
+			tools = append(slices.Clone(tools), chatTaskTool, chatAnswerTool)
+		}
+		agent["systemPrompt"] = b.prompt(true, brain)
+		if about := a.chatTaskContext(t); about != "" {
+			agent["context"] = about
+		}
+	} else {
 		who := t.Sender
 		if t.Name != "" {
 			who = t.Name + "，" + who
 		}
-		persona += "\n发言的是主人允许的其他人，不是主人本人。每条消息开头注明了是谁。"
+		agent["systemPrompt"] = b.prompt(false, false)
 		text = "［" + who + "］\n" + text
 	}
-	agent, _ := json.Marshal(map[string]any{"systemPrompt": persona + "\n这是聊天软件里的对话。直接用最终消息回复，不要包含密钥、私有文件或其他会话的内容。", "tools": tools})
-	opts := alrt.PromptOptions{MessageID: t.MessageID, Agent: agent, PermissionMode: permission.Ask}
-	if _, err = p.PromptWith(ctx, t.Session, []any{map[string]string{"type": "text", "text": text}}, opts); err != nil {
+	agent["tools"] = tools
+	raw, _ := json.Marshal(agent)
+	opts := alrt.PromptOptions{MessageID: t.MessageID, Agent: raw, PermissionMode: permission.Ask}
+	if _, err := p.PromptWith(ctx, t.Session, []any{map[string]string{"type": "text", "text": text}}, opts); err != nil {
 		return "", err
 	}
-	if err = p.Wait(ctx, t.Session); err != nil {
+	if err := p.Wait(ctx, t.Session); err != nil {
 		return "", err
 	}
 	a.settle(p, s)
@@ -194,7 +378,13 @@ func (a *App) connectorReview(ctx context.Context, rt, sid string, ap *alrt.Appr
 		if !t.Owner || strings.TrimSpace(reason) == "" {
 			return result
 		}
-		v, err := t.Ask(ctx, connectors.Prompt{Title: "需要你审批（" + ap.ToolName + "）", Text: reason, Approval: true})
+		p := connectors.Prompt{Title: "需要你审批（" + ap.ToolName + "）", Text: reason, Approval: true}
+		if ap.ToolName == chatTaskTool || ap.ToolName == chatAnswerTool {
+			if p, ok = a.chatTaskApproval(ctx, rt, ap); !ok {
+				return result
+			}
+		}
+		v, err := t.Ask(ctx, p)
 		if err == nil && v.Allowed {
 			result.Outcome = alrt.AllowedOnce
 		}

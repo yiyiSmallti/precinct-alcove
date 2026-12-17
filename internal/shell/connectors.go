@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/connectors"
 )
@@ -27,7 +28,9 @@ type chatLinkForm struct {
 	allow, port, note string
 	failed            bool // note is a problem
 	block, busy       bool
-	removing          bool // the next click on 移除 does it
+	removing          bool   // the next click on 移除 does it
+	unbinding         bool   // the next click on 解除绑定 does it
+	owner             string // the owner last heard of, saved or claimed in the chat
 }
 
 var chatLinkNames = map[string]string{connectors.Telegram: "Telegram", connectors.Slack: "Slack", connectors.Discord: "Discord", connectors.Feishu: "飞书", connectors.Webhook: "Webhook"}
@@ -46,7 +49,7 @@ func editChatLink(cfg connectors.Config) *chatLinkForm {
 	if cfg.Port == 0 {
 		cfg.Port = connectors.DefaultPort
 	}
-	return &chatLinkForm{cfg: cfg, allow: strings.Join(cfg.Allow, ", "), block: !cfg.AllowSensitive, port: strconv.Itoa(cfg.Port)}
+	return &chatLinkForm{cfg: cfg, owner: cfg.Owner, allow: strings.Join(cfg.Allow, ", "), block: !cfg.AllowSensitive, port: strconv.Itoa(cfg.Port)}
 }
 
 // chatLinkBots are the bots a chat platform can reach, with their names.
@@ -152,9 +155,13 @@ func (s *Shell) chatLinkEditor(c *ui.Context, pal *palette, f *chatLinkForm, ids
 	var st connectors.Status
 	if saved {
 		st = s.App.ChatLinks.Status(f.cfg.ID)
-		if st.Owner != "" && f.cfg.Owner == "" {
-			// Claimed in the chat while the form was open.
-			f.cfg.Owner = st.Owner
+		if st.Owner != "" && st.Owner != f.owner {
+			// Claimed in the chat while the form was open. Only that fills the
+			// field: one the user emptied stays empty.
+			if f.cfg.Owner == f.owner {
+				f.cfg.Owner = st.Owner
+			}
+			f.owner = st.Owner
 			s.prefs.chatLinks.list = s.App.ChatLinks.List()
 		}
 	}
@@ -181,6 +188,9 @@ func (s *Shell) chatLinkEditor(c *ui.Context, pal *palette, f *chatLinkForm, ids
 				}
 			}
 		})
+	})
+	chatLinkField(c, pal, "能做什么", chatLinkLimits(), func() {
+		ui.Text(c, "你的对话能用这个 Bot 的技能，也能读这台电脑的文件。改文件、运行命令和上网，要你在聊天里批准。").FontSize(13).Grow(1).MinWidth(0)
 	})
 	ownerHint := "留空也可以：保存后在私聊里发一次配对码，就绑定到你。"
 	switch f.cfg.Platform {
@@ -217,6 +227,21 @@ func (s *Shell) chatLinkEditor(c *ui.Context, pal *palette, f *chatLinkForm, ids
 		})
 	}
 	field("我的用户 ID", ownerHint, &f.cfg.Owner, false)
+	if saved && f.owner != "" && f.cfg.Platform != connectors.Webhook {
+		chatLinkField(c, pal, "绑错人了", "解除后谁都不能用，白名单也会清空。这里会给出新的配对码，发给机器人就重新绑定。", func() {
+			label, variant := "解除绑定", btnSecondary
+			if f.unbinding {
+				label, variant = "确认解除绑定", btnDanger
+			}
+			if usableButton(c, variant, label, !f.busy).Clicked() {
+				if f.unbinding {
+					s.applyChatLink(f, "unbind")
+				} else {
+					f.unbinding = true
+				}
+			}
+		})
+	}
 	field("白名单", "还允许谁用，填用户 ID，用逗号分隔。留空就只有你。他们只能对话，不能动这台电脑的文件，也不能审批。", &f.allow, false)
 	if people := chatLinkStrangers(st.People, f.allow); len(people) > 0 {
 		chatLinkField(c, pal, "想用的人", "发过消息但不在白名单里。加入后要保存才生效。", func() {
@@ -279,6 +304,15 @@ func (s *Shell) chatLinkEditor(c *ui.Context, pal *palette, f *chatLinkForm, ids
 	})
 }
 
+// chatLinkLimits says what a chat with the bot cannot do by itself.
+func chatLinkLimits() string {
+	text := "它的记忆、待办、日程和编码任务由 Alcove 里的本体来做：你在聊天里批准后派过去，进展和结果发回同一个线程。"
+	if !app.ChatCommands() {
+		text += "这台电脑上，聊天里不能运行命令，因为没法保证命令碰不到别的 Bot 的记忆。"
+	}
+	return text
+}
+
 func chatLinkIDs(text string) []string {
 	return strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(",，、; \t\n", r) })
 }
@@ -317,6 +351,14 @@ func (s *Shell) applyChatLink(f *chatLinkForm, action string) {
 			}
 		case "remove":
 			err, next = links.Remove(cfg.ID), nil
+		case "unbind":
+			if cfg, err = links.Unbind(cfg.ID); err == nil {
+				next = editChatLink(cfg)
+				next.note = "已解除绑定"
+				if !cfg.Enabled {
+					next.note = "已解除绑定，启用连接后会给出新的配对码"
+				}
+			}
 		default:
 			if cfg, err = links.Save(cfg, k); err == nil {
 				next = editChatLink(cfg)
@@ -332,7 +374,7 @@ func (s *Shell) applyChatLink(f *chatLinkForm, action string) {
 			p.list = list
 			f.busy = false
 			if err != nil {
-				f.note, f.failed, f.removing = err.Error(), true, false
+				f.note, f.failed, f.removing, f.unbinding = err.Error(), true, false, false
 				return
 			}
 			f.note = note

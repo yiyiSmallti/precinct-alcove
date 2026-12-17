@@ -76,6 +76,11 @@ func (l *link) deliver(session string, m message, text string) {
 	l.st.Outbox = append(l.st.Outbox, &delivery{ID: digest("reply", session, m.ID), To: m, Text: text})
 	l.persist()
 	l.mu.Unlock()
+	l.save()
+	l.wake()
+}
+
+func (l *link) wake() {
 	select {
 	case l.kick <- struct{}{}:
 	default:
@@ -85,6 +90,7 @@ func (l *link) deliver(session string, m message, text string) {
 // resume answers the messages that a stop of Alcove, or a change of the
 // settings, left half done. Running them again could repeat what they did.
 func (l *link) resume() {
+	defer l.save()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.st.Open) == 0 {
@@ -154,6 +160,7 @@ func (l *link) try(d *delivery) time.Duration {
 		d.Next++
 		l.persist()
 		l.mu.Unlock()
+		l.save()
 	}
 	if l.ctx.Err() != nil {
 		return time.Hour
@@ -178,6 +185,7 @@ func (l *link) try(d *delivery) time.Duration {
 	l.persist()
 	same := before == l.trouble
 	l.mu.Unlock()
+	l.save()
 	if !same {
 		l.manager.changed()
 	}
