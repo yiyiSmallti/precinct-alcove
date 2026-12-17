@@ -221,6 +221,8 @@ type Settings struct {
 	Notifications NotificationSettings `json:"notifications,omitzero"`
 	// Editor holds preferences for the built-in file editor.
 	Editor EditorSettings `json:"editor,omitzero"`
+	// Files is the file tree and the editors files open in.
+	Files FilesSettings `json:"files,omitzero"`
 }
 
 // BotsSettings is the device's switch "允许 bot 在这台设备上运行" and the

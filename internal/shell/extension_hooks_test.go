@@ -355,7 +355,7 @@ func TestExtensionWebEditor(t *testing.T) {
 	}
 	edit("二")
 	s.mu.Lock()
-	if !e.dirty() || !s.askUnsaved(v, "other") {
+	if !e.dirty() || !s.askUnsaved(v, "other", 0) {
 		t.Fatal("the page's edit is not an unsaved change")
 	}
 	e.next = nil

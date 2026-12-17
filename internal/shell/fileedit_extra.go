@@ -249,7 +249,7 @@ func (s *Shell) openEditAt(v *wsView, path string, line, col int) {
 		tk := v.tasks[v.current]
 		if ok, _ := s.editableFile(v, tk, meta); !ok {
 			s.notice = fmt.Sprintf("这个文件不能编辑，内容在第 %d 行", line)
-			s.openPath(v.ws.ID, path)
+			s.openPathAt(v.ws.ID, path, line)
 			return
 		}
 		tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}

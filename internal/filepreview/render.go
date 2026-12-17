@@ -185,12 +185,12 @@ html, body {
 }
 .meta-grid .k { color: var(--ink3); }
 .meta-grid .v { color: var(--ink); word-break: break-all; font-family: var(--mono); font-size: 12px; }
-` + extraCSS + `
+` + gotoCSS + extraCSS + `
 </style>
 </head>
 <body>
 ` + body + `
-<script>` + script + `</script>
+<script>` + script + gotoJS + `</script>
 </body>
 </html>`
 }
@@ -681,6 +681,7 @@ pre.raw-view { margin: 0; padding: 16px 20px 48px; font-family: var(--mono); fon
     }
     return '<details' + open + '><summary>' + prefix + '<span class="jmeta">' + meta + '</span></summary>' + inner + '</details>';
   }
+  rawEl.source = raw;
   try {
     var parsed;
     if (isLines) {

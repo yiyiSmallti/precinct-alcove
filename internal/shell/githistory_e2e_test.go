@@ -194,7 +194,7 @@ func TestFilePreviewInlineBlameToggleE2E(t *testing.T) {
 	v.ws.Dir = dir
 	s.mu.Unlock()
 
-	go s.openFilePreview(v.ws.ID, goFile, nil)
+	go s.openFilePreview(v.ws.ID, goFile, nil, 0)
 	waitForCondition(t, 4*time.Second, "file preview opened", func() bool {
 		tt.Frame()
 		s.mu.Lock()

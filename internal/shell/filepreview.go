@@ -36,6 +36,8 @@ type filePreviewState struct {
 	pin *filePin
 	// starting is set while a plugin's editor is starting for the file.
 	starting bool
+	// line is the line the file was opened at, from 1, or 0.
+	line int
 	// opening is set while the file is being read for editing.
 	opening bool
 	// pdfFind is the search in a PDF.
@@ -155,9 +157,10 @@ func (s *Shell) closeFilePreview(ws string) {
 	}
 }
 
-// openFilePreview opens path in the workspace's right-hand file preview pane.
+// openFilePreview opens path in the workspace's right-hand file preview pane,
+// at a line from 1 unless it is 0.
 // Directories fall back to opening with the system default file manager.
-func (s *Shell) openFilePreview(ws, path string, pin *filePin) {
+func (s *Shell) openFilePreview(ws, path string, pin *filePin, line int) {
 	if pin != nil {
 		if _, err := pin.stat(); err != nil {
 			s.post(func() { s.notice = "无法打开文件：" + describe(err) })
@@ -179,7 +182,7 @@ func (s *Shell) openFilePreview(ws, path string, pin *filePin) {
 	dark := s.lastDark
 	s.mu.Unlock()
 
-	u := srv.URL(meta.Path, dark)
+	u := srv.URL(meta.Path, dark) + filepreview.LineFragment(line)
 	editing := false
 	s.now(func() {
 		v := s.view(ws)
@@ -189,6 +192,7 @@ func (s *Shell) openFilePreview(ws, path string, pin *filePin) {
 		st := s.sideOf(v)
 		if st != nil {
 			if editing = st.keepEdit(meta.Path); editing {
+				st.preview(fileTabID(meta.Path)).edit.goTo(line)
 				return
 			}
 			tab := sideTab{kind: tabFile, id: fileTabID(meta.Path), path: meta.Path}
@@ -201,6 +205,7 @@ func (s *Shell) openFilePreview(ws, path string, pin *filePin) {
 				url:  u,
 				dark: dark,
 				pin:  pin,
+				line: line,
 			}
 		}
 	})
@@ -266,7 +271,7 @@ func (s *Shell) reloadFilePreview(ws, path string, dark bool) {
 		fp.err = ""
 	})
 	if u == "" {
-		return
+		return // the view is another file's by now
 	}
 	view, err := s.previewWebView(ws, true)
 	if err != nil {
@@ -316,12 +321,15 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 			r.DragWindow()
 		}
 		r.Children(func() {
-			ui.Icon(c, pal.fileIcon(fp.path)).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
-			if fp.meta.KindLabel != "" {
-				tag(c, pal, fp.meta.KindLabel)
-			}
-			ui.Spacer(c)
+			// Beside the tree there is little room: what the file is gives way
+			// to the buttons.
+			ui.Row(c).Gap(4).Grow(1).Shrink(1).Basis(0).MinWidth(0).Clip().AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, pal.fileIcon(fp.path)).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, fp.meta.Name).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(rel)
+				if fp.meta.KindLabel != "" {
+					tag(c, pal, fp.meta.KindLabel)
+				}
+			})
 			if fp.meta.Kind == filepreview.KindPDF {
 				pdfOpen := fp.pdfFind != nil && fp.pdfFind.open
 				if iconButton(c, pal, icSearch, withKey(tx("在 PDF 中查找"), "F"), pdfOpen).Clicked() {
@@ -332,10 +340,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 				wsID, path, dark := v.ws.ID, fp.path, t.Dark
 				go s.reloadFilePreview(wsID, path, dark)
 			}
-			if s.Reveal != nil && iconButton(c, pal, icFolder, tx("在文件夹中显示"), false).Clicked() {
-				path := fp.path
-				go s.Reveal(path)
-			}
+			iconButton(c, pal, icFolder, tx("用…打开"), false).PopoverMenuButton(func(m *ui.Menu) { s.previewOpenMenu(m, fp) })
 			if s.OpenPath != nil && iconButton(c, pal, icOpen, tx("用默认程序打开"), false).Clicked() {
 				path := fp.path
 				go s.openDefault(path)

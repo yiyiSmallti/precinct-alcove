@@ -120,6 +120,7 @@ type Shell struct {
 	cloisterMember cloisterMembership
 	previewViewsState
 	gitHistoryState
+	filesUI
 	terminalsLife
 	termWatchState
 	hostLink

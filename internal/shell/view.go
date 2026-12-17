@@ -58,6 +58,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.botManagementDialog(c, pal)
 		s.botRemovalDialog(c, pal)
 		s.remoteChangeDialog(c, pal)
+		s.fileDialogs(c, pal)
 		// A different conversation must never inherit an unfinished password field.
 		if f := s.vault; f != nil && f.owner == nil && !f.visible {
 			s.closeVault(false)
@@ -212,6 +213,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 	s.editorSettings(c, pal)
+	s.openWithSettings(c, pal)
 
 	soulSummary := tx("内置默认")
 	if s.soul.Custom {
