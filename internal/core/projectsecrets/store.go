@@ -419,3 +419,52 @@ func (s *Store) Delete(workspaceID, name string) error {
 	}
 	return nil
 }
+
+// DeleteWorkspace removes every project secret declaration for a workspace
+// and then deletes its host-vault values from the credential store.
+func (s *Store) DeleteWorkspace(workspaceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	top, err := readObject(s.Path)
+	if err != nil {
+		return err
+	}
+	projects, err := readProjects(top)
+	if err != nil {
+		return err
+	}
+	project, ok := projects[workspaceID]
+	if !ok {
+		return nil
+	}
+	var names []string
+	for _, rawEntry := range projectEntriesRaw(project) {
+		var stub struct {
+			Name     string `json:"name"`
+			Provider string `json:"provider"`
+		}
+		if json.Unmarshal(rawEntry, &stub) != nil || stub.Name == "" {
+			continue
+		}
+		if stub.Provider == ProviderVault || stub.Provider == "" {
+			names = append(names, stub.Name)
+		}
+	}
+	delete(projects, workspaceID)
+	if err := writeProjects(s.Path, top, projects); err != nil {
+		return err
+	}
+	if s.Secrets == nil {
+		return nil
+	}
+	var errs []string
+	for _, name := range names {
+		if err := s.Secrets.Delete(SecretKey(workspaceID, name)); err != nil && !errors.Is(err, credentials.ErrNotFound) {
+			errs = append(errs, fmt.Sprintf("%s：%v", name, err))
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("项目密钥配置已删除，但钥匙串值未能全部删除：%s", strings.Join(errs, "；"))
+	}
+	return nil
+}

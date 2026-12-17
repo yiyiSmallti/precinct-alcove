@@ -19,4 +19,5 @@ func (a *App) initTask41() {
 	a.SecretResolver = projectsecrets.NewResolver(projectsecrets.Options{Secrets: a.cfg.Secrets})
 	a.Artifacts = artifacts.NewStore(a.Layout.Root, a.cfg.Secrets)
 	a.Artifacts.Now = func() time.Time { return time.Now().UTC() }
+	a.Artifacts.Redact = a.RedactProjectSecrets
 }

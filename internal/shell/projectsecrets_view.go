@@ -17,12 +17,6 @@ var projectSecretProviders = []struct{ value, label string }{
 	{projectsecrets.ProviderHostEnv, "宿主环境变量"},
 }
 
-var projectSecretStages = []struct{ value, label string }{
-	{projectsecrets.StageRuntime, "运行时"},
-	{projectsecrets.StageBuild, "构建时"},
-	{projectsecrets.StageBoth, "运行时和构建"},
-}
-
 func projectSecretProviderLabel(value string) string {
 	for _, p := range projectSecretProviders {
 		if p.value == value {
@@ -39,24 +33,6 @@ func projectSecretProviderValue(label string) string {
 		}
 	}
 	return projectsecrets.ProviderVault
-}
-
-func projectSecretStageLabel(value string) string {
-	for _, s := range projectSecretStages {
-		if s.value == value {
-			return s.label
-		}
-	}
-	return projectSecretStages[0].label
-}
-
-func projectSecretStageValue(label string) string {
-	for _, s := range projectSecretStages {
-		if s.label == label {
-			return s.value
-		}
-	}
-	return projectsecrets.StageRuntime
 }
 
 type projectSecretsUI struct {
@@ -81,7 +57,6 @@ type projectSecretForm struct {
 	name        string
 	description string
 	required    bool
-	stage       string
 	provider    string
 	literal     string
 	reference   string
@@ -222,7 +197,7 @@ func (s *Shell) projectSecretsRows(c *ui.Context, pal *palette) {
 			}
 			if smallButton(c, btnSecondary, "新增密钥").Clicked() {
 				s.projSecrets.editing = &projectSecretForm{
-					required: true, stage: projectsecrets.StageRuntime, provider: projectsecrets.ProviderVault,
+					required: true, provider: projectsecrets.ProviderVault,
 				}
 				s.projSecrets.status = ""
 			}
@@ -279,17 +254,6 @@ func (s *Shell) projectSecretsRows(c *ui.Context, pal *palette) {
 	})
 }
 
-func projectSecretStageText(stage string) string {
-	switch stage {
-	case projectsecrets.StageBuild:
-		return "构建时"
-	case projectsecrets.StageBoth:
-		return "运行时和构建"
-	default:
-		return "运行时"
-	}
-}
-
 func (s *Shell) projectSecretRow(c *ui.Context, pal *palette, wsID string, e projectsecrets.Entry, last bool) {
 	t := c.Theme()
 	row := ui.Row(c).Key("projsec:"+e.Name).Padding(12, 16, 12, 16).Gap(8).AlignItems(ui.Center)
@@ -305,7 +269,6 @@ func (s *Shell) projectSecretRow(c *ui.Context, pal *palette, wsID string, e pro
 				} else {
 					ui.Text(c, "可选").FontSize(11).TextColor(t.TextMuted).Background(pal.selected).Padding(1, 4).Radius(radS).Shrink(0)
 				}
-				ui.Text(c, projectSecretStageText(e.StageOf())).FontSize(11).TextColor(t.TextMuted).Shrink(0)
 			})
 			line := projectSecretProviderLabel(e.Provider) + " · " + e.Ref()
 			if e.Provider == projectsecrets.ProviderVault && !e.HasValue {
@@ -327,7 +290,7 @@ func (s *Shell) projectSecretRow(c *ui.Context, pal *palette, wsID string, e pro
 			if smallButton(c, btnGhost, "编辑").Clicked() {
 				s.projSecrets.editing = &projectSecretForm{
 					editingName: e.Name, name: e.Name, description: e.Description, required: e.Required,
-					stage: e.StageOf(), provider: e.Provider, reference: e.Reference, account: e.Account,
+					provider: e.Provider, reference: e.Reference, account: e.Account,
 					secretID: e.SecretID, jsonKey: e.JSONKey, region: e.Region, profile: e.Profile, envVarName: e.EnvVarName,
 				}
 				s.projSecrets.status = ""
@@ -369,16 +332,6 @@ func (s *Shell) projectSecretFormView(c *ui.Context, pal *palette, wsID string) 
 					}
 					if ui.Select(c, &cur, labels).Disabled(f.busy).Width(240).Changed() {
 						f.provider = projectSecretProviderValue(cur)
-					}
-				})
-				prefRow(c, pal, "阶段", "运行时注入任务和终端，构建时注入构建环境", func() {
-					cur := projectSecretStageLabel(f.stage)
-					labels := make([]string, 0, len(projectSecretStages))
-					for _, st := range projectSecretStages {
-						labels = append(labels, st.label)
-					}
-					if ui.Select(c, &cur, labels).Disabled(f.busy).Width(240).Changed() {
-						f.stage = projectSecretStageValue(cur)
 					}
 				})
 				prefRow(c, pal, "必填", "解析失败时是否阻止任务和终端启动", func() {
@@ -443,7 +396,7 @@ func (s *Shell) projectSecretFormView(c *ui.Context, pal *palette, wsID string) 
 
 func (s *Shell) saveProjectSecret(wsID string, f *projectSecretForm) {
 	entry := projectsecrets.Entry{
-		Name: f.name, Description: f.description, Required: f.required, Stage: f.stage, Provider: f.provider,
+		Name: f.name, Description: f.description, Required: f.required, Provider: f.provider,
 		Reference: f.reference, Account: f.account, SecretID: f.secretID, JSONKey: f.jsonKey,
 		Region: f.region, Profile: f.profile, EnvVarName: f.envVarName,
 	}

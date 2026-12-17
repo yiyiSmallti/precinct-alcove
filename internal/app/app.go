@@ -900,6 +900,14 @@ func (a *App) RemoveWorkspace(ctx context.Context, id string) error {
 	}
 	a.closeWorkspace(w.Profile, w.Dir)
 	a.removeWorkspaceWorktrees(w)
+	if a.ProjectSecrets != nil {
+		if err := a.ProjectSecrets.DeleteWorkspace(id); err != nil {
+			return err
+		}
+	}
+	if a.SecretResolver != nil {
+		a.SecretResolver.Invalidate(id)
+	}
 	if err := a.Workspaces.Remove(id); err != nil {
 		return err
 	}
@@ -1041,7 +1049,11 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	}
 	projectEnv, projectTuning, err := a.projectSecretLaunch(ctx, w.ID)
 	if err != nil {
-		return nil, err
+		if env, tuning, ok := a.runningProjectLaunch(w, kind, wti); ok {
+			projectEnv, projectTuning, err = env, tuning, nil
+		} else {
+			return nil, err
+		}
 	}
 	rc := runtimeCmd{kind: alrt.NormalizeKind(kind)}
 	rc.projectEnv, rc.projectTuning = projectEnv, projectTuning
@@ -1339,6 +1351,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			ReadOnly:   rc.readOnly,
 			Permission: rc.permission,
 			Tuning:     rc.projectTuning,
+			Redact:     a.RedactProjectSecrets,
 			Env:        append([]string(nil), extra...),
 			HostEnv:    hostEnv,
 		})
@@ -1415,6 +1428,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			Profile: prof, Cwd: cwd, Dir: dir, Worktree: wtName, Provider: route.Route, Model: route.Model, ReasoningEffort: effort,
 			BotMemory:     memory,
 			Tuning:        rc.orgSelection.fingerprint() + effort + "\n" + strings.Join(tuning, "\n") + "\nsoul:" + soulHash + proxy.Fingerprint() + rc.projectTuning,
+			Redact:        a.RedactProjectSecrets,
 			Owner:         owner,
 			ReadOnly:      rc.readOnly,
 			Permission:    rc.permission,
@@ -1494,6 +1508,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		// a change restarts an idle runtime, even to a credential of the same model;
 		// so is the web search chosen.
 		Tuning:            effort + "\n" + strings.Join(tuning, "\n") + tr.fingerprint() + "\nsoul:" + soulHash + searchFP + proxy.Fingerprint() + rc.projectTuning,
+		Redact:            a.RedactProjectSecrets,
 		Credential:        credID,
 		ChatGPTCredential: chatGPTCredential,
 		Permission:        rc.permission,
@@ -1995,7 +2010,11 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	if w, werr := a.Workspaces.ByDir(cwd); werr == nil && w != nil {
 		projectEnv, tuning, serr := a.projectSecretLaunch(ctx, w.ID)
 		if serr != nil {
-			return handle, serr
+			if env, oldTuning, ok := a.runningProjectLaunch(w, kind, nil); ok {
+				projectEnv, tuning, serr = env, oldTuning, nil
+			} else {
+				return handle, serr
+			}
 		}
 		rc.projectEnv, rc.projectTuning = projectEnv, tuning
 	}

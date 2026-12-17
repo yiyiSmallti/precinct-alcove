@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 )
@@ -202,7 +204,7 @@ func (r *Resolver) Redact(text string) string {
 		}
 		at, length, name := -1, 0, ""
 		for _, s := range list {
-			j := strings.Index(text[:limit], s.value)
+			j := indexSecret(text[:limit], s.value)
 			if j < 0 {
 				continue
 			}
@@ -225,6 +227,45 @@ func (r *Resolver) Redact(text string) string {
 		break
 	}
 	return b.String()
+}
+
+func isWordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// indexSecret finds value in text. Short values only match on word
+// boundaries so a value like "test" cannot corrupt "latest" or "user" cannot
+// corrupt "username"; longer values still match as substrings.
+func indexSecret(text, value string) int {
+	if value == "" {
+		return -1
+	}
+	if utf8.RuneCountInString(value) >= 8 {
+		return strings.Index(text, value)
+	}
+	for from := 0; from+len(value) <= len(text); {
+		j := strings.Index(text[from:], value)
+		if j < 0 {
+			return -1
+		}
+		at := from + j
+		beforeOK := true
+		if at > 0 {
+			r, _ := utf8.DecodeLastRuneInString(text[:at])
+			beforeOK = !isWordRune(r)
+		}
+		afterOK := true
+		end := at + len(value)
+		if end < len(text) {
+			r, _ := utf8.DecodeRuneInString(text[end:])
+			afterOK = !isWordRune(r)
+		}
+		if beforeOK && afterOK {
+			return at
+		}
+		from = at + 1
+	}
+	return -1
 }
 
 // Secrets returns every remembered secret pair.

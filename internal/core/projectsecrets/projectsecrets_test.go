@@ -182,26 +182,21 @@ func TestValidation(t *testing.T) {
 }
 
 func TestEntryStageActivation(t *testing.T) {
-	cases := []struct {
-		stage   string
-		runtime bool
-		build   bool
-	}{
-		{"", true, false},
-		{StageRuntime, true, false},
-		{StageBuild, false, true},
-		{StageBoth, true, true},
+	// Alcove has no separate build context: runtime is the only stage, and
+	// legacy build-only entries are neither accepted nor injected.
+	for _, stage := range []string{"", StageRuntime} {
+		e := Entry{Stage: stage}
+		if !e.ActiveFor(StageRuntime) || e.StageOf() != StageRuntime {
+			t.Errorf("stage %q should be active at runtime", stage)
+		}
 	}
-	for _, c := range cases {
-		e := Entry{Stage: c.stage}
-		if got := e.ActiveFor(StageRuntime); got != c.runtime {
-			t.Errorf("stage %q runtime = %v", c.stage, got)
+	for _, stage := range []string{"build", "both"} {
+		e := Entry{Stage: stage}
+		if e.ActiveFor(StageRuntime) || e.ActiveFor(stage) {
+			t.Errorf("legacy stage %q activation unexpected", stage)
 		}
-		if got := e.ActiveFor(StageBuild); got != c.build {
-			t.Errorf("stage %q build = %v", c.stage, got)
-		}
-		if !e.ActiveFor(StageAll) {
-			t.Errorf("stage %q should be active in all", c.stage)
+		if _, err := Normalize(Entry{Name: "A", Provider: ProviderVault, Stage: stage}); err == nil {
+			t.Errorf("Normalize should reject unsupported stage %q", stage)
 		}
 	}
 }
@@ -229,7 +224,7 @@ func TestResolverProvidersStageAndReadiness(t *testing.T) {
 		{Name: "VAULT", Provider: ProviderVault, Required: true},
 		{Name: "HOST", Provider: ProviderHostEnv, EnvVarName: "HOST_API", Required: true},
 		{Name: "AWS", Provider: ProviderAWS, SecretID: "app/secret", Required: true},
-		{Name: "BUILD_ONLY", Provider: ProviderHostEnv, EnvVarName: "UNSET", Stage: StageBuild, Required: true},
+		{Name: "BUILD_ONLY", Provider: ProviderHostEnv, EnvVarName: "UNSET", Stage: "build", Required: true},
 	}
 	res, err := resolver.Resolve(context.Background(), "ws1", StageRuntime, "", entries, false)
 	if err != nil || !res.Ready {

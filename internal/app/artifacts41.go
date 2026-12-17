@@ -8,6 +8,7 @@ import (
 
 // ArchiveArtifact stores agent output in the artifact library.
 func (a *App) ArchiveArtifact(in artifacts.AddInput) (artifacts.Artifact, bool, error) {
+	a.rememberProjectSecrets(in.WorkspaceID)
 	return a.Artifacts.Add(in)
 }
 
@@ -24,6 +25,9 @@ func (a *App) GetArtifact(id string) (artifacts.Artifact, bool, error) {
 // ArtifactVersionContent reads a version's source.
 func (a *App) ArtifactVersionContent(id string, n int) ([]byte, error) {
 	a2, ok, err := a.Artifacts.Get(id)
+	if ok {
+		a.rememberProjectSecrets(a2.WorkspaceID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -35,16 +39,37 @@ func (a *App) ArtifactVersionContent(id string, n int) ([]byte, error) {
 
 // ArtifactPreviewFile writes the standalone preview HTML and returns its path.
 func (a *App) ArtifactPreviewFile(id string, n int) (string, error) {
+	if a2, ok, err := a.Artifacts.Get(id); err == nil && ok {
+		a.rememberProjectSecrets(a2.WorkspaceID)
+	}
 	return a.Artifacts.EnsurePreviewFile(id, n)
 }
 
 // ExportArtifact returns a safe single-file name and its rendered HTML.
 func (a *App) ExportArtifact(id string, n int) (string, []byte, error) {
+	if a2, ok, err := a.Artifacts.Get(id); err == nil && ok {
+		a.rememberProjectSecrets(a2.WorkspaceID)
+	}
 	return a.Artifacts.ExportFile(id, n)
 }
 
-// DeleteArtifact removes a local artifact and all versions.
+// DeleteArtifact removes a local artifact and all versions. If any remote
+// copies are still published, it retracts them first; when a retraction
+// fails the artifact stays so the remote copy is not orphaned.
 func (a *App) DeleteArtifact(id string) error {
+	a2, ok, err := a.Artifacts.Get(id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return &artifacts.Error{Msg: "成果不存在"}
+	}
+	a.rememberProjectSecrets(a2.WorkspaceID)
+	if len(a2.Publications) > 0 {
+		if err := a.Artifacts.RetractAll(context.Background(), id); err != nil {
+			return err
+		}
+	}
 	return a.Artifacts.Delete(id)
 }
 
@@ -66,10 +91,22 @@ func (a *App) ClearArtifactPublishConfig() error {
 
 // PublishArtifact publishes version n to the configured target.
 func (a *App) PublishArtifact(ctx context.Context, id string, n int) (artifacts.Publication, error) {
-	return a.Artifacts.Publish(ctx, id, n)
+	return a.PublishArtifactTo(ctx, id, n, "")
 }
 
-// RetractArtifact deletes the live remote copy for target.
+// PublishArtifactTo publishes only if the configured target still matches
+// expectedTarget.
+func (a *App) PublishArtifactTo(ctx context.Context, id string, n int, expectedTarget string) (artifacts.Publication, error) {
+	if a2, ok, err := a.Artifacts.Get(id); err == nil && ok {
+		a.rememberProjectSecrets(a2.WorkspaceID)
+	}
+	return a.Artifacts.PublishTo(ctx, id, n, expectedTarget)
+}
+
+// RetractArtifact deletes every live remote copy for target.
 func (a *App) RetractArtifact(ctx context.Context, id, target string) error {
+	if a2, ok, err := a.Artifacts.Get(id); err == nil && ok {
+		a.rememberProjectSecrets(a2.WorkspaceID)
+	}
 	return a.Artifacts.Retract(ctx, id, target)
 }

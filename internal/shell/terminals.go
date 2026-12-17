@@ -340,6 +340,7 @@ func (s *Shell) reloadTranscript(v *wsView, tk *taskView) {
 				}
 				ts.conv, ts.tail = conv, tail
 				s.showConversation(v, tk)
+				s.archiveTaskOutputs(v, tk)
 			})
 		})
 	}()
@@ -1097,6 +1098,7 @@ func (s *Shell) followTranscript(v *wsView, tk *taskView, gen int, stop chan str
 					s.showConversation(v, tk)
 					s.saveTerminalConversation(tk)
 					s.exportTerminal(v, tk)
+					s.archiveTaskOutputs(v, tk)
 				} else if ts.conv.Unreadable() && ts.unreadable == "" {
 					// Lines none of which this version reads change no
 					// entry: say so and show the terminal.
@@ -1561,6 +1563,7 @@ func (s *Shell) endTerminal(v *wsView, tk *taskView, code int) {
 	s.saveTask(v, tk)
 	s.saveTerminalManifest(v, tk)
 	s.saveTerminalConversation(tk)
+	s.archiveTaskOutputs(v, tk)
 	s.notifyTerminalRemote(v, tk, true)
 	if s.App != nil {
 		s.App.BroadcastTerminalStateChanged("terminal.exited")

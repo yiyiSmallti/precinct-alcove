@@ -58,6 +58,7 @@ type artifactsUI struct {
 	contentErr        string
 
 	cfg        artifacts.PublishConfig
+	cfgDraft   artifacts.PublishConfig
 	cfgLoaded  bool
 	cfgTried   bool
 	cfgLoading bool
@@ -76,6 +77,7 @@ type artifactsUI struct {
 	previewErr     string
 
 	publishAsk    string
+	publishTarget string
 	publishBusy   bool
 	publishErr    string
 	publishStatus string
@@ -245,6 +247,7 @@ func (st *artifactsUI) resetDetail() {
 	st.contentLoadingFor = ""
 	st.contentErr = ""
 	st.publishAsk = ""
+	st.publishTarget = ""
 	st.publishErr = ""
 	st.publishStatus = ""
 	st.retractBusy = false
@@ -407,6 +410,9 @@ func (s *Shell) maybeLoadArtifactConfig() {
 				return
 			}
 			st.cfg = cfg
+			if st.cfgOpen && !st.cfgLoaded {
+				st.cfgDraft = cfg
+			}
 			st.cfgLoaded = true
 			st.cfgErr = ""
 		})
@@ -427,8 +433,22 @@ func (s *Shell) openArtifactConfig() {
 	st.cfgOpen = true
 	st.cfgErr = ""
 	st.cfgStatus = ""
+	st.s3Secret, st.gistToken = "", ""
+	if st.cfgLoaded {
+		st.cfgDraft = st.cfg
+	}
 	if !st.cfgLoaded {
 		s.reloadArtifactConfig()
+	}
+}
+
+func (s *Shell) closeArtifactConfig() {
+	st := &s.artifacts
+	st.cfgOpen = false
+	st.cfgErr = ""
+	st.s3Secret, st.gistToken = "", ""
+	if st.cfgLoaded {
+		st.cfgDraft = st.cfg
 	}
 }
 
@@ -748,6 +768,7 @@ func (s *Shell) artifactPublishActions(c *ui.Context, pal *palette, a artifacts.
 	}
 	if smallUsableButton(c, btnSecondary, label, !st.publishBusy).Clicked() && !st.publishBusy {
 		st.publishAsk = artifactPublishKey(a.ID, n, target)
+		st.publishTarget = target
 		st.publishErr = ""
 		st.publishStatus = ""
 	}
@@ -759,9 +780,19 @@ func (s *Shell) artifactPublishConfirm(c *ui.Context, pal *palette, a artifacts.
 	if st.publishAsk == "" {
 		return
 	}
-	target := st.cfg.Target
-	if target == "" || target == artifacts.TargetNone || st.publishAsk != artifactPublishKey(a.ID, n, target) {
+	target := st.publishTarget
+	if target == "" || st.publishAsk != artifactPublishKey(a.ID, n, target) {
 		st.publishAsk = ""
+		st.publishTarget = ""
+		return
+	}
+	// The confirmation names the target and the published request checks
+	// that the saved configuration still matches it. If the loaded setting
+	// already differs, drop the stale confirmation instead of showing a
+	// target different from what publishing would use.
+	if st.cfgLoaded && st.cfg.Target != target {
+		st.publishAsk = ""
+		st.publishTarget = ""
 		return
 	}
 	ui.Column(c).Shrink(0).Padding(8, 16, 12).Gap(8).Background(pal.waitFill).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
@@ -772,10 +803,11 @@ func (s *Shell) artifactPublishConfirm(c *ui.Context, pal *palette, a artifacts.
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if smallUsableButton(c, btnPrimary, "确认发布", !st.publishBusy).Clicked() && !st.publishBusy {
-				s.publishArtifact(a, n)
+				s.publishArtifact(a, n, target)
 			}
 			if smallButton(c, btnGhost, "取消").Clicked() && !st.publishBusy {
 				st.publishAsk = ""
+				st.publishTarget = ""
 			}
 			if st.publishBusy {
 				ui.Spinner(c)
@@ -840,8 +872,15 @@ func (s *Shell) artifactDeleteAction(c *ui.Context, pal *palette, a artifacts.Ar
 	st := &s.artifacts
 	key := "artifact-del:" + a.ID
 	if s.danger.waiting(key) {
-		if removalButton(c, "确认删除").Key("artifact-del-confirm:"+a.ID).Clicked() && s.danger.press(key) {
+		hasRemote := len(a.Publications) > 0
+		confirmLabel := "确认删除"
+		if hasRemote {
+			confirmLabel = "确认撤回并删除"
+			ui.Text(c, "这个成果还有未撤回的远端发布，删除前会先撤回远端副本；撤回失败时不会删除本地成果。").FontSize(11.5).TextColor(pal.subtle).LineHeight(1.5).Shrink(0)
+		}
+		if removalButton(c, confirmLabel).Key("artifact-del-confirm:"+a.ID).Clicked() && s.danger.press(key) {
 			st.deleteBusy = true
+			st.deleteErr = ""
 			s.deleteArtifact(a.ID)
 		}
 		if smallButton(c, btnGhost, "取消").Clicked() {
@@ -1055,7 +1094,7 @@ func (s *Shell) exportArtifact(a artifacts.Artifact, n int) {
 	}()
 }
 
-func (s *Shell) publishArtifact(a artifacts.Artifact, n int) {
+func (s *Shell) publishArtifact(a artifacts.Artifact, n int, expectedTarget string) {
 	st := &s.artifacts
 	if s.App == nil || s.App.Artifacts == nil {
 		st.publishBusy = false
@@ -1064,11 +1103,12 @@ func (s *Shell) publishArtifact(a artifacts.Artifact, n int) {
 	}
 	st.publishBusy = true
 	st.publishAsk = ""
+	st.publishTarget = ""
 	st.publishErr = ""
 	st.publishStatus = ""
 	id := a.ID
 	go func() {
-		pub, err := s.App.PublishArtifact(context.Background(), id, n)
+		pub, err := s.App.PublishArtifactTo(context.Background(), id, n, expectedTarget)
 		s.post(func() {
 			st.publishBusy = false
 			if err != nil {
@@ -1103,6 +1143,7 @@ func (s *Shell) retractArtifact(id, target string) {
 			st.retractErr = ""
 			st.retractStatus = "已撤回发布"
 			st.publishAsk = ""
+			st.publishTarget = ""
 			st.publishStatus = ""
 			s.loadArtifacts()
 		})
@@ -1160,7 +1201,7 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 					})
 					return
 				}
-				targetLabel := artifactTargetLabel(st.cfg.Target)
+				targetLabel := artifactTargetLabel(st.cfgDraft.Target)
 				labels := make([]string, 0, len(artifactTargets))
 				for _, tg := range artifactTargets {
 					labels = append(labels, tg.label)
@@ -1168,35 +1209,35 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 				ui.Column(c).Gap(4).Children(func() {
 					ui.Text(c, "发布目标").FontSize(12).TextColor(t.TextMuted)
 					if ui.Select(c, &targetLabel, labels).Label("发布目标").Width(260).Disabled(st.cfgBusy).Changed() {
-						st.cfg.Target = artifactTargetValue(targetLabel)
+						st.cfgDraft.Target = artifactTargetValue(targetLabel)
 						st.cfgErr = ""
 					}
 				})
-				switch st.cfg.Target {
+				switch st.cfgDraft.Target {
 				case artifacts.TargetS3:
 					ui.Text(c, "使用你自己的 S3 兼容存储。Secret Access Key 只保存在本机钥匙串里。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
-					s.artifactConfigField(c, pal, "Endpoint", "https://s3.example.com", &st.cfg.S3.Endpoint, false, st.cfgBusy, "S3 Endpoint")
-					s.artifactConfigField(c, pal, "Bucket", "my-bucket", &st.cfg.S3.Bucket, false, st.cfgBusy, "S3 Bucket")
-					s.artifactConfigField(c, pal, "区域", "us-east-1", &st.cfg.S3.Region, false, st.cfgBusy, "S3 区域")
-					s.artifactConfigField(c, pal, "Access Key ID", "AKIA...", &st.cfg.S3.AccessKeyID, false, st.cfgBusy, "S3 Access Key ID")
+					s.artifactConfigField(c, pal, "Endpoint", "https://s3.example.com", &st.cfgDraft.S3.Endpoint, false, st.cfgBusy, "S3 Endpoint")
+					s.artifactConfigField(c, pal, "Bucket", "my-bucket", &st.cfgDraft.S3.Bucket, false, st.cfgBusy, "S3 Bucket")
+					s.artifactConfigField(c, pal, "区域", "us-east-1", &st.cfgDraft.S3.Region, false, st.cfgBusy, "S3 区域")
+					s.artifactConfigField(c, pal, "Access Key ID", "AKIA...", &st.cfgDraft.S3.AccessKeyID, false, st.cfgBusy, "S3 Access Key ID")
 					secretHint := "S3 Secret Access Key"
-					if st.cfg.HasS3Secret {
+					if st.cfgDraft.HasS3Secret {
 						secretHint = "已保存，留空表示保持不变"
 					}
 					s.artifactConfigField(c, pal, "Secret Access Key", secretHint, &st.s3Secret, true, st.cfgBusy, "S3 Secret Access Key")
-					s.artifactConfigField(c, pal, "公开访问地址（可选）", "https://cdn.example.com", &st.cfg.S3.PublicBaseURL, false, st.cfgBusy, "公开访问地址")
-					s.artifactConfigField(c, pal, "前缀（可选）", "artifacts", &st.cfg.S3.Prefix, false, st.cfgBusy, "S3 前缀")
+					s.artifactConfigField(c, pal, "公开访问地址（可选）", "https://cdn.example.com", &st.cfgDraft.S3.PublicBaseURL, false, st.cfgBusy, "公开访问地址")
+					s.artifactConfigField(c, pal, "前缀（可选）", "artifacts", &st.cfgDraft.S3.Prefix, false, st.cfgBusy, "S3 前缀")
 				case artifacts.TargetGist:
 					ui.Text(c, "发布到 GitHub Gist。令牌需要 gist 权限，只保存在本机钥匙串里。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
-					s.artifactConfigField(c, pal, "API 地址（可选）", "https://api.github.com", &st.cfg.Gist.APIBaseURL, false, st.cfgBusy, "Gist API 地址")
-					s.artifactConfigField(c, pal, "文件名（可选）", "留空按成果标题生成", &st.cfg.Gist.FileName, false, st.cfgBusy, "Gist 文件名")
+					s.artifactConfigField(c, pal, "API 地址（可选）", "https://api.github.com", &st.cfgDraft.Gist.APIBaseURL, false, st.cfgBusy, "Gist API 地址")
+					s.artifactConfigField(c, pal, "文件名（可选）", "留空按成果标题生成", &st.cfgDraft.Gist.FileName, false, st.cfgBusy, "Gist 文件名")
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						toggle(c, &st.cfg.Gist.Public)
+						toggle(c, &st.cfgDraft.Gist.Public)
 						ui.Text(c, "公开 Gist").FontSize(12.5).TextColor(t.Text)
 						ui.Text(c, "不公开的 Gist 也能凭链接查看").FontSize(11.5).TextColor(pal.subtle)
 					})
 					tokenHint := "GitHub Token"
-					if st.cfg.HasGistToken {
+					if st.cfgDraft.HasGistToken {
 						tokenHint = "已保存，留空表示保持不变"
 					}
 					s.artifactConfigField(c, pal, "GitHub Token", tokenHint, &st.gistToken, true, st.cfgBusy, "GitHub Token")
@@ -1209,7 +1250,7 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 			})
 		})
 		ui.Row(c).Gap(8).Padding(12, 20).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			if st.cfg.HasS3Secret || st.cfg.HasGistToken {
+			if st.cfgDraft.HasS3Secret || st.cfgDraft.HasGistToken {
 				if s.danger.waiting("artifact-cfg-clear") {
 					if removalButton(c, "确认清除").Clicked() && s.danger.press("artifact-cfg-clear") {
 						s.clearArtifactConfig()
@@ -1228,7 +1269,7 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 				ui.Spinner(c)
 			}
 			if usableButton(c, btnSecondary, "取消", !st.cfgBusy).Clicked() && !st.cfgBusy {
-				st.cfgOpen = false
+				s.closeArtifactConfig()
 			}
 			if usableButton(c, btnPrimary, "保存", !st.cfgBusy && st.cfgLoaded).Clicked() && !st.cfgBusy && st.cfgLoaded {
 				s.saveArtifactConfig()
@@ -1236,7 +1277,7 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 		})
 	})
 	if !open && !st.cfgBusy {
-		st.cfgOpen = false
+		s.closeArtifactConfig()
 	}
 }
 
@@ -1258,7 +1299,7 @@ func (s *Shell) saveArtifactConfig() {
 	}
 	st.cfgBusy = true
 	st.cfgErr = ""
-	cfg := st.cfg
+	cfg := st.cfgDraft
 	s3Secret, gistToken := st.s3Secret, st.gistToken
 	go func() {
 		err := s.App.SaveArtifactPublishConfig(cfg, s3Secret, gistToken)
@@ -1271,6 +1312,8 @@ func (s *Shell) saveArtifactConfig() {
 			st.s3Secret, st.gistToken = "", ""
 			st.cfgOpen = false
 			st.cfgStatus = "发布设置已保存"
+			st.publishAsk = ""
+			st.publishTarget = ""
 			st.cfgLoaded = false
 			st.cfgTried = false
 			s.reloadArtifactConfig()
@@ -1295,7 +1338,10 @@ func (s *Shell) clearArtifactConfig() {
 			}
 			st.cfgOpen = false
 			st.cfg = artifacts.PublishConfig{Target: artifacts.TargetNone}
+			st.cfgDraft = artifacts.PublishConfig{Target: artifacts.TargetNone}
 			st.s3Secret, st.gistToken = "", ""
+			st.publishAsk = ""
+			st.publishTarget = ""
 			st.cfgStatus = "已清除发布设置"
 			st.cfgLoaded = false
 			st.cfgTried = false

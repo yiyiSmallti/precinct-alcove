@@ -18,8 +18,9 @@ import (
 )
 
 type indexFile struct {
-	Version   int        `json:"version"`
-	Artifacts []Artifact `json:"artifacts"`
+	Version    int         `json:"version"`
+	Artifacts  []Artifact  `json:"artifacts"`
+	Tombstones []Tombstone `json:"tombstones,omitempty"`
 }
 
 // Store keeps artifact metadata and source files under <data>/artifacts.
@@ -28,8 +29,33 @@ type Store struct {
 	Secrets    credentials.SecretStore
 	HTTPClient HTTPDoer
 	Now        func() time.Time
-	mu         sync.Mutex
-	publishMu  sync.Mutex
+	// Redact masks secret values before content is stored or read.
+	Redact    func(string) string
+	mu        sync.Mutex
+	publishMu sync.Mutex
+}
+
+func (s *Store) redactText(text string) string {
+	if s.Redact == nil || text == "" {
+		return text
+	}
+	return s.Redact(text)
+}
+
+func (s *Store) redactBytes(b []byte) []byte {
+	if s.Redact == nil || len(b) == 0 {
+		return b
+	}
+	return []byte(s.Redact(string(b)))
+}
+
+func (s *Store) isTombstoned(idx indexFile, workspaceID, sourceKey, hash string) bool {
+	for _, t := range idx.Tombstones {
+		if t.WorkspaceID == workspaceID && t.SourceKey == sourceKey && t.Hash == hash {
+			return true
+		}
+	}
+	return false
 }
 
 // NewStore returns the artifact store under dataDir.
@@ -124,6 +150,9 @@ func (s *Store) Add(in AddInput) (Artifact, bool, error) {
 	if len(in.Content) > MaxContentBytes {
 		return Artifact{}, false, &Error{Msg: "成果超过 10 MB 上限"}
 	}
+	in.Content = s.redactBytes(in.Content)
+	in.Title = s.redactText(in.Title)
+	in.OriginalFileName = s.redactText(in.OriginalFileName)
 	kind, lang, err := normalizeKind(in.Kind, in.Language)
 	if err != nil {
 		return Artifact{}, false, err
@@ -151,6 +180,9 @@ func (s *Store) Add(in AddInput) (Artifact, bool, error) {
 	idx, err := s.readIndex()
 	if err != nil {
 		return Artifact{}, false, err
+	}
+	if s.isTombstoned(idx, in.WorkspaceID, sourceKey, hash) {
+		return Artifact{}, false, nil
 	}
 	for i := range idx.Artifacts {
 		a := &idx.Artifacts[i]
@@ -269,7 +301,7 @@ func (s *Store) VersionContent(a Artifact, n int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("读取成果版本失败：%w", err)
 	}
-	return b, nil
+	return s.redactBytes(b), nil
 }
 
 // EnsurePreviewFile writes and returns a rendered standalone HTML file for
@@ -340,7 +372,8 @@ func sanitizeExportName(s string) string {
 	return out
 }
 
-// Delete removes a local artifact and all its versions.
+// Delete removes a local artifact and all its versions. An artifact with
+// live remote copies must be retracted first so no remote copy is orphaned.
 func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -348,17 +381,34 @@ func (s *Store) Delete(id string) error {
 	if err != nil {
 		return err
 	}
-	found := false
+	var removed *Artifact
 	out := idx.Artifacts[:0]
 	for _, a := range idx.Artifacts {
 		if a.ID == id {
-			found = true
+			copy := a
+			removed = &copy
 			continue
 		}
 		out = append(out, a)
 	}
-	if !found {
+	if removed == nil {
 		return &Error{Msg: "成果不存在"}
+	}
+	if len(removed.Publications) > 0 {
+		return &Error{Msg: "这个成果还有未撤回的远端发布，请先撤回再删除"}
+	}
+	for _, v := range removed.Versions {
+		if v.Hash == "" {
+			continue
+		}
+		if s.isTombstoned(idx, removed.WorkspaceID, removed.SourceKey, v.Hash) {
+			continue
+		}
+		idx.Tombstones = append(idx.Tombstones, Tombstone{
+			WorkspaceID: removed.WorkspaceID,
+			SourceKey:   removed.SourceKey,
+			Hash:        v.Hash,
+		})
 	}
 	idx.Artifacts = out
 	if err := s.writeIndex(idx); err != nil {

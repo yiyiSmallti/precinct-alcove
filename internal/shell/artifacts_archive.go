@@ -73,7 +73,10 @@ func collectArtifactBlocks(entries []*events.Entry, taskID, fallback string) []a
 			if e == nil {
 				continue
 			}
-			key := e.Key
+			key := e.UID
+			if key == "" {
+				key = e.Key
+			}
 			if key == "" {
 				key = "entry-" + itoa(i)
 			}

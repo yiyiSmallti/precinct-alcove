@@ -526,33 +526,36 @@ func (s *Store) gistToken() (string, error) {
 	return string(b), nil
 }
 
-func setPublication(a *Artifact, pub Publication) {
+func removePublications(a *Artifact, match func(Publication) bool) []Publication {
+	var removed []Publication
 	out := a.Publications[:0]
 	for _, p := range a.Publications {
-		if p.Target != pub.Target {
-			out = append(out, p)
-		}
-	}
-	a.Publications = append(out, pub)
-}
-
-func removePublication(a *Artifact, target string) bool {
-	found := false
-	out := a.Publications[:0]
-	for _, p := range a.Publications {
-		if p.Target == target {
-			found = true
+		if match(p) {
+			removed = append(removed, p)
 			continue
 		}
 		out = append(out, p)
 	}
 	a.Publications = out
-	return found
+	return removed
+}
+
+func samePublication(a, b Publication) bool {
+	return a.Target == b.Target && a.RemoteID == b.RemoteID &&
+		a.Endpoint == b.Endpoint && a.Bucket == b.Bucket &&
+		a.APIBaseURL == b.APIBaseURL && a.Version == b.Version
 }
 
 // Publish uploads version n of an artifact to the configured target and
 // records the live publication.
 func (s *Store) Publish(ctx context.Context, id string, n int) (Publication, error) {
+	return s.PublishTo(ctx, id, n, "")
+}
+
+// PublishTo publishes only when the configured target still equals
+// expectedTarget, so a confirmation shown for one target cannot upload to
+// another. An empty expectedTarget accepts whatever is configured.
+func (s *Store) PublishTo(ctx context.Context, id string, n int, expectedTarget string) (Publication, error) {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
 	if ctx == nil {
@@ -575,6 +578,9 @@ func (s *Store) Publish(ctx context.Context, id string, n int) (Publication, err
 	if cfg.Target == "" || cfg.Target == TargetNone {
 		return Publication{}, &Error{Msg: "还没有配置发布目标，请先在成果页设置 S3 或 GitHub Gist"}
 	}
+	if expectedTarget != "" && cfg.Target != expectedTarget {
+		return Publication{}, &Error{Msg: "发布设置已变化，请重新确认发布目标"}
+	}
 	fileName, htmlBytes, err := s.ExportFile(id, n)
 	if err != nil {
 		return Publication{}, err
@@ -582,11 +588,12 @@ func (s *Store) Publish(ctx context.Context, id string, n int) (Publication, err
 	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
 	defer cancel()
 	var pub Publication
+	var dropGistIDs []string
 	switch cfg.Target {
 	case TargetS3:
 		pub, err = s.publishS3(ctx, a, n, cfg, fileName, htmlBytes)
 	case TargetGist:
-		pub, err = s.publishGist(ctx, a, n, cfg, fileName, htmlBytes)
+		pub, dropGistIDs, err = s.publishGist(ctx, a, n, cfg, fileName, htmlBytes)
 	default:
 		return Publication{}, &Error{Msg: "不支持的发布目标"}
 	}
@@ -594,7 +601,23 @@ func (s *Store) Publish(ctx context.Context, id string, n int) (Publication, err
 		return Publication{}, err
 	}
 	if _, err := s.updateArtifact(id, func(a *Artifact) error {
-		setPublication(a, pub)
+		switch cfg.Target {
+		case TargetS3:
+			removePublications(a, func(p Publication) bool {
+				return p.Target == TargetS3 && p.RemoteID == pub.RemoteID && p.Endpoint == pub.Endpoint && p.Bucket == pub.Bucket
+			})
+		case TargetGist:
+			drop := map[string]bool{}
+			for _, rid := range dropGistIDs {
+				drop[rid] = true
+			}
+			if len(drop) > 0 {
+				removePublications(a, func(p Publication) bool {
+					return p.Target == TargetGist && drop[p.RemoteID]
+				})
+			}
+		}
+		a.Publications = append(a.Publications, pub)
 		return nil
 	}); err != nil {
 		return Publication{}, err
@@ -658,10 +681,26 @@ func (s *Store) gistRequest(ctx context.Context, method, apiBase, token, id stri
 	return s.httpClient().Do(req)
 }
 
-func (s *Store) publishGist(ctx context.Context, a Artifact, n int, cfg PublishConfig, fileName string, htmlBytes []byte) (Publication, error) {
+func (s *Store) deleteGistRemote(ctx context.Context, apiBase, token, id string) error {
+	resp, err := s.gistRequest(ctx, http.MethodDelete, apiBase, token, id, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
+		return nil
+	}
+	detail := readErrorBody(resp)
+	if detail == "" {
+		detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
+	}
+	return errors.New(detail)
+}
+
+func (s *Store) publishGist(ctx context.Context, a Artifact, n int, cfg PublishConfig, fileName string, htmlBytes []byte) (Publication, []string, error) {
 	token, err := s.gistToken()
 	if err != nil {
-		return Publication{}, err
+		return Publication{}, nil, err
 	}
 	apiBase := cfg.Gist.APIBaseURL
 	if apiBase == "" {
@@ -671,77 +710,191 @@ func (s *Store) publishGist(ctx context.Context, a Artifact, n int, cfg PublishC
 	if cfg.Gist.FileName != "" {
 		remoteName = cfg.Gist.FileName
 	}
-	existing, hasExisting := a.PublicationFor(TargetGist)
-	if hasExisting && existing.APIBaseURL != "" && strings.TrimRight(existing.APIBaseURL, "/") != apiBase {
-		hasExisting = false
+	public := cfg.Gist.Public
+	newPub := Publication{
+		Target:      TargetGist,
+		RemoteName:  remoteName,
+		Version:     n,
+		PublishedAt: s.now(),
+		APIBaseURL:  apiBase,
+		Public:      &public,
 	}
-	files := map[string]any{remoteName: map[string]string{"content": string(htmlBytes)}}
-	if hasExisting && existing.RemoteName != "" && existing.RemoteName != remoteName {
-		files[existing.RemoteName] = nil
-	}
-	patchBody, _ := json.Marshal(map[string]any{"description": a.Title, "files": files})
-	method, targetID := http.MethodPost, ""
-	createBody, _ := json.Marshal(map[string]any{
-		"description": a.Title,
-		"public":      cfg.Gist.Public,
-		"files":       map[string]any{remoteName: map[string]string{"content": string(htmlBytes)}},
-	})
-	body := createBody
-	if hasExisting && existing.RemoteID != "" {
-		method, targetID, body = http.MethodPatch, existing.RemoteID, patchBody
-	}
-	resp, err := s.gistRequest(ctx, method, apiBase, token, targetID, body)
-	if err != nil {
-		return Publication{}, &Error{Msg: "发布到 GitHub Gist 失败：" + err.Error()}
-	}
-	if method == http.MethodPatch && resp.StatusCode == http.StatusNotFound {
-		resp.Body.Close()
-		method, targetID, body = http.MethodPost, "", createBody
-		resp, err = s.gistRequest(ctx, method, apiBase, token, "", body)
+	create := func() (Publication, error) {
+		createBody, _ := json.Marshal(map[string]any{
+			"description": a.Title,
+			"public":      public,
+			"files":       map[string]any{remoteName: map[string]string{"content": string(htmlBytes)}},
+		})
+		resp, err := s.gistRequest(ctx, http.MethodPost, apiBase, token, "", createBody)
 		if err != nil {
 			return Publication{}, &Error{Msg: "发布到 GitHub Gist 失败：" + err.Error()}
 		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			detail := readErrorBody(resp)
+			if detail == "" {
+				detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
+			}
+			return Publication{}, &Error{Msg: "发布到 GitHub Gist 失败：" + detail}
+		}
+		var out gistResponse
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+			return Publication{}, &Error{Msg: "GitHub Gist 返回了无法识别的响应"}
+		}
+		if out.ID == "" {
+			return Publication{}, &Error{Msg: "GitHub Gist 没有返回 gist 编号"}
+		}
+		p := newPub
+		p.RemoteID = out.ID
+		p.URL = out.HTMLURL
+		if p.URL == "" {
+			p.URL = "https://gist.github.com/" + out.ID
+		}
+		return p, nil
+	}
+
+	existing, hasExisting := a.PublicationFor(TargetGist)
+	existingAPI := existing.APIBaseURL
+	if existingAPI == "" {
+		existingAPI = defaultGistAPI
+	}
+	if hasExisting && existing.RemoteID != "" && strings.TrimRight(existingAPI, "/") == strings.TrimRight(apiBase, "/") {
+		// GitHub cannot change a gist's public flag through PATCH: a
+		// visibility change creates a new gist and retracts the old one.
+		if existing.Public == nil || *existing.Public != public {
+			created, err := create()
+			if err != nil {
+				return Publication{}, nil, err
+			}
+			if err := s.deleteGistRemote(ctx, existingAPI, token, existing.RemoteID); err != nil {
+				if rerr := s.deleteGistRemote(ctx, apiBase, token, created.RemoteID); rerr != nil {
+					return Publication{}, nil, &Error{Msg: fmt.Sprintf("切换 Gist 公开状态失败：旧 Gist 未能撤回（%v），新建的 Gist 也未能删除（%s，%v），请手动删除", err, created.URL, rerr)}
+				}
+				return Publication{}, nil, &Error{Msg: "切换 Gist 公开状态失败：旧 Gist 未能撤回：" + err.Error()}
+			}
+			return created, []string{existing.RemoteID}, nil
+		}
+		files := map[string]any{remoteName: map[string]string{"content": string(htmlBytes)}}
+		if existing.RemoteName != "" && existing.RemoteName != remoteName {
+			files[existing.RemoteName] = nil
+		}
+		patchBody, _ := json.Marshal(map[string]any{"description": a.Title, "files": files})
+		resp, err := s.gistRequest(ctx, http.MethodPatch, apiBase, token, existing.RemoteID, patchBody)
+		if err != nil {
+			return Publication{}, nil, &Error{Msg: "发布到 GitHub Gist 失败：" + err.Error()}
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			resp.Body.Close()
+			created, err := create()
+			if err != nil {
+				return Publication{}, nil, err
+			}
+			return created, []string{existing.RemoteID}, nil
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			detail := readErrorBody(resp)
+			if detail == "" {
+				detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
+			}
+			return Publication{}, nil, &Error{Msg: "发布到 GitHub Gist 失败：" + detail}
+		}
+		var out gistResponse
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+			return Publication{}, nil, &Error{Msg: "GitHub Gist 返回了无法识别的响应"}
+		}
+		if out.ID == "" {
+			out.ID = existing.RemoteID
+		}
+		p := newPub
+		p.RemoteID = out.ID
+		p.URL = out.HTMLURL
+		if p.URL == "" {
+			p.URL = existing.URL
+		}
+		if p.URL == "" {
+			p.URL = "https://gist.github.com/" + p.RemoteID
+		}
+		return p, []string{existing.RemoteID}, nil
+	}
+	created, err := create()
+	if err != nil {
+		return Publication{}, nil, err
+	}
+	return created, nil, nil
+}
+
+func (s *Store) retractS3(ctx context.Context, pub Publication) error {
+	if pub.Endpoint == "" || pub.Bucket == "" || pub.RemoteID == "" {
+		return errors.New("发布记录缺少 S3 地址，无法撤回")
+	}
+	accessKey := pub.AccessKeyID
+	if accessKey == "" {
+		cfg, _ := s.PublishConfig()
+		accessKey = cfg.S3.AccessKeyID
+	}
+	if accessKey == "" {
+		return errors.New("发布记录缺少 S3 Access Key，无法撤回")
+	}
+	secret, err := s.s3Secret()
+	if err != nil {
+		return err
+	}
+	region := pub.Region
+	if region == "" {
+		region = "us-east-1"
+	}
+	resp, err := s.s3Request(ctx, http.MethodDelete, s3ObjectURL(pub.Endpoint, pub.Bucket, pub.RemoteID), nil, "", accessKey, secret, region)
+	if err != nil {
+		return fmt.Errorf("S3 发布撤回失败：%w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if resp.StatusCode != http.StatusNotFound && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 		detail := readErrorBody(resp)
 		if detail == "" {
 			detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
-		return Publication{}, &Error{Msg: "发布到 GitHub Gist 失败：" + detail}
+		return fmt.Errorf("S3 发布撤回失败：%s", detail)
 	}
-	var out gistResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
-		return Publication{}, &Error{Msg: "GitHub Gist 返回了无法识别的响应"}
-	}
-	if out.ID == "" {
-		return Publication{}, &Error{Msg: "GitHub Gist 没有返回 gist 编号"}
-	}
-	link := out.HTMLURL
-	if link == "" {
-		link = "https://gist.github.com/" + out.ID
-	}
-	return Publication{
-		Target:      TargetGist,
-		RemoteID:    out.ID,
-		RemoteName:  remoteName,
-		URL:         link,
-		Version:     n,
-		PublishedAt: s.now(),
-		APIBaseURL:  apiBase,
-	}, nil
+	return nil
 }
 
-// Retract removes a live published copy. A remote copy that is already gone
-// counts as retracted; any other remote failure leaves the record in place.
+func (s *Store) retractGist(ctx context.Context, pub Publication) error {
+	if pub.RemoteID == "" {
+		return errors.New("发布记录缺少 Gist 编号，无法撤回")
+	}
+	token, err := s.gistToken()
+	if err != nil {
+		return err
+	}
+	apiBase := pub.APIBaseURL
+	if apiBase == "" {
+		apiBase = defaultGistAPI
+	}
+	if err := s.deleteGistRemote(ctx, apiBase, token, pub.RemoteID); err != nil {
+		return fmt.Errorf("GitHub Gist 发布撤回失败：%w", err)
+	}
+	return nil
+}
+
+// Retract removes every live published copy of the artifact for target. A
+// remote copy that is already gone counts as retracted; copies that fail
+// stay recorded so they can be retried.
 func (s *Store) Retract(ctx context.Context, id, target string) error {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
+	return s.retractLocked(ctx, id, target)
+}
+
+func (s *Store) retractLocked(ctx context.Context, id, target string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if target == "" {
 		target = TargetS3
+	}
+	if target != TargetS3 && target != TargetGist {
+		return &Error{Msg: "不支持的发布目标"}
 	}
 	a, ok, err := s.Get(id)
 	if err != nil {
@@ -750,77 +903,75 @@ func (s *Store) Retract(ctx context.Context, id, target string) error {
 	if !ok {
 		return &Error{Msg: "成果不存在"}
 	}
-	pub, ok := a.PublicationFor(target)
-	if !ok {
+	pubs := a.PublicationsFor(target)
+	if len(pubs) == 0 {
 		return &Error{Msg: "这个成果还没有发布到该目标"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
 	defer cancel()
-	switch target {
-	case TargetS3:
-		if pub.Endpoint == "" || pub.Bucket == "" || pub.RemoteID == "" {
-			return &Error{Msg: "发布记录缺少 S3 地址，无法撤回"}
+	var deleted []Publication
+	var errs []string
+	for _, pub := range pubs {
+		var derr error
+		if target == TargetS3 {
+			derr = s.retractS3(ctx, pub)
+		} else {
+			derr = s.retractGist(ctx, pub)
 		}
-		accessKey := pub.AccessKeyID
-		if accessKey == "" {
-			cfg, _ := s.PublishConfig()
-			accessKey = cfg.S3.AccessKeyID
+		if derr != nil {
+			errs = append(errs, derr.Error())
+			continue
 		}
-		if accessKey == "" {
-			return &Error{Msg: "发布记录缺少 S3 Access Key，无法撤回"}
-		}
-		secret, err := s.s3Secret()
-		if err != nil {
-			return err
-		}
-		region := pub.Region
-		if region == "" {
-			region = "us-east-1"
-		}
-		resp, err := s.s3Request(ctx, http.MethodDelete, s3ObjectURL(pub.Endpoint, pub.Bucket, pub.RemoteID), nil, "", accessKey, secret, region)
-		if err != nil {
-			return &Error{Msg: "撤回 S3 发布失败：" + err.Error()}
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
-			detail := readErrorBody(resp)
-			if detail == "" {
-				detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
-			}
-			return &Error{Msg: "撤回 S3 发布失败：" + detail}
-		}
-	case TargetGist:
-		if pub.RemoteID == "" {
-			return &Error{Msg: "发布记录缺少 Gist 编号，无法撤回"}
-		}
-		token, err := s.gistToken()
-		if err != nil {
-			return err
-		}
-		apiBase := pub.APIBaseURL
-		if apiBase == "" {
-			apiBase = defaultGistAPI
-		}
-		resp, err := s.gistRequest(ctx, http.MethodDelete, apiBase, token, pub.RemoteID, nil)
-		if err != nil {
-			return &Error{Msg: "撤回 GitHub Gist 发布失败：" + err.Error()}
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
-			detail := readErrorBody(resp)
-			if detail == "" {
-				detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
-			}
-			return &Error{Msg: "撤回 GitHub Gist 发布失败：" + detail}
-		}
-	default:
-		return &Error{Msg: "不支持的发布目标"}
+		deleted = append(deleted, pub)
 	}
-	_, err = s.updateArtifact(id, func(a *Artifact) error {
-		if !removePublication(a, target) {
-			return &Error{Msg: "这个成果还没有发布到该目标"}
+	if len(deleted) > 0 {
+		if _, uerr := s.updateArtifact(id, func(a *Artifact) error {
+			removePublications(a, func(p Publication) bool {
+				for _, d := range deleted {
+					if samePublication(p, d) {
+						return true
+					}
+				}
+				return false
+			})
+			return nil
+		}); uerr != nil {
+			return uerr
 		}
-		return nil
-	})
-	return err
+	}
+	if len(errs) > 0 {
+		return &Error{Msg: strings.Join(errs, "；")}
+	}
+	return nil
+}
+
+// RetractAll retracts every live copy of an artifact from all targets.
+func (s *Store) RetractAll(ctx context.Context, id string) error {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	a, ok, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return &Error{Msg: "成果不存在"}
+	}
+	seen := map[string]bool{}
+	var targets []string
+	for _, p := range a.Publications {
+		if !seen[p.Target] {
+			seen[p.Target] = true
+			targets = append(targets, p.Target)
+		}
+	}
+	var errs []string
+	for _, target := range targets {
+		if err := s.retractLocked(ctx, id, target); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return &Error{Msg: strings.Join(errs, "；")}
+	}
+	return nil
 }

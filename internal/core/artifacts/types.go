@@ -46,12 +46,24 @@ type Publication struct {
 	URL         string    `json:"url,omitempty"`
 	Version     int       `json:"version"`
 	PublishedAt time.Time `json:"publishedAt"`
+	// Public records whether a Gist was published publicly. Nil means an
+	// older record whose visibility is unknown.
+	Public *bool `json:"public,omitempty"`
 	// Location fields needed to retract after the configured target changes.
 	Endpoint    string `json:"endpoint,omitempty"`
 	Bucket      string `json:"bucket,omitempty"`
 	Region      string `json:"region,omitempty"`
 	AccessKeyID string `json:"accessKeyId,omitempty"`
 	APIBaseURL  string `json:"apiBaseUrl,omitempty"`
+}
+
+// Tombstone remembers a deleted artifact version so re-scanning a transcript
+// does not bring it back. A later different version of the same source key
+// may still be archived.
+type Tombstone struct {
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	SourceKey   string `json:"sourceKey"`
+	Hash        string `json:"hash"`
 }
 
 // Artifact is one archived output.
@@ -89,7 +101,7 @@ func (a Artifact) FindVersion(n int) (Version, bool) {
 	return Version{}, false
 }
 
-// PublicationFor returns the current publication to target.
+// PublicationFor returns the latest publication to target.
 func (a Artifact) PublicationFor(target string) (Publication, bool) {
 	for i := len(a.Publications) - 1; i >= 0; i-- {
 		if a.Publications[i].Target == target {
@@ -97,6 +109,17 @@ func (a Artifact) PublicationFor(target string) (Publication, bool) {
 		}
 	}
 	return Publication{}, false
+}
+
+// PublicationsFor returns every live publication to target.
+func (a Artifact) PublicationsFor(target string) []Publication {
+	var out []Publication
+	for _, p := range a.Publications {
+		if p.Target == target {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func cloneArtifact(a Artifact) Artifact {

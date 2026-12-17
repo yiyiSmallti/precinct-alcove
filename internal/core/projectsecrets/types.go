@@ -19,13 +19,9 @@ const (
 	ProviderHostEnv     = "host-env"
 )
 
-// Stages when a secret is injected.
-const (
-	StageRuntime = "runtime"
-	StageBuild   = "build"
-	StageBoth    = "both"
-	StageAll     = "all"
-)
+// StageRuntime is when a secret is injected. Alcove has no separate build
+// environment, so runtime is the only supported stage.
+const StageRuntime = "runtime"
 
 // Entry is one project secret declaration and its non-sensitive binding.
 // A literal value for ProviderVault is never stored here.
@@ -71,7 +67,7 @@ func (e *Entry) UnmarshalJSON(data []byte) error {
 
 // StageOf is the effective injection stage.
 func (e Entry) StageOf() string {
-	if e.Stage == "" {
+	if e.Stage == "" || e.Stage == StageRuntime {
 		return StageRuntime
 	}
 	return e.Stage
@@ -180,9 +176,9 @@ func Normalize(e Entry) (Entry, error) {
 	e.Description = strings.TrimSpace(e.Description)
 	e.Stage = strings.TrimSpace(e.Stage)
 	switch e.Stage {
-	case "", StageRuntime, StageBuild, StageBoth:
+	case "", StageRuntime:
 	default:
-		return e, fmt.Errorf("阶段只能是 runtime、build 或 both")
+		return e, fmt.Errorf("阶段只能是 runtime：Alcove 没有独立的构建环境")
 	}
 	e.Provider = strings.TrimSpace(e.Provider)
 	if e.Provider == "" {
@@ -246,18 +242,5 @@ func (e Entry) ActiveFor(stage string) bool {
 	if stage == "" {
 		stage = StageRuntime
 	}
-	if stage == StageAll {
-		return true
-	}
-	s := e.Stage
-	if s == "" || s == StageRuntime {
-		return stage == StageRuntime
-	}
-	if s == StageBuild {
-		return stage == StageBuild
-	}
-	if s == StageBoth {
-		return stage == StageRuntime || stage == StageBuild
-	}
-	return false
+	return stage == StageRuntime && (e.Stage == "" || e.Stage == StageRuntime)
 }
