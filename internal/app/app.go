@@ -41,8 +41,8 @@ import (
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/screen"
-	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sessexport"
+	"github.com/yiyiSmallti/precinct-alcove/internal/speech"
 )
 
 // Config is what the entry point knows before anything is loaded.

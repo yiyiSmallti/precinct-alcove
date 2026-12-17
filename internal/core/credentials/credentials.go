@@ -7,6 +7,7 @@ package credentials
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -298,6 +299,13 @@ func (s *Store) Keys() ([][]byte, error) {
 			out = append(out, v)
 		}
 	}
+	switch k, err := s.speechKey(); {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return nil, err
+	default:
+		out = append(out, []byte(k.Key))
+	}
 	return out, nil
 }
 
@@ -351,26 +359,55 @@ func (s *Store) SearchKey(api string) (string, error) {
 	return string(v), nil
 }
 
-func speechKey() string { return "speech/openai" }
+const speechSecret = "speech/openai"
 
-// SetSpeechKey stores the API key for OpenAI-compatible speech transcription; "" removes it.
-func (s *Store) SetSpeechKey(key string) error {
-	if strings.TrimSpace(key) == "" {
-		if err := s.Secrets.Delete(speechKey()); err != nil && !errors.Is(err, ErrNotFound) {
+// speechKey is a transcription service's key together with the address it
+// belongs to: it is never handed out for another.
+type speechKey struct {
+	Endpoint string `json:"endpoint"`
+	Key      string `json:"key"`
+}
+
+// SetSpeechKey keeps key for the transcription service at endpoint, in place
+// of any other; "" removes it.
+func (s *Store) SetSpeechKey(endpoint, key string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		if err := s.Secrets.Delete(speechSecret); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 		return nil
 	}
-	return s.Secrets.Set(speechKey(), []byte(strings.TrimSpace(key)))
+	v, err := json.Marshal(speechKey{Endpoint: endpoint, Key: key})
+	if err != nil {
+		return err
+	}
+	return s.Secrets.Set(speechSecret, v)
 }
 
-// SpeechKey returns the stored API key for OpenAI-compatible speech transcription.
-func (s *Store) SpeechKey() (string, error) {
-	v, err := s.Secrets.Get(speechKey())
+// SpeechKey is the key kept for the transcription service at endpoint;
+// ErrNotFound when none is, or when the one kept is another service's.
+func (s *Store) SpeechKey(endpoint string) (string, error) {
+	k, err := s.speechKey()
 	if err != nil {
 		return "", err
 	}
-	return string(v), nil
+	if k.Endpoint != endpoint {
+		return "", ErrNotFound
+	}
+	return k.Key, nil
+}
+
+func (s *Store) speechKey() (speechKey, error) {
+	var k speechKey
+	v, err := s.Secrets.Get(speechSecret)
+	if err != nil {
+		return k, err
+	}
+	if err := json.Unmarshal(v, &k); err != nil {
+		return k, fmt.Errorf("read the speech service's key: %w", err)
+	}
+	return k, nil
 }
 
 // Key is the key of credential id.

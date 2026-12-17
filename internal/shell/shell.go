@@ -94,6 +94,7 @@ type Shell struct {
 	legacyState
 	sidebarState
 	commandsUI
+	voice           voiceUI
 	homeSuggestions homeSuggestions
 	modelsUI
 	searchUI
@@ -515,6 +516,7 @@ func (s *Shell) reload() {
 	}
 	s.post(func() {
 		s.workspaces, s.creds, s.settings = s.shownWorkspaces(wss), creds, st
+		s.voiceLoaded(st.Voice)
 		s.preloadOrgModels()
 		s.availRuntimes, s.soul = avail, soul
 		s.search.problem, s.search.kept, s.search.switching = searchProblem, searchKeys, false
@@ -1348,6 +1350,7 @@ func (s *Shell) saveSettings(st app.Settings) {
 		}()
 		return
 	}
+	st.Voice = s.voice.cfg
 	// Counted with the other saves: quitting (and a test's cleanup) waits
 	// for the write instead of racing it.
 	s.saves.pending.Add(1)

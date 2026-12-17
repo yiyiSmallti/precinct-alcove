@@ -923,6 +923,8 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
+			// So is where this device's microphone recordings go.
+			s.Voice = cur.Voice
 			// Only the local user changes outside discovery.
 			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL

@@ -62,13 +62,27 @@ type Downloader struct {
 	Client        *http.Client
 	AllowLoopback bool // allow http://127.0.0.1 or ::1 in tests
 
-	mu     sync.Mutex
-	active map[string]*activeDownload
-	errs   map[string]string
+	// Idle is how long a transfer may bring nothing before it is tried
+	// again; 0 is a minute.
+	Idle time.Duration
+
+	mu       sync.Mutex
+	active   map[string]*activeDownload
+	errs     map[string]string
+	verified map[string]fileMark // files whose digest was checked, by model
 }
+
+// fileMark is a file as it was when its digest was checked.
+type fileMark struct {
+	size int64
+	mod  time.Time
+}
+
+func markOf(info os.FileInfo) fileMark { return fileMark{info.Size(), info.ModTime()} }
 
 type activeDownload struct {
 	cancel     context.CancelFunc
+	done       chan struct{} // closed once the download has let go of its files
 	status     ModelStateStatus
 	downloaded int64
 	total      int64
@@ -85,6 +99,7 @@ func NewDownloader(modelsDir string, client *http.Client) *Downloader {
 		Client:    client,
 		active:    map[string]*activeDownload{},
 		errs:      map[string]string{},
+		verified:  map[string]fileMark{},
 	}
 }
 
@@ -134,11 +149,16 @@ func (d *Downloader) statusLocked(spec ModelSpec) ModelStatus {
 		return st
 	}
 	p := ModelPath(d.ModelsDir, spec)
-	if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Size() > 0 {
-		st.Status = ModelReady
-		st.Downloaded = info.Size()
-		st.Total = info.Size()
+	info, err := os.Stat(p)
+	if err == nil && info.Mode().IsRegular() {
 		st.Path = p
+		// A file cut short or replaced is not the model, however it got so;
+		// Verify reads the digest before the model is used.
+		if errMsg := d.errs[spec.ID]; info.Size() == spec.SizeBytes && errMsg == "" {
+			st.Status, st.Downloaded = ModelReady, info.Size()
+			return st
+		}
+		st.Status, st.Error = ModelError, orText(d.errs[spec.ID], errDamaged.Error())
 		return st
 	}
 	if errMsg := d.errs[spec.ID]; errMsg != "" {
@@ -148,9 +168,13 @@ func (d *Downloader) statusLocked(spec ModelSpec) ModelStatus {
 	return st
 }
 
-// Download fetches model id into ModelsDir, supports HTTP Range resume on
-// partial files, verifies the full SHA-256 digest, and atomically moves it
-// into place. onProgress (optional) is invoked on progress/state changes.
+// errDamaged is an installed file that is not what the catalog says.
+var errDamaged = errors.New("模型文件不完整或已损坏，请重新下载")
+
+// Download fetches model id into ModelsDir, resuming a partial file, checks
+// its size and SHA-256, and only then puts it in place. An installed model
+// stays as it is until the new file replaces it. onProgress (optional) is
+// called as the state changes.
 func (d *Downloader) Download(ctx context.Context, id string, onProgress func(ModelStatus)) error {
 	spec, ok := d.specByID(id)
 	if !ok {
@@ -159,28 +183,21 @@ func (d *Downloader) Download(ctx context.Context, id string, onProgress func(Mo
 	if err := d.validateURL(spec.URL); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(d.ModelsDir, 0o755); err != nil {
+	if err := os.MkdirAll(d.ModelsDir, 0o700); err != nil {
 		return fmt.Errorf("创建模型目录失败：%w", err)
 	}
 
-	dlCtx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	act := &activeDownload{cancel: cancel, done: make(chan struct{}), status: ModelDownloading, total: spec.SizeBytes}
 	d.mu.Lock()
 	if _, busy := d.active[id]; busy {
 		d.mu.Unlock()
-		cancel()
 		return errors.New("该模型正在下载中")
 	}
 	delete(d.errs, id)
-	act := &activeDownload{cancel: cancel, status: ModelDownloading, total: spec.SizeBytes}
 	d.active[id] = act
 	d.mu.Unlock()
-
-	defer func() {
-		cancel()
-		d.mu.Lock()
-		delete(d.active, id)
-		d.mu.Unlock()
-	}()
 
 	notify := func() {
 		if onProgress == nil {
@@ -192,83 +209,100 @@ func (d *Downloader) Download(ctx context.Context, id string, onProgress func(Mo
 		onProgress(st)
 	}
 	notify()
+	err := d.fetch(ctx, spec, act, notify)
 
+	d.mu.Lock()
+	delete(d.active, id)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		d.errs[id] = err.Error()
+	}
+	d.mu.Unlock()
+	close(act.done)
+	notify()
+	return err
+}
+
+func (d *Downloader) fetch(ctx context.Context, spec ModelSpec, act *activeDownload, notify func()) error {
 	finalPath := ModelPath(d.ModelsDir, spec)
 	partPath := finalPath + ".partial"
-
-	err := d.downloadWithResume(dlCtx, spec, partPath, act, notify)
-	if err != nil {
+	if err := d.downloadWithResume(ctx, spec, partPath, act, notify); err != nil {
 		if errors.Is(err, context.Canceled) {
 			_ = os.Remove(partPath)
-		} else {
-			d.mu.Lock()
-			d.errs[id] = err.Error()
-			d.mu.Unlock()
 		}
-		notify()
 		return err
 	}
 
-	// Verify full SHA-256 before moving into place.
 	d.mu.Lock()
 	act.status = ModelVerifying
 	d.mu.Unlock()
 	notify()
-
-	gotHash, gotSize, err := hashFileSHA256(partPath)
+	if err := checkFile(ctx, partPath, spec); err != nil {
+		_ = os.Remove(partPath)
+		if errors.Is(err, errDamaged) {
+			return errors.New("下载的文件没有通过 SHA-256 校验（可能损坏或被篡改），已丢弃")
+		}
+		return err
+	}
+	info, err := os.Stat(partPath)
 	if err != nil {
-		_ = os.Remove(partPath)
-		d.mu.Lock()
-		d.errs[id] = "校验模型文件失败：" + err.Error()
-		d.mu.Unlock()
-		notify()
-		return err
-	}
-	if spec.SizeBytes > 0 && gotSize != spec.SizeBytes {
-		_ = os.Remove(partPath)
-		err = fmt.Errorf("模型文件大小不匹配（期望 %d 字节，实际 %d 字节），已丢弃", spec.SizeBytes, gotSize)
-		d.mu.Lock()
-		d.errs[id] = err.Error()
-		d.mu.Unlock()
-		notify()
-		return err
-	}
-	if want := strings.ToLower(strings.TrimSpace(spec.SHA256)); want != "" && gotHash != want {
-		_ = os.Remove(partPath)
-		err = fmt.Errorf("模型 SHA-256 校验失败（文件可能损坏或被篡改），已丢弃")
-		d.mu.Lock()
-		d.errs[id] = err.Error()
-		d.mu.Unlock()
-		notify()
 		return err
 	}
 
-	if err := replaceFile(partPath, finalPath); err != nil {
-		_ = os.Remove(partPath)
-		d.mu.Lock()
-		d.errs[id] = "保存模型文件失败：" + err.Error()
-		d.mu.Unlock()
-		notify()
-		return err
-	}
-
+	// Cancel takes the same lock: a download is either cancelled before this
+	// point or installed.
 	d.mu.Lock()
-	delete(d.active, id)
-	delete(d.errs, id)
-	st := d.statusLocked(spec)
-	d.mu.Unlock()
-	if onProgress != nil {
-		onProgress(st)
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		_ = os.Remove(partPath)
+		return err
 	}
+	if err := os.Rename(partPath, finalPath); err != nil {
+		return fmt.Errorf("保存模型文件失败：%w", err)
+	}
+	d.verified[spec.ID] = markOf(info)
 	return nil
 }
 
-// Cancel aborts an in-progress download for id.
+// Verify is the path of installed model id once its size and SHA-256 are
+// what the catalog says. The digest is read again only after the file changed.
+func (d *Downloader) Verify(ctx context.Context, id string) (string, error) {
+	spec, ok := d.specByID(id)
+	if !ok {
+		return "", fmt.Errorf("未找到语音模型 %q", id)
+	}
+	p := ModelPath(d.ModelsDir, spec)
+	info, err := os.Stat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("本机语音模型还没有下载，请在语音设置里下载")
+	} else if err != nil {
+		return "", err
+	}
+	d.mu.Lock()
+	known := d.verified[id] == markOf(info)
+	d.mu.Unlock()
+	if known {
+		return p, nil
+	}
+	err = checkFile(ctx, p, spec)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case errors.Is(err, errDamaged):
+		d.errs[id] = err.Error()
+		return "", err
+	case err != nil:
+		return "", err
+	}
+	delete(d.errs, id)
+	d.verified[id] = markOf(info)
+	return p, nil
+}
+
+// Cancel aborts an in-progress download for id, whatever it is at.
 func (d *Downloader) Cancel(id string) {
 	d.mu.Lock()
-	act := d.active[id]
-	d.mu.Unlock()
-	if act != nil {
+	defer d.mu.Unlock()
+	if act := d.active[id]; act != nil {
 		act.cancel()
 	}
 }
@@ -279,7 +313,13 @@ func (d *Downloader) Delete(id string) error {
 	if !ok {
 		return fmt.Errorf("未找到语音模型 %q", id)
 	}
-	d.Cancel(id)
+	d.mu.Lock()
+	act := d.active[id]
+	d.mu.Unlock()
+	if act != nil {
+		act.cancel()
+		<-act.done
+	}
 	p := ModelPath(d.ModelsDir, spec)
 	_ = os.Remove(p + ".partial")
 	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -287,6 +327,7 @@ func (d *Downloader) Delete(id string) error {
 	}
 	d.mu.Lock()
 	delete(d.errs, id)
+	delete(d.verified, id)
 	d.mu.Unlock()
 	return nil
 }
@@ -348,8 +389,14 @@ func (d *Downloader) downloadWithResume(ctx context.Context, spec ModelSpec, par
 			}
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URL, nil)
+		// One attempt ends when nothing has come for a while, and the next
+		// goes on from what it brought.
+		tctx, stop := context.WithCancel(ctx)
+		idle := time.AfterFunc(d.idle(), stop)
+		release := func() { idle.Stop(); stop() }
+		req, err := http.NewRequestWithContext(tctx, http.MethodGet, spec.URL, nil)
 		if err != nil {
+			release()
 			return err
 		}
 		if offset > 0 {
@@ -358,6 +405,7 @@ func (d *Downloader) downloadWithResume(ctx context.Context, spec ModelSpec, par
 
 		resp, err := client.Do(req)
 		if err != nil {
+			release()
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -380,17 +428,20 @@ func (d *Downloader) downloadWithResume(ctx context.Context, spec ModelSpec, par
 		case http.StatusPartialContent:
 			if offset == 0 || !validContentRange(resp.Header.Get("Content-Range"), offset) {
 				resp.Body.Close()
+				release()
 				_ = os.Remove(partPath)
 				continue
 			}
 			openFlags = os.O_CREATE | os.O_WRONLY | os.O_APPEND
 		case http.StatusRequestedRangeNotSatisfiable:
 			resp.Body.Close()
+			release()
 			_ = os.Remove(partPath)
 			continue
 		default:
 			code := resp.StatusCode
 			resp.Body.Close()
+			release()
 			if code >= 500 || code == http.StatusTooManyRequests {
 				noProgress++
 				if noProgress >= len(backoff)+1 {
@@ -414,12 +465,14 @@ func (d *Downloader) downloadWithResume(ctx context.Context, spec ModelSpec, par
 		f, err := os.OpenFile(partPath, openFlags, 0o600)
 		if err != nil {
 			resp.Body.Close()
+			release()
 			return err
 		}
 
-		written, copyErr := d.copyProgress(ctx, f, resp.Body, offset, act, notify)
+		written, copyErr := d.copyProgress(tctx, f, &idleReader{resp.Body, idle, d.idle()}, offset, spec.SizeBytes, act, notify)
 		closeErr := f.Close()
 		resp.Body.Close()
+		release()
 		if copyErr == nil && closeErr != nil {
 			copyErr = closeErr
 		}
@@ -428,6 +481,10 @@ func (d *Downloader) downloadWithResume(ctx context.Context, spec ModelSpec, par
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(copyErr, errTooLong) {
+			_ = os.Remove(partPath)
+			return copyErr
 		}
 		if written > 0 {
 			noProgress = 0
@@ -444,7 +501,7 @@ func (d *Downloader) downloadWithResume(ctx context.Context, spec ModelSpec, par
 	return errors.New("下载重试次数过多，请检查网络后重试")
 }
 
-func (d *Downloader) copyProgress(ctx context.Context, dst io.Writer, src io.Reader, startOffset int64, act *activeDownload, notify func()) (int64, error) {
+func (d *Downloader) copyProgress(ctx context.Context, dst io.Writer, src io.Reader, startOffset, size int64, act *activeDownload, notify func()) (int64, error) {
 	buf := make([]byte, 64*1024)
 	var written int64
 	lastPct := -1
@@ -455,6 +512,9 @@ func (d *Downloader) copyProgress(ctx context.Context, dst io.Writer, src io.Rea
 			return written, err
 		}
 		n, rerr := src.Read(buf)
+		if startOffset+written+int64(n) > size {
+			return written, errTooLong
+		}
 		if n > 0 {
 			wn, werr := dst.Write(buf[:n])
 			written += int64(wn)
@@ -490,6 +550,31 @@ func (d *Downloader) copyProgress(ctx context.Context, dst io.Writer, src io.Rea
 	}
 }
 
+// errTooLong is an answer with more bytes than the model has.
+var errTooLong = errors.New("下载的文件比模型应有的大小还大，已丢弃")
+
+// idleReader puts off its timer with every read that brings something.
+type idleReader struct {
+	io.Reader
+	timer *time.Timer
+	wait  time.Duration
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.wait)
+	}
+	return n, err
+}
+
+func (d *Downloader) idle() time.Duration {
+	if d.Idle > 0 {
+		return d.Idle
+	}
+	return time.Minute
+}
+
 func validContentRange(header string, wantStart int64) bool {
 	// Format: "bytes <start>-<end>/<total>"
 	if !strings.HasPrefix(header, "bytes ") {
@@ -511,27 +596,38 @@ func expectedTotal(resp *http.Response, offset, specSize int64) int64 {
 	return specSize
 }
 
-func hashFileSHA256(path string) (string, int64, error) {
+// checkFile is nil when the file at path is the one spec names: its size and
+// its SHA-256.
+func checkFile(ctx context.Context, path string, spec ModelSpec) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", 0, err
+		return err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return err
+	} else if info.Size() != spec.SizeBytes {
+		return errDamaged
+	}
 	h := sha256.New()
-	n, err := io.Copy(h, f)
-	if err != nil {
-		return "", 0, err
+	buf := make([]byte, 1<<20)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := f.Read(buf)
+		h.Write(buf[:n])
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
 	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
-}
-
-func replaceFile(src, dst string) error {
-	if err := os.Rename(src, dst); err == nil {
-		return nil
+	if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), spec.SHA256) {
+		return errDamaged
 	}
-	// Windows does not always overwrite an existing file in os.Rename.
-	_ = os.Remove(dst)
-	return os.Rename(src, dst)
+	return nil
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {
@@ -543,22 +639,6 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
-}
-
-// VerifyInstalled checks an already-installed model file against its catalog SHA-256.
-func VerifyInstalled(modelsDir string, spec ModelSpec) error {
-	p := ModelPath(modelsDir, spec)
-	got, size, err := hashFileSHA256(p)
-	if err != nil {
-		return err
-	}
-	if spec.SizeBytes > 0 && size != spec.SizeBytes {
-		return fmt.Errorf("文件大小不匹配（期望 %d，实际 %d）", spec.SizeBytes, size)
-	}
-	if want := strings.ToLower(strings.TrimSpace(spec.SHA256)); want != "" && got != want {
-		return errors.New("SHA-256 哈希校验失败")
-	}
-	return nil
 }
 
 // ModelsDirFor returns the speech models subdirectory under root.

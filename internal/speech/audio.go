@@ -56,6 +56,15 @@ func ValidateAudio(pcm []int16) error {
 	if len(pcm) < SampleRate/5 { // < 200ms
 		return errors.New("录音时间太短，没有录到有效语音")
 	}
+	peak := 0
+	for _, s := range pcm {
+		peak = max(peak, int(s), -int(s))
+	}
+	// A muted or blocked microphone delivers (near) zeros, from which
+	// recognizers make words up.
+	if peak < 64 {
+		return errors.New("没有录到声音，请检查麦克风是否静音，以及系统是否允许 Alcove 使用麦克风")
+	}
 	return nil
 }
 

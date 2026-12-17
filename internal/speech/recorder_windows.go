@@ -6,13 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (
@@ -31,7 +32,8 @@ var (
 
 const (
 	waveFormatPCM = 1
-	waveMapper    = ^uintptr(0) // WAVE_MAPPER = (UINT)-1
+	waveMapper    = uintptr(0xFFFFFFFF) // WAVE_MAPPER = (UINT)-1
+	waveMapped    = 0x00000004          // let the mapper convert to the device's format
 	callbackEvent = 0x00050000
 	whdrDone      = 0x00000001
 	winNumBuffers = 4
@@ -77,12 +79,29 @@ func NewPlatformRecorder(_ string) Recorder {
 	return &windowsRecorder{}
 }
 
+// Permission reads the switches of Windows's microphone privacy page, where
+// a refused desktop program otherwise records silence.
 func (r *windowsRecorder) Permission() PermissionStatus {
+	const store = `Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone`
+	for _, at := range []struct {
+		root registry.Key
+		path string
+	}{{registry.LOCAL_MACHINE, store}, {registry.CURRENT_USER, store}, {registry.CURRENT_USER, store + `\NonPackaged`}} {
+		k, err := registry.OpenKey(at.root, at.path, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		v, _, err := k.GetStringValue("Value")
+		k.Close()
+		if err == nil && strings.EqualFold(v, "Deny") {
+			return PermissionDenied
+		}
+	}
 	return PermissionAuthorized
 }
 
 func (r *windowsRecorder) RequestPermission(_ context.Context) (bool, error) {
-	return true, nil
+	return r.Permission() == PermissionAuthorized, nil
 }
 
 func (r *windowsRecorder) Devices() ([]AudioDevice, error) {
@@ -92,6 +111,7 @@ func (r *windowsRecorder) Devices() ([]AudioDevice, error) {
 		return nil, nil
 	}
 	out := make([]AudioDevice, 0, count)
+	seen := map[string]bool{}
 	for i := range count {
 		var caps waveInCapsW
 		ret, _, _ := procWaveInGetDevCapsW.Call(uintptr(i), uintptr(unsafe.Pointer(&caps)), unsafe.Sizeof(caps))
@@ -102,20 +122,42 @@ func (r *windowsRecorder) Devices() ([]AudioDevice, error) {
 		if name == "" {
 			name = fmt.Sprintf("麦克风 %d", i+1)
 		}
-		out = append(out, AudioDevice{
-			ID:        strconv.Itoa(i),
-			Name:      name,
-			IsDefault: i == 0,
-		})
+		// Numbers change as devices come and go, so a device is known by
+		// its name; two of one name cannot be told apart.
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, AudioDevice{ID: name, Name: name})
+		}
 	}
 	return out, nil
 }
 
+// deviceIndex is the number winmm has for the device called name now.
+func deviceIndex(name string) uintptr {
+	n, _, _ := procWaveInGetNumDevs.Call()
+	for i := range int(n) {
+		var caps waveInCapsW
+		ret, _, _ := procWaveInGetDevCapsW.Call(uintptr(i), uintptr(unsafe.Pointer(&caps)), unsafe.Sizeof(caps))
+		if ret == 0 && strings.TrimSpace(windows.UTF16ToString(caps.Pname[:])) == name {
+			return uintptr(i)
+		}
+	}
+	return waveMapper
+}
+
+var errWindowsMic = errors.New("无法打开麦克风，请在 Windows「设置 → 隐私和安全性 → 麦克风」中允许桌面应用访问")
+
 func (r *windowsRecorder) Start(_ context.Context, deviceID string, onLevel func(LevelSnapshot), onLimit func()) (CaptureSession, error) {
-	devIdx := waveMapper
-	if s := strings.TrimSpace(deviceID); s != "" {
-		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
-			devIdx = uintptr(n)
+	if r.Permission() == PermissionDenied {
+		return nil, errWindowsMic
+	}
+	if n, _, _ := procWaveInGetNumDevs.Call(); n == 0 {
+		return nil, errors.New("没有找到麦克风")
+	}
+	devIdx, flags := waveMapper, uintptr(callbackEvent)
+	if name := strings.TrimSpace(deviceID); name != "" {
+		if devIdx = deviceIndex(name); devIdx != waveMapper {
+			flags |= waveMapped
 		}
 	}
 
@@ -140,7 +182,7 @@ func (r *windowsRecorder) Start(_ context.Context, deviceID string, onLevel func
 		uintptr(unsafe.Pointer(&wfx)),
 		uintptr(ev),
 		0,
-		callbackEvent,
+		flags,
 	)
 	if ret != 0 && devIdx != waveMapper {
 		// Selected device may be unplugged; retry with system default.
@@ -155,7 +197,7 @@ func (r *windowsRecorder) Start(_ context.Context, deviceID string, onLevel func
 	}
 	if ret != 0 {
 		windows.CloseHandle(ev)
-		return nil, errors.New("无法打开麦克风，请在 Windows「设置 → 隐私和安全性 → 麦克风」中允许桌面应用访问")
+		return nil, errWindowsMic
 	}
 
 	hdrs := make([]waveHdr, winNumBuffers)
@@ -203,6 +245,7 @@ type windowsSession struct {
 	col    *pcmCollector
 	stop   chan struct{}
 	done   chan struct{}
+	next   int // the buffer that fills next; they fill in turn
 	closed bool
 }
 
@@ -221,18 +264,22 @@ func (s *windowsSession) loop() {
 }
 
 func (s *windowsSession) drainCompleted(requeue bool) {
-	for i := range s.hdrs {
-		if s.hdrs[i].Flags&whdrDone == 0 {
-			continue
+	for range s.hdrs {
+		i := s.next
+		h := &s.hdrs[i]
+		flags := atomic.LoadUint32(&h.Flags)
+		if flags&whdrDone == 0 {
+			return
 		}
-		n := int(s.hdrs[i].BytesRecorded)
+		s.next = (i + 1) % len(s.hdrs)
+		n := int(h.BytesRecorded)
 		if n >= 2 && n <= len(s.bufs[i]) {
 			s.col.Push(DecodePCM16LE(s.bufs[i][:n]))
 		}
-		s.hdrs[i].BytesRecorded = 0
-		s.hdrs[i].Flags &^= whdrDone
+		h.BytesRecorded = 0
+		atomic.StoreUint32(&h.Flags, flags&^whdrDone)
 		if requeue {
-			procWaveInAddBuffer.Call(s.hwi, uintptr(unsafe.Pointer(&s.hdrs[i])), unsafe.Sizeof(s.hdrs[i]))
+			procWaveInAddBuffer.Call(s.hwi, uintptr(unsafe.Pointer(h)), unsafe.Sizeof(*h))
 		}
 	}
 }

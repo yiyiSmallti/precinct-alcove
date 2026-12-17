@@ -107,5 +107,6 @@ func (s *otherSession) Cancel() {
 	if s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
 	}
+	<-s.done
 	_ = s.cmd.Wait()
 }

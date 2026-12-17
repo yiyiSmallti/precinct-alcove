@@ -14,8 +14,12 @@
   },
   "macos": {
     "minimumSystemVersion": "13.0",
+    "entitlements": "installer/alcove.entitlements.plist",
     "helperEntitlements": { "runtime/node": "installer/node.entitlements.plist" },
-    "infoPlist": { "LSApplicationCategoryType": "public.app-category.productivity" }
+    "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.productivity",
+      "NSMicrophoneUsageDescription": "Alcove 只在你按下语音输入时录音，用来把你说的话转成文字。"
+    }
   },
   "windows": {
     "installDirName": "Alcove"

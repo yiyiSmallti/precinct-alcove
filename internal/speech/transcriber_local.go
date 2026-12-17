@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // TranscribeRequest carries the audio and recognition parameters.
@@ -31,43 +32,48 @@ type LocalTranscriber struct {
 	Threads    int
 }
 
-// FindWhisperBinary locates a whisper.cpp CLI binary on the host.
+// whisperNames are the names whisper.cpp's command goes by. "whisper" is not
+// among them: that is OpenAI's Python program, which takes other options.
+var whisperNames = []string{"whisper-cli", "whisper-cpp"}
+
+// FindWhisperBinary locates whisper.cpp's command: the one the user named,
+// the one Alcove downloaded, else one installed on the computer.
 func FindWhisperBinary(explicit, speechRoot string) (string, error) {
 	if p := strings.TrimSpace(explicit); p != "" {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		if isFile(p) {
 			return p, nil
 		}
 		return "", fmt.Errorf("指定的 whisper.cpp 程序不存在：%s", p)
 	}
-	names := []string{"whisper-cli", "whisper-cpp", "whisper"}
-	if runtime.GOOS == "windows" {
-		names = []string{"whisper-cli.exe", "whisper-cpp.exe", "whisper.exe"}
-	}
 	if speechRoot != "" {
-		for _, n := range names {
-			cand := filepath.Join(speechRoot, "bin", n)
-			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-				return cand, nil
-			}
+		if p := EnginePath(speechRoot); isFile(p) {
+			return p, nil
 		}
 	}
-	for _, n := range names {
+	for _, n := range whisperNames {
 		if p, err := exec.LookPath(n); err == nil {
 			return p, nil
 		}
 	}
-	// Check common macOS Homebrew locations when GUI apps run with minimal PATH.
+	// An app opened from Finder has a PATH without Homebrew's folders.
 	if runtime.GOOS == "darwin" {
 		for _, dir := range []string{"/opt/homebrew/bin", "/usr/local/bin"} {
-			for _, n := range names {
-				cand := filepath.Join(dir, n)
-				if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-					return cand, nil
+			for _, n := range whisperNames {
+				if p := filepath.Join(dir, n); isFile(p) {
+					return p, nil
 				}
 			}
 		}
 	}
-	return "", errors.New("未找到本地 whisper.cpp 程序（whisper-cli）。请先安装 whisper-cpp（例如 macOS 运行 brew install whisper-cpp），或在语音设置中指定路径 / 改用 OpenAI 兼容接口")
+	return "", ErrNoEngine
+}
+
+// ErrNoEngine means whisper.cpp's command is not on this computer.
+var ErrNoEngine = errors.New("这台电脑上还没有 whisper.cpp 程序，请在语音设置里安装")
+
+func isFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // Transcribe writes the PCM audio to a temporary WAV file, invokes whisper-cli,
@@ -76,54 +82,26 @@ func (l *LocalTranscriber) Transcribe(ctx context.Context, req TranscribeRequest
 	if err := ValidateAudio(req.PCM); err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(l.ModelPath) == "" {
-		return "", errors.New("尚未下载或选择本地语音模型")
-	}
-	if info, err := os.Stat(l.ModelPath); err != nil || info.IsDir() || info.Size() == 0 {
-		return "", errors.New("本地语音模型文件不存在，请先下载模型")
+	if !isFile(l.ModelPath) {
+		return "", errors.New("本机语音模型还没有下载，请在语音设置里下载")
 	}
 	bin, err := FindWhisperBinary(l.WhisperBin, l.SpeechRoot)
 	if err != nil {
 		return "", err
 	}
 
-	tmp, err := os.CreateTemp("", "alcove-speech-*.wav")
+	wavPath, err := writeRecording(filepath.Join(l.SpeechRoot, "tmp"), req.PCM)
 	if err != nil {
-		return "", fmt.Errorf("创建临时音频文件失败：%w", err)
-	}
-	wavPath := tmp.Name()
-	defer os.Remove(wavPath)
-
-	if _, err := tmp.Write(EncodeWAV(req.PCM, SampleRate)); err != nil {
-		tmp.Close()
-		return "", fmt.Errorf("写入临时音频失败：%w", err)
-	}
-	if err := tmp.Close(); err != nil {
 		return "", err
 	}
+	defer os.Remove(wavPath)
 
-	threads := l.Threads
-	if threads <= 0 {
-		threads = defaultThreads()
-	}
-
-	args := []string{
-		"-m", l.ModelPath,
-		"-f", wavPath,
-		"--no-timestamps",
-		"-t", strconv.Itoa(threads),
-	}
-	if lang := strings.TrimSpace(strings.ToLower(req.Language)); lang != "" && lang != "auto" {
-		args = append(args, "-l", lang)
-	}
-	if prompt := BuildWhisperPrompt(req.Terms); prompt != "" {
-		args = append(args, "--prompt", prompt)
-	}
-	if !l.UseGPU {
-		args = append(args, "-ng")
-	}
-
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, l.args(wavPath, req)...)
+	// whisper.cpp reads its arguments in the system's code page on Windows,
+	// where a path through a Chinese user name breaks: it runs in Alcove's
+	// speech folder, and the paths it gets are relative to it.
+	cmd.Dir = l.SpeechRoot
+	cmd.WaitDelay = 2 * time.Second
 	hideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -136,13 +114,85 @@ func (l *LocalTranscriber) Transcribe(ctx context.Context, req TranscribeRequest
 		if msg == "" {
 			msg = err.Error()
 		}
-		if len(msg) > 240 {
-			msg = msg[:240] + "…"
+		if runtime.GOOS == "windows" && strings.Contains(err.Error(), "0xc0000135") {
+			msg = "缺少 Microsoft Visual C++ 运行库，请安装后重试"
 		}
-		return "", fmt.Errorf("本地语音识别失败：%s", msg)
+		return "", fmt.Errorf("本机语音识别失败：%s", clip(msg, 240))
 	}
-
 	return cleanWhisperOutput(stdout.String()), nil
+}
+
+// args are whisper-cli's options for one recording.
+func (l *LocalTranscriber) args(wavPath string, req TranscribeRequest) []string {
+	rel := func(p string) string {
+		if r, err := filepath.Rel(l.SpeechRoot, p); err == nil && filepath.IsLocal(r) {
+			return r
+		}
+		return p
+	}
+	threads := l.Threads
+	if threads <= 0 {
+		threads = defaultThreads()
+	}
+	lang := strings.ToLower(strings.TrimSpace(req.Language))
+	if lang == "" {
+		lang = "auto" // left out, whisper-cli takes the speech for English
+	}
+	args := []string{"-m", rel(l.ModelPath), "-f", rel(wavPath), "-l", lang, "-t", strconv.Itoa(threads), "-nt", "-np"}
+	if prompt := BuildWhisperPrompt(promptTerms(req.Terms)); prompt != "" {
+		args = append(args, "--prompt", prompt)
+	}
+	if !l.UseGPU {
+		args = append(args, "-ng")
+	}
+	return args
+}
+
+// promptTerms are the terms whisper-cli can take as an argument here: on
+// Windows it reads anything beyond ASCII wrongly. The terms left out are
+// still spelled right afterwards (ApplyVocabulary).
+func promptTerms(terms []Term) []Term {
+	if runtime.GOOS != "windows" {
+		return terms
+	}
+	return asciiTerms(terms)
+}
+
+func asciiTerms(terms []Term) []Term {
+	var out []Term
+	for _, t := range terms {
+		if strings.IndexFunc(t.Term, func(r rune) bool { return r > 126 }) < 0 {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// recordingMaxAge is when a recording left behind by a crash is deleted.
+const recordingMaxAge = time.Hour
+
+// writeRecording keeps the recording in dir, which only the user can read,
+// for whisper-cli to read; the caller deletes it.
+func writeRecording(dir string, pcm []int16) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("创建临时音频文件失败：%w", err)
+	}
+	old, _ := filepath.Glob(filepath.Join(dir, "rec-*.wav"))
+	for _, p := range old {
+		if info, err := os.Stat(p); err == nil && time.Since(info.ModTime()) > recordingMaxAge {
+			os.Remove(p)
+		}
+	}
+	f, err := os.CreateTemp(dir, "rec-*.wav")
+	if err != nil {
+		return "", fmt.Errorf("创建临时音频文件失败：%w", err)
+	}
+	_, err = f.Write(EncodeWAV(pcm, SampleRate))
+	if err = errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return "", fmt.Errorf("写入临时音频失败：%w", err)
+	}
+	return f.Name(), nil
 }
 
 func defaultThreads() int {
@@ -171,12 +221,10 @@ var (
 func cleanWhisperOutput(raw string) string {
 	s := whisperTimestampRe.ReplaceAllString(raw, "")
 	s = whisperBlankRe.ReplaceAllString(s, "")
-	lines := strings.Split(s, "\n")
-	var kept []string
-	for _, line := range lines {
-		if t := strings.TrimSpace(line); t != "" {
-			kept = append(kept, t)
-		}
+	out := ""
+	for line := range strings.SplitSeq(s, "\n") {
+		// Segments join as words do: no space between Chinese ones.
+		out = AppendTranscript(out, line)
 	}
-	return strings.TrimSpace(strings.Join(kept, " "))
+	return out
 }

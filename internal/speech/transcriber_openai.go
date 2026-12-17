@@ -10,40 +10,29 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
 )
 
-// NormalizeTranscriptionEndpoint normalizes a user-provided OpenAI-compatible
-// base URL or full /audio/transcriptions URL. It rejects non-HTTP(S) schemes
-// and URLs with embedded credentials.
+// NormalizeTranscriptionEndpoint is the transcription address of a base URL
+// the user typed, which may be the full /audio/transcriptions address. Two
+// base URLs are the same service when this is the same.
 func NormalizeTranscriptionEndpoint(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if strings.TrimSpace(raw) == "" {
 		raw = DefaultOpenAIBaseURL
 	}
-	u, err := url.Parse(raw)
+	u, err := serviceURL(raw)
 	if err != nil {
-		return "", fmt.Errorf("接口地址无效：%w", err)
+		return "", err
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return "", errors.New("接口地址必须以 http:// 或 https:// 开头")
-	}
-	if u.Host == "" {
-		return "", errors.New("接口地址缺少主机名")
-	}
-	if u.User != nil {
-		return "", errors.New("请不要在接口地址中内嵌用户名或密码，请使用下方的 API 密钥栏")
-	}
-	u.RawQuery = ""
-	u.Fragment = ""
+	u.Host = strings.ToLower(u.Host)
+	u.RawFragment, u.Fragment = "", ""
 	path := strings.TrimRight(u.Path, "/")
 	if !strings.HasSuffix(path, "/audio/transcriptions") {
 		path += "/audio/transcriptions"
 	}
-	u.Path = path
+	u.Path, u.RawPath = path, ""
 	return u.String(), nil
 }
 
@@ -55,16 +44,16 @@ type OpenAITranscriber struct {
 	Client  *http.Client
 }
 
-// VerifyEndpoint checks whether the endpoint accepts credentials (mirrors Orca's
-// save-time check: rejects 401/404/405, allows 400 or unreachable offline hosts).
+// VerifyEndpoint checks that endpoint takes apiKey before it is saved, with
+// an empty form the service refuses before transcribing anything. Wrong keys
+// and wrong addresses are errors; a service that cannot be reached now is not.
 func VerifyEndpoint(ctx context.Context, baseURL, apiKey string, client *http.Client) error {
 	endpoint, err := NormalizeTranscriptionEndpoint(baseURL)
 	if err != nil {
 		return err
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
-	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	mw.Close()
@@ -77,17 +66,26 @@ func VerifyEndpoint(ctx context.Context, baseURL, apiKey string, client *http.Cl
 	if k := strings.TrimSpace(apiKey); k != "" {
 		req.Header.Set("Authorization", "Bearer "+k)
 	}
-	resp, err := client.Do(req)
+	resp, err := guarded(client).Do(req)
 	if err != nil {
-		// Allow saving when offline or local server is not running yet.
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
+		// Offline, or a local server that is not running yet.
 		return nil
 	}
 	defer resp.Body.Close()
+	if err := redirected(resp); err != nil {
+		return err
+	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return errors.New("API 密钥无效或无权访问该接口（HTTP 401/403）")
+		if strings.TrimSpace(apiKey) == "" {
+			return errors.New("这个接口需要 API 密钥")
+		}
+		return errors.New("接口不接受这个 API 密钥")
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
-		return fmt.Errorf("未找到转写接口 %s（HTTP %d），请检查接口地址", endpoint, resp.StatusCode)
+		return fmt.Errorf("%s 没有转写接口（HTTP %d），请检查接口地址", endpoint, resp.StatusCode)
 	}
 	return nil
 }
@@ -153,15 +151,20 @@ func (o *OpenAITranscriber) Transcribe(ctx context.Context, req TranscribeReques
 		httpReq.Header.Set("Authorization", "Bearer "+k)
 	}
 
-	client := o.Client
-	if client == nil {
-		client = &http.Client{}
-	}
-	resp, err := client.Do(httpReq)
+	resp, err := guarded(o.Client).Do(httpReq)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if tctx.Err() != nil {
+			return "", errors.New("语音转写超时，请检查网络后重试")
+		}
 		return "", fmt.Errorf("语音转写请求失败：%s", RedactSecret(err.Error(), o.APIKey))
 	}
 	defer resp.Body.Close()
+	if err := redirected(resp); err != nil {
+		return "", err
+	}
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
@@ -169,7 +172,7 @@ func (o *OpenAITranscriber) Transcribe(ctx context.Context, req TranscribeReques
 	}
 
 	var parsed struct {
-		Text  string `json:"text"`
+		Text  *string `json:"text"`
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -183,17 +186,26 @@ func (o *OpenAITranscriber) Transcribe(ctx context.Context, req TranscribeReques
 		} else if len(raw) > 0 {
 			msg = strings.TrimSpace(string(raw))
 		}
-		if len(msg) > 220 {
-			msg = msg[:220] + "…"
-		}
-		msg = RedactSecret(msg, o.APIKey)
+		// Redacted before it is cut: half a key is still part of a key.
+		msg = clip(RedactSecret(msg, o.APIKey), 200)
 		if msg == "" {
 			return "", fmt.Errorf("语音转写失败（HTTP %d）", resp.StatusCode)
 		}
 		return "", fmt.Errorf("语音转写失败（HTTP %d）：%s", resp.StatusCode, msg)
 	}
 
-	return strings.TrimSpace(parsed.Text), nil
+	if parsed.Text == nil {
+		return "", errors.New("语音转写接口的回答里没有文字，请检查接口地址和模型")
+	}
+	return strings.TrimSpace(*parsed.Text), nil
+}
+
+// clip cuts s to n characters.
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 var (

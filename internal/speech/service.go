@@ -20,12 +20,12 @@ type TranscribeInput struct {
 	PCM             []int16
 	Settings        Settings
 	SpeechRoot      string
-	ModelsDir       string
+	ModelPath       string // the local model, already verified
 	OpenAIKey       string
 	RepoName        string
 	RepoTerms       []Term
-	CleanupEndpoint *CleanupEndpoint // non-nil when AI cleanup is enabled & resolved
-	SkipCleanup     bool
+	CleanupEndpoint *CleanupEndpoint // the service AI cleanup runs on; nil when it could not be resolved
+	CleanupProblem  string           // why CleanupEndpoint is nil
 	HTTPClient      *http.Client
 	OnStage         func(Phase) // optional phase notification (transcribing / cleaning)
 }
@@ -39,6 +39,11 @@ func TranscribeAndProcess(ctx context.Context, in TranscribeInput) (TranscribeRe
 	}
 	cfg := in.Settings.Normalized()
 	terms := MergeTerms(in.RepoTerms, cfg.Vocabulary, in.RepoName, cfg.UseRepoNameHint())
+
+	// The one gate every recording passes on its way out.
+	if cfg.Engine == EngineOpenAI && !cfg.CloudConsented() {
+		return TranscribeResult{}, ErrNoConsent
+	}
 
 	if in.OnStage != nil {
 		in.OnStage(PhaseTranscribing)
@@ -61,12 +66,8 @@ func TranscribeAndProcess(ctx context.Context, in TranscribeInput) (TranscribeRe
 		}
 		raw, err = tr.Transcribe(ctx, req)
 	default:
-		spec, ok := ModelByID(cfg.Model)
-		if !ok {
-			spec, _ = ModelByID(DefaultLocalModelID)
-		}
 		tr := &LocalTranscriber{
-			ModelPath:  ModelPath(in.ModelsDir, spec),
+			ModelPath:  in.ModelPath,
 			WhisperBin: cfg.WhisperBin,
 			SpeechRoot: in.SpeechRoot,
 			UseGPU:     cfg.GPUEnabled(),
@@ -77,8 +78,9 @@ func TranscribeAndProcess(ctx context.Context, in TranscribeInput) (TranscribeRe
 		return TranscribeResult{}, err
 	}
 
+	cleaning := cfg.AICleanup.Enabled
 	protectCue := ""
-	if cfg.AICleanup.Enabled && cfg.AICleanup.Consented && !in.SkipCleanup {
+	if cleaning {
 		protectCue = cfg.AICleanup.EffectiveCorrectionWord()
 	}
 	processed := PostProcess(raw, PostProcessOptions{
@@ -88,33 +90,50 @@ func TranscribeAndProcess(ctx context.Context, in TranscribeInput) (TranscribeRe
 		Terms:         terms,
 	})
 	if strings.TrimSpace(processed) == "" {
-		return TranscribeResult{}, errors.New("没有识别到语音内容")
+		return TranscribeResult{}, ErrNoSpeech
 	}
 
-	res := TranscribeResult{
-		Text:    processed,
-		RawText: processed,
+	res := TranscribeResult{Text: processed, RawText: processed}
+	if !cleaning {
+		return res, nil
 	}
-
-	if cfg.AICleanup.Enabled && cfg.AICleanup.Consented && !in.SkipCleanup {
-		if in.CleanupEndpoint == nil {
-			res.CleanupWarning = "AI 润色未配置可用模型服务，已保留原始识别文本"
-			return res, nil
-		}
-		if in.OnStage != nil {
-			in.OnStage(PhaseCleaning)
-		}
-		cleaned, cerr := CleanupTranscript(ctx, *in.CleanupEndpoint, processed, cfg.AICleanup, terms, in.HTTPClient)
-		if cerr != nil {
-			if errors.Is(cerr, context.Canceled) {
-				res.CleanupWarning = "已跳过 AI 润色，保留原始识别文本"
-			} else {
-				res.CleanupWarning = "AI 润色失败，已保留原始识别文本：" + cerr.Error()
-			}
-			return res, nil
-		}
-		res.Text = cleaned
-		res.Cleaned = true
+	ep := in.CleanupEndpoint
+	switch {
+	case ep == nil:
+		res.CleanupWarning = "没有润色：" + orText(in.CleanupProblem, "没有可用的模型服务")
+		return res, nil
+	case cfg.AICleanup.ConsentedService == "" || ep.ServiceID != cfg.AICleanup.ConsentedService:
+		// The gate dictated text passes: this service, at this address, is
+		// what the user agreed to.
+		res.CleanupWarning = "没有润色：润色用的模型服务变了，请在语音设置里重新确认"
+		return res, nil
+	}
+	if in.OnStage != nil {
+		in.OnStage(PhaseCleaning)
+	}
+	cleaned, err := CleanupTranscript(ctx, *ep, processed, cfg.AICleanup, terms, in.HTTPClient)
+	switch {
+	case errors.Is(err, context.Canceled):
+		// Skipped by the user: the words land as heard.
+	case err != nil:
+		res.CleanupWarning = "没有润色，已保留原文：" + err.Error()
+	default:
+		res.Text, res.Cleaned = cleaned, true
 	}
 	return res, nil
+}
+
+var (
+	// ErrNoConsent refuses to upload a recording to an address the user has
+	// not agreed to.
+	ErrNoConsent = errors.New("还没有同意把录音发送到这个接口，请先在语音设置里确认")
+	// ErrNoSpeech is a recording with no words in it.
+	ErrNoSpeech = errors.New("没有识别到说话内容")
+)
+
+func orText(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }

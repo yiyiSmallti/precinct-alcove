@@ -6,6 +6,9 @@ import (
 )
 
 // CaptureSession represents an active microphone recording stream.
+//
+// Both methods wait for the platform to let the microphone go, so neither is
+// for the UI thread.
 type CaptureSession interface {
 	// Stop finishes capturing (allowing a brief tail flush) and returns 16 kHz mono PCM.
 	Stop() ([]int16, error)
@@ -18,6 +21,10 @@ type Recorder interface {
 	Permission() PermissionStatus
 	RequestPermission(ctx context.Context) (bool, error)
 	Devices() ([]AudioDevice, error)
+	// Start opens the microphone, asking for permission when it was never
+	// asked. onLevel runs on the capturing thread and must return at once;
+	// onLimit runs on its own once MaxRecordingSamples are in, and may stop
+	// the session.
 	Start(ctx context.Context, deviceID string, onLevel func(LevelSnapshot), onLimit func()) (CaptureSession, error)
 }
 
@@ -68,7 +75,8 @@ func (c *pcmCollector) Push(chunk []int16) {
 		onLevel(snap)
 	}
 	if hitLimit && onLimit != nil {
-		onLimit()
+		// Not on the capturing thread, which stopping waits for.
+		go onLimit()
 	}
 }
 

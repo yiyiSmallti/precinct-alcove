@@ -14,10 +14,13 @@ import (
 // CleanupEndpoint describes a resolved LLM endpoint from the user's configured
 // Alcove credentials used for optional AI transcript polishing.
 type CleanupEndpoint struct {
-	Protocol string // "openai-completions" | "anthropic-messages"
-	BaseURL  string
-	Model    string
-	APIKey   string
+	// ServiceID names the credential and its address together: what the user
+	// consents to (AICleanupConfig.ConsentedService).
+	ServiceID string
+	Protocol  string // "openai-completions" | "anthropic-messages"
+	BaseURL   string
+	Model     string
+	APIKey    string
 }
 
 // BuildCleanupPrompt constructs the guarded dictation cleanup prompt (aligned
@@ -86,143 +89,123 @@ func CleanupTranscript(ctx context.Context, ep CleanupEndpoint, text string, cfg
 	if strings.TrimSpace(ep.BaseURL) == "" || strings.TrimSpace(ep.Model) == "" {
 		return "", errors.New("未配置可用于 AI 润色的模型服务")
 	}
-	if client == nil {
-		client = &http.Client{}
+	if _, err := serviceURL(ep.BaseURL); err != nil {
+		return "", err
 	}
+	client = guarded(client)
 	tctx, cancel := context.WithTimeout(ctx, DefaultCleanupTimeout)
 	defer cancel()
 
 	prompt := BuildCleanupPrompt(text, cfg, terms)
-	switch ep.Protocol {
-	case "anthropic-messages":
-		return callAnthropicCleanup(tctx, client, ep, prompt)
-	default:
-		return callOpenAICleanup(tctx, client, ep, prompt)
+	call := callOpenAICleanup
+	if ep.Protocol == "anthropic-messages" {
+		call = callAnthropicCleanup
 	}
+	out, err := call(tctx, client, ep, prompt)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if tctx.Err() != nil {
+			return "", errors.New("等待超过 10 秒")
+		}
+		return "", err
+	}
+	if out = SanitizeCleanupOutput(out); out == "" {
+		return "", errors.New("模型没有返回文字")
+	}
+	return out, nil
 }
 
+// errCutShort is a reply that ran out of tokens: landing it would lose the
+// end of what was said.
+var errCutShort = errors.New("模型的回答不完整")
+
 func callOpenAICleanup(ctx context.Context, client *http.Client, ep CleanupEndpoint, prompt string) (string, error) {
-	base := strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/")
-	endpoint := base
-	if !strings.HasSuffix(endpoint, "/chat/completions") {
-		if strings.HasSuffix(endpoint, "/v1") || strings.Contains(endpoint, "/v4") {
-			endpoint += "/chat/completions"
-		} else {
-			endpoint += "/v1/chat/completions"
-		}
-	}
-	payload := map[string]any{
-		"model":       ep.Model,
-		"temperature": 0,
-		"messages": []map[string]string{
-			{"role": "user", "content": prompt},
-		},
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if k := strings.TrimSpace(ep.APIKey); k != "" {
-		req.Header.Set("Authorization", "Bearer "+k)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("AI 润色请求失败：%s", RedactSecret(err.Error(), ep.APIKey))
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("AI 润色返回 HTTP %d", resp.StatusCode)
-	}
+	// The base is the one /chat/completions follows, as everywhere in Alcove.
+	endpoint := strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/") + "/chat/completions"
 	var out struct {
 		Choices []struct {
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", fmt.Errorf("解析 AI 润色结果失败：%w", err)
+	err := postCleanup(ctx, client, endpoint, http.Header{"Authorization": {"Bearer " + ep.APIKey}}, ep.APIKey, map[string]any{
+		"model":    ep.Model,
+		"messages": []map[string]string{{"role": "user", "content": prompt}},
+	}, &out)
+	switch {
+	case err != nil:
+		return "", err
+	case len(out.Choices) == 0:
+		return "", errors.New("模型没有返回文字")
+	case out.Choices[0].FinishReason == "length":
+		return "", errCutShort
 	}
-	if len(out.Choices) == 0 {
-		return "", errors.New("AI 润色未返回文本")
-	}
-	cleaned := SanitizeCleanupOutput(out.Choices[0].Message.Content)
-	if cleaned == "" {
-		return "", errors.New("AI 润色返回为空")
-	}
-	return cleaned, nil
+	return out.Choices[0].Message.Content, nil
 }
 
 func callAnthropicCleanup(ctx context.Context, client *http.Client, ep CleanupEndpoint, prompt string) (string, error) {
-	base := strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/")
-	endpoint := base
-	if !strings.HasSuffix(endpoint, "/messages") {
-		if strings.HasSuffix(endpoint, "/v1") {
-			endpoint += "/messages"
-		} else {
-			endpoint += "/v1/messages"
-		}
-	}
-	payload := map[string]any{
-		"model":       ep.Model,
-		"max_tokens":  2048,
-		"temperature": 0,
-		"messages": []map[string]string{
-			{"role": "user", "content": prompt},
-		},
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("anthropic-version", "2023-06-01")
-	if k := strings.TrimSpace(ep.APIKey); k != "" {
-		req.Header.Set("x-api-key", k)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("AI 润色请求失败：%s", RedactSecret(err.Error(), ep.APIKey))
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("AI 润色返回 HTTP %d", resp.StatusCode)
+	endpoint := strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/")
+	if !strings.HasSuffix(endpoint, "/v1") {
+		endpoint += "/v1"
 	}
 	var out struct {
 		Content []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		StopReason string `json:"stop_reason"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", fmt.Errorf("解析 AI 润色结果失败：%w", err)
+	err := postCleanup(ctx, client, endpoint+"/messages", http.Header{"X-Api-Key": {ep.APIKey}, "Anthropic-Version": {"2023-06-01"}}, ep.APIKey, map[string]any{
+		"model":      ep.Model,
+		"max_tokens": 8192,
+		"messages":   []map[string]string{{"role": "user", "content": prompt}},
+	}, &out)
+	if err != nil {
+		return "", err
 	}
-	var parts []string
+	if out.StopReason == "max_tokens" {
+		return "", errCutShort
+	}
+	var b strings.Builder
 	for _, block := range out.Content {
-		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
-			parts = append(parts, block.Text)
+		if block.Type == "text" {
+			b.WriteString(block.Text)
 		}
 	}
-	cleaned := SanitizeCleanupOutput(strings.Join(parts, "\n"))
-	if cleaned == "" {
-		return "", errors.New("AI 润色返回为空")
+	return b.String(), nil
+}
+
+// postCleanup posts payload and reads the JSON answer into out.
+func postCleanup(ctx context.Context, client *http.Client, endpoint string, header http.Header, key string, payload, out any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
 	}
-	return cleaned, nil
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(key) != "" {
+		req.Header = header
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("请求失败：%s", RedactSecret(err.Error(), key))
+	}
+	defer resp.Body.Close()
+	if err := redirected(resp); err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("服务返回 HTTP %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out); err != nil {
+		return fmt.Errorf("服务的回答无法读取：%w", err)
+	}
+	return nil
 }

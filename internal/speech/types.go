@@ -49,8 +49,12 @@ const (
 	ModeToggle = "toggle" // click/press to start, click/press again to stop
 )
 
-// DefaultShortcut is the default dictation hotkey (Cmd+E on macOS, Ctrl+E elsewhere).
-const DefaultShortcut = "Mod+E"
+// DefaultShortcut is the default dictation hotkey (Cmd+E on macOS, Ctrl+E
+// elsewhere); NoShortcut leaves dictation to the microphone button.
+const (
+	DefaultShortcut = "Mod+E"
+	NoShortcut      = "none"
+)
 
 // DefaultCorrectionWord is the default spoken self-correction cue when AI cleanup is enabled.
 const DefaultCorrectionWord = "重说"
@@ -90,16 +94,23 @@ type Term struct {
 type CloudConfig struct {
 	BaseURL string `json:"baseUrl,omitempty"` // default https://api.openai.com/v1
 	Model   string `json:"model,omitempty"`   // default whisper-1
+	// ConsentedEndpoint is the transcription address the user agreed to send
+	// recordings to. Another address needs its own consent, so editing the
+	// base URL alone never redirects audio.
+	ConsentedEndpoint string `json:"consentedEndpoint,omitempty"`
 }
 
 // AICleanupConfig configures optional LLM transcript polishing after transcription.
 type AICleanupConfig struct {
-	Enabled        bool   `json:"enabled,omitempty"`
-	Consented      bool   `json:"consented,omitempty"`      // explicit user privacy consent
-	CredentialID   string `json:"credentialId,omitempty"`   // "" = Alcove's default model credential
-	Model          string `json:"model,omitempty"`          // "" = credential's default model
-	CorrectionWord string `json:"correctionWord,omitempty"` // unset uses DefaultCorrectionWord; "-" disables
-	Instructions   string `json:"instructions,omitempty"`   // "" uses DefaultCleanupInstructions
+	Enabled      bool   `json:"enabled,omitempty"`
+	CredentialID string `json:"credentialId,omitempty"` // the model service chosen; none is picked for the user
+	// ConsentedService is the CleanupEndpoint.ServiceID the user agreed to
+	// send dictated text to. A service that was deleted, replaced or pointed
+	// elsewhere no longer matches it, and gets nothing.
+	ConsentedService string `json:"consentedService,omitempty"`
+	Model            string `json:"model,omitempty"`          // "" = credential's default model
+	CorrectionWord   string `json:"correctionWord,omitempty"` // unset uses DefaultCorrectionWord; "-" disables
+	Instructions     string `json:"instructions,omitempty"`   // "" uses DefaultCleanupInstructions
 }
 
 // Normalized returns a copy with defaults applied for missing fields.
@@ -158,6 +169,13 @@ func (s Settings) GPUEnabled() bool {
 	return *s.UseGPU
 }
 
+// CloudConsented reports whether the user agreed to send recordings to the
+// transcription address configured now.
+func (s Settings) CloudConsented() bool {
+	at, err := NormalizeTranscriptionEndpoint(s.Cloud.BaseURL)
+	return err == nil && s.Cloud.ConsentedEndpoint == at
+}
+
 // UseRepoNameHint reports whether the active workspace name is added as a vocabulary hint (default true).
 func (s Settings) UseRepoNameHint() bool {
 	if s.RepoNameHint == nil {
@@ -199,9 +217,12 @@ const (
 	PhaseError        Phase = "error"
 )
 
+// Recording reports whether the microphone is open or opening.
+func (p Phase) Recording() bool { return p == PhaseStarting || p == PhaseListening }
+
 // Active reports whether a recording or processing turn is currently underway.
 func (p Phase) Active() bool {
-	return p == PhaseStarting || p == PhaseListening || p == PhaseStopping || p == PhaseTranscribing || p == PhaseCleaning
+	return p.Recording() || p == PhaseStopping || p == PhaseTranscribing || p == PhaseCleaning
 }
 
 // AudioDevice describes a system microphone input device.

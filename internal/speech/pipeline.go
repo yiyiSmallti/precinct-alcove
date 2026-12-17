@@ -113,104 +113,6 @@ type PostProcessOptions struct {
 	Terms         []Term
 }
 
-var (
-	// English standalone fillers (case-insensitive, word-bounded, skips ALL-CAPS acronyms in mixed text).
-	enFillerRe = regexp.MustCompile(`(?i)(^|[\s,.;:!?()\[\]"\x{3000}])(um+|uh+|er+m?|ah+m?|hmm+)([,.;:!?]?)(?=$|[\s,.;:!?()\[\]"\x{3000}])`)
-	// CJK fillers followed by a pause/punctuation or at utterance boundaries.
-	zhFillerRe   = regexp.MustCompile(`(^|[\s，。！？、；：])(?:嗯+|呃+|额+|啊+)(?:[，,、…\.]+|\s+|$)`)
-	jaFillerRe   = regexp.MustCompile(`(^|[\s、。！？])(?:えーと|えっと|えー|あのー|うーん)(?:[、,\s]+|$)`)
-	koFillerRe   = regexp.MustCompile(`(^|[\s,.!?])(?:음+|어+)(?:[,\s]+|$)`)
-	multiSpaceRe = regexp.MustCompile(`[ \t]{2,}`)
-)
-
-// RemoveFillerWords removes standalone hesitation sounds while preserving
-// sentence capitalization, ALL-CAPS acronyms, and an optional correction cue.
-func RemoveFillerWords(text, lang, protectCue string) string {
-	s := text
-	hasLower := strings.IndexFunc(s, unicode.IsLower) >= 0
-	cueLower := strings.ToLower(strings.TrimSpace(protectCue))
-
-	// Check if a byte range overlaps protectCue.
-	overlapsCue := func(src string, start, end int) bool {
-		if cueLower == "" {
-			return false
-		}
-		low := strings.ToLower(src)
-		idx := 0
-		for {
-			pos := strings.Index(low[idx:], cueLower)
-			if pos < 0 {
-				return false
-			}
-			cStart := idx + pos
-			cEnd := cStart + len(cueLower)
-			if start < cEnd && end > cStart {
-				return true
-			}
-			idx = cEnd
-		}
-	}
-
-	// English fillers (apply for auto, en, or mixed-language utterances).
-	if lang == "" || lang == "auto" || lang == "en" || lang == "zh" || lang == "yue" {
-		s = replaceEnglishFillers(s, hasLower, overlapsCue)
-	}
-	if lang == "" || lang == "auto" || lang == "zh" || lang == "yue" {
-		s = zhFillerRe.ReplaceAllString(s, "$1")
-	}
-	if lang == "" || lang == "auto" || lang == "ja" {
-		s = jaFillerRe.ReplaceAllString(s, "$1")
-	}
-	if lang == "" || lang == "auto" || lang == "ko" {
-		s = koFillerRe.ReplaceAllString(s, "$1")
-	}
-
-	s = multiSpaceRe.ReplaceAllString(s, " ")
-	s = strings.TrimSpace(s)
-	// Clean leading orphaned comma/pause left after removing an opening filler.
-	s = strings.TrimLeft(s, ",，、 ")
-	return strings.TrimSpace(s)
-}
-
-func replaceEnglishFillers(s string, hasLower bool, overlaps func(string, int, int) bool) string {
-	// Run iteratively so consecutive fillers ("um, uh, hello") are all stripped.
-	for range 4 {
-		matches := enFillerRe.FindAllStringSubmatchIndex(s, -1)
-		if len(matches) == 0 {
-			break
-		}
-		var b strings.Builder
-		last := 0
-		changed := false
-		for _, m := range matches {
-			fullEnd := m[1]
-			leadEnd := m[3]
-			wordStart, wordEnd := m[4], m[5]
-			word := s[wordStart:wordEnd]
-			// Preserve ALL-CAPS acronyms (e.g. "ER", "UM") in mixed-case text.
-			if hasLower && word == strings.ToUpper(word) && len(word) >= 2 {
-				continue
-			}
-			if overlaps(s, wordStart, wordEnd) {
-				continue
-			}
-			b.WriteString(s[last:leadEnd])
-			last = fullEnd
-			changed = true
-		}
-		if !changed {
-			break
-		}
-		b.WriteString(s[last:])
-		next := strings.TrimSpace(multiSpaceRe.ReplaceAllString(b.String(), " "))
-		if next == s {
-			break
-		}
-		s = next
-	}
-	return s
-}
-
 // ApplyVocabulary applies deterministic vocabulary replacements:
 // 1. Explicit HeardAs aliases (supports both CJK unspaced and Latin word-bounded forms).
 // 2. Normalized multi-word / separator-agnostic matches (e.g. "my go" or "my-go" -> "MyGo").
@@ -233,43 +135,49 @@ func ApplyVocabulary(text string, terms []Term) string {
 }
 
 func replaceAlias(text, alias, replacement string) string {
-	if alias == "" || strings.EqualFold(alias, replacement) && strings.Contains(text, replacement) {
-		return text
-	}
+	re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(alias))
 	if containsCJK(alias) {
-		// Unspaced scripts: direct case-insensitive replacement.
-		re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(alias))
-		return re.ReplaceAllString(text, replacement)
+		// Scripts written without spaces have no word edges to respect.
+		return re.ReplaceAllLiteralString(text, replacement)
 	}
-	re := regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}_])` + regexp.QuoteMeta(alias) + `($|[^\p{L}\p{N}_])`)
-	return re.ReplaceAllString(text, "${1}"+replacement+"${2}")
+	return replaceWhole(text, re, replacement)
 }
 
 func replaceNormalizedTerm(text, term string) string {
 	if containsCJK(term) {
 		return text
 	}
-	// Build a pattern that matches camelCase / separator variants like "my go" or "my-go" for "MyGo" / "my-go".
 	parts := splitTermParts(term)
-	if len(parts) < 2 {
-		// Single Latin word: normalize exact case-insensitive match to canonical casing if term has uppercase letters.
-		if term != strings.ToLower(term) {
-			re := regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}_])` + regexp.QuoteMeta(term) + `($|[^\p{L}\p{N}_])`)
-			return re.ReplaceAllString(text, "${1}"+term+"${2}")
-		}
-		return text
+	if len(parts) == 0 || len(parts) == 1 && term == strings.ToLower(term) {
+		return text // nothing to spell differently
 	}
-	var pat strings.Builder
-	pat.WriteString(`(?i)(^|[^\p{L}\p{N}_])`)
-	for i, p := range parts {
-		if i > 0 {
-			pat.WriteString(`[\s\-_./]*`)
-		}
-		pat.WriteString(regexp.QuoteMeta(p))
+	for i := range parts {
+		parts[i] = regexp.QuoteMeta(parts[i])
 	}
-	pat.WriteString(`($|[^\p{L}\p{N}_])`)
-	re := regexp.MustCompile(pat.String())
-	return re.ReplaceAllString(text, "${1}"+term+"${2}")
+	// One separator at most: "my. Go" is two sentences, not a name.
+	return replaceWhole(text, regexp.MustCompile(`(?i)`+strings.Join(parts, `[\s\-_./]?`)), term)
+}
+
+// replaceWhole replaces the matches of re that stand alone. A Latin word next
+// to Chinese or Japanese stands alone too: 「用mygo写」 holds the word mygo.
+func replaceWhole(text string, re *regexp.Regexp, replacement string) string {
+	joins := func(r rune) bool {
+		return r == '_' || unicode.IsDigit(r) || unicode.IsLetter(r) && !isCJK(r)
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range re.FindAllStringIndex(text, -1) {
+		before, n := utf8.DecodeLastRuneInString(text[:m[0]])
+		after, k := utf8.DecodeRuneInString(text[m[1]:])
+		if n > 0 && joins(before) || k > 0 && joins(after) {
+			continue
+		}
+		b.WriteString(text[last:m[0]])
+		b.WriteString(replacement)
+		last = m[1]
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 func splitTermParts(term string) []string {
@@ -314,38 +222,44 @@ func isCJK(r rune) bool {
 		(r >= 0xFF00 && r <= 0xFFEF) // Fullwidth forms
 }
 
-// AppendTranscript inserts transcribed text at the end of existing draft text
-// using smart spacing (no extra spaces next to whitespace, CJK, or brackets).
-func AppendTranscript(existing, addition string) string {
-	add := strings.TrimSpace(addition)
-	if add == "" {
-		return existing
+// InsertTranscript puts dictated text into a draft after rune at, with the
+// space it needs on either side, and returns the new draft and the rune the
+// caret goes to.
+func InsertTranscript(draft, text string, at int) (string, int) {
+	text = strings.TrimSpace(text)
+	r := []rune(draft)
+	at = max(0, min(at, len(r)))
+	if text == "" {
+		return draft, at
 	}
-	if existing == "" {
-		return add
+	before, after := string(r[:at]), string(r[at:])
+	lead, trail := "", ""
+	if needsSpaceBetween(before, text) {
+		lead = " "
 	}
-	lastRune, _ := utf8.DecodeLastRuneInString(existing)
-	firstRune, _ := utf8.DecodeRuneInString(add)
-	if needsSpaceBetween(lastRune, firstRune) {
-		return existing + " " + add
+	if needsSpaceBetween(text, after) {
+		trail = " "
 	}
-	return existing + add
+	return before + lead + text + trail + after, at + utf8.RuneCountInString(lead+text+trail)
 }
 
-func needsSpaceBetween(prev, next rune) bool {
-	if unicode.IsSpace(prev) || unicode.IsSpace(next) {
-		return false
-	}
-	if isCJK(prev) || isCJK(next) {
-		return false
-	}
-	switch prev {
-	case '(', '[', '{', '/', '-', '"', '\'':
-		return false
-	}
-	switch next {
-	case '.', ',', ';', ':', '!', '?', '%', ')', ']', '}', '"', '\'':
-		return false
-	}
-	return true
+// AppendTranscript is InsertTranscript at the end of the draft.
+func AppendTranscript(existing, addition string) string {
+	out, _ := InsertTranscript(existing, addition, utf8.RuneCountInString(existing))
+	return out
 }
+
+// needsSpaceBetween reports whether two pieces of text need a space where
+// they meet: not next to a space, Chinese or Japanese, or punctuation that
+// binds them.
+func needsSpaceBetween(before, after string) bool {
+	prev, n := utf8.DecodeLastRuneInString(before)
+	next, k := utf8.DecodeRuneInString(after)
+	if n == 0 || k == 0 || unicode.IsSpace(prev) || unicode.IsSpace(next) || unspaced(prev) || unspaced(next) {
+		return false
+	}
+	return !strings.ContainsRune("([{（《「『“‘«„", prev) && !strings.ContainsRune(",.;:!?%。，、！？；：）)]}”’»", next)
+}
+
+// unspaced is isCJK without Hangul: Korean puts spaces between words.
+func unspaced(r rune) bool { return isCJK(r) && !unicode.Is(unicode.Hangul, r) }

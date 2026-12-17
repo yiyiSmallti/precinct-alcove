@@ -20,7 +20,7 @@ func (s *Shell) View(c *ui.Context) {
 	if s.sharedReply == nil || s.sharedReply.Theme != pal.md.Theme {
 		s.sharedReply = &markdown.Options{Theme: pal.md.Theme, Code: s.replyBlocks(pal, nil, false)}
 	}
-	pal.reply = s.sharedReply
+	pal.reply, pal.voice = s.sharedReply, s
 	s.lastDark = c.Theme().Dark
 	s.slipTarget = s.firstSlip()
 	if s.vault == nil {
@@ -28,6 +28,7 @@ func (s *Shell) View(c *ui.Context) {
 	} else {
 		s.vault.visible = false
 	}
+	s.voiceFrame(c, s.vault == nil)
 	s.slipTarget = s.firstSlip()
 	root := ui.Box(c).Fill()
 	if !pal.vibrant {
@@ -37,6 +38,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.window(c, pal, ui.Row(c).Fill())
 		s.undoToast(c, pal)
 		s.taskAlertToast(c, pal)
+		s.voiceToast(c, pal)
 		s.planDialog(c, pal)
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
@@ -176,6 +178,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
+	s.voiceSettings(c, pal)
 	s.updatesView(c, pal)
 	s.backgroundView(c, pal)
 
