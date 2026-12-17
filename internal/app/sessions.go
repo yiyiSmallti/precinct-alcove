@@ -225,7 +225,7 @@ func (a *App) livePluginRuntime(p *alrt.Process) bool {
 		return false
 	default:
 	}
-	return a.Runtimes.Get(alrt.Key{Profile: p.Spec.Profile, Cwd: p.Spec.Cwd, Kind: p.Spec.Kind, Permission: p.Spec.Permission}) == p
+	return a.Runtimes.Get(p.Spec.Key()) == p
 }
 
 func (a *App) forgetPluginRuntime(id string) {

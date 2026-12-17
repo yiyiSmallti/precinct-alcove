@@ -110,9 +110,8 @@ func TestBotHandsRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pidFile := filepath.Join(work, "codex-pids")
 	if err := devA.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: fakeBin,
-		Env: []string{"FAKE_RUNTIME_PID_FILE=" + pidFile, "FAKE_RUNTIME_PROMPT_HANG=1"}}); err != nil {
+		Env: []string{"FAKE_RUNTIME_PROMPT_HANG=1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := devA.Creds.Add("假模型", "deepseek-official", "http://127.0.0.1:9", "sk-e2e-hands", ""); err != nil {
@@ -165,7 +164,7 @@ func TestBotHandsRecovery(t *testing.T) {
 	if err != nil {
 		r.step("执行者不接说明：card.task.start 在接说明的上限后报错返回，不一直占着卡片", err, "")
 	}
-	pids := pidsIn(pidFile)
+	pids := executorPIDs(devA)
 	stopped := make(chan error, 1)
 	go func() {
 		_, e := devA.CardAction(ctx, mesh.CardUpdateRequest{ID: card1.ID, Action: "stop"})

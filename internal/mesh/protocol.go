@@ -357,6 +357,8 @@ type HostExec struct {
 	Worktree    string `json:"worktree,omitempty"`
 	Profile     string `json:"profile,omitempty"`
 	Cwd         string `json:"cwd,omitempty"`
+	Permission  string `json:"permission,omitempty"`
+	BotMemory   bool   `json:"botMemory,omitempty"`
 }
 
 // HandEndedRequest tells a card's home that its hand on the calling device
