@@ -274,7 +274,7 @@ func TestArtifactsPageDefaultTargetNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("发布设置") || !tt.HasText("成果默认只保存在本机") {
+	if !tt.HasText("发布设置") || !tt.HasText("成果只保存在本机") {
 		t.Errorf("publish settings dialog not shown; texts: %v", tt.Texts())
 	}
 }

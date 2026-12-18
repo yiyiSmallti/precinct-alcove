@@ -198,17 +198,15 @@ func (s *Shell) importBotFile() {
 // confirmation before becoming contacts.
 func (s *Shell) botImportView(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	topBar(c, pal, func() {
-		pageTitle(c, tx("导入与下发的 Bot"))
-		ui.Spacer(c)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icChat) }, title: tx("导入与下发的 Bot"), actions: func() {
 		if len(s.bots.imports) > 0 && s.App != nil && s.PickBotFile != nil {
 			if usableButton(c, btnSecondary, tx("导入 .alcovebot…"), !s.bots.importing).Key("import-bot-top").Clicked() && !s.bots.importing {
 				s.importBotFile()
 			}
 		}
-	})
-	empty := func(state func(*ui.Context, *ui.SVG, ui.Color, string, string, func())) {
-		state(c, icChat, pal.subtle, tx("没有待确认的 Bot"), tx("选择别人分享的 .alcovebot 文件，确认权限后即可加为联系人。"), func() {
+	}})
+	empty := func() {
+		emptyWords(c, tx("没有待确认的 Bot"), tx("选择别人分享的 .alcovebot 文件，确认权限后即可加为联系人。"), func() {
 			if s.App != nil && s.PickBotFile != nil {
 				if usableButton(c, btnPrimary, tx("选择 .alcovebot 文件…"), !s.bots.importing).Clicked() && !s.bots.importing {
 					s.importBotFile()
@@ -217,29 +215,25 @@ func (s *Shell) botImportView(c *ui.Context, pal *palette) {
 		})
 	}
 	if len(s.bots.imports) == 0 && s.bots.importOrgProblem == "" && s.bots.importErr == "" {
-		empty(emptyPage)
+		empty()
 		return
 	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
-				if s.bots.importOrgProblem != "" {
-					ui.Text(c, fmt.Sprintf(tx("组织下发的 Bot 暂不可用：%s"), s.bots.importOrgProblem)).
-						FontSize(12.5).TextColor(pal.waiting)
-				}
-				if s.bots.importErr != "" {
-					ui.Text(c, fmt.Sprintf(tx("上次导入失败：%s"), s.bots.importErr)).
-						FontSize(12.5).TextColor(t.Danger)
-				}
-				if len(s.bots.imports) == 0 {
-					empty(emptyState)
-					return
-				}
-				for _, pg := range s.bots.imports {
-					s.botConfirmCard(c, pal, pg, true)
-				}
-			})
-		})
+	columnPage(c, pal, colW, func() {
+		if s.bots.importOrgProblem != "" {
+			ui.Text(c, fmt.Sprintf(tx("组织下发的 Bot 暂不可用：%s"), s.bots.importOrgProblem)).
+				FontSize(12.5).TextColor(pal.waiting)
+		}
+		if s.bots.importErr != "" {
+			ui.Text(c, fmt.Sprintf(tx("上次导入失败：%s"), s.bots.importErr)).
+				FontSize(12.5).TextColor(t.Danger)
+		}
+		if len(s.bots.imports) == 0 {
+			empty()
+			return
+		}
+		for _, pg := range s.bots.imports {
+			s.botConfirmCard(c, pal, pg, true)
+		}
 	})
 }
 
