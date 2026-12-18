@@ -7,6 +7,7 @@ import static cloud.precinct.alcovego.Strings.tr;
 import android.app.*;
 import android.graphics.*;
 import android.media.*;
+import android.os.SystemClock;
 import android.view.*;
 import android.webkit.WebView;
 import android.widget.*;
@@ -327,6 +328,7 @@ final class Mirror {
     if (a.full()) {
       HorizontalScrollView sc = new HorizontalScrollView(a);
       LinearLayout bar = a.row();
+      bar.addView(a.button(tr("整屏/放大"), a.TINT, a.BLUE, () -> p.toggle()));
       bar.addView(
           a.button(
               tr("键盘"),
@@ -335,23 +337,17 @@ final class Mirror {
               () ->
                   a.controls.ask(
                       tr("向电脑输入文字"), tr("文字"), "", s -> p.input(obj("kind", "text", "text", s)))));
-      bar.addView(a.button(tr("右键"), a.WHITE, a.BLUE, () -> p.click("right")));
+      bar.addView(a.button(tr("右键"), a.WHITE, a.BLUE, () -> p.send(p.touch.press("right"))));
       bar.addView(
           a.button(
               tr("触控板切换"),
               a.WHITE,
               a.BLUE,
               () -> {
-                p.trackpad = !p.trackpad;
-                a.toast(p.trackpad ? tr("触控板模式") : tr("直触模式"));
+                p.send(p.touch.cancelled());
+                p.touch.trackpad = !p.touch.trackpad;
+                a.toast(p.touch.trackpad ? tr("触控板模式") : tr("直触模式"));
               }));
-      for (int direction : new int[] {1, -1})
-        bar.addView(
-            a.button(
-                direction == 1 ? tr("上滚") : tr("下滚"),
-                a.WHITE,
-                a.BLUE,
-                () -> p.input(obj("kind", "scroll", "deltaY", direction * 120))));
       int[] keys = {36, 53, 51, 123, 124, 125, 126};
       String[] names = {tr("回车"), "Esc", tr("退格"), "←", "→", "↓", "↑"};
       for (int i = 0; i < keys.length; i++) {
@@ -370,6 +366,8 @@ final class Mirror {
       a.fill(root, sc);
       view.setOnTouchListener((v, e) -> p.touch(view, e));
     }
+    // A watcher can still enlarge the picture; events are only sent with full access.
+    if (!a.full()) view.setOnTouchListener((v, e) -> p.touch(view, e));
     view.setSurfaceTextureListener(
         new TextureView.SurfaceTextureListener() {
           public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
@@ -405,7 +403,7 @@ final class Mirror {
           public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
 
           public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) {
-            p.resize(view, display.optInt("width"), display.optInt("height"));
+            p.resize(view, p.width, p.height);
           }
         });
     d.setOnDismissListener(
@@ -431,11 +429,11 @@ final class Mirror {
     MediaCodec video, audio;
     AudioTrack speaker;
     volatile Surface surface;
-    double x = .5, y = .5;
-    float lastX, lastY;
-    long last;
-    boolean trackpad;
-    float scaleX = 1, scaleY = 1;
+    final ScreenTouch touch = new ScreenTouch();
+    final ScreenTouch.Pacer pacer = new ScreenTouch.Pacer();
+    int width, height;
+    private TextureView view;
+    private boolean ticking;
 
     Player(Remote owner) {
       this.owner = owner;
@@ -443,61 +441,102 @@ final class Mirror {
 
     void resize(TextureView v, int w, int h) {
       if (w <= 0 || h <= 0 || v.getWidth() == 0 || v.getHeight() == 0) return;
-      float ratio = (float) w * v.getHeight() / h / v.getWidth();
-      scaleX = Math.min(1, ratio);
-      scaleY = Math.min(1, 1 / ratio);
+      view = v;
+      width = w;
+      height = h;
+      float d = density();
+      touch.resize(w, h, v.getWidth() / d, v.getHeight() / d);
+      place();
+    }
+
+    private float density() {
+      return a.getResources().getDisplayMetrics().density;
+    }
+
+    // The view stretches the picture over itself; the matrix puts it where it belongs.
+    private void place() {
+      float d = density();
       Matrix m = new Matrix();
-      m.setScale(scaleX, scaleY, v.getWidth() / 2f, v.getHeight() / 2f);
-      v.setTransform(m);
+      m.setScale(
+          (float) (width * touch.scale * d / view.getWidth()),
+          (float) (height * touch.scale * d / view.getHeight()));
+      m.postTranslate((float) (touch.left * d), (float) (touch.top * d));
+      view.setTransform(m);
+      view.invalidate();
+    }
+
+    void toggle() {
+      touch.toggle();
+      if (view != null) place();
     }
 
     boolean touch(TextureView v, MotionEvent e) {
-      if (e.getAction() == MotionEvent.ACTION_DOWN) {
-        lastX = e.getX();
-        lastY = e.getY();
+      if (view == null) return false;
+      long time = e.getEventTime();
+      switch (e.getActionMasked()) {
+        case MotionEvent.ACTION_DOWN:
+        case MotionEvent.ACTION_POINTER_DOWN:
+          send(touch.began(fingers(e), time));
+          break;
+        case MotionEvent.ACTION_MOVE:
+          send(touch.moved(fingers(e), time));
+          break;
+        case MotionEvent.ACTION_POINTER_UP:
+        case MotionEvent.ACTION_UP:
+          send(touch.ended(e.getPointerCount() - 1, time));
+          break;
+        case MotionEvent.ACTION_CANCEL:
+          send(touch.cancelled());
+          break;
+        default:
+          return true;
       }
-      if (e.getAction() == MotionEvent.ACTION_MOVE && e.getEventTime() - last < 45) return true;
-      last = e.getEventTime();
-      double nx =
-          trackpad
-              ? x + (e.getX() - lastX) / v.getWidth()
-              : .5 + (e.getX() / v.getWidth() - .5) / scaleX;
-      double ny =
-          trackpad
-              ? y + (e.getY() - lastY) / v.getHeight()
-              : .5 + (e.getY() / v.getHeight() - .5) / scaleY;
-      if (!trackpad
-          && e.getAction() == MotionEvent.ACTION_DOWN
-          && (nx < 0 || nx > 1 || ny < 0 || ny > 1)) return false;
-      x = Math.max(0, Math.min(1, nx));
-      y = Math.max(0, Math.min(1, ny));
-      lastX = e.getX();
-      lastY = e.getY();
-      if (trackpad) {
-        if (e.getAction() == MotionEvent.ACTION_UP && last - e.getDownTime() < 220) click("left");
-        else pointer("move");
-      } else
-        pointer(
-            e.getAction() == MotionEvent.ACTION_DOWN
-                ? "leftDown"
-                : e.getAction() == MotionEvent.ACTION_MOVE ? "leftDrag" : "leftUp");
+      place();
+      tick();
       return true;
     }
 
-    void pointer(String kind) {
-      input(obj("kind", kind, "x", x, "y", y));
+    private double[] fingers(MotionEvent e) {
+      float d = density();
+      double[] f = new double[e.getPointerCount() * 2];
+      for (int i = 0; i < e.getPointerCount(); i++) {
+        f[i * 2] = e.getX(i) / d;
+        f[i * 2 + 1] = e.getY(i) / d;
+      }
+      return f;
     }
 
-    void click(String button) {
-      pointer(button + "Down");
-      pointer(button + "Up");
+    // Keeps time only while something is waiting for it.
+    private void tick() {
+      if (ticking || player != this || !touch.needsTick() && !pacer.waiting()) return;
+      ticking = true;
+      view.postOnAnimation(
+          () -> {
+            ticking = false;
+            if (player != this) return;
+            long now = SystemClock.uptimeMillis();
+            boolean held = touch.holding();
+            send(touch.tick(now));
+            for (JSONObject e : pacer.flush(now)) input(e);
+            if (touch.holding() && !held)
+              view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            place();
+            tick();
+          });
+    }
+
+    void send(List<JSONObject> events) {
+      long now = SystemClock.uptimeMillis();
+      for (JSONObject e : events) for (JSONObject out : pacer.push(e, now)) input(out);
     }
 
     void input(JSONObject data) {
-      if (player == this && owner == a.remote && a.full()) a.query("screen.input", data, r -> {});
+      if (player == this && owner == a.remote && a.full()) a.post("screen.input", data);
     }
 
     void stop() {
+      for (JSONObject e : touch.cancelled())
+        if (a.remote == owner && a.full()) a.post("screen.input", e);
       if (a.remote == owner) a.query("screen.stop", obj(), r -> {});
       jobs.getQueue().clear();
       jobs.execute(

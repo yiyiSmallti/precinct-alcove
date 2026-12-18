@@ -31,6 +31,7 @@ public class Units {
     dictation();
     checkup();
     offline();
+    screenTouch();
   }
 
   private static void capabilities() throws Exception {
@@ -546,6 +547,86 @@ public class Units {
     same(true, Checkup.causes(true, false, true, 0, 1, 0).contains(Checkup.VPN));
     same(false, Checkup.causes(true, true, true, 1, 1, 0).contains(Checkup.VPN));
     for (String cause : Checkup.ALL) same(false, Checkup.steps(cause).isEmpty());
+  }
+
+  private static String kinds(List<JSONObject> events) {
+    StringBuilder all = new StringBuilder();
+    for (JSONObject e : events) all.append(e.optString("kind")).append(' ');
+    return all.toString().trim();
+  }
+
+  private static double[] at(double... f) {
+    return f;
+  }
+
+  private static void screenTouch() {
+    ScreenTouch t = new ScreenTouch();
+    // Sideways shows the whole picture: 600 wide, centred, at a scale of 0.4.
+    t.resize(1500, 1000, 700, 400);
+    same(50d, t.left);
+    t.began(at(350, 200), 1000);
+    List<JSONObject> out = t.ended(0, 1100);
+    same("move leftDown leftUp", kinds(out));
+    same(.5, out.get(1).optDouble("x"));
+    // The second tap of a double click lands a little off.
+    t.began(at(360, 205), 1200);
+    out = t.ended(0, 1280);
+    same("leftDown leftUp", kinds(out));
+    same(.5, out.get(0).optDouble("x"));
+
+    t.began(at(350, 200), 3000);
+    same("", kinds(t.tick(3200)));
+    same("move", kinds(t.tick(3500)));
+    same("rightDown rightUp", kinds(t.ended(0, 3600)));
+    t.began(at(350, 200), 5000);
+    t.tick(5500);
+    same("move leftDown leftDrag", kinds(t.moved(at(410, 200), 5600)));
+    same("leftUp", kinds(t.cancelled()));
+
+    t.began(at(300, 200), 7000);
+    t.began(at(300, 200, 400, 200), 7030);
+    same("move rightDown rightUp", kinds(t.ended(1, 7100)));
+    same("", kinds(t.ended(0, 7120)));
+    t.began(at(300, 200, 400, 200), 8000);
+    t.moved(at(285, 200, 415, 200), 8020);
+    same("", kinds(t.moved(at(220, 200, 480, 200), 8040)));
+    same(true, Math.abs(t.scale - .8) < 1e-9);
+    t.ended(0, 9000);
+    t.toggle();
+    same(t.wholeScale(), t.scale);
+
+    // Upright fills the height: sideways pans, up and down scrolls.
+    t.resize(1500, 1000, 400, 700);
+    same(.7, t.scale);
+    double left = t.left;
+    t.began(at(200, 400), 10000);
+    t.moved(at(180, 400), 10020);
+    same("", kinds(t.moved(at(150, 400), 10040)));
+    same(true, Math.abs(t.left - left + 30) < 1e-9);
+    t.ended(0, 11000);
+    t.began(at(200, 400), 12000);
+    same("move", kinds(t.moved(at(200, 380), 12020)));
+    out = t.moved(at(200, 345), 12040);
+    same("scroll", kinds(out));
+    same(-50L, Math.round(out.get(0).optDouble("deltaY")));
+    t.ended(0, 12045);
+    same("scroll", kinds(t.tick(12060)));
+    // A finger that stops the glide does not click.
+    t.began(at(200, 300), 12100);
+    same("", kinds(t.ended(0, 12150)));
+    same(false, t.needsTick());
+
+    ScreenTouch.Pacer p = new ScreenTouch.Pacer();
+    same("move", kinds(p.push(obj("kind", "move", "x", .1), 1000)));
+    same("", kinds(p.push(obj("kind", "move", "x", .2), 1001)));
+    same("move leftDown", kinds(p.push(obj("kind", "leftDown", "x", .2), 1002)));
+    same(false, p.waiting());
+    long total = 0;
+    for (int i = 0; i < 100; i++)
+      for (JSONObject e : p.push(obj("kind", "scroll", "deltaY", .3), 2000 + 4 * i))
+        total += e.optLong("deltaY");
+    for (JSONObject e : p.flush(5000)) total += e.optLong("deltaY");
+    same(true, total >= 29 && total <= 30);
   }
 
   private static byte[] flip(byte[] data) {

@@ -558,8 +558,7 @@ final class Strings {
     put("触控板切换", "Trackpad on/off");
     put("触控板模式", "Trackpad mode");
     put("直触模式", "Direct touch mode");
-    put("上滚", "Scroll up");
-    put("下滚", "Scroll down");
+    put("整屏/放大", "Fit/Zoom");
     put("电脑未开启辅助功能，仅可查看", "Accessibility is off on the computer, so you can only watch");
     put("设备无法解码当前共享内容", "This phone cannot decode the shared screen");
     put("还没有自动化，可在电脑上新建", "No automations yet. Create one on the computer.");
