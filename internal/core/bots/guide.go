@@ -5,6 +5,7 @@ package bots
 // the folders of the owner's skills a draft's skills should match.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -40,7 +41,7 @@ var fieldWhat = map[string]string{
 	"brain.model":                      "模型，缺省 default",
 	"skills":                           "常驻设定里的技能：skills/ 下带 SKILL.md 的文件夹，写 skills/<名字> 或 <名字>；没列的技能按需加载",
 	"mcpOff":                           "这个 bot 用不到的 MCP 服务器名（主人在 bot 管理页关掉的）",
-	"tools":                            "工具白名单：内置工具名（op=tools 的 builtin），或已装插件的 <插件前缀>_*；末尾 * 匹配一组",
+	"tools":                            "工具白名单：内置工具名（op=tools 的 builtin），或已装插件的 <插件前缀>_*；末尾 * 匹配一组。对话里 skill、web_search、web_fetch 和只读的 read、glob、grep、subagent 总是有的，不用列、也关不掉；能不能写文件、跑命令看 hands",
 	"requires":                         "依赖",
 	"requires.plugins":                 "用到工具的插件名，要已经装了",
 	"triggers":                         "怎么接活，每项一种",
@@ -233,4 +234,70 @@ func MissingFromSource(src, dst string) (missing []string, total int) {
 		return nil
 	})
 	return missing, total
+}
+
+// SkillDrift is how the owner's skill folder src has moved on from the
+// bot's copy dst: files src has that dst lacks, and files both have that
+// differ.
+func SkillDrift(src, dst string) (added, changed []string) {
+	_ = filepath.WalkDir(src, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if e.IsDir() && e.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !e.Type().IsRegular() || e.Name() == ".DS_Store" {
+			return nil
+		}
+		rel, _ := filepath.Rel(src, p)
+		theirs, err := os.ReadFile(filepath.Join(dst, rel))
+		if err != nil {
+			added = append(added, filepath.ToSlash(rel))
+			return nil
+		}
+		if ours, err := os.ReadFile(p); err == nil && !bytes.Equal(ours, theirs) {
+			changed = append(changed, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return added, changed
+}
+
+// DriftGaps are a line for each skill in skillsDir whose source (by name)
+// the owner has changed since it was copied.
+func DriftGaps(sources map[string]string, skillsDir string) []string {
+	names := make([]string, 0, len(sources))
+	for name := range sources {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var out []string
+	for _, name := range names {
+		src := sources[name]
+		if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
+			out = append(out, fmt.Sprintf("技能 %s 的来源 %s 已经不在了，bot 里的这份留着", name, src))
+			continue
+		}
+		added, changed := SkillDrift(src, filepath.Join(skillsDir, name))
+		if len(added)+len(changed) == 0 {
+			continue
+		}
+		var parts []string
+		if len(added) > 0 {
+			parts = append(parts, "多了 "+listSome(added))
+		}
+		if len(changed) > 0 {
+			parts = append(parts, "改了 "+listSome(changed))
+		}
+		out = append(out, fmt.Sprintf("技能 %s 在主人本机（%s）上变了：%s。要跟上就在 generate 时用 skills_from 重新整个复制；本来就是另写的就不用管", name, src, strings.Join(parts, "，")))
+	}
+	return out
+}
+
+func listSome(files []string) string {
+	if len(files) > 6 {
+		return strings.Join(files[:6], "、") + fmt.Sprintf(" 等 %d 个", len(files))
+	}
+	return strings.Join(files, "、")
 }

@@ -532,7 +532,7 @@ func (a *App) makeOpen(maker, id string) (any, error) {
 	spec, _ := os.ReadFile(filepath.Join(a.Workshop.Dir(id), "BOT.md"))
 	defJSON, _ := json.Marshal(d)
 	return map[string]any{"draft": id, "base": st.Base, "bot": json.RawMessage(defJSON), "soul": a.Workshop.Soul(id), "spec": string(spec),
-		"gaps": bots.Gaps(d), "fields": bots.FieldGuide(),
+		"gaps": append(bots.Gaps(d), bots.DriftGaps(st.SkillSources, filepath.Join(a.Workshop.Dir(id), "skills"))...), "fields": bots.FieldGuide(),
 		"next": "gaps 是这个 bot 现在空着的设置，fields 是 bot.json 的全部字段（不用再去翻源码）。主人没说清改哪里时，先用 op=ask 问一次（拿 gaps 做选项）；" +
 			"清楚了就照 fields 写全 bot.json，op=spec 写新的规格书给主人确认。主人已有的技能在 generate 时用 skills_from 整个复制"}, nil
 }

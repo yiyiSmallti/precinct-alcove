@@ -615,8 +615,30 @@ func (w *Workshop) Open(id, maker string, now time.Time) (DraftState, error) {
 			return DraftState{}, err
 		}
 	}
-	st := DraftState{ID: id, Maker: maker, Stage: StageOpened, Base: b.Version, Revision: prev.Revision, Coded: installedCoded(b.Dir), Updated: now}
+	st := DraftState{ID: id, Maker: maker, Stage: StageOpened, Base: b.Version, Revision: prev.Revision, Coded: installedCoded(b.Dir), SkillSources: InstalledSkillSources(b.Dir), Updated: now}
 	return st, w.SaveState(st)
+}
+
+// skillsFromFile, in an installed bot's folder, names the owner's skill
+// folder each of its skills came from, so 维护 can tell when the owner has
+// changed one since (SkillDrift) and the check holds a regenerated skill
+// to it again. A dot file, so exports leave it out.
+const skillsFromFile = ".skills-from.json"
+
+// InstalledSkillSources are the skill sources recorded in an installed
+// bot's folder dir, for the skills it still has.
+func InstalledSkillSources(dir string) map[string]string {
+	var src map[string]string
+	_ = fsutil.ReadJSON(filepath.Join(dir, skillsFromFile), &src)
+	for name := range src {
+		if fi, err := os.Stat(filepath.Join(dir, "skills", name)); err != nil || !fi.IsDir() {
+			delete(src, name)
+		}
+	}
+	if len(src) == 0 {
+		return nil
+	}
+	return src
 }
 
 // codedFile, in an installed bot's folder, lists the scripts the coding bot
@@ -680,6 +702,19 @@ func (w *Workshop) Install(d Def) (Bot, error) {
 			return Bot{}, err
 		}
 	} else if err := os.Remove(filepath.Join(dst, codedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Bot{}, err
+	}
+	from := map[string]string{}
+	for name, src := range st.SkillSources {
+		if fi, err := os.Stat(filepath.Join(dst, "skills", name)); err == nil && fi.IsDir() {
+			from[name] = src
+		}
+	}
+	if len(from) > 0 {
+		if err := fsutil.WriteJSON(filepath.Join(dst, skillsFromFile), from, 0o600); err != nil {
+			return Bot{}, err
+		}
+	} else if err := os.Remove(filepath.Join(dst, skillsFromFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Bot{}, err
 	}
 	soul, _ := os.ReadFile(filepath.Join(src, "SOUL.md"))
