@@ -436,9 +436,7 @@ func TestNotificationSettingsUI(t *testing.T) {
 	}
 	s.mu.Unlock()
 
-	if err := tt.Click("通知"); err != nil {
-		t.Fatal(err)
-	}
+	clickBetween(t, tt, "外观", "通用") // 通知, a name the rail has too
 	tt.Frame()
 	if s.prefs.tab != tabNotifications {
 		t.Fatalf("tab = %d, want tabNotifications", s.prefs.tab)

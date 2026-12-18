@@ -138,7 +138,7 @@ func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	boardClick(t, tt, "已完成 1")
 	// The board's own texts: the sidebar's marks say the state words too.
 	onBoard := tt.Texts()
-	if i := headerIndex(onBoard, "看板 · 任务"); i >= 0 {
+	if i := headerIndex(onBoard, "筛选看板"); i >= 0 {
 		onBoard = onBoard[i:]
 	}
 	if slices.Contains(onBoard, "进行中") {
@@ -189,7 +189,7 @@ func TestBoardFlowWaitingShortcutOnlyAnswersVisibleItem(t *testing.T) {
 	if !tt.HasText("允许") {
 		t.Fatal("the count did not open all waiting items")
 	}
-	boardClick(t, tt, "通知")
+	clickBetween(t, tt, "提问", "失败") // 通知, a name the rail has too
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
 	s.mu.Lock()

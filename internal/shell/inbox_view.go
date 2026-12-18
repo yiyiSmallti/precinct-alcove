@@ -572,7 +572,6 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() {
-		s.boardTabs(c, pal)
 		label := tx("通知历史")
 		if s.alertHistory {
 			label = tx("返回待处理")
@@ -581,6 +580,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 			s.alertHistory = !s.alertHistory
 		}
 	}})
+	s.boardBar(c, pal, nil)
 	if s.alertHistory {
 		alerts := s.remote.alerts
 		if s.remote.activeID == "" {
@@ -590,14 +590,14 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Gap(12).Padding(16).Children(func() {
+			ui.Column(c).Padding(12, boardPad, 32).Children(func() {
 				if len(alerts) == 0 {
 					ui.Text(c, tx("还没有通知")).TextColor(t.TextMuted)
 				}
-				for _, item := range alerts {
-					ui.Row(c).Gap(12).Children(func() {
-						ui.Text(c, time.UnixMilli(item.At).Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
-						ui.Text(c, tx(item.Message)).FontSize(14).Grow(1)
+				for i, item := range alerts {
+					lineRow(c, pal, i, i == 0).Children(func() {
+						ui.Text(c, time.UnixMilli(item.At).Format("01-02 15:04")).Width(88).Shrink(0).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
+						ui.Text(c, tx(item.Message)).FontSize(13).Grow(1).MinWidth(0)
 					})
 				}
 			})
@@ -625,12 +625,12 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	}
 	chosen := s.inboxPicked(shown)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
+		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.edge).Children(func() {
 			s.inboxFilters(c, pal, items)
 			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Padding(4, 8, 12).Gap(2).Children(func() {
-					for _, e := range shown {
-						s.inboxRow(c, pal, e, s.inboxRowLit(e.key, sel.key, len(chosen) > 1))
+				ui.Column(c).Padding(0, 12, 12).Children(func() {
+					for i, e := range shown {
+						s.inboxRow(c, pal, e, i == 0, s.inboxRowLit(e.key, sel.key, len(chosen) > 1))
 					}
 				})
 			})
@@ -641,18 +641,14 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	})
 }
 
-// inboxFilters are the chips over the list: all, and the four words its
+// inboxFilters are the pills over the list: all, and the four words its
 // rows' tags use.
 func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
-	t := c.Theme()
-	ui.Row(c).Padding(8, 8, 8).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Shrink(0).Padding(12, 12, 8, boardPad).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		for _, f := range []struct{ key, label string }{
 			{"", tx("全部")}, {"approval", tx("审批")}, {"question", tx("提问")}, {"notice", tx("通知")}, {"fail", tx("失败")},
 		} {
-			label := f.label
-			chip := chipButton(c, pal, "ib:"+f.key, label, s.inboxFilter == f.key)
-			chip.Children(func() { ui.Text(c, label).FontSize(12).TextColor(t.TextMuted) })
-			if chip.Clicked() {
+			if filterPill(c, pal, "ib:"+f.key, f.label, s.inboxFilter == f.key) {
 				s.inboxFilter = f.key
 				s.inboxSel = ""
 			}
@@ -662,14 +658,11 @@ func (s *Shell) inboxFilters(c *ui.Context, pal *palette, items []inboxEntry) {
 
 // inboxRow is one thing in the list: whose work it is, what kind, where it
 // comes from, when, and what it is about.
-func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
+func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, first, sel bool) {
 	t := c.Theme()
-	r := ui.Row(c).Key("ib:"+e.key).Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(e.title).Transition(fade)
-	switch {
-	case sel:
+	r := lineRow(c, pal, "ib:"+e.key, first).Padding(12, 8).Gap(8).AlignItems(ui.Start).Cursor(ui.CursorPointer).Focusable().Label(e.title)
+	if sel {
 		r.Background(pal.selected)
-	case r.Hovered():
-		r.Background(pal.hover)
 	}
 	r.Children(func() {
 		if e.face != nil {
@@ -718,11 +711,11 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 func (s *Shell) inboxPreview(c *ui.Context, pal *palette, e inboxEntry) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-		ui.Column(c).Height(44).Shrink(0).Padding(0, 12, 0, 20).Justify(ui.Center).Gap(2).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Shrink(0).Padding(12, 12, 12, 20).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				// The thing's own name leads the pane; the card under it says
 				// what it wants without naming it a second time.
-				ui.Text(c, e.title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				panelTitle(c, e.title)
 				ui.Spacer(c)
 				if e.open != nil {
 					if smallButton(c, btnSecondary, tx("打开任务")).Clicked() {
@@ -787,7 +780,7 @@ func (s *Shell) inboxContext(c *ui.Context, pal *palette, e inboxEntry) {
 		return
 	}
 	ui.Column(c).Key("ib-context:"+e.key).Gap(12).Padding(12, 0, 0).Margin(8, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Text(c, tx("最近进展")).FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted)
+		heading(c, tx("最近进展"), headingCard)
 		s.previewTranscript(c, pal, r, lines)
 	})
 }

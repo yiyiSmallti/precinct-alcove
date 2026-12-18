@@ -84,7 +84,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		s.project.leave()
 	}
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })
+		rail := ui.Column(c).Width(railW).Shrink(0)
+		rail.Children(func() { s.rail(c, pal, rail.LayoutBounds().H) })
 		if s.sidebarShown(c) {
 			ui.Column(c).Width(s.sidebarWidth()).Shrink(0).Children(func() { s.sidebar(c, pal) })
 		}
@@ -159,8 +160,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
 	col := ui.Column(c).Grow(1).Basis(0).MinWidth(0)
 	// With the sidebar put away (by hand, by width, or on settings) the sheet
-	// stands right after the rail, which is narrower than the window's
-	// buttons: it starts below them, as the rail and the sidebar do, and the
+	// stands right after the rail. Where the window's buttons reach past the
+	// rail it starts below them, as the rail and the sidebar do, and the
 	// strip above it moves the window.
 	if bar := c.TitleBar(); bar.Height > gutter && bar.Left > railW+2*gutter && !s.sidebarShown(c) {
 		col.Children(func() {

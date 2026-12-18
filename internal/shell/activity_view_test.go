@@ -200,3 +200,15 @@ func TestTaskFieldsSaveInOrder(t *testing.T) {
 		t.Fatal("an older read mark replaced a newer snapshot")
 	}
 }
+
+func TestFeedDays(t *testing.T) {
+	now := time.Date(2026, 3, 10, 9, 0, 0, 0, time.Local)
+	var items []feedItem
+	for _, at := range []time.Time{now.Add(-time.Hour), now.Add(-10 * time.Hour), now.AddDate(0, 0, -1).Add(-2 * time.Hour), now.AddDate(0, 0, -3), now.AddDate(0, 0, -9)} {
+		items = append(items, feedItem{Entry: activity.Entry{At: at}})
+	}
+	got := feedDays(items, now)
+	if len(got) != 3 || got[0].title != "今天" || len(got[0].items) != 1 || got[1].title != "昨天" || len(got[1].items) != 2 || got[2].title != "更早" || len(got[2].items) != 2 {
+		t.Fatalf("%+v", got)
+	}
+}

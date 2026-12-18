@@ -140,18 +140,17 @@ func (s *Shell) agentGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 	if !open && len(agents) == 1 {
 		title = tx("子代理 · ") + agentTitle(*agents[0])
 	}
-	cardBox(c, pal, cardPlain).Key(key).Padding(4).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Padding(4, 8).Children(func() {
 		head := ui.Row(c).Gap(8).Padding(8).Radius(radM).AlignItems(ui.Center).Wrap().
 			Label(title).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 		if head.Hovered() {
 			head.Background(pal.hover)
 		}
 		head.Children(func() {
-			agentArrow(c, pal, open)
-			ui.Icon(c, icBranch).Size(14, 14).TextColor(pal.subtle).Shrink(0)
-			ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(title)
+			panelTitle(c, title).Tooltip(title)
 			ui.Spacer(c)
 			ui.Text(c, summary).FontSize(12).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+			agentArrow(c, pal, open)
 		})
 		if head.Clicked() {
 			open = !open
@@ -200,7 +199,7 @@ func (s *Shell) subagentRow(c *ui.Context, pal *palette, tk *taskView, group str
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
-		agentArrow(c, pal, open)
+		stateMark(c, pal, st.mark)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…").Tooltip(title)
 			if activity := agentActivity(e, st); activity != "" {
@@ -209,7 +208,8 @@ func (s *Shell) subagentRow(c *ui.Context, pal *palette, tk *taskView, group str
 		})
 		// A quiet mark and word: a subagent's state is a detail of the task
 		// it serves, not a capsule louder than the task's own.
-		status(c, pal, st.mark, tx(st.word))
+		ui.Text(c, tx(st.word)).FontSize(12).TextColor(c.Theme().TextMuted).Shrink(0)
+		agentArrow(c, pal, open)
 	})
 	if row.Clicked() {
 		open = !open

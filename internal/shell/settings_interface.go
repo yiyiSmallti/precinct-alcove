@@ -14,7 +14,7 @@ import (
 // The interface settings are this computer's, whichever device the window
 // shows: they are about the window (deviceSettings, setInterface).
 
-// The keys of the sidebar's and the rail's entries that are not a page's own.
+// The keys of the rail's entries that are not a page's own.
 const (
 	navBoard       = "tasks"
 	navAutomations = "automations"
@@ -23,8 +23,8 @@ const (
 	navFeedback    = "feedback"
 )
 
-// navEntries are the entries that can be put away, as they stand from the top
-// of the sidebar to the foot of the rail. Each is also in the palette
+// navEntries are the entries that can be put away, as they stand on the
+// rail from its top to its foot. Each is also in the palette
 // (commands).
 func (s *Shell) navEntries() []struct{ key, label, keywords string } {
 	type entry = struct{ key, label, keywords string }

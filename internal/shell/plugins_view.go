@@ -263,183 +263,247 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 		return
 	}
 
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(24, 40, 40).Gap(16).MaxWidth(colW).Children(func() {
-			// Summary line and filter tabs (全部 / 已安装 / 未安装).
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-				var parts []string
-				parts = append(parts, fmt.Sprintf(tx("已安装 %d 个"), len(s.installedPlugins())))
-				if marketCT != nil {
-					parts = append(parts, fmt.Sprintf(tx("未安装 %d 个"), len(installCards)+len(compatCards)))
-					if len(updateCards) > 0 {
-						parts = append(parts, fmt.Sprintf(tx("%d 个有更新"), len(updateCards)))
+	columnPage(c, pal, wideW, func() {
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row(c).Key("plugin-filter").Gap(8).Shrink(0).FocusGroup(ui.Horizontal).Label(tx("插件筛选")).Children(func() {
+				for i, label := range []string{tx("全部"), tx("已安装"), tx("未安装")} {
+					if filterPill(c, pal, i, label, s.pluginFilter == i) {
+						s.pluginFilter = i
 					}
 				}
-				ui.Text(c, strings.Join(parts, " · ")).FontSize(13).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-				segmentPick(c, pal, "plugin-filter", tx("插件筛选"), &s.pluginFilter, tx("全部"), tx("已安装"), tx("未安装"))
 			})
-
-			s.pluginCheckResult(c, marketForm, "", true)
-			if s.planErr != "" {
-				errorNote(c, s.planErr)
-			}
-			if marketCT != nil && marketBroken {
-				s.marketIndexNotice(c, pal)
-			}
-
-			showInstalled := s.pluginFilter == 0 || s.pluginFilter == 1
-			showAvailable := s.pluginFilter == 0 || s.pluginFilter == 2
-
-			// Updatable installed plugins.
-			if showInstalled && marketCT != nil && len(updateCards) > 0 {
-				s.marketCardGroup(c, pal, "mg:0", tx("有更新"), "", marketPlugin, marketCT.ID, marketForm, updateCards, marketBroken, false)
-			}
-
-			// Installed plugins management list.
-			if showInstalled {
-				ui.Column(c).Key("plugins:installed").Gap(8).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-						ui.Text(c, tx("已安装")).FontSize(14).FontWeight(600)
-						ui.Text(c, fmt.Sprint(len(s.installedPlugins()))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
-					})
-					settingsGroup(c, pal, "", func() {
-						installed := s.installedPlugins()
-						if len(installed) == 0 {
-							// Nothing installed yet: a sentence on what will
-							// appear; the install itself is the title bar's.
-							ui.Row(c).Padding(12, 16).Gap(8).Wrap().AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-								ui.Text(c, tx("还没有装插件。装一个，它的页面就在左边出现。")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-								if _, ok := s.installed(marketPlugin); ok {
-									if smallButton(c, btnGhost, tx("打开插件市场")).Clicked() {
-										s.page = pagePlugin + marketPlugin
-									}
-								}
-							})
-							return
-						}
-						for _, r := range installed {
-							s.pluginRow(c, pal, r)
-						}
-					})
-				})
-			}
-
-			// Available (uninstalled) plugins from the market.
-			if showAvailable {
-				switch {
-				case marketCT != nil:
-					if len(installCards) > 0 {
-						s.marketCardGroup(c, pal, "mg:1", tx("未安装"), tx("安装和更新都会先请你确认它要的权限"), marketPlugin, marketCT.ID, marketForm, installCards, marketBroken, false)
-					} else if !marketBroken {
-						msg := tx("当前插件市场没有可安装的插件")
-						if marketTotal > 0 {
-							msg = tx("市场里的插件都已安装")
-						}
-						ui.Column(c).Key("plugins:available-empty").Gap(8).Children(func() {
-							ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-								ui.Text(c, tx("未安装")).FontSize(14).FontWeight(600)
-								ui.Text(c, "0").FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
-							})
-							settingsGroup(c, pal, "", func() {
-								ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
-							})
-						})
-					}
-					if len(compatCards) > 0 {
-						s.marketCardGroup(c, pal, "mg:3", tx("需要更新 Alcove"), tx("这些插件要新版 Alcove 才能装"), marketPlugin, marketCT.ID, marketForm, compatCards, marketBroken, false)
-					}
-				default:
-					s.marketUnavailableGroup(c, pal)
+			parts := []string{fmt.Sprintf(tx("已安装 %d 个"), len(s.installedPlugins()))}
+			if marketCT != nil {
+				parts = append(parts, fmt.Sprintf(tx("未安装 %d 个"), len(installCards)+len(compatCards)))
+				if len(updateCards) > 0 {
+					parts = append(parts, fmt.Sprintf(tx("%d 个有更新"), len(updateCards)))
 				}
 			}
+			ui.Text(c, strings.Join(parts, " · ")).FontSize(13).TextColor(t.TextMuted)
+		})
 
-			// Market index source settings at the foot.
-			if showAvailable && marketCT != nil && len(marketRows) > 0 {
-				ui.Column(c).Key("source").Padding(8, 0, 0).Children(func() {
-					settingsGroup(c, pal, tx("插件从哪里来"), func() {
-						for _, i := range marketRows {
-							sec := marketForm.page.Sections[i]
-							if marketBroken {
-								sec = withoutIndexError(sec)
-							}
-							ui.Column(c).Key(i).Children(func() {
-								s.sectionView(c, pal, marketPlugin, marketCT.ID, marketForm, sec, false)
-							})
-						}
-						if marketForm.err != "" && !(marketBroken && indexReadFailed(marketForm.err)) {
-							ui.Row(c).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-								ui.Text(c, marketForm.err).FontSize(12.5).TextColor(t.Danger).Selectable()
-							})
-						}
-					})
-				})
+		s.pluginCheckResult(c, marketForm, "", true)
+		if s.planErr != "" {
+			errorNote(c, s.planErr)
+		}
+		if marketCT != nil && marketBroken {
+			s.marketIndexNotice(c, pal)
+		}
+
+		showInstalled := s.pluginFilter == 0 || s.pluginFilter == 1
+		showAvailable := s.pluginFilter == 0 || s.pluginFilter == 2
+
+		// The sections touch: each is closed by its own hairline.
+		ui.Column(c).Children(func() {
+			if showInstalled && marketCT != nil && len(updateCards) > 0 {
+				s.marketCardGroup(c, pal, "mg:0", tx("有更新"), "", marketPlugin, marketCT.ID, marketForm, updateCards, marketBroken)
+			}
+			if showInstalled {
+				s.installedSection(c, pal)
+			}
+			if !showAvailable {
+				return
+			}
+			if marketCT == nil {
+				s.marketUnavailableGroup(c, pal)
+				return
+			}
+			if len(installCards) > 0 {
+				s.marketCardGroup(c, pal, "mg:1", tx("未安装"), tx("安装和更新都会先请你确认它要的权限"), marketPlugin, marketCT.ID, marketForm, installCards, marketBroken)
+			} else if !marketBroken {
+				msg := tx("当前插件市场没有可安装的插件")
+				if marketTotal > 0 {
+					msg = tx("市场里的插件都已安装")
+				}
+				splitSection(c, pal, "plugins:available-empty", tx("未安装"), 0, func() { pluginNote(c, pal, msg, nil) })
+			}
+			if len(compatCards) > 0 {
+				s.marketCardGroup(c, pal, "mg:3", tx("需要更新 Alcove"), tx("这些插件要新版 Alcove 才能装"), marketPlugin, marketCT.ID, marketForm, compatCards, marketBroken)
 			}
 		})
+
+		// Where the market reads its plugins from, at the foot.
+		if showAvailable && marketCT != nil {
+			s.marketSourceGroup(c, pal, marketPlugin, marketCT.ID, marketForm, marketRows, false, marketBroken)
+		}
 	})
 }
 
-// marketCardGroup renders a titled grid of market plugin cards.
-func (s *Shell) marketCardGroup(c *ui.Context, pal *palette, key, title, about, plugin, id string, f *settingsForm, cards []int, broken, narrow bool) {
-	t := c.Theme()
-	ui.Column(c).Key(key).Gap(8).Padding(4, 0, 0).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-			ui.Text(c, tx(title)).FontSize(14).FontWeight(600)
-			ui.Text(c, fmt.Sprint(len(cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
-			if about != "" {
-				ui.Text(c, tx(about)).FontSize(12).TextColor(pal.subtle)
-			}
-		})
-		grid := ui.Row(c).Gap(12).Wrap().AlignItems(ui.Stretch)
-		if narrow {
-			grid = ui.Column(c).Gap(8)
+// pluginNote is the one line of a section with no plugin to list, and the way
+// on from there.
+func pluginNote(c *ui.Context, pal *palette, text string, action func()) {
+	ui.Row(c).MinHeight(pal.boardRowH).Padding(4, 8).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, text).FontSize(13).LineHeight(1.5).TextColor(c.Theme().TextMuted).Grow(1).Basis(0).MinWidth(0)
+		if action != nil {
+			action()
 		}
-		grid.Children(func() {
-			for _, i := range cards {
-				sec := f.page.Sections[i]
-				if broken {
-					sec = withoutIndexError(sec)
+	})
+}
+
+// pluginEntry is one plugin in a section of the 插件 page, installed or not:
+// its mark, its name in the serif, its package and version, a line on what it
+// does, and its actions at the right end.
+type pluginEntry struct {
+	key, pkg, title string
+	facts, about    string
+	status          func() // before the facts: how it runs
+	actions         func()
+	foot            func() // under the rest: what went wrong, what is asked
+	open            func() // nil for one with no page here yet
+}
+
+// pluginPairMin is the narrowest section two plugins stand side by side in:
+// each needs its mark, its buttons and a name that can be read between them.
+const pluginPairMin float32 = 680
+
+// pluginEntries lays a section's plugins out in pairs, one under another
+// where the page is narrow.
+func (s *Shell) pluginEntries(c *ui.Context, pal *palette, list []pluginEntry) {
+	grid := ui.Column(c)
+	cols := 1
+	if grid.LayoutBounds().W >= pluginPairMin {
+		cols = 2
+	}
+	grid.Children(func() {
+		for i := 0; i < len(list); i += cols {
+			ui.Row(c).Key(i).Gap(24).AlignItems(ui.Stretch).Children(func() {
+				for j := i; j < i+cols; j++ {
+					ui.Column(c).Key(j).Grow(1).Basis(0).MinWidth(0).Children(func() {
+						if j < len(list) {
+							s.pluginEntryView(c, pal, list[j], i == 0)
+						}
+					})
 				}
-				s.sectionCard(c, pal, plugin, id, f, sec, i, narrow)
+			})
+		}
+	})
+}
+
+func (s *Shell) pluginEntryView(c *ui.Context, pal *palette, e pluginEntry, first bool) {
+	t := c.Theme()
+	r := lineRow(c, pal, e.key, first).Padding(12, 8).Grow(1).AlignItems(ui.Start)
+	if e.open != nil {
+		r.Cursor(ui.CursorPointer).Focusable().Label(e.title)
+	}
+	r.Children(func() {
+		s.pluginMark(c, e.pkg, 32)
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+			// The buttons share the name's line only, so what is under it has
+			// the width of the row however many there are.
+			ui.Row(c).MinHeight(btnS.h).Gap(8).AlignItems(ui.Center).Children(func() {
+				heading(c, e.title, headingCard).SingleLine().Ellipsis("…").Grow(1).Basis(0).MinWidth(0).Tooltip(e.title)
+				ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(e.actions)
+			})
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				if e.status != nil {
+					e.status()
+				}
+				ui.Text(c, e.facts).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(e.facts)
+			})
+			if e.about != "" {
+				ui.Text(c, e.about).FontSize(12.5).LineHeight(1.5).TextColor(t.TextMuted).MaxLines(2).Ellipsis("…").Tooltip(e.about)
+			}
+			if e.foot != nil {
+				e.foot()
 			}
 		})
 	})
+	if e.open != nil && r.Clicked() {
+		e.open()
+	}
+}
+
+// openPluginDetail shows a plugin's page as reached from the 插件 page.
+func (s *Shell) openPluginDetail(name string) {
+	s.pluginBackPage, s.pluginBackName = "", ""
+	s.page = pagePlugin + name
+}
+
+// installedSection is what is installed here: how each runs, and the ways to
+// open, start and uninstall it.
+func (s *Shell) installedSection(c *ui.Context, pal *palette) {
+	installed := s.installedPlugins()
+	splitSection(c, pal, "plugins:installed", tx("已安装"), len(installed), func() {
+		if len(installed) == 0 {
+			// Nothing installed yet: a sentence on what will appear; the
+			// install itself is the title bar's.
+			pluginNote(c, pal, tx("还没有装插件。装一个，它的页面就在左边出现。"), func() {
+				if _, ok := s.installed(marketPlugin); ok && smallButton(c, btnGhost, tx("打开插件市场")).Clicked() {
+					s.page = pagePlugin + marketPlugin
+				}
+			})
+			return
+		}
+		list := make([]pluginEntry, 0, len(installed))
+		for _, r := range installed {
+			list = append(list, s.installedEntry(c, pal, r))
+		}
+		s.pluginEntries(c, pal, list)
+	})
+}
+
+// marketCardGroup is a section of the market's plugins: those to update, to
+// install, or waiting for a newer Alcove.
+func (s *Shell) marketCardGroup(c *ui.Context, pal *palette, key, title, about, plugin, id string, f *settingsForm, cards []int, broken bool) {
+	splitSection(c, pal, key, title, len(cards), func() {
+		if about != "" {
+			pluginNote(c, pal, about, nil)
+		}
+		list := make([]pluginEntry, 0, len(cards))
+		for _, i := range cards {
+			sec := f.page.Sections[i]
+			if broken {
+				sec = withoutIndexError(sec)
+			}
+			list = append(list, s.marketEntry(c, plugin, id, f, sec, fmt.Sprint("card:", i)))
+		}
+		s.pluginEntries(c, pal, list)
+	})
+}
+
+// marketEntry is a market card as a plugin of the list. The name is the one
+// the interface calls the plugin by, unless the card carries its own.
+func (s *Shell) marketEntry(c *ui.Context, plugin, id string, f *settingsForm, sec settingsSection, key string) pluginEntry {
+	name := marketCardPackage(plugin, id, sec.Caption)
+	e := pluginEntry{key: key, pkg: name, title: sec.Title, about: sec.Description,
+		facts: strings.Join(strings.Split(strings.TrimSpace(sec.Caption), "\n"), " · ")}
+	if name != "" && (sec.Title == "" || sec.Title == displayName(name)) {
+		e.title = s.packageTitle(name)
+	}
+	if _, ok := s.installed(name); ok {
+		e.open = func() { s.openPluginDetail(name) }
+	}
+	e.actions = func() {
+		for _, fd := range sec.Fields {
+			if fd.Type == "button" && f.values[fd.ID] != nil {
+				// A row holds no main action: a list of 安装 is a list of
+				// equals, and none of them is what the page is for.
+				s.schemaButton(c, plugin, id, f, fd, btnS, false)
+			}
+		}
+	}
+	return e
 }
 
 // marketUnavailableGroup explains why uninstalled plugins from the market are
 // not listed yet (market plugin starting, stopped/crashed, or not installed).
 func (s *Shell) marketUnavailableGroup(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	ui.Column(c).Key("plugins:market-unavailable").Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-			ui.Text(c, tx("未安装")).FontSize(14).FontWeight(600)
-		})
-		settingsGroup(c, pal, "", func() {
-			r, hasMarket := s.installed(marketPlugin)
-			if !hasMarket {
-				// No market: say what that means, and how to get plugins anyway
-				// (the title bar's 从文件安装…).
-				ui.Row(c).Padding(12, 16).Gap(8).Wrap().AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-					ui.Text(c, tx("这台机器上还没有插件市场，所以这里看不到能装的插件。装市场就能在这里挑，自己的插件包用右上角的「从文件安装…」装上。")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-				})
-				return
-			}
-			st, known := s.sidecars[r.Name]
-			msg := tx("插件市场正在启动，稍后可浏览未安装的插件…")
-			canRestart := false
-			if known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
-				msg = tx("插件市场未运行，启动后可浏览未安装的插件。")
-				canRestart = true
-			}
-			ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-				if canRestart {
-					busy := s.busy[r.Name]
-					if usableButton(c, btnSecondary, tx("重新启动"), !busy).Clicked() && !busy {
-						s.restart(r.Name)
-					}
-				}
+	splitSection(c, pal, "plugins:market-unavailable", tx("未安装"), -1, func() {
+		r, hasMarket := s.installed(marketPlugin)
+		if !hasMarket {
+			// No market: say what that means, and how to get plugins anyway
+			// (the title bar's 从文件安装…).
+			pluginNote(c, pal, tx("这台机器上还没有插件市场，所以这里看不到能装的插件。装市场就能在这里挑，自己的插件包用右上角的「从文件安装…」装上。"), nil)
+			return
+		}
+		st, known := s.sidecars[r.Name]
+		if known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
+			pluginNote(c, pal, tx("插件市场未运行，启动后可浏览未安装的插件。"), func() {
+				s.pluginRestart(c, r, st, known)
 			})
-		})
+			return
+		}
+		pluginNote(c, pal, tx("插件市场正在启动，稍后可浏览未安装的插件…"), nil)
 	})
 }
 
@@ -522,44 +586,42 @@ func capLine(c *ui.Context, cp string) {
 	})
 }
 
-// pluginRow is one installed plugin in the list.
-func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
+// installedEntry is one installed plugin in the list.
+func (s *Shell) installedEntry(c *ui.Context, pal *palette, r host.Installed) pluginEntry {
 	t := c.Theme()
 	st, known := s.sidecars[r.Name]
-	ui.Column(c).Key(r.Name).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			s.pluginMark(c, r.Name, 32)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					title := ui.Text(c, s.packageTitle(r.Name)).FontSize(13).FontWeight(500).SingleLine()
-					if r.Version != "" {
-						title.Tooltip(fmt.Sprintf(tx("版本 %s"), r.Version))
-					}
-				})
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					stateMark(c, pal, stateMarkOf(r, st, known))
-					ui.Text(c, stateText(r, st, known)).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-				})
-			})
+	facts := "· " + r.Name
+	if r.Version != "" {
+		facts += " · " + r.Version
+	}
+	return pluginEntry{
+		key: r.Name, pkg: r.Name, title: s.packageTitle(r.Name), facts: facts, about: s.pluginAbout(r.Name),
+		status: func() {
+			stateMark(c, pal, stateMarkOf(r, st, known))
+			ui.Text(c, stateText(r, st, known)).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
+		},
+		actions: func() {
 			if s.busy[r.Name] {
 				ui.Spinner(c)
 			}
 			if smallButton(c, btnGhost, tx("打开")).Clicked() {
-				s.pluginBackPage, s.pluginBackName = "", ""
-				s.page = pagePlugin + r.Name
+				s.openPluginDetail(r.Name)
 			}
 			s.pluginRestart(c, r, st, known)
 			s.pluginUninstall(c, r, btnGhost)
-		})
-		if known && st.LastError != "" && st.State != sidecar.Running {
-			ui.Text(c, st.LastError).FontSize(12).TextColor(t.Danger).Selectable().Padding(0, 0, 0, 44)
-		}
-		if s.confirm == r.Name {
-			if warn := s.orgUninstallWarning(r.Name); warn != "" {
-				ui.Text(c, warn).FontSize(12).TextColor(t.Danger).Padding(0, 0, 0, 44)
+		},
+		foot: func() {
+			if known && st.LastError != "" && st.State != sidecar.Running {
+				ui.Text(c, st.LastError).FontSize(12).TextColor(dangerInk(t)).Selectable()
 			}
-		}
-	})
+			if s.confirm == r.Name {
+				if warn := s.orgUninstallWarning(r.Name); warn != "" {
+					ui.Text(c, warn).FontSize(12).LineHeight(1.5).TextColor(dangerInk(t))
+				}
+			}
+		},
+		open: func() { s.openPluginDetail(r.Name) },
+	}
 }
 
 // pluginRestart is the way to start a plugin that is stopped or crashed,
@@ -567,7 +629,7 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 func (s *Shell) pluginRestart(c *ui.Context, r host.Installed, st sidecar.Status, known bool) {
 	busy := s.busy[r.Name]
 	if r.Sidecar != "" && known && (st.State == sidecar.Crashed || st.State == sidecar.Stopped) {
-		if usableButton(c, btnSecondary, tx("重新启动"), !busy).Clicked() && !busy {
+		if smallUsableButton(c, btnSecondary, tx("重新启动"), !busy).Clicked() && !busy {
 			s.restart(r.Name)
 		}
 	}
@@ -1062,13 +1124,7 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 	groups := marketGroups(plugin, ct.ID, f.page.Sections, cards)
 	ui.Column(c).Key(ct.ID).Gap(16).Children(func() {
 		if groups != nil {
-			// The market's own page is not the market: the cards (its own
-			// update among them) live on 插件, once.
-			if plugin == marketPlugin {
-				s.marketOwnView(c, pal, plugin, ct.ID, f, narrow)
-				return
-			}
-			s.marketView(c, pal, plugin, ct.ID, f, groups, rows, narrow)
+			s.marketOwnView(c, pal, plugin, ct.ID, f)
 			return
 		}
 		if len(rows) > 0 || footer {
@@ -1120,67 +1176,10 @@ func (s *Shell) settingsPageView(c *ui.Context, pal *palette, plugin string, ct 
 	})
 }
 
-// marketView is the market's page: a line of how many plugins there are
-// and how many have updates, the cards under a heading per group, then
-// where the market reads its plugins from.
-func (s *Shell) marketView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, groups []marketGroup, rows []int, narrow bool) {
-	t := c.Theme()
-	// A market too old for the index says so in its own words (a gray line,
-	// usually the schemaVersion); say what it means and what to do instead.
-	broken := marketIndexError(f.page) || indexReadFailed(f.err)
-	if broken {
-		s.marketIndexNotice(c, pal)
-	}
-	total := 0
-	for _, g := range groups {
-		total += len(g.cards)
-	}
-	if total > 0 {
-		about := txn("%d 个插件", total)
-		if n := len(groups[0].cards); n > 0 {
-			about += txn(" · %d 个有更新", n)
-		}
-		if n := len(s.installedPlugins()); n > 0 {
-			about += fmt.Sprintf(tx(" · 已安装 %d 个"), n)
-		}
-		ui.Text(c, about+tx("。安装和更新都会先请你确认它要的权限。")).FontSize(13).TextColor(t.TextMuted).Padding(0, 2)
-	}
-	for gi, g := range groups {
-		// 已安装 is the host's own management list, below the update and
-		// install cards: a market card there has no action anyway.
-		if gi == 2 || len(g.cards) == 0 {
-			continue
-		}
-		ui.Column(c).Key(fmt.Sprint("mg:", gi)).Gap(8).Padding(4, 0, 0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 2).Children(func() {
-				ui.Text(c, g.title).FontSize(14).FontWeight(600)
-				ui.Text(c, fmt.Sprint(len(g.cards))).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted)
-				if g.about != "" {
-					ui.Text(c, g.about).FontSize(12).TextColor(pal.subtle)
-				}
-			})
-			grid := ui.Row(c).Gap(12).Wrap().AlignItems(ui.Stretch)
-			if narrow {
-				grid = ui.Column(c).Gap(8)
-			}
-			grid.Children(func() {
-				for _, i := range g.cards {
-					sec := f.page.Sections[i]
-					if broken {
-						sec = withoutIndexError(sec)
-					}
-					s.sectionCard(c, pal, plugin, id, f, sec, i, narrow)
-				}
-			})
-		})
-	}
-	s.marketSourceGroup(c, pal, plugin, id, f, rows, narrow, broken)
-}
-
 // marketOwnView is the market plugin's own page: the plugins it can install
 // and update, each with what it is for and its button; where the index comes
 // from waits behind the page's gear.
-func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, narrow bool) {
+func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm) {
 	t := c.Theme()
 	s.pluginCheckResult(c, f, "", true)
 	broken := marketIndexError(f.page) || indexReadFailed(f.err)
@@ -1213,13 +1212,15 @@ func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f 
 			errorNote(c, reason)
 		}
 	}
-	for gi, g := range groups {
-		// 已安装 is the host's own list on 插件; a card there has no action.
-		if gi == 2 || len(g.cards) == 0 {
-			continue
+	ui.Column(c).Children(func() {
+		for gi, g := range groups {
+			// 已安装 is the host's own list on 插件; a card there has no action.
+			if gi == 2 || len(g.cards) == 0 {
+				continue
+			}
+			s.marketCardGroup(c, pal, fmt.Sprint("mg:", gi), g.title, g.about, plugin, id, f, g.cards, broken)
 		}
-		s.marketCardGroup(c, pal, fmt.Sprint("mg:", gi), g.title, g.about, plugin, id, f, g.cards, broken, narrow)
-	}
+	})
 	if total == 0 && !broken {
 		emptyState(c, icPuzzle, t.Accent, tx("市场里还没有插件"), tx("插件市场读的是插件索引；索引里上了新插件，这里就能装。"), nil)
 	}
@@ -1308,28 +1309,13 @@ func (s *Shell) sectionCard(c *ui.Context, pal *palette, plugin, id string, f *s
 	}
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if pkg := marketCardPackage(plugin, id, sec.Caption); pkg != "" {
-				s.pluginMark(c, pkg, 32)
-			} else if ic := navIcons[sec.Icon]; ic != nil {
+			if ic := navIcons[sec.Icon]; ic != nil {
 				iconTile(c, ic, 32)
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				// The card says what the plugin is called in the interface,
-				// and what it would add; the package name stays out of it.
-				// A card that already carries a name of its own keeps it.
-				title, caption := sec.Title, sec.Caption
-				if pkg := marketCardPackage(plugin, id, sec.Caption); pkg != "" {
-					if title == "" || title == displayName(pkg) {
-						title = s.packageTitle(pkg)
-					}
-					caption = ""
-					if _, rest, ok := strings.Cut(sec.Caption, "\n"); ok {
-						caption = strings.TrimSpace(rest)
-					}
-				}
-				ui.Text(c, title).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…")
-				if caption != "" {
-					ui.Text(c, caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+				heading(c, sec.Title, headingCard).SingleLine().Ellipsis("…")
+				if sec.Caption != "" {
+					ui.Text(c, sec.Caption).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 				}
 			})
 			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {

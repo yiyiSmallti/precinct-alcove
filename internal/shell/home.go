@@ -41,12 +41,14 @@ type dirListing struct {
 func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
-	h := head{title: tx("新任务"), actions: func() {
+	// The question under the bar is this page's title, so the bar names
+	// nothing and draws no rule between the two.
+	topBar(c, pal, func() {
+		ui.Spacer(c)
 		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
-	}}
-	pageHeader(c, pal, h)
+	}).BorderWidth(0)
 	s.sideColumn(c, pal, v, nil, func() {
 		body := func() { s.homeBody(c, pal, v, s.wsName(v.ws), as, qs) }
 		if !s.projectOverviewDocked(c, v) {
@@ -59,33 +61,20 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	})
 }
 
-// homeBody is the home page's question, box and ways to start, centered in
-// the room the page's pane leaves.
+// homeBody is the home page's question, box and ways to start: one column
+// on one left edge, from the top of the page down.
 func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as []*approval, qs []*question) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-		// The question and the box are one group, in the page's upper
-		// third, with the ways to start under them: the box used to sit
-		// at the foot of the page with the question at its head and a
-		// blank page between the two. The room the group leaves goes a
-		// quarter above it and the rest below, so it stands at the page's
-		// optical middle and the box's panels open under it, clear of the
-		// question.
-		sc := ui.Scroll(c).Grow(1)
-		// The frame before's height: a scroll's child can only place
-		// itself in a height it is given.
-		center := sc.LayoutBounds().H
-		sc.Children(func() {
-			ui.Column(c).MinHeight(center).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(1)
-				ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(12).Children(func() {
-					ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(12, 32, 32).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(12).Children(func() {
+					ui.Column(c).Gap(8).Padding(0, 0, 8).Children(func() {
 						serifTitle(c, tx("要做什么？"), titleHero)
 						description := fmt.Sprintf(tx("描述一个任务，Alcove 会在「%s」里完成；要动文件夹外的东西会先问你。"), name)
 						if ct, ok := s.draftBot(v); ok {
 							description = fmt.Sprintf(tx("描述一个任务，「%s」会在「%s」里完成；要动文件夹外的东西会先问你。"), ct.Name, name)
 						}
-						openingBody(c, description).MaxWidth(600).TextAlign(ui.Center)
-						s.waitingHere(c, pal, v)
+						openingBody(c, description).MaxWidth(pal.chatW())
 					})
 					s.homeLayerCompactCard(c, pal, v)
 					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) && !s.nativeModel(v, nil) {
@@ -111,10 +100,10 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 						}
 						s.sendComposer(v, nil, text)
 					}, nil)
+					s.waitingHere(c, pal, v)
 					s.homeStarts(c, pal, v)
 					s.homeRecent(c, pal, v)
 				})
-				ui.Box(c).Grow(3)
 			})
 		})
 	})
@@ -152,42 +141,38 @@ func (s *Shell) homeRecent(c *ui.Context, pal *palette, v *wsView) {
 	sort.SliceStable(list, func(i, j int) bool { return touched(list[i]).After(touched(list[j])) })
 	list = list[:min(len(list), homeRecentN)]
 	t := c.Theme()
+	project := s.wsName(v.ws)
 	ui.Column(c).Key("recent").Gap(4).Padding(12, 0, 0).Children(func() {
-		ui.Text(c, tx("最近的任务")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).Padding(0, 4)
-		var times whenColumn
-		for _, tk := range list {
-			row := s.sidebarSession(v, tk)
-			title := taskTitle(tk)
-			r := ui.Row(c).Key("recent:"+tk.meta.ID).Height(32).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(radL).
-				Cursor(ui.CursorPointer).Focusable().Label(tx("打开「") + title + "」").Transition(fade)
-			if r.Hovered() {
-				r.Background(pal.hover)
+		heading(c, tx("最近的任务"), titlePage)
+		ui.Column(c).Children(func() {
+			for i, tk := range list {
+				row := s.sidebarSession(v, tk)
+				title := taskTitle(tk)
+				// No room at the left: the marks stand on the page's one edge.
+				r := lineRow(c, pal, "recent:"+tk.meta.ID, i == 0).Padding(4, 4, 4, 0).
+					Cursor(ui.CursorPointer).Focusable().Label(tx("打开「") + title + "」")
+				r.Children(func() {
+					stateMarkTip(c, pal, row.status.mark, tx(row.status.word))
+					ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, project).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(recentProjectW).Shrink(0)
+					ui.Text(c, when(touched(tk))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").
+						SingleLine().Width(recentTimeW).TextAlign(ui.End).Shrink(0)
+					ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+				})
+				if r.Clicked() {
+					s.openTask(v, tk.meta.ID)
+				}
 			}
-			r.Children(func() {
-				stateMarkTip(c, pal, row.status.mark, tx(row.status.word))
-				ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				ui.Text(c, times.next(touched(tk))).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
-			})
-			if r.Clicked() {
-				s.openTask(v, tk.meta.ID)
-			}
-		}
+		})
 	})
 }
 
-// whenColumn is a list's column of times, each said once: a row whose time
-// reads as the row's above leaves it blank, so a column of 刚刚 says it at
-// its head and not on every row.
-type whenColumn string
-
-func (w *whenColumn) next(at time.Time) string {
-	word := when(at)
-	if word == string(*w) {
-		return ""
-	}
-	*w = whenColumn(word)
-	return word
-}
+// The columns at the end of a recent task's row: the widest a project's name
+// gets before it is cut, and the time's, fixed so the names line up.
+const (
+	recentProjectW float32 = 160
+	recentTimeW    float32 = 80
+)
 
 func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
 	starts := s.suggestStarts(v.ws, s.nowT())
@@ -195,9 +180,9 @@ func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).Children(func() {
 		ui.Text(c, tx("你可能想做")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
-		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).Wrap().Children(func() {
 			for _, item := range starts {
 				b := chipButton(c, pal, "start:"+item.ws+":"+item.label, item.label, false).Height(btnM.h).Padding(0, 12)
 				b.Children(func() {
@@ -274,8 +259,8 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 }
 
 // waitingHere is, on the new-task page, what of the workspace waits on the
-// user, as one line that opens the most pressing: what is here to pick up
-// before starting anew. It counts as 看板's badge counts (waitSum), only
+// user, as one line under the box that opens the most pressing: what is here
+// to pick up before starting anew. It counts as 看板's badge counts (waitSum), only
 // this workspace's part of it, in its one colour: a task that waits on the
 // user's answer is named with its word; anything else, a failed run among
 // it, is 待处理's count, and the row it opens says how bad it is.
@@ -289,13 +274,16 @@ func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
 	if st, ok := s.statusOf(v, first); ok && sum.n == 1 && st.mark == markWait {
 		label = "「" + clipRunes(taskTitle(first), 24) + "」" + tx(st.word)
 	}
-	fill, edge := pal.waitFill, pal.waitEdge
-	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(fill).Border(1, edge)
-	b.Gap(8)
+	ink := inkOn(c.Theme(), pal.waiting, pal.waitFill.Over(pal.content))
+	b := ui.Row(c).Key("waiting-here").MinHeight(pal.boardRowH).Padding(4, 12).Gap(8).AlignItems(ui.Center).Radius(radL).
+		Background(pal.waitFill).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	if b.Hovered() {
+		b.Background(pal.hover.Over(pal.waitFill))
+	}
 	b.Children(func() {
 		stateMark(c, pal, markWait)
-		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
-		ui.Icon(c, icForward).Size(12, 12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Icon(c, icForward).Size(14, 14).TextColor(ink).Shrink(0)
 	})
 	if b.Clicked() {
 		if sum.first.open != nil {

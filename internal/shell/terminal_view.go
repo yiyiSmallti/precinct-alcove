@@ -622,7 +622,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	long := oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != ""
 	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
-			approvalHead(c, pal, ta.tool, approvalTitle(ta.tool, a.req.Reason), func() {
+			approvalHead(c, approvalTitle(ta.tool, a.req.Reason), func() {
 				ui.Text(c, fmt.Sprintf(tx("%s 在终端里请求"), termsess.Title(ta.tk.meta.Terminal.Program))).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
 			})
 			if a.req.Reason != "" {

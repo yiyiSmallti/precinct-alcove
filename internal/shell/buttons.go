@@ -172,10 +172,10 @@ const (
 
 // dangerInk is 危险's words: 朱砂 mixed toward the text until they read at
 // 4.5:1 on the deepest of the button's washes, over the ground that is hardest
-// for them (石 in the light, a card in the dark). 朱砂 on its own is 4.5:1 on
+// for them (a well in the light, a card in the dark). 朱砂 on its own is 4.5:1 on
 // the rest wash and 3.4:1 pressed, which is why it is mixed.
 func dangerInk(t *ui.Theme) ui.Color {
-	ground := ui.Hex(lightNeutrals.ground)
+	ground := ui.Hex(lightNeutrals.well)
 	if t.Dark {
 		ground = ui.Hex(darkNeutrals.card)
 	}

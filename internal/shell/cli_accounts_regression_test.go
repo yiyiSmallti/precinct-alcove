@@ -93,7 +93,19 @@ func TestManualRefreshQuotaWithoutSavedAccounts(t *testing.T) {
 	if !tt.HasText("刷新额度") {
 		t.Fatal("refresh button hidden without saved accounts", tt.Texts())
 	}
-	if !tt.HasText("不会占用其刷新令牌") || !tt.HasText("不会自动续期") {
+	// What an import copies is said by its button, not by text on the page.
+	if tt.HasText("不会占用其刷新令牌") {
+		t.Fatal("import hint on the page", tt.Texts())
+	}
+	if r, ok := tt.Find("导入本机登录"); !ok {
+		t.Fatal("import button missing", tt.Texts())
+	} else {
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	}
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if !tt.HasText("不会占用其刷新令牌") || !tt.HasText("自动续期") {
 		t.Fatal("import hint missing", tt.Texts())
 	}
 	if err := tt.Click("刷新额度"); err != nil {
@@ -154,4 +166,46 @@ func TestQuotaRouteMatchesTokenFingerprint(t *testing.T) {
 	if !cliRouteMatches("", "") {
 		t.Fatal("native route not matched")
 	}
+}
+
+// A saved account's row shows everything that can be done with it, and
+// removing asks before it acts.
+func TestAccountRowShowsEveryAction(t *testing.T) {
+	s, tt := quotaTestShell(t)
+	s.App.CLI.Transport = cliOfflineTransport(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("offline")
+	})
+	if err := s.App.CLI.Add(cliusage.Claude, "备用", "", "opaque-token"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := s.App.CLI.Read()
+	s.mu.Lock()
+	s.cli.cfg = cfg
+	s.cli.nextQuery = time.Now().Add(time.Hour)
+	s.cli.readings = map[string]cliusage.Reading{cfg.Accounts[0].ID: {At: time.Now(), Windows: []cliusage.Window{{Label: "5 小时", Used: 42.5}}}}
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("账号与额度"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []string{"42.5%", "重置时间未知", "重命名", "切换", "移除", "用本机登录更新", "填写新令牌", "添加 Claude 账号", "登录 Claude 账号", "导入本机登录", "刷新额度"} {
+		if !tt.HasText(want) {
+			t.Errorf("%q is not on the page: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("移除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if c, _ := s.App.CLI.Read(); len(c.Accounts) != 1 {
+		t.Fatal("removed without asking")
+	}
+	if err := tt.Click("确认移除"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool {
+		c, _ := s.App.CLI.Read()
+		return len(c.Accounts) == 0 && !s.cli.saving
+	})
 }
