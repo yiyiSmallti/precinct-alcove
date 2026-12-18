@@ -8,7 +8,7 @@ import (
 
 var memoryStatus = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
-func hostPressure() (map[int][]int, bool) {
+func readHostPressure() (map[int][]int, bool) {
 	var mem struct {
 		Length, Load                                                               uint32
 		Total, Available, PageTotal, PageAvailable, Virtual, FreeVirtual, Extended uint64

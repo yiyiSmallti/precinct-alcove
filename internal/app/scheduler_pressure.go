@@ -8,6 +8,10 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/sched"
 )
 
+// hostPressure reads the process table and whether memory is low. Tests
+// replace it: the host's real memory would pause their task starts.
+var hostPressure = readHostPressure
+
 // pressureEvery spaces the samples: each lists the whole process table.
 const pressureEvery = 3 * time.Second
 

@@ -152,6 +152,9 @@ type Manager struct {
 	starting  map[Key]*startState
 	pinned    map[Key]bool
 	providers map[string]ProviderSpec
+	// watching holds, for each process watched, what closes when its
+	// watcher returned: OnExit ran (it saves the process's transcripts).
+	watching map[*Process]chan struct{}
 }
 
 // Info describes a running runtime for the runtime panel.
@@ -504,7 +507,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			if err != nil {
 				return nil, err
 			}
-			go m.watch(k, p)
+			m.goWatch(k, p)
 			return p, nil
 		}
 		m.mu.Unlock()
@@ -528,6 +531,26 @@ func hostPluginPackages(env []string) string {
 		}
 	}
 	return ""
+}
+
+// goWatch watches p until it exited and OnExit ran, for StopAll to wait on.
+func (m *Manager) goWatch(k Key, p *Process) {
+	done := make(chan struct{})
+	m.mu.Lock()
+	if m.watching == nil {
+		m.watching = map[*Process]chan struct{}{}
+	}
+	m.watching[p] = done
+	m.mu.Unlock()
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			delete(m.watching, p)
+			m.mu.Unlock()
+			close(done)
+		}()
+		m.watch(k, p)
+	}()
 }
 
 func (m *Manager) watch(k Key, p *Process) {
@@ -683,10 +706,24 @@ func (m *Manager) StopAll() {
 		go func(k Key) { defer wg.Done(); m.Stop(k) }(k)
 	}
 	wg.Wait()
-	// The ledger is written after a process exits: quitting before that
-	// leaves the ended one in it. Bounded, as a process may refuse to end.
+	// The ledger is written after a process exits, and OnExit (which saves
+	// the transcripts of its turns) runs after that: quitting before them
+	// leaves the ended one in the ledger and a transcript half written.
+	// Bounded, as a process may refuse to end.
+	m.mu.Lock()
+	watched := make([]chan struct{}, 0, len(m.watching))
+	for _, c := range m.watching {
+		watched = append(watched, c)
+	}
+	m.mu.Unlock()
 	done := make(chan struct{})
-	go func() { m.ending.Wait(); close(done) }()
+	go func() {
+		m.ending.Wait()
+		for _, c := range watched {
+			<-c
+		}
+		close(done)
+	}()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):

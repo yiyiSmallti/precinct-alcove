@@ -1,12 +1,17 @@
 name: ci
 
 # Docs-only changes do not trigger CI. Cancel superseded runs.
+# internal/ and cmd/ embed json, js and html (locales, web pages), so any
+# file there counts, not only .go.
 on:
   pull_request:
     paths:
       - '**.go'
       - 'go.mod'
       - 'go.sum'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'tools/**'
       - 'e2e/**'
       - 'installer/**'
       - '.github/workflows/ci.yml'
@@ -38,17 +43,32 @@ jobs:
             GOOS=darwin GOARCH=$arch CGO_ENABLED=0 go build ./...
             GOOS=darwin GOARCH=$arch go vet -tags e2e ./...
           done
+      - name: i18n catalogs
+        run: go run ./tools/i18n check
 
+  # internal/shell and internal/app take about 3.5 and 3 minutes alone;
+  # split so they run side by side and a flaky test reruns only its shard.
   unit:
+    name: unit (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [shell, app, rest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: unit tests (internal + cmd)
-        run: go test -count=1 ./internal/... ./cmd/...
+      - name: unit tests
+        run: |
+          case "${{ matrix.shard }}" in
+            shell) pkgs=./internal/shell ;;
+            app) pkgs=./internal/app ;;
+            rest) pkgs=$(go list ./internal/... ./cmd/... ./tools/... | grep -vxE '.*/internal/(shell|app)') ;;
+          esac
+          go test -count=1 $pkgs
 
   check:
     runs-on: ubuntu-latest

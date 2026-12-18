@@ -496,7 +496,7 @@ func (m *Manager) restoreTask(ctx context.Context, info taskInfo) error {
 		return err
 	}
 	close(p.remote.ready)
-	go m.watch(k, p)
+	m.goWatch(k, p)
 	go p.readTask()
 	return nil
 }

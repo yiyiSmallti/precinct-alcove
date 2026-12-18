@@ -189,11 +189,38 @@ func TestDiff(t *testing.T) {
 	if err == nil && has("big line 100") {
 		err = fmt.Errorf("oversized content shown")
 	}
+	// The small sections load on their own goroutines and, with no window
+	// Post here, land between frames: one landing above big.txt between
+	// finding the button and the press moves the button, and the click
+	// misses it. Wait for every small section to be drawn, then press again
+	// whenever the button is still there.
 	if err == nil {
-		err = tt.Click("加载大文件（10100 行改动）")
+		err = see(func() bool {
+			texts := tt.Texts()
+			for _, line := range []string{"NEWLINE", "bye", "r6", "u2"} {
+				if !slices.Contains(texts, line) {
+					return false
+				}
+			}
+			return true
+		}, 10*time.Second)
 	}
 	if err == nil {
-		err = see(func() bool { return has("big line 0") }, 10*time.Second)
+		const load = "加载大文件（10100 行改动）"
+		var clickErr error
+		pressed := time.Time{}
+		err = see(func() bool {
+			if has("big line 0") {
+				return true
+			}
+			if time.Since(pressed) > time.Second && has(load) {
+				clickErr, pressed = tt.Click(load), time.Now()
+			}
+			return clickErr != nil
+		}, 10*time.Second)
+		if err == nil {
+			err = clickErr
+		}
 	}
 	r.step("二进制显示占位，大文件点击后显示内容（D2）", err, "")
 
