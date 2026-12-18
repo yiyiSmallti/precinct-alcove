@@ -216,6 +216,13 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 				s.saveEditorSettings(ed)
 			}
 		})
+		prefRow(c, pal, tx("Markdown 所见即所得"), tx("编辑 Markdown 文件时默认按渲染后的样子显示，点哪块改哪块"), func() {
+			on := ed.MarkdownLive
+			if toggle(c, &on).Label(tx("Markdown 所见即所得")).Changed() {
+				ed.MarkdownLive = on
+				s.saveEditorSettings(ed)
+			}
+		})
 		s.editorPlusSettings(c, pal, ed)
 	})
 }

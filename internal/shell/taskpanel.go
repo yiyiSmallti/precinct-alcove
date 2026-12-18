@@ -210,7 +210,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	s.boardDetailW = previewW
 	var submitted bool
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: tx("看板"), actions: func() {
-		submitted = s.boardHeader(c, pal, rows, hasRows)
+		submitted = s.boardHeader(c, pal, rows, len(visible), hasRows)
 	}})
 	s.mailStuck(c, pal)
 	if !hasRows {
@@ -269,7 +269,7 @@ func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
 
 // taskFiltersActive reports whether the page is narrowed by any filter.
 func (s *Shell) taskFiltersActive() bool {
-	return s.panelFilter != "" || s.botFilter != "" || s.boardWS != "" || strings.TrimSpace(s.boardSearch) != ""
+	return s.boardSel.active() || strings.TrimSpace(s.boardSearch) != ""
 }
 
 // panelGroupBox is a group of the task panel: its title over a box whose
@@ -620,9 +620,9 @@ func panelTaskMark(state string) mark {
 // taskPanelUI is the task panel's state kept on Shell.
 type taskPanelUI struct {
 	panelDetails  map[string]bool    // expandable task details open in the task panel
-	panelFilter   string             // the filter's state: "" all, a key of taskGroups, or terminal
-	botFilter     string             // narrow to one bot, by name; "" all
-	boardWS       string             // narrow the board to one project, by workspace ID; "" all
+	panelFilter   string             // the task panel's state filter: "" all, a key of taskGroups, or terminal
+	boardSel      boardFilters       // what 看板 is narrowed to (board_filter.go)
+	boardSelFor   string             // the device boardSel was loaded for
 	boardSearch   string             // words in a task's title, ID, workspace or assignee
 	boardFocus    bool               // the next board frame gives the search focus
 	boardDetailW  float32            // the width of 看板's open detail, which 新任务's menu keeps clear of

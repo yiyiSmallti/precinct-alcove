@@ -90,6 +90,10 @@ func (s *Shell) prWorkbenchLink(c *ui.Context, pal *palette, v *wsView, tk *task
 					return
 				}
 				d.repo, d.base, d.provider = repo, repo.Base, repo.Provider
+				if b := stackBase(v, tk); b != "" {
+					// A stacked task's request goes to the branch under it.
+					d.base = b
+				}
 			})
 		}()
 	})
@@ -361,6 +365,9 @@ func (s *Shell) prWorkbenchPage(c *ui.Context, pal *palette, v *wsView, tk *task
 			}
 			if d.busy {
 				return
+			}
+			if d.tab == "" || d.tab == "新建" || d.tab == "对话" {
+				s.prStack(c, pal, v, tk, nil)
 			}
 			if d.tab == "新建" || d.tab == "凭据" || d.tab == "关联" || pr == nil {
 				if d.tab != "" && smallButton(c, btnGhost, tx("返回分支请求")).Clicked() {
