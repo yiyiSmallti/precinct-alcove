@@ -125,7 +125,7 @@ func (s *Shell) browserGeneral(c *ui.Context, pal *palette, st *browserSettingsS
 		prefRow(c, pal, tx("后台标签省内存"), "", func() {
 			name := func(h int) string {
 				if h == 0 {
-					return tx("关闭")
+					return tx("未开启")
 				}
 				return fmt.Sprintf(tx("%d 小时"), h)
 			}

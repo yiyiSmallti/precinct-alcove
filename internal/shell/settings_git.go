@@ -260,7 +260,7 @@ func spaceRulesSummary(r app.SpaceRules) string {
 		on = append(on, fmt.Sprintf(tx("%d 天没动的副本"), r.InactiveDays))
 	}
 	if len(on) == 0 {
-		return tx("已关闭")
+		return tx("未开启")
 	}
 	return tx("已开启") + " · " + strings.Join(on, " · ")
 }
@@ -299,7 +299,7 @@ func (s *Shell) pullRequestSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("拉取请求"), func() {
 		prefRow(c, pal, tx("自动刷新"), "", func() {
 			ids := []string{app.PRRefreshDefault, app.PRRefreshLess, app.PRRefreshOff}
-			if at := pickOf(ids, g.PRRefresh); segmentPick(c, pal, "git-pr-refresh", tx("自动刷新"), &at, tx("标准"), tx("较少"), tx("关闭")) {
+			if at := pickOf(ids, g.PRRefresh); segmentPick(c, pal, "git-pr-refresh", tx("自动刷新"), &at, tx("标准"), tx("较少"), tx("未开启")) {
 				s.editGit(func(g *app.GitOptions) { g.PRRefresh = ids[at] })
 			}
 		}).Tooltip(tx("较少时间隔是标准的五倍。关闭后只在打开和手动刷新时读取，也不再把状态变化写入对话"))

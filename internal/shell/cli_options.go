@@ -184,7 +184,7 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 
 func cliEffortName(e string) string {
 	if e == "none" {
-		return tx("关闭")
+		return tx("未开启")
 	}
 	return effortName(e)
 }

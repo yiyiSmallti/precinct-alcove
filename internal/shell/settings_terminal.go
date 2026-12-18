@@ -395,7 +395,7 @@ func (f *terminalForm) shell() {
 			if p.Alt {
 				i = 1 + max(0, slices.Index([]string{"", "left", "right"}, p.AltSide))
 			}
-			if segmentPick(c, pal, "term-option", tx("Option 作 Alt"), &i, tx("关闭"), tx("两侧"), tx("左侧"), tx("右侧")) {
+			if segmentPick(c, pal, "term-option", tx("Option 作 Alt"), &i, tx("未开启"), tx("两侧"), tx("左侧"), tx("右侧")) {
 				f.set(func(p *termconfig.Config) { p.Alt, p.AltSide = i > 0, []string{"", "", "left", "right"}[i] })
 			}
 		}).Tooltip(tx("另一侧的 Option 仍可输入特殊字符"))

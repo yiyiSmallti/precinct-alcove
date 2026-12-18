@@ -172,7 +172,7 @@ func (s *Shell) barPage(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("本机防睡眠"), func() {
 		prefRow(c, pal, tx("防睡眠"), "", func() {
 			cur := s.awakeMode()
-			if segmentPick(c, pal, "cli-sleep", tx("防睡眠"), &cur, tx("关闭"), tx("任务运行时"), tx("始终")) {
+			if segmentPick(c, pal, "cli-sleep", tx("防睡眠"), &cur, tx("未开启"), tx("任务运行时"), tx("始终")) {
 				s.selectAwake(cur)
 			}
 		})

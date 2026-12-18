@@ -101,7 +101,7 @@ func (s *Shell) worktreeHint(c *ui.Context, pal *palette, v *wsView) {
 		label += " → " + clipRunes(o.draft.Branch, 20)
 	}
 	if o.draft.Sparse != "" {
-		label += tx(" · 稀疏检出")
+		label += tx(" · 只检出部分目录")
 	}
 	if smallButton(c, btnGhost, label).Clicked() {
 		s.openCopyForm(v)
@@ -271,7 +271,7 @@ func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 					if strings.TrimSpace(s.settings.Git.Sparse) != "" {
 						sparse = tx("留空用设置里的默认目录，填 / 完整检出")
 					}
-					field(tx("稀疏检出"), sparse, &f.draft.Sparse)
+					field(tx("只检出部分目录"), sparse, &f.draft.Sparse)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						toggle(c, &f.draft.SkipSetup).Label(tx("跳过项目配置")).Disabled(f.busy)
 						ui.Text(c, tx("跳过项目脚本、共享目录和复制规则")).FontSize(13)

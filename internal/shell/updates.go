@@ -483,7 +483,7 @@ func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
 	}[mode]
 	prefRow(c, pal, tx("更新方式"), hint, func() {
 		cur := max(slices.Index(modes, mode), 0)
-		if segmentPick(c, pal, "update-mode", tx("更新方式"), &cur, tx("自动下载"), tx("仅提示"), tx("关闭")) {
+		if segmentPick(c, pal, "update-mode", tx("更新方式"), &cur, tx("自动下载"), tx("仅提示"), tx("未开启")) {
 			s.setUpdateMode(modes[cur])
 		}
 	})

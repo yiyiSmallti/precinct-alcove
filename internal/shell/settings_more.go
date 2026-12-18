@@ -459,7 +459,7 @@ func (s *Shell) computerSettings(c *ui.Context, pal *palette) {
 	on := !s.more().ComputerOff
 	summary := ""
 	if !on {
-		summary = tx("已关闭")
+		summary = tx("未开启")
 	}
 	s.collapsibleGroup(c, pal, "other:computer", tx("电脑操作"), summary, false, func() {
 		settingToggle(c, pal, tx("允许使用电脑操作"), tx("允许使用电脑操作"), "", on, func(on bool) {
