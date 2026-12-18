@@ -261,28 +261,47 @@ func (r taskRow) botKey() string {
 	return r.botName
 }
 
-// boardHeader is 看板's title bar, on one row: the view switch (待处理 |
-// 任务), the one filter, the search and 新任务. It reports whether the
-// search was submitted. It stands apart from the page so the view switch
-// can become another control without touching the list.
-func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, shown int, hasRows bool) (submitted bool) {
-	s.boardTabs(c, pal)
-	if hasRows {
-		s.boardFilter(c, pal, rows, shown)
-		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
-			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(s.shortcutTip(tx("搜索编号、标题、文件夹、执行者或对话正文"), "find"))
-		if s.boardFocus {
-			field.Focus()
-		}
-		submitted = field.Submitted()
+// boardPad is the margin 看板's lists keep from the sheet's edge, the title
+// bar's own.
+const boardPad float32 = 20
+
+// boardBar is the line under 看板's title bar: its views, and at the right
+// what narrows the one shown.
+func (s *Shell) boardBar(c *ui.Context, pal *palette, tools func()) {
+	ui.Row(c).Key("board-bar").Height(48).Shrink(0).Padding(0, 12, 0, boardPad).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		// The tabs stand on the bar's hairline, so the line under the one
+		// shown lies on it.
+		ui.Column(c).Height(48).Justify(ui.End).Shrink(0).Children(func() { s.boardTabs(c, pal) })
+		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(tools)
+	})
+}
+
+// boardFind is what narrows 任务: the one filter and the search. It reports
+// whether the search was submitted.
+func (s *Shell) boardFind(c *ui.Context, pal *palette, rows []taskRow, shown int) bool {
+	s.boardFilter(c, pal, rows, shown)
+	// On a narrow sheet the search gives way, so the filter still says what
+	// it narrows to.
+	w := float32(200)
+	if s.sheetW(c) < 560 {
+		w = 88
 	}
-	s.boardFocus = false
+	field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(w).Shrink(1).MinWidth(88).
+		Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(s.shortcutTip(tx("搜索编号、标题、文件夹、执行者或对话正文"), "find"))
+	if s.boardFocus {
+		field.Focus()
+	}
+	return field.Submitted()
+}
+
+// boardNew is the title bar's action: 新任务, or the folder to add before
+// there can be one.
+func (s *Shell) boardNew(c *ui.Context, pal *palette) {
 	if v := s.view(s.curWS); v != nil {
 		s.newEntryButton(c, pal, v)
 	} else if !s.preparing && button(c, btnPrimary, tx("添加工作区…")).Clicked() {
 		s.createWorkspace()
 	}
-	return submitted
 }
 
 // newEntryButton is the title bar's one main action: 新任务, split, its
@@ -504,13 +523,11 @@ func (s *Shell) openPending(key string) {
 }
 
 // taskList is the left column: the rows in the order of taskGroups, most
-// urgent first. Every group gets a head (its word and how many rows it
-// lists, folding while no filter narrows the view), a group of one as much
-// as a group of five: a row with no head over it read as one more row of
-// the group above, so 出错 under 等你 made 等你's count look wrong. What of
-// a row waits in 待处理 is its own button's count (去处理 2), not the
-// head's. The rows take the list's whole width, so every row's time ends
-// on the one right edge, the list's.
+// urgent first, each group a section with its word and how many rows it
+// lists at the left, folding while no filter narrows the view. A group of
+// one has its head as much as a group of five, or its row would read as one
+// more of the group above. What of a row waits in 待处理 is its own button's
+// count (去处理 2), not the head's.
 func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width float32) {
 	t := c.Theme()
 	s.taskPicks.begin(pickBoard)
@@ -529,6 +546,12 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 	for _, r := range rows {
 		per[r.group]++
 	}
+	// The rows' own width: the section's, less the column of its name where
+	// splitSection sets that beside them.
+	width -= 2 * boardPad
+	if width >= splitMin {
+		width -= splitLabelW + 20
+	}
 	cols := boardColumns{
 		width: width,
 		// A column that says the same on every row says nothing: the
@@ -539,61 +562,65 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 		devices:   boardDevices(rows),
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Width(cols.width).MaxWidthPercent(100).Padding(4, 0, 32).Children(func() {
+		ui.Column(c).Padding(0, boardPad, 32).Children(func() {
 			for gi, g := range taskGroups {
 				if per[gi] == 0 {
 					continue
 				}
 				folded := !filtering && s.taskFold[g.key]
-				head := ui.Row(c).Key("tg:"+g.key).Height(pal.rowSmallH).Margin(8, 0, 0).Padding(0, 16).Gap(8).AlignItems(ui.Center).Label(tx(g.title)).Transition(fade)
-				if !filtering {
-					head.Cursor(ui.CursorPointer).Focusable()
-				}
-				if !filtering && head.Hovered() {
-					head.Background(pal.hover)
-				}
-				head.Children(func() {
-					ui.Text(c, tx(g.title)).FontSize(12.5).FontWeight(600).Shrink(0)
-					ui.Text(c, fmt.Sprint(per[gi])).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
-					if !filtering {
-						ic := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
-						if folded {
-							ic.Rotate(-90)
+				sec := splitSection(c, pal, "tg:"+g.key, tx(g.title), per[gi], func() {
+					if folded {
+						return
+					}
+					first := true
+					for _, r := range rows {
+						if r.group == gi {
+							s.taskRowView(c, pal, r, cols, first)
+							first = false
 						}
 					}
 				})
-				if head.Clicked() && !filtering {
-					if s.taskFold == nil {
-						s.taskFold = map[string]bool{}
-					}
-					s.taskFold[g.key] = !s.taskFold[g.key]
-				}
-				if folded {
-					continue
-				}
-				for _, r := range rows {
-					if r.group == gi {
-						s.taskRowView(c, pal, r, cols)
-					}
+				if !filtering {
+					sec.Children(func() { s.groupFold(c, pal, g.key, tx(g.title), folded) })
 				}
 			}
 		})
 	})
 }
 
-// boardRowH is the height of a row of the list.
-const boardRowH float32 = 34
+// groupFold folds a group from its name: the whole of the name's column
+// takes the click, with the arrow at its end.
+func (s *Shell) groupFold(c *ui.Context, pal *palette, key, title string, folded bool) {
+	b := ui.Row(c).Key("fold:"+key).Absolute().Left(0).Top(12).Size(splitLabelW, pal.boardRowH).Padding(0, 8, 0, 0).Radius(radM).
+		AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer).Focusable().Label(title).Expanded(!folded)
+	b.Children(func() {
+		ink := pal.subtle
+		if b.Hovered() {
+			ink = c.Theme().Text
+		}
+		ic := ui.Icon(c, icChevron).Size(12, 12).TextColor(ink)
+		if folded {
+			ic.Rotate(-90)
+		}
+	})
+	if b.Clicked() {
+		if s.taskFold == nil {
+			s.taskFold = map[string]bool{}
+		}
+		s.taskFold[key] = !folded
+	}
+}
 
-// The list's columns, the same on every row: the state, the title, the
-// project, the executor, one action (去处理 or 查看改动), then the time —
-// the last column, right-aligned to the list's edge. A cell a row has
-// nothing for stays empty at its width, so nothing after it moves.
+// The list's columns, the same on every row: the state, the title with its
+// tags, one action (去处理 or 查看改动), the project, the executor, then the
+// time, right-aligned to the list's edge. A cell a row has nothing for stays
+// empty at its width, so nothing after it moves.
 const (
 	colStatus   float32 = 16
 	colProject  float32 = 104
 	colExecutor float32 = 112
 	colAction   float32 = 72
-	colTime     float32 = 64
+	colTime     float32 = 72
 )
 
 // boardColumns is what the list's rows show: their width and the columns
@@ -615,20 +642,19 @@ func boardProjects(rows []taskRow) bool {
 
 // taskRowView is one row on the list's columns. A click anywhere on the row
 // selects it for the preview (a request with no task opens in 待处理); the
-// task's own menu is on the row and its title, and 打开 is in the preview.
-func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardColumns) {
+// task's own menu is on the row, and 打开 is in the preview.
+func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardColumns, first bool) {
 	t := c.Theme()
 	width := cols.width
 	if r.tk != nil && s.renameOnBoard && s.renamingWS == r.v.ws.ID && s.renamingID == r.id {
-		ui.Row(c).Key("rename:"+r.key).Height(pal.boardRowH).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("rename:"+r.key).Height(pal.boardRowH).Padding(0, 8).AlignItems(ui.Center).Children(func() {
 			s.taskRenameField(c, r.v, r.tk)
 		})
 		return
 	}
 	sel := s.taskSel == r.key
-	selectFromTitle := false
 	actionTaken := false
-	row := ui.Row(c).Key("tr:"+r.key).Height(pal.boardRowH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Transition(fade)
+	row := lineRow(c, pal, "tr:"+r.key, first).Cursor(ui.CursorPointer).Focusable()
 	if r.loose {
 		row.Label(tx("处理：") + r.title)
 	} else {
@@ -641,12 +667,8 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		s.taskPicks.seen(pickBoard, spaceRef(r.v, r.tk))
 		picked = s.taskPicks.has(spaceRef(r.v, r.tk))
 	}
-	var titleMods ui.Modifiers
-	switch {
-	case sel, picked:
+	if sel || picked {
 		row.Background(pal.selected)
-	case row.Hovered():
-		row.Background(pal.hover)
 	}
 	row.Children(func() {
 		// Every row says its state the one way, in the one column: the
@@ -657,22 +679,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 			stateMarkTip(c, pal, r.mark, stateTip(r.tk, tx(r.state)))
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)
-			if r.open != nil {
-				title.PopoverMenu(func(m *ui.Menu) {
-					if r.tk != nil && r.v != nil {
-						s.taskContextMenu(m, r.v, r.tk, true)
-						return
-					}
-					if m.Item(tx("打开任务")).Chosen() {
-						r.open()
-					}
-				})
-			}
-			if title.Clicked() {
-				selectFromTitle = true
-				titleMods = title.ClickModifiers()
-			}
+			ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title)
 			if r.panel != nil && r.tk == nil {
 				ui.Text(c, tx("来自 ")+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
 			}
@@ -684,23 +691,10 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 			}
 			rowDeviceTag(c, pal, r, cols)
 			s.boardProgress(c, pal, r, width)
-			if r.handoff != "" && width >= 760 {
+			if r.handoff != "" && width >= 700 {
 				ui.Text(c, r.handoff).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(r.handoff)
 			}
 		})
-		if cols.projects && width >= 480 {
-			ui.Text(c, r.wsName).Width(colProject).Shrink(0).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(r.wsName)
-		}
-		if cols.executors && width >= 560 {
-			ui.Row(c).Width(colExecutor).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-				if r.face != nil {
-					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						r.face(c, 16)
-					})
-				}
-				ui.Text(c, r.botName).Tooltip(r.botName).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
-			})
-		}
 		// The row's one action, a small button in its own column: what of
 		// it waits in 待处理, else, for a task with its own worktree or
 		// session layer, its diff. The row keeps it when its detail is open:
@@ -717,7 +711,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 					actionTaken = true
 					s.openPending(r.firstPending)
 				}
-			case r.pending == 0 && width >= 560 && r.v != nil && r.tk != nil && s.canShowChanges(r.v, r.tk):
+			case width >= 400 && r.v != nil && r.tk != nil && s.canShowChanges(r.v, r.tk):
 				ws, id := r.v.ws.ID, r.tk.meta.ID
 				if smallButton(c, btnGhost, tx("查看改动")).Clicked() {
 					actionTaken = true
@@ -725,7 +719,28 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 				}
 			}
 		})
-		if width >= 400 {
+		if cols.projects && width >= 480 {
+			ui.Text(c, r.wsName).Width(colProject).Shrink(0).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(r.wsName)
+		}
+		if cols.executors && width >= 480 {
+			// Where the names have no room, the picture says who.
+			named, w := width >= 560, colExecutor
+			if !named {
+				w = colStatus
+			}
+			ui.Row(c).Width(w).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				if r.face != nil {
+					ui.Row(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						r.face(c, 16)
+					}).Label(r.botName).Tooltip(r.botName)
+				}
+				if !named {
+					return
+				}
+				ui.Text(c, r.botName).Tooltip(r.botName).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1).Ellipsis("…")
+			})
+		}
+		if width >= 360 {
 			// How long ago it last moved, by one rule down the column
 			// (when). A row whose source gave no time says so with a
 			// dash, so the column has no holes.
@@ -740,15 +755,21 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 	})
 	// A session's row carries the menu the sidebar used to: rename, pin,
 	// unread, copy, reveal, open in the terminal, leave the list.
-	if r.tk != nil && r.v != nil {
-		v, tk := r.v, r.tk
-		row.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, true) })
+	switch {
+	case r.tk != nil && r.v != nil:
+		row.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, r.v, r.tk, true) })
+	case r.open != nil:
+		row.PopoverMenu(func(m *ui.Menu) {
+			if m.Item(tx("打开任务")).Chosen() {
+				r.open()
+			}
+		})
 	}
 	if actionTaken {
 		return
 	}
-	if selectFromTitle || row.Clicked() {
-		if r.tk != nil && r.v != nil && s.pickClick(pickBoard, r.v, r.tk, row.ClickModifiers()|titleMods) {
+	if row.Clicked() {
+		if r.tk != nil && r.v != nil && s.pickClick(pickBoard, r.v, r.tk, row.ClickModifiers()) {
 			return
 		}
 		if r.loose {

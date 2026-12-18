@@ -65,6 +65,69 @@ func TestSpaceDragAndSleep(t *testing.T) {
 	}
 }
 
+// Removing a status asks first: 取消 keeps it, 移除 takes out that one only,
+// and a task given the status meanwhile keeps it.
+func TestSpaceRemoveStatusAsks(t *testing.T) {
+	s, tt := newShell(t)
+	w, err := s.App.CreateWorkspace(context.Background(), "项目", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := tasks.Ref{Workspace: w.ID, ID: "chat-status"}
+	if err = s.App.Tasks.Put(w.ID, tasks.Task{ID: ref.ID, Title: "整理记录", CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	s.reload()
+	offSettings(s)
+	s.mu.Lock()
+	s.openSpace(spaceStatus, tasks.Ref{})
+	n := len(s.space.options.Columns)
+	s.mu.Unlock()
+	tt.Frame()
+	has := func() bool {
+		for _, col := range s.space.options.Columns {
+			if col.ID == "in-review" {
+				return true
+			}
+		}
+		return false
+	}
+
+	boardClick(t, tt, "移除 待审核")
+	if !tt.HasText("移除这个状态？") || !has() {
+		t.Fatalf("removed without asking: %v", tt.Texts())
+	}
+	boardClick(t, tt, "取消")
+	s.mu.Lock()
+	if s.ask != nil || !has() || s.space.sheet == nil {
+		t.Fatal("取消 did not keep the status and the dialog")
+	}
+	s.mu.Unlock()
+
+	boardClick(t, tt, "移除 待审核")
+	s.mu.Lock()
+	s.assignSpaceStatus(ref, "in-review")
+	s.ask.run()
+	kept, saving := has(), s.space.saving
+	s.assignSpaceStatus(ref, "")
+	s.ask = nil
+	s.mu.Unlock()
+	if !kept || saving {
+		t.Fatal("removed a status a task uses")
+	}
+
+	tt.Frame()
+	boardClick(t, tt, "移除 待审核")
+	boardClick(t, tt, "移除")
+	until(t, tt, s, func() bool { return !s.space.saving && !has() })
+	s.mu.Lock()
+	if got := len(s.space.options.Columns); got != n-1 {
+		t.Fatalf("%d statuses left of %d", got, n)
+	}
+	s.mu.Unlock()
+	s.saves.pending.Wait()
+}
+
 func TestSpaceNativeFlow(t *testing.T) {
 	s, tt := newShell(t)
 	p := t.TempDir()

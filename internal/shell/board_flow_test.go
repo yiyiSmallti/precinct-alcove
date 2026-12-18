@@ -138,7 +138,7 @@ func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	boardClick(t, tt, "已完成 1")
 	// The board's own texts: the sidebar's marks say the state words too.
 	onBoard := tt.Texts()
-	if i := headerIndex(onBoard, "看板 · 任务"); i >= 0 {
+	if i := headerIndex(onBoard, "筛选看板"); i >= 0 {
 		onBoard = onBoard[i:]
 	}
 	if slices.Contains(onBoard, "进行中") {

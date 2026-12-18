@@ -309,7 +309,7 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 				group = append(group, card)
 			}
 		}
-		box := ui.Column(c).Key("status:"+col.ID).Padding(8, 12).Gap(4).Radius(radM).Background(pal.card).Border(1, pal.edge)
+		box := ui.Column(c).Key("status:"+col.ID).Padding(8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
 		if _, ok := ui.DragOver[tasks.Ref](box); ok {
 			box.Background(pal.selected)
 		}
@@ -320,7 +320,7 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(12, 12).Radius(radS).Background(spaceColor(c, pal, col.Color))
 				name := ui.Row(c).Key(col.ID).Grow(1).MinWidth(0).Drag(columnDrag(col.ID)).Label(fmt.Sprintf(tx("调整顺序 %s"), col.Label))
-				name.Children(func() { ui.Text(c, fmt.Sprintf("%s  %d", col.Label, len(group))).FontSize(13).FontWeight(600) })
+				name.Children(func() { heading(c, fmt.Sprintf("%s  %d", col.Label, len(group)), headingCard) })
 				if _, ok := ui.DragOver[columnDrag](name); ok {
 					name.Background(pal.selected)
 				}
@@ -339,9 +339,7 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 					d.edit = col
 				}
 				if col.ID != "in-progress" && len(group) == 0 && removalButton(c, tx("移除状态")).Label(fmt.Sprintf(tx("移除 %s"), col.Label)).Clicked() {
-					o := s.space.options
-					o.Columns = slices.Delete(slices.Clone(o.Columns), i, i+1)
-					s.saveSpaceOptions(d, o, func() { d.edit = app.SpaceStatus{} })
+					s.askRemoveStatus(d, col)
 				}
 			})
 			for _, card := range group {
@@ -369,6 +367,26 @@ func (s *Shell) drawSpaceStatus(c *ui.Context, pal *palette, d *spaceSheet) {
 				})
 			}
 		})
+	}
+}
+
+// askRemoveStatus asks before a status leaves the list. What it removes is
+// looked up again once answered: the columns, and the tasks in them, can
+// change while the question is open.
+func (s *Shell) askRemoveStatus(d *spaceSheet, col app.SpaceStatus) {
+	s.ask = &askBox{
+		title: tx("移除这个状态？"),
+		body:  fmt.Sprintf(tx("「%s」会从任务状态里去掉，任务和文件不受影响。这一步不能撤销，要用时得重新添加。"), clipRunes(col.Label, 60)),
+		ok:    tx("移除"),
+		run: func() {
+			if slices.ContainsFunc(s.spaceCards(), func(card spaceCard) bool { return spaceStatusID(card.meta) == col.ID }) {
+				d.msg = tx("有任务正在用这个状态，没有移除")
+				return
+			}
+			o := s.space.options
+			o.Columns = slices.DeleteFunc(slices.Clone(o.Columns), func(c app.SpaceStatus) bool { return c.ID == col.ID })
+			s.saveSpaceOptions(d, o, func() { d.edit = app.SpaceStatus{} })
+		},
 	}
 }
 
