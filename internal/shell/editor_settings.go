@@ -47,7 +47,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 	summary := editorSettingsSummary(ed)
 
 	s.collapsibleGroup(c, pal, "other:editor", tx("编辑器"), summary, false, func() {
-		prefRow(c, pal, tx("自动保存"), tx("停止输入片刻后自动保存到磁盘（存在外部修改冲突时暂停）"), func() {
+		prefRow(c, pal, tx("自动保存"), "", func() {
 			on := ed.AutoSave
 			if toggle(c, &on).Label(tx("自动保存")).Changed() {
 				ed.AutoSave = on
@@ -55,7 +55,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		if ed.AutoSave {
-			prefRow(c, pal, tx("自动保存延迟"), tx("最后一次输入后等待多久自动保存"), func() {
+			prefRow(c, pal, tx("自动保存延迟"), "", func() {
 				cur := -1 // a pause set by hand in the file
 				delayMs := int(ed.EffectiveAutoSaveDelay().Milliseconds())
 				for i, opt := range editorDelayOptions {
@@ -75,7 +75,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			})
 		}
 
-		prefRow(c, pal, tx("保存时格式化"), tx("保存前使用本机格式化工具（gofmt、prettier、biome、ruff 等）"), func() {
+		prefRow(c, pal, tx("保存时格式化"), "", func() {
 			on := ed.FormatOnSave
 			if toggle(c, &on).Label(tx("保存时格式化")).Changed() {
 				ed.FormatOnSave = on
@@ -83,7 +83,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		if ed.FormatOnSave {
-			prefRow(c, pal, tx("自定义格式化命令"), tx("留空按文件类型自动选择；从标准输入读原文、在标准输出写结果，{file} 是当前文件"), func() {
+			prefRow(c, pal, tx("自定义格式化命令"), "", func() {
 				if s.formatDraft == nil {
 					cmd := ed.FormatCommand
 					s.formatDraft = &cmd
@@ -100,7 +100,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			})
 		}
 
-		prefRow(c, pal, tx("缩进方式"), tx("按 Tab 键插入空格或制表符"), func() {
+		prefRow(c, pal, tx("缩进方式"), "", func() {
 			cur := 0
 			switch ed.EffectiveIndentStyle() {
 			case "spaces":
@@ -121,7 +121,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 
-		prefRow(c, pal, tx("缩进宽度"), tx("每级缩进占用的列数"), func() {
+		prefRow(c, pal, tx("缩进宽度"), "", func() {
 			cur := 0
 			ts := ed.EffectiveTabSize()
 			for i, opt := range editorTabSizeOptions {
@@ -140,7 +140,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 
-		prefRow(c, pal, tx("自动换行"), tx("超出编辑区宽度时自动折行显示"), func() {
+		prefRow(c, pal, tx("自动换行"), "", func() {
 			cur := 0
 			if ed.EffectiveWordWrap() {
 				cur = 1
@@ -155,7 +155,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 
-		prefRow(c, pal, tx("行尾符"), tx("新建或无换行符文件使用的换行方式；已有换行符的文件保持原样"), func() {
+		prefRow(c, pal, tx("行尾符"), "", func() {
 			cur := 0
 			switch ed.EffectiveEndOfLine() {
 			case "lf":
@@ -176,14 +176,14 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 
-		prefRow(c, pal, tx("语言服务"), tx("用电脑上已装的 gopls、pyright 等查定义、引用和说明；每个项目第一次用时会先问你"), func() {
+		prefRow(c, pal, tx("语言服务"), "", func() {
 			on := !ed.NoLanguageServers
 			if toggle(c, &on).Label(tx("语言服务")).Changed() {
 				s.setLanguageServers(on)
 			}
 		})
 
-		prefRow(c, pal, tx("末尾补齐换行"), tx("保存非空文本文件时确保以换行符结尾"), func() {
+		prefRow(c, pal, tx("末尾补齐换行"), "", func() {
 			on := ed.InsertFinalNewline
 			if toggle(c, &on).Label(tx("末尾补齐换行")).Changed() {
 				ed.InsertFinalNewline = on
@@ -191,7 +191,7 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 
-		prefRow(c, pal, tx("编辑器字号"), tx("代码编辑区的字体大小"), func() {
+		prefRow(c, pal, tx("编辑器字号"), "", func() {
 			cur := -1
 			for i, opt := range editorFontSizeOptions {
 				if opt.size == ed.FontSize {
@@ -209,14 +209,14 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 			}
 		})
 
-		prefRow(c, pal, tx("Markdown 并排预览"), tx("编辑 Markdown 文件时默认开启左右并排实时预览"), func() {
+		prefRow(c, pal, tx("Markdown 并排预览"), "", func() {
 			on := ed.MarkdownSplit
 			if toggle(c, &on).Label(tx("Markdown 并排预览")).Changed() {
 				ed.MarkdownSplit = on
 				s.saveEditorSettings(ed)
 			}
 		})
-		prefRow(c, pal, tx("Markdown 所见即所得"), tx("编辑 Markdown 文件时默认按渲染后的样子显示，点哪块改哪块"), func() {
+		prefRow(c, pal, tx("Markdown 所见即所得"), "", func() {
 			on := ed.MarkdownLive
 			if toggle(c, &on).Label(tx("Markdown 所见即所得")).Changed() {
 				ed.MarkdownLive = on

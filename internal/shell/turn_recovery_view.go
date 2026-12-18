@@ -22,7 +22,7 @@ func (s *Shell) recoverySettings(c *ui.Context, pal *palette) {
 				}
 			}
 		})
-		prefRow(c, pal, tx("用量重置后自动继续"), tx("模型服务给出重置时间时，到点继续这一轮。"), func() {
+		prefRow(c, pal, tx("用量重置后自动继续"), "", func() {
 			on := !store.ManualLimit
 			if toggle(c, &on).Label(tx("用量重置后自动继续")).Changed() {
 				if err := store.Configure(store.ManualResume, !on); err != nil {

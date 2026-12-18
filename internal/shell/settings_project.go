@@ -387,12 +387,12 @@ func (s *Shell) projectSettings(c *ui.Context, pal *palette) {
 
 	ui.Column(c).Key("project-settings").Gap(12).Children(func() {
 		settingsGroup(c, pal, tx("项目设置"), func() {
-			prefRowKey(c, pal, "project:pick", tx("项目"), tx("下面的设置只用于这个项目，没有改过的沿用整机设置"), func() {
+			prefRowKey(c, pal, "project:pick", tx("项目"), "", func() {
 				ids, labels := s.projectLabels(s.settingProjects())
 				projectPick(c, tx("要设置的项目"), w.ID, ids, labels, s.pickProject)
 			})
 			if own {
-				prefRowKey(c, pal, "project:name", tx("显示名称"), tx("只改 Alcove 里的名字，文件夹不改名"), func() {
+				prefRowKey(c, pal, "project:name", tx("显示名称"), "", func() {
 					s.projectField(c, pal, "name", tx("项目的显示名称"), "", w.Name, func(name string) {
 						if name != "" {
 							s.renameProject(w, name)
@@ -509,13 +509,13 @@ func (s *Shell) projectIconPick(c *ui.Context, pal *palette, o app.ProjectOption
 
 func (s *Shell) projectTaskRows(c *ui.Context, pal *palette, o app.ProjectOptions, edit func(func(*app.ProjectOptions))) {
 	t, p := c.Theme(), &s.project
-	prefRowKey(c, pal, "project:runtime", tx("执行者"), tx("在这个项目里新建任务时默认用它，自动化另有自己的设置"), func() {
+	prefRowKey(c, pal, "project:runtime", tx("执行者"), "", func() {
 		opts, pick := s.defaultRuntimeOptions(o.Runtime, tx("跟随整机设置"))
 		s.runtimeChooser(c, pal, tx("这个项目的执行者"), opts, pick, func(kind string) {
 			edit(func(o *app.ProjectOptions) { o.Runtime = kind })
 		})
 	})
-	prefRowKey(c, pal, "project:permission", tx("权限"), tx("插件和 Agent 在这个项目里发起的任务，不会超过这一档"), func() {
+	prefRowKey(c, pal, "project:permission", tx("权限"), "", func() {
 		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 			tiers := []string{"", permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace, permission.Full}
 			labels := []string{tx("跟随整机设置")}
@@ -547,7 +547,7 @@ func (s *Shell) projectTaskRows(c *ui.Context, pal *palette, o app.ProjectOption
 	if s.isRemote() {
 		return
 	}
-	prefRowKey(c, pal, "project:issues", tx("关联的 Issue"), tx("从这些 Issue 开始的任务会进这个项目，在项目里打开 Issue 页也先显示它们"), func() {
+	prefRowKey(c, pal, "project:issues", tx("关联的 Issue"), "", func() {
 		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 			ids, labels := []string{""}, []string{tx("不关联")}
 			for _, src := range p.sources {
@@ -581,20 +581,20 @@ func (s *Shell) projectCopyRows(c *ui.Context, pal *palette, root string, o app.
 		d = p.copies
 	}
 	ready := p.known && !p.busy
-	flip := func(key, label, hint string, on bool, set func(*app.WorktreeDefaults, bool)) {
-		prefRowKey(c, pal, key, label, hint, func() {
+	flip := func(key, label string, on bool, set func(*app.WorktreeDefaults, bool)) {
+		prefRowKey(c, pal, key, label, "", func() {
 			if toggle(c, &on).Label(label).Disabled(!ready).Changed() {
 				s.editCopies(root, func(d *app.WorktreeDefaults) { set(d, on) })
 			}
 		})
 	}
-	flip("project:auto", tx("新任务自动创建副本"), "", d.Auto, func(d *app.WorktreeDefaults, on bool) { d.Auto = on })
-	prefRowKey(c, pal, "project:base", tx("默认基线"), tx("新副本从哪个分支或提交开始"), func() {
+	flip("project:auto", tx("新任务自动创建副本"), d.Auto, func(d *app.WorktreeDefaults, on bool) { d.Auto = on })
+	prefRowKey(c, pal, "project:base", tx("默认基线"), "", func() {
 		s.projectField(c, pal, "base", tx("这个项目的默认基线"), tx("留空使用当前提交"), d.Base, func(base string) {
 			s.editCopies(root, func(d *app.WorktreeDefaults) { d.Base = base })
 		})
 	})
-	flip("project:gituser", tx("用 Git 用户名作分支前缀"), "", d.GitUser, func(d *app.WorktreeDefaults, on bool) { d.GitUser = on })
+	flip("project:gituser", tx("用 Git 用户名作分支前缀"), d.GitUser, func(d *app.WorktreeDefaults, on bool) { d.GitUser = on })
 	prefRowKey(c, pal, "project:prefix", tx("分支前缀"), "", func() {
 		if d.GitUser {
 			ui.Text(c, tx("正在用 Git 用户名")).FontSize(12).TextColor(pal.subtle)
@@ -604,18 +604,18 @@ func (s *Shell) projectCopyRows(c *ui.Context, pal *palette, root string, o app.
 			s.editCopies(root, func(d *app.WorktreeDefaults) { d.Prefix = prefix })
 		})
 	})
-	flip("project:config", tx("使用项目配置"), tx("创建副本时运行脚本，共享和复制项目指定的文件夹"), !d.SkipSetup, func(d *app.WorktreeDefaults, on bool) { d.SkipSetup = !on })
-	prefRowKey(c, pal, "project:setup", tx("创建脚本"), tx("新副本建好后运行，代替项目自带的"), func() {
+	flip("project:config", tx("使用项目配置"), !d.SkipSetup, func(d *app.WorktreeDefaults, on bool) { d.SkipSetup = !on })
+	prefRowKey(c, pal, "project:setup", tx("创建脚本"), "", func() {
 		s.projectScript(c, pal, "setup", tx("这个项目的创建脚本"), d.Setup, func(text string) {
 			s.editCopies(root, func(d *app.WorktreeDefaults) { d.Setup = text })
 		})
 	})
-	prefRowKey(c, pal, "project:archive", tx("归档脚本"), tx("删除副本前运行，代替项目自带的"), func() {
+	prefRowKey(c, pal, "project:archive", tx("归档脚本"), "", func() {
 		s.projectScript(c, pal, "archive", tx("这个项目的归档脚本"), d.Archive, func(text string) {
 			s.editCopies(root, func(d *app.WorktreeDefaults) { d.Archive = text })
 		})
 	})
-	prefRowKey(c, pal, "project:trust", tx("信任项目配置"), tx("脚本会在这台电脑上执行命令，内容变了会重新问你"), func() {
+	prefRowKey(c, pal, "project:trust", tx("信任项目配置"), "", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			text := ""
 			switch {
@@ -641,7 +641,7 @@ func (s *Shell) projectCopyRows(c *ui.Context, pal *palette, root string, o app.
 		})
 	})
 	p.failure(c)
-	prefRowKey(c, pal, "project:keep", tx("不自动清理副本"), tx("自动清理会跳过这个项目，仍可以手动清理"), func() {
+	prefRowKey(c, pal, "project:keep", tx("不自动清理副本"), "", func() {
 		on := o.KeepCopies
 		if toggle(c, &on).Label(tx("不自动清理副本")).Changed() {
 			edit(func(o *app.ProjectOptions) { o.KeepCopies = on })
@@ -650,7 +650,7 @@ func (s *Shell) projectCopyRows(c *ui.Context, pal *palette, root string, o app.
 }
 
 func (s *Shell) projectCommitRows(c *ui.Context, pal *palette, o app.ProjectOptions, edit func(func(*app.ProjectOptions))) {
-	prefRowKey(c, pal, "project:author", tx("提交作者"), tx("用于这个项目里的提交，包括新开的任务和终端。留空沿用 Git 的设置"), func() {
+	prefRowKey(c, pal, "project:author", tx("提交作者"), "", func() {
 		name, email := s.projectDraft("author-name", o.AuthorName), s.projectDraft("author-email", o.AuthorEmail)
 		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 			textField(c, pal, &name.text, btnM, true).Label(tx("作者姓名")).Placeholder(tx("姓名")).Width(260)
@@ -669,7 +669,7 @@ func (s *Shell) projectCommitRows(c *ui.Context, pal *palette, o app.ProjectOpti
 			}
 		})
 	})
-	prefRowKey(c, pal, "project:hooks", tx("运行 Git 钩子"), tx("关掉后，在 Alcove 里提交、合并和推送不运行项目的钩子。任务和终端里的 Git 命令不受影响"), func() {
+	prefRowKey(c, pal, "project:hooks", tx("运行 Git 钩子"), "", func() {
 		on := !o.SkipHooks
 		if toggle(c, &on).Label(tx("运行 Git 钩子")).Changed() {
 			edit(func(o *app.ProjectOptions) { o.SkipHooks = !on })
@@ -685,19 +685,19 @@ func (s *Shell) projectToolRows(c *ui.Context, pal *palette, o app.ProjectOption
 			edit(func(o *app.ProjectOptions) { o.FormatOnSave = values[cur] })
 		}
 	})
-	prefRowKey(c, pal, "project:formatter", tx("格式化命令"), tx("代替整机设置里的命令，留空沿用"), func() {
-		hint := s.settings.Editor.FormatCommand
-		if hint == "" {
-			hint = tx("按文件类型自动选择")
+	prefRowKey(c, pal, "project:formatter", tx("格式化命令"), "", func() {
+		placeholder := s.settings.Editor.FormatCommand
+		if placeholder == "" {
+			placeholder = tx("按文件类型自动选择")
 		}
-		s.projectField(c, pal, "formatter", tx("这个项目的格式化命令"), hint, o.FormatCommand, func(cmd string) {
+		s.projectField(c, pal, "formatter", tx("这个项目的格式化命令"), placeholder, o.FormatCommand, func(cmd string) {
 			edit(func(o *app.ProjectOptions) { o.FormatCommand = cmd })
 		})
 	})
 	if s.factory == nil {
 		return // one browser session for everything: nothing to choose
 	}
-	prefRowKey(c, pal, "project:browser", tx("浏览器配置档"), tx("你在这个项目里新开的网页用它的登录状态，Agent 打开的网页仍用共享配置档"), func() {
+	prefRowKey(c, pal, "project:browser", tx("浏览器配置档"), "", func() {
 		values, labels := []string{"", projectSharedPage, "workspace"}, []string{tx("跟随浏览器设置"), tx("共享配置档"), tx("项目独立配置档")}
 		for _, name := range s.profileFor("").Profiles {
 			values, labels = append(values, "profile:"+name), append(labels, name)

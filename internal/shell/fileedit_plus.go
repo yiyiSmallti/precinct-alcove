@@ -30,16 +30,16 @@ func editorPlusRows() []struct{ label, words string } {
 }
 
 func (s *Shell) editorPlusSettings(c *ui.Context, pal *palette, ed app.EditorSettings) {
-	onOff := func(label, hint string, at *bool) {
-		prefRow(c, pal, label, hint, func() {
+	onOff := func(label string, at *bool) {
+		prefRow(c, pal, label, "", func() {
 			if toggle(c, at).Label(label).Changed() {
 				s.saveEditorSettings(ed)
 			}
 		})
 	}
-	onOff(tx("代码缩略图"), tx("在编辑区右侧显示整个文件的缩略图，点击或拖动可以快速跳转"), &ed.Minimap)
-	onOff(tx("拼写检查"), tx("标出 Markdown 文件和聊天输入框里拼错的英文单词，使用系统自带的词典"), &ed.SpellCheck)
-	onOff(tx("链接预览"), tx("鼠标停在网页链接上时显示它的标题和简介，需要访问那个网页"), &ed.LinkPreviews)
+	onOff(tx("代码缩略图"), &ed.Minimap)
+	onOff(tx("拼写检查"), &ed.SpellCheck)
+	onOff(tx("链接预览"), &ed.LinkPreviews)
 }
 
 // prefsChanged drops what a setting turned off left on the text.
