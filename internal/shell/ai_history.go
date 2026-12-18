@@ -31,8 +31,8 @@ type aiHistory struct {
 	selected         *aivault.Hit
 	confirm          bool
 	start            int
-	docked, floating ui.ListState // the rows in the column, and over the page
-	toTop            bool         // what was found is new: read it from its top
+	list             ui.ListState
+	toTop            bool // what was found is new: read it from its top
 }
 
 func (s *Shell) historyAllowed(v *wsView) bool {
@@ -267,22 +267,15 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 	if len(h.hits) > len(rows) {
 		count++
 	}
-	// A window made wider moves the pane from over the page into the column,
-	// and the frame that does draws it in both: each has a list of its own.
-	list := &h.docked
-	if s.sideOf(v).narrow {
-		list = &h.floating
-	}
 	// Asked for here and not where the search ends: a list is laid out when
 	// View has let go of mu, and its state is not to change under it.
 	if h.toTop && count > 0 {
 		h.toTop = false
-		h.docked.ScrollTo(0, ui.Start)
-		h.floating.ScrollTo(0, ui.Start)
+		h.list.ScrollTo(0, ui.Start)
 	}
 	// Only the rows in sight are built, so a long history scrolls as a short
 	// one does.
-	s.fileList(c.Key("history-rows"), list, count, func(i int) {
+	s.fileList(c.Key("history-rows"), &h.list, count, func(i int) {
 		if i < len(rows) {
 			s.historyRow(c, pal, rows[i], i == 0)
 			return
