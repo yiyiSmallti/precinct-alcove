@@ -191,7 +191,7 @@ func (s *Shell) runtimeChooser(c *ui.Context, pal *palette, label string, opts [
 	}
 	ui.Row(c).Key("chooser:" + label).Shrink(0).Children(func() {
 		cur := pick
-		if ui.Select(c, &cur, labels).Label(label).Width(260).Changed() {
+		if ui.Select(c, &cur, labels).Label(label).Width(260).MaxWidthPercent(100).Changed() {
 			for _, o := range opts {
 				if o.label == cur {
 					onPick(o.kind)

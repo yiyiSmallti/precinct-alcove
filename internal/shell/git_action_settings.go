@@ -33,7 +33,7 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 		return
 	}
 	settingsGroup(c, pal, tx("Git AI 动作"), func() {
-		ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
+		ui.Column(c).Padding(12, 0).Gap(8).Children(func() {
 			if s.gitPrefs == nil {
 				s.editGitRecipe(app.GitActions[0].ID)
 			}
@@ -102,10 +102,13 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 			if extra := vars[a.ID]; extra != "" {
 				ui.Text(c, tx("当前动作还可使用 ")+extra).FontSize(12).TextColor(pal.subtle).Selectable()
 			}
-			areaField(c.Key(a.ID), pal, &r.Prompt, btnM, true).Lines(3, 10).Label(tx("Git 动作提示词")).Placeholder(a.Prompt)
+			areaField(c.Key(a.ID), pal, &r.Prompt, btnM, true).Lines(3, 10).Label(tx("Git 动作提示词")).Placeholder(a.Prompt).
+				Tooltip(tx("留空使用默认提示词。可用 {basePrompt} 引用默认内容，{branch} 引用当前分支，{details} 引用补充材料。"))
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				dirty := *r != e.before
-				if !dirty && e.saved {
+				if dirty {
+					ui.Text(c, tx("保存或还原后可切换动作")).FontSize(12).TextColor(pal.subtle)
+				} else if e.saved {
 					ui.Text(c, tx("已保存")).FontSize(12).TextColor(pal.done)
 				}
 				if smallUsableButton(c, btnGhost, tx("还原修改"), dirty).Clicked() {

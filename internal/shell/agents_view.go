@@ -573,9 +573,13 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 		})
 		s.agentPreferences(c, pal, a)
 		s.runtimeLine(c, pal, runtimeKindOf(a.ID))
+		needs := !a.Installed() && a.Supported() && !a.HasManager
+		if !needs && op == nil {
+			return // an empty column would still take a gap under the row
+		}
 		// What goes under the row lines up with its text, past the logo.
 		ui.Column(c).Padding(0, 0, 0, 44).Gap(4).Children(func() {
-			if !a.Installed() && a.Supported() && !a.HasManager {
+			if needs {
 				ui.Text(c, tx("需要先装 ")+a.Needs()).FontSize(11.5).TextColor(t.TextMuted)
 			}
 			// An install or update that went through says so, with the

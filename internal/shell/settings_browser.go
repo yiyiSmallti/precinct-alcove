@@ -45,6 +45,9 @@ func (s *Shell) browserSettings(c *ui.Context, pal *palette) {
 	if !st.loaded {
 		st.loaded, st.home, st.agent = true, o.Home, o.UserAgent
 	}
+	if s.elsewhere() {
+		ui.Text(c, tx("这里管的是你面前这台电脑上的浏览器，不是正在控制的设备。")).FontSize(13).TextColor(c.Theme().TextMuted)
+	}
 	s.browserGeneral(c, pal, st, o)
 	s.browserLinkSettings(c, pal, o)
 	s.browserProfileSettings(c, pal, st, o)
@@ -53,17 +56,32 @@ func (s *Shell) browserSettings(c *ui.Context, pal *palette) {
 		prefRow(c, pal, tx("让 Agent 使用浏览器"), "", func() {
 			on := !o.AgentOff
 			if toggle(c, &on).Label(tx("让 Agent 使用浏览器")).Changed() {
-				s.setBrowserOpts(func(o *app.BrowserOptions) { o.AgentOff = !on })
+				s.askAgentBrowser(on)
 			}
 		})
 	})
+}
+
+// askAgentBrowser lets agents use the browser or not. Switching it off under
+// an operation at work stops that one, so only then is it asked about.
+func (s *Shell) askAgentBrowser(on bool) {
+	run := func() { s.setBrowserOpts(func(o *app.BrowserOptions) { o.AgentOff = !on }) }
+	working := false
+	for _, q := range s.browserQueues {
+		working = working || q.stop != nil
+	}
+	if on || !working {
+		run()
+		return
+	}
+	s.ask = &askBox{title: tx("不让 Agent 使用浏览器？"), body: tx("正在进行的浏览器操作会立刻停下。"), ok: tx("停止并关闭"), run: run}
 }
 
 // settingText is a row's text field with 保存, which shows while there is
 // something to save.
 func settingText(c *ui.Context, pal *palette, label, placeholder string, value *string, saved, problem string) bool {
 	save := false
-	ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+	ui.Column(c).Gap(4).Width(prefFieldW).MaxWidthPercent(100).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			save = textField(c, pal, value, btnM, true).Label(label).Placeholder(placeholder).Grow(1).MinWidth(0).Submitted()
 			if strings.TrimSpace(*value) != saved && button(c, btnSecondary, tx("保存")).Label(tx("保存")+" "+label).Clicked() {
@@ -83,7 +101,7 @@ func (s *Shell) browserGeneral(c *ui.Context, pal *palette, st *browserSettingsS
 			if settingText(c, pal, tx("主页"), "https://example.com", &st.home, o.Home, st.homeErr) {
 				s.saveBrowserHome()
 			}
-		})
+		}).Tooltip(tx("新标签先打开这个网址。留空就显示收藏。"))
 		engine := s.profileFor("").Engine
 		prefRow(c, pal, tx("搜索引擎"), "", func() {
 			settingMenu(c, tx("搜索引擎"), engine, func(m *ui.Menu) {
@@ -102,7 +120,7 @@ func (s *Shell) browserGeneral(c *ui.Context, pal *palette, st *browserSettingsS
 					}
 				}
 			})
-		})
+		}).Tooltip(tx("只影响新打开的标签。"))
 		s.browserIdentityRow(c, pal, st, o)
 		prefRow(c, pal, tx("后台标签省内存"), "", func() {
 			name := func(h int) string {
@@ -118,7 +136,7 @@ func (s *Shell) browserGeneral(c *ui.Context, pal *palette, st *browserSettingsS
 					}
 				}
 			})
-		})
+		}).Tooltip(tx("多久没看就先关掉网页，再看时重新打开。正在播放或填了内容的不会关。"))
 	})
 }
 
@@ -170,7 +188,7 @@ func (s *Shell) browserIdentityRow(c *ui.Context, pal *palette, st *browserSetti
 				})
 			}
 		})
-	})
+	}).Tooltip(tx("有网站说浏览器不支持时，可以换一个试试。只影响新标签。"))
 }
 
 func (s *Shell) saveBrowserAgent() {
@@ -194,17 +212,17 @@ func (s *Shell) browserLinkSettings(c *ui.Context, pal *palette, o app.BrowserOp
 			if segmentPick(c, pal, "browser-links", tx("点链接时用"), &cur, tx("系统浏览器"), tx("内置浏览器")) {
 				s.setBrowserOpts(func(o *app.BrowserOptions) { o.OpenLinks = []string{"", app.BrowserLinksInApp}[cur] })
 			}
-		})
-		prefRow(c, pal, tx("本机网址"), "", func() {
+		}).Tooltip(tx("登录网页和工作区以外的链接总是用系统浏览器。"))
+		prefRow(c, pal, tx("点 localhost 链接时用"), "", func() {
 			values := []string{"", app.BrowserLinksInApp, app.BrowserLinksSystem}
 			cur := max(0, slices.Index(values, o.Localhost))
-			if segmentPick(c, pal, "browser-localhost", tx("本机网址"), &cur, tx("和上面一样"), tx("内置浏览器"), tx("系统浏览器")) {
+			if segmentPick(c, pal, "browser-localhost", tx("点 localhost 链接时用"), &cur, tx("和上面一样"), tx("内置浏览器"), tx("系统浏览器")) {
 				s.setBrowserOpts(func(o *app.BrowserOptions) { o.Localhost = values[cur] })
 			}
 		})
-		prefRow(c, pal, tx("按住 Shift 换一个打开"), "", func() {
+		prefRow(c, pal, tx("按住 Shift 用另一种浏览器"), "", func() {
 			on := o.ShiftFlips
-			if toggle(c, &on).Label(tx("按住 Shift 换一个打开")).Changed() {
+			if toggle(c, &on).Label(tx("按住 Shift 用另一种浏览器")).Changed() {
 				s.setBrowserOpts(func(o *app.BrowserOptions) { o.ShiftFlips = on })
 			}
 		})
@@ -236,7 +254,7 @@ func (s *Shell) browserProfileSettings(c *ui.Context, pal *palette, st *browserS
 					pick(app.BrowserTabsNamed+name, name)
 				}
 			})
-		})
+		}).Tooltip(tx("登录、收藏和历史各自分开。Agent 只用共享的。"))
 		prefRow(c, pal, tx("管理配置档"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				for _, p := range s.webScopes() {
@@ -303,7 +321,7 @@ func (s *Shell) browserPrivacySettings(c *ui.Context, pal *palette, o app.Browse
 					s.setBrowserOpts(func(o *app.BrowserOptions) { o.Downloads = "" })
 				}
 			})
-		})
+		}).Tooltip(tx("Agent 指定了位置的文件除外。"))
 		prefRow(c, pal, tx("网站权限"), "", func() {
 			grants := s.siteGrants()
 			if len(grants) == 0 {
@@ -324,9 +342,13 @@ func (s *Shell) browserPrivacySettings(c *ui.Context, pal *palette, o app.Browse
 						}
 					})
 				}
+				if webRemembersGrants {
+					// No 撤销 beside them then, so say how it is done.
+					ui.Text(c, tx("要收回，请清除那个配置档的数据。")).FontSize(12).TextColor(pal.subtle)
+				}
 			})
 		})
-		prefRow(c, pal, tx("浏览历史"), tx("从所有配置档里清除。清除后找不回来。"), func() { s.browserHistoryRow(c) })
+		prefRow(c, pal, tx("浏览历史"), "", func() { s.browserHistoryRow(c) })
 	})
 }
 
@@ -337,23 +359,26 @@ func (s *Shell) browserHistoryRow(c *ui.Context) {
 		if !s.danger.waiting(key) {
 			continue
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx(r)).FontSize(13)
-			if s.confirmStep(c, key, "", tx("确认清除"), true) {
-				now := s.nowT()
-				since := time.Time{}
-				switch r {
-				case "最近一小时":
-					since = now.Add(-time.Hour)
-				case "今天":
-					since = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		ui.Column(c).Gap(4).MinWidth(0).AlignItems(ui.End).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx(r)).FontSize(13)
+				if s.confirmStep(c, key, "", tx("确认清除"), true) {
+					now := s.nowT()
+					since := time.Time{}
+					switch r {
+					case "最近一小时":
+						since = now.Add(-time.Hour)
+					case "今天":
+						since = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+					}
+					if n := s.clearWebHistory(since); n == 0 {
+						s.notice = tx("这段时间没有历史记录")
+					} else {
+						s.notice = fmt.Sprintf(tx("已清除 %d 条历史记录"), n)
+					}
 				}
-				if n := s.clearWebHistory(since); n == 0 {
-					s.notice = tx("这段时间没有历史记录")
-				} else {
-					s.notice = fmt.Sprintf(tx("已清除 %d 条历史记录"), n)
-				}
-			}
+			})
+			ui.Text(c, tx("从所有配置档里清除。清除后找不回来。")).FontSize(12).TextColor(c.Theme().Danger)
 		})
 		return
 	}
@@ -401,8 +426,8 @@ func (s *Shell) browserSettingRows(add settingIndex) {
 	row(tx("后台标签省内存"), "休眠 内存 memory saver sleep")
 	row(tx("链接"), "link")
 	row(tx("点链接时用"), "打开链接 内置 系统 终端 聊天 open links")
-	row(tx("本机网址"), "localhost 127.0.0.1 端口 预览")
-	row(tx("按住 Shift 换一个打开"), "修饰键 快捷键 modifier click")
+	row(tx("点 localhost 链接时用"), "本机网址 localhost 127.0.0.1 端口 预览")
+	row(tx("按住 Shift 用另一种浏览器"), "换一个打开 修饰键 快捷键 modifier click")
 	row(tx("配置档"), "profile")
 	row(tx("新标签的配置档"), "共享 隔离 工作区 profile isolated shared")
 	row(tx("管理配置档"), "新建 删除 清除数据 cookie 登录 退出 profile clear data")

@@ -198,7 +198,7 @@ func (s *Shell) appearanceThemeSelectRow(c *ui.Context, pal *palette, label stri
 			cur = idx
 		}
 		pick := labels[cur]
-		if ui.Select(c, &pick, labels).Label(label).Width(260).Changed() {
+		if ui.Select(c, &pick, labels).Label(label).Width(260).MaxWidthPercent(100).Changed() {
 			for _, ch := range choices {
 				if ch.label != pick {
 					continue
@@ -629,7 +629,7 @@ func (s *Shell) appearanceEditorSelectRow(c *ui.Context, pal *palette, label str
 			cur = idx + 1
 		}
 		pick := labels[cur]
-		if ui.Select(c, &pick, labels).Label(label).Width(260).Changed() {
+		if ui.Select(c, &pick, labels).Label(label).Width(260).MaxWidthPercent(100).Changed() {
 			ap = s.settings.Appearance
 			id := ""
 			for i, l := range labels {

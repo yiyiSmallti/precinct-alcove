@@ -439,7 +439,7 @@ func fontField(c *ui.Context, pick *string, options []string, label string) bool
 		})
 		return false
 	}
-	return ui.Select(c, pick, options).Label(label).Width(260).Changed()
+	return ui.Select(c, pick, options).Label(label).Width(260).MaxWidthPercent(100).Changed()
 }
 
 // settingsGroup is a group of setting rows under its name in the serif,

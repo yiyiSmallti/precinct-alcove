@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -305,6 +306,12 @@ func (s *Shell) cookieImportConfirm(c *ui.Context, pal *palette, in *cookieImpor
 			}
 		})
 	})
+	if in.scope == "" {
+		muted(tx("Agent 操作网页时也会用到共享配置档里的登录。"))
+	}
+	if in.source != nil && runtime.GOOS == "darwin" && in.source.Browser != "Safari" && in.source.Browser != "Firefox" {
+		muted(tx("系统可能会弹窗问你是否允许读取。"))
+	}
 	ui.Row(c).Gap(8).Children(func() {
 		if smallButton(c, btnGhost, tx("取消")).Label(tx("取消导入")).Clicked() {
 			s.leaveCookies()

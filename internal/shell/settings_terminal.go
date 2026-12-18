@@ -174,8 +174,8 @@ func (f *terminalForm) number(key, label string, value float64, set func(*termco
 	})
 }
 
-func (f *terminalForm) toggle(label string, value bool, set func(*termconfig.Config, bool)) {
-	prefRow(f.c, f.pal, label, "", func() {
+func (f *terminalForm) toggle(label string, value bool, set func(*termconfig.Config, bool)) ui.Element {
+	return prefRow(f.c, f.pal, label, "", func() {
 		on := value
 		if toggle(f.c, &on).Label(fmt.Sprintf(tx("切换%s"), label)).Changed() {
 			f.set(func(p *termconfig.Config) { set(p, on) })
@@ -184,9 +184,9 @@ func (f *terminalForm) toggle(label string, value bool, set func(*termconfig.Con
 }
 
 // slide is a row with a slider from lo to hi, value written beside it by show.
-func (f *terminalForm) slide(label string, value, lo, hi, step float32, show func(float32) string, set func(*termconfig.Config, float32)) {
+func (f *terminalForm) slide(label string, value, lo, hi, step float32, show func(float32) string, set func(*termconfig.Config, float32)) ui.Element {
 	c := f.c
-	prefRow(c, f.pal, label, "", func() {
+	return prefRow(c, f.pal, label, "", func() {
 		v := float64(value)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 			if ui.Slider(c, &v, float64(lo), float64(hi)).Step(float64(step)).Width(220).Label(label).Changed() {
@@ -248,7 +248,7 @@ func (f *terminalForm) look() {
 			})
 		})
 	})
-	prefRow(c, pal, tx("逐色覆盖"), "", func() {
+	prefRow(c, pal, tx("单独修改颜色"), "", func() {
 		labels := termColorLabels()
 		for i, key := range termColorKeys {
 			if p.Colors[key] != "" {
@@ -330,8 +330,8 @@ func (f *terminalForm) text() {
 			return tx("不调整")
 		}
 		return strconv.FormatFloat(float64(v), 'f', -1, 32) + ":1"
-	}, func(p *termconfig.Config, v float32) { p.Contrast = v })
-	f.slide(tx("非活动分屏不透明度"), p.InactiveOpacity, 0.1, 1, 0.05, percent, func(p *termconfig.Config, v float32) { p.InactiveOpacity = v })
+	}, func(p *termconfig.Config, v float32) { p.Contrast = v }).Tooltip(tx("文字和背景太接近时，自动调深或调浅文字"))
+	f.slide(tx("非活动分屏不透明度"), p.InactiveOpacity, 0.1, 1, 0.05, percent, func(p *termconfig.Config, v float32) { p.InactiveOpacity = v }).Tooltip(tx("分屏时，让没在用的终端变淡"))
 }
 
 func (f *terminalForm) cursor() {
@@ -342,7 +342,7 @@ func (f *terminalForm) cursor() {
 		if segmentPick(c, pal, "term-cursor", tx("光标形状"), &i, tx("方块"), tx("竖线"), tx("下划线")) {
 			f.set(func(p *termconfig.Config) { p.Cursor = styles[i] })
 		}
-	})
+	}).Tooltip(tx("光标、内边距、右键粘贴、剪贴板、回滚行数和 Option 的改动，新打开的终端生效"))
 	f.toggle(tx("光标闪烁"), p.Blink, func(p *termconfig.Config, on bool) { p.Blink = on })
 	f.slide(tx("光标不透明度"), p.CursorOpacity, 0, 1, 0.05, percent, func(p *termconfig.Config, v float32) { p.CursorOpacity = v })
 }
@@ -350,12 +350,12 @@ func (f *terminalForm) cursor() {
 func (f *terminalForm) mouse() {
 	p := f.p
 	f.slide(tx("滚动速度"), p.Scroll, 0.25, 5, 0.25, times, func(p *termconfig.Config, v float32) { p.Scroll = v })
-	f.toggle(tx("焦点跟随鼠标"), p.HoverFocus, func(p *termconfig.Config, on bool) { p.HoverFocus = on })
+	f.toggle(tx("焦点跟随鼠标"), p.HoverFocus, func(p *termconfig.Config, on bool) { p.HoverFocus = on }).Tooltip(tx("鼠标移到哪个终端，就在哪个终端里输入"))
 	f.toggle(tx("输入时隐藏鼠标"), p.HideMouse, func(p *termconfig.Config, on bool) { p.HideMouse = on })
-	f.toggle(tx("右键直接粘贴"), p.RightPaste, func(p *termconfig.Config, on bool) { p.RightPaste = on })
+	f.toggle(tx("右键直接粘贴"), p.RightPaste, func(p *termconfig.Config, on bool) { p.RightPaste = on }).Tooltip(tx("开启后右键不再弹出菜单"))
 	f.toggle(tx("选中即复制"), p.Copy, func(p *termconfig.Config, on bool) { p.Copy = on })
-	f.toggle(tx("复制时去掉行首空白"), p.TrimCopy, func(p *termconfig.Config, on bool) { p.TrimCopy = on })
-	f.toggle(tx("允许程序写入剪贴板"), p.ClipboardWrite, func(p *termconfig.Config, on bool) { p.ClipboardWrite = on })
+	f.toggle(tx("复制时去掉行首空白"), p.TrimCopy, func(p *termconfig.Config, on bool) { p.TrimCopy = on }).Tooltip(tx("Agent 的输出常整体缩进，复制时去掉各行共有的空格"))
+	f.toggle(tx("允许程序写入剪贴板"), p.ClipboardWrite, func(p *termconfig.Config, on bool) { p.ClipboardWrite = on }).Tooltip(tx("tmux、Neovim 和 SSH 里的程序可以复制内容到这台电脑"))
 }
 
 // shellHistoryScoped reports whether terminals here can keep a history per
@@ -383,9 +383,9 @@ func (f *terminalForm) shell() {
 				}
 				return nil
 			}).Placeholder(tx("登录 Shell 的绝对路径"))
-		})
+		}).Tooltip(tx("仅用于新建的普通终端"))
 		if shellHistoryScoped() {
-			f.toggle(tx("按文件夹分开命令历史"), p.ScopeHistory, func(p *termconfig.Config, on bool) { p.ScopeHistory = on })
+			f.toggle(tx("按文件夹分开命令历史"), p.ScopeHistory, func(p *termconfig.Config, on bool) { p.ScopeHistory = on }).Tooltip(tx("每个项目和独立副本各记各的历史，用于新建的 zsh、bash 和 fish 终端"))
 		}
 	}
 	f.number("rows", tx("回滚行数"), float64(p.Rows), func(p *termconfig.Config, n float64) { p.Rows = int(n) })
@@ -398,7 +398,7 @@ func (f *terminalForm) shell() {
 			if segmentPick(c, pal, "term-option", tx("Option 作 Alt"), &i, tx("关闭"), tx("两侧"), tx("左侧"), tx("右侧")) {
 				f.set(func(p *termconfig.Config) { p.Alt, p.AltSide = i > 0, []string{"", "", "left", "right"}[i] })
 			}
-		})
+		}).Tooltip(tx("另一侧的 Option 仍可输入特殊字符"))
 	}
 	if !s.elsewhere() {
 		f.toggle(tx("结束终端前询问"), p.ConfirmClose, func(p *termconfig.Config, on bool) { p.ConfirmClose = on })
@@ -422,7 +422,7 @@ func (s *Shell) quickSettings(c *ui.Context, pal *palette) {
 	t := s.termPrefs()
 	settingsGroup(c, pal, tx("快捷命令"), func() {
 		for _, q := range t.active.Commands {
-			ui.Row(c).Key("quick:"+q.ID).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Key("quick:"+q.ID).Padding(12, 0).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Text(c, q.Label).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…")
 					kind := tx("终端命令")
@@ -441,9 +441,9 @@ func (s *Shell) quickSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		}
-		ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
-			if button(c, btnSecondary, tx("新建快捷命令")).Clicked() {
+			if button(c, btnSecondary, tx("新建快捷命令")).Tooltip(tx("在终端上方的「快捷命令」里使用")).Clicked() {
 				t.quick = quickEditor(termconfig.Command{Enter: true})
 			}
 		})
@@ -520,7 +520,7 @@ func (s *Shell) terminalSettingRows(add settingIndex) {
 	group(tx("配色"), "终端 主题 颜色 color theme")
 	group(tx("终端主题"), "终端 主题 配色 terminal theme")
 	group(tx("配色预览"), "终端 预览 配色 preview")
-	group(tx("逐色覆盖"), "终端 颜色 覆盖 配色 color override")
+	group(tx("单独修改颜色"), "逐色覆盖 终端 颜色 配色 color override")
 	if s.terminalPrefs.pick != nil {
 		group(tx("导入配置或主题"), "终端 导入 配置 主题 Ghostty Kitty Warp import theme")
 	}

@@ -44,8 +44,8 @@ func (s *Shell) editGit(edit func(*app.GitOptions)) {
 	}
 }
 
-func (s *Shell) gitToggle(c *ui.Context, pal *palette, label string, on bool, set func(*app.GitOptions, bool)) {
-	prefRow(c, pal, label, "", func() {
+func (s *Shell) gitToggle(c *ui.Context, pal *palette, label string, on bool, set func(*app.GitOptions, bool)) ui.Element {
+	return prefRow(c, pal, label, "", func() {
 		if toggle(c, &on).Label(label).Changed() {
 			s.editGit(func(g *app.GitOptions) { set(g, on) })
 		}
@@ -127,7 +127,7 @@ func (s *Shell) copySettings(c *ui.Context, pal *palette) {
 	g := s.settings.Git
 	settingsGroup(c, pal, tx("独立副本"), func() {
 		prefRow(c, pal, tx("存放位置"), "", func() {
-			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+			ui.Column(c).Gap(4).Width(prefFieldW).MaxWidthPercent(100).Children(func() {
 				var check func(string) (string, error)
 				if !s.isRemote() && s.App != nil {
 					check = s.App.CheckWorktreeDir
@@ -152,20 +152,24 @@ func (s *Shell) copySettings(c *ui.Context, pal *palette) {
 					}
 				})
 			})
-		})
+		}).Tooltip(tx("只影响之后新建的副本，已有的留在原处"))
 		s.gitToggle(c, pal, tx("按项目分文件夹"), g.ByProject, func(g *app.GitOptions, on bool) { g.ByProject = on })
-		s.gitToggle(c, pal, tx("新建前更新主分支"), g.UpdateMain, func(g *app.GitOptions, on bool) { g.UpdateMain = on })
+		s.gitToggle(c, pal, tx("新建前更新主分支"), g.UpdateMain, func(g *app.GitOptions, on bool) { g.UpdateMain = on }).Tooltip(tx("先取回远端，把本地主分支快进到最新。有未提交改动、有未推送提交、正在使用或连不上远端时跳过"))
 		if s.isRemote() {
 			return
 		}
-		s.gitToggle(c, pal, tx("新任务自动创建副本"), !g.NoAutoCopy, func(g *app.GitOptions, on bool) { g.NoAutoCopy = !on })
+		s.gitToggle(c, pal, tx("新任务自动创建副本"), !g.NoAutoCopy, func(g *app.GitOptions, on bool) { g.NoAutoCopy = !on }).Tooltip(tx("单独设置过的项目不受影响，下面几项也一样"))
 		prefRow(c, pal, tx("默认基线"), "", func() {
-			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+			ui.Column(c).Gap(4).Width(prefFieldW).MaxWidthPercent(100).Children(func() {
 				s.gitText(c, pal, tx("默认基线"), tx("例如 origin/main，留空用当前提交"), g.Base, nil, func(g *app.GitOptions, v string) { g.Base = v })
 			})
 		})
 		prefRow(c, pal, tx("分支前缀"), "", func() {
-			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+			col := ui.Column(c).Gap(8).MaxWidthPercent(100)
+			if g.PrefixBy == app.PrefixCustom {
+				col.Width(prefFieldW)
+			}
+			col.Children(func() {
 				ids := []string{app.PrefixAlcove, app.PrefixUser, app.PrefixCustom, app.PrefixNone}
 				ui.Row(c).Children(func() {
 					if at := pickOf(ids, g.PrefixBy); segmentPick(c, pal, "git-prefix", tx("分支前缀"), &at, "alcove/", tx("Git 用户名"), tx("自定义"), tx("不加")) {
@@ -176,13 +180,13 @@ func (s *Shell) copySettings(c *ui.Context, pal *palette) {
 					s.gitText(c, pal, tx("自定义前缀"), tx("例如 team/"), g.Prefix, nil, func(g *app.GitOptions, v string) { g.Prefix = v })
 				}
 			})
-		})
-		prefRow(c, pal, tx("稀疏检出"), "", func() {
-			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-				s.gitText(c, pal, tx("稀疏检出"), tx("相对目录，用逗号分隔，留空完整检出"), g.Sparse, nil, func(g *app.GitOptions, v string) { g.Sparse = v })
+		}).Tooltip(tx("手填的分支名不加前缀"))
+		prefRow(c, pal, tx("只检出部分目录"), "", func() {
+			ui.Column(c).Gap(4).Width(prefFieldW).MaxWidthPercent(100).Children(func() {
+				s.gitText(c, pal, tx("只检出部分目录"), tx("相对目录，用逗号分隔，留空完整检出"), g.Sparse, nil, func(g *app.GitOptions, v string) { g.Sparse = v })
 			})
-		})
-		s.gitToggle(c, pal, tx("按工作内容给分支取名"), g.NameBranches, func(g *app.GitOptions, on bool) { g.NameBranches = on })
+		}).Tooltip(tx("只检出这些目录，仓库里没有的会忽略"))
+		s.gitToggle(c, pal, tx("按工作内容给分支取名"), g.NameBranches, func(g *app.GitOptions, on bool) { g.NameBranches = on }).Tooltip(tx("创建副本时用任务内容代替编号。设了后台活用的模型时，会把任务开头发给它取英文短名"))
 		if g.NameBranches {
 			prefRow(c, pal, tx("Jira 编号大小写"), "", func() {
 				at := 0
@@ -265,8 +269,8 @@ func spaceRulesSummary(r app.SpaceRules) string {
 // are shown against.
 func (s *Shell) sourceSettings(c *ui.Context, pal *palette) {
 	g := s.settings.Git
-	choose := func(key, label string, on bool, off, yes string, set func(*app.GitOptions, bool)) {
-		prefRow(c, pal, label, "", func() {
+	choose := func(key, label string, on bool, off, yes string, set func(*app.GitOptions, bool)) ui.Element {
+		return prefRow(c, pal, label, "", func() {
 			at := 0
 			if on {
 				at = 1
@@ -279,7 +283,7 @@ func (s *Shell) sourceSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("源代码管理"), func() {
 		choose("git-order", tx("分组顺序"), g.WorkFirst, tx("已暂存在前"), tx("未暂存在前"), func(g *app.GitOptions, on bool) { g.WorkFirst = on })
 		choose("git-files", tx("文件显示"), g.FlatFiles, tx("树形"), tx("列表"), func(g *app.GitOptions, on bool) { g.FlatFiles = on })
-		choose("git-compare", tx("任务改动的对比对象"), g.CompareUpstream, tx("任务基线"), tx("上游分支"), func(g *app.GitOptions, on bool) { g.CompareUpstream = on })
+		choose("git-compare", tx("任务改动的对比对象"), g.CompareUpstream, tx("任务基线"), tx("上游分支"), func(g *app.GitOptions, on bool) { g.CompareUpstream = on }).Tooltip(tx("选上游时只看还没推送的改动，分支没推送过仍用基线"))
 		if s.App != nil {
 			prefRow(c, pal, tx("Git AI 动作"), "", func() {
 				if smallButton(c, btnSecondary, tx("到执行者页设置")).Clicked() {
@@ -298,7 +302,7 @@ func (s *Shell) pullRequestSettings(c *ui.Context, pal *palette) {
 			if at := pickOf(ids, g.PRRefresh); segmentPick(c, pal, "git-pr-refresh", tx("自动刷新"), &at, tx("标准"), tx("较少"), tx("关闭")) {
 				s.editGit(func(g *app.GitOptions) { g.PRRefresh = ids[at] })
 			}
-		})
+		}).Tooltip(tx("较少时间隔是标准的五倍。关闭后只在打开和手动刷新时读取，也不再把状态变化写入对话"))
 		s.gitToggle(c, pal, tx("默认创建为草稿"), g.PRDraft, func(g *app.GitOptions, on bool) { g.PRDraft = on })
 		s.gitToggle(c, pal, tx("填入仓库的说明模板"), g.PRTemplate, func(g *app.GitOptions, on bool) { g.PRTemplate = on })
 	})
@@ -318,10 +322,10 @@ func (s *Shell) issueSourceSettings(c *ui.Context, pal *palette) {
 	u.manage = false
 	settingsGroup(c, pal, tx("Issue 来源"), func() {
 		if u.listErr != "" {
-			ui.Text(c, u.listErr).FontSize(12).TextColor(c.Theme().Danger).Padding(8, 16)
+			ui.Text(c, u.listErr).FontSize(12).TextColor(c.Theme().Danger).Padding(8, 0)
 		}
 		for _, src := range u.sources {
-			ui.Row(c).Key("git-source:"+src.ID).Padding(pal.rowPadV, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Key("git-source:"+src.ID).Padding(pal.rowPadV, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				tag(c, pal, issues.ProviderLabel(src.Provider))
 				ui.Text(c, src.DisplayName()).FontSize(13).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(src.EffectiveBaseURL())
 				if smallButton(c, btnSecondary, tx("编辑")).Label(tx("编辑") + " " + src.DisplayName()).Clicked() {
@@ -391,7 +395,7 @@ func (s *Shell) gitUsageSettings(c *ui.Context, pal *palette) {
 					})
 				}
 			})
-		})
+		}).Tooltip(tx("代码平台限制每小时的请求次数，用完后 PR 和 Issue 暂时读不出来"))
 	})
 }
 
@@ -431,7 +435,7 @@ func (s *Shell) gitSettingRows(add settingIndex) {
 	row(tx("新任务自动创建副本"), "独立副本 工作树 worktree automatic") // ui-word: 搜索词
 	row(tx("默认基线"), "独立副本 分支 base ref origin/main")
 	row(tx("分支前缀"), "独立副本 Git 用户名 自定义 branch prefix username")
-	row(tx("稀疏检出"), "独立副本 目录 sparse checkout")
+	row(tx("只检出部分目录"), "稀疏检出 独立副本 目录 sparse checkout")
 	row(tx("按工作内容给分支取名"), "独立副本 自动 改名 重命名 auto rename branch name")
 	if s.settings.Git.NameBranches {
 		row(tx("Jira 编号大小写"), "分支 Issue jira key case")

@@ -446,5 +446,36 @@ func TestSettingsAskBeforeConsequences(t *testing.T) {
 	if asked() || approves() {
 		t.Fatal("turning it off asked")
 	}
+
+	stopped := false
+	s.mu.Lock()
+	s.browserQueues = map[string]*browserQueue{"w1": {slot: make(chan struct{}, 1), stop: func() { stopped = true }}}
+	s.mu.Unlock()
+	agentOff := func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.browserOpts().AgentOff }
+	allow := func(on bool) {
+		s.mu.Lock()
+		s.askAgentBrowser(on)
+		s.mu.Unlock()
+		tt.Frame()
+	}
+	allow(false)
+	if !asked() || agentOff() || stopped {
+		t.Fatal("stopping the operation at work did not ask")
+	}
+	click("停止并关闭")
+	if !agentOff() || !stopped {
+		t.Fatal("the answer did not stop it")
+	}
+	allow(true)
+	if asked() || agentOff() {
+		t.Fatal("letting agents in again asked")
+	}
+	s.mu.Lock()
+	s.browserQueues["w1"].stop = nil
+	s.mu.Unlock()
+	allow(false)
+	if asked() || !agentOff() {
+		t.Fatal("asked with nothing at work")
+	}
 	s.saves.pending.Wait()
 }

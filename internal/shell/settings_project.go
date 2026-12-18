@@ -348,7 +348,7 @@ func projectPick(c *ui.Context, label, cur string, values, labels []string, pick
 	if i := slices.Index(values, cur); i >= 0 {
 		shown = labels[i]
 	}
-	if ui.Select(c, &shown, labels).Label(label).Width(260).Changed() {
+	if ui.Select(c, &shown, labels).Label(label).Width(260).MaxWidthPercent(100).Changed() {
 		if i := slices.Index(labels, shown); i >= 0 {
 			pick(values[i])
 		}
@@ -651,8 +651,8 @@ func (s *Shell) projectCommitRows(c *ui.Context, pal *palette, o app.ProjectOpti
 	prefRowKey(c, pal, "project:author", tx("提交作者"), "", func() {
 		name, email := s.projectDraft("author-name", o.AuthorName), s.projectDraft("author-email", o.AuthorEmail)
 		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-			textField(c, pal, &name.text, btnM, true).Label(tx("作者姓名")).Placeholder(tx("姓名")).Width(260)
-			textField(c, pal, &email.text, btnM, true).Label(tx("作者邮箱")).Placeholder("name@example.com").Width(260)
+			textField(c, pal, &name.text, btnM, true).Label(tx("作者姓名")).Placeholder(tx("姓名")).Width(260).MaxWidthPercent(100)
+			textField(c, pal, &email.text, btnM, true).Label(tx("作者邮箱")).Placeholder("name@example.com").Width(260).MaxWidthPercent(100)
 			n, e := strings.TrimSpace(name.text), strings.TrimSpace(email.text)
 			if n == o.AuthorName && e == o.AuthorEmail {
 				return
