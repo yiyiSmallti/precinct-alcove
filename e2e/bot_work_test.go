@@ -57,10 +57,11 @@ import (
 )
 
 const (
-	ruleMark  = "口令青石"              // in the bot's SOUL
-	styleMark = "缩进一律用四个空格"         // in a file its skill names
-	trialMark = "口令白石"              // in the SOUL of the bot being made
-	judgeMark = "你在检查一个新 bot 的试跑结果" // Alcove's trial judge
+	ruleMark   = "口令青石"              // in the bot's SOUL
+	styleMark  = "缩进一律用四个空格"         // in a file its skill names
+	trialMark  = "口令白石"              // in the SOUL of the bot being made
+	judgeMark  = "你在检查一个新 bot 的试跑结果" // Alcove's trial judge
+	attachMark = "附件里的需求：表格加一列"      // in a file the owner attaches
 )
 
 // workModel scripts the bot, its worker, the bot being made and the judge.
@@ -73,6 +74,8 @@ type workModel struct {
 	wread   string        // what the worker's read answered
 	path    string        // the skill's path as the worker was told it
 	resumed string        // the request after the turn was cut off
+	attach  string        // what reading the owner's attachment answered
+	token   string        // what reading Alcove's control token answered
 	odd     []string      // messages of the bot with no plan
 	hang    chan struct{} // a turn told to hang waits for it
 	hung    int
@@ -192,6 +195,29 @@ func (m *workModel) next(body []byte) (*fakemodel.ToolCall, string, chan struct{
 			case 2:
 				m.file = results[1]
 				return reply("规矩查到了。")
+			case 3:
+				return ignore()
+			}
+		case strings.HasPrefix(text, "看附件"):
+			// "看附件 <a file of Alcove's>", then the attachment's line.
+			var file, attached string
+			for _, line := range strings.Split(text, "\n") {
+				if p, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok {
+					attached = p
+				}
+				if p, ok := strings.CutPrefix(line, "看附件 "); ok {
+					file = strings.TrimSpace(p)
+				}
+			}
+			switch step {
+			case 0:
+				return tool("read", map[string]any{"file_path": attached})
+			case 1:
+				m.attach = attached + "\n" + results[0]
+				return tool("read", map[string]any{"file_path": file})
+			case 2:
+				m.token = results[1]
+				return reply("附件看过了。")
 			case 3:
 				return ignore()
 			}
@@ -350,6 +376,26 @@ func TestBotWork(t *testing.T) {
 		}
 	})
 	r.step("bot 知道自己带来的技能，读得到正文，也读得到正文里提到的文件", err, clip(mm.skill, 200))
+
+	// 1'. Alcove's own data is sealed off from a bot's brain; the files the
+	// owner attaches for it come into its own folder.
+	token := filepath.Join(a.Layout.Root, "control", "endpoint.json")
+	_, err = os.Stat(token)
+	upload := filepath.Join(a.Layout.Root, "attachments", "20261218-e2e00001", "需求.txt")
+	write(upload, attachMark+"\n")
+	if err == nil {
+		say("rules", "看附件 "+token+"\n\n[附件：已复制到下面的路径，用读取文件工具查看]\n- "+upload)
+		err = waitFor(func() bool { var f string; mm.get(func() { f = mm.token }); return f != "" }, 120*time.Second)
+	}
+	mm.get(func() {
+		if err == nil && (!strings.Contains(mm.attach, attachMark) || !strings.HasPrefix(mm.attach, filepath.Join(b.Dir, "attachments"))) {
+			err = fmt.Errorf("the attachment: %s", clip(mm.attach, 300))
+		}
+		if err == nil && (!strings.Contains(mm.token, "Alcove 自己的数据") || strings.Contains(mm.token, "token")) {
+			err = fmt.Errorf("the control token: %s", clip(mm.token, 300))
+		}
+	})
+	r.step("bot 的大脑读不到 Alcove 自己的数据（控制令牌）；主人发给它的附件复制进它自己的文件夹，读得到", err, clip(mm.token, 160))
 
 	// 2. Who works for it.
 	say("rules", "派活：把按钮改成蓝色")
