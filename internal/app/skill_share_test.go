@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,7 @@ type shareCloud struct {
 	mu      sync.Mutex
 	objects map[string]string // path in the bucket host
 	gists   map[string]string // the file, by Gist
+	pages   map[string]string // the page, by Gist
 	private bool
 	drop    bool // answers to uploads get lost
 	calls   []string
@@ -84,6 +86,9 @@ func (c *shareCloud) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if len(in.Files) > 0 {
 		c.gists[id] = in.Files[skillshare.FileName].Content
+		if page, ok := in.Files[sharePageGist]; ok {
+			c.pages[id] = page.Content
+		}
 	}
 	content, ok := c.gists[id]
 	if !ok {
@@ -97,7 +102,7 @@ func (c *shareCloud) RoundTrip(r *http.Request) (*http.Response, error) {
 func shareApp(t *testing.T, target string) (*App, *shareCloud, artifacts.PublishConfig) {
 	t.Helper()
 	a := distributionApp(t)
-	c := &shareCloud{objects: map[string]string{}, gists: map[string]string{}}
+	c := &shareCloud{objects: map[string]string{}, gists: map[string]string{}, pages: map[string]string{}}
 	a.Artifacts.HTTPClient, a.SkillLinks = c, c
 	cfg := artifacts.PublishConfig{Target: target, S3: artifacts.S3Config{Endpoint: "https://s3.example.com", Bucket: "box", AccessKeyID: "KEY", Prefix: "pub"}}
 	if err := a.SaveArtifactPublishConfig(cfg, "s3-secret", "gist-token"); err != nil {
@@ -297,7 +302,7 @@ func TestSkillShareGoesOnlyWhereShown(t *testing.T) {
 	if err := a.SaveArtifactPublishConfig(other, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.RetractSkillShare(ctx, share.ID); err == nil || len(cloud.objects) != 1 {
+	if err := a.RetractSkillShare(ctx, share.ID); err == nil || len(cloud.objects) != 2 {
 		t.Fatal(err)
 	}
 	if list, _ := a.SkillShares(); len(list) != 1 {
@@ -329,5 +334,76 @@ func TestSkillShareCleansUpLostUpload(t *testing.T) {
 	}
 	if list, _ := a.SkillShares(); len(list) != 0 {
 		t.Fatal(list)
+	}
+}
+
+// The link opens a page for people: what is in it, what the check found and
+// how to get it into Alcove. Alcove itself reads the document next to it.
+func TestSkillSharePage(t *testing.T) {
+	ctx := context.Background()
+	a, cloud, cfg := shareApp(t, artifacts.TargetS3)
+	plan, err := a.PlanSkillShare("", shareSkillDirs(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	share, _, err := a.PublishSkillShare(ctx, plan, "两个<技能>", cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := share.Publication.URL
+	if !strings.HasSuffix(link, "/"+sharePageHTML) || len(cloud.objects) != 2 {
+		t.Fatal(link, cloud.objects)
+	}
+	u, _ := url.Parse(link)
+	page := cloud.objects[u.Path]
+	for _, want := range []string{`type="` + skillshare.MediaType + `" href="` + skillshare.FileName + `"`, "两个&lt;技能&gt;", "run.sh", "a/x.bin", "第一个", "没有发现密钥", "1 个脚本", "alcove://skills/open?link="} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("no %s in %s", want, page)
+		}
+	}
+	for _, l := range []string{link, skillshare.DeepLink(link)} {
+		if got, err := a.OpenSkillShare(ctx, l); err != nil || len(got.Bundles) != 2 || got.Link != link {
+			t.Fatal(l, got, err)
+		}
+	}
+
+	// A share from before pages keeps its link when updated.
+	old := share.Publication
+	delete(cloud.objects, u.Path)
+	old.PageName, old.URL = "", strings.TrimSuffix(link, sharePageHTML)+skillshare.FileName
+	if err := a.editSkillShares(func(list []SkillShare) []SkillShare { list[0].Publication = old; return list }); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := a.PublishSkillShare(ctx, plan, "x", cfg, share.ID)
+	if err != nil || again.Publication.URL != old.URL || len(cloud.objects) != 1 {
+		t.Fatal(again.Publication, err, cloud.objects)
+	}
+
+	a, cloud, cfg = shareApp(t, artifacts.TargetGist)
+	if share, _, err = a.PublishSkillShare(ctx, plan, "两个", cfg, ""); err != nil {
+		t.Fatal(err)
+	}
+	readme := cloud.pages[share.Publication.RemoteID]
+	for _, want := range []string{"# 两个", "run.sh", "从分享链接安装", "没有发现密钥"} {
+		if !strings.Contains(readme, want) {
+			t.Fatalf("no %s in %s", want, readme)
+		}
+	}
+	if sharePageGist >= skillshare.FileName || strings.ToLower(sharePageGist) >= skillshare.FileName {
+		t.Fatal("the page is not the Gist's first file")
+	}
+}
+
+// A key or token stops the share: it is not something to look over.
+func TestSkillShareStopsAtSecrets(t *testing.T) {
+	a, cloud, cfg := shareApp(t, artifacts.TargetS3)
+	dirs := shareSkillDirs(t)
+	putDistributionFile(t, filepath.Join(dirs[1], "notes.md"), "token ghp_"+strings.Repeat("a1", 15))
+	plan, err := a.PlanSkillShare("", dirs)
+	if err != nil || !plan.Blocked() {
+		t.Fatal(plan.Findings, err)
+	}
+	if _, _, err := a.PublishSkillShare(context.Background(), plan, "x", cfg, ""); !errors.Is(err, errSkillShareSecret) || len(cloud.calls) != 0 {
+		t.Fatal(err, cloud.calls)
 	}
 }

@@ -6,10 +6,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.json.*;
 
-// Checks GitHub releases under tag prefix `alcovego-android-v` for newer Android APKs.
+// Checks the desktop releases (tags v<version>) for a newer Android APK: each
+// one carries AlcoveGO-<version>.apk, signed with the preview key. Builds
+// signed with the original release key looked under alcovego-android-v.
 final class AppUpdater {
   static final String REPO_API = "https://api.github.com/repos/yiyiSmallti/precinct-alcove";
-  static final String TAG_PREFIX = "alcovego-android-v";
+  static final String TAG_PREFIX = "v";
   static final String DOWNLOAD_PAGE = "https://alcove.precinct.cloud/download/#android";
   static final long CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000;
   static final long RETRY_INTERVAL_MS = 60L * 60 * 1000;

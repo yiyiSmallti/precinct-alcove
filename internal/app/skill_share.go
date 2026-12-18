@@ -121,6 +121,13 @@ func (a *App) editSkillShares(edit func([]SkillShare) []SkillShare) error {
 	return fsutil.WriteJSON(a.skillSharesPath(), edit(list), 0o600)
 }
 
+var errSkillShareSecret = errors.New("文件里有密钥或令牌，已停止分享。请先把它们从文件里删掉，再重新检查")
+
+// Blocked reports that what would go out holds a secret: it is not shared.
+func (p *SkillSharePlan) Blocked() bool {
+	return slices.ContainsFunc(p.Findings, skillshare.Finding.Blocking)
+}
+
 // PlanSkillShare reads the skills in dirs and looks for secrets in them.
 // Nothing leaves the device.
 func (a *App) PlanSkillShare(wsID string, dirs []string) (*SkillSharePlan, error) {
@@ -155,6 +162,9 @@ func (a *App) PublishSkillShare(ctx context.Context, p *SkillSharePlan, name str
 	} else if st.More.PublishOff {
 		return share, false, errors.New("发布到网上已在设置里关闭")
 	}
+	if p.Blocked() {
+		return share, false, errSkillShareSecret
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = p.Bundles[0].Name
@@ -185,9 +195,17 @@ func (a *App) PublishSkillShare(ctx context.Context, p *SkillSharePlan, name str
 	if err != nil {
 		return share, false, err
 	}
+	target := shown.Target
+	if prev != nil {
+		target = prev.Target
+	}
+	page, err := sharePageFor(target, name, now, p)
+	if err != nil {
+		return share, false, err
+	}
 	pub, err := a.Artifacts.PublishFile(ctx, artifacts.FileUpload{
 		Title: "Alcove 技能：" + name, Folder: "skills", Name: skillshare.FileName,
-		ContentType: "application/json; charset=utf-8", Data: doc,
+		ContentType: "application/json; charset=utf-8", Data: doc, Page: page,
 	}, shown, prev)
 	if err != nil {
 		return share, false, err
@@ -249,6 +267,9 @@ func (a *App) skillFetcher(ctx context.Context) skillshare.Fetcher {
 
 // OpenSkillShare reads what link holds, for review. Nothing is installed.
 func (a *App) OpenSkillShare(ctx context.Context, link string) (*SharedSkills, error) {
+	if inner, ok := skillshare.FromDeepLink(link); ok {
+		link = inner
+	}
 	u, err := skillshare.CheckLink(link)
 	if err != nil {
 		return nil, err

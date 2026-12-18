@@ -292,8 +292,81 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The Android app ships with every version: AlcoveGO-<version>.apk, signed
+  # with the preview key (not the key of the original 0.1.x releases, so it
+  # does not install over those). The app finds it on this release. A failed
+  # APK build does not hold the desktop's back; a dry run fails.
+  android:
+    needs: gate
+    if: needs.gate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: ${{ github.event_name == 'push' }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: mobile/android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/android/package-lock.json
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - run: npm ci --ignore-scripts --no-audit
+      - name: Build and sign the APK
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_PREVIEW_KEYSTORE }}
+          ALCOVE_STORE_PASS: ${{ secrets.ANDROID_PREVIEW_STORE_PASS }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE:?Missing the ANDROID_PREVIEW_KEYSTORE secret}"
+          : "${ALCOVE_STORE_PASS:?Missing the ANDROID_PREVIEW_STORE_PASS secret}"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export ALCOVE_KEYSTORE="$RUNNER_TEMP/preview.p12" ALCOVE_ALIAS=alcovego-preview ALCOVE_KEY_PASS="$ALCOVE_STORE_PASS"
+          printf '%s' "$KEYSTORE" | base64 --decode > "$ALCOVE_KEYSTORE"
+          # 1.2.3 is version code 1002003; a prerelease shares its release's.
+          IFS=. read -r major minor patch <<<"${VERSION%%-*}"
+          export ALCOVE_VERSION_NAME=$VERSION ALCOVE_VERSION_CODE=$((major * 1000000 + minor * 1000 + patch))
+          ./build.sh
+          rm -f "$ALCOVE_KEYSTORE"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs build/AlcoveGO.apk | grep -F 'CN=AlcoveGO Preview'
+          mkdir -p "$RUNNER_TEMP/android"
+          mv build/AlcoveGO.apk "$RUNNER_TEMP/android/AlcoveGO-$VERSION.apk"
+          (cd "$RUNNER_TEMP/android" && sha256sum "AlcoveGO-$VERSION.apk" > SHA256SUMS)
+      - name: Upload it to the draft
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: gh release upload "v$VERSION" --clobber "$RUNNER_TEMP/android/AlcoveGO-$VERSION.apk"
+      # Only its line of SHA256SUMS: publish merges it with the desktop's.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: ${{ runner.temp }}/android/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 3
+
   publish:
-    needs: [gate, build]
+    needs: [gate, build, android]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

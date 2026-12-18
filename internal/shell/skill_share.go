@@ -182,6 +182,21 @@ func (s *Shell) openSharedLink(st *skillShareUI) {
 	})
 }
 
+// OpenSkillLink shows what a share link holds, for review, after raise
+// brings the window to the front: an alcove://skills/open link was opened.
+func (s *Shell) OpenSkillLink(link string, raise func()) {
+	s.post(func() {
+		if raise != nil {
+			raise()
+		}
+		s.page = pageSkills
+		s.openSkillShare(shareTabReceive, nil)
+		st := s.skills.share
+		st.link = link
+		s.openSharedLink(st)
+	})
+}
+
 func (s *Shell) installSharedSkills(st *skillShareUI) {
 	var report []string
 	var bundles []*app.SkillBundle
@@ -260,7 +275,7 @@ func (s *Shell) skillShareDialog(c *ui.Context, pal *palette) {
 			case shareTabSend:
 				s.sharePick(c, pal, st)
 			case shareTabReceive:
-				distributionHint(c, tx("粘贴别人给的分享链接。先看清里面有什么，再决定装不装。"))
+				distributionHint(c, tx("粘贴别人给的分享链接（网页地址或 alcove:// 链接都行）。先看清里面有什么，再决定装不装。"))
 				textField(c, pal, &st.link, btnM, true).Label(tx("分享链接")).Placeholder("https://")
 			case shareTabLive:
 				s.shareLive(c, pal, st)
@@ -292,7 +307,7 @@ func shareToggle(c *ui.Context, pal *palette, key, label, detail string, on bool
 }
 
 func (s *Shell) sharePick(c *ui.Context, pal *palette, st *skillShareUI) {
-	distributionHint(c, tx("选好技能后生成一个链接，别人在 Alcove 里粘贴就能安装。内容放在你自己的存储或 GitHub Gist 里。"))
+	distributionHint(c, tx("选好技能后生成一个链接。别人在浏览器里打开能看到技能说明、文件和安全检查结果，装了 Alcove 的点「在 Alcove 中打开」或把链接粘进来就能安装。内容放在你自己的存储或 GitHub Gist 里，随时可以撤回。"))
 	if st.update != "" {
 		distributionHint(c, fmt.Sprintf(tx("正在更新「%s」，链接不变。"), st.name))
 	}
@@ -366,20 +381,30 @@ func (s *Shell) shareReview(c *ui.Context, pal *palette, st *skillShareUI) {
 		ui.Text(c, tx("分享名称")).FontSize(12).TextColor(c.Theme().TextMuted)
 		textField(c, pal, &st.name, btnM, true).Label(tx("分享名称"))
 	})
-	if len(st.plan.Findings) > 0 {
-		ui.Column(c).Gap(4).Padding(8, 12).Radius(radL).Background(pal.waitFill).Children(func() {
-			ui.Text(c, tx("这些地方可能有密钥，分享前请看一看")).FontSize(12.5).FontWeight(600)
+	findings := func(title string, fill ui.Color, blocking bool, after func()) {
+		ui.Column(c).Gap(4).Padding(8, 12).Radius(radL).Background(fill).Children(func() {
+			ui.Text(c, title).FontSize(12.5).FontWeight(600)
 			for _, f := range st.plan.Findings {
+				if f.Blocking() != blocking {
+					continue
+				}
 				at := f.Path
 				if f.Line > 0 {
 					at = fmt.Sprintf(tx("%s 第 %d 行"), f.Path, f.Line)
 				}
 				distributionHint(c, at+" · "+tx(f.Why))
 			}
+			after()
+		})
+	}
+	if st.plan.Blocked() {
+		findings(tx("发现了密钥或令牌，不能分享。请先把它们从文件里删掉，再点「重新检查」。"), c.Theme().Danger.Alpha(0.08), true, func() {})
+	} else if len(st.plan.Findings) > 0 {
+		findings(tx("这些地方可能有密钥，分享前请看一看"), pal.waitFill, false, func() {
 			st.seen = shareToggle(c, pal, "share-seen", tx("我看过了，里面没有密钥"), "", st.seen)
 		})
 	}
-	distributionHint(c, tx("下面是会上传的全部文件，隐藏文件不会上传。"))
+	distributionHint(c, tx("下面是会公开的全部文件，拿到链接的人在浏览器里就能看到文件列表，在 Alcove 里能看到内容。隐藏文件不会上传。"))
 	for _, b := range st.plan.Bundles {
 		s.shareBundle(c, pal, st, b)
 	}
@@ -508,6 +533,9 @@ func (s *Shell) shareLive(c *ui.Context, pal *palette, st *skillShareUI) {
 						s.CopyText(v.Publication.URL)
 						st.problem, st.note = "", tx("已复制链接")
 					}
+					if smallButton(c, btnSecondary, tx("打开网页")).Label(fmt.Sprintf(tx("在浏览器里打开 %s"), v.Name)).Clicked() {
+						c.OpenURL(v.Publication.URL)
+					}
 					if smallButton(c, btnSecondary, tx("更新…")).Label(fmt.Sprintf(tx("更新 %s"), v.Name)).Clicked() {
 						st.update, st.name, st.chosen = v.ID, v.Name, map[string]bool{}
 						for _, sk := range v.Skills {
@@ -560,7 +588,11 @@ func (s *Shell) shareFooter(c *ui.Context, st *skillShareUI) {
 			}
 			return
 		}
-		ok := len(st.plan.Findings) == 0 || st.seen
+		if len(st.plan.Findings) > 0 && button(c, btnSecondary, tx("重新检查")).Clicked() {
+			s.planSkillShare(st)
+			return
+		}
+		ok := !st.plan.Blocked() && (len(st.plan.Findings) == 0 || st.seen)
 		label := tx("确认更新")
 		if st.update == "" {
 			settings()

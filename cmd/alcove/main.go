@@ -33,6 +33,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/cli"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/skillshare"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
@@ -323,6 +324,15 @@ func main() {
 	// starts. They go to the plugins once their sidecars are up.
 	ready := make(chan struct{})
 	mygo.App.OnOpenURL(func(u string) {
+		// A skill share link is this window's: it shows what the link
+		// holds, and nothing is installed before it is confirmed.
+		if link, ok := skillshare.FromDeepLink(u); ok {
+			go func() {
+				<-ready
+				s.OpenSkillLink(link, bg.show)
+			}()
+			return
+		}
 		go func() {
 			<-ready
 			// Attached to a resident host: its plugins take the link.
