@@ -506,6 +506,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	}
 	branch := "issue-" + issueID
 
+	startedAt := len(giteaRequests(t, cloud["CLOISTER_E2E_GITEA"]))
 	err = start(memberBotMarker + "1")
 	var card board.Card
 	if err == nil {
@@ -617,33 +618,9 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	}
 	var receive []string
 	if err == nil {
-		var state struct {
-			Requests []struct {
-				Method string `json:"method"`
-				Path   string `json:"path"`
-				Status int    `json:"status"`
-				User   string `json:"user"`
-			} `json:"requests"`
-		}
-		rig.gitea(http.MethodGet, "/_e2e/state", nil, &state)
-		taken := 0
-		for _, q := range state.Requests {
-			if !strings.Contains(q.Path, "git-receive-pack") {
-				continue
-			}
-			receive = append(receive, fmt.Sprintf("%s %s %d user=%q", q.Method, q.Path, q.Status, q.User))
-			if q.Status < 300 {
-				taken++
-				if q.User != "bob" {
-					err = fmt.Errorf("a push the stand-in Gitea took was not B's (bob): %q", q.User)
-				}
-			}
-		}
-		if err == nil && taken == 0 {
-			err = errors.New("the stand-in Gitea took no git-receive-pack for the push")
-		}
+		receive, err = rig.pushes(t, startedAt)
 	}
-	r.step("阿桂的执行者计划 → 实现 → 审查通过后推到 "+branch+"：cloister 插件用 B 本机的 git 推，收下的推送认证身份都是 B（bob）", err, fmt.Sprintf("head %s；%s", head1, strings.Join(receive, "；")))
+	r.step("阿桂的执行者计划 → 实现 → 审查通过后推到 "+branch+"：cloister 插件用 B 的 Gitea 令牌推，收下的推送认证身份都是 B 的账号、带的是令牌", err, fmt.Sprintf("head %s；%s", head1, strings.Join(receive, "；")))
 	if err != nil {
 		return
 	}
@@ -663,7 +640,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	if err == nil && direct > 0 {
 		err = fmt.Errorf("%d of 阿桂's executor requests reached the provider with B's own key", direct)
 	}
-	r.step("抓包：阿桂的执行者发到模型的请求都经组织网关、只带网关令牌；没有 B 自己的模型密钥、组织令牌（JWT）、插件的 refresh token 和 B 的 git 密码，模型那头也没收到带 B 密钥的执行者请求", err,
+	r.step("抓包：阿桂的执行者发到模型的请求都经组织网关、只带网关令牌；没有 B 自己的模型密钥、组织令牌（JWT）、插件的 refresh token 和 B 的 Gitea 令牌，模型那头也没收到带 B 密钥的执行者请求", err,
 		fmt.Sprintf("执行者请求 %d 个，令牌 %d 种", n, tokens))
 	if err != nil {
 		return

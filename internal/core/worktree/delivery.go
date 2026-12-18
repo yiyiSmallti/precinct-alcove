@@ -38,11 +38,28 @@ func RemoteBase(repoRoot string) (sha, branch string, err error) {
 	if _, err := git(repoRoot, "fetch", "--quiet", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
 		return "", "", fmt.Errorf("git fetch %s 失败：%w", branch, err)
 	}
-	sha, err = git(repoRoot, "rev-parse", "--verify", "refs/remotes/origin/"+branch+"^{commit}")
-	if err != nil {
-		return "", "", fmt.Errorf("远端没有默认分支 %s：%w", branch, err)
+	if sha, err = remoteHead(repoRoot, branch); err != nil {
+		return "", "", err
 	}
 	return sha, branch, nil
+}
+
+// RemoteBaseAt is RemoteBase of a repository someone else fetched: origin's
+// branch as refs/remotes/origin holds it now, read without touching the
+// network, with RemoteBase's errors.
+func RemoteBaseAt(repoRoot, branch string) (sha string, err error) {
+	if _, err := git(repoRoot, "remote", "get-url", "origin"); err != nil {
+		return "", ErrNoRemote
+	}
+	return remoteHead(repoRoot, branch)
+}
+
+func remoteHead(repoRoot, branch string) (string, error) {
+	sha, err := git(repoRoot, "rev-parse", "--verify", "refs/remotes/origin/"+branch+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("远端没有默认分支 %s：%w", branch, err)
+	}
+	return sha, nil
 }
 
 // DefaultBranch is origin's default branch: what the remote's HEAD points

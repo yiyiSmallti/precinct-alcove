@@ -154,7 +154,7 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 			g = TaskGrant{Plugin: hp, Bot: req.BotID, ReviewCard: req.CardID, Workspace: w.ID, Session: sid, Runtime: kind, At: time.Now().UTC(), Unstarted: true, Worktree: req.Worktree}
 			a.wtMu.Lock()
 			if req.Worktree != "" {
-				info, err := a.taskWorktreeFor(w, hp, req.Worktree, "", req.Base)
+				info, err := a.taskWorktreeFor(ctx, w, hp, req.Worktree, "", req.Base)
 				if err != nil {
 					a.wtMu.Unlock()
 					return mesh.TaskStartResponse{}, errCard("%v", err)

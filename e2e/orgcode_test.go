@@ -2,17 +2,22 @@
 
 // C5 (ADR 0011) and S5 (ADR 0013): an organisation's code Issue, end to
 // end, on a real Alcove core with the real daily and cloister plugins, a
-// real Cloister (with its stand-in Gitea: e2e/serve.ts CLOISTER_E2E_GITEA=1)
-// and a real Gatehouse. Member A (the creator, enrolled by serve.ts) assigns
+// real Cloister (with its stand-in Gitea and Gitea accounts made through
+// access: e2e/serve.ts CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1) and a real
+// Gatehouse. Member A (the creator, enrolled by serve.ts) assigns
 // a code Issue on acme/app to member B, who joins here. B's organisation
 // Index takes it, proposes a plan for it (its executor: 编码（组织）) and it
 // waits on the task panel (待确认) with the plan in the organisation chat
 // (方案待审核, 通过并开工/退回待分派); B approves it; nothing runs before
 // that. Then the Index hands the Issue to
 // the coding bot's organisation instance as a card placed in B's clone of
-// acme/app; the lead plans, implements and is reviewed; Alcove commits and
-// the cloister plugin pushes issue-<id> with B's own git (no credential of
-// the organisation's); B opens the pull request on the compare page and
+// acme/app; the lead's worktree starts from the remote's main, which the
+// cloister plugin fetched for Alcove with B's Gitea token (B asked for an
+// account on the settings page; access made it and gave this device a
+// token; a person gave it write permission in Gitea); the lead plans,
+// implements and is reviewed; Alcove commits and the cloister plugin pushes
+// issue-<id> with the same token (no credential of the organisation's); B
+// opens the pull request on the compare page and
 // Cloister claims it by the branch; A requests changes; the same Ticket and
 // the same card take the rework and push it to the same branch.
 //
@@ -21,12 +26,22 @@
 //     may be on the board until the panel's start;
 //   - the push goes without B's own credentials or with something of the
 //     organisation's: the stand-in Gitea refuses an anonymous push (401)
-//     and records whose Basic credentials each push bore; every push it
-//     took must be bob's (B's git credential helper, which only the
-//     cloister plugin's git reads), and the lead and reviewer's model
-//     traffic, captured in front of the gateway, must carry the gateway
-//     token only: no org_token (a JWT), not the plugin's refresh token,
-//     not B's git password;
+//     and records whose Basic credentials each push bore and what secret;
+//     every push it took since 开工 must be B's account with a token: the
+//     one the cloister plugin got from forge-credential and alone hands git
+//     (no credential helper or store anywhere in this test), and the lead
+//     and reviewer's model traffic, captured in front of the gateway, must
+//     carry the gateway token only: no org_token (a JWT), not the plugin's
+//     refresh token, not B's Gitea token;
+//   - the task's base is fetched without B's credentials (Alcove's own git
+//     has none for the organisation's Gitea, so a private repository's
+//     fetch dies with "could not read Username"), or not fetched at all:
+//     no git read of the stand-in Gitea may be anonymous (this test reads
+//     it as A, B clones with a credential given to that one command), B's
+//     reads after 开工 are the device's fetch and must bear the token; main
+//     moves on after B's clone and the worktree must start from the moved
+//     main; B's .git/config, the plugins' logs and decisions.jsonl must not
+//     hold any token the plugin was given;
 //   - the rework starts a new card or Ticket, or pushes a new branch: the
 //     board keeps one card for the Issue, the Issue its ticket, and the
 //     second round of the delivery is on the same branch with the new head;
@@ -41,7 +56,8 @@
 //     code-owner and code-review, and the lead's must hold the push's
 //     approval (answered in Alcove) and the pull request as an artifact.
 //
-// e2e/org.sh starts the cloud with CLOISTER_E2E_GITEA=1 for this test.
+// e2e/org.sh starts the cloud with CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1
+// for this test.
 // Writes e2e/report/org-code.md.
 package e2e
 
@@ -49,6 +65,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +79,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -143,18 +161,19 @@ func (g *gatewayCapture) all() []captured {
 
 func (g *gatewayCapture) close() { g.srv.Close() }
 
-// orgCodeCloud is the cloud e2e/org.sh starts with its stand-in Gitea
-// (CLOISTER_E2E_GITEA=1), and the precinct-pstack checkout; the test is
+// orgCodeCloud is the cloud e2e/org.sh starts with its stand-in Gitea and
+// Gitea accounts made through access (CLOISTER_E2E_GITEA=1
+// CLOISTER_E2E_FORGE=1), and the precinct-pstack checkout; the test is
 // skipped without them.
 func orgCodeCloud(t *testing.T) (map[string]string, string) {
 	t.Helper()
 	cloud := map[string]string{}
 	for _, k := range []string{"CLOISTER_E2E_ACCESS", "CLOISTER_E2E_BOT", "CLOISTER_E2E_SYNC", "CLOISTER_E2E_ADMIN", "CLOISTER_E2E_GATEWAY_SECRET",
 		"CLOISTER_E2E_PROJECT", "CLOISTER_E2E_GITEA", "CLOISTER_E2E_REPO", "CLOISTER_E2E_REPO_DIR", "CLOISTER_E2E_APP_PROJECT",
-		"CLOISTER_E2E_CREATOR_ID", "CLOISTER_E2E_MEMBER_ID",
+		"CLOISTER_E2E_CREATOR_ID", "CLOISTER_E2E_MEMBER_ID", "CLOISTER_E2E_FORGE",
 		"ALCOVE_E2E_GATEHOUSE", "ALCOVE_E2E_GATEHOUSE_CLOISTER", "ALCOVE_E2E_GATEWAY_LISTEN", "DOVETAIL_DAILY_TGZ", "DOVETAIL_CLOISTER_TGZ"} {
 		if cloud[k] = os.Getenv(k); cloud[k] == "" {
-			t.Skipf("set %s (e2e/org.sh starts the cloud with CLOISTER_E2E_GITEA=1 and sets all of them)", k)
+			t.Skipf("set %s (e2e/org.sh starts the cloud with CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1 and sets all of them)", k)
 		}
 	}
 	pstackCheckout := os.Getenv("ALCOVE_E2E_PSTACK_DIR")
@@ -180,9 +199,32 @@ type orgCodeRig struct {
 	rec      *recorder
 	view     *inboxView
 	wsID     string
-	// memberPW is B's own git password at the stand-in Gitea.
-	memberPW string
-	closers  []func()
+	// clone is B's clone of the repository, the code workspace.
+	clone string
+	// readerAuth is git's -c that reads the stand-in Gitea as A.
+	readerAuth string
+	// bLogin is B's Gitea account, which access made; bTokens every token
+	// of it the cloister plugin has held (heldTokens).
+	bLogin  string
+	bTokens []string
+	closers []func()
+}
+
+// basicAuth is git's -c for one command that reads or writes the stand-in
+// Gitea as a member; it never reaches a git config file.
+func basicAuth(login, password string) string {
+	return "http.extraHeader=Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(login+":"+password))
+}
+
+// heldTokens are the tokens of B's Gitea account the cloister plugin has
+// held: every forge-credential replaces the device's token (access deletes
+// the old one), and the plugin asks again now and then; the checks that
+// none leaked look for each.
+func (g *orgCodeRig) heldTokens() []string {
+	if login, token := memberForge(g.cfg.DataDir); login == g.bLogin && token != "" && !slices.Contains(g.bTokens, token) {
+		g.bTokens = append(g.bTokens, token)
+	}
+	return g.bTokens
 }
 
 // git runs git as B in dir.
@@ -198,7 +240,7 @@ func (g *orgCodeRig) git(dir string, args ...string) (string, error) {
 }
 
 // remoteGit runs git on a fresh fetch of the stand-in Gitea's branches,
-// fetched anonymously over HTTP as any reader would: with
+// fetched over HTTP as A, a reader of the repository (readerAuth): with
 // ALCOVE_E2E_SANDBOX=1 the cloud is root's and so is the bare repository
 // on disk, which this test cannot enter.
 func (g *orgCodeRig) remoteGit(args ...string) (string, error) {
@@ -208,7 +250,7 @@ func (g *orgCodeRig) remoteGit(args ...string) (string, error) {
 			return "", err
 		}
 	}
-	if _, err := g.git(remoteView, "fetch", "-q", "--prune", g.cloud["CLOISTER_E2E_GITEA"]+"/"+g.cloud["CLOISTER_E2E_REPO"]+".git", "+refs/heads/*:refs/heads/*"); err != nil {
+	if _, err := g.git(remoteView, "-c", g.readerAuth, "fetch", "-q", "--prune", g.cloud["CLOISTER_E2E_GITEA"]+"/"+g.cloud["CLOISTER_E2E_REPO"]+".git", "+refs/heads/*:refs/heads/*"); err != nil {
 		return "", err
 	}
 	return g.git(remoteView, args...)
@@ -347,7 +389,7 @@ func (g *orgCodeRig) issueSessions(issueID string, pr int) (string, error) {
 // gatewayOnly checks what the executors sent the gateway, the captured
 // requests whose body executor picks: there are some, and each bore the
 // gateway token, never an org_token (a JWT), the cloister plugin's refresh
-// token, B's git password or one of secrets. It returns how many there were
+// token, B's Gitea token or one of secrets. It returns how many there were
 // and how many tokens they bore.
 func (g *orgCodeRig) gatewayOnly(executor func(body string) bool, secrets ...string) (int, int, error) {
 	refresh := ""
@@ -374,8 +416,8 @@ func (g *orgCodeRig) gatewayOnly(executor func(body string) bool, secrets ...str
 			err = errors.New("an executor's request carried a JWT (an org_token)")
 		case refresh != "" && (strings.Contains(c.Auth, refresh) || strings.Contains(c.Body, refresh)):
 			err = errors.New("an executor's request carried the plugin's refresh token")
-		case strings.Contains(c.Body, g.memberPW):
-			err = errors.New("an executor's request carried B's git password")
+		case slices.ContainsFunc(g.heldTokens(), func(t string) bool { return strings.Contains(c.Body, t) || strings.Contains(c.Auth, t) }):
+			err = errors.New("an executor's request carried B's Gitea token")
 		}
 		for _, s := range secrets {
 			if strings.Contains(c.Auth, s) || strings.Contains(c.Body, s) {
@@ -395,12 +437,48 @@ func (g *orgCodeRig) gatewayOnly(executor func(body string) bool, secrets ...str
 	return n, len(auths), err
 }
 
+// pushes checks the pushes the stand-in Gitea took since request since
+// (its count when 开工 was pressed): it refuses an anonymous push (401, as
+// Gitea does) and the cloister plugin's git sends B's token, so each one
+// taken must be B's account with the device's token (A's push to main came
+// before). It returns them as lines.
+func (g *orgCodeRig) pushes(t *testing.T, since int) ([]string, error) {
+	var err error
+	var receive []string
+	taken := 0
+	for i, q := range giteaRequests(t, g.cloud["CLOISTER_E2E_GITEA"]) {
+		if i < since || !strings.Contains(q.Path, "git-receive-pack") {
+			continue
+		}
+		receive = append(receive, fmt.Sprintf("%s %s %d user=%q by=%s", q.Method, q.Path, q.Status, q.User, q.By))
+		if q.Status < 300 {
+			taken++
+			if q.User != g.bLogin || q.By != "token" {
+				err = fmt.Errorf("a push the stand-in Gitea took since 开工 was %q's with a %s, want B's (%s) with the device's token", q.User, q.By, g.bLogin)
+			}
+		}
+	}
+	if err == nil && taken == 0 {
+		err = errors.New("the stand-in Gitea took no git-receive-pack for the push")
+	}
+	return receive, err
+}
+
 // startOrgCode brings B's device up, each stage a step of r: the gateway
 // behind its recorder, Alcove, the plugins, B joining the organisation,
 // and B's clone of acme/app as its code workspace. It returns the rig with
 // ok false when a stage failed (the rig still needs closing).
 func startOrgCode(t *testing.T, r *report, work string, cloud map[string]string, pstackCheckout string, provider *fakeopenai.Server) (*orgCodeRig, bool) {
 	ctx := context.Background()
+	// No git here, Alcove's or the plugins', has a credential of its own:
+	// neither the user's git configuration (credential helpers, a keychain)
+	// nor the system's.
+	noGitConfig := filepath.Join(work, "gitconfig-empty")
+	if err := os.WriteFile(noGitConfig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", noGitConfig)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	g := &orgCodeRig{cloud: cloud, work: work, provider: provider, cfg: testHost(t, work)}
 	access, admin, projectAPI := cloud["CLOISTER_E2E_ACCESS"], cloud["CLOISTER_E2E_ADMIN"], cloud["CLOISTER_E2E_PROJECT"]
 	giteaURL, repoName := cloud["CLOISTER_E2E_GITEA"], cloud["CLOISTER_E2E_REPO"]
@@ -471,24 +549,19 @@ func startOrgCode(t *testing.T, r *report, work string, cloud map[string]string,
 	for _, name := range []string{"open", "xdg-open"} {
 		os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	}
-	// B's own git credentials for the organisation's Gitea, as a member's
-	// git keeps them (a credential helper in the global config): the
-	// cloister plugin's push uses them; nothing of the organisation's does.
+	// A's Gitea password: A reads the repository and moves its main with it.
+	// B's Gitea access is only what Cloister gives B's device (below).
 	var memberPW struct {
-		Bob string `json:"bob"`
+		Alice string `json:"alice"`
 	}
-	if _, err = adminCall(http.MethodGet, giteaURL+"/_e2e/credentials", "", nil, &memberPW); err != nil || memberPW.Bob == "" {
-		r.step("替身 Gitea 给出 B 的 git 密码", fmt.Errorf("%v (empty: %t)", err, memberPW.Bob == ""), "")
+	if _, err = adminCall(http.MethodGet, giteaURL+"/_e2e/credentials", "", nil, &memberPW); err != nil || memberPW.Alice == "" {
+		r.step("替身 Gitea 给出 A 的 git 密码", fmt.Errorf("%v (empty: %t)", err, memberPW.Alice == ""), "")
 		return g, false
 	}
-	g.memberPW = memberPW.Bob
-	gu, _ := url.Parse(giteaURL)
-	gu.User = url.UserPassword("bob", memberPW.Bob)
-	credFile, gitConfig := filepath.Join(work, "git-credentials"), filepath.Join(work, "gitconfig")
-	os.WriteFile(credFile, []byte(gu.String()+"\n"), 0o600)
-	os.WriteFile(gitConfig, []byte("[credential]\n\thelper = store --file="+credFile+"\n"), 0o600)
+	g.readerAuth = basicAuth("alice", memberPW.Alice)
 	a.Sidecars.Env = append(a.Sidecars.Env,
-		"GIT_CONFIG_GLOBAL="+gitConfig,
+		"GIT_CONFIG_GLOBAL="+noGitConfig,
+		"GIT_CONFIG_NOSYSTEM=1",
 		"ALCOVE_DATA_DIR="+cfg.DataDir,
 		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"PRECINCT_CLOISTER_BOT_URL="+cloud["CLOISTER_E2E_BOT"],
@@ -559,9 +632,44 @@ func startOrgCode(t *testing.T, r *report, work string, cloud map[string]string,
 		return g, false
 	}
 
+	// B joined by WeCom, not with an invite: no Gitea account yet. B asks for
+	// one on the settings page; access makes it in Gitea and hands this
+	// device a token for it (forge-credential); a person gives the account
+	// write permission on acme/app in Gitea, as the site's policy says.
+	err = waitFor(func() bool {
+		return strings.Contains(page(), `"forge_create"`) || strings.Contains(pageText(page()), "Gitea 账号：")
+	}, 60*time.Second)
+	if err == nil && !strings.Contains(pageText(page()), "Gitea 账号：") {
+		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "forge_create", values(map[string]any{}))
+	}
+	if err == nil {
+		err = waitFor(func() bool {
+			g.bLogin, _ = memberForge(cfg.DataDir)
+			return g.bLogin != "" && len(g.heldTokens()) > 0 && strings.Contains(pageText(page()), "Gitea 账号："+g.bLogin)
+		}, 60*time.Second)
+	}
+	if err == nil {
+		_, err = g.gitea(http.MethodPost, "/_e2e/collaborators", map[string]any{"login": g.bLogin, "write": true}, nil)
+	}
+	// B, the person, clones with the account's password, as A does.
+	var bPassword string
+	if err == nil {
+		var pw map[string]string
+		if _, err = g.gitea(http.MethodGet, "/_e2e/credentials", nil, &pw); err == nil && pw[g.bLogin] == "" {
+			err = fmt.Errorf("the stand-in Gitea has no password for %s", g.bLogin)
+		}
+		bPassword = pw[g.bLogin]
+	}
+	r.step("B 在设置页点「帮我开一个」：access 在 Gitea 里开了 B 的账号、给本机一个令牌（forge-credential），有人在 Gitea 里给这个账号 acme/app 的写权限", err,
+		lineWith(pageText(page()), "Gitea"))
+	if err != nil {
+		return g, false
+	}
+
 	// B's clone of acme/app becomes the repository's code workspace here.
 	clone := filepath.Join(work, "app")
-	_, err = g.git(work, "clone", "-q", giteaURL+"/"+repoName+".git", clone)
+	g.clone = clone
+	_, err = g.git(work, "-c", basicAuth(g.bLogin, bPassword), "clone", "-q", giteaURL+"/"+repoName+".git", clone)
 	var w *workspace.Workspace
 	if err == nil {
 		w, err = a.CreateWorkspace(ctx, "app", clone)
@@ -714,8 +822,36 @@ func TestOrgCode(t *testing.T) {
 	}
 	a, wsID = rig.a, rig.wsID
 	cfg, view, capture := rig.cfg, rig.view, rig.capture
-	remoteGit, gitea := rig.remoteGit, rig.gitea
+	remoteGit, gitea, git := rig.remoteGit, rig.gitea, rig.git
 	creator := func() string { return rig.creator(t) }
+
+	// main moves on after B's clone: only a fetch finds where it is now.
+	cloneHead, _ := git(rig.clone, "rev-parse", "HEAD")
+	aWork := filepath.Join(work, "a-main")
+	_, err = git(work, "-c", rig.readerAuth, "clone", "-q", cloud["CLOISTER_E2E_GITEA"]+"/"+repoName+".git", aWork)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(aWork, "NOTES.md"), []byte("# notes\n"), 0o644)
+	}
+	if err == nil {
+		_, err = git(aWork, "add", "NOTES.md")
+	}
+	if err == nil {
+		_, err = git(aWork, "commit", "-q", "-m", "notes")
+	}
+	if err == nil {
+		_, err = git(aWork, "-c", rig.readerAuth, "push", "-q", "origin", "HEAD:refs/heads/main")
+	}
+	var mainSHA string
+	if err == nil {
+		mainSHA, err = remoteGit("rev-parse", "refs/heads/main")
+	}
+	if err == nil && (mainSHA == "" || mainSHA == cloneHead) {
+		err = fmt.Errorf("main is %q, B's clone is at %s", mainSHA, cloneHead)
+	}
+	r.step("B 克隆之后 A 往 main 推了一个提交：B 的 clone 落后于远端的默认分支", err, fmt.Sprintf("clone %s，main %s", cloneHead, mainSHA))
+	if err != nil {
+		return
+	}
 
 	// A assigns a code Issue to B.
 	issuePath := func(id string) string { return fmt.Sprintf("%s/v1/projects/%s/issues/%s", projectAPI, appProject, id) }
@@ -814,6 +950,7 @@ func TestOrgCode(t *testing.T) {
 	}
 
 	// 开工.
+	startedAt := len(giteaRequests(t, cloud["CLOISTER_E2E_GITEA"]))
 	err = a.EditPanelTask(ctx, dailyPlugin, row.ID, map[string]any{"action": "start"})
 	var card boardCardView
 	if err == nil {
@@ -845,6 +982,65 @@ func TestOrgCode(t *testing.T) {
 		return
 	}
 
+	// The lead's worktree: from the remote's main, fetched with B's token.
+	var bases []string
+	err = waitFor(func() bool {
+		bases = bases[:0]
+		list, _ := a.Tasks.List(wsID)
+		for _, task := range list {
+			if task.Worktree != nil && task.Worktree.Path != "" {
+				bases = append(bases, task.Worktree.Base)
+			}
+		}
+		return len(bases) > 0
+	}, 2*time.Minute)
+	for _, b := range bases {
+		if err == nil && b != mainSHA {
+			err = fmt.Errorf("a task's worktree starts at %s, want the remote's main %s (B's clone was at %s)", b, mainSHA, cloneHead)
+		}
+	}
+	var reads []string
+	if err == nil {
+		byB := 0
+		for i, q := range giteaRequests(t, cloud["CLOISTER_E2E_GITEA"]) {
+			if !strings.Contains(q.Path, "git-upload-pack") {
+				continue
+			}
+			who := q.User
+			if who == "" && q.Auth {
+				who = "reader-token"
+			}
+			if i >= startedAt {
+				reads = append(reads, fmt.Sprintf("%s %s %d user=%q", q.Method, q.Path, q.Status, who))
+			}
+			switch {
+			case who == "" && err == nil:
+				// No credential, or one the stand-in Gitea does not know.
+				err = fmt.Errorf("the stand-in Gitea got an anonymous git read (request %d, 开工 at %d): %s %s %d", i, startedAt, q.Method, q.Path, q.Status)
+			case i >= startedAt && q.User == rig.bLogin && q.Status < 300:
+				if q.By != "token" {
+					err = fmt.Errorf("B's git read after 开工 bore B's %s, want the device's token", q.By)
+				}
+				byB++
+			}
+		}
+		if err == nil && byB == 0 {
+			err = errors.New("no git read of B's reached the stand-in Gitea after 开工: the base was not fetched with B's token")
+		}
+	}
+	if err == nil {
+		err = noCredential(rig.bLogin, rig.heldTokens(), map[string]string{
+			"B 的 .git/config": readFile(filepath.Join(rig.clone, ".git", "config")),
+			"插件的日志":           rig.logs(),
+			"decisions.jsonl": readFile(filepath.Join(cfg.DataDir, "logs", "decisions.jsonl")),
+		})
+	}
+	r.step("编码任务的 worktree 从远端 main 起（B 克隆之后的那个提交）：cloister 插件替 Alcove 用 B 的 Gitea 令牌 fetch，替身 Gitea 没收到匿名的读；令牌不在 B 的 .git/config、插件日志和 decisions.jsonl 里", err,
+		fmt.Sprintf("base %v；开工后的读 %s", bases, strings.Join(reads, "；")))
+	if err != nil {
+		return
+	}
+
 	// The coding task's push: issue-<id>, B's git, no force.
 	var head1, lastShow string
 	err = waitFor(func() bool {
@@ -864,35 +1060,9 @@ func TestOrgCode(t *testing.T) {
 	}
 	var receive []string
 	if err == nil {
-		var state struct {
-			Requests []struct {
-				Method string `json:"method"`
-				Path   string `json:"path"`
-				Status int    `json:"status"`
-				User   string `json:"user"`
-			} `json:"requests"`
-		}
-		gitea(http.MethodGet, "/_e2e/state", nil, &state)
-		// The stand-in refuses an anonymous push (401, as Gitea does); git
-		// then asks B's credential helper. Every push it took is bob's.
-		taken := 0
-		for _, q := range state.Requests {
-			if !strings.Contains(q.Path, "git-receive-pack") {
-				continue
-			}
-			receive = append(receive, fmt.Sprintf("%s %s %d user=%q", q.Method, q.Path, q.Status, q.User))
-			if q.Status < 300 {
-				taken++
-				if q.User != "bob" {
-					err = fmt.Errorf("a push the stand-in Gitea took was not B's (bob): %q", q.User)
-				}
-			}
-		}
-		if err == nil && taken == 0 {
-			err = errors.New("the stand-in Gitea took no git-receive-pack for the push")
-		}
+		receive, err = rig.pushes(t, startedAt)
 	}
-	r.step("计划 → 实现 → 审查通过后推到 "+branch+"：cloister 插件用成员本机的 git 推，替身 Gitea 拒绝匿名推送，收下的推送认证身份都是 B（bob）", err, fmt.Sprintf("head %s；%s", head1, strings.Join(receive, "；")))
+	r.step("计划 → 实现 → 审查通过后推到 "+branch+"：cloister 插件用 B 的 Gitea 令牌推，替身 Gitea 拒绝匿名推送，收下的推送认证身份都是 B 的账号、带的是令牌", err, fmt.Sprintf("head %s；%s", head1, strings.Join(receive, "；")))
 	if err != nil {
 		return
 	}
@@ -1007,7 +1177,7 @@ func TestOrgCode(t *testing.T) {
 	executor, tokens, err := rig.gatewayOnly(func(body string) bool {
 		return strings.Contains(body, "/poteto-mode") || strings.Contains(body, "你是独立审查者") || strings.Contains(body, "阶段：")
 	})
-	r.step("抓包：主理与审查发到网关的请求只带网关令牌，没有组织令牌（JWT）、插件的 refresh token 和 B 的 git 密码", err,
+	r.step("抓包：主理与审查发到网关的请求只带网关令牌，没有组织令牌（JWT）、插件的 refresh token 和 B 的 Gitea 令牌", err,
 		fmt.Sprintf("执行者请求 %d 个，令牌 %d 种", executor, tokens))
 	if err != nil {
 		return
@@ -1026,6 +1196,65 @@ func TestOrgCode(t *testing.T) {
 		err = errors.New("the lead's /poteto-mode reached the model without poteto-mode's SKILL.md")
 	}
 	r.step("组织工作区里的主理也拿到 pstack：/poteto-mode 带着 poteto-mode 的 SKILL.md 发到模型", err, fmt.Sprintf("带技能全文的请求 %d 个", loaded))
+}
+
+// giteaRequest is one request the stand-in Gitea took (GET /_e2e/state):
+// Auth when it bore the project reader's token, User the member whose Basic
+// credentials it bore.
+type giteaRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Status int    `json:"status"`
+	Auth   bool   `json:"auth"`
+	User   string `json:"user"`
+	By     string `json:"by"` // password, token or oauth
+}
+
+func giteaRequests(t *testing.T, giteaURL string) []giteaRequest {
+	var state struct {
+		Requests []giteaRequest `json:"requests"`
+	}
+	if _, err := adminCall(http.MethodGet, giteaURL+"/_e2e/state", "", nil, &state); err != nil {
+		t.Logf("stand-in Gitea state: %v", err)
+	}
+	return state.Requests
+}
+
+// memberForge is the Gitea login and token the cloister plugin keeps for
+// this device (<data dir>/cloister/state.json).
+func memberForge(dataDir string) (login, token string) {
+	var st struct {
+		Forge *struct {
+			Login string `json:"login"`
+			Token string `json:"token"`
+		} `json:"forge"`
+	}
+	b, err := os.ReadFile(filepath.Join(dataDir, "cloister", "state.json"))
+	if err != nil || json.Unmarshal(b, &st) != nil || st.Forge == nil {
+		return "", ""
+	}
+	return st.Forge.Login, st.Forge.Token
+}
+
+// noCredential says which of texts holds the member's Gitea token or its
+// Basic form, or git's extraHeader setting.
+func noCredential(login string, tokens []string, texts map[string]string) error {
+	for name, text := range texts {
+		if strings.Contains(strings.ToLower(text), "extraheader") {
+			return fmt.Errorf("%s holds an http.extraHeader", name)
+		}
+		for _, token := range tokens {
+			if strings.Contains(text, token) || strings.Contains(text, base64.StdEncoding.EncodeToString([]byte(login+":"+token))) {
+				return fmt.Errorf("%s holds B's Gitea token", name)
+			}
+		}
+	}
+	return nil
+}
+
+func readFile(path string) string {
+	b, _ := os.ReadFile(path)
+	return string(b)
 }
 
 type boardCardView struct {
