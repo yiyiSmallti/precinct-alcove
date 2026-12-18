@@ -63,6 +63,7 @@ func TestSkillSharePage(t *testing.T) {
 		tt.Frame()
 	}
 	ready := func() bool { return s.skills.share != nil && !s.skills.share.busy && s.artifacts.cfgLoaded }
+	click("更多操作")
 	click("分享技能")
 	until(t, tt, s, func() bool { return ready() && len(s.skills.share.rows) > 0 })
 	click("选择 local · Codex")
@@ -159,6 +160,7 @@ func TestSkillShareSecretAndDeepLink(t *testing.T) {
 		tt.Frame()
 	}
 	ready := func() bool { return s.skills.share != nil && !s.skills.share.busy && s.artifacts.cfgLoaded }
+	click("更多操作")
 	click("分享技能")
 	until(t, tt, s, func() bool { return ready() && len(s.skills.share.rows) > 0 })
 	click("选择 local · Codex")

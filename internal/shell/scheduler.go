@@ -189,7 +189,7 @@ func (s *Shell) schedulerSettings(c *ui.Context, pal *palette) {
 	}
 	db, err := s.App.Scheduler()
 	if err != nil {
-		settingsGroup(c, pal, tx("任务并发"), func() {
+		s.collapsibleGroup(c, pal, "other:scheduler", tx("任务并发"), "", true, func() {
 			warn(tx("打不开调度日志，派卡和插件任务先停着，每隔几秒会再试一次：") + describe(err))
 		})
 		return

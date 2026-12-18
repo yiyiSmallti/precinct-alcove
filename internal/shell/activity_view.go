@@ -289,7 +289,7 @@ func (s *Shell) activityView(c *ui.Context, pal *palette) {
 			unread++
 		}
 	}
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: tx("看板"), actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() {
 		s.boardTabs(c, pal)
 		if unread > 0 && button(c, btnSecondary, tx("全部已读")).Clicked() {
 			s.readAllFeed()

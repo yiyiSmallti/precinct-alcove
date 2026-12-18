@@ -74,7 +74,7 @@ func (s *Shell) openCloisterPage() {
 // handling as its settings entry. The plugin owns membership and updates.
 func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 	ct := s.settingsPage(cloisterPluginName, cloisterProjectsID)
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("连廊"), actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icOrgBoard) }, title: tx("连廊"), actions: func() {
 		if ct != nil && s.pluginForm(cloisterPluginName, *ct).busy {
 			ui.Spinner(c)
 		}
@@ -86,11 +86,11 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 		}
 	}})
 	if s.cloisterMember.State != "approved" {
-		emptyState(c, icBoard, c.Theme().Accent, tx("设备待审批"), tx("等待组织管理员批准这台设备。获批后会自动显示项目。"), nil)
+		emptyPage(c, icOrgBoard, c.Theme().Accent, tx("设备待审批"), tx("等待组织管理员批准这台设备。获批后会自动显示项目。"), nil)
 		return
 	}
 	if ct == nil {
-		emptyState(c, icBoard, c.Theme().Accent, tx("正在等待组织插件"), tx("如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。"), nil)
+		emptyPage(c, icOrgBoard, c.Theme().Accent, tx("正在等待组织插件"), tx("如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。"), nil)
 		return
 	}
 	w, _ := c.Size()

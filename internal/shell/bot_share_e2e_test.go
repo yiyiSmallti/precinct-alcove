@@ -148,8 +148,12 @@ func TestBotExportAndImportE2E(t *testing.T) {
 	until(t, ttB, sB, func() bool { return len(sB.bots.contacts) > 0 && !sB.bots.loading })
 	ttB.Frame()
 
-	if err := ttB.Click("导入 Bot"); err != nil {
-		t.Fatalf("click 导入 Bot: %v", err)
+	if err := ttB.Click("添加 Bot"); err != nil {
+		t.Fatalf("click 添加 Bot: %v", err)
+	}
+	ttB.Frame()
+	if err := ttB.Click("从 .alcovebot 文件导入 Bot"); err != nil {
+		t.Fatalf("choose 导入 Bot: %v", err)
 	}
 	until(t, ttB, sB, func() bool {
 		return sB.page == pageBotImport && len(sB.bots.imports) == 1 && !sB.bots.importing
@@ -204,8 +208,12 @@ func TestBotExportAndImportE2E(t *testing.T) {
 	until(t, ttC, sC, func() bool { return len(sC.bots.contacts) > 0 && !sC.bots.loading })
 	ttC.Frame()
 
-	if err := ttC.Click("导入 Bot"); err != nil {
-		t.Fatalf("click 导入 Bot on C: %v", err)
+	if err := ttC.Click("添加 Bot"); err != nil {
+		t.Fatalf("click 添加 Bot on C: %v", err)
+	}
+	ttC.Frame()
+	if err := ttC.Click("从 .alcovebot 文件导入 Bot"); err != nil {
+		t.Fatalf("choose 导入 Bot on C: %v", err)
 	}
 	until(t, ttC, sC, func() bool { return sC.page == pageBotImport && len(sC.bots.imports) == 1 })
 	ttC.Frame()

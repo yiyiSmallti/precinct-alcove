@@ -1,0 +1,266 @@
+{
+ "id": "cloister",
+ "type": "settings_page",
+ "title": "组织",
+ "sections": [
+  {
+   "title": "组织",
+   "description": "已加入组织（小林，设计部），本设备「小林的 Mac mini」已获组织管理员批准，已连接。",
+   "fields": [
+    {
+     "id": "server_url",
+     "type": "text",
+     "label": "组织服务地址",
+     "value": "https://org.example.com"
+    },
+    {
+     "id": "device_name",
+     "type": "text",
+     "label": "本设备名称",
+     "value": "小林的 Mac mini",
+     "help": "组织管理员审批时看到的名字"
+    },
+    {
+     "id": "leave",
+     "type": "button",
+     "label": "退出组织",
+     "help": "你所有设备都会退出组织，并删除各设备上的组织文件夹；没同步的修改会丢失。本机将删除：「季度报表」（/Users/lin/notes）。",
+     "style": "danger"
+    }
+   ]
+  },
+  {
+   "title": "日常助手",
+   "description": "组织里的日常助手同一时间只在一处运行。云端：主力；小林的 Mac mini（本机）：待命。",
+   "fields": [
+    {
+     "id": "bot_primary",
+     "type": "select",
+     "label": "主力环境",
+     "value": "cloud",
+     "options": [
+      {
+       "value": "cloud",
+       "label": "云端"
+      },
+      {
+       "value": "device",
+       "label": "本机"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "我的其他设备",
+   "description": "你在 Alcove 里配对过、完全信任的其他电脑。点「加入组织」就由本机担保它加入，不用邀请码，也不用管理员再批准。",
+   "fields": [
+    {
+     "id": "enroll:mbp",
+     "type": "button",
+     "label": "加入组织：「MacBook Pro」",
+     "style": "primary"
+    },
+    {
+     "id": "enroll:studio",
+     "type": "button",
+     "label": "「Mac Studio」已在组织里",
+     "disabled": true
+    },
+    {
+     "id": "enroll:old",
+     "type": "button",
+     "label": "加入组织：「旧电脑」",
+     "help": "离线：打开那台电脑上的 Alcove 后再试",
+     "disabled": true
+    },
+    {
+     "id": "peers_refresh",
+     "type": "button",
+     "label": "刷新设备列表"
+    }
+   ]
+  },
+  {
+   "title": "我的云环境",
+   "collapsible": true,
+   "description": "每个云环境最多 10 核、16 GiB。可创建多个环境并同时运行。",
+   "fields": [
+    {
+     "id": "env_name",
+     "type": "text",
+     "label": "环境名称",
+     "placeholder": "例如 日常开发"
+    },
+    {
+     "id": "env_cpu",
+     "type": "select",
+     "label": "CPU",
+     "options": [
+      "1 核",
+      "2 核"
+     ],
+     "value": "2 核"
+    },
+    {
+     "id": "env_memory",
+     "type": "select",
+     "label": "内存",
+     "options": [
+      "2 GiB",
+      "4 GiB"
+     ],
+     "value": "4 GiB"
+    },
+    {
+     "id": "env_save",
+     "type": "button",
+     "label": "保存云环境",
+     "help": "同名保存会更新配置，仅影响下次派发。"
+    },
+    {
+     "id": "env_remove:big",
+     "type": "button",
+     "label": "删除「大内存」 · 8 核 16 GiB"
+    }
+   ]
+  },
+  {
+   "title": "组织工作区",
+   "description": "组织备份文件夹只上传备份，退出组织后保留原文件夹。下面的删除规则只适用于组织工作区：组织工作区的模型调用走组织网关，内容同步到组织云端，可以派到云端运行。设为组织工作区后不能改回个人；退出组织、设备被撤销或离线超过组织允许的天数时，这个文件夹会从本机整个删除。",
+   "fields": [
+    {
+     "id": "sync:notes",
+     "type": "button",
+     "label": "同步「季度报表」",
+     "help": "组织工作区 · 内部 · 版本 12 · 本机持有写入权"
+    },
+    {
+     "id": "release:notes",
+     "type": "button",
+     "label": "交出写入权",
+     "help": "先同步本机的修改，再把写入权交出去，让你的其他设备或云端可以写；交出后本机只读"
+    },
+    {
+     "id": "task:notes",
+     "type": "text",
+     "label": "派到云端：要完成的任务",
+     "placeholder": "例如：把 data/ 下的报表汇总成季度报告"
+    },
+    {
+     "id": "tier:notes",
+     "type": "select",
+     "label": "云环境",
+     "value": "standard",
+     "options": [
+      {
+       "value": "standard",
+       "label": "标准 · 1 核 2 GiB"
+      },
+      {
+       "value": "large",
+       "label": "大 · 4 核 8 GiB"
+      }
+     ]
+    },
+    {
+     "id": "dispatch:notes",
+     "type": "button",
+     "label": "派到云端",
+     "help": "先同步，再把写入权交给云端任务；任务暂停或结束后结果自动拉回本机",
+     "style": "primary"
+    },
+    {
+     "id": "repo:web",
+     "type": "button",
+     "label": "代码工作区「官网」",
+     "help": "仓库 acme/web · /Users/lin/web · 本机执行这个仓库的代码类 Issue，分支用你本机的 git 凭据推送；不同步到组织"
+    },
+    {
+     "id": "mark:a",
+     "type": "select",
+     "label": "发票整理",
+     "value": "",
+     "options": [
+      {
+       "value": "",
+       "label": "个人工作区"
+      },
+      {
+       "value": "new:internal",
+       "label": "设为组织工作区（内部）"
+      },
+      {
+       "value": "new:confidential",
+       "label": "设为组织工作区（机密）"
+      }
+     ],
+     "help": "/Users/lin/发票整理 · 选好用途后点下面的「转为组织用途」"
+    },
+    {
+     "id": "mark_apply:a",
+     "type": "button",
+     "label": "转为组织用途",
+     "help": "按上面选的用途转换「发票整理」。转换后不能改回个人；退出组织或被移出时，会删除这个文件夹本身（/Users/lin/发票整理）",
+     "style": "danger"
+    },
+    {
+     "id": "mark:b",
+     "type": "select",
+     "label": "读书笔记",
+     "value": "",
+     "options": [
+      {
+       "value": "",
+       "label": "个人工作区"
+      },
+      {
+       "value": "new:internal",
+       "label": "设为组织工作区（内部）"
+      },
+      {
+       "value": "new:confidential",
+       "label": "设为组织工作区（机密）"
+      }
+     ],
+     "help": "/Users/lin/读书笔记 · 选好用途后点下面的「转为组织用途」"
+    },
+    {
+     "id": "mark_apply:b",
+     "type": "button",
+     "label": "转为组织用途",
+     "help": "按上面选的用途转换「读书笔记」。转换后不能改回个人；退出组织或被移出时，会删除这个文件夹本身（/Users/lin/读书笔记）",
+     "style": "danger"
+    },
+    {
+     "id": "mark:c",
+     "type": "select",
+     "label": "旅行计划",
+     "value": "",
+     "options": [
+      {
+       "value": "",
+       "label": "个人工作区"
+      },
+      {
+       "value": "new:internal",
+       "label": "设为组织工作区（内部）"
+      },
+      {
+       "value": "new:confidential",
+       "label": "设为组织工作区（机密）"
+      }
+     ],
+     "help": "/Users/lin/旅行计划 · 选好用途后点下面的「转为组织用途」"
+    },
+    {
+     "id": "mark_apply:c",
+     "type": "button",
+     "label": "转为组织用途",
+     "help": "按上面选的用途转换「旅行计划」。转换后不能改回个人；退出组织或被移出时，会删除这个文件夹本身（/Users/lin/旅行计划）",
+     "style": "danger"
+    }
+   ]
+  }
+ ]
+}

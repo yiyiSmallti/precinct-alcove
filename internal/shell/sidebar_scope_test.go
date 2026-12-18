@@ -49,10 +49,8 @@ func TestSidebarScope(t *testing.T) {
 		}
 	}
 	check(true, true)
-	click("任务视图")
 	click("个人任务")
 	check(true, false)
-	click("任务视图")
 	click("组织任务")
 	check(false, true)
 	click("工作区管理")
@@ -81,10 +79,8 @@ func TestSidebarScope(t *testing.T) {
 	}
 	tt.Frame()
 	check(false, true)
-	click("任务视图")
 	click("个人任务")
 	check(true, false)
-	click("任务视图")
 	click("全部任务")
 	check(true, true)
 }
@@ -272,5 +268,50 @@ func TestComposerAddPersonalFolder(t *testing.T) {
 	defer s.mu.Unlock()
 	if v.draft != "保留草稿" {
 		t.Fatal("old draft changed")
+	}
+}
+
+// With an organization the switch to it stands in the sidebar, and takes an
+// empty new task along; what is typed stays where it is.
+func TestScopeSwitch(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 832)
+	s.mu.Lock()
+	s.workspaces = []workspace.Workspace{{ID: "personal", Name: "个人开发", Dir: t.TempDir()}}
+	s.focus("personal")
+	s.mu.Unlock()
+	tt.Frame()
+	if _, ok := tt.Find("组织任务"); ok {
+		t.Fatal("a switch with no organization to switch to")
+	}
+	s.mu.Lock()
+	s.workspaces = append(s.workspaces, workspace.Workspace{ID: "team", Name: "团队协作", Dir: t.TempDir(), Owner: "cloister"})
+	s.mu.Unlock()
+	tt.Frame()
+	page := func() string { s.mu.Lock(); defer s.mu.Unlock(); return s.page }
+	boardClick(t, tt, "组织任务")
+	if got := page(); got != pageWS+"team" {
+		t.Fatalf("the empty new task stayed at %q", got)
+	}
+	boardClick(t, tt, "个人任务")
+	if got := page(); got != pageWS+"personal" {
+		t.Fatalf("and did not come back: %q", got)
+	}
+	s.mu.Lock()
+	s.view("personal").draft = "还没写完"
+	s.mu.Unlock()
+	tt.Frame()
+	boardClick(t, tt, "组织任务")
+	if got := page(); got != pageWS+"personal" {
+		t.Fatalf("a draft was left for %q", got)
+	}
+	s.mu.Lock()
+	s.workspaces = s.workspaces[:1]
+	s.mu.Unlock()
+	tt.Frame()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.scope != scopeAll {
+		t.Fatal("narrowed to an organization that is gone")
 	}
 }

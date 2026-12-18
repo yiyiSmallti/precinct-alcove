@@ -222,22 +222,53 @@ func hostOf(addr string) string {
 // otherSettings is the 通用 settings tab: core preferences up front, with
 // assistant identity and advanced/diagnostic options collapsed.
 func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
 	s.joinOrganizationSettings(c, pal)
-	s.schedulerSettings(c, pal)
-	s.cliSettings(c, pal)
-	s.projectSecretsSettings(c, pal)
-	s.voiceSettings(c, pal)
-	s.chatLinkSettings(c, pal)
-	s.updatesView(c, pal)
+	s.foldGroup(c, pal, tx("任务与自动化"), func() {
+		s.schedulerSettings(c, pal)
+		s.cliSettings(c, pal)
+		if s.App != nil {
+			s.automationDefaults(c, pal)
+		}
+		s.projectSecretsSettings(c, pal)
+	})
 	s.backgroundView(c, pal)
-	s.editorSettings(c, pal)
-	s.editorExtraSettings(c, pal)
-	s.openWithSettings(c, pal)
-	s.moreSettings(c, pal)
+	s.updatesView(c, pal)
+	s.foldGroup(c, pal, tx("对话与记录"), func() {
+		s.soulFold(c, pal)
+		s.voiceSettings(c, pal)
+		s.chatLinkSettings(c, pal)
+		if s.App != nil && !s.isRemote() {
+			s.historySettings(c, pal)
+			s.artifactSettings(c, pal)
+		}
+	})
+	s.foldGroup(c, pal, tx("文件与编辑器"), func() {
+		s.editorSettings(c, pal)
+		s.editorExtraSettings(c, pal)
+		s.openWithSettings(c, pal)
+	})
+	emulator, computer := s.emulatorHere(), s.computerSettingsShown()
+	if s.App != nil && (emulator || computer) {
+		s.foldGroup(c, pal, tx("模拟器与电脑操作"), func() {
+			if emulator {
+				s.emulatorSettings(c, pal)
+			}
+			if computer {
+				s.computerSettings(c, pal)
+			}
+		})
+	}
+	s.foldGroup(c, pal, tx("维护与帮助"), func() {
+		s.guidanceSettings(c, pal)
+		s.advancedSettings(c, pal)
+		s.uninstallSettings(c, pal)
+	})
+}
 
+// soulFold is who the main Bot is, on the 通用 page.
+func (s *Shell) soulFold(c *ui.Context, pal *palette) {
 	soulSummary := tx("内置默认")
 	if s.soul.Custom {
 		soulSummary = tx("已自定义")
@@ -245,7 +276,11 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	s.collapsibleGroup(c, pal, "other:soul", s.agentName()+tx(" · 身份与气质"), soulSummary, false, func() {
 		s.soulRows(c, pal)
 	})
+}
 
+// advancedSettings is the proxy, the diagnostics and the default folder.
+func (s *Shell) advancedSettings(c *ui.Context, pal *palette) {
+	t := c.Theme()
 	proxySummary := tx("代理：跟随系统")
 	switch s.settings.NetworkProxy.Mode {
 	case "manual":
@@ -298,8 +333,6 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 		s.updateSourceRow(c, pal)
 		s.layerRows(c, pal)
 	})
-	s.guidanceSettings(c, pal)
-	s.uninstallSettings(c, pal)
 }
 
 func clip(s string, n int) string {

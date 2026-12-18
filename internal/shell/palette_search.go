@@ -136,7 +136,7 @@ func (p *paletteState) chooseResult(in ui.Element, list []command) {
 }
 
 func (s *Shell) paletteActions() []command {
-	out := []command{{key: "shortcuts", title: tx("键盘快捷键"), alias: "快捷键一览 shortcut keybindings", icon: icGear, run: func() { s.jumpSetting(tabShortcuts, "", "") }}}
+	out := []command{{key: "shortcuts", title: tx("键盘快捷键"), alias: "快捷键一览 shortcut keybindings", icon: icKeyboard, run: func() { s.jumpSetting(tabShortcuts, "", "") }}}
 	v := s.pageView()
 	for _, d := range windowShortcuts {
 		switch d.id {

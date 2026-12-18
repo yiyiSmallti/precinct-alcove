@@ -258,12 +258,14 @@ func (s *Shell) skillsView(c *ui.Context, pal *palette) {
 		if st.newScope == 1 {
 			scope = app.SkillPersonal
 		}
-		if button(c, btnSecondary, tx("分发与 Git")).Clicked() {
-			s.openSkillDistribution(nil)
-		}
-		if button(c, btnSecondary, tx("分享")).Label(tx("分享技能")).Clicked() {
-			s.openSkillShare(shareTabSend, nil)
-		}
+		iconButton(c, pal, icMore, tx("更多操作"), false).PopoverMenuButton(func(m *ui.Menu) {
+			if m.Item(tx("分享技能")).Chosen() {
+				s.openSkillShare(shareTabSend, nil)
+			}
+			if m.Item(tx("分发与 Git")).Chosen() {
+				s.openSkillDistribution(nil)
+			}
+		})
 		s.importButton(c, pal, scope)
 		if button(c, btnPrimary, tx("新建")).Clicked() && !st.newBusy {
 			st.creating, st.newErr = true, ""
@@ -438,12 +440,10 @@ func (s *Shell) skillsDetail(c *ui.Context, pal *palette) {
 		}
 	}
 	if sk == nil {
-		ui.Column(c).Grow(1).Basis(0).Children(func() {
-			emptyState(c, icSparkle, t.Accent, tx("选一个技能"), tx("左边列出这个工作区能用的技能；点开一个可以看它的文件，停用它，或删掉它。"), func() {
-				if button(c, btnSecondary, tx("新建技能")).Clicked() {
-					st.creating, st.newErr = true, ""
-				}
-			})
+		emptyPage(c, icSparkle, t.Accent, tx("选一个技能"), tx("左边列出这个工作区能用的技能；点开一个可以看它的文件，停用它，或删掉它。"), func() {
+			if button(c, btnSecondary, tx("新建技能")).Clicked() {
+				st.creating, st.newErr = true, ""
+			}
 		})
 		return
 	}
@@ -737,17 +737,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 
 // importButton is 导入: a folder with a skill, a .zip of one, or a link.
 func (s *Shell) importButton(c *ui.Context, pal *palette, scope string) {
-	t := c.Theme()
-	btn := ui.Row(c).Key("skill-import").Height(btnS.h).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
-		Border(1, pal.edge).Cursor(ui.CursorPointer).Focusable().Label(tx("导入技能")).Transition(fade)
-	if btn.Hovered() {
-		btn.Background(pal.hover)
-	}
-	btn.Children(func() {
-		ui.Text(c, tx("导入")).FontSize(btnS.font)
-		ui.Icon(c, icChevron).Size(12, 12).TextColor(t.TextMuted)
-	})
-	btn.PopoverMenuButton(func(m *ui.Menu) { s.skillImportMenu(m, scope) })
+	menuButton(c, pal, "skill-import", tx("导入"), tx("导入技能"), func(m *ui.Menu) { s.skillImportMenu(m, scope) })
 }
 
 // skillImportMenu is the import choices of the page.

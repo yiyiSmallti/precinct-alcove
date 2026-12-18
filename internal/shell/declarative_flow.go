@@ -303,7 +303,8 @@ func (s *Shell) schemaButton(c *ui.Context, plugin, id string, f *settingsForm, 
 			label = fmt.Sprintf(tx("确认%s"), label)
 		}
 	}
-	if !pushButton(c, level, sz, label, !f.busy, tintNone).Key(fd.ID).Clicked() || f.busy {
+	on := !f.busy && !fd.Disabled
+	if !pushButton(c, level, sz, label, on, tintNone).Key(fd.ID).Clicked() || !on {
 		return
 	}
 	if style == "danger" && f.confirm != fd.ID {

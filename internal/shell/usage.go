@@ -45,7 +45,7 @@ func (s *Shell) usageSettings(c *ui.Context, pal *palette) {
 	}
 	rep := s.usage.report
 	if rep.Total.Total == 0 {
-		emptyState(c, icList, pal.done, tx("还没有用量记录"), tx("任务跑过、模型回复之后，这里按天记下用掉的 token，按工作区排行。"), nil)
+		emptyState(c, icChart, pal.done, tx("还没有用量记录"), tx("任务跑过、模型回复之后，这里按天记下用掉的 token，按工作区排行。"), nil)
 		return
 	}
 	s.usageHead(c, pal, rep)

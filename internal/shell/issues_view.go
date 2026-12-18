@@ -393,6 +393,17 @@ func (s *Shell) issueListPane(c *ui.Context, pal *palette) {
 	}
 }
 
+// issueStateImplied reports whether the list's state filter already says what
+// its state tag would: a platform with only open and closed adds nothing to
+// a list of one of them, while a status of its own (Jira, Linear) does.
+func issueStateImplied(it issues.Issue, filter string) bool {
+	switch it.Provider {
+	case issues.ProviderGitHub, issues.ProviderGitLab, issues.ProviderGitea:
+		return it.IsClosed() && filter == "closed" || !it.IsClosed() && filter == "open"
+	}
+	return false
+}
+
 func (s *Shell) issueRow(c *ui.Context, pal *palette, it issues.Issue, sel bool) {
 	key := issueKeyOf(it)
 	row := ui.Row(c).Key("issue:"+it.Repo+":"+key).Padding(8, 12).Gap(8).AlignItems(ui.Start).Radius(radL).
@@ -418,7 +429,7 @@ func (s *Shell) issueRow(c *ui.Context, pal *palette, it issues.Issue, sel bool)
 				ui.Text(c, it.Title).FontSize(13.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				if st := it.StateLabel(); st != "" {
+				if st := it.StateLabel(); st != "" && !issueStateImplied(it, s.issues.filter.state) {
 					tag(c, pal, st)
 				}
 				small := func(text string) {

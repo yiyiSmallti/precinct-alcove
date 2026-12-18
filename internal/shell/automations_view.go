@@ -409,7 +409,7 @@ func (s *Shell) automationRow(c *ui.Context, pal *palette, at app.Automation, la
 		if smallButton(c, btnGhost, tx("历史")).Tooltip(tx("查看运行历史")).Clicked() {
 			s.toggleAutoHistory(at)
 		}
-		if smallButton(c, btnGhost, txAs("改", "edit")).Tooltip(tx("编辑 ") + at.Name).Clicked() {
+		if smallButton(c, btnGhost, tx("编辑")).Tooltip(tx("编辑 ") + at.Name).Clicked() {
 			s.editAutomation(at)
 		}
 	})

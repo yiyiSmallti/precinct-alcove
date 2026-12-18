@@ -92,6 +92,7 @@ type Shell struct {
 	preparing     bool   // 最近会话's workspace is being added on first start
 	scratchBusy   bool   // 最近会话 is moving to another folder
 	diagBusy      bool
+	foldRows      bool // a foldGroup is being drawn: its groups are rows of one card
 	// confirmDefaultFull is set while making 完全放行 the default for new
 	// tasks waits for the user's confirmation.
 	confirmDefaultFull bool

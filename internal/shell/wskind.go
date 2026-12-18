@@ -65,7 +65,7 @@ const addOrgFolder = "添加组织备份文件夹…"
 // cloud of a folder it shares.
 func pluginIcon(plugin string) *ui.SVG {
 	if plugin == cloisterPluginName {
-		return icBoard
+		return icOrgBoard
 	}
 	return icPuzzle
 }
