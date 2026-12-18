@@ -168,6 +168,9 @@ func (a *App) makeBot(ctx context.Context, maker string, raw json.RawMessage) (a
 	case "status":
 		return a.makeStatus(q.ID)
 	}
+	if q.Op == "open" && q.ID == "" {
+		return nil, a.openWhich("open 要写 id")
+	}
 	if err := bots.ValidID(q.ID); err != nil {
 		return nil, makeErr("%v", err)
 	}
@@ -485,6 +488,24 @@ func (a *App) logSpec(maker string, ev specEvent) error {
 
 // ---- open (维护)
 
+// openWhich is an op=open error that says which bots there are to open:
+// the owner names a bot, not its id (a live Loom guessed three ids before it
+// found 周报助手's).
+func (a *App) openWhich(why string) error {
+	var here []string
+	if list, err := a.Bots.List(); err == nil {
+		for _, b := range list {
+			if b.Home == a.Identity.ID && b.Source != bots.SourceFirstParty && !strings.HasPrefix(b.ID, bots.TrialPrefix) {
+				here = append(here, fmt.Sprintf("%s（%s）", b.ID, b.Name))
+			}
+		}
+	}
+	if len(here) == 0 {
+		return makeErr("%s", why)
+	}
+	return makeErr("%s。本机能改的 bot（id 和名字）：%s", why, strings.Join(here, "、"))
+}
+
 func (a *App) makeOpen(maker, id string) (any, error) {
 	if id == maker {
 		return nil, makeErr("Loom 不改自己")
@@ -502,20 +523,7 @@ func (a *App) makeOpen(maker, id string) (any, error) {
 	}
 	st, err := a.Workshop.Open(id, maker, a.now())
 	if errors.Is(err, bots.ErrNotFound) {
-		// The owner names a bot, not its id: a live Loom guessed three ids
-		// before it found 周报助手's.
-		var here []string
-		if list, err := a.Bots.List(); err == nil {
-			for _, b := range list {
-				if b.Home == a.Identity.ID && b.Source != bots.SourceFirstParty && !strings.HasPrefix(b.ID, bots.TrialPrefix) {
-					here = append(here, fmt.Sprintf("%s（%s）", b.ID, b.Name))
-				}
-			}
-		}
-		if len(here) == 0 {
-			return nil, makeErr("联系人里没有住在本机的 %q", id)
-		}
-		return nil, makeErr("联系人里没有住在本机的 %q。本机能改的 bot（id 和名字）：%s", id, strings.Join(here, "、"))
+		return nil, a.openWhich(fmt.Sprintf("联系人里没有住在本机的 %q", id))
 	}
 	if err != nil {
 		return nil, err
