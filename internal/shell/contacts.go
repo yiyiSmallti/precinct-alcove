@@ -1637,7 +1637,7 @@ func (s *Shell) botConfirmCard(c *ui.Context, pal *palette, pg bots.Page, import
 							if it.Tick != "" {
 								on := ticks[it.Tick]
 								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-									if toggle(c, &on).Changed() {
+									if toggle(c, &on).Label(tx("允许它不问就做")).Changed() {
 										ticks[it.Tick] = on
 									}
 									ui.Text(c, tx("允许它不问就做")).FontSize(12).TextColor(t.TextMuted)

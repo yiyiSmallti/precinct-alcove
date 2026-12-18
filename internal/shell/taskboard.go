@@ -946,8 +946,12 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 // page's own rows (stepRow), so the two read alike.
 func (s *Shell) previewTranscript(c *ui.Context, pal *palette, r taskRow, lines []previewLine) {
 	var ch changes
+	md := pal.md
 	if r.tk != nil {
 		ch = r.tk.changes()
+		if r.v != nil {
+			md = s.previewMarkdown(pal, r.v, r.tk)
+		}
 	}
 	for i := 0; i < len(lines); i++ {
 		ln := lines[i]
@@ -968,13 +972,13 @@ func (s *Shell) previewTranscript(c *ui.Context, pal *palette, r taskRow, lines 
 		if ln.user {
 			ui.Row(c).Key(fmt.Sprintf("preview:%d", i)).Justify(ui.End).Children(func() {
 				fadeBlock(ui.Column(c).MaxWidthPercent(85).Padding(8, 12).Radius(radL).Background(pal.hover)).Children(func() {
-					markdown.View(c, ln.text, pal.md)
+					markdown.View(c, ln.text, md)
 				})
 			})
 			continue
 		}
 		fadeBlock(ui.Column(c).Key(fmt.Sprintf("preview:%d", i))).Children(func() {
-			markdown.View(c, ln.text, pal.md)
+			markdown.View(c, ln.text, md)
 		})
 	}
 }

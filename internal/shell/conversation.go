@@ -2634,7 +2634,7 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 		}
 		options := func(streaming bool) *markdown.Options {
 			return &markdown.Options{Theme: pal.md.Theme, Extensions: pal.md.Extensions,
-				OnLink: pal.md.OnLink, LoadImage: markdown.FileImages(dir), Code: s.replyBlocks(pal, draft, streaming)}
+				OnLink: s.replyLink(pal.md.OnLink, v, dir), LoadImage: markdown.FileImages(dir), Code: s.replyBlocks(pal, draft, streaming)}
 		}
 		tk.md, tk.liveMD = options(false), options(true)
 		tk.mdBase, tk.mdDir = pal.md, dir

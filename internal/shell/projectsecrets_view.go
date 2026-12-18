@@ -356,7 +356,7 @@ func (s *Shell) projectSecretFormView(c *ui.Context, pal *palette, wsID string) 
 				prefRow(c, pal, tx("必填"), tx("解析失败时是否阻止任务和终端启动"), func() {
 					row := ui.Row(c).Gap(8).AlignItems(ui.Center)
 					row.Children(func() {
-						toggle(c, &f.required)
+						toggle(c, &f.required).Label(tx("必填"))
 						ui.Text(c, tx("必须能解析到值")).FontSize(12.5).TextColor(t.TextMuted)
 					})
 				})

@@ -70,7 +70,7 @@ func (s *Shell) costPage(c *ui.Context, pal *palette) {
 	s.collapsibleGroup(c, pal, "cli-prices", tx("更新单价"), tx("美元 / 百万 token"), false, func() {
 		prefRow(c, pal, tx("模型 ID"), "", func() {
 			textField(c, pal, &u.priceModel, btnM, true).Grow(1).Label(tx("计价模型"))
-			if smallButton(c, btnGhost, tx("读取单价")).Clicked() {
+			if smallUsableButton(c, btnGhost, tx("读取单价"), strings.TrimSpace(u.priceModel) != "").Clicked() {
 				s.fillPrice(u.priceModel)
 			}
 		})
@@ -129,6 +129,7 @@ func (s *Shell) fillPrice(model string) {
 	r, ok := u.prices.Lookup(model, 0)
 	u.priceFields = [5]string{}
 	if !ok {
+		s.notice = tx("没有这个模型的单价，请自己填写")
 		return
 	}
 	for i, val := range []float64{r.Input, r.Output, r.Read, r.Write, r.Hour} {

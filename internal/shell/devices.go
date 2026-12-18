@@ -1634,7 +1634,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 		allow := !s.settings.Remote.Disabled
 		prefRow(c, pal, tx("允许远程控制本机"), "", func() {
-			if toggle(c, &allow).Changed() {
+			if toggle(c, &allow).Label(tx("允许远程控制本机")).Changed() {
 				st := s.settings
 				st.Remote.Disabled = !allow
 				s.settings = st

@@ -118,7 +118,7 @@ func (s *Shell) issueSourceFormCard(c *ui.Context, pal *palette, f *issueSourceF
 			})
 		}
 		if info.SupportsServer {
-			formField(c, tx("自建服务器"), tx("打开后按 Jira Server / Data Center 连接，用个人访问令牌"), narrow, func() { toggle(c, &f.jiraServer) })
+			formField(c, tx("自建服务器"), tx("打开后按 Jira Server / Data Center 连接，用个人访问令牌"), narrow, func() { toggle(c, &f.jiraServer).Label(tx("自建服务器")) })
 		}
 		formField(c, tx("服务地址"), tx("自建或企业版填自己的地址；换地址要重新填令牌"), narrow, func() {
 			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {

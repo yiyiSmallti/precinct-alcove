@@ -12,7 +12,7 @@ func (s *Shell) webClientSettings(c *ui.Context, pal *palette) {
 		info, on := s.App.WebClientInfo()
 		prefRow(c, pal, tx("在本机和局域网提供网页"), tx("仅本次运行有效。关闭后立即断开网页连接。"), func() {
 			enabled := on
-			if toggle(c, &enabled).Changed() {
+			if toggle(c, &enabled).Label(tx("在本机和局域网提供网页")).Changed() {
 				s.remote.webError = ""
 				if enabled {
 					if err := s.App.StartWebClient(mesh.RoleReadOnly); err != nil {

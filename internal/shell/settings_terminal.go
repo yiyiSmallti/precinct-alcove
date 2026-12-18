@@ -276,7 +276,7 @@ func (f *terminalForm) look() {
 				}
 				return nil
 			}).Placeholder(ph)
-			if iconButton(c, pal, icClose, tx("还原该颜色"), false).Clicked() {
+			if p.Colors[key] != "" && iconButton(c, pal, icClose, tx("还原该颜色"), false).Clicked() {
 				delete(d.text, "color:"+key)
 				f.set(func(p *termconfig.Config) { delete(p.Colors, key) })
 			}
