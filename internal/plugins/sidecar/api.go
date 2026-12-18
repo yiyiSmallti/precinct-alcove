@@ -145,8 +145,12 @@ type BotInfo struct {
 	// Coding marks the coding bot (编码 and its organisation instance):
 	// its cards are coding tasks (ADR 0011), the worktree on the device
 	// the card's workspace is on.
-	Coding bool     `json:"coding,omitempty"`
-	Assign []string `json:"-"`
+	Coding bool `json:"coding,omitempty"`
+	// Executors is bot.json's hands.executors: the runtimes its owner let it
+	// hand work to (the panel's 可交给). Empty leaves the choice to the
+	// brain among every ready runtime, as before.
+	Executors []string `json:"executors,omitempty"`
+	Assign    []string `json:"-"`
 	// Permissions carries what the brain needs of them (assign).
 	Permissions struct {
 		Assign []string `json:"assign"`

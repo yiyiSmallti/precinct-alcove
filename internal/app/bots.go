@@ -424,6 +424,7 @@ func botInfo(b bots.Bot) sidecar.BotInfo {
 	info := sidecar.BotInfo{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Source: b.Source, Home: b.Home, Dir: b.Dir, Persona: b.Persona(), Triggers: b.Triggers}
 	info.Permissions.Assign = append([]string{}, b.Permissions.Assign...)
 	info.Tools = append([]string{}, b.Tools...)
+	info.Executors = append([]string{}, b.Hands.Executors...)
 	return info
 }
 
