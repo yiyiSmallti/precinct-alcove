@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/sched"
 )
 
@@ -102,7 +103,7 @@ func (a *App) savePRMerges(m map[string]PRMerge) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(a.prMergeFile(), b)
+	return fsutil.WriteFile(a.prMergeFile(), b, 0o600)
 }
 
 // SetPRMerge has Alcove merge q's request once its checks pass, or, with

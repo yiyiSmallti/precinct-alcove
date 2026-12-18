@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -121,13 +122,7 @@ func (a *App) saveGrantsLocked() error {
 	if err != nil {
 		return err
 	}
-	path := a.Layout.TaskGrants()
-	os.MkdirAll(filepath.Dir(path), 0o700)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsutil.WriteFile(a.Layout.TaskGrants(), b, 0o600)
 }
 
 // SessionSource is the plugin that started a session of a workspace: the

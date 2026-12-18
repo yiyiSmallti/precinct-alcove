@@ -45,6 +45,8 @@ jobs:
           done
       - name: i18n catalogs
         run: go run ./tools/i18n check
+      - name: code rules
+        run: go run ./tools/codelint
 
   # internal/shell and internal/app take about 3.5 and 3 minutes alone;
   # split so they run side by side and a flaky test reruns only its shard.
