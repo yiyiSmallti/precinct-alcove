@@ -1389,8 +1389,8 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	if err != nil {
 		return nil, err
 	}
-	rc.botModel = pick
-	if pick != nil {
+	if pick != nil { // else the task's own model (usePick) stays
+		rc.botModel = pick
 		rc.routeGeneration += "git:" + pick.Credential + ":" + pick.Model
 	}
 	if !botExecutor(ctx) {
