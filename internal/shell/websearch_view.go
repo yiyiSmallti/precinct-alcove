@@ -139,7 +139,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 				}
 			}
 			prefRowKey(c, pal, "model:websearch:model", tx("搜索用的模型"), "", func() {
-				textField(c, pal, &f.model, btnM, true).Placeholder(def).Grow(1)
+				textField(c, pal, &f.model, btnM, true).Placeholder(def).Width(prefFieldW).Shrink(1).MinWidth(0)
 				if strings.TrimSpace(f.model) != cur.Model && button(c, btnSecondary, tx("保存")).Clicked() {
 					st := s.settings
 					st.WebSearch.Model = strings.TrimSpace(f.model)
@@ -163,7 +163,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 				}()
 			}
 			prefRowKey(c, pal, "model:websearch:key", tx("API 密钥"), hint, func() {
-				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + tx(" 的 API 密钥")).Grow(1)
+				textField(c, pal, &f.key, btnM, true).Password().Placeholder(api.Name + tx(" 的 API 密钥")).Width(prefFieldW).Shrink(1).MinWidth(0)
 				if strings.TrimSpace(f.key) != "" && button(c, btnSecondary, tx("保存")).Clicked() {
 					key := strings.TrimSpace(f.key)
 					f.key, f.confirmDrop = "", false
@@ -185,7 +185,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 				}
 			})
 			prefRowKey(c, pal, "model:websearch:url", tx("接口地址"), "", func() {
-				textField(c, pal, &f.baseURL, btnM, true).Placeholder(api.Base).Grow(1)
+				textField(c, pal, &f.baseURL, btnM, true).Placeholder(api.Base).Width(prefFieldW).Shrink(1).MinWidth(0)
 				if strings.TrimSpace(f.baseURL) != cur.BaseURL && button(c, btnSecondary, tx("保存")).Clicked() {
 					st := s.settings
 					st.WebSearch.BaseURL = strings.TrimRight(strings.TrimSpace(f.baseURL), "/")
@@ -193,7 +193,7 @@ func (s *Shell) webSearchSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		}
-		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
 			case f.problem != "":
 				ui.Text(c, f.problem+tx("。请重新选择可用的搜索方式；DeepSeek 自带搜索仅 Index 可用。")).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)

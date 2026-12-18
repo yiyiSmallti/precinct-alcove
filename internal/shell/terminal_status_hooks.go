@@ -177,15 +177,9 @@ func (s *Shell) statusHookSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	st := &s.statusHooks
 	on := s.hookPolicy("").AllOn
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Text(c, tx("终端状态钩子")).FontSize(13).Bold().Padding(0, 2)
-		cardBox(c, pal, cardPlain).Children(func() {
-			ui.Row(c).Key("status-hooks:all").Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					ui.Text(c, tx("自动安装并维护状态钩子")).FontSize(13.5).FontWeight(600)
-					ui.Text(c, tx("在 Alcove 里打开 Gemini CLI、Qwen Code、Cursor 等终端 Agent 时，在它们的配置里写入状态钩子，用来分辨运行中、等你确认、等你输入、本轮结束和出错；被删了下次自动补上。只改 Alcove 自己写的条目，改前备份。关掉后会卸掉，不再自动补。")).
-						FontSize(12).TextColor(t.TextMuted)
-				})
+	settingsGroup(c, pal, tx("终端状态钩子"), func() {
+		plainRow(c, pal, tx("自动安装并维护状态钩子"), "", func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if st.busy {
 					ui.Spinner(c).Size(12, 12).TextColor(t.TextMuted)
 				}
@@ -193,19 +187,19 @@ func (s *Shell) statusHookSettings(c *ui.Context, pal *palette) {
 					s.setStatusHooks("", on)
 				}
 			})
-			for _, program := range termsess.StatusPrograms() {
-				p := s.hookPolicy(program)
-				if p.Problem == "" || !p.On() {
-					continue
-				}
-				ui.Row(c).Key("status-hooks:problem:"+program).Padding(8, 16).Gap(8).AlignItems(ui.Center).
-					BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-					ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Warning).Shrink(0)
-					ui.Text(c, fmt.Sprintf(tx("%s 的状态钩子没装上：%s 里有不是 Alcove 写的、无法安全合并的内容（%s），Alcove 没有改动它。"),
-						hookAgentTitle(program), shortHomePaths(p.File), tx(p.Problem))).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).Selectable()
-				})
+		}).Key("status-hooks:all").Tooltip(tx("在 Alcove 里打开 Gemini CLI、Qwen Code、Cursor 等终端 Agent 时，在它们的配置里写入状态钩子，用来分辨运行中、等你确认、等你输入、本轮结束和出错；被删了下次自动补上。只改 Alcove 自己写的条目，改前备份。关掉后会卸掉，不再自动补。"))
+		for _, program := range termsess.StatusPrograms() {
+			p := s.hookPolicy(program)
+			if p.Problem == "" || !p.On() {
+				continue
 			}
-		})
+			ui.Row(c).Key("status-hooks:problem:"+program).Padding(8, 0).Gap(8).AlignItems(ui.Center).
+				BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Warning).Shrink(0)
+				ui.Text(c, fmt.Sprintf(tx("%s 的状态钩子没装上：%s 里有不是 Alcove 写的、无法安全合并的内容（%s），Alcove 没有改动它。"),
+					hookAgentTitle(program), shortHomePaths(p.File), tx(p.Problem))).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).Selectable()
+			})
+		}
 		if st.err != "" {
 			errorNote(c, st.err)
 		}

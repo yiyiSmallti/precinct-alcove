@@ -47,8 +47,10 @@ func TestInterfaceSettingsSavedAndReopened(t *testing.T) {
 	s.ApplyPresence = func(p app.WindowPresence) { applied = append(applied, p) }
 	s.mu.Unlock()
 	lookSettings(t, s, tt)
+	// Its switch is named as the row is, and a click by name finds the row.
+	flipSwitch(t, s, tt, "打开任务时展开右栏")
 	for _, name := range []string{
-		"侧栏宽度 宽", "任务条目 详细", "打开任务时展开右栏", "标签切换顺序 标签位置", "额度百分比 剩余",
+		"侧栏宽度 宽", "任务条目 详细", "标签切换顺序 标签位置", "额度显示为 剩余",
 		"显示入口 Issue", "显示入口 技能", "关闭窗口时 退出 Alcove", "应用图标 蓝色",
 		"先询问 移除任务", "先询问 删除自动化", "显示被 Git 忽略的文件",
 	} {

@@ -14,15 +14,15 @@ func (s *Shell) recoverySettings(c *ui.Context, pal *palette) {
 		return
 	}
 	settingsGroup(c, pal, tx("回合恢复"), func() {
-		prefRow(c, pal, tx("中断后自动继续"), tx("运行时退出、网络恢复或重新打开 Alcove 后接上原会话。可能重复执行的步骤会先请你确认。"), func() {
+		prefRow(c, pal, tx("中断后自动继续"), "", func() {
 			on := !store.ManualResume
 			if toggle(c, &on).Label(tx("中断后自动继续")).Changed() {
 				if err := store.Configure(!on, store.ManualLimit); err != nil {
 					s.notice = tx("无法保存恢复设置：") + describe(err)
 				}
 			}
-		})
-		prefRow(c, pal, tx("用量重置后自动继续"), tx("模型服务给出重置时间时，到点继续这一轮。"), func() {
+		}).Tooltip(tx("运行时退出、网络恢复或重新打开 Alcove 后接上原会话。可能重复执行的步骤会先请你确认。"))
+		prefRow(c, pal, tx("用量重置后自动继续"), "", func() {
 			on := !store.ManualLimit
 			if toggle(c, &on).Label(tx("用量重置后自动继续")).Changed() {
 				if err := store.Configure(store.ManualResume, !on); err != nil {

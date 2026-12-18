@@ -94,7 +94,7 @@ func (s *Shell) openWithSettings(c *ui.Context, pal *palette) {
 				s.editorRow(c, pal, list, func(list []fileops.ExternalEditor) { save(list, def.ID) })
 				continue
 			}
-			ui.Row(c).Key("editor:"+ed.ID).Padding(8, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Key("editor:"+ed.ID).Padding(8, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Text(c, ed.Label).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				ui.Text(c, ed.Command).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if found, known := f.found[ed.Command]; known && !found {
@@ -117,11 +117,10 @@ func (s *Shell) openWithSettings(c *ui.Context, pal *palette) {
 		if f.open && f.id == "" {
 			s.editorRow(c, pal, list, func(list []fileops.ExternalEditor) { save(list, def.ID) })
 		}
-		ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			if usableButton(c, btnSecondary, tx("添加编辑器"), len(list) < fileops.MaxExternalEditors && !f.open).Clicked() && len(list) < fileops.MaxExternalEditors && !f.open {
 				*f = editorForm{open: true, focus: true, found: f.found}
 			}
-			ui.Text(c, tx("命令里可以用 {file}、{line}、{col} 表示文件、行号和列号")).FontSize(12).TextColor(pal.subtle).Shrink(1).MinWidth(0)
 		})
 	})
 }
@@ -129,11 +128,12 @@ func (s *Shell) openWithSettings(c *ui.Context, pal *palette) {
 // editorRow is an editor being added or changed.
 func (s *Shell) editorRow(c *ui.Context, pal *palette, list []fileops.ExternalEditor, save func([]fileops.ExternalEditor)) {
 	f := &s.files.editors
-	ui.Column(c).Key("editor-form").Padding(8, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Key("editor-form").Padding(8, 0).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		done := false
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := textField(c, pal, &f.label, btnM, true).Placeholder(tx("名称")).Label(tx("编辑器名称")).Width(140)
-			command := textField(c, pal, &f.command, btnM, true).Placeholder(tx("命令，比如 code 或 /路径/编辑器 {file}")).Label(tx("编辑器命令")).Grow(1).MinWidth(0)
+			command := textField(c, pal, &f.command, btnM, true).Placeholder(tx("命令，比如 code 或 /路径/编辑器 {file}")).Label(tx("编辑器命令")).Grow(1).MinWidth(0).
+				Tooltip(tx("命令里可以用 {file}、{line}、{col} 表示文件、行号和列号"))
 			if f.focus {
 				name.Focus()
 				f.focus = false

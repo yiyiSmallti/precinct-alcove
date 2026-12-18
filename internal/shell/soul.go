@@ -37,7 +37,7 @@ func (s *Shell) soulRows(c *ui.Context, pal *palette) {
 	}
 	dirty := strings.TrimSpace(s.prefs.soulDraft) != strings.TrimSpace(raw)
 
-	ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Padding(12, 0).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx("当前名字：")+s.agentName()).FontSize(13).FontWeight(600)
 			if s.soul.Custom {

@@ -117,7 +117,9 @@ func (s *Shell) usageTabs(c *ui.Context, pal *palette) bool {
 	if s.App == nil || s.App.CLI == nil {
 		return false
 	}
-	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+	// Where the tabs take two lines the button stays by the first, rather than
+	// between them.
+	ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(24).Wrap().FocusGroup(ui.Horizontal).Children(func() {
 			for i, label := range []string{"任务用量", "账号与额度", "CLI 费用", "资源管理器", "状态栏"} {
 				if viewTab(c, pal, "cli-page-"+label, tx(label), u.page == i) {
@@ -125,7 +127,7 @@ func (s *Shell) usageTabs(c *ui.Context, pal *palette) bool {
 				}
 			}
 		})
-		if u.page == usageAccounts && smallUsableButton(c, btnSecondary, tx("刷新额度"), !u.refreshing).Clicked() {
+		if u.page == usageAccounts && smallUsableButton(c, btnSecondary, tx("刷新额度"), !u.refreshing).Margin(4, 0, 0).Clicked() {
 			u.nextQuery = time.Time{}
 			s.checkQuota()
 		}
@@ -150,16 +152,7 @@ var barItems = []string{"额度", "端口", "远程", "任务数", "防睡眠"}
 func (s *Shell) barPage(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("底部状态栏"), func() {
 		for _, label := range barItems {
-			hint := ""
-			switch label {
-			case "端口":
-				hint = tx("有端口时显示")
-			case "远程":
-				hint = tx("连到其他设备时显示")
-			case "任务数":
-				hint = tx("有任务或终端运行时显示")
-			}
-			prefRow(c, pal, tx(label), hint, func() {
+			prefRow(c, pal, tx(label), "", func() {
 				cfg := s.cli.cfg
 				on := !cfg.Hidden[label]
 				if toggle(c, &on).Label(fmt.Sprintf(tx("显示%s"), tx(label))).Disabled(s.cli.saving).Changed() {

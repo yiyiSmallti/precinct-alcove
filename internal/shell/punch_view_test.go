@@ -43,13 +43,23 @@ func TestPunchConsentAndPairingGate(t *testing.T) {
 		t.Fatal("a pairing code made with punching off does not say it is for the local network")
 	}
 
-	// The switch sits just above its hint.
-	hint, ok := tt.Find("默认关闭。打开后，手机在外面也能连这台电脑：先打洞直连，内容不经过任何服务器；打不通时经 Alcove 服务（在 Cloudflare 上）转发端到端加密的数据。")
-	if !ok {
-		t.Fatalf("no hint: %v", tt.Texts())
+	// The switch sits at the right end of its row.
+	turnOn := func() {
+		t.Helper()
+		r, ok := tt.Find("通过 Alcove 服务从外网连接")
+		if !ok {
+			t.Fatalf("no punch switch: %v", tt.Texts())
+		}
+		for x := float32(1270); x > r.X+r.W; x -= 4 {
+			tt.ClickAt(x, r.Y+r.H/2)
+			tt.Frame()
+			if tt.HasText("打开前请看一下") {
+				return
+			}
+		}
+		t.Fatalf("clicking the punch row did not turn it on: %v", tt.Texts())
 	}
-	tt.ClickAt(hint.X+12, hint.Y-14)
-	tt.Frame()
+	turnOn()
 	if !tt.HasText("打开前请看一下") || !tt.HasText(mesh.PunchConsentText) {
 		t.Fatalf("turning the switch on did not show the consent: %v", tt.Texts())
 	}
@@ -63,8 +73,7 @@ func TestPunchConsentAndPairingGate(t *testing.T) {
 	if tt.HasText("打开前请看一下") {
 		t.Fatal("cancel left the consent open")
 	}
-	tt.ClickAt(hint.X+12, hint.Y-14)
-	tt.Frame()
+	turnOn()
 	if err := tt.Click("同意并打开"); err != nil {
 		t.Fatal(err)
 	}

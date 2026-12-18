@@ -49,7 +49,7 @@ func (s *Shell) costPage(c *ui.Context, pal *palette) {
 	}
 	rep := u.report
 	settingsGroup(c, pal, tx("全部 CLI 用量"), func() {
-		ui.Column(c).Padding(12, 4).Gap(8).Children(func() {
+		ui.Column(c).Padding(12, 0).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
 				ui.Text(c, fmt.Sprintf("%d tokens", rep.Total.Tokens)).FontSize(17).FontWeight(600)
 				ui.Text(c, tx("估算 ")+estimate(rep.Total)).FontSize(15).FontFeatures("tnum").
@@ -80,7 +80,7 @@ func (s *Shell) costPage(c *ui.Context, pal *palette) {
 				textField(c, pal, &u.priceFields[i], btnM, true).Grow(1).Label(fmt.Sprintf(tx("%s单价"), label)).Placeholder(tx("美元 / 百万 token"))
 			})
 		}
-		ui.Row(c).Padding(12, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			if smallButton(c, btnPrimary, tx("保存并重新估算")).Tooltip(tx("自定义单价覆盖该模型所有上下文长度")).Clicked() {
 				s.savePrice()
 			}
@@ -99,7 +99,7 @@ func (s *Shell) costPage(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("用量与估算费用"), func() {
 		end := min(len(rows), u.limit+30)
 		for _, row := range rows[:end] {
-			ui.Row(c).Key(row.Name).Padding(12, 4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Row(c).Key(row.Name).Padding(12, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Text(c, row.Name).FontSize(13).SingleLine().Ellipsis("…").Tooltip(row.Name).Selectable()
 					ui.Text(c, tokenBreakdown(row)).FontSize(12).TextColor(pal.subtle)

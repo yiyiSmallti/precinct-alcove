@@ -244,26 +244,23 @@ func (s *Shell) noticeFilterSettings(c *ui.Context, pal *palette) {
 			}
 			s.projectMuteRow(c, pal, key, name, cfg, now)
 		}
-		ui.Text(c, tx("静音期间不弹系统通知、不响提示音，通知仍记在窗口左侧铃铛的通知记录里。也可以在侧栏右键项目设置。")).FontSize(12).TextColor(pal.subtle).Wrap().Padding(12, 16)
 	})
 	settingsGroup(c, pal, tx("其它设备的通知"), func() {
 		devices := s.noticeDevices(cfg)
 		for _, d := range devices {
 			on := !cfg.DeviceMuted(d.id)
 			changed := false
-			row := formField(c, d.name, tx("查看这台设备时，它的任务结束或等你处理会通知这台电脑。"), narrowForm(c), func() {
+			row := plainRow(c, pal, d.name, "", func() {
 				changed = toggle(c, &on).Label(fmt.Sprintf(tx("%s开关"), d.name)).Disabled(!cfg.Enabled).Changed()
-			}).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+			})
 			if cfg.Enabled && (row.Cursor(ui.CursorPointer).Clicked() || changed) {
 				id, name, muted := d.id, d.name, !cfg.DeviceMuted(d.id)
 				s.updateNotificationSettings(func(n *app.NotificationSettings) { n.SetDeviceMuted(id, name, muted) })
 			}
 		}
-		hint := tx("关掉的设备，它的通知不再弹出，也不记入通知记录。")
 		if len(devices) == 0 {
-			hint = tx("还没有配对其它设备。")
+			ui.Text(c, tx("还没有配对其它设备。")).FontSize(12).TextColor(pal.subtle).Padding(12, 0)
 		}
-		ui.Text(c, hint).FontSize(12).TextColor(pal.subtle).Wrap().Padding(12, 16)
 	})
 }
 
@@ -283,7 +280,7 @@ func (s *Shell) projectMuteRow(c *ui.Context, pal *palette, key, name string, cf
 		}
 	}
 	was := pick
-	formField(c, name, "", narrowForm(c), func() {
+	plainRow(c, pal, name, "", func() {
 		if ui.Select(c.Key("mute:"+key), &pick, labels).Label(fmt.Sprintf(tx("「%s」的通知静音"), name)).Width(200).Changed() && pick != was {
 			if pick == labels[0] {
 				s.unmuteProject(key)
@@ -295,7 +292,7 @@ func (s *Shell) projectMuteRow(c *ui.Context, pal *palette, key, name string, cf
 				}
 			}
 		}
-	}).Padding(8, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	})
 }
 
 type noticeDevice struct{ id, name string }

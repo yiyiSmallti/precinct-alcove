@@ -380,31 +380,18 @@ func modShiftEnterName() string {
 	return "Ctrl+Shift+Enter"
 }
 
-// chatRow is a prefRow whose hint goes under the control, where a sentence
-// has room.
-func chatRow(c *ui.Context, pal *palette, title, hint string, control func()) {
-	prefRow(c, pal, title, "", func() {
-		ui.Column(c).Gap(4).AlignItems(ui.Start).Grow(1).MinWidth(0).Children(func() {
-			control()
-			if hint != "" {
-				ui.Text(c, hint).FontSize(12).TextColor(c.Theme().TextMuted)
-			}
-		})
-	})
-}
-
 // chatSettings draws the 聊天 page.
 func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 	p := s.chatPrefs()
-	flag := func(title, hint string, on bool, set func(*app.ChatOptions, bool)) {
-		chatRow(c, pal, title, hint, func() {
+	flag := func(title string, on bool, set func(*app.ChatOptions, bool)) {
+		prefRow(c, pal, title, "", func() {
 			if toggle(c, &on).Label(title).Changed() {
 				s.setChat(func(o *app.ChatOptions) { set(o, on) })
 			}
 		})
 	}
 	link := func(title, label string, tab int, fold, target string) {
-		chatRow(c, pal, title, "", func() {
+		prefRow(c, pal, title, "", func() {
 			if smallButton(c, btnSecondary, label).Label(title + " " + label).Clicked() {
 				s.jumpSetting(tab, fold, target)
 			}
@@ -414,27 +401,30 @@ func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 	if !s.isRemote() {
 		service = app.QuickService(s.settings, s.creds)
 	}
-	asks := func(title, hint string, on bool, set func(*app.ChatOptions, bool)) {
+	// tip says what is sent where, with the service's name in it; the row
+	// itself only says why the switch is off or failed.
+	asks := func(title, tip string, on bool, set func(*app.ChatOptions, bool)) {
 		if s.isRemote() {
 			return
 		}
+		hint := ""
 		if service == "" {
 			hint = tx("当前的模型服务不支持。请在「模型服务」里添加用 API 密钥连接的服务。")
-		} else {
-			hint = fmt.Sprintf(hint, service)
-			if on && s.prefs.chatAskErr != "" {
-				hint += " " + fmt.Sprintf(tx("上次没有成功：%s"), s.prefs.chatAskErr)
-			}
+		} else if on && s.prefs.chatAskErr != "" {
+			hint = fmt.Sprintf(tx("上次没有成功：%s"), s.prefs.chatAskErr)
 		}
-		chatRow(c, pal, title, hint, func() {
+		row := prefRow(c, pal, title, hint, func() {
 			if toggle(c, &on).Label(title).Disabled(service == "" && !on).Changed() {
 				s.setChat(func(o *app.ChatOptions) { set(o, on) })
 			}
 		})
+		if service != "" {
+			row.Tooltip(fmt.Sprintf(tip, service))
+		}
 	}
 
 	settingsGroup(c, pal, tx("输入与发送"), func() {
-		chatRow(c, pal, tx("发送键"), tx("选组合键时，按 Enter 换行。"), func() {
+		prefRow(c, pal, tx("发送键"), "", func() {
 			cur := 0
 			if p.ModEnterSends {
 				cur = 1
@@ -448,7 +438,7 @@ func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 		if p.ModEnterSends {
 			other = modShiftEnterName()
 		}
-		chatRow(c, pal, tx("执行中发的消息"), fmt.Sprintf(tx("排队会等这一轮结束再发。插话会马上发出，Index 边做边看，其他执行者会先停下当前这一轮。按 %s 可临时换成另一种。"), other), func() {
+		prefRow(c, pal, tx("执行中发的消息"), "", func() {
 			cur := 0
 			if p.SteerFollowUps {
 				cur = 1
@@ -457,15 +447,15 @@ func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 				on := cur == 1
 				s.setChat(func(o *app.ChatOptions) { o.SteerFollowUps = on })
 			}
-		})
-		flag(tx("发送后滚到最新"), tx("关闭后，翻看前面的内容时发消息会留在原处。"), !p.KeepPlaceOnSend, func(o *app.ChatOptions, on bool) { o.KeepPlaceOnSend = !on })
-		flag(tx("输入时突出 Markdown"), tx("标题和粗体加粗，代码和列表符号换色。发出的文字不变。"), p.MarkdownInput, func(o *app.ChatOptions, on bool) { o.MarkdownInput = on })
-		flag(tx("显示文件夹和分支"), tx("在任务的输入框下方显示。"), p.ShowPlace, func(o *app.ChatOptions, on bool) { o.ShowPlace = on })
+		}).Tooltip(fmt.Sprintf(tx("排队会等这一轮结束再发。插话会马上发出，Index 边做边看，其他执行者会先停下当前这一轮。按 %s 可临时换成另一种。"), other))
+		flag(tx("发送后滚到最新"), !p.KeepPlaceOnSend, func(o *app.ChatOptions, on bool) { o.KeepPlaceOnSend = !on })
+		flag(tx("输入时突出 Markdown"), p.MarkdownInput, func(o *app.ChatOptions, on bool) { o.MarkdownInput = on })
+		flag(tx("显示文件夹和分支"), p.ShowPlace, func(o *app.ChatOptions, on bool) { o.ShowPlace = on })
 		asks(tx("建议下一句"), tx("回复结束后猜你接下来要说什么，显示在空输入框里，按 Tab 填入。每轮会把这一轮的内容发给「%s」，消耗少量用量。"), p.SuggestPrompts, func(o *app.ChatOptions, on bool) { o.SuggestPrompts = on })
 	})
 
 	settingsGroup(c, pal, tx("显示"), func() {
-		chatRow(c, pal, tx("聊天内容宽度"), tx("消息和输入框在宽窗口里最多占多宽。"), func() {
+		prefRow(c, pal, tx("聊天内容宽度"), "", func() {
 			ids := []string{app.ChatNarrow, "", app.ChatWide, app.ChatFull}
 			cur := max(0, slices.Index(ids, p.Width))
 			if segmentPick(c, pal, "chat-width", tx("聊天内容宽度"), &cur, tx("窄"), tx("标准"), tx("宽"), tx("铺满")) {
@@ -473,7 +463,7 @@ func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 				s.setChat(func(o *app.ChatOptions) { o.Width = w })
 			}
 		})
-		chatRow(c, pal, tx("聊天代码字号"), tx("回复里的代码、命令和它们的输出。"), func() {
+		prefRow(c, pal, tx("聊天代码字号"), "", func() {
 			sizes := []int{0, 11, 12, 13, 14, 16, 18}
 			labels := make([]string, len(sizes))
 			pick := fmt.Sprintf("%d px", p.CodeSize)
@@ -493,14 +483,14 @@ func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		link(tx("聊天字体、字号和行高"), tx("去「外观」设置"), tabLook, "look:more", tx("聊天字体"))
-		flag(tx("标出新消息"), tx("回到一个会话时，在离开后新增的内容上方画一条线。"), p.MarkNew, func(o *app.ChatOptions, on bool) { o.MarkNew = on })
-		flag(tx("在回复里显示图表"), tx("图表、流程图和交互界面直接画出来。关闭后显示源码。"), !p.PlainFigures, func(o *app.ChatOptions, on bool) { o.PlainFigures = !on })
+		flag(tx("标出新消息"), p.MarkNew, func(o *app.ChatOptions, on bool) { o.MarkNew = on })
+		flag(tx("在回复里显示图表"), !p.PlainFigures, func(o *app.ChatOptions, on bool) { o.PlainFigures = !on })
 	})
 
 	settingsGroup(c, pal, tx("每轮结果"), func() {
-		flag(tx("改动的文件"), tx("在回复下方列出这一轮改了哪些文件和行数。"), !p.HideTurnFiles, func(o *app.ChatOptions, on bool) { o.HideTurnFiles = !on })
-		flag(tx("打开的 PR"), tx("在回复下方列出这一轮用命令打开的 PR。"), p.ShowOpenedPRs, func(o *app.ChatOptions, on bool) { o.ShowOpenedPRs = on })
-		flag(tx("PR 和 CI 的变化"), tx("关注 PR 后，检查结果、评审和合并状态变化时在对话里加一行。"), !p.HidePRNotices, func(o *app.ChatOptions, on bool) { o.HidePRNotices = !on })
+		flag(tx("改动的文件"), !p.HideTurnFiles, func(o *app.ChatOptions, on bool) { o.HideTurnFiles = !on })
+		flag(tx("打开的 PR"), p.ShowOpenedPRs, func(o *app.ChatOptions, on bool) { o.ShowOpenedPRs = on })
+		flag(tx("PR 和 CI 的变化"), !p.HidePRNotices, func(o *app.ChatOptions, on bool) { o.HidePRNotices = !on })
 	})
 
 	settingsGroup(c, pal, tx("会话与执行者"), func() {
@@ -519,7 +509,7 @@ func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 
 func (s *Shell) idleStopRow(c *ui.Context, pal *palette) {
 	title := tx("空闲后停止执行者")
-	chatRow(c, pal, title, tx("会话空闲这么久后停掉它的执行者，释放内存。会话保留，再发消息会重新启动。终端会话不受影响。"), func() {
+	prefRow(c, pal, title, "", func() {
 		minutes := []int{0, 30, 60, 240, app.IdleNever}
 		labels := []string{tx("10 分钟"), tx("30 分钟"), tx("1 小时"), tx("4 小时"), tx("从不")}
 		cur := s.settings.Chat.IdleStopMinutes
@@ -546,7 +536,7 @@ func (s *Shell) shellEnvRows(c *ui.Context, pal *palette) {
 		return
 	}
 	p := s.settings.Chat
-	chatRow(c, pal, tx("继承 Shell 环境变量"), tx("把登录 Shell 里的变量交给执行者，下次启动时生效。PATH 总会带上，代理按网络设置来。Index 不会收到模型服务的密钥和地址。"), func() {
+	prefRow(c, pal, tx("继承 Shell 环境变量"), "", func() {
 		ids := []string{"", app.ShellEnvSome, app.ShellEnvAll}
 		cur := max(0, slices.Index(ids, p.ShellEnv))
 		if segmentPick(c, pal, "chat-shell-env", tx("继承 Shell 环境变量"), &cur, tx("不继承"), tx("指定变量"), tx("全部")) {
@@ -562,13 +552,13 @@ func (s *Shell) shellEnvRows(c *ui.Context, pal *palette) {
 		f.shellNames, f.shellSaved = saved, saved
 	}
 	names, bad := app.EnvNames(s.prefs.shellNames)
-	hint := tx("只写变量名，用空格隔开。")
+	hint := ""
 	if len(bad) > 0 {
 		hint = fmt.Sprintf(tx("这些不是变量名：%s"), strings.Join(bad, " "))
 	}
-	chatRow(c, pal, tx("要继承的变量"), hint, func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
-			textField(c, pal, &s.prefs.shellNames, btnM, true).Placeholder("GITHUB_TOKEN SSH_AUTH_SOCK").Grow(1).MinWidth(0).Label(tx("要继承的变量"))
+	prefRow(c, pal, tx("要继承的变量"), hint, func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			textField(c, pal, &s.prefs.shellNames, btnM, true).Placeholder("GITHUB_TOKEN SSH_AUTH_SOCK").Width(prefFieldW).Shrink(1).MinWidth(0).Label(tx("要继承的变量"))
 			usable := len(bad) == 0 && !slices.Equal(names, p.ShellEnvNames)
 			if smallUsableButton(c, btnSecondary, tx("保存"), usable).Clicked() && usable {
 				s.setChat(func(o *app.ChatOptions) { o.ShellEnvNames = names })

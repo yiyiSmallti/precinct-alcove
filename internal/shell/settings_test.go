@@ -57,8 +57,6 @@ func TestAppearanceSaved(t *testing.T) {
 	})
 }
 
-// reveal scrolls the page under the pointer until the element showing s is
-// whole in the window (1100 by 760, as newShell makes it).
 // flipSwitch turns the switch of the settings row named label, and fails when
 // no setting changes by it. The switch is at the row's right end; how wide it
 // is, and how many lines the name takes, depends on the system's fonts.
@@ -75,27 +73,30 @@ func flipSwitch(t *testing.T, s *Shell, tt *ui.Tester, label string) {
 	}
 	was := read()
 	var r ui.Rect
-	for range 2 {
+	for range 5 {
 		var ok bool
 		if r, ok = tt.Find(label); !ok {
 			t.Fatalf("no row %q: %v", label, tt.Texts())
 		}
-		for y := float32(4); y <= 28; y += 4 {
-			for x := r.X + r.W + 12; x < r.X+r.W+80; x += 12 {
-				tt.ClickAt(x, r.Y+y)
+		// The switch ends the row, unless a line under it holds it further in.
+		for x := colW - 20; x >= formLabelW; x -= 24 {
+			for y := float32(4); y <= 28; y += 8 {
+				tt.ClickAt(r.X+x, r.Y+y)
 				tt.Frame()
 				if read() != was {
 					return
 				}
 			}
 		}
-		// Only the name's top was in view, at the bottom of the page.
+		// The row is below the page's end, or only its top is in view.
 		tt.Scroll(700, 400, 0, 80)
 		tt.Frame()
 	}
 	t.Fatalf("no switch beside %q at %+v", label, r)
 }
 
+// reveal scrolls the page under the pointer until the element showing s is
+// whole in the window (1100 by 760, as newShell makes it).
 func reveal(t *testing.T, tt *ui.Tester, s string) {
 	t.Helper()
 	for range 30 {

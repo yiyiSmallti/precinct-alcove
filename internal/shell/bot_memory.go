@@ -16,7 +16,7 @@ var botMemoryChoices = []struct{ value, label, hint string }{
 // botMemorySettings is the bot 记忆 row of the settings page.
 func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, "Bot", func() {
-		prefRow(c, pal, tx("记忆"), "", func() {
+		prefBlock(c, pal, tx("记忆"), tx("记忆"), "", func() {
 			cur := s.settings.Bots.Memory
 			if cur != app.BotMemoryShared {
 				cur = ""
@@ -30,13 +30,13 @@ func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
 							b.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.5)).TextColor(t.Accent)
 						}
 						if b.Clicked() && ch.value != cur {
-							s.saveBotMemory(ch.value)
+							s.askBotMemory(ch.value)
 						}
 					}
 				})
 				for _, ch := range botMemoryChoices {
 					if ch.value == cur {
-						ui.Text(c, tx(ch.hint)+tx("切换时会停止正在运行的 bot 和执行者。")).FontSize(12).TextColor(pal.subtle)
+						ui.Text(c, tx(ch.hint)).FontSize(12).TextColor(pal.subtle)
 					}
 				}
 			})
@@ -45,6 +45,22 @@ func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
 }
 
 // saveBotMemory saves this device's Settings.Bots.Memory.
+// askBotMemory saves the choice. It stops the processes that started with the
+// other one, so it asks first while any runs.
+func (s *Shell) askBotMemory(v string) {
+	run := func() { s.saveBotMemory(v) }
+	if len(s.App.RunningRuntimes()) == 0 {
+		run()
+		return
+	}
+	s.ask = &askBox{
+		title: tx("切换 bot 的记忆方式？"),
+		body:  tx("切换时会停止正在运行的 bot 和执行者。"),
+		ok:    tx("停止并切换"),
+		run:   run,
+	}
+}
+
 func (s *Shell) saveBotMemory(v string) {
 	s.settings.Bots.Memory = v
 	go func() {

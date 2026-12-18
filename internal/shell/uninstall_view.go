@@ -81,11 +81,9 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 		}
 
 		// Toolbar row
-		ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx("卸载 Alcove 之前，清理它在这台电脑上留下的东西")).FontSize(12.5).FontWeight(500)
-				ui.Text(c, tx("对话、任务、工作区、凭据、bot 和批准记录都不会动。改别的程序的配置前先备份。")).FontSize(12).TextColor(t.TextMuted)
-			})
+		ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Text(c, tx("卸载 Alcove 之前，清理它在这台电脑上留下的东西")).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).
+				Tooltip(tx("对话、任务、工作区、凭据、bot 和批准记录都不会动。改别的程序的配置前先备份。"))
 			if un.scanning {
 				ui.Spinner(c).Size(12, 12)
 			}
@@ -96,7 +94,7 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 		})
 
 		if !un.loaded {
-			ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c).Size(12, 12)
 				ui.Text(c, tx("正在找可以清理的东西…")).FontSize(12.5).TextColor(t.TextMuted)
 			})
@@ -114,7 +112,7 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 					}
 				}
 			}
-			ui.Column(c).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Column(c).Padding(12, 0).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Text(c, tx(cat.title)).FontSize(12.5).FontWeight(600)
 				if len(items) == 0 {
 					ui.Text(c, tx(cat.empty)).FontSize(12).TextColor(t.TextMuted)
@@ -127,7 +125,7 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 		}
 
 		// Footer: batch cleanup with confirmation + OS app removal guidance
-		ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
+		ui.Column(c).Padding(12, 0).Gap(8).Children(func() {
 			if presentCount > 0 {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					key := "uninstall:all"

@@ -33,7 +33,7 @@ func (s *Shell) languageRow(c *ui.Context, pal *palette) {
 				pick = names[i]
 			}
 		}
-		if ui.Select(c, &pick, names).Label(label).Width(260).Changed() {
+		if ui.Select(c, &pick, names).Label(label).Width(260).MaxWidthPercent(100).Changed() {
 			for i, name := range names {
 				if pick == name {
 					if err := i18n.Save(s.App.Layout.Root, codes[i]); err != nil {
@@ -57,7 +57,7 @@ func languageSelect(c *ui.Context, value *string, options []string, disabled boo
 		labels[i] = tx(opt)
 	}
 	pick := tx(*value)
-	if ui.Select(c, &pick, labels).Width(260).Disabled(disabled).Changed() {
+	if ui.Select(c, &pick, labels).Width(260).MaxWidthPercent(100).Disabled(disabled).Changed() {
 		for i, label := range labels {
 			if label == pick {
 				*value = options[i]

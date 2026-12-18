@@ -40,20 +40,12 @@ func TestEditorSettingsPersistAndApply(t *testing.T) {
 		}
 	}
 
-	// The switch stands right of its label.
 	flip := func(label string, on func() bool) {
 		t.Helper()
 		tt.Advance(time.Second) // the section has opened
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("no row %q", label)
-		}
-		for x := r.X + r.W; x < r.X+r.W+80 && !on(); x += 12 {
-			tt.ClickAt(x, r.Y+r.H/2)
-			tt.Frame()
-		}
+		flipSwitch(t, s, tt, label)
 		if !on() {
-			t.Fatalf("no switch answers on the row %q", label)
+			t.Fatalf("the switch on the row %q is not its own", label)
 		}
 	}
 	flip("自动保存", func() bool { return s.settings.Editor.AutoSave })

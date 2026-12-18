@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -146,7 +147,7 @@ func (s *Shell) settingCommands() []command {
 		"executors runtimes agents",
 		"general other",
 		"devices remote hosts",
-		"usage tokens",
+		"任务 按天 按工作区 这台设备 usage tokens",
 		"notifications alerts",
 		"shortcuts keybindings keyboard",
 		"terminal shell",
@@ -155,7 +156,7 @@ func (s *Shell) settingCommands() []command {
 		"workspace branch git project issue",
 	}
 	for i, t := range tabs {
-		add(i, "", "", t.label, strings.TrimSpace(t.about+" "+pageAliases[i]))
+		add(i, "", "", t.label, pageAliases[i])
 	}
 	row := func(tab int, fold, title, keywords string) { add(tab, fold, title, title, keywords) }
 
@@ -164,15 +165,15 @@ func (s *Shell) settingCommands() []command {
 	row(tabLook, "", tx("主题色"), "强调色 自定义 颜色 accent color")
 	row(tabLook, "", tx("浅色主题"), "主题 浅色 light theme")
 	row(tabLook, "", tx("深色主题"), "主题 深色 暗色 dark theme")
-	row(tabLook, "", tx("导入与导出"), "主题 导入 导出 导入主题 导出主题 JSON VS Code Warp import export theme")
+	row(tabLook, "", tx("导入与导出"), "主题 导入 导出 导入主题 导出主题 JSON JSONC YAML VS Code Warp import export theme")
 	row(tabLook, "", tx("界面语言"), "语言 简体中文 English 跟随系统 language locale interface")
 	row(tabLook, "", tx("界面大小"), "显示 缩放 字号 zoom size")
 	row(tabLook, "", tx("界面密度"), "显示 紧凑 标准 宽松 density compact roomy")
-	row(tabLook, "", tx("窗口材质"), "显示 透明 毛玻璃 不透明 material vibrancy window")
-	row(tabLook, "", tx("减少动效"), "显示 动画 动效 动态效果 motion animation reduce")
+	row(tabLook, "", tx("窗口材质"), "显示 透明 毛玻璃 不透明 关闭后使用不透明窗口 material vibrancy window")
+	row(tabLook, "", tx("减少动效"), "显示 动画 动效 动态效果 停用界面动画 motion animation reduce")
 	row(tabLook, "", tx("实时预览"), "字体与动效 预览 主题 外观 preview")
 	add(tabLook, "look:more", "look:more", tx("字体与动效"), "字体 动效 代码字体 字体与动效 font typography")
-	row(tabLook, "look:more", tx("代码字体"), "字体与动效 等宽 font mono code")
+	row(tabLook, "look:more", tx("代码字体"), "字体与动效 等宽 终端 diff 代码区块 font mono code")
 	row(tabLook, "look:more", tx("界面字体"), "字体 界面 font ui")
 	row(tabLook, "look:more", tx("聊天字体"), "字体 聊天 font chat")
 	row(tabLook, "look:more", tx("编辑器字体"), "字体 编辑器 font editor")
@@ -227,7 +228,7 @@ func (s *Shell) settingCommands() []command {
 		add(tabAgents, "agents:running", "agents:running", tx("正在运行的执行者"), "执行者 运行中 停止 runtime")
 	}
 	if !s.isRemote() && s.App != nil {
-		row(tabAgents, "", tx("新任务打开为"), "执行者 默认 对话 终端 chat terminal default")
+		row(tabAgents, "", tx("新任务默认界面"), "执行者 默认 新任务打开为 对话 终端 chat terminal default")
 		row(tabAgents, "", tx("自动更新执行者"), "执行者 自动更新 auto update agents")
 	}
 	if !s.isRemote() {
@@ -270,7 +271,7 @@ func (s *Shell) settingCommands() []command {
 	add(tabOther, "other:cli", "other:cli", tx("命令行与编排"), "命令行 编排 终端命令 技能 cli command line orchestration skill")
 	row(tabOther, "other:cli", tx("alcove 命令"), "命令行 安装 PATH cli install")
 	for _, h := range s.cliHosts {
-		row(tabOther, "other:cli", h.Title, "命令行与编排 技能 安装 skill "+h.ID)
+		add(tabOther, "other:cli", h.Title, fmt.Sprintf(tx("%s 的 alcove 技能"), h.Title), "命令行与编排 技能 安装 skill "+h.ID)
 	}
 	if !s.showsHost() && s.cliLimits.Workers != 0 {
 		row(tabOther, "other:cli", tx("同时工作的执行者"), "编排 并发 上限 workers limit")
@@ -289,7 +290,7 @@ func (s *Shell) settingCommands() []command {
 		if cfg.Engine == speech.EngineOpenAI {
 			row(tabOther, "other:voice", tx("转写接口"), "语音 转写 OpenAI 接口 API transcription")
 		} else {
-			row(tabOther, "other:voice", tx("识别程序"), "语音 识别 程序 whisper.cpp whisper")
+			add(tabOther, "other:voice", tx("识别程序"), tx("识别程序（whisper.cpp）"), "语音 识别 程序 whisper.cpp whisper")
 			row(tabOther, "other:voice", tx("识别模型"), "语音 识别 模型 model")
 			row(tabOther, "other:voice", tx("使用显卡加速"), "语音 显卡 GPU 加速 acceleration")
 			if speech.WhisperServer(s.voice.form.engine) != "" {
@@ -406,7 +407,7 @@ func (s *Shell) settingCommands() []command {
 		add(tabDevices, "devices:pair", "devices:pair", tx("快速配对"), "快速配对 配对码 pair")
 		row(tabDevices, "devices:pair", tx("生成本机配对码"), "快速配对 配对码")
 		row(tabDevices, "devices:pair", tx("配对码里的网络"), "快速配对 网络接口 网卡 局域网 network interface")
-		row(tabDevices, "devices:pair", tx("自定义地址"), "快速配对 公网 域名 端口转发 custom address")
+		row(tabDevices, "devices:pair", tx("公网地址或域名"), "快速配对 自定义地址 公网 域名 端口转发 custom address")
 		row(tabDevices, "devices:pair", tx("配对另一台设备"), "快速配对 输入配对码")
 		add(tabDevices, "devices:auth", "devices:auth", tx("账号绑定"), "登录 账户 账号 account login")
 		if s.App.Mesh.AccountBinding() != nil {
@@ -473,7 +474,7 @@ func (s *Shell) settingCommands() []command {
 	row(tabNotifications, "", tx("测试通知"), "通知 测试 发送测试通知 test notification")
 
 	// 快捷键
-	add(tabShortcuts, "", "窗口快捷键", tx("窗口快捷键"), "快捷键 键盘 shortcut keybinding")
+	add(tabShortcuts, "", "窗口快捷键", tx("窗口快捷键"), "快捷键 键盘 录制 keybindings.json 数据目录 shortcut keybinding")
 	for _, d := range windowShortcuts {
 		add(tabShortcuts, "", "shortcut:"+d.id, tx(d.title), "按键 录制 禁用 重置 shortcut keybinding "+d.id+" "+s.shortcutHint(d.id))
 	}

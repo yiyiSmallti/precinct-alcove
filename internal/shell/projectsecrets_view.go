@@ -164,7 +164,7 @@ func (s *Shell) projectSecretsRows(c *ui.Context, pal *palette) {
 	s.maybeLoadProjectSecrets()
 	wsID := s.projectSecretWorkspaceID()
 	ui.Column(c).Gap(0).Children(func() {
-		prefRow(c, pal, tx("工作区"), tx("密钥按工作区保存，只在这个工作区的任务和终端里注入"), func() {
+		prefRow(c, pal, tx("工作区"), "", func() {
 			if len(s.workspaces) == 0 {
 				ui.Text(c, tx("还没有工作区")).FontSize(13).TextColor(t.TextMuted)
 				return
@@ -201,10 +201,10 @@ func (s *Shell) projectSecretList(c *ui.Context, pal *palette, wsID string) {
 	t := c.Theme()
 	ui.Column(c).Gap(0).Children(func() {
 		if s.projSecrets.err != "" {
-			ui.Text(c, tx(s.projSecrets.err)).FontSize(12).TextColor(t.Danger).Padding(8, 16).Selectable()
+			ui.Text(c, tx(s.projSecrets.err)).FontSize(12).TextColor(t.Danger).Padding(8, 0).Selectable()
 		}
 
-		header := ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		header := ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		header.Children(func() {
 			ui.Text(c, tx("声明的环境变量")).FontSize(13).FontWeight(600).SingleLine()
 			ui.Spacer(c)
@@ -227,7 +227,7 @@ func (s *Shell) projectSecretList(c *ui.Context, pal *palette, wsID string) {
 		}
 
 		if s.projSecrets.testRes != nil || s.projSecrets.testErr != "" {
-			ui.Column(c).Gap(4).Padding(8, 16, 12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Column(c).Gap(4).Padding(8, 0, 12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Text(c, tx("解析结果")).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
 				if s.projSecrets.testErr != "" {
 					ui.Text(c, tx(s.projSecrets.testErr)).FontSize(12).TextColor(t.Danger).Selectable()
@@ -254,15 +254,15 @@ func (s *Shell) projectSecretList(c *ui.Context, pal *palette, wsID string) {
 		}
 
 		if s.projSecrets.status != "" {
-			ui.Text(c, tx(s.projSecrets.status)).FontSize(12).TextColor(pal.running).Padding(8, 16).Selectable()
+			ui.Text(c, tx(s.projSecrets.status)).FontSize(12).TextColor(pal.running).Padding(8, 0).Selectable()
 		}
 
 		if s.projSecrets.loadedFor != wsID && s.projSecrets.loading {
-			ui.Text(c, tx("正在读取项目密钥…")).FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16)
+			ui.Text(c, tx("正在读取项目密钥…")).FontSize(12.5).TextColor(t.TextMuted).Padding(12, 0)
 			return
 		}
 		if len(s.projSecrets.entries) == 0 {
-			ui.Text(c, tx("还没有项目密钥。新增后，任务和终端启动时会自动注入这些环境变量。")).FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16)
+			ui.Text(c, tx("还没有项目密钥。")).FontSize(12.5).TextColor(t.TextMuted).Padding(12, 0)
 			return
 		}
 		ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
@@ -275,7 +275,7 @@ func (s *Shell) projectSecretList(c *ui.Context, pal *palette, wsID string) {
 
 func (s *Shell) projectSecretRow(c *ui.Context, pal *palette, wsID string, e projectsecrets.Entry, last bool) {
 	t := c.Theme()
-	row := ui.Row(c).Key("projsec:"+e.Name).Padding(12, 16, 12, 16).Gap(8).AlignItems(ui.Center)
+	row := ui.Row(c).Key("projsec:"+e.Name).Padding(12, 0).Gap(8).AlignItems(ui.Center)
 	if !last {
 		row.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	}
@@ -324,9 +324,9 @@ func (s *Shell) projectSecretRow(c *ui.Context, pal *palette, wsID string, e pro
 func (s *Shell) projectSecretFormView(c *ui.Context, pal *palette, wsID string) {
 	t := c.Theme()
 	f := s.projSecrets.editing
-	cardBox(c, pal, cardPlain).Margin(0, 16, 0, 16).Children(func() {
+	cardBox(c, pal, cardPlain).Margin(12, 0).Padding(0, 16).Children(func() {
 		ui.Column(c).Gap(0).Children(func() {
-			ui.Row(c).Padding(12, 16, 12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				title := tx("新增项目密钥")
 				if f.editingName != "" {
 					title = fmt.Sprintf(tx("编辑 %s"), f.editingName)
@@ -334,16 +334,16 @@ func (s *Shell) projectSecretFormView(c *ui.Context, pal *palette, wsID string) 
 				ui.Text(c, title).FontSize(13).FontWeight(600)
 			})
 			ui.Column(c).Gap(0).Children(func() {
-				prefRow(c, pal, tx("变量名"), tx("大写字母、数字和下划线，例如 API_TOKEN"), func() {
-					in := textField(c, pal, &f.name, btnM, !f.busy).Placeholder("API_TOKEN").Grow(1)
+				prefRow(c, pal, tx("变量名"), "", func() {
+					in := textField(c, pal, &f.name, btnM, !f.busy).Placeholder("API_TOKEN").Width(prefFieldW).Shrink(1).MinWidth(0)
 					if f.editingName != "" {
 						in.Disabled(true)
 					}
 				})
-				prefRow(c, pal, tx("说明"), tx("可选，给自己看的备注"), func() {
-					textField(c, pal, &f.description, btnM, !f.busy).Placeholder(tx("这个密钥用在哪里")).Grow(1)
+				prefRow(c, pal, tx("说明"), "", func() {
+					textField(c, pal, &f.description, btnM, !f.busy).Placeholder(tx("这个密钥用在哪里")).Width(prefFieldW).Shrink(1).MinWidth(0)
 				})
-				prefRow(c, pal, tx("来源"), tx("值保存到本机钥匙串，或引用外部密钥服务"), func() {
+				prefRow(c, pal, tx("来源"), "", func() {
 					cur := projectSecretProviderLabel(f.provider)
 					labels := make([]string, 0, len(projectSecretProviders))
 					for _, p := range projectSecretProviders {
@@ -353,51 +353,50 @@ func (s *Shell) projectSecretFormView(c *ui.Context, pal *palette, wsID string) 
 						f.provider = projectSecretProviderValue(cur)
 					}
 				})
-				prefRow(c, pal, tx("必填"), tx("解析失败时是否阻止任务和终端启动"), func() {
+				prefRow(c, pal, tx("必填"), "", func() {
 					row := ui.Row(c).Gap(8).AlignItems(ui.Center)
 					row.Children(func() {
 						toggle(c, &f.required).Label(tx("必填"))
-						ui.Text(c, tx("必须能解析到值")).FontSize(12.5).TextColor(t.TextMuted)
 					})
 				})
 				switch f.provider {
 				case projectsecrets.ProviderOnePassword:
-					prefRow(c, pal, tx("1Password 引用"), tx("以 op:// 开头，例如 op://Private/API/token"), func() {
-						textField(c, pal, &f.reference, btnM, !f.busy).Placeholder("op://Vault/Item/field").Grow(1)
+					prefRow(c, pal, tx("1Password 引用"), "", func() {
+						textField(c, pal, &f.reference, btnM, !f.busy).Placeholder("op://Vault/Item/field").Width(prefFieldW).Shrink(1).MinWidth(0)
 					})
-					prefRow(c, pal, tx("账号"), tx("可选，1Password 账号或邮箱"), func() {
-						textField(c, pal, &f.account, btnM, !f.busy).Placeholder(tx("留空使用当前默认账号")).Grow(1)
+					prefRow(c, pal, tx("账号"), "", func() {
+						textField(c, pal, &f.account, btnM, !f.busy).Placeholder(tx("留空使用当前默认账号")).Width(prefFieldW).Shrink(1).MinWidth(0)
 					})
 				case projectsecrets.ProviderAWS:
-					prefRow(c, pal, tx("Secret ID"), tx("AWS Secrets Manager 里的密钥名称或 ARN"), func() {
-						textField(c, pal, &f.secretID, btnM, !f.busy).Placeholder("my/app/secret").Grow(1)
+					prefRow(c, pal, tx("Secret ID"), "", func() {
+						textField(c, pal, &f.secretID, btnM, !f.busy).Placeholder("my/app/secret").Width(prefFieldW).Shrink(1).MinWidth(0)
 					})
-					prefRow(c, pal, tx("JSON 字段"), tx("可选，只取 JSON 里的某个字段"), func() {
-						textField(c, pal, &f.jsonKey, btnM, !f.busy).Placeholder(tx("例如 token")).Grow(1)
+					prefRow(c, pal, tx("JSON 字段"), "", func() {
+						textField(c, pal, &f.jsonKey, btnM, !f.busy).Placeholder(tx("例如 token")).Width(prefFieldW).Shrink(1).MinWidth(0)
 					})
-					prefRow(c, pal, tx("区域"), tx("可选，例如 us-east-1"), func() {
-						textField(c, pal, &f.region, btnM, !f.busy).Placeholder("us-east-1").Grow(1)
+					prefRow(c, pal, tx("区域"), "", func() {
+						textField(c, pal, &f.region, btnM, !f.busy).Placeholder("us-east-1").Width(prefFieldW).Shrink(1).MinWidth(0)
 					})
-					prefRow(c, pal, tx("Profile"), tx("可选，aws CLI 的 profile"), func() {
-						textField(c, pal, &f.profile, btnM, !f.busy).Placeholder(tx("留空使用默认 profile")).Grow(1)
+					prefRow(c, pal, tx("Profile"), "", func() {
+						textField(c, pal, &f.profile, btnM, !f.busy).Placeholder(tx("留空使用默认 profile")).Width(prefFieldW).Shrink(1).MinWidth(0)
 					})
 				case projectsecrets.ProviderHostEnv:
-					prefRow(c, pal, tx("宿主环境变量"), tx("从运行 Alcove 的环境里读取"), func() {
-						textField(c, pal, &f.envVarName, btnM, !f.busy).Placeholder(tx("例如 DEV_API_TOKEN")).Grow(1)
+					prefRow(c, pal, tx("宿主环境变量"), "", func() {
+						textField(c, pal, &f.envVarName, btnM, !f.busy).Placeholder(tx("例如 DEV_API_TOKEN")).Width(prefFieldW).Shrink(1).MinWidth(0)
 					})
 				default:
-					prefRow(c, pal, tx("密钥值"), tx("只存进本机钥匙串，不会显示在界面上"), func() {
+					prefRow(c, pal, tx("密钥值"), "", func() {
 						ph := tx("输入密钥值")
 						if f.editingName != "" {
 							ph = tx("留空表示保持已保存的值")
 						}
-						textField(c, pal, &f.literal, btnM, !f.busy).Password().Placeholder(ph).Grow(1)
+						textField(c, pal, &f.literal, btnM, !f.busy).Password().Placeholder(ph).Width(prefFieldW).Shrink(1).MinWidth(0)
 					})
 				}
 				if f.err != "" {
-					ui.Text(c, tx(f.err)).FontSize(12).TextColor(t.Danger).Padding(8, 16).Selectable()
+					ui.Text(c, tx(f.err)).FontSize(12).TextColor(t.Danger).Padding(8, 0).Selectable()
 				}
-				ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 					if usableButton(c, btnPrimary, tx("保存"), !f.busy).Clicked() && !f.busy {
 						s.saveProjectSecret(wsID, f)
 					}
