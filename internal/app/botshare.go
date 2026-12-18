@@ -78,6 +78,12 @@ type botPolicy struct {
 	// orgclaim.go).
 	OrgUserID string
 	ClaimKeys []ed25519.PublicKey
+	// MemberIssues is alcove_bots.member_bots_take_code_issues on a member
+	// device whose own bots run: the member's own bots that declare
+	// orgIssues may take the organisation's matching code Issues here, and
+	// the Issues' text, comments, code and task records then reach their
+	// personal store and memory (orgissues.go).
+	MemberIssues bool
 	// Problem is why the organisation's bots did not come with the policy
 	// (alcove_bots.bots_error, set by the cloister plugin when they did not
 	// fit the policy's 1 MiB).
@@ -113,6 +119,9 @@ func (a *App) botPolicy() botPolicy {
 			Devices string        `json:"devices"`
 			Bots    []orgBotEntry `json:"bots"`
 			Error   string        `json:"bots_error"`
+			// MemberIssues is member_bots_take_code_issues: on only when it
+			// is true, and anything else in it leaves the rest of the policy be.
+			MemberIssues json.RawMessage `json:"member_bots_take_code_issues"`
 		} `json:"alcove_bots"`
 		Plugins struct {
 			Keys []string `json:"org_public_keys"`
@@ -138,6 +147,7 @@ func (a *App) botPolicy() botPolicy {
 	out.DevicesOwn = pol.Bots.Devices == "own"
 	if out.Member {
 		out.Bots, out.Problem = pol.Bots.Bots, pol.Bots.Error
+		out.MemberIssues = out.Own && string(pol.Bots.MemberIssues) == "true"
 	}
 	for _, k := range pol.Plugins.Keys {
 		if pk, err := sig.ParsePublicKey(k); err == nil {
@@ -470,8 +480,9 @@ func (a *App) syncOrgBots() {
 		}
 	}
 	// Joining or leaving the organisation, or its policy turning the
-	// member's own bots on or off, changes which bots the brain runs.
-	key := fmt.Sprintf("%t/%t/%s", pol.Member, pol.Own, pol.Problem)
+	// member's own bots on or off or letting them take its code Issues,
+	// changes which bots the brain runs and what it is told of them.
+	key := fmt.Sprintf("%t/%t/%t/%s", pol.Member, pol.Own, pol.MemberIssues, pol.Problem)
 	a.bots.mu.Lock()
 	moved := a.bots.policy != key
 	a.bots.policy = key

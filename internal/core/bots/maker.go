@@ -1211,6 +1211,21 @@ func budgetText(b Budget) string {
 	return joinOr(out, "缺省")
 }
 
+// orgIssuesKey is the page line of orgIssues, there only when declared.
+const orgIssuesKey = "orgIssues"
+
+// OrgIssuesLabel names orgIssues wherever the owner sees it.
+const OrgIssuesLabel = "可接组织代码 Issue"
+
+// OrgIssuesText is orgIssues as the owner reads it: the repository
+// patterns, or that it takes none.
+func OrgIssuesText(o *OrgIssues) string {
+	if o == nil {
+		return "不接"
+	}
+	return joinOr(o.Repos, "不接")
+}
+
 // items are a definition's page lines, by key.
 func items(d Def) []PermItem {
 	ws := d.Hands.Workspaces
@@ -1231,6 +1246,9 @@ func items(d Def) []PermItem {
 		{Key: "send", Label: "外发目标", Value: sendText(d.Permissions.Send)},
 		{Key: "assign", Label: "能给谁派卡", Value: joinOr(d.Permissions.Assign, "不派")},
 		{Key: "budget", Label: "预算", Value: budgetText(d.Permissions.Budget)},
+	}
+	if d.OrgIssues != nil {
+		out = append(out, PermItem{Key: orgIssuesKey, Label: OrgIssuesLabel, Value: OrgIssuesText(d.OrgIssues)})
 	}
 	if slices.Contains(d.Permissions.Network, "*") {
 		out = append(out, PermItem{Key: "network-all", Label: "网络：放开全部（*）", Value: "任何网站", Tick: TickNetworkAll})
@@ -1271,6 +1289,12 @@ func grew(key string, old, cur Def) bool {
 		return sub(cur.Permissions.Secrets, old.Permissions.Secrets)
 	case "assign":
 		return sub(cur.Permissions.Assign, old.Permissions.Assign)
+	case orgIssuesKey:
+		var was []string
+		if old.OrgIssues != nil {
+			was = old.OrgIssues.Repos
+		}
+		return cur.OrgIssues != nil && sub(cur.OrgIssues.Repos, was)
 	case "send":
 		for k := range cur.Permissions.Send {
 			if _, ok := old.Permissions.Send[k]; !ok {
@@ -1328,6 +1352,10 @@ func BuildPage(st DraftState, d Def, old *Def, spec string) Page {
 		it.Changed = true
 		it.Expanded = !had || grew(it.Key, *old, d)
 		p.Items = append(p.Items, it)
+	}
+	if old.OrgIssues != nil && d.OrgIssues == nil {
+		// The line is there only when declared: taking it away shows too.
+		p.Items = append(p.Items, PermItem{Key: orgIssuesKey, Label: OrgIssuesLabel, Value: OrgIssuesText(nil), Changed: true})
 	}
 	return p
 }

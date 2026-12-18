@@ -81,10 +81,11 @@ func remotesInclude(remotes, repo string) bool {
 }
 
 // orgCardOf is the organisation Issue card whose hand runs worktree name of
-// plugin (a hand plugin) in workspace ws.
+// plugin (a hand plugin) in workspace ws: an organisation bot's, or a
+// member's own bot's while the card lasts (orgissues.go).
 func (a *App) orgCardOf(plugin, ws, name string) (board.Card, bool) {
 	home, bot, ok := splitHandPlugin(plugin)
-	if !ok || !isOrgBot(bot) {
+	if !ok || !isOrgBot(bot) && !a.orgIssueHand(plugin, ws) {
 		return board.Card{}, false
 	}
 	a.hands.mu.Lock()
@@ -106,7 +107,7 @@ func (a *App) orgCardOf(plugin, ws, name string) (board.Card, bool) {
 	}
 	a.hands.mu.Unlock()
 	for _, id := range cards {
-		if c, err := a.homeCardGet(id); err == nil && c.Project != nil {
+		if c, err := a.homeCardGet(id); err == nil && c.Project != nil && (isOrgBot(bot) || a.memberIssueCard(c) && c.WorkspaceID == ws) {
 			return c, true
 		}
 	}

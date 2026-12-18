@@ -298,10 +298,11 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 	}
 	switch {
 	case c.WorkspaceID == "":
-	case b.ID == OrgCodeID:
+	case b.ID == OrgCodeID || a.memberIssueCard(c):
 		// An organisation Issue's card is bound to the repository's
 		// workspace here, which the facts leave out (they list the
-		// workspaces personal bots may use): it runs only where that is.
+		// workspaces personal bots may use): it runs only where that is,
+		// for a member's own bot too (orgissues.go).
 		if !dv.self || !a.orgWorkspaceHere(c.WorkspaceID) {
 			why = append(why, "卡片的组织仓库工作区不在这台设备上")
 		}

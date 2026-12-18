@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -58,6 +59,46 @@ type Def struct {
 	Triggers    []Trigger   `json:"triggers,omitempty"`
 	Hands       Hands       `json:"hands"`
 	Permissions Permissions `json:"permissions"`
+	// OrgIssues are the organisation's code Issues the member's own bot asks
+	// to take on its home device; it gets them only while the organisation's
+	// policy says alcove_bots.member_bots_take_code_issues.
+	OrgIssues *OrgIssues `json:"orgIssues,omitempty"`
+}
+
+// OrgIssues names, by repository, the organisation's code Issues a bot
+// takes: each pattern is matched with path.Match, against the repository's
+// name when it has no "/", else against owner/name.
+type OrgIssues struct {
+	Repos []string `json:"repos"`
+}
+
+// MaxOrgIssueRepos caps orgIssues.repos.
+const MaxOrgIssueRepos = 16
+
+var orgRepoRe = regexp.MustCompile(`^[A-Za-z0-9._*?/-]{1,64}$`)
+
+// MatchRepo reports whether one of patterns names repo (owner/name), as
+// path.Match: a pattern without "/" against the name, one with "/" against
+// owner/name; a pattern out of shape matches nothing. The daily plugin and
+// its engine match the same way (Dovetail's conformance/repo-patterns.json).
+func MatchRepo(patterns []string, repo string) bool {
+	_, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		name = repo
+	}
+	for _, p := range patterns {
+		if !orgRepoRe.MatchString(p) {
+			continue
+		}
+		subject := name
+		if strings.Contains(p, "/") {
+			subject = repo
+		}
+		if ok, err := path.Match(p, subject); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 // Brain is which runtime, credential and model the bot thinks with.
@@ -198,6 +239,16 @@ func Validate(d Def) error {
 	for _, a := range d.Permissions.Assign {
 		if a != "*" && a != IndexID && !idRe.MatchString(a) {
 			return fmt.Errorf("bot %s: may assign to %q", d.ID, a)
+		}
+	}
+	if d.OrgIssues != nil {
+		if len(d.OrgIssues.Repos) > MaxOrgIssueRepos {
+			return fmt.Errorf("bot %s: orgIssues.repos has at most %d patterns", d.ID, MaxOrgIssueRepos)
+		}
+		for _, p := range d.OrgIssues.Repos {
+			if _, err := path.Match(p, ""); err != nil || !orgRepoRe.MatchString(p) {
+				return fmt.Errorf("bot %s: orgIssues.repos %q: 1 to 64 of letters, digits and . _ - / * ?", d.ID, p)
+			}
 		}
 	}
 	return nil

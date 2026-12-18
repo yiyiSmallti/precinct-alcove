@@ -6,8 +6,10 @@
 # ALCOVE_E2E_SANDBOX=1 时云端任务跑在真实沙盒里（Cloister 的编排服务，containerd，沙盒里是它的替身 runner）：
 # 云要 root，经 sudo 起（要免密 sudo、containerd 在 CONTAINERD_ADDRESS，默认 /run/containerd/containerd.sock）。
 # 再另起一朵带替身 Gitea、由 access 给成员开 Gitea 账号的云（CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1）跑 TestOrgCode：
-# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）。
-# 写出 e2e/report/org-chain.md、e2e/report/org-code.md。ALCOVE_E2E_ORG_ONLY=code 时只跑后一段。
+# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）；再起一朵同样的云跑 TestOrgCodeMemberBot：组织策略打开开关后，
+# 成员自己的 bot 按仓库接组织代码 Issue（ADR 0012 第 8 节）。
+# 写出 e2e/report/org-chain.md、e2e/report/org-code.md、e2e/report/org-code-memberbot.md。
+# ALCOVE_E2E_ORG_ONLY=code 时只跑后两段，=memberbot 时只跑最后一段。
 #
 # 用法：e2e/org.sh        要 DATABASE_URL（一个能 CREATE DATABASE 的 Postgres）、go、node ≥ 22.18、pnpm
 #   DOVETAIL_DIR、CLOISTER_DIR、GATEHOUSE_DIR   三个仓库的检出，默认是本仓库旁边的 precinct-*；
@@ -137,7 +139,8 @@ run_test() {
 }
 device_env
 
-if [ "${ALCOVE_E2E_ORG_ONLY:-}" != code ]; then
+ONLY=${ALCOVE_E2E_ORG_ONLY:-}
+if [ -z "$ONLY" ]; then
   start_cloud "$W/chain"
   printf '\n== 跑整链（网关 %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN"
   run_test TestOrgChain
@@ -145,6 +148,14 @@ if [ "${ALCOVE_E2E_ORG_ONLY:-}" != code ]; then
 fi
 
 # 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）：另起一朵带替身 Gitea 的云，成员的 Gitea 账号与令牌由 access 给。
-start_cloud "$W/code" CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1
-printf '\n== 跑组织代码类 Issue（网关 %s，Gitea %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN" "$CLOISTER_E2E_GITEA"
-run_test TestOrgCode
+if [ "$ONLY" != memberbot ]; then
+  start_cloud "$W/code" CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1
+  printf '\n== 跑组织代码类 Issue（网关 %s，Gitea %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN" "$CLOISTER_E2E_GITEA"
+  run_test TestOrgCode
+  stop_cloud
+fi
+
+# 成员自己的 bot 接组织代码 Issue：一朵新云（同样由 access 给成员 Gitea 账号），组织策略从开关关着开始。
+start_cloud "$W/memberbot" CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1
+printf '\n== 跑成员自己的 bot 接组织代码 Issue（网关 %s，Gitea %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN" "$CLOISTER_E2E_GITEA"
+run_test TestOrgCodeMemberBot

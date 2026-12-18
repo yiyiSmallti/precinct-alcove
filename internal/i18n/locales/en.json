@@ -8136,5 +8136,7 @@
   "静音到 %d月%d日 %s": "Muted until %d/%d %s",
   "静音到 %s": "Muted until %s",
   "静音期间不弹系统通知、不响提示音，通知仍记在窗口左侧铃铛的通知记录里。也可以在侧栏右键项目设置。": "While muted, a project shows no system notifications and plays no sound; its notifications still go into the history under the bell on the left of the window. You can also right-click a project in the sidebar.",
-  "项目已静音": "Project muted"
+  "项目已静音": "Project muted",
+  "可接组织代码 Issue": "Takes organisation code Issues",
+  "（组织策略没开，现在不接）": " (off in the organisation's policy, so none for now)"
 }
