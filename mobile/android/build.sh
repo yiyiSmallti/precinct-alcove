@@ -38,7 +38,13 @@ mkdir -p "$work/res/drawable-nodpi" "$work/classes" "$work/dex"
 cp -R res/. "$work/res/"
 cp ../ios/AlcoveMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png "$work/res/drawable-nodpi/alcove.png"
 "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
-"$tools/aapt2" link -A "$work/assets" -I "$platform" --manifest AndroidManifest.xml --java "$work" -o "$work/base.apk" "$work/res.zip"
+# A release build takes its version from the desktop release it ships with.
+version=()
+if [[ -n ${ALCOVE_VERSION_NAME:-} ]]; then
+    version=(--replace-version --version-name "$ALCOVE_VERSION_NAME" --version-code "${ALCOVE_VERSION_CODE:?}")
+fi
+"$tools/aapt2" link -A "$work/assets" -I "$platform" --manifest AndroidManifest.xml --java "$work" \
+    ${version[@]+"${version[@]}"} -o "$work/base.apk" "$work/res.zip"
 javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform:$tools/core-lambda-stubs.jar" \
     -cp "$bc:$qr" -d "$work/classes" src/*.java "$work/cloud/precinct/alcovego/R.java"
 jar cf "$work/app.jar" -C "$work/classes" .
