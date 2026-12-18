@@ -224,7 +224,7 @@ func (r *chatReader) directory(c *ui.Context, pal *palette, lines []chatLine) {
 		n := min(len(prompts), 20)
 		for i := 0; i < n; i++ {
 			p := prompts[i*(len(prompts)-1)/max(n-1, 1)]
-			tick := ui.ButtonBase(c).Key(p.id).Height(12).Grow(1).MinWidth(0).Justify(ui.Center).Tooltip(clipRunes(p.text, 140)).Label(tx("跳到 ") + clipRunes(p.text, 30))
+			tick := reach(ui.ButtonBase(c).Key(p.id), 12).Grow(1).MinWidth(0).Justify(ui.Center).Tooltip(clipRunes(p.text, 140)).Label(tx("跳到 ") + clipRunes(p.text, 30))
 			color := pal.subtle
 			if tick.Hovered() || r.target == p.id {
 				color = c.Theme().Accent

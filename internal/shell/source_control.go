@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,11 +33,14 @@ type sourcePanel struct {
 	page, message, branch, rename, filter, stashNote string
 	pending                                          *gitops.Request
 	prompt                                           string
-	collapsed                                        map[string]bool
-	more                                             map[string]int
-	patchTitle, raw                                  string
-	patch                                            []linediff.Line
-	expanded                                         map[string]bool
+	// later is the last click that came while the repository was being read,
+	// run once on what the read finds.
+	later           func()
+	collapsed       map[string]bool
+	more            map[string]int
+	patchTitle, raw string
+	patch           []linediff.Line
+	expanded        map[string]bool
 }
 
 // newSource is the panel of a checkout of workspace ws's.
@@ -182,6 +186,8 @@ func (p *sourcePanel) refresh(q *gitops.Request) {
 		p.shell.post(func() {
 			p.managed = managed
 			p.repo, p.busy = next, ""
+			later := p.later
+			p.later = nil
 			if q != nil {
 				if opErr != nil {
 					p.failure = describe(opErr)
@@ -209,6 +215,9 @@ func (p *sourcePanel) refresh(q *gitops.Request) {
 			if p.shell.Post != nil && err == nil {
 				p.wake = time.AfterFunc(11*time.Second, func() { p.shell.post(func() {}) })
 			}
+			if later != nil && err == nil {
+				later()
+			}
 		})
 	}()
 }
@@ -221,8 +230,75 @@ var sourceLabels = map[gitops.Action]string{
 	gitops.Rebase: "变基", gitops.Continue: "继续", gitops.Abort: "中止", gitops.SaveStash: "储藏", gitops.ApplyStash: "应用", gitops.PopStash: "弹出", gitops.DropStash: "删除储藏",
 }
 
+// afterRead keeps a click that comes while the repository is being read, as
+// it is every few seconds, until the read is done; do hears what the panel
+// showed when it was clicked. A later click takes its place. It reports
+// whether a read was on.
+func (p *sourcePanel) afterRead(do func(was *gitops.Snapshot)) bool {
+	if p.busy != "读取仓库" || p.repo == nil {
+		return false
+	}
+	was := p.repo
+	p.later = func() { do(was) }
+	return true
+}
+
+// stillFits reports whether a request made on was means the same on now: the
+// user chose what they saw, so what changed under the click is not acted on.
+func stillFits(q gitops.Request, was, now *gitops.Snapshot) bool {
+	if was == nil || now == nil || was.Root != now.Root || was.Head != now.Head || was.Branch != now.Branch || was.Operation != now.Operation {
+		return false
+	}
+	same := func(a, b []string) bool {
+		return slices.Contains(a, q.Name) == slices.Contains(b, q.Name)
+	}
+	switch q.Action {
+	case gitops.Fetch:
+		return true
+	case gitops.Stage, gitops.Unstage, gitops.Discard, gitops.DiscardStaged:
+		at := func(list []gitops.Change, path string) (gitops.Change, bool) {
+			i := slices.IndexFunc(list, func(f gitops.Change) bool { return f.Path == path })
+			if i < 0 {
+				return gitops.Change{}, false
+			}
+			return list[i], true
+		}
+		for _, path := range q.Paths {
+			a, _ := at(was.Changes, path)
+			b, ok := at(now.Changes, path)
+			if !ok || a != b {
+				return false
+			}
+		}
+		return true
+	case gitops.Commit, gitops.Amend, gitops.Continue, gitops.Abort, gitops.SaveStash:
+		return slices.Equal(was.Changes, now.Changes)
+	case gitops.ApplyStash, gitops.PopStash, gitops.DropStash:
+		// A stash's name is its place in the list, which moves.
+		at := func(list []gitops.Stash) int {
+			return slices.IndexFunc(list, func(e gitops.Stash) bool { return e.Ref == q.Name })
+		}
+		i, j := at(was.Stashes), at(now.Stashes)
+		return i >= 0 && j >= 0 && was.Stashes[i] == now.Stashes[j]
+	case gitops.Publish:
+		return now.Upstream == was.Upstream && slices.Contains(now.Remotes, q.Name)
+	case gitops.Pull, gitops.Push, gitops.Sync, gitops.ForcePush:
+		return now.Upstream == was.Upstream && now.PushTarget() == was.PushTarget()
+	}
+	return same(was.Branches, now.Branches) && same(was.RemoteBranches, now.RemoteBranches)
+}
+
 func (p *sourcePanel) request(q gitops.Request) {
-	if p.busy != "" || p.readOnly || p.pending != nil {
+	if p.readOnly || p.pending != nil {
+		return
+	}
+	if p.afterRead(func(was *gitops.Snapshot) {
+		if stillFits(q, was, p.repo) {
+			p.request(q)
+		} else {
+			p.failure = tx("仓库刚有变化，刚才的操作没有执行，请重新选择。")
+		}
+	}) || p.busy != "" {
 		return
 	}
 	if !q.Action.NeedsConfirmation() {
@@ -278,7 +354,7 @@ func (p *sourcePanel) head(c *ui.Context, pal *palette) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, icBranch).Size(14, 14).TextColor(pal.subtle)
 		sourceText(c, name)
-		if smallIconButton(c, pal, icReload, tx("刷新仓库")).Size(btnS.h, btnS.h).Clicked() {
+		if smallIconButton(c, pal, icReload, tx("刷新仓库")).Clicked() {
 			p.failure, p.notice = "", ""
 			p.refresh(nil)
 		}

@@ -69,7 +69,7 @@ func (s *Shell) agentSource(c *ui.Context, pal *palette, v *wsView, sid string) 
 	}
 	t := c.Theme()
 	label := tx("子代理 · ") + agentTask(*agent)
-	row := ui.Row(c).Key("from:" + agent.Key).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
+	row := ui.Row(c).Key("from:" + agent.Key).Height(hitMin).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
 	row.Children(func() {
 		ui.Icon(c, icBranch).Size(12, 12).TextColor(t.TextMuted)
 		ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

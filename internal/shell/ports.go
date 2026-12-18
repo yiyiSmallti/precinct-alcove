@@ -577,11 +577,29 @@ func (s *Shell) portSection(c *ui.Context, pal *palette, v *wsView, group, title
 }
 
 func (s *Shell) portRow(c *ui.Context, pal *palette, v *wsView, p ports.Port) {
-	row := ui.Column(c).Key("port-row:"+p.ID).Gap(4).Padding(8, 8).Radius(radL).Transition(fade)
-	if row.Hovered() {
-		row.Background(pal.hover)
+	ui.Column(c).Key("port-row:"+p.ID).Padding(0, 0, 8).Children(func() {
+		s.portHead(c, pal, v, p)
+		s.portActions(c, pal, v, p)
+		if s.ports.expanded == p.ID {
+			s.portDetails(c, pal, p)
+		}
+	})
+}
+
+// portHead says which port it is and whose. A click on it opens the page in
+// the window's browser, the first of the actions under it.
+func (s *Shell) portHead(c *ui.Context, pal *palette, v *wsView, p ports.Port) {
+	head := ui.Column(c).Key("port-head").Gap(4).Padding(8, 8, 4).Radius(radL).Transition(fade)
+	if v != nil {
+		head.Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("打开端口 %d"), p.Port))
+		if head.Hovered() {
+			head.Background(pal.hover)
+		}
+		if head.Clicked() {
+			s.openPortInApp(v, p)
+		}
 	}
-	row.Children(func() {
+	head.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, ":"+strconv.Itoa(p.Port)).FontSize(13).FontWeight(600).FontFeatures("tnum").Shrink(0)
 			addr := ports.AddressForPort(p)
@@ -596,46 +614,47 @@ func (s *Shell) portRow(c *ui.Context, pal *palette, v *wsView, p ports.Port) {
 				ui.Text(c, proc).FontSize(11).TextColor(pal.subtle).SingleLine().Shrink(0)
 			}
 		})
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-			if smallIconButton(c, pal, icGlobe, tx("在内置浏览器打开")).Clicked() {
-				s.openPortInApp(v, p)
-			}
-			if smallIconButton(c, pal, icOpen, tx("在系统浏览器打开")).Clicked() {
-				openURL(ports.BrowserURL(p))
-			}
-			if smallIconButton(c, pal, icCopy, tx("复制地址")).Clicked() {
-				s.copyText(ports.AddressForPort(p))
-			}
-			if s.ports.expanded == p.ID {
-				if smallButton(c, btnGhost, tx("收起详情")).Clicked() {
-					s.ports.expanded = ""
-				}
-			} else if smallButton(c, btnGhost, tx("详情")).Clicked() {
-				s.ports.expanded = p.ID
-			}
-			ui.Spacer(c)
-			if p.Kind == ports.KindWorkspace && p.PID > 0 {
-				key := "port:" + p.ID
-				if s.danger.waiting(key) {
-					if smallButton(c, btnGhost, tx("取消")).Clicked() {
-						s.danger.close()
-					}
-					if smallButton(c, btnDanger, tx("确认结束")).Clicked() && s.danger.press(key) {
-						go s.portKill(p)
-					}
-				} else if smallButton(c, btnGhost, tx("结束进程")).Clicked() {
-					s.danger.press(key)
-				}
-			}
-		})
+	})
+}
+
+// portActions are what can be done with a port.
+func (s *Shell) portActions(c *ui.Context, pal *palette, v *wsView, p ports.Port) {
+	ui.Row(c).Padding(0, 8).Gap(2).AlignItems(ui.Center).Children(func() {
+		if smallIconButton(c, pal, icGlobe, tx("在内置浏览器打开")).Clicked() {
+			s.openPortInApp(v, p)
+		}
+		if smallIconButton(c, pal, icOpen, tx("在系统浏览器打开")).Clicked() {
+			openURL(ports.BrowserURL(p))
+		}
+		if smallIconButton(c, pal, icCopy, tx("复制地址")).Clicked() {
+			s.copyText(ports.AddressForPort(p))
+		}
 		if s.ports.expanded == p.ID {
-			s.portDetails(c, pal, p)
+			if smallButton(c, btnGhost, tx("收起详情")).Clicked() {
+				s.ports.expanded = ""
+			}
+		} else if smallButton(c, btnGhost, tx("详情")).Clicked() {
+			s.ports.expanded = p.ID
+		}
+		ui.Spacer(c)
+		if p.Kind == ports.KindWorkspace && p.PID > 0 {
+			key := "port:" + p.ID
+			if s.danger.waiting(key) {
+				if smallButton(c, btnGhost, tx("取消")).Clicked() {
+					s.danger.close()
+				}
+				if smallButton(c, btnDanger, tx("确认结束")).Clicked() && s.danger.press(key) {
+					go s.portKill(p)
+				}
+			} else if smallButton(c, btnGhost, tx("结束进程")).Clicked() {
+				s.danger.press(key)
+			}
 		}
 	})
 }
 
 func (s *Shell) portDetails(c *ui.Context, pal *palette, p ports.Port) {
-	ui.Column(c).Key("port-details:"+p.ID).Gap(4).Padding(4, 4, 0).Children(func() {
+	ui.Column(c).Key("port-details:"+p.ID).Gap(4).Padding(8, 12, 0).Children(func() {
 		if p.Owner != nil {
 			portDetailRow(c, pal, "归属", portOwnerDetail(p))
 			portDetailRow(c, pal, "依据", portConfidenceLabel(p.Owner.Confidence))

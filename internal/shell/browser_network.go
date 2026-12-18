@@ -147,7 +147,7 @@ func (s *Shell) networkRows(c *ui.Context, pal *palette, t *browserTab) {
 	}
 	for _, r := range n.list {
 		line := requestLine(r)
-		row := ui.Row(c).Key("request:"+r.ID).Padding(4, 4).Radius(radS).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(line)
+		row := ui.Row(c).Key("request:"+r.ID).MinHeight(hitMin).Padding(0, 4).Radius(radS).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(line)
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}

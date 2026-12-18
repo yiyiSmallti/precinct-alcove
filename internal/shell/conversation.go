@@ -312,7 +312,7 @@ func (s *Shell) taskCrumb(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	name := s.wsName(v.ws)
 	ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidth(220).Children(func() {
-		r := ui.Row(c).Key("task-crumb").Gap(4).Padding(2, 4).Radius(radM).AlignItems(ui.Center).Shrink(1).MinWidth(0).
+		r := ui.Row(c).Key("task-crumb").Height(hitMin).Gap(4).Padding(0, 4).Radius(radM).AlignItems(ui.Center).Shrink(1).MinWidth(0).
 			Cursor(ui.CursorPointer).Focusable().Label(name).Tooltip(shortDir(v.ws.Dir)).Transition(fade)
 		ink := t.TextMuted
 		if r.Hovered() {

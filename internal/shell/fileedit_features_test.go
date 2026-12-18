@@ -629,8 +629,15 @@ func TestEditorNotebook(t *testing.T) {
 		t.Fatal("looking at the source lost the cells")
 	}
 
-	// Closing the tab ends the Python.
+	// 重启 Python asks while there are variables to lose.
 	k := ns.kernel
+	click(t, tt, "重启 Python")
+	if !tt.HasText("所有变量会清空") || ns.kernel != k {
+		t.Fatalf("it restarted without asking; texts: %v", tt.Texts())
+	}
+	click(t, tt, "取消")
+
+	// Closing the tab ends the Python.
 	click(t, tt, "关闭「a.ipynb」")
 	click(t, tt, "放弃修改")
 	for until := time.Now().Add(20 * time.Second); k.Run(1, "1") == nil; time.Sleep(20 * time.Millisecond) {

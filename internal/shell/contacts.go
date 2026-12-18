@@ -688,7 +688,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
 	t := c.Theme()
 	_, picked, cur, curModel := s.botModel(ct, ch)
-	row := ui.Row(c).Key("rail:model").Padding(2, 0).Gap(8).AlignItems(ui.Start).Cursor(ui.CursorPointer).
+	row := reach(ui.Row(c).Key("rail:model"), 20).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Focusable().Label(tx("模型：") + s.modelTitle(curModel)).Radius(radM)
 	if row.Hovered() {
 		row.Background(pal.hover)
@@ -879,7 +879,7 @@ func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bo
 // reads as one more button between the rows.
 func railInlineLink(c *ui.Context, pal *palette, key any, label string, on func()) {
 	t := c.Theme()
-	e := ui.Row(c).Key(key).Height(20).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
+	e := reach(ui.Row(c).Key(key), 20).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
 	e.Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(550).TextColor(t.Accent)
 	})
@@ -941,7 +941,7 @@ func railRowTip(c *ui.Context, pal *palette, label, value, tip string) {
 // it is about.
 func (s *Shell) railCardRow(c *ui.Context, pal *palette, ct app.Contact, it app.BoardItem) {
 	t := c.Theme()
-	r := ui.Row(c).Key("rail:"+it.ID).Padding(2, 0).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Radius(6)
+	r := reach(ui.Row(c).Key("rail:"+it.ID), 20).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Radius(6)
 	if r.Hovered() {
 		r.Background(pal.hover)
 	}

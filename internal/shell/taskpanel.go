@@ -571,8 +571,16 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 				}
 			}
 		})
-		if smallButton(c, btnSecondary, tx("取消")).Clicked() {
-			s.PanelCancelClick(task.Plugin, task.ID)
+		key := "panel-cancel:" + task.Plugin + "/" + task.ID
+		if s.danger.waiting(key) {
+			if smallButton(c, btnGhost, tx("返回")).Clicked() {
+				s.danger.close()
+			}
+			if smallButton(c, btnDanger, tx("确认取消")).Label(tx("确认取消 ")+task.Title).Clicked() && s.danger.press(key) {
+				s.PanelCancelClick(task.Plugin, task.ID)
+			}
+		} else if smallButton(c, btnSecondary, tx("取消")).Clicked() {
+			s.danger.press(key)
 		}
 		if smallButton(c, btnGhost, tx("上移")).Clicked() {
 			s.PanelMoveClick(task, -1)
