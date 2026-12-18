@@ -158,14 +158,18 @@ func (m *ManagedHooks) Ensure(program, node, script string) Ensured {
 	return r
 }
 
-// EnsureFound is Ensure for every program whose configuration folder is
-// there: the programs that ran on this computer.
+// EnsureFound is Ensure for every program Alcove already put its hooks in,
+// whose configuration folder is still there: it mends them at start. A
+// program that was never opened from Alcove is left alone until it is.
 func (m *ManagedHooks) EnsureFound(node, script string) []Ensured {
 	var out []Ensured
 	for _, program := range StatusPrograms() {
 		if dir := statusDir(program); dir == "" {
 			continue
 		} else if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		if !m.Policy(program).Installed {
 			continue
 		}
 		if r := m.Ensure(program, node, script); len(r.Wrote) > 0 || r.Problem != "" {

@@ -60,9 +60,18 @@ func TestManagedHooksRepairAndOff(t *testing.T) {
 	if err := os.MkdirAll(statusDir("qwen"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// At start only programs opened from Alcove before are mended.
+	m.EnsureFound("node", "/a/hook.cjs")
+	if _, err := os.Stat(StatusPath("qwen")); !os.IsNotExist(err) {
+		t.Fatal("启动时给没在 Alcove 里打开过的 CLI 装了钩子")
+	}
+	m.Ensure("qwen", "node", "/a/hook.cjs")
+	if err := os.Remove(StatusPath("qwen")); err != nil {
+		t.Fatal(err)
+	}
 	m.EnsureFound("node", "/a/hook.cjs")
 	if !strings.Contains(read(t, StatusPath("qwen")), "hook.cjs") {
-		t.Fatal("启动时没有给装了的 CLI 装上")
+		t.Fatal("启动时没有补回装过的 CLI 的钩子")
 	}
 	if err := m.SetAll(false, "node", "/a/hook.cjs"); err != nil {
 		t.Fatal(err)
