@@ -25,7 +25,7 @@ const (
 	// sharePageGist sorts before the document, so GitHub shows it first.
 	sharePageGist = "Alcove-README.md"
 	// downloadURL is where Alcove is got.
-	downloadURL = "https://github.com/yiyiSmallti/precinct-alcove/releases/latest"
+	downloadURL = "https://alcove.precinct.cloud/download/"
 )
 
 // sharePageFile is one file in the page's list.
