@@ -201,7 +201,7 @@ func (s *Shell) automationInput(f *autoForm) (app.AutomationInput, error) {
 }
 
 func autoTemplates(c *ui.Context, f *autoForm) {
-	smallButton(c, btnSecondary, tx("套用模板")).PopoverMenuButton(func(m *ui.Menu) {
+	button(c, btnSecondary, tx("套用模板")).PopoverMenuButton(func(m *ui.Menu) {
 		for _, v := range []struct{ name, prompt, mode, clock, grace string }{
 			{"工作日仓库巡检", "检查依赖更新、失败测试、静态检查与高风险改动，按优先级给出建议。", "weekdays", "09:00", "720"},
 			{"每周发布评估", "汇总发布阻碍、待合并的风险改动、验证与文档缺口，给出是否发布的建议。", "weekly", "14:00", "1440"},
@@ -238,7 +238,7 @@ func autoChoices(c *ui.Context, pal *palette, key string, current *string, items
 }
 
 func (s *Shell) autoTiming(c *ui.Context, pal *palette, f *autoForm) {
-	s.formRow(c, pal, tx("什么时候"), func() {
+	s.formSection(c, pal, tx("什么时候"), func() {
 		ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 			if autoChoices(c, pal, "什么时候", &f.mode, autoTimes) {
 				f.once = ""
@@ -274,11 +274,12 @@ func (s *Shell) autoTiming(c *ui.Context, pal *palette, f *autoForm) {
 				ui.Text(c, autoZoneLabel(f.zone)).FontSize(11.5).TextColor(pal.subtle)
 			}
 		})
+		if f.mode == "event" {
+			s.autoEvents(c, pal, f)
+		}
 	})
-	if f.mode == "event" {
-		s.autoEvents(c, pal, f)
-	}
 }
+
 func autoZoneLabel(zone string) string {
 	if zone == "Local" {
 		return tx("本机时区")
@@ -390,8 +391,8 @@ func (s *Shell) autoEvents(c *ui.Context, pal *palette, f *autoForm) {
 }
 
 func (s *Shell) autoSettings(c *ui.Context, pal *palette, f *autoForm) {
-	o := &f.opts
-	s.formRow(c, pal, tx("运行设置"), func() {
+	s.formSection(c, pal, tx("运行设置"), func() {
+		o := &f.opts
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			label := "执行者、环境与结果"
 			if f.mode == "event" && f.hasGrace() {
@@ -427,13 +428,15 @@ func (s *Shell) autoSettings(c *ui.Context, pal *palette, f *autoForm) {
 				ui.Text(c, text).FontSize(12).TextColor(pal.subtle)
 			}
 		})
+		if f.advanced {
+			s.autoAdvanced(c, pal, f)
+		}
 	})
-	if !f.advanced {
-		return
-	}
-	s.formRow(c, pal, tx("名称"), func() {
-		textField(c, pal, &f.name, btnS, true).Label(tx("自动化名称")).Placeholder(tx("留空使用任务首行"))
-	})
+}
+
+// autoAdvanced is the part of 运行设置 that is folded away.
+func (s *Shell) autoAdvanced(c *ui.Context, pal *palette, f *autoForm) {
+	o := &f.opts
 	if f.mode != "event" || o.Event == "github.watch" {
 		s.formRow(c, pal, tx("时区"), func() {
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
