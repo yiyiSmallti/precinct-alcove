@@ -345,6 +345,7 @@ func (s *Shell) notifyTerminalTurn(tk *taskView, waiting bool) {
 	}
 	if !waiting {
 		s.turnEnded(tk)
+		s.noteTerminalTurn(tk)
 	}
 	s.notifyTaskAlert(mesh.TaskAlert{Session: tk.meta.ID, Kind: kind, Message: message})
 }

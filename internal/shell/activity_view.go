@@ -113,6 +113,23 @@ func (s *Shell) noteTurnEnded(v *wsView, t *taskView) {
 	s.saveFeed()
 }
 
+// noteTerminalTurn is noteTurnEnded for a terminal session (a CLI in a
+// terminal, or over ACP): its turn ends by the program's hooks or status
+// reports, not by a runtime's events. A turn that ended out of the user's
+// sight is news in the sidebar too, as for any task. Terminal callbacks
+// run under withLocalState, so the views are this computer's even while the
+// window shows another device.
+func (s *Shell) noteTerminalTurn(tk *taskView) {
+	v, owner := s.alertTask(tk.meta.ID)
+	if v == nil || owner != tk || s.App == nil {
+		return
+	}
+	if s.page != pageWS+v.ws.ID || v.current != tk.meta.ID {
+		s.setTaskUnread(v, tk, true)
+	}
+	s.noteTurnEnded(v, tk)
+}
+
 // lastReply is the text of the last turn's last reply, "" when it wrote
 // none.
 func lastReply(es []*events.Entry) string {
