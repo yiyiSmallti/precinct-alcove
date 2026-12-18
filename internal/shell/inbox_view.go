@@ -442,14 +442,15 @@ func (s *Shell) panelEntry(task *app.PanelTask) inboxEntry {
 	}
 }
 
-// askEntry is a plugin asking to run a task in one of the user's workspaces.
+// askEntry is a plugin, or a bot, asking to run a task in one of the user's
+// workspaces.
 func (s *Shell) askEntry(ask *taskAsk, i int) inboxEntry {
 	return inboxEntry{
 		key:   fmt.Sprint("ask:", i, ask.plugin, ask.req.ID),
 		kind:  kindAsk,
-		face:  s.pluginFace(ask.plugin),
-		who:   s.pluginTitle(ask.plugin),
-		task:  s.pluginTitle(ask.plugin),
+		face:  s.askFace(ask),
+		who:   s.askWho(ask),
+		task:  s.askWho(ask),
 		title: ask.req.Title,
 		sum:   oneLine(ask.req.Detail),
 		at:    ask.at,

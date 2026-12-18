@@ -427,7 +427,8 @@ func (s *Shell) OpenPlugin(plugin string, raise func()) {
 	})
 }
 
-// OpenInbox shows plugin's conversation view (a notification was clicked).
+// OpenInbox shows plugin's conversation view (a notification was clicked),
+// or the bot's conversation a bot page names.
 func (s *Shell) OpenInbox(plugin string) {
 	s.post(func() { s.openInboxLocked(plugin) })
 }
@@ -440,6 +441,15 @@ func (s *Shell) openInboxLocked(plugin string) {
 	}
 	if plugin == trialNote {
 		s.openNotificationSettings()
+		return
+	}
+	if strings.HasPrefix(plugin, pageBot) {
+		if ct, ok := s.contact(plugin); ok {
+			s.openBot(ct)
+		} else {
+			s.page = plugin
+			s.loadContacts()
+		}
 		return
 	}
 	if _, ok := s.installed(plugin); ok {

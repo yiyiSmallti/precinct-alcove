@@ -478,6 +478,11 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 			ui.Text(c, fmt.Sprintf(tx("和 %s 说话在侧栏的卡片里。"), ct.Name)).FontSize(12).TextColor(pal.subtle)
 			return
 		}
+		// Where it wants to run what it hands out is asked here, where the
+		// owner asked for the work.
+		for i, ask := range s.asksOfBot(ct) {
+			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.req.ID), true)
+		}
 		ch.reader.quoteBar(c, pal, &ch.input)
 		s.botComposer(c, pal, ct, ch, &ch.input, "bot:"+ct.Home+"/"+ct.ID, fmt.Sprintf(tx("发给 %s…"), ct.Name), false)
 	})

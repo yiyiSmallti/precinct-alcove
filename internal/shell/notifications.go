@@ -253,7 +253,8 @@ func (s *Shell) openTaskSessionLocked(sessionID string) {
 		}
 		if row.tk == nil && app.TaskSessionID(plugin, row.id) == sessionID {
 			s.page, s.taskSel = PageTasks, row.key
-			s.panelFilter, s.botFilter, s.boardWS, s.boardSearch = "", "", "", ""
+			s.clearBoardFilters()
+			s.boardSearch = ""
 			return
 		}
 	}

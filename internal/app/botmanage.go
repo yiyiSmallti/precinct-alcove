@@ -129,8 +129,9 @@ func (a *App) botContext(b bots.Bot) string {
 	notes, _ := a.Bots.Notes(b.ID)
 	result := notes.Context()
 	var skills []Skill
-	for _, name := range b.Skills {
-		if filepath.Base(name) != name || !filepath.IsLocal(name) || name == "." || name == "" {
+	for _, entry := range b.Skills {
+		name, ok := bots.SkillName(entry)
+		if !ok {
 			continue
 		}
 		path := filepath.Join(b.Dir, "skills", name)

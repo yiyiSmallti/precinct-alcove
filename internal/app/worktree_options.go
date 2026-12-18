@@ -323,6 +323,9 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 	}
 	info.Placed = a.placed(parent)
 	info.ProjectSetup = !d.SkipSetup
+	if d.Stack != "" {
+		info.Stack = &worktree.Stack{Task: d.Stack, Branch: strings.TrimSpace(d.Base)}
+	}
 	if err := ctx.Err(); err != nil {
 		return info, err
 	}
