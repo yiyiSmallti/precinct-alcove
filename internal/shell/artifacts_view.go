@@ -607,9 +607,9 @@ func (s *Shell) artifactsDetail(c *ui.Context, pal *palette) {
 				ui.Text(c, tx("正在读取成果…")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 		case len(st.list) > 0:
-			emptyWords(c, tx("选择一个成果"), tx("从左侧选一个成果，查看源码、预览、导出或发布。"), nil)
+			emptyPage(c, tx("选择一个成果"), tx("从左侧选一个成果，查看源码、预览、导出或发布。"), nil)
 		default:
-			emptyWords(c, tx("还没有成果"), tx("agent 生成的 HTML、Markdown 和图表会自动归档到这里，任务里写入的网页和文档也会收录。"), func() {
+			emptyPage(c, tx("还没有成果"), tx("agent 生成的 HTML、Markdown 和图表会自动归档到这里，任务里写入的网页和文档也会收录。"), func() {
 				if button(c, btnSecondary, tx("刷新")).Clicked() {
 					s.loadArtifacts()
 				}

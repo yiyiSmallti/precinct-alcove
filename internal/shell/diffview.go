@@ -208,7 +208,7 @@ func (s *Shell) diffOverlay(c *ui.Context, pal *palette, d *diffState) {
 	switch {
 	case d.err != "":
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icAlert, t.Danger, tx("看不到改动"), d.err, nil)
+			emptyState(c, tx("看不到改动"), d.err, nil)
 		})
 		return
 	case d.res == nil:

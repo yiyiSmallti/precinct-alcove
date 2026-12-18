@@ -677,7 +677,7 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 
 	if gh.err != "" {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icAlert, t.Danger, tx("无法读取 Git 历史"), gh.err, func() {
+			emptyState(c, tx("无法读取 Git 历史"), gh.err, func() {
 				if button(c, btnSecondary, tx("重试")).Clicked() {
 					s.reloadGitHistory(gh, false)
 				}
@@ -958,7 +958,7 @@ func (s *Shell) gitHistoryGraphList(c *ui.Context, pal *palette, gh *gitHistoryO
 			msg = tx("没有匹配的提交记录")
 		}
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icBranch, t.TextMuted, msg, "", nil)
+			emptyState(c, msg, "", nil)
 		})
 		return
 	}

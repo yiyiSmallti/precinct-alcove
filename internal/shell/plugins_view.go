@@ -244,10 +244,10 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 			body := tx("插件市场是 Alcove 自带的插件商店，装上它就能一键安装插件。")
 			if _, ok := s.installed(marketPlugin); ok {
 				body = tx("插件市场正在启动，或者暂时没有能装的插件。稍等一下，或者从文件装自己的插件包。")
-				emptyState(c, icPuzzle, t.Accent, tx("还没有装插件"), body, nil)
+				emptyState(c, tx("还没有装插件"), body, nil)
 				return
 			}
-			emptyState(c, icPuzzle, t.Accent, tx("先装插件市场"), body, func() {
+			emptyState(c, tx("先装插件市场"), body, func() {
 				busy := s.planBusy
 				if usableButton(c, btnPrimary, tx("安装插件市场"), !busy).Clicked() && !busy {
 					s.installMarket()
@@ -1222,7 +1222,7 @@ func (s *Shell) marketOwnView(c *ui.Context, pal *palette, plugin, id string, f 
 		}
 	})
 	if total == 0 && !broken {
-		emptyState(c, icPuzzle, t.Accent, tx("市场里还没有插件"), tx("插件市场读的是插件索引；索引里上了新插件，这里就能装。"), nil)
+		emptyState(c, tx("市场里还没有插件"), tx("插件市场读的是插件索引；索引里上了新插件，这里就能装。"), nil)
 	}
 }
 

@@ -203,17 +203,3 @@ func pillMenuLook(c *ui.Context, pal *palette, key any, label, text string, on b
 	})
 	return b
 }
-
-// emptyWords stands in the middle of a page or a list with nothing to show:
-// its title, a line, and the button that fills it. No picture.
-func emptyWords(c *ui.Context, title, body string, action func()) {
-	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(48, 24).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		openingTitle(c, title).TextAlign(ui.Center)
-		if body != "" {
-			openingBody(c, body).MaxWidth(400).TextAlign(ui.Center)
-		}
-		if action != nil {
-			ui.Row(c).Padding(4, 0, 0).Children(action)
-		}
-	})
-}

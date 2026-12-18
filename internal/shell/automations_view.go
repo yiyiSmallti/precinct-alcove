@@ -194,7 +194,7 @@ func (s *Shell) automationsView(c *ui.Context, pal *palette) {
 				ui.Text(c, tx("正在读这台设备上的自动化…")).FontSize(13).TextColor(t.TextMuted).Padding(20, 2)
 				return
 			}
-			emptyState(c, icClock, t.Accent, tx("还没有自动化"), tx("按时间或事件启动任务，完成后把结果送到对话、通知或 Webhook。"), func() {
+			emptyState(c, tx("还没有自动化"), tx("按时间或事件启动任务，完成后把结果送到对话、通知或 Webhook。"), func() {
 				if button(c, btnPrimary, tx("新建自动化")).Clicked() {
 					s.newAutomation("")
 				}

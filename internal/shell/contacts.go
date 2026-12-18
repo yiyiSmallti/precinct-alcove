@@ -433,7 +433,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 				s.loadContacts()
 				return
 			}
-			emptyState(c, icChat, pal.subtle, tx("联系人不在了"), tx("这个 bot 已经删除，或者它所在的设备不再和这台配对。"), nil)
+			emptyState(c, tx("联系人不在了"), tx("这个 bot 已经删除，或者它所在的设备不再和这台配对。"), nil)
 		})
 		return
 	}

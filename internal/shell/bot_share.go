@@ -206,7 +206,7 @@ func (s *Shell) botImportView(c *ui.Context, pal *palette) {
 		}
 	}})
 	empty := func() {
-		emptyWords(c, tx("没有待确认的 Bot"), tx("选择别人分享的 .alcovebot 文件，确认权限后即可加为联系人。"), func() {
+		emptyPage(c, tx("没有待确认的 Bot"), tx("选择别人分享的 .alcovebot 文件，确认权限后即可加为联系人。"), func() {
 			if s.App != nil && s.PickBotFile != nil {
 				if usableButton(c, btnPrimary, tx("选择 .alcovebot 文件…"), !s.bots.importing).Clicked() && !s.bots.importing {
 					s.importBotFile()

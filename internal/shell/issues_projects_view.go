@@ -248,11 +248,11 @@ func (s *Shell) githubProjectsView(c *ui.Context, pal *palette) {
 	case p.table == nil && loading:
 		issueLoading(c, tx("正在加载项目…"))
 	case p.table == nil && p.active == "" && p.listed:
-		emptyWords(c, tx("没有找到项目"), tx("这个账号和仓库下没有 GitHub Projects。令牌需要有 project 权限；别人的项目可以在上面粘贴网址打开。"), nil)
+		emptyPage(c, tx("没有找到项目"), tx("这个账号和仓库下没有 GitHub Projects。令牌需要有 project 权限；别人的项目可以在上面粘贴网址打开。"), nil)
 	case p.table == nil:
 		ui.Spacer(c)
 	case len(p.table.Items) == 0:
-		emptyWords(c, tx("没有条目"), tx("这个视图里还没有条目。"), nil)
+		emptyPage(c, tx("没有条目"), tx("这个视图里还没有条目。"), nil)
 	case p.board():
 		s.projectBoard(c, pal, p.table)
 	default:

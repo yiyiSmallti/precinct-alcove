@@ -56,20 +56,6 @@ func listRow(c *ui.Context, pal *palette, key, label string, sel bool, fn func()
 	return r.Clicked()
 }
 
-// hintRow is a listRow whose page has a shortcut (⌘ and key): the
-// tooltip says it.
-func hintRow(c *ui.Context, pal *palette, key, label, shortcut string, sel bool, fn func()) bool {
-	r := ui.Row(c).Key(key).Height(pal.rowH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(shortcut).Transition(fade)
-	switch {
-	case sel:
-		r.Background(pal.selected)
-	case r.Hovered():
-		r.Background(pal.hover)
-	}
-	r.Children(fn)
-	return r.Clicked()
-}
-
 // navRow is a list row with an icon and a label.
 func navRow(c *ui.Context, pal *palette, key string, ic *ui.SVG, label string, sel bool) bool {
 	t := c.Theme()
@@ -99,16 +85,6 @@ func toggle(c *ui.Context, on *bool) ui.Element {
 		p.Fill(knob, white.Mix(t.AccentText, pos), d/2)
 	})
 	return sw
-}
-
-// glow is the light an accent casts under what it fills. The ink casts
-// none: white light under a white button in the dark reads as a smudge,
-// so it lays a plain shadow instead.
-func glow(c *ui.Context, pal *palette, a float32) ui.Color {
-	if pal.inkAccent {
-		return black.Alpha(a * 0.6)
-	}
-	return c.Theme().Accent.Alpha(a)
 }
 
 // iconButton is a quiet square button showing an icon.
@@ -157,41 +133,6 @@ func smallIconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string) ui.E
 	}
 	b.Children(func() { ui.Icon(c, ic).Size(14, 14).TextColor(col) })
 	return b
-}
-
-// roundButton is the composer's circular send or stop button.
-func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, disabled bool) bool {
-	t := c.Theme()
-	bg, fg := pal.hover, t.Text
-	if ink {
-		bg, fg = accentFill(t).bg, accentFill(t).fg
-		if disabled {
-			// Off until there is something to send: an outline with its
-			// arrow in the muted ink, lighter than any control beside it,
-			// never a grey disc that outweighs them.
-			bg, fg = ui.Color{}, t.TextMuted
-		}
-	}
-	// design-value: 圆形按钮: 半径是边长的一半
-	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(label).Transition(fade)
-	if ink && disabled {
-		b.Border(1, pal.edge)
-	}
-	if !disabled {
-		b.Cursor(ui.CursorPointer).Focusable()
-		if ink {
-			b.Shadow(0, 4, 12, -2, glow(c, pal, 0.45))
-		}
-		if b.Hovered() {
-			if ink {
-				bg = accentFill(t).hover
-			} else {
-				bg = pal.selected
-			}
-		}
-	}
-	b.Background(bg).Children(func() { ui.Icon(c, ic).Size(15, 15).TextColor(fg) })
-	return !disabled && b.Clicked()
 }
 
 // dot is a small round status mark.
@@ -355,12 +296,10 @@ func openingBody(c *ui.Context, text string) ui.Element {
 	return ui.Text(c, text).FontSize(13.5).TextColor(c.Theme().TextMuted).MaxWidth(560).LineHeight(1.55)
 }
 
-// emptyState stands in for a page or list with nothing to show: an icon in
-// its color, a title in the serif, a line on what will
-// appear, and an optional action.
-func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
+// emptyState stands in for a page or list with nothing to show: a title in the
+// serif, a line on what will appear, and an optional action.
+func emptyState(c *ui.Context, title, body string, action func()) {
 	ui.Column(c).Padding(48, 24).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Icon(c, ic).Size(24, 24).TextColor(color).Margin(0, 0, 4)
 		openingTitle(c, title)
 		if body != "" {
 			openingBody(c, body).MaxWidth(400).TextAlign(ui.Center)
@@ -372,9 +311,9 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 }
 
 // emptyPage is an emptyState in the middle of what the page has left.
-func emptyPage(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
+func emptyPage(c *ui.Context, title, body string, action func()) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		emptyState(c, ic, color, title, body, action)
+		emptyState(c, title, body, action)
 	})
 }
 

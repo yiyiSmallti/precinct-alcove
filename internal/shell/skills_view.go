@@ -395,7 +395,6 @@ func (s *Shell) skillRow(c *ui.Context, pal *palette, sk app.Skill, sel bool) bo
 // skillsDetail is the right column: the skill's name, what is wrong with it,
 // its files at the left and the chosen file at the right.
 func (s *Shell) skillsDetail(c *ui.Context, pal *palette) {
-	t := c.Theme()
 	st := &s.skills
 	var sk *app.Skill
 	for i := range st.list {
@@ -405,7 +404,7 @@ func (s *Shell) skillsDetail(c *ui.Context, pal *palette) {
 		}
 	}
 	if sk == nil {
-		emptyPage(c, icSparkle, t.Accent, tx("选一个技能"), tx("左边列出这个工作区能用的技能；点开一个可以看它的文件，停用它，或删掉它。"), func() {
+		emptyPage(c, tx("选一个技能"), tx("左边列出这个工作区能用的技能；点开一个可以看它的文件，停用它，或删掉它。"), func() {
 			if button(c, btnSecondary, tx("新建技能")).Clicked() {
 				st.creating, st.newErr = true, ""
 			}

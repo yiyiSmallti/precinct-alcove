@@ -150,7 +150,7 @@ func (s *Shell) issuesWelcome(c *ui.Context, pal *palette) {
 	if u.err != "" {
 		issueErrorBar(c, pal, u.err, func() { s.loadIssueSources(false) })
 	}
-	emptyWords(c, tx("连接你的 Issue 平台"),
+	emptyPage(c, tx("连接你的 Issue 平台"),
 		tx("查看、筛选和回复 GitHub、GitLab、Linear、Jira 等平台的 Issue，改状态、负责人和标签，并从 Issue 开任务。"),
 		func() {
 			ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
@@ -370,9 +370,9 @@ func (s *Shell) issueListPane(c *ui.Context, pal *palette, cols bool) {
 	case u.loading:
 		issueLoading(c, tx("正在加载 Issue…"))
 	case u.err == "" && (u.hasMore || u.page > 1):
-		emptyWords(c, tx("这一页没有符合条件的 Issue"), tx("可以翻到别的页看看。"), nil)
+		emptyPage(c, tx("这一页没有符合条件的 Issue"), tx("可以翻到别的页看看。"), nil)
 	case u.err == "":
-		emptyWords(c, tx("没有符合条件的 Issue"), tx("可以换个筛选条件，或新建一条。"), nil)
+		emptyPage(c, tx("没有符合条件的 Issue"), tx("可以换个筛选条件，或新建一条。"), nil)
 	default:
 		ui.Spacer(c)
 	}

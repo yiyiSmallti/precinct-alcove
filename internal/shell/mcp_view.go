@@ -290,7 +290,7 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 		}
 	}
 	if v == nil {
-		emptyPage(c, icPlug, t.Accent, tx("选一个 MCP 服务"), fmt.Sprintf(tx("左边列出插件声明的和你在「%s」里加的服务；点开一个可以测试连接、改它，或停用它。"), s.curWorkspaceName()), func() {
+		emptyPage(c, tx("选一个 MCP 服务"), fmt.Sprintf(tx("左边列出插件声明的和你在「%s」里加的服务；点开一个可以测试连接、改它，或停用它。"), s.curWorkspaceName()), func() {
 			if button(c, btnSecondary, tx("添加服务")).Clicked() {
 				s.openMCPForm(nil)
 			}
