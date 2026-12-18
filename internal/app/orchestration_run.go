@@ -475,7 +475,7 @@ var notBranch = regexp.MustCompile(`[^\p{L}\p{N}._-]+`)
 // from base (the current commit without one).
 func (a *App) newWorktree(w *workspace.Workspace, session, name, base string) (*worktree.Info, error) {
 	if w.OwnerName() != workspace.Personal {
-		return nil, errors.New("挂载的工作区不能用独立副本")
+		return nil, noWorktree(w)
 	}
 	if strings.HasPrefix(base, "-") {
 		return nil, errors.New("起点分支不对：" + base)
