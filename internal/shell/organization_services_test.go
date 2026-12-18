@@ -17,7 +17,7 @@ func TestOrganizationServicesSettings(t *testing.T) {
 	s.cloisterMember = cloisterMembership{Server: "https://example.org", State: "pending"}
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("设备正在等待组织批准，获批后会自动加载模型。") {
+	if !tt.HasText("设备正在等待组织管理员批准，获批后会自动加载模型。") {
 		t.Fatal(tt.Texts())
 	}
 	s.mu.Lock()

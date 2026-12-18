@@ -38,13 +38,39 @@ func (s *Shell) backupOrg() string {
 	return capability.Org
 }
 
+// orgBackupOnly tells an organization backup folder from an organization
+// workspace, wherever one is added.
+func orgBackupOnly() string {
+	return tx("只备份到组织，不能接日常助手派来的任务，也不能派到云端；要让文件夹接任务，请在组织设置的「组织工作区」里把它设为组织工作区。")
+}
+
+// orgSettingsPage is the organization plugin's own settings page (where
+// a folder is made an organization workspace, and where one joins), ""
+// when the plugin is not installed or shows none.
+func (s *Shell) orgSettingsPage() string {
+	if s.settingsPage(cloisterPluginName, "cloister") != nil {
+		return pageView + cloisterPluginName + "#cloister"
+	}
+	if _, ok := s.installed(cloisterPluginName); ok {
+		return pagePlugin + cloisterPluginName
+	}
+	return ""
+}
+
+// openOrgSettings opens the organization plugin's settings.
+func (s *Shell) openOrgSettings() {
+	if p := s.orgSettingsPage(); p != "" {
+		s.page = p
+	}
+}
+
 func (s *Shell) pickTeamFolder() {
 	if s.teamFolder != nil {
 		return
 	}
 	org := s.backupOrg()
 	if org == "" || s.PickFolder == nil {
-		s.notice = tx("请在本机使用支持单向备份的连廊插件，并确认设备已获组织批准。")
+		s.notice = tx("请先在本机安装组织插件并加入组织，等组织管理员批准这台设备后再添加组织备份文件夹。")
 		return
 	}
 	pick, device := s.PickFolder, s.remote.activeID
@@ -98,17 +124,22 @@ func (s *Shell) teamFolderDialog(c *ui.Context, pal *palette) {
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("team-folder").Width(496).MaxWidthPercent(92).Padding(20).Gap(12).Radius(radL).Background(pal.content).Border(1, pal.hairline)
-		heading(c, tx("添加团队本地目录"), headingCard)
+		heading(c, tx("添加组织备份文件夹"), headingCard)
 		ui.Text(c, f.dir).FontSize(13).Selectable().Tooltip(f.dir)
-		ui.Text(c, tx("使用组织模型和权限，文件保留在本机。首次确认、任务结束和工作区关闭时向连廊上传备份，云端不会回写此目录，退出组织后保留本地文件。")).FontSize(13)
-		ui.Text(c, fmt.Sprintf(tx("组织 %s · 内部 · 跳过符号链接、超过 16 MiB 的文件、.git 和 .env 等敏感文件。请先检查目录中是否还有不适合上传的内容。"), f.org)).FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx("使用组织模型和权限，文件留在本机。首次确认、任务结束和关闭工作区时备份到组织，组织那边不会改动这个文件夹；退出组织后本地文件保留。")).FontSize(13)
+		ui.Text(c, orgBackupOnly()).FontSize(13).TextColor(pal.waiting)
+		ui.Text(c, tx("数据分级为内部。跳过符号链接、超过 16 MiB 的文件、.git 和 .env 等敏感文件。请先检查目录中是否还有不适合上传的内容。")).FontSize(12).TextColor(c.Theme().TextMuted)
 		if f.existing != "" {
-			ui.Text(c, tx("该个人工作区将改为团队工作区，已运行的执行者会停止。")).FontSize(12).TextColor(c.Theme().Danger)
+			ui.Text(c, tx("这个个人文件夹会改为组织备份文件夹，正在运行的执行者会停止。")).FontSize(12).TextColor(c.Theme().Danger)
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if f.busy {
 				ui.Spinner(c)
 				ui.Text(c, tx("正在关联并备份…")).FontSize(12)
+			} else if s.orgSettingsPage() != "" && button(c, btnGhost, tx("打开组织设置")).Clicked() {
+				// To make it an organization workspace instead.
+				s.openOrgSettings()
+				open = false
 			}
 			ui.Spacer(c)
 			if button(c, btnSecondary, tx("取消")).Disabled(f.busy).Clicked() && !f.busy {
@@ -176,7 +207,7 @@ func (s *Shell) confirmTeamFolder(f *teamFolderChoice) {
 				s.applyRemoteSnapshotLocked(rc, &snap)
 			}
 			if err != nil {
-				s.notice = fmt.Sprintf(tx("关联或备份未完成，请检查连廊的工作区状态。%s"), describe(err))
+				s.notice = fmt.Sprintf(tx("关联或备份没有完成，请在组织设置里查看这个文件夹的状态。%s"), describe(err))
 				return
 			}
 			w := s.find(id)

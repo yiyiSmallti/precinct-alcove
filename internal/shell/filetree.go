@@ -124,6 +124,12 @@ func (d treeDrag) takes(to string) bool {
 // computer.
 func (s *Shell) localFiles() bool { return !s.elsewhere() }
 
+// orgFilesManaged is why the files of an org workspace are not changed by
+// hand anywhere in the window (editor, file tree, Git).
+func orgFilesManaged() string {
+	return tx("组织工作区的文件由组织同步管理，不能在这里直接改；请让执行者来改")
+}
+
 // filesWritable reports why the files shown cannot be changed here, or "":
 // the rule the editor goes by (editableFile).
 func (s *Shell) filesWritable(v *wsView, tk *taskView) string {
@@ -131,7 +137,7 @@ func (s *Shell) filesWritable(v *wsView, tk *taskView) string {
 	case !s.localFiles():
 		return tx("文件在另一台设备上，不能在这里改动")
 	case v.ws.OwnerName() != workspace.Personal:
-		return tx("组织文件夹不能在这里改动文件")
+		return orgFilesManaged()
 	case tk != nil && s.readOnly(tk):
 		return tx("这个任务只能查看")
 	}

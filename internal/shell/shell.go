@@ -129,6 +129,9 @@ type Shell struct {
 	browserTabsState
 	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)
 	cloisterMember cloisterMembership
+	// orgWrites caches, by workspace, whether this computer may write an
+	// org workspace now (orgWriteFor).
+	orgWrites map[string]*orgWriteCheck
 	previewViewsState
 	gitHistoryState
 	filesUI

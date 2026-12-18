@@ -14,7 +14,7 @@ func (s *Shell) organizationServices(c *ui.Context, pal *palette) {
 	}
 	settingsGroup(c, pal, tx("组织模型"), func() {
 		if s.cloisterMember.State != "approved" {
-			ui.Text(c, tx("设备正在等待组织批准，获批后会自动加载模型。")).Padding(12, 16).FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("设备正在等待组织管理员批准，获批后会自动加载模型。")).Padding(12, 16).FontSize(12).TextColor(c.Theme().TextMuted)
 			return
 		}
 		found := false
@@ -51,8 +51,8 @@ func (s *Shell) memberModelPreview(c *ui.Context, pal *palette) {
 			})
 		}
 	}
-	ui.Text(c, tx("关联团队目录后即可在组织工作区选择模型。可用范围取决于工作区权限和数据分级。")).FontSize(12).TextColor(c.Theme().TextMuted)
-	if s.PickFolder != nil && s.backupOrg() != "" && smallButton(c, btnSecondary, tx("选择团队本地目录…")).Clicked() {
+	ui.Text(c, tx("有了组织工作区或组织备份文件夹，就能为它选择组织模型。可用范围取决于工作区权限和数据分级。")).FontSize(12).TextColor(c.Theme().TextMuted)
+	if s.PickFolder != nil && s.backupOrg() != "" && smallButton(c, btnSecondary, tx(addOrgFolder)).Tooltip(orgBackupOnly()).Clicked() {
 		s.pickTeamFolder()
 	}
 }
