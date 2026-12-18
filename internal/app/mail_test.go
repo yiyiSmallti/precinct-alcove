@@ -503,6 +503,22 @@ func TestHandOverABadLink(t *testing.T) {
 		}
 		return serve()
 	})
+	// The cut is both ways: B's own exchanges with A would otherwise carry
+	// A's queued ops to B. Checked after serving too, since an exchange
+	// let in just before the cut still picks up what A queued after it.
+	a.filter(func(method string, serve func() (any, error)) (any, error) {
+		if method != mesh.MethodMailExchange {
+			return serve()
+		}
+		if cut.Load() {
+			return nil, errors.New("cut")
+		}
+		out, err := serve()
+		if cut.Load() {
+			return nil, errors.New("cut")
+		}
+		return out, err
+	})
 	// The bot repeats a call it was told is in line: it is the same one.
 	var res mesh.TaskStartResponse
 	eventually(t, "the start's outcome", func() bool {
