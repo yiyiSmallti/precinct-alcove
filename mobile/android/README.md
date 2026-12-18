@@ -4,7 +4,7 @@ Android 8.0 及以上，支持 ARM 和 x86 的 32 位及 64 位设备。包名�
 
 ## 使用
 
-在[官网下载页](https://alcove.precinct.cloud/download/#android)下载 APK。已安装 0.1.0 正式版的用户可直接覆盖安装，保留配对记录。首次使用正式版时，如原来装了本地预览签名版，请先卸载预览版。卸载会移除本机配对记录，电脑上的项目和会话保留。
+每个 Alcove 版本的 [GitHub Release](https://github.com/yiyiSmallti/precinct-alcove/releases/latest) 里都有 `AlcoveGO-<版本>.apk`，与电脑版同步发布，应用内的更新提示也指向它。它用测试密钥签名，与官网的 0.1.x 正式版签名不同，不能覆盖安装：装过正式版的要先卸载，卸载会移除本机配对记录，电脑上的项目和会话保留。之后的版本可以直接覆盖升级。
 
 1. 在电脑打开「设置 › 设备 › 快速配对 › 生成配对码」。
 2. 在手机扫码或粘贴完整配对码，核对两端安全码后继续。也可以先打开本机演示。
@@ -34,4 +34,6 @@ npm ci --ignore-scripts
 
 测试在回环接口上使用桌面端真实握手和配对码，检查过期码、身份与安全码、通知、跨帧消息和重连。同时检查待发送队列、旧版电脑的功能探测、日志脱敏、终端按键和更新判断，并核对每句界面文案都有英文。新文案直接写中文并用 `tr("…")` 包住，英文加在 `src/Strings.java`。构建从 Maven Central 获取带固定摘要的加密库与扫码库，复用 iOS 应用图标和共用的 OpenUI 资源。WebView 依赖来自 npm 锁文件，运行时只从包内加载。默认构建生成仅供测试的签名并输出 `build/AlcoveGO.apk`。
 
-正式版需要递增清单中的 versionCode 和 versionName，设置 ALCOVE_KEYSTORE、ALCOVE_ALIAS、ALCOVE_STORE_PASS 和 ALCOVE_KEY_PASS 后构建。必须沿用首发密钥，证书 SHA-256 为 `67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f`。密钥和密码不得提交。使用 apksigner verify --print-certs 检查证书，安装到测试机复核，再发布独立的 alcovego-android-v 版本标签、APK 和校验文件。发布时使用 --latest=false 保持电脑版更新地址。更新网站的下载元数据后，核对线上文件的 SHA-256 和证书。
+合并到 `main` 发版时，`.github/workflows/release.yml` 的 android 任务按电脑版的版本号打包（1.2.3 的 versionCode 是 1002003），用测试密钥签名（证书 CN=AlcoveGO Preview，SHA-256 `0efee1233339f0dc3bbb3d4c6f6767e98158a63d29965aa8c1e1169e7099ab5b`，存在 Secrets `ANDROID_PREVIEW_KEYSTORE`、`ANDROID_PREVIEW_STORE_PASS`），把 `AlcoveGO-<版本>.apk` 和它的 SHA-256 放进同一个 Release。只改了 `mobile/android/`（测试和文档除外）的合并也会发一个版本。
+
+用首发密钥签的正式版（证书 SHA-256 `67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f`）停在 0.1.x，发布在 `alcovego-android-v` 标签下；再发正式版需要设置 ALCOVE_KEYSTORE、ALCOVE_ALIAS、ALCOVE_STORE_PASS 和 ALCOVE_KEY_PASS 后构建，密钥和密码不得提交。

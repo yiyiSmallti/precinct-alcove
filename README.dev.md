@@ -97,7 +97,7 @@ git tag v<版本> origin/main && git push origin v<版本>
 
 `.github/workflows/release.yml` 接手其余的事：核对 tag 在 `main` 上、与 `mygo.json` 和 `CHANGELOG.md` 一致；在 macOS 上用 Developer ID 签名、公证，打两个 `.dmg` 与差量包、签更新清单，传进草稿；在 Linux 上用 NSIS 打 Windows 安装包传进同一个草稿；在 Linux 上用 `installer/build-linux-host.sh` 打 amd64、arm64 两个无窗口宿主包（用法见 `docs/host.md`），同样预装七个第一方插件（`installer/linux-plugins.sh` 换上 Linux 边车），并用更新私钥签出 `.sig`（`cmd/sign-host`），某个宿主包没打成时，桌面版照常发布，只是这一版少这个包（发布记录里有警告，手动试打包则会直接失败）；对照 `SHA256SUMS` 核对全部文件后发布；最后跑 `installer/mirror-legacy.sh` 镜像到老仓库。带 `-` 的版本（`0.2.0-rc.1`）发成预发布，不镜像。用到的 Secrets 见 workflow 文件开头：更新私钥 `MYGO_UPDATER_PRIVATE_KEY`、第一方插件私钥 `PRECINCT_SIGNING_KEY`、Developer ID 签名证书 `ALCOVE_SIGN_P12` 与其密码、公证用的 `ALCOVE_NOTARY_APPLE_ID` 与 App 专用密码 `ALCOVE_NOTARY_PASSWORD`、能写 `alcove-releases` 的 `ALCOVE_RELEASES_TOKEN`。
 
-手机端不跟桌面版本走：改了 `mobile/` 的合并由 `.github/workflows/testflight.yml` 发到 TestFlight，见 `mobile/README.md`「发 TestFlight」。
+iPhone 端不跟桌面版本走：改了 `mobile/ios` 等的合并由 `.github/workflows/testflight.yml` 发到 TestFlight，见 `mobile/README.md`「发 TestFlight」。Android 端随每个版本发布：同一个 Release 里有 `AlcoveGO-<版本>.apk`，见 `mobile/android/README.md`。
 
 发布后它成为本仓库的 latest，已装的应用下次检查就能看到；所以本仓库不要发别的 release，否则它会顶掉 latest，应用读不到更新清单。本机的 `ALCOVE_UPLOAD=1 installer/build.sh` 与 `installer/build-windows.sh` 仍可用来试打包，正式版本只走 CI。
 

@@ -15,6 +15,7 @@ import (
 
 	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/hostipc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
@@ -339,7 +340,7 @@ func (s *session) start(l termsess.Launch, p Program) error {
 	if len(p.Command) == 0 {
 		p.Command, p.Env = l.Command(), l.Env()
 	}
-	opts := vterm.Options{Command: p.Command, Dir: l.Dir, Env: p.Env, Scrollback: p.Scrollback,
+	opts := vterm.Options{Command: p.Command, Dir: l.Dir, Env: p.Env, Scrollback: p.Scrollback, ImageLimit: termimage.StorageLimit,
 		OnBell: func() { s.events.Lock(); s.bell = true; s.events.Unlock() },
 		OnNotify: func(title, body string) {
 			if s.marks.Notify(title, body) {
