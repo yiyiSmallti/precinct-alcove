@@ -5,7 +5,8 @@
 # 插件。假的：两个模型提供方、企业微信；云沙盒编排默认也是假的，云端任务一段记为没验。
 # ALCOVE_E2E_SANDBOX=1 时云端任务跑在真实沙盒里（Cloister 的编排服务，containerd，沙盒里是它的替身 runner）：
 # 云要 root，经 sudo 起（要免密 sudo、containerd 在 CONTAINERD_ADDRESS，默认 /run/containerd/containerd.sock）。
-# 再另起一朵带替身 Gitea 的云（CLOISTER_E2E_GITEA=1）跑 TestOrgCode：组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）。
+# 再另起一朵带替身 Gitea、由 access 给成员开 Gitea 账号的云（CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1）跑 TestOrgCode：
+# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）。
 # 写出 e2e/report/org-chain.md、e2e/report/org-code.md。ALCOVE_E2E_ORG_ONLY=code 时只跑后一段。
 #
 # 用法：e2e/org.sh        要 DATABASE_URL（一个能 CREATE DATABASE 的 Postgres）、go、node ≥ 22.18、pnpm
@@ -143,7 +144,7 @@ if [ "${ALCOVE_E2E_ORG_ONLY:-}" != code ]; then
   stop_cloud
 fi
 
-# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）：另起一朵带替身 Gitea 的云。
-start_cloud "$W/code" CLOISTER_E2E_GITEA=1
+# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）：另起一朵带替身 Gitea 的云，成员的 Gitea 账号与令牌由 access 给。
+start_cloud "$W/code" CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1
 printf '\n== 跑组织代码类 Issue（网关 %s，Gitea %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN" "$CLOISTER_E2E_GITEA"
 run_test TestOrgCode

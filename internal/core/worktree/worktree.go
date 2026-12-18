@@ -60,9 +60,13 @@ func gitArgs(args []string) []string {
 	return args
 }
 
+// git runs git in dir. It never prompts: a remote that wants a credential
+// git has none for fails at once rather than waiting on a terminal no one
+// sees.
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", gitArgs(args)...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	return runGit(cmd, args)
 }
 

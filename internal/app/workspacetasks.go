@@ -17,6 +17,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -302,7 +303,7 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 	// the grants and race for one branch.
 	a.wtMu.Lock()
 	if req.Worktree != "" {
-		wtInfo, werr := a.taskWorktreeFor(w, plugin, req.Worktree, req.Branch, req.Base)
+		wtInfo, werr := a.taskWorktreeFor(ctx, w, plugin, req.Worktree, req.Branch, req.Base)
 		if werr != nil {
 			a.wtMu.Unlock()
 			return sidecar.TaskStart{Reason: werr.Error()}, nil
@@ -376,7 +377,7 @@ const (
 // no git) yields (nil, nil): the task runs in the workspace dir and is
 // queued instead. A creation failure in a usable repository is an error:
 // the task must not run unisolated.
-func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue, base string) (*worktree.Info, error) {
+func (a *App) taskWorktreeFor(ctx context.Context, w *workspace.Workspace, plugin, name, issue, base string) (*worktree.Info, error) {
 	previous := a.PanelTaskWorktree(plugin, w.ID, name)
 	if previous != nil {
 		st, err := os.Stat(previous.Path)
@@ -402,7 +403,7 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue, base 
 	if base == baseRemoteDefault {
 		// The remote's default branch, so the pull request carries none of
 		// the workspace's unpushed changes; HEAD only without a remote.
-		sha, _, rerr := worktree.RemoteBase(root)
+		sha, rerr := a.remoteBase(ctx, w, root)
 		switch {
 		case rerr == nil:
 			at = sha
@@ -444,6 +445,43 @@ func (a *App) taskWorktreeFor(w *workspace.Workspace, plugin, name, issue, base 
 		a.pluginLog("host", "warn", "forgetting the published branch of "+name+": "+err.Error())
 	}
 	return info, nil
+}
+
+// remoteBase fetches origin of the repository at root, workspace w's, and
+// returns its default branch's commit. An organisation workspace's
+// repository is fetched by the plugin that owns it (code_delivery op fetch):
+// git here has no credential for the organisation's Gitea, and the member's
+// stays in that plugin. A plugin from before the op, which refuses it as an
+// unknown request, leaves the fetch to git here, as before; any other
+// failure or refusal is the task's error, never a fall back to HEAD.
+func (a *App) remoteBase(ctx context.Context, w *workspace.Workspace, root string) (string, error) {
+	owner := w.OwnerName()
+	if owner == workspace.Personal || !a.pluginHas(owner, codeDeliveryCap) {
+		sha, _, err := worktree.RemoteBase(root)
+		return sha, err
+	}
+	var out struct {
+		OK     bool   `json:"ok"`
+		Branch string `json:"branch"`
+		Reason string `json:"reason"`
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	err := a.Sidecars.CodeDelivery(cctx, owner, orgDeliveryParams{Op: "fetch", WorkspaceID: w.ID, Worktree: root}, &out)
+	var old *jsonrpc.Error
+	switch {
+	case errors.As(err, &old) && (old.Code == jsonrpc.CodeInvalidParams || old.Code == jsonrpc.CodeMethodNotFound):
+		a.pluginLog("host", "info", owner+" does not fetch for coding tasks ("+old.Message+"); fetching "+w.Name+" here")
+		sha, _, err := worktree.RemoteBase(root)
+		return sha, err
+	case errors.Is(err, sidecar.ErrNotRunning):
+		return "", fmt.Errorf("认领工作区「%s」的插件 %s 没在运行，取不到远端的默认分支", w.Name, owner)
+	case err != nil:
+		return "", fmt.Errorf("%s 取远端的默认分支：%w", owner, err)
+	case !out.OK:
+		return "", fmt.Errorf("%s 没能取到远端的默认分支：%s", owner, out.Reason)
+	}
+	return worktree.RemoteBaseAt(root, out.Branch)
 }
 
 // runtimeTitle is the name users know a runtime kind by.
