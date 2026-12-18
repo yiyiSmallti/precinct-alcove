@@ -41,6 +41,7 @@ var tables = map[string]string{
 	"shell/wskind.go":                 "wsKinds addOrgFolder",
 	"shell/shell.go":                  "scratchName",
 	"shell/sidebar.go":                "toBoard",
+	"shell/board_filter.go":           "prFilters",
 	"shell/layers.go":                 "layerKinds",
 	"shell/bot_memory.go":             "botMemoryChoices",
 	"shell/work_modes.go":             "workGoal workLoop workPlan",

@@ -58,12 +58,21 @@ func (s *Shell) markdownFormatToolbar(c *ui.Context, pal *palette, e *fileEdit) 
 	})
 }
 
+// applyMarkdownToolbarAction formats the source being edited: the file's, or
+// in the live view the block's, which a click on a button there edits first
+// when none is.
 func applyMarkdownToolbarAction(e *fileEdit, action editorx.MarkdownAction) {
-	sel := e.st.Selection()
-	next, start, end := editorx.ApplyMarkdownFormat(e.buf.String(), sel.Start(), sel.End(), action)
-	applyText(e.buf, next)
-	e.st.Select(start, end)
-	e.autofocus = true
+	if !e.liveOn() {
+		applyMarkdownTo(e.buf, e.st, action)
+		e.autofocus = true
+		return
+	}
+	a := e.mdLive.act
+	if a == nil {
+		return
+	}
+	applyMarkdownTo(a.buf, a.st, action)
+	a.focus = true
 }
 
 // maxLiveMarkdown is the largest text rendered again at every key.

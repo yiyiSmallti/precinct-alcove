@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,7 +92,9 @@ func (s *Shell) worktreeHint(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	label := tx("独立副本")
-	if o.draft.Base != "" {
+	if under := v.tasks[o.draft.Stack]; o.draft.Stack != "" && under != nil {
+		label += fmt.Sprintf(tx(" · 叠在「%s」上"), clipRunes(taskTitle(under), 20))
+	} else if o.draft.Base != "" {
 		label += fmt.Sprintf(tx(" · 从 %s"), clipRunes(o.draft.Base, 20))
 	}
 	if o.draft.Branch != "" {
@@ -236,14 +239,32 @@ func (s *Shell) worktreeDialog(c *ui.Context, pal *palette) {
 				if f.defaults.Auto || f.draft.Once {
 					heading(c, tx("本次任务"), headingCard)
 					field(tx("基线"), tx("分支或提交，留空使用项目默认值"), &f.draft.Base)
-					if len(f.refs) > 0 {
-						smallButton(c, btnSecondary, tx("选择已有分支")).Disabled(f.busy).PopoverMenuButton(func(m *ui.Menu) {
-							for _, ref := range f.refs {
-								if m.Item(ref).Radio(f.draft.Base == ref).Chosen() {
-									f.draft.Base = ref
+					ui.Row(c).Gap(8).Wrap().Children(func() {
+						if len(f.refs) > 0 {
+							smallButton(c, btnSecondary, tx("选择已有分支")).Disabled(f.busy).PopoverMenuButton(func(m *ui.Menu) {
+								for _, ref := range f.refs {
+									if m.Item(ref).Radio(f.draft.Base == ref).Chosen() {
+										f.draft.Base = ref
+									}
 								}
-							}
-						})
+							})
+						}
+						if under := stackable(f.v); len(under) > 0 {
+							smallButton(c, btnSecondary, tx("叠在任务上")).Disabled(f.busy).PopoverMenuButton(func(m *ui.Menu) {
+								for _, t := range under {
+									if m.Item(taskTitle(t) + " · " + t.meta.Worktree.Branch).Radio(f.draft.Stack == t.meta.ID).Chosen() {
+										f.draft.Base, f.draft.Stack = t.meta.Worktree.Branch, t.meta.ID
+									}
+								}
+							})
+						}
+					})
+					// A base typed over the stacked task's branch stands on nothing.
+					if under := f.v.tasks[f.draft.Stack]; f.draft.Stack != "" && (under == nil || under.meta.Worktree == nil || strings.TrimSpace(f.draft.Base) != under.meta.Worktree.Branch) {
+						f.draft.Stack = ""
+					}
+					if under := f.v.tasks[f.draft.Stack]; under != nil {
+						hint(fmt.Sprintf(tx("叠在「%s」上：从它的分支开始，开 PR 时目标分支用它的分支；它合并后可以一键改回。"), clipRunes(taskTitle(under), 40)))
 					}
 					field(tx("新分支"), tx("留空自动命名，手填时不加前缀"), &f.draft.Branch)
 					sparse := tx("相对目录，用逗号分隔，留空完整检出")
@@ -430,4 +451,17 @@ func (s *Shell) copyReviewDialog(c *ui.Context, pal *palette, ask *copyReview) {
 		s.copyReviews = s.copyReviews[1:]
 		ask.answer <- accept
 	}
+}
+
+// stackable are the tasks of v a new task can stand on: those with a copy
+// on a branch of their own, the newest first.
+func stackable(v *wsView) []*taskView {
+	var out []*taskView
+	for _, t := range v.tasks {
+		if t.meta.Worktree != nil && t.meta.Worktree.Branch != "" && t.meta.HandedTo == "" {
+			out = append(out, t)
+		}
+	}
+	slices.SortFunc(out, func(a, b *taskView) int { return b.meta.CreatedAt.Compare(a.meta.CreatedAt) })
+	return out
 }

@@ -51,6 +51,7 @@ type editExtras struct {
 
 	mdSplit bool
 	mdView  *mdPreview
+	mdLive  *mdLive
 
 	csvEdit *csvEditState
 	nbEdit  *notebookEditState
@@ -111,10 +112,15 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 			s.formatEdit(v, fp)
 		}
 	}
+	// After ⌘K the editor waits for the key of a chord (⌘K ⌘1 folds),
+	// which is not a heading's.
+	afterK := false
 	e.st.OnInput = func(ev ui.InputEvent) bool {
 		if ev.Kind != ui.InputKeyDown {
 			return false
 		}
+		chord := afterK
+		afterK = ev.Mods == ui.Cmd && ev.Key == ui.KeyK
 		switch {
 		case ev.Mods == ui.Shift|ui.Alt && ev.Key == ui.KeyF:
 			s.formatEdit(v, fp)
@@ -122,6 +128,8 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 			e.outlineOpen = !e.outlineOpen
 		case ev.Mods == ui.Shift && ev.Key == ui.KeyF12:
 			s.lookUp(v, fp, e.st.Cursor(), true)
+		case fp.meta.Kind == filepreview.KindMarkdown && !chord:
+			return markdownKey(e.buf, e.st, ev)
 		default:
 			return false
 		}
@@ -131,6 +139,7 @@ func (s *Shell) initEditExtras(v *wsView, fp *filePreviewState, e *fileEdit, l e
 	switch fp.meta.Kind {
 	case filepreview.KindMarkdown:
 		e.mdSplit = s.ownSettings().Editor.MarkdownSplit
+		e.mdLive = &mdLive{on: s.ownSettings().Editor.MarkdownLive}
 	case filepreview.KindCSV:
 		e.csvEdit = newCSVEdit(fp.path, e.buf)
 	case filepreview.KindNotebook:
