@@ -813,6 +813,9 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		} else {
 			name().Grow(1)
 		}
+		if o, ok := s.ownerOf(v, tk); ok && o.ofBot() {
+			s.ownerMark(c, pal, o, tk)
+		}
 		s.spaceTaskBadge(c, pal, tk)
 		s.sideAgentToggle(c, pal, tk, agents)
 		s.executionMenu(c, pal, v, tk, row.series)

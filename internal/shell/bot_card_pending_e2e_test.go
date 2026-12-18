@@ -8,9 +8,12 @@ package shell
 // Index executor for it (App.CardTaskStart, as the bot's engine does). The
 // executor writes into .git/hooks, which Index asks the user about. Then:
 // the sidebar's Index line holds no count, 阿桂's tile carries the badge;
-// the board's card reads 等你确认 although its record still says running;
-// the approval in 待处理 names 阿桂 and the card's own title, not the
-// executor's step; its desktop notification does too, and no 已收到新任务
+// the board's card reads 等你确认 although its record still says running,
+// under 阿桂 with the approval as its 去处理, and the executor is not a row
+// of its own (one decision, one 等你); the approval in 待处理 names 阿桂 and
+// the card's own title, not the executor's step, and its head reads
+// 「卡片标题 · 阿桂」, not the executor; the executor's task page offers
+// 返回 阿桂; its desktop notification does too, and no 已收到新任务
 // or 本轮处理已结束 for the executor reaches the desktop. Denied, the card
 // reads 进行中 again and 阿桂's badge goes.
 //
@@ -20,7 +23,10 @@ package shell
 //     record is read back: it must still be running; the bot's engine owns
 //     it).
 //  3. The approval names the bot in one place and the executor in the
-//     preview's head (the screenshot is the proof, read it).
+//     preview's head (its head line is read, and the screenshot).
+//  5. The card row owns the request while the executor's row still lists
+//     it as Index's (the board's rows are read: no executor row, the card
+//     row's 去处理 is 1, 等你 counts 1, the badge's number).
 //  4. The executor's own steps still notify (the desktop's requests are
 //     all kept and listed in the report).
 //
@@ -299,7 +305,7 @@ func TestBotCardPendingEndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	boardShot := shot("02-board")
-	rep.step("看板：卡片读「等你确认」，卡片记录仍是进行中", func() error {
+	rep.step("看板：卡片一行读「等你确认」、归阿桂、带去处理，执行者不另列一行；卡片记录仍是进行中", func() error {
 		got, err := a.Board.Get(card.ID)
 		if err != nil {
 			return err
@@ -308,18 +314,30 @@ func TestBotCardPendingEndToEnd(t *testing.T) {
 			return fmt.Errorf("卡片记录被改成了 %s", got.State)
 		}
 		s.mu.Lock()
-		rows := s.taskRows()
+		rows := s.boardRows()
+		waits := countRows(rows).group[groupWait]
 		s.mu.Unlock()
-		for _, r := range rows {
-			if r.key == "b:"+card.ID {
-				if r.state != wordWaits || !tt.HasText(pendingCardTitle) {
-					return fmt.Errorf("卡片一行读「%s」：%v", r.state, tt.Texts())
-				}
-				return nil
+		var row *taskRow
+		for i, r := range rows {
+			switch {
+			case r.key == "b:"+card.ID:
+				row = &rows[i]
+			case r.key == "t:"+ws.ID+"/"+sid || r.loose:
+				return fmt.Errorf("执行者另列了一行「%s」，归 %s", r.title, r.botName)
 			}
 		}
-		return fmt.Errorf("看板上没有卡片一行：%v", tt.Texts())
-	}(), "截图 "+boardShot)
+		switch {
+		case row == nil:
+			return fmt.Errorf("看板上没有卡片一行：%v", tt.Texts())
+		case row.state != wordWaits || row.botName != "阿桂" || row.pending != 1:
+			return fmt.Errorf("卡片一行读「%s」、归 %s、去处理 %d", row.state, row.botName, row.pending)
+		case waits != 1:
+			return fmt.Errorf("等你数 %d，待处理只有 1 件", waits)
+		case !tt.HasText(pendingCardTitle) || !tt.HasText("去处理"):
+			return fmt.Errorf("卡片一行或去处理不在屏幕上：%v", tt.Texts())
+		}
+		return nil
+	}(), "截图 "+boardShot+"；等你 1 行，归阿桂，去处理 1")
 
 	// 4. 待处理: the approval names 阿桂 and the card.
 	s.mu.Lock()
@@ -331,9 +349,12 @@ func TestBotCardPendingEndToEnd(t *testing.T) {
 	}
 	tt.Frame()
 	inbox := shot("03-approval")
-	rep.step("待处理：审批卡片写阿桂和卡片原标题", func() error {
-		if !tt.HasText("阿桂") || !hasPrefix(pendingCardTitle) {
+	rep.step("待处理：审批写阿桂和卡片原标题，标题下一行是「卡片标题 · 阿桂」", func() error {
+		switch {
+		case !tt.HasText("阿桂") || !hasPrefix(pendingCardTitle):
 			return fmt.Errorf("审批没写阿桂或卡片标题：%v", tt.Texts())
+		case !tt.HasText(pendingCardTitle+" · 阿桂") || tt.HasText(pendingCardTitle+" · Index"):
+			return fmt.Errorf("审批的标题下一行没写阿桂：%v", tt.Texts())
 		}
 		return nil
 	}(), "截图 "+inbox)
@@ -349,7 +370,30 @@ func TestBotCardPendingEndToEnd(t *testing.T) {
 		return false
 	}), noticeList(notices()))
 
-	// 6. Denied from the window: the card is at work again, the badge goes.
+	// 6. The executor's own page: its head goes back to 阿桂, and its row
+	// in the sidebar carries 阿桂's picture.
+	s.mu.Lock()
+	s.openTask(s.views[ws.ID], sid)
+	v := s.views[ws.ID]
+	o, owned := s.ownerOf(v, v.tasks[sid])
+	s.mu.Unlock()
+	tt.Frame()
+	taskShot := shot("05-task")
+	rep.step("任务页：标题栏写「返回 阿桂」，侧栏这一行归阿桂", func() error {
+		switch {
+		case !owned || o.ct.Name != "阿桂" || o.card == nil || o.card.ID != card.ID:
+			return fmt.Errorf("执行者的任务归属：%+v %v", o.ct, owned)
+		case !tt.HasText("返回 阿桂"):
+			return fmt.Errorf("标题栏没有「返回 阿桂」：%v", tt.Texts())
+		}
+		return nil
+	}(), "截图 "+taskShot)
+
+	// 7. Denied from 待处理: the card is at work again, the badge goes.
+	s.mu.Lock()
+	s.showWaiting()
+	s.mu.Unlock()
+	tt.Frame()
 	fatal("在待处理里拒绝", tt.Click("拒绝"), "")
 	tt.Frame()
 	rep.step("拒绝后卡片回到进行中，阿桂的徽标消失", wait("卡片不再等你", func() bool {

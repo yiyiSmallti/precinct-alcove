@@ -105,8 +105,13 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	s.agentHead(c, pal, v, tk, &h)
 	h.actions = func() {
 		tk.chat.reader.buttons(c, pal)
-		if ct, ok := s.dispatchContact(tk); ok {
-			if smallButton(c, btnGhost, tx("返回 ")+ct.Name).MaxWidth(144).Tooltip(ct.Name).Clicked() {
+		// The bot whose work it is (ownerOf): the one that dispatched it, or
+		// whose card's hand runs it; a bot not among the contacts by name.
+		if o, ok := s.ownerOf(v, tk); ok {
+			ct := o.ct
+			if !o.known {
+				ui.Text(c, ct.Name).FontSize(12).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(ownerTitle(o, tk, 40))
+			} else if smallButton(c, btnGhost, tx("返回 ")+ct.Name).MaxWidth(144).Tooltip(ownerTitle(o, tk, 40)).Clicked() {
 				if ct.ID == bots.IndexID {
 					s.openIndex()
 				} else {

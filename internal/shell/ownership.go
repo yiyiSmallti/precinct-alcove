@@ -129,17 +129,22 @@ func (s *Shell) entryOwner(e inboxEntry) (workOwner, bool) {
 }
 
 // ownedBy names a thing of 待处理 after the bot it is for: the bot's name
-// and picture, and the card's own title where the task's was; the executor
-// and its branch stay in its labels.
+// and picture, the card's own title where the task's was, and the bot where
+// its labels named the executor (门户首页嵌入… · 阿桂); the branch stays.
 func (s *Shell) ownedBy(e *inboxEntry, o workOwner) {
 	e.owner = &o
 	if !o.ofBot() {
 		return
 	}
 	e.who = o.ct.Name
-	if o.known {
-		ct := o.ct
-		e.face = func(c *ui.Context, size float32) { s.botFace(c, ct, size) }
+	if f := s.ownerFace(o); f != nil {
+		e.face = f
+	}
+	if e.labels != "" {
+		e.labels = " · " + o.ct.Name
+		if e.branch != "" {
+			e.labels += " · " + e.branch
+		}
 	}
 	switch {
 	case o.card != nil && o.card.Title != "" && o.card.Title != e.title:
@@ -147,6 +152,47 @@ func (s *Shell) ownedBy(e *inboxEntry, o workOwner) {
 	case o.card != nil:
 		e.task = o.ct.Name
 	}
+}
+
+// ownerFace is the picture of the bot whose work it is, nil for a bot not
+// among the contacts.
+func (s *Shell) ownerFace(o workOwner) func(*ui.Context, float32) {
+	if !o.known {
+		return nil
+	}
+	ct := o.ct
+	return func(c *ui.Context, size float32) { s.botFace(c, ct, size) }
+}
+
+// ownerMark is, at the end of a sidebar row, the bot whose work the task
+// is: its picture, else its name; the bot and its card on hover.
+func (s *Shell) ownerMark(c *ui.Context, pal *palette, o workOwner, tk *taskView) {
+	tip := ownerTitle(o, tk, 40)
+	if f := s.ownerFace(o); f != nil {
+		ui.Box(c).Shrink(0).Label(o.ct.Name).Tooltip(tip).Children(func() { f(c, 14) })
+		return
+	}
+	ui.Text(c, o.ct.Name).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(64).Ellipsis("…").Shrink(0).Tooltip(tip)
+}
+
+// handSessions is, by workspace and session, the bot's card whose hand
+// runs each session, for the cards the board lists (a title of their own):
+// the board shows such a card as one row with its executors under it.
+func (s *Shell) handSessions() map[[2]string]*app.BoardItem {
+	var out map[[2]string]*app.BoardItem
+	for i := range s.bots.board {
+		it := &s.bots.board[i]
+		if it.Plugin != "" || it.Hand == nil || it.Title == "" {
+			continue
+		}
+		for _, e := range it.Hand.Executors {
+			if out == nil {
+				out = map[[2]string]*app.BoardItem{}
+			}
+			out[[2]string{e.WorkspaceID, e.SessionID}] = it
+		}
+	}
+	return out
 }
 
 // ownerTitle is how a notification names a task a bot owns: the bot and
