@@ -17,9 +17,13 @@ func TestTaskProgressShown(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 832)
 	v := taskPage(t, s, t.TempDir())
+	meta := tasks.Task{ID: "chat-note", Title: "补接口测试", Runtime: "index"}
+	// Saved too, so that a reload of the folder's tasks keeps it.
+	if err := s.App.Tasks.Put(v.ws.ID, meta); err != nil {
+		t.Fatal(err)
+	}
 	s.mu.Lock()
 	s.page = PageTasks
-	meta := tasks.Task{ID: "chat-note", Title: "补接口测试", Runtime: "index"}
 	s.index[v.ws.ID] = append(s.index[v.ws.ID], meta)
 	s.addTask(v, meta)
 	s.mu.Unlock()
