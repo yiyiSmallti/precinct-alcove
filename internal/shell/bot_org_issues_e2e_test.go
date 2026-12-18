@@ -77,6 +77,8 @@ func TestBotOrgIssuesE2E(t *testing.T) {
 	s.loadContacts()
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return len(s.bots.contacts) > 0 && !s.bots.loading })
+	// Lay the sidebar out with the loaded contacts before clicking its import button.
+	tt.Frame()
 	if err := tt.Click("导入 Bot"); err != nil {
 		t.Fatalf("click 导入 Bot: %v", err)
 	}
