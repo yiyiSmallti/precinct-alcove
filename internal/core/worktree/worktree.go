@@ -454,6 +454,11 @@ func Merge(info *Info, repoRoot, title string, config ...string) error {
 	if out != "" {
 		return errors.New("工作区有未提交的改动，先提交或暂存后再合并")
 	}
+	// An executor that committed on a branch of its own: what is merged is
+	// the task branch, which would not have its work.
+	if _, err := takeBack(info, func(args ...string) (string, error) { return worktreeGit(info, repoRoot, args...) }); err != nil {
+		return err
+	}
 	dirty, _, err := Status(info, repoRoot)
 	if err != nil {
 		return err
@@ -561,22 +566,30 @@ func Prune(repoRoot string) {
 type GitPaths struct {
 	Common string   // the shared .git directory
 	Paths  []string // writable: Dirs then Files
-	Dirs   []string // objects, refs/heads/alcove, logs/refs/heads/alcove, worktrees/<name>
-	Files  []string // packed-refs.lock (may not exist yet)
+	Dirs   []string // objects, [refs/heads/alcove, logs/refs/heads/alcove,] worktrees/<name>
+	Files  []string // packed-refs.lock, [the task branch's ref and reflog files] (may not exist yet)
 }
 
 // GitWritable lists the git paths a commit inside the worktree at path
-// writes, for executors and bot sandboxes that confine writes per path.
-// common is the repository's shared .git directory from the host's own
-// records (CommonDir of the main checkout); see trustedAdmin for why the
-// worktree's own metadata is only checked, never followed. Every path must
-// stay inside common once symlinks are resolved.
+// writes, for bot sandboxes that confine writes per path: gitPaths and the
+// refs/heads/alcove directories (a bind mount cannot grant a lock file that
+// does not exist yet; executors get WritableForTask). common is the
+// repository's shared .git directory from the host's own records (CommonDir
+// of the main checkout); see trustedAdmin for why the worktree's own
+// metadata is only checked, never followed. Every path must stay inside
+// common once symlinks are resolved.
 func GitWritable(path, common string) (GitPaths, error) {
+	return gitPaths(path, common, filepath.Join("refs", "heads", "alcove"), filepath.Join("logs", "refs", "heads", "alcove"))
+}
+
+// gitPaths are objects, the given directories, worktrees/<name> and
+// packed-refs.lock of the repository the worktree at path belongs to.
+func gitPaths(path, common string, dirs ...string) (GitPaths, error) {
 	common, name, err := trustedAdmin(path, common)
 	if err != nil {
 		return GitPaths{}, err
 	}
-	g := gitWritable(common, name)
+	g := gitWritable(common, name, dirs)
 	for _, p := range g.Paths {
 		if !strings.HasPrefix(p, common+string(filepath.Separator)) {
 			return GitPaths{}, fmt.Errorf("git 路径 %s 指到了仓库外面", p)
@@ -666,14 +679,13 @@ func checkedGitCommand(ctx context.Context, info *Info, repoRoot string, args []
 	return cmd, nil
 }
 
-func gitWritable(common, name string) GitPaths {
+func gitWritable(common, name string, dirs []string) GitPaths {
 	g := GitPaths{Common: common}
-	for _, p := range []string{
-		filepath.Join(common, "objects"),
-		filepath.Join(common, "refs", "heads", "alcove"),
-		filepath.Join(common, "logs", "refs", "heads", "alcove"),
-		filepath.Join(common, "worktrees", name),
-	} {
+	paths := []string{filepath.Join(common, "objects")}
+	for _, d := range dirs {
+		paths = append(paths, filepath.Join(common, d))
+	}
+	for _, p := range append(paths, filepath.Join(common, "worktrees", name)) {
 		g.Dirs = append(g.Dirs, canonical(p))
 	}
 	g.Files = []string{canonical(filepath.Join(common, "packed-refs.lock"))}

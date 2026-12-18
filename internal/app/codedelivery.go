@@ -161,11 +161,38 @@ func (d *codeDelivery) Commit(_ context.Context, plugin string, req sidecar.Comm
 	}
 	d.a.wtMu.Lock()
 	defer d.a.wtMu.Unlock()
+	if err := d.takeBack(plugin, req.WorkspaceID, req.Worktree, info); err != nil {
+		var off *worktree.OffBranchError
+		if errors.As(err, &off) {
+			return sidecar.CommitResult{}, sidecar.Refused(err.Error())
+		}
+		return sidecar.CommitResult{}, err
+	}
 	committed, sha, err := worktree.Commit(info, root, req.Message, d.a.projectOptions(req.WorkspaceID).GitConfig()...)
 	if err != nil {
 		return sidecar.CommitResult{}, err
 	}
 	return sidecar.CommitResult{Committed: committed, SHA: sha}, nil
+}
+
+// takeBack puts the worktree's HEAD back on its task branch before the
+// host commits or pushes it (worktree.TakeBack); what it took over or could
+// not is a line of logs/decisions.jsonl, as the push is.
+func (d *codeDelivery) takeBack(plugin, ws, name string, info *worktree.Info) error {
+	a, err := worktree.TakeBack(info)
+	rec := map[string]any{"kind": "code.branch", "plugin": plugin, "workspace": ws, "worktree": name, "branch": info.Branch}
+	var off *worktree.OffBranchError
+	switch {
+	case errors.As(err, &off):
+		rec["outcome"], rec["head"], rec["detail"] = "refused:off_branch", off.Head, err.Error()
+	case err != nil || a.From == "":
+		return err
+	default:
+		rec["outcome"], rec["from"], rec["old"], rec["head"], rec["deleted"] = "taken", a.From, a.Old, a.Head, a.Deleted
+		d.a.pluginLog("host", "info", fmt.Sprintf("worktree %s: took %s back onto %s at %.8s", name, a.From, info.Branch, a.Head))
+	}
+	d.decide(rec)
+	return err
 }
 
 func (d *codeDelivery) Restore(_ context.Context, plugin string, req sidecar.RestoreRequest) (bool, error) {
@@ -231,6 +258,13 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 	}
 	if published && !req.Update && prev.RemoteBranch != remote {
 		return refuse("already_published", "这个任务的分支已推到 "+prev.RemoteBranch)
+	}
+	if err := d.takeBack(plugin, req.WorkspaceID, req.Worktree, info); err != nil {
+		var off *worktree.OffBranchError
+		if errors.As(err, &off) {
+			return refuse("off_branch", err.Error())
+		}
+		return sidecar.PublishResult{}, err
 	}
 	head, err := worktree.Head(info)
 	if err != nil {

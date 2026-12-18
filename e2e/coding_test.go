@@ -24,6 +24,14 @@
 //     merged; reports exceed 2 KB.
 //  8. A workspace that is not a git repository gets a coding task.
 //  9. decisions.jsonl misses a push or a refusal, or its authorization.
+//  10. The lead, following a skill that gives every change its own branch
+//     (the 2026-12-18 trial), checks out a branch of its own, commits there
+//     and leaves an edit uncommitted: the host must take that work onto the
+//     task's branch (fast-forward, HEAD back, the edit committed, the stray
+//     branch gone) and push it, not refuse it and retry forever. A HEAD that
+//     is detached, on a branch that does not continue the task's, or on one
+//     made outside the worktree must instead come back as a refusal no retry
+//     changes (-32032) saying what to do, moving no branch, deleting none.
 //
 // Needs DOVETAIL_DAILY_TGZ (or DOVETAIL_DIR), ALCOVE_E2E_NODE,
 // ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES. Writes e2e/report/coding.md.
@@ -34,6 +42,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,11 +55,15 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 )
 
 var codeIDRe = regexp.MustCompile(`code-[0-9a-f]{8}`)
+
+// strayBranch is the branch the lead makes for itself in the worktree.
+const strayBranch = "alcove/fix/greet-name"
 
 // codingModel scripts the main Session and both executors. Executors are
 // told apart from the main Session by their last user message: a brief in
@@ -164,7 +177,19 @@ func (m *codingModel) executor(brief string) string {
 	case strings.Contains(brief, "/poteto-mode"):
 		return "阶段：计划\n目标：Greet 接受名字\nplaybook：feature\n检查：go test\n分支：feat/greet-name\n完成条件：Greet(\"A\") == \"hello A\""
 	case strings.Contains(brief, "阶段：实现与自检"):
+		// What the trial's executor did: a branch of its own for the change,
+		// a commit on it, and one more edit it did not commit.
+		gitIn := func(args ...string) {
+			cmd := exec.Command("git", append([]string{"-c", "user.name=lead", "-c", "user.email=lead@e2e"}, args...)...)
+			cmd.Dir = wt
+			if out, err := cmd.CombinedOutput(); err != nil {
+				m.t.Logf("model: git %v: %v: %s", args, err, out)
+			}
+		}
+		gitIn("checkout", "-b", strayBranch)
 		edit("func Greet(name string) string { return \"hello \" + name }")
+		gitIn("commit", "-qam", "实现：Greet 接受名字")
+		os.WriteFile(filepath.Join(wt, "doc.go"), []byte("// Package greet says hello.\npackage greet\n"), 0o644)
 		return pass("实现与自检", "Greet 接受名字")
 	case strings.Contains(brief, "阶段：修正"):
 		edit("// fixed: empty name")
@@ -264,7 +289,8 @@ func TestCoding(t *testing.T) {
 	repo := filepath.Join(work, "greet")
 	run(work, "clone", remote, repo)
 	// A local-only commit ignores .env, which the remote's baseline does not:
-	// the copy of .env in the worktree must still never be committed.
+	// the worktree, which does not ignore it, gets no copy of it, and it is
+	// never pushed.
 	os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\n"), 0o644)
 	run(repo, "add", ".gitignore")
 	run(repo, "commit", "-m", "local: ignore .env")
@@ -489,8 +515,8 @@ func TestCoding(t *testing.T) {
 	if _, serr := os.Stat(scratch); err == nil && serr == nil {
 		err = fmt.Errorf("the reviewer's file is still in the worktree")
 	}
-	if _, serr := os.Stat(filepath.Join(path, ".env")); err == nil && serr != nil {
-		err = fmt.Errorf("restoring after the review removed the copied .env: %v", serr)
+	if _, serr := os.Stat(filepath.Join(path, ".env")); err == nil && serr == nil {
+		err = fmt.Errorf("the workspace's .env was copied into a worktree that does not ignore it")
 	}
 	if err == nil && (bot.seen("你是独立审查者") < 2 || !strings.Contains(bot.brief("阶段：修正"), "多一个空格")) {
 		err = fmt.Errorf("reviews %d, fix brief %q", bot.seen("你是独立审查者"), bot.brief("阶段：修正"))
@@ -511,8 +537,47 @@ func TestCoding(t *testing.T) {
 	if err == nil && lsRemote("refs/heads/main") != remoteMain {
 		err = fmt.Errorf("main moved on the remote")
 	}
-	r.step("点「开工」：实现 → 审查报问题（审查者写的文件被恢复）→ 修正 → 再审通过（标「同模型审查」）→ 宿主推 feat/greet-name（不含从工作区拷进来的 .env，恢复也没删掉它）并 gh pr create", err,
+	r.step("点「开工」：实现 → 审查报问题（审查者写的文件被恢复）→ 修正 → 再审通过（标「同模型审查」）→ 宿主推 feat/greet-name（不含工作区的 .env：远端基线不忽略它，就没拷进 worktree）并 gh pr create", err,
 		fmt.Sprintf("远端 feat/greet-name = %.8s；main 未动；gh：%v", h1, calls))
+	if err != nil {
+		return
+	}
+
+	// 10: the lead's own branch was taken onto the task's and pushed.
+	refExists := func(dir, ref string) bool {
+		return exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", ref).Run() == nil
+	}
+	decisionsOf := func(kind string) []map[string]any {
+		raw, _ := os.ReadFile(filepath.Join(a.Layout.Logs(), "decisions.jsonl"))
+		var out []map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var d map[string]any
+			if json.Unmarshal([]byte(line), &d) == nil && d["kind"] == kind {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	var taken map[string]any
+	for _, d := range decisionsOf("code.branch") {
+		if d["outcome"] == "taken" && d["from"] == strayBranch {
+			taken = d
+		}
+	}
+	switch {
+	case !strings.Contains(run(repo, "log", "--format=%s", h1), "实现：Greet 接受名字"):
+		err = fmt.Errorf("h1 lacks the lead's own commit")
+	case !strings.Contains(run(repo, "ls-tree", "-r", "--name-only", h1), "doc.go"):
+		err = fmt.Errorf("h1 lacks the edit the lead left uncommitted on its branch")
+	case refExists(repo, "refs/heads/"+strayBranch):
+		err = fmt.Errorf("the lead's branch %s is still there", strayBranch)
+	case run(path, "symbolic-ref", "--short", "HEAD") != branch:
+		err = fmt.Errorf("the worktree is on %s, not %s", run(path, "symbolic-ref", "--short", "HEAD"), branch)
+	case taken == nil || taken["deleted"] != true:
+		err = fmt.Errorf("decisions.jsonl has no code.branch taken from %s: %v", strayBranch, decisionsOf("code.branch"))
+	}
+	r.step("主理照项目技能给改动开了自己的分支 "+strayBranch+"、在上面提交，还留了一处没提交的改动：宿主提交前把任务分支快进到它、HEAD 切回任务分支、删掉那条分支，改动照常提交，推上去的 h1 带着主理的提交和那处改动；decisions.jsonl 记下接管", err,
+		fmt.Sprintf("接管 %v：%.8v → %.8v，删除 %v", taken["from"], taken["old"], taken["head"], taken["deleted"]))
 	if err != nil {
 		return
 	}
@@ -631,6 +696,64 @@ func TestCoding(t *testing.T) {
 		err = fmt.Errorf("another plugin published this worktree")
 	}
 	r.step("宿主直接拒绝：推默认分支（default_branch）、强推（force）、别的插件推这个 worktree", err, def.Detail+"；"+force.Detail)
+
+	// 10: HEAD where the host cannot take it back from: refused, nothing moved.
+	commitReq := sidecar.CommitRequest{WorkspaceID: repoWS, Worktree: wtName, Message: "e2e"}
+	refusal := func(want string) error {
+		_, err := a.Sidecars.Services.Delivery.Commit(ctx, dailyPlugin, commitReq)
+		var je *jsonrpc.Error
+		if !errors.As(err, &je) || je.Code != sidecar.CodeRefused || !strings.Contains(je.Message, want) || !strings.Contains(je.Message, "git switch "+branch) {
+			return fmt.Errorf("commit with %s answered %v, want -32032 saying %q", want, err, want)
+		}
+		return nil
+	}
+	tip := run(path, "rev-parse", branch)
+	run(path, "checkout", "--quiet", "--detach")
+	os.WriteFile(filepath.Join(path, "late.txt"), []byte("late\n"), 0o644)
+	err = refusal("HEAD 已分离")
+	var offPub sidecar.PublishResult
+	if err == nil {
+		offPub, err = a.Sidecars.Services.Delivery.Publish(ctx, dailyPlugin, sidecar.PublishRequest{WorkspaceID: repoWS, Worktree: wtName, Update: true, Authorization: "e2e"})
+		if err == nil && (offPub.OK || offPub.Reason != "off_branch") {
+			err = fmt.Errorf("publish with HEAD detached: %+v", offPub)
+		}
+	}
+	if err == nil {
+		run(path, "switch", "--quiet", "-c", "alcove/elsewhere", base)
+		run(path, "commit", "--quiet", "--allow-empty", "-m", "elsewhere")
+		err = refusal("不是接着任务分支往下做的")
+		run(path, "switch", "--quiet", branch)
+		run(repo, "branch", "-D", "alcove/elsewhere")
+	}
+	if err == nil {
+		// Branches of the task's commit made outside the worktree: one gets
+		// a commit (refused), the other only the worktree's edit (HEAD goes
+		// back, the edit is committed on the task's branch). Neither is moved
+		// or deleted.
+		run(repo, "branch", "alcove/someone-else", branch)
+		run(repo, "branch", "alcove/at-task", branch)
+		time.Sleep(3 * time.Second)
+		run(path, "switch", "--quiet", "alcove/someone-else")
+		run(path, "commit", "--quiet", "--allow-empty", "-m", "someone else's")
+		other := run(path, "rev-parse", "HEAD")
+		err = refusal("不是在这个 worktree 里新建的")
+		if err == nil && (run(repo, "rev-parse", "alcove/someone-else") != other || run(repo, "rev-parse", branch) != tip) {
+			err = fmt.Errorf("a refused commit moved a branch")
+		}
+		run(path, "switch", "--quiet", "alcove/at-task")
+		if err == nil {
+			var res sidecar.CommitResult
+			res, err = a.Sidecars.Services.Delivery.Commit(ctx, dailyPlugin, commitReq)
+			switch {
+			case err != nil:
+			case !res.Committed || run(path, "symbolic-ref", "--short", "HEAD") != branch || run(path, "rev-parse", branch+"~1") != tip:
+				err = fmt.Errorf("commit from alcove/at-task: %+v, HEAD %s", res, run(path, "symbolic-ref", "--short", "HEAD"))
+			case run(repo, "rev-parse", "alcove/at-task") != tip || !refExists(repo, "refs/heads/alcove/someone-else"):
+				err = fmt.Errorf("a branch made outside the worktree was moved or deleted")
+			}
+		}
+	}
+	r.step("HEAD 已分离、切到不接着任务分支的分支、切到在 worktree 外建的分支并在上面提交：提交被拒（-32032，说清原因和怎么办），推送回 off_branch，哪条分支都没动；切到外面建的、和任务分支同一提交的分支只留了改动：HEAD 切回任务分支照常提交，那条分支不删", err, offPub.Detail)
 
 	// 9: decisions.jsonl.
 	raw, _ := os.ReadFile(filepath.Join(a.Layout.Logs(), "decisions.jsonl"))
