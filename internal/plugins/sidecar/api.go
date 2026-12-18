@@ -20,7 +20,14 @@ import (
 const (
 	CodeNotGranted  = -32030 // the capability or namespace was not granted
 	CodeUnavailable = -32031 // the host does not offer this service (yet)
+	CodeRefused     = -32032 // refused for a state only a person can change: retrying the same call does not help
 )
+
+// Refused is a Services function's answer for a refusal no retry can
+// change (CodeRefused), with message as the person should read it.
+func Refused(message string) error {
+	return &jsonrpc.Error{Code: CodeRefused, Message: message}
+}
 
 // Services are the parts of Alcove the sidecar API reaches. A nil field makes
 // the matching methods answer CodeUnavailable.
