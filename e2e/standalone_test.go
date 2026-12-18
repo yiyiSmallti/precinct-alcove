@@ -162,6 +162,7 @@ func TestStandalone(t *testing.T) {
 			indexLaunches = append(indexLaunches, line)
 		case "mail":
 			mailLaunches = append(mailLaunches, line)
+		case "pdf":
 		default:
 			otherLaunches = append(otherLaunches, line)
 		}
