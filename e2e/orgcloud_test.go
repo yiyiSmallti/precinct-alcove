@@ -230,7 +230,9 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 
 	// ---------- resume: the same session, to the end ----------
 	err = click(task, "resume")
-	if err == nil && waitFor(func() bool { return exists("resume-check.txt") && strings.Contains(pageText(c.page()), "本机持有写入权") }, 3*time.Minute) != nil {
+	if err == nil && waitFor(func() bool {
+		return exists("resume-check.txt") && strings.Contains(pageText(c.page()), "本机持有写入权")
+	}, 3*time.Minute) != nil {
 		err = fmt.Errorf("the resumed task's result never reached the folder: %s", lineWith(pageText(c.page()), "本机"))
 	}
 	check := ""
