@@ -122,7 +122,7 @@ func (c *taskClient) Request(ctx context.Context, method string, b json.RawMessa
 		}
 	}
 	res, err := c.bridge.Request(ctx, &hostipc.Attachment{Target: req.ID}, method, req.Body)
-	if m, ok := res.(map[string]string); ok && method == accessMethod {
+	if m, ok := res.(map[string]string); ok && isAccessMethod(method) {
 		c.access.Store(tokenExpiry(m["access"]))
 	}
 	return res, err
@@ -531,5 +531,5 @@ func (p *Process) Undelivered() []string {
 // once the window's process is gone: it is the window's child, or it asks
 // the window for a ChatGPT token and the one kept for it is about to expire.
 func (p *Process) NeedsWindow() bool {
-	return p.remote == nil || p.Spec.ChatGPTCredential != "" && time.Until(time.Unix(p.remote.access.Load(), 0)) < time.Hour
+	return p.remote == nil || (p.Spec.ChatGPTCredential != "" || p.Spec.ZCodeCredential != "") && time.Until(time.Unix(p.remote.access.Load(), 0)) < time.Hour
 }

@@ -44,6 +44,16 @@ func (a *App) chatGPTAccess(runtimeID string) (string, error) {
 	return a.accountAccess(p.Spec.ChatGPTCredential)
 }
 
+func (a *App) zcodeAccess(runtimeID string) (string, error) {
+	p := a.Runtimes.ByID(runtimeID)
+	if p == nil || p.Spec.Kind != alrt.KindIndex || p.Spec.Owner != "" || p.Spec.ZCodeCredential == "" {
+		return "", errors.New("当前执行者未连接 ZCode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return a.Creds.ZCodeAccess(ctx, p.Spec.ZCodeCredential, nil)
+}
+
 func (a *App) accountAccess(id string) (string, error) {
 	return a.Creds.ChatGPTAccess(id, func(token string) (credentials.ChatGPTAuth, error) {
 		// Once rotation starts, finish saving even if the turn is cancelled.

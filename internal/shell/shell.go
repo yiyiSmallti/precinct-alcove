@@ -1330,8 +1330,16 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 }
 
 func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
+	s.saveCredentialAuth(auth, nil)
+}
+
+func (s *Shell) saveZCodeCredential(zcode *credentials.ZCodeAuth) {
+	s.saveCredentialAuth(nil, zcode)
+}
+
+func (s *Shell) saveCredentialAuth(auth *credentials.ChatGPTAuth, zcode *credentials.ZCodeAuth) {
 	f := s.form
-	if auth != nil && s.isRemote() {
+	if (auth != nil || zcode != nil) && s.isRemote() {
 		s.dropForm()
 		return
 	}
@@ -1378,6 +1386,8 @@ func (s *Shell) saveCredential(auth *credentials.ChatGPTAuth) {
 		p, _ := providerNamed(f.provider)
 		if auth != nil {
 			c, err = s.App.Creds.AddChatGPT(f.label, *auth)
+		} else if zcode != nil {
+			c, err = s.App.Creds.AddZCode(f.label, *zcode)
 		} else if p.ID == credentials.Custom {
 			c, err = s.App.Creds.AddCustom(f.label, strings.TrimSpace(f.baseURL), protocolNamed(f.protocol), f.key, f.model)
 		} else {

@@ -162,7 +162,10 @@ type Credential struct {
 	// the service explicitly reported no adjustable reasoning levels.
 	ReportedEfforts map[string][]string `json:"reportedEfforts,omitempty"`
 	API             string              `json:"api,omitempty"` // a Custom endpoint's protocol
-	CreatedAt       time.Time           `json:"createdAt"`
+	// ZCode is true when this zai-coding-cn credential was signed in via
+	// ZCode 4.0 OAuth and mints short-lived Project Access Tokens on demand.
+	ZCode     bool      `json:"zcode,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Store keeps credential records in Path and keys in Secrets.
@@ -284,6 +287,12 @@ func (s *Store) Keys() ([][]byte, error) {
 			return nil, fmt.Errorf("read the key of %s: %w", c.Label, err)
 		default:
 			out = append(out, v)
+			if c.ZCode {
+				var sess ZCodeSession
+				if json.Unmarshal(v, &sess) == nil && sess.LoginToken != "" {
+					out = append(out, []byte(sess.LoginToken))
+				}
+			}
 		}
 		if token, ok := s.access[c.ID]; ok {
 			out = append(out, []byte(token.value))
@@ -658,8 +667,8 @@ func (s *Store) LaunchEnv(id string) (provider, model string, env []string, err 
 			continue
 		}
 		p, _ := ProviderOf(c.Provider)
-		// Index resolves ChatGPT credentials through the host bridge.
-		if p.ID == ChatGPT {
+		// Index resolves ChatGPT and ZCode 4.0 PAT credentials through the host bridge.
+		if p.ID == ChatGPT || (p.ID == ZaiCodingCN && c.ZCode) {
 			return p.ID, ModelOf(c), nil, nil
 		}
 		key, err := s.keyOf(c)

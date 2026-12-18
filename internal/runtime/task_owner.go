@@ -29,19 +29,20 @@ type TaskOwner struct {
 }
 
 type ownedTask struct {
-	bridge    Bridge
-	process   *Process
-	mu        sync.Mutex
-	viewer    *hostipc.Attachment
-	changed   chan struct{}
-	queue     []Event
-	turns     map[string][]Event
-	retained  int
-	bytes     int
-	delivered uint64
-	ended     bool
-	asked     taskRequests
-	access    accessToken
+	bridge      Bridge
+	process     *Process
+	mu          sync.Mutex
+	viewer      *hostipc.Attachment
+	changed     chan struct{}
+	queue       []Event
+	turns       map[string][]Event
+	retained    int
+	bytes       int
+	delivered   uint64
+	ended       bool
+	asked       taskRequests
+	access      accessToken
+	zcodeAccess accessToken
 }
 
 // Answers the window tells apart; the text is for the user.
@@ -144,8 +145,12 @@ func (t *ownedTask) info() taskInfo {
 	if packages := hostPluginPackages(p.Spec.HostEnv); packages != "" {
 		spec.HostEnv = []string{"ALCOVE_PLUGIN_PACKAGES=" + packages}
 	}
+	accessExp := t.access.expires
+	if t.zcodeAccess.expires > 0 && (accessExp == 0 || t.zcodeAccess.expires < accessExp) {
+		accessExp = t.zcodeAccess.expires
+	}
 	return taskInfo{ID: p.ID, PID: p.Pid(), Started: p.Started, Running: p.Running(), Undelivered: t.undelivered(), Attached: t.bridge.Attached(p.ID),
-		Ended: t.ended, Access: t.access.expires, Spec: spec}
+		Ended: t.ended, Access: accessExp, Spec: spec}
 }
 
 func (o *TaskOwner) launch(ctx context.Context, a *hostipc.Attachment, spec LaunchSpec) (taskInfo, error) {
