@@ -18,6 +18,11 @@ const (
 	MDHeading1   MarkdownAction = "h1"
 	MDHeading2   MarkdownAction = "h2"
 	MDHeading3   MarkdownAction = "h3"
+	MDHeading4   MarkdownAction = "h4"
+	MDHeading5   MarkdownAction = "h5"
+	MDHeading6   MarkdownAction = "h6"
+	// MDParagraph takes a heading's marks away.
+	MDParagraph  MarkdownAction = "p"
 	MDUnordered  MarkdownAction = "ul"
 	MDOrdered    MarkdownAction = "ol"
 	MDTaskList   MarkdownAction = "task"
@@ -79,6 +84,14 @@ func ApplyMarkdownFormat(text string, start, end int, action MarkdownAction) (ne
 		return toggleLinePrefix(text, start, end, "## ")
 	case MDHeading3:
 		return toggleLinePrefix(text, start, end, "### ")
+	case MDHeading4:
+		return toggleLinePrefix(text, start, end, "#### ")
+	case MDHeading5:
+		return toggleLinePrefix(text, start, end, "##### ")
+	case MDHeading6:
+		return toggleLinePrefix(text, start, end, "###### ")
+	case MDParagraph:
+		return unheading(text, start, end)
 	case MDUnordered:
 		return toggleLinePrefix(text, start, end, "- ")
 	case MDOrdered:
@@ -146,6 +159,56 @@ var (
 	reListMark = regexp.MustCompile(`^(\s*)(?:[-*+] \[[ xX]\] |[-*+] |\d+[.)] )`)
 	reHeadMark = regexp.MustCompile(`^#{1,6}\s+`)
 )
+
+// HeadingAction is the action that makes a heading of level 1 to 6, or a
+// paragraph of level 0.
+func HeadingAction(level int) MarkdownAction {
+	switch level {
+	case 1:
+		return MDHeading1
+	case 2:
+		return MDHeading2
+	case 3:
+		return MDHeading3
+	case 4:
+		return MDHeading4
+	case 5:
+		return MDHeading5
+	case 6:
+		return MDHeading6
+	}
+	return MDParagraph
+}
+
+// unheading takes the heading marks off the selected lines.
+func unheading(text string, start, end int) (string, int, int) {
+	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
+	lineEnd := len(text)
+	if end > start && text[end-1] == '\n' {
+		end--
+	}
+	if i := strings.IndexByte(text[end:], '\n'); i >= 0 {
+		lineEnd = end + i
+	}
+	lines := strings.Split(text[lineStart:lineEnd], "\n")
+	cut := 0
+	for i, ln := range lines {
+		next := reHeadMark.ReplaceAllString(ln, "")
+		if i == 0 {
+			cut = len(ln) - len(next)
+		}
+		lines[i] = next
+	}
+	out := strings.Join(lines, "\n")
+	if lineEnd-lineStart == len(out) {
+		return text, start, end
+	}
+	if start == end {
+		p := max(start-cut, lineStart)
+		return text[:lineStart] + out + text[lineEnd:], p, p
+	}
+	return text[:lineStart] + out + text[lineEnd:], lineStart, lineStart + len(out)
+}
 
 // toggleLinePrefix gives the selected lines a prefix, in place of another of
 // its kind (a heading's level, a list's marker), or takes it away when they

@@ -462,6 +462,7 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 		e.tight = !e.tight
 		c.After(0) // what was built before this is of the old width
 	}
+	e.syncLive()
 	if pane.Shortcut(ui.Cmd, ui.KeyS) {
 		s.saveFile(v, fp, saveAsk{})
 	}
@@ -544,6 +545,16 @@ func (s *Shell) fileEditBody(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			s.notebookToolbar(c, pal, fp, e)
 			if !e.nbEdit.sourceMode {
 				s.notebookBody(c, pal, fp, e)
+				return
+			}
+		}
+		if fp.meta.Kind == filepreview.KindMarkdown {
+			s.markdownModeBar(c, pal, e)
+			if e.liveOn() {
+				if !e.tight {
+					s.markdownFormatToolbar(c, pal, e)
+				}
+				s.markdownLiveBody(c, pal, fp, e)
 				return
 			}
 		}
