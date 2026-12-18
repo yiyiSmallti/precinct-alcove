@@ -61,6 +61,8 @@ type Shell struct {
 	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
 	chatTools chatTools
 	writing   writingAids
+	// statusHooks are the terminal agents' status hooks (terminal_status_hooks.go).
+	statusHooks statusHookUI
 
 	App *app.App
 	windowHooks
@@ -507,6 +509,7 @@ func (s *Shell) Load() {
 	s.post(func() { s.armDeviceWatch(watchFirst) })
 	s.loadSpace()
 	s.restoreTerminals()
+	s.startStatusHooks()
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {

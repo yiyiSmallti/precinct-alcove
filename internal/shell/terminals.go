@@ -700,6 +700,7 @@ func (s *Shell) programLaunch(ws, id, dir string, meta tasks.Terminal, inv agent
 	if err != nil {
 		node, hookFile = "", ""
 	}
+	s.ensureStatusHooks(meta.Program, node, hookFile)
 	data := s.App.TerminalDir(id)
 	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, CLI: s.App.CLIEnv(), Options: options, Program: meta.Program, Dir: dir, ID: id, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(data, termsess.SettingsName), LogFile: filepath.Join(data, termsess.AgyLogName),
