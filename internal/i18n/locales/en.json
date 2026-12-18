@@ -6804,6 +6804,7 @@
   "请求权限": "Request permission",
   "请求权限 · ": "Permission request · ",
   "请求示例": "Example request",
+  "请求里没写在哪个工作区，看清要改的是哪个再选。": "The request doesn't say which workspace. Check which one it is meant to change before you pick.",
   "请求编号或链接": "Request number or link",
   "请求辅助功能权限": "Request Accessibility permission",
   "请用 Git 处理特殊文件": "Handle special files with Git",
