@@ -7,6 +7,8 @@ type InterfaceOptions struct {
 	HiddenNav []string `json:"hiddenNav,omitempty"`
 	// SidebarWidth is "narrow", "wide" or "" (standard).
 	SidebarWidth string `json:"sidebarWidth,omitempty"`
+	// BotsFolded folds the bots away under their heading in the sidebar.
+	BotsFolded bool `json:"botsFolded,omitempty"`
 	// TaskDetail gives a task in the sidebar a second line.
 	TaskDetail bool `json:"taskDetail,omitempty"`
 	// SideOpen opens the right column when a task is first shown.

@@ -57,18 +57,9 @@ func TestNewTaskHandedToABot(t *testing.T) {
 	}
 	shot("entry-sidebar")
 
-	// Index heads the sidebar, above 看板.
-	idx, nt := -1, -1
-	for i, x := range tt.Texts() {
-		if x == s.agentName() && idx < 0 {
-			idx = i
-		}
-		if x == "看板" && nt < 0 {
-			nt = i
-		}
-	}
-	if idx < 0 || nt < 0 || idx > nt {
-		t.Fatalf("Index is not above 看板 (index %d, 看板 %d); texts: %v", idx, nt, tt.Texts())
+	// Index heads the sidebar's bots, above the tasks.
+	if idx, list := deskRect(t, tt, s.agentName()), deskRect(t, tt, "任务视图"); idx.Y >= list.Y {
+		t.Fatalf("Index is not above 任务 (Index %v, 任务 %v); texts: %v", idx, list, tt.Texts())
 	}
 
 	// The project's ＋ is there without hovering, and opens its new-task page.

@@ -189,7 +189,7 @@ func TestBoardFlowWaitingShortcutOnlyAnswersVisibleItem(t *testing.T) {
 	if !tt.HasText("允许") {
 		t.Fatal("the count did not open all waiting items")
 	}
-	boardClick(t, tt, "通知")
+	clickBetween(t, tt, "提问", "失败") // 通知, a name the rail has too
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
 	s.mu.Lock()

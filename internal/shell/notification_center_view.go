@@ -23,21 +23,20 @@ func (s *Shell) notificationBell(c *ui.Context, pal *palette) {
 	if unread > 0 {
 		label = txn("通知记录 · %d 条未读", unread)
 	}
-	box := ui.Box(c).Key("notice-bell").Size(30, 30).Shrink(0)
-	box.Children(func() {
-		b := railButton(c, pal, icBell, label, h.open)
-		if unread > 0 {
-			ui.Box(c).Absolute().Right(-4).Top(-4).Children(func() { countTag(c, pal.running, unread) })
+	b := railButton(c.Key("notice-bell"), pal, icBell, tx("通知"), label, h.open)
+	if unread > 0 {
+		b.Children(func() {
+			ui.Row(c).Absolute().Top(0).Right(4).MinWidth(24).Height(24).AlignItems(ui.Center).IgnoreInput(true).Children(func() { countTag(c, pal.running, unread) })
+		})
+	}
+	if b.Clicked() {
+		h.open = !h.open
+		if h.open && h.items.Prune(s.nowTime()) {
+			s.saveNotificationHistory()
 		}
-		if b.Clicked() {
-			h.open = !h.open
-			if h.open && h.items.Prune(s.nowTime()) {
-				s.saveNotificationHistory()
-			}
-		}
-	})
-	ui.PopoverBase(c, box, &h.open, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(box, ui.AnchorBottomEnd, ui.AnchorBottomStart).MarginStart(8).Width(360).Padding(4))
+	}
+	ui.PopoverBase(c, b, &h.open, func(panel ui.Element) {
+		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorBottomStart).MarginStart(8).Width(360).Padding(4))
 		s.noticeList(c, pal)
 	})
 }
