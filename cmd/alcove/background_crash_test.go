@@ -187,7 +187,12 @@ func testCrashAndApproval(t *testing.T, card string) {
 	var result struct {
 		Outcome string `json:"outcome"`
 	}
-	b := waitFile("decision")
+	// The task creates the file before it writes the decision into it: wait
+	// for a whole one rather than read it half written.
+	var b []byte
+	for b = waitFile("decision"); json.Unmarshal(b, &result) != nil && ctx.Err() == nil; b = waitFile("decision") {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if json.Unmarshal(b, &result) != nil || result.Outcome != alrt.Rejected {
 		t.Fatalf("decision: %s", b)
 	}
