@@ -143,7 +143,11 @@ func (g *gatewayCapture) all() []captured {
 
 func (g *gatewayCapture) close() { g.srv.Close() }
 
-func TestOrgCode(t *testing.T) {
+// orgCodeCloud is the cloud e2e/org.sh starts with its stand-in Gitea
+// (CLOISTER_E2E_GITEA=1), and the precinct-pstack checkout; the test is
+// skipped without them.
+func orgCodeCloud(t *testing.T) (map[string]string, string) {
+	t.Helper()
 	cloud := map[string]string{}
 	for _, k := range []string{"CLOISTER_E2E_ACCESS", "CLOISTER_E2E_BOT", "CLOISTER_E2E_SYNC", "CLOISTER_E2E_ADMIN", "CLOISTER_E2E_GATEWAY_SECRET",
 		"CLOISTER_E2E_PROJECT", "CLOISTER_E2E_GITEA", "CLOISTER_E2E_REPO", "CLOISTER_E2E_REPO_DIR", "CLOISTER_E2E_APP_PROJECT",
@@ -157,56 +161,437 @@ func TestOrgCode(t *testing.T) {
 	if pstackCheckout == "" {
 		t.Skip("set ALCOVE_E2E_PSTACK_DIR to a precinct-pstack checkout (e2e/org.sh does)")
 	}
+	return cloud, pstackCheckout
+}
+
+// orgCodeRig is member B's device for an organisation code Issue: a real
+// Alcove core with the daily, cloister and pstack plugins, joined to the
+// organisation, its model traffic to the organisation's gateway recorded,
+// and B's clone of the Issue's repository as that repository's code
+// workspace.
+type orgCodeRig struct {
+	cloud    map[string]string
+	work     string
+	cfg      app.Config
+	a        *app.App
+	provider *fakeopenai.Server
+	capture  *gatewayCapture
+	gw       *gatehouse
+	rec      *recorder
+	view     *inboxView
+	wsID     string
+	// memberPW is B's own git password at the stand-in Gitea.
+	memberPW string
+	closers  []func()
+}
+
+// git runs git as B in dir.
+func (g *orgCodeRig) git(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// remoteGit runs git on a fresh fetch of the stand-in Gitea's branches,
+// fetched anonymously over HTTP as any reader would: with
+// ALCOVE_E2E_SANDBOX=1 the cloud is root's and so is the bare repository
+// on disk, which this test cannot enter.
+func (g *orgCodeRig) remoteGit(args ...string) (string, error) {
+	remoteView := filepath.Join(g.work, "remote-view")
+	if _, err := os.Stat(remoteView); err != nil {
+		if _, err := g.git(g.work, "init", "-q", "--bare", remoteView); err != nil {
+			return "", err
+		}
+	}
+	if _, err := g.git(remoteView, "fetch", "-q", "--prune", g.cloud["CLOISTER_E2E_GITEA"]+"/"+g.cloud["CLOISTER_E2E_REPO"]+".git", "+refs/heads/*:refs/heads/*"); err != nil {
+		return "", err
+	}
+	return g.git(remoteView, args...)
+}
+
+func (g *orgCodeRig) gitea(method, path string, body any, out any) (int, error) {
+	return adminCall(method, g.cloud["CLOISTER_E2E_GITEA"]+path, "", body, out)
+}
+
+// creator is a fresh token of A, the Issue's creator.
+func (g *orgCodeRig) creator(t *testing.T) string {
+	var tok struct {
+		Token string `json:"token"`
+	}
+	if _, err := g.gitea(http.MethodPost, "/_e2e/creator-token", nil, &tok); err != nil {
+		t.Logf("creator token: %v", err)
+	}
+	return tok.Token
+}
+
+func (g *orgCodeRig) logs() string {
+	g.rec.mu.Lock()
+	defer g.rec.mu.Unlock()
+	return strings.Join(g.rec.logs, "\n")
+}
+
+// close stops what startOrgCode started, newest first; a failed test
+// first leaves the sidecars' log, the inbox and the gateway's tail, and
+// with ALCOVE_E2E_DUMP the model bodies and the data folder.
+func (g *orgCodeRig) close(t *testing.T) {
+	if t.Failed() && g.rec != nil {
+		tail := ""
+		if g.gw != nil {
+			tail = g.gw.tail()
+		}
+		t.Logf("sidecar log:\n%s\ninbox: %s\ngatehouse:\n%s", g.logs(), strings.Join(g.view.texts(), " | "), tail)
+		if dir := os.Getenv("ALCOVE_E2E_DUMP"); dir != "" {
+			os.WriteFile(filepath.Join(dir, "model-bodies.txt"), []byte(strings.Join(g.provider.Bodies(), "\n\n=====\n\n")), 0o644)
+			exec.Command("cp", "-R", g.cfg.DataDir, filepath.Join(dir, "data")).Run()
+		}
+	}
+	for i := len(g.closers) - 1; i >= 0; i-- {
+		g.closers[i]()
+	}
+}
+
+// orgIssueView is an Issue as its creator reads it from the project service.
+type orgIssueView struct {
+	Issue struct {
+		State      string `json:"state"`
+		TicketID   string `json:"ticket_id"`
+		Generation int    `json:"generation"`
+	} `json:"issue"`
+	Deliveries []struct {
+		Round      int    `json:"round"`
+		Generation int    `json:"generation"`
+		State      string `json:"state"`
+		Reference  struct {
+			Branch string `json:"branch"`
+			PR     int    `json:"pr"`
+			SHA    string `json:"sha"`
+			URL    string `json:"url"`
+		} `json:"reference"`
+	} `json:"deliveries"`
+}
+
+// issueSessions waits for the Issue's conversations in Cloister's session
+// repository (ADR 0013 S5): a lead's (code-owner) holding both pushes'
+// approvals, answered in Alcove, and pull request pr as an artifact, and a
+// reviewer's (code-review). It returns what it saw.
+func (g *orgCodeRig) issueSessions(issueID string, pr int) (string, error) {
+	syncURL, admin := g.cloud["CLOISTER_E2E_SYNC"], g.cloud["CLOISTER_E2E_ADMIN"]
+	type sessionRow struct {
+		ID      string `json:"id"`
+		Kind    string `json:"kind"`
+		IssueID string `json:"issue_id"`
+		Card    any    `json:"card"`
+	}
+	var sessions []sessionRow
+	var events []map[string]any
+	var lead sessionRow
+	var readErr error
+	err := waitFor(func() bool {
+		var list struct {
+			Sessions []sessionRow `json:"sessions"`
+		}
+		if _, readErr = adminCall(http.MethodGet, syncURL+"/v1/sessions?issue="+url.QueryEscape(issueID), admin, nil, &list); readErr != nil {
+			return false
+		}
+		sessions = list.Sessions
+		kinds := map[string]bool{}
+		for _, s := range sessions {
+			kinds[s.Kind] = true
+			if s.Kind == "code-owner" {
+				lead = s
+			}
+		}
+		if !kinds["code-owner"] || !kinds["code-review"] {
+			return false
+		}
+		var page struct {
+			Events []map[string]any `json:"events"`
+		}
+		if _, err := adminCall(http.MethodGet, syncURL+"/v1/sessions/"+lead.ID+"/events?limit=500", admin, nil, &page); err != nil {
+			return false
+		}
+		events = page.Events
+		approvals, prs := 0, 0
+		for _, e := range events {
+			if e["type"] == "approval" && e["answeredIn"] == "alcove" && e["tool"] == "worktree.publish" {
+				approvals++
+			}
+			if e["type"] == "artifact" && e["kind"] == "pr" && strings.Contains(fmt.Sprint(e["url"]), fmt.Sprintf("/pulls/%d", pr)) {
+				prs++
+			}
+		}
+		return approvals >= 2 && prs >= 1
+	}, 3*time.Minute)
+	detail := fmt.Sprintf("%d 个会话 %+v；主理会话 %d 条事件", len(sessions), sessions, len(events))
+	if err != nil {
+		// Everything in the repository, to tell a missing link from a missing upload.
+		var all struct {
+			Sessions []map[string]any `json:"sessions"`
+		}
+		if readErr != nil {
+			detail += "；读会话仓库失败：" + readErr.Error()
+		}
+		adminCall(http.MethodGet, syncURL+"/v1/sessions", admin, nil, &all)
+		for _, s := range all.Sessions {
+			detail += fmt.Sprintf("；仓库里 %v kind=%v issue=%v status=%v tasks=%v", s["id"], s["kind"], s["issue_id"], s["status"], s["tasks"])
+		}
+	}
+	return detail, err
+}
+
+// gatewayOnly checks what the executors sent the gateway, the captured
+// requests whose body executor picks: there are some, and each bore the
+// gateway token, never an org_token (a JWT), the cloister plugin's refresh
+// token, B's git password or one of secrets. It returns how many there were
+// and how many tokens they bore.
+func (g *orgCodeRig) gatewayOnly(executor func(body string) bool, secrets ...string) (int, int, error) {
+	refresh := ""
+	filepath.WalkDir(g.cfg.DataDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || refresh != "" || !strings.HasSuffix(p, ".json") || !strings.Contains(p, "cloister") {
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		if m := regexp.MustCompile(`"refresh_token":\s*"([^"]+)"`).FindSubmatch(b); m != nil {
+			refresh = string(m[1])
+		}
+		return nil
+	})
+	var err error
+	n, auths := 0, map[string]bool{}
+	for _, c := range g.capture.all() {
+		if !executor(c.Body) {
+			continue
+		}
+		n++
+		auths[strings.TrimPrefix(c.Auth, "Bearer ")] = true
+		switch {
+		case strings.Contains(c.Auth, "eyJ") || strings.Contains(c.Body, "eyJhbGci"):
+			err = errors.New("an executor's request carried a JWT (an org_token)")
+		case refresh != "" && (strings.Contains(c.Auth, refresh) || strings.Contains(c.Body, refresh)):
+			err = errors.New("an executor's request carried the plugin's refresh token")
+		case strings.Contains(c.Body, g.memberPW):
+			err = errors.New("an executor's request carried B's git password")
+		}
+		for _, s := range secrets {
+			if strings.Contains(c.Auth, s) || strings.Contains(c.Body, s) {
+				err = fmt.Errorf("an executor's request carried %q", s)
+			}
+		}
+	}
+	switch {
+	case err != nil:
+	case n == 0:
+		err = errors.New("no executor request went through the gateway: nothing was captured")
+	case refresh == "":
+		err = errors.New("the cloister plugin's refresh token was not found to compare against")
+	case len(auths) == 0 || auths[""]:
+		err = fmt.Errorf("executor requests without the gateway token: %d distinct", len(auths))
+	}
+	return n, len(auths), err
+}
+
+// startOrgCode brings B's device up, each stage a step of r: the gateway
+// behind its recorder, Alcove, the plugins, B joining the organisation,
+// and B's clone of acme/app as its code workspace. It returns the rig with
+// ok false when a stage failed (the rig still needs closing).
+func startOrgCode(t *testing.T, r *report, work string, cloud map[string]string, pstackCheckout string, provider *fakeopenai.Server) (*orgCodeRig, bool) {
+	ctx := context.Background()
+	g := &orgCodeRig{cloud: cloud, work: work, provider: provider, cfg: testHost(t, work)}
 	access, admin, projectAPI := cloud["CLOISTER_E2E_ACCESS"], cloud["CLOISTER_E2E_ADMIN"], cloud["CLOISTER_E2E_PROJECT"]
-	giteaURL, repoName, appProject := cloud["CLOISTER_E2E_GITEA"], cloud["CLOISTER_E2E_REPO"], cloud["CLOISTER_E2E_APP_PROJECT"]
+	giteaURL, repoName := cloud["CLOISTER_E2E_GITEA"], cloud["CLOISTER_E2E_REPO"]
+
+	// The gateway, behind a recorder at the address the devices are given.
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	innerAddr := inner.Addr().String()
+	inner.Close()
+	gwCloud := map[string]string{}
+	for k, v := range cloud {
+		gwCloud[k] = v
+	}
+	gwCloud["ALCOVE_E2E_GATEWAY_LISTEN"] = innerAddr
+	g.gw, err = startGatehouse(filepath.Join(work, "gatehouse"), gwCloud, provider.URL)
+	if err == nil {
+		g.closers = append(g.closers, g.gw.stop)
+		g.capture, err = startGatewayCapture(cloud["ALCOVE_E2E_GATEWAY_LISTEN"], "http://"+innerAddr)
+	}
+	r.step("网关起来：真实 Gatehouse（org 模式），前面一层记下设备发去的每个请求（抓包）", err, cloud["ALCOVE_E2E_GATEWAY_LISTEN"])
+	if err != nil {
+		return g, false
+	}
+	g.closers = append(g.closers, g.capture.close)
+
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	g.view = &inboxView{items: map[string]map[string]any{}}
+	g.rec = &recorder{ui: map[string]sidecar.Contribution{}}
+	cfg := &g.cfg
+	cfg.TrustedKeys = []ed25519.PublicKey{pub}
+	cfg.SidecarUI = g.rec
+	cfg.Inbox = g.view.post
+	// The cloister plugin declares code_delivery (ADR 0011 C5); run as this branch's version.
+	cfg.AlcoveVersion = alcoveVersion
+	cfg.Answerer = &scriptedAnswerer{outcome: "allowed-once"}
+	a := testApp(t, work, *cfg)
+	g.a = a
+	err = a.Start(ctx)
+	r.step("Alcove 起来", err, "")
+	if err != nil {
+		return g, false
+	}
+	g.closers = append(g.closers, func() { a.Close() })
+	a.Sidecars.Backoff = 100 * time.Millisecond
+	// The coding bot's hands take Claude Code or Codex (bot.json); here the
+	// Index runtime stands in as Codex, so its turns reach the scripted
+	// model through the gateway like any executor's. Like Codex it does not
+	// read Alcove's bot-memory variables: what a bot's executor may read is
+	// the bot sandbox's to say, as it is for the real one (Index's own
+	// guard would ask the sandbox about the folders it hides, and fail).
+	standin := filepath.Join(work, "codex-standin")
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	err = os.WriteFile(standin, []byte("#!/bin/sh\nunset ALCOVE_DENY_DIRS ALCOVE_READONLY_DIRS ALCOVE_SEALED_DIRS ALCOVE_READ_DIRS ALCOVE_BOT_MEMORY_HOME\nexec "+
+		quote(cfg.Node)+" "+quote(cfg.IndexBin)+` "$@"`+"\n"), 0o755)
+	if err == nil {
+		err = a.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: standin,
+			Args: []string{"--home", filepath.Join(work, "codex-home")}})
+	}
+	if err != nil {
+		r.step("Index 作为 Codex 登记为执行者", err, "")
+		return g, false
+	}
+	a.Sidecars.Services.Log = func(plugin, level, msg string) { g.rec.log(plugin, level, msg) }
+	stubs := filepath.Join(work, "stubs")
+	os.MkdirAll(stubs, 0o755)
+	for _, name := range []string{"open", "xdg-open"} {
+		os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	}
+	// B's own git credentials for the organisation's Gitea, as a member's
+	// git keeps them (a credential helper in the global config): the
+	// cloister plugin's push uses them; nothing of the organisation's does.
+	var memberPW struct {
+		Bob string `json:"bob"`
+	}
+	if _, err = adminCall(http.MethodGet, giteaURL+"/_e2e/credentials", "", nil, &memberPW); err != nil || memberPW.Bob == "" {
+		r.step("替身 Gitea 给出 B 的 git 密码", fmt.Errorf("%v (empty: %t)", err, memberPW.Bob == ""), "")
+		return g, false
+	}
+	g.memberPW = memberPW.Bob
+	gu, _ := url.Parse(giteaURL)
+	gu.User = url.UserPassword("bob", memberPW.Bob)
+	credFile, gitConfig := filepath.Join(work, "git-credentials"), filepath.Join(work, "gitconfig")
+	os.WriteFile(credFile, []byte(gu.String()+"\n"), 0o600)
+	os.WriteFile(gitConfig, []byte("[credential]\n\thelper = store --file="+credFile+"\n"), 0o600)
+	a.Sidecars.Env = append(a.Sidecars.Env,
+		"GIT_CONFIG_GLOBAL="+gitConfig,
+		"ALCOVE_DATA_DIR="+cfg.DataDir,
+		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"PRECINCT_CLOISTER_BOT_URL="+cloud["CLOISTER_E2E_BOT"],
+		"PRECINCT_CLOISTER_SYNC_URL="+cloud["CLOISTER_E2E_SYNC"],
+		// The project service runs apart from access in the test cloud.
+		"PRECINCT_CLOISTER_PROJECT_URL="+projectAPI,
+		"PRECINCT_CLOISTER_PENDING_POLL=300ms",
+		"PRECINCT_CLOISTER_LEASE_RENEW=2s",
+		"PRECINCT_DAILY_IDLE_AFTER=20s",
+		`DAILY_CODE_LIMITS={"wakeMs":2000,"wakeMaxMs":4000}`,
+	)
+	// pstack as Alcove ships it (preinstalled), packed from its checkout.
+	for _, src := range []string{cloud["DOVETAIL_DAILY_TGZ"], cloud["DOVETAIL_CLOISTER_TGZ"], packPstack(t, pstackCheckout, t.TempDir())} {
+		if err == nil {
+			err = installSigned(ctx, a, priv, src, work)
+		}
+	}
+	if err == nil {
+		err = waitFor(func() bool {
+			d, _ := a.Sidecars.Status(dailyPlugin)
+			c, _ := a.Sidecars.Status(cloisterPlugin)
+			return d.State == sidecar.Running && c.State == sidecar.Running
+		}, 60*time.Second)
+	}
+	r.step("装上 daily 与 cloister 两个插件（签名包），边车都在运行", err, "")
+	if err != nil {
+		return g, false
+	}
+
+	// B joins: the settings page, the stand-in WeCom's sign-in, the admin's approval.
+	page := func() string { return g.rec.raw(cloisterPlugin + "#" + cloisterPage) }
+	values := func(v map[string]any) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{"values": v})
+		return b
+	}
+	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "join", values(map[string]any{"server_url": access, "device_name": "B 的设备"}))
+	var signIn string
+	if err == nil && waitFor(func() bool {
+		signIn = regexp.MustCompile(`https?://[^\s"\\]+/v1/access/wecom/authorize[^\s"\\]*`).FindString(pageText(page()))
+		return signIn != ""
+	}, 30*time.Second) != nil {
+		err = errors.New("the settings page never showed the sign-in address")
+	}
+	if err == nil {
+		var resp *http.Response
+		if resp, err = http.Get(signIn); err == nil {
+			resp.Body.Close()
+		}
+	}
+	if err == nil {
+		err = waitFor(func() bool { return strings.Contains(pageText(page()), "等待组织管理员批准") }, 30*time.Second)
+	}
+	var pending []map[string]any
+	if err == nil {
+		_, err = adminCall(http.MethodGet, access+"/v1/admin/devices?state=pending", admin, nil, &pending)
+	}
+	if err == nil && len(pending) != 1 {
+		err = fmt.Errorf("%d pending devices, want B's", len(pending))
+	}
+	if err == nil {
+		_, err = adminCall(http.MethodPost, fmt.Sprintf("%s/v1/admin/devices/%v/approve", access, pending[0]["device_id"]), admin, nil, nil)
+	}
+	if err == nil {
+		err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") }, 60*time.Second)
+	}
+	r.step("B 扫码加入、管理员批准；组织的日常 bot 以本机为主力", err, lineWith(pageText(page()), "主力"))
+	if err != nil {
+		return g, false
+	}
+
+	// B's clone of acme/app becomes the repository's code workspace here.
+	clone := filepath.Join(work, "app")
+	_, err = g.git(work, "clone", "-q", giteaURL+"/"+repoName+".git", clone)
+	var w *workspace.Workspace
+	if err == nil {
+		w, err = a.CreateWorkspace(ctx, "app", clone)
+	}
+	if err == nil {
+		g.wsID = w.ID
+		err = waitFor(func() bool { return strings.Contains(pageText(page()), "mark:"+w.ID) }, 20*time.Second)
+	}
+	if err == nil {
+		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "mark_apply:"+w.ID, values(map[string]any{"mark:" + w.ID: "repo:" + repoName}))
+	}
+	if err == nil {
+		err = waitFor(func() bool { return owner(a, w.ID, cloisterPlugin) == nil }, 30*time.Second)
+	}
+	r.step("B 把 acme/app 的一份 clone 设为这个仓库的代码工作区：工作区归 cloister 插件", err, clone)
+	return g, err == nil
+}
+
+func TestOrgCode(t *testing.T) {
+	cloud, pstackCheckout := orgCodeCloud(t)
+	projectAPI := cloud["CLOISTER_E2E_PROJECT"]
+	repoName, appProject := cloud["CLOISTER_E2E_REPO"], cloud["CLOISTER_E2E_APP_PROJECT"]
 	memberB := cloud["CLOISTER_E2E_MEMBER_ID"]
 	ctx := context.Background()
 	work := shortTemp(t)
-	cfg := testHost(t, work)
 	r := &report{t: t, title: "C5 组织代码类 Issue 与 S5 编码会话进会话仓库：派给 B → 计划 → 待确认 → 开工 → 成员凭据推代次分支 → compare 页开 PR、认领建交付单 → 要求修改 → 同一 Ticket 返工；抓包核对执行者没有组织令牌", file: "org-code.md"}
 	defer func() {
 		deviceReport(r, work, fmt.Sprintf("%s/%s · %s · %s · 真实 Cloister（替身 Gitea）与 Gatehouse，模型与企微是假的 · %s", runtime.GOOS, runtime.GOARCH,
 			filepath.Base(cloud["DOVETAIL_DAILY_TGZ"]), filepath.Base(cloud["DOVETAIL_CLOISTER_TGZ"]), time.Now().UTC().Format(time.RFC3339)), true)
 	}()
-
-	git := func(dir string, args ...string) (string, error) {
-		cmd := exec.Command("git", append([]string{"-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "init.defaultBranch=main"}, args...)...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("git %v: %v: %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out)), nil
-	}
-	// remoteGit runs git on a fresh fetch of the stand-in Gitea's branches,
-	// fetched anonymously over HTTP as any reader would: with
-	// ALCOVE_E2E_SANDBOX=1 the cloud is root's and so is the bare repository
-	// on disk, which this test cannot enter.
-	remoteView := filepath.Join(work, "remote-view")
-	remoteGit := func(args ...string) (string, error) {
-		if _, err := os.Stat(remoteView); err != nil {
-			if _, err := git(work, "init", "-q", "--bare", remoteView); err != nil {
-				return "", err
-			}
-		}
-		if _, err := git(remoteView, "fetch", "-q", "--prune", giteaURL+"/"+repoName+".git", "+refs/heads/*:refs/heads/*"); err != nil {
-			return "", err
-		}
-		return git(remoteView, args...)
-	}
-	gitea := func(method, path string, body any, out any) (int, error) {
-		return adminCall(method, giteaURL+path, "", body, out)
-	}
-	creator := func() string {
-		var tok struct {
-			Token string `json:"token"`
-		}
-		if _, err := gitea(http.MethodPost, "/_e2e/creator-token", nil, &tok); err != nil {
-			t.Logf("creator token: %v", err)
-		}
-		return tok.Token
-	}
 
 	// The lead and the reviewer edit B's worktree; the test finds it.
 	var wsID string
@@ -322,183 +707,15 @@ func TestOrgCode(t *testing.T) {
 			"plan": orgCodePlan, "worktree_name": "greet-hello", "executor": "code"}}}}
 	}
 
-	// The gateway, behind a recorder at the address the devices are given.
-	inner, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	innerAddr := inner.Addr().String()
-	inner.Close()
-	gwCloud := map[string]string{}
-	for k, v := range cloud {
-		gwCloud[k] = v
-	}
-	gwCloud["ALCOVE_E2E_GATEWAY_LISTEN"] = innerAddr
-	gw, err := startGatehouse(filepath.Join(work, "gatehouse"), gwCloud, provider.URL)
-	var capture *gatewayCapture
-	if err == nil {
-		capture, err = startGatewayCapture(cloud["ALCOVE_E2E_GATEWAY_LISTEN"], "http://"+innerAddr)
-	}
-	r.step("网关起来：真实 Gatehouse（org 模式），前面一层记下设备发去的每个请求（抓包）", err, cloud["ALCOVE_E2E_GATEWAY_LISTEN"])
-	if err != nil {
+	rig, ok := startOrgCode(t, r, work, cloud, pstackCheckout, provider)
+	defer rig.close(t)
+	if !ok {
 		return
 	}
-	defer gw.stop()
-	defer capture.close()
-
-	pub, priv, _ := ed25519.GenerateKey(nil)
-	view := &inboxView{items: map[string]map[string]any{}}
-	rec := &recorder{ui: map[string]sidecar.Contribution{}}
-	cfg.TrustedKeys = []ed25519.PublicKey{pub}
-	cfg.SidecarUI = rec
-	cfg.Inbox = view.post
-	// The cloister plugin declares code_delivery (ADR 0011 C5); run as this branch's version.
-	cfg.AlcoveVersion = alcoveVersion
-	cfg.Answerer = &scriptedAnswerer{outcome: "allowed-once"}
-	a = testApp(t, work, cfg)
-	err = a.Start(ctx)
-	r.step("Alcove 起来", err, "")
-	if err != nil {
-		return
-	}
-	defer a.Close()
-	a.Sidecars.Backoff = 100 * time.Millisecond
-	// The coding bot's hands take Claude Code or Codex (bot.json); here the
-	// Index runtime stands in as Codex, so its turns reach the scripted
-	// model through the gateway like any executor's.
-	if err = a.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: cfg.Node,
-		Args: []string{cfg.IndexBin, "--home", filepath.Join(work, "codex-home")}}); err != nil {
-		r.step("Index 作为 Codex 登记为执行者", err, "")
-		return
-	}
-	a.Sidecars.Services.Log = func(plugin, level, msg string) { rec.log(plugin, level, msg) }
-	stubs := filepath.Join(work, "stubs")
-	os.MkdirAll(stubs, 0o755)
-	for _, name := range []string{"open", "xdg-open"} {
-		os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	}
-	// B's own git credentials for the organisation's Gitea, as a member's
-	// git keeps them (a credential helper in the global config): the
-	// cloister plugin's push uses them; nothing of the organisation's does.
-	var memberPW struct {
-		Bob string `json:"bob"`
-	}
-	if _, err = adminCall(http.MethodGet, giteaURL+"/_e2e/credentials", "", nil, &memberPW); err != nil || memberPW.Bob == "" {
-		r.step("替身 Gitea 给出 B 的 git 密码", fmt.Errorf("%v (empty: %t)", err, memberPW.Bob == ""), "")
-		return
-	}
-	gu, _ := url.Parse(giteaURL)
-	gu.User = url.UserPassword("bob", memberPW.Bob)
-	credFile, gitConfig := filepath.Join(work, "git-credentials"), filepath.Join(work, "gitconfig")
-	os.WriteFile(credFile, []byte(gu.String()+"\n"), 0o600)
-	os.WriteFile(gitConfig, []byte("[credential]\n\thelper = store --file="+credFile+"\n"), 0o600)
-	a.Sidecars.Env = append(a.Sidecars.Env,
-		"GIT_CONFIG_GLOBAL="+gitConfig,
-		"ALCOVE_DATA_DIR="+cfg.DataDir,
-		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"PRECINCT_CLOISTER_BOT_URL="+cloud["CLOISTER_E2E_BOT"],
-		"PRECINCT_CLOISTER_SYNC_URL="+cloud["CLOISTER_E2E_SYNC"],
-		// The project service runs apart from access in the test cloud.
-		"PRECINCT_CLOISTER_PROJECT_URL="+projectAPI,
-		"PRECINCT_CLOISTER_PENDING_POLL=300ms",
-		"PRECINCT_CLOISTER_LEASE_RENEW=2s",
-		"PRECINCT_DAILY_IDLE_AFTER=20s",
-		`DAILY_CODE_LIMITS={"wakeMs":2000,"wakeMaxMs":4000}`,
-	)
-	logs := func() string {
-		rec.mu.Lock()
-		defer rec.mu.Unlock()
-		return strings.Join(rec.logs, "\n")
-	}
-	defer func() {
-		if t.Failed() {
-			t.Logf("sidecar log:\n%s\ninbox: %s\ngatehouse:\n%s", logs(), strings.Join(view.texts(), " | "), gw.tail())
-			if dir := os.Getenv("ALCOVE_E2E_DUMP"); dir != "" {
-				os.WriteFile(filepath.Join(dir, "model-bodies.txt"), []byte(strings.Join(provider.Bodies(), "\n\n=====\n\n")), 0o644)
-				exec.Command("cp", "-R", cfg.DataDir, filepath.Join(dir, "data")).Run()
-			}
-		}
-	}()
-	// pstack as Alcove ships it (preinstalled), packed from its checkout.
-	for _, src := range []string{cloud["DOVETAIL_DAILY_TGZ"], cloud["DOVETAIL_CLOISTER_TGZ"], packPstack(t, pstackCheckout, t.TempDir())} {
-		if err == nil {
-			err = installSigned(ctx, a, priv, src, work)
-		}
-	}
-	if err == nil {
-		err = waitFor(func() bool {
-			d, _ := a.Sidecars.Status(dailyPlugin)
-			c, _ := a.Sidecars.Status(cloisterPlugin)
-			return d.State == sidecar.Running && c.State == sidecar.Running
-		}, 60*time.Second)
-	}
-	r.step("装上 daily 与 cloister 两个插件（签名包），边车都在运行", err, "")
-	if err != nil {
-		return
-	}
-
-	// B joins: the settings page, the stand-in WeCom's sign-in, the admin's approval.
-	page := func() string { return rec.raw(cloisterPlugin + "#" + cloisterPage) }
-	values := func(v map[string]any) json.RawMessage {
-		b, _ := json.Marshal(map[string]any{"values": v})
-		return b
-	}
-	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "join", values(map[string]any{"server_url": access, "device_name": "B 的设备"}))
-	var signIn string
-	if err == nil && waitFor(func() bool {
-		signIn = regexp.MustCompile(`https?://[^\s"\\]+/v1/access/wecom/authorize[^\s"\\]*`).FindString(pageText(page()))
-		return signIn != ""
-	}, 30*time.Second) != nil {
-		err = errors.New("the settings page never showed the sign-in address")
-	}
-	if err == nil {
-		var resp *http.Response
-		if resp, err = http.Get(signIn); err == nil {
-			resp.Body.Close()
-		}
-	}
-	if err == nil {
-		err = waitFor(func() bool { return strings.Contains(pageText(page()), "等待组织管理员批准") }, 30*time.Second)
-	}
-	var pending []map[string]any
-	if err == nil {
-		_, err = adminCall(http.MethodGet, access+"/v1/admin/devices?state=pending", admin, nil, &pending)
-	}
-	if err == nil && len(pending) != 1 {
-		err = fmt.Errorf("%d pending devices, want B's", len(pending))
-	}
-	if err == nil {
-		_, err = adminCall(http.MethodPost, fmt.Sprintf("%s/v1/admin/devices/%v/approve", access, pending[0]["device_id"]), admin, nil, nil)
-	}
-	if err == nil {
-		err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") }, 60*time.Second)
-	}
-	r.step("B 扫码加入、管理员批准；组织的日常 bot 以本机为主力", err, lineWith(pageText(page()), "主力"))
-	if err != nil {
-		return
-	}
-
-	// B's clone of acme/app becomes the repository's code workspace here.
-	clone := filepath.Join(work, "app")
-	_, err = git(work, "clone", "-q", giteaURL+"/"+repoName+".git", clone)
-	var w *workspace.Workspace
-	if err == nil {
-		w, err = a.CreateWorkspace(ctx, "app", clone)
-	}
-	if err == nil {
-		wsID = w.ID
-		err = waitFor(func() bool { return strings.Contains(pageText(page()), "mark:"+w.ID) }, 20*time.Second)
-	}
-	if err == nil {
-		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "mark_apply:"+w.ID, values(map[string]any{"mark:" + w.ID: "repo:" + repoName}))
-	}
-	if err == nil {
-		err = waitFor(func() bool { return owner(a, w.ID, cloisterPlugin) == nil }, 30*time.Second)
-	}
-	r.step("B 把 acme/app 的一份 clone 设为这个仓库的代码工作区：工作区归 cloister 插件", err, clone)
-	if err != nil {
-		return
-	}
+	a, wsID = rig.a, rig.wsID
+	cfg, view, capture := rig.cfg, rig.view, rig.capture
+	remoteGit, gitea := rig.remoteGit, rig.gitea
+	creator := func() string { return rig.creator(t) }
 
 	// A assigns a code Issue to B.
 	issuePath := func(id string) string { return fmt.Sprintf("%s/v1/projects/%s/issues/%s", projectAPI, appProject, id) }
@@ -512,26 +729,8 @@ func TestOrgCode(t *testing.T) {
 	}
 	issueID := made.ID
 	branch := "issue-" + issueID
-	type issueView struct {
-		Issue struct {
-			State      string `json:"state"`
-			TicketID   string `json:"ticket_id"`
-			Generation int    `json:"generation"`
-		} `json:"issue"`
-		Deliveries []struct {
-			Round      int    `json:"round"`
-			Generation int    `json:"generation"`
-			State      string `json:"state"`
-			Reference  struct {
-				Branch string `json:"branch"`
-				PR     int    `json:"pr"`
-				SHA    string `json:"sha"`
-				URL    string `json:"url"`
-			} `json:"reference"`
-		} `json:"deliveries"`
-	}
-	issue := func() issueView {
-		var v issueView
+	issue := func() orgIssueView {
+		var v orgIssueView
 		adminCall(http.MethodGet, issuePath(issueID), creator(), nil, &v)
 		return v
 	}
@@ -738,7 +937,7 @@ func TestOrgCode(t *testing.T) {
 		} `json:"webhook"`
 	}
 	_, err = gitea(http.MethodPost, "/_e2e/pulls", map[string]any{"head": branch, "title": "让 Greet 说你好", "body": "Issue " + issueID, "user": "bob"}, &opened)
-	var first issueView
+	var first orgIssueView
 	if err == nil {
 		err = waitFor(func() bool {
 			first = issue()
@@ -756,7 +955,7 @@ func TestOrgCode(t *testing.T) {
 
 	// A requests changes: the same Ticket, the same card, the same branch.
 	_, err = gitea(http.MethodPost, fmt.Sprintf("/_e2e/pulls/%d/reviews", opened.Number), map[string]any{"user": "alice", "state": "REQUEST_CHANGES", "body": "请改成「你好，世界」"}, nil)
-	var second issueView
+	var second orgIssueView
 	var head2 string
 	if err == nil {
 		err = waitFor(func() bool {
@@ -797,66 +996,7 @@ func TestOrgCode(t *testing.T) {
 	}
 
 	// S5: the lead's and the reviewer's conversations in Cloister's session repository.
-	type sessionRow struct {
-		ID      string `json:"id"`
-		Kind    string `json:"kind"`
-		IssueID string `json:"issue_id"`
-		Card    any    `json:"card"`
-	}
-	var sessions []sessionRow
-	var events []map[string]any
-	var lead sessionRow
-	var readErr error
-	err = waitFor(func() bool {
-		var list struct {
-			Sessions []sessionRow `json:"sessions"`
-		}
-		if _, readErr = adminCall(http.MethodGet, cloud["CLOISTER_E2E_SYNC"]+"/v1/sessions?issue="+url.QueryEscape(issueID), admin, nil, &list); readErr != nil {
-			return false
-		}
-		sessions = list.Sessions
-		kinds := map[string]bool{}
-		for _, s := range sessions {
-			kinds[s.Kind] = true
-			if s.Kind == "code-owner" {
-				lead = s
-			}
-		}
-		if !kinds["code-owner"] || !kinds["code-review"] {
-			return false
-		}
-		var page struct {
-			Events []map[string]any `json:"events"`
-		}
-		if _, err := adminCall(http.MethodGet, cloud["CLOISTER_E2E_SYNC"]+"/v1/sessions/"+lead.ID+"/events?limit=500", admin, nil, &page); err != nil {
-			return false
-		}
-		events = page.Events
-		approvals, prs := 0, 0
-		for _, e := range events {
-			if e["type"] == "approval" && e["answeredIn"] == "alcove" && e["tool"] == "worktree.publish" {
-				approvals++
-			}
-			if e["type"] == "artifact" && e["kind"] == "pr" && strings.Contains(fmt.Sprint(e["url"]), fmt.Sprintf("/pulls/%d", opened.Number)) {
-				prs++
-			}
-		}
-		return approvals >= 2 && prs >= 1
-	}, 3*time.Minute)
-	detail := fmt.Sprintf("%d 个会话 %+v；主理会话 %d 条事件", len(sessions), sessions, len(events))
-	if err != nil {
-		// Everything in the repository, to tell a missing link from a missing upload.
-		var all struct {
-			Sessions []map[string]any `json:"sessions"`
-		}
-		if readErr != nil {
-			detail += "；读会话仓库失败：" + readErr.Error()
-		}
-		adminCall(http.MethodGet, cloud["CLOISTER_E2E_SYNC"]+"/v1/sessions", admin, nil, &all)
-		for _, s := range all.Sessions {
-			detail += fmt.Sprintf("；仓库里 %v kind=%v issue=%v status=%v tasks=%v", s["id"], s["kind"], s["issue_id"], s["status"], s["tasks"])
-		}
-	}
+	detail, err := rig.issueSessions(issueID, opened.Number)
 	r.step("主理与审查的会话都挂在这个 Issue 上进了会话仓库（code-owner、code-review），主理会话里有两次推送的 approval（在 Alcove 里答的）和 PR 的 artifact", err, detail)
 	if err != nil {
 		return
@@ -864,44 +1004,11 @@ func TestOrgCode(t *testing.T) {
 
 	// The capture: what the executors sent the gateway carried the gateway
 	// token, never an org_token (a JWT) or the plugin's refresh token.
-	refresh := ""
-	filepath.WalkDir(cfg.DataDir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || refresh != "" || !strings.HasSuffix(p, ".json") || !strings.Contains(p, "cloister") {
-			return nil
-		}
-		b, _ := os.ReadFile(p)
-		if m := regexp.MustCompile(`"refresh_token":\s*"([^"]+)"`).FindSubmatch(b); m != nil {
-			refresh = string(m[1])
-		}
-		return nil
+	executor, tokens, err := rig.gatewayOnly(func(body string) bool {
+		return strings.Contains(body, "/poteto-mode") || strings.Contains(body, "你是独立审查者") || strings.Contains(body, "阶段：")
 	})
-	executor, auths := 0, map[string]bool{}
-	for _, c := range capture.all() {
-		if !strings.Contains(c.Body, "/poteto-mode") && !strings.Contains(c.Body, "你是独立审查者") && !strings.Contains(c.Body, "阶段：") {
-			continue
-		}
-		executor++
-		auths[strings.TrimPrefix(c.Auth, "Bearer ")] = true
-		switch {
-		case strings.Contains(c.Auth, "eyJ") || strings.Contains(c.Body, "eyJhbGci"):
-			err = errors.New("an executor's request carried a JWT (an org_token)")
-		case refresh != "" && (strings.Contains(c.Auth, refresh) || strings.Contains(c.Body, refresh)):
-			err = errors.New("an executor's request carried the plugin's refresh token")
-		case strings.Contains(c.Body, memberPW.Bob):
-			err = errors.New("an executor's request carried B's git password")
-		}
-	}
-	switch {
-	case err != nil:
-	case executor == 0:
-		err = errors.New("no executor request went through the gateway: nothing was captured")
-	case refresh == "":
-		err = errors.New("the cloister plugin's refresh token was not found to compare against")
-	case len(auths) == 0 || auths[""]:
-		err = fmt.Errorf("executor requests without the gateway token: %d distinct", len(auths))
-	}
 	r.step("抓包：主理与审查发到网关的请求只带网关令牌，没有组织令牌（JWT）、插件的 refresh token 和 B 的 git 密码", err,
-		fmt.Sprintf("执行者请求 %d 个，令牌 %d 种", executor, len(auths)))
+		fmt.Sprintf("执行者请求 %d 个，令牌 %d 种", executor, tokens))
 	if err != nil {
 		return
 	}

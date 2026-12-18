@@ -150,7 +150,12 @@ type BotInfo struct {
 	// hand work to (the panel's 可交给). Empty leaves the choice to the
 	// brain among every ready runtime, as before.
 	Executors []string `json:"executors,omitempty"`
-	Assign    []string `json:"-"`
+	// OrgIssueRepos are the repository patterns of the organisation's code
+	// Issues this member's own bot may take on this device (bot.json
+	// orgIssues.repos, while the policy's
+	// alcove_bots.member_bots_take_code_issues is on); empty otherwise.
+	OrgIssueRepos []string `json:"orgIssueRepos,omitempty"`
+	Assign        []string `json:"-"`
 	// Permissions carries what the brain needs of them (assign).
 	Permissions struct {
 		Assign []string `json:"assign"`

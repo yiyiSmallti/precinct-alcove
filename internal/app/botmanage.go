@@ -50,6 +50,9 @@ type BotSettingsPage struct {
 	Skills, Servers, OriginalTools []string
 	Notes                          bots.OwnerNotes
 	Patrol                         Patrol
+	// OrgIssuesOn is whether the organisation's policy lets the bot take
+	// the code Issues its orgIssues names, here and now.
+	OrgIssuesOn bool
 }
 
 func (a *App) BotSettingsPage(id string) (BotSettingsPage, error) {
@@ -62,6 +65,7 @@ func (a *App) BotSettingsPage(id string) (BotSettingsPage, error) {
 		return p, err
 	}
 	p.Editor = e
+	p.OrgIssuesOn = a.orgIssueRepos(a.botPolicy(), e.Bot) != nil
 	p.OriginalTools = slices.Clone(e.Tools)
 	p.Notes, err = a.Bots.Notes(id)
 	if err != nil {

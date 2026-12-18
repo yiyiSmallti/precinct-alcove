@@ -191,6 +191,17 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 		s.bots.dialog = nil
 	}
 }
+
+// orgIssuesText is a bot's orgIssues.repos as its pages show them, with
+// whether the organisation's policy lets it take those Issues now.
+func orgIssuesText(repos []string, on bool) string {
+	text := strings.Join(repos, "、")
+	if !on {
+		text += tx("（组织策略没开，现在不接）")
+	}
+	return text
+}
+
 func botHint(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted)
 }
@@ -300,6 +311,9 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			if botToggle(c, pal, "runtime-"+k, s.panelExecutorLabel(k), slices.Contains(e.Hands.Executors, k)) {
 				toggleName(&e.Hands.Executors, k)
 			}
+		}
+		if e.OrgIssues != nil && len(e.OrgIssues.Repos) > 0 {
+			botHint(c, tx("可接组织代码 Issue")+tx("：")+orgIssuesText(e.OrgIssues.Repos, p.OrgIssuesOn))
 		}
 	case "触发":
 		botHint(c, tx("定时触发 · 使用五段式 cron，时区留空时使用 UTC，填 Local 使用本机时间"))
