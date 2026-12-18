@@ -43,10 +43,12 @@ func alcoveMark(c *ui.Context, pal *palette, size float32) {
 // under it.
 const railW float32 = 72
 
-// railItemH is the height of a button of the rail, and railFadeH of the fade
-// over the pages that scroll there.
+// railItemH is the height of a button of the rail, railLowH in a window too low
+// for all of them at that, and railFadeH of the fade over the pages that scroll
+// there when even those do not fit.
 const (
 	railItemH float32 = 44
+	railLowH  float32 = 36
 	railFadeH float32 = 20
 )
 
@@ -56,7 +58,12 @@ const (
 // Alcove (插件, 技能, MCP and the plugins' own pages); and at its foot 通知,
 // 反馈 and 设置. The pages between scroll in a window too low for them, so
 // the two ends are always in reach.
-func (s *Shell) rail(c *ui.Context, pal *palette) {
+func (s *Shell) rail(c *ui.Context, pal *palette, high float32) {
+	if high == 0 {
+		c.Invalidate() // not laid out yet
+	}
+	groups := s.railGroups()
+	s.railLow = high > 0 && railHeight(c, groups, !s.navHidden(navFeedback)) > high
 	if bar := c.TitleBar(); bar.Height > gutter {
 		ui.Row(c).Height(bar.Height - gutter).Shrink(0).DragWindow()
 	} else {
@@ -66,20 +73,20 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 	s.setDockBadge(sum.n, false)
 	ui.Column(c).Padding(4, 0, 0).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
 		s.sidebarSwitch(c, pal, sum)
-		if railButton(c, pal, icSearch, tx("搜索"), s.shortcutTip(tx("搜索"), "palette"), false).Clicked() {
+		if s.railButton(c, pal, icSearch, tx("搜索"), s.shortcutTip(tx("搜索"), "palette"), false).Clicked() {
 			s.openPalette()
 		}
 		navLine(c, pal)
 	})
-	s.railPages(c, pal, sum)
+	s.railPages(c, pal, sum, groups)
 	ui.Column(c).Padding(0, 0, 8).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
 		navLine(c, pal)
 		s.notificationBell(c, pal)
-		if !s.navHidden(navFeedback) && railButton(c, pal, icBulb, tx("反馈"), tx("反馈"), s.feedback.open).Clicked() {
+		if !s.navHidden(navFeedback) && s.railButton(c, pal, icBulb, tx("反馈"), tx("反馈"), s.feedback.open).Clicked() {
 			s.openFeedback()
 		}
 		name := s.extensionText("settings", tx("设置"))
-		if railButton(c, pal, icGear, name, s.shortcutTip(name, "settings"), s.page == PageSettings).Clicked() {
+		if s.railButton(c, pal, icGear, name, s.shortcutTip(name, "settings"), s.page == PageSettings).Clicked() {
 			s.page = PageSettings
 		}
 	})
@@ -98,7 +105,7 @@ func (s *Shell) sidebarSwitch(c *ui.Context, pal *palette, sum waitSum) {
 	}
 	// The switch is never lit: lit, it would read as the page the rail is on,
 	// and the rail lights one page at a time.
-	b := railButton(c, pal, icSidebar, tx("侧栏"), label, false)
+	b := s.railButton(c, pal, icSidebar, tx("侧栏"), label, false)
 	// 看板 put away, or scrolled off in a low window, takes its badge with
 	// it: the switch keeps a dot of the same count in the same color
 	// (waitSum), so what waits on the user is never out of sight.
@@ -120,9 +127,9 @@ func (s *Shell) sidebarSwitch(c *ui.Context, pal *palette, sum waitSum) {
 	s.sidebarOn = !shown
 }
 
-// railPages are the groups of pages between the rail's two ends, without the
+// railGroups are the groups of pages between the rail's two ends, without the
 // ones the user put away.
-func (s *Shell) railPages(c *ui.Context, pal *palette, sum waitSum) {
+func (s *Shell) railGroups() [][]morePage {
 	var groups [][]morePage
 	for _, g := range [][]morePage{s.workPages(), s.recordPages(), s.morePages()} {
 		g = slices.DeleteFunc(g, func(m morePage) bool { return s.navHidden(m.key) })
@@ -130,6 +137,24 @@ func (s *Shell) railPages(c *ui.Context, pal *palette, sum waitSum) {
 			groups = append(groups, g)
 		}
 	}
+	return groups
+}
+
+// railHeight is what the whole rail takes at its usual size.
+func railHeight(c *ui.Context, groups [][]morePage, feedback bool) float32 {
+	const gap, line, pads = 2, 1 + 2*4, 4 + 8
+	buttons := 4 // 侧栏, 搜索, 通知, 设置
+	if feedback {
+		buttons++
+	}
+	for _, g := range groups {
+		buttons += len(g)
+	}
+	return max(6, c.TitleBar().Height-gutter) + pads + float32(buttons)*(railItemH+gap) + float32(len(groups)+1)*(line+gap)
+}
+
+// railPages are the pages between the rail's two ends.
+func (s *Shell) railPages(c *ui.Context, pal *palette, sum waitSum, groups [][]morePage) {
 	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
 		// The bar would lie on the names; the fade says there is more.
 		sc := ui.Scroll(c).Key("rail-pages").Grow(1).Scrollbars(false)
@@ -189,7 +214,7 @@ func (s *Shell) railPage(c *ui.Context, pal *palette, m morePage, sum waitSum) (
 		ic = icChat
 	}
 	on := (m.page != "" && s.page == m.page) || (m.here != nil && m.here())
-	b := railButton(c.Key("rail:"+m.key), pal, ic, m.title, m.title, on)
+	b := s.railButton(c.Key("rail:"+m.key), pal, ic, m.title, m.title, on)
 	switch {
 	case m.key == navBoard:
 		s.boardNav(c, pal, b, sum)
@@ -209,9 +234,13 @@ func (s *Shell) railPage(c *ui.Context, pal *palette, m morePage, sum waitSum) (
 // ellipsis where a plugin's is long, the whole of it in the tooltip with what
 // else there is to say (tip). The page in front has the accent's wash under
 // the accent's ink, so the rail says where the window is.
-func railButton(c *ui.Context, pal *palette, ic *ui.SVG, name, tip string, on bool) ui.Element {
+func (s *Shell) railButton(c *ui.Context, pal *palette, ic *ui.SVG, name, tip string, on bool) ui.Element {
 	t := c.Theme()
-	b := ui.Column(c).Size(railW, railItemH).Shrink(0).Gap(2).AlignItems(ui.Center).Justify(ui.Center).Radius(radL).
+	high, gap := railItemH, float32(2)
+	if s.railLow {
+		high, gap = railLowH, 0
+	}
+	b := ui.Column(c).Size(railW, high).Shrink(0).Gap(gap).AlignItems(ui.Center).Justify(ui.Center).Radius(radL).
 		Cursor(ui.CursorPointer).Focusable().Label(tip).Tooltip(tip).Transition(fade)
 	col := t.TextMuted
 	switch {
@@ -1544,6 +1573,7 @@ type sidebarState struct {
 	sideListShape [3]float32      // the list's top, height and rows the frame before
 	railLit       string          // the page the rail lit the frame before, brought into view when it changes
 	railCut       bool            // the rail's first page is scrolled off its top
+	railLow       bool            // the window is too low for the rail's usual buttons
 	railHigh      float32         // how high the rail's pages showed the frame before
 	sidebarOff    bool            // the sidebar is folded away, the rail staying
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it

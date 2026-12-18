@@ -176,3 +176,22 @@ func TestBotsFoldAndStayFolded(t *testing.T) {
 		t.Fatalf("Index did not come back: %v", tt.Texts())
 	}
 }
+
+// TestRailShowsEveryPageInALowWindow: 700 high, the rail draws its buttons
+// closer rather than leave its last pages to be scrolled to.
+func TestRailShowsEveryPageInALowWindow(t *testing.T) {
+	_, tt := newShell(t)
+	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	for _, high := range []int{860, 700} {
+		tt.SetSize(1280, high)
+		for range 4 {
+			tt.Frame()
+		}
+		foot := deskRect(t, tt, "通知记录")
+		for _, name := range []string{"看板", "自动化", "Issue", "成果", "插件", "技能", "MCP"} {
+			if r := deskRect(t, tt, name); !onRail(r) || r.Y+r.H > foot.Y {
+				t.Errorf("%v high: %s at %v is under the foot at %v", high, name, r, foot.Y)
+			}
+		}
+	}
+}
