@@ -27,8 +27,10 @@ type taskStatus struct {
 // which is why its count can be larger than the tasks that wait. It is
 // counted once (waitingWhere, over 待处理's entries) and every surface that
 // gives a number for what needs the user reads that count: 看板's badge in the
-// sidebar and the rail's dot, Index's line under her name, the board's 待处理
-// tab, the new-task page's line and a task's overview (its own share). It
+// sidebar and the rail's dot, the board's 待处理 tab, the new-task page's
+// line and a task's overview (its own share). Index's line under her name
+// reads her share (indexWaiting), and a bot's row its own: what a bot's card
+// or dispatch asks for is that bot's, not Index's. It
 // has one colour, the waiting amber, whatever it holds: a failed run needs
 // the user as an approval does, so the count neither turns red when one is
 // among them nor flips colour as its items come and go. How bad each item

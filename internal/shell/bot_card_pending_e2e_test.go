@@ -1,0 +1,427 @@
+//go:build e2e && !windows
+
+package shell
+
+// What a bot's card asks of the user belongs to the bot and the card, end
+// to end with a real Index and a scripted model: the bot 阿桂 takes a card
+// (bound to a workspace), opens its hand on this computer and starts an
+// Index executor for it (App.CardTaskStart, as the bot's engine does). The
+// executor writes into .git/hooks, which Index asks the user about. Then:
+// the sidebar's Index line holds no count, 阿桂's tile carries the badge;
+// the board's card reads 等你确认 although its record still says running;
+// the approval in 待处理 names 阿桂 and the card's own title, not the
+// executor's step; its desktop notification does too, and no 已收到新任务
+// or 本轮处理已结束 for the executor reaches the desktop. Denied, the card
+// reads 进行中 again and 阿桂's badge goes.
+//
+// Ways this could pass while the window is wrong, each checked:
+//  1. The count moved to 阿桂 but Index still says 待处理 · 1 (both read).
+//  2. The board says 等你确认 because the card's record was changed (the
+//     record is read back: it must still be running; the bot's engine owns
+//     it).
+//  3. The approval names the bot in one place and the executor in the
+//     preview's head (the screenshot is the proof, read it).
+//  4. The executor's own steps still notify (the desktop's requests are
+//     all kept and listed in the report).
+//
+// Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
+// (absolute paths). Writes e2e/report/bot-card-pending.md; with
+// ALCOVE_SCREENS set, screenshots there too.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+const pendingCardTitle = "门户首页嵌入辅导员工作台入口"
+
+type pendingReport struct {
+	t     *testing.T
+	lines []string
+}
+
+func (r *pendingReport) step(name string, err error, detail string) {
+	r.t.Helper()
+	status := "PASS"
+	if err != nil {
+		status = "FAIL"
+		detail = strings.TrimSpace(detail + " " + err.Error())
+		r.t.Errorf("%s: %v", name, err)
+	}
+	r.lines = append(r.lines, fmt.Sprintf("| %s | %s | %s |", name, status, strings.ReplaceAll(strings.ReplaceAll(detail, "|", "/"), "\n", " ")))
+}
+
+func (r *pendingReport) write() {
+	dir := os.Getenv("ALCOVE_E2E_REPORT_DIR")
+	if dir == "" {
+		dir = filepath.Join("..", "..", "e2e", "report")
+	}
+	env := fmt.Sprintf("%s/%s · %s\n\n复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestBotCardPendingEndToEnd$' -count=1 -v`（三个路径写绝对路径）。真实 Index 运行时；模型是按步骤作答的假模型；bot 的卡片、手和执行者走 App.CardTaskStart（bot 引擎调用的同一个入口）；窗口由 ui.Tester 驱动，审批由窗口自己拒绝。", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339))
+	body := "# Bot 卡片的待处理归属：侧栏、看板、审批和通知\n\n" + env + "\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n" + strings.Join(r.lines, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "bot-card-pending.md"), []byte(body), 0o644); err != nil {
+		r.t.Log(err)
+	}
+}
+
+func TestBotCardPendingEndToEnd(t *testing.T) {
+	cfg := app.Config{AlcoveVersion: "0.1.0", MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}}
+	for _, setting := range []struct {
+		env  string
+		path *string
+	}{{"ALCOVE_E2E_NODE", &cfg.Node}, {"ALCOVE_E2E_INDEX_BIN", &cfg.IndexBin}, {"ALCOVE_RUNTIME_MODULES", &cfg.RuntimeModules}} {
+		*setting.path = os.Getenv(setting.env)
+		if *setting.path == "" {
+			t.Skipf("set %s to run Index e2e", setting.env)
+		}
+		if !filepath.IsAbs(*setting.path) {
+			t.Fatalf("%s must be an absolute path", setting.env)
+		}
+	}
+	work := t.TempDir()
+	cfg.DataDir = filepath.Join(work, "data")
+	cfg.ScratchDir = filepath.Join(work, "scratch")
+	rep := &pendingReport{t: t}
+	defer rep.write()
+
+	model, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+	// The executor's one step: a write Index asks about (.git/hooks is
+	// guarded inside the workspace too); then it says it is done.
+	var finished atomic.Bool
+	model.Respond = func(body []byte) (*fakemodel.ToolCall, string) {
+		if !strings.Contains(string(body), "审查门户首页") {
+			return nil, "好"
+		}
+		if strings.Contains(string(body), "tool_result") || strings.Contains(string(body), `"role":"tool"`) {
+			finished.Store(true)
+			return nil, "审查做完了"
+		}
+		return &fakemodel.ToolCall{Name: "write", Input: map[string]any{"file_path": ".git/hooks/pre-commit", "content": "#!/bin/sh\nexit 0\n"}}, ""
+	}
+
+	s := New(nil)
+	// The window's queue (win.Update in Alcove): each call is a frame
+	// asked for. The approval must ask for one when it arrives, or a window
+	// in the background shows it only after the next input.
+	var posts atomic.Int64
+	s.Post = func(fn func()) {
+		posts.Add(1)
+		go fn()
+	}
+	ans := &pendingAnswerer{Shell: s, posts: posts.Load}
+	cfg.Answerer = ans
+	cfg.TaskChanged = s.TaskChanged
+	a, err := app.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.App = a
+	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
+	t.Cleanup(a.Close)
+	t.Cleanup(s.inboxSaves.Wait)
+	t.Cleanup(s.saves.pending.Wait)
+	if err := a.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e", "deepseek-v4-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := a.Settings()
+	st.DefaultCredential = cred.ID
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(work, "portal")
+	os.MkdirAll(dir, 0o755)
+	ws, err := a.Workspaces.Create("门户", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := a.Identity.ID
+	if _, err := a.PutBot(bots.Def{ID: "agui", Name: "阿桂", Signature: "写 gxqt 的应用", Source: bots.SourceSelf, Home: home,
+		Triggers: []bots.Trigger{{Kind: "chat"}}}, "# 阿桂\n\n写 gxqt 的应用。\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SetBotExecutors("agui", []string{"index"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	card := board.Card{ID: "card-e13ad986ab9a", Title: pendingCardTitle, Assignee: "agui", Home: home, Origin: "index", WorkspaceID: ws.ID,
+		State: board.Running, Delivered: true, CreatedAt: now, UpdatedAt: now}
+	if _, err := a.Board.Put(card); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var told []DesktopNotification
+	s.Active = func() bool { return false } // the window is in the background
+	s.DesktopNotify = func(req DesktopNotification) error {
+		mu.Lock()
+		told = append(told, req)
+		mu.Unlock()
+		return nil
+	}
+	notices := func() []DesktopNotification {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]DesktopNotification(nil), told...)
+	}
+
+	s.Load()
+	tt := ui.NewTester(s.View, 1280, 900)
+	shot := func(name string) string {
+		tt.Advance(time.Second)
+		tt.Frame()
+		d := os.Getenv("ALCOVE_SCREENS")
+		if d == "" {
+			return ""
+		}
+		os.MkdirAll(d, 0o755)
+		path := filepath.Join(d, name+".png")
+		if f, err := os.Create(path); err == nil {
+			png.Encode(f, tt.Image())
+			f.Close()
+		}
+		return path
+	}
+	wait := func(what string, cond func() bool) error {
+		deadline := time.Now().Add(90 * time.Second)
+		for {
+			s.mu.Lock()
+			ok := cond()
+			s.mu.Unlock()
+			tt.Advance(50 * time.Millisecond)
+			tt.Frame()
+			if ok {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("等「%s」超时；界面：%v", what, tt.Texts())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	fatal := func(name string, err error, detail string) {
+		t.Helper()
+		rep.step(name, err, detail)
+		if err != nil {
+			t.FailNow()
+		}
+	}
+	hasPrefix := func(p string) bool {
+		for _, x := range tt.Texts() {
+			if strings.HasPrefix(x, p) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. The bot's hand and its executor, as its engine starts them.
+	ctx := context.Background()
+	var sid string
+	fatal("阿桂的卡片在本机开手，起一个 Index 执行者", func() error {
+		if _, err := a.SandboxOpen(ctx, "agui", card.ID, home, "本机有门户工作区", app.HandNeeds{Executors: []string{"index"}}); err != nil {
+			return fmt.Errorf("SandboxOpen: %v", err)
+		}
+		res, err := a.CardTaskStart(ctx, "agui", card.ID, app.CardTaskRequest{Executor: "index", TaskID: "review-portal", Title: "审查：Portal 首页嵌入", Brief: "审查门户首页的嵌入方案，记下检查钩子。"})
+		if err != nil {
+			return fmt.Errorf("CardTaskStart: %v", err)
+		}
+		sid = res.SessionID
+		return nil
+	}(), "")
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+
+	// 2. Index asks; the window shows it under 阿桂.
+	fatal("执行者的写入请求到了窗口", wait("审批到达且看板读到卡片的手", func() bool {
+		v := s.views[ws.ID]
+		if v == nil || len(v.approvals) == 0 || s.bots.loading {
+			return false
+		}
+		it, ok := s.handCard(ws.ID, sid)
+		return ok && it.ID == card.ID
+	}), "会话 "+sid)
+	rep.step("审批进窗口时请求重画（窗口的 Update 队列）", func() error {
+		at, before := ans.asked()
+		if at.IsZero() || posts.Load() <= before {
+			return fmt.Errorf("审批进来后没有请求重画：之前 %d 次，现在 %d 次", before, posts.Load())
+		}
+		return nil
+	}(), "")
+	var reqs int
+	var ct app.Contact
+	s.mu.Lock()
+	ct, _ = s.contact(botPage(home, "agui"))
+	reqs = len(s.requestsFor(ct))
+	indexN, allN := s.indexWaiting().n, s.waitingSummary("").n
+	s.mu.Unlock()
+	sidebar := shot("01-sidebar")
+	rep.step("侧栏：Index 一行不带这条审批，阿桂的头像带徽标", func() error {
+		switch {
+		case hasPrefix(wordPending + " · "):
+			return fmt.Errorf("Index 一行还在说待处理：%v", tt.Texts())
+		case reqs != 1 || indexN != 0 || allN != 1:
+			return fmt.Errorf("阿桂的请求 %d、Index 的份 %d、全部 %d", reqs, indexN, allN)
+		case !tt.HasText("阿桂") || !tt.HasText("1"):
+			return fmt.Errorf("阿桂或徽标不在屏幕上：%v", tt.Texts())
+		}
+		return nil
+	}(), "截图 "+sidebar+"；看板徽标仍是全部待处理（1）")
+
+	// 3. The board: the card reads 等你确认, its record stays running.
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	boardShot := shot("02-board")
+	rep.step("看板：卡片读「等你确认」，卡片记录仍是进行中", func() error {
+		got, err := a.Board.Get(card.ID)
+		if err != nil {
+			return err
+		}
+		if got.State != board.Running {
+			return fmt.Errorf("卡片记录被改成了 %s", got.State)
+		}
+		s.mu.Lock()
+		rows := s.taskRows()
+		s.mu.Unlock()
+		for _, r := range rows {
+			if r.key == "b:"+card.ID {
+				if r.state != wordWaits || !tt.HasText(pendingCardTitle) {
+					return fmt.Errorf("卡片一行读「%s」：%v", r.state, tt.Texts())
+				}
+				return nil
+			}
+		}
+		return fmt.Errorf("看板上没有卡片一行：%v", tt.Texts())
+	}(), "截图 "+boardShot)
+
+	// 4. 待处理: the approval names 阿桂 and the card.
+	s.mu.Lock()
+	s.showWaiting()
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click(pendingCardTitle); err != nil {
+		t.Log(err)
+	}
+	tt.Frame()
+	inbox := shot("03-approval")
+	rep.step("待处理：审批卡片写阿桂和卡片原标题", func() error {
+		if !tt.HasText("阿桂") || !hasPrefix(pendingCardTitle) {
+			return fmt.Errorf("审批没写阿桂或卡片标题：%v", tt.Texts())
+		}
+		return nil
+	}(), "截图 "+inbox)
+
+	// 5. The desktop: one notification for the approval, named after the
+	// bot and the card; none for the executor's steps.
+	rep.step("桌面通知：审批写「阿桂 · 卡片标题」", wait("审批的桌面通知", func() bool {
+		for _, n := range notices() {
+			if n.Body == "有操作等你审批" {
+				return strings.HasPrefix(n.Title, "阿桂 · 门户首页")
+			}
+		}
+		return false
+	}), noticeList(notices()))
+
+	// 6. Denied from the window: the card is at work again, the badge goes.
+	fatal("在待处理里拒绝", tt.Click("拒绝"), "")
+	tt.Frame()
+	rep.step("拒绝后卡片回到进行中，阿桂的徽标消失", wait("卡片不再等你", func() bool {
+		ct, _ := s.contact(botPage(home, "agui"))
+		return len(s.requestsFor(ct)) == 0 && s.cardWaits()[card.ID] == 0
+	}), "")
+	// The executor's turn ends after the refusal: its 本轮处理已结束 must
+	// not reach the desktop.
+	rep.step("执行者拿到拒绝后答完这一轮", wait("执行者回复", finished.Load), "")
+	// The turn's end follows the model's last reply over the runtime's
+	// events: give it time to reach the alerts before reading them.
+	time.Sleep(2 * time.Second)
+	tt.Frame()
+	var sent []string
+	for _, al := range a.RecentAlerts() {
+		if al.Session == sid {
+			sent = append(sent, al.Kind+":"+al.Message)
+		}
+	}
+	rep.step("执行者的开工和这一轮结束不上桌面，也不发给手机", func() error {
+		for _, n := range notices() {
+			if n.Body == "已收到新任务" || n.Body == "本轮处理已结束" || n.Body == "任务收到补充" {
+				return fmt.Errorf("执行者的过程通知上了桌面：%s", noticeList(notices()))
+			}
+		}
+		for _, m := range sent {
+			if m != "approval:有操作等你审批" {
+				return fmt.Errorf("执行者的提醒：%v", sent)
+			}
+		}
+		return nil
+	}(), noticeList(notices())+"；这个会话发出的提醒："+strings.Join(sent, "、"))
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	shot("04-board-after")
+}
+
+// pendingAnswerer is the shell, noting when it is asked and how many
+// frames the window had been asked for by then.
+type pendingAnswerer struct {
+	*Shell
+	mu     sync.Mutex
+	at     time.Time
+	before int64
+	posts  func() int64
+}
+
+func (a *pendingAnswerer) Approve(ctx context.Context, rt string, req alrt.ApprovalRequest) (string, error) {
+	a.mu.Lock()
+	if a.at.IsZero() {
+		a.at = time.Now()
+		if a.posts != nil {
+			a.before = a.posts()
+		}
+	}
+	a.mu.Unlock()
+	return a.Shell.Approve(ctx, rt, req)
+}
+
+func (a *pendingAnswerer) asked() (time.Time, int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.at, a.before
+}
+
+func noticeList(list []DesktopNotification) string {
+	var out []string
+	for _, n := range list {
+		b, _ := json.Marshal(map[string]string{"title": n.Title, "subtitle": n.Subtitle, "body": n.Body})
+		out = append(out, string(b))
+	}
+	return "桌面收到：" + strings.Join(out, "；")
+}

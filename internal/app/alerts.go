@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -136,6 +137,7 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 	l.alertSeq[sid] = ev.Seq
 	index := alrt.NormalizeKind(l.key.Kind) == alrt.KindIndex
 	started := l.started
+	ws := l.ws.ID
 	a.lifeMu.Unlock()
 	// Durable Index history may be replayed after a runtime restart.
 	if len(ev.Time) > 0 {
@@ -150,6 +152,13 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 		if at.Before(started.Truncate(time.Millisecond)) {
 			return
 		}
+	}
+	// An executor a bot's card started tells the bot, not the user, that
+	// it got its message or ended a turn: the card says when it is done or
+	// waits on them. Its failures and stops still tell (the window names
+	// the bot and the card).
+	if (ev.Type == "user/message" || ev.Data.Reason.Kind == "completed") && a.handSession(ws, sid) {
+		return
 	}
 	if ev.Type == "user/message" {
 		if ev.Data.Source.Kind != "user" && ev.Data.Source.Kind != "plugin" {
@@ -179,4 +188,31 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 	case "aborted":
 		a.alertAbout(mesh.AlertStopped, sid, "任务已停止")
 	}
+}
+
+// handSession reports whether session sid of workspace ws is an executor a
+// bot's card started: one a card's hand lists here, or one this device runs
+// for another device's card (a hosted hand).
+func (a *App) handSession(ws, sid string) bool {
+	if a.Board == nil {
+		return false // no board, no cards to start executors
+	}
+	is := func(e board.HandExec) bool { return e.SessionID == sid && e.WorkspaceID == ws }
+	cards, _ := a.homeCardList()
+	for _, c := range cards {
+		if c.Hand != nil && slices.ContainsFunc(c.Hand.Executors, is) {
+			return true
+		}
+	}
+	a.hands.mu.Lock()
+	defer a.hands.mu.Unlock()
+	a.handsLoad()
+	for _, h := range a.hands.hosted {
+		for _, e := range h.Executors {
+			if e.SessionID == sid && e.WorkspaceID == ws {
+				return true
+			}
+		}
+	}
+	return false
 }

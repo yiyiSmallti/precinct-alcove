@@ -110,7 +110,7 @@ func (s *Shell) taskRows() []taskRow {
 	// BoardView mirrors plugin tasks, and PanelTasks mirrors workspace
 	// cards. Prefer the original of each, with its own actions and owner.
 	cards := make(map[string]int)
-	for _, it := range s.bots.board {
+	for _, it := range s.boardItems() {
 		if it.Title == "" || it.Plugin != "" {
 			continue
 		}
@@ -418,8 +418,12 @@ func markBoardPending(rows []taskRow, entries []inboxEntry) []taskRow {
 	}
 	sessions := map[*taskView]*taskRow{}
 	panels := map[[2]string]*taskRow{}
+	cards := map[string]*taskRow{}
 	for i := range rows {
 		r := &rows[i]
+		if strings.HasPrefix(r.key, "b:") {
+			cards[r.id] = r
+		}
 		if r.tk != nil {
 			sessions[r.tk] = r
 			// Keep a historical failure attached to its ticket rather than
@@ -441,6 +445,11 @@ func markBoardPending(rows []taskRow, entries []inboxEntry) []taskRow {
 		r := sessions[e.session]
 		if p := e.panel; p != nil {
 			r = panels[[2]string{p.Plugin, p.ID}]
+		}
+		// A request of an executor whose task the board does not list is
+		// its card's.
+		if o := e.owner; r == nil && o != nil && o.card != nil {
+			r = cards[o.card.ID]
 		}
 		if r == nil {
 			// A reminder's title is its kind (提醒); what it reminds of is

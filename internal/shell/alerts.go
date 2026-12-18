@@ -23,6 +23,15 @@ func (s *Shell) showTaskAlertFrom(alert mesh.TaskAlert, device string) {
 	if alert.Message == "" {
 		return
 	}
+	noise := false
+	if device != "" {
+		noise = s.execNoise(alert)
+	} else {
+		s.withLocalState(func() { noise = s.execNoise(alert) })
+	}
+	if noise {
+		return
+	}
 	alert.Message = clipRunes(alert.Message, 100)
 	s.taskAlert = alert
 	s.alertVersion++
@@ -55,6 +64,24 @@ func (s *Shell) alertTask(sid string) (*wsView, *taskView) {
 	return nil, nil
 }
 
+// execNoise reports an alert that tells only of a step of an executor a
+// bot's card started: it got its message, a follow-up came, a turn ended.
+// The bot carries on and nothing waits on the user; what does (a request, a
+// failure, the card's own end) still tells.
+func (s *Shell) execNoise(alert mesh.TaskAlert) bool {
+	switch alert.Kind {
+	case mesh.AlertStarted, mesh.AlertFollowUp, mesh.AlertDone:
+	default:
+		return false
+	}
+	ws, sid := "", alert.Session
+	if v, tk := s.alertTask(sid); tk != nil {
+		ws, sid = v.ws.ID, tk.meta.ID
+	}
+	_, ok := s.handCard(ws, sid)
+	return ok
+}
+
 // alertMarks is the state an alert of each kind tells of: once the task is
 // in another, the alert is stale and goes.
 var alertMarks = map[string]mark{
@@ -81,10 +108,18 @@ func (s *Shell) taskAlertNow() (text string, m mark, v *wsView, tk *taskView, ok
 			s.taskAlert = mesh.TaskAlert{}
 			return "", 0, nil, nil, false
 		}
-		return fmt.Sprintf(tx("「%s」%s"), clipRunes(taskTitle(tk), 24), tx(st.word)), st.mark, v, tk, true
+		name := clipRunes(taskTitle(tk), 24)
+		if o, owned := s.ownerOf(v, tk); owned && o.ofBot() {
+			name = ownerTitle(o, tk, 20)
+		}
+		return fmt.Sprintf(tx("「%s」%s"), name, tx(st.word)), st.mark, v, tk, true
 	}
 	if !typed {
 		want = markRest
+	}
+	// An executor's task the window has not loaded: named after its card.
+	if it, owned := s.handCard("", a.Session); owned && want == markWait && s.cardWaits()[it.ID] > 0 {
+		return fmt.Sprintf(tx("「%s」%s"), ownerTitle(s.cardOwner(it), nil, 20), tx(wordWaits)), want, nil, nil, true
 	}
 	if want == markWait && s.waitingSummary("").n == 0 {
 		s.taskAlert = mesh.TaskAlert{}

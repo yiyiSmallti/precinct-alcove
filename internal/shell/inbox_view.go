@@ -100,6 +100,8 @@ type inboxEntry struct {
 	// is typed goes to the task as a message.
 	reply func(c *ui.Context, pal *palette)
 	slip  any // the approval or question it answers, for ⌘↵
+	// owner is the bot whose work it is (ownership.go), nil for no one's.
+	owner *workOwner
 }
 
 // inboxEntries is everything waiting on the user, the most pressing first:
@@ -167,6 +169,9 @@ func (s *Shell) inboxEntries() []inboxEntry {
 	out = append(out, rest...)
 	// What came without a time of its own still says when it got here.
 	for i := range out {
+		if o, ok := s.entryOwner(out[i]); ok {
+			s.ownedBy(&out[i], o)
+		}
 		if !out[i].at.IsZero() {
 			continue
 		}
