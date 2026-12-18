@@ -15,7 +15,7 @@ import (
 const (
 	gutter = 8
 	sideW  = 256
-	sheetR = 14
+	sheetR = 12
 )
 
 // The window's columns. colW is the one column a page reads in: the words,
@@ -201,18 +201,16 @@ func sectionHead(c *ui.Context, pal *palette, title string, ic *ui.SVG, action s
 }
 
 // The serif's sizes, one per kind of title: a page's name in its title
-// bar, an opening's title, and the hero of a page with room for one. The
-// serif is for these three and nothing else.
+// bar, an opening's title, and the hero of a page with room for one.
 const (
-	titlePage    float32 = 16
+	titlePage    float32 = 18
 	titleOpening float32 = 22
-	titleHero    float32 = 28
+	titleHero    float32 = 32
 )
 
 // serifTitle is text in the serif of titles: the one place its face,
-// weight and spacing are set. Only a page's name (pageTitle), an opening
-// (openingTitle) and a hero take it; everything titled inside a page is a
-// heading.
+// weight and spacing are set: a page's name (pageTitle), an opening
+// (openingTitle) and a hero; what is titled inside a page is a heading.
 func serifTitle(c *ui.Context, text string, size float32) ui.Element {
 	return ui.Text(c, text).Font(displayFont).FontSize(size).FontWeight(600).LetterSpacing(0.3)
 }
@@ -224,11 +222,11 @@ const (
 	headingDetail float32 = 20
 )
 
-// heading is a title inside a page, in the sans at the weight of titles:
-// a card, a panel, a dialog, a section, a detail's name. The serif stays
-// with the page's own name, so it reads as the one name on the page.
+// heading is a title inside a page: a card, a panel, a dialog, a section, a
+// detail's name. It is in the serif of the page's own name, smaller, as the
+// site's sections are; rows, buttons and prose stay in the sans.
 func heading(c *ui.Context, text string, size float32) ui.Element {
-	return ui.Text(c, text).FontSize(size).FontWeight(600)
+	return ui.Text(c, text).Font(displayFont).FontSize(size).FontWeight(600)
 }
 
 // panelTitle is a side panel's or a card's title on one line, cut with an
@@ -339,14 +337,12 @@ func openingBody(c *ui.Context, text string) ui.Element {
 	return ui.Text(c, text).FontSize(13.5).TextColor(c.Theme().TextMuted).MaxWidth(560).LineHeight(1.55)
 }
 
-// emptyState stands in for a page or list with nothing to show: an icon on
-// a rounded square of its color, a title in the serif, a line on what will
+// emptyState stands in for a page or list with nothing to show: an icon in
+// its color, a title in the serif, a line on what will
 // appear, and an optional action.
 func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
 	ui.Column(c).Padding(48, 24).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Column(c).Size(56, 56).Radius(14).Background(color.Alpha(0.1)).AlignItems(ui.Center).Justify(ui.Center).Margin(0, 0, 4).Children(func() {
-			ui.Icon(c, ic).Size(24, 24).TextColor(color)
-		})
+		ui.Icon(c, ic).Size(24, 24).TextColor(color).Margin(0, 0, 4)
 		openingTitle(c, title)
 		if body != "" {
 			openingBody(c, body).MaxWidth(400).TextAlign(ui.Center)
@@ -496,59 +492,18 @@ func edgeFadeH(c *ui.Context, bg ui.Color, top bool, h float32) {
 // own), and a fade is never taller than the rows past that padding the
 // edge cuts. A page that fits has none, and scrolled to its end the last
 // row stands whole above the padding.
-//
-// A card the foot cuts with little of it in sight (a setting's card under
-// one that opened) is hidden whole down to the foot, as the top hides a
-// cut message: a card shows whole or not at all, never its upper sliver.
 func fadingPage(c *ui.Context, pal *palette, body func()) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		sc := ui.Scroll(c).Grow(1)
 		trackSetting(c, sc)
 		var inner ui.Element
-		outer := pageCards
-		pageCards = nil
 		sc.Children(func() {
 			inner = ui.Column(c)
 			inner.Children(body)
 		})
-		blocks := pageCards
-		pageCards = outer
 		view := sc.LayoutBounds()
-		if cut := footCut(view, blocks); cut > 0 {
-			// The page ends on the gap above the card, in the paper: no
-			// sliver of the card's edge, no fade over the card above it.
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(cut + 1).IgnoreInput(true).Background(pal.content)
-			return
-		}
 		edgeFadesOver(c, pal.content, view, inner.LayoutBounds(), pagePadTop, pagePadFoot, fadeH)
 	})
-}
-
-// pageCards are the cards of the page being drawn (pageCard), where the
-// frame before laid them out: fadingPage's foot hides one it cuts.
-var pageCards []ui.Rect
-
-// pageCard marks e as a card of the page's column, and returns it.
-func pageCard(e ui.Element) ui.Element {
-	pageCards = append(pageCards, e.LayoutBounds())
-	return e
-}
-
-// footCut is how much of a card the foot of view cuts shows above it, 0
-// when none is cut or the one cut shows more than maxCover (the fade then
-// says there is more of it).
-func footCut(view ui.Rect, blocks []ui.Rect) float32 {
-	foot := view.Y + view.H
-	cut := float32(0)
-	for _, r := range blocks {
-		if r.H <= 0 || r.Y >= foot || r.Y+r.H <= foot {
-			continue
-		}
-		if shown := foot - r.Y; shown <= maxCover {
-			cut = max(cut, shown)
-		}
-	}
-	return cut
 }
 
 // The padding a page's scrolling column keeps over its first row and under

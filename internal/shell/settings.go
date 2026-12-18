@@ -451,17 +451,14 @@ func fontField(c *ui.Context, pick *string, options []string, label string) bool
 	return ui.Select(c, pick, options).Label(label).Width(260).Changed()
 }
 
-// settingsGroup is a titled box of setting rows, divided by hairlines.
+// settingsGroup is a group of setting rows under its name in the serif,
+// opened by a line and divided by hairlines: no box around them.
 func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
-	ui.Column(c).Gap(8).Children(func() {
+	ui.Column(c).Gap(8).Padding(4, 0, 0).Children(func() {
 		if title != "" {
-			revealSetting(c, pal, ui.Text(c, title).FontSize(13).Bold().Padding(0, 2), title)
+			revealSetting(c, pal, heading(c, title, headingCard), title)
 		}
-		// The rows' bottom hairlines would double the box's own at the
-		// end: the last one is pushed under the clipped edge.
-		pageCard(cardBox(c, pal, cardPlain).Clip()).Children(func() {
-			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
-		})
+		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(c.Theme().Border).Children(rows)
 	})
 }
 
@@ -484,7 +481,7 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 	if s.foldRows {
 		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	} else {
-		box = pageCard(cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip())
+		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(1, 0, 1, 0).BorderColor(pal.hairline)
 	}
 	box.Children(func() {
 		traceSetting("group", key, title)
@@ -518,9 +515,11 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 	})
 }
 
-// prefRow is one setting: a label and a hint on the left, the control right
-// after them. It is the form row every page uses (formField): in a narrow
-// window the label sits over the control instead.
+// prefRow is one setting: its name at the left and its control at the right
+// end of the row. A setting has no line explaining it: the name says what it
+// does. hint is for a state that changes (a permission not granted, a code's
+// expiry, what failed), never for what the setting means. In a narrow window
+// the name sits over the control.
 func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
 	prefRowKey(c, pal, label, label, hint, control)
 }
@@ -529,10 +528,28 @@ func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
 // on the same or another page also uses.
 func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) {
 	traceSetting("row", key, label)
-	row := formField(c, label, hint, narrowForm(c), control).
-		Padding(pal.rowPadV, 16).
-		BorderWidth(0, 0, 1, 0).
-		BorderColor(pal.hairline)
+	var row ui.Element
+	if narrowForm(c) {
+		row = formField(c, label, hint, true, control)
+	} else {
+		row = ui.Row(c).Gap(24).AlignItems(ui.Center).MinHeight(48)
+		row.Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(formLabelW).Gap(2).Children(func() {
+				nameAndHint(c, c.Theme(), label, hint)
+			})
+			ui.Row(c).Shrink(1).MinWidth(0).MaxWidthPercent(68).Justify(ui.End).AlignItems(ui.Center).Children(control)
+		})
+	}
+	row.Padding(pal.rowPadV, 4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	revealSetting(c, pal, row, key)
+}
+
+// prefBlock is a setting whose control needs the width of the page (a list,
+// a long field, an editor): its name over the control.
+func prefBlock(c *ui.Context, pal *palette, key, label, hint string, control func()) {
+	traceSetting("row", key, label)
+	row := formField(c, label, hint, true, control).
+		Padding(pal.rowPadV, 4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	revealSetting(c, pal, row, key)
 }
 

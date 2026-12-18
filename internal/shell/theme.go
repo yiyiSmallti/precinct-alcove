@@ -122,14 +122,21 @@ type neutrals struct {
 }
 
 var (
-	lightNeutrals = neutrals{"#ECEFEF", "#FCFDFD", "#FCFDFD", "#F2F5F5", "#DFE4E5", "#C8D0D2", "#172027", "#4D5961", "#69747B",
-		"#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039", "#66707A"}
+	lightNeutrals = neutrals{"#FBF8F2", "#FFFDF9", "#FFFFFF", "#F2EFE9", "#DFDBD3", "#CBC7BF", "#10253B", "#465463", "#606D77",
+		"#1E7A52", "#9A5B00", "#C2361F", "#F6F3ED", "#1B2F42", "#606D77"}
 	darkNeutrals = neutrals{"#0E1215", "#161B1F", "#1D2429", "#101619", "#2E373E", "#3E4951", "#E3E9EC", "#A6B1B8", "#8C98A0",
 		"#5CC08E", "#F0A242", "#F27C63", "#1B2227", "#D5DEE2", "#98A2AA"}
 )
 
 // defaultInstitution is 石青, the series' own color.
-const defaultInstitution = "#1D5C99"
+const defaultInstitution = "#1F5785"
+
+// formerInstitution is 石青 as it was before the window took the site's
+// colors; an appearance that stored it by its hex still means 石青.
+const formerInstitution = "#1D5C99"
+
+// defaultInstitutionDark is 石青 on the dark paper.
+const defaultInstitutionDark = "#7AAEE4"
 
 // institution is a preset institution color.
 type institution struct{ name, hex string }
@@ -142,7 +149,7 @@ var institutions = []institution{
 // institutionHex is the institution color an appearance shows: its own
 // "#rrggbb", or 石青 for "" and for the preset names older versions kept.
 func institutionHex(ap app.Appearance) string {
-	if _, ok := parseHex(ap.Accent); ok {
+	if _, ok := parseHex(ap.Accent); ok && !strings.EqualFold(ap.Accent, formerInstitution) {
 		return strings.ToUpper(ap.Accent)
 	}
 	return defaultInstitution
@@ -176,7 +183,7 @@ func derive(hex string) derived {
 	d.light = light
 	switch {
 	case strings.EqualFold(hex, defaultInstitution) && !adjusted:
-		d.dark = ui.Hex("#7AAEE4")
+		d.dark = ui.Hex(defaultInstitutionDark)
 	case d.ink:
 		d.dark = ui.Hex(darkNeutrals.ink)
 	default:
@@ -217,6 +224,16 @@ var fills sync.Map // ui.Color → fill
 // light face: it has no hue to saturate.
 func accentFill(t *ui.Theme) fill {
 	f := fill{t.Accent, t.AccentText, t.AccentHover, t.AccentPressed}
+	// 石青 fills with the navy the site's one main button has, and keeps its
+	// own blue for what is chosen and for links.
+	if !t.Dark && t.Accent == ui.Hex(defaultInstitution) {
+		bg := ui.Hex("#112E48")
+		return fill{bg, ui.Hex("#FFFDF8"), bg.Mix(t.Accent, 0.4), bg.Mix(black, 0.2)}
+	}
+	if t.Dark && t.Accent == ui.Hex(defaultInstitutionDark) {
+		bg := ui.Hex("#AED2F2")
+		return fill{bg, ui.Hex("#10253B"), bg.Mix(white, 0.25), bg.Mix(black, 0.1)}
+	}
 	if !t.Dark {
 		return f
 	}

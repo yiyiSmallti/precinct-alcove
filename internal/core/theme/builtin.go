@@ -27,7 +27,7 @@ func paletteColors(paper, ground, ink, accent, done, waiting, danger, term, term
 var builtinSpecs = []builtinSpec{
 	{
 		id: "shiqing", name: "石青",
-		light: paletteColors("#FCFDFD", "#ECEFEF", "#172027", "#1D5C99", "#1E7A52", "#9A5B00", "#C2361F", "#F5F7F7", "#243039", "#66707A"),
+		light: paletteColors("#FFFDF9", "#FBF8F2", "#10253B", "#1F5785", "#1E7A52", "#9A5B00", "#C2361F", "#F6F3ED", "#1B2F42", "#606D77"),
 		dark:  paletteColors("#161B1F", "#0E1215", "#E3E9EC", "#7AAEE4", "#5CC08E", "#F0A242", "#F27C63", "#1B2227", "#D5DEE2", "#98A2AA"),
 		// The default editor colors follow MyGo's GitHub light palette.
 		lightTokens: TokenColors{

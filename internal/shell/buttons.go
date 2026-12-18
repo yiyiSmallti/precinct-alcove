@@ -48,7 +48,7 @@ type btnSize struct {
 }
 
 var (
-	btnM = btnSize{h: 28, r: 7, padX: 12, font: 13} // a page's, a dialog's, a form's
+	btnM = btnSize{h: 30, r: 8, padX: 12, font: 13} // a page's, a dialog's, a form's
 	btnS = btnSize{h: 24, r: 6, padX: 9, font: 12}  // inside a row or a slip
 )
 
@@ -200,7 +200,11 @@ func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable 
 		tint = tintDanger
 	}
 	return pushButtonBody(c, level, sz, label, usable, tint, func() {
-		ui.Text(c, label).FontSize(sz.font).SingleLine()
+		weight := 500
+		if level == btnPrimary {
+			weight = 600
+		}
+		ui.Text(c, label).FontSize(sz.font).FontWeight(weight).SingleLine()
 	})
 }
 
@@ -220,6 +224,9 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		f := accentFill(t)
 		bg, fg, hover, press, hoverFg = f.bg, f.fg, f.hover, f.press, f.fg
 	case btnSecondary:
+		if !t.Dark {
+			bg = white
+		}
 		edge, hover, press = t.Border, t.Surface, t.SurfacePressed
 		if tint == tintDanger {
 			ink := dangerInk(t)
@@ -253,9 +260,18 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		switch {
 		case b.Pressed():
 			bg, fg = press, hoverFg
+			b.Scale(0.98, 0.98)
 		case b.Hovered():
 			bg, fg = hover, hoverFg
 		}
+	}
+	if level == btnPrimary || level == btnSecondary {
+		// A breath of shade, a little deeper under the pointer.
+		shade := float32(0.06)
+		if b.Hovered() {
+			shade = 0.14
+		}
+		b.Shadow(0, 1, 3, 0, black.Alpha(shade))
 	}
 	if bg.A > 0 {
 		b.Background(bg)
