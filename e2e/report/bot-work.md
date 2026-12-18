@@ -1,11 +1,11 @@
 # bot 干活靠得住：技能和规矩传到位、漏做的不放行、试跑看内容、断了会说
 
-真实的 Alcove、daily 插件和 Index，模型是脚本。darwin/arm64 · 2026-12-18T02:45:01Z
+真实的 Alcove、daily 插件和 Index，模型是脚本。darwin/arm64 · 2026-12-18T03:26:40Z
 
 | 步骤 | 结果 | 说明 |
 | --- | --- | --- |
-| bot 知道自己带来的技能，读得到正文，也读得到正文里提到的文件 | PASS | "{\"content\":\"---\\nname: house-rules\\ndescription: 改代码时的规矩\\n---\\n\\n写法见 [写法](references/style.md)。\\n\",\"dir\":\"/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae3592664774/data/bots/… |
-| 替它干活的执行者拿到它的设定和技能，并且读得到 | PASS | /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae3592664774/data/bot-skills/rules/house-rules/SKILL.md |
+| bot 知道自己带来的技能，读得到正文，也读得到正文里提到的文件 | PASS | "{\"content\":\"---\\nname: house-rules\\ndescription: 改代码时的规矩\\n---\\n\\n写法见 [写法](references/style.md)。\\n\",\"dir\":\"/private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae4221198943/data/bots/… |
+| 替它干活的执行者拿到它的设定和技能，并且读得到 | PASS | /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae4221198943/data/bot-skills/rules/house-rules/SKILL.md |
 | 交出去的只有技能的副本，bot 的记忆没有跟着出去 | PASS |  |
 | bot.json 里有 Def 没有的字段（description）：规格书不收，说该写哪个字段、去哪看字段表 | PASS | jsonrpc -32602: bot.json 里有不认识的字段：description（要写的是 signature 吧）。字段见 op=tools 的 bot_json |
 | op=tools 给出 bot.json 的全部字段和说明（从 Def 生成），不用去翻源码 | PASS | 4182 字节 |
@@ -31,14 +31,15 @@
 还没配置：
 - signature 没写：联系人列表里名字下面没有… |
 | 标给 Mason 却没有要他写什么的部件：不放行，说是哪一个 | PASS |  |
-| 技能只抄了正文、丢了附带文件（连正文没提到的也算），或部件表里的技能没做：检查不过，逐个列出 | PASS | {"errors":["skills/gxqt-style/SKILL.md 提到的文件没有带上：references/base.md、scripts/check.sh。已有的技能用 skills_from 整个复制","skills/gxqt-style 少了来源 /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae3592664774/codex/skills/gxqt-style 里的 3/4 个文件：references/base.md、scripts/check.sh、templates/page.vue。用 skills_from 把整个文件夹复制过来","部件「分诊」要的技能 skills/triage 没有做"],"ok":false} |
+| 技能只抄了正文、丢了附带文件（连正文没提到的也算），或部件表里的技能没做：检查不过，逐个列出 | PASS | {"errors":["skills/gxqt-style/SKILL.md 提到的文件没有带上：references/base.md、scripts/check.sh。已有的技能用 skills_from 整个复制","skills/gxqt-style 少了来源 /private/var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/ae4221198943/codex/skills/gxqt-style 里的 3/4 个文件：references/base.md、scripts/check.sh、templates/page.vue。用 skills_from 把整个文件夹复制过来","部件「分诊」要的技能 skills/triage 没有做"],"ok":false} |
+| 检查没过时再 op=open：不让清掉主人确认过的草稿，说直接改好再 generate | PASS |  |
 | 不能从 Alcove 自己的数据文件夹里复制 | PASS |  |
 | 已有的技能整个文件夹复制，附带文件一个不少，检查通过并开始试跑 | PASS | 来源 4 个文件，草稿缺 0 个 |
 | 只提到期望的词、没真做到：不通过，写明哪里没做到 | PASS | 只说稍后给改动清单，没有给出清单 |
 | 换了说法但真做到了：通过 | PASS | 要动的文件：home.vue（换标题）、home.css（改间距）。你同意我就开始。
 好 |
 | 没等到回答：写「一句回答也没有」，不说缺哪个词 | PASS | 等了 30 秒，一句回答也没有 |
-| 跑到一半运行时没了：对话里马上说这一轮断了、怎么接着做 | PASS | 18:44 开始的这一轮中途断了，没有做完。运行它的程序意外退出了。
+| 跑到一半运行时没了：对话里马上说这一轮断了、怎么接着做 | PASS | 19:26 开始的这一轮中途断了，没有做完。运行它的程序意外退出了。
 
 回「继续」，我就接着做。 |
 | 回「继续」，同一个对话接着往下做 | PASS |  |

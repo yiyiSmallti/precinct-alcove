@@ -949,6 +949,11 @@ func (w *Workshop) Check(id string, plugins []string, firstParty bool, coded []s
 	for _, e := range errs {
 		bad("试跑用例 %v", e)
 	}
+	// A live Loom guessed the format four times (expected:, a YAML list,
+	// expect lines after the front matter) before one passed.
+	if len(errs) > 0 {
+		bad("试跑用例的格式：开头 --- 之间一行一个键，trigger: chat（或 card、schedule）、input: 主人说的话、expect: 好回答里会有的一句（每句一行 expect:，不用列表），再一行 --- 结束；后面可以写说明")
+	}
 	if len(examples) == 0 {
 		bad("至少要一个试跑用例（examples/*.md）")
 	}

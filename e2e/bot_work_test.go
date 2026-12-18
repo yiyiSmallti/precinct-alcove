@@ -27,6 +27,8 @@
 //  8. Loom has to read Alcove's source to learn bot.json: a field Def does
 //     not have goes through without a word, op=tools gives no field list,
 //     and op=open and the spec card do not say what a bot leaves unset.
+//  9. After a failed check, op=open throws away the spec the owner
+//     confirmed and what was generated.
 //
 // Needs DOVETAIL_DAILY_TGZ (or DOVETAIL_DIR), ALCOVE_E2E_NODE and
 // ALCOVE_E2E_INDEX_BIN. Writes e2e/report/bot-work.md.
@@ -465,6 +467,20 @@ func TestBotWork(t *testing.T) {
 		err = fmt.Errorf("check misses what SKILL.md does not name: %s", check)
 	}
 	r.step("技能只抄了正文、丢了附带文件（连正文没提到的也算），或部件表里的技能没做：检查不过，逐个列出", err, string(check))
+
+	// A live Loom answered a failed check with op=open, which threw away
+	// the confirmed spec and had the owner confirm again.
+	_, err = makeBot(map[string]any{"op": "open", "id": "front"})
+	if err == nil || !strings.Contains(err.Error(), "直接 op=generate") {
+		err = fmt.Errorf("open: %v", err)
+	} else if st, serr := a.Workshop.State("front"); serr != nil || st.Stage != bots.StageConfirmed {
+		err = fmt.Errorf("state %+v %v", st.Stage, serr)
+	} else if _, serr := os.Stat(filepath.Join(a.Workshop.Dir("front"), "skills", "gxqt-style", "SKILL.md")); serr != nil {
+		err = serr
+	} else {
+		err = nil
+	}
+	r.step("检查没过时再 op=open：不让清掉主人确认过的草稿，说直接改好再 generate", err, "")
 
 	_, err = makeBot(map[string]any{"op": "generate", "id": "front", "skills_from": map[string]string{"steal": filepath.Join(b.Dir, "skills", "house-rules")}})
 	r.step("不能从 Alcove 自己的数据文件夹里复制", errIf(err == nil || !strings.Contains(err.Error(), "数据文件夹"), fmt.Sprint("copied: ", err)), "")

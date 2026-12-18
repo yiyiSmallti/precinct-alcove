@@ -489,8 +489,16 @@ func (a *App) makeOpen(maker, id string) (any, error) {
 	if id == maker {
 		return nil, makeErr("Loom 不改自己")
 	}
-	if st, err := a.Workshop.State(id); err == nil && st.Stage == bots.StageTrial {
-		return nil, makeErr("草稿 %s 正在试跑", id)
+	if st, err := a.Workshop.State(id); err == nil {
+		switch st.Stage {
+		case bots.StageTrial:
+			return nil, makeErr("草稿 %s 正在试跑", id)
+		// Opening again starts over from the installed bot: the confirmed
+		// spec and what was generated would go (a live Loom did this after a
+		// failed check, and the owner had to confirm again).
+		case bots.StageConfirmed, bots.StageFailed, bots.StageCoding, bots.StageProposed:
+			return nil, makeErr("草稿 %s 已经在做（%s），再 open 会清掉主人确认过的规格书和生成的文件。检查没过就按 errors 改好直接 op=generate；op=status 看检查结果；规格要改就 op=spec", id, st.Stage)
+		}
 	}
 	st, err := a.Workshop.Open(id, maker, a.now())
 	if errors.Is(err, bots.ErrNotFound) {
