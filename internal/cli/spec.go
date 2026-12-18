@@ -297,6 +297,9 @@ func workCommands() []Command {
 		cmd("task wait", "等会话停下来").flags(Flag{Name: "task", Value: "会话 ID", Help: "哪个会话", Required: true}, fTimeout).long().
 			note("停下、退出或等用户处理时返回，state 说明是哪一种。默认最多等 10 分钟。"),
 		cmd("task stop", "停掉会话正在跑的这一轮").flags(Flag{Name: "task", Value: "会话 ID", Help: "哪个会话", Required: true}),
+		cmd("task note", "给自己所在的会话留一句进度").arg("一句话", true).flags(Flag{Name: "stage", Value: "阶段", Help: "现在在哪个阶段，例如 写测试，最多 20 字"}, fFrom).
+			note("用户在侧栏和看板上看到最新的一句和时间；新的一句替换旧的，下一轮开始时清掉。", "最多 200 字，只写一行。在编排里做任务时，主控也看得到。").
+			eg("alcove task note \"接口改完了，在补测试\" --stage 测试"),
 
 		cmd("terminal list", "列出终端会话").flags(fWorkspace, Flag{Name: "all", Help: "连已经退出的也列出"}).
 			rows("terminals", "id=ID", "state=状态", "program=程序", "workspaceName=工作区", "title=标题"),
@@ -381,6 +384,8 @@ func orchestrationCommands() []Command {
 		cmd("orchestration worker-stop", "停掉执行者和它派出的执行者").flags(fDispatch).note("之后它的汇报不再算数，任务回到就绪。工作树和对话都留着。"),
 		cmd("orchestration worker-approve", "允许执行者正在等审批的一次操作").flags(fDispatch, Flag{Name: "request", Value: "请求 ID", Help: "消息里给的那个", Required: true},
 			Flag{Name: "reason", Value: "文字", Help: "为什么可以，用户会看到", Required: true}).note("用户在设置里打开「主控可以替执行者审批」后才能用，只管这一次。"),
+		cmd("orchestration worker-deny", "拒绝执行者正在等审批的一次操作").flags(fDispatch, Flag{Name: "request", Value: "请求 ID", Help: "消息里给的那个", Required: true},
+			Flag{Name: "reason", Value: "文字", Help: "为什么不行、该怎么做，执行者和用户都会看到", Required: true, File: true}).note("不用另外打开设置。执行者会收到理由，换个做法继续。"),
 		cmd("orchestration worker-abandon", "不再认这次派发，但不碰它的程序").flags(fDispatch),
 		cmd("orchestration worker-release", "马上关掉已结束执行者的终端").flags(fDispatch),
 		cmd("orchestration worker-keep-open", "执行者做完也不自动关").flags(fDispatch, Flag{Name: "off", Help: "改回自动关"}).alias("orchestration worker-retain"),

@@ -159,6 +159,7 @@ func (s *Shell) approvalButtons(c *ui.Context, pal *palette, a *approval, decide
 		if button(c, btnSecondary, tx("拒绝")).Clicked() {
 			decided("拒绝")
 			answer(a, alrt.Rejected)
+			s.denyReason(a)
 		}
 		if more != nil {
 			ui.Spacer(c)

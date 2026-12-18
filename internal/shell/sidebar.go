@@ -748,6 +748,9 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 	if s.settings.SidebarGTD {
 		r.Tooltip(s.wsName(v.ws) + " · " + title)
 	}
+	if !detail {
+		s.sideProgressTip(r, v, tk, title)
+	}
 	switch {
 	case sel, s.taskPicks.has(spaceRef(v, tk)):
 		r.Background(pal.selected)
@@ -765,7 +768,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if detail {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				name()
-				ui.Text(c, taskDetail(tk, row.status)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, s.sideDetail(v, tk, row.status)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 			})
 		} else {
 			name().Grow(1)

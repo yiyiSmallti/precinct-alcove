@@ -1,6 +1,6 @@
 ---
 name: alcove-cli
-description: 用 alcove 命令操作 Alcove：开会话和终端、读写终端、给别的 agent 发消息、建独立工作树、开文件、管理自动化和 Bot。用户说「在 Alcove 里开一个…」「让 codex / claude 去做…」「看看那个终端」「建个工作树」「交给另一个 agent」时使用。交出去还要等它汇报、要拆给几个 agent 并行做时，用 orchestration 技能。
+description: 用 alcove 命令操作 Alcove：开会话和终端、读写终端、给别的 agent 发消息、建独立工作树、开文件、管理自动化和 Bot，以及给自己所在的会话报进度。用户说「在 Alcove 里开一个…」「让 codex / claude 去做…」「看看那个终端」「建个工作树」「交给另一个 agent」时使用。交出去还要等它汇报、要拆给几个 agent 并行做时，用 orchestration 技能。
 ---
 
 <!-- alcove-bundled-skill -->
@@ -20,6 +20,8 @@ description: 用 alcove 命令操作 Alcove：开会话和终端、读写终端�
 ```text
 ALCOVE skills get alcove-cli
 ```
+
+做较长的任务时，每进入新的一步用 `ALCOVE task note "<一句话>" --stage <阶段>` 给自己的会话留一句进度，用户在侧栏和看板上能看到。
 
 说明里没写到的命令用 `ALCOVE --help` 和 `ALCOVE <命令> --help` 查，或用 `ALCOVE agent-context --json` 取机器可读的规格。
 
