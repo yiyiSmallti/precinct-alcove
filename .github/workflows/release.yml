@@ -211,6 +211,31 @@ jobs:
           team=${identity##*(} team=${team%)}
           echo "ALCOVE_NOTARY_TEAM_ID=$team" >> "$GITHUB_ENV"
           echo "ALCOVE_SIGN=$identity" >> "$GITHUB_ENV"
+      # The plugins whose sources did not change go in as they were signed for
+      # an earlier version, which keeps them out of the delta updates and
+      # their build out of this one. Only runs on main fill the cache that
+      # main reads, and the build checks the signatures as it does its own.
+      - name: Find the signed plugins of these sources
+        id: plugins
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          if keys=$(installer/stage-plugins.sh --cache-keys); then
+            printf '%s\n' "$keys" >> "$GITHUB_OUTPUT"
+            echo "ALCOVE_PLUGIN_CACHE=$RUNNER_TEMP/plugin-cache" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No cache of the signed plugins: they are built again"
+          fi
+      - uses: actions/cache@v4
+        if: steps.plugins.outputs.dovetail != ''
+        with:
+          path: ${{ runner.temp }}/plugin-cache/${{ steps.plugins.outputs.dovetail }}
+          key: ${{ steps.plugins.outputs.dovetail }}
+      - uses: actions/cache@v4
+        if: steps.plugins.outputs.runtimes != ''
+        with:
+          path: ${{ runner.temp }}/plugin-cache/${{ steps.plugins.outputs.runtimes }}
+          key: ${{ steps.plugins.outputs.runtimes }}
       - name: Install NSIS
         if: matrix.target == 'windows-amd64'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
