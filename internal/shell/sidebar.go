@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,8 +43,9 @@ func alcoveMark(c *ui.Context, pal *palette, size float32) {
 const railW float32 = 44
 
 // rail is the strip left of the sidebar: the pages one goes to now and
-// then, as icons — 搜索, 插件, 技能, MCP and the plugins' own pages — and
-// the settings at its foot.
+// then, as icons — 搜索, then what was made and said (历史, 成果), then what
+// extends Alcove (插件, 技能, MCP and the plugins' own pages) — and the
+// settings at its foot.
 func (s *Shell) rail(c *ui.Context, pal *palette) {
 	if bar := c.TitleBar(); bar.Height > gutter {
 		ui.Row(c).Height(bar.Height - gutter).Shrink(0).DragWindow()
@@ -90,6 +92,13 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			s.openPalette()
 		}
 		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
+		records := s.recordPages()
+		for _, m := range records {
+			s.railPage(c, pal, m)
+		}
+		if len(records) > 0 {
+			ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
+		}
 		if !s.navHidden(navPlugins) {
 			ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
 				b := railButton(c, pal, icPuzzle, s.extensionText("plugins", tx("插件")), s.underPlugins())
@@ -104,16 +113,8 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			})
 		}
 		for _, m := range s.morePages() {
-			if s.navHidden(m.key) {
-				continue
-			}
-			ic := m.ic
-			if ic == nil {
-				ic = icChat
-			}
-			sel := (m.page != "" && s.page == m.page) || (m.here != nil && m.here())
-			if railButton(c.Key("rail:"+m.key), pal, ic, m.title, sel).Clicked() {
-				m.open()
+			if !s.navHidden(m.key) {
+				s.railPage(c, pal, m)
 			}
 		}
 		ui.Spacer(c)
@@ -126,6 +127,18 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			s.page = PageSettings
 		}
 	})
+}
+
+// railPage is one page's button on the rail.
+func (s *Shell) railPage(c *ui.Context, pal *palette, m morePage) {
+	ic := m.ic
+	if ic == nil {
+		ic = icChat
+	}
+	sel := (m.page != "" && s.page == m.page) || (m.here != nil && m.here())
+	if railButton(c.Key("rail:"+m.key), pal, ic, m.title, sel).Clicked() {
+		m.open()
+	}
 }
 
 // railButton is a page on the rail: an icon with its name in a tooltip,
@@ -175,12 +188,9 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 			s.openIssuesPage()
 		}
 		if s.cloisterMember.joined() && !s.navHidden(PageCloister) {
-			if navRow(c, pal, PageCloister, icBoard, tx("连廊"), s.page == PageCloister) {
+			if navRow(c, pal, PageCloister, icOrgBoard, tx("连廊"), s.page == PageCloister) {
 				s.openCloisterPage()
 			}
-		}
-		if !s.navHidden(navHistory) {
-			s.historyNav(c, pal)
 		}
 		s.botSection(c, pal)
 	})
@@ -252,7 +262,7 @@ func (s *Shell) boardNav(c *ui.Context, pal *palette) {
 	waiting := false
 	board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting || s.page == PageActivity, func() {
 		// The badge says there is something; the icon stays the page's.
-		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
+		ui.Icon(c, icBoard).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, tx("看板")).FontSize(13).Grow(1)
 		if n > 0 {
 			b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
@@ -399,11 +409,31 @@ func (s *Shell) sidebarNewTask(c *ui.Context, pal *palette) {
 	})
 }
 
-// sidebarListHeader heads the task list: its name, and one menu for what
-// the list shows (全部, 个人 or 组织) and how (按时间 or 按状态), the choice
-// in words on the button.
+// scopesShown reports whether there is an organization to tell apart from
+// the user's own: one joined, or a workspace of one on the device shown.
+func (s *Shell) scopesShown() bool {
+	return !s.isRemote() && s.cloisterMember.joined() ||
+		slices.ContainsFunc(s.workspaces, scopeOrg.includes)
+}
+
+// setScope narrows the sidebar to the user's own workspaces or the
+// organization's, and 新任务 with it. A new task nothing is typed for moves
+// to a workspace of the scope; an open conversation or a draft stays.
+func (s *Shell) setScope(scope sidebarScope) {
+	s.scope = scope
+	w := s.find(s.curWS)
+	if w == nil || scope.includes(*w) || s.page != pageWS+w.ID {
+		return
+	}
+	if v := s.view(w.ID); v != nil && v.current == "" && v.pendingCurrent == "" && strings.TrimSpace(v.draft) == "" {
+		s.newTaskHere()
+	}
+}
+
+// sidebarListHeader heads the task list: its name and the order it is in,
+// and, with an organization, the switch between 全部, 个人 and 组织, in the
+// open: it is how one gets from one's own work to the organization's.
 func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
-	scopes := []string{tx("全部"), tx("个人"), tx("组织")}
 	order := tx("按时间")
 	if s.settings.SidebarGTD {
 		order = tx("按状态")
@@ -411,21 +441,15 @@ func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
 	ui.Row(c).Height(26).Padding(0, 0, 0, 8).AlignItems(ui.Center).Children(func() {
 		sideHeading(c, tx("任务"))
 		b := ui.Row(c).Key("sidebar-view").Height(22).Padding(0, 8).Gap(4).Radius(radS).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Focusable().Label(tx("任务视图")).Tooltip(tx("只看哪些任务，按什么排列")).Transition(fade)
+			Cursor(ui.CursorPointer).Focusable().Label(tx("任务视图")).Tooltip(tx("任务按什么排列")).Transition(fade)
 		if b.Hovered() {
 			b.Background(pal.hover)
 		}
 		b.Children(func() {
-			ui.Text(c, scopes[s.scope]+" · "+order).FontSize(11.5).TextColor(c.Theme().TextMuted).SingleLine()
+			ui.Text(c, order).FontSize(11.5).TextColor(c.Theme().TextMuted).SingleLine()
 			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 		})
 		b.PopoverMenuButton(func(m *ui.Menu) {
-			for i, name := range []string{tx("全部任务"), tx("个人任务"), tx("组织任务")} {
-				if m.Item(name).Radio(s.scope == sidebarScope(i)).Chosen() {
-					s.scope = sidebarScope(i)
-				}
-			}
-			m.Separator()
 			for _, opt := range []struct {
 				name string
 				gtd  bool
@@ -433,6 +457,22 @@ func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
 				if m.Item(opt.name).Radio(s.settings.SidebarGTD == opt.gtd).Chosen() && s.settings.SidebarGTD != opt.gtd {
 					s.settings.SidebarGTD = opt.gtd
 					s.saveSettings(s.settings)
+				}
+			}
+		})
+	})
+	if !s.scopesShown() {
+		s.scope = scopeAll // nothing to narrow to, and no switch to widen it with
+		return
+	}
+	ui.Column(c).Padding(0, 0, 4).Children(func() {
+		segmentTrack(c, pal, "sidebar-scope", func() {
+			for i, name := range []struct{ text, label string }{{tx("全部"), tx("全部任务")}, {tx("个人"), tx("个人任务")}, {tx("组织"), tx("组织任务")}} {
+				sel := s.scope == sidebarScope(i)
+				e := segmentCell(c, pal, i, name.label, sel).Grow(1).Basis(0).Justify(ui.Center)
+				e.Children(func() { segmentText(c, name.text, sel) })
+				if e.Clicked() {
+					s.setScope(sidebarScope(i))
 				}
 			}
 		})
@@ -1003,6 +1043,19 @@ type morePage struct {
 	aside      func()      // drawn at the row's end
 }
 
+// recordPages are the rail's pages of what was said and made, 历史 and 成果,
+// without those the user put away.
+func (s *Shell) recordPages() []morePage {
+	var out []morePage
+	if m, ok := s.historyPage(); ok && !s.navHidden(navHistory) {
+		out = append(out, m)
+	}
+	if !s.navHidden(PageArtifacts) {
+		out = append(out, morePage{key: PageArtifacts, title: tx("成果"), ic: icArtifact, page: PageArtifacts, open: s.openArtifacts})
+	}
+	return out
+}
+
 // morePages are the pages under 更多: 技能, MCP, then the plugins' own
 // pages but the market's, which is the head's 插件.
 func (s *Shell) morePages() []morePage {
@@ -1010,7 +1063,6 @@ func (s *Shell) morePages() []morePage {
 	out := []morePage{
 		{key: pageSkills, title: tx("技能"), ic: icSparkle, page: pageSkills, open: s.openSkills},
 		{key: pageMCP, title: "MCP", ic: icPlug, page: pageMCP, open: s.openMCP},
-		{key: PageArtifacts, title: tx("成果"), ic: icArtifact, page: PageArtifacts, open: s.openArtifacts},
 	}
 	for _, n := range s.pluginNav() {
 		n := n
@@ -1063,30 +1115,30 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 				s.loadContacts()
 			}
 		}
-		if canImport {
-			b := ui.Row(c).Key("bots:import").Padding(1, 4).Radius(radS).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Label(tx("导入 Bot")).Tooltip(tx("从 .alcovebot 文件导入 Bot")).Transition(fade)
-			if b.Hovered() {
-				b.Background(pal.hover)
-			}
-			b.Children(func() {
-				ui.Text(c, tx("导入…")).FontSize(11).TextColor(pal.subtle)
-			})
-			if b.Clicked() && !s.bots.importing {
+		// One plus for every way to get a bot: a menu where there are two,
+		// else the one there is.
+		pickFile := func() {
+			if !s.bots.importing {
 				s.importBotFile()
 			}
 		}
-		if canMake {
-			b := ui.Row(c).Key("bots:new").Size(22, 22).Radius(radS).AlignItems(ui.Center).Justify(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Label(tx("新 Bot")).Tooltip(tx("新 Bot")).Transition(fade)
-			if b.Hovered() {
-				b.Background(pal.hover)
-			}
-			b.Children(func() {
-				ui.Icon(c, icPlus).Size(13, 13).TextColor(pal.subtle)
+		switch {
+		case canMake && canImport:
+			smallIconButton(c, pal, icPlus, tx("添加 Bot")).PopoverMenuButton(func(m *ui.Menu) {
+				if m.Item(tx("新 Bot")).Chosen() {
+					s.newBot()
+				}
+				if m.Item(tx("从 .alcovebot 文件导入 Bot")).Chosen() {
+					pickFile()
+				}
 			})
-			if b.Clicked() {
+		case canMake:
+			if smallIconButton(c, pal, icPlus, tx("新 Bot")).Clicked() {
 				s.newBot()
+			}
+		case canImport:
+			if smallIconButton(c, pal, icPlus, tx("导入 Bot")).Tooltip(tx("从 .alcovebot 文件导入 Bot")).Clicked() {
+				pickFile()
 			}
 		}
 	})
@@ -1097,12 +1149,12 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	// name is never cut at the edge.
 	row := ui.Row(c).Key("bots").Gap(4).Padding(0, 4, 4, 4).AlignItems(ui.Center)
 	room := row.LayoutBounds().W - 8
-	fit := max(1, int((room+4)/(botTileW+4)))
+	fit := max(1, int(room/botTileW))
 	row.Children(func() {
 		strip := &s.bots.strip
 		sc := ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).TrackScroll(strip)
 		if room > 0 {
-			sc.Width(float32(min(fit, max(1, len(list))))*(botTileW+4) - 4)
+			sc.Width(float32(min(fit, max(1, len(list)))) * botTileW)
 		} else {
 			sc.Grow(1)
 		}
@@ -1118,7 +1170,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 			strip.X = x
 			return true
 		}).Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
+			ui.Row(c).AlignItems(ui.Start).Children(func() {
 				for _, ct := range list {
 					s.botRow(c, pal, ct)
 				}
@@ -1128,8 +1180,9 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 }
 
 // botTileW is the width of a bot in the sidebar's row: its picture with
-// its name under it.
-const botTileW float32 = 52
+// its name under it, wide enough for a long word whole (Antigravity). Four
+// side by side fill the standard sidebar, so nothing stands between them.
+const botTileW float32 = 58
 
 // indexLoad is Index's own work as statusOf reads her tasks, which her line
 // and her face show beside 待处理's count: how many are at work, and why the
@@ -1210,7 +1263,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		tip += "\n" + line
 	}
 	sel := s.page == page
-	r := ui.Column(c).Key(page).Width(botTileW).Padding(4, 2).Gap(2).Radius(radL).AlignItems(ui.Center).
+	r := ui.Column(c).Key(page).Width(botTileW).Padding(4, 0).Gap(2).Radius(radL).AlignItems(ui.Center).
 		Cursor(ui.CursorPointer).Focusable().Label(ct.Name).Tooltip(tip).Shrink(0).Transition(fade)
 	ink := t.TextMuted
 	switch {
@@ -1236,7 +1289,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 		// The whole name, on two lines where it is long (Claude / Code):
 		// a name cut to 「Claud…」 does not say which bot it is.
 		name := ui.Text(c, ct.Name).FontSize(11).TextColor(ink).MaxLines(2).Ellipsis("…").TextAlign(ui.Center).
-			LineHeight(1.2).Width(botTileW - 4)
+			LineHeight(1.2).Width(botTileW)
 		if sel {
 			name.FontWeight(600)
 		}

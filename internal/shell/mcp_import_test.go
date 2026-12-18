@@ -21,6 +21,7 @@ func TestMCPPasteCommand(t *testing.T) {
 		}
 		tt.Frame()
 	}
+	click("导入 MCP 服务")
 	click("粘贴配置")
 	paste := func(text string) {
 		s.mu.Lock()
@@ -37,7 +38,7 @@ func TestMCPPasteCommand(t *testing.T) {
 	if !strings.Contains(texts, "将添加 demo") || !strings.Contains(texts, "npx -y srv") {
 		t.Fatal(texts)
 	}
-	click("导入")
+	click("导入配置")
 	until(t, tt, s, func() bool { return s.hasMCPServer("demo") })
 }
 
@@ -72,6 +73,7 @@ func TestMCPImportProjectAndMove(t *testing.T) {
 		tt.Frame()
 	}
 	ready := func() bool { return s.mcp.distribution != nil && !s.mcp.distribution.busy }
+	click("导入 MCP 服务")
 	click("从客户端导入")
 	until(t, tt, s, ready)
 	click("选择 当前项目 · Claude · repo")

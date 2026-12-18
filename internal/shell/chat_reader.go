@@ -102,7 +102,7 @@ func (r *chatReader) openFind(q string) {
 }
 
 func (r *chatReader) buttons(c *ui.Context, pal *palette) {
-	if iconButton(c, pal, icList, tx("消息目录"), r.outline).Clicked() {
+	if iconButton(c, pal, icOutline, tx("消息目录"), r.outline).Clicked() {
 		r.outline, r.finding = !r.outline, false
 		r.filter, r.target = "", ""
 	}

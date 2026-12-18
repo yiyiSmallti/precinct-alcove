@@ -571,7 +571,7 @@ func (s *Shell) inboxSlip() any {
 func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	items := s.inboxEntries()
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: tx("看板"), actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() {
 		s.boardTabs(c, pal)
 		label := tx("通知历史")
 		if s.alertHistory {

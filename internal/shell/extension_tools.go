@@ -218,10 +218,12 @@ func (s *Shell) extensionToolsView(c *ui.Context, pal *palette) {
 		heading(c, tx("本机开发者模式"), headingCard)
 		ui.Text(c, tx("仅当前窗口有效。加载未签名的声明式插件后，会自动重读 package.json。命令、快捷键、事件、面板或编辑器变化时暂停，重新同意后生效。带边车或网页编辑器的插件要签名后安装。")).FontSize(13)
 		if !s.ext.developer {
-			if button(c, btnSecondary, tx("开启开发者模式")).Clicked() {
-				s.ext.developer = true
-				s.extensionLog(tx("已开启本机开发者模式"))
-			}
+			ui.Row(c).Children(func() {
+				if button(c, btnSecondary, tx("开启开发者模式")).Clicked() {
+					s.ext.developer = true
+					s.extensionLog(tx("已开启本机开发者模式"))
+				}
+			})
 		} else {
 			ui.Row(c).Gap(8).Children(func() {
 				if usableButton(c, btnSecondary, tx("加载开发目录…"), s.PickFolder != nil).Clicked() {
@@ -256,7 +258,9 @@ func (s *Shell) extensionToolsView(c *ui.Context, pal *palette) {
 				}
 			}
 		}
-		heading(c, tx("开发日志"), headingCard)
+		if len(s.ext.log) > 0 {
+			heading(c, tx("开发日志"), headingCard)
+		}
 		for i := len(s.ext.log) - 1; i >= 0; i-- {
 			ui.Text(c, s.ext.log[i]).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
 		}

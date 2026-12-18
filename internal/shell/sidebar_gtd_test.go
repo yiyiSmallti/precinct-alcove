@@ -190,7 +190,6 @@ func TestGTDGroupVisibility(t *testing.T) {
 	if !tt.HasText("准备上周周报") || !tt.HasText("更新使用指南") {
 		t.Fatal(tt.Texts())
 	}
-	boardClick(t, tt, "任务视图")
 	boardClick(t, tt, "个人任务")
 	tt.Frame()
 	if !tt.HasText("准备上周周报") || tt.HasText("更新使用指南") {

@@ -1,0 +1,21 @@
+{
+ "id": "cloister",
+ "type": "settings_page",
+ "title": "组织",
+ "submit": false,
+ "sections": [
+  {
+   "title": "组织",
+   "description": "本设备「小林的 Mac mini」已提交加入申请，等待组织管理员批准这台设备。",
+   "fields": [
+    {
+     "id": "leave",
+     "type": "button",
+     "label": "退出组织",
+     "help": "清除本机的申请记录（组织管理员那边仍会看到这条申请）",
+     "style": "danger"
+    }
+   ]
+  }
+ ]
+}

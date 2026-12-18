@@ -57,25 +57,8 @@ func (s *Shell) updateMore(change func(*app.MoreOptions)) {
 	s.updateDeviceSettings(func(st *app.Settings) { change(&st.More) })
 }
 
-// moreSettings draws the settings of the remaining features, on the 通用 page.
-func (s *Shell) moreSettings(c *ui.Context, pal *palette) {
-	if s.App == nil {
-		return
-	}
-	s.automationDefaults(c, pal)
-	if !s.isRemote() {
-		s.historySettings(c, pal)
-		s.artifactSettings(c, pal)
-	}
-	if s.emulatorHere() {
-		s.emulatorSettings(c, pal)
-	}
-	if s.computerSettingsShown() {
-		s.computerSettings(c, pal)
-	}
-}
-
-// moreSettingRows indexes what moreSettings draws.
+// moreSettingRows indexes the settings of the remaining features, on the
+// 通用 page.
 func (s *Shell) moreSettingRows(add settingIndex) {
 	if s.App == nil {
 		return
@@ -544,12 +527,12 @@ func (s *Shell) allAgentsSettings(c *ui.Context, pal *palette) {
 	}
 	o := s.more()
 	settingsGroup(c, pal, tx("所有执行者"), func() {
-		prefRow(c, pal, tx("新会话打开为"), tx("没单独设过的执行者按这个来。不支持对话的总是用终端。"), func() {
+		prefRow(c, pal, tx("新任务打开为"), tx("没单独设过的执行者按这个来。不支持对话的总是用终端。"), func() {
 			i := 0
 			if o.AgentSurface == "terminal" {
 				i = 1
 			}
-			if segmentPick(c, pal, "agent-surface", tx("新会话打开为"), &i, tx("对话"), tx("终端")) {
+			if segmentPick(c, pal, "agent-surface", tx("新任务打开为"), &i, tx("对话"), tx("终端")) {
 				v := []string{"", "terminal"}[i]
 				s.updateMore(func(o *app.MoreOptions) { o.AgentSurface = v })
 			}

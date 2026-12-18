@@ -93,7 +93,7 @@ func TestAutomationToFailure(t *testing.T) {
 	}
 
 	// 先试跑一次 makes the bot's card now, and does not save the form again.
-	if err := tt.Click("改"); err != nil {
+	if err := tt.Click("编辑"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return s.autos.editing != nil && s.autos.editing.id == at.ID })

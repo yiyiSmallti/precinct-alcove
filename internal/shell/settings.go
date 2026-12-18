@@ -254,11 +254,13 @@ func settingsTabIcon(tab int) *ui.SVG {
 	case tabModel:
 		return icModel
 	case tabDevices:
-		return icPanel
+		return icDevice
 	case tabLook:
 		return icImage
 	case tabUsage:
-		return icList
+		return icChart
+	case tabShortcuts:
+		return icKeyboard
 	case tabNotifications:
 		return icBell
 	case tabTerminalPage:
@@ -463,11 +465,28 @@ func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
 	})
 }
 
+// foldGroup is a titled box of collapsible groups (collapsibleGroup), one
+// row each: related low-frequency options share a box instead of piling up
+// as cards of their own.
+func (s *Shell) foldGroup(c *ui.Context, pal *palette, title string, folds func()) {
+	settingsGroup(c, pal, title, func() {
+		s.foldRows = true
+		folds()
+		s.foldRows = false
+	})
+}
+
 // collapsibleGroup is a setting card that stays collapsed into a single
 // summary row until clicked, keeping low-frequency options out of the way.
 func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summary string, defOpen bool, rows func()) {
 	open := s.isSectionOpen(key, defOpen)
-	pageCard(cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip()).Children(func() {
+	var box ui.Element
+	if s.foldRows {
+		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	} else {
+		box = pageCard(cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip())
+	}
+	box.Children(func() {
 		traceSetting("group", key, title)
 		head := ui.Row(c).Key("fold:"+key).Padding(pal.rowPadV, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
 		revealSetting(c, pal, head, key)

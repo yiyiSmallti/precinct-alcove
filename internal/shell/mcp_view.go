@@ -132,19 +132,25 @@ func (s *Shell) mcpView(c *ui.Context, pal *palette) {
 	s.ensureMCP()
 	st := &s.mcp
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icPlug) }, title: "MCP", actions: func() {
-		if len(st.list) > 0 {
-			busy := len(st.testing) > 0
-			if usableButton(c, btnSecondary, tx("全部测试"), !busy).Clicked() && !busy {
-				s.testAllMCP()
+		title, openComputer := s.computerAction()
+		if len(st.list) > 0 || openComputer != nil {
+			iconButton(c, pal, icMore, tx("更多操作"), false).PopoverMenuButton(func(m *ui.Menu) {
+				if len(st.list) > 0 && m.Item(tx("全部测试")).Disabled(len(st.testing) > 0).Chosen() {
+					s.testAllMCP()
+				}
+				if openComputer != nil && m.Item(title).Chosen() {
+					openComputer()
+				}
+			})
+		}
+		menuButton(c, pal, "mcp-import", tx("导入"), tx("导入 MCP 服务"), func(m *ui.Menu) {
+			if m.Item(tx("从客户端导入")).Chosen() {
+				s.openAgentMCP("")
 			}
-		}
-		if button(c, btnSecondary, tx("从客户端导入")).Clicked() {
-			s.openAgentMCP("")
-		}
-		s.computerButton(c)
-		if button(c, btnSecondary, tx("粘贴配置")).Clicked() {
-			st.pasting, st.paste, st.pasteErr = true, "", ""
-		}
+			if m.Item(tx("粘贴配置")).Chosen() {
+				st.pasting, st.paste, st.pasteErr = true, "", ""
+			}
+		})
 		if button(c, btnPrimary, tx("添加")).Clicked() {
 			s.openMCPForm(nil)
 		}
@@ -314,12 +320,10 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 		}
 	}
 	if v == nil {
-		ui.Column(c).Grow(1).Basis(0).Children(func() {
-			emptyState(c, icPuzzle, t.Accent, tx("选一个 MCP 服务"), fmt.Sprintf(tx("左边列出插件声明的和你在「%s」里加的服务；点开一个可以测试连接、改它，或停用它。"), s.curWorkspaceName()), func() {
-				if button(c, btnPrimary, tx("添加服务")).Clicked() {
-					s.openMCPForm(nil)
-				}
-			})
+		emptyPage(c, icPlug, t.Accent, tx("选一个 MCP 服务"), fmt.Sprintf(tx("左边列出插件声明的和你在「%s」里加的服务；点开一个可以测试连接、改它，或停用它。"), s.curWorkspaceName()), func() {
+			if button(c, btnSecondary, tx("添加服务")).Clicked() {
+				s.openMCPForm(nil)
+			}
 		})
 		return
 	}
@@ -364,15 +368,14 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 					for _, kv := range v.Headers {
 						s.mcpVarLine(c, pal, kv)
 					}
-					prefRow(c, pal, tx("启用的工作区"), "", func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							on := v.Enabled
-							ui.Text(c, s.curWorkspaceName()).FontSize(13).Grow(1)
-							toggle(c, &on).Label(fmt.Sprintf(tx("在%s里启用 %s"), s.curWorkspaceName(), v.Name))
-							if on != v.Enabled {
-								s.setMCPEnabled(*v, on)
-							}
-						})
+					ui.Row(c).Padding(pal.rowPadV, 16).Gap(24).AlignItems(ui.Center).Children(func() {
+						on := v.Enabled
+						ui.Text(c, tx("启用的工作区")).FontSize(13).Width(180).Shrink(0)
+						toggle(c, &on).Label(fmt.Sprintf(tx("在%s里启用 %s"), s.curWorkspaceName(), v.Name))
+						ui.Text(c, s.curWorkspaceName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						if on != v.Enabled {
+							s.setMCPEnabled(*v, on)
+						}
 					})
 				})
 				settingsGroup(c, pal, mcpToolsTitle(*v, res, tried, st.testing[mcpServerKey(*v)]), func() {
@@ -811,7 +814,7 @@ func (s *Shell) mcpPasteDialog(c *ui.Context, pal *palette) {
 			if usableButton(c, btnSecondary, tx("取消"), true).Clicked() {
 				st.pasting = false
 			}
-			if usableButton(c, btnPrimary, tx("导入"), true).Clicked() {
+			if usableButton(c, btnPrimary, tx("导入配置"), true).Clicked() {
 				s.importMCP()
 			}
 		})

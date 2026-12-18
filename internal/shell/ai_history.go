@@ -36,19 +36,18 @@ type aiHistory struct {
 func (s *Shell) historyAllowed(v *wsView) bool {
 	return s.App != nil && !s.isRemote() && v != nil && v.ws.OwnerName() == workspace.Personal
 }
-func (s *Shell) historyNav(c *ui.Context, pal *palette) {
+
+// historyPage is 历史 on the rail; false where there is no history to show.
+func (s *Shell) historyPage() (morePage, bool) {
 	home := s.historyHome()
 	if home == nil || s.scope == scopeOrg {
-		return
+		return morePage{}, false
 	}
-	id := home.ws.ID
-	active := false
-	if v := home; s.page == pageWS+id && s.sideShown(v) {
-		active = s.sideOf(v).cur == string(tabHistory)
-	}
-	if navRow(c, pal, string(tabHistory), icClock, tx("历史"), active) {
-		s.openHistory(home)
-	}
+	return morePage{key: navHistory, title: tx("历史"), ic: icHistory,
+		open: func() { s.openHistory(home) },
+		here: func() bool {
+			return s.page == pageWS+home.ws.ID && s.sideShown(home) && s.sideOf(home).cur == string(tabHistory)
+		}}, true
 }
 
 // historyHome is the workspace 历史 opens over: the current personal one, else

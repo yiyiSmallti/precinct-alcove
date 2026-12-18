@@ -195,10 +195,12 @@ func (s *Shell) accountPage(c *ui.Context, pal *palette) {
 		}
 	})
 	s.meterSettings(c, pal)
-	if smallUsableButton(c, btnSecondary, tx("刷新额度"), !u.refreshing).Clicked() {
-		u.nextQuery = time.Time{}
-		s.checkQuota()
-	}
+	ui.Row(c).Children(func() {
+		if smallUsableButton(c, btnSecondary, tx("刷新额度"), !u.refreshing).Clicked() {
+			u.nextQuery = time.Time{}
+			s.checkQuota()
+		}
+	})
 }
 
 // accountRenewal gives an account whose login ran out new tokens in place,

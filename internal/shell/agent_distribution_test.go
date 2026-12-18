@@ -83,6 +83,7 @@ func TestAgentSkillDistributionPage(t *testing.T) {
 		tt.Frame()
 	}
 	ready := func() bool { return s.skills.distribution != nil && !s.skills.distribution.busy }
+	click("更多操作")
 	click("分发与 Git")
 	until(t, tt, s, ready)
 	click("安装或导出")
@@ -159,6 +160,7 @@ func TestAgentSkillRemovalAsksFirst(t *testing.T) {
 		tt.Frame()
 	}
 	ready := func() bool { return s.skills.distribution != nil && !s.skills.distribution.busy }
+	click("更多操作")
 	click("分发与 Git")
 	until(t, tt, s, ready)
 	click("移除 Codex · local")

@@ -21,6 +21,10 @@ func TestComputerMCPDialog(t *testing.T) {
 	s.page = pageMCP
 	s.mu.Unlock()
 	tt.Frame()
+	if err = tt.Click("更多操作"); err != nil {
+		t.Fatalf("%v %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if err = tt.Click("电脑操作"); err != nil {
 		t.Fatalf("%v %v", err, tt.Texts())
 	}

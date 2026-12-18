@@ -201,12 +201,25 @@ func (s *Shell) botImportView(c *ui.Context, pal *palette) {
 	topBar(c, pal, func() {
 		pageTitle(c, tx("导入与下发的 Bot"))
 		ui.Spacer(c)
-		if s.App != nil && s.PickBotFile != nil {
+		if len(s.bots.imports) > 0 && s.App != nil && s.PickBotFile != nil {
 			if usableButton(c, btnSecondary, tx("导入 .alcovebot…"), !s.bots.importing).Key("import-bot-top").Clicked() && !s.bots.importing {
 				s.importBotFile()
 			}
 		}
 	})
+	empty := func(state func(*ui.Context, *ui.SVG, ui.Color, string, string, func())) {
+		state(c, icChat, pal.subtle, tx("没有待确认的 Bot"), tx("选择别人分享的 .alcovebot 文件，确认权限后即可加为联系人。"), func() {
+			if s.App != nil && s.PickBotFile != nil {
+				if usableButton(c, btnPrimary, tx("选择 .alcovebot 文件…"), !s.bots.importing).Clicked() && !s.bots.importing {
+					s.importBotFile()
+				}
+			}
+		})
+	}
+	if len(s.bots.imports) == 0 && s.bots.importOrgProblem == "" && s.bots.importErr == "" {
+		empty(emptyPage)
+		return
+	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(24, 32, 32).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
@@ -219,14 +232,7 @@ func (s *Shell) botImportView(c *ui.Context, pal *palette) {
 						FontSize(12.5).TextColor(t.Danger)
 				}
 				if len(s.bots.imports) == 0 {
-					emptyState(c, icChat, pal.subtle, tx("没有待确认的 Bot"),
-						tx("选择别人分享的 .alcovebot 文件，确认权限后即可加为联系人。"), func() {
-							if s.App != nil && s.PickBotFile != nil {
-								if usableButton(c, btnPrimary, tx("选择 .alcovebot 文件…"), !s.bots.importing).Clicked() && !s.bots.importing {
-									s.importBotFile()
-								}
-							}
-						})
+					empty(emptyState)
 					return
 				}
 				for _, pg := range s.bots.imports {

@@ -228,7 +228,7 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 			ui.Spinner(c)
 		}
 		s.pluginCheckButton(c, marketForm)
-		if s.localExtensions() && smallButton(c, btnSecondary, tx("来源与开发")).Clicked() {
+		if s.localExtensions() && button(c, btnSecondary, tx("来源与开发")).Clicked() {
 			s.page = extensionTools
 		}
 		if usableButton(c, btnSecondary, tx("从文件安装…"), !s.planBusy).Clicked() && !s.planBusy {
@@ -1509,10 +1509,6 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			s.schemaButton(c, plugin, id, f, fd, btnS, true)
 		}
 	}
-	box := ui.Column(c).Padding(12, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
-	if narrow {
-		box.Padding(12, 12).Gap(8)
-	}
 	if sec.Collapsible {
 		openKey := sec.Title
 		if openKey == "" {
@@ -1550,10 +1546,29 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 		if !expanded {
 			return
 		}
-		box.Padding(4, 16, 12)
-		if narrow {
-			box.Padding(4, 12, 12)
-		}
+	}
+	top, side, gap := float32(12), float32(16), float32(12)
+	if narrow {
+		side, gap = 12, 8
+	}
+	if sec.Collapsible {
+		top = 4
+	}
+	box := ui.Column(c).Padding(top, side, 12).Gap(gap).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	if steps := formSteps(sec.Fields, f); steps != nil {
+		box.Children(func() {
+			if sec.Collapsible {
+				if sec.Description != "" {
+					ui.Text(c, sec.Description).FontSize(12).TextColor(t.TextMuted).Selectable()
+				}
+			} else if sec.Title != "" || sec.Description != "" {
+				ui.Column(c).Gap(4).Children(header)
+			}
+			for _, st := range steps {
+				s.formStepView(c, pal, plugin, id, f, st, narrow)
+			}
+		})
+		return
 	}
 	if len(inputs) == 0 && !narrow {
 		box.Children(func() {
@@ -1639,6 +1654,121 @@ func (s *Shell) sectionView(c *ui.Context, pal *palette, plugin, id string, f *s
 			})
 		}
 	})
+}
+
+// formStep is a row of a section drawn in the order it was declared: an input
+// with the button that acts on it, or (input nil) buttons by themselves.
+type formStep struct {
+	input   *settingsField
+	buttons []settingsField
+}
+
+// formSteps splits a section's fields into rows in their declared order; nil
+// where the section needs none and keeps its buttons together. It needs them
+// when buttons stand between inputs (each folder's use and its 转为组织用途:
+// gathered at the end, nobody can tell which is whose), and when a button
+// carries words of its own, which a button in a heap has no place for.
+func formSteps(fields []settingsField, f *settingsForm) []formStep {
+	inputs, between, worded, pressed := 0, false, false, false
+	for _, fd := range fields {
+		switch {
+		case f.values[fd.ID] == nil:
+		case fd.Display == "check":
+			return nil // a list's row, not a form
+		case fd.Type == "button":
+			pressed, worded = true, worded || fd.Help != ""
+		default:
+			inputs++
+			between = between || pressed
+		}
+	}
+	if !between && !worded {
+		return nil
+	}
+	var rows []formStep
+	for i, fd := range fields {
+		if f.values[fd.ID] == nil {
+			continue
+		}
+		if fd.Type != "button" {
+			rows = append(rows, formStep{input: &fields[i]})
+			continue
+		}
+		if n := len(rows); n > 0 {
+			last := &rows[n-1]
+			switch {
+			case last.input != nil:
+				// Right after an input it is that input's, unless it is the
+				// whole section's (退出组织 under the address and the name).
+				own := between || inputs == 1 && buttonStyle(fd.Style, fd.Label) != "danger"
+				if own && len(last.buttons) == 0 && last.input.Type != "textarea" && last.input.Type != "toggle" {
+					last.buttons = []settingsField{fd}
+					continue
+				}
+			case fd.Help == "" && last.buttons[0].Help == "":
+				last.buttons = append(last.buttons, fd)
+				continue
+			}
+		}
+		rows = append(rows, formStep{buttons: []settingsField{fd}})
+	}
+	return rows
+}
+
+// formStepView draws one row of formSteps: what a button says about itself
+// stands beside it, or under its input.
+func (s *Shell) formStepView(c *ui.Context, pal *palette, plugin, id string, f *settingsForm, st formStep, narrow bool) {
+	t := c.Theme()
+	help, asking := "", false
+	for _, fd := range st.buttons {
+		help = fd.Help
+		asking = asking || f.confirm == fd.ID
+	}
+	buttons := func() {
+		if asking && smallButton(c, btnGhost, tx("取消")).Clicked() {
+			f.confirm = ""
+		}
+		for _, fd := range st.buttons {
+			s.schemaButton(c, plugin, id, f, fd, btnS, true)
+		}
+	}
+	words := func() ui.Element {
+		e := ui.Text(c, help).FontSize(12).LineHeight(1.5).TextColor(t.TextMuted).Selectable()
+		if asking {
+			e.TextColor(dangerInk(t))
+		}
+		return e
+	}
+	if st.input == nil {
+		row := ui.Row(c).Key("step:" + st.buttons[0].ID).Gap(16).AlignItems(ui.Center)
+		if narrow {
+			row = ui.Column(c).Key("step:" + st.buttons[0].ID).Gap(8)
+		}
+		row.Children(func() {
+			if help != "" {
+				words().Grow(1).MinWidth(0)
+			} else if !narrow {
+				ui.Spacer(c)
+			}
+			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(buttons)
+		})
+		return
+	}
+	fd := *st.input
+	var trailing func()
+	if len(st.buttons) > 0 {
+		trailing = buttons
+		if fd.Help == "" && !asking {
+			fd.Help, help = help, ""
+		}
+	}
+	if s.fieldView(c, pal, f, fd, narrow, trailing, true) && fd.Action != "" && !f.busy {
+		s.submit(plugin, id, f, fd.Action)
+	}
+	// What cannot be taken back is said in full before the second press.
+	if asking && help != "" {
+		words()
+	}
 }
 
 // fieldView is one input field: its label and help on the left, the
