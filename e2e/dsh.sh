@@ -9,7 +9,7 @@ set -euo pipefail
 # -skip), so a new or renamed test lands in "rest" and is never left out.
 slow='^(TestModelTuningDSH|TestPreviewDSH|TestTaskSource|TestAccountMesh|TestStreaming|TestStandalonePlugins)$'
 slow_required="TestPreviewDSH TestModelTuningDSH"
-rest_required="TestBridge TestWebSearchModelDSH TestPreinstallRemoveDSH TestLegacyDSHResume"
+rest_required="TestBotSandbox TestBridge TestWebSearchModelDSH TestPreinstallRemoveDSH TestLegacyDSHResume"
 shard=${ALCOVE_E2E_DSH_SHARD:-}
 case "$shard" in
   "") select=(-run .) required="$slow_required $rest_required" ;;

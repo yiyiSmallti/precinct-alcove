@@ -192,9 +192,6 @@ jobs:
           ALCOVE_E2E_REPORT_DIR: ${{ runner.temp }}/alcove-dsh
         run: |
           ALCOVE_E2E_NODE=$(command -v node) bash e2e/dsh.sh
-      - name: Bot sandbox e2e (Seatbelt)
-        if: matrix.shard == 'slow'
-        run: go test -tags e2e ./e2e/ -run '^TestBotSandbox$' -count=1 -v
       - uses: actions/upload-artifact@v4
         if: always()
         with:

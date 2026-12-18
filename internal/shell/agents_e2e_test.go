@@ -49,10 +49,14 @@ const fakeAgent = `#!/bin/sh
 n=$(basename "$0")
 d="$FAKE_TERM_DIR"
 printf '%s\n' "$PWD" >> "$d/$n.cwd"
+# Older than its ACP support (catalog_extra.go): it runs as a terminal program.
+[ "$1" = --version ] && { echo 0.10.0; exit 0; }
 # A stubborn one ignores the hang-up and goes on a while.
 stubborn=; [ -f "$d/$n.stubborn" ] && { stubborn=1; trap '' HUP; echo $$ > "$d/$n.pid"; }
 for a in "$@"; do printf '%s\n' "$a" >> "$d/$n.argv"; done
 printf -- '---\n' >> "$d/$n.argv"
+# As a TUI reads: line by line, the tty keeps only the first KB of a paste.
+stty -icanon
 echo "$n ready (fake agent): edited README.md, tests still to run"
 printf '%s> ' "$n"
 while IFS= read -r line; do printf '%s\n' "$line" >> "$d/$n.input"; printf '%s> ' "$n"; done
@@ -122,7 +126,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 	fake := filepath.Join(work, "fake")
 	must(os.MkdirAll(fake, 0o755))
 	defer func() {
-		for _, f := range []string{"qwen.argv", "qwen.cwd", "claude.args", "claude.input", "npm.log", "npm.pkgs"} {
+		for _, f := range []string{"qwen.argv", "qwen.input", "qwen.cwd", "claude.args", "claude.input", "npm.log", "npm.pkgs"} {
 			if b, err := os.ReadFile(filepath.Join(fake, f)); err == nil {
 				os.MkdirAll(filepath.Join(report, "fake"), 0o755)
 				os.WriteFile(filepath.Join(report, "fake", f), b, 0o644)
@@ -303,14 +307,15 @@ func TestAgentsEndToEnd(t *testing.T) {
 					qwenTask = tk
 				}
 			}
-			return qwenTask != nil && old.meta.HandedTo == qwenTask.meta.ID && strings.Contains(fakeLog("qwen.argv"), "-i\n你接手")
+			return qwenTask != nil && old.meta.HandedTo == qwenTask.meta.ID && strings.Contains(fakeLog("qwen.input"), "然后继续。")
 		})
 	}
-	argv := fakeLog("qwen.argv")
+	// Pasted once its screen settles, whole: the catalog gives qwen no Prompt.
+	brief := fakeLog("qwen.input")
 	if err == nil {
-		for _, want := range []string{"-i", "你接手一个进行到一半的任务", "给 README 加一节安装说明", "npm 和 brew 两种装法", "我已经加了「安装」标题", "工具 `edit`", "M README.md", "Index"} {
-			if !strings.Contains(argv, want) {
-				err = fmt.Errorf("qwen's command line lacks %q", want)
+		for _, want := range []string{"你接手一个进行到一半的任务", "给 README 加一节安装说明", "npm 和 brew 两种装法", "我已经加了「安装」标题", "工具 `edit`", "M README.md", "Index", "请先用一两句话说明你对当前进度的理解，然后继续。"} {
+			if !strings.Contains(brief, want) {
+				err = fmt.Errorf("qwen's input lacks %q", want)
 				break
 			}
 		}
@@ -322,7 +327,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 			err = fmt.Errorf("qwen ran in %q", cwd)
 		}
 	}
-	r.step("切换", "点任务的运行时 › 切换 Agent 继续 › Qwen Code：qwen 在同一目录里启动，命令行带交接说明（任务、用户原话、助手回复、工具调用、git 现状）", err, shot("switched-to-qwen"), "fake/qwen.argv")
+	r.step("切换", "点任务的运行时 › 切换 Agent 继续 › Qwen Code：qwen 在同一目录里启动，画好界面后收到完整的交接说明（任务、用户原话、助手回复、工具调用、git 现状）", err, shot("switched-to-qwen"), "fake/qwen.input")
 
 	// 6. The old task takes no more input and points at the new one.
 	s.mu.Lock()
