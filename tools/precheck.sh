@@ -11,6 +11,10 @@
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+# git 跑推送钩子时会导出 GIT_DIR 等变量；测试里的 `git -C <临时目录> init --bare`
+# 会顺着它改掉真实仓库（把 core.bare 设成 true，所有 worktree 随之失效）。
+# 已经 cd 到仓库里，git 靠当前目录就能找到它，这些变量不需要了。
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_PREFIX
 module=$(go list -m)
 
 with_deps=0
