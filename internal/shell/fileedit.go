@@ -71,7 +71,7 @@ func (s *Shell) editableFile(v *wsView, tk *taskView, meta filepreview.FileMeta)
 		return false, over
 	}
 	if v.ws.OwnerName() != workspace.Personal {
-		return false, tx("只读：组织文件夹不能在这里编辑文件")
+		return false, orgFilesManaged()
 	}
 	if s.elsewhere() {
 		return false, tx("只读：另一台设备上的文件不能在这里编辑")

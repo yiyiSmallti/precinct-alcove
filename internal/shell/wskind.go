@@ -54,9 +54,11 @@ func (s *Shell) wsIcon(w workspace.Workspace) *ui.SVG {
 // wsNoun is what kind of place the workspace is, in a word.
 func (s *Shell) wsNoun(w workspace.Workspace) string { return tx(wsKinds[s.wsKind(w)].noun) }
 
-// addOrgFolder is the way to give the organization's work a folder on this
-// computer, wherever it is offered.
-const addOrgFolder = "添加组织文件夹…"
+// addOrgFolder is the way to back a folder of this computer up to the
+// organization, wherever it is offered: an organization backup folder,
+// which takes no tasks (an organization workspace is made in the
+// organization's settings).
+const addOrgFolder = "添加组织备份文件夹…"
 
 // pluginIcon is the mark of a plugin's own page where it has no picture of
 // its own: the organization's projects are a board of Issues, never the

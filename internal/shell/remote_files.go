@@ -152,7 +152,7 @@ func (s *Shell) remoteFilesWhy(v *wsView) string {
 	case snap == nil || !snap.Trees:
 		return tx("那台设备上的 Alcove 版本较旧，还不能在这里查看它的文件。请把它更新到最新版。")
 	case v.ws.OwnerName() != workspace.Personal:
-		return tx("组织文件夹的文件要到那台设备上查看")
+		return tx("组织工作区的文件要到那台设备上查看")
 	}
 	return ""
 }

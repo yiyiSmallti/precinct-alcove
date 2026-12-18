@@ -154,10 +154,11 @@ func (a *App) backgroundWorkspace(ctx context.Context, spec alrt.LaunchSpec) (*w
 		owner := w.OwnerName()
 		hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir})
 		if err := hooks.Failed[owner]; err != nil {
-			return nil, fmt.Errorf("组织插件的启动钩子失败：%w", err)
+			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: %s launch hook failed: %v", w.ID, owner, err))
+			return nil, orgRefusal(msgOrgHookFailed)
 		}
 		if !hooks.Answered[owner] {
-			return nil, errors.New("组织插件的启动钩子未应答")
+			return nil, orgRefusal(msgOrgHookSilent)
 		}
 		if why := envValue(hooks.EnvBy[owner], "PRECINCT_ORG_BLOCKED"); why != "" {
 			// Not a verdict: plugins also say this when they could not
@@ -165,7 +166,7 @@ func (a *App) backgroundWorkspace(ctx context.Context, spec alrt.LaunchSpec) (*w
 			// a network is always. Without the hook's route nothing new
 			// starts here; what runs already keeps only the credentials it
 			// was given, and those are the organization's to revoke.
-			return nil, fmt.Errorf("组织插件未放行：%s", why)
+			return nil, orgRefusal(orgBlockedWhy(why))
 		}
 	}
 	if kind := alrt.NormalizeKind(spec.Kind); kind != alrt.KindIndex {

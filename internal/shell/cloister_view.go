@@ -86,11 +86,11 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 		}
 	}})
 	if s.cloisterMember.State != "approved" {
-		emptyState(c, icBoard, c.Theme().Accent, tx("设备待审批"), tx("请邀请人在连廊的「邀请成员」页面批准这台设备。获批后会自动显示项目。"), nil)
+		emptyState(c, icBoard, c.Theme().Accent, tx("设备待审批"), tx("等待组织管理员批准这台设备。获批后会自动显示项目。"), nil)
 		return
 	}
 	if ct == nil {
-		emptyState(c, icBoard, c.Theme().Accent, tx("正在等待连廊插件"), tx("如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。"), nil)
+		emptyState(c, icBoard, c.Theme().Accent, tx("正在等待组织插件"), tx("如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。"), nil)
 		return
 	}
 	w, _ := c.Size()

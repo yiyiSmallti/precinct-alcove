@@ -192,10 +192,10 @@ func TestBackgroundTaskWaitsForPlugins(t *testing.T) {
 		t.Fatal("plugin versions may be removed under a process nobody has found yet")
 	}
 	go f.a.RestoreBackgroundTasks(t.Context())
-	f.await("told that the hook did not answer", func() bool { return f.noted("未应答") })
+	f.await("told that the hook did not answer", func() bool { return f.noted("组织插件没有回应") })
 	f.answer(`"error":{"code":-32000,"message":"offline"}`)
 	f.startPlugin()
-	f.await("told that the hook failed", func() bool { return f.noted("offline") })
+	f.await("told that the hook failed", func() bool { return f.noted("组织插件没能确认") })
 	f.answer(`"result":{}`)
 	f.await("told that the runtime is not ready", func() bool { return f.noted("尚未就绪") })
 	if f.back() != nil {

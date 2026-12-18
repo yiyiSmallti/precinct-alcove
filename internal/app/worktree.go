@@ -18,7 +18,7 @@ func (a *App) WorktreeAvailable(wsID string) (string, error) {
 		return "", err
 	}
 	if w.OwnerName() != workspace.Personal {
-		return "", errors.New("挂载的工作区不能用独立副本")
+		return "", noWorktree(w)
 	}
 	return worktree.Available(w.Dir)
 }
@@ -27,7 +27,7 @@ func (a *App) WorktreeAvailable(wsID string) (string, error) {
 // the data directory) and returns it for the task record.
 func (a *App) PrepareWorktree(w *workspace.Workspace, taskID string) (*worktree.Info, error) {
 	if w.OwnerName() != workspace.Personal {
-		return nil, errors.New("挂载的工作区不能用独立副本")
+		return nil, noWorktree(w)
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {

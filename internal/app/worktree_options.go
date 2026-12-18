@@ -261,7 +261,7 @@ func (a *App) PrepareDesktopWorktreeContext(ctx context.Context, w *workspace.Wo
 		return nil, err
 	}
 	if w.OwnerName() != workspace.Personal {
-		return nil, errors.New("挂载的工作区不能用独立副本")
+		return nil, noWorktree(w)
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
