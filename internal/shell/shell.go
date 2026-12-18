@@ -127,6 +127,8 @@ type Shell struct {
 	// StatusPorts returns cached local port labels without blocking the UI.
 	StatusPorts func() []string
 	waitingState
+	taskPicks     taskPicks  // tasks chosen together (task_picks.go)
+	inboxPicks    inboxPicks // approvals chosen together on 待处理 (inbox_picks.go)
 	notifications notificationsUI
 	browserTabsState
 	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)

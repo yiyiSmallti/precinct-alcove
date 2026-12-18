@@ -138,20 +138,28 @@ func (s *Shell) drawSpaceSleep(c *ui.Context, d *spaceSheet) {
 	spaceHint(c, tx("休眠会停止当前回合、自动执行和此任务的终端，释放独占运行时。保留文件与对话，可在侧栏「文件夹 → 任务状态」中唤醒。"))
 	ui.Text(c, taskTitle(t)).FontSize(13).FontWeight(600)
 	if usableButton(c, btnPrimary, tx("确认休眠"), !d.busy).Clicked() {
-		v := s.views[d.task.Workspace]
-		if spaceLaunching(t) || t.stopping || t.merging || len(t.queued) > 0 || s.App.TaskQueued(d.task.Workspace, d.task.ID) {
-			d.msg = tx("任务正在切换或有排队消息，请稍后再试")
-			return
+		if why := s.beginSpaceSleep(d, t); why != "" {
+			d.msg = why
 		}
-		d.busy = true
-		t.endWork("")
-		if t.isTerminal() {
-			s.hangUp(v, t)
-		} else if t.session.Running() {
-			s.stop(v, t)
-		}
-		s.finishSpaceSleep(d, t, time.Now().Add(30*time.Second))
 	}
+}
+
+// beginSpaceSleep stops what t is doing and puts it to sleep once it has
+// stopped (finishSpaceSleep), or says why it cannot now.
+func (s *Shell) beginSpaceSleep(d *spaceSheet, t *taskView) string {
+	v := s.views[d.task.Workspace]
+	if spaceLaunching(t) || t.stopping || t.merging || len(t.queued) > 0 || s.App.TaskQueued(d.task.Workspace, d.task.ID) {
+		return tx("任务正在切换或有排队消息，请稍后再试")
+	}
+	d.busy = true
+	t.endWork("")
+	if t.isTerminal() {
+		s.hangUp(v, t)
+	} else if t.session.Running() {
+		s.stop(v, t)
+	}
+	s.finishSpaceSleep(d, t, time.Now().Add(30*time.Second))
+	return ""
 }
 
 func (s *Shell) finishSpaceSleep(d *spaceSheet, t *taskView, deadline time.Time) {
