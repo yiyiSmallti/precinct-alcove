@@ -159,8 +159,8 @@ func (f *terminalForm) field(key, label, value string, width float32, take func(
 }
 
 // number is a row with a field of a number.
-func (f *terminalForm) number(key, label, hint string, value float64, set func(*termconfig.Config, float64)) {
-	prefRow(f.c, f.pal, label, hint, func() {
+func (f *terminalForm) number(key, label string, value float64, set func(*termconfig.Config, float64)) {
+	prefRow(f.c, f.pal, label, "", func() {
 		f.field(key, label, strconv.FormatFloat(value, 'f', -1, 32), 108, func(text string) error {
 			n, err := strconv.ParseFloat(text, 64)
 			if err != nil {
@@ -174,8 +174,8 @@ func (f *terminalForm) number(key, label, hint string, value float64, set func(*
 	})
 }
 
-func (f *terminalForm) toggle(label, hint string, value bool, set func(*termconfig.Config, bool)) {
-	prefRow(f.c, f.pal, label, hint, func() {
+func (f *terminalForm) toggle(label string, value bool, set func(*termconfig.Config, bool)) {
+	prefRow(f.c, f.pal, label, "", func() {
 		on := value
 		if toggle(f.c, &on).Label(fmt.Sprintf(tx("切换%s"), label)).Changed() {
 			f.set(func(p *termconfig.Config) { set(p, on) })
@@ -184,9 +184,9 @@ func (f *terminalForm) toggle(label, hint string, value bool, set func(*termconf
 }
 
 // slide is a row with a slider from lo to hi, value written beside it by show.
-func (f *terminalForm) slide(label, hint string, value, lo, hi, step float32, show func(float32) string, set func(*termconfig.Config, float32)) {
+func (f *terminalForm) slide(label string, value, lo, hi, step float32, show func(float32) string, set func(*termconfig.Config, float32)) {
 	c := f.c
-	prefRow(c, f.pal, label, hint, func() {
+	prefRow(c, f.pal, label, "", func() {
 		v := float64(value)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 			if ui.Slider(c, &v, float64(lo), float64(hi)).Step(float64(step)).Width(220).Label(label).Changed() {
@@ -211,7 +211,7 @@ func (f *terminalForm) look() {
 	if t.names == nil {
 		t.names = vterm.GhosttyThemes()
 	}
-	prefRow(c, pal, tx("终端主题"), tx("输入名称筛选主题"), func() {
+	prefRow(c, pal, tx("终端主题"), "", func() {
 		choices := append(append([]string{tx("跟随外观")}, t.names...), slices.Sorted(maps.Keys(p.Themes))...)
 		selected := orDefault(p.Theme, choices[0])
 		if ui.Combobox(c, &selected, choices).Label(tx("终端主题库")).Width(240).Changed() {
@@ -248,7 +248,7 @@ func (f *terminalForm) look() {
 			})
 		})
 	})
-	prefRow(c, pal, tx("逐色覆盖"), tx("留空使用主题原色"), func() {
+	prefRow(c, pal, tx("逐色覆盖"), "", func() {
 		labels := termColorLabels()
 		for i, key := range termColorKeys {
 			if p.Colors[key] != "" {
@@ -284,7 +284,7 @@ func (f *terminalForm) look() {
 		})
 	})
 	if t.pick != nil {
-		prefRow(c, pal, tx("导入配置或主题"), tx("只读取选中的文件，确认后才生效"), func() {
+		prefRow(c, pal, tx("导入配置或主题"), "", func() {
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Select(c, &d.source, []string{"Ghostty", "Kitty", "Warp"}).Label(tx("导入来源")).Width(120)
 				if button(c, btnSecondary, tx("选择文件…")).Clicked() {
@@ -297,7 +297,7 @@ func (f *terminalForm) look() {
 
 func (f *terminalForm) text() {
 	s, c, pal, p := f.s, f.c, f.pal, f.p
-	prefRow(c, pal, tx("终端字体"), tx("默认沿用代码字体"), func() {
+	prefRow(c, pal, tx("终端字体"), "", func() {
 		if len(s.prefs.monos) > 0 {
 			s.prefs.monos[0] = tx(sysMono)
 		}
@@ -306,8 +306,8 @@ func (f *terminalForm) text() {
 			f.set(func(p *termconfig.Config) { p.Font = fromDefault(selected, tx(sysMono)) })
 		}
 	})
-	f.number("size", tx("终端字号"), tx("6 至 96"), float64(p.Size), func(p *termconfig.Config, n float64) { p.Size = float32(n) })
-	prefRow(c, pal, tx("字重"), tx("粗体会在此基础上再加粗；字体没有的粗细会用最接近的"), func() {
+	f.number("size", tx("终端字号"), float64(p.Size), func(p *termconfig.Config, n float64) { p.Size = float32(n) })
+	prefRow(c, pal, tx("字重"), "", func() {
 		var labels []string
 		for w := 100; w <= 900; w += 100 {
 			label := strconv.Itoa(w)
@@ -321,41 +321,41 @@ func (f *terminalForm) text() {
 			f.set(func(p *termconfig.Config) { p.Weight = 100 * (1 + slices.Index(labels, selected)) })
 		}
 	})
-	f.toggle(tx("连字"), tx("把 => 和 != 这类组合画成一个符号，需要字体支持"), p.Ligatures, func(p *termconfig.Config, on bool) { p.Ligatures = on })
-	f.number("height", tx("行高"), tx("1 至 3 倍"), float64(p.Height), func(p *termconfig.Config, n float64) { p.Height = float32(n) })
-	f.number("padx", tx("左右内边距"), tx("0 至 64，新打开的终端生效"), float64(p.PadX), func(p *termconfig.Config, n float64) { p.PadX = float32(n) })
-	f.number("pady", tx("上下内边距"), tx("0 至 64，新打开的终端生效"), float64(p.PadY), func(p *termconfig.Config, n float64) { p.PadY = float32(n) })
-	f.slide(tx("最低对比度"), tx("文字和背景太接近时，自动调深或调浅文字"), p.Contrast, 1, 21, 0.5, func(v float32) string {
+	f.toggle(tx("连字"), p.Ligatures, func(p *termconfig.Config, on bool) { p.Ligatures = on })
+	f.number("height", tx("行高"), float64(p.Height), func(p *termconfig.Config, n float64) { p.Height = float32(n) })
+	f.number("padx", tx("左右内边距"), float64(p.PadX), func(p *termconfig.Config, n float64) { p.PadX = float32(n) })
+	f.number("pady", tx("上下内边距"), float64(p.PadY), func(p *termconfig.Config, n float64) { p.PadY = float32(n) })
+	f.slide(tx("最低对比度"), p.Contrast, 1, 21, 0.5, func(v float32) string {
 		if v <= 1 {
 			return tx("不调整")
 		}
 		return strconv.FormatFloat(float64(v), 'f', -1, 32) + ":1"
 	}, func(p *termconfig.Config, v float32) { p.Contrast = v })
-	f.slide(tx("非活动分屏不透明度"), tx("分屏时，让没在用的终端变淡"), p.InactiveOpacity, 0.1, 1, 0.05, percent, func(p *termconfig.Config, v float32) { p.InactiveOpacity = v })
+	f.slide(tx("非活动分屏不透明度"), p.InactiveOpacity, 0.1, 1, 0.05, percent, func(p *termconfig.Config, v float32) { p.InactiveOpacity = v })
 }
 
 func (f *terminalForm) cursor() {
 	c, pal, p := f.c, f.pal, f.p
-	prefRow(c, pal, tx("光标形状"), tx("新打开的终端生效"), func() {
+	prefRow(c, pal, tx("光标形状"), "", func() {
 		styles := []string{"block", "bar", "underline"}
 		i := slices.Index(styles, p.Cursor)
 		if segmentPick(c, pal, "term-cursor", tx("光标形状"), &i, tx("方块"), tx("竖线"), tx("下划线")) {
 			f.set(func(p *termconfig.Config) { p.Cursor = styles[i] })
 		}
 	})
-	f.toggle(tx("光标闪烁"), tx("新打开的终端生效"), p.Blink, func(p *termconfig.Config, on bool) { p.Blink = on })
-	f.slide(tx("光标不透明度"), "", p.CursorOpacity, 0, 1, 0.05, percent, func(p *termconfig.Config, v float32) { p.CursorOpacity = v })
+	f.toggle(tx("光标闪烁"), p.Blink, func(p *termconfig.Config, on bool) { p.Blink = on })
+	f.slide(tx("光标不透明度"), p.CursorOpacity, 0, 1, 0.05, percent, func(p *termconfig.Config, v float32) { p.CursorOpacity = v })
 }
 
 func (f *terminalForm) mouse() {
 	p := f.p
-	f.slide(tx("滚动速度"), tx("鼠标滚轮和触控板都适用"), p.Scroll, 0.25, 5, 0.25, times, func(p *termconfig.Config, v float32) { p.Scroll = v })
-	f.toggle(tx("焦点跟随鼠标"), tx("鼠标移到哪个终端，就在哪个终端里输入"), p.HoverFocus, func(p *termconfig.Config, on bool) { p.HoverFocus = on })
-	f.toggle(tx("输入时隐藏鼠标"), tx("移动鼠标后恢复显示"), p.HideMouse, func(p *termconfig.Config, on bool) { p.HideMouse = on })
-	f.toggle(tx("右键直接粘贴"), tx("开启后右键不再弹出菜单，新打开的终端生效"), p.RightPaste, func(p *termconfig.Config, on bool) { p.RightPaste = on })
-	f.toggle(tx("选中即复制"), "", p.Copy, func(p *termconfig.Config, on bool) { p.Copy = on })
-	f.toggle(tx("复制时去掉行首空白"), tx("Agent 的输出常整体缩进，复制时去掉各行共有的空格"), p.TrimCopy, func(p *termconfig.Config, on bool) { p.TrimCopy = on })
-	f.toggle(tx("允许程序写入剪贴板"), tx("tmux、Neovim 和 SSH 里的程序可以复制内容到这台电脑，新打开的终端生效"), p.ClipboardWrite, func(p *termconfig.Config, on bool) { p.ClipboardWrite = on })
+	f.slide(tx("滚动速度"), p.Scroll, 0.25, 5, 0.25, times, func(p *termconfig.Config, v float32) { p.Scroll = v })
+	f.toggle(tx("焦点跟随鼠标"), p.HoverFocus, func(p *termconfig.Config, on bool) { p.HoverFocus = on })
+	f.toggle(tx("输入时隐藏鼠标"), p.HideMouse, func(p *termconfig.Config, on bool) { p.HideMouse = on })
+	f.toggle(tx("右键直接粘贴"), p.RightPaste, func(p *termconfig.Config, on bool) { p.RightPaste = on })
+	f.toggle(tx("选中即复制"), p.Copy, func(p *termconfig.Config, on bool) { p.Copy = on })
+	f.toggle(tx("复制时去掉行首空白"), p.TrimCopy, func(p *termconfig.Config, on bool) { p.TrimCopy = on })
+	f.toggle(tx("允许程序写入剪贴板"), p.ClipboardWrite, func(p *termconfig.Config, on bool) { p.ClipboardWrite = on })
 }
 
 // shellHistoryScoped reports whether terminals here can keep a history per
@@ -365,7 +365,7 @@ func shellHistoryScoped() bool { return runtime.GOOS != "windows" }
 func (f *terminalForm) shell() {
 	s, c, pal, p := f.s, f.c, f.pal, f.p
 	if !s.elsewhere() {
-		prefRow(c, pal, tx("默认 Shell"), tx("仅用于新建的普通终端"), func() {
+		prefRow(c, pal, tx("默认 Shell"), "", func() {
 			if runtime.GOOS == "windows" {
 				auto := tx("系统默认")
 				choice := orDefault(p.Shell, auto)
@@ -385,12 +385,12 @@ func (f *terminalForm) shell() {
 			}).Placeholder(tx("登录 Shell 的绝对路径"))
 		})
 		if shellHistoryScoped() {
-			f.toggle(tx("按文件夹分开命令历史"), tx("每个项目和独立副本各记各的历史，用于新建的 zsh、bash 和 fish 终端"), p.ScopeHistory, func(p *termconfig.Config, on bool) { p.ScopeHistory = on })
+			f.toggle(tx("按文件夹分开命令历史"), p.ScopeHistory, func(p *termconfig.Config, on bool) { p.ScopeHistory = on })
 		}
 	}
-	f.number("rows", tx("回滚行数"), tx("约 1000 至 50000 行，实际取决于列宽和内容，新打开的终端生效"), float64(p.Rows), func(p *termconfig.Config, n float64) { p.Rows = int(n) })
+	f.number("rows", tx("回滚行数"), float64(p.Rows), func(p *termconfig.Config, n float64) { p.Rows = int(n) })
 	if runtime.GOOS == "darwin" {
-		prefRow(c, pal, tx("Option 作 Alt"), tx("另一侧的 Option 仍可输入特殊字符，新打开的终端生效"), func() {
+		prefRow(c, pal, tx("Option 作 Alt"), "", func() {
 			i := 0
 			if p.Alt {
 				i = 1 + max(0, slices.Index([]string{"", "left", "right"}, p.AltSide))
@@ -401,7 +401,7 @@ func (f *terminalForm) shell() {
 		})
 	}
 	if !s.elsewhere() {
-		f.toggle(tx("结束终端前询问"), tx("点「结束终端」时，程序还在运行就先确认"), p.ConfirmClose, func(p *termconfig.Config, on bool) { p.ConfirmClose = on })
+		f.toggle(tx("结束终端前询问"), p.ConfirmClose, func(p *termconfig.Config, on bool) { p.ConfirmClose = on })
 	}
 }
 
@@ -442,7 +442,7 @@ func (s *Shell) quickSettings(c *ui.Context, pal *palette) {
 			})
 		}
 		ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx("在终端上方的「快捷命令」里使用")).FontSize(12).TextColor(pal.subtle).Grow(1).MinWidth(0)
+			ui.Spacer(c)
 			if button(c, btnSecondary, tx("新建快捷命令")).Clicked() {
 				t.quick = quickEditor(termconfig.Command{Enter: true})
 			}
