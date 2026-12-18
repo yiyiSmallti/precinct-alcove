@@ -198,7 +198,7 @@ func (a *App) SpeechCleanupServices() ([]SpeechCleanupService, error) {
 
 func cleanupService(c credentials.Credential) (SpeechCleanupService, bool) {
 	p, ok := credentials.ProviderOf(c.Provider)
-	if !ok || c.Provider == credentials.ChatGPT {
+	if !ok || c.Provider == credentials.ChatGPT || c.ZCode {
 		return SpeechCleanupService{}, false
 	}
 	svc := SpeechCleanupService{CredentialID: c.ID, Label: orText(c.Label, p.Name), Model: credentials.ModelOf(c), protocol: "openai-completions"}

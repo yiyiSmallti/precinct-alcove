@@ -46,6 +46,13 @@ type Handler interface {
 	Notify(method string, params json.RawMessage)
 }
 
+// Sequencer is a Handler with requests that must be answered one at a time,
+// in the order the peer sent them, such as key presses. Those requests wait
+// for each other, so they have to be quick; the others stay concurrent.
+type Sequencer interface {
+	InOrder(method string) bool
+}
+
 type message struct {
 	JSONRPC string           `json:"jsonrpc"`
 	ID      *json.RawMessage `json:"id,omitempty"`
@@ -173,6 +180,13 @@ func (c *Conn) Serve(ctx context.Context) error {
 	var line []byte
 	var err error
 	var read uint64
+	sequencer, _ := c.handler.(Sequencer)
+	var inOrder chan func()
+	defer func() {
+		if inOrder != nil {
+			close(inOrder)
+		}
+	}()
 	for {
 		line, err = readLine(br, line[:0])
 		if err != nil {
@@ -185,7 +199,20 @@ func (c *Conn) Serve(ctx context.Context) error {
 		switch {
 		case m.ID != nil && m.Method != "":
 			read++
-			go c.answer(context.WithValue(ctx, orderKey{}, Order{c, read}), m)
+			ctx := context.WithValue(ctx, orderKey{}, Order{c, read})
+			if sequencer == nil || !sequencer.InOrder(m.Method) {
+				go c.answer(ctx, m)
+				continue
+			}
+			if inOrder == nil {
+				inOrder = make(chan func(), 256)
+				go func(queue <-chan func()) {
+					for answer := range queue {
+						answer()
+					}
+				}(inOrder)
+			}
+			inOrder <- func() { c.answer(ctx, m) }
 		case m.ID != nil:
 			var id int64
 			if json.Unmarshal(*m.ID, &id) != nil {

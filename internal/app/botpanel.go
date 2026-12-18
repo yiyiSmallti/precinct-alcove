@@ -28,6 +28,11 @@ type BotProfile struct {
 	Plugins []string
 	// Triggers are its ways of getting work, chat and card among them.
 	Triggers []bots.Trigger
+	// OrgIssues are the repositories of the organisation's code Issues its
+	// bot.json asks to take (orgIssues.repos); OrgIssuesOn is whether the
+	// organisation's policy lets it take them here now.
+	OrgIssues   []string
+	OrgIssuesOn bool
 	// CanAutomate is set on a bot whose triggers this device may change:
 	// its bot.json is here.
 	CanAutomate bool
@@ -43,7 +48,13 @@ func (a *App) BotProfile(id string) (BotProfile, bool) {
 	if err != nil {
 		return BotProfile{}, false
 	}
+	var orgIssues []string
+	if b.OrgIssues != nil {
+		orgIssues = append([]string{}, b.OrgIssues.Repos...)
+	}
 	return BotProfile{
+		OrgIssues:   orgIssues,
+		OrgIssuesOn: a.orgIssueRepos(a.botPolicy(), b) != nil,
 		Signature:   b.Signature,
 		HomeName:    a.Identity.Device,
 		Runtime:     b.Brain.Runtime,

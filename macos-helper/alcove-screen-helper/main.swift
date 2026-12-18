@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import AudioToolbox
 import AVFoundation
@@ -411,6 +412,8 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
     private var videoEncoder: H264Encoder?
     private var audioEncoder: AACEncoder?
     private var captureBounds: CGRect = .zero
+    private var lastPress: (button: CGMouseButton, at: CGPoint, time: TimeInterval, clicks: Int64)?
+    private var leftHeldAt: CGPoint?
     private let videoQueue = DispatchQueue(label: "alcove.screen.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "alcove.screen.audio", qos: .userInteractive)
 
@@ -505,6 +508,10 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stop(silent: Bool = false) async {
+        // A viewer that went away mid-drag must not leave the button down.
+        if let pt = leftHeldAt {
+            postMouse(.leftMouseUp, at: pt, button: .left, flags: [])
+        }
         if let s = stream {
             try? await s.stopCapture()
             stream = nil
@@ -566,23 +573,62 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         case "text":
             if let text = cmd.text, !text.isEmpty {
-                let utf16 = Array(text.utf16)
-                if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                   let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
-                    down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-                    up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-                    down.post(tap: .cghidEventTap)
-                    up.post(tap: .cghidEventTap)
+                // One event carries at most 20 UTF-16 units; the rest is lost.
+                var chunk: [UInt16] = []
+                for ch in text {
+                    let units = Array(String(ch).utf16)
+                    if !chunk.isEmpty, chunk.count + units.count > 20 {
+                        postText(chunk)
+                        chunk = []
+                    }
+                    chunk += units
                 }
+                postText(chunk)
             }
         default:
             break
         }
     }
 
+    private func postText(_ units: [UInt16]) {
+        for down in [true, false] {
+            guard let ev = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
+            ev.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            ev.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// Counts presses close in time and place, which is how macOS apps tell a
+    /// double click from two clicks; posted events do not carry it themselves.
+    private func countPress(_ button: CGMouseButton, at pt: CGPoint) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let p = lastPress, p.button == button, now - p.time <= NSEvent.doubleClickInterval,
+           hypot(p.at.x - pt.x, p.at.y - pt.y) <= 5 {
+            lastPress = (button, pt, now, p.clicks + 1)
+        } else {
+            lastPress = (button, pt, now, 1)
+        }
+    }
+
     private func postMouse(_ type: CGEventType, at pt: CGPoint, button: CGMouseButton, flags: CGEventFlags) {
+        switch type {
+        case .leftMouseDown:
+            countPress(.left, at: pt)
+            leftHeldAt = pt
+        case .rightMouseDown:
+            countPress(.right, at: pt)
+        case .leftMouseDragged:
+            leftHeldAt = pt
+        case .leftMouseUp:
+            leftHeldAt = nil
+        default:
+            break
+        }
         if let ev = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: pt, mouseButton: button) {
             ev.flags = flags
+            if type != .mouseMoved, let p = lastPress, p.button == button {
+                ev.setIntegerValueField(.mouseEventClickState, value: p.clicks)
+            }
             ev.post(tap: .cghidEventTap)
         }
     }

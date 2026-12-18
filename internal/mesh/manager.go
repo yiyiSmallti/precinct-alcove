@@ -1867,6 +1867,9 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	return h.m.Handler.HandleRemoteRequest(ctx, peer, method, params)
 }
 
+// InOrder keeps a remote desktop's clicks and keys in the order they were made.
+func (h *inboundHandler) InOrder(method string) bool { return method == MethodScreenInput }
+
 func (h *inboundHandler) Notify(method string, params json.RawMessage) {
 	h.m.mu.Lock()
 	rc := h.sess.reverse

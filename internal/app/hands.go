@@ -210,7 +210,7 @@ func (a *App) hostOpen(ctx context.Context, home, homeName string, req mesh.Sand
 		}
 	}
 	if req.Workspace != "" {
-		if w, err := a.Workspaces.Find(req.Workspace); err != nil || !a.handWorkspace(w, home, req.BotID) {
+		if w, err := a.Workspaces.Find(req.Workspace); err != nil || !a.handWorkspace(w, home, req.BotID, req.CardID) {
 			return mesh.SandboxOpenResponse{}, errCard("工作区 %s 不在这台设备上", req.Workspace)
 		}
 	}
@@ -441,7 +441,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 		return mesh.TaskStartResponse{}, errCard("这台设备没有可用的执行者 %s", req.Executor)
 	}
 	w, err := a.Workspaces.Find(req.WorkspaceID)
-	if err != nil || !a.handWorkspace(w, home, h.BotID) {
+	if err != nil || !a.handWorkspace(w, home, h.BotID, req.CardID) {
 		return mesh.TaskStartResponse{}, errCard("工作区 %s 不在这台设备上", req.WorkspaceID)
 	}
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
@@ -506,15 +506,24 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 }
 
 // handWorkspace reports whether the hand of bot, whose home is home, may
-// work in w: a personal bot only in personal workspaces (design 8), the
+// work in w for card: a personal bot in personal workspaces (design 8), the
 // coding bot's organisation instance only in a workspace an organisation's
-// plugin owns (an Issue's repository, ADR 0011 C5), and only for this
-// device itself: no other device's bot reaches an organisation workspace.
-func (a *App) handWorkspace(w *workspace.Workspace, home, bot string) bool {
-	if bot == OrgCodeID {
-		return home == a.Identity.ID && w.OwnerName() != workspace.Personal
+// plugin owns (an Issue's repository, ADR 0011 C5), and a member's own bot
+// there only for the live code Issue card the organisation's Index gave it
+// in that workspace (orgissues.go), not for its other cards; in an
+// organisation workspace only for this device itself: no other device's
+// bot reaches one.
+func (a *App) handWorkspace(w *workspace.Workspace, home, bot, card string) bool {
+	switch {
+	case w.OwnerName() == workspace.Personal:
+		return bot != OrgCodeID
+	case home != a.Identity.ID:
+		return false
+	case bot == OrgCodeID:
+		return true
 	}
-	return w.OwnerName() == workspace.Personal
+	c, err := a.Board.Get(card)
+	return err == nil && c.Assignee == bot && c.WorkspaceID == w.ID && a.memberIssueCard(c)
 }
 
 func (a *App) runtimeOf(k alrt.Key) (alrt.Info, bool) {

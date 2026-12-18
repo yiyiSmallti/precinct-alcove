@@ -31,6 +31,8 @@ type Bridge struct {
 	Review func(context.Context, string, string, *ApprovalRequest, *QuestionRequest) ReviewResult
 	// ChatGPTAccess resolves only the account bound to the authenticated Index process.
 	ChatGPTAccess func(runtimeID string) (string, error)
+	// ZCodeAccess resolves the short-lived ZCode 4.0 PAT bound to the authenticated Index process.
+	ZCodeAccess func(runtimeID string) (string, error)
 	// AuditLog is a JSONL file; empty disables the record.
 	AuditLog string
 	// Redact, when set, masks secret values in each audit record before it is
@@ -280,6 +282,15 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 			return nil, errors.New("ChatGPT 登录不可用")
 		}
 		token, err := b.ChatGPTAccess(a.Target)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"access": token}, nil
+	case "model.zcodeAccess":
+		if b.ZCodeAccess == nil {
+			return nil, errors.New("ZCode 登录不可用")
+		}
+		token, err := b.ZCodeAccess(a.Target)
 		if err != nil {
 			return nil, err
 		}

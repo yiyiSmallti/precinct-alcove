@@ -59,7 +59,12 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.keyOf(c)
+	var key string
+	if c.Provider == ZaiCodingCN && c.ZCode {
+		key, err = s.ZCodeAccess(ctx, c.ID, nil)
+	} else {
+		key, err = s.keyOf(c)
+	}
 	if err != nil {
 		return nil, err
 	}

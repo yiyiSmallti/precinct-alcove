@@ -649,6 +649,9 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 			}
 			railRow(c, pal, tx("插件"), strings.Join(names, "、"))
 		}
+		if len(prof.OrgIssues) > 0 {
+			railRow(c, pal, tx("可接组织代码 Issue"), orgIssuesText(prof.OrgIssues, prof.OrgIssuesOn))
+		}
 		cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
 		if len(cards) > 0 {
 			ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)

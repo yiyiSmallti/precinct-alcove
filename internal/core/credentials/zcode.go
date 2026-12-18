@@ -101,13 +101,34 @@ type ZCodeFlow struct {
 	site     string // zcode.z.ai, for tests
 }
 
-// ZCodeAuth is what a finished sign-in gives: the coding plan key, the
-// account's email and the plan's name.
+// ZCodeSession holds the BigModel OAuth login JWT and dedicated API key
+// location used to mint short-lived Project Access Tokens (ZCode 4.0+).
+type ZCodeSession struct {
+	LoginToken string `json:"loginToken"`
+	OrgID      string `json:"orgId"`
+	ProjectID  string `json:"projectId"`
+	APIKeyID   string `json:"apiKeyId"`
+	Team       bool   `json:"team,omitempty"`
+}
+
+func (s *ZCodeSession) valid() bool {
+	return s != nil &&
+		strings.TrimSpace(s.LoginToken) != "" &&
+		strings.TrimSpace(s.OrgID) != "" &&
+		strings.TrimSpace(s.ProjectID) != "" &&
+		strings.TrimSpace(s.APIKeyID) != ""
+}
+
+// ZCodeAuth is what a finished sign-in gives: the coding plan key (or initial
+// short-lived Project Access Token when Session is non-nil), the account's
+// email and the plan's name.
 type ZCodeAuth struct {
-	Key   string // <id>.<secret>
-	Email string
-	Plan  string
-	Team  string // a team seat's plan, "" for the account's own
+	Key     string        // <id>.<secret> (static) or initial short-lived PAT
+	Expires int64         // Unix ms when PAT expires; 0 for static key
+	Session *ZCodeSession // non-nil when backed by ZCode 4.0 short-lived PAT
+	Email   string
+	Plan    string
+	Team    string // a team seat's plan, "" for the account's own
 }
 
 // ZCodeStart opens ZCode's sign-in flow for login: it POSTs cli/init with
@@ -245,7 +266,7 @@ func (f *ZCodeFlow) signedIn(ctx context.Context, token string, user zcodeUser) 
 		return nil, fmt.Errorf("BigModel 账号：%w", err)
 	}
 	var copyRefused, noProject bool
-	key, err := f.ownKey(ctx, token, info)
+	key, expires, sess, err := f.ownKey(ctx, token, info)
 	switch {
 	case err == nil:
 		planName, perr := f.planOf(ctx, key)
@@ -253,7 +274,7 @@ func (f *ZCodeFlow) signedIn(ctx context.Context, token string, user zcodeUser) 
 			return nil, fmt.Errorf("GLM Coding Plan：%w", perr)
 		}
 		if planName != "" {
-			return &ZCodeAuth{Key: key, Email: user.who(), Plan: planName}, nil
+			return &ZCodeAuth{Key: key, Expires: expires, Session: sess, Email: user.who(), Plan: planName}, nil
 		}
 	case zcodeCopyRefused(err):
 		copyRefused = true
@@ -263,9 +284,9 @@ func (f *ZCodeFlow) signedIn(ctx context.Context, token string, user zcodeUser) 
 		return nil, err
 	}
 	// No plan of the account's own: a seat on a team's, then.
-	tkey, tplan, terr := f.teamKey(ctx, token, info)
+	tkey, texpires, tsess, tplan, terr := f.teamKey(ctx, token, info)
 	if terr == nil {
-		return &ZCodeAuth{Key: tkey, Email: user.who(), Plan: tplan, Team: tplan}, nil
+		return &ZCodeAuth{Key: tkey, Expires: texpires, Session: tsess, Email: user.who(), Plan: tplan, Team: tplan}, nil
 	}
 	switch {
 	case copyRefused || zcodeCopyRefused(terr):
@@ -370,7 +391,7 @@ func zcodeCopyRefused(err error) bool {
 // ownKey is the account's own coding plan key, in its default organization
 // ("默认机构", else the first with a non-team project) and its default
 // project ("默认项目", else the first), made when it isn't there.
-func (f *ZCodeFlow) ownKey(ctx context.Context, token string, info *zcodeInfo) (string, error) {
+func (f *ZCodeFlow) ownKey(ctx context.Context, token string, info *zcodeInfo) (string, int64, *ZCodeSession, error) {
 	org, proj := "", ""
 	for _, o := range info.Organizations {
 		var ps []zcodeProject
@@ -399,14 +420,14 @@ func (f *ZCodeFlow) ownKey(ctx context.Context, token string, info *zcodeInfo) (
 		}
 	}
 	if org == "" {
-		return "", errZCodeNoProject
+		return "", 0, nil, errZCodeNoProject
 	}
 	return f.projectKey(ctx, token, org, proj, zcodeKeyName, 0, nil)
 }
 
 // teamKey is the account's seat on a team's plan: the first team project
 // whose plan is in force and gives it a seat, and that project's key.
-func (f *ZCodeFlow) teamKey(ctx context.Context, token string, info *zcodeInfo) (string, string, error) {
+func (f *ZCodeFlow) teamKey(ctx context.Context, token string, info *zcodeInfo) (string, int64, *ZCodeSession, string, error) {
 	why := ""
 	for _, o := range info.Organizations {
 		for _, p := range o.Projects {
@@ -436,17 +457,17 @@ func (f *ZCodeFlow) teamKey(ctx context.Context, token string, info *zcodeInfo) 
 				}
 				continue
 			}
-			key, err := f.projectKey(ctx, token, o.OrganizationID, p.ProjectID, zcodeTeamName, 2, headers)
+			key, expires, sess, err := f.projectKey(ctx, token, o.OrganizationID, p.ProjectID, zcodeTeamName, 2, headers)
 			if err != nil {
-				return "", "", err
+				return "", 0, nil, "", err
 			}
-			return key, firstStr(d.ProductName, "GLM Coding Team"), nil
+			return key, expires, sess, firstStr(d.ProductName, "GLM Coding Team"), nil
 		}
 	}
 	if why != "" {
-		return "", "", errors.New(why)
+		return "", 0, nil, "", errors.New(why)
 	}
-	return "", "", errZCodeNoSeat
+	return "", 0, nil, "", errZCodeNoSeat
 }
 
 // planOf is the plan a key has, "" for none; a read that failed is an
@@ -468,10 +489,12 @@ func (f *ZCodeFlow) planOf(ctx context.Context, key string) (string, error) {
 }
 
 // projectKey finds the project's key named name (of keyType, 0 for any),
-// makes it when it isn't there and reads its secret: <id>.<secret>. A key
-// made is made for the coding plan, as ZCode makes it. A secret refused is
-// a zcodeCopyError.
-func (f *ZCodeFlow) projectKey(ctx context.Context, token, org, project, name string, keyType int, headers map[string]string) (string, error) {
+// makes it when it isn't there, and tries to read its static secret
+// (<id>.<secret>). When BigModel refuses copy (ZCode 4.0+ removed copy in
+// favour of short-lived Project Access Tokens), it exchanges the key ID for a
+// PAT via POST .../api_keys/{id}/access_tokens and returns the session
+// material needed to renew it.
+func (f *ZCodeFlow) projectKey(ctx context.Context, token, org, project, name string, keyType int, headers map[string]string) (string, int64, *ZCodeSession, error) {
 	keys := bigmodelRoot + "/api/biz/v1/organization/" + url.PathEscape(org) + "/projects/" + url.PathEscape(project) + "/api_keys"
 	var list []struct {
 		Name    string `json:"name"`
@@ -479,7 +502,7 @@ func (f *ZCodeFlow) projectKey(ctx context.Context, token, org, project, name st
 		KeyType any    `json:"keyType"`
 	}
 	if err := f.call(ctx, http.MethodGet, keys, token, nil, &list, headers); err != nil {
-		return "", fmt.Errorf("智谱 API 密钥：%w", err)
+		return "", 0, nil, fmt.Errorf("智谱 API 密钥：%w", err)
 	}
 	id := ""
 	for _, k := range list {
@@ -500,27 +523,175 @@ func (f *ZCodeFlow) projectKey(ctx context.Context, token, org, project, name st
 			APIKey string `json:"apiKey"`
 		}
 		if err := f.call(ctx, http.MethodPost, keys, token, create, &made, headers); err != nil {
-			return "", fmt.Errorf("智谱 API 密钥：%w", err)
+			return "", 0, nil, fmt.Errorf("智谱 API 密钥：%w", err)
 		}
 		id = made.APIKey
 	}
 	if id == "" {
-		return "", errors.New("智谱没有给出 API 密钥")
+		return "", 0, nil, errors.New("智谱没有给出 API 密钥")
 	}
 	var copied struct {
 		SecretKey string `json:"secretKey"`
 	}
-	if err := f.call(ctx, http.MethodGet, keys+"/copy/"+url.PathEscape(id), token, nil, &copied, headers); err != nil {
+	copyErr := f.call(ctx, http.MethodGet, keys+"/copy/"+url.PathEscape(id), token, nil, &copied, headers)
+	if copyErr == nil && copied.SecretKey != "" {
+		return id + "." + copied.SecretKey, 0, nil, nil
+	}
+	if copyErr != nil {
 		var e *ZCodeError
-		if errors.As(err, &e) && (e.Status == http.StatusForbidden || e.Status == http.StatusNotFound || e.EnvCode == http.StatusForbidden || e.EnvCode == http.StatusNotFound) {
-			return "", &zcodeCopyError{ID: id, Err: err}
+		if !errors.As(copyErr, &e) || (e.Status != http.StatusForbidden && e.Status != http.StatusNotFound && e.EnvCode != http.StatusForbidden && e.EnvCode != http.StatusNotFound) {
+			return "", 0, nil, fmt.Errorf("智谱 API 密钥：%w", copyErr)
 		}
-		return "", fmt.Errorf("智谱 API 密钥：%w", err)
 	}
-	if copied.SecretKey == "" {
-		return "", &zcodeCopyError{ID: id, Err: errors.New("智谱没有给出 API 密钥的 secret")}
+	sess := &ZCodeSession{
+		LoginToken: token,
+		OrgID:      org,
+		ProjectID:  project,
+		APIKeyID:   id,
+		Team:       keyType == 2,
 	}
-	return id + "." + copied.SecretKey, nil
+	pat, expires, patErr := issueZCodeProjectToken(ctx, f.client, f.version, sess)
+	if patErr != nil {
+		return "", 0, nil, &zcodeCopyError{ID: id, Err: patErr}
+	}
+	return pat, expires, sess, nil
+}
+
+// issueZCodeProjectToken exchanges a BigModel login JWT + dedicated API key ID
+// for a short-lived Project Access Token (ZCode 4.0+). Retries once on
+// transient 429/5xx/network errors.
+func issueZCodeProjectToken(ctx context.Context, client *http.Client, version string, sess *ZCodeSession) (string, int64, error) {
+	if !sess.valid() {
+		return "", 0, errors.New("ZCode 登录信息不完整，请重新登录")
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	if version == "" {
+		version = zcodeVersion()
+	}
+	f := &ZCodeFlow{version: version, client: client, site: zcodeSite}
+	endpoint := bigmodelRoot + "/api/biz/v1/organization/" + url.PathEscape(sess.OrgID) +
+		"/projects/" + url.PathEscape(sess.ProjectID) +
+		"/api_keys/" + url.PathEscape(sess.APIKeyID) + "/access_tokens"
+	body := map[string]string{
+		"clientType":    "zcode",
+		"clientVersion": version,
+	}
+	auth := "Bearer " + strings.TrimPrefix(strings.TrimSpace(sess.LoginToken), "Bearer ")
+	var lastErr error
+	for attempt := 1; attempt <= 2; attempt++ {
+		startedAt := time.Now()
+		var out struct {
+			Enable      *bool   `json:"enable"`
+			AccessToken string  `json:"accessToken"`
+			ExpiresIn   float64 `json:"expiresIn"`
+		}
+		err := f.call(ctx, http.MethodPost, endpoint, auth, body, &out, nil)
+		if err != nil {
+			lastErr = err
+			var ze *ZCodeError
+			retryable := !errors.As(err, &ze) || ze.Status == http.StatusTooManyRequests || ze.Status >= 500
+			if attempt < 2 && retryable && ctx.Err() == nil {
+				select {
+				case <-ctx.Done():
+					return "", 0, ctx.Err()
+				case <-time.After(300 * time.Millisecond):
+				}
+				continue
+			}
+			return "", 0, err
+		}
+		if out.Enable != nil && !*out.Enable {
+			return "", 0, errors.New("智谱已关闭短期项目 token 签发")
+		}
+		tok := strings.TrimSpace(out.AccessToken)
+		if tok == "" || out.ExpiresIn <= 0 {
+			return "", 0, errors.New("智谱返回的短期项目 token 格式无效")
+		}
+		expires := startedAt.Add(time.Duration(out.ExpiresIn * float64(time.Second))).UnixMilli()
+		if expires <= time.Now().UnixMilli() {
+			return "", 0, errors.New("智谱返回的短期项目 token 已过期")
+		}
+		return tok, expires, nil
+	}
+	return "", 0, lastErr
+}
+
+// AddZCode stores a ZCode-signed-in zai-coding-cn credential. When auth carries
+// a ZCodeSession (ZCode 4.0+ short-lived PAT), the session is kept in the OS
+// secret store and the initial PAT is cached in memory; otherwise the static
+// key is stored like a normal credential.
+func (s *Store) AddZCode(label string, auth ZCodeAuth) (*Credential, error) {
+	if auth.Session == nil {
+		return s.Add(label, ZaiCodingCN, "", auth.Key, "")
+	}
+	if strings.TrimSpace(auth.Key) == "" || !auth.Session.valid() || auth.Expires <= time.Now().UnixMilli() {
+		return nil, errors.New("ZCode 登录已失效，请重新登录")
+	}
+	raw, err := json.Marshal(auth.Session)
+	if err != nil {
+		return nil, err
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	c, err := s.add(Credential{Provider: ZaiCodingCN, Label: label, ZCode: true}, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if s.access == nil {
+		s.access = make(map[string]accessToken)
+	}
+	s.access[c.ID] = accessToken{value: auth.Key, expires: auth.Expires}
+	s.mu.Unlock()
+	return c, nil
+}
+
+// ZCodeAccess returns a valid short-lived Project Access Token for a ZCode
+// credential, minting a fresh one when the cached token is within 2 minutes of
+// expiry. Refreshes are serialized and do not hold the metadata lock across
+// network I/O.
+func (s *Store) ZCodeAccess(ctx context.Context, id string, client *http.Client) (string, error) {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	c, err := s.Get(id)
+	if err != nil || c.Provider != ZaiCodingCN || !c.ZCode {
+		return "", errors.New("请先在模型服务中使用 ZCode 登录智谱 GLM")
+	}
+	s.mu.Lock()
+	cached := s.access[id]
+	s.mu.Unlock()
+	if cached.value != "" && cached.expires > time.Now().Add(2*time.Minute).UnixMilli() {
+		return cached.value, nil
+	}
+	raw, err := s.keyOf(c)
+	if err != nil {
+		return "", err
+	}
+	var sess ZCodeSession
+	if err := json.Unmarshal([]byte(raw), &sess); err != nil || !sess.valid() {
+		return "", errors.New("ZCode 登录凭据已损坏，请重新登录")
+	}
+	tok, expires, err := issueZCodeProjectToken(ctx, client, zcodeVersion(), &sess)
+	if err != nil {
+		var ze *ZCodeError
+		if errors.As(err, &ze) && (ze.Status == http.StatusUnauthorized || ze.Status == http.StatusForbidden) {
+			return "", errors.New("ZCode 登录已失效，请重新登录")
+		}
+		return "", fmt.Errorf("ZCode 刷新 token 失败：%w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.keyOf(c)
+	if err != nil || current != raw {
+		return "", errors.New("ZCode 连接已更改，请重试")
+	}
+	if s.access == nil {
+		s.access = make(map[string]accessToken)
+	}
+	s.access[id] = accessToken{value: tok, expires: expires}
+	return tok, nil
 }
 
 // ZCodeError is what a refused call says, with its HTTP status and the

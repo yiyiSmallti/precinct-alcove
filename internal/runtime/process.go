@@ -113,6 +113,8 @@ type LaunchSpec struct {
 	Credential string
 	// ChatGPTCredential is set by the host for a personal Index main or tool model.
 	ChatGPTCredential string
+	// ZCodeCredential is set by the host for a personal Index ZCode 4.0 PAT main or tool model.
+	ZCodeCredential string
 	// Tuning records the settings the launch was made with besides the
 	// route (reasoning effort, compaction, SOUL hash); Launch ignores it,
 	// callers compare it to restart a runtime the user retuned.

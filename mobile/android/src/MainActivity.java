@@ -150,6 +150,20 @@ public final class MainActivity extends Activity {
     query(method, params, callback, this::toast);
   }
 
+  // Sends without waiting for the answer, in the order called.
+  void post(String method, JSONObject params) {
+    Remote owner = remote;
+    if (owner == null) return;
+    typing.execute(
+        () -> {
+          try {
+            owner.post(method, params);
+          } catch (Exception e) {
+            // The connection reports its own end.
+          }
+        });
+  }
+
   void query(
       String method, JSONObject params, Consumer<JSONObject> callback, Consumer<String> failed) {
     Remote owner = remote;

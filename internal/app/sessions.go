@@ -71,7 +71,7 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 		}
 		return false, kind, nil
 	}
-	if g, ok := a.grantFor(plugin, session); ok && g.Workspace == wsID && (w.OwnerName() == workspace.Personal || a.orgCodeHand(plugin)) {
+	if g, ok := a.grantFor(plugin, session); ok && g.Workspace == wsID && (w.OwnerName() == workspace.Personal || a.orgIssueHand(plugin, wsID)) {
 		if meta, ok := a.Tasks.Get(wsID, session); ok {
 			return true, meta.RuntimeKind(), nil
 		}
@@ -80,20 +80,14 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 	return false, "", fmt.Errorf("%w: workspace %s does not belong to %s", sidecar.ErrNotPermitted, wsID, plugin)
 }
 
-// orgCodeHand reports whether plugin is the hand of this device's coding
-// bot's organisation instance (ADR 0011 C5): its card's task runs in the
-// organisation's repository workspace.
-func (a *App) orgCodeHand(plugin string) bool {
-	home, bot, ok := splitHandPlugin(plugin)
-	return ok && bot == OrgCodeID && home == a.Identity.ID
-}
-
 // grantedOwner is the route a granted task of plugin runs on in wsID: none
 // (the person's) in their own workspaces; the owning organisation plugin's
-// for the coding bot's organisation instance, so its executors reach the
-// model only through the organisation's gateway.
+// for a hand working an organisation code Issue there (orgIssueHand: the
+// coding bot's organisation instance, or a member's own bot holding the
+// Issue's card), so its executors reach the model only through the
+// organisation's gateway.
 func (a *App) grantedOwner(plugin, wsID string) string {
-	if !a.orgCodeHand(plugin) {
+	if !a.orgIssueHand(plugin, wsID) {
 		return ""
 	}
 	if w, err := a.Workspaces.Find(wsID); err == nil && w.OwnerName() != workspace.Personal {

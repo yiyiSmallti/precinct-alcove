@@ -445,6 +445,7 @@ func (a *App) BotInfos() ([]sidecar.BotInfo, error) {
 		info := botInfo(b)
 		info.Persona += a.botContext(b)
 		info.Coding = b.ID == "code" && b.Source == bots.SourceFirstParty
+		info.OrgIssueRepos = a.orgIssueRepos(pol, b)
 		out = append(out, info)
 	}
 	for _, b := range a.orgLocalBots(pol) {
@@ -1309,8 +1310,10 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 	}
 	// The organisation's bots get cards from the owner and the
 	// organisation's Index only: the personal brains' cards carry personal
-	// context, and organisation cards never go to a personal bot.
-	if isOrgBot(to.ID) != (origin == orgIndex) && origin != "me" {
+	// context, and organisation cards never go to a personal bot, except a
+	// code Issue to a member's own bot the policy lets take it (orgissues.go).
+	memberIssue := origin == orgIndex && !isOrgBot(to.ID) && in.Project != nil && a.orgIssueBot(to.ID, in.Project.Repo)
+	if isOrgBot(to.ID) != (origin == orgIndex) && origin != "me" && !memberIssue {
 		return board.Card{}, errCard("组织的 bot 只接主人和组织 Index 派的卡，组织 Index 也只派给组织的 bot")
 	}
 	state := board.Queued
@@ -1330,6 +1333,9 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 		parent, ok = a.findCard(in.ParentID)
 		if !ok {
 			return board.Card{}, errCard("父卡片 %q 不在看板上", in.ParentID)
+		}
+		if parent.Project != nil {
+			return board.Card{}, errCard("%s", noIssueChild)
 		}
 		depth = max(parent.Depth, 1) + 1
 	}
@@ -1426,6 +1432,11 @@ func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
 // orgIndex is the organisation's Index as the origin of a card.
 const orgIndex = "org:index"
 
+// noIssueChild is why an organisation Issue's card gets no child card: the
+// bot that took the Issue does it with its own executors, and never hands
+// it on (to the coding bot or anyone).
+const noIssueChild = "组织 Issue 的卡片不能再派子卡片：由接下它的 bot 用自己的执行者做完"
+
 // cardsCreate is the brain's cards.create: by is "index", "org:index" or
 // "bot:<id>".
 func (a *App) cardsCreate(ctx context.Context, by string, in sidecar.CardInput) (any, error) {
@@ -1442,9 +1453,11 @@ func (a *App) cardsCreate(ctx context.Context, by string, in sidecar.CardInput) 
 
 // CreateOrgCard is the organisation's Index handing a card on (ADR 0012
 // design 8, ADR 0011 决定 5): a code Issue goes to the coding bot's
-// organisation instance (assignee "code"), never to the owner's 编码; other
-// cards to a bot the organisation distributed (org:<id>). They are kept
-// under bot-org/.
+// organisation instance (assignee "code"), never to the owner's 编码, or,
+// while the policy lets it, to a member's own bot that takes the Issue's
+// repository (its bare id; orgissues.go); other cards to a bot the
+// organisation distributed (org:<id>). The organisation's bots' cards are
+// kept under bot-org/, a member's own bot's with its others.
 func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, error) {
 	if !a.botPolicy().Member {
 		return board.Card{}, errCard("这台设备不在组织里")
@@ -1452,6 +1465,8 @@ func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, erro
 	switch {
 	case in.Assignee == "code" || in.Assignee == OrgCodeID:
 		in.Assignee = OrgCodeID
+	case in.Project != nil && !isOrgBot(in.Assignee):
+		// A code Issue for a member's own bot: checked below.
 	case !isOrgBot(in.Assignee):
 		in.Assignee = orgContactID(in.Assignee)
 	}
@@ -1459,8 +1474,11 @@ func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, erro
 	if p := in.Project; p != nil {
 		// A code Issue runs here, in the organisation workspace that holds a
 		// clone of its repository (the one its owner plugin pushes from).
-		if in.Assignee != OrgCodeID || p.ProjectID == "" || p.IssueID == "" || p.Repo == "" {
-			return board.Card{}, errCard("组织 Issue 的卡片要交给编码（组织），并带上项目、Issue 和仓库")
+		if p.ProjectID == "" || p.IssueID == "" || p.Repo == "" {
+			return board.Card{}, errCard("组织 Issue 的卡片要带上项目、Issue 和仓库")
+		}
+		if !a.orgIssueBot(in.Assignee, p.Repo) {
+			return board.Card{}, errCard("组织 Issue 的卡片要交给编码（组织），或交给组织策略允许接代码 Issue、并声明接 %s 的成员自己的 bot", p.Repo)
 		}
 		ws, err := a.orgRepoWorkspace(p.Repo)
 		if err != nil {
@@ -1558,6 +1576,9 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		case "criteria", "comment":
 			return c.Discuss(req.Action, req.AnswerID, req.Text, a.now())
 		case "assign":
+			if c.Project != nil {
+				return errCard("组织 Issue 的卡片不能改派：由接下它的 bot 自己做完")
+			}
 			if c.Assignee == OrgCodeID || isOrgBot(c.Assignee) != isOrgBot(to.ID) {
 				return errCard("组织的卡片只在组织的 bot 之间改派，「%s」的卡片不能改派", OrgCodeName)
 			}
@@ -2132,6 +2153,9 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 	depth := max(req.Depth, 1)
 	if req.ParentID != "" {
 		if parent, ok := a.findCard(req.ParentID); ok {
+			if parent.Project != nil {
+				return nil, errCard("%s", noIssueChild)
+			}
 			depth = max(depth, parent.Depth+1)
 		}
 	}

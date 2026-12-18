@@ -4461,7 +4461,6 @@
   "智谱 GLM": "Zhipu GLM",
   "智谱 GLM（Coding 套餐）": "GLM (Coding Plan)",
   "智谱没有给出 API 密钥": "Zhipu didn't provide an API key",
-  "智谱没有给出 API 密钥的 secret": "Zhipu didn't provide the secret for the API key",
   "智谱没有给出这个 key 的 secret（ZCode 4.0 起改为短期项目 token），请到智谱开放平台控制台复制 key 手动填入": "Zhipu didn't provide the secret for this key (since ZCode 4.0 it uses short-lived project tokens). Copy the key from the Zhipu Open Platform console and enter it manually",
   "暂不支持在此处 cherry-pick 或 revert 合并提交": "Cherry-pick and revert aren't supported for merge commits here",
   "暂停": "Pause",
@@ -8136,5 +8135,7 @@
   "静音到 %d月%d日 %s": "Muted until %d/%d %s",
   "静音到 %s": "Muted until %s",
   "静音期间不弹系统通知、不响提示音，通知仍记在窗口左侧铃铛的通知记录里。也可以在侧栏右键项目设置。": "While muted, a project shows no system notifications and plays no sound; its notifications still go into the history under the bell on the left of the window. You can also right-click a project in the sidebar.",
-  "项目已静音": "Project muted"
+  "项目已静音": "Project muted",
+  "可接组织代码 Issue": "Takes organisation code Issues",
+  "（组织策略没开，现在不接）": " (off in the organisation's policy, so none for now)"
 }

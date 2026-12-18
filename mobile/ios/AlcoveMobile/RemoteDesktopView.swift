@@ -254,34 +254,6 @@ final class ScreenAVPipeline: @unchecked Sendable {
     }
 }
 
-private struct ScreenDisplayCanvas: UIViewRepresentable {
-    let layer: AVSampleBufferDisplayLayer
-
-    func makeUIView(context: Context) -> CanvasUIView {
-        CanvasUIView(displayLayer: layer)
-    }
-
-    func updateUIView(_ uiView: CanvasUIView, context: Context) {}
-
-    final class CanvasUIView: UIView {
-        let displayLayer: AVSampleBufferDisplayLayer
-        init(displayLayer: AVSampleBufferDisplayLayer) {
-            self.displayLayer = displayLayer
-            super.init(frame: .zero)
-            backgroundColor = .black
-            layer.addSublayer(displayLayer)
-        }
-        required init?(coder: NSCoder) { fatalError() }
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            displayLayer.frame = bounds
-            CATransaction.commit()
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class RemoteDesktopController {
@@ -305,10 +277,17 @@ final class RemoteDesktopController {
     var audioFramesReceived = 0
     var decoderStatus = "等待关键帧"
     var audioMuted = false
-    var trackpadMode = false
     var permissions = ScreenPermissions(screenRecording: true, accessibility: true)
-    var cursorX: Double = 0.5
-    var cursorY: Double = 0.5
+    /// Modifier keys held for the next key or click.
+    var modifiers: UInt32 = 0 {
+        didSet { canvas?.modifiersChanged(held: modifiers != 0) }
+    }
+    /// What an input method is still spelling out.
+    var composing = ""
+    /// What the canvas is showing, for the buttons around it.
+    var fit = ScreenViewport.Fit.whole
+    var keyboardUp = false
+    @ObservationIgnored weak var canvas: RemoteDesktopCanvas?
 
     let pipeline = ScreenAVPipeline()
 
@@ -474,8 +453,9 @@ final class RemoteDesktopController {
     }
 
     private func recordVideoFrame(w: Int?, h: Int?, bytes: Int) {
-        if let w, w > 0 { videoWidth = w }
-        if let h, h > 0 { videoHeight = h }
+        // Every frame lands here; only a real change is worth a redraw.
+        if let w, w > 0, w != videoWidth { videoWidth = w }
+        if let h, h > 0, h != videoHeight { videoHeight = h }
         videoFramesReceived += 1
         frameCount += 1
         windowBytes += bytes
@@ -497,30 +477,29 @@ final class RemoteDesktopController {
 
     func sendInput(_ req: ScreenInputRequest) {
         guard let sess = session, state == .streaming else { return }
-        Task { try? await sess.screenInput(req) }
+        var req = req
+        if modifiers != 0, req.kind.hasPrefix("left") || req.kind.hasPrefix("right") {
+            req.modifiers = modifiers
+            if req.kind.hasSuffix("Up") { modifiers = 0 }
+        }
+        sess.postScreenInput(req)
     }
 
-    func tap(nx: Double, ny: Double) {
-        cursorX = nx; cursorY = ny
-        sendInput(ScreenInputRequest(kind: "move", x: nx, y: ny))
-        sendInput(ScreenInputRequest(kind: "leftDown", x: nx, y: ny))
-        sendInput(ScreenInputRequest(kind: "leftUp", x: nx, y: ny))
-    }
-
-    func rightClick(nx: Double, ny: Double) {
-        cursorX = nx; cursorY = ny
-        sendInput(ScreenInputRequest(kind: "rightDown", x: nx, y: ny))
-        sendInput(ScreenInputRequest(kind: "rightUp", x: nx, y: ny))
-    }
-
-    func sendKey(_ code: UInt16, modifiers: UInt32 = 0) {
+    func sendKey(_ code: UInt16) {
         sendInput(ScreenInputRequest(kind: "keyDown", keyCode: code, modifiers: modifiers))
         sendInput(ScreenInputRequest(kind: "keyUp", keyCode: code, modifiers: modifiers))
+        modifiers = 0
     }
 
-    func sendText(_ text: String) {
+    /// Types text as it is, or presses its key when a modifier is held.
+    func type(_ text: String) {
         guard !text.isEmpty else { return }
-        sendInput(ScreenInputRequest(kind: "text", text: text))
+        if modifiers != 0, text.count == 1, let c = text.first, let code = MacKey.code(for: c) {
+            if c.isUppercase { modifiers |= 1 }
+            sendKey(code)
+        } else {
+            sendInput(ScreenInputRequest(kind: "text", text: text))
+        }
     }
 }
 
@@ -528,21 +507,48 @@ struct RemoteDesktopView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var ctrl = RemoteDesktopController()
-    @State private var showToolbar = true
     @State private var showNetworkInfo = false
-    @State private var showKeyboard = false
-    @State private var keyboardText = ""
-    @State private var activeMods: UInt32 = 0
-    @State private var dragging = false
-    @State private var lastDragPt: CGPoint?
+    @State private var showGestures = false
+    @AppStorage("remoteDesktop.trackpad") private var trackpad = false
+    @AppStorage("remoteDesktop.gesturesSeen") private var gesturesSeen = false
 
     var body: some View {
+        GeometryReader { geo in
+            // Bars go where the picture leaves room: above it on an upright
+            // phone, beside it on one held sideways.
+            let upright = geo.size.height + geo.safeAreaInsets.bottom > geo.size.width
+            stage(upright: upright)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .statusBarHidden(ctrl.state == .streaming)
+        .persistentSystemOverlays(ctrl.state == .streaming ? .hidden : .automatic)
+        .defersSystemGestures(on: ctrl.state == .streaming ? .all : [])
+        .task {
+            await ctrl.start(model: model)
+        }
+        .onChange(of: model.networkGeneration) { _, _ in
+            Task { await ctrl.start(model: model) }
+        }
+        .onChange(of: ctrl.state) { _, state in
+            // Watching takes no touches; the phone must not go to sleep over it.
+            UIApplication.shared.isIdleTimerDisabled = state == .streaming
+            if state == .streaming, !gesturesSeen { showGestures = true }
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            ctrl.stop()
+        }
+    }
+
+    private func stage(upright: Bool) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
             switch ctrl.state {
             case .streaming:
-                videoStage
+                RemoteDesktopStage(ctrl: ctrl, trackpad: trackpad, upright: upright,
+                                   content: CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight))
+                    .ignoresSafeArea()
                     .onAppear { ctrl.requestKeyframe() }
             case .connecting, .idle:
                 VStack(spacing: 14) {
@@ -581,187 +587,164 @@ struct RemoteDesktopView: View {
                 .padding(24)
             }
 
-            if showToolbar {
-                VStack(alignment: .leading, spacing: 8) {
-                    topBar
-                    if showNetworkInfo {
-                        networkInfoCard
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                    Spacer()
-                    if !ctrl.permissions.accessibility && ctrl.state == .streaming {
-                        Text("提示：Mac 端尚未授予「辅助功能」权限，当前仅可观看，无法控制键鼠")
-                            .font(.caption)
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.yellow.opacity(0.92), in: Capsule())
-                            .padding(.bottom, 6)
-                    }
-                    if showKeyboard {
-                        keyboardBar
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+            bars(upright: upright)
+            if showGestures, ctrl.state == .streaming {
+                Color.black.opacity(0.5).ignoresSafeArea()
+                    .onTapGesture(perform: closeGestures)
+                gestureCard
             }
         }
-        .statusBarHidden(ctrl.state == .streaming && !showToolbar)
-        .task {
-            await ctrl.start(model: model)
-        }
-        .onChange(of: model.networkGeneration) { _, _ in
-            Task { await ctrl.start(model: model) }
-        }
-        .onDisappear {
-            ctrl.stop()
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // White icons sit on whatever the computer shows.
+        .environment(\.colorScheme, .dark)
     }
 
-    private var videoStage: some View {
-        GeometryReader { geo in
-            let rect = aspectFitRect(
-                content: CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight),
-                container: geo.size
-            )
-            ZStack {
-                ScreenDisplayCanvas(layer: ctrl.pipeline.displayLayer)
-                    .frame(width: geo.size.width, height: geo.size.height)
-
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(
-                        SpatialTapGesture()
-                            .onEnded { value in
-                                let (nx, ny) = normalized(point: value.location, in: rect)
-                                ctrl.tap(nx: nx, ny: ny)
-                            }
-                    )
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 4)
-                            .onChanged { value in
-                                if ctrl.trackpadMode {
-                                    if let prev = lastDragPt {
-                                        let dx = (value.location.x - prev.x) / max(1, rect.width)
-                                        let dy = (value.location.y - prev.y) / max(1, rect.height)
-                                        ctrl.cursorX = max(0, min(1, ctrl.cursorX + dx * 1.4))
-                                        ctrl.cursorY = max(0, min(1, ctrl.cursorY + dy * 1.4))
-                                        ctrl.sendInput(ScreenInputRequest(kind: "move", x: ctrl.cursorX, y: ctrl.cursorY))
-                                    }
-                                    lastDragPt = value.location
-                                } else {
-                                    let (nx, ny) = normalized(point: value.location, in: rect)
-                                    ctrl.cursorX = nx; ctrl.cursorY = ny
-                                    if !dragging {
-                                        dragging = true
-                                        ctrl.sendInput(ScreenInputRequest(kind: "leftDown", x: nx, y: ny))
-                                    } else {
-                                        ctrl.sendInput(ScreenInputRequest(kind: "leftDrag", x: nx, y: ny))
-                                    }
-                                }
-                            }
-                            .onEnded { value in
-                                lastDragPt = nil
-                                if dragging {
-                                    dragging = false
-                                    let (nx, ny) = normalized(point: value.location, in: rect)
-                                    ctrl.sendInput(ScreenInputRequest(kind: "leftUp", x: nx, y: ny))
-                                }
-                            }
-                    )
-            }
-        }
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                ctrl.stop()
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-
-            if !ctrl.transportLabel.isEmpty {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        showNetworkInfo.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(.green).frame(width: 7, height: 7)
-                        Text("\(ctrl.transportLabel) · \(ctrl.fps) FPS")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.white)
-                        Image(systemName: showNetworkInfo ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.75))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-
-            Spacer()
-
-            if ctrl.displays.count > 1 {
-                Menu {
-                    ForEach(ctrl.displays) { d in
-                        Button(d.name) {
-                            Task { await ctrl.switchDisplay(d.id) }
+    @ViewBuilder
+    private func bars(upright: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                if upright {
+                    closeButton
+                    statusButton
+                    Spacer(minLength: 0)
+                    if ctrl.state == .streaming { tools }
+                } else {
+                    if showNetworkInfo { networkInfoCard }
+                    Spacer(minLength: 0)
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 10) {
+                            closeButton
+                            if ctrl.state == .streaming { tools }
                         }
                     }
-                } label: {
-                    Image(systemName: "display.2")
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(.ultraThinMaterial, in: Circle())
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(width: 36)
                 }
             }
-
-            Button {
-                ctrl.rightClick(nx: ctrl.cursorX, ny: ctrl.cursorY)
-            } label: {
-                Image(systemName: "computermouse")
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
+            if upright, showNetworkInfo { networkInfoCard }
+            Spacer(minLength: 0)
+            if !ctrl.permissions.accessibility && ctrl.state == .streaming {
+                Text("提示：Mac 端尚未授予「辅助功能」权限，当前仅可观看，无法控制键鼠")
+                    .font(.caption)
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.yellow.opacity(0.92), in: Capsule())
+                    .frame(maxWidth: .infinity)
             }
-            .accessibilityLabel("右键")
+            if ctrl.keyboardUp, ctrl.state == .streaming { keyBar }
+        }
+        .padding(.horizontal, upright ? 12 : 6)
+        .padding(.vertical, 6)
+    }
 
-            Button {
-                ctrl.trackpadMode.toggle()
-            } label: {
-                Image(systemName: ctrl.trackpadMode ? "hand.draw.fill" : "hand.tap")
-                    .foregroundStyle(ctrl.trackpadMode ? .yellow : .white)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .accessibilityLabel(ctrl.trackpadMode ? "触控板模式" : "直触模式")
+    private var closeButton: some View {
+        Button {
+            ctrl.stop()
+            dismiss()
+        } label: { icon("xmark") }
+            .accessibilityLabel("关闭远程桌面")
+    }
 
-            Button {
-                ctrl.toggleMute()
-            } label: {
-                Image(systemName: ctrl.audioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .foregroundStyle(ctrl.audioMuted ? .red : .white)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
+    @ViewBuilder
+    private var statusButton: some View {
+        if !ctrl.transportLabel.isEmpty {
+            Button(action: toggleNetworkInfo) {
+                HStack(spacing: 6) {
+                    Circle().fill(.green).frame(width: 7, height: 7)
+                    Text("\(ctrl.transportLabel) · \(ctrl.fps) FPS")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 36)
+                .background(Color(white: 0.16).opacity(0.85), in: Capsule())
             }
+            .buttonStyle(.plain)
+        }
+    }
 
-            Button {
-                showKeyboard.toggle()
-            } label: {
-                Image(systemName: "keyboard")
-                    .foregroundStyle(showKeyboard ? .yellow : .white)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
+    private func toggleNetworkInfo() {
+        withAnimation(.easeInOut(duration: 0.18)) { showNetworkInfo.toggle() }
+    }
+
+    @ViewBuilder
+    private var tools: some View {
+        let whole = ctrl.fit == .whole
+        Button { ctrl.canvas?.toggleFit() } label: {
+            icon(whole ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+        }
+        .accessibilityLabel(whole ? "放大铺满" : "显示整个屏幕")
+
+        Button { trackpad.toggle() } label: {
+            icon(trackpad ? "cursorarrow.motionlines" : "hand.tap", on: trackpad)
+        }
+        .accessibilityLabel(trackpad ? "触控板模式" : "直触模式")
+
+        Button { ctrl.canvas?.toggleKeyboard() } label: { icon("keyboard", on: ctrl.keyboardUp) }
+            .accessibilityLabel("键盘")
+
+        Menu {
+            if ctrl.displays.count > 1 {
+                Section("显示器") {
+                    ForEach(ctrl.displays) { d in
+                        Button { Task { await ctrl.switchDisplay(d.id) } } label: {
+                            if d.id == ctrl.activeDisplayID {
+                                Label(d.name, systemImage: "checkmark")
+                            } else {
+                                Text(d.name)
+                            }
+                        }
+                    }
+                }
             }
+            Button { ctrl.toggleMute() } label: {
+                Label(ctrl.audioMuted ? "打开声音" : "静音",
+                      systemImage: ctrl.audioMuted ? "speaker.wave.2" : "speaker.slash")
+            }
+            Button(action: toggleNetworkInfo) { Label("连接信息", systemImage: "network") }
+            Button { showGestures = true } label: { Label("手势说明", systemImage: "hand.draw") }
+        } label: { icon("ellipsis") }
+            .accessibilityLabel("更多")
+    }
+
+    private func icon(_ name: String, on: Bool = false) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(on ? .yellow : .white)
+            .frame(width: 36, height: 36)
+            .background(Color(white: 0.16).opacity(0.85), in: Circle())
+            .contentShape(Circle())
+    }
+
+    private var gestureCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(trackpad ? "触控板模式" : "直触模式").font(.headline)
+            gestureRow("轻点", trackpad ? "在指针处单击，连点两下是双击" : "单击，连点两下是双击")
+            gestureRow("单指滑动", trackpad ? "移动指针" : "滚动页面；画面放大后左右移动画面")
+            gestureRow("双指滑动", "滚动页面")
+            gestureRow("双指捏合", "放大、缩小画面")
+            gestureRow("长按", "右键，按住再移动是拖拽")
+            gestureRow("双指轻点", "右键")
+            Button(action: closeGestures) { Text("知道了").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent)
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .frame(maxWidth: 320)
+        .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func closeGestures() {
+        gesturesSeen = true
+        showGestures = false
+    }
+
+    private func gestureRow(_ name: String, _ does: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(name).font(.subheadline.weight(.semibold)).frame(width: 68, alignment: .leading)
+            Text(does).font(.subheadline).foregroundStyle(.white.opacity(0.85))
         }
     }
 
@@ -782,7 +765,7 @@ struct RemoteDesktopView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(.white.opacity(0.15), lineWidth: 0.5)
@@ -804,80 +787,63 @@ struct RemoteDesktopView: View {
         }
     }
 
-    private var keyboardBar: some View {
-        VStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    modChip("⌘", mask: 8)
-                    modChip("⌃", mask: 2)
-                    modChip("⌥", mask: 4)
-                    modChip("⇧", mask: 1)
-                    keyChip("Esc", code: 53)
-                    keyChip("Tab", code: 48)
-                    keyChip("⌫", code: 51)
-                    keyChip("↵", code: 36)
-                    keyChip("↑", code: 126)
-                    keyChip("↓", code: 125)
-                    keyChip("←", code: 123)
-                    keyChip("→", code: 124)
-                }
+    /// The keys a phone's keyboard lacks, right above it.
+    private var keyBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !ctrl.composing.isEmpty {
+                Text(ctrl.composing)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(.black.opacity(0.7), in: Capsule())
             }
-            HStack(spacing: 8) {
-                TextField("输入文字发送到 Mac…", text: $keyboardText)
-                    .textFieldStyle(.roundedBorder)
-                    .submitLabel(.send)
-                    .onSubmit {
-                        ctrl.sendText(keyboardText)
-                        keyboardText = ""
-                    }
-                Button("发送") {
-                    ctrl.sendText(keyboardText)
-                    keyboardText = ""
-                }
-                .buttonStyle(.borderedProminent)
-            }
+            keyRow
         }
-        .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private func modChip(_ title: String, mask: UInt32) -> some View {
-        let on = (activeMods & mask) != 0
-        return Button(title) {
-            if on { activeMods &= ~mask } else { activeMods |= mask }
+    private var keyRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                modChip("⌘", "Command", mask: 8)
+                modChip("⌃", "Control", mask: 2)
+                modChip("⌥", "Option", mask: 4)
+                modChip("⇧", "Shift", mask: 1)
+                keyChip("Esc", code: MacKey.escape)
+                keyChip("Tab", code: MacKey.tab)
+                keyChip("←", code: MacKey.left)
+                keyChip("↑", code: MacKey.up)
+                keyChip("↓", code: MacKey.down)
+                keyChip("→", code: MacKey.right)
+            }
+            .padding(.horizontal, 8)
         }
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(on ? .black : .white)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(on ? Color.yellow : Color.white.opacity(0.2), in: Capsule())
+        .frame(height: RemoteDesktopCanvas.keyBarHeight - 8)
+        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func modChip(_ title: String, _ name: String, mask: UInt32) -> some View {
+        let on = (ctrl.modifiers & mask) != 0
+        return Button { ctrl.modifiers ^= mask } label: {
+            chip(title, on ? .black : .white, on ? .yellow : .white.opacity(0.2))
+        }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func keyChip(_ title: String, code: UInt16) -> some View {
-        Button(title) {
-            ctrl.sendKey(code, modifiers: activeMods)
-            activeMods = 0
-        }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.2), in: Capsule())
+        Button { ctrl.sendKey(code) } label: { chip(title, .white, .white.opacity(0.2)) }
+            .buttonRepeatBehavior(.enabled)
     }
 
-    private func aspectFitRect(content: CGSize, container: CGSize) -> CGRect {
-        guard content.width > 0, content.height > 0, container.width > 0, container.height > 0 else {
-            return CGRect(origin: .zero, size: container)
-        }
-        let scale = min(container.width / content.width, container.height / content.height)
-        let w = content.width * scale
-        let h = content.height * scale
-        return CGRect(x: (container.width - w) / 2, y: (container.height - h) / 2, width: w, height: h)
-    }
-
-    private func normalized(point: CGPoint, in rect: CGRect) -> (Double, Double) {
-        let nx = max(0, min(1, Double((point.x - rect.minX) / max(1, rect.width))))
-        let ny = max(0, min(1, Double((point.y - rect.minY) / max(1, rect.height))))
-        return (nx, ny)
+    private func chip(_ title: String, _ ink: Color, _ fill: Color) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(ink)
+            .frame(minWidth: 24)
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
