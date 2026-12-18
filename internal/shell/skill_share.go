@@ -455,7 +455,7 @@ func (s *Shell) shareBundle(c *ui.Context, pal *palette, st *skillShareUI, b *ap
 	const shown = 20 << 10
 	t := c.Theme()
 	files := b.Files()
-	ui.Column(c).Key("share-bundle:"+b.Name).Border(1, pal.hairline).Radius(radL).Padding(8, 12).Gap(4).Children(func() {
+	ui.Column(c).Key("share-bundle:"+b.Name).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Padding(12, 0).Gap(4).Children(func() {
 		total := 0
 		for _, f := range files {
 			total += f.Size
@@ -505,7 +505,7 @@ func (s *Shell) shareLive(c *ui.Context, pal *palette, st *skillShareUI) {
 		return
 	}
 	for _, v := range st.shares {
-		ui.Column(c).Key("share-live:"+v.ID).Border(1, pal.hairline).Radius(radL).Padding(8, 12).Gap(8).Children(func() {
+		ui.Column(c).Key("share-live:"+v.ID).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Padding(12, 0).Gap(8).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, v.Name).FontSize(13).FontWeight(600)
 				var names []string
