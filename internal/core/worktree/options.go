@@ -266,11 +266,16 @@ func InDefaultBranch(root, sha string) bool {
 	return err == nil
 }
 
-// WritableForTask keeps custom branch grants confined to the exact refs
-// and their lock files, never to all of refs/heads.
+// WritableForTask is what an executor's sandbox may write in the shared
+// .git to commit on the task's branch: GitWritable without its refs/heads/alcove
+// directories, and the branch's own ref, reflog and their lock files. With
+// the directory an executor made branches of its own, and could write other
+// tasks' (2026-12-18). A file grant cannot make a directory, and packing
+// refs removes refs/heads/alcove once no loose ref is left in it, so the
+// branch's directories are made here, at each launch.
 func WritableForTask(info *Info, common string) (GitPaths, error) {
-	g, err := GitWritable(info.Path, common)
-	if err != nil || strings.HasPrefix(info.Branch, "alcove/") || info.Branch == "" {
+	g, err := gitPaths(info.Path, common)
+	if err != nil || info.Branch == "" {
 		return g, err
 	}
 	branch := info.Branch
@@ -279,12 +284,17 @@ func WritableForTask(info *Info, common string) (GitPaths, error) {
 	}
 	for _, dir := range []string{"refs/heads", "logs/refs/heads"} {
 		for _, suffix := range []string{"", ".lock"} {
-			path := filepath.Join(g.Common, dir, branch+suffix)
 			if !safePath(g.Common, dir+"/"+branch+suffix) {
 				return GitPaths{}, errors.New("任务分支路径含链接")
 			}
-			g.Files = append(g.Files, path)
-			g.Paths = append(g.Paths, path)
+		}
+		path := filepath.Join(g.Common, dir, branch)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return GitPaths{}, err
+		}
+		for _, suffix := range []string{"", ".lock"} {
+			g.Files = append(g.Files, path+suffix)
+			g.Paths = append(g.Paths, path+suffix)
 		}
 	}
 	return g, nil

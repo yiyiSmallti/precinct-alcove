@@ -180,6 +180,13 @@ func (d *codeDelivery) orgPublish(ctx context.Context, plugin string, c board.Ca
 	// meanwhile would move the head the record names.
 	d.a.wtMu.Lock()
 	defer d.a.wtMu.Unlock()
+	if err := d.takeBack(plugin, req.WorkspaceID, req.Worktree, info); err != nil {
+		var off *worktree.OffBranchError
+		if errors.As(err, &off) {
+			return finish(sidecar.PublishResult{Reason: "off_branch", Detail: err.Error()})
+		}
+		return sidecar.PublishResult{}, err
+	}
 	head, err := worktree.Head(info)
 	if err != nil {
 		return sidecar.PublishResult{}, err
