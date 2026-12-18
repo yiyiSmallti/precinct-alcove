@@ -24,6 +24,9 @@ import (
 // FileName is the document's name in a bucket and in a Gist.
 const FileName = "alcove-skills.json"
 
+// MediaType is the document's, where a page links to it.
+const MediaType = "application/vnd.alcove-skills+json"
+
 const (
 	format  = "alcove-skills"
 	version = 1

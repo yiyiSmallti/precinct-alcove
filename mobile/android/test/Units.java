@@ -342,8 +342,8 @@ public class Units {
     same(
         Arrays.asList("0.1.10", "0.1.2"),
         AppUpdater.parseTagVersions(
-            "[{\"ref\":\"refs/tags/alcovego-android-v0.1.2\"},{\"ref\":\"refs/tags/v9\"},"
-                + "{\"ref\":\"refs/tags/alcovego-android-v0.1.10\"}]",
+            "[{\"ref\":\"refs/tags/v0.1.2\"},{\"ref\":\"refs/tags/alcovego-android-v9\"},"
+                + "{\"ref\":\"refs/tags/v0.1.10\"}]",
             AppUpdater.TAG_PREFIX));
     JSONObject release =
         obj(

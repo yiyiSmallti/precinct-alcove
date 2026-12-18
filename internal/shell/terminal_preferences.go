@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/termconfig"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
 )
 
 type terminalPreferences struct {
@@ -193,6 +194,7 @@ func (s *Shell) configureTerminal(o *vterm.Options) (started func(*vterm.Termina
 	o.NoBlink = !p.Blink
 	o.Cursor = map[string]vterm.CursorStyle{"bar": vterm.CursorBar, "underline": vterm.CursorUnderline}[p.Cursor]
 	o.Scrollback = p.Scrollback()
+	o.ImageLimit = termimage.StorageLimit
 	o.ScrollMultiplier = vterm.ScrollMultiplier{Precision: p.Scroll, Discrete: 3 * p.Scroll}
 	o.MinimumContrast = p.Contrast
 	// MyGo takes a padding of zero both ways for its own, and a negative

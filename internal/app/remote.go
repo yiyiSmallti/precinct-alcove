@@ -22,6 +22,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -937,7 +938,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return ht.Unwatch(peer.DeviceID, req.WorkspaceID, req.SessionID, req.Gen), nil
 		}
 		if a.Terminals != nil {
-			return a.Terminals.RemoteTerminalWatch(ctx, peer.DeviceID, req.WorkspaceID, req.SessionID, req.Watch)
+			resp, err := a.Terminals.RemoteTerminalWatch(ctx, peer.DeviceID, req.WorkspaceID, req.SessionID, req.Watch)
+			resp.Data = termimage.StripKitty(resp.Data) // as NotifyTerminalFrame
+			return resp, err
 		}
 		if !req.Watch {
 			return mesh.TerminalWatchResponse{WorkspaceID: req.WorkspaceID, SessionID: req.SessionID}, nil

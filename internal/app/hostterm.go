@@ -19,6 +19,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/artifacts"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -414,6 +415,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		opts = vterm.Options{Conn: draftMarked{MarkedConn: marked, d: &t.draft}}
 	}
 	opts.Scrollback = prefs.Scrollback()
+	opts.ImageLimit = termimage.StorageLimit
 	opts.OnNotify = func(title, body string) { t.marks.Notify(title, body) }
 	t.ports = newHostTermPorts(conn)
 	opts.OnExit = func(code int) {
