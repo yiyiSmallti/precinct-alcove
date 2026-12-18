@@ -144,7 +144,8 @@ func TestStackOnTaskPage(t *testing.T) {
 		return lo.pr.pr != nil && up.pr.pr != nil && !lo.pr.busy && !up.pr.busy
 	})
 	tt.Frame()
-	for _, want := range []string{"堆叠", "打地基", "盖二楼", "feat/lower", "下层 PR #3 已合并到 main。", "目标分支改成 main 并合并"} {
+	// Titles are not checked: the page's runtime may rename the tasks.
+	for _, want := range []string{"堆叠", "feat/upper #4", "feat/lower #3", "下层 PR #3 已合并到 main。", "目标分支改成 main 并合并"} {
 		if !tt.HasText(want) {
 			t.Errorf("%q is not on the page; texts: %v", want, tt.Texts())
 		}
