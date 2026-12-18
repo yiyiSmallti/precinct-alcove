@@ -1294,7 +1294,7 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 					s.artifactConfigField(c, pal, tx("API 地址（可选）"), "https://api.github.com", &st.cfgDraft.Gist.APIBaseURL, false, st.cfgBusy, tx("Gist API 地址"))
 					s.artifactConfigField(c, pal, tx("文件名（可选）"), tx("留空按成果标题生成"), &st.cfgDraft.Gist.FileName, false, st.cfgBusy, tx("Gist 文件名"))
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						toggle(c, &st.cfgDraft.Gist.Public)
+						toggle(c, &st.cfgDraft.Gist.Public).Label(tx("公开 Gist"))
 						ui.Text(c, tx("公开 Gist")).FontSize(12.5).TextColor(t.Text)
 						ui.Text(c, tx("不公开的 Gist 也能凭链接查看")).FontSize(11.5).TextColor(pal.subtle)
 					})

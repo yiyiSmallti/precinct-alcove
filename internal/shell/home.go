@@ -483,7 +483,31 @@ func absIn(dir, p string) string {
 func (s *Shell) openPath(ws, path string) { s.openPathAt(ws, path, 0) }
 
 // openPathAt is openPath at a line from 1, unless it is 0.
-func (s *Shell) openPathAt(ws, path string, line int) { s.openFile(ws, path, nil, line) }
+func (s *Shell) openPathAt(ws, path string, line int) {
+	s.leaveBoard(ws)
+	s.openFile(ws, path, nil, line)
+}
+
+// leaveBoard goes from 看板 to the task its preview shows, when a file of
+// that task's workspace opens: the file's tab is in the task's column, which
+// 看板 has none of.
+func (s *Shell) leaveBoard(ws string) {
+	v, id := s.views[ws], ""
+	if v == nil {
+		return
+	}
+	switch s.page {
+	case PageWaiting:
+		if e, ok := s.selectedEntry(s.inboxEntries()); ok && e.ws == ws && e.session != nil {
+			id = e.session.meta.ID
+		}
+	case PageTasks:
+		id, _ = strings.CutPrefix(s.taskSel, "t:"+ws+"/")
+	}
+	if v.tasks[id] != nil {
+		s.openTask(v, id)
+	}
+}
 
 // openPinned is openPath for a file that must stay where pin found it.
 func (s *Shell) openPinned(ws, path string, pin *filePin) { s.openFile(ws, path, pin, 0) }

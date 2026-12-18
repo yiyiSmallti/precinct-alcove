@@ -69,7 +69,7 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 		on := st.Enabled || s.remote.punchConsent
 		prefRow(c, pal, tx("通过 Alcove 服务从外网连接"), punchStatusText(st), func() {
 			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-				if toggle(c, &on).Changed() {
+				if toggle(c, &on).Label(tx("通过 Alcove 服务从外网连接")).Changed() {
 					if on {
 						// Turning it on first shows what the service sees.
 						s.remote.punchConsent = true

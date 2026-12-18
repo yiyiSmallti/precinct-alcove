@@ -282,7 +282,7 @@ func chipButton(c *ui.Context, pal *palette, key any, label string, on bool) ui.
 		Border(1, pal.edge).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case on:
-		e.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45))
+		e.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.45)).Checked(true)
 	case e.Hovered():
 		e.Background(pal.hover)
 	}

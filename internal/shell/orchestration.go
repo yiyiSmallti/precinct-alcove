@@ -438,7 +438,7 @@ func (s *Shell) ShowFile(ws, path string) error {
 	if err := s.ShowSession(ws, ""); err != nil {
 		return err
 	}
-	s.openPath(ws, path)
+	s.openFile(ws, path, nil, 0)
 	return nil
 }
 

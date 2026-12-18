@@ -256,6 +256,9 @@ func (s *Shell) pluginsPageView(c *ui.Context, pal *palette) {
 					ui.Spinner(c)
 				}
 			})
+			if s.planErr != "" {
+				ui.Column(c).MaxWidth(480).Children(func() { errorNote(c, s.planErr) })
+			}
 		})
 		return
 	}

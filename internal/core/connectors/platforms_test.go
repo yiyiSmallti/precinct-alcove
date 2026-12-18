@@ -573,12 +573,13 @@ func TestLongConnectionGoesThroughTheProxy(t *testing.T) {
 			return
 		}
 		w.WriteHeader(200)
-		down, _, err := w.(http.Hijacker).Hijack()
+		down, sent, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			t.Error(err)
 			return
 		}
-		go func() { _, _ = io.Copy(up, down); up.Close() }()
+		// What the client sent before the hijack is in sent, not in down.
+		go func() { _, _ = io.Copy(up, sent); up.Close() }()
 		_, _ = io.Copy(down, up)
 		down.Close()
 	}))

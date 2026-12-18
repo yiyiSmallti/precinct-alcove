@@ -143,6 +143,11 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		case strings.HasPrefix(s.page, pageInbox):
 			name := strings.TrimPrefix(s.page, pageInbox)
 			s.onSheet(c, pal, func() { s.inboxView(c, pal, name) })
+		case s.page == "":
+			// Alcove is starting: what opens first is not known yet (openFirst).
+			s.onSheet(c, pal, func() {
+				ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() { ui.Spinner(c) })
+			})
 		default:
 			s.onSheet(c, pal, func() { s.settingsView(c, pal) })
 		}
