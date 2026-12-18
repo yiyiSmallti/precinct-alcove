@@ -15,7 +15,13 @@ package shell
 // 「卡片标题 · 阿桂」, not the executor; the executor's task page offers
 // 返回 阿桂; its desktop notification does too, and no 已收到新任务
 // or 本轮处理已结束 for the executor reaches the desktop. Denied, the card
-// reads 进行中 again and 阿桂's badge goes.
+// reads 进行中 again and 阿桂's badge goes. Then the daily plugin pushes an
+// org Issue's plan approval onto the panel (tasks.upsert, the host's own
+// handler) with executor bot:agui and 开工/退回: it is 阿桂's, in 待处理
+// (阿桂, 来自 阿桂), on 阿桂's badge and requests, on the board under 阿桂, and
+// its desktop notification reads 「阿桂 · Issue 标题」; Index's line holds
+// none of it. A second one for bot:ghost, no contact, stays the plugin's
+// and Index's.
 //
 // Ways this could pass while the window is wrong, each checked:
 //  1. The count moved to 阿桂 but Index still says 待处理 · 1 (both read).
@@ -29,6 +35,13 @@ package shell
 //     row's 去处理 is 1, 等你 counts 1, the badge's number).
 //  4. The executor's own steps still notify (the desktop's requests are
 //     all kept and listed in the report).
+//  6. The plan approval names 阿桂 in the list but its preview or its
+//     notification still names the plugin (the preview's lines, the
+//     notification's title and the screenshot are read), or it counts on
+//     Index's line as well as 阿桂's (indexWaiting, the badge and the
+//     sidebar's texts are read).
+//  7. Every bot:<id> is taken for a bot's, a missing one too (bot:ghost
+//     must stay on Index's line, under the plugin's name).
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
 // (absolute paths). Writes e2e/report/bot-card-pending.md; with
@@ -54,6 +67,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -147,6 +161,7 @@ func TestBotCardPendingEndToEnd(t *testing.T) {
 	t.Cleanup(a.Close)
 	t.Cleanup(s.inboxSaves.Wait)
 	t.Cleanup(s.saves.pending.Wait)
+	a.OnPanelTasks = s.PanelTasksChanged
 	if err := a.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -431,6 +446,106 @@ func TestBotCardPendingEndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	shot("04-board-after")
+
+	// 8. The daily plugin publishes an org Issue's plan approval as a panel
+	// task run by 阿桂, through the host's handler of its tasks.upsert; and
+	// one for a bot that is no contact here.
+	const issueTitle = "教务系统成绩导出接口改造"
+	plan := sidecar.PanelTask{ID: "issue-gxqt-42-plan", Title: issueTitle, State: "awaiting_start", Origin: "daily", WorkspaceID: ws.ID,
+		Executor: "bot:agui", Detail: "计划：新增导出接口，按学期分页。",
+		Actions: []sidecar.PanelAction{{ID: "start", Label: "开工", Style: "primary"}, {ID: "reject", Label: "退回"}}}
+	ghost := plan
+	ghost.ID, ghost.Title, ghost.Executor = "issue-gxqt-43-plan", "没有这个 Bot 的计划", "bot:ghost"
+	// No daily sidecar runs in this test, so the host greys its tasks as
+	// offline (来源离线); the window reads them as from a running one. The
+	// tasks themselves come from the host's panel as pushed.
+	s.mu.Lock()
+	s.panelTasks = func() []app.PanelTask {
+		list := a.PanelTasks()
+		for i := range list {
+			if list[i].Plugin == dailySource {
+				list[i].Offline = false
+			}
+		}
+		return list
+	}
+	s.mu.Unlock()
+	fatal("daily 插件推来 Issue 的计划确认（executor bot:agui，开工/退回）", func() error {
+		for _, task := range []sidecar.PanelTask{plan, ghost} {
+			if err := a.Sidecars.Services.UpsertTask(dailySource, task); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(), "")
+	fatal("计划确认进了待处理", wait("两条计划确认等你", func() bool { return s.waitingSummary("").n == 2 }), "")
+	s.mu.Lock()
+	s.page = PageTasks
+	ct, _ = s.contact(botPage(home, "agui"))
+	planReqs := s.requestsFor(ct)
+	waitingCards, _ := s.botWork(ct)
+	badge := s.botWaitCount(waitingCards, planReqs)
+	indexSum := s.indexWaiting()
+	var planRow, ghostRow *taskRow
+	rows := s.boardRows()
+	for i := range rows {
+		switch rows[i].key {
+		case "p:" + dailySource + "/" + plan.ID:
+			planRow = &rows[i]
+		case "p:" + dailySource + "/" + ghost.ID:
+			ghostRow = &rows[i]
+		}
+	}
+	pluginName := s.pluginTitle(dailySource)
+	s.mu.Unlock()
+	tt.Frame()
+	planSidebar := shot("06-plan-sidebar")
+	rep.step("计划确认归阿桂：阿桂的请求和徽标各 1，Index 一行只有 bot:ghost 那条；看板上这一行归阿桂", func() error {
+		switch {
+		case len(planReqs) != 1 || planReqs[0].panel == nil || planReqs[0].panel.ID != plan.ID:
+			return fmt.Errorf("阿桂的请求：%+v", planReqs)
+		case badge != 1:
+			return fmt.Errorf("阿桂的徽标 %d", badge)
+		case indexSum.n != 1 || indexSum.first.panel == nil || indexSum.first.panel.ID != ghost.ID:
+			return fmt.Errorf("Index 的份 %d（%s）", indexSum.n, indexSum.first.title)
+		case planRow == nil || planRow.botName != "阿桂":
+			return fmt.Errorf("看板上计划确认一行：%+v", planRow)
+		case ghostRow == nil || ghostRow.botName != pluginName:
+			return fmt.Errorf("看板上 bot:ghost 一行：%+v，插件名 %s", ghostRow, pluginName)
+		case !tt.HasText(issueTitle):
+			return fmt.Errorf("看板上没有计划确认：%v", tt.Texts())
+		}
+		return nil
+	}(), fmt.Sprintf("截图 %s；阿桂徽标 %d，Index 的份 %d（%s），bot:ghost 一行归 %s", planSidebar, badge, indexSum.n, indexSum.first.title, pluginName))
+
+	s.mu.Lock()
+	s.showWaiting()
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click(issueTitle); err != nil {
+		t.Log(err)
+	}
+	tt.Frame()
+	planShot := shot("07-plan-pending")
+	rep.step("待处理：计划确认写阿桂和 Issue 原标题，来自阿桂，带开工和退回", func() error {
+		switch {
+		case !tt.HasText("阿桂") || !tt.HasText(issueTitle):
+			return fmt.Errorf("没写阿桂或 Issue 标题：%v", tt.Texts())
+		case !hasPrefix("来自 阿桂") || hasPrefix("来自 "+pluginName):
+			return fmt.Errorf("预览没写来自阿桂：%v", tt.Texts())
+		case !tt.HasText("开工") || !tt.HasText("退回"):
+			return fmt.Errorf("没有开工、退回：%v", tt.Texts())
+		}
+		return nil
+	}(), "截图 "+planShot)
+	rep.step("桌面通知：计划确认写「阿桂 · Issue 标题」，bot:ghost 那条仍写插件", wait("计划确认的桌面通知", func() bool {
+		var mine, other bool
+		for _, n := range notices() {
+			mine = mine || n.Title == "阿桂 · "+issueTitle && n.Subtitle == "等你确认开工"
+			other = other || n.Title == pluginName && n.Body == ghost.Title
+		}
+		return mine && other
+	}), noticeList(notices()))
 }
 
 // pendingAnswerer is the shell, noting when it is asked and how many

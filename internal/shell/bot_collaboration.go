@@ -110,11 +110,15 @@ type botRequest struct {
 	task *taskView // nil while the window has not loaded the session's task
 	sid  string    // the task's id, or the session's that asks
 	ask  any
+	// panel is a plugin's task of the bot's that waits on a decision
+	// (panelBot), v nil; ask is then its 待处理 key, the same every frame.
+	panel *app.PanelTask
 }
 
 // requestsFor is the approvals and questions waiting on the user of the
 // bot's work (ownerOf): the tasks it dispatched, and the executors its
-// cards started, with their subagents'.
+// cards started, with their subagents'; and the plugins' tasks run by it
+// that wait on a decision (panelBot).
 func (s *Shell) requestsFor(ct app.Contact) []botRequest {
 	if s.isRemote() {
 		return nil
@@ -128,7 +132,7 @@ func (s *Shell) requestsFor(ct app.Contact) []botRequest {
 				sid = t.meta.ID
 			}
 			if o, mine := s.sessionOwner(v, sid, t); mine && botPage(o.ct.Home, o.ct.ID) == page {
-				out = append(out, botRequest{v, t, sid, ask})
+				out = append(out, botRequest{v: v, task: t, sid: sid, ask: ask})
 			}
 		}
 		for _, a := range v.approvals {
@@ -142,6 +146,13 @@ func (s *Shell) requestsFor(ct app.Contact) []botRequest {
 			}
 		}
 	}
+	waiting := s.waitingPanel()
+	for i := range waiting {
+		t := &waiting[i]
+		if o, mine := s.panelBot(t); mine && botPage(o.ct.Home, o.ct.ID) == page {
+			out = append(out, botRequest{sid: t.ID, ask: s.panelEntry(t).key, panel: t})
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].sid < out[j].sid })
 	return out
 }
@@ -149,6 +160,9 @@ func (s *Shell) requestsFor(ct app.Contact) []botRequest {
 // requestTitle names what a request is for on the bot's page: the card its
 // executor carries out, else the task.
 func (s *Shell) requestTitle(r botRequest) string {
+	if r.panel != nil {
+		return r.panel.Title
+	}
 	if it, ok := s.handCard(r.v.ws.ID, r.sid); ok && it.Title != "" {
 		return it.Title
 	}
@@ -160,6 +174,12 @@ func (s *Shell) requestTitle(r botRequest) string {
 
 // requestWho is who carries out the task a request comes from.
 func (s *Shell) requestWho(r botRequest) string {
+	if r.panel != nil {
+		if o, ok := s.panelBot(r.panel); ok {
+			return o.ct.Name
+		}
+		return s.pluginTitle(r.panel.Plugin)
+	}
 	if r.task == nil {
 		return s.runtimeTitleOf(r.v, r.sid)
 	}
@@ -302,6 +322,10 @@ func (s *Shell) botReview(c *ui.Context, pal *palette, ch *botChat, w botWorkVie
 						s.approvalCard(c, pal, r.v, a, nil)
 					case *question:
 						s.questionCard(c, pal, r.v, a, nil)
+					default:
+						if r.panel != nil {
+							s.waitingPanelRow(c, pal, r.panel, true)
+						}
 					}
 				})
 			})

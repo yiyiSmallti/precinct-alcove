@@ -2,6 +2,7 @@ package shell
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -102,8 +103,23 @@ func (s *Shell) viewOf(tk *taskView) *wsView {
 	return nil
 }
 
-// entryOwner is whose work a thing of 待处理 is: its task's owner, or for a
-// workspace card's row of the panel, the bot that took the card.
+// panelBot is the bot a plugin's panel task is for: the daily plugin
+// publishes an org Issue's plan approval with executor bot:<id>, a decision
+// of that bot's work. The bot is a contact of the panel's device, this
+// computer (plugins push the panel here); without one the task stays the
+// plugin's.
+func (s *Shell) panelBot(p *app.PanelTask) (workOwner, bool) {
+	id, ok := strings.CutPrefix(p.Executor, "bot:")
+	if !ok || id == "" || s.App == nil || s.App.Identity == nil {
+		return workOwner{}, false
+	}
+	ct, ok := s.contact(botPage(s.App.Identity.ID, id))
+	return workOwner{ct: ct, known: true}, ok
+}
+
+// entryOwner is whose work a thing of 待处理 is: its task's owner, for a
+// workspace card's row of the panel the bot that took the card, and for a
+// plugin's task run by a bot (panelBot) that bot.
 func (s *Shell) entryOwner(e inboxEntry) (workOwner, bool) {
 	if e.session != nil {
 		v := s.views[e.ws]
@@ -124,6 +140,8 @@ func (s *Shell) entryOwner(e inboxEntry) (workOwner, bool) {
 				return s.cardOwner(it), true
 			}
 		}
+	} else if p != nil {
+		return s.panelBot(p)
 	}
 	return workOwner{}, false
 }
@@ -149,7 +167,7 @@ func (s *Shell) ownedBy(e *inboxEntry, o workOwner) {
 	switch {
 	case o.card != nil && o.card.Title != "" && o.card.Title != e.title:
 		e.task = o.card.Title
-	case o.card != nil:
+	case o.card != nil, e.panel != nil:
 		e.task = o.ct.Name
 	}
 }
@@ -298,11 +316,15 @@ func (s *Shell) boardItems() []app.BoardItem {
 }
 
 // botWaitCount is a bot's badge: each request of its work waiting on the
-// user, and each of its cards that waits on them for anything else (a
-// question of the card's own, a plan or a terminal step of its executors).
+// user (a plugin's decision of its work among them), and each of its cards
+// that waits on them for anything else (a question of the card's own, a
+// plan or a terminal step of its executors).
 func (s *Shell) botWaitCount(waiting []app.BoardItem, reqs []botRequest) int {
 	asked := map[string]bool{}
 	for _, r := range reqs {
+		if r.v == nil {
+			continue
+		}
 		if it, ok := s.handCard(r.v.ws.ID, r.sid); ok {
 			asked[it.ID] = true
 		}

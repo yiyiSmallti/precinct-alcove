@@ -92,12 +92,17 @@ func (s *Shell) notePanelTasks() {
 			}
 			// The title is read under s.mu: plugins and the SOUL change under
 			// it. A workspace card's row is the bot's that took the card.
+			// So is a plugin's task the bot runs (panelBot): the bot and the
+			// task's own title, then what it waits on.
 			e := s.panelEntry(&t)
-			title := s.pluginTitle(t.Plugin)
+			title, body := s.pluginTitle(t.Plugin), plainText(t.Title, 200)
 			if o, ok := s.entryOwner(e); ok && o.ofBot() {
-				title = o.ct.Name
+				title = o.ct.Name + " · " + clipRunes(plainText(t.Title, 200), 40)
+				if d := plainText(t.Detail, 200); d != "" {
+					body = d
+				}
 			}
-			fresh = append(fresh, note{title, what, plainText(t.Title, 200), e.key})
+			fresh = append(fresh, note{title, what, body, e.key})
 		}
 	}
 	s.panelSeen = now
@@ -258,6 +263,9 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icPuzzle).Size(12, 12).TextColor(th.TextMuted)
 			src := tx("来自 ") + s.pluginTitle(task.Plugin)
+			if o, ok := s.panelBot(task); ok {
+				src = tx("来自 ") + o.ct.Name
+			}
 			if v := s.views[task.WorkspaceID]; v != nil {
 				src += " · " + v.ws.Name
 			}

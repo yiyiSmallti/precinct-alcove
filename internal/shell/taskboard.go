@@ -172,9 +172,14 @@ func (s *Shell) taskRows() []taskRow {
 		} else if b := s.face(plugin); b != nil {
 			face = func(c *ui.Context, size float32) { avatar(c, b, size) }
 		}
+		name := s.pluginTitle(plugin)
+		// A plugin's task a bot runs (executor bot:<id>) is the bot's row.
+		if o, ok := s.panelBot(&t); ok {
+			name, face = o.ct.Name, s.ownerFace(o)
+		}
 		m := panelTaskMark(t.State)
 		out = append(out, taskRow{
-			key: "p:" + t.Plugin + "/" + t.ID, id: t.ID, title: t.Title, botName: s.pluginTitle(plugin), face: face,
+			key: "p:" + t.Plugin + "/" + t.ID, id: t.ID, title: t.Title, botName: name, face: face,
 			ws: t.WorkspaceID, wsName: workspaceName(t.WorkspaceID), panel: &t, updated: t.UpdatedAt,
 			mark: m, state: panelStateWord(t.State), group: groupOf(m, panelStateWord(t.State)), body: t.Detail,
 		})
