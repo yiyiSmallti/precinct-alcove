@@ -146,7 +146,7 @@ func (s *Shell) settingCommands() []command {
 		"executors runtimes agents",
 		"general other",
 		"devices remote hosts",
-		"usage tokens",
+		"任务 按天 按工作区 这台设备 usage tokens",
 		"notifications alerts",
 		"shortcuts keybindings keyboard",
 		"terminal shell",
@@ -155,7 +155,7 @@ func (s *Shell) settingCommands() []command {
 		"workspace branch git project issue",
 	}
 	for i, t := range tabs {
-		add(i, "", "", t.label, strings.TrimSpace(t.about+" "+pageAliases[i]))
+		add(i, "", "", t.label, pageAliases[i])
 	}
 	row := func(tab int, fold, title, keywords string) { add(tab, fold, title, title, keywords) }
 
@@ -164,15 +164,15 @@ func (s *Shell) settingCommands() []command {
 	row(tabLook, "", tx("主题色"), "强调色 自定义 颜色 accent color")
 	row(tabLook, "", tx("浅色主题"), "主题 浅色 light theme")
 	row(tabLook, "", tx("深色主题"), "主题 深色 暗色 dark theme")
-	row(tabLook, "", tx("导入与导出"), "主题 导入 导出 导入主题 导出主题 JSON VS Code Warp import export theme")
+	row(tabLook, "", tx("导入与导出"), "主题 导入 导出 导入主题 导出主题 JSON JSONC YAML VS Code Warp import export theme")
 	row(tabLook, "", tx("界面语言"), "语言 简体中文 English 跟随系统 language locale interface")
 	row(tabLook, "", tx("界面大小"), "显示 缩放 字号 zoom size")
 	row(tabLook, "", tx("界面密度"), "显示 紧凑 标准 宽松 density compact roomy")
-	row(tabLook, "", tx("窗口材质"), "显示 透明 毛玻璃 不透明 material vibrancy window")
-	row(tabLook, "", tx("减少动效"), "显示 动画 动效 动态效果 motion animation reduce")
+	row(tabLook, "", tx("窗口材质"), "显示 透明 毛玻璃 不透明 关闭后使用不透明窗口 material vibrancy window")
+	row(tabLook, "", tx("减少动效"), "显示 动画 动效 动态效果 停用界面动画 motion animation reduce")
 	row(tabLook, "", tx("实时预览"), "字体与动效 预览 主题 外观 preview")
 	add(tabLook, "look:more", "look:more", tx("字体与动效"), "字体 动效 代码字体 字体与动效 font typography")
-	row(tabLook, "look:more", tx("代码字体"), "字体与动效 等宽 font mono code")
+	row(tabLook, "look:more", tx("代码字体"), "字体与动效 等宽 终端 diff 代码区块 font mono code")
 	row(tabLook, "look:more", tx("界面字体"), "字体 界面 font ui")
 	row(tabLook, "look:more", tx("聊天字体"), "字体 聊天 font chat")
 	row(tabLook, "look:more", tx("编辑器字体"), "字体 编辑器 font editor")
@@ -473,7 +473,7 @@ func (s *Shell) settingCommands() []command {
 	row(tabNotifications, "", tx("测试通知"), "通知 测试 发送测试通知 test notification")
 
 	// 快捷键
-	add(tabShortcuts, "", "窗口快捷键", tx("窗口快捷键"), "快捷键 键盘 shortcut keybinding")
+	add(tabShortcuts, "", "窗口快捷键", tx("窗口快捷键"), "快捷键 键盘 录制 keybindings.json 数据目录 shortcut keybinding")
 	for _, d := range windowShortcuts {
 		add(tabShortcuts, "", "shortcut:"+d.id, tx(d.title), "按键 录制 禁用 重置 shortcut keybinding "+d.id+" "+s.shortcutHint(d.id))
 	}

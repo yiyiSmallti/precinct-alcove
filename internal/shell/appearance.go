@@ -223,8 +223,8 @@ func (s *Shell) appearanceThemeSelectRow(c *ui.Context, pal *palette, label stri
 
 func (s *Shell) appearanceThemeFileRow(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	prefRow(c, pal, tx("导入与导出"), "Alcove JSON、VS Code JSONC、Warp YAML/JSON", func() {
-		ui.Column(c).Gap(8).Children(func() {
+	prefRow(c, pal, tx("导入与导出"), "", func() {
+		ui.Column(c).Gap(8).AlignItems(ui.End).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				if smallUsableButton(c, btnSecondary, tx("导入主题"), !s.appearanceUI.importing).Clicked() {
 					s.importTheme()
@@ -492,7 +492,7 @@ func (s *Shell) appearanceDisplayRows(c *ui.Context, pal *palette) {
 			s.setAppearance(ap)
 		}
 	})
-	prefRow(c, pal, tx("窗口材质"), tx("关闭后使用不透明窗口"), func() {
+	prefRow(c, pal, tx("窗口材质"), "", func() {
 		on := s.settings.Appearance.WindowMaterial != materialOff
 		if toggle(c, &on).Label(tx("使用窗口材质")).Changed() {
 			ap := s.settings.Appearance
@@ -505,7 +505,7 @@ func (s *Shell) appearanceDisplayRows(c *ui.Context, pal *palette) {
 			s.setAppearance(ap)
 		}
 	})
-	prefRow(c, pal, tx("减少动效"), tx("停用界面动画和动态效果"), func() {
+	prefRow(c, pal, tx("减少动效"), "", func() {
 		on := s.settings.Appearance.ReduceMotion
 		if toggle(c, &on).Label(tx("启用减少动效")).Changed() {
 			ap := s.settings.Appearance
@@ -562,7 +562,7 @@ func (s *Shell) appearanceChatRows(c *ui.Context, pal *palette) {
 			s.appearanceUI.chatSize, s.appearanceUI.chatSizeSync = float64(want), want
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			sl := ui.SliderBase(c, &s.appearanceUI.chatSize, chatSizeMin, chatSizeMax).Step(1).Width(220).Height(24).Label(tx("聊天字号"))
+			sl := ui.Slider(c, &s.appearanceUI.chatSize, chatSizeMin, chatSizeMax).Step(1).Width(220).Label(tx("聊天字号"))
 			if sl.Changed() {
 				v := int(math.Round(s.appearanceUI.chatSize))
 				v = min(max(v, chatSizeMin), chatSizeMax)
@@ -591,7 +591,7 @@ func (s *Shell) appearanceChatRows(c *ui.Context, pal *palette) {
 			s.appearanceUI.chatLead, s.appearanceUI.chatLeadSync = float64(want), want
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			sl := ui.SliderBase(c, &s.appearanceUI.chatLead, chatLeadMin, chatLeadMax).Step(0.05).Width(220).Height(24).Label(tx("聊天行高"))
+			sl := ui.Slider(c, &s.appearanceUI.chatLead, chatLeadMin, chatLeadMax).Step(0.05).Width(220).Label(tx("聊天行高"))
 			if sl.Changed() {
 				v := float32(math.Round(s.appearanceUI.chatLead*100)) / 100
 				v = min(max(v, float32(chatLeadMin)), float32(chatLeadMax))
@@ -661,7 +661,7 @@ func (s *Shell) appearancePreview(c *ui.Context, pal *palette) {
 	ap := s.settings.Appearance
 	active, _ := appearanceTheme(ap, s.settings.CustomThemes, t.Dark)
 	activeEditor := appearanceEditorTheme(ap, s.settings.CustomThemes, t.Dark, active)
-	ui.Column(c).Key("appearance-preview").Padding(12, 16).Gap(8).Children(func() {
+	ui.Column(c).Key("appearance-preview").Padding(12, 0).Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx(active.Name)).FontSize(12.5).FontWeight(600)
 			mode := tx("浅色")

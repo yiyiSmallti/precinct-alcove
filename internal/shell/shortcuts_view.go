@@ -144,17 +144,20 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 			}
 		}
 	}
-	segmentTrack(c, pal, "keys-filter", func() {
-		for i, f := range shortcutFilters {
-			if segment(c, pal, i, fmt.Sprintf(tx("只看%s"), tx(f.label)), fmt.Sprintf("%s %d", tx(f.label), counts[i]), i == st.filter) {
-				st.filter = i
+	// In a row of its own, so the track is as long as its choices.
+	ui.Row(c).Children(func() {
+		segmentTrack(c, pal, "keys-filter", func() {
+			for i, f := range shortcutFilters {
+				if segment(c, pal, i, fmt.Sprintf(tx("只看%s"), tx(f.label)), fmt.Sprintf("%s %d", tx(f.label), counts[i]), i == st.filter) {
+					st.filter = i
+				}
 			}
-		}
+		})
 	})
 	settingsGroup(c, pal, tx("窗口快捷键"), func() {
 		for _, d := range rows {
 			keys := st.bindings(d)
-			row := ui.Column(c).Key("shortcut:"+d.id).Gap(4).Padding(8, 12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+			row := ui.Column(c).Key("shortcut:"+d.id).Gap(4).Padding(8, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 			revealSetting(c, pal, row, "shortcut:"+d.id)
 			row.Children(func() {
 				update := func(next []chord) {
@@ -202,8 +205,7 @@ func (s *Shell) shortcutSettings(c *ui.Context, pal *palette) {
 			})
 		}
 		if len(rows) == 0 {
-			ui.Text(c, tx("没有匹配的快捷键")).FontSize(13).Padding(12).TextColor(pal.subtle)
+			ui.Text(c, tx("没有匹配的快捷键")).FontSize(13).Padding(12, 0).TextColor(pal.subtle)
 		}
 	})
-	ui.Text(c, tx("点击按键重新录制。更改只用于当前系统，保存在数据目录的 keybindings.json 中，其他系统的按键写在 platforms 里。直接改文件后，点上方的重新读取生效。")).FontSize(12).TextColor(pal.subtle)
 }

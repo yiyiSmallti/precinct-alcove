@@ -50,7 +50,7 @@ func typeInto(t *testing.T, tt *ui.Tester, click func(string), label, text strin
 	click(label)
 	row, _ := tt.Find(label)
 	fields, _ := tt.Find("终端字重")
-	tt.ClickAt(fields.X+20, row.Y+row.H/2)
+	tt.ClickAt(fields.X+fields.W-20, row.Y+row.H/2)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(text)

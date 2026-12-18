@@ -159,3 +159,27 @@ func assertIndexTargetsHighlight(t *testing.T, settle func(*Shell)) {
 		t.Fatal("no setting row targets were checked")
 	}
 }
+
+// The pages say nothing under a setting's name, so the words people knew a
+// setting by are kept for the search alone.
+func TestSettingsSearchKeepsUnshownWords(t *testing.T) {
+	s, _ := newShell(t)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for query, want := range map[string]string{
+		"按工作区":             "用量",
+		"YAML":             "导入与导出",
+		"不透明窗口":            "窗口材质",
+		"停用界面动画":           "减少动效",
+		"diff 代码区块":        "代码字体",
+		"keybindings.json": "窗口快捷键",
+	} {
+		found := false
+		for _, cmd := range matchCommands(s.settingCommands(), query) {
+			found = found || cmd.title == want
+		}
+		if !found {
+			t.Errorf("searching %q does not find %q", query, want)
+		}
+	}
+}
