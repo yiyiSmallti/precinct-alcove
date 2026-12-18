@@ -487,16 +487,17 @@ final class Remote implements Closeable {
     }
   }
 
-  JSONObject call(String method, JSONObject params) throws Exception {
-    if (demo != null)
-      synchronized (demo) {
-        return demo.call(method, params);
-      }
-    long id;
-    CompletableFuture<JSONObject> waiter = new CompletableFuture<>();
+  // Sends a request whose answer nobody waits for; the reader drops it.
+  void post(String method, JSONObject params) throws Exception {
+    if (demo != null) call(method, params);
+    else send(method, params, null);
+  }
+
+  private long send(String method, JSONObject params, CompletableFuture<JSONObject> waiter)
+      throws Exception {
     synchronized (sendLock) {
       if (closed) throw new IOException(tr("连接已断开或超时，请重连后确认操作结果"));
-      id = ++request;
+      long id = ++request;
       byte[] data =
           bytes(
               obj(
@@ -509,7 +510,7 @@ final class Remote implements Closeable {
                       "params",
                       params)
                   + "\n");
-      pending.put(id, waiter);
+      if (waiter != null) pending.put(id, waiter);
       try {
         for (int off = 0; off < data.length; off += 32768)
           write(
@@ -520,12 +521,22 @@ final class Remote implements Closeable {
                   Arrays.copyOfRange(data, off, Math.min(data.length, off + 32768)),
                   null));
       } catch (Exception e) {
-        pending.remove(id, waiter);
+        if (waiter != null) pending.remove(id, waiter);
         if (!closed) log(desktop, ConnectionLog.LOST, method + " " + why(e));
         close();
         throw e;
       }
+      return id;
     }
+  }
+
+  JSONObject call(String method, JSONObject params) throws Exception {
+    if (demo != null)
+      synchronized (demo) {
+        return demo.call(method, params);
+      }
+    CompletableFuture<JSONObject> waiter = new CompletableFuture<>();
+    long id = send(method, params, waiter);
     JSONObject reply;
     long asked = System.nanoTime();
     try {

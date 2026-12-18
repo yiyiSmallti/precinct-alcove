@@ -1,0 +1,486 @@
+import CoreGraphics
+import Foundation
+
+/// Where the computer's picture sits on the phone: fitted, or enlarged so that
+/// part of it hangs over the edges. The Android app's ScreenTouch.java follows
+/// the same rules.
+public struct ScreenViewport: Equatable, Sendable {
+    public enum Fit: Equatable, Sendable { case whole, fill, custom }
+
+    /// The computer's picture, in its own points.
+    public private(set) var content: CGSize
+    /// The part of the phone's screen free of bars and the keyboard.
+    public private(set) var area: CGRect
+    /// Phone points per picture point.
+    public private(set) var scale: CGFloat = 1
+    public private(set) var origin: CGPoint = .zero
+    public private(set) var fit: Fit
+
+    public init(content: CGSize, area: CGRect) {
+        self.content = content
+        self.area = area
+        fit = Self.startingFit(area)
+        show(fit)
+    }
+
+    /// A phone held upright would show a whole desktop too small to read.
+    static func startingFit(_ area: CGRect) -> Fit { area.height > area.width ? .fill : .whole }
+
+    public var frame: CGRect {
+        CGRect(x: origin.x, y: origin.y, width: content.width * scale, height: content.height * scale)
+    }
+
+    private var usable: Bool { content.width > 0 && content.height > 0 && area.width > 0 && area.height > 0 }
+    public var wholeScale: CGFloat { usable ? min(area.width / content.width, area.height / content.height) : 1 }
+    public var fillScale: CGFloat { usable ? max(area.width / content.width, area.height / content.height) : 1 }
+    public var maxScale: CGFloat { max(fillScale * 1.5, wholeScale * 4, 2) }
+
+    public var overflowsX: Bool { frame.width > area.width + 1 }
+    public var overflowsY: Bool { frame.height > area.height + 1 }
+
+    /// Shows the whole picture, or enough of it to leave no black bars,
+    /// keeping what is in the middle there.
+    public mutating func show(_ fit: Fit) {
+        guard usable else { return }
+        let middle = normalized(CGPoint(x: area.midX, y: area.midY))
+        self.fit = fit
+        switch fit {
+        case .whole: scale = wholeScale
+        case .fill: scale = fillScale
+        case .custom: break
+        }
+        place(middle, at: CGPoint(x: area.midX, y: area.midY))
+    }
+
+    public mutating func resize(content: CGSize) {
+        guard content != self.content else { return }
+        self.content = content
+        fit = Self.startingFit(area)
+        show(fit)
+    }
+
+    /// Turning the phone starts over with what suits the new shape. With the
+    /// keyboard up the picture keeps its size and can be panned instead.
+    public mutating func resize(area: CGRect, keyboard: Bool = false) {
+        guard area != self.area else { return }
+        let turned = !usable || abs(area.width - self.area.width) > 1
+        self.area = area
+        if turned { fit = Self.startingFit(area) }
+        if turned || !keyboard, fit != .custom {
+            show(fit)
+        } else {
+            clamp()
+        }
+    }
+
+    public mutating func zoom(by factor: CGFloat, around p: CGPoint) {
+        guard usable, factor > 0 else { return }
+        let next = min(maxScale, max(wholeScale, scale * factor))
+        guard next != scale else { return }
+        origin = CGPoint(x: p.x - (p.x - origin.x) * next / scale, y: p.y - (p.y - origin.y) * next / scale)
+        scale = next
+        fit = next == wholeScale ? .whole : .custom
+        clamp()
+    }
+
+    public mutating func pan(_ dx: CGFloat, _ dy: CGFloat) {
+        origin.x += dx
+        origin.y += dy
+        clamp()
+    }
+
+    /// Moves the picture just enough to bring a spot of it off the edges.
+    public mutating func reveal(_ n: CGPoint, margin: CGFloat = 56) {
+        let p = point(n)
+        let m = min(margin, area.width / 3, area.height / 3)
+        let safe = area.insetBy(dx: m, dy: m)
+        pan(min(max(p.x, safe.minX), safe.maxX) - p.x, min(max(p.y, safe.minY), safe.maxY) - p.y)
+    }
+
+    /// A phone point as a fraction of the picture, held to its edges.
+    public func normalized(_ p: CGPoint) -> CGPoint {
+        let f = frame
+        guard f.width > 0, f.height > 0 else { return CGPoint(x: 0.5, y: 0.5) }
+        return CGPoint(x: min(1, max(0, (p.x - f.minX) / f.width)), y: min(1, max(0, (p.y - f.minY) / f.height)))
+    }
+
+    public func point(_ n: CGPoint) -> CGPoint {
+        CGPoint(x: origin.x + n.x * frame.width, y: origin.y + n.y * frame.height)
+    }
+
+    private mutating func place(_ n: CGPoint, at p: CGPoint) {
+        origin = CGPoint(x: p.x - n.x * frame.width, y: p.y - n.y * frame.height)
+        clamp()
+    }
+
+    private mutating func clamp() {
+        func held(_ at: CGFloat, _ size: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            size <= high - low ? (low + high - size) / 2 : min(low, max(high - size, at))
+        }
+        origin = CGPoint(x: held(origin.x, frame.width, area.minX, area.maxX),
+                         y: held(origin.y, frame.height, area.minY, area.maxY))
+    }
+}
+
+/// Turns fingers on the phone into mouse events on the computer.
+///
+/// Direct: a tap clicks where it lands; one finger pans an enlarged picture
+/// and scrolls the computer in the direction the picture does not overflow.
+/// Trackpad: one finger moves the pointer and a tap clicks at the pointer.
+/// Both: two fingers scroll or pinch, a two-finger tap or a long press is a
+/// right click, and a long press that then moves drags with the button down.
+public struct ScreenTouch: Sendable {
+    public enum Mode: String, Sendable { case direct, trackpad }
+
+    private enum Phase: Equatable {
+        case idle
+        case pressed, panning, scrolling, pointing
+        case held, dragging
+        case twoPressed, twoScrolling, pinching
+        /// Waits for every finger to lift before listening again.
+        case spent
+    }
+
+    public var viewport: ScreenViewport
+    public var mode: Mode
+    /// The pointer, as a fraction of the picture.
+    public private(set) var cursor = CGPoint(x: 0.5, y: 0.5) {
+        didSet { knowsPointer = true }
+    }
+    /// The computer does not say where its pointer is; this becomes true with
+    /// the first move made from here.
+    public private(set) var knowsPointer = false
+
+    private var phase = Phase.idle
+    private var start = CGPoint.zero
+    private var last = CGPoint.zero
+    private var startedAt: TimeInterval = 0
+    private var movedAt: TimeInterval = 0
+    private var spread: CGFloat = 0
+    private var velocity = CGVector.zero
+    private var tappedAt: (point: CGPoint, time: TimeInterval)?
+
+    private enum Glide { case pan, scroll }
+    private var glide: Glide?
+    private var glidedAt: TimeInterval = 0
+
+    static let slop: CGFloat = 8
+    static let holdAfter: TimeInterval = 0.42
+
+    public init(viewport: ScreenViewport, mode: Mode) {
+        self.viewport = viewport
+        self.mode = mode
+    }
+
+    /// Whether a long press took hold, for a tap on the user's finger.
+    public var isHolding: Bool { phase == .held || phase == .dragging }
+    public var isTouching: Bool { phase != .idle }
+    /// Whether tick has something to wait for.
+    public var needsTick: Bool { phase == .pressed || glide != nil }
+
+    public mutating func began(_ fingers: [CGPoint], at time: TimeInterval) -> [ScreenInputRequest] {
+        let caught = glide != nil
+        glide = nil
+        switch (phase, fingers.count) {
+        case (.idle, 1):
+            // A finger that stops a glide only stops it; it may still drag.
+            phase = .pressed
+            startedAt = caught ? -.infinity : time
+            begin(fingers[0], time)
+        case (.idle, 2), (.pressed, 2), (.panning, 2), (.scrolling, 2), (.pointing, 2):
+            startedAt = phase == .idle || phase == .pressed ? time : -.infinity
+            phase = .twoPressed
+            spread = Self.spread(fingers)
+            begin(Self.middle(fingers), time)
+        case (.held, _), (.dragging, _):
+            break
+        default:
+            phase = .spent
+        }
+        return []
+    }
+
+    public mutating func moved(_ fingers: [CGPoint], at time: TimeInterval) -> [ScreenInputRequest] {
+        guard !fingers.isEmpty else { return [] }
+        let two = fingers.count == 2
+        switch phase {
+        case .pressed:
+            let p = fingers[0]
+            guard Self.distance(p, start) > Self.slop else { return [] }
+            let sideways = abs(p.x - start.x) > abs(p.y - start.y)
+            if mode == .trackpad {
+                phase = .pointing
+            } else if sideways ? viewport.overflowsX : viewport.overflowsY {
+                phase = .panning
+            } else {
+                phase = .scrolling
+                begin(p, time)
+                return point(at: start)
+            }
+            begin(p, time)
+            return []
+        case .panning:
+            let d = follow(fingers[0], time)
+            viewport.pan(d.dx, d.dy)
+            return []
+        case .scrolling:
+            return scroll(follow(fingers[0], time))
+        case .pointing:
+            movePointer(follow(fingers[0], time))
+            return [mouse("move")]
+        case .held:
+            guard Self.distance(fingers[0], start) > Self.slop else { return [] }
+            phase = .dragging
+            let down = [mouse("move"), mouse("leftDown")]
+            drag(to: fingers[0], time)
+            return down + [mouse("leftDrag")]
+        case .dragging:
+            drag(to: fingers[0], time)
+            return [mouse("leftDrag")]
+        case .twoPressed where two:
+            let middle = Self.middle(fingers), now = Self.spread(fingers)
+            if abs(now - spread) > Self.slop * 1.5 {
+                phase = .pinching
+                spread = now
+                begin(middle, time)
+            } else if Self.distance(middle, start) > Self.slop {
+                phase = .twoScrolling
+                let at = start
+                begin(middle, time)
+                return mode == .direct ? point(at: at) : []
+            }
+            return []
+        case .twoScrolling where two:
+            return scroll(follow(Self.middle(fingers), time))
+        case .pinching where two:
+            let middle = Self.middle(fingers), now = Self.spread(fingers)
+            let d = follow(middle, time)
+            viewport.pan(d.dx, d.dy)
+            if spread > 1 { viewport.zoom(by: now / spread, around: middle) }
+            spread = now
+            return []
+        default:
+            return []
+        }
+    }
+
+    /// Takes a finger lifting; left counts those still down.
+    public mutating func ended(left: Int, at time: TimeInterval) -> [ScreenInputRequest] {
+        // Extra fingers do not matter to a press that took hold.
+        if isHolding, left > 0 { return [] }
+        let was = phase
+        phase = left == 0 ? .idle : .spent
+        switch was {
+        case .pressed:
+            return startedAt == -.infinity ? [] : tap(time)
+        case .held:
+            return click("right")
+        case .dragging:
+            return [mouse("leftUp")]
+        case .twoPressed:
+            guard time - startedAt < Self.holdAfter else { return [] }
+            return (mode == .direct ? point(at: start) : []) + click("right")
+        case .panning:
+            launch(.pan, time)
+        case .scrolling, .twoScrolling:
+            launch(.scroll, time)
+        default:
+            break
+        }
+        return []
+    }
+
+    /// Ends whatever was going on without clicking, letting go of the button.
+    public mutating func cancelled() -> [ScreenInputRequest] {
+        let was = phase
+        phase = .idle
+        glide = nil
+        return was == .dragging ? [mouse("leftUp")] : []
+    }
+
+    /// Moves on what happens without a finger moving: a long press taking
+    /// hold, and a picture or page gliding on after a flick.
+    public mutating func tick(at time: TimeInterval) -> [ScreenInputRequest] {
+        if phase == .pressed, startedAt != -.infinity, time - startedAt >= Self.holdAfter {
+            phase = .held
+            return mode == .direct ? point(at: start) : []
+        }
+        guard let glide else { return [] }
+        let dt = min(0.05, max(0, time - glidedAt))
+        glidedAt = time
+        let d = CGVector(dx: velocity.dx * dt, dy: velocity.dy * dt)
+        let slow = CGFloat(exp(-2.6 * dt))
+        velocity = CGVector(dx: velocity.dx * slow, dy: velocity.dy * slow)
+        if hypot(velocity.dx, velocity.dy) < 24 { self.glide = nil }
+        switch glide {
+        case .pan:
+            let before = viewport.origin
+            viewport.pan(d.dx, d.dy)
+            if dt > 0, viewport.origin == before { self.glide = nil }
+            return []
+        case .scroll:
+            return scroll(d)
+        }
+    }
+
+    public mutating func showPointer() {
+        if knowsPointer { viewport.reveal(cursor) }
+    }
+
+    // MARK: Steps
+
+    private mutating func begin(_ p: CGPoint, _ time: TimeInterval) {
+        start = p
+        last = p
+        movedAt = time
+        velocity = .zero
+    }
+
+    private mutating func follow(_ p: CGPoint, _ time: TimeInterval) -> CGVector {
+        let d = CGVector(dx: p.x - last.x, dy: p.y - last.y)
+        let dt = time - movedAt
+        if dt > 0 {
+            let fresh: CGFloat = dt > 0.1 ? 1 : 0.6
+            velocity = CGVector(dx: velocity.dx * (1 - fresh) + d.dx / dt * fresh,
+                                dy: velocity.dy * (1 - fresh) + d.dy / dt * fresh)
+            movedAt = time
+        }
+        last = p
+        return d
+    }
+
+    private mutating func launch(_ kind: Glide, _ time: TimeInterval) {
+        guard time - movedAt < 0.08, hypot(velocity.dx, velocity.dy) > 120 else { return }
+        glide = kind
+        glidedAt = time
+    }
+
+    private mutating func tap(_ time: TimeInterval) -> [ScreenInputRequest] {
+        var out: [ScreenInputRequest] = []
+        if mode == .direct {
+            // Fingers land less exactly than a mouse: the second tap of a
+            // double click counts as the same spot.
+            let again = tappedAt.map { time - $0.time < 0.4 && Self.distance($0.point, start) < 28 } ?? false
+            if !again { out = point(at: start) }
+        } else {
+            out = [mouse("move")]
+        }
+        tappedAt = (start, time)
+        return out + click("left")
+    }
+
+    private mutating func drag(to p: CGPoint, _ time: TimeInterval) {
+        let d = follow(p, time)
+        if mode == .trackpad {
+            movePointer(d)
+        } else {
+            cursor = viewport.normalized(p)
+        }
+    }
+
+    /// Slow fingers move the pointer less than they travel and quick ones more.
+    private mutating func movePointer(_ d: CGVector) {
+        let speed = hypot(velocity.dx, velocity.dy)
+        let gain = min(2.2, 0.8 + speed / 600)
+        let f = viewport.frame
+        guard f.width > 0, f.height > 0 else { return }
+        cursor = CGPoint(x: min(1, max(0, cursor.x + d.dx * gain / f.width)),
+                         y: min(1, max(0, cursor.y + d.dy * gain / f.height)))
+        viewport.reveal(cursor)
+    }
+
+    private mutating func point(at p: CGPoint) -> [ScreenInputRequest] {
+        cursor = viewport.normalized(p)
+        return [mouse("move")]
+    }
+
+    private func mouse(_ kind: String) -> ScreenInputRequest {
+        ScreenInputRequest(kind: kind, x: cursor.x, y: cursor.y)
+    }
+
+    private func click(_ button: String) -> [ScreenInputRequest] { [mouse(button + "Down"), mouse(button + "Up")] }
+
+    /// The computer's page follows the finger, whatever the zoom.
+    private func scroll(_ d: CGVector) -> [ScreenInputRequest] {
+        guard viewport.scale > 0, d.dx != 0 || d.dy != 0 else { return [] }
+        return [ScreenInputRequest(kind: "scroll", deltaX: d.dx / viewport.scale, deltaY: d.dy / viewport.scale)]
+    }
+
+    private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+    private static func spread(_ f: [CGPoint]) -> CGFloat { distance(f[0], f[1]) }
+    private static func middle(_ f: [CGPoint]) -> CGPoint { CGPoint(x: (f[0].x + f[1].x) / 2, y: (f[0].y + f[1].y) / 2) }
+}
+
+/// Thins out the moves and scrolls of a finger, which come faster than the
+/// computer can show them, without holding back or overtaking a click.
+public struct ScreenInputPacer: Sendable {
+    public static let interval: TimeInterval = 1.0 / 60
+
+    private var waiting: ScreenInputRequest?
+    private var sentAt: TimeInterval = -.infinity
+    private var owedX = 0.0, owedY = 0.0
+
+    public init() {}
+
+    public var isWaiting: Bool { waiting != nil }
+
+    /// Takes an event and returns what to send now, in order.
+    public mutating func push(_ req: ScreenInputRequest, at time: TimeInterval) -> [ScreenInputRequest] {
+        var out: [ScreenInputRequest] = []
+        guard ["move", "leftDrag", "scroll"].contains(req.kind) else {
+            if let w = take() { out.append(w) }
+            return out + [req]
+        }
+        if let w = waiting, w.kind != req.kind, let w = take(w) { out.append(w) }
+        if req.kind == "scroll" {
+            owedX += req.deltaX ?? 0
+            owedY += req.deltaY ?? 0
+        }
+        waiting = req
+        return out + flush(at: time)
+    }
+
+    /// Returns the event held back, once its time has come.
+    public mutating func flush(at time: TimeInterval) -> [ScreenInputRequest] {
+        guard waiting != nil, time - sentAt >= Self.interval * 0.9 else { return [] }
+        guard let w = take() else { return [] }
+        sentAt = time
+        return [w]
+    }
+
+    private mutating func take(_ w: ScreenInputRequest? = nil) -> ScreenInputRequest? {
+        guard let w = w ?? waiting else { return nil }
+        waiting = nil
+        guard w.kind == "scroll" else { return w }
+        // The computer scrolls by whole points; keep the rest for the next.
+        let x = owedX.rounded(.towardZero), y = owedY.rounded(.towardZero)
+        owedX -= x
+        owedY -= y
+        return x == 0 && y == 0 ? nil : ScreenInputRequest(kind: "scroll", deltaX: x, deltaY: y, modifiers: w.modifiers)
+    }
+}
+
+/// Key codes of a US keyboard, for shortcuts such as ⌘C.
+public enum MacKey {
+    public static let returnKey: UInt16 = 36, tab: UInt16 = 48, delete: UInt16 = 51, escape: UInt16 = 53
+    public static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+
+    private static let codes: [Character: UInt16] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
+        "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
+        "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34,
+        "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46,
+        ".": 47, " ": 49, "`": 50,
+    ]
+
+    public static func code(for c: Character) -> UInt16? { codes[Character(c.lowercased())] }
+}
+
+public extension RemoteSession {
+    /// Sends an input event before returning, so events reach the computer in
+    /// the order they happened. A lost one is not worth an error.
+    func postScreenInput(_ req: ScreenInputRequest) {
+        guard transport.isDirectOrPunched else { return }
+        _ = rpc.send(RemoteMethod.screenInput, req)
+    }
+}
