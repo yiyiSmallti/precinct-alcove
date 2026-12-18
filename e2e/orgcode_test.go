@@ -458,7 +458,7 @@ func TestOrgCode(t *testing.T) {
 		}
 	}
 	if err == nil {
-		err = waitFor(func() bool { return strings.Contains(pageText(page()), "等待管理员批准") }, 30*time.Second)
+		err = waitFor(func() bool { return strings.Contains(pageText(page()), "等待组织管理员批准") }, 30*time.Second)
 	}
 	var pending []map[string]any
 	if err == nil {

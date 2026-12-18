@@ -407,7 +407,7 @@ func TestOrgChain(t *testing.T) {
 	status := func() string {
 		text := pageText(page())
 		line := ""
-		for _, mark := range []string{"等待扫码登录", "等待管理员批准", "已批准", "未加入组织"} {
+		for _, mark := range []string{"等待扫码登录", "等待组织管理员批准", "已获组织管理员批准", "未加入组织"} {
 			if l := lineWith(text, mark); l != "" {
 				line = fmt.Sprintf("%.60s", l)
 			}
@@ -439,7 +439,7 @@ func TestOrgChain(t *testing.T) {
 			}
 		}
 	}
-	if err == nil && waitFor(func() bool { return strings.Contains(status(), "等待管理员批准") }, 30*time.Second) != nil {
+	if err == nil && waitFor(func() bool { return strings.Contains(status(), "等待组织管理员批准") }, 30*time.Second) != nil {
 		err = errors.New("after signing in, the device never showed as waiting for approval")
 	}
 	r.step("扫码加入：设置页发起，企微登录后设备登记为待批准", err, "")
@@ -461,9 +461,9 @@ func TestOrgChain(t *testing.T) {
 		_, err = adminCall(http.MethodPost, fmt.Sprintf("%s/v1/admin/devices/%v/approve", access, pending[0]["device_id"]), admin, nil, nil)
 	}
 	if err == nil {
-		err = waitFor(func() bool { return strings.Contains(pageText(page()), "已批准") }, 20*time.Second)
+		err = waitFor(func() bool { return strings.Contains(pageText(page()), "已获组织管理员批准") }, 20*time.Second)
 	}
-	r.step("管理员批准设备，插件收到并显示已加入", err, lineWith(pageText(page()), "已批准"))
+	r.step("管理员批准设备，插件收到并显示已加入", err, lineWith(pageText(page()), "已获组织管理员批准"))
 	if err != nil {
 		return
 	}
@@ -1236,7 +1236,7 @@ func TestOrgChain(t *testing.T) {
 		lease = fmt.Sprintf("%s/v1/leases/%s", syncURL, url.PathEscape(fmt.Sprintf("workspace:%v", spaces[0]["workspace_id"])))
 		_, err = adminCall(http.MethodPost, lease+"/reclaim", otherToken, map[string]any{"to": map[string]any{"kind": "device", "id": other}, "reason": "e2e：在另一台设备上接着做"}, &taken)
 	}
-	if err == nil && waitFor(func() bool { return strings.Contains(pageText(page()), "另一台设备在写，本机只读") }, 20*time.Second) != nil {
+	if err == nil && waitFor(func() bool { return strings.Contains(pageText(page()), "持有写入权，本机只读") }, 20*time.Second) != nil {
 		err = errors.New("the settings page never showed the workspace as held by another device")
 	}
 	r.step("另一台设备把组织工作区接过去：插件显示本机只读", err, "")
@@ -1258,7 +1258,7 @@ func TestOrgChain(t *testing.T) {
 
 	// It gives the workspace back; this device takes it again and can write.
 	_, err = adminCall(http.MethodPost, lease+"/release", otherToken, map[string]any{"lease_token": taken.LeaseToken}, nil)
-	if err == nil && waitFor(func() bool { return strings.Contains(pageText(page()), "本机可写") }, 30*time.Second) != nil {
+	if err == nil && waitFor(func() bool { return strings.Contains(pageText(page()), "本机持有写入权") }, 30*time.Second) != nil {
 		err = errors.New("the lease was released and this device never showed the workspace as writable again")
 	}
 	if err == nil {

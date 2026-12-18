@@ -102,10 +102,10 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 	_, err := adminCall(http.MethodPost, c.wecom+"/_fake/say", "", map[string]string{"userid": c.member, "text": "派到云端：" + cloudTaskTitle}, nil)
 	// The offer is a row of the task panel (ADR 0008: the panel is where
 	// members confirm work), pushed by the cloister plugin.
-	offerTitle := "云端 bot 想在本机运行：" + cloudTaskTitle
+	offerTitle := "：" + cloudTaskTitle
 	offer := func() (app.PanelTask, bool) {
 		for _, t := range c.a.PanelTasks() {
-			if t.Plugin == cloisterPlugin && t.Title == offerTitle {
+			if t.Plugin == cloisterPlugin && strings.HasPrefix(t.Title, "日常助手") && strings.HasSuffix(t.Title, offerTitle) {
 				return t, true
 			}
 		}
@@ -146,7 +146,7 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 	exists := func(name string) bool { _, err := os.Stat(filepath.Join(c.dir, name)); return err == nil }
 	row, _ := offer()
 	err = c.a.EditPanelTask(ctx, cloisterPlugin, row.ID, map[string]any{"action": toCloud})
-	if err == nil && waitFor(func() bool { return strings.Contains(pageText(c.page()), "云端任务运行中，本机只读") }, time.Minute) != nil {
+	if err == nil && waitFor(func() bool { return strings.Contains(pageText(c.page()), "云端任务持有写入权，本机只读") }, time.Minute) != nil {
 		err = fmt.Errorf("the settings page never showed the workspace held by a cloud task: %s", lineWith(pageText(c.page()), "本机"))
 	}
 	// The workspace is the task's before Cloister has taken the answer; the card says so after.
@@ -202,7 +202,7 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 		modelSeen = modelRequests(c.modelURL, 0).count
 		err = click(task, "pause")
 	}
-	if err == nil && waitFor(func() bool { return strings.Contains(pageText(c.page()), "本机可写") }, 2*time.Minute) != nil {
+	if err == nil && waitFor(func() bool { return strings.Contains(pageText(c.page()), "本机持有写入权") }, 2*time.Minute) != nil {
 		err = fmt.Errorf("the workspace never came back after the pause: %s", lineWith(pageText(c.page()), "本机"))
 	}
 	notes := ""
@@ -230,7 +230,7 @@ func runCloudStretch(ctx context.Context, r *report, c cloudStretch) bool {
 
 	// ---------- resume: the same session, to the end ----------
 	err = click(task, "resume")
-	if err == nil && waitFor(func() bool { return exists("resume-check.txt") && strings.Contains(pageText(c.page()), "本机可写") }, 3*time.Minute) != nil {
+	if err == nil && waitFor(func() bool { return exists("resume-check.txt") && strings.Contains(pageText(c.page()), "本机持有写入权") }, 3*time.Minute) != nil {
 		err = fmt.Errorf("the resumed task's result never reached the folder: %s", lineWith(pageText(c.page()), "本机"))
 	}
 	check := ""
