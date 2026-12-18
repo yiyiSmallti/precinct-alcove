@@ -760,6 +760,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 			if r.series != nil {
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 			}
+			s.boardProgress(c, pal, r, width)
 			if r.handoff != "" && width >= 760 {
 				ui.Text(c, r.handoff).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(r.handoff)
 			}

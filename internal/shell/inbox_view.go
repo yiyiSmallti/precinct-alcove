@@ -813,7 +813,7 @@ func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, key, why str
 func (s *Shell) opinionField(c *ui.Context, pal *palette, v *wsView, tk *taskView, key string) {
 	draft := s.inboxText("opinion:" + key)
 	in := fieldLook(c, pal, ui.TextInput(c, draft), btnM, fieldRest).Label(tx("一行意见")).
-		Placeholder(tx("或写一句意见，回车发回任务"))
+		Placeholder(opinionHint(key))
 	if !in.Submitted() {
 		return
 	}

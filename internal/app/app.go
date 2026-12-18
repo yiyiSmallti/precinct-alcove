@@ -499,6 +499,8 @@ type App struct {
 	// alcove command's service (control.go).
 	orch    orchState
 	control controlState
+	// progress is the line each agent left about its task (task_progress.go).
+	progress progressState
 }
 
 // New loads Alcove's state from cfg.DataDir, creating it on first start.
