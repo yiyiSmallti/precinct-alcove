@@ -363,7 +363,7 @@ func TestUpdateChannelDelayAndModes(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	press(t, tt, "关闭")
+	press(t, tt, "未开启")
 	until(t, tt, s, func() bool { return saved(s).UpdateMode == update.ModeOff })
 	if tt.HasText("更新延迟") {
 		t.Fatal("a delay with nothing to delay")
