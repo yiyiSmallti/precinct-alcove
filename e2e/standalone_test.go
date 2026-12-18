@@ -197,8 +197,11 @@ func standaloneNode(t *testing.T, work, node string) (string, string) {
 	t.Helper()
 	wrapper, log := filepath.Join(work, "node-recorder"), filepath.Join(work, "node-starts")
 	// Keep one recorded line per launch: Node MCP adapters carry their script
-	// in an argument, newlines and all.
-	body := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" | tr '\\n' ' ' >> %q\nprintf '\\n' >> %q\nprintf '%%s\\n' \"$ALCOVE_RUNTIME_MODULES\" >> %q\nexec %q \"$@\"\n", log, log, log+".modules", node)
+	// in an argument, newlines and all. Adapters start side by side (mail and
+	// PDF), so each launch writes its lines under a lock; otherwise two
+	// launches can interleave into one line.
+	lock := log + ".lock"
+	body := fmt.Sprintf("#!/bin/sh\nwhile ! mkdir %q 2>/dev/null; do sleep 0.01; done\nprintf '%%s\\n' \"$*\" | tr '\\n' ' ' >> %q\nprintf '\\n' >> %q\nprintf '%%s\\n' \"$ALCOVE_RUNTIME_MODULES\" >> %q\nrmdir %q\nexec %q \"$@\"\n", lock, log, log, log+".modules", lock, node)
 	if err := os.WriteFile(wrapper, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
