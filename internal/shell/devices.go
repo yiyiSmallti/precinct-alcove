@@ -1753,7 +1753,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		s.pairingAddressRows(c, pal, m)
-		prefRow(c, pal, tx("配对另一台设备"), tx("同账号电脑可自动互连。其他设备可在这里输入配对码。"), func() {
+		prefRow(c, pal, tx("配对另一台设备"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					textField(c, pal, &s.remote.pairInput, btnS, true).Placeholder(tx("粘贴配对码")).Grow(1)
@@ -1895,7 +1895,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				})
 			})
 		} else {
-			prefRow(c, pal, tx("绑定账号"), tx("使用同一账号登录即可从侧栏切换电脑，无需逐台配对。"), func() {
+			prefRow(c, pal, tx("绑定账号"), "", func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					primaryProviders := []struct{ id, label string }{
 						{auth.ProviderEmail, tx("邮箱验证码")},
@@ -2256,9 +2256,9 @@ func (s *Shell) screenPermissionSettings(c *ui.Context, pal *palette) {
 	checked := s.remote.screenPermLoaded && s.remote.screenPermErr == ""
 
 	settingsGroup(c, pal, tx("远程桌面权限"), func() {
-		srHint := tx("手机直连查看本机画面和系统声音需要此权限")
+		srHint := ""
 		if checked && !perms.ScreenRecording {
-			srHint = tx("未授权 · ") + srHint
+			srHint = tx("未授权")
 		}
 		prefRow(c, pal, tx("屏幕录制"), srHint, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -2270,9 +2270,9 @@ func (s *Shell) screenPermissionSettings(c *ui.Context, pal *palette) {
 			})
 		})
 
-		axHint := tx("手机远程控制本机鼠标和键盘需要此权限")
+		axHint := ""
 		if checked && !perms.Accessibility {
-			axHint = tx("未授权 · ") + axHint
+			axHint = tx("未授权")
 		}
 		prefRow(c, pal, tx("辅助功能"), axHint, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -2284,11 +2284,7 @@ func (s *Shell) screenPermissionSettings(c *ui.Context, pal *palette) {
 			})
 		})
 
-		note := tx("点击「添加权限」会打开系统设置的隐私与安全性页；授权后点右侧刷新状态。若更新版本后仍显示未授权，请在系统设置里关闭再重新开启 Alcove 的开关。")
-		if s.remote.screenPermRequested {
-			note = tx("在系统设置里开启权限后点「重新检查」；若更新版本后仍显示未授权，请先关闭再重新开启 Alcove 的开关，必要时重启 Alcove。")
-		}
-		prefRow(c, pal, tx("权限状态"), note, func() {
+		prefRow(c, pal, tx("权限状态"), "", func() {
 			label := tx("重新检查")
 			if s.remote.screenPermBusy {
 				label = tx("检查中…")

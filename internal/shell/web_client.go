@@ -50,7 +50,7 @@ func (s *Shell) webClientSettings(c *ui.Context, pal *palette) {
 				}
 			})
 		}
-		prefRow(c, pal, tx("临时 HTTPS 证书"), tx("登录前请在浏览器中核对证书的 SHA-256 指纹。"), func() {
+		prefRow(c, pal, tx("临时 HTTPS 证书"), "", func() {
 			if smallButton(c, btnGhost, tx("复制指纹")).Clicked() {
 				s.copyText(info.Fingerprint)
 			}

@@ -80,10 +80,10 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 	cfg := s.notificationSettings()
 	disabled := !cfg.Enabled
 
-	// A click on either the description or the switch toggles once.
-	option := func(label, hint string, on, locked bool, change func(*app.NotificationSettings)) {
+	// A click on either the switch or the rest of the row toggles once.
+	option := func(label string, on, locked bool, change func(*app.NotificationSettings)) {
 		changed := false
-		row := formField(c, label, hint, narrowForm(c), func() {
+		row := formField(c, label, "", narrowForm(c), func() {
 			changed = toggle(c, &on).Label(fmt.Sprintf(tx("%s开关"), label)).Disabled(locked).Changed()
 		}).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		revealSetting(c, pal, row, label)
@@ -92,37 +92,36 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 		}
 	}
 	settingsGroup(c, pal, tx("通知"), func() {
-		option(tx("启用通知"), tx("控制这台电脑的系统通知和提示音。"), cfg.Enabled, false, func(n *app.NotificationSettings) { n.Enabled = app.BoolPtr(!cfg.Enabled) })
-		option(tx("任务完成"), tx("任务执行结束、出错或停止时通知。"), cfg.AgentTaskComplete, disabled, func(n *app.NotificationSettings) { n.AgentTaskComplete = app.BoolPtr(!cfg.AgentTaskComplete) })
-		option(tx("等你处理"), tx("需要审批、回答提问或确认开工时通知。"), cfg.AgentNeedsInput, disabled, func(n *app.NotificationSettings) { n.AgentNeedsInput = app.BoolPtr(!cfg.AgentNeedsInput) })
-		option(tx("终端响铃"), tx("后台终端发出响铃时通知。"), cfg.TerminalBell, disabled, func(n *app.NotificationSettings) { n.TerminalBell = app.BoolPtr(!cfg.TerminalBell) })
-		ui.Text(c, tx("任务开始、收到补充和插件消息等其余通知随「启用通知」发送；以上三项分类全部关闭时不再弹出。")).FontSize(12).TextColor(pal.subtle).Wrap().Padding(12, 16)
+		option(tx("启用通知"), cfg.Enabled, false, func(n *app.NotificationSettings) { n.Enabled = app.BoolPtr(!cfg.Enabled) })
+		option(tx("任务完成"), cfg.AgentTaskComplete, disabled, func(n *app.NotificationSettings) { n.AgentTaskComplete = app.BoolPtr(!cfg.AgentTaskComplete) })
+		option(tx("等你处理"), cfg.AgentNeedsInput, disabled, func(n *app.NotificationSettings) { n.AgentNeedsInput = app.BoolPtr(!cfg.AgentNeedsInput) })
+		option(tx("终端响铃"), cfg.TerminalBell, disabled, func(n *app.NotificationSettings) { n.TerminalBell = app.BoolPtr(!cfg.TerminalBell) })
 	})
 	settingsGroup(c, pal, tx("显示与免打扰"), func() {
-		option(tx("应用在前台时不弹"), tx("窗口处于前台时跳过系统通知。"), cfg.SuppressWhenFocused, disabled, func(n *app.NotificationSettings) { n.SuppressWhenFocused = app.BoolPtr(!cfg.SuppressWhenFocused) })
+		option(tx("应用在前台时不弹"), cfg.SuppressWhenFocused, disabled, func(n *app.NotificationSettings) { n.SuppressWhenFocused = app.BoolPtr(!cfg.SuppressWhenFocused) })
 		if runtime.GOOS == "darwin" {
-			option(tx("Dock 角标计入等你处理"), tx("在插件未读数上加上「等你处理」的条目数。"), cfg.DockWaitingBadge, false, func(n *app.NotificationSettings) { n.DockWaitingBadge = app.BoolPtr(!cfg.DockWaitingBadge) })
+			option(tx("Dock 角标计入等你处理"), cfg.DockWaitingBadge, false, func(n *app.NotificationSettings) { n.DockWaitingBadge = app.BoolPtr(!cfg.DockWaitingBadge) })
 		}
 	})
 
 	s.noticeFilterSettings(c, pal)
 
 	settingsGroup(c, pal, tx("电脑与设备"), func() {
-		watch := func(label, hint string, on bool, change func(*app.NotificationSettings)) {
-			option(label, hint, on, disabled, func(n *app.NotificationSettings) { change(n); s.armDeviceWatch(watchFirst) })
+		watch := func(label string, on bool, change func(*app.NotificationSettings)) {
+			option(label, on, disabled, func(n *app.NotificationSettings) { change(n); s.armDeviceWatch(watchFirst) })
 		}
-		watch(tx("磁盘快满"), tx("可用空间不到 10 GB（小磁盘为 5%）时提醒，每天最多一次。"), cfg.DiskLow, func(n *app.NotificationSettings) { n.DiskLow = app.BoolPtr(!cfg.DiskLow) })
+		watch(tx("磁盘快满"), cfg.DiskLow, func(n *app.NotificationSettings) { n.DiskLow = app.BoolPtr(!cfg.DiskLow) })
 		if s.hostID == "" {
-			watch(tx("聊天记录过大"), tx("占用超过 2 GB 时提醒，每天最多一次。"), cfg.ChatLarge, func(n *app.NotificationSettings) { n.ChatLarge = app.BoolPtr(!cfg.ChatLarge) })
+			watch(tx("聊天记录过大"), cfg.ChatLarge, func(n *app.NotificationSettings) { n.ChatLarge = app.BoolPtr(!cfg.ChatLarge) })
 		}
-		watch(tx("后台浏览器标签过多"), tx("10 个以上的标签超过一小时没看时提醒，每天最多一次。"), cfg.HiddenTabs, func(n *app.NotificationSettings) { n.HiddenTabs = app.BoolPtr(!cfg.HiddenTabs) })
+		watch(tx("后台浏览器标签过多"), cfg.HiddenTabs, func(n *app.NotificationSettings) { n.HiddenTabs = app.BoolPtr(!cfg.HiddenTabs) })
 		if s.hostID == "" {
-			watch(tx("设备上线和离线"), tx("已配对的电脑或手机连上、断开时提醒。"), cfg.DeviceStatus, func(n *app.NotificationSettings) { n.DeviceStatus = app.BoolPtr(!cfg.DeviceStatus) })
+			watch(tx("设备上线和离线"), cfg.DeviceStatus, func(n *app.NotificationSettings) { n.DeviceStatus = app.BoolPtr(!cfg.DeviceStatus) })
 		}
 	})
 
 	settingsGroup(c, pal, tx("声音与测试"), func() {
-		prefRow(c, pal, tx("提示音"), tx("选择内置或自定义提示音后可调节音量。"), func() {
+		prefRow(c, pal, tx("提示音"), "", func() {
 			ids, labels := notificationSoundMenu(cfg.CustomSoundPath)
 			pick := labels[0]
 			for i, id := range ids {
@@ -173,12 +172,11 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 						ui.Text(c, tx("自定义提示音不可用，将改用系统默认提示音：")+describe(err)).FontSize(12).TextColor(pal.waiting).Wrap()
 					}
 				}
-				ui.Text(c, tx("支持常见音频格式，单个文件不超过 10 MB，最长播放 30 秒。")).FontSize(12).TextColor(pal.subtle).Wrap()
 			})
 		})
 
 		if app.UsesCustomNotificationSound(cfg.Sound) {
-			prefRow(c, pal, tx("音量"), tx("调节提示音的播放音量。"), func() {
+			prefRow(c, pal, tx("音量"), "", func() {
 				vol := float64(cfg.Volume)
 				ui.Row(c).Gap(12).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 					sl := ui.Slider(c, &vol, 0, 100).Step(5).Width(220).Disabled(disabled).Label(tx("提示音音量"))
@@ -196,7 +194,7 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 			})
 		}
 
-		prefRow(c, pal, tx("测试通知"), tx("发送一条测试通知以检查系统通知权限与提示音。"), func() {
+		prefRow(c, pal, tx("测试通知"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if usableButton(c, btnSecondary, tx("发送测试通知"), cfg.Enabled).Clicked() && cfg.Enabled {

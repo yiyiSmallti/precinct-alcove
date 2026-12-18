@@ -117,9 +117,9 @@ func (s *Shell) cliSettings(c *ui.Context, pal *palette) {
 		if s.showsHost() || s.cliLimits.Workers == 0 {
 			return // the resident host's own, or not read yet
 		}
-		s.orchestrationLimit(c, pal, tx("同时工作的执行者"), tx("超过的排队，前面的做完再开始"), &s.cliLimits.Workers, []int{1, 2, 3, 4, 6, 8, 12, 16, 24})
-		s.orchestrationLimit(c, pal, tx("执行者嵌套层数"), tx("主控派的是第 1 层，设为 1 执行者就不能再派"), &s.cliLimits.Depth, []int{1, 2, 3, 4, 5, 6})
-		settingToggle(c, pal, tx("做完后自动关闭终端"), tx("做完后自动关闭终端"), tx("执行者做完约 2 分钟后关掉它的终端，对话会保留。在独立副本里的一直留着。"), !s.cliLimits.KeepWorkers, func(on bool) {
+		s.orchestrationLimit(c, pal, tx("同时工作的执行者"), &s.cliLimits.Workers, []int{1, 2, 3, 4, 6, 8, 12, 16, 24})
+		s.orchestrationLimit(c, pal, tx("执行者嵌套层数"), &s.cliLimits.Depth, []int{1, 2, 3, 4, 5, 6})
+		settingToggle(c, pal, tx("做完后自动关闭终端"), tx("做完后自动关闭终端"), "", !s.cliLimits.KeepWorkers, func(on bool) {
 			s.cliLimits.KeepWorkers = !on
 			s.saveOrchestration()
 		})
@@ -136,14 +136,16 @@ func cliRow(c *ui.Context, pal *palette, label, hint string, control func()) {
 	prefRow(c, pal, label, "", func() {
 		ui.Column(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			control()
-			ui.Text(c, shortHomePaths(hint)).FontSize(12).TextColor(pal.subtle)
+			if hint != "" {
+				ui.Text(c, shortHomePaths(hint)).FontSize(12).TextColor(pal.subtle)
+			}
 		})
 	})
 }
 
 func (s *Shell) cliCommandRow(c *ui.Context, pal *palette) {
 	st := s.cliState
-	hint := tx("在任何终端里用 alcove 管理任务、终端和编排。")
+	hint := ""
 	switch {
 	case st.State == cli.Conflict:
 		hint = fmt.Sprintf(tx("%s 是别的程序，Alcove 不会覆盖它"), st.Path)
@@ -189,7 +191,7 @@ func (s *Shell) cliSkillRow(c *ui.Context, pal *palette, h cliSkillHost) {
 	hint, label := tx("已装好 alcove-cli 和 orchestration"), ""
 	switch state {
 	case cli.NotInstalled:
-		hint, label = tx("教它用 alcove 命令，以及怎样派发和协调别的 agent"), tx("安装技能")
+		hint, label = "", tx("安装技能")
 	case "outdated":
 		hint, label = tx("装过，但内容是旧版本"), tx("更新技能")
 	case "different":
@@ -228,8 +230,8 @@ func (s *Shell) cliSkillRow(c *ui.Context, pal *palette, h cliSkillHost) {
 	})
 }
 
-func (s *Shell) orchestrationLimit(c *ui.Context, pal *palette, label, hint string, value *int, choices []int) {
-	prefRow(c, pal, label, hint, func() {
+func (s *Shell) orchestrationLimit(c *ui.Context, pal *palette, label string, value *int, choices []int) {
+	prefRow(c, pal, label, "", func() {
 		smallButton(c, btnSecondary, strconv.Itoa(*value)).Label(fmt.Sprintf(tx("%s上限"), label)).PopoverMenuButton(func(m *ui.Menu) {
 			for _, n := range choices {
 				if m.Item(strconv.Itoa(n)).Radio(n == *value).Chosen() && *value != n {

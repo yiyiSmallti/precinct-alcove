@@ -150,16 +150,7 @@ var barItems = []string{"额度", "端口", "远程", "任务数", "防睡眠"}
 func (s *Shell) barPage(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("底部状态栏"), func() {
 		for _, label := range barItems {
-			hint := ""
-			switch label {
-			case "端口":
-				hint = tx("有端口时显示")
-			case "远程":
-				hint = tx("连到其他设备时显示")
-			case "任务数":
-				hint = tx("有任务或终端运行时显示")
-			}
-			prefRow(c, pal, tx(label), hint, func() {
+			prefRow(c, pal, tx(label), "", func() {
 				cfg := s.cli.cfg
 				on := !cfg.Hidden[label]
 				if toggle(c, &on).Label(fmt.Sprintf(tx("显示%s"), tx(label))).Disabled(s.cli.saving).Changed() {
