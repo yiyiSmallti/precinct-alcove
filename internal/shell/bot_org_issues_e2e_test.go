@@ -77,13 +77,14 @@ func TestBotOrgIssuesE2E(t *testing.T) {
 	s.loadContacts()
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return len(s.bots.contacts) > 0 && !s.bots.loading })
-	// Lay the sidebar out with the loaded contacts before clicking its import button.
 	tt.Frame()
-	if err := tt.Click("导入 Bot"); err != nil {
-		s.mu.Lock()
-		page, contacts := s.page, len(s.bots.contacts)
-		s.mu.Unlock()
-		t.Fatalf("click 导入 Bot: %v (page %q, %d contacts, picker %t); on screen: %q", err, page, contacts, s.PickBotFile != nil, tt.Texts())
+	// The sidebar's 添加 Bot opens a menu; importing a .alcovebot is one of its items.
+	if err := tt.Click("添加 Bot"); err != nil {
+		t.Fatalf("click 添加 Bot: %v; on screen: %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click("从 .alcovebot 文件导入 Bot"); err != nil {
+		t.Fatalf("choose 导入 Bot: %v; on screen: %q", err, tt.Texts())
 	}
 	until(t, tt, s, func() bool { return s.page == pageBotImport && len(s.bots.imports) == 1 && !s.bots.importing })
 	tt.Frame()
