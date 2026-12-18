@@ -257,6 +257,9 @@ func (s *Shell) settingCommands() []command {
 	row(tabOther, "", tx("新任务的默认权限"), "权限 审批 完全放行 permission")
 	row(tabOther, "", tx("主 Bot 代审"), "授权 子代理 审批 bot review")
 	row(tabOther, "", tx("记忆"), "bot memory 隔离 互通 只读")
+	if !s.isRemote() && !s.cloisterMember.joined() {
+		row(tabOther, "", tx("加入组织"), "组织 加入 邀请 团队 organization join invite team")
+	}
 	add(tabOther, "other:scheduler", "other:scheduler", tx("任务并发"), "并发 并发上限 单轮时长 调度 concurrency limit scheduler")
 	row(tabOther, "other:scheduler", tx("全局"), "并发 并发上限 global concurrency")
 	row(tabOther, "other:scheduler", tx("每台设备"), "并发 并发上限 device concurrency")

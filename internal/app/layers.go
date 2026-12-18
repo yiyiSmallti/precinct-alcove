@@ -298,13 +298,17 @@ func (a *App) orgHook(ctx context.Context, w *workspace.Workspace) ([]string, st
 	owner := w.OwnerName()
 	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir})
 	if err := hooks.Failed[owner]; err != nil {
-		return nil, fmt.Sprintf("启动钩子失败：%v", err)
+		a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: %s launch hook failed: %v", w.ID, owner, err))
+		return nil, msgOrgHookFailed
 	}
 	if !hooks.Answered[owner] {
-		return nil, "组织插件的启动钩子未应答"
+		return nil, msgOrgHookSilent
 	}
 	env := hooks.EnvBy[owner]
-	return env, envValue(env, "PRECINCT_ORG_BLOCKED")
+	if why := envValue(env, "PRECINCT_ORG_BLOCKED"); why != "" {
+		return env, orgBlockedWhy(why)
+	}
+	return env, ""
 }
 
 // layerGate is the merge back's write permission: an org workspace's owner

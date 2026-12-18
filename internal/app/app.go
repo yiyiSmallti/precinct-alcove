@@ -1239,7 +1239,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		native = prov.Mode == "native"
 		provReadOnly = prov.ReadOnly
 		provPermissions = prov.Permissions
-		provTitle = prov.Title
+		provTitle = executorTitle(prov.Kind, prov.Title, prov.Mode)
 	}
 	if rc.kind == alrt.KindIndex && w.OwnerName() == workspace.Personal {
 		rc.usePick(a.UsablePick(modelPickFrom(ctx)))
@@ -1262,22 +1262,25 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		// The owner's hook gates every executor, native included: failing
 		// or blocked, nothing launches; never the personal credential.
 		if err := hooks.Failed[owner]; err != nil {
-			return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook failed: %v", w.Name, owner, err)
+			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: %s launch hook failed: %v", w.ID, owner, err))
+			return nil, orgRefusal(msgOrgHookFailed)
 		}
 		if !a.pluginInstalled(owner) {
 			// Kept on purpose: the folder may hold the owner's data,
 			// which must not reach the personal credential.
-			return nil, fmt.Errorf("workspace %s belongs to %s, and that plugin is no longer installed; reinstall it, or remove the workspace", w.Name, owner)
+			return nil, orgRefusal(msgOrgPluginGone)
 		}
 		if !hooks.Answered[owner] {
-			return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook did not answer", w.Name, owner)
+			return nil, orgRefusal(msgOrgHookSilent)
 		}
 		ownerEnv := hooks.EnvBy[owner]
 		if owner == CloisterOwner && native {
-			return nil, fmt.Errorf("请使用支持组织模型路由的 Index、Codex 或 DSH 运行时")
+			// Kept on purpose (PRD F12): a native executor's model calls
+			// skip the organization's gateway, its redaction and audit.
+			return nil, orgRefusal(a.orgNativeRefusal())
 		}
 		if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
-			return nil, fmt.Errorf("workspace %s belongs to %s, and it is blocked: %s", w.Name, owner, why)
+			return nil, orgRefusal(orgBlockedWhy(why))
 		}
 		// In a session layer the session writes its own layer, not the
 		// folder: write permission only gates the merge back (ADR 0015
@@ -1287,7 +1290,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		if !native {
 			pr, ok := hooks.Providers[owner]
 			if !ok {
-				return nil, fmt.Errorf("workspace %s belongs to %s, and its launch hook gave no model route", w.Name, owner)
+				return nil, orgRefusal(msgOrgNoRoute)
 			}
 			route = &pr
 			if envValue(ownerEnv, "PRECINCT_GATEWAY_URL") != "" {
@@ -1313,7 +1316,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		}
 		if rc.readOnly {
 			if !provReadOnly {
-				return nil, fmt.Errorf("执行者 %s 做不到只读，工作区只读期间不在组织工作区里拉起", provTitle)
+				return nil, orgRefusal(readOnlyRefusal(provTitle))
 			}
 			customEnv = append(customEnv, "ALCOVE_READ_ONLY=1")
 		}
@@ -2179,7 +2182,9 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		rc.readOnly = envValue(ownerEnv, "PRECINCT_READ_ONLY") == "1"
 		if rc.readOnly {
 			if kind != alrt.KindIndex {
-				return handle, fmt.Errorf("执行者 %s 不支持组织只读工作区", kind)
+				// Only the legacy executor gets here: Index keeps to
+				// read-only, it does not.
+				return handle, orgRefusal(readOnlyRefusal(executorTitle(kind, "", "")))
 			}
 			env = append(env, "ALCOVE_READ_ONLY=1")
 		}

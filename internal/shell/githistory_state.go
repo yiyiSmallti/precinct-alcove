@@ -11,7 +11,18 @@ type gitFilter struct {
 }
 
 func gitReadOnly(s *Shell, v *wsView, tk *taskView) bool {
-	return v.ws.OwnerName() != workspace.Personal || tk != nil && s.readOnly(tk)
+	return gitReadOnlyWhy(s, v, tk) != ""
+}
+
+// gitReadOnlyWhy says why Git cannot be written here, or "".
+func gitReadOnlyWhy(s *Shell, v *wsView, tk *taskView) string {
+	switch {
+	case v.ws.OwnerName() != workspace.Personal:
+		return orgFilesManaged()
+	case tk != nil && s.readOnly(tk):
+		return tx("当前任务为只读，不能执行 Git 写入操作。")
+	}
+	return ""
 }
 
 func (s *Shell) closeGitHistory() {

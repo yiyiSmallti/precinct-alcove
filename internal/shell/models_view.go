@@ -1138,10 +1138,25 @@ func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curNam
 	if curKind != "" && !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 		mn.Item(curName).Radio(true).Disabled(true)
 	}
+	// An organization workspace refuses what the launch would refuse,
+	// with the reason on the item rather than after the first prompt.
+	org := v.ws.OwnerName() == cloisterPluginName
+	orgReadOnly := org && s.orgReadOnlyFor(v.ws.ID)
 	for _, rt := range s.readyRuntimes() {
 		itemLabel := s.runtimeTitle(rt.Kind)
 		if rt.Kind == defKind {
 			itemLabel += tx("（默认）")
+		}
+		why := ""
+		switch {
+		case org && (rt.Mode == "native" || strings.HasSuffix(rt.Kind, "-native")):
+			why = tx("组织工作区的模型调用要经过组织网关，本机模式不支持")
+		case orgReadOnly && !rt.ReadOnly:
+			why = tx("组织工作区现在只读（写入权在别处），这个执行者做不到只读")
+		}
+		if why != "" {
+			mn.Item(itemLabel + " · " + why).Radio(rt.Kind == curKind).Disabled(true)
+			continue
 		}
 		if mn.Item(itemLabel).Radio(rt.Kind == curKind).Chosen() {
 			v.draftBot = ""
@@ -1200,7 +1215,9 @@ func (s *Shell) worktreeReason(v *wsView) string {
 	if !v.wtChecked {
 		v.wtChecked = true
 		v.wtReason = ""
-		if v.ws.OwnerName() != workspace.Personal {
+		if v.ws.OwnerName() == cloisterPluginName {
+			v.wtReason = tx("组织工作区的文件由组织同步管理")
+		} else if v.ws.OwnerName() != workspace.Personal {
 			v.wtReason = tx("挂载的工作区不能用独立副本")
 		} else if root, err := worktree.Available(v.ws.Dir); err != nil {
 			v.wtReason = err.Error()
@@ -1778,6 +1795,7 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	t := c.Theme()
 	id := v.ws.ID
 	s.orgCatalogFor(id, false)
+	s.orgReadOnlyFor(id) // kept fresh for the runtime picker
 	choice := s.settings.OrganizationModel(id)
 	automatic := choice.Credential == "" && (choice.Model == "" || choice.Model == "auto")
 	resolved := s.orgResolvedModel(v, tk, choice)
@@ -1878,6 +1896,41 @@ type orgCatalog struct {
 	models          []string
 	loading         bool
 	retryAt         time.Time
+	// readOnly is whether executors started now must keep to read-only
+	// (OrgReadOnlyPeriod), as of readOnlyAt.
+	readOnly        bool
+	readOnlyLoading bool
+	readOnlyAt      time.Time
+}
+
+// orgReadOnlyEvery is how often an open organization workspace asks again
+// whether it is in a read-only period.
+const orgReadOnlyEvery = 30 * time.Second
+
+// orgReadOnlyFor is the last known read-only period of organization
+// workspace id, asking again in the background once it is stale.
+func (s *Shell) orgReadOnlyFor(id string) bool {
+	if s.App == nil || s.isRemote() {
+		return false
+	}
+	entry := s.orgCatalogFor(id, false)
+	if entry.readOnlyLoading || time.Since(entry.readOnlyAt) < orgReadOnlyEvery {
+		return entry.readOnly
+	}
+	entry.readOnlyLoading = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		ro := s.App.OrgReadOnlyPeriod(ctx, id)
+		s.post(func() {
+			entry.readOnlyLoading = false
+			entry.readOnlyAt = time.Now()
+			if s.orgModels[id] == entry {
+				entry.readOnly = ro
+			}
+		})
+	}()
+	return entry.readOnly
 }
 
 func (s *Shell) preloadOrgModels() {

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -217,7 +216,7 @@ func TestProp_OpenRuntimeSurvivesOwnerFlips(t *testing.T) {
 		}
 		r = <-ch
 		if r.err != nil {
-			if strings.Contains(r.err.Error(), "belongs to") {
+			if refusal := orgRefusal(""); errors.As(r.err, &refusal) {
 				return // it read the workspace while the plugin owned it
 			}
 			t.Fatalf("open failed (flip=%v after %v, owned %v): %v (restarted: %v)", flip, attachAfter, heldFor, r.err, errors.Is(r.err, alrt.ErrRestarted))

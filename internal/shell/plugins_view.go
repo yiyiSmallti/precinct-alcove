@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -550,6 +551,11 @@ func (s *Shell) pluginRow(c *ui.Context, pal *palette, r host.Installed) {
 		if known && st.LastError != "" && st.State != sidecar.Running {
 			ui.Text(c, st.LastError).FontSize(12).TextColor(t.Danger).Selectable().Padding(0, 0, 0, 44)
 		}
+		if s.confirm == r.Name {
+			if warn := s.orgUninstallWarning(r.Name); warn != "" {
+				ui.Text(c, warn).FontSize(12).TextColor(t.Danger).Padding(0, 0, 0, 44)
+			}
+		}
 	})
 }
 
@@ -873,11 +879,33 @@ func (s *Shell) pluginDanger(c *ui.Context, pal *palette, r host.Installed) {
 				ui.Column(c).Grow(1).Basis(320).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, tx("卸载这个插件")).FontSize(13).TextColor(t.Danger)
 					ui.Text(c, tx("它的页面、设置和数据都会从这台机器上删掉。")).FontSize(12).TextColor(t.TextMuted)
+					if warn := s.orgUninstallWarning(r.Name); warn != "" {
+						ui.Text(c, warn).FontSize(12).TextColor(t.Danger)
+					}
 				})
 				s.pluginUninstall(c, r, btnDanger)
 			})
 		})
 	})
+}
+
+// orgUninstallWarning is what uninstalling the organization plugin leaves
+// behind, said before it is confirmed: the membership stays, and every
+// organization workspace it owns no longer opens. "" for other plugins.
+func (s *Shell) orgUninstallWarning(name string) string {
+	if name != app.CloisterOwner {
+		return ""
+	}
+	var names []string
+	for _, w := range s.workspaces {
+		if w.OwnerName() == app.CloisterOwner {
+			names = append(names, s.wsName(w))
+		}
+	}
+	if len(names) == 0 {
+		return tx("卸载前请先在组织设置里退出组织。")
+	}
+	return fmt.Sprintf(tx("卸载前请先在组织设置里退出组织；卸载后这些组织工作区将无法打开：%s"), strings.Join(names, tx("、")))
 }
 
 // linkRow is a row of a settings group that opens a page.

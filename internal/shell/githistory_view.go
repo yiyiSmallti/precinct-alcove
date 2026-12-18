@@ -745,7 +745,13 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 	}
 
 	if gh.readOnly {
-		ui.Text(c, tx("当前工作区或任务为只读，不能执行 Git 写入操作。")).FontSize(12).TextColor(t.TextMuted).Padding(8, 16)
+		why := tx("当前工作区或任务为只读，不能执行 Git 写入操作。")
+		if gh.owner != nil {
+			if w := gitReadOnlyWhy(s, gh.owner, gh.task); w != "" {
+				why = w
+			}
+		}
+		ui.Text(c, why).FontSize(12).TextColor(t.TextMuted).Padding(8, 16)
 	}
 	// Full-width commit diff view when requested.
 	if gh.diffFull {
