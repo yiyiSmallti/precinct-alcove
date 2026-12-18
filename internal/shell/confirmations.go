@@ -52,7 +52,9 @@ func (s *Shell) askDialog(c *ui.Context, pal *palette) {
 			heading(c, q.title, headingCard)
 			ui.Text(c, q.body).FontSize(13).TextColor(c.Theme().TextMuted)
 			ui.Box(c).Height(4)
-			neverAskAgain(c, &q.never)
+			if q.quiet != nil {
+				neverAskAgain(c, &q.never)
+			}
 		})
 		ui.Row(c).Shrink(0).Padding(12, 20).Gap(8).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			if button(c, btnSecondary, tx("取消")).AutoFocus().Clicked() {
@@ -69,7 +71,7 @@ func (s *Shell) askDialog(c *ui.Context, pal *palette) {
 	if !run {
 		return
 	}
-	if q.never {
+	if q.never && q.quiet != nil {
 		s.setInterface(func(o *app.InterfaceOptions) { q.quiet(&o.Confirm) })
 	}
 	q.run()

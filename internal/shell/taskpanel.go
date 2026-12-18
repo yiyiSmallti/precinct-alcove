@@ -226,6 +226,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			s.taskSel = r.key
 		}
 	}
+	s.taskPickBar(c, pal, pickBoard)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
 		if preview {
