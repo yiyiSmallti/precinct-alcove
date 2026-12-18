@@ -71,6 +71,8 @@ public final class MainActivity extends Activity {
   private final ExecutorService typing = Executors.newSingleThreadExecutor();
   // Writes on their way that do not hold up the others; the same one never goes twice.
   private final Set<String> busy = new HashSet<>();
+  // Queries whose answer the screen has not taken yet.
+  private int asking;
   // Local files, so a slow connection never holds them up.
   final ExecutorService disk = Executors.newSingleThreadExecutor();
   final Handler ui = new Handler(Looper.getMainLooper());
@@ -155,6 +157,7 @@ public final class MainActivity extends Activity {
       if (offline) failed.accept(tr("电脑离线，连上后再试"));
       return;
     }
+    asking++;
     (method.startsWith("terminal.") ? typing : io)
         .execute(
         () -> {
@@ -162,11 +165,13 @@ public final class MainActivity extends Activity {
             JSONObject result = owner.call(method, params);
             ui.post(
                 () -> {
+                  asking--;
                   if (remote == owner) callback.accept(result);
                 });
           } catch (Exception e) {
             ui.post(
                 () -> {
+                  asking--;
                   if (remote == owner || offline) failed.accept(failure(method, e));
                 });
           }
@@ -353,7 +358,7 @@ public final class MainActivity extends Activity {
     if (offline) {
       retries = 0;
       reconnect();
-    }
+    } else if (remote != null && !connecting) seekDirect(remote);
     diagnostics.checkUpdate(false);
   }
 
@@ -378,6 +383,7 @@ public final class MainActivity extends Activity {
     mirror.close();
     if (remote != null) remote.close();
     remote = null;
+    seeking++;
     io.shutdownNow();
     typing.shutdownNow();
     voice.cancel();
@@ -976,8 +982,87 @@ public final class MainActivity extends Activity {
     refresh(true);
   }
 
+  // Seconds before each try for a direct way while on a relay, as on iOS
+  // (Connector.directRetries). Then the relay stays until the next connection.
+  private static final long[] SEEK = {3, 15, 60, 180};
+  private int seeking;
+
+  private void seekDirect(Remote r) {
+    int seek = ++seeking;
+    if (r.relayed()) seekDirect(r, seek, 0);
+  }
+
+  private void seekDirect(Remote r, int seek, int turn) {
+    if (turn == SEEK.length) return;
+    ui.postDelayed(
+        () -> {
+          // Coming back to the front starts over.
+          if (remote != r || seek != seeking || !visible) return;
+          JSONObject target = desktop, identity = phone;
+          io.execute(
+              () -> {
+                try {
+                  Remote direct = Remote.connectDirect(target, identity, phoneName());
+                  ui.post(
+                      () -> {
+                        attach(direct);
+                        takeOver(r, direct, seek, turn);
+                      });
+                } catch (Remote.RefusedException e) {
+                  // The relayed session still works. Asking again changes nothing.
+                } catch (Exception e) {
+                  ui.post(() -> seekDirect(r, seek, turn + 1));
+                }
+              });
+        },
+        SEEK[turn] * 1000);
+  }
+
+  // The relayed session goes on until nothing sent over it waits for an answer,
+  // so no action is cut off by the change.
+  private void takeOver(Remote old, Remote direct, int seek, int turn) {
+    if (remote != old || seek != seeking) {
+      direct.close();
+      return;
+    }
+    if (!direct.alive()) {
+      seekDirect(old, seek, turn + 1);
+      return;
+    }
+    if (connecting || loading || writing || asking > 0 || !busy.isEmpty() || !old.idle()) {
+      ui.postDelayed(() -> takeOver(old, direct, seek, turn), 200);
+      return;
+    }
+    try {
+      computers.put(direct.desktop.getString("id"), direct.desktop);
+    } catch (JSONException ignored) {
+    }
+    remote = direct;
+    desktop = direct.desktop;
+    seeking++;
+    saveDevice(phone, desktop, computers, account);
+    mirror.moved();
+    refresh(false);
+    retire(old);
+  }
+
+  // A caller may have picked the old session up just before the change.
+  private void retire(Remote old) {
+    ui.postDelayed(
+        () -> {
+          if (old.alive() && !old.idle()) retire(old);
+          else old.close();
+        },
+        5000);
+  }
+
   private void listen(Remote r) {
     fresh = false;
+    attach(r);
+    seekDirect(r);
+  }
+
+  private void attach(Remote r) {
     r.receive = (method, params) -> push(r, method, params);
     if (visible) LinkService.start(this);
     r.start(

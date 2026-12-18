@@ -124,8 +124,9 @@ type settingsField struct {
 	Placeholder string          `json:"placeholder"`
 	Value       json.RawMessage `json:"value"`
 	Options     []fieldOption   `json:"options"`
-	Style       string          `json:"style"`   // button: primary | danger
-	Display     string          `json:"display"` // button: check draws it as the row's leading tick
+	Style       string          `json:"style"`    // button: primary | danger
+	Display     string          `json:"display"`  // button: check draws it as the row's leading tick
+	Disabled    bool            `json:"disabled"` // button: drawn but not pressable, Help saying why
 	// Action, on a select, is sent as a button's id when the choice
 	// changes, so a switcher needs no button of its own.
 	Action string `json:"action"`

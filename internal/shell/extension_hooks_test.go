@@ -120,10 +120,13 @@ func TestExtensionRemovalUndoIsQuiet(t *testing.T) {
 	s.mu.Lock()
 	s.commitUndo()
 	s.mu.Unlock()
-	until(t, tt, s, func() bool {
-		s.plugins = []host.Installed{observer()} // the removal reads the installed ones again
-		return eventLog(s, "workspace.removed") > 0
-	})
+	// Not drawn meanwhile: the removal reads the installed plugins again, and
+	// a frame between that and the observer's return would tell nobody.
+	soon(t, s, "the removal goes through", func() bool { return s.views[w.ID] == nil && s.find(w.ID) == nil })
+	s.mu.Lock()
+	s.plugins = []host.Installed{observer()}
+	s.mu.Unlock()
+	tt.Frame()
 	tt.Frame()
 	s.mu.Lock()
 	defer s.mu.Unlock()

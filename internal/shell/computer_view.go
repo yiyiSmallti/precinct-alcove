@@ -17,20 +17,22 @@ type computerDialog struct {
 	err    string
 }
 
-func (s *Shell) computerButton(c *ui.Context) {
+// computerAction is the MCP page's way into 电脑操作: its menu title and what
+// choosing it does, nil where the workspace cannot have it.
+func (s *Shell) computerAction() (string, func()) {
 	if !computeruse.Supported || s.App == nil || s.isRemote() || s.more().ComputerOff {
-		return
+		return "", nil
 	}
 	w := s.find(s.curWS)
 	if w == nil || w.OwnerName() != workspace.Personal {
-		return
+		return "", nil
 	}
 	title := tx("电脑操作")
 	session := s.App.ComputerSession(w.ID)
 	if session != nil {
 		title += tx(" · 已开启")
 	}
-	if button(c, btnSecondary, title).Clicked() {
+	return title, func() {
 		d := &computerDialog{ws: w.ID}
 		s.mcp.computer = d
 		if session != nil {

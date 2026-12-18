@@ -103,6 +103,12 @@ final class RPCConnection: @unchecked Sendable {
         onClose?(err)
     }
 
+    /// No request waits for its reply.
+    var isIdle: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return pending.isEmpty
+    }
+
     private struct Request<P: Encodable>: Encodable {
         var jsonrpc = "2.0"
         var id: Int64

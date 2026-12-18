@@ -145,8 +145,13 @@ func (s *Shell) barPage(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("底部状态栏"), func() {
 		for _, label := range barItems {
 			hint := ""
-			if label == "端口" {
+			switch label {
+			case "端口":
 				hint = tx("有端口时显示")
+			case "远程":
+				hint = tx("连到其他设备时显示")
+			case "任务数":
+				hint = tx("有任务或终端运行时显示")
 			}
 			prefRow(c, pal, tx(label), hint, func() {
 				cfg := s.cli.cfg
@@ -244,11 +249,10 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
-		if !hidden["远程"] {
-			label := tx("本机")
-			if s.isRemote() {
-				label = fmt.Sprintf(tx("远程 · %s"), s.remote.activeName)
-			}
+		// The sidebar's foot names this device already: the bar speaks up
+		// only when the window shows another one.
+		if !hidden["远程"] && s.isRemote() {
+			label := fmt.Sprintf(tx("远程 · %s"), s.remote.activeName)
 			if smallButton(c, btnGhost, label).MaxWidth(144).Tooltip(tx("设备与远程连接")).Clicked() {
 				s.page, s.prefs.tab = PageSettings, tabDevices
 			}
@@ -264,7 +268,7 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 					}
 				}
 			})
-			if smallButton(c, btnGhost, txn("任务 %d", n)).Tooltip(tx("本机运行中的任务和终端 · 打开资源管理器")).Clicked() {
+			if n > 0 && smallButton(c, btnGhost, txn("任务 %d", n)).Tooltip(tx("本机运行中的任务和终端 · 打开资源管理器")).Clicked() {
 				s.cliOpen(usageProcesses)
 			}
 		}

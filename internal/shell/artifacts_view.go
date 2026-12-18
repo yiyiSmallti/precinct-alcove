@@ -956,7 +956,6 @@ func (s *Shell) artifactMeta(c *ui.Context, pal *palette, a artifacts.Artifact, 
 	t := c.Theme()
 	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		tag(c, pal, s.artifactWorkspaceName(a.WorkspaceID))
-		tag(c, pal, fmt.Sprintf(tx("第 %d 版"), n))
 		if v, ok := a.FindVersion(n); ok {
 			ui.Text(c, artifactSize(v.ByteSize)+" · "+when(v.CreatedAt)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
 		}

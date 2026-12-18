@@ -38,10 +38,10 @@ func (s *Shell) navEntries() []struct{ key, label, keywords string } {
 	}
 	return append(out,
 		entry{navHistory, tx("历史"), "history"},
+		entry{PageArtifacts, tx("成果"), "artifacts"},
 		entry{navPlugins, tx("插件"), "plugins"},
 		entry{pageSkills, tx("技能"), "skills"},
 		entry{pageMCP, "MCP", "mcp"},
-		entry{PageArtifacts, tx("成果"), "artifacts"},
 		entry{navFeedback, tx("反馈"), "feedback"},
 	)
 }

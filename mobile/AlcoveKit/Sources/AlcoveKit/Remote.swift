@@ -128,6 +128,14 @@ public enum TransportKind: Sendable, Equatable {
         }
     }
 
+    /// True for a session through a relay, worth replacing by a direct one.
+    public var isRelayed: Bool {
+        switch self {
+        case .relay, .alcoveRelay: return true
+        case .direct, .punched, .demo: return false
+        }
+    }
+
     public var endpoint: String {
         switch self {
         case .direct(let a), .relay(let a), .punched(let a), .alcoveRelay(let a): return a
@@ -209,6 +217,26 @@ public final class RemoteSession: @unchecked Sendable {
     }
 
     public func close() { rpc.close() }
+
+    /// Nothing sent to the desktop still waits for its answer.
+    public var isIdle: Bool {
+        lock.lock()
+        let busy = settingsBusy
+        lock.unlock()
+        return !busy && rpc.isIdle
+    }
+
+    /// Closes a session another one took over from: not before grace passed
+    /// and nothing sent over it waits for an answer, since a caller may have
+    /// picked it up just before the switch. Every request times out, so this
+    /// ends.
+    public func retire(grace: TimeInterval = 5) {
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(grace * 1e9))
+            while isOpen, !isIdle { try? await Task.sleep(nanoseconds: 200_000_000) }
+            close()
+        }
+    }
 
     // MARK: alcove-remote/1 calls
 
@@ -468,6 +496,11 @@ public enum Connector {
     /// How long, once the direct addresses failed, a punch still under way
     /// is waited for before the relay.
     static let punchRelayWait: TimeInterval = 6
+
+    /// When a relayed session looks for a direct way, in seconds each after
+    /// the last try. Then it stays on the relay until the network changes:
+    /// what did not open by then rarely does, and every try costs battery.
+    public static let directRetries: [TimeInterval] = [3, 15, 60, 180]
 
     /// Connects to a paired desktop strictly over direct TCP (LAN/UPnP) or
     /// P2P-punched QUIC, never falling back to any relay.

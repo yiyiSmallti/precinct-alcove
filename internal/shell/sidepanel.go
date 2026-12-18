@@ -368,7 +368,7 @@ func tabIcon(k tabKind) *ui.SVG {
 	case tabEmulator:
 		return icDevice
 	case tabHistory:
-		return icClock
+		return icHistory
 	case tabBackground:
 		return icReload
 	case tabPorts:

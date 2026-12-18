@@ -264,7 +264,7 @@ func (s *Shell) remoteFilesColumn(c *ui.Context, pal *palette, v *wsView, tk *ta
 			barButton(c, pal, icNewFile, tx("新建文件"), false, func() { rv.name = &remoteName{dir: rv.dir, focus: true} })
 			barButton(c, pal, icFolder, tx("新建文件夹"), false, func() { rv.name = &remoteName{dir: rv.dir, folder: true, focus: true} })
 		}
-		barButton(c, pal, icClock, tx("提交历史"), false, func() { s.remoteShowHistory(rv) })
+		barButton(c, pal, icHistory, tx("提交历史"), false, func() { s.remoteShowHistory(rv) })
 		barButton(c, pal, icReload, tx("刷新文件树"), false, func() { s.remoteList(rv) })
 	})
 	if rv.undo != nil {
@@ -664,7 +664,7 @@ func (s *Shell) remoteDocView(c *ui.Context, pal *palette, v *wsView, rv *remote
 					}
 				})
 			}
-			barButton(c, pal, icClock, tx("提交历史"), false, func() { s.remoteShowHistory(rv) })
+			barButton(c, pal, icHistory, tx("提交历史"), false, func() { s.remoteShowHistory(rv) })
 			if readOnly == "" && d.st != nil && dirty {
 				if smallUsableButton(c, btnSecondary, tx("放弃修改"), !d.saving && !d.loading).Clicked() {
 					s.remoteReload(rv, d)

@@ -357,6 +357,27 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 	})
 }
 
+// emptyPage is an emptyState in the middle of what the page has left.
+func emptyPage(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		emptyState(c, ic, color, title, body, action)
+	})
+}
+
+// menuButton is a button opening a menu: text, and the arrow that says so.
+func menuButton(c *ui.Context, pal *palette, key, text, label string, menu func(m *ui.Menu)) {
+	btn := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
+		Border(1, pal.edge).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	if btn.Hovered() {
+		btn.Background(pal.hover)
+	}
+	btn.Children(func() {
+		ui.Text(c, text).FontSize(btnS.font)
+		ui.Icon(c, icChevron).Size(12, 12).TextColor(c.Theme().TextMuted)
+	})
+	btn.PopoverMenuButton(menu)
+}
+
 // scrollFading is a page's scrolling body, fading out at its foot into
 // what is pinned under it (the slips, the composer) while there is more
 // below; track, if any, keeps where it is scrolled.
@@ -593,7 +614,7 @@ func columnPage(c *ui.Context, pal *palette, width float32, body func()) {
 // formLabelW is a wide form row's name column: the names line up down a
 // form, and each control starts right after them rather than at the far
 // side of a wide page. A name longer than this wraps in its column.
-const formLabelW float32 = 96
+const formLabelW float32 = 144
 
 // formField is one row of a form, the same in settings, a plugin's own page
 // and an automation's: its name and hint at the left, its control right

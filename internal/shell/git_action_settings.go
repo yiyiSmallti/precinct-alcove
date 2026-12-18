@@ -38,7 +38,10 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 				s.editGitRecipe(app.GitActions[0].ID)
 			}
 			e := s.gitPrefs
-			a := gitActionPicker(c, e.action, !e.busy && e.before == e.draft)
+			var a app.GitAction
+			formField(c, tx("动作"), "", narrowForm(c), func() {
+				a = gitActionPicker(c, e.action, !e.busy && e.before == e.draft)
+			})
 			if a.ID != e.action {
 				s.editGitRecipe(a.ID)
 				return
@@ -52,10 +55,12 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 			}
 			r := &e.draft
 			opts, pick := s.defaultRuntimeOptions(r.Runtime, tx("跟随新任务"))
-			s.runtimeChooser(c, pal, tx("Git 动作执行者"), opts, pick, func(kind string) {
-				if r.Runtime != kind {
-					r.Runtime, r.Credential, r.Model = kind, "", ""
-				}
+			formField(c, tx("执行者"), "", narrowForm(c), func() {
+				s.runtimeChooser(c, pal, tx("Git 动作执行者"), opts, pick, func(kind string) {
+					if r.Runtime != kind {
+						r.Runtime, r.Credential, r.Model = kind, "", ""
+					}
+				})
 			})
 			kind := r.Runtime
 			if kind == "" {
@@ -79,13 +84,15 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 						current = tx(ch.label)
 					}
 				}
-				if ui.Select(c, &current, labels).Label(tx("Git 动作模型")).Width(260).Changed() {
-					for _, ch := range choices {
-						if ch.label == current {
-							r.Credential, r.Model = ch.tm.Credential, ch.tm.Model
+				formField(c, tx("模型"), "", narrowForm(c), func() {
+					if ui.Select(c, &current, labels).Label(tx("Git 动作模型")).Width(260).Changed() {
+						for _, ch := range choices {
+							if ch.label == current {
+								r.Credential, r.Model = ch.tm.Credential, ch.tm.Model
+							}
 						}
 					}
-				}
+				})
 			}
 			ui.Text(c, tx("留空使用默认提示词。可用 {basePrompt} 引用默认内容，{branch} 引用当前分支，{details} 引用补充材料。")).FontSize(12).TextColor(pal.subtle)
 			vars := map[string]string{

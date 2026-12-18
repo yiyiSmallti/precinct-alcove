@@ -209,13 +209,13 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	}
 	s.boardDetailW = previewW
 	var submitted bool
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icList) }, title: tx("看板"), actions: func() {
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() {
 		submitted = s.boardHeader(c, pal, rows, len(visible), hasRows)
 	}})
 	s.mailStuck(c, pal)
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
+			emptyState(c, icBoard, pal.done, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
 		})
 		return
 	}

@@ -378,7 +378,7 @@ func clickScrolled(t *testing.T, tt *ui.Tester, label string, height float32) {
 func TestArtifactsNavEntry(t *testing.T) {
 	s, _ := newShell(t)
 	foundPage, foundCmd := false, false
-	for _, p := range s.morePages() {
+	for _, p := range s.recordPages() {
 		if p.page == PageArtifacts {
 			foundPage = true
 		}
@@ -389,6 +389,6 @@ func TestArtifactsNavEntry(t *testing.T) {
 		}
 	}
 	if !foundPage || !foundCmd {
-		t.Errorf("artifacts entry: morePages=%v command=%v", foundPage, foundCmd)
+		t.Errorf("artifacts entry: recordPages=%v command=%v", foundPage, foundCmd)
 	}
 }

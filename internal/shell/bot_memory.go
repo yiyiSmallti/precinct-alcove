@@ -15,7 +15,7 @@ var botMemoryChoices = []struct{ value, label, hint string }{
 
 // botMemorySettings is the bot 记忆 row of the settings page.
 func (s *Shell) botMemorySettings(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, "bot", func() {
+	settingsGroup(c, pal, "Bot", func() {
 		prefRow(c, pal, tx("记忆"), "", func() {
 			cur := s.settings.Bots.Memory
 			if cur != app.BotMemoryShared {
