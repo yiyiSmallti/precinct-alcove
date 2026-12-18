@@ -132,6 +132,13 @@ func iconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) 
 // click.
 const hitMin float32 = 24
 
+// rowEnd is what stands at the right of a row that wraps: it moves to the
+// next line whole when the row is too narrow, and breaks up only when it has
+// a line of its own and still does not fit.
+func rowEnd(c *ui.Context, key string) ui.Element {
+	return ui.Row(c).Key(key).Margin(0, 0, 0, ui.Auto).Wrap().Justify(ui.End).AlignItems(ui.Center)
+}
+
 // reach gives e, drawn shown high, the height a click needs without moving
 // what stands around it: the extra lies over the gaps of its row.
 func reach(e ui.Element, shown float32) ui.Element {

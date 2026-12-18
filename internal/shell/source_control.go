@@ -85,7 +85,7 @@ func (s *Shell) sourceControl(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 		if p.pending != nil {
 			ui.Text(c, p.prompt).FontSize(13)
 			ui.Text(c, p.dir).FontSize(12).TextColor(pal.subtle)
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(8).Wrap().Children(func() {
 				if smallButton(c, btnSecondary, tx("取消")).Clicked() {
 					p.pending = nil
 					return

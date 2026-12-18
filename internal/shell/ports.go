@@ -619,7 +619,7 @@ func (s *Shell) portHead(c *ui.Context, pal *palette, v *wsView, p ports.Port) {
 
 // portActions are what can be done with a port.
 func (s *Shell) portActions(c *ui.Context, pal *palette, v *wsView, p ports.Port) {
-	ui.Row(c).Padding(0, 8).Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Padding(0, 8).Gap(2).AlignItems(ui.Center).Wrap().Children(func() {
 		if smallIconButton(c, pal, icGlobe, tx("在内置浏览器打开")).Clicked() {
 			s.openPortInApp(v, p)
 		}
@@ -636,8 +636,12 @@ func (s *Shell) portActions(c *ui.Context, pal *palette, v *wsView, p ports.Port
 		} else if smallButton(c, btnGhost, tx("详情")).Clicked() {
 			s.ports.expanded = p.ID
 		}
-		ui.Spacer(c)
-		if p.Kind == ports.KindWorkspace && p.PID > 0 {
+		if p.Kind != ports.KindWorkspace || p.PID <= 0 {
+			return
+		}
+		// Ending it stands at the right, on a line of its own when the panel
+		// is too narrow for both.
+		rowEnd(c, "port-end").Gap(2).Children(func() {
 			key := "port:" + p.ID
 			if s.danger.waiting(key) {
 				if smallButton(c, btnGhost, tx("取消")).Clicked() {
@@ -649,7 +653,7 @@ func (s *Shell) portActions(c *ui.Context, pal *palette, v *wsView, p ports.Port
 			} else if smallButton(c, btnGhost, tx("结束进程")).Clicked() {
 				s.danger.press(key)
 			}
-		}
+		})
 	})
 }
 
