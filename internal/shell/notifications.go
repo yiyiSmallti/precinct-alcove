@@ -43,6 +43,7 @@ type notificationsUI struct {
 	badgeVersion atomic.Uint64
 	cooldowns    map[string]time.Time
 	playSoundFn  func(sound, customPath string, volume int) error
+	history      noticeHistory // the bell's list (notification_center.go)
 }
 
 func alertCategory(kind string) notifCategory {
@@ -63,31 +64,32 @@ func shouldDeliverDesktopNotification(cfg app.ResolvedNotificationSettings, cat 
 	if cat == notifCategoryTest {
 		return true, ""
 	}
-	switch cat {
-	case notifCategoryComplete:
-		if !cfg.AgentTaskComplete {
-			return false, "source-disabled"
-		}
-	case notifCategoryWaiting:
-		if !cfg.AgentNeedsInput {
-			return false, "source-disabled"
-		}
-	case notifCategoryBell:
-		if !cfg.TerminalBell {
-			return false, "source-disabled"
-		}
-	case notifCategoryGeneral:
-		// General news (a task starting or taking a follow-up, a plugin
-		// message without buttons) has no switch of its own; with every
-		// category off the user has asked for no event notifications at all.
-		if !cfg.AgentTaskComplete && !cfg.AgentNeedsInput && !cfg.TerminalBell {
-			return false, "source-disabled"
-		}
+	if !categoryAllowed(cfg, cat) {
+		return false, "source-disabled"
 	}
 	if cfg.SuppressWhenFocused && appFocused {
 		return false, "suppressed-focus"
 	}
 	return true, ""
+}
+
+// categoryAllowed reports whether the user wants notifications of cat at
+// all, whatever the master switch says.
+func categoryAllowed(cfg app.ResolvedNotificationSettings, cat notifCategory) bool {
+	switch cat {
+	case notifCategoryComplete:
+		return cfg.AgentTaskComplete
+	case notifCategoryWaiting:
+		return cfg.AgentNeedsInput
+	case notifCategoryBell:
+		return cfg.TerminalBell
+	case notifCategoryGeneral:
+		// General news (a task starting or taking a follow-up, a plugin
+		// message without buttons) has no switch of its own; with every
+		// category off the user has asked for no event notifications at all.
+		return cfg.AgentTaskComplete || cfg.AgentNeedsInput || cfg.TerminalBell
+	}
+	return true
 }
 
 func (s *Shell) nowTime() time.Time {
@@ -203,25 +205,28 @@ func (s *Shell) OpenTaskSessionOn(deviceID, sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	s.post(func() {
-		if deviceID == "" {
-			if s.isRemote() {
-				s.switchToDeviceLocked("")
-			}
-		} else if s.remote.activeID != deviceID {
-			s.switchToDeviceLocked(deviceID)
-			if s.remote.activeID != deviceID {
-				if s.remote.switching {
-					// The snapshot is still on its way: open the task once
-					// it lists the device's views.
-					s.remote.pendingTaskSession, s.remote.pendingTaskDevice = sessionID, deviceID
-				}
-				return
-			}
+	s.post(func() { s.openTaskSessionOnLocked(deviceID, sessionID) })
+}
+
+// openTaskSessionOnLocked is OpenTaskSessionOn on the UI thread, s.mu held.
+func (s *Shell) openTaskSessionOnLocked(deviceID, sessionID string) {
+	if deviceID == "" {
+		if s.isRemote() {
+			s.switchToDeviceLocked("")
 		}
-		s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
-		s.openTaskSessionLocked(sessionID)
-	})
+	} else if s.remote.activeID != deviceID {
+		s.switchToDeviceLocked(deviceID)
+		if s.remote.activeID != deviceID {
+			if s.remote.switching {
+				// The snapshot is still on its way: open the task once
+				// it lists the device's views.
+				s.remote.pendingTaskSession, s.remote.pendingTaskDevice = sessionID, deviceID
+			}
+			return
+		}
+	}
+	s.remote.pendingTaskSession, s.remote.pendingTaskDevice = "", ""
+	s.openTaskSessionLocked(sessionID)
 }
 
 // openTaskSessionLocked opens a task in the views currently shown. The caller
@@ -365,11 +370,11 @@ func (s *Shell) notifyTaskAlert(alert mesh.TaskAlert) {
 // device when device is set.
 func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
 	d := s.desktopDelivery()
-	appFocused := s.Active != nil && s.Active()
-	if ok, _ := shouldDeliverDesktopNotification(d.cfg, alertCategory(alert.Kind), appFocused); !ok {
-		return
-	}
-	if d.show == nil {
+	v, tk := s.alertTask(alert.Session)
+	src := taskAlertSource(alert, device, v)
+	cat := alertCategory(alert.Kind)
+	deliver, record, reason := s.noticeGate(d.cfg, cat, src)
+	if !record && (!deliver || d.show == nil) {
 		return
 	}
 	if alert.Session != "" {
@@ -387,11 +392,11 @@ func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
 			prefix = "task:" + device + ":"
 		}
 		key := prefix + alert.Kind + ":" + alert.Session
-		if !s.reserveNotificationCooldown(key, s.nowTime()) {
+		if deliver, record = s.noticeCooldown(key, deliver, record); !deliver && !record {
 			return
 		}
 		// A bell rung for the same news adds nothing to it.
-		s.reserveNotificationCooldown("bell:"+alert.Session, s.nowTime())
+		s.noticeCooldown("bell:"+alert.Session, true, true)
 	}
 	req := DesktopNotification{
 		ID:    alert.ID,
@@ -399,7 +404,7 @@ func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
 		Body:  tx(alert.Message),
 		Group: "alcove:task",
 	}
-	if v, tk := s.alertTask(alert.Session); tk != nil {
+	if tk != nil {
 		req.ID = "task:" + tk.meta.ID
 		req.Title = clipRunes(taskTitle(tk), 48)
 		req.Subtitle = s.wsName(v.ws)
@@ -413,7 +418,12 @@ func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
 	} else if alert.Kind != "" {
 		req.OnClick = func() { s.post(func() { s.page = PageTasks }) }
 	}
-	d.dispatch(req)
+	if record {
+		s.recordNotice(cat, src, reason == "project-muted", &req)
+	}
+	if deliver && d.show != nil {
+		d.dispatch(req)
+	}
 }
 
 // notifyTerminalBell delivers a desktop notification when a terminal emits BEL
@@ -423,40 +433,46 @@ func (s *Shell) notifyTerminalBell(v *wsView, tk *taskView, gen int) {
 		return
 	}
 	d := s.desktopDelivery()
-	appFocused := s.Active != nil && s.Active()
-	if ok, _ := shouldDeliverDesktopNotification(d.cfg, notifCategoryBell, appFocused); !ok {
+	src := noticeSource{ws: v.ws.ID, session: tk.meta.ID}
+	if s.isRemote() && s.views[v.ws.ID] == v {
+		src.device = s.remote.activeID
+	}
+	deliver, record, reason := s.noticeGate(d.cfg, notifCategoryBell, src)
+	if !record && (!deliver || d.show == nil) {
 		return
 	}
-	if d.show == nil {
+	if deliver, record = s.noticeCooldown("bell:"+tk.meta.ID, deliver, record); !deliver && !record {
 		return
 	}
-	if !s.reserveNotificationCooldown("bell:"+tk.meta.ID, s.nowTime()) {
-		return
-	}
-	sid := tk.meta.ID
+	sid, origin := tk.meta.ID, src.device
 	req := DesktopNotification{
 		ID:       "task:" + sid, // what the task says next replaces it
 		Title:    fmt.Sprintf(tx("「%s」终端响铃"), clipRunes(taskTitle(tk), 32)),
 		Subtitle: s.wsName(v.ws),
 		Body:     tx("终端发出响铃，点击查看任务"),
 		Group:    "ws:" + v.ws.ID,
-		OnClick:  func() { s.OpenTaskSession(sid) },
+		OnClick:  func() { s.OpenTaskSessionOn(origin, sid) },
 	}
-	d.dispatch(req)
+	if record {
+		s.recordNotice(notifCategoryBell, src, reason == "project-muted", &req)
+	}
+	if deliver && d.show != nil {
+		d.dispatch(req)
+	}
 }
 
 // deliverPluginNotification gates and sends a notification for a plugin inbox
 // item or folder ask (called on the UI thread under s.mu).
 func (s *Shell) deliverPluginNotification(cat notifCategory, plugin, title, subtitle, body string, shown bool) {
 	d := s.desktopDelivery()
-	appFocused := s.Active != nil && s.Active()
-	if ok, _ := shouldDeliverDesktopNotification(d.cfg, cat, appFocused); !ok {
+	req := DesktopNotification{Title: title, Subtitle: subtitle, Body: body, Group: plugin, OnClick: func() { s.OpenInbox(plugin) }}
+	if !s.takeNotice(d, cat, noticeSource{plugin: plugin}, &req) {
 		return
 	}
 	if d.cfg.SuppressWhenFocused && shown && s.Active == nil {
 		return
 	}
-	d.dispatch(DesktopNotification{Title: title, Subtitle: subtitle, Body: body, Group: plugin, OnClick: func() { s.OpenInbox(plugin) }})
+	d.dispatch(req)
 }
 
 // sendTestNotification sends a test desktop notification from Settings.

@@ -455,6 +455,8 @@ func (s *Shell) settingCommands() []command {
 	if runtime.GOOS == "darwin" {
 		add(tabNotifications, "", "Dock 角标计入等你处理", tx("系统通知、提示音与 Dock 角标"), "通知 Dock 角标 未读 等你处理 dock badge")
 	}
+	row(tabNotifications, "", tx("按项目静音"), "通知 项目 工作区 静音 免打扰 mute project workspace")
+	row(tabNotifications, "", tx("其它设备的通知"), "通知 设备 远程 电脑 开关 mute device machine remote")
 	row(tabNotifications, "", tx("电脑与设备"), "通知 电脑 设备 computer devices")
 	row(tabNotifications, "", tx("磁盘快满"), "通知 磁盘 空间 disk space low")
 	row(tabNotifications, "", tx("后台浏览器标签过多"), "通知 浏览器 标签 内存 hidden browser tabs")

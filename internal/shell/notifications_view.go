@@ -105,6 +105,8 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 		}
 	})
 
+	s.noticeFilterSettings(c, pal)
+
 	settingsGroup(c, pal, tx("电脑与设备"), func() {
 		watch := func(label, hint string, on bool, change func(*app.NotificationSettings)) {
 			option(label, hint, on, disabled, func(n *app.NotificationSettings) { change(n); s.armDeviceWatch(watchFirst) })
