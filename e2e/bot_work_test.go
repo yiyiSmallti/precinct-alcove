@@ -16,13 +16,17 @@
 //     at files it cannot read: Alcove keeps it out of the bots' folders. Or
 //     the bot's memory goes out with its skills.
 //  3. A part marked for Mason that no card asks for goes through.
-//  4. A skill whose files were left behind passes the check; or copying the
-//     owner's folder loses files, or copies Alcove's own data.
+//  4. A skill whose files were left behind passes the check, even those its
+//     SKILL.md never names (the owner's folder of that name has them); or
+//     copying the owner's folder loses files, or copies Alcove's own data.
 //  5. An answer that only mentions the expected words passes the trial; one
 //     that does what was asked in other words fails it.
 //  6. A trial that got no answer says that words are missing.
 //  7. A turn cut off says nothing: its runtime died, or Alcove closed. Or
 //     it is said twice, or the conversation cannot go on from there.
+//  8. Loom has to read Alcove's source to learn bot.json: a field Def does
+//     not have goes through without a word, op=tools gives no field list,
+//     and op=open and the spec card do not say what a bot leaves unset.
 //
 // Needs DOVETAIL_DAILY_TGZ (or DOVETAIL_DIR), ALCOVE_E2E_NODE and
 // ALCOVE_E2E_INDEX_BIN. Writes e2e/report/bot-work.md.
@@ -380,9 +384,44 @@ func TestBotWork(t *testing.T) {
 		var m map[string]any
 		return m, json.Unmarshal(b, &m)
 	}
+	// 12-16 阿桂's bot.json had only name, avatar and "description": the
+	// rest was never set and nothing said so.
+	_, err = makeBot(map[string]any{"op": "spec", "id": "front", "spec": "改前端的 bot。", "soul": "你是前端。",
+		"bot_json": map[string]any{"id": "front", "name": "前端", "description": "改前端"}})
+	r.step("bot.json 里有 Def 没有的字段（description）：规格书不收，说该写哪个字段、去哪看字段表", errIf(err == nil || !strings.Contains(err.Error(), "signature") || !strings.Contains(err.Error(), "bot_json"), fmt.Sprint("spec: ", err)), fmt.Sprint(err))
+	tools, err := makeBot(map[string]any{"op": "tools"})
+	guide, _ := json.Marshal(tools["bot_json"])
+	for _, k := range []string{`"key":"signature"`, `"key":"hands.executors"`, `"key":"triggers[].kind"`, `"key":"skills"`, `"key":"requires.plugins"`} {
+		if err == nil && !strings.Contains(string(guide), k) {
+			err = fmt.Errorf("op=tools bot_json lacks %s: %s", k, clip(string(guide), 300))
+		}
+	}
+	r.step("op=tools 给出 bot.json 的全部字段和说明（从 Def 生成），不用去翻源码", err, fmt.Sprintf("%d 字节", len(guide)))
+	_, err = a.Bots.Put(bots.Def{ID: "bare", Name: "光杆", Version: 1, Source: bots.SourceSelf, Home: home}, "你是光杆。")
+	must(err)
+	opened, err := makeBot(map[string]any{"op": "open", "id": "bare"})
+	gaps, _ := json.Marshal(opened["gaps"])
+	for _, k := range []string{"signature", "triggers", "tools", "hands"} {
+		if err == nil && !strings.Contains(string(gaps), k) {
+			err = fmt.Errorf("open: gaps lack %s: %s", k, gaps)
+		}
+	}
+	if fields, _ := json.Marshal(opened["fields"]); err == nil && !strings.Contains(string(fields), `"key":"signature"`) {
+		err = fmt.Errorf("open: no fields: %s", clip(string(fields), 200))
+	}
+	if next, _ := opened["next"].(string); err == nil && !strings.Contains(next, "op=ask") {
+		err = fmt.Errorf("open: next %q", next)
+	}
+	r.step("op=open 一个只配了名字的 bot：列出它空着的设置（签名、触发、工具、手），附字段表，提示主人没说清就先问", err, string(gaps))
+
 	def := map[string]any{"id": "front", "name": "前端", "tools": []string{"memory_*"}, "triggers": []any{map[string]any{"kind": "chat"}}}
 	_, err = makeBot(map[string]any{"op": "spec", "id": "front", "spec": "改前端的 bot。", "bot_json": def, "soul": "你是前端。" + trialMark + "。"})
 	must(err)
+	err = waitFor(func() bool { return count("maker", "还没配置：") > 0 }, 10*time.Second)
+	if card := filter(said("maker"), "规格书：「前端」"); err == nil && (len(card) == 0 || !strings.Contains(card[0], "设置：") || !strings.Contains(card[0], "signature 没写")) {
+		err = fmt.Errorf("spec card: %q", card)
+	}
+	r.step("规格书卡片给主人看 bot.json 实际设了什么、还空着什么", err, clip(strings.Join(filter(said("maker"), "规格书：「前端」"), ""), 200))
 	say("maker", bots.ConfirmWords)
 	example := func(input string, expect ...string) string {
 		s := "---\ntrigger: chat\ninput: " + input + "\n"
@@ -401,7 +440,10 @@ func TestBotWork(t *testing.T) {
 	}
 	r.step("标给 Mason 却没有要他写什么的部件：不放行，说是哪一个", err, "")
 
-	own := filepath.Join(work, "codex-skills", "gxqt-style")
+	// The owner's Codex skills; a skill written by hand under one of their
+	// names is held to that folder.
+	t.Setenv("CODEX_HOME", filepath.Join(work, "codex"))
+	own := filepath.Join(work, "codex", "skills", "gxqt-style")
 	write(filepath.Join(own, "SKILL.md"), "---\nname: gxqt-style\ndescription: 写法\n---\n\n见 [基线](references/base.md) 和 [检查](scripts/check.sh)。\n")
 	write(filepath.Join(own, "references", "base.md"), "基线\n")
 	write(filepath.Join(own, "scripts", "check.sh"), "#!/bin/sh\necho ok\n")
@@ -417,7 +459,12 @@ func TestBotWork(t *testing.T) {
 	if err == nil && (out["stage"] == bots.StageTrial || !strings.Contains(string(check), "references/base.md") || !strings.Contains(string(check), "skills/triage")) {
 		err = fmt.Errorf("stage %v, check %s", out["stage"], check)
 	}
-	r.step("技能只抄了正文、丢了附带文件，或部件表里的技能没做：检查不过，逐个列出", err, string(check))
+	// templates/page.vue is named nowhere in SKILL.md: only the owner's
+	// folder says it belongs.
+	if err == nil && !strings.Contains(string(check), "templates/page.vue") {
+		err = fmt.Errorf("check misses what SKILL.md does not name: %s", check)
+	}
+	r.step("技能只抄了正文、丢了附带文件（连正文没提到的也算），或部件表里的技能没做：检查不过，逐个列出", err, string(check))
 
 	_, err = makeBot(map[string]any{"op": "generate", "id": "front", "skills_from": map[string]string{"steal": filepath.Join(b.Dir, "skills", "house-rules")}})
 	r.step("不能从 Alcove 自己的数据文件夹里复制", errIf(err == nil || !strings.Contains(err.Error(), "数据文件夹"), fmt.Sprint("copied: ", err)), "")
@@ -431,7 +478,11 @@ func TestBotWork(t *testing.T) {
 			err = errors.Join(err, serr)
 		}
 	}
-	r.step("已有的技能整个文件夹复制，附带文件一个不少，检查通过并开始试跑", err, "")
+	missing, total := bots.MissingFromSource(own, filepath.Join(a.Workshop.Dir("front"), "skills", "gxqt-style"))
+	if err == nil && (len(missing) > 0 || total != 4) {
+		err = fmt.Errorf("source has %d files, the draft lacks %v", total, missing)
+	}
+	r.step("已有的技能整个文件夹复制，附带文件一个不少，检查通过并开始试跑", err, fmt.Sprintf("来源 %d 个文件，草稿缺 %d 个", total, len(missing)))
 
 	var rep *bots.TrialReport
 	err = waitFor(func() bool {

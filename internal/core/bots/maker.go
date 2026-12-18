@@ -217,6 +217,12 @@ type DraftState struct {
 	// Parts is what 造 bot said the bot is made of, for the check that each
 	// was delivered.
 	Parts []Part `json:"parts,omitempty"`
+	// SkillSources are the owner's skill folders the draft's skills come
+	// from, by skill name: the ones copied with skills_from, and the
+	// owner's skills a written skill shares its name with. The check holds
+	// each draft skill to every file its source has (an error when its
+	// SKILL.md is the source's word for word, else a warning).
+	SkillSources map[string]string `json:"skillSources,omitempty"`
 	// Digest and Origin are an imported or distributed package's: its
 	// SHA-256 and where it came from (the file name, 组织).
 	Digest  string    `json:"digest,omitempty"`
@@ -861,12 +867,47 @@ func (w *Workshop) Check(id string, plugins []string, firstParty bool, coded []s
 			say("%s 提到的文件没有带上：%s。已有的技能用 skills_from 整个复制", filepath.ToSlash(rel), strings.Join(lost, "、"))
 		}
 	}
+	// A skill that is the owner's comes whole: every file its folder has.
+	srcNames := make([]string, 0, len(st.SkillSources))
+	for name := range st.SkillSources {
+		srcNames = append(srcNames, name)
+	}
+	sort.Strings(srcNames)
+	for _, name := range srcNames {
+		dst := filepath.Join(dir, "skills", name)
+		if _, err := os.Stat(dst); err != nil {
+			continue
+		}
+		src := st.SkillSources[name]
+		if missing, total := MissingFromSource(src, dst); len(missing) > 0 {
+			shown := missing
+			if len(shown) > 8 {
+				shown = append(slices.Clone(shown[:8]), fmt.Sprintf("等 %d 个", len(missing)))
+			}
+			// Its SKILL.md word for word is the owner's skill missing the
+			// rest; a SKILL.md of its own may be another skill of that name.
+			a, _ := os.ReadFile(filepath.Join(src, "SKILL.md"))
+			b, _ := os.ReadFile(filepath.Join(dst, "SKILL.md"))
+			switch {
+			case st.Digest == "" && len(a) > 0 && bytes.Equal(a, b):
+				bad("skills/%s 少了来源 %s 里的 %d/%d 个文件：%s。用 skills_from 把整个文件夹复制过来", name, src, len(missing), total, strings.Join(shown, "、"))
+			default:
+				warn("主人本机的技能 %s 有 %d 个文件，草稿的 skills/%s 少了 %s。要的就是它就用 skills_from 整个复制；是另写的技能就换个名字", src, total, name, strings.Join(shown, "、"))
+			}
+		}
+	}
 	for _, e := range CheckParts(dir, st.Parts, coded) {
 		bad("%s", e)
 	}
+	// skills names folders under skills/ (SkillName), each with a SKILL.md.
 	for _, sk := range d.Skills {
-		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(sk), "SKILL.md")); err != nil {
-			bad("技能 %s 没有 SKILL.md", sk)
+		name, ok := SkillName(sk)
+		if !ok {
+			bad("skills 里的 %q 要写 skills/<名字> 或技能文件夹名", sk)
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, "skills", name, "SKILL.md")); err != nil {
+			bad("skills 列了 %s，bot 文件夹里没有 skills/%s/SKILL.md：没有 SKILL.md 的文件夹不算技能，bot 和替它干活的执行者都拿不到", sk, name)
 		}
 	}
 	names := make([]string, 0, len(named))

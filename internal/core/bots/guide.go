@@ -1,0 +1,236 @@
+package bots
+
+// What 造 bot is told about bot.json: the fields (from Def itself, so a
+// field added there shows up here), what an existing bot leaves unset, and
+// the folders of the owner's skills a draft's skills should match.
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// Field is one bot.json field as 造 bot is told about it.
+type Field struct {
+	Key  string `json:"key"`
+	Type string `json:"type"`
+	What string `json:"what,omitempty"`
+	// Host marks a field the host fills in: what 造 bot writes is replaced.
+	Host bool `json:"host,omitempty"`
+}
+
+// fieldWhat explains the fields of Def by their JSON path.
+var fieldWhat = map[string]string{
+	"id":                               "bot 的 id：小写字母、数字和 -，最多 40 个",
+	"version":                          "版本",
+	"name":                             "名字，联系人列表里显示",
+	"avatar":                           "头像",
+	"signature":                        "一句话介绍，联系人列表里名字下面那行（不是 description）",
+	"source":                           "来源：first-party、self、imported、org",
+	"home":                             "住处设备",
+	"brain":                            "大脑用哪个运行时、凭据、模型；不写就是 Index 运行时加主人的默认凭据和模型",
+	"brain.runtime":                    "运行时，缺省 index",
+	"brain.credential":                 "凭据 id，缺省 default",
+	"brain.model":                      "模型，缺省 default",
+	"skills":                           "常驻设定里的技能：skills/ 下带 SKILL.md 的文件夹，写 skills/<名字> 或 <名字>；没列的技能按需加载",
+	"mcpOff":                           "这个 bot 用不到的 MCP 服务器名（主人在 bot 管理页关掉的）",
+	"tools":                            "工具白名单：内置工具名（op=tools 的 builtin），或已装插件的 <插件前缀>_*；末尾 * 匹配一组",
+	"requires":                         "依赖",
+	"requires.plugins":                 "用到工具的插件名，要已经装了",
+	"triggers":                         "怎么接活，每项一种",
+	"triggers[].kind":                  "chat（对话）、card（看板卡片）、schedule（定时）、file（文件）",
+	"triggers[].cron":                  "schedule：cron 表达式",
+	"triggers[].tz":                    "schedule：时区",
+	"triggers[].card":                  "schedule：每次建的卡片标题（schedule 必填）",
+	"triggers[].extensions":            "file：认哪些扩展名（file 必填）",
+	"triggers[].id":                    "schedule：这条定时自己的名字",
+	"triggers[].prompt":                "schedule：每次要做什么（卡片正文）",
+	"triggers[].workspace":             "schedule：在哪个工作区做，空着让 bot 自己挑",
+	"triggers[].paused":                "schedule：先不开",
+	"hands":                            "手：能不能动手、在哪动手",
+	"hands.sandbox":                    "跑命令、读写文件要不要开沙盒（脚本只在沙盒里跑）",
+	"hands.executors":                  "能起的执行者，如 [\"claude-code\", \"codex\"]；改代码、跑构建靠它们",
+	"hands.devices":                    "能去哪些设备：any、home 或设备 id 列表",
+	"hands.workspaces":                 "能不能碰工作区：none（不碰）、ask（每张卡片选一个）、bound（加好友时选定）",
+	"hands.concurrency":                "同时做几张卡片，缺省 1",
+	"permissions":                      "权限上限，宿主强制",
+	"permissions.network":              "沙盒里能访问的域名；* 是放开全部（要主人单独勾选）",
+	"permissions.secrets":              "能用的密钥名（从钥匙串取，只作环境变量）",
+	"permissions.send":                 "外发目标 → confirm（每次确认）或 auto（不问就发，要主人单独勾选）",
+	"permissions.assign":               "能给哪些 bot 派卡（bot id，* 是谁都行）",
+	"permissions.budget":               "卡片预算",
+	"permissions.budget.cardsPerDay":   "每天最多几张卡",
+	"permissions.budget.tokensPerCard": "每张卡最多多少 token",
+	"permissions.budget.wallTime":      "每张卡最长多久，如 30m",
+}
+
+// hostFields are filled in by the host whatever 造 bot writes.
+var hostFields = []string{"id", "version", "source", "home", "triggers[].localRule"}
+
+// FieldGuide lists every bot.json field, walked from Def.
+func FieldGuide() []Field {
+	var out []Field
+	walkFields(reflect.TypeFor[Def](), "", func(key string, t reflect.Type) {
+		out = append(out, Field{Key: key, Type: typeName(t), What: fieldWhat[key], Host: slices.Contains(hostFields, key)})
+	})
+	return out
+}
+
+func walkFields(t reflect.Type, prefix string, visit func(string, reflect.Type)) {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" || name == "-" || !f.IsExported() {
+			continue
+		}
+		key := prefix + name
+		visit(key, f.Type)
+		switch inner := f.Type; {
+		case inner.Kind() == reflect.Struct:
+			walkFields(inner, key+".", visit)
+		case inner.Kind() == reflect.Slice && inner.Elem().Kind() == reflect.Struct:
+			walkFields(inner.Elem(), key+"[].", visit)
+		}
+	}
+}
+
+func typeName(t reflect.Type) string {
+	switch t.Kind() {
+	case reflect.String:
+		return "string"
+	case reflect.Bool:
+		return "bool"
+	case reflect.Int:
+		return "int"
+	case reflect.Slice:
+		if t.Elem().Kind() == reflect.Struct {
+			return "object[]"
+		}
+		return typeName(t.Elem()) + "[]"
+	case reflect.Map:
+		return "object"
+	case reflect.Struct:
+		return "object"
+	case reflect.Interface:
+		return "any"
+	}
+	return t.Kind().String()
+}
+
+// UnknownFields are the keys of raw (a bot.json object) that are not
+// bot.json fields, with what was likely meant where it is known.
+func UnknownFields(raw json.RawMessage) []string {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(raw, &top) != nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, f := range FieldGuide() {
+		if !strings.Contains(f.Key, ".") {
+			known[f.Key] = true
+		}
+	}
+	meant := map[string]string{"description": "signature", "intro": "signature", "model": "brain.model", "runtime": "brain.runtime", "executors": "hands.executors", "sandbox": "hands.sandbox", "workspaces": "hands.workspaces", "plugins": "requires.plugins", "network": "permissions.network"}
+	var out []string
+	for k := range top {
+		if known[k] {
+			continue
+		}
+		if m := meant[k]; m != "" {
+			out = append(out, fmt.Sprintf("%s（要写的是 %s 吧）", k, m))
+		} else {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Gaps are what a bot's bot.json leaves unset, for 造 bot to go through
+// with the owner.
+func Gaps(d Def) []string {
+	var out []string
+	if strings.TrimSpace(d.Signature) == "" {
+		out = append(out, "signature 没写：联系人列表里名字下面没有一句话介绍")
+	}
+	if d.Brain == (Brain{}) {
+		out = append(out, "brain 没写：用 Index 运行时和主人的默认凭据、默认模型（要固定别的模型才写）")
+	}
+	if len(d.Triggers) == 0 {
+		out = append(out, "triggers 是空的：没写这个 bot 怎么接活（chat 对话、card 看板卡片、schedule 定时、file 文件）")
+	}
+	if len(d.Tools) == 0 {
+		out = append(out, "tools 是空的：白名单里没有内置工具（记忆、待办、定时、看板建卡、沙盒）也没有插件工具")
+	}
+	if !d.Hands.Sandbox && len(d.Hands.Executors) == 0 {
+		out = append(out, "hands 没开沙盒、也没有执行者：这个 bot 不能跑命令、改文件，也起不了 Claude Code、Codex")
+	}
+	if len(d.Hands.Executors) > 0 && (d.Hands.Workspaces == "" || d.Hands.Workspaces == "none") {
+		out = append(out, "hands.workspaces 是 none：执行者碰不了工作区（要改代码写 ask 或 bound）")
+	}
+	if len(d.Requires.Plugins) == 0 && slices.ContainsFunc(d.Tools, func(t string) bool { return !builtinMatch(t) }) {
+		out = append(out, "tools 里有插件工具，requires.plugins 却是空的")
+	}
+	return out
+}
+
+// SkillName is the skill folder a skills entry names: "skills/<name>" (as
+// ADR 0012 writes it) or "<name>". ok is false for anything else.
+func SkillName(entry string) (string, bool) {
+	name := strings.TrimPrefix(entry, "skills/")
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) || !filepath.IsLocal(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// SettingsText is a definition's settings, one line each, the way the
+// add-contact page shows them.
+func SettingsText(d Def) string {
+	var b strings.Builder
+	for _, it := range items(d) {
+		if it.Tick != "" {
+			continue
+		}
+		fmt.Fprintf(&b, "- %s：%s\n", it.Label, it.Value)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// SkillGap is a skill of the draft that lacks files its source has.
+type SkillGap struct {
+	Skill   string
+	Source  string
+	Missing []string
+	Total   int
+}
+
+// MissingFromSource lists the regular files under src that dst lacks
+// (paths relative to src, slash-separated), skipping .git and .DS_Store,
+// and how many files src has.
+func MissingFromSource(src, dst string) (missing []string, total int) {
+	_ = filepath.WalkDir(src, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if e.IsDir() && e.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !e.Type().IsRegular() || e.Name() == ".DS_Store" {
+			return nil
+		}
+		rel, _ := filepath.Rel(src, p)
+		total++
+		if fi, err := os.Stat(filepath.Join(dst, rel)); err != nil || !fi.Mode().IsRegular() {
+			missing = append(missing, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return missing, total
+}
