@@ -771,6 +771,41 @@ func (a *App) SendToBot(ctx context.Context, home, bot, text string) (string, er
 	return id, nil
 }
 
+// botAttachments copies the files text lists (a line each, "- <path>")
+// from Alcove's attachments folder into the bot's own folder and lists those
+// instead: its brain is sealed off from the rest of Alcove's data
+// (sealBrain), where the owner's uploads for everyone else lie too.
+func (a *App) botAttachments(bot, text string) string {
+	b, ok := a.localBot(bot)
+	if !ok || b.Dir == "" || !strings.Contains(text, "\n- ") {
+		return text
+	}
+	inbox := filepath.Join(a.Layout.Root, "attachments")
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		p, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
+		if !ok || !filepath.IsAbs(p) || !within(p, inbox) || p == inbox {
+			continue
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		rel, _ := filepath.Rel(inbox, p)
+		dst := filepath.Join(b.Dir, "attachments", rel)
+		if _, err := os.Stat(dst); err != nil {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				continue
+			}
+			if err := copyFile(p, dst); err != nil {
+				_ = os.Remove(dst)
+				continue
+			}
+		}
+		lines[i] = strings.Replace(line, p, dst, 1)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // deliverInput hands a message to the local brain; on failure it stays
 // queued for the pump.
 func (a *App) deliverInput(ctx context.Context, bot, id, text string, ts time.Time) {
@@ -795,7 +830,7 @@ func (a *App) deliverInput(ctx context.Context, bot, id, text string, ts time.Ti
 	a.refreshBotRuntime(bot)
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := a.Sidecars.BotInput(cctx, bot, id, text, ts); err != nil {
+	if err := a.Sidecars.BotInput(cctx, bot, id, a.botAttachments(bot, text), ts); err != nil {
 		return
 	}
 	_ = a.setMessageStatus(a.Identity.ID, bot, id, "sent")

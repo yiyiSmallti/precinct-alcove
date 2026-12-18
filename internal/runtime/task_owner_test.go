@@ -232,8 +232,16 @@ func (h *ownedHost) window() *ownedWindow {
 func (w *ownedWindow) leave() {
 	w.host.t.Helper()
 	w.DetachTasks()
-	o := w.host.owner
-	w.host.await("let go", func() bool {
+	w.host.awaitLetGo()
+}
+
+// awaitLetGo waits until the host has seen every window's connection to a
+// process close: a window closes its side, and the host clears the viewer
+// only once it notices.
+func (h *ownedHost) awaitLetGo() {
+	h.t.Helper()
+	o := h.owner
+	h.await("let go", func() bool {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		for _, t := range o.jobs {
@@ -312,6 +320,9 @@ func TestRestoreKeepsTaskUntilAdopted(t *testing.T) {
 		if next.Get(h.spec().Key()) != nil {
 			t.Fatal("kept a process that was not adopted")
 		}
+		// Letting go closes the connection; the host is turned away
+		// until it has seen that (Alcove tries again a second later).
+		h.awaitLetGo()
 	}
 	if !slices.Equal(waiting, []string{"chat"}) {
 		t.Fatalf("waiting sessions %q", waiting)

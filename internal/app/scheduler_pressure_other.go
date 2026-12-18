@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-func hostPressure() (map[int][]int, bool) {
+func readHostPressure() (map[int][]int, bool) {
 	raw, _ := os.ReadFile("/proc/meminfo")
 	var total, available int
 	for _, line := range strings.Split(string(raw), "\n") {

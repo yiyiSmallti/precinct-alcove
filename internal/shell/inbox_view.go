@@ -442,14 +442,15 @@ func (s *Shell) panelEntry(task *app.PanelTask) inboxEntry {
 	}
 }
 
-// askEntry is a plugin asking to run a task in one of the user's workspaces.
+// askEntry is a plugin, or a bot, asking to run a task in one of the user's
+// workspaces.
 func (s *Shell) askEntry(ask *taskAsk, i int) inboxEntry {
 	return inboxEntry{
 		key:   fmt.Sprint("ask:", i, ask.plugin, ask.req.ID),
 		kind:  kindAsk,
-		face:  s.pluginFace(ask.plugin),
-		who:   s.pluginTitle(ask.plugin),
-		task:  s.pluginTitle(ask.plugin),
+		face:  s.askFace(ask),
+		who:   s.askWho(ask),
+		task:  s.askWho(ask),
 		title: ask.req.Title,
 		sum:   oneLine(ask.req.Detail),
 		at:    ask.at,
@@ -622,18 +623,21 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
+	chosen := s.inboxPicked(shown)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
 			s.inboxFilters(c, pal, items)
 			ui.Scroll(c).Grow(1).Children(func() {
 				ui.Column(c).Padding(4, 8, 12).Gap(2).Children(func() {
 					for _, e := range shown {
-						s.inboxRow(c, pal, e, e.key == sel.key)
+						s.inboxRow(c, pal, e, s.inboxRowLit(e.key, sel.key, len(chosen) > 1))
 					}
 				})
 			})
 		})
-		s.inboxPreview(c, pal, sel)
+		if !s.inboxBatchPane(c, pal, chosen) {
+			s.inboxPreview(c, pal, sel)
+		}
 	})
 }
 
@@ -701,7 +705,7 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 			}
 		})
 	})
-	if r.Clicked() {
+	if r.Clicked() && !s.inboxPickClick(e, r.ClickModifiers()) {
 		s.inboxSel = e.key
 	}
 }

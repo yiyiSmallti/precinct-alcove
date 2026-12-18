@@ -1553,6 +1553,13 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	if skillDirs != "" {
 		extra = append(extra, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs)
 	}
+	personal := ""
+	for _, kv := range extra {
+		if key, v, _ := strings.Cut(kv, "="); key == PersonalHomeEnv {
+			personal = v
+		}
+	}
+	memory = a.sealBrain(memory, rc.kind, packages, skillDirs, personal)
 	// A task in its own worktree runs in dir; its plugin servers must too.
 	mcpDir := cwd
 	if dir != "" {

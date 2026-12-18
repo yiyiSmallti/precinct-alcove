@@ -2,7 +2,7 @@ package app
 
 import "golang.org/x/sys/unix"
 
-func hostPressure() (map[int][]int, bool) {
+func readHostPressure() (map[int][]int, bool) {
 	level, _ := unix.SysctlUint32("kern.memorystatus_vm_pressure_level")
 	rows, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {

@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -106,38 +105,7 @@ func (s *Shell) agentPreferences(c *ui.Context, pal *palette, a agents.Status) {
 		if a.Managed || f.pref.AutoUpdate {
 			flag(tx("每小时检查，有新版本且没在使用时自动更新命令行工具"), &f.pref.AutoUpdate)
 		}
-		if path := termsess.StatusPath(a.ID); path != "" {
-			hint(fmt.Sprintf(tx("终端状态钩子只报告运行、等待和结束。更改前自动备份 %s"), path))
-			ui.Row(c).Wrap().Gap(8).Children(func() {
-				for _, action := range []string{"安装状态钩子", "移除状态钩子"} {
-					label := tx(action)
-					if f.confirm == action {
-						label = tx(map[string]string{"安装状态钩子": "确认安装状态钩子", "移除状态钩子": "确认移除状态钩子"}[action])
-					}
-					if smallButton(c, btnSecondary, label).Clicked() {
-						if f.confirm != action {
-							f.confirm = action
-							continue
-						}
-						f.confirm, f.err, f.note, f.busy = "", "", "", true
-						go func() {
-							node, hook, err := s.App.TerminalHook()
-							if err == nil {
-								err = termsess.ChangeStatusHooks(a.ID, node, hook, action == "安装状态钩子")
-							}
-							s.post(func() {
-								f.busy = false
-								if err != nil {
-									f.err = describe(err)
-								} else {
-									f.note = fmt.Sprintf(tx("%s完成，新开终端后生效。"), tx(action))
-								}
-							})
-						}()
-					}
-				}
-			})
-		}
+		s.statusHookPreference(c, pal, a.ID)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if smallUsableButton(c, btnPrimary, tx("保存设置"), !s.agents.detecting && !f.busy).Clicked() {
 				o := agents.LaunchOptions{Preferences: f.pref, Args: agentLines(f.args), Env: agentLines(f.env)}

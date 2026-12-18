@@ -172,6 +172,7 @@ func (s *Shell) sheetBody(c *ui.Context, pal *palette, col ui.Element, page func
 	sheet(pal, col).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
+		s.statusHookBanner(c, pal)
 		s.contextualTipBanner(c, pal)
 		page()
 	})

@@ -162,7 +162,11 @@ func TestStandalone(t *testing.T) {
 		moduleEnv, _ := os.ReadFile(starts + ".modules")
 		lines = strings.Split(strings.TrimSpace(string(calls)), "\n")
 		moduleLines = strings.Split(strings.TrimSpace(string(moduleEnv)), "\n")
-		if len(lines) == len(moduleLines) || time.Now().After(deadline) {
+		mail := false
+		for _, line := range lines {
+			mail = mail || nodeLaunchKind(line, index) == "mail"
+		}
+		if mail && len(lines) == len(moduleLines) || time.Now().After(deadline) {
 			break
 		}
 	}
