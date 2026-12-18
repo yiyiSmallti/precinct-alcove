@@ -549,12 +549,12 @@ var orgGateBlocked = map[string]string{
 // orgLeaseHolders are the names the organization plugin gives who holds an
 // org workspace's write permission (PRECINCT_LEASE_HOLDER), kept here so
 // the catalogs may translate them where they are shown.
-var orgLeaseHolders = []string{"云端任务", "云端机器人", "另一台设备"}
+var orgLeaseHolders = []string{"云端任务", "云端日常助手", "你的另一台设备", "云端机器人", "另一台设备"}
 
 // orgBlockedLine is the one way the window says the organization keeps a
 // workspace from running on this computer.
 func orgBlockedLine(why string) string {
-	return fmt.Sprintf(tx("组织暂不允许在本机运行：%s"), tx(why))
+	return fmt.Sprintf(tx("组织暂不允许在本机运行：%s"), tx(app.OrgBlockedReason(why)))
 }
 
 // orgWriteCheck is an org workspace's last OrgWriteStatus answer.

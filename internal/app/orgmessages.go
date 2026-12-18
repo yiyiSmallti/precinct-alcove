@@ -29,8 +29,16 @@ func (e orgRefusal) Error() string { return string(e) }
 // orgBlockedWhy is the one wording of an organization's own refusal
 // (PRECINCT_ORG_BLOCKED), whichever entry hits it.
 func orgBlockedWhy(why string) string {
-	return "组织暂不允许在本机运行：" + why
+	return orgBlockedPrefix + strings.TrimPrefix(why, orgBlockedPrefix)
 }
+
+// orgBlockedPrefix opens every refusal of the organization's own; the
+// plugin may already have put it on the reason it gives.
+const orgBlockedPrefix = "组织暂不允许在本机运行："
+
+// OrgBlockedReason is the organization's reason without orgBlockedPrefix,
+// for the window to put in its own sentence.
+func OrgBlockedReason(why string) string { return strings.TrimPrefix(why, orgBlockedPrefix) }
 
 // readOnlyRefusal is why an executor that cannot keep to read-only does not
 // start in an organization workspace while another place holds its write
