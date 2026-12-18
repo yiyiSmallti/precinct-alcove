@@ -113,12 +113,24 @@ jobs:
           ALCOVE_E2E_SANDBOX: '1'
           CONTAINERD_ADDRESS: /run/containerd/containerd.sock
           CLOISTER_E2E_LOG_DIR: ${{ runner.temp }}/cloud-logs
-        run: ALCOVE_E2E_NODE=$(command -v node) e2e/org.sh
+          # A failing test leaves the device's side here: its data directory
+          # (plugin logs, decisions.jsonl, the plugins' state), what the
+          # model was sent, and the cloud's log.
+          ALCOVE_E2E_DUMP: ${{ runner.temp }}/org-dump
+        run: mkdir -p "$ALCOVE_E2E_DUMP" && ALCOVE_E2E_NODE=$(command -v node) e2e/org.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: e2e-report-org
-          path: e2e/report/org-chain.md
+          path: |
+            e2e/report/org-chain.md
+            e2e/report/org-code.md
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: org-device-dump
+          path: ${{ runner.temp }}/org-dump
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
