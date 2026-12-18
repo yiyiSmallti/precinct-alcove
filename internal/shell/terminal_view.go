@@ -35,6 +35,9 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 	case tk.session.Running():
 		return markRun, wordTermRun
 	}
+	if m, word, ok := hookStatus(ts.status); ok {
+		return m, word
+	}
 	return markDone, tx("空闲")
 }
 
@@ -64,6 +67,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	pageHeader(c, pal, head{mark: mark, title: taskTitle(tk), tip: taskTitle(tk) + " · " + strings.Join(parts, " · "), status: func() {
 		statusTag(c, pal, m, word)
+		s.statusHookHint(c, pal, tk)
 		if s.sheetW(c) >= 1100 {
 			headMeta(c, pal, strings.Join(parts, " · "))
 		}

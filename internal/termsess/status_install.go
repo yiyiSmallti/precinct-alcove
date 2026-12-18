@@ -23,23 +23,42 @@ type hookFile struct {
 	old, next []byte
 }
 
-var errNotOurs = errors.New("这个文件里有不是 Alcove 写的内容，未修改")
+var (
+	errNotOurs     = errors.New("这个文件里有不是 Alcove 写的内容，未修改")
+	errKimiMissing = errors.New("状态钩子需要新版 Kimi Code，请先在终端运行一次")
+)
 
-// ChangeStatusHooks is called only after a second click showing the target
-// file. Every file is worked out before the first is written; handlers that
-// are not Alcove's stay, including those sharing a matcher.
+// HookFileError is a file of a program's configuration Alcove left as it
+// was: Why says what stopped it.
+type HookFileError struct {
+	Path string
+	Err  error
+}
+
+func (e *HookFileError) Error() string { return e.Path + "：" + e.Err.Error() }
+func (e *HookFileError) Unwrap() error { return e.Err }
+
+// ChangeStatusHooks puts Alcove's status hooks in program's configuration,
+// or takes them out. Every file is worked out before the first is written;
+// handlers that are not Alcove's stay, including those sharing a matcher.
 func ChangeStatusHooks(program, node, script string, enable bool) error {
+	_, err := changeStatusHooks(program, node, script, enable)
+	return err
+}
+
+// changeStatusHooks is ChangeStatusHooks, with the files it wrote.
+func changeStatusHooks(program, node, script string, enable bool) ([]string, error) {
 	p, ok := statusPrograms[program]
 	path := StatusPath(program)
 	if !ok || path == "" || node == "" || script == "" {
-		return errors.New("此环境无法配置状态钩子")
+		return nil, errors.New("此环境无法配置状态钩子")
 	}
 	if runtime.GOOS == "windows" && strings.ContainsAny(node+script, "%!\"\r\n") {
-		return errors.New("钩子路径包含特殊字符")
+		return nil, errors.New("钩子路径包含特殊字符")
 	}
 	if program == "kimi" && enable {
 		if _, err := os.Stat(statusDir(program)); err != nil {
-			return errors.New("没有找到 " + statusDir(program) + "。状态钩子需要新版 Kimi Code，请先在终端运行一次再安装")
+			return nil, &HookFileError{Path: statusDir(program), Err: errKimiMissing}
 		}
 	}
 	in := installer{statusHooks: p, launch: Launch{Node: node, HookFile: script}, enable: enable}
@@ -63,7 +82,7 @@ func ChangeStatusHooks(program, node, script string, enable bool) error {
 			f.old = append([]byte{}, b...)
 		}
 		if err := change(f); err != nil {
-			return fmt.Errorf("%s：%w", path, err)
+			return &HookFileError{Path: path, Err: err}
 		}
 		if f.old == nil || f.next == nil || !bytes.Equal(f.old, f.next) {
 			files = append(files, f)
@@ -82,7 +101,7 @@ func ChangeStatusHooks(program, node, script string, enable bool) error {
 		err = add(path, false, func(f *hookFile) error { return in.shared(f, p.at, false) })
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch program {
 	case "droid":
@@ -102,14 +121,18 @@ func ChangeStatusHooks(program, node, script string, enable bool) error {
 		err = add(extra, true, func(f *hookFile) error { return in.shared(f, p.at, false) })
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var wrote []string
 	for _, f := range files {
 		if err := f.write(); err != nil {
-			return err
+			return wrote, &HookFileError{Path: f.path, Err: err}
+		}
+		if f.old != nil || f.next != nil {
+			wrote = append(wrote, f.path)
 		}
 	}
-	return nil
+	return wrote, nil
 }
 
 // write puts the file in place, with a backup of what it replaces.
