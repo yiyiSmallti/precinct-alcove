@@ -43,17 +43,17 @@ func (s *Shell) costPage(c *ui.Context, pal *palette) {
 	if !u.scanned && !u.scanning {
 		s.scanLogs()
 	}
-	ui.Text(c, tx("读取本机 Claude Code 和 Codex 日志，包含归档会话。按当前单价估算美元费用，与任务用量可能重叠，实际账单以服务商为准。")).FontSize(12).TextColor(pal.subtle)
 	if u.scanning {
 		ui.Text(c, tx("正在统计本机日志…")).FontSize(13)
 		return
 	}
 	rep := u.report
 	settingsGroup(c, pal, tx("全部 CLI 用量"), func() {
-		ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
+		ui.Column(c).Padding(12, 4).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
 				ui.Text(c, fmt.Sprintf("%d tokens", rep.Total.Tokens)).FontSize(17).FontWeight(600)
-				ui.Text(c, tx("估算 ")+estimate(rep.Total)).FontSize(15)
+				ui.Text(c, tx("估算 ")+estimate(rep.Total)).FontSize(15).FontFeatures("tnum").
+					Tooltip(tx("读取本机 Claude Code 和 Codex 日志，包含归档会话。按当前单价估算美元费用，与任务用量可能重叠，实际账单以服务商为准。"))
 				if smallButton(c, btnSecondary, tx("重新读取")).Clicked() {
 					s.scanLogs()
 				}
@@ -80,32 +80,33 @@ func (s *Shell) costPage(c *ui.Context, pal *palette) {
 				textField(c, pal, &u.priceFields[i], btnM, true).Grow(1).Label(fmt.Sprintf(tx("%s单价"), label)).Placeholder(tx("美元 / 百万 token"))
 			})
 		}
-		ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-			if smallButton(c, btnPrimary, tx("保存并重新估算")).Clicked() {
+		ui.Row(c).Padding(12, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+			if smallButton(c, btnPrimary, tx("保存并重新估算")).Tooltip(tx("自定义单价覆盖该模型所有上下文长度")).Clicked() {
 				s.savePrice()
 			}
-			ui.Text(c, tx("自定义单价覆盖该模型所有上下文长度")).FontSize(12).TextColor(pal.subtle).MinWidth(0)
 		})
 	})
 	if rep.Total.Tokens == 0 {
 		ui.Text(c, tx("未找到可统计的 CLI 记录")).FontSize(13)
 		return
 	}
-	if segmentPick(c, pal, "cli-breakdown", tx("统计维度"), &u.group, tx("按模型"), tx("按项目"), tx("按会话")) {
-		u.limit = 0
-	}
+	ui.Row(c).Children(func() {
+		if segmentPick(c, pal, "cli-breakdown", tx("统计维度"), &u.group, tx("按模型"), tx("按项目"), tx("按会话")) {
+			u.limit = 0
+		}
+	})
 	rows := [][]cliusage.Row{rep.Models, rep.Projects, rep.Sessions}[u.group]
 	settingsGroup(c, pal, tx("用量与估算费用"), func() {
 		end := min(len(rows), u.limit+30)
 		for _, row := range rows[:end] {
-			ui.Row(c).Key(row.Name).Padding(12, 16).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Row(c).Key(row.Name).Padding(12, 4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Text(c, row.Name).FontSize(13).SingleLine().Ellipsis("…").Tooltip(row.Name).Selectable()
 					ui.Text(c, tokenBreakdown(row)).FontSize(12).TextColor(pal.subtle)
 				})
 				ui.Column(c).AlignItems(ui.End).Gap(4).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d tokens", row.Tokens)).FontSize(13).FontWeight(600)
-					ui.Text(c, estimate(row)).FontSize(12).TextColor(pal.subtle)
+					ui.Text(c, fmt.Sprintf("%d tokens", row.Tokens)).FontSize(13).FontWeight(600).FontFeatures("tnum")
+					ui.Text(c, estimate(row)).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle)
 				})
 				if u.group == 0 && smallButton(c, btnGhost, tx("单价")).Clicked() {
 					s.fillPrice(row.Name)

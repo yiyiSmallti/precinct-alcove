@@ -91,12 +91,14 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 		label = path.Base(dir) + "/"
 	}
 	ui.Row(c).Key(key).Padding(0, 0, 0, float32(min(depth, 3)*8)).Gap(4).AlignItems(ui.Center).Children(func() {
-		icon := icChevron
-		if p.collapsed[key] {
-			icon = icForward
-		}
-		ui.Icon(c, icon).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-		if sourceText(c, fmt.Sprintf("%s (%d)", label, len(files))).FontWeight(600).Label(key).Cursor(ui.CursorPointer).Focusable().Clicked() {
+		if sourceRow(c, pal, key, func() {
+			icon := icChevron
+			if p.collapsed[key] {
+				icon = icForward
+			}
+			ui.Icon(c, icon).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			sourceText(c, fmt.Sprintf("%s (%d)", label, len(files))).FontWeight(600)
+		}) {
 			p.collapsed[key] = !p.collapsed[key]
 		}
 		p.fileActions(c, pal, staged, dir, files, true)
@@ -148,7 +150,7 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 			}
 		}
 		ui.Row(c).Key(key+":"+f.Path).Gap(4).Padding(0, 0, 0, float32(min(depth, 3)*8)).AlignItems(ui.Center).Children(func() {
-			if sourceText(c, title).Label(tx("查看差异 ") + f.Path).Tooltip(f.Path).Cursor(ui.CursorPointer).Focusable().Clicked() {
+			if sourceRow(c, pal, tx("查看差异 ")+f.Path, func() { sourceText(c, title).Tooltip(f.Path) }) {
 				repo := p.repo
 				p.preview(f.Path, func(ctx context.Context) (string, error) { return repo.Diff(ctx, f, staged) })
 			}
@@ -161,6 +163,19 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 	if n < len(order) && smallButton(c, btnGhost, tx("显示更多文件")).Clicked() {
 		p.more[key] += 100
 	}
+}
+
+// sourceRow is the part of a row of changes that answers a click (a folder
+// folds, a file shows its diff): the whole height of the row rather than the
+// line of text in it. It reports a click.
+func sourceRow(c *ui.Context, pal *palette, label string, body func()) bool {
+	r := ui.Row(c).Height(btnS.h).Grow(1).Basis(0).MinWidth(0).Gap(4).AlignItems(ui.Center).Radius(radS).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	if r.Hovered() {
+		r.Background(pal.hover)
+	}
+	r.Children(body)
+	return r.Clicked()
 }
 
 func (p *sourcePanel) fileActions(c *ui.Context, pal *palette, staged bool, name string, files []gitops.Change, bulk bool) {
@@ -190,7 +205,7 @@ func (p *sourcePanel) fileActions(c *ui.Context, pal *palette, staged bool, name
 	if staged {
 		icon = icMinus
 	}
-	if len(paths) > 0 && smallIconButton(c, pal, icon, label).Label(tx(sourceLabels[a])+" "+name).Shrink(0).Clicked() {
+	if len(paths) > 0 && smallIconButton(c, pal, icon, label).Size(btnS.h, btnS.h).Label(tx(sourceLabels[a])+" "+name).Shrink(0).Clicked() {
 		p.request(gitops.Request{Action: a, Paths: paths})
 	}
 	if len(discard) > 0 {
@@ -201,7 +216,7 @@ func (p *sourcePanel) fileActions(c *ui.Context, pal *palette, staged bool, name
 		if bulk {
 			title += txn("（%d 个文件）", len(discard))
 		}
-		if smallIconButton(c, pal, icTrash, title).Shrink(0).Clicked() {
+		if smallIconButton(c, pal, icTrash, title).Size(btnS.h, btnS.h).Shrink(0).Clicked() {
 			p.request(gitops.Request{Action: d, Paths: discard})
 		}
 	}

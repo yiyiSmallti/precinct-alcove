@@ -208,10 +208,14 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		listW -= previewW
 	}
 	s.boardDetailW = previewW
-	var submitted bool
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() {
-		submitted = s.boardHeader(c, pal, rows, len(visible), hasRows)
-	}})
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() { s.boardNew(c, pal) }})
+	submitted := false
+	s.boardBar(c, pal, func() {
+		if hasRows {
+			submitted = s.boardFind(c, pal, rows, len(visible))
+		}
+	})
+	s.boardFocus = false
 	s.mailStuck(c, pal)
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -247,22 +251,22 @@ func boardExecutors(rows []taskRow) bool {
 	return false
 }
 
-// boardTabs are 看板's two views, in its title bar: what waits on the user
-// (待处理) and every task (任务). The sidebar's 看板 and the page's title are
+// boardTabs are 看板's views: what waits on the user (待处理), what ended
+// (新完成) and every task (任务). The sidebar's 看板 and the page's title are
 // the same word; which view is open is said by the tab, not by another name
 // for the page.
 func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
-	segmentTrack(c, pal, "board-tabs", func() {
+	ui.Row(c).Key("board-tabs").Gap(24).Shrink(0).FocusGroup(ui.Horizontal).Children(func() {
 		// The same count as the sidebar's badge on 看板: one number for one thing.
 		text := tx("待处理")
 		if n := s.waitingSummary("").n; n > 0 {
 			text = fmt.Sprintf(tx("待处理 %d"), n)
 		}
-		if segment(c, pal, "board:waiting", tx("看板 · 待处理"), text, s.page == PageWaiting) {
+		if viewTab(c, pal, "board:waiting", text, s.page == PageWaiting) {
 			s.page = PageWaiting
 		}
 		s.activityTab(c, pal)
-		if segment(c, pal, "board:tasks", tx("看板 · 任务"), tx("任务"), s.page == PageTasks) {
+		if viewTab(c, pal, "board:tasks", tx("任务"), s.page == PageTasks) {
 			s.page = PageTasks
 		}
 	})

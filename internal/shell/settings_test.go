@@ -58,8 +58,8 @@ func TestAppearanceSaved(t *testing.T) {
 }
 
 // flipSwitch turns the switch of the settings row named label, and fails when
-// no setting changes by it. How many lines the name takes, and so where the
-// switch is beside it, depends on the system's fonts.
+// no setting changes by it. The switch is at the row's right end; how wide it
+// is, and how many lines the name takes, depends on the system's fonts.
 func flipSwitch(t *testing.T, s *Shell, tt *ui.Tester, label string) {
 	t.Helper()
 	read := func() string {

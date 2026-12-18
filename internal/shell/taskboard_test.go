@@ -92,7 +92,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 
 	// The board's own texts: the sidebar's marks say the same state words.
 	texts := tt.Texts()
-	if i := headerIndex(texts, "看板 · 任务"); i >= 0 {
+	if i := headerIndex(texts, "筛选看板"); i >= 0 {
 		texts = texts[i:]
 	}
 	heads := []string{"进行中", wordWaits, "出错", "已完成"}
@@ -334,5 +334,38 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 	if after := countOf(row); after != before-1 {
 		t.Fatalf("expected %q hidden from the list after folding %s (before=%d, after=%d)", row, taskGroups[gi].title, before, after)
 		t.Fatalf("expected completed task hidden from list after folding 完成 (before=%d, after=%d)", before, after)
+	}
+}
+
+// The whole row takes the click, its empty end as much as its title; the
+// button in it does its own thing and leaves the row alone.
+func TestBoardRowClicksAsAWhole(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := demo(t, s)
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	row, ok := tt.Find("任务：把会议纪要整理成待办清单")
+	if !ok {
+		t.Fatalf("no row: %v", tt.Texts())
+	}
+	tt.ClickAt(row.X+row.W-4, row.Y+row.H/2)
+	tt.Frame()
+	s.mu.Lock()
+	sel := s.taskSel
+	s.taskSel = ""
+	s.mu.Unlock()
+	if sel != "t:"+v.ws.ID+"/chat-today" {
+		t.Fatalf("the row's end selected %q", sel)
+	}
+	tt.Frame()
+	boardClick(t, tt, "去处理")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.page != PageWaiting || s.taskSel != "" {
+		t.Fatalf("去处理 went to %q and selected %q", s.page, s.taskSel)
 	}
 }

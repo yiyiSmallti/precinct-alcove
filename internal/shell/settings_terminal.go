@@ -189,11 +189,12 @@ func (f *terminalForm) slide(label, hint string, value, lo, hi, step float32, sh
 	prefRow(c, f.pal, label, hint, func() {
 		v := float64(value)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-			if ui.Slider(c, &v, float64(lo), float64(hi)).Step(float64(step)).Grow(1).MinWidth(140).Label(label).Changed() {
+			if ui.Slider(c, &v, float64(lo), float64(hi)).Step(float64(step)).Width(220).Label(label).Changed() {
 				n := float32(math.Round(v/float64(step)) * float64(step))
 				f.set(func(p *termconfig.Config) { set(p, min(hi, max(lo, n))) })
 			}
-			ui.Text(c, show(value)).FontSize(12).Font(f.pal.mono).TextColor(c.Theme().TextMuted).Shrink(0)
+			// One width for every reading, so that the slider stays under the pointer.
+			ui.Text(c, show(value)).FontSize(12).Font(f.pal.mono).TextColor(c.Theme().TextMuted).MinWidth(56).TextAlign(ui.End).Shrink(0)
 		})
 	})
 }

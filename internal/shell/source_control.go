@@ -253,9 +253,17 @@ func (p *sourcePanel) request(q gitops.Request) {
 	case gitops.Rebase:
 		p.prompt = fmt.Sprintf(tx("将 %s 变基到 %s，重写本地提交。Git 会自动储藏并恢复已跟踪的改动。"), p.repo.Branch, q.Name)
 	case gitops.Abort:
-		p.prompt = fmt.Sprintf(tx("确定中止 %s 吗？已完成的冲突处理可能丢失。"), p.repo.Operation)
+		// What comes back and what does not: the commits made before it began
+		// are safe, the work done since is not.
+		if p.repo.Operation == "rebase" {
+			p.prompt = tx("中止变基会回到开始之前。已解决的冲突、变基期间的修改和新提交都会丢失，原来的提交还在。这一步不能撤销。")
+		} else {
+			p.prompt = tx("中止合并会回到合并之前。已解决的冲突和合并期间的修改都会丢失，原来的提交还在。这一步不能撤销。")
+		}
 	case gitops.ForceDelete:
 		p.prompt = fmt.Sprintf(tx("强制删除本地分支 %s？尚未合并的提交可能丢失。"), q.Name)
+	case gitops.DropStash:
+		p.prompt = fmt.Sprintf(tx("删除储藏 %s？里面的改动会一起丢失。这一步不能撤销。"), q.Name)
 	default:
 		p.prompt = fmt.Sprintf(tx("确定%s「%s」吗？"), tx(sourceLabels[q.Action]), q.Name)
 	}
@@ -270,7 +278,7 @@ func (p *sourcePanel) head(c *ui.Context, pal *palette) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, icBranch).Size(14, 14).TextColor(pal.subtle)
 		sourceText(c, name)
-		if smallIconButton(c, pal, icReload, tx("刷新仓库")).Clicked() {
+		if smallIconButton(c, pal, icReload, tx("刷新仓库")).Size(btnS.h, btnS.h).Clicked() {
 			p.failure, p.notice = "", ""
 			p.refresh(nil)
 		}

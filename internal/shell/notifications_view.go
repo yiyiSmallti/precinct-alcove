@@ -181,7 +181,7 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 			prefRow(c, pal, tx("音量"), tx("调节提示音的播放音量。"), func() {
 				vol := float64(cfg.Volume)
 				ui.Row(c).Gap(12).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-					sl := ui.Slider(c, &vol, 0, 100).Step(5).Grow(1).MinWidth(140).Disabled(disabled).Label(tx("提示音音量"))
+					sl := ui.Slider(c, &vol, 0, 100).Step(5).Width(220).Disabled(disabled).Label(tx("提示音音量"))
 					if sl.Changed() && !disabled {
 						next := app.ClampNotificationVolume(int(math.Round(vol)))
 						if next != cfg.Volume {
@@ -190,7 +190,8 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 							})
 						}
 					}
-					ui.Text(c, fmt.Sprintf("%d%%", cfg.Volume)).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).Shrink(0)
+					// One width for every reading, so that the slider stays under the pointer.
+					ui.Text(c, fmt.Sprintf("%d%%", cfg.Volume)).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).Width(36).TextAlign(ui.End).Shrink(0)
 				})
 			})
 		}

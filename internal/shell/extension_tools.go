@@ -201,22 +201,59 @@ func (s *Shell) extensionToolsView(c *ui.Context, pal *palette) {
 		if s.planErr != "" {
 			errorNote(c, s.planErr)
 		}
-		heading(c, tx("安装已签名插件"), headingCard)
-		ui.Text(c, tx("目录或仓库根目录需包含 plugin.tgz 和 plugin.tgz.sig，或源码与 alcove.sig。仅访问公开 HTTPS 仓库。")).FontSize(13)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if usableButton(c, btnSecondary, tx("选择本地文件夹…"), !s.planBusy && s.PickFolder != nil).Clicked() {
-				s.pickExtensionDir(false)
+		ui.Column(c).Children(func() {
+			splitSection(c, pal, "signed", tx("安装已签名插件"), -1, func() { s.signedSources(c, pal) })
+			splitSection(c, pal, "developer", tx("本机开发者模式"), -1, func() { s.developerTools(c, pal) })
+			if len(s.ext.log) == 0 {
+				return
 			}
+			splitSection(c, pal, "log", tx("开发日志"), -1, func() {
+				ui.Column(c).Padding(8, 0).Gap(4).Children(func() {
+					for i := len(s.ext.log) - 1; i >= 0; i-- {
+						ui.Text(c, s.ext.log[i]).FontSize(12).LineHeight(1.5).TextColor(c.Theme().TextMuted).Selectable()
+					}
+				})
+			})
+		})
+	})
+}
+
+// toolNote is what a section of 来源与开发 needs known before its buttons are
+// pressed.
+func toolNote(c *ui.Context, text string) {
+	ui.Text(c, text).FontSize(13).LineHeight(1.5).TextColor(c.Theme().TextMuted)
+}
+
+// signedSources are the ways to install a signed plugin that is not in the
+// market: a folder here, or a public Git repository.
+func (s *Shell) signedSources(c *ui.Context, pal *palette) {
+	ui.Column(c).Padding(8, 0).Gap(12).Children(func() {
+		toolNote(c, tx("目录或仓库根目录需包含 plugin.tgz 和 plugin.tgz.sig，或源码与 alcove.sig。仅访问公开 HTTPS 仓库。"))
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			textField(c, pal, &s.ext.git, btnM, !s.planBusy).Placeholder(tx("https://…/插件.git")).Label(tx("Git 地址")).Grow(1).MinWidth(0)
 			if usableButton(c, btnSecondary, tx("检查 Git 来源"), !s.planBusy && s.ext.git != "").Clicked() {
 				s.prepareSource(strings.TrimSpace(s.ext.git), true)
+			}
+		})
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if usableButton(c, btnSecondary, tx("选择本地文件夹…"), !s.planBusy && s.PickFolder != nil).Clicked() {
+				s.pickExtensionDir(false)
 			}
 			if s.planBusy {
 				ui.Spinner(c)
 			}
 		})
-		heading(c, tx("本机开发者模式"), headingCard)
-		ui.Text(c, tx("仅当前窗口有效。加载未签名的声明式插件后，会自动重读 package.json。命令、快捷键、事件、面板或编辑器变化时暂停，重新同意后生效。带边车或网页编辑器的插件要签名后安装。")).FontSize(13)
+	})
+}
+
+// devUnload keys the question 关闭并卸载开发插件 asks before it acts.
+const devUnload = "dev-unload"
+
+// developerTools turn developer mode on and off and hold the plugin being
+// written: what it asks for, and what it added once agreed to.
+func (s *Shell) developerTools(c *ui.Context, pal *palette) {
+	ui.Column(c).Padding(8, 0).Gap(12).Children(func() {
+		toolNote(c, tx("仅当前窗口有效。加载未签名的声明式插件后，会自动重读 package.json。命令、快捷键、事件、面板或编辑器变化时暂停，重新同意后生效。带边车或网页编辑器的插件要签名后安装。"))
 		if !s.ext.developer {
 			ui.Row(c).Children(func() {
 				if button(c, btnSecondary, tx("开启开发者模式")).Clicked() {
@@ -224,45 +261,48 @@ func (s *Shell) extensionToolsView(c *ui.Context, pal *palette) {
 					s.extensionLog(tx("已开启本机开发者模式"))
 				}
 			})
-		} else {
-			ui.Row(c).Gap(8).Children(func() {
-				if usableButton(c, btnSecondary, tx("加载开发目录…"), s.PickFolder != nil).Clicked() {
-					s.pickExtensionDir(true)
+			return
+		}
+		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			if usableButton(c, btnSecondary, tx("加载开发目录…"), s.PickFolder != nil).Clicked() {
+				s.pickExtensionDir(true)
+			}
+			if s.danger.waiting(devUnload) {
+				if button(c, btnSecondary, tx("不卸载")).Clicked() {
+					s.danger.close()
 				}
-				if button(c, btnSecondary, tx("关闭并卸载开发插件")).Clicked() {
+				if button(c, btnDanger, tx("确认卸载")).Clicked() && s.danger.press(devUnload) {
 					s.ext.developer = false
 					s.stopDevelopment()
 					s.extensionLog(tx("已关闭开发者模式"))
 				}
-			})
-			if w := s.ext.watch; w != nil {
-				ui.Text(c, tx("未签名 · ")+w.dir).Selectable()
-				if w.problem != "" {
-					errorNote(c, w.problem)
-				}
-				if p := w.pending; p != nil {
-					ui.Text(c, tx("请求加载 ")+p.Name+"@"+p.Version+" · "+p.Revision[:10]).FontWeight(600)
-					ui.Text(c, describeContributions(p.Contributions)).FontSize(13).Selectable()
-					ui.Row(c).Gap(8).Children(func() {
-						if button(c, btnPrimary, tx("同意并加载")).Clicked() {
-							w.active, w.pending = p, nil
-							s.extensionLog(p.Name + tx(" · 已同意并加载"))
-						}
-						if button(c, btnSecondary, tx("拒绝")).Clicked() {
-							s.stopDevelopment()
-						}
-					})
-				} else if p := w.active; p != nil {
-					ui.Text(c, p.Name+"@"+p.Version+tx(" · 已加载 · ")+p.Revision[:10])
-					s.extensionOptions(c, pal, host.Installed{Name: p.Name, SignedBy: -1, Contributes: p.Contributions})
-				}
+			} else if button(c, btnSecondary, tx("关闭并卸载开发插件")).Clicked() {
+				s.danger.press(devUnload)
 			}
+		})
+		w := s.ext.watch
+		if w == nil {
+			return
 		}
-		if len(s.ext.log) > 0 {
-			heading(c, tx("开发日志"), headingCard)
+		ui.Text(c, tx("未签名 · ")+w.dir).FontSize(13).Selectable()
+		if w.problem != "" {
+			errorNote(c, w.problem)
 		}
-		for i := len(s.ext.log) - 1; i >= 0; i-- {
-			ui.Text(c, s.ext.log[i]).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
+		if p := w.pending; p != nil {
+			heading(c, tx("请求加载 ")+p.Name+"@"+p.Version+" · "+p.Revision[:10], headingCard)
+			ui.Text(c, describeContributions(p.Contributions)).FontSize(13).LineHeight(1.5).Selectable()
+			ui.Row(c).Gap(8).Children(func() {
+				if button(c, btnPrimary, tx("同意并加载")).Clicked() {
+					w.active, w.pending = p, nil
+					s.extensionLog(p.Name + tx(" · 已同意并加载"))
+				}
+				if button(c, btnSecondary, tx("拒绝")).Clicked() {
+					s.stopDevelopment()
+				}
+			})
+		} else if p := w.active; p != nil {
+			ui.Text(c, p.Name+"@"+p.Version+tx(" · 已加载 · ")+p.Revision[:10]).FontSize(13)
+			s.extensionOptions(c, pal, host.Installed{Name: p.Name, SignedBy: -1, Contributes: p.Contributions})
 		}
 	})
 }
