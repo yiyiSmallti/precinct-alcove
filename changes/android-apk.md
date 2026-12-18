@@ -1,1 +1,0 @@
-- 手机端 Android 版随每个版本一起发布：在 GitHub Release 里下载 AlcoveGO 的 APK，应用里的更新提示也会指向它。装过官网 0.1 正式版的需要先卸载再安装。

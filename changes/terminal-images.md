@@ -1,1 +1,0 @@
-- 终端可以显示图片：支持 kitty 图形协议、iTerm2 内联图片和 Sixel（后两种仅 macOS、Linux），`imgcat`、`kitty +kitten icat`、`chafa`、`img2sixel` 等工具可以直接用。图片随文字滚动，清屏后释放，过大的图片会被丢弃。远程查看终端时暂不显示图片。
