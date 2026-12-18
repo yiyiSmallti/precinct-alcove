@@ -4461,7 +4461,6 @@
   "智谱 GLM": "Zhipu GLM",
   "智谱 GLM（Coding 套餐）": "GLM (Coding Plan)",
   "智谱没有给出 API 密钥": "Zhipu didn't provide an API key",
-  "智谱没有给出 API 密钥的 secret": "Zhipu didn't provide the secret for the API key",
   "智谱没有给出这个 key 的 secret（ZCode 4.0 起改为短期项目 token），请到智谱开放平台控制台复制 key 手动填入": "Zhipu didn't provide the secret for this key (since ZCode 4.0 it uses short-lived project tokens). Copy the key from the Zhipu Open Platform console and enter it manually",
   "暂不支持在此处 cherry-pick 或 revert 合并提交": "Cherry-pick and revert aren't supported for merge commits here",
   "暂停": "Pause",

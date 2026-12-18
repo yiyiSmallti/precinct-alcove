@@ -615,6 +615,7 @@ func New(cfg Config) (*App, error) {
 	a.initConnectors()
 	a.Bridge.OnLive = a.Runtimes.OnEvent
 	a.Bridge.ChatGPTAccess = a.chatGPTAccess
+	a.Bridge.ZCodeAccess = a.zcodeAccess
 	a.delivery = &codeDelivery{a: a}
 	a.Sidecars = &sidecar.Manager{
 		OnState:         a.sidecarState,
@@ -1693,6 +1694,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		soulCleanup()
 		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
 	}
+	var zcodeCredential string
+	if cr.ZCode {
+		zcodeCredential = cr.ID
+	} else if tr != nil && tr.cred.ZCode {
+		zcodeCredential = tr.cred.ID
+	}
+	if zcodeCredential != "" && alrt.NormalizeKind(rc.kind) != alrt.KindIndex {
+		soulCleanup()
+		return nil, errors.New("ZCode 登录仅支持内置 Index，请切换执行者")
+	}
 	if rc.pick != nil && rc.pick.Effort != "" {
 		s.SetEffortFor(cr.ID, model, rc.pick.Effort) // this launch's copy
 	}
@@ -1711,6 +1722,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 		Redact:            a.RedactProjectSecrets,
 		Credential:        credID,
 		ChatGPTCredential: chatGPTCredential,
+		ZCodeCredential:   zcodeCredential,
 		Permission:        rc.permission,
 		PermissionMax:     rc.permissionMax,
 		// Plugin variables first: the credentials always win.

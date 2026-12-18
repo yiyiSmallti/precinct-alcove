@@ -662,12 +662,18 @@ func (s *Shell) zcodeDone(gen int, run *zcodeLoginUI, cancel context.CancelFunc,
 	if strings.TrimSpace(s.form.label) == "" {
 		s.form.label = auth.Email
 	}
-	s.form.key = auth.Key
+	if auth.Session == nil {
+		s.form.key = auth.Key
+	}
 	s.form.zcode = nil
 	cancel()
 	f := &s.form
 	f.saving = true
-	s.saveCredential(nil)
+	if auth.Session != nil {
+		s.saveZCodeCredential(auth)
+	} else {
+		s.saveCredential(nil)
+	}
 }
 
 // cancelZCode stops a ZCode sign-in in flight on the credential form.

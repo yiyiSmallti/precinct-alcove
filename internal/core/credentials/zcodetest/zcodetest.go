@@ -17,16 +17,20 @@ import (
 // for both hosts, dispatched on the path. An answer left nil says what
 // should not be asked.
 type Server struct {
-	Init     map[string]any   // the cli/init reply's data
-	Polls    []map[string]any // the cli/poll replies' data, one per ask
-	Info     map[string]any   // getCustomerInfo's data
-	Keys     any              // the keys list's data (a slice of keys)
-	Made     map[string]any   // a made key's data
-	Secret   string           // a copy's secretKey
-	CopyCode int              // a copy's HTTP status when refused, 0 copies
-	Subs     any              // the subscription list's data
-	Team     map[string]any   // querySubscribeDetail's data
-	Asks     []string         // the paths asked, in order
+	Init            map[string]any   // the cli/init reply's data
+	Polls           []map[string]any // the cli/poll replies' data, one per ask
+	Info            map[string]any   // getCustomerInfo's data
+	Keys            any              // the keys list's data (a slice of keys)
+	Made            map[string]any   // a made key's data
+	Secret          string           // a copy's secretKey
+	CopyCode        int              // a copy's HTTP status when refused, 0 copies
+	AccessToken     string           // access_tokens's accessToken (ZCode 4.0+ PAT)
+	AccessExpiresIn int              // access_tokens's expiresIn in seconds (defaults to 600)
+	AccessDisable   bool             // access_tokens returns enable:false when true
+	AccessCode      int              // access_tokens HTTP error status when non-zero
+	Subs            any              // the subscription list's data
+	Team            map[string]any   // querySubscribeDetail's data
+	Asks            []string         // the paths asked, in order
 }
 
 // Start starts the stand-in; t.Cleanup closes it.
@@ -67,6 +71,30 @@ func (z *Server) Start(t *testing.T) *httptest.Server {
 				return
 			}
 			say(map[string]any{"secretKey": z.Secret})
+		case strings.HasPrefix(r.URL.Path, "/api/biz/v1/organization/") && strings.HasSuffix(r.URL.Path, "/access_tokens"):
+			if z.AccessCode != 0 {
+				w.WriteHeader(z.AccessCode)
+				w.Write([]byte(`{"code":-1,"msg":"access_tokens refused"}`))
+				return
+			}
+			if z.AccessDisable {
+				say(map[string]any{"enable": false})
+				return
+			}
+			if z.AccessToken == "" {
+				http.Error(w, `{"code":404,"msg":"接口不存在"}`, 404)
+				return
+			}
+			exp := z.AccessExpiresIn
+			if exp <= 0 {
+				exp = 600
+			}
+			say(map[string]any{
+				"enable":      true,
+				"accessToken": z.AccessToken,
+				"tokenType":   "Bearer",
+				"expiresIn":   exp,
+			})
 		case strings.HasPrefix(r.URL.Path, "/api/biz/v1/organization/") && strings.HasSuffix(r.URL.Path, "/api_keys"):
 			if r.Method == http.MethodPost {
 				if z.Made == nil {

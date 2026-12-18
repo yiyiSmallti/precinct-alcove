@@ -17,7 +17,14 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 )
 
-const accessMethod = "model.chatgptAccess"
+const (
+	accessMethod      = "model.chatgptAccess"
+	zcodeAccessMethod = "model.zcodeAccess"
+)
+
+func isAccessMethod(method string) bool {
+	return method == accessMethod || method == zcodeAccessMethod
+}
 
 // Request passes a runtime's request to the window. No window can never
 // approve an action, and a window that went away did not refuse it: the
@@ -28,7 +35,8 @@ func (t *ownedTask) Request(ctx context.Context, a *hostipc.Attachment, method s
 	var lost *hostipc.Attachment
 	for {
 		t.mu.Lock()
-		viewer, wake, access := t.viewer, t.changed, t.access
+		viewer, wake := t.viewer, t.changed
+		access := t.accessFor(method)
 		t.mu.Unlock()
 		if viewer != nil && viewer != lost {
 			var result json.RawMessage
@@ -36,8 +44,8 @@ func (t *ownedTask) Request(ctx context.Context, a *hostipc.Attachment, method s
 			var answered *jsonrpc.Error
 			switch {
 			case err == nil || errors.As(err, &answered):
-				if method == accessMethod {
-					t.keepAccess(result)
+				if isAccessMethod(method) {
+					t.keepAccess(method, result)
 				}
 				return result, err
 			case asked.Err() == nil:
@@ -48,7 +56,7 @@ func (t *ownedTask) Request(ctx context.Context, a *hostipc.Attachment, method s
 		}
 		if viewer == nil {
 			switch method {
-			case accessMethod:
+			case accessMethod, zcodeAccessMethod:
 				if access.expires > time.Now().Add(time.Minute).Unix() {
 					return map[string]string{"access": access.value}, nil
 				}
@@ -77,17 +85,29 @@ type accessToken struct {
 	expires int64 // unix seconds
 }
 
+func (t *ownedTask) accessFor(method string) accessToken {
+	if method == zcodeAccessMethod {
+		return t.zcodeAccess
+	}
+	return t.access
+}
+
 // keepAccess takes the window's answer; a refusal drops the token.
-func (t *ownedTask) keepAccess(result json.RawMessage) {
+func (t *ownedTask) keepAccess(method string, result json.RawMessage) {
 	var r struct {
 		Access string `json:"access"`
 	}
 	if result != nil {
 		json.Unmarshal(result, &r)
 	}
+	tok := accessToken{r.Access, tokenExpiry(r.Access)}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.access = accessToken{r.Access, tokenExpiry(r.Access)}
+	if method == zcodeAccessMethod {
+		t.zcodeAccess = tok
+	} else {
+		t.access = tok
+	}
 }
 
 // tokenExpiry reads exp from a JWT; 0, which keeps nothing, when there is
