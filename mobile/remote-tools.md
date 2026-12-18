@@ -25,6 +25,11 @@ iOS 与 Android 在现有加密连接上使用这些 JSON-RPC 方法。方法名
 | remote.automation.setPaused | 写 | bot、id、paused 布尔值 |
 | remote.bot.list | 写 | 返回 bots 数组，含自建助手的 id、name、signature、soul、revision。指令正文仅完全控制可读 |
 | remote.bot.save | 写 | name、signature、soul。编辑还要原 id 和 revision。返回保存后的助手 |
+| remote.activity.list | 读 | 「新完成」动态，新的在前，最多 200 条。返回 entries，每项含 id、workspaceId、taskId、title、who（执行者）、outcome（done、failed 或 stopped）、preview（最后一条回复的前三行）、at（RFC 3339）和 unread。unread 就是快照里该任务的 unread：只有任务未读时它最新的一条算未读，不另存一份 |
+| remote.activity.read | 写 | workspaceId 与 taskId 把该任务标为已读（与在电脑上打开任务相同）；或 all 为 true 全部已读 |
+| remote.activity.clear | 写 | ids 字符串数组清除这些条目；或 read 为 true 清除所有已读条目。清除一条未读条目时任务也会标为已读 |
 | remote.usage | 读 | 复用 UsageReport 的字段名 Month、Total、Workspaces、Days，各项含 Input、Output、CacheRead、CacheWrite、Total、Replies。无数据的数组可能为 null |
+
+任务未读状态只有一份：快照 tasks 里每个任务的 unread（电脑侧栏的「有新消息」、任务菜单的「标记为未读」、「新完成」的未读都读它）。上面三个 activity 方法改动后宿主广播 remote.stateChanged（reason 为 activity），在电脑上读过或标为未读时也一样，手机收到后重新拉取快照或动态即可。
 
 iOS 按电脑、项目、会话保存待发消息和草稿。只有明确离线时排队的消息才在重连后自动发送，失败或应用重启后需用户检查并重试。终端输入不排队。

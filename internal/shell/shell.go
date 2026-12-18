@@ -125,6 +125,7 @@ type Shell struct {
 	// StatusPorts returns cached local port labels without blocking the UI.
 	StatusPorts func() []string
 	waitingState
+	activityState
 	notifications notificationsUI
 	browserTabsState
 	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)
@@ -475,6 +476,7 @@ func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
 		s.loadIdlePreference()
+		s.loadFeed()
 		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
 			// Terminal prompts can originate inside View with s.mu already held.
 			// Without a window queue, post would try to take the same lock inline.
