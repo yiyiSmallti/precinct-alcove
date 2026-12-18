@@ -38,6 +38,8 @@ type request struct {
 	Signal, Relay, ID, Name, Target string
 	Pub, Seed                       []byte
 	Secrets                         [][]byte
+	// Direct asks for a punched path only, never a relay.
+	Direct bool
 }
 
 func run(req request) (any, error) {
@@ -80,10 +82,12 @@ func run(req request) (any, error) {
 	var conn net.Conn
 	var transport string
 	var err error
-	if req.Signal != "" {
+	if req.Signal != "" && req.Direct {
+		conn, transport, err = mesh.DialControllerPunched(ctx, req.Signal, req.Pub)
+	} else if req.Signal != "" {
 		conn, transport, err = mesh.DialControllerOutside(ctx, req.Signal, req.Pub)
 	}
-	if conn == nil && req.Relay != "" {
+	if conn == nil && req.Relay != "" && !req.Direct {
 		conn, err = relay.Dial(ctx, req.Relay, req.ID, req.Name, req.Target)
 		transport = "relay"
 	}

@@ -197,7 +197,7 @@ final class Remote implements Closeable {
 
   static Remote connect(JSONObject code, JSONObject local, String name) throws Exception {
     try {
-      Remote r = dial(code, local, name);
+      Remote r = dial(code, local, name, false);
       log(r.desktop, ConnectionLog.CONNECTED, r.transport);
       return r;
     } catch (RefusedException e) {
@@ -209,7 +209,24 @@ final class Remote implements Closeable {
     }
   }
 
-  private static Remote dial(JSONObject code, JSONObject local, String name) throws Exception {
+  // Over a direct or punched path only, for a session now on a relay.
+  static Remote connectDirect(JSONObject code, JSONObject local, String name) throws Exception {
+    Remote r = dial(code, local, name, true);
+    log(r.desktop, ConnectionLog.CONNECTED, r.transport);
+    return r;
+  }
+
+  boolean relayed() {
+    return transport.equals("relay") || transport.equals("alcove-relay");
+  }
+
+  // Nothing sent to the computer still waits for its answer.
+  boolean idle() {
+    return pending.isEmpty();
+  }
+
+  private static Remote dial(JSONObject code, JSONObject local, String name, boolean direct)
+      throws Exception {
     JSONArray addrs = code.optJSONArray("addrs");
     if (addrs == null) addrs = new JSONArray();
     for (int i = 0; i < Math.min(24, addrs.length()); i++) {
@@ -240,7 +257,7 @@ final class Remote implements Closeable {
         throw e;
       }
     }
-    String signal = code.optString("sig"), relay = code.optString("relay");
+    String signal = code.optString("sig"), relay = direct ? "" : code.optString("relay");
     if (signal.isEmpty() && relay.isEmpty())
       throw new IOException(tr("无法直连电脑，请确认电脑在线，或在电脑上开启跨网连接后重新配对"));
     log(
@@ -254,6 +271,8 @@ final class Remote implements Closeable {
                 signal,
                 "relay",
                 relay,
+                "direct",
+                direct,
                 "target",
                 code.getString("id"),
                 "pub",

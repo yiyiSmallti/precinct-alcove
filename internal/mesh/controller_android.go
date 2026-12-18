@@ -14,6 +14,14 @@ func DialControllerOutside(ctx context.Context, signal string, pub ed25519.Publi
 	return result.conn, result.transport, result.err
 }
 
+// DialControllerPunched opens the phone's transport over a punched path only,
+// never the relay: a session already on the relay looks for a better way.
+func DialControllerPunched(ctx context.Context, signal string, pub ed25519.PublicKey) (net.Conn, string, error) {
+	var m Manager
+	c, err := m.punchDial(ctx, signal, pub, func() {})
+	return c, TransportPunched, err
+}
+
 // ControllerGroup uses the same verified device cards as the desktop.
 func (m *Manager) ControllerGroup(ctx context.Context, signal string, secret []byte) ([]GroupDevice, error) {
 	m.punch.url = signal

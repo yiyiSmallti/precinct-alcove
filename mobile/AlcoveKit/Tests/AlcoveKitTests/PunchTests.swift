@@ -154,11 +154,15 @@ final class PunchTests: XCTestCase {
         let path = await PathInfo.current()
         print("path: vpn \(path.vpn), physical \(String(describing: path.physical))")
         let sys = STUNProbe.resolveIPv4("stun.cloudflare.com")
-        let dns = await DNS.queryA("stun.cloudflare.com", server: "1.1.1.1", via: path.physical)
-        print("system resolver: \(sys); 1.1.1.1 around the tunnel: \(dns)")
-        XCTAssertFalse((dns.value ?? []).isEmpty)
-        XCTAssertFalse((dns.value ?? []).contains { FakeIP.contains($0) })
-        let r = await STUNProbe.run(localPort: UInt16.random(in: 49152...65000), host: "stun.cloudflare.com", port: 3478, via: path.physical)
+        let dns = await STUNProbe.resolve("stun.cloudflare.com", via: path.physical)
+        print("system resolver: \(sys); around the tunnel: \(dns)")
+        XCTAssertFalse(dns.isEmpty)
+        XCTAssertFalse(dns.contains { FakeIP.contains($0) })
+        let sock = try XCTUnwrap(PunchSocket.open(via: path.physical))
+        let t = Date()
+        let r = await STUNProbe.run(sock, host: "stun.cloudflare.com", port: 3478, via: path.physical)
+        print("live STUN took \(Int(Date().timeIntervalSince(t) * 1000)) ms, kind \(r.kind ?? "unknown")")
+        await sock.close()
         print("STUN around the tunnel: \(r)")
         XCTAssertNotNil(r.mapped)
         XCTAssertFalse(FakeIP.contains(splitHostPort(r.mapped ?? "")?.0 ?? ""))
@@ -330,6 +334,60 @@ final class PunchTests: XCTestCase {
         XCTAssertGreaterThan(winPort ?? 0, 0)
     }
 
+    /// Several peers talk to the one port at once, and the port is free for
+    /// QUIC afterwards. (Through NWConnection, only the first got it.)
+    func testPunchSocketSharesOnePort() async throws {
+        let sock = try XCTUnwrap(PunchSocket.open(via: nil))
+        let sid = Data((0..<16).map { UInt8($0 + 1) })
+        let servers = try (0..<3).map { _ in try UDPServer() }
+        // STUN in parallel: every server answers with the port it saw.
+        async let a = sock.stunQuery("127.0.0.1", servers[0].port)
+        async let b = sock.stunQuery("127.0.0.1", servers[1].port)
+        let seen = await [a, b]
+        XCTAssertEqual(seen, Array(repeating: "127.0.0.1:\(sock.port)", count: 2))
+
+        // The first target never answers; a later one does.
+        servers[0].silent = true
+        servers[1].silent = true
+        let ways = await sock.reach(servers.map { "127.0.0.1:\($0.port)" }, sid: sid, timeout: 5)
+        XCTAssertEqual(ways, ["127.0.0.1:\(servers[2].port)"])
+
+        // Nothing answers: empty at the timeout; cancelled: at once.
+        servers[2].silent = true
+        let target = "127.0.0.1:\(servers[0].port)"
+        let none = await sock.reach([target], sid: sid, timeout: 0.3)
+        XCTAssertEqual(none, [])
+        let start = Date()
+        let task = Task { await sock.reach([target], sid: sid, timeout: 30) }
+        task.cancel()
+        _ = await task.value
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+
+        await sock.close()
+        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        defer { Darwin.close(fd) }
+        XCTAssertEqual(UDPServer.bind(fd, port: sock.port), 0, "the port is free after close")
+    }
+
+    /// A DNS or STUN query whose answer is not wanted any more ends at once
+    /// rather than at its timeout, so the first resolver to answer decides.
+    func testCancelledExchangeEndsAtOnce() async throws {
+        let server = try UDPServer()
+        server.silent = true
+        let start = Date()
+        let first: Int? = await withTaskGroup(of: Int?.self) { g in
+            g.addTask {
+                _ = await UDPExchange.run(host: "127.0.0.1", port: server.port, via: nil, request: Data([1]), timeout: 60) { _ in 1 }
+                return nil
+            }
+            g.addTask { 2 }
+            for await r in g { if let r { g.cancelAll(); return r } }
+            return nil
+        }
+        XCTAssertEqual(first, 2)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20)
+    }
+
     func testScreenTransportGuardAndPayloads() throws {
         XCTAssertTrue(TransportKind.direct("192.168.1.55:29443").isDirectOrPunched)
         XCTAssertTrue(TransportKind.punched("116.178.11.227:13270").isDirectOrPunched)
@@ -354,5 +412,70 @@ final class PunchTests: XCTestCase {
         XCTAssertEqual(a.seq, 2)
         XCTAssertEqual(a.sampleRate, 48000)
         XCTAssertEqual(a.channels, 2)
+    }
+}
+
+/// A loopback UDP server: answers STUN Binding requests with the source it
+/// saw and echoes anything else, unless silent.
+private final class UDPServer: @unchecked Sendable {
+    let port: UInt16
+    private let fd: Int32
+    private let lock = NSLock()
+    private var quiet = false
+    private let source: DispatchSourceRead
+
+    var silent: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return quiet }
+        set { lock.lock(); quiet = newValue; lock.unlock() }
+    }
+
+    static func bind(_ fd: Int32, port: UInt16) -> Int32 {
+        var a = sockaddr_in()
+        a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        a.sin_family = sa_family_t(AF_INET)
+        a.sin_port = port.bigEndian
+        a.sin_addr = in_addr(s_addr: UInt32(0x7f000001).bigEndian)
+        return withUnsafePointer(to: &a) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+    }
+
+    init() throws {
+        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0, Self.bind(fd, port: 0) == 0 else { throw AlcoveError.closed }
+        var a = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &a) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.getsockname(fd, $0, &len) }
+        }
+        self.fd = fd
+        port = UInt16(bigEndian: a.sin_port)
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: DispatchQueue(label: "test.udp"))
+        source.setEventHandler { [weak self] in self?.answer() }
+        source.setCancelHandler { Darwin.close(fd) }
+        source.resume()
+    }
+
+    deinit { source.cancel() }
+
+    private func answer() {
+        var buf = [UInt8](repeating: 0, count: 1500)
+        var from = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let n = withUnsafeMutablePointer(to: &from) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.recvfrom(fd, &buf, buf.count, 0, $0, &len) }
+        }
+        guard n > 0, !silent else { return }
+        var out = Array(buf[0..<n])
+        if n == 20, out[0] == 0, out[1] == 1 {
+            let p = UInt16(bigEndian: from.sin_port)
+            let ip = withUnsafeBytes(of: from.sin_addr.s_addr) { Array($0) }
+            out[0] = 1
+            out[3] = 12
+            out += [0, 1, 0, 8, 0, 1, UInt8(p >> 8), UInt8(p & 0xff)] + ip
+        }
+        _ = withUnsafePointer(to: &from) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.sendto(fd, out, out.count, 0, $0, len) }
+        }
     }
 }

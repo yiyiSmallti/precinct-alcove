@@ -50,9 +50,14 @@ const (
 // punchDialer is the punch half of outsideDial; tests make it fail.
 var punchDialer = (*Manager).punchDial
 
-// relayAfter is how long a dial lets the punch try alone before it asks
-// for a relay too (PROTOCOL.md §7.2); a var for tests.
-var relayAfter = 5 * time.Second
+// relayAfter is how long a dial lets the punch try alone, once the desktop
+// answered with its addresses, before it asks for a relay too (PROTOCOL.md
+// §7.2); relayLimit is the longest it goes without asking for one, however
+// slow the signaling and STUN before that answer are. Vars for tests.
+var (
+	relayAfter = 3 * time.Second
+	relayLimit = 7 * time.Second
+)
 
 // relayProof proves to the service that the phone knows the desktop's key:
 // HMAC(authKey, L("relay") ‖ nonce).
@@ -493,15 +498,18 @@ type outsideResult struct {
 }
 
 // outsideDial reaches the desktop whose key is pub through the signaling
-// service: a punch first; from relayAfter on, or as soon as the punch
-// fails, a relay session in parallel. The first connection wins.
+// service: a punch first; relayAfter after the desktop's answer (relayLimit
+// after the start at the latest), or as soon as the punch fails, a relay
+// session in parallel. The first connection wins.
 func (m *Manager) outsideDial(ctx context.Context, signalURL string, pub ed25519.PublicKey) outsideResult {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan outsideResult, 2)
+	answered := make(chan struct{})
+	onAnswer := sync.OnceFunc(func() { close(answered) })
 	punch := punchDialer
 	go func() {
-		c, err := punch(m, ctx, signalURL, pub)
+		c, err := punch(m, ctx, signalURL, pub, onAnswer)
 		results <- outsideResult{c, TransportPunched, err}
 	}()
 	var punchErr, relayErr error
@@ -513,11 +521,15 @@ func (m *Manager) outsideDial(ctx context.Context, signalURL string, pub ed25519
 			results <- outsideResult{c, TransportAlcoveRelay, err}
 		}()
 	}
-	timer := time.NewTimer(relayAfter)
+	start := time.Now()
+	timer := time.NewTimer(relayLimit)
 	defer timer.Stop()
 	pendingN := 1
 	for pendingN > 0 {
 		select {
+		case <-answered:
+			answered = nil
+			timer.Reset(min(relayAfter, relayLimit-time.Since(start)))
 		case <-timer.C:
 			if !relayStarted {
 				startRelay()
