@@ -506,6 +506,7 @@ func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("会话与执行者"), func() {
 		asks(tx("自动起名"), tx("第一轮结束后，把这一轮的内容发给「%s」起一个标题。关闭时用第一句话当标题。"), p.ModelTitles, func(o *app.ChatOptions, on bool) { o.ModelTitles = on })
 		s.idleStopRow(c, pal)
+		s.hibernateRow(c, pal)
 		s.shellEnvRows(c, pal)
 		if !s.isRemote() {
 			link(tx("空闲时压缩会话"), tx("去「模型服务」设置"), tabModel, "model:advanced", tx("空闲时自动压缩"))
@@ -593,6 +594,9 @@ func (s *Shell) chatSettingRows(add settingIndex) {
 	row(tx("打开的 PR"), "聊天 PR 拉取请求 pull request opened")
 	row(tx("PR 和 CI 的变化"), "聊天 PR CI 检查 结果 checks")
 	row(tx("空闲后停止执行者"), "聊天 空闲 停止 内存 idle stop timeout")
+	if !s.isRemote() {
+		row(tx("闲置任务自动休眠"), "休眠 闲置 空闲 恢复 内存 终端 hibernate sleep idle resume")
+	}
 	if s.hasShellEnv() {
 		row(tx("继承 Shell 环境变量"), "聊天 环境变量 Shell PATH environment variables")
 	}

@@ -1952,6 +1952,9 @@ func e2eDelay(name string) time.Duration {
 // terminalSend types text (and any staged desktop image attachments) into the
 // TUI's input as bracketed paste and sends Enter (ADR 0014 决定 4).
 func (s *Shell) terminalSend(v *wsView, tk *taskView, text string) {
+	if s.wakeTask(v, tk, text) {
+		return // pasted once it resumed
+	}
 	if tk.isACP() {
 		s.sendACP(v, tk, text, nil)
 		return

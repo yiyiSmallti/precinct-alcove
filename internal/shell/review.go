@@ -231,6 +231,9 @@ func (s *Shell) sendReview(d *diffState) {
 
 // sendToTask sends msg to the task's agent, as its box would.
 func (s *Shell) sendToTask(v *wsView, tk *taskView, msg string) error {
+	if s.wakeTask(v, tk, msg) {
+		return nil
+	}
 	if tk.isTerminal() {
 		if tk.isACP() {
 			if err := acpBlocked(tk); err != nil {

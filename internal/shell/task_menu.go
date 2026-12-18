@@ -29,6 +29,7 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 	if m.Item(unreadLabel).Chosen() {
 		s.setTaskUnread(v, tk, !tk.meta.Unread)
 	}
+	s.keepAwakeItem(m, v, tk)
 
 	m.Separator()
 	if (s.page != pageWS+v.ws.ID || v.current != tk.meta.ID) && m.Item(tx("打开任务")).Chosen() {
