@@ -26,7 +26,8 @@
 //     it is said twice, or the conversation cannot go on from there.
 //  8. Loom has to read Alcove's source to learn bot.json: a field Def does
 //     not have goes through without a word, op=tools gives no field list,
-//     and op=open and the spec card do not say what a bot leaves unset.
+//     op=open and the spec card do not say what a bot leaves unset, and
+//     op=open with a guessed id does not say which ids there are.
 //  9. After a failed check, op=open throws away the spec the owner
 //     confirmed and what was generated.
 //
@@ -401,6 +402,15 @@ func TestBotWork(t *testing.T) {
 	r.step("op=tools 给出 bot.json 的全部字段和说明（从 Def 生成），不用去翻源码", err, fmt.Sprintf("%d 字节", len(guide)))
 	_, err = a.Bots.Put(bots.Def{ID: "bare", Name: "光杆", Version: 1, Source: bots.SourceSelf, Home: home}, "你是光杆。")
 	must(err)
+	// The owner says the name; Loom has only a guess at the id.
+	_, err = makeBot(map[string]any{"op": "open", "id": "guanggan"})
+	detail := fmt.Sprint(err)
+	if err != nil && strings.Contains(err.Error(), "bare（光杆）") && !strings.Contains(err.Error(), "maker") {
+		err = nil
+	} else {
+		err = fmt.Errorf("open by a guessed id: %v", err)
+	}
+	r.step("op=open 猜错了 id：说本机能改的 bot 的 id 和名字（不列第一方的）", err, detail)
 	opened, err := makeBot(map[string]any{"op": "open", "id": "bare"})
 	gaps, _ := json.Marshal(opened["gaps"])
 	for _, k := range []string{"signature", "triggers", "tools", "hands"} {

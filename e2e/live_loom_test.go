@@ -197,7 +197,8 @@ func TestLiveLoomRedo(t *testing.T) {
 				stage = tag
 				note("草稿阶段：%s", tag)
 			}
-			if s.Stage == bots.StageProposed || s.Stage == bots.StageFailed {
+			// A failed trial round is Loom's to fix and run again.
+			if s.Stage == bots.StageProposed {
 				break
 			}
 		}

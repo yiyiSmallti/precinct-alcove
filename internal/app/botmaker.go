@@ -502,7 +502,20 @@ func (a *App) makeOpen(maker, id string) (any, error) {
 	}
 	st, err := a.Workshop.Open(id, maker, a.now())
 	if errors.Is(err, bots.ErrNotFound) {
-		return nil, makeErr("联系人里没有住在本机的 %q", id)
+		// The owner names a bot, not its id: a live Loom guessed three ids
+		// before it found 周报助手's.
+		var here []string
+		if list, err := a.Bots.List(); err == nil {
+			for _, b := range list {
+				if b.Home == a.Identity.ID && b.Source != bots.SourceFirstParty && !strings.HasPrefix(b.ID, bots.TrialPrefix) {
+					here = append(here, fmt.Sprintf("%s（%s）", b.ID, b.Name))
+				}
+			}
+		}
+		if len(here) == 0 {
+			return nil, makeErr("联系人里没有住在本机的 %q", id)
+		}
+		return nil, makeErr("联系人里没有住在本机的 %q。本机能改的 bot（id 和名字）：%s", id, strings.Join(here, "、"))
 	}
 	if err != nil {
 		return nil, err
