@@ -352,6 +352,7 @@ func (s *Shell) sendACP(v *wsView, tk *taskView, text string, paths []string) {
 								ts.err = describe(err)
 								a.add(tk, events.Notice, ts.err).IsError = true
 								s.notifyTaskAlert(mesh.TaskAlert{Session: tk.meta.ID, Kind: mesh.AlertFailed, Message: "任务执行失败，打开任务查看原因"})
+								s.noteTerminalTurn(tk)
 							default:
 								if reason != "" && reason != "end_turn" {
 									a.add(tk, events.Notice, "本轮结束 · "+reason)
