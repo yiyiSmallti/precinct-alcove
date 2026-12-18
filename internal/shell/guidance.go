@@ -159,10 +159,10 @@ func (s *Shell) guidanceSettings(c *ui.Context, pal *palette) {
 		summary = tx("情境提示已关闭")
 	}
 	s.collapsibleGroup(c, pal, "other:guidance", tx("引导、通知与反馈"), summary, false, func() {
-		prefRow(c, pal, tx("桌面通知"), tx("有新消息、有事等你确认时提醒"), func() {
+		prefRow(c, pal, tx("桌面通知"), "", func() {
 			s.notificationControl(c)
 		})
-		prefRow(c, pal, tx("情境提示"), tx("第一次走到一个页面时，在顶上说一句它能做什么"), func() {
+		prefRow(c, pal, tx("情境提示"), "", func() {
 			on := !st.Tips.Disabled
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if toggle(c, &on).Label(tx("显示情境提示")).Changed() {
@@ -188,7 +188,7 @@ func (s *Shell) guidanceSettings(c *ui.Context, pal *palette) {
 				})
 			})
 		}
-		prefRow(c, pal, tx("反馈"), tx("写好后在浏览器里打开填好的 GitHub Issue，由你提交"), func() {
+		prefRow(c, pal, tx("反馈"), "", func() {
 			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					if smallButton(c, btnSecondary, tx("发送反馈…")).Clicked() {

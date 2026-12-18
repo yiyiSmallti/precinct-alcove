@@ -491,9 +491,9 @@ func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
 	if mode == update.ModeOff {
 		return
 	}
-	delayHint := tx("新版本发布满这些天才提供给你")
+	delayHint := ""
 	if st.UpdateSource != "" {
-		delayHint += tx("。镜像上只有最新一版，发版频繁时可能一直等不满，要用就点「立即下载」")
+		delayHint = tx("镜像上只有最新一版，发版频繁时可能一直等不满，要用就点「立即下载」")
 	}
 	prefRow(c, pal, tx("更新延迟"), delayHint, func() {
 		days := st.EffectiveUpdateDelayDays()

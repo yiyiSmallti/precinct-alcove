@@ -544,11 +544,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	if custom {
 		keyPlaceholder = tx("本地网关可留空")
 	}
-	keyHint := ""
-	if zcode {
-		keyHint = tx("或用 ZCode 登录拿到")
-	}
-	prefRowKey(c, pal, "model:add:key", tx("API 密钥"), keyHint, func() {
+	prefRowKey(c, pal, "model:add:key", tx("API 密钥"), "", func() {
 		in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
 		if keyPlaceholder != "" {
 			in.Placeholder(keyPlaceholder)

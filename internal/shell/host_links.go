@@ -107,13 +107,11 @@ func (s *Shell) scanHosts() {
 func (s *Shell) linkedSettings(c *ui.Context, pal *palette) {
 	h := &s.links
 	title := tx("SSH 主机")
-	hint := tx("从 ~/.ssh/config 导入，登录、跳板和硬件密钥都由系统的 ssh 处理。")
 	if runtime.GOOS == "windows" {
 		title += tx(" 与 WSL")
-		hint += tx("同时列出 WSL 发行版。")
 	}
 	settingsGroup(c, pal, title, func() {
-		prefRow(c, pal, tx("可用主机"), hint, func() {
+		prefRow(c, pal, tx("可用主机"), "", func() {
 			if h.scanning {
 				ui.Spinner(c)
 			} else if smallButton(c, btnSecondary, tx("读取主机列表")).Clicked() {
@@ -136,7 +134,6 @@ func (s *Shell) linkedSettings(c *ui.Context, pal *palette) {
 					s.forwardRows(c, pal)
 				}
 				if h.sessions[h.selected] == nil {
-					ui.Text(c, tx("远端没有安装 Alcove 时，会下载同版本的 Linux 宿主包，部署到远端的 ~/.alcove-host 并启动。断开后任务继续运行。")).FontSize(12).TextColor(pal.subtle)
 					textField(c, pal, &h.archive, btnS, true).Label(tx("本机宿主包")).Placeholder(tx("改用本机的宿主包（.tar.gz 路径，可留空）"))
 					if smallButton(c, btnPrimary, tx("连接并新建任务")).AlignSelf(ui.Start).Clicked() {
 						s.connectLinked(hostlink.Link{Target: h.selected, Forwards: h.ports, Package: strings.TrimSpace(h.archive)}, true)
@@ -207,7 +204,7 @@ func (s *Shell) forwardRows(c *ui.Context, pal *palette) {
 		h.ports, h.message = spec, ""
 		return true
 	}
-	head := ui.Text(c, tx("端口转发 · 保存在本机，每次连接时恢复")).FontSize(12).TextColor(pal.subtle)
+	head := ui.Text(c, tx("端口转发")).FontSize(12).TextColor(pal.subtle)
 	revealSetting(c, pal, head, "端口转发")
 	for i, f := range list {
 		text := fmt.Sprintf(tx("本机 %s → 远端 %s"), f.Listen, f.Dest)

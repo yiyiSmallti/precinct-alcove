@@ -132,8 +132,8 @@ func (s *Shell) voiceSettings(c *ui.Context, pal *palette) {
 }
 
 // voiceChoice is a setting with a few values, saved as it is picked.
-func (s *Shell) voiceChoice(c *ui.Context, pal *palette, label, hint, cur string, ids, names []string, set func(*speech.Settings, string)) {
-	prefRow(c, pal, tx(label), tx(hint), func() {
+func (s *Shell) voiceChoice(c *ui.Context, pal *palette, label, cur string, ids, names []string, set func(*speech.Settings, string)) {
+	prefRow(c, pal, tx(label), "", func() {
 		i := max(slices.Index(ids, cur), 0)
 		if segmentPick(c, pal, "voice-"+label, tx(label), &i, voiceTx(names)...) {
 			s.saveVoice(func(v *speech.Settings) { set(v, ids[i]) })
@@ -151,8 +151,8 @@ func voiceTx(names []string) []string {
 }
 
 // voiceSelect is voiceChoice of many values, in a menu.
-func (s *Shell) voiceSelect(c *ui.Context, pal *palette, label, hint, cur string, ids, names []string, set func(*speech.Settings, string)) {
-	prefRow(c, pal, tx(label), tx(hint), func() {
+func (s *Shell) voiceSelect(c *ui.Context, pal *palette, label, cur string, ids, names []string, set func(*speech.Settings, string)) {
+	prefRow(c, pal, tx(label), "", func() {
 		names := voiceTx(names)
 		pick := names[max(slices.Index(ids, cur), 0)]
 		if ui.Select(c, &pick, names).Label(tx(label)).Width(240).Changed() {
@@ -163,8 +163,8 @@ func (s *Shell) voiceSelect(c *ui.Context, pal *palette, label, hint, cur string
 	})
 }
 
-func (s *Shell) voiceToggle(c *ui.Context, pal *palette, label, hint string, on bool, set func(*speech.Settings, bool)) {
-	prefRow(c, pal, tx(label), tx(hint), func() {
+func (s *Shell) voiceToggle(c *ui.Context, pal *palette, label string, on bool, set func(*speech.Settings, bool)) {
+	prefRow(c, pal, tx(label), "", func() {
 		if toggle(c, &on).Label(tx(label)).Changed() {
 			s.saveVoice(func(v *speech.Settings) { set(v, on) })
 		}
@@ -173,7 +173,7 @@ func (s *Shell) voiceToggle(c *ui.Context, pal *palette, label, hint string, on 
 
 func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 	cfg := s.voice.cfg.Normalized()
-	s.voiceToggle(c, pal, tx("语音输入"), tx("开启后，输入框里会多一个麦克风按钮。只有你按下它或快捷键时才会录音。"), cfg.Enabled,
+	s.voiceToggle(c, pal, tx("语音输入"), cfg.Enabled,
 		func(v *speech.Settings, on bool) { v.Enabled = on })
 	if !cfg.Enabled {
 		return
@@ -192,11 +192,11 @@ func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 		ids, names = append(ids, k.id), append(names, k.label())
 	}
 	ids, names = append(ids, speech.NoShortcut), append(names, "不用快捷键")
-	s.voiceSelect(c, pal, "快捷键", "", cfg.Shortcut, ids, names, func(v *speech.Settings, id string) { v.Shortcut = id })
-	s.voiceChoice(c, pal, "操作方式", "自动：点一下开始、再点一下结束；按住不放就说到松开为止。", cfg.Mode,
+	s.voiceSelect(c, pal, "快捷键", cfg.Shortcut, ids, names, func(v *speech.Settings, id string) { v.Shortcut = id })
+	s.voiceChoice(c, pal, "操作方式", cfg.Mode,
 		[]string{speech.ModeAuto, speech.ModeHold, speech.ModeToggle}, []string{"自动", "按住说话", "点按切换"},
 		func(v *speech.Settings, id string) { v.Mode = id })
-	s.voiceChoice(c, pal, "识别方式", "", cfg.Engine,
+	s.voiceChoice(c, pal, "识别方式", cfg.Engine,
 		[]string{speech.EngineLocal, speech.EngineOpenAI}, []string{"在本机识别", "OpenAI 兼容接口"},
 		func(v *speech.Settings, id string) { v.Engine = id })
 	if cfg.Engine == speech.EngineOpenAI {
@@ -204,10 +204,10 @@ func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 	} else {
 		s.voiceEngineRow(c, pal, cfg)
 		s.voiceModelRow(c, pal, cfg)
-		s.voiceToggle(c, pal, "使用显卡加速", "识别出错或结果异常时可以关掉。", cfg.GPUEnabled(),
+		s.voiceToggle(c, pal, "使用显卡加速", cfg.GPUEnabled(),
 			func(v *speech.Settings, on bool) { v.UseGPU = &on })
 		if speech.WhisperServer(f.engine) != "" {
-			s.voiceSelect(c, pal, tx("识别模型留在内存里"), tx("说完后不马上卸载，下一次识别更快，但会多占内存。"), strconv.Itoa(cfg.KeepModelMinutes),
+			s.voiceSelect(c, pal, tx("识别模型留在内存里"), strconv.Itoa(cfg.KeepModelMinutes),
 				[]string{"0", "5", "30", "-1"}, []string{tx("用完就卸载"), tx("5 分钟"), tx("30 分钟"), tx("直到退出 Alcove")},
 				func(v *speech.Settings, id string) { v.KeepModelMinutes, _ = strconv.Atoi(id) })
 		}
@@ -217,7 +217,7 @@ func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 	for _, l := range speech.Languages {
 		ids, names = append(ids, l.Code), append(names, l.Label)
 	}
-	s.voiceSelect(c, pal, "说话的语言", "", cfg.Language, ids, names, func(v *speech.Settings, id string) { v.Language = id })
+	s.voiceSelect(c, pal, "说话的语言", cfg.Language, ids, names, func(v *speech.Settings, id string) { v.Language = id })
 
 	ids, names = []string{""}, []string{"跟随系统"}
 	for _, m := range f.mics {
@@ -226,7 +226,7 @@ func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 	if !slices.Contains(ids, cfg.Device) {
 		ids, names = append(ids, cfg.Device), append(names, "已选的麦克风（未连接，暂用系统默认）")
 	}
-	s.voiceSelect(c, pal, "麦克风", "", cfg.Device, ids, names, func(v *speech.Settings, id string) { v.Device = id })
+	s.voiceSelect(c, pal, "麦克风", cfg.Device, ids, names, func(v *speech.Settings, id string) { v.Device = id })
 
 	secs := []int{0, 30, 60, 120}
 	if !slices.Contains(secs, cfg.SilenceStopSeconds()) {
@@ -240,17 +240,17 @@ func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 		}
 		ids, names = append(ids, fmt.Sprint(n)), append(names, name)
 	}
-	s.voiceChoice(c, pal, "没声音时停止", "一直没人说话就结束录音；按住说话时不受影响。", fmt.Sprint(cfg.SilenceStopSeconds()), ids, names,
+	s.voiceChoice(c, pal, "没声音时停止", fmt.Sprint(cfg.SilenceStopSeconds()), ids, names,
 		func(v *speech.Settings, id string) {
 			var n int
 			fmt.Sscan(id, &n)
 			v.StopAfterSilenceSeconds = &n
 		})
 
-	s.voiceToggle(c, pal, "去掉语气词", "删掉「嗯」「呃」、um 这类词。", cfg.RemoveFillers(),
+	s.voiceToggle(c, pal, "去掉语气词", cfg.RemoveFillers(),
 		func(v *speech.Settings, on bool) { v.RemoveFillerWords = &on })
 	s.voiceWordsRow(c, pal, cfg)
-	s.voiceToggle(c, pal, "提示工作区名", "把当前工作区的名字一起给识别器，更容易写对。", cfg.UseRepoNameHint(),
+	s.voiceToggle(c, pal, "提示工作区名", cfg.UseRepoNameHint(),
 		func(v *speech.Settings, on bool) { v.RepoNameHint = &on })
 	s.voicePolishRow(c, pal, cfg)
 }
@@ -309,7 +309,7 @@ const brewWhisper = "brew install whisper-cpp"
 
 func (s *Shell) voiceEngineRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, tx("识别程序"), tx("在本机识别要用 whisper.cpp。"), func() {
+	prefRow(c, pal, tx("识别程序"), "", func() {
 		voiceColumn(c, func() {
 			spec, canGet := speech.EngineSpec()
 			switch {
@@ -397,7 +397,7 @@ func (s *Shell) installEngine(spec speech.ModelSpec) {
 func (s *Shell) voiceModelRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
 	t := c.Theme()
-	prefRow(c, pal, tx("识别模型"), tx("越大越准，也越慢、越占内存。"), func() {
+	prefRow(c, pal, tx("识别模型"), "", func() {
 		voiceColumn(c, func() {
 			for _, m := range f.models {
 				ui.Column(c).Key("voice-model-" + m.Spec.ID).Gap(4).Children(func() {
@@ -494,7 +494,7 @@ func (s *Shell) deleteVoiceModel(id string) {
 // 同意并保存, and another address asks again.
 func (s *Shell) voiceServiceRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, tx("转写接口"), tx("填 OpenAI 或兼容它的语音转写服务，密钥用你自己的。"), func() {
+	prefRow(c, pal, tx("转写接口"), "", func() {
 		voiceColumn(c, func() {
 			at, err := speech.NormalizeTranscriptionEndpoint(f.base)
 			same := err == nil && at == cfg.Cloud.ConsentedEndpoint
@@ -570,7 +570,7 @@ func (s *Shell) forgetVoiceService() {
 
 func (s *Shell) voiceWordsRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, tx("词表"), tx("人名、产品名、术语。填了「常被听成」的，会自动改过来。"), func() {
+	prefRow(c, pal, tx("词表"), "", func() {
 		voiceColumn(c, func() {
 			for i, term := range cfg.Vocabulary {
 				ui.Row(c).Key("voice-term-" + term.Term + "\x00" + term.HeardAs).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -620,10 +620,9 @@ func (s *Shell) addVoiceTerm() {
 func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
 	ai := cfg.AICleanup
-	prefRow(c, pal, tx("AI 润色"), tx("转成文字后，再让模型修标点、口误和数字。"), func() {
+	prefRow(c, pal, tx("AI 润色"), "", func() {
 		voiceColumn(c, func() {
 			if len(f.polish) == 0 {
-				voiceText(c, tx("需要一个用 API 密钥的模型服务（ChatGPT 登录不能用于润色）。"))
 				if button(c, btnSecondary, tx("去添加模型服务")).Clicked() {
 					s.prefs.tab = tabModel
 				}
@@ -661,7 +660,6 @@ func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings)
 				textField(c, pal, &f.polishModel, btnM, true).Label(tx("润色用的模型")).Placeholder(fmt.Sprintf(tx("模型，默认 %s"), picked.Model)).Width(320).MaxWidthPercent(100)
 				voiceLine(c, func() {
 					textField(c, pal, &f.cue, btnM, true).Label(tx("口头改口词")).Placeholder(tx("不用改口词")).Width(150)
-					voiceText(c, tx("说到这个词，就删掉前面说错的那段。"))
 				})
 				areaField(c, pal, &f.guide, btnM, true).Label(tx("润色要求")).Placeholder(speech.DefaultCleanupInstructions).Lines(2, 6).WidthPercent(100)
 			}
