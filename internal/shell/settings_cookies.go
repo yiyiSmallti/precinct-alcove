@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -220,7 +219,7 @@ func (in *cookieImport) chosenSites() (sites, cookies int) {
 func (s *Shell) cookieImportRow(c *ui.Context, pal *palette) {
 	in := &s.browserUI.cookies
 	muted := func(text string) { ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted) }
-	prefRow(c, pal, tx("导入登录"), tx("把别的浏览器里的登录带过来。只能由你在这里导入，Agent 不能。"), func() {
+	prefRow(c, pal, tx("导入登录"), "", func() {
 		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 			switch {
 			case in.busy != "":
@@ -306,12 +305,6 @@ func (s *Shell) cookieImportConfirm(c *ui.Context, pal *palette, in *cookieImpor
 			}
 		})
 	})
-	if in.scope == "" {
-		muted(tx("Agent 操作网页时也会用到共享配置档里的登录。"))
-	}
-	if in.source != nil && runtime.GOOS == "darwin" && in.source.Browser != "Safari" && in.source.Browser != "Firefox" {
-		muted(tx("系统可能会弹窗问你是否允许读取。"))
-	}
 	ui.Row(c).Gap(8).Children(func() {
 		if smallButton(c, btnGhost, tx("取消")).Label(tx("取消导入")).Clicked() {
 			s.leaveCookies()

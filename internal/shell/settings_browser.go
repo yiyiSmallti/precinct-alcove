@@ -45,15 +45,12 @@ func (s *Shell) browserSettings(c *ui.Context, pal *palette) {
 	if !st.loaded {
 		st.loaded, st.home, st.agent = true, o.Home, o.UserAgent
 	}
-	if s.elsewhere() {
-		ui.Text(c, tx("这里管的是你面前这台电脑上的浏览器，不是正在控制的设备。")).FontSize(13).TextColor(c.Theme().TextMuted)
-	}
 	s.browserGeneral(c, pal, st, o)
 	s.browserLinkSettings(c, pal, o)
 	s.browserProfileSettings(c, pal, st, o)
 	s.browserPrivacySettings(c, pal, o)
 	settingsGroup(c, pal, "Agent", func() {
-		prefRow(c, pal, tx("让 Agent 使用浏览器"), tx("关掉后，正在进行的操作会立刻停下。"), func() {
+		prefRow(c, pal, tx("让 Agent 使用浏览器"), "", func() {
 			on := !o.AgentOff
 			if toggle(c, &on).Label(tx("让 Agent 使用浏览器")).Changed() {
 				s.setBrowserOpts(func(o *app.BrowserOptions) { o.AgentOff = !on })
@@ -82,13 +79,13 @@ func settingText(c *ui.Context, pal *palette, label, placeholder string, value *
 
 func (s *Shell) browserGeneral(c *ui.Context, pal *palette, st *browserSettingsState, o app.BrowserOptions) {
 	settingsGroup(c, pal, tx("新标签"), func() {
-		prefRow(c, pal, tx("主页"), tx("新标签先打开这个网址。留空就显示收藏。"), func() {
+		prefRow(c, pal, tx("主页"), "", func() {
 			if settingText(c, pal, tx("主页"), "https://example.com", &st.home, o.Home, st.homeErr) {
 				s.saveBrowserHome()
 			}
 		})
 		engine := s.profileFor("").Engine
-		prefRow(c, pal, tx("搜索引擎"), tx("地址栏里输入的不是网址时，用它搜索。"), func() {
+		prefRow(c, pal, tx("搜索引擎"), "", func() {
 			settingMenu(c, tx("搜索引擎"), engine, func(m *ui.Menu) {
 				for _, name := range browser.Engines {
 					if m.Item(name).Radio(name == engine).Chosen() {
@@ -97,7 +94,7 @@ func (s *Shell) browserGeneral(c *ui.Context, pal *palette, st *browserSettingsS
 				}
 			})
 		})
-		prefRow(c, pal, tx("默认缩放"), tx("只影响新打开的标签。"), func() {
+		prefRow(c, pal, tx("默认缩放"), "", func() {
 			settingMenu(c, tx("默认缩放"), fmt.Sprintf("%d%%", o.PageZoom()), func(m *ui.Menu) {
 				for _, z := range browserZooms {
 					if m.Item(fmt.Sprintf("%d%%", z)).Radio(z == o.PageZoom()).Chosen() {
@@ -107,7 +104,7 @@ func (s *Shell) browserGeneral(c *ui.Context, pal *palette, st *browserSettingsS
 			})
 		})
 		s.browserIdentityRow(c, pal, st, o)
-		prefRow(c, pal, tx("后台标签省内存"), tx("多久没看就先关掉网页，再看时重新打开。正在播放或填了内容的不会关。"), func() {
+		prefRow(c, pal, tx("后台标签省内存"), "", func() {
 			name := func(h int) string {
 				if h == 0 {
 					return tx("关闭")
@@ -152,7 +149,7 @@ func (s *Shell) browserIdentityRow(c *ui.Context, pal *palette, st *browserSetti
 	if !slices.Contains(choices, cur) {
 		cur = ""
 	}
-	prefRow(c, pal, tx("浏览器标识"), tx("有网站说浏览器不支持时，可以换一个试试。只影响新标签。"), func() {
+	prefRow(c, pal, tx("浏览器标识"), "", func() {
 		ui.Column(c).Gap(8).Grow(1).MinWidth(0).AlignItems(ui.Start).Children(func() {
 			settingMenu(c, tx("浏览器标识"), names[cur], func(m *ui.Menu) {
 				for _, id := range choices {
@@ -189,7 +186,7 @@ func (s *Shell) saveBrowserAgent() {
 
 func (s *Shell) browserLinkSettings(c *ui.Context, pal *palette, o app.BrowserOptions) {
 	settingsGroup(c, pal, tx("链接"), func() {
-		prefRow(c, pal, tx("点链接时用"), tx("登录网页和工作区以外的链接总是用系统浏览器。"), func() {
+		prefRow(c, pal, tx("点链接时用"), "", func() {
 			cur := 0
 			if o.OpenLinks == app.BrowserLinksInApp {
 				cur = 1
@@ -198,14 +195,14 @@ func (s *Shell) browserLinkSettings(c *ui.Context, pal *palette, o app.BrowserOp
 				s.setBrowserOpts(func(o *app.BrowserOptions) { o.OpenLinks = []string{"", app.BrowserLinksInApp}[cur] })
 			}
 		})
-		prefRow(c, pal, tx("本机网址"), tx("localhost 这类地址可以单独选。"), func() {
+		prefRow(c, pal, tx("本机网址"), "", func() {
 			values := []string{"", app.BrowserLinksInApp, app.BrowserLinksSystem}
 			cur := max(0, slices.Index(values, o.Localhost))
 			if segmentPick(c, pal, "browser-localhost", tx("本机网址"), &cur, tx("和上面一样"), tx("内置浏览器"), tx("系统浏览器")) {
 				s.setBrowserOpts(func(o *app.BrowserOptions) { o.Localhost = values[cur] })
 			}
 		})
-		prefRow(c, pal, tx("按住 Shift 换一个打开"), tx("终端里和原来的按键一起按。"), func() {
+		prefRow(c, pal, tx("按住 Shift 换一个打开"), "", func() {
 			on := o.ShiftFlips
 			if toggle(c, &on).Label(tx("按住 Shift 换一个打开")).Changed() {
 				s.setBrowserOpts(func(o *app.BrowserOptions) { o.ShiftFlips = on })
@@ -226,7 +223,7 @@ func (s *Shell) newTabsName(o app.BrowserOptions) string {
 
 func (s *Shell) browserProfileSettings(c *ui.Context, pal *palette, st *browserSettingsState, o app.BrowserOptions) {
 	settingsGroup(c, pal, tx("配置档"), func() {
-		prefRow(c, pal, tx("新标签的配置档"), tx("登录、收藏和历史各自分开。Agent 只用共享的。"), func() {
+		prefRow(c, pal, tx("新标签的配置档"), "", func() {
 			settingMenu(c, tx("新标签的配置档"), s.newTabsName(o), func(m *ui.Menu) {
 				pick := func(value, label string) {
 					if m.Item(label).Radio(o.NewTabs == value).Chosen() {
@@ -240,7 +237,7 @@ func (s *Shell) browserProfileSettings(c *ui.Context, pal *palette, st *browserS
 				}
 			})
 		})
-		prefRow(c, pal, tx("管理配置档"), tx("清除数据会退出网站登录，收藏和历史会留下。"), func() {
+		prefRow(c, pal, tx("管理配置档"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				for _, p := range s.webScopes() {
 					s.browserProfileRow(c, p, !st.busy)
@@ -292,7 +289,7 @@ func (s *Shell) browserProfileRow(c *ui.Context, p webScope, usable bool) {
 
 func (s *Shell) browserPrivacySettings(c *ui.Context, pal *palette, o app.BrowserOptions) {
 	settingsGroup(c, pal, tx("数据与权限"), func() {
-		prefRow(c, pal, tx("下载位置"), tx("Agent 指定了位置的文件除外。"), func() {
+		prefRow(c, pal, tx("下载位置"), "", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 				shown := o.Downloads
 				if shown == "" {
@@ -307,11 +304,7 @@ func (s *Shell) browserPrivacySettings(c *ui.Context, pal *palette, o app.Browse
 				}
 			})
 		})
-		hint := tx("撤销后，网站下次要用时会再问你。")
-		if webRemembersGrants {
-			hint = tx("要收回，请清除那个配置档的数据。")
-		}
-		prefRow(c, pal, tx("网站权限"), hint, func() {
+		prefRow(c, pal, tx("网站权限"), "", func() {
 			grants := s.siteGrants()
 			if len(grants) == 0 {
 				ui.Text(c, tx("还没有")).FontSize(13).TextColor(pal.subtle)

@@ -334,7 +334,7 @@ func TestImportCookies(t *testing.T) {
 	if len(set) != 0 {
 		t.Fatal("imported before the user confirmed")
 	}
-	if text := strings.Join(tt.Texts(), "\n"); strings.Contains(text, "hunter2") || !strings.Contains(text, "a.test、b.test") || !strings.Contains(text, "共享配置档") {
+	if text := strings.Join(tt.Texts(), "\n"); strings.Contains(text, "hunter2") || !strings.Contains(text, "a.test、b.test") {
 		t.Error(text)
 	}
 	s.mu.Lock()

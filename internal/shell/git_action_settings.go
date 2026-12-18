@@ -72,7 +72,6 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 				}
 				if r.Credential == "" {
 					textField(c.Key("native-model-"+a.ID), pal, &r.Model, btnM, true).Label(tx("本机模型 ID")).Placeholder(tx("本机模型 ID，留空跟随 CLI 配置"))
-					ui.Text(c, tx("仅此动作使用该模型，沿用本机 CLI 的登录。")).FontSize(12).TextColor(pal.subtle)
 				}
 			} else {
 				choices := s.toolChoices(nil)
@@ -94,7 +93,6 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 					}
 				})
 			}
-			ui.Text(c, tx("留空使用默认提示词。可用 {basePrompt} 引用默认内容，{branch} 引用当前分支，{details} 引用补充材料。")).FontSize(12).TextColor(pal.subtle)
 			vars := map[string]string{
 				"commitMessage":    "{stagedFiles}  {stagedPatch}  {linkedIssue}",
 				"pullRequest":      "{baseBranch}  {currentTitle}  {currentBody}  {commitSummary}  {changedFiles}  {patch}  {linkedIssue}",
@@ -107,9 +105,7 @@ func (s *Shell) gitActionSettings(c *ui.Context, pal *palette) {
 			areaField(c.Key(a.ID), pal, &r.Prompt, btnM, true).Lines(3, 10).Label(tx("Git 动作提示词")).Placeholder(a.Prompt)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				dirty := *r != e.before
-				if dirty {
-					ui.Text(c, tx("保存或还原后可切换动作")).FontSize(12).TextColor(pal.subtle)
-				} else if e.saved {
+				if !dirty && e.saved {
 					ui.Text(c, tx("已保存")).FontSize(12).TextColor(pal.done)
 				}
 				if smallUsableButton(c, btnGhost, tx("还原修改"), dirty).Clicked() {
