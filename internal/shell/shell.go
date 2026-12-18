@@ -280,6 +280,9 @@ type taskView struct {
 	starting     bool
 	stopping     bool
 	err          string
+	// idleFrom is since when automatic hibernation has seen the task idle
+	// (hibernate.go); zero while it is not.
+	idleFrom time.Time
 	// commandFeedback is derived from the task transcript, never persisted.
 	commandFeedback commandFeedbackCache
 	// queued holds user messages queued while a turn is running, drained FIFO

@@ -506,6 +506,7 @@ func main() {
 			s.RestoreHostLinks()
 			close(ready)
 			s.StartPorts(context.Background())
+			s.StartHibernation()
 			s.StartUpdates(context.Background())
 		}()
 	})

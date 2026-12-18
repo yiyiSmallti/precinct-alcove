@@ -222,6 +222,9 @@ func (s *Shell) RemoteTerminalSend(ctx context.Context, wsID, sessionID, text st
 				return
 			}
 			ts := tk.term
+			if s.wakeTask(v, tk, text) {
+				return // asleep: it resumes, then takes the text
+			}
 			if tk.isACP() {
 				if err = acpBlocked(tk); err == nil {
 					s.sendACP(v, tk, text, nil)

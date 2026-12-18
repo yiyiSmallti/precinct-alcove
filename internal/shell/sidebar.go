@@ -783,6 +783,8 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		}
 		switch m := row.status.mark; {
+		case hibernateTip(tk) != "" && m == markRest:
+			stateMarkTip(c, pal, m, hibernateTip(tk))
 		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
 			stateMarkTip(c, pal, m, tx(row.status.word))
 		case tk.term == nil && tk.meta.Unread && m == markDone:

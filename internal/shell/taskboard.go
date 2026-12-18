@@ -654,7 +654,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		// word of its own only where it is not the head's (子代理在跑 under
 		// 进行中, 需要更新 under 已停止), after its title.
 		ui.Row(c).Width(colStatus).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			stateMarkTip(c, pal, r.mark, tx(r.state))
+			stateMarkTip(c, pal, r.mark, stateTip(r.tk, tx(r.state)))
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)

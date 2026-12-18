@@ -79,6 +79,7 @@ func jsonString(raw, key string) string {
 // end while it is there, with what it waits on and the composer pinned at
 // its foot.
 func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
+	s.wakeTask(v, tk, "") // shown, a task asleep wakes
 	if tk.isTerminal() && tk.term != nil {
 		s.terminalTaskView(c, pal, v, tk)
 		return

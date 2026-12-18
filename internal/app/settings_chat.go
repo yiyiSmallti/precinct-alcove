@@ -49,6 +49,10 @@ type ChatOptions struct {
 	// IdleStopMinutes stops an executor idle this long; 0 is the default
 	// and IdleNever keeps it running.
 	IdleStopMinutes int `json:"idleStopMinutes,omitempty"`
+	// HibernateMinutes puts a task idle this long to sleep (its terminal
+	// program or own runtime stopped, resumed when it is opened); 0 is
+	// DefaultHibernateMinutes and IdleNever never does.
+	HibernateMinutes int `json:"hibernateMinutes,omitempty"`
 	// ShellEnv is ShellEnvAll, ShellEnvSome (ShellEnvNames) or "" for none
 	// of the login shell's variables but PATH.
 	ShellEnv      string   `json:"shellEnv,omitempty"`
@@ -64,6 +68,8 @@ const (
 	ShellEnvSome = "some"
 
 	IdleNever = -1
+	// DefaultHibernateMinutes is HibernateMinutes' default.
+	DefaultHibernateMinutes = 30
 )
 
 // idleTimeout is the runtimes' idle limit under o; def is the launch's own.

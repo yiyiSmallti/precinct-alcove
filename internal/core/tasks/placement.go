@@ -18,6 +18,12 @@ type Placement struct {
 	Status   string    `json:"status,omitempty"`
 	Sleeping bool      `json:"sleeping,omitempty"`
 	Visited  time.Time `json:"visited,omitzero"`
+	// Hibernated is when the task was put to sleep for being idle (its
+	// program or runtime stopped, to resume when it is opened); zero while
+	// it is awake. Unlike Sleeping it stays in the lists.
+	Hibernated time.Time `json:"hibernated,omitzero"`
+	// KeepAwake keeps the task from automatic hibernation.
+	KeepAwake bool `json:"keepAwake,omitempty"`
 }
 
 func (f *file) lookup(ref Ref) *Task {

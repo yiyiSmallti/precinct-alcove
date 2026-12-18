@@ -23,6 +23,8 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 		return markRun, tx("正在接回")
 	case ts.launching:
 		return markRun, tx("启动中")
+	case !ts.alive() && !tk.meta.Placement.Hibernated.IsZero():
+		return markRest, wordHibernated
 	case !ts.alive() && tk.meta.Terminal.Exited:
 		if tk.meta.Terminal.ExitCode > 0 {
 			return markStop, fmt.Sprintf(tx("已退出（%d）"), tk.meta.Terminal.ExitCode)
