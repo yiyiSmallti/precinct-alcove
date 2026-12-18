@@ -81,7 +81,8 @@ type windowHooks struct {
 	// Notify shows a system notification for a new item in plugin's
 	// conversation view; SetBadge shows the unread total on the app icon
 	// ("" clears it); Active reports whether the window is in front. Nil:
-	// none of these.
+	// none of these. Active is read with s.mu held, from any goroutine: it
+	// must answer at once, never wait for the UI thread.
 	Notify        func(plugin, title, subtitle, body string)
 	DesktopNotify func(req DesktopNotification) error
 	PickAudio     func() (string, error)
