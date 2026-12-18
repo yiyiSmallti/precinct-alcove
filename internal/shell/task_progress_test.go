@@ -39,7 +39,9 @@ func TestTaskProgressShown(t *testing.T) {
 		t.Fatalf("the board does not show it: %v", tt.Texts())
 	}
 	s.mu.Lock()
-	s.setInterface(func(o *app.InterfaceOptions) { o.TaskDetail = true })
+	// Set in memory: saving the settings may reload the folders, and this
+	// test's folder is not saved.
+	s.settings.Interface.TaskDetail = true
 	s.mu.Unlock()
 	tt.Frame()
 	n := 0
