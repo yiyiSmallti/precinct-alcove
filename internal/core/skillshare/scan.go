@@ -21,6 +21,7 @@ const (
 	whyURL      = "网址里带着账号密码"
 	whyAssigned = "像是写死的密码或令牌"
 	whyProject  = "含有项目密钥的值"
+	whySample   = "像是示例密钥"
 
 	maxFindings = 50
 )
@@ -33,6 +34,12 @@ var (
 	secretFile = regexp.MustCompile(`(?i)(?:^id_(?:rsa|dsa|ecdsa|ed25519)$|\.(?:pem|key|p8|p12|pfx|jks|keystore|kdbx)$|^(?:credentials|service-account|secrets?)(?:\.(?:json|ya?ml|toml|env|txt))?$|^\.?env$|\.env$)`)
 	sample     = regexp.MustCompile(`(?i)your|example|placeholder|changeme|xxxx|\.\.\.|process\.env|os\.environ|getenv`)
 )
+
+// Blocking reports a finding that is a secret by its shape, not only by
+// where it stands: a share holding one does not go out.
+func (f Finding) Blocking() bool {
+	return f.Why == whyKey || f.Why == whyPrivate || f.Why == whyProject
+}
 
 // literalSecret reports whether an assigned value looks like a real one: not
 // a sample, and of letters and digits both, as generated values are.
@@ -71,6 +78,9 @@ func Scan(sk Skill, redact func(string) string) []Finding {
 					why = whyPrivate
 				case keyShape.MatchString(line):
 					why = whyKey
+					if sample.MatchString(keyShape.FindString(line)) {
+						why = whySample
+					}
 				case userinfo.MatchString(line):
 					why = whyURL
 				case m != nil && literalSecret(m[1]):

@@ -198,6 +198,12 @@ func TestFetch(t *testing.T) {
 			return answer(r, 302, "", "https://gist.githubusercontent.com/raw"), nil
 		case "https://cdn.example.com/inside":
 			return answer(r, 302, "", "https://192.168.0.1/b.json"), nil
+		case "https://cdn.example.com/s/index.html":
+			return answer(r, 200, `<html><link rel="alternate" type="`+MediaType+`" href="b.json"></html>`, ""), nil
+		case "https://cdn.example.com/s/b.json":
+			return answer(r, 200, string(doc), ""), nil
+		case "https://cdn.example.com/away.html":
+			return answer(r, 200, `<link rel="alternate" type="`+MediaType+`" href="https://other.example.com/b.json">`, ""), nil
 		case "https://cdn.example.com/plain":
 			return answer(r, 302, "", "http://cdn.example.com/b.json"), nil
 		}
@@ -215,6 +221,16 @@ func TestFetch(t *testing.T) {
 			t.Errorf("%s: %v", l, err)
 		}
 	}
+	// A share's page leads to the document next to it, and nowhere else.
+	if err := get("https://cdn.example.com/s/index.html"); err != nil {
+		t.Error("page", err)
+	}
+	if err := get(DeepLink("https://cdn.example.com/s/index.html")); err == nil {
+		t.Error("fetched an alcove:// link")
+	}
+	if err := get("https://cdn.example.com/away.html"); !errors.Is(err, errNotShare) {
+		t.Error("followed a page to another host", err)
+	}
 	truncated = true
 	if err := get("https://gist.github.com/me/" + id); err != nil {
 		t.Error("truncated", err)
@@ -231,5 +247,33 @@ func TestFetch(t *testing.T) {
 	}
 	if err := get("https://cdn.example.com/gone"); err == nil || !strings.Contains(err.Error(), "撤回") {
 		t.Error(err)
+	}
+}
+
+func TestDeepLink(t *testing.T) {
+	link := "https://gist.github.com/me/0123456789abcdef0123456789abcdef?a=1&b=2"
+	d := DeepLink(link)
+	if !strings.HasPrefix(d, "alcove://skills/open?link=https%3A%2F%2F") {
+		t.Fatal(d)
+	}
+	if got, ok := FromDeepLink(d); !ok || got != link {
+		t.Fatal(got, ok)
+	}
+	for _, bad := range []string{link, "alcove://plugin/x/open?link=https://a.example.com", "alcove://skills/open", "alcove://skills/other?link=https://a.example.com"} {
+		if got, ok := FromDeepLink(bad); ok {
+			t.Error(bad, got)
+		}
+	}
+}
+
+func TestScanBlocks(t *testing.T) {
+	sk := Skill{Name: "s", Files: []File{{Path: "SKILL.md", Data: []byte(
+		"export OPENAI_API_KEY=sk-your-key-here-0123456789\nAKIA0123456789ABCDEF\npassword: hunter2hunter2\n")}}}
+	got := Scan(sk, nil)
+	if len(got) != 3 || got[0].Why != whySample || got[1].Why != whyKey || got[2].Why != whyAssigned {
+		t.Fatalf("%+v", got)
+	}
+	if got[0].Blocking() || !got[1].Blocking() || got[2].Blocking() {
+		t.Fatalf("%+v", got)
 	}
 }
