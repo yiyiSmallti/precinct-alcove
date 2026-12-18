@@ -444,4 +444,25 @@ func TestUnifiedPluginsPage(t *testing.T) {
 	if s.page != PagePlugins {
 		t.Fatalf("back crumb returned to %q, want %q", s.page, PagePlugins)
 	}
+
+	// A button in the row does its own work and leaves the page in front; the
+	// rest of the row opens the plugin.
+	if err := tt.Click("卸载"); err != nil {
+		t.Fatalf("click 卸载: %v", err)
+	}
+	tt.Frame()
+	if s.page != PagePlugins || !tt.HasText("确认卸载") {
+		t.Fatalf("卸载 in the row: page %q, texts: %v", s.page, tt.Texts())
+	}
+	if err := tt.Click("不卸载"); err != nil {
+		t.Fatalf("click 不卸载: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("· @precinct/daily · 0.1.0"); err != nil {
+		t.Fatalf("click the row: %v", err)
+	}
+	tt.Frame()
+	if s.page != pagePlugin+"@precinct/daily" {
+		t.Fatalf("the row opened %q", s.page)
+	}
 }

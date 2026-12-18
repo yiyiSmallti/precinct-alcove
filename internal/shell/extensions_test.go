@@ -160,7 +160,15 @@ func TestExtensionDevMode(t *testing.T) {
 	}
 	s.mu.Unlock()
 	tt.Frame()
+	// Unloading asks once more; the first press changes nothing yet.
 	if err := tt.Click("关闭并卸载开发插件"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("开发工具") {
+		t.Fatal("developer mode went without a confirmation")
+	}
+	if err := tt.Click("确认卸载"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	tt.Frame()
