@@ -42,7 +42,7 @@ func TestGitHistoryShortcutSearchAndScope(t *testing.T) {
 	}
 	click("搜索提交")
 	tt.Type("initial setup")
-	click("搜索")
+	clickBetween(t, tt, "搜索提交", "清除") // 搜索, a name the rail has too
 	wait(first, 1)
 	click("清除")
 	wait(first, 2)

@@ -39,115 +39,180 @@ func alcoveMark(c *ui.Context, pal *palette, size float32) {
 	})
 }
 
-// railW is the width of the rail left of the sidebar.
-const railW float32 = 44
+// railW is the width of the rail left of the sidebar: an icon with its name
+// under it.
+const railW float32 = 72
 
-// rail is the strip left of the sidebar: the pages one goes to now and
-// then, as icons — 搜索, then what was made and said (历史, 成果), then what
-// extends Alcove (插件, 技能, MCP and the plugins' own pages) — and the
-// settings at its foot.
+// railItemH is the height of a button of the rail, and railFadeH of the fade
+// over the pages that scroll there.
+const (
+	railItemH float32 = 44
+	railFadeH float32 = 20
+)
+
+// rail is the strip left of the sidebar, every page of the window by name in
+// groups a hairline apart: the sidebar's switch and 搜索; the work (看板,
+// 自动化, Issue, 连廊); what was said and made (历史, 成果); what extends
+// Alcove (插件, 技能, MCP and the plugins' own pages); and at its foot 通知,
+// 反馈 and 设置. The pages between scroll in a window too low for them, so
+// the two ends are always in reach.
 func (s *Shell) rail(c *ui.Context, pal *palette) {
 	if bar := c.TitleBar(); bar.Height > gutter {
 		ui.Row(c).Height(bar.Height - gutter).Shrink(0).DragWindow()
 	} else {
 		ui.Box(c).Height(6)
 	}
-	ui.Column(c).Grow(1).AlignItems(ui.Center).Gap(4).Padding(4, 0, 8).Children(func() {
-		// The sidebar folds away to give the page its width, the rail staying
-		// where it is so the way back is always here. A window too narrow for
-		// the list beside the page folds it by itself, but the switch stays:
-		// folded by hand or by the window's width, the way back is this same
-		// button, or the rail would be a door with no handle.
-		shown := s.sidebarShown(c)
-		label := tx("收起侧栏")
-		if !shown {
-			label = tx("展开侧栏")
-		}
-		// The switch shows its state in its icon: lit, it would read as the
-		// page the rail is on, and the rail lights one page at a time.
-		// Folded away, the sidebar takes 看板's badge with it: the switch
-		// keeps a dot of the same count in the same color (waitSum), so what
-		// waits on the user is never out of sight.
-		ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
-			b := railButton(c, pal, icSidebar, label, false)
-			sum := s.waitingSummary("")
-			s.setDockBadge(sum.n, false)
-			if (!shown || s.navHidden(navBoard)) && sum.n > 0 {
-				tip := fmt.Sprintf(tx("待处理 %d 件"), sum.n)
-				b.Tooltip(label + " · " + tip)
-				ui.Box(c).Size(8, 8).Radius(radS).Background(sum.tone(c, pal)).Absolute().Right(2).Top(2).Label(tip)
-			}
-			if b.Clicked() {
-				if s.page == PageSettings {
-					// Settings is a page of its own, the list put away: the
-					// way to the list is the way out of settings.
-					s.leaveSettings()
-				} else {
-					s.sidebarOff = shown
-					s.sidebarOn = !shown
-				}
-			}
-		})
-		if railButton(c, pal, icSearch, s.shortcutTip(tx("搜索"), "palette"), false).Clicked() {
+	sum := s.waitingSummary("")
+	s.setDockBadge(sum.n, false)
+	ui.Column(c).Padding(4, 0, 0).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
+		s.sidebarSwitch(c, pal, sum)
+		if railButton(c, pal, icSearch, tx("搜索"), s.shortcutTip(tx("搜索"), "palette"), false).Clicked() {
 			s.openPalette()
 		}
-		ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
-		records := s.recordPages()
-		for _, m := range records {
-			s.railPage(c, pal, m)
-		}
-		if len(records) > 0 {
-			ui.Box(c).Height(1).Width(20).Background(pal.hairline).Margin(4, 0)
-		}
-		if !s.navHidden(navPlugins) {
-			ui.Box(c).Size(30, 30).Shrink(0).Children(func() {
-				b := railButton(c, pal, icPuzzle, s.extensionText("plugins", tx("插件")), s.underPlugins())
-				if s.pluginUpdatesAvailable() {
-					b.Tooltip(tx("插件有更新"))
-					// An update is news, not a failure: red is only for what failed.
-					ui.Box(c).Size(8, 8).Radius(radS).Background(pal.running).Absolute().Right(2).Top(2).Label(tx("插件有更新"))
-				}
-				if b.Clicked() {
-					s.openPlugins()
-				}
-			})
-		}
-		for _, m := range s.morePages() {
-			if !s.navHidden(m.key) {
-				s.railPage(c, pal, m)
-			}
-		}
-		ui.Spacer(c)
+		navLine(c, pal)
+	})
+	s.railPages(c, pal, sum)
+	ui.Column(c).Padding(0, 0, 8).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
+		navLine(c, pal)
 		s.notificationBell(c, pal)
-		if !s.navHidden(navFeedback) && railButton(c, pal, icBulb, tx("反馈"), s.feedback.open).Clicked() {
+		if !s.navHidden(navFeedback) && railButton(c, pal, icBulb, tx("反馈"), tx("反馈"), s.feedback.open).Clicked() {
 			s.openFeedback()
 		}
-		b := railButton(c, pal, icGear, s.shortcutTip(s.extensionText("settings", tx("设置")), "settings"), s.page == PageSettings)
-		if b.Clicked() {
+		name := s.extensionText("settings", tx("设置"))
+		if railButton(c, pal, icGear, name, s.shortcutTip(name, "settings"), s.page == PageSettings).Clicked() {
 			s.page = PageSettings
 		}
 	})
 }
 
-// railPage is one page's button on the rail.
-func (s *Shell) railPage(c *ui.Context, pal *palette, m morePage) {
+// sidebarSwitch folds the sidebar away to give the page its width, and brings
+// it back, the rail staying where it is. A window too narrow for the list
+// beside the page folds it by itself, but the switch stays: folded by hand or
+// by the window's width, the way back is this same button, or the rail would
+// be a door with no handle.
+func (s *Shell) sidebarSwitch(c *ui.Context, pal *palette, sum waitSum) {
+	shown := s.sidebarShown(c)
+	label := tx("收起侧栏")
+	if !shown {
+		label = tx("展开侧栏")
+	}
+	// The switch is never lit: lit, it would read as the page the rail is on,
+	// and the rail lights one page at a time.
+	b := railButton(c, pal, icSidebar, tx("侧栏"), label, false)
+	// 看板 put away, or scrolled off in a low window, takes its badge with
+	// it: the switch keeps a dot of the same count in the same color
+	// (waitSum), so what waits on the user is never out of sight.
+	if (s.navHidden(navBoard) || s.railCut) && sum.n > 0 {
+		tip := fmt.Sprintf(tx("待处理 %d 件"), sum.n)
+		b.Tooltip(label + " · " + tip)
+		railDot(c, b, sum.tone(c, pal), tip)
+	}
+	if !b.Clicked() {
+		return
+	}
+	if s.page == PageSettings {
+		// Settings is a page of its own, the list put away: the way to the
+		// list is the way out of settings.
+		s.leaveSettings()
+		return
+	}
+	s.sidebarOff = shown
+	s.sidebarOn = !shown
+}
+
+// railPages are the groups of pages between the rail's two ends, without the
+// ones the user put away.
+func (s *Shell) railPages(c *ui.Context, pal *palette, sum waitSum) {
+	var groups [][]morePage
+	for _, g := range [][]morePage{s.workPages(), s.recordPages(), s.morePages()} {
+		g = slices.DeleteFunc(g, func(m morePage) bool { return s.navHidden(m.key) })
+		if len(g) > 0 {
+			groups = append(groups, g)
+		}
+	}
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
+		// The bar would lie on the names; the fade says there is more.
+		sc := ui.Scroll(c).Key("rail-pages").Grow(1).Scrollbars(false)
+		var list ui.Element
+		// A window made lower can leave the page in front under the foot.
+		high := sc.LayoutBounds().H
+		moved := high != s.railHigh
+		s.railHigh = high
+		if moved {
+			c.Invalidate()
+		}
+		lit := ""
+		sc.Children(func() {
+			list = ui.Column(c).Gap(2).AlignItems(ui.Center)
+			list.Children(func() {
+				for i, g := range groups {
+					if i > 0 {
+						navLine(c, pal)
+					}
+					for _, m := range g {
+						b, on := s.railPage(c, pal, m, sum)
+						if !on {
+							continue
+						}
+						lit = m.key
+						if s.railLit != lit || moved {
+							// The page opened elsewhere (a shortcut, a search)
+							// is brought into view once; the rail stays where
+							// the user scrolls it after. A fade's height
+							// more on each side keeps it clear of the fades.
+							b.Children(func() {
+								ui.Box(c).Absolute().Left(0).Right(0).Top(-railFadeH).Bottom(-railFadeH).IgnoreInput(true).ScrollIntoView()
+							})
+						}
+					}
+				}
+			})
+		})
+		s.railLit = lit
+		// 看板 is the first of the pages: its badge goes with the first rows
+		// the edge cuts.
+		if cut := sc.LayoutBounds().Y-list.LayoutBounds().Y > railFadeH/2; cut != s.railCut {
+			s.railCut = cut
+			c.Invalidate()
+		}
+		if !pal.vibrant {
+			edgeFadesOver(c, pal.canvas, sc.LayoutBounds(), list.LayoutBounds(), 0, 0, railFadeH)
+		}
+	})
+}
+
+// railPage is one page's button on the rail, and whether it is the page in
+// front.
+func (s *Shell) railPage(c *ui.Context, pal *palette, m morePage, sum waitSum) (ui.Element, bool) {
 	ic := m.ic
 	if ic == nil {
 		ic = icChat
 	}
-	sel := (m.page != "" && s.page == m.page) || (m.here != nil && m.here())
-	if railButton(c.Key("rail:"+m.key), pal, ic, m.title, sel).Clicked() {
+	on := (m.page != "" && s.page == m.page) || (m.here != nil && m.here())
+	b := railButton(c.Key("rail:"+m.key), pal, ic, m.title, m.title, on)
+	switch {
+	case m.key == navBoard:
+		s.boardNav(c, pal, b, sum)
+		return b, on
+	case m.key == navPlugins && s.pluginUpdatesAvailable():
+		b.Tooltip(tx("插件有更新"))
+		// An update is news, not a failure: red is only for what failed.
+		railDot(c, b, pal.running, tx("插件有更新"))
+	}
+	if b.Clicked() {
 		m.open()
 	}
+	return b, on
 }
 
-// railButton is a page on the rail: an icon with its name in a tooltip,
-// and, for the page in front, the accent's wash under the accent's icon, so
-// the rail says where the window is the way the sidebar's chosen row does.
-func railButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) ui.Element {
+// railButton is an entry of the rail: an icon over its name, cut with an
+// ellipsis where a plugin's is long, the whole of it in the tooltip with what
+// else there is to say (tip). The page in front has the accent's wash under
+// the accent's ink, so the rail says where the window is.
+func railButton(c *ui.Context, pal *palette, ic *ui.SVG, name, tip string, on bool) ui.Element {
 	t := c.Theme()
-	b := ui.Row(c).Size(30, 30).AlignItems(ui.Center).Justify(ui.Center).Radius(radL).Cursor(ui.CursorPointer).
-		Focusable().Label(label).Tooltip(label).Transition(fade)
+	b := ui.Column(c).Size(railW, railItemH).Shrink(0).Gap(2).AlignItems(ui.Center).Justify(ui.Center).Radius(radL).
+		Cursor(ui.CursorPointer).Focusable().Label(tip).Tooltip(tip).Transition(fade)
 	col := t.TextMuted
 	switch {
 	case on:
@@ -157,14 +222,30 @@ func railButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) 
 		b.Background(pal.hover)
 		col = t.Text
 	}
-	b.Children(func() { ui.Icon(c, ic).Size(16, 16).TextColor(col) })
+	b.Children(func() {
+		ui.Icon(c, ic).Size(18, 18).TextColor(col).Shrink(0)
+		// One weight lit or not: a bolder name would take more than the rail
+		// has for it (Automations).
+		ui.Text(c, name).FontSize(11).TextColor(col).SingleLine().Ellipsis("…").MaxWidth(railW - 4)
+	})
 	return b
 }
 
-// sidebar is the left pane: Index, 看板 (with what waits on the user),
-// 自动化 and the bots under their heading, then the tasks under the project each
-// belongs to, the ones outside a project under 默认文件夹; the device it runs on at
-// the foot. The pages one goes to now and then are on the rail.
+// railDot is a mark on the corner of an entry's icon.
+func railDot(c *ui.Context, b ui.Element, color ui.Color, label string) {
+	b.Children(func() {
+		ui.Box(c).Size(8, 8).Radius(radS).Background(color).Absolute().Right(20).Top(4).Label(label)
+	})
+}
+
+// navLine parts two groups of the rail.
+func navLine(c *ui.Context, pal *palette) {
+	ui.Box(c).Height(1).Width(40).Shrink(0).Background(pal.hairline).Margin(4, 0)
+}
+
+// sidebar is the left pane: 新任务, Index and the bots under their heading,
+// then the tasks under the project each belongs to, the ones outside a project
+// under 默认文件夹; the device it runs on at the foot. The pages are on the rail.
 func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if bar := c.TitleBar(); bar.Height > gutter {
@@ -176,22 +257,6 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	ui.Column(c).Padding(0, 8, 8).Gap(1).Children(func() {
 		s.sidebarNewTask(c, pal)
 		ui.Box(c).Height(4)
-		s.indexRow(c, pal)
-		ui.Box(c).Height(4)
-		if !s.navHidden(navBoard) {
-			s.boardNav(c, pal)
-		}
-		if !s.navHidden(navAutomations) && navRow(c, pal, "automations", icClock, tx("自动化"), s.page == PageAutomations) {
-			s.openAutomationsPage()
-		}
-		if !s.navHidden(PageIssues) && navRow(c, pal, PageIssues, icIssue, "Issue", s.page == PageIssues) {
-			s.openIssuesPage()
-		}
-		if s.cloisterMember.joined() && !s.navHidden(PageCloister) {
-			if navRow(c, pal, PageCloister, icOrgBoard, tx("连廊"), s.page == PageCloister) {
-				s.openCloisterPage()
-			}
-		}
 		s.botSection(c, pal)
 	})
 	// Keep the view menu reachable even at the end of a long list.
@@ -252,30 +317,34 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	})
 }
 
-// boardNav is 看板's row, with the count of what waits on the user.
-func (s *Shell) boardNav(c *ui.Context, pal *palette) {
-	t := c.Theme()
+// onBoard reports whether one of 看板's views is in front.
+func (s *Shell) onBoard() bool {
+	return s.page == PageTasks || s.page == PageWaiting || s.page == PageActivity
+}
+
+// boardNav is what 看板's button b adds to a page's: the count of what waits
+// on the user on its corner, which opens 待处理 itself.
+func (s *Shell) boardNav(c *ui.Context, pal *palette, b ui.Element, sum waitSum) {
+	b.Tooltip(s.shortcutTip(tx("看板"), "tasks"))
 	// 看板 holds what waits on the user too: its count is 待处理's, in
 	// its one colour (waitSum), whatever it holds.
-	sum := s.waitingSummary("")
-	n, tone := sum.n, sum.tone(c, pal)
 	waiting := false
-	board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting || s.page == PageActivity, func() {
-		// The badge says there is something; the icon stays the page's.
-		ui.Icon(c, icBoard).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, tx("看板")).FontSize(13).Grow(1)
-		if n > 0 {
-			b := ui.Row(c).Key("waiting-count").Height(28).MinWidth(28).AlignItems(ui.Center).Justify(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Label(txn("查看 %d 件待处理事项", n)).Tooltip(s.shortcutTip(tx("待处理"), "waiting"))
-			b.Children(func() { countTag(c, tone, n) })
-			waiting = b.Clicked()
-		}
-	})
+	if sum.n > 0 {
+		b.Children(func() {
+			// A taller target than the count, short of the icon's middle: a
+			// click on the icon is the page's.
+			n := ui.Row(c).Key("waiting-count").Absolute().Top(0).Right(4).MinWidth(24).Height(24).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Focusable().Label(txn("查看 %d 件待处理事项", sum.n)).Tooltip(s.shortcutTip(tx("待处理"), "waiting"))
+			n.Children(func() { countTag(c, sum.tone(c, pal), sum.n) })
+			waiting = n.Clicked()
+		})
+	}
 	// 看板 opens where the work for the user is: on 待处理 while
 	// anything waits (the badge's count), else on its tasks. Being on
-	// 看板 already, the row keeps the view the user chose.
+	// 看板 already, the button keeps the view the user chose.
+	board := b.Clicked()
 	switch {
-	case waiting || board && n > 0 && s.page != PageTasks && s.page != PageWaiting && s.page != PageActivity:
+	case waiting || board && sum.n > 0 && !s.onBoard():
 		s.showWaiting()
 	case board && s.page != PageWaiting && s.page != PageActivity:
 		s.page = PageTasks
@@ -479,10 +548,10 @@ func (s *Shell) sidebarListHeader(c *ui.Context, pal *palette) {
 	})
 }
 
-// sideHeading is the small name over a group of the sidebar (Bot, 任务),
-// taking the row's room up to what follows it.
+// sideHeading is the name over a group of the sidebar (任务), the
+// row's room up to what follows it.
 func sideHeading(c *ui.Context, name string) {
-	ui.Text(c, name).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).SingleLine().Grow(1)
+	heading(c, name, 14).SingleLine().Grow(1)
 }
 
 // Time mode preserves each project's fold state. 按状态 groups the tasks of
@@ -871,7 +940,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	sum, work := s.waitingSummary(""), s.indexWork()
 	rt := s.indexRuntime()
 	page := s.indexPage()
-	r := ui.Row(c).Key("index-card").Padding(8, 8).Gap(8).AlignItems(ui.Start).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
+	r := ui.Row(c).Key("index-card").Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
 	switch {
 	case page != "" && s.page == page:
 		r.Background(pal.selected)
@@ -879,7 +948,7 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		s.indexPicture(c, 24)
+		s.indexPicture(c, 32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, s.agentName()).FontSize(13).FontWeight(550).SingleLine().Shrink(1).MinWidth(0)
@@ -1033,41 +1102,50 @@ func (s *Shell) indexLastReply() (time.Time, bool) {
 	return at, !at.IsZero()
 }
 
-// morePage is one page under 更多.
+// morePage is one page of the rail.
 type morePage struct {
 	key, title string
 	ic         *ui.SVG
 	page       string      // the page a click shows, "" when open does the work
 	open       func()      // what a click does
 	here       func() bool // whether the page shown is this one, when it is not its id
-	aside      func()      // drawn at the row's end
 }
 
-// recordPages are the rail's pages of what was said and made, 历史 and 成果,
-// without those the user put away.
-func (s *Shell) recordPages() []morePage {
-	var out []morePage
-	if m, ok := s.historyPage(); ok && !s.navHidden(navHistory) {
-		out = append(out, m)
+// workPages are the rail's pages of the work under way; 看板 opens as
+// boardNav says, 连廊 is there once an organization is joined.
+func (s *Shell) workPages() []morePage {
+	out := []morePage{
+		{key: navBoard, title: tx("看板"), ic: icBoard, here: s.onBoard},
+		{key: navAutomations, title: tx("自动化"), ic: icClock, page: PageAutomations, open: s.openAutomationsPage},
+		{key: PageIssues, title: "Issue", ic: icIssue, page: PageIssues, open: s.openIssuesPage},
 	}
-	if !s.navHidden(PageArtifacts) {
-		out = append(out, morePage{key: PageArtifacts, title: tx("成果"), ic: icArtifact, page: PageArtifacts, open: s.openArtifacts})
+	if s.cloisterMember.joined() {
+		out = append(out, morePage{key: PageCloister, title: tx("连廊"), ic: icOrgBoard, page: PageCloister, open: s.openCloisterPage})
 	}
 	return out
 }
 
-// morePages are the pages under 更多: 技能, MCP, then the plugins' own
-// pages but the market's, which is the head's 插件.
+// recordPages are the rail's pages of what was said and made, 历史 and 成果.
+func (s *Shell) recordPages() []morePage {
+	var out []morePage
+	if m, ok := s.historyPage(); ok {
+		out = append(out, m)
+	}
+	return append(out, morePage{key: PageArtifacts, title: tx("成果"), ic: icArtifact, page: PageArtifacts, open: s.openArtifacts})
+}
+
+// morePages are the rail's pages of what extends Alcove: 插件, 技能, MCP, then
+// the plugins' own pages but the market's, which is 插件.
 func (s *Shell) morePages() []morePage {
 	market := s.marketNav()
 	out := []morePage{
+		{key: navPlugins, title: s.extensionText("plugins", tx("插件")), ic: icPuzzle, open: s.openPlugins, here: s.underPlugins},
 		{key: pageSkills, title: tx("技能"), ic: icSparkle, page: pageSkills, open: s.openSkills},
 		{key: pageMCP, title: "MCP", ic: icPlug, page: pageMCP, open: s.openMCP},
 	}
 	for _, n := range s.pluginNav() {
-		n := n
 		if market != nil && n.page == market.page {
-			continue // the head's 插件
+			continue // 插件
 		}
 		out = append(out, morePage{key: n.page, title: n.title, ic: n.icon, page: n.page, open: func() { s.page = n.page }})
 	}
@@ -1075,7 +1153,7 @@ func (s *Shell) morePages() []morePage {
 }
 
 // marketNav is the market plugin's own page in the sidebar, nil when it
-// puts none there: the head's 插件 opens it, else the settings' 插件 tab.
+// puts none there: 插件 opens it, else the settings' 插件 tab.
 func (s *Shell) marketNav() *navItem {
 	for _, n := range s.pluginNav() {
 		if n.page == pagePlugin+marketPlugin || strings.HasPrefix(n.page, pageView+marketPlugin+"#") {
@@ -1086,19 +1164,17 @@ func (s *Shell) marketNav() *navItem {
 	return nil
 }
 
-// botSection is the bots under a small heading of their own, 新 Bot at its
-// end, then a row of their pictures under it: each with its own waiting
-// work on its corner, its name on hover.
+// botSection is the bots under a heading that folds them away, 管理 and 新 Bot
+// at its end: Index on a row of her own, then a row of the others' pictures,
+// each with its own waiting work on its corner, its name on hover.
 func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	list := s.otherContacts()
 	_, canMake := s.maker()
 	canImport := s.App != nil && s.PickBotFile != nil
 	pendingImports := len(s.bots.imports)
-	if len(list) == 0 && !canMake && !canImport && pendingImports == 0 {
-		return
-	}
-	ui.Row(c).Height(26).Padding(4, 0, 0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
-		sideHeading(c, "Bot")
+	folded := s.deviceSettings().Interface.BotsFolded
+	ui.Row(c).Height(28).Gap(4).AlignItems(ui.Center).Children(func() {
+		s.botHeading(c, pal, list, folded)
 		s.botManagerButton(c, pal)
 		if pendingImports > 0 {
 			label := fmt.Sprintf(tx("待确认 %d"), pendingImports)
@@ -1142,6 +1218,10 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 			}
 		}
 	})
+	if folded {
+		return
+	}
+	s.indexRow(c, pal)
 	if len(list) == 0 {
 		return
 	}
@@ -1176,6 +1256,44 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 				}
 			})
 		})
+	})
+}
+
+// botHeading names the bots and folds them, remembered on this computer.
+// Folded, it counts the bots' waiting work, which their pictures carry.
+func (s *Shell) botHeading(c *ui.Context, pal *palette, list []app.Contact, folded bool) {
+	label := tx("收起 Bot 列表")
+	if folded {
+		label = tx("展开 Bot 列表")
+	}
+	// The heading fills the row up to its buttons, but the name alone is what
+	// lights: the row's empty middle is not a control.
+	ui.Row(c).Grow(1).MinWidth(0).Children(func() {
+		b := ui.Row(c).Key("bots:fold").Height(28).Padding(0, 8).Gap(4).Radius(radM).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Focusable().Label(label).Expanded(!folded).Transition(fade)
+		if b.Hovered() {
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			heading(c, "Bot", 14).SingleLine()
+			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+			target := float32(0)
+			if folded {
+				target = -90
+			}
+			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+			if folded {
+				n := 0
+				for _, ct := range list {
+					waiting, _ := s.botWork(ct)
+					n += len(waiting) + len(s.requestsFor(ct))
+				}
+				countTag(c, pal.waiting, n)
+			}
+		})
+		if b.Clicked() {
+			s.setInterface(func(o *app.InterfaceOptions) { o.BotsFolded = !folded })
+		}
 	})
 }
 
@@ -1424,6 +1542,9 @@ type sidebarState struct {
 	sideRows      []ui.Rect       // the list's rows as the frame before laid them out (sideListFoot)
 	sideRowNew    bool            // a row of the list is laid out for the first time
 	sideListShape [3]float32      // the list's top, height and rows the frame before
+	railLit       string          // the page the rail lit the frame before, brought into view when it changes
+	railCut       bool            // the rail's first page is scrolled off its top
+	railHigh      float32         // how high the rail's pages showed the frame before
 	sidebarOff    bool            // the sidebar is folded away, the rail staying
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
 	fromSettings  string          // the page settings went over, where its way back leads

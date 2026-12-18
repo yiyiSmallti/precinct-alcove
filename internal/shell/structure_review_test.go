@@ -274,8 +274,8 @@ func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	// the conversation is as narrow as a window with both sides has it.
 	openRail(t, tt)
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
-	// Both sides stand open: the sidebar's 看板 and the right column.
-	if !tt.HasText("看板") || !tt.HasText("收起右栏") {
+	// Both sides stand open: the sidebar's 新任务 and the right column.
+	if !sidebarDrawn(tt) || !tt.HasText("收起右栏") {
 		t.Fatalf("the sidebar or the rail is not open; texts: %v", tt.Texts())
 	}
 	before, ok := tt.Find(cmd)
