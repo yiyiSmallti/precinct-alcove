@@ -60,6 +60,9 @@ type taskRow struct {
 	panel *app.PanelTask
 	v     *wsView
 	tk    *taskView
+	// device is where the row's work runs (markRowDevices), deviceName
+	// how the board names it.
+	device, deviceName string
 }
 
 // taskRows is every task the page shows: the user's own sessions (Index's
@@ -229,20 +232,11 @@ func cardNote(it app.BoardItem) string {
 // most recent order.
 func (s *Shell) filterTaskRows(rows []taskRow) []taskRow {
 	rows = s.boardMatches(rows)
+	s.syncBoardFilters()
 	words := strings.Fields(strings.ToLower(s.boardSearch))
 	var out []taskRow
 	for _, r := range rows {
-		if s.panelFilter == panelFilterTerminal {
-			if !r.term {
-				continue
-			}
-		} else if s.panelFilter != "" && taskGroups[r.group].key != s.panelFilter {
-			continue
-		}
-		if s.boardWS != "" && r.ws != s.boardWS {
-			continue
-		}
-		if s.botFilter != "" && r.botKey() != s.botFilter {
+		if !s.boardSel.passes(r) {
 			continue
 		}
 		if len(words) > 0 && r.match == "" && !matchesWords(words, r.title+" "+r.id+" "+r.wsName+" "+r.botName+" "+r.body) {
@@ -271,10 +265,10 @@ func (r taskRow) botKey() string {
 // 任务), the one filter, the search and 新任务. It reports whether the
 // search was submitted. It stands apart from the page so the view switch
 // can become another control without touching the list.
-func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows bool) (submitted bool) {
+func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, shown int, hasRows bool) (submitted bool) {
 	s.boardTabs(c, pal)
 	if hasRows {
-		s.boardFilter(c, pal, rows)
+		s.boardFilter(c, pal, rows, shown)
 		field := ui.SearchField(c.Key("board-search"), &s.boardSearch).Width(200).Shrink(1).MinWidth(120).
 			Label(tx("搜索编号或标题")).Placeholder(tx("搜索任务")).Tooltip(s.shortcutTip(tx("搜索编号、标题、文件夹、执行者或对话正文"), "find"))
 		if s.boardFocus {
@@ -289,90 +283,6 @@ func (s *Shell) boardHeader(c *ui.Context, pal *palette, rows []taskRow, hasRows
 		s.createWorkspace()
 	}
 	return submitted
-}
-
-// boardFilter is the board's one filter: which project, and in its menu
-// under that the state and, once the rows have more than one, the executor.
-// It says what it narrows to — the project's name, then the state's word
-// and the executor's name — so a narrowed list is never mistaken for all of
-// it. Picking a project also makes it where a new task starts.
-func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow) {
-	t := c.Theme()
-	if w := s.find(s.boardWS); s.boardWS != "" && w == nil {
-		s.boardWS = "" // a project that is gone narrows nothing
-	}
-	n := countRows(rows)
-	counts := map[string]int{"": n.all, panelFilterTerminal: n.term}
-	type choice struct{ key, label string }
-	states := []choice{{"", tx("全部状态")}}
-	for i, g := range taskGroups {
-		counts[g.key] = n.group[i]
-		if n.group[i] > 0 || s.panelFilter == g.key {
-			states = append(states, choice{g.key, tx(g.title)})
-		}
-	}
-	if n.term > 0 || s.panelFilter == panelFilterTerminal {
-		states = append(states, choice{panelFilterTerminal, tx("终端会话")})
-	}
-	parts := []string{tx("全部文件夹")}
-	if w := s.find(s.boardWS); w != nil {
-		parts[0] = s.wsName(*w)
-	}
-	for _, d := range states[1:] {
-		if d.key == s.panelFilter {
-			parts = append(parts, d.label)
-		}
-	}
-	if s.botFilter != "" {
-		parts = append(parts, s.botFilter)
-	}
-	text := strings.Join(parts, " · ")
-	on := s.boardWS != "" || s.panelFilter != "" || s.botFilter != ""
-	b := chipButton(c, pal, "board-filter", tx("筛选看板"), on).Height(btnM.h).Shrink(1).MinWidth(0).MaxWidth(240).
-		Tooltip(tx("按文件夹、状态或执行者筛选"))
-	b.Children(func() {
-		ui.Icon(c, icFolder).Size(13, 13).TextColor(pal.subtle).Shrink(0)
-		ui.Text(c, text).FontSize(12.5).TextColor(t.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-	})
-	b.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item(tx("全部文件夹")).Radio(s.boardWS == "").Chosen() {
-			s.boardWS = ""
-		}
-		for _, w := range s.workspaces {
-			if !s.scope.includes(w) {
-				continue
-			}
-			if m.Item(s.wsName(w)).Radio(w.ID == s.boardWS).Chosen() {
-				s.boardWS = w.ID
-				s.curWS = w.ID
-			}
-		}
-		m.Separator()
-		for _, d := range states {
-			if m.Item(fmt.Sprintf("%s %d", d.label, counts[d.key])).Radio(s.panelFilter == d.key).Chosen() {
-				s.panelFilter = d.key
-			}
-		}
-		if s.botFilter == "" && !boardExecutors(rows) {
-			return
-		}
-		m.Separator()
-		if m.Item(tx("全部执行者")).Radio(s.botFilter == "").Chosen() {
-			s.botFilter = ""
-		}
-		seen := map[string]bool{}
-		for _, r := range rows {
-			name := r.botKey()
-			if name == "" || seen[name] {
-				continue
-			}
-			seen[name] = true
-			if m.Item(tx("只看 ") + name).Radio(s.botFilter == name).Chosen() {
-				s.botFilter = name
-			}
-		}
-	})
 }
 
 // newEntryButton is the title bar's one main action: 新任务, split, its
@@ -495,7 +405,9 @@ func splitButton(c *ui.Context, label, more string) (main, menu ui.Element) {
 // can name a set the list does not show.
 func (s *Shell) boardRows() []taskRow {
 	rows := s.taskRows()
-	return append(rows, markBoardPending(rows, s.inboxEntries())...)
+	rows = append(rows, markBoardPending(rows, s.inboxEntries())...)
+	s.markRowDevices(rows)
+	return rows
 }
 
 // Match by the original session or plugin and task ID, never by title.
@@ -606,7 +518,8 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 		ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Text(c, tx("没有符合的任务。")).FontSize(13).TextColor(t.TextMuted)
 			if s.taskFiltersActive() && button(c, btnSecondary, tx("清除全部筛选")).Clicked() {
-				s.panelFilter, s.botFilter, s.boardWS, s.boardSearch = "", "", "", ""
+				s.clearBoardFilters()
+				s.boardSearch = ""
 			}
 		})
 		return
@@ -622,7 +535,8 @@ func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width floa
 		// executor shows only when the rows have more than one between them,
 		// the project only when they come from more than one.
 		executors: boardExecutors(rows),
-		projects:  s.boardWS == "" && boardProjects(rows),
+		projects:  len(s.boardSel.WS) != 1 && boardProjects(rows),
+		devices:   boardDevices(rows),
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Width(cols.width).MaxWidthPercent(100).Padding(4, 0, 32).Children(func() {
@@ -685,8 +599,8 @@ const (
 // boardColumns is what the list's rows show: their width and the columns
 // that say something on this list.
 type boardColumns struct {
-	width               float32
-	executors, projects bool
+	width                        float32
+	executors, projects, devices bool
 }
 
 // boardProjects reports whether the rows come from more than one project.
@@ -768,6 +682,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 			if r.series != nil {
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 			}
+			rowDeviceTag(c, pal, r, cols)
 			if r.handoff != "" && width >= 760 {
 				ui.Text(c, r.handoff).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(r.handoff)
 			}
@@ -917,7 +832,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			ui.Text(c, r.title).FontSize(15).FontWeight(600).MaxLines(2).Ellipsis("…").Tooltip(r.title)
 		}
 		var meta []string
-		if r.wsName != "" && s.boardWS == "" {
+		if r.wsName != "" && len(s.boardSel.WS) != 1 {
 			meta = append(meta, r.wsName)
 		}
 		if r.botName != "" {

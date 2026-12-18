@@ -183,6 +183,7 @@ func (s *Shell) saveFile(v *wsView, fp *filePreviewState, ask saveAsk) {
 		return
 	}
 	e.stopAutoSave()
+	e.syncLive()
 	if e.csvEdit != nil {
 		e.csvEdit.commit(e.buf)
 	}
@@ -388,7 +389,7 @@ func (s *Shell) saved(v *wsView, fp *filePreviewState, e *fileEdit, ask saveAsk,
 		return
 	}
 	// A Markdown edit goes back to its rendered view.
-	if !ask.auto && !e.dirty() && e.web == nil && !e.mdSplit && fp.meta.Kind == filepreview.KindMarkdown {
+	if !ask.auto && !e.dirty() && e.web == nil && !e.mdSplit && !e.liveOn() && fp.meta.Kind == filepreview.KindMarkdown {
 		s.endEdit(v, fp)
 	}
 }

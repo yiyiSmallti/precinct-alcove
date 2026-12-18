@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -167,6 +168,9 @@ func (a *App) makeBot(ctx context.Context, maker string, raw json.RawMessage) (a
 	case "status":
 		return a.makeStatus(q.ID)
 	}
+	if q.Op == "open" && q.ID == "" {
+		return nil, a.openWhich("open 要写 id")
+	}
 	if err := bots.ValidID(q.ID); err != nil {
 		return nil, makeErr("%v", err)
 	}
@@ -226,9 +230,10 @@ func (a *App) makeTools() (any, error) {
 	}
 	builtin := slices.DeleteFunc(slices.Clone(bots.BuiltinTools), func(t bots.Tool) bool { return t.Name == bots.MakeTool })
 	return map[string]any{
-		"builtin": builtin,
-		"plugins": plugins,
-		"rule":    "能复用就不新写：①已装插件的工具（tools 里写 <插件>_*，requires.plugins 写插件名）②内置工具 ③新写 SOUL、技能 ④沙盒小脚本（≤200 行、只用标准库）⑤更大的代码交给 Mason。缺插件要主人去插件页装。",
+		"builtin":  builtin,
+		"plugins":  plugins,
+		"bot_json": bots.FieldGuide(),
+		"rule":     "能复用就不新写：①已装插件的工具（tools 里写 <插件>_*，requires.plugins 写插件名）②内置工具 ③新写 SOUL、技能 ④沙盒小脚本（≤200 行、只用标准库）⑤更大的代码交给 Mason。缺插件要主人去插件页装。",
 	}, nil
 }
 
@@ -339,9 +344,16 @@ func (a *App) makeSpec(ctx context.Context, maker string, q makeParams) (any, er
 	if strings.TrimSpace(q.Spec) == "" || len(q.Def) == 0 || strings.TrimSpace(q.Soul) == "" {
 		return nil, makeErr("spec 需要 spec（BOT.md）、bot（bot.json）和 soul（SOUL.md）")
 	}
+	// bot.json fields are Def's: an unknown one would be dropped without a
+	// word (12-16 阿桂 went out with its intro as "description").
+	if unknown := bots.UnknownFields(q.Def); len(unknown) > 0 {
+		return nil, makeErr("bot.json 里有不认识的字段：%s。字段见 op=tools 的 bot_json", strings.Join(unknown, "、"))
+	}
 	var d bots.Def
-	if err := json.Unmarshal(q.Def, &d); err != nil {
-		return nil, makeErr("bot.json: %v", err)
+	dec := json.NewDecoder(bytes.NewReader(q.Def))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&d); err != nil {
+		return nil, makeErr("bot.json: %v。字段见 op=tools 的 bot_json", err)
 	}
 	if d.ID == "" {
 		d.ID = q.ID
@@ -407,12 +419,18 @@ func (a *App) makeSpec(ctx context.Context, maker string, q makeParams) (any, er
 		a.pluginLog("host", "warn", "draft "+q.ID+": "+err.Error())
 	}
 	card, _ := json.Marshal(map[string]any{"kind": "choice", "draft": q.ID, "options": []string{bots.ConfirmWords, "再改改"}})
-	text := fmt.Sprintf("规格书：「%s」（%s）\n\n%s\n\n回「%s」我就动手；要改哪里直接说。", d.Name, q.ID, strings.TrimSpace(q.Spec), bots.ConfirmWords)
+	// The owner sees what bot.json sets, not only what the spec says it does.
+	gaps := bots.Gaps(d)
+	settings := "设置：\n" + bots.SettingsText(d)
+	if len(gaps) > 0 {
+		settings += "\n\n还没配置：\n- " + strings.Join(gaps, "\n- ")
+	}
+	text := fmt.Sprintf("规格书：「%s」（%s）\n\n%s\n\n%s\n\n回「%s」我就动手；要改哪里直接说。", d.Name, q.ID, strings.TrimSpace(q.Spec), settings, bots.ConfirmWords)
 	if err := a.makerSay(maker, st.SpecCard, "question", text, card); err != nil {
 		return nil, err
 	}
-	return map[string]any{"draft": q.ID, "stage": st.Stage, "revision": st.Revision, "commit": commit,
-		"next": "等主人回「" + bots.ConfirmWords + "」，然后 op=generate"}, nil
+	return map[string]any{"draft": q.ID, "stage": st.Stage, "revision": st.Revision, "commit": commit, "gaps": gaps,
+		"next": "等主人回「" + bots.ConfirmWords + "」，然后 op=generate；gaps 是 bot.json 还空着的地方，主人看得到"}, nil
 }
 
 // specConfirmed reports whether the owner said 按这个做 after the spec was
@@ -470,16 +488,42 @@ func (a *App) logSpec(maker string, ev specEvent) error {
 
 // ---- open (维护)
 
+// openWhich is an op=open error that says which bots there are to open:
+// the owner names a bot, not its id (a live Loom guessed three ids before it
+// found 周报助手's).
+func (a *App) openWhich(why string) error {
+	var here []string
+	if list, err := a.Bots.List(); err == nil {
+		for _, b := range list {
+			if b.Home == a.Identity.ID && b.Source != bots.SourceFirstParty && !strings.HasPrefix(b.ID, bots.TrialPrefix) {
+				here = append(here, fmt.Sprintf("%s（%s）", b.ID, b.Name))
+			}
+		}
+	}
+	if len(here) == 0 {
+		return makeErr("%s", why)
+	}
+	return makeErr("%s。本机能改的 bot（id 和名字）：%s", why, strings.Join(here, "、"))
+}
+
 func (a *App) makeOpen(maker, id string) (any, error) {
 	if id == maker {
 		return nil, makeErr("Loom 不改自己")
 	}
-	if st, err := a.Workshop.State(id); err == nil && st.Stage == bots.StageTrial {
-		return nil, makeErr("草稿 %s 正在试跑", id)
+	if st, err := a.Workshop.State(id); err == nil {
+		switch st.Stage {
+		case bots.StageTrial:
+			return nil, makeErr("草稿 %s 正在试跑", id)
+		// Opening again starts over from the installed bot: the confirmed
+		// spec and what was generated would go (a live Loom did this after a
+		// failed check, and the owner had to confirm again).
+		case bots.StageConfirmed, bots.StageFailed, bots.StageCoding, bots.StageProposed:
+			return nil, makeErr("草稿 %s 已经在做（%s），再 open 会清掉主人确认过的规格书和生成的文件。检查没过就按 errors 改好直接 op=generate；op=status 看检查结果；规格要改就 op=spec", id, st.Stage)
+		}
 	}
 	st, err := a.Workshop.Open(id, maker, a.now())
 	if errors.Is(err, bots.ErrNotFound) {
-		return nil, makeErr("联系人里没有住在本机的 %q", id)
+		return nil, a.openWhich(fmt.Sprintf("联系人里没有住在本机的 %q", id))
 	}
 	if err != nil {
 		return nil, err
@@ -488,7 +532,9 @@ func (a *App) makeOpen(maker, id string) (any, error) {
 	spec, _ := os.ReadFile(filepath.Join(a.Workshop.Dir(id), "BOT.md"))
 	defJSON, _ := json.Marshal(d)
 	return map[string]any{"draft": id, "base": st.Base, "bot": json.RawMessage(defJSON), "soul": a.Workshop.Soul(id), "spec": string(spec),
-		"next": "按主人的要求改，再 op=spec 写新的规格书给主人确认"}, nil
+		"gaps": append(bots.Gaps(d), bots.DriftGaps(st.SkillSources, filepath.Join(a.Workshop.Dir(id), "skills"))...), "fields": bots.FieldGuide(),
+		"next": "gaps 是这个 bot 现在空着的设置，fields 是 bot.json 的全部字段（不用再去翻源码）。主人没说清改哪里时，先用 op=ask 问一次（拿 gaps 做选项）；" +
+			"清楚了就照 fields 写全 bot.json，op=spec 写新的规格书给主人确认。主人已有的技能在 generate 时用 skills_from 整个复制"}, nil
 }
 
 // ---- generate, check, trial
@@ -566,6 +612,9 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 			return nil, makeErr("部件「%s」标给 Mason，但没有要他写的脚本：在 scripts 里写上它（path、purpose、lines），并在 what 里写出同一个路径；不用写代码的部件换别的来源", p.Part)
 		}
 	}
+	if st.SkillSources == nil {
+		st.SkillSources = map[string]string{}
+	}
 	for name, src := range q.SkillsFrom {
 		dir, err := a.ownerSkillDir(src)
 		if err == nil {
@@ -574,9 +623,23 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 		if err != nil {
 			return nil, makeErr("复制技能 %s：%v", name, err)
 		}
+		st.SkillSources[name] = dir
 	}
 	if err := a.Workshop.WriteFiles(q.ID, files); err != nil {
 		return nil, makeErr("%v", err)
+	}
+	// A skill written by hand that the owner already has (by name) is held
+	// to the owner's folder too: retyping SKILL.md drops its references,
+	// scripts and templates (12-16 阿桂).
+	if entries, err := os.ReadDir(filepath.Join(a.Workshop.Dir(q.ID), "skills")); err == nil {
+		for _, e := range entries {
+			if _, known := st.SkillSources[e.Name()]; known || !e.IsDir() {
+				continue
+			}
+			if dir := a.ownerSkillNamed(e.Name()); dir != "" {
+				st.SkillSources[e.Name()] = dir
+			}
+		}
 	}
 	if len(q.Parts) > 0 {
 		st.Parts = q.Parts
@@ -733,6 +796,41 @@ func (a *App) ownerSkillDir(src string) (string, error) {
 		return "", errors.New("Alcove 自己的数据文件夹不能复制")
 	}
 	return dir, nil
+}
+
+// ownerSkillNamed is the folder of the owner's skill called name: one of
+// Alcove's skills, or one in ~/.agents, Claude's or Codex's skills
+// (CLAUDE_CONFIG_DIR, CODEX_HOME); "" when the owner has none (or only one
+// inside Alcove's data folder).
+func (a *App) ownerSkillNamed(name string) string {
+	var dirs []string
+	if list, err := a.Skills(""); err == nil {
+		for _, s := range list {
+			if s.Name == name {
+				dirs = append(dirs, s.Dir)
+			}
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dir := func(key, fallback string) string {
+			if p := strings.TrimSpace(os.Getenv(key)); key != "" && filepath.IsAbs(p) {
+				return filepath.Clean(p)
+			}
+			return filepath.Join(home, fallback)
+		}
+		for _, root := range []string{dir("", ".agents"), dir("CLAUDE_CONFIG_DIR", ".claude"), dir("CODEX_HOME", ".codex")} {
+			dirs = append(dirs, filepath.Join(root, "skills", name))
+		}
+	}
+	for _, dir := range dirs {
+		if fi, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if real, err := a.ownerSkillDir(dir); err == nil {
+			return real
+		}
+	}
+	return ""
 }
 
 func truncate(s string, n int) string {

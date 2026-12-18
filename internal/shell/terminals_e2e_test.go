@@ -346,7 +346,7 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	})
 	r.step("1", "任务面板「终端会话」筛选；点这一行回到对话视图", err, filtered, shot("claude-back-from-panel"))
 	s.mu.Lock()
-	s.panelFilter = ""
+	s.clearBoardFilters()
 	s.mu.Unlock()
 
 	// ── 2. Send while running, and stop ──────────────────────────────────

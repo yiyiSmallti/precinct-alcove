@@ -82,7 +82,7 @@ func TestBoardFlowSearchAndClear(t *testing.T) {
 	s.addTask(v, tasks.Task{ID: "chat-137", Title: "整理季度会议纪要", Runtime: "index"})
 	s.addTask(v, tasks.Task{ID: "chat-138", Title: "整理另外一场会议", Runtime: "index"})
 	s.page = PageTasks
-	s.panelFilter, s.botFilter = "new", "Index"
+	s.setBoardFilters(boardFilters{States: []string{"new"}, Bots: []string{"Index"}})
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)

@@ -184,6 +184,7 @@ func (s *Shell) overviewContent(c *ui.Context, pal *palette, v *wsView, tk *task
 			s.prDetails(c, pal, tk)
 			rule()
 		}
+		s.prStack(c, pal, v, tk, rule)
 		if len(agents) > 0 {
 			overviewHeading(c, pal, tx("子代理"), func() {
 				railLink(c, pal, fmt.Sprintf(tx("全部 · %d"), len(agents)), false, func() {

@@ -16,13 +16,20 @@
 //     at files it cannot read: Alcove keeps it out of the bots' folders. Or
 //     the bot's memory goes out with its skills.
 //  3. A part marked for Mason that no card asks for goes through.
-//  4. A skill whose files were left behind passes the check; or copying the
-//     owner's folder loses files, or copies Alcove's own data.
+//  4. A skill whose files were left behind passes the check, even those its
+//     SKILL.md never names (the owner's folder of that name has them); or
+//     copying the owner's folder loses files, or copies Alcove's own data.
 //  5. An answer that only mentions the expected words passes the trial; one
 //     that does what was asked in other words fails it.
 //  6. A trial that got no answer says that words are missing.
 //  7. A turn cut off says nothing: its runtime died, or Alcove closed. Or
 //     it is said twice, or the conversation cannot go on from there.
+//  8. Loom has to read Alcove's source to learn bot.json: a field Def does
+//     not have goes through without a word, op=tools gives no field list,
+//     op=open and the spec card do not say what a bot leaves unset, and
+//     op=open with a guessed id does not say which ids there are.
+//  9. After a failed check, op=open throws away the spec the owner
+//     confirmed and what was generated.
 //
 // Needs DOVETAIL_DAILY_TGZ (or DOVETAIL_DIR), ALCOVE_E2E_NODE and
 // ALCOVE_E2E_INDEX_BIN. Writes e2e/report/bot-work.md.
@@ -50,10 +57,11 @@ import (
 )
 
 const (
-	ruleMark  = "口令青石"              // in the bot's SOUL
-	styleMark = "缩进一律用四个空格"         // in a file its skill names
-	trialMark = "口令白石"              // in the SOUL of the bot being made
-	judgeMark = "你在检查一个新 bot 的试跑结果" // Alcove's trial judge
+	ruleMark   = "口令青石"              // in the bot's SOUL
+	styleMark  = "缩进一律用四个空格"         // in a file its skill names
+	trialMark  = "口令白石"              // in the SOUL of the bot being made
+	judgeMark  = "你在检查一个新 bot 的试跑结果" // Alcove's trial judge
+	attachMark = "附件里的需求：表格加一列"      // in a file the owner attaches
 )
 
 // workModel scripts the bot, its worker, the bot being made and the judge.
@@ -66,6 +74,8 @@ type workModel struct {
 	wread   string        // what the worker's read answered
 	path    string        // the skill's path as the worker was told it
 	resumed string        // the request after the turn was cut off
+	attach  string        // what reading the owner's attachment answered
+	token   string        // what reading Alcove's control token answered
 	odd     []string      // messages of the bot with no plan
 	hang    chan struct{} // a turn told to hang waits for it
 	hung    int
@@ -185,6 +195,29 @@ func (m *workModel) next(body []byte) (*fakemodel.ToolCall, string, chan struct{
 			case 2:
 				m.file = results[1]
 				return reply("规矩查到了。")
+			case 3:
+				return ignore()
+			}
+		case strings.HasPrefix(text, "看附件"):
+			// "看附件 <a file of Alcove's>", then the attachment's line.
+			var file, attached string
+			for _, line := range strings.Split(text, "\n") {
+				if p, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok {
+					attached = p
+				}
+				if p, ok := strings.CutPrefix(line, "看附件 "); ok {
+					file = strings.TrimSpace(p)
+				}
+			}
+			switch step {
+			case 0:
+				return tool("read", map[string]any{"file_path": attached})
+			case 1:
+				m.attach = attached + "\n" + results[0]
+				return tool("read", map[string]any{"file_path": file})
+			case 2:
+				m.token = results[1]
+				return reply("附件看过了。")
 			case 3:
 				return ignore()
 			}
@@ -344,6 +377,26 @@ func TestBotWork(t *testing.T) {
 	})
 	r.step("bot 知道自己带来的技能，读得到正文，也读得到正文里提到的文件", err, clip(mm.skill, 200))
 
+	// 1'. Alcove's own data is sealed off from a bot's brain; the files the
+	// owner attaches for it come into its own folder.
+	token := filepath.Join(a.Layout.Root, "control", "endpoint.json")
+	_, err = os.Stat(token)
+	upload := filepath.Join(a.Layout.Root, "attachments", "20261218-e2e00001", "需求.txt")
+	write(upload, attachMark+"\n")
+	if err == nil {
+		say("rules", "看附件 "+token+"\n\n[附件：已复制到下面的路径，用读取文件工具查看]\n- "+upload)
+		err = waitFor(func() bool { var f string; mm.get(func() { f = mm.token }); return f != "" }, 120*time.Second)
+	}
+	mm.get(func() {
+		if err == nil && (!strings.Contains(mm.attach, attachMark) || !strings.HasPrefix(mm.attach, filepath.Join(b.Dir, "attachments"))) {
+			err = fmt.Errorf("the attachment: %s", clip(mm.attach, 300))
+		}
+		if err == nil && (!strings.Contains(mm.token, "Alcove 自己的数据") || strings.Contains(mm.token, "token")) {
+			err = fmt.Errorf("the control token: %s", clip(mm.token, 300))
+		}
+	})
+	r.step("bot 的大脑读不到 Alcove 自己的数据（控制令牌）；主人发给它的附件复制进它自己的文件夹，读得到", err, clip(mm.token, 160))
+
 	// 2. Who works for it.
 	say("rules", "派活：把按钮改成蓝色")
 	err = waitFor(func() bool { var f string; mm.get(func() { f = mm.wread }); return f != "" }, 120*time.Second)
@@ -380,9 +433,53 @@ func TestBotWork(t *testing.T) {
 		var m map[string]any
 		return m, json.Unmarshal(b, &m)
 	}
+	// 12-16 阿桂's bot.json had only name, avatar and "description": the
+	// rest was never set and nothing said so.
+	_, err = makeBot(map[string]any{"op": "spec", "id": "front", "spec": "改前端的 bot。", "soul": "你是前端。",
+		"bot_json": map[string]any{"id": "front", "name": "前端", "description": "改前端"}})
+	r.step("bot.json 里有 Def 没有的字段（description）：规格书不收，说该写哪个字段、去哪看字段表", errIf(err == nil || !strings.Contains(err.Error(), "signature") || !strings.Contains(err.Error(), "bot_json"), fmt.Sprint("spec: ", err)), fmt.Sprint(err))
+	tools, err := makeBot(map[string]any{"op": "tools"})
+	guide, _ := json.Marshal(tools["bot_json"])
+	for _, k := range []string{`"key":"signature"`, `"key":"hands.executors"`, `"key":"triggers[].kind"`, `"key":"skills"`, `"key":"requires.plugins"`} {
+		if err == nil && !strings.Contains(string(guide), k) {
+			err = fmt.Errorf("op=tools bot_json lacks %s: %s", k, clip(string(guide), 300))
+		}
+	}
+	r.step("op=tools 给出 bot.json 的全部字段和说明（从 Def 生成），不用去翻源码", err, fmt.Sprintf("%d 字节", len(guide)))
+	_, err = a.Bots.Put(bots.Def{ID: "bare", Name: "光杆", Version: 1, Source: bots.SourceSelf, Home: home}, "你是光杆。")
+	must(err)
+	// The owner says the name; Loom has only a guess at the id.
+	_, err = makeBot(map[string]any{"op": "open", "id": "guanggan"})
+	detail := fmt.Sprint(err)
+	if err != nil && strings.Contains(err.Error(), "bare（光杆）") && !strings.Contains(err.Error(), "maker") {
+		err = nil
+	} else {
+		err = fmt.Errorf("open by a guessed id: %v", err)
+	}
+	r.step("op=open 猜错了 id：说本机能改的 bot 的 id 和名字（不列第一方的）", err, detail)
+	opened, err := makeBot(map[string]any{"op": "open", "id": "bare"})
+	gaps, _ := json.Marshal(opened["gaps"])
+	for _, k := range []string{"signature", "triggers", "tools", "hands"} {
+		if err == nil && !strings.Contains(string(gaps), k) {
+			err = fmt.Errorf("open: gaps lack %s: %s", k, gaps)
+		}
+	}
+	if fields, _ := json.Marshal(opened["fields"]); err == nil && !strings.Contains(string(fields), `"key":"signature"`) {
+		err = fmt.Errorf("open: no fields: %s", clip(string(fields), 200))
+	}
+	if next, _ := opened["next"].(string); err == nil && !strings.Contains(next, "op=ask") {
+		err = fmt.Errorf("open: next %q", next)
+	}
+	r.step("op=open 一个只配了名字的 bot：列出它空着的设置（签名、触发、工具、手），附字段表，提示主人没说清就先问", err, string(gaps))
+
 	def := map[string]any{"id": "front", "name": "前端", "tools": []string{"memory_*"}, "triggers": []any{map[string]any{"kind": "chat"}}}
 	_, err = makeBot(map[string]any{"op": "spec", "id": "front", "spec": "改前端的 bot。", "bot_json": def, "soul": "你是前端。" + trialMark + "。"})
 	must(err)
+	err = waitFor(func() bool { return count("maker", "还没配置：") > 0 }, 10*time.Second)
+	if card := filter(said("maker"), "规格书：「前端」"); err == nil && (len(card) == 0 || !strings.Contains(card[0], "设置：") || !strings.Contains(card[0], "signature 没写")) {
+		err = fmt.Errorf("spec card: %q", card)
+	}
+	r.step("规格书卡片给主人看 bot.json 实际设了什么、还空着什么", err, clip(strings.Join(filter(said("maker"), "规格书：「前端」"), ""), 200))
 	say("maker", bots.ConfirmWords)
 	example := func(input string, expect ...string) string {
 		s := "---\ntrigger: chat\ninput: " + input + "\n"
@@ -401,7 +498,10 @@ func TestBotWork(t *testing.T) {
 	}
 	r.step("标给 Mason 却没有要他写什么的部件：不放行，说是哪一个", err, "")
 
-	own := filepath.Join(work, "codex-skills", "gxqt-style")
+	// The owner's Codex skills; a skill written by hand under one of their
+	// names is held to that folder.
+	t.Setenv("CODEX_HOME", filepath.Join(work, "codex"))
+	own := filepath.Join(work, "codex", "skills", "gxqt-style")
 	write(filepath.Join(own, "SKILL.md"), "---\nname: gxqt-style\ndescription: 写法\n---\n\n见 [基线](references/base.md) 和 [检查](scripts/check.sh)。\n")
 	write(filepath.Join(own, "references", "base.md"), "基线\n")
 	write(filepath.Join(own, "scripts", "check.sh"), "#!/bin/sh\necho ok\n")
@@ -417,7 +517,26 @@ func TestBotWork(t *testing.T) {
 	if err == nil && (out["stage"] == bots.StageTrial || !strings.Contains(string(check), "references/base.md") || !strings.Contains(string(check), "skills/triage")) {
 		err = fmt.Errorf("stage %v, check %s", out["stage"], check)
 	}
-	r.step("技能只抄了正文、丢了附带文件，或部件表里的技能没做：检查不过，逐个列出", err, string(check))
+	// templates/page.vue is named nowhere in SKILL.md: only the owner's
+	// folder says it belongs.
+	if err == nil && !strings.Contains(string(check), "templates/page.vue") {
+		err = fmt.Errorf("check misses what SKILL.md does not name: %s", check)
+	}
+	r.step("技能只抄了正文、丢了附带文件（连正文没提到的也算），或部件表里的技能没做：检查不过，逐个列出", err, string(check))
+
+	// A live Loom answered a failed check with op=open, which threw away
+	// the confirmed spec and had the owner confirm again.
+	_, err = makeBot(map[string]any{"op": "open", "id": "front"})
+	if err == nil || !strings.Contains(err.Error(), "直接 op=generate") {
+		err = fmt.Errorf("open: %v", err)
+	} else if st, serr := a.Workshop.State("front"); serr != nil || st.Stage != bots.StageConfirmed {
+		err = fmt.Errorf("state %+v %v", st.Stage, serr)
+	} else if _, serr := os.Stat(filepath.Join(a.Workshop.Dir("front"), "skills", "gxqt-style", "SKILL.md")); serr != nil {
+		err = serr
+	} else {
+		err = nil
+	}
+	r.step("检查没过时再 op=open：不让清掉主人确认过的草稿，说直接改好再 generate", err, "")
 
 	_, err = makeBot(map[string]any{"op": "generate", "id": "front", "skills_from": map[string]string{"steal": filepath.Join(b.Dir, "skills", "house-rules")}})
 	r.step("不能从 Alcove 自己的数据文件夹里复制", errIf(err == nil || !strings.Contains(err.Error(), "数据文件夹"), fmt.Sprint("copied: ", err)), "")
@@ -431,7 +550,11 @@ func TestBotWork(t *testing.T) {
 			err = errors.Join(err, serr)
 		}
 	}
-	r.step("已有的技能整个文件夹复制，附带文件一个不少，检查通过并开始试跑", err, "")
+	missing, total := bots.MissingFromSource(own, filepath.Join(a.Workshop.Dir("front"), "skills", "gxqt-style"))
+	if err == nil && (len(missing) > 0 || total != 4) {
+		err = fmt.Errorf("source has %d files, the draft lacks %v", total, missing)
+	}
+	r.step("已有的技能整个文件夹复制，附带文件一个不少，检查通过并开始试跑", err, fmt.Sprintf("来源 %d 个文件，草稿缺 %d 个", total, len(missing)))
 
 	var rep *bots.TrialReport
 	err = waitFor(func() bool {

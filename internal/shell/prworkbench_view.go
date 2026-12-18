@@ -192,6 +192,10 @@ func (s *Shell) prForm(c *ui.Context, pal *palette, v *wsView, tk *taskView, rea
 		s.prTargets(c, pal, v, tk, ready)
 		field(&d.title, "标题")
 		field(&d.base, "目标分支")
+		if b := stackBase(v, tk); b != "" && strings.TrimSpace(d.base) == b {
+			under, _ := stackUnder(v, tk)
+			hint(fmt.Sprintf(tx("这个任务叠在「%s」上，目标分支用它的分支；那个分支也须已推送。"), clipRunes(taskTitle(under), 40)))
+		}
 		s.prBranches(c, pal, v, tk, nil, &d.base, ready)
 		well(c, pal).Padding(8).Children(func() { bareArea(c.Key("pr-description"), &d.description, 13, 4).Placeholder(tx("说明（可选）")) })
 		for i, who := range d.asked {

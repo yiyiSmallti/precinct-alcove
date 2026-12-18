@@ -19,6 +19,9 @@ type Draft struct {
 	Once      bool   `json:"once,omitempty"`
 	// Topic is the work in the user's words, for a branch named after it.
 	Topic string `json:"topic,omitempty"`
+	// Stack is the task whose branch Base is, when the new task stacks on
+	// it: its pull request then goes to that branch, not the default one.
+	Stack string `json:"stack,omitempty"`
 }
 
 type Options struct {
