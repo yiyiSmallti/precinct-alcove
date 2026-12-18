@@ -210,6 +210,9 @@ func (c *pluginChannel) Request(ctx context.Context, att *hostipc.Attachment, me
 	if ws, ok := strings.CutPrefix(att.Target, mailOwner); ok {
 		return c.a.mailCall(ctx, ws, method, params)
 	}
+	if scope, ok := strings.CutPrefix(att.Target, pdfOwner); ok {
+		return c.a.pdfCall(ctx, scope, method, params)
+	}
 	if bot, ok := strings.CutPrefix(att.Target, chatBotOwner); ok {
 		return c.a.connectorCall(ctx, bot, method, params)
 	}
@@ -436,6 +439,11 @@ func (a *App) buildMCPConfig(prof, cwd string, readOnly, interactiveIndex, mail 
 	}
 	if mail && !readOnly && kind == workspace.Personal && wsID != "" && a.mailTools() {
 		servers["alcove-mail"] = a.mailServer(wsID)
+	}
+	if !readOnly {
+		if srv, ok := a.pdfServer(wsID, cwd); ok {
+			servers["alcove-pdf"] = srv
+		}
 	}
 	if prof == connectorProfile {
 		if srv, ok := a.connectorServer(cwd); ok {
