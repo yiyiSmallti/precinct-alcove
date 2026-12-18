@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 // Ledger keeps on disk the runtime processes Alcove started and has not seen
@@ -42,12 +43,8 @@ func (l *Ledger) load() []ledgerEntry {
 }
 
 func (l *Ledger) save(es []ledgerEntry) {
-	os.MkdirAll(filepath.Dir(l.Path), 0o700)
 	b, _ := json.Marshal(es)
-	tmp := l.Path + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		os.Rename(tmp, l.Path)
-	}
+	_ = fsutil.WriteFile(l.Path, b, 0o600)
 }
 
 func (l *Ledger) add(pid int, command string) {

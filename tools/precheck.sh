@@ -95,6 +95,12 @@ if printf '%s\n' "$changed" | grep -qE '^internal/(shell|i18n)/|^tools/i18n/'; t
   go run ./tools/i18n check
 fi
 
+# 4. 代码写法：写文件走 fsutil、core 不依赖界面、新的 time.Sleep 写理由。
+if printf '%s\n' "$changed" | grep -qE '^(internal|cmd)/.*\.go$|^tools/codelint/'; then
+  step "codelint"
+  go run ./tools/codelint
+fi
+
 if [ "$go_mod_changed" = 1 ]; then
   step "go.mod 改了，vet 全部"
   go vet ./...

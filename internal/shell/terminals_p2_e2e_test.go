@@ -281,7 +281,7 @@ func TestTerminalSessionsPhase2EndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	err = wait("the session's diff", func() bool { return s.diff != nil && s.diff.res != nil && len(s.diff.res.Files) == 1 })
 	if err == nil {
-		err = tt.Click("README.md:2") // the line added
+		err = tt.Click("WORLD") // the line added
 	}
 	if err == nil {
 		tt.Frame()

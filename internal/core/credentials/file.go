@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 // FileSecrets keeps secrets as files readable by the user alone, one per
@@ -19,14 +21,7 @@ func (f FileSecrets) path(key string) string {
 }
 
 func (f FileSecrets) Set(key string, value []byte) error {
-	if err := os.MkdirAll(f.Dir, 0o700); err != nil {
-		return err
-	}
-	tmp := f.path(key) + ".tmp"
-	if err := os.WriteFile(tmp, value, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, f.path(key))
+	return fsutil.WriteFile(f.path(key), value, 0o600)
 }
 
 func (f FileSecrets) Get(key string) ([]byte, error) {

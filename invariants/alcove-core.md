@@ -10,6 +10,7 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 - **已修复（反例测试转正）**：代码已修，原反例测试移到同包不带 tag 的 `*_invariant_fixed_test.go`，`go test ./...` 就跑并通过。
 - **仅测试未证伪**：属性测试、差分测试、模糊测试、`-race` 随机交错。
 - **未处理**：只有模型反例或只读代码得出的疑点，未在真实代码上确认。
+- **已移除**：对应的代码已不在本仓库，测试随之删除。
 
 方法缩写：TLC = TLA+ 模型检验；gdb = gdb non-stop 固定调度；PBT = 属性测试；Diff = 与参考实现差分；Fuzz = Go 原生模糊测试。
 
@@ -66,9 +67,9 @@ internal/hostipc、internal/jsonrpc、internal/update、internal/netproxy、inte
 | INV-NP-3 | Resolve 的结果要么为空、要么每个地址都通过 validateURL；off 恒为空 | netproxy/proxy.go:63-133 | PBT + 种子组合 | 仅测试未证伪 | `TestInvResolveOnlyValidProxies` | — |
 | INV-DIAG-1 | 登记的秘密（两端无空白）以原样或 JSON 转义形式出现时，redact 后都不再出现 | diag/diag.go:170-198 | PBT（2 万例） | 仅测试未证伪 | `TestInvRegisteredSecretsNeverSurvive` | — |
 | INV-DIAG-2 | 凭据库中的每个秘密都不出现在诊断包里 | diag/diag.go:170-180；core/credentials/credentials.go:181-200 | 测试 | 已修复（反例测试转正） | `diag_invariant_fixed_test.go`：`TestCexSecretWithTrailingNewlineLeaks` | CEX-DIAG-1：秘密带尾随换行时登记原值，日志里不带换行的密钥原样导出 |
-| INV-DSH-1 | setEnv 后与 key 不分大小写同名的变量恰一个、在末尾，其余原样保序，不改调用方切片 | dsh/cli.go:250-259 | PBT（2 万例） | 仅测试未证伪 | `TestInvSetEnvSingleCaseInsensitive` | — |
+| INV-DSH-1 | setEnv 后与 key 不分大小写同名的变量恰一个、在末尾，其余原样保序，不改调用方切片 | dsh/cli.go:250-259 | PBT（2 万例） | 已移除（`internal/dsh` 随 #83 删除，只作历史记录） | — | — |
 
-统计：共 52 条；已证明 4；反例 2（INV-UPD-4、INV-UPD-5，均在依赖 mygo 内部，见下）；已修复（反例测试转正）14；仅测试未证伪 30；未处理 2。
+统计：共 52 条；已证明 4；反例 2（INV-UPD-4、INV-UPD-5，均在依赖 mygo 内部，见下）；已修复（反例测试转正）14；仅测试未证伪 29；未处理 2；已移除 1。
 
 未修的两条：
 - INV-UPD-4（CEX-UPD-1，降级）：mygo 的签名只覆盖归档的 SHA-256，清单里的 version 不在签名内，Alcove 拿不到

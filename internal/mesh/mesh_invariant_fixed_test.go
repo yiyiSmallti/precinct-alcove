@@ -218,7 +218,13 @@ func TestCex_ForgedClaimPlusGuessedPassphraseGetsFullControl(t *testing.T) {
 		AccountSecret: auth.DeriveAccountSecret(acctKey, "dragon42"), // 由 CEX-C2 离线穷举得到
 	}, nil)
 	if err != nil {
-		t.Skipf("rejected (fixed?): %v", err)
+		if !strings.Contains(err.Error(), "account claim not verified") {
+			t.Fatalf("refused, but not for the forged claim: %v", err)
+		}
+		if _, ok, _ := host.Peers.Get("evil-box"); ok || len(h.Calls()) > 0 {
+			t.Fatalf("refused, yet trusted=%v calls=%v", ok, h.Calls())
+		}
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

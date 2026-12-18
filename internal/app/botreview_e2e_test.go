@@ -169,7 +169,14 @@ func TestDispatchReviewIndex(t *testing.T) {
 	if _, err = a.startIn(ctx, dailyBrain, req, sid, alrt.KindIndex, permission.AcceptEdits, ws.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if err = p.Wait(ctx, sid); err != nil {
+	// A bot's task has a process of its own, not the first task's.
+	a.sessions.mu.Lock()
+	worker := a.Runtimes.ByID(a.sessions.get(ws.ID, sid).runtime)
+	a.sessions.mu.Unlock()
+	if worker == nil {
+		t.Fatal("the card's task has no runtime")
+	}
+	if err = worker.Wait(ctx, sid); err != nil {
 		t.Fatal(err)
 	}
 	raw, err = os.ReadFile(a.Bridge.AuditLog)

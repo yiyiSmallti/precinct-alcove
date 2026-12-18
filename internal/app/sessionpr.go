@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -107,5 +108,5 @@ func (a *App) LinkSessionPR(wsID, task, url string, number int) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(a.sessionPRFile(), b)
+	return fsutil.WriteFile(a.sessionPRFile(), b, 0o600)
 }

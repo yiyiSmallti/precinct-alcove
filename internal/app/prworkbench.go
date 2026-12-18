@@ -13,6 +13,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 func forgeKey(web string) string { return fmt.Sprintf("forge/%x", sha256.Sum256([]byte(web))) }
@@ -155,7 +156,7 @@ func (a *App) tellPR(m PRMerge, number int, text string) {
 	w.Notices = append(w.Notices, PRNotice{max(w.Turn, m.Turn), time.Now(), fmt.Sprintf("PR #%d · %s", number, text)})
 	w.Notices = w.Notices[max(0, len(w.Notices)-100):]
 	if data, err := json.Marshal(w); err == nil {
-		writeFileAtomic(path, data)
+		fsutil.WriteFile(path, data, 0o600)
 	}
 }
 
@@ -199,7 +200,7 @@ func (a *App) updatePRWatch(ws, id, dir string, p *forge.PR, turn int, enable *b
 	if err != nil || string(data) == string(old) {
 		return w, err
 	}
-	return w, writeFileAtomic(path, data)
+	return w, fsutil.WriteFile(path, data, 0o600)
 }
 
 // ReadPRTargets reads where a new request of dir's branch can go; tests

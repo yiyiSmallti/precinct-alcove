@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -78,7 +79,7 @@ func (d *codeDelivery) record(plugin, ws, name string, p publishedBranch) error 
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(d.file(), b)
+	return fsutil.WriteFile(d.file(), b, 0o600)
 }
 
 // forget drops the worktree's published branch, for a checkout created anew.
@@ -98,18 +99,7 @@ func (d *codeDelivery) forget(plugin, ws, name string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(d.file(), b)
-}
-
-func writeFileAtomic(path string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsutil.WriteFile(d.file(), b, 0o600)
 }
 
 // decide appends one delivery decision to logs/decisions.jsonl.
