@@ -535,7 +535,7 @@ func TestOrgChain(t *testing.T) {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "mark:"+w.ID) }, 20*time.Second)
 	}
 	if err == nil {
-		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"mark:" + w.ID: "new:internal"}))
+		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "mark_apply:"+w.ID, values(map[string]any{"mark:" + w.ID: "new:internal"}))
 	}
 	if err == nil {
 		err = waitFor(func() bool { return owner(a, w.ID, cloisterPlugin) == nil }, 30*time.Second)
