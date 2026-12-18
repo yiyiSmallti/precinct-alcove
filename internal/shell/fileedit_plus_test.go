@@ -520,7 +520,7 @@ func TestEditorPlusSettings(t *testing.T) {
 			t.Fatalf("no row %q", x.label)
 		}
 		// The switch stands right of its label.
-		for at := r.X + r.W; at < 1000 && !on[i](); at += 12 {
+		for at := r.X + r.W; at < r.X+r.W+80 && !on[i](); at += 12 {
 			tt.ClickAt(at, r.Y+r.H/2)
 			tt.Frame()
 		}

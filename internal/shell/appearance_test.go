@@ -179,7 +179,7 @@ func TestAppearanceAccentSelection(t *testing.T) {
 		t.Fatalf("explicit accent selection = %q, %v", cur, named)
 	}
 	cur, named, _ = accentSwatchSelection(app.Appearance{}, nil, false)
-	if named || cur != "#1D5C99" {
+	if named || cur != "#1F5785" {
 		t.Fatalf("default accent selection = %q, %v", cur, named)
 	}
 }

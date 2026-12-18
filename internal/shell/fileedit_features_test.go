@@ -48,7 +48,7 @@ func TestEditorSettingsPersistAndApply(t *testing.T) {
 		if !ok {
 			t.Fatalf("no row %q", label)
 		}
-		for x := r.X + r.W; x < 1000 && !on(); x += 12 {
+		for x := r.X + r.W; x < r.X+r.W+80 && !on(); x += 12 {
 			tt.ClickAt(x, r.Y+r.H/2)
 			tt.Frame()
 		}
