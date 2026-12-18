@@ -436,6 +436,26 @@ func (s *Shell) saveTask(v *wsView, t *taskView) {
 	s.saves.background(key, gen, write)
 }
 
+// saveTaskField writes one field of a task in order with saveTask's
+// snapshots: the writes before it go first, so an older snapshot cannot put
+// the old value back, and one taken since, which has the field, drops it.
+func (s *Shell) saveTaskField(v *wsView, t *taskView, set func(ws, id string)) {
+	ws, id := v.ws.ID, t.meta.ID
+	gen, before := s.saves.next(), t.flush
+	flush := func() {
+		if before != nil {
+			before()
+		}
+		s.saves.write(ws+"\x00"+id+"\x00meta", gen, func() { set(ws, id) })
+	}
+	t.flush = flush
+	s.saves.pending.Add(1)
+	go func() {
+		defer s.saves.pending.Done()
+		flush()
+	}()
+}
+
 // saveTranscript writes what the task shows, for after a restart. Writes
 // run in the background, one at a time, and a snapshot older than one
 // already written is dropped, so the file never goes back in time.
@@ -912,8 +932,7 @@ func (s *Shell) renameTask(v *wsView, tk *taskView, title string) {
 	tk.meta.Title = title
 	s.syncIndexMeta(v.ws.ID, tk.meta)
 	if s.App != nil {
-		wsID, id := v.ws.ID, tk.meta.ID
-		s.saves.background(wsID+"\x00"+id+"\x00title", s.saves.next(), func() { _ = s.App.Tasks.Rename(wsID, id, title) })
+		s.saveTaskField(v, tk, func(ws, id string) { _ = s.App.Tasks.Rename(ws, id, title) })
 	}
 }
 
@@ -924,8 +943,7 @@ func (s *Shell) setTaskPinned(v *wsView, tk *taskView, pinned bool) {
 	tk.meta.Pinned = pinned
 	s.syncIndexMeta(v.ws.ID, tk.meta)
 	if s.App != nil {
-		wsID, id := v.ws.ID, tk.meta.ID
-		go func() { _ = s.App.Tasks.SetPinned(wsID, id, pinned) }()
+		s.saveTaskField(v, tk, func(ws, id string) { _ = s.App.Tasks.SetPinned(ws, id, pinned) })
 	}
 }
 
@@ -936,12 +954,11 @@ func (s *Shell) setTaskUnread(v *wsView, tk *taskView, unread bool) {
 	tk.meta.Unread = unread
 	s.syncIndexMeta(v.ws.ID, tk.meta)
 	if s.App != nil {
-		wsID, id := v.ws.ID, tk.meta.ID
-		go func() {
-			if s.App.Tasks.SetUnread(wsID, id, unread) == nil {
+		s.saveTaskField(v, tk, func(ws, id string) {
+			if s.App.Tasks.SetUnread(ws, id, unread) == nil {
 				s.App.ActivityChanged(false)
 			}
-		}()
+		})
 	}
 }
 

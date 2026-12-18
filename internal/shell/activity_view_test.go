@@ -6,8 +6,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/activity"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -100,10 +102,11 @@ func TestActivityFeedFollowsTheTasksReadState(t *testing.T) {
 	s.mu.Lock()
 	s.setTaskUnread(v, tk, true)
 	s.mu.Unlock()
-	until(t, tt, s, func() bool {
-		got, _ := s.App.Tasks.Get("w1", sid)
-		return got.Unread
-	})
+	// Unread twice with a read between: only the last save counts.
+	s.saves.pending.Wait()
+	if got, _ := s.App.Tasks.Get("w1", sid); !got.Unread {
+		t.Fatal("the task marked unread was not saved so")
+	}
 
 	// After a restart: the line is there, unread as its task is.
 	s2 := New(s.App)
@@ -159,5 +162,41 @@ func TestActivityClearReadsTheNews(t *testing.T) {
 	s.clearFeed(items[0])
 	if tk.meta.Unread || len(s.doneFeed.list) != 1 || s.feedUnread() != 0 {
 		t.Fatalf("unread %v, %d lines", tk.meta.Unread, len(s.doneFeed.list))
+	}
+}
+
+// Reading, pinning and renaming a task land after the snapshot saved before
+// them, however late that one is written, and before the one saved next.
+func TestTaskFieldsSaveInOrder(t *testing.T) {
+	s, _ := newShell(t)
+	v := openWorkspace(s, "rt1")
+	s.mu.Lock()
+	tk := s.addTask(v, tasks.Task{ID: "chat-order", Title: "old", Runtime: "index"})
+	s.mu.Unlock()
+	s.saves.pending.Wait()
+	for i := range 20 {
+		s.saves.mu.Lock() // the snapshot waits here
+		s.mu.Lock()
+		tk.meta.Unread, tk.meta.Pinned, tk.meta.Title = true, false, "old"
+		s.saveTask(v, tk)
+		s.setTaskUnread(v, tk, false)
+		s.setTaskPinned(v, tk, true)
+		s.renameTask(v, tk, "new")
+		s.mu.Unlock()
+		time.Sleep(5 * time.Millisecond) // a write outside the queue gets ahead
+		s.saves.mu.Unlock()
+		s.saves.pending.Wait()
+		if got, _ := s.App.Tasks.Get("w1", tk.meta.ID); got.Unread || !got.Pinned || got.Title != "new" {
+			t.Fatalf("round %d: unread=%v pinned=%v title=%q", i, got.Unread, got.Pinned, got.Title)
+		}
+	}
+	s.mu.Lock()
+	s.setTaskUnread(v, tk, false)
+	tk.meta.Unread = true
+	s.saveTask(v, tk)
+	s.mu.Unlock()
+	s.saves.pending.Wait()
+	if got, _ := s.App.Tasks.Get("w1", tk.meta.ID); !got.Unread {
+		t.Fatal("an older read mark replaced a newer snapshot")
 	}
 }
