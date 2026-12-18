@@ -109,6 +109,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			s.onSheet(c, pal, func() { s.welcomeView(c) })
 		case s.page == PageWaiting:
 			s.onSheet(c, pal, func() { s.waitingView(c, pal) })
+		case s.page == PageActivity:
+			s.onSheet(c, pal, func() { s.activityView(c, pal) })
 		case s.page == PageTasks:
 			s.onSheet(c, pal, func() { s.tasksView(c, pal) })
 		case s.page == pageSkills:

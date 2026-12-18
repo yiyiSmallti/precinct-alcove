@@ -261,6 +261,7 @@ func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
 		if segment(c, pal, "board:waiting", tx("看板 · 待处理"), text, s.page == PageWaiting) {
 			s.page = PageWaiting
 		}
+		s.activityTab(c, pal)
 		if segment(c, pal, "board:tasks", tx("看板 · 任务"), tx("任务"), s.page == PageTasks) {
 			s.page = PageTasks
 		}

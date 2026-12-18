@@ -249,7 +249,7 @@ func (s *Shell) boardNav(c *ui.Context, pal *palette) {
 	sum := s.waitingSummary("")
 	n, tone := sum.n, sum.tone(c, pal)
 	waiting := false
-	board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting, func() {
+	board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting || s.page == PageActivity, func() {
 		// The badge says there is something; the icon stays the page's.
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, tx("看板")).FontSize(13).Grow(1)
@@ -264,9 +264,9 @@ func (s *Shell) boardNav(c *ui.Context, pal *palette) {
 	// anything waits (the badge's count), else on its tasks. Being on
 	// 看板 already, the row keeps the view the user chose.
 	switch {
-	case waiting || board && n > 0 && s.page != PageTasks && s.page != PageWaiting:
+	case waiting || board && n > 0 && s.page != PageTasks && s.page != PageWaiting && s.page != PageActivity:
 		s.showWaiting()
-	case board && s.page != PageWaiting:
+	case board && s.page != PageWaiting && s.page != PageActivity:
 		s.page = PageTasks
 	}
 }

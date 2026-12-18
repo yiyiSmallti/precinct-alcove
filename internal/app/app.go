@@ -455,6 +455,7 @@ type App struct {
 	memberClaimState
 	botStores
 	task41State
+	activityState
 	issuesState
 
 	// claims are runtimes of plugins' own profiles other plugins hold.
