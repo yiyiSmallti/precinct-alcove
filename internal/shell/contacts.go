@@ -1609,7 +1609,15 @@ func (s *Shell) botConfirmCard(c *ui.Context, pal *palette, pg bots.Page, import
 	}
 	busy := s.bots.confirming == pg.Draft
 	face := app.Contact{ID: pg.ID, Name: pg.Name, Avatar: pg.Avatar}
-	castShadow(cardBox(c, pal, cardPlain).Key("draft:"+pg.Draft).Gap(12).Padding(16, 16).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest).Children(func() {
+	// On the import page each is a section of the page, parted by a hairline;
+	// in a conversation it is a card among the messages.
+	var box ui.Element
+	if imported {
+		box = ui.Column(c).Padding(0, 0, 24).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	} else {
+		box = castShadow(cardBox(c, pal, cardPlain).Padding(16, 16).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest)
+	}
+	box.Key("draft:" + pg.Draft).Gap(12).Children(func() {
 		ui.Text(c, botImportHeading(pg, imported)).FontSize(12).FontWeight(600).TextColor(t.Accent)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.botFace(c, face, 44)
@@ -1624,29 +1632,27 @@ func (s *Shell) botConfirmCard(c *ui.Context, pal *palette, pg bots.Page, import
 				}
 			})
 		})
-		well(c, pal).Clip().Children(func() {
-			ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
-				for i, it := range pg.Items {
-					ui.Row(c).Key(i).Padding(8, 12).Gap(12).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-						lab := ui.Text(c, it.Label).FontSize(12.5).TextColor(t.TextMuted).Width(120).Shrink(0)
-						if it.Expanded {
-							lab.TextColor(t.Danger)
+		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+			for i, it := range pg.Items {
+				ui.Row(c).Key(i).Padding(8, 0).Gap(16).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+					lab := ui.Text(c, it.Label).FontSize(12.5).TextColor(t.TextMuted).Width(120).Shrink(0)
+					if it.Expanded {
+						lab.TextColor(t.Danger)
+					}
+					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+						ui.Text(c, it.Value).FontSize(12.5).Selectable()
+						if it.Tick != "" {
+							on := ticks[it.Tick]
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								if toggle(c, &on).Label(tx("允许它不问就做")).Changed() {
+									ticks[it.Tick] = on
+								}
+								ui.Text(c, tx("允许它不问就做")).FontSize(12).TextColor(t.TextMuted)
+							})
 						}
-						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-							ui.Text(c, it.Value).FontSize(12.5).Selectable()
-							if it.Tick != "" {
-								on := ticks[it.Tick]
-								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-									if toggle(c, &on).Label(tx("允许它不问就做")).Changed() {
-										ticks[it.Tick] = on
-									}
-									ui.Text(c, tx("允许它不问就做")).FontSize(12).TextColor(t.TextMuted)
-								})
-							}
-						})
 					})
-				}
-			})
+				})
+			}
 		})
 		if pg.Trial != nil {
 			ui.Text(c, fmt.Sprintf(tx("试跑第 %d 轮：%d/%d 个例子通过"), pg.Trial.Round, pg.Trial.Passed, len(pg.Trial.Cases))).FontSize(12.5).TextColor(t.TextMuted)

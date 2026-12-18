@@ -23,17 +23,36 @@ const pickShown = 60
 // With free, what is typed can be taken as it is, for a choice the service did
 // not list.
 func (s *Shell) issuePicker(c *ui.Context, pal *palette, key, label, text string, on, usable bool, options []pickOption, free string, pick func(id string)) {
-	u := &s.issues
-	t := c.Theme()
-	chip := chipButton(c, pal, "pick:"+key, label, on)
+	s.issuePickFrom(c, pal, pickerFace(c, pal, chipButton(c, pal, "pick:"+key, label, on), text, usable), key, usable, options, free, pick)
+}
+
+// issueCellPicker is issuePicker in a cell of a table: no edge, so a table of
+// them reads as words.
+func (s *Shell) issueCellPicker(c *ui.Context, pal *palette, key, label, text string, usable bool, options []pickOption, pick func(id string)) {
+	s.issuePickFrom(c, pal, pickerFace(c, pal, footChip(c, pal, "pick:"+key, label, false), text, usable), key, usable, options, "", pick)
+}
+
+// issueFilterPick is issuePicker among the pills that narrow a list.
+func (s *Shell) issueFilterPick(c *ui.Context, pal *palette, key, label, text string, on bool, options []pickOption, free string, pick func(id string)) {
+	s.issuePickFrom(c, pal, pillMenuLook(c, pal, "pick:"+key, label, text, on), key, true, options, free, pick)
+}
+
+func pickerFace(c *ui.Context, pal *palette, chip ui.Element, text string, usable bool) ui.Element {
 	chip.Children(func() {
-		ink := t.Text
+		ink := c.Theme().Text
 		if !usable {
 			ink = pal.subtle
 		}
-		ui.Text(c, text).FontSize(12).TextColor(ink).SingleLine().Ellipsis("…").MaxWidth(220)
+		ui.Text(c, text).FontSize(12).TextColor(ink).SingleLine().Ellipsis("…").MaxWidth(220).Shrink(1).MinWidth(0)
 		ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 	})
+	return chip
+}
+
+// issuePickFrom opens the list of options under chip.
+func (s *Shell) issuePickFrom(c *ui.Context, pal *palette, chip ui.Element, key string, usable bool, options []pickOption, free string, pick func(id string)) {
+	u := &s.issues
+	t := c.Theme()
 	if chip.Clicked() && usable {
 		if u.pick == key {
 			u.pick = ""
