@@ -350,6 +350,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 			}
 		}
 		s.gitMenu(m, v, nil)
+		s.projectMuteMenu(m, v.ws.ID, s.wsName(v.ws))
 		if own && m.Item(tx("项目设置")).Chosen() {
 			s.openProjectSettings(v.ws.ID)
 		}

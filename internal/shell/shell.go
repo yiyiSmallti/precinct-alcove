@@ -485,6 +485,7 @@ func (s *Shell) Load() {
 	if s.App != nil {
 		s.App.Terminals = s
 		s.loadIdlePreference()
+		s.loadNotificationHistory()
 		s.loadFeed()
 		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
 			// Terminal prompts can originate inside View with s.mu already held.

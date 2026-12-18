@@ -117,6 +117,7 @@ func (s *Shell) rail(c *ui.Context, pal *palette) {
 			}
 		}
 		ui.Spacer(c)
+		s.notificationBell(c, pal)
 		if !s.navHidden(navFeedback) && railButton(c, pal, icBulb, tx("反馈"), s.feedback.open).Clicked() {
 			s.openFeedback()
 		}
@@ -676,13 +677,12 @@ func (s *Shell) wsGroup(c *ui.Context, pal *palette, id, name string, ic *ui.SVG
 		}
 		s.wsFolded[id] = !folded
 	}
-	if v.ws.OwnerName() == workspace.Personal {
-		head.ContextMenu(func(m *ui.Menu) {
-			if m.Item(tx("项目设置")).Chosen() {
-				s.openProjectSettings(id)
-			}
-		})
-	}
+	head.ContextMenu(func(m *ui.Menu) {
+		s.projectMuteMenu(m, id, name)
+		if v.ws.OwnerName() == workspace.Personal && m.Item(tx("项目设置")).Chosen() {
+			s.openProjectSettings(id)
+		}
+	})
 	if folded || len(v.tasks) == 0 {
 		return
 	}

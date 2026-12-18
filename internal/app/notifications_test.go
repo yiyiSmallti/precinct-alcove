@@ -5,6 +5,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -168,11 +169,11 @@ func TestNotificationPatchBacksUpAndPreservesSettings(t *testing.T) {
 func TestNotificationSettingsAreLocal(t *testing.T) {
 	local := Settings{Notifications: NotificationSettings{CustomSoundPath: "private.wav", TerminalBell: BoolPtr(true)}}
 	redacted := redactSettingsSecrets(local)
-	if redacted.Notifications != (NotificationSettings{}) {
+	if !reflect.DeepEqual(redacted.Notifications, NotificationSettings{}) {
 		t.Fatal("desktop settings sent to peer")
 	}
 	redacted.Notifications.CustomSoundPath = "remote.wav"
-	if restored := restoreSettingsSecrets(redacted, local); restored.Notifications != local.Notifications {
+	if restored := restoreSettingsSecrets(redacted, local); !reflect.DeepEqual(restored.Notifications, local.Notifications) {
 		t.Fatal("peer replaced local sound path")
 	}
 }

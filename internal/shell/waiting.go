@@ -96,17 +96,18 @@ func (s *Shell) notePanelTasks() {
 	}
 	s.panelSeen = now
 	s.syncDockBadge(false)
-	active, d := s.Active, s.desktopDelivery()
-	s.mu.Unlock()
-	if len(fresh) == 0 {
-		return
-	}
-	if ok, _ := shouldDeliverDesktopNotification(d.cfg, notifCategoryWaiting, active != nil && active()); !ok {
-		return
-	}
+	d := s.desktopDelivery()
+	var reqs []DesktopNotification
 	for _, n := range fresh {
 		// Select this request, even if another request is more recent.
-		d.dispatch(DesktopNotification{Group: waitingNote, Title: n.title, Subtitle: n.what, Body: n.body, OnClick: func() { s.post(func() { s.openPending(n.key) }) }})
+		req := DesktopNotification{Group: waitingNote, Title: n.title, Subtitle: n.what, Body: n.body, OnClick: func() { s.post(func() { s.openPending(n.key) }) }}
+		if s.takeNotice(d, notifCategoryWaiting, noticeSource{pending: n.key}, &req) {
+			reqs = append(reqs, req)
+		}
+	}
+	s.mu.Unlock()
+	for _, req := range reqs {
+		d.dispatch(req)
 	}
 }
 

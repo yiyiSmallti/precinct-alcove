@@ -430,28 +430,31 @@ func (s *Shell) OpenPlugin(plugin string, raise func()) {
 // OpenInbox shows plugin's conversation view (a notification was clicked),
 // or the bot's conversation a bot page names.
 func (s *Shell) OpenInbox(plugin string) {
-	s.post(func() {
-		if plugin == waitingNote {
-			s.page = PageWaiting
-			return
+	s.post(func() { s.openInboxLocked(plugin) })
+}
+
+// openInboxLocked is OpenInbox on the UI thread, s.mu held.
+func (s *Shell) openInboxLocked(plugin string) {
+	if plugin == waitingNote {
+		s.page = PageWaiting
+		return
+	}
+	if plugin == trialNote {
+		s.openNotificationSettings()
+		return
+	}
+	if strings.HasPrefix(plugin, pageBot) {
+		if ct, ok := s.contact(plugin); ok {
+			s.openBot(ct)
+		} else {
+			s.page = plugin
+			s.loadContacts()
 		}
-		if plugin == trialNote {
-			s.openNotificationSettings()
-			return
-		}
-		if strings.HasPrefix(plugin, pageBot) {
-			if ct, ok := s.contact(plugin); ok {
-				s.openBot(ct)
-			} else {
-				s.page = plugin
-				s.loadContacts()
-			}
-			return
-		}
-		if _, ok := s.installed(plugin); ok {
-			s.page = pageInbox + plugin
-		}
-	})
+		return
+	}
+	if _, ok := s.installed(plugin); ok {
+		s.page = pageInbox + plugin
+	}
 }
 
 // plainText is markdown as one line of text, at most n runes.

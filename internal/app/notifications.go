@@ -86,6 +86,9 @@ type NotificationSettings struct {
 	ChatLarge    *bool `json:"chatLarge,omitempty"`
 	HiddenTabs   *bool `json:"hiddenTabs,omitempty"`
 	DeviceStatus *bool `json:"deviceStatus,omitempty"`
+	// Projects and devices whose notifications stay quiet (notification_mute.go).
+	MutedProjects map[string]ProjectMute `json:"mutedProjects,omitempty"`
+	MutedDevices  map[string]string      `json:"mutedDevices,omitempty"`
 }
 
 // ResolvedNotificationSettings holds NotificationSettings with all defaults applied.
@@ -103,6 +106,8 @@ type ResolvedNotificationSettings struct {
 	ChatLarge           bool
 	HiddenTabs          bool
 	DeviceStatus        bool
+	MutedProjects       map[string]ProjectMute
+	MutedDevices        map[string]string
 }
 
 // BoolPtr returns a pointer to v.
@@ -150,6 +155,8 @@ func (n NotificationSettings) Resolve() ResolvedNotificationSettings {
 		ChatLarge:           boolOr(n.ChatLarge, false),
 		HiddenTabs:          boolOr(n.HiddenTabs, false),
 		DeviceStatus:        boolOr(n.DeviceStatus, false),
+		MutedProjects:       n.MutedProjects,
+		MutedDevices:        n.MutedDevices,
 	}
 }
 
@@ -251,6 +258,13 @@ func (a *App) SaveNotificationSettings(n NotificationSettings) error {
 	}
 	if err := json.Unmarshal(patch, &fields); err != nil {
 		return err
+	}
+	// The last mute lifted leaves no key in the patch: drop the old one.
+	if len(n.MutedProjects) == 0 {
+		delete(fields, "mutedProjects")
+	}
+	if len(n.MutedDevices) == 0 {
+		delete(fields, "mutedDevices")
 	}
 	doc["notifications"], err = json.Marshal(fields)
 	if err != nil {
