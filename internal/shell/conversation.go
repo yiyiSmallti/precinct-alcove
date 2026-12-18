@@ -47,12 +47,13 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 
 // topBar is a page's title bar on the sheet: 52 DIPs, draggable where the
 // window has no title bar of its own.
-func topBar(c *ui.Context, pal *palette, fn func()) {
+func topBar(c *ui.Context, pal *palette, fn func()) ui.Element {
 	r := ui.Row(c).Height(52).Shrink(0).Padding(0, 12, 0, 20).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	if c.TitleBar().Height > 0 {
 		r.DragWindow()
 	}
 	r.Children(fn)
+	return r
 }
 
 // executorName is who carries a task out, as its slips name them: Index

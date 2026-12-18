@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -208,5 +209,41 @@ func TestHomeMemoryDropsLateResults(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no analysis result")
+	}
+}
+
+// The question, the box, what waits and the recent tasks read down one left
+// edge, from the top of the page, and the row of what waits opens its task
+// wherever it is pressed.
+func TestHomeReadsDownOneEdge(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := demo(t, s)
+	s.mu.Lock()
+	v.current = ""
+	s.focus(v.ws.ID)
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	waits := "「把 data/ 下的报表汇总成季度报告」等你确认"
+	title, _ := tt.Find("要做什么？")
+	last := title
+	for _, label := range []string{waits, "最近的任务", "打开「总结 README」"} {
+		r, ok := tt.Find(label)
+		if !ok || math.Abs(float64(r.X-title.X)) > 1 || r.Y <= last.Y {
+			t.Fatalf("%s at %v (found %t), the title at %v, the one before at %v", label, r, ok, title, last)
+		}
+		last = r
+	}
+	if title.Y > 120 {
+		t.Fatalf("the title starts at %v: a blank page over it", title.Y)
+	}
+	r, _ := tt.Find(waits)
+	tt.ClickAt(r.X+r.W-4, r.Y+r.H/2)
+	tt.Frame()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v.current != "chat-report" {
+		t.Fatalf("the waiting row opened %q", v.current)
 	}
 }
