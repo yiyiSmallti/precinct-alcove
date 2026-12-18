@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -269,6 +270,18 @@ func (f Fetcher) Fetch(ctx context.Context, link string) (*Package, error) {
 		if err != nil {
 			return nil, err
 		}
+		pkg, err := Decode(b)
+		if !errors.Is(err, errNotShare) {
+			return pkg, err
+		}
+		// A share's page names the document next to it.
+		doc, ok := documentOf(u, b)
+		if !ok {
+			return nil, err
+		}
+		if b, err = f.get(ctx, doc, ""); err != nil {
+			return nil, err
+		}
 		return Decode(b)
 	}
 	b, err := f.gist(ctx, id)
@@ -307,4 +320,36 @@ func (f Fetcher) gist(ctx context.Context, id string) ([]byte, error) {
 		return []byte(file.Content), nil
 	}
 	return f.get(ctx, file.RawURL, "")
+}
+
+// alternate is how a share's page names its document.
+var alternate = regexp.MustCompile(`<link rel="alternate" type="` + regexp.QuoteMeta(MediaType) + `" href="([^"<>]+)"`)
+
+// documentOf is the document a share's page at u names: on the same host.
+func documentOf(u *url.URL, page []byte) (string, bool) {
+	m := alternate.FindSubmatch(page)
+	if m == nil {
+		return "", false
+	}
+	doc, err := u.Parse(html.UnescapeString(string(m[1])))
+	if err != nil || doc.Scheme != "https" || !strings.EqualFold(doc.Host, u.Host) {
+		return "", false
+	}
+	return doc.String(), true
+}
+
+// deepLink is the start of the alcove:// link that opens a share in Alcove.
+const deepLink = "alcove://skills/open?link="
+
+// DeepLink is the alcove:// link that opens link in Alcove.
+func DeepLink(link string) string { return deepLink + url.QueryEscape(link) }
+
+// FromDeepLink is the share link an alcove://skills/open link carries.
+func FromDeepLink(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "alcove") || u.Host != "skills" || strings.Trim(u.Path, "/") != "open" {
+		return "", false
+	}
+	link := u.Query().Get("link")
+	return link, link != ""
 }

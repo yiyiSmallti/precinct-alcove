@@ -40,10 +40,13 @@ type Version struct {
 
 // Publication is one live remote copy of an artifact.
 type Publication struct {
-	Target      string    `json:"target"` // s3 | gist
-	RemoteID    string    `json:"remoteId,omitempty"`
-	RemoteName  string    `json:"remoteName,omitempty"`
-	URL         string    `json:"url,omitempty"`
+	Target     string `json:"target"` // s3 | gist
+	RemoteID   string `json:"remoteId,omitempty"`
+	RemoteName string `json:"remoteName,omitempty"`
+	URL        string `json:"url,omitempty"`
+	// PageName is the page published next to a file, which URL shows on
+	// S3: see FileUpload.Page.
+	PageName    string    `json:"pageName,omitempty"`
 	Version     int       `json:"version"`
 	PublishedAt time.Time `json:"publishedAt"`
 	// Public records whether a Gist was published publicly. Nil means an

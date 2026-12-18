@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 )
@@ -31,7 +32,19 @@ type FileUpload struct {
 	Name        string
 	ContentType string
 	Data        []byte
+	// Page is a page for people to read, put next to the file: in the
+	// same folder, where the link then points, or in the same Gist.
+	Page *FilePage
 }
+
+// FilePage is the page next to a published file.
+type FilePage struct {
+	Name, ContentType string
+	Data              []byte
+}
+
+// pageKey is where the page of an S3 file is.
+func pageKey(pub Publication) string { return path.Join(path.Dir(pub.RemoteID), pub.PageName) }
 
 // filePublication is where cfg publishes to, the object still to be named.
 func filePublication(cfg PublishConfig) Publication {
@@ -104,6 +117,10 @@ func (s *Store) PublishFile(ctx context.Context, f FileUpload, expected PublishC
 			}
 			pub.RemoteID = joinS3Key(cfg.S3.Prefix, f.Folder, hex.EncodeToString(id[:]), f.Name)
 			pub.URL = s3PublicURL(cfg.S3, pub.RemoteID)
+			if f.Page != nil {
+				pub.PageName = f.Page.Name
+				pub.URL = s3PublicURL(cfg.S3, pageKey(pub))
+			}
 			if !strings.HasPrefix(pub.URL, "https://") {
 				return Publication{}, &Error{Msg: "存储的公开地址不是 https://，别人打不开。请在发布设置里填写 https 的公开访问地址"}
 			}
@@ -114,10 +131,19 @@ func (s *Store) PublishFile(ctx context.Context, f FileUpload, expected PublishC
 	ctx, cancel := context.WithTimeout(ctx, fileTimeout)
 	defer cancel()
 	if pub.Target == TargetS3 {
-		err = s.putS3File(ctx, pub, f)
+		err = s.putS3File(ctx, pub, pub.RemoteID, f.ContentType, f.Data)
+		// An older copy without a page keeps its link: no page is added.
+		if err == nil && f.Page != nil && pub.PageName != "" {
+			err = s.putS3File(ctx, pub, pageKey(pub), f.Page.ContentType, f.Page.Data)
+		}
 		if err != nil && prev == nil {
 			// The upload may have arrived although the answer did not.
 			clean, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			if pub.PageName != "" {
+				page := pub
+				page.RemoteID = pageKey(pub)
+				_ = s.retractS3(clean, page)
+			}
 			_ = s.retractS3(clean, pub)
 			stop()
 		}
@@ -133,19 +159,19 @@ func answerError(resp *http.Response) error {
 	return fmt.Errorf("HTTP %d", resp.StatusCode)
 }
 
-func (s *Store) putS3File(ctx context.Context, pub Publication, f FileUpload) error {
+func (s *Store) putS3File(ctx context.Context, pub Publication, key, contentType string, data []byte) error {
 	secret, err := s.s3Secret()
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s3ObjectURL(pub.Endpoint, pub.Bucket, pub.RemoteID), bytes.NewReader(f.Data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s3ObjectURL(pub.Endpoint, pub.Bucket, key), bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", f.ContentType)
+	req.Header.Set("Content-Type", contentType)
 	// The same link is written again by an update.
 	req.Header.Set("Cache-Control", "no-cache")
-	signS3V4(req, f.Data, pub.AccessKeyID, secret, pub.Region, s.now())
+	signS3V4(req, data, pub.AccessKeyID, secret, pub.Region, s.now())
 	resp, err := s.httpClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("发布到 S3 失败：%w", err)
@@ -165,7 +191,12 @@ func (s *Store) putGistFile(ctx context.Context, pub Publication, f FileUpload) 
 	if err != nil {
 		return Publication{}, err
 	}
-	body := map[string]any{"description": f.Title, "files": map[string]any{f.Name: map[string]string{"content": string(f.Data)}}}
+	files := map[string]any{f.Name: map[string]string{"content": string(f.Data)}}
+	if f.Page != nil {
+		files[f.Page.Name] = map[string]string{"content": string(f.Page.Data)}
+		pub.PageName = f.Page.Name
+	}
+	body := map[string]any{"description": f.Title, "files": files}
 	method := http.MethodPatch
 	if pub.RemoteID == "" {
 		method = http.MethodPost
@@ -219,9 +250,22 @@ func (s *Store) RetractFile(ctx context.Context, pub Publication) error {
 	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
 	defer cancel()
 	if pub.Target == TargetS3 {
-		return s.retractS3(ctx, pub)
+		return s.retractS3File(ctx, pub)
 	}
 	return s.retractGist(ctx, pub)
+}
+
+// retractS3File deletes the file and its page, the page first: a page left
+// behind would point at nothing.
+func (s *Store) retractS3File(ctx context.Context, pub Publication) error {
+	if pub.PageName != "" {
+		page := pub
+		page.RemoteID = pageKey(pub)
+		if err := s.retractS3(ctx, page); err != nil {
+			return err
+		}
+	}
+	return s.retractS3(ctx, pub)
 }
 
 // PublicFile reports whether a published file can be read without the
