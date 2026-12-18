@@ -170,6 +170,14 @@ const (
 	dangerPress float32 = 0.2
 )
 
+// buttonHover is the faint wash under a 次要 or 文字 button in hover.
+func buttonHover(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Text.Alpha(0.08)
+	}
+	return t.Text.Alpha(0.06)
+}
+
 // dangerInk is 危险's words: 朱砂 mixed toward the text until they read at
 // 4.5:1 on the deepest of the button's washes, over the ground that is hardest
 // for them (a well in the light, a card in the dark). 朱砂 on its own is 4.5:1 on
@@ -227,14 +235,14 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		if !t.Dark {
 			bg = white
 		}
-		edge, hover, press = t.Border, t.Surface, t.SurfacePressed
+		edge, hover, press = t.Border, buttonHover(t), t.SurfacePressed
 		if tint == tintDanger {
 			ink := dangerInk(t)
 			edge, fg, hoverFg = t.Danger.Alpha(0.5), ink, ink
 			hover, press = t.Danger.Alpha(0.08), t.Danger.Alpha(0.14)
 		}
 	case btnGhost:
-		fg, hover, press, hoverFg = t.TextMuted, t.Surface, t.SurfacePressed, t.Text
+		fg, hover, press, hoverFg = t.TextMuted, buttonHover(t), t.SurfacePressed, t.Text
 		if tint == tintDanger {
 			hover, press, hoverFg = t.Danger.Alpha(0.1), t.Danger.Alpha(0.16), dangerInk(t)
 		}

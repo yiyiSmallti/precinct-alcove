@@ -301,7 +301,7 @@ func (s *Shell) activityView(c *ui.Context, pal *palette) {
 	s.boardBar(c, pal, nil)
 	if len(items) == 0 {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icCheck, pal.done, tx("还没有新完成的任务"), tx("任务每结束一轮，都会在这里记一条。"), nil)
+			emptyState(c, tx("还没有新完成的任务"), tx("任务每结束一轮，都会在这里记一条。"), nil)
 		})
 		return
 	}

@@ -203,13 +203,12 @@ func (s *Shell) noticeBar(c *ui.Context, pal *palette) {
 // welcomeView is the first page when there is no workspace yet, or while
 // the folder of tasks outside a project is being prepared.
 func (s *Shell) welcomeView(c *ui.Context) {
-	t := c.Theme()
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		if s.preparing {
-			emptyState(c, icFolder, t.Accent, tx("正在准备"), tx("第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。"), nil)
+			emptyState(c, tx("正在准备"), tx("第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。"), nil)
 			return
 		}
-		emptyState(c, icFolder, t.Accent, tx("先添加一个工作区"), tx("工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。"), func() {
+		emptyState(c, tx("先添加一个工作区"), tx("工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。"), func() {
 			if button(c, btnPrimary, tx("添加工作区…")).Clicked() {
 				s.createWorkspace()
 			}

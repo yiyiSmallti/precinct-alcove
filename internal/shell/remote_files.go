@@ -667,7 +667,7 @@ func (s *Shell) remoteDocView(c *ui.Context, pal *palette, v *wsView, rv *remote
 			barButton(c, pal, icHistory, tx("提交历史"), false, func() { s.remoteShowHistory(rv) })
 			if readOnly == "" && d.st != nil && dirty {
 				if smallUsableButton(c, btnSecondary, tx("放弃修改"), !d.saving && !d.loading).Clicked() {
-					s.remoteReload(rv, d)
+					s.askRemoteDiscard(rv, d)
 				}
 				if smallUsableButton(c, btnPrimary, tx("保存"), !d.saving).Clicked() {
 					s.remoteSave(rv, d, false)
@@ -731,6 +731,21 @@ func (s *Shell) remoteSave(rv *remoteView, d *remoteDoc, force bool) {
 		}
 		s.notice = fmt.Sprintf(tx("已保存「%s」"), path.Base(d.path))
 	})
+}
+
+// askRemoteDiscard is remoteReload from the bar, which offers it only over
+// unsaved edits.
+func (s *Shell) askRemoteDiscard(rv *remoteView, d *remoteDoc) {
+	s.ask = &askBox{
+		title: tx("放弃这里的修改？"),
+		body:  fmt.Sprintf(tx("「%s」没保存的内容会丢失。"), path.Base(d.path)),
+		ok:    tx("放弃修改"),
+		run: func() {
+			if rv.doc == d && !d.saving && !d.loading {
+				s.remoteReload(rv, d)
+			}
+		},
+	}
 }
 
 // remoteReload drops the edits and reads the file again.

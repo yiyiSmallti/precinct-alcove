@@ -502,9 +502,9 @@ func (s *Shell) artifactsView(c *ui.Context, pal *palette) {
 func (s *Shell) artifactsList(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	st := &s.artifacts
-	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Padding(8, 12, 4).Gap(8).Children(func() {
-			ui.SearchField(c, &st.query).Label(tx("搜索成果")).Placeholder(tx("搜索成果")).Grow(1)
+	ui.Column(c).Width(listPaneW).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Padding(12, 12, 8).Gap(8).Children(func() {
+			ui.SearchField(c, &st.query).Label(tx("搜索成果")).Placeholder(tx("搜索成果"))
 			labels, values := s.artifactWorkspaceOptions()
 			wsLabel := labels[0]
 			foundFilter := st.wsFilter == ""
@@ -518,7 +518,7 @@ func (s *Shell) artifactsList(c *ui.Context, pal *palette) {
 			if !foundFilter {
 				st.wsFilter = ""
 			}
-			if ui.Select(c, &wsLabel, labels).Label(tx("工作区")).Width(296).Changed() {
+			if ui.Select(c, &wsLabel, labels).Label(tx("工作区")).Changed() {
 				for i, label := range labels {
 					if label == wsLabel {
 						st.wsFilter = values[i]
@@ -528,14 +528,7 @@ func (s *Shell) artifactsList(c *ui.Context, pal *palette) {
 			}
 			ui.Row(c).Gap(4).Wrap().Children(func() {
 				for _, k := range artifactKinds {
-					chip := chipButton(c, pal, "artifact-kind:"+k.value, tx(k.label), st.kindFilter == k.value)
-					chip.Children(func() {
-						txt := ui.Text(c, tx(k.label)).FontSize(11.5)
-						if st.kindFilter != k.value {
-							txt.TextColor(t.TextMuted)
-						}
-					})
-					if chip.Clicked() {
+					if filterPill(c, pal, "artifact-kind:"+k.value, tx(k.label), st.kindFilter == k.value) {
 						st.kindFilter = k.value
 					}
 				}
@@ -553,24 +546,19 @@ func (s *Shell) artifactsList(c *ui.Context, pal *palette) {
 		}
 		shown := s.filteredArtifacts()
 		if len(shown) == 0 {
-			ui.Column(c).Padding(28, 20).Gap(4).Children(func() {
-				title := tx("还没有成果")
-				if len(st.list) > 0 {
-					title = tx("没有匹配的成果")
-				}
-				ui.Text(c, title).FontSize(13).TextColor(t.TextMuted)
-				if len(st.list) > 0 {
+			// With nothing at all, the detail's side says so.
+			if len(st.list) > 0 {
+				ui.Column(c).Padding(28, 20).Gap(4).Children(func() {
+					ui.Text(c, tx("没有匹配的成果")).FontSize(13).TextColor(t.TextMuted)
 					ui.Text(c, tx("换个关键词或筛选条件试试。")).FontSize(12).TextColor(pal.subtle)
-				} else {
-					ui.Text(c, tx("agent 生成的 HTML、Markdown 和图表会自动收在这里。")).FontSize(12).TextColor(pal.subtle).LineHeight(1.5)
-				}
-			})
+				})
+			}
 			return
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
-				for _, a := range shown {
-					if s.artifactListRow(c, pal, a) {
+			ui.Column(c).Padding(0, 12, 12).Children(func() {
+				for i, a := range shown {
+					if s.artifactListRow(c, pal, a, i == 0) {
 						s.selectArtifact(a.ID)
 					}
 				}
@@ -579,31 +567,30 @@ func (s *Shell) artifactsList(c *ui.Context, pal *palette) {
 	})
 }
 
-func (s *Shell) artifactListRow(c *ui.Context, pal *palette, a artifacts.Artifact) bool {
+func (s *Shell) artifactListRow(c *ui.Context, pal *palette, a artifacts.Artifact, first bool) bool {
 	t := c.Theme()
-	sel := s.artifacts.sel == a.ID
-	r := ui.Row(c).Key("artifact:"+a.ID).Padding(8, 8).Gap(8).AlignItems(ui.Center).Radius(radL).
-		Cursor(ui.CursorPointer).Focusable().Label(artifactDisplayTitle(a.Title)).Transition(fade)
-	switch {
-	case sel:
+	r := lineRow(c, pal, "artifact:"+a.ID, first).Padding(8).Cursor(ui.CursorPointer).Focusable().Label(artifactDisplayTitle(a.Title))
+	if s.artifacts.sel == a.ID {
 		r.Background(pal.selected)
-	case r.Hovered():
-		r.Background(pal.hover)
 	}
 	r.Children(func() {
 		ui.Icon(c, artifactKindIcon(a.Kind)).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, artifactDisplayTitle(a.Title)).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…")
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, artifactDisplayTitle(a.Title)).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…")
 			sub := s.artifactWorkspaceName(a.WorkspaceID)
 			if v, ok := a.Latest(); ok {
 				sub += fmt.Sprintf(tx(" · 第 %d 版"), v.Number)
 			}
-			if !a.UpdatedAt.IsZero() {
-				sub += " · " + when(a.UpdatedAt)
-			}
 			ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 		})
-		ui.Text(c, artifactKindLabel(a.Kind, a.Language)).FontSize(10.5).TextColor(pal.subtle).Shrink(0)
+		ui.Column(c).Shrink(0).Gap(2).AlignItems(ui.End).Children(func() {
+			at := ""
+			if !a.UpdatedAt.IsZero() {
+				at = when(a.UpdatedAt)
+			}
+			ui.Text(c, at).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
+			ui.Text(c, artifactKindLabel(a.Kind, a.Language)).FontSize(11.5).TextColor(pal.subtle).SingleLine()
+		})
 	})
 	return r.Clicked()
 }
@@ -613,26 +600,21 @@ func (s *Shell) artifactsDetail(c *ui.Context, pal *palette) {
 	st := &s.artifacts
 	a, ok := s.selectedArtifact()
 	if !ok {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			if st.loading && !st.loaded {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c)
-					ui.Text(c, tx("正在读取成果…")).FontSize(12.5).TextColor(t.TextMuted)
-				})
-				return
-			}
-			body := tx("agent 生成的 HTML、Markdown 和图表会自动归档到这里，任务里写入的网页和文档也会收录。")
-			if len(st.list) > 0 {
-				body = tx("从左侧选一个成果，查看源码、预览、导出或发布。")
-				emptyState(c, icArtifact, t.Accent, tx("选择一个成果"), body, nil)
-				return
-			}
-			emptyState(c, icArtifact, t.Accent, tx("还没有成果"), body, func() {
-				if smallButton(c, btnSecondary, tx("刷新")).Clicked() {
+		switch {
+		case st.loading && !st.loaded:
+			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Spinner(c)
+				ui.Text(c, tx("正在读取成果…")).FontSize(12.5).TextColor(t.TextMuted)
+			})
+		case len(st.list) > 0:
+			emptyPage(c, tx("选择一个成果"), tx("从左侧选一个成果，查看源码、预览、导出或发布。"), nil)
+		default:
+			emptyPage(c, tx("还没有成果"), tx("agent 生成的 HTML、Markdown 和图表会自动归档到这里，任务里写入的网页和文档也会收录。"), func() {
+				if button(c, btnSecondary, tx("刷新")).Clicked() {
 					s.loadArtifacts()
 				}
 			})
-		})
+		}
 		return
 	}
 	n := artifactVersionFor(a, st.version)
@@ -640,14 +622,14 @@ func (s *Shell) artifactsDetail(c *ui.Context, pal *palette) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 		s.artifactDetailHead(c, pal, a, n)
 		if st.deleteErr != "" {
-			ui.Row(c).Padding(0, 16, 8).Children(func() { errorNote(c, tx(st.deleteErr)) })
+			ui.Row(c).Padding(8, 24).Children(func() { errorNote(c, tx(st.deleteErr)) })
 		}
 		if st.previewOpen {
 			s.artifactPreviewBody(c, pal, a, n)
 			return
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(12, 16, 24).Gap(12).Children(func() {
+			ui.Column(c).Padding(8, 24, 32).Gap(16).Children(func() {
 				s.artifactMeta(c, pal, a, n)
 				if st.contentLoadingFor == artifactPreviewKey(a.ID, n) || st.contentFor != artifactPreviewKey(a.ID, n) {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -669,10 +651,9 @@ func (s *Shell) artifactsDetail(c *ui.Context, pal *palette) {
 func (s *Shell) artifactDetailHead(c *ui.Context, pal *palette, a artifacts.Artifact, n int) {
 	t := c.Theme()
 	st := &s.artifacts
-	ui.Column(c).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Padding(12, 16, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, artifactDisplayTitle(a.Title)).FontSize(15).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			tag(c, pal, artifactKindLabel(a.Kind, a.Language))
+	ui.Column(c).Shrink(0).Padding(0, 0, 8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Padding(20, 24, 12).Gap(16).AlignItems(ui.Center).Children(func() {
+			heading(c, artifactDisplayTitle(a.Title), headingDetail).MaxLines(2).Ellipsis("…").Grow(1).Basis(0).MinWidth(0)
 			if len(a.Versions) > 0 {
 				labels := make([]string, 0, len(a.Versions))
 				nums := make([]int, 0, len(a.Versions))
@@ -682,7 +663,7 @@ func (s *Shell) artifactDetailHead(c *ui.Context, pal *palette, a artifacts.Arti
 					nums = append(nums, v.Number)
 				}
 				cur := fmt.Sprintf(tx("第 %d 版"), n)
-				if ui.Select(c, &cur, labels).Label(tx("版本")).Width(120).Changed() {
+				if ui.Select(c, &cur, labels).Label(tx("版本")).Width(120).Shrink(0).Changed() {
 					for i, label := range labels {
 						if label == cur {
 							st.version = nums[i]
@@ -700,7 +681,7 @@ func (s *Shell) artifactDetailHead(c *ui.Context, pal *palette, a artifacts.Arti
 				}
 			}
 		})
-		ui.Row(c).Padding(0, 16, 12).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row(c).Padding(0, 24, 8).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			previewLabel := tx("预览")
 			if st.previewOpen {
 				previewLabel = tx("关闭预览")
@@ -722,10 +703,11 @@ func (s *Shell) artifactDetailHead(c *ui.Context, pal *palette, a artifacts.Arti
 				ui.Spinner(c)
 			}
 			s.artifactPublishActions(c, pal, a, n)
-			s.artifactDeleteAction(c, pal, a)
+			ui.Spacer(c)
+			s.artifactDeleteAction(c, a)
 		})
 		if s.NewWebView == nil || s.SaveFile == nil {
-			ui.Column(c).Padding(0, 16, 8).Gap(2).Children(func() {
+			ui.Column(c).Padding(0, 24, 8).Gap(4).Children(func() {
 				if s.NewWebView == nil {
 					ui.Text(c, tx("当前环境不能内嵌预览，导出单文件后可用浏览器查看。")).FontSize(11.5).TextColor(pal.subtle)
 				}
@@ -735,15 +717,16 @@ func (s *Shell) artifactDetailHead(c *ui.Context, pal *palette, a artifacts.Arti
 			})
 		}
 		if st.exportStatus != "" {
-			ui.Text(c, tx(st.exportStatus)).FontSize(12).TextColor(pal.running).Padding(0, 16, 8).Selectable()
+			ui.Text(c, tx(st.exportStatus)).FontSize(12).TextColor(pal.running).Padding(0, 24, 8).Selectable()
 		}
 		if st.exportErr != "" {
-			ui.Row(c).Padding(0, 16, 8).Children(func() { errorNote(c, tx(st.exportErr)) })
+			ui.Row(c).Padding(0, 24, 8).Children(func() { errorNote(c, tx(st.exportErr)) })
 		}
 		if st.cfgStatus != "" {
-			ui.Text(c, tx(st.cfgStatus)).FontSize(12).TextColor(pal.running).Padding(0, 16, 8)
+			ui.Text(c, tx(st.cfgStatus)).FontSize(12).TextColor(pal.running).Padding(0, 24, 8)
 		}
 	})
+	s.artifactDeleteConfirm(c, pal, a)
 	s.artifactPublishConfirm(c, pal, a, n)
 	s.artifactPublications(c, pal, a)
 }
@@ -752,15 +735,15 @@ func (s *Shell) artifactPublishActions(c *ui.Context, pal *palette, a artifacts.
 	t := c.Theme()
 	st := &s.artifacts
 	if s.more().PublishOff {
-		ui.Text(c, tx("发布已在设置里关闭")).FontSize(12).TextColor(t.TextMuted)
 		if smallButton(c, btnSecondary, tx("去打开")).Clicked() {
 			s.jumpSetting(tabOther, "other:artifacts", tx("允许发布到网上"))
 		}
+		ui.Text(c, tx("发布已在设置里关闭")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
 		return
 	}
 	if !st.cfgLoaded {
 		if st.cfgLoading {
-			ui.Text(c, tx("正在读取发布设置…")).FontSize(11.5).TextColor(pal.subtle)
+			ui.Text(c, tx("正在读取发布设置…")).FontSize(12).TextColor(t.TextMuted)
 		} else if st.cfgErr != "" {
 			if smallButton(c, btnSecondary, tx("重试读取发布设置")).Clicked() {
 				s.reloadArtifactConfig()
@@ -774,18 +757,18 @@ func (s *Shell) artifactPublishActions(c *ui.Context, pal *palette, a artifacts.
 	}
 	target := st.cfg.Target
 	if target == "" || target == artifacts.TargetNone {
-		ui.Text(c, tx("未配置发布目标")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 		if smallButton(c, btnSecondary, tx("配置发布")).Clicked() {
 			s.openArtifactConfig()
 		}
+		ui.Text(c, tx("未配置发布目标")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
 		return
 	}
 	hasCred := (target == artifacts.TargetS3 && st.cfg.HasS3Secret) || (target == artifacts.TargetGist && st.cfg.HasGistToken)
 	if !hasCred {
-		ui.Text(c, tx("缺少发布凭据")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 		if smallButton(c, btnSecondary, tx("补充发布凭据")).Clicked() {
 			s.openArtifactConfig()
 		}
+		ui.Text(c, tx("缺少发布凭据")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
 		return
 	}
 	label := fmt.Sprintf(tx("发布到 %s"), artifactTargetLabel(target))
@@ -821,7 +804,7 @@ func (s *Shell) artifactPublishConfirm(c *ui.Context, pal *palette, a artifacts.
 		st.publishTarget = ""
 		return
 	}
-	ui.Column(c).Shrink(0).Padding(8, 16, 12).Gap(8).Background(pal.waitFill).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Shrink(0).Padding(12, 24).Gap(8).Background(pal.waitFill).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Text(c, fmt.Sprintf(tx("确认发布到「%s」？"), artifactTargetLabel(target))).FontSize(12.5).FontWeight(600).TextColor(t.Text)
 		ui.Text(c, fmt.Sprintf(tx("会把「%s」第 %d 版发布出去，拿到链接的人都能查看。"), artifactDisplayTitle(a.Title), n)).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 		if st.publishErr != "" {
@@ -845,25 +828,25 @@ func (s *Shell) artifactPublishConfirm(c *ui.Context, pal *palette, a artifacts.
 func (s *Shell) artifactPublications(c *ui.Context, pal *palette, a artifacts.Artifact) {
 	st := &s.artifacts
 	if st.publishErr != "" && st.publishAsk == "" {
-		ui.Row(c).Padding(0, 16, 8).Children(func() { errorNote(c, tx(st.publishErr)) })
+		ui.Row(c).Padding(8, 24, 0).Children(func() { errorNote(c, tx(st.publishErr)) })
 	}
 	if st.publishStatus != "" {
-		ui.Text(c, tx(st.publishStatus)).FontSize(12).TextColor(pal.running).Padding(0, 16, 8).Selectable()
+		ui.Text(c, tx(st.publishStatus)).FontSize(12).TextColor(pal.running).Padding(8, 24, 0).Selectable()
 	}
 	if st.retractStatus != "" {
-		ui.Text(c, tx(st.retractStatus)).FontSize(12).TextColor(pal.running).Padding(0, 16, 8).Selectable()
+		ui.Text(c, tx(st.retractStatus)).FontSize(12).TextColor(pal.running).Padding(8, 24, 0).Selectable()
 	}
 	if st.retractErr != "" {
-		ui.Row(c).Padding(0, 16, 8).Children(func() { errorNote(c, tx(st.retractErr)) })
+		ui.Row(c).Padding(8, 24, 0).Children(func() { errorNote(c, tx(st.retractErr)) })
 	}
 	for _, target := range []string{artifacts.TargetS3, artifacts.TargetGist} {
 		pub, ok := a.PublicationFor(target)
 		if !ok {
 			continue
 		}
-		ui.Column(c).Shrink(0).Padding(8, 16, 8).Gap(4).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Shrink(0).Padding(8, 24).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, artifactTargetLabel(target)+fmt.Sprintf(tx(" · 第 %d 版"), pub.Version)).FontSize(11.5).FontWeight(600).TextColor(c.Theme().TextMuted).Shrink(0)
+				ui.Text(c, artifactTargetLabel(target)+fmt.Sprintf(tx(" · 第 %d 版"), pub.Version)).FontSize(12.5).TextColor(c.Theme().TextMuted).Shrink(0)
 				ui.Spacer(c)
 				if s.danger.waiting("artifact-retract:" + a.ID + ":" + target) {
 					if removalButton(c, tx("确认撤回")).Key("artifact-retract-confirm:"+a.ID+":"+target).Clicked() && s.danger.press("artifact-retract:"+a.ID+":"+target) {
@@ -894,41 +877,14 @@ func (s *Shell) artifactPublications(c *ui.Context, pal *palette, a artifacts.Ar
 	}
 }
 
-func (s *Shell) artifactDeleteAction(c *ui.Context, pal *palette, a artifacts.Artifact) {
+// artifactDeleteAction is the 删除 at the end of the actions. What it asks is
+// said below them (artifactDeleteConfirm), where a sentence has room.
+func (s *Shell) artifactDeleteAction(c *ui.Context, a artifacts.Artifact) {
 	st := &s.artifacts
 	key := "artifact-del:" + a.ID
 	localKey := "artifact-del-local:" + a.ID
 	hasRemote := len(a.Publications) > 0
-	if s.danger.waiting(localKey) {
-		ui.Text(c, tx("只删除本机成果和版本。线上发布不会撤回，线上地址仍可访问；删除后无法再从 Alcove 撤回。")).FontSize(11.5).TextColor(pal.subtle).LineHeight(1.5).Shrink(0)
-		if removalButton(c, tx("确认只删本地")).Key("artifact-del-local-confirm:"+a.ID).Clicked() && s.danger.press(localKey) {
-			st.deleteBusy = true
-			st.deleteErr = ""
-			s.deleteArtifactLocalOnly(a.ID)
-		}
-		if smallButton(c, btnGhost, tx("取消")).Clicked() {
-			s.danger.close()
-		}
-		return
-	}
-	if s.danger.waiting(key) {
-		confirmLabel := tx("确认删除")
-		if hasRemote {
-			confirmLabel = tx("确认撤回并删除")
-			ui.Text(c, tx("这个成果还有未撤回的远端发布，删除前会先撤回远端副本；撤回失败时不会删除本地成果。")).FontSize(11.5).TextColor(pal.subtle).LineHeight(1.5).Shrink(0)
-		}
-		if removalButton(c, confirmLabel).Key("artifact-del-confirm:"+a.ID).Clicked() && s.danger.press(key) {
-			st.deleteBusy = true
-			st.deleteErr = ""
-			s.deleteArtifact(a.ID)
-		}
-		if hasRemote && smallButton(c, btnGhost, tx("只删本地，线上保留")).Key("artifact-del-local:"+a.ID).Clicked() {
-			s.danger.close()
-			s.danger.press(localKey)
-		}
-		if smallButton(c, btnGhost, tx("取消")).Clicked() {
-			s.danger.close()
-		}
+	if s.danger.waiting(localKey) || s.danger.waiting(key) {
 		return
 	}
 	if st.deleteBusy {
@@ -952,23 +908,79 @@ func (s *Shell) artifactDeleteAction(c *ui.Context, pal *palette, a artifacts.Ar
 	}
 }
 
+func (s *Shell) artifactDeleteConfirm(c *ui.Context, pal *palette, a artifacts.Artifact) {
+	st := &s.artifacts
+	key := "artifact-del:" + a.ID
+	localKey := "artifact-del-local:" + a.ID
+	hasRemote := len(a.Publications) > 0
+	local := s.danger.waiting(localKey)
+	if !local && !s.danger.waiting(key) {
+		return
+	}
+	words := ""
+	switch {
+	case local:
+		words = tx("只删除本机成果和版本。线上发布不会撤回，线上地址仍可访问；删除后无法再从 Alcove 撤回。")
+	case hasRemote:
+		words = tx("这个成果还有未撤回的远端发布，删除前会先撤回远端副本；撤回失败时不会删除本地成果。")
+	}
+	ui.Column(c).Shrink(0).Padding(12, 24).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		if words != "" {
+			ui.Text(c, words).FontSize(12.5).LineHeight(1.5)
+		}
+		// At the right, where 删除 was pressed.
+		ui.Row(c).Gap(8).Wrap().Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			if smallButton(c, btnGhost, tx("取消")).Clicked() {
+				s.danger.close()
+			}
+			if local {
+				if removalButton(c, tx("确认只删本地")).Key("artifact-del-local-confirm:"+a.ID).Clicked() && s.danger.press(localKey) {
+					st.deleteBusy = true
+					st.deleteErr = ""
+					s.deleteArtifactLocalOnly(a.ID)
+				}
+				return
+			}
+			if hasRemote && smallButton(c, btnGhost, tx("只删本地，线上保留")).Key("artifact-del-local:"+a.ID).Clicked() {
+				s.danger.close()
+				s.danger.press(localKey)
+			}
+			confirmLabel := tx("确认删除")
+			if hasRemote {
+				confirmLabel = tx("确认撤回并删除")
+			}
+			if removalButton(c, confirmLabel).Key("artifact-del-confirm:"+a.ID).Clicked() && s.danger.press(key) {
+				st.deleteBusy = true
+				st.deleteErr = ""
+				s.deleteArtifact(a.ID)
+			}
+		})
+	})
+}
+
 func (s *Shell) artifactMeta(c *ui.Context, pal *palette, a artifacts.Artifact, n int) {
-	t := c.Theme()
-	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		tag(c, pal, s.artifactWorkspaceName(a.WorkspaceID))
-		if v, ok := a.FindVersion(n); ok {
-			ui.Text(c, artifactSize(v.ByteSize)+" · "+when(v.CreatedAt)).FontSize(11.5).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
+	v, hasVersion := a.FindVersion(n)
+	ui.Column(c).Children(func() {
+		detailRow(c, pal, tx("类型"), true, func() {
+			kind := artifactKindLabel(a.Kind, a.Language)
+			if hasVersion {
+				kind += " · " + artifactSize(v.ByteSize)
+			}
+			detailText(c, kind)
+		})
+		detailRow(c, pal, tx("工作区"), false, func() { detailText(c, s.artifactWorkspaceName(a.WorkspaceID)) })
+		if title := s.artifactTaskLabel(a); a.TaskID != "" && title != "" {
+			detailRow(c, pal, tx("来自任务"), false, func() { detailText(c, title).Tooltip(title) })
 		}
 		if a.OriginalFileName != "" {
-			ui.Text(c, a.OriginalFileName).FontSize(11.5).Font(pal.mono).TextColor(pal.subtle).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(a.OriginalFileName)
+			detailRow(c, pal, tx("文件名"), false, func() {
+				detailText(c, a.OriginalFileName).Font(pal.mono).Tooltip(a.OriginalFileName)
+			})
+		}
+		if hasVersion {
+			detailRow(c, pal, tx("时间"), false, func() { detailText(c, when(v.CreatedAt)) })
 		}
 	})
-	if a.TaskID != "" {
-		title := s.artifactTaskLabel(a)
-		if title != "" {
-			ui.Text(c, fmt.Sprintf(tx("来自任务：%s"), title)).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
-		}
-	}
 }
 
 func (s *Shell) artifactTaskLabel(a artifacts.Artifact) string {
@@ -992,12 +1004,12 @@ func (s *Shell) artifactSource(c *ui.Context, pal *palette, content string) {
 	}
 	ui.Column(c).Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx("源码")).FontSize(12).FontWeight(600).TextColor(c.Theme().TextMuted)
+			heading(c, tx("源码"), headingCard)
 			if truncated {
 				ui.Text(c, tx("内容较长，仅显示前 200 KB")).FontSize(11.5).TextColor(pal.subtle)
 			}
 		})
-		ui.Column(c).Padding(12, 12).Radius(radL).Border(1, pal.hairline).Background(pal.code).Children(func() {
+		well(c, pal).Padding(12).Children(func() {
 			ui.Text(c, shown).FontSize(12).Font(pal.mono).LineHeight(1.5).TextColor(c.Theme().Text).Selectable()
 		})
 	})
@@ -1078,7 +1090,7 @@ func (s *Shell) startArtifactPreview(a artifacts.Artifact, n int, dark bool) {
 func (s *Shell) artifactPreviewBody(c *ui.Context, pal *palette, a artifacts.Artifact, n int) {
 	t := c.Theme()
 	st := &s.artifacts
-	ui.Column(c).Grow(1).MinHeight(0).Padding(12, 16, 16).Children(func() {
+	ui.Column(c).Grow(1).MinHeight(0).Padding(16, 24, 24).Children(func() {
 		if st.previewErr != "" {
 			ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, icAlert).Size(22, 22).TextColor(t.TextMuted)
@@ -1255,7 +1267,6 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 		})
 		ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 12).Gap(12).Children(func() {
-				ui.Text(c, tx("成果默认只保存在本机。配置发布目标后，每次发布前都会再确认一次，发布后可以撤回。")).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 				if st.cfgLoading && !st.cfgLoaded {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Spinner(c)
@@ -1268,8 +1279,7 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 				for _, tg := range artifactTargets {
 					labels = append(labels, tx(tg.label))
 				}
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, tx("发布目标")).FontSize(12).TextColor(t.TextMuted)
+				formField(c, tx("发布目标"), "", narrowForm(c), func() {
 					if ui.Select(c, &targetLabel, labels).Label(tx("发布目标")).Width(260).Disabled(st.cfgBusy).Changed() {
 						st.cfgDraft.Target = artifactTargetValue(targetLabel)
 						st.cfgErr = ""
@@ -1277,7 +1287,6 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 				})
 				switch st.cfgDraft.Target {
 				case artifacts.TargetS3:
-					ui.Text(c, tx("使用你自己的 S3 兼容存储。Secret Access Key 只保存在本机钥匙串里。")).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 					s.artifactConfigField(c, pal, "Endpoint", "https://s3.example.com", &st.cfgDraft.S3.Endpoint, false, st.cfgBusy, "S3 Endpoint")
 					s.artifactConfigField(c, pal, "Bucket", "my-bucket", &st.cfgDraft.S3.Bucket, false, st.cfgBusy, "S3 Bucket")
 					s.artifactConfigField(c, pal, tx("区域"), "us-east-1", &st.cfgDraft.S3.Region, false, st.cfgBusy, tx("S3 区域"))
@@ -1290,15 +1299,12 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 					s.artifactConfigField(c, pal, tx("公开访问地址（可选）"), "https://cdn.example.com", &st.cfgDraft.S3.PublicBaseURL, false, st.cfgBusy, tx("公开访问地址"))
 					s.artifactConfigField(c, pal, tx("前缀（可选）"), "artifacts", &st.cfgDraft.S3.Prefix, false, st.cfgBusy, tx("S3 前缀"))
 				case artifacts.TargetGist:
-					ui.Text(c, tx("发布到 GitHub Gist。令牌需要 gist 权限，只保存在本机钥匙串里。")).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 					s.artifactConfigField(c, pal, tx("API 地址（可选）"), "https://api.github.com", &st.cfgDraft.Gist.APIBaseURL, false, st.cfgBusy, tx("Gist API 地址"))
 					s.artifactConfigField(c, pal, tx("文件名（可选）"), tx("留空按成果标题生成"), &st.cfgDraft.Gist.FileName, false, st.cfgBusy, tx("Gist 文件名"))
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					formField(c, tx("公开 Gist"), tx("不公开的 Gist 也能凭链接查看"), narrowForm(c), func() {
 						toggle(c, &st.cfgDraft.Gist.Public).Label(tx("公开 Gist"))
-						ui.Text(c, tx("公开 Gist")).FontSize(12.5).TextColor(t.Text)
-						ui.Text(c, tx("不公开的 Gist 也能凭链接查看")).FontSize(11.5).TextColor(pal.subtle)
 					})
-					tokenHint := "GitHub Token"
+					tokenHint := tx("需要 gist 权限")
 					if st.cfgDraft.HasGistToken {
 						tokenHint = tx("已保存，留空表示保持不变")
 					}
@@ -1344,10 +1350,8 @@ func (s *Shell) artifactConfigDialog(c *ui.Context, pal *palette) {
 }
 
 func (s *Shell) artifactConfigField(c *ui.Context, pal *palette, label, placeholder string, value *string, secret, disabled bool, aria string) {
-	t := c.Theme()
-	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(t.TextMuted)
-		in := textField(c, pal, value, btnM, !disabled).Label(aria).Placeholder(placeholder)
+	formField(c, label, "", narrowForm(c), func() {
+		in := textField(c, pal, value, btnM, !disabled).Label(aria).Placeholder(placeholder).Grow(1).MinWidth(0)
 		if secret {
 			in.Password()
 		}

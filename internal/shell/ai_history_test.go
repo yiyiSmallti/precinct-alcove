@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,6 +57,37 @@ func TestAIHistorySidebar(t *testing.T) {
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) != log {
 		t.Fatal("source changed")
+	}
+}
+
+// TestAIHistoryWindowResized: the pane goes between the column and over the
+// page as the window's width changes, with its rows, and a long history draws
+// only those in sight.
+func TestAIHistoryWindowResized(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 860)
+	v := taskPage(t, s, t.TempDir())
+	h := &s.history
+	s.mu.Lock()
+	h.scanner = &aivault.Scanner{Home: t.TempDir(), DataDir: s.App.Layout.Root}
+	s.openHistory(v)
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return !h.busy && !h.searching })
+	s.mu.Lock()
+	for i := range 100 {
+		h.hits = append(h.hits, aivault.Hit{Message: -1, Session: aivault.Session{Agent: "codex", ID: fmt.Sprint(i), Title: fmt.Sprintf("会话 %d 号", i)}})
+	}
+	s.mu.Unlock()
+	for _, w := range []int{1280, 1000, 1280} {
+		tt.SetSize(w, 860)
+		tt.Frame()
+		s.mu.Lock()
+		s.sideOf(v).float = true // a narrow window shows it once asked for
+		s.mu.Unlock()
+		tt.Frame()
+		if !tt.HasText("会话 0 号") || tt.HasText("会话 39 号") {
+			t.Fatalf("at %d wide: %v", w, tt.Texts())
+		}
 	}
 }
 

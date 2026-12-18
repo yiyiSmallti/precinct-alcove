@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -71,8 +70,8 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 	busy := u.busy[ref]
 	usable := !busy && !u.detailLoading
 
-	ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Text(c, ref.key).FontSize(13).FontWeight(600).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
+	ui.Row(c).Padding(8, 12, 8, 24).Gap(8).AlignItems(ui.Center).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Text(c, ref.key).FontSize(12.5).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
 		if st := d.StateLabel(); st != "" {
 			tone := "accent"
 			if d.IsClosed() {
@@ -96,21 +95,8 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 	}
 
 	ui.Scroll(c).Key("issue:" + ref.source + ref.target + ref.key).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).Padding(16).Gap(16).Children(func() {
-			ui.Text(c, d.Title).FontSize(16).FontWeight(600).LineHeight(1.4).Selectable()
-			var by []string
-			if d.Repo != "" {
-				by = append(by, d.Repo)
-			}
-			if who := d.Author.Display(); who != "" {
-				by = append(by, fmt.Sprintf(tx("%s 创建"), who))
-			}
-			if !d.UpdatedAt.IsZero() {
-				by = append(by, fmt.Sprintf(tx("%s更新"), issueAge(d.UpdatedAt)))
-			}
-			if len(by) > 0 {
-				ui.Text(c, strings.Join(by, " · ")).FontSize(12).TextColor(t.TextMuted)
-			}
+		ui.Column(c).Padding(20, 24, 32).Gap(16).Children(func() {
+			heading(c, d.Title, headingDetail).LineHeight(1.4).Selectable()
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if button(c, btnPrimary, tx("从 Issue 开任务")).Clicked() {
 					s.startIssueTask(*d, nil, "", "")
@@ -132,56 +118,13 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 				ui.Text(c, u.changeErr).FontSize(12.5).TextColor(t.Danger).Selectable()
 			}
 
-			section := func(title string, body func()) {
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
-					ui.Row(c).Gap(4).Wrap().AlignItems(ui.Center).Children(body)
-				})
-			}
-			section(tx("状态"), func() {
-				opts := make([]pickOption, 0, 4)
-				for _, st := range s.issueStates(d) {
-					opts = append(opts, pickOption{id: st.ID, text: st.Name, on: inIssueState(d, st)})
-				}
-				now := d.StateLabel()
-				if now == "" {
-					now = tx("未知")
-				}
-				s.issuePicker(c, pal, "set-state", tx("改状态"), now, false, usable, opts, "", func(id string) {
-					for _, o := range opts {
-						if o.id == id && !o.on {
-							s.changeIssue(issueStateChange(d.Provider, id))
-						}
-					}
-				})
-			})
-			section(tx("负责人"), func() {
-				for _, a := range d.Assignees {
-					if removableChip(c, pal, "who:"+a.Handle(), a.Display(), tx("移除负责人 ")+a.Display(), usable) {
-						s.changeIssue(issues.UpdateInput{RemoveAssignees: []string{a.Handle()}})
-					}
-				}
-				people := slices.DeleteFunc(slices.Clone(u.detailMeta.Assignees), func(p issues.User) bool { return hasIssueUser(d.Assignees, p) })
-				s.issuePicker(c, pal, "add-who", tx("添加负责人"), tx("添加"), false, usable, userOptions(people, func(issues.User) bool { return false }), tx("使用"), func(id string) {
-					s.changeIssue(issues.UpdateInput{AddAssignees: []string{id}})
-				})
-			})
-			section(tx("标签"), func() {
-				for _, lb := range d.Labels {
-					if removableChip(c, pal, "label:"+lb.Name, lb.Name, tx("移除标签 ")+lb.Name, usable) {
-						s.changeIssue(issues.UpdateInput{RemoveLabels: []string{lb.Name}})
-					}
-				}
-				rest := slices.DeleteFunc(slices.Clone(u.detailMeta.Labels), func(l issues.Label) bool { return hasIssueLabel(d.Labels, l.Name) })
-				s.issuePicker(c, pal, "add-label", tx("添加标签"), tx("添加"), false, usable, labelOptions(rest, func(string) bool { return false }), tx("使用"), func(id string) {
-					s.changeIssue(issues.UpdateInput{AddLabels: []string{id}})
-				})
-			})
+			ui.Column(c).Children(func() { s.issueFacts(c, pal, d, usable) })
 			if u.detailMetaErr != "" {
-				ui.Text(c, u.detailMetaErr).FontSize(11.5).TextColor(t.TextMuted).Selectable()
+				ui.Text(c, u.detailMetaErr).FontSize(12).TextColor(t.TextMuted).Selectable()
 			}
 
-			cardBox(c, pal, cardPlain).Padding(12).Children(func() {
+			ui.Column(c).Gap(8).Children(func() {
+				heading(c, tx("描述"), headingCard)
 				switch {
 				case strings.TrimSpace(d.Body) != "":
 					markdown.View(c, d.Body, pal.md)
@@ -193,12 +136,12 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 			})
 
 			ui.Column(c).Gap(8).Children(func() {
-				ui.Text(c, txn("评论（%d）", max(len(d.Comments), d.CommentsCount))).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
+				heading(c, txn("评论（%d）", max(len(d.Comments), d.CommentsCount)), headingCard)
 				if d.CommentsNote != "" {
 					ui.Text(c, d.CommentsNote).FontSize(11.5).TextColor(t.TextMuted)
 				}
 				for _, cm := range d.Comments {
-					cardBox(c, pal, cardPlain).Key("comment:" + cm.ID).Padding(12).Gap(4).Children(func() {
+					ui.Column(c).Key("comment:"+cm.ID).Padding(12, 0).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							who := cm.Author.Display()
 							if who == "" {
@@ -224,4 +167,58 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 			})
 		})
 	})
+}
+
+// issueFacts are what is set on d, each changed where it stands, and where it
+// comes from.
+func (s *Shell) issueFacts(c *ui.Context, pal *palette, d *issues.Issue, usable bool) {
+	u := &s.issues
+	detailRow(c, pal, tx("状态"), true, func() {
+		opts := make([]pickOption, 0, 4)
+		for _, st := range s.issueStates(d) {
+			opts = append(opts, pickOption{id: st.ID, text: st.Name, on: inIssueState(d, st)})
+		}
+		now := d.StateLabel()
+		if now == "" {
+			now = tx("未知")
+		}
+		s.issuePicker(c, pal, "set-state", tx("改状态"), now, false, usable, opts, "", func(id string) {
+			for _, o := range opts {
+				if o.id == id && !o.on {
+					s.changeIssue(issueStateChange(d.Provider, id))
+				}
+			}
+		})
+	})
+	detailRow(c, pal, tx("负责人"), false, func() {
+		for _, a := range d.Assignees {
+			if removableChip(c, pal, "who:"+a.Handle(), a.Display(), tx("移除负责人 ")+a.Display(), usable) {
+				s.changeIssue(issues.UpdateInput{RemoveAssignees: []string{a.Handle()}})
+			}
+		}
+		people := slices.DeleteFunc(slices.Clone(u.detailMeta.Assignees), func(p issues.User) bool { return hasIssueUser(d.Assignees, p) })
+		s.issuePicker(c, pal, "add-who", tx("添加负责人"), tx("添加"), false, usable, userOptions(people, func(issues.User) bool { return false }), tx("使用"), func(id string) {
+			s.changeIssue(issues.UpdateInput{AddAssignees: []string{id}})
+		})
+	})
+	detailRow(c, pal, tx("标签"), false, func() {
+		for _, lb := range d.Labels {
+			if removableChip(c, pal, "label:"+lb.Name, lb.Name, tx("移除标签 ")+lb.Name, usable) {
+				s.changeIssue(issues.UpdateInput{RemoveLabels: []string{lb.Name}})
+			}
+		}
+		rest := slices.DeleteFunc(slices.Clone(u.detailMeta.Labels), func(l issues.Label) bool { return hasIssueLabel(d.Labels, l.Name) })
+		s.issuePicker(c, pal, "add-label", tx("添加标签"), tx("添加"), false, usable, labelOptions(rest, func(string) bool { return false }), tx("使用"), func(id string) {
+			s.changeIssue(issues.UpdateInput{AddLabels: []string{id}})
+		})
+	})
+	if d.Repo != "" {
+		detailRow(c, pal, tx("仓库"), false, func() { detailText(c, d.Repo).Tooltip(d.Repo) })
+	}
+	if who := d.Author.Display(); who != "" {
+		detailRow(c, pal, tx("作者"), false, func() { detailText(c, who) })
+	}
+	if !d.UpdatedAt.IsZero() {
+		detailRow(c, pal, tx("更新时间"), false, func() { detailText(c, issueAge(d.UpdatedAt)) })
+	}
 }

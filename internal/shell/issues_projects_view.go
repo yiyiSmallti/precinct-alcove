@@ -177,7 +177,7 @@ func (s *Shell) githubProjectsView(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	loading := u.projectsJob.running() || u.openJob.running() || u.tableJob.running()
 
-	ui.Column(c).Padding(0, 16, 8).Gap(8).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Padding(4, 20, 12).Gap(8).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			opts := make([]pickOption, 0, len(p.list))
 			title := tx("选择项目")
@@ -187,20 +187,18 @@ func (s *Shell) githubProjectsView(c *ui.Context, pal *palette) {
 					title = pr.Title
 				}
 			}
-			s.issuePicker(c, pal, "project", tx("选择项目"), title, false, true, opts, "", func(id string) {
+			s.issueFilterPick(c, pal, "project", tx("选择项目"), title, false, opts, "", func(id string) {
 				if id != p.active {
 					s.showGitHubProject(id, 0)
 				}
 			})
 			if p.table != nil {
-				segmentTrack(c, pal, "projects:layout", func() {
-					if segment(c, pal, "table", tx("表格"), tx("表格"), !p.board()) {
-						p.layout = issues.LayoutTable
-					}
-					if segment(c, pal, "board", tx("看板"), tx("看板"), p.board()) {
-						p.layout = issues.LayoutBoard
-					}
-				})
+				if filterPill(c, pal, "table", tx("表格"), !p.board()) {
+					p.layout = issues.LayoutTable
+				}
+				if filterPill(c, pal, "board", tx("看板"), p.board()) {
+					p.layout = issues.LayoutBoard
+				}
 				if isWebPage(p.table.Project.URL) && iconButton(c, pal, icExtLink, tx("在浏览器打开项目"), false).Clicked() {
 					openWebPage(c, p.table.Project.URL)
 				}
@@ -209,9 +207,9 @@ func (s *Shell) githubProjectsView(c *ui.Context, pal *palette) {
 				ui.Spinner(c)
 			}
 			ui.Spacer(c)
-			in := textField(c, pal, &p.ref, btnS, !p.opening).Width(220).Placeholder(tx("粘贴项目网址，或 owner/编号")).Label(tx("项目网址"))
+			in := textField(c, pal, &p.ref, btnM, !p.opening).Width(220).Placeholder(tx("粘贴项目网址，或 owner/编号")).Label(tx("项目网址"))
 			can := strings.TrimSpace(p.ref) != "" && !p.opening
-			if smallUsableButton(c, btnSecondary, tx("打开"), can).Clicked() && can || in.Submitted() {
+			if usableButton(c, btnSecondary, tx("打开"), can).Clicked() && can || in.Submitted() {
 				s.openGitHubProjectRef()
 			}
 		})
@@ -219,9 +217,7 @@ func (s *Shell) githubProjectsView(c *ui.Context, pal *palette) {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
 				for _, v := range p.table.Views {
 					on := v.Number == p.table.SelectedView.Number
-					chip := footChip(c, pal, fmt.Sprintf("view:%d", v.Number), fmt.Sprintf(tx("视图 %s"), v.Name), on)
-					chip.Children(func() { ui.Text(c, v.Name).FontSize(12).SingleLine() })
-					if chip.Clicked() && !on {
+					if filterPill(c, pal, fmt.Sprintf("view:%d", v.Number), v.Name, on) && !on {
 						s.showGitHubProject(p.active, v.Number)
 					}
 				}
@@ -252,11 +248,11 @@ func (s *Shell) githubProjectsView(c *ui.Context, pal *palette) {
 	case p.table == nil && loading:
 		issueLoading(c, tx("正在加载项目…"))
 	case p.table == nil && p.active == "" && p.listed:
-		issueEmpty(c, icBoard, tx("没有找到项目"), tx("这个账号和仓库下没有 GitHub Projects。令牌需要有 project 权限；别人的项目可以在上面粘贴网址打开。"), nil)
+		emptyPage(c, tx("没有找到项目"), tx("这个账号和仓库下没有 GitHub Projects。令牌需要有 project 权限；别人的项目可以在上面粘贴网址打开。"), nil)
 	case p.table == nil:
 		ui.Spacer(c)
 	case len(p.table.Items) == 0:
-		issueEmpty(c, icTable, tx("没有条目"), tx("这个视图里还没有条目。"), nil)
+		emptyPage(c, tx("没有条目"), tx("这个视图里还没有条目。"), nil)
 	case p.board():
 		s.projectBoard(c, pal, p.table)
 	default:
@@ -356,20 +352,22 @@ func (s *Shell) projectTable(c *ui.Context, pal *palette, table *issues.ProjectT
 	t := c.Theme()
 	p := s.issues.project
 	cols := projectColumns(table)
-	width := projectTitleW + projectActW + projectCellW*float32(len(cols)) + 32
+	width := projectTitleW + projectActW + projectCellW*float32(len(cols)) + 40
+	// Its lines go across the sheet, what can be done at their end.
+	width = max(width, s.sheetW(c))
 	ui.ScrollHorizontal(c).Key("project-table").Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(width).MinHeight(0).Children(func() {
-			ui.Row(c).Height(32).Padding(0, 16).AlignItems(ui.Center).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				name := func(text string, w float32) {
-					ui.Text(c, text).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Width(w).Shrink(0).SingleLine().Ellipsis("…")
+			ui.Row(c).Height(32).Padding(0, 20).AlignItems(ui.Center).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				name := func(text string, w float32) ui.Element {
+					return ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).Width(w).Shrink(0).SingleLine().Ellipsis("…")
 				}
 				name(tx("标题"), projectTitleW)
 				for _, f := range cols {
-					name(f.Name, projectCellW)
+					name(f.Name, projectCellW).Padding(0, 8)
 				}
 			})
 			ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).Padding(0, 16, 16).Children(func() {
+				ui.Column(c).Padding(0, 20, 20).Children(func() {
 					left := p.rows
 					for _, g := range projectGroups(table) {
 						if left <= 0 {
@@ -377,8 +375,8 @@ func (s *Shell) projectTable(c *ui.Context, pal *palette, table *issues.ProjectT
 						}
 						if g.title != "" {
 							ui.Row(c).Key("group:" + g.key).Height(36).Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, g.title).FontSize(12.5).FontWeight(600).SingleLine()
-								tag(c, pal, strconv.Itoa(len(g.items)))
+								heading(c, g.title, headingCard).SingleLine()
+								ui.Text(c, strconv.Itoa(len(g.items))).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle)
 							})
 						}
 						for _, it := range g.items[:min(left, len(g.items))] {
@@ -411,13 +409,14 @@ func (s *Shell) projectRow(c *ui.Context, pal *palette, table *issues.ProjectTab
 			ui.Row(c).Key("field:"+f.ID).Width(projectCellW).Padding(0, 8, 0, 0).Shrink(0).AlignItems(ui.Center).Children(func() {
 				switch f.DataType {
 				case "ASSIGNEES", "LABELS", "REPOSITORY":
-					ui.Text(c, projectCell(item, f)).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+					ui.Text(c, projectCell(item, f)).FontSize(12).Padding(0, 8).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 				default:
 					s.projectFieldPicker(c, pal, item, f, usable)
 				}
 			})
 		}
-		ui.Row(c).Width(projectActW).Shrink(0).Gap(4).Children(func() { s.projectItemActions(c, pal, table, item) })
+		ui.Spacer(c)
+		ui.Row(c).Width(projectActW).Shrink(0).Gap(4).Justify(ui.End).Children(func() { s.projectItemActions(c, pal, table, item) })
 	})
 }
 
@@ -492,7 +491,7 @@ func (s *Shell) projectFieldPicker(c *ui.Context, pal *palette, item issues.Proj
 		return
 	}
 	opts = append([]pickOption{{id: "", text: tx("清空"), on: v.Display() == ""}}, opts...)
-	s.issuePicker(c, pal, key, label, text, false, usable, opts, "", func(id string) {
+	s.issueCellPicker(c, pal, key, label, text, usable, opts, func(id string) {
 		if id == "" {
 			s.setProjectField(item.ID, f.ID, nil)
 			return
@@ -533,7 +532,7 @@ func projectFieldValue(f issues.ProjectField, typed string) (*issues.ProjectFiel
 func (s *Shell) projectValueEditor(c *ui.Context, pal *palette, key, label, text string, item issues.ProjectItem, f issues.ProjectField, usable bool) {
 	u := &s.issues
 	p := u.project
-	chip := chipButton(c, pal, "pick:"+key, label, u.pick == key)
+	chip := footChip(c, pal, "pick:"+key, label, u.pick == key)
 	chip.Children(func() { ui.Text(c, text).FontSize(12).SingleLine().Ellipsis("…").MaxWidth(130) })
 	if chip.Clicked() && usable {
 		if u.pick == key {
@@ -577,14 +576,14 @@ func (s *Shell) projectBoard(c *ui.Context, pal *palette, table *issues.ProjectT
 	p := s.issues.project
 	cols, field := issues.BuildProjectBoardColumns(table)
 	if field == nil {
-		ui.Text(c, tx("这个项目没有单选或迭代字段，分不了列，先按表格显示。")).FontSize(12.5).TextColor(t.TextMuted).Padding(8, 16)
+		ui.Text(c, tx("这个项目没有单选或迭代字段，分不了列，先按表格显示。")).FontSize(12.5).TextColor(t.TextMuted).Padding(8, 20)
 		s.projectTable(c, pal, table)
 		return
 	}
 	ui.ScrollHorizontal(c).Key("project-board").Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Row(c).MinHeight(0).Padding(12, 16).Gap(12).AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c).MinHeight(0).Padding(12, 20).Gap(12).AlignItems(ui.Stretch).Children(func() {
 			for _, col := range cols {
-				box := ui.Column(c).Key("column:" + col.Key).Width(280).Shrink(0).MinHeight(0).Padding(8).Gap(8).Radius(radXL).Background(pal.code).Transition(fade)
+				box := ui.Column(c).Key("column:"+col.Key).Width(280).Shrink(0).MinHeight(0).Padding(0, 12, 0, 0).Gap(8).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Transition(fade)
 				if _, over := ui.DragOver[projectCard](box); over {
 					box.Background(pal.selected)
 				}
@@ -592,9 +591,9 @@ func (s *Shell) projectBoard(c *ui.Context, pal *palette, table *issues.ProjectT
 					s.moveProjectCard(card.item, col)
 				}
 				box.Children(func() {
-					ui.Row(c).Padding(0, 4).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, col.Label).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").MinWidth(0)
-						tag(c, pal, strconv.Itoa(len(col.Items)))
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+						heading(c, col.Label, headingCard).SingleLine().Ellipsis("…").MinWidth(0)
+						ui.Text(c, strconv.Itoa(len(col.Items))).FontSize(12).FontFeatures("tnum").TextColor(pal.subtle).Shrink(0)
 					})
 					ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 						ui.Column(c).Gap(8).Children(func() {

@@ -21,17 +21,26 @@ func (s *Shell) issueSourcesPage(c *ui.Context, pal *palette) {
 			return
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(16).Children(func() {
-			ui.Text(c, tx("令牌存在系统的凭据存储里，不写进配置文件。GitHub 和 GitLab 也可以直接用本机 gh、glab 的登录。")).
-				FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.5).Grow(1).MinWidth(0)
+			heading(c, tx("管理来源"), headingDetail).Grow(1).MinWidth(0)
 			if button(c, btnPrimary, tx("添加来源")).Clicked() {
 				s.openNewSourceForm(issues.ProviderGitHub, issues.AuthToken)
 			}
 		})
-		for _, src := range u.sources {
-			cardBox(c, pal, cardPlain).Key("source:"+src.ID).Padding(12, 16).Gap(4).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					tag(c, pal, issues.ProviderLabel(src.Provider))
-					ui.Text(c, src.DisplayName()).FontSize(14).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Column(c).BorderWidth(1, 0).BorderColor(pal.hairline).Children(func() {
+			for i, src := range u.sources {
+				lineRow(c, pal, "source:"+src.ID, i == 0).Padding(8).Children(func() {
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, src.DisplayName()).FontSize(13.5).FontWeight(500).SingleLine().Ellipsis("…")
+						about := issues.ProviderLabel(src.Provider) + " · " + src.EffectiveBaseURL()
+						if src.EffectiveAuthMode() == issues.AuthCLI {
+							info, _ := issues.ProviderMeta(src.Provider)
+							about += fmt.Sprintf(tx(" · 用 %s 的登录"), info.CLIName)
+						}
+						if src.Target != "" {
+							about += " · " + src.Target
+						}
+						ui.Text(c, about).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(about)
+					})
 					if smallButton(c, btnSecondary, tx("编辑")).Clicked() {
 						s.openEditSourceForm(src)
 					}
@@ -43,17 +52,8 @@ func (s *Shell) issueSourcesPage(c *ui.Context, pal *palette) {
 						s.deleteIssueSource(src.ID)
 					}
 				})
-				about := src.EffectiveBaseURL()
-				if src.EffectiveAuthMode() == issues.AuthCLI {
-					info, _ := issues.ProviderMeta(src.Provider)
-					about += fmt.Sprintf(tx(" · 用 %s 的登录"), info.CLIName)
-				}
-				if src.Target != "" {
-					about += " · " + src.Target
-				}
-				ui.Text(c, about).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
-			})
-		}
+			}
+		})
 	})
 }
 
@@ -78,17 +78,15 @@ func (s *Shell) issueSourceFormCard(c *ui.Context, pal *palette, f *issueSourceF
 	if f.id != "" {
 		title = fmt.Sprintf(tx("编辑 %s 来源"), info.Name)
 	}
-	cardBox(c, pal, cardPlain).Key("source-form:" + string(f.provider)).Padding(16).Gap(12).Children(func() {
-		ui.Text(c, title).FontSize(15).FontWeight(600)
+	ui.Column(c).Key("source-form:" + string(f.provider)).Gap(16).Children(func() {
+		heading(c, title, headingDetail)
 
 		if f.id == "" {
 			formField(c, tx("平台"), "", narrow, func() {
 				ui.Row(c).Gap(8).Wrap().Children(func() {
 					for _, p := range issues.Providers {
 						on := f.provider == p.ID
-						chip := chipButton(c, pal, "provider:"+string(p.ID), p.Name, on)
-						chip.Children(func() { ui.Text(c, p.Name).FontSize(12.5).SingleLine() })
-						if chip.Clicked() && !on && usable {
+						if filterPill(c, pal, "provider:"+string(p.ID), p.Name, on) && !on && usable {
 							s.setFormProvider(f, p.ID)
 						}
 					}
@@ -193,8 +191,8 @@ func (s *Shell) issueCreatePage(c *ui.Context, pal *palette, info issues.Provide
 	narrow := narrowForm(c)
 	usable := !f.busy
 	columnPage(c, pal, colW, func() {
-		cardBox(c, pal, cardPlain).Padding(16).Gap(12).Children(func() {
-			ui.Text(c, fmt.Sprintf(tx("新建 %s Issue"), info.Name)).FontSize(15).FontWeight(600)
+		ui.Column(c).Gap(16).Children(func() {
+			heading(c, fmt.Sprintf(tx("新建 %s Issue"), info.Name), headingDetail)
 			formField(c, info.TargetLabel, "", narrow, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 					in := textField(c, pal, &f.target, btnM, usable).Placeholder(info.TargetLabel).Label(info.TargetLabel).Grow(1).MinWidth(0)

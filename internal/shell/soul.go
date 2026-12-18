@@ -61,7 +61,7 @@ func (s *Shell) soulRows(c *ui.Context, pal *palette) {
 			}
 			if s.soul.Custom {
 				if usableButton(c, btnSecondary, tx("恢复默认"), !s.prefs.soulSaving).Clicked() {
-					s.saveSoul("")
+					s.askDefaultSoul(raw, dirty)
 				}
 			}
 			if dirty {
@@ -128,6 +128,23 @@ func (s *Shell) soulPresetRow(c *ui.Context, pal *palette) {
 			}
 		}
 	})
+}
+
+// askDefaultSoul puts the built-in character back. Words the user wrote, saved
+// or still in the editor, are gone then, so it asks; the built-in text saved
+// as the user's own loses nothing.
+func (s *Shell) askDefaultSoul(raw string, dirty bool) {
+	run := func() { s.saveSoul("") }
+	if !dirty && strings.TrimSpace(raw) == strings.TrimSpace(personal.DefaultSoul()) {
+		run()
+		return
+	}
+	s.ask = &askBox{
+		title: tx("恢复默认的身份与气质？"),
+		body:  tx("你写的内容会丢失。这一步不能撤销。"),
+		ok:    tx("恢复默认"),
+		run:   run,
+	}
 }
 
 func (s *Shell) saveSoul(text string) {

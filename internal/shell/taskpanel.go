@@ -219,7 +219,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 	s.mailStuck(c, pal)
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icBoard, pal.done, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
+			emptyState(c, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
 		})
 		return
 	}
@@ -559,7 +559,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 // dropdown, 取消 and moving among its siblings.
 func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTask) {
 	th := c.Theme()
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Text(c, tx("执行者")).FontSize(11.5).TextColor(th.TextMuted)
 		cur := task.Executor
 		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, tx("执行者"), false)
@@ -575,8 +575,18 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 				}
 			}
 		})
-		if smallButton(c, btnSecondary, tx("取消")).Clicked() {
-			s.PanelCancelClick(task.Plugin, task.ID)
+		key := "panel-cancel:" + task.Plugin + "/" + task.ID
+		if s.danger.waiting(key) {
+			ui.Row(c).Key("cancel-sure").Gap(4).Children(func() {
+				if smallButton(c, btnGhost, tx("返回")).Clicked() {
+					s.danger.close()
+				}
+				if smallButton(c, btnDanger, tx("确认取消")).Label(tx("确认取消 ")+task.Title).Clicked() && s.danger.press(key) {
+					s.PanelCancelClick(task.Plugin, task.ID)
+				}
+			})
+		} else if smallButton(c, btnSecondary, tx("取消")).Clicked() {
+			s.danger.press(key)
 		}
 		if smallButton(c, btnGhost, tx("上移")).Clicked() {
 			s.PanelMoveClick(task, -1)

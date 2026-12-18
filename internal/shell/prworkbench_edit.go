@@ -222,7 +222,17 @@ func (s *Shell) prEdit(c *ui.Context, pal *palette, v *wsView, tk *taskView, rea
 			d.pending.Title, d.pending.Body, d.pending.Base = strings.TrimSpace(d.editTitle), d.editIn, strings.TrimSpace(d.editBase)
 		}
 		if smallButton(c, btnGhost, tx("放弃修改")).Clicked() {
-			d.edited, d.tab = nil, ""
+			drop := func() { d.edited, d.tab = nil, "" }
+			if same {
+				drop()
+				return
+			}
+			s.ask = &askBox{
+				title: tx("放弃对这个 PR 的修改？"),
+				body:  tx("改过的标题、说明和目标分支会丢失。"),
+				ok:    tx("放弃修改"),
+				run:   drop,
+			}
 		}
 	})
 	if d.repo.HasLabels() {

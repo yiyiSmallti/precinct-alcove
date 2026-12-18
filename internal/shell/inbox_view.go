@@ -606,7 +606,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	}
 	if len(items) == 0 {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icCheck, pal.done, tx("没有要你处理的事"), tx("审批、提问和失败的运行都会到这里。"), nil)
+			emptyState(c, tx("没有要你处理的事"), tx("审批、提问和失败的运行都会到这里。"), nil)
 		})
 		return
 	}
@@ -615,7 +615,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	if !ok {
 		// A filter with nothing under it: the list says so.
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icInbox, pal.subtle, tx("这一类里没有事"), tx("换一个筛选看看。"), func() {
+			emptyState(c, tx("这一类里没有事"), tx("换一个筛选看看。"), func() {
 				if button(c, btnSecondary, tx("看全部")).Clicked() {
 					s.inboxFilter = ""
 				}

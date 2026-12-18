@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -205,7 +206,7 @@ func (p *sourcePanel) fileActions(c *ui.Context, pal *palette, staged bool, name
 	if staged {
 		icon = icMinus
 	}
-	if len(paths) > 0 && smallIconButton(c, pal, icon, label).Size(btnS.h, btnS.h).Label(tx(sourceLabels[a])+" "+name).Shrink(0).Clicked() {
+	if len(paths) > 0 && smallIconButton(c, pal, icon, label).Label(tx(sourceLabels[a])+" "+name).Shrink(0).Clicked() {
 		p.request(gitops.Request{Action: a, Paths: paths})
 	}
 	if len(discard) > 0 {
@@ -216,14 +217,18 @@ func (p *sourcePanel) fileActions(c *ui.Context, pal *palette, staged bool, name
 		if bulk {
 			title += txn("（%d 个文件）", len(discard))
 		}
-		if smallIconButton(c, pal, icTrash, title).Size(btnS.h, btnS.h).Shrink(0).Clicked() {
+		if smallIconButton(c, pal, icTrash, title).Shrink(0).Clicked() {
 			p.request(gitops.Request{Action: d, Paths: discard})
 		}
 	}
 }
 
 func (p *sourcePanel) enter(st *sideState, f gitops.Change) {
-	if p.busy != "" {
+	if p.afterRead(func(*gitops.Snapshot) {
+		if slices.Contains(p.repo.Changes, f) {
+			p.enter(st, f)
+		}
+	}) || p.busy != "" {
 		return
 	}
 	p.busy = "读取子模块"
@@ -249,7 +254,7 @@ func (p *sourcePanel) enter(st *sideState, f gitops.Change) {
 }
 
 func (p *sourcePanel) preview(title string, read func(context.Context) (string, error)) {
-	if p.busy != "" {
+	if p.afterRead(func(*gitops.Snapshot) { p.preview(title, read) }) || p.busy != "" {
 		return
 	}
 	p.busy = "读取差异"

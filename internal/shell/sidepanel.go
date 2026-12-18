@@ -563,6 +563,9 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 	if st == nil {
 		return
 	}
+	// The switch is drawn before the page is laid out: by last frame's width, a
+	// window made wider would draw the column both over the page and in it.
+	st.narrow = s.sideNarrow(c, v)
 	shown := s.sideShown(v)
 	label := tx("显示右栏")
 	if shown {
@@ -608,6 +611,12 @@ func (s *Shell) sideRoom(c *ui.Context) bool {
 		return false
 	}
 	return s.sheetW(c) >= sideConv+sidePanelW+sideEdgeW
+}
+
+// sideNarrow reports whether the column goes over v's page for want of room
+// beside it.
+func (s *Shell) sideNarrow(c *ui.Context, v *wsView) bool {
+	return v.desk.layout != nil || !s.sideRoom(c)
 }
 
 // sheetW is the width a page's sheet has: the window less its margins, the
@@ -660,7 +669,7 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			s.paneChanged(v.ws.ID)
 		}
 	}()
-	st.narrow = v.desk.layout != nil || !s.sideRoom(c)
+	st.narrow = s.sideNarrow(c, v)
 	s.sideFirstShown(tk, st)
 	// The pull request is the title bar's business as much as the column's,
 	// and the column is folded away while it has nothing in it.

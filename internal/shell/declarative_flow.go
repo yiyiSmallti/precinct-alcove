@@ -56,7 +56,7 @@ func (sec settingsSection) intro() bool {
 func (s *Shell) introPage(c *ui.Context, pal *palette, plugin string, ct sidecar.Contribution, f *settingsForm, hero settingsSection) {
 	t := c.Theme()
 	ui.Column(c).Key(ct.ID).AlignItems(ui.Center).Padding(24, 0).Children(func() {
-		emptyState(c, pluginIcon(plugin), t.Accent, hero.Title, hero.Description, func() {
+		emptyState(c, hero.Title, hero.Description, func() {
 			ui.Column(c).Width(480).MaxWidthPercent(100).Gap(24).Children(func() {
 				if f.err != "" {
 					ui.Text(c, f.err).FontSize(13).TextColor(t.Danger).Selectable()

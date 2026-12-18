@@ -146,7 +146,8 @@ func buildAppearanceLook(ap app.Appearance, dark bool, appDef, editorDef corethe
 		mono: ap.CodeFont, editorFont: orDefault(ap.EditorFont, ap.CodeFont), uiFont: ap.UIFont, chatFont: ap.ChatFont,
 		reduceMotion: ap.ReduceMotion,
 	}
-	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = p.content, p.btn, p.btnHover, p.btnPress
+	// The framework's own fields and drop-downs take the white face textField has.
+	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = p.content, p.card, p.btnHover, p.btnPress
 	t.Border, t.Text, t.TextMuted = hx(n.lineStrong), text, hx(n.ink2)
 	t.Accent, t.AccentText = acc, on
 	t.AccentHover, t.AccentPressed = acc.Mix(black, 0.14), acc.Mix(black, 0.26)

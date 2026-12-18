@@ -111,7 +111,7 @@ func (s *Shell) prConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	if q.Body != "" {
 		liveBox(c, pal, q.Body, false, false)
 	}
-	ui.Row(c).Gap(8).Children(func() {
+	ui.Row(c).Gap(8).Wrap().Children(func() {
 		if smallButton(c, btnSecondary, tx("取消")).Clicked() {
 			d.pending = nil
 		}
