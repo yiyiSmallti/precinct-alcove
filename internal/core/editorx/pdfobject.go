@@ -24,6 +24,7 @@ type (
 	pdfObj   struct {
 		v      any
 		stream []byte
+		gen    int
 	}
 )
 
@@ -280,7 +281,7 @@ func readPDF(ctx context.Context, data []byte) *pdfFile {
 			break
 		}
 		at = pos + 3
-		num, ok := pdfObjNumber(data, pos)
+		num, gen, ok := pdfObjNumber(data, pos)
 		if !ok {
 			continue
 		}
@@ -289,7 +290,7 @@ func readPDF(ctx context.Context, data []byte) *pdfFile {
 		if !ok {
 			break // the end of the file
 		}
-		o := pdfObj{v: v}
+		o := pdfObj{v: v, gen: gen}
 		l.space()
 		if d, isDict := v.(pdfDict); isDict && bytes.HasPrefix(data[min(l.i, len(data)):], []byte("stream")) {
 			from := l.i + len("stream")
@@ -328,7 +329,8 @@ func readPDF(ctx context.Context, data []byte) *pdfFile {
 	return f
 }
 
-func pdfObjNumber(data []byte, pos int) (int, bool) {
+// pdfObjNumber reads "12 0" before the "obj" at pos.
+func pdfObjNumber(data []byte, pos int) (num, gen int, ok bool) {
 	i := pos
 	field := func() (string, bool) {
 		end := i
@@ -342,15 +344,17 @@ func pdfObjNumber(data []byte, pos int) (int, bool) {
 		i = from
 		return string(data[from:end]), from < end
 	}
-	if _, ok := field(); !ok {
-		return 0, false
+	g, ok := field()
+	if !ok {
+		return 0, 0, false
 	}
 	s, ok := field()
 	if !ok {
-		return 0, false
+		return 0, 0, false
 	}
 	n, err := strconv.Atoi(s)
-	return n, err == nil
+	gen, _ = strconv.Atoi(g)
+	return n, gen, err == nil
 }
 
 func (f *pdfFile) trailer(v any) {

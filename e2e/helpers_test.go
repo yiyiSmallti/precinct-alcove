@@ -103,6 +103,10 @@ func waitCardAssigned(t *testing.T, a *app.App, id string) board.Card {
 // Personal workspaces get it beside their plugins' MCP servers.
 const mailAdapterLaunch = "--input-type=commonjs -e // Embedded stdio adapter. The desktop host owns the mailbox."
 
+// pdfAdapterLaunch is how the built-in PDF form tools' adapter starts,
+// beside the mailbox's.
+const pdfAdapterLaunch = "--input-type=commonjs -e // Embedded stdio adapter. The desktop host reads and fills the PDF forms."
+
 // nodeLaunchKind tells the Node launches the standalone tests expect from
 // anything else (dsh, pnpm or an unexpected MCP server).
 func nodeLaunchKind(line, index string) string {
@@ -111,6 +115,8 @@ func nodeLaunchKind(line, index string) string {
 		return "index"
 	case strings.HasPrefix(line, mailAdapterLaunch):
 		return "mail"
+	case strings.HasPrefix(line, pdfAdapterLaunch):
+		return "pdf"
 	}
 	return "other"
 }

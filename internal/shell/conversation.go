@@ -3503,6 +3503,13 @@ func toolVerb(name string) string {
 	if commandTool(name) {
 		return "运行命令"
 	}
+	// However the runtime prefixes its server's name.
+	if _, tool, ok := strings.Cut(name, "alcove_pdf_form_"); ok {
+		if tool == "fill" {
+			return "填写 PDF 表单"
+		}
+		return "读取 PDF 表单"
+	}
 	switch strings.ToLower(name) {
 	case "read", "read_file", "view":
 		return "读取文件"
