@@ -141,7 +141,7 @@ aad    = L("offer") ‖ rid（64 字节 ASCII）‖ sid      （手机发的）
    - 任何一边关闭连接，服务就关掉另一边（`peer_closed`），并删掉会话。要再连就重新从第 1 步要一个。
 5. 电脑的信令连接断了不影响已经在跑的转发会话。
 
-建议的时机（给客户端的，不是服务的要求）：手机先打洞；打洞 3 秒左右没打通，或者事先就知道打不通（检测到 TUN/fake-IP、自己是对称 NAT），就直接要转发。
+建议的时机（给客户端的，不是服务的要求）：手机先打洞；从收到电脑的 `answer` 算起 3 秒左右没打通，就并行要转发。信令和 STUN 本身可能就要几秒，不从开始连接算，但总共不超过 7 秒。走上转发以后，手机隔几秒到几分钟再打几次洞（只打洞，不要转发），打通了就换过去。
 
 ### 7.3 写法：攒批
 
@@ -369,7 +369,7 @@ GET wss://signal.precinct.cloud/v1/group?gid=<gid>
 服务不做 STUN。客户端直接用 Cloudflare 的公共 STUN：`stun.cloudflare.com:3478`（UDP，RFC 5389 Binding）。这个服务本来就跑在 Cloudflare 上，Cloudflare 已经看得到连进来的 IP，用它的 STUN 不会多出一个第三方。
 
 - 电脑：打洞前从打洞用的那个 UDP 套接字发一个 Binding 请求，拿到外部 IPv4 地址和端口，放进 `addrs`。
-- 手机：4G/5G 上 IPv4 多是对称 NAT，STUN 测出的端口对打洞没用；手机只在 Wi-Fi 上做 STUN。IPv6 不需要 STUN（文档 9.4 节）。
+- 手机：同样从打洞用的 UDP 端口发，Wi-Fi 和 4G/5G 都做。iOS 上 STUN 和探测用同一个 POSIX 套接字（Network.framework 不许两个连接共用本地端口），哪个地址先通，就关掉套接字，由 QUIC 接着用这个端口。IPv6 不需要 STUN（文档 9.4 节）。
 - 想判断 NAT 类型，可以从同一个本地端口分别问 `stun.cloudflare.com` 的两个解析结果，比较外部端口。
 
 ## 10. 错误码和限制

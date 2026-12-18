@@ -406,8 +406,9 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 
 // punchDial asks the signaling service at signalURL to reach the desktop
 // whose identity key is pub, punches, and returns the QUIC stream to run
-// the handshake on. Errors are *PunchError.
-func (m *Manager) punchDial(ctx context.Context, signalURL string, pub ed25519.PublicKey) (net.Conn, error) {
+// the handshake on. onAnswer runs when the desktop's addresses are in and
+// the probing starts. Errors are *PunchError.
+func (m *Manager) punchDial(ctx context.Context, signalURL string, pub ed25519.PublicKey, onAnswer func()) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, punchDialTimeout)
 	defer cancel()
 	keys := deriveSignalKeys(pub)
@@ -482,6 +483,7 @@ func (m *Manager) punchDial(ctx context.Context, signalURL string, pub ed25519.P
 		// answer: this one is forged, or the clocks are far apart.
 		return fail(&PunchError{Kind: PunchNoAnswer, Err: err})
 	}
+	onAnswer()
 
 	t := newPunchTargets(targets)
 	stop := sock.watchProbes(sid, t)

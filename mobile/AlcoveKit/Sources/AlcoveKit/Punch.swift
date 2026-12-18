@@ -160,20 +160,36 @@ public struct PunchFailure: Error, Equatable, LocalizedError {
 /// One punch from the phone to a desktop.
 enum Puncher {
     /// Opens a punched QUIC stream to the desktop whose identity key is
-    /// desktopKey, through the signaling service at signalURL.
+    /// desktopKey, through the signaling service at signalURL. onAnswer runs
+    /// when the desktop's addresses are in and the probing starts.
     static func dial(signalURL: String, desktopKey: Data, deviceName: String?,
                      stun: (host: String, port: UInt16) = Signal.stunServer,
-                     timeout: TimeInterval = 12) async throws -> (String, NWStream) {
+                     timeout: TimeInterval = 12,
+                     onAnswer: @Sendable () -> Void = {}) async throws -> (String, NWStream) {
+        let path = await PathInfo.current()
+        guard let sock = PunchSocket.open(via: path.physical) else { throw PunchFailure(.blocked, deviceName: deviceName) }
+        do {
+            let r = try await dial(sock, path, signalURL, desktopKey, deviceName, stun, timeout, onAnswer)
+            await sock.close()
+            return r
+        } catch {
+            await sock.close()
+            throw error
+        }
+    }
+
+    private static func dial(_ sock: PunchSocket, _ path: PathInfo, _ signalURL: String, _ desktopKey: Data, _ deviceName: String?,
+                             _ stun: (host: String, port: UInt16), _ timeout: TimeInterval,
+                             _ onAnswer: @Sendable () -> Void) async throws -> (String, NWStream) {
         let keys = Signal.Keys(desktopKey: desktopKey)
-        let port = UInt16.random(in: 49152...65000)
+        let port = sock.port
         guard let url = Signal.endpoint(signalURL, rid: keys.rid) else { throw PunchFailure(.unreachable) }
 
         // Always probe STUN in parallel with the signaling WebSocket — even
         // on 4G/5G: many carriers use cone NAT, and even behind symmetric
         // NAT giving the desktop our public IPv4 lets it open its own
         // address-restricted cone NAT pinhole toward us.
-        let path = await PathInfo.current()
-        async let localNAT: STUNResult = STUNProbe.run(localPort: port, host: stun.0, port: stun.1, via: path.physical)
+        async let localNAT: STUNResult = STUNProbe.run(sock, host: stun.0, port: stun.1, via: path.physical)
 
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.resume()
@@ -232,18 +248,31 @@ enum Puncher {
         let remote = try keys.open("answer", sid: sid, sealed: sealedAnswer)
         let targets = remote.addrs.filter { targetOK($0) }
 
+        onAnswer()
+
         do {
             let left = max(3, deadline.timeIntervalSinceNow)
+            let end = Date().addingTimeInterval(left)
             let publicV4 = BirthdayPunch.firstPublicIPv4(targets)
             let tryBirthday = publicV4 != nil && (nat.kind == "symmetric" || nat.kind == nil)
-            if !tryBirthday {
-                return try await QUICRace.first(targets, localPort: port, timeout: left, via: path.physical)
-            }
             return try await withThrowingTaskGroup(of: (String, NWStream)?.self) { g in
                 g.addTask {
-                    try? await QUICRace.first(targets, localPort: port, timeout: left, via: path.physical)
+                    // Probes find an address that works, then one QUIC
+                    // connection at a time takes the port over.
+                    let ways = await sock.reach(targets, sid: sid, timeout: left)
+                    guard !ways.isEmpty, !Task.isCancelled else { return nil }
+                    await sock.close()
+                    for (i, addr) in ways.enumerated() {
+                        let rem = end.timeIntervalSinceNow
+                        guard rem > 0, !Task.isCancelled else { return nil }
+                        let last = i == ways.count - 1
+                        if let s = try? await QUICDial.connect(addr, localPort: port, timeout: last ? rem : min(rem, 3), via: path.physical) {
+                            return (addr, s)
+                        }
+                    }
+                    return nil
                 }
-                if let pub = publicV4 {
+                if tryBirthday, let pub = publicV4 {
                     let delayNs: UInt64 = nat.kind == "symmetric" ? 250_000_000 : 800_000_000
                     g.addTask {
                         try? await Task.sleep(nanoseconds: delayNs)
@@ -251,8 +280,8 @@ enum Puncher {
                         guard let winPort = await BirthdayPunch.findPort(
                             host: pub.host, port: pub.port, sid: sid, via: path.physical) else { return nil }
                         guard !Task.isCancelled else { return nil }
-                        let rem = max(1.5, deadline.timeIntervalSinceNow)
-                        return try? await QUICRace.first([pub.addr], localPort: winPort, timeout: rem, via: path.physical)
+                        let rem = max(1.5, end.timeIntervalSinceNow)
+                        return (try? await QUICDial.connect(pub.addr, localPort: winPort, timeout: rem, via: path.physical)).map { (pub.addr, $0) }
                     }
                 }
                 var won: (String, NWStream)?
@@ -265,7 +294,12 @@ enum Puncher {
                 return won
             }
         } catch {
-            var f = PunchFailure.classify(local: nat.kind, remote: remote.nat, vpnLocked: path.vpn && nat.noPath)
+            // Told to the user: whether a VPN lets nothing go around it.
+            var locked = false
+            if path.vpn, nat.kind == "blocked", !Task.isCancelled {
+                locked = await DNS.queryA(Signal.stunHost, server: "223.5.5.5", via: path.physical).noPath
+            }
+            var f = PunchFailure.classify(local: nat.kind, remote: remote.nat, vpnLocked: locked)
             f.deviceName = deviceName
             throw f
         }
@@ -377,9 +411,9 @@ func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ op: @escaping @Sendable
     }
 }
 
-/// QUIC connections to every target from one local port, started 150 ms
-/// apart; the first that comes up wins and the rest are cancelled.
-enum QUICRace {
+/// A QUIC connection to one address from a given local port. One at a time:
+/// Network.framework lets only one connection use a local port.
+enum QUICDial {
     static func parameters(localPort: UInt16, host: String, via: NWInterface?) -> NWParameters {
         let v6 = host.contains(":")
         let q = NWProtocolQUIC.Options(alpn: [Signal.alpn])
@@ -398,29 +432,10 @@ enum QUICRace {
         return p
     }
 
-    static func first(_ targets: [String], localPort: UInt16, timeout: TimeInterval, via: NWInterface? = nil) async throws -> (String, NWStream) {
-        guard !targets.isEmpty else { throw PunchFailure(.noAnswer) }
-        return try await withThrowingTaskGroup(of: (String, NWStream)?.self) { g in
-            for (i, addr) in targets.enumerated() {
-                g.addTask {
-                    if i > 0 { try? await Task.sleep(nanoseconds: UInt64(i) * 150_000_000) }
-                    guard !Task.isCancelled, let (host, port) = splitHostPort(addr),
-                          let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
-                    let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort,
-                                            using: parameters(localPort: localPort, host: host, via: via))
-                    let s = try? await NWStream.start(conn, name: addr, timeout: max(1, timeout - Double(i) * 0.15), failOnWaiting: false)
-                    return s.map { (addr, $0) }
-                }
-            }
-            var won: (String, NWStream)?
-            while let r = try await g.next() {
-                if let r {
-                    if won == nil { won = r; g.cancelAll() } else { r.1.close() }
-                }
-            }
-            guard let won else { throw PunchFailure(.noAnswer) }
-            return won
-        }
+    static func connect(_ addr: String, localPort: UInt16, timeout: TimeInterval, via: NWInterface? = nil) async throws -> NWStream {
+        guard let (host, port) = splitHostPort(addr), let nwPort = NWEndpoint.Port(rawValue: port) else { throw PunchFailure(.noAnswer) }
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: parameters(localPort: localPort, host: host, via: via))
+        return try await NWStream.start(conn, name: addr, timeout: timeout, failOnWaiting: false)
     }
 }
 
@@ -429,42 +444,78 @@ enum QUICRace {
 struct STUNResult: Sendable {
     var mapped: String?
     var kind: String?
-    /// No query could get out except through a VPN: one that lets nothing
-    /// go around it ("include all networks").
-    var noPath = false
 }
 
 enum STUNProbe {
-    /// Asks up to two of the STUN server's IPv4 addresses from localPort.
-    static func run(localPort: UInt16, host: String, port: UInt16, via: NWInterface? = nil) async -> STUNResult {
-        var servers = Array(await resolve(host, via: via).prefix(2))
-        if servers.count < 2, host == Signal.stunHost, port == Signal.stunPort {
+    private enum Event: Sendable {
+        case asked
+        case answer(String?)
+        case enough
+    }
+
+    /// Once one server answered, how long the other may still take: it only
+    /// tells the NAT kind, and the desktop waits for our address meanwhile.
+    static let secondAnswerWait: TimeInterval = 0.4
+    /// Bounds the whole probe, slow DNS included.
+    static let limit: TimeInterval = 3
+
+    /// Asks two STUN servers at once from sock's port: two of host's
+    /// addresses, or host and a secondary one when it has a single address.
+    static func run(_ sock: PunchSocket, host: String, port: UInt16, via: NWInterface? = nil) async -> STUNResult {
+        let (events, sink) = AsyncStream.makeStream(of: Event.self)
+        let primary = Task { await resolve(host, via: via) }
+        let secondary = Task { () -> [String] in
+            guard host == Signal.stunHost, port == Signal.stunPort else { return [] }
             for sec in Signal.secondaryStunHosts {
-                let extra = await resolve(sec, via: via)
-                if let ip = extra.first(where: { !servers.contains($0) }) {
-                    servers.append(ip)
-                    break
+                let ips = await resolve(sec, via: via)
+                if !ips.isEmpty { return ips }
+                if Task.isCancelled { break }
+            }
+            return []
+        }
+        @Sendable func ask(_ server: String?) async {
+            guard let server, !Task.isCancelled else { sink.yield(.answer(nil)); return }
+            sink.yield(.asked)
+            sink.yield(.answer(await sock.stunQuery(server, port)))
+        }
+        var tasks = [
+            Task { await ask(await primary.value.first) },
+            Task {
+                let own = await primary.value
+                if own.count > 1 { await ask(own[1]) } else { await ask(await secondary.value.first { !own.contains($0) }) }
+            },
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(limit * 1e9))
+                sink.yield(.enough)
+            },
+        ]
+        // Tasks, not a group: a group would wait for a getaddrinfo that hangs.
+        defer {
+            sink.finish()
+            primary.cancel()
+            secondary.cancel()
+            for t in tasks { t.cancel() }
+        }
+        var got: [String] = [], left = 2, asked = false
+        loop: for await e in events {
+            switch e {
+            case .asked: asked = true
+            case .enough: break loop
+            case .answer(let a):
+                left -= 1
+                if let a { got.append(a) }
+                if left == 0 { break loop }
+                if got.count == 1 {
+                    tasks.append(Task {
+                        try? await Task.sleep(nanoseconds: UInt64(secondAnswerWait * 1e9))
+                        sink.yield(.enough)
+                    })
                 }
             }
         }
-        guard !servers.isEmpty else { return STUNResult() }
-        var got: [String] = []
-        var noPath = true
-        await withTaskGroup(of: UDPExchange.Outcome<String>.self) { g in
-            for s in servers {
-                g.addTask { await query(localPort: localPort, server: s, port: port, via: via) }
-            }
-            for await r in g {
-                if let v = r.value { got.append(v) }
-                if !r.noPath { noPath = false }
-            }
-        }
-        guard let first = got.first else { return STUNResult(mapped: nil, kind: "blocked", noPath: noPath) }
-        if got.count == 2 {
-            let p0 = splitHostPort(got[0])?.1, p1 = splitHostPort(got[1])?.1
-            return STUNResult(mapped: first, kind: p0 == p1 ? "cone" : "symmetric")
-        }
-        return STUNResult(mapped: first, kind: nil)
+        guard let first = got.first else { return STUNResult(mapped: nil, kind: asked ? "blocked" : nil) }
+        guard got.count == 2 else { return STUNResult(mapped: first, kind: nil) }
+        return STUNResult(mapped: first, kind: splitHostPort(got[0])?.1 == splitHostPort(got[1])?.1 ? "cone" : "symmetric")
     }
 
     /// The STUN server's real IPv4 addresses. A proxy app's fake-IP DNS
@@ -472,7 +523,7 @@ enum STUNProbe {
     /// asked of public DNS servers directly, around the tunnel.
     static func resolve(_ host: String, via: NWInterface? = nil) async -> [String] {
         if IPv4Address(host) != nil { return FakeIP.contains(host) ? [] : [host] }
-        let sys = resolveIPv4(host)
+        let sys = await lookUp(host)
         let real = sys.filter { !FakeIP.contains($0) }
         if !real.isEmpty, real.count == sys.count { return real }
         let raced: [String] = await withTaskGroup(of: [String].self) { g in
@@ -493,6 +544,13 @@ enum STUNProbe {
         // Cloudflare's anycast address for its STUN service (seen
         // 2026-12-10), when every way of asking was intercepted.
         return host == "stun.cloudflare.com" ? ["162.159.207.0"] : real
+    }
+
+    /// resolveIPv4 off the threads Swift tasks run on: it blocks.
+    private static func lookUp(_ host: String) async -> [String] {
+        await withCheckedContinuation { c in
+            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: resolveIPv4(host)) }
+        }
     }
 
     static func resolveIPv4(_ host: String) -> [String] {
@@ -518,15 +576,6 @@ enum STUNProbe {
         }
         return out
     }
-
-    /// One Binding request (sent three times within 1.5 s); the mapped
-    /// address as "a.b.c.d:port".
-    static func query(localPort: UInt16, server: String, port: UInt16, via: NWInterface?) async -> UDPExchange.Outcome<String> {
-        let (req, txid) = STUN.request()
-        return await UDPExchange.run(host: server, port: port, localPort: localPort, via: via, request: req, timeout: 1.5) {
-            STUN.parse($0, txid: txid)
-        }
-    }
 }
 
 /// One UDP request and its answer, around any VPN or proxy tunnel (only
@@ -539,45 +588,47 @@ enum UDPExchange {
         var noPath = false
     }
 
-    static func run<T: Sendable>(host: String, port: UInt16, localPort: UInt16? = nil, via: NWInterface?, request: Data,
+    static func run<T: Sendable>(host: String, port: UInt16, via: NWInterface?, request: Data,
                                  timeout: TimeInterval, parse: @escaping @Sendable (Data) -> T?) async -> Outcome<T> {
         let p = NWParameters.udp
-        if let localPort {
-            p.requiredLocalEndpoint = .hostPort(host: .ipv4(.any), port: NWEndpoint.Port(rawValue: localPort)!)
-            p.allowLocalEndpointReuse = true
-        }
         PathInfo.around(p, host: host, via: via)
         let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: p)
-        let once = Once()
         let ready = Once()
-        return await withCheckedContinuation { (c: CheckedContinuation<Outcome<T>, Never>) in
-            let q = DispatchQueue(label: "alcove.udp")
-            let wentOut = QueueFlag() // touched on q only
-            func finish(_ v: T?) { once.run { conn.cancel(); c.resume(returning: Outcome(value: v, noPath: !wentOut.on)) } }
-            func receive() {
-                conn.receiveMessage { data, _, _, err in
-                    if let data, let r = parse(data) { finish(r); return }
-                    if err != nil { return }
-                    receive()
-                }
-            }
-            conn.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    ready.run {
-                        wentOut.on = true
+        let q = DispatchQueue(label: "alcove.udp")
+        let wentOut = QueueFlag() // touched on q only
+        let box = Waiter<Outcome<T>>()
+        // On q.
+        @Sendable func finish(_ v: T?) { conn.cancel(); box.resume(Outcome(value: v, noPath: !wentOut.on)) }
+        // A task cancelled (another resolver answered first) ends at once:
+        // the group it is in waits for it.
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<Outcome<T>, Never>) in
+                box.set(c)
+                @Sendable func receive() {
+                    conn.receiveMessage { data, _, _, err in
+                        if let data, let r = parse(data) { finish(r); return }
+                        if err != nil { return }
                         receive()
-                        for i in 0..<3 {
-                            q.asyncAfter(deadline: .now() + Double(i) * timeout / 3) { conn.send(content: request, completion: .idempotent) }
-                        }
                     }
-                case .failed, .cancelled: finish(nil)
-                default: break
                 }
+                conn.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        ready.run {
+                            wentOut.on = true
+                            receive()
+                            for i in 0..<3 {
+                                q.asyncAfter(deadline: .now() + Double(i) * timeout / 3) { conn.send(content: request, completion: .idempotent) }
+                            }
+                        }
+                    case .failed, .cancelled: finish(nil)
+                    default: break
+                    }
+                }
+                conn.start(queue: q)
+                q.asyncAfter(deadline: .now() + timeout) { finish(nil) }
             }
-            conn.start(queue: q)
-            q.asyncAfter(deadline: .now() + timeout) { finish(nil) }
-        }
+        } onCancel: { q.async { finish(nil) } }
     }
 }
 

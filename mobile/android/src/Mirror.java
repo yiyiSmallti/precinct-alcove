@@ -135,6 +135,30 @@ final class Mirror {
               }));
   }
 
+  private void watch(Dialog d) {
+    a.query(
+        "terminal.watch",
+        obj("workspaceId", wid, "sessionId", sid, "watch", true),
+        r -> {
+          if (window != d) return;
+          answered = true;
+          watch = r.optLong("watch");
+          draw(r);
+          while (!early.isEmpty()) {
+            JSONObject f = early.remove();
+            if (f.optLong("watch") == watch && f.optLong("seq") > seq) draw(f);
+          }
+        });
+  }
+
+  // Another connection took over: an open terminal goes on over it.
+  void moved() {
+    if (term == null || window == null || !answered) return;
+    answered = false;
+    early.clear();
+    watch(window);
+  }
+
   void terminal() {
     if (window != null) return;
     sid = a.session;
@@ -152,27 +176,14 @@ final class Mirror {
     }
     bar.addView(
         a.pc.control(R.drawable.ic_options, tr("终端设置"), a.MUTED, a.terminalSettings::open), at);
-    JSONObject start = obj("workspaceId", wid, "sessionId", sid, "watch", true),
-        stop = obj("workspaceId", wid, "sessionId", sid, "watch", false);
+    JSONObject stop = obj("workspaceId", wid, "sessionId", sid, "watch", false);
     term =
         a.reader.web(
             new HashSet<>(Arrays.asList("xterm.js", "xterm.css")),
             () -> {
               if (window != d) return;
               restyle();
-              a.query(
-                  "terminal.watch",
-                  start,
-                  r -> {
-                    if (window != d) return;
-                    answered = true;
-                    watch = r.optLong("watch");
-                    draw(r);
-                    while (!early.isEmpty()) {
-                      JSONObject f = early.remove();
-                      if (f.optLong("watch") == watch && f.optLong("seq") > seq) draw(f);
-                    }
-                  });
+              watch(d);
             });
     term.getSettings().setSupportZoom(true);
     term.getSettings().setBuiltInZoomControls(true);

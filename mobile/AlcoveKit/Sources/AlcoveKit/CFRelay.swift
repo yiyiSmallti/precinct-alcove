@@ -35,9 +35,12 @@ extension Signal.Keys {
 }
 
 extension Signal {
-    /// How long a dial lets the punch try alone before it asks for a relay
-    /// too (PROTOCOL.md §7.2).
-    nonisolated(unsafe) public static var relayAfter: TimeInterval = 5
+    /// How long a dial lets the punch try alone, once the desktop answered
+    /// with its addresses, before it asks for a relay too (PROTOCOL.md §7.2).
+    nonisolated(unsafe) public static var relayAfter: TimeInterval = 3
+    /// The longest a dial goes without asking for a relay, however slow the
+    /// signaling and STUN before that answer are.
+    nonisolated(unsafe) public static var relayLimit: TimeInterval = 7
     /// Skips the punch, as if it failed (tests of the relay).
     nonisolated(unsafe) public static var punchDisabled = false
 
@@ -339,33 +342,38 @@ enum RelayDialer {
     }
 }
 
-/// Through the signaling service: a punch first; from Signal.relayAfter on,
-/// or as soon as the punch fails, a relay session in parallel. The first
+/// Through the signaling service: a punch first; Signal.relayAfter after the
+/// desktop's answer (Signal.relayLimit after the start at the latest), or as
+/// soon as the punch fails, a relay session in parallel. The first
 /// connection wins; one that comes up later is closed.
 enum Outside {
     private enum Outcome: Sendable {
         case ok(TransportKind, NWStream)
         case punchFailed(Error)
         case relayFailed(Error)
+        case answered
         case timer
     }
 
     static func dial(signalURL: String, desktopKey: Data, deviceName: String?) async throws -> (TransportKind, NWStream) {
         let (events, sink) = AsyncStream.makeStream(of: Outcome.self)
-        func deliver(_ o: Outcome) {
+        @Sendable func deliver(_ o: Outcome) {
             if case .terminated = sink.yield(o), case .ok(_, let s) = o { s.close() }
         }
-        var tasks: [Task<Void, Never>] = []
+        @Sendable func timer(_ after: TimeInterval) -> Task<Void, Never> {
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(after * 1e9))
+                if !Task.isCancelled { deliver(.timer) }
+            }
+        }
+        var tasks = [timer(Signal.relayLimit)]
         tasks.append(Task {
             do {
                 if Signal.punchDisabled { throw PunchFailure(.symmetric) }
-                let (addr, s) = try await Puncher.dial(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName)
+                let (addr, s) = try await Puncher.dial(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                                                        onAnswer: { deliver(.answered) })
                 deliver(.ok(.punched(addr), s))
             } catch { deliver(.punchFailed(error)) }
-        })
-        tasks.append(Task {
-            try? await Task.sleep(nanoseconds: UInt64(Signal.relayAfter * 1e9))
-            deliver(.timer)
         })
         defer { for t in tasks { t.cancel() } }
         var relayStarted = false, left = 1
@@ -388,6 +396,8 @@ enum Outside {
                 sink.finish()
                 while let rest = await it.next() { if case .ok(_, let s2) = rest { s2.close() } }
                 return (kind, s)
+            case .answered:
+                tasks.append(timer(Signal.relayAfter))
             case .timer:
                 startRelay()
             case .punchFailed(let e):

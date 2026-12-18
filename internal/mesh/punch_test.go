@@ -360,7 +360,7 @@ func TestPunchDialFailures(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	dead := "ws://" + ln.Addr().String()
 	ln.Close()
-	_, err = m.punchDial(ctx, dead, pub)
+	_, err = m.punchDial(ctx, dead, pub, func() {})
 	var pe *PunchError
 	if !errors.As(err, &pe) || pe.Kind != PunchUnreachable {
 		t.Fatalf("dead service: %v", err)
@@ -371,7 +371,7 @@ func TestPunchDialFailures(t *testing.T) {
 
 	sig := signaltest.Start()
 	defer sig.Close()
-	_, err = m.punchDial(ctx, sig.URL, pub)
+	_, err = m.punchDial(ctx, sig.URL, pub, func() {})
 	if !errors.As(err, &pe) || pe.Kind != PunchOffline {
 		t.Fatalf("unregistered desktop: %v", err)
 	}

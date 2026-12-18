@@ -112,6 +112,13 @@ func TestMobilePunch(t *testing.T) {
 		err = fmt.Errorf("%d relay sessions", sessions)
 	}
 	r.step("打洞不通时经 Alcove 中继连接，镜像电脑状态", err, fmt.Sprintf("%d 帧，最大 %d 字节", frames, maxFrame))
+
+	// On the relay, a direct session opens beside it and takes over.
+	snap, err = phone.run(ctx, "go-direct", "--no-direct")
+	if err == nil && snap.Transport.Kind != "punched" {
+		err = fmt.Errorf("transport %s, want punched", snap.Transport.Kind)
+	}
+	r.step("连上中继后再打洞，切到直连，中继会话收掉后照常可用", err, "")
 	t.Setenv("ALCOVE_RELAY_ONLY", "")
 
 	// The desktop turns punching off: the phone is told it is offline.
