@@ -354,6 +354,8 @@ type taskView struct {
 	botTurn            bool // a bot's turn (bot_steps.go): its steps send nothing back
 	overview           taskOverview
 	agentReveal        string // subagent entry to open and scroll to from a request
+	// sideAgents is its subagents' rows in the sidebar (subagent_rows.go).
+	sideAgents sideAgents
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll         ui.ScrollState
