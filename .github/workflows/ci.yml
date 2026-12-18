@@ -136,9 +136,15 @@ jobs:
           name: e2e-report-index
           path: e2e/report/
 
+  # The longest job: two halves side by side (the split is in e2e/dsh.sh).
   dsh-suite:
+    name: dsh-suite (${{ matrix.shard }})
     runs-on: macos-15
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [slow, rest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -174,21 +180,25 @@ jobs:
         env:
           PRECINCT_INDEX_DIR: ${{ github.workspace }}/.deps/precinct-index
         run: bash installer/stage-runtime.sh darwin-arm64
-      - name: Vet and run the dsh suite
+      - name: Vet with the dsh tag
+        if: matrix.shard == 'slow'
+        run: go vet -tags 'e2e dsh' ./...
+      - name: Run the dsh suite
         env:
+          ALCOVE_E2E_DSH_SHARD: ${{ matrix.shard }}
           ALCOVE_E2E_INDEX_BIN: ${{ github.workspace }}/resources/darwin-arm64/runtime/index/bin.js
           ALCOVE_RUNTIME_MODULES: ${{ github.workspace }}/resources/darwin-arm64/runtime/node_modules
           PRECINCT_RUNTIMES_DIR: ${{ github.workspace }}/.deps/precinct-runtimes
           ALCOVE_E2E_REPORT_DIR: ${{ runner.temp }}/alcove-dsh
         run: |
-          go vet -tags 'e2e dsh' ./...
           ALCOVE_E2E_NODE=$(command -v node) bash e2e/dsh.sh
       - name: Bot sandbox e2e (Seatbelt)
+        if: matrix.shard == 'slow'
         run: go test -tags e2e ./e2e/ -run '^TestBotSandbox$' -count=1 -v
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: e2e-report-dsh
+          name: e2e-report-dsh-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/alcove-dsh/*.log
             e2e/report/

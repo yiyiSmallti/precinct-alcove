@@ -1,7 +1,22 @@
 #!/usr/bin/env bash
 # Build the real runtime plugins and dsh archive, generate the old seed,
 # then verify the current Alcove with both e2e tags.
+# ALCOVE_E2E_DSH_SHARD runs half of the suite, for CI: "slow" is the tests
+# named below, "rest" every other one. Unset runs them all.
 set -euo pipefail
+
+# About half of the suite's time. Both shards use this one pattern (-run and
+# -skip), so a new or renamed test lands in "rest" and is never left out.
+slow='^(TestModelTuningDSH|TestPreviewDSH|TestTaskSource|TestAccountMesh|TestStreaming|TestStandalonePlugins)$'
+slow_required="TestPreviewDSH TestModelTuningDSH"
+rest_required="TestBridge TestWebSearchModelDSH TestPreinstallRemoveDSH TestLegacyDSHResume"
+shard=${ALCOVE_E2E_DSH_SHARD:-}
+case "$shard" in
+  "") select=(-run .) required="$slow_required $rest_required" ;;
+  slow) select=(-run "$slow") required=$slow_required ;;
+  rest) select=(-skip "$slow") required=$rest_required ;;
+  *) echo "unknown ALCOVE_E2E_DSH_SHARD: $shard (slow or rest)" >&2; exit 2 ;;
+esac
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 runtimes=$(cd "${PRECINCT_RUNTIMES_DIR:?set PRECINCT_RUNTIMES_DIR to precinct-runtimes}" && pwd)
@@ -46,7 +61,8 @@ for provider in pi codex dsh; do
   export "$var=${packages[0]}"
 done
 
-if [ -z "${ALCOVE_E2E_LEGACY_SEED:-}" ]; then
+# Only TestLegacyDSHResume, in "rest", reads the seed.
+if [ "$shard" != slow ] && [ -z "${ALCOVE_E2E_LEGACY_SEED:-}" ]; then
   git -C "$root" worktree add --detach "$legacy" 841ae3e14adbbfd8afb2422f4976dad399683ddc
   # Only the historical host requires pnpm. Use a short private prefix.
   npm install --prefix "$work/seed-tools" --no-audit --no-fund pnpm@10.28.0
@@ -59,16 +75,18 @@ if [ -z "${ALCOVE_E2E_LEGACY_SEED:-}" ]; then
     go test -tags e2e ./e2e -count=1 -timeout=10m -run '^TestSeedLegacyDSH$' -v
   ) 2>&1 | tee "$report_dir/legacy-seed.log"
 fi
-test -s "$ALCOVE_E2E_LEGACY_SEED/manifest.json"
-test -d "$ALCOVE_E2E_LEGACY_SEED/workspace"
+if [ "$shard" != slow ]; then
+  test -s "$ALCOVE_E2E_LEGACY_SEED/manifest.json"
+  test -d "$ALCOVE_E2E_LEGACY_SEED/workspace"
+fi
 (
   cd "$root"
   ROOT="$root" W="$work"
   source e2e/device-env.sh
   device_path
-  go test -tags 'e2e dsh' ./e2e -count=1 -timeout=30m -v
+  go test -tags 'e2e dsh' ./e2e -count=1 -timeout=30m -v "${select[@]}"
 ) 2>&1 | tee "$report_dir/dsh-suite.log"
-for test_name in TestBridge TestPreviewDSH TestWebSearchModelDSH TestModelTuningDSH TestPreinstallRemoveDSH TestLegacyDSHResume; do
+for test_name in $required; do
   grep -q "^--- PASS: $test_name " "$report_dir/dsh-suite.log" ||
     { echo "required $test_name did not pass" >&2; exit 1; }
 done

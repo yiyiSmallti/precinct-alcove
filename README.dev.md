@@ -43,7 +43,7 @@ bash e2e/org.sh
 PRECINCT_RUNTIMES_DIR="$(cd ../precinct-runtimes && pwd)" bash e2e/dsh.sh
 ```
 
-脚本构建 pi、codex、dsh 的 tgz 和对应 macOS 架构的 dsh 归档，解包后生成运行该归档的本机命令。随后从 `841ae3e` 的临时 worktree 生成旧会话，运行 `go test -tags 'e2e dsh'` 并检查两条升级验收均通过。可设置 `ALCOVE_E2E_LEGACY_SEED` 复用一份已生成的种子。工作区路径必须与生成时相同。测试复制 `data/`，沿用种子登记的工作区绝对路径。
+脚本构建 pi、codex、dsh 的 tgz 和对应 macOS 架构的 dsh 归档，解包后生成运行该归档的本机命令。随后从 `841ae3e` 的临时 worktree 生成旧会话，运行 `go test -tags 'e2e dsh'` 并检查两条升级验收均通过。CI 用 `ALCOVE_E2E_DSH_SHARD` 把它分成 `slow` 和 `rest` 两份并行跑，不设就全跑。可设置 `ALCOVE_E2E_LEGACY_SEED` 复用一份已生成的种子。工作区路径必须与生成时相同。测试复制 `data/`，沿用种子登记的工作区绝对路径。
 
 已有构件时也可用下面的命令。插件文件保持 npm pack 生成的原名，`ALCOVE_E2E_DSH_COMMAND` 要指向可执行文件。
 
