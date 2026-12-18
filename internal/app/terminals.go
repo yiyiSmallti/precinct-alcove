@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -159,10 +160,12 @@ func (a *App) BroadcastTerminalStateChanged(reason string) {
 }
 
 // NotifyTerminalFrame pushes one Mirror VT frame to a watching remote peer,
-// returning false if the peer has no active inbound connection.
+// returning false if the peer has no active inbound connection. Images
+// stay here: a peer's frames carry the cells only (termimage.StripKitty).
 func (a *App) NotifyTerminalFrame(peerID string, frame mesh.TerminalFramePush) bool {
 	if a.Mesh == nil {
 		return false
 	}
+	frame.Data = termimage.StripKitty(frame.Data)
 	return a.Mesh.NotifyPeer(peerID, mesh.NotifyTerminalFrame, frame)
 }
