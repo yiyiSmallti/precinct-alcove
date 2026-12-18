@@ -332,7 +332,7 @@ func (s *Shell) overviewOutputs(c *ui.Context, pal *palette, v *wsView, tk *task
 	overviewHeading(c, pal, title, func() {
 		// The total uses exactly the counts in the Changes tab, even
 		// outside a repository.
-		r := ui.Row(c).Key("overview:changes").Gap(4).AlignItems(ui.Center).Padding(2, 4).Radius(radM).
+		r := ui.Row(c).Key("overview:changes").Height(hitMin).Gap(4).AlignItems(ui.Center).Padding(0, 4).Radius(radM).
 			Cursor(ui.CursorPointer).Focusable().Label(tx("查看任务改动")).Tooltip(tx("查看文件差异")).Transition(fade)
 		if r.Hovered() {
 			r.Background(pal.hover)
@@ -778,7 +778,7 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry,
 // ink of crumbs, the text's own ink under the pointer.
 func crumbLink(c *ui.Context, pal *palette, text, label string, fn func()) {
 	t := c.Theme()
-	r := ui.Row(c).Key("crumb:" + label).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(text).Shrink(1).MinWidth(0).MaxWidth(240).Transition(fade)
+	r := ui.Row(c).Key("crumb:" + label).Height(hitMin).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(text).Shrink(1).MinWidth(0).MaxWidth(240).Transition(fade)
 	ink := t.TextMuted
 	if r.Hovered() {
 		ink = t.Text

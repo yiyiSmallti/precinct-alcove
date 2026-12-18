@@ -151,7 +151,7 @@ func (q *searchState) layRows() []searchRow {
 
 // searchFlag is a small switch in the search's line.
 func searchFlag(c *ui.Context, pal *palette, text, label string, on *bool) bool {
-	b := ui.Row(c).Size(22, 22).AlignItems(ui.Center).Justify(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Shrink(0).Transition(fade)
+	b := ui.Row(c).Size(hitMin, hitMin).Margin(-1).AlignItems(ui.Center).Justify(ui.Center).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Shrink(0).Transition(fade)
 	col := c.Theme().TextMuted
 	switch {
 	case *on:

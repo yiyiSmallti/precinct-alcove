@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -98,6 +99,12 @@ func TestPortsPanelShowsPortsAndActions(t *testing.T) {
 	if len(opened) != 1 || opened[0] != "http://127.0.0.1:3000" {
 		t.Fatalf("opened %v, want the workspace port's URL", opened)
 	}
+
+	if err := tt.Click("打开端口 3000"); err != nil {
+		t.Fatalf("the port itself does not open: %v", err)
+	}
+	// A test has no browser to open it in, which the shell says.
+	until(t, tt, s, func() bool { return strings.HasPrefix(s.notice, "打不开内置浏览器") })
 
 	if err := tt.Click("详情"); err != nil {
 		t.Fatalf("no details button: %v", err)

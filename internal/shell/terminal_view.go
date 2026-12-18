@@ -442,7 +442,7 @@ func (s *Shell) replyingLine(c *ui.Context, pal *palette, tk *taskView) {
 	t := c.Theme()
 	key := "replying"
 	open := tk.open[key]
-	r := ui.Row(c).Key(key).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("正在回复"))
+	r := reach(ui.Row(c).Key(key), 18).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("正在回复"))
 	r.Children(func() {
 		ui.Spinner(c).Size(12, 12).TextColor(pal.running)
 		ui.Text(c, tx("正在回复…")).FontSize(13).TextColor(t.TextMuted)

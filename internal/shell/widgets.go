@@ -128,10 +128,28 @@ func iconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) 
 	return b
 }
 
-// smallIconButton is a 22-DIP icon button beside a section's title.
+// hitMin is the least height (and an icon's least width) of what takes a
+// click.
+const hitMin float32 = 24
+
+// rowEnd is what stands at the right of a row that wraps: it moves to the
+// next line whole when the row is too narrow, and breaks up only when it has
+// a line of its own and still does not fit.
+func rowEnd(c *ui.Context, key string) ui.Element {
+	return ui.Row(c).Key(key).Margin(0, 0, 0, ui.Auto).Wrap().Justify(ui.End).AlignItems(ui.Center)
+}
+
+// reach gives e, drawn shown high, the height a click needs without moving
+// what stands around it: the extra lies over the gaps of its row.
+func reach(e ui.Element, shown float32) ui.Element {
+	return e.Height(hitMin).Margin(-(hitMin-shown)/2, 0)
+}
+
+// smallIconButton is an icon button beside a section's title: hitMin square,
+// in the room of a 22-DIP one.
 func smallIconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string) ui.Element {
 	t := c.Theme()
-	b := ui.Row(c).Size(22, 22).AlignItems(ui.Center).Justify(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Transition(fade)
+	b := ui.Row(c).Size(hitMin, hitMin).Margin(-1).AlignItems(ui.Center).Justify(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Transition(fade)
 	col := t.TextMuted
 	if b.Hovered() {
 		b.Background(pal.hover)
@@ -308,7 +326,7 @@ func headMeta(c *ui.Context, pal *palette, text string) {
 // the muted ink, lit under the pointer when it leads back.
 func pageCrumb(c *ui.Context, pal *palette, p crumb) {
 	t := c.Theme()
-	r := ui.Row(c).Key("crumb:" + p.label).Shrink(1).MinWidth(0).MaxWidth(240)
+	r := ui.Row(c).Key("crumb:" + p.label).MinHeight(hitMin).AlignItems(ui.Center).Shrink(1).MinWidth(0).MaxWidth(240)
 	ink := t.TextMuted
 	if p.open != nil {
 		r.Cursor(ui.CursorPointer).Focusable().Label(p.label).Transition(fade)
