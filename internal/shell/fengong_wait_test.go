@@ -75,6 +75,9 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 		t.Fatalf("waiting child was counted as running: %v", tt.Texts())
 	}
 	clickLine(t, tt, "交给 2 个子代理")
+	s.mu.Lock()
+	v.tasks["chat-fg"].sideAgents.folded = true // the sidebar names it too
+	s.mu.Unlock()
 	tt.Frame()
 	if tt.HasText("子代理 sub-b") {
 		t.Fatalf("manual fold did not hide child: %v", tt.Texts())

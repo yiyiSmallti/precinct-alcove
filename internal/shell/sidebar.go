@@ -738,6 +738,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 	if detail {
 		rowH += 16
 	}
+	agents := s.sideAgentRows(c, v, tk, row.status)
 	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(rowH).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
 	s.sideRowSeen(r)
@@ -767,6 +768,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 			name().Grow(1)
 		}
 		s.spaceTaskBadge(c, pal, tk)
+		s.sideAgentToggle(c, pal, tk, agents)
 		s.executionMenu(c, pal, v, tk, row.series)
 		// Signs at the row's end in one column: the pin, then the mark of
 		// how it is going when that needs a look (running, 等你, 出错,
@@ -789,6 +791,7 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 	if r.Clicked() {
 		s.openTask(v, id)
 	}
+	s.sideAgentList(c, pal, v, tk, agents, indent)
 }
 
 // underPlugins reports whether the page shown is the unified 插件 page, the
