@@ -16,6 +16,12 @@ type BotMemoryPolicy struct {
 	Roots  []string
 	Own    string
 	Shared bool
+	// Sealed are folders a brain never reads whatever Shared says (Alcove's
+	// data folder), Reads the folders inside them it still reads but never
+	// writes (its plugins' packages and skills). Index enforces both; they
+	// are set only for an Index brain.
+	Sealed []string
+	Reads  []string
 }
 
 func (memory BotMemoryPolicy) Enabled() bool {
@@ -23,7 +29,8 @@ func (memory BotMemoryPolicy) Enabled() bool {
 }
 
 func (memory BotMemoryPolicy) equal(other BotMemoryPolicy) bool {
-	return memory.Own == other.Own && memory.Shared == other.Shared && slices.Equal(memory.Roots, other.Roots)
+	return memory.Own == other.Own && memory.Shared == other.Shared && slices.Equal(memory.Roots, other.Roots) &&
+		slices.Equal(memory.Sealed, other.Sealed) && slices.Equal(memory.Reads, other.Reads)
 }
 
 const (
@@ -31,11 +38,14 @@ const (
 	memoryReadEnv = "ALCOVE_READONLY_DIRS"
 	memoryOwnEnv  = "ALCOVE_BOT_MEMORY_HOME"
 	memoryOSEnv   = "ALCOVE_BOT_MEMORY_SANDBOX"
+	sealedEnv     = "ALCOVE_SEALED_DIRS"
+	readDirsEnv   = "ALCOVE_READ_DIRS"
 )
 
 func botMemoryEnv(key string) bool {
 	return strings.EqualFold(key, memoryDenyEnv) || strings.EqualFold(key, memoryReadEnv) ||
-		strings.EqualFold(key, memoryOwnEnv) || strings.EqualFold(key, memoryOSEnv)
+		strings.EqualFold(key, memoryOwnEnv) || strings.EqualFold(key, memoryOSEnv) ||
+		strings.EqualFold(key, sealedEnv) || strings.EqualFold(key, readDirsEnv)
 }
 
 func (memory BotMemoryPolicy) env() []string {
@@ -43,7 +53,12 @@ func (memory BotMemoryPolicy) env() []string {
 	if memory.Shared {
 		key = memoryReadEnv
 	}
-	return []string{key + "=" + strings.Join(memory.Roots, string(os.PathListSeparator)), memoryOwnEnv + "=" + memory.Own}
+	list := func(dirs []string) string { return strings.Join(dirs, string(os.PathListSeparator)) }
+	env := []string{key + "=" + list(memory.Roots), memoryOwnEnv + "=" + memory.Own}
+	if len(memory.Sealed) > 0 {
+		env = append(env, sealedEnv+"="+list(memory.Sealed), readDirsEnv+"="+list(memory.Reads))
+	}
+	return env
 }
 
 func runtimeCommand(spec LaunchSpec) (*exec.Cmd, error) {

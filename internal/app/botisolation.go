@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -12,9 +13,10 @@ import (
 type botExecutorKey struct{}
 
 // botBrainRoots are the folders bots think in: Index's, the organisation's
-// Index's and bots', and the contacts'. The runtime keeps its own folder
+// Index's and bots', and the owner's bots'. The runtime keeps its own folder
 // open, and of the roots inside it (bot-org/bots for the organisation's
-// Index) none.
+// Index) none. An Index brain is also sealed off from the rest of Alcove's
+// data folder (sealBrain).
 func (a *App) botBrainRoots() []string {
 	root := a.Layout.Root
 	return []string{filepath.Join(root, "bot"), filepath.Join(root, OrgBotDir), filepath.Join(root, OrgBotDir, "bots"), filepath.Join(root, "bots")}
@@ -65,4 +67,26 @@ func (a *App) checkBotWorkspace(ctx context.Context, dir string) error {
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// sealBrain keeps an Index brain with a folder of its own out of the rest
+// of Alcove's data folder, in either memory mode: the owner's conversations
+// with every bot and task, the settings, the control socket's token (ADR
+// 0012 第 5 节). It still reads, never writes, the packages of the plugins
+// it runs (their MCP servers' code), their skill folders, and the personal
+// home it is given.
+func (a *App) sealBrain(memory alrt.BotMemoryPolicy, kind string, reads ...string) alrt.BotMemoryPolicy {
+	if memory.Own == "" || kind != alrt.KindIndex {
+		return memory
+	}
+	memory.Sealed = []string{a.Layout.Root}
+	memory.Reads = nil
+	for _, list := range reads {
+		for _, dir := range filepath.SplitList(list) {
+			if dir != "" && filepath.IsAbs(dir) && !slices.Contains(memory.Reads, dir) {
+				memory.Reads = append(memory.Reads, dir)
+			}
+		}
+	}
+	return memory
 }

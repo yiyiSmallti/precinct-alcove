@@ -77,7 +77,7 @@ func TestBotMakerFindings(t *testing.T) {
 			t.Fatalf("build %s: %v\n%s", sandbox.InitBinary, err, out)
 		}
 	}
-	r := &report{t: t, title: "造 bot：alcove#116 遗留意见（沙盒工具目录、确认页上的草稿再生成、编码工作区历史分叉、维护保留编码出处）", file: "botmaker-findings.md"}
+	r := &report{t: t, title: "造 bot：alcove#116 遗留意见（沙盒工具目录、确认页上的草稿再生成、编码工作区历史分叉、维护保留编码出处、技能来源变了）", file: "botmaker-findings.md"}
 	defer func() {
 		deviceReport(r, work, fmt.Sprintf("%s/%s · %s\n\n复现：`go test -tags e2e ./e2e -run '^TestBotMakerFindings$' -count=1 -v`。宿主的 bots.make 直接按造 bot 大脑的调用方式驱动（不经模型，用例全是沙盒里的脚本用例）；编码 bot 的交付用草稿工作区里的一次提交模拟。",
 			runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), false)
@@ -327,5 +327,77 @@ func TestBotMakerFindings(t *testing.T) {
 			err = fmt.Errorf("v%d .coded.json %q", installed.Version, coded)
 		}
 		r.step("第二次交付取回、试跑全过，确认后更新到第 2 版；.coded.json 记着两个交付的脚本", err, fmt.Sprintf("v%d；.coded.json %s", installed.Version, strings.Join(strings.Fields(string(coded)), "")))
+	}
+
+	// 5. The owner changes a skill the bot copied whole: 维护 says so, and
+	// the check holds the regenerated skill to the source again.
+	src := filepath.Join(work, "owner-skills", "weekly")
+	put := func(rel, body string) {
+		if werr := os.MkdirAll(filepath.Dir(filepath.Join(src, rel)), 0o755); werr != nil {
+			t.Fatal(werr)
+		}
+		if werr := os.WriteFile(filepath.Join(src, rel), []byte(body), 0o644); werr != nil {
+			t.Fatal(werr)
+		}
+	}
+	put("SKILL.md", "---\nname: weekly\ndescription: 写周报\n---\n\n按 [模板](templates/week.md) 写。\n")
+	put("templates/week.md", "## 本周\n")
+	var installed bots.Bot
+	_, err = make_(map[string]any{"op": "spec", "id": "weekly", "spec": "## 目的\n周报", "bot_json": def("weekly", "周报", []string{"memory_read"}), "soul": "你是周报。"})
+	if err == nil {
+		err = confirmSpec()
+	}
+	if err == nil {
+		_, err = make_(map[string]any{"op": "generate", "id": "weekly", "files": hello, "skills_from": map[string]string{"weekly": src}})
+	}
+	if err == nil {
+		err = waitStage("weekly", bots.StageProposed)
+	}
+	if err == nil {
+		installed, err = confirmPage("weekly")
+	}
+	from, _ := os.ReadFile(filepath.Join(installed.Dir, ".skills-from.json"))
+	if err == nil && !strings.Contains(string(from), src) {
+		err = fmt.Errorf(".skills-from.json %q", from)
+	}
+	r.step("用 skills_from 整个复制了主人的技能、确认加为联系人：装好的 bot 记下每个技能的来源（.skills-from.json）", err, strings.Join(strings.Fields(string(from)), ""))
+	if err == nil {
+		put("templates/month.md", "## 本月\n")
+		put("templates/week.md", "## 本周\n## 下周\n")
+		var res map[string]any
+		res, err = make_(map[string]any{"op": "open", "id": "weekly"})
+		gaps, _ := json.Marshal(res["gaps"])
+		if err == nil && (!strings.Contains(string(gaps), "多了 templates/month.md") || !strings.Contains(string(gaps), "改了 templates/week.md") || stage("weekly").SkillSources["weekly"] != src) {
+			err = fmt.Errorf("gaps %s; sources %v", gaps, stage("weekly").SkillSources)
+		}
+		r.step("主人之后在本机改了这个技能（加了一个文件、改了一个）：维护时 op=open 的 gaps 说出多了哪个、改了哪个，草稿带着来源", err, string(gaps))
+	}
+	if err == nil {
+		_, err = make_(map[string]any{"op": "spec", "id": "weekly", "spec": "## 目的\n周报\n\n## 第 2 版\n口气短一点。", "bot_json": def("weekly", "周报", []string{"memory_read"}), "soul": "你是周报，说话简短。"})
+		if err == nil {
+			err = confirmSpec()
+		}
+		var res map[string]any
+		if err == nil {
+			res, err = make_(map[string]any{"op": "generate", "id": "weekly"})
+		}
+		if err == nil && (stage("weekly").Stage == bots.StageTrial || !strings.Contains(checkOf(res), "templates/month.md")) {
+			err = fmt.Errorf("stage %s check %s", stage("weekly").Stage, checkOf(res))
+		}
+		r.step("不跟上就再生成：检查不过，说技能少了来源里新加的文件", err, checkOf(res))
+		if err == nil {
+			res, err = make_(map[string]any{"op": "generate", "id": "weekly", "skills_from": map[string]string{"weekly": src}})
+			if err == nil {
+				err = waitStage("weekly", bots.StageProposed)
+			}
+			if err == nil {
+				installed, err = confirmPage("weekly")
+			}
+			added, changed := bots.SkillDrift(src, filepath.Join(installed.Dir, "skills", "weekly"))
+			if err == nil && len(added)+len(changed) > 0 {
+				err = fmt.Errorf("after re-copy: added %v changed %v", added, changed)
+			}
+			r.step("skills_from 重新复制后检查通过、试跑全过，确认后装好的技能和主人本机的一样", err, fmt.Sprintf("v%d", installed.Version))
+		}
 	}
 }
