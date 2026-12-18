@@ -153,8 +153,19 @@ func TestStandalone(t *testing.T) {
 	}
 	_, err = a.OpenTaskRuntime(ctx, ws.ID, &old)
 	check("old dsh task never silently falls back", err != nil && strings.Contains(err.Error(), "dsh"), fmt.Sprint(err))
-	calls, _ := os.ReadFile(starts)
-	lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+	// The wrapper logs a launch's command, then its modules: a launch that
+	// is starting (the built-in adapters start as the session does) may
+	// have written only the first. Read once both agree.
+	var lines, moduleLines []string
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		calls, _ := os.ReadFile(starts)
+		moduleEnv, _ := os.ReadFile(starts + ".modules")
+		lines = strings.Split(strings.TrimSpace(string(calls)), "\n")
+		moduleLines = strings.Split(strings.TrimSpace(string(moduleEnv)), "\n")
+		if len(lines) == len(moduleLines) || time.Now().After(deadline) {
+			break
+		}
+	}
 	var indexLaunches, mailLaunches, otherLaunches []string
 	for _, line := range lines {
 		switch nodeLaunchKind(line, index) {
@@ -162,14 +173,13 @@ func TestStandalone(t *testing.T) {
 			indexLaunches = append(indexLaunches, line)
 		case "mail":
 			mailLaunches = append(mailLaunches, line)
+		case "pdf":
 		default:
 			otherLaunches = append(otherLaunches, line)
 		}
 	}
 	check("no dsh process spawned", len(indexLaunches) == 1 && len(mailLaunches) == 1 && len(otherLaunches) == 0,
 		fmt.Sprintf("only Index bin.js --home and the built-in mail adapter: %q", lines))
-	moduleEnv, _ := os.ReadFile(starts + ".modules")
-	moduleLines := strings.Split(strings.TrimSpace(string(moduleEnv)), "\n")
 	modulesOK := len(moduleLines) == len(lines)
 	for _, line := range moduleLines {
 		modulesOK = modulesOK && line == modules

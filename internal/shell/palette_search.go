@@ -182,7 +182,8 @@ func (s *Shell) paletteDestinations() []command {
 		}
 		out = append(out, command{source: "issue", key: "issue:" + it.ID, title: it.Title, sub: "Issue #" + p.IssueID + " · " + p.Repo, alias: p.ProjectID + " " + p.TicketID, icon: icBoard, run: func() {
 			s.page, s.taskSel = PageTasks, "b:"+it.ID
-			s.panelFilter, s.botFilter, s.boardWS, s.boardSearch = "", "", "", it.ID
+			s.clearBoardFilters()
+			s.boardSearch = it.ID
 		}})
 	}
 	for _, w := range s.workspaces {

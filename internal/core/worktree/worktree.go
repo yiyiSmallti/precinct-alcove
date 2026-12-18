@@ -32,6 +32,15 @@ type Info struct {
 	// Placed is set on a task's checkout Alcove made in a folder the settings
 	// chose, rather than straight under the data directory's own.
 	Placed bool `json:"placed,omitempty"`
+	// Stack is the task this one stacks on, while it does.
+	Stack *Stack `json:"stack,omitempty"`
+}
+
+// Stack is the layer a stacked task stands on: the task, and its branch the
+// task started from and its pull request goes to.
+type Stack struct {
+	Task   string `json:"task"`
+	Branch string `json:"branch"`
 }
 
 // Dir is the directory the task process runs in.

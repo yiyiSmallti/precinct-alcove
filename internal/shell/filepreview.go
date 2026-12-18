@@ -46,6 +46,8 @@ type filePreviewState struct {
 	opening bool
 	// pdfFind is the search in a PDF.
 	pdfFind *pdfFindState
+	// pdfForm is the form of a PDF, nil until it has been looked for.
+	pdfForm *pdfFormState
 }
 
 // end ends what the tab has running.
@@ -58,6 +60,9 @@ func (fp *filePreviewState) end() {
 	}
 	if fp.pdfFind != nil {
 		fp.pdfFind.end()
+	}
+	if fp.pdfForm != nil {
+		fp.pdfForm.end()
 	}
 }
 
@@ -396,6 +401,7 @@ func (s *Shell) filePreviewBody(c *ui.Context, pal *palette, v *wsView, tk *task
 		}
 		if !fp.plugin && !fp.starting && fp.meta.Kind == filepreview.KindPDF {
 			s.pdfFindBar(c, pal, v, fp)
+			s.pdfFormBar(c, pal, v, fp)
 		}
 		if s.extensionPreviewEditor(v, fp) == nil {
 			s.blameBar(c, pal, v, fp)

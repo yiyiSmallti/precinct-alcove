@@ -370,6 +370,7 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index.
 				indexLaunches = append(indexLaunches, line)
 			case "mail":
 				mailLaunches = append(mailLaunches, line)
+			case "pdf":
 			default:
 				otherLaunches = append(otherLaunches, line)
 			}

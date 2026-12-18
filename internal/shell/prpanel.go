@@ -51,6 +51,7 @@ type prState struct {
 	err     string
 	every   time.Duration
 	wake    *time.Timer
+	restack restackState
 }
 
 // prLocal reports whether the session's pull request is this computer's to
