@@ -73,7 +73,7 @@ func flipSwitch(t *testing.T, s *Shell, tt *ui.Tester, label string) {
 	}
 	was := read()
 	var r ui.Rect
-	for range 2 {
+	for range 5 {
 		var ok bool
 		if r, ok = tt.Find(label); !ok {
 			t.Fatalf("no row %q: %v", label, tt.Texts())
@@ -88,7 +88,7 @@ func flipSwitch(t *testing.T, s *Shell, tt *ui.Tester, label string) {
 				}
 			}
 		}
-		// Only the name's top was in view, at the bottom of the page.
+		// The row is below the page's end, or only its top is in view.
 		tt.Scroll(700, 400, 0, 80)
 		tt.Frame()
 	}

@@ -565,20 +565,30 @@ func TestVoiceSettingsService(t *testing.T) {
 		s.mu.Unlock()
 		tt.Frame()
 	}
+	// agree saves the service shown, and answers what it asks first.
+	agree := func(host string) {
+		t.Helper()
+		click("同意并保存")
+		if !tt.HasText("会发送到 " + host) {
+			t.Error("the question does not say where recordings go")
+		}
+	}
 	fill(first.URL+"/v1", "sk-mine")
-	if !tt.HasText("发送到 " + hostOf(first.URL)) {
-		t.Error("the page does not say where recordings go")
+	agree(hostOf(first.URL))
+	if len(first.sent()) != 0 || voice().CloudConsented() {
+		t.Fatal("the service was used before the user agreed")
 	}
-	if len(first.sent()) != 0 {
-		t.Fatal("typing an address already reached it")
-	}
-	click("同意并保存")
+	click("同意")
 	until(t, tt, s, func() bool { return voice().CloudConsented() && s.voice.form.keySet })
 	fill(second.URL+"/v1", "")
 	if voice().Cloud.BaseURL != first.URL+"/v1" || len(second.sent()) != 0 {
 		t.Fatal("an edit alone changed the service")
 	}
-	click("同意并保存")
+	agree(hostOf(second.URL))
+	if voice().Cloud.BaseURL != first.URL+"/v1" || len(second.sent()) != 0 {
+		t.Fatal("another service was used before the user agreed")
+	}
+	click("同意")
 	until(t, tt, s, func() bool { return voice().Cloud.BaseURL == second.URL+"/v1" })
 	for _, got := range second.sent() {
 		if strings.Contains(got, "sk-mine") {
@@ -586,6 +596,10 @@ func TestVoiceSettingsService(t *testing.T) {
 		}
 	}
 	click("撤回同意并删除密钥")
+	if !voice().CloudConsented() {
+		t.Fatal("the consent was withdrawn without asking")
+	}
+	click("撤回并删除")
 	until(t, tt, s, func() bool { return voice().Cloud.ConsentedEndpoint == "" && !s.voice.form.saving })
 	if mic.count() != 0 {
 		t.Error("the settings opened the microphone")
@@ -661,10 +675,17 @@ func TestVoiceSettingsPolish(t *testing.T) {
 	s.voice.form.polishPick = s.voice.form.polish[0].CredentialID
 	s.mu.Unlock()
 	tt.Frame()
+	if err := tt.Click("同意并开启润色"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if !tt.HasText("不会发送：录音") {
 		t.Error("the question does not say what is sent")
 	}
-	if err := tt.Click("同意并开启润色"); err != nil {
+	if got, _ := s.App.Voice(); got.AICleanup.Enabled {
+		t.Fatal("polishing went on before the user agreed")
+	}
+	if err := tt.Click("同意"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { got, _ := s.App.Voice(); return got.AICleanup.ConsentedService != "" })

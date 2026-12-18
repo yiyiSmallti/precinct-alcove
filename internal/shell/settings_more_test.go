@@ -388,3 +388,63 @@ func TestOrchestrationChoicesStay(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A setting that gives more power away, or stops what is running, says so in
+// a question before it changes anything; the way back does not ask.
+func TestSettingsAskBeforeConsequences(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 2000)
+	asked := func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.ask != nil }
+	serving := func() bool { _, on := s.App.WebClientInfo(); return on }
+
+	s.mu.Lock()
+	s.askWebCode(mesh.RoleFull, false)
+	s.mu.Unlock()
+	tt.Frame()
+	if !asked() || serving() || !tt.HasText("可以执行命令、发送消息和审批") {
+		t.Fatal("a code with full control did not ask", tt.Texts())
+	}
+	s.mu.Lock()
+	s.ask = nil
+	s.askWebCode(mesh.RoleReadOnly, true)
+	s.mu.Unlock()
+	tt.Frame()
+	if !asked() || serving() || !tt.HasText("现在已登录的网页会立即断开") {
+		t.Fatal("dropping the page signed in did not ask", tt.Texts())
+	}
+
+	s.mu.Lock()
+	s.ask = nil
+	s.page, s.prefs.tab = PageSettings, tabOther
+	s.cliRead, s.cliLimits = true, app.Orchestration{Workers: 4, Depth: 2}
+	s.setSectionOpen("other:cli", true)
+	s.mu.Unlock()
+	click := func(label string) {
+		t.Helper()
+		tt.Frame()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	approves := func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.cliLimits.Approve }
+	const row = "主控可以替执行者审批开关"
+	click(row)
+	if !asked() || approves() {
+		t.Fatal("letting the coordinator approve did not ask")
+	}
+	click("取消")
+	if asked() || approves() {
+		t.Fatal("giving up the question changed the setting")
+	}
+	click(row)
+	click("允许")
+	if !approves() {
+		t.Fatal("the answer did not turn it on")
+	}
+	click(row)
+	if asked() || approves() {
+		t.Fatal("turning it off asked")
+	}
+	s.saves.pending.Wait()
+}

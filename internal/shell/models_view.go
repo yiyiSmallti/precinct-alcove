@@ -104,7 +104,7 @@ func (s *Shell) modelAdvancedSettings(c *ui.Context, pal *palette) {
 // is a model's setting, not a font's: it sits with the models, in 高级设置.
 func (s *Shell) effortStyleRow(c *ui.Context, pal *palette) {
 	ap := s.settings.Appearance
-	prefRow(c, pal, tx("思考强度样式"), "", func() {
+	prefBlock(c, pal, tx("思考强度样式"), tx("思考强度样式"), "", func() {
 		ui.Row(c).Gap(12).Wrap().Children(func() {
 			cur := effortStyleOf(ap)
 			for _, st := range effortStyles {
@@ -201,7 +201,7 @@ func (s *Shell) toolModelRows(c *ui.Context, pal *palette) {
 	if cur.Credential != "" && def != nil {
 		for _, cr := range s.creds {
 			if cr.ID == cur.Credential && app.ToolConflict(*def, cr) {
-				ui.Text(c, tx("选的工具模型和现在对话用的服务冲突，后台活暂时改用对话的模型。")).FontSize(12).TextColor(t.Danger).Padding(8, 16)
+				ui.Text(c, tx("选的工具模型和现在对话用的服务冲突，后台活暂时改用对话的模型。")).FontSize(12).TextColor(t.Danger).Padding(8, 0)
 			}
 		}
 	}
@@ -255,7 +255,7 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 	curID, curModel := s.runChoice()
 	p, _ := credentials.ProviderOf(cr.Provider)
 	pick := s.picks[cr.ID]
-	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, cr.Label).FontSize(13).FontWeight(600).SingleLine()
@@ -302,14 +302,11 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			// The row is the choice: a click on it makes the model the one in
 			// use, and the one in use says so with a 默认 tag by its name, not
 			// a button that looks as if it could still be pressed.
-			row := ui.Row(c).Key("use:"+model).Padding(8, 16).Gap(8).AlignItems(ui.Center).Transition(fade)
+			row := ui.Row(c).Key("use:"+model).Padding(8, 0).Gap(8).AlignItems(ui.Center).Transition(fade)
 			if current {
 				row.Label(tx("正在使用 ") + names[model]).Tooltip(tx("新任务用这个模型"))
 			} else {
 				row.Cursor(ui.CursorPointer).Focusable().Label(tx("使用 ") + names[model]).Tooltip(tx("点击改用这个模型"))
-				if row.Hovered() || row.FocusVisible() {
-					row.Background(pal.hover)
-				}
 			}
 			cfgClicked := false
 			// The row's gear shows under the pointer, on the focus, and while
@@ -318,7 +315,12 @@ func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credentia
 			row.Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-						ui.Text(c, names[model]).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						// The row stands on the page's edges: the pointer tints
+						// its name, as a fold's, instead of filling behind it.
+						name := ui.Text(c, names[model]).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						if !current && (row.Hovered() || row.FocusVisible()) {
+							name.TextColor(pal.link)
+						}
 						if current {
 							tag(c, pal, tx("默认"))
 						}
@@ -363,7 +365,7 @@ func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Cr
 	case reported:
 		source = tx("来自服务商上报")
 	}
-	ui.Column(c).Padding(8, 16, 12, 40).Gap(8).Background(pal.code.Alpha(0.55)).Children(func() {
+	ui.Column(c).Padding(8, 12, 12).Margin(0, 0, 8).Radius(radL).Gap(8).Background(pal.code.Alpha(0.55)).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx("上下文上限")).FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0)
 			s.contextSelect(c, cr, m)
@@ -455,7 +457,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 		// form's buttons stay in view under it.
 		if p, ok := providerNamed(f.provider); f.open && ok {
 			ui.Column(c).Key("form:" + p.ID).Children(func() {
-				ui.Row(c).Padding(12, 16, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Padding(12, 0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx("连接 ")+tx(p.Name)).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					if smallUsableButton(c, btnSecondary, tx("换服务商"), !f.saving).Clicked() && !f.saving {
 						s.dropForm()
@@ -465,7 +467,7 @@ func (s *Shell) addService(c *ui.Context, pal *palette) {
 			})
 			return
 		}
-		ui.Column(c).Padding(12, 16, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Padding(12, 0, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			for _, g := range providerGroups {
 				ui.Row(c).Key(g.title).Gap(8).AlignItems(ui.Start).Children(func() {
 					ui.Text(c, tx(g.title)).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(4, 0, 0)
@@ -528,7 +530,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		if custom {
 			name = tx("公司网关")
 		}
-		textField(c, pal, &f.label, btnM, usable).Placeholder(tx("例如：") + name).Grow(1)
+		textField(c, pal, &f.label, btnM, usable).Placeholder(tx("例如：") + name).Width(prefFieldW).Shrink(1).MinWidth(0)
 	})
 	if p.ID == credentials.ChatGPT {
 		s.chatGPTForm(c, pal)
@@ -536,7 +538,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	}
 	if custom {
 		prefRowKey(c, pal, "model:add:url", tx("接口地址"), "", func() {
-			textField(c, pal, &f.baseURL, btnM, usable).Placeholder("https://api.example.com/v1").Grow(1)
+			textField(c, pal, &f.baseURL, btnM, usable).Placeholder("https://api.example.com/v1").Width(prefFieldW).Shrink(1).MinWidth(0)
 		})
 		prefRowKey(c, pal, "model:add:protocol", tx("协议"), "", func() { languageSelect(c, &f.protocol, protocolNames(), f.saving) })
 	}
@@ -545,7 +547,7 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 		keyPlaceholder = tx("本地网关可留空")
 	}
 	prefRowKey(c, pal, "model:add:key", tx("API 密钥"), "", func() {
-		in := textField(c, pal, &f.key, btnM, usable).Password().Grow(1)
+		in := textField(c, pal, &f.key, btnM, usable).Password().Width(prefFieldW).Shrink(1).MinWidth(0)
 		if keyPlaceholder != "" {
 			in.Placeholder(keyPlaceholder)
 		}
@@ -567,15 +569,15 @@ func (s *Shell) credentialForm(c *ui.Context, pal *palette, p credentials.Provid
 	})
 	if custom {
 		prefRowKey(c, pal, "model:add:model", tx("模型"), "", func() {
-			textField(c, pal, &f.model, btnM, usable).Placeholder(tx("例如：qwen3-coder")).Grow(1)
+			textField(c, pal, &f.model, btnM, usable).Placeholder(tx("例如：qwen3-coder")).Width(prefFieldW).Shrink(1).MinWidth(0)
 		})
 	} else if p.BaseEnv != "" {
 		prefRowKey(c, pal, "model:add:url", tx("接口地址"), "", func() {
-			textField(c, pal, &f.baseURL, btnM, usable).Placeholder(tx("可选，默认地址")).Grow(1)
+			textField(c, pal, &f.baseURL, btnM, usable).Placeholder(tx("可选，默认地址")).Width(prefFieldW).Shrink(1).MinWidth(0)
 		})
 	}
 	missing := f.missing(custom)
-	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		switch {
 		case f.zcode != nil && f.zcode.err != "":
 			ui.Text(c, tx("ZCode 登录失败：")+f.zcode.err).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0).Selectable()
@@ -719,7 +721,7 @@ func (f *credForm) missing(custom bool) []string {
 // when it gives one, and any model name typed in.
 func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credential, m *modelPick) {
 	t := c.Theme()
-	ui.Column(c).Padding(12, 16, 12).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Padding(12, 0).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			status, col := fmt.Sprintf(tx("已选 %d 个"), len(m.picked)), t.TextMuted
 			switch {

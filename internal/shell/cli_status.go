@@ -117,7 +117,9 @@ func (s *Shell) usageTabs(c *ui.Context, pal *palette) bool {
 	if s.App == nil || s.App.CLI == nil {
 		return false
 	}
-	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+	// Where the tabs take two lines the button stays by the first, rather than
+	// between them.
+	ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(24).Wrap().FocusGroup(ui.Horizontal).Children(func() {
 			for i, label := range []string{"任务用量", "账号与额度", "CLI 费用", "资源管理器", "状态栏"} {
 				if viewTab(c, pal, "cli-page-"+label, tx(label), u.page == i) {
@@ -125,7 +127,7 @@ func (s *Shell) usageTabs(c *ui.Context, pal *palette) bool {
 				}
 			}
 		})
-		if u.page == usageAccounts && smallUsableButton(c, btnSecondary, tx("刷新额度"), !u.refreshing).Clicked() {
+		if u.page == usageAccounts && smallUsableButton(c, btnSecondary, tx("刷新额度"), !u.refreshing).Margin(4, 0, 0).Clicked() {
 			u.nextQuery = time.Time{}
 			s.checkQuota()
 		}

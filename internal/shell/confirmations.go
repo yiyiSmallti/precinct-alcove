@@ -10,10 +10,13 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 )
 
-// askBox is a question before something is removed or closed.
+// askBox is a question before something is removed, closed or allowed.
 type askBox struct {
 	title, body, ok string
 	run             func()
+	// consent is a question that allows something and removes nothing, so its
+	// answer is not drawn as a danger.
+	consent bool
 	// quiet turns the question off for good, when the user ticks 不再询问.
 	quiet func(*app.ConfirmOptions)
 	never bool
@@ -60,7 +63,11 @@ func (s *Shell) askDialog(c *ui.Context, pal *palette) {
 			if button(c, btnSecondary, tx("取消")).AutoFocus().Clicked() {
 				open = false
 			}
-			if button(c, btnDanger, q.ok).Clicked() {
+			kind := btnDanger
+			if q.consent {
+				kind = btnPrimary
+			}
+			if button(c, kind, q.ok).Clicked() {
 				open, run = false, true
 			}
 		})

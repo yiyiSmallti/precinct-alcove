@@ -14,7 +14,7 @@ func (s *Shell) organizationServices(c *ui.Context, pal *palette) {
 	}
 	settingsGroup(c, pal, tx("组织模型"), func() {
 		if s.cloisterMember.State != "approved" {
-			ui.Text(c, tx("设备正在等待组织管理员批准，获批后会自动加载模型。")).Padding(12, 16).FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("设备正在等待组织管理员批准，获批后会自动加载模型。")).Padding(12, 0).FontSize(12).TextColor(c.Theme().TextMuted)
 			return
 		}
 		found := false
@@ -23,10 +23,10 @@ func (s *Shell) organizationServices(c *ui.Context, pal *palette) {
 				continue
 			}
 			found = true
-			ui.Column(c).Key("org:"+w.ID).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() { s.organizationService(c, pal, w) })
+			ui.Column(c).Key("org:"+w.ID).Padding(12, 0).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() { s.organizationService(c, pal, w) })
 		}
 		if !found {
-			ui.Column(c).Key("org:preview").Padding(12, 16).Gap(8).Children(func() {
+			ui.Column(c).Key("org:preview").Padding(12, 0).Gap(8).Children(func() {
 				s.memberModelPreview(c, pal)
 			})
 		}

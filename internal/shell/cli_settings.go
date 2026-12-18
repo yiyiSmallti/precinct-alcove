@@ -110,9 +110,9 @@ func (s *Shell) cliSettings(c *ui.Context, pal *palette) {
 			s.cliSkillRow(c, pal, h)
 		}
 		if s.cliErr != "" {
-			ui.Text(c, s.cliErr).FontSize(12).TextColor(c.Theme().Danger).Padding(12, 16).Selectable()
+			ui.Text(c, s.cliErr).FontSize(12).TextColor(c.Theme().Danger).Padding(12, 0).Selectable()
 		} else if s.cliDone != "" {
-			ui.Text(c, s.cliDone).FontSize(12).TextColor(pal.subtle).Padding(12, 16).Selectable()
+			ui.Text(c, s.cliDone).FontSize(12).TextColor(pal.subtle).Padding(12, 0).Selectable()
 		}
 		if s.showsHost() || s.cliLimits.Workers == 0 {
 			return // the resident host's own, or not read yet
@@ -123,21 +123,20 @@ func (s *Shell) cliSettings(c *ui.Context, pal *palette) {
 			s.cliLimits.KeepWorkers = !on
 			s.saveOrchestration()
 		})
-		settingToggle(c, pal, tx("主控可以替执行者审批"), tx("主控可以替执行者审批"), tx("派任务的 Agent 可以允许执行者的单次操作，不再等你点。每次都会通知你理由。只在信任它们时打开。"), s.cliLimits.Approve, func(on bool) {
-			s.cliLimits.Approve = on
-			s.saveOrchestration()
-		})
-	})
-}
-
-// cliRow is a prefRow whose hint names files: it goes under the button,
-// where there is room for a path.
-func cliRow(c *ui.Context, pal *palette, label, hint string, control func()) {
-	prefRow(c, pal, label, "", func() {
-		ui.Column(c).Gap(8).AlignItems(ui.Start).Children(func() {
-			control()
-			if hint != "" {
-				ui.Text(c, shortHomePaths(hint)).FontSize(12).TextColor(pal.subtle)
+		settingToggle(c, pal, tx("主控可以替执行者审批"), tx("主控可以替执行者审批"), "", s.cliLimits.Approve, func(on bool) {
+			set := func() {
+				s.cliLimits.Approve = on
+				s.saveOrchestration()
+			}
+			if !on {
+				set()
+				return
+			}
+			s.ask = &askBox{
+				title: tx("允许主控替执行者审批？"),
+				body:  tx("派任务的 Agent 可以允许执行者的单次操作，不再等你点。每次都会通知你理由。只在信任它们时打开。"),
+				ok:    tx("允许"),
+				run:   set,
 			}
 		})
 	})
@@ -161,7 +160,7 @@ func (s *Shell) cliCommandRow(c *ui.Context, pal *palette) {
 			hint += fmt.Sprintf(tx("，并把它的文件夹加进 %s（先备份）"), st.Edits)
 		}
 	}
-	cliRow(c, pal, tx("alcove 命令"), hint, func() {
+	prefRow(c, pal, tx("alcove 命令"), shortHomePaths(hint), func() {
 		ui.Row(c).Gap(8).Children(func() {
 			if st.State == cli.NotInstalled || st.State == cli.Stale || st.State == cli.Installed && !st.OnPath {
 				label := map[string]string{cli.NotInstalled: tx("安装到 PATH"), cli.Stale: tx("改用这一份"), cli.Installed: tx("加进 PATH")}[st.State]
@@ -206,7 +205,7 @@ func (s *Shell) cliSkillRow(c *ui.Context, pal *palette, h cliSkillHost) {
 			hint, label = tx("原来的会移到 Alcove 的备份文件夹：")+strings.Join(mine, sep), tx("确认替换")
 		}
 	}
-	cliRow(c, pal, h.Title, hint, func() {
+	prefRowKey(c, pal, h.Title, fmt.Sprintf(tx("%s 的 alcove 技能"), h.Title), shortHomePaths(hint), func() {
 		if label == "" {
 			ui.Text(c, tx("已安装")).FontSize(12).TextColor(pal.subtle)
 			return

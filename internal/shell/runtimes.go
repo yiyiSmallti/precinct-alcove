@@ -202,13 +202,11 @@ func (s *Shell) runtimeChooser(c *ui.Context, pal *palette, label string, opts [
 }
 
 func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
 	hint := ""
 	if pending := s.pendingRuntimePlugins(); len(pending) > 0 && !s.isRemote() {
 		hint = strings.Join(pending, "、") + tx(" 就绪后才能选，见下方执行者列表")
 	}
 	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
-	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
 	settingsGroup(c, pal, tx("默认执行者"), func() {
 		prefRow(c, pal, tx("新任务默认用"), hint, func() {
 			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
@@ -218,29 +216,8 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 				s.saveSettings(st)
 			})
 		})
-		traceSetting("group", "agents:task-defaults", tx("自动化默认用的执行者"))
-		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(tx("自动化默认用的执行者"))
-		revealSetting(c, pal, head, "agents:task-defaults")
-		if head.Hovered() {
-			head.Background(pal.hover)
-		}
-		head.Children(func() {
-			ui.Text(c, tx("自动化默认用")).FontSize(12.5).TextColor(t.Text).Shrink(0)
-			ui.Spacer(c)
-			if !taskOpen {
-				ui.Text(c, tx("跟随新任务")).FontSize(12).TextColor(pal.subtle).SingleLine()
-			}
-			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-			target := float32(0)
-			if !taskOpen {
-				target = -90
-			}
-			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-		})
-		if head.Clicked() {
-			s.setSectionOpen("agents:task-defaults", !taskOpen)
-		}
-		if taskOpen {
+		s.foldRows = true
+		s.collapsibleGroup(c, pal, "agents:task-defaults", tx("自动化默认用的执行者"), tx("跟随新任务"), hasTaskOverride, func() {
 			prefRow(c, pal, s.agentName()+tx(" 派的任务"), "", func() {
 				opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, tx("跟随新任务"))
 				s.runtimeChooser(c, pal, s.agentName()+tx(" 派的任务默认执行者"), opts, pick, func(kind string) {
@@ -257,7 +234,8 @@ func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
 					s.saveSettings(st)
 				})
 			})
-		}
+		})
+		s.foldRows = false
 	})
 	s.recoverySettings(c, pal)
 }
@@ -304,7 +282,7 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 	name, owned := s.runtimeName(info.Key)
 	st := &s.runtimes
 	stopping := st.stopping[key]
-	ui.Row(c).Key(key).Padding(12, 16).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Key(key).Padding(12, 0).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)

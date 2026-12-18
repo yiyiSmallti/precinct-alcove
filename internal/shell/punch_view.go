@@ -118,9 +118,9 @@ func (s *Shell) punchAdvancedRow(c *ui.Context, pal *palette, m *mesh.Manager) {
 		s.remote.punchURLLoaded = true
 	}
 	prefRow(c, pal, tx("协调服务地址"), "", func() {
-		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				textField(c, pal, &s.remote.punchURLInput, btnS, true).Placeholder(mesh.DefaultSignalURL + tx("（留空用默认）")).Grow(1)
+		ui.Column(c).Gap(8).Shrink(1).MinWidth(0).AlignItems(ui.End).Children(func() {
+			ui.Row(c).MaxWidthPercent(100).Gap(8).AlignItems(ui.Center).Children(func() {
+				textField(c, pal, &s.remote.punchURLInput, btnS, true).Placeholder(mesh.DefaultSignalURL + tx("（留空用默认）")).Width(prefFieldW).Shrink(1).MinWidth(0)
 				if smallButton(c, btnSecondary, tx("保存")).Clicked() {
 					u := strings.TrimSpace(s.remote.punchURLInput)
 					if u != "" && !mesh.ValidSignalURL(u) {

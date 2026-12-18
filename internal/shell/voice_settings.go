@@ -309,7 +309,7 @@ const brewWhisper = "brew install whisper-cpp"
 
 func (s *Shell) voiceEngineRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, tx("识别程序"), "", func() {
+	prefBlock(c, pal, tx("识别程序"), tx("识别程序（whisper.cpp）"), "", func() {
 		voiceColumn(c, func() {
 			spec, canGet := speech.EngineSpec()
 			switch {
@@ -397,7 +397,7 @@ func (s *Shell) installEngine(spec speech.ModelSpec) {
 func (s *Shell) voiceModelRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
 	t := c.Theme()
-	prefRow(c, pal, tx("识别模型"), "", func() {
+	prefBlock(c, pal, tx("识别模型"), tx("识别模型"), "", func() {
 		voiceColumn(c, func() {
 			for _, m := range f.models {
 				ui.Column(c).Key("voice-model-" + m.Spec.ID).Gap(4).Children(func() {
@@ -494,7 +494,7 @@ func (s *Shell) deleteVoiceModel(id string) {
 // 同意并保存, and another address asks again.
 func (s *Shell) voiceServiceRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, tx("转写接口"), "", func() {
+	prefBlock(c, pal, tx("转写接口"), tx("转写接口"), "", func() {
 		voiceColumn(c, func() {
 			at, err := speech.NormalizeTranscriptionEndpoint(f.base)
 			same := err == nil && at == cfg.Cloud.ConsentedEndpoint
@@ -507,8 +507,6 @@ func (s *Shell) voiceServiceRow(c *ui.Context, pal *palette, cfg speech.Settings
 			textField(c, pal, &f.key, btnM, true).Password().Label(tx("API 密钥")).Placeholder(hint).Width(360).MaxWidthPercent(100)
 			if err != nil {
 				voiceProblem(c, tx(err.Error()))
-			} else {
-				voiceText(c, fmt.Sprintf(tx("语音输入时，你的录音、词表里的词和当前工作区的名字会发送到 %s，由它转成文字。密钥保存在系统的凭据库里，只会发给这个地址。"), hostOf(at)))
 			}
 			changed := !same || f.key != "" || strings.TrimSpace(f.model) != cfg.Cloud.Model
 			voiceLine(c, func() {
@@ -517,13 +515,18 @@ func (s *Shell) voiceServiceRow(c *ui.Context, pal *palette, cfg speech.Settings
 					label = tx("保存")
 				}
 				if usableButton(c, btnPrimary, label, err == nil && changed && !f.saving).Clicked() && err == nil && changed && !f.saving {
-					s.saveVoiceService()
+					s.askVoiceService(hostOf(at), same)
 				}
 				if f.saving {
 					ui.Spinner(c)
 				}
 				if cfg.Cloud.ConsentedEndpoint != "" && usableButton(c, btnSecondary, tx("撤回同意并删除密钥"), !f.saving).Clicked() && !f.saving {
-					s.forgetVoiceService()
+					s.ask = &askBox{
+						title: tx("撤回同意并删除密钥？"),
+						body:  fmt.Sprintf(tx("之后不再把录音发送到 %s，保存的 API 密钥会从系统的凭据库里删除。再用时要重新填写密钥。"), hostOf(cfg.Cloud.ConsentedEndpoint)),
+						ok:    tx("撤回并删除"),
+						run:   s.forgetVoiceService,
+					}
 				}
 			})
 			if cfg.CloudConsented() {
@@ -532,6 +535,22 @@ func (s *Shell) voiceServiceRow(c *ui.Context, pal *palette, cfg speech.Settings
 			voiceProblem(c, f.cloudErr)
 		})
 	})
+}
+
+// askVoiceService saves the service. One the user has not agreed to says what
+// goes there first.
+func (s *Shell) askVoiceService(host string, agreed bool) {
+	if agreed {
+		s.saveVoiceService()
+		return
+	}
+	s.ask = &askBox{
+		title:   fmt.Sprintf(tx("把录音发送到 %s？"), host),
+		body:    fmt.Sprintf(tx("语音输入时，你的录音、词表里的词和当前工作区的名字会发送到 %s，由它转成文字。密钥保存在系统的凭据库里，只会发给这个地址。"), host),
+		ok:      tx("同意"),
+		run:     s.saveVoiceService,
+		consent: true,
+	}
 }
 
 func (s *Shell) saveVoiceService() {
@@ -570,7 +589,7 @@ func (s *Shell) forgetVoiceService() {
 
 func (s *Shell) voiceWordsRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
-	prefRow(c, pal, tx("词表"), "", func() {
+	prefBlock(c, pal, tx("词表"), tx("词表"), "", func() {
 		voiceColumn(c, func() {
 			for i, term := range cfg.Vocabulary {
 				ui.Row(c).Key("voice-term-" + term.Term + "\x00" + term.HeardAs).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -620,13 +639,14 @@ func (s *Shell) addVoiceTerm() {
 func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings) {
 	f := &s.voice.form
 	ai := cfg.AICleanup
-	prefRow(c, pal, tx("AI 润色"), "", func() {
+	prefBlock(c, pal, tx("AI 润色"), tx("AI 润色"), "", func() {
 		voiceColumn(c, func() {
 			if len(f.polish) == 0 {
-				if button(c, btnSecondary, tx("去添加模型服务")).Clicked() {
+				voiceText(c, tx("需要一个用 API 密钥的模型服务（ChatGPT 登录不能用于润色）。"))
+				if button(c, btnSecondary, tx("去添加模型服务")).AlignSelf(ui.Start).Clicked() {
 					s.prefs.tab = tabModel
 				}
-				if ai.Enabled && button(c, btnSecondary, tx("关闭 AI 润色")).Clicked() {
+				if ai.Enabled && button(c, btnSecondary, tx("关闭 AI 润色")).AlignSelf(ui.Start).Clicked() {
 					s.saveVoice(func(v *speech.Settings) { v.AICleanup.Enabled = false })
 				}
 				return
@@ -658,13 +678,8 @@ func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings)
 			}
 			if picked != nil {
 				textField(c, pal, &f.polishModel, btnM, true).Label(tx("润色用的模型")).Placeholder(fmt.Sprintf(tx("模型，默认 %s"), picked.Model)).Width(320).MaxWidthPercent(100)
-				voiceLine(c, func() {
-					textField(c, pal, &f.cue, btnM, true).Label(tx("口头改口词")).Placeholder(tx("不用改口词")).Width(150)
-				})
+				textField(c, pal, &f.cue, btnM, true).Label(tx("口头改口词")).Placeholder(tx("不用改口词")).Width(150).AlignSelf(ui.Start).Tooltip(tx("说到这个词，就删掉前面说错的那段。"))
 				areaField(c, pal, &f.guide, btnM, true).Label(tx("润色要求")).Placeholder(speech.DefaultCleanupInstructions).Lines(2, 6).WidthPercent(100)
-			}
-			if picked != nil && !agreed {
-				voiceText(c, fmt.Sprintf(tx("会发送：转写出的文字、词表里的词、当前工作区的名字、上面的润色要求。\n不会发送：录音、对话内容和你的文件。\n发往：%s，费用算在这个服务的账户上。最多等 10 秒，没等到就用原文。"), picked.Host))
 			}
 			next := speech.AICleanupConfig{Enabled: true, CredentialID: f.polishPick, Model: strings.TrimSpace(f.polishModel),
 				CorrectionWord: strings.TrimSpace(f.cue), Instructions: strings.TrimSpace(f.guide)}
@@ -678,7 +693,13 @@ func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings)
 				switch {
 				case picked != nil && !agreed:
 					if button(c, btnPrimary, tx("同意并开启润色")).Clicked() {
-						s.saveVoice(func(v *speech.Settings) { v.AICleanup = next })
+						s.ask = &askBox{
+							title:   tx("开启 AI 润色？"),
+							body:    fmt.Sprintf(tx("会发送：转写出的文字、词表里的词、当前工作区的名字、上面的润色要求。\n不会发送：录音、对话内容和你的文件。\n发往：%s，费用算在这个服务的账户上。最多等 10 秒，没等到就用原文。"), picked.Host),
+							ok:      tx("同意"),
+							run:     func() { s.saveVoice(func(v *speech.Settings) { v.AICleanup = next }) },
+							consent: true,
+						}
 					}
 				case agreed:
 					was := ai

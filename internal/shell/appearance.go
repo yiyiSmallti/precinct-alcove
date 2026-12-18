@@ -46,7 +46,6 @@ type appearanceUI struct {
 	importing     bool
 	exporting     bool
 	confirmDelete string
-	confirmReset  bool
 }
 
 // listAllFonts asks the system for its font families once, off the UI
@@ -321,29 +320,24 @@ func (s *Shell) deleteCustomTheme(id string) {
 	s.setThemeNotice(fmt.Sprintf(tx("已删除主题：%s"), name), false)
 }
 
-// appearanceResetControls asks before 恢复默认外观 also removes the user's
-// imported themes.
-func (s *Shell) appearanceResetControls(c *ui.Context, pal *palette) {
-	if !s.appearanceUI.confirmReset {
+// askResetAppearance is 恢复默认外观: it asks first when that also removes the
+// user's imported themes, which nothing brings back.
+func (s *Shell) askResetAppearance() {
+	if len(s.settings.CustomThemes) == 0 {
+		s.resetAppearance()
 		return
 	}
-	ui.Column(c).Key("reset-appearance-confirm").Gap(8).Padding(8).Radius(radL).Border(1, pal.hairline).Children(func() {
-		ui.Text(c, tx("恢复默认外观会同时清除已导入的主题，且无法撤销。")).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if smallButton(c, btnDanger, tx("确认恢复")).Clicked() {
-				s.resetAppearance()
-			}
-			if smallButton(c, btnSecondary, tx("取消")).Clicked() {
-				s.appearanceUI.confirmReset = false
-			}
-		})
-	})
+	s.ask = &askBox{
+		title: tx("恢复默认外观？"),
+		body:  tx("恢复默认外观会同时清除已导入的主题，且无法撤销。"),
+		ok:    tx("确认恢复"),
+		run:   s.resetAppearance,
+	}
 }
 
 func (s *Shell) resetAppearance() {
 	s.prefs.custom = ui.Color{}
 	s.appearanceUI.notice = ""
-	s.appearanceUI.confirmReset = false
 	s.appearanceUI.confirmDelete = ""
 	s.settings.CustomThemes = nil
 	s.setWindowMaterial(true)

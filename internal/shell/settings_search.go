@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -227,7 +228,7 @@ func (s *Shell) settingCommands() []command {
 		add(tabAgents, "agents:running", "agents:running", tx("正在运行的执行者"), "执行者 运行中 停止 runtime")
 	}
 	if !s.isRemote() && s.App != nil {
-		row(tabAgents, "", tx("新任务打开为"), "执行者 默认 对话 终端 chat terminal default")
+		row(tabAgents, "", tx("新任务默认界面"), "执行者 默认 新任务打开为 对话 终端 chat terminal default")
 		row(tabAgents, "", tx("自动更新执行者"), "执行者 自动更新 auto update agents")
 	}
 	if !s.isRemote() {
@@ -270,7 +271,7 @@ func (s *Shell) settingCommands() []command {
 	add(tabOther, "other:cli", "other:cli", tx("命令行与编排"), "命令行 编排 终端命令 技能 cli command line orchestration skill")
 	row(tabOther, "other:cli", tx("alcove 命令"), "命令行 安装 PATH cli install")
 	for _, h := range s.cliHosts {
-		row(tabOther, "other:cli", h.Title, "命令行与编排 技能 安装 skill "+h.ID)
+		add(tabOther, "other:cli", h.Title, fmt.Sprintf(tx("%s 的 alcove 技能"), h.Title), "命令行与编排 技能 安装 skill "+h.ID)
 	}
 	if !s.showsHost() && s.cliLimits.Workers != 0 {
 		row(tabOther, "other:cli", tx("同时工作的执行者"), "编排 并发 上限 workers limit")
@@ -289,7 +290,7 @@ func (s *Shell) settingCommands() []command {
 		if cfg.Engine == speech.EngineOpenAI {
 			row(tabOther, "other:voice", tx("转写接口"), "语音 转写 OpenAI 接口 API transcription")
 		} else {
-			row(tabOther, "other:voice", tx("识别程序"), "语音 识别 程序 whisper.cpp whisper")
+			add(tabOther, "other:voice", tx("识别程序"), tx("识别程序（whisper.cpp）"), "语音 识别 程序 whisper.cpp whisper")
 			row(tabOther, "other:voice", tx("识别模型"), "语音 识别 模型 model")
 			row(tabOther, "other:voice", tx("使用显卡加速"), "语音 显卡 GPU 加速 acceleration")
 			if speech.WhisperServer(s.voice.form.engine) != "" {
@@ -406,7 +407,7 @@ func (s *Shell) settingCommands() []command {
 		add(tabDevices, "devices:pair", "devices:pair", tx("快速配对"), "快速配对 配对码 pair")
 		row(tabDevices, "devices:pair", tx("生成本机配对码"), "快速配对 配对码")
 		row(tabDevices, "devices:pair", tx("配对码里的网络"), "快速配对 网络接口 网卡 局域网 network interface")
-		row(tabDevices, "devices:pair", tx("自定义地址"), "快速配对 公网 域名 端口转发 custom address")
+		row(tabDevices, "devices:pair", tx("公网地址或域名"), "快速配对 自定义地址 公网 域名 端口转发 custom address")
 		row(tabDevices, "devices:pair", tx("配对另一台设备"), "快速配对 输入配对码")
 		add(tabDevices, "devices:auth", "devices:auth", tx("账号绑定"), "登录 账户 账号 account login")
 		if s.App.Mesh.AccountBinding() != nil {

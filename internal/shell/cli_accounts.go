@@ -119,7 +119,7 @@ func (s *Shell) accountRow(c *ui.Context, pal *palette, id, name string, state f
 		ui.Row(c).Width(accountActionsW).Shrink(0).Gap(4).Wrap().Justify(ui.End).AlignItems(ui.Center).Children(actions)
 	}
 	row.Children(func() {
-		ui.Row(c).Padding(0, 4).Gap(16).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 			who()
 			if !narrow {
 				ui.Column(c).Width(quotaW).Shrink(0).Gap(4).Children(quota)
@@ -127,7 +127,7 @@ func (s *Shell) accountRow(c *ui.Context, pal *palette, id, name string, state f
 			buttons()
 		})
 		if narrow {
-			ui.Column(c).Padding(0, 4).Gap(4).Children(quota)
+			ui.Column(c).Gap(4).Children(quota)
 		}
 		if below != nil {
 			below()
@@ -263,7 +263,7 @@ func (s *Shell) providerAccounts(c *ui.Context, pal *palette, provider string) {
 		})
 	}
 	if run := u.login; run != nil && run.provider == provider {
-		ui.Row(c).Padding(12, 4).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(12, 0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 			wait := tx("等待浏览器授权，完成后会保存到系统凭据库。")
 			if run.target != "" {
 				wait = fmt.Sprintf(tx("等待浏览器授权。请确认浏览器里登录的是「%s」这个账号。"), run.target)
@@ -283,7 +283,7 @@ func (s *Shell) providerAccounts(c *ui.Context, pal *palette, provider string) {
 		return
 	}
 	addTip := tx("仅用于个人工作区的本机执行者，终端始终使用系统 CLI 登录。浏览器登录的账号保存在系统凭据库并自动续期；导入本机登录或手工添加只保存当前访问令牌，不会自动续期。每 5 分钟查询额度，跟随本机时读取本机 CLI 已登录账号的额度。")
-	ui.Row(c).Padding(12, 4).Gap(8).Wrap().Children(func() {
+	ui.Row(c).Padding(12, 0).Gap(8).Wrap().Children(func() {
 		if smallButton(c, btnSecondary, fmt.Sprintf(tx("添加 %s 账号"), provider)).Tooltip(addTip).Clicked() {
 			u.addProvider, u.label, u.token, u.accountID, u.updating = provider, "", "", "", ""
 		}
@@ -325,9 +325,9 @@ func (s *Shell) accountRename(c *ui.Context, pal *palette, a cliusage.Account) {
 		return
 	}
 	prefRow(c, pal, tx("名称"), "", func() {
-		textField(c, pal, &u.renameText, btnM, !u.saving).Grow(1).Label(tx("账号名称"))
+		textField(c, pal, &u.renameText, btnM, !u.saving).Width(prefFieldW).Shrink(1).MinWidth(0).Label(tx("账号名称"))
 	})
-	ui.Row(c).Padding(4, 4).Gap(8).Children(func() {
+	ui.Row(c).Padding(4, 0).Gap(8).Children(func() {
 		label := strings.TrimSpace(u.renameText)
 		if smallUsableButton(c, btnPrimary, tx("保存名称"), !u.saving && label != "" && label != a.Label).Clicked() {
 			u.renaming, u.renameText = "", ""
@@ -346,9 +346,9 @@ func (s *Shell) accountToken(c *ui.Context, pal *palette, a cliusage.Account) {
 		return
 	}
 	prefRow(c, pal, tx("访问令牌"), "", func() {
-		textField(c, pal, &u.token, btnM, !u.saving).Password().Grow(1).Label(tx("新访问令牌"))
+		textField(c, pal, &u.token, btnM, !u.saving).Password().Width(prefFieldW).Shrink(1).MinWidth(0).Label(tx("新访问令牌"))
 	})
-	ui.Row(c).Padding(4, 4).Gap(8).Children(func() {
+	ui.Row(c).Padding(4, 0).Gap(8).Children(func() {
 		if smallUsableButton(c, btnPrimary, tx("更新令牌"), !u.saving && strings.TrimSpace(u.token) != "").Clicked() {
 			token := u.token
 			u.token, u.updating = "", ""
@@ -362,21 +362,23 @@ func (s *Shell) accountToken(c *ui.Context, pal *palette, a cliusage.Account) {
 
 func (s *Shell) accountForm(c *ui.Context, pal *palette, provider, hint string) {
 	u := &s.cli
-	prefRow(c, pal, tx("名称"), "", func() { textField(c, pal, &u.label, btnM, !u.saving).Grow(1).Label(tx("账号名称")) })
+	prefRow(c, pal, tx("名称"), "", func() {
+		textField(c, pal, &u.label, btnM, !u.saving).Width(prefFieldW).Shrink(1).MinWidth(0).Label(tx("账号名称"))
+	})
 	if provider == "Gemini" {
 		prefRow(c, pal, tx("项目 ID"), "", func() {
-			textField(c, pal, &u.accountID, btnM, !u.saving).Grow(1).Placeholder(tx("Google Cloud 项目 ID"))
+			textField(c, pal, &u.accountID, btnM, !u.saving).Width(prefFieldW).Shrink(1).MinWidth(0).Placeholder(tx("Google Cloud 项目 ID"))
 		})
 	}
 	if provider == cliusage.Codex {
 		prefRow(c, pal, tx("账号 ID"), "", func() {
-			textField(c, pal, &u.accountID, btnM, !u.saving).Grow(1).Placeholder(tx("留空自动读取 ChatGPT Account ID"))
+			textField(c, pal, &u.accountID, btnM, !u.saving).Width(prefFieldW).Shrink(1).MinWidth(0).Placeholder(tx("留空自动读取 ChatGPT Account ID"))
 		})
 	}
 	prefRow(c, pal, tx("访问令牌"), "", func() {
-		textField(c, pal, &u.token, btnM, !u.saving).Password().Grow(1).Placeholder(hint)
+		textField(c, pal, &u.token, btnM, !u.saving).Password().Width(prefFieldW).Shrink(1).MinWidth(0).Placeholder(hint)
 	})
-	ui.Row(c).Padding(12, 4).Gap(8).Children(func() {
+	ui.Row(c).Padding(12, 0).Gap(8).Children(func() {
 		if smallUsableButton(c, btnPrimary, tx("保存到系统凭据库"), !u.saving && u.label != "" && u.token != "").Clicked() {
 			label, account, token := u.label, u.accountID, u.token
 			u.token, u.addProvider = "", ""
@@ -401,7 +403,7 @@ func (s *Shell) meterSettings(c *ui.Context, pal *palette) {
 				ui.Text(c, a.Provider).FontSize(12).TextColor(pal.subtle).SingleLine()
 			}, func() { s.quotaBars(c, pal, u.readings[a.ID]) }, func() { s.confirmRemoval(c, a) }, nil)
 		}
-		ui.Row(c).Padding(12, 4).Gap(8).Wrap().Children(func() {
+		ui.Row(c).Padding(12, 0).Gap(8).Wrap().Children(func() {
 			for _, provider := range cliusage.MeterProviders() {
 				if smallButton(c, btnGhost, fmt.Sprintf(tx("添加 %s"), provider)).Clicked() {
 					u.addProvider, u.label, u.token, u.accountID, u.updating = provider, "", "", "", ""
@@ -409,7 +411,7 @@ func (s *Shell) meterSettings(c *ui.Context, pal *palette) {
 			}
 		})
 		if slices.Contains(cliusage.MeterProviders(), u.addProvider) {
-			ui.Text(c, u.addProvider).FontSize(13).FontWeight(600).Padding(4, 4)
+			ui.Text(c, u.addProvider).FontSize(13).FontWeight(600).Padding(4, 0)
 			s.accountForm(c, pal, u.addProvider, tx("服务访问令牌或 API 密钥"))
 		}
 	})

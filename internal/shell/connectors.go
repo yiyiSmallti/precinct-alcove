@@ -65,15 +65,11 @@ func (s *Shell) chatLinkBots() (ids []string, names map[string]string) {
 	return ids, names
 }
 
-// chatLinkField is a row whose explanation stands under the control: these
-// are too long for the name column.
+// chatLinkField is a field of the connection being set up. Its hint says
+// where on the platform to get the value, which the user follows as they
+// fill it, so it stays on the page.
 func chatLinkField(c *ui.Context, pal *palette, label, hint string, control func()) {
-	prefRow(c, pal, label, "", func() {
-		ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Children(control)
-			ui.Text(c, hint).FontSize(11.5).TextColor(c.Theme().TextMuted)
-		})
-	})
+	prefRow(c, pal, label, hint, control)
 }
 
 func (s *Shell) chatLinkSettings(c *ui.Context, pal *palette) {
@@ -91,14 +87,14 @@ func (s *Shell) chatLinkSettings(c *ui.Context, pal *palette) {
 	}
 	s.collapsibleGroup(c, pal, "other:chatLinks", tx("外部聊天"), summary, false, func() {
 		ids, names := s.chatLinkBots()
-		chatLinkField(c, pal, tx("连接"), tx("用你自己创建的机器人账号，消息直接在这台电脑和平台之间收发。Alcove 打开时才会回复。"), func() {
+		prefBlock(c, pal, tx("连接"), tx("连接"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				for _, cfg := range p.list {
 					s.chatLinkRow(c, pal, cfg, names)
 				}
 				busy := p.form != nil && p.form.busy
 				ui.Row(c).Children(func() {
-					button(c, btnSecondary, tx("添加连接…")).Disabled(busy).PopoverMenuButton(func(m *ui.Menu) {
+					button(c, btnSecondary, tx("添加连接…")).Disabled(busy).Tooltip(tx("用你自己创建的机器人账号，消息直接在这台电脑和平台之间收发。Alcove 打开时才会回复。")).PopoverMenuButton(func(m *ui.Menu) {
 						for _, id := range connectors.Platforms {
 							if m.Item(tx(chatLinkNames[id])).Chosen() {
 								p.form = editChatLink(connectors.Config{Platform: id})

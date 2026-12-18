@@ -201,7 +201,7 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 // Making 完全放行 the default asks once more, as raising a task to it does.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 	settingsGroup(c, pal, tx("权限"), func() {
-		prefRow(c, pal, tx("新任务的默认权限"), "", func() {
+		prefBlock(c, pal, tx("新任务的默认权限"), tx("新任务的默认权限"), "", func() {
 			cur := s.defaultPermission()
 			t := c.Theme()
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {

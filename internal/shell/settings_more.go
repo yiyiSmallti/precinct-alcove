@@ -16,6 +16,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/aivault"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/computeruse"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/emulator"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -69,7 +70,7 @@ func (s *Shell) moreSettingRows(add settingIndex) {
 	row("other:automation", tx("错过后多久内补跑"), "自动化 默认 错过 补跑 宽限 automation grace missed")
 	if !s.isRemote() {
 		add("other:history", "other:history", tx("历史会话"), "历史 会话 来源 搜索 history sessions")
-		row("other:history", tx("打开时显示"), "历史 时间 天数 history days")
+		row("other:history", tx("默认时间范围"), "历史 时间 天数 打开时显示 history days")
 		for _, id := range aivault.Agents {
 			add("other:history", "history:"+id, agentNamed(id), "历史会话 来源 history source "+id)
 		}
@@ -96,13 +97,17 @@ func (s *Shell) moreSettingRows(add settingIndex) {
 	}
 }
 
-// settingToggle is a row with a switch.
-func settingToggle(c *ui.Context, pal *palette, key, label, hint string, on bool, set func(bool)) {
-	prefRowKey(c, pal, key, label, hint, func() {
+// settingToggle is a row with a switch; tip says what the name leaves out
+// when the pointer rests on it.
+func settingToggle(c *ui.Context, pal *palette, key, label, tip string, on bool, set func(bool)) {
+	row := prefRowKey(c, pal, key, label, "", func() {
 		if toggle(c, &on).Label(fmt.Sprintf(tx("%s开关"), label)).Changed() {
 			set(on)
 		}
 	})
+	if tip != "" {
+		row.Tooltip(tip)
+	}
 }
 
 // settingSelect is a row with a menu of values; a value none of them names
@@ -190,7 +195,7 @@ func (s *Shell) historySettings(c *ui.Context, pal *palette) {
 			}
 			ids, names = append(ids, strconv.Itoa(d)), append(names, label)
 		}
-		settingSelect(c, pal, tx("打开时显示"), "", strconv.Itoa(o.HistoryDays), ids, names, func(id string) {
+		settingSelect(c, pal, tx("默认时间范围"), "", strconv.Itoa(o.HistoryDays), ids, names, func(id string) {
 			d, _ := strconv.Atoi(id)
 			s.history.days = d
 			s.updateMore(func(o *app.MoreOptions) { o.HistoryDays = d })
@@ -457,10 +462,22 @@ func (s *Shell) computerSettings(c *ui.Context, pal *palette) {
 		summary = tx("已关闭")
 	}
 	s.collapsibleGroup(c, pal, "other:computer", tx("电脑操作"), summary, false, func() {
-		settingToggle(c, pal, tx("允许使用电脑操作"), tx("允许使用电脑操作"), tx("关闭后所有工作区都不能让 Agent 看或点别的应用，已经开启的会立即停止。"), on, func(on bool) {
-			s.updateMore(func(o *app.MoreOptions) { o.ComputerOff = !on })
-			if !on {
-				s.mcp.computer = nil
+		settingToggle(c, pal, tx("允许使用电脑操作"), tx("允许使用电脑操作"), "", on, func(on bool) {
+			set := func() {
+				s.updateMore(func(o *app.MoreOptions) { o.ComputerOff = !on })
+				if !on {
+					s.mcp.computer = nil
+				}
+			}
+			if on || !slices.ContainsFunc(s.workspaces, func(w workspace.Workspace) bool { return s.App.ComputerSession(w.ID) != nil }) {
+				set()
+				return
+			}
+			s.ask = &askBox{
+				title: tx("关闭电脑操作？"),
+				body:  tx("关闭后所有工作区都不能让 Agent 看或点别的应用，已经开启的会立即停止。"),
+				ok:    tx("停止并关闭"),
+				run:   set,
 			}
 		})
 		if !on || runtime.GOOS != "darwin" {
@@ -469,7 +486,7 @@ func (s *Shell) computerSettings(c *ui.Context, pal *palette) {
 		if !u.computerRead {
 			s.readComputer("")
 		}
-		permission := func(key, label, tool string, ok bool) {
+		permission := func(key, label, tip, tool string, ok bool) {
 			prefRowKey(c, pal, key, label, "", func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					switch {
@@ -488,10 +505,10 @@ func (s *Shell) computerSettings(c *ui.Context, pal *palette) {
 						s.readComputer("")
 					}
 				})
-			})
+			}).Tooltip(tip)
 		}
-		permission("computer:accessibility", tx("辅助功能权限"), "request_accessibility", u.computerState.Accessibility)
-		permission("computer:screen", tx("屏幕录制权限"), "request_screenshots", u.computerState.Screenshots)
+		permission("computer:accessibility", tx("辅助功能权限"), tx("Agent 在别的应用里点击和输入时需要"), "request_accessibility", u.computerState.Accessibility)
+		permission("computer:screen", tx("屏幕录制权限"), tx("Agent 看别的应用的窗口时需要"), "request_screenshots", u.computerState.Screenshots)
 	})
 }
 
@@ -526,12 +543,12 @@ func (s *Shell) allAgentsSettings(c *ui.Context, pal *palette) {
 	}
 	o := s.more()
 	settingsGroup(c, pal, tx("所有执行者"), func() {
-		prefRow(c, pal, tx("新任务打开为"), "", func() {
+		prefRow(c, pal, tx("新任务默认界面"), "", func() {
 			i := 0
 			if o.AgentSurface == "terminal" {
 				i = 1
 			}
-			if segmentPick(c, pal, "agent-surface", tx("新任务打开为"), &i, tx("对话"), tx("终端")) {
+			if segmentPick(c, pal, "agent-surface", tx("新任务默认界面"), &i, tx("对话"), tx("终端")) {
 				v := []string{"", "terminal"}[i]
 				s.updateMore(func(o *app.MoreOptions) { o.AgentSurface = v })
 			}
@@ -647,10 +664,10 @@ func (s *Shell) pairingAddressRows(c *ui.Context, pal *palette, m *mesh.Manager)
 		u.pairRead, u.pairAddress = true, o.PairAddress
 		u.pairInterfaces = mesh.PairingInterfaces()
 	}
-	prefRow(c, pal, tx("自定义地址"), "", func() {
-		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				textField(c, pal, &u.pairAddress, btnS, true).Label(tx("自定义地址")).Placeholder("home.example.com:7443").Grow(1)
+	prefRow(c, pal, tx("公网地址或域名"), "", func() {
+		ui.Column(c).Gap(8).Shrink(1).MinWidth(0).AlignItems(ui.End).Children(func() {
+			ui.Row(c).MaxWidthPercent(100).Gap(8).AlignItems(ui.Center).Children(func() {
+				textField(c, pal, &u.pairAddress, btnS, true).Label(tx("公网地址或域名")).Placeholder("home.example.com:7443").Width(prefFieldW).Shrink(1).MinWidth(0)
 				if smallButton(c, btnSecondary, tx("保存地址")).Clicked() {
 					address, err := mesh.PairAddress(u.pairAddress)
 					if err != nil {

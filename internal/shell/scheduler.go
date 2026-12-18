@@ -185,7 +185,7 @@ func schedulerNote(note string) string {
 
 func (s *Shell) schedulerSettings(c *ui.Context, pal *palette) {
 	warn := func(text string) {
-		ui.Text(c, text).FontSize(12).TextColor(c.Theme().Danger).Padding(12, 16).Selectable()
+		ui.Text(c, text).FontSize(12).TextColor(c.Theme().Danger).Padding(12, 0).Selectable()
 	}
 	db, err := s.App.Scheduler()
 	if err != nil {

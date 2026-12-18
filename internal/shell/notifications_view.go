@@ -83,9 +83,9 @@ func (s *Shell) notificationsSettings(c *ui.Context, pal *palette) {
 	// A click on either the switch or the rest of the row toggles once.
 	option := func(label string, on, locked bool, change func(*app.NotificationSettings)) {
 		changed := false
-		row := formField(c, label, "", narrowForm(c), func() {
+		row := plainRow(c, pal, label, "", func() {
 			changed = toggle(c, &on).Label(fmt.Sprintf(tx("%s开关"), label)).Disabled(locked).Changed()
-		}).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		})
 		revealSetting(c, pal, row, label)
 		if !locked && (row.Cursor(ui.CursorPointer).Clicked() || changed) {
 			s.updateNotificationSettings(change)

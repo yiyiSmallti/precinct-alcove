@@ -89,8 +89,9 @@ func (s *Shell) editorSettings(c *ui.Context, pal *palette) {
 					s.formatDraft = &cmd
 				}
 				in := textField(c.Key("editor-format-cmd"), pal, s.formatDraft, btnM, true).
-					Grow(1).MinWidth(0).
-					Placeholder(tx("例如：prettier --stdin-filepath {file}"))
+					Width(prefFieldW).Shrink(1).MinWidth(0).
+					Placeholder(tx("例如：prettier --stdin-filepath {file}")).
+					Tooltip(tx("留空按文件类型自动选择；从标准输入读原文、在标准输出写结果，{file} 是当前文件"))
 				changed := *s.formatDraft != ed.FormatCommand
 				if (usableButton(c, btnSecondary, tx("保存命令"), changed).Clicked() || in.Submitted()) && changed {
 					ed.FormatCommand = *s.formatDraft

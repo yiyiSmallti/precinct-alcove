@@ -1657,7 +1657,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	// 3. Trusted peers list (moved up since it's the most frequently inspected).
 	settingsGroup(c, pal, tx("已信任设备"), func() {
 		if len(s.remote.peers) == 0 {
-			ui.Text(c, tx("暂无已信任设备")).FontSize(13).TextColor(t.TextMuted).Padding(12, 16)
+			ui.Text(c, tx("暂无已信任设备")).FontSize(13).TextColor(t.TextMuted).Padding(12, 0)
 			return
 		}
 		for _, ps := range s.remote.peers {
@@ -1725,7 +1725,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	// 4. One-time pairing code (collapsed until needed).
 	pairOpen := s.remote.pairCode != "" || s.remote.pairBusy || s.remote.pairErr != "" || s.remote.pairMsg != ""
 	s.collapsibleGroup(c, pal, "devices:pair", tx("快速配对"), tx("生成或输入配对码"), pairOpen, func() {
-		prefRow(c, pal, tx("生成本机配对码"), "", func() {
+		prefBlock(c, pal, tx("生成本机配对码"), tx("生成本机配对码"), "", func() {
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if button(c, btnSecondary, tx("生成配对码")).Clicked() {
@@ -1754,9 +1754,9 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 		})
 		s.pairingAddressRows(c, pal, m)
 		prefRow(c, pal, tx("配对另一台设备"), "", func() {
-			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					textField(c, pal, &s.remote.pairInput, btnS, true).Placeholder(tx("粘贴配对码")).Grow(1)
+			ui.Column(c).Gap(8).Shrink(1).MinWidth(0).AlignItems(ui.End).Children(func() {
+				ui.Row(c).MaxWidthPercent(100).Gap(8).AlignItems(ui.Center).Children(func() {
+					textField(c, pal, &s.remote.pairInput, btnS, true).Placeholder(tx("粘贴配对码")).Width(prefFieldW).Shrink(1).MinWidth(0)
 					if smallUsableButton(c, btnSecondary, tx("配对并连接"), !s.remote.pairBusy).Clicked() && !s.remote.pairBusy {
 						code := strings.TrimSpace(s.remote.pairInput)
 						s.remote.pairBusy = true
@@ -1798,7 +1798,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	authOpen := binding != nil || s.remote.authBusy || s.remote.authErr != "" || s.remote.authMsg != "" || s.remote.authEmailSending || !s.remote.authEmailSentUntil.IsZero()
 	s.collapsibleGroup(c, pal, "devices:auth", tx("账号绑定"), authSummary, authOpen, func() {
 		if binding != nil {
-			prefRow(c, pal, tx("已绑定账号"), binding.Provider, func() {
+			prefBlock(c, pal, tx("已绑定账号"), tx("已绑定账号"), binding.Provider, func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					ui.Text(c, binding.Display).FontSize(13).FontWeight(600).Selectable()
 					// Automatic discovery and the optional outside directory.
@@ -1895,7 +1895,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 				})
 			})
 		} else {
-			prefRow(c, pal, tx("绑定账号"), "", func() {
+			prefBlock(c, pal, tx("绑定账号"), tx("绑定账号"), "", func() {
 				ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 					primaryProviders := []struct{ id, label string }{
 						{auth.ProviderEmail, tx("邮箱验证码")},
@@ -1937,11 +1937,19 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						})
 					}
 
-					if s.remote.authProvider != auth.ProviderEmail {
-						ui.Text(c, tx("Alcove 认证服务会向登录平台核验授权，并为本机签发设备证明。其他电脑不会收到登录令牌。")).FontSize(12).TextColor(t.TextMuted)
-					}
-					if !s.settings.Remote.AccountLocalOnly && !s.settings.Remote.Disabled {
-						ui.Text(c, tx("登录后通过 Alcove 服务自动发现同账号电脑。优先直连，无法直连时中继只转发密文。可随时关闭外网连接。")).FontSize(12).TextColor(t.TextMuted)
+					// What signing in does, on the buttons that do it.
+					login := func(b ui.Element) ui.Element {
+						tip := ""
+						if s.remote.authProvider != auth.ProviderEmail {
+							tip = tx("Alcove 认证服务会向登录平台核验授权，并为本机签发设备证明。其他电脑不会收到登录令牌。")
+						}
+						if !s.settings.Remote.AccountLocalOnly && !s.settings.Remote.Disabled {
+							tip += tx("登录后通过 Alcove 服务自动发现同账号电脑。优先直连，无法直连时中继只转发密文。可随时关闭外网连接。")
+						}
+						if tip != "" {
+							b.Tooltip(tip)
+						}
+						return b
 					}
 
 					switch s.remote.authProvider {
@@ -1954,16 +1962,16 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 							sendLabel = fmt.Sprintf(tx("%ds 后重发"), rem)
 						}
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							textField(c, pal, &s.remote.authEmail, btnM, true).Placeholder(tx("输入邮箱地址（支持 QQ / 163 / Gmail / 企业邮箱）")).Grow(1)
+							textField(c, pal, &s.remote.authEmail, btnM, true).Placeholder(tx("输入邮箱地址（支持 QQ / 163 / Gmail / 企业邮箱）")).Width(prefFieldW).Shrink(1).MinWidth(0)
 							canSend := !s.remote.authEmailSending && rem <= 0 && strings.Contains(strings.TrimSpace(s.remote.authEmail), "@")
 							if usableButton(c, btnSecondary, sendLabel, canSend).Clicked() && canSend {
 								s.runSendEmailCode()
 							}
 						})
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							textField(c, pal, &s.remote.authEmailCode, btnM, true).Placeholder(tx("输入 6 位邮箱验证码")).Grow(1)
+							textField(c, pal, &s.remote.authEmailCode, btnM, true).Placeholder(tx("输入 6 位邮箱验证码")).Width(prefFieldW).Shrink(1).MinWidth(0)
 							canVerify := !s.remote.authBusy && strings.TrimSpace(s.remote.authEmail) != "" && strings.TrimSpace(s.remote.authEmailCode) != ""
-							if usableButton(c, btnPrimary, tx("验证并登录"), canVerify).Clicked() && canVerify {
+							if login(usableButton(c, btnPrimary, tx("验证并登录"), canVerify)).Clicked() && canVerify {
 								s.runAccountBind(false)
 							}
 						})
@@ -1983,7 +1991,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						}
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 							canLogin := !s.remote.authBusy && resolvedCID != ""
-							if usableButton(c, btnPrimary, btnLabel, canLogin).Clicked() && canLogin {
+							if login(usableButton(c, btnPrimary, btnLabel, canLogin)).Clicked() && canLogin {
 								s.runAccountBind(true)
 							}
 							if resolvedCID == "" {
@@ -2045,7 +2053,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						}
 						textField(c, pal, &s.remote.authToken, btnM, true).Placeholder(tokenPH).Password()
 						ui.Row(c).Gap(8).Children(func() {
-							if usableButton(c, btnPrimary, browserBtnLabel, !(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == "")).Clicked() && !s.remote.authBusy {
+							if login(usableButton(c, btnPrimary, browserBtnLabel, !(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == ""))).Clicked() && !s.remote.authBusy {
 								s.runAccountBind(true)
 							}
 							if smallUsableButton(c, btnSecondary, tx("验证令牌并绑定"), !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "")).Clicked() && !s.remote.authBusy {
@@ -2083,9 +2091,9 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 			}
 		}
 		prefRow(c, pal, tx("中继地址"), status, func() {
-			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					textField(c, pal, &s.remote.relayInput, btnS, true).Placeholder(tx("relay.example.com:9443（留空仅直连）")).Grow(1)
+			ui.Column(c).Gap(8).Shrink(1).MinWidth(0).AlignItems(ui.End).Children(func() {
+				ui.Row(c).MaxWidthPercent(100).Gap(8).AlignItems(ui.Center).Children(func() {
+					textField(c, pal, &s.remote.relayInput, btnS, true).Placeholder(tx("relay.example.com:9443（留空仅直连）")).Width(prefFieldW).Shrink(1).MinWidth(0)
 					if smallButton(c, btnSecondary, tx("保存")).Clicked() {
 						st := s.settings
 						st.Remote.RelayAddr = strings.TrimSpace(s.remote.relayInput)
@@ -2268,7 +2276,7 @@ func (s *Shell) screenPermissionSettings(c *ui.Context, pal *palette) {
 					s.requestScreenPermission(screen.PermissionScreenRecording)
 				}
 			})
-		})
+		}).Tooltip(tx("手机直连查看本机画面和系统声音需要此权限"))
 
 		axHint := ""
 		if checked && !perms.Accessibility {
@@ -2282,9 +2290,17 @@ func (s *Shell) screenPermissionSettings(c *ui.Context, pal *palette) {
 					s.requestScreenPermission(screen.PermissionAccessibility)
 				}
 			})
-		})
+		}).Tooltip(tx("手机远程控制本机鼠标和键盘需要此权限"))
 
-		prefRow(c, pal, tx("权限状态"), "", func() {
+		// How to grant it, only while something still is not.
+		how := ""
+		if checked && !(perms.ScreenRecording && perms.Accessibility) {
+			how = tx("点击「添加权限」会打开系统设置的隐私与安全性页；授权后点右侧刷新状态。若更新版本后仍显示未授权，请在系统设置里关闭再重新开启 Alcove 的开关。")
+			if s.remote.screenPermRequested {
+				how = tx("在系统设置里开启权限后点「重新检查」；若更新版本后仍显示未授权，请先关闭再重新开启 Alcove 的开关，必要时重启 Alcove。")
+			}
+		}
+		prefRow(c, pal, tx("权限状态"), how, func() {
 			label := tx("重新检查")
 			if s.remote.screenPermBusy {
 				label = tx("检查中…")

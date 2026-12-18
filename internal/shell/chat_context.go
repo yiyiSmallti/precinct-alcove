@@ -50,7 +50,7 @@ func (s *Shell) idlePreferenceRow(c *ui.Context, pal *palette) {
 	if s.isRemote() {
 		return
 	}
-	prefRow(c, pal, tx("空闲时自动压缩"), tx("个人 Index 会话达到 20 万 token，空闲 54 分钟后执行 /compact，可能产生模型费用。"), func() {
+	prefRow(c, pal, tx("空闲时自动压缩"), "", func() {
 		on := s.chatTools.idle.Enabled
 		if toggle(c, &on).Label(tx("空闲时自动压缩")).Disabled(s.settings.Compaction.Off).Changed() {
 			if err := saveIdlePreference(filepath.Join(s.App.Layout.Root, "chat-settings.json"), on); err != nil {
@@ -66,7 +66,7 @@ func (s *Shell) idlePreferenceRow(c *ui.Context, pal *palette) {
 				}
 			}
 		}
-	})
+	}).Tooltip(tx("个人 Index 会话达到 20 万 token，空闲 54 分钟后执行 /compact，可能产生模型费用。"))
 }
 
 // Index reports usage but no cache TTL. Use completion time as the start

@@ -121,7 +121,7 @@ func (s *Shell) linkedSettings(c *ui.Context, pal *palette) {
 		if len(h.targets) == 0 && len(h.sessions) == 0 && h.message == "" {
 			return // nothing read yet: no empty strip under the row
 		}
-		ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
+		ui.Column(c).Padding(12, 0).Gap(8).Children(func() {
 			if len(h.targets) > 0 {
 				smallButton(c, btnSecondary, h.selected.Label()).Label(tx("选择运行主机")).AlignSelf(ui.Start).PopoverMenuButton(func(m *ui.Menu) {
 					for _, target := range h.targets {
@@ -135,7 +135,8 @@ func (s *Shell) linkedSettings(c *ui.Context, pal *palette) {
 				}
 				if h.sessions[h.selected] == nil {
 					textField(c, pal, &h.archive, btnS, true).Label(tx("本机宿主包")).Placeholder(tx("改用本机的宿主包（.tar.gz 路径，可留空）"))
-					if smallButton(c, btnPrimary, tx("连接并新建任务")).AlignSelf(ui.Start).Clicked() {
+					if smallButton(c, btnPrimary, tx("连接并新建任务")).AlignSelf(ui.Start).
+						Tooltip(tx("远端没有安装 Alcove 时，会下载同版本的 Linux 宿主包，部署到远端的 ~/.alcove-host 并启动。断开后任务继续运行。")).Clicked() {
 						s.connectLinked(hostlink.Link{Target: h.selected, Forwards: h.ports, Package: strings.TrimSpace(h.archive)}, true)
 					}
 				}

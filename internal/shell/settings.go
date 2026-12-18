@@ -408,17 +408,10 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	})
 
 	if ap != (app.Appearance{}) || len(s.settings.CustomThemes) > 0 {
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Children(func() {
-				if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {
-					if len(s.settings.CustomThemes) > 0 {
-						s.appearanceUI.confirmReset = true
-					} else {
-						s.resetAppearance()
-					}
-				}
-			})
-			s.appearanceResetControls(c, pal)
+		ui.Row(c).Children(func() {
+			if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {
+				s.askResetAppearance()
+			}
 		})
 	}
 }
@@ -452,9 +445,21 @@ func fontField(c *ui.Context, pick *string, options []string, label string) bool
 // settingsGroup is a group of setting rows under its name in the serif,
 // opened by a line and divided by hairlines: no box around them.
 func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
+	settingsGroupWith(c, pal, title, nil, rows)
+}
+
+// settingsGroupWith is settingsGroup with trail at the end of its name's
+// line: what acts on the whole group.
+func settingsGroupWith(c *ui.Context, pal *palette, title string, trail, rows func()) {
 	ui.Column(c).Gap(8).Padding(4, 0, 0).Children(func() {
 		if title != "" {
-			revealSetting(c, pal, heading(c, title, headingCard), title)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				revealSetting(c, pal, heading(c, title, headingCard), title)
+				if trail != nil {
+					ui.Spacer(c)
+					trail()
+				}
+			})
 		}
 		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(c.Theme().Border).Children(rows)
 	})
@@ -524,45 +529,60 @@ const (
 	prefRowH   float32 = 28
 )
 
+// prefFieldW is a text field's width in a row: one width, so fields under
+// each other end and begin together. A row's control is only as wide as it
+// asks to be, so a field that grows has nothing to grow into.
+const prefFieldW float32 = 320
+
 // prefRow is one setting: its name at the left and its control at the right
 // end of the row. A setting has no line explaining it: the name says what it
 // does. hint is for a state that changes (a permission not granted, a code's
-// expiry, what failed), never for what the setting means. Where the page is
-// narrow the name sits over the control.
-func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
-	prefRowKey(c, pal, label, label, hint, control)
+// expiry, what failed), never for what the setting means; a name that cannot
+// say it all has a tooltip on the row returned. Where the page is narrow the
+// name sits over the control.
+func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) ui.Element {
+	return prefRowKey(c, pal, label, label, hint, control)
 }
 
-// prefRowKey is prefRow with its own search target, for a label another row
-// on the same or another page also uses.
-func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) {
-	traceSetting("row", key, label)
+// plainRow is a prefRow the settings search does not list: one of many of a
+// kind (a device, a project, a server), found through their group.
+func plainRow(c *ui.Context, pal *palette, label, hint string, control func()) ui.Element {
 	row := ui.Column(c).Padding(pal.rowPadV, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	// The row's own width decides, not the window's: the directory and an
 	// open side pane take their share of the window.
 	w := row.LayoutBounds().W
 	row.Children(func() {
 		if w > 0 && w < prefRowMin {
-			formField(c, label, hint, true, control)
+			formField(c, label, hint, true, func() { ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(control) })
 			return
 		}
 		ui.Row(c).Gap(24).AlignItems(ui.Center).MinHeight(prefRowH).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).MinWidth(formLabelW).Gap(2).Children(func() {
 				nameAndHint(c, c.Theme(), label, hint)
 			})
-			ui.Row(c).Shrink(1).MinWidth(0).MaxWidthPercent(76).Justify(ui.End).AlignItems(ui.Center).Children(control)
+			ui.Row(c).Shrink(1).MinWidth(0).MaxWidthPercent(76).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(control)
 		})
 	})
+	return row
+}
+
+// prefRowKey is prefRow with its own search target, for a label another row
+// on the same or another page also uses.
+func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) ui.Element {
+	traceSetting("row", key, label)
+	row := plainRow(c, pal, label, hint, control)
 	revealSetting(c, pal, row, key)
+	return row
 }
 
 // prefBlock is a setting whose control needs the width of the page (a list,
 // a long field, an editor): its name over the control.
-func prefBlock(c *ui.Context, pal *palette, key, label, hint string, control func()) {
+func prefBlock(c *ui.Context, pal *palette, key, label, hint string, control func()) ui.Element {
 	traceSetting("row", key, label)
 	row := formField(c, label, hint, true, control).
 		Padding(pal.rowPadV, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	revealSetting(c, pal, row, key)
+	return row
 }
 
 // modeCard is a small picture of the window in a mode, to choose it.

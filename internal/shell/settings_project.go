@@ -444,22 +444,20 @@ func (s *Shell) projectSettings(c *ui.Context, pal *palette) {
 		}
 		if own {
 			settingsGroup(c, pal, "", func() {
-				prefRowKey(c, pal, "project:remove", tx("从 Alcove 移除"), tx("任务记录和这里的设置会一起删掉，磁盘上的项目文件夹不动"), func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						label, asked := tx("移除项目…"), p.danger.waiting("remove")
-						if asked {
-							label = tx("确认移除这个项目")
+				prefRowKey(c, pal, "project:remove", tx("从 Alcove 移除"), "", func() {
+					if removalButton(c, tx("移除项目…")).Key("project-remove").Clicked() {
+						s.ask = &askBox{
+							title: tx("从 Alcove 移除这个项目？"),
+							body:  "「" + clipRunes(w.Name, 60) + "」" + tx("的任务记录和设置会一起删掉，磁盘上的项目文件夹不动。移除后的几秒内还可以撤销。"),
+							ok:    tx("确认移除这个项目"),
+							run: func() {
+								if v := s.view(w.ID); v != nil {
+									s.pickProject("")
+									s.removeWorkspaceUndoable(v)
+								}
+							},
 						}
-						if removalButton(c, label).Key("project-remove").Clicked() && p.danger.press("remove") {
-							if v := s.view(w.ID); v != nil {
-								s.pickProject("")
-								s.removeWorkspaceUndoable(v)
-							}
-						}
-						if asked && smallButton(c, btnGhost, tx("取消")).Key("project-remove-cancel").Clicked() {
-							p.danger.close()
-						}
-					})
+					}
 				})
 			})
 		}
@@ -469,7 +467,7 @@ func (s *Shell) projectSettings(c *ui.Context, pal *palette) {
 // failure says what went wrong with the last reading or change.
 func (p *projectSettingsUI) failure(c *ui.Context) {
 	if p.err != "" {
-		ui.Text(c, p.err).FontSize(12).TextColor(c.Theme().Danger).Padding(8, 16).Selectable()
+		ui.Text(c, p.err).FontSize(12).TextColor(c.Theme().Danger).Padding(8, 0).Selectable()
 	}
 }
 
@@ -509,13 +507,13 @@ func (s *Shell) projectIconPick(c *ui.Context, pal *palette, o app.ProjectOption
 
 func (s *Shell) projectTaskRows(c *ui.Context, pal *palette, o app.ProjectOptions, edit func(func(*app.ProjectOptions))) {
 	t, p := c.Theme(), &s.project
-	prefRowKey(c, pal, "project:runtime", tx("执行者"), "", func() {
+	prefRowKey(c, pal, "project:runtime", tx("默认执行者"), "", func() {
 		opts, pick := s.defaultRuntimeOptions(o.Runtime, tx("跟随整机设置"))
 		s.runtimeChooser(c, pal, tx("这个项目的执行者"), opts, pick, func(kind string) {
 			edit(func(o *app.ProjectOptions) { o.Runtime = kind })
 		})
 	})
-	prefRowKey(c, pal, "project:permission", tx("权限"), "", func() {
+	prefRowKey(c, pal, "project:permission", tx("默认权限"), "", func() {
 		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 			tiers := []string{"", permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace, permission.Full}
 			labels := []string{tx("跟随整机设置")}
@@ -711,7 +709,7 @@ func (s *Shell) projectToolRows(c *ui.Context, pal *palette, o app.ProjectOption
 func (s *Shell) projectMCPRows(c *ui.Context, pal *palette, w workspace.Workspace) {
 	p := &s.project
 	if len(p.mcp) == 0 {
-		ui.Text(c, tx("还没有 MCP 服务，可以在插件页添加")).FontSize(12.5).TextColor(c.Theme().TextMuted).Padding(12, 16)
+		ui.Text(c, tx("还没有 MCP 服务，可以在插件页添加")).FontSize(12.5).TextColor(c.Theme().TextMuted).Padding(12, 0)
 		return
 	}
 	for i, v := range p.mcp {
@@ -720,7 +718,7 @@ func (s *Shell) projectMCPRows(c *ui.Context, pal *palette, w workspace.Workspac
 			hint = tx("来自插件 ") + s.packageTitle(v.Plugin)
 		}
 		// One row a server: they are found through the group, not by name.
-		formField(c, v.Name, hint, narrowForm(c), func() {
+		plainRow(c, pal, v.Name, hint, func() {
 			on := v.Enabled
 			if toggle(c, &on).Label(v.Name).Changed() {
 				p.mcp = slices.Clone(p.mcp)
@@ -728,7 +726,7 @@ func (s *Shell) projectMCPRows(c *ui.Context, pal *palette, w workspace.Workspac
 				s.changeProject(func() error { return s.App.SetMCPServerEnabled(v.Plugin, v.Name, w.ID, on) })
 				s.mcp.loaded = false
 			}
-		}).Key("project-mcp:"+v.Plugin+":"+v.Name).Padding(pal.rowPadV, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		}).Key("project-mcp:" + v.Plugin + ":" + v.Name)
 	}
 }
 
@@ -749,8 +747,8 @@ func (s *Shell) projectSettingRows(add settingIndex) {
 
 	fold := "project:tasks"
 	add(fold, fold, tx("这个项目的新任务"), "项目设置 默认 执行者 权限 project task agent")
-	add(fold, "project:runtime", tx("执行者"), "项目设置 默认 Agent project runtime agent")
-	add(fold, "project:permission", tx("权限"), "项目设置 默认权限 project permission")
+	add(fold, "project:runtime", tx("默认执行者"), "项目设置 执行者 默认 Agent project runtime agent")
+	add(fold, "project:permission", tx("默认权限"), "项目设置 权限 project permission")
 	if local {
 		add(fold, "project:issues", tx("关联的 Issue"), "项目设置 Jira GitHub GitLab Linear 项目 团队 tracker")
 	}
