@@ -60,6 +60,9 @@ type mobileRequest struct {
 type mobileResult = map[string]any
 
 func (a *App) handleMobileRequest(ctx context.Context, peer mesh.TrustedPeer, method string, raw json.RawMessage) (any, bool, error) {
+	if out, ok, err := a.handleActivityRequest(ctx, peer, method, raw); ok {
+		return out, true, err
+	}
 	switch method {
 	case mesh.MethodTaskSendFiles:
 		if peer.Role != mesh.RoleFull {

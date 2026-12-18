@@ -226,6 +226,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 			s.taskSel = r.key
 		}
 	}
+	s.taskPickBar(c, pal, pickBoard)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
 		if preview {
@@ -260,6 +261,7 @@ func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
 		if segment(c, pal, "board:waiting", tx("看板 · 待处理"), text, s.page == PageWaiting) {
 			s.page = PageWaiting
 		}
+		s.activityTab(c, pal)
 		if segment(c, pal, "board:tasks", tx("看板 · 任务"), tx("任务"), s.page == PageTasks) {
 			s.page = PageTasks
 		}

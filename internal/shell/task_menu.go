@@ -7,6 +7,10 @@ import (
 // Keep the editor on the row that opened the menu. The same task may be
 // visible twice, or its sidebar group may be folded.
 func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard bool) {
+	if chosen := s.pickedWith(v, tk); chosen != nil {
+		s.taskBatchMenu(m, chosen)
+		return
+	}
 	sess := tk.session
 	s.spaceTaskMenu(m, v, tk)
 	if m.Item(tx("重命名")).Chosen() {
@@ -29,6 +33,7 @@ func (s *Shell) taskContextMenu(m *ui.Menu, v *wsView, tk *taskView, fromBoard b
 	if m.Item(unreadLabel).Chosen() {
 		s.setTaskUnread(v, tk, !tk.meta.Unread)
 	}
+	s.keepAwakeItem(m, v, tk)
 
 	m.Separator()
 	if (s.page != pageWS+v.ws.ID || v.current != tk.meta.ID) && m.Item(tx("打开任务")).Chosen() {

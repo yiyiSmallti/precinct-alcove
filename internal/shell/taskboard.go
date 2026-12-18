@@ -513,6 +513,7 @@ func (s *Shell) openPending(key string) {
 // on the one right edge, the list's.
 func (s *Shell) taskList(c *ui.Context, pal *palette, rows []taskRow, width float32) {
 	t := c.Theme()
+	s.taskPicks.begin(pickBoard)
 	if len(rows) == 0 {
 		ui.Column(c).Grow(1).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Text(c, tx("没有符合的任务。")).FontSize(13).TextColor(t.TextMuted)
@@ -635,8 +636,14 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		// name says it is a task so the two stay distinct.
 		row.Label(tx("任务：") + r.title)
 	}
+	picked := false
+	if r.tk != nil && r.v != nil {
+		s.taskPicks.seen(pickBoard, spaceRef(r.v, r.tk))
+		picked = s.taskPicks.has(spaceRef(r.v, r.tk))
+	}
+	var titleMods ui.Modifiers
 	switch {
-	case sel:
+	case sel, picked:
 		row.Background(pal.selected)
 	case row.Hovered():
 		row.Background(pal.hover)
@@ -647,7 +654,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		// word of its own only where it is not the head's (子代理在跑 under
 		// 进行中, 需要更新 under 已停止), after its title.
 		ui.Row(c).Width(colStatus).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			stateMarkTip(c, pal, r.mark, tx(r.state))
+			stateMarkTip(c, pal, r.mark, stateTip(r.tk, tx(r.state)))
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title).Cursor(ui.CursorPointer)
@@ -664,6 +671,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 			}
 			if title.Clicked() {
 				selectFromTitle = true
+				titleMods = title.ClickModifiers()
 			}
 			if r.panel != nil && r.tk == nil {
 				ui.Text(c, tx("来自 ")+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
@@ -675,6 +683,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 				ui.Text(c, r.series.label(r.tk)).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 			}
 			rowDeviceTag(c, pal, r, cols)
+			s.boardProgress(c, pal, r, width)
 			if r.handoff != "" && width >= 760 {
 				ui.Text(c, r.handoff).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(r.handoff)
 			}
@@ -739,6 +748,9 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		return
 	}
 	if selectFromTitle || row.Clicked() {
+		if r.tk != nil && r.v != nil && s.pickClick(pickBoard, r.v, r.tk, row.ClickModifiers()|titleMods) {
+			return
+		}
 		if r.loose {
 			s.openPending(r.firstPending)
 			return

@@ -33,6 +33,9 @@ func TestMain(m *testing.M) {
 		fakeRuntime()
 		os.Exit(0)
 	}
+	// A busy test machine must not pause task starts (TestScheduledPressure
+	// covers the pressure rules themselves).
+	hostPressure = func() (map[int][]int, bool) { return nil, false }
 	os.Exit(m.Run())
 }
 

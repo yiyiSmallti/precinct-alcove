@@ -11,6 +11,8 @@ on:
       - '**.go'
       - 'go.mod'
       - 'go.sum'
+      - 'internal/**'
+      - 'cmd/**'
       - 'e2e/*.sh'
       - '.github/workflows/personal.yml'
       - '.github/scripts/**'

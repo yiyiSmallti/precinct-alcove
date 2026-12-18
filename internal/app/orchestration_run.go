@@ -169,6 +169,7 @@ func (a *App) startOrchestration(ctx context.Context) {
 // what may start, notices what ended, wakes who has mail and closes what is
 // done.
 func (a *App) stepOrchestration(ctx context.Context) error {
+	a.ageProgress()
 	v, err := a.orchestrated()
 	if err != nil {
 		return err
@@ -597,9 +598,13 @@ func (a *App) reportPause(v *orchView, d orchDispatch, live sessionLive, now tim
 	if live.State == "waiting" {
 		m.Subject = "执行者在等用户处理：" + d.Job.Title
 		m.Body = live.Why + "\n只有用户能在 Alcove 里处理。"
-		if ask, ok := a.workerAsks(d); ok && a.orchLimits().Approve {
-			m.Body = askWords(ask) + "\n用户能在 Alcove 里处理，你也可以在确认它安全、在任务范围内后允许这一次：\nworker-approve --dispatch " + d.ID +
-				" --request " + ask.RequestID + " --reason \"<为什么可以>\"\n拿不准就等用户。"
+		if ask, ok := a.workerAsks(d); ok {
+			deny := "worker-deny --dispatch " + d.ID + " --request " + ask.RequestID + " --reason \"<为什么不行、该怎么做>\""
+			m.Body = askWords(ask) + "\n用户能在 Alcove 里处理。超出任务范围的，你可以带理由拒绝，执行者会收到理由：\n" + deny
+			if a.orchLimits().Approve {
+				m.Body = askWords(ask) + "\n用户能在 Alcove 里处理，你也可以在确认它安全、在任务范围内后允许这一次：\nworker-approve --dispatch " + d.ID +
+					" --request " + ask.RequestID + " --reason \"<为什么可以>\"\n超出任务范围的，带理由拒绝：\n" + deny + "\n拿不准就等用户。"
+			}
 		}
 	} else {
 		m.Body = "它的最后一句话：\n" + clipText(a.lastWords(d.Job.Workspace, d.Job.Session), 2000) +
@@ -1042,8 +1047,8 @@ func (a *App) workerPrompt(d orchDispatch, s *orchTaskState) string {
   # 只有做不下去（例如没有仓库权限）才用 --outcome failed；做完了但结果不好，也是 succeeded，把问题写进 --body
   %[3]s orchestration send --from %[4]s --type worker_done --outcome succeeded --subject "<一句话结果>" --body "<三句话总结>"
 
-  # 很长的任务可以留一句进度
-  %[3]s orchestration task-update --from %[4]s --task %[1]s --note "<进度>"
+  # 做到新的一步时留一句进度，用户和主控都看得到；新的一句替换旧的
+  %[3]s task note --from %[4]s "<一句话，最多 200 字>" --stage <阶段>
 
 命令提示 runtime_access_denied 说明沙箱挡住了连接，申请放行后重试同一条命令。
 

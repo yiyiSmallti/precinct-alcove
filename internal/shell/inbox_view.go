@@ -623,18 +623,21 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 		})
 		return
 	}
+	chosen := s.inboxPicked(shown)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
 			s.inboxFilters(c, pal, items)
 			ui.Scroll(c).Grow(1).Children(func() {
 				ui.Column(c).Padding(4, 8, 12).Gap(2).Children(func() {
 					for _, e := range shown {
-						s.inboxRow(c, pal, e, e.key == sel.key)
+						s.inboxRow(c, pal, e, s.inboxRowLit(e.key, sel.key, len(chosen) > 1))
 					}
 				})
 			})
 		})
-		s.inboxPreview(c, pal, sel)
+		if !s.inboxBatchPane(c, pal, chosen) {
+			s.inboxPreview(c, pal, sel)
+		}
 	})
 }
 
@@ -702,7 +705,7 @@ func (s *Shell) inboxRow(c *ui.Context, pal *palette, e inboxEntry, sel bool) {
 			}
 		})
 	})
-	if r.Clicked() {
+	if r.Clicked() && !s.inboxPickClick(e, r.ClickModifiers()) {
 		s.inboxSel = e.key
 	}
 }
@@ -814,7 +817,7 @@ func (s *Shell) failBody(c *ui.Context, pal *palette, tk *taskView, key, why str
 func (s *Shell) opinionField(c *ui.Context, pal *palette, v *wsView, tk *taskView, key string) {
 	draft := s.inboxText("opinion:" + key)
 	in := fieldLook(c, pal, ui.TextInput(c, draft), btnM, fieldRest).Label(tx("一行意见")).
-		Placeholder(tx("或写一句意见，回车发回任务"))
+		Placeholder(opinionHint(key))
 	if !in.Submitted() {
 		return
 	}

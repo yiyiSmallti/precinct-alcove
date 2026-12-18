@@ -44,7 +44,7 @@ ALCOVE orchestration check
 
 - `worker_done`：做完了。核对结果再往下走，需要时用 `worker-read --dispatch <ID>` 看过程。`outcome: failed` 是它做不下去。
 - `decision_gate`：它在问你。能定就答复，定不了先问用户：`ALCOVE orchestration reply --id <消息 ID> --body "<答复>"`。
-- `escalation`：它卡住、停下没汇报，或程序退出了。看 `worker-show` 再决定发消息让它继续、停掉还是再派。写着「等用户处理」的，只有用户能在 Alcove 里点；消息里给了 `worker-approve` 时，你确认它安全、在任务范围内，才可以允许这一次。
+- `escalation`：它卡住、停下没汇报，或程序退出了。看 `worker-show` 再决定发消息让它继续、停掉还是再派。写着「等用户处理」的，只有用户能在 Alcove 里点；消息里给了 `worker-approve` 时，你确认它安全、在任务范围内，才可以允许这一次。超出任务范围的，用 `worker-deny --dispatch <ID> --request <请求 ID> --reason "<为什么不行、该怎么做>"` 拒绝，执行者会收到理由。
 
 你不是从 Alcove 里启动的（例如外面的终端）就叫不醒，要自己等：`ALCOVE orchestration check --wait --timeout-ms 600000`。
 
@@ -83,3 +83,4 @@ ALCOVE orchestration task-graph
 - 只做派给你的任务，做完发一次 `worker_done`，然后停下。结果不好但做完了也是 `succeeded`，把问题写进 `--body`。
 - 要决定时用 `ask`，然后结束这一轮，答复来了会叫醒你。主控看不到你本地的提问框。
 - 每条命令都带上说明里给的 `--from dispatch:<ID>`。
+- 做到新的一步时用 `ALCOVE task note --from dispatch:<ID> "<一句话>" --stage <阶段>` 留一句进度，用户和主控都看得到。

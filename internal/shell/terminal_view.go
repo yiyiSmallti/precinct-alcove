@@ -23,6 +23,8 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 		return markRun, tx("正在接回")
 	case ts.launching:
 		return markRun, tx("启动中")
+	case !ts.alive() && !tk.meta.Placement.Hibernated.IsZero():
+		return markRest, wordHibernated
 	case !ts.alive() && tk.meta.Terminal.Exited:
 		if tk.meta.Terminal.ExitCode > 0 {
 			return markStop, fmt.Sprintf(tx("已退出（%d）"), tk.meta.Terminal.ExitCode)
@@ -34,6 +36,9 @@ func (s *Shell) termStatus(v *wsView, tk *taskView) (mark, string) {
 		return markWait, wordWaits
 	case tk.session.Running():
 		return markRun, wordTermRun
+	}
+	if m, word, ok := hookStatus(ts.status); ok {
+		return m, word
 	}
 	return markDone, tx("空闲")
 }
@@ -64,6 +69,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	pageHeader(c, pal, head{mark: mark, title: taskTitle(tk), tip: taskTitle(tk) + " · " + strings.Join(parts, " · "), status: func() {
 		statusTag(c, pal, m, word)
+		s.statusHookHint(c, pal, tk)
 		if s.sheetW(c) >= 1100 {
 			headMeta(c, pal, strings.Join(parts, " · "))
 		}

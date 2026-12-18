@@ -308,6 +308,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 			}
 		})
 	}
+	s.statusHookSettings(c, pal)
 }
 
 // indexRuntimeRow is Index in the list of executors, first and marked 内置:

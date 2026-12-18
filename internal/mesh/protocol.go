@@ -172,7 +172,7 @@ func IsReadOnlyMethod(method string) bool {
 	switch method {
 	case MethodFilesList, MethodFilesRead, MethodFilesSearch, MethodGitStatus, MethodPRList, MethodAutomationList, MethodUsage,
 		MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory,
-		MethodTreeRead:
+		MethodTreeRead, MethodActivityList:
 		return true
 	default:
 		return false

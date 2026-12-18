@@ -186,6 +186,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 	})
 	// Keep the view menu reachable even at the end of a long list.
 	ui.Column(c).Padding(4, 8, 0).Shrink(0).Children(func() { s.sidebarListHeader(c, pal) })
+	s.taskPickBar(c, pal, pickSide)
 	// The list's foot leaves sideFadeH under its last row (显示更多), so that
 	// row scrolls clear of the device bar; sideListFoot ends what shows of
 	// the list on a whole row.
@@ -196,6 +197,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette) {
 		}{s.scope, s.settings.SidebarGTD}).Grow(1)
 		var list ui.Element
 		s.sideRows, s.sideRowNew = s.sideRows[:0], false
+		s.taskPicks.begin(pickSide)
 		sc.Children(func() {
 			list = ui.Column(c).Padding(0, 8, sideFadeH).Gap(1)
 			list.Children(func() { s.projectSection(c, pal) })
@@ -248,7 +250,7 @@ func (s *Shell) boardNav(c *ui.Context, pal *palette) {
 	sum := s.waitingSummary("")
 	n, tone := sum.n, sum.tone(c, pal)
 	waiting := false
-	board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting, func() {
+	board := hintRow(c, pal, PageTasks, tx("看板"), s.shortcutTip(tx("看板"), "tasks"), s.page == PageTasks || s.page == PageWaiting || s.page == PageActivity, func() {
 		// The badge says there is something; the icon stays the page's.
 		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
 		ui.Text(c, tx("看板")).FontSize(13).Grow(1)
@@ -263,9 +265,9 @@ func (s *Shell) boardNav(c *ui.Context, pal *palette) {
 	// anything waits (the badge's count), else on its tasks. Being on
 	// 看板 already, the row keeps the view the user chose.
 	switch {
-	case waiting || board && n > 0 && s.page != PageTasks && s.page != PageWaiting:
+	case waiting || board && n > 0 && s.page != PageTasks && s.page != PageWaiting && s.page != PageActivity:
 		s.showWaiting()
-	case board && s.page != PageWaiting:
+	case board && s.page != PageWaiting && s.page != PageActivity:
 		s.page = PageTasks
 	}
 }
@@ -738,14 +740,19 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 	if detail {
 		rowH += 16
 	}
+	agents := s.sideAgentRows(c, v, tk, row.status)
 	r := ui.Row(c).Key("task:"+v.ws.ID+id).Height(rowH).Padding(0, 8, 0, indent).Gap(8).AlignItems(ui.Center).Radius(8).
 		Cursor(ui.CursorPointer).Focusable().Label(title).Transition(fade)
 	s.sideRowSeen(r)
+	s.taskPicks.seen(pickSide, spaceRef(v, tk))
 	if s.settings.SidebarGTD {
 		r.Tooltip(s.wsName(v.ws) + " · " + title)
 	}
+	if !detail {
+		s.sideProgressTip(r, v, tk, title)
+	}
 	switch {
-	case sel:
+	case sel, s.taskPicks.has(spaceRef(v, tk)):
 		r.Background(pal.selected)
 	case r.Hovered():
 		r.Background(pal.hover)
@@ -761,12 +768,13 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		if detail {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				name()
-				ui.Text(c, taskDetail(tk, row.status)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, s.sideDetail(v, tk, row.status)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 			})
 		} else {
 			name().Grow(1)
 		}
 		s.spaceTaskBadge(c, pal, tk)
+		s.sideAgentToggle(c, pal, tk, agents)
 		s.executionMenu(c, pal, v, tk, row.series)
 		// Signs at the row's end in one column: the pin, then the mark of
 		// how it is going when that needs a look (running, 等你, 出错,
@@ -775,6 +783,8 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 			ui.Icon(c, icPin).Size(12, 12).TextColor(pal.subtle).Shrink(0)
 		}
 		switch m := row.status.mark; {
+		case hibernateTip(tk) != "" && m == markRest:
+			stateMarkTip(c, pal, m, hibernateTip(tk))
 		case m == markRun || m == markWait || (tk.term == nil && (m == markFail || m == markStop)):
 			stateMarkTip(c, pal, m, tx(row.status.word))
 		case tk.term == nil && tk.meta.Unread && m == markDone:
@@ -786,9 +796,10 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		}
 	})
 	r.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, target, false) })
-	if r.Clicked() {
+	if r.Clicked() && !s.pickClick(pickSide, v, tk, r.ClickModifiers()) {
 		s.openTask(v, id)
 	}
+	s.sideAgentList(c, pal, v, tk, agents, indent)
 }
 
 // underPlugins reports whether the page shown is the unified 插件 page, the

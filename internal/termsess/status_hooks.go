@@ -53,7 +53,7 @@ var (
 )
 
 var statusPrograms = map[string]statusHooks{
-	"gemini":     {dir: ".gemini", file: "settings.json", events: []string{"BeforeAgent", "AfterAgent", "BeforeTool", "AfterTool"}, timeout: 5000, at: hooksKey},
+	"gemini":     {dir: ".gemini", file: "settings.json", events: []string{"BeforeAgent", "AfterAgent", "BeforeTool", "AfterTool", "Notification"}, timeout: 5000, at: hooksKey},
 	"openclaude": {dir: ".openclaude", file: "settings.json", events: claudeEvents, timeout: 5, at: hooksKey},
 	"qwen":       {dir: ".qwen", env: "QWEN_HOME", file: "settings.json", events: failEvents, timeout: 5, at: hooksKey},
 	"codebuddy":  {dir: ".codebuddy", file: "settings.json", events: failEvents, timeout: 5, at: hooksKey},
@@ -196,7 +196,7 @@ func HookReport(program string, h *Hook) (r *progstatus.Report, ours bool) {
 		}
 	case "Notification":
 		msg := strings.ToLower(p.Message)
-		approval := p.Type == "permission_prompt" || strings.Contains(msg, "permission") || strings.Contains(msg, "approve") || strings.Contains(msg, "approval")
+		approval := strings.Contains(strings.ToLower(p.Type), "permission") || strings.Contains(msg, "permission") || strings.Contains(msg, "approve") || strings.Contains(msg, "approval")
 		switch {
 		case p.Type == "idle_prompt":
 			return nil, true // it waits for the next message

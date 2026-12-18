@@ -302,6 +302,7 @@ func (s *Shell) apply(v *wsView, t *taskView, runtimeID string, e alrt.Event) {
 			if s.page != pageWS+v.ws.ID || v.current != t.meta.ID {
 				t.meta.Unread = true
 			}
+			s.noteTurnEnded(v, t)
 			s.staleFiles(v.ws.Dir)
 			if s.chatTools.files.root == taskDir(v, t) {
 				s.chatTools.files.loaded = time.Time{}
@@ -936,7 +937,11 @@ func (s *Shell) setTaskUnread(v *wsView, tk *taskView, unread bool) {
 	s.syncIndexMeta(v.ws.ID, tk.meta)
 	if s.App != nil {
 		wsID, id := v.ws.ID, tk.meta.ID
-		go func() { _ = s.App.Tasks.SetUnread(wsID, id, unread) }()
+		go func() {
+			if s.App.Tasks.SetUnread(wsID, id, unread) == nil {
+				s.App.ActivityChanged(false)
+			}
+		}()
 	}
 }
 

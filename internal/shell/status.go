@@ -62,6 +62,9 @@ const (
 	// machine (an older Index): nothing failed, it waits to be updated, so
 	// its header, row and card say so in the neutral ink, never 出错's red.
 	wordNeedsUpdate = "需要更新"
+	// wordHibernated is a task put to sleep for idling (hibernate.go):
+	// opened or sent a message, it wakes.
+	wordHibernated = "已休眠"
 )
 
 // wordWaits is a task blocked on the user, the one word for it on every
@@ -303,6 +306,8 @@ func (s *Shell) statusOf(v *wsView, tk *taskView) (taskStatus, bool) {
 		return taskStatus{markRun, wordRunning}, true
 	case sess.AgentsRunning() > 0:
 		return taskStatus{markRun, wordAgents}, true
+	case !tk.meta.Placement.Hibernated.IsZero():
+		return taskStatus{markRest, wordHibernated}, true
 	case short != nil && short.IsError:
 		return taskStatus{markFail, wordFailed}, true
 	case short != nil:

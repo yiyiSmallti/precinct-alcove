@@ -2,6 +2,12 @@
 
 Go 1.27+（版本见 `go.mod`）。纯 Go，Windows 交叉编译使用 `CGO_ENABLED=0`。
 
+## 推送前检查
+
+`tools/precheck.sh` 对比 `origin/main`（含未提交的改动），在本机做 CI 里最容易挂的那部分：改动的 Go 文件跑 gofmt；本机、Linux、Windows 三个平台编译；界面文案改了就跑 `go run ./tools/i18n check`；改动涉及的包跑 `go vet` 和 `go test`。改到 `e2e/` 只做 `go vet -tags e2e`。加 `--deps` 会把依赖这些包的包一起测，慢很多。想每次 `git push` 前自动跑，执行 `git config core.hooksPath .githooks`；临时跳过用 `git push --no-verify`。
+
+Linux 沙盒、Windows 终端、组织版和 macOS 的 dsh 套件本机跑不全，仍由 CI 负责。CI 的单元测试分成 `internal/shell`、`internal/app` 和其余三份并行，哪份时好时坏只重跑那一份。
+
 ## Index 端到端测试
 
 从 Alcove 仓库根目录执行，需要 Node 24 和旁边的 Index 源码。下面用临时目录安装 Index 依赖和 Alcove 锁定的 pi-ai。

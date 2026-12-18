@@ -61,6 +61,8 @@ type Shell struct {
 	deskWidth float32 // nonzero inside a split, for the existing adaptive page controls
 	chatTools chatTools
 	writing   writingAids
+	// statusHooks are the terminal agents' status hooks (terminal_status_hooks.go).
+	statusHooks statusHookUI
 
 	App *app.App
 	windowHooks
@@ -125,6 +127,9 @@ type Shell struct {
 	// StatusPorts returns cached local port labels without blocking the UI.
 	StatusPorts func() []string
 	waitingState
+	activityState
+	taskPicks     taskPicks  // tasks chosen together (task_picks.go)
+	inboxPicks    inboxPicks // approvals chosen together on 待处理 (inbox_picks.go)
 	notifications notificationsUI
 	browserTabsState
 	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)
@@ -276,6 +281,9 @@ type taskView struct {
 	starting     bool
 	stopping     bool
 	err          string
+	// idleFrom is since when automatic hibernation has seen the task idle
+	// (hibernate.go); zero while it is not.
+	idleFrom time.Time
 	// commandFeedback is derived from the task transcript, never persisted.
 	commandFeedback commandFeedbackCache
 	// queued holds user messages queued while a turn is running, drained FIFO
@@ -352,6 +360,8 @@ type taskView struct {
 	botTurn            bool // a bot's turn (bot_steps.go): its steps send nothing back
 	overview           taskOverview
 	agentReveal        string // subagent entry to open and scroll to from a request
+	// sideAgents is its subagents' rows in the sidebar (subagent_rows.go).
+	sideAgents sideAgents
 	// scroll is where the conversation is scrolled; it follows the end
 	// while it is there, and starts there.
 	scroll         ui.ScrollState
@@ -476,6 +486,7 @@ func (s *Shell) Load() {
 		s.App.Terminals = s
 		s.loadIdlePreference()
 		s.loadNotificationHistory()
+		s.loadFeed()
 		s.App.SetTaskAlertHandler(func(alert mesh.TaskAlert) {
 			// Terminal prompts can originate inside View with s.mu already held.
 			// Without a window queue, post would try to take the same lock inline.
@@ -508,6 +519,7 @@ func (s *Shell) Load() {
 	s.post(func() { s.armDeviceWatch(watchFirst) })
 	s.loadSpace()
 	s.restoreTerminals()
+	s.startStatusHooks()
 	s.refreshPeers()
 	s.refreshContacts()
 	s.post(func() {

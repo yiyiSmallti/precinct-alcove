@@ -180,6 +180,8 @@ func TestHookReport(t *testing.T) {
 		{"qwen", "Notification", `{"notification_type":"idle_prompt"}`, ""},
 		{"qwen", "Notification", `{}`, progstatus.Blocked},
 		{"qwen", "Unknown", `{}`, ""},
+		{"gemini", "Notification", `{"notification_type":"ToolPermission"}`, progstatus.Blocked},
+		{"qwen", "StopFailure", `{}`, progstatus.Error},
 	} {
 		r, ours := HookReport(c.program, &Hook{Event: "status-" + c.event, Payload: json.RawMessage(c.payload)})
 		if !ours || (r == nil) != (c.state == "") || r != nil && r.State != c.state {
