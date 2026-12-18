@@ -447,8 +447,8 @@ func sideHeading(c *ui.Context, name string) {
 func (s *Shell) projectSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	if s.scope == scopeOrg && s.sidebarTarget() == nil {
-		ui.Text(c, tx("没有组织文件夹")).FontSize(12).TextColor(t.TextMuted).Padding(8)
-		if s.PickFolder != nil && (!s.isRemote() || s.showsHost()) && smallButton(c, btnSecondary, tx(addOrgFolder)).Clicked() {
+		ui.Text(c, tx("还没有组织工作区或组织备份文件夹")).FontSize(12).TextColor(t.TextMuted).Padding(8)
+		if s.PickFolder != nil && (!s.isRemote() || s.showsHost()) && smallButton(c, btnSecondary, tx(addOrgFolder)).Tooltip(orgBackupOnly()).Clicked() {
 			s.pickTeamFolder()
 		}
 		return

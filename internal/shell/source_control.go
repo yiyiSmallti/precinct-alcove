@@ -133,7 +133,11 @@ func (s *Shell) sourceControl(c *ui.Context, pal *palette, v *wsView, tk *taskVi
 			ui.Text(c, fmt.Sprintf(tx("合并到工作区前请切回任务分支 %s"), tk.meta.Worktree.Branch)).FontSize(12).TextColor(pal.waiting)
 		}
 		if p.readOnly {
-			ui.Text(c, tx("此处只能查看仓库")).FontSize(12).TextColor(pal.subtle)
+			why := tx("此处只能查看仓库")
+			if v.ws.OwnerName() != workspace.Personal {
+				why = orgFilesManaged()
+			}
+			ui.Text(c, why).FontSize(12).TextColor(pal.subtle)
 		}
 		switch p.page {
 		case "branches":

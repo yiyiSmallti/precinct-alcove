@@ -9,6 +9,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -383,6 +384,13 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 	t := c.Theme()
 	st := s.App.LayerStatus(v.ws.ID, tk.meta.ID)
 	if st.Layer == nil {
+		// Without a layer (a git repository, Windows, a layer that could
+		// not open) the executor itself runs read-only while another place
+		// holds the write permission: say so here, or the person only finds
+		// out when the model cannot write.
+		if line := s.orgWriteLine(v, tk, st.Fallback != ""); line != "" {
+			ui.Text(c, line).FontSize(12.5).TextColor(pal.waiting)
+		}
 		if st.Fallback != "" {
 			ui.Text(c, tx(st.Fallback)+tx("；这个任务直接在工作区文件夹里执行，同一工作区的任务按顺序执行。")).FontSize(12.5).TextColor(t.TextMuted)
 		} else if tk.starting && v.layer.checked && v.layer.info.Eligible && !v.layer.info.Initialized {
@@ -395,6 +403,17 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 	case layers.StateMerged, layers.StateActive:
 		s.layerTurnLine(c, v, tk, l)
 	case layers.StateWaiting:
+		if blocked, ok := orgGateBlocked[l.Holder]; ok {
+			// The gate names no holder: the organization does not let the
+			// workspace run here at all.
+			why := blocked
+			if ow, known := s.orgWriteFor(v); known && ow.Blocked != "" {
+				why = ow.Blocked
+			}
+			ui.Text(c, fmt.Sprintf(tx("组织暂不允许在本机运行：%s。改动留在本会话里，组织允许后再合回。"), tx(why))).FontSize(12.5).TextColor(t.TextMuted)
+			s.layerTurnLine(c, v, tk, l)
+			break
+		}
 		holder := tx(l.Holder)
 		if holder == "" {
 			holder = tx("持有者")
@@ -517,4 +536,113 @@ func (s *Shell) undoLayerTurn(v *wsView, tk *taskView) {
 			s.staleFiles(dir)
 		})
 	}()
+}
+
+// orgGateBlocked are the merge gate's words when an org workspace may not
+// run here at all (app.layerGate), and what to say when the launch hook
+// gives no reason of its own.
+var orgGateBlocked = map[string]string{
+	"组织":   "组织没有说明原因",
+	"组织插件": "组织插件没有应答，请在插件设置里检查它是否在运行",
+}
+
+// orgLeaseHolders are the names the organization plugin gives who holds an
+// org workspace's write permission (PRECINCT_LEASE_HOLDER), kept here so
+// the catalogs may translate them where they are shown.
+var orgLeaseHolders = []string{"云端任务", "云端机器人", "另一台设备"}
+
+// orgBlockedLine is the one way the window says the organization keeps a
+// workspace from running on this computer.
+func orgBlockedLine(why string) string {
+	return fmt.Sprintf(tx("组织暂不允许在本机运行：%s"), tx(why))
+}
+
+// orgWriteCheck is an org workspace's last OrgWriteStatus answer.
+type orgWriteCheck struct {
+	st     app.OrgWriteState
+	ok     bool
+	at     time.Time
+	asking bool
+}
+
+// orgWriteEvery is how long an answer stands before it is asked again.
+const orgWriteEvery = 15 * time.Second
+
+// orgWriteFor is whether this computer may write the org workspace v
+// shows, as last known, asking the owner again off the UI thread when the
+// answer is old. ok is false until it is known, for a personal workspace
+// and for another device's.
+func (s *Shell) orgWriteFor(v *wsView) (app.OrgWriteState, bool) {
+	if s.App == nil || s.elsewhere() || v == nil || v.ws.OwnerName() == workspace.Personal {
+		return app.OrgWriteState{}, false
+	}
+	id := v.ws.ID
+	ck := s.orgWrites[id]
+	if ck == nil {
+		if s.orgWrites == nil {
+			s.orgWrites = map[string]*orgWriteCheck{}
+		}
+		ck = &orgWriteCheck{}
+		s.orgWrites[id] = ck
+	}
+	if !ck.asking && time.Since(ck.at) >= orgWriteEvery {
+		ck.asking = true
+		a := s.App
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			st, ok := a.OrgWriteStatus(ctx, id)
+			cancel()
+			s.post(func() { ck.st, ck.ok, ck.at, ck.asking = st, ok, time.Now(), false })
+		}()
+	}
+	return ck.st, ck.ok
+}
+
+// orgWriteLine is the line over the composer of a task (nil: a new task's
+// draft) in an org workspace this computer cannot write now, or "".
+// Sessions with layers of their own write them, read-only or not (the
+// waiting merge says the rest): unlayered says a task runs without one
+// although its folder would have them.
+func (s *Shell) orgWriteLine(v *wsView, tk *taskView, unlayered bool) string {
+	if v == nil || v.ws.OwnerName() == workspace.Personal {
+		return ""
+	}
+	s.ensureLayerInfo(v)
+	layered := !unlayered && (!v.layer.checked || v.layer.info.Eligible)
+	ow, ok := s.orgWriteFor(v)
+	if !ok && s.App != nil && s.App.Runtimes != nil && !s.elsewhere() && tk != nil && tk.runtimeID != "" {
+		// Not asked yet: an executor already running read-only (never one
+		// in a layer) says as much, without the holder.
+		if p := s.App.Runtimes.ByID(tk.runtimeID); p != nil && p.Spec.ReadOnly {
+			ow, ok, layered = app.OrgWriteState{ReadOnly: true}, true, false
+		}
+	}
+	switch {
+	case !ok:
+		return ""
+	case ow.Blocked != "":
+		return orgBlockedLine(ow.Blocked)
+	case ow.ReadOnly && !layered:
+		return orgReadOnlyLine(ow.Holder)
+	}
+	return ""
+}
+
+// orgDraftWriteLine is orgWriteLine over a new task's composer.
+func (s *Shell) orgDraftWriteLine(c *ui.Context, pal *palette, v *wsView) {
+	if line := s.orgWriteLine(v, nil, false); line != "" {
+		ui.Text(c, line).FontSize(12.5).TextColor(pal.waiting)
+	}
+}
+
+// orgReadOnlyLine says an org workspace is read-only here, and who holds
+// its write permission when that is known.
+func orgReadOnlyLine(holder string) string {
+	if holder == "" {
+		return tx("这个组织工作区现在只读：本机没有写入权，写入权在另一台设备或云端任务上。")
+	}
+	if slices.Contains(orgLeaseHolders, holder) {
+		holder = tx(holder)
+	}
+	return fmt.Sprintf(tx("这个组织工作区现在只读：写入权在%s。"), holder)
 }

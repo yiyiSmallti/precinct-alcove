@@ -222,6 +222,7 @@ func (s *Shell) otherSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	s.permissionSettings(c, pal)
 	s.botMemorySettings(c, pal)
+	s.joinOrganizationSettings(c, pal)
 	s.schedulerSettings(c, pal)
 	s.cliSettings(c, pal)
 	s.projectSecretsSettings(c, pal)

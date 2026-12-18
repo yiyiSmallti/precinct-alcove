@@ -53,7 +53,7 @@ func TestCloisterNativeBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !slices.Contains(tt.Texts(), "设备待审批") {
+	if !slices.Contains(tt.Texts(), "设备待审批") || !slices.Contains(tt.Texts(), "等待组织管理员批准这台设备。获批后会自动显示项目。") {
 		t.Fatal(tt.Texts())
 	}
 	raw, err := os.ReadFile("testdata/project/board.json")

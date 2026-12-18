@@ -48,7 +48,7 @@ func TestTeamFolderConfirmation(t *testing.T) {
 		tt.Frame()
 	}
 	choose()
-	if !tt.HasText("确认关联并备份") {
+	if !tt.HasText("确认关联并备份") || !tt.HasText(orgBackupOnly()) || !tt.HasText("打开组织设置") {
 		t.Fatalf("missing consent: %v", tt.Texts())
 	}
 	boardClick(t, tt, "取消")
