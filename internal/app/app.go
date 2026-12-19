@@ -131,6 +131,9 @@ type Config struct {
 	// BotRetry is how often what waits for a bot's home or brain is
 	// retried; zero is DefaultBotRetry.
 	BotRetry time.Duration
+	// HostPressure reads the process table and whether memory is low, which
+	// pause task starts; nil reads this host's.
+	HostPressure func() (children map[int][]int, low bool)
 	// Clock is the time the board's schedule triggers go by; nil is the
 	// wall clock.
 	Clock func() time.Time

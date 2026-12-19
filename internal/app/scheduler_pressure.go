@@ -18,6 +18,7 @@ const pressureEvery = 3 * time.Second
 // Only sustained descendant growth trips admission. Unknown measurements
 // never count as a new surge; a high but stable process count is harmless.
 type pressureMonitor struct {
+	read          func() (map[int][]int, bool) // nil: hostPressure
 	at, since     time.Time
 	count, rising int
 	growth        bool
@@ -70,7 +71,11 @@ func (m *pressureMonitor) update(ctx context.Context, db *sched.Scheduler) {
 	} else {
 		m.next = now.Add(pressureEvery)
 	}
-	children, low := hostPressure()
+	read := m.read
+	if read == nil {
+		read = hostPressure
+	}
+	children, low := read()
 	n := -1
 	if children != nil {
 		n = descendants(children, os.Getpid())
