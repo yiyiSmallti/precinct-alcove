@@ -201,6 +201,8 @@ jobs:
             e2e/report/
 
   # The resident host's terminal sessions on Windows (MyGo's pseudo-console).
+  # Its Go cache comes from main (windows-go-cache.yml): when this job compiles
+  # other packages, change them there too.
   windows-host-terminals:
     runs-on: windows-latest
     timeout-minutes: 20

@@ -37,6 +37,10 @@ func newFake(t *testing.T, answer func(*fakeServer, apiCall) string, ws func(*we
 		mux.Handle("/ws/", websocket.Server{Handler: func(c *websocket.Conn) { defer c.Close(); ws(c) }})
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			http.NotFound(w, r) // a program on this computer looking at new local ports
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		out := answer(f, apiCall{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body), r.URL.RawQuery})
@@ -159,18 +163,21 @@ func TestTelegram(t *testing.T) {
 	if first.Text != "你好" || first.Name != "小林" || !first.Owner {
 		t.Fatalf("%+v", first)
 	}
-	sent := await(t, f.calls).Body
+	// The follow-up can be here before the answer it replies to was bound;
+	// what it must not do is open a third session. The card does not go
+	// through the outbox as answers do, so it can be ahead of them.
+	var sent, card string
+	for sent == "" || card == "" {
+		c := await(t, f.calls)
+		switch {
+		case strings.Contains(c.Body, "reply_markup"):
+			card = c.Body
+		case sent == "":
+			sent = c.Body
+		}
+	}
 	if field(t, sent, "text") != "<b>好</b>" || field(t, sent, "reply_parameters", "message_id") != 3.0 {
 		t.Fatal(sent)
-	}
-	// The follow-up can be here before the answer it replies to was bound;
-	// what it must not do is open a third session.
-	var card string
-	for card == "" {
-		c := await(t, f.calls)
-		if strings.Contains(c.Body, "reply_markup") {
-			card = c.Body
-		}
 	}
 	if field(t, card, "message_thread_id") != 70.0 || field(t, card, "reply_markup", "inline_keyboard", 0, 1, "text") != "拒绝" {
 		t.Fatal(card)
@@ -272,12 +279,16 @@ func TestSlack(t *testing.T) {
 	if await(t, acks) != "e1" {
 		t.Fatal("no ack")
 	}
-	answer := await(t, f.calls)
+	// The answer goes through the outbox and the card does not: either can be
+	// first.
+	answer, asked := await(t, f.calls), await(t, f.calls)
+	if strings.Contains(answer.Body, "action_id") {
+		answer, asked = asked, answer
+	}
 	if answer.Path != "/chat.postMessage" || field(t, answer.Body, "thread_ts") != "8.1" || field(t, answer.Body, "blocks", 0, "type") != "markdown" {
 		t.Fatalf("%+v", answer)
 	}
-	card := await(t, f.calls).Body
-	press <- field(t, card, "blocks", 1, "elements", 0, "value").(string)
+	press <- field(t, asked.Body, "blocks", 1, "elements", 0, "value").(string)
 	seen := map[string]bool{}
 	for len(seen) < 3 {
 		c := await(t, f.calls)
