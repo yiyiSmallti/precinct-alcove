@@ -198,7 +198,7 @@ func (a *App) runScheduler(ctx context.Context) {
 	if backup := a.SchedulerSalvaged(); backup != "" {
 		a.scheduleError(errors.New("调度日志有损坏，损坏之后的排队记录没有恢复，原文件保存在 " + backup))
 	}
-	var monitor pressureMonitor
+	monitor := pressureMonitor{read: a.cfg.HostPressure}
 	monitor.update(ctx, db)
 	a.restoreSchedule(db)
 	ch, unsubscribe := db.Subscribe(128)

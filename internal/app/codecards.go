@@ -81,7 +81,13 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 	kind := kinds[0]
 	// The organisation's devices: own may have come after the hand opened:
 	// it stops there first, and the card is placed again (or told why not).
-	if why := a.leaveRefusedDevice(c); why != "" {
+	// The turn that found it out only began that stop (handCall), and the
+	// brain starts its executor again right after: this waits for it too.
+	why := a.leaveRefusedDevice(c)
+	if why == "" && c.Hand != nil && c.Hand.State == board.HandStopping {
+		why = a.devicesOwnRefuses(c.Hand.Device)
+	}
+	if why != "" {
 		name := c.Hand.DeviceName
 		if !a.stopHand(ctx, c.ID, why) {
 			return refuse("『%s』%s；等那里的执行者确认停下", name, why)

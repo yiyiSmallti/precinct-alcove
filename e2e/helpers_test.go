@@ -27,6 +27,11 @@ func testConfig(t *testing.T, work string, opts app.Config) app.Config {
 	if opts.Secrets == nil {
 		opts.Secrets = &memSecrets{m: map[string][]byte{}}
 	}
+	if opts.HostPressure == nil {
+		// This machine being short of memory must not hold the cards and
+		// prompts of a test back.
+		opts.HostPressure = func() (map[int][]int, bool) { return nil, false }
+	}
 	for _, setting := range []struct {
 		env  string
 		path *string
