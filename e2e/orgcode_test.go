@@ -14,8 +14,9 @@
 // acme/app; the lead's worktree starts from the remote's main, which the
 // cloister plugin fetched for Alcove with B's Gitea token (B asked for an
 // account on the settings page; access made it and gave this device a
-// token; a person gave it write permission in Gitea); the lead plans,
-// implements and is reviewed; Alcove commits and the cloister plugin pushes
+// token; a person gave it write permission in Gitea); the lead plans and
+// implements, and once its own checks pass (there is no independent review
+// since precinct-dovetail#159) Alcove commits and the cloister plugin pushes
 // issue-<id> with the same token (no credential of the organisation's); B
 // opens the pull request on the compare page and
 // Cloister claims it by the branch; A requests changes; the same Ticket and
@@ -29,10 +30,14 @@
 //     and records whose Basic credentials each push bore and what secret;
 //     every push it took since 开工 must be B's account with a token: the
 //     one the cloister plugin got from forge-credential and alone hands git
-//     (no credential helper or store anywhere in this test), and the lead
-//     and reviewer's model traffic, captured in front of the gateway, must
-//     carry the gateway token only: no org_token (a JWT), not the plugin's
-//     refresh token, not B's Gitea token;
+//     (no credential helper or store anywhere in this test), and the lead's
+//     model traffic, captured in front of the gateway, must carry the
+//     gateway token only: no org_token (a JWT), not the plugin's refresh
+//     token, not B's Gitea token;
+//   - the lead's passing implementation still waits for a reviewer before
+//     the push: the coding task's executors in B's workspace are the lead's
+//     alone, and the briefs before the first push are its plan and its
+//     implementation, nothing else;
 //   - the task's base is fetched without B's credentials (Alcove's own git
 //     has none for the organisation's Gitea, so a private repository's
 //     fetch dies with "could not read Username"), or not fetched at all:
@@ -51,10 +56,10 @@
 //     plugin is for personal workspaces only): the real @precinct/pstack
 //     is installed, and the lead's first brief must reach the model with
 //     poteto-mode's SKILL.md loaded, not as a bare `/poteto-mode`;
-//   - the conversations reach Cloister without the Issue: both the lead's
-//     and a reviewer's sessions must be listed under the Issue, as
-//     code-owner and code-review, and the lead's must hold the push's
-//     approval (answered in Alcove) and the pull request as an artifact.
+//   - the conversation reaches Cloister without the Issue: the lead's
+//     session must be listed under the Issue as code-owner, with no
+//     code-review beside it, and hold the push's approval (answered in
+//     Alcove) and the pull request as an artifact.
 //
 // e2e/org.sh starts the cloud with CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1
 // for this test.
@@ -317,10 +322,11 @@ type orgIssueView struct {
 	} `json:"deliveries"`
 }
 
-// issueSessions waits for the Issue's conversations in Cloister's session
-// repository (ADR 0013 S5): a lead's (code-owner) holding both pushes'
-// approvals, answered in Alcove, and pull request pr as an artifact, and a
-// reviewer's (code-review). It returns what it saw.
+// issueSessions waits for the Issue's conversation in Cloister's session
+// repository (ADR 0013 S5): the lead's (code-owner) holding both pushes'
+// approvals, answered in Alcove, and pull request pr as an artifact. No
+// reviewer's (code-review) may be beside it: a coding task has no independent
+// review since precinct-dovetail#159. It returns what it saw.
 func (g *orgCodeRig) issueSessions(issueID string, pr int) (string, error) {
 	syncURL, admin := g.cloud["CLOISTER_E2E_SYNC"], g.cloud["CLOISTER_E2E_ADMIN"]
 	type sessionRow struct {
@@ -348,7 +354,7 @@ func (g *orgCodeRig) issueSessions(issueID string, pr int) (string, error) {
 				lead = s
 			}
 		}
-		if !kinds["code-owner"] || !kinds["code-review"] {
+		if !kinds["code-owner"] {
 			return false
 		}
 		var page struct {
@@ -369,6 +375,11 @@ func (g *orgCodeRig) issueSessions(issueID string, pr int) (string, error) {
 		}
 		return approvals >= 2 && prs >= 1
 	}, 3*time.Minute)
+	for _, s := range sessions {
+		if s.Kind == "code-review" && err == nil {
+			err = fmt.Errorf("session %s is listed as code-review for the Issue, though a coding task has no reviewer", s.ID)
+		}
+	}
 	detail := fmt.Sprintf("%d 个会话 %+v；主理会话 %d 条事件", len(sessions), sessions, len(events))
 	if err != nil {
 		// Everything in the repository, to tell a missing link from a missing upload.
@@ -701,7 +712,7 @@ func TestOrgCode(t *testing.T) {
 			filepath.Base(cloud["DOVETAIL_DAILY_TGZ"]), filepath.Base(cloud["DOVETAIL_CLOISTER_TGZ"]), time.Now().UTC().Format(time.RFC3339)), true)
 	}()
 
-	// The lead and the reviewer edit B's worktree; the test finds it.
+	// The lead edits B's worktree; the test finds it.
 	var wsID string
 	var a *app.App
 	worktreeDir := func() string {
@@ -750,8 +761,8 @@ func TestOrgCode(t *testing.T) {
 		}
 		return first, last
 	}
-	// The executors: the lead plans, implements, takes the review's rework;
-	// the reviewer passes it.
+	// The lead: it plans, implements and takes the rework A asks for on the
+	// pull request.
 	provider.Answer = func(msgs []fakeopenai.Message) (string, bool) {
 		first, last := userTexts(msgs)
 		if !isBrief(first) || !isBrief(last) {
@@ -761,8 +772,6 @@ func TestOrgCode(t *testing.T) {
 		briefs = append(briefs, last)
 		briefsMu.Unlock()
 		switch {
-		case strings.Contains(last, "你是独立审查者"):
-			return "阶段：独立审查 · 结论：PASS\n问题：无", true
 		case strings.Contains(last, "你好，世界"):
 			greet("你好，世界")
 			return pass("跟进", "按评审意见把问候改成「你好，世界」"), true
@@ -1062,7 +1071,21 @@ func TestOrgCode(t *testing.T) {
 	if err == nil {
 		receive, err = rig.pushes(t, startedAt)
 	}
-	r.step("计划 → 实现 → 审查通过后推到 "+branch+"：cloister 插件用 B 的 Gitea 令牌推，替身 Gitea 拒绝匿名推送，收下的推送认证身份都是 B 的账号、带的是令牌", err, fmt.Sprintf("head %s；%s", head1, strings.Join(receive, "；")))
+	// Straight from the lead's pass to the push: its plan and its
+	// implementation were all the executors were briefed with, and the lead
+	// was the coding task's only executor.
+	briefsMu.Lock()
+	stages := briefStages(briefs)
+	briefsMu.Unlock()
+	if err == nil && strings.Join(stages, "→") != "计划→实现与自检" {
+		err = fmt.Errorf("the briefs before the push asked for %v, want the plan and the implementation alone", stages)
+	}
+	executors, eerr := codeExecutors(a, wsID)
+	if err == nil {
+		err = eerr
+	}
+	r.step("计划 → 实现与自检通过后直接推到 "+branch+"（推之前执行者只收到计划和实现两份简报，没有独立审查，编码任务只有主理一个执行者）：cloister 插件用 B 的 Gitea 令牌推，替身 Gitea 拒绝匿名推送，收下的推送认证身份都是 B 的账号、带的是令牌", err,
+		fmt.Sprintf("head %s；简报 %s；执行者 %v；%s", head1, strings.Join(stages, "→"), executors, strings.Join(receive, "；")))
 	if err != nil {
 		return
 	}
@@ -1165,9 +1188,9 @@ func TestOrgCode(t *testing.T) {
 		return
 	}
 
-	// S5: the lead's and the reviewer's conversations in Cloister's session repository.
+	// S5: the lead's conversation in Cloister's session repository.
 	detail, err := rig.issueSessions(issueID, opened.Number)
-	r.step("主理与审查的会话都挂在这个 Issue 上进了会话仓库（code-owner、code-review），主理会话里有两次推送的 approval（在 Alcove 里答的）和 PR 的 artifact", err, detail)
+	r.step("主理的会话挂在这个 Issue 上进了会话仓库（code-owner；没有 code-review，编码任务不再有独立审查），里面有两次推送的 approval（在 Alcove 里答的）和 PR 的 artifact", err, detail)
 	if err != nil {
 		return
 	}
@@ -1175,9 +1198,9 @@ func TestOrgCode(t *testing.T) {
 	// The capture: what the executors sent the gateway carried the gateway
 	// token, never an org_token (a JWT) or the plugin's refresh token.
 	executor, tokens, err := rig.gatewayOnly(func(body string) bool {
-		return strings.Contains(body, "/poteto-mode") || strings.Contains(body, "你是独立审查者") || strings.Contains(body, "阶段：")
+		return strings.Contains(body, "/poteto-mode") || strings.Contains(body, "阶段：")
 	})
-	r.step("抓包：主理与审查发到网关的请求只带网关令牌，没有组织令牌（JWT）、插件的 refresh token 和 B 的 Gitea 令牌", err,
+	r.step("抓包：主理发到网关的请求只带网关令牌，没有组织令牌（JWT）、插件的 refresh token 和 B 的 Gitea 令牌", err,
 		fmt.Sprintf("执行者请求 %d 个，令牌 %d 种", executor, tokens))
 	if err != nil {
 		return

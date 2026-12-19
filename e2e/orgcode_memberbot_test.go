@@ -38,8 +38,13 @@
 //     in: after it is off Alcove refuses 阿桂 a new Issue card, and A's
 //     request for changes still reaches the same card, which pushes the
 //     rework to the same branch;
-//   - the conversations reach Cloister without the Issue: 阿桂's lead and
-//     reviewer sessions are listed under it (orgTaskLink → orgCardOf).
+//   - 阿桂's passing implementation still waits for a reviewer before the
+//     push (there is none since precinct-dovetail#159): its executors in
+//     B's workspace are the lead's alone, and the briefs before the push
+//     are the plan and the implementation;
+//   - the conversation reaches Cloister without the Issue: 阿桂's lead
+//     session is listed under it as code-owner (orgTaskLink → orgCardOf),
+//     with no code-review beside it.
 //
 // e2e/org.sh starts the cloud with CLOISTER_E2E_GITEA=1 for this test.
 // Writes e2e/report/org-code-memberbot.md.
@@ -100,7 +105,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	seen := map[string]string{}
 	expect := map[string]func(executors string) bool{}
 	routed := map[string]bool{}
-	var skillReads, ownReads, aguiBriefs []string
+	var skillReads, ownReads, aguiBriefs, allBriefs []string
 
 	// 阿桂's worktree in B's clone: its executors' tasks are its hand's.
 	worktreeDir := func() string {
@@ -157,24 +162,23 @@ func TestOrgCodeMemberBot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer provider.Close()
-	// The executors: 阿桂's lead plans, implements and takes the rework, its
-	// reviewer passes it. The Issues that only show who takes them stop at
-	// once, touching nothing.
+	// The executors: 阿桂's lead plans, implements and takes the rework A
+	// asks for on the pull request. The Issues that only show who takes
+	// them stop at once, touching nothing.
 	provider.Answer = func(msgs []fakeopenai.Message) (string, bool) {
 		first, last, _ := userTexts(msgs)
 		if !isBrief(first) || !isBrief(last) {
 			return "好", true
 		}
+		mu.Lock()
+		allBriefs = append(allBriefs, last)
 		if strings.Contains(last, "bot-skills/"+botID) {
-			mu.Lock()
 			aguiBriefs = append(aguiBriefs, last)
-			mu.Unlock()
 		}
+		mu.Unlock()
 		switch {
 		case strings.Contains(last, memberBotMarker+"2") || strings.Contains(last, memberBotMarker+"3"):
 			return "阶段：计划 · 结论：BLOCKED\n这个 Issue 只看谁接", true
-		case strings.Contains(last, "你是独立审查者"):
-			return "阶段：独立审查 · 结论：PASS\n问题：无", true
 		case strings.Contains(last, "你好，世界"):
 			greet("你好，世界")
 			return pass("跟进", "按评审意见把问候改成「你好，世界」"), true
@@ -635,14 +639,26 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	if err == nil {
 		receive, err = rig.pushes(t, startedAt)
 	}
-	r.step("阿桂的执行者计划 → 实现 → 审查通过后推到 "+branch+"：cloister 插件用 B 的 Gitea 令牌推，收下的推送认证身份都是 B 的账号、带的是令牌", err, fmt.Sprintf("head %s；%s", head1, strings.Join(receive, "；")))
+	// Straight from the lead's pass to the push, as for 编码（组织）.
+	mu.Lock()
+	stages := briefStages(allBriefs)
+	mu.Unlock()
+	if err == nil && strings.Join(stages, "→") != "计划→实现与自检" {
+		err = fmt.Errorf("the briefs before the push asked for %v, want the plan and the implementation alone", stages)
+	}
+	executors, eerr := codeExecutors(a, wsID)
+	if err == nil {
+		err = eerr
+	}
+	r.step("阿桂的执行者计划 → 实现与自检通过后直接推到 "+branch+"（推之前只收到计划和实现两份简报，没有独立审查，编码任务只有主理一个执行者）：cloister 插件用 B 的 Gitea 令牌推，收下的推送认证身份都是 B 的账号、带的是令牌", err,
+		fmt.Sprintf("head %s；简报 %s；执行者 %v；%s", head1, strings.Join(stages, "→"), executors, strings.Join(receive, "；")))
 	if err != nil {
 		return
 	}
 
 	// The executors' model traffic: the organisation's gateway, never B's key.
 	aguiExecutor := func(body string) bool {
-		return strings.Contains(body, "bot-skills/"+botID) && (strings.Contains(body, "/poteto-mode") || strings.Contains(body, "你是独立审查者") || strings.Contains(body, "阶段："))
+		return strings.Contains(body, "bot-skills/"+botID) && (strings.Contains(body, "/poteto-mode") || strings.Contains(body, "阶段："))
 	}
 	n, tokens, err := rig.gatewayOnly(aguiExecutor, personalKey)
 	direct := 0
@@ -772,7 +788,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	}
 
 	detail, err := rig.issueSessions(issueID, opened.Number)
-	r.step("阿桂的主理与审查会话挂在这个 Issue 上进了会话仓库（code-owner、code-review），主理会话里有两次推送的 approval 和 PR 的 artifact", err, detail)
+	r.step("阿桂的主理会话挂在这个 Issue 上进了会话仓库（code-owner；没有 code-review，编码任务不再有独立审查），里面有两次推送的 approval 和 PR 的 artifact", err, detail)
 	if err != nil {
 		return
 	}

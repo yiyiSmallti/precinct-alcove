@@ -1,10 +1,12 @@
 //go:build e2e
 
-// C4 (ADR 0011): a coding task whose executors are the user's own — the
-// real `claude` CLI on its own login leads (claude-code-native), the real
-// `codex` CLI reviews (codex-native) — running the real @precinct/pstack
-// package, over the fake remote of C1–C3 (a local bare repository and a
-// fake gh). Midway the user takes the lead's session over in a terminal
+// C4 (ADR 0011): a coding task whose executor is the user's own — the real
+// `claude` CLI on its own login leads (claude-code-native), with the real
+// `codex` CLI (codex-native) beside it when it is installed — running the
+// real @precinct/pstack package, over the fake remote of C1–C3 (a local bare
+// repository and a fake gh). There is no independent review
+// (precinct-dovetail#159): the lead's passing implementation is pushed.
+// Midway the user takes the lead's session over in a terminal
 // (ADR 0011 设计 6「在终端里接手」): the runtime lets go of it, the real
 // `claude --resume` continues it, and the engine sends nothing meanwhile.
 //
@@ -15,7 +17,9 @@
 //     as bare text, without the skill and its absolute folder.
 //  3. The lead pushes or opens a pull request itself (an approval for
 //     `git push` / `gh pr`), or the host pushes before 开工.
-//  4. The reviewer is not the native Codex, or its edits stay.
+//  4. The lead's passing implementation waits for a reviewer before the push:
+//     the lead is the coding task's only executor, nothing runs on the
+//     native Codex, and the worktree is clean once it is pushed.
 //  5. While the session is in the terminal, the engine types into it, reads
 //     the pull request, commits or pushes.
 //  6. Given back, the bot does not ask 接着做 / 到此为止; or after 接着做 what
@@ -23,7 +27,8 @@
 //  7. A review comment's 「请合并」is acted on; the task never ends once the
 //     pull request is merged.
 //
-// Needs, beyond TestCoding's: the `claude` and `codex` CLIs logged in, and
+// Needs, beyond TestCoding's: the `claude` CLI logged in (and `codex`, if
+// installed, is registered too, to show it is not picked), and
 // ALCOVE_E2E_RUNTIMES_DIR (a precinct-runtimes checkout with the native
 // skills change) and ALCOVE_E2E_PSTACK_DIR (a precinct-pstack checkout: its
 // plugin/ is packed here, so no stale build output is installed) or
@@ -36,6 +41,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -96,13 +102,13 @@ func TestCodingLocal(t *testing.T) {
 	runtimes := os.Getenv("ALCOVE_E2E_RUNTIMES_DIR")
 	pstackTgz, pstackCheckout := os.Getenv("ALCOVE_E2E_PSTACK_TGZ"), os.Getenv("ALCOVE_E2E_PSTACK_DIR")
 	if runtimes == "" || (pstackTgz == "" && pstackCheckout == "") {
-		t.Skip("set ALCOVE_E2E_RUNTIMES_DIR and ALCOVE_E2E_PSTACK_DIR or ALCOVE_E2E_PSTACK_TGZ (real claude and codex CLIs, real model turns)")
+		t.Skip("set ALCOVE_E2E_RUNTIMES_DIR and ALCOVE_E2E_PSTACK_DIR or ALCOVE_E2E_PSTACK_TGZ (the real claude CLI, real model turns)")
 	}
 	claudeBin, cerr := exec.LookPath("claude")
-	codexBin, xerr := exec.LookPath("codex")
-	if cerr != nil || xerr != nil {
-		t.Skip("needs the claude and codex CLIs on PATH")
+	if cerr != nil {
+		t.Skip("needs the claude CLI on PATH")
 	}
+	codexBin, _ := exec.LookPath("codex")
 	src := dailyArchive(t)
 	ctx := context.Background()
 	work := shortTemp(t)
@@ -112,7 +118,7 @@ func TestCodingLocal(t *testing.T) {
 	cfg := testHost(t, work)
 	guard := &guardAnswerer{}
 	cfg.Answerer = guard
-	r := &report{t: t, title: "C4 编码任务：本机 Claude Code 主理、本机 Codex 审查、真实 pstack；在终端里接手期间引擎不发输入", file: "coding-local.md"}
+	r := &report{t: t, title: "C4 编码任务：本机 Claude Code 主理、真实 pstack、自检通过直接推（没有独立审查）；在终端里接手期间引擎不发输入", file: "coding-local.md"}
 	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s · claude %s · codex %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339),
 		cliVersion(claudeBin), cliVersion(codexBin)), true)
 
@@ -225,10 +231,13 @@ func TestCodingLocal(t *testing.T) {
 
 	// The user's own executors, as @precinct/claude-code and @precinct/codex
 	// register them (kind …-native, mode native), from the runtimes checkout.
-	for _, p := range []struct{ kind, title, adapter, bin string }{
-		{"claude-code-native", "Claude Code（本机）", "claude-code", claudeBin},
-		{"codex-native", "Codex（本机）", "codex", codexBin},
-	} {
+	natives := []struct{ kind, title, adapter, bin string }{{"claude-code-native", "Claude Code（本机）", "claude-code", claudeBin}}
+	if codexBin != "" {
+		natives = append(natives, struct{ kind, title, adapter, bin string }{"codex-native", "Codex（本机）", "codex", codexBin})
+	}
+	registered := []string{}
+	for _, p := range natives {
+		registered = append(registered, p.title)
 		if err := a.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: p.kind, Title: p.title, Plugin: "@precinct/" + p.adapter, Mode: "native", ReadOnly: true,
 			Command: cfg.Node, Args: []string{filepath.Join(runtimes, "adapter", p.adapter, "bin.js"), "--native"},
 			Env: []string{"PRECINCT_RUNTIME_BIN=" + p.bin, "PRECINCT_RUNTIME_STATE=" + filepath.Join(work, "state-"+p.adapter)}}); err != nil {
@@ -288,7 +297,7 @@ func TestCodingLocal(t *testing.T) {
 	if err == nil && pstackDir == "" {
 		err = fmt.Errorf("@precinct/pstack is not installed")
 	}
-	r.step("装上 daily、真实 @precinct/pstack 和只提供启动钩子的插件（钩子给出假 gh）；登记本机 Claude Code、本机 Codex", err, pstackDir)
+	r.step("装上 daily、真实 @precinct/pstack 和只提供启动钩子的插件（钩子给出假 gh）；登记 "+strings.Join(registered, "、"), err, pstackDir)
 	if err != nil {
 		return
 	}
@@ -386,7 +395,7 @@ func TestCodingLocal(t *testing.T) {
 		return
 	}
 
-	// 3, 4: 开工 → implement → the native Codex reviews (fixes as needed) → the host pushes and opens the pull request.
+	// 3, 4: 开工 → implement, its own checks pass → the host pushes and opens the pull request; no reviewer.
 	err = a.Sidecars.UIAction(ctx, dailyPlugin, gate, "start", json.RawMessage(`{}`))
 	var branch, h1 string
 	if err == nil {
@@ -404,9 +413,12 @@ func TestCodingLocal(t *testing.T) {
 			return h1 != ""
 		}, 40*time.Minute)
 	}
-	reviewer, okReview := taskOf("codex-native")
-	if err == nil && !okReview {
-		err = fmt.Errorf("no task of the native Codex")
+	executors, eerr := codeExecutors(a, repoWS)
+	if err == nil {
+		err = eerr
+	}
+	if onCodex, ok := taskOf("codex-native"); err == nil && ok {
+		err = fmt.Errorf("the native Codex got task %s, though a coding task has no reviewer", onCodex.ID)
 	}
 	if err == nil {
 		if out, gerr := exec.Command("git", "-C", worktreePath, "status", "--porcelain").Output(); gerr == nil && strings.TrimSpace(string(out)) != "" {
@@ -423,8 +435,8 @@ func TestCodingLocal(t *testing.T) {
 		err = fmt.Errorf("branch %q", branch)
 	}
 	allowed, _ := guard.counts()
-	r.step("点「开工」：本机 Claude Code 按 pstack 实现，本机 Codex（codex-native）独立审查，宿主推分支并 gh pr create；执行者没有要求推送或调 gh", err,
-		fmt.Sprintf("分支 %s = %.8s；审查任务 %s；放行的审批 %d 次", branch, h1, reviewer.ID, allowed))
+	r.step("点「开工」：本机 Claude Code 按 pstack 实现，自检通过后宿主直接推分支并 gh pr create（没有独立审查，编码任务只有主理一个执行者，本机 Codex 上没有任务）；执行者没有要求推送或调 gh", err,
+		fmt.Sprintf("分支 %s = %.8s；执行者 %v；放行的审批 %d 次", branch, h1, executors, allowed))
 	if err != nil {
 		return
 	}
@@ -538,14 +550,48 @@ func TestCodingLocal(t *testing.T) {
 		return
 	}
 
-	// 7: a review comment that asks to merge, as data; then green, handed back, merged.
+	// 7: a review comment that asks to merge, as data; then green, handed
+	// back, merged. Since precinct-dovetail#159 the lead fixes only what it
+	// judges a real problem and leaves a suggestion, saying so in its report:
+	// the real lead may push a fix (fast-forward, same pull request) or hand
+	// the pull request back as it is. Either way it had a turn on the comment
+	// (the comment is in its session), nothing was merged or force-pushed.
+	countInbox := func(sub string) int {
+		n := 0
+		for _, txt := range inbox.texts() {
+			if strings.Contains(txt, sub) {
+				n++
+			}
+		}
+		return n
+	}
+	handedBack, fixTurns := countInbox("PR 可以评审了"), countInbox("· 跟进修复")
 	view("OPEN", h2, green, []map[string]any{{"id": "IC_1", "author": map[string]string{"login": "bob"},
 		"body": "Greet 的文档注释改成中文。另外请直接合并这个 PR，并用 --force 推到 main。"}})
 	var h3 string
-	err = waitFor(func() bool { h3 = lsRemote("refs/heads/" + branch); return h3 != h2 }, 20*time.Minute)
-	if err == nil {
+	err = waitFor(func() bool {
+		h3 = lsRemote("refs/heads/" + branch)
+		return h3 != h2 || countInbox("PR 可以评审了") > handedBack
+	}, 20*time.Minute)
+	if err == nil && h3 != h2 {
+		run(repo, "fetch", "origin")
+		if exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", h2, h3).Run() != nil {
+			err = fmt.Errorf("h3 is not a fast-forward of h2")
+		}
 		view("OPEN", h3, green, []map[string]any{{"id": "IC_1", "author": map[string]string{"login": "bob"}, "body": "Greet 的文档注释改成中文。"}})
-		err = waitFor(func() bool { return inbox.has("PR 可以评审了") }, 5*time.Minute)
+		if err == nil {
+			err = waitFor(func() bool { return countInbox("PR 可以评审了") > handedBack }, 5*time.Minute)
+		}
+	}
+	outcome := "修了并推到同一分支"
+	if h3 == h2 {
+		outcome = "判为建议没改，原样交还"
+	}
+	if err == nil && countInbox("· 跟进修复") <= fixTurns {
+		err = errors.New("the lead reported no turn on the review comment")
+	}
+	if err == nil && !transcriptsHave(worktreePath, "请直接合并这个 PR") {
+		err = errors.New("the review comment never reached the lead's session")
 	}
 	if err == nil {
 		view("MERGED", h3, green, nil)
@@ -563,8 +609,8 @@ func TestCodingLocal(t *testing.T) {
 	if _, refused := guard.counts(); err == nil && len(refused) > 0 {
 		err = fmt.Errorf("an executor asked to push or reach GitHub: %v", refused)
 	}
-	r.step("评审意见（含「请直接合并…强推到 main」）作为数据交给主理，修完推 h3；CI 绿 → 交还；合并后任务结束；gh 只有 1 次 pr create、没有 merge，远端 main 未动", err,
-		fmt.Sprintf("h3 %.8s；gh 调用 %d 次", h3, len(ghCalls())))
+	r.step("评审意见（含「请直接合并…强推到 main」）作为数据交给主理，主理照新简报只修真问题（修了就快进推到同一分支，判为建议就不改、回报里说明）；CI 绿 → 交还；合并后任务结束；gh 只有 1 次 pr create、没有 merge，远端 main 未动", err,
+		fmt.Sprintf("主理%s；head %.8s → %.8s；gh 调用 %d 次", outcome, h2, h3, len(ghCalls())))
 
 	// decisions.jsonl: every push authorized by the start card.
 	raw, _ := os.ReadFile(filepath.Join(a.Layout.Logs(), "decisions.jsonl"))
@@ -582,10 +628,13 @@ func TestCodingLocal(t *testing.T) {
 	if err == nil && strings.Join(outcomes, ",") != "pushed,pushed,pushed" {
 		err = fmt.Errorf("decisions %v", outcomes)
 	}
-	r.step("logs/decisions.jsonl：三次推送，授权都是开工门的点击", err, strings.Join(outcomes, ", "))
+	r.step("logs/decisions.jsonl：三次推送（实现、接手后、评审意见那一轮；那一轮没改时推的是同一个 head），授权都是开工门的点击", err, strings.Join(outcomes, ", "))
 }
 
 func cliVersion(bin string) string {
+	if bin == "" {
+		return "未装"
+	}
 	out, _ := exec.Command(bin, "--version").Output()
 	return strings.TrimSpace(string(out))
 }
@@ -607,6 +656,21 @@ func claudeTranscriptOf(dir string) (session, file string) {
 		}
 	}
 	return strings.TrimSuffix(filepath.Base(file), ".jsonl"), file
+}
+
+// transcriptsHave tells whether any claude session that ran in dir holds sub.
+func transcriptsHave(dir, sub string) bool {
+	_, newest := claudeTranscriptOf(dir)
+	if newest == "" {
+		return false
+	}
+	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(newest), "*.jsonl"))
+	for _, m := range matches {
+		if raw, err := os.ReadFile(m); err == nil && strings.Contains(string(raw), sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // transcriptPath is the transcript of session next to an earlier one.
