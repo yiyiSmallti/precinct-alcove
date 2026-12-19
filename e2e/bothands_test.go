@@ -431,6 +431,22 @@ func TestBotHands(t *testing.T) {
 			watchMu.Unlock()
 		}
 	}
+	// exited reports whether pid and every other Codex process was gone when
+	// c returned to 等你. The card is saved a moment before its watchers hear.
+	exited := func(c board.Card, pid int) error {
+		late := pidAlive(pid)
+		alive, seen := "", false
+		_ = waitFor(func() bool {
+			watchMu.Lock()
+			defer watchMu.Unlock()
+			alive, seen = exitedAtWaiting[c.ID+c.Note]
+			return seen
+		}, 5*time.Second)
+		if !seen || alive != "" || late {
+			return fmt.Errorf("at 等你 still alive: %q (seen %v), pid %d alive %v", alive, seen, pid, late)
+		}
+		return nil
+	}
 
 	// ---- 1. the card bound to B's workspace goes to B, told in three places.
 	card1, err := devA.CreateCard(ctx, app.CardInput{Title: "修登录页", Assignee: "coder", WorkspaceID: wsB.ID})
@@ -543,11 +559,8 @@ func TestBotHands(t *testing.T) {
 	if err == nil {
 		c, err = waitState(card1.ID, 60*time.Second, func(c board.Card) bool { return c.State == board.Waiting && c.Hand == nil })
 	}
-	watchMu.Lock()
-	alive, seen := exitedAtWaiting[c.ID+c.Note]
-	watchMu.Unlock()
-	if err == nil && (!seen || alive != "" || pidAlive(pid1)) {
-		err = fmt.Errorf("at 等你 still alive: %q (seen %v)", alive, seen)
+	if err == nil {
+		err = exited(c, pid1)
 	}
 	r.step("在 A 上点停止：B 上的 Codex 进程先退出，卡片才回「等你」", err, c.Note)
 
@@ -596,11 +609,8 @@ func TestBotHands(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err = waitState(card1.ID, 90*time.Second, func(c board.Card) bool { return c.State == board.Waiting && c.Hand == nil })
-	watchMu.Lock()
-	alive, seen = exitedAtWaiting[c.ID+c.Note]
-	watchMu.Unlock()
-	if err == nil && (!seen || alive != "" || pidAlive(pid2)) {
-		err = fmt.Errorf("at 等你 still alive: %q (seen %v)", alive, seen)
+	if err == nil {
+		err = exited(c, pid2)
 	}
 	r.step("B 回来后先执行停止：B 上的 Codex 退出、沙盒关闭，卡片这才回「等你」", err, c.Note)
 
@@ -640,6 +650,7 @@ func TestBotHands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, devA, card2.ID) // a hand opens only once the scheduler let the card run
 	p2, err := candidates("coder", card2.ID, app.HandNeeds{})
 	checkNever(p2)
 	var got []string
@@ -697,6 +708,7 @@ func TestBotHands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, devA, card3.ID) // a hand opens only once the scheduler let the card run
 	p3, err := candidates("reporter", card3.ID, app.HandNeeds{})
 	checkNever(p3)
 	whyB := excludedWhy(p3, B)
