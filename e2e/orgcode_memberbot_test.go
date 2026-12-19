@@ -408,10 +408,25 @@ func TestOrgCodeMemberBot(t *testing.T) {
 		adminCall(http.MethodGet, issuePath(id), creator(), nil, &v)
 		return v
 	}
+	// plan is the Issue's plan for review: in 阿桂's conversation when 阿桂
+	// takes the Issue (daily alpha.48 posts an owned Issue's notices to its
+	// bot), in the Index's inbox when org:code does.
 	plan := func(marker string) (title, text string, actions []string, ok bool) {
+		var items []map[string]any
+		if conv, err := a.BotConversation("", botID); err == nil {
+			for _, m := range conv.Messages {
+				var card map[string]any
+				if json.Unmarshal(m.Card, &card) == nil && card != nil {
+					items = append(items, map[string]any{"text": m.Text, "card": card})
+				}
+			}
+		}
 		rig.view.mu.Lock()
-		defer rig.view.mu.Unlock()
 		for _, it := range rig.view.items {
+			items = append(items, it)
+		}
+		rig.view.mu.Unlock()
+		for _, it := range items {
 			title, text, actions := inboxCard(it)
 			if strings.Contains(title, "Issue 方案") && strings.Contains(text, marker) {
 				return title, text, actions, true
