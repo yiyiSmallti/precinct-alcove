@@ -23,14 +23,16 @@ func (s *Shell) historyActions(c *ui.Context, t *browserTab) {
 }
 
 func (s *Shell) confirmHistoryClear(c *ui.Context, t *browserTab) {
-	ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-		ui.Text(c, fmt.Sprintf(tx("清除%s的历史？"), tx(t.pendingClear))).FontSize(12).Grow(1).MinWidth(0)
-		if smallButton(c, btnGhost, tx("取消")).Clicked() {
-			t.pendingClear = ""
-		}
-		if smallButton(c, btnSecondary, tx("确认清除")).Clicked() {
-			s.clearHistory(t, time.Now())
-		}
+	ui.Row(c).AlignItems(ui.Center).Gap(4).Wrap().Children(func() {
+		ui.Text(c, fmt.Sprintf(tx("清除%s的历史？"), tx(t.pendingClear))).FontSize(12).Grow(1).MinWidth(96)
+		rowEnd(c, "history-clear").Gap(4).Children(func() {
+			if smallButton(c, btnGhost, tx("取消")).Clicked() {
+				t.pendingClear = ""
+			}
+			if smallButton(c, btnSecondary, tx("确认清除")).Clicked() {
+				s.clearHistory(t, time.Now())
+			}
+		})
 	})
 }
 

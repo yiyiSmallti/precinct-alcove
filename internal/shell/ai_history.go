@@ -31,6 +31,8 @@ type aiHistory struct {
 	selected         *aivault.Hit
 	confirm          bool
 	start            int
+	list             ui.ListState
+	toTop            bool // what was found is new: read it from its top
 }
 
 func (s *Shell) historyAllowed(v *wsView) bool {
@@ -153,6 +155,7 @@ func (s *Shell) searchHistory() {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.limit, h.searching, h.last = historyPageSize, true, h.filter
+	h.toTop = true
 	rows, f := h.sessions, h.filter
 	if h.days > 0 {
 		f.Since = time.Now().AddDate(0, 0, -h.days)
@@ -182,9 +185,9 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 		s.historyPreview(c, pal, v, *h.selected)
 		return
 	}
-	ui.Column(c).Padding(12, 12, 0).Gap(8).Children(func() {
+	ui.Column(c).Padding(12, 16, 0).Gap(8).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			fieldLook(c, pal, ui.TextInput(c, &h.filter.Query), btnM, fieldRest).Placeholder(tx("搜索标题和对话全文")).Label(tx("搜索历史")).Grow(1).MinWidth(0)
+			ui.SearchField(c, &h.filter.Query).Placeholder(tx("搜索标题和对话全文")).Label(tx("搜索历史")).Grow(1).MinWidth(0)
 			if h.busy || h.searching {
 				ui.Spinner(c)
 			}
@@ -192,7 +195,7 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 				s.scanHistory()
 			}
 		})
-		ui.Row(c).Gap(4).Children(func() {
+		ui.Row(c).Gap(4).Wrap().Children(func() {
 			for _, item := range []struct {
 				label  string
 				values []string
@@ -208,7 +211,7 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 						label = clip(termsess.Title(*item.key), 16)
 					}
 				}
-				smallButton(c, btnSecondary, label).Label(historyFilterLabel(item.label)).Tooltip(*item.key).PopoverMenuButton(func(m *ui.Menu) {
+				pillMenuLook(c, pal, "history-filter:"+item.label, historyFilterLabel(item.label), label, *item.key != "").Tooltip(*item.key).PopoverMenuButton(func(m *ui.Menu) {
 					if m.Item(historyAllLabel(item.label)).Radio(*item.key == "").Chosen() {
 						*item.key = ""
 					}
@@ -227,7 +230,7 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 			if h.days != 0 {
 				label = txn("近 %d 天", h.days)
 			}
-			smallButton(c, btnSecondary, label).Label(tx("筛选时间")).PopoverMenuButton(func(m *ui.Menu) {
+			pillMenuLook(c, pal, "history-days", tx("筛选时间"), label, h.days != 0).PopoverMenuButton(func(m *ui.Menu) {
 				for _, day := range []int{0, 1, 7, 30, 90} {
 					text := tx("全部时间")
 					if day > 0 {
@@ -256,34 +259,57 @@ func (s *Shell) historyPane(c *ui.Context, pal *palette, v *wsView) {
 		}
 		ui.Text(c, note).FontSize(12).TextColor(pal.subtle)
 	})
-	paneBody(c, "history-rows", 8, func() {
-		if h.searching || h.busy {
+	if h.searching || h.busy {
+		return
+	}
+	rows := h.hits[:min(len(h.hits), h.limit)]
+	count := len(rows)
+	if len(h.hits) > len(rows) {
+		count++
+	}
+	// Asked for here and not where the search ends: a list is laid out when
+	// View has let go of mu, and its state is not to change under it.
+	if h.toTop && count > 0 {
+		h.toTop = false
+		h.list.ScrollTo(0, ui.Start)
+	}
+	// Only the rows in sight are built, so a long history scrolls as a short
+	// one does.
+	s.fileList(c.Key("history-rows"), &h.list, count, func(i int) {
+		if i < len(rows) {
+			s.historyRow(c, pal, rows[i], i == 0)
 			return
 		}
-		for _, hit := range h.hits[:min(len(h.hits), h.limit)] {
-			row := hit.Session
-			b := ui.Column(c).Key(row.Key()).Gap(4).Padding(8).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("预览历史 · %s"), row.Title)).Tooltip(row.Dir)
-			if b.Hovered() {
-				b.Background(pal.hover)
+		ui.Row(c).Key("more").Padding(8, 0).Children(func() {
+			if smallButton(c, btnGhost, tx("显示更多历史")).Clicked() {
+				h.limit += historyPageSize
 			}
-			b.Children(func() {
-				ui.Text(c, row.Title).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…")
-				ui.Text(c, termsess.Title(row.Agent)+" · "+historyProject(row.Dir)+" · "+row.Updated.Local().Format("2006-01-02")).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
-				if hit.Message >= 0 {
-					ui.Text(c, singleLinePreview(clip(hit.Snippet, 256))).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
-				}
+		})
+	}).Grow(1).MinHeight(0).Padding(12, 16, paneInset)
+}
+
+func (s *Shell) historyRow(c *ui.Context, pal *palette, hit aivault.Hit, first bool) {
+	h := &s.history
+	row := hit.Session
+	b := lineRow(c, pal, row.Key(), first).Padding(8).Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("预览历史 · %s"), row.Title)).Tooltip(row.Dir)
+	b.Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, row.Title).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…").Grow(1).Basis(0).MinWidth(0)
+				ui.Text(c, row.Updated.Local().Format("2006-01-02")).FontSize(11.5).FontFeatures("tnum").TextColor(pal.subtle).SingleLine().Shrink(0)
 			})
-			if b.Clicked() {
-				h.selected = &hit
-				h.confirm = false
-				h.problem = ""
-				h.start = max(0, hit.Message)
+			ui.Text(c, termsess.Title(row.Agent)+" · "+historyProject(row.Dir)).FontSize(11.5).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
+			if hit.Message >= 0 {
+				ui.Text(c, singleLinePreview(clip(hit.Snippet, 256))).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
 			}
-		}
-		if len(h.hits) > h.limit && smallButton(c, btnGhost, tx("显示更多历史")).Clicked() {
-			h.limit += historyPageSize
-		}
+		})
 	})
+	if b.Clicked() {
+		h.selected = &hit
+		h.confirm = false
+		h.problem = ""
+		h.start = max(0, hit.Message)
+	}
 }
 
 func (s *Shell) historyPreview(c *ui.Context, pal *palette, v *wsView, hit aivault.Hit) {
@@ -293,7 +319,7 @@ func (s *Shell) historyPreview(c *ui.Context, pal *palette, v *wsView, hit aivau
 	if dir == "" {
 		dir = v.ws.Dir
 	}
-	ui.Column(c).Gap(8).Padding(12, 12, 0).Children(func() {
+	ui.Column(c).Gap(8).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if smallButton(c, btnGhost, tx("返回历史")).Disabled(h.busy).Clicked() {
 				h.selected = nil
@@ -303,13 +329,18 @@ func (s *Shell) historyPreview(c *ui.Context, pal *palette, v *wsView, hit aivau
 				h.confirm = true
 			}
 		})
-		ui.Text(c, row.Title).FontSize(13).FontWeight(600).Selectable()
-		ui.Text(c, termsess.Title(row.Agent)+" · "+row.Updated.Local().Format("2006-01-02 15:04")).FontSize(12).TextColor(pal.subtle)
-		where := tx("项目 · ")
-		if row.Dir == "" {
-			where = tx("未记录项目，将使用当前目录 · ")
-		}
-		ui.Text(c, where+shortHomePaths(dir)).FontSize(12).TextColor(c.Theme().TextMuted).Selectable().Tooltip(dir)
+		heading(c, row.Title, headingCard).MaxLines(3).Ellipsis("…").Selectable()
+		ui.Column(c).Children(func() {
+			detailRow(c, pal, tx("执行者"), true, func() { detailText(c, termsess.Title(row.Agent)) })
+			detailRow(c, pal, tx("时间"), false, func() { detailText(c, row.Updated.Local().Format("2006-01-02 15:04")) })
+			detailRow(c, pal, tx("项目"), false, func() {
+				where := shortHomePaths(dir)
+				if row.Dir == "" {
+					where = tx("未记录项目，将使用当前目录 · ") + where
+				}
+				ui.Text(c, where).FontSize(12.5).LineHeight(1.6).Padding(2, 0).Shrink(1).MinWidth(0).Selectable().Tooltip(dir)
+			})
+		})
 		switch {
 		case h.busy:
 			ui.Spinner(c)
@@ -324,7 +355,7 @@ func (s *Shell) historyPreview(c *ui.Context, pal *palette, v *wsView, hit aivau
 				}
 			})
 		default:
-			ui.Row(c).Gap(4).Children(func() {
+			ui.Row(c).Gap(8).Wrap().Children(func() {
 				if row.CanResume() {
 					if smallButton(c, btnSecondary, tx("终端恢复")).Clicked() {
 						s.continueHistory(row, dir, viewTerminal, "")

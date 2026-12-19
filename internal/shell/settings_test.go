@@ -14,7 +14,7 @@ func TestAppearanceLooks(t *testing.T) {
 		t.Fatal("mode")
 	}
 	// 石青 keeps its documented pair; a preset name older versions kept is 石青.
-	if d := derive(institutionHex(app.Appearance{Accent: "violet"})); hexOf(d.light) != "#1d5c99" || hexOf(d.dark) != "#7aaee4" || d.ink {
+	if d := derive(institutionHex(app.Appearance{Accent: "violet"})); hexOf(d.light) != "#1f5785" || hexOf(d.dark) != "#7aaee4" || d.ink {
 		t.Fatalf("default: %s %s %v", hexOf(d.light), hexOf(d.dark), d.ink)
 	}
 	// Every preset reads on its paper in both modes, and so does its text.
@@ -57,11 +57,9 @@ func TestAppearanceSaved(t *testing.T) {
 	})
 }
 
-// reveal scrolls the page under the pointer until the element showing s is
-// whole in the window (1100 by 760, as newShell makes it).
 // flipSwitch turns the switch of the settings row named label, and fails when
-// no setting changes by it. How many lines the name takes, and so where the
-// switch is beside it, depends on the system's fonts.
+// no setting changes by it. The switch is at the row's right end; how wide it
+// is, and how many lines the name takes, depends on the system's fonts.
 func flipSwitch(t *testing.T, s *Shell, tt *ui.Tester, label string) {
 	t.Helper()
 	read := func() string {
@@ -75,25 +73,30 @@ func flipSwitch(t *testing.T, s *Shell, tt *ui.Tester, label string) {
 	}
 	was := read()
 	var r ui.Rect
-	for range 2 {
+	for range 5 {
 		var ok bool
 		if r, ok = tt.Find(label); !ok {
 			t.Fatalf("no row %q: %v", label, tt.Texts())
 		}
-		for y := float32(4); y <= 28; y += 4 {
-			tt.ClickAt(r.X+formLabelW+24, r.Y+y)
-			tt.Frame()
-			if read() != was {
-				return
+		// The switch ends the row, unless a line under it holds it further in.
+		for x := colW - 20; x >= formLabelW; x -= 24 {
+			for y := float32(4); y <= 28; y += 8 {
+				tt.ClickAt(r.X+x, r.Y+y)
+				tt.Frame()
+				if read() != was {
+					return
+				}
 			}
 		}
-		// Only the name's top was in view, at the bottom of the page.
+		// The row is below the page's end, or only its top is in view.
 		tt.Scroll(700, 400, 0, 80)
 		tt.Frame()
 	}
 	t.Fatalf("no switch beside %q at %+v", label, r)
 }
 
+// reveal scrolls the page under the pointer until the element showing s is
+// whole in the window (1100 by 760, as newShell makes it).
 func reveal(t *testing.T, tt *ui.Tester, s string) {
 	t.Helper()
 	for range 30 {

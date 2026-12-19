@@ -86,11 +86,11 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 		}
 	}})
 	if s.cloisterMember.State != "approved" {
-		emptyPage(c, icOrgBoard, c.Theme().Accent, tx("设备待审批"), tx("等待组织管理员批准这台设备。获批后会自动显示项目。"), nil)
+		emptyPage(c, tx("设备待审批"), tx("等待组织管理员批准这台设备。获批后会自动显示项目。"), nil)
 		return
 	}
 	if ct == nil {
-		emptyPage(c, icOrgBoard, c.Theme().Accent, tx("正在等待组织插件"), tx("如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。"), nil)
+		emptyPage(c, tx("正在等待组织插件"), tx("如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。"), nil)
 		return
 	}
 	w, _ := c.Size()

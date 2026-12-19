@@ -303,7 +303,7 @@ func (s *Shell) hibernateRow(c *ui.Context, pal *palette) {
 		return
 	}
 	title := tx("闲置任务自动休眠")
-	chatRow(c, pal, title, tx("任务这一轮做完、不在前台、也没有排队消息，闲置这么久后自动休眠：终端 Agent 停掉程序，对话任务停掉运行时。打开或发消息时接着原会话恢复。不能恢复会话的终端程序不会休眠；任务菜单里可以让单个任务保持运行。"), func() {
+	prefRow(c, pal, title, "", func() {
 		minutes := []int{15, 0, 60, 240, app.IdleNever}
 		labels := []string{tx("15 分钟"), tx("30 分钟"), tx("1 小时"), tx("4 小时"), tx("从不")}
 		cur := s.settings.Chat.HibernateMinutes
@@ -321,5 +321,5 @@ func (s *Shell) hibernateRow(c *ui.Context, pal *palette) {
 				s.setChatHost(func(o *app.ChatOptions) { o.HibernateMinutes = minutes[i] })
 			}
 		}
-	})
+	}).Tooltip(tx("任务这一轮做完、不在前台、也没有排队消息，闲置这么久后自动休眠：终端 Agent 停掉程序，对话任务停掉运行时。打开或发消息时接着原会话恢复。不能恢复会话的终端程序不会休眠；任务菜单里可以让单个任务保持运行。"))
 }

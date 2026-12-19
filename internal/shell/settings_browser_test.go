@@ -43,10 +43,10 @@ func TestSettingsBrowserSavedAndReopened(t *testing.T) {
 	if o := s.browserOpts(); o != (app.BrowserOptions{}) || o.PageZoom() != 100 {
 		t.Fatalf("defaults %+v", o)
 	}
-	for _, label := range []string{"让 Agent 使用浏览器", "按住 Shift 换一个打开"} {
+	for _, label := range []string{"让 Agent 使用浏览器", "按住 Shift 用另一种浏览器"} {
 		flipSwitch(t, s, tt, label)
 	}
-	for _, label := range []string{"点链接时用 内置浏览器", "本机网址 系统浏览器"} {
+	for _, label := range []string{"点链接时用 内置浏览器", "点 localhost 链接时用 系统浏览器"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}

@@ -122,9 +122,8 @@ func (s *Shell) daemonSettings(c *ui.Context, pal *palette) {
 		summary = tx("无法操作终端守护进程")
 	}
 	s.collapsibleGroup(c, pal, "agents:terminal-daemon", tx("终端守护进程"), summary, false, func() {
-		ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
-			ui.Text(c, summary).FontSize(13).FontWeight(600)
-			ui.Text(c, tx("退出后可让终端和其中的任务继续运行，下次打开会自动接回。")).FontSize(13).TextColor(c.Theme().TextMuted)
+		ui.Column(c).Padding(12, 0).Gap(8).Children(func() {
+			ui.Text(c, summary).FontSize(13).FontWeight(600).Tooltip(tx("退出后可让终端和其中的任务继续运行，下次打开会自动接回。"))
 			if d.err != "" {
 				ui.Text(c, d.err).FontSize(12).TextColor(c.Theme().Danger).Selectable()
 			}

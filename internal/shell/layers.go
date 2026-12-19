@@ -512,7 +512,16 @@ func (s *Shell) layerTurnLine(c *ui.Context, v *wsView, tk *taskView, l *layers.
 			ui.Text(c, tx("正在撤销这一轮…")).FontSize(12.5).TextColor(t.TextMuted)
 		case undo:
 			if button(c, btnSecondary, tx("撤销这一轮")).Clicked() {
-				s.undoLayerTurn(v, tk)
+				s.ask = &askBox{
+					title: tx("撤销这一轮？"),
+					body:  tx("这一轮改过的文件会还原，新写的内容会丢失。"),
+					ok:    tx("撤销这一轮"),
+					run: func() {
+						if !tk.undoing && !tk.session.Running() && !tk.starting {
+							s.undoLayerTurn(v, tk)
+						}
+					},
+				}
 			}
 		}
 	})

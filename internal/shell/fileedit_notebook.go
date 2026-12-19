@@ -446,6 +446,30 @@ func (ns *notebookEditState) insert(s *Shell, fp *filePreviewState, e *fileEdit,
 	ns.list.ScrollIntoView(ns.nb.Index(cell.Key))
 }
 
+// askRestartPython ends the notebook's Python. Its variables go with it, so it
+// asks; one still starting has none yet.
+func (s *Shell) askRestartPython(ns *notebookEditState, e *fileEdit) {
+	k := ns.kernel
+	run := func() {
+		if ns.kernel != k {
+			return // it ended, or another took its place, while this was asked
+		}
+		ns.queue = nil
+		ns.endKernel()
+		e.setStatus(tx("Python 已重启，下次运行时从头开始"))
+	}
+	if !ns.ready {
+		run()
+		return
+	}
+	s.ask = &askBox{
+		title: tx("重启 Python？"),
+		body:  tx("所有变量会清空，正在运行的单元会停下。单元里的代码和输出都还在。"),
+		ok:    tx("重启 Python"),
+		run:   run,
+	}
+}
+
 // notebookToolbar switches between cells and source, and runs the notebook.
 func (s *Shell) notebookToolbar(c *ui.Context, pal *palette, fp *filePreviewState, e *fileEdit) {
 	ns := e.nbEdit
@@ -484,9 +508,7 @@ func (s *Shell) notebookToolbar(c *ui.Context, pal *palette, fp *filePreviewStat
 			s.runCells(fp, e, keys...)
 		}
 		if smallUsableButton(c, btnGhost, tx("重启 Python"), ns.kernel != nil).Tooltip(tx("结束 Python，清空所有变量")).Clicked() {
-			ns.queue = nil
-			ns.endKernel()
-			e.setStatus(tx("Python 已重启，下次运行时从头开始"))
+			s.askRestartPython(ns, e)
 		}
 		if smallButton(c, btnGhost, tx("清除输出")).Tooltip(tx("清除所有单元的输出")).Clicked() {
 			for _, cell := range ns.nb.Cells {

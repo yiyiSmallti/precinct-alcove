@@ -15,7 +15,7 @@ import (
 const (
 	gutter = 8
 	sideW  = 256
-	sheetR = 14
+	sheetR = 12
 )
 
 // The window's columns. colW is the one column a page reads in: the words,
@@ -46,20 +46,6 @@ func sheet(pal *palette, e ui.Element) ui.Element {
 // under the pointer; it reports a click.
 func listRow(c *ui.Context, pal *palette, key, label string, sel bool, fn func()) bool {
 	r := ui.Row(c).Key(key).Height(pal.rowH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
-	switch {
-	case sel:
-		r.Background(pal.selected)
-	case r.Hovered():
-		r.Background(pal.hover)
-	}
-	r.Children(fn)
-	return r.Clicked()
-}
-
-// hintRow is a listRow whose page has a shortcut (⌘ and key): the
-// tooltip says it.
-func hintRow(c *ui.Context, pal *palette, key, label, shortcut string, sel bool, fn func()) bool {
-	r := ui.Row(c).Key(key).Height(pal.rowH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(shortcut).Transition(fade)
 	switch {
 	case sel:
 		r.Background(pal.selected)
@@ -101,16 +87,6 @@ func toggle(c *ui.Context, on *bool) ui.Element {
 	return sw
 }
 
-// glow is the light an accent casts under what it fills. The ink casts
-// none: white light under a white button in the dark reads as a smudge,
-// so it lays a plain shadow instead.
-func glow(c *ui.Context, pal *palette, a float32) ui.Color {
-	if pal.inkAccent {
-		return black.Alpha(a * 0.6)
-	}
-	return c.Theme().Accent.Alpha(a)
-}
-
 // iconButton is a quiet square button showing an icon.
 func iconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) ui.Element {
 	t := c.Theme()
@@ -128,10 +104,28 @@ func iconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, on bool) 
 	return b
 }
 
-// smallIconButton is a 22-DIP icon button beside a section's title.
+// hitMin is the least height (and an icon's least width) of what takes a
+// click.
+const hitMin float32 = 24
+
+// rowEnd is what stands at the right of a row that wraps: it moves to the
+// next line whole when the row is too narrow, and breaks up only when it has
+// a line of its own and still does not fit.
+func rowEnd(c *ui.Context, key string) ui.Element {
+	return ui.Row(c).Key(key).Margin(0, 0, 0, ui.Auto).Wrap().Justify(ui.End).AlignItems(ui.Center)
+}
+
+// reach gives e, drawn shown high, the height a click needs without moving
+// what stands around it: the extra lies over the gaps of its row.
+func reach(e ui.Element, shown float32) ui.Element {
+	return e.Height(hitMin).Margin(-(hitMin-shown)/2, 0)
+}
+
+// smallIconButton is an icon button beside a section's title: hitMin square,
+// in the room of a 22-DIP one.
 func smallIconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string) ui.Element {
 	t := c.Theme()
-	b := ui.Row(c).Size(22, 22).AlignItems(ui.Center).Justify(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Transition(fade)
+	b := ui.Row(c).Size(hitMin, hitMin).Margin(-1).AlignItems(ui.Center).Justify(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Transition(fade)
 	col := t.TextMuted
 	if b.Hovered() {
 		b.Background(pal.hover)
@@ -139,41 +133,6 @@ func smallIconButton(c *ui.Context, pal *palette, ic *ui.SVG, label string) ui.E
 	}
 	b.Children(func() { ui.Icon(c, ic).Size(14, 14).TextColor(col) })
 	return b
-}
-
-// roundButton is the composer's circular send or stop button.
-func roundButton(c *ui.Context, pal *palette, ic *ui.SVG, label string, ink, disabled bool) bool {
-	t := c.Theme()
-	bg, fg := pal.hover, t.Text
-	if ink {
-		bg, fg = accentFill(t).bg, accentFill(t).fg
-		if disabled {
-			// Off until there is something to send: an outline with its
-			// arrow in the muted ink, lighter than any control beside it,
-			// never a grey disc that outweighs them.
-			bg, fg = ui.Color{}, t.TextMuted
-		}
-	}
-	// design-value: 圆形按钮: 半径是边长的一半
-	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(label).Transition(fade)
-	if ink && disabled {
-		b.Border(1, pal.edge)
-	}
-	if !disabled {
-		b.Cursor(ui.CursorPointer).Focusable()
-		if ink {
-			b.Shadow(0, 4, 12, -2, glow(c, pal, 0.45))
-		}
-		if b.Hovered() {
-			if ink {
-				bg = accentFill(t).hover
-			} else {
-				bg = pal.selected
-			}
-		}
-	}
-	b.Background(bg).Children(func() { ui.Icon(c, ic).Size(15, 15).TextColor(fg) })
-	return !disabled && b.Clicked()
 }
 
 // dot is a small round status mark.
@@ -201,18 +160,16 @@ func sectionHead(c *ui.Context, pal *palette, title string, ic *ui.SVG, action s
 }
 
 // The serif's sizes, one per kind of title: a page's name in its title
-// bar, an opening's title, and the hero of a page with room for one. The
-// serif is for these three and nothing else.
+// bar, an opening's title, and the hero of a page with room for one.
 const (
-	titlePage    float32 = 16
+	titlePage    float32 = 18
 	titleOpening float32 = 22
-	titleHero    float32 = 28
+	titleHero    float32 = 32
 )
 
 // serifTitle is text in the serif of titles: the one place its face,
-// weight and spacing are set. Only a page's name (pageTitle), an opening
-// (openingTitle) and a hero take it; everything titled inside a page is a
-// heading.
+// weight and spacing are set: a page's name (pageTitle), an opening
+// (openingTitle) and a hero; what is titled inside a page is a heading.
 func serifTitle(c *ui.Context, text string, size float32) ui.Element {
 	return ui.Text(c, text).Font(displayFont).FontSize(size).FontWeight(600).LetterSpacing(0.3)
 }
@@ -224,11 +181,11 @@ const (
 	headingDetail float32 = 20
 )
 
-// heading is a title inside a page, in the sans at the weight of titles:
-// a card, a panel, a dialog, a section, a detail's name. The serif stays
-// with the page's own name, so it reads as the one name on the page.
+// heading is a title inside a page: a card, a panel, a dialog, a section, a
+// detail's name. It is in the serif of the page's own name, smaller, as the
+// site's sections are; rows, buttons and prose stay in the sans.
 func heading(c *ui.Context, text string, size float32) ui.Element {
-	return ui.Text(c, text).FontSize(size).FontWeight(600)
+	return ui.Text(c, text).Font(displayFont).FontSize(size).FontWeight(600)
 }
 
 // panelTitle is a side panel's or a card's title on one line, cut with an
@@ -310,7 +267,7 @@ func headMeta(c *ui.Context, pal *palette, text string) {
 // the muted ink, lit under the pointer when it leads back.
 func pageCrumb(c *ui.Context, pal *palette, p crumb) {
 	t := c.Theme()
-	r := ui.Row(c).Key("crumb:" + p.label).Shrink(1).MinWidth(0).MaxWidth(240)
+	r := ui.Row(c).Key("crumb:" + p.label).MinHeight(hitMin).AlignItems(ui.Center).Shrink(1).MinWidth(0).MaxWidth(240)
 	ink := t.TextMuted
 	if p.open != nil {
 		r.Cursor(ui.CursorPointer).Focusable().Label(p.label).Transition(fade)
@@ -339,14 +296,10 @@ func openingBody(c *ui.Context, text string) ui.Element {
 	return ui.Text(c, text).FontSize(13.5).TextColor(c.Theme().TextMuted).MaxWidth(560).LineHeight(1.55)
 }
 
-// emptyState stands in for a page or list with nothing to show: an icon on
-// a rounded square of its color, a title in the serif, a line on what will
-// appear, and an optional action.
-func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
+// emptyState stands in for a page or list with nothing to show: a title in the
+// serif, a line on what will appear, and an optional action.
+func emptyState(c *ui.Context, title, body string, action func()) {
 	ui.Column(c).Padding(48, 24).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Column(c).Size(56, 56).Radius(14).Background(color.Alpha(0.1)).AlignItems(ui.Center).Justify(ui.Center).Margin(0, 0, 4).Children(func() {
-			ui.Icon(c, ic).Size(24, 24).TextColor(color)
-		})
 		openingTitle(c, title)
 		if body != "" {
 			openingBody(c, body).MaxWidth(400).TextAlign(ui.Center)
@@ -358,9 +311,9 @@ func emptyState(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, a
 }
 
 // emptyPage is an emptyState in the middle of what the page has left.
-func emptyPage(c *ui.Context, ic *ui.SVG, color ui.Color, title, body string, action func()) {
+func emptyPage(c *ui.Context, title, body string, action func()) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		emptyState(c, ic, color, title, body, action)
+		emptyState(c, title, body, action)
 	})
 }
 
@@ -496,59 +449,18 @@ func edgeFadeH(c *ui.Context, bg ui.Color, top bool, h float32) {
 // own), and a fade is never taller than the rows past that padding the
 // edge cuts. A page that fits has none, and scrolled to its end the last
 // row stands whole above the padding.
-//
-// A card the foot cuts with little of it in sight (a setting's card under
-// one that opened) is hidden whole down to the foot, as the top hides a
-// cut message: a card shows whole or not at all, never its upper sliver.
 func fadingPage(c *ui.Context, pal *palette, body func()) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		sc := ui.Scroll(c).Grow(1)
 		trackSetting(c, sc)
 		var inner ui.Element
-		outer := pageCards
-		pageCards = nil
 		sc.Children(func() {
 			inner = ui.Column(c)
 			inner.Children(body)
 		})
-		blocks := pageCards
-		pageCards = outer
 		view := sc.LayoutBounds()
-		if cut := footCut(view, blocks); cut > 0 {
-			// The page ends on the gap above the card, in the paper: no
-			// sliver of the card's edge, no fade over the card above it.
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(cut + 1).IgnoreInput(true).Background(pal.content)
-			return
-		}
 		edgeFadesOver(c, pal.content, view, inner.LayoutBounds(), pagePadTop, pagePadFoot, fadeH)
 	})
-}
-
-// pageCards are the cards of the page being drawn (pageCard), where the
-// frame before laid them out: fadingPage's foot hides one it cuts.
-var pageCards []ui.Rect
-
-// pageCard marks e as a card of the page's column, and returns it.
-func pageCard(e ui.Element) ui.Element {
-	pageCards = append(pageCards, e.LayoutBounds())
-	return e
-}
-
-// footCut is how much of a card the foot of view cuts shows above it, 0
-// when none is cut or the one cut shows more than maxCover (the fade then
-// says there is more of it).
-func footCut(view ui.Rect, blocks []ui.Rect) float32 {
-	foot := view.Y + view.H
-	cut := float32(0)
-	for _, r := range blocks {
-		if r.H <= 0 || r.Y >= foot || r.Y+r.H <= foot {
-			continue
-		}
-		if shown := foot - r.Y; shown <= maxCover {
-			cut = max(cut, shown)
-		}
-	}
-	return cut
 }
 
 // The padding a page's scrolling column keeps over its first row and under

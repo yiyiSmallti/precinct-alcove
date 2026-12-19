@@ -433,7 +433,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 				s.loadContacts()
 				return
 			}
-			emptyState(c, icChat, pal.subtle, tx("联系人不在了"), tx("这个 bot 已经删除，或者它所在的设备不再和这台配对。"), nil)
+			emptyState(c, tx("联系人不在了"), tx("这个 bot 已经删除，或者它所在的设备不再和这台配对。"), nil)
 		})
 		return
 	}
@@ -688,7 +688,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
 	t := c.Theme()
 	_, picked, cur, curModel := s.botModel(ct, ch)
-	row := ui.Row(c).Key("rail:model").Padding(2, 0).Gap(8).AlignItems(ui.Start).Cursor(ui.CursorPointer).
+	row := reach(ui.Row(c).Key("rail:model"), 20).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Focusable().Label(tx("模型：") + s.modelTitle(curModel)).Radius(radM)
 	if row.Hovered() {
 		row.Background(pal.hover)
@@ -879,7 +879,7 @@ func (s *Shell) railMissingExecutor(c *ui.Context, pal *palette, kind string) bo
 // reads as one more button between the rows.
 func railInlineLink(c *ui.Context, pal *palette, key any, label string, on func()) {
 	t := c.Theme()
-	e := ui.Row(c).Key(key).Height(20).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
+	e := reach(ui.Row(c).Key(key), 20).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Shrink(0)
 	e.Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(550).TextColor(t.Accent)
 	})
@@ -941,7 +941,7 @@ func railRowTip(c *ui.Context, pal *palette, label, value, tip string) {
 // it is about.
 func (s *Shell) railCardRow(c *ui.Context, pal *palette, ct app.Contact, it app.BoardItem) {
 	t := c.Theme()
-	r := ui.Row(c).Key("rail:"+it.ID).Padding(2, 0).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Radius(6)
+	r := reach(ui.Row(c).Key("rail:"+it.ID), 20).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(it.Title).Radius(6)
 	if r.Hovered() {
 		r.Background(pal.hover)
 	}
@@ -1609,7 +1609,15 @@ func (s *Shell) botConfirmCard(c *ui.Context, pal *palette, pg bots.Page, import
 	}
 	busy := s.bots.confirming == pg.Draft
 	face := app.Contact{ID: pg.ID, Name: pg.Name, Avatar: pg.Avatar}
-	castShadow(cardBox(c, pal, cardPlain).Key("draft:"+pg.Draft).Gap(12).Padding(16, 16).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest).Children(func() {
+	// On the import page each is a section of the page, parted by a hairline;
+	// in a conversation it is a card among the messages.
+	var box ui.Element
+	if imported {
+		box = ui.Column(c).Padding(0, 0, 24).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	} else {
+		box = castShadow(cardBox(c, pal, cardPlain).Padding(16, 16).Border(1, t.Accent.Alpha(0.35)), pal, shadowRest)
+	}
+	box.Key("draft:" + pg.Draft).Gap(12).Children(func() {
 		ui.Text(c, botImportHeading(pg, imported)).FontSize(12).FontWeight(600).TextColor(t.Accent)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.botFace(c, face, 44)
@@ -1624,29 +1632,27 @@ func (s *Shell) botConfirmCard(c *ui.Context, pal *palette, pg bots.Page, import
 				}
 			})
 		})
-		well(c, pal).Clip().Children(func() {
-			ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
-				for i, it := range pg.Items {
-					ui.Row(c).Key(i).Padding(8, 12).Gap(12).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-						lab := ui.Text(c, it.Label).FontSize(12.5).TextColor(t.TextMuted).Width(120).Shrink(0)
-						if it.Expanded {
-							lab.TextColor(t.Danger)
+		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+			for i, it := range pg.Items {
+				ui.Row(c).Key(i).Padding(8, 0).Gap(16).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+					lab := ui.Text(c, it.Label).FontSize(12.5).TextColor(t.TextMuted).Width(120).Shrink(0)
+					if it.Expanded {
+						lab.TextColor(t.Danger)
+					}
+					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+						ui.Text(c, it.Value).FontSize(12.5).Selectable()
+						if it.Tick != "" {
+							on := ticks[it.Tick]
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								if toggle(c, &on).Label(tx("允许它不问就做")).Changed() {
+									ticks[it.Tick] = on
+								}
+								ui.Text(c, tx("允许它不问就做")).FontSize(12).TextColor(t.TextMuted)
+							})
 						}
-						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-							ui.Text(c, it.Value).FontSize(12.5).Selectable()
-							if it.Tick != "" {
-								on := ticks[it.Tick]
-								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-									if toggle(c, &on).Label(tx("允许它不问就做")).Changed() {
-										ticks[it.Tick] = on
-									}
-									ui.Text(c, tx("允许它不问就做")).FontSize(12).TextColor(t.TextMuted)
-								})
-							}
-						})
 					})
-				}
-			})
+				})
+			}
 		})
 		if pg.Trial != nil {
 			ui.Text(c, fmt.Sprintf(tx("试跑第 %d 轮：%d/%d 个例子通过"), pg.Trial.Round, pg.Trial.Passed, len(pg.Trial.Cases))).FontSize(12.5).TextColor(t.TextMuted)

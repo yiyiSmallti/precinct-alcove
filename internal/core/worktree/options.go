@@ -86,7 +86,7 @@ func CreateTask(root, parent, name, rel string, o Options) (*Info, error) {
 	for _, d := range o.Sparse {
 		d = relativePath(d)
 		if d == "" || strings.ContainsAny(d, "*?[]") {
-			return nil, errors.New("稀疏检出请填写仓库内的相对目录")
+			return nil, errors.New("只检出部分目录时，请填写仓库内的相对目录")
 		}
 		dirs = append(dirs, d)
 	}
@@ -240,7 +240,7 @@ func ValidateOptions(root string, o Options) error {
 	}
 	for _, d := range o.Sparse {
 		if relativePath(d) == "" || strings.ContainsAny(d, "*?[]") {
-			return errors.New("稀疏检出请填写仓库内的相对目录")
+			return errors.New("只检出部分目录时，请填写仓库内的相对目录")
 		}
 	}
 	return nil

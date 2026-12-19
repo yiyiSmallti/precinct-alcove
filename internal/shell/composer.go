@@ -23,6 +23,7 @@ import (
 const (
 	composerFootH float32 = 32 // the foot's line
 	composerCtlH  float32 = 28 // a control in it
+	composerSendH float32 = 32 // the send, and the stop beside it
 	composerPadX  float32 = 12 // the card's room at its sides
 )
 
@@ -391,7 +392,7 @@ func composerCardW(c *ui.Context, pal *palette, box ui.Element) float32 {
 }
 
 // composerSend is the foot's end: the stop of the turn running, tinted, and
-// the send only once there are words or files to send — two grey circles side by side
+// the send only once there are words or files to send — two grey buttons side by side
 // say nothing about which one runs. Enter sends; a page that can send into the
 // turn running now takes Cmd+Enter for that, queued words otherwise, which
 // the box's placeholder says.
@@ -409,25 +410,48 @@ func composerSend(c *ui.Context, pal *palette, sp composerSpec) {
 			return
 		}
 	}
-	if roundButton(c, pal, icSend, tx("发送"), true, off) && !off {
+	if sendButton(c, pal, off) {
 		setDraft(sp.input, "")
 		sp.send(text)
 	}
 }
 
-// stopButton is the foot's stop while a turn runs: a neutral disc, the
+// sendButton is the foot's send: the main button's fill round its arrow.
+// Off, with nothing to send, it is the disabled button's flat wash with the
+// arrow in the faint ink, and takes neither the pointer nor the focus.
+func sendButton(c *ui.Context, pal *palette, off bool) bool {
+	f := accentFill(c.Theme())
+	b := ui.Row(c).Size(composerSendH, composerSendH).Radius(radL).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+		Label(tx("发送")).Tooltip(tx("发送")).Transition(fade)
+	bg, ink := f.bg, f.fg
+	if off {
+		bg, ink = pal.btn, pal.subtle
+	} else {
+		b.Cursor(ui.CursorPointer).Focusable()
+		switch {
+		case b.Pressed():
+			bg = f.press
+			b.Scale(0.98, 0.98)
+		case b.Hovered():
+			bg = f.hover
+		}
+	}
+	b.Background(bg).Children(func() { ui.Icon(c, icSend).Size(16, 16).TextColor(ink) })
+	return !off && b.Clicked()
+}
+
+// stopButton is the foot's stop while a turn runs: a neutral button, the
 // pressed button's ground under an edge, with the square of a stop in the
 // words' ink. It is the one filled thing in the foot, so it reads as the
 // way to end the turn and not as a send that is off, without the glare of a
-// black disc on paper or a white one in the dark.
+// black one on paper or a white one in the dark.
 func stopButton(c *ui.Context, pal *palette, tip string) bool {
 	if tip == "" {
 		tip = tx("停止这一轮（Esc）")
 	}
 	t := c.Theme()
 	bg, ink := pal.btnPress, t.Text
-	// design-value: 圆形按钮: 半径是边长的一半
-	b := ui.Row(c).Size(32, 32).Radius(16).AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.edge).
+	b := ui.Row(c).Size(composerSendH, composerSendH).Radius(radL).AlignItems(ui.Center).Justify(ui.Center).Border(1, pal.edge).
 		Label(tx("停止")).Tooltip(tip).Cursor(ui.CursorPointer).Focusable().Transition(fade)
 	if b.Hovered() {
 		bg, ink = pal.btnPress.Over(pal.btnHover), t.Text

@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -275,7 +276,7 @@ func (s *Shell) activityTab(c *ui.Context, pal *palette) {
 	if n := s.feedUnread(); n > 0 {
 		text = fmt.Sprintf(tx("新完成 %d"), n)
 	}
-	if segment(c, pal, "board:activity", tx("看板 · 新完成"), text, s.page == PageActivity) {
+	if viewTab(c, pal, "board:activity", text, s.page == PageActivity) {
 		s.page = PageActivity
 	}
 }
@@ -290,7 +291,6 @@ func (s *Shell) activityView(c *ui.Context, pal *palette) {
 		}
 	}
 	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() {
-		s.boardTabs(c, pal)
 		if unread > 0 && button(c, btnSecondary, tx("全部已读")).Clicked() {
 			s.readAllFeed()
 		}
@@ -298,40 +298,67 @@ func (s *Shell) activityView(c *ui.Context, pal *palette) {
 			s.clearReadFeed()
 		}
 	}})
+	s.boardBar(c, pal, nil)
 	if len(items) == 0 {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icCheck, pal.done, tx("还没有新完成的任务"), tx("任务每结束一轮，都会在这里记一条。"), nil)
+			emptyState(c, tx("还没有新完成的任务"), tx("任务每结束一轮，都会在这里记一条。"), nil)
 		})
 		return
 	}
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(16, 32, 32).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(4).Children(func() {
-				for _, it := range items {
-					s.activityRow(c, pal, it)
-				}
-			})
+		ui.Column(c).Padding(0, boardPad, 32).Children(func() {
+			for _, d := range feedDays(items, s.nowT()) {
+				splitSection(c, pal, "feed:"+d.title, d.title, len(d.items), func() {
+					for i, it := range d.items {
+						s.activityRow(c, pal, it, i == 0)
+					}
+				})
+			}
 		})
 	})
 }
 
+// feedDay is the lines of one day, or of every day before yesterday.
+type feedDay struct {
+	title string
+	items []feedItem
+}
+
+// feedDays parts the feed by day, in the order it came: newest first.
+func feedDays(items []feedItem, now time.Time) []feedDay {
+	today := startOfDay(now.Local())
+	var out []feedDay
+	for _, it := range items {
+		title := tx("更早")
+		switch at := it.At.Local(); {
+		case !at.Before(today):
+			title = tx("今天")
+		case !at.Before(today.AddDate(0, 0, -1)):
+			title = tx("昨天")
+		}
+		if n := len(out); n == 0 || out[n-1].title != title {
+			out = append(out, feedDay{title: title})
+		}
+		d := &out[len(out)-1]
+		d.items = append(d.items, it)
+	}
+	return out
+}
+
 // activityRow is one ended turn: whose task, who carried it out, how it
 // ended and when, and the head of its last reply. A click opens the task.
-func (s *Shell) activityRow(c *ui.Context, pal *palette, it feedItem) {
+func (s *Shell) activityRow(c *ui.Context, pal *palette, it feedItem, first bool) {
 	t := c.Theme()
 	m, word := feedOutcome(it.Outcome)
 	where := ""
 	if w := s.find(it.Workspace); w != nil {
 		where = s.wsName(*w)
 	}
-	box := ui.Row(c).Key("feed:" + it.ID).Padding(8).Gap(8).AlignItems(ui.Start).Radius(8).Transition(fade)
-	if box.Hovered() {
-		box.Background(pal.hover)
-	}
+	acted := false
+	box := lineRow(c, pal, "feed:"+it.ID, first).Padding(8).AlignItems(ui.Start).
+		Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("打开 %s"), it.Title))
 	box.Children(func() {
-		open := ui.Row(c).Key("feed-open:" + it.ID).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Start).
-			Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("打开 %s"), it.Title))
-		open.Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
 			// The dot holds its room when read, so the lines stay aligned.
 			dot := ui.Box(c).Size(8, 8).Margin(8, 0, 0).Radius(radS).Shrink(0)
 			if it.unread {
@@ -362,16 +389,18 @@ func (s *Shell) activityRow(c *ui.Context, pal *palette, it feedItem) {
 				}
 			})
 		})
-		if open.Clicked() {
-			s.openFeed(it)
-		}
 		ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 			if it.unread && smallButton(c, btnGhost, tx("标为已读")).Clicked() {
+				acted = true
 				s.readFeedTask(it.Workspace, it.Task)
 			}
 			if smallButton(c, btnGhost, tx("清除")).Clicked() {
+				acted = true
 				s.clearFeed(it)
 			}
 		})
 	})
+	if !acted && box.Clicked() {
+		s.openFeed(it)
+	}
 }

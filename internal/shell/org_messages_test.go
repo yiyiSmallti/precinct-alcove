@@ -99,7 +99,7 @@ func TestOrgUninstallWarning(t *testing.T) {
 func TestJoinOrganizationEntry(t *testing.T) {
 	s, tt := newShell(t)
 	hold(tt, s, func() { s.page, s.prefs.tab = PageSettings, tabOther })
-	if !tt.HasText("要加入组织，先在插件市场安装「组织」插件。") {
+	if !tt.HasText("去插件市场") {
 		t.Fatalf("no entry: %v", tt.Texts())
 	}
 	boardClick(t, tt, "去插件市场")

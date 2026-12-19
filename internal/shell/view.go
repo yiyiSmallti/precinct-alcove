@@ -84,7 +84,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		s.project.leave()
 	}
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(railW).Shrink(0).Children(func() { s.rail(c, pal) })
+		rail := ui.Column(c).Width(railW).Shrink(0)
+		rail.Children(func() { s.rail(c, pal, rail.LayoutBounds().H) })
 		if s.sidebarShown(c) {
 			ui.Column(c).Width(s.sidebarWidth()).Shrink(0).Children(func() { s.sidebar(c, pal) })
 		}
@@ -159,8 +160,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
 	col := ui.Column(c).Grow(1).Basis(0).MinWidth(0)
 	// With the sidebar put away (by hand, by width, or on settings) the sheet
-	// stands right after the rail, which is narrower than the window's
-	// buttons: it starts below them, as the rail and the sidebar do, and the
+	// stands right after the rail. Where the window's buttons reach past the
+	// rail it starts below them, as the rail and the sidebar do, and the
 	// strip above it moves the window.
 	if bar := c.TitleBar(); bar.Height > gutter && bar.Left > railW+2*gutter && !s.sidebarShown(c) {
 		col.Children(func() {
@@ -202,13 +203,12 @@ func (s *Shell) noticeBar(c *ui.Context, pal *palette) {
 // welcomeView is the first page when there is no workspace yet, or while
 // the folder of tasks outside a project is being prepared.
 func (s *Shell) welcomeView(c *ui.Context) {
-	t := c.Theme()
 	ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		if s.preparing {
-			emptyState(c, icFolder, t.Accent, tx("正在准备"), tx("第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。"), nil)
+			emptyState(c, tx("正在准备"), tx("第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。"), nil)
 			return
 		}
-		emptyState(c, icFolder, t.Accent, tx("先添加一个工作区"), tx("工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。"), func() {
+		emptyState(c, tx("先添加一个工作区"), tx("工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。"), func() {
 			if button(c, btnPrimary, tx("添加工作区…")).Clicked() {
 				s.createWorkspace()
 			}

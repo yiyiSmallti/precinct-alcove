@@ -239,25 +239,18 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 		if st.detecting {
 			// A look at this computer's executors is going on: the list it
 			// will fill stands there waiting, so nothing floats loose
-			// between two cards.
-			ui.Column(c).Gap(8).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-					ui.Text(c, tx("已安装的执行者")).FontSize(13).Bold().Shrink(0)
-					ui.Spacer(c)
-					s.detectProgress(c, pal)
-				})
-				cardBox(c, pal, cardPlain).Children(func() {
-					for i := range 2 {
-						ui.Row(c).Key(i).Padding(12, 16).Height(56).Gap(12).AlignItems(ui.Center).
-							BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-							ui.Box(c).Size(32, 32).Radius(8).Background(pal.hover)
-							ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-								ui.Box(c).Width(120).Height(9).Radius(4).Background(pal.hover)
-								ui.Box(c).Width(72).Height(9).Radius(4).Background(pal.hover)
-							})
+			// between two groups.
+			settingsGroupWith(c, pal, tx("已安装的执行者"), func() { s.detectProgress(c, pal) }, func() {
+				for i := range 2 {
+					ui.Row(c).Key(i).Padding(12, 0).Height(56).Gap(12).AlignItems(ui.Center).
+						BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+						ui.Box(c).Size(32, 32).Radius(8).Background(pal.hover)
+						ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+							ui.Box(c).Width(120).Height(9).Radius(4).Background(pal.hover)
+							ui.Box(c).Width(72).Height(9).Radius(4).Background(pal.hover)
 						})
-					}
-				})
+					})
+				}
 			})
 		}
 		return
@@ -278,28 +271,21 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 		}
 	}
 	extra := s.pluginOnlyRuntimes()
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-			ui.Text(c, fmt.Sprintf(tx("已安装的执行者 · %d"), 1+len(installed)+len(extra))).FontSize(13).Bold()
-			ui.Spacer(c)
-			if st.detecting {
-				s.detectProgress(c, pal)
-			}
-			if smallUsableButton(c, btnSecondary, tx("重新检测"), !st.detecting).Clicked() {
-				s.detectAgents()
-			}
-		})
-		cardBox(c, pal, cardPlain).Clip().Children(func() {
-			ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
-				s.indexRuntimeRow(c, pal)
-				for _, a := range installed {
-					s.agentRow(c, pal, a)
-				}
-				for _, r := range extra {
-					s.runtimeOnlyRow(c, pal, r)
-				}
-			})
-		})
+	settingsGroupWith(c, pal, fmt.Sprintf(tx("已安装的执行者 · %d"), 1+len(installed)+len(extra)), func() {
+		if st.detecting {
+			s.detectProgress(c, pal)
+		}
+		if smallUsableButton(c, btnSecondary, tx("重新检测"), !st.detecting).Clicked() {
+			s.detectAgents()
+		}
+	}, func() {
+		s.indexRuntimeRow(c, pal)
+		for _, a := range installed {
+			s.agentRow(c, pal, a)
+		}
+		for _, r := range extra {
+			s.runtimeOnlyRow(c, pal, r)
+		}
 	})
 	if len(others) > 0 {
 		s.collapsibleGroup(c, pal, "agents:installable", tx("可以安装"), fmt.Sprintf(tx("%d 个可选"), len(others)), otherBusy, func() {
@@ -314,7 +300,7 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 // indexRuntimeRow is Index in the list of executors, first and marked 内置:
 // the one 新任务默认用 offers above is in the list it is picked from.
 func (s *Shell) indexRuntimeRow(c *ui.Context, pal *palette) {
-	ui.Row(c).Key("agent:index").Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Key("agent:index").Padding(12, 0).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		s.indexPicture(c, 32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -329,7 +315,7 @@ func (s *Shell) indexRuntimeRow(c *ui.Context, pal *palette) {
 // runtimeOnlyRow is a runtime plugin with no agent in the catalog.
 func (s *Shell) runtimeOnlyRow(c *ui.Context, pal *palette, r host.Installed) {
 	kind := displayName(r.Name)
-	ui.Column(c).Key("rtplugin:"+r.Name).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Key("rtplugin:"+r.Name).Padding(12, 0).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			s.pluginMark(c, r.Name, 32)
 			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -512,7 +498,7 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 	for _, o := range st.ops {
 		anyBusy = anyBusy || o.running
 	}
-	row := ui.Column(c).Key("agent:"+a.ID).Padding(12, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	row := ui.Column(c).Key("agent:"+a.ID).Padding(12, 0).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	revealSetting(c, pal, row, "agent:"+a.ID)
 	row.Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -587,9 +573,13 @@ func (s *Shell) agentRow(c *ui.Context, pal *palette, a agents.Status) {
 		})
 		s.agentPreferences(c, pal, a)
 		s.runtimeLine(c, pal, runtimeKindOf(a.ID))
+		needs := !a.Installed() && a.Supported() && !a.HasManager
+		if !needs && op == nil {
+			return // an empty column would still take a gap under the row
+		}
 		// What goes under the row lines up with its text, past the logo.
 		ui.Column(c).Padding(0, 0, 0, 44).Gap(4).Children(func() {
-			if !a.Installed() && a.Supported() && !a.HasManager {
+			if needs {
 				ui.Text(c, tx("需要先装 ")+a.Needs()).FontSize(11.5).TextColor(t.TextMuted)
 			}
 			// An install or update that went through says so, with the

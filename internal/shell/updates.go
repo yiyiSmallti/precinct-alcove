@@ -393,7 +393,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				})
 			})
 			if d := u.delayed; d != nil {
-				ui.Row(c).Gap(8).Padding(12, 16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Row(c).Gap(8).Padding(12, 0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 					line := fmt.Sprintf(tx("Alcove %s 没有写明发布日期，不会自动提供。"), d.Version)
 					if !u.delayedUntil.IsZero() {
 						line = fmt.Sprintf(tx("Alcove %s 已经发布，按你设的延迟，%s 起提供。"), d.Version, u.delayedUntil.Local().Format("2006-01-02"))
@@ -406,7 +406,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				})
 			}
 			if r := u.release; r != nil {
-				ui.Column(c).Gap(8).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Column(c).Gap(8).Padding(12, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 					title := "Alcove " + r.Version
 					if !r.Date.IsZero() {
 						title += " · " + r.Date.Format("2006-01-02")
@@ -444,7 +444,7 @@ func (s *Shell) updatesView(c *ui.Context, pal *palette) {
 				})
 			}
 			if u.err != "" {
-				ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(8, 16)
+				ui.Text(c, u.err).FontSize(12.5).TextColor(t.Danger).Selectable().Padding(8, 0)
 			}
 		}
 
@@ -483,7 +483,7 @@ func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
 	}[mode]
 	prefRow(c, pal, tx("更新方式"), hint, func() {
 		cur := max(slices.Index(modes, mode), 0)
-		if segmentPick(c, pal, "update-mode", tx("更新方式"), &cur, tx("自动下载"), tx("仅提示"), tx("关闭")) {
+		if segmentPick(c, pal, "update-mode", tx("更新方式"), &cur, tx("自动下载"), tx("仅提示"), tx("未开启")) {
 			s.setUpdateMode(modes[cur])
 		}
 	})
@@ -491,9 +491,9 @@ func (s *Shell) updatePolicyRows(c *ui.Context, pal *palette) {
 	if mode == update.ModeOff {
 		return
 	}
-	delayHint := tx("新版本发布满这些天才提供给你")
+	delayHint := ""
 	if st.UpdateSource != "" {
-		delayHint += tx("。镜像上只有最新一版，发版频繁时可能一直等不满，要用就点「立即下载」")
+		delayHint = tx("镜像上只有最新一版，发版频繁时可能一直等不满，要用就点「立即下载」")
 	}
 	prefRow(c, pal, tx("更新延迟"), delayHint, func() {
 		days := st.EffectiveUpdateDelayDays()
@@ -520,9 +520,9 @@ func (s *Shell) updateSourceRow(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	u := &s.updates
 	prefRow(c, pal, tx("更新源"), "", func() {
-		ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).Children(func() {
-				in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Grow(1)
+		ui.Column(c).Gap(4).Shrink(1).MinWidth(0).AlignItems(ui.End).Children(func() {
+			ui.Row(c).MaxWidthPercent(100).Gap(8).Children(func() {
+				in := textField(c, pal, &u.source, btnM, true).Placeholder("https://…").Width(prefFieldW).Shrink(1).MinWidth(0)
 				changed := strings.TrimSpace(u.source) != s.settings.UpdateSource
 				if (usableButton(c, btnSecondary, tx("保存"), changed).Clicked() || in.Submitted()) && changed {
 					s.saveUpdateSource()

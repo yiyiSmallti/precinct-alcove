@@ -179,7 +179,7 @@ func TestAppearanceAccentSelection(t *testing.T) {
 		t.Fatalf("explicit accent selection = %q, %v", cur, named)
 	}
 	cur, named, _ = accentSwatchSelection(app.Appearance{}, nil, false)
-	if named || cur != "#1D5C99" {
+	if named || cur != "#1F5785" {
 		t.Fatalf("default accent selection = %q, %v", cur, named)
 	}
 }
@@ -596,12 +596,11 @@ func TestAppearanceResetClearsCustomThemes(t *testing.T) {
 	}
 	tt.Frame()
 	s.mu.Lock()
-	if len(s.settings.CustomThemes) != 1 || !s.appearanceUI.confirmReset {
+	if len(s.settings.CustomThemes) != 1 || s.ask == nil {
 		s.mu.Unlock()
 		t.Fatal("reset cleared themes without confirmation")
 	}
 	s.mu.Unlock()
-	reveal(t, tt, "确认恢复")
 	if err := tt.Click("确认恢复"); err != nil {
 		t.Fatal(err)
 	}

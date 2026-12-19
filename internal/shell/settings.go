@@ -72,20 +72,20 @@ var zooms = []struct {
 	z     float32
 }{{"小", 0.9}, {"标准", 1}, {"大", 1.1}, {"特大", 1.25}}
 
-func (s *Shell) settingsTabs() []struct{ label, about string } {
-	return []struct{ label, about string }{
-		{tx("外观"), ""},
-		{tx("模型服务"), ""},
-		{tx("执行者"), ""},
-		{tx("通用"), ""},
-		{tx("设备"), ""},
-		{tx("用量"), tx("在这台设备上，任务跑过的 token，按天、按工作区看。")},
-		{tx("通知"), ""},
-		{tx("快捷键"), ""},
-		{tx("终端"), ""},
-		{tx("聊天"), ""},
-		{tx("浏览器"), ""},
-		{tx("工作区与 Git"), ""},
+func (s *Shell) settingsTabs() []struct{ label string } {
+	return []struct{ label string }{
+		{tx("外观")},
+		{tx("模型服务")},
+		{tx("执行者")},
+		{tx("通用")},
+		{tx("设备")},
+		{tx("用量")},
+		{tx("通知")},
+		{tx("快捷键")},
+		{tx("终端")},
+		{tx("聊天")},
+		{tx("浏览器")},
+		{tx("工作区与 Git")},
 	}
 }
 
@@ -136,12 +136,11 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 		s.settingsDirectory(c, pal, tabs)
 		s.beginSettingJump(c)
 		defer s.endSettingJump(c)
-		// The page starts a gutter after the directory, at reading width:
-		// centered in the room the directory leaves, it stood a column's
-		// width off it.
+		// The page stands in the middle of the room the directory leaves, at
+		// the reading width every other page has.
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			fadingPage(c, pal, func() {
-				ui.Column(c).Padding(pagePadTop, 40, pagePadFoot, 32).AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Padding(pagePadTop, 40, pagePadFoot).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
 						switch s.prefs.tab {
 						case tabShortcuts:
@@ -190,8 +189,7 @@ func (s *Shell) leaveSettings() {
 // their headings, the chosen one lit, scrolled on its own. Deep links set
 // prefs.tab, and the directory follows it. Up and Down move the focus among
 // the rows; Enter opens the focused one.
-func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label, about string }) {
-	t := c.Theme()
+func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label string }) {
 	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
 		if s.settingsSearch(c, pal) {
 			return
@@ -200,9 +198,9 @@ func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ la
 			ui.Column(c).Padding(12, 8).Gap(2).FocusGroup(ui.Vertical).Children(func() {
 				for gi, g := range settingsNavGroups {
 					if gi > 0 {
-						ui.Box(c).Height(10)
+						ui.Box(c).Height(8)
 					}
-					ui.Text(c, tx(g.title)).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
+					heading(c, tx(g.title), 14).Padding(8, 8, 4)
 					for _, ti := range g.tabs {
 						if s.settingsDirRow(c, pal, ti, tabs[ti].label) {
 							s.prefs.tab = ti
@@ -324,7 +322,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			})
 		})
 		prefRow(c, pal, tx("主题色"), "", func() {
-			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
+			ui.Column(c).Gap(8).AlignItems(ui.End).Grow(1).MinWidth(0).Children(func() {
 				row := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap()
 				row.Children(func() {
 					cur, namedTheme, themeAccent := accentSwatchSelection(ap, s.settings.CustomThemes, t.Dark)
@@ -391,7 +389,7 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 
 	lookSummary := orDefault(ap.CodeFont, tx(sysMono))
 	s.collapsibleGroup(c, pal, "look:more", tx("字体与动效"), lookSummary, false, func() {
-		prefRow(c, pal, tx("代码字体"), tx("终端、diff 与代码区块"), func() {
+		prefRow(c, pal, tx("代码字体"), "", func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
 				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, tx(sysMono))
 			}
@@ -410,17 +408,10 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	})
 
 	if ap != (app.Appearance{}) || len(s.settings.CustomThemes) > 0 {
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Children(func() {
-				if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {
-					if len(s.settings.CustomThemes) > 0 {
-						s.appearanceUI.confirmReset = true
-					} else {
-						s.resetAppearance()
-					}
-				}
-			})
-			s.appearanceResetControls(c, pal)
+		ui.Row(c).Children(func() {
+			if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {
+				s.askResetAppearance()
+			}
 		})
 	}
 }
@@ -448,26 +439,35 @@ func fontField(c *ui.Context, pick *string, options []string, label string) bool
 		})
 		return false
 	}
-	return ui.Select(c, pick, options).Label(label).Width(260).Changed()
+	return ui.Select(c, pick, options).Label(label).Width(260).MaxWidthPercent(100).Changed()
 }
 
-// settingsGroup is a titled box of setting rows, divided by hairlines.
+// settingsGroup is a group of setting rows under its name in the serif,
+// opened by a line and divided by hairlines: no box around them.
 func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
-	ui.Column(c).Gap(8).Children(func() {
+	settingsGroupWith(c, pal, title, nil, rows)
+}
+
+// settingsGroupWith is settingsGroup with trail at the end of its name's
+// line: what acts on the whole group.
+func settingsGroupWith(c *ui.Context, pal *palette, title string, trail, rows func()) {
+	ui.Column(c).Gap(8).Padding(4, 0, 0).Children(func() {
 		if title != "" {
-			revealSetting(c, pal, ui.Text(c, title).FontSize(13).Bold().Padding(0, 2), title)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				revealSetting(c, pal, heading(c, title, headingCard), title)
+				if trail != nil {
+					ui.Spacer(c)
+					trail()
+				}
+			})
 		}
-		// The rows' bottom hairlines would double the box's own at the
-		// end: the last one is pushed under the clipped edge.
-		pageCard(cardBox(c, pal, cardPlain).Clip()).Children(func() {
-			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
-		})
+		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(c.Theme().Border).Children(rows)
 	})
 }
 
-// foldGroup is a titled box of collapsible groups (collapsibleGroup), one
-// row each: related low-frequency options share a box instead of piling up
-// as cards of their own.
+// foldGroup is a titled run of collapsible groups (collapsibleGroup), one
+// row each: related low-frequency options share a title instead of piling up
+// as groups of their own.
 func (s *Shell) foldGroup(c *ui.Context, pal *palette, title string, folds func()) {
 	settingsGroup(c, pal, title, func() {
 		s.foldRows = true
@@ -476,7 +476,7 @@ func (s *Shell) foldGroup(c *ui.Context, pal *palette, title string, folds func(
 	})
 }
 
-// collapsibleGroup is a setting card that stays collapsed into a single
+// collapsibleGroup is a group of settings that stays collapsed into a single
 // summary row until clicked, keeping low-frequency options out of the way.
 func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summary string, defOpen bool, rows func()) {
 	open := s.isSectionOpen(key, defOpen)
@@ -484,25 +484,28 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 	if s.foldRows {
 		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	} else {
-		box = pageCard(cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip())
+		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(1, 0, 1, 0).BorderColor(pal.hairline)
 	}
 	box.Children(func() {
 		traceSetting("group", key, title)
-		head := ui.Row(c).Key("fold:"+key).Padding(pal.rowPadV, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
+		head := ui.Row(c).Key("fold:"+key).Padding(pal.rowPadV, 0).MinHeight(prefRowH + 2*pal.rowPadV).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
 		revealSetting(c, pal, head, key)
-		if head.Hovered() {
-			head.Background(pal.hover)
-		}
 		if open {
 			head.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		}
 		head.Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(600).Shrink(0)
+			// The row's words stand on the page's edges, as a setting's do,
+			// so the pointer tints them rather than filling behind them.
+			name, ink := ui.Text(c, title).FontSize(13).FontWeight(600).Shrink(0), pal.subtle
+			if head.Hovered() {
+				name.TextColor(pal.link)
+				ink = pal.link
+			}
 			ui.Spacer(c)
 			if !open && summary != "" {
 				ui.Text(c, summary).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 			}
-			arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(ink).Shrink(0)
 			target := float32(0)
 			if !open {
 				target = -90
@@ -513,27 +516,73 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 			s.setSectionOpen(key, !open)
 		}
 		if open {
-			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
+			ui.Column(c).Children(rows)
 		}
 	})
 }
 
-// prefRow is one setting: a label and a hint on the left, the control right
-// after them. It is the form row every page uses (formField): in a narrow
-// window the label sits over the control instead.
-func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
-	prefRowKey(c, pal, label, label, hint, control)
+// prefRowMin is the narrowest row that still has room for a control beside
+// the name, and prefRowH the height a one-line control takes in a row, so a
+// row with a switch and one with a list stand at the same pitch.
+const (
+	prefRowMin float32 = 520
+	prefRowH   float32 = 28
+)
+
+// prefFieldW is a text field's width in a row: one width, so fields under
+// each other end and begin together. A row's control is only as wide as it
+// asks to be, so a field that grows has nothing to grow into.
+const prefFieldW float32 = 320
+
+// prefRow is one setting: its name at the left and its control at the right
+// end of the row. A setting has no line explaining it: the name says what it
+// does. hint is for a state that changes (a permission not granted, a code's
+// expiry, what failed), never for what the setting means; a name that cannot
+// say it all has a tooltip on the row returned. Where the page is narrow the
+// name sits over the control.
+func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) ui.Element {
+	return prefRowKey(c, pal, label, label, hint, control)
+}
+
+// plainRow is a prefRow the settings search does not list: one of many of a
+// kind (a device, a project, a server), found through their group.
+func plainRow(c *ui.Context, pal *palette, label, hint string, control func()) ui.Element {
+	row := ui.Column(c).Padding(pal.rowPadV, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	// The row's own width decides, not the window's: the directory and an
+	// open side pane take their share of the window.
+	w := row.LayoutBounds().W
+	row.Children(func() {
+		if w > 0 && w < prefRowMin {
+			formField(c, label, hint, true, func() { ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(control) })
+			return
+		}
+		ui.Row(c).Gap(24).AlignItems(ui.Center).MinHeight(prefRowH).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(formLabelW).Gap(2).Children(func() {
+				nameAndHint(c, c.Theme(), label, hint)
+			})
+			ui.Row(c).Shrink(1).MinWidth(0).MaxWidthPercent(76).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(control)
+		})
+	})
+	return row
 }
 
 // prefRowKey is prefRow with its own search target, for a label another row
 // on the same or another page also uses.
-func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) {
+func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) ui.Element {
 	traceSetting("row", key, label)
-	row := formField(c, label, hint, narrowForm(c), control).
-		Padding(pal.rowPadV, 16).
-		BorderWidth(0, 0, 1, 0).
-		BorderColor(pal.hairline)
+	row := plainRow(c, pal, label, hint, control)
 	revealSetting(c, pal, row, key)
+	return row
+}
+
+// prefBlock is a setting whose control needs the width of the page (a list,
+// a long field, an editor): its name over the control.
+func prefBlock(c *ui.Context, pal *palette, key, label, hint string, control func()) ui.Element {
+	traceSetting("row", key, label)
+	row := formField(c, label, hint, true, control).
+		Padding(pal.rowPadV, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	revealSetting(c, pal, row, key)
+	return row
 }
 
 // modeCard is a small picture of the window in a mode, to choose it.

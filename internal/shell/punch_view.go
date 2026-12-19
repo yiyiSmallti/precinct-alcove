@@ -78,9 +78,6 @@ func (s *Shell) punchSettings(c *ui.Context, pal *palette, m *mesh.Manager) {
 						s.savePunch(false)
 					}
 				}
-				if !st.Enabled && !s.remote.punchConsent && m.AccountBinding() == nil {
-					ui.Text(c, tx("默认关闭。打开后，手机在外面也能连这台电脑：先打洞直连，内容不经过任何服务器；打不通时经 Alcove 服务（在 Cloudflare 上）转发端到端加密的数据。")).FontSize(12).TextColor(t.TextMuted)
-				}
 				if st.Detail != "" {
 					ui.Text(c, tx(st.Detail)).FontSize(12).TextColor(t.TextMuted).Selectable()
 				}
@@ -121,9 +118,9 @@ func (s *Shell) punchAdvancedRow(c *ui.Context, pal *palette, m *mesh.Manager) {
 		s.remote.punchURLLoaded = true
 	}
 	prefRow(c, pal, tx("协调服务地址"), "", func() {
-		ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				textField(c, pal, &s.remote.punchURLInput, btnS, true).Placeholder(mesh.DefaultSignalURL + tx("（留空用默认）")).Grow(1)
+		ui.Column(c).Gap(8).Shrink(1).MinWidth(0).AlignItems(ui.End).Children(func() {
+			ui.Row(c).MaxWidthPercent(100).Gap(8).AlignItems(ui.Center).Children(func() {
+				textField(c, pal, &s.remote.punchURLInput, btnS, true).Placeholder(mesh.DefaultSignalURL + tx("（留空用默认）")).Width(prefFieldW).Shrink(1).MinWidth(0)
 				if smallButton(c, btnSecondary, tx("保存")).Clicked() {
 					u := strings.TrimSpace(s.remote.punchURLInput)
 					if u != "" && !mesh.ValidSignalURL(u) {

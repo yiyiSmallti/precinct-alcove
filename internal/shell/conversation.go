@@ -47,12 +47,13 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 
 // topBar is a page's title bar on the sheet: 52 DIPs, draggable where the
 // window has no title bar of its own.
-func topBar(c *ui.Context, pal *palette, fn func()) {
+func topBar(c *ui.Context, pal *palette, fn func()) ui.Element {
 	r := ui.Row(c).Height(52).Shrink(0).Padding(0, 12, 0, 20).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	if c.TitleBar().Height > 0 {
 		r.DragWindow()
 	}
 	r.Children(fn)
+	return r
 }
 
 // executorName is who carries a task out, as its slips name them: Index
@@ -312,7 +313,7 @@ func (s *Shell) taskCrumb(c *ui.Context, pal *palette, v *wsView) {
 	t := c.Theme()
 	name := s.wsName(v.ws)
 	ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidth(220).Children(func() {
-		r := ui.Row(c).Key("task-crumb").Gap(4).Padding(2, 4).Radius(radM).AlignItems(ui.Center).Shrink(1).MinWidth(0).
+		r := ui.Row(c).Key("task-crumb").Height(hitMin).Gap(4).Padding(0, 4).Radius(radM).AlignItems(ui.Center).Shrink(1).MinWidth(0).
 			Cursor(ui.CursorPointer).Focusable().Label(name).Tooltip(shortDir(v.ws.Dir)).Transition(fade)
 		ink := t.TextMuted
 		if r.Hovered() {

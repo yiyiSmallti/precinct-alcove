@@ -236,8 +236,8 @@ func (s *Shell) noteRow(c *ui.Context, pal *palette, e *fileEdit, i int) (change
 	n := &e.notes
 	x := n.list[i]
 	t := c.Theme()
-	ui.Row(c).Key("note:" + x.ID).Gap(8).AlignItems(ui.Start).Children(func() {
-		at := ui.Column(c).Grow(1).MinWidth(0).Padding(4).Gap(2).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label(tx("转到批注的文字"))
+	ui.Row(c).Key("note:" + x.ID).Gap(8).AlignItems(ui.Start).Wrap().Children(func() {
+		at := ui.Column(c).Grow(1).MinWidth(96).Padding(4).Gap(2).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label(tx("转到批注的文字"))
 		if at.Hovered() {
 			at.Background(pal.hover)
 		}

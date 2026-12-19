@@ -546,7 +546,7 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, v *wsView, fp *file
 	ui.Row(c).Key("editor-status-bar").Height(28).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 		Background(pal.card).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		// Cursor position button -> Go to line.
-		posBtn := ui.Row(c).Key("status-pos").Padding(2, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip(tx("点击转到指定行"))
+		posBtn := ui.Row(c).Key("status-pos").AlignSelf(ui.Stretch).AlignItems(ui.Center).Padding(0, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip(tx("点击转到指定行"))
 		if posBtn.Hovered() {
 			posBtn.Background(pal.hover)
 		}
@@ -558,7 +558,7 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, v *wsView, fp *file
 		}
 
 		// Indentation toggle.
-		indBtn := ui.Row(c).Key("status-indent").Padding(2, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip(tx("点击切换缩进（空格 / 制表符）"))
+		indBtn := ui.Row(c).Key("status-indent").AlignSelf(ui.Stretch).AlignItems(ui.Center).Padding(0, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip(tx("点击切换缩进（空格 / 制表符）"))
 		if indBtn.Hovered() {
 			indBtn.Background(pal.hover)
 		}
@@ -581,7 +581,7 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, v *wsView, fp *file
 		}
 
 		// Line ending toggle.
-		eolBtn := ui.Row(c).Key("status-eol").Padding(2, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip(tx("点击切换行尾符（LF / CRLF）"))
+		eolBtn := ui.Row(c).Key("status-eol").AlignSelf(ui.Stretch).AlignItems(ui.Center).Padding(0, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip(tx("点击切换行尾符（LF / CRLF）"))
 		if eolBtn.Hovered() {
 			eolBtn.Background(pal.hover)
 		}
@@ -600,7 +600,7 @@ func (s *Shell) editorStatusBar(c *ui.Context, pal *palette, v *wsView, fp *file
 			return
 		}
 		// Soft wrap toggle.
-		wrapBtn := ui.Row(c).Key("status-wrap").Padding(2, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip(tx("点击切换自动换行"))
+		wrapBtn := ui.Row(c).Key("status-wrap").AlignSelf(ui.Stretch).AlignItems(ui.Center).Padding(0, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().Tooltip(tx("点击切换自动换行"))
 		if wrapBtn.Hovered() {
 			wrapBtn.Background(pal.hover)
 		}

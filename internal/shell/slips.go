@@ -59,7 +59,7 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
 			s.agentSource(c, pal, v, a.req.SessionID)
-			approvalHead(c, pal, a.req.ToolName, approvalTitle(a.req.ToolName, reason), nil)
+			approvalHead(c, approvalTitle(a.req.ToolName, reason), nil)
 			// Why it asks, said once: where it writes, when the command says
 			// that (the title already says it is outside the workspace),
 			// else the words of the one asking; what it would run is under
@@ -120,20 +120,17 @@ func (s *Shell) approvalCard(c *ui.Context, pal *palette, v *wsView, a *approval
 }
 
 // waitCard is the frame of everything that waits on the user's answer (an
-// approval, a question): paper on the sheet, edged in the 等你 tone so it is
+// approval, a question): the 等你 tone, faint on the paper and at its edge, so it is
 // told from the conversation's own cards at a glance.
 func waitCard(c *ui.Context, pal *palette, key any) ui.Element {
-	return cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Border(1, pal.waitEdge)
+	return cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Background(pal.waitFill.Over(pal.content)).Border(1, pal.waitEdge)
 }
 
-// approvalHead is an approval's first line: the step's mark and what the
-// step is about, and, at the end, what the place adds (who asks).
-func approvalHead(c *ui.Context, pal *palette, tool, title string, end func()) {
-	t := c.Theme()
-	ink := pal.waiting
+// approvalHead is an approval's first line: what the step is about and, at
+// the end, what the place adds (who asks).
+func approvalHead(c *ui.Context, title string, end func()) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		slipMark(c, ink.Alpha(0.16), func() { ui.Icon(c, stepIcon(tool)).Size(13, 13).TextColor(ink.Mix(t.Text, 0.25)) })
-		ui.Text(c, title).FontSize(13.5).Bold().SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		panelTitle(c, title)
 		if end != nil {
 			ui.Spacer(c)
 			end()
@@ -686,13 +683,10 @@ func approvalLong(c *ui.Context, pal *palette, cmd string, txt ui.Element) bool 
 // approvalCommand is the command an approval runs: its folded rows until
 // the user asks for all of it (commandLayout). It returns the element
 // holding the command, whose width from the last frame is the room the
-// command had.
+// command had. The line down its left tells it from the card's own words.
 func approvalCommand(c *ui.Context, pal *palette, cmd string, expanded bool) ui.Element {
 	var txt ui.Element
-	box := ui.Column(c).Padding(8, 12, 8).Radius(radL).Background(pal.term)
-	if pal.termEdge.A > 0 {
-		box.Border(1, pal.termEdge)
-	}
+	box := ui.Column(c).Padding(8, 12, 8).Background(pal.content).BorderWidth(0, 0, 0, 2).BorderColor(c.Theme().Accent)
 	box.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, "$").FontSize(12).Font(pal.mono).TextColor(pal.termText.Alpha(0.45)).Shrink(0)
@@ -829,20 +823,10 @@ func answer(a *approval, outcome string) {
 // is answered on that line alone. 提交 sends them all, the card's last
 // control. foot is what a place adds over 提交.
 func (s *Shell) questionCard(c *ui.Context, pal *palette, v *wsView, q *question, foot func(*ui.Context, *palette)) {
-	t := c.Theme()
-	ink := t.Accent
-	// In the ink the mark is solid, the one dark spot on the card.
-	mark, sign := ink.Alpha(0.16), ink
-	if pal.inkAccent {
-		mark, sign = ink, t.AccentText
-	}
 	card := func(body func()) { waitCard(c, pal, "ask:"+q.req.RequestID).Children(body) }
 	card(func() {
 		s.agentSource(c, pal, v, q.req.SessionID)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			slipMark(c, mark, func() { ui.Text(c, "?").FontSize(14).Bold().TextColor(sign) })
-			ui.Text(c, tx("想先问你")).FontSize(13.5).Bold()
-		})
+		panelTitle(c, tx("想先问你"))
 		for i, qq := range q.req.Questions {
 			ui.Column(c).Key(i).Gap(8).Children(func() {
 				if qq.Header != "" {
@@ -1013,7 +997,8 @@ func optionRow(c *ui.Context, pal *palette, key int, label, about string, on, mu
 		// Chosen in the ink: outlined in it, not grayed.
 		r.Background(pal.content).Border(1, t.Accent.Alpha(0.85))
 	case on:
-		r.Background(t.Accent.Alpha(0.08)).Border(1, t.Accent.Alpha(0.55))
+		// On the paper, not on the card's ochre, which turns the tint gray.
+		r.Background(t.Accent.Alpha(0.08).Over(pal.content)).Border(1, t.Accent.Alpha(0.55))
 	case r.Hovered():
 		r.Background(pal.hover).Border(1, pal.hairline.Alpha(1.6))
 	default:

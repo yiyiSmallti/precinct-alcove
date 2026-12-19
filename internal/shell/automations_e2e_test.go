@@ -126,7 +126,7 @@ func TestAutomationToFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Shut the form: the list is what the owner reads on coming back.
-	if err := tt.Click("关闭"); err != nil {
+	if err := tt.Click("取消"); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
@@ -322,5 +322,70 @@ func TestAutomationEntryInSidebar(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("新建") {
 		t.Fatalf("the 自动化 page did not open; texts: %v", tt.Texts())
+	}
+}
+
+// TestAutomationRowActions: a click on a row opens its form, its switch and
+// its buttons do only their own thing, and 立即运行 hands over one run of the
+// automation as it is saved.
+func TestAutomationRowActions(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	autoBot(t, s, "loom", "织")
+	at, err := s.App.SaveAutomation(app.AutomationInput{Bot: "loom", Name: "每日巡检",
+		Prompt: "检查昨天的 PR。", Cron: "0 9 * * *", TZ: time.Local.String(), Options: app.AutomationOptions{GraceMinutes: 30}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.openAutomationsPage()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return len(s.autos.list) == 1 })
+	tt.Frame()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	editing := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.autos.editing != nil
+	}
+
+	click("立即运行 每日巡检")
+	until(t, tt, s, func() bool { return s.autos.note != "" && len(s.autos.starting) == 0 })
+	if editing() {
+		t.Fatal("立即运行 opened the form")
+	}
+	cards, err := s.App.Board.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range cards {
+		if c.Automation == at.ID && c.Assignee == "loom" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d runs were handed over, not one", n)
+	}
+	click("历史")
+	click("暂停 每日巡检")
+	until(t, tt, s, func() bool { return len(s.autos.list) == 1 && s.autos.list[0].Paused })
+	if editing() {
+		t.Fatal("the switch or 历史 opened the form")
+	}
+	tt.Frame()
+	click("已暂停")
+	click("每日巡检")
+	if !editing() {
+		t.Fatal("a click on the row did not open the form")
+	}
+	if !tt.HasText("改自动化") {
+		t.Fatalf("no form; texts: %v", tt.Texts())
 	}
 }

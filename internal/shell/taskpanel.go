@@ -208,14 +208,18 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		listW -= previewW
 	}
 	s.boardDetailW = previewW
-	var submitted bool
-	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() {
-		submitted = s.boardHeader(c, pal, rows, len(visible), hasRows)
-	}})
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() { s.boardNew(c, pal) }})
+	submitted := false
+	s.boardBar(c, pal, func() {
+		if hasRows {
+			submitted = s.boardFind(c, pal, rows, len(visible))
+		}
+	})
+	s.boardFocus = false
 	s.mailStuck(c, pal)
 	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icBoard, pal.done, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
+			emptyState(c, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
 		})
 		return
 	}
@@ -247,22 +251,22 @@ func boardExecutors(rows []taskRow) bool {
 	return false
 }
 
-// boardTabs are 看板's two views, in its title bar: what waits on the user
-// (待处理) and every task (任务). The sidebar's 看板 and the page's title are
+// boardTabs are 看板's views: what waits on the user (待处理), what ended
+// (新完成) and every task (任务). The sidebar's 看板 and the page's title are
 // the same word; which view is open is said by the tab, not by another name
 // for the page.
 func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
-	segmentTrack(c, pal, "board-tabs", func() {
+	ui.Row(c).Key("board-tabs").Gap(24).Shrink(0).FocusGroup(ui.Horizontal).Children(func() {
 		// The same count as the sidebar's badge on 看板: one number for one thing.
 		text := tx("待处理")
 		if n := s.waitingSummary("").n; n > 0 {
 			text = fmt.Sprintf(tx("待处理 %d"), n)
 		}
-		if segment(c, pal, "board:waiting", tx("看板 · 待处理"), text, s.page == PageWaiting) {
+		if viewTab(c, pal, "board:waiting", text, s.page == PageWaiting) {
 			s.page = PageWaiting
 		}
 		s.activityTab(c, pal)
-		if segment(c, pal, "board:tasks", tx("看板 · 任务"), tx("任务"), s.page == PageTasks) {
+		if viewTab(c, pal, "board:tasks", tx("任务"), s.page == PageTasks) {
 			s.page = PageTasks
 		}
 	})
@@ -555,7 +559,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 // dropdown, 取消 and moving among its siblings.
 func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTask) {
 	th := c.Theme()
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Text(c, tx("执行者")).FontSize(11.5).TextColor(th.TextMuted)
 		cur := task.Executor
 		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, tx("执行者"), false)
@@ -571,8 +575,18 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 				}
 			}
 		})
-		if smallButton(c, btnSecondary, tx("取消")).Clicked() {
-			s.PanelCancelClick(task.Plugin, task.ID)
+		key := "panel-cancel:" + task.Plugin + "/" + task.ID
+		if s.danger.waiting(key) {
+			ui.Row(c).Key("cancel-sure").Gap(4).Children(func() {
+				if smallButton(c, btnGhost, tx("返回")).Clicked() {
+					s.danger.close()
+				}
+				if smallButton(c, btnDanger, tx("确认取消")).Label(tx("确认取消 ")+task.Title).Clicked() && s.danger.press(key) {
+					s.PanelCancelClick(task.Plugin, task.ID)
+				}
+			})
+		} else if smallButton(c, btnSecondary, tx("取消")).Clicked() {
+			s.danger.press(key)
 		}
 		if smallButton(c, btnGhost, tx("上移")).Clicked() {
 			s.PanelMoveClick(task, -1)

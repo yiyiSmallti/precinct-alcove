@@ -51,7 +51,6 @@ func (s *Shell) processPage(c *ui.Context, pal *palette) {
 			})
 		}()
 	}
-	ui.Text(c, tx("包含子进程，每 5 秒刷新。共享同一进程的任务合并显示，结束会中断其中的全部任务。")).FontSize(12).TextColor(pal.subtle)
 	if len(u.processes)+len(terms) == 0 {
 		text := tx("没有运行中的本机进程")
 		if u.sampling {
@@ -93,7 +92,7 @@ func (s *Shell) processPage(c *ui.Context, pal *palette) {
 	})
 }
 func (s *Shell) processRow(c *ui.Context, pal *palette, id, title, detail string, pid int, sm app.Sample, end func()) {
-	ui.Row(c).Key(id).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key(id).Padding(12, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Tooltip(title)
 			ui.Text(c, detail).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(detail)
@@ -112,6 +111,6 @@ func (s *Shell) processRow(c *ui.Context, pal *palette, id, title, detail string
 			}
 			return
 		}
-		s.confirmCLI(c, "end-"+id, tx("结束"), end)
+		s.confirmCLI(c, tintDanger, "end-"+id, tx("结束"), tx("包含子进程，每 5 秒刷新。共享同一进程的任务合并显示，结束会中断其中的全部任务。"), end)
 	})
 }

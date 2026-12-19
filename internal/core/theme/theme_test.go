@@ -25,7 +25,7 @@ func TestBuiltinLibrary(t *testing.T) {
 		}
 	}
 	def := Default()
-	if def.ID != "shiqing" || def.Light.Paper != "#fcfdfd" || def.Dark.Paper != "#161b1f" || def.Light.Accent != "#1d5c99" || def.Dark.Accent != "#7aaee4" {
+	if def.ID != "shiqing" || def.Light.Paper != "#fffdf9" || def.Dark.Paper != "#161b1f" || def.Light.Accent != "#1f5785" || def.Dark.Accent != "#7aaee4" {
 		t.Fatalf("default theme changed: %+v", def)
 	}
 }

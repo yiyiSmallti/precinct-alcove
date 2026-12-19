@@ -46,7 +46,6 @@ type appearanceUI struct {
 	importing     bool
 	exporting     bool
 	confirmDelete string
-	confirmReset  bool
 }
 
 // listAllFonts asks the system for its font families once, off the UI
@@ -199,7 +198,7 @@ func (s *Shell) appearanceThemeSelectRow(c *ui.Context, pal *palette, label stri
 			cur = idx
 		}
 		pick := labels[cur]
-		if ui.Select(c, &pick, labels).Label(label).Width(260).Changed() {
+		if ui.Select(c, &pick, labels).Label(label).Width(260).MaxWidthPercent(100).Changed() {
 			for _, ch := range choices {
 				if ch.label != pick {
 					continue
@@ -223,8 +222,8 @@ func (s *Shell) appearanceThemeSelectRow(c *ui.Context, pal *palette, label stri
 
 func (s *Shell) appearanceThemeFileRow(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	prefRow(c, pal, tx("导入与导出"), "Alcove JSON、VS Code JSONC、Warp YAML/JSON", func() {
-		ui.Column(c).Gap(8).Children(func() {
+	prefRow(c, pal, tx("导入与导出"), "", func() {
+		ui.Column(c).Gap(8).AlignItems(ui.End).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				if smallUsableButton(c, btnSecondary, tx("导入主题"), !s.appearanceUI.importing).Clicked() {
 					s.importTheme()
@@ -321,29 +320,24 @@ func (s *Shell) deleteCustomTheme(id string) {
 	s.setThemeNotice(fmt.Sprintf(tx("已删除主题：%s"), name), false)
 }
 
-// appearanceResetControls asks before 恢复默认外观 also removes the user's
-// imported themes.
-func (s *Shell) appearanceResetControls(c *ui.Context, pal *palette) {
-	if !s.appearanceUI.confirmReset {
+// askResetAppearance is 恢复默认外观: it asks first when that also removes the
+// user's imported themes, which nothing brings back.
+func (s *Shell) askResetAppearance() {
+	if len(s.settings.CustomThemes) == 0 {
+		s.resetAppearance()
 		return
 	}
-	ui.Column(c).Key("reset-appearance-confirm").Gap(8).Padding(8).Radius(radL).Border(1, pal.hairline).Children(func() {
-		ui.Text(c, tx("恢复默认外观会同时清除已导入的主题，且无法撤销。")).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if smallButton(c, btnDanger, tx("确认恢复")).Clicked() {
-				s.resetAppearance()
-			}
-			if smallButton(c, btnSecondary, tx("取消")).Clicked() {
-				s.appearanceUI.confirmReset = false
-			}
-		})
-	})
+	s.ask = &askBox{
+		title: tx("恢复默认外观？"),
+		body:  tx("恢复默认外观会同时清除已导入的主题，且无法撤销。"),
+		ok:    tx("确认恢复"),
+		run:   s.resetAppearance,
+	}
 }
 
 func (s *Shell) resetAppearance() {
 	s.prefs.custom = ui.Color{}
 	s.appearanceUI.notice = ""
-	s.appearanceUI.confirmReset = false
 	s.appearanceUI.confirmDelete = ""
 	s.settings.CustomThemes = nil
 	s.setWindowMaterial(true)
@@ -492,7 +486,7 @@ func (s *Shell) appearanceDisplayRows(c *ui.Context, pal *palette) {
 			s.setAppearance(ap)
 		}
 	})
-	prefRow(c, pal, tx("窗口材质"), tx("关闭后使用不透明窗口"), func() {
+	prefRow(c, pal, tx("窗口材质"), "", func() {
 		on := s.settings.Appearance.WindowMaterial != materialOff
 		if toggle(c, &on).Label(tx("使用窗口材质")).Changed() {
 			ap := s.settings.Appearance
@@ -505,7 +499,7 @@ func (s *Shell) appearanceDisplayRows(c *ui.Context, pal *palette) {
 			s.setAppearance(ap)
 		}
 	})
-	prefRow(c, pal, tx("减少动效"), tx("停用界面动画和动态效果"), func() {
+	prefRow(c, pal, tx("减少动效"), "", func() {
 		on := s.settings.Appearance.ReduceMotion
 		if toggle(c, &on).Label(tx("启用减少动效")).Changed() {
 			ap := s.settings.Appearance
@@ -562,7 +556,7 @@ func (s *Shell) appearanceChatRows(c *ui.Context, pal *palette) {
 			s.appearanceUI.chatSize, s.appearanceUI.chatSizeSync = float64(want), want
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			sl := ui.SliderBase(c, &s.appearanceUI.chatSize, chatSizeMin, chatSizeMax).Step(1).Width(220).Height(24).Label(tx("聊天字号"))
+			sl := ui.Slider(c, &s.appearanceUI.chatSize, chatSizeMin, chatSizeMax).Step(1).Width(220).Label(tx("聊天字号"))
 			if sl.Changed() {
 				v := int(math.Round(s.appearanceUI.chatSize))
 				v = min(max(v, chatSizeMin), chatSizeMax)
@@ -591,7 +585,7 @@ func (s *Shell) appearanceChatRows(c *ui.Context, pal *palette) {
 			s.appearanceUI.chatLead, s.appearanceUI.chatLeadSync = float64(want), want
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			sl := ui.SliderBase(c, &s.appearanceUI.chatLead, chatLeadMin, chatLeadMax).Step(0.05).Width(220).Height(24).Label(tx("聊天行高"))
+			sl := ui.Slider(c, &s.appearanceUI.chatLead, chatLeadMin, chatLeadMax).Step(0.05).Width(220).Label(tx("聊天行高"))
 			if sl.Changed() {
 				v := float32(math.Round(s.appearanceUI.chatLead*100)) / 100
 				v = min(max(v, float32(chatLeadMin)), float32(chatLeadMax))
@@ -635,7 +629,7 @@ func (s *Shell) appearanceEditorSelectRow(c *ui.Context, pal *palette, label str
 			cur = idx + 1
 		}
 		pick := labels[cur]
-		if ui.Select(c, &pick, labels).Label(label).Width(260).Changed() {
+		if ui.Select(c, &pick, labels).Label(label).Width(260).MaxWidthPercent(100).Changed() {
 			ap = s.settings.Appearance
 			id := ""
 			for i, l := range labels {
@@ -661,7 +655,7 @@ func (s *Shell) appearancePreview(c *ui.Context, pal *palette) {
 	ap := s.settings.Appearance
 	active, _ := appearanceTheme(ap, s.settings.CustomThemes, t.Dark)
 	activeEditor := appearanceEditorTheme(ap, s.settings.CustomThemes, t.Dark, active)
-	ui.Column(c).Key("appearance-preview").Padding(12, 16).Gap(8).Children(func() {
+	ui.Column(c).Key("appearance-preview").Padding(12, 0).Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx(active.Name)).FontSize(12.5).FontWeight(600)
 			mode := tx("浅色")

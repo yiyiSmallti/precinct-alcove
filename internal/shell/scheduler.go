@@ -185,7 +185,7 @@ func schedulerNote(note string) string {
 
 func (s *Shell) schedulerSettings(c *ui.Context, pal *palette) {
 	warn := func(text string) {
-		ui.Text(c, text).FontSize(12).TextColor(c.Theme().Danger).Padding(12, 16).Selectable()
+		ui.Text(c, text).FontSize(12).TextColor(c.Theme().Danger).Padding(12, 0).Selectable()
 	}
 	db, err := s.App.Scheduler()
 	if err != nil {
@@ -207,16 +207,16 @@ func (s *Shell) schedulerSettings(c *ui.Context, pal *palette) {
 			warn(tx("排队记录有损坏，坏掉之后的部分没有恢复。原文件保存在 ") + backup)
 		}
 		for _, row := range []struct {
-			label, hint string
-			value       *int
+			label string
+			value *int
 		}{
-			{tx("全局"), tx("调低上限不会中断正在运行的任务"), &limits.Global},
-			{tx("每台设备"), "", &limits.Device},
-			{tx("每个工作区"), "", &limits.Workspace},
-			{tx("每种执行者"), "", &limits.Executor},
-			{tx("每个 Bot"), tx("同时遵守 Bot 自己的并发限制"), &limits.Bot},
+			{tx("全局"), &limits.Global},
+			{tx("每台设备"), &limits.Device},
+			{tx("每个工作区"), &limits.Workspace},
+			{tx("每种执行者"), &limits.Executor},
+			{tx("每个 Bot"), &limits.Bot},
 		} {
-			prefRow(c, pal, row.label, row.hint, func() {
+			prefRow(c, pal, row.label, "", func() {
 				b := smallButton(c, btnSecondary, limitLabel(*row.value)).Label(fmt.Sprintf(tx("%s并发上限"), row.label))
 				b.PopoverMenuButton(func(m *ui.Menu) {
 					for _, n := range []int{0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 64} {
@@ -228,7 +228,7 @@ func (s *Shell) schedulerSettings(c *ui.Context, pal *palette) {
 				})
 			})
 		}
-		prefRow(c, pal, tx("单轮时长"), tx("插件和 Bot 的会话一轮超过就停下，等你回答的时间不算；对之后的新任务生效"), func() {
+		prefRow(c, pal, tx("单轮时长"), "", func() {
 			b := smallButton(c, btnSecondary, timeoutLabel(limits.Timeout)).Label(tx("单轮时长上限"))
 			b.PopoverMenuButton(func(m *ui.Menu) {
 				for _, n := range []int{0, 15, 30, 60, 120, 240, 480, 1440} {

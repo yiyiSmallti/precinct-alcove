@@ -40,20 +40,12 @@ func TestEditorSettingsPersistAndApply(t *testing.T) {
 		}
 	}
 
-	// The switch stands right of its label.
 	flip := func(label string, on func() bool) {
 		t.Helper()
 		tt.Advance(time.Second) // the section has opened
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("no row %q", label)
-		}
-		for x := r.X + r.W; x < 1000 && !on(); x += 12 {
-			tt.ClickAt(x, r.Y+r.H/2)
-			tt.Frame()
-		}
+		flipSwitch(t, s, tt, label)
 		if !on() {
-			t.Fatalf("no switch answers on the row %q", label)
+			t.Fatalf("the switch on the row %q is not its own", label)
 		}
 	}
 	flip("自动保存", func() bool { return s.settings.Editor.AutoSave })
@@ -629,8 +621,15 @@ func TestEditorNotebook(t *testing.T) {
 		t.Fatal("looking at the source lost the cells")
 	}
 
-	// Closing the tab ends the Python.
+	// 重启 Python asks while there are variables to lose.
 	k := ns.kernel
+	click(t, tt, "重启 Python")
+	if !tt.HasText("所有变量会清空") || ns.kernel != k {
+		t.Fatalf("it restarted without asking; texts: %v", tt.Texts())
+	}
+	click(t, tt, "取消")
+
+	// Closing the tab ends the Python.
 	click(t, tt, "关闭「a.ipynb」")
 	click(t, tt, "放弃修改")
 	for until := time.Now().Add(20 * time.Second); k.Run(1, "1") == nil; time.Sleep(20 * time.Millisecond) {

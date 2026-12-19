@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,12 +92,14 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 		label = path.Base(dir) + "/"
 	}
 	ui.Row(c).Key(key).Padding(0, 0, 0, float32(min(depth, 3)*8)).Gap(4).AlignItems(ui.Center).Children(func() {
-		icon := icChevron
-		if p.collapsed[key] {
-			icon = icForward
-		}
-		ui.Icon(c, icon).Size(12, 12).TextColor(pal.subtle).Shrink(0)
-		if sourceText(c, fmt.Sprintf("%s (%d)", label, len(files))).FontWeight(600).Label(key).Cursor(ui.CursorPointer).Focusable().Clicked() {
+		if sourceRow(c, pal, key, func() {
+			icon := icChevron
+			if p.collapsed[key] {
+				icon = icForward
+			}
+			ui.Icon(c, icon).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			sourceText(c, fmt.Sprintf("%s (%d)", label, len(files))).FontWeight(600)
+		}) {
 			p.collapsed[key] = !p.collapsed[key]
 		}
 		p.fileActions(c, pal, staged, dir, files, true)
@@ -148,7 +151,7 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 			}
 		}
 		ui.Row(c).Key(key+":"+f.Path).Gap(4).Padding(0, 0, 0, float32(min(depth, 3)*8)).AlignItems(ui.Center).Children(func() {
-			if sourceText(c, title).Label(tx("查看差异 ") + f.Path).Tooltip(f.Path).Cursor(ui.CursorPointer).Focusable().Clicked() {
+			if sourceRow(c, pal, tx("查看差异 ")+f.Path, func() { sourceText(c, title).Tooltip(f.Path) }) {
 				repo := p.repo
 				p.preview(f.Path, func(ctx context.Context) (string, error) { return repo.Diff(ctx, f, staged) })
 			}
@@ -161,6 +164,19 @@ func (p *sourcePanel) group(c *ui.Context, pal *palette, st *sideState, staged b
 	if n < len(order) && smallButton(c, btnGhost, tx("显示更多文件")).Clicked() {
 		p.more[key] += 100
 	}
+}
+
+// sourceRow is the part of a row of changes that answers a click (a folder
+// folds, a file shows its diff): the whole height of the row rather than the
+// line of text in it. It reports a click.
+func sourceRow(c *ui.Context, pal *palette, label string, body func()) bool {
+	r := ui.Row(c).Height(btnS.h).Grow(1).Basis(0).MinWidth(0).Gap(4).AlignItems(ui.Center).Radius(radS).
+		Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	if r.Hovered() {
+		r.Background(pal.hover)
+	}
+	r.Children(body)
+	return r.Clicked()
 }
 
 func (p *sourcePanel) fileActions(c *ui.Context, pal *palette, staged bool, name string, files []gitops.Change, bulk bool) {
@@ -208,7 +224,11 @@ func (p *sourcePanel) fileActions(c *ui.Context, pal *palette, staged bool, name
 }
 
 func (p *sourcePanel) enter(st *sideState, f gitops.Change) {
-	if p.busy != "" {
+	if p.afterRead(func(*gitops.Snapshot) {
+		if slices.Contains(p.repo.Changes, f) {
+			p.enter(st, f)
+		}
+	}) || p.busy != "" {
 		return
 	}
 	p.busy = "读取子模块"
@@ -234,7 +254,7 @@ func (p *sourcePanel) enter(st *sideState, f gitops.Change) {
 }
 
 func (p *sourcePanel) preview(title string, read func(context.Context) (string, error)) {
-	if p.busy != "" {
+	if p.afterRead(func(*gitops.Snapshot) { p.preview(title, read) }) || p.busy != "" {
 		return
 	}
 	p.busy = "读取差异"

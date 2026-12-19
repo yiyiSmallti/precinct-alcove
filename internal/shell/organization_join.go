@@ -14,14 +14,14 @@ func (s *Shell) joinOrganizationSettings(c *ui.Context, pal *palette) {
 	}
 	settingsGroup(c, pal, tx("组织"), func() {
 		if page := s.orgSettingsPage(); page != "" {
-			prefRow(c, pal, tx("加入组织"), tx("组织插件已经装好，打开它的页面加入组织。"), func() {
+			prefRow(c, pal, tx("加入组织"), "", func() {
 				if button(c, btnSecondary, tx("加入组织…")).Clicked() {
 					s.page = page
 				}
 			})
 			return
 		}
-		prefRow(c, pal, tx("加入组织"), tx("要加入组织，先在插件市场安装「组织」插件。"), func() {
+		prefRow(c, pal, tx("加入组织"), "", func() {
 			if button(c, btnSecondary, tx("去插件市场")).Clicked() {
 				s.openPlugins()
 				s.pluginFilter = 2 // 未安装

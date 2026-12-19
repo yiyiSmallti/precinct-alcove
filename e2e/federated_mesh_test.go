@@ -115,8 +115,27 @@ func TestFederatedMesh(t *testing.T) {
 						t.Fatal("passphrase prompt in " + label)
 					}
 				}
-				if !win.HasText("登录后通过 Alcove 服务自动发现同账号电脑") {
-					t.Fatal("missing sign-in notice")
+				// What signing in does shows on the buttons that do it.
+				// Each can be used once its field is filled in.
+				for _, b := range [][2]string{{"OAuth Client ID（浏览器登录）", "浏览器 OAuth 登录"}, {"Access Token（快速验证）", "验证令牌并绑定"}} {
+					check(win.Click(b[0]))
+					win.Type("test")
+					win.Frame()
+					label := b[1]
+					r, ok := win.Find(label)
+					if !ok {
+						t.Fatalf("no %s in %v", label, win.Texts())
+					}
+					win.Move(r.X+r.W/2, r.Y+r.H/2)
+					win.Frame()
+					win.Advance(2 * time.Second)
+					win.Frame()
+					if !win.HasText("登录后通过 Alcove 服务自动发现同账号电脑") {
+						t.Fatalf("missing sign-in notice on %s: %v", label, win.Texts())
+					}
+					win.Move(1, 1)
+					win.Advance(2 * time.Second)
+					win.Frame()
 				}
 				report.step("设备页", nil, "逐个点击五种第三方登录入口，均不要求信任口令。")
 			}

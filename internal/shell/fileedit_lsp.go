@@ -377,7 +377,7 @@ func (s *Shell) navStatus(c *ui.Context, pal *palette, v *wsView, fp *filePrevie
 	if label == "" {
 		return
 	}
-	b := ui.Row(c).Key("status-nav").Padding(2, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().MinWidth(0).Tooltip(tx("怎么查定义和引用"))
+	b := ui.Row(c).Key("status-nav").AlignSelf(ui.Stretch).AlignItems(ui.Center).Padding(0, 4).Radius(radS).Cursor(ui.CursorPointer).Focusable().MinWidth(0).Tooltip(tx("怎么查定义和引用"))
 	if b.Hovered() {
 		b.Background(pal.hover)
 	}

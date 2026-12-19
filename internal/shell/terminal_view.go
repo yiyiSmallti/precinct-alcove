@@ -442,7 +442,7 @@ func (s *Shell) replyingLine(c *ui.Context, pal *palette, tk *taskView) {
 	t := c.Theme()
 	key := "replying"
 	open := tk.open[key]
-	r := ui.Row(c).Key(key).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("正在回复"))
+	r := reach(ui.Row(c).Key(key), 18).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("正在回复"))
 	r.Children(func() {
 		ui.Spinner(c).Size(12, 12).TextColor(pal.running)
 		ui.Text(c, tx("正在回复…")).FontSize(13).TextColor(t.TextMuted)
@@ -622,7 +622,7 @@ func (s *Shell) terminalApprovalCard(c *ui.Context, pal *palette, v *wsView, a *
 	long := oldStr != "" || newStr != "" || content != "" || plan != "" || rawArgs != ""
 	waitCard(c, pal, "ask:"+a.req.RequestID).Children(func() {
 		details := func() {
-			approvalHead(c, pal, ta.tool, approvalTitle(ta.tool, a.req.Reason), func() {
+			approvalHead(c, approvalTitle(ta.tool, a.req.Reason), func() {
 				ui.Text(c, fmt.Sprintf(tx("%s 在终端里请求"), termsess.Title(ta.tk.meta.Terminal.Program))).FontSize(12).TextColor(pal.subtle).SingleLine().Shrink(0)
 			})
 			if a.req.Reason != "" {

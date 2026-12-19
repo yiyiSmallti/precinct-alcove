@@ -48,7 +48,7 @@ type btnSize struct {
 }
 
 var (
-	btnM = btnSize{h: 28, r: 7, padX: 12, font: 13} // a page's, a dialog's, a form's
+	btnM = btnSize{h: 30, r: 8, padX: 12, font: 13} // a page's, a dialog's, a form's
 	btnS = btnSize{h: 24, r: 6, padX: 9, font: 12}  // inside a row or a slip
 )
 
@@ -170,12 +170,20 @@ const (
 	dangerPress float32 = 0.2
 )
 
+// buttonHover is the faint wash under a 次要 or 文字 button in hover.
+func buttonHover(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Text.Alpha(0.08)
+	}
+	return t.Text.Alpha(0.06)
+}
+
 // dangerInk is 危险's words: 朱砂 mixed toward the text until they read at
 // 4.5:1 on the deepest of the button's washes, over the ground that is hardest
-// for them (石 in the light, a card in the dark). 朱砂 on its own is 4.5:1 on
+// for them (a well in the light, a card in the dark). 朱砂 on its own is 4.5:1 on
 // the rest wash and 3.4:1 pressed, which is why it is mixed.
 func dangerInk(t *ui.Theme) ui.Color {
-	ground := ui.Hex(lightNeutrals.ground)
+	ground := ui.Hex(lightNeutrals.well)
 	if t.Dark {
 		ground = ui.Hex(darkNeutrals.card)
 	}
@@ -200,7 +208,11 @@ func pushButton(c *ui.Context, level btnLevel, sz btnSize, label string, usable 
 		tint = tintDanger
 	}
 	return pushButtonBody(c, level, sz, label, usable, tint, func() {
-		ui.Text(c, label).FontSize(sz.font).SingleLine()
+		weight := 500
+		if level == btnPrimary {
+			weight = 600
+		}
+		ui.Text(c, label).FontSize(sz.font).FontWeight(weight).SingleLine()
 	})
 }
 
@@ -220,14 +232,17 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		f := accentFill(t)
 		bg, fg, hover, press, hoverFg = f.bg, f.fg, f.hover, f.press, f.fg
 	case btnSecondary:
-		edge, hover, press = t.Border, t.Surface, t.SurfacePressed
+		if !t.Dark {
+			bg = white
+		}
+		edge, hover, press = t.Border, buttonHover(t), t.SurfacePressed
 		if tint == tintDanger {
 			ink := dangerInk(t)
 			edge, fg, hoverFg = t.Danger.Alpha(0.5), ink, ink
 			hover, press = t.Danger.Alpha(0.08), t.Danger.Alpha(0.14)
 		}
 	case btnGhost:
-		fg, hover, press, hoverFg = t.TextMuted, t.Surface, t.SurfacePressed, t.Text
+		fg, hover, press, hoverFg = t.TextMuted, buttonHover(t), t.SurfacePressed, t.Text
 		if tint == tintDanger {
 			hover, press, hoverFg = t.Danger.Alpha(0.1), t.Danger.Alpha(0.16), dangerInk(t)
 		}
@@ -253,9 +268,18 @@ func pushButtonBody(c *ui.Context, level btnLevel, sz btnSize, label string, usa
 		switch {
 		case b.Pressed():
 			bg, fg = press, hoverFg
+			b.Scale(0.98, 0.98)
 		case b.Hovered():
 			bg, fg = hover, hoverFg
 		}
+	}
+	if level == btnPrimary || level == btnSecondary {
+		// A breath of shade, a little deeper under the pointer.
+		shade := float32(0.06)
+		if b.Hovered() {
+			shade = 0.14
+		}
+		b.Shadow(0, 1, 3, 0, black.Alpha(shade))
 	}
 	if bg.A > 0 {
 		b.Background(bg)
