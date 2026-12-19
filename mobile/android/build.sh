@@ -12,7 +12,10 @@ trap 'rm -rf "$work"' EXIT
 fetch() {
     local file="build/deps/${1##*/}"
     if [[ ! -f "$file" ]]; then
-        curl --fail --silent --show-error --location --retry 2 "https://repo.maven.apache.org/maven2/$1" -o "$work/download"
+        # Maven Central answers 429 for a while when a CI address asked too
+        # much: 7 retries, 1 s apart and then twice as long each time, take
+        # about 2 minutes. A longer Retry-After counts, up to 10 minutes.
+        curl --fail --silent --show-error --location --retry 7 --retry-max-time 600 "https://repo.maven.apache.org/maven2/$1" -o "$work/download"
         echo "$2  $work/download" | shasum -a 256 -c -
         mv "$work/download" "$file"
     fi
