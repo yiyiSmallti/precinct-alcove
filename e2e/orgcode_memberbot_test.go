@@ -69,6 +69,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -498,6 +499,23 @@ func TestOrgCodeMemberBot(t *testing.T) {
 			return ok && slices.ContainsFunc(row.Actions, func(act sidecar.PanelAction) bool { return act.ID == "start" })
 		}
 	}
+	// askedB is whether B was ever shown MEMBOT1 waiting on B's 开工, as the
+	// shell reads the panel (taskWaitsForChoice) on every change, in a
+	// goroutine of its own: while B's Index reads the plan, and once it has
+	// started it, B has nothing to click and hears nothing (Alcove 0.1.214
+	// showed 等你确认开工 for a moment before the review began).
+	var askedB, watchB atomic.Bool
+	a.OnPanelTasks = func() {
+		if !watchB.Load() {
+			return
+		}
+		go func() {
+			if row, ok := rowOf(memberBotMarker + "1"); ok && watchB.Load() && !row.Offline && !row.Restored && !row.BotReviewing &&
+				row.State == board.AwaitingStart && startable(memberBotMarker+"1")() {
+				askedB.Store(true)
+			}
+		}()
+	}
 	// cardsOf are the Issue's cards on a board.
 	cardsOf := func(s *board.Store, issueID string) []board.Card {
 		list, _ := s.List()
@@ -554,6 +572,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	}
 
 	// MEMBOT1 on acme/app with the switch on: 阿桂 takes it.
+	watchB.Store(true)
 	issueID, planText, err := takes(memberBotMarker+"1", withBot(`"app*"`))
 	if err == nil && !strings.Contains(planText, planLine) {
 		err = fmt.Errorf("the plan does not name 阿桂: %q", planText)
@@ -589,6 +608,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 			return false
 		}, 2*time.Minute)
 	}
+	watchB.Store(false)
 	mu.Lock()
 	decision1 := startReviews[memberBotMarker+"1"]
 	mu.Unlock()
@@ -596,12 +616,14 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	case err != nil:
 	case decision1 != `{"decision":"allow"}`:
 		err = fmt.Errorf("the card came without B's Index passing the plan (%q)", decision1)
+	case askedB.Load():
+		err = fmt.Errorf("B was shown MEMBOT1 waiting for 开工 while B's Index had it")
 	case card.Assignee != botID || card.WorkspaceID != wsID || card.Origin != "org:index":
 		err = fmt.Errorf("the card is %+v, want it for %s from org:index in workspace %s", card, botID, wsID)
 	case len(cardsOf(a.OrgBoard, issueID)) > 0:
 		err = fmt.Errorf("the organisation's board holds %+v for the Issue too", cardsOf(a.OrgBoard, issueID))
 	}
-	r.step("没人点开工：B 的主 Bot 审过方案代 B 开工（审的时候不算等 B）；卡片在 B 自己的看板上、交给阿桂（来自组织的 Index），放在 acme/app 的工作区；组织的看板上没有这个 Issue 的卡片", err,
+	r.step("没人点开工：B 的主 Bot 审过方案代 B 开工（审的时候和开工后都不算等 B，B 收不到「等你确认开工」）；卡片在 B 自己的看板上、交给阿桂（来自组织的 Index），放在 acme/app 的工作区；组织的看板上没有这个 Issue 的卡片", err,
 		fmt.Sprintf("%s %s %s %s", card.ID, card.Assignee, card.WorkspaceID, card.State))
 	if err != nil {
 		return
