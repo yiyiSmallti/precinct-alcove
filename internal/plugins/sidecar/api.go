@@ -196,6 +196,9 @@ type CardUpdate struct {
 	Question    *string         `json:"question,omitempty"`
 	Deliverable json.RawMessage `json:"deliverable,omitempty"`
 	Note        string          `json:"note,omitempty"`
+	// Review, with the waiting state, is an organisation's Issue card
+	// waiting on the organisation's review, not on its owner (board.Card).
+	Review *bool `json:"review,omitempty"`
 }
 
 type RuntimeHandle struct {
