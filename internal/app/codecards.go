@@ -576,7 +576,22 @@ func (a *App) promptSession(ctx context.Context, plugin, ws, sid, text string) (
 	return a.promptForPlugin(ctx, plugin, ws, sid, text)
 }
 
-// cancelSession is session.cancel of a plugin, likewise.
+// handOf is the hand plugin sid is a task of, when a bot here started it
+// for a card. The id alone tells: the card's hand may have gone since (a
+// restart here, a stop), and its grant and the card with it.
+func (a *App) handOf(sid string) (string, bool) {
+	own, _ := a.Bots.List()
+	for _, b := range slices.Concat(own, a.orgLocalBots(a.botPolicy())) {
+		if hp := handPlugin(a.Identity.ID, b.ID); taskOf(hp, sid) {
+			return hp, true
+		}
+	}
+	return "", false
+}
+
+// cancelSession is session.cancel of a plugin, likewise. A card's executor
+// whose hand is gone is cancelled as the hand's task it was, not as the
+// brain's own, which it never is.
 func (a *App) cancelSession(ctx context.Context, plugin, ws, sid string) (bool, error) {
 	if a.Sidecars.IsBotsBrain(plugin) && a.sessionEnded(ws, sid, false) != "" {
 		return true, nil // stopped with its hand
@@ -585,6 +600,11 @@ func (a *App) cancelSession(ctx context.Context, plugin, ws, sid string) (bool, 
 		out, err := a.handInput(ctx, c, mesh.TaskInputRequest{WorkspaceID: ws, SessionID: sid, Cancel: true})
 		done, _ := out["cancelled"].(bool)
 		return done, err
+	}
+	if a.Sidecars.IsBotsBrain(plugin) {
+		if hp, ok := a.handOf(sid); ok {
+			plugin = hp
+		}
 	}
 	return a.cancelForPlugin(ctx, plugin, ws, sid)
 }
@@ -621,13 +641,15 @@ func asMap(raw any) (map[string]any, error) {
 
 // hostTaskInput is the next turn or a cancel of a card's executor here.
 func (a *App) hostTaskInput(ctx context.Context, home string, req mesh.TaskInputRequest) (map[string]any, error) {
-	if _, ok := a.hostedExec(home, req.BotID, req.WorkspaceID, req.SessionID); !ok {
-		return nil, errCard("卡片 %s 在这台设备上没有执行者 %s", req.CardID, req.SessionID)
-	}
 	hp := handPlugin(home, req.BotID)
 	if req.Cancel {
+		// Also one no hand here holds: after a restart its card's home may
+		// not have noticed yet that the hand is gone.
 		ok, err := a.cancelForPlugin(ctx, hp, req.WorkspaceID, req.SessionID)
 		return map[string]any{"cancelled": ok}, err
+	}
+	if _, ok := a.hostedExec(home, req.BotID, req.WorkspaceID, req.SessionID); !ok {
+		return nil, errCard("卡片 %s 在这台设备上没有执行者 %s", req.CardID, req.SessionID)
 	}
 	if strings.TrimSpace(req.Text) == "" {
 		return nil, errCard("输入是空的")

@@ -65,6 +65,11 @@ func TaskSessionID(plugin, id string) string {
 	return "task-" + hex.EncodeToString(sum[:4]) + "-" + id
 }
 
+// taskOf reports whether session is one of plugin's tasks, by its id.
+func taskOf(plugin, session string) bool {
+	return strings.HasPrefix(session, TaskSessionID(plugin, ""))
+}
+
 func (a *App) loadGrants() {
 	a.grantsMu.Lock()
 	defer a.grantsMu.Unlock()

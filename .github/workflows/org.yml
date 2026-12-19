@@ -123,6 +123,7 @@ jobs:
         with:
           name: e2e-report-org
           path: |
+            e2e/report/bot-cancel-ended.md
             e2e/report/org-chain.md
             e2e/report/org-code.md
       - uses: actions/upload-artifact@v4
