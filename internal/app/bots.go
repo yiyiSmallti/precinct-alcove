@@ -905,7 +905,8 @@ func (a *App) botPost(bot string, item json.RawMessage) error {
 	if a.trialPost(bot, item) {
 		return nil // a trial bot speaks only to its trial (botmaker.go)
 	}
-	if _, ok := a.localBot(bot); !ok {
+	b, ok := a.localBot(bot)
+	if !ok {
 		return fmt.Errorf("bot %q is not at home here", bot)
 	}
 	var it struct {
@@ -928,7 +929,12 @@ func (a *App) botPost(bot string, item json.RawMessage) error {
 		return err
 	}
 	if fresh && !isOrgBot(bot) {
-		a.alert("有一条新的 Bot 消息")
+		// Named after the bot, as its row in the sidebar is.
+		name := b.SoulName
+		if name == "" {
+			name = b.ID
+		}
+		a.alert(fmt.Sprintf(tx("%s发来新消息"), name))
 	}
 	// The reply being written is this message now.
 	a.dropBotDraft(bot)

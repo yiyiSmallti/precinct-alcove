@@ -329,7 +329,7 @@ func panelGroupTitle(c *ui.Context, title string, n int, lead func()) {
 // show with the plugins' tasks, as the board's panel rows.
 func (s *Shell) botCards() []app.BoardItem {
 	var out []app.BoardItem
-	for _, it := range s.bots.board {
+	for _, it := range s.boardItems() {
 		if !it.ReadOnly && it.WorkspaceID == "" {
 			out = append(out, it)
 		}

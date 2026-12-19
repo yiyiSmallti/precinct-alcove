@@ -911,6 +911,9 @@ func (s *Shell) taskRow(c *ui.Context, pal *palette, row sidebarSession) {
 		} else {
 			name().Grow(1)
 		}
+		if o, ok := s.ownerOf(v, tk); ok && o.ofBot() {
+			s.ownerMark(c, pal, o, tk)
+		}
 		s.spaceTaskBadge(c, pal, tk)
 		s.sideAgentToggle(c, pal, tk, agents)
 		s.executionMenu(c, pal, v, tk, row.series)
@@ -963,10 +966,11 @@ func (s *Shell) underPlugins() bool {
 // indexRow is Index herself, first of the bots: her picture, what she is
 // doing, and when she last answered; a click opens her conversation.
 func (s *Shell) indexRow(c *ui.Context, pal *palette) {
-	// Her line says what needs the user in 待处理's one count, the number
-	// 看板's badge shows (waitSum), else what of hers is at work (indexWork),
-	// the same on every page.
-	sum, work := s.waitingSummary(""), s.indexWork()
+	// Her line says what of 待处理 is hers (indexWaiting: what no bot owns),
+	// else what of hers is at work (indexWork), the same on every page. A
+	// bot's requests are on the bot's row, so her number can be smaller than
+	// 看板's badge, which counts all of 待处理.
+	sum, work := s.indexWaiting(), s.indexWork()
 	rt := s.indexRuntime()
 	page := s.indexPage()
 	r := ui.Row(c).Key("index-card").Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(s.agentName()).Transition(fade)
@@ -1019,12 +1023,13 @@ func (s *Shell) indexRuntime() indexRT {
 // indexState is what Index is doing, in a few words under her name, in
 // status.go's words: one shape for every state, the word and then how many.
 // Her runtime comes first: one not there cannot be waiting or at work.
-// Then what needs the user, in 待处理's count (waitSum), the number 看板's
-// badge and the board's 待处理 tab show, so the two lines a row apart never
-// say two numbers (待处理 · 3); when all of it is runs that failed, hers says
-// why and nothing of hers runs, the reason follows (待处理 · 1 · API 密钥无效):
-// a key another task is running on is no longer the reason. Then what of
-// hers is at work (进行中 · 2).
+// Then what needs the user of hers, her share of 待处理 (indexWaiting): what
+// a bot's card or dispatch owns is on that bot's row instead, so her number
+// is 看板's badge and the board's 待处理 tab (all of 待处理) less the bots'
+// (待处理 · 3); when all of it is runs that failed, hers says why and nothing
+// of hers runs, the reason follows (待处理 · 1 · API 密钥无效): a key another
+// task is running on is no longer the reason. Then what of hers is at work
+// (进行中 · 2).
 func indexState(rt indexRT, sum waitSum, w indexLoad) string {
 	switch {
 	case rt == indexMissing:
@@ -1403,7 +1408,8 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
 	tip := ct.Name
-	requests := len(s.requestsFor(ct))
+	reqs := s.requestsFor(ct)
+	requests := len(reqs)
 	if requests > 0 {
 		tip += tx("\n有审批或提问") + tx(wordWaits)
 	} else if line := botLine(ct, waiting, running); line != "" {
@@ -1427,7 +1433,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	r.Children(func() {
 		ui.Box(c).Size(26, 26).Shrink(0).Children(func() {
 			s.botFace(c, ct, 26)
-			if n := len(waiting) + requests; n > 0 {
+			if n := s.botWaitCount(waiting, reqs); n > 0 {
 				ui.Row(c).Absolute().Top(-4).Right(-8).Children(func() {
 					countTag(c, pal.waiting, n)
 				})

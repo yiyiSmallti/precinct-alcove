@@ -1,7 +1,8 @@
 package shell
 
-// 待处理的数量是一个数（waitingWhere）：看板的徽标、看板的「待处理」和 Index 的
-// 副标题读同一个数，同一个颜色（status.go 的「待处理」）；待处理的筛选标签不带数。
+// 待处理的数量是一个数（waitingWhere）：看板的徽标和看板的「待处理」读同一个数，
+// 同一个颜色（status.go 的「待处理」）；Index 的副标题只数没有 bot 认领的那部分
+// （indexWaiting），这里只有 Index 自己的任务，所以和徽标一样；待处理的筛选标签不带数。
 
 import (
 	"fmt"
@@ -34,8 +35,8 @@ func TestWaitingCountsAgree(t *testing.T) {
 	if !tt.HasText("1") {
 		t.Fatalf("看板's badge does not count the failed run; texts: %v", tt.Texts())
 	}
-	// Index's line says 待处理's count, the badge's number, in the words
-	// 看板 says it: the two lines a row apart never give two numbers.
+	// Index's line says her share of 待处理 in the words 看板 says it; the
+	// failed run is her own task's, so it is the badge's number too.
 	line := false
 	for _, x := range tt.Texts() {
 		line = line || strings.HasPrefix(x, wordPending+" · 1")

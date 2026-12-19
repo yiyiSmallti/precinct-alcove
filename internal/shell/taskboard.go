@@ -71,6 +71,10 @@ type taskRow struct {
 func (s *Shell) taskRows() []taskRow {
 	var out []taskRow
 
+	// A bot's card is one row, as a dispatch's runs are (joinDispatches):
+	// the executors of its hand work and wait under it, so one decision is
+	// one 等你 and what they ask is the card's 去处理, under the bot.
+	hands, handWS := s.handSessions(), map[string]string{}
 	for _, row := range s.panelBuiltinFiltered("") {
 		v := s.views[row.ws]
 		if v == nil {
@@ -79,6 +83,16 @@ func (s *Shell) taskRows() []taskRow {
 		tk := v.tasks[row.id]
 		if tk == nil {
 			continue
+		}
+		if it := hands[[2]string{row.ws, row.id}]; it != nil {
+			if handWS[it.ID] == "" {
+				handWS[it.ID] = row.ws
+			}
+			continue
+		}
+		who, face := s.taskWho(tk), s.taskFace(tk)
+		if o, ok := s.ownerOf(v, tk); ok && o.card != nil && o.ofBot() {
+			who, face = o.ct.Name, s.ownerFace(o)
 		}
 		m, word := s.sessionMark(v, tk, row.term)
 		title := row.title
@@ -91,7 +105,7 @@ func (s *Shell) taskRows() []taskRow {
 		}
 		out = append(out, taskRow{
 			key: "t:" + ws + "/" + id, id: id, ws: ws, title: title, wsName: row.wsName,
-			handoff: s.dispatchBy(tk), botName: s.taskWho(tk), face: s.taskFace(tk),
+			handoff: s.dispatchBy(tk), botName: who, face: face,
 			mark: m, state: word, updated: row.updated,
 			group: groupOf(m, word), term: row.term, program: row.program, v: v, tk: tk,
 			open: func() {
@@ -110,7 +124,7 @@ func (s *Shell) taskRows() []taskRow {
 	// BoardView mirrors plugin tasks, and PanelTasks mirrors workspace
 	// cards. Prefer the original of each, with its own actions and owner.
 	cards := make(map[string]int)
-	for _, it := range s.bots.board {
+	for _, it := range s.boardItems() {
 		if it.Title == "" || it.Plugin != "" {
 			continue
 		}
@@ -134,9 +148,14 @@ func (s *Shell) taskRows() []taskRow {
 				recipient = &ct
 			}
 		}
+		// A card bound to no workspace is in the one its executors work in.
+		ws := it.WorkspaceID
+		if ws == "" {
+			ws = handWS[it.ID]
+		}
 		cards[it.ID] = len(out)
 		out = append(out, taskRow{
-			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: it.WorkspaceID, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(it.WorkspaceID),
+			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: ws, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(ws),
 			mark: m, state: word, updated: it.UpdatedAt,
 			group: groupOf(m, panelStateWord(it.State)), body: cardNote(it), open: open,
 		})
@@ -153,9 +172,14 @@ func (s *Shell) taskRows() []taskRow {
 		} else if b := s.face(plugin); b != nil {
 			face = func(c *ui.Context, size float32) { avatar(c, b, size) }
 		}
+		name := s.pluginTitle(plugin)
+		// A plugin's task a bot runs (executor bot:<id>) is the bot's row.
+		if o, ok := s.panelBot(&t); ok {
+			name, face = o.ct.Name, s.ownerFace(o)
+		}
 		m := panelTaskMark(t.State)
 		out = append(out, taskRow{
-			key: "p:" + t.Plugin + "/" + t.ID, id: t.ID, title: t.Title, botName: s.pluginTitle(plugin), face: face,
+			key: "p:" + t.Plugin + "/" + t.ID, id: t.ID, title: t.Title, botName: name, face: face,
 			ws: t.WorkspaceID, wsName: workspaceName(t.WorkspaceID), panel: &t, updated: t.UpdatedAt,
 			mark: m, state: panelStateWord(t.State), group: groupOf(m, panelStateWord(t.State)), body: t.Detail,
 		})
@@ -437,8 +461,12 @@ func markBoardPending(rows []taskRow, entries []inboxEntry) []taskRow {
 	}
 	sessions := map[*taskView]*taskRow{}
 	panels := map[[2]string]*taskRow{}
+	cards := map[string]*taskRow{}
 	for i := range rows {
 		r := &rows[i]
+		if strings.HasPrefix(r.key, "b:") {
+			cards[r.id] = r
+		}
 		if r.tk != nil {
 			sessions[r.tk] = r
 			// Keep a historical failure attached to its ticket rather than
@@ -460,6 +488,11 @@ func markBoardPending(rows []taskRow, entries []inboxEntry) []taskRow {
 		r := sessions[e.session]
 		if p := e.panel; p != nil {
 			r = panels[[2]string{p.Plugin, p.ID}]
+		}
+		// A request of an executor whose task the board does not list is
+		// its card's.
+		if o := e.owner; r == nil && o != nil && o.card != nil {
+			r = cards[o.card.ID]
 		}
 		if r == nil {
 			// A reminder's title is its kind (提醒); what it reminds of is

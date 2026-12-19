@@ -351,10 +351,10 @@ func (s *Shell) contactRow(c *ui.Context, pal *palette, ct app.Contact) {
 }
 
 // botWork is a bot's cards that are still going: the ones waiting on the
-// user, and the ones at work. A card counts wherever it is listed, a
+// user (their executors' requests too, boardItems), and the ones at work. A card counts wherever it is listed, a
 // workspace's among them: it is the bot's work all the same.
 func (s *Shell) botWork(ct app.Contact) (waiting, running []app.BoardItem) {
-	for _, it := range s.bots.board {
+	for _, it := range s.boardItems() {
 		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
 			continue
 		}

@@ -90,8 +90,19 @@ func (s *Shell) notePanelTasks() {
 			if t.State == "waiting" {
 				what = tx("等你做个决定")
 			}
-			// The title is read under s.mu: plugins and the SOUL change under it.
-			fresh = append(fresh, note{s.pluginTitle(t.Plugin), what, plainText(t.Title, 200), s.panelEntry(&t).key})
+			// The title is read under s.mu: plugins and the SOUL change under
+			// it. A workspace card's row is the bot's that took the card.
+			// So is a plugin's task the bot runs (panelBot): the bot and the
+			// task's own title, then what it waits on.
+			e := s.panelEntry(&t)
+			title, body := s.pluginTitle(t.Plugin), plainText(t.Title, 200)
+			if o, ok := s.entryOwner(e); ok && o.ofBot() {
+				title = o.ct.Name + " · " + clipRunes(plainText(t.Title, 200), 40)
+				if d := plainText(t.Detail, 200); d != "" {
+					body = d
+				}
+			}
+			fresh = append(fresh, note{title, what, body, e.key})
 		}
 	}
 	s.panelSeen = now
@@ -115,10 +126,11 @@ func (s *Shell) notePanelTasks() {
 const waitingNote = "alcove:waiting"
 
 // waitSum is what 待处理 holds, as every surface that speaks of it reads
-// it: 看板's badge in the sidebar, the board's 待处理 N, the rail's dot,
-// Index's line, the home page's line, a task's overview, the palette, the
-// dock's count and the alerts. One count (every entry of 待处理, waitingWhere)
-// in one colour (status.go's 待处理), so no two of them can disagree.
+// it: 看板's badge in the sidebar, the board's 待处理 N, the rail's dot, the
+// home page's line, a task's overview, the palette, the dock's count and the
+// alerts count all of it (every entry of 待处理, waitingWhere), in one colour
+// (status.go's 待处理). Index's line counts only her share (indexWaiting):
+// what a bot owns shows on that bot's row, so hers may be the smaller number.
 type waitSum struct {
 	n      int
 	failed bool       // all of it is runs that failed: a line can say why
@@ -179,6 +191,9 @@ func (s *Shell) waitingContext(c *ui.Context, pal *palette, v *wsView, sid, reqI
 	tk, agent, ok := v.owner(sid)
 	if ok {
 		title = taskTitle(tk)
+		if o, owned := s.ownerOf(v, tk); owned && o.ofBot() {
+			title = ownerTitle(o, tk, 60)
+		}
 		if agent != nil {
 			title += tx(" · 子代理 ") + agentTask(*agent)
 		}
@@ -248,6 +263,9 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icPuzzle).Size(12, 12).TextColor(th.TextMuted)
 			src := tx("来自 ") + s.pluginTitle(task.Plugin)
+			if o, ok := s.panelBot(task); ok {
+				src = tx("来自 ") + o.ct.Name
+			}
 			if v := s.views[task.WorkspaceID]; v != nil {
 				src += " · " + v.ws.Name
 			}

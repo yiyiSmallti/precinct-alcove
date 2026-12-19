@@ -107,24 +107,32 @@ func (s *Shell) dispatchBy(t *taskView) string {
 // Unlike the active tab, a Bot must never inherit an unowned request.
 type botRequest struct {
 	v    *wsView
-	task *taskView
+	task *taskView // nil while the window has not loaded the session's task
+	sid  string    // the task's id, or the session's that asks
 	ask  any
+	// panel is a plugin's task of the bot's that waits on a decision
+	// (panelBot), v nil; ask is then its 待处理 key, the same every frame.
+	panel *app.PanelTask
 }
 
+// requestsFor is the approvals and questions waiting on the user of the
+// bot's work (ownerOf): the tasks it dispatched, and the executors its
+// cards started, with their subagents'; and the plugins' tasks run by it
+// that wait on a decision (panelBot).
 func (s *Shell) requestsFor(ct app.Contact) []botRequest {
-	if len(ct.DispatchRuns) == 0 || s.isRemote() {
+	if s.isRemote() {
 		return nil
 	}
 	var out []botRequest
 	page := botPage(ct.Home, ct.ID)
 	for _, v := range s.views {
 		add := func(sid string, ask any) {
-			t, _, ok := v.owner(sid)
-			if !ok || t == nil || s.dispatchPage(t.meta.ID) != page {
-				return
+			t, _, _ := v.owner(sid)
+			if t != nil {
+				sid = t.meta.ID
 			}
-			if _, match := s.dispatchSession(dailySource, t.meta.ID); match == t {
-				out = append(out, botRequest{v, t, ask})
+			if o, mine := s.sessionOwner(v, sid, t); mine && botPage(o.ct.Home, o.ct.ID) == page {
+				out = append(out, botRequest{v: v, task: t, sid: sid, ask: ask})
 			}
 		}
 		for _, a := range v.approvals {
@@ -138,8 +146,44 @@ func (s *Shell) requestsFor(ct app.Contact) []botRequest {
 			}
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].task.meta.ID < out[j].task.meta.ID })
+	waiting := s.waitingPanel()
+	for i := range waiting {
+		t := &waiting[i]
+		if o, mine := s.panelBot(t); mine && botPage(o.ct.Home, o.ct.ID) == page {
+			out = append(out, botRequest{sid: t.ID, ask: s.panelEntry(t).key, panel: t})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].sid < out[j].sid })
 	return out
+}
+
+// requestTitle names what a request is for on the bot's page: the card its
+// executor carries out, else the task.
+func (s *Shell) requestTitle(r botRequest) string {
+	if r.panel != nil {
+		return r.panel.Title
+	}
+	if it, ok := s.handCard(r.v.ws.ID, r.sid); ok && it.Title != "" {
+		return it.Title
+	}
+	if r.task == nil {
+		return tx("当前任务")
+	}
+	return taskTitle(r.task)
+}
+
+// requestWho is who carries out the task a request comes from.
+func (s *Shell) requestWho(r botRequest) string {
+	if r.panel != nil {
+		if o, ok := s.panelBot(r.panel); ok {
+			return o.ct.Name
+		}
+		return s.pluginTitle(r.panel.Plugin)
+	}
+	if r.task == nil {
+		return s.runtimeTitleOf(r.v, r.sid)
+	}
+	return s.taskWho(r.task)
 }
 
 type botJob struct {
@@ -229,7 +273,7 @@ func (s *Shell) collaboration(ct app.Contact) botWorkView {
 	}
 	w.jobs = visible
 	local := s.App != nil && !s.isRemote() && ct.Home == s.App.Identity.ID
-	w.cards = handoffCards(s.bots.board, ct, local)
+	w.cards = handoffCards(s.boardItems(), ct, local)
 	return w
 }
 
@@ -245,8 +289,8 @@ func (s *Shell) botAttention(c *ui.Context, pal *palette, ch *botChat, w botWork
 	waitCard(c, pal, "dispatch-wait").Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, s.taskWho(r.task)+" · "+word).FontWeight(600).FontSize(13).SingleLine().Ellipsis("…")
-				ui.Text(c, taskTitle(r.task)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+				ui.Text(c, s.requestWho(r)+" · "+word).FontWeight(600).FontSize(13).SingleLine().Ellipsis("…")
+				ui.Text(c, s.requestTitle(r)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 			})
 			if smallButton(c, btnSecondary, tx("查看请求")).Clicked() {
 				ch.review = r.ask
@@ -268,7 +312,7 @@ func (s *Shell) botReview(c *ui.Context, pal *palette, ch *botChat, w botWorkVie
 			if smallButton(c, btnGhost, tx("返回对话")).Clicked() {
 				ch.review = nil
 			}
-			ui.Text(c, s.taskWho(r.task)+" · "+taskTitle(r.task)).FontWeight(600).FontSize(13).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+			ui.Text(c, s.requestWho(r)+" · "+s.requestTitle(r)).FontWeight(600).FontSize(13).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 		})
 		ui.Scroll(c).Key("dispatch-review").Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(8, 24, 20).AlignItems(ui.Center).Children(func() {
@@ -278,6 +322,10 @@ func (s *Shell) botReview(c *ui.Context, pal *palette, ch *botChat, w botWorkVie
 						s.approvalCard(c, pal, r.v, a, nil)
 					case *question:
 						s.questionCard(c, pal, r.v, a, nil)
+					default:
+						if r.panel != nil {
+							s.waitingPanelRow(c, pal, r.panel, true)
+						}
 					}
 				})
 			})

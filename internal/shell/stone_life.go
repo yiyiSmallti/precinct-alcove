@@ -270,7 +270,8 @@ func (s *Shell) botMood(ct app.Contact) faceMood {
 		m = faceWork
 	}
 	var latest *app.BoardItem
-	for i, it := range s.bots.board {
+	items := s.boardItems()
+	for i, it := range items {
 		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
 			continue
 		}
@@ -281,7 +282,7 @@ func (s *Shell) botMood(ct app.Contact) faceMood {
 			m = faceWork
 		}
 		if latest == nil || it.UpdatedAt.After(latest.UpdatedAt) {
-			latest = &s.bots.board[i]
+			latest = &items[i]
 		}
 	}
 	if m == faceIdle && latest != nil && latest.State == board.Failed {
@@ -292,8 +293,8 @@ func (s *Shell) botMood(ct app.Contact) faceMood {
 
 // indexMoodNow is Index's mood: asleep while her runtime is not there or
 // not ready; else as her sidebar line reads (indexState): troubled when the
-// line names a failure of hers, waiting while 待处理 holds anything
-// (waitSum), else at work while her own work runs (indexWork).
+// line names a failure of hers, waiting while her share of 待处理 holds
+// anything (indexWaiting), else at work while her own work runs (indexWork).
 func (s *Shell) indexMoodNow() faceMood {
 	if s.faces.indexMoodOK {
 		return s.faces.indexMood
@@ -302,7 +303,7 @@ func (s *Shell) indexMoodNow() faceMood {
 	if s.indexRuntime() != indexReady {
 		m = faceAsleep
 	} else {
-		switch sum, w := s.waitingSummary(""), s.indexWork(); {
+		switch sum, w := s.indexWaiting(), s.indexWork(); {
 		case w.failNamed(sum) != "":
 			m = faceFail
 		case sum.n > 0:

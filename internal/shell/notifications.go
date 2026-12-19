@@ -371,6 +371,9 @@ func (s *Shell) notifyTaskAlert(alert mesh.TaskAlert) {
 // alert came from, "" for this computer. The views shown belong to that
 // device when device is set.
 func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
+	if s.execNoise(alert) {
+		return
+	}
 	d := s.desktopDelivery()
 	v, tk := s.alertTask(alert.Session)
 	src := taskAlertSource(alert, device, v)
@@ -411,6 +414,16 @@ func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
 		req.Title = clipRunes(taskTitle(tk), 48)
 		req.Subtitle = s.wsName(v.ws)
 		req.Group = "ws:" + v.ws.ID
+		// A bot's work is named after the bot and its card, not the
+		// executor's step.
+		if o, ok := s.ownerOf(v, tk); ok && o.ofBot() {
+			req.Title = ownerTitle(o, tk, 40)
+		}
+	} else if it, ok := s.handCard("", alert.Session); ok {
+		// An executor's task the window has not loaded.
+		req.Title = ownerTitle(s.cardOwner(it), nil, 40)
+	} else if o, ok := s.boardAlertCard(alert.Session); ok {
+		req.Title = ownerTitle(o, nil, 40)
 	}
 	if alert.Session != "" {
 		sid, origin := alert.Session, device
