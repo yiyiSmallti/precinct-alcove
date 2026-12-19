@@ -482,7 +482,6 @@ func TestBotsB6(t *testing.T) {
 	replies, _ := json.Marshal([][2]string{
 		{"/poteto-mode", "阶段：计划\n目标：空密码提示\nplaybook：bug-fix\n检查：npm test\n分支：feat/login-empty-password\n完成条件：空密码不发请求"},
 		{"阶段：实现与自检", "阶段：实现与自检 · 结论：PASS\n改了什么：login.js 加空密码校验\n证据：npm test 通过"},
-		{"你是独立审查者", "阶段：独立审查 · 结论：PASS\n问题：无"},
 	})
 	runLog, busyFile := filepath.Join(work, "codex-log"), filepath.Join(work, "codex-busy")
 	err = devB.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: fakeBin,
@@ -676,9 +675,20 @@ func TestBotsB6(t *testing.T) {
 			return pushed != ""
 		}, 300*time.Second)
 	}
+	// 乙's Codex ran the lead alone, the plan and then the implementation,
+	// and the pass went straight to the push: no reviewer's session.
 	runLogRaw, _ = os.ReadFile(runLog)
-	if err == nil && (!strings.Contains(string(runLogRaw), "阶段：实现与自检") || !strings.Contains(string(runLogRaw), "你是独立审查者")) {
-		err = fmt.Errorf("乙's Codex log: %.400s", runLogRaw)
+	var turns []string
+	sessions := map[string]bool{}
+	for _, line := range strings.Split(string(runLogRaw), "\n") {
+		if f := strings.SplitN(line, " ", 4); len(f) == 4 && f[0] == "prompt" {
+			sessions[f[1]] = true
+			turns = append(turns, strings.ReplaceAll(f[3], `\n`, "\n"))
+		}
+	}
+	codexStages := briefStages(turns)
+	if err == nil && (strings.Join(codexStages, "→") != "计划→实现与自检" || len(sessions) != 1) {
+		err = fmt.Errorf("乙's Codex got %v in %d sessions, want the plan and the implementation in the lead's: %.400s", codexStages, len(sessions), runLogRaw)
 	}
 	mainNow, _ := exec.Command("git", "--git-dir", origin, "rev-parse", "main").Output()
 	if err == nil && strings.TrimSpace(string(mainNow)) != remoteMain {
@@ -691,8 +701,8 @@ func TestBotsB6(t *testing.T) {
 		b, _ := json.Marshal(cardOn())
 		err = fmt.Errorf("%w; card %s", err, b)
 	}
-	r.step("甲回来：乙送出存着的回报，编码任务接着走；提交、独立审查都在乙上做，乙用自己的 git 凭据把分支推到远端（没装 GitHub 插件，只推分支）；远端 main 没动；乙上没有剩下没送的回报", err,
-		fmt.Sprintf("feat/login-empty-password = %.8s", pushed))
+	r.step("甲回来：乙送出存着的回报，编码任务接着走；实现与自检通过后直接在乙上提交（没有独立审查，乙的 Codex 只跑了主理的计划和实现），乙用自己的 git 凭据把分支推到远端（没装 GitHub 插件，只推分支）；远端 main 没动；乙上没有剩下没送的回报", err,
+		fmt.Sprintf("feat/login-empty-password = %.8s；乙的 Codex：%s", pushed, strings.Join(codexStages, "→")))
 
 	// ---- 3. the organisation: distributed bots and 编码's instance
 	orgPub, orgPriv, _ := ed25519.GenerateKey(nil)
