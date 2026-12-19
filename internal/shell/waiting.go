@@ -2,13 +2,19 @@ package shell
 
 import (
 	"fmt"
+	"log"
+	"maps"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 // PageWaiting gathers everything waiting on the user: approvals and
@@ -78,16 +84,32 @@ func (s *Shell) PanelTasksChanged() { go s.notePanelTasks() }
 
 func (s *Shell) notePanelTasks() {
 	s.mu.Lock()
+	at := time.Now()
 	if s.panelSeen == nil {
-		s.panelSeen = map[string]bool{}
+		s.panelSeen = s.loadPanelSeen(at)
 	}
 	type note struct{ title, what, body, key string }
 	var fresh []note
-	now := map[string]bool{}
-	for _, t := range s.waitingPanel() {
+	list := s.panelTaskList()
+	// The rows as they stand: live ones speak for themselves; a restored or
+	// offline one keeps what it was last told until its plugin is back.
+	live, present := map[string]bool{}, map[string]bool{}
+	for _, t := range list {
+		row := t.Plugin + "\x00" + t.ID
+		present[row] = true
+		if !t.Restored && !t.Offline {
+			live[row] = true
+		}
+	}
+	now := map[string]time.Time{}
+	for _, t := range list {
+		if !taskWaitsForChoice(&t) {
+			continue
+		}
 		key := t.Plugin + "\x00" + t.ID + "\x00" + t.State + "\x00" + t.Actions[0].ID
-		now[key] = true
-		if !s.panelSeen[key] {
+		_, told := s.panelSeen[key]
+		now[key] = at
+		if !told {
 			what := tx("等你确认开工")
 			if t.State == "waiting" {
 				what = tx("等你做个决定")
@@ -107,7 +129,32 @@ func (s *Shell) notePanelTasks() {
 			fresh = append(fresh, note{title, what, body, e.key})
 		}
 	}
+	// A told row that is gone for now (its plugin restarting, Alcove just
+	// started) or restored or offline is not told again when it comes back
+	// the same; one whose live row moved on (answered, running) is forgotten,
+	// so the next question tells again.
+	for key, last := range s.panelSeen {
+		if _, ok := now[key]; ok {
+			continue
+		}
+		row := panelSeenRow(key)
+		switch {
+		case live[row]:
+		case present[row]:
+			now[key] = at
+		case at.Sub(last) < panelSeenGrace:
+			now[key] = last
+		}
+	}
+	save := !sameKeys(s.panelSeen, now)
 	s.panelSeen = now
+	var keys []string
+	if save {
+		keys = slices.Sorted(maps.Keys(now))
+		s.panelSeenGen++
+		s.saves.pending.Add(1)
+	}
+	gen := s.panelSeenGen
 	s.syncDockBadge(false)
 	d := s.desktopDelivery()
 	var reqs []DesktopNotification
@@ -119,9 +166,79 @@ func (s *Shell) notePanelTasks() {
 		}
 	}
 	s.mu.Unlock()
+	if save {
+		s.savePanelSeen(gen, keys)
+	}
 	for _, req := range reqs {
 		d.dispatch(req)
 	}
+}
+
+// panelSeenGrace is how long a told row may be gone and still not be told
+// again when it comes back the same: long enough for Alcove or a plugin to
+// start and push it again.
+const panelSeenGrace = 10 * time.Minute
+
+// panelSeenRow is the plugin and task id a told key is of.
+func panelSeenRow(key string) string {
+	plugin, rest, _ := strings.Cut(key, "\x00")
+	id, _, _ := strings.Cut(rest, "\x00")
+	return plugin + "\x00" + id
+}
+
+func sameKeys(a, b map[string]time.Time) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Shell) panelSeenPath() string {
+	if s.App == nil || s.App.Layout.Root == "" {
+		return ""
+	}
+	return filepath.Join(s.App.Layout.Root, "panel-seen.json")
+}
+
+// loadPanelSeen is what was told before Alcove last quit, as if just seen:
+// a restart does not tell the same rows again.
+func (s *Shell) loadPanelSeen(at time.Time) map[string]time.Time {
+	seen := map[string]time.Time{}
+	var keys []string
+	if name := s.panelSeenPath(); name != "" {
+		if err := fsutil.ReadJSON(name, &keys); err != nil {
+			log.Printf("read %s: %v", name, err)
+		}
+	}
+	for _, k := range keys {
+		seen[k] = at
+	}
+	return seen
+}
+
+// savePanelSeen writes what was told, unless a later notePanelTasks wrote
+// already: they run on goroutines of their own.
+func (s *Shell) savePanelSeen(gen int, keys []string) {
+	defer s.saves.pending.Done()
+	s.panelSeenSave.Lock()
+	defer s.panelSeenSave.Unlock()
+	name := s.panelSeenPath()
+	if name == "" || gen <= s.panelSeenWrote {
+		return
+	}
+	if keys == nil {
+		keys = []string{}
+	}
+	if err := fsutil.WriteJSON(name, keys, 0o600); err != nil {
+		log.Printf("write %s: %v", name, err)
+		return
+	}
+	s.panelSeenWrote = gen
 }
 
 // waitingNote is the "plugin" of the notifications that open 等你处理.
@@ -325,8 +442,14 @@ type waitingState struct {
 	// waited rather than leaving the column empty.
 	inboxSince map[string]time.Time
 	// panelSeen are the panel tasks already waiting on the user, as last
-	// told (PanelTasksChanged): only new ones notify.
-	panelSeen map[string]bool
+	// told (PanelTasksChanged), with when each was last in the panel: only
+	// new ones notify. panel-seen.json keeps them across a restart.
+	panelSeen map[string]time.Time
+	// panelSeenGen counts the changes to panelSeen; panelSeenWrote is the
+	// last written, under panelSeenSave.
+	panelSeenGen   int
+	panelSeenWrote int
+	panelSeenSave  sync.Mutex
 	// panelTasks stands in for App.PanelTasks in screen tests, where no
 	// plugin runs to push them.
 	panelTasks func() []app.PanelTask
