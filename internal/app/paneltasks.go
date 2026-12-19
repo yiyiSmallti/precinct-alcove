@@ -81,6 +81,7 @@ func invalidParams(format string, args ...any) error {
 // answer to whatever edit was pending, so the feedback markers go with the
 // replaced task.
 func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
+	review := a.startReviewFor(plugin, t)
 	a.panel.mu.Lock()
 	if a.panel.byPlug == nil {
 		a.panel.byPlug = map[string]map[string]*PanelTask{}
@@ -107,12 +108,14 @@ func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
 		at = old.UpdatedAt
 	}
 	m[t.ID] = &PanelTask{PanelTask: t, Plugin: plugin, UpdatedAt: at}
+	// A task come to wait for 开工 goes to the main bot first; the person
+	// hears of it only if the bot does not start it.
+	reviewing := review != nil && a.claimStartReview(review)
 	a.panel.mu.Unlock()
 	a.savePanel()
 	a.panelChanged()
-	// A task come to wait for 开工 goes to the main bot first; the person
-	// hears of it only if the bot does not start it.
-	if a.reviewStart(plugin, t) {
+	if reviewing {
+		go a.runStartReview(review)
 		return nil
 	}
 	if old != nil && t.ParentID == "" {

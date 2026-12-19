@@ -43,28 +43,43 @@ func startReviewKey(plugin string, t sidecar.PanelTask) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// reviewStart has the main bot review t's plan, once per plan, when t has
-// just come to wait for 开工 and 主 Bot 代审 is on. It reports whether a
-// review began: the person hears of the task only if it ends without 开工.
-func (a *App) reviewStart(plugin string, t sidecar.PanelTask) bool {
+// startReview is the main bot's read of one plan waiting for 开工.
+type startReview struct {
+	plugin  string
+	task    sidecar.PanelTask
+	key, by string
+	data    string
+	agent   *alrt.Process
+}
+
+// startReviewFor is the review of t's plan when t waits for 开工 and 主 Bot
+// 代审 is on, else nil. It takes no panel lock: upsertTask claims it with
+// claimStartReview while storing t, so no reader of the panel ever sees t
+// waiting on the person in between (the shell would notify them).
+func (a *App) startReviewFor(plugin string, t sidecar.PanelTask) *startReview {
 	if !startReviewable(plugin, t) {
-		return false
+		return nil
 	}
 	if st, err := a.Settings(); err != nil || st.Bots.ManualReview {
-		return false
+		return nil
 	}
 	agent, by := a.startReviewer()
 	if agent == nil {
-		return false
+		return nil
 	}
 	data, err := json.Marshal(map[string]any{"issue": t.Title, "plan": t.Detail, "executor": t.Executor})
 	if err != nil || len(data) > 24<<10 || humanQuestion.Match(data) {
-		return false
+		return nil
 	}
-	key, row := startReviewKey(plugin, t), plugin+"\x00"+t.ID
-	a.panel.mu.Lock()
-	if a.panel.reviewed[key] || a.panel.reviewing[row] {
-		a.panel.mu.Unlock()
+	return &startReview{plugin: plugin, task: t, key: startReviewKey(plugin, t), by: by, data: string(data), agent: agent}
+}
+
+// claimStartReview marks r's task as read by the main bot, once per plan,
+// and reports whether it did; a.panel.mu is held. The person hears of the
+// task only if the review ends without 开工.
+func (a *App) claimStartReview(r *startReview) bool {
+	row := r.plugin + "\x00" + r.task.ID
+	if a.panel.reviewed[r.key] || a.panel.reviewing[row] {
 		return false
 	}
 	if a.panel.reviewed == nil || len(a.panel.reviewed) >= maxStartReviews {
@@ -73,18 +88,17 @@ func (a *App) reviewStart(plugin string, t sidecar.PanelTask) bool {
 	if a.panel.reviewing == nil {
 		a.panel.reviewing = map[string]bool{}
 	}
-	a.panel.reviewed[key], a.panel.reviewing[row] = true, true
-	a.panel.mu.Unlock()
-	go a.runStartReview(plugin, t, key, agent, by, string(data))
+	a.panel.reviewed[r.key], a.panel.reviewing[row] = true, true
 	return true
 }
 
-func (a *App) runStartReview(plugin string, t sidecar.PanelTask, key string, agent *alrt.Process, by, data string) {
+func (a *App) runStartReview(r *startReview) {
+	plugin, t, key, agent := r.plugin, r.task, r.key, r.agent
 	ctx, cancel := context.WithTimeout(context.Background(), startReviewTimeout)
 	defer cancel()
-	r := parseReview(a.reviewTurn(ctx, agent, startReviewInstructions, data), by, nil)
+	res := parseReview(a.reviewTurn(ctx, agent, startReviewInstructions, r.data), r.by, nil)
 	started := false
-	if r.Outcome == alrt.AllowedOnce && a.startStillWaits(plugin, t, key, agent) {
+	if res.Outcome == alrt.AllowedOnce && a.startStillWaits(plugin, t, key, agent) {
 		if err := a.EditPanelTask(ctx, plugin, t.ID, map[string]any{"action": "start"}); err == nil {
 			started = true
 		} else {
