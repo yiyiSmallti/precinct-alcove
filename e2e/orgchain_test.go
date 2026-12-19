@@ -488,7 +488,7 @@ func TestOrgChain(t *testing.T) {
 	if err != nil {
 		return
 	}
-	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "cloud"}))
+	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "bot_primary", values(map[string]any{"bot_primary": "cloud"}))
 	if err == nil {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "云端：主力") }, 60*time.Second)
 	}
@@ -676,7 +676,7 @@ func TestOrgChain(t *testing.T) {
 	// member's WeCom messages are answered by the daily engine here, and its
 	// model calls are organisation data like a workspace turn's. They go out
 	// through the organisation's gateway, never on the member's own key.
-	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "device"}))
+	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "bot_primary", values(map[string]any{"bot_primary": "device"}))
 	if err == nil {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") }, 30*time.Second)
 	}
@@ -992,7 +992,7 @@ func TestOrgChain(t *testing.T) {
 	// says what was not taken.
 	caught := func() int { return strings.Count(logs(), "the org bot caught up with the cloud") }
 	caughtAt := caught()
-	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "device"}))
+	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "bot_primary", values(map[string]any{"bot_primary": "device"}))
 	if err == nil {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") && caught() > caughtAt }, time.Minute)
 	}
@@ -1184,7 +1184,7 @@ func TestOrgChain(t *testing.T) {
 		err = fmt.Errorf("no offline notice among what the device shows: %v", view.texts())
 	}
 	if err == nil {
-		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "device"}))
+		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "bot_primary", values(map[string]any{"bot_primary": "device"}))
 	}
 	if err == nil {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") && caught() > caughtAt }, time.Minute)
