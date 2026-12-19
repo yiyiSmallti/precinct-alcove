@@ -921,6 +921,7 @@
   "为「%s」选择父任务。父任务可统一查看子任务的仓库改动。": "Choose a parent task for “%s”. A parent task shows its subtasks' repository changes together.",
   "为了安全，不读取本机或内网地址的链接": "For safety, links to this computer or a local network are not read",
   "主 Bot 代审": "Lead bot review",
+  "主 Bot 审过方案，已代你开工": "Lead bot reviewed the plan and started it for you",
   "主人保存的记忆 · 随人设提供给当前 Bot，历史仅保留最近 50 次修改。": "Saved by the owner · provided to this bot with its persona. History keeps only the last 50 changes.",
   "主动巡视": "Proactive patrol",
   "主密码": "Master password",
