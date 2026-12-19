@@ -42,6 +42,11 @@
 //     push (there is none since precinct-dovetail#159): its executors in
 //     B's workspace are the lead's alone, and the briefs before the push
 //     are the plan and the implementation;
+//   - 主 Bot 代审 does nothing and a click starts the Ticket: nobody
+//     clicks MEMBOT1's 开工; its card comes only after B's Index read the
+//     plan (the row meanwhile not waiting on B) and passed it;
+//   - the main bot starts a plan it is unsure of: MEMBOT2 and MEMBOT3 get
+//     escalate, stay startable and wait for B's click;
 //   - the conversation reaches Cloister without the Issue: 阿桂's lead
 //     session is listed under it as code-owner (orgTaskLink → orgCardOf),
 //     with no code-review beside it.
@@ -162,10 +167,51 @@ func TestOrgCodeMemberBot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer provider.Close()
+	// 主 Bot 代审 is on (the default): B's Index reads each plan waiting for
+	// 开工. It passes MEMBOT1's once the test has seen that plan wait on the
+	// bot, not on B, and is unsure of the others, which then wait for B.
+	const startReview = "代成员确认组织 Issue 的执行方案"
+	releaseStart := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseStart) })
+	defer release()
+	startReviews := map[string]string{} // marker -> the main bot's decision
+	reviewStart := func(msgs []fakeopenai.Message) (string, bool) {
+		system, body := "", ""
+		for _, m := range msgs {
+			switch m.Role {
+			case "system":
+				system += strings.Join(m.Texts, "\n")
+			case "user":
+				body += strings.Join(m.Texts, "\n")
+			}
+		}
+		if !strings.Contains(system, startReview) {
+			return "", false
+		}
+		decision := `{"decision":"escalate"}`
+		if strings.Contains(body, memberBotMarker+"1") {
+			select {
+			case <-releaseStart:
+				decision = `{"decision":"allow"}`
+			case <-time.After(2 * time.Minute):
+			}
+		}
+		mu.Lock()
+		for _, n := range []string{"1", "2", "3"} {
+			if strings.Contains(body, memberBotMarker+n) {
+				startReviews[memberBotMarker+n] = decision
+			}
+		}
+		mu.Unlock()
+		return decision, true
+	}
 	// The executors: 阿桂's lead plans, implements and takes the rework A
 	// asks for on the pull request. The Issues that only show who takes
 	// them stop at once, touching nothing.
 	provider.Answer = func(msgs []fakeopenai.Message) (string, bool) {
+		if decision, ok := reviewStart(msgs); ok {
+			return decision, true
+		}
 		first, last, _ := userTexts(msgs)
 		if !isBrief(first) || !isBrief(last) {
 			return "好", true
@@ -526,7 +572,13 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	branch := "issue-" + issueID
 
 	startedAt := len(giteaRequests(t, cloud["CLOISTER_E2E_GITEA"]))
-	err = start(memberBotMarker + "1")
+	// Nobody clicks 开工: B's Index reads the plan (the row does not wait on
+	// B meanwhile), passes it, and starts the Ticket for B.
+	err = waitFor(func() bool {
+		row, ok := rowOf(memberBotMarker + "1")
+		return ok && row.BotReviewing
+	}, 60*time.Second)
+	release()
 	var card board.Card
 	if err == nil {
 		err = waitFor(func() bool {
@@ -537,14 +589,19 @@ func TestOrgCodeMemberBot(t *testing.T) {
 			return false
 		}, 2*time.Minute)
 	}
+	mu.Lock()
+	decision1 := startReviews[memberBotMarker+"1"]
+	mu.Unlock()
 	switch {
 	case err != nil:
+	case decision1 != `{"decision":"allow"}`:
+		err = fmt.Errorf("the card came without B's Index passing the plan (%q)", decision1)
 	case card.Assignee != botID || card.WorkspaceID != wsID || card.Origin != "org:index":
 		err = fmt.Errorf("the card is %+v, want it for %s from org:index in workspace %s", card, botID, wsID)
 	case len(cardsOf(a.OrgBoard, issueID)) > 0:
 		err = fmt.Errorf("the organisation's board holds %+v for the Issue too", cardsOf(a.OrgBoard, issueID))
 	}
-	r.step("B 点开工：卡片在 B 自己的看板上、交给阿桂（来自组织的 Index），放在 acme/app 的工作区；组织的看板上没有这个 Issue 的卡片", err,
+	r.step("没人点开工：B 的主 Bot 审过方案代 B 开工（审的时候不算等 B）；卡片在 B 自己的看板上、交给阿桂（来自组织的 Index），放在 acme/app 的工作区；组织的看板上没有这个 Issue 的卡片", err,
 		fmt.Sprintf("%s %s %s %s", card.ID, card.Assignee, card.WorkspaceID, card.State))
 	if err != nil {
 		return
@@ -811,6 +868,15 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	toCode := func(marker, issueID, planText string) error {
 		if strings.Contains(planText, "bot:"+botID) {
 			return fmt.Errorf("the plan names 阿桂: %q", planText)
+		}
+		// B's Index was unsure of this plan: it waits for B, who starts it.
+		if err := waitFor(func() bool {
+			mu.Lock()
+			decided := startReviews[marker] != ""
+			mu.Unlock()
+			return decided && startable(marker)() && func() bool { row, _ := rowOf(marker); return !row.BotReviewing }()
+		}, 2*time.Minute); err != nil {
+			return fmt.Errorf("B's Index did not leave %s to B after its review: %w", marker, err)
 		}
 		if err := start(marker); err != nil {
 			return err

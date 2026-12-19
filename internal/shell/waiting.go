@@ -65,7 +65,9 @@ func (s *Shell) waitingPanel() []app.PanelTask {
 }
 
 func taskWaitsForChoice(t *app.PanelTask) bool {
-	return !t.Offline && !t.Restored && len(t.Actions) > 0 && (t.State == "waiting" || t.State == "awaiting_start")
+	// While the main bot reads a plan for 开工 (主 Bot 代审), it waits on the
+	// bot, not on the user: it comes back here only if the bot does not start it.
+	return !t.Offline && !t.Restored && !t.BotReviewing && len(t.Actions) > 0 && (t.State == "waiting" || t.State == "awaiting_start")
 }
 
 // PanelTasksChanged tells the user (a system notification while the window

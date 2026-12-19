@@ -52,6 +52,9 @@ type PanelTask struct {
 	// Deps are an orchestration task's dependencies, for this device's
 	// board only.
 	Deps *OrchDeps `json:"-"`
+	// BotReviewing is set while the main bot reads the plan of a task
+	// waiting for 开工 (主 Bot 代审): it does not wait on the person yet.
+	BotReviewing bool `json:"botReviewing,omitempty"`
 }
 
 type panelState struct {
@@ -60,6 +63,9 @@ type panelState struct {
 	// moved keeps, across a plugin's restart, when each of its tasks last
 	// changed: the new process pushes them again unchanged.
 	moved map[string]panelMoved
+	// reviewing are the tasks (plugin, id) whose plan the main bot is
+	// reading for 开工, reviewed the plans it read (startreview.go).
+	reviewing, reviewed map[string]bool
 }
 
 type panelMoved struct {
@@ -104,6 +110,11 @@ func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
 	a.panel.mu.Unlock()
 	a.savePanel()
 	a.panelChanged()
+	// A task come to wait for 开工 goes to the main bot first; the person
+	// hears of it only if the bot does not start it.
+	if a.reviewStart(plugin, t) {
+		return nil
+	}
 	if old != nil && t.ParentID == "" {
 		a.alertTransition(plugin, t.ID, old.State, t.State)
 	}
@@ -204,6 +215,11 @@ func (a *App) PanelTasks() []PanelTask {
 		for _, id := range rest {
 			out = append(out, *m[id])
 		}
+	}
+	a.panel.mu.Unlock()
+	a.panel.mu.Lock()
+	for i := range out {
+		out[i].BotReviewing = a.panel.reviewing[out[i].Plugin+"\x00"+out[i].ID]
 	}
 	a.panel.mu.Unlock()
 	for i := range out {
