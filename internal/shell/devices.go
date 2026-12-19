@@ -2013,7 +2013,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						if s.remote.authAdvancedOpen {
 							textField(c, pal, &s.remote.authClientID, btnM, true).Placeholder(tx("自定义 OAuth Client ID（可选，覆盖内置配置）"))
 							textField(c, pal, &s.remote.authToken, btnM, true).Placeholder(tx("或直接填入 Access Token / PAT（快速验证）")).Password()
-							if smallUsableButton(c, btnSecondary, tx("使用令牌验证并绑定"), !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "")).Clicked() && !s.remote.authBusy {
+							if login(smallUsableButton(c, btnSecondary, tx("使用令牌验证并绑定"), !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == ""))).Clicked() && !s.remote.authBusy {
 								s.runAccountBind(false)
 							}
 						}
@@ -2040,7 +2040,7 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 							clientIDPH = tx("企业微信 CorpID（扫码登录）")
 							browserBtnLabel = tx("企业微信扫码登录")
 						}
-						textField(c, pal, &s.remote.authClientID, btnM, true).Placeholder(clientIDPH)
+						textField(c, pal, &s.remote.authClientID, btnM, true).Label(clientIDPH).Placeholder(clientIDPH)
 						if s.remote.authProvider == auth.ProviderWeCom || s.remote.authProvider == auth.ProviderFeishu {
 							secPH := tx("飞书 App Secret（浏览器登录可选）")
 							if s.remote.authProvider == auth.ProviderWeCom {
@@ -2051,12 +2051,12 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 						if s.remote.authProvider == auth.ProviderWeCom {
 							textField(c, pal, &s.remote.authAgentID, btnM, true).Placeholder(tx("企业微信 AgentID（扫码登录）"))
 						}
-						textField(c, pal, &s.remote.authToken, btnM, true).Placeholder(tokenPH).Password()
+						textField(c, pal, &s.remote.authToken, btnM, true).Label(tokenPH).Placeholder(tokenPH).Password()
 						ui.Row(c).Gap(8).Children(func() {
 							if login(usableButton(c, btnPrimary, browserBtnLabel, !(s.remote.authBusy || strings.TrimSpace(s.remote.authClientID) == ""))).Clicked() && !s.remote.authBusy {
 								s.runAccountBind(true)
 							}
-							if smallUsableButton(c, btnSecondary, tx("验证令牌并绑定"), !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == "")).Clicked() && !s.remote.authBusy {
+							if login(smallUsableButton(c, btnSecondary, tx("验证令牌并绑定"), !(s.remote.authBusy || strings.TrimSpace(s.remote.authToken) == ""))).Clicked() && !s.remote.authBusy {
 								s.runAccountBind(false)
 							}
 						})

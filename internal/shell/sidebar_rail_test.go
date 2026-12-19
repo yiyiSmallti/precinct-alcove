@@ -139,7 +139,11 @@ func TestRailBadgeSurvivesTheFold(t *testing.T) {
 	if page != PageWaiting {
 		t.Errorf("the count opened %s", page)
 	}
-	changeInterface(s, func(o *app.InterfaceOptions) { o.HiddenNav = []string{navBoard} })
+	// In the window only: saved, the settings load the workspaces again, and
+	// the one this test made up is not on disk.
+	s.mu.Lock()
+	s.settings.Interface.HiddenNav = []string{navBoard}
+	s.mu.Unlock()
 	tt.Frame()
 	if _, ok := tt.Find("查看 1 件待处理事项"); ok {
 		t.Error("看板 put away still shows")

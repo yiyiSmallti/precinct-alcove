@@ -26,8 +26,14 @@ func mergeConflict(t *testing.T, s *Shell, tt *ui.Tester) (*wsView, string) {
 	run("switch", "main")
 	write("ours\n")
 	run("commit", "-am", "ours")
-	if err := exec.Command("git", "-C", dir, "merge", "theirs").Run(); err == nil {
+	// A name of its own: without one, a computer with no git identity refuses
+	// the merge before it conflicts.
+	out, err := exec.Command("git", "-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "merge", "theirs").CombinedOutput()
+	if err == nil {
 		t.Fatal("the merge did not conflict")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "MERGE_HEAD")); err != nil {
+		t.Fatalf("the merge did not start: %s", out)
 	}
 	v := openWorkspace(s, "rt-source")
 	s.mu.Lock()
