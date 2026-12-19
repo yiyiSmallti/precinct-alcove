@@ -1812,7 +1812,7 @@ func (a *App) pluginSkillDirs(prof string, coding bool) (string, error) {
 // A coding task's executor also gets pstack's whatever the profile (ADR
 // 0011 决定 7): Mason's brief starts with its /poteto-mode, in an
 // organisation workspace too, while the organisation's other tasks keep
-// their own list.
+// their own list. So does the brain of a bot that gives out coding work.
 func (a *App) pluginSkillDirList(prof string, warn, coding bool) ([]string, error) {
 	recs, err := a.Plugins.List() // sorted by plugin name
 	if err != nil {
@@ -2220,6 +2220,9 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	if owner == "" {
 		// A bot's brain runs on the model its owner picked for it.
 		rc.botModel = a.botModelForDir(cwd)
+	}
+	if a.givesOutCode(cwd) {
+		ctx = withCodingTask(ctx)
 	}
 	if w, werr := a.Workspaces.ByDir(cwd); werr == nil && w != nil {
 		projectEnv, tuning, serr := a.projectSecretLaunch(ctx, w.ID)

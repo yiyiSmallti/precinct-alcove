@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -45,8 +46,9 @@ const pstackPlugin = "@precinct/pstack"
 
 type codingTaskKey struct{}
 
-// withCodingTask marks a launch as a coding task's executor's, which gets
-// pstack's skills whatever the workspace's profile.
+// withCodingTask marks a launch as a coding task's executor's, or the brain
+// of a bot that gives out coding work (givesOutCode), which gets pstack's
+// skills whatever the profile.
 func withCodingTask(ctx context.Context) context.Context {
 	return context.WithValue(ctx, codingTaskKey{}, true)
 }
@@ -54,6 +56,26 @@ func withCodingTask(ctx context.Context) context.Context {
 func codingTask(ctx context.Context) bool {
 	v, _ := ctx.Value(codingTaskKey{}).(bool)
 	return v
+}
+
+// givesOutCode reports whether the bot whose folder dir is gives out coding
+// work: its hands run executors (each a coding task, see withTask) or it
+// may give cards to 编码. Its brain then gets pstack as those executors do,
+// so the owner can ask it for /poteto-mode; the organisation's bots count
+// too, 编码's instance there among them.
+func (a *App) givesOutCode(dir string) bool {
+	if a.Bots == nil {
+		return false
+	}
+	list, _ := a.Bots.List()
+	list = append(list, a.orgLocalBots(a.botPolicy())...)
+	dir = filepath.Clean(dir)
+	for _, b := range list {
+		if b.Dir != "" && filepath.Clean(b.Dir) == dir {
+			return len(b.Hands.Executors) > 0 || b.CanAssign("code")
+		}
+	}
+	return false
 }
 
 // withTask carries a task's permission tier and coding-task flag onto the

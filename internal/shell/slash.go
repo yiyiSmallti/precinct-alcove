@@ -39,6 +39,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -221,14 +222,7 @@ type runtimeSlash struct {
 // (a worktree, a session layer) and the skills there; a window mirroring
 // another device asks that one.
 func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
-	if s.slashes == nil {
-		s.slashes = map[*string]*runtimeSlash{}
-	}
-	st := s.slashes[input]
-	if st == nil {
-		st = &runtimeSlash{}
-		s.slashes[input] = st
-	}
+	st := s.slashFor(input)
 	none := func() {
 		st.open = false
 		dropSlash(input)
@@ -262,24 +256,32 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 		none()
 		return
 	}
-	key := strings.Join([]string{s.remote.activeID, v.ws.ID, sid, kind}, "\x00")
+	wsID := v.ws.ID
+	s.readSlash(c, pal, input, st, strings.Join([]string{s.remote.activeID, wsID, sid, kind}, "\x00"), func() ([]termsess.Command, string) {
+		if rc != nil {
+			return remoteCommands(rc, wsID, sid, kind)
+		}
+		return s.App.RuntimeCommands(wsID, sid, kind), ""
+	}, func(list []termsess.Command) []termsess.Command { return s.chatCommands(v, tk, list) })
+}
+
+// readSlash draws input's 「/」 menu from st, reading its commands anew in
+// the background (read) each time the menu opens for key; shape, on the UI
+// thread, makes the list the menu shows of what was read.
+func (s *Shell) readSlash(c *ui.Context, pal *palette, input *string, st *runtimeSlash, key string, read func() ([]termsess.Command, string), shape func([]termsess.Command) []termsess.Command) {
 	if st.key != key {
 		st.key, st.list, st.err, st.open = key, nil, "", false
 	}
 	if !st.open {
 		st.open, st.loading = true, true
-		wsID := v.ws.ID
 		go func() {
-			var list []termsess.Command
-			why := ""
-			if rc != nil {
-				list, why = remoteCommands(rc, wsID, sid, kind)
-			} else {
-				list = s.App.RuntimeCommands(wsID, sid, kind)
-			}
+			list, why := read()
 			s.post(func() {
 				if st.key == key {
-					st.list, st.loading, st.err = s.chatCommands(v, tk, list), false, why
+					if shape != nil {
+						list = shape(list)
+					}
+					st.list, st.loading, st.err = list, false, why
 				}
 			})
 		}()
@@ -290,6 +292,35 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 		return st.list, st.err
 	})
+}
+
+// slashFor is input's 「/」 menu state, made on first use.
+func (s *Shell) slashFor(input *string) *runtimeSlash {
+	if s.slashes == nil {
+		s.slashes = map[*string]*runtimeSlash{}
+	}
+	st := s.slashes[input]
+	if st == nil {
+		st = &runtimeSlash{}
+		s.slashes[input] = st
+	}
+	return st
+}
+
+// botSlashMenu is the 「/」 menu of a bot's box: the skills a `/name` loads
+// into its brain's turn (App.BotCommands). Only the device the brain runs
+// on can tell them, so a bot whose home is another device, and a window
+// mirroring another device, have none.
+func (s *Shell) botSlashMenu(c *ui.Context, pal *palette, ct app.Contact, input *string) {
+	st := s.slashFor(input)
+	if !slashTyped(*input) || s.App == nil || s.isRemote() || ct.Home != s.App.Identity.ID || ct.Status == "disabled" {
+		st.open = false
+		dropSlash(input)
+		return
+	}
+	s.readSlash(c, pal, input, st, "bot\x00"+ct.Home+"\x00"+ct.ID, func() ([]termsess.Command, string) {
+		return s.App.BotCommands(ct.Home, ct.ID), ""
+	}, nil)
 }
 
 // remoteCommands asks the device rc is connected to for a task's 「/」
