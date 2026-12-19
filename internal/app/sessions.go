@@ -416,13 +416,17 @@ func lastAnswer(v *events.Session) (text, failed string) {
 }
 
 // cancelForPlugin cancels the plugin session's running turn (and drops what
-// is queued). A session that is not running is fine.
+// is queued). A session that is not running is fine, also once the plugin
+// may no longer run it: refusing would have it ask again for ever.
 func (a *App) cancelForPlugin(ctx context.Context, plugin, wsID, sessionID string) (bool, error) {
 	// A task another device runs is stopped there (ADR 0019).
 	if cancelled, ok, err := a.dispatchedCancel(ctx, plugin, wsID, sessionID); ok {
 		return cancelled, err
 	}
 	if _, _, err := a.mayRun(plugin, wsID, sessionID); err != nil {
+		if taskOf(plugin, sessionID) && !a.taskRunning(sessionID) && !a.TaskQueued(wsID, sessionID) {
+			return false, nil
+		}
 		return false, err
 	}
 	removed := a.queueCancel(queueSession{plugin: plugin, ws: wsID, session: sessionID})
