@@ -142,6 +142,10 @@ func (s *Store) saveModelInfo(id string, models map[string]remoteModelInfo, chat
 			changed = true
 		}
 	}
+	if all[i].ReportedTotal != len(models) {
+		all[i].ReportedTotal = len(models)
+		changed = true
+	}
 	if !maps.Equal(all[i].ReportedContext, windows) {
 		all[i].ReportedContext = windows
 		changed = true

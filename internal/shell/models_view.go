@@ -67,19 +67,21 @@ func (s *Shell) modelSettings(c *ui.Context, pal *palette) {
 			}
 		}
 	}
-	for i, cr := range s.orderedCreds() {
-		title := ""
-		if i == 0 {
-			title = tx("已连接的服务")
-		}
-		lit := cr.ID == s.prefs.addedCred
-		ui.Column(c).Key(cr.ID).Children(func() {
-			settingsGroup(c, pal, title, func() { s.serviceBox(c, pal, cr, lit) })
+	if len(s.creds) == 0 {
+		// Nothing connected: the services to add are the page.
+		add := ui.Column(c).Key("model:add")
+		traceSetting("group", "model:add", tx("添加服务"))
+		revealSetting(c, pal, add, "model:add")
+		add.Children(func() {
+			settingsGroup(c, pal, tx("添加服务"), func() { s.addServiceBody(c, pal) })
 		})
+	} else {
+		s.defaultModelSettings(c, pal)
+		s.connectedServices(c, pal)
 	}
-	s.addService(c, pal)
 	s.webSearchSettings(c, pal)
 	s.modelAdvancedSettings(c, pal)
+	s.modelsDialog(c, pal)
 }
 
 func (s *Shell) modelAdvancedSettings(c *ui.Context, pal *palette) {
@@ -88,13 +90,7 @@ func (s *Shell) modelAdvancedSettings(c *ui.Context, pal *palette) {
 	if cp.Off {
 		summary = tx("自动压缩已关闭")
 	}
-	if s.settings.ToolModel.Model != "" {
-		summary = tx("工具模型：") + s.modelTitle(s.settings.ToolModel.Model) + " · " + summary
-	}
 	s.collapsibleGroup(c, pal, "model:advanced", tx("高级设置"), summary, false, func() {
-		if len(s.creds) > 0 {
-			s.toolModelRows(c, pal)
-		}
 		s.compactionRows(c, pal)
 		s.effortStyleRow(c, pal)
 	})
@@ -163,12 +159,56 @@ func (s *Shell) toolChoices(def *credentials.Credential) []toolChoice {
 	return out
 }
 
-// toolModelSettings is the model plugins' background work runs on, such
-// as the daily bot's tidying and learning.
-func (s *Shell) toolModelSettings(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, tx("工具模型"), func() {
+// defaultModelSettings are the two models work runs on, picked in one place
+// whatever the number of services: what new tasks use, and what plugins'
+// background work (the daily bot's tidying and learning) uses.
+func (s *Shell) defaultModelSettings(c *ui.Context, pal *palette) {
+	settingsGroup(c, pal, tx("默认模型"), func() {
+		prefRow(c, pal, tx("新任务用的模型"), "", func() {
+			curID, curModel := s.runChoice()
+			text := s.credLabel(curID) + " · " + s.modelTitle(curModel)
+			menuButton(c, pal, "default-model", text, tx("新任务用的模型"), func(mn *ui.Menu) {
+				for _, cr := range s.orderedCreds() {
+					s.serviceMenu(mn, cr, credentials.EnabledModels(cr), curID, curModel, s.switchModel)
+				}
+			})
+		})
 		s.toolModelRows(c, pal)
 	})
+}
+
+// serviceMenu lists models of a service in a menu: in a submenu of the
+// service's name, or straight in the menu when it is the only service.
+func (s *Shell) serviceMenu(mn *ui.Menu, cr credentials.Credential, models []string, curID, curModel string, pick func(id, model string)) {
+	if len(models) == 0 {
+		return
+	}
+	infos := make(map[string]catalog.Model, len(models))
+	for _, model := range models {
+		infos[model] = s.App.ModelInfo(cr, model)
+	}
+	names := modelNames(infos)
+	items := func(m *ui.Menu) {
+		for _, model := range models {
+			on := cr.ID == curID && model == curModel
+			if m.Item(names[model]).Radio(on).Chosen() && !on {
+				pick(cr.ID, model)
+			}
+		}
+	}
+	if len(s.creds) == 1 {
+		items(mn)
+		return
+	}
+	label := cr.Label
+	for _, other := range s.creds {
+		// Two services of one name are told apart by what they are.
+		if other.ID != cr.ID && other.Label == cr.Label {
+			label += "（" + s.serviceKind(cr) + "）"
+			break
+		}
+	}
+	mn.Submenu(label, items)
 }
 
 func (s *Shell) toolModelRows(c *ui.Context, pal *palette) {
@@ -176,25 +216,35 @@ func (s *Shell) toolModelRows(c *ui.Context, pal *palette) {
 	def := s.defaultCred()
 	cur := s.settings.ToolModel
 	prefRow(c, pal, tx("后台活用的模型"), "", func() {
-		choices := s.toolChoices(def)
-		var options []string
-		pick := choices[0].label
-		for _, ch := range choices {
-			options = append(options, ch.label)
-			if ch.tm == cur {
-				pick = ch.label
+		same := tx("和对话相同（默认）")
+		text := same
+		if cur.Model != "" {
+			text = s.modelTitle(cur.Model)
+			if label := s.credLabel(cur.Credential); label != "" {
+				text = label + " · " + text
 			}
 		}
-		if ui.Select(c, &pick, options).Label(tx("工具模型")).Width(240).Changed() {
-			for _, ch := range choices {
-				if ch.label == pick {
-					st := s.settings
-					st.ToolModel = ch.tm
-					s.saveSettings(st)
-					break
+		pick := func(id, model string) {
+			st := s.settings
+			st.ToolModel = app.ToolModel{Credential: id, Model: model}
+			s.saveSettings(st)
+		}
+		menuButton(c, pal, "tool-model", text, tx("后台活用的模型"), func(mn *ui.Menu) {
+			if mn.Item(same).Radio(cur.Model == "").Chosen() && cur.Model != "" {
+				pick("", "")
+			}
+			mn.Separator()
+			for _, cr := range s.orderedCreds() {
+				if def != nil && app.ToolConflict(*def, cr) {
+					continue
 				}
+				models := credentials.EnabledModels(cr)
+				if cr.Provider == credentials.Custom {
+					models = []string{credentials.ModelOf(cr)}
+				}
+				s.serviceMenu(mn, cr, models, cur.Credential, cur.Model, pick)
 			}
-		}
+		})
 	})
 	// A choice the default credential no longer allows (it changed to
 	// another credential of the same service) is kept, unused.
@@ -246,115 +296,191 @@ func (s *Shell) credMoreMenu(c *ui.Context, pal *palette, cr credentials.Credent
 	})
 }
 
-// serviceBox is one connected service: its name, the picker of its models
-// when open, and the models it switches between, each with its context cap.
-// lit is the service just added, marked with a tag (the card itself is not
-// tinted, which swallowed the row's own colors).
-func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credential, lit bool) {
-	t := c.Theme()
-	curID, curModel := s.runChoice()
+// servicesSearchable is how many connected services it takes for the list
+// to get a search field.
+const servicesSearchable = 6
+
+// connectedServices lists the services connected, a line each; their models
+// are in a dialog of their own (modelsDialog). Adding one starts at the list's name, in reach
+// however long the list is.
+func (s *Shell) connectedServices(c *ui.Context, pal *palette) {
+	adding := s.form.open || s.isSectionOpen("model:add", false)
+	settingsGroupWith(c, pal, tx("已连接的服务"), func() {
+		traceSetting("group", "model:add", tx("添加服务"))
+		label := tx("添加服务")
+		if adding {
+			label = tx("收起")
+		}
+		b := usableButton(c, btnSecondary, label, !s.form.saving).Key("model:add")
+		revealSetting(c, pal, b, "model:add")
+		if b.Clicked() && !s.form.saving {
+			if adding {
+				s.dropForm()
+			}
+			s.setSectionOpen("model:add", !adding)
+		}
+	}, func() {
+		if adding {
+			s.addServiceBody(c, pal)
+		}
+		if label := s.credLabel(s.prefs.addedCred); label != "" {
+			ui.Row(c).Key("added").Padding(8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icCheck).Size(14, 14).TextColor(pal.done)
+				ui.Text(c, tx("已连接「")+label+"」").FontSize(12.5).TextColor(pal.done)
+			})
+		}
+		query := ""
+		if len(s.creds) > servicesSearchable {
+			ui.Column(c).Key("service-search").Padding(12, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.SearchField(c, &s.prefs.serviceQuery).Label(tx("搜索服务或模型")).Placeholder(tx("搜索服务或模型"))
+			})
+			query = strings.ToLower(strings.TrimSpace(s.prefs.serviceQuery))
+		}
+		found := false
+		for _, cr := range s.orderedCreds() {
+			models, ok := s.serviceMatch(cr, query)
+			// One asked about stays, whatever is searched.
+			if !ok && !s.danger.waiting("cred:"+cr.ID) {
+				continue
+			}
+			found = true
+			ui.Column(c).Key(cr.ID).Children(func() {
+				s.serviceBox(c, pal, cr, models, cr.ID == s.prefs.addedCred)
+			})
+		}
+		if !found {
+			ui.Text(c, tx("没有找到「")+strings.TrimSpace(s.prefs.serviceQuery)+tx("」")).FontSize(12.5).TextColor(c.Theme().TextMuted).Padding(16, 0)
+		}
+	})
+}
+
+// serviceKind is what a service is, for telling it from others: its
+// provider, and where it is when that is the user's own address.
+func (s *Shell) serviceKind(cr credentials.Credential) string {
 	p, _ := credentials.ProviderOf(cr.Provider)
-	pick := s.picks[cr.ID]
-	ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, cr.Label).FontSize(13).FontWeight(600).SingleLine()
+	kind := tx(p.Name)
+	if cr.BaseURL != "" {
+		kind += " · " + hostOf(cr.BaseURL)
+	}
+	return kind
+}
+
+// serviceMatch reports whether cr answers the search q, by its own name or
+// by its models'; models are those the search named, nil when it named the
+// service or nothing was searched.
+func (s *Shell) serviceMatch(cr credentials.Credential, q string) (models []string, ok bool) {
+	if q == "" || strings.Contains(strings.ToLower(cr.Label+" "+s.serviceKind(cr)), q) {
+		return nil, true
+	}
+	for _, model := range credentials.EnabledModels(cr) {
+		if strings.Contains(strings.ToLower(model+" "+s.modelTitle(model)), q) {
+			models = append(models, model)
+		}
+	}
+	return models, len(models) > 0
+}
+
+// serviceBox is one connected service: its name, what it is, how many
+// models it has and how many are picked, and the way to manage them. found
+// are the models a search named, said in place of the counts. lit is the
+// service just added, marked with a tag.
+func (s *Shell) serviceBox(c *ui.Context, pal *palette, cr credentials.Credential, found []string, lit bool) {
+	t := c.Theme()
+	curID, _ := s.runChoice()
+	ui.Row(c).Key("head").MinHeight(52).Padding(8, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				ui.Text(c, cr.Label).FontSize(13).FontWeight(600).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if curID == cr.ID {
+					tag(c, pal, tx("默认"))
+				}
 				if lit {
 					markTag(c, pal, t.Accent, tx("刚连接"))
 				}
 			})
-			sub := tx(p.Name)
-			if cr.BaseURL != "" {
-				sub += " · " + hostOf(cr.BaseURL)
+			sub := modelCounts(cr)
+			if len(found) > 0 {
+				names := make([]string, len(found))
+				for i, model := range found {
+					names[i] = s.modelTitle(model)
+				}
+				sub = strings.Join(names, "、")
 			}
-			ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			if kind := s.serviceKind(cr); kind != cr.Label {
+				sub = kind + " · " + sub
+			}
+			ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 		})
-		if pick != nil {
-			if usableButton(c, btnGhost, tx("取消"), !pick.saving).Clicked() {
-				delete(s.picks, cr.ID)
-			}
-			if usableButton(c, btnSecondary, tx("保存"), len(pick.picked) > 0 && !pick.saving).Clicked() {
-				s.savePick(cr, pick)
-			}
-		} else if button(c, btnSecondary, tx("管理模型")).Clicked() {
+		if button(c, btnSecondary, tx("管理模型")).Clicked() {
 			s.openPick(cr)
 		}
 		s.credMoreMenu(c, pal, cr)
 	})
-	if pick != nil {
-		ui.Column(c).Key("pick").Children(func() { s.modelPicker(c, pal, cr, pick) })
-		if cr.Provider == credentials.Custom || pick.filter != "" {
-			return
+}
+
+// modelCounts is how many models a service has and how many of them are
+// picked; only the picked while it has given no list.
+func modelCounts(cr credentials.Credential) string {
+	picked := len(credentials.EnabledModels(cr))
+	total := cr.ReportedTotal
+	if total == 0 {
+		total = len(cr.ReportedModels)
+	}
+	if total == 0 {
+		return fmt.Sprintf(tx("已选 %d 个"), picked)
+	}
+	// A model typed in may not be on the service's list.
+	return fmt.Sprintf(tx("共 %d 个模型 · 已选 %d 个"), max(total, picked), picked)
+}
+
+// modelsDialog is 管理模型 of the service whose picker is open: its models to
+// tick, each with its context cap and efforts, stored together by 保存.
+func (s *Shell) modelsDialog(c *ui.Context, pal *palette) {
+	var cr credentials.Credential
+	var pick *modelPick
+	for _, x := range s.creds {
+		if m := s.picks[x.ID]; m != nil {
+			cr, pick = x, m
+			break
 		}
 	}
-	enabled := credentials.EnabledModels(cr)
-	infos := make(map[string]catalog.Model, len(enabled))
-	for _, model := range enabled {
-		infos[model] = s.App.ModelInfo(cr, model)
+	if pick == nil {
+		return
 	}
-	names := modelNames(infos)
-	for _, model := range enabled {
-		current := curID == cr.ID && curModel == model
-		m := infos[model]
-		cfgKey := "mcfg:" + cr.ID + "/" + model
-		cfgOpen := s.isSectionOpen(cfgKey, false)
-		ui.Column(c).Key("m:"+model).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			// The row is the choice: a click on it makes the model the one in
-			// use, and the one in use says so with a 默认 tag by its name, not
-			// a button that looks as if it could still be pressed.
-			row := ui.Row(c).Key("use:"+model).Padding(8, 0).Gap(8).AlignItems(ui.Center).Transition(fade)
-			if current {
-				row.Label(tx("正在使用 ") + names[model]).Tooltip(tx("新任务用这个模型"))
-			} else {
-				row.Cursor(ui.CursorPointer).Focusable().Label(tx("使用 ") + names[model]).Tooltip(tx("点击改用这个模型"))
+	open := true
+	title := tx("管理模型")
+	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
+		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
+		// One height whatever the search leaves: the panel does not jump
+		// under the typing.
+		floatSurface(c, pal, panel.Key("models:"+cr.ID).Width(600).MaxWidthPercent(92).Height(640).MaxHeightPercent(90)).Clip().Label(title)
+		ui.Column(c).Padding(16, 20, 12).Gap(2).Shrink(0).Children(func() {
+			heading(c, title, headingCard)
+			sub := cr.Label
+			if kind := s.serviceKind(cr); kind != cr.Label {
+				sub += " · " + kind
 			}
-			cfgClicked := false
-			// The row's gear shows under the pointer, on the focus, and while
-			// its drawer is open: a gear on every row is a column of noise.
-			gear := cfgOpen || row.Hovered() || row.FocusWithin()
-			row.Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-						// The row stands on the page's edges: the pointer tints
-						// its name, as a fold's, instead of filling behind it.
-						name := ui.Text(c, names[model]).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-						if !current && (row.Hovered() || row.FocusVisible()) {
-							name.TextColor(pal.link)
-						}
-						if current {
-							tag(c, pal, tx("默认"))
-						}
-					})
-					meta := tx("上下文 ") + tokens(m.Context)
-					if len(m.Efforts) > 0 {
-						var names []string
-						for _, e := range m.Efforts {
-							names = append(names, effortName(e))
-						}
-						meta += tx(" · 思考：") + strings.Join(names, "/")
-					}
-					ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine()
-				})
-				cfg := iconButton(c, pal, icGear, tx("调整上下文与思考强度"), cfgOpen).Key("cfg:" + model)
-				if !gear {
-					cfg.Opacity(0)
-				}
-				if cfg.Clicked() {
-					cfgClicked = true
-					s.setSectionOpen(cfgKey, !cfgOpen)
-				}
-			})
-			if !current && !cfgClicked && row.Clicked() {
-				s.switchModel(cr.ID, model)
+			ui.Text(c, sub).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
+		})
+		s.modelPicker(c, pal, cr, pick)
+		ui.Row(c).Shrink(0).Padding(12, 20).Gap(8).AlignItems(ui.Center).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+			if usableButton(c, btnSecondary, tx("取消"), !pick.saving).Clicked() {
+				open = false
 			}
-			if cfgOpen {
-				s.modelTuningDrawer(c, pal, cr, m)
+			if usableButton(c, btnPrimary, tx("保存"), len(pick.picked) > 0 && !pick.saving).Clicked() {
+				s.savePick(cr, pick)
 			}
 		})
+	})
+	if !open && !pick.saving && s.picks[cr.ID] == pick {
+		delete(s.picks, cr.ID)
+		c.Invalidate()
 	}
 }
 
-func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Credential, m catalog.Model) {
+// modelTuningDrawer is a model's context cap and efforts, edited in pick; cr
+// is the credential as edited so far.
+func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Credential, pick *modelPick, m catalog.Model) {
 	t := c.Theme()
 	_, customOverride := cr.Efforts[m.ID]
 	_, reported := cr.ReportedEfforts[m.ID]
@@ -368,7 +494,7 @@ func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Cr
 	ui.Column(c).Padding(8, 12, 12).Margin(0, 0, 8).Radius(radL).Gap(8).Background(pal.code.Alpha(0.55)).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx("上下文上限")).FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0)
-			s.contextSelect(c, cr, m)
+			contextSelect(c, cr, pick, m)
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, tx("思考强度")).FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0).Padding(4, 0, 0)
@@ -383,7 +509,10 @@ func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Cr
 									next = append(next, e)
 								}
 							}
-							s.setModelEfforts(cr.ID, m.ID, next, false)
+							if pick.efforts == nil {
+								pick.efforts = map[string][]string{}
+							}
+							pick.efforts[m.ID] = next
 						}
 					}
 				})
@@ -391,7 +520,7 @@ func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Cr
 					ui.Text(c, source).FontSize(11.5).TextColor(pal.subtle)
 					if customOverride {
 						if smallButton(c, btnGhost, tx("恢复自动")).Key("reset-eff:" + m.ID).Clicked() {
-							s.setModelEfforts(cr.ID, m.ID, nil, true)
+							delete(pick.efforts, m.ID)
 						}
 					}
 				})
@@ -415,17 +544,20 @@ func sizeName(m catalog.Model, n int) string {
 
 // contextSelect sets how much context a conversation of m gets before it
 // is compacted (app.ContextSizes).
-func (s *Shell) contextSelect(c *ui.Context, cr credentials.Credential, m catalog.Model) {
+func contextSelect(c *ui.Context, cr credentials.Credential, pick *modelPick, m catalog.Model) {
 	sizes, cur := app.ContextSizes(cr, m)
 	var options []string
 	for _, n := range sizes {
 		options = append(options, sizeName(m, n))
 	}
-	pick := sizeName(m, cur)
-	if ui.Select(c, &pick, options).Label(tx("上下文上限")).Width(132).Shrink(0).Changed() {
+	name := sizeName(m, cur)
+	if ui.Select(c, &name, options).Label(tx("上下文上限")).Width(132).Shrink(0).Changed() {
 		for _, n := range sizes {
-			if sizeName(m, n) == pick {
-				s.setContext(cr.ID, m.ID, n)
+			if sizeName(m, n) == name {
+				if pick.context == nil {
+					pick.context = map[string]int{}
+				}
+				pick.context[m.ID] = n
 			}
 		}
 	}
@@ -445,59 +577,48 @@ func tokens(n int) string {
 	return fmt.Sprint(n)
 }
 
-// addService lists the services to connect; collapsed when the user already
-// has at least one connected service (unless a form is currently open).
-func (s *Shell) addService(c *ui.Context, pal *palette) {
+// addServiceBody lists the services to connect, or the form of the one
+// picked.
+func (s *Shell) addServiceBody(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	f := &s.form
-	defOpen := len(s.creds) == 0 || f.open
-	s.collapsibleGroup(c, pal, "model:add", tx("添加服务"), tx("选一家服务商"), defOpen, func() {
-		// The service comes first, then its fields. With one picked, the
-		// service chips fold into that one line, so the fields and the
-		// form's buttons stay in view under it.
-		if p, ok := providerNamed(f.provider); f.open && ok {
-			ui.Column(c).Key("form:" + p.ID).Children(func() {
-				ui.Row(c).Padding(12, 0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx("连接 ")+tx(p.Name)).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					if smallUsableButton(c, btnSecondary, tx("换服务商"), !f.saving).Clicked() && !f.saving {
-						s.dropForm()
+	// The service comes first, then its fields. With one picked, the
+	// service chips fold into that one line, so the fields and the
+	// form's buttons stay in view under it.
+	if p, ok := providerNamed(f.provider); f.open && ok {
+		ui.Column(c).Key("form:" + p.ID).Children(func() {
+			ui.Row(c).Padding(12, 0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx("连接 ")+tx(p.Name)).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if smallUsableButton(c, btnSecondary, tx("换服务商"), !f.saving).Clicked() && !f.saving {
+					s.dropForm()
+				}
+			})
+			s.credentialForm(c, pal, p)
+		})
+		return
+	}
+	ui.Column(c).Padding(12, 0, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		for _, g := range providerGroups {
+			ui.Row(c).Key(g.title).Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, tx(g.title)).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(4, 0, 0)
+				ui.Row(c).Gap(4).Wrap().Grow(1).MinWidth(0).Children(func() {
+					for _, id := range g.ids {
+						if id == credentials.ChatGPT && s.isRemote() {
+							continue
+						}
+						p, ok := credentials.ProviderOf(id)
+						if !ok {
+							continue
+						}
+						if serviceChip(c, pal, tx(p.Name), false) {
+							s.dropForm()
+							s.formGen++
+							s.form = credForm{provider: p.Name, open: true, protocol: credentials.Protocols[0].Name, gen: s.formGen}
+						}
 					}
 				})
-				s.credentialForm(c, pal, p)
 			})
-			return
 		}
-		ui.Column(c).Padding(12, 0, 16).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			for _, g := range providerGroups {
-				ui.Row(c).Key(g.title).Gap(8).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, tx(g.title)).FontSize(11.5).TextColor(pal.subtle).Width(72).Shrink(0).Padding(4, 0, 0)
-					ui.Row(c).Gap(4).Wrap().Grow(1).MinWidth(0).Children(func() {
-						for _, id := range g.ids {
-							if id == credentials.ChatGPT && s.isRemote() {
-								continue
-							}
-							p, ok := credentials.ProviderOf(id)
-							if !ok {
-								continue
-							}
-							if serviceChip(c, pal, tx(p.Name), false) {
-								s.dropForm()
-								s.formGen++
-								s.form = credForm{provider: p.Name, open: true, protocol: credentials.Protocols[0].Name, gen: s.formGen}
-							}
-						}
-					})
-				})
-			}
-			if s.prefs.addedCred != "" {
-				if label := s.credLabel(s.prefs.addedCred); label != "" {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icCheck).Size(14, 14).TextColor(pal.done)
-						ui.Text(c, tx("已连接「")+label+"」").FontSize(12.5).TextColor(pal.done)
-					})
-				}
-			}
-		})
 	})
 }
 
@@ -718,11 +839,12 @@ func (f *credForm) missing(custom bool) []string {
 }
 
 // modelPicker lists a credential's models to tick: the service's list
-// when it gives one, and any model name typed in.
+// when it gives one, and any model name typed in. The list scrolls under
+// its search.
 func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credential, m *modelPick) {
 	t := c.Theme()
-	ui.Column(c).Padding(12, 0).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Padding(0, 20, 12).Gap(8).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).MinHeight(28).Gap(8).AlignItems(ui.Center).Children(func() {
 			status, col := fmt.Sprintf(tx("已选 %d 个"), len(m.picked)), t.TextMuted
 			switch {
 			case m.fetching:
@@ -757,53 +879,118 @@ func (s *Shell) modelPicker(c *ui.Context, pal *palette, cr credentials.Credenti
 				ui.Spinner(c)
 			}
 		})
-		if m.saving {
-			return
-		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			in := textField(c, pal, &m.filter, btnM, true).Grow(1).MinWidth(0).Placeholder(tx("搜索模型，或填写完整模型名"))
+			in := textField(c, pal, &m.filter, btnM, !m.saving).Grow(1).MinWidth(0).Placeholder(tx("搜索模型，或填写完整模型名"))
 			name := strings.TrimSpace(m.filter)
 			add := usableButton(c, btnSecondary, tx("添加模型"), name != "" && !m.has(name)).Clicked()
 			if (in.Submitted() || add) && name != "" {
 				if !m.has(name) {
 					m.toggle(name)
 				}
+				if !slices.Contains(m.first, name) && !slices.Contains(m.remote, name) {
+					m.first = append([]string{name}, m.first...)
+				}
 				m.filter = ""
 			}
 		})
-		typed := strings.TrimSpace(m.filter)
-		// Ticked ones first, in the order ticked, then the service's.
-		all := append([]string(nil), m.picked...)
-		for _, id := range m.remote {
-			if !m.has(id) {
-				all = append(all, id)
+	})
+	typed := strings.TrimSpace(m.filter)
+	// The ones in use first, then the service's, in places a tick does not
+	// change.
+	var shown []string
+	listed := map[string]bool{}
+	for _, list := range [][]string{m.first, m.picked, m.remote} {
+		for _, id := range list {
+			if listed[id] {
+				continue
 			}
-		}
-		var shown []string
-		for _, id := range all {
-			if typed == "" || strings.Contains(strings.ToLower(id), strings.ToLower(typed)) {
+			listed[id] = true
+			if typed == "" || strings.Contains(strings.ToLower(id+" "+s.modelTitle(id)), strings.ToLower(typed)) {
 				shown = append(shown, id)
 			}
 		}
-		const most = 120
-		more := 0
-		if len(shown) > most {
-			more, shown = len(shown)-most, shown[:most]
-		}
-		ui.Row(c).Gap(4).Wrap().Children(func() {
+	}
+	const most = 120
+	more := 0
+	if len(shown) > most {
+		more, shown = len(shown)-most, shown[:most]
+	}
+	// The credential as it would be saved, for what the rows say.
+	cr.Context, cr.Efforts = m.context, m.efforts
+	curID, curModel := s.runChoice()
+	ui.Scroll(c).Key("models").Grow(1).Basis(0).MinHeight(0).Children(func() {
+		ui.Column(c).Padding(0, 20, 12).Children(func() {
 			for _, id := range shown {
-				if pickChip(c, pal, id, m.has(id)) {
-					m.toggle(id)
-				}
+				s.modelPickRow(c, pal, cr, m, id, curID == cr.ID && curModel == id)
+			}
+			if len(shown) == 0 && typed != "" {
+				ui.Text(c, tx("没有匹配项，可添加完整模型名后保存。")).FontSize(12).TextColor(t.TextMuted).Padding(16, 0)
+			}
+			if more > 0 {
+				ui.Text(c, fmt.Sprintf(tx("还有 %d 个，输入关键词筛选。"), more)).FontSize(11.5).TextColor(pal.subtle).Padding(12, 0)
 			}
 		})
-		if len(shown) == 0 && typed != "" {
-			ui.Text(c, tx("没有匹配项，可添加完整模型名后保存。")).FontSize(12).TextColor(t.TextMuted)
-		}
-		if more > 0 {
-			ui.Text(c, fmt.Sprintf(tx("还有 %d 个，输入关键词筛选。"), more)).FontSize(11.5).TextColor(pal.subtle)
-		}
+	})
+}
 
+// modelPickRow is one model of the picker: a click ticks it, and a ticked
+// one has its context cap and efforts behind a gear. current is the model
+// new tasks use.
+func (s *Shell) modelPickRow(c *ui.Context, pal *palette, cr credentials.Credential, pick *modelPick, id string, current bool) {
+	t := c.Theme()
+	on := pick.has(id)
+	m := s.App.ModelInfo(cr, id)
+	cfgKey := "mcfg:" + cr.ID + "/" + id
+	cfgOpen := on && s.isSectionOpen(cfgKey, false)
+	ui.Column(c).Key("m:"+id).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		row := ui.Row(c).Key("pick").MinHeight(48).Padding(8, 0).Gap(12).AlignItems(ui.Center).Focusable().Label(id).Checked(on).Transition(fade)
+		if !pick.saving {
+			row.Cursor(ui.CursorPointer)
+		}
+		cfgClicked := false
+		row.Children(func() {
+			box := ui.Row(c).Size(16, 16).Radius(radS).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
+			if on {
+				f := accentFill(t)
+				box.Background(f.bg).Children(func() { ui.Icon(c, icCheck).Size(12, 12).TextColor(f.fg) })
+			} else {
+				box.Border(1, t.Border)
+			}
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
+					name := ui.Text(c, id).FontSize(13).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					if row.Hovered() || row.FocusVisible() {
+						name.TextColor(pal.link)
+					}
+					if current {
+						tag(c, pal, tx("默认"))
+					}
+				})
+				size := m.Context
+				if n := cr.Context[id]; n > 0 {
+					size = n
+				}
+				meta := tx("上下文 ") + tokens(size)
+				if len(m.Efforts) > 0 {
+					var names []string
+					for _, e := range m.Efforts {
+						names = append(names, effortName(e))
+					}
+					meta += tx(" · 思考：") + strings.Join(names, "/")
+				}
+				ui.Text(c, meta).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			})
+			if on && iconButton(c, pal, icGear, tx("调整上下文与思考强度"), cfgOpen).Key("cfg:"+id).Clicked() {
+				cfgClicked = true
+				s.setSectionOpen(cfgKey, !cfgOpen)
+			}
+		})
+		if row.Clicked() && !cfgClicked && !pick.saving {
+			pick.toggle(id)
+		}
+		if cfgOpen && !pick.saving {
+			s.modelTuningDrawer(c, pal, cr, pick, m)
+		}
 	})
 }
 
@@ -1713,17 +1900,6 @@ func (s *Shell) setEffortFor(credID, modelID, effort string) {
 		s.settings.ReasoningEffort = effort
 	}
 	s.saveSettings(s.settings)
-}
-
-// setModelEfforts saves or clears the per-model reasoning effort override.
-func (s *Shell) setModelEfforts(id, model string, efforts []string, clear bool) {
-	go func() {
-		err := s.App.Creds.SetEfforts(id, model, efforts, clear)
-		s.reload()
-		if err != nil {
-			s.post(func() { s.notice = tx("无法保存思考强度配置：") + describe(err) })
-		}
-	}()
 }
 
 // setContext sets the context of model on credential id; 0 goes back to

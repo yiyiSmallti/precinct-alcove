@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui/markdown"
 	"io/fs"
+	"iter"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -1425,7 +1427,8 @@ func (s *Shell) saveCredentialAuth(auth *credentials.ChatGPTAuth, zcode *credent
 			s.litAddedCred(c.ID)
 			// A listed service's models come next, from its own list. A
 			// custom endpoint has one model and no list to fetch.
-			if p.ID == credentials.ChatGPT || (p.ID != credentials.Custom && credentials.CanList(*c)) {
+			// Not over a picker the user opened meanwhile.
+			if len(s.picks) == 0 && (p.ID == credentials.ChatGPT || (p.ID != credentials.Custom && credentials.CanList(*c))) {
 				s.openPick(*c)
 			}
 		})
@@ -1437,6 +1440,9 @@ func (s *Shell) saveCredentialAuth(auth *credentials.ChatGPTAuth, zcode *credent
 // the mark does not move the card.
 func (s *Shell) litAddedCred(id string) {
 	s.prefs.addedCred = id
+	// What was to add is added, and a search would hide it.
+	s.setSectionOpen("model:add", false)
+	s.prefs.serviceQuery = ""
 	time.AfterFunc(2500*time.Millisecond, func() {
 		s.post(func() {
 			if s.prefs.addedCred == id {
@@ -1558,8 +1564,15 @@ type modelPick struct {
 	saveErr  string   // the picked models could not be saved
 	edited   bool     // preserve changes while the list is loading
 	picked   []string // in the order ticked
-	filter   string
-	saving   bool
+	// first are the models listed before the service's own: those enabled
+	// when the picker opened and those typed in. A tick moves no row.
+	first []string
+	// context and efforts are the credential's Context and Efforts as edited
+	// here; they are stored with the ticks.
+	context map[string]int
+	efforts map[string][]string
+	filter  string
+	saving  bool
 }
 
 func (m *modelPick) has(model string) bool {
@@ -1585,10 +1598,12 @@ func (m *modelPick) toggle(model string) {
 // openPick opens credential cr's model picker with its enabled models
 // ticked, and asks the service for the rest.
 func (s *Shell) openPick(cr credentials.Credential) {
-	if s.picks == nil {
-		s.picks = map[string]*modelPick{}
-	}
-	s.picks[cr.ID] = &modelPick{picked: append([]string(nil), credentials.EnabledModels(cr)...)}
+	// One at a time: the picker is a dialog.
+	enabled := credentials.EnabledModels(cr)
+	s.picks = map[string]*modelPick{cr.ID: {
+		picked: slices.Clone(enabled), first: slices.Clone(enabled),
+		context: maps.Clone(cr.Context), efforts: maps.Clone(cr.Efforts),
+	}}
 	if cr.Provider == credentials.ChatGPT {
 		m := s.picks[cr.ID]
 		m.remote = cr.ReportedModels
@@ -1645,6 +1660,7 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 				for i := range s.creds {
 					if s.creds[i].ID == cr.ID {
 						s.creds[i].ReportedModels = saved.ReportedModels
+						s.creds[i].ReportedTotal = saved.ReportedTotal
 						s.creds[i].ReportedContext = saved.ReportedContext
 						s.creds[i].ReportedEfforts = saved.ReportedEfforts
 					}
@@ -1657,7 +1673,8 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 				} else {
 					m.remote = list
 					if cr.Provider == credentials.ChatGPT && !m.edited && !m.saving {
-						m.picked = append([]string(nil), credentials.EnabledModels(saved)...)
+						m.picked = slices.Clone(credentials.EnabledModels(saved))
+						m.first = slices.Clone(m.picked)
 					}
 				}
 			}
@@ -1665,10 +1682,12 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 	}()
 }
 
-// savePick stores the ticked models of credential cr; when the model it
+// savePick stores the ticked models of credential cr and how each was
+// tuned; when the model it
 // runs is no longer among them, it runs the first ticked one.
 func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
-	picked := append([]string(nil), m.picked...)
+	picked := slices.Clone(m.picked)
+	context, efforts := maps.Clone(m.context), maps.Clone(m.efforts)
 	m.saving, m.err, m.saveErr = true, "", ""
 	go func() {
 		err := s.App.Creds.SetModels(cr.ID, picked)
@@ -1680,6 +1699,9 @@ func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 			if !keep {
 				err = s.App.Creds.SetModel(cr.ID, picked[0])
 			}
+		}
+		if err == nil {
+			err = s.saveTuning(cr, context, efforts)
 		}
 		s.reload()
 		s.post(func() {
@@ -1693,6 +1715,32 @@ func (s *Shell) savePick(cr credentials.Credential, m *modelPick) {
 			}
 		})
 	}()
+}
+
+// saveTuning stores what of a credential's context caps and efforts was
+// changed from cr's.
+func (s *Shell) saveTuning(cr credentials.Credential, context map[string]int, efforts map[string][]string) error {
+	models := map[string]bool{}
+	for _, keys := range []iter.Seq[string]{maps.Keys(cr.Context), maps.Keys(context), maps.Keys(cr.Efforts), maps.Keys(efforts)} {
+		for model := range keys {
+			models[model] = true
+		}
+	}
+	for model := range models {
+		if n := context[model]; n != cr.Context[model] {
+			if err := s.App.Creds.SetContext(cr.ID, model, n); err != nil {
+				return err
+			}
+		}
+		was, had := cr.Efforts[model]
+		now, has := efforts[model]
+		if had != has || !slices.Equal(was, now) {
+			if err := s.App.Creds.SetEfforts(cr.ID, model, now, !has); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // switchModel makes model of credential id the one tasks run with.

@@ -40,31 +40,32 @@ const (
 
 // prefsState is the settings page's own state.
 type prefsState struct {
-	chatLinks  chatLinks
-	shellNames string // the variable names being typed on the 聊天 page
-	shellSaved string // what the field was last filled from
-	chatAskErr string // why the last title or suggestion was not got
-	tab        int
-	open       map[string]bool // collapsible section open overrides, by key
-	monos      []string        // monospaced font families, once listed
-	listing    bool
-	codePick   string // the code font field's text
-	codeSet    string // what the field was last filled from
-	custom     ui.Color
-	hue        float32 // the custom accent's hue, kept while its hex is gray
-	hex        string  // the picker's hex field
-	picking    bool    // the custom accent's picker is open
-	picked     bool    // and a color was picked, not saved yet
-	soulDraft  string
-	soulPreset string // 从预设开始's pick
-	soulLoaded string
-	soulSaving bool
-	soulErr    string
-	soulSaved  bool
-	proxyDraft appProxyDraft
-	addedCred  string // the service just connected, lit for a moment
-	addedLabel string // its label, when a remote device adds it by name
-	git        gitPrefs
+	chatLinks    chatLinks
+	shellNames   string // the variable names being typed on the 聊天 page
+	shellSaved   string // what the field was last filled from
+	chatAskErr   string // why the last title or suggestion was not got
+	tab          int
+	open         map[string]bool // collapsible section open overrides, by key
+	monos        []string        // monospaced font families, once listed
+	listing      bool
+	codePick     string // the code font field's text
+	codeSet      string // what the field was last filled from
+	custom       ui.Color
+	hue          float32 // the custom accent's hue, kept while its hex is gray
+	hex          string  // the picker's hex field
+	picking      bool    // the custom accent's picker is open
+	picked       bool    // and a color was picked, not saved yet
+	soulDraft    string
+	soulPreset   string // 从预设开始's pick
+	soulLoaded   string
+	soulSaving   bool
+	soulErr      string
+	soulSaved    bool
+	proxyDraft   appProxyDraft
+	addedCred    string // the service just connected, lit for a moment
+	addedLabel   string // its label, when a remote device adds it by name
+	serviceQuery string // the search over the connected services
+	git          gitPrefs
 }
 
 var zooms = []struct {

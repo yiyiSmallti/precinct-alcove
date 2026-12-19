@@ -173,7 +173,7 @@ func TestSettingsAddCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return len(s.creds) == 1 && s.settings.DefaultCredential != "" })
-	if !tt.HasText("DeepSeek 个人") || !tt.HasText("正在使用") {
+	if !tt.HasText("DeepSeek 个人") || !tt.HasText("默认") {
 		t.Errorf("credential not listed as in use: %v", tt.Texts())
 	}
 	s.mu.Lock()
@@ -189,6 +189,10 @@ func TestSettingsAddCredential(t *testing.T) {
 	})
 	if !tt.HasText("2 个可用 · 已选 2 个") {
 		t.Errorf("picker not filled from the listing: %v", tt.Texts())
+	}
+	// And the service's line, behind the picker, counts the same list.
+	if !tt.HasText("共 2 个模型 · 已选 2 个") {
+		t.Errorf("the listing's total is not on the service's line: %v", tt.Texts())
 	}
 	// The window the listing states replaces the catalog's 1M for this
 	// credential; the model it does not state one for keeps the catalog's.

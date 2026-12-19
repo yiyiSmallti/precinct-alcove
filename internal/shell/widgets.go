@@ -319,14 +319,14 @@ func emptyPage(c *ui.Context, title, body string, action func()) {
 
 // menuButton is a button opening a menu: text, and the arrow that says so.
 func menuButton(c *ui.Context, pal *palette, key, text, label string, menu func(m *ui.Menu)) {
-	btn := ui.Row(c).Key(key).Height(btnS.h).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
+	btn := ui.Row(c).Key(key).Height(btnS.h).MinWidth(0).Shrink(1).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
 		Border(1, pal.edge).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	if btn.Hovered() {
 		btn.Background(pal.hover)
 	}
 	btn.Children(func() {
-		ui.Text(c, text).FontSize(btnS.font)
-		ui.Icon(c, icChevron).Size(12, 12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, text).FontSize(btnS.font).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Icon(c, icChevron).Size(12, 12).TextColor(c.Theme().TextMuted).Shrink(0)
 	})
 	btn.PopoverMenuButton(menu)
 }

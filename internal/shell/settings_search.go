@@ -189,7 +189,8 @@ func (s *Shell) settingCommands() []command {
 	}
 	if len(s.creds) > 0 {
 		row(tabModel, "", tx("已连接的服务"), "默认模型 凭据 模型服务")
-		row(tabModel, "model:advanced", tx("后台活用的模型"), "工具模型 高级设置 后台 background tool model")
+		row(tabModel, "", tx("新任务用的模型"), "默认模型 默认 切换模型 default model")
+		row(tabModel, "", tx("后台活用的模型"), "默认模型 工具模型 后台 background tool model")
 	}
 	add(tabModel, "model:websearch", "model:websearch", tx("联网搜索"), "联网搜索 web search 搜索")
 	add(tabModel, "model:websearch", "model:websearch:kind", tx("搜索方式"), "联网搜索 搜索用的模型 API 密钥 接口地址 web search")
@@ -201,7 +202,7 @@ func (s *Shell) settingCommands() []command {
 		add(tabModel, "model:websearch", "model:websearch:key", tx("API 密钥"), "联网搜索 key")
 		add(tabModel, "model:websearch", "model:websearch:url", tx("接口地址"), "联网搜索 API URL")
 	}
-	add(tabModel, "model:advanced", "model:advanced", tx("高级设置"), "高级设置 自动压缩 压缩时机 思考强度样式 工具模型 advanced")
+	add(tabModel, "model:advanced", "model:advanced", tx("高级设置"), "高级设置 自动压缩 压缩时机 思考强度样式 advanced")
 	row(tabModel, "model:advanced", tx("自动压缩"), "高级设置 上下文 自动 auto context compact compaction")
 	if !s.isRemote() {
 		row(tabModel, "model:advanced", tx("空闲时自动压缩"), "高级设置 上下文 自动压缩 空闲 auto compact compaction idle")
