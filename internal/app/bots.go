@@ -1710,6 +1710,9 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	var previous string
 	out, err := store.Update(u.ID, func(c *board.Card) error {
 		previous = c.State
+		if c.State == board.Waiting && c.Review {
+			previous = board.Running // to its owner it was under way
+		}
 		if err := a.checkCardReport(*c, u); err != nil {
 			return err
 		}
@@ -1741,13 +1744,19 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		if u.Note != "" {
 			c.Note = u.Note
 		}
+		if u.Review != nil {
+			c.Review = *u.Review && c.Project != nil
+		}
+		if c.State != board.Waiting {
+			c.Review = false
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	a.boardChanged()
-	if !isOrgBot(out.Assignee) {
+	if !isOrgBot(out.Assignee) && !out.Review {
 		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
 	}
 	if board.Terminal(out.State) {
@@ -1918,6 +1927,9 @@ func (a *App) boardPanelTasks() []PanelTask {
 		}}
 		if c.Deliverable != nil {
 			t.Deliverable = &sidecar.Deliverable{Kind: c.Deliverable.Kind, Summary: c.Deliverable.Summary, URL: c.Deliverable.URL}
+		}
+		if c.State == board.Waiting && c.Review {
+			t.State = board.Running // under the organisation's review: nothing waits on the owner
 		}
 		switch c.State {
 		case board.Proposed:

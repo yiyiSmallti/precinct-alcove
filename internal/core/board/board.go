@@ -147,7 +147,13 @@ type Card struct {
 	// Project is the organisation's Issue a code card works on (ADR 0011
 	// C5): its delivery goes through the workspace owner's generation
 	// branch, and its sessions are filed under the Issue (ADR 0013 S5).
-	Project   *Project  `json:"project,omitempty"`
+	Project *Project `json:"project,omitempty"`
+	// Review is set while an organisation's Issue card waits on the
+	// organisation's review of what it delivered (its pull request, 评审中
+	// on 连廊): it waits, so it gives up its place, but not on its owner, so
+	// it stays out of 等你 and tells no one. The brain sets it with the
+	// waiting state; any other state clears it.
+	Review    bool      `json:"review,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -225,7 +231,12 @@ func (c Card) Label() string {
 }
 
 // Column is the card's column.
-func (c Card) Column() string { return Column(c.State) }
+func (c Card) Column() string {
+	if c.State == Waiting && c.Review {
+		return ColDoing
+	}
+	return Column(c.State)
+}
 
 // ErrNotFound is a card not on this board.
 var ErrNotFound = errors.New("no such card")

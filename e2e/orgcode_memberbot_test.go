@@ -504,15 +504,29 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	// goroutine of its own: while B's Index reads the plan, and once it has
 	// started it, B has nothing to click and hears nothing (Alcove 0.1.214
 	// showed 等你确认开工 for a moment before the review began).
-	var askedB, watchB atomic.Bool
+	// askedOnCard is the same for 阿桂's card of MEMBOT1, from the card on to
+	// the organisation's review of its pull request: that review is the
+	// organisation's (评审中 on 连廊), not something B decides in Alcove.
+	var askedB, watchB, askedOnCard atomic.Bool
+	var watchCard atomic.Value // the card's id while it is watched
+	watchCard.Store("")
+	waitsOnB := func(row app.PanelTask) bool {
+		return !row.Offline && !row.Restored && !row.BotReviewing && len(row.Actions) > 0 && (row.State == board.Waiting || row.State == board.AwaitingStart)
+	}
 	a.OnPanelTasks = func() {
-		if !watchB.Load() {
+		if !watchB.Load() && watchCard.Load().(string) == "" {
 			return
 		}
 		go func() {
-			if row, ok := rowOf(memberBotMarker + "1"); ok && watchB.Load() && !row.Offline && !row.Restored && !row.BotReviewing &&
-				row.State == board.AwaitingStart && startable(memberBotMarker+"1")() {
+			if row, ok := rowOf(memberBotMarker + "1"); ok && watchB.Load() && waitsOnB(row) && startable(memberBotMarker+"1")() {
 				askedB.Store(true)
+			}
+			if id := watchCard.Load().(string); id != "" {
+				for _, row := range a.PanelTasks() {
+					if row.Plugin == app.BoardPlugin && row.ID == id && waitsOnB(row) && watchCard.Load().(string) == id {
+						askedOnCard.Store(true)
+					}
+				}
 			}
 		}()
 	}
@@ -623,6 +637,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	case len(cardsOf(a.OrgBoard, issueID)) > 0:
 		err = fmt.Errorf("the organisation's board holds %+v for the Issue too", cardsOf(a.OrgBoard, issueID))
 	}
+	watchCard.Store(card.ID)
 	r.step("没人点开工：B 的主 Bot 审过方案代 B 开工（审的时候和开工后都不算等 B，B 收不到「等你确认开工」）；卡片在 B 自己的看板上、交给阿桂（来自组织的 Index），放在 acme/app 的工作区；组织的看板上没有这个 Issue 的卡片", err,
 		fmt.Sprintf("%s %s %s %s", card.ID, card.Assignee, card.WorkspaceID, card.State))
 	if err != nil {
@@ -789,8 +804,36 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	if ds := decisions(); err == nil && (len(ds) != 1 || ds[0]["outcome"] != "pushed" || ds[0]["sessionId"] == nil || ds[0]["remoteBranch"] != branch) {
 		err = fmt.Errorf("decisions.jsonl holds %v for the Issue", ds)
 	}
-	r.step("cloister 插件推完就用 B 的 Gitea 令牌开了 PR（作者是 B、进 main、只有这一个，PR 接口只收到 B 的一次 POST）；组织的 Index 的 Ticket 收到交付：面板上就是这个 PR；decisions.jsonl 记下这次推送", err,
-		fmt.Sprintf("PR #%d %s（作者 %s）；%s", pull.Number, pull.HTMLURL, pull.User.Login, pullCalls))
+	// 阿桂's card waits on the organisation's review: off 等你, under way.
+	var inReview board.Card
+	if err == nil {
+		err = waitFor(func() bool {
+			if cs := cardsOf(a.Board, issueID); len(cs) == 1 && cs[0].State == board.Waiting && cs[0].Review {
+				inReview = cs[0]
+				return true
+			}
+			return false
+		}, 90*time.Second)
+	}
+	watchCard.Store("")
+	if err == nil {
+		row, ok := app.PanelTask{}, false
+		for _, p := range a.PanelTasks() {
+			if p.Plugin == app.BoardPlugin && p.ID == inReview.ID {
+				row, ok = p, true
+			}
+		}
+		switch {
+		case inReview.Column() != board.ColDoing:
+			err = fmt.Errorf("阿桂's card under review is in column %s", inReview.Column())
+		case !ok || waitsOnB(row):
+			err = fmt.Errorf("阿桂's card under review is on the panel as %+v", row)
+		case askedOnCard.Load():
+			err = fmt.Errorf("B was shown 阿桂's card waiting on B before or at the review")
+		}
+	}
+	r.step("cloister 插件推完就用 B 的 Gitea 令牌开了 PR（作者是 B、进 main、只有这一个，PR 接口只收到 B 的一次 POST）；组织的 Index 的 Ticket 收到交付：面板上就是这个 PR；decisions.jsonl 记下这次推送；阿桂的卡片等组织评审：在进行中、不算等 B，B 收不到「等你做个决定」", err,
+		fmt.Sprintf("PR #%d %s（作者 %s）；%s；卡片 %s review=%v", pull.Number, pull.HTMLURL, pull.User.Login, pullCalls, inReview.State, inReview.Review))
 	if err != nil {
 		return
 	}
