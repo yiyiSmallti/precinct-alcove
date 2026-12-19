@@ -18,6 +18,7 @@ package events
 import (
 	"encoding/json"
 	"maps"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -340,6 +341,7 @@ type block struct {
 }
 
 type message struct {
+	ID         string  `json:"id"`
 	Role       string  `json:"role"`
 	Model      string  `json:"model"`
 	Content    []block `json:"content"`
@@ -349,6 +351,27 @@ type message struct {
 	Source     struct {
 		Kind string `json:"kind"`
 	} `json:"source"`
+	// Skills are the skills a `/name` in a user message loaded for its turn,
+	// each as the runtime gave it to the model (Index's skill_content).
+	Skills []string `json:"skills"`
+}
+
+// SkillTool names the entry a skill a user message loaded stands as: a
+// step of the turn shaped like a call of the bots' engine's own skill tool
+// (the brain reading a skill itself), Args {"name"} and Result {"dir"},
+// so the conversation says either the same way, without the skill's words.
+const SkillTool = "skill"
+
+var skillHead = regexp.MustCompile(`^<skill_content name="([^"]+)">\n(?:Base directory for this skill: ([^\n]*))?`)
+
+// invokedSkill is the name and folder of a skill as Index hands it to the
+// model with the user's text.
+func invokedSkill(raw string) (name, dir string, ok bool) {
+	m := skillHead.FindStringSubmatch(raw)
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], m[2], true
 }
 
 // SessionOf returns the session id a runtime notification is about, or "".
@@ -437,6 +460,13 @@ func (s *Session) applyEvent(e event) bool {
 		}
 		s.turnEnded = false
 		s.add(&Entry{Kind: User, Text: textOf(m.Content)})
+		for i, raw := range m.Skills {
+			if name, dir, ok := invokedSkill(raw); ok {
+				args, _ := json.Marshal(map[string]string{"name": name})
+				res, _ := json.Marshal(map[string]string{"dir": dir})
+				s.add(&Entry{Kind: Tool, ToolName: SkillTool, CallID: "skill:" + m.ID + ":" + strconv.Itoa(i), Args: string(args), Result: string(res), Done: true})
+			}
+		}
 		return true
 	case "assistant/live-chunk":
 		var d struct {

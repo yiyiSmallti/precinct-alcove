@@ -535,8 +535,8 @@ func botToolWords(e *events.Entry) string {
 		return tx("查看定时")
 	case "schedule_cancel":
 		return tx("取消定时")
-	case "skill":
-		return with(tx("读技能"), "name")
+	case events.SkillTool:
+		return with(tx("用技能"), "name")
 	}
 	return ""
 }

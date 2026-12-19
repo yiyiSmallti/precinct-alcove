@@ -1602,8 +1602,9 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	open, seen := tk.open[key]
 	if !seen {
 		// A stretch of work with a failure in it opens itself: the failed
-		// step and what it printed are the point of the line.
-		open = failed > 0
+		// step and what it printed are the point of the line. A bot's
+		// conversation keeps it folded (stepRow).
+		open = failed > 0 && !tk.botTurn
 	}
 	var thoughts []*events.Entry
 	for _, e := range steps {
@@ -2157,8 +2158,9 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	open, seen := tk.open[key]
 	if !seen {
 		// A call that failed opens itself: the exit code and what it printed
-		// are why the turn stopped here.
-		open = e.IsError && note == ""
+		// are why the turn stopped here. Not in a bot's conversation, which
+		// is the owner's messages: there it is one line, open on a click.
+		open = e.IsError && note == "" && !tk.botTurn
 	}
 	brief, mono := s.stepLabel(v, tk, e)
 	cut := tk.cut[e.Key]
@@ -2963,6 +2965,7 @@ var foldWords = map[string][2]string{
 	"运行命令": {"运行了", "条命令"}, "读取文件": {"读了", "个文件"}, "写入文件": {"写了", "个文件"},
 	"修改文件": {"改了", "个文件"}, "查看目录": {"查看了", "个目录"}, "搜索": {"搜索了", "次"},
 	"访问网页": {"访问了", "个网页"}, "打开网页": {"打开了", "个网页"}, "子代理": {"交给了", "个子代理"},
+	"用技能": {"用了", "个技能"},
 }
 
 // foldPhrase is one kind of call in a fold's line: what the one call was
@@ -2977,6 +2980,8 @@ func foldPhrase(verb string, n int, what string) string {
 			what = filepath.Base(what)
 		case "子代理":
 			return tx("派子代理") + what
+		case "用技能":
+			return tx("用了技能") + " " + what
 		}
 		if known {
 			return tx(w[0]) + " " + what
@@ -3087,6 +3092,14 @@ func (s *Shell) stepDetail(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		case verb == "写入文件" && complete:
 			fileLine(argPath(e.Args))
 			codeBox(c, pal, headLines(str("content"), 40), true)
+			failure()
+		case verb == "用技能":
+			// The skill's words went to the model; the person sees where it
+			// is. The engine's skill tool returns the words beside the folder.
+			if dir := jsonString(e.Result, "dir"); dir != "" {
+				label(tx("技能目录"))
+				codeBox(c, pal, shortHomePaths(dir), true)
+			}
 			failure()
 		default:
 			// An argument alone is on the step's line already.
@@ -3553,6 +3566,8 @@ func toolVerb(name string) string {
 		return "子代理"
 	case "exit_plan_mode":
 		return "提交计划"
+	case events.SkillTool:
+		return "用技能"
 	}
 	if verb := browserVerbs[browserToolName(name)]; verb != "" {
 		return verb
@@ -3576,6 +3591,8 @@ func entrySummary(e events.Entry) string {
 		return ""
 	case "subagent":
 		return agentTitle(e)
+	case events.SkillTool:
+		return jsonString(e.Args, "name")
 	case "browser_click", "browser_type":
 		var r struct {
 			Result struct{ Clicked, Typed string } `json:"result"`
