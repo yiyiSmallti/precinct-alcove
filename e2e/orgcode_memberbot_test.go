@@ -677,15 +677,25 @@ func TestOrgCodeMemberBot(t *testing.T) {
 		return
 	}
 
-	var compare string
+	// The plugin opened the pull request as B once it pushed; the Ticket's
+	// delivery is that pull request.
+	var delivered string
 	err = waitFor(func() bool {
 		row, _ := rowOf(memberBotMarker + "1")
-		if row.Deliverable != nil && strings.Contains(row.Deliverable.URL, "/compare/") && strings.HasSuffix(row.Deliverable.URL, branch) {
-			compare = row.Deliverable.URL
+		if row.Deliverable != nil && strings.Contains(row.Deliverable.URL, "/pulls/") {
+			delivered = row.Deliverable.URL
 			return true
 		}
 		return false
 	}, 90*time.Second)
+	var pull giteaPull
+	var pullCalls string
+	if err == nil {
+		pull, pullCalls, err = rig.pluginPull(t, startedAt, branch, issueID)
+	}
+	if err == nil && delivered != pull.HTMLURL {
+		err = fmt.Errorf("the panel's delivery is %s, want the pull request %s", delivered, pull.HTMLURL)
+	}
 	decisions := func() []map[string]any {
 		var out []map[string]any
 		b, _ := os.ReadFile(filepath.Join(rig.cfg.DataDir, "logs", "decisions.jsonl"))
@@ -700,28 +710,22 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	if ds := decisions(); err == nil && (len(ds) != 1 || ds[0]["outcome"] != "pushed" || ds[0]["sessionId"] == nil || ds[0]["remoteBranch"] != branch) {
 		err = fmt.Errorf("decisions.jsonl holds %v for the Issue", ds)
 	}
-	r.step("组织的 Index 的 Ticket 收到交付：面板上是 "+branch+" 的 compare 页；decisions.jsonl 记下这次推送", err, compare)
+	r.step("cloister 插件推完就用 B 的 Gitea 令牌开了 PR（作者是 B、进 main、只有这一个，PR 接口只收到 B 的一次 POST）；组织的 Index 的 Ticket 收到交付：面板上就是这个 PR；decisions.jsonl 记下这次推送", err,
+		fmt.Sprintf("PR #%d %s（作者 %s）；%s", pull.Number, pull.HTMLURL, pull.User.Login, pullCalls))
 	if err != nil {
 		return
 	}
 
-	// B opens the pull request; Cloister claims it.
-	var opened struct {
-		Number  int    `json:"number"`
-		HTMLURL string `json:"html_url"`
-	}
-	_, err = rig.gitea(http.MethodPost, "/_e2e/pulls", map[string]any{"head": branch, "title": "让 Greet 说你好", "body": "Issue " + issueID, "user": "bob"}, &opened)
+	// Cloister claims the plugin's pull request by its branch.
 	var first orgIssueView
-	if err == nil {
-		err = waitFor(func() bool {
-			first = issueOf(issueID)
-			return len(first.Deliveries) == 1 && first.Issue.State == "review"
-		}, 60*time.Second)
+	err = waitFor(func() bool {
+		first = issueOf(issueID)
+		return len(first.Deliveries) == 1 && first.Issue.State == "review"
+	}, 60*time.Second)
+	if err == nil && (first.Deliveries[0].Reference.PR != pull.Number || first.Deliveries[0].Reference.SHA != head1) {
+		err = fmt.Errorf("delivery round 1 is %+v, want PR %d at %s", first.Deliveries[0], pull.Number, head1)
 	}
-	if err == nil && (first.Deliveries[0].Reference.PR != opened.Number || first.Deliveries[0].Reference.SHA != head1) {
-		err = fmt.Errorf("delivery round 1 is %+v, want PR %d at %s", first.Deliveries[0], opened.Number, head1)
-	}
-	r.step("B 在 compare 页开 PR：按分支认领，第 1 轮交付单，Issue 进入评审", err, fmt.Sprintf("PR #%d %s", opened.Number, opened.HTMLURL))
+	r.step("连廊按分支认领插件开的 PR：第 1 轮交付单，Issue 进入评审", err, fmt.Sprintf("PR #%d %s", pull.Number, pull.HTMLURL))
 	if err != nil {
 		return
 	}
@@ -747,7 +751,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	}
 
 	// A requests changes: the same Ticket, 阿桂's same card, the same branch.
-	_, err = rig.gitea(http.MethodPost, fmt.Sprintf("/_e2e/pulls/%d/reviews", opened.Number), map[string]any{"user": "alice", "state": "REQUEST_CHANGES", "body": "请改成「你好，世界」"}, nil)
+	_, err = rig.gitea(http.MethodPost, fmt.Sprintf("/_e2e/pulls/%d/reviews", pull.Number), map[string]any{"user": "alice", "state": "REQUEST_CHANGES", "body": "请改成「你好，世界」"}, nil)
 	var second orgIssueView
 	var head2 string
 	if err == nil {
@@ -781,13 +785,21 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	if ds := decisions(); err == nil && (len(ds) != 2 || ds[1]["update"] != true || ds[1]["outcome"] != "pushed") {
 		err = fmt.Errorf("decisions.jsonl holds %v for the Issue, want the push and the rework's", ds)
 	}
-	r.step("开关已关，A 在 PR 上要求修改：同一 Ticket、阿桂的同一张卡片返工，快进推到同一分支，第 2 轮交付单", err,
-		fmt.Sprintf("ticket %s；head %s → %s", ticket, head1, head2))
+	// The rework's push kept the pull request: still the one, and no second POST.
+	if err == nil {
+		var again giteaPull
+		again, pullCalls, err = rig.pluginPull(t, startedAt, branch, issueID)
+		if err == nil && (again.Number != pull.Number || again.Head.Sha != head2) {
+			err = fmt.Errorf("after the rework the pull request is #%d at %s, want #%d at %s", again.Number, again.Head.Sha, pull.Number, head2)
+		}
+	}
+	r.step("开关已关，A 在 PR 上要求修改：同一 Ticket、阿桂的同一张卡片返工，快进推到同一分支，第 2 轮交付单；沿用同一个 PR，PR 接口仍只收到那一次 POST", err,
+		fmt.Sprintf("ticket %s；head %s → %s；%s", ticket, head1, head2, pullCalls))
 	if err != nil {
 		return
 	}
 
-	detail, err := rig.issueSessions(issueID, opened.Number)
+	detail, err := rig.issueSessions(issueID, pull.Number)
 	r.step("阿桂的主理会话挂在这个 Issue 上进了会话仓库（code-owner；没有 code-review，编码任务不再有独立审查），里面有两次推送的 approval 和 PR 的 artifact", err, detail)
 	if err != nil {
 		return
