@@ -20,13 +20,14 @@ import (
 // organisation workspace that holds a clone of the Issue's repository. The
 // host still commits; the push goes to the workspace's owner plugin
 // (cloister, code_delivery), which pushes the Issue's generation branch
-// (issue-<id>[-gN]) with the member's own git credentials and answers with
-// the compare page: the member opens the pull request there, and Cloister
-// claims it by the branch name. Its state is the Issue's delivery, read
-// through the same plugin. Each push is a line of decisions.jsonl and, as
-// the conversation is the organisation's, an approval event of the lead's
-// session; the pushed branch and the pull request are artifact events
-// (ADR 0013 S5).
+// (issue-<id>[-gN]) with the member's own git credentials, then opens the
+// pull request with the member's own Gitea account (or keeps the one open
+// on the branch) and answers with it; when it cannot, with the compare page
+// and why. Cloister claims the pull request by the branch name. Its state
+// is the Issue's delivery, read through the same plugin. Each push is a
+// line of decisions.jsonl and, as the conversation is the organisation's,
+// an approval event of the lead's session; the pushed branch and the pull
+// request are artifact events (ADR 0013 S5).
 
 const codeDeliveryCap = "code_delivery"
 
@@ -213,9 +214,8 @@ func (d *codeDelivery) orgPublish(ctx context.Context, plugin string, c board.Ca
 	}
 	res, _ := finish(out)
 	if out.OK {
-		// Nothing polls an organisation Issue's pull request: a push after
-		// the member opened it (a rework) is when the conversation learns of
-		// it, once (orgStatus).
+		// Nothing polls an organisation Issue's pull request: a push is when
+		// the conversation learns that Cloister claimed it, once (orgStatus).
 		if _, err := d.orgStatus(ctx, plugin, c, sidecar.CommitRequest{WorkspaceID: req.WorkspaceID, Worktree: req.Worktree}); err != nil {
 			d.a.pluginLog("host", "warn", "reading the Issue's delivery: "+err.Error())
 		}

@@ -17,10 +17,12 @@
 // token; a person gave it write permission in Gitea); the lead plans and
 // implements, and once its own checks pass (there is no independent review
 // since precinct-dovetail#159) Alcove commits and the cloister plugin pushes
-// issue-<id> with the same token (no credential of the organisation's); B
-// opens the pull request on the compare page and
-// Cloister claims it by the branch; A requests changes; the same Ticket and
-// the same card take the rework and push it to the same branch.
+// issue-<id> with the same token (no credential of the organisation's), then
+// opens the pull request with that token, B its author (2026-12-19: the bot
+// opens it, nobody has to click through the compare page); Cloister claims
+// it by the branch; A requests changes; the same Ticket and the same card
+// take the rework and push it to the same branch, and the same pull request
+// takes it.
 //
 // Ways this could pass while the product is wrong, and what rules each out:
 //   - something is pushed before 开工: the branch must not exist and no card
@@ -51,7 +53,13 @@
 //     board keeps one card for the Issue, the Issue its ticket, and the
 //     second round of the delivery is on the same branch with the new head;
 //   - the Index's report of the push is only text: the panel row's
-//     deliverable must be the compare page of issue-<id>;
+//     deliverable must be the pull request;
+//   - the pull request is opened by someone other than B (the project
+//     reader, an administrator, a bot), into the wrong base, or twice (the
+//     rework's push opening another): the stand-in Gitea must hold exactly
+//     one pull request of issue-<id>, B's, into main, and must have taken
+//     exactly one POST of its pull request API, B's with the device's token,
+//     through the rework too;
 //   - the lead in the organisation workspace works without pstack (its
 //     plugin is for personal workspaces only): the real @precinct/pstack
 //     is installed, and the lead's first brief must reach the model with
@@ -263,6 +271,78 @@ func (g *orgCodeRig) remoteGit(args ...string) (string, error) {
 
 func (g *orgCodeRig) gitea(method, path string, body any, out any) (int, error) {
 	return adminCall(method, g.cloud["CLOISTER_E2E_GITEA"]+path, "", body, out)
+}
+
+// giteaPull is a pull request on the stand-in Gitea (GET /_e2e/state).
+type giteaPull struct {
+	Number  int    `json:"number"`
+	State   string `json:"state"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+	HTMLURL string `json:"html_url"`
+	User    struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Head struct {
+		Ref string `json:"ref"`
+		Sha string `json:"sha"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+// pluginPull is the pull request of branch the cloister plugin opened as B
+// once it pushed: the only one of the branch on the stand-in Gitea, open,
+// B's, into main, its description naming the Issue; and the stand-in took
+// exactly one POST of its pull request API since request since (开工), B's
+// with the device's token, and none of anyone else's. It returns the pull
+// request and the API calls as lines.
+func (g *orgCodeRig) pluginPull(t *testing.T, since int, branch, issueID string) (giteaPull, string, error) {
+	var state struct {
+		Pulls []giteaPull `json:"pulls"`
+	}
+	if _, err := g.gitea(http.MethodGet, "/_e2e/state", nil, &state); err != nil {
+		return giteaPull{}, "", err
+	}
+	var mine []giteaPull
+	for _, p := range state.Pulls {
+		if p.Head.Ref == branch {
+			mine = append(mine, p)
+		}
+	}
+	var calls []string
+	posts := 0
+	var err error
+	for i, q := range giteaRequests(t, g.cloud["CLOISTER_E2E_GITEA"]) {
+		if i < since || !strings.HasPrefix(q.Path, "/api/v1/repos/"+g.cloud["CLOISTER_E2E_REPO"]+"/pulls") || q.Auth {
+			continue
+		}
+		calls = append(calls, fmt.Sprintf("%s %s %d user=%q by=%s", q.Method, q.Path, q.Status, q.User, q.By))
+		if q.Method != http.MethodPost {
+			continue
+		}
+		posts++
+		if q.User != g.bLogin || q.By != "token" || q.Status != http.StatusCreated {
+			err = fmt.Errorf("a pull request POST since 开工 was %q's with a %s (%d), want B's (%s) with the device's token", q.User, q.By, q.Status, g.bLogin)
+		}
+	}
+	lines := strings.Join(calls, "；")
+	switch {
+	case err != nil:
+	case len(mine) != 1:
+		err = fmt.Errorf("the stand-in Gitea holds %d pull requests of %s, want the one the plugin opened: %+v", len(mine), branch, mine)
+	case posts != 1:
+		err = fmt.Errorf("the stand-in Gitea took %d pull request POSTs since 开工, want one", posts)
+	case mine[0].User.Login != g.bLogin || mine[0].Base.Ref != "main" || mine[0].State != "open":
+		err = fmt.Errorf("the pull request of %s is %+v, want B's (%s), open, into main", branch, mine[0], g.bLogin)
+	case !strings.Contains(mine[0].Body, issueID):
+		err = fmt.Errorf("the pull request's description does not name the Issue %s: %q", issueID, mine[0].Body)
+	}
+	if err != nil {
+		return giteaPull{}, lines, err
+	}
+	return mine[0], lines, nil
 }
 
 // creator is a fresh token of A, the Issue's creator.
@@ -706,7 +786,7 @@ func TestOrgCode(t *testing.T) {
 	memberB := cloud["CLOISTER_E2E_MEMBER_ID"]
 	ctx := context.Background()
 	work := shortTemp(t)
-	r := &report{t: t, title: "C5 组织代码类 Issue 与 S5 编码会话进会话仓库：派给 B → 计划 → 待确认 → 开工 → 成员凭据推代次分支 → compare 页开 PR、认领建交付单 → 要求修改 → 同一 Ticket 返工；抓包核对执行者没有组织令牌", file: "org-code.md"}
+	r := &report{t: t, title: "C5 组织代码类 Issue 与 S5 编码会话进会话仓库：派给 B → 计划 → 待确认 → 开工 → 成员凭据推代次分支 → 插件以成员身份开 PR、认领建交付单 → 要求修改 → 同一 Ticket 返工；抓包核对执行者没有组织令牌", file: "org-code.md"}
 	defer func() {
 		deviceReport(r, work, fmt.Sprintf("%s/%s · %s · %s · 真实 Cloister（替身 Gitea）与 Gatehouse，模型与企微是假的 · %s", runtime.GOOS, runtime.GOARCH,
 			filepath.Base(cloud["DOVETAIL_DAILY_TGZ"]), filepath.Base(cloud["DOVETAIL_CLOISTER_TGZ"]), time.Now().UTC().Format(time.RFC3339)), true)
@@ -1089,16 +1169,26 @@ func TestOrgCode(t *testing.T) {
 	if err != nil {
 		return
 	}
-	var compare string
+	// The plugin opened the pull request as B once it pushed; the Ticket's
+	// delivery is that pull request.
+	var pull giteaPull
+	var pullCalls, delivered string
 	err = waitFor(func() bool {
 		findRow()
-		if row.Deliverable != nil && strings.Contains(row.Deliverable.URL, "/compare/") && strings.HasSuffix(row.Deliverable.URL, branch) {
-			compare = row.Deliverable.URL
+		if row.Deliverable != nil && strings.Contains(row.Deliverable.URL, "/pulls/") {
+			delivered = row.Deliverable.URL
 			return true
 		}
 		return false
 	}, 90*time.Second)
-	r.step("组织的 Index 的 Ticket 收到交付：面板上的交付是 "+branch+" 的 compare 页", err, compare)
+	if err == nil {
+		pull, pullCalls, err = rig.pluginPull(t, startedAt, branch, issueID)
+	}
+	if err == nil && delivered != pull.HTMLURL {
+		err = fmt.Errorf("the panel's delivery is %s, want the pull request %s", delivered, pull.HTMLURL)
+	}
+	r.step("cloister 插件推完就用 B 的 Gitea 令牌开了 PR：替身 Gitea 上 "+branch+" 只有这一个 PR，作者是 B、进 main、正文写着这个 Issue；PR 接口只收到一次 POST，是 B 的令牌。组织的 Index 的 Ticket 收到交付：面板上的交付就是这个 PR", err,
+		fmt.Sprintf("PR #%d %s（作者 %s）；%s", pull.Number, pull.HTMLURL, pull.User.Login, pullCalls))
 	if err != nil {
 		return
 	}
@@ -1121,33 +1211,23 @@ func TestOrgCode(t *testing.T) {
 		return
 	}
 
-	// B opens the pull request on the compare page; Cloister claims it.
-	var opened struct {
-		Number  int    `json:"number"`
-		HTMLURL string `json:"html_url"`
-		Webhook struct {
-			Status int `json:"status"`
-		} `json:"webhook"`
-	}
-	_, err = gitea(http.MethodPost, "/_e2e/pulls", map[string]any{"head": branch, "title": "让 Greet 说你好", "body": "Issue " + issueID, "user": "bob"}, &opened)
+	// Cloister claims the plugin's pull request by its branch.
 	var first orgIssueView
-	if err == nil {
-		err = waitFor(func() bool {
-			first = issue()
-			return len(first.Deliveries) == 1 && first.Issue.State == "review"
-		}, 60*time.Second)
+	err = waitFor(func() bool {
+		first = issue()
+		return len(first.Deliveries) == 1 && first.Issue.State == "review"
+	}, 60*time.Second)
+	if err == nil && (first.Deliveries[0].Reference.PR != pull.Number || first.Deliveries[0].Reference.SHA != head1) {
+		err = fmt.Errorf("delivery round 1 is %+v, want PR %d at %s", first.Deliveries[0], pull.Number, head1)
 	}
-	if err == nil && (first.Deliveries[0].Reference.PR != opened.Number || first.Deliveries[0].Reference.SHA != head1) {
-		err = fmt.Errorf("delivery round 1 is %+v, want PR %d at %s", first.Deliveries[0], opened.Number, head1)
-	}
-	r.step("B 在 compare 页开 PR：webhook 按分支认领，建第 1 轮交付单，Issue 进入评审", err, fmt.Sprintf("PR #%d %s；%+v", opened.Number, opened.HTMLURL, first.Deliveries))
+	r.step("连廊按分支认领插件开的 PR（webhook）：建第 1 轮交付单，Issue 进入评审", err, fmt.Sprintf("PR #%d %s；%+v", pull.Number, pull.HTMLURL, first.Deliveries))
 	if err != nil {
 		return
 	}
 	ticket := first.Issue.TicketID
 
 	// A requests changes: the same Ticket, the same card, the same branch.
-	_, err = gitea(http.MethodPost, fmt.Sprintf("/_e2e/pulls/%d/reviews", opened.Number), map[string]any{"user": "alice", "state": "REQUEST_CHANGES", "body": "请改成「你好，世界」"}, nil)
+	_, err = gitea(http.MethodPost, fmt.Sprintf("/_e2e/pulls/%d/reviews", pull.Number), map[string]any{"user": "alice", "state": "REQUEST_CHANGES", "body": "请改成「你好，世界」"}, nil)
 	var second orgIssueView
 	var head2 string
 	if err == nil {
@@ -1187,9 +1267,18 @@ func TestOrgCode(t *testing.T) {
 	if err != nil {
 		return
 	}
+	// The rework's push kept the pull request: still the one, and no second POST.
+	again, againCalls, err := rig.pluginPull(t, startedAt, branch, issueID)
+	if err == nil && (again.Number != pull.Number || again.Head.Sha != head2) {
+		err = fmt.Errorf("after the rework the pull request is #%d at %s, want #%d at %s", again.Number, again.Head.Sha, pull.Number, head2)
+	}
+	r.step("返工推送沿用同一个 PR：替身 Gitea 上这个分支仍只有 PR #"+fmt.Sprint(pull.Number)+"，head 是返工的提交，PR 接口仍只收到那一次 POST", err, againCalls)
+	if err != nil {
+		return
+	}
 
 	// S5: the lead's conversation in Cloister's session repository.
-	detail, err := rig.issueSessions(issueID, opened.Number)
+	detail, err := rig.issueSessions(issueID, pull.Number)
 	r.step("主理的会话挂在这个 Issue 上进了会话仓库（code-owner；没有 code-review，编码任务不再有独立审查），里面有两次推送的 approval（在 Alcove 里答的）和 PR 的 artifact", err, detail)
 	if err != nil {
 		return
