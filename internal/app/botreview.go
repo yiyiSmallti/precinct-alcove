@@ -13,6 +13,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -77,13 +78,17 @@ func (a *App) reviewTarget(rt, sid string) (t reviewTarget) {
 		return
 	}
 	proc := a.Runtimes.ByID(rt)
-	if proc == nil || proc.Spec.Owner != "" || proc.Spec.ReadOnly {
+	if proc == nil || proc.Spec.ReadOnly {
 		return
 	}
 	w, err := a.Workspaces.Find(ws)
-	if err != nil || w.OwnerName() != workspace.Personal {
+	if err != nil || proc.Spec.Owner != ownerKey(w) {
 		return
 	}
+	// In an organisation's workspace only the executor of a member's own
+	// bot, working the organisation's code Issue it holds here, is
+	// reviewed: checked with its card below.
+	org := w.OwnerName() != workspace.Personal
 	st, err := a.Settings()
 	if err != nil || st.Bots.ManualReview {
 		return
@@ -103,12 +108,12 @@ func (a *App) reviewTarget(rt, sid string) (t reviewTarget) {
 	if !ok || task.Terminal != nil || task.HeldBy != "" || task.HandedTo != "" {
 		return
 	}
-	t = reviewTarget{parent: sid, scope: task.Title, mode: permission.Norm(task.Permission)}
-	if task.Source == "" && parent != "" && proc.Spec.Kind == alrt.KindIndex {
+	t = reviewTarget{parent: sid, scope: task.Title, mode: sessionTier(proc, task)}
+	if !org && task.Source == "" && parent != "" && proc.Spec.Kind == alrt.KindIndex {
 		t.agent, t.by = proc, "parent:"+parent
 		return
 	}
-	if source == "" || task.Source != source || proc.Spec.Mode == "native" {
+	if source == "" || task.Source != source || proc.Spec.Mode == "native" || org && source == dailyBrain {
 		return
 	}
 	grant, ok := a.grantFor(source, sid)
@@ -124,10 +129,19 @@ func (a *App) reviewTarget(rt, sid string) (t reviewTarget) {
 	id := grant.Bot
 	if grant.ReviewCard != "" {
 		c, err := a.Board.Get(grant.ReviewCard)
-		if err != nil || c.Home != a.Identity.ID || c.Assignee != id || c.Pending || c.FromPeer || board.Terminal(c.State) || c.State == board.Proposed || c.Project != nil || c.WorkspaceID != "" && c.WorkspaceID != ws {
+		if err != nil || c.Home != a.Identity.ID || c.Assignee != id || c.Pending || c.FromPeer || board.Terminal(c.State) || c.State == board.Proposed || c.WorkspaceID != "" && c.WorkspaceID != ws {
 			return
 		}
 		switch {
+		case org:
+			// The organisation's Index gave the card, and is not here: the
+			// bot that holds it started the executor and answers for it,
+			// as for a card the owner gave it.
+			if !a.memberIssueCard(c) {
+				return
+			}
+		case c.Project != nil:
+			return
 		case c.Origin == "index":
 			id = bots.IndexID
 		case strings.HasPrefix(c.Origin, "bot:"):
@@ -145,6 +159,18 @@ func (a *App) reviewTarget(rt, sid string) (t reviewTarget) {
 	t.agent = a.reviewAgent(id)
 	t.by = "bot:" + id
 	return
+}
+
+// sessionTier is the tier task's session runs at on p: the task's within
+// the organisation's cap, and for an executor other than Index the tier p
+// was fitted to. Under a cap of ask the person answers, however wide the
+// task's own tier.
+func sessionTier(p *alrt.Process, task tasks.Task) string {
+	tier := permission.Min(permission.Norm(task.Permission), p.Spec.PermissionMax)
+	if p.Spec.Kind != alrt.KindIndex {
+		tier = permission.Min(tier, permission.Norm(p.Spec.Permission))
+	}
+	return tier
 }
 
 func (a *App) reviewAgent(id string) *alrt.Process {

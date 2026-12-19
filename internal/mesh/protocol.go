@@ -285,6 +285,11 @@ type TaskStartRequest struct {
 	// its delivery done there through remote.worktree.
 	TaskID string `json:"taskId,omitempty"`
 	Base   string `json:"base,omitempty"`
+	// Permission is the tier the card's home asks for (ADR 0018): its
+	// user's default for new tasks, or one stricter. The called device
+	// narrows it to its own default and the project's tier; "" (a home
+	// from before this was sent) is permission.Workspace.
+	Permission string `json:"permission,omitempty"`
 }
 
 // TaskStartResponse is the executor started.
