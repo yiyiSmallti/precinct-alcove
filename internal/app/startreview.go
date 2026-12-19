@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -52,7 +53,7 @@ func (a *App) reviewStart(plugin string, t sidecar.PanelTask) bool {
 	if st, err := a.Settings(); err != nil || st.Bots.ManualReview {
 		return false
 	}
-	agent := a.reviewAgent(bots.IndexID)
+	agent, by := a.startReviewer()
 	if agent == nil {
 		return false
 	}
@@ -74,14 +75,14 @@ func (a *App) reviewStart(plugin string, t sidecar.PanelTask) bool {
 	}
 	a.panel.reviewed[key], a.panel.reviewing[row] = true, true
 	a.panel.mu.Unlock()
-	go a.runStartReview(plugin, t, key, agent, string(data))
+	go a.runStartReview(plugin, t, key, agent, by, string(data))
 	return true
 }
 
-func (a *App) runStartReview(plugin string, t sidecar.PanelTask, key string, agent *alrt.Process, data string) {
+func (a *App) runStartReview(plugin string, t sidecar.PanelTask, key string, agent *alrt.Process, by, data string) {
 	ctx, cancel := context.WithTimeout(context.Background(), startReviewTimeout)
 	defer cancel()
-	r := parseReview(a.reviewTurn(ctx, agent, startReviewInstructions, data), "bot:"+bots.IndexID, nil)
+	r := parseReview(a.reviewTurn(ctx, agent, startReviewInstructions, data), by, nil)
 	started := false
 	if r.Outcome == alrt.AllowedOnce && a.startStillWaits(plugin, t, key, agent) {
 		if err := a.EditPanelTask(ctx, plugin, t.ID, map[string]any{"action": "start"}); err == nil {
@@ -107,10 +108,33 @@ func (a *App) runStartReview(plugin string, t sidecar.PanelTask, key string, age
 	}
 }
 
+// startReviewer is the main bot that reads a plan for 开工: Index's brain
+// while it runs, else the organisation's Index's (bot-org), the member's own
+// bot for the organisation's work (ADR 0008 decision 3), which has just
+// routed the Issue and so is running. It reads in a turn of its own, with
+// no tools and none of the routing turn's context.
+func (a *App) startReviewer() (*alrt.Process, string) {
+	if p := a.reviewAgent(bots.IndexID); p != nil {
+		return p, "bot:" + bots.IndexID
+	}
+	dir := filepath.Join(a.Layout.Root, OrgBotDir)
+	a.sessions.mu.Lock()
+	defer a.sessions.mu.Unlock()
+	for k, p := range a.sessions.handles {
+		if k.plugin == dailyBrain && p.Spec.Kind == alrt.KindIndex && p.Spec.Worktree == "" && filepath.Clean(p.Spec.Cwd) == dir && a.livePluginRuntime(p) {
+			return p, "org:index"
+		}
+	}
+	return nil, ""
+}
+
 // startStillWaits is whether the plan the bot passed is still the one
 // waiting for 开工, with 主 Bot 代审 still on and the same main bot.
 func (a *App) startStillWaits(plugin string, t sidecar.PanelTask, key string, agent *alrt.Process) bool {
-	if st, err := a.Settings(); err != nil || st.Bots.ManualReview || a.reviewAgent(bots.IndexID) != agent {
+	if st, err := a.Settings(); err != nil || st.Bots.ManualReview {
+		return false
+	}
+	if now, _ := a.startReviewer(); now != agent {
 		return false
 	}
 	a.panel.mu.Lock()
