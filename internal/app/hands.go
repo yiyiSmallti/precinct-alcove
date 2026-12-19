@@ -15,6 +15,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -447,8 +448,9 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	if req.Worktree != "" && !worktreeName.MatchString(req.Worktree) {
 		return mesh.TaskStartResponse{}, errCard("分支名由小写字母、数字和连字符组成，不超过 64 字")
 	}
+	tier := a.handTier(w.ID, req.Permission)
 	if req.TaskID != "" {
-		return a.hostCodeTaskStart(ctx, home, h, w, kind, req)
+		return a.hostCodeTaskStart(ctx, home, h, w, kind, tier, req)
 	}
 	a.hands.mu.Lock()
 	n := len(h.Executors) + 1
@@ -472,7 +474,7 @@ func (a *App) hostTaskStart(ctx context.Context, home string, req mesh.TaskStart
 	if title == "" {
 		title = h.CardTitle
 	}
-	t := tasks.Task{ID: sid, Title: truncateTitle(title), Source: "bot:" + req.BotID, Runtime: kind, Worktree: wt, CreatedAt: now, UpdatedAt: now}
+	t := tasks.Task{ID: sid, Title: truncateTitle(title), Source: "bot:" + req.BotID, Runtime: kind, Worktree: wt, Permission: tier, CreatedAt: now, UpdatedAt: now}
 	if err := a.Tasks.Put(w.ID, t); err != nil {
 		return mesh.TaskStartResponse{}, err
 	}
@@ -524,6 +526,17 @@ func (a *App) handWorkspace(w *workspace.Workspace, home, bot, card string) bool
 	}
 	c, err := a.Board.Get(card)
 	return err == nil && c.Assignee == bot && c.WorkspaceID == w.ID && a.memberIssueCard(c)
+}
+
+// handTier is the tier a card's executor runs at here: the one its home
+// asked for, within this device's own default and the project's tier, as
+// for a task another device hands over (dispatch.go). The organisation's
+// cap bounds the launch itself (effectivePermission).
+func (a *App) handTier(wsID, want string) string {
+	if want == "" {
+		want = permission.Workspace
+	}
+	return a.projectTier(wsID, permission.Min(permission.Norm(want), a.DefaultPermission()))
 }
 
 func (a *App) runtimeOf(k alrt.Key) (alrt.Info, bool) {
@@ -1063,6 +1076,9 @@ type CardTaskRequest struct {
 	// TaskID and Base are a coding task's (codecards.go).
 	TaskID string `json:"taskId,omitempty"`
 	Base   string `json:"base,omitempty"`
+	// Permission is the tier the brain asks for; "" is the owner's
+	// default for new tasks, and one looser than that is refused.
+	Permission string `json:"permission,omitempty"`
 }
 
 // CardTaskStart starts an executor on the device of the card's hand.
@@ -1093,12 +1109,19 @@ func (a *App) cardTaskStartNow(ctx context.Context, botID, cardID string, in Car
 	if in.WorkspaceID != "" && in.WorkspaceID != c.WorkspaceID {
 		return mesh.TaskStartResponse{}, errCard("执行者只能在卡片绑定的工作区里跑")
 	}
+	// The owner's default for new tasks, as for a plugin's task: without a
+	// tier the executor ran at 工作区内放行 whatever the owner picked, and
+	// asked the owner for every step beyond the worktree.
+	tier, why := a.taskPermission(in.Permission)
+	if why != "" {
+		return mesh.TaskStartResponse{}, errCard("%s", why)
+	}
 	if err := a.placeCard(c, "", in.Executor); err != nil {
 		return mesh.TaskStartResponse{}, err
 	}
 	in.WorkspaceID = c.WorkspaceID
 	req := mesh.TaskStartRequest{HandRef: mesh.HandRef{BotID: botID, CardID: cardID}, WorkspaceID: in.WorkspaceID, Executor: in.Executor, Worktree: in.Worktree, Title: in.Title, Brief: in.Brief,
-		TaskID: in.TaskID, Base: in.Base}
+		TaskID: in.TaskID, Base: in.Base, Permission: tier}
 	raw, err := a.handCall(ctx, c, mesh.MethodTaskStart, req, func() (any, error) { return a.hostTaskStart(ctx, a.Identity.ID, req) })
 	if err != nil {
 		return mesh.TaskStartResponse{}, err

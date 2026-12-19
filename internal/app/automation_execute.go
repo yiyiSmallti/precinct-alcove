@@ -332,7 +332,10 @@ func (a *App) autoSession(ctx context.Context, r localRule, c board.Card) (strin
 	if kind == "" {
 		kind = a.DefaultRuntimeFor("schedule")
 	}
-	t := tasks.Task{ID: "task-auto-" + c.ID, Source: "bot:" + r.Bot, Title: c.Title, Runtime: kind, CreatedAt: a.now(), UpdatedAt: a.now()}
+	// A bot's automation runs unattended, so it gets the tier a new task
+	// gets (the user's default, capped by the project) rather than the
+	// workspace tier, which would stop it on every step outside the folder.
+	t := tasks.Task{ID: "task-auto-" + c.ID, Source: "bot:" + r.Bot, Title: c.Title, Runtime: kind, Permission: a.projectTier(w.ID, a.DefaultPermission()), CreatedAt: a.now(), UpdatedAt: a.now()}
 	ctx = context.WithValue(context.WithValue(withTask(ctx, &t), autoRouteKey{}, r), autoLaneKey{}, t.ID)
 	if err = a.checkBotWorkspace(ctx, w.Dir); err != nil {
 		return "", 0, err

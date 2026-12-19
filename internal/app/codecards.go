@@ -117,7 +117,7 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 			kind = k
 		}
 	}
-	res, err := a.CardTaskStart(ctx, b.ID, c.ID, CardTaskRequest{Executor: kind, Worktree: req.Worktree, Title: req.Title, Brief: req.Prompt, TaskID: req.ID, Base: req.Base})
+	res, err := a.CardTaskStart(ctx, b.ID, c.ID, CardTaskRequest{Executor: kind, Worktree: req.Worktree, Title: req.Title, Brief: req.Prompt, TaskID: req.ID, Base: req.Base, Permission: req.Permission})
 	if err != nil {
 		var rpcErr *jsonrpc.Error
 		if errors.As(err, &rpcErr) {
@@ -131,7 +131,7 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 // hostCodeTaskStart starts a coding card's executor here as a task this
 // device keeps for the card's bot: a grant of the hand plugin, so its
 // worktree, turns and delivery are those of a workspace task.
-func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.HostedHand, w *workspace.Workspace, kind string, req mesh.TaskStartRequest) (mesh.TaskStartResponse, error) {
+func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.HostedHand, w *workspace.Workspace, kind, tier string, req mesh.TaskStartRequest) (mesh.TaskStartResponse, error) {
 	hp := handPlugin(home, req.BotID)
 	sid := TaskSessionID(hp, req.TaskID)
 	if !pluginSessionID.MatchString(sid) {
@@ -151,7 +151,7 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 		ts = grantStart(g, sid) // a resend: the same task
 	} else {
 		if !ok {
-			g = TaskGrant{Plugin: hp, Bot: req.BotID, ReviewCard: req.CardID, Workspace: w.ID, Session: sid, Runtime: kind, At: time.Now().UTC(), Unstarted: true, Worktree: req.Worktree}
+			g = TaskGrant{Plugin: hp, Bot: req.BotID, ReviewCard: req.CardID, Workspace: w.ID, Session: sid, Runtime: kind, At: time.Now().UTC(), Unstarted: true, Worktree: req.Worktree, Permission: tier}
 			a.wtMu.Lock()
 			if req.Worktree != "" {
 				info, err := a.taskWorktreeFor(ctx, w, hp, req.Worktree, "", req.Base)
