@@ -8,7 +8,8 @@
 # 再另起一朵带替身 Gitea、由 access 给成员开 Gitea 账号的云（CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1）跑 TestOrgCode：
 # 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）；再起一朵同样的云跑 TestOrgCodeMemberBot：组织策略打开开关后，
 # 成员自己的 bot 按仓库接组织代码 Issue（ADR 0012 第 8 节）。
-# 写出 e2e/report/org-chain.md、e2e/report/org-code.md、e2e/report/org-code-memberbot.md。
+# 整链之前先跑 TestBotCancelEnded：组织工作区里停下的执行者再取消，一次成功（不用云，只用上面的 daily 包）。
+# 写出 e2e/report/bot-cancel-ended.md、e2e/report/org-chain.md、e2e/report/org-code.md、e2e/report/org-code-memberbot.md。
 # ALCOVE_E2E_ORG_ONLY=code 时只跑后两段，=memberbot 时只跑最后一段。
 #
 # 用法：e2e/org.sh        要 DATABASE_URL（一个能 CREATE DATABASE 的 Postgres）、go、node ≥ 22.18、pnpm
@@ -141,6 +142,7 @@ device_env
 
 ONLY=${ALCOVE_E2E_ORG_ONLY:-}
 if [ -z "$ONLY" ]; then
+  run_test TestBotCancelEnded
   start_cloud "$W/chain"
   printf '\n== 跑整链（网关 %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN"
   run_test TestOrgChain
