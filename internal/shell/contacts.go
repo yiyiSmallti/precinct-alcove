@@ -572,6 +572,7 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 // one thing that is the owner's to pick, the model it thinks with.
 func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, input *string, draft, placeholder string, compact bool) {
 	picks := s.picksModel(ct)
+	s.botSlashMenu(c, pal, ct, input)
 	composerCard(c, pal, composerSpec{
 		editor: s.chatEditor(nil, nil, &ch.editor, func() []chatLine { return botLines(s.bots.convs[botPage(ct.Home, ct.ID)]) }),
 		input:  input, draft: draft, placeholder: placeholder, lines: 1,

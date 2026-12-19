@@ -87,3 +87,25 @@ func (a *App) commandDir(w *workspace.Workspace, sid string, wt *worktree.Info) 
 	}
 	return w.Dir
 }
+
+// BotCommands are the 「/」 commands of the conversation with bot id whose
+// home is home: the skills a `/name` in the owner's message loads into its
+// brain's turn, found where its launch points Index (ensureForPlugin, in
+// the daily profile its plugin starts it in): the .agents/skills of the
+// bot's folder, then the skill folders of the plugins enabled there,
+// pstack's when it gives out coding work. Index's own commands are none of
+// them: its brain gets the owner's words under a header line, never as a
+// message that starts with one. A bot whose brain runs on another device
+// has none here.
+func (a *App) BotCommands(home, id string) []termsess.Command {
+	if home != a.Identity.ID {
+		return nil
+	}
+	b, ok := a.localBot(id)
+	if !ok || b.Dir == "" {
+		return nil
+	}
+	roots := []string{filepath.Join(b.Dir, ".agents", "skills")}
+	plugins, _ := a.pluginSkillDirList("daily", false, a.givesOutCode(b.Dir))
+	return termsess.RuntimeSkills(append(roots, plugins...)...)
+}
