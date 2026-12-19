@@ -1312,12 +1312,13 @@ func TestBotsB6(t *testing.T) {
 			err = fmt.Errorf("%w: card %+v", err, heldCard.Hand)
 		}
 	}
-	// The coding task then waits for the owner with why (the engine holds
-	// it): the turn ended as failed through the hand's report.
+	// The engine starts the lead's session again once by itself; no device
+	// may take it, so the coding task waits for the owner with why.
+	const tried = "已在同一个 worktree 重开过一次主理会话"
 	if err == nil {
 		err = waitFor(func() bool {
 			heldCard, _ = devA.Board.Get(held.ID)
-			return heldCard.State == board.Waiting && strings.Contains(heldCard.Question, "alcove_bots.devices: own")
+			return heldCard.State == board.Waiting && strings.Contains(heldCard.Question, "alcove_bots.devices: own") && strings.Contains(heldCard.Question, tried)
 		}, 60*time.Second)
 		if err != nil {
 			err = fmt.Errorf("%w: card %s question %q note %q", err, heldCard.State, heldCard.Question, heldCard.Note)
@@ -1330,7 +1331,9 @@ func TestBotsB6(t *testing.T) {
 		raw, _ := os.ReadFile(filepath.Join(devA.Layout.Logs(), "plugins.log"))
 		return strings.Count(string(raw), "ended-hand prompt ")
 	}
-	stopSaid := ""
+	stopSaid, wentOn := "", 0
+	_, codeTask, _ := strings.Cut(gate2, ":") // codegate:<task>:<n>
+	codeTask, _, _ = strings.Cut(codeTask, ":")
 	var promptsAt, promptsLater int
 	if err == nil {
 		promptsAt = prompts()
@@ -1341,6 +1344,9 @@ func TestBotsB6(t *testing.T) {
 			if strings.Contains(m.Text, "不再能做这张卡片") && strings.Contains(m.Text, "alcove_bots.devices: own") {
 				stopSaid = m.Text
 			}
+			if strings.HasPrefix(m.ID, "code-report:"+codeTask+":") && strings.Contains(m.Text, "· 自动接续") {
+				wentOn++
+			}
 		}
 		switch {
 		case implTurns() != turnsBefore:
@@ -1349,9 +1355,11 @@ func TestBotsB6(t *testing.T) {
 			err = fmt.Errorf("the brain's task.input of the stopped session: %d, 15 s later %d", promptsAt, promptsLater)
 		case stopSaid == "":
 			err = errors.New("编码 did not say why the hand on 乙 stopped")
+		case wentOn != 1:
+			err = fmt.Errorf("the engine started the session again %d times by itself, not once", wentOn)
 		}
 	}
-	r.step("编码卡片的手已开在乙上（计划等你开工）时甲的策略改成 alcove_bots.devices: own：点「开工」后不再在乙上跑实现那一轮，乙上那只手和执行者都停下，「编码」说明原因；编码任务进「等你」带着原因，引擎不再重试 task.input（15 秒内乙上 Codex 的轮数和这个会话收到的 task.input 都不再增长）", err,
+	r.step("编码卡片的手已开在乙上（计划等你开工）时甲的策略改成 alcove_bots.devices: own：点「开工」后不再在乙上跑实现那一轮，乙上那只手和执行者都停下，「编码」说明原因；引擎自动重开一次会话，没有设备能接，编码任务进「等你」带着原因，不再重试 task.input（15 秒内乙上 Codex 的轮数和这个会话收到的 task.input 都不再增长）", err,
 		fmt.Sprintf("%s · %s · task.input %d→%d", heldCard.State, b6FirstLine(heldCard.Question), promptsAt, promptsLater))
 
 	// devices: own — 乙 is only paired with a code, not the same account.
