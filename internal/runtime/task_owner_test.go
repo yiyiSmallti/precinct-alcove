@@ -370,6 +370,7 @@ func TestEnsureTakesRunningTaskBack(t *testing.T) {
 	if _, err := next.Ensure(t.Context(), h.spec()); !errors.Is(err, blocked) {
 		t.Fatalf("ensure while blocked: %v", err)
 	}
+	h.awaitLetGo() // else the host may still turn the next connection away
 	next.Adopt = nil
 	q, err := next.Ensure(t.Context(), h.spec())
 	if err != nil || q.ID != p.ID {
