@@ -4,7 +4,9 @@
 #   installer/stage-plugins.sh darwin-arm64 [platform...]
 #
 # A linux-* platform gets the same plugins with a sidecar for its CPU instead
-# of the macOS and Windows ones (installer/build-linux-host.sh).
+# of the macOS and Windows ones (installer/build-linux-host.sh). The others get
+# them with the sidecar of their system only, and not compressed, which keeps
+# the delta updates small (tools/pluginpack).
 #
 #   ALCOVE_HOST_RUNTIME     where a linux-* platform's runtime is staged
 #                           (default resources/<platform>/runtime)
@@ -40,6 +42,7 @@ trap 'rm -rf "$tmp"' EXIT
 export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
 mkdir -p "$tmp/out" "$tmp/signed"
 (cd "$dovetail" && go build -o "$tmp/dovetail" ./registry/cli)
+go build -o "$tmp/pluginpack" ./tools/pluginpack
 # Apple's notary service looks inside the plugins' tarballs, so with a
 # Developer ID their macOS programs (cloister's sidecar) carry its signature.
 devid=
@@ -145,9 +148,6 @@ if [ ! -d "$pstack/.upstream/.git" ]; then
   git -C "$pstack/.upstream" checkout -q --detach FETCH_HEAD
 fi
 "$pstack/build.sh" "$tmp/out" >/dev/null
-for tgz in "$tmp"/out/*.tgz; do
-  "$tmp/dovetail" sign "$tgz" -key "$key" >/dev/null
-done
 
 if [ -n "$devid" ]; then
   for tgz in "$tmp"/out/*.tgz; do
@@ -176,5 +176,9 @@ for p in "$@"; do
   esac
   dest=resources/$p/runtime/plugins
   rm -rf "$dest" && mkdir -p "$dest"
-  cp "$tmp"/out/*.tgz "$tmp"/out/*.tgz.sig "$dest/"
+  for tgz in "$tmp"/out/*.tgz; do
+    out=$dest/$(basename "$tgz")
+    "$tmp/pluginpack" "$tgz" "${p%%-*}" "$out"
+    "$tmp/dovetail" sign "$out" -key "$key" >/dev/null
+  done
 done
