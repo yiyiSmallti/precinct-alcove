@@ -104,7 +104,7 @@ func TestChatGPTAccountModels(t *testing.T) {
 		}
 	}
 	c, err := s.Get(id)
-	if err != nil || ModelOf(c) != "new" || !slices.Equal(EnabledModels(c), want) || c.ReportedContext["new"] != 272000 || !slices.Equal(c.ReportedEfforts["new"], []string{"high"}) {
+	if err != nil || ModelOf(c) != "new" || !slices.Equal(EnabledModels(c), want) || c.ReportedContext["new"] != 272000 || c.ReportedTotal != 2 || !slices.Equal(c.ReportedEfforts["new"], []string{"high"}) {
 		t.Fatalf("lost cached model data: %+v, %v", c, err)
 	}
 	if otherCred, err := s.Get(other); err != nil || len(otherCred.ReportedModels) != 0 {
@@ -120,7 +120,7 @@ func TestChatGPTAccountModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err = s.Get(id)
-	if err != nil || !slices.Equal(EnabledModels(c), []string{"manual"}) || !slices.Equal(c.ReportedModels, []string{"next"}) {
+	if err != nil || !slices.Equal(EnabledModels(c), []string{"manual"}) || !slices.Equal(c.ReportedModels, []string{"next"}) || c.ReportedTotal != 1 {
 		t.Fatalf("explicit selection changed: %+v, %v", c, err)
 	}
 }

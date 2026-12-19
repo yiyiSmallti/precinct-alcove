@@ -161,7 +161,10 @@ type Credential struct {
 	// in its model list, by exact model id (RemoteModels). Empty slice means
 	// the service explicitly reported no adjustable reasoning levels.
 	ReportedEfforts map[string][]string `json:"reportedEfforts,omitempty"`
-	API             string              `json:"api,omitempty"` // a Custom endpoint's protocol
+	// ReportedTotal is how many models the service last listed (RemoteModels);
+	// 0 when it never gave a list.
+	ReportedTotal int    `json:"reportedTotal,omitempty"`
+	API           string `json:"api,omitempty"` // a Custom endpoint's protocol
 	// ZCode is true when this zai-coding-cn credential was signed in via
 	// ZCode 4.0 OAuth and mints short-lived Project Access Tokens on demand.
 	ZCode     bool      `json:"zcode,omitempty"`
