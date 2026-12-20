@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.1.225
+
+- 改进：手机端外网直连改用 WebRTC（免费 STUN 打洞）配合 Alcove 转发兜底，大幅提升弱网和跨网连接成功率。
+- 修复：新增全链路应用层心跳并修复超时死等、切网重连风暴、僵尸中继占坑与误封，解决手机端静置断连、假在线和切网后连不上的问题。
+- 新增：从 OpenClaw、Hermes 等外部 Agent 配置导入 bot 时，支持完整继承原有记忆（`MEMORY.md`、`USER.md`、`memories/` 与 `memory/` 目录），自动过滤疑似凭据后写入新 bot 的 `memory/owner.json` 并将完整历史归档至 `memory/imported/`，导入弹窗中可按需开关。
+
 ## 0.1.224
 
 - 优化：从 OpenClaw、Hermes 导入 bot 时，支持一并导入 `cron/jobs.json` 定时任务（自动转为 Alcove 定时触发器并同步暂停状态）以及共享 `skills/` 目录下的技能。
