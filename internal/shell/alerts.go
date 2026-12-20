@@ -25,6 +25,10 @@ func (s *Shell) showTaskAlertFrom(alert mesh.TaskAlert, device string) {
 	}
 	noise := false
 	if device != "" {
+		if s.App != nil {
+			// Told here too: this device's Index says no more of that step.
+			s.App.IssueTold(alert.Issue, alert.IssueStep)
+		}
 		noise = s.execNoise(alert)
 	} else {
 		s.withLocalState(func() { noise = s.execNoise(alert) })

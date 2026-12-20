@@ -119,7 +119,7 @@ func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
 		return nil
 	}
 	if old != nil && t.ParentID == "" {
-		a.alertTransition(plugin, t.ID, old.State, t.State)
+		a.alertPanel(plugin, t, old.State)
 	}
 	return nil
 }

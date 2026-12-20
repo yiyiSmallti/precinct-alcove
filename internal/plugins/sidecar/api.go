@@ -492,7 +492,25 @@ type PanelTask struct {
 	// (ADR 0016); the panel shows them in Detail, other devices read them.
 	Attempts []PanelAttempt `json:"attempts,omitempty"`
 	Gates    []PanelGate    `json:"gates,omitempty"`
+	// Issue is the organisation's Issue the task is, if it is one.
+	Issue *IssueRef `json:"issue,omitempty"`
 }
+
+// IssueRef names the organisation's Issue a message (inbox.post, bots.post)
+// or a panel task is about: several of them come at one step of it, and the
+// person is notified once.
+type IssueRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+	// Step is the step a message tells, when the plugin knows it.
+	Step string `json:"step,omitempty"`
+}
+
+// Steps of an IssueRef.
+const (
+	IssueReceived = "received" // handed to the member: the receipt
+	IssueAccepted = "accepted" // taken on, after the receipt said it came
+)
 
 // PanelAttempt is one run of a panel task.
 type PanelAttempt struct {

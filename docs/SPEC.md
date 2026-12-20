@@ -183,7 +183,7 @@ package.json
   personal.getSkill({name}) → { name, description, body, source? }  需要 personal_context
   personal.setProfile({text})               需要 personal_context；整份替换「关于我」，空串即删除
   personal.putSkill({skill{ name, description, body }}) / personal.removeSkill({name})  需要 personal_context；name 为小写字母、数字与连字符（≤64），dsh 不收的名字回 -32602；写入时记下来源插件
-  inbox.post(item)                         需要 inbox；向通用对话视图投递。item = { id, kind:"message", text, ts, replyTo? } 或 { id, kind:"card", card:{ title, body, actions:[{ id, label, style?:"primary"|"danger" }] } }；id 必填（缺失 -32602），同 id 再投视为更新；text/body 为 markdown 子集（段落、粗斜体、行内代码、代码块、链接、列表）；卡片按钮走 onUiAction(contributionId=item.id, action=按钮 id, payload={})
+  inbox.post(item)                         需要 inbox；向通用对话视图投递。item = { id, kind:"message", text, ts, replyTo? } 或 { id, kind:"card", card:{ title, body, actions:[{ id, label, style?:"primary"|"danger" }] } }；id 必填（缺失 -32602），同 id 再投视为更新；text/body 为 markdown 子集（段落、粗斜体、行内代码、代码块、链接、列表）；卡片按钮走 onUiAction(contributionId=item.id, action=按钮 id, payload={})。可选 issue:{ id, title?, step?:"received"|"accepted" }（bots.post 的 item 同样可带，tasks.upsert 的任务可带 { id, title? }）：这条说的是组织的哪个 Issue、哪一步（收到、已接单）。同一个 Issue 走到同一步只弹一次系统通知，由最贴近的一方发：bot 的卡片，没有卡片时才是 Index；其余的照常进对话、算未读。带按钮的总会通知。规则在 `internal/app/issuenotice.go`
   mesh.peers() → { peers: [{ device_id, name, public_key, online }] }  需要 mesh；用户已配对且完全信任（role full）的其他电脑，不含只读设备、手机和本机窗口；online 为当前有连接
   mesh.send({ device_id, payload }) → { reply }  需要 mesh；payload 为任意 JSON（至多 64 KiB），经已认证的多设备通道送到那台设备上同名插件的 mesh.message，reply 是它的结果；设备不在、不是完全信任、没装这个插件或它没有 mesh 能力时报错。实现：`internal/mesh/pluginmsg.go`（remote.plugin.message）、`internal/plugins/sidecar/mesh.go`
   log(level, msg)

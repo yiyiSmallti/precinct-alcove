@@ -15,6 +15,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
 // PageWaiting gathers everything waiting on the user: approvals and
@@ -109,6 +110,14 @@ func (s *Shell) notePanelTasks() {
 		key := t.Plugin + "\x00" + t.ID + "\x00" + t.State + "\x00" + t.Actions[0].ID
 		_, told := s.panelSeen[key]
 		now[key] = at
+		if !told && s.App != nil {
+			// A card and the Ticket it works ask the same thing.
+			if issue, ask := s.App.PanelIssue(t.Plugin, t.PanelTask); issue != "" {
+				if told = s.App.IssueHeard(sidecar.IssueRef{ID: issue, Step: ask}); !told {
+					s.App.IssueTold(issue, ask)
+				}
+			}
+		}
 		if !told {
 			what := tx("等你确认开工")
 			if t.State == "waiting" {

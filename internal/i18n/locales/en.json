@@ -265,6 +265,7 @@
   "%s值": "%s value",
   "%s单价": "%s price",
   "%s发来新消息": "%s sent a new message",
+  "%s接到组织的新 Issue": "%s took a new Issue from the organization",
   "%s名": "%s name",
   "%s因闲置自动休眠。打开或发消息即恢复": "Put to sleep %s after idling. Open it or send a message to resume",
   "%s天数": "Days for: %s",

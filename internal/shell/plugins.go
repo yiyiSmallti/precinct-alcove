@@ -16,6 +16,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
@@ -205,8 +207,10 @@ type inboxItem struct {
 	TS      string `json:"ts"`
 	ReplyTo string `json:"replyTo"`
 	Card    *card  `json:"card"`
-	busy    string // action id being sent
-	err     string
+	// Issue is the organisation's Issue the item is about, if any.
+	Issue *sidecar.IssueRef `json:"issue,omitempty"`
+	busy  string            // action id being sent
+	err   string
 }
 
 type card struct {
@@ -391,7 +395,53 @@ func (s *Shell) noteNew(plugin string, c *chat, it *inboxItem) {
 			cat = notifCategoryWaiting
 		}
 	}
-	s.deliverPluginNotification(cat, plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200), shown)
+	tell := func(shown bool) {
+		s.deliverPluginNotification(cat, plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200), shown)
+	}
+	issue := it.Issue
+	if s.App == nil || issue == nil || issue.ID == "" {
+		tell(shown)
+		return
+	}
+	tellIssue := func(shown bool) {
+		s.App.IssueTold(issue.ID, issue.Step)
+		tell(shown)
+	}
+	// Index on an organisation's Issue: what its bot's card tells, or what
+	// was told a moment ago, is not told again (app.IssueHeard). Buttons to
+	// press are always told.
+	switch {
+	case cat == notifCategoryWaiting:
+		tellIssue(shown)
+	case s.App.IssueHeard(*issue):
+	case issue.Step == "" && s.issueCard(issue.ID):
+		time.AfterFunc(issueHold, func() {
+			s.post(func() {
+				shown := s.page == pageInbox+plugin
+				if read := !shown && c.unread == 0; !read && !s.App.IssueHeard(*issue) {
+					tellIssue(shown)
+				}
+			})
+		})
+	default:
+		tellIssue(shown)
+	}
+}
+
+// issueHold is app.IssueHold, shorter in tests.
+var issueHold = app.IssueHold
+
+// issueCard reports whether a bot's card, here or on another of the user's
+// devices, works on the organisation's Issue, or did until a moment ago.
+func (s *Shell) issueCard(issue string) bool {
+	for i := range s.bots.board {
+		it := &s.bots.board[i]
+		if it.Plugin == "" && it.Project != nil && it.Project.IssueID == issue && !strings.HasPrefix(it.Assignee, "org:") &&
+			(!board.Terminal(it.State) || s.nowTime().Sub(it.UpdatedAt) < issueHold) {
+			return true
+		}
+	}
+	return false
 }
 
 // markRead clears plugin's unread count; its view is shown.

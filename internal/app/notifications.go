@@ -288,9 +288,16 @@ func (a *App) SaveNotificationSettings(n NotificationSettings) error {
 // alertTransition keeps board and sidecar events in the same notification
 // categories as session events. Session is local only (never sent to peers).
 func (a *App) alertTransition(plugin, id, before, after string) {
+	if al, ok := transitionAlert(plugin, id, before, after); ok {
+		a.sendAlert(al)
+	}
+}
+
+// transitionAlert is the alert of alertTransition; ok false: nothing to tell.
+func transitionAlert(plugin, id, before, after string) (al mesh.TaskAlert, ok bool) {
 	message := taskTransition(before, after)
 	if message == "" {
-		return
+		return al, false
 	}
 	kind := mesh.AlertStarted
 	switch after {
@@ -303,5 +310,5 @@ func (a *App) alertTransition(plugin, id, before, after string) {
 	case board.Cancelled:
 		kind = mesh.AlertStopped
 	}
-	a.alertAbout(kind, TaskSessionID(plugin, id), message)
+	return mesh.TaskAlert{Message: message, Kind: kind, Session: TaskSessionID(plugin, id)}, true
 }

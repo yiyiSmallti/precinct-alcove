@@ -116,9 +116,13 @@ func (a *App) runStartReview(r *startReview) {
 	a.panel.mu.Unlock()
 	a.panelChanged()
 	if started {
-		a.alertAbout(mesh.AlertStarted, TaskSessionID(plugin, t.ID), "主 Bot 审过方案，已代你开工")
+		issue, _ := a.PanelIssue(plugin, t)
+		if a.IssueHeard(sidecar.IssueRef{ID: issue, Step: sidecar.IssueAccepted}) {
+			return // nothing to do, and the Issue's receipt said it came
+		}
+		a.alertIssue(mesh.AlertStarted, TaskSessionID(plugin, t.ID), issue, sidecar.IssueAccepted, "主 Bot 审过方案，已代你开工")
 	} else if waits {
-		a.alertTransition(plugin, t.ID, "", board.AwaitingStart)
+		a.alertPanel(plugin, t, "")
 	}
 }
 

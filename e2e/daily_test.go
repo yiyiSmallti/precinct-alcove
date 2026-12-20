@@ -36,6 +36,8 @@ type inboxView struct {
 	mu    sync.Mutex
 	order []string
 	items map[string]map[string]any
+	// also, when set, is given every item as well (a window).
+	also func(plugin string, raw json.RawMessage) error
 }
 
 func (v *inboxView) post(plugin string, raw json.RawMessage) error {
@@ -46,6 +48,11 @@ func (v *inboxView) post(plugin string, raw json.RawMessage) error {
 	id, _ := it["id"].(string)
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.also != nil {
+		if err := v.also(plugin, raw); err != nil {
+			return err
+		}
+	}
 	if _, ok := v.items[id]; !ok {
 		v.order = append(v.order, id)
 	}
