@@ -305,7 +305,7 @@ func (s *Shell) botImportDialog(c *ui.Context, pal *palette) {
 func (s *Shell) botImportPickBody(c *ui.Context, pal *palette) {
 	st := &s.botImport
 	t := c.Theme()
-	ui.Column(c).Padding(16, 20, 12).Gap(10).Children(func() {
+	ui.Column(c).Padding(16, 20, 12).Gap(8).Children(func() {
 		ui.Text(c, "导入外部 Agent 配置").FontSize(17).FontWeight(600)
 		ui.Text(c, "支持 OpenClaw、Hermes、Claude Code、SOUL.md / AGENTS.md 等配置，会自动转换为 Alcove bot 供确认。").
 			FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
@@ -368,7 +368,7 @@ func (s *Shell) botImportPickBody(c *ui.Context, pal *palette) {
 			}
 
 			if len(st.candidates) > 0 {
-				ui.Column(c).Gap(6).Children(func() {
+				ui.Column(c).Gap(8).Children(func() {
 					ui.Text(c, fmt.Sprintf("发现 %d 个可导入配置", len(st.candidates))).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
 					well(c, pal).Clip().Children(func() {
 						ui.Column(c).Margin(0, 0, 0, 0).Children(func() {
@@ -408,9 +408,9 @@ func (s *Shell) botImportPickBody(c *ui.Context, pal *palette) {
 
 			if st.selected >= 0 && st.selected < len(st.candidates) {
 				cand := st.candidates[st.selected]
-				cardBox(c, pal, cardPlain).Gap(10).Padding(12, 14).Children(func() {
+				cardBox(c, pal, cardPlain).Gap(8).Padding(12, 12).Children(func() {
 					ui.Text(c, "导入设置").FontSize(12.5).FontWeight(600)
-					ui.Row(c).Gap(10).Children(func() {
+					ui.Row(c).Gap(8).Children(func() {
 						ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
 							ui.Text(c, "名字").FontSize(11.5).TextColor(t.TextMuted)
 							textField(c, pal, &st.name, btnM, !st.busy).Placeholder("显示在侧栏的名字")
@@ -442,7 +442,7 @@ func (s *Shell) botImportPickBody(c *ui.Context, pal *palette) {
 						if rs := []rune(preview); len(rs) > 360 {
 							preview = string(rs[:360]) + "…"
 						}
-						well(c, pal).Padding(8, 10).Children(func() {
+						well(c, pal).Padding(8, 12).Children(func() {
 							ui.Column(c).Gap(4).Children(func() {
 								ui.Text(c, "SOUL.md 预览").FontSize(11).FontWeight(600).TextColor(t.TextMuted)
 								ui.Text(c, preview).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.45)
@@ -469,7 +469,7 @@ func (s *Shell) botImportConfirmBody(c *ui.Context, pal *palette) {
 	st := &s.botImport
 	pg := *st.confirmPage
 	t := c.Theme()
-	ui.Column(c).Padding(16, 20, 12).Gap(6).Children(func() {
+	ui.Column(c).Padding(16, 20, 12).Gap(4).Children(func() {
 		ui.Text(c, "加为联系人？").FontSize(17).FontWeight(600)
 		if pg.Origin != "" {
 			ui.Text(c, "来源："+pg.Origin).FontSize(12).TextColor(t.TextMuted)
