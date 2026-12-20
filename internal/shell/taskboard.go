@@ -145,13 +145,10 @@ func (s *Shell) taskRows() []taskRow {
 			name = ct.Name
 			face = func(c *ui.Context, size float32) { s.botFace(c, ct, size) }
 		}
-		m := panelTaskMark(it.State)
-		word := panelStateWord(it.State)
+		m, word := itemMark(it)
 		state := word
 		if it.Review {
-			// Waiting on the organisation's review of its pull request
-			// (待评审 on 连廊), not on the user: under way, as 连廊 has it.
-			m, word, state = markRun, wordInReview, wordRunning
+			state = wordRunning
 		}
 		if it.QueueLabel != "" {
 			word = queueText(it.QueueLabel)
@@ -207,6 +204,16 @@ func (s *Shell) taskRows() []taskRow {
 		})
 	}
 	return joinDispatches(out)
+}
+
+// itemMark is a board item's mark and word: its state's, but a card
+// waiting on the review of its pull request is under way (wordInReview):
+// the review is done on the forge, nothing waits in Alcove.
+func itemMark(it app.BoardItem) (mark, string) {
+	if it.Review {
+		return markRun, wordInReview
+	}
+	return panelTaskMark(it.State), panelStateWord(it.State)
 }
 
 // cardWorkGone reports whether a card's work is gone from here: it ended

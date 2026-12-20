@@ -323,12 +323,19 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ch *botChat, f *botFlow
 
 		planOpen := ch.flowPlan[it.ID]
 		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
+			// A card waiting on review leads with the way to it: its pull
+			// request, where the review is done.
+			d := it.Deliverable
+			review := it.Review && d != nil && d.URL != ""
+			if review && smallButton(c, btnPrimary, tx("去评审")).Key("flow-pr").Clicked() {
+				c.OpenURL(d.URL)
+			}
 			if v != nil {
 				if smallButton(c, btnSecondary, tx("打开任务")).Key("flow-task").Clicked() {
 					s.openTask(v, sid)
 				}
 			}
-			if d := it.Deliverable; d != nil && d.URL != "" {
+			if !review && d != nil && d.URL != "" {
 				label := tx("打开交付")
 				if d.Kind == "pr" {
 					label = tx("查看 PR")

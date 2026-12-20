@@ -39,9 +39,11 @@ const (
 	// wordRunning is a task at work. A terminal session's program has a word
 	// of its own (wordTermRun): a program runs, a task makes progress.
 	wordRunning = "进行中"
-	// wordInReview is a bot card waiting on the organisation's review of
-	// its pull request, the word 连廊 uses: under way, not waiting on the user.
-	wordInReview   = "待评审"
+	// wordInReview is a bot card waiting on the review of its pull request
+	// on the organisation's forge: the user (or whoever reviews there) goes
+	// there to review, so it says so, but nothing waits in Alcove, so it
+	// stays under way and out of 待处理. Its card leads with 去评审.
+	wordInReview   = "等你评审"
 	wordNotStarted = "未开始"
 	wordTermRun    = "运行中"
 	wordAgents     = "子代理在跑"

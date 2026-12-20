@@ -275,7 +275,7 @@ func (s *Shell) botMood(ct app.Contact) faceMood {
 		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
 			continue
 		}
-		switch panelTaskMark(it.State) {
+		switch k, _ := itemMark(it); k {
 		case markWait:
 			return faceWait
 		case markRun:

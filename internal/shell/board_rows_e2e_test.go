@@ -10,7 +10,7 @@ package shell
 // through the host's own tasks.upsert handler:
 //
 //   - 导出 Excel: its pull request waits on the organisation's review
-//     (state waiting, review): one row, 进行中 · 待评审, its Ticket no second
+//     (state waiting, review): one row, 进行中 · 等你评审, its Ticket no second
 //     row of Index's;
 //   - iframe: it ran here, its owner cancelled it, then deleted its
 //     executor's task from the sidebar: listed under 已停止 while the task
@@ -329,7 +329,7 @@ func TestBoardRowsEndToEnd(t *testing.T) {
 		ex, wr := rows[exportTitle][0], rows[failedTitle][0]
 		switch {
 		case ex.mark != markRun || ex.state != wordInReview || ex.group != groupOf(markRun, wordRunning):
-			err = fmt.Errorf("等组织评审的卡片是 mark %v「%s」组 %d，不是进行中 · 待评审", ex.mark, ex.state, ex.group)
+			err = fmt.Errorf("等组织评审的卡片是 mark %v「%s」组 %d，不是进行中 · %s", ex.mark, ex.state, ex.group, wordInReview)
 		case keyed("p:" + dailySource + "/tkt-export"):
 			err = fmt.Errorf("组织 Index 的单子 tkt-export 还单独占一行")
 		case wr.mark != markFail:
@@ -346,7 +346,7 @@ func TestBoardRowsEndToEnd(t *testing.T) {
 		}
 	}
 	shot("01-board")
-	fatal("任务页一件活一行：导出 Excel 在进行中写「待评审」，它的单子没有另起一行；取消的 iframe 在已停止；没跑起来的失败在出错；卡片行不写「来自 board」", err, before)
+	fatal("任务页一件活一行：导出 Excel 在进行中写「"+wordInReview+"」，它的单子没有另起一行；取消的 iframe 在已停止；没跑起来的失败在出错；卡片行不写「来自 board」", err, before)
 
 	// 3. The user deletes the iframe card's executor task from the sidebar.
 	label := ""
