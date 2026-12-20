@@ -115,7 +115,7 @@ public final class WebRTCSocket: @unchecked Sendable {
             }
         }
         guard pcID >= 0 else {
-            throw AlcoveError.refused("无法创建 WebRTC 连接")
+            throw AlcoveError.refused(String(localized: "无法创建 WebRTC 连接"))
         }
 
         lock.lock()
@@ -140,7 +140,7 @@ public final class WebRTCSocket: @unchecked Sendable {
         let dcID = rtcCreateDataChannel(pcID, "alcove")
         guard dcID >= 0 else {
             close()
-            throw AlcoveError.refused("无法创建 WebRTC 数据通道")
+            throw AlcoveError.refused(String(localized: "无法创建 WebRTC 数据通道"))
         }
 
         lock.lock()
@@ -158,7 +158,7 @@ public final class WebRTCSocket: @unchecked Sendable {
         }
         rtcSetErrorCallback(dcID) { dcID, errPtr, _ in
             guard let s = WebRTCRegistry.shared.lookupDC(dcID) else { return }
-            let msg = errPtr.map { String(cString: $0) } ?? "WebRTC 错误"
+            let msg = errPtr.map { String(cString: $0) } ?? String(localized: "WebRTC 错误")
             s.fail(AlcoveError.refused(msg))
         }
         rtcSetMessageCallback(dcID) { dcID, dataPtr, size, _ in
@@ -211,7 +211,7 @@ public final class WebRTCSocket: @unchecked Sendable {
         var buf = [CChar](repeating: 0, count: 16 * 1024)
         let n = rtcGetLocalDescription(pcID, &buf, Int32(buf.count))
         guard n > 0 else {
-            throw AlcoveError.refused("无法获取本地 WebRTC SDP")
+            throw AlcoveError.refused(String(localized: "无法获取本地 WebRTC SDP"))
         }
         return String(cString: buf)
     }
@@ -224,7 +224,7 @@ public final class WebRTCSocket: @unchecked Sendable {
         let rc = rtcSetRemoteDescription(pcID, answerSDP, "answer")
         guard rc == RTC_ERR_SUCCESS else {
             close()
-            throw AlcoveError.protocolError("无法应用对端 WebRTC SDP")
+            throw AlcoveError.protocolError(String(localized: "无法应用对端 WebRTC SDP"))
         }
 
         try await withTaskCancellationHandler {
@@ -245,7 +245,7 @@ public final class WebRTCSocket: @unchecked Sendable {
                 lock.unlock()
 
                 webrtcCleanupQueue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-                    self?.fail(AlcoveError.timeout("WebRTC 连接"))
+                    self?.fail(AlcoveError.timeout(String(localized: "WebRTC 连接")))
                 }
             }
         } onCancel: {

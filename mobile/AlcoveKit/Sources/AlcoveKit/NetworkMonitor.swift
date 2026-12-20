@@ -90,14 +90,14 @@ public struct NetworkPathSnapshot: Equatable, Sendable {
     }
 
     public var displayLabel: String {
-        guard satisfied else { return "无网络" }
+        guard satisfied else { return String(localized: "无网络") }
         let base: String
         switch interfaceKind {
         case .wifi: base = "Wi-Fi"
-        case .cellular: base = "蜂窝数据"
-        case .wired: base = "有线网络"
-        case .other: base = "其他网络"
-        case .none: base = "未知网络"
+        case .cellular: base = String(localized: "蜂窝数据")
+        case .wired: base = String(localized: "有线网络")
+        case .other: base = String(localized: "其他网络")
+        case .none: base = String(localized: "未知网络")
         }
         var parts = [base]
         if let name = interfaceName, !name.isEmpty {

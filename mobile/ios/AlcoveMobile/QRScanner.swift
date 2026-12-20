@@ -24,9 +24,9 @@ struct QRScanBox: View {
             case .checking:
                 Spinner(size: 22, color: Pc.termInk)
             case .denied:
-                placeholder("camera.badge.ellipsis", "相机权限已关闭", "设置 › Alcove › 相机")
+                placeholder("camera.badge.ellipsis", String(localized: "相机权限已关闭"), String(localized: "设置 › Alcove › 相机"))
             case .unavailable:
-                placeholder("camera", "没有可用的相机", nil)
+                placeholder("camera", String(localized: "没有可用的相机"), nil)
             }
         }
         .frame(maxWidth: .infinity)
