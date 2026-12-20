@@ -547,3 +547,23 @@ func (s *Shell) proposalActions(c *ui.Context, pal *palette, ch *botChat, it app
 		}
 	})
 }
+
+// deleteCard takes a card off the board for good, after 确认删除: the
+// device that keeps it cancels it first when it is still under way. Its row
+// going is the answer; a card whose executors have not stopped stays, and
+// the notice says why.
+func (s *Shell) deleteCard(id string) {
+	go func() {
+		_, err := s.App.CardAction(context.Background(), mesh.CardUpdateRequest{ID: id, Action: "delete"})
+		s.post(func() {
+			if err != nil {
+				s.notice = tx("没删掉 · ") + describe(err)
+				return
+			}
+			if s.taskSel == "b:"+id {
+				s.taskSel = ""
+			}
+			s.loadContacts()
+		})
+	}()
+}

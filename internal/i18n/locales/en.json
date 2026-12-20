@@ -8012,5 +8012,8 @@
   "组织评审": "Org review",
   "编码": "Coding",
   "编码 %d 次": "Coded %d times",
-  "（离线）": " (offline)"
+  "（离线）": " (offline)",
+  "删除卡片 ": "Delete card ",
+  "没删掉 · ": "Not deleted · ",
+  "确认删除 ": "Confirm delete "
 }

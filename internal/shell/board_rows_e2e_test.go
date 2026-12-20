@@ -19,7 +19,10 @@ package shell
 //     to start must not vanish with the rest.
 //
 // And the panel keeps when each Ticket last changed (panel.json), so a
-// restart no longer shows every Ticket as just updated.
+// restart no longer shows every Ticket as just updated. Last the owner
+// deletes the failed card from its row's head: 删除 only asks (the card is
+// read still there after it), 确认删除 takes the card's record and its row
+// away and leaves the other two cards' records and rows as they were.
 //
 // Ways this could pass while the window is wrong, each checked: the rows
 // are read from the board (boardRows) and the screen (texts and
@@ -75,8 +78,8 @@ func (r *boardRowsReport) write() {
 	if dir == "" {
 		dir = filepath.Join("..", "..", "e2e", "report")
 	}
-	env := fmt.Sprintf("%s/%s · %s\n\n复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestBoardRowsEndToEnd$' -count=1 -v`（三个路径写绝对路径）。真实 Index 运行时；模型是假模型；卡片按 bot 引擎的做法放进看板，手和执行者走 App.CardTaskStart，取消走 App.CardAction；组织 Index 的单子走宿主的 tasks.upsert；删除走侧栏右键「从列表移除」。", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339))
-	body := "# 看板「任务」页：一件活一行，删掉的活不再列出\n\n" + env + "\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n" + strings.Join(r.lines, "\n") + "\n"
+	env := fmt.Sprintf("%s/%s · %s\n\n复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestBoardRowsEndToEnd$' -count=1 -v`（三个路径写绝对路径）。真实 Index 运行时；模型是假模型；卡片按 bot 引擎的做法放进看板，手和执行者走 App.CardTaskStart，取消走 App.CardAction；组织 Index 的单子走宿主的 tasks.upsert；删除执行者的任务走侧栏右键「从列表移除」，删卡片走任务页预览头上的「删除」「确认删除」。", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339))
+	body := "# 看板「任务」页：一件活一行，删掉的活不再列出，卡片能删\n\n" + env + "\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n" + strings.Join(r.lines, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "board-rows.md"), []byte(body), 0o644); err != nil {
 		r.t.Log(err)
 	}
@@ -427,4 +430,62 @@ func TestBoardRowsEndToEnd(t *testing.T) {
 		}
 		return fmt.Errorf("面板上没有 tkt-export")
 	}(), "")
+
+	// 5. The user deletes the card that never ran from its row's head: 删除
+	// asks once, 确认删除 takes it off the board for good and leaves the
+	// others as they were.
+	fatal("在任务页点开没跑起来的 WAR 卡片", func() error {
+		if err := tt.Click(failedTitle); err != nil {
+			return err
+		}
+		return wait("WAR 卡片的预览打开", 10*time.Second, func() bool { return s.taskSel == "b:card-war" })
+	}(), "")
+	fatal("点「删除」只是问一次：出现「确认删除」，卡片还在", func() error {
+		if err := tt.Click("删除卡片 " + failedTitle); err != nil {
+			return err
+		}
+		if err := wait("「确认删除」出现", 10*time.Second, func() bool { return s.danger.waiting("card-delete:card-war") }); err != nil {
+			return err
+		}
+		if !tt.HasText("确认删除") {
+			return fmt.Errorf("屏幕上没有「确认删除」；界面：%v", tt.Texts())
+		}
+		if _, err := a.Board.Get("card-war"); err != nil {
+			return fmt.Errorf("只点了一次就删了：%v", err)
+		}
+		return nil
+	}(), "")
+	shot("03-board-delete-asks")
+	err = func() error {
+		if err := tt.Click("确认删除 " + failedTitle); err != nil {
+			return err
+		}
+		return wait("WAR 卡片从记录和任务页消失", 30*time.Second, func() bool {
+			_, gerr := a.Board.Get("card-war")
+			return gerr != nil && len(rowsOf()[failedTitle]) == 0
+		})
+	}()
+	var left string
+	if err == nil {
+		s.mu.Lock()
+		rows := rowsOf()
+		left = fmt.Sprintf("导出 %d 行，WAR %d 行", len(rows[exportTitle]), len(rows[failedTitle]))
+		if len(rows[exportTitle]) != 1 {
+			err = fmt.Errorf("删 WAR 卡片动了别的行：%s", left)
+		}
+		s.mu.Unlock()
+	}
+	for _, id := range []string{"card-export", "card-iframe"} {
+		if _, gerr := a.Board.Get(id); err == nil && gerr != nil {
+			err = fmt.Errorf("%s 跟着没了：%v", id, gerr)
+		}
+	}
+	if err == nil && hasExact(tt, failedTitle) {
+		err = fmt.Errorf("屏幕上还有「%s」", failedTitle)
+	}
+	if err == nil && s.notice != "" {
+		err = fmt.Errorf("删掉了却报了：%s", s.notice)
+	}
+	shot("04-board-after-card-delete")
+	fatal("确认删除后，WAR 卡片的记录和它那一行都没了，没有报错；导出 Excel 和 iframe 两张卡片还在", err, left)
 }
