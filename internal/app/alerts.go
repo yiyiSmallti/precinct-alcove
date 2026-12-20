@@ -20,6 +20,7 @@ type taskAlerts struct {
 	local   func(mesh.TaskAlert)
 	history []mesh.TaskAlert
 	targets map[string]pushTarget
+	issues  map[string]issueTold // by Issue id (issuenotice.go)
 	slots   chan struct{}
 }
 
@@ -41,11 +42,22 @@ func (a *App) alertAbout(kind, session, message string) {
 	a.sendAlert(mesh.TaskAlert{Message: message, Kind: kind, Session: session})
 }
 
+// alertIssue is alertAbout telling a step of the organisation's Issue
+// (issuenotice.go); issue "" for a task that is none.
+func (a *App) alertIssue(kind, session, issue, step, message string) {
+	al := mesh.TaskAlert{Message: message, Kind: kind, Session: session}
+	if issue != "" {
+		al.Issue, al.IssueStep = issue, step
+	}
+	a.sendAlert(al)
+}
+
 func (a *App) sendAlert(item mesh.TaskAlert) {
 	if item.Message == "" {
 		return
 	}
 	item.ID, item.At = rand.Text(), a.now().UnixMilli()
+	a.IssueTold(item.Issue, item.IssueStep)
 	a.alerts.Lock()
 	a.alerts.history = append([]mesh.TaskAlert{item}, a.alerts.history...)
 	if len(a.alerts.history) > 50 {

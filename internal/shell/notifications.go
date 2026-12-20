@@ -377,6 +377,13 @@ func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
 	d := s.desktopDelivery()
 	v, tk := s.alertTask(alert.Session)
 	src := taskAlertSource(alert, device, v)
+	if alert.Bot != "" && s.App != nil && s.App.Identity != nil {
+		home := device
+		if home == "" {
+			home = s.App.Identity.ID
+		}
+		src.plugin = botPage(home, alert.Bot)
+	}
 	cat := alertCategory(alert.Kind)
 	deliver, record, reason := s.noticeGate(d.cfg, cat, src)
 	if !record && (!deliver || d.show == nil) {
@@ -424,12 +431,17 @@ func (s *Shell) notifyTaskAlertFrom(alert mesh.TaskAlert, device string) {
 		req.Title = ownerTitle(s.cardOwner(it), nil, 40)
 	} else if o, ok := s.boardAlertCard(alert.Session); ok {
 		req.Title = ownerTitle(o, nil, 40)
+	} else if alert.Title != "" {
+		req.Title = clipRunes(alert.Title, 60)
 	}
 	if alert.Session != "" {
 		sid, origin := alert.Session, device
 		req.OnClick = func() { s.OpenTaskSessionOn(origin, sid) }
 	} else if alert.Kind == mesh.AlertApproval || alert.Kind == mesh.AlertQuestion {
 		req.OnClick = func() { s.OpenInbox(waitingNote) }
+	} else if src.plugin != "" {
+		page := src.plugin
+		req.OnClick = func() { s.OpenInbox(page) }
 	} else if alert.Kind != "" {
 		req.OnClick = func() { s.post(func() { s.page = PageTasks }) }
 	}

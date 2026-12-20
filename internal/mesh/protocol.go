@@ -1126,7 +1126,25 @@ type TaskAlert struct {
 	// NeedsUser marks an alert without a kind that still waits for the
 	// user, so a phone files it with approvals and questions.
 	NeedsUser bool `json:"needsUser,omitempty"`
+	// Title is whose alert it is and about what, when there is no task to
+	// name it after; Bot the bot of the sending device whose conversation
+	// it is about, for a click to open.
+	Title string `json:"title,omitempty"`
+	Bot   string `json:"bot,omitempty"`
+	// Issue is the organisation's Issue the alert is about and IssueStep
+	// the step it tells (IssueCard and the like, or the one its plugin
+	// named), so no other side tells the same step again.
+	Issue     string `json:"issue,omitempty"`
+	IssueStep string `json:"issueStep,omitempty"`
 }
+
+// IssueSteps of an alert Alcove itself gives, next to those a plugin names
+// (sidecar.IssueReceived, IssueAccepted).
+const (
+	IssueCard    = "card"     // how a bot's card went
+	IssueCardAsk = "card-ask" // a bot's card waiting on the person
+	IssueAsk     = "ask"      // a task on the panel waiting on the person
+)
 
 // Kinds of TaskAlert.
 const (

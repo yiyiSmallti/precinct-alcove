@@ -915,6 +915,8 @@ func (a *App) botPost(bot string, item json.RawMessage) error {
 		Text string          `json:"text"`
 		TS   string          `json:"ts"`
 		Card json.RawMessage `json:"card"`
+		// Issue is the organisation's Issue the line is about, if any.
+		Issue *sidecar.IssueRef `json:"issue"`
 	}
 	if err := json.Unmarshal(item, &it); err != nil {
 		return invalidParams("bots.post item: %v", err)
@@ -934,7 +936,7 @@ func (a *App) botPost(bot string, item json.RawMessage) error {
 		if name == "" {
 			name = b.ID
 		}
-		a.alert(fmt.Sprintf(tx("%s发来新消息"), name))
+		a.alertBotPost(bot, name, it.ID, it.Issue)
 	}
 	// The reply being written is this message now.
 	a.dropBotDraft(bot)
@@ -1427,7 +1429,7 @@ func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
-		a.alertTransition(BoardPlugin, out.ID, "", out.State)
+		a.alertCard(out, "")
 	}
 	if out.State == board.Queued {
 		a.deliverCard(ctx, out)
@@ -1655,7 +1657,7 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) {
-		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
+		a.alertCard(out, previous)
 	}
 	if oldJob != "" {
 		a.cancelCardJob(oldJob)
@@ -1708,9 +1710,10 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		return nil, errCard("卡片 %s 不在本机", u.ID)
 	}
 	var previous string
-	var wasReview bool
+	var wasReview, hadPR bool
 	out, err := store.Update(u.ID, func(c *board.Card) error {
 		previous, wasReview = c.State, c.Review
+		hadPR = c.Deliverable != nil && c.Deliverable.URL != ""
 		if c.State == board.Waiting && c.Review {
 			previous = board.Running // to its owner it was under way
 		}
@@ -1758,14 +1761,18 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	}
 	a.boardChanged()
 	if !isOrgBot(out.Assignee) && !out.Review {
-		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
+		a.alertCard(out, previous)
 	}
 	if !isOrgBot(out.Assignee) {
 		switch {
+		case out.Review && !wasReview && hadPR:
+			a.cardSay(out, fmt.Sprintf("「%s」改好了，已更新交付：%s，等组织再评审。", out.Title, out.Deliverable.URL), mesh.AlertDone)
 		case out.Review && !wasReview:
-			a.cardSay(out, fmt.Sprintf("「%s」做好了%s，等组织评审。", out.Title, deliveredWhere(out.Deliverable)), true)
+			a.cardSay(out, fmt.Sprintf("「%s」做好了%s，等组织评审。", out.Title, deliveredWhere(out.Deliverable)), mesh.AlertDone)
+		case wasReview && (out.State == board.Running || out.State == board.Planning):
+			a.cardSay(out, fmt.Sprintf("「%s」收到修改意见，我接着改。", out.Title), mesh.AlertFollowUp)
 		case out.State == board.Done && previous != board.Done && out.Project != nil:
-			a.cardSay(out, fmt.Sprintf("「%s」组织评审通过，完成了。", out.Title), false)
+			a.cardSay(out, fmt.Sprintf("「%s」组织评审通过，完成了。", out.Title), "")
 		}
 	}
 	if board.Terminal(out.State) {
@@ -1780,10 +1787,10 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 
 // cardSay is the card's bot telling its owner, in their conversation, where
 // the card's work got to; the message names the card so the conversation's
-// progress card can follow it. With alert the desktop is told too: a card
-// handed to the organisation's review waits on nobody here, so
-// alertTransition stays quiet about it.
-func (a *App) cardSay(c board.Card, text string, alert bool) {
+// progress card can follow it. With an alert kind the desktop is told too: a
+// card at the organisation's review, or back from it, waits on nobody here,
+// so alertCard stays quiet about it.
+func (a *App) cardSay(c board.Card, text, kind string) {
 	ref, _ := json.Marshal(map[string]string{"cardId": c.ID})
 	m := bots.Message{ID: "card-" + c.ID + "-" + shortRandHex(4), From: "bot", Kind: "progress", Text: text, Card: ref, TS: a.now()}
 	if _, err := a.Chats.Upsert(a.Identity.ID, c.Assignee, m); err != nil {
@@ -1792,8 +1799,12 @@ func (a *App) cardSay(c board.Card, text string, alert bool) {
 	}
 	a.broadcastBotMessage(c.Assignee, m)
 	a.botsChanged()
-	if alert {
-		a.alertAbout(mesh.AlertDone, TaskSessionID(BoardPlugin, c.ID), text)
+	if kind != "" {
+		issue := ""
+		if c.Project != nil {
+			issue = c.Project.IssueID
+		}
+		a.alertIssue(kind, TaskSessionID(BoardPlugin, c.ID), issue, mesh.IssueCard, text)
 	}
 }
 

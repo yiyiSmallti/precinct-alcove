@@ -47,6 +47,11 @@
 //     plan (the row meanwhile not waiting on B) and passed it;
 //   - the main bot starts a plan it is unsure of: MEMBOT2 and MEMBOT3 get
 //     escalate, stay startable and wait for B's click;
+//   - B is notified of one step several times (12-20: five notifications
+//     when 阿桂 took an Issue, three when it opened the pull request), or of
+//     one not at all: B's window in the background is told of MEMBOT1 once
+//     each when it comes, when its pull request is open, when A asks for
+//     changes and when the rework is pushed, each time by 阿桂;
 //   - the conversation reaches Cloister without the Issue: 阿桂's lead
 //     session is listed under it as code-owner (orgTaskLink → orgCardOf),
 //     with no code-review beside it.
@@ -79,6 +84,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
 )
 
 // memberBotMarker, with the Issue's number, starts each Issue's title.
@@ -338,6 +344,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	a, wsID = rig.a, rig.wsID
 	creator := func() string { return rig.creator(t) }
 	home := a.Identity.ID
+	window := openNoticeWindow(a, rig.view)
 
 	// B's own model credential, for the bots' brains: never for an
 	// organisation Issue's executors.
@@ -514,6 +521,7 @@ func TestOrgCodeMemberBot(t *testing.T) {
 		return !row.Offline && !row.Restored && !row.BotReviewing && len(row.Actions) > 0 && (row.State == board.Waiting || row.State == board.AwaitingStart)
 	}
 	a.OnPanelTasks = func() {
+		window.shell.PanelTasksChanged()
 		if !watchB.Load() && watchCard.Load().(string) == "" {
 			return
 		}
@@ -585,7 +593,20 @@ func TestOrgCodeMemberBot(t *testing.T) {
 		}
 	}
 
+	// toldOnce is a step of MEMBOT1 over: B's window told the system of it
+	// once, as 阿桂's.
+	toldOnce := func(node string, told []string) {
+		var err error
+		if len(told) != 1 {
+			err = fmt.Errorf("B was notified %d times, want once", len(told))
+		} else if !strings.HasPrefix(told[0], "["+botName+" · "+memberBotMarker+"1") {
+			err = errors.New("the notification is not 阿桂's")
+		}
+		r.step("系统通知 · "+node+"：只弹一条，由阿桂发", err, fmt.Sprintf("%d 条：%s", len(told), strings.Join(told, "；")))
+	}
+
 	// MEMBOT1 on acme/app with the switch on: 阿桂 takes it.
+	window.take(t)
 	watchB.Store(true)
 	issueID, planText, err := takes(memberBotMarker+"1", withBot(`"app*"`))
 	if err == nil && !strings.Contains(planText, planLine) {
@@ -851,6 +872,18 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	if err != nil {
 		return
 	}
+	// The scripted model is quick: the two steps may be seconds apart, so
+	// they are told apart by what they say.
+	var took, opened []string
+	for _, n := range window.take(t) {
+		if strings.Contains(n, "PR") || strings.Contains(n, "请评审") {
+			opened = append(opened, n)
+		} else {
+			took = append(took, n)
+		}
+	}
+	toldOnce("接单", took)
+	toldOnce("PR 开好", opened)
 	ticket := first.Issue.TicketID
 
 	// The organisation turns the switch off while 阿桂's card waits for the review.
@@ -920,6 +953,17 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	if err != nil {
 		return
 	}
+	err = waitFor(func() bool { c, _ := a.Board.Get(card.ID); return c.State == board.Waiting && c.Review }, 90*time.Second)
+	told := window.take(t)
+	if err == nil && len(told) != 2 {
+		err = fmt.Errorf("B was notified %d times, want once of each", len(told))
+	}
+	for i, want := range []string{"收到修改意见", "改好了"} {
+		if err == nil && (!strings.HasPrefix(told[i], "["+botName+" · "+memberBotMarker+"1") || !strings.Contains(told[i], want)) {
+			err = fmt.Errorf("notification %d is %q, want 阿桂's 「%s」", i+1, told[i], want)
+		}
+	}
+	r.step("系统通知 · 需要修改、再推送：各弹一条，由阿桂发", err, fmt.Sprintf("%d 条：%s", len(told), strings.Join(told, "；")))
 
 	detail, err := rig.issueSessions(issueID, pull.Number)
 	r.step("阿桂的主理会话挂在这个 Issue 上进了会话仓库（code-owner；没有 code-review，编码任务不再有独立审查），里面有两次推送的 approval 和 PR 的 artifact", err, detail)
@@ -1001,4 +1045,60 @@ func TestOrgCodeMemberBot(t *testing.T) {
 	executors3 := seen[memberBotMarker+"3"]
 	mu.Unlock()
 	r.step("开关打开、阿桂改成只接 gxqt*：执行者里的阿桂带着 gxqt*，acme/app 的 Issue 不归它，开工后交给编码（组织）", err, fmt.Sprintf("Issue %s；执行者 %s", issue3, executors3))
+
+	// Minutes later, past every hold: nothing more came of MEMBOT1.
+	late := slices.DeleteFunc(window.take(t), func(n string) bool {
+		return strings.Contains(n, memberBotMarker+"2") || strings.Contains(n, memberBotMarker+"3") || !strings.Contains(n, memberBotMarker+"1") && !strings.Contains(n, botName)
+	})
+	err = nil
+	if len(late) > 0 {
+		err = fmt.Errorf("B was notified of MEMBOT1 again: %s", strings.Join(late, "；"))
+	}
+	r.step("系统通知 · 之后几分钟没有再补弹这个 Issue 的", err, "")
+}
+
+// noticeWindow is B's window in the background: what it hands to the system
+// to show.
+type noticeWindow struct {
+	shell *shell.Shell
+	mu    sync.Mutex
+	told  []string
+}
+
+func openNoticeWindow(a *app.App, view *inboxView) *noticeWindow {
+	w := &noticeWindow{shell: shell.New(nil)}
+	w.shell.App = a
+	w.shell.Post = func(fn func()) { go fn() }
+	w.shell.Active = func() bool { return false }
+	w.shell.DesktopNotify = func(n shell.DesktopNotification) error {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.told = append(w.told, strings.ReplaceAll(strings.TrimSpace("["+n.Title+"] "+strings.TrimSpace(n.Subtitle+" "+n.Body)), "\n", " "))
+		return nil
+	}
+	w.shell.Load()
+	view.mu.Lock()
+	view.also = w.shell.Inbox
+	view.mu.Unlock()
+	return w
+}
+
+// take gives what was shown since the last take, once it has been quiet for
+// longer than the window's cooldown (shell.notificationCooldown, 5 seconds):
+// the scripted model pushes the rework so soon that its news would count as
+// a repeat of the pull request's.
+func (w *noticeWindow) take(t *testing.T) []string {
+	t.Helper()
+	for n, quiet := -1, time.Now(); time.Since(quiet) < 6*time.Second; time.Sleep(100 * time.Millisecond) {
+		w.mu.Lock()
+		if len(w.told) != n {
+			n, quiet = len(w.told), time.Now()
+		}
+		w.mu.Unlock()
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := w.told
+	w.told = nil
+	return out
 }
