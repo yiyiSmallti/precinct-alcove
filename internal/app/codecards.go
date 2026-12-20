@@ -206,6 +206,22 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 	return mesh.TaskStartResponse{WorkspaceID: w.ID, SessionID: sid, RuntimeID: rt, WorktreePath: ts.WorktreePath, Branch: ts.Branch, BaseSHA: ts.BaseSHA}, nil
 }
 
+// handRuns are the executor sessions cards' hands started here, by card,
+// from their grants: the hand forgets them when it closes, the grants keep
+// them (the oldest go past maxTaskGrants).
+func (a *App) handRuns() map[string][]board.HandExec {
+	a.loadGrants()
+	a.grantsMu.Lock()
+	defer a.grantsMu.Unlock()
+	out := map[string][]board.HandExec{}
+	for _, g := range a.grants {
+		if _, _, hand := splitHandPlugin(g.Plugin); hand && g.ReviewCard != "" {
+			out[g.ReviewCard] = append(out[g.ReviewCard], board.HandExec{WorkspaceID: g.Workspace, SessionID: g.Session, Executor: g.Runtime})
+		}
+	}
+	return out
+}
+
 // addHostedExec records (or completes) an executor of a hand here.
 func (a *App) addHostedExec(h *mesh.HostedHand, ex mesh.HostExec) {
 	a.hands.mu.Lock()

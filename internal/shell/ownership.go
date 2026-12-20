@@ -38,14 +38,24 @@ func (s *Shell) handCard(ws, sid string) (*app.BoardItem, bool) {
 	}
 	for i := range s.bots.board {
 		it := &s.bots.board[i]
-		if it.Plugin != "" || it.Hand == nil {
+		if it.Plugin != "" {
 			continue
 		}
-		if slices.ContainsFunc(it.Hand.Executors, func(e board.HandExec) bool { return e.SessionID == sid && (ws == "" || e.WorkspaceID == ws) }) {
+		if slices.ContainsFunc(cardSessions(it), func(e board.HandExec) bool { return e.SessionID == sid && (ws == "" || e.WorkspaceID == ws) }) {
 			return it, true
 		}
 	}
 	return nil, false
+}
+
+// cardSessions are the sessions a card's executors ran in, its hand closed
+// or open (BoardItem.Sessions); from a device that does not list them, its
+// open hand's.
+func cardSessions(it *app.BoardItem) []board.HandExec {
+	if len(it.Sessions) > 0 || it.Hand == nil {
+		return it.Sessions
+	}
+	return it.Hand.Executors
 }
 
 // cardOwner is the bot that took a card, named from the card when it is
@@ -200,10 +210,10 @@ func (s *Shell) handSessions() map[[2]string]*app.BoardItem {
 	var out map[[2]string]*app.BoardItem
 	for i := range s.bots.board {
 		it := &s.bots.board[i]
-		if it.Plugin != "" || it.Hand == nil || it.Title == "" {
+		if it.Plugin != "" || it.Title == "" {
 			continue
 		}
-		for _, e := range it.Hand.Executors {
+		for _, e := range cardSessions(it) {
 			if out == nil {
 				out = map[[2]string]*app.BoardItem{}
 			}

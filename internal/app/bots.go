@@ -1834,11 +1834,17 @@ type BoardItem struct {
 	DeviceLabel string `json:"deviceLabel,omitempty"`
 	CanStop     bool   `json:"canStop,omitempty"`
 	CanSwitch   bool   `json:"canSwitch,omitempty"`
+	// Sessions are the executor sessions the card's hands ran: the open
+	// hand's, and here those of hands closed since (handRuns). They are
+	// the card's work, its one row on the board, gone from it once the
+	// user deleted them all.
+	Sessions []board.HandExec `json:"sessions,omitempty"`
 }
 
 func boardItem(c board.Card, name string) BoardItem {
 	it := BoardItem{Card: c, Column: c.Column(), AssigneeName: name, DeviceLabel: c.Label()}
 	if c.Hand != nil {
+		it.Sessions = slices.Clone(c.Hand.Executors)
 		it.CanStop = c.Hand.State != board.HandStopping
 		it.CanSwitch = c.Hand.State == board.HandOpen
 		if c.Hand.State == board.HandStopping {
@@ -1869,11 +1875,17 @@ func (a *App) BoardView() []BoardItem {
 	}
 	var out []BoardItem
 	queues := a.cardQueueLabels()
+	ran := a.handRuns()
 	seen := map[string]bool{}
 	for _, c := range a.allLocalCards() {
 		seen[c.ID] = true
 		it := boardItem(c, name(c))
 		it.QueueLabel = queues[cardJob(c)]
+		for _, e := range ran[c.ID] {
+			if !slices.ContainsFunc(it.Sessions, func(x board.HandExec) bool { return x.WorkspaceID == e.WorkspaceID && x.SessionID == e.SessionID }) {
+				it.Sessions = append(it.Sessions, e)
+			}
+		}
 		if c.Assignee == OrgCodeID {
 			// The coding bot's organisation instance: no contact, its
 			// profile card read-only (design 8).
