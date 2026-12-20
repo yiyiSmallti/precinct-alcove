@@ -99,7 +99,7 @@ func conversationClue(t *taskView) homeClue {
 		e := es[i]
 		switch e.Kind {
 		case events.User:
-			if e.WorkRound != 0 || e.Streaming || strings.HasPrefix(e.Text, "/") {
+			if e.WorkRound != 0 || e.From != "" || e.Streaming || strings.HasPrefix(e.Text, "/") {
 				return homeClue{}
 			}
 			// Only the user can supply an example of a follow-up.

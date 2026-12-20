@@ -57,6 +57,11 @@ type Entry struct {
 	// It never arms a timer when a saved conversation is reopened.
 	WorkRound int    `json:"workRound,omitempty"`
 	WorkMode  string `json:"workMode,omitempty"`
+	// From is, for a user message the user did not write, the plugin that
+	// sent it into the session (its source in the runtime's user/message):
+	// a bot's brief to the executor of its task, the next stage it hands
+	// over. "" for the user's own words.
+	From string `json:"from,omitempty"`
 	// Streaming is set while an entry is still built from live chunks: an
 	// assistant reply or reasoning (the final assistant/message replaces
 	// it), a tool call whose arguments the model is still writing, or a
@@ -349,7 +354,8 @@ type message struct {
 	IsError    bool    `json:"isError"`
 	ExitCode   *int    `json:"exitCode"`
 	Source     struct {
-		Kind string `json:"kind"`
+		Kind   string `json:"kind"`
+		Plugin string `json:"plugin"`
 	} `json:"source"`
 	// Skills are the skills a `/name` in a user message loaded for its turn,
 	// each as the runtime gave it to the model (Index's skill_content).
@@ -459,7 +465,14 @@ func (s *Session) applyEvent(e event) bool {
 			return false // runtime context and other injected messages
 		}
 		s.turnEnded = false
-		s.add(&Entry{Kind: User, Text: textOf(m.Content)})
+		en := &Entry{Kind: User, Text: textOf(m.Content)}
+		if m.Source.Kind == "plugin" {
+			en.From = m.Source.Plugin
+			if en.From == "" {
+				en.From = "plugin"
+			}
+		}
+		s.add(en)
 		for i, raw := range m.Skills {
 			if name, dir, ok := invokedSkill(raw); ok {
 				args, _ := json.Marshal(map[string]string{"name": name})

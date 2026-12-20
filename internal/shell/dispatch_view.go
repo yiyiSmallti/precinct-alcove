@@ -1,13 +1,16 @@
 package shell
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -41,6 +44,98 @@ func dispatchFor(t *taskView, e *events.Entry) (d dispatchInfo, ok bool) {
 	raw, found = strings.CutSuffix(strings.TrimSpace(raw), "\n```")
 	ok = found && json.Unmarshal([]byte(raw), &d) == nil && d.Ticket != "" && d.Title != "" && d.requirement() != ""
 	return
+}
+
+// briefEntry is a message a plugin sent into the task (Entry.From): a bot's
+// brief to its executor, the next stage it hands over. They are the bot's
+// instructions, not the user's words: one quiet line of who handed what
+// over, under it what the bot passes on from the user, and the text itself
+// only on asking.
+func (s *Shell) briefEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry) {
+	k := "brief:" + e.Key
+	text := agents.StripRebuild(e.Text)
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, s.briefLine(v, tk, e)).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		if smallButton(c, btnGhost, map[bool]string{true: tx("收起原文"), false: tx("查看原文")}[tk.open[k]]).Clicked() {
+			tk.open[k] = !tk.open[k]
+		}
+	})
+	if said := briefRelayed(text); said != "" {
+		ui.Text(c, tx("转达：")+said).FontSize(13).TextColor(c.Theme().TextMuted).MaxLines(3).Ellipsis("…").Selectable()
+	}
+	if tk.open[k] {
+		ui.Text(c, text).FontSize(13).Selectable()
+	}
+}
+
+// briefLine says who handed over what: 「阿桂 交办 · 实现与自检」.
+func (s *Shell) briefLine(v *wsView, tk *taskView, e *events.Entry) string {
+	line := s.briefSender(v, tk, e) + tx(" 交办")
+	if stage := briefStage(agents.StripRebuild(e.Text)); stage != "" {
+		line += " · " + stage
+	}
+	return line
+}
+
+// briefSender is who sent a plugin's message into tk: the bot whose card's
+// hand runs the task or that dispatched it, else the bot a hand is of,
+// else the plugin.
+func (s *Shell) briefSender(v *wsView, tk *taskView, e *events.Entry) string {
+	if o, ok := s.ownerOf(v, tk); ok && o.ct.Name != "" {
+		return o.ct.Name
+	}
+	src := cmp.Or(tk.meta.Source, e.From)
+	if rest, ok := strings.CutPrefix(src, "hand:"); ok {
+		if home, bot, ok := strings.Cut(rest, ":"); ok {
+			if ct, ok := s.contact(botPage(home, bot)); ok {
+				return ct.Name
+			}
+		}
+		return tx("bot")
+	}
+	if strings.HasPrefix(src, "bot:") || v == nil {
+		return tx("bot")
+	}
+	return s.sourceLabel(v.ws, src)
+}
+
+// briefStage is the stage a brief hands over, from its 阶段： line (the
+// daily plugin's coding tasks: 计划, 实现与自检, 修正, 跟进; a review's report
+// line starts 阶段：独立审查 · …): "" when it names none, or only the
+// placeholder of the report it asks for.
+func briefStage(text string) string {
+	for line := range strings.Lines(text) {
+		stage, ok := strings.CutPrefix(strings.TrimSpace(line), "阶段：")
+		if !ok {
+			continue
+		}
+		stage, _, _ = strings.Cut(stage, " · ")
+		stage = strings.TrimSpace(stage)
+		if stage == "" || strings.ContainsAny(stage, "<>|") || utf8.RuneCountInString(stage) > 16 {
+			return ""
+		}
+		return stage
+	}
+	return ""
+}
+
+// briefRelayed is what a brief passes on from the user: the daily plugin
+// quotes their words under 主人说：, each line after "> ".
+func briefRelayed(text string) string {
+	_, rest, ok := strings.Cut(text, "\n主人说：\n")
+	if !ok {
+		return ""
+	}
+	var said []string
+	for line := range strings.Lines(rest) {
+		line = strings.TrimRight(line, "\r\n")
+		q, ok := strings.CutPrefix(line, ">")
+		if !ok {
+			break
+		}
+		said = append(said, strings.TrimPrefix(q, " "))
+	}
+	return strings.TrimSpace(strings.Join(said, "\n"))
 }
 
 func dispatchTicket(t *taskView) string {
