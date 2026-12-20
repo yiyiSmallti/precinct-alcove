@@ -1381,9 +1381,10 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	// A finished turn of more than one step opens with its summary's line,
 	// and its work shows under it while open: the latest turn's until the
 	// next one starts, so what the user just watched stays where it was;
-	// an earlier one's folded, unless it stopped or failed or holds a
-	// failed step it never got past, for where it went wrong is the point,
-	// or the user opened some of its work while it ran.
+	// an earlier one's folded, unless it stopped or ended on an error or a
+	// sub-agent of it failed, or the user opened some of its work while it
+	// ran. A failed command does not open it: its summary wears the warning
+	// mark, and a click shows which step failed.
 	stopped := finished && tail != nil && stoppedByUser(tail)
 	_, wrong := s.answeredBy(v, blocks)
 	summed := finished && !stopped && (turnCount(tk, blocks).total != 1 || wrong)
@@ -1394,8 +1395,6 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 		if open, seen = tk.open[logKey]; !seen {
 			open = last && !s.sendingShown(v, tk) || tail != nil || openedIn(tk, all)
 			for _, b := range blocks {
-				_, _, failed, _ := tk.foldSummary(b.Steps)
-				open = open || failed > 0
 				for _, e := range b.Agents {
 					open = open || e.AgentStatus == "error"
 				}
@@ -1603,13 +1602,10 @@ func (s *Shell) stepGroup(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 	// is not where it stopped: it keeps its red on its own row, and the
 	// group's line stays neutral, saying 1 条失败 in the muted ink.
 	blocked := tk.blockingIn(steps)
-	open, seen := tk.open[key]
-	if !seen {
-		// A stretch of work with a failure in it opens itself: the failed
-		// step and what it printed are the point of the line. A bot's
-		// conversation keeps it folded (stepRow).
-		open = failed > 0 && !tk.botTurn
-	}
+	// A stretch of work with a failure in it stays folded like any other:
+	// its line says 失败 in red, and a click shows the step and what it
+	// printed. Opened, it stays as the user left it.
+	open := tk.open[key]
 	var thoughts []*events.Entry
 	for _, e := range steps {
 		if e.Kind == events.Reasoning {
@@ -2159,18 +2155,11 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	t := c.Theme()
 	key := "step:" + e.Key
 	note := tk.commandNote(e)
-	open, seen := tk.open[key]
-	if !seen {
-		// A call that failed opens itself: the exit code and what it printed
-		// are why the turn stopped here. Not in a bot's conversation, which
-		// is the owner's messages: there it is one line, open on a click.
-		open = e.IsError && note == "" && !tk.botTurn
-	}
+	// A call that failed stays one line, marked 失败: the exit code and
+	// what it printed show on a click, never by themselves.
+	open := tk.open[key]
 	brief, mono := s.stepLabel(v, tk, e)
 	cut := tk.cut[e.Key]
-	if !seen && cut {
-		open = false
-	}
 	if open {
 		brief = shownOutcome(e, brief)
 	}

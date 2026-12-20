@@ -1,9 +1,10 @@
 package shell
 
-// 失败那一步默认摊开 (queue-r5-states 3)：组摘要里已经有红点，失败的那一步自己
-// 展开，退出码和输出直接看得见，不用一次点击。
+// 失败的命令默认收起：组和这一步都只标「失败」，退出码和输出点开才看，
+// 不自己摊开占满对话。
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -34,9 +35,10 @@ func TestExitStatus(t *testing.T) {
 	}
 }
 
-// TestFailedStepOpensItself: a step that failed shows its exit code and what
-// it printed without a click, while a step that worked stays folded.
-func TestFailedStepOpensItself(t *testing.T) {
+// TestFailedStepStaysFolded: a step that failed stays one line marked 失败;
+// a click on it shows its exit code and what it printed, while a step that
+// worked stays folded.
+func TestFailedStepStaysFolded(t *testing.T) {
 	s, tt := newShell(t)
 	v := openWorkspace(s, "rt1")
 	e := &ev{sid: "chat-build"}
@@ -59,14 +61,30 @@ func TestFailedStepOpensItself(t *testing.T) {
 		t.Fatalf("the failed call was not marked: %d", errs)
 	}
 	tt.Frame()
-	// Listing dist did not retry the failed build. Its error stays open.
 
-	// The step that failed: its exit code and output, already open.
-	if !tt.HasText("命令失败（代码 1）") {
-		t.Fatalf("the exit code is not shown; texts: %v", tt.Texts())
+	// The stretch of work is one line counting the failure, and nothing
+	// of the failure is spread out.
+	if !hasExact(tt, "运行了 2 条命令 · 1 条失败") {
+		t.Fatalf("the group does not count its failure folded; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("readlink: illegal option") {
-		t.Fatalf("the failed step's output is folded away; texts: %v", tt.Texts())
+	shown := func() bool { return strings.Contains(strings.Join(tt.Texts(), "\n"), "readlink: illegal option") }
+	if shown() {
+		t.Fatalf("the failed step opened itself; texts: %v", tt.Texts())
+	}
+
+	// Opening the group shows the failed step as one line with its exit
+	// code, still folded.
+	clickLine(t, tt, "运行了 2 条命令")
+	tt.Frame()
+	if !hasExact(tt, "运行 ./build.sh · 命令失败（代码 1）") || shown() {
+		t.Fatalf("the failed step is not one folded line with its exit code; texts: %v", tt.Texts())
+	}
+
+	// A click on its line shows what it printed.
+	clickLine(t, tt, "运行 ./build.sh")
+	tt.Frame()
+	if !shown() {
+		t.Fatalf("a click does not show the failure; texts: %v", tt.Texts())
 	}
 	// The step that worked stays folded: its output is not on screen.
 	if tt.HasText("Q3.md") {
