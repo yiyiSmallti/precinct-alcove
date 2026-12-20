@@ -1202,7 +1202,7 @@ func (s *Shell) marketNav() *navItem {
 // at its end: Index on a row of her own, then a row of the others' pictures,
 // each with its own waiting work on its corner, its name on hover.
 func (s *Shell) botSection(c *ui.Context, pal *palette) {
-	list := s.otherContacts()
+	list := s.sidebarBots()
 	_, canMake := s.maker()
 	canImport := s.App != nil && s.PickBotFile != nil
 	canImportExternal := s.App != nil && !s.isRemote()

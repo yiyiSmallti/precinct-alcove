@@ -7995,5 +7995,19 @@
   "静音到 %s": "Muted until %s",
   "项目已静音": "Project muted",
   "可接组织代码 Issue": "Takes organisation code Issues",
-  "（组织策略没开，现在不接）": " (off in the organisation's policy, so none for now)"
+  "（组织策略没开，现在不接）": " (off in the organisation's policy, so none for now)",
+  " · 审查 %d 次": " · reviewed %d times",
+  "停止中 · ": "Stopping · ",
+  "在看板里看": "View on board",
+  "开 PR": "PR opened",
+  "打开交付": "Open deliverable",
+  "执行": "Work",
+  "收起方案": "Hide plan",
+  "方案通过": "Plan approved",
+  "查看 PR": "View PR",
+  "看方案": "View plan",
+  "组织评审": "Org review",
+  "编码": "Coding",
+  "编码 %d 次": "Coded %d times",
+  "（离线）": " (offline)"
 }

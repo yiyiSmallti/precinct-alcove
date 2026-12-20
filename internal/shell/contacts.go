@@ -129,6 +129,8 @@ type botChat struct {
 	modelRail bool
 	// list keeps the virtualized conversation's scroll position and row heights.
 	list ui.ListState
+	// flowPlan marks the work cards whose plan is open, by card id.
+	flowPlan map[string]bool
 }
 
 // botChatState returns a bot conversation's UI state, creating it on first use.
@@ -164,6 +166,39 @@ func (s *Shell) otherContacts() []app.Contact {
 		return out[i].Home+out[i].ID < out[j].Home+out[j].ID
 	})
 	return out
+}
+
+// sidebarBots are the bots of the sidebar's row, the active first: those
+// with work under way or waiting on the user, then by when they last spoke
+// or their work last moved; the rest keep otherContacts' order.
+func (s *Shell) sidebarBots() []app.Contact {
+	list := s.otherContacts()
+	type activity struct {
+		busy bool
+		at   time.Time
+	}
+	acts := make(map[string]activity, len(list))
+	for _, ct := range list {
+		waiting, running := s.botWork(ct)
+		a := activity{busy: ct.Busy > 0 || len(waiting)+len(running) > 0 || len(s.requestsFor(ct)) > 0}
+		if ct.Last != nil {
+			a.at = ct.Last.TS
+		}
+		for _, it := range s.bots.board {
+			if !it.ReadOnly && it.Assignee == ct.ID && (it.Home == "" || it.Home == ct.Home) && it.UpdatedAt.After(a.at) {
+				a.at = it.UpdatedAt
+			}
+		}
+		acts[ct.Home+"/"+ct.ID] = a
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := acts[list[i].Home+"/"+list[i].ID], acts[list[j].Home+"/"+list[j].ID]
+		if a.busy != b.busy {
+			return a.busy
+		}
+		return a.at.After(b.at)
+	})
+	return list
 }
 
 // contact is the contact of a bot page, if it is still a contact.
@@ -1101,18 +1136,31 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 	}
 	groups := s.botStepGroups(s.botTurnsOf(ct), said, live != nil)
 
+	// The lines about one piece of work (its plan, its device, each
+	// executor started, its delivery) are one card where the latest of them
+	// stands.
+	flows, flowOf := s.botFlows(ct, msgs)
+
 	type listRow struct {
 		msg   int
 		steps *botStepGroup
+		flow  *botFlow
 	}
 	rows := make([]listRow, 0, len(msgs)+len(groups))
 	for i, g := 0, 0; i <= len(msgs); i++ {
 		for ; g < len(groups) && groups[g].slot == i; g++ {
 			rows = append(rows, listRow{steps: &groups[g]})
 		}
-		if i < len(msgs) {
-			rows = append(rows, listRow{msg: i})
+		if i >= len(msgs) {
+			continue
 		}
+		if f := flowOf[i]; f >= 0 {
+			if flows[f].last == i {
+				rows = append(rows, listRow{msg: i, flow: &flows[f]})
+			}
+			continue
+		}
+		rows = append(rows, listRow{msg: i})
 	}
 
 	msgStart := introCount
@@ -1129,6 +1177,9 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 			if row.steps != nil {
 				return row.steps.key()
 			}
+			if row.flow != nil {
+				return "flow:" + row.flow.card.ID
+			}
 			if id := msgs[row.msg].ID; id != "" {
 				return "msg:" + id
 			}
@@ -1142,7 +1193,7 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 
 	if ch.reader.reveal {
 		for i, row := range rows {
-			if row.steps == nil && botLineID(msgs[row.msg], row.msg) == ch.reader.target {
+			if row.steps == nil && row.flow == nil && botLineID(msgs[row.msg], row.msg) == ch.reader.target {
 				ch.list.ScrollIntoView(i + msgStart)
 				if !ch.reader.finding {
 					ch.reader.reveal = false
@@ -1168,6 +1219,10 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 						row := rows[i-msgStart]
 						if row.steps != nil {
 							s.botSteps(rc, pal, row.steps)
+							return
+						}
+						if row.flow != nil {
+							s.botFlowCard(rc, pal, ch, row.flow, rowKey(i))
 							return
 						}
 						mi := row.msg
@@ -1260,6 +1315,15 @@ func (s *Shell) botIntro(c *ui.Context, pal *palette, ct app.Contact, alone bool
 	})
 }
 
+// botMarkdown is how a bot's conversation renders its markdown.
+func (s *Shell) botMarkdown(pal *palette, ch *botChat) *markdown.Options {
+	if ch.md == nil || ch.md.Theme != pal.md.Theme {
+		ch.md = &markdown.Options{Theme: pal.md.Theme, OnLink: pal.md.OnLink, Code: s.replyBlocks(pal, func() *string { return &ch.input }, false)}
+	}
+	ch.md.Block = pal.md.Block
+	return ch.md
+}
+
 // botMessage is one line of a bot's conversation: the owner's on the
 // right, the bot's as text or a card.
 func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, key any, answered bool) {
@@ -1278,11 +1342,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		})
 		return
 	}
-	if ch.md == nil || ch.md.Theme != pal.md.Theme {
-		ch.md = &markdown.Options{Theme: pal.md.Theme, OnLink: pal.md.OnLink, Code: s.replyBlocks(pal, func() *string { return &ch.input }, false)}
-	}
-	md := ch.md
-	md.Block = pal.md.Block
+	md := s.botMarkdown(pal, ch)
 	if len(msg.Card) == 0 {
 		ui.Column(c).Key(key).Children(func() {
 			if s.localReceipt(ct, msg) && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {

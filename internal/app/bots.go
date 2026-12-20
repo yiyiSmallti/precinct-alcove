@@ -1708,8 +1708,9 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		return nil, errCard("卡片 %s 不在本机", u.ID)
 	}
 	var previous string
+	var wasReview bool
 	out, err := store.Update(u.ID, func(c *board.Card) error {
-		previous = c.State
+		previous, wasReview = c.State, c.Review
 		if c.State == board.Waiting && c.Review {
 			previous = board.Running // to its owner it was under way
 		}
@@ -1759,6 +1760,14 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	if !isOrgBot(out.Assignee) && !out.Review {
 		a.alertTransition(BoardPlugin, out.ID, previous, out.State)
 	}
+	if !isOrgBot(out.Assignee) {
+		switch {
+		case out.Review && !wasReview:
+			a.cardSay(out, fmt.Sprintf("「%s」做好了%s，等组织评审。", out.Title, deliveredWhere(out.Deliverable)), true)
+		case out.State == board.Done && previous != board.Done && out.Project != nil:
+			a.cardSay(out, fmt.Sprintf("「%s」组织评审通过，完成了。", out.Title), false)
+		}
+	}
 	if board.Terminal(out.State) {
 		a.settleCard(out)
 		a.handsOnCardEnd(context.Background(), out, "卡片已结束")
@@ -1767,6 +1776,37 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		}
 	}
 	return out, nil
+}
+
+// cardSay is the card's bot telling its owner, in their conversation, where
+// the card's work got to; the message names the card so the conversation's
+// progress card can follow it. With alert the desktop is told too: a card
+// handed to the organisation's review waits on nobody here, so
+// alertTransition stays quiet about it.
+func (a *App) cardSay(c board.Card, text string, alert bool) {
+	ref, _ := json.Marshal(map[string]string{"cardId": c.ID})
+	m := bots.Message{ID: "card-" + c.ID + "-" + shortRandHex(4), From: "bot", Kind: "progress", Text: text, Card: ref, TS: a.now()}
+	if _, err := a.Chats.Upsert(a.Identity.ID, c.Assignee, m); err != nil {
+		a.pluginLog("host", "warn", "telling how a card went on: "+err.Error())
+		return
+	}
+	a.broadcastBotMessage(c.Assignee, m)
+	a.botsChanged()
+	if alert {
+		a.alertAbout(mesh.AlertDone, TaskSessionID(BoardPlugin, c.ID), text)
+	}
+}
+
+// deliveredWhere is where a card's work went, for cardSay: its pull
+// request, or nothing to name.
+func deliveredWhere(d *board.Deliverable) string {
+	if d == nil || d.URL == "" {
+		return ""
+	}
+	if d.Kind == "pr" {
+		return "，已开 PR：" + d.URL
+	}
+	return "：" + d.URL
 }
 
 // cardDeliverable takes the panel's kinds as they are and maps the
