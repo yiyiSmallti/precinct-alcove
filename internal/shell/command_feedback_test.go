@@ -117,7 +117,9 @@ func TestCommandFeedbackTimeline(t *testing.T) {
 	fail("a", "rg missing", "(no output)", 1)
 	fail("b", "go test ./...", "original diagnostics", 1)
 	tt.Frame()
-	if !tt.HasText(noMatches) || !tt.HasText("original diagnostics") || !tt.HasText("命令失败（代码 1）") {
+	// Each stays one line: the failure says its exit code and the empty
+	// search that it found nothing; what they printed waits for a click.
+	if !tt.HasText(noMatches) || tt.HasText("original diagnostics") || !hasExact(tt, "运行 go test · 命令失败（代码 1）") {
 		t.Fatal(tt.Texts())
 	}
 	r.tool(s, "c", "bash", `{"command":"go test ./..."}`, "ok", true)

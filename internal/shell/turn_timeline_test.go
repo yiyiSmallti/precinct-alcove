@@ -102,8 +102,9 @@ func TestTurnTimeline(t *testing.T) {
 		t.Fatalf("the turn is not in the order it happened: %v, %v, %v, %v, %v; texts: %v",
 			first, reads, second, runs, third, tt.Texts())
 	}
-	if !strings.Contains(fmt.Sprint(tt.Texts()), "这条命令失败了") {
-		t.Fatalf("the failed call is not marked in its group; texts: %v", tt.Texts())
+	// The failed call is marked on its group's line and stays folded.
+	if !strings.Contains(fmt.Sprint(tt.Texts()), "1 条失败") || strings.Contains(fmt.Sprint(tt.Texts()), "这条命令失败了") {
+		t.Fatalf("the failed call is not marked folded in its group; texts: %v", tt.Texts())
 	}
 
 	// The group at work is open on its last three steps: the two before
