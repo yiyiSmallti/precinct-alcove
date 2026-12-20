@@ -7,6 +7,8 @@ case "$(uname -s)" in
  Linux) host=linux-x86_64 ;;
 esac
 bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
+# WebRTC (pion) lists the phone's interfaces through wlynxg/anet, which links to
+# net.zoneCache by name; Go 1.23 and later refuse that without -checklinkname=0.
 for abi in ${ABIS:-arm64-v8a armeabi-v7a x86_64 x86}; do
     case "$abi" in
       arm64-v8a) arch=arm64; target=aarch64-linux-android ;;
@@ -17,5 +19,5 @@ for abi in ${ABIS:-arm64-v8a armeabi-v7a x86_64 x86}; do
     esac
     mkdir -p "build/lib/$abi"
     GOOS=android GOARCH=$arch CC="$bin/${target}26-clang" CGO_ENABLED=1 \
-      go build -trimpath -buildvcs=false -buildmode=c-shared -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" -o "build/lib/$abi/libalcovemesh.so" ./native
+      go build -trimpath -buildvcs=false -buildmode=c-shared -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o "build/lib/$abi/libalcovemesh.so" ./native
 done
