@@ -19,20 +19,21 @@ type botImportState struct {
 }
 
 type botImportUI struct {
-	open         bool
-	scanning     bool
-	busy         bool
-	err          string
-	candidates   []bots.ExternalCandidate
-	selected     int
-	id           string
-	name         string
-	signature    string
-	pasting      bool
-	pasteText    string
-	confirmPage  *bots.Page
-	confirmTicks map[string]bool
-	confirmErr   string
+	open          bool
+	scanning      bool
+	busy          bool
+	err           string
+	candidates    []bots.ExternalCandidate
+	selected      int
+	id            string
+	name          string
+	signature     string
+	inheritMemory bool
+	pasting       bool
+	pasteText     string
+	confirmPage   *bots.Page
+	confirmTicks  map[string]bool
+	confirmErr    string
 }
 
 // openBotImport opens the external agent import dialog and scans common local
@@ -87,6 +88,7 @@ func (s *Shell) selectBotImportCandidate(idx int) {
 	st.id = c.SuggestedID
 	st.name = c.Name
 	st.signature = c.Signature
+	st.inheritMemory = c.MemoryCount > 0
 	st.err = ""
 }
 
@@ -208,10 +210,10 @@ func (s *Shell) stageSelectedExternalAgent() {
 		return
 	}
 	cand := st.candidates[st.selected]
-	id, name, sig := st.id, st.name, st.signature
+	id, name, sig, inheritMem := st.id, st.name, st.signature, st.inheritMemory
 	st.busy, st.err = true, ""
 	go func() {
-		pg, err := s.App.ImportExternalAgent(context.Background(), cand, id, name, sig)
+		pg, err := s.App.ImportExternalAgentWithOptions(context.Background(), cand, id, name, sig, inheritMem)
 		s.post(func() {
 			s.botImport.busy = false
 			if err != nil {
@@ -440,6 +442,12 @@ func (s *Shell) botImportPickBody(c *ui.Context, pal *palette) {
 							meta = append(meta, fmt.Sprintf("定时：%s（%d 条）", strings.Join(titles, "、"), len(cand.Schedules)))
 						}
 						ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.4)
+					}
+					if cand.MemoryCount > 0 {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							toggle(c, &st.inheritMemory)
+							ui.Text(c, fmt.Sprintf("完整继承原有记忆（%d 个文件，自动过滤疑似凭据）", cand.MemoryCount)).FontSize(12).TextColor(t.Text)
+						})
 					}
 					for _, note := range cand.Notes {
 						ui.Text(c, "• "+note).FontSize(11.5).TextColor(pal.subtle).LineHeight(1.4)

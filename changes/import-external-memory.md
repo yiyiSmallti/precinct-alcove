@@ -1,0 +1,1 @@
+- 新增：从 OpenClaw、Hermes 等外部 Agent 配置导入 bot 时，支持完整继承原有记忆（`MEMORY.md`、`USER.md`、`memories/` 与 `memory/` 目录），自动过滤疑似凭据后写入新 bot 的 `memory/owner.json` 并将完整历史归档至 `memory/imported/`，导入弹窗中可按需开关。

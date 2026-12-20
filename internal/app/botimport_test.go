@@ -101,3 +101,69 @@ func TestImportExternalAgent_RespectsOrgPolicyDeny(t *testing.T) {
 		t.Fatalf("expected org policy deny error, got %v", err)
 	}
 }
+
+func TestImportExternalAgent_InheritsFullMemory(t *testing.T) {
+	a, err := New(Config{DataDir: t.TempDir(), Secrets: &memSecrets{m: map[string][]byte{}}, MeshListenAddr: "-"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	home := t.TempDir()
+	wsDir := filepath.Join(home, ".openclaw", "workspaces", "memo")
+	if err := os.MkdirAll(filepath.Join(wsDir, "memory"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".openclaw", "openclaw.json"), []byte(`{
+		"agents": { "list": [{ "id": "memo", "name": "Memo Bot", "workspace": "~/.openclaw/workspaces/memo" }] }
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "SOUL.md"), []byte("记住主人的所有重要事项。\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "MEMORY.md"), []byte("主人喜欢每天早上九点看简报。\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "memory", "2026-12-19.md"), []byte("昨天完成了外部导入功能。\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cands := a.DiscoverExternalAgentsIn(home)
+	if len(cands) != 1 || cands[0].MemoryCount != 2 {
+		t.Fatalf("unexpected candidates: %+v", cands)
+	}
+
+	// 1. Default import inherits full memory into owner.json and memory/imported/
+	pg, err := a.ImportExternalAgent(context.Background(), cands[0], "memo-with-mem", "Memo Bot", "")
+	if err != nil {
+		t.Fatalf("ImportExternalAgent: %v", err)
+	}
+	b, err := a.ConfirmBotImport(context.Background(), pg.Draft, pg.Stamp, nil)
+	if err != nil {
+		t.Fatalf("ConfirmBotImport: %v", err)
+	}
+	notes, err := a.Bots.Notes(b.ID)
+	if err != nil {
+		t.Fatalf("Bots.Notes: %v", err)
+	}
+	if !strings.Contains(notes.Context(), "每天早上九点看简报") || !strings.Contains(notes.Context(), "完成了外部导入功能") {
+		t.Fatalf("inherited memory missing from owner.json: %s", notes.Context())
+	}
+	if _, err := os.Stat(filepath.Join(b.Dir, "memory", "imported", "MEMORY.md")); err != nil {
+		t.Fatalf("MEMORY.md not archived under memory/imported/: %v", err)
+	}
+
+	// 2. Opting out of memory inheritance leaves owner.json empty
+	pg2, err := a.ImportExternalAgentWithOptions(context.Background(), cands[0], "memo-clean", "Memo Clean", "", false)
+	if err != nil {
+		t.Fatalf("ImportExternalAgentWithOptions(false): %v", err)
+	}
+	b2, err := a.ConfirmBotImport(context.Background(), pg2.Draft, pg2.Stamp, nil)
+	if err != nil {
+		t.Fatalf("ConfirmBotImport(clean): %v", err)
+	}
+	if notes2, err := a.Bots.Notes(b2.ID); err == nil && len(notes2.Entries) > 0 {
+		t.Fatalf("expected no inherited memory when disabled, got %+v", notes2.Entries)
+	}
+}

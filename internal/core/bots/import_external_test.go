@@ -437,3 +437,92 @@ func TestImportExternal_CronAndSharedSkills(t *testing.T) {
 		}
 	}
 }
+
+func TestImportExternal_FullMemoryInheritance(t *testing.T) {
+	home := t.TempDir()
+
+	// OpenClaw workspace with USER.md, MEMORY.md (with a credential line), core memory, and large dated logs (>32 KiB)
+	wsDir := filepath.Join(home, ".openclaw", "workspaces", "chief")
+	writeTestFile(t, filepath.Join(home, ".openclaw", "openclaw.json"), `{
+		"agents": { "list": [{ "id": "chief", "name": "Chief", "workspace": "~/.openclaw/workspaces/chief" }] }
+	}`)
+	writeTestFile(t, filepath.Join(wsDir, "SOUL.md"), "主人的幕僚长。\n")
+	writeTestFile(t, filepath.Join(wsDir, "USER.md"), "主人偏好简体中文，回复先给结论。\n")
+	writeTestFile(t, filepath.Join(wsDir, "MEMORY.md"), "每周五下午整理周报。\nOPENAI_API_KEY=sk-proj-secret1234567890abcdef1234567890\n")
+	writeTestFile(t, filepath.Join(wsDir, "memory", "core", "goals.md"), "Q4 目标：完成 Alcove 外部 Agent 迁移。\n")
+	writeTestFile(t, filepath.Join(wsDir, "memory", "2026-12-19.md"), "最新日志："+strings.Repeat("今天推进了外部导入功能。", 800)+"\n")
+	writeTestFile(t, filepath.Join(wsDir, "memory", "2026-12-01.md"), "早期日志："+strings.Repeat("这是较早的历史记录。", 800)+"\n")
+
+	// Hermes named profile inheriting shared ~/.hermes/memories/MEMORY.md
+	writeTestFile(t, filepath.Join(home, ".hermes", "memories", "MEMORY.md"), "全局 Hermes 记忆：喜欢简洁代码。\n")
+	writeTestFile(t, filepath.Join(home, ".hermes", "profiles", "dev", "config.yaml"), "model:\n  default: claude-3-5-sonnet\nagent:\n  name: Dev Hermes\n")
+	writeTestFile(t, filepath.Join(home, ".hermes", "profiles", "dev", "SOUL.md"), "开发搭档。\n")
+	writeTestFile(t, filepath.Join(home, ".hermes", "profiles", "dev", "USER.md"), "主力语言是 Go。\n")
+
+	cands := DiscoverExternalAgents(home)
+	byID := map[string]ExternalCandidate{}
+	for _, c := range cands {
+		byID[c.SuggestedID] = c
+	}
+
+	chief, ok := byID["chief"]
+	if !ok {
+		t.Fatalf("missing chief; got %v", byID)
+	}
+	if chief.MemoryCount != 5 {
+		t.Fatalf("chief MemoryCount = %d, want 5 (files: %v)", chief.MemoryCount, chief.Memory.Order)
+	}
+	if chief.Memory.RedactedLines != 1 {
+		t.Fatalf("chief RedactedLines = %d, want 1", chief.Memory.RedactedLines)
+	}
+	if strings.Contains(chief.Memory.Files["MEMORY.md"], "sk-proj-secret") {
+		t.Fatalf("credential was not scrubbed from MEMORY.md: %s", chief.Memory.Files["MEMORY.md"])
+	}
+
+	// Apply memory to a bot folder and verify both owner.json and full archive under memory/imported/
+	botDir := t.TempDir()
+	if err := ApplyImportedMemory(botDir, chief.Memory); err != nil {
+		t.Fatalf("ApplyImportedMemory: %v", err)
+	}
+	// Full archive must contain all 5 files including the older log that overflowed 32 KiB
+	for _, rel := range []string{"USER.md", "MEMORY.md", "memory/core/goals.md", "memory/2026-12-19.md", "memory/2026-12-01.md"} {
+		raw, err := os.ReadFile(filepath.Join(botDir, "memory", "imported", filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("missing archived memory %s: %v", rel, err)
+		}
+		if strings.Contains(string(raw), "sk-proj-secret") {
+			t.Fatalf("secret leaked into archived %s", rel)
+		}
+	}
+	// owner.json must contain core entries + overflow pointer to memory/imported/
+	store := &Store{Dir: filepath.Dir(botDir), Device: "dev-1"}
+	// Write a minimal bot.json in botDir so store.Notes can read it
+	botID := "chief-mem"
+	storeBotDir := filepath.Join(store.Dir, botID)
+	if _, err := store.Put(Def{ID: botID, Version: 1, Name: "Chief", Source: SourceImported, Triggers: []Trigger{{Kind: "chat"}}}, "---\nname: Chief\n---\nhello\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyImportedMemory(storeBotDir, chief.Memory); err != nil {
+		t.Fatal(err)
+	}
+	notes, err := store.Notes(botID)
+	if err != nil {
+		t.Fatalf("store.Notes: %v", err)
+	}
+	ctx := notes.Context()
+	if !strings.Contains(ctx, "主人偏好简体中文") || !strings.Contains(ctx, "Q4 目标") {
+		t.Fatalf("core memory missing from owner.json context: %s", ctx)
+	}
+	if !strings.Contains(ctx, "memory/imported/") {
+		t.Fatalf("expected overflow pointer to memory/imported/ in owner.json: %s", ctx)
+	}
+
+	// Verify Hermes profile inherited both profile USER.md and shared ~/.hermes/memories/MEMORY.md
+	dev, ok := byID["hermes-dev"]
+	if !ok {
+		t.Fatalf("missing hermes-dev; got %v", byID)
+	}
+	if dev.MemoryCount != 2 {
+		t.Fatalf("hermes-dev MemoryCount = %d, want 2 (order: %v)", dev.MemoryCount, dev.Memory.Order)
+	}
+}
