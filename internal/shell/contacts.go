@@ -393,7 +393,7 @@ func (s *Shell) botWork(ct app.Contact) (waiting, running []app.BoardItem) {
 		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
 			continue
 		}
-		switch panelTaskMark(it.State) {
+		switch m, _ := itemMark(it); m {
 		case markWait:
 			waiting = append(waiting, it)
 		case markRun:
@@ -982,9 +982,10 @@ func (s *Shell) railCardRow(c *ui.Context, pal *palette, ct app.Contact, it app.
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		stateMark(c, pal, panelTaskMark(it.State))
+		m, word := itemMark(it)
+		stateMark(c, pal, m)
 		ui.Text(c, it.Title).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		ui.Text(c, panelStateWord(it.State)).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, word).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)
 	})
 	if r.Clicked() {
 		s.openBot(ct)

@@ -421,8 +421,11 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	fatal("开出 PR 等组织评审：阿桂在对话里说一句做好了、附 PR 链接，桌面提醒一次；引擎重复上报不再说第二遍", err, strings.Join(said, " / "))
 	reload()
 	err = wait("卡片走到组织评审", 30*time.Second, func() bool {
-		return countExact(title) == 1 && hasExact(tt, wordInReview) && hasExact(tt, "查看 PR") && onScreen("做好了，已开 PR")
+		return countExact(title) == 1 && hasExact(tt, wordInReview) && hasExact(tt, "去评审") && onScreen("做好了，已开 PR")
 	})
+	if err == nil && (hasExact(tt, "查看 PR") || hasExact(tt, wordWaits)) {
+		err = fmt.Errorf("等评审的卡片上还有「查看 PR」或「%s」：%v", wordWaits, tt.Texts())
+	}
 	if err == nil {
 		s.mu.Lock()
 		conv, _ := a.Chats.Get(home, "agui")
@@ -430,12 +433,47 @@ func TestBotFlowEndToEnd(t *testing.T) {
 		if len(flows) != 1 {
 			err = fmt.Errorf("对话连出 %d 件活", len(flows))
 		} else if stage = stageOf(&flows[0]); stage.at != 3 || stage.word != wordInReview {
-			err = fmt.Errorf("卡片停在第 %d 步「%s」，不是组织评审 · 待评审", stage.at, stage.word)
+			err = fmt.Errorf("卡片停在第 %d 步「%s」，不是组织评审 · %s", stage.at, stage.word, wordInReview)
 		}
 		s.mu.Unlock()
 	}
 	shot("03-flow-review")
-	fatal("进度卡片挪到最新一行：走到「组织评审」、写「待评审」，带「查看 PR」和阿桂那句做好了", err, "")
+	fatal("进度卡片挪到最新一行：走到「组织评审」、写「"+wordInReview+"」，主按钮是「去评审」（不再另有「查看 PR」），带阿桂那句做好了", err, "")
+
+	// The way to the review is the card's first button: it opens the PR.
+	opened := len(tt.OpenedURLs())
+	err = tt.Click("去评审")
+	if err == nil {
+		err = wait("打开 PR", 10*time.Second, func() bool { return len(tt.OpenedURLs()) > opened })
+	}
+	if err == nil {
+		if got := tt.OpenedURLs()[opened:]; len(got) != 1 || got[0] != prURL {
+			err = fmt.Errorf("点「去评审」打开的是 %q", got)
+		}
+	}
+	fatal("点「去评审」直接打开这件活的 PR", err, prURL)
+
+	// The bot's settings list the card among its work as waiting on the
+	// review, not on the user.
+	s.mu.Lock()
+	s.botChatState(botPage(home, "agui")).rail = "settings"
+	s.mu.Unlock()
+	err = wait("设定里的手上的任务", 10*time.Second, func() bool {
+		return hasExact(tt, "手上的任务") && countExact(title) > 1
+	})
+	if err == nil {
+		switch {
+		case countExact(wordInReview) != 2:
+			err = fmt.Errorf("「%s」出现 %d 次，要的是卡片和设定里的那一行各一次：%v", wordInReview, countExact(wordInReview), tt.Texts())
+		case hasExact(tt, wordWaits):
+			err = fmt.Errorf("屏幕上有「%s」：%v", wordWaits, tt.Texts())
+		}
+	}
+	shot("03b-flow-review-rail")
+	s.mu.Lock()
+	s.botChatState(botPage(home, "agui")).rail = "closed"
+	s.mu.Unlock()
+	fatal("阿桂的设定里「手上的任务」把这件活写成「"+wordInReview+"」，不是「"+wordWaits+"」", err, "")
 
 	// 7. The organisation's review passes.
 	_, err = a.Sidecars.Services.Bots.UpdateCard(ctx, dailySource, sidecar.CardUpdate{ID: cardID, State: board.Done})

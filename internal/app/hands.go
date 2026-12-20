@@ -1425,41 +1425,53 @@ func (a *App) listHosted(ctx context.Context, dev string) (map[string]bool, bool
 
 // checkHand updates one card from its device's answer: gone away → 等你
 // with why; back → its hand is open again; no longer held there (the
-// device restarted) → the hand is gone.
+// device restarted) → the hand is gone. A card waiting on a person (its
+// question, its organisation's review, 开工) has no work on that hand: it
+// keeps its state and note, and a lost hand sends nothing back to the bot,
+// which opens another once the person answers.
 func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reachable bool) {
 	unlock := a.lockCard(c.ID)
 	defer unlock()
-	changed, lost := false, false
+	changed, gone, lost := false, false, false
 	_, _ = a.homeCardUpdate(c.ID, func(x *board.Card) error {
 		if x.Hand == nil || x.Hand.Device != dev || x.Hand.State == board.HandStopping {
 			return nil
 		}
+		idle := x.State == board.AwaitingStart || (x.State == board.Waiting && (x.Review || x.Question != ""))
 		switch {
 		case !reachable && x.Hand.State == board.HandOpen:
 			x.Hand.State = board.HandOffline
-			if !board.Terminal(x.State) {
-				x.State = board.Waiting
+			if !idle {
+				if !board.Terminal(x.State) {
+					x.State = board.Waiting
+				}
+				x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』离线了"
 			}
-			x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』离线了"
 			changed = true
 		case reachable && hosted != nil && !hosted[x.ID]:
-			lost = true
+			gone, lost = true, !idle
 			endRun(x, a.now(), "lost")
-			x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』上的手已经不在了（那台设备重启过或已停下）"
-			x.Hand = nil
-			if !board.Terminal(x.State) {
-				x.State = board.Waiting
+			if !idle {
+				x.Note = "『" + DeviceTitle(x.Hand.DeviceName) + "』上的手已经不在了（那台设备重启过或已停下）"
+				if !board.Terminal(x.State) {
+					x.State = board.Waiting
+				}
 			}
+			x.Hand = nil
 			changed = true
 		case reachable && x.Hand.State == board.HandOffline:
 			x.Hand.State = board.HandOpen
-			x.Note = "『" + x.Hand.DeviceName + "』又连上了"
+			if !idle {
+				x.Note = "『" + x.Hand.DeviceName + "』又连上了"
+			}
 			changed = true
 		}
 		return nil
 	})
-	if lost {
+	if gone {
 		a.withdrawHandOps(c.ID)
+	}
+	if lost {
 		a.lostCardHand(c, dev)
 	}
 	if changed {
