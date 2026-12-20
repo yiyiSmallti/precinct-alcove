@@ -408,7 +408,7 @@ final class RemoteDesktopController {
 
             let targetDisplay = activeDisplayID != 0 ? activeDisplayID : (displays.first(where: { $0.main == true })?.id ?? displays.first?.id)
             let started = try await sess.screenStart(ScreenStartRequest(
-                displayId: targetDisplay, maxWidth: 0, fps: 60, bitrateKbps: 0, audio: true))
+                displayId: targetDisplay, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
             guard gen == startGeneration else { return }
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
@@ -427,7 +427,7 @@ final class RemoteDesktopController {
         pipeline.reset()
         do {
             let started = try await sess.screenStart(ScreenStartRequest(
-                displayId: id, maxWidth: 0, fps: 60, bitrateKbps: 0, audio: true))
+                displayId: id, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)

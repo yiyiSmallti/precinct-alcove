@@ -495,6 +495,7 @@ public enum Connector {
         // Connections come back in the order they come up; handshakes run
         // one at a time, so a one-time pairing token is only ever used on
         // one of them (INV-M4).
+        var retryOutsideAfterHandshake = false
         var punchError: Error?
         while let result = await dials.next(relayWait: relay.isEmpty ? nil : punchRelayWait) {
             switch result {
@@ -513,11 +514,40 @@ public enum Connector {
                     return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
                 } catch let e as AlcoveError {
                     lastErr = e
+                    // Network.framework can report a punched QUIC path as
+                    // ready before the path can carry the E2EE hello. A relay
+                    // can also disappear between joining and the first
+                    // client frame. Start one fresh outside race after either
+                    // transport fails, so a transient path is not the end of
+                    // the connection attempt.
+                    if isOutsideTransport(kind), allowRelay,
+                       !signal.isEmpty, !isRejection(e) {
+                        retryOutsideAfterHandshake = true
+                    }
                     // A desktop that answered and said no will say no again.
                     if case .rejected = e { throw e }
                 } catch {
                     lastErr = error
+                    if isOutsideTransport(kind), allowRelay, !signal.isEmpty {
+                        retryOutsideAfterHandshake = true
+                    }
                 }
+            }
+        }
+        if retryOutsideAfterHandshake {
+            do {
+                let (kind, stream) = try await Outside.dial(signalURL: signal, desktopKey: publicKey, deviceName: deviceName)
+                let timeout: TimeInterval
+                switch kind {
+                case .alcoveRelay: timeout = 10
+                case .punched: timeout = 8
+                default: timeout = 6
+                }
+                let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey,
+                                             account: account, timeout: timeout)
+                return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
+            } catch {
+                lastErr = error
             }
         }
         if !relay.isEmpty {
@@ -603,6 +633,13 @@ public enum Connector {
     static func isRejection(_ e: Error) -> Bool {
         if case AlcoveError.rejected = e { return true }
         return false
+    }
+
+    static func isOutsideTransport(_ kind: TransportKind) -> Bool {
+        switch kind {
+        case .direct, .punched, .alcoveRelay: return true
+        case .relay, .demo: return false
+        }
     }
 
     struct RelayMsg: Codable {

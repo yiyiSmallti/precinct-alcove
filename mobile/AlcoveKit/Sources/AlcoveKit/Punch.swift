@@ -164,6 +164,54 @@ enum Puncher {
     static func dial(signalURL: String, desktopKey: Data, deviceName: String?,
                      stun: (host: String, port: UInt16) = Signal.stunServer,
                      timeout: TimeInterval = 12) async throws -> (String, NWStream) {
+        let path = await PathInfo.current()
+        var interfaces = path.physicalInterfaces
+        if interfaces.isEmpty, let physical = path.physical { interfaces = [physical] }
+
+        // Keep the proxy/TUN untouched for the rest of the app. For punching,
+        // try every physical interface separately because each one has its own
+        // NAT mapping. A final unbound attempt preserves compatibility with
+        // VPNs that intentionally allow peer-to-peer traffic through their
+        // tunnel.
+        if !interfaces.isEmpty {
+            let result = await withTaskGroup(of: Result<(String, NWStream), Error>.self) { group in
+                for interface in interfaces.prefix(3) {
+                    group.addTask {
+                        do {
+                            return .success(try await dialOnPath(signalURL: signalURL, desktopKey: desktopKey,
+                                                                 deviceName: deviceName, stun: stun, timeout: timeout,
+                                                                 path: path, via: interface))
+                        } catch {
+                            return .failure(error)
+                        }
+                    }
+                }
+                var last: Error = PunchFailure(.noAnswer, deviceName: deviceName)
+                while let result = await group.next() {
+                    switch result {
+                    case .success:
+                        group.cancelAll()
+                        return result
+                    case .failure(let error):
+                        last = error
+                    }
+                }
+                return .failure(last)
+            }
+            if case .success(let value) = result { return value }
+        }
+
+        // This path is deliberately last. It can use a VPN/TUN if that VPN
+        // supports inbound peer traffic, while all previous attempts avoided
+        // changing or disabling the user's proxy.
+        return try await dialOnPath(signalURL: signalURL, desktopKey: desktopKey,
+                                    deviceName: deviceName, stun: stun, timeout: timeout,
+                                    path: path, via: nil)
+    }
+
+    private static func dialOnPath(signalURL: String, desktopKey: Data, deviceName: String?,
+                                   stun: (host: String, port: UInt16), timeout: TimeInterval,
+                                   path: PathInfo, via: NWInterface?) async throws -> (String, NWStream) {
         let keys = Signal.Keys(desktopKey: desktopKey)
         let port = UInt16.random(in: 49152...65000)
         guard let url = Signal.endpoint(signalURL, rid: keys.rid) else { throw PunchFailure(.unreachable) }
@@ -172,8 +220,7 @@ enum Puncher {
         // on 4G/5G: many carriers use cone NAT, and even behind symmetric
         // NAT giving the desktop our public IPv4 lets it open its own
         // address-restricted cone NAT pinhole toward us.
-        let path = await PathInfo.current()
-        async let localNAT: STUNResult = STUNProbe.run(localPort: port, host: stun.0, port: stun.1, via: path.physical)
+        async let localNAT: STUNResult = STUNProbe.run(localPort: port, host: stun.0, port: stun.1, via: via)
 
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.resume()
@@ -201,7 +248,7 @@ enum Puncher {
                 add("\(ip):\(port)")
             }
         }
-        let (v4, v6) = LocalAddrs.list()
+        let (v4, v6) = LocalAddrs.list(on: via)
         for ip in v6 { add("[\(ip)]:\(port)") }
         for ip in v4 { add("\(ip):\(port)") }
         add("127.0.0.1:\(port)")
@@ -237,11 +284,11 @@ enum Puncher {
             let publicV4 = BirthdayPunch.firstPublicIPv4(targets)
             let tryBirthday = publicV4 != nil && (nat.kind == "symmetric" || nat.kind == nil)
             if !tryBirthday {
-                return try await QUICRace.first(targets, localPort: port, timeout: left, via: path.physical)
+                return try await QUICRace.first(targets, localPort: port, timeout: left, via: via)
             }
             return try await withThrowingTaskGroup(of: (String, NWStream)?.self) { g in
                 g.addTask {
-                    try? await QUICRace.first(targets, localPort: port, timeout: left, via: path.physical)
+                    try? await QUICRace.first(targets, localPort: port, timeout: left, via: via)
                 }
                 if let pub = publicV4 {
                     let delayNs: UInt64 = nat.kind == "symmetric" ? 250_000_000 : 800_000_000
@@ -249,10 +296,10 @@ enum Puncher {
                         try? await Task.sleep(nanoseconds: delayNs)
                         guard !Task.isCancelled else { return nil }
                         guard let winPort = await BirthdayPunch.findPort(
-                            host: pub.host, port: pub.port, sid: sid, via: path.physical) else { return nil }
+                            host: pub.host, port: pub.port, sid: sid, via: via) else { return nil }
                         guard !Task.isCancelled else { return nil }
                         let rem = max(1.5, deadline.timeIntervalSinceNow)
-                        return try? await QUICRace.first([pub.addr], localPort: winPort, timeout: rem, via: path.physical)
+                        return try? await QUICRace.first([pub.addr], localPort: winPort, timeout: rem, via: via)
                     }
                 }
                 var won: (String, NWStream)?
@@ -306,6 +353,9 @@ struct PathInfo: @unchecked Sendable {
     /// The Wi-Fi, cellular or wired interface the phone would use without a
     /// VPN, for the punch to go out of directly.
     var physical: NWInterface?
+    /// Every usable physical interface. Each one has a separate NAT mapping,
+    /// so a single selected interface can miss a working path.
+    var physicalInterfaces: [NWInterface] = []
 
     /// Keeps a connection to host off VPN and proxy tunnels, out of the
     /// physical interface via when there is one. Banning the tunnel's type
@@ -327,9 +377,17 @@ struct PathInfo: @unchecked Sendable {
                     // A proxy's raw utun (Clash on macOS) is not reported as
                     // the path's interface but still takes the routes:
                     // always name the physical one.
-                    let physical = path.availableInterfaces.first { [.wifi, .cellular, .wiredEthernet].contains($0.type) }
+                    let interfaces = path.availableInterfaces.filter {
+                        [.wifi, .cellular, .wiredEthernet].contains($0.type)
+                    }
+                    // Apple documents availableInterfaces as being ordered by
+                    // path preference. Preserve that order while trying every
+                    // physical interface below.
+                    let ordered = interfaces
+                    let physical = ordered.first
                     c.resume(returning: PathInfo(cellular: physical.map { $0.type == .cellular } ?? path.usesInterfaceType(.cellular),
-                                                 vpn: path.usesInterfaceType(.other), physical: physical))
+                                                 vpn: path.usesInterfaceType(.other), physical: physical,
+                                                 physicalInterfaces: ordered))
                 }
             }
             monitor.start(queue: DispatchQueue(label: "alcove.path"))
@@ -682,7 +740,7 @@ enum STUN {
 
 /// This phone's own addresses: private IPv4 and global IPv6 (getifaddrs).
 enum LocalAddrs {
-    static func list() -> (v4: [String], v6: [String]) {
+    static func list(on interface: NWInterface? = nil) -> (v4: [String], v6: [String]) {
         var v4: [String] = [], v6: [String] = []
         var ifap: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifap) == 0, let first = ifap else { return ([], []) }
@@ -691,8 +749,9 @@ enum LocalAddrs {
         while let ifa = p {
             p = ifa.pointee.ifa_next
             let flags = Int32(ifa.pointee.ifa_flags)
+            let name = String(cString: ifa.pointee.ifa_name)
             guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let sa = ifa.pointee.ifa_addr,
-                  !TunnelName.contains(String(cString: ifa.pointee.ifa_name)) else { continue }
+                  !TunnelName.contains(name), interface == nil || name == interface!.name else { continue }
             var buf = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
             switch Int32(sa.pointee.sa_family) {
             case AF_INET:
