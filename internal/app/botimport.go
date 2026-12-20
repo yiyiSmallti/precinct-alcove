@@ -52,9 +52,15 @@ func (a *App) InspectExternalAgentText(text, hintName string) ([]bots.ExternalCa
 
 // ImportExternalAgent converts cand (with the owner's chosen id, name and
 // signature) into an Alcove bot package, stages it under bots/.imports/<id>/,
-// runs the standard safety check, and returns the add-contact confirmation
-// page for ConfirmBotImport.
+// runs the standard safety check, stages any inherited memory, and returns the
+// add-contact confirmation page for ConfirmBotImport.
 func (a *App) ImportExternalAgent(ctx context.Context, cand bots.ExternalCandidate, id, name, signature string) (bots.Page, error) {
+	return a.ImportExternalAgentWithOptions(ctx, cand, id, name, signature, true)
+}
+
+// ImportExternalAgentWithOptions is ImportExternalAgent with explicit control
+// over whether existing memory files from the external agent are inherited.
+func (a *App) ImportExternalAgentWithOptions(ctx context.Context, cand bots.ExternalCandidate, id, name, signature string, inheritMemory bool) (bots.Page, error) {
 	pol := a.botPolicy()
 	switch {
 	case pol.Broken:
@@ -90,6 +96,11 @@ func (a *App) ImportExternalAgent(ctx context.Context, cand bots.ExternalCandida
 	st.Check = &check
 	if err := a.imports.SaveState(st); err != nil {
 		return bots.Page{}, err
+	}
+	if inheritMemory && !cand.Memory.Empty() {
+		if err := bots.SaveStagedMemory(a.imports.Dir(st.ID), cand.Memory); err != nil {
+			return bots.Page{}, err
+		}
 	}
 	a.botsChanged()
 	return a.sharedPage(a.imports, importKey, st, nil)

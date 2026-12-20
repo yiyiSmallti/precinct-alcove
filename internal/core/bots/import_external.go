@@ -34,19 +34,22 @@ const (
 // agent's configuration, ready to preview, customize and stage for the
 // add-contact confirmation page.
 type ExternalCandidate struct {
-	Kind        string    `json:"kind"`
-	KindLabel   string    `json:"kindLabel"`
-	SuggestedID string    `json:"suggestedId"`
-	Name        string    `json:"name"`
-	Signature   string    `json:"signature,omitempty"`
-	SourcePath  string    `json:"sourcePath,omitempty"`
-	ModelHint   string    `json:"modelHint,omitempty"`
-	SoulPreview string    `json:"soulPreview,omitempty"`
-	Skills      []string  `json:"skills,omitempty"`
-	Schedules   []Trigger `json:"schedules,omitempty"`
-	Tools       []string  `json:"tools,omitempty"`
-	Notes       []string  `json:"notes,omitempty"`
-	Package     Package   `json:"-"`
+	Kind        string         `json:"kind"`
+	KindLabel   string         `json:"kindLabel"`
+	SuggestedID string         `json:"suggestedId"`
+	Name        string         `json:"name"`
+	Signature   string         `json:"signature,omitempty"`
+	SourcePath  string         `json:"sourcePath,omitempty"`
+	ModelHint   string         `json:"modelHint,omitempty"`
+	SoulPreview string         `json:"soulPreview,omitempty"`
+	Skills      []string       `json:"skills,omitempty"`
+	Schedules   []Trigger      `json:"schedules,omitempty"`
+	MemoryCount int            `json:"memoryCount,omitempty"`
+	MemoryBytes int            `json:"memoryBytes,omitempty"`
+	Memory      ImportedMemory `json:"-"`
+	Tools       []string       `json:"tools,omitempty"`
+	Notes       []string       `json:"notes,omitempty"`
+	Package     Package        `json:"-"`
 }
 
 // ExternalKindLabel returns the display name of an external agent kind.
@@ -683,23 +686,26 @@ func buildHermesCandidate(m map[string]any, soul, agentsMD, dir, rootDir, source
 	notes = append(notes, schedNotes...)
 
 	var sharedSkillDirs []string
+	var sharedMemoryDirs []string
 	if rootDir != "" && rootDir != dir {
 		sharedSkillDirs = append(sharedSkillDirs, filepath.Join(rootDir, "skills"))
+		sharedMemoryDirs = append(sharedMemoryDirs, rootDir)
 	}
 
 	return assembleCandidate(candidateInput{
-		kind:            ExternalHermes,
-		idHint:          idHint,
-		name:            name,
-		signature:       deriveSignature("", strings.Join(sections, "\n\n"), "从 Hermes 配置导入的助手"),
-		sourcePath:      sourcePath,
-		modelHint:       modelHint,
-		body:            strings.Join(sections, "\n\n"),
-		tools:           tools,
-		sourceDir:       dir,
-		sharedSkillDirs: sharedSkillDirs,
-		schedules:       scheds,
-		notes:           notes,
+		kind:             ExternalHermes,
+		idHint:           idHint,
+		name:             name,
+		signature:        deriveSignature("", strings.Join(sections, "\n\n"), "从 Hermes 配置导入的助手"),
+		sourcePath:       sourcePath,
+		modelHint:        modelHint,
+		body:             strings.Join(sections, "\n\n"),
+		tools:            tools,
+		sourceDir:        dir,
+		sharedSkillDirs:  sharedSkillDirs,
+		sharedMemoryDirs: sharedMemoryDirs,
+		schedules:        scheds,
+		notes:            notes,
 	})
 }
 
@@ -938,9 +944,6 @@ func buildWorkspaceCandidate(kind, wsDir, rootDir, nameHint, idHint, sigHint, mo
 		notes = append(notes, fmt.Sprintf("原模型配置为 %s，导入后默认使用 Alcove 当前模型（可在对话栏随时切换）", modelHint))
 	}
 	if wsDir != "" {
-		if dirExists(filepath.Join(wsDir, "memory")) || fileExists(filepath.Join(wsDir, "MEMORY.md")) {
-			notes = append(notes, "未导入原有记忆文件（memory/ / MEMORY.md），新 bot 会从干净记忆开始")
-		}
 		if fileExists(filepath.Join(wsDir, ".env")) {
 			notes = append(notes, "出于安全考虑，未导入 .env 中的密钥和环境变量")
 		}
@@ -957,8 +960,12 @@ func buildWorkspaceCandidate(kind, wsDir, rootDir, nameHint, idHint, sigHint, mo
 	}
 
 	var sharedSkillDirs []string
+	var sharedMemoryDirs []string
 	if rootDir != "" && rootDir != wsDir {
 		sharedSkillDirs = append(sharedSkillDirs, filepath.Join(rootDir, "skills"))
+		if includeUnassigned {
+			sharedMemoryDirs = append(sharedMemoryDirs, rootDir)
+		}
 	}
 
 	tools := []string{"web_search", "web_fetch", "memory_*"}
@@ -967,38 +974,40 @@ func buildWorkspaceCandidate(kind, wsDir, rootDir, nameHint, idHint, sigHint, mo
 	}
 
 	return assembleCandidate(candidateInput{
-		kind:            kind,
-		idHint:          firstNonEmptyStr(idHint, nameHint, name),
-		name:            name,
-		signature:       deriveSignature(sig, strings.Join(sections, "\n\n"), fmt.Sprintf("从 %s 导入的助手", ExternalKindLabel(kind))),
-		sourcePath:      wsDir,
-		modelHint:       modelHint,
-		body:            strings.Join(sections, "\n\n"),
-		tools:           tools,
-		sourceDir:       wsDir,
-		sharedSkillDirs: sharedSkillDirs,
-		declaredSkills:  declaredSkills,
-		schedules:       scheds,
-		notes:           notes,
+		kind:             kind,
+		idHint:           firstNonEmptyStr(idHint, nameHint, name),
+		name:             name,
+		signature:        deriveSignature(sig, strings.Join(sections, "\n\n"), fmt.Sprintf("从 %s 导入的助手", ExternalKindLabel(kind))),
+		sourcePath:       wsDir,
+		modelHint:        modelHint,
+		body:             strings.Join(sections, "\n\n"),
+		tools:            tools,
+		sourceDir:        wsDir,
+		sharedSkillDirs:  sharedSkillDirs,
+		sharedMemoryDirs: sharedMemoryDirs,
+		declaredSkills:   declaredSkills,
+		schedules:        scheds,
+		notes:            notes,
 	})
 }
 
 // ---- Assembly into a valid bots.Package
 
 type candidateInput struct {
-	kind            string
-	idHint          string
-	name            string
-	signature       string
-	sourcePath      string
-	modelHint       string
-	body            string
-	tools           []string
-	sourceDir       string
-	sharedSkillDirs []string
-	declaredSkills  []string
-	schedules       []Trigger
-	notes           []string
+	kind             string
+	idHint           string
+	name             string
+	signature        string
+	sourcePath       string
+	modelHint        string
+	body             string
+	tools            []string
+	sourceDir        string
+	sharedSkillDirs  []string
+	sharedMemoryDirs []string
+	declaredSkills   []string
+	schedules        []Trigger
+	notes            []string
 }
 
 func assembleCandidate(in candidateInput) ExternalCandidate {
@@ -1104,6 +1113,14 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 		scanSkillsRoot(sharedRoot, in.declaredSkills)
 	}
 
+	mem := collectExternalMemory(in.sourceDir, in.sharedMemoryDirs...)
+	if !mem.Empty() {
+		notes = append(notes, fmt.Sprintf("检测到 %d 个记忆文件（共 %s），将完整继承到新 bot 的 memory/", len(mem.Files), formatMemoryBytes(mem.TotalBytes)))
+		if mem.RedactedLines > 0 {
+			notes = append(notes, fmt.Sprintf("已在继承记忆中自动过滤 %d 行疑似凭据内容", mem.RedactedLines))
+		}
+	}
+
 	// Build SOUL.md with Alcove frontmatter and enforce MaxSoul.
 	soul := setSoulFrontmatterName(in.body, name)
 	if len(soul) > MaxSoul {
@@ -1127,6 +1144,9 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 	}
 	if len(in.schedules) > 0 {
 		fmt.Fprintf(&spec, "- 导入定时：%d 条\n", len(in.schedules))
+	}
+	if !mem.Empty() {
+		fmt.Fprintf(&spec, "- 继承记忆：%d 个文件（%s）\n", len(mem.Files), formatMemoryBytes(mem.TotalBytes))
 	}
 	if len(notes) > 0 {
 		spec.WriteString("\n## 导入说明\n")
@@ -1178,9 +1198,23 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 		SoulPreview: strings.TrimSpace(in.body),
 		Skills:      skillNames,
 		Schedules:   append([]Trigger(nil), in.schedules...),
+		MemoryCount: len(mem.Files),
+		MemoryBytes: mem.TotalBytes,
+		Memory:      mem,
 		Tools:       tools,
 		Notes:       notes,
 		Package:     pkg,
+	}
+}
+
+func formatMemoryBytes(n int) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", n)
 	}
 }
 

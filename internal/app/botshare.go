@@ -328,6 +328,13 @@ func (a *App) ConfirmBotImport(ctx context.Context, draft, stamp string, ticks m
 	if err != nil {
 		return bots.Bot{}, err
 	}
+	if w == a.imports {
+		if mem, ok, err := bots.LoadStagedMemory(w.Dir(id)); err == nil && ok {
+			if err := bots.ApplyImportedMemory(b.Dir, mem); err != nil {
+				return bots.Bot{}, fmt.Errorf("写入继承记忆失败：%w", err)
+			}
+		}
+	}
 	if w == a.orgIncoming {
 		a.setDistributed(id, st.Digest)
 	}
