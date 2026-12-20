@@ -98,7 +98,7 @@ func (s *Shell) botPicture(c *ui.Context, ct app.Contact, size float32) {
 		avatar(c, b, size)
 		return
 	}
-	s.stoneFace(c, botFaceOf(ct), s.botMood(ct), ct.ID, size)
+	s.bloubFace(c, ct, botFaceOf(ct), s.botMood(ct), size)
 }
 
 // indexPicture draws Index's picture size across, as botPicture.
