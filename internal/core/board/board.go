@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -376,6 +377,11 @@ func (s *Store) Update(id string, fn func(*Card) error) (Card, error) {
 	}
 	if !ValidState(next.State) {
 		return Card{}, fmt.Errorf("unknown state %q", next.State)
+	}
+	if reflect.DeepEqual(next, *c) {
+		// Nothing changed (the pump checks every hand each round): the card
+		// keeps when it last changed, as the board shows it.
+		return next, nil
 	}
 	next.UpdatedAt = time.Now().UTC()
 	s.cards[id] = &next

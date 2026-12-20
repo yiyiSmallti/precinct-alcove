@@ -83,7 +83,9 @@ func (r *boardRowsReport) write() {
 }
 
 func TestBoardRowsEndToEnd(t *testing.T) {
-	cfg := app.Config{AlcoveVersion: "0.1.0", MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}}
+	// The pump checks every hand each round (pumpHands); quick here, so
+	// the rounds a card must stay unchanged through take a moment.
+	cfg := app.Config{AlcoveVersion: "0.1.0", MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}, BotRetry: 100 * time.Millisecond}
 	for _, setting := range []struct {
 		env  string
 		path *string
@@ -271,6 +273,24 @@ func TestBoardRowsEndToEnd(t *testing.T) {
 		}
 		return false
 	}), "会话 "+sid)
+	rep.step("手开着、什么都没变时，卡片的更新时间不跟着巡检走（看板不会一直写「刚刚」）", func() error {
+		before, err := a.Board.Get("card-iframe")
+		if err != nil {
+			return err
+		}
+		// Twenty rounds of the pump, each checking the open hand.
+		time.Sleep(20 * 100 * time.Millisecond)
+		after, err := a.Board.Get("card-iframe")
+		switch {
+		case err != nil:
+			return err
+		case after.Hand == nil || after.Hand.State != board.HandOpen:
+			return fmt.Errorf("手不开着了：%+v", after.Hand)
+		case !after.UpdatedAt.Equal(before.UpdatedAt):
+			return fmt.Errorf("卡片没变，更新时间从 %s 变成了 %s", before.UpdatedAt.Format(time.RFC3339Nano), after.UpdatedAt.Format(time.RFC3339Nano))
+		}
+		return nil
+	}(), "")
 	fatal("卡片的主人取消 iframe 那张卡片", func() error {
 		_, err := a.CardAction(ctx, mesh.CardUpdateRequest{ID: "card-iframe", Action: "cancel"})
 		return err
