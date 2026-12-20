@@ -137,6 +137,7 @@ struct MainTabs: View {
         // navigation bars ignore a top inset and would draw over it.
         VStack(spacing: 0) {
             if model.active?.isDemo == true { DemoBanner() }
+            else if model.stale, model.snapshot != nil { OfflineBanner() }
             tabs(nav)
         }
         .environment(nav)
@@ -185,6 +186,24 @@ private struct DemoBanner: View {
         .background(Pc.tint(Pc.wait), ignoresSafeAreaEdges: .top)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("demo-banner")
+    }
+}
+
+/// Over every tab while what it shows was saved earlier.
+private struct OfflineBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "icloud.slash").font(.caption.weight(.semibold))
+            Text("离线数据 · 更新于 \(When.ago(model.snapshotAt))").font(.caption.weight(.medium))
+        }
+        .foregroundStyle(Pc.ink2)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(Pc.well, ignoresSafeAreaEdges: .top)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("offline-banner")
     }
 }
 
@@ -247,9 +266,9 @@ extension AppModel {
 
     /// How a conversation waits on the user, if it does.
     func waitLabel(_ sessionID: String) -> String? {
-        if approvals.contains(where: { $0.request.sessionId == sessionID }) { return "待确认" }
-        if questions.contains(where: { $0.request.sessionId == sessionID }) { return "待回答" }
-        if terminalInfo(sessionID)?.needsTerminal == true { return "终端等待" }
+        if approvals.contains(where: { $0.request.sessionId == sessionID }) { return String(localized: "待确认") }
+        if questions.contains(where: { $0.request.sessionId == sessionID }) { return String(localized: "待回答") }
+        if terminalInfo(sessionID)?.needsTerminal == true { return String(localized: "终端等待") }
         return nil
     }
 
@@ -269,6 +288,7 @@ struct RouteDestination: View {
     var body: some View {
         switch route {
         case .settings: SettingsView(path: $path)
+        case .settingsPage(let page): SettingsPageView(page: page, path: $path)
         case .pair: PairView()
         case .conversation(let c): ConversationPage(conversation: c, path: $path)
         case .project(let id): ProjectPage(workspace: id, path: $path)
@@ -298,12 +318,12 @@ struct ChatRow: View {
             ChatAvatar(workspace: workspace, task: task)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(task.title.isEmpty ? "新会话" : task.title)
+                    Text(task.title.isEmpty ? String(localized: "新会话") : task.title)
                         .font(.body.weight(.medium))
                         .foregroundStyle(Pc.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(running ? "进行中" : When.ago(task.updatedAt))
+                    Text(running ? String(localized: "进行中") : When.ago(task.updatedAt))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(running ? Pc.accent : Pc.ink3)
                 }
@@ -367,7 +387,7 @@ struct ListSection: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Pc.ink3)
+            Text(LocalizedStringKey(title)).font(.footnote.weight(.semibold)).foregroundStyle(Pc.ink3)
             if count > 0 {
                 Text("\(count)").font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(tone.color)
             }

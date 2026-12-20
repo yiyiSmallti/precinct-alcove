@@ -67,7 +67,8 @@ struct InboxTab: View {
         case .running: n = model.runningConversations.count + activePanel.count
         case .ended, .alerts: n = 0
         }
-        return n > 0 ? "\(f.title) \(n)" : f.title
+        let title = NSLocalizedString(f.title, comment: "")
+        return n > 0 ? "\(title) \(n)" : title
     }
 
     // MARK: 待处理
@@ -180,7 +181,7 @@ struct InboxTab: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ChatRow(workspace: c.workspace, task: c.task)
                         if let t = c.task.terminal, t.exited == true {
-                            Text(t.exitCode.map { "已退出（\($0)）" } ?? "已退出")
+                            Text(t.exitCode.map { String(localized: "已退出（\($0)）") } ?? String(localized: "已退出"))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(t.exitCode == 0 || t.exitCode == nil ? Pc.ink3 : Pc.danger)
                                 .padding(.leading, 62)
@@ -211,7 +212,7 @@ private struct TerminalWaitRow: View {
                 .background(Pc.term, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(title.isEmpty ? info.programTitle : title).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
-                Text([info.programTitle, model.place(info.workspaceId), info.why ?? "等你按键"].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([info.programTitle, model.place(info.workspaceId), info.why ?? String(localized: "等你按键")].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(2)
             }
             Spacer(minLength: 4)
@@ -250,9 +251,9 @@ private struct EndedPanelRow: View {
 
     private var state: String {
         switch task.state {
-        case "done": "已完成"
-        case "failed": "失败"
-        default: "已取消"
+        case "done": String(localized: "已完成")
+        case "failed": String(localized: "失败")
+        default: String(localized: "已取消")
         }
     }
 }

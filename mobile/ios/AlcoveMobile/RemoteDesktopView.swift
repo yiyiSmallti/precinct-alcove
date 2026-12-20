@@ -53,7 +53,7 @@ final class ScreenAVPipeline: @unchecked Sendable {
             self.audioFormat = nil
             self.audioStarted = false
             self.awaitingKeyframe = true
-            self.onDecoderStatus?("等待关键帧")
+            self.onDecoderStatus?(String(localized: "等待关键帧"))
         }
     }
 
@@ -88,7 +88,7 @@ final class ScreenAVPipeline: @unchecked Sendable {
                 if status == noErr, let fmt {
                     self.videoFormat = fmt
                 } else {
-                    self.onDecoderStatus?("SPS/PPS 解析失败 (\(status))")
+                    self.onDecoderStatus?(String(localized: "SPS/PPS 解析失败 (\(status))"))
                 }
             }
             guard let fmt = self.videoFormat, !frame.data.isEmpty else {
@@ -97,7 +97,7 @@ final class ScreenAVPipeline: @unchecked Sendable {
             }
             if self.displayLayer.status == .failed {
                 let errText = self.displayLayer.error?.localizedDescription ?? "unknown"
-                self.onDecoderStatus?("解码重置中（\(errText)）")
+                self.onDecoderStatus?(String(localized: "解码重置中（\(errText)）"))
                 self.displayLayer.flush()
                 self.awaitingKeyframe = true
             }
@@ -160,12 +160,12 @@ final class ScreenAVPipeline: @unchecked Sendable {
                 self.displayLayer.enqueue(sample)
                 if self.displayLayer.status == .failed {
                     let errText = self.displayLayer.error?.localizedDescription ?? "failed"
-                    self.onDecoderStatus?("解码失败：\(errText)")
+                    self.onDecoderStatus?(String(localized: "解码失败：\(errText)"))
                     self.displayLayer.flush()
                     self.awaitingKeyframe = true
                     self.notifyNeedKeyframe()
                 } else {
-                    self.onDecoderStatus?("正常")
+                    self.onDecoderStatus?(String(localized: "正常"))
                 }
             }
         }
@@ -275,7 +275,7 @@ final class RemoteDesktopController {
     var bitrateKbps = 0
     var videoFramesReceived = 0
     var audioFramesReceived = 0
-    var decoderStatus = "等待关键帧"
+    var decoderStatus = String(localized: "等待关键帧")
     var audioMuted = false
     var permissions = ScreenPermissions(screenRecording: true, accessibility: true)
     /// Modifier keys held for the next key or click.
@@ -322,13 +322,13 @@ final class RemoteDesktopController {
             }
             session = sess
             ownsSession = owned
-            transportLabel = sess.transport.label
+            transportLabel = NSLocalizedString(sess.transport.label, comment: "")
             transportEndpoint = sess.transport.endpoint
             fps = 0
             bitrateKbps = 0
             videoFramesReceived = 0
             audioFramesReceived = 0
-            decoderStatus = "等待关键帧"
+            decoderStatus = String(localized: "等待关键帧")
             frameCount = 0
             windowBytes = 0
             lastFPSAt = Date()
@@ -348,7 +348,7 @@ final class RemoteDesktopController {
             displays = list.displays
             permissions = list.permissions
             if !list.supported {
-                state = .failed(list.reason ?? "电脑端不支持屏幕共享")
+                state = .failed(list.reason ?? String(localized: "电脑端不支持屏幕共享"))
                 return
             }
 
@@ -380,7 +380,7 @@ final class RemoteDesktopController {
                     if self.state == .streaming || self.state == .connecting {
                         self.cleanupSession()
                         self.pipeline.reset()
-                        self.state = .failed(err?.localizedDescription ?? "直连已断开，请重试")
+                        self.state = .failed(err?.localizedDescription ?? String(localized: "直连已断开，请重试"))
                     }
                 }
             }
@@ -741,7 +741,7 @@ struct RemoteDesktopView: View {
         showGestures = false
     }
 
-    private func gestureRow(_ name: String, _ does: String) -> some View {
+    private func gestureRow(_ name: LocalizedStringKey, _ does: LocalizedStringKey) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(name).font(.subheadline.weight(.semibold)).frame(width: 68, alignment: .leading)
             Text(does).font(.subheadline).foregroundStyle(.white.opacity(0.85))
@@ -754,14 +754,16 @@ struct RemoteDesktopView: View {
             if !ctrl.transportEndpoint.isEmpty {
                 netRow("对端地址", ctrl.transportEndpoint)
             }
-            netRow("本机网络", model.currentNetworkPath?.displayLabel ?? "检测中…")
+            netRow("本机网络", model.currentNetworkPath?.displayLabel ?? String(localized: "检测中…"))
             netRow("画面", "\(ctrl.videoWidth)×\(ctrl.videoHeight) · \(ctrl.fps) FPS")
             netRow("实时码率", (ctrl.bitrateKbps >= 1000
                    ? String(format: "%.2f Mbps", Double(ctrl.bitrateKbps) / 1000.0)
-                   : "\(ctrl.bitrateKbps) kbps") + "（自适应）")
-            netRow("已收帧数", "视频 \(ctrl.videoFramesReceived) · 音频 \(ctrl.audioFramesReceived)")
+                   : "\(ctrl.bitrateKbps) kbps") + String(localized: "（自适应）"))
+            netRow("已收帧数", String(localized: "视频 \(ctrl.videoFramesReceived) · 音频 \(ctrl.audioFramesReceived)"))
             netRow("解码状态", ctrl.decoderStatus)
-            netRow("Mac 权限", "录屏\(ctrl.permissions.screenRecording ? "已授权" : "未授权") · 辅助功能\(ctrl.permissions.accessibility ? "已授权" : "未授权")")
+            let recording = ctrl.permissions.screenRecording ? String(localized: "已授权") : String(localized: "未授权")
+            let control = ctrl.permissions.accessibility ? String(localized: "已授权") : String(localized: "未授权")
+            netRow("Mac 权限", String(localized: "录屏\(recording) · 辅助功能\(control)"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -773,7 +775,7 @@ struct RemoteDesktopView: View {
         .frame(maxWidth: 300, alignment: .leading)
     }
 
-    private func netRow(_ title: String, _ value: String) -> some View {
+    private func netRow(_ title: LocalizedStringKey, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
                 .font(.caption2)

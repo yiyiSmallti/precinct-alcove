@@ -176,7 +176,7 @@ struct StatusChip: View {
     var body: some View {
         HStack(spacing: 4) {
             if tone != .quiet { StatusMark(tone: tone, size: 10) }
-            Text(text)
+            Text(LocalizedStringKey(text))
         }
         .font(.caption2.weight(.medium))
         .foregroundStyle(tone == .stopped || tone == .quiet ? Pc.ink2 : tone.color)
@@ -244,7 +244,7 @@ struct SectionTitle: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(title).font(.pcLabel).foregroundStyle(Pc.ink2)
+            Text(LocalizedStringKey(title)).font(.pcLabel).foregroundStyle(Pc.ink2)
             if let count, count > 0 {
                 Text("\(count)").font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Pc.wait)
             }
@@ -308,8 +308,8 @@ struct EmptyState<Action: View>: View {
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(Pc.ink3)
                 .padding(.bottom, 4)
-            Text(title).font(.pcEmptyTitle).foregroundStyle(Pc.ink)
-            Text(text)
+            Text(LocalizedStringKey(title)).font(.pcEmptyTitle).foregroundStyle(Pc.ink)
+            Text(LocalizedStringKey(text))
                 .font(.subheadline)
                 .foregroundStyle(Pc.ink2)
                 .multilineTextAlignment(.center)
@@ -558,11 +558,11 @@ struct MarkGlow: View {
 enum Greeting {
     static func now(_ d: Date = .now) -> String {
         switch Calendar.current.component(.hour, from: d) {
-        case 5..<11: return "早上好"
-        case 11..<14: return "中午好"
-        case 14..<18: return "下午好"
-        case 18..<23: return "晚上好"
-        default: return "夜深了"
+        case 5..<11: return String(localized: "早上好")
+        case 11..<14: return String(localized: "中午好")
+        case 14..<18: return String(localized: "下午好")
+        case 18..<23: return String(localized: "晚上好")
+        default: return String(localized: "夜深了")
         }
     }
 }
@@ -571,14 +571,14 @@ enum Greeting {
 enum When {
     private static let relative: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
-        f.locale = Locale(identifier: "zh_Hans")
+        f.locale = .autoupdatingCurrent
         f.unitsStyle = .short
         return f
     }()
 
     static func ago(_ d: Date?) -> String {
         guard let d, d.timeIntervalSince1970 > 0 else { return "" }
-        if abs(d.timeIntervalSinceNow) < 45 { return "刚刚" }
+        if abs(d.timeIntervalSinceNow) < 45 { return String(localized: "刚刚") }
         return relative.localizedString(for: d, relativeTo: Date())
     }
 
