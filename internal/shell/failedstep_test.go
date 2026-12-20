@@ -79,6 +79,7 @@ func TestFailedStepStaysFolded(t *testing.T) {
 	if !hasExact(tt, "运行 ./build.sh · 命令失败（代码 1）") || shown() {
 		t.Fatalf("the failed step is not one folded line with its exit code; texts: %v", tt.Texts())
 	}
+	timelineShot(t, tt, "failed-folded")
 
 	// A click on its line shows what it printed.
 	clickLine(t, tt, "运行 ./build.sh")
@@ -86,6 +87,7 @@ func TestFailedStepStaysFolded(t *testing.T) {
 	if !shown() {
 		t.Fatalf("a click does not show the failure; texts: %v", tt.Texts())
 	}
+	timelineShot(t, tt, "failed-opened")
 	// The step that worked stays folded: its output is not on screen.
 	if tt.HasText("Q3.md") {
 		t.Fatalf("a step that worked opened itself; texts: %v", tt.Texts())
