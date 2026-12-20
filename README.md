@@ -47,6 +47,7 @@ Alcove 核心不含任何 Cloister 代码，也不含日常 bot。
 
 ## 文档
 
+- [会话图表和项目概览](docs/visualizations.md)
 - [首期 PRD](docs/PRD.md)
 - [首期执行 Spec](docs/SPEC.md)
 

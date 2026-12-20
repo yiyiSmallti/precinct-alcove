@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -13,7 +14,7 @@ func TestAppearanceLooks(t *testing.T) {
 		t.Fatal("mode")
 	}
 	// 石青 keeps its documented pair; a preset name older versions kept is 石青.
-	if d := derive(institutionHex(app.Appearance{Accent: "violet"})); hexOf(d.light) != "#1d5c99" || hexOf(d.dark) != "#7aaee4" || d.ink {
+	if d := derive(institutionHex(app.Appearance{Accent: "violet"})); hexOf(d.light) != "#1f5785" || hexOf(d.dark) != "#7aaee4" || d.ink {
 		t.Fatalf("default: %s %s %v", hexOf(d.light), hexOf(d.dark), d.ink)
 	}
 	// Every preset reads on its paper in both modes, and so does its text.
@@ -54,6 +55,44 @@ func TestAppearanceSaved(t *testing.T) {
 		st, err := s.App.Settings()
 		return err == nil && st.Appearance.Mode == "dark" && st.Appearance.Accent == "#5A3F8E"
 	})
+}
+
+// flipSwitch turns the switch of the settings row named label, and fails when
+// no setting changes by it. The switch is at the row's right end; how wide it
+// is, and how many lines the name takes, depends on the system's fonts.
+func flipSwitch(t *testing.T, s *Shell, tt *ui.Tester, label string) {
+	t.Helper()
+	read := func() string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		b, err := json.Marshal(s.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	was := read()
+	var r ui.Rect
+	for range 5 {
+		var ok bool
+		if r, ok = tt.Find(label); !ok {
+			t.Fatalf("no row %q: %v", label, tt.Texts())
+		}
+		// The switch ends the row, unless a line under it holds it further in.
+		for x := colW - 20; x >= formLabelW; x -= 24 {
+			for y := float32(4); y <= 28; y += 8 {
+				tt.ClickAt(r.X+x, r.Y+y)
+				tt.Frame()
+				if read() != was {
+					return
+				}
+			}
+		}
+		// The row is below the page's end, or only its top is in view.
+		tt.Scroll(700, 400, 0, 80)
+		tt.Frame()
+	}
+	t.Fatalf("no switch beside %q at %+v", label, r)
 }
 
 // reveal scrolls the page under the pointer until the element showing s is

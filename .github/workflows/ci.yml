@@ -1,40 +1,34 @@
 name: ci
 
 # Docs-only changes do not trigger CI. Cancel superseded runs.
+# internal/ and cmd/ embed json, js and html (locales, web pages), so any
+# file there counts, not only .go.
 on:
   pull_request:
     paths:
       - '**.go'
       - 'go.mod'
       - 'go.sum'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'tools/**'
       - 'e2e/**'
       - 'installer/**'
       - '.github/workflows/ci.yml'
+      - '.github/scripts/**'
 
 concurrency:
   group: ci-${{ github.head_ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
+  # check, build and unit run side by side: one job doing all three took
+  # about 7 minutes, each alone takes 2 to 3.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      # The e2e suite runs Index as the default runtime. Use Index's
-      # same-named branch when there is one, so paired changes test together.
-      - uses: actions/checkout@v4
-        id: index_branch
-        continue-on-error: true
-        with:
-          repository: yiyiSmallti/precinct-index
-          ref: ${{ github.head_ref }}
-          path: .deps/precinct-index
-      - uses: actions/checkout@v4
-        if: steps.index_branch.outcome == 'failure'
-        with:
-          repository: yiyiSmallti/precinct-index
-          path: .deps/precinct-index
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -49,8 +43,54 @@ jobs:
             GOOS=darwin GOARCH=$arch CGO_ENABLED=0 go build ./...
             GOOS=darwin GOARCH=$arch go vet -tags e2e ./...
           done
-      - name: unit tests (internal + cmd)
-        run: go test -count=1 ./internal/... ./cmd/...
+      - name: i18n catalogs
+        run: go run ./tools/i18n check
+      - name: code rules
+        run: go run ./tools/codelint
+
+  # internal/shell and internal/app take about 3.5 and 3 minutes alone;
+  # split so they run side by side and a flaky test reruns only its shard.
+  unit:
+    name: unit (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [shell, app, rest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: unit tests
+        run: |
+          case "${{ matrix.shard }}" in
+            shell) pkgs=./internal/shell ;;
+            app) pkgs=./internal/app ;;
+            rest) pkgs=$(go list ./internal/... ./cmd/... ./tools/... | grep -vxE '.*/internal/(shell|app)') ;;
+          esac
+          go test -count=1 $pkgs
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # The e2e suite runs Index as the default runtime. Until the phase-4
+      # branches merge, use Index's same-named branch when there is one.
+      - name: Pick sibling branches (same-named branch, else main)
+        id: refs
+        run: |
+          bash .github/scripts/sibling-ref.sh index yiyiSmallti/precinct-index
+      - uses: actions/checkout@v4
+        with:
+          repository: yiyiSmallti/precinct-index
+          ref: ${{ steps.refs.outputs.index }}
+          path: .deps/precinct-index
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -77,6 +117,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          go test ./internal/runtime -run '^TestBotMemoryConfinesExecutor$' -count=1
       - name: Index e2e
         env:
           ALCOVE_E2E_INDEX_BIN: ${{ github.workspace }}/.deps/precinct-index/bin.js
@@ -95,26 +136,28 @@ jobs:
           name: e2e-report-index
           path: e2e/report/
 
+  # The longest job: two halves side by side (the split is in e2e/dsh.sh).
   dsh-suite:
+    name: dsh-suite (${{ matrix.shard }})
     runs-on: macos-15
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [slow, rest]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       # As in check: Index's same-named branch when there is one, else main.
+      - name: Pick sibling branches (same-named branch, else main)
+        id: refs
+        run: |
+          bash .github/scripts/sibling-ref.sh index yiyiSmallti/precinct-index
       - uses: actions/checkout@v4
-        id: index_branch
-        continue-on-error: true
         with:
           repository: yiyiSmallti/precinct-index
-          ref: ${{ github.head_ref }}
-          path: .deps/precinct-index
-      - uses: actions/checkout@v4
-        if: steps.index_branch.outcome == 'failure'
-        with:
-          repository: yiyiSmallti/precinct-index
-          ref: main
+          ref: ${{ steps.refs.outputs.index }}
           path: .deps/precinct-index
       - uses: actions/checkout@v4
         with:
@@ -137,26 +180,29 @@ jobs:
         env:
           PRECINCT_INDEX_DIR: ${{ github.workspace }}/.deps/precinct-index
         run: bash installer/stage-runtime.sh darwin-arm64
-      - name: Vet and run the dsh suite
+      - name: Vet with the dsh tag
+        if: matrix.shard == 'slow'
+        run: go vet -tags 'e2e dsh' ./...
+      - name: Run the dsh suite
         env:
+          ALCOVE_E2E_DSH_SHARD: ${{ matrix.shard }}
           ALCOVE_E2E_INDEX_BIN: ${{ github.workspace }}/resources/darwin-arm64/runtime/index/bin.js
           ALCOVE_RUNTIME_MODULES: ${{ github.workspace }}/resources/darwin-arm64/runtime/node_modules
           PRECINCT_RUNTIMES_DIR: ${{ github.workspace }}/.deps/precinct-runtimes
           ALCOVE_E2E_REPORT_DIR: ${{ runner.temp }}/alcove-dsh
         run: |
-          go vet -tags 'e2e dsh' ./...
           ALCOVE_E2E_NODE=$(command -v node) bash e2e/dsh.sh
-      - name: Bot sandbox e2e (Seatbelt)
-        run: go test -tags e2e ./e2e/ -run '^TestBotSandbox$' -count=1 -v
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: e2e-report-dsh
+          name: e2e-report-dsh-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/alcove-dsh/*.log
             e2e/report/
 
   # The resident host's terminal sessions on Windows (MyGo's pseudo-console).
+  # Its Go cache comes from main (windows-go-cache.yml): when this job compiles
+  # other packages, change them there too.
   windows-host-terminals:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -167,3 +213,6 @@ jobs:
           go-version-file: go.mod
       - name: host terminal e2e
         run: go test -tags e2e -count=1 -run "TestHostTerminalWindows|TestHostTerminalClaudeWindows" -v ./internal/app
+      # The installed app is a GUI program: its --host commands in a terminal.
+      - name: host commands in a console
+        run: go test -count=1 -run TestHostConsoleOutput -v ./cmd/alcove

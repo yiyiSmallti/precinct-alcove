@@ -33,6 +33,67 @@ type Sink interface {
 	NotifyPeerDirect(deviceID, method string, params any) bool
 }
 
+// QueueStatsSink is optionally implemented by Sink to expose direct send-queue
+// occupancy for real-time adaptive bitrate control.
+type QueueStatsSink interface {
+	DirectQueueStats(deviceID string) (queued, capacity int)
+}
+
+const (
+	abrInitialKbps = 8000
+	abrMinKbps     = 500
+	abrTickEvery   = 500 * time.Millisecond
+)
+
+// abrController implements AIMD adaptive bitrate control with no artificial
+// upper bandwidth cap: it ramps up smoothly while the direct send queue is
+// clear and backs off immediately when congestion builds.
+type abrController struct {
+	kbps       int
+	clearTicks int
+}
+
+func newABRController(initialKbps int) *abrController {
+	if initialKbps < abrMinKbps {
+		initialKbps = abrInitialKbps
+	}
+	return &abrController{kbps: initialKbps}
+}
+
+func (a *abrController) step(queued, capacity int) (int, bool) {
+	if capacity <= 0 {
+		return a.kbps, false
+	}
+	prev := a.kbps
+	switch {
+	case queued*2 >= capacity:
+		// Severe congestion (>=50% queue full): halve bitrate immediately.
+		a.clearTicks = 0
+		a.kbps = max(abrMinKbps, a.kbps/2)
+	case queued*4 >= capacity:
+		// Moderate congestion (>=25% queue full): back off by 30%.
+		a.clearTicks = 0
+		a.kbps = max(abrMinKbps, a.kbps*70/100)
+	case queued <= 4:
+		// Link is clear: after 2 consecutive healthy ticks (1s), ramp up +25%
+		// (at least +1000 kbps) with no artificial cap.
+		a.clearTicks++
+		if a.clearTicks >= 2 {
+			a.clearTicks = 0
+			inc := max(1000, a.kbps/4)
+			a.kbps += inc
+			// Guard against int overflow on very long idle streams.
+			if a.kbps > 200_000 {
+				a.kbps = 200_000
+			}
+		}
+	default:
+		// Mild buffering (5..24%): hold steady.
+		a.clearTicks = 0
+	}
+	return a.kbps, a.kbps != prev
+}
+
 // Manager runs alcove-screen-helper on demand and bridges its H.264/AAC
 // streams and CGEvent input to a direct-only mesh peer.
 type Manager struct {
@@ -44,6 +105,7 @@ type Manager struct {
 	viewerID  string
 	connID    uint64
 	streaming bool
+	abrStop   chan struct{}
 	waitCh    chan helperReply
 	videoSeq  atomic.Uint64
 	audioSeq  atomic.Uint64
@@ -182,6 +244,13 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 				active := m.streaming
 				m.mu.Unlock()
 				if active && viewer != "" && m.sink != nil {
+					if !v.Keyframe {
+						if qs, ok := m.sink.(QueueStatsSink); ok {
+							if q, c := qs.DirectQueueStats(viewer); c > 0 && q*2 >= c {
+								continue
+							}
+						}
+					}
 					m.sink.NotifyPeerDirect(viewer, mesh.NotifyScreenVideo, v)
 				}
 			}
@@ -203,8 +272,55 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 		m.cmd = nil
 		m.stdin = nil
 		m.streaming = false
+		m.stopABRLocked()
 	}
 	m.mu.Unlock()
+}
+
+func (m *Manager) stopABRLocked() {
+	if m.abrStop != nil {
+		close(m.abrStop)
+		m.abrStop = nil
+	}
+}
+
+func (m *Manager) startABRLocked(peerID string, initialKbps int) {
+	m.stopABRLocked()
+	qs, ok := m.sink.(QueueStatsSink)
+	if !ok {
+		return
+	}
+	stop := make(chan struct{})
+	m.abrStop = stop
+	abr := newABRController(initialKbps)
+	go func() {
+		ticker := time.NewTicker(abrTickEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				q, c := qs.DirectQueueStats(peerID)
+				nextKbps, changed := abr.step(q, c)
+				if !changed {
+					continue
+				}
+				m.mu.Lock()
+				stillActive := m.streaming && m.viewerID == peerID && m.stdin != nil
+				if stillActive {
+					_ = m.sendCmdLocked(map[string]any{
+						"cmd":         "setBitrate",
+						"bitrateKbps": nextKbps,
+					})
+				}
+				m.mu.Unlock()
+				if !stillActive {
+					return
+				}
+			}
+		}
+	}()
 }
 
 func parseVideoFrame(payload []byte, seq uint64) (mesh.ScreenVideoPush, bool) {
@@ -462,6 +578,11 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	m.mu.Lock()
 	if m.viewerID == peerID {
 		m.streaming = true
+		if req.BitrateKbps <= 0 {
+			m.startABRLocked(peerID, abrInitialKbps)
+		} else {
+			m.stopABRLocked()
+		}
 	}
 	m.mu.Unlock()
 	return mesh.ScreenStartResponse{
@@ -487,6 +608,7 @@ func (m *Manager) Stop(peerID string) {
 	m.streaming = false
 	m.viewerID = ""
 	m.connID = 0
+	m.stopABRLocked()
 	if m.stdin != nil {
 		_ = m.sendCmdLocked(map[string]any{"cmd": "stop"})
 	}

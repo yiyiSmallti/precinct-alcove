@@ -13,6 +13,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/layers"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
@@ -53,24 +54,26 @@ func taskAgent(tk *taskView) string {
 // choice altogether.
 func (s *Shell) switchBlocked(tk *taskView) string {
 	switch {
-	case s.isRemote():
+	case s.isRemote() && !s.showsHost():
 		return "-"
 	case tk.isTerminal() && tk.meta.Terminal.Program == termsess.Shell:
 		return "-"
+	case tk.meta.PendingWorktree != nil:
+		return tx("请先完成独立副本初始化")
 	case tk.meta.HandedTo != "":
-		return "已经切换给别的 Agent 了"
+		return tx("已经切换给别的 Agent 了")
 	case tk.meta.HeldBy != "":
-		return "正在终端里人工接手"
+		return tx("正在终端里人工接手")
 	case tk.starting, tk.stopping,
 		tk.isTerminal() && tk.term != nil && tk.term.launching:
 		// A launch or stop under way would land after the handover: the
 		// old agent would start, or go on, beside the new one.
-		return "正在启动或停止，稍等再切换"
+		return tx("正在启动或停止，稍等再切换")
 	}
 	if k := s.linkedTaskOf(tk); k != nil && (k.session.Running() || k.starting || k.stopping) {
 		// The terminal went on as a task (转成任务) that is working now:
 		// handing the terminal over would leave that task running.
-		return "它转成的任务正在执行，等这一轮结束或先停止"
+		return tx("它转成的任务正在执行，等这一轮结束或先停止")
 	}
 	switch {
 	case tk.legacy, tk.meta.Source != "":
@@ -100,7 +103,7 @@ func (s *Shell) switchMenu(mn *ui.Menu, v *wsView, tk *taskView) {
 	if why == "-" {
 		return
 	}
-	mn.Submenu("切换 Agent 继续", func(sm *ui.Menu) {
+	mn.Submenu(tx("切换 Agent 继续"), func(sm *ui.Menu) {
 		if why != "" {
 			sm.Item(why).Disabled(true)
 			return
@@ -117,10 +120,10 @@ func (s *Shell) switchMenu(mn *ui.Menu, v *wsView, tk *taskView) {
 			}
 		}
 		if n == 0 {
-			sm.Item("没有别的可用 Agent").Disabled(true)
+			sm.Item(tx("没有别的可用 Agent")).Disabled(true)
 		}
 		sm.Separator()
-		if sm.Item("管理 Agent…").Chosen() {
+		if sm.Item(tx("管理 Agent…")).Chosen() {
 			s.page, s.prefs.tab = PageSettings, tabAgents
 		}
 	})
@@ -133,7 +136,11 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 		return
 	}
 	if !strings.HasPrefix(dest, draftTerminal) && !s.isRuntimeReady(dest) {
-		tk.err = s.destTitle(dest) + " 运行时未就绪。"
+		tk.err = fmt.Sprintf(tx("%s 运行时未就绪。"), s.destTitle(dest))
+		return
+	}
+	if s.showsHost() {
+		s.switchHostAgent(v, tk, dest)
 		return
 	}
 	toTerminal := strings.HasPrefix(dest, draftTerminal)
@@ -149,7 +156,7 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 		To:    s.destTitle(dest),
 		Dir:   taskDir(v, tk),
 	}
-	if tk.isTerminal() && !termsess.Rich(tk.meta.Terminal.Program) {
+	if tk.isTerminal() && !tk.isACP() && !termsess.Rich(tk.meta.Terminal.Program) {
 		if ts := tk.term; ts != nil && ts.term != nil {
 			h.Screen = ts.term.Text()
 		} else if ts != nil && ts.hist != nil {
@@ -164,7 +171,7 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 	running := false
 	var exited func() <-chan struct{}
 	if tk.isTerminal() {
-		if tk.term != nil && tk.term.term != nil {
+		if tk.term.alive() {
 			// Hung up is SIGHUP: the program may take a moment to go (it
 			// is killed if it ignores it); the new one waits for it below.
 			exited = tk.term.exited
@@ -192,13 +199,13 @@ func (s *Shell) switchAgent(v *wsView, tk *taskView, dest string) {
 			select {
 			case <-exited():
 			case <-time.After(handoverStopWait / 3):
-				undo("没有切换：终端里的程序挂断后还没退出，原来的 Agent 可能还在改文件。")
+				undo(tx("没有切换：终端里的程序挂断后还没退出，原来的 Agent 可能还在改文件。"))
 				return
 			}
 		}
 		if running {
 			if err := s.stopForHandover(rt, from); err != nil {
-				undo("没有切换：" + err.Error())
+				undo(tx("没有切换：") + err.Error())
 				return
 			}
 			if toTerminal {
@@ -228,7 +235,7 @@ func (s *Shell) stopForHandover(rt string, tk *taskView) error {
 	err := s.App.CancelSession(ctx, rt, tk.meta.ID)
 	cancel()
 	if err != nil {
-		return fmt.Errorf("停不下 %s：%s", tk.meta.Title, describe(err))
+		return fmt.Errorf(tx("停不下 %s：%s"), tk.meta.Title, describe(err))
 	}
 	deadline := time.Now().Add(handoverStopWait)
 	for {
@@ -238,7 +245,7 @@ func (s *Shell) stopForHandover(rt string, tk *taskView) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return errors.New("取消后这一轮还没停下，原来的 Agent 可能还在改文件")
+			return errors.New(tx("取消后这一轮还没停下，原来的 Agent 可能还在改文件"))
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -277,11 +284,76 @@ func (s *Shell) startHandedTask(v *wsView, from *taskView, dest, brief string) {
 	s.setHanded(v, from, to.meta.ID)
 }
 
+// switchHostAgent hands tk over to dest on this computer's resident host:
+// cancels the old session if running, builds the handoff brief from its
+// entries and workspace git state, and starts the chosen agent on the host.
+func (s *Shell) switchHostAgent(v *wsView, tk *taskView, dest string) {
+	wsID, hostID, fromID := v.ws.ID, s.hostID, tk.meta.ID
+	h := agents.Handoff{
+		Title: tk.meta.Title,
+		From:  s.destTitle(taskAgent(tk)),
+		To:    s.destTitle(dest),
+		Dir:   taskDir(v, tk),
+	}
+	if tk.isTerminal() && !tk.isACP() && !termsess.Rich(tk.meta.Terminal.Program) {
+		if tk.hostScreen != nil && tk.hostScreen.term != nil {
+			h.Screen = tk.hostScreen.term.Text()
+		}
+	} else {
+		h.Entries = append([]*events.Entry(nil), tk.session.Entries...)
+	}
+	needCancel := tk.session.Running() || (tk.isTerminal() && tk.meta.Terminal != nil && !tk.meta.Terminal.Exited)
+	tk.stopping, tk.err = true, ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		rc, err := s.App.Mesh.Connect(ctx, hostID)
+		if err != nil {
+			s.post(func() {
+				tk.stopping = false
+				tk.err = tx("连接本机宿主失败：") + describe(err)
+			})
+			return
+		}
+		if needCancel {
+			_ = rc.Call(ctx, mesh.MethodTaskCancel, mesh.TaskCancelRequest{WorkspaceID: wsID, SessionID: fromID}, nil)
+		}
+		h.Git = agents.GitState(ctx, h.Dir)
+		brief := h.Brief()
+		if program, ok := strings.CutPrefix(dest, draftTerminal); ok {
+			s.post(func() {
+				tk.stopping = false
+				s.startHostTerminal(v, program, brief)
+			})
+			return
+		}
+		var resp mesh.TaskSendResponse
+		err = rc.Call(ctx, mesh.MethodTaskSend, mesh.TaskSendRequest{
+			WorkspaceID: wsID,
+			Text:        brief,
+			RuntimeKind: alrt.NormalizeKind(dest),
+		}, &resp)
+		s.post(func() {
+			tk.stopping = false
+			if err != nil {
+				tk.err = tx("切换 Agent 失败：") + describe(err)
+				return
+			}
+			if vv := s.views[wsID]; vv != nil && resp.SessionID != "" {
+				vv.pendingCurrent = resp.SessionID
+			}
+			s.focus(wsID)
+			s.refreshActiveRemote()
+		})
+	}()
+}
+
 // setHanded records tk as handed over to (an id, "-" while under way, ""
 // undone), and the task its terminal was opened from (在终端里打开) with
 // it: hanging the terminal up gives that task back, and it would take
 // input again beside the new agent.
 func (s *Shell) setHanded(v *wsView, tk *taskView, to string) {
+	tk.endWork("")
 	tk.meta.HandedTo = to
 	s.saveTask(v, tk)
 	if tk.isTerminal() {
@@ -297,21 +369,21 @@ func (s *Shell) setHanded(v *wsView, tk *taskView, to string) {
 func (s *Shell) handedNotes(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	if to := tk.meta.HandedTo; to != "" {
 		if to == "-" {
-			noteBar(c, pal, icTerminal, "正在切换给别的 Agent…", "", nil)
+			noteBar(c, pal, icTerminal, tx("正在切换给别的 Agent…"), "", nil)
 			return
 		}
-		name := "别的 Agent"
+		name := tx("别的 Agent")
 		if nt := v.tasks[to]; nt != nil {
 			name = s.destTitle(taskAgent(nt))
 		}
-		noteBar(c, pal, icTerminal, "这个任务已经切换给 "+name+" 接着做：这里不再接收输入。", "去看", func() {
+		noteBar(c, pal, icTerminal, fmt.Sprintf(tx("这个任务已经切换给 %s 接着做：这里不再接收输入。"), name), tx("去看"), func() {
 			s.openTask(v, to)
 		})
 		return
 	}
 	if from := tk.meta.HandedFrom; from != "" {
 		if ft := v.tasks[from]; ft != nil {
-			noteBar(c, pal, icTerminal, "从 "+s.destTitle(taskAgent(ft))+" 接手：第一条消息是交接说明。", "看之前的", func() {
+			noteBar(c, pal, icTerminal, fmt.Sprintf(tx("从 %s 接手：第一条消息是交接说明。"), s.destTitle(taskAgent(ft))), tx("看之前的"), func() {
 				s.openTask(v, from)
 			})
 		}
@@ -333,22 +405,22 @@ func (s *Shell) layerPending(v *wsView, tk *taskView, strict bool) string {
 	}
 	switch {
 	case l.Deliver:
-		return "这个任务的改动只在它的会话层里（由插件交付，不合回文件夹）"
+		return tx("这个任务的改动只在它的会话层里（由插件交付，不合回文件夹）")
 	case l.State == layers.StateConflict:
-		return "这个任务合回文件夹时有冲突，改动还在会话层里"
+		return tx("这个任务合回文件夹时有冲突，改动还在会话层里")
 	case l.State == layers.StateWaiting:
-		return "这个任务的改动在等写权限合回文件夹"
+		return tx("这个任务的改动在等写权限合回文件夹")
 	case l.State == layers.StateError:
-		return "这个任务的改动没能合回文件夹"
+		return tx("这个任务的改动没能合回文件夹")
 	}
 	for i, t := range l.Turns {
 		last := i == len(l.Turns)-1
 		switch {
 		case t.End == "" && last && !strict:
 		case t.End == "":
-			return "这个任务这一轮的改动还没合回文件夹"
+			return tx("这个任务这一轮的改动还没合回文件夹")
 		case t.Pub == "":
-			return "这个任务的改动还在会话层里，没合回文件夹"
+			return tx("这个任务的改动还在会话层里，没合回文件夹")
 		}
 	}
 	return ""
@@ -357,7 +429,7 @@ func (s *Shell) layerPending(v *wsView, tk *taskView, strict bool) string {
 // layerRefusal is the error of a handover to a terminal agent refused by
 // layerPending's why.
 func layerRefusal(why string) string {
-	return "没有切换：" + why + "，终端里的 Agent 看不到。先在任务里把它合回文件夹，或者切给运行时（会接着会话层做）。"
+	return fmt.Sprintf(tx("没有切换：%s，终端里的 Agent 看不到。先在任务里把它合回文件夹，或者切给运行时（会接着会话层做）。"), why)
 }
 
 // awaitLayerMerged waits (off the UI thread) until tk's cancelled turn has

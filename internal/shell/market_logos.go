@@ -46,12 +46,16 @@ var (
 	icMarkPstack   = icon(`<rect x="3" y="16.4" width="18" height="4.2" rx="2.1" fill="currentColor" fill-opacity=".15" stroke-width="1.5"/><rect x="5.5" y="9.8" width="13" height="4" rx="2" fill="currentColor" fill-opacity=".15" stroke-width="1.5"/><rect x="8" y="3.8" width="8" height="3.8" rx="1.9" fill="currentColor" stroke="none"/>`)
 	icMarkCLI      = icon(`<path d="M3 8.3V7.5a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v.8z" fill="currentColor" fill-opacity=".15" stroke="none"/><rect x="3" y="4.5" width="18" height="15" rx="3" stroke-width="1.5"/><path d="M3 8.3h18" stroke-width="1"/><path d="M7 11.4l2.6 2.4L7 16.2" stroke-width="1.6"/><rect x="11.6" y="15.2" width="5" height="1.7" rx=".85" fill="currentColor" stroke="none"/>`)
 	icMarkRuntimes = icon(`<circle cx="12" cy="12" r="4.4" fill="currentColor" fill-opacity=".15" stroke-width="1"/><circle cx="12" cy="12" r="7.6" stroke-width="1.5"/><circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="17.37" cy="6.63" r="2" fill="currentColor" stroke="none"/><circle cx="8.89" cy="15.11" r="1.2" fill="currentColor" stroke="none"/>`)
+	icMarkBrowser  = icon(`<rect x="2.5" y="4" width="19" height="16" rx="3.2" stroke-width="1.8"/><path d="M3 8.8h18" stroke-width="1.5"/><circle cx="5.6" cy="6.5" r=".85" fill="currentColor" stroke="none"/><circle cx="8.5" cy="6.5" r=".85" fill="currentColor" stroke="none"/><path d="m15.7 11.1-2.1 5-5.3 1.8 2.1-5.1z" fill="currentColor" stroke="none"/><circle cx="12" cy="14.5" r=".85" stroke="none" fill="white"/>`)
+	icMarkComputer = icon(`<path d="M11.7 16.5H5a2.5 2.5 0 0 1-2.5-2.5V6A2.5 2.5 0 0 1 5 3.5h14A2.5 2.5 0 0 1 21.5 6v5.4M10 16.5l-.9 4M6.6 20.5h6.1" stroke-width="1.8"/><path d="m13.2 10.2 8.7 4.1-3.7 1.2 2.9 3.5-1.8 1.5-2.9-3.6-1.8 3.3z" fill="currentColor" stroke-width=".8"/>`)
 	icMarkPi       = icon(`<path d="M4.5 7.5h15" stroke-width="2"/><path d="M9 7.5v9.5c0 1.1-.6 1.8-1.5 2" stroke-width="2"/><path d="M15 7.5v8.2c0 1.8.9 2.8 2.4 2.8.8 0 1.4-.3 1.9-.9" stroke-width="2"/>`)
 	icMarkBridge   = icon(`<path d="M4 16v-3a8 8 0 0 1 16 0v3" stroke-width="1.6"/><path d="M3 16h18" stroke-width="1.6"/><path d="M8 16v-5.5M12 16V8M16 16v-5.5" stroke-width="1.2"/>`)
 )
 
 // design-value: fixed per-plugin brand icon accent colors
 var pluginBrandIcons = map[string]pluginIconSpec{
+	"@precinct/browser":       {icMarkBrowser, ui.Hex("#087F79")},  // design-value: plugin brand accent
+	"@precinct/computer-use":  {icMarkComputer, ui.Hex("#6051CC")}, // design-value: plugin brand accent
 	"@precinct/daily":         {icMarkIndex, ui.Hex("#1F6E7A")},    // design-value: plugin brand accent
 	"@precinct/cloister":      {icMarkCloister, ui.Hex("#3B5B8C")}, // design-value: plugin brand accent
 	"@precinct/dovetail":      {icMarkDovetail, ui.Hex("#2A7B88")}, // design-value: plugin brand accent
@@ -115,8 +119,15 @@ func marketCardLogo(plugin, page, caption string) *ui.Bitmap {
 }
 
 func pluginLogoTile(c *ui.Context, logo *ui.Bitmap, size float32) {
+	// On the light sheet the logo's ground is the paper's white; in the dark
+	// a white tile reads as a sticker on the page, so it takes the surface's
+	// own wash as the agent marks do.
+	ground := white
+	if c.Theme().Dark {
+		ground = c.Theme().Text.Alpha(0.1)
+	}
 	ui.Row(c).Size(size, size).Shrink(0).Radius(size/4).
-		Background(white).Border(1, c.Theme().Border).
+		Background(ground).Border(1, c.Theme().Border).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Image(c, logo).Fit(ui.Contain).Size(size*0.75, size*0.75)
 	})
@@ -155,10 +166,10 @@ func marketGroups(plugin, page string, sections []settingsSection, cards []int) 
 		return nil
 	}
 	gs := []marketGroup{
-		{title: "有更新", about: "装着的插件有新版本"},
-		{title: "可以安装", about: "还没装的插件"},
-		{title: "已安装"},
-		{title: "需要更新 Alcove", about: "这些插件要新版 Alcove 才能装"},
+		{title: tx("有更新")},
+		{title: tx("可以安装")},
+		{title: tx("已安装")},
+		{title: tx("需要更新 Alcove"), about: tx("这些插件要新版 Alcove 才能装")},
 	}
 	for _, i := range cards {
 		sec := sections[i]

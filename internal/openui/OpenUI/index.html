@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-AlcoveOpenUI'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<style>
+* {box-sizing:border-box}
+html {background:#fff}
+html[data-openui-theme="dark"] {background:#171b1f}
+html,body {margin:0;overflow-wrap:anywhere;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+#root {display:flow-root;min-width:0;padding:8px 16px 16px;color:var(--openui-text-neutral-primary,inherit)}
+#root input,#root textarea {font-size:16px}
+#root pre {white-space:pre-wrap}
+/* WebKit places hanging SVG tick labels across the baseline. */
+#root .openui-bar-chart-x-tick,#root .openui-line-chart-x-tick,#root .openui-area-chart-x-tick {
+  dominant-baseline:alphabetic;transform:translateY(10px)
+}
+#notice {padding:12px 16px;font-size:13px;opacity:.78}
+</style>
+<div id="root"></div><div id="notice">正在加载交互界面…</div>
+<script nonce="AlcoveOpenUI">
+"use strict";
+(() => {
+  const container = document.getElementById("root"), notice = document.getElementById("notice");
+  let root, render, current, sequence = 0, pending = {}, scheduled = false, height = 0;
+  // WKWebView posts events directly. Mygo untrusted pages have no IPC;
+  // signal with a counter only and let the owner drain its own page.
+  const queue = [];
+  window.alcoveDrain = () => JSON.stringify(queue.splice(0));
+  function emit(data) {
+    const bridge = window.webkit?.messageHandlers?.openui;
+    if (bridge) return bridge.postMessage(data);
+    if (queue.length < 64) queue.push(data);
+    document.title = "alcove-openui-" + (++sequence);
+  }
+  function update(data) {
+    Object.assign(pending, data);
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      const h = Math.ceil(container.offsetHeight + notice.offsetHeight);
+      if (height !== h) pending.height = height = h;
+      if (Object.keys(pending).length) emit(pending);
+      pending = {};
+    });
+  }
+  function status(text) {
+    notice.hidden = !text;
+    notice.textContent = text;
+    update({});
+  }
+  function fail() { status("无法显示此界面，请查看源码。"); update({failed:true}); }
+  function action(event) {
+    if (!current || current.streaming) return;
+    const {type, params, humanFriendlyMessage, formState, formName} = event;
+    if (type === "open_url") {
+      try {
+        const u = new URL(params.url);
+        if (u.protocol !== "https:" || u.username || u.password || u.href.length > 4096) throw Error();
+        emit({link:u.href});
+      } catch { status("仅支持 HTTPS 链接。"); }
+      return;
+    }
+    if (!current.writable) return status("当前会话只读，无法添加到草稿。");
+    // Only submit the form that triggered the event. Never attach other
+    // forms or the renderer's complete binding state to a conversation.
+    const fields = formName && formState?.[formName];
+    const parts = [humanFriendlyMessage || type];
+    if (params?.context != null) parts.push(JSON.stringify(params.context));
+    if (fields && Object.keys(fields).length) {
+      const values = Object.fromEntries(Object.entries(fields).map(([k,v]) => [k, v?.value ?? v]));
+      parts.push(JSON.stringify(values));
+    }
+    if (type !== "continue_conversation" && params) parts.push(JSON.stringify(params));
+    const draft = parts.join("\n").trim();
+    if (!draft || draft.length > 16384) return status("内容为空或过长，请调整后重试。");
+    emit({draft});
+  }
+  document.addEventListener("click", e => {
+    const a = e.target.closest?.("a[href]");
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    action({type:"open_url",params:{url:a.href}});
+  }, true);
+  document.addEventListener("submit", e => e.preventDefault(), true);
+  // No model text is interpolated into HTML, styles, or executable code.
+  window.alcoveRender = input => {
+    current = input;
+    document.documentElement.dataset.openuiTheme = input.dark ? "dark" : "light";
+    document.documentElement.style.colorScheme = input.dark ? "dark" : "light";
+    container.inert = !!input.streaming;
+    if (render) render(input);
+  };
+  async function boot() {
+    const bytes = Uint8Array.from(atob("__RUNTIME_GZIP__"), c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const [js, css] = await new Response(stream).json();
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.prepend(style);
+    const script = document.createElement("script");
+    script.nonce = "AlcoveOpenUI";
+    script.textContent = js;
+    document.head.appendChild(script);
+    script.remove();
+    const {React, createRoot, Renderer, openuiChatLibrary} = window.__OpenUI;
+    root = createRoot(container, {onUncaughtError:fail});
+    const props = {
+      library:openuiChatLibrary, publishObservability:false, onAction:action,
+      onStateUpdate(state) {
+        const encoded = JSON.stringify(state);
+        if (encoded.length <= 65536) update({state:encoded});
+      },
+      onError(errors) {
+        if (!current?.streaming && errors.some(e => e.severity !== "warning")) {
+          status("部分内容无法显示，请检查 OpenUI 源码。");
+        } else status("");
+      }
+    };
+    new ResizeObserver(() => update({})).observe(container);
+    render = input => {
+      if (!input.streaming && !input.code.trim()) return fail();
+      status("");
+      root.render(React.createElement(Renderer, {...props, response:input.code,
+        isStreaming:input.streaming, initialState:input.state || undefined}));
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (current === input && !input.streaming && !container.childElementCount)
+          status("没有可显示的组件，请检查 OpenUI 源码。");
+      }));
+    };
+    if (current) render(current);
+    emit({ready:true});
+  }
+  boot().catch(fail);
+})();
+</script>
+</html>

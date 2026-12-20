@@ -8,9 +8,13 @@
 package termsess
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -21,6 +25,7 @@ import (
 const (
 	Claude = "claude"
 	Codex  = "codex"
+	Agy    = "agy"
 	Shell  = "shell"
 )
 
@@ -31,6 +36,8 @@ func Title(program string) string {
 		return "Claude Code"
 	case Codex:
 		return "Codex"
+	case Agy:
+		return "Antigravity CLI"
 	case Shell, "":
 		return "终端"
 	}
@@ -56,10 +63,10 @@ func RegisterTitle(program, title string) {
 	titlesMu.Unlock()
 }
 
-// Rich reports whether Alcove reads program's transcript and hooks, and so
-// draws its conversation view: Claude Code and Codex. Any other agent
-// runs in the terminal view alone, as the login shell does.
-func Rich(program string) bool { return program == Claude || program == Codex }
+// Rich reports whether Alcove reads program's transcript and so draws its
+// conversation view: Claude Code, Codex and Antigravity CLI. Any other
+// agent runs in the terminal view alone, as the login shell does.
+func Rich(program string) bool { return program == Claude || program == Codex || program == Agy }
 
 // Conversation is a transcript folded into the conversation's entries. Feed
 // it the transcript's lines in order; it is not safe for concurrent use.
@@ -84,10 +91,14 @@ type Conversation struct {
 	// version reads or knowingly skips.
 	Lines, Typed, Known int
 
-	tools        map[string]*events.Entry // by call id
-	toolOutcomes map[string]string        // structured non-execution outcomes by call id
-	agent        *events.Entry            // claude's subagent call whose sidechain lines come
-	n            int
+	codexMessages map[string]*events.Entry
+	codexExec     map[string]bool          // wrapper call IDs, never the source of command details
+	tools         map[string]*events.Entry // by call id
+	toolOutcomes  map[string]string        // structured non-execution outcomes by call id
+	children      map[string]*Conversation // Claude sidechains keyed by parent tool use
+	agyPending    []*events.Entry          // agy tool calls awaiting their GENERIC result steps
+	n             int
+	uidCounts     map[string]int
 }
 
 // NewConversation returns an empty conversation of program's transcript.
@@ -126,6 +137,18 @@ func (c *Conversation) PermissionOutcome(id string) string {
 func (c *Conversation) add(e *events.Entry) *events.Entry {
 	c.n++
 	e.Key = fmt.Sprintf("t%d", c.n)
+	if e.UID == "" {
+		// Derive identity from the parsed record, not its position, so
+		// re-reading a rotated or extended transcript keeps source keys.
+		h := sha256.Sum256([]byte(c.Program + "\x00" + string(e.Kind) + "\x00" + e.CallID + "\x00" + e.ToolName + "\x00" + e.Args + "\x00" + e.Text))
+		base := hex.EncodeToString(h[:8])
+		if c.uidCounts == nil {
+			c.uidCounts = map[string]int{}
+		}
+		idx := c.uidCounts[base]
+		c.uidCounts[base] = idx + 1
+		e.UID = "term:" + base + ":" + strconv.Itoa(idx)
+	}
 	c.Entries = append(c.Entries, e)
 	return e
 }
@@ -150,6 +173,8 @@ func (c *Conversation) Feed(line []byte) bool {
 		return c.claude(head.Type, line)
 	case Codex:
 		return c.codex(head.Type, line)
+	case Agy:
+		return c.agy(head.Type, line)
 	}
 	return false
 }
@@ -184,6 +209,8 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 		SessionID        string `json:"sessionId"`
 		ToolDenialKind   string `json:"toolDenialKind"`
 		IsSidechain      bool   `json:"isSidechain"`
+		ParentTool       string `json:"parentToolUseID"`
+		ParentID         string `json:"parent_tool_use_id"`
 		IsMeta           bool   `json:"isMeta"`
 		IsCompactSummary bool   `json:"isCompactSummary"`
 		CustomTitle      string `json:"customTitle"`
@@ -226,7 +253,11 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 		blocks = []claudeBlock{{Type: "text", Text: text}}
 	}
 	if l.IsSidechain {
-		return c.sidechain(blocks)
+		id := l.ParentTool
+		if id == "" {
+			id = l.ParentID
+		}
+		return c.sidechain(id, typ, blocks, l.IsMeta)
 	}
 	if l.IsCompactSummary {
 		c.add(&events.Entry{Kind: events.Compaction, Text: textOfClaude(blocks), Done: true})
@@ -266,9 +297,7 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 						if b.IsError {
 							t.AgentStatus = "error"
 						}
-						if c.agent == t {
-							c.agent = nil
-						}
+						delete(c.children, t.Agent)
 					}
 					changed = true
 				}
@@ -302,7 +331,10 @@ func (c *Conversation) claude(typ string, line []byte) bool {
 			}
 			if b.Name == "Task" || b.Name == "Agent" {
 				t.Agent, t.AgentStatus = b.ID, "running"
-				c.agent = t
+				if c.children == nil {
+					c.children = map[string]*Conversation{}
+				}
+				c.children[b.ID] = NewConversation(c.Program)
 			}
 			changed = true
 		}
@@ -329,28 +361,56 @@ func (c *Conversation) interrupted() bool {
 		if t.Agent != "" && t.AgentStatus == "running" {
 			t.AgentStatus = "stopped"
 		}
-		if c.agent == t {
-			c.agent = nil
-		}
+		delete(c.children, t.Agent)
 		open = true
 	}
 	return open
 }
 
-// sidechain counts a subagent's own steps toward the call that started it.
-func (c *Conversation) sidechain(blocks []claudeBlock) bool {
-	a := c.agent
-	if a == nil {
+// sidechain keeps tool IDs local to their child. Without a parent ID,
+// associate a line only when there is a single possible owner.
+func (c *Conversation) sidechain(id, typ string, blocks []claudeBlock, meta bool) bool {
+	if id == "" && len(c.children) == 1 {
+		for key := range c.children {
+			id = key
+		}
+	}
+	child, a := c.children[id], c.tools[id]
+	if child == nil || a == nil {
 		return false
 	}
 	changed := false
 	for _, b := range blocks {
-		if b.Type == "tool_use" {
+		switch b.Type {
+		case "text":
+			kind := events.Assistant
+			text := b.Text
+			if typ == "user" {
+				kind, text = events.User, userText(text, meta)
+			}
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			child.add(&events.Entry{Kind: kind, Text: text})
+		case "tool_use":
+			if b.ID != "" && child.tools[b.ID] != nil {
+				continue
+			}
+			child.tools[b.ID] = child.add(&events.Entry{Kind: events.Tool, CallID: b.ID, ToolName: b.Name, Args: string(b.Input)})
 			a.AgentSteps++
 			a.AgentTool, a.AgentArgs = b.Name, string(b.Input)
-			changed = true
+		case "tool_result":
+			t := child.tools[b.ToolUseID]
+			if t == nil {
+				continue
+			}
+			t.Result, t.IsError, t.Done = claudeResult(b.Content), b.IsError, true
+		default:
+			continue
 		}
+		changed = true
 	}
+	a.AgentEntries = child.Entries
 	return changed
 }
 
@@ -435,6 +495,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 	}
 	var p struct {
 		Type      string          `json:"type"`
+		Item      json.RawMessage `json:"item"`
 		ID        string          `json:"id"`
 		Cwd       string          `json:"cwd"`
 		Role      string          `json:"role"`
@@ -466,6 +527,8 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		return true
 	case "event_msg":
 		switch p.Type {
+		case "item_completed":
+			return c.codexCompleted(p.Item)
 		case "user_message":
 			return c.codexUser(p.Message)
 		case "exec_command_end", "patch_apply_end":
@@ -511,8 +574,7 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 			if strings.TrimSpace(text) == "" {
 				return false
 			}
-			c.add(&events.Entry{Kind: events.Assistant, Text: text})
-			return true
+			return c.codexAssistant(p.ID, text)
 		}
 	case "reasoning":
 		var sum []struct {
@@ -532,6 +594,13 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		return true
 	case "function_call", "custom_tool_call", "local_shell_call":
 		args := p.Arguments
+		if p.Type == "custom_tool_call" && p.Name == "exec" && p.CallID != "" {
+			if c.codexExec == nil {
+				c.codexExec = make(map[string]bool)
+			}
+			c.codexExec[p.CallID] = false
+			return false
+		}
 		if p.Type == "custom_tool_call" {
 			key := "input"
 			if p.Name == "apply_patch" {
@@ -546,6 +615,13 @@ func (c *Conversation) codex(typ string, line []byte) bool {
 		}
 		return true
 	case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
+		if covered, ok := c.codexExec[p.CallID]; ok {
+			delete(c.codexExec, p.CallID)
+			if covered {
+				return false
+			}
+			c.tools[p.CallID] = c.add(&events.Entry{Kind: events.Tool, ToolName: "exec", CallID: p.CallID})
+		}
 		t := c.tools[p.CallID]
 		if t == nil {
 			return false
@@ -635,7 +711,7 @@ func codexText(raw json.RawMessage) string {
 	var parts []string
 	for _, b := range blocks {
 		switch b.Type {
-		case "input_text", "output_text", "text":
+		case "input_text", "output_text", "text", "Text":
 			parts = append(parts, b.Text)
 		case "input_image":
 			parts = append(parts, "［图片］")
@@ -701,4 +777,199 @@ func codexOutput(raw json.RawMessage) (string, bool) {
 		return o.Output, o.Metadata.ExitCode != nil && *o.Metadata.ExitCode != 0
 	}
 	return s, false
+}
+
+// agyTypes are the step types Antigravity CLI writes to transcript.jsonl.
+var agyTypes = map[string]bool{
+	"USER_INPUT":       true,
+	"PLANNER_RESPONSE": true,
+	"GENERIC":          true,
+	"SYSTEM_MESSAGE":   true,
+}
+
+func (c *Conversation) agy(typ string, line []byte) bool {
+	if agyTypes[typ] {
+		c.Known++
+	}
+	var l struct {
+		Source    string `json:"source"`
+		Status    string `json:"status"`
+		Content   string `json:"content"`
+		Thinking  string `json:"thinking"`
+		ToolCalls []struct {
+			Name string                     `json:"name"`
+			Args map[string]json.RawMessage `json:"args"`
+		} `json:"tool_calls"`
+		Media []struct {
+			MimeType string `json:"mime_type"`
+			URI      string `json:"uri"`
+		} `json:"media"`
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return false
+	}
+	switch typ {
+	case "USER_INPUT":
+		if l.Source != "" && l.Source != "USER_EXPLICIT" {
+			return false
+		}
+		text := agyUserText(l.Content)
+		var images [][]byte
+		for _, m := range l.Media {
+			if strings.HasPrefix(m.MimeType, "image/") && m.URI != "" {
+				if img := readLocalImage(m.URI); img != nil {
+					images = append(images, img)
+				} else if text == "" {
+					text = "［图片］"
+				}
+			}
+		}
+		if text == "" && len(images) == 0 {
+			return false
+		}
+		c.Running = true
+		c.add(&events.Entry{Kind: events.User, Text: text, Images: images})
+		return true
+	case "PLANNER_RESPONSE":
+		changed := false
+		if strings.TrimSpace(l.Thinking) != "" {
+			c.add(&events.Entry{Kind: events.Reasoning, Text: l.Thinking, Done: true})
+			changed = true
+		}
+		for _, tc := range l.ToolCalls {
+			t := c.add(&events.Entry{Kind: events.Tool, ToolName: tc.Name, Args: agyArgs(tc.Args)})
+			c.agyPending = append(c.agyPending, t)
+			c.Running = true
+			changed = true
+		}
+		if strings.TrimSpace(l.Content) != "" {
+			c.add(&events.Entry{Kind: events.Assistant, Text: l.Content})
+			changed = true
+		}
+		if len(l.ToolCalls) == 0 && l.Status == "DONE" {
+			if c.Running {
+				c.Running = false
+				changed = true
+			}
+		}
+		return changed
+	case "GENERIC":
+		if l.Status == "CANCELED" {
+			c.Running = false
+		}
+		if len(c.agyPending) == 0 {
+			return false
+		}
+		t := c.agyPending[0]
+		if l.Status != "RUNNING" {
+			c.agyPending = c.agyPending[1:]
+		}
+		t.Result = agyGenericResult(l.Content)
+		t.IsError = l.Status == "ERROR" || l.Status == "CANCELED"
+		if l.Status == "CANCELED" && t.Result == "" {
+			t.Result = InterruptedResult
+		}
+		t.Done = l.Status != "RUNNING"
+		if l.Status == "CANCELED" {
+			for _, rem := range c.agyPending {
+				rem.Done, rem.IsError = true, true
+				if rem.Result == "" {
+					rem.Result = InterruptedResult
+				}
+			}
+			c.agyPending = nil
+		}
+		return true
+	case "SYSTEM_MESSAGE":
+		return false
+	}
+	return false
+}
+
+// agyUserText extracts the user's own message from an Antigravity USER_INPUT
+// step, which wraps the prompt in <USER_REQUEST>...</USER_REQUEST>.
+func agyUserText(content string) string {
+	if inner, ok := between(content, "<USER_REQUEST>", "</USER_REQUEST>"); ok {
+		return strings.TrimSpace(inner)
+	}
+	return strings.TrimSpace(content)
+}
+
+// agyGenericResult strips the leading Created At / Completed At timestamp
+// lines Antigravity prepends to tool results in transcript.jsonl.
+func agyGenericResult(content string) string {
+	s := content
+	for i := 0; i < 2; i++ {
+		if strings.HasPrefix(s, "Created At: ") || strings.HasPrefix(s, "Completed At: ") {
+			if _, rest, ok := strings.Cut(s, "\n"); ok {
+				s = rest
+				continue
+			}
+		}
+		break
+	}
+	return strings.TrimSpace(s)
+}
+
+// agyArgs normalizes Antigravity tool call arguments: each value in
+// transcript.jsonl is a JSON-encoded string (e.g. `"\"ls -la\""`), and
+// well-known PascalCase keys are mapped to the lowercase names the
+// conversation view recognizes for commands, files and diffs.
+func agyArgs(raw map[string]json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	out := make(map[string]any, len(raw))
+	for k, v := range raw {
+		var val any
+		var s string
+		if json.Unmarshal(v, &s) == nil {
+			var inner any
+			if json.Unmarshal([]byte(s), &inner) == nil {
+				val = inner
+			} else {
+				val = s
+			}
+		} else if json.Unmarshal(v, &val) != nil {
+			val = string(v)
+		}
+		out[k] = val
+		switch k {
+		case "CommandLine":
+			out["command"] = val
+		case "Path":
+			out["file_path"] = val
+		case "Target":
+			out["old_string"] = val
+		case "Replacement":
+			out["new_string"] = val
+		case "Content":
+			out["content"] = val
+		case "toolSummary":
+			out["description"] = val
+		case "Query":
+			out["query"] = val
+		case "Pattern":
+			out["pattern"] = val
+		case "Url":
+			out["url"] = val
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func readLocalImage(path string) []byte {
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() || fi.Size() == 0 || fi.Size() > 16<<20 {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	return b
 }

@@ -15,6 +15,8 @@ import (
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 )
@@ -48,11 +50,19 @@ func (a *App) SetBotAvatar(id, face, file string) error {
 		return err
 	}
 	if face != "" {
-		f, ok := stoneface.Parse(face)
-		if !ok {
-			return fmt.Errorf("没有叫 %q 的头像", face)
+		if agentID, ok := strings.CutPrefix(face, LocalAgentAvatarPrefix); ok {
+			if _, found := agents.Get(agentID); !found {
+				return fmt.Errorf("没有叫 %q 的头像", face)
+			}
+		} else {
+			f, ok := stoneface.Parse(face)
+			if !ok {
+				return fmt.Errorf("没有叫 %q 的头像", face)
+			}
+			face = f.String()
 		}
-		face = f.String()
+	} else if file == "" && b.Source == bots.SourceLocalAgent {
+		face = LocalAgentAvatarPrefix + b.ID
 	}
 	var pic []byte
 	if file != "" {

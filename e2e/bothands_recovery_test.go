@@ -72,6 +72,7 @@ func TestBotHandsRecovery(t *testing.T) {
 	}
 	devA := start("住处A", "a")
 	defer devA.Close()
+	startFakeBrain(t, ctx, devA, work)
 	devB := start("设备B", "b")
 	bClosed := false
 	defer func() {
@@ -110,9 +111,8 @@ func TestBotHandsRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pidFile := filepath.Join(work, "codex-pids")
 	if err := devA.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: fakeBin,
-		Env: []string{"FAKE_RUNTIME_PID_FILE=" + pidFile, "FAKE_RUNTIME_PROMPT_HANG=1"}}); err != nil {
+		Env: []string{"FAKE_RUNTIME_PROMPT_HANG=1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := devA.Creds.Add("假模型", "deepseek-official", "http://127.0.0.1:9", "sk-e2e-hands", ""); err != nil {
@@ -138,6 +138,7 @@ func TestBotHandsRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, devA, card1.ID)
 	needCodex := app.HandNeeds{Executors: []string{"codex"}}
 	_, err = devA.SandboxOpen(ctx, "coder", card1.ID, A, "本机有工作区", needCodex)
 	type startRes struct {
@@ -165,7 +166,7 @@ func TestBotHandsRecovery(t *testing.T) {
 	if err != nil {
 		r.step("执行者不接说明：card.task.start 在接说明的上限后报错返回，不一直占着卡片", err, "")
 	}
-	pids := pidsIn(pidFile)
+	pids := executorPIDs(devA)
 	stopped := make(chan error, 1)
 	go func() {
 		_, e := devA.CardAction(ctx, mesh.CardUpdateRequest{ID: card1.ID, Action: "stop"})
@@ -197,6 +198,7 @@ func TestBotHandsRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, devA, card2.ID)
 	_, err = devA.SandboxOpen(ctx, "runner", card2.ID, B, "B 有沙盒", app.HandNeeds{})
 	var home string
 	if err == nil {

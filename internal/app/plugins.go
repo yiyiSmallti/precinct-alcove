@@ -6,19 +6,36 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/development"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 )
 
 // PreparePlugin checks a package file for the install dialog. Hand the plan
 // to InstallPlugin, or to DiscardPlugin when the user cancels.
 func (a *App) PreparePlugin(ctx context.Context, tgz string) (*host.Plan, error) {
-	return a.Plugins.Prepare(ctx, tgz)
+	plan, err := a.Plugins.Prepare(ctx, tgz)
+	if err == nil {
+		plan.Source = host.FileSource
+	}
+	return plan, err
+}
+
+// PreparePluginSource checks a package file, a folder or a Git repository.
+// The last two must be signed even where packages need not be.
+func (a *App) PreparePluginSource(ctx context.Context, req mesh.PluginPrepareRequest) (*host.Plan, error) {
+	switch req.Source {
+	case "":
+		return a.PreparePlugin(ctx, req.Path)
+	case "folder", "git":
+		return development.PrepareSource(ctx, a.Plugins, req.Path, req.Source == "git")
+	}
+	return nil, fmt.Errorf("不支持的插件来源 %q", req.Source)
 }
 
 // DiscardPlugin drops a plan the user did not install.
@@ -127,7 +144,7 @@ func (a *App) pluginWorkspaceKind(prof string) (string, error) {
 }
 
 func pluginEnabled(rec host.Installed, kind string) bool {
-	return !rec.Incomplete && (slices.Contains(rec.Targets, kind) || rec.Name == kind)
+	return rec.EnabledFor(kind)
 }
 
 // Runtime launch specs are immutable. Keep every old version while a start is
@@ -135,7 +152,11 @@ func pluginEnabled(rec host.Installed, kind string) bool {
 func (a *App) prunePluginVersions() {
 	a.pluginVersionsMu.Lock()
 	defer a.pluginVersionsMu.Unlock()
+	unknown := a.backgroundUnknown()
 	if err := a.Plugins.PruneVersions(func(dir string) bool {
+		if unknown {
+			return true
+		}
 		for _, key := range a.Runtimes.Keys() {
 			proc := a.Runtimes.Get(key)
 			if proc == nil {

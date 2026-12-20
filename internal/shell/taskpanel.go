@@ -47,7 +47,7 @@ func (s *Shell) panelExecutorLabel(kind string) string {
 func (s *Shell) PanelActionClick(plugin, id, action string) {
 	go func() {
 		if err := s.App.EditPanelTask(context.Background(), plugin, id, map[string]any{"action": action}); err != nil {
-			s.post(func() { s.notice = "没送到插件：" + describe(err) })
+			s.post(func() { s.notice = tx("没送到插件：") + describe(err) })
 		}
 	}()
 }
@@ -127,13 +127,13 @@ func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 	for _, w := range s.workspaces {
 		v := s.views[w.ID]
 		for _, meta := range s.index[w.ID] {
-			row := panelBuiltinRow{ws: w.ID, wsName: w.Name, id: meta.ID, title: meta.Title, runtime: meta.RuntimeKind(), updated: meta.UpdatedAt}
+			row := panelBuiltinRow{ws: w.ID, wsName: s.wsName(w), id: meta.ID, title: meta.Title, runtime: meta.RuntimeKind(), updated: meta.UpdatedAt}
 			if meta.Worktree != nil {
 				row.branch = meta.Worktree.Branch
 			} else if s.layerUnmerged(w.ID, meta.ID) {
 				// Marked as a worktree's branch is: changes not yet in the
 				// folder (ADR 0015 「界面」).
-				row.branch = "会话层未合回"
+				row.branch = tx("会话层未合回")
 			}
 			if v != nil {
 				if tk := v.tasks[meta.ID]; tk != nil {
@@ -146,7 +146,7 @@ func (s *Shell) panelBuiltinFiltered(filter string) []panelBuiltinRow {
 						row.term = true
 						row.program = tk.meta.Terminal.Program
 						row.mark, row.state = s.termStatus(v, tk)
-						row.running = tk.term.term != nil
+						row.running = tk.term.alive()
 					}
 				}
 			}
@@ -193,60 +193,88 @@ type panelBuiltinRow struct {
 	readOnly       bool
 }
 
-// tasksView is the task page (structure v2, multi-bot): the head's filters
-// — by state, by the bot that does it, by title — and a new task; the list
+// tasksView is the task page (structure v2, multi-bot): the head's view
+// switch, its one filter, the search and a new task; the list
 // grouped by how each task is going, each row naming the bot; and, beside
 // it, the latest progress of the row chosen, with a box to add to it.
 func (s *Shell) tasksView(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	rows := s.taskRows()
-	topBar(c, pal, func() {
-		ui.Icon(c, icList).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, "任务").FontSize(14).Bold().Grow(1)
-		// The sidebar lists no workspaces (IA v2): a new task and a new
-		// terminal session start from here, on the workspace new tasks go
-		// to. A device the window shows but does not run gets no session.
-		if v := s.view(s.curWS); v != nil {
-			if button(c, btnSecondary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
-				s.newTask(v.ws.ID)
-			}
-			s.botHandMenu(c, pal)
-			s.workspacePlus(c, pal, v)
+	rows := s.boardRows()
+	hasRows := len(rows) > 0 || s.taskFiltersActive() || !s.isRemote() && (len(s.bots.contacts) > 0 || len(s.plugins) > 0)
+	visible := s.filterTaskRows(rows)
+	r, preview := s.selectedTaskRow(visible)
+	listW, previewW := s.sheetW(c), float32(0)
+	if preview {
+		previewW = min(400, listW*0.54)
+		listW -= previewW
+	}
+	s.boardDetailW = previewW
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icBoard) }, title: tx("看板"), actions: func() { s.boardNew(c, pal) }})
+	submitted := false
+	s.boardBar(c, pal, func() {
+		if hasRows {
+			submitted = s.boardFind(c, pal, rows, len(visible))
 		}
 	})
-	if len(rows) == 0 && !s.taskFiltersActive() {
+	s.boardFocus = false
+	s.mailStuck(c, pal)
+	if !hasRows {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			emptyState(c, icList, pal.done, "还没有任务", "", func() {
-				if button(c, btnPrimary, "新任务").Tooltip(withKey("新任务", "N")).Clicked() {
-					s.newTaskHere()
-				}
-			})
+			emptyState(c, tx("还没有任务"), tx("从右上角开始，或点侧栏文件夹旁的加号。"), nil)
 		})
 		return
 	}
-	ui.Row(c).Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		s.taskStateFilters(c, pal, rows)
-		if len(s.bots.contacts) > 0 {
-			ui.Box(c).Width(1).Height(16).Background(pal.hairline).Shrink(0)
-			s.botFilters(c, pal)
+	if submitted && strings.TrimSpace(s.boardSearch) != "" && len(visible) == 1 {
+		if r := visible[0]; r.open != nil {
+			r.open()
+		} else {
+			s.taskSel = r.key
 		}
-		ui.Spacer(c)
-		taskSearchField(c, pal, &s.boardSearch)
-	})
-	visible := s.filterTaskRows(rows)
+	}
+	s.taskPickBar(c, pal, pickBoard)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible) })
-		if r, ok := s.selectedTaskRow(visible); ok {
-			ui.Column(c).Key("task-preview").Width(400).Shrink(0).MinHeight(0).Background(pal.content).
-				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
+		if preview {
+			ui.Column(c).Key("task-preview").Width(previewW).Shrink(0).MinHeight(0).Background(pal.content).
+				BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() { s.taskPreview(c, pal, r) })
+		}
+	})
+}
+
+// boardExecutors reports whether the rows are done by more than one
+// executor (a terminal session counts as one of its own).
+func boardExecutors(rows []taskRow) bool {
+	for _, r := range rows {
+		if r.term || r.botKey() != rows[0].botKey() {
+			return true
+		}
+	}
+	return false
+}
+
+// boardTabs are 看板's views: what waits on the user (待处理), what ended
+// (新完成) and every task (任务). The sidebar's 看板 and the page's title are
+// the same word; which view is open is said by the tab, not by another name
+// for the page.
+func (s *Shell) boardTabs(c *ui.Context, pal *palette) {
+	ui.Row(c).Key("board-tabs").Gap(24).Shrink(0).FocusGroup(ui.Horizontal).Children(func() {
+		// The same count as the sidebar's badge on 看板: one number for one thing.
+		text := tx("待处理")
+		if n := s.waitingSummary("").n; n > 0 {
+			text = fmt.Sprintf(tx("待处理 %d"), n)
+		}
+		if viewTab(c, pal, "board:waiting", text, s.page == PageWaiting) {
+			s.page = PageWaiting
+		}
+		s.activityTab(c, pal)
+		if viewTab(c, pal, "board:tasks", tx("任务"), s.page == PageTasks) {
+			s.page = PageTasks
 		}
 	})
 }
 
 // taskFiltersActive reports whether the page is narrowed by any filter.
 func (s *Shell) taskFiltersActive() bool {
-	return s.panelFilter != "" || s.botFilter != "" || strings.TrimSpace(s.boardSearch) != ""
+	return s.boardSel.active() || strings.TrimSpace(s.boardSearch) != ""
 }
 
 // panelGroupBox is a group of the task panel: its title over a box whose
@@ -261,9 +289,9 @@ func panelGroupBox(c *ui.Context, pal *palette, key string, head, rows func()) {
 	})
 }
 
-// panelStateWord is a plugin's task state in the window's words: the two
-// states statusOf also names (运行中, 已完成) keep that vocabulary, and the
-// rest are the plugin's own labels (排队, 待确认, 失败).
+// panelStateWord is a plugin's task state in the window's words: the states
+// statusOf also names (进行中, 等你, 出错, 已完成) keep that vocabulary, and
+// the rest are the plugin's own labels (排队, 待确认, 已取消).
 func panelStateWord(state string) string {
 	// The states a task_source plugin pushes; the same keys sidecar validates.
 	switch state {
@@ -271,6 +299,8 @@ func panelStateWord(state string) string {
 		return wordRunning
 	case "done":
 		return wordDone
+	case "waiting":
+		return wordWaits
 	case "failed":
 		return wordFailed
 	case "queued":
@@ -299,7 +329,7 @@ func panelGroupTitle(c *ui.Context, title string, n int, lead func()) {
 // show with the plugins' tasks, as the board's panel rows.
 func (s *Shell) botCards() []app.BoardItem {
 	var out []app.BoardItem
-	for _, it := range s.bots.board {
+	for _, it := range s.boardItems() {
 		if !it.ReadOnly && it.WorkspaceID == "" {
 			out = append(out, it)
 		}
@@ -348,14 +378,12 @@ func (s *Shell) botCardRow(c *ui.Context, pal *palette, it app.BoardItem) {
 	row.Children(func() {
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, it.Title).FontSize(13).FontWeight(500).SingleLine()
-			meta := "交给 " + it.AssigneeName
+			meta := tx("交给 ") + it.AssigneeName
 			if it.DeviceLabel != "" {
 				meta += " · " + it.DeviceLabel
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		state := panelStateWord(it.State)
-		statusTag(c, pal, panelTaskMark(it.State), state)
 	})
 	if row.Clicked() {
 		if ct, found := s.boardContact(it); found {
@@ -383,14 +411,14 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 	if v != nil {
 		tk = v.tasks[row.id]
 	}
-	renaming := tk != nil && s.renamingWS == row.ws && s.renamingID == row.id
+	renaming := tk != nil && s.renameOnBoard && s.renamingWS == row.ws && s.renamingID == row.id
 	card := ui.Row(c).Key("pb:"+row.ws+row.id).Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(row.title).Transition(fade)
 	if card.Hovered() {
 		card.Background(pal.hover)
 	}
 	card.Children(func() {
 		if row.term && row.program != termsess.Shell {
-			agentMark(c, row.program, 18)
+			s.agentFace(c, row.program, 18)
 		} else if row.term {
 			ui.Icon(c, icTerminal).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
 		}
@@ -402,33 +430,26 @@ func (s *Shell) panelBuiltinRow(c *ui.Context, pal *palette, row panelBuiltinRow
 			}
 			meta := row.wsName + " · " + s.panelExecutorLabel(row.runtime) + " · " + when(row.updated)
 			if row.term {
-				meta = row.wsName + " · 终端会话 · " + termsess.Title(row.program) + " · " + when(row.updated)
+				meta = row.wsName + tx(" · 终端会话 · ") + termsess.Title(row.program) + " · " + when(row.updated)
 			}
 			if row.branch != "" {
 				meta += " · " + row.branch
 			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 		})
-		if row.branch != "" && smallButton(c, btnGhost, "查看改动").Clicked() {
+		if row.branch != "" && smallButton(c, btnGhost, tx("查看改动")).Clicked() {
 			s.openTaskDiff(row.ws, row.id)
 		}
-		switch {
-		case row.term, row.waiting:
-			statusTag(c, pal, row.mark, row.state)
-		case row.queued:
-			statusTag(c, pal, markRest, wordQueued)
-		case row.running:
-			statusTag(c, pal, markRun, wordRunning)
-		case row.state != "":
-			statusTag(c, pal, row.mark, row.state)
-		}
+		// The group the row sits in already says how it is going, with the
+		// row's own state mark beside it; only 只读 is said here, because the
+		// task keeps the state it ended in.
 		if row.readOnly {
-			tag(c, pal, wordReadOnly)
+			tag(c, pal, tx(wordReadOnly))
 		}
 	})
 	if !renaming {
 		if v != nil && tk != nil {
-			card.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, false) })
+			card.PopoverMenu(func(m *ui.Menu) { s.taskContextMenu(m, v, tk, true) })
 		}
 		if card.Clicked() {
 			if v := s.view(row.ws); v != nil {
@@ -466,18 +487,16 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 					ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).TextColor(th.TextMuted).SingleLine()
 				}
 			})
-			state := panelStateWord(task.State)
 			if wt := s.App.PanelTaskWorktree(task.Plugin, task.WorkspaceID, task.Worktree); wt != nil {
-				if smallButton(c, btnGhost, "查看改动").Clicked() {
-					s.openPanelDiff(task.Title, wt, task.Plugin, task.ID)
+				if smallButton(c, btnGhost, tx("查看改动")).Clicked() {
+					s.openPanelDiff(task.WorkspaceID, task.Title, wt, task.Plugin, task.ID)
 				}
 			}
-			statusTag(c, pal, panelTaskMark(task.State), state)
 		})
 		if task.Offline || task.Restored {
-			label := "来源离线"
+			label := tx("来源离线")
 			if task.Restored {
-				label = "等待插件确认"
+				label = tx("等待插件确认")
 			}
 			ui.Row(c).Children(func() {
 				ui.Text(c, label).FontSize(11.5).TextColor(th.TextMuted)
@@ -485,24 +504,24 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 		}
 		if task.PendingEdit {
 			ui.Row(c).Children(func() {
-				ui.Text(c, "已提交，等待采纳").FontSize(11.5).TextColor(pal.waiting)
+				ui.Text(c, tx("已提交，等待采纳")).FontSize(11.5).TextColor(pal.waiting)
 			})
 		}
 		if task.EditTimedOut {
 			ui.Row(c).Children(func() {
-				ui.Text(c, "引擎尚未确认这项改动").FontSize(11.5).TextColor(th.Danger)
+				ui.Text(c, tx("引擎尚未确认这项改动")).FontSize(11.5).TextColor(th.Danger)
 			})
 		}
 		if task.EditRefused != "" {
 			ui.Row(c).Children(func() {
-				ui.Text(c, "未采纳："+task.EditRefused).FontSize(11.5).TextColor(th.Danger)
+				ui.Text(c, tx("未采纳：")+task.EditRefused).FontSize(11.5).TextColor(th.Danger)
 			})
 		}
 		if task.Deliverable != nil {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, task.Deliverable.Summary).FontSize(12).TextColor(th.Text).Grow(1).MinWidth(0)
-				if task.Deliverable.URL != "" && smallButton(c, btnGhost, "打开链接").Clicked() {
-					openURL(task.Deliverable.URL)
+				if task.Deliverable.URL != "" && smallButton(c, btnGhost, tx("打开链接")).Clicked() {
+					s.followLink(nil, task.Deliverable.URL)
 				}
 			})
 		}
@@ -526,11 +545,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 		if task.Detail != "" {
 			key := "dt:" + task.Plugin + task.ID
 			open := s.panelDetails[key]
-			label := "详情 ▸"
-			if open {
-				label = "详情 ▾"
-			}
-			if smallButton(c, btnGhost, label).Clicked() {
+			if disclosureButton(c, tx("详情"), open).Clicked() {
 				s.panelDetails[key] = !open
 			}
 			if open {
@@ -544,10 +559,10 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 // dropdown, 取消 and moving among its siblings.
 func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTask) {
 	th := c.Theme()
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "执行者").FontSize(11.5).TextColor(th.TextMuted)
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Text(c, tx("执行者")).FontSize(11.5).TextColor(th.TextMuted)
 		cur := task.Executor
-		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, "执行者", false)
+		chip := chipButton(c, pal, "ex:"+task.Plugin+task.ID, tx("执行者"), false)
 		chip.Children(func() {
 			ui.Text(c, s.panelExecutorLabel(cur)).FontSize(11.5).FontWeight(500).TextColor(th.Text).SingleLine()
 			ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle).Shrink(0)
@@ -560,20 +575,31 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 				}
 			}
 		})
-		if smallButton(c, btnSecondary, "取消").Clicked() {
-			s.PanelCancelClick(task.Plugin, task.ID)
+		key := "panel-cancel:" + task.Plugin + "/" + task.ID
+		if s.danger.waiting(key) {
+			ui.Row(c).Key("cancel-sure").Gap(4).Children(func() {
+				if smallButton(c, btnGhost, tx("返回")).Clicked() {
+					s.danger.close()
+				}
+				if smallButton(c, btnDanger, tx("确认取消")).Label(tx("确认取消 ")+task.Title).Clicked() && s.danger.press(key) {
+					s.PanelCancelClick(task.Plugin, task.ID)
+				}
+			})
+		} else if smallButton(c, btnSecondary, tx("取消")).Clicked() {
+			s.danger.press(key)
 		}
-		if smallButton(c, btnGhost, "上移").Clicked() {
+		if smallButton(c, btnGhost, tx("上移")).Clicked() {
 			s.PanelMoveClick(task, -1)
 		}
-		if smallButton(c, btnGhost, "下移").Clicked() {
+		if smallButton(c, btnGhost, tx("下移")).Clicked() {
 			s.PanelMoveClick(task, +1)
 		}
 	})
 }
 
-// openURL opens an http/https deliverable in the system browser.
-func openURL(raw string) {
+// openURL opens an http/https deliverable in the system browser. A var, for
+// the tests to keep the browser shut.
+var openURL = func(raw string) {
 	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
 		return
 	}
@@ -600,17 +626,31 @@ func panelTaskMark(state string) mark {
 		return markDone
 	case "failed":
 		return markFail
+	case "cancelled":
+		return markStop
 	}
 	return markRest
 }
 
 // taskPanelUI is the task panel's state kept on Shell.
 type taskPanelUI struct {
-	panelDetails map[string]bool // expandable task details open in the task panel
-	panelFilter  string          // the head's state filter: "" all, run, wait, stuck
-	botFilter    string          // narrow to one bot, by name; "" all
-	boardSearch  string          // the head's search over the titles
-	taskSel      string          // the row the preview shows, by key
-	previewInput string          // the preview's box, being typed
-	taskFold     map[string]bool // folded status groups on the task page
+	panelDetails  map[string]bool    // expandable task details open in the task panel
+	panelFilter   string             // the task panel's state filter: "" all, a key of taskGroups, or terminal
+	boardSel      boardFilters       // what 看板 is narrowed to (board_filter.go)
+	boardSelFor   string             // the device boardSel was loaded for
+	boardSearch   string             // words in a task's title, ID, workspace or assignee
+	boardFocus    bool               // the next board frame gives the search focus
+	boardDetailW  float32            // the width of 看板's open detail, which 新任务's menu keeps clear of
+	taskSel       string             // the row the preview shows, by key
+	previewDrafts map[string]*string // the preview's boxes, their words by row key
+	taskFold      map[string]bool    // folded status groups on the task page
+	newMenuOpen   bool               // the 新建 chevron's popover is open
+
+	// previewScroll is where the preview of row previewFor is scrolled: it
+	// follows its foot, where the newest lines and what waits on the user
+	// (an approval's 允许) are.
+	previewScroll ui.ScrollState
+	previewFor    string
+	previewSig    string // the row (and its card) previewSkip was found for
+	previewSkip   int    // the oldest lines left out so the preview starts at a whole one
 }

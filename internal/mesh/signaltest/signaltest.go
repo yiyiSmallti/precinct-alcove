@@ -521,12 +521,14 @@ func (s *Server) relayEnd(sid string, sess *session, side int, c *websocket.Conn
 	both := sess.ends[0] != nil && sess.ends[1] != nil
 	s.mu.Unlock()
 	if both {
-		for _, e := range sess.ends {
-			_ = frames.Send(e, frame{data: []byte(`{"t":"ready"}`)})
-		}
+		// Counted before either end hears of it: a test reads the count as
+		// soon as its dial returns.
 		s.mu.Lock()
 		s.relays++
 		s.mu.Unlock()
+		for _, e := range sess.ends {
+			_ = frames.Send(e, frame{data: []byte(`{"t":"ready"}`)})
+		}
 		close(sess.ready)
 	}
 	select {

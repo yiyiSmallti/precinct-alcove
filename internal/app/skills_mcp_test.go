@@ -538,7 +538,7 @@ func TestMCPTestConnection(t *testing.T) {
 		Args: []string{"-test.run=TestMCPEchoServerHelper"}, Env: []MCPVar{{Key: "ALCOVE_TEST_MCP_ECHO", Value: "1"}}}); err != nil {
 		t.Fatal(err)
 	}
-	res := a.TestMCPServer(context.Background(), "", "echo")
+	res := a.TestMCPServer(context.Background(), "", "", "echo")
 	if !res.OK {
 		t.Fatalf("test failed: %+v", res)
 	}
@@ -549,7 +549,7 @@ func TestMCPTestConnection(t *testing.T) {
 	if err := a.SaveMCPServer(MCPServer{Name: "nope", Type: MCPStdio, Command: "alcove-no-such-command-xyz"}); err != nil {
 		t.Fatal(err)
 	}
-	res = a.TestMCPServer(context.Background(), "", "nope")
+	res = a.TestMCPServer(context.Background(), "", "", "nope")
 	if res.OK {
 		t.Fatal("a missing command tested as working")
 	}
@@ -600,5 +600,50 @@ func serveMCPEcho(in *os.File, out *os.File) {
 		if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result}); err != nil {
 			return
 		}
+	}
+}
+
+// A plugin's per-workspace switch applies before building the launch file,
+// even when the user has never added a server of their own.
+func TestMCPPluginWorkspaceSwitch(t *testing.T) {
+	a := newSkillsApp(t)
+	a.cfg.Node = "/opt/alcove/node"
+	mcpServersOf(t, a) // two plugins, each with a server named "tools"
+	first, err := a.Workspaces.Create("first", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.Workspaces.Create("second", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(profile, dir string, wantPlain bool) {
+		t.Helper()
+		path, err := a.MCPConfigFor(profile, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config struct{ MCPServers map[string]mcpConfigServer }
+		if err := json.Unmarshal(raw, &config); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, srv := range config.MCPServers {
+			seen[srv.Plugin] = true
+		}
+		if seen["@acme/plain"] != wantPlain || !seen["@acme/own"] {
+			t.Fatalf("unexpected plugins for %s: %v", profile, seen)
+		}
+	}
+	for _, on := range []bool{false, true} {
+		if err := a.SetMCPServerEnabled("@acme/plain", "tools", first.ID, on); err != nil {
+			t.Fatal(err)
+		}
+		check(first.Profile, first.Dir, on)
+		check(second.Profile, second.Dir, true)
 	}
 }

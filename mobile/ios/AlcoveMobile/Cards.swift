@@ -10,6 +10,8 @@ enum Route: Hashable {
     case project(String)
     /// An agent's conversations, by its runtime kind.
     case agent(String)
+    /// A synced desktop bot's conversation, by its bot id.
+    case bot(String)
     /// A new conversation with an agent (its runtime kind, "" the
     /// desktop's default), in a project (nil: the default folder).
     case newChat(kind: String, workspace: String?)

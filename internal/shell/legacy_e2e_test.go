@@ -169,14 +169,14 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 		}
 	}
 	shot("legacy-uninstalled")
-	if !tt.HasText(snap.Entries[0].Text) || !tt.HasText("只读") {
+	if !tt.HasText(snap.Entries[0].Text) || !tt.HasText("需要更新旧版 Index 才能继续") {
 		t.Fatalf("missing transcript/read-only UI: %v", tt.Texts())
 	}
 	blocked()
-	must(tt.Click("重新安装旧版运行时"))
+	must(tt.Click("重新安装"))
 	until(t, tt, s, func() bool { return !s.legacyInstalling && s.legacyDSHState() == legacyPreparing })
 	shot("legacy-preparing")
-	if !tt.HasText(s.legacyDSHMessage()) {
+	if !tt.HasText(legacyDSHPreparingTitle) {
 		t.Fatal("installed but unregistered provider was not shown as preparing")
 	}
 	blocked()
@@ -239,7 +239,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	s.newTask(ws.ID)
 	s.mu.Unlock()
 	shot("default-dsh-missing")
-	if !tt.HasText("dsh（未安装）") || s.settings.DefaultRuntime != "dsh" {
+	if !tt.HasText("旧版 Index（未安装）") || s.settings.DefaultRuntime != "dsh" {
 		t.Fatalf("missing default silently changed: %v", tt.Texts())
 	}
 	must(tt.Click("消息"))
@@ -253,7 +253,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	s.page, s.prefs.tab = PageSettings, tabRuntimes
 	s.mu.Unlock()
 	shot("settings-default-dsh-missing")
-	if !tt.HasText("dsh（未安装）") || s.settings.DefaultRuntime != "dsh" {
+	if !tt.HasText("旧版 Index（未安装）") || s.settings.DefaultRuntime != "dsh" {
 		t.Fatal("settings selector dropped the missing configured default")
 	}
 	s.mu.Lock()
@@ -262,7 +262,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	// The same button must fail visibly for missing and invalid local packages.
 	must(os.Rename(archive, archive+".away"))
 	tt.Frame()
-	must(tt.Click("重新安装旧版运行时"))
+	must(tt.Click("重新安装"))
 	until(t, tt, s, func() bool { return !s.legacyInstalling && s.legacyInstallErr != "" })
 	if !strings.Contains(s.legacyInstallErr, "读取插件包失败") {
 		t.Fatalf("matching missing archive was ignored: %s", s.legacyInstallErr)
@@ -270,7 +270,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	must(os.Rename(archive+".away", archive))
 	must(os.WriteFile(archive+".sig", []byte("invalid"), 0600))
 	tt.Frame()
-	must(tt.Click("重新安装旧版运行时"))
+	must(tt.Click("重新安装"))
 	until(t, tt, s, func() bool { return !s.legacyInstalling && s.legacyInstallErr != "" })
 	shot("legacy-reinstall-error")
 	// A valid signature over corrupt bytes must reach the archive reader.
@@ -279,7 +279,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	must(err)
 	must(os.WriteFile(archive+".sig", []byte(signature), 0600))
 	tt.Frame()
-	must(tt.Click("重新安装旧版运行时"))
+	must(tt.Click("重新安装"))
 	until(t, tt, s, func() bool { return !s.legacyInstalling && s.legacyInstallErr != "" })
 	if !strings.Contains(s.legacyInstallErr, "读取插件包失败") {
 		t.Fatalf("corrupt matching archive was hidden or replaced: %s", s.legacyInstallErr)
@@ -291,7 +291,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	must(err)
 	must(os.WriteFile(archive+".sig", []byte(signature), 0600))
 	tt.Frame()
-	must(tt.Click("重新安装旧版运行时"))
+	must(tt.Click("重新安装"))
 	until(t, tt, s, func() bool { return !s.legacyInstalling && s.legacyInstallErr != "" })
 	if !strings.Contains(s.legacyInstallErr, "随包插件已改变") {
 		t.Fatalf("matching filename bypassed the package name check: %s", s.legacyInstallErr)

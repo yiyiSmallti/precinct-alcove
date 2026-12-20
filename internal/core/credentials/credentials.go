@@ -7,9 +7,11 @@ package credentials
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,13 +55,14 @@ type Provider struct {
 // credential.
 var Providers = []Provider{
 	{ID: "deepseek-official", Name: "DeepSeek", KeyEnv: "DEEPSEEK_API_KEY", BaseEnv: "DEEPSEEK_BASE_URL", Models: []string{"deepseek-v4-flash", "deepseek-v4-pro"}, Base: "https://api.deepseek.com", Listing: ListOpenAI},
+	{ID: ChatGPT, Name: "ChatGPT", Models: []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"}},
 	{ID: "openai", Name: "OpenAI", KeyEnv: "OPENAI_API_KEY", Models: []string{"gpt-5.5", "gpt-6.1-sol", "gpt-5.4-mini"}, Base: "https://api.openai.com/v1", Listing: ListOpenAI},
 	{ID: "anthropic", Name: "Anthropic Claude", KeyEnv: "ANTHROPIC_API_KEY", Models: []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"}, Base: "https://api.anthropic.com", Listing: ListAnthropic},
 	{ID: "google", Name: "Google Gemini", KeyEnv: "GEMINI_API_KEY", Models: []string{"gemini-pro-latest", "gemini-flash-latest"}, Base: "https://generativelanguage.googleapis.com/v1beta", Listing: ListGoogle},
 	{ID: "xai", Name: "xAI Grok", KeyEnv: "XAI_API_KEY", Models: []string{"grok-4.7", "grok-4.6"}, Base: "https://api.x.ai/v1", Listing: ListOpenAI},
 	{ID: "openrouter", Name: "OpenRouter", KeyEnv: "OPENROUTER_API_KEY", Models: []string{"~anthropic/claude-sonnet-latest", "~openai/gpt-sol-latest", "~google/gemini-pro-latest", "~deepseek/deepseek-pro-latest"}, Base: "https://openrouter.ai/api/v1", Listing: ListOpenAI},
 	{ID: "moonshotai-cn", Name: "Kimi（月之暗面）", KeyEnv: "MOONSHOT_API_KEY", Models: []string{"kimi-k3", "kimi-k3.1-pro", "kimi-k2.7-code"}, Base: "https://api.moonshot.cn/v1", Listing: ListOpenAI},
-	{ID: "zai-coding-cn", Name: "智谱 GLM（Coding 套餐）", KeyEnv: "ZAI_CODING_CN_API_KEY", Models: []string{"glm-5.3", "glm-5.3-flash"}, Base: "https://open.bigmodel.cn/api/coding/paas/v4", Listing: ListOpenAI},
+	{ID: ZaiCodingCN, Name: "智谱 GLM（Coding 套餐）", KeyEnv: "ZAI_CODING_CN_API_KEY", Models: []string{"glm-5.3", "glm-5.3-flash"}, Base: "https://open.bigmodel.cn/api/coding/paas/v4", Listing: ListOpenAI},
 	{ID: "qwen-token-plan-cn", Name: "阿里云百炼（Token Plan）", KeyEnv: "QWEN_TOKEN_PLAN_CN_API_KEY", Models: []string{"qwen3.8-max", "qwen3.8-flash", "qwen3.7-plus"}, Base: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", Listing: ListOpenAI},
 	{ID: "minimax-cn", Name: "MiniMax", KeyEnv: "MINIMAX_CN_API_KEY", Models: []string{"MiniMax-M3", "MiniMax-M3.1-Flash"}},
 	{ID: "xiaomi", Name: "小米 MiMo", KeyEnv: "XIAOMI_API_KEY", Models: []string{"mimo-v2.6-pro", "mimo-v2.6-flash"}, Base: "https://api.xiaomimimo.com/v1", Listing: ListOpenAI},
@@ -74,6 +77,10 @@ var Providers = []Provider{
 // ALCOVE_CUSTOM_BASE_URL set; its protocol and only model come from
 // ALCOVE_CUSTOM_API and ALCOVE_CUSTOM_MODEL.
 const Custom = "custom"
+
+// ZaiCodingCN is the route of BigModel's GLM Coding Plan, whose key a ZCode
+// sign-in mints (zcode.go's ZCodeLogins).
+const ZaiCodingCN = "zai-coding-cn"
 
 // Protocol is a wire protocol a custom endpoint may speak.
 type Protocol struct {
@@ -115,6 +122,9 @@ func ModelOf(c Credential) string {
 		return c.Model
 	}
 	if p, ok := ProviderOf(c.Provider); ok && len(p.Models) > 0 {
+		if c.Provider == ChatGPT && len(c.ReportedModels) > 0 && !slices.Contains(c.ReportedModels, p.Models[0]) {
+			return c.ReportedModels[0]
+		}
 		return p.Models[0]
 	}
 	return ""
@@ -130,6 +140,9 @@ type Credential struct {
 	// Models are the ones the user picked to switch between; none means
 	// the provider's suggestions (EnabledModels).
 	Models []string `json:"models,omitempty"`
+	// ReportedModels caches ChatGPT's visible account catalog independently
+	// of the models explicitly selected by the user.
+	ReportedModels []string `json:"reportedModels,omitempty"`
 	// Context is how much context a conversation of a model gets before
 	// it is compacted, in tokens by model: below the runtime's window it
 	// caps it, above it widens it (up to the widest a catalog states);
@@ -148,15 +161,23 @@ type Credential struct {
 	// in its model list, by exact model id (RemoteModels). Empty slice means
 	// the service explicitly reported no adjustable reasoning levels.
 	ReportedEfforts map[string][]string `json:"reportedEfforts,omitempty"`
-	API             string              `json:"api,omitempty"` // a Custom endpoint's protocol
-	CreatedAt       time.Time           `json:"createdAt"`
+	// ReportedTotal is how many models the service last listed (RemoteModels);
+	// 0 when it never gave a list.
+	ReportedTotal int    `json:"reportedTotal,omitempty"`
+	API           string `json:"api,omitempty"` // a Custom endpoint's protocol
+	// ZCode is true when this zai-coding-cn credential was signed in via
+	// ZCode 4.0 OAuth and mints short-lived Project Access Tokens on demand.
+	ZCode     bool      `json:"zcode,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Store keeps credential records in Path and keys in Secrets.
 type Store struct {
-	Path    string
-	Secrets SecretStore
-	mu      sync.Mutex
+	Path      string
+	Secrets   SecretStore
+	mu        sync.Mutex
+	refreshMu sync.Mutex
+	access    map[string]accessToken // guarded by mu
 }
 
 func secretKey(id string) string { return "credential/" + id }
@@ -184,6 +205,8 @@ func (s *Store) Add(label, provider, baseURL, key, model string) (*Credential, e
 	switch {
 	case !ok:
 		return nil, fmt.Errorf("unknown provider %q", provider)
+	case p.ID == ChatGPT:
+		return nil, errors.New("请在本机通过浏览器登录 ChatGPT")
 	case p.ID == Custom:
 		return nil, errors.New("a custom endpoint is added with AddCustom")
 	case baseURL != "" && p.BaseEnv == "":
@@ -267,6 +290,15 @@ func (s *Store) Keys() ([][]byte, error) {
 			return nil, fmt.Errorf("read the key of %s: %w", c.Label, err)
 		default:
 			out = append(out, v)
+			if c.ZCode {
+				var sess ZCodeSession
+				if json.Unmarshal(v, &sess) == nil && sess.LoginToken != "" {
+					out = append(out, []byte(sess.LoginToken))
+				}
+			}
+		}
+		if token, ok := s.access[c.ID]; ok {
+			out = append(out, []byte(token.value))
 		}
 	}
 	for _, api := range SearchAPIs {
@@ -278,6 +310,13 @@ func (s *Store) Keys() ([][]byte, error) {
 		default:
 			out = append(out, v)
 		}
+	}
+	switch k, err := s.speechKey(); {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return nil, err
+	default:
+		out = append(out, []byte(k.Key))
 	}
 	return out, nil
 }
@@ -330,6 +369,57 @@ func (s *Store) SearchKey(api string) (string, error) {
 		return "", err
 	}
 	return string(v), nil
+}
+
+const speechSecret = "speech/openai"
+
+// speechKey is a transcription service's key together with the address it
+// belongs to: it is never handed out for another.
+type speechKey struct {
+	Endpoint string `json:"endpoint"`
+	Key      string `json:"key"`
+}
+
+// SetSpeechKey keeps key for the transcription service at endpoint, in place
+// of any other; "" removes it.
+func (s *Store) SetSpeechKey(endpoint, key string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		if err := s.Secrets.Delete(speechSecret); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return nil
+	}
+	v, err := json.Marshal(speechKey{Endpoint: endpoint, Key: key})
+	if err != nil {
+		return err
+	}
+	return s.Secrets.Set(speechSecret, v)
+}
+
+// SpeechKey is the key kept for the transcription service at endpoint;
+// ErrNotFound when none is, or when the one kept is another service's.
+func (s *Store) SpeechKey(endpoint string) (string, error) {
+	k, err := s.speechKey()
+	if err != nil {
+		return "", err
+	}
+	if k.Endpoint != endpoint {
+		return "", ErrNotFound
+	}
+	return k.Key, nil
+}
+
+func (s *Store) speechKey() (speechKey, error) {
+	var k speechKey
+	v, err := s.Secrets.Get(speechSecret)
+	if err != nil {
+		return k, err
+	}
+	if err := json.Unmarshal(v, &k); err != nil {
+		return k, fmt.Errorf("read the speech service's key: %w", err)
+	}
+	return k, nil
 }
 
 // Key is the key of credential id.
@@ -519,6 +609,9 @@ func (s *Store) SetEfforts(id, model string, efforts []string, clear bool) error
 // model it runs always among them.
 func EnabledModels(c Credential) []string {
 	list := c.Models
+	if c.Provider == ChatGPT && len(list) == 0 {
+		list = c.ReportedModels
+	}
 	if len(list) == 0 {
 		if p, ok := ProviderOf(c.Provider); ok && p.ID != Custom {
 			list = p.Models
@@ -558,6 +651,7 @@ func (s *Store) Remove(id string) error {
 	if err := s.Secrets.Delete(secretKey(id)); err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("delete key: %w", err)
 	}
+	delete(s.access, id)
 	return fsutil.WriteJSON(s.Path, keep, 0o600)
 }
 
@@ -576,6 +670,10 @@ func (s *Store) LaunchEnv(id string) (provider, model string, env []string, err 
 			continue
 		}
 		p, _ := ProviderOf(c.Provider)
+		// Index resolves ChatGPT and ZCode 4.0 PAT credentials through the host bridge.
+		if p.ID == ChatGPT || (p.ID == ZaiCodingCN && c.ZCode) {
+			return p.ID, ModelOf(c), nil, nil
+		}
 		key, err := s.keyOf(c)
 		if err != nil {
 			return "", "", nil, err

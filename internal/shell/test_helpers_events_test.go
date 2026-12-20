@@ -15,7 +15,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -26,17 +28,30 @@ import (
 type ev struct {
 	sid string
 	seq int
+	rt  string // the runtime the events come from, rt1 when ""
 }
+
+// runtime is the runtime e's events come from.
+func (e *ev) runtime() string {
+	if e.rt != "" {
+		return e.rt
+	}
+	return "rt1"
+}
+
+// demoModel is the model the demo's runtime names in its replies: the one the
+// organization gateway resolves auto to, in the screenshots.
+const demoModel = "gpt-6.1-sol"
 
 func (e *ev) emit(s *Shell, typ string, data any) {
 	e.seq++
 	d, _ := json.Marshal(data)
 	p := fmt.Sprintf(`{"sessionId":%q,"event":{"type":%q,"seq":%d,"data":%s}}`, e.sid, typ, e.seq, d)
-	s.OnEvent("rt1", alrt.Event{Method: "session.event", Params: json.RawMessage(p)})
+	s.OnEvent(e.runtime(), alrt.Event{Method: "session.event", Params: json.RawMessage(p)})
 }
 
 func (e *ev) status(s *Shell, st string) {
-	s.OnEvent("rt1", alrt.Event{Method: "session.status", Params: json.RawMessage(fmt.Sprintf(`{"sessionId":%q,"status":%q}`, e.sid, st))})
+	s.OnEvent(e.runtime(), alrt.Event{Method: "session.status", Params: json.RawMessage(fmt.Sprintf(`{"sessionId":%q,"status":%q}`, e.sid, st))})
 }
 
 func (e *ev) user(s *Shell, text string) {
@@ -44,7 +59,9 @@ func (e *ev) user(s *Shell, text string) {
 }
 
 func (e *ev) say(s *Shell, turn, step int, text string) {
-	e.emit(s, "assistant/message", map[string]any{"turn": turn, "step": step, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}})
+	// A real runtime names the model that answered; the screens read it to
+	// say what actually runs, so the fixture names one too.
+	e.emit(s, "assistant/message", map[string]any{"turn": turn, "step": step, "model": demoModel, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}})
 }
 
 func (e *ev) tool(s *Shell, id, name, args, result string, done bool) {
@@ -83,7 +100,17 @@ func demo(t *testing.T, s *Shell) *wsView {
 			{"id":"task","type":"text","label":"派到云端：要完成的任务","placeholder":"例如：把 data/ 下的报表汇总成季度报告"},
 			{"id":"run","type":"button","label":"派到云端","style":"primary"}]}]}`
 	s.Register("@precinct/cloister", sidecar.Contribution{ID: "org", Type: "settings_page", Raw: json.RawMessage(page)})
-	s.creds = []credentials.Credential{{ID: "c1", Label: "DeepSeek", Provider: "deepseek-official", Model: "deepseek-v4-pro"}}
+	// Two services on the personal side, and one model chosen among them:
+	// every screen that names a model reads these, so no two screenshots
+	// can name different ones.
+	s.creds = []credentials.Credential{
+		{ID: "c1", Label: "DeepSeek 个人", Provider: "deepseek-official", Model: "deepseek-v4-pro", Models: []string{"deepseek-v4-flash", "deepseek-v4-pro"}},
+		{ID: "c2", Label: "OpenAI 工作", Provider: "openai", Model: "gpt-6.1-sol", Models: []string{"gpt-6.1-sol", "gpt-5.5", "gpt-5.4-mini"}, Context: map[string]int{"gpt-6.1-sol": 1050000}},
+	}
+	s.settings.DefaultCredential = "c2"
+	// Model facts the runtime would give it: the ids above in a provider
+	// file's shape, so the window shows their friendly names.
+	s.App.Catalog = &catalog.Catalog{Dir: "testdata/providers"}
 	s.mu.Lock()
 	w := workspace.Workspace{ID: "w1", Name: "季度报表", Dir: dir, Profile: "ws-w1", Owner: "@precinct/cloister"}
 	s.workspaces = []workspace.Workspace{w, {ID: "w2", Name: "precinct-alcove", Dir: t.TempDir(), Profile: "ws-w2", Owner: "personal"},
@@ -102,7 +129,7 @@ func demo(t *testing.T, s *Shell) *wsView {
 	s.focus("w1")
 	now := time.Now().UTC()
 	for i, m := range []tasks.Task{
-		{ID: "chat-old1", Title: "整理 9 月的发票", UpdatedAt: now.Add(-50 * time.Hour)},
+		{ID: "chat-old1", Title: "整理 9 月的发票", Runtime: "index", UpdatedAt: now.Add(-50 * time.Hour)},
 		{ID: "chat-old2", Title: "修复 build.sh 在 macOS 上的路径问题", UpdatedAt: now.Add(-30 * time.Hour)},
 		{ID: "task-a2", Title: "总结 README", Source: "@precinct/cloister", UpdatedAt: now.Add(-2 * time.Hour)},
 		{ID: "chat-today", Title: "把会议纪要整理成待办清单", UpdatedAt: now.Add(-40 * time.Minute)},
@@ -170,4 +197,28 @@ func demo(t *testing.T, s *Shell) *wsView {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return v
+}
+
+// screenBots gives the screens one fixed set of bots, the same on every
+// shot: the ones Alcove ships, and Claude Code and Codex as the coding CLIs
+// this computer has. The settings page would otherwise look the machine
+// running the tests over and add whatever it finds, part way through.
+func screenBots(t *testing.T, s *Shell, tt *ui.Tester) {
+	t.Helper()
+	report := &agents.Report{}
+	for _, id := range []string{"claude", "codex"} {
+		a, ok := agents.Get(id)
+		if !ok {
+			t.Fatalf("no %s in the agent catalog", id)
+		}
+		report.Agents = append(report.Agents, agents.Status{Agent: a, Path: "/usr/local/bin/" + id})
+	}
+	if _, err := s.App.SyncLocalAgentBots(report.InstalledAgents()); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.agents.report = report
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return !s.bots.loading && len(s.otherContacts()) >= 4 })
 }

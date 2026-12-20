@@ -218,11 +218,15 @@ func TestPreviewClick(t *testing.T) {
 		}
 		return false
 	}
-	err = tt.Click("文件")
+	// The right column is folded away while it has nothing in it: the title
+	// bar's switch opens it on its tree.
+	if err = tt.Click("文件"); err != nil {
+		err = tt.Click("显示右栏")
+	}
 	if err == nil {
 		err = see(func() bool { return tt.HasText("a.docx") && tt.HasText("notes.txt") }, 30*time.Second)
 	}
-	r.step("窗口打开在默认文件夹，点「文件」标签，树里列出两个文件", err, "")
+	r.step("窗口打开在默认文件夹，页头的右栏开关打开文件树，树里列出两个文件", err, "")
 	if err != nil {
 		return
 	}

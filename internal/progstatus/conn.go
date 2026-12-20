@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/pty"
 )
 
@@ -27,6 +28,7 @@ const Supported = runtime.GOOS == "darwin" || runtime.GOOS == "linux"
 type Conn struct {
 	launch   pty.Options
 	onReport func(Report)
+	onOutput func([]byte)
 
 	once    sync.Once
 	started chan struct{}
@@ -37,6 +39,14 @@ type Conn struct {
 	closed  bool
 	scan    Scanner
 	code    atomic.Int64
+
+	// images turns iTerm2's and Sixel's images in the output into the
+	// terminal's own (termimage); out is what it gave that Read has yet to
+	// return, buf what Read reads into, readErr the end of the output.
+	images  termimage.Filter
+	out     []byte
+	buf     []byte
+	readErr error
 }
 
 // NewConn prepares command (the user's login shell when empty) in dir with
@@ -51,16 +61,18 @@ func NewConn(command []string, dir string, env []string, onReport func(Report)) 
 		dir, _ = os.UserHomeDir()
 	}
 	c := &Conn{launch: pty.Options{Path: path, Args: args, Dir: dir, Env: environment(env)}, onReport: onReport, started: make(chan struct{})}
+	c.mu.Lock() // the timer's own start reads c.timer
+	defer c.mu.Unlock()
 	c.timer = time.AfterFunc(500*time.Millisecond, func() { c.start(80, 24, 0, 0) })
 	return c, nil
 }
 
 func (c *Conn) start(cols, rows, w, h int) {
 	c.once.Do(func() {
-		c.timer.Stop()
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		defer close(c.started)
+		c.timer.Stop()
 		if c.closed {
 			c.err = io.EOF
 			return
@@ -77,6 +89,7 @@ func (c *Conn) start(cols, rows, w, h int) {
 // ResizePixels is the size the view fits: the first one starts the
 // program at it.
 func (c *Conn) ResizePixels(cols, rows, cellW, cellH int) error {
+	c.images.SetSize(cols, rows, cellW, cellH)
 	c.start(cols, rows, cols*cellW, rows*cellH)
 	<-c.started
 	if c.err != nil {
@@ -85,14 +98,48 @@ func (c *Conn) ResizePixels(cols, rows, cellW, cellH int) error {
 	return c.p.Resize(cols, rows, cols*cellW, rows*cellH)
 }
 
-// Read is the program's output.
+// Read is the program's output, with images in the forms the terminal
+// shows (termimage.Filter).
 func (c *Conn) Read(b []byte) (int, error) {
 	<-c.started
 	if c.err != nil {
 		return 0, c.err
 	}
+	for len(c.out) == 0 {
+		if c.readErr != nil {
+			return 0, c.readErr
+		}
+		if c.buf == nil {
+			c.buf = make([]byte, 64<<10)
+		}
+		n, err := c.read(c.buf)
+		if n > 0 {
+			out, answers := c.images.Translate(c.buf[:n])
+			c.out = out
+			if len(answers) > 0 {
+				c.p.Write(answers)
+			}
+		}
+		c.readErr = err
+	}
+	n := copy(b, c.out)
+	if c.out = c.out[n:]; len(c.out) == 0 {
+		c.out = nil
+	}
+	return n, nil
+}
+
+// read is the program's output as it wrote it, its status reports read.
+func (c *Conn) read(b []byte) (int, error) {
 	n, err := c.p.Read(b)
 	if n > 0 {
+		c.mu.Lock()
+		onOutput := c.onOutput
+		c.mu.Unlock()
+		if onOutput != nil {
+			chunk := append([]byte(nil), b[:n]...)
+			onOutput(chunk)
+		}
 		for _, ev := range c.scan.Scan(b[:n]) {
 			switch {
 			case ev.Query:
@@ -115,13 +162,38 @@ func (c *Conn) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Write types into the program.
+// SetOnOutput calls fn with a copy of each chunk the program writes, on the
+// reading goroutine.
+func (c *Conn) SetOnOutput(fn func([]byte)) {
+	c.mu.Lock()
+	c.onOutput = fn
+	c.mu.Unlock()
+}
+
+// Started is closed once the program started, or was kept from starting.
+func (c *Conn) Started() <-chan struct{} { return c.started }
+
+// Pid is the program's process id, 0 before it started.
+func (c *Conn) Pid() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.p == nil {
+		return 0
+	}
+	return c.p.Pid()
+}
+
+// Write types into the program, and the terminal's answers to its
+// queries, which say what images it takes (termimage.Filter.Reply).
 func (c *Conn) Write(b []byte) (int, error) {
 	<-c.started
 	if c.err != nil {
 		return 0, c.err
 	}
-	return c.p.Write(b)
+	if _, err := c.p.Write(c.images.Reply(b)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 // killAfter is how long a hung-up program has to exit before it is killed.

@@ -2,3 +2,4 @@ e2e/report/
 build/
 resources/*/runtime/
 bridge/node_modules/
+internal/shell/testdata/daily-avatar.png

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -23,7 +24,13 @@ var LookupPR = forge.Lookup
 // Gitea is read with the member's git credential, GitHub through the
 // GitHub CLI plugin's gh or else the user's own, as their agent runs it.
 func (a *App) SessionPullRequest(ctx context.Context, wsID, dir, known string) (*forge.PR, error) {
-	return LookupPR(ctx, dir, known, forge.Options{GitHubCLI: func(ctx context.Context) (string, []string) {
+	p, err := LookupPR(ctx, dir, known, a.forgeOptions(wsID, dir))
+	a.markPRMerge(p)
+	return p, err
+}
+
+func (a *App) forgeOptions(wsID, dir string) forge.Options {
+	return forge.Options{Credentials: a.forgeCredentials, GitHubCLI: func(ctx context.Context) (string, []string) {
 		if w, err := a.Workspaces.Find(wsID); err == nil {
 			lc := sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir}
 			if dir != w.Dir {
@@ -36,7 +43,7 @@ func (a *App) SessionPullRequest(ctx context.Context, wsID, dir, known string) (
 			}
 		}
 		return userGH(ctx), nil
-	}})
+	}}
 }
 
 // userGH is gh as the user's login shell finds it, looked up again after
@@ -101,5 +108,5 @@ func (a *App) LinkSessionPR(wsID, task, url string, number int) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(a.sessionPRFile(), b)
+	return fsutil.WriteFile(a.sessionPRFile(), b, 0o600)
 }

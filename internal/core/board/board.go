@@ -102,6 +102,9 @@ type Answer struct {
 
 // Card is one card.
 type Card struct {
+	DoneMeans string    `json:"doneMeans,omitempty"`
+	Comments  []Comment `json:"comments,omitempty"`
+
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	Body        string `json:"body,omitempty"`
@@ -125,6 +128,12 @@ type Card struct {
 	// Pending is set on a card made on this device for a bot whose home is
 	// offline: it waits here and goes there when the home comes back (待送达).
 	Pending bool `json:"pending,omitempty"`
+	// ReviewedChild marks only a handoff approved by the original dispatcher.
+	ReviewedChild bool `json:"reviewedChild,omitempty"`
+	// FromPeer prevents a remote origin id from selecting a local reviewer.
+	FromPeer bool `json:"fromPeer,omitempty"`
+	// Incremented on reassignment, including when sent back to an earlier Bot.
+	ScheduleGeneration uint64 `json:"scheduleGeneration,omitempty"`
 	// Delivered is set once the bot's brain has the card (onCardAssigned);
 	// Answers are the owner's answers to its questions, each delivered
 	// once the brain has it.
@@ -138,7 +147,13 @@ type Card struct {
 	// Project is the organisation's Issue a code card works on (ADR 0011
 	// C5): its delivery goes through the workspace owner's generation
 	// branch, and its sessions are filed under the Issue (ADR 0013 S5).
-	Project   *Project  `json:"project,omitempty"`
+	Project *Project `json:"project,omitempty"`
+	// Review is set while an organisation's Issue card waits on the
+	// organisation's review of what it delivered (its pull request, 评审中
+	// on 连廊): it waits, so it gives up its place, but not on its owner, so
+	// it stays out of 等你 and tells no one. The brain sets it with the
+	// waiting state; any other state clears it.
+	Review    bool      `json:"review,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -186,6 +201,9 @@ type HandExec struct {
 	WorkspaceID string `json:"workspaceId"`
 	SessionID   string `json:"sessionId"`
 	Executor    string `json:"executor"`
+	// Tokens is what the card's budget was charged for this session so
+	// far, when it runs on another device.
+	Tokens int `json:"tokens,omitempty"`
 }
 
 // Candidate is one device as the placement saw it: OK ones could take the
@@ -213,7 +231,12 @@ func (c Card) Label() string {
 }
 
 // Column is the card's column.
-func (c Card) Column() string { return Column(c.State) }
+func (c Card) Column() string {
+	if c.State == Waiting && c.Review {
+		return ColDoing
+	}
+	return Column(c.State)
+}
 
 // ErrNotFound is a card not on this board.
 var ErrNotFound = errors.New("no such card")
@@ -260,7 +283,7 @@ func (s *Store) List() ([]Card, error) {
 	}
 	out := make([]Card, 0, len(s.cards))
 	for _, c := range s.cards {
-		out = append(out, *c)
+		out = append(out, c.clone())
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Order != out[j].Order {
@@ -282,7 +305,7 @@ func (s *Store) Get(id string) (Card, error) {
 	if !ok {
 		return Card{}, ErrNotFound
 	}
-	return *c, nil
+	return c.clone(), nil
 }
 
 // NewID makes a card id.
@@ -323,7 +346,7 @@ func (s *Store) Put(c Card) (Card, error) {
 	}
 	c.UpdatedAt = now
 	prev, had := s.cards[c.ID]
-	cp := c
+	cp := c.clone()
 	s.cards[c.ID] = &cp
 	if err := s.saveLocked(); err != nil {
 		if had {
@@ -347,7 +370,7 @@ func (s *Store) Update(id string, fn func(*Card) error) (Card, error) {
 	if !ok {
 		return Card{}, ErrNotFound
 	}
-	next := *c
+	next := c.clone()
 	if err := fn(&next); err != nil {
 		return Card{}, err
 	}
@@ -360,7 +383,7 @@ func (s *Store) Update(id string, fn func(*Card) error) (Card, error) {
 		s.cards[id] = c
 		return Card{}, err
 	}
-	return next, nil
+	return next.clone(), nil
 }
 
 // Delete removes a card.

@@ -74,6 +74,37 @@ var builtin = map[string][]Command{
 		{Name: "review", Description: "审查当前改动", Terminal: true},
 		{Name: "status", Description: "查看会话配置和用量", Terminal: true},
 	},
+	Agy: {
+		{Name: "add-dir", Description: "加一个可访问的目录"},
+		{Name: "agents", Description: "管理子代理", Terminal: true},
+		{Name: "artifact", Description: "打开 Artifact 审阅面板", Terminal: true},
+		{Name: "boost", Description: "深度推理模式"},
+		{Name: "btw", Description: "在后台问一个旁路问题"},
+		{Name: "changelog", Description: "查看更新日志", Terminal: true},
+		{Name: "clear", Description: "清空对话，开始新的上下文"},
+		{Name: "codesearch", Description: "打开代码搜索面板", Terminal: true},
+		{Name: "compact", Description: "压缩上下文，可附带要保留的重点"},
+		{Name: "config", Description: "打开设置", Terminal: true},
+		{Name: "context", Description: "查看上下文用量", Terminal: true},
+		{Name: "copy", Description: "复制最近一条回复"},
+		{Name: "credits", Description: "查看剩余额度", Terminal: true},
+		{Name: "diff", Description: "查看 git 改动", Terminal: true},
+		{Name: "effort", Description: "设置推理强度", Terminal: true},
+		{Name: "fork", Description: "从当前对话分叉出新会话"},
+		{Name: "goal", Description: "自主运行直到达成目标"},
+		{Name: "grill-me", Description: "通过问答访谈对齐方案"},
+		{Name: "help", Description: "帮助和快捷键", Terminal: true},
+		{Name: "hooks", Description: "查看已加载的 hooks", Terminal: true},
+		{Name: "keybindings", Description: "编辑快捷键", Terminal: true},
+		{Name: "learn", Description: "沉淀本次会话的规则或技能"},
+		{Name: "logout", Description: "退出登录"},
+		{Name: "mcp", Description: "管理 MCP 服务器", Terminal: true},
+		{Name: "model", Description: "选择模型", Terminal: true},
+		{Name: "new", Description: "开始新对话"},
+		{Name: "rename", Description: "重命名当前会话"},
+		{Name: "resume", Description: "恢复以前的会话", Terminal: true},
+		{Name: "rewind", Description: "回退到之前的某一步", Terminal: true},
+	},
 }
 
 // Commands lists program's commands for a session in dir: its own, then
@@ -109,6 +140,13 @@ func Commands(program, dir string) []Command {
 	case Codex:
 		for _, c := range markdownCommands(filepath.Join(CodexHome(), "prompts"), "", "prompts:") {
 			add(c)
+		}
+	case Agy:
+		home, _ := os.UserHomeDir()
+		for _, root := range []string{filepath.Join(dir, ".agents"), filepath.Join(home, ".gemini", "config")} {
+			for _, c := range skillCommands(filepath.Join(root, "skills")) {
+				add(c)
+			}
 		}
 	}
 	sort.Slice(custom, func(i, j int) bool { return custom[i].Name < custom[j].Name })

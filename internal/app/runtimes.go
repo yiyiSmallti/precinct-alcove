@@ -36,6 +36,13 @@ func (a *App) DefaultRuntimeFor(origin string) string {
 	return st.RuntimeFor(origin)
 }
 
+// DefaultRuntimeIn is the executor a new conversation in workspace id starts
+// with.
+func (a *App) DefaultRuntimeIn(id string) string {
+	st, _ := a.Settings()
+	return st.ProjectRuntime(id)
+}
+
 // RuntimeFor resolves the configured runtime for origin on Settings.
 func (s Settings) RuntimeFor(origin string) string {
 	switch origin {
@@ -78,7 +85,7 @@ func (a *App) registerRuntime(plugin string, reg sidecar.RuntimeRegistration) er
 			}
 		}
 		if !verified {
-			return fmt.Errorf("旧版运行时需要已安装的第一方签名插件")
+			return fmt.Errorf("Index 需要已安装的第一方签名插件")
 		}
 	}
 	return a.Runtimes.RegisterProvider(alrt.ProviderSpec{

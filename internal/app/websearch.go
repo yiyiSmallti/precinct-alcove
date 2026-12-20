@@ -100,7 +100,7 @@ func (a *App) resolveSearch(w WebSearch) (*webSearchSpec, string, error) {
 	}
 	key, err := a.Creds.SearchKey(api.ID)
 	if errors.Is(err, credentials.ErrNotFound) || err == nil && key == "" {
-		return nil, "", fmt.Errorf("还没有填 %s 的 API key", api.Name)
+		return nil, "", fmt.Errorf("还没有填 %s 的 API 密钥", api.Name)
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("读不出 %s 的 key：%w", api.Name, err)

@@ -138,6 +138,31 @@ func TestSnapshotRestore(t *testing.T) {
 	}
 }
 
+func TestProcessScopedEvents(t *testing.T) {
+	s := NewSession("x")
+	s.BindProcess("old")
+	s.Apply(ev("x", "assistant/message", 301, `{"turn":1,"step":1,"message":{"content":[{"type":"text","text":"before"}]}}`))
+	saved := s.Snapshot()
+	restored := NewSession("x")
+	restored.Restore(saved)
+	restored.BindProcess("old")
+	if restored.Apply(ev("x", "user/message", 1, `{"source":{"kind":"user"}}`)) {
+		t.Fatal("reopening the same process lost its cursor")
+	}
+	for _, sess := range []*Session{s, restored} {
+		sess.BindProcess("new")
+		sess.Apply(ev("x", "user/message", 1, `{"source":{"kind":"user"}}`))
+		sess.BindProcess("new")
+		if !sess.Apply(ev("x", "assistant/live-chunk", 1.5, `{"turn":1,"step":1,"chunk":{"type":"text-delta","text":"after"}}`)) {
+			t.Fatal("the previous process's completed step suppressed new output")
+		}
+		sess.Apply(ev("x", "assistant/message", 2, `{"turn":1,"step":1,"message":{"content":[{"type":"text","text":"after"}}}`))
+		if kinds(sess) != "assistant,user,assistant" || sess.Entries[0].Text != "before" || sess.Entries[2].Text != "after" || sess.Entries[2].Key == sess.Entries[0].Key {
+			t.Fatalf("resumed entries: %+v", sess.Snapshot())
+		}
+	}
+}
+
 // A turn that ends other than completed says, in the user's words, what
 // happened, as Index and dsh each report it; the service's text stays as
 // the why.
@@ -159,5 +184,28 @@ func TestTurnEndNotice(t *testing.T) {
 		if n := len(s.Entries); n == 0 || s.Entries[n-1].Text != c.want {
 			t.Errorf("%s: got %+v, want %q", c.reason, s.Entries, c.want)
 		}
+	}
+}
+
+func TestCommandExitCodeSnapshot(t *testing.T) {
+	s := NewSession("x")
+	s.Apply(ev("x", "tool/call", 1, `{"callId":"a","name":"bash","arguments":"{}"}`))
+	s.Apply(ev("x", "tool/result", 2, `{"message":{"toolCallId":"a","isError":true,"exitCode":128,"content":[{"type":"text","text":"fatal: Needed a single revision"}]}}`))
+	data, err := json.Marshal(s.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap Snapshot
+	if err = json.Unmarshal(data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	restored := NewSession("x")
+	restored.Restore(snap)
+	if len(restored.Entries) != 1 {
+		t.Fatal(kinds(restored))
+	}
+	e := restored.Entries[0]
+	if !e.IsError || e.ExitCode == nil || *e.ExitCode != 128 || e.Result != "fatal: Needed a single revision" {
+		t.Fatalf("lost result: %+v", e)
 	}
 }

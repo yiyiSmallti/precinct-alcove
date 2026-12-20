@@ -109,7 +109,7 @@ func TestOrgWorkspace(t *testing.T) {
 	_, err = a.OpenWorkspace(ctx, w.ID)
 	if err == nil {
 		err = errors.New("opened without a route")
-	} else if strings.Contains(err.Error(), "belongs to") {
+	} else if strings.Contains(err.Error(), "还没拿到组织的模型通道") {
 		err = nil
 	}
 	if err == nil && personal.SawKey("sk-personal") {
@@ -253,7 +253,7 @@ func TestOrgWorkspace(t *testing.T) {
 		_, err = a.OpenWorkspace(ctx, w.ID)
 		if err == nil {
 			err = errors.New("opened after its owner was uninstalled")
-		} else if strings.Contains(err.Error(), "no longer installed") {
+		} else if strings.Contains(err.Error(), "请重新安装组织插件，或移除这个工作区") {
 			err = nil
 		}
 	}

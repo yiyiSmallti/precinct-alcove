@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
@@ -54,11 +55,7 @@ func (c *claims) load() error {
 
 func (c *claims) save() error {
 	b, _ := json.MarshalIndent(c.m, "", "  ")
-	tmp := c.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, c.path)
+	return fsutil.WriteFile(c.path, b, 0o600)
 }
 
 // runtimeOwner decides whose route the runtime of prof in cwd starts on:

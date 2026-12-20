@@ -8,6 +8,7 @@ import SwiftUI
 struct ChatTab: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @State private var recent = false
     @State private var query = ""
     @State private var draft = ""
     @FocusState private var focused: Bool
@@ -20,11 +21,17 @@ struct ChatTab: View {
                     LinkStatus { nav.push(.pair) }
                     if query.trimmingCharacters(in: .whitespaces).isEmpty {
                         if model.waitingCount > 0 {
-                            WaitingLine(count: model.waitingCount) { nav.tab = .inbox }
+                            WaitingLine(count: model.waitingCount) { nav.showWaiting() }
                                 .padding(.top, 8)
                                 .padding(.bottom, 4)
                         }
-                        threads
+                        Picker("消息列表", selection: $recent) {
+                            Text("按助手").tag(false)
+                            Text("最近会话").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.vertical, 8)
+                        if recent { results } else { threads }
                     } else {
                         results
                     }
@@ -36,14 +43,15 @@ struct ChatTab: View {
             .background(Pc.paper.ignoresSafeArea())
             .navigationTitle("消息")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, prompt: "搜索会话")
+            .searchable(text: $query, prompt: "搜索会话、项目或助手")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { MeButton() }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { nav.startNew(in: nil, kind: nav.target.kind) } label: {
-                        Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
+                    Button { nav.startNew(in: nav.target.workspace, kind: nav.target.kind) } label: {
+                        Text("新会话").font(.subheadline.weight(.semibold))
                     }
-                    .tint(Pc.ink)
+                    .disabled(model.readOnly || !model.online)
+                    .tint(Pc.accent)
                     .accessibilityLabel("新会话")
                     .accessibilityIdentifier("new-task")
                 }
@@ -56,39 +64,71 @@ struct ChatTab: View {
         .onChange(of: nav.chat) { dismissKeyboard() }
     }
 
-    /// One row per agent, Index first.
+    /// One row per agent (Index first), followed by synced desktop bots.
+    @ViewBuilder
     private var threads: some View {
         let agents = model.agentContacts
-        return LazyVStack(spacing: 0) {
+        let bots = model.bots
+        LazyVStack(spacing: 0) {
             ForEach(Array(agents.enumerated()), id: \.element.id) { i, a in
                 AgentThreadRow(agent: a)
                 if i < agents.count - 1 { RowDivider() }
             }
         }
         .padding(.top, 6)
+        if !bots.isEmpty {
+            ListSection(title: "助手", count: bots.count, tone: .quiet)
+                .padding(.top, 14)
+            LazyVStack(spacing: 0) {
+                ForEach(Array(bots.enumerated()), id: \.element.id) { i, b in
+                    BotThreadRow(bot: b)
+                    if i < bots.count - 1 { RowDivider() }
+                }
+            }
+        }
     }
 
-    /// Conversations anywhere whose title or place holds the query.
+    /// Conversations and bots whose title, name, or place holds the query.
     @ViewBuilder
     private var results: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let found = model.recentConversations(limit: .max).filter {
+        let foundBots = q.isEmpty ? [] : model.bots.filter {
+            $0.name.localizedCaseInsensitiveContains(q) || ($0.signature ?? "").localizedCaseInsensitiveContains(q)
+        }
+        let all = model.recentConversations(limit: .max)
+        let found = q.isEmpty ? all : all.filter {
             $0.task.title.localizedCaseInsensitiveContains(q) || model.place($0.workspace).localizedCaseInsensitiveContains(q)
                 || model.agentTitle($0.workspace, $0.task).localizedCaseInsensitiveContains(q)
         }
-        if found.isEmpty {
+        if q.isEmpty && found.isEmpty {
+            EmptyState(symbol: "bubble.left.and.bubble.right", title: "还没有会话",
+                       text: model.readOnly ? "电脑上的会话会同步到这里。" : "在下方输入任务，或点右上角「新会话」。") {}
+                .frame(maxWidth: .infinity)
+                .padding(.top, 40)
+        } else if found.isEmpty && foundBots.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 24)).foregroundStyle(Pc.ink3)
-                Text("没有含「\(q)」的会话").font(.footnote).foregroundStyle(Pc.ink3)
+                Text("没有含「\(q)」的会话或助手").font(.footnote).foregroundStyle(Pc.ink3)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 48)
         } else {
-            ListSection(title: "会话", count: found.count, tone: .quiet)
-            LazyVStack(spacing: 0) {
-                ForEach(found, id: \.task.id) { c in
-                    Button { nav.open(c.workspace, c.task.id) } label: { ChatRow(workspace: c.workspace, task: c.task) }
-                        .buttonStyle(RowPress())
+            if !foundBots.isEmpty {
+                ListSection(title: "助手", count: foundBots.count, tone: .quiet)
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(foundBots.enumerated()), id: \.element.id) { i, b in
+                        BotThreadRow(bot: b)
+                        if i < foundBots.count - 1 { RowDivider() }
+                    }
+                }
+            }
+            if !found.isEmpty {
+                ListSection(title: "会话", count: found.count, tone: .quiet)
+                LazyVStack(spacing: 0) {
+                    ForEach(found, id: \.task.id) { c in
+                        Button { nav.open(c.workspace, c.task.id) } label: { ChatRow(workspace: c.workspace, task: c.task) }
+                            .buttonStyle(RowPress())
+                    }
                 }
             }
         }
@@ -222,9 +262,10 @@ struct ConversationPage: View {
                     .accessibilityHint("会话信息")
                     .accessibilityIdentifier("conversation-header")
                 }
-                // Only when there is a button: an empty item still draws
-                // an empty glass circle. No new conversation here: an agent
-                // keeps one window; new ones start from 消息 or a project.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("会话设置与改动", systemImage: "slider.horizontal.3") { info = true }
+                        .accessibilityIdentifier("conversation-options")
+                }
                 if canToggleTerminal {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showTerminal.toggle() } label: {
@@ -505,5 +546,205 @@ struct CardPress: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Synced Desktop Bots
+
+/// A synced desktop bot's avatar: agent logo for local-agent bots, else
+/// the same stone face the desktop uses.
+struct BotAvatar: View {
+    var bot: BotSummary
+    var size: CGFloat = 50
+
+    private var localAgentKind: String? {
+        if let avatar = bot.avatar, avatar.hasPrefix("agent:") {
+            let kind = String(avatar.dropFirst("agent:".count))
+            return kind.isEmpty ? nil : kind
+        }
+        if bot.source == "local-agent", (bot.avatar ?? "").isEmpty {
+            return bot.id
+        }
+        return nil
+    }
+
+    var body: some View {
+        Group {
+            if let kind = localAgentKind {
+                AgentAvatar(agent: AgentContact(kind: kind, title: bot.name, runtime: nil), size: size)
+            } else {
+                StoneFaceView(face: StoneFace.resolve(avatar: bot.avatar, id: bot.id), size: size)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One row for a synced desktop bot in 消息.
+private struct BotThreadRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    var bot: BotSummary
+
+    var body: some View {
+        let last = model.botMessages[bot.id]?.last
+        let preview: String = {
+            if let t = last?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+            if let sig = bot.signature, !sig.isEmpty { return sig }
+            return "电脑上的助手"
+        }()
+        Button { nav.push(.bot(bot.id)) } label: {
+            HStack(spacing: 12) {
+                BotAvatar(bot: bot, size: 50)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(bot.name).font(.body.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let ts = last?.ts {
+                            Text(When.ago(ts)).font(.caption.monospacedDigit()).foregroundStyle(Pc.ink3)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Text(preview).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if bot.status == "busy" {
+                            StatusChip(text: bot.busy.map { "\($0) 进行中" } ?? "忙碌", tone: .running)
+                        } else if bot.status == "disabled" {
+                            StatusChip(text: "已停用", tone: .quiet)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPress())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("bot-row-\(bot.id)")
+    }
+}
+
+/// Conversation view for a synced desktop bot.
+struct BotChatPage: View {
+    @Environment(AppModel.self) private var model
+    var botID: String
+    @State private var draft = ""
+    @State private var sending = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let bot = model.bot(id: botID)
+        let messages = model.botMessages[botID] ?? []
+        let loading = model.botLoading.contains(botID)
+        let disabled = model.readOnly || !model.online || bot?.status == "disabled"
+
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if let sig = bot?.signature, !sig.isEmpty {
+                        Text(sig)
+                            .font(.footnote)
+                            .foregroundStyle(Pc.ink3)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 8)
+                    }
+                    if loading && messages.isEmpty {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 36)
+                    } else if messages.isEmpty {
+                        Text("还没有对话，发一条消息开始吧")
+                            .font(.footnote)
+                            .foregroundStyle(Pc.ink3)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 36)
+                    } else {
+                        ForEach(messages) { msg in
+                            BotMessageBubble(message: msg)
+                                .id(msg.id)
+                        }
+                    }
+                    Color.clear.frame(height: 1).id("bot-bottom")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Pc.paper.ignoresSafeArea())
+            .onChange(of: messages.count) {
+                withAnimation(.snappy) { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+            }
+            .onAppear {
+                DispatchQueue.main.async { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+            }
+        }
+        .navigationTitle(bot?.name ?? botID)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .safeAreaInset(edge: .bottom) {
+            if !model.readOnly {
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField(bot?.status == "disabled" ? "这个助手已停用" : "给 \(bot?.name ?? "助手") 发消息…", text: $draft, axis: .vertical)
+                        .lineLimit(1...5)
+                        .focused($focused)
+                        .disabled(disabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Pc.well, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    Button {
+                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty, !sending else { return }
+                        draft = ""
+                        sending = true
+                        Task {
+                            _ = await model.sendToBot(botID, text: text)
+                            sending = false
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Pc.onAccent)
+                            .frame(width: 36, height: 36)
+                            .background(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || disabled ? Pc.lineStrong : Pc.accent, in: Circle())
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || disabled || sending)
+                    .accessibilityLabel("发送")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Pc.paper.opacity(0.96))
+            }
+        }
+        .task(id: botID) {
+            await model.loadBotHistory(botID)
+        }
+    }
+}
+
+private struct BotMessageBubble: View {
+    var message: BotMessage
+
+    var body: some View {
+        let isMe = message.from == "me"
+        let text = message.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        HStack {
+            if isMe { Spacer(minLength: 44) }
+            VStack(alignment: isMe ? .trailing : .leading, spacing: 4) {
+                Text(text.isEmpty ? "（卡片消息）" : text)
+                    .font(.body)
+                    .foregroundStyle(isMe ? Pc.onAccent : Pc.ink)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(isMe ? Pc.accent : Pc.well, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                if let ts = message.ts {
+                    Text(When.ago(ts))
+                        .font(.caption2)
+                        .foregroundStyle(Pc.ink3)
+                        .padding(.horizontal, 4)
+                }
+            }
+            if !isMe { Spacer(minLength: 44) }
+        }
     }
 }

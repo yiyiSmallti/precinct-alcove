@@ -36,10 +36,18 @@ struct PairView: View {
     // MARK: the form
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 14) {
             hero
             DesktopPath()
-            QRScanBox(ratio: 1.2, paused: busy) { scanned in
+            HStack {
+                Text("2 · 用手机扫描二维码").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("改用配对码") { typing = true }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .disabled(busy)
+            }
+            QRScanBox(ratio: 1.2, paused: busy || typing) { scanned in
                 code = scanned
                 Task { await pair() }
             }
@@ -79,9 +87,6 @@ struct PairView: View {
                     .overlay(RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous).strokeBorder(Pc.line, lineWidth: 1))
                 }
             }
-            if let error {
-                Banner(tone: .failed, text: error) {}
-            }
         }
         .padding(.horizontal, 20)
         .padding(.top, onboarding ? 28 : 12)
@@ -108,6 +113,7 @@ struct PairView: View {
     @ViewBuilder
     private var bottomBar: some View {
         VStack(spacing: 4) {
+            if let error { Banner(tone: .failed, text: error) {} }
             if let paired {
                 Button("一致，开始使用") {
                     if !onboarding { dismiss() }
@@ -129,7 +135,7 @@ struct PairView: View {
                     if busy {
                         HStack(spacing: 8) { Spinner(size: 16, color: Pc.ink3); Text("正在建立加密连接…") }
                     } else {
-                        Text("配对")
+                        Text("使用配对码连接")
                     }
                 }
                 .buttonStyle(.pcPrimary)
@@ -169,9 +175,12 @@ private struct DesktopPath: View {
                 .foregroundStyle(Pc.accent)
                 .frame(width: 32, height: 32)
                 .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
-            Text("设置 › 设备 › 生成配对码")
-                .font(.subheadline)
-                .foregroundStyle(Pc.ink)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("1 · 在电脑上打开 Alcove").fontWeight(.semibold)
+                Text("设置 › 设备 › 生成配对码")
+            }
+            .font(.subheadline)
+            .foregroundStyle(Pc.ink)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)

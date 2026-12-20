@@ -1,0 +1,33 @@
+---
+import SettingShot from './SettingShot.astro';
+import type { Setting } from '../lib/settings';
+interface Props { name: string; title: string; rows: Setting[] }
+const { title, name, rows } = Astro.props;
+---
+<div class="group">
+  <h3>{title}</h3>
+  <SettingShot name={name} title={title} rows={rows} />
+  <dl>
+    {rows.map(([key,label,body],index)=><div class="row" id={key}>
+      <dt><a href={'#'+key}><b aria-hidden="true">{index+1}</b>{label}</a></dt>
+      <dd><p>{body}</p></dd>
+    </div>)}
+  </dl>
+</div>
+<style>
+  [hidden] { display:none !important; }
+  .row { color:var(--pc-ink-2); }
+  dt,dt a { color:var(--pc-ink); text-decoration:none; }
+  dt a:hover { color:var(--pc-accent); }
+  h3 { margin:var(--shot-gap,36px) 0 14px; color:var(--pc-accent); }
+  .row { padding-block:16px; font-size:15px; scroll-margin-top:var(--shot-offset,14px); }
+  .row+.row { border-top:1px solid var(--pc-line); }
+  .row:target { background:var(--pc-accent-wash); box-shadow:0 0 0 8px var(--pc-accent-wash); border-radius:6px; }
+  dt { font-size:17px; font-weight:600; margin-bottom:4px; }
+  dt a:hover,dt a:focus-visible { text-decoration:underline; }
+  #membership dd p,#private dd p { border-left:3px solid var(--pc-wait); padding-left:14px; }
+  dt a { display:flex; align-items:baseline; gap:12px; }
+  dt b { flex:none; display:grid; place-items:center; width:23px; height:23px; border-radius:50%; background:#0759a0; color:white; font:700 13px/1 system-ui; }
+  dd { margin:0 0 0 35px; }
+  dl { margin:6px 0 0; }
+</style>

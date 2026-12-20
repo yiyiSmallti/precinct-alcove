@@ -123,6 +123,7 @@ func TestDiffLinesKeepTheCodeFont(t *testing.T) {
 	for _, e := range tk.session.Entries {
 		// The turn's work is one folded line over its steps, and a step
 		// opens its own card.
+		tk.open["log:"+e.Key] = true
 		tk.open["fold:"+e.Key] = true
 		tk.open["step:"+e.Key] = true
 	}

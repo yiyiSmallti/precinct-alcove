@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -119,6 +120,8 @@ type Manager struct {
 	allowControl bool
 	listenAddr   string
 	relayAddr    string
+	pairIface    string // the interface pairing codes name; "" for all
+	pairAddr     string // one more address others may reach this device at
 	ln           net.Listener
 	relayClient  *relay.Client
 	binding      *auth.AccountBinding
@@ -139,7 +142,8 @@ type Manager struct {
 	knock knockGate
 
 	// baseCtx is Start's context: what runs until Close (hole punching).
-	baseCtx context.Context
+	baseCtx   context.Context
+	discovery *accountDiscovery
 	// punch is the opt-in hole punching through the signaling service
 	// (signal_client.go).
 	punch punchState
@@ -154,7 +158,9 @@ type notifyItem struct {
 }
 
 type inboundSession struct {
-	peer TrustedPeer
+	// reverse is a controller sharing this inbound stream, guarded by m.mu.
+	reverse *RemoteClient
+	peer    TrustedPeer
 	// closer ends the session: the E2EE tunnel, or a local window's
 	// connection (ServeLocal).
 	closer    io.Closer
@@ -219,9 +225,10 @@ type RemoteClient struct {
 	SafetyNumber string
 	Transport    string // TransportDirect, TransportRelay, TransportPunched or TransportAlcoveRelay
 
-	sc   *meshcrypto.SecureConn
-	rpc  *jsonrpc.Conn
-	done chan struct{}
+	ready chan struct{} // closed after the dialer has persisted trust and registered the client
+	sc    *meshcrypto.SecureConn
+	rpc   *jsonrpc.Conn
+	done  chan struct{}
 }
 
 // Call invokes an RPC method on the remote Alcove over the E2EE tunnel.
@@ -337,7 +344,7 @@ func NewManager(cfg Config) (*Manager, error) {
 		}
 	}
 	m.loadEmailGroup()
-	if cfg.Secrets != nil {
+	if cfg.Secrets != nil && (m.binding == nil || m.binding.Claim.Attestation == nil || !m.binding.Claim.Attestation.Federated) {
 		if sec, err := cfg.Secrets.Get(accountSecretName); err == nil && len(sec) == 32 {
 			m.accountSecret = sec
 		}
@@ -384,6 +391,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.startRelayLocked(ctx, relayAddr)
 	}
 	m.syncPunch()
+	m.syncDiscovery()
 	go m.runEmailGroupRefresh(ctx)
 	return nil
 }
@@ -426,6 +434,7 @@ func (m *Manager) Close() {
 // Configure updates runtime mesh settings (allowControl, relayAddr) dynamically.
 func (m *Manager) Configure(ctx context.Context, allowControl bool, relayAddr string) {
 	m.mu.Lock()
+	controlChanged := m.allowControl != allowControl
 	m.allowControl = allowControl
 	changedRelay := m.relayAddr != relayAddr
 	m.relayAddr = relayAddr
@@ -466,6 +475,9 @@ func (m *Manager) Configure(ctx context.Context, allowControl bool, relayAddr st
 	}
 	// Hole punching registers only while remote control is allowed.
 	m.syncPunch()
+	if changedRelay || controlChanged {
+		m.syncDiscovery()
+	}
 	m.notifyPeersChanged()
 }
 
@@ -508,9 +520,12 @@ func (m *Manager) Fingerprint() string {
 }
 
 // DirectAddrs returns the local addresses other devices can reach directly.
-func (m *Manager) DirectAddrs() []string {
+func (m *Manager) DirectAddrs() []string { return m.directAddrs("") }
+
+// directAddrs is DirectAddrs of one network interface, or of all with "".
+func (m *Manager) directAddrs(only string) []string {
 	m.mu.Lock()
-	ln := m.ln
+	ln, extra := m.ln, m.pairAddr
 	m.mu.Unlock()
 	if ln == nil {
 		return nil
@@ -519,12 +534,21 @@ func (m *Manager) DirectAddrs() []string {
 	if err != nil {
 		return nil
 	}
-	// If bound to a specific non-wildcard address (e.g. 127.0.0.1), advertise only that address.
-	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
-		return []string{net.JoinHostPort(ip.String(), port)}
-	}
 	var out []string
 	seen := map[string]bool{}
+	if extra != "" {
+		// The user's own address comes first: it is the one that works.
+		h, p, err := net.SplitHostPort(extra)
+		if err != nil {
+			h, p = extra, port
+		}
+		seen[net.JoinHostPort(h, p)] = true
+		out = append(out, net.JoinHostPort(h, p))
+	}
+	// If bound to a specific non-wildcard address (e.g. 127.0.0.1), advertise only that address.
+	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
+		return append(out, net.JoinHostPort(ip.String(), port))
+	}
 	add := func(h string) {
 		a := net.JoinHostPort(h, port)
 		if !seen[a] {
@@ -535,7 +559,7 @@ func (m *Manager) DirectAddrs() []string {
 	var v6 []ipv6Cand
 	if ifaces, err := net.Interfaces(); err == nil {
 		for _, iface := range ifaces {
-			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || only != "" && iface.Name != only {
 				continue
 			}
 			addrs, _ := iface.Addrs()
@@ -602,7 +626,7 @@ func (m *Manager) GeneratePairingCode(ttl time.Duration) (string, time.Time, err
 		DeviceName: m.Identity.Device,
 		PublicKey:  pubB64,
 		Token:      tok,
-		Addrs:      m.DirectAddrs(),
+		Addrs:      m.pairingAddrs(),
 		RelayAddr:  relayAddr,
 		Signal:     signal,
 		ExpiresAt:  exp,
@@ -619,6 +643,9 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 	if req.DevicePubKey == "" && len(m.PrivateKey) == ed25519.PrivateKeySize {
 		req.DevicePubKey = base64.StdEncoding.EncodeToString(m.PrivateKey.Public().(ed25519.PublicKey))
 	}
+	// Legacy bindings may still supply a passphrase. New desktop logins
+	// request signed grants, never a reusable provider proof for peers.
+	req.UseAccountIssuer = autoTrust && req.Provider != auth.ProviderEmail && strings.TrimSpace(req.TrustPassphrase) == ""
 	var verified *auth.VerifiedIdentity
 	var err error
 	if usePKCE {
@@ -634,12 +661,8 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 		claim.Attestation = verified.Attestation
 	}
 	acctSec := auth.DeriveAccountSecret(claim.AccountKey, req.TrustPassphrase)
-	hasDeviceAttestation := claim.Provider == auth.ProviderEmail && claim.Attestation != nil
-	if autoTrust && len(acctSec) == 0 && !hasDeviceAttestation {
-		// Require a shared trust passphrase before enabling same-account auto-trust
-		// for reusable OAuth tokens so public account IDs alone can never grant
-		// automatic access or leak tokens to an impersonating peer.
-		autoTrust = false
+	if req.UseAccountIssuer && (claim.Attestation == nil || !claim.Attestation.Federated || len(verified.GroupSecrets) == 0) {
+		return nil, errors.New("认证服务未签发同账号互连凭证")
 	}
 	binding := &auth.AccountBinding{
 		Provider:             verified.Provider,
@@ -671,16 +694,8 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 			_ = m.Secrets.Delete(accountProofName)
 		}
 	}
-	if binding.Provider == auth.ProviderEmail {
+	if binding.Claim.Attestation != nil {
 		m.setEmailGroup(binding.AccountKey, verified.GroupSecrets)
-		if len(verified.GroupSecrets) == 0 {
-			// An older login answer without them: ask now, not tomorrow.
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_ = m.refreshEmailGroup(ctx)
-			}()
-		}
 	} else {
 		m.clearEmailGroup()
 	}
@@ -698,12 +713,18 @@ func (m *Manager) BindAccount(ctx context.Context, req auth.LoginRequest, usePKC
 	}
 	if relayAddr != "" {
 		m.startRelayLocked(context.Background(), relayAddr)
-		if binding.AutoTrustSameAccount {
-			go m.autoPairAfterDelay(2 * time.Second)
-		}
+	}
+	if binding.Provider == auth.ProviderEmail && len(verified.GroupSecrets) == 0 {
+		// An older login answer without them: ask now, not tomorrow.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = m.refreshEmailGroup(ctx)
+		}()
 	}
 	// Register anew, so the account group follows the account.
 	m.reregisterPunch()
+	m.syncDiscovery()
 	m.notifyPeersChanged()
 	return binding, nil
 }
@@ -736,6 +757,7 @@ func (m *Manager) UnbindAccount() error {
 		m.startRelayLocked(context.Background(), relayAddr)
 	}
 	m.reregisterPunch()
+	m.syncDiscovery()
 	m.notifyPeersChanged()
 	return nil
 }
@@ -802,15 +824,6 @@ func (m *Manager) AutoPairAccountPeers(ctx context.Context) int {
 	return paired
 }
 
-func (m *Manager) autoPairAfterDelay(delay time.Duration) {
-	if delay > 0 {
-		time.Sleep(delay)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	_ = m.AutoPairAccountPeers(ctx)
-}
-
 // PairWithCode connects to a remote device using a one-time pairing code,
 // completes E2EE mutual authentication, and saves both sides as trusted peers.
 func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient, error) {
@@ -861,53 +874,23 @@ func (m *Manager) PairWithCode(ctx context.Context, code string) (*RemoteClient,
 // identity account (OIDC/OAuth), verifies its signed account claim inside the
 // E2EE handshake, and saves it as a trusted peer.
 func (m *Manager) PairAccountPeer(ctx context.Context, presence relay.PeerPresence) (*RemoteClient, error) {
-	b := m.AccountBinding()
-	if b == nil {
-		return nil, errors.New("尚未绑定身份账号")
-	}
-	expectedPub, err := base64.StdEncoding.DecodeString(presence.PublicKey)
-	if err != nil || len(expectedPub) != ed25519.PublicKeySize {
-		return nil, errors.New("目标设备公钥无效")
-	}
-	relayAddr := m.RelayAddr()
-	rc, err := m.dialAndHandshake(ctx, presence.DeviceID, presence.Addrs, relayAddr, "", "", ed25519.PublicKey(expectedPub), true)
-	if err != nil {
-		return nil, err
-	}
-	addrs := presence.Addrs
-	if len(rc.sc.Peer().DirectAddrs) > 0 {
-		addrs = rc.sc.Peer().DirectAddrs
-	}
-	peer := makeTrustedPeer(
-		m.PrivateKey.Public().(ed25519.PublicKey),
-		rc.DeviceID,
-		rc.DeviceName,
-		rc.sc.Peer().PublicKey,
-		addrs,
-		relayAddr,
-		b.Provider,
-		b.Display,
-	)
-	_ = m.Peers.ClearRevoked(rc.DeviceID)
-	if err := m.Peers.Upsert(peer); err != nil {
-		_ = rc.Close()
-		return nil, err
-	}
-	if err := m.storeOutbound(rc); err != nil {
-		return nil, err
-	}
-	m.notifyPeersChanged()
-	return rc, nil
+	return m.connectAccount(ctx, m.AccountBinding(), presence, "")
 }
 
 // Connect returns an active E2EE RemoteClient to a trusted peer, establishing
 // one (direct-first, relay-fallback) if not already connected.
 func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, error) {
+	return m.connect(ctx, deviceID, false)
+}
+
+func (m *Manager) connect(ctx context.Context, deviceID string, pluginMessage bool) (*RemoteClient, error) {
 	m.mu.Lock()
 	if existing, ok := m.outbound[deviceID]; ok {
 		m.mu.Unlock()
 		return existing, nil
 	}
+	back := m.reverseCandidateLocked(deviceID)
+	localOnly := m.punch.localOnly
 	fallbackRelay := m.relayAddr
 	m.mu.Unlock()
 
@@ -929,7 +912,21 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	if relayAddr == "" {
 		relayAddr = fallbackRelay
 	}
-	rc, err := m.dialAndHandshake(ctx, peer.DeviceID, peer.DirectAddrs, relayAddr, peer.Signal, "", expectedPub, false)
+	if back != nil {
+		rc, err := m.connectReverse(ctx, back)
+		// Only replace a closed stream. Plugin messages may also use their
+		// usual separate connection when remote control is disabled.
+		var denied *jsonrpc.Error
+		pluginOnly := pluginMessage && errors.As(err, &denied) && denied.Code == -32040
+		if ctx.Err() != nil || (!errors.Is(err, jsonrpc.ErrClosed) && !pluginOnly) {
+			return rc, err
+		}
+	}
+	signal := peer.Signal
+	if localOnly {
+		signal = ""
+	}
+	rc, err := m.dialAndHandshake(ctx, peer.DeviceID, peer.DirectAddrs, relayAddr, signal, "", expectedPub, false)
 	if err != nil {
 		m.mu.Lock()
 		m.lastErr[deviceID] = err.Error()
@@ -955,7 +952,8 @@ func (m *Manager) Connect(ctx context.Context, deviceID string) (*RemoteClient, 
 	return rc, nil
 }
 
-// Disconnect closes an outbound connection to deviceID without revoking trust.
+// Disconnect closes the connection to deviceID without revoking trust.
+// If both directions share this tunnel, they disconnect together.
 func (m *Manager) Disconnect(deviceID string) {
 	m.mu.Lock()
 	rc := m.outbound[deviceID]
@@ -1004,6 +1002,7 @@ func (m *Manager) SetPeerRole(deviceID, role string) error {
 		s.peer.Role = role
 	}
 	m.mu.Unlock()
+	m.NotifyPeer(deviceID, NotifyStateChanged, StateChangedPush{Reason: "peer.role"})
 	m.notifyPeersChanged()
 	return nil
 }
@@ -1080,6 +1079,23 @@ func (m *Manager) NotifyPeerDirect(deviceID, method string, params any) bool {
 	return len(sessions) > 0
 }
 
+// DirectQueueStats returns the maximum send-queue occupancy and capacity across
+// active direct/P2P inbound sessions for deviceID, used by the screen manager's
+// adaptive bitrate controller to detect link congestion without extra round-trips.
+func (m *Manager) DirectQueueStats(deviceID string) (queued, capacity int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.inbound[deviceID] {
+		if s.local || s.transport == TransportDirect || s.transport == TransportPunched {
+			q, c := len(s.notifyCh), cap(s.notifyCh)
+			if c > capacity || (c == capacity && q > queued) {
+				queued, capacity = q, c
+			}
+		}
+	}
+	return queued, capacity
+}
+
 // BroadcastNotificationTo is BroadcastNotification for the connected
 // inbound sessions whose authenticated peer keep accepts only (the
 // organisation's bot lines go to the member's same-account devices).
@@ -1130,7 +1146,7 @@ func (m *Manager) handshakeAuthInfo(withProof bool) (claimRaw, proofClaim json.R
 	c.ProofToken = "" // never transmit reusable OAuth tokens unless explicitly pairing
 	c.ProofClientID = ""
 	claimRaw, _ = json.Marshal(c)
-	if withProof {
+	if withProof && c.Attestation == nil {
 		c.ProofToken = proof.Token
 		c.ProofClientID = proof.ClientID
 		proofClaim, _ = json.Marshal(c)
@@ -1166,16 +1182,17 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 	// on the same account. Device-bound email attestations carry no reusable
 	// credentials and can be verified directly via the issuer's Ed25519 key.
 	b := m.AccountBinding()
-	hasDeviceAttestation := b != nil && b.Provider == auth.ProviderEmail && b.Claim.Attestation != nil
+	hasDeviceAttestation := b != nil && b.Claim.Attestation != nil
 	claimRaw, proofClaim, acctSec := m.handshakeAuthInfo(requireAccountProof)
 	if requireAccountProof && len(acctSec) == 0 && !hasDeviceAttestation {
-		return nil, errors.New("同账号自动信任需要先设置账号互信口令，否则请使用一次性配对码")
+		return nil, errors.New("请重新登录账号以获取设备证明")
 	}
 	local := meshcrypto.LocalPeer{
 		DeviceID:      m.Identity.ID,
 		DeviceName:    m.Identity.Device,
 		PrivateKey:    m.PrivateKey,
 		PairToken:     pairToken,
+		ReverseRPC:    true,
 		AuthClaim:     claimRaw,
 		ProofClaim:    proofClaim,
 		DirectAddrs:   m.DirectAddrs(),
@@ -1192,18 +1209,18 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 			return errors.New("remote device public key fingerprint mismatch (possible MITM)")
 		}
 		if requireAccountProof {
-			if hasDeviceAttestation && len(acctSec) == 0 {
+			if hasDeviceAttestation && (b.Claim.Attestation.Federated || len(acctSec) == 0) {
 				// The server's claim comes with its final ack; the
 				// authorizer runs again once it is there.
 				if peer.AuthClaimPending {
 					return nil
 				}
 				var rc auth.SignedAccountClaim
-				if err := json.Unmarshal(peer.AuthClaim, &rc); err != nil {
-					return errors.New("target device missing signed email attestation")
+				if err := json.Unmarshal(peer.AuthClaim, &rc); err != nil || rc.Attestation == nil || rc.Attestation.Federated != b.Claim.Attestation.Federated {
+					return errors.New("target device missing signed account attestation")
 				}
 				if err := auth.VerifyClaimOwnership(ctx, rc, peer.DeviceID, peer.PublicKey, b.AccountKey); err != nil {
-					return fmt.Errorf("target device email attestation rejected: %w", err)
+					return fmt.Errorf("target device account attestation rejected: %w", err)
 				}
 				return nil
 			}
@@ -1276,7 +1293,22 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		}
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, 8*time.Second)
 		s, err := handshakeOne(attemptCtx, r.conn)
+		timedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
 		attemptCancel()
+		// QUIC can finish opening while its stream still fails to carry
+		// the encrypted handshake. Only a transport timeout may switch
+		// paths here. Never replay a pairing token or retry a denial.
+		if err != nil && timedOut && ctx.Err() == nil && r.transport == TransportPunched && pairToken == "" {
+			raw, relayErr := m.relayDial(ctx, signalURL, expectedPub)
+			if relayErr != nil {
+				lastErr = relayErr
+				return
+			}
+			relayCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			s, err = handshakeOne(relayCtx, raw)
+			cancel()
+			r.transport = TransportAlcoveRelay
+		}
 		if err != nil {
 			lastErr = err
 			return
@@ -1367,8 +1399,27 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		return nil, lastErr
 	}
 
+	rc := remoteClient(sc, transport)
+	h := &desktopHandler{clientNotifyHandler: clientNotifyHandler{m: m, deviceID: rc.DeviceID}, rc: rc}
+	rc.rpc = jsonrpc.New(sc, sc, h)
+	rc.ready = make(chan struct{})
+	go func() {
+		_ = rc.rpc.Serve(context.Background())
+		_ = sc.Close()
+		m.mu.Lock()
+		reverse := h.reverse
+		m.mu.Unlock()
+		if reverse != nil {
+			m.finishInbound(reverse)
+		}
+		m.finishOutbound(rc)
+	}()
+	return rc, nil
+}
+
+func remoteClient(sc *meshcrypto.SecureConn, transport string) *RemoteClient {
 	peerInfo := sc.Peer()
-	rc := &RemoteClient{
+	return &RemoteClient{
 		DeviceID:     peerInfo.DeviceID,
 		DeviceName:   peerInfo.DeviceName,
 		Fingerprint:  peerInfo.Fingerprint,
@@ -1377,42 +1428,39 @@ func (m *Manager) dialAndHandshake(ctx context.Context, targetDeviceID string, d
 		sc:           sc,
 		done:         make(chan struct{}),
 	}
-	rc.rpc = jsonrpc.New(sc, sc, clientNotifyHandler{m: m, deviceID: peerInfo.DeviceID})
-	go func() {
-		_ = rc.rpc.Serve(context.Background())
-		_ = sc.Close()
-		m.mu.Lock()
-		cur, ok := m.outbound[rc.DeviceID]
-		if ok && cur == rc {
-			delete(m.outbound, rc.DeviceID)
-		}
-		// A newer connection to the device took this one's place (two
-		// Connects at once, the later one stored last): the device is still
-		// connected, through it.
-		replaced := ok && cur != rc
-		m.mu.Unlock()
-		// Done is closed before the disconnect is reported, so a consumer
-		// that has seen the disconnect callback can rely on rc.Done(). The
-		// callbacks are read before that, as they were before Done closed.
-		onConnected, onPeersChanged := m.OnPeerConnected, m.OnPeersChanged
-		close(rc.done)
-		if replaced {
-			if onPeersChanged != nil {
-				onPeersChanged()
-			}
-			return
-		}
-		if m.HostPeerConnected != nil {
-			m.HostPeerConnected(rc.DeviceID, false)
-		}
-		if onConnected != nil {
-			onConnected(rc.DeviceID, rc.Transport, false)
-		}
+}
+
+func (m *Manager) finishOutbound(rc *RemoteClient) {
+	m.mu.Lock()
+	cur, ok := m.outbound[rc.DeviceID]
+	if ok && cur == rc {
+		delete(m.outbound, rc.DeviceID)
+	}
+	// A newer connection to the device took this one's place (two
+	// Connects at once, the later one stored last): the device is still
+	// connected, through it.
+	replaced := ok && cur != rc
+	m.mu.Unlock()
+	// Done is closed before the disconnect is reported, so a consumer
+	// that has seen the disconnect callback can rely on rc.Done(). The
+	// callbacks are read before that, as they were before Done closed.
+	onConnected, onPeersChanged := m.OnPeerConnected, m.OnPeersChanged
+	close(rc.done)
+	if replaced {
 		if onPeersChanged != nil {
 			onPeersChanged()
 		}
-	}()
-	return rc, nil
+		return
+	}
+	if m.HostPeerConnected != nil {
+		m.HostPeerConnected(rc.DeviceID, false)
+	}
+	if onConnected != nil {
+		onConnected(rc.DeviceID, rc.Transport, false)
+	}
+	if onPeersChanged != nil {
+		onPeersChanged()
+	}
 }
 
 // errNoLongerTrusted is returned when a connection finished its handshake
@@ -1448,18 +1496,23 @@ func (m *Manager) store(rc *RemoteClient, keepExisting bool) (*RemoteClient, err
 	}
 	old := m.outbound[rc.DeviceID]
 	m.outbound[rc.DeviceID] = rc
+	close(rc.ready)
 	delete(m.lastErr, rc.DeviceID)
 	m.mu.Unlock()
 	if old != nil && old != rc {
 		_ = old.Close()
 	}
+	m.reportConnected(rc)
+	return rc, nil
+}
+
+func (m *Manager) reportConnected(rc *RemoteClient) {
 	if m.HostPeerConnected != nil {
 		m.HostPeerConnected(rc.DeviceID, true)
 	}
 	if m.OnPeerConnected != nil {
 		m.OnPeerConnected(rc.DeviceID, rc.Transport, true)
 	}
-	return rc, nil
 }
 
 // stillTrustedLocked reports whether deviceID is currently in the trust store
@@ -1638,31 +1691,40 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	// The device list shows who is controlling this device right now.
 	m.notifyPeersChanged()
 
-	defer func() {
-		close(sess.done)
-		m.mu.Lock()
-		list := m.inbound[authorizedPeer.DeviceID]
-		for i, s := range list {
-			if s == sess {
-				m.inbound[authorizedPeer.DeviceID] = append(list[:i], list[i+1:]...)
-				break
-			}
-		}
-		if len(m.inbound[authorizedPeer.DeviceID]) == 0 {
-			delete(m.inbound, authorizedPeer.DeviceID)
-		}
-		onClosed := m.OnInboundClosed
-		m.mu.Unlock()
-		_ = sc.Close()
-		// Only this session's: a newer one of the peer may have come and
-		// subscribed meanwhile.
-		if onClosed != nil {
-			onClosed(authorizedPeer.DeviceID, sess.rpc.ID())
-		}
-		m.notifyPeersChanged()
-	}()
-
+	// A newly online computer found us. Open the return direction now,
+	// without waiting for the next directory refresh.
+	if sc.Peer().ReverseRPC && !rec.ControllerOnly {
+		m.autoReverse(sess)
+	}
 	_ = sess.rpc.Serve(ctx)
+	m.finishInbound(sess)
+}
+
+func (m *Manager) finishInbound(sess *inboundSession) {
+	close(sess.done)
+	m.mu.Lock()
+	id := sess.peer.DeviceID
+	list := m.inbound[id]
+	for i, s := range list {
+		if s == sess {
+			m.inbound[id] = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(m.inbound[id]) == 0 {
+		delete(m.inbound, id)
+	}
+	onClosed, reverse := m.OnInboundClosed, sess.reverse
+	m.mu.Unlock()
+	_ = sess.close()
+	if reverse != nil {
+		m.finishOutbound(reverse)
+	}
+	// Only this session's subscriptions, even if a newer one has started.
+	if onClosed != nil {
+		onClosed(id, sess.rpc.ID())
+	}
+	m.notifyPeersChanged()
 }
 
 func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.RemotePeer) (TrustedPeer, error) {
@@ -1718,12 +1780,10 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 
 	// 3. Same bound identity account (OIDC/OAuth or Email OTP device attestation)
 	//    with AutoTrustSameAccount enabled. Explicitly revoked peers cannot
-	//    silently rejoin. OAuth/OIDC peers must prove both AccountSecret HMAC
-	//    and IdP ownership; Email OTP peers present a device-bound Ed25519
-	//    attestation signed by the email auth issuer.
-	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && len(remote.AuthClaim) > 0 {
-		emailAttestEligible := b.Provider == auth.ProviderEmail && b.Claim.Attestation != nil
-		if remote.AccountVerified || emailAttestEligible {
+	//    silently rejoin. New logins present issuer-signed device proofs.
+	//    Legacy OAuth peers need both the account HMAC and IdP ownership.
+	if b := m.AccountBinding(); b != nil && b.AutoTrustSameAccount && m.AllowControl() && len(remote.AuthClaim) > 0 {
+		if remote.AccountVerified || b.Claim.Attestation != nil {
 			if m.Peers.IsRevoked(remote.DeviceID) {
 				return TrustedPeer{}, errors.New("device trust was revoked; re-pair explicitly to restore access")
 			}
@@ -1731,7 +1791,10 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 			if err := json.Unmarshal(remote.AuthClaim, &claim); err == nil && claim.Voucher != nil {
 				return m.acceptVouched(remote, claim, b)
 			} else if err == nil {
-				if !remote.AccountVerified && (claim.Provider != auth.ProviderEmail || claim.Attestation == nil) {
+				if b.Claim.Attestation != nil && (claim.Attestation == nil || claim.Attestation.Federated != b.Claim.Attestation.Federated) {
+					return TrustedPeer{}, errors.New("account device attestation required")
+				}
+				if !remote.AccountVerified && claim.Attestation == nil {
 					return TrustedPeer{}, errors.New("account claim requires zero-knowledge account proof")
 				}
 				if err := auth.VerifyClaimOwnership(ctx, claim, remote.DeviceID, remote.PublicKey, b.AccountKey); err != nil {
@@ -1749,11 +1812,12 @@ func (m *Manager) authorizeInbound(ctx context.Context, remote meshcrypto.Remote
 						claim.Display,
 					)
 					peer.ControllerOnly = remote.Controller
-					if err := m.Peers.Upsert(peer); err != nil {
+					saved, err := m.saveAccountPeer(ctx, b, peer)
+					if err != nil {
 						return TrustedPeer{}, err
 					}
 					m.notifyPeersChanged()
-					return peer, nil
+					return saved, nil
 				}
 			}
 		}
@@ -1803,7 +1867,18 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	return h.m.Handler.HandleRemoteRequest(ctx, peer, method, params)
 }
 
-func (h *inboundHandler) Notify(string, json.RawMessage) {}
+// InOrder keeps a remote desktop's clicks and keys in the order they were made.
+func (h *inboundHandler) InOrder(method string) bool { return method == MethodScreenInput }
+
+func (h *inboundHandler) Notify(method string, params json.RawMessage) {
+	h.m.mu.Lock()
+	rc := h.sess.reverse
+	active := rc != nil && h.m.outbound[rc.DeviceID] == rc
+	h.m.mu.Unlock()
+	if active {
+		clientNotifyHandler{m: h.m, deviceID: rc.DeviceID}.Notify(method, params)
+	}
+}
 
 type clientNotifyHandler struct {
 	m        *Manager

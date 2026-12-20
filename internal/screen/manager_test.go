@@ -56,3 +56,41 @@ func TestPermissionSettingsURL(t *testing.T) {
 		t.Fatalf("unexpected fallback url: %s", got)
 	}
 }
+
+func TestABRControllerAIMD(t *testing.T) {
+	abr := newABRController(8000)
+
+	// Clear link: first tick holds, second tick ramps up +25% (8000 -> 10000).
+	if kbps, changed := abr.step(0, 128); changed || kbps != 8000 {
+		t.Fatalf("tick 1 clear: got (%d, %v), want (8000, false)", kbps, changed)
+	}
+	if kbps, changed := abr.step(2, 128); !changed || kbps != 10000 {
+		t.Fatalf("tick 2 clear: got (%d, %v), want (10000, true)", kbps, changed)
+	}
+
+	// Moderate congestion (>=25%): backs off 30% (10000 -> 7000).
+	if kbps, changed := abr.step(32, 128); !changed || kbps != 7000 {
+		t.Fatalf("moderate congestion: got (%d, %v), want (7000, true)", kbps, changed)
+	}
+
+	// Severe congestion (>=50%): halves bitrate (7000 -> 3500).
+	if kbps, changed := abr.step(64, 128); !changed || kbps != 3500 {
+		t.Fatalf("severe congestion: got (%d, %v), want (3500, true)", kbps, changed)
+	}
+
+	// Repeated severe congestion floors at abrMinKbps (500).
+	for i := 0; i < 10; i++ {
+		abr.step(100, 128)
+	}
+	if abr.kbps != abrMinKbps {
+		t.Fatalf("floor: got %d, want %d", abr.kbps, abrMinKbps)
+	}
+
+	// Sustained clear link ramps smoothly above the old 12 Mbps cap.
+	for i := 0; i < 40; i++ {
+		abr.step(0, 128)
+	}
+	if abr.kbps <= 12000 {
+		t.Fatalf("expected uncapped ramp above 12000 kbps, got %d", abr.kbps)
+	}
+}

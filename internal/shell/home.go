@@ -13,19 +13,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// A workspace's home is where a new task starts: the question, and the
-// composer at the foot, where a task's composer is, so that sending the
-// first message changes the page over it and not the composer. Its tasks
-// are in the sidebar, not repeated here; the workspace's files are in a
-// panel on the right that folds away. Where the workspace is, whose it is and the
-// model show in the title bar and the composer; the title bar's 更多 opens
-// an organization workspace's pages from its owner plugin (sync, cloud
-// runs) and removes the workspace.
+// New tasks choose their workspace in the composer. The header keeps
+// the actions for the selected project.
 
 // panelState is the state of the file tree.
 type panelState struct {
@@ -34,7 +30,7 @@ type panelState struct {
 }
 
 type dirListing struct {
-	entries []os.DirEntry
+	entries []fileops.Entry
 	err     string
 	loading bool // read for the first time: nothing to show yet
 	reading bool // being read, the first time or again
@@ -43,73 +39,171 @@ type dirListing struct {
 
 // homeView is the workspace's home.
 func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
-	t := c.Theme()
 	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
-	name := v.ws.Name
-	if v.ws.ID == s.scratchID {
-		name = "默认文件夹"
-	}
+	// The question under the bar is this page's title, so the bar names
+	// nothing and draws no rule between the two.
 	topBar(c, pal, func() {
-		if v.ws.ID == s.scratchID {
-			ui.Icon(c, icHome).Size(16, 16).TextColor(t.TextMuted)
-		} else {
-			wsTile(c, pal, initial(name), 22)
-		}
-		// The folder is the workspace's name; its path is for the curious.
-		ui.Text(c, name).FontSize(14).Bold().SingleLine().Shrink(0).Tooltip(shortDir(v.ws.Dir))
-		if v.ws.OwnerName() != workspace.Personal {
-			tag(c, pal, "组织")
-		}
 		ui.Spacer(c)
+		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
-	})
+	}).BorderWidth(0)
 	s.sideColumn(c, pal, v, nil, func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			scrollFading(c, pal, nil, func() {
-				ui.Column(c).Padding(44, 32, 28).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Width(720).MaxWidthPercent(100).Gap(24).Children(func() {
-						ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(8, 0, 4).Children(func() {
-							display(c, pal, "要做什么？", 32)
-							where := "在「" + name + "」里"
-							who := "Alcove 会"
-							if ct, ok := s.draftBot(v); ok {
-								who = "「" + ct.Name + "」会"
-							}
-							ui.Text(c, "描述一个任务，"+who+where+"完成，越界前先问你。").FontSize(14).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(600).LineHeight(1.5)
-							s.assigneePicker(c, pal, v)
-							s.waitingHere(c, pal, v)
-						})
+		body := func() { s.homeBody(c, pal, v, s.wsName(v.ws), as, qs) }
+		if !s.projectOverviewDocked(c, v) {
+			ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(body)
+			return
+		}
+		s.paneDock(c, pal, "project-overview", &v.homeSide.width, paneOwn(v.homeSide.width), body, func() {
+			s.projectOverviewPane(c, pal, v)
+		})
+	})
+}
+
+// homeBody is the home page's question, box and ways to start: one column
+// on one left edge, from the top of the page down.
+func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as []*approval, qs []*question) {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).Padding(12, 32, 32).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(12).Children(func() {
+					ui.Column(c).Gap(8).Padding(0, 0, 8).Children(func() {
+						serifTitle(c, tx("要做什么？"), titleHero)
+						description := fmt.Sprintf(tx("描述一个任务，Alcove 会在「%s」里完成；要动文件夹外的东西会先问你。"), name)
+						if ct, ok := s.draftBot(v); ok {
+							description = fmt.Sprintf(tx("描述一个任务，「%s」会在「%s」里完成；要动文件夹外的东西会先问你。"), ct.Name, name)
+						}
+						openingBody(c, description).MaxWidth(pal.chatW())
 					})
-				})
-			})
-			ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Width(720).MaxWidthPercent(100).Gap(8).Children(func() {
 					s.homeLayerCompactCard(c, pal, v)
-					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal {
+					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) && !s.nativeModel(v, nil) {
 						s.credentialHint(c, pal)
 					}
 					if v.err != "" {
-						errorNote(c, v.err)
+						s.errorCard(c, pal, "err:new:"+v.ws.ID, failureOf(v.err), nil)
 					}
 					for _, a := range as {
-						s.approvalCard(c, pal, v, a)
+						s.approvalCard(c, pal, v, a, nil)
 					}
 					for _, q := range qs {
-						s.questionCard(c, pal, v, q)
+						s.questionCard(c, pal, v, q, nil)
 					}
 					s.layerFirstOpenHint(c, v)
+					s.orgDraftWriteLine(c, pal, v)
 					s.sessionNotice(c, v)
-					s.composer(c, pal, v, nil, &v.draft, "例如：把 data/ 下的报表汇总成季度报告", 3, v.handing, func(text string) {
+					s.worktreeHint(c, pal, v)
+					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, tx("例如：把 data/ 下的报表汇总成季度报告"), 3, v.handing, func(text string) {
 						if ct, ok := s.draftBot(v); ok {
 							s.handToBot(v, ct, text)
 							return
 						}
-						s.send(v, nil, text)
+						s.sendComposer(v, nil, text)
 					}, nil)
+					s.waitingHere(c, pal, v)
+					s.homeStarts(c, pal, v)
+					s.homeRecent(c, pal, v)
 				})
 			})
+		})
+	})
+}
+
+// homeRecentN is how many of the project's tasks its home lists.
+const homeRecentN = 4
+
+// homeRecent is the project's latest tasks under the box, the last touched
+// first, each with how it stands and when: the way back into the work from
+// the page one lands on, in the room the box leaves. A project with no
+// tasks shows nothing.
+func (s *Shell) homeRecent(c *ui.Context, pal *palette, v *wsView) {
+	if !s.scope.includes(v.ws) {
+		return
+	}
+	// What the sidebar folds away (a status group put away) stays away
+	// here too.
+	var list []*taskView
+	for _, tk := range ordered(v) {
+		if s.settings.SidebarGTD && s.statusCollapsed(s.sidebarSession(v, tk).group()) {
+			continue
+		}
+		list = append(list, tk)
+	}
+	if len(list) == 0 {
+		return
+	}
+	touched := func(tk *taskView) time.Time {
+		if tk.meta.UpdatedAt.After(tk.meta.CreatedAt) {
+			return tk.meta.UpdatedAt
+		}
+		return tk.meta.CreatedAt
+	}
+	sort.SliceStable(list, func(i, j int) bool { return touched(list[i]).After(touched(list[j])) })
+	list = list[:min(len(list), homeRecentN)]
+	t := c.Theme()
+	project := s.wsName(v.ws)
+	ui.Column(c).Key("recent").Gap(4).Padding(12, 0, 0).Children(func() {
+		heading(c, tx("最近的任务"), titlePage)
+		ui.Column(c).Children(func() {
+			for i, tk := range list {
+				row := s.sidebarSession(v, tk)
+				title := taskTitle(tk)
+				// No room at the left: the marks stand on the page's one edge.
+				r := lineRow(c, pal, "recent:"+tk.meta.ID, i == 0).Padding(4, 4, 4, 0).
+					Cursor(ui.CursorPointer).Focusable().Label(tx("打开「") + title + "」")
+				r.Children(func() {
+					stateMarkTip(c, pal, row.status.mark, tx(row.status.word))
+					ui.Text(c, title).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, project).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(recentProjectW).Shrink(0)
+					ui.Text(c, when(touched(tk))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").
+						SingleLine().Width(recentTimeW).TextAlign(ui.End).Shrink(0)
+					ui.Icon(c, icForward).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+				})
+				if r.Clicked() {
+					s.openTask(v, tk.meta.ID)
+				}
+			}
+		})
+	})
+}
+
+// The columns at the end of a recent task's row: the widest a project's name
+// gets before it is cut, and the time's, fixed so the names line up.
+const (
+	recentProjectW float32 = 160
+	recentTimeW    float32 = 80
+)
+
+func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
+	starts := s.suggestStarts(v.ws, s.nowT())
+	if len(starts) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Column(c).Key("starts").Gap(8).Padding(4, 0, 0).Children(func() {
+		ui.Text(c, tx("你可能想做")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted)
+		ui.Row(c).Gap(8).Wrap().Children(func() {
+			for _, item := range starts {
+				b := chipButton(c, pal, "start:"+item.ws+":"+item.label, item.label, false).Height(btnM.h).Padding(0, 12)
+				b.Children(func() {
+					ui.Text(c, item.label).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(300).Tooltip(item.reason + "\n" + item.prompt)
+				})
+				if b.Clicked() {
+					dst := v
+					if item.ws != v.ws.ID {
+						dst = s.view(item.ws)
+						if dst == nil {
+							continue
+						}
+						s.newTask(item.ws)
+					}
+					text := item.prompt
+					if strings.TrimSpace(dst.draft) != "" {
+						text = strings.TrimRight(dst.draft, "\n") + "\n\n" + text
+					}
+					setDraft(&dst.draft, text)
+				}
+			}
 		})
 	})
 }
@@ -128,40 +222,6 @@ func (s *Shell) draftBot(v *wsView) (app.Contact, bool) {
 	return app.Contact{}, false
 }
 
-// assigneePicker is, on the new-task page, who takes the task: Index, who
-// runs it here herself (or hands it on), or one of the bots, whose card is
-// bound to this workspace.
-func (s *Shell) assigneePicker(c *ui.Context, pal *palette, v *wsView) {
-	others := s.otherContacts()
-	if len(others) == 0 {
-		return
-	}
-	cur, _ := s.draftBot(v)
-	ui.Row(c).Key("assignee").Margin(8, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Justify(ui.Center).Children(func() {
-		ui.Text(c, "交给").FontSize(12.5).TextColor(c.Theme().TextMuted)
-		b := chipButton(c, pal, "assignee:index", "交给「"+s.agentName()+"」", cur.ID == "")
-		b.Children(func() {
-			avatar(c, s.indexFace(), 16)
-			ui.Text(c, s.agentName()).FontSize(12.5).SingleLine()
-		})
-		if b.Clicked() {
-			v.draftBot = ""
-		}
-		for _, ct := range others {
-			ct := ct
-			key := ct.Home + "/" + ct.ID
-			b := chipButton(c, pal, "assignee:"+key, "交给「"+ct.Name+"」", v.draftBot == key && cur.ID != "")
-			b.Children(func() {
-				s.botFace(c, ct, 16)
-				ui.Text(c, ct.Name).FontSize(12.5).SingleLine()
-			})
-			if b.Clicked() {
-				v.draftBot = key
-			}
-		}
-	})
-}
-
 // handToBot gives the new task to a bot: a card bound to this workspace,
 // the first line its title and the words its body; the bot's page then
 // shows its conversation and the card in its hands.
@@ -172,7 +232,7 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 	}
 	if v.handing {
 		if v.draft == "" {
-			v.draft = text // the box cleared it; keep it for after
+			setDraft(&v.draft, text) // the box cleared it; keep it for after
 		}
 		return
 	}
@@ -187,9 +247,9 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 		s.post(func() {
 			v.handing = false
 			if err != nil {
-				v.err = "没交给「" + ct.Name + "」：" + err.Error()
+				v.err = tx("没交给「") + ct.Name + "」：" + err.Error()
 				if v.draft == "" {
-					v.draft = text
+					setDraft(&v.draft, text)
 				}
 				return
 			}
@@ -198,36 +258,39 @@ func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
 	}()
 }
 
-// waitingHere is, on the new-task page, the workspace's tasks that wait
-// on the user, as one line that opens the first: what is here to pick up
-// before starting anew.
+// waitingHere is, on the new-task page, what of the workspace waits on the
+// user, as one line under the box that opens the most pressing: what is here
+// to pick up before starting anew. It counts as 看板's badge counts (waitSum), only
+// this workspace's part of it, in its one colour: a task that waits on the
+// user's answer is named with its word; anything else, a failed run among
+// it, is 待处理's count, and the row it opens says how bad it is.
 func (s *Shell) waitingHere(c *ui.Context, pal *palette, v *wsView) {
-	var first *taskView
-	n := 0
-	for _, tk := range ordered(v) {
-		if v.waiting(tk) {
-			if first == nil {
-				first = tk
-			}
-			n++
-		}
-	}
-	if first == nil {
+	sum := s.waitingSummary(v.ws.ID)
+	first := sum.first.session
+	if sum.n == 0 || first == nil {
 		return
 	}
-	label := "「" + clipRunes(taskTitle(first), 24) + "」等你" + v.waitWord(first)
-	if n > 1 {
-		label = fmt.Sprintf("%d 个任务等你处理，先看「%s」", n, clipRunes(taskTitle(first), 18))
+	label := fmt.Sprintf(tx("待处理 %d 件，先看「%s」"), sum.n, clipRunes(taskTitle(first), 18))
+	if st, ok := s.statusOf(v, first); ok && sum.n == 1 && st.mark == markWait {
+		label = "「" + clipRunes(taskTitle(first), 24) + "」" + tx(st.word)
 	}
-	b := chipButton(c, pal, "waiting-here", label, false).Margin(4, 0, 0).Background(pal.waiting.Alpha(0.1))
-	b.Gap(8)
+	ink := inkOn(c.Theme(), pal.waiting, pal.waitFill.Over(pal.content))
+	b := ui.Row(c).Key("waiting-here").MinHeight(pal.boardRowH).Padding(4, 12).Gap(8).AlignItems(ui.Center).Radius(radL).
+		Background(pal.waitFill).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	if b.Hovered() {
+		b.Background(pal.hover.Over(pal.waitFill))
+	}
 	b.Children(func() {
 		stateMark(c, pal, markWait)
-		ui.Text(c, label).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
-		ui.Icon(c, icForward).Size(12, 12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Icon(c, icForward).Size(14, 14).TextColor(ink).Shrink(0)
 	})
 	if b.Clicked() {
-		s.openTask(v, first.meta.ID)
+		if sum.first.open != nil {
+			sum.first.open()
+		} else {
+			s.openTask(v, first.meta.ID)
+		}
 	}
 }
 
@@ -243,25 +306,30 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 	}
 	hasLayers := v.layer.checked && v.layer.info.Eligible && v.layer.info.Initialized
 	removable := v.ws.ID != s.scratchID
-	if len(pages) == 0 && !hasLayers && !removable {
+	hasDir := !s.isRemote() && v.ws.Dir != ""
+	own := owner == workspace.Personal
+	if len(pages) == 0 && !hasLayers && !removable && !hasDir && !own {
 		return
 	}
-	iconButton(c, pal, icMore, "更多", false).PopoverMenuButton(func(m *ui.Menu) {
+	iconButton(c, pal, icMore, tx("更多"), false).PopoverMenuButton(func(m *ui.Menu) {
+		if hasDir && m.Item(tx("Git 历史")).Chosen() {
+			s.openGitHistory(v, nil)
+		}
 		for _, ct := range pages {
 			var pg struct {
 				Title string `json:"title"`
 			}
 			if json.Unmarshal(ct.Raw, &pg) != nil || pg.Title == "" {
-				pg.Title = "设置"
+				pg.Title = tx("设置")
 			}
-			if m.Item(displayName(owner) + " · " + pg.Title).Chosen() {
+			if m.Item(s.packageTitle(owner) + " · " + pg.Title).Chosen() {
 				s.page = pageView + owner + "#" + ct.ID
 			}
 		}
 		if hasLayers {
-			label := "清理会话层…"
+			label := tx("清理会话层…")
 			if v.layer.spaceLoaded {
-				label = "清理会话层（占用 " + formatBytes(v.layer.space) + "）…"
+				label = tx("清理会话层（占用 ") + formatBytes(v.layer.space) + "）…"
 			}
 			if m.Item(label).Disabled(v.layer.compacting).Chosen() {
 				v.layer.confirm = true
@@ -269,8 +337,13 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 				v.layer.compactNote = ""
 			}
 		}
-		if removable && m.Item("移除工作区").Chosen() {
-			s.removeWorkspaceUndoable(v)
+		s.gitMenu(m, v, nil)
+		s.projectMuteMenu(m, v.ws.ID, s.wsName(v.ws))
+		if own && m.Item(tx("项目设置")).Chosen() {
+			s.openProjectSettings(v.ws.ID)
+		}
+		if removable && m.Item(tx("移除工作区")).Chosen() {
+			s.askRemoveWorkspace(v)
 		}
 	})
 }
@@ -278,88 +351,19 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 // credentialHint asks for a model credential before the first task.
 func (s *Shell) credentialHint(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	cardBox(c, pal, cardPlain).Gap(12).Padding(12, 12).AlignItems(ui.Center).Background(t.Accent.Alpha(0.07).Over(pal.content)).Border(1, t.Accent.Alpha(0.2)).Children(func() {
-		ui.Icon(c, icAlert).Size(16, 16).TextColor(t.Accent)
-		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, "还没有模型凭据").FontSize(13).FontWeight(600)
-			ui.Text(c, "添加一个模型 API key 后才能执行任务。").FontSize(12.5).TextColor(t.TextMuted)
+	ui.Row(c).Gap(12).Padding(8, 12).AlignItems(ui.Center).Radius(radL).Background(pal.waitFill).Children(func() {
+		ui.Column(c).Gap(2).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Text(c, tx("还没有模型凭据")).FontSize(13).FontWeight(600)
+			ui.Text(c, tx("添加一个模型 API 密钥后才能执行任务。")).FontSize(12.5).TextColor(t.TextMuted).Wrap()
 		})
-		if button(c, btnSecondary, "去添加").Clicked() {
+		if button(c, btnSecondary, tx("去添加")).Clicked() {
 			s.page, s.prefs.tab = PageSettings, tabModel
 		}
 	})
 }
 
-func (s *Shell) dirRows(c *ui.Context, pal *palette, ws, dir string, depth int) {
-	t := c.Theme()
-	l := s.listing(dir)
-	indent := float32(8 + depth*16)
-	switch {
-	case l.loading:
-		ui.Row(c).Padding(4, indent).Children(func() { ui.Spinner(c).Size(12, 12) })
-		return
-	case l.err != "":
-		ui.Text(c, l.err).FontSize(12).TextColor(t.Danger).Padding(4, indent)
-		return
-	case len(l.entries) == 0 && depth == 0:
-		ui.Text(c, "文件夹是空的。").FontSize(12.5).TextColor(t.TextMuted).Padding(8, 8)
-		return
-	}
-	for _, e := range l.entries {
-		path := filepath.Join(dir, e.Name())
-		isDir := e.IsDir()
-		open := s.panels.open[path]
-		r := ui.Row(c).Key(path).Height(28).Gap(8).Padding(0, 8, 0, indent).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(e.Name()).Transition(fade)
-		switch {
-		case s.selectedFile(ws) == path:
-			r.Background(pal.selected)
-		case r.Hovered():
-			r.Background(pal.hover)
-		}
-		r.Children(func() {
-			ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
-				if isDir {
-					arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
-					target := float32(-90)
-					if open {
-						target = 0
-					}
-					arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-				}
-			})
-			ic, col := icFile, t.TextMuted
-			if isDir {
-				ic, col = icFolder, t.Accent.Alpha(0.8)
-			}
-			ui.Icon(c, ic).Size(14, 14).TextColor(col)
-			ui.Text(c, e.Name()).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-		})
-		if r.Clicked() {
-			if isDir {
-				if s.panels.open == nil {
-					s.panels.open = map[string]bool{}
-				}
-				s.panels.open[path] = !open
-			} else {
-				mv := s.views[ws]
-				if mv != nil && s.askUnsaved(mv, path) {
-					return
-				}
-				if mv != nil && s.switchToFile(mv, path) {
-					return
-				}
-				s.openPath(ws, path)
-			}
-		}
-		if isDir && open && depth < 8 {
-			s.dirRows(c, pal, ws, path, depth+1)
-		}
-	}
-}
-
 // listing returns a folder's entries, reading them in the background the
-// first time and again once staleFiles marked them: folders first, hidden
-// files and .git left out.
+// first time and again once staleFiles marked them.
 func (s *Shell) listing(dir string) *dirListing {
 	if s.panels.dirs == nil {
 		s.panels.dirs = map[string]*dirListing{}
@@ -376,26 +380,12 @@ func (s *Shell) listing(dir string) *dirListing {
 	}
 	l.reading = true
 	go func() {
-		all, err := os.ReadDir(dir)
-		var keep []os.DirEntry
-		for _, e := range all {
-			if !strings.HasPrefix(e.Name(), ".") {
-				keep = append(keep, e)
-			}
-		}
-		sort.SliceStable(keep, func(i, j int) bool {
-			if keep[i].IsDir() != keep[j].IsDir() {
-				return keep[i].IsDir()
-			}
-			return strings.ToLower(keep[i].Name()) < strings.ToLower(keep[j].Name())
-		})
-		if len(keep) > 500 {
-			keep = keep[:500]
-		}
+		all, err := fileops.ReadDir(dir)
 		s.post(func() {
-			l.loading, l.reading, l.entries, l.err = false, false, keep, ""
+			l.loading, l.reading, l.entries, l.err = false, false, all, ""
+			s.files.tree.gen++
 			if err != nil {
-				l.err = "读不了这个文件夹：" + describe(err)
+				l.err = tx("读不了这个文件夹：") + describe(err)
 			}
 		})
 	}()
@@ -415,6 +405,7 @@ func (s *Shell) staleFiles(dir string) {
 			l.stale = true
 		}
 	}
+	s.filesStale(dir)
 }
 
 // changedFiles lists the files a task's tool calls wrote or edited, in the
@@ -448,8 +439,12 @@ func argPath(args string) string {
 
 func relTo(dir, p string) string {
 	if filepath.IsAbs(p) {
-		if r, err := filepath.Rel(dir, p); err == nil && !strings.HasPrefix(r, "..") {
-			return r
+		// macOS reaches /tmp and /var through /private; a CLI that reports
+		// real paths names the same file under the other spelling.
+		for _, d := range []string{dir, "/private" + dir, strings.TrimPrefix(dir, "/private")} {
+			if r, err := filepath.Rel(d, p); err == nil && !strings.HasPrefix(r, "..") {
+				return r
+			}
 		}
 	}
 	return p
@@ -472,14 +467,59 @@ func absIn(dir, p string) string {
 // clicked (the files card, a task's changed files, a call's path): in the
 // pane through a plugin when one previews its kind (openPreview), else in
 // the built-in right-hand file preview pane (openFilePreview).
-func (s *Shell) openPath(ws, path string) {
-	go func() {
-		if s.previews(ws, path) {
-			s.openPluginFile(ws, path)
-			return
+func (s *Shell) openPath(ws, path string) { s.openPathAt(ws, path, 0) }
+
+// openPathAt is openPath at a line from 1, unless it is 0.
+func (s *Shell) openPathAt(ws, path string, line int) {
+	s.leaveBoard(ws)
+	s.openFile(ws, path, nil, line)
+}
+
+// leaveBoard goes from 看板 to the task its preview shows, when a file of
+// that task's workspace opens: the file's tab is in the task's column, which
+// 看板 has none of.
+func (s *Shell) leaveBoard(ws string) {
+	v, id := s.views[ws], ""
+	if v == nil {
+		return
+	}
+	switch s.page {
+	case PageWaiting:
+		if e, ok := s.selectedEntry(s.inboxEntries()); ok && e.ws == ws && e.session != nil {
+			id = e.session.meta.ID
 		}
-		s.openFilePreview(ws, path)
-	}()
+	case PageTasks:
+		id, _ = strings.CutPrefix(s.taskSel, "t:"+ws+"/")
+	}
+	if v.tasks[id] != nil {
+		s.openTask(v, id)
+	}
+}
+
+// openPinned is openPath for a file that must stay where pin found it.
+func (s *Shell) openPinned(ws, path string, pin *filePin) { s.openFile(ws, path, pin, 0) }
+
+// openFile opens path, at line unless it is 0; a nil pin follows the path.
+func (s *Shell) openFile(ws, path string, pin *filePin, line int) {
+	go s.openFileNow(ws, path, pin, line)
+}
+
+// openFileNow is openFile, returning once the file's tab is there. Not on the
+// UI thread.
+func (s *Shell) openFileNow(ws, path string, pin *filePin, line int) {
+	if ws == "" {
+		// A bot's step names a file of no workspace.
+		s.openDefault(path)
+		return
+	}
+	if s.openRemoteLink(ws, path, line) {
+		return
+	}
+	if s.previews(ws, path) {
+		s.openPluginFile(ws, path, pin, line)
+		return
+	}
+	s.openFilePreview(ws, path, pin, line)
 }
 
 // previews reports whether a plugin previews a workspace file.
@@ -496,6 +536,64 @@ func (s *Shell) openDefault(path string) {
 		return
 	}
 	if err := s.OpenPath(path); err != nil {
-		s.post(func() { s.notice = "打不开 " + path + "：" + describe(err) })
+		s.post(func() { s.notice = tx("打不开 ") + path + "：" + describe(err) })
+	}
+}
+
+// The new-session composer groups all workspaces regardless of the sidebar filter.
+func (s *Shell) workspaceChoices(m *ui.Menu, current string) {
+	s.hostChoices(m)
+	names := map[string]int{}
+	for _, w := range s.workspaces {
+		names[s.wsName(w)]++
+	}
+	shown := false
+	for _, group := range []struct {
+		scope sidebarScope
+		label string
+	}{{scopePersonal, tx("个人")}, {scopeOrg, tx("组织")}} {
+		first := true
+		showGroup := func() {
+			if !first {
+				return
+			}
+			if shown {
+				m.Separator()
+			}
+			m.Item(group.label).Disabled(true)
+			first = false
+			shown = true
+		}
+		for _, w := range s.workspaces {
+			if !group.scope.includes(w) {
+				continue
+			}
+			showGroup()
+			name := s.wsName(w)
+			if names[name] > 1 {
+				name += " · " + shortDir(w.Dir)
+			}
+			if m.Item(name).Radio(w.ID == current).Chosen() {
+				if s.scope != scopeAll {
+					s.scope = group.scope
+				}
+				s.newTask(w.ID)
+			}
+		}
+		if s.isRemote() && s.remote.activeRole == mesh.RoleReadOnly {
+			continue
+		}
+		if group.scope == scopePersonal && (s.PickFolder != nil || s.isRemote()) {
+			showGroup()
+			if m.Item(tx("添加") + tx(wsKinds[wsFolder].noun) + "…").Chosen() {
+				s.createWorkspace()
+			}
+		}
+		if group.scope == scopeOrg && s.PickFolder != nil && (!s.isRemote() || s.showsHost()) {
+			showGroup()
+			if m.Item(tx(addOrgFolder)).Chosen() {
+				s.pickTeamFolder()
+			}
+		}
 	}
 }

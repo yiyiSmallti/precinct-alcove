@@ -11,7 +11,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth"
 )
 
-// An email account's group secret S is issued by the email auth service
+// Email and federated accounts share the issuer's signed grant format
 // (services/signal/PROTOCOL.md §8.1): every device that verified the same
 // email gets the same S, passphrase or not. It comes with the login and is
 // refreshed once a day; while the service rotates its key it issues two,
@@ -101,7 +101,7 @@ func (m *Manager) clearEmailGroup() {
 // account; a network failure keeps what there was.
 func (m *Manager) refreshEmailGroup(ctx context.Context) error {
 	b := m.AccountBinding()
-	if b == nil || b.Provider != auth.ProviderEmail || b.Claim.Attestation == nil {
+	if b == nil || b.Claim.Attestation == nil {
 		return nil
 	}
 	list, err := auth.FetchEmailGroupSecrets(ctx, b.Claim.Attestation, m.PrivateKey, emailGroupHTTP)
@@ -113,6 +113,7 @@ func (m *Manager) refreshEmailGroup(ctx context.Context) error {
 	}
 	if m.setEmailGroup(b.AccountKey, list) {
 		m.reregisterPunch()
+		m.syncDiscovery()
 	}
 	return nil
 }
@@ -120,7 +121,7 @@ func (m *Manager) refreshEmailGroup(ctx context.Context) error {
 // emailGroupStale reports whether the secrets are due for a refresh.
 func (m *Manager) emailGroupStale() bool {
 	b := m.AccountBinding()
-	if b == nil || b.Provider != auth.ProviderEmail || b.Claim.Attestation == nil {
+	if b == nil || b.Claim.Attestation == nil {
 		return false
 	}
 	m.mu.Lock()

@@ -436,7 +436,7 @@ func TestExecutors(t *testing.T) {
 	err = openKind("fakenat")
 	r.step("组织插件应答但未提供模型路由：本机执行者可以启动", err, "")
 	if err = a.Sidecars.Stop(ctx, e2ePlugin); err == nil {
-		if p, openErr := a.OpenWorkspaceRuntime(ctx, w.ID, "fakenat"); p != nil || openErr == nil || !strings.Contains(openErr.Error(), "did not answer") {
+		if p, openErr := a.OpenWorkspaceRuntime(ctx, w.ID, "fakenat"); p != nil || openErr == nil || !strings.Contains(openErr.Error(), "组织插件没有回应") {
 			err = fmt.Errorf("expected missing owner response, got %v", openErr)
 		}
 	}

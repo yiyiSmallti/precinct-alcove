@@ -1,0 +1,49 @@
+name: Android
+on:
+  pull_request:
+    paths:
+      - 'mobile/android/**'
+      - 'internal/mesh/**'
+      - 'internal/openui/OpenUI/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/android/package-lock.json
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - run: npm ci --ignore-scripts --no-audit
+      - run: ./build.sh test
+      - name: Check universal APK with disposable signing identity
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          ./build.sh
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 build/AlcoveGO.apk
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            unzip -t build/AlcoveGO.apk "lib/$abi/libalcovemesh.so"
+          done

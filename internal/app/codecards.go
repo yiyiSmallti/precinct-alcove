@@ -18,7 +18,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 // Coding cards (ADR 0012 B6 with ADR 0011): a card given to 编码 is a
@@ -68,12 +67,12 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 	// The executor: the brain's pick when the bot may use it, else the
 	// first of the bot's executors some device can run.
 	kinds := []string{}
-	if k := alrt.NormalizeKind(req.Executor); k != "" && k != alrt.KindIndex && slices.ContainsFunc(b.Hands.Executors, func(e string) bool { return alrt.NormalizeKind(e) == k }) {
+	if k := req.Executor; k != "" && slices.Contains(b.Hands.Executors, k) {
 		kinds = append(kinds, k)
 	}
 	for _, e := range b.Hands.Executors {
-		if k := alrt.NormalizeKind(e); !slices.Contains(kinds, k) {
-			kinds = append(kinds, k)
+		if e != "" && !slices.Contains(kinds, e) {
+			kinds = append(kinds, e)
 		}
 	}
 	if len(kinds) == 0 {
@@ -82,7 +81,13 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 	kind := kinds[0]
 	// The organisation's devices: own may have come after the hand opened:
 	// it stops there first, and the card is placed again (or told why not).
-	if why := a.leaveRefusedDevice(c); why != "" {
+	// The turn that found it out only began that stop (handCall), and the
+	// brain starts its executor again right after: this waits for it too.
+	why := a.leaveRefusedDevice(c)
+	if why == "" && c.Hand != nil && c.Hand.State == board.HandStopping {
+		why = a.devicesOwnRefuses(c.Hand.Device)
+	}
+	if why != "" {
 		name := c.Hand.DeviceName
 		if !a.stopHand(ctx, c.ID, why) {
 			return refuse("『%s』%s；等那里的执行者确认停下", name, why)
@@ -114,11 +119,11 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 		return refuse("卡片的手在『%s』上%s，等它停下或回来", c.Hand.DeviceName, map[string]string{board.HandStopping: "停止中", board.HandOffline: "离线了"}[c.Hand.State])
 	} else if len(c.Hand.Executors) > 0 {
 		kind = c.Hand.Executors[0].Executor // the reviewer runs where the lead does, on what that device has
-		if k := alrt.NormalizeKind(req.Executor); slices.Contains(kinds, k) {
+		if k := req.Executor; slices.Contains(kinds, k) {
 			kind = k
 		}
 	}
-	res, err := a.CardTaskStart(ctx, b.ID, c.ID, CardTaskRequest{Executor: kind, Worktree: req.Worktree, Title: req.Title, Brief: req.Prompt, TaskID: req.ID, Base: req.Base})
+	res, err := a.CardTaskStart(ctx, b.ID, c.ID, CardTaskRequest{Executor: kind, Worktree: req.Worktree, Title: req.Title, Brief: req.Prompt, TaskID: req.ID, Base: req.Base, Permission: req.Permission})
 	if err != nil {
 		var rpcErr *jsonrpc.Error
 		if errors.As(err, &rpcErr) {
@@ -132,7 +137,7 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 // hostCodeTaskStart starts a coding card's executor here as a task this
 // device keeps for the card's bot: a grant of the hand plugin, so its
 // worktree, turns and delivery are those of a workspace task.
-func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.HostedHand, w *workspace.Workspace, kind string, req mesh.TaskStartRequest) (mesh.TaskStartResponse, error) {
+func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.HostedHand, w *workspace.Workspace, kind, tier string, req mesh.TaskStartRequest) (mesh.TaskStartResponse, error) {
 	hp := handPlugin(home, req.BotID)
 	sid := TaskSessionID(hp, req.TaskID)
 	if !pluginSessionID.MatchString(sid) {
@@ -142,7 +147,7 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 	case "", baseHead:
 	case baseRemoteDefault:
 		if req.Worktree == "" {
-			return mesh.TaskStartResponse{}, errCard("base remote-default 要和 worktree 一起用")
+			return mesh.TaskStartResponse{}, errCard("base remote-default 要和分支一起用")
 		}
 	default:
 		return mesh.TaskStartResponse{}, errCard("base 只能是 head 或 remote-default")
@@ -152,10 +157,10 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 		ts = grantStart(g, sid) // a resend: the same task
 	} else {
 		if !ok {
-			g = TaskGrant{Plugin: hp, Workspace: w.ID, Session: sid, Runtime: kind, At: time.Now().UTC(), Unstarted: true, Worktree: req.Worktree}
+			g = TaskGrant{Plugin: hp, Bot: req.BotID, ReviewCard: req.CardID, Workspace: w.ID, Session: sid, Runtime: kind, At: time.Now().UTC(), Unstarted: true, Worktree: req.Worktree, Permission: tier}
 			a.wtMu.Lock()
 			if req.Worktree != "" {
-				info, err := a.taskWorktreeFor(w, hp, req.Worktree, "", req.Base)
+				info, err := a.taskWorktreeFor(ctx, w, hp, req.Worktree, "", req.Base)
 				if err != nil {
 					a.wtMu.Unlock()
 					return mesh.TaskStartResponse{}, errCard("%v", err)
@@ -191,6 +196,8 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 	for _, info := range a.RunningRuntimes() {
 		if info.ID == rt {
 			ex.Profile, ex.Cwd, ex.Worktree = info.Key.Profile, info.Key.Cwd, info.Key.Worktree
+			ex.Executor, ex.Permission, ex.BotMemory = info.Key.Kind, info.Key.Permission, info.Key.BotMemory
+			break
 		}
 	}
 	a.addHostedExec(h, ex)
@@ -205,6 +212,12 @@ func (a *App) addHostedExec(h *mesh.HostedHand, ex mesh.HostExec) {
 	defer a.hands.mu.Unlock()
 	for i, e := range h.Executors {
 		if e.SessionID == ex.SessionID {
+			ex.Tokens, ex.UsageSeq = e.Tokens, e.UsageSeq
+			if ex.Cwd == "" {
+				// Queued, so its runtime was not known to the caller; it
+				// may have started since (hostedStarted).
+				ex = e
+			}
 			h.Executors[i] = ex
 			return
 		}
@@ -248,6 +261,7 @@ func (a *App) notifySessionIdle(plugin string, ev map[string]any) {
 	req := mesh.HandIdleRequest{HandRef: ref, WorkspaceID: ws, SessionID: sid}
 	req.Text, _ = ev["text"].(string)
 	req.Error, _ = ev["error"].(string)
+	req.Tokens = a.hostedTokens(ref.CardID, sid)
 	if home == a.Identity.ID {
 		if err := a.handIdleHome(home, req); err != nil {
 			a.pluginLog("host", "warn", "a coding card's turn: "+err.Error())
@@ -357,6 +371,7 @@ func (a *App) handIdleHome(device string, req mesh.HandIdleRequest) error {
 	if err != nil || c.Assignee != req.BotID || c.Hand == nil || c.Hand.Device != device {
 		return errCard("卡片 %s 的手不在这台设备上", req.CardID)
 	}
+	a.chargeHand(req.CardID, device, req.SessionID, req.Tokens)
 	// The executor itself may not be on the card yet: its first turn can end
 	// before remote.task.start's answer is recorded here. The device holds
 	// the card's hand, and it ran the executor for this card.
@@ -382,7 +397,7 @@ func (a *App) handIdleHome(device string, req mesh.HandIdleRequest) error {
 			a.handIdle.in.Pending = a.handIdle.in.Pending[:len(a.handIdle.in.Pending)-1]
 			a.handIdle.in.Seen = slices.DeleteFunc(a.handIdle.in.Seen, func(s string) bool { return s == req.ID })
 			a.handIdle.mu.Unlock()
-			return &jsonrpc.Error{Code: codeHandIdleLater, Message: "住处没能存下这一轮的回报：" + err.Error()}
+			return &jsonrpc.Error{Code: codeHandIdleLater, Message: "设备没能存下这一轮的回报：" + err.Error()}
 		}
 	}
 	a.handIdle.mu.Unlock()
@@ -567,7 +582,22 @@ func (a *App) promptSession(ctx context.Context, plugin, ws, sid, text string) (
 	return a.promptForPlugin(ctx, plugin, ws, sid, text)
 }
 
-// cancelSession is session.cancel of a plugin, likewise.
+// handOf is the hand plugin sid is a task of, when a bot here started it
+// for a card. The id alone tells: the card's hand may have gone since (a
+// restart here, a stop), and its grant and the card with it.
+func (a *App) handOf(sid string) (string, bool) {
+	own, _ := a.Bots.List()
+	for _, b := range slices.Concat(own, a.orgLocalBots(a.botPolicy())) {
+		if hp := handPlugin(a.Identity.ID, b.ID); taskOf(hp, sid) {
+			return hp, true
+		}
+	}
+	return "", false
+}
+
+// cancelSession is session.cancel of a plugin, likewise. A card's executor
+// whose hand is gone is cancelled as the hand's task it was, not as the
+// brain's own, which it never is.
 func (a *App) cancelSession(ctx context.Context, plugin, ws, sid string) (bool, error) {
 	if a.Sidecars.IsBotsBrain(plugin) && a.sessionEnded(ws, sid, false) != "" {
 		return true, nil // stopped with its hand
@@ -576,6 +606,11 @@ func (a *App) cancelSession(ctx context.Context, plugin, ws, sid string) (bool, 
 		out, err := a.handInput(ctx, c, mesh.TaskInputRequest{WorkspaceID: ws, SessionID: sid, Cancel: true})
 		done, _ := out["cancelled"].(bool)
 		return done, err
+	}
+	if a.Sidecars.IsBotsBrain(plugin) {
+		if hp, ok := a.handOf(sid); ok {
+			plugin = hp
+		}
 	}
 	return a.cancelForPlugin(ctx, plugin, ws, sid)
 }
@@ -612,13 +647,15 @@ func asMap(raw any) (map[string]any, error) {
 
 // hostTaskInput is the next turn or a cancel of a card's executor here.
 func (a *App) hostTaskInput(ctx context.Context, home string, req mesh.TaskInputRequest) (map[string]any, error) {
-	if _, ok := a.hostedExec(home, req.BotID, req.WorkspaceID, req.SessionID); !ok {
-		return nil, errCard("卡片 %s 在这台设备上没有执行者 %s", req.CardID, req.SessionID)
-	}
 	hp := handPlugin(home, req.BotID)
 	if req.Cancel {
+		// Also one no hand here holds: after a restart its card's home may
+		// not have noticed yet that the hand is gone.
 		ok, err := a.cancelForPlugin(ctx, hp, req.WorkspaceID, req.SessionID)
 		return map[string]any{"cancelled": ok}, err
+	}
+	if _, ok := a.hostedExec(home, req.BotID, req.WorkspaceID, req.SessionID); !ok {
+		return nil, errCard("卡片 %s 在这台设备上没有执行者 %s", req.CardID, req.SessionID)
 	}
 	if strings.TrimSpace(req.Text) == "" {
 		return nil, errCard("输入是空的")
@@ -713,7 +750,7 @@ func (a *App) hostWorktree(ctx context.Context, home string, req mesh.WorktreeRe
 	ok := h != nil && h.Home == home && h.BotID == req.BotID && slices.ContainsFunc(h.Executors, func(e mesh.HostExec) bool { return e.WorkspaceID == where.WorkspaceID })
 	a.hands.mu.Unlock()
 	if !ok {
-		return nil, errCard("卡片 %s 在这台设备上没有这个 worktree", req.CardID)
+		return nil, errCard("卡片 %s 在这台设备上没有这个任务的分支", req.CardID)
 	}
 	hp := handPlugin(home, req.BotID)
 	a.handLog(home, mesh.MethodWorktree, req.HandRef, req.Op+" "+where.Worktree)

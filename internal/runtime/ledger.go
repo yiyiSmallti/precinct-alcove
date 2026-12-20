@@ -5,18 +5,19 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 // Ledger keeps on disk the runtime processes Alcove started and has not seen
 // end (ADR 0017 决定 3): after Alcove itself crashed, the next start ends the
 // ones still running, with what they started, so no orphan stays behind; the
-// tasks resume from their sessions on their next message. Windows needs none:
+// desktop keeps interrupted sessions in a separate journal. Windows needs none:
 // a runtime's job object ends with Alcove.
 type Ledger struct {
 	Path string
@@ -42,12 +43,8 @@ func (l *Ledger) load() []ledgerEntry {
 }
 
 func (l *Ledger) save(es []ledgerEntry) {
-	os.MkdirAll(filepath.Dir(l.Path), 0o700)
 	b, _ := json.Marshal(es)
-	tmp := l.Path + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		os.Rename(tmp, l.Path)
-	}
+	_ = fsutil.WriteFile(l.Path, b, 0o600)
 }
 
 func (l *Ledger) add(pid int, command string) {
@@ -112,8 +109,10 @@ func (l *Ledger) Reap() int {
 				}
 			}
 		case e.Started != "" && started == e.Started:
-			if kill(-e.Pid) == nil {
+			cleanup := collectDetached(e.Pid)
+			if startTime(e.Pid) == started && kill(-e.Pid) == nil {
 				n++
+				cleanup()
 			}
 		}
 		// A pid alive with another start time is another process: left alone.
@@ -158,7 +157,7 @@ type member struct {
 
 // groupMembers are the live processes of process group pgid.
 func groupMembers(pgid int) []member {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,pgid=,lstart=").Output()
+	out, err := psCommand(context.Background(), "-A", "-o", "pid=,pgid=,lstart=").Output()
 	if err != nil {
 		return nil
 	}
@@ -181,9 +180,17 @@ func groupMembers(pgid int) []member {
 	return ms
 }
 
+// psCommand runs ps in the C locale: in another, such as zh_CN, a start time
+// has other words and another number of columns.
+func psCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "ps", args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	return cmd
+}
+
 // startTime is ps's start time of pid, "" when it does not run.
 func startTime(pid int) string {
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	out, err := psCommand(context.Background(), "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return ""
 	}

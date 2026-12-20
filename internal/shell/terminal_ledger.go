@@ -107,7 +107,7 @@ func (s *Shell) exportTerminal(v *wsView, tk *taskView) {
 	if !s.exportsTerminal(v, tk) {
 		return
 	}
-	live := ts.term != nil
+	live := ts.alive()
 	if tk.meta.Terminal.Program == termsess.Shell {
 		// No conversation: a command it ran ended (its end writes the
 		// last status itself).
@@ -130,6 +130,7 @@ func (s *Shell) exportTerminal(v *wsView, tk *taskView) {
 			break // keep indexes stable: only the finished prefix
 		}
 		c := *e
+		c.AgentEntries, c.AgentSeq = nil, 0 // the export ledger contains the summary only
 		c.Key, c.Streaming = "", false
 		entries = append(entries, c)
 	}
@@ -144,7 +145,7 @@ func (s *Shell) exportTerminal(v *wsView, tk *taskView) {
 
 // exportTerminalRunning records that a turn of the session started.
 func (s *Shell) exportTerminalRunning(v *wsView, tk *taskView) {
-	if !s.exportsTerminal(v, tk) || tk.term.term == nil {
+	if !s.exportsTerminal(v, tk) || !tk.term.alive() {
 		return
 	}
 	ws, task := v.ws.ID, tk.meta.ID
@@ -185,7 +186,7 @@ func (s *Shell) termDecide(v *wsView, tk *taskView, d termsess.Decision) {
 // was opened from), its end.
 func (s *Shell) exportTerminalEnd(v *wsView, tk *taskView) {
 	ts := tk.term
-	if !s.exportsTerminal(v, tk) || ts.term != nil || ts.run > 0 && ts.endQueued == ts.run {
+	if !s.exportsTerminal(v, tk) || ts.alive() || ts.run > 0 && ts.endQueued == ts.run {
 		return // a new run started meanwhile, or this one's end is queued
 	}
 	ts.endQueued = ts.run

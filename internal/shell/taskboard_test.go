@@ -1,9 +1,9 @@
 package shell
 
 // The task page, structure v2 (multi-bot): the list grouped by how each task
-// is going (进行中, 等你, 卡住, 完成), each row naming the bot that does it,
-// the tokens it took and when it last moved; a click previews the row's
-// latest progress beside it; 打开 (or a double click) opens the task. The
+// is going (进行中, 等你, 出错, 完成), each row naming the bot that does it,
+// the tokens it took and when it last moved; clicking anywhere on a row
+// previews its latest progress beside it; 打开 in the preview opens the task. The
 // head filters by state and the list says so. Failure modes, written before
 // the code:
 //   - a task lands in the wrong group, so a run reads as a wait;
@@ -70,6 +70,7 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	r.user(s, "跑着的活")
 	d := &ev{sid: "chat-done"}
 	d.user(s, "做完的活")
+	d.tool(s, "call-1", "bash", `{"command":"ls"}`, "a.txt", true)
 	d.say(s, 1, 1, "好了。")
 	f := &ev{sid: "chat-fail"}
 	f.user(s, "出错的活")
@@ -89,8 +90,12 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
+	// The board's own texts: the sidebar's marks say the same state words.
 	texts := tt.Texts()
-	heads := []string{"进行中", "等你", "卡住", "完成"}
+	if i := headerIndex(texts, "筛选看板"); i >= 0 {
+		texts = texts[i:]
+	}
+	heads := []string{"进行中", wordWaits, "出错", "已完成"}
 	for _, h := range heads {
 		if headerIndex(texts, h) < 0 {
 			t.Fatalf("no %q group head; texts: %v", h, texts)
@@ -98,9 +103,9 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 	}
 	cases := []struct{ head, title string }{
 		{"进行中", "跑着的活"},
-		{"等你", "改问候"},
-		{"卡住", "出错的活"},
-		{"完成", "做完的活"},
+		{wordWaits, "改问候"},
+		{"出错", "出错的活"},
+		{"已完成", "做完的活"},
 	}
 	for _, c := range cases {
 		if !inGroup(texts, c.head, c.title, heads) {
@@ -122,26 +127,41 @@ func TestTasksV2PreviewAndOpen(t *testing.T) {
 	v := taskPage(t, s, t.TempDir())
 	d := &ev{sid: "chat-done"}
 	d.user(s, "做完的活")
+	d.tool(s, "call-1", "write", `{"path":"report/Q3.md"}`, "report/Q3.md", true)
 	d.say(s, 1, 1, "报告写好了，放在 report/Q3.md。")
 	s.mu.Lock()
 	s.page = PageTasks
+	// Fold the workspace in the sidebar so clicking the title hits the task
+	// board row rather than the sidebar entry.
+	s.wsFolded = map[string]bool{v.ws.ID: true}
 	s.mu.Unlock()
 	tt.Frame()
 
-	// A click on the row (not its title) only selects: the task's own page
+	// Clicking the title itself only selects for preview: the task's own page
 	// is not opened, its latest progress shows beside the list.
-	if err := tt.Click("已完成"); err != nil {
+	if err := tt.Click("做完的活"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if !tt.HasText("报告写好了") {
-		t.Fatalf("the preview does not show the latest progress; texts: %v", tt.Texts())
+		t.Fatalf("clicking the title did not show the preview; texts: %v", tt.Texts())
 	}
 	s.mu.Lock()
-	sel := s.taskSel
+	page, sel := s.page, s.taskSel
 	s.mu.Unlock()
-	if sel == "" {
-		t.Fatal("the row is not selected for the preview")
+	if page != PageTasks || sel == "" {
+		t.Fatalf("clicking the title left PageTasks or did not select: page=%q sel=%q", page, sel)
+	}
+	// Clicking another part of the row also only previews.
+	if err := tt.Click("已完成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	s.mu.Lock()
+	page, sel = s.page, s.taskSel
+	s.mu.Unlock()
+	if page != PageTasks || sel == "" {
+		t.Fatalf("clicking the row left PageTasks or cleared selection: page=%q sel=%q", page, sel)
 	}
 	// 打开 goes to the task.
 	if err := tt.Click("打开"); err != nil {
@@ -171,12 +191,16 @@ func TestTasksV2StateFilter(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if err := tt.Click("筛选 进行中"); err != nil {
+	if err := tt.Click("筛选看板"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("进行中 1"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	texts := tt.Texts()
-	if headerIndex(texts, "完成") >= 0 {
+	if headerIndex(texts, "已完成") >= 0 {
 		t.Fatalf("the 完成 group is still there under the 进行中 filter; texts: %v", texts)
 	}
 	if !tt.HasText("跑着的活") {
@@ -199,14 +223,14 @@ func TestTasksV2NewTaskMenu(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 
-	if err := tt.Click("交给 bot"); err != nil {
+	if err := tt.Click("新建"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if !tt.HasText("交给 Index") {
 		t.Fatalf("新任务 does not offer Index to hand it out; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("交给 Index，由她分派"); err != nil {
+	if err := tt.Click("交给 Index"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -270,9 +294,13 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 		t.Fatalf("waiting task preview should expose inline approval action; texts: %v", tt.Texts())
 	}
 
-	// Folding 完成 hides its rows until clicked again.
+	// Every group folds under its head, which counts the rows it lists.
 	s.mu.Lock()
 	s.taskSel = ""
+	per := map[int][]string{}
+	for _, r := range s.filterTaskRows(s.boardRows()) {
+		per[r.group] = append(per[r.group], r.title)
+	}
 	s.mu.Unlock()
 	tt.Frame()
 	countOf := func(want string) int {
@@ -284,15 +312,60 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 		}
 		return n
 	}
-	before := countOf("总结 README")
-	if before < 2 {
-		t.Fatalf("expected 总结 README in both sidebar and task list, got %d", before)
+	gi := -1
+	for g := range taskGroups {
+		if len(per[g]) >= 2 {
+			gi = g
+			break
+		}
 	}
-	if err := tt.Click("完成"); err != nil {
+	if gi < 0 {
+		t.Fatalf("the demo has no group of two rows: %v", per)
+	}
+	row := per[gi][0]
+	before := countOf(row)
+	if before < 1 {
+		t.Fatalf("expected %q in the task list; texts: %v", row, tt.Texts())
+	}
+	if err := tt.Click(taskGroups[gi].title); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if after := countOf("总结 README"); after != before-1 {
+	if after := countOf(row); after != before-1 {
+		t.Fatalf("expected %q hidden from the list after folding %s (before=%d, after=%d)", row, taskGroups[gi].title, before, after)
 		t.Fatalf("expected completed task hidden from list after folding 完成 (before=%d, after=%d)", before, after)
+	}
+}
+
+// The whole row takes the click, its empty end as much as its title; the
+// button in it does its own thing and leaves the row alone.
+func TestBoardRowClicksAsAWhole(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 900)
+	v := demo(t, s)
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	row, ok := tt.Find("任务：把会议纪要整理成待办清单")
+	if !ok {
+		t.Fatalf("no row: %v", tt.Texts())
+	}
+	tt.ClickAt(row.X+row.W-4, row.Y+row.H/2)
+	tt.Frame()
+	s.mu.Lock()
+	sel := s.taskSel
+	s.taskSel = ""
+	s.mu.Unlock()
+	if sel != "t:"+v.ws.ID+"/chat-today" {
+		t.Fatalf("the row's end selected %q", sel)
+	}
+	tt.Frame()
+	boardClick(t, tt, "去处理")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.page != PageWaiting || s.taskSel != "" {
+		t.Fatalf("去处理 went to %q and selected %q", s.page, s.taskSel)
 	}
 }

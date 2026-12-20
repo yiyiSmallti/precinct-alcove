@@ -20,15 +20,43 @@ import (
 // stoneSize is the side a stone is drawn at; the window scales it down.
 const stoneSize = 128
 
-var stones sync.Map // stoneface.Face → *ui.Bitmap
+// stonesDark is whether the frame being drawn is dark (useTheme sets it, on
+// the UI thread): a stone in the dark sits on a deep tint, not a pale disc.
+var stonesDark bool
 
-func stoneBitmap(f stoneface.Face) *ui.Bitmap {
-	if b, ok := stones.Load(f); ok {
-		return b.(*ui.Bitmap)
-	}
-	b, _ := stones.LoadOrStore(f, ui.NewBitmap(stoneface.Draw(f, stoneSize)))
-	return b.(*ui.Bitmap)
+// poses keeps the stones drawn, by face, dark or not and pose, so that a
+// stone that moves (stoneFace) draws by a lookup. Poses come from a few
+// steps of each motion, but faces are many: past posesMax it starts over.
+var poses struct {
+	sync.Mutex
+	m map[poseKey]*ui.Bitmap
 }
+
+const posesMax = 256
+
+type poseKey struct {
+	face stoneface.Face
+	dark bool
+	pose stoneface.Pose
+}
+
+func poseBitmap(f stoneface.Face, dark bool, pose stoneface.Pose) *ui.Bitmap {
+	k := poseKey{f, dark, pose}
+	poses.Lock()
+	defer poses.Unlock()
+	if b := poses.m[k]; b != nil {
+		return b
+	}
+	if poses.m == nil || len(poses.m) >= posesMax {
+		poses.m = map[poseKey]*ui.Bitmap{}
+	}
+	b := ui.NewBitmap(stoneface.DrawPose(f, stoneSize, dark, pose))
+	poses.m[k] = b
+	return b
+}
+
+// stoneBitmap is a stone at rest.
+func stoneBitmap(f stoneface.Face) *ui.Bitmap { return poseBitmap(f, stonesDark, stoneface.Rest) }
 
 // botFaceOf is the stone a contact's picture is when it has no upload.
 func botFaceOf(ct app.Contact) stoneface.Face {
@@ -41,6 +69,19 @@ func botFaceOf(ct app.Contact) stoneface.Face {
 	return stoneface.ForID(ct.ID)
 }
 
+// localAgentID is the catalog agent a bot is the local CLI of (Claude
+// Code, Codex), if it is one: its picture is a stone like every bot's, and
+// the program's mark is a badge on it.
+func localAgentID(ct app.Contact) (string, bool) {
+	if ct.Source != bots.SourceLocalAgent {
+		return "", false
+	}
+	if id, ok := strings.CutPrefix(ct.Avatar, app.LocalAgentAvatarPrefix); ok && id != "" {
+		return id, true
+	}
+	return ct.ID, true
+}
+
 // botAvatar is a contact's picture: the one the owner uploaded, else its
 // stone.
 func (s *Shell) botAvatar(ct app.Contact) *ui.Bitmap {
@@ -49,6 +90,19 @@ func (s *Shell) botAvatar(ct app.Contact) *ui.Bitmap {
 	}
 	return stoneBitmap(botFaceOf(ct))
 }
+
+// botPicture draws a contact's picture size across, cropped round: the one
+// its owner uploaded, as it is, else its stone, alive (stoneFace).
+func (s *Shell) botPicture(c *ui.Context, ct app.Contact, size float32) {
+	if b := s.bots.faces[ct.Home+"/"+ct.ID]; b != nil {
+		avatar(c, b, size)
+		return
+	}
+	s.stoneFace(c, botFaceOf(ct), s.botMood(ct), ct.ID, size)
+}
+
+// indexPicture draws Index's picture size across, as botPicture.
+func (s *Shell) indexPicture(c *ui.Context, size float32) { s.botPicture(c, s.indexContact(), size) }
 
 // uploadedFaces decodes the pictures owners uploaded, by home/id.
 func uploadedFaces(list []app.Contact) map[string]*ui.Bitmap {
@@ -73,30 +127,30 @@ func uploadedFaces(list []app.Contact) map[string]*ui.Bitmap {
 // home is here, and not the organisation's, takes one.
 func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	// design-value: 圆形头像: 半径是边长的一半
-	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label("换头像").Tooltip("换头像").Radius(11)
-	b.Children(func() { avatar(c, s.botAvatar(ct), 22) })
+	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label(tx("换头像")).Tooltip(tx("换头像")).Radius(headFace / 2)
+	b.Children(func() { s.botFace(c, ct, headFace) })
 	if s.App == nil || ct.Home != s.App.Identity.ID || strings.HasPrefix(ct.ID, "org:") {
 		return
 	}
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		cur := botFaceOf(ct)
 		stone := ct.AvatarFile == ""
-		m.Submenu("形状", func(m *ui.Menu) {
+		m.Submenu(tx("形状"), func(m *ui.Menu) {
 			for _, sh := range stoneface.Shapes {
-				if m.Item(sh.Name).Radio(stone && cur.Shape == sh.ID).Chosen() {
+				if m.Item(tx(sh.Name)).Radio(stone && cur.Shape == sh.ID).Chosen() {
 					s.setAvatar(ct, stoneface.Face{Shape: sh.ID, Colour: cur.Colour}.String(), "")
 				}
 			}
 		})
-		m.Submenu("颜色", func(m *ui.Menu) {
+		m.Submenu(tx("颜色"), func(m *ui.Menu) {
 			for _, co := range stoneface.Colours {
-				if m.Item(co.Name).Radio(stone && cur.Colour == co.ID).Chosen() {
+				if m.Item(tx(co.Name)).Radio(stone && cur.Colour == co.ID).Chosen() {
 					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: co.ID}.String(), "")
 				}
 			}
 		})
 		m.Separator()
-		if s.PickImages != nil && m.Item("上传图片…").Chosen() {
+		if s.PickImages != nil && m.Item(tx("上传图片…")).Chosen() {
 			go func() {
 				files, err := s.PickImages()
 				if err != nil || len(files) == 0 {
@@ -105,8 +159,12 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 				s.post(func() { s.setAvatar(ct, "", files[0]) })
 			}()
 		}
-		if m.Item("恢复默认").Chosen() {
-			s.setAvatar(ct, "", "")
+		if m.Item(tx("恢复默认")).Chosen() {
+			def := ""
+			if ct.Source == bots.SourceLocalAgent {
+				def = app.LocalAgentAvatarPrefix + ct.ID
+			}
+			s.setAvatar(ct, def, "")
 		}
 	})
 }
@@ -117,7 +175,7 @@ func (s *Shell) setAvatar(ct app.Contact, face, file string) {
 		err := s.App.SetBotAvatar(ct.ID, face, file)
 		s.post(func() {
 			if err != nil {
-				s.notice = "没换成头像：" + err.Error()
+				s.notice = tx("没换成头像：") + err.Error()
 			}
 			s.loadContacts()
 		})

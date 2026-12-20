@@ -17,6 +17,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,11 +29,39 @@ const (
 	RuleSpacing  = "design-spacing"
 	RuleRadius   = "design-radius"
 	RuleFontSize = "type-scale"
+	RuleSymbol   = "ui-symbol"
+	RuleWord     = "ui-word"
+	RuleColumn   = "layout-column"
 	RuleReason   = "design-value-reason"
 	RuleStale    = "design-value-stale"
 
 	designValueComment = "design-value:"
+	wordComment        = "ui-word:"
 )
+
+// internalWords are the names the code uses for its own parts. The window
+// says what a thing does for the user instead: a person reading it has
+// never heard of a worktree, and the package in the drawer is the plugin's
+// own business. A line that must keep one says why with a trailing
+// // ui-word: <reason> comment (or alone on the line above).
+var internalWords = []struct{ word, instead string }{
+	{"poteto-mode", "say what the mode does for the user, or leave it out"},
+	{"pstack", "say what the plugin does (编码任务, 组织里的活)"},
+	{"worktree", "say 分支 or 任务的分支文件夹"},
+	{"工作树", "say 分支 or 任务的分支文件夹"},
+	{"调参", "say 参数, or label the control that sets them"},
+	{"签名索引", "say 插件市场, or where the plugins come from"},
+	{"星核", "name the look in the user's words (环绕, 流光, 火星)"},
+	{"gitea", "say 代码托管服务, or the host's own name"},
+	{"基线版本", "say 起始版本"},
+	{"写回版本", "say 改完的版本"},
+	{"ticket", "say 任务 or 工单"},
+	{"最近会话", "say 默认文件夹"},
+}
+
+// versionString matches a pre-release version like 0.1.0-alpha.0: a build
+// number belongs in a hover, not in the line the user reads.
+var versionString = regexp.MustCompile(`\d+\.\d+\.\d+-(alpha|beta|rc)`)
 
 // RadiusScale is the set of corner radii in use: the rad* scale of
 // internal/shell/surfaces.go, the sheet's own radius from widgets.go and
@@ -218,32 +247,57 @@ func checkFile(path, base string) ([]Finding, error) {
 	// does not reach the line after.
 	trailing := map[int]bool{}
 	standalone := map[int]bool{}
+	// The same for // ui-word: <reason>, which keeps an internal word where
+	// there is a reason for it.
+	wordTrailing := map[int]bool{}
+	wordStandalone := map[int]bool{}
 	var findings []Finding
 	add := func(f Finding) { findings = append(findings, f) }
 	for _, group := range file.Comments {
 		for _, c := range group.List {
-			i := strings.Index(c.Text, designValueComment)
-			if i < 0 {
-				continue
-			}
 			line := fset.Position(c.Pos()).Line
-			reason := strings.TrimSpace(c.Text[i+len(designValueComment):])
-			reason = strings.TrimSuffix(reason, "*/")
-			reason = strings.TrimSpace(reason)
-			if reason == "" {
-				add(Finding{File: base, Line: line, Rule: RuleReason,
-					Value: "design-value:", Text: trimLine(line),
-					Suggestion: "`design-value:` needs a reason after it, e.g. // design-value: sits on a photo"})
+			mark := func(marker, name string, trail, alone map[int]bool) bool {
+				i := strings.Index(c.Text, marker)
+				if i < 0 {
+					return false
+				}
+				reason := strings.TrimSpace(c.Text[i+len(marker):])
+				reason = strings.TrimSuffix(reason, "*/")
+				reason = strings.TrimSpace(reason)
+				if reason == "" {
+					add(Finding{File: base, Line: line, Rule: RuleReason,
+						Value: marker, Text: trimLine(line),
+						Suggestion: "`" + marker + "` needs a reason after it, e.g. // " + marker + " <why this line keeps it>"})
+					return false
+				}
+				if isCommentOnlyLine(trimLine(line)) {
+					alone[line+1] = true
+				} else {
+					trail[line] = true
+				}
+				return true
+			}
+			if mark(designValueComment, "design-value", trailing, standalone) {
 				continue
 			}
-			if isCommentOnlyLine(trimLine(line)) {
-				standalone[line+1] = true
-			} else {
-				trailing[line] = true
-			}
+			mark(wordComment, "ui-word", wordTrailing, wordStandalone)
 		}
 	}
 	suppressed := func(line int) bool { return trailing[line] || standalone[line] }
+	wordKept := func(line int) bool { return wordTrailing[line] || wordStandalone[line] }
+
+	// Import paths and struct tags name code, not the window: a package or a
+	// json key may hold any word without a user ever reading it.
+	code := map[token.Pos]bool{}
+	for _, spec := range file.Imports {
+		code[spec.Path.Pos()] = true
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if f, ok := n.(*ast.Field); ok && f.Tag != nil {
+			code[f.Tag.Pos()] = true
+		}
+		return true
+	})
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
@@ -287,7 +341,47 @@ func checkFile(path, base string) ([]Finding, error) {
 						add(Finding{File: base, Line: line, Rule: RuleFontSize, Value: formatNum(v), Text: trimLine(line),
 							Suggestion: fmt.Sprintf("text sizes come from the font scale; nearest step is %s", formatNum(nearestInScale(v, FontScale)))})
 					}
+				case (method == "Width" || method == "MaxWidth") && v >= columnWidthFloor && rootedAtColumn(sel.X):
+					add(Finding{File: base, Line: line, Rule: RuleColumn, Value: formatNum(v), Text: trimLine(line),
+						Suggestion: "a page's column takes its width from colW (or wideW for a page of tables): the words, the work's blocks, the cards and the composer share its two edges, so a block that sets its own width sits off that line"})
 				}
+			}
+		case *ast.BasicLit:
+			if node.Kind != token.STRING {
+				return true
+			}
+			v, err := strconv.Unquote(node.Value)
+			if err != nil {
+				return true
+			}
+			line := fset.Position(node.Pos()).Line
+			if suppressed(line) {
+				return true
+			}
+			for _, r := range v {
+				name := uiSymbol(r)
+				if name == "" {
+					continue
+				}
+				add(Finding{File: base, Line: line, Rule: RuleSymbol, Value: fmt.Sprintf("%q", r), Text: trimLine(line),
+					Suggestion: name + ": draw an ic* icon with ui.Icon, or say it in words"})
+				break
+			}
+			if code[node.Pos()] || wordKept(line) {
+				return true
+			}
+			lower := strings.ToLower(v)
+			for _, iw := range internalWords {
+				if !strings.Contains(lower, iw.word) {
+					continue
+				}
+				add(Finding{File: base, Line: line, Rule: RuleWord, Value: iw.word, Text: trimLine(line),
+					Suggestion: iw.instead + " (or keep it with // ui-word: <reason>)"})
+				break
+			}
+			if loc := versionString.FindString(v); loc != "" {
+				add(Finding{File: base, Line: line, Rule: RuleWord, Value: loc, Text: trimLine(line),
+					Suggestion: "a build number like this belongs in a hover, not in the line the user reads (or keep it with // ui-word: <reason>)"})
 			}
 		case *ast.CompositeLit:
 			if colorTokenFiles[base] {
@@ -321,6 +415,32 @@ func checkFile(path, base string) ([]Finding, error) {
 		return true
 	})
 	return findings, nil
+}
+
+// uiSymbol names the character r is when the window must not spell it out:
+// emoji, check marks and crosses, and the geometric shapes that stand in for
+// an icon. The window speaks one icon language (the ic* set in icons.go), so
+// a string that carries one of these draws a symbol in another hand, in the
+// text's own color and size. Everything else, arrows in prose and the ⌘ ⇧ ↵
+// of a shortcut included, is text and reads as text.
+func uiSymbol(r rune) string {
+	switch {
+	case r >= 0x1F000 && r <= 0x1FAFF:
+		return "an emoji"
+	case r == 0x231A || r == 0x231B || (r >= 0x23E9 && r <= 0x23FA):
+		return "a clock or media emoji"
+	case r >= 0x25A0 && r <= 0x25FF:
+		return "a geometric shape standing in for an icon"
+	case r >= 0x2600 && r <= 0x27BF:
+		return "an emoji, a check mark or a cross"
+	case r >= 0x2B00 && r <= 0x2BFF:
+		return "an emoji"
+	case r == 0x2197 || r == 0x2198:
+		return "an arrow standing in for an icon"
+	case r == 0xFE0F || r == 0x200D:
+		return "an emoji's joiner"
+	}
+	return ""
 }
 
 // isCommentOnlyLine reports whether a trimmed source line begins with a
@@ -389,6 +509,31 @@ func constFloat(e ast.Expr) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// columnWidthFloor is the narrowest a page's column gets: a Width or MaxWidth
+// at or above it is a page column, and takes its value from the column token
+// (colW, or wideW for a page of tables) rather than a number of its own. A
+// card, a dialog and a bubble are narrower than this and may set their own.
+const columnWidthFloor = 560
+
+// rootedAtColumn reports whether sel is a method chained onto ui.Column(...)
+// or ui.Scroll(...): the elements a page lays itself out in.
+func rootedAtColumn(e ast.Expr) bool {
+	for {
+		call, ok := e.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "ui" {
+			return sel.Sel.Name == "Column" || sel.Sel.Name == "Scroll"
+		}
+		e = sel.X
+	}
 }
 
 func onSpacingGrid(v float64) bool {

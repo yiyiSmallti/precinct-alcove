@@ -17,11 +17,13 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -31,6 +33,7 @@ import (
 // and the sessions and workspaces of the old sidebar are gone.
 func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	botCard(t, s, "card-loom", "整理 12 月的周报素材", "maker", board.Running)
 	s.mu.Lock()
@@ -49,9 +52,9 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 			t.Fatalf("no %s in the Bot list; texts: %v", name, tt.Texts())
 		}
 	}
-	// What a bot is doing is on its row.
-	if !tt.HasText("正在做「整理 12 月的周报素材」") {
-		t.Fatalf("Loom's row does not say what it is doing; texts: %v", tt.Texts())
+	// What a bot is doing is on its picture, on hover.
+	if line := sidebarBotLine(s, "maker"); !strings.Contains(line, "正在做「整理 12 月的周报素材」") {
+		t.Fatalf("Loom's picture does not say what it is doing: %q", line)
 	}
 	// A click opens its page.
 	if err := tt.Click("Loom"); err != nil {
@@ -66,11 +69,54 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 	}
 }
 
+// TestLocalAgentBotsInSidebar: detected local agents registered via
+// SyncLocalAgentBots show up in the sidebar bot strip and open their page.
+func TestLocalAgentBotsInSidebar(t *testing.T) {
+	s, tt := newShell(t)
+	offSettings(s)
+	tt.SetSize(1280, 900)
+	gemini, ok := agents.Get("gemini")
+	if !ok {
+		t.Fatal("missing gemini in catalog")
+	}
+	if _, err := s.App.SyncLocalAgentBots([]agents.Agent{gemini}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool {
+		if s.bots.loading {
+			return false
+		}
+		for _, ct := range s.bots.contacts {
+			if ct.ID == "gemini" {
+				return true
+			}
+		}
+		return false
+	})
+	tt.Frame()
+
+	if err := tt.Click("Gemini CLI"); err != nil {
+		t.Fatalf("local agent bot not clickable in sidebar: %v", err)
+	}
+	until(t, tt, s, func() bool { return !s.bots.loading })
+	tt.Frame()
+	if !tt.HasText("选择目录启动") || !tt.HasText("本机 CLI") {
+		t.Fatalf("local agent directory launcher did not open; texts: %v", tt.Texts())
+	}
+	if tt.HasText("Gemini CLI 的设定") || tt.HasText("执行者") {
+		t.Fatalf("local agent should not show LLM bot settings; texts: %v", tt.Texts())
+	}
+}
+
 // TestBotPageSetsTheBotUp: a bot's page keeps its settings and the work it
 // has in hand beside the conversation, and 给它加自动化 writes a schedule
 // into its bot.json.
 func TestBotPageSetsTheBotUp(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	botCard(t, s, "card-loom", "整理 12 月的周报素材", "maker", board.Running)
 	s.mu.Lock()
@@ -85,7 +131,7 @@ func TestBotPageSetsTheBotUp(t *testing.T) {
 	if !tt.HasText("Loom 的设定") {
 		t.Fatalf("no settings beside the conversation; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("住处") || !tt.HasText("手上的任务") || !tt.HasText("整理 12 月的周报素材") {
+	if !tt.HasText("设备") || !tt.HasText("手上的任务") || !tt.HasText("整理 12 月的周报素材") {
 		t.Fatalf("the page does not list the bot's work and where it lives; texts: %v", tt.Texts())
 	}
 
@@ -123,6 +169,7 @@ func TestBotPageSetsTheBotUp(t *testing.T) {
 // without the page being left.
 func TestInboxAnswersInPlace(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	v := taskPage(t, s, t.TempDir())
 	openPage(s, v, "chat-appr")
@@ -188,5 +235,43 @@ func TestInboxAnswersInPlace(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("没有要你处理的事") {
 		t.Fatalf("the answered approval is still listed; texts: %v", tt.Texts())
+	}
+}
+
+func TestBotStripWheel(t *testing.T) {
+	s, tt := newShell(t)
+	offSettings(s)
+	tt.SetSize(1280, 900)
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
+	s.mu.Lock()
+	ct := s.otherContacts()[0]
+	for _, id := range "ABCDEFGHIJKLM" {
+		ct.ID, ct.Name = "fixture"+string(id), "AAA"+string(id)
+		s.bots.contacts = append(s.bots.contacts, ct)
+	}
+	s.mu.Unlock()
+	tt.Frame()
+	r, ok := tt.Find("AAAB")
+	if !ok {
+		t.Fatal("missing second bot")
+	}
+	x, y := r.X+15, r.Y+15
+	tt.Move(x, y)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got != r {
+		t.Fatalf("hover changed bounds %v -> %v", r, got)
+	}
+	tt.Wheel(x, y, 0, 20)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got.X != r.X-20 {
+		t.Fatalf("wheel %v -> %v, scroll %+v", r, got, s.bots.strip)
+	}
+	tt.Scroll(x, y, -20, 0)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got.X != r.X {
+		t.Fatalf("horizontal scroll %v -> %v", r, got)
 	}
 }

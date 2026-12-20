@@ -48,6 +48,7 @@ func (a *App) placementFacts() *mesh.Placement {
 		p.Executors = append(p.Executors, mesh.ExecutorFact{Kind: pi.Kind, Title: pi.Title, Ready: pi.Ready})
 	}
 	p.Secrets, _ = a.BotSecrets()
+	p.Work = a.workFact()
 	wss, _ := a.Workspaces.All()
 
 	factsCache.mu.Lock()
@@ -263,7 +264,7 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 	}
 	onlyHome, ids := handDevices(b.Hands)
 	if onlyHome && dv.id != b.Home {
-		why = append(why, "这个 bot 只在住处干活")
+		why = append(why, "这个 bot 只在它自己的设备上干活")
 	}
 	if len(ids) > 0 && !slices.Contains(ids, dv.id) {
 		why = append(why, "不在这个 bot 能去的设备里")
@@ -275,10 +276,16 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 		why = append(why, "不支持沙盒")
 	}
 	for _, ex := range needs.Executors {
-		kind := alrt.NormalizeKind(ex)
+		// Index is never advertised to peers in placementFacts.
+		if ex == alrt.KindIndex {
+			if !dv.self || !a.executorReady(dv.id, b.ID, ex) {
+				why = append(why, "Index 只能在已授权的 Bot 所在的本机运行")
+			}
+			continue
+		}
 		found := false
 		for _, e := range f.Executors {
-			if alrt.NormalizeKind(e.Kind) == kind {
+			if e.Kind == ex {
 				found = true
 				if !e.Ready {
 					why = append(why, "执行者 "+ex+" 没登录")
@@ -291,10 +298,11 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 	}
 	switch {
 	case c.WorkspaceID == "":
-	case b.ID == OrgCodeID:
+	case b.ID == OrgCodeID || a.memberIssueCard(c):
 		// An organisation Issue's card is bound to the repository's
 		// workspace here, which the facts leave out (they list the
-		// workspaces personal bots may use): it runs only where that is.
+		// workspaces personal bots may use): it runs only where that is,
+		// for a member's own bot too (orgissues.go).
 		if !dv.self || !a.orgWorkspaceHere(c.WorkspaceID) {
 			why = append(why, "卡片的组织仓库工作区不在这台设备上")
 		}
@@ -328,16 +336,21 @@ func (a *App) rank(dv deviceView, b bots.Bot, c board.Card) (int, string) {
 		score += 4
 		reasons = append(reasons, "你上次给它的卡片指定过这台")
 	}
-	if f.Power != "battery" && f.Load < 0.5 {
+	busy, whyBusy := a.deviceBusy(dv)
+	score -= busy
+	if busy == 0 && f.Power != "battery" && f.Load < 0.5 {
 		score += 2
 		reasons = append(reasons, "它插着电、现在空闲")
 	}
 	if dv.id == b.Home {
 		score++
-		reasons = append(reasons, "这是它的住处")
+		reasons = append(reasons, "这是它的设备")
 	}
 	if len(reasons) == 0 {
 		reasons = append(reasons, "符合全部硬条件")
+	}
+	if whyBusy != "" {
+		reasons = append(reasons, whyBusy)
 	}
 	return score, strings.Join(reasons, "，")
 }
@@ -360,6 +373,9 @@ func (a *App) placements(ctx context.Context, b bots.Bot, c board.Card, needs Ha
 	sort.SliceStable(out.Candidates, func(i, j int) bool {
 		if out.Candidates[i].score != out.Candidates[j].score {
 			return out.Candidates[i].score > out.Candidates[j].score
+		}
+		if x, y := workOf(out.Candidates[i].Facts), workOf(out.Candidates[j].Facts); x != y {
+			return x < y
 		}
 		return out.Candidates[i].DeviceName < out.Candidates[j].DeviceName
 	})

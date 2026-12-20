@@ -306,7 +306,7 @@ func (s *Shell) botImportPickBody(c *ui.Context, pal *palette) {
 	st := &s.botImport
 	t := c.Theme()
 	ui.Column(c).Padding(16, 20, 12).Gap(10).Children(func() {
-		ui.Text(c, "导入外部 Agent 配置").Font(pal.display).FontSize(17).FontWeight(600)
+		ui.Text(c, "导入外部 Agent 配置").FontSize(17).FontWeight(600)
 		ui.Text(c, "支持 OpenClaw、Hermes、Claude Code、SOUL.md / AGENTS.md 等配置，会自动转换为 Alcove bot 供确认。").
 			FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
@@ -470,7 +470,7 @@ func (s *Shell) botImportConfirmBody(c *ui.Context, pal *palette) {
 	pg := *st.confirmPage
 	t := c.Theme()
 	ui.Column(c).Padding(16, 20, 12).Gap(6).Children(func() {
-		ui.Text(c, "加为联系人？").Font(pal.display).FontSize(17).FontWeight(600)
+		ui.Text(c, "加为联系人？").FontSize(17).FontWeight(600)
 		if pg.Origin != "" {
 			ui.Text(c, "来源："+pg.Origin).FontSize(12).TextColor(t.TextMuted)
 		}

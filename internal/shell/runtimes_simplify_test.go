@@ -74,19 +74,20 @@ func TestRuntimeSettingsInlineAndQuickDefault(t *testing.T) {
 
 	shot("collapsed")
 
-	// 1. Task defaults live inside the top 默认运行时 card and expand on click.
-	if tt.HasText("跟随日常任务") {
+	// 1. Task defaults live inside the top 默认执行者 card and expand on click.
+	if tt.HasText("Index 派的任务") {
 		t.Fatalf("task defaults should start folded: %v", tt.Texts())
 	}
-	if err := tt.Click("任务与定时任务默认运行时"); err != nil {
+	if err := tt.Click("自动化默认用的执行者"); err != nil {
 		t.Fatalf("click task defaults toggle: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("跟随日常任务") {
+	if !tt.HasText("Index 派的任务") {
 		t.Fatalf("task defaults did not expand: %v", tt.Texts())
 	}
-	if !tt.HasText("运行中的运行时") {
-		t.Fatalf("running runtimes section missing: %v", tt.Texts())
+	// The running section lists what runs and is absent when nothing does.
+	if running := len(s.App.RunningRuntimes()) > 0; tt.HasText("正在运行的执行者") != running {
+		t.Fatalf("running executors section shown=%v with %v running: %v", !running, running, tt.Texts())
 	}
 
 	// 2. Clicking 运行时设置 expands the plugin's settings_page inline without leaving 设置 › Agent.
@@ -149,8 +150,15 @@ func TestPluginIconsRender(t *testing.T) {
 	if got := pluginAgentLogoID("@precinct/codex"); got != "codex" {
 		t.Fatalf("pluginAgentLogoID(@precinct/codex) = %q, want codex", got)
 	}
+	if got := pluginAgentLogoID("@precinct/pi"); got != "pi" {
+		t.Fatalf("pluginAgentLogoID(@precinct/pi) = %q, want pi", got)
+	}
+	if got := pluginAgentLogoID("@precinct/dsh"); got != "dsh" {
+		t.Fatalf("pluginAgentLogoID(@precinct/dsh) = %q, want dsh", got)
+	}
 	for _, pkg := range []string{
 		"@precinct/daily", "@precinct/cloister", "@precinct/dovetail",
+		"@precinct/browser", "@precinct/computer-use",
 		"@precinct/quire", "@precinct/muniment", "@precinct/pstack",
 		"@precinct/pi", "@precinct/dsh", "@precinct/alcove-bridge",
 	} {
@@ -234,5 +242,31 @@ func TestRuntimeRowDirectInstallButton(t *testing.T) {
 
 	if !tt.HasText("安装运行时") {
 		t.Fatalf("expected direct 安装运行时 button on unready runtime row: %v", tt.Texts())
+	}
+
+	// Simulate async sidecar progress update in 「操作状态」 after onUiAction returns.
+	progressJSON := `{"id":"dsh-setup","type":"settings_page","title":"dsh","sections":[{"title":"操作状态","description":"正在下载并校验运行时…"},{"title":"托管二进制管理","fields":[{"id":"install_managed","type":"button","label":"安装运行时"}]}]}`
+	if err := s.Update(plugin, "dsh-setup", json.RawMessage(progressJSON)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("正在安装运行时") || !tt.HasText("正在下载并校验运行时…") {
+		t.Fatalf("expected installing progress on collapsed row: %v", tt.Texts())
+	}
+	if tt.HasText("安装 dsh 运行时") {
+		t.Fatalf("expected install button hidden while installing: %v", tt.Texts())
+	}
+
+	// Simulate async sidecar failure in 「操作状态」: error must surface on the collapsed row.
+	failJSON := `{"id":"dsh-setup","type":"settings_page","title":"dsh","sections":[{"title":"操作状态","description":"操作失败：release download returned HTTP 502"},{"title":"托管二进制管理","fields":[{"id":"install_managed","type":"button","label":"安装运行时"}]}]}`
+	if err := s.Update(plugin, "dsh-setup", json.RawMessage(failJSON)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("安装失败") || !tt.HasText("操作失败：release download returned HTTP 502") {
+		t.Fatalf("expected failure status and error message on collapsed row: %v", tt.Texts())
+	}
+	if !tt.HasText("安装运行时") {
+		t.Fatalf("expected retry install button after failure: %v", tt.Texts())
 	}
 }

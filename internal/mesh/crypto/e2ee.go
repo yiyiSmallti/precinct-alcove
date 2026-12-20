@@ -59,6 +59,8 @@ type LocalPeer struct {
 	// DirectAddrs are this device's reachable direct TCP addresses exchanged
 	// inside the encrypted handshake so both sides can dial each other directly.
 	DirectAddrs []string
+	// ReverseRPC advertises desktop support for calls back over this stream.
+	ReverseRPC bool
 	// KnockKey (client only) is the server's Ed25519 public key as the client
 	// expects it. When set, the ClientHello carries the knock k (see
 	// KnockMAC), which a server requires from connections that arrive from
@@ -105,6 +107,7 @@ type RemotePeer struct {
 	// accepts connections (the mobile app), so it is not offered as a
 	// device to switch to.
 	Controller bool
+	ReverseRPC bool
 }
 
 // Authorizer decides whether an authenticated peer is allowed to complete
@@ -180,6 +183,7 @@ type authPayload struct {
 	// Controller (client only) marks a controller-only device; see
 	// RemotePeer.Controller.
 	Controller bool `json:"controller,omitempty"`
+	ReverseRPC bool `json:"reverseRPC,omitempty"`
 }
 
 // SecureConn wraps an underlying stream with AES-256-GCM authenticated encryption.
@@ -323,6 +327,7 @@ func HandshakeClient(raw io.ReadWriteCloser, local LocalPeer, auth Authorizer) (
 		DirectAddrs:  local.DirectAddrs,
 		AccountMAC:   computeAccountMAC(local.AccountSecret, "client", transcript),
 		ClaimFollows: deferClaim,
+		ReverseRPC:   local.ReverseRPC,
 	}
 	cAuthPlain, err := json.Marshal(cAuth)
 	if err != nil {
@@ -595,6 +600,7 @@ func verifyPeerAuth(role string, p authPayload, transcript []byte, localPub ed25
 		DirectAddrs:     p.DirectAddrs,
 		AccountVerified: acctOK,
 		Controller:      role == "client" && p.Controller,
+		ReverseRPC:      role == "client" && !p.Controller && p.ReverseRPC,
 	}, nil
 }
 
