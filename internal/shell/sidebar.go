@@ -456,7 +456,8 @@ func (s *Shell) marketNav() *navItem {
 // name. 新 bot and 搜索 sit in the section's head.
 func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	t := c.Theme()
-	clicked := false
+	searchClicked := false
+	actionClicked := false
 	head := ui.Row(c).Key("bots").Height(30).Padding(8, 4, 0, 8).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	head.Children(func() {
 		ui.Text(c, "Bot").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
@@ -468,19 +469,34 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 		arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
 		ui.Spacer(c)
 		if smallIconButton(c, pal, icSearch, "搜索").Clicked() {
-			clicked = true
+			searchClicked = true
 		}
-		if _, ok := s.maker(); ok {
-			if smallIconButton(c, pal, icPlus, "新 bot").Clicked() {
-				clicked = true
-				s.newBot()
+		_, hasMaker := s.maker()
+		canImport := s.App != nil && !s.isRemote()
+		if hasMaker || canImport {
+			plus := smallIconButton(c, pal, icPlus, "新 bot")
+			if plus.Clicked() {
+				actionClicked = true
 			}
+			plus.PopoverMenuButton(func(m *ui.Menu) {
+				if hasMaker && m.Item("和 Loom 对话新建").Chosen() {
+					s.newBot()
+				}
+				if canImport {
+					if m.Item("从外部 Agent 配置导入…").Chosen() {
+						s.openBotImport()
+					}
+					if s.PickFiles != nil && m.Item("从 .alcovebot 文件导入…").Chosen() {
+						s.pickAlcoveBotFile()
+					}
+				}
+			})
 		}
 	})
-	if !clicked && head.Clicked() {
+	if !searchClicked && !actionClicked && head.Clicked() {
 		s.botsFolded = !s.botsFolded
 	}
-	if clicked {
+	if searchClicked {
 		s.openPalette()
 	}
 	if s.botsFolded {

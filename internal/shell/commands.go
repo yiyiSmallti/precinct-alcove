@@ -273,6 +273,9 @@ func (s *Shell) commands() []command {
 	add(command{key: "settings-plugins", icon: icPuzzle, title: "设置 › 插件", run: func() { s.page, s.prefs.tab = PageSettings, tabPlugins; s.setSectionOpen("other:plugins", true) }})
 	add(command{key: "skills", icon: icSparkle, title: "技能", sub: "技能列表与文件", run: s.openSkills})
 	add(command{key: "mcp", icon: icPuzzle, title: "MCP", sub: "插件声明的和自加的 MCP 服务", run: s.openMCP})
+	if s.App != nil && !s.isRemote() {
+		add(command{key: "import-bot", icon: icPlus, title: "从外部 Agent 配置导入 bot…", sub: "OpenClaw、Hermes、Claude Code、SOUL.md 等", run: s.openBotImport})
+	}
 	add(command{key: "add-ws", icon: icFolder, title: "添加工作区…", run: s.createWorkspace})
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
 		label := "收起右栏"

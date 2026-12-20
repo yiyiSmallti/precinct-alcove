@@ -102,9 +102,10 @@ type Shell struct {
 	mcp    mcpState
 
 	// clock is the window's time: nil for the wall clock (a test sets one).
-	clock    func() time.Time
-	updates  updatesState
-	bots     botsState     // the contacts besides Index and their conversations
+	clock   func() time.Time
+	updates updatesState
+	bots    botsState // the contacts besides Index and their conversations
+	botImportState
 	autos    automationsUI // the 自动化 page: the bots' schedule triggers
 	panels   panelState
 	diff     *diffState // the diff overlay, when open
