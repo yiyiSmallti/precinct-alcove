@@ -34,18 +34,19 @@ const (
 // agent's configuration, ready to preview, customize and stage for the
 // add-contact confirmation page.
 type ExternalCandidate struct {
-	Kind        string   `json:"kind"`
-	KindLabel   string   `json:"kindLabel"`
-	SuggestedID string   `json:"suggestedId"`
-	Name        string   `json:"name"`
-	Signature   string   `json:"signature,omitempty"`
-	SourcePath  string   `json:"sourcePath,omitempty"`
-	ModelHint   string   `json:"modelHint,omitempty"`
-	SoulPreview string   `json:"soulPreview,omitempty"`
-	Skills      []string `json:"skills,omitempty"`
-	Tools       []string `json:"tools,omitempty"`
-	Notes       []string `json:"notes,omitempty"`
-	Package     Package  `json:"-"`
+	Kind        string    `json:"kind"`
+	KindLabel   string    `json:"kindLabel"`
+	SuggestedID string    `json:"suggestedId"`
+	Name        string    `json:"name"`
+	Signature   string    `json:"signature,omitempty"`
+	SourcePath  string    `json:"sourcePath,omitempty"`
+	ModelHint   string    `json:"modelHint,omitempty"`
+	SoulPreview string    `json:"soulPreview,omitempty"`
+	Skills      []string  `json:"skills,omitempty"`
+	Schedules   []Trigger `json:"schedules,omitempty"`
+	Tools       []string  `json:"tools,omitempty"`
+	Notes       []string  `json:"notes,omitempty"`
+	Package     Package   `json:"-"`
 }
 
 // ExternalKindLabel returns the display name of an external agent kind.
@@ -146,7 +147,7 @@ func ParseExternalText(text, hintName string) ([]ExternalCandidate, error) {
 	// Try YAML (Hermes config.yaml or generic YAML agent config).
 	if m := parseSimpleYAML(text); len(m) > 0 {
 		if isHermesYAML(m) {
-			cand := buildHermesCandidate(m, "", "", "", "", hintName)
+			cand := buildHermesCandidate(m, "", "", "", "", "", hintName)
 			return []ExternalCandidate{cand}, nil
 		}
 		if cand, ok := buildGenericYAMLCandidate(m, "", hintName); ok {
@@ -267,6 +268,12 @@ func parseExternalFile(filePath, home string) ([]ExternalCandidate, error) {
 			return nil, err
 		}
 		soulPreview := strings.TrimSpace(string(p.Files["SOUL.md"]))
+		var scheds []Trigger
+		for _, tr := range p.Def.Triggers {
+			if tr.Kind == "schedule" {
+				scheds = append(scheds, tr)
+			}
+		}
 		return []ExternalCandidate{{
 			Kind:        ExternalAlcoveBot,
 			KindLabel:   ExternalKindLabel(ExternalAlcoveBot),
@@ -276,6 +283,7 @@ func parseExternalFile(filePath, home string) ([]ExternalCandidate, error) {
 			SourcePath:  filePath,
 			SoulPreview: soulPreview,
 			Skills:      append([]string(nil), p.Def.Skills...),
+			Schedules:   scheds,
 			Tools:       append([]string(nil), p.Def.Tools...),
 			Package:     p,
 		}}, nil
@@ -300,7 +308,7 @@ func parseExternalFile(filePath, home string) ([]ExternalCandidate, error) {
 			dir := filepath.Dir(filePath)
 			soul, _ := readFileIfExists(filepath.Join(dir, "SOUL.md"))
 			agentsMD, _ := readFileIfExists(filepath.Join(dir, "AGENTS.md"))
-			cand := buildHermesCandidate(m, soul, agentsMD, dir, filePath, filepath.Base(dir))
+			cand := buildHermesCandidate(m, soul, agentsMD, dir, "", filePath, filepath.Base(dir))
 			return []ExternalCandidate{cand}, nil
 		}
 		if cand, ok := buildGenericYAMLCandidate(m, filePath, strings.TrimSuffix(base, filepath.Ext(base))); ok {
@@ -363,7 +371,7 @@ func parseExternalDir(dir, home string) ([]ExternalCandidate, error) {
 		} else if hasClaude && !hasSoul {
 			kind = ExternalClaudeCode
 		}
-		cand := buildWorkspaceCandidate(kind, dir, filepath.Base(dir), "", "", "", nil)
+		cand := buildWorkspaceCandidate(kind, dir, "", filepath.Base(dir), "", "", "", nil, true)
 		return []ExternalCandidate{cand}, nil
 	}
 
@@ -411,7 +419,7 @@ func parseOpenClawDir(rootDir, home string) ([]ExternalCandidate, error) {
 		// No openclaw.json, try workspace subdir directly.
 		ws := filepath.Join(rootDir, "workspace")
 		if dirExists(ws) {
-			return []ExternalCandidate{buildWorkspaceCandidate(ExternalOpenClaw, ws, "OpenClaw", "", "", "", nil)}, nil
+			return []ExternalCandidate{buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, "OpenClaw", "", "", "", nil, true)}, nil
 		}
 		return nil, err
 	}
@@ -428,7 +436,7 @@ func parseOpenClawJSON(raw []byte, sourcePath, rootDir, home string) ([]External
 	defaultWS := resolveOpenClawWorkspace(cfg.Agents.Defaults.Workspace, rootDir, home)
 
 	var out []ExternalCandidate
-	for _, entry := range cfg.Agents.List {
+	for i, entry := range cfg.Agents.List {
 		ws := resolveOpenClawWorkspace(entry.Workspace, rootDir, home)
 		if ws == "" && entry.ID != "" && rootDir != "" {
 			// Check conventional ~/.openclaw/workspaces/<id> or workspace-<id>
@@ -457,7 +465,8 @@ func parseOpenClawJSON(raw []byte, sourcePath, rootDir, home string) ([]External
 		if src == "" {
 			src = sourcePath
 		}
-		cand := buildWorkspaceCandidate(ExternalOpenClaw, ws, name, entry.ID, sig, model, skills)
+		includeUnassigned := len(cfg.Agents.List) == 1 || i == 0
+		cand := buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, name, entry.ID, sig, model, skills, includeUnassigned)
 		cand.SourcePath = src
 		out = append(out, cand)
 	}
@@ -470,7 +479,7 @@ func parseOpenClawJSON(raw []byte, sourcePath, rootDir, home string) ([]External
 		if ws == "" && rootDir != "" && (fileExists(filepath.Join(rootDir, "SOUL.md")) || fileExists(filepath.Join(rootDir, "AGENTS.md"))) {
 			ws = rootDir
 		}
-		cand := buildWorkspaceCandidate(ExternalOpenClaw, ws, "OpenClaw", "openclaw", "", defaultModel, cfg.Agents.Defaults.Skills)
+		cand := buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, "OpenClaw", "openclaw", "", defaultModel, cfg.Agents.Defaults.Skills, true)
 		if ws != "" {
 			cand.SourcePath = ws
 		} else {
@@ -518,7 +527,7 @@ func parseHermesRoot(rootDir string) ([]ExternalCandidate, error) {
 	var out []ExternalCandidate
 
 	// Root profile (~/.hermes)
-	if cand, ok := parseHermesProfileDir(rootDir, ""); ok {
+	if cand, ok := parseHermesProfileDir(rootDir, "", ""); ok {
 		out = append(out, cand)
 	}
 
@@ -530,7 +539,7 @@ func parseHermesRoot(rootDir string) ([]ExternalCandidate, error) {
 				continue
 			}
 			pDir := filepath.Join(profilesDir, e.Name())
-			if cand, ok := parseHermesProfileDir(pDir, e.Name()); ok {
+			if cand, ok := parseHermesProfileDir(pDir, rootDir, e.Name()); ok {
 				out = append(out, cand)
 			}
 		}
@@ -542,7 +551,7 @@ func parseHermesRoot(rootDir string) ([]ExternalCandidate, error) {
 	return out, nil
 }
 
-func parseHermesProfileDir(dir, profileName string) (ExternalCandidate, bool) {
+func parseHermesProfileDir(dir, rootDir, profileName string) (ExternalCandidate, bool) {
 	var cfgPath string
 	for _, name := range []string{"config.yaml", "config.yml"} {
 		p := filepath.Join(dir, name)
@@ -566,7 +575,7 @@ func parseHermesProfileDir(dir, profileName string) (ExternalCandidate, bool) {
 	if cfgPath != "" && !hasSoul {
 		src = cfgPath
 	}
-	return buildHermesCandidate(m, soul, agentsMD, dir, src, profileName), true
+	return buildHermesCandidate(m, soul, agentsMD, dir, rootDir, src, profileName), true
 }
 
 func isHermesYAML(m map[string]any) bool {
@@ -592,7 +601,7 @@ func isHermesYAML(m map[string]any) bool {
 	return false
 }
 
-func buildHermesCandidate(m map[string]any, soul, agentsMD, dir, sourcePath, profileName string) ExternalCandidate {
+func buildHermesCandidate(m map[string]any, soul, agentsMD, dir, rootDir, sourcePath, profileName string) ExternalCandidate {
 	var notes []string
 	var modelHint string
 	if modelMap, ok := asMap(m["model"]); ok {
@@ -670,17 +679,27 @@ func buildHermesCandidate(m map[string]any, soul, agentsMD, dir, sourcePath, pro
 		notes = append(notes, "出于安全考虑，未导入 .env 中的密钥和环境变量")
 	}
 
+	scheds, schedNotes := loadHermesSchedules(dir)
+	notes = append(notes, schedNotes...)
+
+	var sharedSkillDirs []string
+	if rootDir != "" && rootDir != dir {
+		sharedSkillDirs = append(sharedSkillDirs, filepath.Join(rootDir, "skills"))
+	}
+
 	return assembleCandidate(candidateInput{
-		kind:       ExternalHermes,
-		idHint:     idHint,
-		name:       name,
-		signature:  deriveSignature("", strings.Join(sections, "\n\n"), "从 Hermes 配置导入的助手"),
-		sourcePath: sourcePath,
-		modelHint:  modelHint,
-		body:       strings.Join(sections, "\n\n"),
-		tools:      tools,
-		sourceDir:  dir,
-		notes:      notes,
+		kind:            ExternalHermes,
+		idHint:          idHint,
+		name:            name,
+		signature:       deriveSignature("", strings.Join(sections, "\n\n"), "从 Hermes 配置导入的助手"),
+		sourcePath:      sourcePath,
+		modelHint:       modelHint,
+		body:            strings.Join(sections, "\n\n"),
+		tools:           tools,
+		sourceDir:       dir,
+		sharedSkillDirs: sharedSkillDirs,
+		schedules:       scheds,
+		notes:           notes,
 	})
 }
 
@@ -882,7 +901,7 @@ func buildGenericYAMLCandidate(m map[string]any, sourcePath, hintName string) (E
 
 // ---- Workspace candidate builder (OpenClaw / generic folder)
 
-func buildWorkspaceCandidate(kind, wsDir, nameHint, idHint, sigHint, modelHint string, declaredSkills []string) ExternalCandidate {
+func buildWorkspaceCandidate(kind, wsDir, rootDir, nameHint, idHint, sigHint, modelHint string, declaredSkills []string, includeUnassigned bool) ExternalCandidate {
 	var soul, identity, agentsMD, claudeMD string
 	if wsDir != "" {
 		soul, _ = readFileIfExists(filepath.Join(wsDir, "SOUL.md"))
@@ -927,7 +946,19 @@ func buildWorkspaceCandidate(kind, wsDir, nameHint, idHint, sigHint, modelHint s
 		}
 	}
 	if len(declaredSkills) > 0 {
-		notes = append(notes, fmt.Sprintf("原配置声明了技能：%s（工作区 skills/ 下的 SKILL.md 已一并打包）", strings.Join(declaredSkills, "、")))
+		notes = append(notes, fmt.Sprintf("原配置声明了技能：%s（工作区及共享目录中的 SKILL.md 已一并打包）", strings.Join(declaredSkills, "、")))
+	}
+
+	var scheds []Trigger
+	if kind == ExternalOpenClaw {
+		var schedNotes []string
+		scheds, schedNotes = loadOpenClawSchedules(rootDir, wsDir, idHint, includeUnassigned)
+		notes = append(notes, schedNotes...)
+	}
+
+	var sharedSkillDirs []string
+	if rootDir != "" && rootDir != wsDir {
+		sharedSkillDirs = append(sharedSkillDirs, filepath.Join(rootDir, "skills"))
 	}
 
 	tools := []string{"web_search", "web_fetch", "memory_*"}
@@ -936,32 +967,38 @@ func buildWorkspaceCandidate(kind, wsDir, nameHint, idHint, sigHint, modelHint s
 	}
 
 	return assembleCandidate(candidateInput{
-		kind:       kind,
-		idHint:     firstNonEmptyStr(idHint, nameHint, name),
-		name:       name,
-		signature:  deriveSignature(sig, strings.Join(sections, "\n\n"), fmt.Sprintf("从 %s 导入的助手", ExternalKindLabel(kind))),
-		sourcePath: wsDir,
-		modelHint:  modelHint,
-		body:       strings.Join(sections, "\n\n"),
-		tools:      tools,
-		sourceDir:  wsDir,
-		notes:      notes,
+		kind:            kind,
+		idHint:          firstNonEmptyStr(idHint, nameHint, name),
+		name:            name,
+		signature:       deriveSignature(sig, strings.Join(sections, "\n\n"), fmt.Sprintf("从 %s 导入的助手", ExternalKindLabel(kind))),
+		sourcePath:      wsDir,
+		modelHint:       modelHint,
+		body:            strings.Join(sections, "\n\n"),
+		tools:           tools,
+		sourceDir:       wsDir,
+		sharedSkillDirs: sharedSkillDirs,
+		declaredSkills:  declaredSkills,
+		schedules:       scheds,
+		notes:           notes,
 	})
 }
 
 // ---- Assembly into a valid bots.Package
 
 type candidateInput struct {
-	kind       string
-	idHint     string
-	name       string
-	signature  string
-	sourcePath string
-	modelHint  string
-	body       string
-	tools      []string
-	sourceDir  string
-	notes      []string
+	kind            string
+	idHint          string
+	name            string
+	signature       string
+	sourcePath      string
+	modelHint       string
+	body            string
+	tools           []string
+	sourceDir       string
+	sharedSkillDirs []string
+	declaredSkills  []string
+	schedules       []Trigger
+	notes           []string
 }
 
 func assembleCandidate(in candidateInput) ExternalCandidate {
@@ -975,67 +1012,96 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 	files := map[string][]byte{}
 	notes := append([]string(nil), in.notes...)
 
-	// Copy safe skills/<name>/* from sourceDir if present.
+	// Copy safe skills/<name>/* from sourceDir and sharedSkillDirs.
 	var skillRefs []string
 	var skillNames []string
-	if in.sourceDir != "" {
-		skillsRoot := filepath.Join(in.sourceDir, "skills")
-		if entries, err := os.ReadDir(skillsRoot); err == nil {
-			const maxSkillsBytes = 4 << 20 // 4 MB budget for imported skills
-			var totalBytes int64
-			for _, e := range entries {
-				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+	seenSkills := map[string]bool{}
+	const maxSkillsBytes = 4 << 20 // 4 MB budget for imported skills
+	var totalBytes int64
+
+	copySkillDir := func(rawName, skDir string) {
+		skName := slugifyID(rawName, "")
+		if skName == "" || seenSkills[skName] {
+			return
+		}
+		if !fileExists(filepath.Join(skDir, "SKILL.md")) {
+			return
+		}
+		copied := 0
+		_ = filepath.WalkDir(skDir, func(p string, de fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if de.IsDir() {
+				if strings.HasPrefix(de.Name(), ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !de.Type().IsRegular() || strings.HasPrefix(de.Name(), ".") {
+				return nil
+			}
+			rel, err := filepath.Rel(skDir, p)
+			if err != nil {
+				return nil
+			}
+			pkgRel := path.Join("skills", skName, filepath.ToSlash(rel))
+			if !sharedPath(pkgRel) {
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			if err != nil || int64(len(data))+totalBytes > maxSkillsBytes {
+				return nil
+			}
+			files[pkgRel] = data
+			totalBytes += int64(len(data))
+			copied++
+			return nil
+		})
+		if copied > 0 && files[path.Join("skills", skName, "SKILL.md")] != nil {
+			seenSkills[skName] = true
+			skillRefs = append(skillRefs, "skills/"+skName)
+			skillNames = append(skillNames, skName)
+		}
+	}
+
+	scanSkillsRoot := func(skillsRoot string, filter []string) {
+		if skillsRoot == "" || !dirExists(skillsRoot) {
+			return
+		}
+		if len(filter) > 0 {
+			for _, want := range filter {
+				want = strings.TrimSpace(want)
+				if want == "" {
 					continue
 				}
-				skName := slugifyID(e.Name(), "")
-				if skName == "" {
-					continue
-				}
-				skDir := filepath.Join(skillsRoot, e.Name())
-				if !fileExists(filepath.Join(skDir, "SKILL.md")) {
-					continue
-				}
-				copied := 0
-				_ = filepath.WalkDir(skDir, func(p string, de fs.DirEntry, err error) error {
-					if err != nil {
-						return nil
-					}
-					if de.IsDir() {
-						if strings.HasPrefix(de.Name(), ".") {
-							return filepath.SkipDir
-						}
-						return nil
-					}
-					if !de.Type().IsRegular() || strings.HasPrefix(de.Name(), ".") {
-						return nil
-					}
-					rel, err := filepath.Rel(skDir, p)
-					if err != nil {
-						return nil
-					}
-					pkgRel := path.Join("skills", skName, filepath.ToSlash(rel))
-					if !sharedPath(pkgRel) {
-						return nil
-					}
-					data, err := os.ReadFile(p)
-					if err != nil || int64(len(data))+totalBytes > maxSkillsBytes {
-						return nil
-					}
-					files[pkgRel] = data
-					totalBytes += int64(len(data))
-					copied++
-					return nil
-				})
-				if copied > 0 && files[path.Join("skills", skName, "SKILL.md")] != nil {
-					skillRefs = append(skillRefs, "skills/"+skName)
-					skillNames = append(skillNames, skName)
+				if p := filepath.Join(skillsRoot, want); dirExists(p) {
+					copySkillDir(want, p)
 				}
 			}
+			return
 		}
+		entries, err := os.ReadDir(skillsRoot)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			copySkillDir(e.Name(), filepath.Join(skillsRoot, e.Name()))
+		}
+	}
+
+	if in.sourceDir != "" {
+		scanSkillsRoot(filepath.Join(in.sourceDir, "skills"), nil)
 		// Copy avatar.png if present and small.
 		if av, err := os.ReadFile(filepath.Join(in.sourceDir, "avatar.png")); err == nil && len(av) > 0 && len(av) <= 2<<20 {
 			files["avatar.png"] = av
 		}
+	}
+	for _, sharedRoot := range in.sharedSkillDirs {
+		scanSkillsRoot(sharedRoot, in.declaredSkills)
 	}
 
 	// Build SOUL.md with Alcove frontmatter and enforce MaxSoul.
@@ -1059,6 +1125,9 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 	if len(skillNames) > 0 {
 		fmt.Fprintf(&spec, "- 导入技能：%s\n", strings.Join(skillNames, "、"))
 	}
+	if len(in.schedules) > 0 {
+		fmt.Fprintf(&spec, "- 导入定时：%d 条\n", len(in.schedules))
+	}
 	if len(notes) > 0 {
 		spec.WriteString("\n## 导入说明\n")
 		for _, n := range notes {
@@ -1071,6 +1140,9 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 	tools := dedupeStrings(in.tools)
 	tools = syncMentionedTools(tools, soul, files)
 
+	triggers := []Trigger{{Kind: "chat"}, {Kind: "card"}}
+	triggers = append(triggers, in.schedules...)
+
 	def := Def{
 		ID:        id,
 		Version:   1,
@@ -1080,7 +1152,7 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 		Brain:     Brain{Runtime: "index", Credential: "default", Model: "default"},
 		Skills:    skillRefs,
 		Tools:     tools,
-		Triggers:  []Trigger{{Kind: "chat"}, {Kind: "card"}},
+		Triggers:  triggers,
 		Hands:     Hands{Sandbox: true, Devices: "home", Workspaces: "none", Concurrency: 1},
 	}
 	if files["avatar.png"] != nil {
@@ -1105,6 +1177,7 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 		ModelHint:   in.modelHint,
 		SoulPreview: strings.TrimSpace(in.body),
 		Skills:      skillNames,
+		Schedules:   append([]Trigger(nil), in.schedules...),
 		Tools:       tools,
 		Notes:       notes,
 		Package:     pkg,

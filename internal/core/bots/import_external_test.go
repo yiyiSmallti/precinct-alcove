@@ -274,3 +274,166 @@ func TestUniqueBotID(t *testing.T) {
 		t.Fatalf("UniqueBotID(中文名字) = %q, want imported-bot", got)
 	}
 }
+
+func TestImportExternal_CronAndSharedSkills(t *testing.T) {
+	home := t.TempDir()
+
+	// 1. OpenClaw: shared skills (~/.openclaw/skills) + workspace skill + cron/jobs.json
+	writeTestFile(t, filepath.Join(home, ".openclaw", "openclaw.json"), `{
+		"agents": {
+			"list": [
+				{
+					"id": "chief",
+					"name": "Chief",
+					"workspace": "~/.openclaw/workspaces/chief",
+					"skills": ["daily-brief", "github-triage"]
+				},
+				{
+					"id": "scout",
+					"name": "Scout",
+					"workspace": "~/.openclaw/workspaces/scout"
+				}
+			]
+		}
+	}`)
+	writeTestFile(t, filepath.Join(home, ".openclaw", "workspaces", "chief", "SOUL.md"), "整理日程与简报。\n")
+	writeTestFile(t, filepath.Join(home, ".openclaw", "workspaces", "chief", "skills", "daily-brief", "SKILL.md"), "---\nname: daily-brief\n---\n工作区版简报。\n")
+	// Shared skills under ~/.openclaw/skills/
+	writeTestFile(t, filepath.Join(home, ".openclaw", "skills", "daily-brief", "SKILL.md"), "---\nname: daily-brief\n---\n共享版简报（不应覆盖工作区版）。\n")
+	writeTestFile(t, filepath.Join(home, ".openclaw", "skills", "github-triage", "SKILL.md"), "---\nname: github-triage\n---\n整理 GitHub issue。\n")
+	writeTestFile(t, filepath.Join(home, ".openclaw", "workspaces", "scout", "SOUL.md"), "调研竞品。\n")
+	writeTestFile(t, filepath.Join(home, ".openclaw", "cron", "jobs.json"), `{
+		"jobs": [
+			{
+				"id": "morning-brief",
+				"name": "晨间简报",
+				"agentId": "chief",
+				"enabled": true,
+				"schedule": { "kind": "cron", "expr": "0 8 * * 1-5", "tz": "Asia/Shanghai" },
+				"payload": { "kind": "agentTurn", "message": "汇总今天的会议和待办" }
+			},
+			{
+				"id": "every-2h-check",
+				"name": "两小时巡检",
+				"agentId": "chief",
+				"enabled": false,
+				"schedule": { "kind": "every", "everyMs": 7200000 },
+				"payload": { "kind": "agentTurn", "message": "检查新告警" }
+			},
+			{
+				"id": "one-shot",
+				"name": "一次性提醒",
+				"agentId": "chief",
+				"schedule": { "kind": "at", "at": "2026-12-25T09:00:00Z" },
+				"payload": { "kind": "agentTurn", "message": "发祝福" }
+			},
+			{
+				"id": "scout-weekly",
+				"name": "每周竞品动态",
+				"agentId": "scout",
+				"schedule": { "kind": "cron", "expr": "0 10 * * 1" },
+				"payload": { "kind": "agentTurn", "message": "整理上周竞品发布" }
+			}
+		]
+	}`)
+
+	// 2. Hermes: shared ~/.hermes/skills + profile ~/.hermes/profiles/ops + cron/jobs.json
+	writeTestFile(t, filepath.Join(home, ".hermes", "skills", "incident-playbook", "SKILL.md"), "---\nname: incident-playbook\n---\n故障响应手册。\n")
+	writeTestFile(t, filepath.Join(home, ".hermes", "profiles", "ops", "config.yaml"), "model:\n  default: claude-3-5-sonnet\nagent:\n  name: Ops Hermes\n  toolsets: [web, memory]\n")
+	writeTestFile(t, filepath.Join(home, ".hermes", "profiles", "ops", "SOUL.md"), "值班巡检助手。\n")
+	writeTestFile(t, filepath.Join(home, ".hermes", "profiles", "ops", "cron", "jobs.json"), `[
+		{
+			"name": "daily-health",
+			"schedule": "0 7 * * *",
+			"prompt": "检查核心服务健康状态",
+			"state": "scheduled"
+		},
+		{
+			"name": "half-hour-ping",
+			"schedule": "every 30m",
+			"prompt": "检查队列积压",
+			"state": "paused"
+		},
+		{
+			"name": "too-frequent",
+			"schedule": "every 5m",
+			"prompt": "太频繁了",
+			"state": "scheduled"
+		},
+		{
+			"name": "done-once",
+			"schedule": "0 9 * * *",
+			"prompt": "已跑完",
+			"state": "completed"
+		}
+	]`)
+
+	cands := DiscoverExternalAgents(home)
+	byID := map[string]ExternalCandidate{}
+	for _, c := range cands {
+		byID[c.SuggestedID] = c
+	}
+
+	// Verify OpenClaw chief: both workspace & shared skills, workspace wins on collision, 2 schedules imported, 1 skipped
+	chief, ok := byID["chief"]
+	if !ok {
+		t.Fatalf("missing chief candidate; got %v", byID)
+	}
+	if !slices.Contains(chief.Skills, "daily-brief") || !slices.Contains(chief.Skills, "github-triage") {
+		t.Fatalf("chief skills = %v, want daily-brief and github-triage", chief.Skills)
+	}
+	if !strings.Contains(string(chief.Package.Files["skills/daily-brief/SKILL.md"]), "工作区版简报") {
+		t.Fatalf("workspace skill should win over shared skill: %s", string(chief.Package.Files["skills/daily-brief/SKILL.md"]))
+	}
+	if len(chief.Schedules) != 2 {
+		t.Fatalf("chief schedules = %+v, want 2", chief.Schedules)
+	}
+	if chief.Schedules[0].Cron != "0 8 * * 1-5" || chief.Schedules[0].TZ != "Asia/Shanghai" || chief.Schedules[0].Paused {
+		t.Fatalf("unexpected chief schedule[0]: %+v", chief.Schedules[0])
+	}
+	if chief.Schedules[1].Cron != "0 */2 * * *" || !chief.Schedules[1].Paused {
+		t.Fatalf("unexpected chief schedule[1]: %+v", chief.Schedules[1])
+	}
+
+	// Verify OpenClaw scout got only its own job
+	scout, ok := byID["scout"]
+	if !ok || len(scout.Schedules) != 1 || scout.Schedules[0].Card != "每周竞品动态" {
+		t.Fatalf("scout schedules = %+v, want 1", scout.Schedules)
+	}
+
+	// Verify Hermes ops profile: inherited shared skill + 2 schedules (1 paused), 2 skipped
+	ops, ok := byID["hermes-ops"]
+	if !ok {
+		t.Fatalf("missing hermes-ops candidate; got %v", byID)
+	}
+	if !slices.Contains(ops.Skills, "incident-playbook") {
+		t.Fatalf("hermes-ops did not inherit shared skill: %v", ops.Skills)
+	}
+	if len(ops.Schedules) != 2 {
+		t.Fatalf("hermes-ops schedules = %+v, want 2", ops.Schedules)
+	}
+	if ops.Schedules[0].Cron != "0 7 * * *" || ops.Schedules[0].Paused {
+		t.Fatalf("unexpected ops schedule[0]: %+v", ops.Schedules[0])
+	}
+	if ops.Schedules[1].Cron != "*/30 * * * *" || !ops.Schedules[1].Paused {
+		t.Fatalf("unexpected ops schedule[1]: %+v", ops.Schedules[1])
+	}
+
+	// Verify all pass FinalizeCandidate + Stage + Workshop.Check
+	store := &Store{Dir: filepath.Join(t.TempDir(), "bots"), Device: "dev-1"}
+	ws := &Workshop{Store: store, Area: ".imports"}
+	for _, c := range cands {
+		pkg, err := FinalizeCandidate(c, c.SuggestedID, c.Name, c.Signature)
+		if err != nil {
+			t.Fatalf("FinalizeCandidate(%s): %v", c.SuggestedID, err)
+		}
+		st, err := ws.Stage(pkg, SourceImported, c.KindLabel, time.Now())
+		if err != nil {
+			t.Fatalf("Stage(%s): %v", c.SuggestedID, err)
+		}
+		chk := ws.Check(st.ID, nil, false, nil)
+		if !chk.OK {
+			t.Fatalf("Check(%s) failed: errors=%v", st.ID, chk.Errors)
+		}
+	}
+}
