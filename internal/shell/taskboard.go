@@ -124,8 +124,18 @@ func (s *Shell) taskRows() []taskRow {
 	// BoardView mirrors plugin tasks, and PanelTasks mirrors workspace
 	// cards. Prefer the original of each, with its own actions and owner.
 	cards := make(map[string]int)
+	// An organisation Issue's Ticket (Index's row) and the card its bot
+	// works it on are one piece of work: the card's row stands for both.
+	tickets, gone := map[string]bool{}, map[string]bool{}
 	for _, it := range s.boardItems() {
 		if it.Title == "" || it.Plugin != "" {
+			continue
+		}
+		if p := it.Project; p != nil && p.TicketID != "" {
+			tickets[p.TicketID] = true
+		}
+		if s.cardWorkGone(it) {
+			gone[it.ID] = true
 			continue
 		}
 		ct, found := s.boardContact(it)
@@ -137,6 +147,12 @@ func (s *Shell) taskRows() []taskRow {
 		}
 		m := panelTaskMark(it.State)
 		word := panelStateWord(it.State)
+		state := word
+		if it.Review {
+			// Waiting on the organisation's review of its pull request
+			// (待评审 on 连廊), not on the user: under way, as 连廊 has it.
+			m, word, state = markRun, wordInReview, wordRunning
+		}
 		if it.QueueLabel != "" {
 			word = queueText(it.QueueLabel)
 		}
@@ -157,13 +173,19 @@ func (s *Shell) taskRows() []taskRow {
 		out = append(out, taskRow{
 			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: ws, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(ws),
 			mark: m, state: word, updated: it.UpdatedAt,
-			group: groupOf(m, panelStateWord(it.State)), body: cardNote(it), open: open,
+			group: groupOf(m, state), body: cardNote(it), open: open,
 		})
 	}
 	for _, t := range s.panelTaskList() {
 		plugin := t.Plugin
 		if i, ok := cards[t.ID]; ok && plugin == app.BoardPlugin {
 			out[i].panel = &t
+			continue
+		}
+		if plugin == app.BoardPlugin && gone[t.ID] {
+			continue
+		}
+		if tickets[t.ID] && (plugin == dailySource || plugin == s.assistantPlugin()) {
 			continue
 		}
 		var face func(*ui.Context, float32)
@@ -185,6 +207,30 @@ func (s *Shell) taskRows() []taskRow {
 		})
 	}
 	return joinDispatches(out)
+}
+
+// cardWorkGone reports whether a card's work is gone from here: it ended
+// (stopped, failed or done), and none of the sessions its executors ran in
+// here is left, for the user deleted them. The board has nothing of it to
+// open and lists it no more; the card stays the bot's record. A card that
+// never ran (a failure to start), or ran where this window cannot look,
+// still shows.
+func (s *Shell) cardWorkGone(it app.BoardItem) bool {
+	switch panelTaskMark(it.State) {
+	case markStop, markFail, markDone:
+	default:
+		return false
+	}
+	ran := cardSessions(&it)
+	if len(ran) == 0 {
+		return false
+	}
+	for _, e := range ran {
+		if v := s.views[e.WorkspaceID]; v == nil || v.tasks[e.SessionID] != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // sessionMark is the mark and word of a session of the user's on the board,
@@ -713,7 +759,7 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, r.title).FontSize(13).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Label(r.title).Tooltip(r.title)
-			if r.panel != nil && r.tk == nil {
+			if r.panel != nil && r.tk == nil && r.panel.Plugin != app.BoardPlugin {
 				ui.Text(c, tx("来自 ")+s.pluginTitle(r.panel.Plugin)).FontSize(11.5).TextColor(pal.subtle).Shrink(0).Tooltip(r.panel.Plugin + " · " + r.panel.ID)
 			}
 			if w := r.state; w != "" && w != taskGroups[r.group].title && !(r.term && w == wordTermRun) {
