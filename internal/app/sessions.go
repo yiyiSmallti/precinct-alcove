@@ -194,7 +194,7 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		cancel()
 		return "", err
 	}
-	msg, err := a.promptTask(pctx, p, wsID, sessionID, prompt)
+	msg, err := a.promptTaskFrom(pctx, p, wsID, sessionID, prompt, plugin)
 	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
 	cancel()
 	if timedOut {

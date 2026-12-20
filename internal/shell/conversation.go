@@ -965,8 +965,8 @@ func (s *Shell) entryRows(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 }
 
 // userEntry is one message of the user's in the conversation: the round it
-// began, a bot's dispatch, or their own words and files. after is the
-// transcript after it.
+// began, a bot's dispatch or brief, or their own words and files. after is
+// the transcript after it.
 func (s *Shell) userEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, e *events.Entry, after []*events.Entry) {
 	bubble := tk.chat.reader.mark(c, ui.Column(c).Key(e.Key).Gap(4).Selectable(), e.Key)
 	tk.chat.reader.capture(bubble)
@@ -995,6 +995,10 @@ func (s *Shell) userEntry(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					ui.Text(c, d.Trigger.Text).FontSize(13).Selectable()
 				}
 			}
+			return
+		}
+		if e.From != "" {
+			s.briefEntry(c, pal, v, tk, e)
 			return
 		}
 		s.userAttachments(c, pal, v, files)

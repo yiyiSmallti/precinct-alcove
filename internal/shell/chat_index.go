@@ -57,7 +57,7 @@ func (s *Shell) indexTaskLines(t *taskView) []chatLine {
 		if i != 0 && e.Kind != events.User && e.Kind != events.Assistant {
 			continue
 		}
-		copy := &events.Entry{Kind: e.Kind, Key: e.Key, Text: e.Text, WorkRound: e.WorkRound, Streaming: e.Streaming, Images: e.Images}
+		copy := &events.Entry{Kind: e.Kind, Key: e.Key, Text: e.Text, WorkRound: e.WorkRound, From: e.From, Streaming: e.Streaming, Images: e.Images}
 		snap.session.Entries = append(snap.session.Entries, copy)
 	}
 	s.mu.Unlock()

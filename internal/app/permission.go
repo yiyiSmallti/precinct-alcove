@@ -160,12 +160,24 @@ func (a *App) taskMode(p *alrt.Process, wsID, sid string) string {
 // for an Index session: the runtime always has the mode the task has now,
 // whoever sends the prompt.
 func (a *App) promptTask(ctx context.Context, p *alrt.Process, wsID, sid, text string) (string, error) {
+	return a.promptTaskFrom(ctx, p, wsID, sid, text, "")
+}
+
+// promptTaskFrom is promptTask for text plugin sends ("" for the user's):
+// its message comes back as the plugin's (plugin_sends.go).
+func (a *App) promptTaskFrom(ctx context.Context, p *alrt.Process, wsID, sid, text, plugin string) (string, error) {
 	prompt, sent := a.RebuiltPrompt(wsID, sid, text)
-	id, err := p.PromptMode(ctx, sid, prompt, a.taskMode(p, wsID, sid))
-	if err == nil {
-		sent()
+	forget := func() {}
+	if plugin != "" {
+		forget = a.sends.expect(sid, prompt, plugin)
 	}
-	return id, err
+	id, err := p.PromptMode(ctx, sid, prompt, a.taskMode(p, wsID, sid))
+	if err != nil {
+		forget()
+		return id, err
+	}
+	sent()
+	return id, nil
 }
 
 // taskModeEvent keeps an Index task's saved mode in step with a switch

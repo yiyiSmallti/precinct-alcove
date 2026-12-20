@@ -471,6 +471,9 @@ type App struct {
 	restoring restoreDirs
 	// sessions are plugin sessions (session.prompt), by workspace and id.
 	sessions pluginSessions
+	// sends are what plugins sent into tasks, until their message comes
+	// back from the runtime (plugin_sends.go).
+	sends    pluginSends
 	dispatch dispatchState
 	mail     mailState // mail.go
 	// delivery is the coding tasks' commit/publish service (codedelivery.go).
@@ -568,6 +571,7 @@ func New(cfg Config) (*App, error) {
 	a.background.wake = make(chan struct{}, 1)
 	a.Layers = a.newLayers()
 	a.Runtimes.OnEvent = func(id string, e alrt.Event) {
+		e = a.sends.mark(e)
 		if a.tapReviewEvent(id, e) {
 			return
 		}

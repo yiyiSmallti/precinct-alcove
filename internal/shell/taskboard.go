@@ -1200,10 +1200,13 @@ func (s *Shell) previewLines(r taskRow) []previewLine {
 		if text == "" || e.Kind == events.User && text == strings.TrimSpace(r.title) {
 			continue
 		}
+		user := e.Kind == events.User
 		if d, ok := dispatchFor(r.tk, e); ok {
 			text = d.requirement()
+		} else if user && e.From != "" {
+			text, user = s.briefLine(r.v, r.tk, e), false
 		}
-		lines = append(lines, previewLine{text: text, user: e.Kind == events.User})
+		lines = append(lines, previewLine{text: text, user: user})
 	}
 	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
 		lines[i], lines[j] = lines[j], lines[i]

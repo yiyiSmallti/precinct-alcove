@@ -27,7 +27,7 @@ func taskLines(t *taskView) []chatLine {
 				continue
 			}
 			text, files := splitAttachments(e.Text)
-			mine := true
+			mine := e.From == "" // a plugin's brief is searchable, never one of the user's prompts
 			if d, ok := dispatchFor(t, e); ok {
 				text, mine = d.requirement(), false
 			}
