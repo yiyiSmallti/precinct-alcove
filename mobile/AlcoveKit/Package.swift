@@ -11,8 +11,16 @@ let package = Package(
         .library(name: "AlcoveKit", targets: ["AlcoveKit"]),
         .executable(name: "alcove-mobile-probe", targets: ["alcove-mobile-probe"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/HaishinKit/libdatachannel-xcframework.git", from: "0.25.0"),
+    ],
     targets: [
-        .target(name: "AlcoveKit"),
+        .target(
+            name: "AlcoveKit",
+            dependencies: [
+                .product(name: "libdatachannel", package: "libdatachannel-xcframework"),
+            ]
+        ),
         .executableTarget(name: "alcove-mobile-probe", dependencies: ["AlcoveKit"]),
         .testTarget(name: "AlcoveKitTests", dependencies: ["AlcoveKit"]),
     ],

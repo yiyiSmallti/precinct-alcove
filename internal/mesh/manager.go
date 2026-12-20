@@ -182,7 +182,7 @@ func (s *inboundSession) enqueue(method string, params any) {
 		// Real-time screen video/audio frames are droppable on transient
 		// congestion — never tear down the session just because a cellular
 		// link briefly backed up.
-		if method == NotifyScreenVideo || method == NotifyScreenAudio {
+		if method == NotifyScreenVideo || method == NotifyScreenAudio || method == NotifyTerminalFrame {
 			return
 		}
 		// Controller stalled and filled its bounded queue: drop it so it cannot
@@ -195,7 +195,7 @@ func (s *inboundSession) runNotifier() {
 	for {
 		select {
 		case item := <-s.notifyCh:
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			err := s.rpc.Notify(ctx, item.method, item.params)
 			cancel()
 			if err != nil {
@@ -1599,7 +1599,10 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	stopCancel()
 	hsCancel()
 	if requireKnock {
-		m.knock.done(srcIP, err == nil)
+		// Only genuine knock rejections count as abusive failures; transient
+		// network timeouts or race-cancelled EOFs must not lock out a paired
+		// phone for 10 minutes.
+		m.knock.done(srcIP, err == nil || !errors.Is(err, meshcrypto.ErrKnockRejected))
 	}
 	if err != nil {
 		// Knock failures from the internet are scanner noise: not logged.
@@ -1615,7 +1618,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		closer:    sc,
 		transport: transport,
 		sc:        sc,
-		notifyCh:  make(chan notifyItem, 128),
+		notifyCh:  make(chan notifyItem, 512),
 		done:      make(chan struct{}),
 	}
 	sess.rpc = jsonrpc.New(sc, sc, &inboundHandler{m: m, sess: sess})
@@ -1788,6 +1791,9 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	}
 	if IsDirectOnlyMethod(method) && !h.sess.local && (h.sess.transport == TransportRelay || h.sess.transport == TransportAlcoveRelay) {
 		return nil, &jsonrpc.Error{Code: -32042, Message: "远程桌面仅支持直连（局域网或 P2P 打洞），不支持通过中继传输"}
+	}
+	if method == MethodPing {
+		return map[string]any{"ok": true}, nil
 	}
 	if method == MethodAccountGrant {
 		// Answered by the mesh itself: whether the user handed this

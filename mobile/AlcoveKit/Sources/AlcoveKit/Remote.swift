@@ -145,10 +145,17 @@ public final class RemoteSession: @unchecked Sendable {
     private var handlers: [UUID: @Sendable (RemoteNotification) -> Void] = [:]
     private var closeHandlers: [UUID: @Sendable (Error?) -> Void] = [:]
     private var ended: Error??
+    private var heartbeatTask: Task<Void, Never>?
     /// Settings writes run one at a time: each reads the desktop's settings
     /// and saves them whole, so two at once would undo one another.
     private var settingsBusy = false
     private var settingsWaiting: [CheckedContinuation<Void, Never>] = []
+
+    /// Interval between application-level keepalive pings. Keeps cellular NAT
+    /// bindings warm, refreshes CF Relay data-activity timers, and detects
+    /// half-open connections quickly.
+    nonisolated(unsafe) public static var heartbeatInterval: TimeInterval = 15
+    nonisolated(unsafe) public static var heartbeatTimeout: TimeInterval = 10
 
     init(peer: RemotePeer, transport: TransportKind, rpc: RPCConnection) {
         self.peer = peer
@@ -165,11 +172,56 @@ public final class RemoteSession: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             self.ended = .some(err)
+            let hb = self.heartbeatTask
+            self.heartbeatTask = nil
             let hs = Array(self.closeHandlers.values)
             self.lock.unlock()
+            hb?.cancel()
             for h in hs { h(err) }
         }
         rpc.start()
+        startHeartbeat()
+    }
+
+    private func startHeartbeat() {
+        let interval = Self.heartbeatInterval
+        let timeout = Self.heartbeatTimeout
+        guard interval > 0 else { return }
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1e9))
+                guard !Task.isCancelled, let self, self.isOpen else { return }
+                let alive = await self.ping(timeout: timeout)
+                if !alive && !Task.isCancelled {
+                    self.close()
+                    return
+                }
+            }
+        }
+        lock.lock()
+        if ended == nil {
+            heartbeatTask = task
+        } else {
+            task.cancel()
+        }
+        lock.unlock()
+    }
+
+    /// Sends a lightweight application-level keepalive ping. Any JSON-RPC
+    /// response (including MethodNotFound from older desktops) proves the
+    /// encrypted end-to-end tunnel is alive.
+    public func ping(timeout: TimeInterval = 8) async -> Bool {
+        guard isOpen else { return false }
+        do {
+            _ = try await rpc.call("remote.ping", Optional<RPCConnection.Empty>.none, as: RPCConnection.Empty.self, timeout: timeout)
+            return true
+        } catch AlcoveError.rpc(let code, _) where code == -32601 || code == -32041 {
+            // Older desktops without remote.ping reply with MethodNotFound;
+            // the round-trip still proves the connection is healthy.
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Registers a notification handler; keep the token to remove it.

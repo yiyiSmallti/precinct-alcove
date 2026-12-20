@@ -20,6 +20,7 @@ import (
 // RPC method names for alcove-remote/1 (over alcove-e2ee/1).
 const (
 	MethodSnapshot           = "remote.snapshot"
+	MethodPing               = "remote.ping"
 	MethodTranscriptGet      = "remote.transcript.get"
 	MethodWorkspaceCreate    = "remote.workspace.create"
 	MethodWorkspaceRemove    = "remote.workspace.remove"

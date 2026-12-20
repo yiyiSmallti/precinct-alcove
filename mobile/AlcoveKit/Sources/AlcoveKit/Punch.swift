@@ -24,7 +24,11 @@ public enum Signal {
     /// The protocol inside QUIC (punch.go's punchALPN).
     static let alpn = "alcove-punch/1"
     static let maxAddrs = 8
+    static let maxSealedBytes = 8 * 1024
     static let clockSkew: TimeInterval = 120
+    /// Prefer WebRTC ICE + DataChannel over raw QUIC hole punching when talking
+    /// through the signaling service.
+    nonisolated(unsafe) public static var useWebRTC: Bool = true
 
     /// L(name): "alcove-signal/1 " + name + 0x00.
     static func label(_ name: String) -> Data { Data("alcove-signal/1 \(name)".utf8) + Data([0]) }
@@ -57,7 +61,7 @@ public enum Signal {
 
         /// Opens a candidate list sealed for dir, sid, fresh within ±120 s.
         func open(_ dir: String, sid: Data, sealed: Data, now: Date = Date()) throws -> CandidateList {
-            guard sealed.count >= 28, sealed.count <= 1024 else { throw PunchFailure(.noAnswer) }
+            guard sealed.count >= 28, sealed.count <= Signal.maxSealedBytes else { throw PunchFailure(.noAnswer) }
             do {
                 let box = try AES.GCM.SealedBox(
                     nonce: AES.GCM.Nonce(data: sealed.prefix(12)),
@@ -76,12 +80,33 @@ public enum Signal {
     }
 
     /// The plaintext inside sealed (PROTOCOL.md §6), plus the sender's NAT
-    /// kind as its STUN probe saw it (Go's candidateList.NAT).
+    /// kind as its STUN probe saw it (Go's candidateList.NAT) and optional
+    /// WebRTC SDP (Go's candidateList.SDP).
     struct CandidateList: Codable, Equatable {
         var v: Int
         var ts: Int64
         var addrs: [String]
         var nat: String?
+        var sdp: String?
+
+        init(v: Int, ts: Int64, addrs: [String], nat: String? = nil, sdp: String? = nil) {
+            self.v = v
+            self.ts = ts
+            self.addrs = addrs
+            self.nat = nat
+            self.sdp = sdp
+        }
+
+        enum CodingKeys: String, CodingKey { case v, ts, addrs, nat, sdp }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            v = try c.decode(Int.self, forKey: .v)
+            ts = try c.decode(Int64.self, forKey: .ts)
+            addrs = (try? c.decodeIfPresent([String].self, forKey: .addrs)) ?? []
+            nat = try c.decodeIfPresent(String.self, forKey: .nat)
+            sdp = try c.decodeIfPresent(String.self, forKey: .sdp)
+        }
 
         /// The JSON as Go writes it, fields in this order (the test vector
         /// depends on the exact bytes).
@@ -91,6 +116,9 @@ public enum Signal {
             let a = addrs.map { String(data: (try? enc.encode($0)) ?? Data("\"\"".utf8), encoding: .utf8)! }.joined(separator: ",")
             var s = "{\"v\":\(v),\"ts\":\(ts),\"addrs\":[\(a)]"
             if let nat, !nat.isEmpty { s += ",\"nat\":\"\(nat)\"" }
+            if let sdp, !sdp.isEmpty, let encoded = try? enc.encode(sdp), let str = String(data: encoded, encoding: .utf8) {
+                s += ",\"sdp\":\(str)"
+            }
             return Data((s + "}").utf8)
         }
     }
@@ -164,6 +192,112 @@ enum Puncher {
     static func dial(signalURL: String, desktopKey: Data, deviceName: String?,
                      stun: (host: String, port: UInt16) = Signal.stunServer,
                      timeout: TimeInterval = 12) async throws -> (String, NWStream) {
+        if Signal.useWebRTC {
+            return try await dialWebRTC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName, stun: stun, timeout: timeout)
+        }
+        return try await dialLegacyQUIC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName, stun: stun, timeout: timeout)
+    }
+
+    /// Establishes a direct P2P WebRTC DataChannel (ICE + free STUN) through
+    /// the signaling service using the encrypted `sealed` offer/answer payload.
+    static func dialWebRTC(signalURL: String, desktopKey: Data, deviceName: String?,
+                           stun: (host: String, port: UInt16) = Signal.stunServer,
+                           timeout: TimeInterval = 12) async throws -> (String, NWStream) {
+        let keys = Signal.Keys(desktopKey: desktopKey)
+        guard let url = Signal.endpoint(signalURL, rid: keys.rid) else { throw PunchFailure(.unreachable) }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        let stunAddr = "\(stun.host):\(stun.port)"
+        async let offerTask = WebRTCSocket.startOffer(stunServer: stunAddr, gatherTimeout: 3.5)
+
+        let ws = URLSession.shared.webSocketTask(with: url)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+        let hello: Signal.Msg
+        do { hello = try await receive(ws, until: Date().addingTimeInterval(8)) } catch {
+            if let (sock, _) = try? await offerTask { sock.close() }
+            throw PunchFailure(.unreachable)
+        }
+        guard hello.t == "hello", let nonce = hello.nonce, nonce.count == 32 else {
+            if let (sock, _) = try? await offerTask { sock.close() }
+            throw PunchFailure(.unreachable)
+        }
+
+        let webrtcSock: WebRTCSocket
+        let offerSDP: String
+        do {
+            (webrtcSock, offerSDP) = try await offerTask
+        } catch {
+            throw PunchFailure(.blocked)
+        }
+
+        let sid = E2EE.randomBytes(16)
+        let sealed: Data
+        do {
+            sealed = try keys.seal("offer", sid: sid, list: Signal.CandidateList(
+                v: 1, ts: Int64(Date().timeIntervalSince1970), addrs: [], sdp: offerSDP))
+        } catch {
+            webrtcSock.close()
+            throw PunchFailure(.unreachable)
+        }
+
+        let punch = Signal.Msg(t: "punch", sid: sid, proof: keys.proof(nonce: nonce, sid: sid), sealed: sealed)
+        do {
+            try await ws.send(.string(String(data: JSONEncoder().encode(punch), encoding: .utf8)!))
+        } catch {
+            webrtcSock.close()
+            throw PunchFailure(.unreachable)
+        }
+
+        let reply: Signal.Msg
+        do { reply = try await receive(ws, until: Date().addingTimeInterval(15.5)) } catch {
+            webrtcSock.close()
+            throw PunchFailure(.noAnswer, deviceName: deviceName)
+        }
+        ws.cancel(with: .normalClosure, reason: nil)
+
+        switch reply.t {
+        case "answer": break
+        case "error" where reply.code == "unavailable" || reply.code == "timeout":
+            webrtcSock.close()
+            throw PunchFailure(.offline, deviceName: deviceName)
+        default:
+            webrtcSock.close()
+            throw PunchFailure(.unreachable)
+        }
+        guard reply.sid == sid, let sealedAnswer = reply.sealed else {
+            webrtcSock.close()
+            throw PunchFailure(.unreachable)
+        }
+
+        let remote: Signal.CandidateList
+        do {
+            remote = try keys.open("answer", sid: sid, sealed: sealedAnswer)
+        } catch {
+            webrtcSock.close()
+            throw error
+        }
+        guard let answerSDP = remote.sdp, !answerSDP.isEmpty else {
+            // Older desktop that does not speak WebRTC SDP yet: let Outside.dial
+            // fall back to the relay cleanly.
+            webrtcSock.close()
+            throw PunchFailure(.noAnswer, deviceName: deviceName)
+        }
+
+        let left = max(5, deadline.timeIntervalSinceNow)
+        do {
+            let stream = try await webrtcSock.completeWithAnswer(answerSDP, timeout: left)
+            return ("webrtc", stream)
+        } catch {
+            webrtcSock.close()
+            throw PunchFailure(.noAnswer, deviceName: deviceName)
+        }
+    }
+
+    static func dialLegacyQUIC(signalURL: String, desktopKey: Data, deviceName: String?,
+                               stun: (host: String, port: UInt16) = Signal.stunServer,
+                               timeout: TimeInterval = 12) async throws -> (String, NWStream) {
         let keys = Signal.Keys(desktopKey: desktopKey)
         let port = UInt16.random(in: 49152...65000)
         guard let url = Signal.endpoint(signalURL, rid: keys.rid) else { throw PunchFailure(.unreachable) }
@@ -276,7 +410,15 @@ enum Puncher {
         while true {
             let left = deadline.timeIntervalSinceNow
             guard left > 0 else { throw AlcoveError.timeout("协调服务") }
-            let msg = try await withTimeout(left) { try await ws.receive() }
+            let msg = try await withTimeout(left, onTimeout: {
+                ws.cancel(with: .goingAway, reason: nil)
+            }) {
+                try await withTaskCancellationHandler {
+                    try await ws.receive()
+                } onCancel: {
+                    ws.cancel(with: .goingAway, reason: nil)
+                }
+            }
             if case .string(let s) = msg, let m = try? JSONDecoder().decode(Signal.Msg.self, from: Data(s.utf8)) {
                 return m
             }
@@ -364,12 +506,20 @@ enum TunnelName {
     }
 }
 
-/// Runs op, failing with a timeout after seconds.
-func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ op: @escaping @Sendable () async throws -> T) async throws -> T {
+/// Runs op, failing with a timeout after seconds. When `onTimeout` is
+/// supplied it runs before throwing so blocking non-cancellable APIs (such as
+/// `URLSessionWebSocketTask.receive`) unblock immediately instead of hanging
+/// the task group.
+func withTimeout<T: Sendable>(
+    _ seconds: TimeInterval,
+    onTimeout: (@Sendable () -> Void)? = nil,
+    _ op: @escaping @Sendable () async throws -> T
+) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { g in
         g.addTask { try await op() }
         g.addTask {
             try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1e9))
+            onTimeout?()
             throw AlcoveError.timeout("等待")
         }
         defer { g.cancelAll() }
