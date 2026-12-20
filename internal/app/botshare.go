@@ -334,6 +334,7 @@ func (a *App) ConfirmBotImport(ctx context.Context, draft, stamp string, ticks m
 				return bots.Bot{}, fmt.Errorf("写入继承记忆失败：%w", err)
 			}
 		}
+		a.applyStagedChannels(b.ID, id)
 	}
 	if w == a.orgIncoming {
 		a.setDistributed(id, st.Digest)
@@ -363,6 +364,9 @@ func (a *App) DeclineBotImport(draft string) error {
 		st.Stage, st.Updated = bots.StageDeclined, a.now()
 		err = w.SaveState(st)
 	} else {
+		if a.cfg.Secrets != nil {
+			_ = a.cfg.Secrets.Delete(stagedChannelsSecretKey(id))
+		}
 		err = w.Discard(id)
 	}
 	a.botsChanged()

@@ -19,21 +19,22 @@ type botImportState struct {
 }
 
 type botImportUI struct {
-	open          bool
-	scanning      bool
-	busy          bool
-	err           string
-	candidates    []bots.ExternalCandidate
-	selected      int
-	id            string
-	name          string
-	signature     string
-	inheritMemory bool
-	pasting       bool
-	pasteText     string
-	confirmPage   *bots.Page
-	confirmTicks  map[string]bool
-	confirmErr    string
+	open            bool
+	scanning        bool
+	busy            bool
+	err             string
+	candidates      []bots.ExternalCandidate
+	selected        int
+	id              string
+	name            string
+	signature       string
+	inheritMemory   bool
+	inheritChannels bool
+	pasting         bool
+	pasteText       string
+	confirmPage     *bots.Page
+	confirmTicks    map[string]bool
+	confirmErr      string
 }
 
 // openBotImport opens the external agent import dialog and scans common local
@@ -89,6 +90,7 @@ func (s *Shell) selectBotImportCandidate(idx int) {
 	st.name = c.Name
 	st.signature = c.Signature
 	st.inheritMemory = c.MemoryCount > 0
+	st.inheritChannels = len(c.ChannelLabels) > 0
 	st.err = ""
 }
 
@@ -210,10 +212,14 @@ func (s *Shell) stageSelectedExternalAgent() {
 		return
 	}
 	cand := st.candidates[st.selected]
-	id, name, sig, inheritMem := st.id, st.name, st.signature, st.inheritMemory
+	id, name, sig := st.id, st.name, st.signature
+	opts := app.ExternalImportOptions{
+		InheritMemory:   st.inheritMemory,
+		InheritChannels: st.inheritChannels,
+	}
 	st.busy, st.err = true, ""
 	go func() {
-		pg, err := s.App.ImportExternalAgentWithOptions(context.Background(), cand, id, name, sig, inheritMem)
+		pg, err := s.App.ImportExternalAgentWithOpts(context.Background(), cand, id, name, sig, opts)
 		s.post(func() {
 			s.botImport.busy = false
 			if err != nil {
@@ -447,6 +453,12 @@ func (s *Shell) botImportPickBody(c *ui.Context, pal *palette) {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							toggle(c, &st.inheritMemory)
 							ui.Text(c, fmt.Sprintf("完整继承原有记忆（%d 个文件，自动过滤疑似凭据）", cand.MemoryCount)).FontSize(12).TextColor(t.Text)
+						})
+					}
+					if len(cand.ChannelLabels) > 0 {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							toggle(c, &st.inheritChannels)
+							ui.Text(c, fmt.Sprintf("继承绑定通道与凭据（%s，安全存入钥匙串）", strings.Join(cand.ChannelLabels, "、"))).FontSize(12).TextColor(t.Text)
 						})
 					}
 					for _, note := range cand.Notes {
