@@ -77,7 +77,7 @@ ALCOVE_SIGN="Apple Development: …" installer/build.sh   # 用固定证书签�
 
 `installer/stage-plugins.sh` 从 `DOVETAIL_DIR` 构建 dovetail、daily、cloister，从 `RUNTIMES_DIR` 构建 pi、codex、dsh，从 `PSTACK_DIR` 打包 pstack（Mason 的编码方法；没有上游检出时按 `upstream.json` 拉取固定提交）。三者默认取相邻的 `../precinct-dovetail`、`../precinct-runtimes` 和 `../precinct-pstack`。七个 tgz 使用同一把第一方私钥签名，随各自的 `.tgz.sig` 放入 `runtime/plugins/`。macOS 和 Windows 版里的包由 `tools/pluginpack` 重新封装：只留本系统的边车，内容不压缩（外层仍是 gzip）。压缩过的包改一行就几乎全变，增量更新包会因此带上整个插件；安装包和归档自己会压缩，下载不会变大。用 Developer ID 签名并设了 `ALCOVE_PLUGIN_CACHE=<目录>` 时，构建出来和上次一样的插件沿用上次签好的包：签名带时间戳，重签一次包就几乎全变，macOS 增量更新包原先 48 MB 里有 45 MB 是这样来的。发版的 macOS 构建用 Actions 缓存保存这个目录。dsh 插件只带适配器、边车和 bridge，首次使用时可下载校验后的 dsh 本体或选择已安装的本机命令。
 
-mygo 打出的 `.dmg` 窗口是白底，所以 `installer/build.sh` 让 mygo 跳过 `.dmg`（`-skip-dmg`），再用 `installer/dmg/relayout.sh` 从 `build/<平台>/Alcove.app` 按 `installer/dmg/settings.py` 打 `.dmg`：背景是 `installer/dmg/background.tiff`（改 `background.html` 后跑 `installer/dmg/render-background.sh` 重新渲染，需要 Chrome 和 `site/` 的依赖），应用本身和签名不动，SHA-256 写进 `build/SHA256SUMS`。用到的 dmgbuild 装在 `~/.cache/alcove-dmgbuild`。`ALCOVE_UPLOAD=1` 时 mygo 在打包中就上传，仍由 mygo 打 `.dmg`，保留它的窗口。
+mygo 打出的 `.dmg` 窗口是白底，所以 `installer/build.sh` 让 mygo 跳过 `.dmg`（`-skip-dmg`），再用 `installer/dmg/relayout.sh` 从 `build/<平台>/Alcove.app` 按 `installer/dmg/settings.py` 打 `.dmg`：背景是 `installer/dmg/background.tiff`（改 `background.html` 后跑 `installer/dmg/render-background.sh` 重新渲染，需要 Chrome 和 `site/` 的依赖），应用本身和签名不动，SHA-256 写进 `build/SHA256SUMS`。用到的 dmgbuild 由 `installer/dmg/make.sh` 装在 `~/.cache/alcove-dmgbuild`。`ALCOVE_UPLOAD=1` 时 mygo 在打包中就上传，仍由 mygo 打 `.dmg`，保留它的窗口。
 
 增量更新包（`mygo.json` 的 `updates.deltas`）只给最近 2 个版本做：每个旧版本要下载它的完整包再逐个文件做 bsdiff，在 CI 上一个要 1.5–2.5 分钟；更旧的版本下载完整包。
 
@@ -87,7 +87,7 @@ mygo 打出的 `.dmg` 窗口是白底，所以 `installer/build.sh` 让 mygo 跳
 
 还差用户提供的部分，到位后加进 `mygo.json`：
 
-- macOS 签名公证：`ALCOVE_SIGN` 设为 `Developer ID Application: chendetai liu (48MNNLZ7C3)`，再给出公证凭据，`installer/build.sh` 就在打包后用 `installer/notarize.sh` 公证并 staple `.app` 和 `.dmg`，任何 Mac 打开都不再提示。本机用 `xcrun notarytool store-credentials alcove-notary --apple-id <团队里的 Apple ID> --team-id 48MNNLZ7C3` 存一次 App 专用密码，之后设 `ALCOVE_NOTARY_PROFILE=alcove-notary`；CI 用 `ALCOVE_NOTARY_APPLE_ID` 与 `ALCOVE_NOTARY_PASSWORD`。公证一般几分钟，团队第一次可能要半小时以上。`ALCOVE_UPLOAD=1` 时 mygo 自己打 `.dmg`，不能公证。没有 `ALCOVE_SIGN` 时为临时签名，只能在构建它的 Mac 上运行；Apple Development 证书签的只能在开发机上打开。
+- macOS 签名公证：`ALCOVE_SIGN` 设为 `Developer ID Application: chendetai liu (48MNNLZ7C3)`，再给出公证凭据，`installer/build.sh` 就在打包后用 `installer/notarize.sh` 公证并 staple `.app` 和 `.dmg`，任何 Mac 打开都不再提示。本机用 `xcrun notarytool store-credentials alcove-notary --apple-id <团队里的 Apple ID> --team-id 48MNNLZ7C3` 存一次 App 专用密码，之后设 `ALCOVE_NOTARY_PROFILE=alcove-notary`；CI 用 `ALCOVE_NOTARY_APPLE_ID` 与 `ALCOVE_NOTARY_PASSWORD`。公证和 mygo 做增量更新包同时进行（`installer/notarize-ahead.sh`）：应用一签好名就复制一份去公证、打 `.dmg`，等增量包做完再放回 `build/<平台>`。公证一般几分钟，团队第一次可能要半小时以上。`ALCOVE_UPLOAD=1` 时 mygo 自己打 `.dmg`，不能公证。没有 `ALCOVE_SIGN` 时为临时签名，只能在构建它的 Mac 上运行；Apple Development 证书签的只能在开发机上打开。
 - Windows 代码签名：`windows.certificate`（.pfx，口令在 `MYGO_WINDOWS_CERTIFICATE_PASSWORD`）。
 - 自动更新已配置：`updates` 指向本仓库 `yiyiSmallti/precinct-alcove`（0.1.6 起；0.1.1–0.1.5 指向 `yiyiSmallti/alcove-releases`，见下文过渡期），公钥写在 `mygo.json`。私钥是 `go tool mygo keygen` 在发布机上生成的 `~/Library/Application Support/mygo/update-keys/mygo-update.key`，不进仓库，另存一份到密码管理器；丢了它，已装的应用就再也收不到更新。`installer/build.sh` 自动读这个文件（或 `MYGO_UPDATER_PRIVATE_KEY`）。
 

@@ -87,6 +87,27 @@ done
 if [ -n "${ALCOVE_GOOGLE_CLIENT_SECRET:-}" ]; then
   export MYGO_LDFLAGS="${MYGO_LDFLAGS:+$MYGO_LDFLAGS }-X github.com/yiyiSmallti/precinct-alcove/internal/mesh/auth.DefaultGoogleClientSecret=${ALCOVE_GOOGLE_CLIENT_SECRET}"
 fi
+# Notarizing takes minutes, and so do the delta updates mygo makes after
+# signing the app, so the two run side by side (notarize-ahead.sh).
+ahead= ahead_pid=
+cleanup() {
+  [ -n "$ahead" ] || return 0
+  rm -rf "$ahead"
+  if [ -n "$ahead_pid" ]; then
+    kill -- "-$ahead_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+if [ "$notarize" = 1 ] && [ ${#macs[@]} -gt 0 ]; then
+  installer/dmg/make.sh # installs dmgbuild
+  mkdir -p build
+  ahead=$(mktemp -d "$PWD/build/.notarized-XXXXXX")
+  touch "$ahead/started"
+  set -m # a process group of its own, which cleanup ends as a whole
+  installer/notarize-ahead.sh "$ahead" "${macs[@]}" &
+  ahead_pid=$!
+  set +m
+fi
 go tool mygo build -platform "$(IFS=,; echo "${targets[*]}")" ${sign[@]+"${sign[@]}"} ${upload[@]+"${upload[@]}"} ${skipdmg[@]+"${skipdmg[@]}"}
 # A build that dropped the secret signs nobody in with Google (HTTP 400 at
 # the token exchange), so check the Mac apps carry it.
@@ -100,12 +121,23 @@ if [ -n "${ALCOVE_GOOGLE_CLIENT_SECRET:-}" ]; then
   done
 fi
 # The app is notarized and stapled before its .dmg is made, and the .dmg
-# after (relayout.sh), so both open offline. The update archives mygo made
-# hold the same signed app, which Apple already knows by its hash.
-if [ "$notarize" = 1 ]; then
-  for p in ${macs[@]+"${macs[@]}"}; do
-    installer/notarize.sh "$(find "build/$p" -maxdepth 1 -name '*.app' -print -quit)"
+# after, so both open offline. The update archives mygo made hold the same
+# signed app, which Apple already knows by its hash.
+if [ -n "$ahead" ]; then
+  wait "$ahead_pid" || { ahead_pid=; echo "build: notarizing failed" >&2; exit 1; }
+  ahead_pid=
+  cdhash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+  for p in "${macs[@]}"; do
+    app=$(find "build/$p" -maxdepth 1 -name '*.app' -print -quit)
+    stapled=$ahead/$p/$(basename "$app")
+    hash=$(cdhash "$app")
+    if [ -z "$hash" ] || [ "$hash" != "$(cdhash "$stapled")" ]; then
+      echo "build: the notarized app is not the one in build/$p" >&2; exit 1
+    fi
+    rm -rf "$app"
+    mv "$stapled" "$app"
   done
+  export ALCOVE_DMG_DIR=$ahead
 fi
-[ ${#skipdmg[@]} -eq 0 ] || ALCOVE_NOTARIZE=$notarize installer/dmg/relayout.sh "${macs[@]}"
+[ ${#skipdmg[@]} -eq 0 ] || installer/dmg/relayout.sh "${macs[@]}"
 installer/check-no-dsh.sh
