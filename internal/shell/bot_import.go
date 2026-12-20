@@ -424,13 +424,20 @@ func (s *Shell) botImportPickBody(c *ui.Context, pal *palette) {
 						ui.Text(c, "一句话介绍").FontSize(11.5).TextColor(t.TextMuted)
 						textField(c, pal, &st.signature, btnM, !st.busy).Placeholder("可选，显示在联系人介绍里")
 					})
-					if len(cand.Tools) > 0 || len(cand.Skills) > 0 {
+					if len(cand.Tools) > 0 || len(cand.Skills) > 0 || len(cand.Schedules) > 0 {
 						var meta []string
 						if len(cand.Tools) > 0 {
 							meta = append(meta, "工具："+strings.Join(cand.Tools, "、"))
 						}
 						if len(cand.Skills) > 0 {
 							meta = append(meta, fmt.Sprintf("技能：%s（%d 个）", strings.Join(cand.Skills, "、"), len(cand.Skills)))
+						}
+						if len(cand.Schedules) > 0 {
+							var titles []string
+							for _, sc := range cand.Schedules {
+								titles = append(titles, sc.Card)
+							}
+							meta = append(meta, fmt.Sprintf("定时：%s（%d 条）", strings.Join(titles, "、"), len(cand.Schedules)))
 						}
 						ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.4)
 					}
