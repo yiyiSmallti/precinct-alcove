@@ -526,3 +526,126 @@ func TestImportExternal_FullMemoryInheritance(t *testing.T) {
 		t.Fatalf("hermes-dev MemoryCount = %d, want 2 (order: %v)", dev.MemoryCount, dev.Memory.Order)
 	}
 }
+
+func TestImportExternal_ChannelCredentials(t *testing.T) {
+	home := t.TempDir()
+
+	// 1. OpenClaw with Feishu (${ENV} ref), WeCom, Slack, and per-agent bindings
+	writeTestFile(t, filepath.Join(home, ".openclaw", ".env"), "FEISHU_APP_SECRET=feishu-sec-987654321\n")
+	writeTestFile(t, filepath.Join(home, ".openclaw", "openclaw.json"), `{
+		"agents": {
+			"list": [
+				{ "id": "chief", "name": "Chief", "workspace": "~/.openclaw/workspaces/chief" },
+				{ "id": "ops", "name": "Ops", "workspace": "~/.openclaw/workspaces/ops" }
+			]
+		},
+		"bindings": [
+			{ "agentId": "chief", "match": { "channel": "feishu" } },
+			{ "agentId": "chief", "match": { "channel": "wecom" } },
+			{ "agentId": "ops", "match": { "channel": "slack" } }
+		],
+		"channels": {
+			"feishu": {
+				"enabled": true,
+				"appId": "cli_chief_001",
+				"appSecret": "${FEISHU_APP_SECRET}",
+				"domain": "feishu"
+			},
+			"wecom": {
+				"enabled": true,
+				"corpId": "ww_corp_001",
+				"agentId": "1000002",
+				"secret": "wecom-sec-123456789",
+				"token": "cb-tok-123",
+				"encodingAesKey": "aes-key-456"
+			},
+			"slack": {
+				"enabled": true,
+				"botToken": "xoxb-slack-bot-token",
+				"appToken": "xapp-slack-app-token"
+			}
+		}
+	}`)
+	writeTestFile(t, filepath.Join(home, ".openclaw", "workspaces", "chief", "SOUL.md"), "主人的幕僚长。\n")
+	writeTestFile(t, filepath.Join(home, ".openclaw", "workspaces", "ops", "SOUL.md"), "值班助手。\n")
+
+	// 2. Hermes with Feishu, WeCom, and disabled Telegram in .env + config.yaml
+	writeTestFile(t, filepath.Join(home, ".hermes", ".env"), strings.Join([]string{
+		"FEISHU_APP_ID=cli_hermes_002",
+		"FEISHU_APP_SECRET=hermes-feishu-secret",
+		"WECOM_CORP_ID=ww_hermes_corp",
+		"WECOM_AGENT_ID=1000009",
+		"WECOM_SECRET=hermes-wecom-secret",
+		"TELEGRAM_BOT_TOKEN=123456:ABCDEF_tg_token",
+	}, "\n")+"\n")
+	writeTestFile(t, filepath.Join(home, ".hermes", "config.yaml"), `
+model:
+  default: claude-3-5-sonnet
+platforms:
+  feishu:
+    enabled: true
+  wecom:
+    enabled: true
+  telegram:
+    enabled: false
+`)
+	writeTestFile(t, filepath.Join(home, ".hermes", "SOUL.md"), "Hermes 助手。\n")
+
+	cands := DiscoverExternalAgents(home)
+	byID := map[string]ExternalCandidate{}
+	for _, c := range cands {
+		byID[c.SuggestedID] = c
+	}
+
+	// Verify OpenClaw chief got Feishu + WeCom only, with secrets resolved and never leaked into package files
+	chief, ok := byID["chief"]
+	if !ok {
+		t.Fatalf("missing chief; got %v", byID)
+	}
+	if len(chief.Channels) != 2 {
+		t.Fatalf("chief channels = %+v, want 2", chief.Channels)
+	}
+	var gotFeishu, gotWeCom *ImportedChannel
+	for i := range chief.Channels {
+		switch chief.Channels[i].Platform {
+		case ChannelFeishu:
+			gotFeishu = &chief.Channels[i]
+		case ChannelWeCom:
+			gotWeCom = &chief.Channels[i]
+		}
+	}
+	if gotFeishu == nil || gotFeishu.AppID != "cli_chief_001" || gotFeishu.Token != "feishu-sec-987654321" || !gotFeishu.Native {
+		t.Fatalf("unexpected feishu channel: %+v", gotFeishu)
+	}
+	if gotWeCom == nil || gotWeCom.CorpID != "ww_corp_001" || gotWeCom.AgentID != "1000002" || gotWeCom.Token != "wecom-sec-123456789" || gotWeCom.Native {
+		t.Fatalf("unexpected wecom channel: %+v", gotWeCom)
+	}
+	// Secrets MUST NEVER appear in any package file or public display label
+	for name, body := range chief.Package.Files {
+		if strings.Contains(string(body), "feishu-sec-987654321") || strings.Contains(string(body), "wecom-sec-123456789") {
+			t.Fatalf("channel secret leaked into package file %s", name)
+		}
+	}
+	for _, lbl := range chief.ChannelLabels {
+		if strings.Contains(lbl, "feishu-sec") || strings.Contains(lbl, "wecom-sec") {
+			t.Fatalf("channel secret leaked into label %q", lbl)
+		}
+	}
+
+	// Verify OpenClaw ops got Slack only
+	ops, ok := byID["ops"]
+	if !ok || len(ops.Channels) != 1 || ops.Channels[0].Platform != ChannelSlack || ops.Channels[0].Aux != "xapp-slack-app-token" {
+		t.Fatalf("unexpected ops channels: %+v", ops.Channels)
+	}
+
+	// Verify Hermes got Feishu (enabled), WeCom (enabled), Telegram (disabled)
+	hermes, ok := byID["hermes"]
+	if !ok || len(hermes.Channels) != 3 {
+		t.Fatalf("hermes channels = %+v, want 3", hermes.Channels)
+	}
+	for _, ch := range hermes.Channels {
+		if ch.Platform == ChannelTelegram && ch.Enabled {
+			t.Fatalf("expected Hermes telegram channel to be disabled: %+v", ch)
+		}
+	}
+}

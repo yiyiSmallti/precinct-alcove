@@ -34,22 +34,24 @@ const (
 // agent's configuration, ready to preview, customize and stage for the
 // add-contact confirmation page.
 type ExternalCandidate struct {
-	Kind        string         `json:"kind"`
-	KindLabel   string         `json:"kindLabel"`
-	SuggestedID string         `json:"suggestedId"`
-	Name        string         `json:"name"`
-	Signature   string         `json:"signature,omitempty"`
-	SourcePath  string         `json:"sourcePath,omitempty"`
-	ModelHint   string         `json:"modelHint,omitempty"`
-	SoulPreview string         `json:"soulPreview,omitempty"`
-	Skills      []string       `json:"skills,omitempty"`
-	Schedules   []Trigger      `json:"schedules,omitempty"`
-	MemoryCount int            `json:"memoryCount,omitempty"`
-	MemoryBytes int            `json:"memoryBytes,omitempty"`
-	Memory      ImportedMemory `json:"-"`
-	Tools       []string       `json:"tools,omitempty"`
-	Notes       []string       `json:"notes,omitempty"`
-	Package     Package        `json:"-"`
+	Kind          string            `json:"kind"`
+	KindLabel     string            `json:"kindLabel"`
+	SuggestedID   string            `json:"suggestedId"`
+	Name          string            `json:"name"`
+	Signature     string            `json:"signature,omitempty"`
+	SourcePath    string            `json:"sourcePath,omitempty"`
+	ModelHint     string            `json:"modelHint,omitempty"`
+	SoulPreview   string            `json:"soulPreview,omitempty"`
+	Skills        []string          `json:"skills,omitempty"`
+	Schedules     []Trigger         `json:"schedules,omitempty"`
+	MemoryCount   int               `json:"memoryCount,omitempty"`
+	MemoryBytes   int               `json:"memoryBytes,omitempty"`
+	Memory        ImportedMemory    `json:"-"`
+	ChannelLabels []string          `json:"channelLabels,omitempty"`
+	Channels      []ImportedChannel `json:"-"`
+	Tools         []string          `json:"tools,omitempty"`
+	Notes         []string          `json:"notes,omitempty"`
+	Package       Package           `json:"-"`
 }
 
 // ExternalKindLabel returns the display name of an external agent kind.
@@ -374,7 +376,7 @@ func parseExternalDir(dir, home string) ([]ExternalCandidate, error) {
 		} else if hasClaude && !hasSoul {
 			kind = ExternalClaudeCode
 		}
-		cand := buildWorkspaceCandidate(kind, dir, "", filepath.Base(dir), "", "", "", nil, true)
+		cand := buildWorkspaceCandidate(kind, dir, "", filepath.Base(dir), "", "", "", nil, nil, true)
 		return []ExternalCandidate{cand}, nil
 	}
 
@@ -422,7 +424,7 @@ func parseOpenClawDir(rootDir, home string) ([]ExternalCandidate, error) {
 		// No openclaw.json, try workspace subdir directly.
 		ws := filepath.Join(rootDir, "workspace")
 		if dirExists(ws) {
-			return []ExternalCandidate{buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, "OpenClaw", "", "", "", nil, true)}, nil
+			return []ExternalCandidate{buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, "OpenClaw", "", "", "", nil, nil, true)}, nil
 		}
 		return nil, err
 	}
@@ -469,7 +471,8 @@ func parseOpenClawJSON(raw []byte, sourcePath, rootDir, home string) ([]External
 			src = sourcePath
 		}
 		includeUnassigned := len(cfg.Agents.List) == 1 || i == 0
-		cand := buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, name, entry.ID, sig, model, skills, includeUnassigned)
+		channels := extractOpenClawChannels(raw, rootDir, ws, entry.ID, includeUnassigned)
+		cand := buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, name, entry.ID, sig, model, skills, channels, includeUnassigned)
 		cand.SourcePath = src
 		out = append(out, cand)
 	}
@@ -482,7 +485,8 @@ func parseOpenClawJSON(raw []byte, sourcePath, rootDir, home string) ([]External
 		if ws == "" && rootDir != "" && (fileExists(filepath.Join(rootDir, "SOUL.md")) || fileExists(filepath.Join(rootDir, "AGENTS.md"))) {
 			ws = rootDir
 		}
-		cand := buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, "OpenClaw", "openclaw", "", defaultModel, cfg.Agents.Defaults.Skills, true)
+		channels := extractOpenClawChannels(raw, rootDir, ws, "", true)
+		cand := buildWorkspaceCandidate(ExternalOpenClaw, ws, rootDir, "OpenClaw", "openclaw", "", defaultModel, cfg.Agents.Defaults.Skills, channels, true)
 		if ws != "" {
 			cand.SourcePath = ws
 		} else {
@@ -692,6 +696,8 @@ func buildHermesCandidate(m map[string]any, soul, agentsMD, dir, rootDir, source
 		sharedMemoryDirs = append(sharedMemoryDirs, rootDir)
 	}
 
+	channels := extractHermesChannels(m, dir, rootDir)
+
 	return assembleCandidate(candidateInput{
 		kind:             ExternalHermes,
 		idHint:           idHint,
@@ -705,6 +711,7 @@ func buildHermesCandidate(m map[string]any, soul, agentsMD, dir, rootDir, source
 		sharedSkillDirs:  sharedSkillDirs,
 		sharedMemoryDirs: sharedMemoryDirs,
 		schedules:        scheds,
+		channels:         channels,
 		notes:            notes,
 	})
 }
@@ -907,7 +914,7 @@ func buildGenericYAMLCandidate(m map[string]any, sourcePath, hintName string) (E
 
 // ---- Workspace candidate builder (OpenClaw / generic folder)
 
-func buildWorkspaceCandidate(kind, wsDir, rootDir, nameHint, idHint, sigHint, modelHint string, declaredSkills []string, includeUnassigned bool) ExternalCandidate {
+func buildWorkspaceCandidate(kind, wsDir, rootDir, nameHint, idHint, sigHint, modelHint string, declaredSkills []string, channels []ImportedChannel, includeUnassigned bool) ExternalCandidate {
 	var soul, identity, agentsMD, claudeMD string
 	if wsDir != "" {
 		soul, _ = readFileIfExists(filepath.Join(wsDir, "SOUL.md"))
@@ -987,6 +994,7 @@ func buildWorkspaceCandidate(kind, wsDir, rootDir, nameHint, idHint, sigHint, mo
 		sharedMemoryDirs: sharedMemoryDirs,
 		declaredSkills:   declaredSkills,
 		schedules:        scheds,
+		channels:         channels,
 		notes:            notes,
 	})
 }
@@ -1007,6 +1015,7 @@ type candidateInput struct {
 	sharedMemoryDirs []string
 	declaredSkills   []string
 	schedules        []Trigger
+	channels         []ImportedChannel
 	notes            []string
 }
 
@@ -1121,6 +1130,25 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 		}
 	}
 
+	var channelLabels []string
+	var nativeLabels []string
+	var vaultedLabels []string
+	for _, ch := range in.channels {
+		lbl := ch.DisplayLabel()
+		channelLabels = append(channelLabels, lbl)
+		if ch.Native {
+			nativeLabels = append(nativeLabels, lbl)
+		} else {
+			vaultedLabels = append(vaultedLabels, lbl)
+		}
+	}
+	if len(nativeLabels) > 0 {
+		notes = append(notes, fmt.Sprintf("检测到通道绑定：%s，确认后将自动绑定到新 bot 并把凭据存入钥匙串", strings.Join(nativeLabels, "、")))
+	}
+	if len(vaultedLabels) > 0 {
+		notes = append(notes, fmt.Sprintf("检测到 %s 凭据，密钥将安全存入钥匙串（当前 Alcove 原生聊天通道支持飞书/Lark、Telegram、Slack、Discord 与 Webhook，企业微信凭据已保留供后续复用）", strings.Join(vaultedLabels, "、")))
+	}
+
 	// Build SOUL.md with Alcove frontmatter and enforce MaxSoul.
 	soul := setSoulFrontmatterName(in.body, name)
 	if len(soul) > MaxSoul {
@@ -1147,6 +1175,9 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 	}
 	if !mem.Empty() {
 		fmt.Fprintf(&spec, "- 继承记忆：%d 个文件（%s）\n", len(mem.Files), formatMemoryBytes(mem.TotalBytes))
+	}
+	if len(channelLabels) > 0 {
+		fmt.Fprintf(&spec, "- 绑定通道：%s\n", strings.Join(channelLabels, "、"))
 	}
 	if len(notes) > 0 {
 		spec.WriteString("\n## 导入说明\n")
@@ -1188,22 +1219,24 @@ func assembleCandidate(in candidateInput) ExternalCandidate {
 	}
 
 	return ExternalCandidate{
-		Kind:        in.kind,
-		KindLabel:   ExternalKindLabel(in.kind),
-		SuggestedID: id,
-		Name:        name,
-		Signature:   sig,
-		SourcePath:  in.sourcePath,
-		ModelHint:   in.modelHint,
-		SoulPreview: strings.TrimSpace(in.body),
-		Skills:      skillNames,
-		Schedules:   append([]Trigger(nil), in.schedules...),
-		MemoryCount: len(mem.Files),
-		MemoryBytes: mem.TotalBytes,
-		Memory:      mem,
-		Tools:       tools,
-		Notes:       notes,
-		Package:     pkg,
+		Kind:          in.kind,
+		KindLabel:     ExternalKindLabel(in.kind),
+		SuggestedID:   id,
+		Name:          name,
+		Signature:     sig,
+		SourcePath:    in.sourcePath,
+		ModelHint:     in.modelHint,
+		SoulPreview:   strings.TrimSpace(in.body),
+		Skills:        skillNames,
+		Schedules:     append([]Trigger(nil), in.schedules...),
+		MemoryCount:   len(mem.Files),
+		MemoryBytes:   mem.TotalBytes,
+		Memory:        mem,
+		ChannelLabels: channelLabels,
+		Channels:      append([]ImportedChannel(nil), in.channels...),
+		Tools:         tools,
+		Notes:         notes,
+		Package:       pkg,
 	}
 }
 
