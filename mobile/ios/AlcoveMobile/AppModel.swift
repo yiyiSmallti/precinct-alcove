@@ -196,6 +196,7 @@ final class AppModel {
     /// by seq, is the whole conversation.
     private var buffers: [String: [(String, JSONValue)]] = [:]
     private var generation = 0
+    private var connectTask: Task<Void, Never>?
     /// Looks for a direct way while the session is relayed.
     private var seeking: Task<Void, Never>?
     private var retry: Task<Void, Never>?
@@ -380,16 +381,16 @@ final class AppModel {
         disconnect()
         let gen = generation
         link = .connecting
-        Task {
+        connectTask = Task {
             do {
                 let (updated, s) = try await Connector.connect(desk, local: identity)
-                guard gen == generation else { s.close(); return }
+                guard !Task.isCancelled, gen == generation else { s.close(); return }
                 var kept = updated
                 kept.pairedAt = desk.pairedAt
                 remember(kept)
                 attach(s, desk: kept, generation: gen)
             } catch {
-                guard gen == generation else { return }
+                guard !Task.isCancelled, gen == generation else { return }
                 var rejected = false
                 if case AlcoveError.rejected = error { rejected = true }
                 var why = error.localizedDescription
@@ -410,6 +411,8 @@ final class AppModel {
         alertTimer?.cancel()
         taskAlert = nil
         generation += 1
+        connectTask?.cancel()
+        connectTask = nil
         retry?.cancel()
         retry = nil
         refreshing?.cancel()
@@ -421,7 +424,19 @@ final class AppModel {
     func setForeground(_ on: Bool) {
         foreground = on
         if on {
-            if !online, link != .connecting { connect() }
+            retryDelay = 1
+            if let s = session, online {
+                let gen = generation
+                Task { [weak self] in
+                    let alive = await s.ping(timeout: 4)
+                    guard let self, gen == self.generation, self.foreground else { return }
+                    if !alive {
+                        self.connect()
+                    }
+                }
+            } else if !online, link != .connecting {
+                connect()
+            }
             if pushEnabled { requestPushToken() }
             else if !pushRevocations.isEmpty { UIApplication.shared.unregisterForRemoteNotifications() }
             schedulePushSync()

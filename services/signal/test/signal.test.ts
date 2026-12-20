@@ -227,10 +227,10 @@ describe('desktop registration', () => {
 });
 
 describe('limits', () => {
-	it('closes on frames over 2 KiB', async () => {
+	it('closes on frames over MAX_FRAME_BYTES', async () => {
 		const k = await desktopKeys(randomSeed());
 		const { c } = await connect('phone', k.rid);
-		c.send('{"t":"punch","x":"' + 'a'.repeat(3000) + '"}');
+		c.send('{"t":"punch","x":"' + 'a'.repeat(17_000) + '"}');
 		expect(await c.next()).toEqual({ t: 'error', code: 'too_large' });
 		expect((await c.closed).code).toBe(1009);
 	});
@@ -239,7 +239,7 @@ describe('limits', () => {
 		const k = await desktopKeys(randomSeed());
 		await registeredDesktop(k);
 		const { c, hello } = await connect('phone', k.rid);
-		// 1025 bytes of base64 is ~1.4 KB: under the frame cap, over the blob cap.
+		// MAX_SEALED_BYTES + 1 bytes of base64 is ~11 KiB: under the 16 KiB frame cap, over the 8 KiB blob cap.
 		c.send(await punchMsg(k.authKey, hello.nonce, newSid(), new Uint8Array(MAX_SEALED_BYTES + 1)));
 		expect(await c.next()).toEqual({ t: 'error', code: 'bad_request' });
 	});

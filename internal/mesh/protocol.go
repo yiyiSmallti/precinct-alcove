@@ -23,6 +23,7 @@ import (
 const (
 	MethodPushRegister       = "remote.push.register"
 	MethodSnapshot           = "remote.snapshot"
+	MethodPing               = "remote.ping"
 	MethodTranscriptGet      = "remote.transcript.get"
 	MethodWorkspaceCreate    = "remote.workspace.create"
 	MethodWorkspaceRemove    = "remote.workspace.remove"

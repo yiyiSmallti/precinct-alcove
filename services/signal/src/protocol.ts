@@ -2,10 +2,10 @@
 
 export const PROTOCOL_VERSION = 1;
 
-/** Largest text frame accepted from a client, in bytes (UTF-8). */
-export const MAX_FRAME_BYTES = 2048;
+/** Largest text frame accepted from a client, in bytes (UTF-8). Sized to carry encrypted WebRTC SDPs. */
+export const MAX_FRAME_BYTES = 16 * 1024;
 /** Largest decoded `sealed` blob (nonce + ciphertext + tag). */
-export const MAX_SEALED_BYTES = 1024;
+export const MAX_SEALED_BYTES = 8 * 1024;
 
 /** A desktop must send `register` within this long of connecting. */
 export const REGISTER_DEADLINE_MS = 10_000;
@@ -33,7 +33,7 @@ export const RELAY_JOIN_MS = 15_000;
 /** Relay sessions (pending or active) per rid at the same time. */
 export const MAX_RELAYS = 2;
 /** `relay` requests per rid (sliding window), counted apart from punches. */
-export const RELAY_LIMIT = { max: 6, windowMs: 60_000 };
+export const RELAY_LIMIT = { max: 12, windowMs: 60_000 };
 /** Largest binary frame a relay side may send. */
 export const MAX_RELAY_FRAME = 64 * 1024;
 /** Per side: sustained bytes/s and burst, sustained frames/s and burst. */

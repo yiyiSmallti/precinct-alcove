@@ -25,10 +25,10 @@ import (
 // (services/signal/PROTOCOL.md §4–5).
 
 const (
-	signalPingEvery   = 50 * time.Second
+	signalPingEvery   = 25 * time.Second
 	signalReadTimeout = 2*signalPingEvery + 10*time.Second
 	signalBackoffMin  = 500 * time.Millisecond
-	signalBackoffMax  = 60 * time.Second
+	signalBackoffMax  = 15 * time.Second
 	punchSIDMemory    = 10 * time.Minute
 )
 
@@ -363,6 +363,24 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 	}
 	m.markSIDSeen(offer.SID)
 	if !m.AllowControl() {
+		return
+	}
+	if remote.SDP != "" {
+		answerSDP, err := m.answerWebRTCOffer(ctx, remote.SDP, offer.IP)
+		if err != nil {
+			log.Printf("mesh webrtc: failed to answer offer: %v", err)
+			return
+		}
+		sealed, err := keys.seal(sealAnswer, offer.SID, candidateList{
+			V: signalVersion, TS: time.Now().Unix(), Addrs: []string{}, SDP: answerSDP,
+		}, nil)
+		if err != nil {
+			log.Printf("mesh webrtc: failed to seal answer: %v", err)
+			return
+		}
+		if err := ws.send(sigMsg{T: "answer", SID: offer.SID, Sealed: sealed}); err != nil {
+			log.Printf("mesh webrtc: failed to send answer: %v", err)
+		}
 		return
 	}
 	mapped, nat := run.sock.natProbe(ctx, m.stunServer())

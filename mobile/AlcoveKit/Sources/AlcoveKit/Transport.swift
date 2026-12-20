@@ -86,6 +86,9 @@ public final class NWStream: @unchecked Sendable {
     /// Set instead of conn for a session relayed by the signaling service
     /// (CFRelay.swift).
     private let relay: RelaySocket?
+    /// Set instead of conn for a session established over a WebRTC DataChannel
+    /// (WebRTCTransport.swift).
+    private let webrtc: WebRTCSocket?
     private let queue = DispatchQueue(label: "alcove.stream")
     private let lock = NSLock()
     private var isClosed = false
@@ -93,11 +96,19 @@ public final class NWStream: @unchecked Sendable {
     private init(conn: NWConnection) {
         self.conn = conn
         relay = nil
+        webrtc = nil
     }
 
     init(relay: RelaySocket) {
         conn = nil
         self.relay = relay
+        webrtc = nil
+    }
+
+    init(webrtc: WebRTCSocket) {
+        conn = nil
+        relay = nil
+        self.webrtc = webrtc
     }
 
     /// Opens a TCP connection to addr ("host:port"), failing after timeout.
@@ -179,6 +190,7 @@ public final class NWStream: @unchecked Sendable {
 
     public var closed: Bool {
         if let relay { return relay.isClosed }
+        if let webrtc { return webrtc.isClosed }
         lock.lock(); defer { lock.unlock() }
         return isClosed
     }
@@ -187,6 +199,7 @@ public final class NWStream: @unchecked Sendable {
     /// AlcoveError.closed at the end.
     func receive(max: Int) async throws -> Data {
         if let relay { return try await relay.receive() }
+        if let webrtc { return try await webrtc.receive() }
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             conn.receive(minimumIncompleteLength: 1, maximumLength: max) { data, _, isComplete, error in
                 if let data, !data.isEmpty {
@@ -205,6 +218,7 @@ public final class NWStream: @unchecked Sendable {
     /// send closes the connection.
     func enqueue(_ data: Data) {
         if let relay { relay.enqueue(data); return }
+        if let webrtc { webrtc.enqueue(data); return }
         conn.send(content: data, completion: .contentProcessed { [weak self] err in
             if err != nil { self?.close() }
         })
@@ -217,6 +231,10 @@ public final class NWStream: @unchecked Sendable {
             relay.enqueue(data)
             return
         }
+        if let webrtc {
+            try webrtc.send(data)
+            return
+        }
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             conn.send(content: data, completion: .contentProcessed { err in
                 if let err { cont.resume(throwing: err) } else { cont.resume() }
@@ -227,6 +245,7 @@ public final class NWStream: @unchecked Sendable {
     public func close() {
         markClosed()
         if let relay { relay.close(); return }
+        if let webrtc { webrtc.close(); return }
         conn.cancel()
     }
 }

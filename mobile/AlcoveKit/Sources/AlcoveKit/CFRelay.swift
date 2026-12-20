@@ -37,7 +37,7 @@ extension Signal.Keys {
 extension Signal {
     /// How long a dial lets the punch try alone, once the desktop answered
     /// with its addresses, before it asks for a relay too (PROTOCOL.md §7.2).
-    nonisolated(unsafe) public static var relayAfter: TimeInterval = 3
+    nonisolated(unsafe) public static var relayAfter: TimeInterval = 2.5
     /// The longest a dial goes without asking for a relay, however slow the
     /// signaling and STUN before that answer are.
     nonisolated(unsafe) public static var relayLimit: TimeInterval = 7
@@ -333,7 +333,15 @@ enum RelayDialer {
         while true {
             let left = deadline.timeIntervalSinceNow
             guard left > 0 else { throw AlcoveError.timeout("协调服务") }
-            let msg = try await withTimeout(left) { try await ws.receive() }
+            let msg = try await withTimeout(left, onTimeout: {
+                ws.cancel(with: .goingAway, reason: nil)
+            }) {
+                try await withTaskCancellationHandler {
+                    try await ws.receive()
+                } onCancel: {
+                    ws.cancel(with: .goingAway, reason: nil)
+                }
+            }
             if case .string(let s) = msg,
                let o = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any], o["t"] is String {
                 return o

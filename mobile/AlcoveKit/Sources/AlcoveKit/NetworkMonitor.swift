@@ -19,12 +19,14 @@ public struct NetworkPathSnapshot: Equatable, Sendable {
     public var interfaceKind: InterfaceKind
     public var interfaceName: String?
     public var usesVPN: Bool
+    public var localIPs: [String]
 
-    public init(satisfied: Bool, interfaceKind: InterfaceKind, interfaceName: String? = nil, usesVPN: Bool = false) {
+    public init(satisfied: Bool, interfaceKind: InterfaceKind, interfaceName: String? = nil, usesVPN: Bool = false, localIPs: [String] = []) {
         self.satisfied = satisfied
         self.interfaceKind = interfaceKind
         self.interfaceName = interfaceName
         self.usesVPN = usesVPN
+        self.localIPs = localIPs
     }
 
     public init(path: NWPath) {
@@ -58,6 +60,33 @@ public struct NetworkPathSnapshot: Equatable, Sendable {
         self.interfaceKind = kind
         self.interfaceName = isSatisfied ? physical?.name : nil
         self.usesVPN = isSatisfied && path.usesInterfaceType(.other)
+        self.localIPs = isSatisfied ? Self.currentLocalIPs(interface: physical?.name) : []
+    }
+
+    private static func currentLocalIPs(interface name: String?) -> [String] {
+        guard let name, !name.isEmpty else { return [] }
+        var ifap: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifap) == 0, let first = ifap else { return [] }
+        defer { freeifaddrs(ifap) }
+        var ips: [String] = []
+        var cur: UnsafeMutablePointer<ifaddrs>? = first
+        while let p = cur {
+            cur = p.pointee.ifa_next
+            guard let cName = p.pointee.ifa_name, String(cString: cName) == name,
+                  let addr = p.pointee.ifa_addr else { continue }
+            let fam = Int32(addr.pointee.sa_family)
+            guard fam == AF_INET || fam == AF_INET6 else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let len = socklen_t(addr.pointee.sa_len)
+            if getnameinfo(addr, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                let ip = String(cString: host)
+                // Ignore link-local addresses which do not change across networks.
+                if !ip.hasPrefix("fe80:") && !ip.hasPrefix("169.254.") {
+                    ips.append(ip)
+                }
+            }
+        }
+        return ips.sorted()
     }
 
     public var displayLabel: String {

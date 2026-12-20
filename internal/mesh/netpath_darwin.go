@@ -48,5 +48,15 @@ func bindToInterface(fd uintptr, network string, index int, _ string) error {
 	if network == "udp4" || network == "tcp4" {
 		return unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, index)
 	}
-	return unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, index)
+	if network == "udp6" || network == "tcp6" {
+		return unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, index)
+	}
+	// Dual-stack ("udp", "tcp"): bind both IPv6 and IPv4 so IPv4 packets do
+	// not leak into a proxy TUN interface on macOS.
+	err6 := unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, index)
+	err4 := unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, index)
+	if err6 != nil && err4 != nil {
+		return err6
+	}
+	return nil
 }

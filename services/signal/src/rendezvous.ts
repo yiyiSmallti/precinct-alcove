@@ -317,7 +317,17 @@ export class Rendezvous extends DurableObject<Env> {
 		const open = await this.ctx.storage.list<RelayRecord>({ prefix: 'relay:' });
 		let live = 0;
 		for (const [key, rec] of open) {
-			if (rec.expires > now || this.ctx.getWebSockets(`r:${key.slice(6)}`).length > 0) live++;
+			const existingSid = key.slice(6);
+			const socks = this.ctx.getWebSockets(`r:${existingSid}`);
+			if (socks.length > 0) {
+				await this.checkRelay(existingSid, now);
+			}
+			const stillOpen = this.ctx.getWebSockets(`r:${existingSid}`).length > 0;
+			if (!stillOpen && rec.expires <= now) {
+				await this.ctx.storage.delete(key);
+				continue;
+			}
+			if (rec.expires > now || stillOpen) live++;
 		}
 		if (live >= MAX_RELAYS) return this.fail(ws, 'busy');
 
